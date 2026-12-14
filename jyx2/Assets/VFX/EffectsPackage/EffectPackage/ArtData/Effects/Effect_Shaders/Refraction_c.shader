@@ -16,7 +16,7 @@ Shader "Shader Forge/Examples/Refraction" {
             "Queue"="Transparent"
             "RenderType"="Transparent"
         }
-        GrabPass{ }
+        GrabPass{ "_GrabTexture" }
         Pass {
             Name "FORWARD"
             Tags {

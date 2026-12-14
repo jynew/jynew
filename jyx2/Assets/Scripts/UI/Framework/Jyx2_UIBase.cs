@@ -84,11 +84,6 @@ public abstract class Jyx2_UIBase : MonoBehaviour
 	}
 
 
-	public virtual void Update()
-	{
-        
-	}
-
 	protected bool isOnTop()
 	{
 		return Jyx2_UIManager.Instance.IsTopVisibleUI(this);

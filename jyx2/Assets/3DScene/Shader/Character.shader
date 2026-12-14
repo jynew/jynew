@@ -73,6 +73,7 @@
 		ZWrite On
 		CGPROGRAM
 		#pragma multi_compile_fog
+		#pragma multi_compile_instancing
 		#pragma vertex vert
 		#pragma fragment frag
 		#include "UnityCG.cginc"
@@ -80,13 +81,20 @@
 		float _Outline;
 		float _Factor;
 		fixed4 _OutColor;
+		struct appdata_outline {
+			float4 vertex : POSITION;
+			float3 normal : NORMAL;
+			fixed4 color : COLOR;
+			UNITY_VERTEX_INPUT_INSTANCE_ID
+		};
 		struct v2f {
 			float4 pos:SV_POSITION;
 			UNITY_FOG_COORDS(0)
 		};
 
-		v2f vert(appdata_full v) {
+		v2f vert(appdata_outline v) {
 			v2f o;
+			UNITY_SETUP_INSTANCE_ID(v);
 			float3 dir = normalize(v.vertex.xyz);
 			float3 dir2 = v.normal;
 			float D = dot(dir,dir2);
@@ -109,6 +117,7 @@
 		#include "UnityPBSLighting.cginc"
 		// Physically based Standard lighting model, and enable shadows on all light types
 		#pragma surface surf Cartoon fullforwardshadows //vertex:vert
+		#pragma multi_compile_instancing
 		// Use shader model 3.0 target, to get nicer looking lighting
 		#pragma target 3.0
 

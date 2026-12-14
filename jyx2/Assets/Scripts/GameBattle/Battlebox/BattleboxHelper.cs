@@ -275,15 +275,15 @@ public class BattleboxHelper : MonoBehaviour,IJyx2_InputContext
 		{
 			if (_selectedBlock != null)
 			{
-				_selectedBlock.gameObject.GetComponent<EasyDecal>().DecalRenderer.material.SetColor("_TintColor", _oldColor);
+				_selectedBlock.SetTintColor(_oldColor);
 			}
 
 			_selectedBlock = newSelectedBlock;
-			_oldColor = newSelectedBlock.gameObject.GetComponent<EasyDecal>().DecalRenderer.material.GetColor("_TintColor");
+			_oldColor = newSelectedBlock.GetTintColor();
 			Color hiliteColor = newSelectedBlock.Inaccessible ?				
 				new Color(0.4f, 0.4f, 0.4f, BattleboxManager.BATTLEBLOCK_DECAL_ALPHA) : //gray color for inaccessible blocks
 				new Color(1, 0, 1, BattleboxManager.BATTLEBLOCK_DECAL_ALPHA);
-			_selectedBlock.gameObject.GetComponent<EasyDecal>().DecalRenderer.material.SetColor("_TintColor", hiliteColor);
+			_selectedBlock.SetTintColor(hiliteColor);
 
 			AnalogMoved = true;
 

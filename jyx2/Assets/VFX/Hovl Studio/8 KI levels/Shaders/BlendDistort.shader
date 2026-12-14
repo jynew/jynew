@@ -27,7 +27,7 @@ Shader "Hovl/Particles/BlendDistort"
 	{
 		Tags{ "RenderType" = "Transparent"  "Queue" = "Transparent+0" "IgnoreProjector" = "True" "IsEmissive" = "true"  }
 		Cull Off
-		GrabPass{ }
+		GrabPass{ "_GrabTexture" }
 		CGPROGRAM
 		#include "UnityStandardUtils.cginc"
 		#include "UnityShaderVariables.cginc"

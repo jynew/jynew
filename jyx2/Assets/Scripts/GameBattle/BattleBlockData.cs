@@ -22,9 +22,39 @@ namespace Jyx2
 
         //对应绘制的对象
         public GameObject gameObject;
+        public Renderer CachedRenderer;
 
         //包含有效信息，世界坐标，法线坐标等
         public BattleboxBlock BoxBlock;
+
+        private static readonly int TintColorId = Shader.PropertyToID("_TintColor");
+        private static MaterialPropertyBlock _sharedMpb;
+        private Color _tintColor = Color.white;
+
+        public Color GetTintColor()
+        {
+            return _tintColor;
+        }
+
+        public void SetTintColor(Color color)
+        {
+            _tintColor = color;
+            var rend = CachedRenderer;
+            if (rend == null && gameObject != null)
+            {
+                var decal = gameObject.GetComponent<ch.sycoforge.Decal.EasyDecal>();
+                if (decal != null)
+                {
+                    rend = decal.DecalRenderer;
+                    CachedRenderer = rend;
+                }
+            }
+            if (rend == null) return;
+            if (_sharedMpb == null) _sharedMpb = new MaterialPropertyBlock();
+            rend.GetPropertyBlock(_sharedMpb);
+            _sharedMpb.SetColor(TintColorId, color);
+            rend.SetPropertyBlock(_sharedMpb);
+        }
 
         public bool IsActive
         {

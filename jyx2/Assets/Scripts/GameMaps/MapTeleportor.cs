@@ -12,7 +12,7 @@ using System.Collections.Generic;
 using Cysharp.Threading.Tasks;
 using i18n.TranslatorDef;
 using Jyx2;
-using NUnit.Framework;
+using UnityEngine.Assertions;
 using Sirenix.OdinInspector;
 using UnityEngine;
 

@@ -79,5 +79,8 @@ public class LoadingPanel : MonoBehaviour
             m_LoadingText.text = "载入中... ";
             await ResLoader.LoadScene(scenePath);
         }
+
+        await Resources.UnloadUnusedAssets();
+        GC.Collect();
     }
 }

@@ -12,6 +12,7 @@ using Jyx2;
 using System.Reflection;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.PostProcessing;
 
 /// <summary>
 /// 新增项，必须是属性，且在默认构造函数里初始化
@@ -104,8 +105,8 @@ public class GraphicSetting : MonoBehaviour
         HasWaterNormal = 1;
         HasAntiAliasing = 1;
         Vsync = 1;
-        MaxFps = MaxFpsEnum.Fps200;
-        QualityLevel = QualityLevelEnum.Extreme;
+        MaxFps = MaxFpsEnum.Fps120;
+        QualityLevel = QualityLevelEnum.High;
         ShaderLodLevel = ShaderLodLevelEnum.High;
         ShadowQuality = ShadowQuality.All;
         ShadowShowLevel = ShadowShowLevelEnum.All;
@@ -154,18 +155,13 @@ public class GraphicSetting : MonoBehaviour
         QualitySettings.vSyncCount = Vsync;
 
         ExecuteAntiAliasing();
-        /*
         RenderSettings.fog = HasFog == 1;
-        var post = Camera.main.GetComponent<PostProcessLayer>();
-        if (post != null) post.enabled = HasPost == 1;
-
-        Application.targetFrameRate = 0; //(int) MaxFps;
-        QualitySettings.SetQualityLevel((int)QualityLevel, true);
-        Shader.globalMaximumLOD = (int)ShaderLodLevel;
-        QualitySettings.shadows = ShadowQuality;
-
-        ExecuteWaterNormal();
-        ExecuteShadowShowLevel();*/
+        var mainCam = Camera.main;
+        if (mainCam != null)
+        {
+            var post = mainCam.GetComponent<PostProcessLayer>();
+            if (post != null) post.enabled = HasPost == 1;
+        }
     }
 
     public void ExecuteShadowShowLevel()
@@ -223,7 +219,7 @@ public class GraphicSetting : MonoBehaviour
 
     public void ExecuteAntiAliasing()
     {
-            QualitySettings.antiAliasing = HasAntiAliasing == 1? 4 : 1;
+        QualitySettings.antiAliasing = HasAntiAliasing == 1 ? 2 : 0;
     }
 }
 

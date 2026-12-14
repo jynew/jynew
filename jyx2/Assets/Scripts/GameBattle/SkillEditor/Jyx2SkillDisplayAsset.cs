@@ -16,15 +16,40 @@ using UnityEditor;
 public partial class Jyx2SkillDisplayAsset : ScriptableObject
 {
     public static IList<Jyx2SkillDisplayAsset> All;
-    
+    private static Dictionary<string, Jyx2SkillDisplayAsset> _lookup;
+    private static IList<Jyx2SkillDisplayAsset> _lookupSource;
+    private static int _lookupCount = -1;
+
+    private static Dictionary<string, Jyx2SkillDisplayAsset> GetLookup()
+    {
+        if (All == null) return null;
+        if (_lookup == null || !ReferenceEquals(_lookupSource, All) || _lookupCount != All.Count)
+        {
+            _lookup = new Dictionary<string, Jyx2SkillDisplayAsset>(All.Count, StringComparer.Ordinal);
+            for (int i = 0; i < All.Count; i++)
+            {
+                var item = All[i];
+                if (item != null && !_lookup.ContainsKey(item.name))
+                {
+                    _lookup.Add(item.name, item);
+                }
+            }
+            _lookupSource = All;
+            _lookupCount = All.Count;
+        }
+        return _lookup;
+    }
+
     public static Jyx2SkillDisplayAsset Get(string skillName)
     {
-        var displayAsset = All.FirstOrDefault(s => s.name == skillName);
-        if(displayAsset == null)
+        var lookup = GetLookup();
+        if (lookup != null && !string.IsNullOrEmpty(skillName) && lookup.TryGetValue(skillName, out var displayAsset))
         {
-            Debug.LogErrorFormat("目标技能展现配置不存在, 技能名:[{0}]", skillName);
+            return displayAsset;
         }
-        return displayAsset;
+
+        Debug.LogErrorFormat("目标技能展现配置不存在, 技能名:[{0}]", skillName);
+        return null;
     }
 
     private const int MAX_SKILL_DURATION = 5;

@@ -67,9 +67,13 @@ namespace Jyx2
             if (luaEnv != null)
             {
                 luaEnv.Dispose();
-                //luaEnv.FullGc();
-                //HSUtils.Log ("★★★Destroying lua state..");
                 luaEnv = null;
+            }
+
+            if (_tickerObj != null)
+            {
+                UnityEngine.Object.Destroy(_tickerObj);
+                _tickerObj = null;
             }
 
             ClearLuaMapper();
@@ -111,7 +115,8 @@ namespace Jyx2
             {
                 luaEnv.DoString(rootLuaFileText);    
             }
-            
+
+            EnsureTicker();
             _inited = true;
             //LoadLuaFiles();
         }
@@ -229,10 +234,6 @@ namespace Jyx2
             
             if (_luaMapper.ContainsKey(path))
             {
-                string code = Encoding.UTF8.GetString(_luaMapper[path]);
-                
-                Debug.Log(code);
-                
                 return _luaMapper[path];
             }
             else
@@ -319,6 +320,29 @@ namespace Jyx2
         
         private static bool _inited = false;
         private static LuaEnv luaEnv;
+        private static GameObject _tickerObj;
+
+        private static void EnsureTicker()
+        {
+            if (_tickerObj != null || !Application.isPlaying) return;
+            _tickerObj = new GameObject("[LuaEnvTicker]");
+            UnityEngine.Object.DontDestroyOnLoad(_tickerObj);
+            _tickerObj.AddComponent<LuaEnvTicker>();
+        }
+
+        private class LuaEnvTicker : MonoBehaviour
+        {
+            private float _nextTickTime;
+            private void Update()
+            {
+                if (luaEnv == null) return;
+                if (Time.unscaledTime >= _nextTickTime)
+                {
+                    _nextTickTime = Time.unscaledTime + 1.0f;
+                    luaEnv.Tick();
+                }
+            }
+        }
 
         private static Dictionary<string, byte[]> _luaMapper = null;
 

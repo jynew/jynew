@@ -280,11 +280,26 @@ public class Jyx2Player : MonoBehaviour
             }
         }
         
-        if(_activeTargets.Count == 0)
+        if (_activeTargets.Count == 0)
             return null;
-        
+
+        if (_activeTargets.Count == 1)
+            return _activeTargets[0];
+
         //返回_activeTargets中离主角最近的物体
-        return _activeTargets.OrderBy(x => Vector3.Distance(x.transform.position, transform.position)).First();
+        GameEvent nearest = _activeTargets[0];
+        Vector3 playerPos = transform.position;
+        float minSqrDist = (nearest.transform.position - playerPos).sqrMagnitude;
+        for (int i = 1; i < _activeTargets.Count; i++)
+        {
+            float sqrDist = (_activeTargets[i].transform.position - playerPos).sqrMagnitude;
+            if (sqrDist < minSqrDist)
+            {
+                minSqrDist = sqrDist;
+                nearest = _activeTargets[i];
+            }
+        }
+        return nearest;
     }
 
     bool CanSee(Collider target)
@@ -308,7 +323,7 @@ public class Jyx2Player : MonoBehaviour
         {
             //判断主角与目标之间有无其他collider遮挡。忽略trigger。
             RaycastHit hit;
-            if(Physics.Raycast(transform.position, targetDirection, out hit, Mathf.Infinity, Physics.AllLayers, QueryTriggerInteraction.Ignore)) 
+            if (Physics.Raycast(transform.position, targetDirection, out hit, PLAYER_INTERACTIVE_RANGE + 1f, Physics.AllLayers, QueryTriggerInteraction.Ignore)) 
             {
                 if(hit.transform.GetInstanceID() != target.transform.GetInstanceID())
                 {

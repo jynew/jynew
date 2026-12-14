@@ -66,7 +66,7 @@ function ai.DeInit()
     ai.BattleModel = nil
 
     aliveRoles = nil
-    aliveRolePos = nil
+    aliveRolesPos = nil
 
     inited = false
 end
@@ -276,6 +276,7 @@ ai.GetAIResult = function(callback, role)
     if (result ~= nil and (result.Item ~= nil or result.SkillCast ~= nil)) then
 
         callback(true, result)
+        return
     end
 
     --否则靠近自己最近的敌人
@@ -283,6 +284,7 @@ ai.GetAIResult = function(callback, role)
     if (result ~= nil) then
 
         callback(true, result)
+        return
     end
 
     --否则原地休息
@@ -670,6 +672,7 @@ ai.GetMoveAndCastPos = function(role, skillCast, moveRange, strategy)
     end
 
     --带攻击范围的，找最多人丢
+    local splitFrame = 0;--分帧
     for _,moveBlock in pairs(moveRange) do
 
         local sx = moveBlock.X;
@@ -677,7 +680,6 @@ ai.GetMoveAndCastPos = function(role, skillCast, moveRange, strategy)
 
         local castBlocks = Jyx2.Battle.RangeLogic.GetSkillCastBlocks(sx, sy, coverType, castSize, role);
 
-        local splitFrame = 0;--分帧
         for _,castBlock in pairs(castBlocks) do
 
             local score = 0

@@ -13,7 +13,6 @@ using TMPro.EditorUtilities;
 using UnityEditor.OSXStandalone;
 #endif
 using UnityEditor.SceneManagement;
-using XNode;
 using Tools = Jyx2.Middleware.Tools;
 
 
@@ -31,6 +30,24 @@ namespace Editor
         private static void BuildWindows()
         {
             new JynewBuilder().Build(BuildTarget.StandaloneWindows64, "windowsbuild", "wuxia_launch.exe");
+        }
+
+        public static void BuildWindowsAllModsCli()
+        {
+            string outputDir = Environment.GetEnvironmentVariable("JYNEW_BUILD_DIR");
+            if (string.IsNullOrWhiteSpace(outputDir))
+            {
+                outputDir = @"D:\jynew_windowsbuild";
+            }
+
+            bool ok = new JynewBuilder().BuildToPath(
+                BuildTarget.StandaloneWindows64,
+                outputDir,
+                "wuxia_launch.exe",
+                BuildOptions.None,
+                openExplorer: false,
+                generateXLua: false);
+            EditorApplication.Exit(ok ? 0 : 1);
         }
         [MenuItem("一键打包/Windows64 Dev", false, 2000)]
         private static void BuildWindowsDev()

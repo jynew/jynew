@@ -27,20 +27,40 @@ namespace Jyx2
     public class ModelAsset : ScriptableObject
     {
         public static IList<ModelAsset> All;
-    
+        private static Dictionary<string, ModelAsset> _lookup;
+        private static IList<ModelAsset> _lookupSource;
+        private static int _lookupCount = -1;
+
+        private static Dictionary<string, ModelAsset> GetLookup()
+        {
+            if (All == null) return null;
+            if (_lookup == null || !ReferenceEquals(_lookupSource, All) || _lookupCount != All.Count)
+            {
+                _lookup = new Dictionary<string, ModelAsset>(All.Count, StringComparer.Ordinal);
+                for (int i = 0; i < All.Count; i++)
+                {
+                    var item = All[i];
+                    if (item != null && !_lookup.ContainsKey(item.name))
+                    {
+                        _lookup.Add(item.name, item);
+                    }
+                }
+                _lookupSource = All;
+                _lookupCount = All.Count;
+            }
+            return _lookup;
+        }
+
         public static ModelAsset Get(string roleName)
         {
-            try
+            var lookup = GetLookup();
+            if (lookup != null && !string.IsNullOrEmpty(roleName) && lookup.TryGetValue(roleName, out var found))
             {
-                return All.Single(r => r.name == roleName);
+                return found;
             }
-            catch (Exception e)
-            {
-                Debug.LogError($"{roleName}的模型资源找不到，随便挑选一个。。");
-                Debug.LogException(e);
-                return Tools.GetRandomElement(All); //出错了，随便返回一个
-            }
-            
+
+            Debug.LogError($"{roleName}的模型资源找不到，随便挑选一个。。");
+            return Tools.GetRandomElement(All); //出错了，随便返回一个
         }
 
         [BoxGroup("数据")] [Header("模型")]

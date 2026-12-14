@@ -98,8 +98,15 @@ namespace Jyx2
 
         public int BlockRoleTeam(int x, int y)
         {
-            var role = GetAliveRole(new BattleBlockVector(x, y));
-            if (role != null) return role.team;
+            for (int i = 0; i < Roles.Count; i++)
+            {
+                var r = Roles[i];
+                if (r.IsDead()) continue;
+                if (r.Pos.X == x && r.Pos.Y == y)
+                {
+                    return r.team;
+                }
+            }
             return -1;
         }
 
@@ -123,23 +130,32 @@ namespace Jyx2
             if (_IsSurrendered)
                 return BattleResult.Surrender;
 
-            Dictionary<int, int> teamCount = new Dictionary<int, int>();
-            foreach(var role in Roles)
+            int firstTeam = -1;
+            bool hasMultipleTeams = false;
+            bool hasTeam0 = false;
+            for (int i = 0; i < Roles.Count; i++)
             {
+                var role = Roles[i];
                 if (role.IsDead()) continue;
-                
-                if(!teamCount.ContainsKey(role.team))
-                    teamCount.Add(role.team, 0);
 
-                teamCount[role.team]++;
+                if (role.team == 0) hasTeam0 = true;
+                if (firstTeam == -1)
+                {
+                    firstTeam = role.team;
+                }
+                else if (firstTeam != role.team)
+                {
+                    hasMultipleTeams = true;
+                    break;
+                }
             }
 
             //战斗进行中
-            if (teamCount.Keys.Count > 1)
+            if (hasMultipleTeams)
                 return BattleResult.InProgress;
 
             //我方有角色，胜利
-            if (teamCount.ContainsKey(0))
+            if (hasTeam0)
                 return BattleResult.Win;
 
             //敌方有角色，失败
@@ -314,8 +330,10 @@ namespace Jyx2
         public int GetTotalWuXueChangShi(int team)
         {
             int total = 0;
-            foreach (var role in this.AliveRoles)
+            for (int i = 0; i < Roles.Count; i++)
             {
+                var role = Roles[i];
+                if (role.IsDead()) continue;
                 if (role.Wuxuechangshi < 80 || role.Hp < 0) continue;
                 if (role.team != team) continue;
                 total += role.Wuxuechangshi;

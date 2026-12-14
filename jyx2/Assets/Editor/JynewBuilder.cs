@@ -5,6 +5,7 @@ using System.Linq;
 using CSObjectWrapEditor;
 using Jyx2.MOD.ModV2;
 using UnityEditor;
+using UnityEditor.Build.Reporting;
 using UnityEngine;
 using Tools = Jyx2.Middleware.Tools;
 
@@ -24,24 +25,40 @@ namespace Editor
     {
         private string _tempAbDir = "ModBuild";
         private const string StreamingAssetsDir = "Assets/StreamingAssets";
-        
+
         public void Build(BuildTarget target, string defaultDirName, string defaultBuildFileName, BuildOptions options = BuildOptions.None)
         {
-            _tempAbDir = Path.Combine(_tempAbDir, target.ToString());
+            string path = EditorUtility.SaveFolderPanel("选择输出目录", "..", defaultDirName);
+            if (string.IsNullOrEmpty(path))
+                return;
+
+            BuildToPath(target, path, defaultBuildFileName, options, openExplorer: true, generateXLua: true);
+        }
+
+        public bool BuildToPath(BuildTarget target, string path, string defaultBuildFileName, BuildOptions options = BuildOptions.None, bool openExplorer = true, bool generateXLua = true)
+        {
+            if (string.IsNullOrEmpty(path))
+            {
+                Debug.LogError("打包失败：输出路径为空");
+                return false;
+            }
+
+            _tempAbDir = Path.Combine("ModBuild", target.ToString());
             if (!Directory.Exists(_tempAbDir))
             {
                 Directory.CreateDirectory(_tempAbDir);
             }
-            
+
             try
             {
-                string path = EditorUtility.SaveFolderPanel("选择输出目录", "..", defaultDirName);
-                if (string.IsNullOrEmpty(path))
-                    return;
-                
+                Directory.CreateDirectory(path);
+
                 var targetGroup = BuildPipeline.GetBuildTargetGroup(target);
-                EditorUserBuildSettings.SwitchActiveBuildTarget(targetGroup, target);
-                
+                if (EditorUserBuildSettings.activeBuildTarget != target)
+                {
+                    EditorUserBuildSettings.SwitchActiveBuildTarget(targetGroup, target);
+                }
+
                 //设置版本号
                 string currentDate = DateTime.Now.ToString("yyyyMMdd");
                 PlayerSettings.bundleVersion = currentDate;
@@ -50,36 +67,59 @@ namespace Editor
                 if (Directory.Exists(StreamingAssetsDir))
                 {
                     Directory.Delete(StreamingAssetsDir, true);
-                    Directory.CreateDirectory(StreamingAssetsDir);
                 }
-                
+                Directory.CreateDirectory(StreamingAssetsDir);
+
                 //生成原生MOD的索引文件
                 var nativeMods = BuildNativeModsIndexFiles(target);
+                if (nativeMods.Count < 3 || !nativeMods.Contains("jyx2") || !nativeMods.Contains("sample") || !nativeMods.Contains("xiastart_roguelike"))
+                {
+                    throw new Exception($"期望包含全部3个原生MOD (jyx2, sample, xiastart_roguelike)，实际仅找到 ({nativeMods.Count}): [{string.Join(", ", nativeMods)}]");
+                }
 
                 //生成xlua
-                Generator.GenAll();
-                EditorUtility.RequestScriptReload();
+                if (generateXLua)
+                {
+                    Generator.GenAll();
+                    EditorUtility.RequestScriptReload();
+                }
 
                 //在临时目录生成ab包
                 GenerateAssetBundlesInTempDirectory(target);
 
                 //拷贝主文件
                 DoCopyCoreAssetBundles();
-                
+
                 //拷贝MOD文件
                 DoCopyNativeModFiles(nativeMods);
-                
-                //打包
-                string buildPath = Path.Combine(path, defaultBuildFileName);
-                BuildPipeline.BuildPlayer(EditorBuildSettings.scenes, buildPath, target, options);
 
-                //输出
-                Debug.Log($"<color=green>打包完成！目标平台={target} 生成位置={buildPath}</color>");
-                Tools.openURL(path);
+                AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+
+                //打包
+                string buildPath = string.IsNullOrEmpty(defaultBuildFileName) ? path : Path.Combine(path, defaultBuildFileName);
+                BuildReport report = BuildPipeline.BuildPlayer(EditorBuildSettings.scenes, buildPath, target, options);
+                var summary = report.summary;
+                Debug.Log($"[JynewBuilder] BuildReport result={summary.result}, errors={summary.totalErrors}, warnings={summary.totalWarnings}, size={summary.totalSize}, time={summary.totalTime.TotalSeconds:F1}s, path={buildPath}");
+
+                bool succeeded = summary.result == BuildResult.Succeeded;
+                if (succeeded)
+                {
+                    Debug.Log($"<color=green>打包完成！目标平台={target} 生成位置={buildPath}</color>");
+                    if (openExplorer)
+                    {
+                        Tools.openURL(path);
+                    }
+                }
+                else
+                {
+                    Debug.LogError($"打包失败：BuildResult={summary.result}, totalErrors={summary.totalErrors}");
+                }
+                return succeeded;
             }
             catch (Exception e)
             {
                 Debug.LogError("打包失败：" + e.ToString());
+                return false;
             }
         }
 
@@ -153,11 +193,22 @@ namespace Editor
             return modInfo;
         }
 
+        private void CopyRequiredBundleFile(string srcPath, string destPath)
+        {
+            if (!File.Exists(srcPath))
+            {
+                throw new FileNotFoundException("未找到生成的AssetBundle文件: " + srcPath, srcPath);
+            }
+            File.Copy(srcPath, destPath, true);
+            long sizeBytes = new FileInfo(destPath).Length;
+            Debug.Log($"[JynewBuilder] Copied bundle: {Path.GetFileName(destPath)} ({sizeBytes / (1024.0 * 1024.0):F2} MB)");
+        }
+
         private void DoCopyCoreAssetBundles()
         {
             var abPath = Path.Combine(_tempAbDir, $"base_assets");
             var abDestPath = Path.Combine(StreamingAssetsDir, $"base_assets");
-            File.Copy(abPath, abDestPath);
+            CopyRequiredBundleFile(abPath, abDestPath);
         }
         
         private void DoCopyNativeModFiles(List<string> nativeMods)
@@ -167,11 +218,11 @@ namespace Editor
                 //拷贝相关文件到StreamingAssets下
                 var abPath = Path.Combine(_tempAbDir, $"{mod}_mod");
                 var abDestPath = Path.Combine(StreamingAssetsDir, $"{mod}_mod");
-                File.Copy(abPath, abDestPath);
+                CopyRequiredBundleFile(abPath, abDestPath);
 
                 var mapPath = Path.Combine(_tempAbDir, $"{mod}_maps");
                 var mapDestPath = Path.Combine(StreamingAssetsDir, $"{mod}_maps");
-                File.Copy(mapPath, mapDestPath);
+                CopyRequiredBundleFile(mapPath, mapDestPath);
             }
         }
 
@@ -181,7 +232,12 @@ namespace Editor
             if (!dirInfo.Exists)
                 dirInfo.Create();
 
-            BuildPipeline.BuildAssetBundles(_tempAbDir, BuildAssetBundleOptions.ChunkBasedCompression, target);
+            var manifest = BuildPipeline.BuildAssetBundles(_tempAbDir, BuildAssetBundleOptions.ChunkBasedCompression, target);
+            if (manifest == null)
+            {
+                throw new Exception("BuildPipeline.BuildAssetBundles 返回 null（AB 打包失败）");
+            }
+            Debug.Log($"[JynewBuilder] Built AssetBundles ({manifest.GetAllAssetBundles().Length}): {string.Join(", ", manifest.GetAllAssetBundles())}");
         }
     }
 }

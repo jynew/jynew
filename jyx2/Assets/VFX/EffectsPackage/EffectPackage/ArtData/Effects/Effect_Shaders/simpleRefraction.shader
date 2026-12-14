@@ -11,7 +11,7 @@ Shader "ztgame/Refraction/simple_Refraction"
 	{
 		Tags { "Queue"="Transparent" "RenderType"="Transparent" }
 		LOD 100
-		GrabPass{ }
+		GrabPass{ "_GrabTexture" }
 
 		Pass
 		{	

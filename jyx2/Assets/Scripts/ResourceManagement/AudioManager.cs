@@ -8,12 +8,19 @@
  * 金庸老先生千古！
  */
 
+using System.Collections.Generic;
 using Cysharp.Threading.Tasks;
 using UnityEngine;
 using Jyx2.ResourceManagement;
 
 public class AudioManager
 {
+    private const int SfxPoolSize = 12;
+    private static readonly AudioSource[] _sfxPool = new AudioSource[SfxPoolSize];
+    private static int _sfxPoolIndex = 0;
+    private static readonly Dictionary<string, AudioClip> _sfxCache = new Dictionary<string, AudioClip>();
+    private static string _currentBgmPath;
+
     //JYX2
     public static void PlayMusic(int id)
     {
@@ -28,6 +35,7 @@ public class AudioManager
         Init();
         if (audioClip != bgmAudioSource.clip)
         {
+            _currentBgmPath = null;
             bgmAudioSource.clip = audioClip;
             bgmAudioSource.Play();
         }
@@ -36,6 +44,7 @@ public class AudioManager
     public static void StopMusic()
     {
         Init();
+        _currentBgmPath = null;
         if (bgmAudioSource != null)
         {
             bgmAudioSource.Stop();
@@ -45,7 +54,12 @@ public class AudioManager
     public static async UniTask PlayMusicAtPath(string path)
     {
         Init();
-        if (path == null)
+        if (string.IsNullOrEmpty(path))
+        {
+            return;
+        }
+
+        if (_currentBgmPath == path && bgmAudioSource.isPlaying)
         {
             return;
         }
@@ -54,11 +68,13 @@ public class AudioManager
 
         if (audioClip != null)
         {
+            _currentBgmPath = path;
             bgmAudioSource.clip = audioClip;
             bgmAudioSource.Play();
         }
     }
 
+    private static GameObject _audioRoot = null;
     private static AudioSource _bgmAudioSource = null;
 
     private static AudioSource bgmAudioSource
@@ -67,9 +83,9 @@ public class AudioManager
         {
             if (_bgmAudioSource == null)
             {
-                GameObject obj = new GameObject("[AudioManager]");
-                GameObject.DontDestroyOnLoad(obj);
-                _bgmAudioSource = obj.AddComponent<AudioSource>();
+                _audioRoot = new GameObject("[AudioManager]");
+                GameObject.DontDestroyOnLoad(_audioRoot);
+                _bgmAudioSource = _audioRoot.AddComponent<AudioSource>();
                 _bgmAudioSource.loop = true;
             }
 
@@ -97,18 +113,48 @@ public class AudioManager
         return bgmAudioSource.clip;
     }
 
+    private static AudioSource GetNextSfxSource()
+    {
+        var _ = bgmAudioSource; // ensure _audioRoot exists
+        var src = _sfxPool[_sfxPoolIndex];
+        if (src == null)
+        {
+            var child = new GameObject($"SfxSource_{_sfxPoolIndex}");
+            child.transform.SetParent(_audioRoot.transform, false);
+            src = child.AddComponent<AudioSource>();
+            src.playOnAwake = false;
+            src.spatialBlend = 0f;
+            _sfxPool[_sfxPoolIndex] = src;
+        }
+        _sfxPoolIndex = (_sfxPoolIndex + 1) % SfxPoolSize;
+        return src;
+    }
+
     public static void PlayClipAtPoint(AudioClip clip, Vector3 position)
     {
+        if (clip == null) return;
         Init();
-        var soundEffectVolume = GameSettingManager.settings[GameSettingManager.Catalog.SoundEffect];
-        AudioSource.PlayClipAtPoint(clip, position, (float)soundEffectVolume);
+        var soundEffectVolume = (float)GameSettingManager.settings[GameSettingManager.Catalog.SoundEffect];
+        var src = GetNextSfxSource();
+        src.transform.position = position;
+        src.PlayOneShot(clip, soundEffectVolume);
     }
 
     public static async UniTask PlayClipAtPoint(string path, Vector3 position)
     {
+        if (string.IsNullOrEmpty(path)) return;
         Init();
-        var soundEffectVolume = GameSettingManager.settings[GameSettingManager.Catalog.SoundEffect];
-        var clip = await ResLoader.LoadAsset<AudioClip>(path);
-        AudioSource.PlayClipAtPoint(clip, position, (float)soundEffectVolume);
+        if (!_sfxCache.TryGetValue(path, out var clip) || clip == null)
+        {
+            clip = await ResLoader.LoadAsset<AudioClip>(path);
+            if (clip != null)
+            {
+                _sfxCache[path] = clip;
+            }
+        }
+        if (clip != null)
+        {
+            PlayClipAtPoint(clip, position);
+        }
     }
 }

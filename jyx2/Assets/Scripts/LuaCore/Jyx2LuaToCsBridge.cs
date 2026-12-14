@@ -559,6 +559,8 @@ namespace Jyx2
 
         public static void LuaToCsBridgeDispose()
         {
+            cs_await?.Dispose();
+            cs_calllua?.Dispose();
             cs_await = null;
             cs_calllua = null;
             LuaConfigToCsDispose();

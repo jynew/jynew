@@ -323,10 +323,11 @@ namespace Jyx2
 				list.Add(new BattleBlockVector() { X = xx, Y = yy });
 				visited.Add(blockHash);
 
-				foreach (var b in GetNearBlocks(xx, yy))
+				for (int i = 0; i < 4; ++i)
 				{
-					int x2 = b.X;
-					int y2 = b.Y;
+					int x2 = xx + dx[i];
+					int y2 = yy + dy[i];
+					if (x2 < 0 || x2 >= MOVEBLOCK_MAX_X || y2 < 0 || y2 >= MOVEBLOCK_MAX_Y) continue;
 					int dcost = 1;
 
 					//if (Exists != null && !Exists(x2, y2)) continue;
@@ -354,10 +355,10 @@ namespace Jyx2
 			var rst = new List<MoveSearchHelper>();
 			if (sx == tx && sy == ty) return rst;
 
-			var visited = new HashSet<string>();
+			var visited = new HashSet<int>();
 			Queue<MoveSearchHelper> queue = new Queue<MoveSearchHelper>();
 			queue.Enqueue(new MoveSearchHelper() { X = sx, Y = sy });
-			visited.Add($"{sx}_{sy}");
+			visited.Add(GetBlockHash(sx, sy));
 
 			while (queue.Count > 0)
 			{
@@ -376,19 +377,19 @@ namespace Jyx2
 					return rst;
 				}
 
-				var nearBlocks = GetNearBlocks(xx, yy);
-				foreach (var b in nearBlocks)
+				for (int i = 0; i < 4; ++i)
 				{
-					int x2 = b.X;
-					int y2 = b.Y;
+					int x2 = xx + dx[i];
+					int y2 = yy + dy[i];
+					if (x2 < 0 || x2 >= MOVEBLOCK_MAX_X || y2 < 0 || y2 >= MOVEBLOCK_MAX_Y) continue;
 
 					if (Exists != null && !Exists(x2, y2)) continue;
 					if (!ignoreRole && HasRole != null && HasRole(x2, y2) && (x2 != tx || y2 != ty)) continue;
 
-					if (visited.Contains($"{x2}_{y2}")) continue;
+					int hash = GetBlockHash(x2, y2);
+					if (!visited.Add(hash)) continue;
 
 					queue.Enqueue(new MoveSearchHelper() { X = x2, Y = y2, front = node });
-					visited.Add($"{x2}_{y2}");
 				}
 			}
 
@@ -427,11 +428,11 @@ namespace Jyx2
 					Inaccessible = currentNode.Inaccessible
 				});
 
-				var nearBlocks = GetNearBlocks(xx, yy);
-				foreach (var b in nearBlocks)
+				for (int i = 0; i < 4; ++i)
 				{
-					int x2 = b.X;
-					int y2 = b.Y;
+					int x2 = xx + dx[i];
+					int y2 = yy + dy[i];
+					if (x2 < 0 || x2 >= MOVEBLOCK_MAX_X || y2 < 0 || y2 >= MOVEBLOCK_MAX_Y) continue;
 					int dcost = 1;
 
 					bool isNodeObstacled = !ignoreRole && HasRole != null && HasRole(x2, y2);
@@ -440,8 +441,8 @@ namespace Jyx2
 					if (isNodeNotExisted || isNodeObstacled)
 						continue;
 
-
-					if (cost + dcost <= mobility && !visited.Contains(GetBlockHash(x2, y2)))
+					int hash = GetBlockHash(x2, y2);
+					if (cost + dcost <= mobility && visited.Add(hash))
 					{
 						MoveSearchHelper node = new MoveSearchHelper()
 						{
@@ -452,7 +453,6 @@ namespace Jyx2
 						};
 
 						searchQueue.Enqueue(node);
-						visited.Add(GetBlockHash(x2, y2));
 					}
 				}
 			}

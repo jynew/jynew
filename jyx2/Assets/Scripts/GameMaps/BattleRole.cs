@@ -65,6 +65,9 @@ public class BattleRole : Jyx2AnimationBattleRole
     /// </summary>
     private GameObject m_CurrentWeapon { get; set; } = null;
 
+    private readonly Dictionary<ModelAsset.WeaponPartType, GameObject> _cachedWeapons =
+        new Dictionary<ModelAsset.WeaponPartType, GameObject>();
+
     /// <summary>
     /// 是否关键角色
     /// 如果是关键角色则死亡后只会眩晕？(如果这样的话眩晕还存在逻辑问题，目前角色死亡会立刻判定死亡)
@@ -300,24 +303,34 @@ public class BattleRole : Jyx2AnimationBattleRole
 
         if (weaponCode == 0)
             return;
-        if(modelAsset == null) return;
-        
+        if (modelAsset == null) return;
+
         var weapon = modelAsset.GetWeaponPart(weaponCode);
-        if(weapon == null) return;
-        if(weapon.m_PartView == null) return;
+        if (weapon == null) return;
+        if (weapon.m_PartView == null) return;
+
+        if (_cachedWeapons.TryGetValue(weaponCode, out var cachedWeapon) && cachedWeapon != null)
+        {
+            cachedWeapon.SetActive(true);
+            m_CurrentWeapon = cachedWeapon;
+            return;
+        }
 
         m_CurrentWeapon = Instantiate(weapon.m_PartView);
         var parent = UnityTools.DeepFindChild(transform, weapon.m_BindBone);
-        if(parent != null)
+        if (parent != null)
         {
             m_CurrentWeapon.transform.SetParent(parent.transform);
             m_CurrentWeapon.transform.localScale = weapon.m_OffsetScale;
             m_CurrentWeapon.transform.localPosition = weapon.m_OffsetPosition;
             m_CurrentWeapon.transform.localRotation = Quaternion.Euler(weapon.m_OffsetRotation);
+            _cachedWeapons[weaponCode] = m_CurrentWeapon;
         }
         else
         {
             Debug.LogError("武器挂载到了不存在的节点：" + weapon.m_BindBone);
+            Destroy(m_CurrentWeapon);
+            m_CurrentWeapon = null;
         }
     }
 
@@ -326,9 +339,10 @@ public class BattleRole : Jyx2AnimationBattleRole
     /// </summary>
     void UnMountCurrentWeapon()
     {
-        if(m_CurrentWeapon == null) return;
-        
-        m_CurrentWeapon.transform.localScale = Vector3.zero;
+        if (m_CurrentWeapon == null) return;
+
+        m_CurrentWeapon.SetActive(false);
+        m_CurrentWeapon = null;
     }
 
     /// <summary>

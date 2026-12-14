@@ -400,7 +400,7 @@
 		{
 			if (Font == null)
 			{
-				Font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+				Font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
 			}
 
 			if (FontTMPro == null)

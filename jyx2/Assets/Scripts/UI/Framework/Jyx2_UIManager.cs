@@ -362,12 +362,18 @@ public class Jyx2_UIManager : MonoBehaviour
         m_PopUIs.Clear();
     }
 
+    private Canvas _cachedCanvas;
+    private Camera _cachedMainCamera;
+
     public Camera GetUICamera() 
     {
-        Canvas canvas = GetComponent<Canvas>();
-        if (canvas.worldCamera)
-            return canvas.worldCamera;
-        return Camera.main;
+        if (_cachedCanvas == null)
+            _cachedCanvas = GetComponent<Canvas>();
+        if (_cachedCanvas != null && _cachedCanvas.worldCamera != null)
+            return _cachedCanvas.worldCamera;
+        if (_cachedMainCamera == null)
+            _cachedMainCamera = Camera.main;
+        return _cachedMainCamera;
     }
 
     public T GetUI<T>() where T : Jyx2_UIBase

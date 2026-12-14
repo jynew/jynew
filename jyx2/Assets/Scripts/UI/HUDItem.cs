@@ -48,6 +48,7 @@ public class HUDItem : MonoBehaviour
     }
 
     int preHp = -1;
+    private Vector3 _lastScreenPos = new Vector3(float.MinValue, float.MinValue, float.MinValue);
     private void Update()
     {
         if (currentRole == null)
@@ -102,12 +103,21 @@ public class HUDItem : MonoBehaviour
     {
         if (IsRoleNotValid)
             return;
-        rectTrans.position = Jyx2_UIManager.Instance.GetUICamera().WorldToScreenPoint(currentRole.View.transform.position);
+        var uiCam = Jyx2_UIManager.Instance.GetUICamera();
+        if (uiCam == null)
+            return;
+        Vector3 screenPos = uiCam.WorldToScreenPoint(currentRole.View.transform.position);
+        if ((screenPos - _lastScreenPos).sqrMagnitude >= 0.25f)
+        {
+            _lastScreenPos = screenPos;
+            rectTrans.position = screenPos;
+        }
     }
 
     private void OnDisable()
     {
         currentRole = null;
         preHp = -1;
+        _lastScreenPos = new Vector3(float.MinValue, float.MinValue, float.MinValue);
     }
 }

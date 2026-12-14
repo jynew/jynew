@@ -388,17 +388,19 @@ public class BattleboxManager : MonoBehaviour
             BattlePos = bPos,
             WorldPos = pos,
             gameObject = obj.gameObject,
+            CachedRenderer = obj.DecalRenderer,
             BoxBlock = boxBlock
         };
 
         if (initRangeBlocks)
         {
             _rangeLayerBlocks.Add(bbd);
-            obj.DecalRenderer.material.SetColor("_TintColor", new Color(0, 0, 1, BATTLEBLOCK_DECAL_ALPHA));
+            bbd.SetTintColor(new Color(0, 0, 1, BATTLEBLOCK_DECAL_ALPHA));
         }
         else
         {
-            _battleBlocks.Add(bbd);    
+            _battleBlocks.Add(bbd);
+            bbd.SetTintColor(c);
         }
     }
 
@@ -511,7 +513,7 @@ public class BattleboxManager : MonoBehaviour
 
 	private void setBlockColor(Color color, BattleBlockData block)
 	{
-		block.gameObject.GetComponent<EasyDecal>().DecalRenderer.material.SetColor("_TintColor", color);
+		block.SetTintColor(color);
 	}
 
     public void SetBlockInaccessible(BattleBlockData block)

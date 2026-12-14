@@ -29,6 +29,8 @@ namespace Jyx2
 
         public AnimationClip _Idle;//在editor面板中选择动画对象
         public AnimationClip _Move;
+        private Camera _mainCamera;
+        private AnimationClip _lastPlayedClip;
 
         private void Awake()
         {
@@ -84,7 +86,8 @@ namespace Jyx2
             
             Vector3 forward = Vector3.zero;
             //尝试只使用摄像机的朝向来操作角色移动
-            forward = Camera.main.transform.forward;
+            if (_mainCamera == null) _mainCamera = Camera.main;
+            forward = _mainCamera != null ? _mainCamera.transform.forward : transform.forward;
             forward.y = 0;
             forward.Normalize();
 
@@ -158,7 +161,11 @@ namespace Jyx2
         private float _bigmapIdleTimeCount = 0;
         private const float BIG_MAP_IDLE_TIME = 7f;
         private bool _playingBigMapIdle = false;
-        private void OnClipEnd() => _playingBigMapIdle = false;
+        private void OnClipEnd()
+        {
+            _playingBigMapIdle = false;
+            _lastPlayedClip = null;
+        }
 
         private void Update()
         {
@@ -171,8 +178,14 @@ namespace Jyx2
             if (IsRunning)//如果在跑步就重置
             {
                 _bigmapIdleTimeCount = 0;
-                _playingBigMapIdle = false;
+                if (_playingBigMapIdle)
+                {
+                    _playingBigMapIdle = false;
+                    _lastPlayedClip = null;
+                }
             }
+
+            if (m_Animancer == null) return;
 
             if (_bigmapIdleTimeCount > BIG_MAP_IDLE_TIME)
             {
@@ -181,11 +194,19 @@ namespace Jyx2
                 var state = m_Animancer.Play(clip, 0.25f);
                 state.Events.OnEnd = OnClipEnd;
                 _playingBigMapIdle = true;
+                _lastPlayedClip = clip;
                 return;
             }
 
             if (!_playingBigMapIdle)
-                m_Animancer.Play(IsRunning ? _Move : _Idle, 0.25f);
+            {
+                var targetClip = IsRunning ? _Move : _Idle;
+                if (targetClip != null && targetClip != _lastPlayedClip)
+                {
+                    _lastPlayedClip = targetClip;
+                    m_Animancer.Play(targetClip, 0.25f);
+                }
+            }
         }
     }
 }

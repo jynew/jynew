@@ -162,16 +162,23 @@ namespace Jyx2.ResourceManagement
             {
                 return await LoadAssetsInEditor<T>(prefix);
             }
-            
-            List<T> rst = new List<T>();
+
+            string normalizedPrefix = prefix.ToLower();
+            var tasks = new List<UniTask<Object>>();
             foreach (var kv in _assetsMap)
             {
-                if (!kv.Key.StartsWith(prefix.ToLower())) continue;
+                if (!kv.Key.StartsWith(normalizedPrefix)) continue;
 
                 var ab = kv.Value;
                 var assetBundle = _modAssets[ab.Item1];
-                var ret = await assetBundle.LoadAssetAsync<T>(ab.Item2);
-                if (ret is T o)
+                tasks.Add(assetBundle.LoadAssetAsync<T>(ab.Item2).ToUniTask());
+            }
+
+            var loaded = await UniTask.WhenAll(tasks);
+            List<T> rst = new List<T>(loaded.Length);
+            for (int i = 0; i < loaded.Length; i++)
+            {
+                if (loaded[i] is T o)
                 {
                     rst.Add(o);
                 }
@@ -291,31 +298,28 @@ namespace Jyx2.ResourceManagement
         }
 
         #if UNITY_EDITOR
-        private static T[] LoadAllAssetsInEditor<T>(string path)
+        private static T[] LoadAllAssetsInEditor<T>(string path) where T : Object
         {
-            if (!Directory.Exists(path)) return new T[0];
-            ArrayList al = new ArrayList();
-            
+            if (!Directory.Exists(path)) return Array.Empty<T>();
+            List<T> list = new List<T>();
+
             string[] fileEntries = Directory.GetFiles(path);
             foreach (string fileName in fileEntries)
             {
+                if (fileName.EndsWith(".meta", StringComparison.OrdinalIgnoreCase)) continue;
                 int index = fileName.LastIndexOf("/");
                 string localPath = path;
 
                 if (index > 0)
                     localPath += fileName.Substring(index);
 
-                Object t = AssetDatabase.LoadAssetAtPath(localPath, typeof(T));
+                T t = AssetDatabase.LoadAssetAtPath<T>(localPath);
 
                 if (t != null)
-                    al.Add(t);
+                    list.Add(t);
             }
 
-            T[] result = new T[al.Count];
-            for (int i = 0; i < al.Count; i++)
-                result[i] = (T) al[i];
-
-            return result;
+            return list.ToArray();
         }
         #endif
 

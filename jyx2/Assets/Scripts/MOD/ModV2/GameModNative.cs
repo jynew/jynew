@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.IO;
 using Cysharp.Threading.Tasks;
 using Sirenix.Utilities;
-using UnityEditor;
 using UnityEngine;
 using UnityEngine.Networking;
 using Tools = Jyx2.Middleware.Tools;

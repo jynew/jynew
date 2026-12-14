@@ -19,30 +19,33 @@ namespace Jyx2
 {
     public class DissolveByCamera : MonoBehaviour
     {
+        private static readonly int PlayerPosId = Shader.PropertyToID("_PlayerPos");
         private GameObject Player;
+        private float _nextFindTime = 0f;
+        private Vector3 _lastPos = new Vector3(float.MinValue, float.MinValue, float.MinValue);
 
-        [HideInInspector]
-        private Material[] Mats;
-
-        void Start()
-        {
-        }
-
-        void FixedUpdate()
+        void LateUpdate()
         {
             TrySetPlayer();
         }
 
         void TrySetPlayer()
         {
-            if(Player == null)
+            if (Player == null)
             {
+                if (Time.unscaledTime < _nextFindTime) return;
+                _nextFindTime = Time.unscaledTime + 0.5f;
                 var p = RoleHelper.FindPlayer();
                 if (p == null) return;
                 Player = p.gameObject;
             }
 
-            Shader.SetGlobalVector("_PlayerPos", Player.transform.position);
+            Vector3 pos = Player.transform.position;
+            if ((pos - _lastPos).sqrMagnitude > 0.0001f)
+            {
+                _lastPos = pos;
+                Shader.SetGlobalVector(PlayerPosId, pos);
+            }
         }
 
     }

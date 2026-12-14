@@ -19,7 +19,7 @@ public class TheEnd : Jyx2_UIBase
     private Vector3 i;
 
     // Update is called once per frame
-    public override void Update()
+    private void Update()
     {
         if (phase == 1)
         {

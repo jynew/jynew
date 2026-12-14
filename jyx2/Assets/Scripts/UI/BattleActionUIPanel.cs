@@ -161,9 +161,8 @@ public partial class BattleActionUIPanel : Jyx2_UIBase
 
 	private BattleBlockData _lastHitRangeOverBlock = null;
 
-	public override void Update()
+	private void Update()
 	{
-		base.Update();
 
 		//显示当前攻击范围
 		ShowSkillCastHitRange();

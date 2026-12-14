@@ -33,47 +33,89 @@ public partial class MainUIPanel : Jyx2_UIBase
 	});
 
 
-	private StringBuilder coordinateBuilder = new StringBuilder();
+	private StringBuilder coordinateBuilder = new StringBuilder(32);
+	private bool _hasCompassFlag = false;
+	private float _nextCompassFlagCheckTime = 0f;
+	private bool _lastCompassVisible = false;
+	private bool _hasLastCompassData = false;
+	private bool _lastOnBoat = false;
+	private int _lastPx, _lastPz, _lastBx, _lastBz;
 
-	public override void Update()
+	private void Update()
 	{
-		base.Update();
+		float now = Time.unscaledTime;
+		if (now >= _nextCompassFlagCheckTime)
+		{
+			_nextCompassFlagCheckTime = now + 0.5f;
+			_hasCompassFlag = Jyx2LuaBridge.jyx2_GetFlagInt("获得罗盘") == 1;
+		}
 
-		ShowCompass(Jyx2LuaBridge.jyx2_GetFlagInt("获得罗盘") == 1);
+		ShowCompass(_hasCompassFlag);
 	}
 
 	public void ShowCompass(bool flag)
 	{
-		ComassText_Text.gameObject.SetActive(LevelMaster.IsInWorldMap && flag);
-		if (ComassText_Text.gameObject.activeSelf)
+		bool visible = LevelMaster.IsInWorldMap && flag;
+		if (visible != _lastCompassVisible || ComassText_Text.gameObject.activeSelf != visible)
 		{
-			var player = LevelMaster.Instance.GetPlayer();
-			if (player == null)
+			_lastCompassVisible = visible;
+			ComassText_Text.gameObject.SetActive(visible);
+			if (!visible)
+			{
+				_hasLastCompassData = false;
 				return;
-			coordinateBuilder.Clear();
-
-			var playerPosition = player.transform.position;
-
-			if (!player.IsOnBoat)
-			{
-				coordinateBuilder.AppendFormat("人({0},{1})", Mathf.Floor(playerPosition.z),
-					Mathf.Floor(playerPosition.x));
-				var boatPosition = player.GetBoatPosition();
-				coordinateBuilder.AppendFormat(" 船({0},{1})", Mathf.Round(boatPosition.z), Mathf.Round(boatPosition.x));
 			}
-			else
-			{
-				coordinateBuilder.AppendFormat("船({0},{1})", Mathf.Floor(playerPosition.z),
-					Mathf.Floor(playerPosition.x));
-			}
-
-			ComassText_Text.text = coordinateBuilder.ToString();
 		}
+
+		if (!visible) return;
+
+		var player = LevelMaster.Instance.GetPlayer();
+		if (player == null)
+			return;
+
+		var playerPosition = player.transform.position;
+		int px = Mathf.FloorToInt(playerPosition.x);
+		int pz = Mathf.FloorToInt(playerPosition.z);
+		bool onBoat = player.IsOnBoat;
+		int bx = 0, bz = 0;
+		if (!onBoat)
+		{
+			var boatPosition = player.GetBoatPosition();
+			bx = Mathf.RoundToInt(boatPosition.x);
+			bz = Mathf.RoundToInt(boatPosition.z);
+		}
+
+		if (_hasLastCompassData && onBoat == _lastOnBoat && px == _lastPx && pz == _lastPz && (onBoat || (bx == _lastBx && bz == _lastBz)))
+		{
+			return;
+		}
+
+		_hasLastCompassData = true;
+		_lastOnBoat = onBoat;
+		_lastPx = px;
+		_lastPz = pz;
+		_lastBx = bx;
+		_lastBz = bz;
+
+		coordinateBuilder.Clear();
+		if (!onBoat)
+		{
+			coordinateBuilder.Append("人(").Append(pz).Append(',').Append(px).Append(") 船(").Append(bz).Append(',').Append(bx).Append(')');
+		}
+		else
+		{
+			coordinateBuilder.Append("船(").Append(pz).Append(',').Append(px).Append(')');
+		}
+
+		ComassText_Text.text = coordinateBuilder.ToString();
 	}
 
 	protected override void OnShowPanel(params object[] allParams)
 	{
 		base.OnShowPanel(allParams);
+		_hasCompassFlag = Jyx2LuaBridge.jyx2_GetFlagInt("获得罗盘") == 1;
+		_nextCompassFlagCheckTime = Time.unscaledTime + 0.5f;
+		_hasLastCompassData = false;
 		RefreshNameMapName();
 		RefreshDynamic();
 	}

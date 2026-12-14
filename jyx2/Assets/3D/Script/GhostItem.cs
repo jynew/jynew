@@ -5,26 +5,43 @@ namespace SkillEffect
 {
     public class GhostItem : MonoBehaviour
     {
+        private static readonly int RimColorId = Shader.PropertyToID("_RimColor");
+
         //持续时间
         public float duration;
         //销毁时间
         public float deleteTime;
 
         public MeshRenderer meshRenderer;
+        public Mesh bakedMesh;
+        public Color baseColor;
+        public Action<GhostItem> onRecycle;
+        private MaterialPropertyBlock _mpb;
 
         void Update()
         {
             float tempTime = deleteTime - Time.time;
             if (tempTime <= 0)
-            {//到时间就销毁
-                GameObject.Destroy(this.gameObject);
+            {//到时间就回收或销毁
+                if (onRecycle != null)
+                {
+                    onRecycle(this);
+                }
+                else
+                {
+                    if (bakedMesh != null) Destroy(bakedMesh);
+                    GameObject.Destroy(this.gameObject);
+                }
             }
-            else if (meshRenderer.material)
+            else if (meshRenderer != null && duration > 0f)
             {
-                float rate = tempTime / duration;//计算生命周期的比例
-                Color cal = meshRenderer.material.GetColor("_RimColor");
-                cal.a *= rate;//设置透明通道
-                meshRenderer.material.SetColor("_RimColor", cal);
+                if (_mpb == null) _mpb = new MaterialPropertyBlock();
+                float rate = Mathf.Clamp01(tempTime / duration);
+                Color cal = baseColor;
+                cal.a *= rate;
+                meshRenderer.GetPropertyBlock(_mpb);
+                _mpb.SetColor(RimColorId, cal);
+                meshRenderer.SetPropertyBlock(_mpb);
             }
 
         }

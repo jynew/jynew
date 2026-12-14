@@ -14,7 +14,6 @@ using IFix;
 using Jyx2.Middleware;
 using UnityEngine;
 using UniRx;
-using NUnit.Framework;
 using Random = UnityEngine.Random;
 using XLua;
 
@@ -92,7 +91,7 @@ namespace Jyx2
 
             if (_data == null)
             {
-                Assert.Fail("无法获取角色配置，配置不存在，Id:" + Key);
+                Debug.LogError("无法获取角色配置，配置不存在，Id:" + Key);
             }
 
             //初始化武功列表，只有武功数量为0时才需要初始化

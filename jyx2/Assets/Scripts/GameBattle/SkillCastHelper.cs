@@ -19,7 +19,6 @@ using Jyx2.Middleware;
 
 using SkillEffect;
 using UniRx;
-using UnityEditor;
 using UnityEngine;
 
 
@@ -142,39 +141,87 @@ namespace Jyx2
         /// <param name="time"></param>
         /// <param name="parent"></param>
         /// <param name="callback"></param>
+        private static readonly Dictionary<int, Queue<GameObject>> _vfxPool = new Dictionary<int, Queue<GameObject>>();
+        private const int MaxVfxPoolPerPrefab = 32;
+
+        private static GameObject RentVfx(GameObject prefab)
+        {
+            int key = prefab.GetInstanceID();
+            if (_vfxPool.TryGetValue(key, out var queue))
+            {
+                while (queue.Count > 0)
+                {
+                    var pooled = queue.Dequeue();
+                    if (pooled != null)
+                    {
+                        pooled.SetActive(true);
+                        return pooled;
+                    }
+                }
+            }
+            return GameObject.Instantiate(prefab);
+        }
+
+        private static void ReturnVfx(int prefabKey, GameObject obj)
+        {
+            if (obj == null) return;
+            obj.SetActive(false);
+            if (!_vfxPool.TryGetValue(prefabKey, out var queue))
+            {
+                queue = new Queue<GameObject>();
+                _vfxPool[prefabKey] = queue;
+            }
+            if (queue.Count < MaxVfxPoolPerPrefab)
+            {
+                queue.Enqueue(obj);
+            }
+            else
+            {
+                GameObject.Destroy(obj);
+            }
+        }
+
         private void CastEffectAndWaitSkill(GameObject pre, float time, Transform parent, Vector3 offset, float scale, Action callback = null)
         {
-            if (pre == null) return;
-            if (time == 0) time = 2f; //jyx2 修复有的特效无法获取时长的问题
+            if (pre == null || parent == null) return;
+            if (time <= 0f) time = 2f; //jyx2 修复有的特效无法获取时长的问题
 
-            GameObject obj = GameObject.Instantiate(pre);
+            int prefabKey = pre.GetInstanceID();
+            GameObject obj = RentVfx(pre);
             obj.transform.rotation = parent.rotation;
             obj.transform.position = parent.position + offset;
 
             var rotator = obj.GetComponent<RotateBlockParticles>();
-            if(rotator != null)
+            if (rotator != null)
             {
                 rotator.AdjustRotation(Source.transform, parent);
             }
 
             if (Math.Abs(scale - 1) > 0.001)
             {
-                var scaleComponent = obj.AddComponent<ScaleParticles>();
+                var scaleComponent = obj.GetComponent<ScaleParticles>();
+                if (scaleComponent == null) scaleComponent = obj.AddComponent<ScaleParticles>();
                 scaleComponent.ScaleSize = scale;
             }
-            
+
             //修复：将所有的技能特效LOOPING去掉
-            foreach (var p in obj.GetComponentsInChildren<ParticleSystem>())
+            var particles = obj.GetComponentsInChildren<ParticleSystem>(true);
+            for (int i = 0; i < particles.Length; i++)
             {
-                if (!p.main.loop) continue;
-                var m = p.main;
-                m.loop = true;
+                var p = particles[i];
+                if (p.main.loop)
+                {
+                    var m = p.main;
+                    m.loop = false;
+                }
+                p.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                p.Play(true);
             }
-            
+
             Observable.Timer(TimeSpan.FromSeconds(time))
             .Subscribe(ms =>
             {
-                GameObject.Destroy(obj);
+                ReturnVfx(prefabKey, obj);
                 callback?.Invoke();
             });
         }

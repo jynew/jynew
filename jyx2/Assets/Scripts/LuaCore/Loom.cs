@@ -160,12 +160,18 @@ public class Loom : MonoBehaviour
 
         if (_delayed.Count > 0)
         {
+            float now = Time.time;
             lock (_delayed)
             {
                 _currentDelayed.Clear();
-                _currentDelayed.AddRange(_delayed.Where(d => d.time <= Time.time));
-                if(_currentDelayed.Count > 0)
-                    _delayed.RemoveAll(d => d.time <= Time.time);
+                for (int i = _delayed.Count - 1; i >= 0; i--)
+                {
+                    if (_delayed[i].time <= now)
+                    {
+                        _currentDelayed.Add(_delayed[i]);
+                        _delayed.RemoveAt(i);
+                    }
+                }
             }
 
             for (int i = 0; i < _currentDelayed.Count; i++)

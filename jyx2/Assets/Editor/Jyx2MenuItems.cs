@@ -3,7 +3,6 @@ using System.IO;
 using System.Net;
 using System.Threading;
 using CSObjectWrapEditor;
-using DG.DemiLib;
 using Jyx2.MOD;
 using UnityEngine;
 using UnityEditor;
@@ -28,12 +27,6 @@ namespace Jyx2Editor
         private static void OpenAllModels()
         {
             SceneHelper.StartScene("Assets/3D/AllModels.unity");
-        }
-
-        [MenuItem("项目快速导航/游戏事件脚本/蓝图脚本")]
-        private static void OpenEventsGraphMenu()
-        {
-            NavigateToPath("Assets/BuildSource/EventsGraph/README.txt");
         }
 
         [MenuItem("项目快速导航/游戏事件脚本/lua脚本")]

@@ -1595,7 +1595,11 @@ namespace XLua
         public int callbackOrder { get { return 0; } }
         public void OnPostBuildPlayerScriptDLLs(BuildReport report)
         {
+#if UNITY_2022_1_OR_NEWER
+            var dir = Path.GetDirectoryName(report.GetFiles().Single(file => file.path.EndsWith("Assembly-CSharp.dll")).path);
+#else
             var dir = Path.GetDirectoryName(report.files.Single(file => file.path.EndsWith("Assembly-CSharp.dll")).path);
+#endif
             Hotfix.HotfixInject(dir);
         }
     }

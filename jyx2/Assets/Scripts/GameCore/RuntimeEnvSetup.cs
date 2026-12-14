@@ -9,7 +9,6 @@ using Jyx2.MOD;
 using Jyx2.MOD.ModV2;
 using Jyx2.ResourceManagement;
 using MOD.UI;
-using UnityEditor;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 

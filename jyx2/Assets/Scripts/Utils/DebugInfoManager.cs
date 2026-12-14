@@ -43,8 +43,9 @@ public class DebugInfoManager : MonoBehaviour
             fps = (float)(frames / (timeNow - lastInterval));
             frames = 0;
             lastInterval = timeNow;
+            if (m_FpsText != null)
+                m_FpsText.text = string.Format("FPS={0:f2}", fps);
         }
-        m_FpsText.text = string.Format("FPS={0:f2}", fps);
     }
 
     // Update is called once per frame

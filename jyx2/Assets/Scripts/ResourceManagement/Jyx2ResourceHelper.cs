@@ -13,7 +13,6 @@ using System;
 using System.IO;
 using System.Threading.Tasks;
 using Cysharp.Threading.Tasks;
-using Jyx2.EventsGraph;
 using Jyx2.Middleware;
 using Jyx2.MOD.ModV2;
 using Jyx2.ResourceManagement;
@@ -38,9 +37,12 @@ namespace Jyx2
         
         public static async UniTask LoadAsync(this Image image, UniTask<Sprite> task)
         {
-            image.gameObject.SetActive(false);
-            image.sprite = await task;
-            image.gameObject.SetActive(true);
+            if (image == null) return;
+            image.enabled = false;
+            var sprite = await task;
+            if (image == null) return;
+            image.sprite = sprite;
+            image.enabled = sprite != null;
         }
     }
 }
@@ -154,13 +156,5 @@ public static class Jyx2ResourceHelper
     public static void ReleasePrefabInstance(GameObject obj)
     {
         Object.Destroy(obj);
-    }
-    
-
-    public static async UniTask<Jyx2NodeGraph> LoadEventGraph(string id)
-    {
-        string url = $"Assets/BuildSource/EventsGraph/{id}.asset";
-
-        return await ResLoader.LoadAsset<Jyx2NodeGraph>(url);
     }
 }

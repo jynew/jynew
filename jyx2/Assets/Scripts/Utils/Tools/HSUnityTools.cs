@@ -12,8 +12,9 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
+#if UNITY_EDITOR
 using UnityEditor;
-using Lean.Pool;
+#endif
 
 namespace Jyx2.Middleware
 {
@@ -112,7 +113,7 @@ namespace Jyx2.Middleware
         public static void SafeDestroyGameObject<T>(T obj) where T : MonoBehaviour
         {
             obj.gameObject.SetActive(false);
-            LeanPool.Despawn(obj.gameObject);
+            Destroy(obj.gameObject);
         }
 
         /// <summary>
@@ -124,7 +125,7 @@ namespace Jyx2.Middleware
         public static void SafeDestroyGameObject(GameObject obj)
         {
             obj.SetActive(false);
-            LeanPool.Despawn(obj);
+            Destroy(obj);
         }
 
         /// <summary>
@@ -138,13 +139,19 @@ namespace Jyx2.Middleware
             SafeDestroyGameObject(t.gameObject);
         }
 
+        private static PointerEventData _cachedPointerEventData;
+        private static readonly List<RaycastResult> _cachedRaycastResults = new List<RaycastResult>(8);
+
         public static bool IsPointerOverUIObject()
         {
-            PointerEventData eventDataCurrentPosition = new PointerEventData(EventSystem.current);
-            eventDataCurrentPosition.position = new Vector2(Input.mousePosition.x, Input.mousePosition.y);
-            List<RaycastResult> results = new List<RaycastResult>();
-            EventSystem.current.RaycastAll(eventDataCurrentPosition, results);
-            return results.Count > 0;
+            var eventSystem = EventSystem.current;
+            if (eventSystem == null) return false;
+            if (_cachedPointerEventData == null || _cachedPointerEventData.currentInputModule != eventSystem.currentInputModule)
+                _cachedPointerEventData = new PointerEventData(eventSystem);
+            _cachedPointerEventData.position = new Vector2(Input.mousePosition.x, Input.mousePosition.y);
+            _cachedRaycastResults.Clear();
+            eventSystem.RaycastAll(_cachedPointerEventData, _cachedRaycastResults);
+            return _cachedRaycastResults.Count > 0;
         }
 
         public static void ChangeLayersRecursively(Transform trans, string name)
