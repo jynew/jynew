@@ -22,12 +22,12 @@ const SKILL_ICON_COORDS: Record<SkillCategory, { x: number; y: number }> = {
 
 const SkillSpriteIcon: React.FC<{ category: SkillCategory }> = ({ category }) => {
   const pt = SKILL_ICON_COORDS[category] ?? SKILL_ICON_COORDS.quanzhang;
-  const scale = 44 / 69;
+  const scale = 36 / 69;
   return (
     <div
       style={{
-        width: 44,
-        height: 44,
+        width: 36,
+        height: 36,
         backgroundImage: `url(${getJyx2UiUrl('Jyx2UI/icons.png')})`,
         backgroundPosition: `${-pt.x * scale}px ${-pt.y * scale}px`,
         backgroundSize: `${1024 * scale}px ${1024 * scale}px`,
@@ -85,8 +85,8 @@ export const BattleHUD: React.FC = () => {
           </div>
         </div>
 
-        {/* Turn Order Strip */}
-        <div className="pointer-events-auto jyx2-frame-sm hidden max-w-xl items-center gap-2 overflow-x-auto px-3 py-1 md:flex">
+        {/* Turn Order Strip (1:1 BattleActionOrderPanel.prefab: 120x120 HeadItem + 轻功XX badge) */}
+        <div className="pointer-events-auto hidden max-w-2xl items-center gap-1.5 overflow-x-auto px-2 py-0.5 md:flex">
           {battle.turnOrder.map((uid, idx) => {
             const u = battle.units.find((x) => x.unitId === uid);
             if (!u || !u.alive) return null;
@@ -94,12 +94,8 @@ export const BattleHUD: React.FC = () => {
             return (
               <div
                 key={uid}
-                className={`flex shrink-0 items-center gap-1 px-1.5 py-0.5 text-xs ${
-                  isCur
-                    ? 'border border-[#FF9610] bg-[#ff9610]/20 text-[#FF9610]'
-                    : u.team === 'player'
-                      ? 'text-sky-200'
-                      : 'text-red-300'
+                className={`relative h-14 w-14 shrink-0 overflow-hidden bg-black/75 ${
+                  isCur ? 'jyx2-frame-active' : 'jyx2-frame-sm'
                 }`}
               >
                 <img
@@ -111,9 +107,15 @@ export const BattleHUD: React.FC = () => {
                     );
                   }}
                   alt={u.role.name}
-                  className="h-5 w-5 object-cover"
+                  className="h-full w-full object-cover"
                 />
-                <span className="jyx2-font">{u.role.name}</span>
+                <span
+                  className={`jyx2-font absolute inset-x-0 bottom-0 bg-black/75 text-center text-[10px] leading-tight ${
+                    isCur ? 'text-[#FF9610]' : u.team === 'player' ? 'text-sky-200' : 'text-red-300'
+                  }`}
+                >
+                  轻功{u.role.qinggong}
+                </span>
               </div>
             );
           })}
@@ -328,20 +330,20 @@ export const BattleHUD: React.FC = () => {
                       setShowItemsTray(false);
                       setBattleMode({ mode: 'skill', selectedSkillId: def.id });
                     }}
-                    className={`flex shrink-0 items-center gap-2 px-3 py-1 transition ${
+                    className={`flex h-24 w-24 shrink-0 flex-col items-center justify-center gap-0.5 px-1 py-0.5 transition ${
                       selected
-                        ? 'jyx2-frame-active'
+                        ? 'jyx2-frame-tile-active'
                         : canPay
-                          ? 'jyx2-frame-sm hover:brightness-125'
-                          : 'jyx2-frame-sm opacity-45'
+                          ? 'jyx2-frame-tile hover:brightness-125'
+                          : 'jyx2-frame-tile opacity-45'
                     }`}
                   >
                     <SkillSpriteIcon category={def.category} />
-                    <div className="jyx2-font text-left">
-                      <div className="text-base text-white">{def.name}</div>
-                      <div className="text-xs text-[#FF9610]">
-                        {sk.level}级 · {def.coverType}
-                      </div>
+                    <div className="jyx2-font line-clamp-1 text-center text-[13px] leading-tight text-white">
+                      {def.name}
+                    </div>
+                    <div className="jyx2-font text-[11px] leading-tight text-[#FF9610]">
+                      Lv{sk.level}
                     </div>
                   </button>
                 );

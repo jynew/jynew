@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Hammer, Volume2, VolumeX } from 'lucide-react';
+import { Hammer } from 'lucide-react';
 import { getJyx2UiUrl } from '../../assets/jyx2Assets';
 import {
   getAffectedCells,
@@ -44,12 +44,10 @@ export const GamePlayView: React.FC = () => {
     activeShopId,
     battleUi,
     pendingVfx,
-    audioMuted,
     screenDark,
     screenVignette,
     returnToEditorAfterTest,
     toasts,
-    toggleAudio,
     updatePlayerPos,
     interactWithTarget,
     triggerSceneEventById,
@@ -380,13 +378,13 @@ export const GamePlayView: React.FC = () => {
       {/* 1:1 MainUIPanel.prefab + InteractUIPanel.prefab (hidden during dialogue/shop/battle) */}
       {!battle && !dialogue && !activeShopId && (
         <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between">
-          {/* Top Bar */}
-          <div className="flex flex-wrap items-start justify-between gap-2">
+          {/* Top Bar matching MainUIPanel.prefab (flush Image-left & flush Image-right, only 侠客 / 背包 / 系统) */}
+          <div className="flex items-start justify-between">
             {/* Image-left: Protagonist Name (#FF9610) + Level + Exp + MapName (White) */}
             {lead && (
               <button
                 onClick={() => setModal('team')}
-                className="pointer-events-auto jyx2-frame-sm jyx2-font flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-1 text-left text-lg tracking-wider transition hover:brightness-110 md:text-xl"
+                className="pointer-events-auto jyx2-frame-sm jyx2-font flex flex-wrap items-center gap-x-5 gap-y-0.5 px-5 py-1.5 text-left text-xl tracking-wider transition hover:brightness-110 md:text-2xl"
               >
                 <span style={{ color: '#FF9610' }}>{lead.name}</span>
                 <span className="text-white">{lead.level}级</span>
@@ -397,8 +395,8 @@ export const GamePlayView: React.FC = () => {
               </button>
             )}
 
-            {/* Image-right: 侠客 / 背包 / 系统 + Audio */}
-            <div className="pointer-events-auto flex items-center">
+            {/* Image-right: 侠客 / 背包 / 系统 ONLY */}
+            <div className="pointer-events-auto flex items-start">
               {returnToEditorAfterTest && (
                 <button
                   onClick={returnToEditor}
@@ -410,7 +408,7 @@ export const GamePlayView: React.FC = () => {
                 </button>
               )}
 
-              <div className="jyx2-frame-sm jyx2-font flex items-center gap-5 px-5 py-1 text-lg tracking-widest md:text-xl">
+              <div className="jyx2-frame-sm jyx2-font flex items-center gap-7 px-6 py-1.5 text-xl tracking-widest md:text-2xl">
                 <button
                   onClick={() => setModal('team')}
                   className="transition hover:brightness-125"
@@ -431,13 +429,6 @@ export const GamePlayView: React.FC = () => {
                   style={{ color: '#FF9610' }}
                 >
                   系统
-                </button>
-                <button
-                  onClick={toggleAudio}
-                  className="text-stone-200 hover:text-[#FF9610]"
-                  title={audioMuted ? '开启音乐' : '静音'}
-                >
-                  {audioMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
                 </button>
               </div>
             </div>

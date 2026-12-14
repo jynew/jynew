@@ -1,7 +1,13 @@
 @import "tailwindcss";
 
 @font-face {
-  font-family: 'Jyx2Calligraphy';
+  font-family: 'Jyx2Font';
+  src: url('/assets/jyx2/fonts/font.ttf') format('truetype');
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Jyx2Lishu';
   src: url('/assets/jyx2/fonts/lishu.ttf') format('truetype');
   font-display: swap;
 }
@@ -23,49 +29,86 @@ body,
   margin: 0;
   padding: 0;
   overflow: hidden;
-  font-family: 'Jyx2Calligraphy', 'KaiTi', 'STKaiti', 'FangSong', 'Noto Serif SC', 'Microsoft YaHei', sans-serif;
+  font-family: 'Jyx2Font', 'LXGW WenKai', 'KaiTi', 'STKaiti', 'Microsoft YaHei', sans-serif;
 }
 
 .jyx2-font {
-  font-family: 'Jyx2Calligraphy', 'KaiTi', 'STKaiti', 'FangSong', 'Noto Serif SC', 'Microsoft YaHei', sans-serif;
+  font-family: 'Jyx2Font', 'LXGW WenKai', 'KaiTi', 'STKaiti', 'Microsoft YaHei', sans-serif;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.88);
+}
+
+.jyx2-font-lishu {
+  font-family: 'Jyx2Lishu', 'Jyx2Font', 'KaiTi', 'STKaiti', serif;
   text-shadow: 0 2px 3px rgba(0, 0, 0, 0.92);
 }
 
-/* Signature jyx2 notched 9-slice frame (image-kuangjy.png 52x56, border 27/25/27/25) */
+/* Signature jyx2 notched 9-slice frame (image-kuangjy.png 52x56, border 27/25/27/25).
+   No opaque rectangular background-color so the concave corner notches stay translucent and crisp. */
 .jyx2-frame {
   border-style: solid;
-  border-width: 14px;
+  border-width: 16px;
   border-color: transparent;
   border-image-source: url('/assets/jyx2/ui/Common/image-kuangjy.png');
   border-image-slice: 27 25 27 25 fill;
-  border-image-width: 14px;
+  border-image-width: 22px;
   border-image-repeat: stretch;
-  background-color: rgba(8, 9, 12, 0.42);
-  background-clip: padding-box;
+  background-color: transparent;
 }
 
 .jyx2-frame-sm {
   border-style: solid;
-  border-width: 10px;
+  border-width: 11px;
   border-color: transparent;
   border-image-source: url('/assets/jyx2/ui/Common/image-kuangjy.png');
   border-image-slice: 27 25 27 25 fill;
-  border-image-width: 10px;
+  border-image-width: 16px;
   border-image-repeat: stretch;
-  background-color: rgba(8, 9, 12, 0.42);
-  background-clip: padding-box;
+  background-color: transparent;
+}
+
+.jyx2-frame-outline {
+  border-style: solid;
+  border-width: 11px;
+  border-color: transparent;
+  border-image-source: url('/assets/jyx2/ui/Common/image-kuangjyol.png');
+  border-image-slice: 27 25 27 25;
+  border-image-width: 16px;
+  border-image-repeat: stretch;
+  background-color: transparent;
 }
 
 .jyx2-frame-active {
   border-style: solid;
-  border-width: 10px;
+  border-width: 11px;
   border-color: transparent;
-  border-image-source: url('/assets/jyx2/ui/Common/image-kuangjyol.png');
+  border-image-source: url('/assets/jyx2/ui/Common/image-kuangjy.png');
   border-image-slice: 27 25 27 25 fill;
-  border-image-width: 10px;
+  border-image-width: 16px;
   border-image-repeat: stretch;
-  background-color: rgba(160, 74, 8, 0.28);
-  background-clip: padding-box;
+  filter: drop-shadow(0 0 6px rgba(255, 180, 40, 0.65));
+}
+
+.jyx2-frame-tile {
+  border-style: solid;
+  border-width: 7px;
+  border-color: transparent;
+  border-image-source: url('/assets/jyx2/ui/Common/image-kuangjy.png');
+  border-image-slice: 27 25 27 25 fill;
+  border-image-width: 12px;
+  border-image-repeat: stretch;
+  background-color: transparent;
+}
+
+.jyx2-frame-tile-active {
+  border-style: solid;
+  border-width: 7px;
+  border-color: transparent;
+  border-image-source: url('/assets/jyx2/ui/Common/image-kuangjy.png');
+  border-image-slice: 27 25 27 25 fill;
+  border-image-width: 12px;
+  border-image-repeat: stretch;
+  background-color: transparent;
+  filter: drop-shadow(0 0 6px rgba(255, 180, 40, 0.7));
 }
 
 .jyx2-btn {
@@ -74,19 +117,18 @@ body,
   border-color: transparent;
   border-image-source: url('/assets/jyx2/ui/Common/image-kuangjy.png');
   border-image-slice: 27 25 27 25 fill;
-  border-image-width: 10px;
+  border-image-width: 16px;
   border-image-repeat: stretch;
-  background-color: rgba(10, 10, 14, 0.46);
-  background-clip: padding-box;
+  background-color: transparent;
   color: #ff9610;
-  font-family: 'Jyx2Calligraphy', 'KaiTi', 'STKaiti', 'FangSong', 'Noto Serif SC', 'Microsoft YaHei', sans-serif;
-  text-shadow: 0 2px 3px rgba(0, 0, 0, 0.92);
+  font-family: 'Jyx2Font', 'LXGW WenKai', 'KaiTi', 'STKaiti', 'Microsoft YaHei', sans-serif;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
   transition: filter 120ms ease, transform 120ms ease;
   cursor: pointer;
 }
 
 .jyx2-btn:hover:not(:disabled) {
-  filter: brightness(1.2);
+  filter: brightness(1.18);
 }
 
 .jyx2-btn:active:not(:disabled) {
@@ -114,13 +156,21 @@ body,
 .jyx2-slot {
   background-image: url('/assets/jyx2/ui/Common/bag-kuang.png');
   background-size: 100% 100%;
-  background-color: rgba(8, 9, 12, 0.55);
 }
 
 .jyx2-slot-on {
   background-image: url('/assets/jyx2/ui/Common/bag-kuang-on.png');
   background-size: 100% 100%;
-  background-color: rgba(45, 28, 8, 0.6);
+}
+
+.jyx2-role-card {
+  background-image: url('/assets/jyx2/ui/Common/bag-kuang-None.png');
+  background-size: 100% 100%;
+}
+
+.jyx2-role-card-on {
+  background-image: url('/assets/jyx2/ui/Common/bag-kuang-on.png');
+  background-size: 100% 100%;
 }
 
 /* Subtle custom scrollbars for wuxia dark UI */

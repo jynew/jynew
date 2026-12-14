@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Volume2, VolumeX } from 'lucide-react';
 import { audioEngine } from '../../assets/audioEngine';
 import {
   getFallbackItemIconUrl,
@@ -56,7 +57,7 @@ export const DialogueModal: React.FC = () => {
           className="fixed inset-x-0 bottom-0 z-40 flex cursor-pointer items-end"
         >
           {dialogue.side === 'left' && (
-            <div className="jyx2-frame h-44 w-44 shrink-0 overflow-hidden p-0 sm:h-56 sm:w-56">
+            <div className="relative h-48 w-48 shrink-0 overflow-hidden sm:h-64 sm:w-64">
               <img
                 src={getPortraitUrl(dialogue.portraitId, dialogue.speakerName, headPrefix)}
                 onError={(e) => {
@@ -66,8 +67,9 @@ export const DialogueModal: React.FC = () => {
                   );
                 }}
                 alt={dialogue.speakerName}
-                className="h-full w-full bg-black object-cover"
+                className="h-full w-full bg-black object-cover p-2"
               />
+              <div className="jyx2-frame-outline pointer-events-none absolute inset-0" />
             </div>
           )}
 
@@ -75,22 +77,19 @@ export const DialogueModal: React.FC = () => {
             <div
               className={`flex ${dialogue.side === 'right' ? 'justify-end' : 'justify-start'}`}
             >
-              <div className="jyx2-frame-sm jyx2-font min-w-[160px] px-5 py-1 text-center text-2xl text-white">
+              <div className="jyx2-frame-sm jyx2-font min-w-[190px] px-6 py-1 text-center text-2xl text-white">
                 {dialogue.speakerName}
               </div>
             </div>
-            <div className="jyx2-frame min-h-[136px] w-full px-6 py-3 sm:min-h-[156px]">
-              <p className="jyx2-font min-h-[4.2rem] text-xl leading-relaxed text-white sm:text-2xl">
+            <div className="jyx2-frame min-h-[144px] w-full px-8 py-4 sm:min-h-[168px]">
+              <p className="jyx2-font min-h-[4.5rem] text-xl leading-relaxed text-white sm:text-2xl">
                 {renderRichWuxiaText(dialogue.text)}
               </p>
-              <div className="jyx2-font text-right text-sm text-[#FF9610]/85">
-                点击或按空格继续 ▼
-              </div>
             </div>
           </div>
 
           {dialogue.side === 'right' && (
-            <div className="jyx2-frame h-44 w-44 shrink-0 overflow-hidden p-0 sm:h-56 sm:w-56">
+            <div className="relative h-48 w-48 shrink-0 overflow-hidden sm:h-64 sm:w-64">
               <img
                 src={getPortraitUrl(dialogue.portraitId, dialogue.speakerName, headPrefix)}
                 onError={(e) => {
@@ -100,8 +99,9 @@ export const DialogueModal: React.FC = () => {
                   );
                 }}
                 alt={dialogue.speakerName}
-                className="h-full w-full bg-black object-cover"
+                className="h-full w-full bg-black object-cover p-2"
               />
+              <div className="jyx2-frame-outline pointer-events-none absolute inset-0" />
             </div>
           )}
         </div>
@@ -172,9 +172,11 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     healPartyMemberOutOfBattle,
     depoisonPartyMemberOutOfBattle,
     leavePartyMember,
+    useOrEquipInventoryItem,
   } = useGameStore();
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [actionTargetMode, setActionTargetMode] = useState<'none' | 'heal' | 'depoison'>('none');
+  const [equipPickKind, setEquipPickKind] = useState<'weapon' | 'armor' | 'manual' | null>(null);
 
   if (!runtime) return null;
 
@@ -186,186 +188,299 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const weapon = role.weaponId ? itemsById.get(role.weaponId) : undefined;
   const armor = role.armorId ? itemsById.get(role.armorId) : undefined;
   const manual = role.xiulianItemId ? itemsById.get(role.xiulianItemId) : undefined;
+  const selectableItems = equipPickKind
+    ? runtime.inventory.filter((inv) => itemsById.get(inv.itemId)?.type === equipPickKind)
+    : [];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/88 p-3 md:p-6">
-      <div className="relative flex h-full max-h-[86vh] w-full max-w-6xl flex-col gap-3 md:flex-row">
-        {/* Top-Right BackButton */}
-        <button
-          onClick={onClose}
-          className="jyx2-btn absolute top-3 right-3 z-20 px-7 py-1 text-2xl"
-        >
-          关闭
-        </button>
-
-        {/* Left: RoleScroll */}
-        <div className="jyx2-frame flex shrink-0 gap-2 overflow-x-auto p-3 md:w-64 md:flex-col md:overflow-y-auto">
-          {runtime.party.map((member, idx) => (
-            <button
-              key={member.characterId}
-              onClick={() => {
-                if (actionTargetMode === 'heal') {
-                  healPartyMemberOutOfBattle(selectedIdx, idx);
-                  setActionTargetMode('none');
-                } else if (actionTargetMode === 'depoison') {
-                  depoisonPartyMemberOutOfBattle(selectedIdx, idx);
-                  setActionTargetMode('none');
-                } else {
-                  setSelectedIdx(idx);
-                }
-              }}
-              className={`flex shrink-0 items-center gap-3 px-3 py-2 text-left ${
-                actionTargetMode !== 'none'
-                  ? 'jyx2-frame-active'
-                  : idx === selectedIdx
-                    ? 'jyx2-selection jyx2-selection-active'
-                    : 'jyx2-selection'
-              }`}
-            >
-              <img
-                src={getPortraitUrl(member.portraitId, member.name, headPrefix)}
-                onError={(e) => {
-                  (e.currentTarget as HTMLImageElement).src = getFallbackPortraitUrl(
-                    member.portraitId,
-                    member.name
-                  );
-                }}
-                alt={member.name}
-                className="h-12 w-12 shrink-0 object-cover"
-              />
-              <div className="min-w-0">
-                <div className="jyx2-font truncate text-xl text-white">{member.name}</div>
-                <div className="text-xs text-[#FF9610]">{member.level} 级</div>
-              </div>
-            </button>
-          ))}
+      <div className="relative flex h-full max-h-[86vh] w-full max-w-6xl flex-col gap-2">
+        {/* BackButton matching XiakeUIPanel.prefab: anchored top-right outside MainContent */}
+        <div className="flex justify-end">
+          <button
+            onClick={onClose}
+            className="jyx2-btn px-8 py-1 text-2xl tracking-widest"
+          >
+            关闭
+          </button>
         </div>
 
-        {/* Right: MainContent */}
-        <div className="jyx2-frame flex flex-1 flex-col gap-4 overflow-y-auto p-5 pt-10 md:flex-row">
-          {/* Col 1: Portrait + Name + Equipment */}
-          <div className="flex shrink-0 flex-col items-center gap-3 md:w-56">
-            <img
-              src={getPortraitUrl(role.portraitId, role.name, headPrefix)}
-              onError={(e) => {
-                (e.currentTarget as HTMLImageElement).src = getFallbackPortraitUrl(
-                  role.portraitId,
-                  role.name
-                );
-              }}
-              alt={role.name}
-              className="h-44 w-44 border border-white/25 bg-black object-cover"
-            />
-            <div className="jyx2-font text-3xl text-white">{role.name}</div>
-            <div className="jyx2-font w-full space-y-1.5 text-base leading-relaxed text-white">
-              <div>武器：{weapon?.name ?? '无'}</div>
-              <div>防具：{armor?.name ?? '无'}</div>
-              <div>
-                修炼：
-                {manual
-                  ? `${manual.name} (${role.expForItem}/${manual.expNeeded})`
-                  : '无'}
-              </div>
-            </div>
-          </div>
-
-          {/* Col 2: InfoText (Classic 1:1 Attribute List) */}
-          <div className="jyx2-font flex-1 space-y-1 text-lg leading-relaxed text-[#f0f0f0]">
-            {actionTargetMode !== 'none' && (
-              <div className="jyx2-frame-active mb-2 flex items-center justify-between px-3 py-1 text-base text-[#EFCB28]">
-                <span>请在左侧点击要{actionTargetMode === 'heal' ? '医疗' : '解毒'}的侠客…</span>
-                <button onClick={() => setActionTargetMode('none')} className="underline">
-                  取消
-                </button>
-              </div>
-            )}
-            <div>
-              等级 {role.level}　经验 {role.exp}/{expNeededForLevel(role.level)}
-            </div>
-            <div>体力 {role.tili}/100</div>
-            <div>
-              生命：<span style={{ color: '#FD726F' }}>{role.hp}</span>/
-              <span style={{ color: '#4ade80' }}>{eff.maxHp}</span>
-              {role.hurt > 0 && <span className="ml-2 text-red-400">(内伤 {role.hurt})</span>}
-            </div>
-            <div>
-              内力：{role.mp}/{eff.maxMp} (
-              {role.mpType === 'yin' ? '阴性' : role.mpType === 'yang' ? '阳性' : '调和'})
-            </div>
-            <div className="grid grid-cols-2 gap-x-4 pt-1">
-              <div>攻击 {eff.attack}</div>
-              <div>防御 {eff.defence}</div>
-              <div>轻功 {eff.qinggong}</div>
-              <div>资质 {role.iq}</div>
-              <div>拳掌 {role.quanzhang}</div>
-              <div>御剑 {role.yujian}</div>
-              <div>耍刀 {role.shuadao}</div>
-              <div>特殊 {role.qimen}</div>
-              <div>暗器 {role.anqi}</div>
-              <div>医疗 {role.heal}</div>
-              <div>用毒 {role.usePoison}</div>
-              <div>解毒 {role.dePoison}</div>
-              <div>抗毒 {role.antiPoison}</div>
-              <div>中毒 {role.poison}</div>
-              <div>品德 {role.pinde}</div>
-              <div>声望 {role.shengwang}</div>
-              <div>武学 {role.wuxuechangshi}</div>
-              <div>互搏 {role.zuoyouhubo ? '是' : '否'}</div>
-            </div>
-          </div>
-
-          {/* Col 3: SkillText + Action Buttons */}
-          <div className="flex shrink-0 flex-col justify-between gap-4 md:w-64">
-            <div>
-              <div className="jyx2-font mb-2 border-b border-white/15 pb-1 text-xl text-[#FF9610]">
-                已习武功（{role.skills.length}）
-              </div>
-              <div className="jyx2-font max-h-64 space-y-1.5 overflow-y-auto text-lg text-white">
-                {role.skills.map((sk) => {
-                  const def = activeMod.skills.find((s) => s.id === sk.skillId);
-                  if (!def) return null;
-                  return (
-                    <div key={sk.skillId} className="flex items-center justify-between pr-2">
-                      <span>{def.name}</span>
-                      <span className="text-[#FF9610]">{sk.level}级</span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-2">
-              {role.heal >= 20 && (
+        <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row">
+          {/* Left: RoleScroll with 1:1 XiakeUIRoleItem cards (bag-kuang-None / bag-kuang-on) */}
+          <div className="flex shrink-0 gap-2 overflow-x-auto p-1 md:w-72 md:flex-col md:overflow-y-auto">
+            {runtime.party.map((member, idx) => {
+              const mEff = getEffectiveStats(member, itemsById);
+              const isSelected = idx === selectedIdx;
+              return (
                 <button
-                  onClick={() => setActionTargetMode('heal')}
-                  className="jyx2-btn py-1.5 text-center text-xl"
-                >
-                  医疗
-                </button>
-              )}
-              {role.dePoison >= 20 && (
-                <button
-                  onClick={() => setActionTargetMode('depoison')}
-                  className="jyx2-btn py-1.5 text-center text-xl"
-                >
-                  解毒
-                </button>
-              )}
-              {selectedIdx > 0 && (
-                <button
+                  key={member.characterId}
                   onClick={() => {
-                    onClose();
-                    void leavePartyMember(selectedIdx);
+                    if (actionTargetMode === 'heal') {
+                      healPartyMemberOutOfBattle(selectedIdx, idx);
+                      setActionTargetMode('none');
+                    } else if (actionTargetMode === 'depoison') {
+                      depoisonPartyMemberOutOfBattle(selectedIdx, idx);
+                      setActionTargetMode('none');
+                    } else {
+                      setSelectedIdx(idx);
+                    }
                   }}
-                  className="jyx2-btn py-1.5 text-center text-xl"
+                  className={`flex shrink-0 items-center gap-3 px-3 py-2 text-left transition ${
+                    actionTargetMode !== 'none'
+                      ? 'jyx2-role-card-on ring-1 ring-[#FF9610]'
+                      : isSelected
+                        ? 'jyx2-role-card-on'
+                        : 'jyx2-role-card hover:brightness-110'
+                  }`}
                 >
-                  离队
+                  <img
+                    src={getPortraitUrl(member.portraitId, member.name, headPrefix)}
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).src = getFallbackPortraitUrl(
+                        member.portraitId,
+                        member.name
+                      );
+                    }}
+                    alt={member.name}
+                    className="h-16 w-16 shrink-0 border border-white/15 bg-black object-cover"
+                  />
+                  <div className="jyx2-font min-w-0 flex-1">
+                    <div className="truncate text-lg text-white">
+                      {member.name} <span className="text-sm text-[#FF9610]">Lv.{member.level}</span>
+                    </div>
+                    <div className="mt-0.5 text-xs leading-tight text-white">
+                      <div>体力: {member.tili}/100</div>
+                      <div>
+                        生命: <span className="text-orange-400">{member.hp}</span>/
+                        <span className="text-green-400">{mEff.maxHp}</span>
+                      </div>
+                      <div>
+                        内力: {member.mp}/{mEff.maxMp}
+                      </div>
+                    </div>
+                  </div>
                 </button>
+              );
+            })}
+          </div>
+
+          {/* Right: MainContent */}
+          <div className="jyx2-frame flex flex-1 flex-col gap-4 overflow-y-auto p-5 md:flex-row">
+            {/* Col 1: Portrait + Name + Equipment */}
+            <div className="flex shrink-0 flex-col items-center gap-3 md:w-56">
+              <img
+                src={getPortraitUrl(role.portraitId, role.name, headPrefix)}
+                onError={(e) => {
+                  (e.currentTarget as HTMLImageElement).src = getFallbackPortraitUrl(
+                    role.portraitId,
+                    role.name
+                  );
+                }}
+                alt={role.name}
+                className="h-44 w-44 border border-white/25 bg-black object-cover"
+              />
+              <div className="jyx2-font text-3xl text-white">{role.name}</div>
+              <div className="jyx2-font w-full space-y-1.5 text-base leading-relaxed text-white">
+                <div>武器：{weapon?.name ?? '无'}</div>
+                <div>防具：{armor?.name ?? '无'}</div>
+                <div>
+                  修炼：
+                  {manual
+                    ? `${manual.name} (${role.expForItem}/${manual.expNeeded})`
+                    : '无'}
+                </div>
+              </div>
+            </div>
+
+            {/* Col 2: InfoText (Classic 1:1 Attribute List) */}
+            <div className="jyx2-font flex-1 space-y-1 text-lg leading-relaxed text-[#f0f0f0]">
+              {actionTargetMode !== 'none' && (
+                <div className="jyx2-frame-active mb-2 flex items-center justify-between px-3 py-1 text-base text-[#EFCB28]">
+                  <span>请在左侧点击要{actionTargetMode === 'heal' ? '医疗' : '解毒'}的侠客…</span>
+                  <button onClick={() => setActionTargetMode('none')} className="underline">
+                    取消
+                  </button>
+                </div>
               )}
+              <div>
+                等级 {role.level}　经验 {role.exp}/{expNeededForLevel(role.level)}
+              </div>
+              <div>体力 {role.tili}/100</div>
+              <div>
+                生命：<span style={{ color: '#FD726F' }}>{role.hp}</span>/
+                <span style={{ color: '#4ade80' }}>{eff.maxHp}</span>
+                {role.hurt > 0 && <span className="ml-2 text-red-400">(内伤 {role.hurt})</span>}
+              </div>
+              <div>
+                内力：{role.mp}/{eff.maxMp} (
+                {role.mpType === 'yin' ? '阴性' : role.mpType === 'yang' ? '阳性' : '调和'})
+              </div>
+              <div className="grid grid-cols-2 gap-x-4 pt-1">
+                <div>攻击 {eff.attack}</div>
+                <div>防御 {eff.defence}</div>
+                <div>轻功 {eff.qinggong}</div>
+                <div>资质 {role.iq}</div>
+                <div>拳掌 {role.quanzhang}</div>
+                <div>御剑 {role.yujian}</div>
+                <div>耍刀 {role.shuadao}</div>
+                <div>特殊 {role.qimen}</div>
+                <div>暗器 {role.anqi}</div>
+                <div>医疗 {role.heal}</div>
+                <div>用毒 {role.usePoison}</div>
+                <div>解毒 {role.dePoison}</div>
+                <div>抗毒 {role.antiPoison}</div>
+                <div>中毒 {role.poison}</div>
+                <div>品德 {role.pinde}</div>
+                <div>声望 {role.shengwang}</div>
+                <div>武学 {role.wuxuechangshi}</div>
+                <div>互搏 {role.zuoyouhubo ? '是' : '否'}</div>
+              </div>
+            </div>
+
+            {/* Col 3: SkillText + ALL 6 Original Action Buttons */}
+            <div className="flex shrink-0 flex-col justify-between gap-3 md:w-64">
+              <div>
+                <div className="jyx2-font mb-2 border-b border-white/15 pb-1 text-xl text-[#FF9610]">
+                  已习武功（{role.skills.length}）
+                </div>
+                <div className="jyx2-font max-h-52 space-y-1.5 overflow-y-auto text-lg text-white">
+                  {role.skills.map((sk) => {
+                    const def = activeMod.skills.find((s) => s.id === sk.skillId);
+                    if (!def) return null;
+                    return (
+                      <div key={sk.skillId} className="flex items-center justify-between pr-2">
+                        <span>{def.name}</span>
+                        <span className="text-[#FF9610]">{sk.level}级</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                {selectedIdx > 0 && (
+                  <button
+                    onClick={() => {
+                      onClose();
+                      void leavePartyMember(selectedIdx);
+                    }}
+                    className="jyx2-btn py-1 text-center text-lg"
+                  >
+                    离队
+                  </button>
+                )}
+                {role.heal >= 20 && (
+                  <button
+                    onClick={() => setActionTargetMode('heal')}
+                    className="jyx2-btn py-1 text-center text-lg"
+                  >
+                    医疗
+                  </button>
+                )}
+                {role.dePoison >= 20 && (
+                  <button
+                    onClick={() => setActionTargetMode('depoison')}
+                    className="jyx2-btn py-1 text-center text-lg"
+                  >
+                    解毒
+                  </button>
+                )}
+                <button
+                  onClick={() => setEquipPickKind('weapon')}
+                  className="jyx2-btn py-1 text-center text-lg"
+                >
+                  选择武器
+                </button>
+                <button
+                  onClick={() => setEquipPickKind('armor')}
+                  className="jyx2-btn py-1 text-center text-lg"
+                >
+                  选择防具
+                </button>
+                <button
+                  onClick={() => setEquipPickKind('manual')}
+                  className="jyx2-btn py-1 text-center text-lg"
+                >
+                  选择修炼
+                </button>
+              </div>
             </div>
           </div>
         </div>
       </div>
+
+      {/* Inline Filtered Selector for 武器 / 防具 / 修炼 */}
+      {equipPickKind && (
+        <div
+          onClick={() => setEquipPickKind(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="jyx2-frame w-full max-w-md p-5"
+          >
+            <div className="flex items-center justify-between border-b border-white/15 pb-2">
+              <h3 className="jyx2-font text-2xl text-[#FF9610]">
+                {equipPickKind === 'weapon'
+                  ? '选择武器'
+                  : equipPickKind === 'armor'
+                    ? '选择防具'
+                    : '选择修炼'}
+              </h3>
+              <button onClick={() => setEquipPickKind(null)} className="jyx2-btn px-3 py-0.5 text-base">
+                关闭
+              </button>
+            </div>
+            <div className="mt-3 max-h-72 space-y-2 overflow-y-auto">
+              {selectableItems.length === 0 ? (
+                <div className="jyx2-font py-8 text-center text-lg text-stone-400">
+                  行囊中暂无可选物品
+                </div>
+              ) : (
+                selectableItems.map((inv) => {
+                  const item = itemsById.get(inv.itemId)!;
+                  const equipped =
+                    role.weaponId === item.id ||
+                    role.armorId === item.id ||
+                    role.xiulianItemId === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => {
+                        useOrEquipInventoryItem(item.id, selectedIdx);
+                        setEquipPickKind(null);
+                      }}
+                      className={`flex w-full items-center justify-between px-3 py-2 text-left ${
+                        equipped ? 'jyx2-frame-active' : 'jyx2-frame-sm hover:brightness-110'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <img
+                          src={getItemIconUrl(item.iconId)}
+                          onError={(e) => {
+                            (e.currentTarget as HTMLImageElement).src = getFallbackItemIconUrl(
+                              item.iconId
+                            );
+                          }}
+                          alt={item.name}
+                          className="h-9 w-9 object-contain"
+                        />
+                        <div className="jyx2-font">
+                          <div className="text-lg text-white">{item.name}</div>
+                          <div className="text-xs text-[#FF9610]">{item.description}</div>
+                        </div>
+                      </div>
+                      <span className="jyx2-font text-sm text-[#EFCB28]">
+                        {equipped ? '已装备' : `×${inv.count}`}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -720,7 +835,7 @@ export const ShopModal: React.FC = () => {
  * 1:1 SystemUIPanel.prefab + SavePanel.prefab
  * ========================================================================== */
 export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
-  const { saves, saveToSlot, loadFromSave, exitToTitle, runEventById, pushToast } =
+  const { saves, audioMuted, toggleAudio, saveToSlot, loadFromSave, exitToTitle, runEventById, pushToast } =
     useGameStore();
   const [view, setView] = useState<'menu' | 'save' | 'load' | 'settings' | 'console'>('menu');
   const [bgmVol, setBgmVol] = useState(() => Math.round(audioEngine.getBgmVolume() * 100));
@@ -783,16 +898,21 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               return (
                 <div
                   key={slotId}
-                  className="jyx2-frame-sm flex items-center justify-between px-3 py-2"
+                  className="jyx2-frame-sm flex items-center justify-between gap-4 px-4 py-2.5"
                 >
-                  <div>
-                    <div className="jyx2-font text-lg text-[#FF9610]">
-                      存档位 {idx + 1}：{existing ? existing.label : '空档案'}
-                    </div>
-                    <div className="text-xs text-stone-300">
-                      {existing
-                        ? `${existing.sceneName} · ${new Date(existing.savedAt).toLocaleString()}`
-                        : '尚无存档'}
+                  <div className="flex items-center gap-5">
+                    <span className="jyx2-font text-2xl text-[#FF9610]">
+                      存档{['一', '二', '三'][idx] ?? idx + 1}
+                    </span>
+                    <div>
+                      <div className="jyx2-font text-lg text-white">
+                        {existing ? existing.label : '空档案'}
+                      </div>
+                      <div className="text-xs text-[#C8C8C8]">
+                        {existing
+                          ? `${existing.sceneName} · ${new Date(existing.savedAt).toLocaleString()}`
+                          : '尚无存档'}
+                      </div>
                     </div>
                   </div>
                   {view === 'save' ? (
@@ -831,6 +951,16 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             </button>
           </div>
           <div className="mt-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <span className="jyx2-font text-lg text-white">音频开关</span>
+              <button
+                onClick={toggleAudio}
+                className="jyx2-btn flex items-center gap-1.5 px-4 py-1 text-base"
+              >
+                {audioMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                <span>{audioMuted ? '已静音' : '开启中'}</span>
+              </button>
+            </div>
             <div>
               <div className="jyx2-font mb-1 flex justify-between text-lg text-white">
                 <span>背景音乐</span>
@@ -915,7 +1045,7 @@ export const EndingModal: React.FC = () => {
           }}
           className="max-h-56 w-auto object-contain"
         />
-        <h2 className="jyx2-font mt-4 text-3xl text-[#FF9610]">{ending.title}</h2>
+        <h2 className="jyx2-font-lishu mt-4 text-4xl text-[#FF9610]">{ending.title}</h2>
         <p className="jyx2-font mt-3 text-lg leading-relaxed text-white">{ending.summary}</p>
         <div className="mt-6 flex justify-center gap-4">
           <button

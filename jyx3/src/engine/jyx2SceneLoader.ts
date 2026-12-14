@@ -43,6 +43,8 @@ export interface Jyx2SceneMeta {
     offset: { x: number; y: number; z: number };
     fov: number;
   };
+  playerScale?: number;
+  playerSpeed?: number;
   spawns: Array<{ name: string; x: number; y: number; z: number; rotY: number }>;
   portals: Array<{
     name: string;
@@ -87,14 +89,27 @@ export interface NavTriangle {
   maxZ: number;
 }
 
+export type CharacterClipKey =
+  | 'idle'
+  | 'walk'
+  | 'bigmap_idle1'
+  | 'bigmap_idle2'
+  | 'battle_idle'
+  | 'attack'
+  | 'sword_attack'
+  | 'hit'
+  | 'die'
+  | 'use_item'
+  | 'anqi';
+
 export interface AnimatedCharacterHandle {
   group: THREE.Group;
   modelRoot: THREE.Object3D;
   ringMesh: THREE.Mesh;
   mixer: THREE.AnimationMixer | null;
-  actions: Partial<Record<'idle' | 'walk' | 'attack' | 'hit' | 'die', THREE.AnimationAction>>;
+  actions: Partial<Record<CharacterClipKey, THREE.AnimationAction>>;
   currentAnim: string;
-  play: (name: 'idle' | 'walk' | 'attack' | 'hit' | 'die', loopOnce?: boolean) => void;
+  play: (name: CharacterClipKey, loopOnce?: boolean, onFinished?: () => void) => void;
   update: (dt: number) => void;
 }
 
@@ -173,9 +188,9 @@ export async function loadAnimatedCharacterGltf(
   const cloned = SkeletonUtils.clone(gltf.scene);
   applyJyx2MaterialOverrides(cloned, { defaultShader: 'character' });
 
-  // Ground align feet cleanly to y = 0
+  // Align feet cleanly only if mesh wasn't already grounded at y ≈ 0
   const box = new THREE.Box3().setFromObject(cloned);
-  if (!box.isEmpty() && Number.isFinite(box.min.y)) {
+  if (!box.isEmpty() && Number.isFinite(box.min.y) && Math.abs(box.min.y) > 0.08) {
     cloned.position.y -= box.min.y;
   }
   wrapper.add(cloned);
@@ -196,19 +211,38 @@ export async function loadAnimatedCharacterGltf(
 
   let mixer: THREE.AnimationMixer | null = null;
   const actions: AnimatedCharacterHandle['actions'] = {};
+  let finishCb: (() => void) | undefined;
 
   if (gltf.animations && gltf.animations.length > 0) {
     mixer = new THREE.AnimationMixer(cloned);
     for (const clip of gltf.animations) {
       const lower = clip.name.toLowerCase();
       const action = mixer.clipAction(clip);
-      if (lower.includes('idle') || lower.includes('stand')) actions.idle = action;
-      else if (lower.includes('walk') || lower.includes('move') || lower.includes('run'))
-        actions.walk = action;
-      else if (lower.includes('attack') || lower.includes('magic')) actions.attack = action;
-      else if (lower.includes('hit')) actions.hit = action;
-      else if (lower.includes('die') || lower.includes('death')) actions.die = action;
+      if (lower === 'bigmapidle1') actions.bigmap_idle1 = action;
+      else if (lower === 'bigmapidle2') actions.bigmap_idle2 = action;
+      else if (lower === 'battleidle') actions.battle_idle = action;
+      else if (lower === 'swordattack') actions.sword_attack = action;
+      else if (lower === 'useitem') actions.use_item = action;
+      else if (lower === 'anqi') actions.anqi = action;
+      else if (lower === 'idle' || lower.includes('idle') || lower.includes('stand')) {
+        if (!actions.idle) actions.idle = action;
+      } else if (lower === 'walk' || lower.includes('walk') || lower.includes('move') || lower.includes('run')) {
+        if (!actions.walk) actions.walk = action;
+      } else if (lower === 'attack' || lower.includes('attack') || lower.includes('magic')) {
+        if (!actions.attack) actions.attack = action;
+      } else if (lower === 'behit' || lower.includes('hit')) {
+        if (!actions.hit) actions.hit = action;
+      } else if (lower === 'die' || lower.includes('die') || lower.includes('death')) {
+        if (!actions.die) actions.die = action;
+      }
     }
+    mixer.addEventListener('finished', () => {
+      if (finishCb) {
+        const cb = finishCb;
+        finishCb = undefined;
+        cb();
+      }
+    });
     if (actions.idle) {
       actions.idle.play();
     } else {
@@ -223,17 +257,25 @@ export async function loadAnimatedCharacterGltf(
     mixer,
     actions,
     currentAnim: actions.idle ? 'idle' : '',
-    play(name, loopOnce = false) {
+    play(name, loopOnce = false, onFinished?: () => void) {
       if (!mixer) return;
-      const target = actions[name] ?? actions.idle;
-      if (!target || handle.currentAnim === name) return;
+      const target =
+        actions[name] ??
+        (name === 'battle_idle' || name === 'bigmap_idle1' || name === 'bigmap_idle2'
+          ? actions.idle
+          : name === 'sword_attack' || name === 'use_item' || name === 'anqi'
+            ? actions.attack
+            : actions.idle);
+      if (!target) return;
+      if (handle.currentAnim === name && !loopOnce) return;
       const prev = actions[handle.currentAnim as keyof typeof actions];
+      finishCb = loopOnce ? onFinished : undefined;
       target.reset();
       target.setLoop(loopOnce ? THREE.LoopOnce : THREE.LoopRepeat, loopOnce ? 1 : Infinity);
       target.clampWhenFinished = loopOnce;
-      target.fadeIn(0.14).play();
+      target.fadeIn(0.22).play();
       if (prev && prev !== target) {
-        prev.fadeOut(0.14);
+        prev.fadeOut(0.22);
       }
       handle.currentAnim = name;
     },

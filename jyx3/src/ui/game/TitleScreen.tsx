@@ -14,7 +14,6 @@ import { SAMPLE_MOD } from '../../data/sampleMod';
 import {
   deleteSaveSlot,
   downloadJsonFile,
-  getPlatformRuntimeLabel,
   listSaveSlots,
 } from '../../platform/storage';
 import { useEditorStore } from '../../store/editorStore';
@@ -44,7 +43,6 @@ export const TitleScreen: React.FC = () => {
 
   const loadModIntoEditor = useEditorStore((s) => s.loadModIntoEditor);
 
-  const [platformLabel, setPlatformLabel] = useState('Web Browser');
   const [subView, setSubView] = useState<MenuSubView>('home');
   const [bgmVol, setBgmVol] = useState(() => Math.round(audioEngine.getBgmVolume() * 100));
   const [sfxVol, setSfxVol] = useState(() => Math.round(audioEngine.getSfxVolume() * 100));
@@ -61,10 +59,6 @@ export const TitleScreen: React.FC = () => {
   const [rolledRole, setRolledRole] = useState<RoleInstance>(() =>
     rollProtagonistStats(protDef, protDef.name, Math.random, useJyx2Roller)
   );
-
-  useEffect(() => {
-    void getPlatformRuntimeLabel().then(setPlatformLabel);
-  }, []);
 
   useEffect(() => {
     const defName = activeMod.jyx2Meta?.defaultRoleName ?? protDef.name;
@@ -139,8 +133,10 @@ export const TitleScreen: React.FC = () => {
     { label: '暗器', value: rolledRole.anqi, max: 30 },
   ];
 
-  const isClassicJyx2 = activeMod.meta.id === 'jyx2-remake';
-  const logoUrl = activeMod.jyx2Meta?.titleLogoUrl;
+  const isClassicJyx2 = loadingMod || activeMod.meta.id === 'jyx2-remake';
+  const logoUrl =
+    activeMod.jyx2Meta?.titleLogoUrl ??
+    (loadingMod ? getJyx2UiUrl('Login/imagelogo.png') : undefined);
   const bgUrl = activeMod.jyx2Meta?.titleBgUrl ?? getJyx2UiUrl('sample-bg.png');
 
   return (
@@ -154,12 +150,12 @@ export const TitleScreen: React.FC = () => {
           <img
             src={getJyx2UiUrl('Login/imagelogin2.png')}
             alt=""
-            className="pointer-events-none absolute top-0 left-0 h-auto w-[34%] max-w-[440px] object-contain opacity-95"
+            className="pointer-events-none absolute top-0 left-0 h-auto w-[28%] max-w-[460px] object-contain opacity-95"
           />
           <img
             src={getJyx2UiUrl('Login/imagelogin1.png')}
             alt=""
-            className="pointer-events-none absolute top-0 right-0 h-auto w-[34%] max-w-[440px] object-contain opacity-95"
+            className="pointer-events-none absolute top-0 right-0 h-auto w-[28%] max-w-[460px] object-contain opacity-95"
           />
         </>
       ) : (
@@ -176,33 +172,17 @@ export const TitleScreen: React.FC = () => {
         </>
       )}
 
-      {/* Top Strip matching ReleaseNoteButton (left) & Audio Toggle (right) */}
-      <header className="relative z-10 flex w-full items-start justify-between px-4 pt-3">
-        <div className="flex items-center gap-2">
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              setSubView('info');
-            }}
-            className="jyx2-btn px-3 py-1 text-sm tracking-wider"
-            style={{ color: '#FFE0DE' }}
-          >
-            工程信息
-          </button>
-          <span className="jyx2-font hidden text-xs text-stone-400 sm:inline">
-            {activeMod.meta.name} · {activeMod.scenes.length} 场景 ({platformLabel})
-          </span>
-        </div>
-
+      {/* Top Strip matching ReleaseNoteButton (left) ONLY */}
+      <header className="relative z-10 flex w-full items-start justify-start px-3 pt-2.5">
         <button
           onClick={(e) => {
             e.stopPropagation();
-            toggleAudio();
+            setSubView('info');
           }}
-          className="jyx2-btn flex items-center gap-1.5 px-3 py-1 text-sm"
+          className="jyx2-btn px-4 py-1 text-base tracking-wider"
+          style={{ color: '#FFE0DE' }}
         >
-          {audioMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-          <span>{audioMuted ? '静音' : '古乐'}</span>
+          更新日志
         </button>
       </header>
 
@@ -249,7 +229,7 @@ export const TitleScreen: React.FC = () => {
                   },
                 },
                 {
-                  label: `载入游戏 (${saves.length})`,
+                  label: '载入游戏',
                   onClick: () => {
                     wakeAudio();
                     void initPersistence();
@@ -261,12 +241,12 @@ export const TitleScreen: React.FC = () => {
                   onClick: () => setSubView('mods'),
                 },
                 {
-                  label: 'MOD 编辑器',
-                  onClick: handleOpenEditor,
-                },
-                {
                   label: '游戏设置',
                   onClick: () => setSubView('settings'),
+                },
+                {
+                  label: 'MOD 编辑器',
+                  onClick: handleOpenEditor,
                 },
               ].map((item) => (
                 <button
@@ -375,10 +355,8 @@ export const TitleScreen: React.FC = () => {
         )}
       </main>
 
-      {/* Bottom Hint */}
-      <footer className="relative z-10 w-full pb-2 text-center text-xs text-stone-500">
-        JYX3 · 1:1 Three.js + Lua 5.4 Web 重制引擎 | WASD/点击移动 · 空格/点击交互
-      </footer>
+      {/* Bottom spacer matching GameMainMenu.prefab */}
+      <div className="h-4" />
 
       {/* Modal: SavePanel (Load Game) */}
       {subView === 'load' && (
@@ -399,15 +377,22 @@ export const TitleScreen: React.FC = () => {
                   存档为空
                 </div>
               ) : (
-                saves.map((sv) => (
+                saves.map((sv, idx) => (
                   <div
                     key={sv.slotId}
-                    className="jyx2-frame-sm flex items-center justify-between px-3 py-2"
+                    className="jyx2-frame-sm flex items-center justify-between gap-4 px-4 py-2.5"
                   >
-                    <div>
-                      <div className="jyx2-font text-lg text-[#FF9610]">{sv.label}</div>
-                      <div className="text-xs text-stone-300">
-                        {sv.modName} · {sv.sceneName} · {new Date(sv.savedAt).toLocaleString()}
+                    <div className="flex items-center gap-5">
+                      <span className="jyx2-font text-2xl text-[#FF9610]">
+                        存档{['一', '二', '三', '四', '五'][idx] ?? idx + 1}
+                      </span>
+                      <div>
+                        <div className="jyx2-font text-lg text-white">
+                          {sv.label} · {sv.sceneName}
+                        </div>
+                        <div className="text-xs text-[#C8C8C8]">
+                          {sv.modName} · {new Date(sv.savedAt).toLocaleString()}
+                        </div>
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
@@ -554,6 +539,16 @@ export const TitleScreen: React.FC = () => {
               </button>
             </div>
             <div className="mt-5 space-y-5 text-sm">
+              <div className="flex items-center justify-between">
+                <span className="jyx2-font text-lg text-white">音频开关</span>
+                <button
+                  onClick={toggleAudio}
+                  className="jyx2-btn flex items-center gap-1.5 px-4 py-1 text-base"
+                >
+                  {audioMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                  <span>{audioMuted ? '已静音' : '开启中'}</span>
+                </button>
+              </div>
               <div>
                 <div className="jyx2-font mb-1.5 flex justify-between text-lg text-white">
                   <span>背景音乐音量</span>

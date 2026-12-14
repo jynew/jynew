@@ -37,6 +37,9 @@ interface ExportedMetaJson {
   skybox: { baseUrl: string } | null;
   ambient: { sky: string; equator: string; ground: string; intensity: number };
   fog: { enabled: boolean; color: string; density: number; start: number; end: number };
+  camera?: { offset: { x: number; y: number; z: number }; fov: number };
+  playerScale?: number;
+  playerSpeed?: number;
   spawns: Array<{ name: string; x: number; y: number; z: number; rotY: number }>;
   portals: Array<{
     name: string;
@@ -105,28 +108,31 @@ function snapWorldSpawnToDryLand(
   anchorY: number,
   anchorZ: number
 ): { x: number; y: number; z: number } {
-  // Search expanding concentric offsets favoring inland NE (+x, +z) toward 河洛客栈
+  // Search inland west/north offsets around 小虾米居 so protagonist lands on dry green grass (y >= 5.10), never the coastal shallows (y ~ 5.05)
   const dirs = [
-    [1.6, 1.4],
-    [2.0, 1.0],
-    [0, 2.0],
-    [-2.0, 0],
-    [0, -2.0],
-    [1.5, -1.5],
-    [-1.5, 1.5],
-    [-1.5, -1.5],
+    [-2.4, 1.2],
+    [-2.8, 2.0],
+    [-3.2, 0.0],
+    [-1.8, 2.4],
+    [0.0, 2.8],
+    [-2.0, -1.6],
+    [1.6, 2.2],
+    [2.0, 1.4],
   ];
-  for (const scale of [1, 1.8, 2.8, 4.0]) {
+  let bestFallback: { x: number; y: number; z: number } | null = null;
+  for (const scale of [1.4, 2.2, 3.0, 4.2]) {
     for (const [dx, dz] of dirs) {
       const tx = Number((anchorX + dx * scale).toFixed(2));
       const tz = Number((anchorZ + dz * scale).toFixed(2));
       const hit = pointInNavMesh(nav, tx, tz);
       if (hit.inside) {
-        return { x: tx, y: hit.y || anchorY, z: tz };
+        const pt = { x: tx, y: hit.y || anchorY, z: tz };
+        if (hit.y >= 5.1) return pt;
+        if (!bestFallback) bestFallback = pt;
       }
     }
   }
-  return { x: anchorX, y: anchorY, z: anchorZ + 2 };
+  return bestFallback ?? { x: anchorX - 4.0, y: anchorY, z: anchorZ + 2.5 };
 }
 
 function loadModelManifest(): Record<string, string> {
@@ -214,13 +220,18 @@ function syncJyx2Media(): void {
     if (fs.existsSync(src)) fs.copyFileSync(src, path.join(jyx2UiDst, blk));
   }
 
-  // Copy authentic Chinese calligraphy font (隶书.ttf -> public/assets/jyx2/fonts/lishu.ttf)
-  const fontSrc = path.join(JYX2_ROOT, 'Assets', 'Resources', 'Font', '隶书.ttf');
-  const fontDst = path.join(PUBLIC_ASSETS, 'fonts', 'lishu.ttf');
-  if (fs.existsSync(fontSrc)) {
-    fs.mkdirSync(path.dirname(fontDst), { recursive: true });
-    if (!fs.existsSync(fontDst) || fs.statSync(fontSrc).size !== fs.statSync(fontDst).size) {
-      fs.copyFileSync(fontSrc, fontDst);
+  // Copy authentic jyx2 primary UI font (font.ttf = LXGW WenKai, used across all Jyx2UI prefabs) + lishu.ttf (TheEnd/GameOver)
+  for (const [srcName, dstName] of [
+    ['font.ttf', 'font.ttf'],
+    ['隶书.ttf', 'lishu.ttf'],
+  ] as const) {
+    const fontSrc = path.join(JYX2_ROOT, 'Assets', 'Resources', 'Font', srcName);
+    const fontDst = path.join(PUBLIC_ASSETS, 'fonts', dstName);
+    if (fs.existsSync(fontSrc)) {
+      fs.mkdirSync(path.dirname(fontDst), { recursive: true });
+      if (!fs.existsSync(fontDst) || fs.statSync(fontSrc).size !== fs.statSync(fontDst).size) {
+        fs.copyFileSync(fontSrc, fontDst);
+      }
     }
   }
 

@@ -137,10 +137,12 @@ export class SceneRenderer {
   private primarySunOffset = new THREE.Vector3(20, 32, 18);
   private worldGroup = new THREE.Group();
   private glbSceneRoot: THREE.Object3D | null = null;
+  private sceneMixer: THREE.AnimationMixer | null = null;
   private glbWaterMaterials: THREE.Material[] = [];
   private glbNodeByPath = new Map<string, THREE.Object3D>();
   private navMeshIndex: NavMeshIndex | null = null;
   private playerWasOnNavMesh = false;
+  private playerPointLight: THREE.PointLight | null = null;
 
   private groundMesh: THREE.Mesh | null = null;
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -164,12 +166,20 @@ export class SceneRenderer {
   private npcGltfHandles: AnimatedCharacterHandle[] = [];
   private playerPos = new THREE.Vector3(0, 0, 8);
   private playerRotY = Math.PI;
+  private targetPlayerRotY = Math.PI;
+  private playerScale = 1.0;
+  private playerSpeed = 7.5;
+  private bigMapIdleTimer = 0;
+  private playingBigMapIdle = false;
   private moveTarget: THREE.Vector3 | null = null;
   private moveMarker: THREE.Mesh | null = null;
   private keysPressed = new Set<string>();
   private virtualInput = { x: 0, y: 0 };
-  private cameraDistance = 14;
-  private cameraYaw = 0;
+  private cameraDistance = 14.6;
+  private cameraYaw = Math.atan2(-7, 8);
+  private cameraElevation = Math.atan2(10, Math.hypot(-7, 8));
+  private rightDragging = false;
+  private lastDragX = 0;
 
   // Battle visuals (including real Jyx2Battle_X.glb backdrop & animated fighters)
   private battleGroup = new THREE.Group();
@@ -448,7 +458,10 @@ export class SceneRenderer {
 
   public setPlayerPosition(pos: { x: number; y: number; z: number; rotY?: number }): void {
     this.playerPos.set(pos.x, pos.y, pos.z);
-    if (pos.rotY !== undefined) this.playerRotY = pos.rotY;
+    if (pos.rotY !== undefined) {
+      this.playerRotY = pos.rotY;
+      this.targetPlayerRotY = pos.rotY;
+    }
     this.moveTarget = null;
     this.syncPlayerTransform();
   }
@@ -461,6 +474,14 @@ export class SceneRenderer {
     if (this.playerGltf) {
       this.playerGltf.group.position.copy(this.playerPos);
       this.playerGltf.group.rotation.y = this.playerRotY;
+      this.playerGltf.group.scale.setScalar(this.playerScale);
+    }
+    if (this.playerPointLight) {
+      this.playerPointLight.position.set(
+        this.playerPos.x + Math.sin(this.playerRotY) * 0.37,
+        this.playerPos.y + 1.34,
+        this.playerPos.z + Math.cos(this.playerRotY) * 0.37
+      );
     }
   }
 
@@ -478,7 +499,14 @@ export class SceneRenderer {
     this.clearWorld();
 
     const size = sceneDef.groundSize || 64;
-    this.cameraDistance = sceneDef.isWorldMap ? 32 : 14;
+    this.cameraYaw = Math.atan2(-7, 8);
+    this.cameraElevation = Math.atan2(10, Math.hypot(-7, 8));
+    this.cameraDistance = sceneDef.isWorldMap ? 14.3 : 14.6;
+    this.playerScale = sceneDef.isWorldMap ? 0.7 : 1.0;
+    this.playerSpeed = sceneDef.isWorldMap ? 11.5 : 7.5;
+    this.bigMapIdleTimer = 0;
+    this.playingBigMapIdle = false;
+    this.targetPlayerRotY = sceneDef.spawnPoint.rotY ?? 0;
     const hasRealGlb = Boolean(sceneDef.sceneGltfUrl);
 
     if (!hasRealGlb) {
@@ -663,14 +691,15 @@ export class SceneRenderer {
     if (this.mode === 'editor') {
       const sp = sceneDef.spawnPoint;
       this.orbitControls.target.set(sp.x, sp.y + 1, sp.z);
-      this.camera.position.set(sp.x, sp.y + 22, sp.z + 28);
+      this.camera.position.set(sp.x - 16, sp.y + 22, sp.z + 20);
       this.orbitControls.update();
     } else {
-      const camD = this.cameraDistance;
+      const horiz = Math.cos(this.cameraElevation) * this.cameraDistance;
+      const vert = Math.sin(this.cameraElevation) * this.cameraDistance;
       this.camera.position.set(
-        this.playerPos.x,
-        this.playerPos.y + camD * 0.65,
-        this.playerPos.z + camD * 0.78
+        this.playerPos.x + Math.sin(this.cameraYaw) * horiz,
+        this.playerPos.y + vert,
+        this.playerPos.z + Math.cos(this.cameraYaw) * horiz
       );
       this.camera.lookAt(this.playerPos.x, this.playerPos.y + 1.2, this.playerPos.z);
     }
@@ -718,8 +747,26 @@ export class SceneRenderer {
 
       this.worldGroup.add(root);
 
+      // Start all scene-embedded skinned NPC animations (sitting, idle breathing, etc.) with staggered phases
+      if (gltf.animations && gltf.animations.length > 0) {
+        this.sceneMixer = new THREE.AnimationMixer(root);
+        gltf.animations.forEach((clip, idx) => {
+          const action = this.sceneMixer!.clipAction(clip);
+          action.setLoop(THREE.LoopRepeat, Infinity);
+          action.time = (idx * 0.43) % Math.max(0.1, clip.duration);
+          action.play();
+        });
+      }
+
       if (meta) {
         this.applyUnityLights(meta);
+
+        // Attach subtle warm PlayerPointLight matching Assets/Prefabs/PlayerPointLight.prefab in dim/indoor scenes
+        if (sceneDef.theme === 'night_inn' || sceneDef.theme === 'altar' || !sceneDef.isWorldMap) {
+          const ppl = new THREE.PointLight(0xffc794, sceneDef.theme === 'night_inn' || sceneDef.theme === 'altar' ? 1.4 : 0.75, 4.2, 1.5);
+          this.worldGroup.add(ppl);
+          this.playerPointLight = ppl;
+        }
 
         if (meta.skybox?.baseUrl) {
           this.scene.background = loadSkyboxCubemap(meta.skybox.baseUrl);
@@ -757,9 +804,31 @@ export class SceneRenderer {
           }
         }
 
-        if (meta.camera?.offset && this.mode === 'explore') {
+        if (typeof meta.playerScale === 'number' && meta.playerScale > 0.1) {
+          this.playerScale = meta.playerScale;
+        }
+        if (typeof meta.playerSpeed === 'number' && meta.playerSpeed > 0.5) {
+          this.playerSpeed = sceneDef.isWorldMap ? Math.max(meta.playerSpeed, 11.5) : meta.playerSpeed;
+        }
+        if (meta.camera && this.mode === 'explore') {
+          if (typeof meta.camera.fov === 'number' && meta.camera.fov > 20) {
+            this.camera.fov = meta.camera.fov;
+            this.camera.updateProjectionMatrix();
+          }
           const o = meta.camera.offset;
-          this.cameraDistance = Math.hypot(o.x, o.y, o.z);
+          if (o) {
+            this.cameraDistance = Math.hypot(o.x, o.y, o.z);
+            this.cameraYaw = Math.atan2(o.x, o.z);
+            this.cameraElevation = Math.atan2(o.y, Math.max(0.01, Math.hypot(o.x, o.z)));
+            const horiz = Math.cos(this.cameraElevation) * this.cameraDistance;
+            const vert = Math.sin(this.cameraElevation) * this.cameraDistance;
+            this.camera.position.set(
+              this.playerPos.x + Math.sin(this.cameraYaw) * horiz,
+              this.playerPos.y + vert,
+              this.playerPos.z + Math.cos(this.cameraYaw) * horiz
+            );
+            this.camera.lookAt(this.playerPos.x, this.playerPos.y + 1.2, this.playerPos.z);
+          }
         }
       }
 
@@ -850,6 +919,11 @@ export class SceneRenderer {
       this.selectionBox.dispose();
       this.selectionBox = null;
     }
+    if (this.sceneMixer) {
+      this.sceneMixer.stopAllAction();
+      this.sceneMixer = null;
+    }
+    this.playerPointLight = null;
     this.entityObjects.clear();
     this.entityTargetPaths.clear();
     this.glbNodeByPath.clear();
@@ -1135,7 +1209,22 @@ export class SceneRenderer {
     const activeId = this.battleState.turnOrder[this.battleState.activeUnitIndex];
     const activeEntry = activeId ? this.battleUnitRigs.get(activeId) : undefined;
     if (activeEntry?.gltf) {
-      activeEntry.gltf.play('attack', true);
+      const clipKey = style === 'sword_rain' || style === 'slash' ? 'sword_attack' : 'attack';
+      const gltfHandle = activeEntry.gltf;
+      gltfHandle.play(clipKey, true, () => gltfHandle.play('battle_idle'));
+    }
+
+    // Play hurt animation on any units standing in target cells
+    const cellSet = new Set(cells.map((c) => gridKey(c.col, c.row)));
+    for (const u of this.battleState.units) {
+      if (!u.alive || u.unitId === activeId) continue;
+      if (cellSet.has(gridKey(u.col, u.row))) {
+        const targetEntry = this.battleUnitRigs.get(u.unitId);
+        if (targetEntry?.gltf) {
+          const tg = targetEntry.gltf;
+          tg.play('hit', true, () => tg.play('battle_idle'));
+        }
+      }
     }
 
     const colorMap: Record<SkillDef['vfxStyle'], number> = {
@@ -1321,6 +1410,11 @@ export class SceneRenderer {
   private onPointerDown = (e: PointerEvent): void => {
     this.isPointerDown = true;
     this.updatePointer(e);
+    if (e.button === 2 && this.mode === 'explore') {
+      this.rightDragging = true;
+      this.lastDragX = e.clientX;
+      return;
+    }
     if (e.button !== 0) return;
 
     this.raycaster.setFromCamera(this.pointer, this.camera);
@@ -1420,6 +1514,12 @@ export class SceneRenderer {
 
   private onPointerMove = (e: PointerEvent): void => {
     this.updatePointer(e);
+    if (this.rightDragging && this.mode === 'explore') {
+      const dx = e.clientX - this.lastDragX;
+      this.lastDragX = e.clientX;
+      this.cameraYaw -= dx * 0.0065;
+      return;
+    }
     if (this.mode === 'battle' && this.battleState) {
       this.raycaster.setFromCamera(this.pointer, this.camera);
       const hitPoint = new THREE.Vector3();
@@ -1439,6 +1539,11 @@ export class SceneRenderer {
 
   private onPointerUp = (): void => {
     this.isPointerDown = false;
+    this.rightDragging = false;
+  };
+
+  private onContextMenu = (e: MouseEvent): void => {
+    if (this.mode === 'explore') e.preventDefault();
   };
 
   private bindEvents(): void {
@@ -1449,6 +1554,7 @@ export class SceneRenderer {
     dom.addEventListener('wheel', this.onWheel, { passive: true });
     dom.addEventListener('pointerdown', this.onPointerDown);
     dom.addEventListener('pointermove', this.onPointerMove);
+    dom.addEventListener('contextmenu', this.onContextMenu);
     window.addEventListener('pointerup', this.onPointerUp);
   }
 
@@ -1461,11 +1567,19 @@ export class SceneRenderer {
 
       this.updateParticles(elapsed);
       this.updatePortals(elapsed);
+      if (this.sceneMixer && this.mode !== 'battle') {
+        this.sceneMixer.update(dt);
+      }
       for (const h of this.npcGltfHandles) h.update(dt);
 
-      // Gentle UV scroll on real jyx2 water materials
+      // Gentle animation on real jyx2 water materials
       if (this.glbWaterMaterials.length > 0) {
         for (const wm of this.glbWaterMaterials) {
+          const sh = wm as THREE.ShaderMaterial;
+          if (sh.isShaderMaterial && sh.uniforms?.uTime) {
+            sh.uniforms.uTime.value = elapsed;
+            continue;
+          }
           const mapTex = (wm as { map?: THREE.Texture | null }).map;
           if (mapTex) {
             mapTex.offset.x = (elapsed * 0.025) % 1;
@@ -1562,7 +1676,7 @@ export class SceneRenderer {
     if (this.keysPressed.has('e')) this.cameraYaw += dt * 1.6;
 
     let moving = false;
-    const speed = this.currentSceneDef.isWorldMap ? 14.0 : 8.2;
+    const speed = this.playerSpeed || (this.currentSceneDef.isWorldMap ? 11.5 : 7.5);
 
     if (Math.abs(moveX) > 0.05 || Math.abs(moveZ) > 0.05) {
       this.moveTarget = null;
@@ -1575,7 +1689,7 @@ export class SceneRenderer {
       const wx = nx * cos + nz * sin;
       const wz = -nx * sin + nz * cos;
       this.tryMovePlayerXZ(this.playerPos.x + wx * speed * dt, this.playerPos.z + wz * speed * dt);
-      this.playerRotY = Math.atan2(wx, wz);
+      this.targetPlayerRotY = Math.atan2(wx, wz);
       moving = true;
     } else if (this.moveTarget) {
       const dx = this.moveTarget.x - this.playerPos.x;
@@ -1587,7 +1701,7 @@ export class SceneRenderer {
           this.playerPos.x + (dx / dist) * step,
           this.playerPos.z + (dz / dist) * step
         );
-        this.playerRotY = Math.atan2(dx, dz);
+        this.targetPlayerRotY = Math.atan2(dx, dz);
         moving = true;
       } else {
         this.moveTarget = null;
@@ -1595,7 +1709,14 @@ export class SceneRenderer {
       }
     }
 
-    if (!this.glbSceneRoot) {
+    // Smooth shortest-angle character turn interpolation matching Unity NavMeshAgent / PlayerMovement
+    const angleDiff = Math.atan2(
+      Math.sin(this.targetPlayerRotY - this.playerRotY),
+      Math.cos(this.targetPlayerRotY - this.playerRotY)
+    );
+    this.playerRotY += angleDiff * Math.min(1, dt * 14);
+
+    if (!this.glbSceneRoot && !this.currentSceneDef.sceneGltfUrl) {
       const half = (this.currentSceneDef.groundSize || 64) * 0.47;
       this.playerPos.x = Math.max(-half, Math.min(half, this.playerPos.x));
       this.playerPos.z = Math.max(-half, Math.min(half, this.playerPos.z));
@@ -1608,8 +1729,29 @@ export class SceneRenderer {
       this.primarySun.position.copy(this.playerPos).add(this.primarySunOffset);
     }
 
+    // Jyx2_PlayerMovement.cs: trigger BigMapIdle every 7s when stationary on WorldMap
+    if (moving) {
+      this.bigMapIdleTimer = 0;
+      this.playingBigMapIdle = false;
+      if (this.playerGltf) this.playerGltf.play('walk');
+    } else {
+      if (this.currentSceneDef.isWorldMap && !this.playingBigMapIdle) {
+        this.bigMapIdleTimer += dt;
+        if (this.bigMapIdleTimer > 7.0 && this.playerGltf) {
+          this.bigMapIdleTimer = 0;
+          this.playingBigMapIdle = true;
+          const variant = Math.random() < 0.5 ? 'bigmap_idle1' : 'bigmap_idle2';
+          this.playerGltf.play(variant, true, () => {
+            this.playingBigMapIdle = false;
+            this.playerGltf?.play('idle');
+          });
+        }
+      }
+      if (!this.playingBigMapIdle && this.playerGltf) {
+        this.playerGltf.play('idle');
+      }
+    }
     if (this.playerGltf) {
-      this.playerGltf.play(moving ? 'walk' : 'idle');
       this.playerGltf.update(dt);
     }
 
@@ -1634,14 +1776,14 @@ export class SceneRenderer {
       this.playerRig.rightArm.rotation.x *= 0.85;
     }
 
-    const camOffsetX = Math.sin(this.cameraYaw) * this.cameraDistance * 0.75;
-    const camOffsetZ = Math.cos(this.cameraYaw) * this.cameraDistance * 0.75;
+    const horiz = Math.cos(this.cameraElevation) * this.cameraDistance;
+    const vert = Math.sin(this.cameraElevation) * this.cameraDistance;
     const desiredCam = new THREE.Vector3(
-      this.playerPos.x + camOffsetX,
-      this.playerPos.y + this.cameraDistance * 0.66,
-      this.playerPos.z + camOffsetZ
+      this.playerPos.x + Math.sin(this.cameraYaw) * horiz,
+      this.playerPos.y + vert,
+      this.playerPos.z + Math.cos(this.cameraYaw) * horiz
     );
-    this.camera.position.lerp(desiredCam, 0.14);
+    this.camera.position.lerp(desiredCam, 0.16);
     this.camera.lookAt(this.playerPos.x, this.playerPos.y + 1.2, this.playerPos.z);
 
     this.nearCooldown += dt;
@@ -1744,7 +1886,7 @@ export class SceneRenderer {
         }
       } else {
         if (entry.gltf && entry.gltf.currentAnim === 'walk') {
-          entry.gltf.play('idle');
+          entry.gltf.play('battle_idle');
         } else {
           entry.rig.leftLeg.rotation.x *= 0.8;
           entry.rig.rightLeg.rotation.x *= 0.8;
@@ -1883,6 +2025,7 @@ export class SceneRenderer {
     dom.removeEventListener('wheel', this.onWheel);
     dom.removeEventListener('pointerdown', this.onPointerDown);
     dom.removeEventListener('pointermove', this.onPointerMove);
+    dom.removeEventListener('contextmenu', this.onContextMenu);
     window.removeEventListener('pointerup', this.onPointerUp);
 
     this.clearWorld();

@@ -427,14 +427,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (!nextScene) return;
     let spawn = { ...nextScene.spawnPoint };
     if (nextScene.isWorldMap && prevSceneId !== nextScene.id) {
-      const originPortal = nextScene.portals.find((p) => p.targetSceneId === prevSceneId);
-      if (originPortal) {
-        spawn = {
-          x: originPortal.position.x,
-          y: originPortal.position.y,
-          z: originPortal.position.z - 1.5,
-          rotY: 0,
-        };
+      if (prevSceneId !== '70') {
+        const originPortal = nextScene.portals.find((p) => p.targetSceneId === prevSceneId);
+        if (originPortal) {
+          spawn = {
+            x: originPortal.position.x - 1.2,
+            y: originPortal.position.y,
+            z: originPortal.position.z - 1.5,
+            rotY: 0.785,
+          };
+        }
       }
     }
     audioEngine.playBgm(nextScene.bgmId);
@@ -575,7 +577,18 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       }
       const nextScene = state.activeMod.scenes.find((s) => s.id === portal.targetSceneId);
       if (!nextScene) return;
-      const spawn = portal.targetSpawn ?? nextScene.spawnPoint;
+      let spawn = portal.targetSpawn ?? nextScene.spawnPoint;
+      if (nextScene.isWorldMap && !portal.targetSpawn && scene.id !== nextScene.id && scene.id !== '70') {
+        const originPortal = nextScene.portals.find((p) => p.targetSceneId === scene.id);
+        if (originPortal) {
+          spawn = {
+            x: originPortal.position.x - 1.2,
+            y: originPortal.position.y,
+            z: originPortal.position.z - 1.5,
+            rotY: 0.785,
+          };
+        }
+      }
       audioEngine.playSfx('click');
       audioEngine.playBgm(nextScene.bgmId);
       set((s) =>
