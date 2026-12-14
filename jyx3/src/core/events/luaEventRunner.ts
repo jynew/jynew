@@ -1,0 +1,471 @@
+import { LuaFactory } from 'wasmoon';
+
+export interface Jyx2LuaBridgeHost {
+  currentSceneId: string;
+  currentEventIndex: number;
+  currentUseItemId?: string;
+  talk: (roleId: number, content: string, talkName?: string, talkType?: number) => Promise<void>;
+  askYesNo: (prompt: string) => Promise<boolean>;
+  showSelectPanel: (roleId: number, prompt: string, options: string[]) => Promise<number>;
+  showMessage: (msg: string) => Promise<void>;
+  showToast: (msg: string) => void;
+  showEthics: () => Promise<void>;
+  showRepute: () => Promise<void>;
+  weiShop: () => Promise<void>;
+  tryBattle: (battleId: number) => Promise<boolean>;
+  darkScene: () => Promise<void>;
+  lightScene: () => Promise<void>;
+  screenVignette: (on: boolean) => void;
+  openScene: (sceneId: number) => Promise<void>;
+  showEndScene: () => Promise<void>;
+  backToMainMenu: () => void;
+  playMusic: (musicId: number) => void;
+  playWave: (waveId: number) => void;
+  waitSeconds: (sec: number) => Promise<void>;
+
+  addItem: (itemId: number, count: number, showHint: boolean) => void;
+  haveItem: (itemId: number) => boolean;
+  useItemMatch: (itemId: number) => boolean;
+
+  join: (roleId: number, showHint: boolean) => void;
+  leave: (roleId: number, showHint: boolean) => void;
+  inTeam: (roleId: number) => boolean;
+  teamIsFull: () => boolean;
+  getTeamMembersCount: () => number;
+  getTeamTotalLevel: () => number;
+  getTeamMaxLevel: () => number;
+  judgeFemaleInTeam: () => boolean;
+  allLeave: () => void;
+  rest: () => void;
+  restTeam: () => void;
+  zeroAllMp: () => void;
+
+  getMoneyCount: () => number;
+  judgeMoney: (amount: number) => boolean;
+  addEthics: (delta: number) => void;
+  addRepute: (delta: number) => void;
+  judgeEthics: (roleId: number, low: number, high: number) => boolean;
+  judgeAttack: (roleId: number, low: number, high: number) => boolean;
+  judgeIQ: (roleId: number, low: number, high: number) => boolean;
+  judgeHeal: (roleId: number, low: number, high: number) => boolean;
+  judgeQuanzhang: (roleId: number, low: number, high: number) => boolean;
+  judgeYujian: (roleId: number, low: number, high: number) => boolean;
+  judgeQimen: (roleId: number, low: number, high: number) => boolean;
+  judgeDefence: (roleId: number, low: number, high: number) => boolean;
+  judgeSexual: (sex: number) => boolean;
+  getRoleLevel: (roleId: number) => number;
+  addExp: (roleId: number, delta: number, showHint: boolean) => void;
+  addHp: (roleId: number, delta: number, showHint: boolean) => void;
+  addMp: (roleId: number, delta: number, showHint: boolean) => void;
+  addAttack: (roleId: number, delta: number) => void;
+  addDefence: (roleId: number, delta: number) => void;
+  addSpeed: (roleId: number, delta: number) => void;
+  addHeal: (roleId: number, delta: number) => void;
+  addQuanzhang: (roleId: number, delta: number) => void;
+  addYujian: (roleId: number, delta: number) => void;
+  addShuadao: (roleId: number, delta: number) => void;
+  addAnqi: (roleId: number, delta: number) => void;
+  addQimen: (roleId: number, delta: number) => void;
+  addWuchang: (roleId: number, delta: number) => void;
+  addAptitude: (roleId: number, delta: number) => void;
+  addAttackPoison: (roleId: number, delta: number) => void;
+  addAntiPoison: (roleId: number, delta: number) => void;
+  addAttr: (roleId: number, attrName: string, delta: number, dispName: string) => void;
+  learnMagic2: (roleId: number, magicId: number, noDisplay: number) => void;
+  setOneMagic: (roleId: number, idx: number, magicId: number, level: number) => void;
+  setPersonMpPro: (roleId: number, val: number) => void;
+  setSexual: (roleId: number, val: number) => void;
+  setOneUsePoi: (roleId: number, val: number) => void;
+  npcGetItem: (roleId: number, itemId: number, count: number) => void;
+  roleUseItem: (roleId: number, itemId: number) => void;
+
+  setFlag: (key: string, val: string) => void;
+  getFlag: (key: string) => string;
+  setFlagInt: (key: string, val: number) => void;
+  getFlagInt: (key: string) => number;
+
+  modifyEvent: (
+    scene: number,
+    eventIndex: number,
+    canPass: number,
+    changeTo: number,
+    interactiveEventId: number,
+    useItemEventId: number,
+    enterEventId: number,
+    pic0: number,
+    pic1: number,
+    pic2: number,
+    x: number,
+    y: number,
+    z: number
+  ) => void;
+  judgeEventNum: (eventIndex: number, value: number) => boolean;
+  judgePointEventNum: (eventIndex: number, targetEvent: number, value: number) => boolean;
+  add3EventNum: (scene: number, eventIndex: number, v1: number, v2: number, v3: number) => void;
+  checkEventCount: (scene: number, eventIndex: number, targetEvent: number) => number;
+  replaceSceneObject: (scene: string, objPath: string, state: string) => void;
+  openAllScene: () => void;
+  judge14BooksPlaced: () => boolean;
+  askSoftStar: () => Promise<void>;
+  checkBookAndRepute: () => boolean;
+  dead: () => void;
+}
+
+let sharedFactory: LuaFactory | null = null;
+function getLuaFactory(): LuaFactory {
+  if (!sharedFactory) {
+    const wasmUri =
+      typeof window !== 'undefined' && typeof document !== 'undefined'
+        ? new URL('wasm/glue.wasm', document.baseURI).href
+        : undefined;
+    sharedFactory = new LuaFactory(wasmUri);
+  }
+  return sharedFactory;
+}
+
+/**
+ * Executes an unmodified jyx2 Lua script inside Lua 5.4 (wasmoon).
+ * Async bridge calls are exposed via `coroutine` / Promise `:await()` wrappers
+ * so `Talk()`, `AskBattle()`, `TryBattle()`, `goto ::label::`, etc. work 1:1.
+ */
+export async function runJyx2LuaScript(
+  rawScript: string,
+  host: Jyx2LuaBridgeHost
+): Promise<void> {
+  const script = rawScript.replace(/^\uFEFF/, '');
+  const factory = getLuaFactory();
+  const lua = await factory.createEngine();
+
+  try {
+    // Register host JS functions
+    lua.global.set('__talk', (roleId: number, content: string, talkName?: string, talkType?: number) =>
+      host.talk(Number(roleId ?? 0), String(content ?? ''), talkName ? String(talkName) : undefined, Number(talkType ?? 0))
+    );
+    lua.global.set('__askYesNo', (prompt: string) => host.askYesNo(String(prompt)));
+    lua.global.set('__showSelect', (roleId: number, prompt: string, opts: string[]) =>
+      host.showSelectPanel(Number(roleId ?? 0), String(prompt ?? ''), Array.isArray(opts) ? opts.map(String) : [])
+    );
+    lua.global.set('__showMessage', (msg: string) => host.showMessage(String(msg ?? '')));
+    lua.global.set('__showToast', (msg: string) => host.showToast(String(msg ?? '')));
+    lua.global.set('__showEthics', () => host.showEthics());
+    lua.global.set('__showRepute', () => host.showRepute());
+    lua.global.set('__weiShop', () => host.weiShop());
+    lua.global.set('__tryBattle', (battleId: number) => host.tryBattle(Number(battleId)));
+    lua.global.set('__darkScene', () => host.darkScene());
+    lua.global.set('__lightScene', () => host.lightScene());
+    lua.global.set('__screenVignette', (on: boolean) => host.screenVignette(Boolean(on)));
+    lua.global.set('__openScene', (sid: number) => host.openScene(Number(sid)));
+    lua.global.set('__showEndScene', () => host.showEndScene());
+    lua.global.set('__backToMainMenu', () => host.backToMainMenu());
+    lua.global.set('__playMusic', (id: number) => host.playMusic(Number(id)));
+    lua.global.set('__playWave', (id: number) => host.playWave(Number(id)));
+    lua.global.set('__waitSec', (sec: number) => host.waitSeconds(Number(sec ?? 0.3)));
+
+    lua.global.set('__addItem', (id: number, cnt: number, hint: boolean) =>
+      host.addItem(Number(id), Number(cnt ?? 1), Boolean(hint))
+    );
+    lua.global.set('__haveItem', (id: number) => host.haveItem(Number(id)));
+    lua.global.set('__useItem', (id: number) => host.useItemMatch(Number(id)));
+    lua.global.set('__join', (id: number, hint: boolean) => host.join(Number(id), Boolean(hint)));
+    lua.global.set('__leave', (id: number, hint: boolean) => host.leave(Number(id), Boolean(hint)));
+    lua.global.set('__inTeam', (id: number) => host.inTeam(Number(id)));
+    lua.global.set('__teamIsFull', () => host.teamIsFull());
+    lua.global.set('__teamCount', () => host.getTeamMembersCount());
+    lua.global.set('__teamTotalLevel', () => host.getTeamTotalLevel());
+    lua.global.set('__teamMaxLevel', () => host.getTeamMaxLevel());
+    lua.global.set('__judgeFemale', () => host.judgeFemaleInTeam());
+    lua.global.set('__allLeave', () => host.allLeave());
+    lua.global.set('__rest', () => host.rest());
+    lua.global.set('__restTeam', () => host.restTeam());
+    lua.global.set('__zeroAllMp', () => host.zeroAllMp());
+
+    lua.global.set('__getMoney', () => host.getMoneyCount());
+    lua.global.set('__judgeMoney', (n: number) => host.judgeMoney(Number(n)));
+    lua.global.set('__addEthics', (v: number) => host.addEthics(Number(v)));
+    lua.global.set('__addRepute', (v: number) => host.addRepute(Number(v)));
+    lua.global.set('__judgeEthics', (r: number, l: number, h: number) => host.judgeEthics(Number(r), Number(l), Number(h)));
+    lua.global.set('__judgeAttack', (r: number, l: number, h: number) => host.judgeAttack(Number(r), Number(l), Number(h)));
+    lua.global.set('__judgeIQ', (r: number, l: number, h: number) => host.judgeIQ(Number(r), Number(l), Number(h)));
+    lua.global.set('__judgeHeal', (r: number, l: number, h: number) => host.judgeHeal(Number(r), Number(l), Number(h)));
+    lua.global.set('__judgeQuanzhang', (r: number, l: number, h: number) => host.judgeQuanzhang(Number(r), Number(l), Number(h)));
+    lua.global.set('__judgeYujian', (r: number, l: number, h: number) => host.judgeYujian(Number(r), Number(l), Number(h)));
+    lua.global.set('__judgeQimen', (r: number, l: number, h: number) => host.judgeQimen(Number(r), Number(l), Number(h)));
+    lua.global.set('__judgeDefence', (r: number, l: number, h: number) => host.judgeDefence(Number(r), Number(l), Number(h)));
+    lua.global.set('__judgeSexual', (s: number) => host.judgeSexual(Number(s)));
+    lua.global.set('__getRoleLevel', (r: number) => host.getRoleLevel(Number(r)));
+    lua.global.set('__addExp', (r: number, v: number, h: boolean) => host.addExp(Number(r), Number(v), Boolean(h)));
+    lua.global.set('__addHp', (r: number, v: number, h: boolean) => host.addHp(Number(r), Number(v), Boolean(h)));
+    lua.global.set('__addMp', (r: number, v: number, h: boolean) => host.addMp(Number(r), Number(v), Boolean(h)));
+    lua.global.set('__addAttack', (r: number, v: number) => host.addAttack(Number(r), Number(v)));
+    lua.global.set('__addDefence', (r: number, v: number) => host.addDefence(Number(r), Number(v)));
+    lua.global.set('__addSpeed', (r: number, v: number) => host.addSpeed(Number(r), Number(v)));
+    lua.global.set('__addHeal', (r: number, v: number) => host.addHeal(Number(r), Number(v)));
+    lua.global.set('__addQuanzhang', (r: number, v: number) => host.addQuanzhang(Number(r), Number(v)));
+    lua.global.set('__addYujian', (r: number, v: number) => host.addYujian(Number(r), Number(v)));
+    lua.global.set('__addShuadao', (r: number, v: number) => host.addShuadao(Number(r), Number(v)));
+    lua.global.set('__addAnqi', (r: number, v: number) => host.addAnqi(Number(r), Number(v)));
+    lua.global.set('__addQimen', (r: number, v: number) => host.addQimen(Number(r), Number(v)));
+    lua.global.set('__addWuchang', (r: number, v: number) => host.addWuchang(Number(r), Number(v)));
+    lua.global.set('__addAptitude', (r: number, v: number) => host.addAptitude(Number(r), Number(v)));
+    lua.global.set('__addAttackPoison', (r: number, v: number) => host.addAttackPoison(Number(r), Number(v)));
+    lua.global.set('__addAntiPoison', (r: number, v: number) => host.addAntiPoison(Number(r), Number(v)));
+    lua.global.set('__addAttr', (r: number, a: string, v: number, d: string) => host.addAttr(Number(r), String(a), Number(v), String(d ?? '')));
+    lua.global.set('__learnMagic2', (r: number, m: number, n: number) => host.learnMagic2(Number(r), Number(m), Number(n ?? 0)));
+    lua.global.set('__setOneMagic', (r: number, idx: number, m: number, lv: number) => host.setOneMagic(Number(r), Number(idx), Number(m), Number(lv)));
+    lua.global.set('__setPersonMpPro', (r: number, v: number) => host.setPersonMpPro(Number(r), Number(v)));
+    lua.global.set('__setSexual', (r: number, v: number) => host.setSexual(Number(r), Number(v)));
+    lua.global.set('__setOneUsePoi', (r: number, v: number) => host.setOneUsePoi(Number(r), Number(v)));
+    lua.global.set('__npcGetItem', (r: number, i: number, c: number) => host.npcGetItem(Number(r), Number(i), Number(c)));
+    lua.global.set('__roleUseItem', (r: number, i: number) => host.roleUseItem(Number(r), Number(i)));
+
+    lua.global.set('__setFlag', (k: string, v: string) => host.setFlag(String(k), String(v)));
+    lua.global.set('__getFlag', (k: string) => host.getFlag(String(k)));
+    lua.global.set('__setFlagInt', (k: string, v: number) => host.setFlagInt(String(k), Number(v)));
+    lua.global.set('__getFlagInt', (k: string) => host.getFlagInt(String(k)));
+
+    lua.global.set(
+      '__modifyEvent',
+      (
+        sc: number,
+        evIdx: number,
+        cp: number,
+        chg: number,
+        iEv: number,
+        uEv: number,
+        eEv: number,
+        p0: number,
+        p1: number,
+        p2: number,
+        x: number,
+        y: number,
+        z: number
+      ) =>
+        host.modifyEvent(
+          Number(sc ?? -2),
+          Number(evIdx ?? -2),
+          Number(cp ?? -2),
+          Number(chg ?? -2),
+          Number(iEv ?? -2),
+          Number(uEv ?? -2),
+          Number(eEv ?? -2),
+          Number(p0 ?? -2),
+          Number(p1 ?? -2),
+          Number(p2 ?? -2),
+          Number(x ?? -2),
+          Number(y ?? -2),
+          Number(z ?? -2)
+        )
+    );
+    lua.global.set('__judgeEventNum', (evIdx: number, val: number) =>
+      host.judgeEventNum(Number(evIdx), Number(val))
+    );
+    lua.global.set('__judgePointEventNum', (evIdx: number, targetEv: number, val: number) =>
+      host.judgePointEventNum(Number(evIdx), Number(targetEv), Number(val))
+    );
+    lua.global.set('__add3EventNum', (sc: number, evIdx: number, v1: number, v2: number, v3: number) =>
+      host.add3EventNum(Number(sc), Number(evIdx), Number(v1), Number(v2), Number(v3))
+    );
+    lua.global.set('__checkEventCount', (sc: number, evIdx: number, targetEv: number) =>
+      host.checkEventCount(Number(sc), Number(evIdx), Number(targetEv))
+    );
+    lua.global.set('__replaceSceneObj', (sc: string, objPath: string, st: string) =>
+      host.replaceSceneObject(String(sc ?? ''), String(objPath ?? ''), String(st ?? ''))
+    );
+    lua.global.set('__openAllScene', () => host.openAllScene());
+    lua.global.set('__judge14Books', () => host.judge14BooksPlaced());
+    lua.global.set('__askSoftStar', () => host.askSoftStar());
+    lua.global.set('__checkBookAndRepute', () => host.checkBookAndRepute());
+    lua.global.set('__dead', () => host.dead());
+    lua.global.set('__getMapId', () => Number(host.currentSceneId) || 0);
+    lua.global.set('__getEventId', () => host.currentEventIndex);
+
+    await lua.doString(`
+      function Talk(roleId, content, talkName, talkType)
+        return __talk(roleId, content, talkName, talkType):await()
+      end
+      function AskBattle()
+        return __askYesNo("是否与之过招？"):await()
+      end
+      function AskJoin()
+        return __askYesNo("是否要求加入？"):await()
+      end
+      function AskRest()
+        return __askYesNo("是否休息？"):await()
+      end
+      function ShowYesOrNoSelectPanel(msg)
+        return __askYesNo(msg):await()
+      end
+      function ShowSelectPanel(roleId, msg, content)
+        return __showSelect(roleId, msg, content):await()
+      end
+      function ShowMessageSelectPanel(msg, yesTxt, noTxt)
+        return __showSelect(0, msg, { yesTxt or "是", noTxt or "否" }):await()
+      end
+      function ShowMessage(msg)
+        return __showMessage(msg):await()
+      end
+      function ShowToast(msg)
+        __showToast(msg)
+      end
+      function ShowEthics()
+        return __showEthics():await()
+      end
+      function ShowRepute()
+        return __showRepute():await()
+      end
+      function WeiShop()
+        return __weiShop():await()
+      end
+      function TryBattle(battleId)
+        return __tryBattle(battleId):await()
+      end
+      function DarkScence()
+        return __darkScene():await()
+      end
+      function LightScence()
+        return __lightScene():await()
+      end
+      function ScreenVignette(on)
+        __screenVignette(on)
+      end
+      function OpenScene(sceneId)
+        return __openScene(sceneId):await()
+      end
+      function jyx2_ShowEndScene()
+        return __showEndScene():await()
+      end
+      function BackToMainMenu()
+        __backToMainMenu()
+      end
+      function PlayMusic(id)
+        __playMusic(id)
+      end
+      function ChangeMMapMusic(id)
+        __playMusic(id)
+      end
+      function PlayWave(id)
+        __playWave(id)
+      end
+      function jyx2_Wait(sec)
+        return __waitSec(sec):await()
+      end
+
+      function AddItem(id, cnt) __addItem(id, cnt or 1, true) end
+      function AddItemWithoutHint(id, cnt) __addItem(id, cnt or 1, false) end
+      function HaveItem(id) return __haveItem(id) end
+      function UseItem(id) return __useItem(id) end
+
+      function Join(id) __join(id, true) end
+      function JoinWithoutHint(id) __join(id, false) end
+      function Leave(id) __leave(id, true) end
+      function LeaveWithoutHint(id) __leave(id, false) end
+      function InTeam(id) return __inTeam(id) end
+      function TeamIsFull() return __teamIsFull() end
+      function GetTeamMembersCount() return __teamCount() end
+      function GetTeamTotalLevel() return __teamTotalLevel() end
+      function GetTeamMaxLevel() return __teamMaxLevel() end
+      function JudgeFemaleInTeam() return __judgeFemale() end
+      function AllLeave() __allLeave() end
+      function Rest() __rest() end
+      function RestTeam() __restTeam() end
+      function RestFight() __restTeam() end
+      function ZeroAllMP() __zeroAllMp() end
+
+      function GetMoneyCount() return __getMoney() end
+      function JudgeMoney(n) return __judgeMoney(n) end
+      function AddEthics(v) __addEthics(v) end
+      function AddRepute(v) __addRepute(v) end
+      function JudgeEthics(r, l, h) return __judgeEthics(r, l, h) end
+      function JudgeAttack(r, l, h) return __judgeAttack(r, l, h) end
+      function JudgeIQ(r, l, h) return __judgeIQ(r, l, h) end
+      function JudgeHeal(r, l, h) return __judgeHeal(r, l, h) end
+      function JudgeQuanzhang(r, l, h) return __judgeQuanzhang(r, l, h) end
+      function JudgeYujian(r, l, h) return __judgeYujian(r, l, h) end
+      function JudgeQimen(r, l, h) return __judgeQimen(r, l, h) end
+      function JudgeDefence(r, l, h) return __judgeDefence(r, l, h) end
+      function JudgeWCH(r, l, h) return true end
+      function JudgeAttackPoison(r, l, h) return true end
+      function JudgeSexual(s) return __judgeSexual(s) end
+      function GetRoleLevel(r) return __getRoleLevel(r) end
+      function AddExp(r, v) __addExp(r, v, true) end
+      function AddExpWithoutHint(r, v) __addExp(r, v, false) end
+      function AddLevelreturnUper(r, v) __addExp(r, (v or 1) * 200, true); return __getRoleLevel(r) end
+      function AddHp(r, v) __addHp(r, v, true) end
+      function AddHpWithoutHint(r, v) __addHp(r, v, false) end
+      function AddMp(r, v) __addMp(r, v, true) end
+      function AddMpWithoutHint(r, v) __addMp(r, v, false) end
+      function AddAttack(r, v) __addAttack(r, v) end
+      function AddDefence(r, v) __addDefence(r, v) end
+      function AddSpeed(r, v) __addSpeed(r, v) end
+      function AddHeal(r, v) __addHeal(r, v) end
+      function AddQuanzhang(r, v) __addQuanzhang(r, v) end
+      function AddYujian(r, v) __addYujian(r, v) end
+      function AddShuadao(r, v) __addShuadao(r, v) end
+      function AddAnqi(r, v) __addAnqi(r, v) end
+      function AddQimen(r, v) __addQimen(r, v) end
+      function AddWuchang(r, v) __addWuchang(r, v) end
+      function AddAptitude(r, v) __addAptitude(r, v) end
+      function AddAttackPoison(r, v) __addAttackPoison(r, v) end
+      function AddAntiPoison(r, v) __addAntiPoison(r, v) end
+      function AddAttr(r, a, v, d) __addAttr(r, a, v, d) end
+      function LearnMagic2(r, m, n) __learnMagic2(r, m, n or 0) end
+      function SetOneMagic(r, idx, m, lv) __setOneMagic(r, idx, m, lv) end
+      function SetPersonMPPro(r, v) __setPersonMpPro(r, v) end
+      function SetSexual(r, v) __setSexual(r, v) end
+      function SetOneUsePoi(r, v) __setOneUsePoi(r, v) end
+      function NPCGetItem(r, i, c) __npcGetItem(r, i, c or 1) end
+      function RoleUseItem(r, i) __roleUseItem(r, i) end
+      function RoleUnequipItem(r, i) end
+
+      function jyx2_SetFlag(k, v) __setFlag(k, tostring(v)) end
+      function jyx2_GetFlag(k) return __getFlag(k) end
+      function jyx2_SetFlagInt(k, v) __setFlagInt(k, v or 0) end
+      function jyx2_GetFlagInt(k) return __getFlagInt(k) end
+
+      function ModifyEvent(sc, evIdx, cp, chg, iEv, uEv, eEv, p0, p1, p2, x, y, z)
+        __modifyEvent(sc or -2, evIdx or -2, cp or -2, chg or -2, iEv or -2, uEv or -2, eEv or -2, p0 or -2, p1 or -2, p2 or -2, x or -2, y or -2, z or -2)
+      end
+      function JudgeEventNum(evIdx, val) return __judgeEventNum(evIdx, val) end
+      function JudgePointEventNum(evIdx, targetEv, val) return __judgePointEventNum(evIdx, targetEv, val) end
+      function Add3EventNum(sc, evIdx, v1, v2, v3) __add3EventNum(sc, evIdx, v1, v2, v3) end
+      function jyx2_CheckEventCount(sc, evIdx, targetEv) return __checkEventCount(sc, evIdx, targetEv) end
+      function jyx2_ReplaceSceneObject(sc, p, s) __replaceSceneObj(sc, p, s) end
+      function OpenAllScene() __openAllScene() end
+      function Judge14BooksPlaced() return __judge14Books() end
+      function AskSoftStar() return __askSoftStar():await() end
+      function jyx2_CheckBookAndRepute() return __checkBookAndRepute() end
+      function Dead() __dead() end
+      function GetCurrentGameMapid() return __getMapId() end
+      function GetCurrentEventID() return __getEventId() end
+      function GetImbalancedRandomInt(a, b) return math.random(a or 1, b or 100) end
+      function jyx2_FixMapObject() end
+      function jyx2_MovePlayer() end
+      function jyx2_CameraFollow() end
+      function jyx2_CameraFollowPlayer() end
+      function jyx2_WalkFromTo() end
+      function jyx2_SwitchRoleAnimation() end
+      function jyx2_StopTimeline() end
+      function jyx2_SetTimelineSpeed() end
+      function jyx2_PlayTimelineSimple() end
+      function jyx2_PlayTimeline() end
+      function SetRoleFace() end
+      function SetScenceMap() end
+      function ChangeScencePic() end
+      function PlayAnimation() end
+      function WalkFromTo() end
+      function ScenceFromTo() end
+      function Play2Amination() end
+      function instruct_50() end
+      function EndAmination() end
+      function SetScencePosition2() end
+      function instruct_57() end
+      function EnterPond() end
+      function LeavePond() end
+      function FightForTop() return __tryBattle(103):await() end
+    `);
+
+    await lua.doString(script);
+  } finally {
+    lua.global.close();
+  }
+}

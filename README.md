@@ -2,6 +2,15 @@
 
 *Wuxia, Start! (Officially completed)*
 
+> [!NOTE]
+> **🚀 新一代工程：JYX3（`jyx3` 分支 / [`jyx3/`](./jyx3/README.md) 目录）**  
+> 基于 **Three.js + React + TypeScript + Lua 5.4 (wasmoon) + Tauri v2 (Rust)** 打造的全新一代武侠战棋 RPG 引擎与所见即所得 MOD 工坊，在浏览器中 **1:1 复刻 `jyx2`《金庸群侠传 3D 重制版》与《渡城残魂传》** 的全部体验！  
+> - 🌐 **浏览器完整体验 `jyx2`**：直接转换复用 `jyx2` 真实立绘/图标/音乐/UI 与 85 场景、320 角色、1,020+ 原版 Lua 剧情；支持大地图罗盘、12 项经典属性随机、传统对话窗、战棋用毒/解毒/医疗/暗器/五种范围覆盖与自动战斗。  
+> - 🛠️ **所见即所得（WYSIWYG）MOD 编辑器**：3D 场景拖拽编辑与战棋格网刷、可视化剧情节点图 / JSON DSL / 原版 Lua 脚本编辑、角色/武学/道具/战斗/商店全数据编辑，支持一键 **▶ 实时试玩** 与 `.jyx3mod.json` 导入导出。  
+> - 🤖 **AI 原生开发友好**：前后端/核心逻辑与渲染彻底解耦，提供 [`jyx3/AGENTS.md`](./jyx3/AGENTS.md)、Zod 强类型校验、自动导出 JSON Schema 与无头自动化测试，可直接交由 AI Agent 持续迭代。  
+> - 📱 **Rust 轻端多端发布**：内置 `jyx3/src-tauri/`（Tauri v2），支持独立打包发布 **PC（Windows / macOS / Linux）、Android、iOS** 原生轻端包体。  
+> 👉 快速进入：[`jyx3/README.md`](./jyx3/README.md) | [`jyx3/AGENTS.md`](./jyx3/AGENTS.md) | [`jyx3/docs/CROSS_PLATFORM.md`](./jyx3/docs/CROSS_PLATFORM.md)
+
 ![主宣传图](https://github.com/jynew/jynew/assets/7448857/b229deda-9687-499c-b4c5-32778eba9eda)
 
 <p>

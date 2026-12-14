@@ -1,0 +1,602 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Hammer, Volume2, VolumeX } from 'lucide-react';
+import { getJyx2UiUrl } from '../../assets/jyx2Assets';
+import {
+  getAffectedCells,
+  getActiveUnit,
+  getCastableTargets,
+  getReachableCells,
+  type GridCoord,
+} from '../../core/battle/battleEngine';
+import { expNeededForLevel } from '../../core/rpg/roleLogic';
+import {
+  SceneRenderer,
+  type ScreenLabelItem,
+} from '../../engine/SceneRenderer';
+import { useGameStore } from '../../store/gameStore';
+import { BattleHUD } from './BattleHUD';
+import {
+  BagModal,
+  DialogueModal,
+  EndingModal,
+  ShopModal,
+  SystemModal,
+  TeamModal,
+} from './GameModals';
+
+interface FloatingPopup {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+  tone: 'damage' | 'heal' | 'poison' | 'info';
+}
+
+export const GamePlayView: React.FC = () => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const rendererRef = useRef<SceneRenderer | null>(null);
+
+  const {
+    activeMod,
+    runtime,
+    battle,
+    dialogue,
+    activeShopId,
+    battleUi,
+    pendingVfx,
+    audioMuted,
+    screenDark,
+    screenVignette,
+    returnToEditorAfterTest,
+    toasts,
+    toggleAudio,
+    updatePlayerPos,
+    interactWithTarget,
+    triggerSceneEventById,
+    teleportToScene,
+    performBattleMove,
+    performBattleSkill,
+    performBattleItem,
+    performBattleUsePoison,
+    performBattleHeal,
+    performBattleDepoison,
+    returnToEditor,
+  } = useGameStore();
+
+  const [labels, setLabels] = useState<ScreenLabelItem[]>([]);
+  const [popups, setPopups] = useState<FloatingPopup[]>([]);
+  const [nearTarget, setNearTarget] = useState<{
+    kind: 'npc' | 'chest' | 'portal';
+    id: string;
+    label: string;
+    hasUseItem?: boolean;
+  } | null>(null);
+  const [hoverCell, setHoverCell] = useState<GridCoord | null>(null);
+  const [modal, setModal] = useState<'none' | 'team' | 'bag' | 'system' | 'useitem' | 'map'>('none');
+  const [sceneLoading, setSceneLoading] = useState<{ loading: boolean; name?: string }>({
+    loading: false,
+  });
+  const wasInBattleRef = useRef(false);
+
+  const callbacksRef = useRef({
+    updatePlayerPos,
+    interactWithTarget,
+    triggerSceneEventById,
+    performBattleMove,
+    performBattleSkill,
+    performBattleItem,
+    performBattleUsePoison,
+    performBattleHeal,
+    performBattleDepoison,
+  });
+  callbacksRef.current = {
+    updatePlayerPos,
+    interactWithTarget,
+    triggerSceneEventById,
+    performBattleMove,
+    performBattleSkill,
+    performBattleItem,
+    performBattleUsePoison,
+    performBattleHeal,
+    performBattleDepoison,
+  };
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const renderer = new SceneRenderer(el, {
+      onPlayerMove: (pos) => callbacksRef.current.updatePlayerPos(pos),
+      onNearInteractable: (target) => setNearTarget(target),
+      onInteractClick: (target) => void callbacksRef.current.interactWithTarget(target),
+      onTriggerEnter: (trigId) => void callbacksRef.current.triggerSceneEventById(trigId),
+      onBattleCellHover: (coord) => setHoverCell(coord),
+      onBattleCellClick: (coord) => {
+        const st = useGameStore.getState();
+        if (!st.battle) return;
+        const active = getActiveUnit(st.battle);
+        if (!active || active.team !== 'player' || st.autoBattle) return;
+        if (st.battleUi.mode === 'move') {
+          callbacksRef.current.performBattleMove(coord);
+        } else if (st.battleUi.mode === 'skill' && st.battleUi.selectedSkillId) {
+          callbacksRef.current.performBattleSkill(st.battleUi.selectedSkillId, coord);
+        } else if (st.battleUi.mode === 'item' && st.battleUi.selectedItemId) {
+          callbacksRef.current.performBattleItem(st.battleUi.selectedItemId, coord);
+        } else if (st.battleUi.mode === 'use_poison') {
+          callbacksRef.current.performBattleUsePoison(coord);
+        } else if (st.battleUi.mode === 'heal') {
+          callbacksRef.current.performBattleHeal(coord);
+        } else if (st.battleUi.mode === 'depoison') {
+          callbacksRef.current.performBattleDepoison(coord);
+        }
+      },
+      onScreenLabels: (next) => setLabels(next),
+      onSceneLoading: (loading, sceneName) => setSceneLoading({ loading, name: sceneName }),
+    });
+
+    rendererRef.current = renderer;
+    return () => {
+      renderer.dispose();
+      rendererRef.current = null;
+    };
+  }, []);
+
+  // Spacebar quick-interact
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (
+        e.key === ' ' &&
+        nearTarget &&
+        !useGameStore.getState().battle &&
+        !useGameStore.getState().dialogue
+      ) {
+        e.preventDefault();
+        void interactWithTarget({ kind: nearTarget.kind, id: nearTarget.id });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [nearTarget, interactWithTarget]);
+
+  const currentScene = activeMod.scenes.find((s) => s.id === runtime?.sceneId);
+  useEffect(() => {
+    setNearTarget(null);
+    const renderer = rendererRef.current;
+    if (!renderer || !currentScene) return;
+    renderer.setCharacterCatalog(
+      activeMod.characters.map((c) => ({
+        id: c.id,
+        name: c.name,
+        modelStyle: c.modelStyle,
+        gltfUrl: c.gltfUrl,
+      }))
+    );
+    const protStyle = runtime?.party[0]?.modelStyle ?? 'hero';
+    const protCharDef = activeMod.characters.find((c) => c.id === runtime?.party[0]?.characterId);
+    renderer.loadScene(currentScene, protStyle, protCharDef?.gltfUrl);
+    if (runtime) {
+      renderer.setPlayerPosition(runtime.playerPos);
+      renderer.setRuntimeFlags({
+        openedChests: runtime.openedChests,
+        hiddenEntities: runtime.hiddenEntities,
+        triggeredOnce: runtime.triggeredOnce,
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentScene?.id, activeMod]);
+
+  useEffect(() => {
+    if (!rendererRef.current || !runtime) return;
+    rendererRef.current.setRuntimeFlags({
+      openedChests: runtime.openedChests,
+      hiddenEntities: runtime.hiddenEntities,
+      triggeredOnce: runtime.triggeredOnce,
+    });
+  }, [runtime?.openedChests, runtime?.hiddenEntities, runtime?.triggeredOnce]);
+
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    if (!renderer) return;
+    if (!battle) {
+      renderer.setMode('explore');
+      renderer.syncBattle(null);
+      if (wasInBattleRef.current && currentScene) {
+        wasInBattleRef.current = false;
+        const protStyle = runtime?.party[0]?.modelStyle ?? 'hero';
+        const protCharDef = activeMod.characters.find((c) => c.id === runtime?.party[0]?.characterId);
+        renderer.loadScene(currentScene, protStyle, protCharDef?.gltfUrl);
+        if (runtime) {
+          renderer.setPlayerPosition(runtime.playerPos);
+          renderer.setRuntimeFlags({
+            openedChests: runtime.openedChests,
+            hiddenEntities: runtime.hiddenEntities,
+            triggeredOnce: runtime.triggeredOnce,
+          });
+        }
+      }
+      return;
+    }
+
+    wasInBattleRef.current = true;
+    const battleDef = activeMod.battles.find((b) => b.id === battle.battleId);
+    void renderer.setBattleSceneAssets(battleDef?.battleSceneGltfUrl, battleDef?.battleSceneMetaUrl);
+    renderer.setMode('battle');
+    const active = getActiveUnit(battle);
+    let reachable: GridCoord[] = [];
+    let castable: GridCoord[] = [];
+    let affected: GridCoord[] = [];
+
+    if (active && active.team === 'player' && battle.status === 'ongoing') {
+      if (battleUi.mode === 'move' && !active.hasMoved) {
+        reachable = getReachableCells(battle, active.unitId, activeMod);
+      } else if (battleUi.mode === 'skill' && battleUi.selectedSkillId && !active.hasActed) {
+        const skill = activeMod.skills.find((s) => s.id === battleUi.selectedSkillId);
+        const learned = active.role.skills.find((s) => s.skillId === battleUi.selectedSkillId);
+        if (skill) {
+          const lv = learned?.level ?? 1;
+          castable = getCastableTargets(active, skill, battle.grid, lv);
+          if (hoverCell && castable.some((c) => c.col === hoverCell.col && c.row === hoverCell.row)) {
+            affected = getAffectedCells(
+              { col: active.col, row: active.row },
+              hoverCell,
+              skill,
+              battle.grid,
+              lv
+            );
+          }
+        }
+      } else if (
+        (battleUi.mode === 'item' ||
+          battleUi.mode === 'use_poison' ||
+          battleUi.mode === 'heal' ||
+          battleUi.mode === 'depoison') &&
+        !active.hasActed
+      ) {
+        castable = battle.units
+          .filter((u) => u.alive)
+          .map((u) => ({ col: u.col, row: u.row }));
+      }
+    }
+
+    renderer.syncBattle(battle, { reachable, castable, affected, hoverCell });
+  }, [battle, battleUi, hoverCell, activeMod]);
+
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    if (!renderer || !battle) return;
+    if (pendingVfx) {
+      renderer.playSkillVfx(pendingVfx.style as never, pendingVfx.cells);
+    }
+    if (battle.lastPopups.length > 0) {
+      const projected: FloatingPopup[] = [];
+      for (const p of battle.lastPopups) {
+        const sc = renderer.projectGridCell({ col: p.col, row: p.row });
+        if (sc) {
+          projected.push({
+            id: p.id,
+            x: sc.x,
+            y: sc.y,
+            text: p.text,
+            tone: p.tone,
+          });
+        }
+      }
+      if (projected.length > 0) {
+        setPopups((prev) => [...prev, ...projected]);
+        setTimeout(() => {
+          setPopups((prev) =>
+            prev.filter((item) => !projected.some((p) => p.id === item.id))
+          );
+        }, 1150);
+      }
+    }
+  }, [pendingVfx, battle]);
+
+  if (!runtime || !currentScene) return null;
+  const lead = runtime.party[0];
+  const expNeed = lead ? expNeededForLevel(lead.level) : 100;
+
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-black select-none">
+      {/* Three.js Canvas */}
+      <div ref={containerRef} className="h-full w-full" />
+
+      {/* 1:1 Scene GLB Loading Banner */}
+      {sceneLoading.loading && (
+        <div className="pointer-events-none fixed inset-x-0 top-16 z-30 flex justify-center">
+          <div className="jyx2-frame-sm jyx2-font px-5 py-1.5 text-base tracking-wider text-white">
+            正在载入实景【{sceneLoading.name ?? '江湖场景'}】…
+          </div>
+        </div>
+      )}
+
+      {/* ScreenVignette & DarkScence */}
+      {screenVignette && (
+        <div className="pointer-events-none fixed inset-0 z-10 bg-[radial-gradient(circle,_transparent_45%,_rgba(0,0,0,0.85)_100%)]" />
+      )}
+      <div
+        className={`pointer-events-none fixed inset-0 z-40 bg-black transition-opacity duration-300 ${
+          screenDark ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
+
+      {/* Projected 3D Labels (Clean BigMap landmarks + Battle Unit HP Bars) */}
+      <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
+        {labels.map((lbl) => (
+          <div
+            key={lbl.id}
+            style={{ left: lbl.x, top: lbl.y }}
+            className="absolute -translate-x-1/2 -translate-y-full"
+          >
+            {lbl.kind === 'unit' ? (
+              <div className="flex flex-col items-center">
+                <span
+                  className="jyx2-font mb-0.5 text-xs tracking-wide"
+                  style={{ color: lbl.active ? '#FF9610' : '#FFFFFF' }}
+                >
+                  {lbl.title}
+                </span>
+                <div
+                  style={{
+                    backgroundImage: `url(${getJyx2UiUrl('Common/image-progressback.png')})`,
+                    backgroundSize: '100% 100%',
+                  }}
+                  className="h-2 w-16 p-[1px]"
+                >
+                  <div
+                    style={{
+                      width: `${Math.max(0, Math.min(100, Math.round((lbl.hpPct ?? 1) * 100)))}%`,
+                      backgroundColor: lbl.team === 'player' ? '#65FF12' : '#EE2616',
+                    }}
+                    className="h-full transition-all duration-200"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="jyx2-font text-sm tracking-wider text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
+                {lbl.title}
+              </div>
+            )}
+          </div>
+        ))}
+
+        {popups.map((p) => (
+          <div
+            key={p.id}
+            style={{ left: p.x, top: p.y }}
+            className={`animate-float-up jyx2-font absolute text-xl font-bold ${
+              p.tone === 'heal'
+                ? 'text-emerald-300'
+                : p.tone === 'poison'
+                  ? 'text-purple-300'
+                  : 'text-red-400'
+            }`}
+          >
+            {p.text}
+          </div>
+        ))}
+      </div>
+
+      {/* 1:1 MainUIPanel.prefab + InteractUIPanel.prefab (hidden during dialogue/shop/battle) */}
+      {!battle && !dialogue && !activeShopId && (
+        <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between">
+          {/* Top Bar */}
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            {/* Image-left: Protagonist Name (#FF9610) + Level + Exp + MapName (White) */}
+            {lead && (
+              <button
+                onClick={() => setModal('team')}
+                className="pointer-events-auto jyx2-frame-sm jyx2-font flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-1 text-left text-lg tracking-wider transition hover:brightness-110 md:text-xl"
+              >
+                <span style={{ color: '#FF9610' }}>{lead.name}</span>
+                <span className="text-white">{lead.level}级</span>
+                <span className="text-white">
+                  经验：{lead.exp}/{expNeed}
+                </span>
+                <span className="text-white">{currentScene.name}</span>
+              </button>
+            )}
+
+            {/* Image-right: 侠客 / 背包 / 系统 + Audio */}
+            <div className="pointer-events-auto flex items-center">
+              {returnToEditorAfterTest && (
+                <button
+                  onClick={returnToEditor}
+                  className="jyx2-btn mr-2 flex items-center gap-1 px-3 py-1 text-base"
+                  style={{ color: '#38bdf8' }}
+                >
+                  <Hammer className="h-3.5 w-3.5" />
+                  <span>返回编辑器</span>
+                </button>
+              )}
+
+              <div className="jyx2-frame-sm jyx2-font flex items-center gap-5 px-5 py-1 text-lg tracking-widest md:text-xl">
+                <button
+                  onClick={() => setModal('team')}
+                  className="transition hover:brightness-125"
+                  style={{ color: '#FF9610' }}
+                >
+                  侠客
+                </button>
+                <button
+                  onClick={() => setModal('bag')}
+                  className="transition hover:brightness-125"
+                  style={{ color: '#FF9610' }}
+                >
+                  背包
+                </button>
+                <button
+                  onClick={() => setModal('system')}
+                  className="transition hover:brightness-125"
+                  style={{ color: '#FF9610' }}
+                >
+                  系统
+                </button>
+                <button
+                  onClick={toggleAudio}
+                  className="text-stone-200 hover:text-[#FF9610]"
+                  title={audioMuted ? '开启音乐' : '静音'}
+                >
+                  {audioMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Bottom Row: Compass (BigMap) / Coarse-Pointer D-Pad + InteractUIPanel (Bottom-Right) */}
+          <div className="flex items-end justify-between px-4 pb-5">
+            <div className="flex flex-col gap-2">
+              {currentScene.isWorldMap && (
+                <div className="pointer-events-auto flex items-center gap-3">
+                  <span className="jyx2-font text-lg text-white">
+                    人({Math.round(runtime.playerPos.z)},{Math.round(runtime.playerPos.x)})
+                  </span>
+                  <button
+                    onClick={() => setModal('map')}
+                    className="jyx2-btn px-3 py-0.5 text-sm"
+                  >
+                    地点索引
+                  </button>
+                </div>
+              )}
+
+              {/* Touch-only Virtual D-Pad matching original mobile UI */}
+              <div className="pointer-events-auto hidden grid-cols-3 gap-1 rounded bg-black/50 p-1.5 [@media(pointer:coarse)]:grid">
+                <div />
+                <button
+                  onPointerDown={() => rendererRef.current?.setVirtualInput(0, -1)}
+                  onPointerUp={() => rendererRef.current?.setVirtualInput(0, 0)}
+                  onPointerLeave={() => rendererRef.current?.setVirtualInput(0, 0)}
+                  className="h-9 w-9 rounded border border-white/30 bg-black/70 text-xs text-white"
+                >
+                  ▲
+                </button>
+                <div />
+                <button
+                  onPointerDown={() => rendererRef.current?.setVirtualInput(-1, 0)}
+                  onPointerUp={() => rendererRef.current?.setVirtualInput(0, 0)}
+                  onPointerLeave={() => rendererRef.current?.setVirtualInput(0, 0)}
+                  className="h-9 w-9 rounded border border-white/30 bg-black/70 text-xs text-white"
+                >
+                  ◀
+                </button>
+                <div />
+                <button
+                  onPointerDown={() => rendererRef.current?.setVirtualInput(1, 0)}
+                  onPointerUp={() => rendererRef.current?.setVirtualInput(0, 0)}
+                  onPointerLeave={() => rendererRef.current?.setVirtualInput(0, 0)}
+                  className="h-9 w-9 rounded border border-white/30 bg-black/70 text-xs text-white"
+                >
+                  ▶
+                </button>
+                <div />
+                <button
+                  onPointerDown={() => rendererRef.current?.setVirtualInput(0, 1)}
+                  onPointerUp={() => rendererRef.current?.setVirtualInput(0, 0)}
+                  onPointerLeave={() => rendererRef.current?.setVirtualInput(0, 0)}
+                  className="h-9 w-9 rounded border border-white/30 bg-black/70 text-xs text-white"
+                >
+                  ▼
+                </button>
+                <div />
+              </div>
+            </div>
+
+            {/* 1:1 InteractUIPanel (Anchored Bottom-Right: InteractiveButton1 / InteractiveButton2) */}
+            {nearTarget && (
+              <div className="pointer-events-auto flex flex-col items-end gap-2 pr-2 pb-2">
+                {nearTarget.hasUseItem && (
+                  <button
+                    onClick={() => setModal('useitem')}
+                    className="jyx2-btn min-w-[200px] px-5 py-1.5 text-center text-2xl tracking-wider"
+                  >
+                    使用物品
+                  </button>
+                )}
+                <button
+                  onClick={() =>
+                    void interactWithTarget({ kind: nearTarget.kind, id: nearTarget.id })
+                  }
+                  className="jyx2-btn min-w-[200px] px-5 py-1.5 text-center text-2xl tracking-wider"
+                >
+                  {nearTarget.kind === 'portal'
+                    ? nearTarget.label
+                    : `交互 · ${nearTarget.label}`}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {battle && <BattleHUD />}
+
+      {/* Toast Stack (framed with jyx2 image-kuangjy) */}
+      <div className="pointer-events-none fixed right-4 top-16 z-50 space-y-1.5">
+        {toasts.map((t) => (
+          <div
+            key={t.id}
+            className={`jyx2-frame-sm jyx2-font px-4 py-1 text-base tracking-wide ${
+              t.tone === 'warn'
+                ? 'text-red-300'
+                : t.tone === 'success'
+                  ? 'text-[#EFCB28]'
+                  : 'text-white'
+            }`}
+          >
+            {t.text}
+          </div>
+        ))}
+      </div>
+
+      {/* Modals */}
+      <DialogueModal />
+      <ShopModal />
+      <EndingModal />
+      {modal === 'team' && <TeamModal onClose={() => setModal('none')} />}
+      {modal === 'bag' && <BagModal onClose={() => setModal('none')} />}
+      {modal === 'useitem' && nearTarget && (
+        <BagModal
+          onClose={() => setModal('none')}
+          onSelectForEvent={(itemId) => {
+            setModal('none');
+            void interactWithTarget({ kind: nearTarget.kind, id: nearTarget.id }, itemId);
+          }}
+        />
+      )}
+      {modal === 'system' && <SystemModal onClose={() => setModal('none')} />}
+      {modal === 'map' && currentScene.isWorldMap && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+          <div className="jyx2-frame flex max-h-[82vh] w-full max-w-2xl flex-col p-5">
+            <div className="flex items-center justify-between border-b border-white/15 pb-3">
+              <h2 className="jyx2-font text-2xl text-[#FF9610]">江湖地点索引</h2>
+              <button
+                onClick={() => setModal('none')}
+                className="jyx2-btn px-4 py-1 text-base"
+              >
+                关闭
+              </button>
+            </div>
+            <div className="mt-4 grid flex-1 grid-cols-2 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-3">
+              {currentScene.portals.map((p) => (
+                <button
+                  key={p.id}
+                  onClick={() => {
+                    setModal('none');
+                    teleportToScene(p.targetSceneId);
+                  }}
+                  className="jyx2-frame-sm jyx2-selection px-3 py-2 text-left"
+                >
+                  <div className="jyx2-font text-lg text-[#FF9610]">{p.label}</div>
+                  <div className="text-[11px] text-stone-300">
+                    ({Math.round(p.position.z)}, {Math.round(p.position.x)})
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

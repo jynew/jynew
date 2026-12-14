@@ -1,0 +1,1250 @@
+import {
+  applyExpAndLevelUp,
+  addInventoryItem,
+  buildItemMap,
+  createRoleInstance,
+  getEffectiveStats,
+  removeInventoryItem,
+} from '../rpg/roleLogic';
+import type {
+  BattleDef,
+  BattleGridConfig,
+  ModPackage,
+  SkillDef,
+} from '../schema/modSchema';
+import type { InventoryEntry, RoleInstance } from '../schema/saveSchema';
+
+export interface GridCoord {
+  col: number;
+  row: number;
+}
+
+export interface BattleUnit {
+  unitId: string;
+  team: 'player' | 'enemy';
+  role: RoleInstance;
+  col: number;
+  row: number;
+  hasMoved: boolean;
+  hasActed: boolean;
+  alive: boolean;
+  facingRotY: number;
+}
+
+export interface CombatPopup {
+  id: string;
+  col: number;
+  row: number;
+  text: string;
+  tone: 'damage' | 'heal' | 'poison' | 'info';
+}
+
+export interface BattleState {
+  battleId: string;
+  battleName: string;
+  sceneId: string;
+  canRetreat: boolean;
+  round: number;
+  grid: BattleGridConfig;
+  units: BattleUnit[];
+  turnOrder: string[];
+  activeUnitIndex: number;
+  status: 'ongoing' | 'victory' | 'defeat' | 'retreated';
+  logs: string[];
+  lastPopups: CombatPopup[];
+}
+
+export interface ActionResult {
+  state: BattleState;
+  ok: boolean;
+  reason?: string;
+  path?: GridCoord[];
+  affectedCells?: GridCoord[];
+  castVfx?: {
+    style: SkillDef['vfxStyle'];
+    from: GridCoord;
+    to: GridCoord;
+    cells: GridCoord[];
+  };
+}
+
+export function gridKey(col: number, row: number): string {
+  return `${col},${row}`;
+}
+
+export function isInsideGrid(grid: BattleGridConfig, c: GridCoord): boolean {
+  return c.col >= 0 && c.col < grid.cols && c.row >= 0 && c.row < grid.rows;
+}
+
+export function manhattan(a: GridCoord, b: GridCoord): number {
+  return Math.abs(a.col - b.col) + Math.abs(a.row - b.row);
+}
+
+export function gridToWorld(
+  grid: BattleGridConfig,
+  c: GridCoord
+): { x: number; z: number } {
+  return {
+    x: grid.originX + (c.col + 0.5) * grid.cellSize,
+    z: grid.originZ + (c.row + 0.5) * grid.cellSize,
+  };
+}
+
+export function worldToGrid(
+  grid: BattleGridConfig,
+  x: number,
+  z: number
+): GridCoord | null {
+  const col = Math.floor((x - grid.originX) / grid.cellSize);
+  const row = Math.floor((z - grid.originZ) / grid.cellSize);
+  const coord = { col, row };
+  return isInsideGrid(grid, coord) ? coord : null;
+}
+
+export function isCellBlocked(grid: BattleGridConfig, c: GridCoord): boolean {
+  return grid.cells[gridKey(c.col, c.row)] === 'blocked';
+}
+
+export function getUnitAt(
+  units: BattleUnit[],
+  c: GridCoord
+): BattleUnit | undefined {
+  return units.find((u) => u.alive && u.col === c.col && u.row === c.row);
+}
+
+export function getActiveUnit(state: BattleState): BattleUnit | undefined {
+  const id = state.turnOrder[state.activeUnitIndex];
+  return state.units.find((u) => u.unitId === id && u.alive);
+}
+
+export function getMovePoints(unit: BattleUnit, mod: ModPackage): number {
+  const itemsById = buildItemMap(mod);
+  const eff = getEffectiveStats(unit.role, itemsById);
+  return Math.max(2, Math.min(8, Math.floor(eff.qinggong / 14) + 1));
+}
+
+export function getSkillParamsForLevel(
+  skill: SkillDef,
+  level: number
+): { power: number; castRange: number; coverSize: number; addMp: number; killMp: number } {
+  if (skill.levels && skill.levels.length > 0) {
+    const idx = Math.max(0, Math.min(skill.levels.length - 1, level - 1));
+    return skill.levels[idx];
+  }
+  return {
+    power: skill.basePower + (level - 1) * skill.levelBonus,
+    castRange: skill.castRange,
+    coverSize: skill.coverSize,
+    addMp: 0,
+    killMp: 0,
+  };
+}
+
+function collectSpawnCells(
+  grid: BattleGridConfig,
+  kind: 'player_spawn' | 'enemy_spawn'
+): GridCoord[] {
+  const out: GridCoord[] = [];
+  for (let r = 0; r < grid.rows; r++) {
+    for (let c = 0; c < grid.cols; c++) {
+      if (grid.cells[gridKey(c, r)] === kind) {
+        out.push({ col: c, row: r });
+      }
+    }
+  }
+  if (out.length > 0) return out;
+
+  const colRange =
+    kind === 'player_spawn'
+      ? [1, 2, 3, 0]
+      : [grid.cols - 2, grid.cols - 3, grid.cols - 4, grid.cols - 1];
+  for (const c of colRange) {
+    for (let r = Math.max(0, Math.floor(grid.rows / 2) - 2); r < grid.rows; r++) {
+      const coord = { col: Math.max(0, Math.min(grid.cols - 1, c)), row: r };
+      if (!isCellBlocked(grid, coord)) {
+        out.push(coord);
+      }
+    }
+  }
+  return out;
+}
+
+export function createBattleState(
+  battleDef: BattleDef,
+  party: RoleInstance[],
+  mod: ModPackage
+): BattleState {
+  const scene = mod.scenes.find((s) => s.id === battleDef.sceneId) ?? mod.scenes[0];
+  const grid: BattleGridConfig = scene?.battleGrid ?? {
+    cols: 12,
+    rows: 10,
+    cellSize: 2.2,
+    originX: -12,
+    originZ: -10,
+    cells: {},
+  };
+
+  const playerSpawns = collectSpawnCells(grid, 'player_spawn');
+  const enemySpawns = collectSpawnCells(grid, 'enemy_spawn');
+
+  let activeParty: RoleInstance[] = [];
+  if (battleDef.autoTeamMates && battleDef.autoTeamMates.length > 0) {
+    for (const cid of battleDef.autoTeamMates) {
+      const inParty = party.find((p) => p.characterId === cid);
+      if (inParty) {
+        activeParty.push(inParty);
+      } else {
+        const def = mod.characters.find((c) => c.id === cid);
+        if (def) activeParty.push(createRoleInstance(def));
+      }
+    }
+  }
+  if (activeParty.length === 0) {
+    activeParty = party.filter((p) => p.hp > 0).slice(0, battleDef.maxPartySize);
+  }
+  const fallbackParty = activeParty.length > 0 ? activeParty : party.slice(0, 1);
+
+  const units: BattleUnit[] = [];
+  fallbackParty.forEach((member, idx) => {
+    const pos = playerSpawns[idx % Math.max(1, playerSpawns.length)] ?? {
+      col: 1,
+      row: idx + 2,
+    };
+    units.push({
+      unitId: `player_${member.characterId}_${idx}`,
+      team: 'player',
+      role: {
+        ...member,
+        hp: Math.max(1, member.hp),
+        skills: member.skills.map((s) => ({ ...s })),
+      },
+      col: pos.col,
+      row: pos.row,
+      hasMoved: false,
+      hasActed: false,
+      alive: true,
+      facingRotY: Math.PI / 2,
+    });
+  });
+
+  battleDef.enemies.forEach((slot, idx) => {
+    const charDef = mod.characters.find((c) => c.id === slot.characterId);
+    if (!charDef) return;
+    const role = createRoleInstance(charDef);
+    if (slot.levelOverride && slot.levelOverride > role.level) {
+      const diff = slot.levelOverride - role.level;
+      role.level = slot.levelOverride;
+      role.maxHp += diff * role.hpInc;
+      role.hp = role.maxHp;
+      role.attack += diff * 3;
+      role.defence += diff * 2;
+    }
+    const pos = enemySpawns[idx % Math.max(1, enemySpawns.length)] ?? {
+      col: grid.cols - 2,
+      row: idx + 2,
+    };
+    units.push({
+      unitId: `enemy_${slot.characterId}_${idx}`,
+      team: 'enemy',
+      role,
+      col: pos.col,
+      row: pos.row,
+      hasMoved: false,
+      hasActed: false,
+      alive: true,
+      facingRotY: -Math.PI / 2,
+    });
+  });
+
+  const turnOrder = buildTurnOrder(units, mod);
+  return {
+    battleId: battleDef.id,
+    battleName: battleDef.name,
+    sceneId: scene?.id ?? battleDef.sceneId,
+    canRetreat: battleDef.canRetreat,
+    round: 1,
+    grid,
+    units,
+    turnOrder,
+    activeUnitIndex: 0,
+    status: 'ongoing',
+    logs: [`【${battleDef.name}】开战！`],
+    lastPopups: [],
+  };
+}
+
+function buildTurnOrder(units: BattleUnit[], mod: ModPackage): string[] {
+  const itemsById = buildItemMap(mod);
+  return units
+    .filter((u) => u.alive)
+    .sort((a, b) => {
+      const qa = getEffectiveStats(a.role, itemsById).qinggong;
+      const qb = getEffectiveStats(b.role, itemsById).qinggong;
+      if (qb !== qa) return qb - qa;
+      return a.team === 'player' ? -1 : 1;
+    })
+    .map((u) => u.unitId);
+}
+
+const CARDINAL_DIRS: GridCoord[] = [
+  { col: 1, row: 0 },
+  { col: -1, row: 0 },
+  { col: 0, row: 1 },
+  { col: 0, row: -1 },
+];
+
+export function getReachableCells(
+  state: BattleState,
+  unitId: string,
+  mod: ModPackage
+): GridCoord[] {
+  const unit = state.units.find((u) => u.unitId === unitId && u.alive);
+  if (!unit) return [];
+  const budget = getMovePoints(unit, mod);
+  const visited = new Map<string, number>();
+  const queue: Array<{ c: GridCoord; dist: number }> = [
+    { c: { col: unit.col, row: unit.row }, dist: 0 },
+  ];
+  visited.set(gridKey(unit.col, unit.row), 0);
+  const result: GridCoord[] = [];
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (cur.dist > 0) result.push(cur.c);
+    if (cur.dist >= budget) continue;
+
+    for (const d of CARDINAL_DIRS) {
+      const next = { col: cur.c.col + d.col, row: cur.c.row + d.row };
+      if (!isInsideGrid(state.grid, next)) continue;
+      if (isCellBlocked(state.grid, next)) continue;
+      const occupant = getUnitAt(state.units, next);
+      if (occupant && occupant.unitId !== unit.unitId) continue;
+
+      const k = gridKey(next.col, next.row);
+      const nextDist = cur.dist + 1;
+      const prev = visited.get(k);
+      if (prev === undefined || nextDist < prev) {
+        visited.set(k, nextDist);
+        queue.push({ c: next, dist: nextDist });
+      }
+    }
+  }
+  return result;
+}
+
+export function findPath(
+  state: BattleState,
+  unitId: string,
+  from: GridCoord,
+  to: GridCoord
+): GridCoord[] {
+  if (from.col === to.col && from.row === to.row) return [from];
+  const parent = new Map<string, GridCoord | null>();
+  const queue: GridCoord[] = [from];
+  parent.set(gridKey(from.col, from.row), null);
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (cur.col === to.col && cur.row === to.row) {
+      const path: GridCoord[] = [];
+      let step: GridCoord | null = cur;
+      while (step) {
+        path.unshift(step);
+        step = parent.get(gridKey(step.col, step.row)) ?? null;
+      }
+      return path;
+    }
+
+    for (const d of CARDINAL_DIRS) {
+      const next = { col: cur.col + d.col, row: cur.row + d.row };
+      const k = gridKey(next.col, next.row);
+      if (parent.has(k)) continue;
+      if (!isInsideGrid(state.grid, next) || isCellBlocked(state.grid, next)) continue;
+      const occ = getUnitAt(state.units, next);
+      if (occ && occ.unitId !== unitId) continue;
+      parent.set(k, cur);
+      queue.push(next);
+    }
+  }
+  return [from, to];
+}
+
+export function getCastableTargets(
+  caster: BattleUnit,
+  skill: SkillDef,
+  grid: BattleGridConfig,
+  skillLevel = 1
+): GridCoord[] {
+  const params = getSkillParamsForLevel(skill, skillLevel);
+  const castRange = params.castRange;
+  const out: GridCoord[] = [];
+  for (let r = 0; r < grid.rows; r++) {
+    for (let c = 0; c < grid.cols; c++) {
+      const coord = { col: c, row: r };
+      if (isCellBlocked(grid, coord)) continue;
+      const dist = manhattan({ col: caster.col, row: caster.row }, coord);
+      if (skill.coverType === 'LINE') {
+        const dc = Math.abs(c - caster.col);
+        const dr = Math.abs(r - caster.row);
+        if (dist >= 1 && dist <= castRange && (dc === 0 || dr === 0)) {
+          out.push(coord);
+        }
+      } else if (dist <= castRange) {
+        out.push(coord);
+      }
+    }
+  }
+  return out;
+}
+
+export function getAffectedCells(
+  casterPos: GridCoord,
+  targetPos: GridCoord,
+  skill: SkillDef,
+  grid: BattleGridConfig,
+  skillLevel = 1
+): GridCoord[] {
+  const cells: GridCoord[] = [];
+  const seen = new Set<string>();
+  const add = (c: GridCoord) => {
+    if (!isInsideGrid(grid, c)) return;
+    const k = gridKey(c.col, c.row);
+    if (!seen.has(k)) {
+      seen.add(k);
+      cells.push(c);
+    }
+  };
+
+  const size = Math.max(1, getSkillParamsForLevel(skill, skillLevel).coverSize);
+  switch (skill.coverType) {
+    case 'POINT': {
+      if (size <= 1) {
+        add(targetPos);
+      } else {
+        const rad = size - 1;
+        for (let dr = -rad; dr <= rad; dr++) {
+          for (let dc = -rad; dc <= rad; dc++) {
+            if (Math.abs(dc) + Math.abs(dr) <= rad) {
+              add({ col: targetPos.col + dc, row: targetPos.row + dr });
+            }
+          }
+        }
+      }
+      break;
+    }
+    case 'LINE': {
+      const dc = Math.sign(targetPos.col - casterPos.col);
+      const dr = Math.sign(targetPos.row - casterPos.row);
+      const stepC = dc !== 0 ? dc : dr === 0 ? 1 : 0;
+      const stepR = dc === 0 ? dr : 0;
+      for (let i = 1; i <= size; i++) {
+        add({ col: casterPos.col + stepC * i, row: casterPos.row + stepR * i });
+      }
+      break;
+    }
+    case 'CROSS': {
+      add(targetPos);
+      const arm = Math.max(1, size - 1);
+      for (let i = 1; i <= arm; i++) {
+        add({ col: targetPos.col + i, row: targetPos.row });
+        add({ col: targetPos.col - i, row: targetPos.row });
+        add({ col: targetPos.col, row: targetPos.row + i });
+        add({ col: targetPos.col, row: targetPos.row - i });
+      }
+      break;
+    }
+    case 'RECT': {
+      const half = Math.max(1, size - 1);
+      for (let dr = -half; dr <= half; dr++) {
+        for (let dc = -half; dc <= half; dc++) {
+          add({ col: targetPos.col + dc, row: targetPos.row + dr });
+        }
+      }
+      break;
+    }
+    case 'RHOMBUS': {
+      const rad = Math.max(1, size);
+      for (let dr = -rad; dr <= rad; dr++) {
+        for (let dc = -rad; dc <= rad; dc++) {
+          if (Math.abs(dc) + Math.abs(dr) <= rad) {
+            add({ col: targetPos.col + dc, row: targetPos.row + dr });
+          }
+        }
+      }
+      break;
+    }
+  }
+  return cells;
+}
+
+export function executeMove(
+  state: BattleState,
+  unitId: string,
+  to: GridCoord,
+  mod: ModPackage
+): ActionResult {
+  if (state.status !== 'ongoing') {
+    return { state, ok: false, reason: '战斗已结束' };
+  }
+  const active = getActiveUnit(state);
+  if (!active || active.unitId !== unitId) {
+    return { state, ok: false, reason: '当前并非该角色回合' };
+  }
+  if (active.hasMoved) {
+    return { state, ok: false, reason: '本回合已移动' };
+  }
+  const reachable = getReachableCells(state, unitId, mod);
+  if (!reachable.some((c) => c.col === to.col && c.row === to.row)) {
+    return { state, ok: false, reason: '目标格子超出移动范围' };
+  }
+
+  const path = findPath(state, unitId, { col: active.col, row: active.row }, to);
+  const dx = to.col - active.col;
+  const dz = to.row - active.row;
+  const facingRotY = Math.atan2(dx, dz);
+
+  const units = state.units.map((u) =>
+    u.unitId === unitId
+      ? { ...u, col: to.col, row: to.row, hasMoved: true, facingRotY }
+      : u
+  );
+
+  return {
+    ok: true,
+    path,
+    state: {
+      ...state,
+      units,
+      lastPopups: [],
+    },
+  };
+}
+
+function getWeaponMasteryStat(role: RoleInstance, skill: SkillDef): number {
+  switch (skill.category) {
+    case 'quanzhang':
+      return role.quanzhang;
+    case 'yujian':
+      return role.yujian;
+    case 'shuadao':
+      return role.shuadao;
+    case 'qimen':
+      return role.qimen;
+    case 'anqi':
+      return role.anqi;
+    case 'heal':
+      return role.heal;
+    case 'poison':
+      return role.usePoison;
+    case 'neigong':
+    default:
+      return Math.floor((role.quanzhang + role.yujian + role.wuxuechangshi) / 3);
+  }
+}
+
+export function estimateSkillDamage(
+  caster: BattleUnit,
+  target: BattleUnit,
+  skill: SkillDef,
+  skillLevel: number,
+  mod: ModPackage
+): number {
+  const itemsById = buildItemMap(mod);
+  const casterEff = getEffectiveStats(caster.role, itemsById);
+  const targetEff = getEffectiveStats(target.role, itemsById);
+  const params = getSkillParamsForLevel(skill, skillLevel);
+  const mastery = getWeaponMasteryStat(caster.role, skill);
+  const rawAttack =
+    casterEff.attack * 2.1 +
+    mastery * 1.35 +
+    params.power * 0.45 +
+    caster.role.wuxuechangshi * 0.4;
+  const mitigation = targetEff.defence * 1.35 + target.role.wuxuechangshi * 0.25;
+  const hurtPenalty = Math.max(0.65, 1 - caster.role.hurt * 0.003);
+  return Math.max(12, Math.round((rawAttack - mitigation * 0.55) * hurtPenalty));
+}
+
+export function executeSkill(
+  state: BattleState,
+  unitId: string,
+  skillId: string,
+  targetPos: GridCoord,
+  mod: ModPackage,
+  rng: () => number = Math.random
+): ActionResult {
+  if (state.status !== 'ongoing') {
+    return { state, ok: false, reason: '战斗已结束' };
+  }
+  const active = getActiveUnit(state);
+  if (!active || active.unitId !== unitId) {
+    return { state, ok: false, reason: '当前并非该角色回合' };
+  }
+  if (active.hasActed) {
+    return { state, ok: false, reason: '本回合已行动' };
+  }
+
+  const skill = mod.skills.find((s) => s.id === skillId);
+  if (!skill) {
+    return { state, ok: false, reason: '未找到武功配置' };
+  }
+  const learned = active.role.skills.find((s) => s.skillId === skillId);
+  if (!learned) {
+    return { state, ok: false, reason: '尚未习得该武功' };
+  }
+  if (active.role.mp < skill.mpCost) {
+    return { state, ok: false, reason: '内力不足' };
+  }
+  if (active.role.tili < skill.tiliCost) {
+    return { state, ok: false, reason: '体力不足' };
+  }
+
+  const castable = getCastableTargets(active, skill, state.grid, learned.level);
+  if (!castable.some((c) => c.col === targetPos.col && c.row === targetPos.row)) {
+    return { state, ok: false, reason: '目标不在施展范围内' };
+  }
+
+  const itemsById = buildItemMap(mod);
+  const affectedCells = getAffectedCells(
+    { col: active.col, row: active.row },
+    targetPos,
+    skill,
+    state.grid,
+    learned.level
+  );
+
+  const units = state.units.map((u) => ({
+    ...u,
+    role: { ...u.role, skills: u.role.skills.map((s) => ({ ...s })) },
+  }));
+
+  const caster = units.find((u) => u.unitId === unitId)!;
+  const casterEff = getEffectiveStats(caster.role, itemsById);
+  const params = getSkillParamsForLevel(skill, learned.level);
+  caster.role.mp = Math.max(0, caster.role.mp - skill.mpCost);
+  caster.role.tili = Math.max(0, caster.role.tili - skill.tiliCost);
+  caster.hasActed = true;
+  if (targetPos.col !== caster.col || targetPos.row !== caster.row) {
+    caster.facingRotY = Math.atan2(
+      targetPos.col - caster.col,
+      targetPos.row - caster.row
+    );
+  }
+
+  const hits = caster.role.zuoyouhubo && skill.category !== 'heal' && rng() < 0.45 ? 2 : 1;
+  const popups: CombatPopup[] = [];
+  const logs: string[] = [];
+
+  if (hits === 2) {
+    logs.push(`${caster.role.name} 施展左右互搏，连出两招【${skill.name}】！`);
+  }
+
+  const isHealSkill = skill.category === 'heal' || skill.healPower > 0 || skill.detoxPower > 0;
+  const affectedSet = new Set(affectedCells.map((c) => gridKey(c.col, c.row)));
+
+  for (let h = 0; h < hits; h++) {
+    for (const target of units) {
+      if (!target.alive) continue;
+      if (!affectedSet.has(gridKey(target.col, target.row))) continue;
+
+      if (isHealSkill) {
+        if (target.team !== caster.team) continue;
+        const targetEff = getEffectiveStats(target.role, itemsById);
+        const healAmt = Math.max(
+          15,
+          Math.round(
+            (skill.healPower + caster.role.heal * 1.4 + learned.level * 14) *
+              (0.95 + rng() * 0.1)
+          )
+        );
+        const beforeHp = target.role.hp;
+        target.role.hp = Math.min(targetEff.maxHp, target.role.hp + healAmt);
+        const realHeal = target.role.hp - beforeHp;
+        if (skill.detoxPower > 0 || caster.role.dePoison > 0) {
+          const detox = Math.max(skill.detoxPower, Math.floor(caster.role.dePoison / 2));
+          target.role.poison = Math.max(0, target.role.poison - detox);
+        }
+        popups.push({
+          id: `p_${Date.now()}_${target.unitId}_${h}`,
+          col: target.col,
+          row: target.row,
+          text: `+${realHeal > 0 ? realHeal : healAmt}`,
+          tone: 'heal',
+        });
+        logs.push(
+          `${caster.role.name} 以【${skill.name}】为 ${target.role.name} 疗伤，恢复 ${realHeal} 生命！`
+        );
+      } else {
+        if (target.team === caster.team) continue;
+        const baseEst = estimateSkillDamage(caster, target, skill, learned.level, mod);
+        const variance = 0.92 + rng() * 0.16;
+        const damage = Math.max(12, Math.round(baseEst * variance));
+
+        target.role.hp = Math.max(0, target.role.hp - damage);
+        target.role.hurt = Math.min(
+          100,
+          target.role.hurt + Math.max(1, Math.floor(damage / 28))
+        );
+
+        // Drain MP (吸星大法 / 北冥神功 / 化功大法)
+        if (params.killMp > 0) {
+          const drained = Math.min(target.role.mp, params.killMp);
+          target.role.mp -= drained;
+          if (params.addMp > 0) {
+            caster.role.mp = Math.min(casterEff.maxMp, caster.role.mp + Math.min(drained, params.addMp));
+          }
+        }
+
+        let poisonInflicted = 0;
+        const totalPoison = skill.poisonPower + casterEff.attackPoison;
+        if (totalPoison > 0 && target.role.antiPoison < 85) {
+          poisonInflicted = Math.max(
+            0,
+            Math.round(totalPoison * (1 - target.role.antiPoison / 120))
+          );
+          target.role.poison = Math.min(100, target.role.poison + poisonInflicted);
+        }
+
+        popups.push({
+          id: `p_${Date.now()}_${target.unitId}_${h}`,
+          col: target.col,
+          row: target.row,
+          text: poisonInflicted > 0 ? `-${damage} 毒+${poisonInflicted}` : `-${damage}`,
+          tone: poisonInflicted > 0 ? 'poison' : 'damage',
+        });
+        logs.push(
+          `${caster.role.name} 施展【${skill.name}】，对 ${target.role.name} 造成 ${damage} 点伤害！`
+        );
+
+        if (target.role.hp <= 0) {
+          target.alive = false;
+          logs.push(`${target.role.name} 力竭倒地！`);
+        }
+      }
+    }
+  }
+
+  const casterSkill = caster.role.skills.find((s) => s.skillId === skillId);
+  if (casterSkill && casterSkill.level < 10) {
+    casterSkill.exp += 25 + Math.floor(caster.role.iq / 4);
+    if (casterSkill.exp >= casterSkill.level * 100) {
+      casterSkill.exp = 0;
+      casterSkill.level += 1;
+      logs.push(`${caster.role.name} 的【${skill.name}】精进至第 ${casterSkill.level} 重！`);
+    }
+  }
+
+  if (popups.length === 0) {
+    logs.push(`${caster.role.name} 挥出【${skill.name}】，但并未命中任何目标。`);
+  }
+
+  const nextStatus = evaluateBattleStatus(units);
+  return {
+    ok: true,
+    affectedCells,
+    castVfx: {
+      style: skill.vfxStyle,
+      from: { col: caster.col, row: caster.row },
+      to: targetPos,
+      cells: affectedCells,
+    },
+    state: {
+      ...state,
+      units,
+      status: nextStatus,
+      logs: [...state.logs, ...logs].slice(-40),
+      lastPopups: popups,
+    },
+  };
+}
+
+export function executeUsePoison(
+  state: BattleState,
+  unitId: string,
+  targetPos: GridCoord
+): ActionResult {
+  const active = getActiveUnit(state);
+  if (!active || active.unitId !== unitId || active.hasActed) {
+    return { state, ok: false, reason: '当前无法用毒' };
+  }
+  if (active.role.usePoison < 15 || active.role.tili < 8) {
+    return { state, ok: false, reason: '用毒修为或体力不足' };
+  }
+  if (manhattan({ col: active.col, row: active.row }, targetPos) > 4) {
+    return { state, ok: false, reason: '目标超出用毒距离（4格）' };
+  }
+  const units = state.units.map((u) => ({ ...u, role: { ...u.role } }));
+  const caster = units.find((u) => u.unitId === unitId)!;
+  const target = getUnitAt(units, targetPos);
+  if (!target || target.team === caster.team) {
+    return { state, ok: false, reason: '请选择敌方目标' };
+  }
+  const inflict = Math.max(8, Math.round((caster.role.usePoison - target.role.antiPoison * 0.5) * 0.65));
+  target.role.poison = Math.min(100, target.role.poison + inflict);
+  caster.role.tili = Math.max(0, caster.role.tili - 8);
+  caster.hasActed = true;
+  return {
+    ok: true,
+    castVfx: { style: 'poison_mist', from: { col: caster.col, row: caster.row }, to: targetPos, cells: [targetPos] },
+    state: {
+      ...state,
+      units,
+      logs: [...state.logs, `${caster.role.name} 对 ${target.role.name} 施放剧毒（+${inflict}）！`].slice(-40),
+      lastPopups: [{ id: `psn_${Date.now()}`, col: target.col, row: target.row, text: `中毒 +${inflict}`, tone: 'poison' }],
+    },
+  };
+}
+
+export function executeHealAction(
+  state: BattleState,
+  unitId: string,
+  targetPos: GridCoord,
+  mod: ModPackage
+): ActionResult {
+  const active = getActiveUnit(state);
+  if (!active || active.unitId !== unitId || active.hasActed) {
+    return { state, ok: false, reason: '当前无法医疗' };
+  }
+  if (active.role.heal < 15 || active.role.tili < 8) {
+    return { state, ok: false, reason: '医术或体力不足' };
+  }
+  if (manhattan({ col: active.col, row: active.row }, targetPos) > 3) {
+    return { state, ok: false, reason: '目标超出医疗距离（3格）' };
+  }
+  const units = state.units.map((u) => ({ ...u, role: { ...u.role } }));
+  const caster = units.find((u) => u.unitId === unitId)!;
+  const target = getUnitAt(units, targetPos);
+  if (!target || target.team !== caster.team) {
+    return { state, ok: false, reason: '请选择我方目标' };
+  }
+  const eff = getEffectiveStats(target.role, buildItemMap(mod));
+  const amount = Math.max(20, Math.round(caster.role.heal * 1.5));
+  target.role.hp = Math.min(eff.maxHp, target.role.hp + amount);
+  target.role.hurt = Math.max(0, target.role.hurt - Math.floor(caster.role.heal / 3));
+  caster.role.tili = Math.max(0, caster.role.tili - 8);
+  caster.hasActed = true;
+  return {
+    ok: true,
+    castVfx: { style: 'golden_heal', from: { col: caster.col, row: caster.row }, to: targetPos, cells: [targetPos] },
+    state: {
+      ...state,
+      units,
+      logs: [...state.logs, `${caster.role.name} 为 ${target.role.name} 施针疗伤（+${amount}HP）！`].slice(-40),
+      lastPopups: [{ id: `hl_${Date.now()}`, col: target.col, row: target.row, text: `+${amount}`, tone: 'heal' }],
+    },
+  };
+}
+
+export function executeDepoisonAction(
+  state: BattleState,
+  unitId: string,
+  targetPos: GridCoord
+): ActionResult {
+  const active = getActiveUnit(state);
+  if (!active || active.unitId !== unitId || active.hasActed) {
+    return { state, ok: false, reason: '当前无法解毒' };
+  }
+  if (active.role.dePoison < 15 || active.role.tili < 8) {
+    return { state, ok: false, reason: '解毒修为或体力不足' };
+  }
+  if (manhattan({ col: active.col, row: active.row }, targetPos) > 3) {
+    return { state, ok: false, reason: '目标超出解毒距离（3格）' };
+  }
+  const units = state.units.map((u) => ({ ...u, role: { ...u.role } }));
+  const caster = units.find((u) => u.unitId === unitId)!;
+  const target = getUnitAt(units, targetPos);
+  if (!target || target.team !== caster.team) {
+    return { state, ok: false, reason: '请选择我方目标' };
+  }
+  const detox = Math.max(20, caster.role.dePoison);
+  target.role.poison = Math.max(0, target.role.poison - detox);
+  caster.role.tili = Math.max(0, caster.role.tili - 8);
+  caster.hasActed = true;
+  return {
+    ok: true,
+    castVfx: { style: 'golden_heal', from: { col: caster.col, row: caster.row }, to: targetPos, cells: [targetPos] },
+    state: {
+      ...state,
+      units,
+      logs: [...state.logs, `${caster.role.name} 为 ${target.role.name} 逼出毒素！`].slice(-40),
+      lastPopups: [{ id: `detox_${Date.now()}`, col: target.col, row: target.row, text: `解毒-${detox}`, tone: 'heal' }],
+    },
+  };
+}
+
+export function executeItemInBattle(
+  state: BattleState,
+  unitId: string,
+  itemId: string,
+  targetPos: GridCoord,
+  inventory: InventoryEntry[],
+  mod: ModPackage
+): { result: ActionResult; inventory: InventoryEntry[] } {
+  const active = getActiveUnit(state);
+  if (!active || active.unitId !== unitId || active.hasActed) {
+    return {
+      result: { state, ok: false, reason: '当前无法使用物品' },
+      inventory,
+    };
+  }
+  const item = buildItemMap(mod).get(itemId);
+  if (!item) {
+    return {
+      result: { state, ok: false, reason: '物品不存在' },
+      inventory,
+    };
+  }
+
+  const units = state.units.map((u) => ({ ...u, role: { ...u.role } }));
+  const caster = units.find((u) => u.unitId === unitId)!;
+  const target = getUnitAt(units, targetPos);
+  if (!target) {
+    return {
+      result: { state, ok: false, reason: '该位置没有目标' },
+      inventory,
+    };
+  }
+
+  const popups: CombatPopup[] = [];
+  const logs: string[] = [];
+
+  if (item.type === 'consumable' && target.team === caster.team) {
+    const itemsById = buildItemMap(mod);
+    const eff = getEffectiveStats(target.role, itemsById);
+    target.role.hp = Math.min(eff.maxHp, target.role.hp + item.hpRestore);
+    target.role.mp = Math.min(eff.maxMp, target.role.mp + item.mpRestore);
+    target.role.tili = Math.min(100, target.role.tili + item.tiliRestore);
+    target.role.hurt = Math.max(0, target.role.hurt - item.hurtRestore);
+    target.role.poison = Math.max(0, target.role.poison - item.poisonRestore);
+    popups.push({
+      id: `item_${Date.now()}`,
+      col: target.col,
+      row: target.row,
+      text: item.hpRestore > 0 ? `+${item.hpRestore}` : `恢复`,
+      tone: 'heal',
+    });
+    logs.push(`${caster.role.name} 对 ${target.role.name} 使用了【${item.name}】`);
+  } else if (item.type === 'hidden_weapon' && target.team !== caster.team) {
+    const dmg = Math.max(25, Math.abs(item.attack) * 2 + caster.role.anqi * 2 - target.role.defence);
+    target.role.hp = Math.max(0, target.role.hp - dmg);
+    if (item.poisonAttack > 0) {
+      target.role.poison = Math.min(100, target.role.poison + item.poisonAttack);
+    }
+    if (target.role.hp <= 0) target.alive = false;
+    popups.push({
+      id: `item_${Date.now()}`,
+      col: target.col,
+      row: target.row,
+      text: `-${dmg}`,
+      tone: item.poisonAttack > 0 ? 'poison' : 'damage',
+    });
+    logs.push(`${caster.role.name} 掷出暗器【${item.name}】，击中 ${target.role.name} 造成 ${dmg} 伤害！`);
+  } else {
+    return {
+      result: { state, ok: false, reason: '该物品不可用于此目标' },
+      inventory,
+    };
+  }
+
+  let nextInventory = inventory;
+  if (item.consumable) {
+    const removed = removeInventoryItem(inventory, itemId, 1);
+    if (!removed.ok) {
+      return {
+        result: { state, ok: false, reason: '物品数量不足' },
+        inventory,
+      };
+    }
+    nextInventory = removed.inventory;
+  }
+
+  caster.hasActed = true;
+  const nextStatus = evaluateBattleStatus(units);
+  return {
+    inventory: nextInventory,
+    result: {
+      ok: true,
+      state: {
+        ...state,
+        units,
+        status: nextStatus,
+        logs: [...state.logs, ...logs].slice(-40),
+        lastPopups: popups,
+      },
+    },
+  };
+}
+
+export function executeRest(
+  state: BattleState,
+  unitId: string,
+  mod: ModPackage
+): ActionResult {
+  const active = getActiveUnit(state);
+  if (!active || active.unitId !== unitId) {
+    return { state, ok: false, reason: '当前并非该角色回合' };
+  }
+  const itemsById = buildItemMap(mod);
+  const units = state.units.map((u) => ({ ...u, role: { ...u.role } }));
+  const unit = units.find((u) => u.unitId === unitId)!;
+  const eff = getEffectiveStats(unit.role, itemsById);
+
+  const hpGain = Math.min(eff.maxHp - unit.role.hp, Math.max(8, Math.floor(eff.maxHp * 0.06)));
+  const mpGain = Math.min(eff.maxMp - unit.role.mp, Math.max(12, Math.floor(eff.maxMp * 0.12)));
+  unit.role.hp += hpGain;
+  unit.role.mp += mpGain;
+  unit.role.tili = Math.min(100, unit.role.tili + 25);
+  unit.hasMoved = true;
+  unit.hasActed = true;
+
+  const popups: CombatPopup[] = [
+    {
+      id: `rest_${Date.now()}`,
+      col: unit.col,
+      row: unit.row,
+      text: `休息 +${hpGain}HP`,
+      tone: 'heal',
+    },
+  ];
+  return {
+    ok: true,
+    state: {
+      ...state,
+      units,
+      logs: [...state.logs, `${unit.role.name} 原地休息，恢复体力与内力。`].slice(-40),
+      lastPopups: popups,
+    },
+  };
+}
+
+export function retreatBattle(state: BattleState): BattleState {
+  if (!state.canRetreat) return state;
+  return {
+    ...state,
+    status: 'retreated',
+    logs: [...state.logs, '全队撤离了战场！'].slice(-40),
+  };
+}
+
+function evaluateBattleStatus(units: BattleUnit[]): BattleState['status'] {
+  const anyPlayer = units.some((u) => u.team === 'player' && u.alive);
+  const anyEnemy = units.some((u) => u.team === 'enemy' && u.alive);
+  if (!anyEnemy) return 'victory';
+  if (!anyPlayer) return 'defeat';
+  return 'ongoing';
+}
+
+export function advanceTurn(state: BattleState, mod: ModPackage): BattleState {
+  if (state.status !== 'ongoing') return state;
+
+  const units = state.units.map((u) => ({ ...u, role: { ...u.role } }));
+  const prevActive = getActiveUnit(state);
+  const logs = [...state.logs];
+  const popups: CombatPopup[] = [];
+
+  // jyx2 BattleLoop.RunPosionHurtLogic: hurt / 20, poison / 10
+  if (prevActive) {
+    const target = units.find((u) => u.unitId === prevActive.unitId);
+    if (target && target.alive) {
+      const hurtEffect = Math.floor(target.role.hurt / 20);
+      const poisonEffect = Math.floor(target.role.poison / 10);
+      const totalTick = hurtEffect + poisonEffect;
+      if (totalTick > 0) {
+        const dealt = Math.min(Math.max(0, target.role.hp - 1), totalTick);
+        target.role.hp -= dealt;
+        target.role.poison = Math.max(0, target.role.poison - 5);
+        if (dealt > 0) {
+          popups.push({
+            id: `psn_${Date.now()}`,
+            col: target.col,
+            row: target.row,
+            text: `毒伤 -${dealt}`,
+            tone: 'poison',
+          });
+          logs.push(`${target.role.name} 内伤/中毒发作，损失 ${dealt} 点生命！`);
+        }
+      }
+    }
+  }
+
+  let nextIdx = state.activeUnitIndex + 1;
+  let nextRound = state.round;
+  let nextOrder = state.turnOrder;
+
+  while (nextIdx < nextOrder.length) {
+    const candidate = units.find((u) => u.unitId === nextOrder[nextIdx]);
+    if (candidate && candidate.alive) break;
+    nextIdx++;
+  }
+
+  if (nextIdx >= nextOrder.length) {
+    nextRound += 1;
+    nextOrder = buildTurnOrder(units, mod);
+    nextIdx = 0;
+    for (const u of units) {
+      if (u.alive) {
+        u.hasMoved = false;
+        u.hasActed = false;
+      }
+    }
+    logs.push(`—— 第 ${nextRound} 回合 ——`);
+  } else {
+    const nextUnit = units.find((u) => u.unitId === nextOrder[nextIdx]);
+    if (nextUnit) {
+      nextUnit.hasMoved = false;
+      nextUnit.hasActed = false;
+    }
+  }
+
+  return {
+    ...state,
+    round: nextRound,
+    units,
+    turnOrder: nextOrder,
+    activeUnitIndex: nextIdx,
+    logs: logs.slice(-40),
+    lastPopups: popups,
+  };
+}
+
+export interface AIDecision {
+  moveTo?: GridCoord;
+  skillId?: string;
+  targetPos?: GridCoord;
+  rest: boolean;
+}
+
+export function computeBestAIAction(
+  state: BattleState,
+  unitId: string,
+  mod: ModPackage
+): AIDecision {
+  const unit = state.units.find((u) => u.unitId === unitId && u.alive);
+  if (!unit) return { rest: true };
+
+  const foes = state.units.filter((u) => u.alive && u.team !== unit.team);
+  const allies = state.units.filter((u) => u.alive && u.team === unit.team);
+  if (foes.length === 0) return { rest: true };
+
+  const candidateMoves: GridCoord[] = [
+    { col: unit.col, row: unit.row },
+    ...getReachableCells(state, unitId, mod),
+  ];
+
+  const usableSkills = unit.role.skills
+    .map((learned) => ({
+      learned,
+      def: mod.skills.find((s) => s.id === learned.skillId),
+    }))
+    .filter(
+      (x): x is { learned: { skillId: string; level: number; exp: number }; def: SkillDef } =>
+        Boolean(x.def) &&
+        unit.role.mp >= x.def!.mpCost &&
+        unit.role.tili >= x.def!.tiliCost
+    );
+
+  let bestScore = -Infinity;
+  let bestDecision: AIDecision = { rest: true };
+
+  for (const movePos of candidateMoves) {
+    const virtualCaster: BattleUnit = {
+      ...unit,
+      col: movePos.col,
+      row: movePos.row,
+    };
+
+    for (const { def: skill, learned } of usableSkills) {
+      const isHeal = skill.category === 'heal' || skill.healPower > 0;
+      const targets = getCastableTargets(virtualCaster, skill, state.grid, learned.level);
+
+      for (const targetPos of targets) {
+        const affected = getAffectedCells(movePos, targetPos, skill, state.grid, learned.level);
+        let score = 0;
+
+        if (isHeal) {
+          for (const c of affected) {
+            const ally = allies.find((a) => a.col === c.col && a.row === c.row);
+            if (ally && ally.role.hp < ally.role.maxHp * 0.65) {
+              score += (ally.role.maxHp - ally.role.hp) * 1.4;
+            }
+          }
+        } else {
+          for (const c of affected) {
+            const foe = foes.find((f) => f.col === c.col && f.row === c.row);
+            if (foe) {
+              const est = estimateSkillDamage(virtualCaster, foe, skill, learned.level, mod);
+              score += est;
+              if (foe.role.hp <= est) score += 180;
+            }
+          }
+        }
+
+        if (score > 0 && score > bestScore) {
+          bestScore = score;
+          bestDecision = {
+            moveTo:
+              movePos.col === unit.col && movePos.row === unit.row
+                ? undefined
+                : movePos,
+            skillId: skill.id,
+            targetPos,
+            rest: false,
+          };
+        }
+      }
+    }
+  }
+
+  if (bestScore > 0) {
+    return bestDecision;
+  }
+
+  let bestDist = Infinity;
+  let bestMove: GridCoord | undefined;
+  for (const movePos of candidateMoves) {
+    const nearest = Math.min(...foes.map((f) => manhattan(movePos, { col: f.col, row: f.row })));
+    if (nearest < bestDist) {
+      bestDist = nearest;
+      if (movePos.col !== unit.col || movePos.row !== unit.row) {
+        bestMove = movePos;
+      }
+    }
+  }
+  return { moveTo: bestMove, rest: true };
+}
+
+export function applyBattleVictoryRewards(
+  battleDef: BattleDef,
+  party: RoleInstance[],
+  inventory: InventoryEntry[],
+  mod: ModPackage
+): {
+  party: RoleInstance[];
+  inventory: InventoryEntry[];
+  silverGain: number;
+  logs: string[];
+} {
+  const logs: string[] = [];
+  const nextParty = party.map((member) => {
+    const res = applyExpAndLevelUp(member, battleDef.rewardExp, mod);
+    logs.push(`${member.name} 获得经验 +${battleDef.rewardExp}`);
+    logs.push(...res.logs);
+    return res.role;
+  });
+
+  let nextInventory = [...inventory];
+  for (const drop of battleDef.rewardItems) {
+    nextInventory = addInventoryItem(nextInventory, drop.itemId, drop.count);
+    const item = mod.items.find((i) => i.id === drop.itemId);
+    logs.push(`获得战利品：【${item?.name ?? drop.itemId}】 × ${drop.count}`);
+  }
+  if (battleDef.rewardSilver > 0) {
+    logs.push(`获得银两：${battleDef.rewardSilver} 两`);
+  }
+
+  return {
+    party: nextParty,
+    inventory: nextInventory,
+    silverGain: battleDef.rewardSilver,
+    logs,
+  };
+}

@@ -1,0 +1,383 @@
+import React, { useState } from 'react';
+import {
+  getFallbackPortraitUrl,
+  getJyx2UiUrl,
+  getPortraitUrl,
+} from '../../assets/jyx2Assets';
+import { getActiveUnit } from '../../core/battle/battleEngine';
+import type { SkillCategory } from '../../core/schema/modSchema';
+import { useGameStore } from '../../store/gameStore';
+
+// Circular 69x69 icon coordinates in 1024x1024 /assets/jyx2/ui/Jyx2UI/icons.png (top-left origin)
+const SKILL_ICON_COORDS: Record<SkillCategory, { x: number; y: number }> = {
+  quanzhang: { x: 641, y: 1 },
+  yujian: { x: 569, y: 72 },
+  shuadao: { x: 285, y: 72 },
+  qimen: { x: 498, y: 72 },
+  anqi: { x: 641, y: 72 },
+  heal: { x: 214, y: 72 },
+  poison: { x: 427, y: 72 },
+  neigong: { x: 925, y: 1 },
+};
+
+const SkillSpriteIcon: React.FC<{ category: SkillCategory }> = ({ category }) => {
+  const pt = SKILL_ICON_COORDS[category] ?? SKILL_ICON_COORDS.quanzhang;
+  const scale = 44 / 69;
+  return (
+    <div
+      style={{
+        width: 44,
+        height: 44,
+        backgroundImage: `url(${getJyx2UiUrl('Jyx2UI/icons.png')})`,
+        backgroundPosition: `${-pt.x * scale}px ${-pt.y * scale}px`,
+        backgroundSize: `${1024 * scale}px ${1024 * scale}px`,
+        backgroundRepeat: 'no-repeat',
+      }}
+      className="shrink-0 rounded-full shadow"
+    />
+  );
+};
+
+export const BattleHUD: React.FC = () => {
+  const {
+    battle,
+    battleUi,
+    autoBattle,
+    battleResultSummary,
+    activeMod,
+    runtime,
+    setBattleMode,
+    toggleAutoBattle,
+    performBattleRest,
+    performBattleEndTurn,
+    performBattleRetreat,
+  } = useGameStore();
+
+  const [showItemsTray, setShowItemsTray] = useState(false);
+
+  if (!battle || !runtime) return null;
+
+  const headPrefix = activeMod.jyx2Meta?.assetHeadPrefix ?? 'head';
+  const active = getActiveUnit(battle);
+  const isPlayerTurn =
+    active?.team === 'player' && battle.status === 'ongoing' && !autoBattle;
+
+  const battleItems = runtime.inventory.filter((entry) => {
+    const def = activeMod.items.find((i) => i.id === entry.itemId);
+    return def && (def.type === 'consumable' || def.type === 'hidden_weapon');
+  });
+
+  return (
+    <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between">
+      {/* Top Row: Surrender (Left) | Turn Order (Center) | AutoBattle (Right) */}
+      <div className="flex items-start justify-between gap-2 p-2.5">
+        <div className="pointer-events-auto flex items-center gap-2">
+          {battle.canRetreat && battle.status === 'ongoing' && (
+            <button
+              onClick={performBattleRetreat}
+              className="jyx2-btn px-5 py-1 text-xl tracking-widest"
+            >
+              投降
+            </button>
+          )}
+          <div className="jyx2-frame-sm jyx2-font px-3 py-1 text-sm text-white">
+            {battle.battleName} · 第 {battle.round} 回合
+          </div>
+        </div>
+
+        {/* Turn Order Strip */}
+        <div className="pointer-events-auto jyx2-frame-sm hidden max-w-xl items-center gap-2 overflow-x-auto px-3 py-1 md:flex">
+          {battle.turnOrder.map((uid, idx) => {
+            const u = battle.units.find((x) => x.unitId === uid);
+            if (!u || !u.alive) return null;
+            const isCur = idx === battle.activeUnitIndex;
+            return (
+              <div
+                key={uid}
+                className={`flex shrink-0 items-center gap-1 px-1.5 py-0.5 text-xs ${
+                  isCur
+                    ? 'border border-[#FF9610] bg-[#ff9610]/20 text-[#FF9610]'
+                    : u.team === 'player'
+                      ? 'text-sky-200'
+                      : 'text-red-300'
+                }`}
+              >
+                <img
+                  src={getPortraitUrl(u.role.portraitId, u.role.name, headPrefix)}
+                  onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).src = getFallbackPortraitUrl(
+                      u.role.portraitId,
+                      u.role.name
+                    );
+                  }}
+                  alt={u.role.name}
+                  className="h-5 w-5 object-cover"
+                />
+                <span className="jyx2-font">{u.role.name}</span>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* AutoBattle Button (1:1 BattleMainUIPanel AutoBattle + checkmark) */}
+        <button
+          onClick={toggleAutoBattle}
+          className={`pointer-events-auto flex items-center gap-1.5 px-5 py-1 text-xl tracking-widest ${
+            autoBattle ? 'jyx2-frame-active jyx2-font text-[#EFCB28]' : 'jyx2-btn'
+          }`}
+        >
+          {autoBattle && (
+            <img src={getJyx2UiUrl('Common/checkmark.png')} alt="" className="h-5 w-5" />
+          )}
+          <span>自动</span>
+        </button>
+      </div>
+
+      {/* Middle Row: CurrentRole (Left) | RightActions (Right) */}
+      <div className="flex flex-1 items-center justify-between px-2.5">
+        {/* Left: CurrentRole matching BattleMainUIPanel.prefab */}
+        {active && (
+          <div className="pointer-events-auto jyx2-frame flex w-40 flex-col items-center px-3 py-3 sm:w-48">
+            <img
+              src={getPortraitUrl(active.role.portraitId, active.role.name, headPrefix)}
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).src = getFallbackPortraitUrl(
+                  active.role.portraitId,
+                  active.role.name
+                );
+              }}
+              alt={active.role.name}
+              className="h-24 w-24 border border-white/25 bg-black object-cover sm:h-28 sm:w-28"
+            />
+            <div
+              className="jyx2-font mt-1.5 text-xl tracking-wide"
+              style={{ color: '#FFA700' }}
+            >
+              {active.role.name}
+            </div>
+            <div className="jyx2-font mt-1 w-full space-y-0.5 text-sm leading-snug text-white">
+              <div>体力 {active.role.tili}/100</div>
+              <div>
+                生命 {active.role.hp}/{active.role.maxHp}
+              </div>
+              <div>
+                内力 {active.role.mp}/{active.role.maxMp}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Right: Vertical RightActions matching BattleActionUIPanel.prefab */}
+        {isPlayerTurn && active && (
+          <div className="pointer-events-auto flex flex-col gap-1.5">
+            <button
+              disabled={active.hasMoved}
+              onClick={() => {
+                setShowItemsTray(false);
+                setBattleMode({ mode: 'move' });
+              }}
+              className={`jyx2-font w-32 py-1 text-center text-xl tracking-widest ${
+                battleUi.mode === 'move' ? 'jyx2-frame-active text-[#FFDB00]' : 'jyx2-btn'
+              }`}
+            >
+              {active.hasMoved ? '已移动' : '移动'}
+            </button>
+
+            {!active.hasActed && active.role.usePoison >= 15 && (
+              <button
+                onClick={() => {
+                  setShowItemsTray(false);
+                  setBattleMode({ mode: 'use_poison' });
+                }}
+                className={`jyx2-font w-32 py-1 text-center text-xl tracking-widest ${
+                  battleUi.mode === 'use_poison' ? 'jyx2-frame-active text-[#FFDB00]' : 'jyx2-btn'
+                }`}
+              >
+                用毒
+              </button>
+            )}
+
+            {!active.hasActed && active.role.dePoison >= 15 && (
+              <button
+                onClick={() => {
+                  setShowItemsTray(false);
+                  setBattleMode({ mode: 'depoison' });
+                }}
+                className={`jyx2-font w-32 py-1 text-center text-xl tracking-widest ${
+                  battleUi.mode === 'depoison' ? 'jyx2-frame-active text-[#FFDB00]' : 'jyx2-btn'
+                }`}
+              >
+                解毒
+              </button>
+            )}
+
+            {!active.hasActed && active.role.heal >= 15 && (
+              <button
+                onClick={() => {
+                  setShowItemsTray(false);
+                  setBattleMode({ mode: 'heal' });
+                }}
+                className={`jyx2-font w-32 py-1 text-center text-xl tracking-widest ${
+                  battleUi.mode === 'heal' ? 'jyx2-frame-active text-[#FFDB00]' : 'jyx2-btn'
+                }`}
+              >
+                医疗
+              </button>
+            )}
+
+            {!active.hasActed && battleItems.length > 0 && (
+              <button
+                onClick={() => setShowItemsTray((v) => !v)}
+                className={`jyx2-font w-32 py-1 text-center text-xl tracking-widest ${
+                  showItemsTray || battleUi.mode === 'item'
+                    ? 'jyx2-frame-active text-[#FFDB00]'
+                    : 'jyx2-btn'
+                }`}
+              >
+                物品
+              </button>
+            )}
+
+            <button
+              onClick={performBattleEndTurn}
+              className="jyx2-btn w-32 py-1 text-center text-xl tracking-widest"
+            >
+              等待
+            </button>
+            <button
+              onClick={performBattleRest}
+              className="jyx2-btn w-32 py-1 text-center text-xl tracking-widest"
+            >
+              休息
+            </button>
+
+            {showItemsTray && (
+              <button
+                onClick={() => {
+                  setShowItemsTray(false);
+                  setBattleMode({ mode: 'move' });
+                }}
+                className="jyx2-btn w-32 py-1 text-center text-xl tracking-widest"
+                style={{ color: '#FFFFFF' }}
+              >
+                取消
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Bottom: Compact Log + Item Tray + 1:1 ui-frame-statusbar Skills Bar */}
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-end justify-between gap-3 px-2.5">
+          {/* Compact Combat Log */}
+          <div className="pointer-events-auto jyx2-frame-sm max-h-24 w-72 overflow-y-auto px-3 py-1.5 text-xs leading-relaxed text-stone-200">
+            {battle.logs.slice(-5).map((line, i) => (
+              <div key={`${i}_${line.slice(0, 8)}`}>• {line}</div>
+            ))}
+          </div>
+
+          {/* Toggleable Battle Item Picker */}
+          {isPlayerTurn && showItemsTray && battleItems.length > 0 && (
+            <div className="pointer-events-auto jyx2-frame flex max-w-xl flex-wrap gap-2 px-4 py-2">
+              {battleItems.map((entry) => {
+                const item = activeMod.items.find((i) => i.id === entry.itemId);
+                if (!item) return null;
+                const selected =
+                  battleUi.mode === 'item' && battleUi.selectedItemId === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() =>
+                      setBattleMode({ mode: 'item', selectedItemId: item.id })
+                    }
+                    className={`jyx2-font px-3 py-1 text-base ${
+                      selected ? 'jyx2-frame-active text-[#FFDB00]' : 'jyx2-btn'
+                    }`}
+                  >
+                    {item.name} ×{entry.count}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Full-width bottom Skills Strip (1:1 ui-frame-statusbar.png) */}
+        {isPlayerTurn && active && (
+          <div
+            style={{
+              backgroundImage: `url(${getJyx2UiUrl('ui-frame-statusbar.png')})`,
+              backgroundSize: '100% 100%',
+            }}
+            className="pointer-events-auto flex min-h-[76px] w-full items-center gap-3 overflow-x-auto bg-black/50 px-4 py-2"
+          >
+            {!active.hasActed ? (
+              active.role.skills.map((sk) => {
+                const def = activeMod.skills.find((s) => s.id === sk.skillId);
+                if (!def) return null;
+                const canPay =
+                  active.role.mp >= def.mpCost && active.role.tili >= def.tiliCost;
+                const selected =
+                  battleUi.mode === 'skill' && battleUi.selectedSkillId === def.id;
+                return (
+                  <button
+                    key={def.id}
+                    disabled={!canPay}
+                    onClick={() => {
+                      setShowItemsTray(false);
+                      setBattleMode({ mode: 'skill', selectedSkillId: def.id });
+                    }}
+                    className={`flex shrink-0 items-center gap-2 px-3 py-1 transition ${
+                      selected
+                        ? 'jyx2-frame-active'
+                        : canPay
+                          ? 'jyx2-frame-sm hover:brightness-125'
+                          : 'jyx2-frame-sm opacity-45'
+                    }`}
+                  >
+                    <SkillSpriteIcon category={def.category} />
+                    <div className="jyx2-font text-left">
+                      <div className="text-base text-white">{def.name}</div>
+                      <div className="text-xs text-[#FF9610]">
+                        {sk.level}级 · {def.coverType}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })
+            ) : (
+              <div className="jyx2-font mx-auto text-lg text-stone-200">
+                本回合已出招，若尚未移动可点击蓝色格子走位，或选择“等待/休息”。
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 1:1 FullSuggestUIPanel.prefab */}
+      {battleResultSummary && (
+        <div className="pointer-events-auto fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-black/94 p-4">
+          <div className="jyx2-frame jyx2-font w-full max-w-2xl py-2.5 text-center text-3xl tracking-widest text-white">
+            {battleResultSummary.outcome === 'victory'
+              ? '战斗胜利'
+              : battleResultSummary.outcome === 'retreated'
+                ? '撤离战场'
+                : '战斗失利'}
+          </div>
+          <div className="jyx2-frame jyx2-font max-h-[55vh] w-full max-w-2xl space-y-2 overflow-y-auto px-8 py-6 text-xl leading-relaxed text-white">
+            {battleResultSummary.lines.map((line, i) => (
+              <div key={i}>• {line}</div>
+            ))}
+          </div>
+          <button
+            onClick={battleResultSummary.resolve}
+            className="jyx2-btn px-10 py-2 text-2xl tracking-widest"
+          >
+            确定
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};

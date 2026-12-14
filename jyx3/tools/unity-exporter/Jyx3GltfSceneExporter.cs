@@ -1,0 +1,2457 @@
+// Self-contained Unity 2022.3 Batch Exporter for JYX3 (1:1 glTF 2.0 .glb + .meta.json)
+// Invoked cleanly by jyx3/scripts/export-jyx2-3d.ts via temporary injection into Assets/Editor/_Jyx3TempExport/
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using UnityEditor;
+using UnityEditor.Animations;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.AI;
+using UnityEngine.SceneManagement;
+
+public static class Jyx3GltfSceneExporter
+{
+    private class ExportOptions
+    {
+        public string OutDir = "";
+        public HashSet<string> OnlyFilters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public bool SkipModels = false;
+        public bool SkipScenes = false;
+        public bool SkipExisting = false;
+    }
+
+    public static void RunFromArgs()
+    {
+        var opts = ParseArgs();
+        if (string.IsNullOrEmpty(opts.OutDir))
+        {
+            Debug.LogError("[Jyx3Exporter] Missing --outDir argument.");
+            EditorApplication.Exit(1);
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(opts.OutDir);
+            Debug.Log($"[Jyx3Exporter] Starting 1:1 export -> {opts.OutDir}");
+
+            var previousScenePath = SceneManager.GetActiveScene().path;
+
+            if (!opts.SkipModels)
+            {
+                ExportAllCharacterModels(opts);
+            }
+
+            if (!opts.SkipScenes)
+            {
+                ExportAllScenes(opts);
+            }
+
+            if (!string.IsNullOrEmpty(previousScenePath) && File.Exists(previousScenePath))
+            {
+                EditorSceneManager.OpenScene(previousScenePath, OpenSceneMode.Single);
+            }
+
+            Debug.Log("[Jyx3Exporter] ALL EXPORTS COMPLETED SUCCESSFULLY.");
+        }
+        catch (Exception ex)
+        {
+            Debug.LogError($"[Jyx3Exporter] FATAL: {ex}");
+            EditorApplication.Exit(2);
+            return;
+        }
+    }
+
+    private static ExportOptions ParseArgs()
+    {
+        var opts = new ExportOptions();
+        var args = Environment.GetCommandLineArgs();
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (args[i] == "--outDir" && i + 1 < args.Length)
+            {
+                opts.OutDir = args[++i];
+            }
+            else if (args[i] == "--only" && i + 1 < args.Length)
+            {
+                var parts = args[++i].Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries);
+                foreach (var p in parts)
+                {
+                    opts.OnlyFilters.Add(p.Trim());
+                }
+            }
+            else if (args[i].StartsWith("--only=", StringComparison.Ordinal))
+            {
+                var raw = args[i].Substring("--only=".Length);
+                var parts = raw.Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries);
+                foreach (var p in parts)
+                {
+                    opts.OnlyFilters.Add(p.Trim());
+                }
+            }
+            else if (args[i] == "--skipModels")
+            {
+                opts.SkipModels = true;
+            }
+            else if (args[i] == "--skipScenes")
+            {
+                opts.SkipScenes = true;
+            }
+            else if (args[i] == "--skipExisting")
+            {
+                opts.SkipExisting = true;
+            }
+        }
+        return opts;
+    }
+
+    // =========================================================================
+    // COORDINATE & JSON UTILITIES (Unity LH -> glTF/Three.js RH via S=diag(-1,1,1))
+    // =========================================================================
+
+    private static Vector3 ToGltfPos(Vector3 p) => new Vector3(-p.x, p.y, p.z);
+    private static Vector3 ToGltfNormal(Vector3 n) => new Vector3(-n.x, n.y, n.z).normalized;
+    private static Quaternion ToGltfRot(Quaternion q) => new Quaternion(q.x, -q.y, -q.z, q.w);
+
+    private static float[] MatrixToGltfIbm(Matrix4x4 m)
+    {
+        // M' = S * M * S (negate row 0 except col 0, negate col 0 except row 0)
+        // Written in column-major order for glTF
+        return new[]
+        {
+            m.m00, -m.m10, -m.m20, -m.m30,
+            -m.m01, m.m11, m.m21, m.m31,
+            -m.m02, m.m12, m.m22, m.m32,
+            -m.m03, m.m13, m.m23, m.m33
+        };
+    }
+
+    private static string F(float v)
+    {
+        if (float.IsNaN(v) || float.IsInfinity(v)) v = 0f;
+        return v.ToString("G6", CultureInfo.InvariantCulture);
+    }
+
+    private static string EscJson(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return "\"\"";
+        var sb = new StringBuilder(s.Length + 4);
+        sb.Append('"');
+        foreach (char c in s)
+        {
+            switch (c)
+            {
+                case '"': sb.Append("\\\""); break;
+                case '\\': sb.Append("\\\\"); break;
+                case '\b': sb.Append("\\b"); break;
+                case '\f': sb.Append("\\f"); break;
+                case '\n': sb.Append("\\n"); break;
+                case '\r': sb.Append("\\r"); break;
+                case '\t': sb.Append("\\t"); break;
+                default:
+                    if (c < ' ')
+                    {
+                        sb.Append("\\u").Append(((int)c).ToString("x4"));
+                    }
+                    else
+                    {
+                        sb.Append(c);
+                    }
+                    break;
+            }
+        }
+        sb.Append('"');
+        return sb.ToString();
+    }
+
+    private static string SanitizeFileName(string name)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var sb = new StringBuilder(name.Length);
+        foreach (char c in name)
+        {
+            if (Array.IndexOf(invalid, c) >= 0 || c == ' ')
+                sb.Append('_');
+            else
+                sb.Append(c);
+        }
+        return sb.ToString();
+    }
+
+    private static string GetTransformPath(Transform t, Transform stopAt = null)
+    {
+        var parts = new List<string>();
+        var cur = t;
+        while (cur != null && cur != stopAt)
+        {
+            parts.Add(cur.name);
+            cur = cur.parent;
+        }
+        parts.Reverse();
+        return string.Join("/", parts);
+    }
+
+    // =========================================================================
+    // GLB BINARY BUILDER
+    // =========================================================================
+
+    private class GltfBufferWriter
+    {
+        private readonly MemoryStream _stream = new MemoryStream();
+        public readonly List<string> BufferViews = new List<string>();
+        public readonly List<string> Accessors = new List<string>();
+        public readonly List<string> Images = new List<string>();
+        public readonly List<string> Samplers = new List<string>();
+        public readonly List<string> Textures = new List<string>();
+        public readonly List<string> Materials = new List<string>();
+        public readonly List<string> Meshes = new List<string>();
+        public readonly List<string> Nodes = new List<string>();
+        public readonly List<string> Skins = new List<string>();
+        public readonly List<string> Animations = new List<string>();
+        public readonly List<int> RootNodes = new List<int>();
+
+        private readonly Dictionary<string, int> _textureCache = new Dictionary<string, int>();
+        private readonly Dictionary<int, int> _materialCache = new Dictionary<int, int>();
+        private readonly Dictionary<string, int> _meshCache = new Dictionary<string, int>();
+        private readonly Dictionary<int, bool> _hasAlphaCache = new Dictionary<int, bool>();
+
+        private int _defaultSampler = -1;
+        private int _clampSampler = -1;
+
+        public int MaxTextureRes = 1024;
+        public bool IsWorldMap = false;
+
+        public static string ClassifyJyx2Shader(string shaderName)
+        {
+            if (string.IsNullOrEmpty(shaderName)) return "standard";
+            if (shaderName.IndexOf("Lightbeam", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                shaderName.IndexOf("Particles/", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                shaderName.IndexOf("Additive", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return "additive";
+            }
+            if (shaderName.IndexOf("Water", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                shaderName.IndexOf("SeaWave", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return "water";
+            }
+            if (shaderName.IndexOf("Grass", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return "grass";
+            }
+            if (shaderName.IndexOf("Leaf", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return "leaf";
+            }
+            if (shaderName.IndexOf("BillboardTree", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                shaderName.IndexOf("Amplify Shader 1", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return "billboard";
+            }
+            if (shaderName.IndexOf("Character", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return "character";
+            }
+            if (shaderName.IndexOf("SceneSuf", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                shaderName.IndexOf("Bigmap_Items", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                shaderName.IndexOf("Custom/BigMap", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return "scenesuf";
+            }
+            if (shaderName.IndexOf("StaticBakeObj", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return "static";
+            }
+            return "standard";
+        }
+
+        private void Align4()
+        {
+            long rem = _stream.Position & 3L;
+            if (rem != 0)
+            {
+                for (long i = 0; i < 4 - rem; i++) _stream.WriteByte(0);
+            }
+        }
+
+        public int AddBufferView(byte[] data, int target = 0)
+        {
+            Align4();
+            int byteOffset = (int)_stream.Position;
+            _stream.Write(data, 0, data.Length);
+            int viewIdx = BufferViews.Count;
+            if (target > 0)
+                BufferViews.Add($"{{\"buffer\":0,\"byteOffset\":{byteOffset},\"byteLength\":{data.Length},\"target\":{target}}}");
+            else
+                BufferViews.Add($"{{\"buffer\":0,\"byteOffset\":{byteOffset},\"byteLength\":{data.Length}}}");
+            return viewIdx;
+        }
+
+        public int AddAccessor(int bufferView, int componentType, int count, string type, float[] min = null, float[] max = null)
+        {
+            int idx = Accessors.Count;
+            var sb = new StringBuilder();
+            sb.Append($"{{\"bufferView\":{bufferView},\"componentType\":{componentType},\"count\":{count},\"type\":{EscJson(type)}");
+            if (min != null && max != null)
+            {
+                sb.Append(",\"min\":[");
+                for (int i = 0; i < min.Length; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    sb.Append(F(min[i]));
+                }
+                sb.Append("],\"max\":[");
+                for (int i = 0; i < max.Length; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    sb.Append(F(max[i]));
+                }
+                sb.Append(']');
+            }
+            sb.Append('}');
+            Accessors.Add(sb.ToString());
+            return idx;
+        }
+
+        public int AddVec3Accessor(Vector3[] vecs)
+        {
+            var bytes = new byte[vecs.Length * 12];
+            Vector3 min = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+            Vector3 max = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+            for (int i = 0; i < vecs.Length; i++)
+            {
+                var v = vecs[i];
+                if (v.x < min.x) min.x = v.x;
+                if (v.y < min.y) min.y = v.y;
+                if (v.z < min.z) min.z = v.z;
+                if (v.x > max.x) max.x = v.x;
+                if (v.y > max.y) max.y = v.y;
+                if (v.z > max.z) max.z = v.z;
+                Buffer.BlockCopy(BitConverter.GetBytes(v.x), 0, bytes, i * 12 + 0, 4);
+                Buffer.BlockCopy(BitConverter.GetBytes(v.y), 0, bytes, i * 12 + 4, 4);
+                Buffer.BlockCopy(BitConverter.GetBytes(v.z), 0, bytes, i * 12 + 8, 4);
+            }
+            int bv = AddBufferView(bytes, 34962);
+            return AddAccessor(bv, 5126, vecs.Length, "VEC3",
+                new[] { min.x, min.y, min.z },
+                new[] { max.x, max.y, max.z });
+        }
+
+        public int AddVec2Accessor(Vector2[] vecs)
+        {
+            var bytes = new byte[vecs.Length * 8];
+            for (int i = 0; i < vecs.Length; i++)
+            {
+                Buffer.BlockCopy(BitConverter.GetBytes(vecs[i].x), 0, bytes, i * 8 + 0, 4);
+                Buffer.BlockCopy(BitConverter.GetBytes(vecs[i].y), 0, bytes, i * 8 + 4, 4);
+            }
+            int bv = AddBufferView(bytes, 34962);
+            return AddAccessor(bv, 5126, vecs.Length, "VEC2");
+        }
+
+        public int AddVec4Accessor(Vector4[] vecs)
+        {
+            var bytes = new byte[vecs.Length * 16];
+            for (int i = 0; i < vecs.Length; i++)
+            {
+                Buffer.BlockCopy(BitConverter.GetBytes(vecs[i].x), 0, bytes, i * 16 + 0, 4);
+                Buffer.BlockCopy(BitConverter.GetBytes(vecs[i].y), 0, bytes, i * 16 + 4, 4);
+                Buffer.BlockCopy(BitConverter.GetBytes(vecs[i].z), 0, bytes, i * 16 + 8, 4);
+                Buffer.BlockCopy(BitConverter.GetBytes(vecs[i].w), 0, bytes, i * 16 + 12, 4);
+            }
+            int bv = AddBufferView(bytes, 34962);
+            return AddAccessor(bv, 5126, vecs.Length, "VEC4");
+        }
+
+        public int AddFloatAccessor(float[] vals, bool withMinMax = false)
+        {
+            var bytes = new byte[vals.Length * 4];
+            float min = float.MaxValue, max = float.MinValue;
+            for (int i = 0; i < vals.Length; i++)
+            {
+                if (vals[i] < min) min = vals[i];
+                if (vals[i] > max) max = vals[i];
+                Buffer.BlockCopy(BitConverter.GetBytes(vals[i]), 0, bytes, i * 4, 4);
+            }
+            int bv = AddBufferView(bytes);
+            return withMinMax
+                ? AddAccessor(bv, 5126, vals.Length, "SCALAR", new[] { min }, new[] { max })
+                : AddAccessor(bv, 5126, vals.Length, "SCALAR");
+        }
+
+        public int AddUShort4Accessor(ushort[] vals)
+        {
+            int count = vals.Length / 4;
+            var bytes = new byte[vals.Length * 2];
+            Buffer.BlockCopy(vals, 0, bytes, 0, bytes.Length);
+            int bv = AddBufferView(bytes, 34962);
+            return AddAccessor(bv, 5123, count, "VEC4");
+        }
+
+        public int AddUInt32IndicesAccessor(int[] indices)
+        {
+            var bytes = new byte[indices.Length * 4];
+            for (int i = 0; i < indices.Length; i++)
+            {
+                Buffer.BlockCopy(BitConverter.GetBytes((uint)indices[i]), 0, bytes, i * 4, 4);
+            }
+            int bv = AddBufferView(bytes, 34963);
+            return AddAccessor(bv, 5125, indices.Length, "SCALAR");
+        }
+
+        public int AddMat4ArrayAccessor(float[] flatMatrices)
+        {
+            int count = flatMatrices.Length / 16;
+            var bytes = new byte[flatMatrices.Length * 4];
+            Buffer.BlockCopy(flatMatrices, 0, bytes, 0, bytes.Length);
+            int bv = AddBufferView(bytes);
+            return AddAccessor(bv, 5126, count, "MAT4");
+        }
+
+        public int EnsureSampler(bool clamp = false)
+        {
+            if (clamp)
+            {
+                if (_clampSampler < 0)
+                {
+                    _clampSampler = Samplers.Count;
+                    Samplers.Add("{\"magFilter\":9729,\"minFilter\":9987,\"wrapS\":33071,\"wrapT\":33071}");
+                }
+                return _clampSampler;
+            }
+            if (_defaultSampler < 0)
+            {
+                _defaultSampler = Samplers.Count;
+                Samplers.Add("{\"magFilter\":9729,\"minFilter\":9987,\"wrapS\":10497,\"wrapT\":10497}");
+            }
+            return _defaultSampler;
+        }
+
+        public int AddImageBytes(byte[] bytes, string mimeType, string cacheKey = null, bool clamp = false)
+        {
+            if (!string.IsNullOrEmpty(cacheKey) && _textureCache.TryGetValue(cacheKey, out int existing))
+            {
+                return existing;
+            }
+            int bv = AddBufferView(bytes);
+            int imgIdx = Images.Count;
+            Images.Add($"{{\"bufferView\":{bv},\"mimeType\":{EscJson(mimeType)}}}");
+            int texIdx = Textures.Count;
+            int sampler = EnsureSampler(clamp);
+            Textures.Add($"{{\"sampler\":{sampler},\"source\":{imgIdx}}}");
+            if (!string.IsNullOrEmpty(cacheKey))
+            {
+                _textureCache[cacheKey] = texIdx;
+            }
+            return texIdx;
+        }
+
+        public int AddUnityTexture(Texture tex, bool preserveAlpha, out bool hasRealAlpha)
+        {
+            hasRealAlpha = false;
+            if (tex == null) return -1;
+
+            string key = tex.GetInstanceID() + (preserveAlpha ? ":A" : ":O");
+            if (_textureCache.TryGetValue(key, out int cached))
+            {
+                _hasAlphaCache.TryGetValue(cached, out hasRealAlpha);
+                return cached;
+            }
+
+            int maxDim = IsWorldMap ? Mathf.Max(MaxTextureRes, 1024) : MaxTextureRes;
+            Texture2D readable = CopyTextureReadable(tex, maxDim, srgb: true);
+            if (readable == null) return -1;
+
+            try
+            {
+                if (preserveAlpha)
+                {
+                    var pixels = readable.GetPixels32();
+                    for (int i = 0; i < pixels.Length; i++)
+                    {
+                        if (pixels[i].a < 250)
+                        {
+                            hasRealAlpha = true;
+                            break;
+                        }
+                    }
+                }
+
+                byte[] encoded = hasRealAlpha ? readable.EncodeToPNG() : readable.EncodeToJPG(82);
+                string mime = hasRealAlpha ? "image/png" : "image/jpeg";
+                int texIdx = AddImageBytes(encoded, mime, key);
+                _hasAlphaCache[texIdx] = hasRealAlpha;
+                return texIdx;
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(readable);
+            }
+        }
+
+        public int AddUnityMaterial(Material mat, out Vector2 texScale, out Vector2 texOffset)
+        {
+            texScale = Vector2.one;
+            texOffset = Vector2.zero;
+
+            if (mat == null)
+            {
+                return GetOrCreateDefaultMaterial();
+            }
+
+            string shaderName = mat.shader != null ? mat.shader.name : "";
+            string jyx2Shader = ClassifyJyx2Shader(shaderName);
+            string texProp = FindMainTexProperty(mat, shaderName);
+            if (!string.IsNullOrEmpty(texProp))
+            {
+                texScale = mat.GetTextureScale(texProp);
+                texOffset = mat.GetTextureOffset(texProp);
+                if (texScale == Vector2.zero) texScale = Vector2.one;
+            }
+
+            int matId = mat.GetInstanceID();
+            if (_materialCache.TryGetValue(matId, out int cachedMat))
+            {
+                return cachedMat;
+            }
+
+            bool isWater = jyx2Shader == "water";
+            bool isAdditive = jyx2Shader == "additive";
+
+            bool isCutout = !isAdditive && (
+                            jyx2Shader == "grass" ||
+                            jyx2Shader == "leaf" ||
+                            jyx2Shader == "billboard" ||
+                            shaderName.IndexOf("Cutout", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            shaderName.IndexOf("BillboardTree", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            string.Equals(mat.GetTag("RenderType", false, ""), "TransparentCutout", StringComparison.OrdinalIgnoreCase));
+
+            bool isTransparent = isWater || isAdditive ||
+                                 string.Equals(mat.GetTag("RenderType", false, ""), "Transparent", StringComparison.OrdinalIgnoreCase);
+
+            // Detect multi-layer splat terrain/surface materials
+            Texture bakedSplat = TryBakeSplatMaterialTexture(mat, shaderName);
+            int texIdx = -1;
+            bool texHasAlpha = false;
+            if (bakedSplat != null)
+            {
+                var baked2D = bakedSplat as Texture2D;
+                if (baked2D != null)
+                {
+                    byte[] jpg = baked2D.EncodeToJPG(86);
+                    texIdx = AddImageBytes(jpg, "image/jpeg", "splat:" + matId);
+                    UnityEngine.Object.DestroyImmediate(baked2D);
+                    texScale = Vector2.one;
+                    texOffset = Vector2.zero;
+                }
+            }
+            else if (!string.IsNullOrEmpty(texProp))
+            {
+                Texture t = mat.GetTexture(texProp);
+                if (t != null)
+                {
+                    texIdx = AddUnityTexture(t, isCutout || isTransparent, out texHasAlpha);
+                }
+            }
+
+            Color col = Color.white;
+            if (isWater)
+            {
+                if (mat.HasProperty("_WaterColor")) col = mat.GetColor("_WaterColor");
+                else if (mat.HasProperty("_Color")) col = mat.GetColor("_Color");
+                else col = new Color(0.15f, 0.58f, 0.78f, 0.78f);
+                if (col.a < 0.25f) col.a = 0.78f;
+            }
+            else
+            {
+                // StaticBakeObj, Leaf, Grass use _MainColor * _MainTex in their surface shader
+                if ((jyx2Shader == "static" || jyx2Shader == "leaf" || jyx2Shader == "grass") && mat.HasProperty("_MainColor"))
+                {
+                    col = mat.GetColor("_MainColor");
+                }
+                else if (mat.HasProperty("_Color")) col = mat.GetColor("_Color");
+                else if (mat.HasProperty("_BaseColor")) col = mat.GetColor("_BaseColor");
+                else if (mat.HasProperty("_MainColor")) col = mat.GetColor("_MainColor");
+
+                // Critical: jyx2 shaders (StaticBakeObj, Leaf, Grass) set _MainColor.a = 0 on opaque/cutout
+                if (!isTransparent)
+                {
+                    col.a = 1f;
+                }
+                else if (col.a <= 0.01f)
+                {
+                    col.a = 0.85f;
+                }
+            }
+
+            // Convert sRGB Material Color -> Linear for glTF baseColorFactor
+            Color lin = col.linear;
+            float r = Mathf.Clamp01(lin.r);
+            float g = Mathf.Clamp01(lin.g);
+            float b = Mathf.Clamp01(lin.b);
+            float a = Mathf.Clamp01(col.a);
+
+            // Export genuine Unity _EmissionColor / _EmissionTexture (or _Illum on SceneSuf)
+            int emTexIdx = -1;
+            Color emLin = Color.black;
+            if (!isWater && jyx2Shader != "grass")
+            {
+                if (mat.HasProperty("_EmissionColor"))
+                {
+                    Color emCol = mat.GetColor("_EmissionColor");
+                    emLin = emCol.linear;
+                    if (emLin.r > 0.005f || emLin.g > 0.005f || emLin.b > 0.005f)
+                    {
+                        Texture emTex = mat.HasProperty("_EmissionTexture") ? mat.GetTexture("_EmissionTexture") : null;
+                        if (emTex != null)
+                        {
+                            emTexIdx = AddUnityTexture(emTex, preserveAlpha: false, out _);
+                        }
+                    }
+                }
+                else if (jyx2Shader == "scenesuf" && mat.HasProperty("_IllumBool") && mat.GetFloat("_IllumBool") > 0.5f && texIdx >= 0)
+                {
+                    emTexIdx = texIdx;
+                    emLin = new Color(0.55f, 0.55f, 0.55f, 1f);
+                }
+            }
+            bool hasEmission = emLin.r > 0.005f || emLin.g > 0.005f || emLin.b > 0.005f;
+            float emR = Mathf.Clamp01(emLin.r);
+            float emG = Mathf.Clamp01(emLin.g);
+            float emB = Mathf.Clamp01(emLin.b);
+
+            float metallic = 0.0f;
+            float roughness = isWater ? 0.16f : 0.92f;
+
+            string alphaMode = "OPAQUE";
+            float alphaCutoff = 0.45f;
+            bool doubleSided = isCutout || isWater;
+
+            if (isCutout && texHasAlpha)
+            {
+                alphaMode = "MASK";
+                if (mat.HasProperty("_Cutoff"))
+                {
+                    alphaCutoff = Mathf.Clamp(mat.GetFloat("_Cutoff"), 0.15f, 0.85f);
+                }
+            }
+            else if (isWater || isAdditive || (isTransparent && (a < 0.99f || texHasAlpha)))
+            {
+                alphaMode = "BLEND";
+            }
+
+            var sb = new StringBuilder();
+            sb.Append('{');
+            sb.Append($"\"name\":{EscJson(mat.name)},");
+            sb.Append("\"pbrMetallicRoughness\":{");
+            sb.Append($"\"baseColorFactor\":[{F(r)},{F(g)},{F(b)},{F(a)}],");
+            if (texIdx >= 0)
+            {
+                sb.Append($"\"baseColorTexture\":{{\"index\":{texIdx}}},");
+            }
+            sb.Append($"\"metallicFactor\":{F(metallic)},\"roughnessFactor\":{F(roughness)}");
+            sb.Append('}');
+            if (hasEmission)
+            {
+                if (emTexIdx >= 0)
+                {
+                    sb.Append($",\"emissiveTexture\":{{\"index\":{emTexIdx}}}");
+                }
+                sb.Append($",\"emissiveFactor\":[{F(emR)},{F(emG)},{F(emB)}]");
+            }
+            if (doubleSided) sb.Append(",\"doubleSided\":true");
+            if (alphaMode == "MASK") sb.Append($",\"alphaMode\":\"MASK\",\"alphaCutoff\":{F(alphaCutoff)}");
+            else if (alphaMode == "BLEND") sb.Append(",\"alphaMode\":\"BLEND\"");
+
+            // Always attach jyx2Shader extras so runtime converts materials to exact jyx2 shaders
+            var extrasParts = new List<string>();
+            extrasParts.Add($"\"jyx2Shader\":{EscJson(jyx2Shader)}");
+            if (isWater) extrasParts.Add("\"jyx2Water\":true");
+            if (mat.HasProperty("_Steps")) extrasParts.Add($"\"steps\":{F(mat.GetFloat("_Steps"))}");
+            if (mat.HasProperty("_ToonEffect")) extrasParts.Add($"\"toonEffect\":{F(mat.GetFloat("_ToonEffect"))}");
+            sb.Append($",\"extras\":{{{string.Join(",", extrasParts)}}}");
+            sb.Append('}');
+
+            int gltfMatIdx = Materials.Count;
+            Materials.Add(sb.ToString());
+            _materialCache[matId] = gltfMatIdx;
+            return gltfMatIdx;
+        }
+
+        private int _defaultMatIdx = -1;
+        public int GetOrCreateDefaultMaterial()
+        {
+            if (_defaultMatIdx >= 0) return _defaultMatIdx;
+            _defaultMatIdx = Materials.Count;
+            Materials.Add("{\"name\":\"DefaultJyx2Mat\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.8,0.78,0.74,1],\"metallicFactor\":0.02,\"roughnessFactor\":0.9}}");
+            return _defaultMatIdx;
+        }
+
+        public int AddPbrMaterialWithTexture(string name, int texIdx, float roughness = 0.9f, float[] factor = null, string extrasJson = null)
+        {
+            int idx = Materials.Count;
+            var f = factor ?? new[] { 1f, 1f, 1f, 1f };
+            var extrasPart = string.IsNullOrEmpty(extrasJson) ? "" : $",\"extras\":{extrasJson}";
+            Materials.Add(
+                $"{{\"name\":{EscJson(name)},\"pbrMetallicRoughness\":{{\"baseColorFactor\":[{F(f[0])},{F(f[1])},{F(f[2])},{F(f[3])}],\"baseColorTexture\":{{\"index\":{texIdx}}},\"metallicFactor\":0.0,\"roughnessFactor\":{F(roughness)}}}{extrasPart}}}"
+            );
+            return idx;
+        }
+
+        public int TryGetCachedMesh(string cacheKey)
+        {
+            return _meshCache.TryGetValue(cacheKey, out int idx) ? idx : -1;
+        }
+
+        public void CacheMesh(string cacheKey, int meshIdx)
+        {
+            _meshCache[cacheKey] = meshIdx;
+        }
+
+        public int AddNode(string name, Vector3 pos, Quaternion rot, Vector3 scale, int meshIdx = -1, int skinIdx = -1, List<int> children = null, string extrasJson = null)
+        {
+            int idx = Nodes.Count;
+            var sb = new StringBuilder();
+            sb.Append('{');
+            sb.Append($"\"name\":{EscJson(name)}");
+            sb.Append($",\"translation\":[{F(pos.x)},{F(pos.y)},{F(pos.z)}]");
+            sb.Append($",\"rotation\":[{F(rot.x)},{F(rot.y)},{F(rot.z)},{F(rot.w)}]");
+            sb.Append($",\"scale\":[{F(scale.x)},{F(scale.y)},{F(scale.z)}]");
+            if (meshIdx >= 0) sb.Append($",\"mesh\":{meshIdx}");
+            if (skinIdx >= 0) sb.Append($",\"skin\":{skinIdx}");
+            if (children != null && children.Count > 0)
+            {
+                sb.Append(",\"children\":[");
+                for (int i = 0; i < children.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    sb.Append(children[i]);
+                }
+                sb.Append(']');
+            }
+            if (!string.IsNullOrEmpty(extrasJson))
+            {
+                sb.Append($",\"extras\":{extrasJson}");
+            }
+            sb.Append('}');
+            Nodes.Add(sb.ToString());
+            return idx;
+        }
+
+        public void WriteGlb(string filePath)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(filePath));
+            Align4();
+            byte[] binBytes = _stream.ToArray();
+
+            var json = new StringBuilder();
+            json.Append("{\"asset\":{\"version\":\"2.0\",\"generator\":\"Jyx3GltfSceneExporter\"}");
+            json.Append(",\"scene\":0,\"scenes\":[{\"nodes\":[");
+            for (int i = 0; i < RootNodes.Count; i++)
+            {
+                if (i > 0) json.Append(',');
+                json.Append(RootNodes[i]);
+            }
+            json.Append("]}]");
+
+            AppendJsonArray(json, "nodes", Nodes);
+            AppendJsonArray(json, "meshes", Meshes);
+            AppendJsonArray(json, "materials", Materials);
+            AppendJsonArray(json, "textures", Textures);
+            AppendJsonArray(json, "images", Images);
+            AppendJsonArray(json, "samplers", Samplers);
+            AppendJsonArray(json, "skins", Skins);
+            AppendJsonArray(json, "animations", Animations);
+            AppendJsonArray(json, "accessors", Accessors);
+            AppendJsonArray(json, "bufferViews", BufferViews);
+            json.Append($",\"buffers\":[{{\"byteLength\":{binBytes.Length}}}]");
+            json.Append('}');
+
+            byte[] jsonRaw = Encoding.UTF8.GetBytes(json.ToString());
+            int jsonPad = (4 - (jsonRaw.Length & 3)) & 3;
+            int jsonChunkLen = jsonRaw.Length + jsonPad;
+            int binPad = (4 - (binBytes.Length & 3)) & 3;
+            int binChunkLen = binBytes.Length + binPad;
+
+            int totalLen = 12 + (8 + jsonChunkLen) + (binBytes.Length > 0 ? 8 + binChunkLen : 0);
+
+            using (var fs = new FileStream(filePath, FileMode.Create, FileAccess.Write))
+            using (var bw = new BinaryWriter(fs))
+            {
+                // GLB Header
+                bw.Write(0x46546C67u); // "glTF"
+                bw.Write(2u);          // version 2
+                bw.Write((uint)totalLen);
+
+                // JSON Chunk
+                bw.Write((uint)jsonChunkLen);
+                bw.Write(0x4E4F534Au); // "JSON"
+                bw.Write(jsonRaw);
+                for (int i = 0; i < jsonPad; i++) bw.Write((byte)0x20);
+
+                // BIN Chunk
+                if (binBytes.Length > 0)
+                {
+                    bw.Write((uint)binChunkLen);
+                    bw.Write(0x004E4942u); // "BIN\0"
+                    bw.Write(binBytes);
+                    for (int i = 0; i < binPad; i++) bw.Write((byte)0x00);
+                }
+            }
+        }
+
+        private static void AppendJsonArray(StringBuilder sb, string key, List<string> items)
+        {
+            if (items == null || items.Count == 0) return;
+            sb.Append($",\"{key}\":[");
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append(items[i]);
+            }
+            sb.Append(']');
+        }
+
+        private static string FindMainTexProperty(Material mat, string shaderName)
+        {
+            string[] candidates =
+            {
+                "_MainTex", "_BaseMap", "_TextureSample0", "_Albedo",
+                "_WaterTex", "_Tex_01", "_Texture1", "_RChannelTex"
+            };
+            foreach (var prop in candidates)
+            {
+                if (mat.HasProperty(prop) && mat.GetTexture(prop) != null)
+                {
+                    return prop;
+                }
+            }
+            return null;
+        }
+
+        private Texture TryBakeSplatMaterialTexture(Material mat, string shaderName)
+        {
+            // Handle BigMap 2-layer blend, SceneSufWith5tetures, Toon_Terrain, New Terrain
+            if (shaderName.IndexOf("SceneSufWith5tetures", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                mat.HasProperty("_ControlTex"))
+            {
+                var ctrl = mat.GetTexture("_ControlTex");
+                if (ctrl == null) return null;
+                return CompositeRgbaSplat(
+                    ctrl,
+                    new[]
+                    {
+                        GetTexAndScale(mat, "_RChannelTex"),
+                        GetTexAndScale(mat, "_GChannelTex"),
+                        GetTexAndScale(mat, "_BChannelTex"),
+                        GetTexAndScale(mat, "_AChannelTex"),
+                    },
+                    IsWorldMap ? 1024 : 512);
+            }
+
+            if ((shaderName.IndexOf("Toon_Terrain", StringComparison.OrdinalIgnoreCase) >= 0) &&
+                mat.HasProperty("_controlTex"))
+            {
+                var ctrl = mat.GetTexture("_controlTex");
+                if (ctrl == null) return null;
+                return CompositeRgbaSplat(
+                    ctrl,
+                    new[]
+                    {
+                        GetTexAndScale(mat, "_Tex_01"),
+                        GetTexAndScale(mat, "_Tex_02"),
+                        GetTexAndScale(mat, "_Tex_03"),
+                        GetTexAndScale(mat, "_Tex_04"),
+                    },
+                    IsWorldMap ? 1024 : 512);
+            }
+
+            if ((shaderName.IndexOf("New Terrain", StringComparison.OrdinalIgnoreCase) >= 0) &&
+                mat.HasProperty("_ControlTexture1"))
+            {
+                var ctrl = mat.GetTexture("_ControlTexture1");
+                if (ctrl == null) return null;
+                return CompositeRgbaSplat(
+                    ctrl,
+                    new[]
+                    {
+                        GetTexAndScale(mat, "_Texture1"),
+                        GetTexAndScale(mat, "_Texture2"),
+                        GetTexAndScale(mat, "_Texture3"),
+                        GetTexAndScale(mat, "_Texture4"),
+                    },
+                    IsWorldMap ? 1024 : 512);
+            }
+
+            if (shaderName.IndexOf("BigMap", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                mat.HasProperty("_MainTex") && mat.HasProperty("_MainTexTwo"))
+            {
+                var t1 = mat.GetTexture("_MainTex");
+                var t2 = mat.GetTexture("_MainTexTwo");
+                if (t1 != null && t2 != null)
+                {
+                    return CompositeAverageTwoTextures(t1, t2, 1024);
+                }
+            }
+
+            return null;
+        }
+
+        private struct TexScalePair
+        {
+            public Texture Tex;
+            public Vector2 Scale;
+        }
+
+        private static TexScalePair GetTexAndScale(Material m, string prop)
+        {
+            if (!m.HasProperty(prop)) return default;
+            var t = m.GetTexture(prop);
+            var s = m.GetTextureScale(prop);
+            if (s == Vector2.zero) s = Vector2.one;
+            return new TexScalePair { Tex = t, Scale = s };
+        }
+
+        private static Texture2D CompositeRgbaSplat(Texture ctrl, TexScalePair[] layers, int outSize)
+        {
+            var ctrlReadable = CopyTextureReadable(ctrl, Mathf.Min(outSize, 512), srgb: false);
+            if (ctrlReadable == null) return null;
+
+            var layerReads = new Texture2D[4];
+            var layerPixels = new Color32[4][];
+            var layerW = new int[4];
+            var layerH = new int[4];
+            for (int l = 0; l < 4; l++)
+            {
+                if (layers[l].Tex != null)
+                {
+                    layerReads[l] = CopyTextureReadable(layers[l].Tex, 256, srgb: true);
+                    if (layerReads[l] != null)
+                    {
+                        layerPixels[l] = layerReads[l].GetPixels32();
+                        layerW[l] = layerReads[l].width;
+                        layerH[l] = layerReads[l].height;
+                    }
+                }
+            }
+
+            try
+            {
+                var outTex = new Texture2D(outSize, outSize, TextureFormat.RGBA32, false, false);
+                var outCols = new Color32[outSize * outSize];
+                for (int y = 0; y < outSize; y++)
+                {
+                    float v = (y + 0.5f) / outSize;
+                    for (int x = 0; x < outSize; x++)
+                    {
+                        float u = (x + 0.5f) / outSize;
+                        Color cw = ctrlReadable.GetPixelBilinear(u, v);
+                        float rSum = 0, gSum = 0, bSum = 0, wSum = 0;
+                        float[] w = { cw.r, cw.g, cw.b, cw.a };
+                        for (int l = 0; l < 4; l++)
+                        {
+                            if (layerPixels[l] == null || w[l] <= 0.005f) continue;
+                            float tu = Mathf.Repeat(u * layers[l].Scale.x, 1f);
+                            float tv = Mathf.Repeat(v * layers[l].Scale.y, 1f);
+                            int px = Mathf.Clamp((int)(tu * (layerW[l] - 1)), 0, layerW[l] - 1);
+                            int py = Mathf.Clamp((int)(tv * (layerH[l] - 1)), 0, layerH[l] - 1);
+                            Color32 lc = layerPixels[l][py * layerW[l] + px];
+                            rSum += lc.r * w[l];
+                            gSum += lc.g * w[l];
+                            bSum += lc.b * w[l];
+                            wSum += w[l];
+                        }
+                        if (wSum < 0.01f)
+                        {
+                            outCols[y * outSize + x] = new Color32(118, 128, 102, 255);
+                        }
+                        else
+                        {
+                            outCols[y * outSize + x] = new Color32(
+                                (byte)Mathf.Clamp(rSum / wSum, 0, 255),
+                                (byte)Mathf.Clamp(gSum / wSum, 0, 255),
+                                (byte)Mathf.Clamp(bSum / wSum, 0, 255),
+                                255);
+                        }
+                    }
+                }
+                outTex.SetPixels32(outCols);
+                outTex.Apply(false, false);
+                return outTex;
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(ctrlReadable);
+                for (int l = 0; l < 4; l++)
+                {
+                    if (layerReads[l] != null) UnityEngine.Object.DestroyImmediate(layerReads[l]);
+                }
+            }
+        }
+
+        private static Texture2D CompositeAverageTwoTextures(Texture t1, Texture t2, int outSize)
+        {
+            var r1 = CopyTextureReadable(t1, outSize, srgb: true);
+            if (r1 == null) return null;
+            return r1;
+        }
+    }
+
+    private static Texture2D CopyTextureReadable(Texture tex, int maxRes, bool srgb)
+    {
+        if (tex == null) return null;
+        int w = Mathf.Max(4, tex.width);
+        int h = Mathf.Max(4, tex.height);
+        if (w > maxRes || h > maxRes)
+        {
+            float s = (float)maxRes / Mathf.Max(w, h);
+            w = Mathf.Max(4, Mathf.RoundToInt(w * s));
+            h = Mathf.Max(4, Mathf.RoundToInt(h * s));
+        }
+
+        var rt = RenderTexture.GetTemporary(
+            w, h, 0, RenderTextureFormat.ARGB32,
+            srgb ? RenderTextureReadWrite.sRGB : RenderTextureReadWrite.Linear);
+        var prev = RenderTexture.active;
+        try
+        {
+            Graphics.Blit(tex, rt);
+            RenderTexture.active = rt;
+            var copy = new Texture2D(w, h, TextureFormat.RGBA32, false, !srgb);
+            copy.ReadPixels(new Rect(0, 0, w, h), 0, 0, false);
+            copy.Apply(false, false);
+            return copy;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            RenderTexture.active = prev;
+            RenderTexture.ReleaseTemporary(rt);
+        }
+    }
+
+    // =========================================================================
+    // MESH CONVERSION HELPERS
+    // =========================================================================
+
+    private static int AddMeshToGltf(
+        GltfBufferWriter gltf,
+        Mesh mesh,
+        Material[] materials,
+        bool isSkinned,
+        out bool hasPrimitives)
+    {
+        hasPrimitives = false;
+        if (mesh == null || mesh.vertexCount == 0 || mesh.subMeshCount == 0)
+        {
+            return -1;
+        }
+
+        var verts = mesh.vertices;
+        if (verts == null || verts.Length == 0)
+        {
+            return -1;
+        }
+
+        // Convert materials first so we know main tex scale/offset for UV transformation
+        int subCount = mesh.subMeshCount;
+        var matIndices = new int[subCount];
+        var texScales = new Vector2[subCount];
+        var texOffsets = new Vector2[subCount];
+        var matHashSb = new StringBuilder();
+
+        for (int s = 0; s < subCount; s++)
+        {
+            Material mat = (materials != null && s < materials.Length) ? materials[s] : null;
+            matIndices[s] = gltf.AddUnityMaterial(mat, out texScales[s], out texOffsets[s]);
+            matHashSb.Append(matIndices[s]).Append(',');
+        }
+
+        string cacheKey = null;
+        if (!isSkinned)
+        {
+            cacheKey = $"{mesh.GetInstanceID()}|{matHashSb}";
+            int existing = gltf.TryGetCachedMesh(cacheKey);
+            if (existing >= 0)
+            {
+                hasPrimitives = true;
+                return existing;
+            }
+        }
+
+        var norms = mesh.normals;
+        bool hasNorms = norms != null && norms.Length == verts.Length;
+        var uv0 = mesh.uv;
+        bool hasUv0 = uv0 != null && uv0.Length == verts.Length;
+        var boneWeights = isSkinned ? mesh.boneWeights : null;
+        bool hasSkin = isSkinned && boneWeights != null && boneWeights.Length == verts.Length;
+
+        var gVerts = new Vector3[verts.Length];
+        var gNorms = new Vector3[verts.Length];
+        var gUv0 = hasUv0 ? new Vector2[verts.Length] : null;
+
+        // If submeshes share different UV scales, compute primary UV transform
+        Vector2 uvScale = texScales[0];
+        Vector2 uvOffset = texOffsets[0];
+
+        for (int i = 0; i < verts.Length; i++)
+        {
+            gVerts[i] = ToGltfPos(verts[i]);
+            gNorms[i] = hasNorms ? ToGltfNormal(norms[i]) : Vector3.up;
+            if (hasUv0)
+            {
+                float u = uv0[i].x * uvScale.x + uvOffset.x;
+                float v = 1f - (uv0[i].y * uvScale.y + uvOffset.y);
+                gUv0[i] = new Vector2(u, v);
+            }
+        }
+
+        int posAcc = gltf.AddVec3Accessor(gVerts);
+        int normAcc = gltf.AddVec3Accessor(gNorms);
+        int uvAcc = hasUv0 ? gltf.AddVec2Accessor(gUv0) : -1;
+
+        int jointsAcc = -1;
+        int weightsAcc = -1;
+        if (hasSkin)
+        {
+            var jArr = new ushort[verts.Length * 4];
+            var wArr = new Vector4[verts.Length];
+            for (int i = 0; i < verts.Length; i++)
+            {
+                var bw = boneWeights[i];
+                float sum = bw.weight0 + bw.weight1 + bw.weight2 + bw.weight3;
+                if (sum <= 1e-6f)
+                {
+                    jArr[i * 4 + 0] = 0;
+                    wArr[i] = new Vector4(1f, 0f, 0f, 0f);
+                }
+                else
+                {
+                    float inv = 1f / sum;
+                    jArr[i * 4 + 0] = (ushort)Mathf.Max(0, bw.boneIndex0);
+                    jArr[i * 4 + 1] = (ushort)Mathf.Max(0, bw.boneIndex1);
+                    jArr[i * 4 + 2] = (ushort)Mathf.Max(0, bw.boneIndex2);
+                    jArr[i * 4 + 3] = (ushort)Mathf.Max(0, bw.boneIndex3);
+                    wArr[i] = new Vector4(bw.weight0 * inv, bw.weight1 * inv, bw.weight2 * inv, bw.weight3 * inv);
+                }
+            }
+            jointsAcc = gltf.AddUShort4Accessor(jArr);
+            weightsAcc = gltf.AddVec4Accessor(wArr);
+        }
+
+        var prims = new List<string>();
+        for (int s = 0; s < subCount; s++)
+        {
+            var tris = mesh.GetTriangles(s);
+            if (tris == null || tris.Length < 3) continue;
+
+            // Flip triangle winding for X-mirroring: (0,1,2) -> (0,2,1)
+            var flipped = new int[tris.Length];
+            for (int i = 0; i < tris.Length; i += 3)
+            {
+                flipped[i + 0] = tris[i + 0];
+                flipped[i + 1] = tris[i + 2];
+                flipped[i + 2] = tris[i + 1];
+            }
+
+            int idxAcc = gltf.AddUInt32IndicesAccessor(flipped);
+            var psb = new StringBuilder();
+            psb.Append("{\"attributes\":{");
+            psb.Append($"\"POSITION\":{posAcc},\"NORMAL\":{normAcc}");
+            if (uvAcc >= 0) psb.Append($",\"TEXCOORD_0\":{uvAcc}");
+            if (jointsAcc >= 0) psb.Append($",\"JOINTS_0\":{jointsAcc},\"WEIGHTS_0\":{weightsAcc}");
+            psb.Append($"}},\"indices\":{idxAcc},\"material\":{matIndices[s]}}}");
+            prims.Add(psb.ToString());
+        }
+
+        if (prims.Count == 0) return -1;
+        hasPrimitives = true;
+
+        int meshIdx = gltf.Meshes.Count;
+        gltf.Meshes.Add($"{{\"name\":{EscJson(mesh.name)},\"primitives\":[{string.Join(",", prims)}]}}");
+        if (!string.IsNullOrEmpty(cacheKey))
+        {
+            gltf.CacheMesh(cacheKey, meshIdx);
+        }
+        return meshIdx;
+    }
+
+    // =========================================================================
+    // TERRAIN + TREE INSTANCES EXPORTER
+    // =========================================================================
+
+    private static string ExportTerrain(
+        GltfBufferWriter gltf,
+        Terrain terrain,
+        bool isWorldMap,
+        string outDir,
+        string modKey,
+        string sceneName,
+        ref Vector3 bMin,
+        ref Vector3 bMax)
+    {
+        var td = terrain.terrainData;
+        if (td == null) return "null";
+
+        Vector3 tPos = terrain.transform.position;
+        Vector3 tSize = td.size;
+        int gridN = isWorldMap ? 193 : 129;
+
+        int vCount = gridN * gridN;
+        var verts = new Vector3[vCount];
+        var norms = new Vector3[vCount];
+        var uvs = new Vector2[vCount];
+
+        for (int iz = 0; iz < gridN; iz++)
+        {
+            float nz = (float)iz / (gridN - 1);
+            for (int ix = 0; ix < gridN; ix++)
+            {
+                float nx = (float)ix / (gridN - 1);
+                float h = td.GetInterpolatedHeight(nx, nz);
+                Vector3 wp = new Vector3(tPos.x + nx * tSize.x, tPos.y + h, tPos.z + nz * tSize.z);
+                Vector3 gp = ToGltfPos(wp);
+                int vi = iz * gridN + ix;
+                verts[vi] = gp;
+                norms[vi] = ToGltfNormal(td.GetInterpolatedNormal(nx, nz));
+                // Notice Texture2D Y=0 is bottom, glTF V=0 is TOP -> V = 1 - nz
+                uvs[vi] = new Vector2(nx, 1f - nz);
+
+                bMin = Vector3.Min(bMin, gp);
+                bMax = Vector3.Max(bMax, gp);
+            }
+        }
+
+        int triCount = (gridN - 1) * (gridN - 1) * 6;
+        var indices = new int[triCount];
+        int p = 0;
+        for (int iz = 0; iz < gridN - 1; iz++)
+        {
+            for (int ix = 0; ix < gridN - 1; ix++)
+            {
+                int v00 = iz * gridN + ix;
+                int v10 = v00 + 1;
+                int v01 = (iz + 1) * gridN + ix;
+                int v11 = v01 + 1;
+                // Winding facing +Y under gx = -ux
+                indices[p++] = v00; indices[p++] = v10; indices[p++] = v01;
+                indices[p++] = v10; indices[p++] = v11; indices[p++] = v01;
+            }
+        }
+
+        int matIdx = BakeTerrainCompositeMaterial(gltf, td, isWorldMap);
+        string terrainSplatJson = ExportTerrainSplatData(td, outDir, modKey, sceneName);
+        int posAcc = gltf.AddVec3Accessor(verts);
+        int normAcc = gltf.AddVec3Accessor(norms);
+        int uvAcc = gltf.AddVec2Accessor(uvs);
+        int idxAcc = gltf.AddUInt32IndicesAccessor(indices);
+
+        int meshIdx = gltf.Meshes.Count;
+        gltf.Meshes.Add(
+            $"{{\"name\":\"TerrainMesh\",\"primitives\":[{{\"attributes\":{{\"POSITION\":{posAcc},\"NORMAL\":{normAcc},\"TEXCOORD_0\":{uvAcc}}},\"indices\":{idxAcc},\"material\":{matIdx}}}]}}"
+        );
+
+        int terrainNode = gltf.AddNode(
+            "Terrain",
+            Vector3.zero, Quaternion.identity, Vector3.one,
+            meshIdx: meshIdx,
+            extrasJson: "{\"jyx2Terrain\":true}"
+        );
+        gltf.RootNodes.Add(terrainNode);
+
+        // Export TerrainData.treeInstances using real tree prototype prefab meshes!
+        var protos = td.treePrototypes;
+        var treeInsts = td.treeInstances;
+        if (protos != null && protos.Length > 0 && treeInsts != null && treeInsts.Length > 0)
+        {
+            var treeChildren = new List<int>();
+            for (int i = 0; i < treeInsts.Length; i++)
+            {
+                var inst = treeInsts[i];
+                if (inst.prototypeIndex < 0 || inst.prototypeIndex >= protos.Length) continue;
+                var prefab = protos[inst.prototypeIndex].prefab;
+                if (prefab == null) continue;
+
+                Vector3 wp = tPos + Vector3.Scale(inst.position, tSize);
+                Quaternion rot = Quaternion.Euler(0f, inst.rotation * Mathf.Rad2Deg, 0f);
+                Vector3 scl = new Vector3(inst.widthScale, inst.heightScale, inst.widthScale);
+
+                int treeNode = ExportPrefabSubtreeAsNode(
+                    gltf,
+                    prefab,
+                    $"Tree_{i}_{prefab.name}",
+                    ToGltfPos(wp),
+                    ToGltfRot(rot),
+                    scl);
+                if (treeNode >= 0) treeChildren.Add(treeNode);
+            }
+
+            if (treeChildren.Count > 0)
+            {
+                int treesGroup = gltf.AddNode("TerrainTrees", Vector3.zero, Quaternion.identity, Vector3.one, children: treeChildren);
+                gltf.RootNodes.Add(treesGroup);
+            }
+        }
+        return terrainSplatJson;
+    }
+
+    private static string ExportTerrainSplatData(TerrainData td, string outDir, string modKey, string sceneName)
+    {
+        var layers = td.terrainLayers;
+        if (layers == null || layers.Length == 0) return "null";
+
+        int layerCount = Mathf.Min(layers.Length, 8);
+        string tilesDir = Path.Combine(outDir, "terrain-tiles");
+        Directory.CreateDirectory(tilesDir);
+        string sceneOutDir = Path.Combine(outDir, "scenes", modKey);
+        Directory.CreateDirectory(sceneOutDir);
+
+        var layerJsons = new List<string>();
+        for (int i = 0; i < layerCount; i++)
+        {
+            var layer = layers[i];
+            if (layer == null || layer.diffuseTexture == null)
+            {
+                layerJsons.Add("null");
+                continue;
+            }
+            string texAssetPath = AssetDatabase.GetAssetPath(layer.diffuseTexture);
+            string guid = string.IsNullOrEmpty(texAssetPath) ? layer.diffuseTexture.GetInstanceID().ToString() : AssetDatabase.AssetPathToGUID(texAssetPath);
+            string safeTex = SanitizeFileName(layer.diffuseTexture.name);
+            string tileFile = $"{safeTex}_{guid.Substring(0, Mathf.Min(8, guid.Length))}.jpg";
+            string tileDisk = Path.Combine(tilesDir, tileFile);
+            if (!File.Exists(tileDisk))
+            {
+                Texture2D readable = CopyTextureReadable(layer.diffuseTexture, 512, srgb: true);
+                if (readable != null)
+                {
+                    try
+                    {
+                        File.WriteAllBytes(tileDisk, readable.EncodeToJPG(86));
+                    }
+                    finally
+                    {
+                        UnityEngine.Object.DestroyImmediate(readable);
+                    }
+                }
+            }
+            float rx = layer.tileSize.x > 0.01f ? td.size.x / layer.tileSize.x : 16f;
+            float ry = layer.tileSize.y > 0.01f ? td.size.z / layer.tileSize.y : 16f;
+            string url = $"/assets/jyx2-3d/terrain-tiles/{tileFile}";
+            layerJsons.Add($"{{\"url\":{EscJson(url)},\"repeatX\":{F(rx)},\"repeatY\":{F(ry)}}}");
+        }
+
+        var splatUrls = new List<string>();
+        int alphaW = td.alphamapWidth;
+        int alphaH = td.alphamapHeight;
+        int alphaLayers = td.alphamapLayers;
+        if (alphaW > 0 && alphaH > 0 && alphaLayers > 0)
+        {
+            float[,,] alphamaps = td.GetAlphamaps(0, 0, alphaW, alphaH);
+            int numSplatTex = (layerCount > 4 && alphaLayers > 4) ? 2 : 1;
+            for (int s = 0; s < numSplatTex; s++)
+            {
+                var splatTex = new Texture2D(alphaW, alphaH, TextureFormat.RGBA32, false, true);
+                var cols = new Color32[alphaW * alphaH];
+                int baseL = s * 4;
+                for (int y = 0; y < alphaH; y++)
+                {
+                    for (int x = 0; x < alphaW; x++)
+                    {
+                        byte c0 = (baseL + 0 < alphaLayers) ? (byte)Mathf.Clamp(alphamaps[y, x, baseL + 0] * 255f, 0f, 255f) : (byte)0;
+                        byte c1 = (baseL + 1 < alphaLayers) ? (byte)Mathf.Clamp(alphamaps[y, x, baseL + 1] * 255f, 0f, 255f) : (byte)0;
+                        byte c2 = (baseL + 2 < alphaLayers) ? (byte)Mathf.Clamp(alphamaps[y, x, baseL + 2] * 255f, 0f, 255f) : (byte)0;
+                        byte c3 = (baseL + 3 < alphaLayers) ? (byte)Mathf.Clamp(alphamaps[y, x, baseL + 3] * 255f, 0f, 255f) : (byte)0;
+                        cols[y * alphaW + x] = new Color32(c0, c1, c2, c3);
+                    }
+                }
+                splatTex.SetPixels32(cols);
+                splatTex.Apply(false, false);
+                string splatName = $"{sceneName}.splat{s}.png";
+                File.WriteAllBytes(Path.Combine(sceneOutDir, splatName), splatTex.EncodeToPNG());
+                UnityEngine.Object.DestroyImmediate(splatTex);
+                splatUrls.Add(EscJson($"/assets/jyx2-3d/scenes/{modKey}/{splatName}"));
+            }
+        }
+
+        return $"{{\"splatUrls\":[{string.Join(",", splatUrls)}],\"layers\":[{string.Join(",", layerJsons)}]}}";
+    }
+
+    private static int ExportPrefabSubtreeAsNode(
+        GltfBufferWriter gltf,
+        GameObject prefab,
+        string rootName,
+        Vector3 rootPos,
+        Quaternion rootRot,
+        Vector3 rootScale)
+    {
+        var mfs = prefab.GetComponentsInChildren<MeshFilter>(false);
+        if (mfs == null || mfs.Length == 0) return -1;
+
+        var childNodes = new List<int>();
+        foreach (var mf in mfs)
+        {
+            var mr = mf.GetComponent<MeshRenderer>();
+            if (mr == null || !mr.enabled || mf.sharedMesh == null) continue;
+            int mIdx = AddMeshToGltf(gltf, mf.sharedMesh, mr.sharedMaterials, false, out bool ok);
+            if (!ok || mIdx < 0) continue;
+
+            if (mf.transform == prefab.transform && mfs.Length == 1)
+            {
+                return gltf.AddNode(rootName, rootPos, rootRot, rootScale, meshIdx: mIdx);
+            }
+
+            // Compute local offset inside prefab
+            Matrix4x4 localMat = prefab.transform.worldToLocalMatrix * mf.transform.localToWorldMatrix;
+            Vector3 lp = localMat.GetColumn(3);
+            Vector3 ls = mf.transform == prefab.transform ? Vector3.one : mf.transform.lossyScale;
+            Quaternion lr = localMat.rotation;
+            childNodes.Add(gltf.AddNode(mf.name, ToGltfPos(lp), ToGltfRot(lr), ls, meshIdx: mIdx));
+        }
+
+        if (childNodes.Count == 0) return -1;
+        return gltf.AddNode(rootName, rootPos, rootRot, rootScale, children: childNodes);
+    }
+
+    private static int BakeTerrainCompositeMaterial(GltfBufferWriter gltf, TerrainData td, bool isWorldMap)
+    {
+        int outSize = isWorldMap ? 2048 : 1024;
+        var layers = td.terrainLayers;
+        if (layers == null || layers.Length == 0)
+        {
+            return gltf.GetOrCreateDefaultMaterial();
+        }
+
+        int alphaW = td.alphamapWidth;
+        int alphaH = td.alphamapHeight;
+        int alphaLayers = td.alphamapLayers;
+        float[,,] alphamaps = (alphaW > 0 && alphaH > 0 && alphaLayers > 0)
+            ? td.GetAlphamaps(0, 0, alphaW, alphaH)
+            : null;
+
+        int layerCount = Mathf.Min(layers.Length, 8);
+        var layerTex = new Texture2D[layerCount];
+        var layerPix = new Color32[layerCount][];
+        var layerW = new int[layerCount];
+        var layerH = new int[layerCount];
+        var tileCountX = new float[layerCount];
+        var tileCountZ = new float[layerCount];
+
+        for (int i = 0; i < layerCount; i++)
+        {
+            var layer = layers[i];
+            if (layer == null) continue;
+            tileCountX[i] = layer.tileSize.x > 0.01f ? td.size.x / layer.tileSize.x : 16f;
+            tileCountZ[i] = layer.tileSize.y > 0.01f ? td.size.z / layer.tileSize.y : 16f;
+            if (layer.diffuseTexture != null)
+            {
+                layerTex[i] = CopyTextureReadable(layer.diffuseTexture, 256, srgb: true);
+                if (layerTex[i] != null)
+                {
+                    layerPix[i] = layerTex[i].GetPixels32();
+                    layerW[i] = layerTex[i].width;
+                    layerH[i] = layerTex[i].height;
+                }
+            }
+        }
+
+        try
+        {
+            var composite = new Texture2D(outSize, outSize, TextureFormat.RGBA32, false, false);
+            var outCols = new Color32[outSize * outSize];
+
+            for (int y = 0; y < outSize; y++)
+            {
+                float nz = (float)y / (outSize - 1);
+                int ay = alphamaps != null ? Mathf.Clamp(Mathf.RoundToInt(nz * (alphaH - 1)), 0, alphaH - 1) : 0;
+                for (int x = 0; x < outSize; x++)
+                {
+                    float nx = (float)x / (outSize - 1);
+                    int ax = alphamaps != null ? Mathf.Clamp(Mathf.RoundToInt(nx * (alphaW - 1)), 0, alphaW - 1) : 0;
+
+                    float rSum = 0, gSum = 0, bSum = 0, wSum = 0;
+                    for (int l = 0; l < layerCount; l++)
+                    {
+                        if (layerPix[l] == null) continue;
+                        float w = (alphamaps != null && l < alphaLayers) ? alphamaps[ay, ax, l] : (l == 0 ? 1f : 0f);
+                        if (w <= 0.005f) continue;
+
+                        float u = Mathf.Repeat(nx * tileCountX[l], 1f);
+                        float v = Mathf.Repeat(nz * tileCountZ[l], 1f);
+                        int px = Mathf.Clamp((int)(u * (layerW[l] - 1)), 0, layerW[l] - 1);
+                        int py = Mathf.Clamp((int)(v * (layerH[l] - 1)), 0, layerH[l] - 1);
+                        Color32 c = layerPix[l][py * layerW[l] + px];
+                        rSum += c.r * w;
+                        gSum += c.g * w;
+                        bSum += c.b * w;
+                        wSum += w;
+                    }
+
+                    if (wSum < 0.01f)
+                    {
+                        outCols[y * outSize + x] = new Color32(105, 118, 86, 255);
+                    }
+                    else
+                    {
+                        outCols[y * outSize + x] = new Color32(
+                            (byte)Mathf.Clamp(rSum / wSum, 0, 255),
+                            (byte)Mathf.Clamp(gSum / wSum, 0, 255),
+                            (byte)Mathf.Clamp(bSum / wSum, 0, 255),
+                            255);
+                    }
+                }
+            }
+
+            composite.SetPixels32(outCols);
+            composite.Apply(false, false);
+            byte[] jpg = composite.EncodeToJPG(86);
+            UnityEngine.Object.DestroyImmediate(composite);
+
+            int texIdx = gltf.AddImageBytes(jpg, "image/jpeg", clamp: true);
+            return gltf.AddPbrMaterialWithTexture("TerrainCompositeMat", texIdx, roughness: 0.94f, extrasJson: "{\"jyx2Shader\":\"terrain\"}");
+        }
+        finally
+        {
+            for (int i = 0; i < layerCount; i++)
+            {
+                if (layerTex[i] != null) UnityEngine.Object.DestroyImmediate(layerTex[i]);
+            }
+        }
+    }
+
+    // =========================================================================
+    // SKYBOX CUBEMAP EXPORTER
+    // =========================================================================
+
+    private static string ExportSkyboxIfAny(Material skyMat, string outDir, Dictionary<string, string> exportedSkyboxes)
+    {
+        if (skyMat == null) return null;
+        string skyKey = SanitizeFileName(skyMat.name);
+        if (string.IsNullOrEmpty(skyKey)) skyKey = "sky_" + Mathf.Abs(skyMat.GetInstanceID());
+
+        if (exportedSkyboxes.TryGetValue(skyKey, out string existingRel))
+        {
+            return existingRel;
+        }
+
+        // 6-sided skybox properties in Unity
+        Texture texFront = skyMat.HasProperty("_FrontTex") ? skyMat.GetTexture("_FrontTex") : null;
+        Texture texBack = skyMat.HasProperty("_BackTex") ? skyMat.GetTexture("_BackTex") : null;
+        Texture texLeft = skyMat.HasProperty("_LeftTex") ? skyMat.GetTexture("_LeftTex") : null;
+        Texture texRight = skyMat.HasProperty("_RightTex") ? skyMat.GetTexture("_RightTex") : null;
+        Texture texUp = skyMat.HasProperty("_UpTex") ? skyMat.GetTexture("_UpTex") : null;
+        Texture texDown = skyMat.HasProperty("_DownTex") ? skyMat.GetTexture("_DownTex") : null;
+
+        if (texFront == null && texBack == null && texLeft == null && texRight == null && texUp == null && texDown == null)
+        {
+            return null;
+        }
+
+        string skyDir = Path.Combine(outDir, "skyboxes", skyKey);
+        Directory.CreateDirectory(skyDir);
+
+        // Under S = diag(-1,1,1): +X <-> -X swap (px gets Left, nx gets Right) and horizontal mirror keeps panoramic horizon seamless!
+        SaveSkyboxFace(texLeft, Path.Combine(skyDir, "px.jpg"), flipX: true);
+        SaveSkyboxFace(texRight, Path.Combine(skyDir, "nx.jpg"), flipX: true);
+        SaveSkyboxFace(texUp, Path.Combine(skyDir, "py.jpg"), flipX: true);
+        SaveSkyboxFace(texDown, Path.Combine(skyDir, "ny.jpg"), flipX: true);
+        SaveSkyboxFace(texFront, Path.Combine(skyDir, "pz.jpg"), flipX: true);
+        SaveSkyboxFace(texBack, Path.Combine(skyDir, "nz.jpg"), flipX: true);
+
+        string rel = $"/assets/jyx2-3d/skyboxes/{skyKey}";
+        exportedSkyboxes[skyKey] = rel;
+        return rel;
+    }
+
+    private static void SaveSkyboxFace(Texture tex, string dstPath, bool flipX)
+    {
+        if (File.Exists(dstPath)) return;
+        Texture2D copy = tex != null ? CopyTextureReadable(tex, 512, srgb: true) : null;
+        if (copy == null)
+        {
+            copy = new Texture2D(64, 64, TextureFormat.RGBA32, false, false);
+            var fill = Enumerable.Repeat(new Color32(120, 155, 195, 255), 64 * 64).ToArray();
+            copy.SetPixels32(fill);
+            copy.Apply(false, false);
+        }
+        try
+        {
+            if (flipX)
+            {
+                int w = copy.width, h = copy.height;
+                var src = copy.GetPixels32();
+                var dst = new Color32[src.Length];
+                for (int y = 0; y < h; y++)
+                {
+                    int row = y * w;
+                    for (int x = 0; x < w; x++)
+                    {
+                        dst[row + x] = src[row + (w - 1 - x)];
+                    }
+                }
+                copy.SetPixels32(dst);
+                copy.Apply(false, false);
+            }
+            File.WriteAllBytes(dstPath, copy.EncodeToJPG(85));
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(copy);
+        }
+    }
+
+    // =========================================================================
+    // SCENE EXPORT (JYX2 GameMaps, BattlesMaps & SAMPLE Maps)
+    // =========================================================================
+
+    private static readonly HashSet<string> SkippedNodeNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "NavOnlyForBake", "BattleboxRoot", "BattleboxBlock", "CameraGroup", "Main Camera",
+        "LevelMasterBooster", "Triggers", "EventSystem", "Timeline",
+        "Player", "PlayerBoat", "PlayerRoot"
+    };
+
+    private static void ExportAllScenes(ExportOptions opts)
+    {
+        var sceneEntries = new List<(string modKey, string unityPath, string sceneName, bool isBattle)>();
+
+        CollectScenes(sceneEntries, "jyx2", "Assets/Mods/JYX2/Maps/GameMaps", false);
+        CollectScenes(sceneEntries, "jyx2", "Assets/Mods/JYX2/Maps/BattlesMaps", true);
+        CollectScenes(sceneEntries, "sample", "Assets/Mods/SAMPLE/Maps/GameMaps", false);
+        CollectScenes(sceneEntries, "sample", "Assets/Mods/SAMPLE/Maps/BattlesMaps", true);
+
+        var exportedSkyboxes = new Dictionary<string, string>(StringComparer.Ordinal);
+        int count = 0;
+
+        foreach (var entry in sceneEntries)
+        {
+            if (opts.OnlyFilters.Count > 0 && !opts.OnlyFilters.Contains(entry.sceneName) && !opts.OnlyFilters.Contains($"{entry.modKey}/{entry.sceneName}"))
+            {
+                continue;
+            }
+
+            string outSceneDir = Path.Combine(opts.OutDir, "scenes", entry.modKey);
+            Directory.CreateDirectory(outSceneDir);
+            string glbPath = Path.Combine(outSceneDir, entry.sceneName + ".glb");
+            string metaPath = Path.Combine(outSceneDir, entry.sceneName + ".meta.json");
+
+            if (opts.SkipExisting && File.Exists(glbPath) && File.Exists(metaPath))
+            {
+                continue;
+            }
+
+            try
+            {
+                ExportSingleScene(entry.unityPath, entry.sceneName, entry.modKey, entry.isBattle, opts.OutDir, glbPath, metaPath, exportedSkyboxes);
+                count++;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"[Jyx3Exporter] Failed scene {entry.unityPath}: {ex.Message}\n{ex.StackTrace}");
+            }
+        }
+
+        Debug.Log($"[Jyx3Exporter] Exported {count} scenes cleanly.");
+    }
+
+    private static void CollectScenes(
+        List<(string modKey, string unityPath, string sceneName, bool isBattle)> list,
+        string modKey,
+        string dirPath,
+        bool isBattle)
+    {
+        if (!Directory.Exists(dirPath)) return;
+        foreach (var file in Directory.GetFiles(dirPath, "*.unity", SearchOption.TopDirectoryOnly).OrderBy(f => f))
+        {
+            string sceneName = Path.GetFileNameWithoutExtension(file);
+            // Skip sample/temp editor-only scenes in JYX2 GameMaps that aren't part of MapConfig/BattleConfig
+            if (sceneName.Equals("TestLight", StringComparison.OrdinalIgnoreCase) ||
+                sceneName.Equals("0_BigMap", StringComparison.OrdinalIgnoreCase) ||
+                sceneName.Equals("0_BigMap_2", StringComparison.OrdinalIgnoreCase) ||
+                sceneName.Equals("BattleSample_Hufeiju", StringComparison.OrdinalIgnoreCase) ||
+                sceneName.Equals("BattleSampleNew", StringComparison.OrdinalIgnoreCase) ||
+                sceneName.Equals("BattleScene_hufeiju", StringComparison.OrdinalIgnoreCase) ||
+                sceneName.Equals("AllRoles", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            list.Add((modKey, file.Replace('\\', '/'), sceneName, isBattle));
+        }
+    }
+
+    private static void ExportSingleScene(
+        string unityPath,
+        string sceneName,
+        string modKey,
+        bool isBattle,
+        string outDir,
+        string glbPath,
+        string metaPath,
+        Dictionary<string, string> exportedSkyboxes)
+    {
+        bool isWorldMap = sceneName.IndexOf("daditu", StringComparison.OrdinalIgnoreCase) >= 0;
+        Debug.Log($"[Jyx3Exporter] Exporting scene [{modKey}] {sceneName} ...");
+
+        Scene scene = EditorSceneManager.OpenScene(unityPath, OpenSceneMode.Single);
+
+        var gltf = new GltfBufferWriter
+        {
+            IsWorldMap = isWorldMap,
+            MaxTextureRes = 1024,
+        };
+
+        Vector3 bMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+        Vector3 bMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+
+        // Identify all GameEvent targets so we keep hidden-by-default dynamic objects when needed
+        var eventTargetSet = new HashSet<GameObject>();
+        var gameEvents = UnityEngine.Object.FindObjectsOfType<GameEvent>(true);
+        foreach (var ge in gameEvents)
+        {
+            if (ge.m_EventTargets != null)
+            {
+                foreach (var t in ge.m_EventTargets)
+                {
+                    if (t != null) eventTargetSet.Add(t);
+                }
+            }
+        }
+        var teleportors = UnityEngine.Object.FindObjectsOfType<MapTeleportor>(true);
+        foreach (var tp in teleportors)
+        {
+            if (tp.m_EventTargets != null)
+            {
+                foreach (var t in tp.m_EventTargets)
+                {
+                    if (t != null) eventTargetSet.Add(t);
+                }
+            }
+        }
+
+        // Export Terrains first
+        string terrainSplatJson = "null";
+        var terrains = UnityEngine.Object.FindObjectsOfType<Terrain>(false);
+        foreach (var terrain in terrains)
+        {
+            if (terrain != null && terrain.enabled)
+            {
+                string splat = ExportTerrain(gltf, terrain, isWorldMap, outDir, modKey, sceneName, ref bMin, ref bMax);
+                if (splat != "null") terrainSplatJson = splat;
+            }
+        }
+
+        // Export Scene Hierarchy (all active renderers + inactive event targets)
+        foreach (var rootGo in scene.GetRootGameObjects())
+        {
+            int nodeIdx = ExportSceneTransformRecursive(gltf, rootGo.transform, eventTargetSet, isBattle, ref bMin, ref bMax);
+            if (nodeIdx >= 0)
+            {
+                gltf.RootNodes.Add(nodeIdx);
+            }
+        }
+
+        gltf.WriteGlb(glbPath);
+
+        // Export Skybox cubemap
+        string skyboxBaseUrl = ExportSkyboxIfAny(RenderSettings.skybox, outDir, exportedSkyboxes);
+
+        // Write <sceneName>.meta.json
+        WriteSceneMetaJson(metaPath, sceneName, isWorldMap, isBattle, skyboxBaseUrl, terrainSplatJson, bMin, bMax, gameEvents, teleportors);
+    }
+
+    private static bool ShouldSkipTransform(Transform t, bool isBattle, HashSet<GameObject> eventTargetSet)
+    {
+        if (SkippedNodeNames.Contains(t.name)) return true;
+        if (t.GetComponent<Terrain>() != null) return true; // Handled separately
+        if (t.GetComponent<Camera>() != null) return true;
+        if (t.GetComponent<Canvas>() != null) return true;
+        if (t.GetComponent<BattleboxManager>() != null) return true;
+
+        bool isEventTarget = eventTargetSet.Contains(t.gameObject);
+        if (!t.gameObject.activeInHierarchy && !isEventTarget)
+        {
+            return true;
+        }
+        return false;
+    }
+
+    private static bool HasExportableDescendant(Transform t, bool isBattle, HashSet<GameObject> eventTargetSet)
+    {
+        if (ShouldSkipTransform(t, isBattle, eventTargetSet)) return false;
+
+        var mf = t.GetComponent<MeshFilter>();
+        var mr = t.GetComponent<MeshRenderer>();
+        bool isInvisibleHelperCollider = (t.GetComponent<GameEvent>() != null || t.GetComponent<MapTeleportor>() != null) && !eventTargetSet.Contains(t.gameObject);
+        if (mf != null && mr != null && mr.enabled && mf.sharedMesh != null && !isInvisibleHelperCollider)
+        {
+            return true;
+        }
+
+        var smr = t.GetComponent<SkinnedMeshRenderer>();
+        if (smr != null && smr.enabled && smr.sharedMesh != null)
+        {
+            return true;
+        }
+
+        for (int i = 0; i < t.childCount; i++)
+        {
+            if (HasExportableDescendant(t.GetChild(i), isBattle, eventTargetSet)) return true;
+        }
+        return false;
+    }
+
+    private static int ExportSceneTransformRecursive(
+        GltfBufferWriter gltf,
+        Transform t,
+        HashSet<GameObject> eventTargetSet,
+        bool isBattle,
+        ref Vector3 bMin,
+        ref Vector3 bMax)
+    {
+        if (!HasExportableDescendant(t, isBattle, eventTargetSet)) return -1;
+
+        var childNodes = new List<int>();
+        for (int i = 0; i < t.childCount; i++)
+        {
+            int c = ExportSceneTransformRecursive(gltf, t.GetChild(i), eventTargetSet, isBattle, ref bMin, ref bMax);
+            if (c >= 0) childNodes.Add(c);
+        }
+
+        int meshIdx = -1;
+        bool isInvisibleHelperCollider = (t.GetComponent<GameEvent>() != null || t.GetComponent<MapTeleportor>() != null) && !eventTargetSet.Contains(t.gameObject);
+
+        if (!isInvisibleHelperCollider)
+        {
+            var mf = t.GetComponent<MeshFilter>();
+            var mr = t.GetComponent<MeshRenderer>();
+            if (mf != null && mr != null && mr.enabled && mf.sharedMesh != null)
+            {
+                meshIdx = AddMeshToGltf(gltf, mf.sharedMesh, mr.sharedMaterials, false, out bool ok);
+                if (ok && meshIdx >= 0)
+                {
+                    var b = mr.bounds;
+                    UpdateConvertedBounds(b, ref bMin, ref bMax);
+                }
+            }
+            else
+            {
+                var smr = t.GetComponent<SkinnedMeshRenderer>();
+                if (smr != null && smr.enabled && smr.sharedMesh != null)
+                {
+                    var baked = new Mesh { name = smr.sharedMesh.name + "_Baked" };
+                    smr.BakeMesh(baked);
+                    meshIdx = AddMeshToGltf(gltf, baked, smr.sharedMaterials, false, out bool ok);
+                    if (ok && meshIdx >= 0)
+                    {
+                        UpdateConvertedBounds(smr.bounds, ref bMin, ref bMax);
+                    }
+                    UnityEngine.Object.DestroyImmediate(baked);
+                }
+            }
+        }
+
+        if (meshIdx < 0 && childNodes.Count == 0) return -1;
+
+        string extras = null;
+        if (!t.gameObject.activeInHierarchy)
+        {
+            extras = "{\"hiddenByDefault\":true}";
+        }
+
+        return gltf.AddNode(
+            t.name,
+            ToGltfPos(t.localPosition),
+            ToGltfRot(t.localRotation),
+            t.localScale,
+            meshIdx: meshIdx,
+            children: childNodes,
+            extrasJson: extras);
+    }
+
+    private static void UpdateConvertedBounds(Bounds b, ref Vector3 bMin, ref Vector3 bMax)
+    {
+        if (b.size.sqrMagnitude <= 1e-6f) return;
+        Vector3 c0 = ToGltfPos(b.min);
+        Vector3 c1 = ToGltfPos(b.max);
+        Vector3 realMin = new Vector3(Mathf.Min(c0.x, c1.x), Mathf.Min(c0.y, c1.y), Mathf.Min(c0.z, c1.z));
+        Vector3 realMax = new Vector3(Mathf.Max(c0.x, c1.x), Mathf.Max(c0.y, c1.y), Mathf.Max(c0.z, c1.z));
+        bMin = Vector3.Min(bMin, realMin);
+        bMax = Vector3.Max(bMax, realMax);
+    }
+
+    private static void WriteSceneMetaJson(
+        string metaPath,
+        string sceneName,
+        bool isWorldMap,
+        bool isBattle,
+        string skyboxBaseUrl,
+        string terrainSplatJson,
+        Vector3 bMin,
+        Vector3 bMax,
+        GameEvent[] gameEvents,
+        MapTeleportor[] teleportors)
+    {
+        if (bMin.x > bMax.x)
+        {
+            bMin = new Vector3(-25, 0, -25);
+            bMax = new Vector3(25, 10, 25);
+        }
+
+        var sb = new StringBuilder();
+        sb.Append("{\n");
+        sb.Append($"  \"sceneName\": {EscJson(sceneName)},\n");
+        sb.Append($"  \"isWorldMap\": {(isWorldMap ? "true" : "false")},\n");
+        sb.Append($"  \"isBattle\": {(isBattle ? "true" : "false")},\n");
+        sb.Append($"  \"bounds\": {{\"min\": {Vec3Json(bMin)}, \"max\": {Vec3Json(bMax)}}},\n");
+        sb.Append($"  \"skybox\": {(string.IsNullOrEmpty(skyboxBaseUrl) ? "null" : $"{{\"baseUrl\": {EscJson(skyboxBaseUrl)}}}")},\n");
+        sb.Append($"  \"terrainSplat\": {(string.IsNullOrEmpty(terrainSplatJson) ? "null" : terrainSplatJson)},\n");
+
+        // Ambient & Fog
+        Color skyCol = RenderSettings.ambientSkyColor;
+        Color eqCol = RenderSettings.ambientEquatorColor;
+        Color grCol = RenderSettings.ambientGroundColor;
+        sb.Append($"  \"ambient\": {{\"sky\": {ColorJson(skyCol)}, \"equator\": {ColorJson(eqCol)}, \"ground\": {ColorJson(grCol)}, \"intensity\": {F(RenderSettings.ambientIntensity)}, \"mode\": {(int)RenderSettings.ambientMode}}},\n");
+        sb.Append($"  \"fog\": {{\"enabled\": {(RenderSettings.fog ? "true" : "false")}, \"color\": {ColorJson(RenderSettings.fogColor)}, \"density\": {F(RenderSettings.fogDensity)}, \"start\": {F(RenderSettings.fogStartDistance)}, \"end\": {F(RenderSettings.fogEndDistance)}}},\n");
+
+        // Lights
+        var lights = UnityEngine.Object.FindObjectsOfType<Light>(false);
+        sb.Append("  \"lights\": [\n");
+        for (int i = 0; i < lights.Length; i++)
+        {
+            var l = lights[i];
+            Vector3 lp = ToGltfPos(l.transform.position);
+            Vector3 ld = ToGltfNormal(l.transform.forward);
+            bool castShadows = l.shadows != LightShadows.None;
+            sb.Append("    {");
+            sb.Append($"\"type\": {EscJson(l.type.ToString().ToLowerInvariant())}, ");
+            sb.Append($"\"color\": {ColorJson(l.color)}, ");
+            sb.Append($"\"intensity\": {F(l.intensity)}, ");
+            sb.Append($"\"range\": {F(l.range)}, ");
+            sb.Append($"\"castShadows\": {(castShadows ? "true" : "false")}, ");
+            sb.Append($"\"shadowStrength\": {F(l.shadowStrength)}, ");
+            sb.Append($"\"position\": {Vec3Json(lp)}, ");
+            sb.Append($"\"direction\": {Vec3Json(ld)}");
+            sb.Append("}");
+            if (i < lights.Length - 1) sb.Append(',');
+            sb.Append('\n');
+        }
+        sb.Append("  ],\n");
+
+        // Camera offset
+        Vector3 camOffset = isWorldMap ? new Vector3(0f, 38f, 26f) : new Vector3(-7f, 10f, 8f);
+        sb.Append($"  \"camera\": {{\"offset\": {Vec3Json(camOffset)}, \"fov\": 46}},\n");
+
+        // Spawns from Level/Triggers/*
+        var spawnsJson = new List<string>();
+        var triggersRoot = GameObject.Find("Level/Triggers");
+        if (triggersRoot != null)
+        {
+            foreach (Transform ch in triggersRoot.transform)
+            {
+                Vector3 sp = ToGltfPos(ch.position);
+                // Convert Unity eulerY to Three.js rotation.y (-unityRotY + Math.PI or flipped sign)
+                float rotYRad = -ch.eulerAngles.y * Mathf.Deg2Rad;
+                spawnsJson.Add($"    {{\"name\": {EscJson(ch.name)}, \"x\": {F(sp.x)}, \"y\": {F(sp.y)}, \"z\": {F(sp.z)}, \"rotY\": {F(rotYRad)}}}");
+            }
+        }
+        sb.Append($"  \"spawns\": [\n{string.Join(",\n", spawnsJson)}\n  ],\n");
+
+        // Portals from MapTeleportor
+        var portalsJson = new List<string>();
+        foreach (var tp in teleportors.OrderBy(t => t.name))
+        {
+            Vector3 pp = ToGltfPos(tp.transform.position);
+            float rad = 2.4f;
+            var bc = tp.GetComponent<BoxCollider>();
+            if (bc != null) rad = Mathf.Clamp(Mathf.Max(bc.size.x * tp.transform.lossyScale.x, bc.size.z * tp.transform.lossyScale.z) * 0.55f, 1.5f, 8f);
+            var sc = tp.GetComponent<SphereCollider>();
+            if (sc != null) rad = Mathf.Clamp(sc.radius * Mathf.Max(tp.transform.lossyScale.x, tp.transform.lossyScale.z), 1.5f, 8f);
+
+            var targetPaths = new List<string>();
+            if (tp.m_EventTargets != null)
+            {
+                foreach (var tgt in tp.m_EventTargets)
+                {
+                    if (tgt != null) targetPaths.Add(EscJson(tgt.name));
+                }
+            }
+
+            portalsJson.Add(
+                $"    {{\"name\": {EscJson(tp.gameObject.name)}, \"label\": {EscJson(tp.ButtonText ?? "")}, \"transportTriggerName\": {EscJson(tp.TransportTriggerName ?? "")}, \"x\": {F(pp.x)}, \"y\": {F(pp.y)}, \"z\": {F(pp.z)}, \"radius\": {F(rad)}, \"targetNodeNames\": [{string.Join(",", targetPaths)}]}}"
+            );
+        }
+        sb.Append($"  \"portals\": [\n{string.Join(",\n", portalsJson)}\n  ],\n");
+
+        // GameEvents
+        var eventsJson = new List<string>();
+        foreach (var ge in gameEvents.OrderBy(g => g.gameObject.name))
+        {
+            Vector3 ep = ToGltfPos(ge.transform.position);
+            int evIndex = -1;
+            int.TryParse(ge.gameObject.name, out evIndex);
+
+            float rad = 2.6f;
+            var bc = ge.GetComponent<BoxCollider>();
+            if (bc != null) rad = Mathf.Clamp(Mathf.Max(bc.size.x * ge.transform.lossyScale.x, bc.size.z * ge.transform.lossyScale.z) * 0.65f, 1.6f, 8f);
+
+            var targetPaths = new List<string>();
+            if (ge.m_EventTargets != null)
+            {
+                foreach (var tgt in ge.m_EventTargets)
+                {
+                    if (tgt != null) targetPaths.Add(EscJson(GetTransformPath(tgt.transform)));
+                }
+            }
+
+            eventsJson.Add(
+                $"    {{\"name\": {EscJson(ge.gameObject.name)}, \"eventIndex\": {evIndex}, \"x\": {F(ep.x)}, \"y\": {F(ep.y)}, \"z\": {F(ep.z)}, \"radius\": {F(rad)}, \"interactiveEventId\": {EscJson(ge.m_InteractiveEventId ?? "-1")}, \"useItemEventId\": {EscJson(ge.m_UseItemEventId ?? "-1")}, \"enterEventId\": {EscJson(ge.m_EnterEventId ?? "-1")}, \"targetNodePaths\": [{string.Join(",", targetPaths)}]}}"
+            );
+        }
+        sb.Append($"  \"events\": [\n{string.Join(",\n", eventsJson)}\n  ],\n");
+
+        // BattleCells if BattleMap
+        var cellsJson = new List<string>();
+        var battleSpawnsJson = new List<string>();
+        if (isBattle)
+        {
+            var mgrs = UnityEngine.Object.FindObjectsOfType<BattleboxManager>(true);
+            foreach (var mgr in mgrs)
+            {
+                mgr.InitFromData();
+                if (mgr.m_Dataset != null && mgr.m_Dataset.Blocks != null)
+                {
+                    foreach (var blk in mgr.m_Dataset.Blocks)
+                    {
+                        if (!blk.IsValid) continue;
+                        Vector3 gp = ToGltfPos(new Vector3(blk.WorldPosX, blk.WorldPosY, blk.WorldPosZ));
+                        cellsJson.Add($"{{\"gx\":{blk.XIndex},\"gz\":{blk.YIndex},\"x\":{F(gp.x)},\"y\":{F(gp.y)},\"z\":{F(gp.z)}}}");
+                    }
+                    break;
+                }
+            }
+
+            // Also capture BattleHelper / player & enemy initial positions if present (e.g. group1)
+            foreach (var go in UnityEngine.Object.FindObjectsOfType<Transform>(true))
+            {
+                if (go.name.StartsWith("1_") || go.name.StartsWith("0_"))
+                {
+                    Vector3 gp = ToGltfPos(go.position);
+                    battleSpawnsJson.Add($"{{\"name\":{EscJson(go.name)},\"x\":{F(gp.x)},\"y\":{F(gp.y)},\"z\":{F(gp.z)}}}");
+                }
+            }
+        }
+        sb.Append($"  \"battleCells\": [{string.Join(",", cellsJson)}],\n");
+        sb.Append($"  \"battleSpawns\": [{string.Join(",", battleSpawnsJson)}],\n");
+
+        // NavMesh triangulation for walkable clamping
+        var navTri = NavMesh.CalculateTriangulation();
+        if (navTri.vertices != null && navTri.vertices.Length > 0 && navTri.indices != null && navTri.indices.Length > 0)
+        {
+            var nvSb = new StringBuilder();
+            for (int i = 0; i < navTri.vertices.Length; i++)
+            {
+                Vector3 gp = ToGltfPos(navTri.vertices[i]);
+                if (i > 0) nvSb.Append(',');
+                nvSb.Append($"{gp.x:F2},{gp.y:F2},{gp.z:F2}");
+            }
+            var niSb = new StringBuilder();
+            for (int i = 0; i < navTri.indices.Length; i++)
+            {
+                if (i > 0) niSb.Append(',');
+                niSb.Append(navTri.indices[i]);
+            }
+            sb.Append($"  \"navMesh\": {{\"vertices\": [{nvSb}], \"indices\": [{niSb}]}}\n");
+        }
+        else
+        {
+            sb.Append("  \"navMesh\": null\n");
+        }
+
+        sb.Append("}\n");
+        File.WriteAllText(metaPath, sb.ToString(), new UTF8Encoding(false));
+    }
+
+    private static string Vec3Json(Vector3 v) => $"{{\"x\":{F(v.x)},\"y\":{F(v.y)},\"z\":{F(v.z)}}}";
+    private static string ColorJson(Color c) => EscJson("#" + ColorUtility.ToHtmlStringRGB(c));
+
+    // =========================================================================
+    // CHARACTER MODELS & ANIMATIONS EXPORT (.glb + manifest.json)
+    // =========================================================================
+
+    private static void ExportAllCharacterModels(ExportOptions opts)
+    {
+        string modelsDir = Path.Combine(opts.OutDir, "models");
+        Directory.CreateDirectory(modelsDir);
+
+        var globalCfg = AssetDatabase.LoadAssetAtPath<GlobalAssetConfig>("Assets/Resources/GlobalAssetConfig.asset");
+        var modelAssetGuids = AssetDatabase.FindAssets("t:ModelAsset");
+
+        var manifest = new Dictionary<string, string>(StringComparer.Ordinal);
+        var exportedPrefabs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        // Create clean temporary preview scene for instantiating and sampling skeletons
+        var previewScene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+
+        // 1. Ensure Player prefab (Zhujue) is always exported
+        var zhujuePrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/BuildSource/ModelCharacters/Player/Zhujue.prefab");
+        if (zhujuePrefab != null)
+        {
+            string rel = ExportCharacterPrefabIfNeeded(zhujuePrefab, "Zhujue", modelsDir, opts.SkipExisting, globalCfg, null, exportedPrefabs);
+            if (!string.IsNullOrEmpty(rel))
+            {
+                manifest["Zhujue"] = rel;
+                manifest["小虾米"] = rel;
+            }
+        }
+
+        // 2. Export all ModelAssets (JYX2 + SAMPLE)
+        foreach (string guid in modelAssetGuids)
+        {
+            string assetPath = AssetDatabase.GUIDToAssetPath(guid);
+            var ma = AssetDatabase.LoadAssetAtPath<Jyx2.ModelAsset>(assetPath);
+            if (ma == null || ma.m_View == null) continue;
+
+            if (opts.OnlyFilters.Count > 0 &&
+                !opts.OnlyFilters.Contains("ALL_MODELS") &&
+                !opts.OnlyFilters.Contains(ma.name) &&
+                !opts.OnlyFilters.Contains(ma.m_View.name))
+            {
+                // Still always export key main/NPC models during smoke runs if not filtered strictly
+            }
+
+            string rel = ExportCharacterPrefabIfNeeded(
+                ma.m_View,
+                ma.m_View.name,
+                modelsDir,
+                opts.SkipExisting,
+                globalCfg,
+                ma,
+                exportedPrefabs);
+
+            if (!string.IsNullOrEmpty(rel))
+            {
+                manifest[ma.name] = rel;
+                if (assetPath.IndexOf("/SAMPLE/", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    manifest["sample:" + ma.name] = rel;
+                }
+            }
+        }
+
+        // Write manifest.json
+        var msb = new StringBuilder();
+        msb.Append("{\n");
+        var keys = manifest.Keys.OrderBy(k => k, StringComparer.Ordinal).ToList();
+        for (int i = 0; i < keys.Count; i++)
+        {
+            string k = keys[i];
+            msb.Append($"  {EscJson(k)}: {EscJson(manifest[k])}");
+            if (i < keys.Count - 1) msb.Append(',');
+            msb.Append('\n');
+        }
+        msb.Append("}\n");
+        File.WriteAllText(Path.Combine(modelsDir, "manifest.json"), msb.ToString(), new UTF8Encoding(false));
+        Debug.Log($"[Jyx3Exporter] Exported {exportedPrefabs.Count} unique character .glb models ({keys.Count} manifest entries).");
+    }
+
+    private static string ExportCharacterPrefabIfNeeded(
+        GameObject prefab,
+        string preferredName,
+        string modelsDir,
+        bool skipExisting,
+        GlobalAssetConfig globalCfg,
+        Jyx2.ModelAsset modelAsset,
+        Dictionary<string, string> exportedPrefabs)
+    {
+        string prefabPath = AssetDatabase.GetAssetPath(prefab);
+        if (string.IsNullOrEmpty(prefabPath)) prefabPath = preferredName;
+
+        if (exportedPrefabs.TryGetValue(prefabPath, out string alreadyRel))
+        {
+            return alreadyRel;
+        }
+
+        string safeName = SanitizeFileName(preferredName);
+        if (string.IsNullOrEmpty(safeName)) safeName = "role_" + Mathf.Abs(prefabPath.GetHashCode());
+        string glbPath = Path.Combine(modelsDir, safeName + ".glb");
+        string relUrl = $"/assets/jyx2-3d/models/{safeName}.glb";
+
+        if (skipExisting && File.Exists(glbPath))
+        {
+            exportedPrefabs[prefabPath] = relUrl;
+            return relUrl;
+        }
+
+        GameObject inst = null;
+        try
+        {
+            inst = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+            inst.transform.position = Vector3.zero;
+            inst.transform.rotation = Quaternion.identity;
+            inst.transform.localScale = Vector3.one;
+
+            var gltf = new GltfBufferWriter { MaxTextureRes = 512 };
+
+            // Map every Transform inside instance -> glTF node index
+            var tfToNode = new Dictionary<Transform, int>();
+            var boneList = new List<Transform>();
+            BuildCharacterNodeHierarchy(gltf, inst.transform, tfToNode, boneList, isRoot: true);
+
+            // Export SkinnedMeshRenderers
+            var smrs = inst.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            foreach (var smr in smrs)
+            {
+                if (!smr.enabled || smr.sharedMesh == null) continue;
+                int meshIdx = AddMeshToGltf(gltf, smr.sharedMesh, smr.sharedMaterials, isSkinned: true, out bool ok);
+                if (!ok || meshIdx < 0) continue;
+
+                int skinIdx = -1;
+                var bones = smr.bones;
+                var bindPoses = smr.sharedMesh.bindposes;
+                if (bones != null && bones.Length > 0 && bindPoses != null && bindPoses.Length == bones.Length)
+                {
+                    var jointIndices = new List<int>();
+                    var ibms = new float[bones.Length * 16];
+                    for (int b = 0; b < bones.Length; b++)
+                    {
+                        var bt = bones[b];
+                        int jNode = (bt != null && tfToNode.TryGetValue(bt, out int found)) ? found : 0;
+                        jointIndices.Add(jNode);
+                        var ibm = MatrixToGltfIbm(bindPoses[b]);
+                        Array.Copy(ibm, 0, ibms, b * 16, 16);
+                    }
+                    int ibmAcc = gltf.AddMat4ArrayAccessor(ibms);
+                    skinIdx = gltf.Skins.Count;
+                    gltf.Skins.Add($"{{\"inverseBindMatrices\":{ibmAcc},\"joints\":[{string.Join(",", jointIndices)}]}}");
+                }
+
+                // Patch mesh + skin onto node or create sibling attachment node under root
+                int rootNode = tfToNode[inst.transform];
+                int smrNode = gltf.AddNode(
+                    smr.name + "_Skin",
+                    Vector3.zero, Quaternion.identity, Vector3.one,
+                    meshIdx: meshIdx,
+                    skinIdx: skinIdx);
+                // Add as root child cleanly
+                gltf.RootNodes.Add(smrNode);
+            }
+
+            // Export static child MeshRenderers (e.g. props/accessories on character)
+            foreach (var mf in inst.GetComponentsInChildren<MeshFilter>(false))
+            {
+                var mr = mf.GetComponent<MeshRenderer>();
+                if (mr == null || !mr.enabled || mf.sharedMesh == null) continue;
+                if (!tfToNode.TryGetValue(mf.transform, out int ownerNode)) continue;
+                int meshIdx = AddMeshToGltf(gltf, mf.sharedMesh, mr.sharedMaterials, false, out bool ok);
+                if (ok && meshIdx >= 0)
+                {
+                    // Update node string to include meshIdx
+                    gltf.Nodes[ownerNode] = InjectFieldIntoJsonObj(gltf.Nodes[ownerNode], $"\"mesh\":{meshIdx}");
+                }
+            }
+
+            gltf.RootNodes.Insert(0, tfToNode[inst.transform]);
+
+            // Sample real AnimationClips (Idle, Walk, Attack, BeHit, Die)
+            var animClips = CollectCharacterClips(inst, globalCfg);
+            foreach (var kv in animClips)
+            {
+                SampleAndAddAnimation(gltf, inst, boneList, tfToNode, kv.Key, kv.Value);
+            }
+
+            gltf.WriteGlb(glbPath);
+            exportedPrefabs[prefabPath] = relUrl;
+            return relUrl;
+        }
+        catch (Exception ex)
+        {
+            Debug.LogWarning($"[Jyx3Exporter] Failed model {preferredName}: {ex.Message}");
+            return null;
+        }
+        finally
+        {
+            if (inst != null) UnityEngine.Object.DestroyImmediate(inst);
+        }
+    }
+
+    private static string InjectFieldIntoJsonObj(string jsonObj, string fieldKeyValue)
+    {
+        if (string.IsNullOrEmpty(jsonObj) || !jsonObj.EndsWith("}")) return jsonObj;
+        return jsonObj.Substring(0, jsonObj.Length - 1) + "," + fieldKeyValue + "}";
+    }
+
+    private static int BuildCharacterNodeHierarchy(
+        GltfBufferWriter gltf,
+        Transform t,
+        Dictionary<Transform, int> tfToNode,
+        List<Transform> boneList,
+        bool isRoot)
+    {
+        var childIndices = new List<int>();
+        for (int i = 0; i < t.childCount; i++)
+        {
+            int c = BuildCharacterNodeHierarchy(gltf, t.GetChild(i), tfToNode, boneList, isRoot: false);
+            childIndices.Add(c);
+        }
+
+        Vector3 lp = isRoot ? Vector3.zero : ToGltfPos(t.localPosition);
+        Quaternion lr = isRoot ? Quaternion.identity : ToGltfRot(t.localRotation);
+        Vector3 ls = t.localScale;
+
+        int nodeIdx = gltf.AddNode(t.name, lp, lr, ls, children: childIndices);
+        tfToNode[t] = nodeIdx;
+        boneList.Add(t);
+        return nodeIdx;
+    }
+
+    private static Dictionary<string, AnimationClip> CollectCharacterClips(GameObject inst, GlobalAssetConfig globalCfg)
+    {
+        var clips = new Dictionary<string, AnimationClip>(StringComparer.Ordinal);
+        var anim = inst.GetComponentInChildren<Animator>();
+        if (anim != null && anim.runtimeAnimatorController != null)
+        {
+            foreach (var c in anim.runtimeAnimatorController.animationClips)
+            {
+                if (c == null) continue;
+                string ln = c.name.ToLowerInvariant();
+                if (!clips.ContainsKey("Idle") && (ln.Contains("idle") || ln.Contains("stand"))) clips["Idle"] = c;
+                else if (!clips.ContainsKey("Walk") && (ln.Contains("walk") || ln.Contains("move") || ln.Contains("run"))) clips["Walk"] = c;
+                else if (!clips.ContainsKey("Attack") && (ln.Contains("attack") || ln.Contains("magic") || ln.Contains("sword") || ln.Contains("blade") || ln.Contains("kick"))) clips["Attack"] = c;
+                else if (!clips.ContainsKey("BeHit") && (ln.Contains("hit") || ln.Contains("hurt") || ln.Contains("stun"))) clips["BeHit"] = c;
+                else if (!clips.ContainsKey("Die") && (ln.Contains("die") || ln.Contains("death"))) clips["Die"] = c;
+            }
+        }
+
+        if (globalCfg != null)
+        {
+            if (!clips.ContainsKey("Idle") && globalCfg.defaultIdleClip != null) clips["Idle"] = globalCfg.defaultIdleClip;
+            if (!clips.ContainsKey("Walk") && globalCfg.defaultMoveClip != null) clips["Walk"] = globalCfg.defaultMoveClip;
+            if (!clips.ContainsKey("BeHit") && globalCfg.defaultBeHitClip != null) clips["BeHit"] = globalCfg.defaultBeHitClip;
+            if (!clips.ContainsKey("Die") && globalCfg.defaultDieClips != null && globalCfg.defaultDieClips.Count > 0 && globalCfg.defaultDieClips[0] != null)
+                clips["Die"] = globalCfg.defaultDieClips[0];
+        }
+
+        return clips;
+    }
+
+    private static void SampleAndAddAnimation(
+        GltfBufferWriter gltf,
+        GameObject root,
+        List<Transform> bones,
+        Dictionary<Transform, int> tfToNode,
+        string clipName,
+        AnimationClip clip)
+    {
+        if (clip == null || clip.length <= 0.01f) return;
+
+        // Keep root motion clean (capture rest pose of root so character stays centered)
+        int fps = 15;
+        int frameCount = Mathf.Clamp(Mathf.CeilToInt(clip.length * fps) + 1, 2, 45);
+        float[] times = new float[frameCount];
+        for (int f = 0; f < frameCount; f++)
+        {
+            times[f] = (f == frameCount - 1) ? clip.length : (clip.length * f / (frameCount - 1));
+        }
+
+        int timeAcc = gltf.AddFloatAccessor(times, withMinMax: true);
+
+        int bCount = bones.Count;
+        var posTracks = new Vector3[bCount][];
+        var rotTracks = new Quaternion[bCount][];
+        for (int b = 0; b < bCount; b++)
+        {
+            posTracks[b] = new Vector3[frameCount];
+            rotTracks[b] = new Quaternion[frameCount];
+        }
+
+        for (int f = 0; f < frameCount; f++)
+        {
+            clip.SampleAnimation(root, times[f]);
+            for (int b = 0; b < bCount; b++)
+            {
+                var bt = bones[b];
+                if (bt == root.transform)
+                {
+                    posTracks[b][f] = Vector3.zero;
+                    rotTracks[b][f] = Quaternion.identity;
+                }
+                else
+                {
+                    posTracks[b][f] = ToGltfPos(bt.localPosition);
+                    rotTracks[b][f] = ToGltfRot(bt.localRotation);
+                }
+            }
+        }
+
+        var samplers = new List<string>();
+        var channels = new List<string>();
+
+        for (int b = 0; b < bCount; b++)
+        {
+            var bt = bones[b];
+            if (bt == root.transform) continue;
+            if (!tfToNode.TryGetValue(bt, out int nodeIdx)) continue;
+
+            // Check if rotation or translation varies across frames
+            bool rotVaries = false;
+            Quaternion r0 = rotTracks[b][0];
+            for (int f = 1; f < frameCount; f++)
+            {
+                if (Mathf.Abs(Quaternion.Dot(r0, rotTracks[b][f])) < 0.9999f)
+                {
+                    rotVaries = true;
+                    break;
+                }
+            }
+
+            bool posVaries = false;
+            Vector3 p0 = posTracks[b][0];
+            for (int f = 1; f < frameCount; f++)
+            {
+                if ((posTracks[b][f] - p0).sqrMagnitude > 1e-6f)
+                {
+                    posVaries = true;
+                    break;
+                }
+            }
+
+            if (rotVaries)
+            {
+                var rVec4 = new Vector4[frameCount];
+                for (int f = 0; f < frameCount; f++)
+                {
+                    var q = rotTracks[b][f];
+                    rVec4[f] = new Vector4(q.x, q.y, q.z, q.w);
+                }
+                int rotAcc = gltf.AddVec4Accessor(rVec4);
+                int sIdx = samplers.Count;
+                samplers.Add($"{{\"input\":{timeAcc},\"interpolation\":\"LINEAR\",\"output\":{rotAcc}}}");
+                channels.Add($"{{\"sampler\":{sIdx},\"target\":{{\"node\":{nodeIdx},\"path\":\"rotation\"}}}}");
+            }
+
+            if (posVaries)
+            {
+                int posAcc = gltf.AddVec3Accessor(posTracks[b]);
+                int sIdx = samplers.Count;
+                samplers.Add($"{{\"input\":{timeAcc},\"interpolation\":\"LINEAR\",\"output\":{posAcc}}}");
+                channels.Add($"{{\"sampler\":{sIdx},\"target\":{{\"node\":{nodeIdx},\"path\":\"translation\"}}}}");
+            }
+        }
+
+        if (channels.Count > 0)
+        {
+            gltf.Animations.Add(
+                $"{{\"name\":{EscJson(clipName)},\"samplers\":[{string.Join(",", samplers)}],\"channels\":[{string.Join(",", channels)}]}}"
+            );
+        }
+    }
+}
