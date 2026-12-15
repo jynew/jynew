@@ -3,12 +3,14 @@ import { SAMPLE_MOD } from '../../data/sampleMod';
 import {
   advanceTurn,
   applyBattleVictoryRewards,
+  applyStartOfTurnPoisonHurt,
   buildGridFromBattleMeta,
   computeBestAIAction,
   computeFacingRotY,
   createBattleState,
   deferTurnWait,
   executeMove,
+  executeRest,
   executeSkill,
   getActionTargetableCells,
   getActiveUnit,
@@ -18,6 +20,7 @@ import {
   getReachableCells,
   gridToWorld,
   isCellBlocked,
+  isLastUnactedRole,
   revertMove,
 } from '../battle/battleEngine';
 import { createRoleInstance } from '../rpg/roleLogic';
@@ -65,15 +68,15 @@ describe('battleEngine tactical grid & combat', () => {
     expect(moveRes.ok).toBe(true);
     state = moveRes.state;
 
-    // Place enemy within LINE range and strike
+    // Place enemy within cardinal adjacent LINE range and strike
     state.units = state.units.map((u) =>
-      u.unitId === enemyUnit.unitId ? { ...u, col: moveTarget.col + 2, row: moveTarget.row } : u
+      u.unitId === enemyUnit.unitId ? { ...u, col: moveTarget.col + 1, row: moveTarget.row } : u
     );
     const skillRes = executeSkill(
       state,
       playerUnit.unitId,
       'qingyun_sword',
-      { col: moveTarget.col + 2, row: moveTarget.row },
+      { col: moveTarget.col + 1, row: moveTarget.row },
       SAMPLE_MOD,
       () => 0.5
     );
@@ -82,12 +85,15 @@ describe('battleEngine tactical grid & combat', () => {
     expect(damagedEnemy.role.hp).toBeLessThan(enemyUnit.role.hp);
 
     const nextState = advanceTurn(skillRes.state, SAMPLE_MOD);
-    const aiUnit = nextState.units.find((u) => u.team === 'enemy')!;
+    expect(nextState.activeUnitIndex).toBe(0);
+    expect(nextState.turnOrder[nextState.turnOrder.length - 1]).toBe(playerUnit.unitId);
+    const aiUnit = getActiveUnit(nextState)!;
+    expect(aiUnit.unitId).toBe(enemyUnit.unitId);
     const aiDecision = computeBestAIAction(nextState, aiUnit.unitId, SAMPLE_MOD);
     expect(aiDecision.rest || Boolean(aiDecision.skillId)).toBe(true);
   });
 
-  it('supports move revert and turn wait defer matching original jyx2', () => {
+  it('supports move revert and rotating turn wait defer matching original jyx2', () => {
     const protDef = SAMPLE_MOD.characters.find((c) => c.id === SAMPLE_MOD.protagonistId)!;
     const allyDef = SAMPLE_MOD.characters.find((c) => c.id !== protDef.id) ?? protDef;
     const party = [createRoleInstance(protDef), createRoleInstance(allyDef)];
@@ -111,10 +117,23 @@ describe('battleEngine tactical grid & combat', () => {
     expect(afterRevert.row).toBe(startRow);
     expect(afterRevert.hasMoved).toBe(false);
 
+    expect(isLastUnactedRole(reverted.state, first.unitId)).toBe(false);
     const waited = deferTurnWait(reverted.state, first.unitId, SAMPLE_MOD);
     expect(waited.deferred).toBe(true);
+    expect(waited.state.activeUnitIndex).toBe(0);
     expect(waited.state.turnOrder[waited.state.turnOrder.length - 1]).toBe(first.unitId);
     expect(getActiveUnit(waited.state)?.unitId).not.toBe(first.unitId);
+
+    // Last unacted unit cannot defer further
+    let progressed = waited.state;
+    while (!isLastUnactedRole(progressed, getActiveUnit(progressed)!.unitId)) {
+      const cur = getActiveUnit(progressed)!;
+      const rested = executeRest(progressed, cur.unitId, SAMPLE_MOD);
+      expect(rested.ok).toBe(true);
+      progressed = advanceTurn(rested.state, SAMPLE_MOD);
+    }
+    const lastUnit = getActiveUnit(progressed)!;
+    expect(deferTurnWait(progressed, lastUnit.unitId, SAMPLE_MOD).deferred).toBe(false);
   });
 
   it('builds real 1:1 BattleboxDataset grid, world-space facing, and spawn ordering from meta', () => {
@@ -191,14 +210,19 @@ describe('battleEngine tactical grid & combat', () => {
     pUnit.role.tili = 4;
     expect(getMovePoints(pUnit, SAMPLE_MOD)).toBe(0);
 
-    // Action targetable cells restrict heal to allies and poison to enemies in range
-    eUnit.col = 2;
-    eUnit.row = 5;
-    expect(getActionTargetableCells(state, pUnit.unitId, 'use_poison')).toEqual([{ col: 2, row: 5 }]);
-    expect(getActionTargetableCells(state, pUnit.unitId, 'heal')).toEqual([{ col: 0, row: 5 }]);
+    // Action targetable cells return full Manhattan diamond of valid tiles (ability / 15 + 1)
+    pUnit.role.usePoison = 45; // range = floor(45/15)+1 = 4
+    pUnit.role.heal = 15; // range = floor(15/15)+1 = 2
+    const poisonDiamond = getActionTargetableCells(state, pUnit.unitId, 'use_poison');
+    expect(poisonDiamond.some((c) => c.col === 0 && c.row === 1)).toBe(true);
+    expect(poisonDiamond.every((c) => Math.abs(c.col - pUnit.col) + Math.abs(c.row - pUnit.row) <= 4)).toBe(true);
+    const healDiamond = getActionTargetableCells(state, pUnit.unitId, 'heal');
+    expect(healDiamond.some((c) => c.col === 0 && c.row === 5)).toBe(true);
+    expect(healDiamond.some((c) => c.col === 0 && c.row === 1)).toBe(false);
+    expect(healDiamond.every((c) => Math.abs(c.col - pUnit.col) + Math.abs(c.row - pUnit.row) <= 2)).toBe(true);
   });
 
-  it('allows LINE skills to aim along all cardinal rays within range and skips blocked AOE cells', () => {
+  it('matches jyx2 LINE 4-direction targeting, JYX2 CROSS/POINT/RECT shapes, and skips blocked AOE cells', () => {
     const grid = SAMPLE_MOD.scenes[1].battleGrid;
     const lineSkill = SAMPLE_MOD.skills.find((s) => s.coverType === 'LINE')!;
     const protDef = SAMPLE_MOD.characters.find((c) => c.id === SAMPLE_MOD.protagonistId)!;
@@ -214,10 +238,45 @@ describe('battleEngine tactical grid & combat', () => {
       facingRotY: 0,
     };
     const targets = getCastableTargets(unit, lineSkill, grid, 1);
+    // 1:1 RangeLogic.GetSkillCastBlocks: LINE exposes only the 4 cardinal neighbors
+    expect(targets.length).toBeLessThanOrEqual(4);
     expect(targets.some((c) => c.col === 5 && c.row === 5)).toBe(true);
-    expect(targets.some((c) => c.col === 6 && c.row === 5)).toBe(true);
+    expect(targets.some((c) => c.col === 6 && c.row === 5)).toBe(false);
     expect(targets.some((c) => c.col === 4 && c.row === 4)).toBe(true);
-    expect(targets.every((c) => c.col === 4 || c.row === 5)).toBe(true);
+    expect(targets.every((c) => Math.abs(c.col - 4) + Math.abs(c.row - 5) === 1)).toBe(true);
+
+    // JYX2 level-scaled CROSS/POINT/RECT semantics
+    const jyx2CrossSkill = {
+      ...lineSkill,
+      coverType: 'CROSS' as const,
+      levels: [{ power: 40, castRange: 2, coverSize: 1, addMp: 0, killMp: 0 }],
+    };
+    expect(getCastableTargets(unit, jyx2CrossSkill, grid, 1)).toEqual([{ col: 4, row: 5 }]);
+    const jyx2CrossAffected = getAffectedCells({ col: 4, row: 5 }, { col: 4, row: 5 }, jyx2CrossSkill, grid, 1);
+    expect(jyx2CrossAffected.length).toBe(8);
+    expect(jyx2CrossAffected.some((c) => c.col === 4 && c.row === 5)).toBe(false);
+
+    const jyx2PointSkill = {
+      ...lineSkill,
+      coverType: 'POINT' as const,
+      levels: [{ power: 100, castRange: 3, coverSize: 3, addMp: 0, killMp: 0 }],
+    };
+    expect(getAffectedCells({ col: 4, row: 5 }, { col: 5, row: 5 }, jyx2PointSkill, grid, 1)).toEqual([
+      { col: 5, row: 5 },
+    ]);
+
+    const jyx2RectLv1 = {
+      ...lineSkill,
+      coverType: 'RECT' as const,
+      levels: [
+        { power: 20, castRange: 1, coverSize: 1, addMp: 0, killMp: 0 },
+        { power: 400, castRange: 4, coverSize: 3, addMp: 0, killMp: 0 },
+      ],
+    };
+    expect(getAffectedCells({ col: 4, row: 5 }, { col: 5, row: 5 }, jyx2RectLv1, grid, 1)).toEqual([
+      { col: 5, row: 5 },
+    ]);
+    expect(getAffectedCells({ col: 4, row: 5 }, { col: 5, row: 5 }, jyx2RectLv1, grid, 2).length).toBe(25);
 
     // On a real battlebox grid, blocked cells inside an AOE footprint are omitted
     const realGrid = buildGridFromBattleMeta({
@@ -238,11 +297,12 @@ describe('battleEngine tactical grid & combat', () => {
     expect(rectCells.some((c) => c.col === 1 && c.row === 1)).toBe(true);
   });
 
-  it('triggers sequential zuoyouhubo extraCast, separates hurt/poison turn ticks, and faces nearest enemy after move', () => {
+  it('triggers sequential zuoyouhubo extraCast, separates start-of-turn hurt/poison ticks, handles xinei drain, and faces nearest enemy after move', () => {
     const protDef = SAMPLE_MOD.characters.find((c) => c.id === SAMPLE_MOD.protagonistId)!;
     const role = createRoleInstance(protDef);
     role.zuoyouhubo = true;
     role.mp = 200;
+    role.maxMp = 200;
     role.tili = 100;
     const battleDef = SAMPLE_MOD.battles.find((b) => b.id === 'battle_village_spar')!;
     let state = createBattleState(battleDef, [role], SAMPLE_MOD);
@@ -266,17 +326,18 @@ describe('battleEngine tactical grid & combat', () => {
     const expectedRot = computeFacingRotY(state.grid, adjCell, { col: eUnit.col, row: eUnit.row });
     expect(Math.abs(movedPlayer.facingRotY - expectedRot)).toBeLessThan(0.01);
 
-    // 1st cast returns extraCast (does not execute 2 hits inside one call); 2nd call with isExtraCast=true does not chain a 3rd
+    // 1st cast triggers deterministic zuoyouhubo extraCast (pays Tili once); 2nd call with isExtraCast=true does not re-spend Tili or chain a 3rd
     const cast1 = executeSkill(
       mv.state,
       pUnit.unitId,
       'basic_fist',
       { col: eUnit.col, row: eUnit.row },
       SAMPLE_MOD,
-      () => 0.1,
+      () => 0.9,
       false
     );
     expect(cast1.ok).toBe(true);
+    const tiliAfter1 = cast1.state.units.find((u) => u.unitId === pUnit.unitId)!.role.tili;
     expect(cast1.extraCast).toEqual({
       skillId: 'basic_fist',
       targetPos: { col: eUnit.col, row: eUnit.row },
@@ -293,15 +354,85 @@ describe('battleEngine tactical grid & combat', () => {
     );
     expect(cast2.ok).toBe(true);
     expect(cast2.extraCast).toBeUndefined();
+    expect(cast2.state.units.find((u) => u.unitId === pUnit.unitId)!.role.tili).toBe(tiliAfter1);
 
-    // Separate hurt & poison popups on turn advance
+    // Separate hurt & poison popups on start-of-turn tick without decaying poison
     const poisonedPlayer = cast2.state.units.find((u) => u.unitId === pUnit.unitId)!;
     poisonedPlayer.role.hurt = 40;
     poisonedPlayer.role.poison = 30;
     poisonedPlayer.role.hp = 150;
-    const afterTurn = advanceTurn(cast2.state, SAMPLE_MOD);
-    expect(afterTurn.lastPopups.some((p) => p.text.startsWith('内伤') && p.tone === 'damage')).toBe(true);
-    expect(afterTurn.lastPopups.some((p) => p.text.startsWith('中毒') && p.tone === 'poison')).toBe(true);
+    const ph = applyStartOfTurnPoisonHurt(cast2.state);
+    expect(ph.triggered).toBe(true);
+    expect(ph.state.lastPopups.some((p) => p.tone === 'hurt')).toBe(true);
+    expect(ph.state.lastPopups.some((p) => p.tone === 'poison')).toBe(true);
+    const tickedPlayer = ph.state.units.find((u) => u.unitId === pUnit.unitId)!;
+    expect(tickedPlayer.role.hp).toBe(145);
+    expect(tickedPlayer.role.poison).toBe(30);
+
+    // Drain MP (DamageType === 1) drains enemy MP and increases caster MP/maxMp without dealing HP damage
+    const drainMod = {
+      ...SAMPLE_MOD,
+      skills: [
+        ...SAMPLE_MOD.skills,
+        {
+          id: 'test_xinei',
+          name: '吸星测试',
+          category: 'neigong' as const,
+          coverType: 'POINT' as const,
+          castRange: 2,
+          coverSize: 1,
+          mpCost: 0,
+          tiliCost: 3,
+          basePower: 0,
+          levelBonus: 0,
+          poisonPower: 0,
+          healPower: 0,
+          detoxPower: 0,
+          vfxStyle: 'beam' as const,
+          description: '',
+          damageType: 1,
+          levels: [{ power: 0, castRange: 2, coverSize: 1, addMp: 20, killMp: 30 }],
+        },
+      ],
+    };
+    const drainPlayer = {
+      ...pUnit,
+      hasActed: false,
+      role: {
+        ...pUnit.role,
+        mp: 50,
+        maxMp: 200,
+        tili: 100,
+        skills: [{ skillId: 'test_xinei', level: 1, exp: 0 }],
+      },
+    };
+    const drainEnemy = {
+      ...eUnit,
+      col: pUnit.col + 1,
+      row: pUnit.row,
+      role: { ...eUnit.role, hp: 500, maxHp: 500, mp: 100, maxMp: 100 },
+    };
+    const drainState = {
+      ...state,
+      units: [drainPlayer, drainEnemy],
+      turnOrder: [drainPlayer.unitId, drainEnemy.unitId],
+      activeUnitIndex: 0,
+    };
+    const drainRes = executeSkill(
+      drainState,
+      drainPlayer.unitId,
+      'test_xinei',
+      { col: drainEnemy.col, row: drainEnemy.row },
+      drainMod,
+      () => 0.99
+    );
+    expect(drainRes.ok).toBe(true);
+    const dEnemyAfter = drainRes.state.units.find((u) => u.unitId === drainEnemy.unitId)!;
+    const dPlayerAfter = drainRes.state.units.find((u) => u.unitId === drainPlayer.unitId)!;
+    expect(dEnemyAfter.role.hp).toBe(500);
+    expect(dEnemyAfter.role.mp).toBeLessThan(100);
+    expect(dPlayerAfter.role.maxMp).toBeGreaterThan(200);
+    expect(dPlayerAfter.role.mp).toBeGreaterThan(50);
 
     // Victory rewards apply unitExpBonus and craftedItems
     const res = applyBattleVictoryRewards(
@@ -312,5 +443,51 @@ describe('battleEngine tactical grid & combat', () => {
       { [role.characterId]: 75 }
     );
     expect(res.logs.some((l) => l.includes('获得经验 +125'))).toBe(true);
+  });
+
+  it('assigns monotonic sessionId, matches GetMoveAbility & OnRest, guards low-tili AI, and handles empty enemies', () => {
+    const protDef = SAMPLE_MOD.characters.find((c) => c.id === SAMPLE_MOD.protagonistId)!;
+    const role = createRoleInstance(protDef);
+    role.qinggong = 30;
+    role.tili = 40;
+    const battleDef = SAMPLE_MOD.battles.find((b) => b.id === 'battle_village_spar')!;
+
+    const s1 = createBattleState(battleDef, [role], SAMPLE_MOD);
+    const s2 = createBattleState(battleDef, [role], SAMPLE_MOD);
+    expect(s1.sessionId).toBeDefined();
+    expect(s2.sessionId).toBeGreaterThan(s1.sessionId!);
+
+    const active = getActiveUnit(s1)!;
+    expect(getMovePoints(active, SAMPLE_MOD)).toBe(2); // floor(30/15) - floor(0/40) = 2
+    const hpBefore = active.role.hp;
+    const mpBefore = active.role.mp;
+    active.role.hp = Math.max(1, hpBefore - 20);
+    active.role.mp = Math.max(0, mpBefore - 20);
+    const rested1 = executeRest(s1, active.unitId, SAMPLE_MOD, () => 0);
+    expect(rested1.ok).toBe(true);
+    const afterRest = getActiveUnit(rested1.state)!;
+    expect(afterRest.role.tili).toBe(43); // +3 when rng()=0
+    expect(afterRest.role.hp).toBe(Math.max(1, hpBefore - 20) + 3);
+    // Double rest & post-action wait are rejected once hasActed === true
+    expect(executeRest(rested1.state, active.unitId, SAMPLE_MOD).ok).toBe(false);
+    expect(deferTurnWait(rested1.state, active.unitId, SAMPLE_MOD).deferred).toBe(false);
+
+    // AI with tili < 10 falls back to rest instead of heal/depoison/use_poison (which require tili >= 10 / 50)
+    const healerState = createBattleState(battleDef, [role], SAMPLE_MOD);
+    const healer = getActiveUnit(healerState)!;
+    healer.role.heal = 60;
+    healer.role.dePoison = 60;
+    healer.role.usePoison = 60;
+    healer.role.mp = 50;
+    healer.role.tili = 4;
+    healer.role.hp = 10;
+    healer.role.skills = [];
+    const lowTiliDecision = computeBestAIAction(healerState, healer.unitId, SAMPLE_MOD);
+    expect(lowTiliDecision.actionKind).toBe('rest');
+    expect(lowTiliDecision.rest).toBe(true);
+
+    // Battle with 0 enemies resolves immediately as victory instead of hanging in 'ongoing'
+    const emptyBattle = createBattleState({ ...battleDef, enemies: [] }, [role], SAMPLE_MOD);
+    expect(emptyBattle.status).toBe('victory');
   });
 });

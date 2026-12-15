@@ -764,6 +764,37 @@ export function applyNativeWuxiaMaterials(
       return;
     }
 
+    // Unity ShadowCastingMode.ShadowsOnly: keep casting shadow in shadow pass, write no color/depth, emit no outline
+    if (mesh.userData?.isShadowsOnly) {
+      const primarySrc = srcList.find((m): m is THREE.Material => Boolean(m)) as
+        | THREE.MeshStandardMaterial
+        | undefined;
+      const srcMap = primarySrc?.map ?? null;
+      applyTextureAnisotropy(srcMap, maxAnisotropy);
+      const isCutout = Boolean(
+        srcMap && ((primarySrc?.alphaTest ?? 0) > 0.01 || primarySrc?.transparent)
+      );
+      const shadowOnlyMat = new THREE.MeshBasicMaterial({
+        name: primarySrc?.name || 'ShadowsOnly',
+        colorWrite: false,
+        depthWrite: false,
+        map: isCutout ? srcMap : null,
+        alphaTest: isCutout ? Math.max(0.35, primarySrc?.alphaTest ?? 0) : 0,
+        side: isCutout ? THREE.DoubleSide : (primarySrc?.side ?? THREE.FrontSide),
+      });
+      shadowOnlyMat.userData = { jyx2Converted: 'shadows_only' };
+      mesh.castShadow = true;
+      mesh.receiveShadow = false;
+      mesh.material = shadowOnlyMat;
+      for (const rawMat of srcList) {
+        if (rawMat && !disposedSrc.has(rawMat)) {
+          disposedSrc.add(rawMat);
+          rawMat.dispose();
+        }
+      }
+      return;
+    }
+
     const nextList: THREE.Material[] = [];
     let meshCastShadow = true;
     let meshReceiveShadow = true;
@@ -1028,6 +1059,7 @@ export function applyNativeWuxiaMaterials(
     outObj.scale.copy(t.mesh.scale);
     outObj.castShadow = false;
     outObj.receiveShadow = false;
+    outObj.visible = t.mesh.visible;
     outObj.userData = { isJyx2Outline: true, outlineForUuid: t.mesh.uuid };
     t.mesh.userData._jyx2OutlineMesh = outObj;
     parent.add(outObj);

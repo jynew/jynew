@@ -305,22 +305,20 @@ export async function runJyx2LuaScript(
         y: number,
         z: number
       ) =>
-        Promise.resolve(
-          host.modifyEvent(
-            Number(sc ?? -2),
-            Number(evIdx ?? -2),
-            Number(cp ?? -2),
-            Number(chg ?? -2),
-            Number(iEv ?? -2),
-            Number(uEv ?? -2),
-            Number(eEv ?? -2),
-            Number(p0 ?? -2),
-            Number(p1 ?? -2),
-            Number(p2 ?? -2),
-            Number(x ?? -2),
-            Number(y ?? -2),
-            Number(z ?? -2)
-          )
+        host.modifyEvent(
+          Number(sc ?? -2),
+          Number(evIdx ?? -2),
+          Number(cp ?? -2),
+          Number(chg ?? -2),
+          Number(iEv ?? -2),
+          Number(uEv ?? -2),
+          Number(eEv ?? -2),
+          Number(p0 ?? -2),
+          Number(p1 ?? -2),
+          Number(p2 ?? -2),
+          Number(x ?? -2),
+          Number(y ?? -2),
+          Number(z ?? -2)
         )
     );
     lua.global.set('__judgeScenePic', (sc: number, evIdx: number, pic: number) =>
@@ -507,7 +505,7 @@ export async function runJyx2LuaScript(
       function GetFlagInt(k) return __getFlagInt(k) end
 
       function ModifyEvent(sc, evIdx, cp, chg, iEv, uEv, eEv, p0, p1, p2, x, y, z)
-        return __modifyEvent(sc or -2, evIdx or -2, cp or -2, chg or -2, iEv or -2, uEv or -2, eEv or -2, p0 or -2, p1 or -2, p2 or -2, x or -2, y or -2, z or -2):await()
+        return __modifyEvent(sc or -2, evIdx or -2, cp or -2, chg or -2, iEv or -2, uEv or -2, eEv or -2, p0 or -2, p1 or -2, p2 or -2, x or -2, y or -2, z or -2)
       end
       function JudgeScenePic(sc, evIdx, pic) return __judgeScenePic(sc or -2, evIdx or -2, pic or 0) end
       function JudgeEventNum(evIdx, val) return __judgeEventNum(evIdx, val) end

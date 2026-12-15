@@ -2821,6 +2821,46 @@ public static class Jyx3GltfSceneExporter
         sb.Append($"  \"battleCells\": [{string.Join(",", cellsJson)}],\n");
         sb.Append($"  \"battleSpawns\": [{string.Join(",", battleSpawnsJson)}],\n");
 
+        // Carving NavMeshObstacles (air walls, GasWalls, dynamic doors)
+        var navObsJson = new List<string>();
+        foreach (var obs in UnityEngine.Object.FindObjectsOfType<NavMeshObstacle>(true))
+        {
+            if (obs == null || !obs.enabled || !obs.carving) continue;
+            Vector3 wc = ToGltfPos(obs.transform.TransformPoint(obs.center));
+            Vector3 halfLocal = obs.shape == NavMeshObstacleShape.Box
+                ? obs.size * 0.5f
+                : new Vector3(obs.radius, obs.height * 0.5f, obs.radius);
+            Vector3 ex = ToGltfPos(obs.transform.TransformVector(new Vector3(halfLocal.x, 0f, 0f)));
+            Vector3 ey = ToGltfPos(obs.transform.TransformVector(new Vector3(0f, halfLocal.y, 0f)));
+            Vector3 ez = ToGltfPos(obs.transform.TransformVector(new Vector3(0f, 0f, halfLocal.z)));
+            float hy = Mathf.Abs(ex.y) + Mathf.Abs(ey.y) + Mathf.Abs(ez.y);
+            Vector2 axisX = new Vector2(1f, 0f);
+            Vector2 axisZ = new Vector2(0f, 1f);
+            float hx, hz;
+            if (obs.shape == NavMeshObstacleShape.Box)
+            {
+                var candidates = new[] { ex, ey, ez }
+                    .Select(v => new { v, len = Mathf.Sqrt(v.x * v.x + v.z * v.z) })
+                    .OrderByDescending(c => c.len)
+                    .ToArray();
+                hx = candidates[0].len;
+                hz = candidates[1].len;
+                if (hx > 1e-4f) axisX = new Vector2(candidates[0].v.x / hx, candidates[0].v.z / hx);
+                if (hz > 1e-4f) axisZ = new Vector2(candidates[1].v.x / hz, candidates[1].v.z / hz);
+            }
+            else
+            {
+                float r = Mathf.Max(Mathf.Sqrt(ex.x * ex.x + ex.z * ex.z), Mathf.Sqrt(ez.x * ez.x + ez.z * ez.z));
+                hx = r;
+                hz = r;
+            }
+            string shapeStr = obs.shape == NavMeshObstacleShape.Box ? "box" : "capsule";
+            navObsJson.Add(
+                $"    {{\"nodePath\": {EscJson(GetTransformPath(obs.transform))}, \"shape\": \"{shapeStr}\", \"carve\": true, \"activeByDefault\": {(obs.gameObject.activeInHierarchy ? "true" : "false")}, \"center\": [{F(wc.x)}, {F(wc.y)}, {F(wc.z)}], \"halfExtents\": [{F(hx)}, {F(hy)}, {F(hz)}], \"axisX\": [{F(axisX.x)}, {F(axisX.y)}], \"axisZ\": [{F(axisZ.x)}, {F(axisZ.y)}]}}"
+            );
+        }
+        sb.Append($"  \"navObstacles\": [\n{string.Join(",\n", navObsJson)}\n  ],\n");
+
         // NavMesh triangulation for walkable clamping
         var navTri = NavMesh.CalculateTriangulation();
         if (navTri.vertices != null && navTri.vertices.Length > 0 && navTri.indices != null && navTri.indices.Length > 0)
@@ -3462,6 +3502,7 @@ public static class Jyx3GltfSceneExporter
         bool addedTempAnim = false;
         AnimatorCullingMode prevCull = AnimatorCullingMode.CullUpdateTransforms;
         bool prevRootMotion = false;
+        bool prevAnimEnabled = true;
         if (animator == null)
         {
             animator = root.AddComponent<Animator>();
@@ -3469,6 +3510,24 @@ public static class Jyx3GltfSceneExporter
         }
         prevCull = animator.cullingMode;
         prevRootMotion = animator.applyRootMotion;
+        prevAnimEnabled = animator.enabled;
+
+        // PlayableGraph.Evaluate() is a no-op when the Animator or any ancestor is inactive;
+        // temporarily activate inactive ancestors from outermost down and restore in finally.
+        var reactivatedAncestors = new List<GameObject>();
+        for (Transform cur = animator.transform; cur != null; cur = cur.parent)
+        {
+            if (!cur.gameObject.activeSelf)
+            {
+                reactivatedAncestors.Add(cur.gameObject);
+            }
+        }
+        reactivatedAncestors.Reverse();
+        foreach (var go in reactivatedAncestors)
+        {
+            go.SetActive(true);
+        }
+
         animator.enabled = true;
         animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
         animator.applyRootMotion = false;
@@ -3560,6 +3619,7 @@ public static class Jyx3GltfSceneExporter
             {
                 animator.cullingMode = prevCull;
                 animator.applyRootMotion = prevRootMotion;
+                animator.enabled = prevAnimEnabled;
             }
             for (int b = 0; b < bCount; b++)
             {
@@ -3567,6 +3627,13 @@ public static class Jyx3GltfSceneExporter
                 {
                     bones[b].localPosition = restLocalPos[b];
                     bones[b].localRotation = restLocalRot[b];
+                }
+            }
+            for (int i = reactivatedAncestors.Count - 1; i >= 0; i--)
+            {
+                if (reactivatedAncestors[i] != null)
+                {
+                    reactivatedAncestors[i].SetActive(false);
                 }
             }
         }

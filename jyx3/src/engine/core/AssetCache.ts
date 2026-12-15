@@ -145,6 +145,10 @@ export async function loadNativeModelAsset(
     modelCache.set(url, cached);
   }
   const loaded = await cached;
+  loaded.root.traverse((obj) => {
+    const geom = (obj as THREE.Mesh).geometry;
+    if (geom) geom.userData._sharedCachedAsset = true;
+  });
   return {
     root: SkeletonUtils.clone(loaded.root),
     animations: loaded.animations,
@@ -217,7 +221,9 @@ export function loadCachedTexture(
 export function disposeObjectSubtree(root: THREE.Object3D): void {
   root.traverse((obj) => {
     const m = obj as THREE.Mesh;
-    if (m.geometry) m.geometry.dispose();
+    if (m.geometry && !m.geometry.userData?._sharedCachedAsset) {
+      m.geometry.dispose();
+    }
     if (m.material) {
       if (Array.isArray(m.material)) {
         m.material.forEach((mt) => mt.dispose());

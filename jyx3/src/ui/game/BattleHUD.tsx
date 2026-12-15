@@ -6,11 +6,19 @@ import {
 } from '../../assets/jyx2Assets';
 import {
   estimateSkillDamage,
+  getActionRange,
   getActiveUnit,
+  getMovePoints,
+  getReachableCells,
+  getSkillMinTiliToUse,
+  getSkillNeedMp,
   getSkillParamsForLevel,
+  getSkillTiliCost,
   getUnitAt,
+  isLastUnactedRole,
   type GridCoord,
 } from '../../core/battle/battleEngine';
+import { buildItemMap, getEffectiveStats } from '../../core/rpg/roleLogic';
 import type { SkillCategory } from '../../core/schema/modSchema';
 import { useGameStore } from '../../store/gameStore';
 
@@ -74,6 +82,13 @@ export const BattleHUD: React.FC<{
   const summaryOpenedAtRef = useRef<number>(0);
 
   useEffect(() => {
+    if (battleUi.mode !== 'menu') {
+      setHoveredSkillId(null);
+      setShowItemsTray(false);
+    }
+  }, [battleUi.mode]);
+
+  useEffect(() => {
     if (battleResultSummary) {
       summaryOpenedAtRef.current = Date.now();
     }
@@ -112,9 +127,18 @@ export const BattleHUD: React.FC<{
   if (!battle || !runtime) return null;
 
   const headPrefix = activeMod.jyx2Meta?.assetHeadPrefix ?? 'head';
+  const itemsById = buildItemMap(activeMod);
   const active = getActiveUnit(battle);
-  const isPlayerTurn =
-    active?.team === 'player' && battle.status === 'ongoing' && !autoBattle;
+  const isPlayerTurn = Boolean(
+    active &&
+      active.team === 'player' &&
+      !active.hasActed &&
+      battle.status === 'ongoing' &&
+      !autoBattle &&
+      battleUi.mode !== 'animating'
+  );
+  const isPhase1Menu = isPlayerTurn && battleUi.mode === 'menu';
+  const isPhase2Selecting = isPlayerTurn && battleUi.mode !== 'menu';
 
   const hoveredUnit = hoverCell ? getUnitAt(battle.units, hoverCell) : undefined;
   const targetPreview =
@@ -132,62 +156,72 @@ export const BattleHUD: React.FC<{
     active &&
     targetPreview.team !== active.team &&
     selectedSkillDef &&
-    selectedSkillDef.healPower === 0
+    selectedSkillDef.healPower === 0 &&
+    selectedSkillDef.damageType !== 1
       ? estimateSkillDamage(
           active,
           targetPreview,
           selectedSkillDef,
           selectedLearned?.level ?? 1,
-          activeMod
+          activeMod,
+          { units: battle.units, targetCenterPos: hoverCell ?? undefined }
         )
       : null;
 
-  const canCancelOrUndo = Boolean(
-    isPlayerTurn &&
-      active &&
-      !active.hasActed &&
-      (active.hasMoved || battleUi.mode !== 'move')
-  );
-  const hasRemainingWait = Boolean(
+  const canMove = Boolean(
     active &&
-      !active.hasDeferred &&
-      battle.turnOrder
-        .slice(battle.activeUnitIndex + 1)
-        .some((uid) => battle.units.find((u) => u.unitId === uid)?.alive)
+      !active.hasMoved &&
+      getMovePoints(active, activeMod) > 0 &&
+      getReachableCells(battle, active.unitId, activeMod).length > 0
   );
+  const canUsePoison = Boolean(active && active.role.usePoison >= 20 && active.role.tili >= 10);
+  const canDepoison = Boolean(active && active.role.dePoison >= 20 && active.role.tili >= 10);
+  const canHeal = Boolean(active && active.role.heal >= 20 && active.role.tili >= 50);
+  const hasRemainingWait = Boolean(
+    active && !active.hasActed && !isLastUnactedRole(battle, active.unitId)
+  );
+  const canCancelInMenu = Boolean(active && (active.hasMoved || showItemsTray));
 
   const battleItems = runtime.inventory.filter((entry) => {
     const def = activeMod.items.find((i) => i.id === entry.itemId);
     return def && (def.type === 'consumable' || def.type === 'hidden_weapon');
   });
 
-  const hpRatio = active ? active.role.hp / Math.max(1, active.role.maxHp) : 1;
-  const hpColor =
-    hpRatio >= 0.6 ? '#65FF12' : hpRatio >= 0.25 ? '#FACC15' : '#F87171';
+  // 1:1 RoleInstance.GetHPColor1 / GetHPColor2 / GetMPColor
+  const hpColor = active
+    ? active.role.hurt > 20
+      ? '#F8413E'
+      : active.role.hurt > 0
+        ? '#FD726F'
+        : '#FFFFFF'
+    : '#FFFFFF';
+  const maxHpColor = active && active.role.poison > 0 ? '#4ADE80' : '#FFFFFF';
   const mpColor =
     active?.role.mpType === 'yin'
-      ? '#C084FC'
+      ? '#A564DB'
       : active?.role.mpType === 'yang'
-        ? '#FACC15'
+        ? '#FFA700'
         : '#FFFFFF';
 
-  const aimingLabel =
-    battleUi.mode === 'skill' && selectedSkillDef
-      ? `正在瞄准【${selectedSkillDef.name}】· 左键确认施展 · 右键/ESC取消`
-      : battleUi.mode === 'item' && battleUi.selectedItemId
-        ? `正在瞄准暗器【${activeMod.items.find((i) => i.id === battleUi.selectedItemId)?.name ?? '暗器'}】· 左键投掷 · 右键/ESC取消`
-        : battleUi.mode === 'use_poison'
-          ? '选择4格内敌方目标施毒 · 左键确认 · 右键/ESC取消'
-          : battleUi.mode === 'heal'
-            ? '选择3格内友方目标疗伤 · 左键确认 · 右键/ESC取消'
-            : battleUi.mode === 'depoison'
-              ? '选择3格内友方目标解毒 · 左键确认 · 右键/ESC取消'
-              : null;
+  const blockNoticeLabel =
+    battleUi.mode === 'move'
+      ? '请选择移动位置 · 左键确认 · 右键/ESC取消'
+      : battleUi.mode === 'skill' && selectedSkillDef
+        ? `请选择【${selectedSkillDef.name}】施展目标 · 左键确认 · 右键/ESC取消`
+        : battleUi.mode === 'item' && battleUi.selectedItemId
+          ? `请选择暗器【${activeMod.items.find((i) => i.id === battleUi.selectedItemId)?.name ?? '暗器'}】目标（${getActionRange(active?.role.anqi ?? 0)}格） · 左键投掷 · 右键/ESC取消`
+          : battleUi.mode === 'use_poison'
+            ? `请选择用毒目标（${getActionRange(active?.role.usePoison ?? 0)}格内敌方） · 左键确认 · 右键/ESC取消`
+            : battleUi.mode === 'heal'
+              ? `请选择医疗目标（${getActionRange(active?.role.heal ?? 0)}格内我方） · 左键确认 · 右键/ESC取消`
+              : battleUi.mode === 'depoison'
+                ? `请选择解毒目标（${getActionRange(active?.role.dePoison ?? 0)}格内我方） · 左键确认 · 右键/ESC取消`
+                : null;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between">
       {/* 1:1 CommonTipsUIPanel "战斗开始" / "敌方回合" center-top banner */}
-      {(battleBanner || (!isPlayerTurn && battle.status === 'ongoing' && !autoBattle)) && (
+      {(battleBanner || (active?.team === 'enemy' && battle.status === 'ongoing' && !autoBattle)) && (
         <div className="pointer-events-none fixed inset-x-0 top-24 z-40 flex justify-center">
           <div className="jyx2-frame jyx2-font px-10 py-2 text-2xl tracking-[0.25em] text-[#FFDB00] shadow-2xl">
             {battleBanner || '敌方回合'}
@@ -211,20 +245,21 @@ export const BattleHUD: React.FC<{
           </div>
         </div>
 
-        {/* Turn Order Strip (1:1 BattleActionOrderPanel.prefab: HeadItem + 轻功:XX badge, clickable to focus camera) */}
-        <div className="pointer-events-auto hidden max-w-2xl items-center gap-2 overflow-x-auto px-3 py-1 md:flex">
+        {/* Turn Order Strip (1:1 rotating BattleFieldModel.Roles queue: index 0 is current actor at 1.2x scale) */}
+        <div className="pointer-events-auto hidden max-w-2xl items-center gap-2 overflow-x-auto px-3 py-1.5 md:flex">
           {battle.turnOrder.map((uid, idx) => {
             const u = battle.units.find((x) => x.unitId === uid);
             if (!u || !u.alive) return null;
-            const isCur = idx === battle.activeUnitIndex;
+            const isCur = idx === 0;
+            const effQg = getEffectiveStats(u.role, itemsById).qinggong;
             return (
               <button
                 key={uid}
                 type="button"
-                title={`${u.role.name}（轻功:${u.role.qinggong}）`}
+                title={`${u.role.name}（轻功:${effQg}${u.hasActed ? ' · 本回合已行动' : ''}）`}
                 onClick={() => onFocusUnit?.(uid)}
                 className={`block h-16 w-16 shrink-0 bg-black/80 p-0 transition-transform hover:brightness-110 ${
-                  isCur ? 'jyx2-frame-active scale-110' : 'jyx2-frame-sm'
+                  isCur ? 'jyx2-frame-active scale-115' : u.hasActed ? 'jyx2-frame-sm opacity-60' : 'jyx2-frame-sm'
                 }`}
               >
                 <div className="relative h-full w-full overflow-hidden">
@@ -249,7 +284,7 @@ export const BattleHUD: React.FC<{
                       isCur ? 'text-[#FF9610]' : u.team === 'player' ? 'text-sky-200' : 'text-red-300'
                     }`}
                   >
-                    轻功:{u.role.qinggong}
+                    轻功:{effQg}
                   </span>
                 </div>
               </button>
@@ -281,7 +316,7 @@ export const BattleHUD: React.FC<{
         </div>
       </div>
 
-      {/* Middle Row: CurrentRole (Left) | Hovered Target Preview + RightActions (Right) */}
+      {/* Middle Row: CurrentRole (Left) | Hovered Target Preview + RightActions (Right, Phase 1 ONLY) */}
       <div className="flex flex-1 items-center justify-between px-2.5">
         {/* Left: CurrentRole matching BattleMainUIPanel.prefab + BattleMainUIPanel.cs */}
         <div className="flex flex-col gap-2">
@@ -308,7 +343,7 @@ export const BattleHUD: React.FC<{
                 <div>体力 {active.role.tili}/100</div>
                 <div>
                   生命 <span style={{ color: hpColor }}>{active.role.hp}</span>/
-                  <span className="text-stone-200">{active.role.maxHp}</span>
+                  <span style={{ color: maxHpColor }}>{active.role.maxHp}</span>
                 </div>
                 <div>
                   内力{' '}
@@ -322,7 +357,7 @@ export const BattleHUD: React.FC<{
                       <span className="text-amber-300">内伤{active.role.hurt}</span>
                     )}
                     {active.role.poison > 0 && (
-                      <span className="text-purple-300">中毒{active.role.poison}</span>
+                      <span className="text-emerald-300">中毒{active.role.poison}</span>
                     )}
                   </div>
                 )}
@@ -351,7 +386,7 @@ export const BattleHUD: React.FC<{
               <div>
                 内力 {targetPreview.role.mp}/{targetPreview.role.maxMp}
                 {targetPreview.role.poison > 0 && (
-                  <span className="ml-2 text-purple-300">毒{targetPreview.role.poison}</span>
+                  <span className="ml-2 text-emerald-300">毒{targetPreview.role.poison}</span>
                 )}
               </div>
               {previewEstDamage !== null && (
@@ -363,72 +398,62 @@ export const BattleHUD: React.FC<{
           )}
         </div>
 
-        {/* Right: Vertical RightActions matching BattleActionUIPanel.prefab */}
-        {isPlayerTurn && active && (
+        {/* Right: Vertical RightActions matching BattleActionUIPanel (Phase 1 Menu ONLY) */}
+        {isPhase1Menu && active && (
           <div className="pointer-events-auto flex flex-col gap-1.5">
-            {!active.hasMoved && (
+            {canMove && (
               <button
                 onClick={() => {
                   setShowItemsTray(false);
                   setBattleMode({ mode: 'move' });
                 }}
-                className={`jyx2-font w-32 py-1 text-center text-xl tracking-widest ${
-                  battleUi.mode === 'move' ? 'jyx2-frame-active text-[#FFDB00]' : 'jyx2-btn'
-                }`}
+                className="jyx2-btn jyx2-font w-32 py-1 text-center text-xl tracking-widest"
               >
                 移动
               </button>
             )}
 
-            {!active.hasActed && active.role.usePoison >= 15 && (
+            {canUsePoison && (
               <button
                 onClick={() => {
                   setShowItemsTray(false);
                   setBattleMode({ mode: 'use_poison' });
                 }}
-                className={`jyx2-font w-32 py-1 text-center text-xl tracking-widest ${
-                  battleUi.mode === 'use_poison' ? 'jyx2-frame-active text-[#FFDB00]' : 'jyx2-btn'
-                }`}
+                className="jyx2-btn jyx2-font w-32 py-1 text-center text-xl tracking-widest"
               >
                 用毒
               </button>
             )}
 
-            {!active.hasActed && active.role.dePoison >= 15 && (
+            {canDepoison && (
               <button
                 onClick={() => {
                   setShowItemsTray(false);
                   setBattleMode({ mode: 'depoison' });
                 }}
-                className={`jyx2-font w-32 py-1 text-center text-xl tracking-widest ${
-                  battleUi.mode === 'depoison' ? 'jyx2-frame-active text-[#FFDB00]' : 'jyx2-btn'
-                }`}
+                className="jyx2-btn jyx2-font w-32 py-1 text-center text-xl tracking-widest"
               >
                 解毒
               </button>
             )}
 
-            {!active.hasActed && active.role.heal >= 15 && (
+            {canHeal && (
               <button
                 onClick={() => {
                   setShowItemsTray(false);
                   setBattleMode({ mode: 'heal' });
                 }}
-                className={`jyx2-font w-32 py-1 text-center text-xl tracking-widest ${
-                  battleUi.mode === 'heal' ? 'jyx2-frame-active text-[#FFDB00]' : 'jyx2-btn'
-                }`}
+                className="jyx2-btn jyx2-font w-32 py-1 text-center text-xl tracking-widest"
               >
                 医疗
               </button>
             )}
 
-            {!active.hasActed && battleItems.length > 0 && (
+            {battleItems.length > 0 && (
               <button
                 onClick={() => setShowItemsTray((v) => !v)}
                 className={`jyx2-font w-32 py-1 text-center text-xl tracking-widest ${
-                  showItemsTray || battleUi.mode === 'item'
-                    ? 'jyx2-frame-active text-[#FFDB00]'
-                    : 'jyx2-btn'
+                  showItemsTray ? 'jyx2-frame-active text-[#FFDB00]' : 'jyx2-btn'
                 }`}
               >
                 物品
@@ -450,7 +475,7 @@ export const BattleHUD: React.FC<{
               休息
             </button>
 
-            {(showItemsTray || canCancelOrUndo) && (
+            {canCancelInMenu && (
               <button
                 onClick={() => {
                   setShowItemsTray(false);
@@ -459,21 +484,14 @@ export const BattleHUD: React.FC<{
                 className="jyx2-btn w-32 py-1 text-center text-xl tracking-widest"
                 style={{ color: '#FFFFFF' }}
               >
-                {active.hasMoved &&
-                battleUi.mode !== 'skill' &&
-                battleUi.mode !== 'item' &&
-                battleUi.mode !== 'use_poison' &&
-                battleUi.mode !== 'heal' &&
-                battleUi.mode !== 'depoison'
-                  ? '撤回移动'
-                  : '取消'}
+                取消
               </button>
             )}
           </div>
         )}
       </div>
 
-      {/* Bottom: Compact Collapsible Log + Item Tray + BlockNotice Aiming Hint + ui-frame-statusbar Skills Bar */}
+      {/* Bottom: Compact Collapsible Log + Item Tray + BlockNotice (Phase 2) / Skills Strip (Phase 1) */}
       <div className="flex flex-col gap-1.5">
         <div className="flex items-end justify-between gap-3 px-2.5">
           {/* Compact Collapsible Combat Log */}
@@ -497,14 +515,12 @@ export const BattleHUD: React.FC<{
             </div>
           </div>
 
-          {/* Toggleable Battle Item Picker */}
-          {isPlayerTurn && showItemsTray && battleItems.length > 0 && (
+          {/* Toggleable Battle Item Picker (Phase 1 Menu ONLY) */}
+          {isPhase1Menu && showItemsTray && battleItems.length > 0 && (
             <div className="pointer-events-auto jyx2-frame flex max-w-xl flex-wrap gap-2 px-4 py-2">
               {battleItems.map((entry) => {
                 const item = activeMod.items.find((i) => i.id === entry.itemId);
                 if (!item) return null;
-                const selected =
-                  battleUi.mode === 'item' && battleUi.selectedItemId === item.id;
                 return (
                   <button
                     key={item.id}
@@ -516,9 +532,7 @@ export const BattleHUD: React.FC<{
                         setBattleMode({ mode: 'item', selectedItemId: item.id });
                       }
                     }}
-                    className={`jyx2-font px-3 py-1 text-base ${
-                      selected ? 'jyx2-frame-active text-[#FFDB00]' : 'jyx2-btn'
-                    }`}
+                    className="jyx2-btn jyx2-font px-3 py-1 text-base"
                   >
                     {item.name} ×{entry.count}
                   </button>
@@ -528,27 +542,41 @@ export const BattleHUD: React.FC<{
           )}
         </div>
 
-        {/* Hovered Skill Tooltip or 1:1 BlockNotice Targeting Hint */}
-        {isPlayerTurn && (hoveredSkillId ? (() => {
+        {/* Hovered Skill Tooltip (Phase 1 ONLY) */}
+        {isPhase1Menu && hoveredSkillId && (() => {
           const skDef = activeMod.skills.find((s) => s.id === hoveredSkillId);
           const learned = active?.role.skills.find((s) => s.skillId === hoveredSkillId);
           if (!skDef) return null;
           const lv = learned?.level ?? 1;
           const params = getSkillParamsForLevel(skDef, lv);
+          const needMp = getSkillNeedMp(skDef, lv);
+          const tiliCost = getSkillTiliCost(skDef);
           return (
             <div className="pointer-events-none mx-auto jyx2-frame-sm jyx2-font px-4 py-1 text-sm text-stone-100">
-              <span className="text-[#FF9610]">{skDef.name}</span> · Lv{lv} · 内力
-              {skDef.mpCost} · 体力{skDef.tiliCost} · 射程{params.castRange} · 威力{params.power}
+              <span className="text-[#FF9610]">{skDef.name}</span> · Lv{lv} · 内力{needMp} · 体力{tiliCost} · 射程{params.castRange} · 范围{params.coverSize} · 威力{params.power}
             </div>
           );
-        })() : aimingLabel ? (
-          <div className="pointer-events-none mx-auto jyx2-frame-sm jyx2-font px-4 py-1 text-sm text-[#FFDB00]">
-            {aimingLabel}
-          </div>
-        ) : null)}
+        })()}
 
-        {/* Full-width bottom Skills Strip (1:1 ui-frame-statusbar.png) */}
-        {isPlayerTurn && active && (
+        {/* 1:1 BlockNotice Bar (Phase 2 Tile Selection ONLY) */}
+        {isPhase2Selecting && blockNoticeLabel && (
+          <div className="pointer-events-auto mx-auto mb-4 flex items-center gap-4 jyx2-frame px-5 py-2">
+            <span className="jyx2-font text-base tracking-wide text-[#FFDB00]">
+              {blockNoticeLabel}
+            </span>
+            <button
+              type="button"
+              onClick={() => onCancelOrUndo?.()}
+              className="jyx2-btn jyx2-font px-4 py-0.5 text-base"
+              style={{ color: '#FFFFFF' }}
+            >
+              取消
+            </button>
+          </div>
+        )}
+
+        {/* Full-width bottom Skills Strip (1:1 ui-frame-statusbar.png, Phase 1 Menu ONLY) */}
+        {isPhase1Menu && active && (
           <div
             style={{
               backgroundImage: `url(${getJyx2UiUrl('ui-frame-statusbar.png')})`,
@@ -556,47 +584,37 @@ export const BattleHUD: React.FC<{
             }}
             className="pointer-events-auto flex min-h-[76px] w-full items-center gap-3 overflow-x-auto bg-black/50 px-4 py-2"
           >
-            {!active.hasActed ? (
-              active.role.skills.map((sk) => {
-                const def = activeMod.skills.find((s) => s.id === sk.skillId);
-                if (!def) return null;
-                const canPay =
-                  active.role.mp >= def.mpCost && active.role.tili >= def.tiliCost;
-                const selected =
-                  battleUi.mode === 'skill' && battleUi.selectedSkillId === def.id;
-                return (
-                  <button
-                    key={def.id}
-                    disabled={!canPay}
-                    onMouseEnter={() => setHoveredSkillId(def.id)}
-                    onMouseLeave={() => setHoveredSkillId(null)}
-                    onClick={() => {
-                      setShowItemsTray(false);
-                      setBattleMode({ mode: 'skill', selectedSkillId: def.id });
-                    }}
-                    className={`flex h-24 w-24 shrink-0 flex-col items-center justify-center gap-0.5 px-1 py-0.5 transition ${
-                      selected
-                        ? 'jyx2-frame-tile-active'
-                        : canPay
-                          ? 'jyx2-frame-tile hover:brightness-125'
-                          : 'jyx2-frame-tile opacity-45'
-                    }`}
-                  >
-                    <SkillSpriteIcon category={def.category} />
-                    <div className="jyx2-font line-clamp-1 text-center text-[13px] leading-tight text-white">
-                      {def.name}
-                    </div>
-                    <div className="jyx2-font text-[11px] leading-tight text-[#FF9610]">
-                      Lv{sk.level}
-                    </div>
-                  </button>
-                );
-              })
-            ) : (
-              <div className="jyx2-font mx-auto text-lg text-stone-200">
-                本回合已出招，若尚未移动可点击蓝色格子走位，或选择“等待/休息”。
-              </div>
-            )}
+            {active.role.skills.map((sk) => {
+              const def = activeMod.skills.find((s) => s.id === sk.skillId);
+              if (!def) return null;
+              const minTili = getSkillMinTiliToUse(def);
+              const canPay =
+                active.role.mp >= def.mpCost && active.role.tili >= minTili;
+              return (
+                <button
+                  key={def.id}
+                  disabled={!canPay}
+                  onMouseEnter={() => setHoveredSkillId(def.id)}
+                  onMouseLeave={() => setHoveredSkillId(null)}
+                  onClick={() => {
+                    setShowItemsTray(false);
+                    setHoveredSkillId(null);
+                    setBattleMode({ mode: 'skill', selectedSkillId: def.id });
+                  }}
+                  className={`flex h-24 w-24 shrink-0 flex-col items-center justify-center gap-0.5 px-1 py-0.5 transition ${
+                    canPay ? 'jyx2-frame-tile hover:brightness-125' : 'jyx2-frame-tile opacity-45'
+                  }`}
+                >
+                  <SkillSpriteIcon category={def.category} />
+                  <div className="jyx2-font line-clamp-1 text-center text-[13px] leading-tight text-white">
+                    {def.name}
+                  </div>
+                  <div className="jyx2-font text-[11px] leading-tight text-[#FF9610]">
+                    Lv{sk.level}
+                  </div>
+                </button>
+              );
+            })}
           </div>
         )}
       </div>

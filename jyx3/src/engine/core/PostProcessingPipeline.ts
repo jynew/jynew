@@ -4,7 +4,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import type { EngineCore } from './EngineCore';
+import { MAX_RENDER_HEIGHT, MAX_RENDER_WIDTH, type EngineCore } from './EngineCore';
 import type { GraphicsQuality } from './types';
 
 const WuxiaColorGradeShader = {
@@ -86,14 +86,17 @@ export class PostProcessingPipeline {
 
     const w = Math.max(1, core.container.clientWidth);
     const h = Math.max(1, core.container.clientHeight);
+    const pr = core.renderer.getPixelRatio();
+    const bufW = Math.max(1, Math.min(MAX_RENDER_WIDTH, Math.floor(w * pr)));
+    const bufH = Math.max(1, Math.min(MAX_RENDER_HEIGHT, Math.floor(h * pr)));
     const samples = quality === 'low' ? 0 : quality === 'medium' ? 2 : 4;
-    const renderTarget = new THREE.WebGLRenderTarget(w, h, {
+    const renderTarget = new THREE.WebGLRenderTarget(bufW, bufH, {
       type: THREE.HalfFloatType,
       samples,
     });
 
     this.composer = new EffectComposer(core.renderer, renderTarget);
-    this.composer.setPixelRatio(core.renderer.getPixelRatio());
+    this.composer.setPixelRatio(pr);
     this.composer.setSize(w, h);
 
     this.renderPass = new RenderPass(core.scene, core.camera);
@@ -101,7 +104,7 @@ export class PostProcessingPipeline {
 
     // High threshold 1.25 so only true emissives / water sun glints / night lanterns bloom
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(w, h),
+      new THREE.Vector2(bufW, bufH),
       quality === 'low' ? 0.0 : this.defaultBloomStrength,
       0.38,
       1.25
@@ -133,7 +136,6 @@ export class PostProcessingPipeline {
       this.bloomPass.strength = quality === 'low' ? 0.0 : this.defaultBloomStrength;
     }
     this.bloomPass.enabled = quality !== 'low' && this.bloomPass.strength > 0.005;
-    this.composer.setPixelRatio(this.core.renderer.getPixelRatio());
     const w = Math.max(1, this.core.container.clientWidth);
     const h = Math.max(1, this.core.container.clientHeight);
     this.resize(w, h);
@@ -176,9 +178,12 @@ export class PostProcessingPipeline {
   }
 
   public resize(w: number, h: number): void {
-    this.composer.setPixelRatio(this.core.renderer.getPixelRatio());
+    const pr = this.core.renderer.getPixelRatio();
+    const bufW = Math.max(1, Math.min(MAX_RENDER_WIDTH, Math.floor(w * pr)));
+    const bufH = Math.max(1, Math.min(MAX_RENDER_HEIGHT, Math.floor(h * pr)));
+    this.composer.setPixelRatio(pr);
     this.composer.setSize(w, h);
-    this.bloomPass.resolution.set(w, h);
+    this.bloomPass.resolution.set(bufW, bufH);
   }
 
   public render(): void {

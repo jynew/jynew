@@ -68,9 +68,9 @@ export class CharacterController {
   private pointLight: THREE.PointLight | null = null;
   private navMesh: NavMeshPathfinder | null = null;
   private areaMask = NAV_AREA_NORMAL;
-  private wasOnNavMesh = false;
 
   private waypoints: THREE.Vector3[] = [];
+  private isScriptedAutoWalk = false;
   private destRing: THREE.Mesh | null = null;
   private navPointerTimer = 0;
   private onArriveCallback: (() => void) | undefined;
@@ -100,8 +100,8 @@ export class CharacterController {
     opts: { visible: boolean; isCancelled: () => boolean }
   ): Promise<void> {
     this.waypoints = [];
+    this.isScriptedAutoWalk = false;
     this.navMesh = null;
-    this.wasOnNavMesh = false;
     this.bigMapIdleTimer = 0;
     this.playingBigMapIdle = false;
     this.cutsceneAnim = null;
@@ -175,32 +175,40 @@ export class CharacterController {
     this.navMesh = nav;
     if (nav && !nav.isEmpty) {
       const check = nav.sampleAt(this.pos.x, this.pos.z, this.pos.y, this.areaMask);
-      this.wasOnNavMesh = check.inside;
       if (check.inside) {
         this.pos.y = check.y;
         this.syncTransform();
+      } else {
+        const snap = nav.samplePosition(this.pos, 6.0, this.areaMask);
+        if (snap) {
+          this.pos.set(snap.x, snap.y, snap.z);
+          this.syncTransform();
+        }
       }
     }
   }
 
   public setAreaMask(mask: number): void {
     this.areaMask = mask;
-    if (this.navMesh && !this.navMesh.isEmpty) {
-      const check = this.navMesh.sampleAt(this.pos.x, this.pos.z, this.pos.y, this.areaMask);
-      this.wasOnNavMesh = check.inside;
-    }
   }
 
   public getAreaMask(): number {
     return this.areaMask;
   }
 
-  public warpTo(pos: { x: number; y: number; z: number; rotY?: number }): void {
-    this.setPosition(pos);
-    if (this.navMesh && !this.navMesh.isEmpty) {
-      const check = this.navMesh.sampleAt(this.pos.x, this.pos.z, this.pos.y, this.areaMask);
-      this.wasOnNavMesh = check.inside;
-    }
+  public getNavMesh(): NavMeshPathfinder | null {
+    return this.navMesh;
+  }
+
+  public hasScriptedAutoWalk(): boolean {
+    return this.isScriptedAutoWalk && this.waypoints.length > 0;
+  }
+
+  public warpTo(
+    pos: { x: number; y: number; z: number; rotY?: number },
+    allowOffNavMesh = false
+  ): void {
+    this.setPosition(pos, allowOffNavMesh);
   }
 
   public setFloorTarget(target: THREE.Object3D | null): void {
@@ -283,7 +291,11 @@ export class CharacterController {
   public stopMovement(preserveCutscene = false, clearKeys = false): void {
     if (clearKeys) this.keysPressed.clear();
     this.virtualInput = { x: 0, y: 0 };
+    if (preserveCutscene && this.isScriptedAutoWalk) {
+      return;
+    }
     this.waypoints = [];
+    this.isScriptedAutoWalk = false;
     this.navPointerTimer = 0;
     this.onArriveCallback = undefined;
     this.arriveThreshold = 0.28;
@@ -309,13 +321,37 @@ export class CharacterController {
     }
   }
 
-  public setPosition(pos: { x: number; y: number; z: number; rotY?: number }): void {
-    this.pos.set(pos.x, pos.y, pos.z);
+  public setPosition(
+    pos: { x: number; y: number; z: number; rotY?: number },
+    allowOffNavMesh = false
+  ): void {
+    let targetX = pos.x;
+    let targetY = pos.y;
+    let targetZ = pos.z;
+    if (!allowOffNavMesh && this.navMesh && !this.navMesh.isEmpty) {
+      const check = this.navMesh.sampleAt(targetX, targetZ, targetY, this.areaMask);
+      if (check.inside) {
+        targetY = check.y;
+      } else {
+        const snap = this.navMesh.samplePosition(
+          { x: targetX, y: targetY, z: targetZ },
+          4.0,
+          this.areaMask
+        );
+        if (snap) {
+          targetX = snap.x;
+          targetY = snap.y;
+          targetZ = snap.z;
+        }
+      }
+    }
+    this.pos.set(targetX, targetY, targetZ);
     if (pos.rotY !== undefined) {
       this.rotY = pos.rotY;
       this.targetRotY = pos.rotY;
     }
     this.waypoints = [];
+    this.isScriptedAutoWalk = false;
     this.refreshPathVisual();
     this.syncTransform();
   }
@@ -344,6 +380,7 @@ export class CharacterController {
   }
 
   public navigateTo(goal: THREE.Vector3, showIndicator = true): void {
+    this.isScriptedAutoWalk = false;
     this.onArriveCallback = undefined;
     this.arriveThreshold = 0.28;
     if (this.navMesh && !this.navMesh.isEmpty) {
@@ -357,8 +394,10 @@ export class CharacterController {
   public navigateToWithCallback(
     goal: THREE.Vector3,
     onArrive: () => void,
-    arriveDist = 1.85
+    arriveDist = 1.85,
+    scripted = false
   ): void {
+    this.isScriptedAutoWalk = scripted;
     this.onArriveCallback = onArrive;
     this.arriveThreshold = arriveDist;
     if (this.navMesh && !this.navMesh.isEmpty) {
@@ -366,7 +405,7 @@ export class CharacterController {
     } else {
       this.waypoints = [goal.clone()];
     }
-    this.refreshPathVisual(true);
+    this.refreshPathVisual(!scripted);
   }
 
   private refreshPathVisual(showIndicator = true): void {
@@ -393,32 +432,17 @@ export class CharacterController {
     return hits.length > 0 ? hits[0].point.y : null;
   }
 
-  private tryMoveXZ(nextX: number, nextZ: number, dt: number): void {
+  private tryMoveXZ(nextX: number, nextZ: number, dt: number): boolean {
     const yAlpha = 1 - Math.exp(-16 * Math.max(0.001, dt));
     if (this.navMesh && !this.navMesh.isEmpty) {
-      const full = this.navMesh.sampleAt(nextX, nextZ, this.pos.y, this.areaMask);
-      if (full.inside) {
-        this.pos.x = nextX;
-        this.pos.z = nextZ;
-        this.pos.y = THREE.MathUtils.lerp(this.pos.y, full.y, yAlpha);
-        this.wasOnNavMesh = true;
-        return;
+      const res = this.navMesh.moveAlongNavMesh(this.pos, nextX, nextZ, this.areaMask);
+      if (res.moved) {
+        this.pos.x = res.x;
+        this.pos.z = res.z;
+        this.pos.y = THREE.MathUtils.lerp(this.pos.y, res.y, yAlpha);
+        return true;
       }
-      if (this.wasOnNavMesh) {
-        const tryX = this.navMesh.sampleAt(nextX, this.pos.z, this.pos.y, this.areaMask);
-        if (tryX.inside) {
-          this.pos.x = nextX;
-          this.pos.y = THREE.MathUtils.lerp(this.pos.y, tryX.y, yAlpha);
-          return;
-        }
-        const tryZ = this.navMesh.sampleAt(this.pos.x, nextZ, this.pos.y, this.areaMask);
-        if (tryZ.inside) {
-          this.pos.z = nextZ;
-          this.pos.y = THREE.MathUtils.lerp(this.pos.y, tryZ.y, yAlpha);
-          return;
-        }
-        return;
-      }
+      return false;
     }
 
     this.pos.x = nextX;
@@ -427,6 +451,7 @@ export class CharacterController {
     if (hitY !== null && Math.abs(hitY - this.pos.y) <= 2.2) {
       this.pos.y = THREE.MathUtils.lerp(this.pos.y, hitY, yAlpha);
     }
+    return true;
   }
 
   public gltfHandleUpdateOnly(dt: number): void {
@@ -492,22 +517,26 @@ export class CharacterController {
     dt: number,
     elapsed: number,
     sceneDef: SceneDef,
-    cameraYaw: number
+    cameraYaw: number,
+    ignoreManualInput = false
   ): { moved: boolean } {
-    let moveX = this.virtualInput.x;
-    let moveZ = this.virtualInput.y;
-    if (this.keysPressed.has('w') || this.keysPressed.has('arrowup')) moveZ -= 1;
-    if (this.keysPressed.has('s') || this.keysPressed.has('arrowdown')) moveZ += 1;
-    if (this.keysPressed.has('a') || this.keysPressed.has('arrowleft')) moveX -= 1;
-    if (this.keysPressed.has('d') || this.keysPressed.has('arrowright')) moveX += 1;
+    let moveX = ignoreManualInput ? 0 : this.virtualInput.x;
+    let moveZ = ignoreManualInput ? 0 : this.virtualInput.y;
+    if (!ignoreManualInput) {
+      if (this.keysPressed.has('w') || this.keysPressed.has('arrowup')) moveZ -= 1;
+      if (this.keysPressed.has('s') || this.keysPressed.has('arrowdown')) moveZ += 1;
+      if (this.keysPressed.has('a') || this.keysPressed.has('arrowleft')) moveX -= 1;
+      if (this.keysPressed.has('d') || this.keysPressed.has('arrowright')) moveX += 1;
+    }
 
-    const sprinting = this.keysPressed.has('shift');
+    const sprinting = !ignoreManualInput && this.keysPressed.has('shift');
     const speed = this.baseSpeed * (sprinting ? 1.42 : 1.0);
     let moving = false;
 
     if (Math.abs(moveX) > 0.05 || Math.abs(moveZ) > 0.05) {
       if (this.waypoints.length > 0 || this.onArriveCallback) {
         this.waypoints = [];
+        this.isScriptedAutoWalk = false;
         this.onArriveCallback = undefined;
         this.arriveThreshold = 0.28;
         this.refreshPathVisual(false);
@@ -531,12 +560,28 @@ export class CharacterController {
       const dist = Math.hypot(dx, dz);
       if (dist > thresh) {
         const step = Math.min(dist, speed * dt);
-        this.tryMoveXZ(this.pos.x + (dx / dist) * step, this.pos.z + (dz / dist) * step, dt);
+        const didMove = this.tryMoveXZ(
+          this.pos.x + (dx / dist) * step,
+          this.pos.z + (dz / dist) * step,
+          dt
+        );
         this.targetRotY = Math.atan2(dx, dz);
-        moving = true;
+        if (didMove) {
+          moving = true;
+        } else {
+          const cb = this.onArriveCallback;
+          const withinArrive = dist <= this.arriveThreshold + 0.5;
+          this.waypoints = [];
+          this.isScriptedAutoWalk = false;
+          this.refreshPathVisual(false);
+          this.onArriveCallback = undefined;
+          this.arriveThreshold = 0.28;
+          if (withinArrive) cb?.();
+        }
       } else {
         this.waypoints.shift();
         if (this.waypoints.length === 0) {
+          this.isScriptedAutoWalk = false;
           this.refreshPathVisual(false);
           const cb = this.onArriveCallback;
           this.onArriveCallback = undefined;

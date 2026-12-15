@@ -36,6 +36,25 @@ export function computeBasePixelRatio(
 
 export const DRS_MIN_SCALE = 0.76;
 export const DRS_MAX_SCALE = 1.0;
+export const MAX_RENDER_WIDTH = 1920;
+export const MAX_RENDER_HEIGHT = 1080;
+
+/**
+ * Clamps a desired devicePixelRatio so the WebGL drawing buffer never exceeds
+ * 1920x1080 while preserving the container's exact aspect ratio.
+ */
+export function capPixelRatioToMaxResolution(
+  cssWidth: number,
+  cssHeight: number,
+  desiredPixelRatio: number,
+  maxWidth = MAX_RENDER_WIDTH,
+  maxHeight = MAX_RENDER_HEIGHT
+): number {
+  const safeW = Math.max(1, cssWidth);
+  const safeH = Math.max(1, cssHeight);
+  const maxAllowedRatio = Math.min(maxWidth / safeW, maxHeight / safeH);
+  return Math.max(0.1, Math.min(desiredPixelRatio, maxAllowedRatio));
+}
 
 /**
  * Pure step helper for Dynamic Resolution Scaling (DRS).
@@ -97,8 +116,8 @@ export class EngineCore {
       antialias: true,
       powerPreference: 'high-performance',
     });
+    this.renderer.setPixelRatio(this.computeEffectivePixelRatio(w, h));
     this.renderer.setSize(w, h);
-    this.renderer.setPixelRatio(this.computeEffectivePixelRatio());
     this.renderer.toneMapping =
       quality === 'low' ? THREE.NeutralToneMapping : THREE.NoToneMapping;
     this.renderer.toneMappingExposure = this.exposure;
@@ -151,14 +170,17 @@ export class EngineCore {
     }
   }
 
-  private computeEffectivePixelRatio(): number {
+  private computeEffectivePixelRatio(cssWidth?: number, cssHeight?: number): number {
+    const w = Math.max(1, cssWidth ?? this.container.clientWidth);
+    const h = Math.max(1, cssHeight ?? this.container.clientHeight);
     const base = computeBasePixelRatio(this.quality, this.mobileFlag, this.frameRateMode);
-    if (!this.drsEnabled || this.quality === 'low') return base;
-    return Math.max(0.65, Number((base * this.drsScale).toFixed(3)));
+    const cappedBase = capPixelRatioToMaxResolution(w, h, base);
+    if (!this.drsEnabled || this.quality === 'low') return cappedBase;
+    const scaled = Math.max(0.25, cappedBase * this.drsScale);
+    return capPixelRatioToMaxResolution(w, h, Math.min(cappedBase, scaled));
   }
 
   private applyPixelRatioAndResize(): void {
-    this.renderer.setPixelRatio(this.computeEffectivePixelRatio());
     this.onResize();
   }
 
@@ -259,6 +281,7 @@ export class EngineCore {
     const h = Math.max(1, this.container.clientHeight);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(this.computeEffectivePixelRatio(w, h));
     this.renderer.setSize(w, h);
     for (const cb of this.resizeListeners) cb(w, h);
   };

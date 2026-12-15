@@ -7,6 +7,7 @@ import {
   getActiveUnit,
   getCastableTargets,
   getReachableCells,
+  getSkillParamsForLevel,
   type GridCoord,
 } from '../../core/battle/battleEngine';
 import { expNeededForLevel } from '../../core/rpg/roleLogic';
@@ -35,7 +36,7 @@ interface FloatingPopup {
   x: number;
   y: number;
   text: string;
-  tone: 'damage' | 'heal' | 'poison' | 'info' | 'skill';
+  tone: 'damage' | 'heal' | 'poison' | 'info' | 'skill' | 'hurt' | 'mp' | 'item';
 }
 
 export const GamePlayView: React.FC = () => {
@@ -49,12 +50,24 @@ export const GamePlayView: React.FC = () => {
     dialogue,
     activeShopId,
     ending,
+    gameOver,
+    pendingBattleSelect,
+    pendingOwnerTransfer,
+    pendingCastration,
+    battleResultSummary,
+    isEventRunning,
     isEventBlockingInput,
+    isTimelineActive,
     cutsceneWaitActive,
     cutsceneQueue,
     battleUi,
+    autoBattle,
     battleSpeed,
     pendingVfx,
+    battlePopupDelayMs,
+    battleStanceCue,
+    battleSnapCue,
+    battleUnitClipCue,
     lastMovePath,
     graphicsQuality,
     viewportMode,
@@ -63,6 +76,7 @@ export const GamePlayView: React.FC = () => {
     screenRedFlash,
     returnToEditorAfterTest,
     toasts,
+    pushToast,
     updatePlayerPos,
     setWorldBoatState,
     ackCutsceneCommands,
@@ -98,27 +112,30 @@ export const GamePlayView: React.FC = () => {
   const [sceneLoading, setSceneLoading] = useState<{ loading: boolean; name?: string }>({
     loading: false,
   });
+  const [battleLoading, setBattleLoading] = useState<{ loading: boolean; name?: string }>({
+    loading: false,
+  });
   const [readySceneKey, setReadySceneKey] = useState<string | null>(null);
-  const [readyBattleId, setReadyBattleId] = useState<string | null>(null);
+  const [readyBattleKey, setReadyBattleKey] = useState<string | null>(null);
   const activeSceneKeyRef = useRef<string | null>(null);
-  const activeBattleIdRef = useRef<string | null>(null);
+  const activeBattleKeyRef = useRef<string | null>(null);
+  const lastLoadedBattleKeyRef = useRef<string | null>(null);
   const wasInBattleRef = useRef(false);
   const lastVfxKeyRef = useRef<number>(0);
+  const lastMovePathKeyRef = useRef<number>(0);
+  const lastStanceKeyRef = useRef<number>(0);
+  const lastSnapKeyRef = useRef<number>(0);
+  const lastClipKeyRef = useRef<number>(0);
   const lastPopupSigRef = useRef<string>('');
+  const battlePopupTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
   const handleBattleCancelOrUndo = () => {
     const st = useGameStore.getState();
-    if (!st.battle) return;
+    if (!st.battle || st.battleUi.mode === 'animating') return;
     const active = getActiveUnit(st.battle);
     if (!active || active.team !== 'player' || st.autoBattle || active.hasActed) return;
-    if (
-      st.battleUi.mode === 'skill' ||
-      st.battleUi.mode === 'item' ||
-      st.battleUi.mode === 'use_poison' ||
-      st.battleUi.mode === 'heal' ||
-      st.battleUi.mode === 'depoison'
-    ) {
-      st.setBattleMode({ mode: active.hasMoved ? 'idle' : 'move' });
+    if (st.battleUi.mode !== 'menu') {
+      st.setBattleMode({ mode: 'menu' });
     } else if (active.hasMoved) {
       st.performBattleUndoMove();
     }
@@ -196,6 +213,7 @@ export const GamePlayView: React.FC = () => {
             }
           }
         }
+        setNearTarget(null);
         void callbacksRef.current.interactWithTarget(target);
       },
       onTriggerEnter: (trigId) => {
@@ -207,9 +225,9 @@ export const GamePlayView: React.FC = () => {
       onBattleCellHover: (coord) => setHoverCell(coord),
       onBattleCellClick: (coord) => {
         const st = useGameStore.getState();
-        if (!st.battle) return;
+        if (!st.battle || st.battleUi.mode === 'animating' || st.battleUi.mode === 'menu') return;
         const active = getActiveUnit(st.battle);
-        if (!active || active.team !== 'player' || st.autoBattle) return;
+        if (!active || active.team !== 'player' || st.autoBattle || active.hasActed) return;
         if (st.battleUi.mode === 'move') {
           callbacksRef.current.performBattleMove(coord);
         } else if (st.battleUi.mode === 'skill' && st.battleUi.selectedSkillId) {
@@ -228,14 +246,15 @@ export const GamePlayView: React.FC = () => {
       onScreenLabels: (next) => setLabels(next),
       onSceneLoading: (loading, sceneName) => {
         setSceneLoading({ loading, name: sceneName });
-        if (!loading) {
-          if (activeBattleIdRef.current) {
-            const bid = activeBattleIdRef.current;
-            setReadyBattleId(bid);
-            callbacksRef.current.notifyBattleVisualReady(bid);
-          } else if (activeSceneKeyRef.current) {
-            setReadySceneKey(activeSceneKeyRef.current);
-          }
+        if (!loading && activeSceneKeyRef.current && !activeBattleKeyRef.current) {
+          setReadySceneKey(activeSceneKeyRef.current);
+        }
+      },
+      onBattleLoading: (loading, battleSessionKey, battleName) => {
+        setBattleLoading({ loading, name: battleName });
+        if (!loading && battleSessionKey) {
+          setReadyBattleKey(battleSessionKey);
+          callbacksRef.current.notifyBattleVisualReady(battleSessionKey);
         }
       },
     });
@@ -261,10 +280,24 @@ export const GamePlayView: React.FC = () => {
     rendererRef.current?.setBattleSpeed(battleSpeed);
   }, [battleSpeed]);
 
+  useEffect(() => {
+    if (!battle || battleUi.mode === 'menu' || battleUi.mode === 'animating') {
+      setHoverCell(null);
+    }
+  }, [battle, battleUi.mode]);
+
+  useEffect(() => {
+    return () => {
+      for (const t of battlePopupTimersRef.current) clearTimeout(t);
+      battlePopupTimersRef.current.clear();
+    };
+  }, []);
+
   const currentScene = activeMod.scenes.find((s) => s.id === runtime?.sceneId);
   const currentSceneKey = currentScene ? `${activeMod.meta.id}:${currentScene.id}` : null;
+  const currentBattleSessionKey = battle ? `${battle.battleId}:${battle.sessionId ?? 0}` : null;
   activeSceneKeyRef.current = currentSceneKey;
-  activeBattleIdRef.current = battle?.battleId ?? null;
+  activeBattleKeyRef.current = currentBattleSessionKey;
 
   const battleDefForCurtain = battle
     ? activeMod.battles.find((b) => b.id === battle.battleId)
@@ -272,7 +305,8 @@ export const GamePlayView: React.FC = () => {
   const needsBattleCurtain = Boolean(
     battle &&
       battleDefForCurtain?.battleSceneGltfUrl &&
-      readyBattleId !== battle.battleId
+      currentBattleSessionKey &&
+      readyBattleKey !== currentBattleSessionKey
   );
   const needsSceneCurtain = Boolean(
     !battle &&
@@ -280,20 +314,56 @@ export const GamePlayView: React.FC = () => {
       currentSceneKey &&
       readySceneKey !== currentSceneKey
   );
-  const showLoadingCurtain = sceneLoading.loading || needsBattleCurtain || needsSceneCurtain;
+  const showLoadingCurtain = battle
+    ? battleLoading.loading || needsBattleCurtain
+    : sceneLoading.loading || needsSceneCurtain;
+  const loadingText = battle
+    ? battleLoading.name || battle.battleName
+    : sceneLoading.name || currentScene?.name;
 
-  // Block background 3D exploration input while loading or any modal/dialogue/shop/ending/blocking event runs
+  const handleToggleBoat = () => {
+    const renderer = rendererRef.current;
+    if (!renderer) return;
+    const wasOnBoat = renderer.isOnBoat();
+    const ok = renderer.toggleBoat();
+    if (wasOnBoat && !ok) {
+      pushToast('此处不能靠岸！', 'warn');
+    }
+  };
+
+  // Block background 3D input while loading or any modal/dialogue/shop/ending/blocking event runs.
+  // Never let an enclosing story event's isEventBlockingInput lock out an active battle!
   useEffect(() => {
     const blocked = Boolean(
       showLoadingCurtain ||
         dialogue ||
         activeShopId ||
         ending ||
+        gameOver ||
+        screenDark ||
+        pendingBattleSelect ||
+        pendingOwnerTransfer ||
+        pendingCastration ||
+        battleResultSummary ||
         modal !== 'none' ||
-        isEventBlockingInput
+        (!battle && isEventBlockingInput)
     );
     rendererRef.current?.setInputBlocked(blocked);
-  }, [showLoadingCurtain, dialogue, activeShopId, ending, modal, isEventBlockingInput]);
+  }, [
+    showLoadingCurtain,
+    dialogue,
+    activeShopId,
+    ending,
+    gameOver,
+    screenDark,
+    pendingBattleSelect,
+    pendingOwnerTransfer,
+    pendingCastration,
+    battleResultSummary,
+    modal,
+    battle,
+    isEventBlockingInput,
+  ]);
 
   useEffect(() => {
     const renderer = rendererRef.current;
@@ -342,7 +412,19 @@ export const GamePlayView: React.FC = () => {
         }
         return;
       }
-      if (st.dialogue || st.ending) return;
+      if (
+        showLoadingCurtain ||
+        st.dialogue ||
+        st.ending ||
+        st.gameOver ||
+        st.screenDark ||
+        st.pendingBattleSelect ||
+        st.pendingOwnerTransfer ||
+        st.pendingCastration ||
+        st.battleResultSummary
+      ) {
+        return;
+      }
 
       const k = e.key.toLowerCase();
 
@@ -384,13 +466,15 @@ export const GamePlayView: React.FC = () => {
 
       if (st.isEventBlockingInput) return;
 
-      if ((e.key === ' ' || e.key === 'Enter') && boatPrompt && !nearTarget) {
+      if ((e.key === ' ' || e.key === 'Enter') && boatPrompt && (boatPrompt.mode === 'disembark' || !nearTarget)) {
         e.preventDefault();
-        rendererRef.current?.toggleBoat();
+        handleToggleBoat();
       } else if ((e.key === ' ' || e.key === 'Enter') && nearTarget) {
         e.preventDefault();
         if (nearTarget.hasInteractive !== false) {
-          void interactWithTarget({ kind: nearTarget.kind, id: nearTarget.id });
+          const targetSnap = { kind: nearTarget.kind, id: nearTarget.id };
+          setNearTarget(null);
+          void interactWithTarget(targetSnap);
         } else if (nearTarget.hasUseItem) {
           setModal('useitem');
         }
@@ -413,7 +497,7 @@ export const GamePlayView: React.FC = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [nearTarget, boatPrompt, modal, interactWithTarget, closeShop]);
+  }, [nearTarget, boatPrompt, modal, showLoadingCurtain, interactWithTarget, closeShop, pushToast]);
 
   useEffect(() => {
     setNearTarget(null);
@@ -477,7 +561,9 @@ export const GamePlayView: React.FC = () => {
     const renderer = rendererRef.current;
     if (!renderer) return;
     if (!battle) {
-      setReadyBattleId(null);
+      setReadyBattleKey(null);
+      setBattleLoading({ loading: false });
+      lastLoadedBattleKeyRef.current = null;
       renderer.setMode('explore');
       renderer.syncBattle(null);
       if (wasInBattleRef.current && currentScene) {
@@ -506,27 +592,40 @@ export const GamePlayView: React.FC = () => {
     }
 
     wasInBattleRef.current = true;
+    const battleSessionKey = `${battle.battleId}:${battle.sessionId ?? 0}`;
     const battleDef = activeMod.battles.find((b) => b.id === battle.battleId);
-    void renderer.setBattleSceneAssets(
-      battleDef?.battleSceneGltfUrl,
-      battleDef?.battleSceneMetaUrl,
-      battle.battleId
-    );
     renderer.setMode('battle');
     const active = getActiveUnit(battle);
     let reachable: GridCoord[] = [];
     let castable: GridCoord[] = [];
+    let inaccessible: GridCoord[] = [];
     let affected: GridCoord[] = [];
 
-    if (active && active.team === 'player' && battle.status === 'ongoing') {
+    const showPhase2Tiles =
+      active &&
+      active.team === 'player' &&
+      !autoBattle &&
+      !active.hasActed &&
+      battle.status === 'ongoing' &&
+      battleUi.mode !== 'menu' &&
+      battleUi.mode !== 'animating';
+
+    if (showPhase2Tiles) {
       if (battleUi.mode === 'move' && !active.hasMoved) {
-        reachable = getReachableCells(battle, active.unitId, activeMod);
-      } else if (battleUi.mode === 'skill' && battleUi.selectedSkillId && !active.hasActed) {
+        reachable = [
+          { col: active.col, row: active.row },
+          ...getReachableCells(battle, active.unitId, activeMod),
+        ];
+      } else if (battleUi.mode === 'skill' && battleUi.selectedSkillId) {
         const skill = activeMod.skills.find((s) => s.id === battleUi.selectedSkillId);
         const learned = active.role.skills.find((s) => s.skillId === battleUi.selectedSkillId);
         if (skill) {
           const lv = learned?.level ?? 1;
+          const params = getSkillParamsForLevel(skill, lv);
           castable = getCastableTargets(active, skill, battle.grid, lv);
+          if (skill.coverType === 'LINE') {
+            inaccessible = [{ col: active.col, row: active.row }];
+          }
           if (hoverCell && castable.some((c) => c.col === hoverCell.col && c.row === hoverCell.row)) {
             affected = getAffectedCells(
               { col: active.col, row: active.row },
@@ -535,14 +634,21 @@ export const GamePlayView: React.FC = () => {
               battle.grid,
               lv
             );
+          } else if (skill.coverType === 'CROSS' && params.castRange === 0) {
+            affected = getAffectedCells(
+              { col: active.col, row: active.row },
+              { col: active.col, row: active.row },
+              skill,
+              battle.grid,
+              lv
+            );
           }
         }
       } else if (
-        (battleUi.mode === 'item' ||
-          battleUi.mode === 'use_poison' ||
-          battleUi.mode === 'heal' ||
-          battleUi.mode === 'depoison') &&
-        !active.hasActed
+        battleUi.mode === 'item' ||
+        battleUi.mode === 'use_poison' ||
+        battleUi.mode === 'heal' ||
+        battleUi.mode === 'depoison'
       ) {
         castable = getActionTargetableCells(
           battle,
@@ -557,29 +663,89 @@ export const GamePlayView: React.FC = () => {
       }
     }
 
-    renderer.syncBattle(battle, { reachable, castable, affected, hoverCell });
-  }, [battle, battleUi, hoverCell, activeMod]);
+    renderer.syncBattle(battle, { reachable, castable, inaccessible, affected, hoverCell });
+    if (lastLoadedBattleKeyRef.current !== battleSessionKey) {
+      lastLoadedBattleKeyRef.current = battleSessionKey;
+      void renderer.setBattleSceneAssets(
+        battleDef?.battleSceneGltfUrl,
+        battleDef?.battleSceneMetaUrl,
+        battleSessionKey,
+        battleDef?.shadowOnlyNodePaths
+      );
+    }
+  }, [battle, battleUi, autoBattle, hoverCell, activeMod]);
 
   useEffect(() => {
     const renderer = rendererRef.current;
     if (!renderer || !battle) return;
-    if (lastMovePath) {
+    if (lastMovePath && lastMovePath.key !== lastMovePathKeyRef.current) {
+      lastMovePathKeyRef.current = lastMovePath.key;
       renderer.playBattleUnitPath(lastMovePath.unitId, lastMovePath.path);
     }
   }, [lastMovePath, battle]);
 
   useEffect(() => {
     const renderer = rendererRef.current;
+    if (!renderer || !battle || !battleStanceCue) return;
+    if (battleStanceCue.key !== lastStanceKeyRef.current) {
+      lastStanceKeyRef.current = battleStanceCue.key;
+      renderer.switchBattleUnitSkillStance(
+        battleStanceCue.unitId,
+        battleStanceCue.category,
+        battleStanceCue.weaponCode
+      );
+    }
+  }, [battleStanceCue, battle]);
+
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    if (!renderer || !battle || !battleSnapCue) return;
+    if (battleSnapCue.key !== lastSnapKeyRef.current) {
+      lastSnapKeyRef.current = battleSnapCue.key;
+      renderer.snapBattleUnit(
+        battleSnapCue.unitId,
+        battleSnapCue.coord,
+        battleSnapCue.facingRotY
+      );
+    }
+  }, [battleSnapCue, battle]);
+
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    if (!renderer || !battle || !battleUnitClipCue) return;
+    if (battleUnitClipCue.key !== lastClipKeyRef.current) {
+      lastClipKeyRef.current = battleUnitClipCue.key;
+      renderer.playBattleUnitClip(battleUnitClipCue.unitId, battleUnitClipCue.clip);
+    }
+  }, [battleUnitClipCue, battle]);
+
+  useEffect(() => {
+    const renderer = rendererRef.current;
     if (!renderer || !battle) {
       lastVfxKeyRef.current = 0;
+      lastMovePathKeyRef.current = 0;
+      lastStanceKeyRef.current = 0;
+      lastSnapKeyRef.current = 0;
+      lastClipKeyRef.current = 0;
       lastPopupSigRef.current = '';
+      for (const t of battlePopupTimersRef.current) clearTimeout(t);
+      battlePopupTimersRef.current.clear();
+      setPopups([]);
       return;
     }
 
-    let impactDelay = 0;
+    const schedulePopupTimeout = (delay: number, fn: () => void) => {
+      const t = setTimeout(() => {
+        battlePopupTimersRef.current.delete(t);
+        fn();
+      }, delay);
+      battlePopupTimersRef.current.add(t);
+    };
+
+    let popupDelay = battlePopupDelayMs;
     if (pendingVfx && pendingVfx.key !== lastVfxKeyRef.current) {
       lastVfxKeyRef.current = pendingVfx.key;
-      impactDelay = pendingVfx.impactDelayMs ?? 0;
+      popupDelay = pendingVfx.behitDelayMs ?? pendingVfx.impactDelayMs ?? battlePopupDelayMs;
       renderer.playSkillVfx({
         style: pendingVfx.style,
         category: pendingVfx.category,
@@ -587,26 +753,33 @@ export const GamePlayView: React.FC = () => {
         cells: pendingVfx.cells,
         attackerUnitId: pendingVfx.attackerUnitId,
         behitDelayMs: pendingVfx.behitDelayMs,
+        durationMs: pendingVfx.durationMs,
         isGhostShadowOn: pendingVfx.isGhostShadowOn,
         ghostShadowColor: pendingVfx.ghostShadowColor,
       });
 
       if (pendingVfx.skillName && pendingVfx.fromCell) {
-        const sc = renderer.projectGridCell(pendingVfx.fromCell);
-        if (sc) {
-          const calloutId = `skill_${pendingVfx.key}`;
+        const fromCell = pendingVfx.fromCell;
+        const skillName = pendingVfx.skillName;
+        const calloutId = `skill_${pendingVfx.key}`;
+        const nameDelay = pendingVfx.skillNameDelayMs ?? 120;
+        const emitCallout = () => {
+          const sc = renderer.projectGridCell(fromCell);
+          if (!sc) return;
           const callout: FloatingPopup = {
             id: calloutId,
             x: sc.x,
             y: sc.y - 30,
-            text: `【${pendingVfx.skillName}】`,
+            text: `【${skillName}】`,
             tone: 'skill',
           };
           setPopups((prev) => [...prev, callout]);
-          setTimeout(() => {
+          schedulePopupTimeout(1150, () => {
             setPopups((prev) => prev.filter((item) => item.id !== calloutId));
-          }, 1150);
-        }
+          });
+        };
+        if (nameDelay > 0) schedulePopupTimeout(nameDelay, emitCallout);
+        else emitCallout();
       }
     }
 
@@ -620,8 +793,8 @@ export const GamePlayView: React.FC = () => {
           const p = items[idx];
           const sc = renderer.projectGridCell({ col: p.col, row: p.row });
           if (sc) {
-            const jitterX = items.length > 1 ? Math.round((Math.random() - 0.5) * 30) : 0;
-            const jitterY = idx * -14;
+            const jitterX = items.length > 1 ? Math.round((Math.random() - 0.5) * 26) : 0;
+            const jitterY = idx * -16;
             projected.push({
               id: p.id,
               x: sc.x + jitterX,
@@ -633,21 +806,21 @@ export const GamePlayView: React.FC = () => {
         }
         if (projected.length > 0) {
           setPopups((prev) => [...prev, ...projected]);
-          setTimeout(() => {
+          schedulePopupTimeout(1180, () => {
             setPopups((prev) =>
               prev.filter((item) => !projected.some((p) => p.id === item.id))
             );
-          }, 1180);
+          });
         }
       };
 
-      if (impactDelay > 0) {
-        setTimeout(spawnPopups, impactDelay);
+      if (popupDelay > 0) {
+        schedulePopupTimeout(popupDelay, spawnPopups);
       } else {
         spawnPopups();
       }
     }
-  }, [pendingVfx, battle]);
+  }, [pendingVfx, battle, battlePopupDelayMs]);
 
   if (!runtime || !currentScene) return null;
   const lead = runtime.party[0];
@@ -667,7 +840,7 @@ export const GamePlayView: React.FC = () => {
         }`}
       >
         <div className="jyx2-font text-xl tracking-[0.25em] text-stone-200">
-          {sceneLoading.name ? `载入【${sceneLoading.name}】…` : '载入中…'}
+          {loadingText ? `载入【${loadingText}】…` : '载入中…'}
         </div>
       </div>
 
@@ -759,11 +932,15 @@ export const GamePlayView: React.FC = () => {
             className={`animate-float-up jyx2-font absolute -translate-x-1/2 font-bold tracking-wide whitespace-nowrap ${
               p.tone === 'skill'
                 ? 'rounded border border-amber-400/50 bg-black/75 px-2 py-0.5 text-sm text-[#FFDB00]'
-                : p.tone === 'heal'
-                  ? 'text-xl text-emerald-300'
-                  : p.tone === 'poison'
-                    ? 'text-xl text-purple-300'
-                    : 'text-2xl text-white'
+                : p.tone === 'item'
+                  ? 'text-xl text-[#FDE047]'
+                  : p.tone === 'heal'
+                    ? 'text-xl text-[#6EE7B7]'
+                    : p.tone === 'poison'
+                      ? 'text-xl text-[#4ADE80]'
+                      : p.tone === 'mp'
+                        ? 'text-xl text-[#60A5FA]'
+                        : 'text-2xl text-white'
             }`}
           >
             {p.text}
@@ -771,15 +948,17 @@ export const GamePlayView: React.FC = () => {
         ))}
       </div>
 
-      {/* 1:1 MainUIPanel.prefab + InteractUIPanel.prefab (hidden during dialogue/shop/battle/cutscene) */}
-      {!battle && !dialogue && !activeShopId && !isEventBlockingInput && (
+      {/* 1:1 MainUIPanel.prefab + InteractUIPanel.prefab */}
+      {!battle && !activeShopId && !ending && !gameOver && !screenDark && !isTimelineActive && (
         <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between">
           {/* Top Bar matching MainUIPanel.prefab (flush Image-left & flush Image-right, only 侠客 / 背包 / 系统) */}
           <div className="flex items-start justify-between">
             {/* Image-left: Protagonist Name (#FF9610) + Level + Exp + MapName (White) */}
             {lead && (
               <button
-                onClick={() => setModal('team')}
+                onClick={() => {
+                  if (!dialogue && !isEventBlockingInput) setModal('team');
+                }}
                 className="pointer-events-auto jyx2-frame-sm jyx2-font flex flex-wrap items-center gap-x-5 gap-y-0.5 px-5 py-1.5 text-left text-xl tracking-wider transition hover:brightness-110 md:text-2xl"
               >
                 <span style={{ color: '#FF9610' }}>{lead.name}</span>
@@ -810,21 +989,27 @@ export const GamePlayView: React.FC = () => {
 
               <div className="jyx2-frame-sm jyx2-font flex items-center gap-7 px-6 py-1.5 text-xl tracking-widest md:text-2xl">
                 <button
-                  onClick={() => setModal('team')}
+                  onClick={() => {
+                    if (!dialogue && !isEventBlockingInput) setModal('team');
+                  }}
                   className="transition hover:brightness-125"
                   style={{ color: '#FF9610' }}
                 >
                   侠客
                 </button>
                 <button
-                  onClick={() => setModal('bag')}
+                  onClick={() => {
+                    if (!dialogue && !isEventBlockingInput) setModal('bag');
+                  }}
                   className="transition hover:brightness-125"
                   style={{ color: '#FF9610' }}
                 >
                   背包
                 </button>
                 <button
-                  onClick={() => setModal('system')}
+                  onClick={() => {
+                    if (!dialogue && !isEventBlockingInput) setModal('system');
+                  }}
                   className="transition hover:brightness-125"
                   style={{ color: '#FF9610' }}
                 >
@@ -852,7 +1037,9 @@ export const GamePlayView: React.FC = () => {
                     </div>
                   )}
                   <button
-                    onClick={() => setModal('map')}
+                    onClick={() => {
+                      if (!dialogue && !isEventBlockingInput) setModal('map');
+                    }}
                     className="jyx2-btn px-3 py-0.5 text-sm"
                   >
                     地点索引 [M]
@@ -903,14 +1090,31 @@ export const GamePlayView: React.FC = () => {
             </div>
 
             {/* 1:1 InteractUIPanel (Anchored Bottom-Right: InteractiveButton1 / InteractiveButton2 + Boat Prompt) */}
-            {(nearTarget || boatPrompt) && (
+            {!dialogue && !isEventRunning && !isEventBlockingInput && modal === 'none' && (nearTarget || boatPrompt) && (
               <div className="pointer-events-auto flex flex-col items-end gap-2 pr-2 pb-2">
-                {boatPrompt && !nearTarget && (
+                {boatPrompt && (boatPrompt.mode === 'disembark' || !nearTarget) && (
                   <button
-                    onClick={() => rendererRef.current?.toggleBoat()}
+                    onClick={handleToggleBoat}
                     className="jyx2-btn flex min-w-[200px] items-center justify-between gap-2 px-5 py-1.5 text-2xl tracking-wider"
                   >
                     <span>{boatPrompt.label}</span>
+                    <span className="text-xs text-[#FFDB00]">[Space]</span>
+                  </button>
+                )}
+                {nearTarget && nearTarget.hasInteractive !== false && (
+                  <button
+                    onClick={() => {
+                      const targetSnap = { kind: nearTarget.kind, id: nearTarget.id };
+                      setNearTarget(null);
+                      void interactWithTarget(targetSnap);
+                    }}
+                    className="jyx2-btn flex min-w-[200px] items-center justify-between gap-2 px-5 py-1.5 text-2xl tracking-wider"
+                  >
+                    <span>
+                      {nearTarget.kind === 'portal'
+                        ? nearTarget.label
+                        : `交互 · ${nearTarget.label}`}
+                    </span>
                     <span className="text-xs text-[#FFDB00]">[Space]</span>
                   </button>
                 )}
@@ -920,22 +1124,9 @@ export const GamePlayView: React.FC = () => {
                     className="jyx2-btn flex min-w-[200px] items-center justify-between gap-2 px-5 py-1.5 text-2xl tracking-wider"
                   >
                     <span>使用物品</span>
-                    <span className="text-xs text-[#FFDB00]">[F]</span>
-                  </button>
-                )}
-                {nearTarget && nearTarget.hasInteractive !== false && (
-                  <button
-                    onClick={() =>
-                      void interactWithTarget({ kind: nearTarget.kind, id: nearTarget.id })
-                    }
-                    className="jyx2-btn flex min-w-[200px] items-center justify-between gap-2 px-5 py-1.5 text-2xl tracking-wider"
-                  >
-                    <span>
-                      {nearTarget.kind === 'portal'
-                        ? nearTarget.label
-                        : `交互 · ${nearTarget.label}`}
+                    <span className="text-xs text-[#FFDB00]">
+                      {nearTarget.hasInteractive === false ? '[Space]' : '[F]'}
                     </span>
-                    <span className="text-xs text-[#FFDB00]">[Space]</span>
                   </button>
                 )}
               </div>

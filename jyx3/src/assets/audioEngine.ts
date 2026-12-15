@@ -14,10 +14,27 @@ const PENTATONIC: Record<BgmTrack, number[]> = {
   boss: [196.0, 220.0, 246.94, 293.66, 329.63, 392.0],
 };
 
+function detectDefaultMuted(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const muteParam = params.get('mute') ?? params.get('muted');
+    if (params.get('unmute') === '1' || muteParam === '0' || muteParam === 'false') {
+      return false;
+    }
+    if (muteParam === '1' || muteParam === 'true') {
+      return true;
+    }
+  } catch {
+    // ignore URLSearchParams parse issues
+  }
+  return typeof navigator !== 'undefined' && navigator.webdriver === true;
+}
+
 class WuxiaAudioEngine {
   private ctx: AudioContext | null = null;
   private bgmAudio: HTMLAudioElement | null = null;
-  private muted = false;
+  private muted = detectDefaultMuted();
   private bgmVolume = 0.45;
   private sfxVolume = 0.6;
   private currentTrack: string | null = null;

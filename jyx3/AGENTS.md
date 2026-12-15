@@ -51,3 +51,9 @@ pnpm run build          # vite build production bundle
 - **Three.js `TransformControls`**: In Three.js `0.174+`, attach `transformControls.getHelper()` to the scene (not `transformControls` directly).
 - **React 19 StrictMode**: Keep `SceneRenderer.dispose()` comprehensive (cancel RAF, remove listeners, dispose WebGLRenderer/controls, remove canvas DOM node).
 - **Tauri Guards**: Never call `@tauri-apps/api` without `isTauriRuntime()` so pure browser execution always works.
+
+### Automated Self-Testing Audio Policy (Mandatory)
+- **Audio must stay muted by default during all AI/automated self-tests**:
+  - Always pass `--mute-audio` when launching Edge/Chromium via Playwright or Puppeteer.
+  - Navigate with `?mute=1` (and keep `navigator.webdriver` auto-muting active in `src/assets/audioEngine.ts`).
+  - Do not unmute audio during automated verification unless the user explicitly asks to test sound.

@@ -40,13 +40,33 @@ export interface ComposedSceneHandle {
   dispose: () => void;
 }
 
+function isVisibleInHierarchy(obj: THREE.Object3D, stopAt?: THREE.Object3D | null): boolean {
+  let cur: THREE.Object3D | null = obj;
+  while (cur) {
+    if (!cur.visible) return false;
+    if (cur === stopAt) break;
+    cur = cur.parent;
+  }
+  return true;
+}
+
+function hasHiddenDefaultAncestor(obj: THREE.Object3D, stopAt?: THREE.Object3D | null): boolean {
+  let cur: THREE.Object3D | null = obj.parent;
+  while (cur) {
+    if (cur.userData?.hiddenByDefault) return true;
+    if (cur === stopAt) break;
+    cur = cur.parent;
+  }
+  return false;
+}
+
 function batchBillboardTrees(glbRoot: THREE.Object3D, batchParent: THREE.Group): void {
   glbRoot.updateMatrixWorld(true);
   const buckets = new Map<string, { geom: THREE.BufferGeometry; mat: THREE.Material; meshes: THREE.Mesh[] }>();
 
   glbRoot.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
-    if (!mesh.isMesh || !mesh.visible || mesh.userData?.isJyx2Outline) return;
+    if (!mesh.isMesh || !isVisibleInHierarchy(mesh, glbRoot) || mesh.userData?.isJyx2Outline || mesh.userData?.isShadowsOnly) return;
     if (!mesh.geometry || Array.isArray(mesh.material)) return;
     const mat = mesh.material;
     if (!mat || mat.userData?.jyx2Converted !== 'billboard') return;
@@ -154,9 +174,47 @@ export function collectProtectedNodes(
     if (sk.isSkinnedMesh) {
       protectSubtree(sk);
     }
+    if (obj.userData?.hiddenByDefault || obj.userData?._jyx2HiddenRoot || obj.userData?.isShadowsOnly) {
+      protectSubtree(obj);
+    }
+    const name = obj.name;
+    if (name === 'NPC' || name === 'Dynamic' || name === 'GasWalls') {
+      const parentName = obj.parent?.name ?? '';
+      if (!obj.parent || obj.parent === glbRoot || parentName === 'Level') {
+        protectSubtree(obj);
+      }
+    }
   });
 
   return protectedSet;
+}
+
+export function markShadowOnlySubtrees(
+  root: THREE.Object3D,
+  nodesByPath: Map<string, THREE.Object3D[]>,
+  shadowOnlyNodePaths?: string[]
+): number {
+  if (!shadowOnlyNodePaths?.length) return 0;
+  let markedCount = 0;
+  for (const query of shadowOnlyNodePaths) {
+    if (!query) continue;
+    const clean = query.replace(/^Level\//, '');
+    for (const q of [query, `Level/${clean}`, clean]) {
+      for (const [actualPath, list] of nodesByPath.entries()) {
+        if (!matchesGlbPath(actualPath, q)) continue;
+        for (const node of list) {
+          node.traverse((child) => {
+            if (!child.userData.isShadowsOnly) {
+              child.userData.isShadowsOnly = true;
+              markedCount++;
+            }
+          });
+        }
+      }
+    }
+  }
+  void root;
+  return markedCount;
 }
 
 /**
@@ -175,13 +233,14 @@ export function optimizeStaticSceneBatches(
   glbRoot.traverse((obj) => {
     if (protectedSet.has(obj)) return;
     const mesh = obj as THREE.Mesh;
-    if (!mesh.isMesh || !mesh.visible || !mesh.geometry || Array.isArray(mesh.material)) return;
+    if (!mesh.isMesh || !isVisibleInHierarchy(mesh, glbRoot) || !mesh.geometry || Array.isArray(mesh.material)) return;
     if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) return;
     if (
       mesh.userData?.isJyx2Outline ||
       mesh.userData?._jyx2OutlineMesh ||
       mesh.userData?.isNativeWater ||
-      mesh.userData?.isJyx2Lightbeam
+      mesh.userData?.isJyx2Lightbeam ||
+      mesh.userData?.isShadowsOnly
     ) {
       return;
     }
@@ -361,8 +420,9 @@ export async function composeNativeScene(
         if (list) list.push(obj);
         else nodesByPath.set(key, [obj]);
       }
-      if (obj.userData?.hiddenByDefault) {
+      if (obj.userData?.hiddenByDefault && !hasHiddenDefaultAncestor(obj, glbRoot)) {
         obj.visible = false;
+        obj.userData._jyx2HiddenRoot = true;
       }
       if ((obj as THREE.Mesh).isMesh) {
         const lower = (obj.name || '').toLowerCase();
@@ -371,6 +431,8 @@ export async function composeNativeScene(
         }
       }
     });
+
+    markShadowOnlySubtrees(glbRoot, nodesByPath, sceneDef.shadowOnlyNodePaths);
 
     applyNativeWuxiaMaterials(glbRoot, {
       defaultShader: 'static',

@@ -310,6 +310,8 @@ export const ScenePortalSchema = z.object({
   enterCondition: z.number().int().optional(),
   extraCommand: z.string().optional(),
   targetNodePaths: z.array(z.string()).optional(),
+  hiddenByDefault: z.boolean().optional(),
+  nodePath: z.string().optional(),
 });
 export type ScenePortal = z.infer<typeof ScenePortalSchema>;
 
@@ -361,6 +363,7 @@ export const SceneDefSchema = z.object({
   isWorldMap: z.boolean().default(false),
   hasPointLight: z.boolean().optional(),
   noNavAgent: z.boolean().optional(),
+  shadowOnlyNodePaths: z.array(z.string()).optional(),
   theme: SceneThemeSchema.default('village'),
   groundSize: z.number().min(20).max(320).default(64),
   bgmId: z.string().default('0'),
@@ -400,6 +403,7 @@ export const BattleDefSchema = z.object({
   sceneId: z.string().min(1),
   battleSceneGltfUrl: z.string().optional(),
   battleSceneMetaUrl: z.string().optional(),
+  shadowOnlyNodePaths: z.array(z.string()).optional(),
   bgmId: z.string().default('5'),
   canRetreat: z.boolean().default(true),
   maxPartySize: z.number().int().min(1).max(6).default(6),

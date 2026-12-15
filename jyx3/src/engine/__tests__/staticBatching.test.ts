@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
   collectProtectedNodes,
+  markShadowOnlySubtrees,
   optimizeStaticSceneBatches,
 } from '../pipeline/NativeSceneComposer';
+import { applyNativeWuxiaMaterials } from '../pipeline/NativeMaterialSystem';
 
 describe('Static Scene Batching & Protected Node Isolation', () => {
   it('merges/instances static siblings while leaving protected chest/door nodes untouched', () => {
@@ -81,5 +83,99 @@ describe('Static Scene Batching & Protected Node Isolation', () => {
     expect(mA.visible).toBe(false);
     expect(mB.visible).toBe(false);
     expect(mC.visible).toBe(false);
+  });
+
+  it('excludes hidden subtrees and Level/NPC + Level/Dynamic containers from static batching', () => {
+    const level = new THREE.Group();
+    level.name = 'Level';
+
+    const sharedMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
+    sharedMat.userData.jyx2Converted = 'static';
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+
+    const npcGroup = new THREE.Group();
+    npcGroup.name = 'NPC';
+    level.add(npcGroup);
+
+    const hiddenParent = new THREE.Group();
+    hiddenParent.name = 'yangxiao';
+    hiddenParent.visible = false;
+    hiddenParent.userData = { hiddenByDefault: true, _jyx2HiddenRoot: true };
+    npcGroup.add(hiddenParent);
+
+    const swordMesh = new THREE.Mesh(boxGeo, sharedMat);
+    swordMesh.name = 'SwordMesh';
+    hiddenParent.add(swordMesh);
+
+    const dynamicGroup = new THREE.Group();
+    dynamicGroup.name = 'Dynamic';
+    level.add(dynamicGroup);
+    const letterMesh = new THREE.Mesh(boxGeo, sharedMat);
+    letterMesh.name = '请帖';
+    dynamicGroup.add(letterMesh);
+
+    const protectedSet = collectProtectedNodes(level, new Map(), []);
+    expect(protectedSet.has(swordMesh)).toBe(true);
+    expect(protectedSet.has(letterMesh)).toBe(true);
+
+    const batchParent = new THREE.Group();
+    const res = optimizeStaticSceneBatches(level, protectedSet, batchParent, 36);
+    expect(res.batchedDrawGroups).toBe(0);
+    expect(res.instancedCount).toBe(0);
+    expect(res.mergedCount).toBe(0);
+  });
+
+  it('marks ShadowCastingMode.ShadowsOnly subtrees with colorWrite=false, depthWrite=false, castShadow=true, no outline, and excludes from batching', () => {
+    const level = new THREE.Group();
+    level.name = 'Level';
+    const bake = new THREE.Group();
+    bake.name = 'Bake';
+    const bakeShadow = new THREE.Group();
+    bakeShadow.name = 'BakeShadow';
+    level.add(bake);
+    bake.add(bakeShadow);
+
+    const sphereMat = new THREE.MeshStandardMaterial({
+      name: 'Default-Material',
+      color: 0xffffff,
+    });
+    sphereMat.userData.outlineWidth = 0.05;
+    const geo = new THREE.BoxGeometry(1, 1, 1);
+
+    const meshes: THREE.Mesh[] = [];
+    const nodesByPath = new Map<string, THREE.Object3D[]>();
+    for (let i = 1; i <= 4; i++) {
+      const m = new THREE.Mesh(geo, sphereMat);
+      m.name = `Sphere (${i})`;
+      bakeShadow.add(m);
+      nodesByPath.set(`Level/Bake/BakeShadow/Sphere (${i})`, [m]);
+      meshes.push(m);
+    }
+
+    const marked = markShadowOnlySubtrees(level, nodesByPath, [
+      'Level/Bake/BakeShadow/Sphere (1)',
+      'Level/Bake/BakeShadow/Sphere (2)',
+      'Level/Bake/BakeShadow/Sphere (3)',
+      'Level/Bake/BakeShadow/Sphere (4)',
+    ]);
+    expect(marked).toBe(4);
+
+    applyNativeWuxiaMaterials(level, { defaultShader: 'static', enableOutlines: true });
+    for (const m of meshes) {
+      const mat = m.material as THREE.MeshBasicMaterial;
+      expect(mat.colorWrite).toBe(false);
+      expect(mat.depthWrite).toBe(false);
+      expect(m.castShadow).toBe(true);
+      expect(m.receiveShadow).toBe(false);
+      expect(m.userData._jyx2OutlineMesh).toBeUndefined();
+    }
+
+    const protectedSet = collectProtectedNodes(level, nodesByPath, []);
+    for (const m of meshes) expect(protectedSet.has(m)).toBe(true);
+
+    const batchParent = new THREE.Group();
+    const res = optimizeStaticSceneBatches(level, protectedSet, batchParent, 36);
+    expect(res.instancedCount).toBe(0);
+    expect(res.mergedCount).toBe(0);
   });
 });

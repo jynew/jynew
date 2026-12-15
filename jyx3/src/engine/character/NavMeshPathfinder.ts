@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Jyx2NavObstacleMeta } from '../core/types';
 
 export const NAV_AREA_NORMAL = (1 << 0) | (1 << 2);
 export const NAV_AREA_WATER = (1 << 2) | (1 << 3);
@@ -25,16 +26,102 @@ export interface NavTriangle {
   neighbors: number[];
 }
 
+interface RuntimeNavObstacle extends Jyx2NavObstacleMeta {
+  active: boolean;
+}
+
+const DEFAULT_AGENT_RADIUS = 0.35;
+const SLIDE_ANGLES = [
+  Math.PI / 6,
+  -Math.PI / 6,
+  (Math.PI * 55) / 180,
+  (-Math.PI * 55) / 180,
+  (Math.PI * 75) / 180,
+  (-Math.PI * 75) / 180,
+];
+
+function closestPointOnTriangleXZ(
+  px: number,
+  pz: number,
+  t: NavTriangle
+): { x: number; y: number; z: number; distSq: number } {
+  const abx = t.bx - t.ax, abz = t.bz - t.az;
+  const acx = t.cx - t.ax, acz = t.cz - t.az;
+  const apx = px - t.ax, apz = pz - t.az;
+
+  const d1 = abx * apx + abz * apz;
+  const d2 = acx * apx + acz * apz;
+  if (d1 <= 0 && d2 <= 0) {
+    return { x: t.ax, y: t.ay, z: t.az, distSq: (t.ax - px) ** 2 + (t.az - pz) ** 2 };
+  }
+
+  const bpx = px - t.bx, bpz = pz - t.bz;
+  const d3 = abx * bpx + abz * bpz;
+  const d4 = acx * bpx + acz * bpz;
+  if (d3 >= 0 && d4 <= d3) {
+    return { x: t.bx, y: t.by, z: t.bz, distSq: (t.bx - px) ** 2 + (t.bz - pz) ** 2 };
+  }
+
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+    const v = d1 / (d1 - d3);
+    const qx = t.ax + v * abx;
+    const qy = t.ay + v * (t.by - t.ay);
+    const qz = t.az + v * abz;
+    return { x: qx, y: qy, z: qz, distSq: (qx - px) ** 2 + (qz - pz) ** 2 };
+  }
+
+  const cpx = px - t.cx, cpz = pz - t.cz;
+  const d5 = abx * cpx + abz * cpz;
+  const d6 = acx * cpx + acz * cpz;
+  if (d6 >= 0 && d5 <= d6) {
+    return { x: t.cx, y: t.cy, z: t.cz, distSq: (t.cx - px) ** 2 + (t.cz - pz) ** 2 };
+  }
+
+  const vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+    const w = d2 / (d2 - d6);
+    const qx = t.ax + w * acx;
+    const qy = t.ay + w * (t.cy - t.ay);
+    const qz = t.az + w * acz;
+    return { x: qx, y: qy, z: qz, distSq: (qx - px) ** 2 + (qz - pz) ** 2 };
+  }
+
+  const va = d3 * d6 - d5 * d4;
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+    const w = (d4 - d3) / (d4 - d3 + (d5 - d6));
+    const qx = t.bx + w * (t.cx - t.bx);
+    const qy = t.by + w * (t.cy - t.by);
+    const qz = t.bz + w * (t.cz - t.bz);
+    return { x: qx, y: qy, z: qz, distSq: (qx - px) ** 2 + (qz - pz) ** 2 };
+  }
+
+  const denom = 1 / (va + vb + vc);
+  const v = vb * denom;
+  const w = vc * denom;
+  const qx = t.ax + abx * v + acx * w;
+  const qy = t.ay + (t.by - t.ay) * v + (t.cy - t.ay) * w;
+  const qz = t.az + abz * v + acz * w;
+  return { x: qx, y: qy, z: qz, distSq: (qx - px) ** 2 + (qz - pz) ** 2 };
+}
+
 export class NavMeshPathfinder {
   public readonly cellSize: number;
   public readonly tris: NavTriangle[] = [];
   private readonly grid = new Map<string, number[]>();
+  private readonly obstacles: RuntimeNavObstacle[] = [];
 
   constructor(
     nav: { vertices: number[]; indices: number[]; areas?: number[] } | null,
-    cellSize = 8
+    cellSize = 8,
+    obstacles?: Jyx2NavObstacleMeta[]
   ) {
     this.cellSize = cellSize;
+    if (obstacles?.length) {
+      for (const o of obstacles) {
+        this.obstacles.push({ ...o, active: o.activeByDefault });
+      }
+    }
     if (!nav || !nav.vertices?.length || !nav.indices?.length) return;
 
     const v = nav.vertices;
@@ -57,10 +144,10 @@ export class NavMeshPathfinder {
       const cx = v[i2], cy = v[i2 + 1], cz = v[i2 + 2];
 
       const triIdx = this.tris.length;
-      const minX = Math.min(ax, bx, cx) - 0.15;
-      const maxX = Math.max(ax, bx, cx) + 0.15;
-      const minZ = Math.min(az, bz, cz) - 0.15;
-      const maxZ = Math.max(az, bz, cz) + 0.15;
+      const minX = Math.min(ax, bx, cx) - 0.05;
+      const maxX = Math.max(ax, bx, cx) + 0.05;
+      const minZ = Math.min(az, bz, cz) - 0.05;
+      const maxZ = Math.max(az, bz, cz) + 0.05;
 
       const tri: NavTriangle = {
         ax, ay, az,
@@ -118,12 +205,58 @@ export class NavMeshPathfinder {
     return this.tris.length === 0;
   }
 
+  public syncObstacleStates(resolver: (nodePath: string, defaultActive: boolean) => boolean): void {
+    for (const o of this.obstacles) {
+      o.active = resolver(o.nodePath, o.activeByDefault);
+    }
+  }
+
+  public isBlockedByObstacle(
+    x: number,
+    z: number,
+    refY?: number,
+    inflateRadius = DEFAULT_AGENT_RADIUS
+  ): boolean {
+    if (this.obstacles.length === 0) return false;
+    for (let i = 0; i < this.obstacles.length; i++) {
+      const o = this.obstacles[i];
+      if (!o.active || !o.carve) continue;
+      if (refY !== undefined) {
+        const minY = o.center[1] - o.halfExtents[1] - 0.5;
+        const maxY = o.center[1] + o.halfExtents[1] + 0.5;
+        if (refY + 1.8 < minY || refY > maxY) continue;
+      }
+      if (o.shape === 'capsule') {
+        const r = o.halfExtents[0] + inflateRadius;
+        const dx = x - o.center[0];
+        const dz = z - o.center[2];
+        if (dx * dx + dz * dz < r * r) return true;
+      } else {
+        const dx = x - o.center[0];
+        const dz = z - o.center[2];
+        const lx = dx * o.axisX[0] + dz * o.axisX[1];
+        const lz = dx * o.axisZ[0] + dz * o.axisZ[1];
+        if (
+          Math.abs(lx) < o.halfExtents[0] + inflateRadius &&
+          Math.abs(lz) < o.halfExtents[2] + inflateRadius
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   public sampleAt(
     x: number,
     z: number,
     refY?: number,
-    areaMask = NAV_AREA_NORMAL
+    areaMask = NAV_AREA_NORMAL,
+    ignoreObstacles = false
   ): { inside: boolean; y: number; triIdx: number } {
+    if (!ignoreObstacles && this.isBlockedByObstacle(x, z, refY)) {
+      return { inside: false, y: refY ?? 0, triIdx: -1 };
+    }
     const gx = Math.floor(x / this.cellSize);
     const gz = Math.floor(z / this.cellSize);
     const candidateIds = this.grid.get(`${gx},${gz}`);
@@ -131,7 +264,7 @@ export class NavMeshPathfinder {
       return { inside: false, y: refY ?? 0, triIdx: -1 };
     }
 
-    let bestDist = Infinity;
+    let bestScore = Infinity;
     let bestY = refY ?? 0;
     let bestTri = -1;
 
@@ -157,11 +290,11 @@ export class NavMeshPathfinder {
       const u = (dot11 * dot02 - dot01 * dot12) * invDenom;
       const v = (dot00 * dot12 - dot01 * dot02) * invDenom;
 
-      if (u >= -0.04 && v >= -0.04 && u + v <= 1.08) {
+      if (u >= -1e-4 && v >= -1e-4 && u + v <= 1 + 1e-4) {
         const y = t.ay + u * (t.cy - t.ay) + v * (t.by - t.ay);
         const dy = refY !== undefined ? Math.abs(y - refY) : 0;
-        if (bestTri < 0 || dy < bestDist) {
-          bestDist = dy;
+        if (bestTri < 0 || dy < bestScore) {
+          bestScore = dy;
           bestY = y;
           bestTri = ti;
         }
@@ -175,10 +308,11 @@ export class NavMeshPathfinder {
     x: number,
     z: number,
     refY?: number,
-    maxCellsRadius = 3,
-    areaMask = NAV_AREA_NORMAL
+    maxCellsRadius = 4,
+    areaMask = NAV_AREA_NORMAL,
+    ignoreObstacles = false
   ): { triIdx: number; point: THREE.Vector3 } | null {
-    const direct = this.sampleAt(x, z, refY, areaMask);
+    const direct = this.sampleAt(x, z, refY, areaMask, ignoreObstacles);
     if (direct.inside) {
       return { triIdx: direct.triIdx, point: new THREE.Vector3(x, direct.y, z) };
     }
@@ -186,30 +320,38 @@ export class NavMeshPathfinder {
     const cgx = Math.floor(x / this.cellSize);
     const cgz = Math.floor(z / this.cellSize);
     let bestTri = -1;
-    let bestD2 = Infinity;
+    let bestScore = Infinity;
+    let bestX = x;
+    let bestY = refY ?? 0;
+    let bestZ = z;
+    const seen = new Set<number>();
 
     for (let dx = -maxCellsRadius; dx <= maxCellsRadius; dx++) {
       for (let dz = -maxCellsRadius; dz <= maxCellsRadius; dz++) {
         const ids = this.grid.get(`${cgx + dx},${cgz + dz}`);
         if (!ids) continue;
         for (const ti of ids) {
+          if (seen.has(ti)) continue;
+          seen.add(ti);
           const t = this.tris[ti];
           if (((1 << t.area) & areaMask) === 0) continue;
-          const d2 =
-            (t.centX - x) * (t.centX - x) +
-            (t.centZ - z) * (t.centZ - z) +
-            (refY !== undefined ? Math.abs(t.centY - refY) * 4 : 0);
-          if (d2 < bestD2) {
-            bestD2 = d2;
+          const cp = closestPointOnTriangleXZ(x, z, t);
+          if (!ignoreObstacles && this.isBlockedByObstacle(cp.x, cp.z, cp.y)) continue;
+          const dy = refY !== undefined ? Math.abs(cp.y - refY) : 0;
+          const score = cp.distSq + dy * dy * 0.25;
+          if (score < bestScore) {
+            bestScore = score;
             bestTri = ti;
+            bestX = cp.x;
+            bestY = cp.y;
+            bestZ = cp.z;
           }
         }
       }
     }
 
     if (bestTri < 0) return null;
-    const t = this.tris[bestTri];
-    return { triIdx: bestTri, point: new THREE.Vector3(t.centX, t.centY, t.centZ) };
+    return { triIdx: bestTri, point: new THREE.Vector3(bestX, bestY, bestZ) };
   }
 
   public samplePosition(
@@ -234,26 +376,237 @@ export class NavMeshPathfinder {
     };
   }
 
-  /**
-   * Line-of-sight walkability test across navmesh triangles (string-pulling helper).
-   */
-  public hasLineOfSight(a: THREE.Vector3, b: THREE.Vector3, areaMask = NAV_AREA_NORMAL): boolean {
-    const dist = Math.hypot(b.x - a.x, b.z - a.z);
-    const steps = Math.max(2, Math.ceil(dist / 0.45));
-    let curY = a.y;
-    for (let i = 1; i < steps; i++) {
+  private traceSegment(
+    ax: number,
+    az: number,
+    ay: number,
+    bx: number,
+    bz: number,
+    areaMask = NAV_AREA_NORMAL,
+    stepSize = 0.22
+  ): { walkable: boolean; endY: number } {
+    const dist = Math.hypot(bx - ax, bz - az);
+    const steps = Math.max(1, Math.ceil(dist / stepSize));
+    let curY = ay;
+    for (let i = 1; i <= steps; i++) {
       const t = i / steps;
-      const sx = a.x + (b.x - a.x) * t;
-      const sz = a.z + (b.z - a.z) * t;
+      const sx = ax + (bx - ax) * t;
+      const sz = az + (bz - az) * t;
       const hit = this.sampleAt(sx, sz, curY, areaMask);
-      if (!hit.inside || Math.abs(hit.y - curY) > 1.8) return false;
+      if (!hit.inside || Math.abs(hit.y - curY) > 1.25) {
+        return { walkable: false, endY: curY };
+      }
       curY = hit.y;
     }
-    return true;
+    return { walkable: true, endY: curY };
+  }
+
+  public isSegmentWalkable(
+    ax: number,
+    az: number,
+    ay: number,
+    bx: number,
+    bz: number,
+    areaMask = NAV_AREA_NORMAL,
+    stepSize = 0.22
+  ): boolean {
+    return this.traceSegment(ax, az, ay, bx, bz, areaMask, stepSize).walkable;
   }
 
   /**
-   * A* triangle pathfinding + greedy LOS string pulling. Returns smoothed waypoints in world space.
+   * Moves incrementally across the NavMesh while blocking thin-wall tunneling,
+   * carving obstacles, and out-of-bounds leakage; smoothly slides along edges.
+   */
+  public moveAlongNavMesh(
+    curPos: { x: number; y: number; z: number },
+    nextX: number,
+    nextZ: number,
+    areaMask = NAV_AREA_NORMAL
+  ): { moved: boolean; x: number; y: number; z: number } {
+    const dx = nextX - curPos.x;
+    const dz = nextZ - curPos.z;
+    const stepDist = Math.hypot(dx, dz);
+    const curHit = this.sampleAt(curPos.x, curPos.z, curPos.y, areaMask);
+
+    if (stepDist < 1e-6) {
+      return {
+        moved: false,
+        x: curPos.x,
+        y: curHit.inside ? curHit.y : curPos.y,
+        z: curPos.z,
+      };
+    }
+
+    if (curHit.inside) {
+      const fullSeg = this.traceSegment(curPos.x, curPos.z, curHit.y, nextX, nextZ, areaMask);
+      if (fullSeg.walkable) {
+        return { moved: true, x: nextX, y: fullSeg.endY, z: nextZ };
+      }
+
+      // Binary search maximal straight approach flush against edge/obstacle
+      let lo = 0;
+      let hi = 1;
+      let safeY = curHit.y;
+      for (let iter = 0; iter < 4; iter++) {
+        const mid = (lo + hi) * 0.5;
+        const probe = this.traceSegment(
+          curPos.x,
+          curPos.z,
+          curHit.y,
+          curPos.x + dx * mid,
+          curPos.z + dz * mid,
+          areaMask
+        );
+        if (probe.walkable) {
+          lo = mid;
+          safeY = probe.endY;
+        } else {
+          hi = mid;
+        }
+      }
+
+      const baseX = lo > 0.05 ? curPos.x + dx * lo : curPos.x;
+      const baseZ = lo > 0.05 ? curPos.z + dz * lo : curPos.z;
+      const baseY = lo > 0.05 ? safeY : curHit.y;
+      const remDist = Math.max(stepDist * 0.35, stepDist * (1 - lo));
+      const ux = dx / stepDist;
+      const uz = dz / stepDist;
+
+      // Tangent slide candidates ordered by alignment with desired direction
+      const dirs: Array<{ cx: number; cz: number; align: number }> = [];
+      if (Math.abs(ux) > 0.05) {
+        const sx = Math.sign(ux);
+        dirs.push({ cx: sx, cz: 0, align: Math.abs(ux) });
+      }
+      if (Math.abs(uz) > 0.05) {
+        const sz = Math.sign(uz);
+        dirs.push({ cx: 0, cz: sz, align: Math.abs(uz) });
+      }
+      for (const ang of SLIDE_ANGLES) {
+        const c = Math.cos(ang);
+        const s = Math.sin(ang);
+        const cx = ux * c - uz * s;
+        const cz = ux * s + uz * c;
+        const align = cx * ux + cz * uz;
+        if (align > 0.08) dirs.push({ cx, cz, align });
+      }
+      dirs.sort((a, b) => b.align - a.align);
+
+      for (const d of dirs) {
+        for (const frac of [1.0, 0.5]) {
+          const candX = baseX + d.cx * remDist * frac;
+          const candZ = baseZ + d.cz * remDist * frac;
+          const seg = this.traceSegment(baseX, baseZ, baseY, candX, candZ, areaMask);
+          if (seg.walkable) {
+            return { moved: true, x: candX, y: seg.endY, z: candZ };
+          }
+        }
+      }
+
+      if (lo > 0.05) {
+        return { moved: true, x: baseX, y: baseY, z: baseZ };
+      }
+      return { moved: false, x: curPos.x, y: curHit.y, z: curPos.z };
+    }
+
+    // Off-mesh recovery: only permit stepping strictly closer to nearest walkable triangle
+    const nearest = this.findNearestTriangle(curPos.x, curPos.z, curPos.y, 4, areaMask);
+    if (!nearest) {
+      return { moved: false, x: curPos.x, y: curPos.y, z: curPos.z };
+    }
+    const curD2 = (curPos.x - nearest.point.x) ** 2 + (curPos.z - nearest.point.z) ** 2;
+    const nextD2 = (nextX - nearest.point.x) ** 2 + (nextZ - nearest.point.z) ** 2;
+    if (nextD2 < curD2) {
+      const recovered = this.sampleAt(nextX, nextZ, nearest.point.y, areaMask);
+      return {
+        moved: true,
+        x: nextX,
+        y: recovered.inside ? recovered.y : THREE.MathUtils.lerp(curPos.y, nearest.point.y, 0.5),
+        z: nextZ,
+      };
+    }
+    return { moved: false, x: curPos.x, y: curPos.y, z: curPos.z };
+  }
+
+  private hasSharedPortalClearance(aIdx: number, bIdx: number): boolean {
+    const a = this.tris[aIdx];
+    const b = this.tris[bIdx];
+    const vertsA: Array<[number, number, number]> = [
+      [a.ax, a.ay, a.az],
+      [a.bx, a.by, a.bz],
+      [a.cx, a.cy, a.cz],
+    ];
+    const vertsB: Array<[number, number, number]> = [
+      [b.ax, b.ay, b.az],
+      [b.bx, b.by, b.bz],
+      [b.cx, b.cy, b.cz],
+    ];
+    const shared: Array<[number, number, number]> = [];
+    for (const va of vertsA) {
+      for (const vb of vertsB) {
+        if (Math.abs(va[0] - vb[0]) < 0.03 && Math.abs(va[2] - vb[2]) < 0.03) {
+          shared.push(va);
+          break;
+        }
+      }
+    }
+    if (shared.length < 2) {
+      const mx = (a.centX + b.centX) * 0.5;
+      const my = (a.centY + b.centY) * 0.5;
+      const mz = (a.centZ + b.centZ) * 0.5;
+      return !this.isBlockedByObstacle(mx, mz, my);
+    }
+    const p0 = shared[0];
+    const p1 = shared[1];
+    for (const t of [0.25, 0.5, 0.75]) {
+      const px = p0[0] + (p1[0] - p0[0]) * t;
+      const py = p0[1] + (p1[1] - p0[1]) * t;
+      const pz = p0[2] + (p1[2] - p0[2]) * t;
+      if (!this.isBlockedByObstacle(px, pz, py)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Line-of-sight walkability test across navmesh triangles & obstacles.
+   */
+  public hasLineOfSight(a: THREE.Vector3, b: THREE.Vector3, areaMask = NAV_AREA_NORMAL): boolean {
+    return this.isSegmentWalkable(a.x, a.z, a.y, b.x, b.z, areaMask, 0.22);
+  }
+
+  /**
+   * Finds furthest walkable point along straight line from start toward goal before hitting edge/obstacle.
+   */
+  private maxWalkablePointAlongRay(
+    start: THREE.Vector3,
+    goal: THREE.Vector3,
+    areaMask: number
+  ): THREE.Vector3 | null {
+    const startHit = this.sampleAt(start.x, start.z, start.y, areaMask);
+    if (!startHit.inside) return null;
+    const dx = goal.x - start.x;
+    const dz = goal.z - start.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.25) return null;
+
+    let bestT = 0;
+    let bestY = startHit.y;
+    const samples = Math.min(80, Math.max(8, Math.ceil(dist / 0.35)));
+    for (let i = 1; i <= samples; i++) {
+      const t = i / samples;
+      const sx = start.x + dx * t;
+      const sz = start.z + dz * t;
+      const hit = this.sampleAt(sx, sz, bestY, areaMask);
+      if (!hit.inside || Math.abs(hit.y - bestY) > 1.25) break;
+      bestT = t;
+      bestY = hit.y;
+    }
+    if (bestT <= 0) return null;
+    return new THREE.Vector3(start.x + dx * bestT, bestY, start.z + dz * bestT);
+  }
+
+  /**
+   * A* triangle pathfinding + strict LOS string pulling. Returns smoothed waypoints in world space.
    */
   public findPath(
     start: THREE.Vector3,
@@ -263,17 +616,28 @@ export class NavMeshPathfinder {
   ): THREE.Vector3[] {
     if (this.tris.length === 0) return [goal.clone()];
 
-    const startSnap = this.findNearestTriangle(start.x, start.z, start.y, 3, areaMask);
-    const goalSnap = this.findNearestTriangle(goal.x, goal.z, goal.y, 3, areaMask);
-    if (!startSnap || !goalSnap) return [goal.clone()];
+    const startSnap =
+      this.findNearestTriangle(start.x, start.z, start.y, 4, areaMask) ??
+      this.findNearestTriangle(start.x, start.z, start.y, 10, areaMask);
+    const goalSnap =
+      this.findNearestTriangle(goal.x, goal.z, goal.y, 6, areaMask) ??
+      this.findNearestTriangle(goal.x, goal.z, goal.y, 16, areaMask);
+    if (!startSnap || !goalSnap) return [];
 
     const endPt = goalSnap.point;
-    if (startSnap.triIdx === goalSnap.triIdx || this.hasLineOfSight(start, endPt, areaMask)) {
+    if (this.hasLineOfSight(start, endPt, areaMask)) {
       return [endPt];
     }
 
+    const hasActiveObstacles = this.obstacles.some((o) => o.active && o.carve);
     const startIdx = startSnap.triIdx;
     const goalIdx = goalSnap.triIdx;
+
+    if (startIdx === goalIdx) {
+      const clipped = this.maxWalkablePointAlongRay(start, endPt, areaMask);
+      return clipped ? [clipped] : [];
+    }
+
     const gScore = new Map<number, number>([[startIdx, 0]]);
     const fScore = new Map<number, number>([
       [
@@ -317,7 +681,10 @@ export class NavMeshPathfinder {
     };
 
     let reached = startIdx;
-    let bestHeuristic = Infinity;
+    let bestHeuristic = Math.hypot(
+      this.tris[startIdx].centX - endPt.x,
+      this.tris[startIdx].centZ - endPt.z
+    );
     let expansions = 0;
 
     while (heap.length > 0 && expansions < maxExpansions) {
@@ -343,6 +710,7 @@ export class NavMeshPathfinder {
         if (closed.has(nb)) continue;
         const nbTri = this.tris[nb];
         if (((1 << nbTri.area) & areaMask) === 0) continue;
+        if (hasActiveObstacles && !this.hasSharedPortalClearance(current, nb)) continue;
         const step = Math.hypot(nbTri.centX - curTri.centX, nbTri.centZ - curTri.centZ);
         const tentG = curG + step;
         if (tentG < (gScore.get(nb) ?? Infinity)) {
@@ -366,13 +734,33 @@ export class NavMeshPathfinder {
     const rawWaypoints: THREE.Vector3[] = [];
     for (const ti of triChain) {
       const t = this.tris[ti];
-      rawWaypoints.push(new THREE.Vector3(t.centX, t.centY, t.centZ));
-    }
-    if (reached === goalIdx || rawWaypoints.length === 0) {
-      rawWaypoints.push(endPt.clone());
+      if (!this.isBlockedByObstacle(t.centX, t.centZ, t.centY)) {
+        rawWaypoints.push(new THREE.Vector3(t.centX, t.centY, t.centZ));
+      }
     }
 
-    // String-pull / smooth redundant collinear triangle centers using LOS
+    if (reached === goalIdx) {
+      rawWaypoints.push(endPt.clone());
+    } else {
+      // Disconnected / obstacle-blocked target: stop strictly within reachable component
+      const stopAnchor = rawWaypoints.length > 0 ? rawWaypoints[rawWaypoints.length - 1] : start;
+      const clipped = this.maxWalkablePointAlongRay(stopAnchor, endPt, areaMask);
+      if (clipped) {
+        rawWaypoints.push(clipped);
+      } else {
+        const cp = closestPointOnTriangleXZ(endPt.x, endPt.z, this.tris[reached]);
+        if (
+          !this.isBlockedByObstacle(cp.x, cp.z, cp.y) &&
+          this.isSegmentWalkable(stopAnchor.x, stopAnchor.z, stopAnchor.y, cp.x, cp.z, areaMask)
+        ) {
+          rawWaypoints.push(new THREE.Vector3(cp.x, cp.y, cp.z));
+        }
+      }
+    }
+
+    if (rawWaypoints.length === 0) return [];
+
+    // String-pull / smooth redundant collinear triangle centers using strict LOS
     const smoothed: THREE.Vector3[] = [];
     let anchor = start.clone();
     let idxCursor = 0;

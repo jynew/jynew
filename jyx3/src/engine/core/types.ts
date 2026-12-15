@@ -42,18 +42,21 @@ export interface SceneAtmosphereOverrides {
 export interface BattleGridOverlayState {
   reachable: GridCoord[];
   castable: GridCoord[];
+  inaccessible?: GridCoord[];
   affected: GridCoord[];
   hoverCell: GridCoord | null;
 }
 
 export interface BattleVfxRequest {
   style: SkillVfxStyle | string;
+  skillName?: string;
   category?: SkillCategory;
   fromCell?: GridCoord;
   cells: GridCoord[];
   attackerUnitId?: string;
   targetUnitIds?: string[];
   behitDelayMs?: number;
+  durationMs?: number;
   isGhostShadowOn?: boolean;
   ghostShadowColor?: string;
 }
@@ -120,6 +123,7 @@ export interface WuxiaEngineCallbacks {
   onEditorPaintCell?: (coord: GridCoord) => void;
   onScreenLabels?: (labels: ScreenLabelItem[]) => void;
   onSceneLoading?: (loading: boolean, sceneName?: string) => void;
+  onBattleLoading?: (loading: boolean, battleSessionKey?: string, battleName?: string) => void;
   onBoatPrompt?: (prompt: BoatPromptInfo | null) => void;
   onBoatStateChange?: (boat: EngineWorldBoatState) => void;
   onCutsceneDone?: (cmdId: number) => void;
@@ -246,7 +250,19 @@ export interface Jyx2SceneMeta {
   } | null;
   battleCells: Array<{ gx: number; gz: number; x: number; y: number; z: number }>;
   battleSpawns: Array<{ name: string; x: number; y: number; z: number }>;
+  navObstacles?: Jyx2NavObstacleMeta[];
   navMesh: { vertices: number[]; indices: number[]; areas?: number[] } | null;
+}
+
+export interface Jyx2NavObstacleMeta {
+  nodePath: string;
+  shape: 'box' | 'capsule';
+  carve: boolean;
+  activeByDefault: boolean;
+  center: [number, number, number];
+  halfExtents: [number, number, number];
+  axisX: [number, number];
+  axisZ: [number, number];
 }
 
 export type CharacterClipKey =

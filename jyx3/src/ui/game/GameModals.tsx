@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
 import { audioEngine } from '../../assets/audioEngine';
 import {
@@ -733,6 +733,8 @@ export const BagModal: React.FC<{
   const [tab, setTab] = useState<BagTab>(onSelectForEvent ? 'quest' : 'all');
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
 
+  const activeActionRef = useRef<(() => void) | null>(null);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
@@ -748,6 +750,11 @@ export const BagModal: React.FC<{
           const idx = BAG_TABS.indexOf(cur);
           return BAG_TABS[(idx + 1) % BAG_TABS.length];
         });
+      } else if (e.key === ' ' || e.key === 'Enter') {
+        if (activeActionRef.current) {
+          e.preventDefault();
+          activeActionRef.current();
+        }
       }
     };
     window.addEventListener('keydown', onKey);
@@ -792,6 +799,13 @@ export const BagModal: React.FC<{
       activeItem.type === 'weapon' ||
       activeItem.type === 'armor' ||
       activeItem.type === 'manual');
+  activeActionRef.current =
+    canUse && activeItem
+      ? () => {
+          if (onSelectForEvent) onSelectForEvent(activeItem.id);
+          else useOrEquipInventoryItem(activeItem.id, targetIdx);
+        }
+      : null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/88 p-3 md:p-6">
@@ -1010,6 +1024,38 @@ export const ShopModal: React.FC = () => {
   const { activeShopId, activeMod, runtime, buyShopItem, closeShop } = useGameStore();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [qtyMap, setQtyMap] = useState<Record<string, number>>({});
+  const shopActionRef = useRef<{
+    move: (delta: number) => void;
+    adjustQty: (delta: number) => void;
+    buy: () => void;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!activeShopId) return;
+    const onKey = (e: KeyboardEvent) => {
+      const act = shopActionRef.current;
+      if (!act) return;
+      const k = e.key.toLowerCase();
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        act.move(-1);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        act.move(1);
+      } else if (k === 'q' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        act.adjustQty(-1);
+      } else if (k === 'e' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        act.adjustQty(1);
+      } else if (e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        act.buy();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeShopId]);
 
   if (!activeShopId || !runtime) return null;
   const shop = activeMod.shops.find((s) => s.id === activeShopId);
@@ -1034,6 +1080,24 @@ export const ShopModal: React.FC = () => {
   const handleBuySelected = () => {
     if (!selectedEntry || !canAfford) return;
     buyShopItem(shop.id, selectedEntry.itemId, qty);
+  };
+
+  shopActionRef.current = {
+    move: (delta) => {
+      if (shop.items.length === 0) return;
+      const curIdx = selectedEntry ? shop.items.findIndex((i) => i.itemId === selectedEntry.itemId) : 0;
+      const nextIdx = (Math.max(0, curIdx) + delta + shop.items.length) % shop.items.length;
+      setSelectedId(shop.items[nextIdx].itemId);
+    },
+    adjustQty: (delta) => {
+      if (!selectedEntry || selectedRemaining <= 0) return;
+      const maxQ = Number.isFinite(selectedRemaining) ? Math.max(1, selectedRemaining) : 99;
+      setQtyMap((m) => ({
+        ...m,
+        [selectedEntry.itemId]: Math.max(1, Math.min(maxQ, qty + delta)),
+      }));
+    },
+    buy: handleBuySelected,
   };
 
   return (

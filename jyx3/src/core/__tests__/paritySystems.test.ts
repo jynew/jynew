@@ -32,7 +32,7 @@ describe('paritySystems — Audio, Chest, Ownership, Castration, Shop & Lua APIs
     }
   });
 
-  it('unlocks chest open animation only on iEv===-1 for unlocked chests and does NOT hide on canPass===0', async () => {
+  it('unlocks chest open animation dynamically on useItemEventId===-1 and never blocks input or emits stop_timeline', async () => {
     const mod: ModPackage = structuredClone(SAMPLE_MOD);
     const s0 = mod.scenes.find((s) => s.id === mod.startSceneId)!;
     s0.chests = [
@@ -44,6 +44,7 @@ describe('paritySystems — Audio, Chest, Ownership, Castration, Shop & Lua APIs
         items: [],
         silver: 0,
         eventId: 'lua:500',
+        useItemEventId: 'lua:-1',
         eventIndex: 2,
         chestId: 'uuid_box_1',
         displayType: 'setOpened',
@@ -58,6 +59,7 @@ describe('paritySystems — Audio, Chest, Ownership, Castration, Shop & Lua APIs
         items: [],
         silver: 0,
         eventId: 'lua:501',
+        useItemEventId: 'lua:502',
         eventIndex: 3,
         chestId: 'uuid_box_2',
         displayType: 'setOpened',
@@ -67,7 +69,8 @@ describe('paritySystems — Audio, Chest, Ownership, Castration, Shop & Lua APIs
     ];
     mod.luaScripts = {
       '500': 'ModifyEvent(-2, -2, 0, -2, -1, -1, -1, -2, -2, -2, -2, -2, -2); AddItem(144, 1);',
-      '501': 'ModifyEvent(-2, -2, 0, -2, -1, -1, -1, -2, -2, -2, -2, -2, -2);',
+      '501': 'ModifyEvent(-2, -2, 0, -2, -1, -2, -1, -2, -2, -2, -2, -2, -2);',
+      '502': 'ModifyEvent(-2, -2, 0, -2, -1, -1, -1, -2, -2, -2, -2, -2, -2);',
     };
 
     useGameStore.getState().setActiveMod(mod);
@@ -75,18 +78,28 @@ describe('paritySystems — Audio, Chest, Ownership, Castration, Shop & Lua APIs
 
     await useGameStore.getState().interactWithTarget({ kind: 'chest', id: 'c_unlocked' });
     let st = useGameStore.getState();
+    expect(st.isEventBlockingInput).toBe(false);
     expect(st.runtime?.openedChests).toContain('c_unlocked');
     expect(st.runtime?.openedChestIds).toContain('uuid_box_1');
     expect(st.cutsceneQueue.some((c) => c.type === 'open_chest' && c.prefabKey === 'Box_1')).toBe(
       true
     );
+    expect(st.cutsceneQueue.some((c) => c.type === 'stop_timeline')).toBe(false);
     // canPass === 0 must not hide the chest entity
     expect(st.runtime?.hiddenEntities).not.toContain('c_unlocked');
 
-    // Locked chest should NOT auto-enqueue open animation on iEv===-1 without explicit open
+    // Locked chest still keeping useItemEventId=502 must NOT open visually when iEv===-1 & uEv===-2
     await useGameStore.getState().interactWithTarget({ kind: 'chest', id: 'c_locked' });
     st = useGameStore.getState();
     expect(st.runtime?.openedChestIds).not.toContain('uuid_box_2');
+
+    // Unlocking c_locked by setting uEv=-1 opens it dynamically even if static isLocked was true
+    await useGameStore.getState().interactWithTarget({ kind: 'chest', id: 'c_locked' }, 'key_1');
+    st = useGameStore.getState();
+    expect(st.runtime?.openedChestIds).toContain('uuid_box_2');
+    expect(st.cutsceneQueue.some((c) => c.type === 'open_chest' && c.prefabKey === 'Box_2')).toBe(
+      true
+    );
   });
 
   it('verifies Fixed Lua APIs: JudgeScenePic, Add3EventNum/CheckEventCount/Judge14BooksPlaced, ReplaceSceneObject, FixMapObject, CheckBookAndRepute, Dead', async () => {
@@ -304,5 +317,66 @@ describe('paritySystems — Audio, Chest, Ownership, Castration, Shop & Lua APIs
       stubHost
     );
     expect(called).toEqual(['wait:0.5', 'cam:Dynamic/Target', 'cam:player']);
+  });
+
+  it('handles ReplaceSceneObject parent folders, TransportWei Dynamic/ keys, and npc_enter dynamic enter events', async () => {
+    const mod: ModPackage = structuredClone(SAMPLE_MOD);
+    const s0 = mod.scenes.find((s) => s.id === mod.startSceneId)!;
+    const s1 = mod.scenes.find((s) => s.id !== mod.startSceneId)!;
+    s0.npcs.push({
+      id: 'npc_group_child',
+      characterId: mod.protagonistId,
+      position: { x: 0, y: 0, z: 0 },
+      rotY: 0,
+      interactRadius: 2.8,
+      eventIndex: 12,
+      hiddenByDefault: true,
+      targetNodePaths: ['Level/NPC/正派NPC/NPC1'],
+    });
+    s0.npcs.push({
+      id: 'npc_dyn_enter',
+      characterId: mod.protagonistId,
+      position: { x: 3, y: 0, z: 3 },
+      rotY: 0,
+      interactRadius: 2.8,
+      eventIndex: 15,
+      hiddenByDefault: false,
+      enterEventId: 'lua:710',
+    });
+    s0.portals.push({
+      id: 'portal_wei',
+      label: '去下个场景',
+      position: { x: 5, y: 0, z: 5 },
+      radius: 2.6,
+      targetSceneId: s1.id,
+      extraCommand: 'TransportWei',
+    });
+    mod.luaScripts = {
+      '710': 'SetFlag("npc_enter_ok", "1"); ModifyEvent(-2, -2, -2, -2, -2, -2, -1, -2, -2, -2, -2, -2, -2);',
+      '711': 'jyx2_ReplaceSceneObject("", "NPC/正派NPC", "1");',
+      '712': 'jyx2_ReplaceSceneObject("", "NPC/正派NPC", "0");',
+    };
+
+    useGameStore.getState().setActiveMod(mod);
+    useGameStore.getState().startNewGame();
+
+    await useGameStore.getState().runEventById('lua:711');
+    let rt = useGameStore.getState().runtime!;
+    expect(rt.hiddenEntities).toContain('show:npc_group_child');
+
+    await useGameStore.getState().runEventById('lua:712');
+    rt = useGameStore.getState().runtime!;
+    expect(rt.hiddenEntities).toContain('npc_group_child');
+
+    await useGameStore.getState().triggerSceneEventById('npc_enter:npc_dyn_enter');
+    rt = useGameStore.getState().runtime!;
+    expect(rt.flags.npc_enter_ok).toBe('1');
+    expect(rt.eventOverrides[`${s0.id}:15`]?.enterEventId).toBe('-1');
+
+    await useGameStore.getState().interactWithTarget({ kind: 'portal', id: 'portal_wei' });
+    rt = useGameStore.getState().runtime!;
+    const weiKeys = Object.keys(rt.sceneObjectStates).filter((k) => k.endsWith(':Dynamic/韦小宝'));
+    expect(weiKeys.length).toBe(5);
+    expect(weiKeys.filter((k) => rt.sceneObjectStates[k])).toHaveLength(1);
   });
 });

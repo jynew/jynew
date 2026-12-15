@@ -390,6 +390,53 @@ function decodeUnityUnicode(raw: string): string {
   );
 }
 
+function readGlbHiddenPaths(glbPath: string): Set<string> {
+  const hidden = new Set<string>();
+  if (!fs.existsSync(glbPath)) return hidden;
+  try {
+    const buf = fs.readFileSync(glbPath);
+    if (buf.length < 20) return hidden;
+    const jsonLen = buf.readUInt32LE(12);
+    const json = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8')) as {
+      nodes?: Array<{
+        name?: string;
+        children?: number[];
+        extras?: { hiddenByDefault?: boolean };
+      }>;
+    };
+    const nodes = json.nodes ?? [];
+    const parents = new Map<number, number>();
+    for (let i = 0; i < nodes.length; i++) {
+      for (const c of nodes[i].children ?? []) {
+        parents.set(c, i);
+      }
+    }
+    const getPath = (idx: number): string => {
+      const parts: string[] = [];
+      let cur: number | undefined = idx;
+      let guard = 0;
+      while (cur !== undefined && guard++ < 64) {
+        const nm = nodes[cur]?.name;
+        if (nm) parts.unshift(nm);
+        cur = parents.get(cur);
+      }
+      return parts.join('/');
+    };
+    for (let i = 0; i < nodes.length; i++) {
+      if (nodes[i]?.extras?.hiddenByDefault === true) {
+        const full = getPath(i);
+        if (full) {
+          hidden.add(full);
+          hidden.add(full.replace(/^Level\//, ''));
+        }
+      }
+    }
+  } catch {
+    // Ignore malformed GLB files
+  }
+  return hidden;
+}
+
 interface ParsedUnityScene {
   events: Array<{
     eventIndex: number;
@@ -408,15 +455,19 @@ interface ParsedUnityScene {
     x: number;
     y: number;
     z: number;
+    isActive: boolean;
+    nodePath: string;
   }>;
+  shadowOnlyNodePaths: string[];
 }
 
 function parseUnitySceneFile(filePath: string): ParsedUnityScene {
-  if (!fs.existsSync(filePath)) return { events: [], teleportors: [] };
+  if (!fs.existsSync(filePath)) return { events: [], teleportors: [], shadowOnlyNodePaths: [] };
   const text = fs.readFileSync(filePath, 'utf-8');
   const docs = text.split(/^--- !u!/m);
 
   const gameObjects = new Map<string, string>();
+  const gameObjectActive = new Map<string, boolean>();
   const transforms = new Map<
     string,
     {
@@ -431,6 +482,8 @@ function parseUnitySceneFile(filePath: string): ParsedUnityScene {
     guid: string;
     body: string;
   }> = [];
+  const shadowOnlyRendererGoIds: string[] = [];
+  const shadowOnlyPrefabs: Array<{ parentTfId: string; name: string }> = [];
 
   for (const doc of docs) {
     const headerMatch = /^(\d+) &(-?\d+)/.exec(doc);
@@ -445,6 +498,8 @@ function parseUnitySceneFile(filePath: string): ParsedUnityScene {
         name = decodeUnityUnicode(name.slice(1, -1));
       }
       gameObjects.set(fileId, name);
+      const activeMatch = /\n\s*m_IsActive:\s*(\d+)/.exec(doc);
+      gameObjectActive.set(fileId, activeMatch ? activeMatch[1] !== '0' : true);
     } else if (typeId === '4') {
       const goMatch = /m_GameObject:\s*\{fileID:\s*(-?\d+)/.exec(doc);
       const posMatch =
@@ -461,6 +516,23 @@ function parseUnitySceneFile(filePath: string): ParsedUnityScene {
         : { x: 0, y: 0, z: 0 };
       transforms.set(fileId, { goId, fatherId, pos });
       if (goId) goToTransform.set(goId, fileId);
+    } else if (typeId === '23') {
+      if (/\n\s*m_CastShadows:\s*3\b/.test(doc) && !/\n\s*m_Enabled:\s*0\b/.test(doc)) {
+        const goMatch = /m_GameObject:\s*\{fileID:\s*(-?\d+)/.exec(doc);
+        if (goMatch) shadowOnlyRendererGoIds.push(goMatch[1]);
+      }
+    } else if (typeId === '1001') {
+      if (/propertyPath:\s*m_CastShadows\r?\n\s*value:\s*3\b/.test(doc)) {
+        const parentMatch = /m_TransformParent:\s*\{fileID:\s*(-?\d+)/.exec(doc);
+        const nameMatch = /propertyPath:\s*m_Name\r?\n\s*value:\s*([^\r\n]+)/.exec(doc);
+        let name = (nameMatch?.[1] ?? '').trim();
+        if (name.startsWith('"') && name.endsWith('"')) {
+          name = decodeUnityUnicode(name.slice(1, -1));
+        }
+        if (name) {
+          shadowOnlyPrefabs.push({ parentTfId: parentMatch?.[1] ?? '0', name });
+        }
+      }
     } else if (typeId === '114') {
       const guidMatch = /m_Script:\s*\{fileID:\s*\d+,\s*guid:\s*([a-f0-9]+)/.exec(doc);
       if (!guidMatch) continue;
@@ -496,6 +568,35 @@ function parseUnitySceneFile(filePath: string): ParsedUnityScene {
     };
     worldPosCache.set(tfId, res);
     return res;
+  };
+
+  const getNodePath = (tfId: string | undefined): string => {
+    const parts: string[] = [];
+    let cur = tfId;
+    let depth = 0;
+    while (cur && cur !== '0' && depth++ < 32) {
+      const tf = transforms.get(cur);
+      if (!tf) break;
+      const nm = gameObjects.get(tf.goId);
+      if (nm) parts.unshift(nm);
+      cur = tf.fatherId;
+    }
+    return parts.join('/');
+  };
+
+  const isActiveInHierarchy = (goId: string): boolean => {
+    let curGoId: string | undefined = goId;
+    let depth = 0;
+    while (curGoId && depth++ < 32) {
+      if (gameObjectActive.get(curGoId) === false) return false;
+      const tfId = goToTransform.get(curGoId);
+      if (!tfId) break;
+      const tf = transforms.get(tfId);
+      if (!tf || !tf.fatherId || tf.fatherId === '0') break;
+      const parentTf = transforms.get(tf.fatherId);
+      curGoId = parentTf?.goId;
+    }
+    return true;
   };
 
   const events: ParsedUnityScene['events'] = [];
@@ -535,11 +636,25 @@ function parseUnitySceneFile(filePath: string): ParsedUnityScene {
         x: Number(pos.x.toFixed(2)),
         y: Number(pos.y.toFixed(2)),
         z: Number(pos.z.toFixed(2)),
+        isActive: isActiveInHierarchy(b.goId),
+        nodePath: tfId ? getNodePath(tfId) : goName,
       });
     }
   }
 
-  return { events, teleportors };
+  const shadowOnlySet = new Set<string>();
+  for (const goId of shadowOnlyRendererGoIds) {
+    if (!isActiveInHierarchy(goId)) continue;
+    const p = getNodePath(goToTransform.get(goId));
+    if (p) shadowOnlySet.add(p);
+  }
+  for (const pf of shadowOnlyPrefabs) {
+    const parentPath = getNodePath(pf.parentTfId);
+    const fullPath = parentPath ? `${parentPath}/${pf.name}` : pf.name;
+    if (fullPath) shadowOnlySet.add(fullPath);
+  }
+
+  return { events, teleportors, shadowOnlyNodePaths: Array.from(shadowOnlySet) };
 }
 
 function inferTheme(name: string, sceneFile: string, isWorld: boolean): SceneTheme {
@@ -905,7 +1020,7 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
       castRange: Math.min(15, lv0.castRange),
       coverSize: Math.min(8, lv0.coverSize),
       mpCost: Math.max(0, Number(sk.MpCost ?? 0)),
-      tiliCost: 5,
+      tiliCost: dmgType === 2 || dmgType === 3 ? 2 : dmgType === 4 ? 4 : 3,
       basePower: Math.max(0, lv0.power),
       levelBonus: Math.max(5, Math.round((lv9.power - lv0.power) / 9)),
       poisonPower: Math.max(0, Number(sk.Poison ?? 0)),
@@ -1153,6 +1268,16 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
     if (hasReal3d) real3dScenesCount += 1;
 
     const unityPath = path.join(mapsDir, `${sceneFile}.unity`);
+    const glbDiskPath = path.join(PUBLIC_3D_ASSETS, 'scenes', modKey, `${sceneFile}.glb`);
+    const glbHiddenPaths = readGlbHiddenPaths(glbDiskPath);
+    const isTargetHiddenInGlb = (paths?: string[]): boolean => {
+      if (!paths || paths.length === 0 || glbHiddenPaths.size === 0) return false;
+      return paths.every((p) => {
+        const cleanP = p.replace(/^Level\//, '');
+        return glbHiddenPaths.has(p) || glbHiddenPaths.has(cleanP) || glbHiddenPaths.has(`Level/${cleanP}`);
+      });
+    };
+    const unityParsedForPortals = fs.existsSync(unityPath) ? parseUnitySceneFile(unityPath) : null;
     const parsed = exportedMeta
       ? {
           events: exportedMeta.events.map((ev) => ({
@@ -1167,26 +1292,56 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
             radius: ev.radius,
             targetNodePaths: ev.targetNodePaths ?? [],
           })),
-          teleportors: exportedMeta.portals.map((tp) => ({
-            name: tp.name,
-            buttonText: tp.label || '离开',
-            transportTriggerName: tp.transportTriggerName || '',
-            extraCommand: tp.extraCommand || '',
-            x: tp.x,
-            y: tp.y,
-            z: tp.z,
-            radius: tp.radius,
-            targetNodePaths: tp.targetNodePaths ?? [],
-          })),
-        }
-      : parseUnitySceneFile(unityPath).events.length > 0 || parseUnitySceneFile(unityPath).teleportors.length > 0
-        ? (() => {
-            const p = parseUnitySceneFile(unityPath);
+          teleportors: exportedMeta.portals.map((tp) => {
+            let matchedUnityTp: ParsedUnityScene['teleportors'][number] | undefined;
+            if (unityParsedForPortals?.teleportors.length) {
+              const sameName = unityParsedForPortals.teleportors.filter((utp) => utp.name === tp.name);
+              if (sameName.length === 1) {
+                matchedUnityTp = sameName[0];
+              } else {
+                let bestD = Infinity;
+                for (const utp of sameName) {
+                  const d = Math.min(
+                    Math.hypot(utp.x - tp.x, utp.z - tp.z),
+                    Math.hypot(-utp.x - tp.x, utp.z - tp.z)
+                  );
+                  if (d < 2.5 && d < bestD) {
+                    bestD = d;
+                    matchedUnityTp = utp;
+                  }
+                }
+              }
+            }
             return {
-              events: p.events.map((ev) => ({ ...ev, radius: 2.8, targetNodePaths: [] as string[] })),
-              teleportors: p.teleportors.map((tp) => ({ ...tp, radius: 2.6, extraCommand: '', targetNodePaths: [] as string[] })),
+              name: tp.name,
+              buttonText: tp.label || '离开',
+              transportTriggerName: tp.transportTriggerName || '',
+              extraCommand: tp.extraCommand || '',
+              x: tp.x,
+              y: tp.y,
+              z: tp.z,
+              radius: tp.radius,
+              targetNodePaths: tp.targetNodePaths ?? [],
+              isActive: matchedUnityTp ? matchedUnityTp.isActive : true,
+              nodePath: matchedUnityTp?.nodePath || undefined,
             };
-          })()
+          }),
+        }
+      : unityParsedForPortals &&
+          (unityParsedForPortals.events.length > 0 || unityParsedForPortals.teleportors.length > 0)
+        ? {
+            events: unityParsedForPortals.events.map((ev) => ({
+              ...ev,
+              radius: 2.8,
+              targetNodePaths: [] as string[],
+            })),
+            teleportors: unityParsedForPortals.teleportors.map((tp) => ({
+              ...tp,
+              radius: 2.6,
+              extraCommand: '',
+              targetNodePaths: [] as string[],
+            })),
+          }
         : { events: [], teleportors: [] };
 
     // Fallback coordinate normalization only used when .meta.json wasn't exported
@@ -1325,7 +1480,7 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
           eventIndex: ev.eventIndex >= 0 ? ev.eventIndex : undefined,
           entityKind: info.kind,
           interactRadius: ev.radius || 2.8,
-          hiddenByDefault: false,
+          hiddenByDefault: isTargetHiddenInGlb(ev.targetNodePaths),
           embeddedInScene: hasReal3d,
           targetNodePaths: ev.targetNodePaths,
         });
@@ -1419,6 +1574,8 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
         enterCondition: Number(destMap?.EnterCondition ?? 0),
         extraCommand: tp.extraCommand || undefined,
         targetNodePaths: tp.targetNodePaths?.length ? tp.targetNodePaths : undefined,
+        hiddenByDefault: tp.isActive === false ? true : undefined,
+        nodePath: tp.nodePath || undefined,
       });
     }
 
@@ -1531,6 +1688,9 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
       isWorldMap: isWorld,
       hasPointLight: tags.includes('POINTLIGHT') || undefined,
       noNavAgent: tags.includes('NONAVAGENT') || undefined,
+      shadowOnlyNodePaths: unityParsedForPortals?.shadowOnlyNodePaths?.length
+        ? unityParsedForPortals.shadowOnlyNodePaths
+        : undefined,
       theme,
       groundSize: Math.min(320, spanGround),
       bgmId:
@@ -1578,6 +1738,18 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
       .filter((id) => id >= 0 && charSet.has(String(id)))
       .map((id) => ({ characterId: String(id) }));
 
+    const battleUnityCandidates = battleMapName
+      ? [
+          path.join(modDir, 'Maps', 'BattlesMaps', `${battleMapName}.unity`),
+          path.join(mapsDir, `${battleMapName}.unity`),
+          path.join(modDir, 'Maps', `${battleMapName}.unity`),
+        ]
+      : [];
+    const battleUnityPath = battleUnityCandidates.find((p) => fs.existsSync(p));
+    const battleShadowOnly = battleUnityPath
+      ? parseUnitySceneFile(battleUnityPath).shadowOnlyNodePaths
+      : [];
+
     return {
       id: String(idNum),
       name: String(b.Name ?? `战斗${idNum}`),
@@ -1588,6 +1760,7 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
       battleSceneMetaUrl: hasBattle3d
         ? `/assets/jyx2-3d/scenes/${modKey}/${battleMapName}.meta.json`
         : undefined,
+      shadowOnlyNodePaths: battleShadowOnly.length > 0 ? battleShadowOnly : undefined,
       bgmId: String(b.Music ?? 5),
       canRetreat: true,
       maxPartySize: 6,
