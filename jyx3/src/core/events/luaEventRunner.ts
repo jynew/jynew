@@ -109,6 +109,11 @@ export interface Jyx2LuaBridgeHost {
   askSoftStar: () => Promise<void>;
   checkBookAndRepute: () => boolean;
   dead: () => void;
+  setRoleFace?: (dir: number) => void;
+  playTimeline?: (name: string, playMode: number, isMovePlayer: boolean, tagRole: string) => void;
+  stopTimeline?: (name: string) => void;
+  movePlayer?: (targetName: string, parentPath?: string) => void;
+  switchRoleAnimation?: (rolePath: string, animPath: string) => void;
 }
 
 let sharedFactory: LuaFactory | null = null;
@@ -159,7 +164,27 @@ export async function runJyx2LuaScript(
     lua.global.set('__backToMainMenu', () => host.backToMainMenu());
     lua.global.set('__playMusic', (id: number) => host.playMusic(Number(id)));
     lua.global.set('__playWave', (id: number) => host.playWave(Number(id)));
-    lua.global.set('__waitSec', (sec: number) => host.waitSeconds(Number(sec ?? 0.3)));
+    let timelineSpeed = 1.0;
+    lua.global.set('__setTimelineSpeed', (spd: number) => {
+      timelineSpeed = Math.max(0.25, Math.min(10, Number(spd) || 1));
+    });
+    lua.global.set('__waitSec', (sec: number) =>
+      host.waitSeconds(Math.max(0.05, Number(sec ?? 0.3) / timelineSpeed))
+    );
+    lua.global.set('__setRoleFace', (dir: number) => host.setRoleFace?.(Number(dir ?? 0)));
+    lua.global.set('__playTimeline', (n: string, m: number, mv: boolean, r: string) =>
+      host.playTimeline?.(String(n ?? ''), Number(m ?? 0), Boolean(mv), String(r ?? ''))
+    );
+    lua.global.set('__playTimelineSimple', (n: string, _hp: boolean, r: string) =>
+      host.playTimeline?.(String(n ?? ''), 0, false, String(r ?? ''))
+    );
+    lua.global.set('__stopTimeline', (n: string) => host.stopTimeline?.(String(n ?? '')));
+    lua.global.set('__movePlayer', (t: string, p: string) =>
+      host.movePlayer?.(String(t ?? ''), String(p ?? ''))
+    );
+    lua.global.set('__switchRoleAnim', (rp: string, ap: string) =>
+      host.switchRoleAnimation?.(String(rp ?? ''), String(ap ?? ''))
+    );
 
     lua.global.set('__addItem', (id: number, cnt: number, hint: boolean) =>
       host.addItem(Number(id), Number(cnt ?? 1), Boolean(hint))
@@ -439,16 +464,16 @@ export async function runJyx2LuaScript(
       function GetCurrentEventID() return __getEventId() end
       function GetImbalancedRandomInt(a, b) return math.random(a or 1, b or 100) end
       function jyx2_FixMapObject() end
-      function jyx2_MovePlayer() end
+      function jyx2_MovePlayer(t, p) __movePlayer(t or "", p or "") end
       function jyx2_CameraFollow() end
       function jyx2_CameraFollowPlayer() end
       function jyx2_WalkFromTo() end
-      function jyx2_SwitchRoleAnimation() end
-      function jyx2_StopTimeline() end
-      function jyx2_SetTimelineSpeed() end
-      function jyx2_PlayTimelineSimple() end
-      function jyx2_PlayTimeline() end
-      function SetRoleFace() end
+      function jyx2_SwitchRoleAnimation(rp, ap) __switchRoleAnim(rp or "", ap or "") end
+      function jyx2_StopTimeline(n) __stopTimeline(n or "") end
+      function jyx2_SetTimelineSpeed(s) __setTimelineSpeed(s or 1) end
+      function jyx2_PlayTimelineSimple(n, hp, r) __playTimelineSimple(n or "", hp or false, r or "") end
+      function jyx2_PlayTimeline(n, m, mv, r) __playTimeline(n or "", m or 0, mv or false, r or "") end
+      function SetRoleFace(d) __setRoleFace(d or 0) end
       function SetScenceMap() end
       function ChangeScencePic() end
       function PlayAnimation() end

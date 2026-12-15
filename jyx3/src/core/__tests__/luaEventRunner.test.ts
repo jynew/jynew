@@ -144,4 +144,38 @@ describe('luaEventRunner executing real jyx2 ka*.lua scripts', () => {
     expect(stub.joined).toContain(1);
     expect(stub.getEthics()).toBe(53);
   });
+
+  it('executes ka691.lua (opening cutscene) with scaled timeline wait, RoleFace, and PlayTimeline cues', async () => {
+    const ka691Path = path.resolve(process.cwd(), '../jyx2/Assets/Mods/JYX2/Lua/ka691.lua');
+    const ka691 = fs.readFileSync(ka691Path, 'utf-8');
+    const waits: number[] = [];
+    const timelines: string[] = [];
+    const faces: number[] = [];
+    let stoppedCount = 0;
+
+    const base = createStubLuaHost();
+    const host: Jyx2LuaBridgeHost = {
+      ...base.host,
+      waitSeconds: async (sec) => {
+        waits.push(sec);
+      },
+      setRoleFace: (dir) => {
+        faces.push(dir);
+      },
+      playTimeline: (name) => {
+        timelines.push(name);
+      },
+      stopTimeline: () => {
+        stoppedCount++;
+      },
+    };
+
+    await runJyx2LuaScript(ka691, host);
+    expect(base.talks.length).toBeGreaterThanOrEqual(20);
+    expect(faces).toEqual([1, 0]);
+    expect(timelines.length).toBe(7);
+    expect(stoppedCount).toBe(7);
+    // jyx2_SetTimelineSpeed(3) must divide Wait(10) to ~3.33s, NOT 10s
+    expect(waits.every((w) => w < 4)).toBe(true);
+  });
 });

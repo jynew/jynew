@@ -86,6 +86,11 @@ export class WuxiaEngine {
   private highlightedRestore: Array<() => void> = [];
   private highlightedUniforms: Array<{ value: number }> = [];
 
+  private activeCutscene: {
+    lookAround?: { baseRotY: number; timer: number };
+    bounceNode?: { node: THREE.Object3D; baseY: number; timer: number; duration: number };
+  } = {};
+
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -173,7 +178,95 @@ export class WuxiaEngine {
     if (blocked) {
       this.isLmbDown = false;
       this.isRmbDown = false;
-      this.player.stopMovement();
+      this.player.stopMovement(true);
+    }
+  }
+
+  public setPlayerFacing(dir: number): void {
+    // Original jyx2 SetRoleFace(0..3)
+    const angles = [0, -Math.PI / 2, Math.PI, Math.PI / 2];
+    const targetRot = angles[((dir % 4) + 4) % 4] ?? 0;
+    this.player.setTargetRotY(targetRot);
+  }
+
+  public playCutsceneTimeline(name: string, tagRole?: string): void {
+    if (this.activeCutscene.bounceNode) {
+      this.activeCutscene.bounceNode.node.position.y = this.activeCutscene.bounceNode.baseY;
+    }
+    this.activeCutscene.lookAround = undefined;
+    this.activeCutscene.bounceNode = undefined;
+
+    if (tagRole && this.composedScene) {
+      const clean = tagRole.replace(/^Level\//, '');
+      const node =
+        this.composedScene.nodeByPath.get(tagRole) ??
+        this.composedScene.nodeByPath.get(`Level/${clean}`);
+      if (node) {
+        this.activeCutscene.bounceNode = {
+          node,
+          baseY: node.position.y,
+          timer: 0,
+          duration: 1.5,
+        };
+      }
+    }
+
+    if (name.includes('打招呼') || name.includes('跳起')) {
+      this.player.playCutsceneAnim('idle');
+    } else if (name.includes('迷惑') || name.includes('四处观察') || name.includes('Around')) {
+      this.activeCutscene.lookAround = { baseRotY: this.player.rotY, timer: 0 };
+      this.player.playCutsceneAnim('bigmap_idle2');
+    } else if (name.includes('转身')) {
+      const doll =
+        this.composedScene?.nodeByPath.get('Level/Bake/Static/Others/Doll_1') ??
+        this.composedScene?.nodeByPath.get('Bake/Static/Others/Doll_1');
+      if (doll) {
+        const wp = new THREE.Vector3();
+        doll.getWorldPosition(wp);
+        this.player.lookAtPoint(wp);
+      } else {
+        this.player.setTargetRotY(this.player.rotY + Math.PI);
+      }
+      this.player.playCutsceneAnim('idle');
+    } else if (name.includes('醒来') || name.includes('苏醒') || name.includes('站起')) {
+      this.player.playCutsceneAnim('bigmap_idle1');
+    } else if (name.includes('晕倒') || name.includes('自戕')) {
+      this.player.playCutsceneAnim('die', true);
+    } else if (name.includes('演练') || name.includes('拔金蛇剑')) {
+      this.player.playCutsceneAnim('sword_attack', true);
+    } else if (name.includes('降龙十八掌') || name.includes('鳄鱼')) {
+      this.player.playCutsceneAnim('attack', true);
+    } else if (name.includes('喝酒') || name.includes('挖坟')) {
+      this.player.playCutsceneAnim('use_item', true);
+    } else {
+      this.player.playCutsceneAnim('bigmap_idle1');
+    }
+  }
+
+  public stopCutsceneTimeline(): void {
+    if (this.activeCutscene.bounceNode) {
+      this.activeCutscene.bounceNode.node.position.y = this.activeCutscene.bounceNode.baseY;
+    }
+    this.activeCutscene = {};
+    this.player.clearCutsceneAnim();
+  }
+
+  public movePlayerToNamedNode(targetName: string): void {
+    if (!targetName || !this.composedScene) return;
+    const spawn = this.composedScene.meta?.spawns.find(
+      (s) => s.name === targetName || s.name.includes(targetName)
+    );
+    if (spawn) {
+      this.player.setPosition({ x: spawn.x, y: spawn.y, z: spawn.z, rotY: spawn.rotY });
+      return;
+    }
+    for (const [p, node] of this.composedScene.nodeByPath.entries()) {
+      if (p.endsWith(`/${targetName}`) || p === targetName) {
+        const wp = new THREE.Vector3();
+        node.getWorldPosition(wp);
+        this.player.setPosition({ x: wp.x, y: wp.y, z: wp.z });
+        return;
+      }
     }
   }
 
@@ -319,13 +412,9 @@ export class WuxiaEngine {
           }
         }
 
-        if (sceneDef.theme === 'night_inn' || sceneDef.theme === 'altar' || !sceneDef.isWorldMap) {
-          const ppl = new THREE.PointLight(
-            0xffc794,
-            sceneDef.theme === 'night_inn' || sceneDef.theme === 'altar' ? 1.5 : 0.75,
-            5.0,
-            1.5
-          );
+        // Only attach a subtle warm lantern point light on dark night/altar scenes
+        if (sceneDef.theme === 'night_inn' || sceneDef.theme === 'altar') {
+          const ppl = new THREE.PointLight(0xffc794, 1.35, 5.5, 1.5);
           this.worldGroup.add(ppl);
           this.player.attachPointLight(ppl);
         }
@@ -478,6 +567,7 @@ export class WuxiaEngine {
   }
 
   private clearWorld(): void {
+    this.stopCutsceneTimeline();
     this.clearTargetHighlight();
     this.editor.clearSelectionVisual();
     this.editor.alignmentGrid = null;
@@ -842,6 +932,22 @@ export class WuxiaEngine {
           ? { moved: false, yawDelta: 0 }
           : this.player.update(dt, elapsed, this.currentSceneDef, this.cameraRig.yaw);
         if (this.inputBlocked) {
+          if (this.activeCutscene.lookAround) {
+            this.activeCutscene.lookAround.timer += dt;
+            const sway = Math.sin(this.activeCutscene.lookAround.timer * 3.1) * 0.65;
+            this.player.setTargetRotY(this.activeCutscene.lookAround.baseRotY + sway);
+          }
+          if (this.activeCutscene.bounceNode) {
+            const b = this.activeCutscene.bounceNode;
+            b.timer += dt;
+            if (b.timer < b.duration) {
+              const hop = Math.abs(Math.sin(b.timer * Math.PI * 3.2)) * 0.35;
+              b.node.position.y = b.baseY + hop;
+            } else {
+              b.node.position.y = b.baseY;
+              this.activeCutscene.bounceNode = undefined;
+            }
+          }
           this.player.gltfHandleUpdateOnly(dt);
         }
         this.cameraRig.updateExplore(dt, this.player.pos, res.yawDelta);
@@ -1040,15 +1146,19 @@ export class WuxiaEngine {
         : null
     );
 
-    for (const trig of this.currentSceneDef.triggers) {
-      if (!trig.autoTrigger) continue;
-      if (trig.once && this.triggeredOnce.has(trig.id)) continue;
-      if (
-        Math.hypot(this.player.pos.x - trig.position.x, this.player.pos.z - trig.position.z) <=
-        trig.radius
-      ) {
-        this.triggeredOnce.add(trig.id);
-        this.callbacks.onTriggerEnter?.(trig.id);
+    // Don't start GLB scene triggers until the 3D scene GLB finishes composing
+    const sceneReady = !this.currentSceneDef.sceneGltfUrl || Boolean(this.composedScene);
+    if (sceneReady) {
+      for (const trig of this.currentSceneDef.triggers) {
+        if (!trig.autoTrigger) continue;
+        if (trig.once && this.triggeredOnce.has(trig.id)) continue;
+        if (
+          Math.hypot(this.player.pos.x - trig.position.x, this.player.pos.z - trig.position.z) <=
+          trig.radius
+        ) {
+          this.triggeredOnce.add(trig.id);
+          this.callbacks.onTriggerEnter?.(trig.id);
+        }
       }
     }
   }

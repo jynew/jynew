@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { ModelStyle, PropKind } from '../../core/schema/modSchema';
-import { patchStylizedWuxiaPBR } from './NativeMaterialSystem';
+import { patchStylizedWuxiaLambert } from './NativeMaterialSystem';
 import { createNativeWaterMaterial } from './NativeWaterSystem';
 
 export interface CharacterRig {
@@ -29,15 +29,13 @@ const STYLE_PALETTE: Record<
 function pbrMat(
   color: number,
   opts: { roughness?: number; metalness?: number; emissive?: number; emissiveIntensity?: number } = {}
-): THREE.MeshStandardMaterial {
-  const m = new THREE.MeshStandardMaterial({
+): THREE.MeshLambertMaterial {
+  const m = new THREE.MeshLambertMaterial({
     color,
-    roughness: opts.roughness ?? 0.78,
-    metalness: opts.metalness ?? 0.05,
     emissive: opts.emissive ?? 0x000000,
     emissiveIntensity: opts.emissiveIntensity ?? 1.0,
   });
-  patchStylizedWuxiaPBR(m, { wrap: 0.4, toonBlend: 0.35, rimStrength: 0.16 });
+  patchStylizedWuxiaLambert(m, { wrap: 0.28, brightness: 0.94 });
   return m;
 }
 

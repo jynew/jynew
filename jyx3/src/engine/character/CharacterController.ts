@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { SceneDef } from '../../core/schema/modSchema';
-import type { AnimatedCharacterHandle } from '../core/types';
+import type { AnimatedCharacterHandle, CharacterClipKey } from '../core/types';
 import { createCharacterRig, type CharacterRig } from '../pipeline/WuxiaPrefabs';
 import { loadNativeCharacter } from './CharacterAnimator';
 import { NavMeshPathfinder } from './NavMeshPathfinder';
@@ -28,6 +28,7 @@ export class CharacterController {
   private virtualInput = { x: 0, y: 0 };
   private bigMapIdleTimer = 0;
   private playingBigMapIdle = false;
+  private cutsceneAnim: CharacterClipKey | null = null;
 
   private raycaster = new THREE.Raycaster();
   private floorTarget: THREE.Object3D | null = null;
@@ -48,6 +49,7 @@ export class CharacterController {
     this.wasOnNavMesh = false;
     this.bigMapIdleTimer = 0;
     this.playingBigMapIdle = false;
+    this.cutsceneAnim = null;
     this.navPointerTimer = 0;
     this.onArriveCallback = undefined;
     this.arriveThreshold = 0.28;
@@ -91,6 +93,9 @@ export class CharacterController {
           handle.group.visible = opts.visible;
           this.worldGroup.add(handle.group);
           if (this.fallbackRig) this.fallbackRig.group.visible = false;
+          if (this.cutsceneAnim) {
+            handle.play(this.cutsceneAnim, this.cutsceneAnim === 'die');
+          }
         })
         .catch(() => {
           if (this.fallbackRig) this.fallbackRig.group.visible = opts.visible;
@@ -132,7 +137,19 @@ export class CharacterController {
     }
   }
 
-  public stopMovement(): void {
+  public playCutsceneAnim(clip: CharacterClipKey, loopOnce = false): void {
+    this.cutsceneAnim = clip;
+    this.playingBigMapIdle = false;
+    this.gltfHandle?.play(clip, loopOnce);
+  }
+
+  public clearCutsceneAnim(): void {
+    this.cutsceneAnim = null;
+    this.playingBigMapIdle = false;
+    this.gltfHandle?.play('idle');
+  }
+
+  public stopMovement(preserveCutscene = false): void {
     this.keysPressed.clear();
     this.virtualInput = { x: 0, y: 0 };
     this.waypoints = [];
@@ -140,7 +157,9 @@ export class CharacterController {
     this.onArriveCallback = undefined;
     this.arriveThreshold = 0.28;
     if (this.destRing) this.destRing.visible = false;
-    this.gltfHandle?.play('idle');
+    if (!preserveCutscene && !this.cutsceneAnim) {
+      this.gltfHandle?.play('idle');
+    }
   }
 
   public getForwardDir(): THREE.Vector3 {
@@ -277,7 +296,19 @@ export class CharacterController {
   }
 
   public gltfHandleUpdateOnly(dt: number): void {
+    const angleDiff = Math.atan2(
+      Math.sin(this.targetRotY - this.rotY),
+      Math.cos(this.targetRotY - this.rotY)
+    );
+    if (Math.abs(angleDiff) > 0.005) {
+      this.rotY += angleDiff * Math.min(1, dt * 8);
+      this.syncTransform();
+    }
     this.gltfHandle?.update(dt);
+  }
+
+  public setTargetRotY(rotY: number): void {
+    this.targetRotY = rotY;
   }
 
   public syncTransform(): void {
@@ -403,19 +434,19 @@ export class CharacterController {
         this.fallbackRig.rightArm.rotation.x = swing * 0.7;
       }
     } else {
-      if (sceneDef.isWorldMap && !this.playingBigMapIdle && this.gltfHandle) {
+      if (!this.cutsceneAnim && !this.playingBigMapIdle && this.gltfHandle) {
         this.bigMapIdleTimer += dt;
-        if (this.bigMapIdleTimer > 7.0) {
+        if (this.bigMapIdleTimer > 6.5) {
           this.bigMapIdleTimer = 0;
           this.playingBigMapIdle = true;
           const variant = Math.random() < 0.5 ? 'bigmap_idle1' : 'bigmap_idle2';
           this.gltfHandle.play(variant, true, () => {
             this.playingBigMapIdle = false;
-            this.gltfHandle?.play('idle');
+            if (!this.cutsceneAnim) this.gltfHandle?.play('idle');
           });
         }
       }
-      if (!this.playingBigMapIdle) {
+      if (!this.cutsceneAnim && !this.playingBigMapIdle) {
         this.gltfHandle?.play('idle');
       }
       if (this.fallbackRig) {

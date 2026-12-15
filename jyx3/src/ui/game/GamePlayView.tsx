@@ -44,6 +44,8 @@ export const GamePlayView: React.FC = () => {
     activeShopId,
     ending,
     isEventRunning,
+    cutsceneWaitActive,
+    cutsceneCommand,
     battleUi,
     pendingVfx,
     lastMovePath,
@@ -53,6 +55,7 @@ export const GamePlayView: React.FC = () => {
     returnToEditorAfterTest,
     toasts,
     updatePlayerPos,
+    skipCutsceneWait,
     interactWithTarget,
     triggerSceneEventById,
     teleportToScene,
@@ -181,12 +184,33 @@ export const GamePlayView: React.FC = () => {
     rendererRef.current?.setInputBlocked(blocked);
   }, [dialogue, activeShopId, ending, modal, isEventRunning]);
 
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    if (!renderer || !cutsceneCommand) return;
+    if (cutsceneCommand.type === 'face' && cutsceneCommand.dir !== undefined) {
+      renderer.setPlayerFacing(cutsceneCommand.dir);
+    } else if (cutsceneCommand.type === 'timeline' && cutsceneCommand.name) {
+      renderer.playCutsceneTimeline(cutsceneCommand.name, cutsceneCommand.tagRole);
+    } else if (cutsceneCommand.type === 'stop_timeline') {
+      renderer.stopCutsceneTimeline();
+    } else if (cutsceneCommand.type === 'move' && cutsceneCommand.targetName) {
+      renderer.movePlayerToNamedNode(cutsceneCommand.targetName);
+    }
+  }, [cutsceneCommand]);
+
   // Original jyx2 PC keyboard bindings (RewiredInputManager.prefab: Space/Enter, F, C, B, Escape)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       const st = useGameStore.getState();
+      if (st.cutsceneWaitActive && !st.dialogue) {
+        if (e.key === ' ' || e.key === 'Enter' || e.key === 'Escape') {
+          e.preventDefault();
+          skipCutsceneWait();
+        }
+        return;
+      }
       if (st.dialogue || st.ending) return;
 
       const k = e.key.toLowerCase();
@@ -643,6 +667,18 @@ export const GamePlayView: React.FC = () => {
 
       {battle && (
         <BattleHUD hoverCell={hoverCell} onCancelOrUndo={handleBattleCancelOrUndo} />
+      )}
+
+      {/* Cutscene Wait Skip Overlay (allows instant click/Space skip during Timeline pauses) */}
+      {cutsceneWaitActive && !dialogue && (
+        <div
+          onClick={skipCutsceneWait}
+          className="fixed inset-0 z-30 flex cursor-pointer items-end justify-center pb-6"
+        >
+          <div className="jyx2-frame-sm jyx2-font px-5 py-1.5 text-sm tracking-wider text-[#FFDB00]">
+            剧情演出中… 点击或按空格键继续
+          </div>
+        </div>
       )}
 
       {/* Toast Stack (framed with jyx2 image-kuangjy) */}

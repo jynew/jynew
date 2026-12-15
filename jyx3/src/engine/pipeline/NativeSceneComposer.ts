@@ -12,7 +12,7 @@ import { THEME_PRESETS } from './EnvironmentRig';
 import {
   applyNativeWuxiaMaterials,
   createMaterialAnimationContext,
-  patchStylizedWuxiaPBR,
+  patchStylizedWuxiaLambert,
 } from './NativeMaterialSystem';
 import {
   buildSeamlessTerrainSkirt,
@@ -152,12 +152,10 @@ export async function composeNativeScene(
     // Custom MOD scene without an exported Unity GLB: full Three.js Native terrain + skirt + prefabs
     const size = sceneDef.groundSize || 64;
     const groundGeo = new THREE.PlaneGeometry(size, size, 32, 32);
-    const groundMat = new THREE.MeshStandardMaterial({
+    const groundMat = new THREE.MeshLambertMaterial({
       map: getTerrainTexture(sceneDef.theme),
-      roughness: 0.92,
-      metalness: 0.02,
     });
-    patchStylizedWuxiaPBR(groundMat, { wrap: 0.28, toonBlend: 0.16 });
+    patchStylizedWuxiaLambert(groundMat, { wrap: 0.25, brightness: 0.94 });
     terrainMesh = new THREE.Mesh(groundGeo, groundMat);
     terrainMesh.name = 'CustomSceneTerrain';
     terrainMesh.rotation.x = -Math.PI / 2;

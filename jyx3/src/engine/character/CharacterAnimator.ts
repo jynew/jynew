@@ -85,6 +85,7 @@ export async function loadNativeCharacter(
 
   let mixer: THREE.AnimationMixer | null = null;
   const actions: AnimatedCharacterHandle['actions'] = {};
+  const allActions: THREE.AnimationAction[] = [];
   let finishCb: (() => void) | undefined;
 
   if (loaded.animations.length > 0) {
@@ -92,6 +93,7 @@ export async function loadNativeCharacter(
     for (const clip of loaded.animations) {
       const lower = clip.name.toLowerCase();
       const action = mixer.clipAction(clip);
+      allActions.push(action);
       if (lower === 'bigmapidle1') actions.bigmap_idle1 = action;
       else if (lower === 'bigmapidle2') actions.bigmap_idle2 = action;
       else if (lower === 'battleidle') actions.battle_idle = action;
@@ -168,17 +170,20 @@ export async function loadNativeCharacter(
       if (!target) return;
       if (handle.currentAnim === name && !loopOnce) return;
 
-      const prevKey = (handle.currentAnim === 'run' ? 'walk' : handle.currentAnim) as keyof typeof actions;
-      const prev = actions[prevKey];
+      for (const a of allActions) {
+        if (a !== target && a.isRunning()) {
+          a.fadeOut(0.14);
+        }
+      }
       finishCb = loopOnce ? onFinished : undefined;
+      target.enabled = true;
+      target.stopFading();
+      target.setEffectiveWeight(1.0);
       target.reset();
       target.setLoop(loopOnce ? THREE.LoopOnce : THREE.LoopRepeat, loopOnce ? 1 : Infinity);
       target.clampWhenFinished = loopOnce;
       target.timeScale = name === 'run' ? 1.38 : 1.0;
-      target.fadeIn(0.18).play();
-      if (prev && prev !== target) {
-        prev.fadeOut(0.18);
-      }
+      target.fadeIn(0.14).play();
       handle.currentAnim = name;
     },
     update(dt: number) {

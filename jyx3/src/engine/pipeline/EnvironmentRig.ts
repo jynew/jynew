@@ -431,10 +431,12 @@ export class EnvironmentRig {
         this.sunDir.copy(uVec.normalize());
       }
       this.sunLight.color.set(unityPrimary.color || preset.sunColor);
-      this.sunLight.intensity = Math.min(1.65, Math.max(0.85, unityPrimary.intensity * 1.15));
+      this.sunLight.intensity = preset.isNight
+        ? Math.min(1.25, Math.max(0.75, unityPrimary.intensity))
+        : Math.min(2.15, Math.max(1.45, unityPrimary.intensity * 1.48));
     } else {
       this.sunLight.color.set(preset.sunColor);
-      this.sunLight.intensity = preset.sunIntensity;
+      this.sunLight.intensity = preset.isNight ? 1.0 : Math.max(1.55, preset.sunIntensity * 1.1);
     }
 
     if (unitySecondary) {
@@ -448,7 +450,7 @@ export class EnvironmentRig {
         this.fillLight.position.copy(sVec);
       }
       this.fillLight.color.set(unitySecondary.color || '#dae5ff');
-      this.fillLight.intensity = Math.min(0.65, Math.max(0.2, unitySecondary.intensity * 0.65));
+      this.fillLight.intensity = Math.min(0.65, Math.max(0.2, unitySecondary.intensity * 0.72));
     } else {
       this.fillLight.position.set(-28, 22, -24);
       this.fillLight.color.set(preset.skyColor);
@@ -495,10 +497,15 @@ export class EnvironmentRig {
     domeMat.uniforms.uSkyHorizon.value.set(preset.skyColor);
     domeMat.uniforms.uGround.value.set(preset.groundColor);
 
-    const envTarget = this.core.pmrem.fromScene(this.skyScene, 0.04);
-    this.core.setEnvironmentTarget(envTarget);
-    // Keep subtle IBL bounce so matte wood/stone/cloth never wash out silvery-grey
-    this.core.scene.environmentIntensity = preset.isNight ? 0.14 : 0.12;
+    // Matte Lambert scene needs zero PMREM specular reflection in daytime
+    if (preset.isNight) {
+      const envTarget = this.core.pmrem.fromScene(this.skyScene, 0.04);
+      this.core.setEnvironmentTarget(envTarget);
+      this.core.scene.environmentIntensity = 0.14;
+    } else {
+      this.core.setEnvironmentTarget(null);
+      this.core.scene.environmentIntensity = 0.0;
+    }
 
     // Respect original Unity fog setting — NO milky foreground haze on courtyard/indoor maps!
     if (this.overrides.fogDensity !== undefined) {
@@ -522,8 +529,8 @@ export class EnvironmentRig {
       this.core.scene.fog = null;
     }
 
-    this.core.setExposure(this.overrides.exposure ?? (preset.isNight ? 0.96 : 1.0));
-    this.post.setDefaultBloomStrength(preset.isNight ? 0.08 : 0.0);
+    this.core.setExposure(this.overrides.exposure ?? (preset.isNight ? 0.94 : 0.96));
+    this.post.setDefaultBloomStrength(preset.isNight ? 0.06 : 0.0);
     this.post.setBloomStrength(this.overrides.bloomStrength);
     this.post.setColorGrade({
       tint: preset.gradeTint,

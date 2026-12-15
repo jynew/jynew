@@ -166,7 +166,8 @@ export class PostProcessingPipeline {
   }
 
   public render(): void {
-    if (this.quality === 'low' && this.customBloomStrength === null) {
+    // Use native MSAA forward rendering directly whenever Bloom is off (crisp smooth edges, zero grading sharpening)
+    if (!this.bloomPass.enabled) {
       this.core.renderer.render(this.core.scene, this.core.camera);
       return;
     }

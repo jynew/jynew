@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { loadCachedTexture } from '../core/AssetCache';
 import type { GraphicsQuality, Jyx2TerrainSplatMeta } from '../core/types';
 import {
-  patchStylizedWuxiaPBR,
+  patchStylizedWuxiaLambert,
   type NativeShaderUniformRef,
 } from './NativeMaterialSystem';
 
@@ -40,15 +40,13 @@ export function upgradeTerrainMaterial(
 
   const prevMat = terrainMesh.material as THREE.MeshStandardMaterial;
   const map = prevMat?.map ?? layerMaps[0];
-  const mat = new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshLambertMaterial({
     name: prevMat?.name || 'Jyx3NativeTerrain',
     map,
-    roughness: 0.94,
-    metalness: 0.0,
     side: THREE.FrontSide,
   });
 
-  patchStylizedWuxiaPBR(mat, { wrap: 0.22, toonBlend: 0.14, rimStrength: 0.03 });
+  patchStylizedWuxiaLambert(mat, { wrap: 0.22, brightness: 0.94 });
   const baseCompile = mat.onBeforeCompile;
   mat.customProgramCacheKey = () => `jyx3:terrain_splat_${count}`;
   mat.onBeforeCompile = (shader, renderer) => {
@@ -105,9 +103,7 @@ uniform float uLayerCount;
     if ( uLayerCount > 7.5 ) splatRgb += texture2D( uLayer7, vMapUv * uRepeats[7] ).rgb * w1.a;
   }
   vec3 finalRgb = wSum > 0.01 ? ( splatRgb / wSum ) : texture2D( map, vMapUv ).rgb;
-  // Subtle micro-grain detail for closeup fidelity
-  float micro = 0.94 + 0.06 * sin( vMapUv.x * 920.0 ) * cos( vMapUv.y * 920.0 );
-  diffuseColor.rgb *= finalRgb * micro;
+  diffuseColor.rgb *= finalRgb;
 #endif
 `
       );
@@ -211,13 +207,11 @@ export function buildSeamlessTerrainSkirt(
   geo.setIndex(indices);
   geo.computeVertexNormals();
 
-  const mat = new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshLambertMaterial({
     vertexColors: true,
-    roughness: 0.98,
-    metalness: 0.0,
     side: THREE.DoubleSide,
   });
-  patchStylizedWuxiaPBR(mat, { wrap: 0.25, toonBlend: 0.08, rimStrength: 0.0 });
+  patchStylizedWuxiaLambert(mat, { wrap: 0.25, brightness: 0.92 });
 
   const skirt = new THREE.Mesh(geo, mat);
   skirt.name = 'NativeTerrainSkirt';
@@ -349,17 +343,14 @@ export function scatterInstancedMeadowGrass(
   if (matrices.length === 0) return null;
 
   const geo = createGrassTuftGeometry();
-  const mat = new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshLambertMaterial({
     color: new THREE.Color(tintHex),
     vertexColors: true,
-    roughness: 0.98,
-    metalness: 0.0,
     side: THREE.DoubleSide,
   });
-  patchStylizedWuxiaPBR(mat, {
-    wrap: 0.4,
-    toonBlend: 0.15,
-    rimStrength: 0.0,
+  patchStylizedWuxiaLambert(mat, {
+    wrap: 0.38,
+    brightness: 0.94,
     windSway: true,
     onUniforms: (refs) => onShaderCreated?.(mat, refs),
   });

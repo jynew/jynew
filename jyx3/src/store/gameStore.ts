@@ -172,6 +172,15 @@ interface GameStoreState {
   shopResolve: (() => void) | null;
   ending: EndingState | null;
   isEventRunning: boolean;
+  cutsceneWaitActive: boolean;
+  cutsceneCommand: {
+    id: number;
+    type: 'face' | 'timeline' | 'stop_timeline' | 'move';
+    dir?: number;
+    name?: string;
+    tagRole?: string;
+    targetName?: string;
+  } | null;
   screenDark: boolean;
   screenVignette: boolean;
   toasts: ToastMessage[];
@@ -186,6 +195,7 @@ interface GameStoreState {
   toggleAudio: () => void;
   setGraphicsQuality: (quality: GraphicsQuality) => void;
   pushToast: (text: string, tone?: 'info' | 'success' | 'warn') => void;
+  skipCutsceneWait: () => void;
   runDebugCommand: (rawCmd: string) => Promise<boolean>;
 
   startNewGame: (
@@ -238,6 +248,7 @@ interface GameStoreState {
 }
 
 let battlePromiseResolver: ((outcome: 'victory' | 'defeat' | 'retreated') => void) | null = null;
+let cutsceneWaitResolver: (() => void) | null = null;
 const loadedBuiltinCache = new Map<string, ModPackage>();
 
 function cloneMod(mod: ModPackage): ModPackage {
@@ -288,6 +299,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   shopResolve: null,
   ending: null,
   isEventRunning: false,
+  cutsceneWaitActive: false,
+  cutsceneCommand: null,
   screenDark: false,
   screenVignette: false,
   toasts: [],
@@ -362,6 +375,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       // Ignore storage restriction
     }
     set({ graphicsQuality: quality });
+  },
+
+  skipCutsceneWait: () => {
+    const fn = cutsceneWaitResolver;
+    cutsceneWaitResolver = null;
+    set({ cutsceneWaitActive: false });
+    fn?.();
   },
 
   runDebugCommand: async (rawCmd) => {
@@ -451,9 +471,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       },
     });
 
-    // If start scene has an auto-enter trigger (like SAMPLE's 0.lua), run it cleanly
+    // Only auto-run enter triggers immediately on non-GLB scenes (GLB scenes trigger after 3D compose completes)
     const enterTrig = scene?.triggers[0];
-    if (enterTrig && enterTrig.autoTrigger) {
+    if (enterTrig && enterTrig.autoTrigger && !scene?.sceneGltfUrl) {
       setTimeout(() => {
         void get().triggerSceneEventById(enterTrig.id);
       }, 450);
@@ -462,6 +482,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   exitToTitle: () => {
     battlePromiseResolver = null;
+    cutsceneWaitResolver?.();
+    cutsceneWaitResolver = null;
     const mod = get().activeMod;
     audioEngine.playBgm(mod.jyx2Meta?.titleMusicId ?? 'title');
     set({
@@ -911,7 +933,58 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         playMusic: (id) => audioEngine.playBgm(String(id)),
         playWave: (id) => audioEngine.playWave(id),
         waitSeconds: async (sec) => {
-          await new Promise((r) => setTimeout(r, Math.max(50, sec * 1000)));
+          const ms = Math.round(Math.min(1.5, Math.max(0.08, sec)) * 1000);
+          set({ cutsceneWaitActive: true });
+          await new Promise<void>((resolve) => {
+            let done = false;
+            const finish = () => {
+              if (done) return;
+              done = true;
+              clearTimeout(timer);
+              if (cutsceneWaitResolver === finish) cutsceneWaitResolver = null;
+              set({ cutsceneWaitActive: false });
+              resolve();
+            };
+            cutsceneWaitResolver = finish;
+            const timer = setTimeout(finish, ms);
+          });
+        },
+        setRoleFace: (dir) => {
+          set({
+            cutsceneCommand: {
+              id: Date.now() + Math.random(),
+              type: 'face',
+              dir,
+            },
+          });
+        },
+        playTimeline: (name, _playMode, _isMovePlayer, tagRole) => {
+          set({
+            cutsceneCommand: {
+              id: Date.now() + Math.random(),
+              type: 'timeline',
+              name,
+              tagRole,
+            },
+          });
+        },
+        stopTimeline: (name) => {
+          set({
+            cutsceneCommand: {
+              id: Date.now() + Math.random(),
+              type: 'stop_timeline',
+              name,
+            },
+          });
+        },
+        movePlayer: (targetName) => {
+          set({
+            cutsceneCommand: {
+              id: Date.now() + Math.random(),
+              type: 'move',
+              targetName,
+            },
+          });
         },
         addItem: (itemId, count, showHint) => {
           const sid = String(itemId);
@@ -1335,7 +1408,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       } catch (err) {
         get().pushToast(`剧情脚本异常: ${(err as Error).message}`, 'warn');
       } finally {
-        set({ isEventRunning: false, dialogue: null, screenDark: false });
+        cutsceneWaitResolver?.();
+        cutsceneWaitResolver = null;
+        set({
+          isEventRunning: false,
+          cutsceneWaitActive: false,
+          cutsceneCommand: { id: Date.now() + Math.random(), type: 'stop_timeline' },
+          dialogue: null,
+          screenDark: false,
+        });
       }
       return;
     }
