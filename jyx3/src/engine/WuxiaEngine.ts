@@ -29,7 +29,10 @@ import type {
 } from './core/types';
 import { SceneEditorController } from './editor/SceneEditorController';
 import { EnvironmentRig } from './pipeline/EnvironmentRig';
-import { updateSceneTexturesAnisotropy } from './pipeline/NativeMaterialSystem';
+import {
+  createOutlineMaterial,
+  updateSceneTexturesAnisotropy,
+} from './pipeline/NativeMaterialSystem';
 import {
   buildScenePropObject,
   composeNativeScene,
@@ -100,7 +103,7 @@ export class WuxiaEngine {
 
   private highlightedKey: string | null = null;
   private highlightedRestore: Array<() => void> = [];
-  private highlightedUniforms: Array<{ value: number }> = [];
+  private highlightedOutlineTargets: Array<{ mat: THREE.MeshBasicMaterial; baseNdc: number }> = [];
 
   private activeCutscene: {
     lookAround?: { baseRotY: number; timer: number };
@@ -454,9 +457,8 @@ export class WuxiaEngine {
         entry.obj.visible = isEditor ? true : !hidden;
         const paths = this.entityTargetPaths.get(key);
         if (paths && this.composedScene) {
-          for (const p of paths) {
-            const node = this.composedScene.nodeByPath.get(p);
-            if (node) node.visible = isEditor ? true : !hidden;
+          for (const node of this.resolveTargetNodes(paths, entry.obj.position)) {
+            node.visible = isEditor ? true : !hidden;
           }
         }
       } else if (entry.kind === 'chest') {
@@ -739,6 +741,7 @@ export class WuxiaEngine {
       new THREE.MeshBasicMaterial({ visible: false })
     );
     collider.position.y = 1.1;
+    collider.userData.isInteractProxy = true;
     g.add(collider);
 
     const ring = new THREE.Mesh(
@@ -753,15 +756,16 @@ export class WuxiaEngine {
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.08;
     ring.visible = this.mode === 'editor';
+    ring.userData.isInteractProxy = true;
     this.interactProxyRings.push(ring);
     g.add(ring);
     return g;
   }
 
   private registerEntity(kind: EditorEntityKind, id: string, obj: THREE.Object3D): void {
-    obj.userData = { entityKind: kind, entityId: id };
+    obj.userData = { ...obj.userData, entityKind: kind, entityId: id };
     obj.traverse((c) => {
-      c.userData = { entityKind: kind, entityId: id };
+      c.userData = { ...c.userData, entityKind: kind, entityId: id };
     });
     this.worldGroup.add(obj);
     this.entityObjects.set(`${kind}:${id}`, { kind, id, obj });
@@ -1359,9 +1363,15 @@ export class WuxiaEngine {
             rotY: this.player.rotY,
           });
         }
-        if (this.highlightedUniforms.length > 0) {
-          const pulse = 0.72 + 0.28 * Math.sin(elapsed * 5.2);
-          for (const u of this.highlightedUniforms) u.value = pulse;
+        if (this.highlightedOutlineTargets.length > 0) {
+          const wave = 0.5 + 0.5 * Math.sin(elapsed * 5.2);
+          for (const item of this.highlightedOutlineTargets) {
+            const ndc = item.baseNdc * (0.9 + 0.2 * wave);
+            item.mat.userData._targetOutlineNDC = ndc;
+            const uNdc = item.mat.userData._uOutlineNDC as { value: number } | undefined;
+            if (uNdc) uNdc.value = ndc;
+            item.mat.color.setRGB(1.0, 0.12 + 0.14 * wave, 0.08 + 0.08 * wave);
+          }
         }
         this.nearCooldown += dt;
         if (!this.inputBlocked && this.nearCooldown > 0.12) {
@@ -1399,10 +1409,54 @@ export class WuxiaEngine {
     tick();
   }
 
+  private resolveTargetNodes(paths: string[], refPos?: THREE.Vector3): THREE.Object3D[] {
+    if (!this.composedScene || paths.length === 0) return [];
+    const result: THREE.Object3D[] = [];
+    const box = new THREE.Box3();
+    const center = new THREE.Vector3();
+
+    for (const p of paths) {
+      const candidates =
+        this.composedScene.findNodesByUnityPath?.(p) ??
+        this.composedScene.nodesByPath?.get(p);
+      if (!candidates || candidates.length === 0) {
+        const single = this.composedScene.nodeByPath.get(p);
+        if (single) result.push(single);
+        continue;
+      }
+      if (candidates.length === 1 || !refPos) {
+        if (candidates.length === 1) result.push(candidates[0]);
+        else result.push(...candidates);
+        continue;
+      }
+
+      let best = candidates[0];
+      let bestDistSq = Infinity;
+      for (const c of candidates) {
+        c.updateWorldMatrix(true, true);
+        box.setFromObject(c);
+        if (!box.isEmpty()) {
+          box.getCenter(center);
+        } else {
+          c.getWorldPosition(center);
+        }
+        const dx = center.x - refPos.x;
+        const dz = center.z - refPos.z;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < bestDistSq) {
+          bestDistSq = distSq;
+          best = c;
+        }
+      }
+      result.push(best);
+    }
+    return result;
+  }
+
   private clearTargetHighlight(): void {
     for (const fn of this.highlightedRestore) fn();
     this.highlightedRestore = [];
-    this.highlightedUniforms = [];
+    this.highlightedOutlineTargets = [];
     this.highlightedKey = null;
   }
 
@@ -1412,44 +1466,81 @@ export class WuxiaEngine {
     if (!key) return;
     this.highlightedKey = key;
 
-    const roots: THREE.Object3D[] = [];
-    const paths = this.entityTargetPaths.get(key);
-    if (paths && this.composedScene) {
-      for (const p of paths) {
-        const node = this.composedScene.nodeByPath.get(p);
-        if (node) roots.push(node);
-      }
-    }
     const ent = this.entityObjects.get(key);
+    const paths = this.entityTargetPaths.get(key);
+    const roots =
+      paths && this.composedScene ? this.resolveTargetNodes(paths, ent?.obj.position) : [];
     if (ent && roots.length === 0) roots.push(ent.obj);
 
-    const seenMats = new Set<THREE.Material>();
+    const seenMeshes = new Set<THREE.Mesh>();
     for (const root of roots) {
       root.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
-        if (!mesh.isMesh || mesh.userData?.isJyx2Outline) return;
+        if (
+          !mesh.isMesh ||
+          !mesh.visible ||
+          mesh.userData?.isJyx2Outline ||
+          mesh.userData?.isInteractProxy ||
+          seenMeshes.has(mesh)
+        ) {
+          return;
+        }
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        for (const m of mats) {
-          if (!m || !m.visible || seenMats.has(m)) continue;
-          seenMats.add(m);
-          const uHighlight = (m as THREE.Material & { userData?: Record<string, unknown> })
-            .userData?._uHighlight as { value: number } | undefined;
-          if (uHighlight) {
-            this.highlightedUniforms.push(uHighlight);
-            this.highlightedRestore.push(() => {
-              uHighlight.value = 0.0;
-            });
-          } else if ('emissive' in m && m.emissive instanceof THREE.Color) {
-            const std = m as THREE.MeshStandardMaterial;
-            const prevCol = std.emissive.clone();
-            const prevInt = std.emissiveIntensity;
-            std.emissive.setRGB(0.75, 0.16, 0.12);
-            std.emissiveIntensity = 1.0;
-            this.highlightedRestore.push(() => {
-              std.emissive.copy(prevCol);
-              std.emissiveIntensity = prevInt;
-            });
+        if (!mats.some((m) => m && m.visible)) return;
+        seenMeshes.add(mesh);
+
+        const existingOutline = mesh.userData?._jyx2OutlineMesh as THREE.Mesh | undefined;
+        if (existingOutline && existingOutline.material instanceof THREE.MeshBasicMaterial) {
+          const outMat = existingOutline.material;
+          const prevColor = outMat.color.clone();
+          const prevTone = outMat.toneMapped;
+          const prevVisible = existingOutline.visible;
+          const prevNdc = Number(
+            outMat.userData._targetOutlineNDC ?? outMat.userData._baseOutlineNDC ?? 0.002
+          );
+          const hlNdc = Math.max(prevNdc * 2.6, 0.0048);
+
+          existingOutline.visible = true;
+          outMat.color.setHex(0xff2418);
+          outMat.toneMapped = false;
+          outMat.userData._targetOutlineNDC = hlNdc;
+          const uNdc = outMat.userData._uOutlineNDC as { value: number } | undefined;
+          if (uNdc) uNdc.value = hlNdc;
+
+          this.highlightedOutlineTargets.push({ mat: outMat, baseNdc: hlNdc });
+          this.highlightedRestore.push(() => {
+            existingOutline.visible = prevVisible;
+            outMat.color.copy(prevColor);
+            outMat.toneMapped = prevTone;
+            outMat.userData._targetOutlineNDC = prevNdc;
+            const uRestore = outMat.userData._uOutlineNDC as { value: number } | undefined;
+            if (uRestore) uRestore.value = prevNdc;
+          });
+        } else if (mesh.parent && mesh.geometry) {
+          const skinned = mesh as THREE.SkinnedMesh;
+          const isSkinned = Boolean(skinned.isSkinnedMesh && skinned.skeleton);
+          const tmpMat = createOutlineMaterial('#ff2418', 0.0048);
+          tmpMat.toneMapped = false;
+          const tmpOut = isSkinned
+            ? new THREE.SkinnedMesh(mesh.geometry, tmpMat)
+            : new THREE.Mesh(mesh.geometry, tmpMat);
+          if (isSkinned && tmpOut instanceof THREE.SkinnedMesh) {
+            tmpOut.bind(skinned.skeleton, skinned.bindMatrix);
           }
+          tmpOut.name = `${mesh.name}_HighlightOutline`;
+          tmpOut.position.copy(mesh.position);
+          tmpOut.rotation.copy(mesh.rotation);
+          tmpOut.scale.copy(mesh.scale);
+          tmpOut.castShadow = false;
+          tmpOut.receiveShadow = false;
+          tmpOut.userData = { isJyx2Outline: true, isTempHighlightOutline: true };
+          mesh.parent.add(tmpOut);
+
+          this.highlightedOutlineTargets.push({ mat: tmpMat, baseNdc: 0.0048 });
+          this.highlightedRestore.push(() => {
+            tmpOut.parent?.remove(tmpOut);
+            tmpMat.dispose();
+          });
         }
       });
     }

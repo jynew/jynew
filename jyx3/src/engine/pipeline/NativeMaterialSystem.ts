@@ -508,7 +508,7 @@ function createLightbeamMaterial(
  * 1:1 port of MKToonOutlineOnlyBase.cginc aspect-corrected NDC ink outline extrusion
  * (consistent pixel stroke width horizontally & vertically on 16:9 viewports + SkinnedMesh support).
  */
-function createOutlineMaterial(
+export function createOutlineMaterial(
   colorHex: string,
   ndcWidth: number
 ): THREE.MeshBasicMaterial {
@@ -521,9 +521,14 @@ function createOutlineMaterial(
     depthWrite: true,
     fog: true,
   });
+  mat.userData._baseOutlineNDC = ndcWidth;
+  mat.userData._targetOutlineNDC = ndcWidth;
   mat.customProgramCacheKey = () => `jyx3:outline_ndc_v2`;
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uOutlineNDC = { value: ndcWidth };
+    shader.uniforms.uOutlineNDC = {
+      value: Number(mat.userData._targetOutlineNDC ?? ndcWidth),
+    };
+    mat.userData._uOutlineNDC = shader.uniforms.uOutlineNDC;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -915,7 +920,8 @@ export function applyNativeWuxiaMaterials(
     outObj.scale.copy(t.mesh.scale);
     outObj.castShadow = false;
     outObj.receiveShadow = false;
-    outObj.userData = { isJyx2Outline: true };
+    outObj.userData = { isJyx2Outline: true, outlineForUuid: t.mesh.uuid };
+    t.mesh.userData._jyx2OutlineMesh = outObj;
     parent.add(outObj);
   }
 }

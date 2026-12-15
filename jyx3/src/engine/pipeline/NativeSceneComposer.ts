@@ -31,6 +31,8 @@ export interface ComposedSceneHandle {
   terrainMesh: THREE.Mesh | null;
   sceneMixer: THREE.AnimationMixer | null;
   nodeByPath: Map<string, THREE.Object3D>;
+  nodesByPath: Map<string, THREE.Object3D[]>;
+  findNodesByUnityPath: (unityPath: string) => THREE.Object3D[];
   waterSystem: NativeWaterSystem;
   matAnims: ReturnType<typeof createMaterialAnimationContext>;
   meta: Jyx2SceneMeta | null;
@@ -87,6 +89,21 @@ function batchBillboardTrees(glbRoot: THREE.Object3D, batchParent: THREE.Group):
   }
 }
 
+export function matchesGlbPath(actualPath: string, queryPath: string): boolean {
+  if (actualPath === queryPath) return true;
+  const actSegs = actualPath.split('/');
+  const qSegs = queryPath.split('/');
+  if (actSegs.length !== qSegs.length) return false;
+  for (let i = 0; i < qSegs.length; i++) {
+    const act = actSegs[i];
+    const q = THREE.PropertyBinding.sanitizeNodeName(qSegs[i]);
+    if (act === q) continue;
+    if (act.startsWith(`${q}_`) && /^\d+$/.test(act.slice(q.length + 1))) continue;
+    return false;
+  }
+  return true;
+}
+
 /**
  * Composes an entire 3D exploration or custom MOD scene onto the Three.js Native pipeline
  * (real GLB geometry OR custom WuxiaPrefabs terrain/sky/mountains/water/grass).
@@ -99,6 +116,7 @@ export async function composeNativeScene(
   const root = new THREE.Group();
   root.name = `NativeScene_${sceneDef.id}`;
   const nodeByPath = new Map<string, THREE.Object3D>();
+  const nodesByPath = new Map<string, THREE.Object3D[]>();
   const waterSystem = new NativeWaterSystem();
   const matAnims = createMaterialAnimationContext();
   let glbRoot: THREE.Object3D | null = null;
@@ -126,7 +144,11 @@ export async function composeNativeScene(
         cur = cur.parent;
       }
       if (parts.length > 0) {
-        nodeByPath.set(parts.join('/'), obj);
+        const key = parts.join('/');
+        nodeByPath.set(key, obj);
+        const list = nodesByPath.get(key);
+        if (list) list.push(obj);
+        else nodesByPath.set(key, [obj]);
       }
       if (obj.userData?.hiddenByDefault) {
         obj.visible = false;
@@ -236,12 +258,24 @@ export async function composeNativeScene(
     }
   }
 
+  const findNodesByUnityPath = (unityPath: string): THREE.Object3D[] => {
+    const matched: THREE.Object3D[] = [];
+    for (const [actualPath, list] of nodesByPath.entries()) {
+      if (matchesGlbPath(actualPath, unityPath)) {
+        matched.push(...list);
+      }
+    }
+    return matched;
+  };
+
   return {
     root,
     glbRoot,
     terrainMesh,
     sceneMixer,
     nodeByPath,
+    nodesByPath,
+    findNodesByUnityPath,
     waterSystem,
     matAnims,
     meta,
