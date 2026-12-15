@@ -72,6 +72,15 @@ export class WuxiaEngine {
   private interactProxyRings: THREE.Mesh[] = [];
   private chestLids = new Map<string, THREE.Object3D>();
   private portalsList: Array<{ id: string; obj: THREE.Object3D }> = [];
+  private bigMapLabelSprites: Array<{
+    portalId: string;
+    isHome: boolean;
+    label: string;
+    sprite: THREE.Sprite;
+    tex: THREE.CanvasTexture;
+    mat: THREE.SpriteMaterial;
+  }> = [];
+  private lastEmittedLabelCount = -1;
   private npcHandles: AnimatedCharacterHandle[] = [];
 
   private openedChests = new Set<string>();
@@ -191,6 +200,9 @@ export class WuxiaEngine {
     }
     for (const ring of this.interactProxyRings) {
       ring.visible = isEditor;
+    }
+    for (const lbl of this.bigMapLabelSprites) {
+      lbl.sprite.visible = mode === 'explore';
     }
     this.applyVisibilityFlags();
   }
@@ -377,7 +389,19 @@ export class WuxiaEngine {
   }
 
   public setPlayerName(name: string): void {
-    this.playerName = (name || '小虾米').trim() || '小虾米';
+    const next = (name || '小虾米').trim() || '小虾米';
+    if (this.playerName === next) return;
+    this.playerName = next;
+    for (const entry of this.bigMapLabelSprites) {
+      if (!entry.isHome) continue;
+      const nextTitle = `${this.playerName}居`;
+      const rebuilt = this.buildBigMapLabelTexture(nextTitle);
+      entry.mat.map = rebuilt;
+      entry.mat.needsUpdate = true;
+      entry.tex.dispose();
+      entry.tex = rebuilt;
+      entry.label = nextTitle;
+    }
   }
 
   public setRuntimeFlags(opts: {
@@ -629,6 +653,21 @@ export class WuxiaEngine {
       mesh.position.set(portal.position.x, portal.position.y, portal.position.z);
       if (!hasRealGlb) this.portalsList.push({ id: portal.id, obj: mesh });
       this.registerEntity('portal', portal.id, mesh);
+
+      if (sceneDef.isWorldMap) {
+        const isHome = portal.targetSceneId === '70' || portal.label === '小虾米居';
+        const title = isHome ? `${this.playerName}居` : portal.label;
+        const created = this.createBigMapLabelSprite(title);
+        created.sprite.position.set(portal.position.x, portal.position.y + 3.1, portal.position.z);
+        created.sprite.visible = this.mode === 'explore';
+        this.worldGroup.add(created.sprite);
+        this.bigMapLabelSprites.push({
+          portalId: portal.id,
+          isHome,
+          label: title,
+          ...created,
+        });
+      }
     }
 
     for (const trig of sceneDef.triggers) {
@@ -675,6 +714,63 @@ export class WuxiaEngine {
     this.pickableEntities.push(obj);
   }
 
+  private buildBigMapLabelTexture(text: string): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    ctx.font = 'bold 52px "FZZY", "ZCOOL XiaoWei", "STKaiti", "KaiTi", serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.88)';
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 2;
+
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = 'rgba(10, 6, 4, 0.94)';
+    ctx.strokeText(text, canvas.width / 2, canvas.height / 2);
+
+    ctx.shadowColor = 'transparent';
+    ctx.fillStyle = '#FFF6DE';
+    ctx.fillText(text, canvas.width / 2, canvas.height / 2);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = Math.min(8, this.core.getMaxAnisotropy());
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  private createBigMapLabelSprite(text: string): {
+    sprite: THREE.Sprite;
+    tex: THREE.CanvasTexture;
+    mat: THREE.SpriteMaterial;
+  } {
+    const tex = this.buildBigMapLabelTexture(text);
+    const mat = new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+      fog: false,
+      toneMapped: false,
+      alphaTest: 0.02,
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(6.2, 1.55, 1);
+    sprite.renderOrder = 15;
+    sprite.name = `BigMapLabel_${text}`;
+    return { sprite, tex, mat };
+  }
+
   private clearWorld(): void {
     this.stopCutsceneTimeline();
     this.clearTargetHighlight();
@@ -688,6 +784,12 @@ export class WuxiaEngine {
     this.interactProxyRings = [];
     this.chestLids.clear();
     this.portalsList = [];
+    for (const lbl of this.bigMapLabelSprites) {
+      lbl.tex.dispose();
+      lbl.mat.dispose();
+    }
+    this.bigMapLabelSprites = [];
+    this.lastEmittedLabelCount = -1;
     this.npcHandles = [];
 
     if (this.composedScene) {
@@ -1146,13 +1248,13 @@ export class WuxiaEngine {
         this.editor.updateSelectionBox();
       }
 
+      this.post.render();
+
       this.labelCooldown += dt;
       if (this.labelCooldown > 0.05) {
         this.labelCooldown = 0;
         this.emitScreenLabels();
       }
-
-      this.post.render();
     };
     tick();
   }
@@ -1337,7 +1439,7 @@ export class WuxiaEngine {
     const proj = (pos: THREE.Vector3) => {
       const v = pos.clone().project(this.core.camera);
       if (v.z < -1 || v.z > 1) return null;
-      return { x: (v.x * 0.5 + 0.5) * w, y: (-v.y * 0.5 + 0.5) * h };
+      return { x: Math.round((v.x * 0.5 + 0.5) * w), y: Math.round((-v.y * 0.5 + 0.5) * h) };
     };
 
     let labels: ScreenLabelItem[] = [];
@@ -1369,29 +1471,12 @@ export class WuxiaEngine {
           kind: 'portal',
         });
       }
-    } else if (this.mode === 'explore' && this.currentSceneDef.isWorldMap) {
-      for (const portal of this.currentSceneDef.portals) {
-        const entry = this.entityObjects.get(`portal:${portal.id}`);
-        if (!entry) continue;
-        const dist = Math.hypot(
-          this.player.pos.x - entry.obj.position.x,
-          this.player.pos.z - entry.obj.position.z
-        );
-        if (dist > 55) continue;
-        const sc = proj(entry.obj.position.clone().add(new THREE.Vector3(0, 2.4, 0)));
-        if (!sc) continue;
-        labels.push({
-          id: `portal:${portal.id}`,
-          x: sc.x,
-          y: sc.y,
-          title: portal.targetSceneId === '70' || portal.label === '小虾米居' ? `${this.playerName}居` : portal.label,
-          kind: 'portal',
-        });
-      }
     } else if (this.mode === 'battle') {
       labels = this.battleStage.collectUnitLabels(proj);
     }
 
+    if (labels.length === 0 && this.lastEmittedLabelCount === 0) return;
+    this.lastEmittedLabelCount = labels.length;
     this.callbacks.onScreenLabels(labels);
   }
 

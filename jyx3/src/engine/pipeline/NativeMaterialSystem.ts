@@ -65,6 +65,7 @@ export interface StylizedWuxiaOpts {
   wrap?: number;
   brightness?: number;
   windSway?: boolean;
+  cylindricalBillboard?: boolean;
   normalLift?: number;
   lightThreshold?: number;
   lightSmoothness?: number;
@@ -149,6 +150,7 @@ export function patchStylizedWuxiaLambert(
   const wrap = opts.wrap ?? 0.08;
   const brightness = opts.brightness ?? (mode === 'mktoon' ? 0.75 : 0.94);
   const windSway = Boolean(opts.windSway);
+  const cylindricalBillboard = Boolean(opts.cylindricalBillboard);
   const normalLift = THREE.MathUtils.clamp(opts.normalLift ?? 0, 0, 0.98);
   const lightThreshold = opts.lightThreshold ?? 0.3;
   const lightSmoothness = opts.lightSmoothness ?? 0.029;
@@ -160,7 +162,7 @@ export function patchStylizedWuxiaLambert(
   const rimStrength = opts.rimStrength ?? 0;
 
   mat.customProgramCacheKey = () =>
-    `jyx3:v3:${mode}:${windSway ? 'wind' : 'still'}:${normalLift > 0.01 ? 'foliage' : 'solid'}`;
+    `jyx3:v4:${mode}:${cylindricalBillboard ? 'billboard' : 'mesh'}:${windSway ? 'wind' : 'still'}:${normalLift > 0.01 ? 'foliage' : 'solid'}`;
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = { value: 0 };
@@ -189,7 +191,52 @@ export function patchStylizedWuxiaLambert(
       uHighlight: shader.uniforms.uHighlight,
     });
 
-    if (windSway) {
+    if (cylindricalBillboard) {
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          /* glsl */ `
+#include <common>
+uniform float uTime;
+uniform float uWindStrength;
+`
+        )
+        .replace(
+          '#include <normal_vertex>',
+          /* glsl */ `
+#ifndef FLAT_SHADED
+  vNormal = normalize( vec3( 0.0, 0.55, 0.835 ) );
+#endif
+`
+        )
+        .replace(
+          '#include <project_vertex>',
+          /* glsl */ `
+#ifdef USE_INSTANCING
+  mat4 jyxBillModel = modelMatrix * instanceMatrix;
+#else
+  mat4 jyxBillModel = modelMatrix;
+#endif
+vec3 jyxBillOrigin = ( jyxBillModel * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
+float jyxBillSx = length( jyxBillModel[0].xyz );
+float jyxBillSy = length( jyxBillModel[1].xyz );
+float jyxBillSz = length( jyxBillModel[2].xyz );
+vec3 jyxCamRight = vec3( viewMatrix[0][0], 0.0, viewMatrix[2][0] );
+float jyxRightLen = length( jyxCamRight );
+jyxCamRight = jyxRightLen > 0.0001 ? jyxCamRight / jyxRightLen : vec3( 1.0, 0.0, 0.0 );
+vec3 jyxCamUp = vec3( 0.0, 1.0, 0.0 );
+vec3 jyxCamFwd = normalize( cross( jyxCamRight, jyxCamUp ) );
+float jyxBillPhase = uTime * 1.45 + jyxBillOrigin.x * 0.35 + jyxBillOrigin.z * 0.31;
+float jyxBillSway = sin( jyxBillPhase ) * clamp( max( 0.0, transformed.y ) * 0.045, 0.0, 0.14 ) * uWindStrength;
+vec3 jyxBillWorld = jyxBillOrigin
+  + jyxCamRight * ( ( transformed.x + jyxBillSway ) * jyxBillSx )
+  + jyxCamUp * ( transformed.y * jyxBillSy )
+  + jyxCamFwd * ( transformed.z * jyxBillSz );
+vec4 mvPosition = viewMatrix * vec4( jyxBillWorld, 1.0 );
+gl_Position = projectionMatrix * mvPosition;
+`
+        );
+    } else if (windSway) {
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
@@ -642,13 +689,14 @@ export function applyNativeWuxiaMaterials(
           emissiveIntensity: 0.45,
           side: THREE.DoubleSide,
           transparent: false,
-          alphaTest: Math.max(0.36, alphaTest || 0.44),
+          alphaTest: isBillboard ? Math.max(0.42, alphaTest || 0.45) : Math.max(0.36, alphaTest || 0.44),
         });
         patchStylizedWuxiaLambert(lm, {
           mode: 'lambert',
           wrap: isBillboard ? 0.55 : isGrass ? 0.45 : 0.3,
-          brightness: isBillboard ? 1.06 : isGrass ? 1.02 : 0.98,
-          normalLift: isBillboard ? 0.88 : isGrass ? 0.8 : 0.44,
+          brightness: isBillboard ? 1.04 : isGrass ? 1.02 : 0.98,
+          normalLift: isBillboard ? 0.85 : isGrass ? 0.8 : 0.44,
+          cylindricalBillboard: isBillboard,
           windSway: true,
           onUniforms: (refs) => options.onShaderCreated?.(lm, refs),
         });

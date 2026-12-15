@@ -37,6 +37,56 @@ export interface ComposedSceneHandle {
   dispose: () => void;
 }
 
+function batchBillboardTrees(glbRoot: THREE.Object3D, batchParent: THREE.Group): void {
+  glbRoot.updateMatrixWorld(true);
+  const buckets = new Map<string, { geom: THREE.BufferGeometry; mat: THREE.Material; meshes: THREE.Mesh[] }>();
+
+  glbRoot.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.visible || mesh.userData?.isJyx2Outline) return;
+    if (!mesh.geometry || Array.isArray(mesh.material)) return;
+    const mat = mesh.material;
+    if (!mat || mat.userData?.jyx2Converted !== 'billboard') return;
+    const posAttr = mesh.geometry.getAttribute('position');
+    if (!posAttr || posAttr.count > 8) return;
+
+    const key = `${mesh.geometry.uuid}:${mat.uuid}`;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = { geom: mesh.geometry, mat, meshes: [] };
+      buckets.set(key, bucket);
+    }
+    bucket.meshes.push(mesh);
+  });
+
+  if (buckets.size === 0) return;
+
+  const batchGroup = new THREE.Group();
+  batchGroup.name = 'BillboardTreesBatch';
+  let batchIdx = 0;
+
+  for (const bucket of buckets.values()) {
+    if (bucket.meshes.length < 8) continue;
+    const inst = new THREE.InstancedMesh(bucket.geom, bucket.mat, bucket.meshes.length);
+    inst.name = `BatchedBillboardTrees_${batchIdx++}`;
+    inst.castShadow = false;
+    inst.receiveShadow = false;
+    inst.frustumCulled = false;
+
+    for (let i = 0; i < bucket.meshes.length; i++) {
+      const src = bucket.meshes[i];
+      inst.setMatrixAt(i, src.matrixWorld);
+      src.visible = false;
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    batchGroup.add(inst);
+  }
+
+  if (batchGroup.children.length > 0) {
+    batchParent.add(batchGroup);
+  }
+}
+
 /**
  * Composes an entire 3D exploration or custom MOD scene onto the Three.js Native pipeline
  * (real GLB geometry OR custom WuxiaPrefabs terrain/sky/mountains/water/grass).
@@ -111,6 +161,10 @@ export async function composeNativeScene(
     }
 
     root.add(glbRoot);
+
+    if (sceneDef.isWorldMap) {
+      batchBillboardTrees(glbRoot, root);
+    }
 
     if (terrainMesh && sceneDef.isWorldMap) {
       // Reuse the exact GLB ocean ShaderMaterial and Y height so inner ocean & outer horizon have ZERO seam

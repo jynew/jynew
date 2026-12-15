@@ -470,8 +470,12 @@ export const GamePlayView: React.FC = () => {
         {labels.map((lbl) => (
           <div
             key={lbl.id}
-            style={{ left: lbl.x, top: lbl.y }}
-            className="absolute -translate-x-1/2 -translate-y-full"
+            style={{
+              left: 0,
+              top: 0,
+              transform: `translate3d(${lbl.x}px, ${lbl.y}px, 0) translate(-50%, -100%)`,
+            }}
+            className="absolute"
           >
             {lbl.kind === 'unit' ? (
               <div className="flex flex-col items-center">
