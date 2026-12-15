@@ -30,6 +30,7 @@ export const TitleScreen: React.FC = () => {
     saves,
     audioMuted,
     graphicsQuality,
+    viewportMode,
     selectBuiltinMod,
     setActiveMod,
     saveCustomMod,
@@ -39,6 +40,7 @@ export const TitleScreen: React.FC = () => {
     setAppMode,
     toggleAudio,
     setGraphicsQuality,
+    setViewportMode,
     pushToast,
     initPersistence,
   } = useGameStore();
@@ -593,6 +595,7 @@ export const TitleScreen: React.FC = () => {
                       ['low', '低'],
                       ['medium', '中'],
                       ['high', '高'],
+                      ['extreme', '极致'],
                     ] as const
                   ).map(([val, lbl]) => (
                     <button
@@ -600,6 +603,30 @@ export const TitleScreen: React.FC = () => {
                       onClick={() => setGraphicsQuality(val)}
                       className={`px-3 py-1 text-base ${
                         graphicsQuality === val
+                          ? 'jyx2-frame-active jyx2-font text-[#EFCB28]'
+                          : 'jyx2-btn'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="jyx2-font whitespace-nowrap text-lg text-white">镜头视角</span>
+                <div className="flex shrink-0 gap-1.5">
+                  {(
+                    [
+                      ['topdown', '顶视角(远)'],
+                      ['topdown_close', '顶视角(近)'],
+                      ['follow', '跟随视角'],
+                    ] as const
+                  ).map(([val, lbl]) => (
+                    <button
+                      key={val}
+                      onClick={() => setViewportMode(val)}
+                      className={`whitespace-nowrap px-2.5 py-1 text-sm ${
+                        viewportMode === val
                           ? 'jyx2-frame-active jyx2-font text-[#EFCB28]'
                           : 'jyx2-btn'
                       }`}

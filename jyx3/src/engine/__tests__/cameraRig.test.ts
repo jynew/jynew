@@ -1,0 +1,105 @@
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
+import { CameraRig } from '../camera/CameraRig';
+
+function createStubDomElement(): HTMLElement {
+  return {
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    style: {},
+    clientWidth: 1280,
+    clientHeight: 720,
+    ownerDocument: {
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      pointerLockElement: null,
+    },
+    setPointerCapture: () => {},
+    releasePointerCapture: () => {},
+    getRootNode: () => ({ addEventListener: () => {}, removeEventListener: () => {} }),
+  } as unknown as HTMLElement;
+}
+
+describe('CameraRig 1:1 JYX2 behavior', () => {
+  it('locks BigMap camera against orbitDrag, zoom, and viewportMode changes', () => {
+    const cam = new THREE.PerspectiveCamera(65, 16 / 9, 0.25, 2400);
+    const rig = new CameraRig(cam, createStubDomElement());
+
+    rig.configureExplore({
+      isWorldMap: true,
+      fov: 65,
+      offset: { x: -7, y: 9.561, z: 8 },
+      targetPos: new THREE.Vector3(-230, 5.5, 358),
+    });
+
+    const initialQuat = cam.quaternion.clone();
+    const initialDist = rig.distance;
+    const initialFov = cam.fov;
+
+    expect(rig.isLockedTopdown()).toBe(true);
+
+    // Attempt forbidden BigMap rotation, zoom, and mode switch
+    rig.orbitDrag('explore', 240, -120);
+    rig.zoom('explore', -500);
+    rig.setViewportMode('follow', new THREE.Vector3(-230, 5.5, 358));
+    rig.updateExplore(0.016, new THREE.Vector3(-226, 5.5, 354));
+
+    expect(rig.isLockedTopdown()).toBe(true);
+    expect(rig.distance).toBeCloseTo(initialDist, 4);
+    expect(cam.fov).toBe(initialFov);
+    expect(cam.quaternion.angleTo(initialQuat)).toBeLessThan(1e-5);
+  });
+
+  it('maintains rock-steady orientation with zero wobble while moving over uneven ground in topdown', () => {
+    const cam = new THREE.PerspectiveCamera(50, 16 / 9, 0.25, 2400);
+    const rig = new CameraRig(cam, createStubDomElement());
+
+    rig.configureExplore({
+      isWorldMap: false,
+      fov: 50,
+      offset: { x: -7, y: 10, z: 8 },
+      targetPos: new THREE.Vector3(5, 0.1, -3),
+    });
+
+    const startQuat = cam.quaternion.clone();
+
+    // Simulate erratic movement across uneven NavMesh Y steps
+    const steps = [
+      new THREE.Vector3(6.2, 0.35, -2.5),
+      new THREE.Vector3(7.9, 0.12, -1.8),
+      new THREE.Vector3(8.5, 0.6, -3.2),
+      new THREE.Vector3(8.5, 0.55, -3.2),
+    ];
+    for (const p of steps) {
+      rig.updateExplore(0.016, p);
+      expect(cam.quaternion.angleTo(startQuat)).toBeLessThan(1e-5);
+    }
+
+    // OrbitDrag & zoom remain blocked in default topdown viewport
+    rig.orbitDrag('explore', 150, 40);
+    rig.zoom('explore', 120);
+    rig.updateExplore(0.016, new THREE.Vector3(9.0, 0.5, -3.0));
+    expect(cam.quaternion.angleTo(startQuat)).toBeLessThan(1e-5);
+  });
+
+  it('allows horizontal orbit & zoom only in follow viewport on non-BigMap scenes', () => {
+    const cam = new THREE.PerspectiveCamera(50, 16 / 9, 0.25, 2400);
+    const rig = new CameraRig(cam, createStubDomElement());
+
+    rig.configureExplore({
+      isWorldMap: false,
+      fov: 50,
+      targetPos: new THREE.Vector3(0, 0, 0),
+      playerRotY: 0,
+    });
+    rig.setViewportMode('follow', new THREE.Vector3(0, 0, 0), 0);
+    expect(rig.isLockedTopdown()).toBe(false);
+
+    const beforeQuat = cam.quaternion.clone();
+    rig.orbitDrag('explore', 120, 0);
+    rig.zoom('explore', 120);
+    rig.updateExplore(0.05, new THREE.Vector3(0, 0, 0), 0);
+
+    expect(cam.quaternion.angleTo(beforeQuat)).toBeGreaterThan(0.05);
+  });
+});

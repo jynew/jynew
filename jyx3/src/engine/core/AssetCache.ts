@@ -120,7 +120,7 @@ export function loadCachedTexture(
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.wrapS = opts.repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
     tex.wrapT = opts.repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
-    tex.anisotropy = 8;
+    tex.anisotropy = 16;
   }
   texCache.set(key, tex);
   return tex;

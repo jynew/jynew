@@ -18,6 +18,8 @@ export type Jyx2ShaderKind =
   | 'terrain'
   | 'standard';
 
+export type StylizedShadingMode = 'mktoon' | 'cartoon' | 'lambert';
+
 export interface NativeShaderUniformRef {
   uTime?: { value: number };
   uWindStrength?: { value: number };
@@ -32,6 +34,7 @@ export interface NativeMaterialOptions {
   waterSystem?: NativeWaterSystem;
   isWorldMap?: boolean;
   enableOutlines?: boolean;
+  maxAnisotropy?: number;
   onShaderCreated?: (mat: THREE.Material, refs: NativeShaderUniformRef) => void;
 }
 
@@ -57,36 +60,125 @@ export function createMaterialAnimationContext(): MaterialAnimationContext {
   };
 }
 
+export interface StylizedWuxiaOpts {
+  mode?: StylizedShadingMode;
+  wrap?: number;
+  brightness?: number;
+  windSway?: boolean;
+  normalLift?: number;
+  lightThreshold?: number;
+  lightSmoothness?: number;
+  shadowIntensity?: number;
+  shadowColor?: string;
+  highlightColor?: string;
+  steps?: number;
+  toonEffect?: number;
+  rimStrength?: number;
+  onUniforms?: (refs: NativeShaderUniformRef) => void;
+}
+
+const MKTOON_DIR_LOOP_TARGET = `#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )
+	DirectionalLight directionalLight;
+	#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+	DirectionalLightShadow directionalLightShadow;
+	#endif
+	#pragma unroll_loop_start
+	for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
+		directionalLight = directionalLights[ i ];
+		getDirectionalLightInfo( directionalLight, directLight );
+		#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )
+		directionalLightShadow = directionalLightShadows[ i ];
+		directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;
+		#endif
+		RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+	}
+	#pragma unroll_loop_end
+#endif`;
+
+const MKTOON_DIR_LOOP_REPLACEMENT = `#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )
+	DirectionalLight directionalLight;
+	#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+	DirectionalLightShadow directionalLightShadow;
+	#endif
+	int jyxDirIdx = 0;
+	float jyxAtten = 1.0;
+	float jyxHalfNdotL = 0.0;
+	float jyxThresh = 0.65;
+	float jyxSmooth = 0.01;
+	float jyxToon = 1.0;
+	vec3 jyxLit = vec3( 1.0 );
+	float jyxMask = 1.0;
+	vec3 jyxShad = vec3( 0.0 );
+	#pragma unroll_loop_start
+	for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
+		directionalLight = directionalLights[ i ];
+		getDirectionalLightInfo( directionalLight, directLight );
+		jyxAtten = 1.0;
+		#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )
+		directionalLightShadow = directionalLightShadows[ i ];
+		jyxAtten = ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;
+		#endif
+		jyxHalfNdotL = max( 0.0, dot( geometryNormal, directLight.direction ) * 0.5 + 0.5 );
+		jyxThresh = uLightThreshold * 0.5 + 0.5;
+		jyxSmooth = max( 0.008, uLightSmoothness * 0.25 );
+		jyxToon = smoothstep( jyxThresh - jyxSmooth, jyxThresh + jyxSmooth, jyxHalfNdotL );
+		jyxLit = uHighlightColor * directLight.color;
+		if ( jyxDirIdx == 0 ) {
+			jyxMask = jyxToon * jyxAtten;
+			jyxShad = mix( jyxLit, uShadowColor, uShadowIntensity );
+			reflectedLight.directDiffuse += material.diffuseColor * mix( jyxShad, jyxLit, jyxMask );
+		} else {
+			reflectedLight.directDiffuse += material.diffuseColor * ( jyxLit * ( mix( 0.28, 1.0, jyxToon ) * jyxAtten * 0.85 ) );
+		}
+		jyxDirIdx ++;
+	}
+	#pragma unroll_loop_end
+#endif`;
+
 /**
- * Patches MeshLambertMaterial with:
- * 1) Smooth zero-specular Wuxia wrapped diffuse response (no harsh floor bands or GGX sheen)
- * 2) Clean brightness calibration matching MKToon / Unity Character shaders
- * 3) Target red highlight, battle hit-flash, & optional wind-sway for grass/leaves
+ * Patches MeshLambertMaterial to match Unity JYX2 shaders 1:1:
+ * - 'mktoon': Faithful MKToonSurface + MKToonLight (Half-Lambert threshold ramp + cool-indigo _ShadowColor)
+ * - 'cartoon': Faithful SkillEffect/Character & Bigmap_Items (stepped cartoon diffuse + subtle silhouette rim)
+ * - 'lambert': Faithful Unity Built-in Lambert (direct irradiance without 1/PI darkening) + optional wind sway
  */
 export function patchStylizedWuxiaLambert(
   mat: THREE.MeshLambertMaterial,
-  opts: {
-    wrap?: number;
-    brightness?: number;
-    windSway?: boolean;
-    onUniforms?: (refs: NativeShaderUniformRef) => void;
-  } = {}
+  opts: StylizedWuxiaOpts = {}
 ): void {
-  const wrap = opts.wrap ?? 0.25;
-  const brightness = opts.brightness ?? 0.92;
+  const mode: StylizedShadingMode = opts.mode ?? 'lambert';
+  const wrap = opts.wrap ?? 0.08;
+  const brightness = opts.brightness ?? (mode === 'mktoon' ? 0.75 : 0.94);
   const windSway = Boolean(opts.windSway);
+  const normalLift = THREE.MathUtils.clamp(opts.normalLift ?? 0, 0, 0.98);
+  const lightThreshold = opts.lightThreshold ?? 0.3;
+  const lightSmoothness = opts.lightSmoothness ?? 0.029;
+  const shadowIntensity = opts.shadowIntensity ?? 0.8;
+  const shadowColor = new THREE.Color(opts.shadowColor || '#00124D');
+  const highlightColor = new THREE.Color(opts.highlightColor || '#FFFFFF');
+  const steps = Math.max(1, opts.steps ?? 3);
+  const toonEffect = THREE.MathUtils.clamp(opts.toonEffect ?? 0.5, 0, 1);
+  const rimStrength = opts.rimStrength ?? 0;
 
   mat.customProgramCacheKey = () =>
-    `jyx3:lambert:${windSway ? 'wind' : 'still'}`;
+    `jyx3:v3:${mode}:${windSway ? 'wind' : 'still'}:${normalLift > 0.01 ? 'foliage' : 'solid'}`;
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = { value: 0 };
     shader.uniforms.uWindStrength = { value: 1.0 };
     shader.uniforms.uWrap = { value: wrap };
     shader.uniforms.uBrightness = { value: brightness };
+    shader.uniforms.uNormalLift = { value: normalLift };
     shader.uniforms.uHitFlash = { value: 0.0 };
     shader.uniforms.uHitFlashColor = { value: new THREE.Color('#fff0c0') };
     shader.uniforms.uHighlight = { value: 0.0 };
+    shader.uniforms.uLightThreshold = { value: lightThreshold };
+    shader.uniforms.uLightSmoothness = { value: lightSmoothness };
+    shader.uniforms.uShadowIntensity = { value: shadowIntensity };
+    shader.uniforms.uShadowColor = { value: shadowColor };
+    shader.uniforms.uHighlightColor = { value: highlightColor };
+    shader.uniforms.uSteps = { value: steps };
+    shader.uniforms.uToonEffect = { value: toonEffect };
+    shader.uniforms.uRimStrength = { value: rimStrength };
     mat.userData._uHighlight = shader.uniforms.uHighlight;
 
     opts.onUniforms?.({
@@ -120,37 +212,98 @@ transformed.z += cos( jyxPhase * 0.85 ) * jyxAmp * 0.7;
         );
     }
 
-    shader.fragmentShader = shader.fragmentShader
+    let lambertPars = THREE.ShaderChunk.lights_lambert_pars_fragment
       .replace(
-        '#include <lights_lambert_pars_fragment>',
-        THREE.ShaderChunk.lights_lambert_pars_fragment
-          .replace(
-            'void RE_Direct_Lambert(',
-            /* glsl */ `
+        'void RE_Direct_Lambert(',
+        /* glsl */ `
 uniform float uWrap;
 uniform float uBrightness;
+uniform float uNormalLift;
 uniform float uHitFlash;
 uniform vec3 uHitFlashColor;
 uniform float uHighlight;
+uniform float uLightThreshold;
+uniform float uLightSmoothness;
+uniform float uShadowIntensity;
+uniform vec3 uShadowColor;
+uniform vec3 uHighlightColor;
+uniform float uSteps;
+uniform float uToonEffect;
+uniform float uRimStrength;
 void RE_Direct_Lambert(`
-          )
-          .replace(
-            'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );',
-            /* glsl */ `
-float rawDot = dot( geometryNormal, directLight.direction );
-float dotNL = mix( saturate( rawDot ), saturate( ( rawDot + uWrap ) / ( 1.0 + uWrap ) ), 0.58 );
-`
-          )
       )
       .replace(
-        'vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;',
-        /* glsl */ `
-vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;
-outgoingLight *= uBrightness;
-outgoingLight = mix( outgoingLight, vec3( 0.85, 0.22, 0.16 ) + outgoingLight * 0.35, uHighlight * 0.65 );
-outgoingLight = mix( outgoingLight, uHitFlashColor * 1.35, uHitFlash );
-`
+        'reflectedLight.indirectDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );',
+        'reflectedLight.indirectDiffuse += irradiance * material.diffuseColor;'
       );
+
+    if (mode === 'cartoon') {
+      lambertPars = lambertPars.replace(
+        `	float dotNL = saturate( dot( geometryNormal, directLight.direction ) );
+	vec3 irradiance = dotNL * directLight.color;
+	reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );`,
+        /* glsl */ `	float jyxRawNL = max( 0.0, dot( geometryNormal, directLight.direction ) );
+	float jyxDif = ( jyxRawNL + 1.0 ) * 0.5;
+	jyxDif = smoothstep( 0.0, 1.0, jyxDif );
+	float jyxToonStep = floor( jyxDif * uSteps ) / max( 1.0, uSteps );
+	jyxDif = mix( jyxDif, jyxToonStep, uToonEffect );
+	reflectedLight.directDiffuse += ( jyxDif * directLight.color ) * material.diffuseColor;`
+      );
+    } else if (mode === 'mktoon') {
+      lambertPars = lambertPars.replace(
+        `	float dotNL = saturate( dot( geometryNormal, directLight.direction ) );
+	vec3 irradiance = dotNL * directLight.color;
+	reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );`,
+        `	float dotNL = saturate( dot( geometryNormal, directLight.direction ) );
+	reflectedLight.directDiffuse += ( dotNL * directLight.color ) * material.diffuseColor;`
+      );
+    } else {
+      lambertPars = lambertPars.replace(
+        `	float dotNL = saturate( dot( geometryNormal, directLight.direction ) );
+	vec3 irradiance = dotNL * directLight.color;
+	reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );`,
+        `	float jyxRawNL = dot( geometryNormal, directLight.direction );
+	float dotNL = mix( saturate( jyxRawNL ), saturate( ( jyxRawNL + uWrap ) / ( 1.0 + uWrap ) ), 0.35 );
+	reflectedLight.directDiffuse += ( dotNL * directLight.color ) * material.diffuseColor;`
+      );
+    }
+
+    let frag = shader.fragmentShader.replace(
+      '#include <lights_lambert_pars_fragment>',
+      lambertPars
+    );
+
+    if (mode === 'mktoon') {
+      const lightsBegin = THREE.ShaderChunk.lights_fragment_begin.replace(
+        MKTOON_DIR_LOOP_TARGET,
+        MKTOON_DIR_LOOP_REPLACEMENT
+      );
+      frag = frag.replace('#include <lights_fragment_begin>', lightsBegin);
+    } else if (normalLift > 0.01) {
+      // Lift crossed billboard / grass / leaf normals toward World-Up in view space so back-facing crossed planes never turn pitch black
+      frag = frag.replace(
+        '#include <lights_fragment_begin>',
+        THREE.ShaderChunk.lights_fragment_begin.replace(
+          'vec3 geometryNormal = normal;',
+          'vec3 jyxWorldUpView = normalize( vec3( viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1] ) );\nvec3 geometryNormal = normalize( mix( normal, jyxWorldUpView, uNormalLift ) );'
+        )
+      );
+    }
+
+    frag = frag.replace(
+      'vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;',
+      /* glsl */ `
+vec3 outgoingLight = ( reflectedLight.directDiffuse + reflectedLight.indirectDiffuse ) * uBrightness + totalEmissiveRadiance;
+if ( uRimStrength > 0.001 ) {
+  float jyxRim = pow( clamp( 1.0 - max( 0.0, dot( geometryNormal, geometryViewDir ) ), 0.0, 1.0 ), 3.2 );
+  outgoingLight += diffuseColor.rgb * jyxRim * uRimStrength;
+}
+outgoingLight = mix( outgoingLight, vec3( 0.85, 0.22, 0.16 ) + outgoingLight * 0.35, uHighlight * 0.65 );
+outgoingLight = mix( outgoingLight, uHitFlashColor * 1.25, uHitFlash );
+`
+    );
+
+    shader.fragmentShader = frag;
   };
 }
 
@@ -221,15 +374,15 @@ function createLightbeamMaterial(srcMat: THREE.MeshStandardMaterial): THREE.Shad
 }
 
 /**
- * 1:1 port of MKToonOutlineOnlyBase.cginc clip-space NDC extrusion on MeshBasicMaterial
- * (works uniformly across any mesh scale, plus full SkinnedMesh bone deformation & scene fog).
+ * 1:1 port of MKToonOutlineOnlyBase.cginc aspect-corrected NDC ink outline extrusion
+ * (consistent pixel stroke width horizontally & vertically on 16:9 viewports + SkinnedMesh support).
  */
 function createOutlineMaterial(
   colorHex: string,
   ndcWidth: number
 ): THREE.MeshBasicMaterial {
   const col = new THREE.Color(colorHex || '#161210');
-  if (col.r + col.g + col.b < 0.03) col.setRGB(0.04, 0.03, 0.025);
+  if (col.r + col.g + col.b < 0.02) col.setRGB(0.025, 0.02, 0.018);
 
   const mat = new THREE.MeshBasicMaterial({
     color: col,
@@ -237,7 +390,7 @@ function createOutlineMaterial(
     depthWrite: true,
     fog: true,
   });
-  mat.customProgramCacheKey = () => `jyx3:outline_ndc`;
+  mat.customProgramCacheKey = () => `jyx3:outline_ndc_v2`;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uOutlineNDC = { value: ndcWidth };
     shader.vertexShader = shader.vertexShader
@@ -258,9 +411,12 @@ uniform float uOutlineNDC;
   vec3 jyxOutViewN = normalize( normalMatrix * normal + vec3( 0.0, 0.0, 0.0001 ) );
 #endif
 vec2 jyxOutClipN = ( projectionMatrix * vec4( jyxOutViewN, 0.0 ) ).xy;
-float jyxOutLen = length( jyxOutClipN );
+float jyxAspect = projectionMatrix[1][1] / max( 0.0001, projectionMatrix[0][0] );
+vec2 jyxAspectN = vec2( jyxOutClipN.x * jyxAspect, jyxOutClipN.y );
+float jyxOutLen = length( jyxAspectN );
 if ( jyxOutLen > 0.0001 ) {
-  gl_Position.xy += ( jyxOutClipN / jyxOutLen ) * uOutlineNDC * gl_Position.w;
+  vec2 jyxUnit = jyxAspectN / jyxOutLen;
+  gl_Position.xy += vec2( jyxUnit.x / jyxAspect, jyxUnit.y ) * uOutlineNDC * gl_Position.w;
 }
 `
       );
@@ -303,8 +459,46 @@ function isMaterialTransparent(mat: THREE.Material | THREE.Material[]): boolean 
   return arr.some((m) => m.transparent || m.alphaTest > 0.01);
 }
 
+function applyTextureAnisotropy(tex: THREE.Texture | null | undefined, aniso: number): void {
+  if (!tex) return;
+  tex.anisotropy = aniso;
+  tex.needsUpdate = true;
+}
+
 /**
- * Upgrades imported Unity / GLTF / FBX materials to the Three.js Native Wuxia PBR+Cel pipeline.
+ * Updates anisotropic filtering across all loaded textures in a scene subtree when quality changes.
+ */
+export function updateSceneTexturesAnisotropy(root: THREE.Object3D, aniso: number): void {
+  const seen = new Set<THREE.Texture>();
+  root.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh || !m.material) return;
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    for (const mat of mats) {
+      const anyMat = mat as THREE.MeshLambertMaterial;
+      for (const tex of [anyMat.map, anyMat.emissiveMap]) {
+        if (tex && !seen.has(tex)) {
+          seen.add(tex);
+          tex.anisotropy = aniso;
+          tex.needsUpdate = true;
+        }
+      }
+      const uniforms = (mat as THREE.ShaderMaterial).uniforms;
+      if (uniforms) {
+        for (const u of Object.values(uniforms)) {
+          if (u?.value instanceof THREE.Texture && !seen.has(u.value)) {
+            seen.add(u.value);
+            u.value.anisotropy = aniso;
+            u.value.needsUpdate = true;
+          }
+        }
+      }
+    }
+  });
+}
+
+/**
+ * Upgrades imported Unity / GLTF / FBX materials to the 1:1 JYX2 Stylized Wuxia shader pipeline.
  */
 export function applyNativeWuxiaMaterials(
   root: THREE.Object3D,
@@ -312,6 +506,7 @@ export function applyNativeWuxiaMaterials(
 ): void {
   const defaultShader = options.defaultShader ?? 'static';
   const enableOutlines = options.enableOutlines ?? true;
+  const maxAnisotropy = Math.max(1, options.maxAnisotropy ?? 16);
   const convertedMap = new Map<THREE.Material, THREE.Material>();
   const outlineTargets: Array<{ mesh: THREE.Mesh; width: number; color: string }> = [];
 
@@ -320,6 +515,18 @@ export function applyNativeWuxiaMaterials(
     if (!mesh.isMesh || !mesh.material || mesh.userData?.isJyx2Outline) return;
 
     const srcList = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    // Hide invisible Unity obstacle/trigger Cubes exported with empty m_Materials: [] ('DefaultJyx2Mat')
+    if (
+      srcList.length === 1 &&
+      srcList[0]?.name === 'DefaultJyx2Mat' &&
+      /^cube(\s*\(\d+\))?$/i.test((mesh.name || '').trim())
+    ) {
+      mesh.visible = false;
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      return;
+    }
+
     const nextList: THREE.Material[] = [];
     let meshCastShadow = true;
     let meshReceiveShadow = true;
@@ -359,15 +566,15 @@ export function applyNativeWuxiaMaterials(
       ) {
         const ndcWidth =
           kind === 'character'
-            ? 0.0024
+            ? THREE.MathUtils.clamp(rawOw * 0.2, 0.0018, 0.0024)
             : kind === 'bigmap_items'
-              ? 0.0022
+              ? 0.0018
               : kind === 'mktoon'
-                ? 0.0017
-                : 0.0015;
+                ? THREE.MathUtils.clamp(rawOw * 0.042, 0.0011, 0.0022)
+                : THREE.MathUtils.clamp(rawOw * 0.036, 0.001, 0.0018);
         bestOutline = { width: ndcWidth, color: String(ud.outlineColor ?? '#1b1410') };
       } else if (enableOutlines && !bestOutline && kind === 'character') {
-        bestOutline = { width: 0.0024, color: '#1b1410' };
+        bestOutline = { width: 0.0021, color: '#1b1410' };
       }
 
       const cached = convertedMap.get(rawMat);
@@ -378,9 +585,12 @@ export function applyNativeWuxiaMaterials(
 
       const std = rawMat as THREE.MeshStandardMaterial;
       const map = std.map ?? null;
+      const emissiveMap = std.emissiveMap ?? null;
+      applyTextureAnisotropy(map, maxAnisotropy);
+      applyTextureAnisotropy(emissiveMap, maxAnisotropy);
+
       const color = std.color ? std.color.clone() : new THREE.Color(0xffffff);
       const emissive = std.emissive ? std.emissive.clone() : new THREE.Color(0x000000);
-      const emissiveMap = std.emissiveMap ?? null;
       const side = std.side ?? THREE.FrontSide;
       const opacity = std.opacity ?? 1;
       const transparent = Boolean(std.transparent);
@@ -418,46 +628,97 @@ export function applyNativeWuxiaMaterials(
           color,
           side: THREE.FrontSide,
         });
-        patchStylizedWuxiaLambert(tm, { wrap: 0.22, brightness: 0.94 });
+        patchStylizedWuxiaLambert(tm, { mode: 'lambert', wrap: 0.08, brightness: 0.96 });
         replacement = tm;
       } else if (kind === 'grass' || kind === 'leaf' || kind === 'billboard') {
+        const isBillboard = kind === 'billboard';
+        const isGrass = kind === 'grass';
         const lm = new THREE.MeshLambertMaterial({
           name: std.name,
           map,
           color,
           emissive,
           emissiveMap,
-          emissiveIntensity: 0.55,
+          emissiveIntensity: 0.45,
           side: THREE.DoubleSide,
           transparent: false,
-          alphaTest: Math.max(0.38, alphaTest || 0.45),
+          alphaTest: Math.max(0.36, alphaTest || 0.44),
         });
         patchStylizedWuxiaLambert(lm, {
-          wrap: 0.38,
-          brightness: 0.94,
+          mode: 'lambert',
+          wrap: isBillboard ? 0.55 : isGrass ? 0.45 : 0.3,
+          brightness: isBillboard ? 1.06 : isGrass ? 1.02 : 0.98,
+          normalLift: isBillboard ? 0.88 : isGrass ? 0.8 : 0.44,
           windSway: true,
           onUniforms: (refs) => options.onShaderCreated?.(lm, refs),
         });
         replacement = lm;
+      } else if (kind === 'mktoon') {
+        const isCutout = alphaTest > 0.01;
+        const mkm = new THREE.MeshLambertMaterial({
+          name: std.name,
+          map,
+          color,
+          emissive,
+          emissiveMap,
+          emissiveIntensity: hasBrightEmission(emissive) ? 1.15 : 0.45,
+          side: isCutout ? THREE.DoubleSide : side,
+          transparent: !isCutout && transparent,
+          opacity,
+          alphaTest: isCutout ? alphaTest : 0,
+        });
+        patchStylizedWuxiaLambert(mkm, {
+          mode: 'mktoon',
+          lightThreshold: ud.lightThreshold !== undefined ? Number(ud.lightThreshold) : 0.3,
+          lightSmoothness: ud.lightSmoothness !== undefined ? Number(ud.lightSmoothness) : 0.029,
+          shadowIntensity: ud.shadowIntensity !== undefined ? Number(ud.shadowIntensity) : 0.8,
+          shadowColor: ud.shadowColor ? String(ud.shadowColor) : '#00124D',
+          highlightColor: ud.highlightColor ? String(ud.highlightColor) : '#FFFFFF',
+          brightness: 0.78,
+          onUniforms: (refs) => options.onShaderCreated?.(mkm, refs),
+        });
+        replacement = mkm;
+      } else if (kind === 'character' || kind === 'bigmap_items' || kind === 'scenesuf') {
+        const isCutout = alphaTest > 0.01;
+        const cm = new THREE.MeshLambertMaterial({
+          name: std.name,
+          map,
+          color,
+          emissive,
+          emissiveMap,
+          emissiveIntensity: hasBrightEmission(emissive) ? 1.15 : 0.48,
+          side: isCutout ? THREE.DoubleSide : side,
+          transparent: !isCutout && transparent,
+          opacity,
+          alphaTest: isCutout ? alphaTest : 0,
+        });
+        patchStylizedWuxiaLambert(cm, {
+          mode: 'cartoon',
+          steps: ud.steps !== undefined ? Number(ud.steps) : 3,
+          toonEffect: ud.toonEffect !== undefined ? Number(ud.toonEffect) : 0.5,
+          brightness: kind === 'character' ? 0.96 : 0.92,
+          rimStrength: kind === 'character' ? 0.14 : 0.04,
+          onUniforms: (refs) => options.onShaderCreated?.(cm, refs),
+        });
+        replacement = cm;
       } else {
         const isCutout = alphaTest > 0.01;
-        const isChar = kind === 'character';
-        const isMkToon = kind === 'mktoon' || kind === 'bigmap_items' || kind === 'bigmap';
         const pm = new THREE.MeshLambertMaterial({
           name: std.name,
           map,
           color,
           emissive,
           emissiveMap,
-          emissiveIntensity: hasBrightEmission(emissive) ? 1.1 : 0.55,
+          emissiveIntensity: hasBrightEmission(emissive) ? 1.15 : 0.5,
           side: isCutout ? THREE.DoubleSide : side,
           transparent: !isCutout && transparent,
           opacity,
           alphaTest: isCutout ? alphaTest : 0,
         });
         patchStylizedWuxiaLambert(pm, {
-          wrap: isChar || isMkToon ? 0.28 : 0.2,
-          brightness: isMkToon ? 0.88 : 0.94,
+          mode: 'lambert',
+          wrap: 0.1,
+          brightness: 0.96,
           onUniforms: (refs) => options.onShaderCreated?.(pm, refs),
         });
         replacement = pm;

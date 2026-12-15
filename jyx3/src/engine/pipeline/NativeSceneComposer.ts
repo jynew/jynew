@@ -43,8 +43,8 @@ export interface ComposedSceneHandle {
  */
 export async function composeNativeScene(
   sceneDef: SceneDef,
-  _quality: GraphicsQuality,
-  opts: { isCancelled: () => boolean }
+  quality: GraphicsQuality,
+  opts: { isCancelled: () => boolean; maxAnisotropy?: number }
 ): Promise<ComposedSceneHandle | null> {
   const root = new THREE.Group();
   root.name = `NativeScene_${sceneDef.id}`;
@@ -94,6 +94,8 @@ export async function composeNativeScene(
       terrainSplat: meta?.terrainSplat,
       waterSystem,
       isWorldMap: sceneDef.isWorldMap,
+      enableOutlines: quality !== 'low',
+      maxAnisotropy: opts.maxAnisotropy ?? (quality === 'extreme' ? 16 : quality === 'high' ? 8 : quality === 'medium' ? 4 : 1),
       onShaderCreated: (_mat, refs) => {
         if (refs.uTime && refs.uWindStrength) {
           matAnims.windMaterials.push({
@@ -105,7 +107,7 @@ export async function composeNativeScene(
     });
 
     if (terrainMesh && meta?.terrainSplat) {
-      upgradeTerrainMaterial(terrainMesh, meta.terrainSplat);
+      upgradeTerrainMaterial(terrainMesh, meta.terrainSplat, sceneDef.isWorldMap);
     }
 
     root.add(glbRoot);
@@ -155,7 +157,7 @@ export async function composeNativeScene(
     const groundMat = new THREE.MeshLambertMaterial({
       map: getTerrainTexture(sceneDef.theme),
     });
-    patchStylizedWuxiaLambert(groundMat, { wrap: 0.25, brightness: 0.94 });
+    patchStylizedWuxiaLambert(groundMat, { mode: 'lambert', wrap: 0.1, brightness: 0.96 });
     terrainMesh = new THREE.Mesh(groundGeo, groundMat);
     terrainMesh.name = 'CustomSceneTerrain';
     terrainMesh.rotation.x = -Math.PI / 2;

@@ -11,20 +11,24 @@ export interface NativeWaterOptions {
 }
 
 /**
- * World-space animated Three.js Wuxia water surface shader with:
- * - Dual-octave scrolling wave normals & shimmer
- * - Fresnel sky reflection + sun specular glint (linear HDR -> subtle bloom)
- * - Shallow turquoise tint + subtle foam sparkle
+ * 1:1 StylizedWater/Desktop + BigMap Ocean shader:
+ * - Authentic deep cobalt BigMap sea (#092094 -> #1a54d6) or jade mountain streams
+ * - Dual-octave scrolling normal perturbation (HasWaterNormal = 1)
+ * - Fresnel sky reflection, sun specular glint, shoreline/wave crest foam, & smooth horizon fog blend
  */
 export function createNativeWaterMaterial(opts: NativeWaterOptions = {}): THREE.ShaderMaterial {
   const deepCol =
     opts.deepColor instanceof THREE.Color
       ? opts.deepColor.clone()
-      : new THREE.Color(opts.deepColor || (opts.isWorldMap ? '#1328a8' : '#175a66'));
+      : new THREE.Color(opts.deepColor || (opts.isWorldMap ? '#092094' : '#145562'));
+  if (opts.isWorldMap) {
+    // Anchor BigMap ocean to the exact vibrant cobalt blue seen in 1000_daditu_unity.png
+    deepCol.lerp(new THREE.Color('#0a249c'), 0.45);
+  }
   const shallowCol =
     opts.shallowColor instanceof THREE.Color
       ? opts.shallowColor.clone()
-      : new THREE.Color(opts.shallowColor || (opts.isWorldMap ? '#2a68eb' : '#3ea4ad'));
+      : new THREE.Color(opts.shallowColor || (opts.isWorldMap ? '#1e58d8' : '#3ea4ad'));
   const skyCol =
     opts.skyColor instanceof THREE.Color
       ? opts.skyColor.clone()
@@ -33,6 +37,7 @@ export function createNativeWaterMaterial(opts: NativeWaterOptions = {}): THREE.
   if (opts.map) {
     opts.map.wrapS = THREE.RepeatWrapping;
     opts.map.wrapT = THREE.RepeatWrapping;
+    opts.map.anisotropy = 8;
     opts.map.needsUpdate = true;
   }
 
@@ -48,19 +53,25 @@ export function createNativeWaterMaterial(opts: NativeWaterOptions = {}): THREE.
       uDeepColor: { value: deepCol },
       uShallowColor: { value: shallowCol },
       uSkyColor: { value: skyCol },
-      uOpacity: { value: opts.opacity ?? (opts.isWorldMap ? 0.96 : 0.84) },
-      uWaveScale: { value: opts.isWorldMap ? 0.14 : 0.42 },
+      uFogColor: { value: new THREE.Color('#8bc1eb') },
+      uFogNear: { value: opts.isWorldMap ? 165 : 10000 },
+      uFogFar: { value: opts.isWorldMap ? 480 : 20000 },
+      uOpacity: { value: opts.opacity ?? (opts.isWorldMap ? 0.97 : 0.86) },
+      uWaveScale: { value: opts.isWorldMap ? 0.16 : 0.46 },
       uMap: { value: opts.map ?? null },
       uHasMap: { value: opts.map ? 1.0 : 0.0 },
     },
     vertexShader: /* glsl */ `
       varying vec3 vWorldPos;
       varying vec2 vUv;
+      varying float vViewDist;
       void main() {
         vUv = uv;
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vWorldPos = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
+        vec4 mv = viewMatrix * wp;
+        vViewDist = -mv.z;
+        gl_Position = projectionMatrix * mv;
       }
     `,
     fragmentShader: /* glsl */ `
@@ -70,6 +81,9 @@ export function createNativeWaterMaterial(opts: NativeWaterOptions = {}): THREE.
       uniform vec3 uDeepColor;
       uniform vec3 uShallowColor;
       uniform vec3 uSkyColor;
+      uniform vec3 uFogColor;
+      uniform float uFogNear;
+      uniform float uFogFar;
       uniform float uOpacity;
       uniform float uWaveScale;
       uniform sampler2D uMap;
@@ -77,38 +91,44 @@ export function createNativeWaterMaterial(opts: NativeWaterOptions = {}): THREE.
 
       varying vec3 vWorldPos;
       varying vec2 vUv;
+      varying float vViewDist;
 
       void main() {
         vec2 p = vWorldPos.xz * uWaveScale;
         float w1 = sin(p.x * 2.1 + uTime * 1.15 + cos(p.y * 1.6 - uTime * 0.7)) * 0.5 + 0.5;
         float w2 = cos(p.y * 2.6 - uTime * 0.95 + sin(p.x * 1.9 + uTime * 0.8)) * 0.5 + 0.5;
-        float wave = 0.5 * (w1 + w2);
+        float w3 = sin((p.x - p.y) * 3.7 + uTime * 1.45) * 0.5 + 0.5;
+        float wave = 0.42 * w1 + 0.38 * w2 + 0.20 * w3;
 
         if (uHasMap > 0.5) {
-          float texW = texture2D(uMap, vWorldPos.xz * (uWaveScale * 0.35) + vec2(uTime * 0.025, uTime * 0.015)).r;
-          wave = mix(wave, texW, 0.38);
+          float texW = texture2D(uMap, vWorldPos.xz * (uWaveScale * 0.38) + vec2(uTime * 0.024, uTime * 0.015)).r;
+          wave = mix(wave, texW, 0.35);
         }
 
-        // Procedural ripple normal in world space
-        float dx = cos(p.x * 2.1 + uTime * 1.15) * 0.09 + sin((p.x + p.y) * 1.7 + uTime) * 0.05;
-        float dz = sin(p.y * 2.6 - uTime * 0.95) * 0.09 + cos((p.x - p.y) * 1.8 - uTime) * 0.05;
+        // Dual-octave scrolling ripple normals in world space
+        float dx = cos(p.x * 2.1 + uTime * 1.15) * 0.11 + sin((p.x + p.y) * 2.4 + uTime * 1.3) * 0.06;
+        float dz = sin(p.y * 2.6 - uTime * 0.95) * 0.11 + cos((p.x - p.y) * 2.3 - uTime * 1.1) * 0.06;
         vec3 N = normalize(vec3(dx, 1.0, dz));
         vec3 V = normalize(cameraPosition - vWorldPos);
 
-        float fresnel = pow(max(0.0001, 1.0 - max(0.0, dot(N, V))), 3.4);
-        vec3 col = mix(uDeepColor, uShallowColor, clamp(0.18 + wave * 0.42, 0.0, 0.72));
-        col = mix(col, uSkyColor * 0.82, clamp(fresnel * 0.34, 0.0, 0.35));
+        float fresnel = pow(max(0.0001, 1.0 - max(0.0, dot(N, V))), 3.6);
+        vec3 col = mix(uDeepColor, uShallowColor, clamp(0.14 + wave * 0.44, 0.0, 0.68));
+        col = mix(col, uSkyColor * 0.82, clamp(fresnel * 0.28, 0.0, 0.3));
 
-        // Crisp sun sparkle without blowing out HDR bloom
+        // Subtle high-threshold sun sparkle
         vec3 H = normalize(uSunDir + V);
-        float spec = pow(max(0.0001, dot(N, H)), 112.0);
-        col += uSunColor * (spec * 0.45);
+        float spec = pow(max(0.0001, dot(N, H)), 128.0);
+        col += uSunColor * (spec * 0.42);
 
-        // Subtle wave crest foam accent
-        float foam = smoothstep(0.84, 0.97, wave);
-        col = mix(col, vec3(0.88, 0.95, 1.0), foam * 0.16);
+        // Delicate wave-crest sparkle
+        float foam = smoothstep(0.86, 0.98, wave);
+        col = mix(col, vec3(0.88, 0.95, 1.0), foam * 0.14);
 
-        gl_FragColor = vec4(clamp(col, vec3(0.0), vec3(1.35)), uOpacity);
+        // Smooth distance fog into sky horizon
+        float fogT = smoothstep(uFogNear, uFogFar, vViewDist);
+        col = mix(col, uFogColor, fogT);
+
+        gl_FragColor = vec4(clamp(col, vec3(0.0), vec3(1.25)), uOpacity);
       }
     `,
   });
@@ -116,7 +136,7 @@ export function createNativeWaterMaterial(opts: NativeWaterOptions = {}): THREE.
 
 /**
  * Builds 4 outer water extension quads around BigMap bounds [-480..0, 0..480]
- * so the ocean reaches the distant mountain horizon with zero z-fighting.
+ * so the ocean reaches the distant horizon with zero seams.
  */
 export function buildOceanExtensionGroup(
   waterY: number,

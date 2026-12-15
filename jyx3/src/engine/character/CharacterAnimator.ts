@@ -34,7 +34,8 @@ function getContactShadowTexture(): THREE.CanvasTexture {
  */
 export async function loadNativeCharacter(
   modelUrl: string,
-  ringColor = 0xf59e0b
+  ringColor = 0xf59e0b,
+  opts: { maxAnisotropy?: number; enableOutlines?: boolean } = {}
 ): Promise<AnimatedCharacterHandle> {
   const loaded = await loadNativeModelAsset(modelUrl);
   const wrapper = new THREE.Group();
@@ -43,6 +44,8 @@ export async function loadNativeCharacter(
   const hitFlashRefs: NativeShaderUniformRef[] = [];
   applyNativeWuxiaMaterials(cloned, {
     defaultShader: 'character',
+    maxAnisotropy: opts.maxAnisotropy ?? 16,
+    enableOutlines: opts.enableOutlines ?? true,
     onShaderCreated: (_mat, refs) => {
       if (refs.uHitFlash) hitFlashRefs.push(refs);
     },

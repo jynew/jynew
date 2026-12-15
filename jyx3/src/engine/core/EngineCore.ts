@@ -21,12 +21,14 @@ export class EngineCore {
   public readonly pmrem: THREE.PMREMGenerator;
 
   private quality: GraphicsQuality;
+  private exposure = 1.0;
   private resizeListeners: Array<(w: number, h: number) => void> = [];
+  private exposureListeners: Array<(exp: number) => void> = [];
   private resizeObserver: ResizeObserver | null = null;
   private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private disposed = false;
 
-  constructor(container: HTMLElement, quality: GraphicsQuality = 'high') {
+  constructor(container: HTMLElement, quality: GraphicsQuality = 'extreme') {
     this.container = container;
     this.quality = quality;
 
@@ -39,15 +41,16 @@ export class EngineCore {
     });
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(computePixelRatio(quality));
-    this.renderer.toneMapping = THREE.NeutralToneMapping;
-    this.renderer.toneMappingExposure = 0.96;
+    this.renderer.toneMapping =
+      quality === 'low' ? THREE.NeutralToneMapping : THREE.NoToneMapping;
+    this.renderer.toneMappingExposure = this.exposure;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = quality !== 'low';
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(48, w / h, 0.25, 2400);
+    this.camera = new THREE.PerspectiveCamera(50, w / h, 0.25, 2400);
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
     this.pmrem.compileEquirectangularShader();
 
@@ -62,15 +65,38 @@ export class EngineCore {
     return this.quality;
   }
 
+  public getMaxAnisotropy(): number {
+    const hw = this.renderer.capabilities.getMaxAnisotropy();
+    if (this.quality === 'extreme') return Math.min(16, hw);
+    if (this.quality === 'high') return Math.min(8, hw);
+    if (this.quality === 'medium') return Math.min(4, hw);
+    return 1;
+  }
+
   public setQuality(quality: GraphicsQuality): void {
     this.quality = quality;
     this.renderer.setPixelRatio(computePixelRatio(quality));
+    this.renderer.toneMapping =
+      quality === 'low' ? THREE.NeutralToneMapping : THREE.NoToneMapping;
     this.renderer.shadowMap.enabled = quality !== 'low';
     this.onResize();
   }
 
+  public getExposure(): number {
+    return this.exposure;
+  }
+
   public setExposure(exposure: number): void {
-    this.renderer.toneMappingExposure = Math.max(0.5, Math.min(2.0, exposure));
+    this.exposure = Math.max(0.5, Math.min(2.0, exposure));
+    this.renderer.toneMappingExposure = this.exposure;
+    for (const cb of this.exposureListeners) cb(this.exposure);
+  }
+
+  public onExposureCallback(cb: (exp: number) => void): () => void {
+    this.exposureListeners.push(cb);
+    return () => {
+      this.exposureListeners = this.exposureListeners.filter((x) => x !== cb);
+    };
   }
 
   public setEnvironmentTarget(rt: THREE.WebGLRenderTarget | null): void {

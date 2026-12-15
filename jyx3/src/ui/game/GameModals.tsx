@@ -913,8 +913,10 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     saves,
     audioMuted,
     graphicsQuality,
+    viewportMode,
     toggleAudio,
     setGraphicsQuality,
+    setViewportMode,
     saveToSlot,
     loadFromSave,
     exitToTitle,
@@ -1053,6 +1055,7 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     ['low', '低'],
                     ['medium', '中'],
                     ['high', '高'],
+                    ['extreme', '极致'],
                   ] as const
                 ).map(([val, lbl]) => (
                   <button
@@ -1068,6 +1071,35 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                   </button>
                 ))}
               </div>
+            </div>
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="jyx2-font whitespace-nowrap text-lg text-white">镜头视角</span>
+                <div className="flex shrink-0 gap-1.5">
+                  {(
+                    [
+                      ['topdown', '顶视角(远)'],
+                      ['topdown_close', '顶视角(近)'],
+                      ['follow', '跟随视角'],
+                    ] as const
+                  ).map(([val, lbl]) => (
+                    <button
+                      key={val}
+                      onClick={() => setViewportMode(val)}
+                      className={`whitespace-nowrap px-2.5 py-1 text-sm ${
+                        viewportMode === val
+                          ? 'jyx2-frame-active jyx2-font text-[#EFCB28]'
+                          : 'jyx2-btn'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <p className="mt-1 text-right text-xs text-[#9e9483]">
+                注：大地图固定为顶视角跟随，不可旋转镜头
+              </p>
             </div>
             <div>
               <div className="jyx2-font mb-1 flex justify-between text-lg text-white">

@@ -50,6 +50,7 @@ export const GamePlayView: React.FC = () => {
     pendingVfx,
     lastMovePath,
     graphicsQuality,
+    viewportMode,
     screenDark,
     screenVignette,
     returnToEditorAfterTest,
@@ -166,6 +167,7 @@ export const GamePlayView: React.FC = () => {
 
     rendererRef.current = renderer;
     renderer.setGraphicsQuality(useGameStore.getState().graphicsQuality);
+    renderer.setViewportMode(useGameStore.getState().viewportMode);
     return () => {
       renderer.dispose();
       rendererRef.current = null;
@@ -175,6 +177,10 @@ export const GamePlayView: React.FC = () => {
   useEffect(() => {
     rendererRef.current?.setGraphicsQuality(graphicsQuality);
   }, [graphicsQuality]);
+
+  useEffect(() => {
+    rendererRef.current?.setViewportMode(viewportMode);
+  }, [viewportMode]);
 
   // Block background 3D exploration input while any modal, dialogue, shop, ending, or event runs
   useEffect(() => {
@@ -514,8 +520,8 @@ export const GamePlayView: React.FC = () => {
         ))}
       </div>
 
-      {/* 1:1 MainUIPanel.prefab + InteractUIPanel.prefab (hidden during dialogue/shop/battle) */}
-      {!battle && !dialogue && !activeShopId && (
+      {/* 1:1 MainUIPanel.prefab + InteractUIPanel.prefab (hidden during dialogue/shop/battle/cutscene) */}
+      {!battle && !dialogue && !activeShopId && !isEventRunning && (
         <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between">
           {/* Top Bar matching MainUIPanel.prefab (flush Image-left & flush Image-right, only 侠客 / 背包 / 系统) */}
           <div className="flex items-start justify-between">

@@ -10,11 +10,12 @@ import type { GraphicsQuality } from './types';
 const WuxiaColorGradeShader = {
   uniforms: {
     tDiffuse: { value: null },
-    uTint: { value: new THREE.Color(1.0, 0.995, 0.985) },
-    uShadowTint: { value: new THREE.Color(0.97, 0.98, 1.0) },
-    uContrast: { value: 1.03 },
-    uSaturation: { value: 1.06 },
-    uVignette: { value: 0.06 },
+    uExposure: { value: 1.0 },
+    uTint: { value: new THREE.Color(1.0, 0.996, 0.988) },
+    uShadowTint: { value: new THREE.Color(0.95, 0.97, 1.0) },
+    uContrast: { value: 1.06 },
+    uSaturation: { value: 1.09 },
+    uVignette: { value: 0.05 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -25,6 +26,7 @@ const WuxiaColorGradeShader = {
   `,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
+    uniform float uExposure;
     uniform vec3 uTint;
     uniform vec3 uShadowTint;
     uniform float uContrast;
@@ -34,24 +36,26 @@ const WuxiaColorGradeShader = {
 
     void main() {
       vec4 tex = texture2D(tDiffuse, vUv);
-      vec3 safeRgb = max(vec3(0.0), tex.rgb);
-      vec3 col = clamp(safeRgb, vec3(0.0), vec3(4.0));
+      vec3 col = max(vec3(0.0), tex.rgb) * uExposure;
 
-      // Filmic saturation boost before tone mapping (linear HDR space)
+      // Unity PostProcess ColorGrading (Linear space): vivid saturation + gentle contrast
       float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(vec3(luma), col, uSaturation);
+      col = max(vec3(0.0), mix(vec3(luma), col, uSaturation));
 
-      // Gentle shadow/highlight split tone for inked Jianghu depth
-      float hiFactor = clamp(luma / (luma + 0.55), 0.0, 1.0);
+      float hiFactor = clamp(luma / (luma + 0.45), 0.0, 1.0);
       col *= mix(uShadowTint, uTint, hiFactor);
 
-      // Soft midtone contrast curve preserving HDR values > 1.0
-      col = max(vec3(0.0), (col - 0.18) * uContrast + 0.18);
+      // Soft midtone contrast anchored cleanly at linear 0.217 (50% perceptual gray)
+      col = max(vec3(0.0), (col - 0.217) * uContrast + 0.217);
 
-      // Subtle atmospheric edge vignette
+      // Smooth highlight shoulder above 0.92 (preserves rich sunlit color without harsh clipping)
+      vec3 excess = max(vec3(0.0), col - vec3(0.92));
+      col = col - excess + excess / (1.0 + excess * 0.85);
+
+      // Subtle Unity Vignette (centered smoothly)
       vec2 centered = vUv - 0.5;
       float distSq = dot(centered, centered);
-      float vig = clamp(1.0 - distSq * uVignette * 1.8, 0.7, 1.0);
+      float vig = clamp(1.0 - distSq * uVignette * 1.4, 0.72, 1.0);
       col *= vig;
 
       gl_FragColor = vec4(col, tex.a);
@@ -60,8 +64,8 @@ const WuxiaColorGradeShader = {
 };
 
 /**
- * Three.js Native HDR Post-Processing Pipeline:
- * HalfFloat MSAA RenderTarget -> RenderPass -> UnrealBloomPass -> WuxiaColorGradePass -> OutputPass.
+ * 1:1 Unity Post-Processing Stack v2 equivalent:
+ * 4x MSAA HalfFloat RenderTarget -> RenderPass -> High-threshold UnrealBloomPass -> WuxiaColorGradePass -> OutputPass.
  */
 export class PostProcessingPipeline {
   private core: EngineCore;
@@ -71,19 +75,21 @@ export class PostProcessingPipeline {
   private gradePass: ShaderPass;
   private outputPass: OutputPass;
   private customBloomStrength: number | null = null;
-  private defaultBloomStrength = 0.0;
+  private defaultBloomStrength = 0.14;
   private quality: GraphicsQuality;
   private unsubResize: () => void;
+  private unsubExposure: () => void;
 
-  constructor(core: EngineCore, quality: GraphicsQuality = 'high') {
+  constructor(core: EngineCore, quality: GraphicsQuality = 'extreme') {
     this.core = core;
     this.quality = quality;
 
     const w = Math.max(1, core.container.clientWidth);
     const h = Math.max(1, core.container.clientHeight);
+    const samples = quality === 'low' ? 0 : quality === 'medium' ? 2 : 4;
     const renderTarget = new THREE.WebGLRenderTarget(w, h, {
       type: THREE.HalfFloatType,
-      samples: quality === 'low' ? 0 : 4,
+      samples,
     });
 
     this.composer = new EffectComposer(core.renderer, renderTarget);
@@ -93,26 +99,36 @@ export class PostProcessingPipeline {
     this.renderPass = new RenderPass(core.scene, core.camera);
     this.composer.addPass(this.renderPass);
 
+    // High threshold 1.25 so only true emissives / water sun glints / night lanterns bloom
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(w, h),
-      0.0,
-      0.32,
-      1.55
+      quality === 'low' ? 0.0 : this.defaultBloomStrength,
+      0.38,
+      1.25
     );
-    this.bloomPass.enabled = false;
+    this.bloomPass.enabled = quality !== 'low' && this.defaultBloomStrength > 0.005;
     this.composer.addPass(this.bloomPass);
 
     this.gradePass = new ShaderPass(WuxiaColorGradeShader);
+    this.gradePass.uniforms.uExposure.value = core.getExposure();
     this.composer.addPass(this.gradePass);
 
     this.outputPass = new OutputPass();
     this.composer.addPass(this.outputPass);
 
     this.unsubResize = core.onResizeCallback((nw, nh) => this.resize(nw, nh));
+    this.unsubExposure = core.onExposureCallback((exp) => {
+      this.gradePass.uniforms.uExposure.value = exp;
+    });
   }
 
   public setQuality(quality: GraphicsQuality): void {
     this.quality = quality;
+    const samples = quality === 'low' ? 0 : quality === 'medium' ? 2 : 4;
+    if (this.composer.renderTarget1.samples !== samples) {
+      this.composer.renderTarget1.samples = samples;
+      this.composer.renderTarget2.samples = samples;
+    }
     if (this.customBloomStrength === null) {
       this.bloomPass.strength = quality === 'low' ? 0.0 : this.defaultBloomStrength;
     }
@@ -142,7 +158,7 @@ export class PostProcessingPipeline {
       this.customBloomStrength = strength;
       this.bloomPass.strength = Math.max(0, Math.min(1.5, strength));
     }
-    this.bloomPass.enabled = this.bloomPass.strength > 0.005;
+    this.bloomPass.enabled = this.quality !== 'low' && this.bloomPass.strength > 0.005;
   }
 
   public setColorGrade(opts: {
@@ -166,8 +182,7 @@ export class PostProcessingPipeline {
   }
 
   public render(): void {
-    // Use native MSAA forward rendering directly whenever Bloom is off (crisp smooth edges, zero grading sharpening)
-    if (!this.bloomPass.enabled) {
+    if (this.quality === 'low') {
       this.core.renderer.render(this.core.scene, this.core.camera);
       return;
     }
@@ -176,6 +191,7 @@ export class PostProcessingPipeline {
 
   public dispose(): void {
     this.unsubResize();
+    this.unsubExposure();
     this.bloomPass.dispose();
     this.composer.dispose();
   }

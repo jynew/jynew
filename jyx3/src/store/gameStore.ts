@@ -129,16 +129,26 @@ export interface BattleResultSummary {
   resolve: () => void;
 }
 
-import type { GraphicsQuality } from '../engine/core/types';
+import type { GraphicsQuality, ViewportMode } from '../engine/core/types';
 
 function loadSavedQuality(): GraphicsQuality {
   try {
     const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('jyx3_graphics_quality') : null;
-    if (raw === 'low' || raw === 'medium' || raw === 'high') return raw;
+    if (raw === 'low' || raw === 'medium' || raw === 'high' || raw === 'extreme') return raw;
   } catch {
     // Ignore storage restriction
   }
-  return 'high';
+  return 'extreme';
+}
+
+function loadSavedViewportMode(): ViewportMode {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('jyx3_viewport_mode') : null;
+    if (raw === 'topdown' || raw === 'topdown_close' || raw === 'follow') return raw;
+  } catch {
+    // Ignore storage restriction
+  }
+  return 'topdown';
 }
 
 interface PendingVfxPayload {
@@ -164,6 +174,7 @@ interface GameStoreState {
   autoBattle: boolean;
   battleSpeed: 1 | 2;
   graphicsQuality: GraphicsQuality;
+  viewportMode: ViewportMode;
   battleResultSummary: BattleResultSummary | null;
   pendingVfx: PendingVfxPayload | null;
   lastMovePath: BattleMovePathPayload | null;
@@ -194,6 +205,7 @@ interface GameStoreState {
   setAppMode: (mode: AppMode) => void;
   toggleAudio: () => void;
   setGraphicsQuality: (quality: GraphicsQuality) => void;
+  setViewportMode: (mode: ViewportMode) => void;
   pushToast: (text: string, tone?: 'info' | 'success' | 'warn') => void;
   skipCutsceneWait: () => void;
   runDebugCommand: (rawCmd: string) => Promise<boolean>;
@@ -291,6 +303,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   autoBattle: false,
   battleSpeed: 1,
   graphicsQuality: loadSavedQuality(),
+  viewportMode: loadSavedViewportMode(),
   battleResultSummary: null,
   pendingVfx: null,
   lastMovePath: null,
@@ -375,6 +388,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       // Ignore storage restriction
     }
     set({ graphicsQuality: quality });
+  },
+
+  setViewportMode: (viewportMode) => {
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem('jyx3_viewport_mode', viewportMode);
+    } catch {
+      // Ignore storage restriction
+    }
+    set({ viewportMode });
   },
 
   skipCutsceneWait: () => {

@@ -136,6 +136,7 @@ export class BattleStageRenderer {
   private loadSeq = 0;
   private floorRaycaster = new THREE.Raycaster();
   private cameraRig: CameraRig;
+  private quality: GraphicsQuality = 'extreme';
 
   constructor(cameraRig: CameraRig) {
     this.cameraRig = cameraRig;
@@ -146,7 +147,9 @@ export class BattleStageRenderer {
     this.vfx = new MartialArtsVfxEngine(this.battleGroup);
   }
 
-  public setQuality(_q: GraphicsQuality): void {}
+  public setQuality(q: GraphicsQuality): void {
+    this.quality = q;
+  }
 
   public setVisible(visible: boolean): void {
     this.battleGroup.visible = visible;
@@ -194,9 +197,19 @@ export class BattleStageRenderer {
         }
       });
 
+      const aniso =
+        this.quality === 'extreme'
+          ? 16
+          : this.quality === 'high'
+            ? 8
+            : this.quality === 'medium'
+              ? 4
+              : 1;
       applyNativeWuxiaMaterials(bRoot, {
         defaultShader: 'static',
         terrainSplat: meta?.terrainSplat,
+        maxAnisotropy: aniso,
+        enableOutlines: this.quality !== 'low',
       });
       if (terrainMesh && meta?.terrainSplat) {
         upgradeTerrainMaterial(terrainMesh, meta.terrainSplat);

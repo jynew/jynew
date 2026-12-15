@@ -260,13 +260,14 @@ export class CharacterController {
     return hits.length > 0 ? hits[0].point.y : null;
   }
 
-  private tryMoveXZ(nextX: number, nextZ: number): void {
+  private tryMoveXZ(nextX: number, nextZ: number, dt: number): void {
+    const yAlpha = 1 - Math.exp(-16 * Math.max(0.001, dt));
     if (this.navMesh && !this.navMesh.isEmpty) {
       const full = this.navMesh.sampleAt(nextX, nextZ, this.pos.y);
       if (full.inside) {
         this.pos.x = nextX;
         this.pos.z = nextZ;
-        this.pos.y = THREE.MathUtils.lerp(this.pos.y, full.y, 0.55);
+        this.pos.y = THREE.MathUtils.lerp(this.pos.y, full.y, yAlpha);
         this.wasOnNavMesh = true;
         return;
       }
@@ -274,13 +275,13 @@ export class CharacterController {
         const tryX = this.navMesh.sampleAt(nextX, this.pos.z, this.pos.y);
         if (tryX.inside) {
           this.pos.x = nextX;
-          this.pos.y = THREE.MathUtils.lerp(this.pos.y, tryX.y, 0.55);
+          this.pos.y = THREE.MathUtils.lerp(this.pos.y, tryX.y, yAlpha);
           return;
         }
         const tryZ = this.navMesh.sampleAt(this.pos.x, nextZ, this.pos.y);
         if (tryZ.inside) {
           this.pos.z = nextZ;
-          this.pos.y = THREE.MathUtils.lerp(this.pos.y, tryZ.y, 0.55);
+          this.pos.y = THREE.MathUtils.lerp(this.pos.y, tryZ.y, yAlpha);
           return;
         }
         return;
@@ -291,7 +292,7 @@ export class CharacterController {
     this.pos.z = nextZ;
     const hitY = this.sampleFloor(nextX, this.pos.y, nextZ);
     if (hitY !== null && Math.abs(hitY - this.pos.y) <= 2.2) {
-      this.pos.y = THREE.MathUtils.lerp(this.pos.y, hitY, 0.55);
+      this.pos.y = THREE.MathUtils.lerp(this.pos.y, hitY, yAlpha);
     }
   }
 
@@ -309,6 +310,12 @@ export class CharacterController {
 
   public setTargetRotY(rotY: number): void {
     this.targetRotY = rotY;
+  }
+
+  public rotateFacingBy(deltaRad: number): void {
+    this.targetRotY += deltaRad;
+    this.rotY += deltaRad;
+    this.syncTransform();
   }
 
   public syncTransform(): void {
@@ -336,11 +343,7 @@ export class CharacterController {
     elapsed: number,
     sceneDef: SceneDef,
     cameraYaw: number
-  ): { moved: boolean; yawDelta: number } {
-    let yawDelta = 0;
-    if (this.keysPressed.has('q')) yawDelta -= dt * 1.65;
-    if (this.keysPressed.has('e')) yawDelta += dt * 1.65;
-
+  ): { moved: boolean } {
     let moveX = this.virtualInput.x;
     let moveZ = this.virtualInput.y;
     if (this.keysPressed.has('w') || this.keysPressed.has('arrowup')) moveZ -= 1;
@@ -366,7 +369,7 @@ export class CharacterController {
       const sin = Math.sin(cameraYaw);
       const wx = nx * cos + nz * sin;
       const wz = -nx * sin + nz * cos;
-      this.tryMoveXZ(this.pos.x + wx * speed * dt, this.pos.z + wz * speed * dt);
+      this.tryMoveXZ(this.pos.x + wx * speed * dt, this.pos.z + wz * speed * dt, dt);
       this.targetRotY = Math.atan2(wx, wz);
       moving = true;
     } else if (this.waypoints.length > 0) {
@@ -378,7 +381,7 @@ export class CharacterController {
       const dist = Math.hypot(dx, dz);
       if (dist > thresh) {
         const step = Math.min(dist, speed * dt);
-        this.tryMoveXZ(this.pos.x + (dx / dist) * step, this.pos.z + (dz / dist) * step);
+        this.tryMoveXZ(this.pos.x + (dx / dist) * step, this.pos.z + (dz / dist) * step, dt);
         this.targetRotY = Math.atan2(dx, dz);
         moving = true;
       } else {
@@ -458,6 +461,6 @@ export class CharacterController {
     }
 
     this.gltfHandle?.update(dt);
-    return { moved: moving, yawDelta };
+    return { moved: moving };
   }
 }

@@ -4,7 +4,8 @@ import type { SceneTheme, SkillCategory, SkillVfxStyle } from '../../core/schema
 
 export type EngineMode = 'explore' | 'battle' | 'editor';
 export type RendererMode = EngineMode;
-export type GraphicsQuality = 'low' | 'medium' | 'high';
+export type GraphicsQuality = 'low' | 'medium' | 'high' | 'extreme';
+export type ViewportMode = 'topdown' | 'topdown_close' | 'follow';
 export type EditorEntityKind = 'prop' | 'npc' | 'chest' | 'portal' | 'trigger';
 
 export interface SelectedEditorTarget {

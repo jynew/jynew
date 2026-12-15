@@ -12,7 +12,8 @@ import {
  */
 export function upgradeTerrainMaterial(
   terrainMesh: THREE.Mesh,
-  splat: Jyx2TerrainSplatMeta
+  splat: Jyx2TerrainSplatMeta,
+  isWorldMap = false
 ): void {
   if (!splat.splatUrls?.length || !splat.layers?.length) return;
   const fallbackTile = splat.layers.find((l) => l && l.url)?.url;
@@ -46,9 +47,13 @@ export function upgradeTerrainMaterial(
     side: THREE.FrontSide,
   });
 
-  patchStylizedWuxiaLambert(mat, { wrap: 0.22, brightness: 0.94 });
+  patchStylizedWuxiaLambert(mat, {
+    mode: 'lambert',
+    wrap: isWorldMap ? 0.22 : 0.1,
+    brightness: isWorldMap ? 1.05 : 0.98,
+  });
   const baseCompile = mat.onBeforeCompile;
-  mat.customProgramCacheKey = () => `jyx3:terrain_splat_${count}`;
+  mat.customProgramCacheKey = () => `jyx3:v2:terrain_splat_${count}`;
   mat.onBeforeCompile = (shader, renderer) => {
     baseCompile(shader, renderer);
     shader.uniforms.uSplat0 = { value: splat0 };
