@@ -257,18 +257,29 @@ export class CameraRig {
     );
   }
 
-  public orbitDrag(mode: 'explore' | 'battle', dx: number, dy: number): void {
+  public orbitDrag(
+    mode: 'explore' | 'battle',
+    dx: number,
+    dy: number,
+    immediate = true
+  ): void {
     if (mode === 'explore') {
-      // BigMap is NEVER rotatable; regular scenes support smooth horizontal rotation
+      // BigMap is NEVER rotatable; regular scenes support instant, crisp horizontal rotation
       if (this.isWorldMap) return;
       if (this.viewportMode === 'follow') {
-        this.followYawOffset -= dx * 0.0055;
+        this.followYawOffset -= dx * 0.0065;
+        this.applyExploreFromAnchor();
       } else {
-        this.targetSceneYaw -= dx * 0.0065;
+        this.targetSceneYaw -= dx * 0.0075;
+        if (immediate) {
+          this.smoothSceneYaw = this.targetSceneYaw;
+        }
+        this.applyExploreFromAnchor();
       }
     } else if (mode === 'battle') {
-      this.battleYaw -= dx * 0.0055;
-      this.battlePitch = Math.max(0.42, Math.min(1.18, this.battlePitch + dy * 0.0035));
+      this.battleYaw -= dx * 0.0065;
+      this.battlePitch = Math.max(0.42, Math.min(1.18, this.battlePitch + dy * 0.004));
+      this.applyBattleTransform();
     }
   }
 
@@ -322,11 +333,11 @@ export class CameraRig {
 
     if (!this.isWorldMap) {
       if (this.viewportMode === 'follow') {
-        const distDamp = 1 - Math.exp(-10 * dt);
+        const distDamp = 1 - Math.exp(-16 * dt);
         this.followDist = THREE.MathUtils.lerp(this.followDist, this.targetFollowDist, distDamp);
       } else {
-        const rotDamp = 1 - Math.exp(-16 * dt);
-        const zoomDamp = 1 - Math.exp(-12 * dt);
+        const rotDamp = 1 - Math.exp(-18 * dt);
+        const zoomDamp = 1 - Math.exp(-18 * dt);
         this.smoothSceneYaw = THREE.MathUtils.lerp(this.smoothSceneYaw, this.targetSceneYaw, rotDamp);
         this.smoothZoomScale = THREE.MathUtils.lerp(this.smoothZoomScale, this.targetZoomScale, zoomDamp);
       }

@@ -102,6 +102,27 @@ function pointInNavMesh(
   return { inside: false, y: 0 };
 }
 
+function computeInwardRotY(
+  meta: ExportedMetaJson | null | undefined,
+  sp: { x: number; y: number; z: number; rotY: number }
+): number {
+  if (Math.abs(sp.rotY) > 0.01) return Number(sp.rotY.toFixed(4));
+  if (!meta) return 0;
+  const interiorEvents = (meta.events ?? []).filter(
+    (ev) => Math.hypot(ev.x - sp.x, ev.z - sp.z) > 2.5
+  );
+  const cx =
+    interiorEvents.length > 0
+      ? interiorEvents.reduce((sum, e) => sum + e.x, 0) / interiorEvents.length
+      : (meta.bounds.min.x + meta.bounds.max.x) * 0.5;
+  const cz =
+    interiorEvents.length > 0
+      ? interiorEvents.reduce((sum, e) => sum + e.z, 0) / interiorEvents.length
+      : (meta.bounds.min.z + meta.bounds.max.z) * 0.5;
+  if (Math.hypot(cx - sp.x, cz - sp.z) < 0.25) return 0;
+  return Number(Math.atan2(cx - sp.x, cz - sp.z).toFixed(4));
+}
+
 function snapWorldSpawnToDryLand(
   nav: { vertices: number[]; indices: number[] } | null | undefined,
   anchorX: number,
@@ -949,8 +970,21 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
     if (tags.includes('WORLDMAP')) worldMapSceneId = String(m.Id);
   }
 
-  // Parse scenes (1:1 from Unity-exported .glb + .meta.json when available)
+  // Pass 1: Preload all exported .meta.json files so portal resolution can cross-reference target spawns & BigMap dry land
   const modKey = opts.modFolder.toLowerCase();
+  const metaByMapId = new Map<string, ExportedMetaJson>();
+  for (const m of rawMaps) {
+    const mapId = String(m.Id ?? '');
+    const sceneFile = String(m.MapScene ?? '');
+    const glbDiskPath = path.join(PUBLIC_3D_ASSETS, 'scenes', modKey, `${sceneFile}.glb`);
+    const metaDiskPath = path.join(PUBLIC_3D_ASSETS, 'scenes', modKey, `${sceneFile}.meta.json`);
+    if (fs.existsSync(glbDiskPath) && fs.existsSync(metaDiskPath)) {
+      metaByMapId.set(mapId, JSON.parse(fs.readFileSync(metaDiskPath, 'utf-8')) as ExportedMetaJson);
+    }
+  }
+  const worldMeta = metaByMapId.get(worldMapSceneId) ?? null;
+
+  // Parse scenes (1:1 from Unity-exported .glb + .meta.json when available)
   let real3dScenesCount = 0;
   const scenes: SceneDef[] = [];
   for (const m of rawMaps) {
@@ -960,12 +994,8 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
     const tags = String(m.Tags ?? '');
     const isWorld = tags.includes('WORLDMAP');
 
-    const glbDiskPath = path.join(PUBLIC_3D_ASSETS, 'scenes', modKey, `${sceneFile}.glb`);
-    const metaDiskPath = path.join(PUBLIC_3D_ASSETS, 'scenes', modKey, `${sceneFile}.meta.json`);
-    const hasReal3d = fs.existsSync(glbDiskPath) && fs.existsSync(metaDiskPath);
-    const exportedMeta: ExportedMetaJson | null = hasReal3d
-      ? (JSON.parse(fs.readFileSync(metaDiskPath, 'utf-8')) as ExportedMetaJson)
-      : null;
+    const exportedMeta: ExportedMetaJson | null = metaByMapId.get(mapId) ?? null;
+    const hasReal3d = Boolean(exportedMeta);
 
     if (hasReal3d) real3dScenesCount += 1;
 
@@ -1050,13 +1080,16 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
       if (!hasInteractive && !hasUseItem && !hasEnter) continue;
 
       if (hasEnter && !hasInteractive) {
+        const enterLua = luaScripts[ev.enterEventId] ?? '';
+        const selfModifying = ev.eventIndex >= 0 && /ModifyEvent/.test(enterLua);
         triggers.push({
           id: `trig_${mapId}_${ev.eventIndex}_${triggers.length}`,
           name: `触发${ev.name}`,
           position: pos,
           radius: ev.radius || 3.2,
           eventId: `lua:${ev.enterEventId}`,
-          once: true,
+          eventIndex: ev.eventIndex >= 0 ? ev.eventIndex : undefined,
+          once: !selfModifying,
           autoTrigger: true,
         });
         continue;
@@ -1143,6 +1176,52 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
       if (!targetSceneId || !mapById.has(targetSceneId)) continue;
       const destMap = mapById.get(targetSceneId);
       const pos = toLocal(tp.x, tp.y, tp.z);
+
+      let targetSpawn: { x: number; y: number; z: number; rotY: number } | undefined;
+      const targetMeta = metaByMapId.get(targetSceneId) ?? null;
+      if (tp.transportTriggerName && targetMeta?.spawns?.length) {
+        const namedSpawn = targetMeta.spawns.find((s) => s.name === tp.transportTriggerName);
+        if (namedSpawn) {
+          targetSpawn = {
+            x: Number(namedSpawn.x.toFixed(3)),
+            y: Number(namedSpawn.y.toFixed(3)),
+            z: Number(namedSpawn.z.toFixed(3)),
+            rotY: computeInwardRotY(targetMeta, namedSpawn),
+          };
+        }
+      } else if (isWorld && targetMeta?.spawns?.length) {
+        const leaveSpawn =
+          targetMeta.spawns.find((s) => s.name === 'Leave') ?? targetMeta.spawns[0];
+        if (leaveSpawn) {
+          targetSpawn = {
+            x: Number(leaveSpawn.x.toFixed(3)),
+            y: Number(leaveSpawn.y.toFixed(3)),
+            z: Number(leaveSpawn.z.toFixed(3)),
+            rotY: computeInwardRotY(targetMeta, leaveSpawn),
+          };
+        }
+      } else if (!isWorld && targetSceneId === worldMapSceneId && worldMeta?.portals?.length) {
+        const originPortal = worldMeta.portals.find((wp) => {
+          const matchedId = mapByName.get(wp.name);
+          if (matchedId === mapId) return true;
+          return Boolean(mapName && wp.name.includes(mapName));
+        });
+        if (originPortal) {
+          const dry = snapWorldSpawnToDryLand(
+            worldMeta.navMesh,
+            originPortal.x,
+            originPortal.y,
+            originPortal.z
+          );
+          targetSpawn = {
+            x: dry.x,
+            y: dry.y,
+            z: dry.z,
+            rotY: 0.785,
+          };
+        }
+      }
+
       portals.push({
         id: `portal_${mapId}_${portals.length}`,
         label: isWorld
@@ -1151,6 +1230,7 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
         position: pos,
         radius: tp.radius || 2.6,
         targetSceneId,
+        targetSpawn,
         enterCondition: Number(destMap?.EnterCondition ?? 0),
       });
     }

@@ -383,7 +383,8 @@ function getLightbeamDetailTexture(): THREE.Texture | null {
  */
 function createLightbeamMaterial(
   srcMat: THREE.MeshStandardMaterial,
-  onUniforms?: (refs: NativeShaderUniformRef) => void
+  onUniforms?: (refs: NativeShaderUniformRef) => void,
+  opts?: { topFaceOnly?: boolean }
 ): THREE.ShaderMaterial {
   const ud = srcMat.userData || {};
   const map = srcMat.map ?? null;
@@ -429,6 +430,7 @@ function createLightbeamMaterial(
       uDetailContrast: { value: detailContrast },
       uDetailScale: { value: detailScale },
       uDetailAnim: { value: detailAnim },
+      uTopFaceOnly: { value: opts?.topFaceOnly ? 1.0 : 0.0 },
       uTime,
     },
     vertexShader: /* glsl */ `
@@ -441,8 +443,10 @@ function createLightbeamMaterial(
       varying vec2 vFalloffUV2;
       varying vec2 vDetailUv;
       varying float vEyeDepth;
+      varying float vWorldNormalY;
       void main() {
         vec3 jyxN = normalize( normal );
+        vWorldNormalY = normalize( mat3( modelMatrix ) * jyxN ).y;
         vec3 jyxRefUp = abs( jyxN.y ) < 0.99 ? vec3( 0.0, 1.0, 0.0 ) : vec3( 1.0, 0.0, 0.0 );
         vec3 jyxT = normalize( cross( jyxRefUp, jyxN ) );
         vec3 jyxB = cross( jyxN, jyxT );
@@ -473,11 +477,14 @@ function createLightbeamMaterial(
       uniform vec3 uColor;
       uniform float uAlpha;
       uniform float uDetailContrast;
+      uniform float uTopFaceOnly;
       varying vec2 vFalloffUV1;
       varying vec2 vFalloffUV2;
       varying vec2 vDetailUv;
       varying float vEyeDepth;
+      varying float vWorldNormalY;
       void main() {
+        if ( uTopFaceOnly > 0.5 && vWorldNormalY < 0.45 ) discard;
         float falloff1 = uHasMap > 0.5 ? texture2D( uMap, vFalloffUV1 ).r : 1.0;
         float falloff2 = uHasMap > 0.5 ? texture2D( uMap, vFalloffUV2 ).g : 1.0;
         vec4 col = vec4( uColor, clamp( uAlpha * falloff1 * falloff2, 0.0, 1.0 ) );
@@ -485,6 +492,9 @@ function createLightbeamMaterial(
           vec4 det = texture2D( uDetailMap, vDetailUv );
           det = mix( vec4( 1.0 ), det, uDetailContrast );
           col *= det;
+        }
+        if ( uTopFaceOnly > 0.5 ) {
+          col.a *= smoothstep( 0.45, 0.72, vWorldNormalY );
         }
         col.a *= clamp( vEyeDepth * 0.2, 0.0, 1.0 );
         if ( col.a < 0.004 ) discard;
@@ -629,6 +639,8 @@ export function applyNativeWuxiaMaterials(
   const enableOutlines = options.enableOutlines ?? true;
   const maxAnisotropy = Math.max(1, options.maxAnisotropy ?? 16);
   const convertedMap = new Map<THREE.Material, THREE.Material>();
+  const slabLightbeamMap = new Map<THREE.Material, THREE.Material>();
+  const disposedSrc = new Set<THREE.Material>();
   const outlineTargets: Array<{ mesh: THREE.Mesh; width: number; color: string }> = [];
 
   root.traverse((obj) => {
@@ -657,6 +669,11 @@ export function applyNativeWuxiaMaterials(
       if (!rawMat) continue;
 
       const kind = classifyShaderFromMaterial(rawMat, defaultShader);
+      const isExitSlab =
+        kind === 'lightbeam' &&
+        (/exitlight/i.test(mesh.name || '') ||
+          /exitlight/i.test(mesh.parent?.name || '') ||
+          /lb_wuminggu/i.test(rawMat.name || ''));
       if (
         kind === 'lightbeam' ||
         kind === 'additive' ||
@@ -666,7 +683,10 @@ export function applyNativeWuxiaMaterials(
       ) {
         meshCastShadow = false;
         meshReceiveShadow = false;
-        if (kind === 'lightbeam') mesh.renderOrder = 6;
+        if (kind === 'lightbeam') {
+          mesh.renderOrder = 6;
+          mesh.userData.isJyx2Lightbeam = true;
+        }
       } else if (kind === 'leaf') {
         meshCastShadow = true;
         meshReceiveShadow = false;
@@ -699,7 +719,8 @@ export function applyNativeWuxiaMaterials(
         bestOutline = { width: 0.0021, color: '#1b1410' };
       }
 
-      const cached = convertedMap.get(rawMat);
+      const targetCache = isExitSlab ? slabLightbeamMap : convertedMap;
+      const cached = targetCache.get(rawMat);
       if (cached) {
         nextList.push(cached);
         continue;
@@ -722,9 +743,13 @@ export function applyNativeWuxiaMaterials(
 
       if (kind === 'lightbeam') {
         let lbRefs: NativeShaderUniformRef | undefined;
-        replacement = createLightbeamMaterial(std, (refs) => {
-          lbRefs = refs;
-        });
+        replacement = createLightbeamMaterial(
+          std,
+          (refs) => {
+            lbRefs = refs;
+          },
+          { topFaceOnly: isExitSlab }
+        );
         if (lbRefs) options.onShaderCreated?.(replacement, lbRefs);
       } else if (kind === 'additive') {
         replacement = new THREE.MeshBasicMaterial({
@@ -852,8 +877,11 @@ export function applyNativeWuxiaMaterials(
       }
 
       replacement.userData = { ...rawMat.userData, jyx2Converted: kind };
-      convertedMap.set(rawMat, replacement);
-      rawMat.dispose();
+      targetCache.set(rawMat, replacement);
+      if (!disposedSrc.has(rawMat)) {
+        disposedSrc.add(rawMat);
+        rawMat.dispose();
+      }
       nextList.push(replacement);
     }
 

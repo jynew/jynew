@@ -103,6 +103,7 @@ export interface EventOverride {
 export interface GameRuntimeState {
   sceneId: string;
   playerPos: { x: number; y: number; z: number; rotY: number };
+  lastWorldPos?: { x: number; y: number; z: number; rotY: number };
   silver: number;
   party: RoleInstance[];
   inventory: InventoryEntry[];
@@ -281,6 +282,30 @@ function cloneMod(mod: ModPackage): ModPackage {
 
 function getOverrideKey(sceneId: string, eventIndex: number): string {
   return `${sceneId}:${eventIndex}`;
+}
+
+function resolveSubSceneEntranceSpawn(
+  scene: SceneDef,
+  isStartScene: boolean,
+  worldMapScene?: SceneDef
+): { x: number; y: number; z: number; rotY: number } {
+  if (isStartScene) {
+    const worldPortal = worldMapScene?.portals.find((p) => p.targetSceneId === scene.id);
+    if (worldPortal?.targetSpawn) {
+      return { ...worldPortal.targetSpawn };
+    }
+    const leavePortal = scene.portals.find((p) => p.label.includes('离开')) ?? scene.portals[0];
+    if (leavePortal) {
+      const inwardRotY = Math.atan2(-leavePortal.position.x, -leavePortal.position.z);
+      return {
+        x: leavePortal.position.x,
+        y: leavePortal.position.y,
+        z: leavePortal.position.z,
+        rotY: Number.isFinite(inwardRotY) ? inwardRotY : Math.PI,
+      };
+    }
+  }
+  return { ...scene.spawnPoint };
 }
 
 export const useGameStore = create<GameStoreState>((set, get) => ({
@@ -592,14 +617,38 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   teleportToScene: (sceneId) => {
     const { activeMod, runtime, pushToast } = get();
     if (!runtime) return;
+    const prevScene = activeMod.scenes.find((s) => s.id === runtime.sceneId);
     const prevSceneId = runtime.sceneId;
     const nextScene = activeMod.scenes.find((s) => s.id === sceneId);
     if (!nextScene) return;
-    let spawn = { ...nextScene.spawnPoint };
+    const worldScene = activeMod.scenes.find((s) => s.isWorldMap);
+
+    let nextLastWorldPos = runtime.lastWorldPos;
+    if (prevScene?.isWorldMap && !nextScene.isWorldMap) {
+      nextLastWorldPos = { ...runtime.playerPos };
+    }
+
+    let spawn =
+      prevSceneId !== nextScene.id && nextScene.id === activeMod.startSceneId
+        ? resolveSubSceneEntranceSpawn(nextScene, true, worldScene)
+        : { ...nextScene.spawnPoint };
+
     if (nextScene.isWorldMap && prevSceneId !== nextScene.id) {
-      if (prevSceneId !== '70') {
-        const originPortal = nextScene.portals.find((p) => p.targetSceneId === prevSceneId);
-        if (originPortal) {
+      const originPortal = nextScene.portals.find((p) => p.targetSceneId === prevSceneId);
+      const nearSavedWorld =
+        nextLastWorldPos &&
+        originPortal &&
+        Math.hypot(
+          nextLastWorldPos.x - originPortal.position.x,
+          nextLastWorldPos.z - originPortal.position.z
+        ) <= 24;
+      if (nearSavedWorld && nextLastWorldPos) {
+        spawn = { ...nextLastWorldPos };
+      } else if (prevScene) {
+        const exitPortal = prevScene.portals.find((p) => p.targetSceneId === nextScene.id);
+        if (exitPortal?.targetSpawn) {
+          spawn = { ...exitPortal.targetSpawn };
+        } else if (originPortal && prevSceneId !== '70') {
           spawn = {
             x: originPortal.position.x - 1.2,
             y: originPortal.position.y,
@@ -615,6 +664,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         ...runtime,
         sceneId: nextScene.id,
         playerPos: spawn,
+        lastWorldPos: nextLastWorldPos,
       },
     });
     pushToast(`到达【${nextScene.name}】`, 'info');
@@ -757,10 +807,30 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           return;
         }
       }
-      let spawn = portal.targetSpawn ?? nextScene.spawnPoint;
-      if (nextScene.isWorldMap && !portal.targetSpawn && scene.id !== nextScene.id && scene.id !== '70') {
+      let nextLastWorldPos = state.runtime.lastWorldPos;
+      if (scene.isWorldMap && !nextScene.isWorldMap) {
+        nextLastWorldPos = { ...state.runtime.playerPos };
+      }
+
+      const worldScene = state.activeMod.scenes.find((s) => s.isWorldMap);
+      let spawn =
+        portal.targetSpawn ??
+        (!nextScene.isWorldMap && nextScene.id === state.activeMod.startSceneId
+          ? resolveSubSceneEntranceSpawn(nextScene, true, worldScene)
+          : nextScene.spawnPoint);
+
+      if (nextScene.isWorldMap && scene.id !== nextScene.id) {
         const originPortal = nextScene.portals.find((p) => p.targetSceneId === scene.id);
-        if (originPortal) {
+        const nearSavedWorld =
+          nextLastWorldPos &&
+          originPortal &&
+          Math.hypot(
+            nextLastWorldPos.x - originPortal.position.x,
+            nextLastWorldPos.z - originPortal.position.z
+          ) <= 24;
+        if (nearSavedWorld && nextLastWorldPos) {
+          spawn = { ...nextLastWorldPos };
+        } else if (!portal.targetSpawn && scene.id !== '70' && originPortal) {
           spawn = {
             x: originPortal.position.x - 1.2,
             y: originPortal.position.y,
@@ -778,6 +848,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
                 ...s.runtime,
                 sceneId: nextScene.id,
                 playerPos: { ...spawn },
+                lastWorldPos: nextLastWorldPos,
               },
             }
           : s
@@ -793,6 +864,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const trig = scene?.triggers.find((t) => t.id === triggerId);
     if (!trig) return;
     if (trig.once && state.runtime.triggeredOnce.includes(trig.id)) return;
+    const ov =
+      trig.eventIndex !== undefined && scene
+        ? state.runtime.eventOverrides[getOverrideKey(scene.id, trig.eventIndex)]
+        : undefined;
+    const effectiveEventId = ov?.enterEventId ?? trig.eventId;
+    if (!effectiveEventId || effectiveEventId === '-1' || effectiveEventId === 'lua:-1') return;
     if (trig.once) {
       set((s) =>
         s.runtime
@@ -805,7 +882,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           : s
       );
     }
-    await get().runEventById(trig.eventId);
+    await get().runEventById(effectiveEventId, { eventIndex: trig.eventIndex });
   },
 
   runEventById: async (eventId, ctx = {}) => {
@@ -1804,6 +1881,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       sceneId: runtime.sceneId,
       sceneName: scene?.name ?? runtime.sceneId,
       playerPos: { ...runtime.playerPos },
+      lastWorldPos: runtime.lastWorldPos ? { ...runtime.lastWorldPos } : undefined,
       silver: runtime.silver,
       party: runtime.party,
       inventory: runtime.inventory,
@@ -1844,6 +1922,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       runtime: {
         sceneId: scene.id,
         playerPos: { ...save.playerPos },
+        lastWorldPos: save.lastWorldPos ? { ...save.lastWorldPos } : undefined,
         silver: save.silver,
         party: save.party,
         inventory: save.inventory,

@@ -69,6 +69,7 @@ export const GameSaveDataSchema = z.object({
   sceneId: z.string().min(1),
   sceneName: z.string().default(''),
   playerPos: Vec3Schema.extend({ rotY: z.number().default(0) }),
+  lastWorldPos: Vec3Schema.extend({ rotY: z.number().default(0) }).optional(),
   silver: z.number().int().min(0).default(0),
   party: z.array(RoleInstanceSchema).min(1),
   inventory: z.array(InventoryEntrySchema).default([]),

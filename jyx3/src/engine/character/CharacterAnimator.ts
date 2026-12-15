@@ -217,11 +217,13 @@ export async function loadNativeCharacter(
       if (!target) return;
       if (handle.currentAnim === name && !loopOnce && !opts.forceRestart) return;
 
-      const fade = Math.max(0.02, opts.fadeDuration ?? 0.14);
+      const instantCut = opts.fadeDuration !== undefined && opts.fadeDuration <= 0.02;
+      const fade = instantCut ? 0 : Math.max(0.02, opts.fadeDuration ?? 0.14);
       for (const a of allActions) {
         if (a !== target && (a.isRunning() || a.enabled || a.getEffectiveWeight() > 0.001)) {
           a.paused = false;
-          a.fadeOut(fade);
+          if (instantCut) a.stop();
+          else a.fadeOut(fade);
         }
       }
       finishCb = loopOnce ? onFinished : undefined;
@@ -237,7 +239,11 @@ export async function loadNativeCharacter(
       target.setLoop(loopOnce ? THREE.LoopOnce : THREE.LoopRepeat, loopOnce ? 1 : Infinity);
       target.clampWhenFinished = opts.clampWhenFinished ?? loopOnce;
       target.timeScale = opts.timeScale ?? (name === 'run' ? 1.38 : 1.0);
-      target.fadeIn(fade).play();
+      if (instantCut) {
+        target.play();
+      } else {
+        target.fadeIn(fade).play();
+      }
       handle.currentAnim = name;
     },
     update(dt: number) {

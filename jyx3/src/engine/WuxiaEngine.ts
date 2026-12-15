@@ -90,6 +90,7 @@ export class WuxiaEngine {
   private openedChests = new Set<string>();
   private hiddenEntities = new Set<string>();
   private triggeredOnce = new Set<string>();
+  private insideTriggerIds = new Set<string>();
   private eventOverrides: Record<
     string,
     { interactiveEventId?: string; useItemEventId?: string; enterEventId?: string; visible?: boolean }
@@ -120,10 +121,13 @@ export class WuxiaEngine {
 
   private isLmbDown = false;
   private isRmbDown = false;
-  private pointerDownTime = 0;
+  private activeRmbPointerId: number | null = null;
+  private lmbDownTime = 0;
+  private rmbDownTime = 0;
+  private lmbDragDistance = 0;
+  private rmbDragDistance = 0;
   private lastHoldWalkTime = 0;
   private lastPointerPos = { x: 0, y: 0 };
-  private dragDistance = 0;
   private hoverCooldown = 0;
   private nearCooldown = 0;
   private labelCooldown = 0;
@@ -214,9 +218,10 @@ export class WuxiaEngine {
   public setInputBlocked(blocked: boolean): void {
     this.inputBlocked = blocked;
     if (blocked) {
-      this.isLmbDown = false;
-      this.isRmbDown = false;
+      this.releasePointerState();
       this.player.stopMovement(true);
+    } else {
+      this.nearCooldown = 0.2;
     }
   }
 
@@ -224,7 +229,7 @@ export class WuxiaEngine {
     // 1:1 Jyx2_PlayerMovement.SetRotation: Unity {-90, 0, 180, 90} -> Three.js RH {+pi/2, 0, pi, -pi/2}
     const angles = [Math.PI / 2, 0, Math.PI, -Math.PI / 2];
     const targetRot = angles[((dir % 4) + 4) % 4] ?? 0;
-    this.player.setTargetRotY(targetRot);
+    this.player.setFacingImmediate(targetRot);
   }
 
   public playCutsceneTimeline(name: string, tagRole?: string, speed = 1): void {
@@ -265,7 +270,7 @@ export class WuxiaEngine {
           loopOnce: true,
           clampWhenFinished: true,
           timeScale: Math.min(1.5, Math.max(0.85, tlSpeed * 0.4)),
-          fadeDuration: 0.06,
+          fadeDuration: 0.01,
         },
       ]);
     } else if (name.includes('站起') || name.includes('苏醒')) {
@@ -307,12 +312,9 @@ export class WuxiaEngine {
       const doll =
         this.composedScene?.nodeByPath.get('Level/Bake/Static/Others/Doll_1') ??
         this.composedScene?.nodeByPath.get('Bake/Static/Others/Doll_1');
-      if (doll) {
-        const wp = new THREE.Vector3();
-        doll.getWorldPosition(wp);
-        this.player.lookAtPoint(wp, true);
-      } else {
-        this.player.setTargetRotY(Math.PI / 2);
+      const dollWorldPos = doll ? new THREE.Vector3() : null;
+      if (doll && dollWorldPos) {
+        doll.getWorldPosition(dollWorldPos);
       }
       this.player.playCutsceneSequence([
         {
@@ -321,11 +323,19 @@ export class WuxiaEngine {
           timeScale: 1.15,
           maxDuration: 1.05,
           fadeDuration: 0.14,
+          clampWhenFinished: true,
         },
         {
           clip: 'idle',
           loopOnce: false,
-          fadeDuration: 0.22,
+          fadeDuration: 0.02,
+          onEnter: () => {
+            if (dollWorldPos) {
+              this.player.lookAtPoint(dollWorldPos, false);
+            } else {
+              this.player.setFacingImmediate(Math.PI / 2);
+            }
+          },
         },
       ]);
     } else if (name.includes('晕倒') || name.includes('自戕') || name.includes('悲酥清风')) {
@@ -460,6 +470,9 @@ export class WuxiaEngine {
 
   public setPlayerPosition(pos: { x: number; y: number; z: number; rotY?: number }): void {
     this.player.setPosition(pos);
+    if (this.mode === 'explore') {
+      this.cameraRig.snapExplore(this.player.pos, this.player.rotY);
+    }
   }
 
   public setVirtualInput(x: number, y: number): void {
@@ -576,6 +589,9 @@ export class WuxiaEngine {
           if (this.disposed || this.loadSeq !== mySeq) return;
           await waitForPendingTextures(3500);
           if (this.disposed || this.loadSeq !== mySeq) return;
+          if (this.mode === 'explore') {
+            this.checkEnterTriggers(true);
+          }
           await waitAnimationFrames(2);
         }
       } catch (err) {
@@ -828,6 +844,7 @@ export class WuxiaEngine {
     }
     this.bigMapLabelSprites = [];
     this.lastEmittedLabelCount = -1;
+    this.insideTriggerIds.clear();
     this.npcHandles = [];
 
     if (this.composedScene) {
@@ -967,10 +984,37 @@ export class WuxiaEngine {
     window.addEventListener('keyup', this.onKeyUp);
     dom.addEventListener('wheel', this.onWheel, { passive: true });
     dom.addEventListener('pointerdown', this.onPointerDown);
-    dom.addEventListener('pointermove', this.onPointerMove);
     dom.addEventListener('contextmenu', this.onContextMenu);
+    window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
+    window.addEventListener('pointercancel', this.onPointerCancel);
+    window.addEventListener('blur', this.onWindowBlur);
   }
+
+  private releasePointerState(): void {
+    const dom = this.core.renderer.domElement;
+    if (this.activeRmbPointerId !== null) {
+      try {
+        dom.releasePointerCapture?.(this.activeRmbPointerId);
+      } catch {
+        // Ignore if capture was already released
+      }
+      this.activeRmbPointerId = null;
+    }
+    this.isLmbDown = false;
+    this.isRmbDown = false;
+    dom.style.cursor = '';
+  }
+
+  private onPointerCancel = () => {
+    this.releasePointerState();
+  };
+
+  private onWindowBlur = () => {
+    this.releasePointerState();
+    this.rotateKeys.clear();
+    this.player.clearInputs();
+  };
 
   private onKeyDown = (e: KeyboardEvent) => {
     const tag = (e.target as HTMLElement | null)?.tagName;
@@ -1005,23 +1049,36 @@ export class WuxiaEngine {
 
   private onPointerDown = (e: PointerEvent) => {
     this.lastPointerPos = { x: e.clientX, y: e.clientY };
-    this.dragDistance = 0;
     if (this.inputBlocked) return;
 
+    const dom = this.core.renderer.domElement;
     if (e.button === 2 && (this.mode === 'explore' || this.mode === 'battle')) {
       this.isRmbDown = true;
-      if (this.mode === 'explore' && e.target === this.core.renderer.domElement) {
-        this.pointerDownTime = performance.now();
-        this.lastHoldWalkTime = 0;
-        this.updatePointerNDC(e);
+      this.rmbDragDistance = 0;
+      this.rmbDownTime = performance.now();
+      this.activeRmbPointerId = e.pointerId;
+      if (e.target === dom) {
+        try {
+          dom.setPointerCapture?.(e.pointerId);
+        } catch {
+          // Ignore environments without pointer capture
+        }
+        if (this.mode === 'battle' || this.cameraRig.canRotateExplore()) {
+          dom.style.cursor = 'grabbing';
+        }
+        if (this.mode === 'explore') {
+          this.lastHoldWalkTime = 0;
+          this.updatePointerNDC(e);
+        }
       }
     } else if (
       e.button === 0 &&
-      this.mode === 'explore' &&
-      e.target === this.core.renderer.domElement
+      (this.mode === 'explore' || this.mode === 'editor' || this.mode === 'battle') &&
+      e.target === dom
     ) {
       this.isLmbDown = true;
-      this.pointerDownTime = performance.now();
+      this.lmbDragDistance = 0;
+      this.lmbDownTime = performance.now();
       this.lastHoldWalkTime = 0;
       this.updatePointerNDC(e);
     }
@@ -1030,33 +1087,34 @@ export class WuxiaEngine {
   private onPointerMove = (e: PointerEvent) => {
     const dx = e.clientX - this.lastPointerPos.x;
     const dy = e.clientY - this.lastPointerPos.y;
-    this.dragDistance += Math.hypot(dx, dy);
+    const stepDist = Math.hypot(dx, dy);
+    if (this.isRmbDown) this.rmbDragDistance += stepDist;
+    if (this.isLmbDown) this.lmbDragDistance += stepDist;
     this.lastPointerPos = { x: e.clientX, y: e.clientY };
     if (this.isLmbDown || this.isRmbDown) this.updatePointerNDC(e);
 
     if (this.inputBlocked) {
-      this.isRmbDown = false;
-      this.isLmbDown = false;
+      this.releasePointerState();
       return;
     }
 
     if (this.mode === 'explore') {
-      // BigMap NEVER rotates camera; regular scenes rotate cleanly via RMB drag!
+      // BigMap NEVER rotates camera; regular scenes rotate immediately via RMB drag
       if (this.isRmbDown && this.cameraRig.canRotateExplore()) {
-        this.cameraRig.orbitDrag('explore', dx, dy);
+        this.cameraRig.orbitDrag('explore', dx, dy, true);
         if (this.cameraRig.isFollowMode()) {
-          this.player.rotateFacingBy(-dx * 0.0055);
+          this.player.rotateFacingBy(-dx * 0.0065);
         }
       }
       return;
     }
 
     if (this.isRmbDown && this.mode === 'battle') {
-      this.cameraRig.orbitDrag('battle', dx, dy);
+      this.cameraRig.orbitDrag('battle', dx, dy, true);
       return;
     }
 
-    if (this.mode === 'battle') {
+    if (this.mode === 'battle' && e.target === this.core.renderer.domElement) {
       const now = performance.now();
       if (now - this.hoverCooldown > 40) {
         this.hoverCooldown = now;
@@ -1071,12 +1129,21 @@ export class WuxiaEngine {
   };
 
   private onPointerUp = (e: PointerEvent) => {
-    const downDuration = performance.now() - this.pointerDownTime;
-    const wasHoldWalk = downDuration >= 240;
+    const dom = this.core.renderer.domElement;
 
     if (e.button === 2) {
-      const wasClick = this.isRmbDown && this.dragDistance <= 6;
+      const wasClick = this.isRmbDown && this.rmbDragDistance <= 6;
+      const wasHoldWalk = performance.now() - this.rmbDownTime >= 240;
+      if (this.activeRmbPointerId !== null) {
+        try {
+          dom.releasePointerCapture?.(this.activeRmbPointerId);
+        } catch {
+          // Ignore
+        }
+        this.activeRmbPointerId = null;
+      }
       this.isRmbDown = false;
+      dom.style.cursor = '';
       if (this.inputBlocked) return;
       if (this.mode === 'battle') {
         if (wasClick) this.callbacks.onBattleRightClick?.();
@@ -1085,8 +1152,9 @@ export class WuxiaEngine {
       if (
         this.mode === 'explore' &&
         this.cameraRig.isWorldMapLocked() &&
+        wasClick &&
         !wasHoldWalk &&
-        e.target === this.core.renderer.domElement
+        e.target === dom
       ) {
         // BigMap only: RMB tap/walk moves on ground without rotating camera
         this.updatePointerNDC(e);
@@ -1096,18 +1164,21 @@ export class WuxiaEngine {
       return;
     }
 
+    const lmbDrag = this.lmbDragDistance;
+    const lmbDuration = performance.now() - this.lmbDownTime;
+    const wasHoldWalk = lmbDuration >= 240;
     this.isLmbDown = false;
 
     if (this.inputBlocked) return;
     if (e.button !== 0) return;
-    if (e.target !== this.core.renderer.domElement) return;
+    if (e.target !== dom) return;
     if (this.editor.isDragging()) return;
 
     this.updatePointerNDC(e);
     this.raycaster.setFromCamera(this.pointer, this.core.camera);
 
     if (this.mode === 'editor') {
-      if (this.dragDistance > 6) return;
+      if (lmbDrag > 6) return;
       this.editor.handlePointerClick(
         this.raycaster,
         this.pickableEntities,
@@ -1118,7 +1189,7 @@ export class WuxiaEngine {
     }
 
     if (this.mode === 'battle') {
-      if (this.dragDistance > 6) return;
+      if (lmbDrag > 6) return;
       const hits = this.raycaster.intersectObjects(this.battleStage.getPickableTiles(), false);
       if (hits.length > 0) {
         this.callbacks.onBattleCellClick?.(hits[0].object.userData.battleCell as GridCoord);
@@ -1126,7 +1197,7 @@ export class WuxiaEngine {
       return;
     }
 
-    if (wasHoldWalk || (this.dragDistance > 10 && this.cameraRig.isFollowMode())) return;
+    if (wasHoldWalk || (lmbDrag > 10 && this.cameraRig.isFollowMode())) return;
 
     // Explore mode click: tap near interactable OR walk smoothly onto clicked point
     const visiblePickables = this.pickableEntities.filter((o) => o.visible);
@@ -1184,6 +1255,13 @@ export class WuxiaEngine {
     const floorTarget = this.composedScene?.glbRoot ?? this.composedScene?.terrainMesh;
     if (floorTarget) {
       const hits = this.raycaster.intersectObject(floorTarget, true);
+      for (const hit of hits) {
+        const obj = hit.object as THREE.Mesh;
+        if (obj.userData?.isJyx2Lightbeam) continue;
+        const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+        if (mat && mat.transparent && !mat.depthWrite) continue;
+        return hit.point.clone();
+      }
       if (hits.length > 0) return hits[0].point.clone();
     }
     const groundPt = new THREE.Vector3();
@@ -1224,10 +1302,10 @@ export class WuxiaEngine {
         // Keyboard Q/E smooth horizontal scene camera rotation (regular scenes only, never BigMap)
         if (!this.inputBlocked && this.cameraRig.canRotateExplore()) {
           if (this.rotateKeys.has('q')) {
-            this.cameraRig.orbitDrag('explore', -180 * dt, 0);
+            this.cameraRig.orbitDrag('explore', -280 * dt, 0, true);
           }
           if (this.rotateKeys.has('e')) {
-            this.cameraRig.orbitDrag('explore', 180 * dt, 0);
+            this.cameraRig.orbitDrag('explore', 280 * dt, 0, true);
           }
         }
         // Hold LMB (or RMB on locked BigMap) continuous walking toward cursor
@@ -1236,7 +1314,8 @@ export class WuxiaEngine {
           (this.isLmbDown || (this.isRmbDown && this.cameraRig.isWorldMapLocked()))
         ) {
           const now = performance.now();
-          if (now - this.pointerDownTime > 120 && now - this.lastHoldWalkTime > 110) {
+          const downAt = this.isLmbDown ? this.lmbDownTime : this.rmbDownTime;
+          if (now - downAt > 120 && now - this.lastHoldWalkTime > 110) {
             this.lastHoldWalkTime = now;
             const pt = this.raycastGroundUnderPointer();
             if (pt) this.player.navigateTo(pt, false);
@@ -1475,18 +1554,36 @@ export class WuxiaEngine {
     );
 
     // Don't start GLB scene triggers until the 3D scene GLB finishes composing
-    const sceneReady = !this.currentSceneDef.sceneGltfUrl || Boolean(this.composedScene);
-    if (sceneReady) {
-      for (const trig of this.currentSceneDef.triggers) {
-        if (!trig.autoTrigger) continue;
-        if (trig.once && this.triggeredOnce.has(trig.id)) continue;
-        if (
-          Math.hypot(this.player.pos.x - trig.position.x, this.player.pos.z - trig.position.z) <=
-          trig.radius
-        ) {
-          this.triggeredOnce.add(trig.id);
+    this.checkEnterTriggers(false);
+  }
+
+  private checkEnterTriggers(initialCheck: boolean): void {
+    if (!this.currentSceneDef || this.inputBlocked) return;
+    if (this.currentSceneDef.sceneGltfUrl && !this.composedScene) return;
+
+    let firedOne = false;
+    for (const trig of this.currentSceneDef.triggers) {
+      if (!trig.autoTrigger) continue;
+      if (trig.once && this.triggeredOnce.has(trig.id)) continue;
+
+      if (trig.eventIndex !== undefined) {
+        const ov = this.eventOverrides[`${this.currentSceneDef.id}:${trig.eventIndex}`];
+        if (ov?.enterEventId === '-1') continue;
+      }
+
+      const dist = Math.hypot(
+        this.player.pos.x - trig.position.x,
+        this.player.pos.z - trig.position.z
+      );
+      if (dist <= trig.radius) {
+        if (!firedOne && (!this.insideTriggerIds.has(trig.id) || initialCheck)) {
+          this.insideTriggerIds.add(trig.id);
+          if (trig.once) this.triggeredOnce.add(trig.id);
           this.callbacks.onTriggerEnter?.(trig.id);
+          firedOne = true;
         }
+      } else if (dist > trig.radius + 0.45) {
+        this.insideTriggerIds.delete(trig.id);
       }
     }
   }
@@ -1551,9 +1648,11 @@ export class WuxiaEngine {
     window.removeEventListener('keyup', this.onKeyUp);
     dom.removeEventListener('wheel', this.onWheel);
     dom.removeEventListener('pointerdown', this.onPointerDown);
-    dom.removeEventListener('pointermove', this.onPointerMove);
     dom.removeEventListener('contextmenu', this.onContextMenu);
+    window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('pointercancel', this.onPointerCancel);
+    window.removeEventListener('blur', this.onWindowBlur);
 
     this.clearWorld();
     this.battleStage.syncBattle(null, undefined, this.characterCatalog);

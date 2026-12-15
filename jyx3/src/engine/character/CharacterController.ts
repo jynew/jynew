@@ -53,6 +53,7 @@ export interface CutsceneAnimStep {
   maxDuration?: number;
   fadeDuration?: number;
   clampWhenFinished?: boolean;
+  onEnter?: () => void;
 }
 
 export class CharacterController {
@@ -204,6 +205,7 @@ export class CharacterController {
   }
 
   private playCutsceneStepNow(step: CutsceneAnimStep): void {
+    step.onEnter?.();
     this.cutsceneAnim = step.clip;
     this.currentCutsceneStep = step;
     this.cutsceneStepElapsed = 0;
@@ -227,6 +229,9 @@ export class CharacterController {
         clampWhenFinished: step.clampWhenFinished ?? loopOnce,
       }
     );
+    if (step.fadeDuration !== undefined && step.fadeDuration <= 0.02) {
+      this.gltfHandle.update(0);
+    }
   }
 
   public playCutsceneAnim(
@@ -404,11 +409,12 @@ export class CharacterController {
   }
 
   public gltfHandleUpdateOnly(dt: number): void {
+    const isProne = this.cutsceneAnim === 'laying' || this.cutsceneAnim === 'faint';
     const angleDiff = Math.atan2(
       Math.sin(this.targetRotY - this.rotY),
       Math.cos(this.targetRotY - this.rotY)
     );
-    if (Math.abs(angleDiff) > 0.005) {
+    if (!isProne && Math.abs(angleDiff) > 0.005) {
       this.rotY += angleDiff * Math.min(1, dt * 6.5);
       this.syncTransform();
     }
@@ -423,6 +429,12 @@ export class CharacterController {
       }
     }
     this.gltfHandle?.update(dt);
+  }
+
+  public setFacingImmediate(rotY: number): void {
+    this.rotY = rotY;
+    this.targetRotY = rotY;
+    this.syncTransform();
   }
 
   public setTargetRotY(rotY: number): void {

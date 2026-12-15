@@ -126,4 +126,32 @@ describe('CameraRig 1:1 JYX2 behavior', () => {
 
     expect(cam.quaternion.angleTo(beforeQuat)).toBeGreaterThan(0.05);
   });
+
+  it('applies explore and battle orbitDrag immediately on the same frame without lag', () => {
+    const cam = new THREE.PerspectiveCamera(50, 16 / 9, 0.25, 2400);
+    const rig = new CameraRig(cam, createStubDomElement());
+
+    rig.configureExplore({
+      isWorldMap: false,
+      fov: 50,
+      offset: { x: -7, y: 10, z: 8 },
+      targetPos: new THREE.Vector3(5, 0.1, -3),
+    });
+    const explorePos0 = cam.position.clone();
+    const exploreYaw0 = rig.yaw;
+
+    rig.orbitDrag('explore', 100, 0);
+    expect(rig.yaw).toBeCloseTo(exploreYaw0 - 0.75, 4);
+    expect(cam.position.distanceTo(explorePos0)).toBeGreaterThan(1.0);
+
+    rig.configureBattle(new THREE.Vector3(0, 0, 0));
+    const battlePos0 = cam.position.clone();
+    const battleYaw0 = rig.yaw;
+    const battlePitch0 = rig.elevation;
+
+    rig.orbitDrag('battle', 100, 50);
+    expect(rig.yaw).toBeCloseTo(battleYaw0 - 0.65, 4);
+    expect(rig.elevation).toBeCloseTo(battlePitch0 + 0.2, 4);
+    expect(cam.position.distanceTo(battlePos0)).toBeGreaterThan(1.0);
+  });
 });

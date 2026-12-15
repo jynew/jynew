@@ -292,6 +292,7 @@ export const SceneTriggerSchema = z.object({
   position: Vec3Schema,
   radius: z.number().min(1).max(16).default(3),
   eventId: z.string().min(1),
+  eventIndex: z.number().int().optional(),
   once: z.boolean().default(true),
   autoTrigger: z.boolean().default(true),
 });
