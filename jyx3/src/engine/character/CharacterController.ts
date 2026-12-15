@@ -5,6 +5,46 @@ import { createCharacterRig, type CharacterRig } from '../pipeline/WuxiaPrefabs'
 import { loadNativeCharacter } from './CharacterAnimator';
 import { NavMeshPathfinder } from './NavMeshPathfinder';
 
+let cachedNavPointerTex: THREE.CanvasTexture | null = null;
+function getNavPointerTexture(): THREE.CanvasTexture {
+  if (!cachedNavPointerTex) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+    const cx = 64;
+    const cy = 64;
+    const glow = ctx.createRadialGradient(cx, cy, 4, cx, cy, 58);
+    glow.addColorStop(0, 'rgba(135, 255, 0, 0.85)');
+    glow.addColorStop(0.28, 'rgba(135, 255, 0, 0.35)');
+    glow.addColorStop(0.72, 'rgba(135, 255, 0, 0.08)');
+    glow.addColorStop(1, 'rgba(135, 255, 0, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, 128, 128);
+
+    ctx.strokeStyle = 'rgba(165, 255, 48, 0.96)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 38, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(210, 255, 110, 0.72)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 22, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(225, 255, 145, 0.95)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    cachedNavPointerTex = new THREE.CanvasTexture(canvas);
+    cachedNavPointerTex.colorSpace = THREE.SRGBColorSpace;
+  }
+  return cachedNavPointerTex;
+}
+
 export interface CutsceneAnimStep {
   clip: CharacterClipKey;
   loopOnce?: boolean;
@@ -83,18 +123,20 @@ export class CharacterController {
     this.worldGroup.add(this.fallbackRig.group);
     this.gltfHandle = null;
 
-    // Brief subtle nav pointer ring matching jyx2 DisplayNavPointer (fades after 0.95s)
+    // 1:1 JYX2 NavgationPointer decal (decal.pointer.mat green ground ripple)
     this.destRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.24, 0.36, 24),
+      new THREE.PlaneGeometry(1.15, 1.15),
       new THREE.MeshBasicMaterial({
-        color: 0xffd166,
-        side: THREE.DoubleSide,
+        map: getNavPointerTexture(),
         transparent: true,
-        opacity: 0.78,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
         depthWrite: false,
+        side: THREE.DoubleSide,
       })
     );
     this.destRing.rotation.x = -Math.PI / 2;
+    this.destRing.renderOrder = 5;
     this.destRing.visible = false;
     this.worldGroup.add(this.destRing);
 
@@ -492,9 +534,10 @@ export class CharacterController {
       if (this.navPointerTimer <= 0) {
         this.destRing.visible = false;
       } else {
+        const t = 1 - Math.max(0, this.navPointerTimer) / 0.95;
         const fade = Math.min(1, this.navPointerTimer / 0.35);
-        (this.destRing.material as THREE.MeshBasicMaterial).opacity = 0.78 * fade;
-        const pulse = 1 + Math.sin(elapsed * 6) * 0.1;
+        (this.destRing.material as THREE.MeshBasicMaterial).opacity = 0.92 * fade;
+        const pulse = 0.78 + t * 0.42 + Math.sin(elapsed * 8) * 0.05;
         this.destRing.scale.setScalar(pulse);
       }
     }

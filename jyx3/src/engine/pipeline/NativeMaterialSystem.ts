@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { loadCachedTexture } from '../core/AssetCache';
 import type { Jyx2TerrainSplatMeta } from '../core/types';
 import { createNativeWaterMaterial, NativeWaterSystem } from './NativeWaterSystem';
 
@@ -40,21 +41,28 @@ export interface NativeMaterialOptions {
 
 export interface MaterialAnimationContext {
   windMaterials: Array<{ uTime: { value: number }; uWindStrength: { value: number } }>;
+  timeMaterials: Array<{ uTime: { value: number } }>;
   clear: () => void;
   update: (elapsed: number, windStrength: number) => void;
 }
 
 export function createMaterialAnimationContext(): MaterialAnimationContext {
   const windMaterials: MaterialAnimationContext['windMaterials'] = [];
+  const timeMaterials: MaterialAnimationContext['timeMaterials'] = [];
   return {
     windMaterials,
+    timeMaterials,
     clear() {
       windMaterials.length = 0;
+      timeMaterials.length = 0;
     },
     update(elapsed: number, windStrength: number) {
       for (const w of windMaterials) {
         w.uTime.value = elapsed;
         w.uWindStrength.value = windStrength;
+      }
+      for (const t of timeMaterials) {
+        t.uTime.value = elapsed;
       }
     },
   };
@@ -356,10 +364,28 @@ outgoingLight = mix( outgoingLight, uHitFlashColor * 1.25, uHitFlash );
 
 export const patchStylizedWuxiaPBR = patchStylizedWuxiaLambert;
 
+let cachedLightbeamDetailTex: THREE.Texture | null = null;
+function getLightbeamDetailTexture(): THREE.Texture | null {
+  if (typeof document === 'undefined') return null;
+  if (!cachedLightbeamDetailTex) {
+    cachedLightbeamDetailTex = loadCachedTexture('/assets/jyx2-vfx/Lightbeam_Cloud_Alpha.png');
+    cachedLightbeamDetailTex.wrapS = THREE.RepeatWrapping;
+    cachedLightbeamDetailTex.wrapT = THREE.RepeatWrapping;
+    cachedLightbeamDetailTex.colorSpace = THREE.SRGBColorSpace;
+    cachedLightbeamDetailTex.needsUpdate = true;
+  }
+  return cachedLightbeamDetailTex;
+}
+
 /**
- * Soft sunlit doorway lightbeam shader (ExitLight / LB_WuMingGu) without harsh HDR glare.
+ * 1:1 port of JYX2 Lightbeam_Detail.shader (LB_WuMingGu / ExitLight / LB_MaoCao).
+ * Uses view-space tangent-projection falloff R*G channels + animated Lightbeam_Cloud_Alpha detail.
  */
-function createLightbeamMaterial(srcMat: THREE.MeshStandardMaterial): THREE.ShaderMaterial {
+function createLightbeamMaterial(
+  srcMat: THREE.MeshStandardMaterial,
+  onUniforms?: (refs: NativeShaderUniformRef) => void
+): THREE.ShaderMaterial {
+  const ud = srcMat.userData || {};
   const map = srcMat.map ?? null;
   if (map) {
     map.colorSpace = THREE.NoColorSpace;
@@ -367,54 +393,102 @@ function createLightbeamMaterial(srcMat: THREE.MeshStandardMaterial): THREE.Shad
     map.wrapT = THREE.ClampToEdgeWrapping;
     map.needsUpdate = true;
   }
-  const tint = srcMat.color ? srcMat.color.clone() : new THREE.Color(0xf5e37d);
-  const alpha = srcMat.opacity > 0.02 ? srcMat.opacity : 0.65;
+  const detailMap = getLightbeamDetailTexture();
+  const tint = srcMat.color ? srcMat.color.clone() : new THREE.Color(0.958, 0.89, 0.487);
+  const alpha = srcMat.opacity > 0.02 ? srcMat.opacity : 0.7569;
+  const width = Math.max(0.1, Number(ud.lbWidth ?? 7.46));
+  const tweak = Number(ud.lbTweak ?? 7.85);
+  const detailContrast = THREE.MathUtils.clamp(Number(ud.lbDetailContrast ?? 1.0), 0, 1);
+  const detailScale = new THREE.Vector2(
+    Number(ud.lbDetailScaleX ?? 3.0),
+    Number(ud.lbDetailScaleY ?? 0.0)
+  );
+  const detailAnim = new THREE.Vector2(
+    Number(ud.lbDetailAnimX ?? 0.0),
+    Number(ud.lbDetailAnimY ?? 1.5)
+  );
+  const uTime = { value: 0 };
+  onUniforms?.({ uTime });
 
   return new THREE.ShaderMaterial({
     name: srcMat.name,
     transparent: true,
     depthWrite: false,
-    side: THREE.DoubleSide,
+    depthTest: true,
+    side: THREE.FrontSide,
     blending: THREE.NormalBlending,
     uniforms: {
       uMap: { value: map },
       uHasMap: { value: map ? 1.0 : 0.0 },
+      uDetailMap: { value: detailMap },
+      uHasDetail: { value: detailMap ? 1.0 : 0.0 },
       uColor: { value: tint },
       uAlpha: { value: alpha },
+      uWidth: { value: width },
+      uTweak: { value: tweak },
+      uDetailContrast: { value: detailContrast },
+      uDetailScale: { value: detailScale },
+      uDetailAnim: { value: detailAnim },
+      uTime,
     },
     vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      varying float vFresnelFalloff;
+      uniform float uWidth;
+      uniform float uTweak;
+      uniform vec2 uDetailScale;
+      uniform vec2 uDetailAnim;
+      uniform float uTime;
+      varying vec2 vFalloffUV1;
+      varying vec2 vFalloffUV2;
+      varying vec2 vDetailUv;
       varying float vEyeDepth;
       void main() {
-        vUv = uv;
-        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        vEyeDepth = max(0.0, -mvPos.z);
-        vec3 viewN = normalize(normalMatrix * normal);
-        vec3 viewDir = normalize(-mvPos.xyz);
-        vFresnelFalloff = abs(dot(viewN, viewDir));
+        vec3 jyxN = normalize( normal );
+        vec3 jyxRefUp = abs( jyxN.y ) < 0.99 ? vec3( 0.0, 1.0, 0.0 ) : vec3( 1.0, 0.0, 0.0 );
+        vec3 jyxT = normalize( cross( jyxRefUp, jyxN ) );
+        vec3 jyxB = cross( jyxN, jyxT );
+        vec3 jyxDeltaW = cameraPosition - ( modelMatrix * vec4( position, 1.0 ) ).xyz;
+        vec3 jyxObjView = vec3(
+          dot( jyxDeltaW, modelMatrix[0].xyz ) / max( 1e-6, dot( modelMatrix[0].xyz, modelMatrix[0].xyz ) ),
+          dot( jyxDeltaW, modelMatrix[1].xyz ) / max( 1e-6, dot( modelMatrix[1].xyz, modelMatrix[1].xyz ) ),
+          dot( jyxDeltaW, modelMatrix[2].xyz ) / max( 1e-6, dot( modelMatrix[2].xyz, modelMatrix[2].xyz ) )
+        );
+        vec3 jyxObjViewDir = normalize( jyxObjView );
+        vec3 jyxRef = vec3( dot( jyxT, jyxObjViewDir ), dot( jyxB, jyxObjViewDir ), dot( jyxN, jyxObjViewDir ) );
+        float jyxZ = sqrt( max( 0.0001, ( jyxRef.z + uTweak ) * uWidth ) );
+        float jyxFx = ( jyxRef.x / jyxZ ) + 0.5;
+        float jyxFy = ( jyxRef.y / jyxZ ) + 0.5;
+        vFalloffUV1 = vec2( jyxFx, uv.y );
+        vFalloffUV2 = vec2( jyxFx, jyxFy );
+        vDetailUv = vec2( uv.x * uDetailScale.x, uv.y * uDetailScale.y ) + uDetailAnim * ( uTime * 0.05 );
+        vec4 mvPos = modelViewMatrix * vec4( position, 1.0 );
+        vEyeDepth = max( 0.0, -mvPos.z );
         gl_Position = projectionMatrix * mvPos;
       }
     `,
     fragmentShader: /* glsl */ `
       uniform sampler2D uMap;
       uniform float uHasMap;
+      uniform sampler2D uDetailMap;
+      uniform float uHasDetail;
       uniform vec3 uColor;
       uniform float uAlpha;
-      varying vec2 vUv;
-      varying float vFresnelFalloff;
+      uniform float uDetailContrast;
+      varying vec2 vFalloffUV1;
+      varying vec2 vFalloffUV2;
+      varying vec2 vDetailUv;
       varying float vEyeDepth;
       void main() {
-        float beamAlpha = smoothstep(0.08, 0.88, vFresnelFalloff);
-        if (uHasMap > 0.5) {
-          vec4 m = texture2D(uMap, vUv);
-          beamAlpha *= (0.35 + 0.65 * m.r) * m.g;
+        float falloff1 = uHasMap > 0.5 ? texture2D( uMap, vFalloffUV1 ).r : 1.0;
+        float falloff2 = uHasMap > 0.5 ? texture2D( uMap, vFalloffUV2 ).g : 1.0;
+        vec4 col = vec4( uColor, clamp( uAlpha * falloff1 * falloff2, 0.0, 1.0 ) );
+        if ( uHasDetail > 0.5 ) {
+          vec4 det = texture2D( uDetailMap, vDetailUv );
+          det = mix( vec4( 1.0 ), det, uDetailContrast );
+          col *= det;
         }
-        float vFade = smoothstep(0.0, 0.22, vUv.y) * smoothstep(1.0, 0.28, vUv.y);
-        float nearFade = clamp(vEyeDepth * 0.2, 0.0, 1.0);
-        float outA = clamp(uAlpha * beamAlpha * vFade * nearFade * 0.42, 0.0, 0.36);
-        if (outA < 0.005) discard;
-        gl_FragColor = vec4(uColor * 0.88, outA);
+        col.a *= clamp( vEyeDepth * 0.2, 0.0, 1.0 );
+        if ( col.a < 0.004 ) discard;
+        gl_FragColor = col;
       }
     `,
   });
@@ -592,6 +666,7 @@ export function applyNativeWuxiaMaterials(
       ) {
         meshCastShadow = false;
         meshReceiveShadow = false;
+        if (kind === 'lightbeam') mesh.renderOrder = 6;
       } else if (kind === 'leaf') {
         meshCastShadow = true;
         meshReceiveShadow = false;
@@ -646,7 +721,11 @@ export function applyNativeWuxiaMaterials(
       let replacement: THREE.Material;
 
       if (kind === 'lightbeam') {
-        replacement = createLightbeamMaterial(std);
+        let lbRefs: NativeShaderUniformRef | undefined;
+        replacement = createLightbeamMaterial(std, (refs) => {
+          lbRefs = refs;
+        });
+        if (lbRefs) options.onShaderCreated?.(replacement, lbRefs);
       } else if (kind === 'additive') {
         replacement = new THREE.MeshBasicMaterial({
           name: std.name,

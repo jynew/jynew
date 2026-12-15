@@ -20,7 +20,10 @@ import type {
   ScreenLabelItem,
 } from '../core/types';
 import { loadNativeCharacter } from '../character/CharacterAnimator';
-import { applyNativeWuxiaMaterials } from '../pipeline/NativeMaterialSystem';
+import {
+  applyNativeWuxiaMaterials,
+  createMaterialAnimationContext,
+} from '../pipeline/NativeMaterialSystem';
 import { upgradeTerrainMaterial } from '../pipeline/NativeTerrainSystem';
 import { createCharacterRig, type CharacterRig } from '../pipeline/WuxiaPrefabs';
 import type { CameraRig } from '../camera/CameraRig';
@@ -119,6 +122,7 @@ export class BattleStageRenderer {
   public readonly battleGroup = new THREE.Group();
   private readonly backdropGroup = new THREE.Group();
   private readonly vfx: MartialArtsVfxEngine;
+  private readonly backdropMatAnims = createMaterialAnimationContext();
 
   private tiles = new Map<string, THREE.Mesh>();
   private units = new Map<string, BattleUnitEntry>();
@@ -210,6 +214,16 @@ export class BattleStageRenderer {
         terrainSplat: meta?.terrainSplat,
         maxAnisotropy: aniso,
         enableOutlines: this.quality !== 'low',
+        onShaderCreated: (_mat, refs) => {
+          if (refs.uTime && refs.uWindStrength) {
+            this.backdropMatAnims.windMaterials.push({
+              uTime: refs.uTime,
+              uWindStrength: refs.uWindStrength,
+            });
+          } else if (refs.uTime) {
+            this.backdropMatAnims.timeMaterials.push({ uTime: refs.uTime });
+          }
+        },
       });
       if (terrainMesh && meta?.terrainSplat) {
         upgradeTerrainMaterial(terrainMesh, meta.terrainSplat);
@@ -637,6 +651,7 @@ export class BattleStageRenderer {
     }
 
     this.vfx.update(dt);
+    this.backdropMatAnims.update(elapsed, 0.35);
   }
 
   private sampleFloor(x: number, refY: number, z: number): number | null {
@@ -650,6 +665,7 @@ export class BattleStageRenderer {
   }
 
   private clearBackdrop(): void {
+    this.backdropMatAnims.clear();
     while (this.backdropGroup.children.length > 0) {
       const c = this.backdropGroup.children[0];
       this.backdropGroup.remove(c);

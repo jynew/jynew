@@ -31,4 +31,47 @@ describe('NativeMaterialSystem BigMap billboard tree conversion', () => {
     expect(mesh.castShadow).toBe(false);
     expect(mesh.receiveShadow).toBe(false);
   });
+
+  it('converts jyx2Shader lightbeam materials into 1:1 Lightbeam_Detail shader with animated uTime', () => {
+    const geom = new THREE.BoxGeometry(1, 1, 1);
+    const rawMat = new THREE.MeshStandardMaterial({
+      name: 'LB_WuMingGu',
+      color: new THREE.Color(0.958, 0.89, 0.487),
+      opacity: 0.7569,
+      transparent: true,
+    });
+    rawMat.userData = {
+      jyx2Shader: 'lightbeam',
+      lbWidth: 7.46,
+      lbTweak: 7.85,
+      lbDetailContrast: 1,
+    };
+
+    const group = new THREE.Group();
+    const mesh = new THREE.Mesh(geom, rawMat);
+    mesh.name = 'ExitLight';
+    group.add(mesh);
+
+    let capturedTime: { value: number } | undefined;
+    applyNativeWuxiaMaterials(group, {
+      defaultShader: 'static',
+      onShaderCreated: (_mat, refs) => {
+        if (refs.uTime) capturedTime = refs.uTime;
+      },
+    });
+
+    const converted = mesh.material as unknown as THREE.ShaderMaterial;
+    expect(converted.isShaderMaterial).toBe(true);
+    expect(converted.userData?.jyx2Converted).toBe('lightbeam');
+    expect(converted.side).toBe(THREE.FrontSide);
+    expect(converted.transparent).toBe(true);
+    expect(converted.depthWrite).toBe(false);
+    expect(converted.uniforms.uWidth.value).toBeCloseTo(7.46, 2);
+    expect(converted.uniforms.uTweak.value).toBeCloseTo(7.85, 2);
+    expect(converted.uniforms.uDetailContrast.value).toBe(1);
+    expect(capturedTime).toBeDefined();
+    expect(mesh.renderOrder).toBe(6);
+    expect(mesh.castShadow).toBe(false);
+    expect(mesh.receiveShadow).toBe(false);
+  });
 });

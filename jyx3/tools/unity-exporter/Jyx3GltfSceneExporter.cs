@@ -725,6 +725,18 @@ public static class Jyx3GltfSceneExporter
                 if (mat.HasProperty("_Width")) extrasParts.Add($"\"lbWidth\":{F(mat.GetFloat("_Width"))}");
                 if (mat.HasProperty("_Tweak")) extrasParts.Add($"\"lbTweak\":{F(mat.GetFloat("_Tweak"))}");
                 if (mat.HasProperty("_DetailContrast")) extrasParts.Add($"\"lbDetailContrast\":{F(mat.GetFloat("_DetailContrast"))}");
+                if (mat.HasProperty("_DetailTex"))
+                {
+                    var dScale = mat.GetTextureScale("_DetailTex");
+                    extrasParts.Add($"\"lbDetailScaleX\":{F(dScale.x)}");
+                    extrasParts.Add($"\"lbDetailScaleY\":{F(dScale.y)}");
+                }
+                if (mat.HasProperty("_DetailAnim"))
+                {
+                    var dAnim = mat.GetColor("_DetailAnim");
+                    extrasParts.Add($"\"lbDetailAnimX\":{F(dAnim.r)}");
+                    extrasParts.Add($"\"lbDetailAnimY\":{F(dAnim.g)}");
+                }
             }
             else if (jyx2Shader == "mktoon")
             {

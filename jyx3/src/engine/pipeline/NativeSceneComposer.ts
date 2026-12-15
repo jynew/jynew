@@ -152,6 +152,8 @@ export async function composeNativeScene(
             uTime: refs.uTime,
             uWindStrength: refs.uWindStrength,
           });
+        } else if (refs.uTime) {
+          matAnims.timeMaterials.push({ uTime: refs.uTime });
         }
       },
     });
