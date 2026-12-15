@@ -5,9 +5,9 @@ import type { ViewportMode } from '../core/types';
 /**
  * 1:1 port of JYX2 CameraGroup / CM vcam1 / GameViewPortManager / CameraHelper:
  * - BigMap (1000_daditu): Strictly locked WorldSpace Topdown Transposer (zero rotate/pan/zoom).
- * - Explore Topdown (default): Strictly locked WorldSpace Topdown Transposer (far: -7,10,8 / close: -5,8,5).
- * - Explore Follow (optional in settings): Smooth 3rd-person shoulder follow with horizontal orbit & zoom.
- * - Single followAnchor shared by camera.position AND camera.lookAt so camera orientation NEVER wobbles/sways.
+ * - Regular Scenes (Topdown / TopdownClose): Smooth 360° horizontal RMB/Q/E orbit & wheel zoom around followAnchor.
+ * - Regular Scenes (Follow): Smooth 3rd-person shoulder follow with horizontal orbit & zoom.
+ * - Single followAnchor + damped yaw/zoom shared by camera.position AND camera.lookAt so camera NEVER wobbles while walking.
  */
 export class CameraRig {
   public readonly camera: THREE.PerspectiveCamera;
@@ -22,6 +22,11 @@ export class CameraRig {
   private closeOffset = new THREE.Vector3(-5, 8, 5);
   private exploreFov = 50;
   private followAnchor = new THREE.Vector3();
+
+  private targetSceneYaw = Math.atan2(-7, 8);
+  private smoothSceneYaw = Math.atan2(-7, 8);
+  private targetZoomScale = 1.0;
+  private smoothZoomScale = 1.0;
 
   private followDist = 4.9;
   private targetFollowDist = 4.9;
@@ -50,8 +55,20 @@ export class CameraRig {
     this.orbitControls.enabled = false;
   }
 
+  public isWorldMapLocked(): boolean {
+    return this.isWorldMap;
+  }
+
   public isLockedTopdown(): boolean {
-    return this.isWorldMap || this.viewportMode !== 'follow';
+    return this.isWorldMap;
+  }
+
+  public canRotateExplore(): boolean {
+    return !this.isWorldMap;
+  }
+
+  public isFollowMode(): boolean {
+    return !this.isWorldMap && this.viewportMode === 'follow';
   }
 
   public getViewportMode(): ViewportMode {
@@ -94,8 +111,13 @@ export class CameraRig {
     this.closeOffset.set(-5, 8, 5);
 
     const active = this.getActiveExploreOffset();
+    const defaultYaw = Math.atan2(active.x, active.z);
+    this.targetSceneYaw = defaultYaw;
+    this.smoothSceneYaw = defaultYaw;
+    this.targetZoomScale = 1.0;
+    this.smoothZoomScale = 1.0;
     this.distance = active.length();
-    this.yaw = Math.atan2(active.x, active.z);
+    this.yaw = defaultYaw;
     this.elevation = Math.atan2(active.y, Math.max(0.01, Math.hypot(active.x, active.z)));
 
     this.followDist = 4.9;
@@ -142,12 +164,11 @@ export class CameraRig {
   }
 
   private applyExploreFromAnchor(): void {
-    if (this.isLockedTopdown()) {
-      const off = this.getActiveExploreOffset();
+    if (this.isWorldMap) {
+      const off = this.baseOffset;
       this.yaw = Math.atan2(off.x, off.z);
       this.distance = off.length();
       this.elevation = Math.atan2(off.y, Math.max(0.01, Math.hypot(off.x, off.z)));
-      const lookY = this.isWorldMap ? 0.6 : 1.05;
       this.camera.position.set(
         this.followAnchor.x + off.x,
         this.followAnchor.y + off.y,
@@ -155,34 +176,63 @@ export class CameraRig {
       );
       this.camera.lookAt(
         this.followAnchor.x,
-        this.followAnchor.y + lookY,
+        this.followAnchor.y + 0.6,
         this.followAnchor.z
       );
       return;
     }
 
-    // Optional 3rd-person Follow camera (non-BigMap only)
-    this.yaw = this.followYawOffset;
-    const elev = 0.44;
-    const horiz = Math.cos(elev) * this.followDist;
-    const vert = Math.sin(elev) * this.followDist + 0.5;
+    if (this.viewportMode === 'follow') {
+      this.yaw = this.followYawOffset;
+      const elev = 0.44;
+      const horiz = Math.cos(elev) * this.followDist;
+      const vert = Math.sin(elev) * this.followDist + 0.5;
+      this.camera.position.set(
+        this.followAnchor.x + Math.sin(this.followYawOffset) * horiz,
+        this.followAnchor.y + vert,
+        this.followAnchor.z + Math.cos(this.followYawOffset) * horiz
+      );
+      this.camera.lookAt(
+        this.followAnchor.x,
+        this.followAnchor.y + 1.45,
+        this.followAnchor.z
+      );
+      return;
+    }
+
+    // Scene Topdown / TopdownClose: smooth horizontal orbit & zoom around rock-steady followAnchor
+    const base = this.getActiveExploreOffset();
+    const baseHoriz = Math.hypot(base.x, base.z);
+    const horiz = baseHoriz * this.smoothZoomScale;
+    const vert = base.y * this.smoothZoomScale;
+    const offX = Math.sin(this.smoothSceneYaw) * horiz;
+    const offZ = Math.cos(this.smoothSceneYaw) * horiz;
+
+    this.yaw = this.smoothSceneYaw;
+    this.distance = Math.hypot(horiz, vert);
+    this.elevation = Math.atan2(vert, Math.max(0.01, horiz));
+
     this.camera.position.set(
-      this.followAnchor.x + Math.sin(this.followYawOffset) * horiz,
+      this.followAnchor.x + offX,
       this.followAnchor.y + vert,
-      this.followAnchor.z + Math.cos(this.followYawOffset) * horiz
+      this.followAnchor.z + offZ
     );
     this.camera.lookAt(
       this.followAnchor.x,
-      this.followAnchor.y + 1.45,
+      this.followAnchor.y + 1.05,
       this.followAnchor.z
     );
   }
 
   public orbitDrag(mode: 'explore' | 'battle', dx: number, dy: number): void {
     if (mode === 'explore') {
-      // BigMap & Topdown NEVER allow rotating/moving the camera!
-      if (this.isLockedTopdown()) return;
-      this.followYawOffset -= dx * 0.0055;
+      // BigMap is NEVER rotatable; regular scenes support smooth horizontal rotation
+      if (this.isWorldMap) return;
+      if (this.viewportMode === 'follow') {
+        this.followYawOffset -= dx * 0.0055;
+      } else {
+        this.targetSceneYaw -= dx * 0.0065;
+      }
     } else if (mode === 'battle') {
       this.battleYaw -= dx * 0.005;
       this.battlePitch = Math.max(0.52, Math.min(1.16, this.battlePitch + dy * 0.0035));
@@ -192,9 +242,13 @@ export class CameraRig {
   public zoom(mode: 'explore' | 'battle', deltaY: number): void {
     const step = Math.sign(deltaY) * 1.4;
     if (mode === 'explore') {
-      // BigMap & fixed Topdown NEVER zoom (matches Jyx2_PlayerInput.cs & CM vcam1)
-      if (this.isLockedTopdown()) return;
-      this.targetFollowDist = Math.max(2.6, Math.min(9.5, this.targetFollowDist + step * 0.65));
+      // BigMap NEVER zooms; regular scenes support smooth zoom
+      if (this.isWorldMap) return;
+      if (this.viewportMode === 'follow') {
+        this.targetFollowDist = Math.max(2.6, Math.min(9.5, this.targetFollowDist + step * 0.65));
+      } else {
+        this.targetZoomScale = Math.max(0.65, Math.min(1.55, this.targetZoomScale + Math.sign(deltaY) * 0.08));
+      }
     } else if (mode === 'battle') {
       this.battleDist = Math.max(12, Math.min(42, this.battleDist + step));
     }
@@ -232,9 +286,16 @@ export class CameraRig {
     this.followAnchor.z = THREE.MathUtils.lerp(this.followAnchor.z, targetPos.z, dampXZ);
     this.followAnchor.y = THREE.MathUtils.lerp(this.followAnchor.y, targetPos.y, dampY);
 
-    if (!this.isLockedTopdown()) {
-      const distDamp = 1 - Math.exp(-10 * dt);
-      this.followDist = THREE.MathUtils.lerp(this.followDist, this.targetFollowDist, distDamp);
+    if (!this.isWorldMap) {
+      if (this.viewportMode === 'follow') {
+        const distDamp = 1 - Math.exp(-10 * dt);
+        this.followDist = THREE.MathUtils.lerp(this.followDist, this.targetFollowDist, distDamp);
+      } else {
+        const rotDamp = 1 - Math.exp(-16 * dt);
+        const zoomDamp = 1 - Math.exp(-12 * dt);
+        this.smoothSceneYaw = THREE.MathUtils.lerp(this.smoothSceneYaw, this.targetSceneYaw, rotDamp);
+        this.smoothZoomScale = THREE.MathUtils.lerp(this.smoothZoomScale, this.targetZoomScale, zoomDamp);
+      }
     }
 
     this.applyExploreFromAnchor();

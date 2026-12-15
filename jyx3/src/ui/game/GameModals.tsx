@@ -1098,7 +1098,7 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 </div>
               </div>
               <p className="mt-1 text-right text-xs text-[#9e9483]">
-                注：大地图固定为顶视角跟随，不可旋转镜头
+                注：大地图固定视角；场景内按右键拖拽或 Q/E 旋转，滚轮缩放
               </p>
             </div>
             <div>

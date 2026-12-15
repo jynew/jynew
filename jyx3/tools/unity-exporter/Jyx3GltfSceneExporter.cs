@@ -2600,7 +2600,8 @@ public static class Jyx3GltfSceneExporter
         var zhujuePrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/BuildSource/ModelCharacters/Player/Zhujue.prefab");
         if (zhujuePrefab != null)
         {
-            string rel = ExportCharacterPrefabIfNeeded(zhujuePrefab, "Zhujue", modelsDir, opts.SkipExisting, globalCfg, null, exportedPrefabs);
+            bool skipZhujueIfExists = opts.SkipExisting && !opts.OnlyFilters.Contains("Zhujue");
+            string rel = ExportCharacterPrefabIfNeeded(zhujuePrefab, "Zhujue", modelsDir, skipZhujueIfExists, globalCfg, null, exportedPrefabs);
             if (!string.IsNullOrEmpty(rel))
             {
                 manifest["Zhujue"] = rel;
@@ -2740,9 +2741,12 @@ public static class Jyx3GltfSceneExporter
 
             // Sample full AnimationClip repertoire via PlayableGraph (preserving all posed bone transforms)
             var animClips = CollectCharacterClips(inst, preferredName, globalCfg);
+            bool logBones = preferredName.Equals("Zhujue", StringComparison.OrdinalIgnoreCase);
             foreach (var kv in animClips)
             {
-                SampleAndAddAnimation(gltf, inst, boneList, tfToNode, kv.Key, kv.Value, targetFps: 20, maxFrames: 60);
+                int maxF = kv.Value != null && kv.Value.length > 3.0f ? 150 : 60;
+                bool clampFloor = kv.Key == "StandUp" || kv.Key == "Laying";
+                SampleAndAddAnimation(gltf, inst, boneList, tfToNode, kv.Key, kv.Value, targetFps: 20, maxFrames: maxF, logPelvisStats: logBones, clampFootFloor: clampFloor);
             }
 
             gltf.WriteGlb(glbPath);
@@ -2793,6 +2797,24 @@ public static class Jyx3GltfSceneExporter
         return nodeIdx;
     }
 
+    private static AnimationClip LoadAnimationClipFromAsset(string assetPath, string preferredClipName = null)
+    {
+        var objs = AssetDatabase.LoadAllAssetsAtPath(assetPath);
+        if (objs == null || objs.Length == 0) return null;
+        AnimationClip fallback = null;
+        foreach (var o in objs)
+        {
+            var clip = o as AnimationClip;
+            if (clip == null || clip.name.StartsWith("__preview__", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!string.IsNullOrEmpty(preferredClipName))
+            {
+                if (clip.name.Equals(preferredClipName, StringComparison.OrdinalIgnoreCase)) return clip;
+            }
+            if (fallback == null) fallback = clip;
+        }
+        return fallback ?? AssetDatabase.LoadAssetAtPath<AnimationClip>(assetPath);
+    }
+
     private static Dictionary<string, AnimationClip> CollectCharacterClips(GameObject inst, string modelName, GlobalAssetConfig globalCfg)
     {
         var clips = new Dictionary<string, AnimationClip>(StringComparer.Ordinal);
@@ -2813,7 +2835,7 @@ public static class Jyx3GltfSceneExporter
 
         if (modelName.Equals("Zhujue", StringComparison.OrdinalIgnoreCase))
         {
-            var breath = AssetDatabase.LoadAssetAtPath<AnimationClip>("Assets/3D/Animation/EverydayMotionPack/01_Idle/@male_idle_breath.FBX");
+            var breath = LoadAnimationClipFromAsset("Assets/3D/Animation/EverydayMotionPack/01_Idle/@male_idle_breath.FBX");
             if (breath != null) clips["Idle"] = breath;
 
             var fist = AssetDatabase.LoadAssetAtPath<AnimationClip>("Assets/BuildSource/Animations/Luohanquan.anim");
@@ -2821,6 +2843,43 @@ public static class Jyx3GltfSceneExporter
 
             var sword = AssetDatabase.LoadAssetAtPath<AnimationClip>("Assets/BuildSource/Animations/commonact_sword.anim");
             if (sword != null) clips["SwordAttack"] = sword;
+
+            // Real Jyx2Timeline Humanoid cutscene animations
+            var laying = LoadAnimationClipFromAsset("Assets/3D/Jyx2Timeline/Animation/FromMixamo/xbot@Laying.fbx");
+            if (laying != null) clips["Laying"] = laying;
+
+            var standUp = LoadAnimationClipFromAsset("Assets/3D/Jyx2Timeline/Animation/FromMixamo/xbot@Standing Up.fbx", "Standing Up");
+            if (standUp != null) clips["StandUp"] = standUp;
+
+            var stun = LoadAnimationClipFromAsset("Assets/3D/Jyx2Timeline/Animation/H2/nan@Com_Stun2.FBX");
+            if (stun != null) clips["Stun"] = stun;
+
+            var mazeLook = LoadAnimationClipFromAsset("Assets/3D/Jyx2Timeline/Animation/FromMixamo/xbot@Look Around.fbx");
+            if (mazeLook != null) clips["MazeLook"] = mazeLook;
+
+            var lookAround = LoadAnimationClipFromAsset("Assets/3D/Jyx2Timeline/Animation/FromMixamo/xbot@Looking Around.fbx", "Looking Around");
+            if (lookAround != null) clips["LookAround"] = lookAround;
+
+            var lookAroundIdle = LoadAnimationClipFromAsset("Assets/3D/Jyx2Timeline/Animation/FromMixamo/xbot@Looking Around.fbx", "Looking Around Idle");
+            if (lookAroundIdle != null) clips["LookAroundIdle"] = lookAroundIdle;
+
+            var lookLeft = LoadAnimationClipFromAsset("Assets/3D/Jyx2Timeline/Animation/FromMixamo/xbot@Looking Right.fbx");
+            if (lookLeft != null) clips["LookLeft"] = lookLeft;
+
+            var turnAround = LoadAnimationClipFromAsset("Assets/3D/Jyx2Timeline/Animation/FromMixamo/xbot@Left Turn.fbx");
+            if (turnAround != null) clips["TurnAround"] = turnAround;
+
+            var faint = LoadAnimationClipFromAsset("Assets/3D/Jyx2Timeline/Animation/FromAssetStore/Dead_03.fbx");
+            if (faint != null) clips["Faint"] = faint;
+
+            var drink = LoadAnimationClipFromAsset("Assets/3D/Jyx2Timeline/Animation/FromAssetStore/RPG-Character@Drink1.FBX");
+            if (drink != null) clips["Drink"] = drink;
+
+            var search = LoadAnimationClipFromAsset("Assets/3D/Jyx2Timeline/Animation/FromMixamo/xbot@Searching Pockets.fbx");
+            if (search != null) clips["Search"] = search;
+
+            var pullSword = LoadAnimationClipFromAsset("Assets/3D/Jyx2Timeline/Animation/FromAssetStore/RPG-Character@UnSheath-ToUnarmed.FBX");
+            if (pullSword != null) clips["PullSword"] = pullSword;
         }
 
         var defaultIdle = (globalCfg != null && globalCfg.defaultIdleClip != null)
@@ -2882,7 +2941,9 @@ public static class Jyx3GltfSceneExporter
         string clipName,
         AnimationClip clip,
         int targetFps = 20,
-        int maxFrames = 60)
+        int maxFrames = 60,
+        bool logPelvisStats = false,
+        bool clampFootFloor = false)
     {
         if (clip == null || clip.length <= 0.01f) return;
 
@@ -2957,6 +3018,34 @@ public static class Jyx3GltfSceneExporter
                     clip.SampleAnimation(root, times[f]);
                 }
 
+                float floorLiftY = 0f;
+                int hipsTrackIdx = -1;
+                if (clampFootFloor)
+                {
+                    float minWorldY = float.MaxValue;
+                    for (int b = 0; b < bCount; b++)
+                    {
+                        var bt = bones[b];
+                        if (bt == null || bt == root.transform) continue;
+                        var bn = bt.name;
+                        if (hipsTrackIdx < 0 && (bn.IndexOf("Hips", StringComparison.OrdinalIgnoreCase) >= 0 || bn.IndexOf("Pelvis", StringComparison.OrdinalIgnoreCase) >= 0))
+                        {
+                            hipsTrackIdx = b;
+                        }
+                        if (bn.IndexOf("Foot", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            bn.IndexOf("Hips", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            bn.IndexOf("Pelvis", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            float wy = bt.position.y - root.transform.position.y;
+                            if (wy < minWorldY) minWorldY = wy;
+                        }
+                    }
+                    if (minWorldY < 0.11f)
+                    {
+                        floorLiftY = 0.11f - minWorldY;
+                    }
+                }
+
                 for (int b = 0; b < bCount; b++)
                 {
                     var bt = bones[b];
@@ -2967,7 +3056,12 @@ public static class Jyx3GltfSceneExporter
                     }
                     else
                     {
-                        posTracks[b][f] = ToGltfPos(bt.localPosition);
+                        var gp = ToGltfPos(bt.localPosition);
+                        if (b == hipsTrackIdx && floorLiftY > 0f)
+                        {
+                            gp.y += floorLiftY;
+                        }
+                        posTracks[b][f] = gp;
                         rotTracks[b][f] = ToGltfRot(bt.localRotation);
                     }
                 }
@@ -3078,6 +3172,28 @@ public static class Jyx3GltfSceneExporter
 
         if (channels.Count > 0)
         {
+            if (logPelvisStats)
+            {
+                int pelvisIdx = -1;
+                for (int b = 0; b < bCount; b++)
+                {
+                    var bn = bones[b] != null ? bones[b].name : "";
+                    if (bn.IndexOf("Pelvis", StringComparison.OrdinalIgnoreCase) >= 0 || bn.IndexOf("Hips", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        pelvisIdx = b;
+                        break;
+                    }
+                }
+                if (pelvisIdx >= 0)
+                {
+                    int mid = frameCount / 2;
+                    Debug.Log($"[Jyx3Exporter] Clip '{clipName}' len={clip.length:F2}s frames={frameCount} pelvis({bones[pelvisIdx].name}) Y: start={posTracks[pelvisIdx][0].y:F3}, mid={posTracks[pelvisIdx][mid].y:F3}, end={posTracks[pelvisIdx][frameCount - 1].y:F3}");
+                }
+                else
+                {
+                    Debug.Log($"[Jyx3Exporter] Clip '{clipName}' len={clip.length:F2}s frames={frameCount} (pelvis not found)");
+                }
+            }
             gltf.Animations.Add(
                 $"{{\"name\":{EscJson(clipName)},\"samplers\":[{string.Join(",", samplers)}],\"channels\":[{string.Join(",", channels)}]}}"
             );

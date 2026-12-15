@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { loadNativeModelAsset } from '../core/AssetCache';
-import type { AnimatedCharacterHandle, CharacterClipKey } from '../core/types';
+import type { AnimatedCharacterHandle, CharacterClipKey, PlayClipOptions } from '../core/types';
 import {
   applyNativeWuxiaMaterials,
   type NativeShaderUniformRef,
@@ -90,6 +90,7 @@ export async function loadNativeCharacter(
   const actions: AnimatedCharacterHandle['actions'] = {};
   const allActions: THREE.AnimationAction[] = [];
   let finishCb: (() => void) | undefined;
+  let expectedFinishAction: THREE.AnimationAction | null = null;
 
   if (loaded.animations.length > 0) {
     mixer = new THREE.AnimationMixer(cloned);
@@ -103,6 +104,18 @@ export async function loadNativeCharacter(
       else if (lower === 'swordattack') actions.sword_attack = action;
       else if (lower === 'useitem') actions.use_item = action;
       else if (lower === 'anqi') actions.anqi = action;
+      else if (lower === 'laying') actions.laying = action;
+      else if (lower === 'standup') actions.stand_up = action;
+      else if (lower === 'stun') actions.stun = action;
+      else if (lower === 'mazelook') actions.maze_look = action;
+      else if (lower === 'lookaround') actions.look_around = action;
+      else if (lower === 'lookaroundidle') actions.look_around_idle = action;
+      else if (lower === 'lookleft') actions.look_left = action;
+      else if (lower === 'turnaround') actions.turn_around = action;
+      else if (lower === 'faint') actions.faint = action;
+      else if (lower === 'drink') actions.drink = action;
+      else if (lower === 'search') actions.search = action;
+      else if (lower === 'pullsword') actions.pull_sword = action;
       else if (lower === 'idle' || lower.includes('idle') || lower.includes('stand')) {
         if (!actions.idle) actions.idle = action;
       } else if (
@@ -121,10 +134,11 @@ export async function loadNativeCharacter(
       }
     }
 
-    mixer.addEventListener('finished', () => {
-      if (finishCb) {
+    mixer.addEventListener('finished', (event: { action: THREE.AnimationAction }) => {
+      if (finishCb && (!expectedFinishAction || event.action === expectedFinishAction)) {
         const cb = finishCb;
         finishCb = undefined;
+        expectedFinishAction = null;
         cb();
       }
     });
@@ -158,35 +172,72 @@ export async function loadNativeCharacter(
         if (r.uHitFlash) r.uHitFlash.value = 1.0;
       }
     },
-    play(name: CharacterClipKey, loopOnce = false, onFinished?: () => void) {
+    play(
+      name: CharacterClipKey,
+      loopOnce = false,
+      onFinished?: () => void,
+      opts: PlayClipOptions = {}
+    ) {
       if (!mixer) return;
       const mappedName: CharacterClipKey = name === 'run' ? 'walk' : name;
-      const target =
-        actions[mappedName] ??
-        (mappedName === 'battle_idle' ||
-        mappedName === 'bigmap_idle1' ||
-        mappedName === 'bigmap_idle2'
-          ? actions.idle
-          : mappedName === 'sword_attack' || mappedName === 'use_item' || mappedName === 'anqi'
-            ? actions.attack
-            : actions.idle);
+      const resolveFallback = (key: CharacterClipKey): THREE.AnimationAction | undefined => {
+        if (actions[key]) return actions[key];
+        switch (key) {
+          case 'battle_idle':
+          case 'bigmap_idle1':
+          case 'bigmap_idle2':
+          case 'look_around_idle':
+          case 'turn_around':
+            return actions.idle;
+          case 'look_around':
+          case 'maze_look':
+          case 'look_left':
+            return actions.look_around_idle ?? actions.bigmap_idle2 ?? actions.idle;
+          case 'laying':
+            return actions.faint ?? actions.die ?? actions.idle;
+          case 'stand_up':
+            return actions.bigmap_idle1 ?? actions.idle;
+          case 'stun':
+            return actions.hit ?? actions.idle;
+          case 'faint':
+            return actions.die ?? actions.idle;
+          case 'pull_sword':
+          case 'sword_attack':
+          case 'use_item':
+          case 'anqi':
+            return actions.attack ?? actions.idle;
+          case 'drink':
+          case 'search':
+            return actions.use_item ?? actions.idle;
+          default:
+            return actions.idle;
+        }
+      };
+      const target = resolveFallback(mappedName);
       if (!target) return;
-      if (handle.currentAnim === name && !loopOnce) return;
+      if (handle.currentAnim === name && !loopOnce && !opts.forceRestart) return;
 
+      const fade = Math.max(0.02, opts.fadeDuration ?? 0.14);
       for (const a of allActions) {
-        if (a !== target && a.isRunning()) {
-          a.fadeOut(0.14);
+        if (a !== target && (a.isRunning() || a.enabled || a.getEffectiveWeight() > 0.001)) {
+          a.paused = false;
+          a.fadeOut(fade);
         }
       }
       finishCb = loopOnce ? onFinished : undefined;
+      expectedFinishAction = loopOnce ? target : null;
       target.enabled = true;
       target.stopFading();
       target.setEffectiveWeight(1.0);
       target.reset();
+      if (typeof opts.startTime === 'number' && opts.startTime > 0) {
+        const dur = target.getClip()?.duration ?? 0;
+        target.time = dur > 0 ? Math.min(opts.startTime, Math.max(0, dur - 0.05)) : 0;
+      }
       target.setLoop(loopOnce ? THREE.LoopOnce : THREE.LoopRepeat, loopOnce ? 1 : Infinity);
-      target.clampWhenFinished = loopOnce;
-      target.timeScale = name === 'run' ? 1.38 : 1.0;
-      target.fadeIn(0.14).play();
+      target.clampWhenFinished = opts.clampWhenFinished ?? loopOnce;
+      target.timeScale = opts.timeScale ?? (name === 'run' ? 1.38 : 1.0);
+      target.fadeIn(fade).play();
       handle.currentAnim = name;
     },
     update(dt: number) {

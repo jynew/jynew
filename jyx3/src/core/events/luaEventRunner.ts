@@ -110,7 +110,13 @@ export interface Jyx2LuaBridgeHost {
   checkBookAndRepute: () => boolean;
   dead: () => void;
   setRoleFace?: (dir: number) => void;
-  playTimeline?: (name: string, playMode: number, isMovePlayer: boolean, tagRole: string) => void;
+  playTimeline?: (
+    name: string,
+    playMode: number,
+    isMovePlayer: boolean,
+    tagRole: string,
+    speed?: number
+  ) => void;
   stopTimeline?: (name: string) => void;
   movePlayer?: (targetName: string, parentPath?: string) => void;
   switchRoleAnimation?: (rolePath: string, animPath: string) => void;
@@ -173,10 +179,10 @@ export async function runJyx2LuaScript(
     );
     lua.global.set('__setRoleFace', (dir: number) => host.setRoleFace?.(Number(dir ?? 0)));
     lua.global.set('__playTimeline', (n: string, m: number, mv: boolean, r: string) =>
-      host.playTimeline?.(String(n ?? ''), Number(m ?? 0), Boolean(mv), String(r ?? ''))
+      host.playTimeline?.(String(n ?? ''), Number(m ?? 0), Boolean(mv), String(r ?? ''), timelineSpeed)
     );
     lua.global.set('__playTimelineSimple', (n: string, _hp: boolean, r: string) =>
-      host.playTimeline?.(String(n ?? ''), 0, false, String(r ?? ''))
+      host.playTimeline?.(String(n ?? ''), 0, false, String(r ?? ''), timelineSpeed)
     );
     lua.global.set('__stopTimeline', (n: string) => host.stopTimeline?.(String(n ?? '')));
     lua.global.set('__movePlayer', (t: string, p: string) =>

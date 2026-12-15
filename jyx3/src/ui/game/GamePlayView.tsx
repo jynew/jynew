@@ -45,7 +45,7 @@ export const GamePlayView: React.FC = () => {
     ending,
     isEventRunning,
     cutsceneWaitActive,
-    cutsceneCommand,
+    cutsceneQueue,
     battleUi,
     pendingVfx,
     lastMovePath,
@@ -56,6 +56,7 @@ export const GamePlayView: React.FC = () => {
     returnToEditorAfterTest,
     toasts,
     updatePlayerPos,
+    ackCutsceneCommands,
     skipCutsceneWait,
     interactWithTarget,
     triggerSceneEventById,
@@ -192,17 +193,22 @@ export const GamePlayView: React.FC = () => {
 
   useEffect(() => {
     const renderer = rendererRef.current;
-    if (!renderer || !cutsceneCommand) return;
-    if (cutsceneCommand.type === 'face' && cutsceneCommand.dir !== undefined) {
-      renderer.setPlayerFacing(cutsceneCommand.dir);
-    } else if (cutsceneCommand.type === 'timeline' && cutsceneCommand.name) {
-      renderer.playCutsceneTimeline(cutsceneCommand.name, cutsceneCommand.tagRole);
-    } else if (cutsceneCommand.type === 'stop_timeline') {
-      renderer.stopCutsceneTimeline();
-    } else if (cutsceneCommand.type === 'move' && cutsceneCommand.targetName) {
-      renderer.movePlayerToNamedNode(cutsceneCommand.targetName);
+    if (!renderer || cutsceneQueue.length === 0) return;
+    let maxId = 0;
+    for (const cmd of cutsceneQueue) {
+      if (cmd.id > maxId) maxId = cmd.id;
+      if (cmd.type === 'face' && cmd.dir !== undefined) {
+        renderer.setPlayerFacing(cmd.dir);
+      } else if (cmd.type === 'timeline' && cmd.name) {
+        renderer.playCutsceneTimeline(cmd.name, cmd.tagRole, cmd.speed);
+      } else if (cmd.type === 'stop_timeline') {
+        renderer.stopCutsceneTimeline(cmd.name);
+      } else if (cmd.type === 'move' && cmd.targetName) {
+        renderer.movePlayerToNamedNode(cmd.targetName);
+      }
     }
-  }, [cutsceneCommand]);
+    if (maxId > 0) ackCutsceneCommands(maxId);
+  }, [cutsceneQueue, ackCutsceneCommands]);
 
   // Original jyx2 PC keyboard bindings (RewiredInputManager.prefab: Space/Enter, F, C, B, Escape)
   useEffect(() => {

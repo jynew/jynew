@@ -47,6 +47,16 @@ import {
 
 export type AppMode = 'title' | 'playing' | 'editor';
 
+export interface CutsceneCommand {
+  id: number;
+  type: 'face' | 'timeline' | 'stop_timeline' | 'move';
+  dir?: number;
+  name?: string;
+  tagRole?: string;
+  speed?: number;
+  targetName?: string;
+}
+
 export type DialoguePrompt =
   | {
       kind: 'talk';
@@ -184,14 +194,7 @@ interface GameStoreState {
   ending: EndingState | null;
   isEventRunning: boolean;
   cutsceneWaitActive: boolean;
-  cutsceneCommand: {
-    id: number;
-    type: 'face' | 'timeline' | 'stop_timeline' | 'move';
-    dir?: number;
-    name?: string;
-    tagRole?: string;
-    targetName?: string;
-  } | null;
+  cutsceneQueue: CutsceneCommand[];
   screenDark: boolean;
   screenVignette: boolean;
   toasts: ToastMessage[];
@@ -207,6 +210,7 @@ interface GameStoreState {
   setGraphicsQuality: (quality: GraphicsQuality) => void;
   setViewportMode: (mode: ViewportMode) => void;
   pushToast: (text: string, tone?: 'info' | 'success' | 'warn') => void;
+  ackCutsceneCommands: (upToId: number) => void;
   skipCutsceneWait: () => void;
   runDebugCommand: (rawCmd: string) => Promise<boolean>;
 
@@ -261,6 +265,7 @@ interface GameStoreState {
 
 let battlePromiseResolver: ((outcome: 'victory' | 'defeat' | 'retreated') => void) | null = null;
 let cutsceneWaitResolver: (() => void) | null = null;
+let nextCutsceneCmdId = 1;
 const loadedBuiltinCache = new Map<string, ModPackage>();
 
 function cloneMod(mod: ModPackage): ModPackage {
@@ -313,7 +318,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   ending: null,
   isEventRunning: false,
   cutsceneWaitActive: false,
-  cutsceneCommand: null,
+  cutsceneQueue: [],
   screenDark: false,
   screenVignette: false,
   toasts: [],
@@ -399,6 +404,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({ viewportMode });
   },
 
+  ackCutsceneCommands: (upToId) => {
+    set((s) => ({
+      cutsceneQueue: s.cutsceneQueue.filter((c) => c.id > upToId),
+    }));
+  },
+
   skipCutsceneWait: () => {
     const fn = cutsceneWaitResolver;
     cutsceneWaitResolver = null;
@@ -475,6 +486,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       activeShopId: null,
       ending: null,
       isEventRunning: false,
+      cutsceneWaitActive: false,
+      cutsceneQueue: [],
       screenDark: false,
       screenVignette: false,
       runtime: {
@@ -517,6 +530,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       activeShopId: null,
       ending: null,
       isEventRunning: false,
+      cutsceneWaitActive: false,
+      cutsceneQueue: [],
       screenDark: false,
       screenVignette: false,
     });
@@ -955,7 +970,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         playMusic: (id) => audioEngine.playBgm(String(id)),
         playWave: (id) => audioEngine.playWave(id),
         waitSeconds: async (sec) => {
-          const ms = Math.round(Math.min(1.5, Math.max(0.08, sec)) * 1000);
+          const ms = Math.round(Math.min(4.2, Math.max(0.15, sec)) * 1000);
           set({ cutsceneWaitActive: true });
           await new Promise<void>((resolve) => {
             let done = false;
@@ -972,41 +987,36 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           });
         },
         setRoleFace: (dir) => {
-          set({
-            cutsceneCommand: {
-              id: Date.now() + Math.random(),
-              type: 'face',
-              dir,
-            },
-          });
+          set((s) => ({
+            cutsceneQueue: [
+              ...s.cutsceneQueue,
+              { id: nextCutsceneCmdId++, type: 'face', dir },
+            ],
+          }));
         },
-        playTimeline: (name, _playMode, _isMovePlayer, tagRole) => {
-          set({
-            cutsceneCommand: {
-              id: Date.now() + Math.random(),
-              type: 'timeline',
-              name,
-              tagRole,
-            },
-          });
+        playTimeline: (name, _playMode, _isMovePlayer, tagRole, speed) => {
+          set((s) => ({
+            cutsceneQueue: [
+              ...s.cutsceneQueue,
+              { id: nextCutsceneCmdId++, type: 'timeline', name, tagRole, speed },
+            ],
+          }));
         },
         stopTimeline: (name) => {
-          set({
-            cutsceneCommand: {
-              id: Date.now() + Math.random(),
-              type: 'stop_timeline',
-              name,
-            },
-          });
+          set((s) => ({
+            cutsceneQueue: [
+              ...s.cutsceneQueue,
+              { id: nextCutsceneCmdId++, type: 'stop_timeline', name },
+            ],
+          }));
         },
         movePlayer: (targetName) => {
-          set({
-            cutsceneCommand: {
-              id: Date.now() + Math.random(),
-              type: 'move',
-              targetName,
-            },
-          });
+          set((s) => ({
+            cutsceneQueue: [
+              ...s.cutsceneQueue,
+              { id: nextCutsceneCmdId++, type: 'move', targetName },
+            ],
+          }));
         },
         addItem: (itemId, count, showHint) => {
           const sid = String(itemId);
@@ -1432,13 +1442,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       } finally {
         cutsceneWaitResolver?.();
         cutsceneWaitResolver = null;
-        set({
+        set((s) => ({
           isEventRunning: false,
           cutsceneWaitActive: false,
-          cutsceneCommand: { id: Date.now() + Math.random(), type: 'stop_timeline' },
+          cutsceneQueue: [
+            ...s.cutsceneQueue,
+            { id: nextCutsceneCmdId++, type: 'stop_timeline' },
+          ],
           dialogue: null,
           screenDark: false,
-        });
+        }));
       }
       return;
     }

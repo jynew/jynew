@@ -90,8 +90,16 @@ export class WuxiaEngine {
 
   private activeCutscene: {
     lookAround?: { baseRotY: number; timer: number };
-    bounceNode?: { node: THREE.Object3D; baseY: number; timer: number; duration: number };
+    dollAnim?: {
+      node: THREE.Object3D;
+      kind: 'jump' | 'wave';
+      baseY: number;
+      baseRotZ: number;
+      timer: number;
+      duration: number;
+    };
   } = {};
+  private rotateKeys = new Set<string>();
 
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
@@ -197,39 +205,88 @@ export class WuxiaEngine {
   }
 
   public setPlayerFacing(dir: number): void {
-    // Original jyx2 SetRoleFace(0..3)
-    const angles = [0, -Math.PI / 2, Math.PI, Math.PI / 2];
+    // 1:1 Jyx2_PlayerMovement.SetRotation: Unity {-90, 0, 180, 90} -> Three.js RH {+pi/2, 0, pi, -pi/2}
+    const angles = [Math.PI / 2, 0, Math.PI, -Math.PI / 2];
     const targetRot = angles[((dir % 4) + 4) % 4] ?? 0;
     this.player.setTargetRotY(targetRot);
   }
 
-  public playCutsceneTimeline(name: string, tagRole?: string): void {
-    if (this.activeCutscene.bounceNode) {
-      this.activeCutscene.bounceNode.node.position.y = this.activeCutscene.bounceNode.baseY;
-    }
-    this.activeCutscene.lookAround = undefined;
-    this.activeCutscene.bounceNode = undefined;
+  public playCutsceneTimeline(name: string, tagRole?: string, speed = 1): void {
+    const tlSpeed = Math.max(0.5, Math.min(4, speed || 1));
 
-    if (tagRole && this.composedScene) {
+    // Handle targeted scene prop/NPC timelines (e.g., Doll_1 jump/wave) independently without canceling player animations
+    if (tagRole && tagRole !== 'PLAYER' && this.composedScene) {
+      if (this.activeCutscene.dollAnim) {
+        this.activeCutscene.dollAnim.node.position.y = this.activeCutscene.dollAnim.baseY;
+        this.activeCutscene.dollAnim.node.rotation.z = this.activeCutscene.dollAnim.baseRotZ;
+        this.activeCutscene.dollAnim = undefined;
+      }
       const clean = tagRole.replace(/^Level\//, '');
       const node =
         this.composedScene.nodeByPath.get(tagRole) ??
         this.composedScene.nodeByPath.get(`Level/${clean}`);
       if (node) {
-        this.activeCutscene.bounceNode = {
+        this.activeCutscene.dollAnim = {
           node,
+          kind: name.includes('打招呼') ? 'wave' : 'jump',
           baseY: node.position.y,
+          baseRotZ: node.rotation.z,
           timer: 0,
-          duration: 1.5,
+          duration: name.includes('打招呼') ? 2.4 : 1.5,
         };
+      }
+      if (name.includes('软体娃娃')) {
+        return;
       }
     }
 
-    if (name.includes('打招呼') || name.includes('跳起')) {
-      this.player.playCutsceneAnim('idle');
-    } else if (name.includes('迷惑') || name.includes('四处观察') || name.includes('Around')) {
-      this.activeCutscene.lookAround = { baseRotY: this.player.rotY, timer: 0 };
-      this.player.playCutsceneAnim('bigmap_idle2');
+    this.activeCutscene.lookAround = undefined;
+
+    if (name.includes('醒来')) {
+      this.player.playCutsceneSequence([
+        {
+          clip: 'laying',
+          loopOnce: true,
+          clampWhenFinished: true,
+          timeScale: Math.min(1.5, Math.max(0.85, tlSpeed * 0.4)),
+          fadeDuration: 0.06,
+        },
+      ]);
+    } else if (name.includes('站起') || name.includes('苏醒')) {
+      this.player.playCutsceneSequence([
+        {
+          clip: 'stand_up',
+          loopOnce: true,
+          timeScale: Math.min(1.6, Math.max(1.25, tlSpeed * 0.45)),
+          maxDuration: 3.1,
+          fadeDuration: 0.2,
+          clampWhenFinished: true,
+        },
+        {
+          clip: 'look_around_idle',
+          loopOnce: false,
+          timeScale: 1.0,
+          fadeDuration: 0.35,
+        },
+      ]);
+    } else if (name.includes('迷惑')) {
+      this.player.playCutsceneSequence([
+        {
+          clip: 'maze_look',
+          loopOnce: false,
+          timeScale: Math.min(1.8, Math.max(1.2, tlSpeed * 0.5)),
+          fadeDuration: 0.22,
+        },
+      ]);
+    } else if (name.includes('四处观察') || name.includes('Around')) {
+      this.player.playCutsceneSequence([
+        {
+          clip: 'look_around',
+          loopOnce: false,
+          timeScale: Math.min(1.6, Math.max(1.1, tlSpeed * 0.45)),
+          fadeDuration: 0.22,
+        },
+      ]);
     } else if (name.includes('转身')) {
       const doll =
         this.composedScene?.nodeByPath.get('Level/Bake/Static/Others/Doll_1') ??
@@ -237,29 +294,64 @@ export class WuxiaEngine {
       if (doll) {
         const wp = new THREE.Vector3();
         doll.getWorldPosition(wp);
-        this.player.lookAtPoint(wp);
+        this.player.lookAtPoint(wp, true);
       } else {
-        this.player.setTargetRotY(this.player.rotY + Math.PI);
+        this.player.setTargetRotY(Math.PI / 2);
       }
-      this.player.playCutsceneAnim('idle');
-    } else if (name.includes('醒来') || name.includes('苏醒') || name.includes('站起')) {
-      this.player.playCutsceneAnim('bigmap_idle1');
-    } else if (name.includes('晕倒') || name.includes('自戕')) {
-      this.player.playCutsceneAnim('die', true);
-    } else if (name.includes('演练') || name.includes('拔金蛇剑')) {
-      this.player.playCutsceneAnim('sword_attack', true);
+      this.player.playCutsceneSequence([
+        {
+          clip: 'turn_around',
+          loopOnce: true,
+          timeScale: 1.15,
+          maxDuration: 1.05,
+          fadeDuration: 0.14,
+        },
+        {
+          clip: 'idle',
+          loopOnce: false,
+          fadeDuration: 0.22,
+        },
+      ]);
+    } else if (name.includes('晕倒') || name.includes('自戕') || name.includes('悲酥清风')) {
+      this.player.playCutsceneSequence([
+        {
+          clip: 'faint',
+          loopOnce: true,
+          clampWhenFinished: true,
+          fadeDuration: 0.16,
+        },
+      ]);
+    } else if (name.includes('喝酒')) {
+      this.player.playCutsceneSequence([
+        { clip: 'drink', loopOnce: true },
+        { clip: 'idle', loopOnce: false },
+      ]);
+    } else if (name.includes('挖坟')) {
+      this.player.playCutsceneSequence([{ clip: 'search', loopOnce: false }]);
+    } else if (name.includes('拔金蛇剑')) {
+      this.player.playCutsceneSequence([
+        { clip: 'pull_sword', loopOnce: true },
+        { clip: 'idle', loopOnce: false },
+      ]);
+    } else if (name.includes('演练')) {
+      this.player.playCutsceneSequence([
+        { clip: 'sword_attack', loopOnce: true },
+        { clip: 'idle', loopOnce: false },
+      ]);
     } else if (name.includes('降龙十八掌') || name.includes('鳄鱼')) {
-      this.player.playCutsceneAnim('attack', true);
-    } else if (name.includes('喝酒') || name.includes('挖坟')) {
-      this.player.playCutsceneAnim('use_item', true);
+      this.player.playCutsceneSequence([
+        { clip: 'attack', loopOnce: true },
+        { clip: 'idle', loopOnce: false },
+      ]);
     } else {
       this.player.playCutsceneAnim('bigmap_idle1');
     }
   }
 
-  public stopCutsceneTimeline(): void {
-    if (this.activeCutscene.bounceNode) {
-      this.activeCutscene.bounceNode.node.position.y = this.activeCutscene.bounceNode.baseY;
+  public stopCutsceneTimeline(_name?: string): void {
+    if (this.activeCutscene.dollAnim) {
+      this.activeCutscene.dollAnim.node.position.y = this.activeCutscene.dollAnim.baseY;
+      this.activeCutscene.dollAnim.node.rotation.z = this.activeCutscene.dollAnim.baseRotZ;
     }
     this.activeCutscene = {};
     this.player.clearCutsceneAnim();
@@ -731,13 +823,18 @@ export class WuxiaEngine {
     if (this.inputBlocked) return;
     const k = e.key.toLowerCase();
     this.player.onKeyChange(k, true);
+    if (k === 'q' || k === 'e') {
+      this.rotateKeys.add(k);
+    }
     if (this.mode === 'editor') {
       if (k === 'f') this.focusSelection();
     }
   };
 
   private onKeyUp = (e: KeyboardEvent) => {
-    this.player.onKeyChange(e.key.toLowerCase(), false);
+    const k = e.key.toLowerCase();
+    this.player.onKeyChange(k, false);
+    this.rotateKeys.delete(k);
   };
 
   private onWheel = (e: WheelEvent) => {
@@ -789,10 +886,12 @@ export class WuxiaEngine {
     }
 
     if (this.mode === 'explore') {
-      // Topdown & BigMap NEVER rotate camera on drag; optional Follow mode orbits smoothly
-      if ((this.isLmbDown || this.isRmbDown) && !this.cameraRig.isLockedTopdown()) {
+      // BigMap NEVER rotates camera; regular scenes rotate cleanly via RMB drag!
+      if (this.isRmbDown && this.cameraRig.canRotateExplore()) {
         this.cameraRig.orbitDrag('explore', dx, dy);
-        this.player.rotateFacingBy(-dx * 0.0055);
+        if (this.cameraRig.isFollowMode()) {
+          this.player.rotateFacingBy(-dx * 0.0055);
+        }
       }
       return;
     }
@@ -830,11 +929,11 @@ export class WuxiaEngine {
       }
       if (
         this.mode === 'explore' &&
-        this.cameraRig.isLockedTopdown() &&
+        this.cameraRig.isWorldMapLocked() &&
         !wasHoldWalk &&
         e.target === this.core.renderer.domElement
       ) {
-        // 1:1 Jyx2_PlayerInput.cs: RMB on BigMap/Topdown walks smoothly onto clicked ground (never rotates camera!)
+        // BigMap only: RMB tap/walk moves on ground without rotating camera
         this.updatePointerNDC(e);
         const pt = this.raycastGroundUnderPointer();
         if (pt) this.player.navigateTo(pt, true);
@@ -872,7 +971,7 @@ export class WuxiaEngine {
       return;
     }
 
-    if (wasHoldWalk || (this.dragDistance > 10 && !this.cameraRig.isLockedTopdown())) return;
+    if (wasHoldWalk || (this.dragDistance > 10 && this.cameraRig.isFollowMode())) return;
 
     // Explore mode click: tap near interactable OR walk smoothly onto clicked point
     const visiblePickables = this.pickableEntities.filter((o) => o.visible);
@@ -967,11 +1066,19 @@ export class WuxiaEngine {
       for (const h of this.npcHandles) h.update(dt);
 
       if (this.mode === 'explore' && this.currentSceneDef) {
-        // Hold LMB or RMB continuous walking toward cursor in Topdown/BigMap (1:1 Jyx2_PlayerInput.cs:125)
+        // Keyboard Q/E smooth horizontal scene camera rotation (regular scenes only, never BigMap)
+        if (!this.inputBlocked && this.cameraRig.canRotateExplore()) {
+          if (this.rotateKeys.has('q')) {
+            this.cameraRig.orbitDrag('explore', -180 * dt, 0);
+          }
+          if (this.rotateKeys.has('e')) {
+            this.cameraRig.orbitDrag('explore', 180 * dt, 0);
+          }
+        }
+        // Hold LMB (or RMB on locked BigMap) continuous walking toward cursor
         if (
           !this.inputBlocked &&
-          this.cameraRig.isLockedTopdown() &&
-          (this.isLmbDown || this.isRmbDown)
+          (this.isLmbDown || (this.isRmbDown && this.cameraRig.isWorldMapLocked()))
         ) {
           const now = performance.now();
           if (now - this.pointerDownTime > 120 && now - this.lastHoldWalkTime > 110) {
@@ -989,18 +1096,24 @@ export class WuxiaEngine {
             const sway = Math.sin(this.activeCutscene.lookAround.timer * 3.1) * 0.65;
             this.player.setTargetRotY(this.activeCutscene.lookAround.baseRotY + sway);
           }
-          if (this.activeCutscene.bounceNode) {
-            const b = this.activeCutscene.bounceNode;
-            b.timer += dt;
-            if (b.timer < b.duration) {
-              const hop = Math.abs(Math.sin(b.timer * Math.PI * 3.2)) * 0.35;
-              b.node.position.y = b.baseY + hop;
-            } else {
-              b.node.position.y = b.baseY;
-              this.activeCutscene.bounceNode = undefined;
-            }
-          }
           this.player.gltfHandleUpdateOnly(dt);
+        }
+        if (this.activeCutscene.dollAnim) {
+          const d = this.activeCutscene.dollAnim;
+          d.timer += dt;
+          if (d.timer < d.duration) {
+            if (d.kind === 'jump') {
+              const hop = Math.abs(Math.sin(d.timer * Math.PI * 3.0)) * 0.32;
+              d.node.position.y = d.baseY + hop;
+            } else {
+              d.node.position.y = d.baseY + Math.abs(Math.sin(d.timer * Math.PI * 2.0)) * 0.1;
+              d.node.rotation.z = d.baseRotZ + Math.sin(d.timer * Math.PI * 4.5) * 0.16;
+            }
+          } else {
+            d.node.position.y = d.baseY;
+            d.node.rotation.z = d.baseRotZ;
+            this.activeCutscene.dollAnim = undefined;
+          }
         }
         this.cameraRig.updateExplore(dt, this.player.pos, this.player.rotY);
         this.env.followFocusPoint(this.player.pos);

@@ -5,6 +5,16 @@ import { createCharacterRig, type CharacterRig } from '../pipeline/WuxiaPrefabs'
 import { loadNativeCharacter } from './CharacterAnimator';
 import { NavMeshPathfinder } from './NavMeshPathfinder';
 
+export interface CutsceneAnimStep {
+  clip: CharacterClipKey;
+  loopOnce?: boolean;
+  timeScale?: number;
+  startTime?: number;
+  maxDuration?: number;
+  fadeDuration?: number;
+  clampWhenFinished?: boolean;
+}
+
 export class CharacterController {
   public readonly pos = new THREE.Vector3(0, 0, 8);
   public rotY = Math.PI;
@@ -29,6 +39,9 @@ export class CharacterController {
   private bigMapIdleTimer = 0;
   private playingBigMapIdle = false;
   private cutsceneAnim: CharacterClipKey | null = null;
+  private cutsceneQueue: CutsceneAnimStep[] = [];
+  private cutsceneStepElapsed = 0;
+  private currentCutsceneStep: CutsceneAnimStep | null = null;
 
   private raycaster = new THREE.Raycaster();
   private floorTarget: THREE.Object3D | null = null;
@@ -50,6 +63,9 @@ export class CharacterController {
     this.bigMapIdleTimer = 0;
     this.playingBigMapIdle = false;
     this.cutsceneAnim = null;
+    this.cutsceneQueue = [];
+    this.cutsceneStepElapsed = 0;
+    this.currentCutsceneStep = null;
     this.navPointerTimer = 0;
     this.onArriveCallback = undefined;
     this.arriveThreshold = 0.28;
@@ -93,8 +109,15 @@ export class CharacterController {
           handle.group.visible = opts.visible;
           this.worldGroup.add(handle.group);
           if (this.fallbackRig) this.fallbackRig.group.visible = false;
-          if (this.cutsceneAnim) {
-            handle.play(this.cutsceneAnim, this.cutsceneAnim === 'die');
+          if (this.currentCutsceneStep) {
+            this.playCutsceneStepNow(this.currentCutsceneStep);
+          } else if (this.cutsceneAnim) {
+            handle.play(
+              this.cutsceneAnim,
+              this.cutsceneAnim === 'die' ||
+                this.cutsceneAnim === 'laying' ||
+                this.cutsceneAnim === 'faint'
+            );
           }
         })
         .catch(() => {
@@ -137,14 +160,53 @@ export class CharacterController {
     }
   }
 
-  public playCutsceneAnim(clip: CharacterClipKey, loopOnce = false): void {
-    this.cutsceneAnim = clip;
+  private playCutsceneStepNow(step: CutsceneAnimStep): void {
+    this.cutsceneAnim = step.clip;
+    this.currentCutsceneStep = step;
+    this.cutsceneStepElapsed = 0;
     this.playingBigMapIdle = false;
-    this.gltfHandle?.play(clip, loopOnce);
+    if (!this.gltfHandle) return;
+    const loopOnce = step.loopOnce ?? false;
+    this.gltfHandle.play(
+      step.clip,
+      loopOnce,
+      () => {
+        if (this.currentCutsceneStep === step && this.cutsceneQueue.length > 0) {
+          const next = this.cutsceneQueue.shift()!;
+          this.playCutsceneStepNow(next);
+        }
+      },
+      {
+        timeScale: step.timeScale,
+        startTime: step.startTime,
+        fadeDuration: step.fadeDuration,
+        forceRestart: true,
+        clampWhenFinished: step.clampWhenFinished ?? loopOnce,
+      }
+    );
+  }
+
+  public playCutsceneAnim(
+    clip: CharacterClipKey,
+    loopOnce = false,
+    opts?: Omit<CutsceneAnimStep, 'clip' | 'loopOnce'>
+  ): void {
+    this.cutsceneQueue = [];
+    this.playCutsceneStepNow({ clip, loopOnce, ...opts });
+  }
+
+  public playCutsceneSequence(steps: CutsceneAnimStep[]): void {
+    if (steps.length === 0) return;
+    const [first, ...rest] = steps;
+    this.cutsceneQueue = [...rest];
+    this.playCutsceneStepNow(first);
   }
 
   public clearCutsceneAnim(): void {
     this.cutsceneAnim = null;
+    this.cutsceneQueue = [];
+    this.currentCutsceneStep = null;
+    this.cutsceneStepElapsed = 0;
     this.playingBigMapIdle = false;
     this.gltfHandle?.play('idle');
   }
@@ -166,13 +228,15 @@ export class CharacterController {
     return new THREE.Vector3(Math.sin(this.rotY), 0, Math.cos(this.rotY)).normalize();
   }
 
-  public lookAtPoint(pt: { x: number; z: number }): void {
+  public lookAtPoint(pt: { x: number; z: number }, smooth = false): void {
     const dx = pt.x - this.pos.x;
     const dz = pt.z - this.pos.z;
     if (Math.hypot(dx, dz) > 0.05) {
       this.targetRotY = Math.atan2(dx, dz);
-      this.rotY = this.targetRotY;
-      this.syncTransform();
+      if (!smooth) {
+        this.rotY = this.targetRotY;
+        this.syncTransform();
+      }
     }
   }
 
@@ -302,8 +366,18 @@ export class CharacterController {
       Math.cos(this.targetRotY - this.rotY)
     );
     if (Math.abs(angleDiff) > 0.005) {
-      this.rotY += angleDiff * Math.min(1, dt * 8);
+      this.rotY += angleDiff * Math.min(1, dt * 6.5);
       this.syncTransform();
+    }
+    if (this.currentCutsceneStep?.maxDuration) {
+      this.cutsceneStepElapsed += dt;
+      if (
+        this.cutsceneStepElapsed >= this.currentCutsceneStep.maxDuration &&
+        this.cutsceneQueue.length > 0
+      ) {
+        const next = this.cutsceneQueue.shift()!;
+        this.playCutsceneStepNow(next);
+      }
     }
     this.gltfHandle?.update(dt);
   }

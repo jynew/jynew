@@ -184,7 +184,27 @@ export type CharacterClipKey =
   | 'hit'
   | 'die'
   | 'use_item'
-  | 'anqi';
+  | 'anqi'
+  | 'laying'
+  | 'stand_up'
+  | 'stun'
+  | 'maze_look'
+  | 'look_around'
+  | 'look_around_idle'
+  | 'look_left'
+  | 'turn_around'
+  | 'faint'
+  | 'drink'
+  | 'search'
+  | 'pull_sword';
+
+export interface PlayClipOptions {
+  timeScale?: number;
+  startTime?: number;
+  fadeDuration?: number;
+  forceRestart?: boolean;
+  clampWhenFinished?: boolean;
+}
 
 export interface AnimatedCharacterHandle {
   group: THREE.Group;
@@ -196,6 +216,11 @@ export interface AnimatedCharacterHandle {
   currentAnim: string;
   setTimeScale: (scale: number) => void;
   triggerHitFlash: (colorHex?: number, duration?: number) => void;
-  play: (name: CharacterClipKey, loopOnce?: boolean, onFinished?: () => void) => void;
+  play: (
+    name: CharacterClipKey,
+    loopOnce?: boolean,
+    onFinished?: () => void,
+    opts?: PlayClipOptions
+  ) => void;
   update: (dt: number) => void;
 }
