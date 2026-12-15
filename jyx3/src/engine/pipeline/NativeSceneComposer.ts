@@ -16,7 +16,6 @@ import {
 } from './NativeMaterialSystem';
 import {
   buildSeamlessTerrainSkirt,
-  scatterInstancedMeadowGrass,
   upgradeTerrainMaterial,
 } from './NativeTerrainSystem';
 import {
@@ -44,7 +43,7 @@ export interface ComposedSceneHandle {
  */
 export async function composeNativeScene(
   sceneDef: SceneDef,
-  quality: GraphicsQuality,
+  _quality: GraphicsQuality,
   opts: { isCancelled: () => boolean }
 ): Promise<ComposedSceneHandle | null> {
   const root = new THREE.Group();
@@ -69,7 +68,6 @@ export async function composeNativeScene(
     meta = loadedMeta;
     glbRoot = gltf.scene;
 
-    const archGroup = new THREE.Group();
     glbRoot.traverse((obj) => {
       const parts: string[] = [];
       let cur: THREE.Object3D | null = obj;
@@ -112,44 +110,32 @@ export async function composeNativeScene(
 
     root.add(glbRoot);
 
-    if (terrainMesh) {
-      if (sceneDef.isWorldMap) {
-        const oceanMat = createNativeWaterMaterial({
+    if (terrainMesh && sceneDef.isWorldMap) {
+      // Reuse the exact GLB ocean ShaderMaterial and Y height so inner ocean & outer horizon have ZERO seam
+      let sharedOceanMat: THREE.ShaderMaterial | null = null;
+      let oceanY = 4.95;
+      glbRoot.traverse((obj) => {
+        const m = obj as THREE.Mesh;
+        if (!m.isMesh || sharedOceanMat) return;
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        const found = mats.find(
+          (mt) => mt && (mt.userData?.jyx2Converted === 'water' || (mt.name || '').toLowerCase().includes('water'))
+        );
+        if (found && found instanceof THREE.ShaderMaterial) {
+          sharedOceanMat = found;
+          const wp = new THREE.Vector3();
+          m.getWorldPosition(wp);
+          if (Math.abs(wp.y) > 0.1) oceanY = wp.y;
+        }
+      });
+      if (!sharedOceanMat) {
+        sharedOceanMat = createNativeWaterMaterial({
           name: 'NativeBigMapOceanHorizon',
-          deepColor: '#0c1c94',
-          shallowColor: '#256ef5',
           isWorldMap: true,
         });
-        waterSystem.register(oceanMat);
-        root.add(buildOceanExtensionGroup(4.95, oceanMat));
-      } else {
-        root.add(buildSeamlessTerrainSkirt(terrainMesh, preset.skirtGroundColor));
-
-        const isIndoorFloor =
-          sceneDef.theme === 'night_inn' ||
-          sceneDef.name.includes('地牢') ||
-          sceneDef.name.includes('密室') ||
-          sceneDef.name.includes('山洞');
-        if (!isIndoorFloor) {
-          // Level hierarchy serves as architecture collision filter so grass never clips indoor rooms
-          const levelRoot = glbRoot.getObjectByName('Level') ?? archGroup;
-          const grassInst = scatterInstancedMeadowGrass(
-            terrainMesh,
-            levelRoot,
-            quality,
-            preset.grassTint,
-            (_mat, refs) => {
-              if (refs.uTime && refs.uWindStrength) {
-                matAnims.windMaterials.push({
-                  uTime: refs.uTime,
-                  uWindStrength: refs.uWindStrength,
-                });
-              }
-            }
-          );
-          if (grassInst) root.add(grassInst);
-        }
+        waterSystem.register(sharedOceanMat);
       }
+      root.add(buildOceanExtensionGroup(oceanY, sharedOceanMat));
     }
 
     // Play embedded animated NPCs with staggered phases

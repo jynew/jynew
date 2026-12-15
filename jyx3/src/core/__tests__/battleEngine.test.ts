@@ -4,10 +4,13 @@ import {
   advanceTurn,
   computeBestAIAction,
   createBattleState,
+  deferTurnWait,
   executeMove,
   executeSkill,
+  getActiveUnit,
   getAffectedCells,
   getReachableCells,
+  revertMove,
 } from '../battle/battleEngine';
 import { createRoleInstance } from '../rpg/roleLogic';
 
@@ -70,10 +73,39 @@ describe('battleEngine tactical grid & combat', () => {
     const damagedEnemy = skillRes.state.units.find((u) => u.unitId === enemyUnit.unitId)!;
     expect(damagedEnemy.role.hp).toBeLessThan(enemyUnit.role.hp);
 
-    // Advance turn & test greedy AI
     const nextState = advanceTurn(skillRes.state, SAMPLE_MOD);
     const aiUnit = nextState.units.find((u) => u.team === 'enemy')!;
     const aiDecision = computeBestAIAction(nextState, aiUnit.unitId, SAMPLE_MOD);
     expect(aiDecision.rest || Boolean(aiDecision.skillId)).toBe(true);
+  });
+
+  it('supports move revert and turn wait defer matching original jyx2', () => {
+    const protDef = SAMPLE_MOD.characters.find((c) => c.id === SAMPLE_MOD.protagonistId)!;
+    const allyDef = SAMPLE_MOD.characters.find((c) => c.id !== protDef.id) ?? protDef;
+    const party = [createRoleInstance(protDef), createRoleInstance(allyDef)];
+    const battleDef = SAMPLE_MOD.battles.find((b) => b.id === 'battle_village_spar')!;
+    const initial = createBattleState(battleDef, party, SAMPLE_MOD);
+
+    const first = getActiveUnit(initial)!;
+    const startCol = first.col;
+    const startRow = first.row;
+    const reachable = getReachableCells(initial, first.unitId, SAMPLE_MOD);
+    expect(reachable.length).toBeGreaterThan(0);
+
+    const moved = executeMove(initial, first.unitId, reachable[0], SAMPLE_MOD);
+    expect(moved.ok).toBe(true);
+    expect(moved.path?.length).toBeGreaterThan(1);
+
+    const reverted = revertMove(moved.state, first.unitId);
+    expect(reverted.ok).toBe(true);
+    const afterRevert = getActiveUnit(reverted.state)!;
+    expect(afterRevert.col).toBe(startCol);
+    expect(afterRevert.row).toBe(startRow);
+    expect(afterRevert.hasMoved).toBe(false);
+
+    const waited = deferTurnWait(reverted.state, first.unitId, SAMPLE_MOD);
+    expect(waited.deferred).toBe(true);
+    expect(waited.state.turnOrder[waited.state.turnOrder.length - 1]).toBe(first.unitId);
+    expect(getActiveUnit(waited.state)?.unitId).not.toBe(first.unitId);
   });
 });

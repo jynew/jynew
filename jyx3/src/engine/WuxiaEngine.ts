@@ -75,12 +75,25 @@ export class WuxiaEngine {
   private openedChests = new Set<string>();
   private hiddenEntities = new Set<string>();
   private triggeredOnce = new Set<string>();
+  private eventOverrides: Record<
+    string,
+    { interactiveEventId?: string; useItemEventId?: string; enterEventId?: string; visible?: boolean }
+  > = {};
+  private inputBlocked = false;
+  private playerName = '小虾米';
+
+  private highlightedKey: string | null = null;
+  private highlightedRestore: Array<() => void> = [];
+  private highlightedUniforms: Array<{ value: number }> = [];
 
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
+  private isLmbDown = false;
   private isRmbDown = false;
+  private lmbDownTime = 0;
+  private lastHoldWalkTime = 0;
   private lastPointerPos = { x: 0, y: 0 };
   private dragDistance = 0;
   private hoverCooldown = 0;
@@ -155,14 +168,34 @@ export class WuxiaEngine {
     this.applyVisibilityFlags();
   }
 
+  public setInputBlocked(blocked: boolean): void {
+    this.inputBlocked = blocked;
+    if (blocked) {
+      this.isLmbDown = false;
+      this.isRmbDown = false;
+      this.player.stopMovement();
+    }
+  }
+
+  public setPlayerName(name: string): void {
+    this.playerName = (name || '小虾米').trim() || '小虾米';
+  }
+
   public setRuntimeFlags(opts: {
     openedChests: string[];
     hiddenEntities: string[];
     triggeredOnce: string[];
+    eventOverrides?: Record<
+      string,
+      { interactiveEventId?: string; useItemEventId?: string; enterEventId?: string; visible?: boolean }
+    >;
   }): void {
     this.openedChests = new Set(opts.openedChests);
     this.hiddenEntities = new Set(opts.hiddenEntities);
     this.triggeredOnce = new Set(opts.triggeredOnce);
+    if (opts.eventOverrides) {
+      this.eventOverrides = opts.eventOverrides;
+    }
     this.applyVisibilityFlags();
   }
 
@@ -171,9 +204,16 @@ export class WuxiaEngine {
     for (const [key, entry] of this.entityObjects.entries()) {
       if (entry.kind === 'npc') {
         const npcDef = this.currentSceneDef?.npcs.find((n) => n.id === entry.id);
+        const ov =
+          npcDef?.eventIndex !== undefined && this.currentSceneDef
+            ? this.eventOverrides[`${this.currentSceneDef.id}:${npcDef.eventIndex}`]
+            : undefined;
         const hidden =
+          ov?.visible === false ||
           this.hiddenEntities.has(entry.id) ||
-          (npcDef?.hiddenByDefault && !this.hiddenEntities.has(`show:${entry.id}`));
+          (npcDef?.hiddenByDefault &&
+            ov?.visible !== true &&
+            !this.hiddenEntities.has(`show:${entry.id}`));
         entry.obj.visible = isEditor ? true : !hidden;
         const paths = this.entityTargetPaths.get(key);
         if (paths && this.composedScene) {
@@ -438,6 +478,7 @@ export class WuxiaEngine {
   }
 
   private clearWorld(): void {
+    this.clearTargetHighlight();
     this.editor.clearSelectionVisual();
     this.editor.alignmentGrid = null;
     this.player.attachPointLight(null);
@@ -489,6 +530,10 @@ export class WuxiaEngine {
     } else {
       this.battleStage.playSkillVfx(req);
     }
+  }
+
+  public playBattleUnitPath(unitId: string, path: GridCoord[]): void {
+    this.battleStage.setUnitMovePath(unitId, path);
   }
 
   public projectGridCell(coord: GridCoord): { x: number; y: number } | null {
@@ -576,6 +621,7 @@ export class WuxiaEngine {
   private onKeyDown = (e: KeyboardEvent) => {
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (this.inputBlocked) return;
     const k = e.key.toLowerCase();
     this.player.onKeyChange(k, true);
     if (this.mode === 'editor') {
@@ -588,6 +634,7 @@ export class WuxiaEngine {
   };
 
   private onWheel = (e: WheelEvent) => {
+    if (this.inputBlocked) return;
     if (this.mode === 'explore' || this.mode === 'battle') {
       this.cameraRig.zoom(this.mode, e.deltaY);
     }
@@ -600,8 +647,19 @@ export class WuxiaEngine {
   private onPointerDown = (e: PointerEvent) => {
     this.lastPointerPos = { x: e.clientX, y: e.clientY };
     this.dragDistance = 0;
+    if (this.inputBlocked) return;
+
     if (e.button === 2 && (this.mode === 'explore' || this.mode === 'battle')) {
       this.isRmbDown = true;
+    } else if (
+      e.button === 0 &&
+      this.mode === 'explore' &&
+      e.target === this.core.renderer.domElement
+    ) {
+      this.isLmbDown = true;
+      this.lmbDownTime = performance.now();
+      this.lastHoldWalkTime = 0;
+      this.updatePointerNDC(e);
     }
   };
 
@@ -610,6 +668,13 @@ export class WuxiaEngine {
     const dy = e.clientY - this.lastPointerPos.y;
     this.dragDistance += Math.hypot(dx, dy);
     this.lastPointerPos = { x: e.clientX, y: e.clientY };
+    if (this.isLmbDown) this.updatePointerNDC(e);
+
+    if (this.inputBlocked) {
+      this.isRmbDown = false;
+      this.isLmbDown = false;
+      return;
+    }
 
     if (this.isRmbDown && (this.mode === 'explore' || this.mode === 'battle')) {
       this.cameraRig.orbitDrag(this.mode, dx, dy);
@@ -632,9 +697,18 @@ export class WuxiaEngine {
 
   private onPointerUp = (e: PointerEvent) => {
     if (e.button === 2) {
+      const wasClick = this.isRmbDown && this.dragDistance <= 6;
       this.isRmbDown = false;
+      if (wasClick && !this.inputBlocked && this.mode === 'battle') {
+        this.callbacks.onBattleRightClick?.();
+      }
       return;
     }
+    const downDuration = performance.now() - this.lmbDownTime;
+    const wasHoldWalk = downDuration >= 240;
+    this.isLmbDown = false;
+
+    if (this.inputBlocked) return;
     if (e.button !== 0 || this.dragDistance > 6) return;
     if (e.target !== this.core.renderer.domElement) return;
     if (this.editor.isDragging()) return;
@@ -660,42 +734,69 @@ export class WuxiaEngine {
       return;
     }
 
-    // Explore mode click-to-interact or A* NavMesh click-to-move
-    const entityHits = this.raycaster.intersectObjects(this.pickableEntities, true);
+    if (wasHoldWalk) return;
+
+    // Explore mode click: tap near interactable OR walk smoothly onto clicked point
+    const visiblePickables = this.pickableEntities.filter((o) => o.visible);
+    const entityHits = this.raycaster.intersectObjects(visiblePickables, true);
     if (entityHits.length > 0) {
       let cur: THREE.Object3D | null = entityHits[0].object;
       while (cur && !cur.userData?.entityKind) cur = cur.parent;
       if (cur?.userData?.entityKind && cur.userData.entityKind !== 'trigger') {
-        const kind = cur.userData.entityKind;
-        const id = cur.userData.entityId;
-        if (kind === 'npc' || kind === 'chest' || kind === 'portal') {
+        const kind = cur.userData.entityKind as 'npc' | 'chest' | 'portal';
+        const id = cur.userData.entityId as string;
+        const canInteractEntity =
+          kind !== 'npc' ||
+          (() => {
+            const npc = this.currentSceneDef?.npcs.find((n) => n.id === id);
+            if (!npc || npc.eventIndex === undefined || !this.currentSceneDef) return true;
+            const ov = this.eventOverrides[`${this.currentSceneDef.id}:${npc.eventIndex}`];
+            const ev1 = ov?.interactiveEventId ?? npc.eventId;
+            const ev2 = ov?.useItemEventId ?? npc.useItemEventId;
+            return (
+              (ev1 && ev1 !== '-1' && ev1 !== 'lua:-1') ||
+              (ev2 && ev2 !== '-1' && ev2 !== 'lua:-1')
+            );
+          })();
+        if (canInteractEntity && (kind === 'npc' || kind === 'chest' || kind === 'portal')) {
           const dist = Math.hypot(
             this.player.pos.x - cur.position.x,
             this.player.pos.z - cur.position.z
           );
-          if (dist < 3.4) {
+          if (dist < 3.0) {
+            this.player.stopMovement();
+            this.player.lookAtPoint(cur.position);
             this.callbacks.onInteractClick?.({ kind, id });
           } else {
-            this.player.navigateTo(cur.position);
+            const targetPos = cur.position.clone();
+            this.player.navigateToWithCallback(
+              targetPos,
+              () => {
+                this.player.lookAtPoint(targetPos);
+                this.callbacks.onInteractClick?.({ kind, id });
+              },
+              1.95
+            );
           }
           return;
         }
       }
     }
 
+    const pt = this.raycastGroundUnderPointer();
+    if (pt) this.player.navigateTo(pt, true);
+  };
+
+  private raycastGroundUnderPointer(): THREE.Vector3 | null {
+    this.raycaster.setFromCamera(this.pointer, this.core.camera);
     const floorTarget = this.composedScene?.glbRoot ?? this.composedScene?.terrainMesh;
     if (floorTarget) {
       const hits = this.raycaster.intersectObject(floorTarget, true);
-      if (hits.length > 0) {
-        this.player.navigateTo(hits[0].point);
-        return;
-      }
+      if (hits.length > 0) return hits[0].point.clone();
     }
     const groundPt = new THREE.Vector3();
-    if (this.raycaster.ray.intersectPlane(this.groundPlane, groundPt)) {
-      this.player.navigateTo(groundPt);
-    }
-  };
+    return this.raycaster.ray.intersectPlane(this.groundPlane, groundPt) ? groundPt : null;
+  }
 
   private updatePointerNDC(e: PointerEvent): void {
     const rect = this.core.renderer.domElement.getBoundingClientRect();
@@ -728,7 +829,21 @@ export class WuxiaEngine {
       for (const h of this.npcHandles) h.update(dt);
 
       if (this.mode === 'explore' && this.currentSceneDef) {
-        const res = this.player.update(dt, elapsed, this.currentSceneDef, this.cameraRig.yaw);
+        // Hold-LMB continuous walking toward cursor (1:1 Jyx2_PlayerInput.cs)
+        if (!this.inputBlocked && this.isLmbDown) {
+          const now = performance.now();
+          if (now - this.lmbDownTime > 140 && now - this.lastHoldWalkTime > 110) {
+            this.lastHoldWalkTime = now;
+            const pt = this.raycastGroundUnderPointer();
+            if (pt) this.player.navigateTo(pt, false);
+          }
+        }
+        const res = this.inputBlocked
+          ? { moved: false, yawDelta: 0 }
+          : this.player.update(dt, elapsed, this.currentSceneDef, this.cameraRig.yaw);
+        if (this.inputBlocked) {
+          this.player.gltfHandleUpdateOnly(dt);
+        }
         this.cameraRig.updateExplore(dt, this.player.pos, res.yawDelta);
         this.env.followFocusPoint(this.player.pos);
         if (res.moved) {
@@ -739,13 +854,17 @@ export class WuxiaEngine {
             rotY: this.player.rotY,
           });
         }
+        if (this.highlightedUniforms.length > 0) {
+          const pulse = 0.72 + 0.28 * Math.sin(elapsed * 5.2);
+          for (const u of this.highlightedUniforms) u.value = pulse;
+        }
         this.nearCooldown += dt;
-        if (this.nearCooldown > 0.12) {
+        if (!this.inputBlocked && this.nearCooldown > 0.12) {
           this.nearCooldown = 0;
           this.checkProximity();
         }
       } else if (this.mode === 'battle') {
-        const axes = this.player.getMoveAxes();
+        const axes = this.inputBlocked ? { x: 0, z: 0 } : this.player.getMoveAxes();
         if (Math.abs(axes.x) > 0.05 || Math.abs(axes.z) > 0.05) {
           this.cameraRig.panBattle(axes.x * dt * 16, axes.z * dt * 16);
         }
@@ -767,12 +886,80 @@ export class WuxiaEngine {
     tick();
   }
 
+  private clearTargetHighlight(): void {
+    for (const fn of this.highlightedRestore) fn();
+    this.highlightedRestore = [];
+    this.highlightedUniforms = [];
+    this.highlightedKey = null;
+  }
+
+  private applyTargetHighlight(key: string | null): void {
+    if (this.highlightedKey === key) return;
+    this.clearTargetHighlight();
+    if (!key) return;
+    this.highlightedKey = key;
+
+    const roots: THREE.Object3D[] = [];
+    const paths = this.entityTargetPaths.get(key);
+    if (paths && this.composedScene) {
+      for (const p of paths) {
+        const node = this.composedScene.nodeByPath.get(p);
+        if (node) roots.push(node);
+      }
+    }
+    const ent = this.entityObjects.get(key);
+    if (ent && roots.length === 0) roots.push(ent.obj);
+
+    const seenMats = new Set<THREE.Material>();
+    for (const root of roots) {
+      root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh || mesh.userData?.isJyx2Outline) return;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          if (!m || !m.visible || seenMats.has(m)) continue;
+          seenMats.add(m);
+          const uHighlight = (m as THREE.Material & { userData?: Record<string, unknown> })
+            .userData?._uHighlight as { value: number } | undefined;
+          if (uHighlight) {
+            this.highlightedUniforms.push(uHighlight);
+            this.highlightedRestore.push(() => {
+              uHighlight.value = 0.0;
+            });
+          } else if ('emissive' in m && m.emissive instanceof THREE.Color) {
+            const std = m as THREE.MeshStandardMaterial;
+            const prevCol = std.emissive.clone();
+            const prevInt = std.emissiveIntensity;
+            std.emissive.setRGB(0.75, 0.16, 0.12);
+            std.emissiveIntensity = 1.0;
+            this.highlightedRestore.push(() => {
+              std.emissive.copy(prevCol);
+              std.emissiveIntensity = prevInt;
+            });
+          }
+        }
+      });
+    }
+  }
+
   private checkProximity(): void {
     if (!this.currentSceneDef) return;
+    const forward = this.player.getForwardDir();
+    const isInConeOrClose = (tx: number, tz: number) => {
+      const dx = tx - this.player.pos.x;
+      const dz = tz - this.player.pos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= 1.45) return true;
+      const dot = (dx * forward.x + dz * forward.z) / Math.max(0.001, dist);
+      // 150-degree front cone (cos 75 deg ≈ 0.258) matching Jyx2Player.CanSee
+      return dot >= 0.25;
+    };
+
     let closest: {
       kind: 'npc' | 'chest' | 'portal';
       id: string;
       label: string;
+      hasInteractive?: boolean;
       hasUseItem?: boolean;
       dist: number;
     } | null = null;
@@ -780,17 +967,31 @@ export class WuxiaEngine {
     for (const npc of this.currentSceneDef.npcs) {
       const entry = this.entityObjects.get(`npc:${npc.id}`);
       if (!entry || !entry.obj.visible) continue;
+
+      const ov =
+        npc.eventIndex !== undefined
+          ? this.eventOverrides[`${this.currentSceneDef.id}:${npc.eventIndex}`]
+          : undefined;
+      const effInteractive = ov?.interactiveEventId ?? npc.eventId;
+      const effUseItem = ov?.useItemEventId ?? npc.useItemEventId;
+      const hasInteractive = Boolean(effInteractive && effInteractive !== '-1' && effInteractive !== 'lua:-1');
+      const hasUseItem = Boolean(effUseItem && effUseItem !== '-1' && effUseItem !== 'lua:-1');
+      // For imported jyx2 events, skip placeholder objects with no active events
+      if (npc.eventIndex !== undefined && !hasInteractive && !hasUseItem) continue;
+
       const dist = Math.hypot(
         this.player.pos.x - entry.obj.position.x,
         this.player.pos.z - entry.obj.position.z
       );
-      if (dist <= Math.max(2.6, npc.interactRadius) && (!closest || dist < closest.dist)) {
+      const maxRange = Math.max(2.3, Math.min(3.2, npc.interactRadius));
+      if (dist <= maxRange && isInConeOrClose(entry.obj.position.x, entry.obj.position.z) && (!closest || dist < closest.dist)) {
         const ch = this.characterCatalog.get(npc.characterId);
         closest = {
           kind: 'npc',
           id: npc.id,
           label: `${npc.displayName ?? ch?.name ?? npc.characterId}`,
-          hasUseItem: Boolean(npc.useItemEventId && npc.useItemEventId !== '-1'),
+          hasInteractive,
+          hasUseItem,
           dist,
         };
       }
@@ -804,8 +1005,8 @@ export class WuxiaEngine {
         this.player.pos.x - entry.obj.position.x,
         this.player.pos.z - entry.obj.position.z
       );
-      if (dist <= 2.6 && (!closest || dist < closest.dist)) {
-        closest = { kind: 'chest', id: chest.id, label: chest.name, dist };
+      if (dist <= 2.3 && isInConeOrClose(entry.obj.position.x, entry.obj.position.z) && (!closest || dist < closest.dist)) {
+        closest = { kind: 'chest', id: chest.id, label: chest.name, hasInteractive: true, dist };
       }
     }
 
@@ -817,9 +1018,15 @@ export class WuxiaEngine {
         this.player.pos.z - entry.obj.position.z
       );
       if (dist <= portal.radius && (!closest || dist < closest.dist)) {
-        closest = { kind: 'portal', id: portal.id, label: portal.label, dist };
+        closest = { kind: 'portal', id: portal.id, label: portal.label, hasInteractive: true, dist };
       }
     }
+
+    this.applyTargetHighlight(
+      closest && (closest.kind === 'npc' || closest.kind === 'chest')
+        ? `${closest.kind}:${closest.id}`
+        : null
+    );
 
     this.callbacks.onNearInteractable?.(
       closest
@@ -827,6 +1034,7 @@ export class WuxiaEngine {
             kind: closest.kind,
             id: closest.id,
             label: closest.label,
+            hasInteractive: closest.hasInteractive,
             hasUseItem: closest.hasUseItem,
           }
         : null
@@ -882,7 +1090,7 @@ export class WuxiaEngine {
           id: `portal:${portal.id}`,
           x: sc.x,
           y: sc.y,
-          title: portal.label,
+          title: portal.targetSceneId === '70' || portal.label === '小虾米居' ? `${this.playerName}居` : portal.label,
           kind: 'portal',
         });
       }
@@ -901,7 +1109,7 @@ export class WuxiaEngine {
           id: `portal:${portal.id}`,
           x: sc.x,
           y: sc.y,
-          title: portal.label,
+          title: portal.targetSceneId === '70' || portal.label === '小虾米居' ? `${this.playerName}居` : portal.label,
           kind: 'portal',
         });
       }

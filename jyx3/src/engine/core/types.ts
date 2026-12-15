@@ -23,6 +23,7 @@ export interface ScreenLabelItem {
   mpPct?: number;
   team?: 'player' | 'enemy';
   active?: boolean;
+  hovered?: boolean;
   poison?: number;
 }
 
@@ -62,12 +63,19 @@ export interface CharacterCatalogEntry {
 export interface WuxiaEngineCallbacks {
   onPlayerMove?: (pos: { x: number; y: number; z: number; rotY: number }) => void;
   onNearInteractable?: (
-    target: { kind: 'npc' | 'chest' | 'portal'; id: string; label: string; hasUseItem?: boolean } | null
+    target: {
+      kind: 'npc' | 'chest' | 'portal';
+      id: string;
+      label: string;
+      hasInteractive?: boolean;
+      hasUseItem?: boolean;
+    } | null
   ) => void;
   onInteractClick?: (target: { kind: 'npc' | 'chest' | 'portal'; id: string }) => void;
   onTriggerEnter?: (triggerId: string) => void;
   onBattleCellHover?: (coord: GridCoord | null) => void;
   onBattleCellClick?: (coord: GridCoord) => void;
+  onBattleRightClick?: () => void;
   onEditorSelect?: (target: SelectedEditorTarget | null) => void;
   onEditorTransform?: (
     target: SelectedEditorTarget,

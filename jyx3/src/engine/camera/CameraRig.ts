@@ -11,6 +11,7 @@ export class CameraRig {
   private targetDistance = 14.6;
 
   private battleFocus = new THREE.Vector3();
+  private battleAutoTarget: THREE.Vector3 | null = null;
   private battleYaw = 0;
   private battlePitch = 0.78;
   private battleDist = 23.5;
@@ -56,12 +57,17 @@ export class CameraRig {
 
   public configureBattle(center: THREE.Vector3): void {
     this.battleFocus.copy(center);
+    this.battleAutoTarget = null;
     this.battleYaw = 0.14;
     this.battlePitch = 0.76;
     this.battleDist = 23.5;
     this.camera.fov = 48;
     this.camera.updateProjectionMatrix();
     this.applyBattleTransform(1);
+  }
+
+  public setBattleFocusTarget(worldPos: THREE.Vector3): void {
+    this.battleAutoTarget = worldPos.clone();
   }
 
   public configureEditor(target: THREE.Vector3): void {
@@ -90,11 +96,11 @@ export class CameraRig {
 
   public orbitDrag(mode: 'explore' | 'battle', dx: number, dy: number): void {
     if (mode === 'explore') {
+      // Original jyx2 CameraHelper: RMB rotates horizontally only, keeping crisp isometric pitch
       this.yaw -= dx * 0.0055;
-      this.elevation = Math.max(0.32, Math.min(1.22, this.elevation + dy * 0.004));
     } else if (mode === 'battle') {
       this.battleYaw -= dx * 0.005;
-      this.battlePitch = Math.max(0.45, Math.min(1.25, this.battlePitch + dy * 0.004));
+      this.battlePitch = Math.max(0.52, Math.min(1.16, this.battlePitch + dy * 0.0035));
     }
   }
 
@@ -110,6 +116,7 @@ export class CameraRig {
   }
 
   public panBattle(dx: number, dz: number): void {
+    this.battleAutoTarget = null;
     const cos = Math.cos(this.battleYaw);
     const sin = Math.sin(this.battleYaw);
     this.battleFocus.x += dx * cos + dz * sin;
@@ -117,6 +124,7 @@ export class CameraRig {
   }
 
   public focusBattleSlightly(worldPos: THREE.Vector3): void {
+    this.battleAutoTarget = null;
     this.battleFocus.lerp(worldPos, 0.22);
   }
 
@@ -144,6 +152,13 @@ export class CameraRig {
 
   public updateBattle(dt: number): void {
     const damp = 1 - Math.exp(-10 * dt);
+    if (this.battleAutoTarget) {
+      this.battleFocus.lerp(this.battleAutoTarget, 1 - Math.exp(-6.5 * dt));
+      if (this.battleFocus.distanceToSquared(this.battleAutoTarget) < 0.01) {
+        this.battleFocus.copy(this.battleAutoTarget);
+        this.battleAutoTarget = null;
+      }
+    }
     this.applyBattleTransform(damp);
     if (this.shakeTimer > 0) {
       this.shakeTimer = Math.max(0, this.shakeTimer - dt);

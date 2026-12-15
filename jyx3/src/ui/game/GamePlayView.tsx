@@ -42,8 +42,11 @@ export const GamePlayView: React.FC = () => {
     battle,
     dialogue,
     activeShopId,
+    ending,
+    isEventRunning,
     battleUi,
     pendingVfx,
+    lastMovePath,
     graphicsQuality,
     screenDark,
     screenVignette,
@@ -53,6 +56,7 @@ export const GamePlayView: React.FC = () => {
     interactWithTarget,
     triggerSceneEventById,
     teleportToScene,
+    closeShop,
     performBattleMove,
     performBattleSkill,
     performBattleItem,
@@ -68,6 +72,7 @@ export const GamePlayView: React.FC = () => {
     kind: 'npc' | 'chest' | 'portal';
     id: string;
     label: string;
+    hasInteractive?: boolean;
     hasUseItem?: boolean;
   } | null>(null);
   const [hoverCell, setHoverCell] = useState<GridCoord | null>(null);
@@ -77,6 +82,25 @@ export const GamePlayView: React.FC = () => {
     loading: false,
   });
   const wasInBattleRef = useRef(false);
+
+  const handleBattleCancelOrUndo = () => {
+    const st = useGameStore.getState();
+    if (!st.battle) return;
+    const active = getActiveUnit(st.battle);
+    if (!active || active.team !== 'player' || st.autoBattle || active.hasActed) return;
+    if (
+      st.battleUi.mode === 'item' ||
+      st.battleUi.mode === 'use_poison' ||
+      st.battleUi.mode === 'heal' ||
+      st.battleUi.mode === 'depoison'
+    ) {
+      st.setBattleMode({ mode: active.hasMoved ? 'idle' : 'move' });
+    } else if (active.hasMoved) {
+      st.performBattleUndoMove();
+    } else if (st.battleUi.mode === 'skill') {
+      st.setBattleMode({ mode: 'move' });
+    }
+  };
 
   const callbacksRef = useRef({
     updatePlayerPos,
@@ -88,6 +112,7 @@ export const GamePlayView: React.FC = () => {
     performBattleUsePoison,
     performBattleHeal,
     performBattleDepoison,
+    handleBattleCancelOrUndo,
   });
   callbacksRef.current = {
     updatePlayerPos,
@@ -99,6 +124,7 @@ export const GamePlayView: React.FC = () => {
     performBattleUsePoison,
     performBattleHeal,
     performBattleDepoison,
+    handleBattleCancelOrUndo,
   };
 
   useEffect(() => {
@@ -130,6 +156,7 @@ export const GamePlayView: React.FC = () => {
           callbacksRef.current.performBattleDepoison(coord);
         }
       },
+      onBattleRightClick: () => callbacksRef.current.handleBattleCancelOrUndo(),
       onScreenLabels: (next) => setLabels(next),
       onSceneLoading: (loading, sceneName) => setSceneLoading({ loading, name: sceneName }),
     });
@@ -146,22 +173,80 @@ export const GamePlayView: React.FC = () => {
     rendererRef.current?.setGraphicsQuality(graphicsQuality);
   }, [graphicsQuality]);
 
-  // Spacebar quick-interact
+  // Block background 3D exploration input while any modal, dialogue, shop, ending, or event runs
+  useEffect(() => {
+    const blocked = Boolean(
+      dialogue || activeShopId || ending || modal !== 'none' || isEventRunning
+    );
+    rendererRef.current?.setInputBlocked(blocked);
+  }, [dialogue, activeShopId, ending, modal, isEventRunning]);
+
+  // Original jyx2 PC keyboard bindings (RewiredInputManager.prefab: Space/Enter, F, C, B, Escape)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (
-        e.key === ' ' &&
-        nearTarget &&
-        !useGameStore.getState().battle &&
-        !useGameStore.getState().dialogue
-      ) {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const st = useGameStore.getState();
+      if (st.dialogue || st.ending) return;
+
+      const k = e.key.toLowerCase();
+
+      if (st.battle) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          handleBattleCancelOrUndo();
+        }
+        return;
+      }
+
+      if (st.activeShopId) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          closeShop();
+        }
+        return;
+      }
+
+      if (modal !== 'none') {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setModal('none');
+        } else if (k === 'c' && modal === 'team') {
+          e.preventDefault();
+          setModal('none');
+        } else if (k === 'b' && modal === 'bag') {
+          e.preventDefault();
+          setModal('none');
+        }
+        return;
+      }
+
+      if (st.isEventRunning) return;
+
+      if ((e.key === ' ' || e.key === 'Enter') && nearTarget) {
         e.preventDefault();
-        void interactWithTarget({ kind: nearTarget.kind, id: nearTarget.id });
+        if (nearTarget.hasInteractive !== false) {
+          void interactWithTarget({ kind: nearTarget.kind, id: nearTarget.id });
+        } else if (nearTarget.hasUseItem) {
+          setModal('useitem');
+        }
+      } else if (k === 'f' && nearTarget?.hasUseItem) {
+        e.preventDefault();
+        setModal('useitem');
+      } else if (k === 'c') {
+        e.preventDefault();
+        setModal('team');
+      } else if (k === 'b') {
+        e.preventDefault();
+        setModal('bag');
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        setModal('system');
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [nearTarget, interactWithTarget]);
+  }, [nearTarget, modal, interactWithTarget, closeShop]);
 
   const currentScene = activeMod.scenes.find((s) => s.id === runtime?.sceneId);
   useEffect(() => {
@@ -180,11 +265,13 @@ export const GamePlayView: React.FC = () => {
     const protCharDef = activeMod.characters.find((c) => c.id === runtime?.party[0]?.characterId);
     renderer.loadScene(currentScene, protStyle, protCharDef?.gltfUrl);
     if (runtime) {
+      renderer.setPlayerName(runtime.party[0]?.name ?? '小虾米');
       renderer.setPlayerPosition(runtime.playerPos);
       renderer.setRuntimeFlags({
         openedChests: runtime.openedChests,
         hiddenEntities: runtime.hiddenEntities,
         triggeredOnce: runtime.triggeredOnce,
+        eventOverrides: runtime.eventOverrides,
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -192,12 +279,14 @@ export const GamePlayView: React.FC = () => {
 
   useEffect(() => {
     if (!rendererRef.current || !runtime) return;
+    rendererRef.current.setPlayerName(runtime.party[0]?.name ?? '小虾米');
     rendererRef.current.setRuntimeFlags({
       openedChests: runtime.openedChests,
       hiddenEntities: runtime.hiddenEntities,
       triggeredOnce: runtime.triggeredOnce,
+      eventOverrides: runtime.eventOverrides,
     });
-  }, [runtime?.openedChests, runtime?.hiddenEntities, runtime?.triggeredOnce]);
+  }, [runtime?.openedChests, runtime?.hiddenEntities, runtime?.triggeredOnce, runtime?.eventOverrides, runtime?.party]);
 
   useEffect(() => {
     const renderer = rendererRef.current;
@@ -216,6 +305,7 @@ export const GamePlayView: React.FC = () => {
             openedChests: runtime.openedChests,
             hiddenEntities: runtime.hiddenEntities,
             triggeredOnce: runtime.triggeredOnce,
+            eventOverrides: runtime.eventOverrides,
           });
         }
       }
@@ -265,6 +355,14 @@ export const GamePlayView: React.FC = () => {
 
     renderer.syncBattle(battle, { reachable, castable, affected, hoverCell });
   }, [battle, battleUi, hoverCell, activeMod]);
+
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    if (!renderer || !battle) return;
+    if (lastMovePath) {
+      renderer.playBattleUnitPath(lastMovePath.unitId, lastMovePath.path);
+    }
+  }, [lastMovePath, battle]);
 
   useEffect(() => {
     const renderer = rendererRef.current;
@@ -341,18 +439,22 @@ export const GamePlayView: React.FC = () => {
           >
             {lbl.kind === 'unit' ? (
               <div className="flex flex-col items-center">
-                <span
-                  className="jyx2-font mb-0.5 text-xs tracking-wide"
-                  style={{ color: lbl.active ? '#FF9610' : '#FFFFFF' }}
-                >
-                  {lbl.title}
-                </span>
+                {(lbl.active || lbl.hovered || lbl.team === 'player') && (
+                  <span
+                    className="jyx2-font mb-0.5 text-xs tracking-wide drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]"
+                    style={{
+                      color: lbl.active ? '#FF9610' : lbl.hovered ? '#FDE047' : '#FFFFFF',
+                    }}
+                  >
+                    {lbl.title}
+                  </span>
+                )}
                 <div
                   style={{
                     backgroundImage: `url(${getJyx2UiUrl('Common/image-progressback.png')})`,
                     backgroundSize: '100% 100%',
                   }}
-                  className="h-2 w-16 p-[1px]"
+                  className="h-1.5 w-12 p-[1px]"
                 >
                   <div
                     style={{
@@ -404,7 +506,11 @@ export const GamePlayView: React.FC = () => {
                 <span className="text-white">
                   经验：{lead.exp}/{expNeed}
                 </span>
-                <span className="text-white">{currentScene.name}</span>
+                <span className="text-white">
+                  {currentScene.id === '70' || currentScene.name === '小虾米居'
+                    ? `${lead.name}居`
+                    : currentScene.name}
+                </span>
               </button>
             )}
 
@@ -517,23 +623,27 @@ export const GamePlayView: React.FC = () => {
                     使用物品
                   </button>
                 )}
-                <button
-                  onClick={() =>
-                    void interactWithTarget({ kind: nearTarget.kind, id: nearTarget.id })
-                  }
-                  className="jyx2-btn min-w-[200px] px-5 py-1.5 text-center text-2xl tracking-wider"
-                >
-                  {nearTarget.kind === 'portal'
-                    ? nearTarget.label
-                    : `交互 · ${nearTarget.label}`}
-                </button>
+                {nearTarget.hasInteractive !== false && (
+                  <button
+                    onClick={() =>
+                      void interactWithTarget({ kind: nearTarget.kind, id: nearTarget.id })
+                    }
+                    className="jyx2-btn min-w-[200px] px-5 py-1.5 text-center text-2xl tracking-wider"
+                  >
+                    {nearTarget.kind === 'portal'
+                      ? nearTarget.label
+                      : `交互 · ${nearTarget.label}`}
+                  </button>
+                )}
               </div>
             )}
           </div>
         </div>
       )}
 
-      {battle && <BattleHUD />}
+      {battle && (
+        <BattleHUD hoverCell={hoverCell} onCancelOrUndo={handleBattleCancelOrUndo} />
+      )}
 
       {/* Toast Stack (framed with jyx2 image-kuangjy) */}
       <div className="pointer-events-none fixed right-4 top-16 z-50 space-y-1.5">

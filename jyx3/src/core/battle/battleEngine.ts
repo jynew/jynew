@@ -29,6 +29,8 @@ export interface BattleUnit {
   hasActed: boolean;
   alive: boolean;
   facingRotY: number;
+  turnStartPos?: GridCoord;
+  hasDeferred?: boolean;
 }
 
 export interface CombatPopup {
@@ -505,7 +507,14 @@ export function executeMove(
 
   const units = state.units.map((u) =>
     u.unitId === unitId
-      ? { ...u, col: to.col, row: to.row, hasMoved: true, facingRotY }
+      ? {
+          ...u,
+          turnStartPos: u.turnStartPos ?? { col: active.col, row: active.row },
+          col: to.col,
+          row: to.row,
+          hasMoved: true,
+          facingRotY,
+        }
       : u
   );
 
@@ -515,6 +524,101 @@ export function executeMove(
     state: {
       ...state,
       units,
+      lastPopups: [],
+    },
+  };
+}
+
+export function revertMove(state: BattleState, unitId: string): ActionResult {
+  if (state.status !== 'ongoing') {
+    return { state, ok: false, reason: '战斗已结束' };
+  }
+  const active = getActiveUnit(state);
+  if (!active || active.unitId !== unitId) {
+    return { state, ok: false, reason: '当前并非该角色回合' };
+  }
+  if (!active.hasMoved || active.hasActed || !active.turnStartPos) {
+    return { state, ok: false, reason: '当前无法撤回移动' };
+  }
+  const origin = active.turnStartPos;
+  const units = state.units.map((u) =>
+    u.unitId === unitId
+      ? { ...u, col: origin.col, row: origin.row, hasMoved: false, turnStartPos: undefined }
+      : u
+  );
+  return {
+    ok: true,
+    state: {
+      ...state,
+      units,
+      lastPopups: [],
+    },
+  };
+}
+
+export function deferTurnWait(
+  state: BattleState,
+  unitId: string,
+  mod: ModPackage
+): { state: BattleState; deferred: boolean } {
+  if (state.status !== 'ongoing') return { state, deferred: false };
+  const active = getActiveUnit(state);
+  if (!active || active.unitId !== unitId) return { state, deferred: false };
+
+  const remainingAfter = state.turnOrder
+    .slice(state.activeUnitIndex + 1)
+    .some((id) => {
+      const u = state.units.find((x) => x.unitId === id);
+      return Boolean(u && u.alive);
+    });
+
+  if (!remainingAfter || active.hasDeferred) {
+    return { state: advanceTurn(state, mod), deferred: false };
+  }
+
+  const nextOrder = [
+    ...state.turnOrder.slice(0, state.activeUnitIndex),
+    ...state.turnOrder.slice(state.activeUnitIndex + 1),
+    unitId,
+  ];
+  const units = state.units.map((u) =>
+    u.unitId === unitId
+      ? {
+          ...u,
+          col: u.turnStartPos ? u.turnStartPos.col : u.col,
+          row: u.turnStartPos ? u.turnStartPos.row : u.row,
+          hasMoved: false,
+          hasActed: false,
+          hasDeferred: true,
+          turnStartPos: undefined,
+        }
+      : u
+  );
+
+  let nextIdx = state.activeUnitIndex;
+  while (nextIdx < nextOrder.length) {
+    const cand = units.find((u) => u.unitId === nextOrder[nextIdx]);
+    if (cand && cand.alive) break;
+    nextIdx++;
+  }
+  if (nextIdx >= nextOrder.length) {
+    return { state: advanceTurn(state, mod), deferred: false };
+  }
+  const nextActive = units.find((u) => u.unitId === nextOrder[nextIdx]);
+  if (nextActive) {
+    nextActive.hasMoved = false;
+    nextActive.hasActed = false;
+    nextActive.turnStartPos = undefined;
+  }
+
+  return {
+    deferred: true,
+    state: {
+      ...state,
+      units,
+      turnOrder: nextOrder,
+      activeUnitIndex: nextIdx,
+      logs: [...state.logs, `${active.role.name} 暂且观望（等待延后行动）。`].slice(-40),
       lastPopups: [],
     },
   };
@@ -1084,6 +1188,8 @@ export function advanceTurn(state: BattleState, mod: ModPackage): BattleState {
       if (u.alive) {
         u.hasMoved = false;
         u.hasActed = false;
+        u.hasDeferred = false;
+        u.turnStartPos = undefined;
       }
     }
     logs.push(`—— 第 ${nextRound} 回合 ——`);
@@ -1092,6 +1198,7 @@ export function advanceTurn(state: BattleState, mod: ModPackage): BattleState {
     if (nextUnit) {
       nextUnit.hasMoved = false;
       nextUnit.hasActed = false;
+      nextUnit.turnStartPos = undefined;
     }
   }
 

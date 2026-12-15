@@ -32,63 +32,79 @@ function renderRichWuxiaText(raw: string): React.ReactNode {
 export const DialogueModal: React.FC = () => {
   const { dialogue, activeMod } = useGameStore();
   const headPrefix = activeMod.jyx2Meta?.assetHeadPrefix ?? 'head';
-  const [revealCount, setRevealCount] = useState(Number.MAX_SAFE_INTEGER);
-
-  const fullText =
-    dialogue?.kind === 'talk' || dialogue?.kind === 'message' ? dialogue.text : '';
-  const plainLen = fullText.replace(/<[^>]+>/g, '').length;
-  const isRevealing = revealCount < plainLen;
+  const [focusIdx, setFocusIdx] = useState(0);
 
   useEffect(() => {
-    if (!dialogue || (dialogue.kind !== 'talk' && dialogue.kind !== 'message')) return;
-    setRevealCount(Math.min(plainLen, 4));
-    const timer = window.setInterval(() => {
-      setRevealCount((c) => {
-        if (c >= plainLen) {
-          window.clearInterval(timer);
-          return c;
-        }
-        return c + 3;
-      });
-    }, 32);
-    return () => window.clearInterval(timer);
-  }, [dialogue, plainLen]);
+    setFocusIdx(0);
+  }, [dialogue]);
 
   const handleAdvance = () => {
     if (!dialogue || (dialogue.kind !== 'talk' && dialogue.kind !== 'message')) return;
-    if (isRevealing) {
-      setRevealCount(plainLen);
-      return;
-    }
     dialogue.resolve();
   };
 
   useEffect(() => {
     if (!dialogue) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === ' ' || e.key === 'Enter') {
-        if (dialogue.kind === 'talk' || dialogue.kind === 'message') {
+      if (dialogue.kind === 'talk' || dialogue.kind === 'message') {
+        if (e.key === ' ' || e.key === 'Enter') {
           e.preventDefault();
           handleAdvance();
+        }
+        return;
+      }
+
+      if (dialogue.kind === 'yesno') {
+        const k = e.key.toLowerCase();
+        if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          setFocusIdx((i) => (i === 0 ? 1 : 0));
+        } else if (e.key === ' ' || e.key === 'Enter') {
+          e.preventDefault();
+          dialogue.resolve(focusIdx === 0);
+        } else if (e.key === '1' || k === 'z') {
+          e.preventDefault();
+          dialogue.resolve(true);
+        } else if (e.key === '2' || k === 'x' || e.key === 'Escape') {
+          e.preventDefault();
+          dialogue.resolve(false);
+        }
+        return;
+      }
+
+      if (dialogue.kind === 'choice') {
+        const len = dialogue.options.length;
+        if (len === 0) return;
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          setFocusIdx((i) => (i - 1 + len) % len);
+        } else if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          setFocusIdx((i) => (i + 1) % len);
+        } else if (e.key === ' ' || e.key === 'Enter') {
+          e.preventDefault();
+          dialogue.resolve(Math.max(0, Math.min(len - 1, focusIdx)));
+        } else if (/^[1-9]$/.test(e.key)) {
+          const num = Number(e.key) - 1;
+          if (num < len) {
+            e.preventDefault();
+            dialogue.resolve(num);
+          }
         }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [dialogue, isRevealing, plainLen]);
+  }, [dialogue, focusIdx]);
 
   if (!dialogue) return null;
-
-  const displayedText = isRevealing
-    ? fullText.replace(/<[^>]+>/g, '').slice(0, revealCount)
-    : fullText;
 
   return (
     <>
       {dialogue.kind === 'talk' && (
         <div
           onClick={handleAdvance}
-          className="fixed inset-x-0 bottom-0 z-40 flex cursor-pointer items-end"
+          className="fixed inset-0 z-40 flex cursor-pointer items-end"
         >
           {dialogue.side === 'left' && (
             <div className="relative h-48 w-48 shrink-0 overflow-hidden sm:h-64 sm:w-64">
@@ -117,7 +133,7 @@ export const DialogueModal: React.FC = () => {
             </div>
             <div className="jyx2-frame min-h-[144px] w-full px-8 py-4 sm:min-h-[168px]">
               <p className="jyx2-font min-h-[4.5rem] text-xl leading-relaxed text-white sm:text-2xl">
-                {renderRichWuxiaText(displayedText)}
+                {renderRichWuxiaText(dialogue.text)}
               </p>
             </div>
           </div>
@@ -142,15 +158,15 @@ export const DialogueModal: React.FC = () => {
       )}
 
       {dialogue.kind === 'message' && (
-        <div className="fixed inset-x-0 bottom-0 z-40 flex justify-center">
-          <div
-            onClick={handleAdvance}
-            className="jyx2-frame w-full cursor-pointer px-8 py-5 text-center"
-          >
+        <div
+          onClick={handleAdvance}
+          className="fixed inset-0 z-40 flex cursor-pointer items-end justify-center"
+        >
+          <div className="jyx2-frame w-full px-8 py-5 text-center">
             <p className="jyx2-font text-xl leading-relaxed text-white sm:text-2xl">
-              {renderRichWuxiaText(displayedText)}
+              {renderRichWuxiaText(dialogue.text)}
             </p>
-            <div className="jyx2-font mt-2 text-sm text-[#FF9610]">点击继续</div>
+            <div className="jyx2-font mt-2 text-sm text-[#FF9610]">点击或按空格继续</div>
           </div>
         </div>
       )}
@@ -164,14 +180,20 @@ export const DialogueModal: React.FC = () => {
             {dialogue.kind === 'yesno' ? (
               <div className="flex flex-col items-center gap-2">
                 <button
+                  onMouseEnter={() => setFocusIdx(0)}
                   onClick={() => dialogue.resolve(true)}
-                  className="jyx2-selection jyx2-font w-64 py-2 text-center text-2xl text-white"
+                  className={`jyx2-font w-64 py-2 text-center text-2xl text-white ${
+                    focusIdx === 0 ? 'jyx2-frame-active text-[#EFCB28]' : 'jyx2-selection'
+                  }`}
                 >
                   是
                 </button>
                 <button
+                  onMouseEnter={() => setFocusIdx(1)}
                   onClick={() => dialogue.resolve(false)}
-                  className="jyx2-selection jyx2-font w-64 py-2 text-center text-2xl text-white"
+                  className={`jyx2-font w-64 py-2 text-center text-2xl text-white ${
+                    focusIdx === 1 ? 'jyx2-frame-active text-[#EFCB28]' : 'jyx2-selection'
+                  }`}
                 >
                   否
                 </button>
@@ -181,8 +203,11 @@ export const DialogueModal: React.FC = () => {
                 {dialogue.options.map((opt, idx) => (
                   <button
                     key={`${opt}_${idx}`}
+                    onMouseEnter={() => setFocusIdx(idx)}
                     onClick={() => dialogue.resolve(idx)}
-                    className="jyx2-selection jyx2-font w-full py-2 text-center text-xl text-white sm:text-2xl"
+                    className={`jyx2-font w-full py-2 text-center text-xl text-white sm:text-2xl ${
+                      focusIdx === idx ? 'jyx2-frame-active text-[#EFCB28]' : 'jyx2-selection'
+                    }`}
                   >
                     {opt}
                   </button>
@@ -211,6 +236,21 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [actionTargetMode, setActionTargetMode] = useState<'none' | 'heal' | 'depoison'>('none');
   const [equipPickKind, setEquipPickKind] = useState<'weapon' | 'armor' | 'manual' | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (equipPickKind) {
+        e.stopPropagation();
+        setEquipPickKind(null);
+      } else if (actionTargetMode !== 'none') {
+        e.stopPropagation();
+        setActionTargetMode('none');
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [equipPickKind, actionTargetMode]);
 
   if (!runtime) return null;
 
@@ -885,6 +925,18 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const [sfxVol, setSfxVol] = useState(() => Math.round(audioEngine.getSfxVolume() * 100));
   const [cmdInput, setCmdInput] = useState('');
   const slots = ['slot_1', 'slot_2', 'slot_3'];
+
+  useEffect(() => {
+    if (view === 'menu') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setView('menu');
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [view]);
 
   const handleExecConsole = async () => {
     const closedNeeded = await runDebugCommand(cmdInput);

@@ -4,7 +4,12 @@ import {
   getJyx2UiUrl,
   getPortraitUrl,
 } from '../../assets/jyx2Assets';
-import { getActiveUnit } from '../../core/battle/battleEngine';
+import {
+  estimateSkillDamage,
+  getActiveUnit,
+  getUnitAt,
+  type GridCoord,
+} from '../../core/battle/battleEngine';
 import type { SkillCategory } from '../../core/schema/modSchema';
 import { useGameStore } from '../../store/gameStore';
 
@@ -38,7 +43,10 @@ const SkillSpriteIcon: React.FC<{ category: SkillCategory }> = ({ category }) =>
   );
 };
 
-export const BattleHUD: React.FC = () => {
+export const BattleHUD: React.FC<{
+  hoverCell?: GridCoord | null;
+  onCancelOrUndo?: () => void;
+}> = ({ hoverCell = null, onCancelOrUndo }) => {
   const {
     battle,
     battleUi,
@@ -50,13 +58,15 @@ export const BattleHUD: React.FC = () => {
     setBattleMode,
     toggleAutoBattle,
     toggleBattleSpeed,
+    performBattleSelfItem,
+    performBattleWait,
     performBattleRest,
-    performBattleEndTurn,
     performBattleRetreat,
   } = useGameStore();
 
   const [showItemsTray, setShowItemsTray] = useState(false);
   const [hoveredSkillId, setHoveredSkillId] = useState<string | null>(null);
+  const [confirmSurrender, setConfirmSurrender] = useState(false);
 
   if (!battle || !runtime) return null;
 
@@ -64,6 +74,46 @@ export const BattleHUD: React.FC = () => {
   const active = getActiveUnit(battle);
   const isPlayerTurn =
     active?.team === 'player' && battle.status === 'ongoing' && !autoBattle;
+
+  const hoveredUnit = hoverCell ? getUnitAt(battle.units, hoverCell) : undefined;
+  const targetPreview =
+    hoveredUnit && hoveredUnit.unitId !== active?.unitId ? hoveredUnit : null;
+  const selectedSkillDef =
+    battleUi.mode === 'skill' && battleUi.selectedSkillId
+      ? activeMod.skills.find((s) => s.id === battleUi.selectedSkillId)
+      : undefined;
+  const selectedLearned =
+    selectedSkillDef && active
+      ? active.role.skills.find((s) => s.skillId === selectedSkillDef.id)
+      : undefined;
+  const previewEstDamage =
+    targetPreview &&
+    active &&
+    targetPreview.team !== active.team &&
+    selectedSkillDef &&
+    selectedSkillDef.healPower === 0
+      ? estimateSkillDamage(
+          active,
+          targetPreview,
+          selectedSkillDef,
+          selectedLearned?.level ?? 1,
+          activeMod
+        )
+      : null;
+
+  const canCancelOrUndo = Boolean(
+    isPlayerTurn &&
+      active &&
+      !active.hasActed &&
+      (active.hasMoved || battleUi.mode !== 'move')
+  );
+  const hasRemainingWait = Boolean(
+    active &&
+      !active.hasDeferred &&
+      battle.turnOrder
+        .slice(battle.activeUnitIndex + 1)
+        .some((uid) => battle.units.find((u) => u.unitId === uid)?.alive)
+  );
 
   const battleItems = runtime.inventory.filter((entry) => {
     const def = activeMod.items.find((i) => i.id === entry.itemId);
@@ -77,7 +127,7 @@ export const BattleHUD: React.FC = () => {
         <div className="pointer-events-auto flex items-center gap-2">
           {battle.canRetreat && battle.status === 'ongoing' && (
             <button
-              onClick={performBattleRetreat}
+              onClick={() => setConfirmSurrender(true)}
               className="jyx2-btn px-5 py-1 text-xl tracking-widest"
             >
               投降
@@ -148,39 +198,73 @@ export const BattleHUD: React.FC = () => {
         </div>
       </div>
 
-      {/* Middle Row: CurrentRole (Left) | RightActions (Right) */}
+      {/* Middle Row: CurrentRole (Left) | Hovered Target Preview + RightActions (Right) */}
       <div className="flex flex-1 items-center justify-between px-2.5">
         {/* Left: CurrentRole matching BattleMainUIPanel.prefab */}
-        {active && (
-          <div className="pointer-events-auto jyx2-frame flex w-40 flex-col items-center px-3 py-3 sm:w-48">
-            <img
-              src={getPortraitUrl(active.role.portraitId, active.role.name, headPrefix)}
-              onError={(e) => {
-                (e.currentTarget as HTMLImageElement).src = getFallbackPortraitUrl(
-                  active.role.portraitId,
-                  active.role.name
-                );
-              }}
-              alt={active.role.name}
-              className="h-24 w-24 border border-white/25 bg-black object-cover sm:h-28 sm:w-28"
-            />
-            <div
-              className="jyx2-font mt-1.5 text-xl tracking-wide"
-              style={{ color: '#FFA700' }}
-            >
-              {active.role.name}
+        <div className="flex flex-col gap-2">
+          {active && (
+            <div className="pointer-events-auto jyx2-frame flex w-40 flex-col items-center px-3 py-3 sm:w-48">
+              <img
+                src={getPortraitUrl(active.role.portraitId, active.role.name, headPrefix)}
+                onError={(e) => {
+                  (e.currentTarget as HTMLImageElement).src = getFallbackPortraitUrl(
+                    active.role.portraitId,
+                    active.role.name
+                  );
+                }}
+                alt={active.role.name}
+                className="h-24 w-24 border border-white/25 bg-black object-cover sm:h-28 sm:w-28"
+              />
+              <div
+                className="jyx2-font mt-1.5 text-xl tracking-wide"
+                style={{ color: '#FFA700' }}
+              >
+                {active.role.name}
+              </div>
+              <div className="jyx2-font mt-1 w-full space-y-0.5 text-sm leading-snug text-white">
+                <div>体力 {active.role.tili}/100</div>
+                <div>
+                  生命 {active.role.hp}/{active.role.maxHp}
+                </div>
+                <div>
+                  内力 {active.role.mp}/{active.role.maxMp}
+                </div>
+              </div>
             </div>
-            <div className="jyx2-font mt-1 w-full space-y-0.5 text-sm leading-snug text-white">
-              <div>体力 {active.role.tili}/100</div>
-              <div>
-                生命 {active.role.hp}/{active.role.maxHp}
+          )}
+
+          {/* Hovered Unit Preview Card */}
+          {targetPreview && (
+            <div className="pointer-events-none jyx2-frame-sm jyx2-font flex w-40 flex-col gap-1 px-3 py-2 text-xs text-white sm:w-48">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-bold text-[#FDE047]">
+                  {targetPreview.role.name}
+                </span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] ${
+                    targetPreview.team === 'enemy' ? 'bg-red-700/80' : 'bg-sky-700/80'
+                  }`}
+                >
+                  {targetPreview.team === 'enemy' ? '敌方' : '友方'}
+                </span>
               </div>
               <div>
-                内力 {active.role.mp}/{active.role.maxMp}
+                生命 {targetPreview.role.hp}/{targetPreview.role.maxHp}
               </div>
+              <div>
+                内力 {targetPreview.role.mp}/{targetPreview.role.maxMp}
+                {targetPreview.role.poison > 0 && (
+                  <span className="ml-2 text-purple-300">毒{targetPreview.role.poison}</span>
+                )}
+              </div>
+              {previewEstDamage !== null && (
+                <div className="text-sm font-bold text-amber-300">
+                  预估伤害 ~{previewEstDamage}
+                </div>
+              )}
             </div>
-          </div>
-        )}
+          )}
+        </div>
 
         {/* Right: Vertical RightActions matching BattleActionUIPanel.prefab */}
         {isPlayerTurn && active && (
@@ -253,12 +337,14 @@ export const BattleHUD: React.FC = () => {
               </button>
             )}
 
-            <button
-              onClick={performBattleEndTurn}
-              className="jyx2-btn w-32 py-1 text-center text-xl tracking-widest"
-            >
-              等待
-            </button>
+            {hasRemainingWait && (
+              <button
+                onClick={performBattleWait}
+                className="jyx2-btn w-32 py-1 text-center text-xl tracking-widest"
+              >
+                等待
+              </button>
+            )}
             <button
               onClick={performBattleRest}
               className="jyx2-btn w-32 py-1 text-center text-xl tracking-widest"
@@ -266,16 +352,22 @@ export const BattleHUD: React.FC = () => {
               休息
             </button>
 
-            {showItemsTray && (
+            {(showItemsTray || canCancelOrUndo) && (
               <button
                 onClick={() => {
                   setShowItemsTray(false);
-                  setBattleMode({ mode: 'move' });
+                  onCancelOrUndo?.();
                 }}
                 className="jyx2-btn w-32 py-1 text-center text-xl tracking-widest"
                 style={{ color: '#FFFFFF' }}
               >
-                取消
+                {active.hasMoved &&
+                battleUi.mode !== 'item' &&
+                battleUi.mode !== 'use_poison' &&
+                battleUi.mode !== 'heal' &&
+                battleUi.mode !== 'depoison'
+                  ? '撤回移动'
+                  : '取消'}
               </button>
             )}
           </div>
@@ -303,9 +395,14 @@ export const BattleHUD: React.FC = () => {
                 return (
                   <button
                     key={item.id}
-                    onClick={() =>
-                      setBattleMode({ mode: 'item', selectedItemId: item.id })
-                    }
+                    onClick={() => {
+                      setShowItemsTray(false);
+                      if (item.type === 'consumable') {
+                        performBattleSelfItem(item.id);
+                      } else {
+                        setBattleMode({ mode: 'item', selectedItemId: item.id });
+                      }
+                    }}
                     className={`jyx2-font px-3 py-1 text-base ${
                       selected ? 'jyx2-frame-active text-[#FFDB00]' : 'jyx2-btn'
                     }`}
@@ -384,6 +481,33 @@ export const BattleHUD: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Surrender Confirmation (1:1 BattleActionUIPanel.OnSurrenderClick) */}
+      {confirmSurrender && (
+        <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="jyx2-frame flex w-full max-w-sm flex-col items-center gap-5 px-6 py-6 text-center">
+            <div className="jyx2-font text-2xl text-white">确定投降并放弃本场战斗？</div>
+            <div className="flex gap-4">
+              <button
+                onClick={() => {
+                  setConfirmSurrender(false);
+                  performBattleRetreat();
+                }}
+                className="jyx2-btn px-7 py-1.5 text-xl"
+              >
+                确定
+              </button>
+              <button
+                onClick={() => setConfirmSurrender(false)}
+                className="jyx2-btn px-7 py-1.5 text-xl"
+                style={{ color: '#FFFFFF' }}
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 1:1 FullSuggestUIPanel.prefab */}
       {battleResultSummary && (

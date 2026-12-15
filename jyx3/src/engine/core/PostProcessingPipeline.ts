@@ -10,11 +10,11 @@ import type { GraphicsQuality } from './types';
 const WuxiaColorGradeShader = {
   uniforms: {
     tDiffuse: { value: null },
-    uTint: { value: new THREE.Color(1.0, 0.99, 0.96) },
-    uShadowTint: { value: new THREE.Color(0.92, 0.96, 1.03) },
-    uContrast: { value: 1.05 },
-    uSaturation: { value: 1.08 },
-    uVignette: { value: 0.14 },
+    uTint: { value: new THREE.Color(1.0, 0.995, 0.985) },
+    uShadowTint: { value: new THREE.Color(0.97, 0.98, 1.0) },
+    uContrast: { value: 1.03 },
+    uSaturation: { value: 1.06 },
+    uVignette: { value: 0.06 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -34,7 +34,8 @@ const WuxiaColorGradeShader = {
 
     void main() {
       vec4 tex = texture2D(tDiffuse, vUv);
-      vec3 col = clamp(tex.rgb, vec3(0.0), vec3(8.0));
+      vec3 safeRgb = max(vec3(0.0), tex.rgb);
+      vec3 col = clamp(safeRgb, vec3(0.0), vec3(4.0));
 
       // Filmic saturation boost before tone mapping (linear HDR space)
       float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
@@ -50,7 +51,7 @@ const WuxiaColorGradeShader = {
       // Subtle atmospheric edge vignette
       vec2 centered = vUv - 0.5;
       float distSq = dot(centered, centered);
-      float vig = clamp(1.0 - distSq * uVignette * 2.2, 0.58, 1.0);
+      float vig = clamp(1.0 - distSq * uVignette * 1.8, 0.7, 1.0);
       col *= vig;
 
       gl_FragColor = vec4(col, tex.a);
@@ -70,6 +71,7 @@ export class PostProcessingPipeline {
   private gradePass: ShaderPass;
   private outputPass: OutputPass;
   private customBloomStrength: number | null = null;
+  private defaultBloomStrength = 0.0;
   private quality: GraphicsQuality;
   private unsubResize: () => void;
 
@@ -93,11 +95,11 @@ export class PostProcessingPipeline {
 
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(w, h),
-      quality === 'high' ? 0.15 : quality === 'medium' ? 0.08 : 0.0,
-      0.38,
-      1.22
+      0.0,
+      0.32,
+      1.55
     );
-    this.bloomPass.enabled = quality !== 'low';
+    this.bloomPass.enabled = false;
     this.composer.addPass(this.bloomPass);
 
     this.gradePass = new ShaderPass(WuxiaColorGradeShader);
@@ -112,7 +114,7 @@ export class PostProcessingPipeline {
   public setQuality(quality: GraphicsQuality): void {
     this.quality = quality;
     if (this.customBloomStrength === null) {
-      this.bloomPass.strength = quality === 'high' ? 0.15 : quality === 'medium' ? 0.08 : 0.0;
+      this.bloomPass.strength = quality === 'low' ? 0.0 : this.defaultBloomStrength;
     }
     this.bloomPass.enabled = quality !== 'low' && this.bloomPass.strength > 0.005;
     this.composer.setPixelRatio(this.core.renderer.getPixelRatio());
@@ -121,11 +123,21 @@ export class PostProcessingPipeline {
     this.resize(w, h);
   }
 
+  public setDefaultBloomStrength(strength: number): void {
+    this.defaultBloomStrength = Math.max(0, Math.min(0.6, strength));
+    if (this.customBloomStrength === null) {
+      this.bloomPass.strength =
+        this.quality === 'low' ? 0.0 : this.defaultBloomStrength;
+      this.bloomPass.enabled =
+        this.quality !== 'low' && this.bloomPass.strength > 0.005;
+    }
+  }
+
   public setBloomStrength(strength: number | undefined): void {
     if (strength === undefined) {
       this.customBloomStrength = null;
       this.bloomPass.strength =
-        this.quality === 'high' ? 0.15 : this.quality === 'medium' ? 0.08 : 0.0;
+        this.quality === 'low' ? 0.0 : this.defaultBloomStrength;
     } else {
       this.customBloomStrength = strength;
       this.bloomPass.strength = Math.max(0, Math.min(1.5, strength));

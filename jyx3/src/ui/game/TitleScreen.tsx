@@ -88,6 +88,27 @@ export const TitleScreen: React.FC = () => {
     startNewGame(finalRole, false);
   };
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && subView !== 'home') {
+        e.preventDefault();
+        setSubView(subView === 'stats' ? 'name' : 'home');
+      } else if (subView === 'stats') {
+        const k = e.key.toLowerCase();
+        if (e.key === 'Enter' || k === 'z') {
+          e.preventDefault();
+          handleStartGame();
+        } else if (k === 'x' || k === 'r') {
+          e.preventDefault();
+          handleReroll();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subView, rolledRole, customName]);
+
   const handleOpenEditor = () => {
     loadModIntoEditor(activeMod);
     setAppMode('editor');
@@ -290,6 +311,17 @@ export const TitleScreen: React.FC = () => {
               <input
                 value={customName}
                 onChange={(e) => setCustomName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    const name = customName.trim() || protDef.name;
+                    setCustomName(name);
+                    setRolledRole(
+                      rollProtagonistStats(protDef, name, Math.random, useJyx2Roller)
+                    );
+                    setSubView('stats');
+                  }
+                }}
                 maxLength={12}
                 placeholder="请输入姓名"
                 className="jyx2-font w-48 bg-transparent text-center text-2xl text-white placeholder:text-stone-500 focus:outline-none sm:w-64"

@@ -51,8 +51,8 @@ export const SceneEditorPanel: React.FC = () => {
   const [atmo, setAtmo] = useState({
     sunElevation: 38,
     exposure: 1.0,
-    bloomStrength: 0.12,
-    fogDensity: 0.0024,
+    bloomStrength: 0.0,
+    fogDensity: 0.0,
   });
 
   const {

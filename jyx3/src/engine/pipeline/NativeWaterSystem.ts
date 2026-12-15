@@ -20,11 +20,11 @@ export function createNativeWaterMaterial(opts: NativeWaterOptions = {}): THREE.
   const deepCol =
     opts.deepColor instanceof THREE.Color
       ? opts.deepColor.clone()
-      : new THREE.Color(opts.deepColor || (opts.isWorldMap ? '#0d1b96' : '#175a66'));
+      : new THREE.Color(opts.deepColor || (opts.isWorldMap ? '#1328a8' : '#175a66'));
   const shallowCol =
     opts.shallowColor instanceof THREE.Color
       ? opts.shallowColor.clone()
-      : new THREE.Color(opts.shallowColor || (opts.isWorldMap ? '#246ef5' : '#3ea4ad'));
+      : new THREE.Color(opts.shallowColor || (opts.isWorldMap ? '#2a68eb' : '#3ea4ad'));
   const skyCol =
     opts.skyColor instanceof THREE.Color
       ? opts.skyColor.clone()
@@ -95,20 +95,20 @@ export function createNativeWaterMaterial(opts: NativeWaterOptions = {}): THREE.
         vec3 N = normalize(vec3(dx, 1.0, dz));
         vec3 V = normalize(cameraPosition - vWorldPos);
 
-        float fresnel = pow(max(0.0001, 1.0 - max(0.0, dot(N, V))), 3.2);
-        vec3 col = mix(uDeepColor, uShallowColor, clamp(0.18 + wave * 0.42, 0.0, 0.75));
-        col = mix(col, uSkyColor * 0.85, clamp(fresnel * 0.48, 0.0, 0.45));
+        float fresnel = pow(max(0.0001, 1.0 - max(0.0, dot(N, V))), 3.4);
+        vec3 col = mix(uDeepColor, uShallowColor, clamp(0.18 + wave * 0.42, 0.0, 0.72));
+        col = mix(col, uSkyColor * 0.82, clamp(fresnel * 0.34, 0.0, 0.35));
 
-        // Sun specular shimmer (HDR peak lightly blooms in UnrealBloomPass)
+        // Crisp sun sparkle without blowing out HDR bloom
         vec3 H = normalize(uSunDir + V);
-        float spec = pow(max(0.0001, dot(N, H)), 96.0);
-        col += uSunColor * (spec * 0.95);
+        float spec = pow(max(0.0001, dot(N, H)), 112.0);
+        col += uSunColor * (spec * 0.45);
 
         // Subtle wave crest foam accent
-        float foam = smoothstep(0.82, 0.96, wave);
-        col = mix(col, vec3(0.88, 0.95, 1.0), foam * 0.22);
+        float foam = smoothstep(0.84, 0.97, wave);
+        col = mix(col, vec3(0.88, 0.95, 1.0), foam * 0.16);
 
-        gl_FragColor = vec4(clamp(col, vec3(0.0), vec3(3.5)), uOpacity);
+        gl_FragColor = vec4(clamp(col, vec3(0.0), vec3(1.35)), uOpacity);
       }
     `,
   });

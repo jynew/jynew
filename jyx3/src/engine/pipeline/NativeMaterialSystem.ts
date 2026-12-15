@@ -23,6 +23,7 @@ export interface NativeShaderUniformRef {
   uWindStrength?: { value: number };
   uHitFlash?: { value: number };
   uHitFlashColor?: { value: THREE.Color };
+  uHighlight?: { value: number };
 }
 
 export interface NativeMaterialOptions {
@@ -97,12 +98,15 @@ export function patchStylizedWuxiaPBR(
     shader.uniforms.uRimColor = { value: new THREE.Color(rimColor) };
     shader.uniforms.uHitFlash = { value: 0.0 };
     shader.uniforms.uHitFlashColor = { value: new THREE.Color('#fff0c0') };
+    shader.uniforms.uHighlight = { value: 0.0 };
+    mat.userData._uHighlight = shader.uniforms.uHighlight;
 
     opts.onUniforms?.({
       uTime: shader.uniforms.uTime,
       uWindStrength: shader.uniforms.uWindStrength,
       uHitFlash: shader.uniforms.uHitFlash,
       uHitFlashColor: shader.uniforms.uHitFlashColor,
+      uHighlight: shader.uniforms.uHighlight,
     });
 
     if (windSway) {
@@ -143,6 +147,7 @@ uniform float uRimPower;
 uniform vec3 uRimColor;
 uniform float uHitFlash;
 uniform vec3 uHitFlashColor;
+uniform float uHighlight;
 void RE_Direct_Physical(`
           )
           .replace(
@@ -161,8 +166,9 @@ float dotNL = mix( saturate( rawDot ), mix( halfLit, banded, uToonBlend ), 0.72 
 vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;
 float jyxRim = pow( max( 0.0001, 1.0 - saturate( dot( geometryNormal, geometryViewDir ) ) ), uRimPower );
 outgoingLight += uRimColor * ( jyxRim * uRimStrength );
-outgoingLight = mix( outgoingLight, uHitFlashColor * 1.65, uHitFlash );
-outgoingLight = clamp( outgoingLight, vec3( 0.0 ), vec3( 6.0 ) );
+outgoingLight = mix( outgoingLight, vec3( 0.88, 0.22, 0.16 ) + outgoingLight * 0.4, uHighlight * 0.65 );
+outgoingLight = mix( outgoingLight, uHitFlashColor * 1.45, uHitFlash );
+outgoingLight = clamp( outgoingLight, vec3( 0.0 ), mix( vec3( 1.38 ), vec3( 1.75 ), step( 0.01, uHitFlash ) ) );
 `
       );
   };
@@ -423,16 +429,15 @@ export function applyNativeWuxiaMaterials(
         options.waterSystem?.register(wm);
         replacement = wm;
       } else if (kind === 'terrain') {
-        // Handled cleanly in NativeTerrainSystem if splat data is present; default upgraded PBR here
         const tm = new THREE.MeshStandardMaterial({
           name: std.name,
           map,
           color,
-          roughness: 0.94,
+          roughness: 1.0,
           metalness: 0.0,
           side: THREE.FrontSide,
         });
-        patchStylizedWuxiaPBR(tm, { wrap: 0.25, toonBlend: 0.15, rimStrength: 0.04 });
+        patchStylizedWuxiaPBR(tm, { wrap: 0.25, toonBlend: 0.14, rimStrength: 0.0 });
         replacement = tm;
       } else if (kind === 'grass' || kind === 'leaf' || kind === 'billboard') {
         const lm = new THREE.MeshStandardMaterial({
@@ -442,15 +447,15 @@ export function applyNativeWuxiaMaterials(
           emissive,
           emissiveMap,
           emissiveIntensity: 0.7,
-          roughness: 0.92,
+          roughness: 1.0,
           metalness: 0.0,
           side: THREE.DoubleSide,
           transparent: false,
           alphaTest: Math.max(0.38, alphaTest || 0.45),
         });
         patchStylizedWuxiaPBR(lm, {
-          wrap: 0.45,
-          toonBlend: 0.22,
+          wrap: 0.42,
+          toonBlend: 0.2,
           rimStrength: 0.0,
           windSway: true,
           onUniforms: (refs) => options.onShaderCreated?.(lm, refs),
@@ -467,21 +472,21 @@ export function applyNativeWuxiaMaterials(
           color,
           emissive,
           emissiveMap,
-          emissiveIntensity: hasBrightEmission(emissive) ? 1.55 : 0.75,
-          roughness: isChar ? 0.88 : 0.94,
-          metalness: isChar ? 0.02 : 0.01,
+          emissiveIntensity: hasBrightEmission(emissive) ? 1.35 : 0.7,
+          roughness: isChar ? 0.92 : 1.0,
+          metalness: 0.0,
           side: isCutout ? THREE.DoubleSide : side,
           transparent: !isCutout && transparent,
           opacity,
           alphaTest: isCutout ? alphaTest : 0,
         });
         patchStylizedWuxiaPBR(pm, {
-          wrap: isToon ? 0.36 : 0.25,
-          toonBlend: isToon ? 0.36 : 0.16,
+          wrap: isToon ? 0.34 : 0.22,
+          toonBlend: isToon ? 0.32 : 0.14,
           toonSteps: Number(ud.steps ?? 3.0),
-          rimStrength: isChar ? 0.08 : 0.02,
-          rimPower: isChar ? 3.2 : 4.0,
-          rimColor: isChar ? '#ffe8c8' : '#d6ebff',
+          rimStrength: isChar ? 0.05 : 0.0,
+          rimPower: isChar ? 3.4 : 4.0,
+          rimColor: '#fff0d4',
           onUniforms: (refs) => options.onShaderCreated?.(pm, refs),
         });
         replacement = pm;
@@ -505,12 +510,17 @@ export function applyNativeWuxiaMaterials(
     }
   });
 
+  root.updateMatrixWorld(true);
+  const tmpScale = new THREE.Vector3();
   for (const t of outlineTargets) {
     const parent = t.mesh.parent;
     if (!parent) continue;
+    t.mesh.getWorldScale(tmpScale);
+    const avgScale = Math.max(0.01, (Math.abs(tmpScale.x) + Math.abs(tmpScale.y) + Math.abs(tmpScale.z)) / 3);
+    const normalizedWidth = t.width / avgScale;
     const skinned = t.mesh as THREE.SkinnedMesh;
     const isSkinned = Boolean(skinned.isSkinnedMesh && skinned.skeleton);
-    const mat = createOutlineMaterial(t.color, t.width, isSkinned);
+    const mat = createOutlineMaterial(t.color, normalizedWidth, isSkinned);
     const outObj = isSkinned
       ? new THREE.SkinnedMesh(t.mesh.geometry, mat)
       : new THREE.Mesh(t.mesh.geometry, mat);

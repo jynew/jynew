@@ -19,8 +19,10 @@ export class CharacterController {
   private wasOnNavMesh = false;
 
   private waypoints: THREE.Vector3[] = [];
-  private pathLine: THREE.Line | null = null;
   private destRing: THREE.Mesh | null = null;
+  private navPointerTimer = 0;
+  private onArriveCallback: (() => void) | undefined;
+  private arriveThreshold = 0.28;
 
   private keysPressed = new Set<string>();
   private virtualInput = { x: 0, y: 0 };
@@ -46,6 +48,9 @@ export class CharacterController {
     this.wasOnNavMesh = false;
     this.bigMapIdleTimer = 0;
     this.playingBigMapIdle = false;
+    this.navPointerTimer = 0;
+    this.onArriveCallback = undefined;
+    this.arriveThreshold = 0.28;
 
     this.pos.set(sceneDef.spawnPoint.x, sceneDef.spawnPoint.y, sceneDef.spawnPoint.z);
     this.rotY = sceneDef.spawnPoint.rotY ?? 0;
@@ -60,28 +65,20 @@ export class CharacterController {
     this.worldGroup.add(this.fallbackRig.group);
     this.gltfHandle = null;
 
-    // Destination beacon & A* breadcrumb ribbon
+    // Brief subtle nav pointer ring matching jyx2 DisplayNavPointer (fades after 0.95s)
     this.destRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.26, 0.42, 24),
+      new THREE.RingGeometry(0.24, 0.36, 24),
       new THREE.MeshBasicMaterial({
-        color: 0xffc857,
+        color: 0xffd166,
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.78,
+        depthWrite: false,
       })
     );
     this.destRing.rotation.x = -Math.PI / 2;
     this.destRing.visible = false;
     this.worldGroup.add(this.destRing);
-
-    const lineMat = new THREE.LineBasicMaterial({
-      color: 0xfbbf24,
-      transparent: true,
-      opacity: 0.72,
-    });
-    this.pathLine = new THREE.Line(new THREE.BufferGeometry(), lineMat);
-    this.pathLine.visible = false;
-    this.worldGroup.add(this.pathLine);
 
     if (gltfUrl) {
       void loadNativeCharacter(gltfUrl, 0xf59e0b)
@@ -130,9 +127,33 @@ export class CharacterController {
   public setVisible(visible: boolean): void {
     if (this.fallbackRig) this.fallbackRig.group.visible = visible && !this.gltfHandle;
     if (this.gltfHandle) this.gltfHandle.group.visible = visible;
-    if (!visible) {
-      if (this.destRing) this.destRing.visible = false;
-      if (this.pathLine) this.pathLine.visible = false;
+    if (!visible && this.destRing) {
+      this.destRing.visible = false;
+    }
+  }
+
+  public stopMovement(): void {
+    this.keysPressed.clear();
+    this.virtualInput = { x: 0, y: 0 };
+    this.waypoints = [];
+    this.navPointerTimer = 0;
+    this.onArriveCallback = undefined;
+    this.arriveThreshold = 0.28;
+    if (this.destRing) this.destRing.visible = false;
+    this.gltfHandle?.play('idle');
+  }
+
+  public getForwardDir(): THREE.Vector3 {
+    return new THREE.Vector3(Math.sin(this.rotY), 0, Math.cos(this.rotY)).normalize();
+  }
+
+  public lookAtPoint(pt: { x: number; z: number }): void {
+    const dx = pt.x - this.pos.x;
+    const dz = pt.z - this.pos.z;
+    if (Math.hypot(dx, dz) > 0.05) {
+      this.targetRotY = Math.atan2(dx, dz);
+      this.rotY = this.targetRotY;
+      this.syncTransform();
     }
   }
 
@@ -170,33 +191,44 @@ export class CharacterController {
     return { x, z };
   }
 
-  public navigateTo(goal: THREE.Vector3): void {
+  public navigateTo(goal: THREE.Vector3, showIndicator = true): void {
+    this.onArriveCallback = undefined;
+    this.arriveThreshold = 0.28;
     if (this.navMesh && !this.navMesh.isEmpty) {
       this.waypoints = this.navMesh.findPath(this.pos, goal);
     } else {
       this.waypoints = [goal.clone()];
     }
-    this.refreshPathVisual();
+    this.refreshPathVisual(showIndicator);
   }
 
-  private refreshPathVisual(): void {
-    if (!this.destRing || !this.pathLine) return;
-    if (this.waypoints.length === 0) {
+  public navigateToWithCallback(
+    goal: THREE.Vector3,
+    onArrive: () => void,
+    arriveDist = 1.85
+  ): void {
+    this.onArriveCallback = onArrive;
+    this.arriveThreshold = arriveDist;
+    if (this.navMesh && !this.navMesh.isEmpty) {
+      this.waypoints = this.navMesh.findPath(this.pos, goal);
+    } else {
+      this.waypoints = [goal.clone()];
+    }
+    this.refreshPathVisual(true);
+  }
+
+  private refreshPathVisual(showIndicator = true): void {
+    if (!this.destRing) return;
+    if (!showIndicator || this.waypoints.length === 0) {
       this.destRing.visible = false;
-      this.pathLine.visible = false;
+      this.navPointerTimer = 0;
       return;
     }
     const end = this.waypoints[this.waypoints.length - 1];
     this.destRing.position.set(end.x, end.y + 0.08, end.z);
     this.destRing.visible = true;
-
-    const pts = [
-      new THREE.Vector3(this.pos.x, this.pos.y + 0.09, this.pos.z),
-      ...this.waypoints.map((p) => new THREE.Vector3(p.x, p.y + 0.09, p.z)),
-    ];
-    this.pathLine.geometry.dispose();
-    this.pathLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
-    this.pathLine.visible = pts.length >= 2;
+    this.navPointerTimer = 0.95;
+    (this.destRing.material as THREE.MeshBasicMaterial).opacity = 0.78;
   }
 
   private sampleFloor(x: number, refY: number, z: number): number | null {
@@ -244,6 +276,10 @@ export class CharacterController {
     }
   }
 
+  public gltfHandleUpdateOnly(dt: number): void {
+    this.gltfHandle?.update(dt);
+  }
+
   public syncTransform(): void {
     if (this.fallbackRig) {
       this.fallbackRig.group.position.copy(this.pos);
@@ -286,9 +322,11 @@ export class CharacterController {
     let moving = false;
 
     if (Math.abs(moveX) > 0.05 || Math.abs(moveZ) > 0.05) {
-      if (this.waypoints.length > 0) {
+      if (this.waypoints.length > 0 || this.onArriveCallback) {
         this.waypoints = [];
-        this.refreshPathVisual();
+        this.onArriveCallback = undefined;
+        this.arriveThreshold = 0.28;
+        this.refreshPathVisual(false);
       }
       const len = Math.hypot(moveX, moveZ);
       const nx = moveX / len;
@@ -302,18 +340,27 @@ export class CharacterController {
       moving = true;
     } else if (this.waypoints.length > 0) {
       const wp = this.waypoints[0];
+      const isFinal = this.waypoints.length === 1;
+      const thresh = isFinal && this.onArriveCallback ? this.arriveThreshold : 0.28;
       const dx = wp.x - this.pos.x;
       const dz = wp.z - this.pos.z;
       const dist = Math.hypot(dx, dz);
-      if (dist > 0.28) {
+      if (dist > thresh) {
         const step = Math.min(dist, speed * dt);
         this.tryMoveXZ(this.pos.x + (dx / dist) * step, this.pos.z + (dz / dist) * step);
         this.targetRotY = Math.atan2(dx, dz);
         moving = true;
       } else {
         this.waypoints.shift();
-        this.refreshPathVisual();
-        if (this.waypoints.length > 0) moving = true;
+        if (this.waypoints.length === 0) {
+          this.refreshPathVisual(false);
+          const cb = this.onArriveCallback;
+          this.onArriveCallback = undefined;
+          this.arriveThreshold = 0.28;
+          cb?.();
+        } else {
+          moving = true;
+        }
       }
     }
 
@@ -333,8 +380,15 @@ export class CharacterController {
     this.syncTransform();
 
     if (this.destRing && this.destRing.visible) {
-      const pulse = 1 + Math.sin(elapsed * 6) * 0.14;
-      this.destRing.scale.setScalar(pulse);
+      this.navPointerTimer -= dt;
+      if (this.navPointerTimer <= 0) {
+        this.destRing.visible = false;
+      } else {
+        const fade = Math.min(1, this.navPointerTimer / 0.35);
+        (this.destRing.material as THREE.MeshBasicMaterial).opacity = 0.78 * fade;
+        const pulse = 1 + Math.sin(elapsed * 6) * 0.1;
+        this.destRing.scale.setScalar(pulse);
+      }
     }
 
     if (moving) {
