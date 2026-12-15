@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { SceneTheme } from '../../core/schema/modSchema';
 import { loadSkyboxCubemap } from '../core/AssetCache';
 import type { EngineCore } from '../core/EngineCore';
@@ -35,7 +36,7 @@ export const THEME_PRESETS: Record<SceneTheme, ThemeAtmospherePreset> = {
     sunElevation: 41,
     sunAzimuth: 145,
     sunColor: '#FFEBC9',
-    sunIntensity: 1.32,
+    sunIntensity: 1.38,
     skyColor: '#8dc1ea',
     groundColor: '#2c311f',
     hemiIntensity: 1.25,
@@ -49,8 +50,8 @@ export const THEME_PRESETS: Record<SceneTheme, ThemeAtmospherePreset> = {
     gradeShadow: '#edf2fa',
     turbidity: 4.5,
     rayleigh: 1.5,
-    particleColor: '#f7e5a8',
-    particleCount: 110,
+    particleColor: '#fff2be',
+    particleCount: 90,
     particleMode: 'motes',
     isNight: false,
   },
@@ -58,7 +59,7 @@ export const THEME_PRESETS: Record<SceneTheme, ThemeAtmospherePreset> = {
     sunElevation: 38,
     sunAzimuth: 125,
     sunColor: '#E9F6D4',
-    sunIntensity: 1.28,
+    sunIntensity: 1.32,
     skyColor: '#88b8a8',
     groundColor: '#243422',
     hemiIntensity: 1.22,
@@ -73,7 +74,7 @@ export const THEME_PRESETS: Record<SceneTheme, ThemeAtmospherePreset> = {
     turbidity: 6.0,
     rayleigh: 1.9,
     particleColor: '#a6dc82',
-    particleCount: 140,
+    particleCount: 120,
     particleMode: 'motes',
     isNight: false,
   },
@@ -81,7 +82,7 @@ export const THEME_PRESETS: Record<SceneTheme, ThemeAtmospherePreset> = {
     sunElevation: 33,
     sunAzimuth: 160,
     sunColor: '#FFE3BD',
-    sunIntensity: 1.26,
+    sunIntensity: 1.3,
     skyColor: '#9bb6d2',
     groundColor: '#363029',
     hemiIntensity: 1.15,
@@ -96,7 +97,7 @@ export const THEME_PRESETS: Record<SceneTheme, ThemeAtmospherePreset> = {
     turbidity: 5.5,
     rayleigh: 1.7,
     particleColor: '#ffb7cf',
-    particleCount: 150,
+    particleCount: 110,
     particleMode: 'blossom',
     isNight: false,
   },
@@ -104,7 +105,7 @@ export const THEME_PRESETS: Record<SceneTheme, ThemeAtmospherePreset> = {
     sunElevation: 48,
     sunAzimuth: 138,
     sunColor: '#FFF4E1',
-    sunIntensity: 1.32,
+    sunIntensity: 1.36,
     skyColor: '#8bc1eb',
     groundColor: '#2e3820',
     hemiIntensity: 1.35,
@@ -119,7 +120,7 @@ export const THEME_PRESETS: Record<SceneTheme, ThemeAtmospherePreset> = {
     turbidity: 3.8,
     rayleigh: 1.35,
     particleColor: '#fff6d6',
-    particleCount: 80,
+    particleCount: 64,
     particleMode: 'motes',
     isNight: false,
   },
@@ -127,7 +128,7 @@ export const THEME_PRESETS: Record<SceneTheme, ThemeAtmospherePreset> = {
     sunElevation: 35,
     sunAzimuth: 140,
     sunColor: '#EFF7FF',
-    sunIntensity: 1.18,
+    sunIntensity: 1.24,
     skyColor: '#b7cedc',
     groundColor: '#546672',
     hemiIntensity: 1.28,
@@ -142,7 +143,7 @@ export const THEME_PRESETS: Record<SceneTheme, ThemeAtmospherePreset> = {
     turbidity: 2.4,
     rayleigh: 1.1,
     particleColor: '#ffffff',
-    particleCount: 300,
+    particleCount: 220,
     particleMode: 'snow',
     isNight: false,
   },
@@ -150,7 +151,7 @@ export const THEME_PRESETS: Record<SceneTheme, ThemeAtmospherePreset> = {
     sunElevation: 16,
     sunAzimuth: 165,
     sunColor: '#8ba8e0',
-    sunIntensity: 0.85,
+    sunIntensity: 0.9,
     skyColor: '#253352',
     groundColor: '#1d1714',
     hemiIntensity: 0.95,
@@ -165,7 +166,7 @@ export const THEME_PRESETS: Record<SceneTheme, ThemeAtmospherePreset> = {
     turbidity: 9.0,
     rayleigh: 2.4,
     particleColor: '#ffd468',
-    particleCount: 140,
+    particleCount: 110,
     particleMode: 'firefly',
     isNight: true,
   },
@@ -173,7 +174,7 @@ export const THEME_PRESETS: Record<SceneTheme, ThemeAtmospherePreset> = {
     sunElevation: 18,
     sunAzimuth: 190,
     sunColor: '#ffaa78',
-    sunIntensity: 0.95,
+    sunIntensity: 0.98,
     skyColor: '#3b243f',
     groundColor: '#22161c',
     hemiIntensity: 0.9,
@@ -188,22 +189,29 @@ export const THEME_PRESETS: Record<SceneTheme, ThemeAtmospherePreset> = {
     turbidity: 10.0,
     rayleigh: 2.8,
     particleColor: '#ff7b3b',
-    particleCount: 180,
+    particleCount: 130,
     particleMode: 'embers',
     isNight: true,
   },
 };
 
-function shadowResForQuality(q: GraphicsQuality): number {
-  if (q === 'extreme') return 4096;
-  if (q === 'high') return 2048;
-  if (q === 'medium') return 1024;
-  return 512;
+export function shadowResForQuality(
+  q: GraphicsQuality,
+  isMobile = false,
+  highRefresh = false
+): number {
+  if (q === 'low') return 512;
+  if (isMobile) {
+    if (highRefresh) return q === 'medium' ? 768 : 1024;
+    return q === 'medium' ? 1024 : 1536;
+  }
+  if (q === 'extreme' || q === 'high') return 2048;
+  return 1024;
 }
 
-let sharedParticleTex: THREE.CanvasTexture | null = null;
+let sharedHaloTex: THREE.CanvasTexture | null = null;
 function getSoftParticleTexture(): THREE.CanvasTexture {
-  if (sharedParticleTex) return sharedParticleTex;
+  if (sharedHaloTex) return sharedHaloTex;
   const c = document.createElement('canvas');
   c.width = 64;
   c.height = 64;
@@ -214,9 +222,100 @@ function getSoftParticleTexture(): THREE.CanvasTexture {
   grad.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 64, 64);
-  sharedParticleTex = new THREE.CanvasTexture(c);
-  sharedParticleTex.colorSpace = THREE.SRGBColorSpace;
-  return sharedParticleTex;
+  sharedHaloTex = new THREE.CanvasTexture(c);
+  sharedHaloTex.colorSpace = THREE.SRGBColorSpace;
+  return sharedHaloTex;
+}
+
+function createInstancedParticleGeometry(): THREE.BufferGeometry {
+  // Compact 2-triangle tumbling petal/snowflake/mote quad with proper UVs for radial alpha masking
+  const geo = new THREE.BufferGeometry();
+  const s = 0.085;
+  geo.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute(
+      [-s, -s, 0, s, -s, 0, s, s, 0, -s, s, 0],
+      3
+    )
+  );
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
+  geo.setIndex([0, 1, 2, 0, 2, 3]);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createCloudDomeMesh(): { mesh: THREE.Mesh; mat: THREE.ShaderMaterial } {
+  const geo = new THREE.SphereGeometry(1250, 28, 12, 0, Math.PI * 2, 0, Math.PI * 0.46);
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    transparent: true,
+    depthWrite: false,
+    fog: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uSunDir: { value: new THREE.Vector3(0.45, 0.78, 0.42).normalize() },
+      uSunColor: { value: new THREE.Color('#fff2d6') },
+      uCloudColor: { value: new THREE.Color('#f4f7fc') },
+      uOpacity: { value: 0.42 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform vec3 uCloudColor;
+      uniform float uOpacity;
+      varying vec3 vDir;
+
+      float hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+      }
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+          mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+      float fbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.52;
+        for (int i = 0; i < 3; i++) {
+          v += a * noise(p);
+          p *= 2.07;
+          a *= 0.5;
+        }
+        return v;
+      }
+
+      void main() {
+        float y = max(0.04, vDir.y);
+        vec2 skyUv = (vDir.xz / y) * 0.42 + vec2(uTime * 0.008, uTime * 0.004);
+        float c1 = fbm(skyUv);
+        float c2 = fbm(skyUv * 1.9 - vec2(uTime * 0.005, 0.0));
+        float density = smoothstep(0.46, 0.78, c1 * 0.72 + c2 * 0.28);
+        float horizonFade = smoothstep(0.05, 0.28, vDir.y);
+        float sunAligned = pow(max(0.0, dot(normalize(vDir), uSunDir)), 8.0);
+        vec3 col = mix(uCloudColor, uSunColor * 1.28, sunAligned * 0.65);
+        float a = density * horizonFade * uOpacity;
+        if (a < 0.01) discard;
+        gl_FragColor = vec4(col, a);
+      }
+    `,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = 'NextGenCloudDome';
+  mesh.renderOrder = -1;
+  return { mesh, mat };
 }
 
 function buildShanshuiHorizonRing(
@@ -283,6 +382,24 @@ function buildShanshuiHorizonRing(
   return mesh;
 }
 
+interface PointLightSpec {
+  pos: THREE.Vector3;
+  color: THREE.Color;
+  intensity: number;
+  range: number;
+  phase: number;
+}
+
+interface ParticleState {
+  center: THREE.Vector3;
+  span: number;
+  pos: Float32Array;
+  vel: Float32Array;
+  rot: Float32Array;
+  scale: Float32Array;
+  count: number;
+}
+
 export class EnvironmentRig {
   private core: EngineCore;
   private post: PostProcessingPipeline;
@@ -290,13 +407,23 @@ export class EnvironmentRig {
   private sky: Sky;
   private skyScene = new THREE.Scene();
   private iblDome: THREE.Mesh;
+  private cloudDome: { mesh: THREE.Mesh; mat: THREE.ShaderMaterial };
   private sunLight: THREE.DirectionalLight;
   private fillLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
   private pointLightsGroup = new THREE.Group();
   private horizonGroup = new THREE.Group();
-  private particles: THREE.Points | null = null;
-  private particleVelocities: Float32Array | null = null;
+  private godRaysGroup = new THREE.Group();
+  private particleMesh: THREE.InstancedMesh | null = null;
+  private particleState: ParticleState | null = null;
+  private pDummy = new THREE.Object3D();
+
+  private pointLightSpecs: PointLightSpec[] = [];
+  private pointLightPool: THREE.PointLight[] = [];
+  private flameHalosMesh: THREE.InstancedMesh | null = null;
+  private lastSortPos = new THREE.Vector3(Infinity, 0, Infinity);
+  private lastSceneMeta: Jyx2SceneMeta | null = null;
+  private lastIsWorldMap = false;
 
   private sunDir = new THREE.Vector3(0.45, 0.75, 0.45).normalize();
   private sunOffset = new THREE.Vector3(24, 38, 22);
@@ -306,7 +433,6 @@ export class EnvironmentRig {
   private overrides: SceneAtmosphereOverrides = {};
   private windStrength = 1.0;
 
-  // Scratch vectors for texel-snapping shadow frustum to avoid shadow edge shimmer
   private snapRight = new THREE.Vector3();
   private snapUp = new THREE.Vector3();
   private snappedFocus = new THREE.Vector3();
@@ -323,6 +449,9 @@ export class EnvironmentRig {
     this.sky.scale.setScalar(1800);
     this.root.add(this.sky);
 
+    this.cloudDome = createCloudDomeMesh();
+    this.root.add(this.cloudDome.mesh);
+
     this.iblDome = new THREE.Mesh(
       new THREE.SphereGeometry(20, 24, 16),
       new THREE.ShaderMaterial({
@@ -331,6 +460,9 @@ export class EnvironmentRig {
           uSkyTop: { value: new THREE.Color('#6ba6d9') },
           uSkyHorizon: { value: new THREE.Color('#b8d4e6') },
           uGround: { value: new THREE.Color('#2c311f') },
+          uSunDir: { value: new THREE.Vector3(0.45, 0.75, 0.45).normalize() },
+          uSunColor: { value: new THREE.Color('#FFEBC9') },
+          uSunEnergy: { value: 4.2 },
         },
         vertexShader: /* glsl */ `
           varying vec3 vDir;
@@ -343,12 +475,17 @@ export class EnvironmentRig {
           uniform vec3 uSkyTop;
           uniform vec3 uSkyHorizon;
           uniform vec3 uGround;
+          uniform vec3 uSunDir;
+          uniform vec3 uSunColor;
+          uniform float uSunEnergy;
           varying vec3 vDir;
           void main() {
             float y = vDir.y;
             vec3 col = y >= 0.0
               ? mix(uSkyHorizon, uSkyTop, pow(max(0.0001, clamp(y, 0.0, 1.0)), 0.55))
-              : mix(uSkyHorizon * 0.78, uGround, pow(max(0.0001, clamp(-y, 0.0, 1.0)), 0.5));
+              : mix(uSkyHorizon * 0.72, uGround, pow(max(0.0001, clamp(-y, 0.0, 1.0)), 0.5));
+            float sunDisc = pow(max(0.0, dot(vDir, uSunDir)), 42.0);
+            col += uSunColor * (sunDisc * uSunEnergy);
             gl_FragColor = vec4(col, 1.0);
           }
         `,
@@ -360,14 +497,18 @@ export class EnvironmentRig {
     this.root.add(this.hemiLight);
 
     const initQ = core.getQuality();
-    const initShadowRes = shadowResForQuality(initQ);
+    const initShadowRes = shadowResForQuality(
+      initQ,
+      core.isMobile(),
+      core.getFrameRateMode() === 'high_refresh'
+    );
 
-    this.sunLight = new THREE.DirectionalLight('#FFEBC9', 1.3);
+    this.sunLight = new THREE.DirectionalLight('#FFEBC9', 1.35);
     this.sunLight.castShadow = initQ !== 'low';
     this.sunLight.shadow.mapSize.set(initShadowRes, initShadowRes);
     this.sunLight.shadow.bias = -0.00025;
     this.sunLight.shadow.normalBias = 0.024;
-    this.sunLight.shadow.radius = 1.5;
+    this.sunLight.shadow.radius = 1.6;
     this.configureShadowFrustum(false);
     this.root.add(this.sunLight);
     this.root.add(this.sunLight.target);
@@ -379,6 +520,7 @@ export class EnvironmentRig {
 
     this.root.add(this.pointLightsGroup);
     this.root.add(this.horizonGroup);
+    this.root.add(this.godRaysGroup);
   }
 
   private configureShadowFrustum(isWorldMap: boolean): void {
@@ -411,6 +553,20 @@ export class EnvironmentRig {
     return this.activePreset;
   }
 
+  public refreshQualityBudgets(focusPos?: THREE.Vector3): void {
+    const q = this.core.getQuality();
+    const res = shadowResForQuality(
+      q,
+      this.core.isMobile(),
+      this.core.getFrameRateMode() === 'high_refresh'
+    );
+    this.setShadowQuality(res, q !== 'low');
+    this.rebuildPointLights(this.lastSceneMeta, focusPos);
+    const center = focusPos ?? new THREE.Vector3(this.lastIsWorldMap ? -240 : 0, 0, this.lastIsWorldMap ? 240 : 0);
+    this.rebuildGodRays(center, this.lastSceneMeta, this.lastIsWorldMap);
+    this.rebuildParticles(center, this.lastIsWorldMap ? 90 : 28, this.activePreset);
+  }
+
   public applySceneAtmosphere(
     theme: SceneTheme,
     opts: {
@@ -426,9 +582,15 @@ export class EnvironmentRig {
     this.activePreset = preset;
     if (opts.overrides) this.overrides = { ...this.overrides, ...opts.overrides };
 
-    this.configureShadowFrustum(Boolean(opts.isWorldMap));
+    const meta = opts.sceneMeta ?? this.lastSceneMeta;
+    const isWorldMap = opts.isWorldMap ?? this.lastIsWorldMap;
+    this.lastSceneMeta = meta;
+    this.lastIsWorldMap = isWorldMap;
 
-    const meta = opts.sceneMeta;
+    const isNextGen =
+      (this.overrides.visualStyle ?? this.core.getVisualStyle()) === 'nextgen_aa';
+    this.configureShadowFrustum(Boolean(isWorldMap));
+
     const elev = this.overrides.sunElevation ?? preset.sunElevation;
     const azim = this.overrides.sunAzimuth ?? preset.sunAzimuth;
     const phi = THREE.MathUtils.degToRad(90 - elev);
@@ -455,7 +617,11 @@ export class EnvironmentRig {
         this.sunDir.copy(uVec.normalize());
       }
       this.sunLight.color.set(unityPrimary.color || preset.sunColor);
-      this.sunLight.intensity = THREE.MathUtils.clamp(unityPrimary.intensity, 0.65, 1.55);
+      this.sunLight.intensity = THREE.MathUtils.clamp(
+        unityPrimary.intensity * (isNextGen ? 1.15 : 1.0),
+        0.65,
+        1.75
+      );
     } else {
       this.sunLight.color.set(preset.sunColor);
       this.sunLight.intensity = preset.sunIntensity;
@@ -476,20 +642,25 @@ export class EnvironmentRig {
     } else {
       this.fillLight.position.set(-28, 22, -24);
       this.fillLight.color.set(preset.skyColor);
-      this.fillLight.intensity = preset.isNight ? 0.12 : 0.14;
+      this.fillLight.intensity = preset.isNight ? 0.14 : 0.22;
     }
 
     this.sunOffset.copy(this.sunDir).multiplyScalar(56);
     this.sunLight.position.copy(this.sunOffset);
 
-    // Faithful Unity Trilight Ambient (#363A42 sky, #1D2022 equator, #0C0B09 ground) so shadows keep rich depth
     if (meta?.ambient) {
       const eq = new THREE.Color(meta.ambient.equator || meta.ambient.sky || '#1D2022');
       const skyC = new THREE.Color(meta.ambient.sky || '#363A42').lerp(eq, 0.35);
       const groundC = new THREE.Color(meta.ambient.ground || '#0C0B09').lerp(eq, 0.45);
       this.hemiLight.color.copy(skyC);
       this.hemiLight.groundColor.copy(groundC);
-      this.hemiLight.intensity = opts.isWorldMap ? 1.65 : preset.isNight ? 1.1 : 1.7;
+      this.hemiLight.intensity = isWorldMap
+        ? 1.55
+        : preset.isNight
+          ? 0.95
+          : isNextGen
+            ? 1.45
+            : 1.7;
     } else {
       this.hemiLight.color.set(preset.skyColor);
       this.hemiLight.groundColor.set(preset.groundColor);
@@ -499,6 +670,10 @@ export class EnvironmentRig {
     if (meta?.skybox?.baseUrl) {
       this.core.scene.background = loadSkyboxCubemap(meta.skybox.baseUrl);
       this.sky.visible = false;
+    } else if (meta && !isWorldMap && (preset.isNight || (meta.lights?.some((l) => l.type === 'point') ?? false))) {
+      // Indoor dungeons / crypts (like 83_shengtang) without a skybox use calm deep slate outside walls
+      this.sky.visible = false;
+      this.core.scene.background = new THREE.Color('#131722');
     } else {
       this.sky.visible = true;
       const skyUniforms = this.sky.material.uniforms;
@@ -510,12 +685,38 @@ export class EnvironmentRig {
       this.core.scene.background = new THREE.Color(preset.skyColor);
     }
 
+    // Cloud dome active on outdoor sky scenes in Next-Gen AA
+    const showClouds =
+      isNextGen &&
+      !preset.isNight &&
+      (Boolean(meta?.skybox?.baseUrl) || !meta);
+    this.cloudDome.mesh.visible = showClouds;
+    this.cloudDome.mat.uniforms.uSunDir.value.copy(this.sunDir);
+    this.cloudDome.mat.uniforms.uSunColor.value.copy(this.sunLight.color);
+    this.cloudDome.mat.uniforms.uOpacity.value = isWorldMap ? 0.34 : 0.42;
+
+    // HDR PMREM IBL Dome (enabled both day and night in Next-Gen AA!)
     const domeMat = this.iblDome.material as THREE.ShaderMaterial;
     domeMat.uniforms.uSkyTop.value.set(preset.skyColor);
-    domeMat.uniforms.uSkyHorizon.value.set(preset.skyColor);
+    domeMat.uniforms.uSkyHorizon.value.set(preset.fogColor).lerp(new THREE.Color(preset.skyColor), 0.5);
     domeMat.uniforms.uGround.value.set(preset.groundColor);
+    domeMat.uniforms.uSunDir.value.copy(this.sunDir);
+    domeMat.uniforms.uSunColor.value.copy(this.sunLight.color);
+    domeMat.uniforms.uSunEnergy.value = preset.isNight ? 0.9 : 5.2;
 
-    if (preset.isNight) {
+    if (isNextGen) {
+      const envTarget = this.core.pmrem.fromScene(this.skyScene, 0.035);
+      this.core.setEnvironmentTarget(envTarget);
+      const iblDefault =
+        resolvedTheme === 'snow'
+          ? 0.85
+          : preset.isNight
+            ? 0.48
+            : isWorldMap
+              ? 0.62
+              : 0.72;
+      this.core.scene.environmentIntensity = this.overrides.iblIntensity ?? iblDefault;
+    } else if (preset.isNight) {
       const envTarget = this.core.pmrem.fromScene(this.skyScene, 0.04);
       this.core.setEnvironmentTarget(envTarget);
       this.core.scene.environmentIntensity = 0.14;
@@ -524,6 +725,7 @@ export class EnvironmentRig {
       this.core.scene.environmentIntensity = 0.0;
     }
 
+    // Fog & atmospheric depth
     if (this.overrides.fogDensity !== undefined) {
       this.core.scene.fog =
         this.overrides.fogDensity > 0.00005
@@ -535,37 +737,45 @@ export class EnvironmentRig {
         meta.fog.end > meta.fog.start
           ? new THREE.Fog(fogCol, Math.max(25, meta.fog.start), Math.max(120, meta.fog.end))
           : new THREE.FogExp2(fogCol, Math.min(0.003, meta.fog.density || 0.0015));
-    } else if (opts.isWorldMap) {
-      // BigMap: foreground crisp, blend far ocean horizon smoothly
+    } else if (isWorldMap) {
       this.core.scene.fog = new THREE.Fog('#8bc1eb', 165, 480);
     } else if (!meta) {
       this.core.scene.fog = new THREE.Fog(preset.fogColor, 65, 220);
+    } else if (isNextGen) {
+      // Subtle atmospheric perspective on large outdoor/altar GLB scenes without obscuring foreground
+      this.core.scene.fog = new THREE.FogExp2(
+        new THREE.Color(preset.fogColor).getHex(),
+        preset.isNight ? 0.0065 : 0.0022
+      );
     } else {
       this.core.scene.fog = null;
     }
 
-    this.core.setExposure(this.overrides.exposure ?? (preset.isNight ? 0.96 : 1.0));
-    this.post.setDefaultBloomStrength(preset.isNight ? 0.22 : 0.12);
+    this.core.setExposure(this.overrides.exposure ?? (preset.isNight ? 1.02 : 1.04));
+    this.post.setDefaultBloomStrength(
+      isNextGen ? (preset.isNight ? 0.34 : 0.22) : preset.isNight ? 0.22 : 0.12
+    );
     this.post.setBloomStrength(this.overrides.bloomStrength);
     this.post.setColorGrade({
       tint: preset.gradeTint,
       shadowTint: preset.gradeShadow,
-      contrast: opts.isWorldMap ? 1.03 : 1.03,
-      saturation: opts.isWorldMap ? 1.05 : 1.04,
-      vignette: preset.isNight ? 0.18 : opts.isWorldMap ? 0.03 : 0.05,
+      contrast: isNextGen ? (isWorldMap ? 1.05 : 1.07) : 1.03,
+      saturation: isNextGen ? (isWorldMap ? 1.08 : 1.09) : isWorldMap ? 1.05 : 1.04,
+      vignette: preset.isNight ? 0.2 : isWorldMap ? 0.04 : 0.07,
     });
     this.windStrength = this.overrides.windStrength ?? 1.0;
 
-    this.rebuildPointLights(meta);
+    const center =
+      opts.center ?? new THREE.Vector3(isWorldMap ? -240 : 0, 0, isWorldMap ? 240 : 0);
 
-    const center = opts.center ?? new THREE.Vector3(opts.isWorldMap ? -240 : 0, 0, opts.isWorldMap ? 240 : 0);
+    this.rebuildPointLights(meta, center);
     if (!meta) {
-      this.rebuildHorizon(center, opts.isWorldMap ? 680 : 190, preset);
+      this.rebuildHorizon(center, isWorldMap ? 680 : 190, preset);
     } else {
       this.clearHorizon();
     }
-
-    this.rebuildParticles(center, opts.isWorldMap ? 90 : 28, preset);
+    this.rebuildGodRays(center, meta, isWorldMap);
+    this.rebuildParticles(center, isWorldMap ? 90 : 28, preset);
   }
 
   public setOverrides(overrides: SceneAtmosphereOverrides, center?: THREE.Vector3): void {
@@ -576,10 +786,6 @@ export class EnvironmentRig {
     });
   }
 
-  /**
-   * Follows player while snapping the directional shadow frustum to exact texel increments
-   * so moving across stone tiles & terrain never causes shimmering shadow edges.
-   */
   public followFocusPoint(pos: THREE.Vector3): void {
     const res = Math.max(512, this.sunLight.shadow.mapSize.x);
     const texelSize = (this.shadowHalfExtent * 2) / res;
@@ -604,6 +810,8 @@ export class EnvironmentRig {
 
     this.fillLight.target.position.copy(pos);
     this.fillLight.target.updateMatrixWorld();
+
+    this.cloudDome.mesh.position.set(pos.x, 0, pos.z);
   }
 
   public setShadowQuality(shadowRes: number, enabled: boolean): void {
@@ -615,24 +823,220 @@ export class EnvironmentRig {
     }
   }
 
-  private rebuildPointLights(meta?: Jyx2SceneMeta | null): void {
+  private getMaxActivePointLights(): number {
+    if (this.core.getQuality() === 'low') return 2;
+    if (this.core.isMobile()) {
+      return this.core.getFrameRateMode() === 'high_refresh' ? 2 : 4;
+    }
+    return 6;
+  }
+
+  private rebuildPointLights(meta?: Jyx2SceneMeta | null, focusPos?: THREE.Vector3): void {
     while (this.pointLightsGroup.children.length > 0) {
       this.pointLightsGroup.remove(this.pointLightsGroup.children[0]);
     }
-    if (!meta?.lights) return;
-    let added = 0;
-    for (const l of meta.lights) {
-      if (l.type !== 'point' || added >= 10) continue;
-      added++;
-      const pl = new THREE.PointLight(
-        l.color || '#ffae66',
-        Math.min(4.2, l.intensity * 1.15),
-        Math.max(5, l.range * 1.8),
-        1.5
-      );
-      pl.position.set(l.position.x, l.position.y, l.position.z);
-      this.pointLightsGroup.add(pl);
+    if (this.flameHalosMesh) {
+      this.flameHalosMesh.geometry.dispose();
+      (this.flameHalosMesh.material as THREE.Material).dispose();
+      this.flameHalosMesh = null;
     }
+    this.pointLightPool = [];
+    this.pointLightSpecs = [];
+    this.lastSortPos.set(Infinity, 0, Infinity);
+
+    if (!meta?.lights) return;
+    for (let i = 0; i < meta.lights.length; i++) {
+      const l = meta.lights[i];
+      if (l.type !== 'point') continue;
+      this.pointLightSpecs.push({
+        pos: new THREE.Vector3(l.position.x, l.position.y, l.position.z),
+        color: new THREE.Color(l.color || '#ffae66'),
+        intensity: Math.min(4.8, l.intensity * 1.25),
+        range: Math.max(5.5, l.range * 1.9),
+        phase: i * 1.37,
+      });
+    }
+    if (this.pointLightSpecs.length === 0) return;
+
+    const poolSize = Math.min(this.getMaxActivePointLights(), this.pointLightSpecs.length);
+    for (let i = 0; i < poolSize; i++) {
+      const pl = new THREE.PointLight('#ffae66', 0, 8, 1.5);
+      this.pointLightsGroup.add(pl);
+      this.pointLightPool.push(pl);
+    }
+
+    // Batched HDR torch/lantern halos at EVERY point light (even when culled from dynamic shading)
+    if (this.core.getVisualStyle() === 'nextgen_aa') {
+      const p1 = new THREE.PlaneGeometry(0.84, 0.84);
+      const p2 = new THREE.PlaneGeometry(0.84, 0.84);
+      p2.rotateY(Math.PI / 2);
+      const p3 = new THREE.PlaneGeometry(0.72, 0.72);
+      p3.rotateX(Math.PI / 2);
+      const haloGeo = mergeGeometries([p1, p2, p3], false) ?? new THREE.PlaneGeometry(0.84, 0.84);
+      p1.dispose();
+      p2.dispose();
+      p3.dispose();
+
+      const haloMat = new THREE.MeshBasicMaterial({
+        map: getSoftParticleTexture(),
+        color: new THREE.Color(2.2, 1.45, 0.72),
+        transparent: true,
+        opacity: 0.42,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const halos = new THREE.InstancedMesh(haloGeo, haloMat, this.pointLightSpecs.length);
+      halos.name = 'BatchedPointLightHalos';
+      const dummy = new THREE.Object3D();
+      for (let i = 0; i < this.pointLightSpecs.length; i++) {
+        dummy.position.copy(this.pointLightSpecs[i].pos);
+        dummy.rotation.set(0, i * 0.7, 0);
+        dummy.updateMatrix();
+        halos.setMatrixAt(i, dummy.matrix);
+        halos.setColorAt(i, this.pointLightSpecs[i].color);
+      }
+      halos.instanceMatrix.needsUpdate = true;
+      if (halos.instanceColor) halos.instanceColor.needsUpdate = true;
+      this.flameHalosMesh = halos;
+      this.pointLightsGroup.add(halos);
+    }
+
+    if (focusPos) {
+      this.updatePointLights(focusPos, 0);
+    } else {
+      this.updatePointLights(new THREE.Vector3(), 0);
+    }
+  }
+
+  public updatePointLights(focusPos: THREE.Vector3, elapsed: number): void {
+    if (this.pointLightSpecs.length === 0 || this.pointLightPool.length === 0) return;
+
+    if (this.lastSortPos.distanceToSquared(focusPos) > 0.25) {
+      this.lastSortPos.copy(focusPos);
+      this.pointLightSpecs.sort(
+        (a, b) => a.pos.distanceToSquared(focusPos) - b.pos.distanceToSquared(focusPos)
+      );
+      for (let i = 0; i < this.pointLightPool.length; i++) {
+        const spec = this.pointLightSpecs[i];
+        const pl = this.pointLightPool[i];
+        pl.position.copy(spec.pos);
+        pl.color.copy(spec.color);
+        pl.distance = spec.range;
+      }
+    }
+
+    for (let i = 0; i < this.pointLightPool.length; i++) {
+      const spec = this.pointLightSpecs[i];
+      const pl = this.pointLightPool[i];
+      const flicker =
+        1.0 +
+        0.055 * Math.sin(elapsed * 6.5 + spec.phase) +
+        0.03 * Math.cos(elapsed * 11.2 + spec.phase * 1.7);
+      pl.intensity = spec.intensity * flicker;
+    }
+  }
+
+  private clearGodRays(): void {
+    while (this.godRaysGroup.children.length > 0) {
+      const c = this.godRaysGroup.children[0] as THREE.Mesh;
+      this.godRaysGroup.remove(c);
+      c.geometry.dispose();
+      (c.material as THREE.Material).dispose();
+    }
+  }
+
+  private rebuildGodRays(
+    center: THREE.Vector3,
+    meta: Jyx2SceneMeta | null,
+    isWorldMap: boolean
+  ): void {
+    this.clearGodRays();
+    const isNextGen =
+      (this.overrides.visualStyle ?? this.core.getVisualStyle()) === 'nextgen_aa';
+    const enabled =
+      this.overrides.godRaysEnabled ??
+      (isNextGen &&
+        !isWorldMap &&
+        this.currentTheme !== 'snow' &&
+        this.currentTheme !== 'altar' &&
+        this.core.getQuality() !== 'low' &&
+        this.core.getQuality() !== 'medium' &&
+        this.core.getFrameRateMode() !== 'high_refresh');
+    if (!enabled) return;
+
+    const rayCount = this.activePreset.isNight ? 2 : 3;
+    const shaftGeo = new THREE.PlaneGeometry(5.2, 16);
+    const sunColor = new THREE.Color(this.activePreset.sunColor);
+    const beamDir = this.sunDir.clone().negate().normalize();
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, -1, 0), beamDir);
+
+    const span = meta?.bounds
+      ? Math.min(18, Math.max(8, (meta.bounds.max.x - meta.bounds.min.x) * 0.22))
+      : 10;
+
+    for (let i = 0; i < rayCount; i++) {
+      const mat = new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        uniforms: {
+          uColor: { value: sunColor },
+          uTime: { value: 0 },
+          uSeed: { value: i * 1.7 },
+          uFloorY: { value: center.y + 0.6 },
+          uOpacity: { value: this.activePreset.isNight ? 0.045 : 0.055 },
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          varying float vFacing;
+          varying float vWorldY;
+          void main() {
+            vUv = uv;
+            vec3 n = normalize(normalMatrix * normal);
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vWorldY = wp.y;
+            vec4 mv = viewMatrix * wp;
+            vec3 v = normalize(-mv.xyz);
+            vFacing = abs(dot(n, v));
+            gl_Position = projectionMatrix * mv;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform vec3 uColor;
+          uniform float uTime;
+          uniform float uSeed;
+          uniform float uFloorY;
+          uniform float uOpacity;
+          varying vec2 vUv;
+          varying float vFacing;
+          varying float vWorldY;
+          void main() {
+            float xEdge = pow(smoothstep(0.0, 0.48, vUv.x) * smoothstep(1.0, 0.52, vUv.x), 1.4);
+            float yFade = smoothstep(0.0, 0.42, vUv.y) * smoothstep(1.0, 0.72, vUv.y);
+            float groundFade = smoothstep(uFloorY, uFloorY + 3.2, vWorldY);
+            float shimmer = 0.85 + 0.15 * sin(uTime * 0.45 + uSeed + vUv.x * 2.5);
+            float a = xEdge * yFade * groundFade * vFacing * shimmer * uOpacity;
+            if (a < 0.004) discard;
+            gl_FragColor = vec4(uColor, a);
+          }
+        `,
+      });
+      const shaft = new THREE.Mesh(shaftGeo.clone(), mat);
+      const ang = (i / rayCount) * Math.PI * 2 + 0.4;
+      shaft.position.set(
+        center.x + Math.cos(ang) * span * 0.55,
+        center.y + 11.2,
+        center.z + Math.sin(ang) * span * 0.55
+      );
+      shaft.quaternion.copy(q);
+      shaft.rotateY(ang * 0.5);
+      shaft.name = `GodRayShaft_${i}`;
+      shaft.renderOrder = 7;
+      this.godRaysGroup.add(shaft);
+    }
+    shaftGeo.dispose();
   }
 
   private clearHorizon(): void {
@@ -650,7 +1054,6 @@ export class EnvironmentRig {
     preset: ThemeAtmospherePreset
   ): void {
     this.clearHorizon();
-
     const r1 = buildShanshuiHorizonRing(
       center,
       baseRadius,
@@ -677,84 +1080,146 @@ export class EnvironmentRig {
     span: number,
     preset: ThemeAtmospherePreset
   ): void {
-    if (this.particles) {
-      this.root.remove(this.particles);
-      this.particles.geometry.dispose();
-      (this.particles.material as THREE.Material).dispose();
-      this.particles = null;
+    if (this.particleMesh) {
+      this.root.remove(this.particleMesh);
+      this.particleMesh.geometry.dispose();
+      (this.particleMesh.material as THREE.Material).dispose();
+      this.particleMesh = null;
+      this.particleState = null;
     }
-    if (preset.particleMode === 'motes') {
-      this.particleVelocities = null;
+
+    const isNextGen =
+      (this.overrides.visualStyle ?? this.core.getVisualStyle()) === 'nextgen_aa';
+    if (!isNextGen && preset.particleMode === 'motes') {
       return;
     }
-    const baseCount = preset.particleMode === 'blossom' ? 48 : preset.particleCount;
-    const count = this.core.getQuality() === 'low' ? Math.floor(baseCount * 0.4) : baseCount;
-    const positions = new Float32Array(count * 3);
-    const velocities = new Float32Array(count * 3);
+
+    const baseCount = preset.particleMode === 'blossom' ? 56 : preset.particleCount;
+    const mult =
+      this.core.getQuality() === 'low'
+        ? 0.3
+        : this.core.isMobile()
+          ? this.core.getFrameRateMode() === 'high_refresh'
+            ? 0.45
+            : 0.65
+          : 1.0;
+    const count = Math.max(12, Math.floor(baseCount * mult));
+    const pos = new Float32Array(count * 3);
+    const vel = new Float32Array(count * 3);
+    const rot = new Float32Array(count * 3);
+    const scale = new Float32Array(count);
+
     for (let i = 0; i < count; i++) {
-      positions[i * 3] = center.x + (Math.random() - 0.5) * span * 2;
-      positions[i * 3 + 1] = center.y + Math.random() * 14 + 0.5;
-      positions[i * 3 + 2] = center.z + (Math.random() - 0.5) * span * 2;
-      velocities[i * 3] = (Math.random() - 0.5) * 0.35;
-      velocities[i * 3 + 1] =
+      pos[i * 3] = center.x + (Math.random() - 0.5) * span * 2;
+      pos[i * 3 + 1] = center.y + Math.random() * 14 + 0.5;
+      pos[i * 3 + 2] = center.z + (Math.random() - 0.5) * span * 2;
+      vel[i * 3] = (Math.random() - 0.5) * 0.42;
+      vel[i * 3 + 1] =
         preset.particleMode === 'embers'
-          ? 0.4 + Math.random() * 0.6
+          ? 0.45 + Math.random() * 0.65
           : preset.particleMode === 'snow'
-            ? -(0.6 + Math.random() * 0.8)
-            : -(0.18 + Math.random() * 0.25);
-      velocities[i * 3 + 2] = (Math.random() - 0.5) * 0.35;
+            ? -(0.65 + Math.random() * 0.85)
+            : preset.particleMode === 'motes'
+              ? (Math.random() - 0.45) * 0.16
+              : -(0.2 + Math.random() * 0.28);
+      vel[i * 3 + 2] = (Math.random() - 0.5) * 0.42;
+      rot[i * 3] = Math.random() * Math.PI * 2;
+      rot[i * 3 + 1] = Math.random() * Math.PI * 2;
+      rot[i * 3 + 2] = Math.random() * Math.PI * 2;
+      scale[i] = 0.65 + Math.random() * 0.75;
     }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const mat = new THREE.PointsMaterial({
-      color: preset.particleColor,
+
+    const geo = createInstancedParticleGeometry();
+    const isAdditive =
+      preset.particleMode === 'firefly' ||
+      preset.particleMode === 'embers' ||
+      preset.particleMode === 'motes';
+    const col = new THREE.Color(preset.particleColor);
+    if (isAdditive) col.multiplyScalar(1.45);
+    const mat = new THREE.MeshBasicMaterial({
       map: getSoftParticleTexture(),
-      alphaTest: 0.02,
-      size: preset.particleMode === 'snow' ? 0.28 : preset.particleMode === 'firefly' ? 0.24 : 0.22,
+      color: col,
+      side: THREE.DoubleSide,
       transparent: true,
-      opacity: preset.isNight ? 0.82 : 0.55,
-      blending:
-        preset.particleMode === 'firefly' || preset.particleMode === 'embers'
-          ? THREE.AdditiveBlending
-          : THREE.NormalBlending,
+      alphaTest: 0.02,
+      opacity: preset.isNight ? 0.85 : preset.particleMode === 'motes' ? 0.42 : 0.74,
+      blending: isAdditive ? THREE.AdditiveBlending : THREE.NormalBlending,
       depthWrite: false,
     });
-    this.particles = new THREE.Points(geo, mat);
-    this.particles.userData = { center: center.clone(), span };
-    this.particleVelocities = velocities;
-    this.root.add(this.particles);
+
+    const inst = new THREE.InstancedMesh(geo, mat, count);
+    inst.name = 'InstancedAtmosphereParticles';
+    inst.frustumCulled = false;
+    this.particleMesh = inst;
+    this.particleState = { center: center.clone(), span, pos, vel, rot, scale, count };
+    this.root.add(inst);
+    this.syncParticleMatrices();
+  }
+
+  private syncParticleMatrices(): void {
+    if (!this.particleMesh || !this.particleState) return;
+    const { pos, rot, scale, count } = this.particleState;
+    for (let i = 0; i < count; i++) {
+      const ix = i * 3;
+      this.pDummy.position.set(pos[ix], pos[ix + 1], pos[ix + 2]);
+      this.pDummy.rotation.set(rot[ix], rot[ix + 1], rot[ix + 2]);
+      this.pDummy.scale.setScalar(scale[i]);
+      this.pDummy.updateMatrix();
+      this.particleMesh.setMatrixAt(i, this.pDummy.matrix);
+    }
+    this.particleMesh.instanceMatrix.needsUpdate = true;
   }
 
   public update(dt: number, elapsed: number): void {
-    if (!this.particles || !this.particleVelocities) return;
-    const attr = this.particles.geometry.getAttribute('position') as THREE.BufferAttribute;
-    const arr = attr.array as Float32Array;
-    const vel = this.particleVelocities;
-    const { center, span } = this.particles.userData as { center: THREE.Vector3; span: number };
+    if (this.cloudDome.mesh.visible) {
+      this.cloudDome.mat.uniforms.uTime.value = elapsed;
+    }
+    for (const c of this.godRaysGroup.children) {
+      const mat = (c as THREE.Mesh).material as THREE.ShaderMaterial;
+      if (mat.uniforms?.uTime) mat.uniforms.uTime.value = elapsed;
+    }
+
+    if (!this.particleMesh || !this.particleState) return;
+    const { center, span, pos, vel, rot, count } = this.particleState;
     const isUp = this.activePreset.particleMode === 'embers';
+    const isFloat = this.activePreset.particleMode === 'motes';
 
-    for (let i = 0; i < attr.count; i++) {
+    for (let i = 0; i < count; i++) {
       const ix = i * 3;
-      arr[ix] += (vel[ix] + Math.sin(elapsed * 0.8 + i) * 0.14 * this.windStrength) * dt;
-      arr[ix + 1] += vel[ix + 1] * dt;
-      arr[ix + 2] += (vel[ix + 2] + Math.cos(elapsed * 0.7 + i) * 0.14) * dt;
+      pos[ix] += (vel[ix] + Math.sin(elapsed * 0.9 + i) * 0.16 * this.windStrength) * dt;
+      pos[ix + 1] += vel[ix + 1] * dt;
+      pos[ix + 2] += (vel[ix + 2] + Math.cos(elapsed * 0.75 + i) * 0.16) * dt;
+      rot[ix] += 1.4 * dt;
+      rot[ix + 1] += 1.1 * dt;
 
-      if (isUp && arr[ix + 1] > center.y + 15) {
-        arr[ix + 1] = center.y + 0.3;
-      } else if (!isUp && arr[ix + 1] < center.y + 0.1) {
-        arr[ix + 1] = center.y + 14.5;
-        arr[ix] = center.x + (Math.random() - 0.5) * span * 2;
-        arr[ix + 2] = center.z + (Math.random() - 0.5) * span * 2;
+      if ((isUp || isFloat) && pos[ix + 1] > center.y + 15) {
+        pos[ix + 1] = center.y + 0.4;
+      } else if (!isUp && pos[ix + 1] < center.y + 0.1) {
+        pos[ix + 1] = center.y + 14.5;
+        pos[ix] = center.x + (Math.random() - 0.5) * span * 2;
+        pos[ix + 2] = center.z + (Math.random() - 0.5) * span * 2;
       }
     }
-    attr.needsUpdate = true;
+    this.syncParticleMatrices();
   }
 
   public dispose(): void {
     this.core.scene.remove(this.root);
     this.sky.geometry.dispose();
     this.sky.material.dispose();
+    this.cloudDome.mesh.geometry.dispose();
+    this.cloudDome.mat.dispose();
     this.iblDome.geometry.dispose();
     (this.iblDome.material as THREE.Material).dispose();
+    this.clearGodRays();
+    this.clearHorizon();
+    if (this.flameHalosMesh) {
+      this.flameHalosMesh.geometry.dispose();
+      (this.flameHalosMesh.material as THREE.Material).dispose();
+    }
+    if (this.particleMesh) {
+      this.particleMesh.geometry.dispose();
+      (this.particleMesh.material as THREE.Material).dispose();
+    }
   }
 }

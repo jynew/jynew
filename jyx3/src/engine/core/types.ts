@@ -5,8 +5,23 @@ import type { SceneTheme, SkillCategory, SkillVfxStyle } from '../../core/schema
 export type EngineMode = 'explore' | 'battle' | 'editor';
 export type RendererMode = EngineMode;
 export type GraphicsQuality = 'low' | 'medium' | 'high' | 'extreme';
+export type VisualStyle = 'nextgen_aa' | 'classic';
+export type FrameRateMode = 'steady60' | 'high_refresh';
 export type ViewportMode = 'topdown' | 'topdown_close' | 'follow';
 export type EditorEntityKind = 'prop' | 'npc' | 'chest' | 'portal' | 'trigger';
+
+export interface EnginePerfStats {
+  fps: number;
+  frameMs: number;
+  drawCalls: number;
+  triangles: number;
+  geometries: number;
+  textures: number;
+  drsScale: number;
+  dpr: number;
+  visualStyle: VisualStyle;
+  frameRateMode: FrameRateMode;
+}
 
 export interface SelectedEditorTarget {
   kind: EditorEntityKind;
@@ -30,12 +45,15 @@ export interface ScreenLabelItem {
 
 export interface SceneAtmosphereOverrides {
   theme?: SceneTheme;
+  visualStyle?: VisualStyle;
   sunElevation?: number;
   sunAzimuth?: number;
   exposure?: number;
   bloomStrength?: number;
   fogDensity?: number;
   windStrength?: number;
+  iblIntensity?: number;
+  godRaysEnabled?: boolean;
 }
 
 export interface BattleGridOverlayState {
@@ -122,6 +140,7 @@ export interface WuxiaEngineCallbacks {
   onBoatPrompt?: (prompt: BoatPromptInfo | null) => void;
   onBoatStateChange?: (boat: EngineWorldBoatState) => void;
   onCutsceneDone?: (cmdId: number) => void;
+  onPerfStats?: (stats: EnginePerfStats) => void;
 }
 export type RendererCallbacks = WuxiaEngineCallbacks;
 
@@ -290,6 +309,17 @@ export interface AnimatedCharacterHandle {
   mixer: THREE.AnimationMixer | null;
   actions: Partial<Record<CharacterClipKey, THREE.AnimationAction>>;
   currentAnim: string;
+  weaponTipAnchor?: THREE.Object3D | null;
+  weaponBaseAnchor?: THREE.Object3D | null;
+  setWeaponDrawn?: (drawn: boolean) => void;
+  setMotionState?: (state: {
+    speedRatio: number;
+    turnRate: number;
+    isGrounded?: boolean;
+    lookTarget?: THREE.Vector3 | null;
+    windStrength?: number;
+  }) => void;
+  setOnFootstep?: (cb: ((worldPos: THREE.Vector3, foot: 'left' | 'right') => void) | null) => void;
   setTimeScale: (scale: number) => void;
   triggerHitFlash: (colorHex?: number, duration?: number) => void;
   play: (

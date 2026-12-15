@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { TGALoader } from 'three/examples/jsm/loaders/TGALoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { ChestClipCatalog, Jyx2SceneMeta } from './types';
 
@@ -12,6 +14,32 @@ const gltfLoader = new GLTFLoader(loadingManager);
 const fbxLoader = new FBXLoader(loadingManager);
 const textureLoader = new THREE.TextureLoader(loadingManager);
 const cubeLoader = new THREE.CubeTextureLoader(loadingManager);
+let sharedKtx2Loader: KTX2Loader | null = null;
+let meshoptBound = false;
+
+/**
+ * Binds hardware-accelerated KTX2 (ASTC/BC7) & Meshopt decoders once a WebGLRenderer exists.
+ * Safe in Node/Vitest or headless environments without WebGL.
+ */
+export function initAssetLoaders(renderer: THREE.WebGLRenderer): void {
+  if (!meshoptBound) {
+    try {
+      gltfLoader.setMeshoptDecoder(MeshoptDecoder);
+      meshoptBound = true;
+    } catch {
+      // Fallback safely when WASM decoder is unavailable
+    }
+  }
+  if (!sharedKtx2Loader) {
+    try {
+      sharedKtx2Loader = new KTX2Loader(loadingManager).setTranscoderPath('/basis/');
+      sharedKtx2Loader.detectSupport(renderer);
+      gltfLoader.setKTX2Loader(sharedKtx2Loader);
+    } catch {
+      sharedKtx2Loader = null;
+    }
+  }
+}
 
 const metaCache = new Map<string, Promise<Jyx2SceneMeta>>();
 let chestClipsPromise: Promise<ChestClipCatalog> | null = null;

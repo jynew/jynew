@@ -13,6 +13,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { PropKind, SceneTheme } from '../../core/schema/modSchema';
+import type { VisualStyle } from '../../engine/core/types';
 import { SceneRenderer } from '../../engine/SceneRenderer';
 import { useEditorStore } from '../../store/editorStore';
 
@@ -49,10 +50,13 @@ export const SceneEditorPanel: React.FC = () => {
   const [sceneLoading, setSceneLoading] = useState(false);
   const [gridSnap, setGridSnap] = useState(false);
   const [atmo, setAtmo] = useState({
+    visualStyle: 'nextgen_aa' as VisualStyle,
     sunElevation: 38,
     exposure: 1.0,
-    bloomStrength: 0.0,
+    bloomStrength: 0.22,
     fogDensity: 0.0,
+    iblIntensity: 0.72,
+    godRaysEnabled: true,
   });
 
   const {
@@ -784,6 +788,62 @@ export const SceneEditorPanel: React.FC = () => {
               <div className="text-[11px] font-semibold text-amber-300">
                 Three.js 实时氛围与后处理
               </div>
+              <Field label="画面渲染风格">
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      ['nextgen_aa', '次世代 AA'],
+                      ['classic', '经典复刻'],
+                    ] as const
+                  ).map(([val, lbl]) => (
+                    <button
+                      key={val}
+                      onClick={() => {
+                        const next = { ...atmo, visualStyle: val };
+                        setAtmo(next);
+                        rendererRef.current?.setVisualStyle?.(val);
+                        rendererRef.current?.setAtmosphereOverrides(next);
+                      }}
+                      className={`rounded border px-2 py-1 text-[11px] font-medium transition ${
+                        atmo.visualStyle === val
+                          ? 'border-amber-400 bg-amber-500/20 text-amber-300'
+                          : 'border-stone-700 bg-stone-900 text-stone-300 hover:border-stone-500'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              </Field>
+              <Field label={`环境光反射 IBL (${atmo.iblIntensity.toFixed(2)})`}>
+                <input
+                  type="range"
+                  min={0}
+                  max={2}
+                  step={0.05}
+                  value={atmo.iblIntensity}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    const next = { ...atmo, iblIntensity: v };
+                    setAtmo(next);
+                    rendererRef.current?.setAtmosphereOverrides(next);
+                  }}
+                  className="w-full accent-amber-400"
+                />
+              </Field>
+              <label className="flex cursor-pointer items-center justify-between text-[11px] text-stone-300">
+                <span>体积光束 God Rays</span>
+                <input
+                  type="checkbox"
+                  checked={atmo.godRaysEnabled}
+                  onChange={(e) => {
+                    const next = { ...atmo, godRaysEnabled: e.target.checked };
+                    setAtmo(next);
+                    rendererRef.current?.setAtmosphereOverrides(next);
+                  }}
+                  className="h-3.5 w-3.5 accent-amber-400"
+                />
+              </label>
               <Field label={`太阳高度角 (${atmo.sunElevation}°)`}>
                 <input
                   type="range"

@@ -1,19 +1,21 @@
 import * as THREE from 'three';
 import { loadCachedTexture } from '../core/AssetCache';
-import type { GraphicsQuality, Jyx2TerrainSplatMeta } from '../core/types';
+import type { GraphicsQuality, Jyx2TerrainSplatMeta, VisualStyle } from '../core/types';
 import {
+  patchNextGenWuxiaPBR,
   patchStylizedWuxiaLambert,
   type NativeShaderUniformRef,
 } from './NativeMaterialSystem';
 
 /**
- * Upgrades any Unity splat Terrain mesh to MeshStandardMaterial with
- * multi-layer splat blending, procedural close-range micro-detail, PBR IBL & shadows.
+ * Upgrades any Unity splat Terrain mesh to either Next-Gen AA PBR Height-Blended Anti-Tiling Terrain
+ * or 1:1 Classic Lambert splat Terrain.
  */
 export function upgradeTerrainMaterial(
   terrainMesh: THREE.Mesh,
   splat: Jyx2TerrainSplatMeta,
-  isWorldMap = false
+  isWorldMap = false,
+  visualStyle: VisualStyle = 'nextgen_aa'
 ): void {
   if (!splat.splatUrls?.length || !splat.layers?.length) return;
   const fallbackTile = splat.layers.find((l) => l && l.url)?.url;
@@ -41,6 +43,187 @@ export function upgradeTerrainMaterial(
 
   const prevMat = terrainMesh.material as THREE.MeshStandardMaterial;
   const map = prevMat?.map ?? layerMaps[0];
+  const isNextGen = visualStyle === 'nextgen_aa';
+
+  if (isNextGen) {
+    const mat = new THREE.MeshStandardMaterial({
+      name: prevMat?.name || 'Jyx3NextGenTerrain',
+      map,
+      roughness: isWorldMap ? 0.82 : 0.86,
+      metalness: 0.02,
+      envMapIntensity: 0.48,
+      side: THREE.FrontSide,
+    });
+    mat.customProgramCacheKey = () =>
+      `jyx3:nextgen_terrain:v1:${count}:${isWorldMap ? 'wm' : 'sc'}`;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uSplat0 = { value: splat0 };
+      shader.uniforms.uSplat1 = { value: splat1 };
+      shader.uniforms.uLayer0 = { value: layerMaps[0] };
+      shader.uniforms.uLayer1 = { value: layerMaps[1] };
+      shader.uniforms.uLayer2 = { value: layerMaps[2] };
+      shader.uniforms.uLayer3 = { value: layerMaps[3] };
+      shader.uniforms.uLayer4 = { value: layerMaps[4] };
+      shader.uniforms.uLayer5 = { value: layerMaps[5] };
+      shader.uniforms.uLayer6 = { value: layerMaps[6] };
+      shader.uniforms.uLayer7 = { value: layerMaps[7] };
+      shader.uniforms.uRepeats = { value: layerRepeats };
+      shader.uniforms.uLayerCount = { value: count };
+
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          /* glsl */ `
+#include <common>
+varying vec3 vTerrainWorldPos;
+`
+        )
+        .replace(
+          '#include <project_vertex>',
+          /* glsl */ `
+#include <project_vertex>
+vTerrainWorldPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
+`
+        );
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <map_pars_fragment>',
+          /* glsl */ `
+#include <map_pars_fragment>
+varying vec3 vTerrainWorldPos;
+uniform sampler2D uSplat0;
+uniform sampler2D uSplat1;
+uniform sampler2D uLayer0;
+uniform sampler2D uLayer1;
+uniform sampler2D uLayer2;
+uniform sampler2D uLayer3;
+uniform sampler2D uLayer4;
+uniform sampler2D uLayer5;
+uniform sampler2D uLayer6;
+uniform sampler2D uLayer7;
+uniform vec2 uRepeats[8];
+uniform float uLayerCount;
+
+float jyxTerrainHash( vec2 p ) {
+  return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453123 );
+}
+float jyxTerrainNoise( vec2 p ) {
+  vec2 i = floor( p );
+  vec2 f = fract( p );
+  vec2 u = f * f * ( 3.0 - 2.0 * f );
+  return mix(
+    mix( jyxTerrainHash( i ), jyxTerrainHash( i + vec2( 1.0, 0.0 ) ), u.x ),
+    mix( jyxTerrainHash( i + vec2( 0.0, 1.0 ) ), jyxTerrainHash( i + vec2( 1.0, 1.0 ) ), u.x ),
+    u.y
+  );
+}
+vec3 jyxSampleDetiled( sampler2D tex, vec2 uv, float macroMix ) {
+  vec3 cA = texture2D( tex, uv ).rgb;
+  vec2 rotUv = vec2( uv.x * 0.866 - uv.y * 0.5, uv.x * 0.5 + uv.y * 0.866 ) * 0.53 + vec2( 0.37, 0.71 );
+  vec3 cB = texture2D( tex, rotUv ).rgb;
+  return mix( cA, cB, macroMix );
+}
+`
+        )
+        .replace(
+          '#include <map_fragment>',
+          /* glsl */ `
+#ifdef USE_MAP
+  vec4 w0 = texture2D( uSplat0, vMapUv );
+  float macroNoise = jyxTerrainNoise( vTerrainWorldPos.xz * ${isWorldMap ? '0.085' : '0.18'} );
+  float macroSub = jyxTerrainNoise( vTerrainWorldPos.xz * ${isWorldMap ? '0.025' : '0.06'} );
+  float detileMix = clamp( macroNoise * 0.42, 0.0, 0.42 );
+
+  vec3 l0 = jyxSampleDetiled( uLayer0, vMapUv * uRepeats[0], detileMix );
+  float h0 = ( 0.35 + dot( l0, vec3( 0.3, 0.59, 0.11 ) ) ) * w0.r;
+  vec3 splatRgb = l0 * ( w0.r * ( 0.65 + h0 * 0.7 ) );
+  float wSum = w0.r * ( 0.65 + h0 * 0.7 );
+
+  if ( uLayerCount > 1.5 ) {
+    vec3 l1 = jyxSampleDetiled( uLayer1, vMapUv * uRepeats[1], detileMix );
+    float hw = w0.g * ( 0.65 + ( 0.35 + dot( l1, vec3( 0.3, 0.59, 0.11 ) ) ) * 0.7 );
+    splatRgb += l1 * hw;
+    wSum += hw;
+  }
+  if ( uLayerCount > 2.5 ) {
+    vec3 l2 = jyxSampleDetiled( uLayer2, vMapUv * uRepeats[2], detileMix );
+    float hw = w0.b * ( 0.65 + ( 0.35 + dot( l2, vec3( 0.3, 0.59, 0.11 ) ) ) * 0.7 );
+    splatRgb += l2 * hw;
+    wSum += hw;
+  }
+  if ( uLayerCount > 3.5 ) {
+    vec3 l3 = jyxSampleDetiled( uLayer3, vMapUv * uRepeats[3], detileMix );
+    float hw = w0.a * ( 0.65 + ( 0.35 + dot( l3, vec3( 0.3, 0.59, 0.11 ) ) ) * 0.7 );
+    splatRgb += l3 * hw;
+    wSum += hw;
+  }
+  if ( uLayerCount > 4.5 ) {
+    vec4 w1 = texture2D( uSplat1, vMapUv );
+    vec3 l4 = jyxSampleDetiled( uLayer4, vMapUv * uRepeats[4], detileMix );
+    float hw4 = w1.r * ( 0.65 + ( 0.35 + dot( l4, vec3( 0.3, 0.59, 0.11 ) ) ) * 0.7 );
+    splatRgb += l4 * hw4;
+    wSum += hw4;
+    if ( uLayerCount > 5.5 ) {
+      vec3 l5 = jyxSampleDetiled( uLayer5, vMapUv * uRepeats[5], detileMix );
+      float hw5 = w1.g * ( 0.65 + ( 0.35 + dot( l5, vec3( 0.3, 0.59, 0.11 ) ) ) * 0.7 );
+      splatRgb += l5 * hw5;
+      wSum += hw5;
+    }
+    if ( uLayerCount > 6.5 ) {
+      vec3 l6 = jyxSampleDetiled( uLayer6, vMapUv * uRepeats[6], detileMix );
+      float hw6 = w1.b * ( 0.65 + ( 0.35 + dot( l6, vec3( 0.3, 0.59, 0.11 ) ) ) * 0.7 );
+      splatRgb += l6 * hw6;
+      wSum += hw6;
+    }
+    if ( uLayerCount > 7.5 ) {
+      vec3 l7 = jyxSampleDetiled( uLayer7, vMapUv * uRepeats[7], detileMix );
+      float hw7 = w1.a * ( 0.65 + ( 0.35 + dot( l7, vec3( 0.3, 0.59, 0.11 ) ) ) * 0.7 );
+      splatRgb += l7 * hw7;
+      wSum += hw7;
+    }
+  }
+  vec3 finalRgb = wSum > 0.01 ? ( splatRgb / wSum ) : texture2D( map, vMapUv ).rgb;
+  // Subtle large-scale macro tonal breakup eliminates visible grid tiling
+  finalRgb *= mix( 0.90, 1.11, macroSub * 0.65 + macroNoise * 0.35 );
+  diffuseColor.rgb *= finalRgb;
+#endif
+`
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          /* glsl */ `
+#include <roughnessmap_fragment>
+float jyxTerLuma = dot( diffuseColor.rgb, vec3( 0.299, 0.587, 0.114 ) );
+roughnessFactor = clamp( roughnessFactor * mix( 0.78, 1.12, 1.0 - jyxTerLuma ), 0.35, 0.96 );
+`
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          /* glsl */ `
+#include <normal_fragment_maps>
+float jyxTerFade = 1.0 - smoothstep( 12.0, 42.0, length( vViewPosition ) );
+if ( jyxTerFade > 0.01 ) {
+  vec3 jyxTSx = dFdx( -vViewPosition );
+  vec3 jyxTSy = dFdy( -vViewPosition );
+  vec3 jyxTR1 = cross( jyxTSy, normal );
+  vec3 jyxTR2 = cross( normal, jyxTSx );
+  float jyxTDet = dot( jyxTSx, jyxTR1 );
+  float jyxTSgn = jyxTDet < 0.0 ? -1.0 : 1.0;
+  vec3 jyxTGrad = jyxTSgn * ( dFdx( jyxTerLuma ) * jyxTR1 + dFdy( jyxTerLuma ) * jyxTR2 );
+  normal = normalize( abs( jyxTDet ) * normal - ( 0.22 * jyxTerFade ) * jyxTGrad );
+}
+`
+        );
+    };
+    prevMat?.dispose();
+    terrainMesh.material = mat;
+    terrainMesh.castShadow = false;
+    terrainMesh.receiveShadow = true;
+    return;
+  }
+
+  // Classic 1:1 Lambert Terrain Splat
   const mat = new THREE.MeshLambertMaterial({
     name: prevMat?.name || 'Jyx3NativeTerrain',
     map,
@@ -120,10 +303,6 @@ uniform float uLayerCount;
   terrainMesh.receiveShadow = true;
 }
 
-/**
- * Generates an organic outward-sloping terrain skirt around square scene bounds
- * so small/medium scenes blend seamlessly into the distant mountain horizon fog.
- */
 export function buildSeamlessTerrainSkirt(
   terrainMesh: THREE.Mesh,
   groundColorHex: string
@@ -225,16 +404,13 @@ export function buildSeamlessTerrainSkirt(
   return skirt;
 }
 
-/**
- * Creates a crossed two-blade curved meadow grass tuft geometry (low poly, crisp silhouette).
- */
 function createGrassTuftGeometry(): THREE.BufferGeometry {
   const positions: number[] = [];
   const normals: number[] = [];
   const colors: number[] = [];
   const indices: number[] = [];
 
-  const bladeAngles = [0, Math.PI * 0.48];
+  const bladeAngles = [0, Math.PI * 0.34, Math.PI * 0.68];
   let vBase = 0;
   for (const ang of bladeAngles) {
     const cos = Math.cos(ang);
@@ -242,21 +418,21 @@ function createGrassTuftGeometry(): THREE.BufferGeometry {
     const w0 = 0.085;
     const w1 = 0.04;
     const h1 = 0.22;
-    const h2 = 0.42;
+    const h2 = 0.44;
 
     const pts = [
       [-w0 * cos, 0, -w0 * sin],
       [w0 * cos, 0, w0 * sin],
-      [-w1 * cos, h1, -w1 * sin + 0.02],
-      [w1 * cos, h1, w1 * sin + 0.02],
-      [0, h2, 0.06],
+      [-w1 * cos, h1, -w1 * sin + 0.025],
+      [w1 * cos, h1, w1 * sin + 0.025],
+      [0, h2, 0.07],
     ];
     const vColors = [
-      [0.18, 0.26, 0.1],
-      [0.18, 0.26, 0.1],
-      [0.34, 0.45, 0.18],
-      [0.34, 0.45, 0.18],
-      [0.44, 0.56, 0.24],
+      [0.16, 0.24, 0.09],
+      [0.16, 0.24, 0.09],
+      [0.34, 0.46, 0.16],
+      [0.34, 0.46, 0.16],
+      [0.48, 0.62, 0.24],
     ];
     for (let i = 0; i < pts.length; i++) {
       positions.push(pts[i][0], pts[i][1], pts[i][2]);
@@ -279,36 +455,91 @@ function createGrassTuftGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
+function createWildflowerGeometry(): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+
+  // Slender green stem + 4 blossom petals at tip
+  const stem = [
+    [-0.015, 0, 0],
+    [0.015, 0, 0],
+    [-0.01, 0.34, 0.02],
+    [0.01, 0.34, 0.02],
+  ];
+  for (const p of stem) {
+    positions.push(p[0], p[1], p[2]);
+    normals.push(0, 1, 0);
+    colors.push(0.24, 0.42, 0.16);
+  }
+  indices.push(0, 1, 2, 1, 3, 2);
+  let vBase = 4;
+
+  for (let p = 0; p < 4; p++) {
+    const a = (p / 4) * Math.PI * 2;
+    const dx = Math.cos(a) * 0.095;
+    const dz = Math.sin(a) * 0.095;
+    const px = -Math.sin(a) * 0.04;
+    const pz = Math.cos(a) * 0.04;
+    positions.push(0, 0.34, 0.02, dx - px, 0.37, 0.02 + dz - pz, dx + px, 0.37, 0.02 + dz + pz);
+    normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+    colors.push(0.98, 0.88, 0.45, 0.96, 0.84, 0.92, 0.96, 0.84, 0.92);
+    indices.push(vBase, vBase + 1, vBase + 2);
+    vBase += 3;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  return geo;
+}
+
 /**
- * Scatters GPU InstancedMesh wind-swaying grass tufts ONLY over exposed outdoor
- * terrain points (verifies upward raycast against architecture so zero grass
- * ever clips through indoor floors or stone courtyards).
+ * Scatters GPU InstancedMesh wind-swaying & player-reactive meadow grass tufts + wildflowers
+ * strictly over exposed outdoor terrain points (upward raycast keeps interiors 100% clean).
  */
 export function scatterInstancedMeadowGrass(
   terrainMesh: THREE.Mesh,
   architectureRoot: THREE.Object3D | null,
   quality: GraphicsQuality,
   tintHex: string,
-  onShaderCreated?: (mat: THREE.Material, refs: NativeShaderUniformRef) => void
-): THREE.InstancedMesh | null {
+  onShaderCreated?: (mat: THREE.Material, refs: NativeShaderUniformRef) => void,
+  opts?: { bounds?: { minX: number; maxX: number; minZ: number; maxZ: number }; isMobile?: boolean; visualStyle?: VisualStyle }
+): THREE.Group | null {
   if (quality === 'low') return null;
 
-  const targetCount = quality === 'high' ? 650 : 320;
+  const isNextGen = (opts?.visualStyle ?? 'nextgen_aa') === 'nextgen_aa';
+  const targetCount = opts?.isMobile
+    ? quality === 'medium'
+      ? 420
+      : 720
+    : quality === 'extreme'
+      ? 1400
+      : quality === 'high'
+        ? 950
+        : 480;
+
   const box = new THREE.Box3().setFromObject(terrainMesh);
   if (box.isEmpty()) return null;
 
-  const pad = 2.5;
-  const spanX = box.max.x - box.min.x - pad * 2;
-  const spanZ = box.max.z - box.min.z - pad * 2;
-  if (spanX < 8 || spanZ < 8) return null;
+  const minX = Math.max(box.min.x + 2.5, opts?.bounds?.minX ?? -Infinity);
+  const maxX = Math.min(box.max.x - 2.5, opts?.bounds?.maxX ?? Infinity);
+  const minZ = Math.max(box.min.z + 2.5, opts?.bounds?.minZ ?? -Infinity);
+  const maxZ = Math.min(box.max.z - 2.5, opts?.bounds?.maxZ ?? Infinity);
+  const spanX = maxX - minX;
+  const spanZ = maxZ - minZ;
+  if (spanX < 6 || spanZ < 6) return null;
 
   const ray = new THREE.Raycaster();
   const upDir = new THREE.Vector3(0, 1, 0);
   const downDir = new THREE.Vector3(0, -1, 0);
-  const matrices: THREE.Matrix4[] = [];
+  const grassMatrices: THREE.Matrix4[] = [];
+  const flowerMatrices: THREE.Matrix4[] = [];
   const dummy = new THREE.Object3D();
 
-  // Deterministic pseudo-random per scene so layout is stable
   let seed = 1337;
   const rand = () => {
     seed = (seed * 16807) % 2147483647;
@@ -316,57 +547,114 @@ export function scatterInstancedMeadowGrass(
   };
 
   const attempts = targetCount * 3;
-  for (let i = 0; i < attempts && matrices.length < targetCount; i++) {
-    const x = box.min.x + pad + rand() * spanX;
-    const z = box.min.z + pad + rand() * spanZ;
+  for (let i = 0; i < attempts && grassMatrices.length < targetCount; i++) {
+    const x = minX + rand() * spanX;
+    const z = minZ + rand() * spanZ;
 
     ray.set(new THREE.Vector3(x, box.max.y + 12, z), downDir);
     const tHits = ray.intersectObject(terrainMesh, false);
     if (tHits.length === 0) continue;
     const hit = tHits[0];
-    // Skip steep cliffs
     if (hit.face && hit.face.normal.y < 0.88) continue;
 
-    // Check upward for roofs, floors, or paving stones so grass never pokes inside buildings
     if (architectureRoot) {
       ray.set(new THREE.Vector3(x, hit.point.y + 0.08, z), upDir);
       const archHits = ray.intersectObject(architectureRoot, true);
-      if (archHits.length > 0 && archHits[0].distance < 8.5) continue;
-      ray.set(new THREE.Vector3(x, hit.point.y + 1.2, z), downDir);
+      if (archHits.length > 0 && archHits[0].distance < 9.5) continue;
+      ray.set(new THREE.Vector3(x, hit.point.y + 1.4, z), downDir);
       const floorHits = ray.intersectObject(architectureRoot, true);
       if (floorHits.length > 0 && floorHits[0].point.y >= hit.point.y - 0.12) continue;
     }
 
     dummy.position.set(x, hit.point.y - 0.02, z);
     dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-    const sc = 0.72 + rand() * 0.65;
-    dummy.scale.set(sc, sc * (0.85 + rand() * 0.35), sc);
+    const sc = 0.72 + rand() * 0.68;
+    dummy.scale.set(sc, sc * (0.82 + rand() * 0.38), sc);
     dummy.updateMatrix();
-    matrices.push(dummy.matrix.clone());
+    grassMatrices.push(dummy.matrix.clone());
+
+    if (isNextGen && i % 9 === 0 && flowerMatrices.length < Math.floor(targetCount * 0.14)) {
+      dummy.scale.setScalar(0.85 + rand() * 0.4);
+      dummy.updateMatrix();
+      flowerMatrices.push(dummy.matrix.clone());
+    }
   }
 
-  if (matrices.length === 0) return null;
+  if (grassMatrices.length === 0) return null;
 
-  const geo = createGrassTuftGeometry();
-  const mat = new THREE.MeshLambertMaterial({
-    color: new THREE.Color(tintHex),
-    vertexColors: true,
-    side: THREE.DoubleSide,
-  });
-  patchStylizedWuxiaLambert(mat, {
-    wrap: 0.38,
-    brightness: 0.94,
-    windSway: true,
-    onUniforms: (refs) => onShaderCreated?.(mat, refs),
-  });
+  const group = new THREE.Group();
+  group.name = 'NativeMeadowFoliage';
 
-  const inst = new THREE.InstancedMesh(geo, mat, matrices.length);
-  inst.name = 'NativeMeadowGrass';
-  inst.castShadow = false;
-  inst.receiveShadow = true;
-  for (let i = 0; i < matrices.length; i++) {
-    inst.setMatrixAt(i, matrices[i]);
+  const makeFoliageMat = (color: THREE.Color) => {
+    if (isNextGen) {
+      const m = new THREE.MeshStandardMaterial({
+        color,
+        vertexColors: true,
+        roughness: 0.78,
+        metalness: 0.0,
+        envMapIntensity: 0.4,
+        side: THREE.DoubleSide,
+      });
+      patchNextGenWuxiaPBR(m, {
+        profile: {
+          category: 'foliage',
+          roughness: 0.78,
+          metalness: 0,
+          envMapIntensity: 0.4,
+          microBump: 0,
+          cavityAo: 0.08,
+          translucency: 0.46,
+          sssWrap: 0,
+          anisoSheen: 0,
+          rimStrength: 0.14,
+          emissiveBoost: 0,
+        },
+        windSway: true,
+        playerBend: true,
+        normalLift: 0.76,
+        onUniforms: (refs) => onShaderCreated?.(m, refs),
+      });
+      return m;
+    }
+    const lm = new THREE.MeshLambertMaterial({
+      color,
+      vertexColors: true,
+      side: THREE.DoubleSide,
+    });
+    patchStylizedWuxiaLambert(lm, {
+      wrap: 0.38,
+      brightness: 0.94,
+      windSway: true,
+      onUniforms: (refs) => onShaderCreated?.(lm, refs),
+    });
+    return lm;
+  };
+
+  const grassGeo = createGrassTuftGeometry();
+  const grassMat = makeFoliageMat(new THREE.Color(tintHex));
+  const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, grassMatrices.length);
+  grassInst.name = 'NativeMeadowGrass';
+  grassInst.castShadow = false;
+  grassInst.receiveShadow = true;
+  for (let i = 0; i < grassMatrices.length; i++) {
+    grassInst.setMatrixAt(i, grassMatrices[i]);
   }
-  inst.instanceMatrix.needsUpdate = true;
-  return inst;
+  grassInst.instanceMatrix.needsUpdate = true;
+  group.add(grassInst);
+
+  if (flowerMatrices.length > 0) {
+    const flGeo = createWildflowerGeometry();
+    const flMat = makeFoliageMat(new THREE.Color('#ffffff'));
+    const flInst = new THREE.InstancedMesh(flGeo, flMat, flowerMatrices.length);
+    flInst.name = 'NativeWildflowers';
+    flInst.castShadow = false;
+    flInst.receiveShadow = false;
+    for (let i = 0; i < flowerMatrices.length; i++) {
+      flInst.setMatrixAt(i, flowerMatrices[i]);
+    }
+    flInst.instanceMatrix.needsUpdate = true;
+    group.add(flInst);
+  }
+
+  return group;
 }

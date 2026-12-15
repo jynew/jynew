@@ -1,10 +1,21 @@
 import * as THREE from 'three';
 import { loadNativeModelAsset } from '../core/AssetCache';
-import type { AnimatedCharacterHandle, CharacterClipKey, PlayClipOptions } from '../core/types';
+import type {
+  AnimatedCharacterHandle,
+  CharacterClipKey,
+  PlayClipOptions,
+  VisualStyle,
+} from '../core/types';
 import {
   applyNativeWuxiaMaterials,
   type NativeShaderUniformRef,
 } from '../pipeline/NativeMaterialSystem';
+import {
+  createWuxiaHeroSword,
+  findHumanoidBones,
+  VerletSilkRibbon,
+  type WuxiaHeroSwordHandle,
+} from './HeroAttachments';
 
 function createSoftContactShadowTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -35,17 +46,25 @@ function getContactShadowTexture(): THREE.CanvasTexture {
 export async function loadNativeCharacter(
   modelUrl: string,
   ringColor = 0xf59e0b,
-  opts: { maxAnisotropy?: number; enableOutlines?: boolean } = {}
+  opts: {
+    maxAnisotropy?: number;
+    enableOutlines?: boolean;
+    visualStyle?: VisualStyle;
+    attachHeroGear?: boolean;
+    startWeaponDrawn?: boolean;
+  } = {}
 ): Promise<AnimatedCharacterHandle> {
   const loaded = await loadNativeModelAsset(modelUrl);
   const wrapper = new THREE.Group();
   const cloned = loaded.root;
 
   const hitFlashRefs: NativeShaderUniformRef[] = [];
+  const visualStyle = opts.visualStyle ?? 'nextgen_aa';
   applyNativeWuxiaMaterials(cloned, {
     defaultShader: 'character',
-    maxAnisotropy: opts.maxAnisotropy ?? 16,
-    enableOutlines: opts.enableOutlines ?? true,
+    maxAnisotropy: opts.maxAnisotropy ?? 8,
+    enableOutlines: opts.enableOutlines ?? visualStyle === 'classic',
+    visualStyle,
     onShaderCreated: (_mat, refs) => {
       if (refs.uHitFlash) hitFlashRefs.push(refs);
     },
@@ -152,6 +171,51 @@ export async function loadNativeCharacter(
 
   let flashTimer = 0;
   let flashDur = 0.25;
+  let animElapsed = 0;
+
+  // Procedural motion & bespoke hero gear (active in nextgen_aa)
+  const bones = findHumanoidBones(cloned);
+  const isNextGen = visualStyle === 'nextgen_aa';
+  let heroSword: WuxiaHeroSwordHandle | null = null;
+  let silkRibbon: VerletSilkRibbon | null = null;
+  if (isNextGen && opts.attachHeroGear) {
+    heroSword = createWuxiaHeroSword();
+    heroSword.attachToSkeleton(bones, cloned);
+    heroSword.setDrawn(Boolean(opts.startWeaponDrawn));
+
+    silkRibbon = new VerletSilkRibbon();
+    wrapper.add(silkRibbon.mesh);
+  }
+
+  let speedRatio = 0;
+  let turnRate = 0;
+  let isGrounded = true;
+  let windStrength = 1.0;
+  let lookTarget: THREE.Vector3 | null = null;
+  let onFootstepCb: ((worldPos: THREE.Vector3, foot: 'left' | 'right') => void) | null = null;
+
+  let smoothLean = 0;
+  let smoothBank = 0;
+  let smoothLookYaw = 0;
+  let smoothLookPitch = 0;
+  let recoilAngle = 0;
+  let recoilVel = 0;
+
+  let walkPhase = 0;
+  let prevLeftFootY = Infinity;
+  let prevRightFootY = Infinity;
+  let prevLeftDown = false;
+  let prevRightDown = false;
+  let leftFootCd = 0;
+  let rightFootCd = 0;
+
+  const prevWorldPos = new THREE.Vector3();
+  const curWorldPos = new THREE.Vector3();
+  const moveDeltaWorld = new THREE.Vector3();
+  const localVel = new THREE.Vector3();
+  const localWaistAnchor = new THREE.Vector3(0, 0.94, -0.14);
+  const tmpFootPos = new THREE.Vector3();
+  let hasPrevWorldPos = false;
 
   const handle: AnimatedCharacterHandle = {
     group: wrapper,
@@ -161,12 +225,28 @@ export async function loadNativeCharacter(
     mixer,
     actions,
     currentAnim: actions.idle ? 'idle' : '',
+    weaponTipAnchor: heroSword?.tipAnchor ?? null,
+    weaponBaseAnchor: heroSword?.baseAnchor ?? null,
+    setWeaponDrawn(drawn: boolean) {
+      heroSword?.setDrawn(drawn);
+    },
+    setMotionState(state) {
+      speedRatio = state.speedRatio;
+      turnRate = state.turnRate;
+      isGrounded = state.isGrounded ?? true;
+      lookTarget = state.lookTarget ?? null;
+      if (state.windStrength !== undefined) windStrength = state.windStrength;
+    },
+    setOnFootstep(cb) {
+      onFootstepCb = cb;
+    },
     setTimeScale(scale: number) {
       if (mixer) mixer.timeScale = scale;
     },
     triggerHitFlash(colorHex = 0xfff0c0, duration = 0.28) {
       flashTimer = duration;
       flashDur = Math.max(0.05, duration);
+      recoilVel = -4.2;
       for (const r of hitFlashRefs) {
         r.uHitFlashColor?.value.setHex(colorHex);
         if (r.uHitFlash) r.uHitFlash.value = 1.0;
@@ -247,6 +327,7 @@ export async function loadNativeCharacter(
       handle.currentAnim = name;
     },
     update(dt: number) {
+      animElapsed += dt;
       if (mixer) mixer.update(dt);
       if (flashTimer > 0) {
         flashTimer = Math.max(0, flashTimer - dt);
@@ -254,6 +335,131 @@ export async function loadNativeCharacter(
         for (const r of hitFlashRefs) {
           if (r.uHitFlash) r.uHitFlash.value = val * 0.85;
         }
+      }
+
+      if (!isNextGen) return;
+
+      const isIncapacitated =
+        handle.currentAnim === 'laying' ||
+        handle.currentAnim === 'faint' ||
+        handle.currentAnim === 'die';
+
+      // Procedural Secondary Motion Layer (breathing, momentum lean/bank, spring recoil, look-at IK)
+      if (!isIncapacitated) {
+        const damp = 1 - Math.exp(-10 * Math.max(0.001, dt));
+        smoothLean = THREE.MathUtils.lerp(smoothLean, THREE.MathUtils.clamp(speedRatio * 0.07, 0, 0.12), damp);
+        smoothBank = THREE.MathUtils.lerp(smoothBank, THREE.MathUtils.clamp(-turnRate * 0.045, -0.15, 0.15), damp);
+
+        // Damped spring hit-recoil
+        const safeDt = Math.min(0.04, dt);
+        const springForce = -48 * recoilAngle - 9.5 * recoilVel;
+        recoilVel += springForce * safeDt;
+        recoilAngle = THREE.MathUtils.clamp(recoilAngle + recoilVel * safeDt, -0.34, 0.22);
+
+        const breath = Math.sin(animElapsed * 2.3) * 0.018;
+        if (bones.spine) {
+          bones.spine.rotation.x += smoothLean * 0.55;
+          bones.spine.rotation.z += smoothBank * 0.45;
+        }
+        if (bones.spine1) {
+          bones.spine1.rotation.x += breath + smoothLean * 0.45;
+        }
+        if (bones.spine2) {
+          bones.spine2.rotation.x += breath * 0.6 + recoilAngle;
+          bones.spine2.rotation.z += smoothBank * 0.55;
+        }
+
+        // Smooth Head / Neck Look-At IK toward near interactable or focus target
+        let targetYaw = 0;
+        let targetPitch = 0;
+        wrapper.getWorldPosition(curWorldPos);
+        if (lookTarget) {
+          const dx = lookTarget.x - curWorldPos.x;
+          const dz = lookTarget.z - curWorldPos.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 0.25 && dist < 8.5) {
+            const worldYaw = Math.atan2(dx, dz);
+            const diffYaw = Math.atan2(
+              Math.sin(worldYaw - wrapper.rotation.y),
+              Math.cos(worldYaw - wrapper.rotation.y)
+            );
+            targetYaw = THREE.MathUtils.clamp(diffYaw, -0.62, 0.62);
+            const dy = lookTarget.y - (curWorldPos.y + 1.45);
+            targetPitch = THREE.MathUtils.clamp(-Math.atan2(dy, dist), -0.25, 0.28);
+          }
+        }
+        const lookDamp = 1 - Math.exp(-8.5 * Math.max(0.001, dt));
+        smoothLookYaw = THREE.MathUtils.lerp(smoothLookYaw, targetYaw, lookDamp);
+        smoothLookPitch = THREE.MathUtils.lerp(smoothLookPitch, targetPitch, lookDamp);
+        if (Math.abs(smoothLookYaw) > 0.004 || Math.abs(smoothLookPitch) > 0.004) {
+          if (bones.neck) {
+            bones.neck.rotation.y += smoothLookYaw * 0.38;
+            bones.neck.rotation.x += smoothLookPitch * 0.35;
+          }
+          if (bones.head) {
+            bones.head.rotation.y += smoothLookYaw * 0.62;
+            bones.head.rotation.x += smoothLookPitch * 0.65;
+          }
+        }
+
+        // Footstep contact events while grounded & moving
+        if (onFootstepCb && isGrounded && speedRatio > 0.22) {
+          leftFootCd = Math.max(0, leftFootCd - dt);
+          rightFootCd = Math.max(0, rightFootCd - dt);
+          if (bones.leftFoot && bones.rightFoot) {
+            bones.leftFoot.getWorldPosition(tmpFootPos);
+            const ly = tmpFootPos.y;
+            const leftDown = ly < prevLeftFootY;
+            if (prevLeftDown && !leftDown && leftFootCd <= 0) {
+              leftFootCd = 0.24;
+              onFootstepCb(tmpFootPos.clone(), 'left');
+            }
+            prevLeftDown = leftDown;
+            prevLeftFootY = ly;
+
+            bones.rightFoot.getWorldPosition(tmpFootPos);
+            const ry = tmpFootPos.y;
+            const rightDown = ry < prevRightFootY;
+            if (prevRightDown && !rightDown && rightFootCd <= 0) {
+              rightFootCd = 0.24;
+              onFootstepCb(tmpFootPos.clone(), 'right');
+            }
+            prevRightDown = rightDown;
+            prevRightFootY = ry;
+          } else {
+            const prevStep = Math.floor(walkPhase);
+            walkPhase += dt * (2.2 + speedRatio * 1.1);
+            const nextStep = Math.floor(walkPhase);
+            if (nextStep !== prevStep) {
+              onFootstepCb(curWorldPos.clone(), nextStep % 2 === 0 ? 'left' : 'right');
+            }
+          }
+        }
+      }
+
+      // Verlet flowing waist sash update (clamped teleport displacement)
+      if (silkRibbon) {
+        wrapper.getWorldPosition(curWorldPos);
+        if (!hasPrevWorldPos) {
+          prevWorldPos.copy(curWorldPos);
+          hasPrevWorldPos = true;
+        }
+        moveDeltaWorld.subVectors(curWorldPos, prevWorldPos);
+        prevWorldPos.copy(curWorldPos);
+        const safeDt = Math.max(0.008, dt);
+        if (moveDeltaWorld.lengthSq() > 0.36) {
+          localVel.set(0, 0, 0);
+        } else {
+          const sinY = Math.sin(wrapper.rotation.y);
+          const cosY = Math.cos(wrapper.rotation.y);
+          localVel.set(
+            (moveDeltaWorld.x * cosY - moveDeltaWorld.z * sinY) / safeDt,
+            moveDeltaWorld.y / safeDt,
+            (moveDeltaWorld.x * sinY + moveDeltaWorld.z * cosY) / safeDt
+          );
+        }
+        localWaistAnchor.set(0, isIncapacitated ? 0.25 : 0.94, isIncapacitated ? -0.18 : -0.14);
+        silkRibbon.update(dt, animElapsed, localWaistAnchor, localVel, turnRate, windStrength);
       }
     },
   };

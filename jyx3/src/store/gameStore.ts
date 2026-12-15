@@ -194,7 +194,13 @@ export interface BattleResultSummary {
   resolve: () => void;
 }
 
-import type { GraphicsQuality, ViewportMode } from '../engine/core/types';
+import type {
+  FrameRateMode,
+  GraphicsQuality,
+  ViewportMode,
+  VisualStyle,
+} from '../engine/core/types';
+import { detectMobileBrowser } from '../engine/core/EngineCore';
 
 function loadSavedQuality(): GraphicsQuality {
   try {
@@ -203,7 +209,38 @@ function loadSavedQuality(): GraphicsQuality {
   } catch {
     // Ignore storage restriction
   }
-  return 'extreme';
+  return detectMobileBrowser() ? 'high' : 'extreme';
+}
+
+function loadSavedVisualStyle(): VisualStyle {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('jyx3_visual_style') : null;
+    if (raw === 'nextgen_aa' || raw === 'classic') return raw;
+  } catch {
+    // Ignore
+  }
+  return 'nextgen_aa';
+}
+
+function loadSavedFrameRateMode(): FrameRateMode {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('jyx3_framerate_mode') : null;
+    if (raw === 'steady60' || raw === 'high_refresh') return raw;
+  } catch {
+    // Ignore
+  }
+  return 'steady60';
+}
+
+function loadSavedBool(key: string, fallback: boolean): boolean {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+    if (raw === 'true') return true;
+    if (raw === 'false') return false;
+  } catch {
+    // Ignore
+  }
+  return fallback;
 }
 
 function loadSavedViewportMode(): ViewportMode {
@@ -252,6 +289,10 @@ interface GameStoreState {
   autoBattle: boolean;
   battleSpeed: 1 | 2;
   graphicsQuality: GraphicsQuality;
+  visualStyle: VisualStyle;
+  frameRateMode: FrameRateMode;
+  drsEnabled: boolean;
+  showPerfHud: boolean;
   viewportMode: ViewportMode;
   battleResultSummary: BattleResultSummary | null;
   pendingVfx: PendingVfxPayload | null;
@@ -281,6 +322,10 @@ interface GameStoreState {
   setAppMode: (mode: AppMode) => void;
   toggleAudio: () => void;
   setGraphicsQuality: (quality: GraphicsQuality) => void;
+  setVisualStyle: (style: VisualStyle) => void;
+  setFrameRateMode: (mode: FrameRateMode) => void;
+  setDrsEnabled: (enabled: boolean) => void;
+  setShowPerfHud: (show: boolean) => void;
   setViewportMode: (mode: ViewportMode) => void;
   pushToast: (text: string, tone?: 'info' | 'success' | 'warn') => void;
   ackCutsceneCommands: (upToId: number) => void;
@@ -470,6 +515,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   autoBattle: false,
   battleSpeed: 1,
   graphicsQuality: loadSavedQuality(),
+  visualStyle: loadSavedVisualStyle(),
+  frameRateMode: loadSavedFrameRateMode(),
+  drsEnabled: loadSavedBool('jyx3_drs_enabled', true),
+  showPerfHud: loadSavedBool('jyx3_show_perf_hud', false),
   viewportMode: loadSavedViewportMode(),
   battleResultSummary: null,
   pendingVfx: null,
@@ -564,6 +613,42 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       // Ignore storage restriction
     }
     set({ graphicsQuality: quality });
+  },
+
+  setVisualStyle: (visualStyle) => {
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem('jyx3_visual_style', visualStyle);
+    } catch {
+      // Ignore
+    }
+    set({ visualStyle });
+  },
+
+  setFrameRateMode: (frameRateMode) => {
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem('jyx3_framerate_mode', frameRateMode);
+    } catch {
+      // Ignore
+    }
+    set({ frameRateMode });
+  },
+
+  setDrsEnabled: (drsEnabled) => {
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem('jyx3_drs_enabled', String(drsEnabled));
+    } catch {
+      // Ignore
+    }
+    set({ drsEnabled });
+  },
+
+  setShowPerfHud: (showPerfHud) => {
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem('jyx3_show_perf_hud', String(showPerfHud));
+    } catch {
+      // Ignore
+    }
+    set({ showPerfHud });
   },
 
   setViewportMode: (viewportMode) => {

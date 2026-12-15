@@ -28,7 +28,7 @@ import {
   SystemModal,
   TeamModal,
 } from './GameModals';
-import type { BoatPromptInfo } from '../../engine/core/types';
+import type { BoatPromptInfo, EnginePerfStats } from '../../engine/core/types';
 
 interface FloatingPopup {
   id: string;
@@ -57,6 +57,10 @@ export const GamePlayView: React.FC = () => {
     pendingVfx,
     lastMovePath,
     graphicsQuality,
+    visualStyle,
+    frameRateMode,
+    drsEnabled,
+    showPerfHud,
     viewportMode,
     screenDark,
     screenVignette,
@@ -93,6 +97,7 @@ export const GamePlayView: React.FC = () => {
   } | null>(null);
   const [hoverCell, setHoverCell] = useState<GridCoord | null>(null);
   const [boatPrompt, setBoatPrompt] = useState<BoatPromptInfo | null>(null);
+  const [perfStats, setPerfStats] = useState<EnginePerfStats | null>(null);
   const [modal, setModal] = useState<'none' | 'team' | 'bag' | 'system' | 'useitem' | 'map'>('none');
   const [mapQuery, setMapQuery] = useState('');
   const [sceneLoading, setSceneLoading] = useState<{ loading: boolean; name?: string }>({
@@ -221,6 +226,9 @@ export const GamePlayView: React.FC = () => {
       },
       onBattleRightClick: () => callbacksRef.current.handleBattleCancelOrUndo(),
       onScreenLabels: (next) => setLabels(next),
+      onPerfStats: (stats) => {
+        if (useGameStore.getState().showPerfHud) setPerfStats(stats);
+      },
       onSceneLoading: (loading, sceneName) => {
         setSceneLoading({ loading, name: sceneName });
         if (!loading) {
@@ -236,8 +244,12 @@ export const GamePlayView: React.FC = () => {
     });
 
     rendererRef.current = renderer;
-    renderer.setGraphicsQuality(useGameStore.getState().graphicsQuality);
-    renderer.setViewportMode(useGameStore.getState().viewportMode);
+    const initSt = useGameStore.getState();
+    renderer.setGraphicsQuality(initSt.graphicsQuality);
+    renderer.setVisualStyle(initSt.visualStyle);
+    renderer.setFrameRateMode(initSt.frameRateMode);
+    renderer.setDrsEnabled(initSt.drsEnabled);
+    renderer.setViewportMode(initSt.viewportMode);
     return () => {
       renderer.dispose();
       rendererRef.current = null;
@@ -247,6 +259,22 @@ export const GamePlayView: React.FC = () => {
   useEffect(() => {
     rendererRef.current?.setGraphicsQuality(graphicsQuality);
   }, [graphicsQuality]);
+
+  useEffect(() => {
+    rendererRef.current?.setVisualStyle(visualStyle);
+  }, [visualStyle]);
+
+  useEffect(() => {
+    rendererRef.current?.setFrameRateMode(frameRateMode);
+  }, [frameRateMode]);
+
+  useEffect(() => {
+    rendererRef.current?.setDrsEnabled(drsEnabled);
+  }, [drsEnabled]);
+
+  useEffect(() => {
+    if (!showPerfHud) setPerfStats(null);
+  }, [showPerfHud]);
 
   useEffect(() => {
     rendererRef.current?.setViewportMode(viewportMode);
@@ -971,6 +999,16 @@ export const GamePlayView: React.FC = () => {
           </div>
         ))}
       </div>
+
+      {/* Optional live mobile/desktop performance monitor pill */}
+      {showPerfHud && perfStats && (
+        <div className="pointer-events-none fixed left-3 top-14 z-40 rounded border border-amber-400/35 bg-black/75 px-2.5 py-1 font-mono text-[11px] text-amber-200 backdrop-blur-sm">
+          <span className={perfStats.fps >= 58 ? 'text-emerald-300 font-bold' : 'text-amber-300 font-bold'}>
+            {perfStats.fps} FPS
+          </span>{' '}
+          ({perfStats.frameMs}ms) · DC {perfStats.drawCalls} · Tri {Math.round(perfStats.triangles / 1000)}k · DRS {Math.round(perfStats.drsScale * 100)}% · DPR {perfStats.dpr}
+        </div>
+      )}
 
       {/* Modals */}
       <DialogueModal />

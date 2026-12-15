@@ -5,6 +5,7 @@ import { BattleStageRenderer } from './battle/BattleStageRenderer';
 import { CameraRig } from './camera/CameraRig';
 import { loadNativeCharacter } from './character/CharacterAnimator';
 import { CharacterController } from './character/CharacterController';
+import { ExploreFootstepPool } from './character/HeroAttachments';
 import { NavMeshPathfinder, NAV_AREA_NORMAL, NAV_AREA_SECRET, NAV_AREA_WATER } from './character/NavMeshPathfinder';
 import {
   disposeObjectSubtree,
@@ -25,12 +26,15 @@ import type {
   ChestClipData,
   EditorEntityKind,
   EngineMode,
+  EnginePerfStats,
   EngineWorldBoatState,
+  FrameRateMode,
   GraphicsQuality,
   SceneAtmosphereOverrides,
   ScreenLabelItem,
   SelectedEditorTarget,
   ViewportMode,
+  VisualStyle,
   WuxiaEngineCallbacks,
 } from './core/types';
 import { SceneEditorController } from './editor/SceneEditorController';
@@ -140,6 +144,7 @@ export class WuxiaEngine {
     };
   } = {};
   private rotateKeys = new Set<string>();
+  private exploreFootsteps = new ExploreFootstepPool();
 
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
@@ -157,6 +162,10 @@ export class WuxiaEngine {
   private hoverCooldown = 0;
   private nearCooldown = 0;
   private labelCooldown = 0;
+  private perfCooldown = 0;
+  private lastFrameTimeMs = 0;
+  private protagonistStyle = 'hero';
+  private protagonistGltfUrl: string | undefined;
 
   constructor(
     container: HTMLElement,
@@ -171,10 +180,32 @@ export class WuxiaEngine {
 
     this.worldGroup.name = 'NativeExploreWorld';
     this.core.scene.add(this.worldGroup);
+    this.worldGroup.add(this.exploreFootsteps.mesh);
 
     this.player = new CharacterController(this.worldGroup);
-    this.battleStage = new BattleStageRenderer(this.cameraRig);
+    this.player.setOnFootstep((footPos) => {
+      if (this.mode !== 'explore' || this.onBoat || this.core.getVisualStyle() !== 'nextgen_aa') return;
+      const theme = this.currentSceneDef?.theme ?? 'village';
+      const stepColor =
+        theme === 'snow'
+          ? 0xf1f5f9
+          : theme === 'bamboo'
+            ? 0xa7c49b
+            : theme === 'altar' || theme === 'night_inn'
+              ? 0x9ca3af
+              : 0xd6c7a9;
+      this.exploreFootsteps.spawn(footPos, stepColor);
+    });
+    this.battleStage = new BattleStageRenderer(
+      this.cameraRig,
+      {
+        triggerShockwave: (x, y, s, d) => this.post.triggerShockwave(x, y, s, d),
+        triggerChromaticPulse: (s, d) => this.post.triggerChromaticPulse(s, d),
+      },
+      this.core.isMobile()
+    );
     this.battleStage.setQuality(initialQuality);
+    this.battleStage.setVisualStyle(this.core.getVisualStyle());
     this.core.scene.add(this.battleStage.battleGroup);
 
     this.editor = new SceneEditorController(
@@ -192,16 +223,41 @@ export class WuxiaEngine {
     this.core.setQuality(quality);
     this.post.setQuality(quality);
     this.battleStage.setQuality(quality);
-    const shadowRes =
-      quality === 'extreme'
-        ? 4096
-        : quality === 'high'
-          ? 2048
-          : quality === 'medium'
-            ? 1024
-            : 512;
-    this.env.setShadowQuality(shadowRes, quality !== 'low');
+    this.env.refreshQualityBudgets(this.player.pos);
     updateSceneTexturesAnisotropy(this.worldGroup, this.core.getMaxAnisotropy());
+  }
+
+  public setVisualStyle(style: VisualStyle): void {
+    if (this.core.getVisualStyle() === style) return;
+    this.core.setVisualStyle(style);
+    this.post.setVisualStyle(style);
+    this.battleStage.setVisualStyle(style);
+    this.composedScene?.waterSystem.setVisualStyle(style);
+    if (this.currentSceneDef && this.mode !== 'battle') {
+      this.loadScene(this.currentSceneDef, this.protagonistStyle, this.protagonistGltfUrl);
+    } else if (this.currentSceneDef) {
+      this.env.applySceneAtmosphere(this.currentSceneDef.theme, {
+        isWorldMap: this.currentSceneDef.isWorldMap,
+        sceneMeta: this.composedScene?.meta,
+        center: this.player.pos.clone(),
+        overrides: { visualStyle: style },
+      });
+    }
+  }
+
+  public setFrameRateMode(mode: FrameRateMode): void {
+    this.core.setFrameRateMode(mode);
+    this.post.setFrameRateMode(mode);
+    this.env.refreshQualityBudgets(this.player.pos);
+    updateSceneTexturesAnisotropy(this.worldGroup, this.core.getMaxAnisotropy());
+  }
+
+  public setDrsEnabled(enabled: boolean): void {
+    this.core.setDrsEnabled(enabled);
+  }
+
+  public getPerfStats(): EnginePerfStats {
+    return this.core.getPerfStats(this.post.getLastRenderStats());
   }
 
   public setViewportMode(mode: ViewportMode): void {
@@ -921,7 +977,10 @@ export class WuxiaEngine {
     const playerReady = this.player.initPlayer(sceneDef, protagonistStyle, protagonistGltfUrl, {
       visible: this.mode === 'explore',
       isCancelled: () => this.disposed || this.loadSeq !== mySeq,
+      visualStyle: this.core.getVisualStyle(),
     });
+    this.protagonistStyle = protagonistStyle;
+    this.protagonistGltfUrl = protagonistGltfUrl;
     if (savedPos) {
       this.player.setPosition({
         x: savedPos.x,
@@ -938,6 +997,8 @@ export class WuxiaEngine {
         const composed = await composeNativeScene(sceneDef, this.core.getQuality(), {
           isCancelled: () => this.disposed || this.loadSeq !== mySeq,
           maxAnisotropy: this.core.getMaxAnisotropy(),
+          visualStyle: this.core.getVisualStyle(),
+          isMobile: this.core.isMobile(),
         });
         if (!composed || this.disposed || this.loadSeq !== mySeq) return;
         this.composedScene = composed;
@@ -1140,7 +1201,10 @@ export class WuxiaEngine {
         const url = info?.gltfUrl;
         if (url) {
           pending.push(
-            loadNativeCharacter(url, 0x38bdf8)
+            loadNativeCharacter(url, 0x38bdf8, {
+              visualStyle: this.core.getVisualStyle(),
+              maxAnisotropy: this.core.getMaxAnisotropy(),
+            })
               .then((handle) => {
                 if (this.disposed || this.loadSeq !== seq) return;
                 obj.clear();
@@ -1787,10 +1851,18 @@ export class WuxiaEngine {
     const tick = () => {
       if (this.disposed) return;
       this.rafId = requestAnimationFrame(tick);
+      const nowMs = performance.now();
+      const rawFrameMs = this.lastFrameTimeMs > 0 ? nowMs - this.lastFrameTimeMs : 16.6;
+      this.lastFrameTimeMs = nowMs;
+      this.core.recordFrameTime(rawFrameMs);
+
       const dt = Math.min(0.05, this.core.clock.getDelta());
       const elapsed = this.core.clock.elapsedTime;
 
       this.env.update(dt, elapsed);
+      this.post.update(dt);
+      this.exploreFootsteps.update(dt);
+      this.player.setWindStrength(this.env.getWindStrength());
       for (const p of this.portalsList) {
         if (p.obj.children[0]) p.obj.children[0].rotation.z = elapsed * 0.9;
       }
@@ -1798,12 +1870,21 @@ export class WuxiaEngine {
         if (this.composedScene.sceneMixer && this.mode !== 'battle') {
           this.composedScene.sceneMixer.update(dt);
         }
+        this.composedScene.waterSystem.setBoatWake(
+          this.onBoat ? this.player.pos : null,
+          this.onBoat
+        );
         this.composedScene.waterSystem.update(
           elapsed,
           this.env.getSunDirection(),
           this.env.getSkyColor()
         );
-        this.composedScene.matAnims.update(elapsed, this.env.getWindStrength(), this.player.pos);
+        this.composedScene.matAnims.update(
+          elapsed,
+          this.env.getWindStrength(),
+          this.player.pos,
+          this.env.getSunDirection()
+        );
       }
       if (this.activeChestAnims.length > 0) {
         const remaining: typeof this.activeChestAnims = [];
@@ -1898,6 +1979,7 @@ export class WuxiaEngine {
         }
         this.cameraRig.updateExplore(dt, this.player.pos, this.player.rotY);
         this.env.followFocusPoint(this.player.pos);
+        this.env.updatePointLights(this.player.pos, elapsed);
         if (res.moved) {
           this.callbacks.onPlayerMove?.({
             x: this.player.pos.x,
@@ -1941,7 +2023,36 @@ export class WuxiaEngine {
         this.editor.updateSelectionBox();
       }
 
-      this.post.render();
+      const waterList =
+        this.mode !== 'battle' ? this.composedScene?.waterMeshes : undefined;
+      const waterSystem = this.composedScene?.waterSystem;
+      this.post.render(
+        waterList && waterList.length > 0 && waterSystem
+          ? {
+              hasWater: () => waterList.length > 0,
+              onBeforeOpaque: () => {
+                for (const wm of waterList) wm.layers.set(2);
+                this.core.camera.layers.set(0);
+              },
+              onBindWaterDepth: (depthTex, colorTex, w, h) => {
+                waterSystem.setSceneDepth(depthTex, colorTex, w, h, this.core.camera);
+              },
+              onAfterOpaqueBeforeWater: () => {
+                this.core.camera.layers.set(2);
+              },
+              onAfterWater: () => {
+                for (const wm of waterList) wm.layers.set(0);
+                this.core.camera.layers.set(0);
+              },
+            }
+          : undefined
+      );
+
+      this.perfCooldown += dt;
+      if (this.perfCooldown >= 0.25 && this.callbacks.onPerfStats) {
+        this.perfCooldown = 0;
+        this.callbacks.onPerfStats(this.core.getPerfStats(this.post.getLastRenderStats()));
+      }
 
       if (this.mode === 'battle') {
         this.emitScreenLabels();
@@ -2035,6 +2146,18 @@ export class WuxiaEngine {
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         if (!mats.some((m) => m && m.visible)) return;
         seenMeshes.add(mesh);
+
+        // Next-Gen AA: use clean shader-driven animated golden Fresnel rim highlight (zero extra mesh DC)
+        const hlUniforms = mats
+          .map((m) => m?.userData?._uHighlight as { value: number } | undefined)
+          .filter((u): u is { value: number } => Boolean(u));
+        if (this.core.getVisualStyle() === 'nextgen_aa' && hlUniforms.length > 0) {
+          for (const u of hlUniforms) u.value = 1.0;
+          this.highlightedRestore.push(() => {
+            for (const u of hlUniforms) u.value = 0.0;
+          });
+          return;
+        }
 
         const existingOutline = mesh.userData?._jyx2OutlineMesh as THREE.Mesh | undefined;
         if (existingOutline && existingOutline.material instanceof THREE.MeshBasicMaterial) {
@@ -2299,6 +2422,18 @@ export class WuxiaEngine {
         : null;
     this.applyTargetHighlight(highlightKey);
 
+    if (closest) {
+      const lookEnt = this.entityObjects.get(`${closest.kind}:${closest.id}`);
+      if (lookEnt) {
+        const lp = lookEnt.obj.position;
+        this.player.setLookTarget(new THREE.Vector3(lp.x, lp.y + 1.25, lp.z));
+      } else {
+        this.player.setLookTarget(null);
+      }
+    } else {
+      this.player.setLookTarget(null);
+    }
+
     this.callbacks.onNearInteractable?.(
       closest
         ? {
@@ -2440,6 +2575,7 @@ export class WuxiaEngine {
 
     this.clearWorld();
     this.battleStage.syncBattle(null, undefined, this.characterCatalog);
+    this.exploreFootsteps.dispose();
     this.editor.dispose();
     this.cameraRig.dispose();
     this.env.dispose();
