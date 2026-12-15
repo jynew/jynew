@@ -194,13 +194,7 @@ export interface BattleResultSummary {
   resolve: () => void;
 }
 
-import type {
-  FrameRateMode,
-  GraphicsQuality,
-  ViewportMode,
-  VisualStyle,
-} from '../engine/core/types';
-import { detectMobileBrowser } from '../engine/core/EngineCore';
+import type { GraphicsQuality, ViewportMode } from '../engine/core/types';
 
 function loadSavedQuality(): GraphicsQuality {
   try {
@@ -209,38 +203,7 @@ function loadSavedQuality(): GraphicsQuality {
   } catch {
     // Ignore storage restriction
   }
-  return detectMobileBrowser() ? 'high' : 'extreme';
-}
-
-function loadSavedVisualStyle(): VisualStyle {
-  try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('jyx3_visual_style') : null;
-    if (raw === 'nextgen_aa' || raw === 'classic') return raw;
-  } catch {
-    // Ignore
-  }
-  return 'nextgen_aa';
-}
-
-function loadSavedFrameRateMode(): FrameRateMode {
-  try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('jyx3_framerate_mode') : null;
-    if (raw === 'steady60' || raw === 'high_refresh') return raw;
-  } catch {
-    // Ignore
-  }
-  return 'steady60';
-}
-
-function loadSavedBool(key: string, fallback: boolean): boolean {
-  try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
-    if (raw === 'true') return true;
-    if (raw === 'false') return false;
-  } catch {
-    // Ignore
-  }
-  return fallback;
+  return 'extreme';
 }
 
 function loadSavedViewportMode(): ViewportMode {
@@ -289,10 +252,6 @@ interface GameStoreState {
   autoBattle: boolean;
   battleSpeed: 1 | 2;
   graphicsQuality: GraphicsQuality;
-  visualStyle: VisualStyle;
-  frameRateMode: FrameRateMode;
-  drsEnabled: boolean;
-  showPerfHud: boolean;
   viewportMode: ViewportMode;
   battleResultSummary: BattleResultSummary | null;
   pendingVfx: PendingVfxPayload | null;
@@ -307,6 +266,7 @@ interface GameStoreState {
   pendingOwnerTransfer: { itemId: string; roleIndex: number; currentOwnerName: string } | null;
   pendingCastration: { itemId: string; roleIndex: number } | null;
   isEventRunning: boolean;
+  isEventBlockingInput: boolean;
   cutsceneWaitActive: boolean;
   cutsceneQueue: CutsceneCommand[];
   screenDark: boolean;
@@ -322,10 +282,6 @@ interface GameStoreState {
   setAppMode: (mode: AppMode) => void;
   toggleAudio: () => void;
   setGraphicsQuality: (quality: GraphicsQuality) => void;
-  setVisualStyle: (style: VisualStyle) => void;
-  setFrameRateMode: (mode: FrameRateMode) => void;
-  setDrsEnabled: (enabled: boolean) => void;
-  setShowPerfHud: (show: boolean) => void;
   setViewportMode: (mode: ViewportMode) => void;
   pushToast: (text: string, tone?: 'info' | 'success' | 'warn') => void;
   ackCutsceneCommands: (upToId: number) => void;
@@ -356,7 +312,12 @@ interface GameStoreState {
   triggerSceneEventById: (triggerId: string) => Promise<void>;
   runEventById: (
     eventId: string,
-    ctx?: { eventIndex?: number; entityKey?: string; useItemId?: string }
+    ctx?: {
+      eventIndex?: number;
+      entityKey?: string;
+      useItemId?: string;
+      deferInputBlock?: boolean;
+    }
   ) => Promise<void>;
   teleportToScene: (sceneId: string, force?: boolean) => void;
 
@@ -515,10 +476,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   autoBattle: false,
   battleSpeed: 1,
   graphicsQuality: loadSavedQuality(),
-  visualStyle: loadSavedVisualStyle(),
-  frameRateMode: loadSavedFrameRateMode(),
-  drsEnabled: loadSavedBool('jyx3_drs_enabled', true),
-  showPerfHud: loadSavedBool('jyx3_show_perf_hud', false),
   viewportMode: loadSavedViewportMode(),
   battleResultSummary: null,
   pendingVfx: null,
@@ -533,6 +490,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   pendingOwnerTransfer: null,
   pendingCastration: null,
   isEventRunning: false,
+  isEventBlockingInput: false,
   cutsceneWaitActive: false,
   cutsceneQueue: [],
   screenDark: false,
@@ -613,42 +571,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       // Ignore storage restriction
     }
     set({ graphicsQuality: quality });
-  },
-
-  setVisualStyle: (visualStyle) => {
-    try {
-      if (typeof localStorage !== 'undefined') localStorage.setItem('jyx3_visual_style', visualStyle);
-    } catch {
-      // Ignore
-    }
-    set({ visualStyle });
-  },
-
-  setFrameRateMode: (frameRateMode) => {
-    try {
-      if (typeof localStorage !== 'undefined') localStorage.setItem('jyx3_framerate_mode', frameRateMode);
-    } catch {
-      // Ignore
-    }
-    set({ frameRateMode });
-  },
-
-  setDrsEnabled: (drsEnabled) => {
-    try {
-      if (typeof localStorage !== 'undefined') localStorage.setItem('jyx3_drs_enabled', String(drsEnabled));
-    } catch {
-      // Ignore
-    }
-    set({ drsEnabled });
-  },
-
-  setShowPerfHud: (showPerfHud) => {
-    try {
-      if (typeof localStorage !== 'undefined') localStorage.setItem('jyx3_show_perf_hud', String(showPerfHud));
-    } catch {
-      // Ignore
-    }
-    set({ showPerfHud });
   },
 
   setViewportMode: (viewportMode) => {
@@ -818,6 +740,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       pendingOwnerTransfer: null,
       pendingCastration: null,
       isEventRunning: false,
+      isEventBlockingInput: false,
       cutsceneWaitActive: false,
       cutsceneQueue: [],
       screenDark: false,
@@ -877,6 +800,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       pendingOwnerTransfer: null,
       pendingCastration: null,
       isEventRunning: false,
+      isEventBlockingInput: false,
       cutsceneWaitActive: false,
       cutsceneQueue: [],
       screenDark: false,
@@ -896,6 +820,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       activeShopId: null,
       ending: null,
       isEventRunning: false,
+      isEventBlockingInput: false,
     });
   },
 
@@ -1184,12 +1109,21 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           : s
       );
     }
-    await get().runEventById(effectiveEventId, { eventIndex: trig.eventIndex });
+    await get().runEventById(effectiveEventId, {
+      eventIndex: trig.eventIndex,
+      deferInputBlock: true,
+    });
   },
 
   runEventById: async (eventId, ctx = {}) => {
     const state = get();
     if (state.isEventRunning) return;
+
+    const ensureInputBlocked = () => {
+      if (!get().isEventBlockingInput) {
+        set({ isEventBlockingInput: true });
+      }
+    };
 
     // 1. Handle real jyx2 Lua script events (`lua:<scriptKey>`)
     if (eventId.startsWith('lua:')) {
@@ -1197,7 +1131,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       const luaCode = state.activeMod.luaScripts?.[key];
       if (!luaCode) return;
 
-      set({ isEventRunning: true });
+      set(
+        ctx.deferInputBlock
+          ? { isEventRunning: true }
+          : { isEventRunning: true, isEventBlockingInput: true }
+      );
       const sceneIdNow = state.runtime?.sceneId ?? state.activeMod.startSceneId;
       const moneyItemId = state.activeMod.jyx2Meta?.moneyItemId ?? '174';
 
@@ -1277,6 +1215,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         currentEventIndex: ctx.eventIndex ?? 0,
         currentUseItemId: ctx.useItemId,
         talk: async (roleId, content, _talkName, talkType = 0) => {
+          ensureInputBlocked();
           const mod = get().activeMod;
           const rt = get().runtime;
           const sid = String(roleId);
@@ -1314,6 +1253,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           set({ dialogue: null });
         },
         askYesNo: async (prompt) => {
+          ensureInputBlocked();
           const yes = await new Promise<boolean>((resolve) => {
             set({
               dialogue: {
@@ -1328,6 +1268,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           return yes;
         },
         showSelectPanel: async (roleId, prompt, options) => {
+          ensureInputBlocked();
           const mod = get().activeMod;
           const rt = get().runtime;
           const sid = String(roleId);
@@ -1353,6 +1294,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           return idx;
         },
         showMessage: async (msg) => {
+          ensureInputBlocked();
           await new Promise<void>((resolve) => {
             set({ dialogue: { kind: 'message', text: msg, resolve } });
           });
@@ -1368,6 +1310,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           await luaHost.showMessage(`你的声望指数为：${sw}`);
         },
         weiShop: async () => {
+          ensureInputBlocked();
           const curSceneId = get().runtime?.sceneId ?? '';
           const shop = get().activeMod.shops.find((sh) => sh.id === curSceneId);
           if (!shop) return;
@@ -1377,6 +1320,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           set({ activeShopId: null, shopResolve: null });
         },
         tryBattle: async (battleId) => {
+          ensureInputBlocked();
           const { activeMod, runtime } = get();
           const bDef = activeMod.battles.find((b) => b.id === String(battleId));
           if (!bDef || !runtime) return false;
@@ -1390,11 +1334,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           return outcome === 'victory';
         },
         darkScene: async () => {
+          ensureInputBlocked();
           if (get().screenDark) return;
           set({ screenDark: true });
           await new Promise((r) => setTimeout(r, 750));
         },
         lightScene: async () => {
+          ensureInputBlocked();
           if (!get().screenDark) return;
           set({ screenDark: false });
           await new Promise((r) => setTimeout(r, 750));
@@ -1419,6 +1365,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           if (sc) get().pushToast(`大地图开启新地点：【${sc.name}】`, 'success');
         },
         showEndScene: async () => {
+          ensureInputBlocked();
           audioEngine.playSfx('victory');
           await new Promise<void>((resolve) => {
             set({
@@ -1456,6 +1403,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         },
         playWave: (id) => audioEngine.playWave(id),
         waitSeconds: async (sec) => {
+          ensureInputBlocked();
           const ms = Math.round(Math.min(4.2, Math.max(0.15, sec)) * 1000);
           set({ cutsceneWaitActive: true });
           await new Promise<void>((resolve) => {
@@ -1473,6 +1421,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           });
         },
         setRoleFace: (dir) => {
+          ensureInputBlocked();
           set((s) => ({
             cutsceneQueue: [
               ...s.cutsceneQueue,
@@ -1481,6 +1430,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           }));
         },
         cameraFollow: (objPath) => {
+          ensureInputBlocked();
           set((s) => ({
             cutsceneQueue: [
               ...s.cutsceneQueue,
@@ -1497,9 +1447,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           }));
         },
         walkFromTo: async (fromName, toName) => {
+          ensureInputBlocked();
           await enqueueAsyncCmd({ type: 'walk_from_to', fromName, toName }, 4500);
         },
         playTimeline: (name, _playMode, _isMovePlayer, tagRole, speed) => {
+          ensureInputBlocked();
           set((s) => ({
             cutsceneQueue: [
               ...s.cutsceneQueue,
@@ -1516,6 +1468,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           }));
         },
         movePlayer: (targetName, parentPath, targetObj) => {
+          ensureInputBlocked();
           set((s) => ({
             cutsceneQueue: [
               ...s.cutsceneQueue,
@@ -1524,6 +1477,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           }));
         },
         switchRoleAnimation: (rolePath, animPath, scene) => {
+          ensureInputBlocked();
           set((s) => ({
             cutsceneQueue: [
               ...s.cutsceneQueue,
@@ -2359,6 +2313,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         cutsceneWaitResolver = null;
         set((s) => ({
           isEventRunning: false,
+          isEventBlockingInput: false,
           cutsceneWaitActive: false,
           cutsceneQueue: [
             ...s.cutsceneQueue,
@@ -2375,10 +2330,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const graph = state.activeMod.events.find((e) => e.id === eventId);
     if (!graph) return;
 
-    set({ isEventRunning: true });
+    set(
+      ctx.deferInputBlock
+        ? { isEventRunning: true }
+        : { isEventRunning: true, isEventBlockingInput: true }
+    );
 
     const bridge: EventRuntimeBridge = {
       talk: async (speakerId, speakerName, text) => {
+        ensureInputBlocked();
         const mod = get().activeMod;
         const rt = get().runtime;
         const ch = mod.characters.find((c) => c.id === speakerId);
@@ -2404,6 +2364,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         set({ dialogue: null });
       },
       choice: async (prompt, options) => {
+        ensureInputBlocked();
         const picked = await new Promise<number>((resolve) => {
           set({
             dialogue: { kind: 'choice', prompt, options, resolve },
@@ -2413,6 +2374,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         return picked;
       },
       askYesNo: async (prompt) => {
+        ensureInputBlocked();
         const yes = await new Promise<boolean>((resolve) => {
           set({
             dialogue: { kind: 'yesno', prompt, resolve },
@@ -2422,6 +2384,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         return yes;
       },
       showMessage: async (message) => {
+        ensureInputBlocked();
         await new Promise<void>((resolve) => {
           set({
             dialogue: { kind: 'message', text: message, resolve },
@@ -2430,6 +2393,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         set({ dialogue: null });
       },
       startBattle: async (battleId) => {
+        ensureInputBlocked();
         const { activeMod, runtime } = get();
         const battleDef = activeMod.battles.find((b) => b.id === battleId);
         if (!battleDef || !runtime) return 'defeat';
@@ -2524,12 +2488,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         set({ runtime: { ...runtime, party: restParty(runtime.party, activeMod) } });
       },
       openShop: async (shopId) => {
+        ensureInputBlocked();
         await new Promise<void>((resolve) => {
           set({ activeShopId: shopId, shopResolve: resolve });
         });
         set({ activeShopId: null, shopResolve: null });
       },
       teleport: async (sceneId, x, y, z, rotY = 0) => {
+        ensureInputBlocked();
         const nextScene = get().activeMod.scenes.find((s) => s.id === sceneId);
         if (!nextScene) return;
         audioEngine.playBgm(nextScene.bgmId);
@@ -2564,6 +2530,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         else audioEngine.playSfx(id);
       },
       endGame: async (title, summary, endingKind) => {
+        ensureInputBlocked();
         audioEngine.playSfx(endingKind === 'bad' ? 'defeat' : 'victory');
         await new Promise<void>((resolve) => {
           set({ ending: { title, summary, endingKind, resolve } });
@@ -2575,7 +2542,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     try {
       await runEventGraph(graph, bridge);
     } finally {
-      set({ isEventRunning: false });
+      set({ isEventRunning: false, isEventBlockingInput: false });
     }
   },
 
@@ -2844,6 +2811,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       pendingBattleSelect: null,
       pendingOwnerTransfer: null,
       pendingCastration: null,
+      isEventRunning: false,
+      isEventBlockingInput: false,
       runtime: {
         sceneId: scene.id,
         playerPos: { ...save.playerPos },

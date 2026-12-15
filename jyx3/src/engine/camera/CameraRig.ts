@@ -43,11 +43,6 @@ export class CameraRig {
   private shakeTimer = 0;
   private shakeDuration = 0.25;
   private shakeStrength = 0;
-  private shakeDir = new THREE.Vector3();
-  private battleBaseFov = 50;
-  private fovPunchOffset = 0;
-  private fovPunchTimer = 0;
-  private fovPunchDur = 0.42;
   private isWorldMap = false;
 
   constructor(camera: THREE.PerspectiveCamera, domElement: HTMLElement) {
@@ -148,10 +143,8 @@ export class CameraRig {
     this.battleYaw = Math.atan2(off.x, off.z);
     this.battlePitch = Math.atan2(off.y, Math.max(0.01, horiz));
     this.battleDist = Math.max(8, Math.hypot(horiz, off.y));
-    this.battleBaseFov = metaCamera?.fov && metaCamera.fov > 20 ? metaCamera.fov : 50;
-    this.fovPunchTimer = 0;
-    this.fovPunchOffset = 0;
-    this.camera.fov = this.battleBaseFov;
+    this.camera.fov =
+      metaCamera?.fov && metaCamera.fov > 20 ? metaCamera.fov : 50;
     this.camera.updateProjectionMatrix();
     this.applyBattleTransform();
   }
@@ -164,10 +157,8 @@ export class CameraRig {
     this.battleYaw = Math.atan2(off.x, off.z);
     this.battlePitch = Math.atan2(off.y, Math.max(0.01, horiz));
     this.battleDist = Math.max(8, Math.hypot(horiz, off.y));
-    this.battleBaseFov = metaCamera?.fov && metaCamera.fov > 20 ? metaCamera.fov : 50;
-    this.fovPunchTimer = 0;
-    this.fovPunchOffset = 0;
-    this.camera.fov = this.battleBaseFov;
+    this.camera.fov =
+      metaCamera?.fov && metaCamera.fov > 20 ? metaCamera.fov : 50;
     this.camera.updateProjectionMatrix();
     this.applyBattleTransform();
   }
@@ -321,21 +312,10 @@ export class CameraRig {
     this.battleFocus.lerp(worldPos, 0.25);
   }
 
-  public shake(strength = 0.28, duration = 0.24, dir?: THREE.Vector3): void {
+  public shake(strength = 0.28, duration = 0.24): void {
     this.shakeStrength = Math.max(this.shakeStrength, strength);
     this.shakeTimer = Math.max(this.shakeTimer, duration);
     this.shakeDuration = Math.max(0.05, duration);
-    if (dir && dir.lengthSq() > 0.001) {
-      this.shakeDir.copy(dir).normalize();
-    } else {
-      this.shakeDir.set(0, 0, 0);
-    }
-  }
-
-  public punchBattleFov(deltaFov = -7, duration = 0.42): void {
-    this.fovPunchOffset = deltaFov;
-    this.fovPunchDur = Math.max(0.12, duration);
-    this.fovPunchTimer = this.fovPunchDur;
   }
 
   private cutsceneFocus: THREE.Vector3 | null = null;
@@ -442,31 +422,13 @@ export class CameraRig {
     }
     const damp = 1 - Math.exp(-9.0 * dt);
     this.battleSmoothFocus.lerp(this.battleFocus, damp);
-
-    if (this.fovPunchTimer > 0) {
-      this.fovPunchTimer = Math.max(0, this.fovPunchTimer - dt);
-      const frac = this.fovPunchTimer / this.fovPunchDur;
-      // Fast snap-in, smooth ease-out back to base FOV
-      const k = Math.sin(Math.min(1, (1 - frac) * 2.2) * Math.PI * 0.5) * frac;
-      const desiredFov = THREE.MathUtils.clamp(this.battleBaseFov + this.fovPunchOffset * k, 28, 75);
-      if (Math.abs(this.camera.fov - desiredFov) > 0.03) {
-        this.camera.fov = desiredFov;
-        this.camera.updateProjectionMatrix();
-      }
-    } else if (Math.abs(this.camera.fov - this.battleBaseFov) > 0.03) {
-      this.camera.fov = this.battleBaseFov;
-      this.camera.updateProjectionMatrix();
-    }
-
     this.applyBattleTransform();
 
     if (this.shakeTimer > 0) {
       this.shakeTimer = Math.max(0, this.shakeTimer - dt);
       const decay = (this.shakeTimer / this.shakeDuration) * this.shakeStrength;
-      const osc = Math.sin(this.shakeTimer * 68.0);
-      this.camera.position.x += (Math.random() - 0.5) * decay + this.shakeDir.x * osc * decay * 0.6;
-      this.camera.position.y += (Math.random() - 0.5) * decay + this.shakeDir.y * osc * decay * 0.35;
-      this.camera.position.z += this.shakeDir.z * osc * decay * 0.6;
+      this.camera.position.x += (Math.random() - 0.5) * decay;
+      this.camera.position.y += (Math.random() - 0.5) * decay;
     }
   }
 

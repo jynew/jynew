@@ -28,7 +28,7 @@ import {
   SystemModal,
   TeamModal,
 } from './GameModals';
-import type { BoatPromptInfo, EnginePerfStats } from '../../engine/core/types';
+import type { BoatPromptInfo } from '../../engine/core/types';
 
 interface FloatingPopup {
   id: string;
@@ -49,7 +49,7 @@ export const GamePlayView: React.FC = () => {
     dialogue,
     activeShopId,
     ending,
-    isEventRunning,
+    isEventBlockingInput,
     cutsceneWaitActive,
     cutsceneQueue,
     battleUi,
@@ -57,10 +57,6 @@ export const GamePlayView: React.FC = () => {
     pendingVfx,
     lastMovePath,
     graphicsQuality,
-    visualStyle,
-    frameRateMode,
-    drsEnabled,
-    showPerfHud,
     viewportMode,
     screenDark,
     screenVignette,
@@ -97,7 +93,6 @@ export const GamePlayView: React.FC = () => {
   } | null>(null);
   const [hoverCell, setHoverCell] = useState<GridCoord | null>(null);
   const [boatPrompt, setBoatPrompt] = useState<BoatPromptInfo | null>(null);
-  const [perfStats, setPerfStats] = useState<EnginePerfStats | null>(null);
   const [modal, setModal] = useState<'none' | 'team' | 'bag' | 'system' | 'useitem' | 'map'>('none');
   const [mapQuery, setMapQuery] = useState('');
   const [sceneLoading, setSceneLoading] = useState<{ loading: boolean; name?: string }>({
@@ -203,7 +198,12 @@ export const GamePlayView: React.FC = () => {
         }
         void callbacksRef.current.interactWithTarget(target);
       },
-      onTriggerEnter: (trigId) => void callbacksRef.current.triggerSceneEventById(trigId),
+      onTriggerEnter: (trigId) => {
+        const st = useGameStore.getState();
+        if (!st.runtime || st.isEventRunning || st.battle) return false;
+        void callbacksRef.current.triggerSceneEventById(trigId);
+        return true;
+      },
       onBattleCellHover: (coord) => setHoverCell(coord),
       onBattleCellClick: (coord) => {
         const st = useGameStore.getState();
@@ -226,9 +226,6 @@ export const GamePlayView: React.FC = () => {
       },
       onBattleRightClick: () => callbacksRef.current.handleBattleCancelOrUndo(),
       onScreenLabels: (next) => setLabels(next),
-      onPerfStats: (stats) => {
-        if (useGameStore.getState().showPerfHud) setPerfStats(stats);
-      },
       onSceneLoading: (loading, sceneName) => {
         setSceneLoading({ loading, name: sceneName });
         if (!loading) {
@@ -244,12 +241,8 @@ export const GamePlayView: React.FC = () => {
     });
 
     rendererRef.current = renderer;
-    const initSt = useGameStore.getState();
-    renderer.setGraphicsQuality(initSt.graphicsQuality);
-    renderer.setVisualStyle(initSt.visualStyle);
-    renderer.setFrameRateMode(initSt.frameRateMode);
-    renderer.setDrsEnabled(initSt.drsEnabled);
-    renderer.setViewportMode(initSt.viewportMode);
+    renderer.setGraphicsQuality(useGameStore.getState().graphicsQuality);
+    renderer.setViewportMode(useGameStore.getState().viewportMode);
     return () => {
       renderer.dispose();
       rendererRef.current = null;
@@ -259,22 +252,6 @@ export const GamePlayView: React.FC = () => {
   useEffect(() => {
     rendererRef.current?.setGraphicsQuality(graphicsQuality);
   }, [graphicsQuality]);
-
-  useEffect(() => {
-    rendererRef.current?.setVisualStyle(visualStyle);
-  }, [visualStyle]);
-
-  useEffect(() => {
-    rendererRef.current?.setFrameRateMode(frameRateMode);
-  }, [frameRateMode]);
-
-  useEffect(() => {
-    rendererRef.current?.setDrsEnabled(drsEnabled);
-  }, [drsEnabled]);
-
-  useEffect(() => {
-    if (!showPerfHud) setPerfStats(null);
-  }, [showPerfHud]);
 
   useEffect(() => {
     rendererRef.current?.setViewportMode(viewportMode);
@@ -305,13 +282,18 @@ export const GamePlayView: React.FC = () => {
   );
   const showLoadingCurtain = sceneLoading.loading || needsBattleCurtain || needsSceneCurtain;
 
-  // Block background 3D exploration input while loading or any modal/dialogue/shop/ending/event runs
+  // Block background 3D exploration input while loading or any modal/dialogue/shop/ending/blocking event runs
   useEffect(() => {
     const blocked = Boolean(
-      showLoadingCurtain || dialogue || activeShopId || ending || modal !== 'none' || isEventRunning
+      showLoadingCurtain ||
+        dialogue ||
+        activeShopId ||
+        ending ||
+        modal !== 'none' ||
+        isEventBlockingInput
     );
     rendererRef.current?.setInputBlocked(blocked);
-  }, [showLoadingCurtain, dialogue, activeShopId, ending, modal, isEventRunning]);
+  }, [showLoadingCurtain, dialogue, activeShopId, ending, modal, isEventBlockingInput]);
 
   useEffect(() => {
     const renderer = rendererRef.current;
@@ -400,7 +382,7 @@ export const GamePlayView: React.FC = () => {
         return;
       }
 
-      if (st.isEventRunning) return;
+      if (st.isEventBlockingInput) return;
 
       if ((e.key === ' ' || e.key === 'Enter') && boatPrompt && !nearTarget) {
         e.preventDefault();
@@ -790,7 +772,7 @@ export const GamePlayView: React.FC = () => {
       </div>
 
       {/* 1:1 MainUIPanel.prefab + InteractUIPanel.prefab (hidden during dialogue/shop/battle/cutscene) */}
-      {!battle && !dialogue && !activeShopId && !isEventRunning && (
+      {!battle && !dialogue && !activeShopId && !isEventBlockingInput && (
         <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between">
           {/* Top Bar matching MainUIPanel.prefab (flush Image-left & flush Image-right, only 侠客 / 背包 / 系统) */}
           <div className="flex items-start justify-between">
@@ -999,16 +981,6 @@ export const GamePlayView: React.FC = () => {
           </div>
         ))}
       </div>
-
-      {/* Optional live mobile/desktop performance monitor pill */}
-      {showPerfHud && perfStats && (
-        <div className="pointer-events-none fixed left-3 top-14 z-40 rounded border border-amber-400/35 bg-black/75 px-2.5 py-1 font-mono text-[11px] text-amber-200 backdrop-blur-sm">
-          <span className={perfStats.fps >= 58 ? 'text-emerald-300 font-bold' : 'text-amber-300 font-bold'}>
-            {perfStats.fps} FPS
-          </span>{' '}
-          ({perfStats.frameMs}ms) · DC {perfStats.drawCalls} · Tri {Math.round(perfStats.triangles / 1000)}k · DRS {Math.round(perfStats.drsScale * 100)}% · DPR {perfStats.dpr}
-        </div>
-      )}
 
       {/* Modals */}
       <DialogueModal />

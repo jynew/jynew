@@ -22,7 +22,6 @@ import type {
   GraphicsQuality,
   Jyx2SceneMeta,
   ScreenLabelItem,
-  VisualStyle,
 } from '../core/types';
 import { loadNativeCharacter } from '../character/CharacterAnimator';
 import {
@@ -40,20 +39,13 @@ interface PendingHitReaction {
   flashColor: number;
   playHitAnim: boolean;
   isFatal?: boolean;
-  isHeavy?: boolean;
-  impactDir?: THREE.Vector3;
 }
 
 interface GhostShadowClone {
   root: THREE.Object3D;
-  materials: THREE.Material[];
+  materials: THREE.MeshBasicMaterial[];
   age: number;
   duration: number;
-}
-
-export interface BattlePostCallbacks {
-  triggerShockwave?: (ndcX: number, ndcY: number, strength?: number, duration?: number) => void;
-  triggerChromaticPulse?: (strength?: number, duration?: number) => void;
 }
 
 interface BattleUnitEntry {
@@ -138,12 +130,11 @@ function getBlockTextures() {
 }
 
 /**
- * 1:1 Jyx2 BattleBlock shader using real block_blue/red/green.png textures,
- * enhanced with crisp glowing edge accents in nextgen_aa mode.
+ * 1:1 Jyx2 BattleBlock shader using real block_blue/red/green.png textures.
  * uState: 0 = hidden (raycast-pickable only), 1 = move (blue), 2 = castable (red),
  *         3 = affected AOE (green), 4 = hover highlight (gold-green).
  */
-function createTacticalTileMaterial(visualStyle: VisualStyle): THREE.ShaderMaterial {
+function createTacticalTileMaterial(): THREE.ShaderMaterial {
   const tex = getBlockTextures();
   return new THREE.ShaderMaterial({
     transparent: true,
@@ -158,7 +149,6 @@ function createTacticalTileMaterial(visualStyle: VisualStyle): THREE.ShaderMater
       uTexGreen: { value: tex.green },
       uState: { value: 0.0 },
       uTime: { value: 0.0 },
-      uVisualStyle: { value: visualStyle === 'nextgen_aa' ? 1.0 : 0.0 },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -173,40 +163,28 @@ function createTacticalTileMaterial(visualStyle: VisualStyle): THREE.ShaderMater
       uniform sampler2D uTexGreen;
       uniform float uState;
       uniform float uTime;
-      uniform float uVisualStyle;
       varying vec2 vUv;
       void main() {
         if (uState < 0.5) discard;
         vec4 s;
-        vec3 accent = vec3(0.45, 0.85, 1.0);
         float pulse = 0.88 + 0.12 * sin(uTime * 4.2);
         float alphaMul = 0.72;
         if (uState < 1.5) {
           s = texture2D(uTexBlue, vUv);
           s.rgb = mix(s.rgb, vec3(0.55, 0.90, 1.0), 0.28);
-          accent = vec3(0.42, 0.88, 1.0);
           alphaMul = 0.66;
         } else if (uState < 2.5) {
           s = texture2D(uTexRed, vUv);
           s.rgb = mix(s.rgb, vec3(1.0, 0.34, 0.24), 0.24);
-          accent = vec3(1.0, 0.42, 0.30);
           alphaMul = 0.72;
         } else {
           s = texture2D(uTexGreen, vUv);
-          accent = vec3(0.45, 1.0, 0.65);
           alphaMul = 0.82;
           if (uState > 3.5) {
             s.rgb = mix(s.rgb, vec3(1.0, 0.92, 0.42), 0.45);
-            accent = vec3(1.0, 0.92, 0.45);
             pulse = 0.96 + 0.14 * sin(uTime * 6.0);
-            alphaMul = 0.92;
+            alphaMul = 0.90;
           }
-        }
-        if (uVisualStyle > 0.5) {
-          vec2 edge = min(vUv, 1.0 - vUv);
-          float border = smoothstep(0.09, 0.015, min(edge.x, edge.y));
-          float corner = smoothstep(0.24, 0.06, max(edge.x, edge.y)) * border;
-          s.rgb += accent * (border * 0.45 + corner * 0.7);
         }
         float a = s.a * alphaMul * pulse;
         if (a < 0.03) discard;
@@ -216,48 +194,9 @@ function createTacticalTileMaterial(visualStyle: VisualStyle): THREE.ShaderMater
   });
 }
 
-function createFresnelGhostMaterial(color: THREE.Color): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    uniforms: {
-      uColor: { value: color.clone().multiplyScalar(1.65) },
-      uProgress: { value: 0.0 },
-    },
-    vertexShader: /* glsl */ `
-      varying vec3 vNormalW;
-      varying vec3 vWorldPos;
-      void main() {
-        vNormalW = normalize(mat3(modelMatrix) * normal);
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uColor;
-      uniform float uProgress;
-      varying vec3 vNormalW;
-      varying vec3 vWorldPos;
-      void main() {
-        vec3 V = normalize(cameraPosition - vWorldPos);
-        float ndv = clamp(abs(dot(normalize(vNormalW), V)), 0.0, 1.0);
-        float rim = pow(1.0 - ndv, 2.2);
-        float noiseMask = fract(sin(dot(floor(vWorldPos.xz * 18.0 + vWorldPos.y * 12.0), vec2(12.9898, 78.233))) * 43758.5453);
-        float dissolve = step(uProgress * 0.85, noiseMask + rim * 0.5);
-        float alpha = (0.14 + rim * 0.82) * (1.0 - uProgress) * dissolve;
-        if (alpha < 0.02) discard;
-        gl_FragColor = vec4(uColor * (0.8 + rim * 0.9), alpha);
-      }
-    `,
-  });
-}
-
 export class BattleStageRenderer {
   public readonly battleGroup = new THREE.Group();
   private readonly backdropGroup = new THREE.Group();
-  private readonly vfxGroup = new THREE.Group();
   private readonly vfx: MartialArtsVfxEngine;
   private readonly backdropMatAnims = createMaterialAnimationContext();
 
@@ -283,37 +222,19 @@ export class BattleStageRenderer {
   private pendingUnitLoads = new Set<Promise<void>>();
   private floorRaycaster = new THREE.Raycaster();
   private cameraRig: CameraRig;
-  private postCallbacks?: BattlePostCallbacks;
-  private hitstopTimer = 0;
-  private slowMoTimer = 0;
-  private slowMoScale = 1.0;
-  private readonly tmpProjPos = new THREE.Vector3();
   private quality: GraphicsQuality = 'extreme';
-  private visualStyle: VisualStyle = 'nextgen_aa';
 
-  constructor(cameraRig: CameraRig, postCallbacks?: BattlePostCallbacks, isMobile = false) {
+  constructor(cameraRig: CameraRig) {
     this.cameraRig = cameraRig;
-    this.postCallbacks = postCallbacks;
     this.battleGroup.name = 'NativeBattleStage';
     this.battleGroup.visible = false;
     this.backdropGroup.name = 'BattleBackdrop';
     this.battleGroup.add(this.backdropGroup);
-    this.vfxGroup.name = 'BattleVfxGroup';
-    this.battleGroup.add(this.vfxGroup);
-    this.vfx = new MartialArtsVfxEngine(this.vfxGroup, isMobile);
+    this.vfx = new MartialArtsVfxEngine(this.battleGroup);
   }
 
   public setQuality(q: GraphicsQuality): void {
     this.quality = q;
-  }
-
-  public setVisualStyle(style: VisualStyle): void {
-    this.visualStyle = style;
-    const val = style === 'nextgen_aa' ? 1.0 : 0.0;
-    for (const mesh of this.tiles.values()) {
-      const mat = mesh.material as THREE.ShaderMaterial;
-      if (mat.uniforms?.uVisualStyle) mat.uniforms.uVisualStyle.value = val;
-    }
   }
 
   public setBattleSpeed(speed: 1 | 2): void {
@@ -422,8 +343,7 @@ export class BattleStageRenderer {
         defaultShader: 'static',
         terrainSplat: meta?.terrainSplat,
         maxAnisotropy: aniso,
-        enableOutlines: this.visualStyle === 'classic' && this.quality !== 'low',
-        visualStyle: this.visualStyle,
+        enableOutlines: this.quality !== 'low',
         onShaderCreated: (_mat, refs) => {
           if (refs.uTime && refs.uWindStrength) {
             this.backdropMatAnims.windMaterials.push({
@@ -433,13 +353,10 @@ export class BattleStageRenderer {
           } else if (refs.uTime) {
             this.backdropMatAnims.timeMaterials.push({ uTime: refs.uTime });
           }
-          if (refs.uSunDir) {
-            this.backdropMatAnims.sunMaterials.push({ uSunDir: refs.uSunDir });
-          }
         },
       });
       if (terrainMesh && meta?.terrainSplat) {
-        upgradeTerrainMaterial(terrainMesh, meta.terrainSplat, false, this.visualStyle);
+        upgradeTerrainMaterial(terrainMesh, meta.terrainSplat);
       }
 
       // 1:1 BattleboxDataset: keep real GLB world origin when using real battleCells;
@@ -579,7 +496,7 @@ export class BattleStageRenderer {
         for (let c = 0; c < state.grid.cols; c++) {
           const coord = { col: c, row: r };
           if (isCellBlocked(state.grid, coord)) continue;
-          const mat = createTacticalTileMaterial(this.visualStyle);
+          const mat = createTacticalTileMaterial();
           const mesh = new THREE.Mesh(tileGeo, mat);
           mesh.rotation.x = -Math.PI / 2;
           mesh.renderOrder = 4;
@@ -649,13 +566,7 @@ export class BattleStageRenderer {
         if (charGltf) {
           const targetEntry = entry;
           const bId = state.battleId;
-          const isPlayerHero = unit.role.characterId === '0' || unit.role.modelStyle === 'hero';
-          const isSwordStyle = unit.role.weaponId ? /jian|sword|dao|blade/i.test(unit.role.weaponId) : false;
-          const loadPromise = loadNativeCharacter(charGltf, ringColor, {
-            visualStyle: this.visualStyle,
-            attachHeroGear: this.visualStyle === 'nextgen_aa' && (isPlayerHero || unit.team === 'player'),
-            startWeaponDrawn: isSwordStyle,
-          })
+          const loadPromise = loadNativeCharacter(charGltf, ringColor)
             .then((handle) => {
               if (this.state?.battleId !== bId) return;
               targetEntry.rig.group.clear();
@@ -819,24 +730,15 @@ export class BattleStageRenderer {
         );
       }
       attacker.lungeTimer = this.battleSpeed === 2 ? 0.14 : 0.22;
-      const isSwordCast =
-        req.category === 'yujian' ||
-        req.category === 'shuadao' ||
-        req.style === 'slash' ||
-        req.style === 'sword_rain' ||
-        req.style === 'flame';
-      attacker.gltf?.setWeaponDrawn?.(isSwordCast);
-      const clip = isSwordCast
-        ? 'sword_attack'
-        : req.category === 'anqi' || req.style === 'anqi'
-          ? 'anqi'
-          : req.style === 'golden_heal' || req.style === 'heal'
-            ? 'use_item'
-            : 'attack';
-      attacker.gltf?.play(clip, true, () => {
-        if (!isSwordCast) attacker.gltf?.setWeaponDrawn?.(false);
-        attacker.gltf?.play('battle_idle');
-      });
+      const clip =
+        req.category === 'yujian' || req.category === 'shuadao' || req.style === 'slash' || req.style === 'sword_rain'
+          ? 'sword_attack'
+          : req.category === 'anqi' || req.style === 'anqi'
+            ? 'anqi'
+            : req.style === 'golden_heal' || req.style === 'heal'
+              ? 'use_item'
+              : 'attack';
+      attacker.gltf?.play(clip, true, () => attacker.gltf?.play('battle_idle'));
 
       // GhostShadow translucent afterimage clones matching jyx2 Jyx2SkillDisplayAsset.IsGhostShadowOn
       if (req.isGhostShadowOn) {
@@ -845,22 +747,19 @@ export class BattleStageRenderer {
           ? center.clone().sub(attacker.rig.group.position).setY(0).normalize()
           : new THREE.Vector3(Math.sin(attacker.rig.group.rotation.y), 0, Math.cos(attacker.rig.group.rotation.y));
         const sourceRoot = attacker.gltf?.modelRoot ?? attacker.rig.group;
-        const isNextGen = this.visualStyle === 'nextgen_aa';
         for (let k = 1; k <= 3; k++) {
           const cloneRoot = new THREE.Group();
-          const ghostMats: THREE.Material[] = [];
+          const ghostMats: THREE.MeshBasicMaterial[] = [];
           sourceRoot.traverse((child) => {
             const m = child as THREE.Mesh;
             if (!m.isMesh || !m.geometry || m.userData?.isJyx2Outline) return;
-            const gm = isNextGen
-              ? createFresnelGhostMaterial(ghostColor)
-              : new THREE.MeshBasicMaterial({
-                  color: ghostColor,
-                  transparent: true,
-                  opacity: 0.42 - k * 0.08,
-                  blending: THREE.AdditiveBlending,
-                  depthWrite: false,
-                });
+            const gm = new THREE.MeshBasicMaterial({
+              color: ghostColor,
+              transparent: true,
+              opacity: 0.42 - k * 0.08,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            });
             ghostMats.push(gm);
             const gMesh = new THREE.Mesh(m.geometry, gm);
             m.updateWorldMatrix(true, false);
@@ -873,7 +772,7 @@ export class BattleStageRenderer {
             root: cloneRoot,
             materials: ghostMats,
             age: -(k - 1) * 0.045,
-            duration: 0.44,
+            duration: 0.42,
           });
         }
       }
@@ -881,13 +780,6 @@ export class BattleStageRenderer {
 
     // Schedule delayed target hit-flash + BeHit reaction aligned with VFX strike timing
     const isHarmful = req.style !== 'golden_heal' && req.style !== 'heal';
-    const isHeavySkill =
-      req.style === 'palm' ||
-      req.style === 'neigong' ||
-      req.style === 'flame' ||
-      req.style === 'sword_rain' ||
-      req.style === 'frost' ||
-      req.style === 'beam';
     const baseDelay = this.battleSpeed === 2 ? 0.13 : 0.24;
     const impactDelay = req.behitDelayMs !== undefined ? Math.max(0.06, req.behitDelayMs / 1000) : baseDelay;
     if (isHarmful) {
@@ -895,29 +787,20 @@ export class BattleStageRenderer {
         if (req.cells.some((c) => c.col === u.col && c.row === u.row)) {
           const targetEntry = this.units.get(u.unitId);
           if (targetEntry && targetEntry !== attacker && (targetEntry.alive || targetEntry.pendingDeath || targetEntry.deathTimer > 0)) {
-            const dir = attacker
-              ? targetEntry.rig.group.position.clone().sub(attacker.rig.group.position).setY(0).normalize()
-              : undefined;
             targetEntry.pendingHits.push({
               timer: impactDelay,
               flashColor: req.style === 'poison_mist' ? 0xc084fc : 0xfff0c0,
               playHitAnim: u.alive,
               isFatal: !u.alive && targetEntry.pendingDeath,
-              isHeavy: isHeavySkill,
-              impactDir: dir,
             });
           }
         }
       }
       if (center) this.cameraRig.focusBattleSlightly(center);
-      this.cameraRig.shake(0.2, 0.18);
+      this.cameraRig.shake(0.22, 0.2);
     }
 
-    this.vfx.spawn(req.style, targets, fromWorld, this.state.grid.cellSize, {
-      visualStyle: this.visualStyle,
-      attackerHandle: attacker?.gltf,
-      isCritical: isHeavySkill,
-    });
+    this.vfx.spawn(req.style, targets, fromWorld, this.state.grid.cellSize);
   }
 
   public projectGridCell(
@@ -969,24 +852,6 @@ export class BattleStageRenderer {
   }
 
   public update(dt: number, elapsed: number): void {
-    // Next-Gen combat feel: brief impact hitstop (45-65ms) + finisher slow-mo (0.32x)
-    let simDt = dt;
-    let vfxDt = dt;
-    if (this.visualStyle === 'nextgen_aa') {
-      if (this.hitstopTimer > 0) {
-        this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
-        simDt = dt * 0.08;
-        vfxDt = dt * 0.35;
-      } else if (this.slowMoTimer > 0) {
-        this.slowMoTimer = Math.max(0, this.slowMoTimer - dt);
-        simDt = dt * this.slowMoScale;
-        vfxDt = dt * this.slowMoScale;
-      }
-    } else {
-      this.hitstopTimer = 0;
-      this.slowMoTimer = 0;
-    }
-
     for (const mesh of this.tiles.values()) {
       const mat = mesh.material as THREE.ShaderMaterial;
       if (mat.uniforms?.uTime) mat.uniforms.uTime.value = elapsed;
@@ -1002,35 +867,13 @@ export class BattleStageRenderer {
       let playedImpactSfx = false;
       for (let i = entry.pendingHits.length - 1; i >= 0; i--) {
         const hit = entry.pendingHits[i];
-        hit.timer -= simDt;
+        hit.timer -= dt;
         if (hit.timer <= 0) {
           entry.gltf?.triggerHitFlash(hit.flashColor, 0.28);
           entry.displayedHpPct = entry.hpPct;
           if (!playedImpactSfx) {
             playedImpactSfx = true;
             audioEngine.playClip('behit.wav');
-          }
-          if (this.visualStyle === 'nextgen_aa') {
-            this.tmpProjPos.copy(entry.rig.group.position).setY(entry.rig.group.position.y + 1.15);
-            this.tmpProjPos.project(this.cameraRig.camera);
-            const speedMult = this.battleSpeed === 2 ? 0.55 : 1.0;
-            if (hit.isFatal) {
-              this.hitstopTimer = Math.max(this.hitstopTimer, 0.062 * speedMult);
-              this.slowMoTimer = Math.max(this.slowMoTimer, 0.35 * speedMult);
-              this.slowMoScale = 0.32;
-              this.cameraRig.punchBattleFov(-7, 0.45);
-              this.cameraRig.shake(0.36, 0.28, hit.impactDir);
-              this.postCallbacks?.triggerShockwave?.(this.tmpProjPos.x, this.tmpProjPos.y, 0.032, 0.36);
-              this.postCallbacks?.triggerChromaticPulse?.(0.0058, 0.22);
-            } else if (hit.isHeavy) {
-              this.hitstopTimer = Math.max(this.hitstopTimer, 0.048 * speedMult);
-              this.cameraRig.shake(0.26, 0.22, hit.impactDir);
-              this.postCallbacks?.triggerShockwave?.(this.tmpProjPos.x, this.tmpProjPos.y, 0.022, 0.28);
-              this.postCallbacks?.triggerChromaticPulse?.(0.0038, 0.16);
-            } else {
-              this.hitstopTimer = Math.max(this.hitstopTimer, 0.032 * speedMult);
-              this.cameraRig.shake(0.16, 0.16, hit.impactDir);
-            }
           }
           if (!entry.alive && entry.pendingDeath) {
             entry.pendingDeath = false;
@@ -1046,29 +889,29 @@ export class BattleStageRenderer {
         entry.displayedHpPct = THREE.MathUtils.lerp(
           entry.displayedHpPct,
           entry.hpPct,
-          Math.min(1, simDt * 14)
+          Math.min(1, dt * 14)
         );
       }
 
       // Let dying units complete their collapse animation before hiding (with 0.5s poison fallback)
       if (!entry.alive) {
         if (entry.pendingDeath && entry.pendingHits.length === 0) {
-          entry.poisonDeathDelay -= simDt;
+          entry.poisonDeathDelay -= dt;
           if (entry.poisonDeathDelay <= 0) {
             entry.pendingDeath = false;
             entry.displayedHpPct = entry.hpPct;
             entry.gltf?.play('die', true, undefined, { clampWhenFinished: true, forceRestart: true });
           }
         }
-        entry.deathTimer = Math.max(0, entry.deathTimer - simDt);
-        entry.gltf?.update(simDt);
+        entry.deathTimer = Math.max(0, entry.deathTimer - dt);
+        entry.gltf?.update(dt);
         if (!entry.pendingDeath && entry.deathTimer <= 0) {
           entry.rig.group.visible = false;
         }
         continue;
       }
 
-      entry.gltf?.update(simDt);
+      entry.gltf?.update(dt);
 
       if (entry.moveQueue.length > 0 && entry.lungeTimer <= 0) {
         const nextWp = entry.moveQueue[0];
@@ -1076,13 +919,13 @@ export class BattleStageRenderer {
         const dz = nextWp.z - entry.rig.group.position.z;
         const dist = Math.hypot(dx, dz);
         if (dist > 0.07) {
-          const step = Math.min(dist, simDt * moveSpeed);
+          const step = Math.min(dist, dt * moveSpeed);
           entry.rig.group.position.x += (dx / dist) * step;
           entry.rig.group.position.z += (dz / dist) * step;
           entry.rig.group.position.y = THREE.MathUtils.lerp(
             entry.rig.group.position.y,
             nextWp.y,
-            Math.min(1, simDt * 14)
+            Math.min(1, dt * 14)
           );
           entry.rig.group.rotation.y = Math.atan2(dx, dz);
           if (entry.active) {
@@ -1109,7 +952,7 @@ export class BattleStageRenderer {
       const desired = entry.targetPos.clone();
       if (entry.lungeTimer > 0) {
         const lungeDur = this.battleSpeed === 2 ? 0.14 : 0.22;
-        entry.lungeTimer = Math.max(0, entry.lungeTimer - simDt);
+        entry.lungeTimer = Math.max(0, entry.lungeTimer - dt);
         const f = Math.sin((entry.lungeTimer / lungeDur) * Math.PI) * 0.36;
         desired.x += Math.sin(entry.rig.group.rotation.y) * f;
         desired.z += Math.cos(entry.rig.group.rotation.y) * f;
@@ -1117,7 +960,7 @@ export class BattleStageRenderer {
 
       const dist = entry.rig.group.position.distanceTo(desired);
       if (dist > 0.06 && entry.lungeTimer <= 0) {
-        entry.rig.group.position.lerp(desired, Math.min(1, simDt * moveSpeed * 1.4));
+        entry.rig.group.position.lerp(desired, Math.min(1, dt * moveSpeed * 1.4));
         if (entry.gltf) {
           entry.gltf.play('run');
         } else {
@@ -1127,7 +970,7 @@ export class BattleStageRenderer {
         }
       } else {
         if (entry.lungeTimer > 0) {
-          entry.rig.group.position.lerp(desired, Math.min(1, simDt * 20));
+          entry.rig.group.position.lerp(desired, Math.min(1, dt * 20));
         } else if (entry.gltf && (entry.gltf.currentAnim === 'walk' || entry.gltf.currentAnim === 'run')) {
           entry.gltf.play('battle_idle');
         } else {
@@ -1156,16 +999,12 @@ export class BattleStageRenderer {
     // Advance GhostShadow clones
     for (let i = this.ghostShadows.length - 1; i >= 0; i--) {
       const gs = this.ghostShadows[i];
-      gs.age += vfxDt;
+      gs.age += dt;
       if (gs.age < 0) continue;
       const frac = Math.min(1, gs.age / gs.duration);
       const fade = Math.max(0, 1 - frac);
       for (const gm of gs.materials) {
-        if (gm instanceof THREE.ShaderMaterial && gm.uniforms?.uProgress) {
-          gm.uniforms.uProgress.value = frac;
-        } else if (gm instanceof THREE.MeshBasicMaterial) {
-          gm.opacity = 0.36 * fade;
-        }
+        gm.opacity = 0.36 * fade;
       }
       if (frac >= 1) {
         this.battleGroup.remove(gs.root);
@@ -1174,7 +1013,7 @@ export class BattleStageRenderer {
       }
     }
 
-    this.vfx.update(vfxDt);
+    this.vfx.update(dt);
     this.backdropMatAnims.update(elapsed, 0.35);
   }
 
@@ -1208,9 +1047,8 @@ export class BattleStageRenderer {
       for (const gm of gs.materials) gm.dispose();
     }
     this.ghostShadows = [];
-    this.vfx.clear();
     for (const child of [...this.battleGroup.children]) {
-      if (child !== this.backdropGroup && child !== this.vfxGroup) {
+      if (child !== this.backdropGroup) {
         this.battleGroup.remove(child);
         disposeObjectSubtree(child);
       }

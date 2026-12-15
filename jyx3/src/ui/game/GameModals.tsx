@@ -1165,17 +1165,9 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     saves,
     audioMuted,
     graphicsQuality,
-    visualStyle,
-    frameRateMode,
-    drsEnabled,
-    showPerfHud,
     viewportMode,
     toggleAudio,
     setGraphicsQuality,
-    setVisualStyle,
-    setFrameRateMode,
-    setDrsEnabled,
-    setShowPerfHud,
     setViewportMode,
     saveToSlot,
     loadFromSave,
@@ -1317,14 +1309,14 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
       )}
 
       {view === 'settings' && (
-        <div className="jyx2-frame max-h-[88vh] w-full max-w-lg overflow-y-auto overflow-x-hidden p-5">
-          <div className="flex items-center justify-between border-b border-white/15 pb-2.5">
+        <div className="jyx2-frame w-full max-w-md p-6">
+          <div className="flex items-center justify-between border-b border-white/15 pb-3">
             <h2 className="jyx2-font text-2xl text-[#FF9610]">游戏设置</h2>
             <button onClick={() => setView('menu')} className="jyx2-btn px-4 py-1 text-base">
               返回
             </button>
           </div>
-          <div className="mt-3.5 space-y-2.5">
+          <div className="mt-5 space-y-4">
             <div className="flex items-center justify-between">
               <span className="jyx2-font text-lg text-white">音频开关</span>
               <button
@@ -1334,73 +1326,6 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 {audioMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
                 <span>{audioMuted ? '已静音' : '开启中'}</span>
               </button>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="jyx2-font text-lg text-white">画面风格</span>
-              <div className="flex gap-1.5">
-                {(
-                  [
-                    ['nextgen_aa', '次世代 AA'],
-                    ['classic', '经典复刻'],
-                  ] as const
-                ).map(([val, lbl]) => (
-                  <button
-                    key={val}
-                    onClick={() => setVisualStyle(val)}
-                    className={`px-3 py-1 text-sm ${
-                      visualStyle === val
-                        ? 'jyx2-frame-active jyx2-font text-[#EFCB28]'
-                        : 'jyx2-btn'
-                    }`}
-                  >
-                    {lbl}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="jyx2-font text-lg text-white">帧率模式</span>
-              <div className="flex gap-1.5">
-                {(
-                  [
-                    ['steady60', '60fps 稳帧'],
-                    ['high_refresh', '高刷极速 90+'],
-                  ] as const
-                ).map(([val, lbl]) => (
-                  <button
-                    key={val}
-                    onClick={() => setFrameRateMode(val)}
-                    className={`px-3 py-1 text-sm ${
-                      frameRateMode === val
-                        ? 'jyx2-frame-active jyx2-font text-[#EFCB28]'
-                        : 'jyx2-btn'
-                    }`}
-                  >
-                    {lbl}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="jyx2-font text-lg text-white">动态分辨率 / 监控</span>
-              <div className="flex gap-1.5">
-                <button
-                  onClick={() => setDrsEnabled(!drsEnabled)}
-                  className={`px-2.5 py-1 text-xs ${
-                    drsEnabled ? 'jyx2-frame-active jyx2-font text-[#EFCB28]' : 'jyx2-btn'
-                  }`}
-                >
-                  DRS {drsEnabled ? '开' : '关'}
-                </button>
-                <button
-                  onClick={() => setShowPerfHud(!showPerfHud)}
-                  className={`px-2.5 py-1 text-xs ${
-                    showPerfHud ? 'jyx2-frame-active jyx2-font text-[#EFCB28]' : 'jyx2-btn'
-                  }`}
-                >
-                  帧率浮层 {showPerfHud ? '显' : '隐'}
-                </button>
-              </div>
             </div>
             <div className="flex items-center justify-between">
               <span className="jyx2-font text-lg text-white">画面品质</span>

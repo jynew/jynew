@@ -1,6 +1,5 @@
 import * as THREE from 'three';
-import { initAssetLoaders } from './AssetCache';
-import type { EnginePerfStats, FrameRateMode, GraphicsQuality, VisualStyle } from './types';
+import type { FrameRateMode, GraphicsQuality } from './types';
 
 export function detectMobileBrowser(): boolean {
   if (typeof navigator === 'undefined' || typeof window === 'undefined') return false;
@@ -30,7 +29,6 @@ export function computeBasePixelRatio(
     if (quality === 'medium') return Math.min(dpr, 1.0);
     return Math.min(dpr, 1.18);
   }
-  // Mobile steady60 (e.g. Redmi K80 2K 120Hz): crisp 900p-1080p equivalent without burning 2K+ fill rate
   if (quality === 'low') return Math.min(dpr, 1.0);
   if (quality === 'medium') return Math.min(dpr, 1.25);
   return Math.min(dpr, 1.5);
@@ -41,7 +39,6 @@ export const DRS_MAX_SCALE = 1.0;
 
 /**
  * Pure step helper for Dynamic Resolution Scaling (DRS).
- * Steps resolution down cleanly under sustained frame budget pressure, and recovers slowly when headroom returns.
  */
 export function computeNextDrsScale(
   currentScale: number,
@@ -60,7 +57,7 @@ export function computeNextDrsScale(
 
 /**
  * Owns core WebGLRenderer, Scene, PerspectiveCamera, Clock, PMREMGenerator,
- * Adaptive DRS, VisualStyle & FrameRateMode state.
+ * Adaptive DRS & viewport resizing. Kept thin so rendering passes live separately.
  */
 export class EngineCore {
   public readonly container: HTMLElement;
@@ -72,7 +69,6 @@ export class EngineCore {
 
   private readonly mobileFlag: boolean;
   private quality: GraphicsQuality;
-  private visualStyle: VisualStyle = 'nextgen_aa';
   private frameRateMode: FrameRateMode = 'steady60';
   private drsEnabled = true;
   private drsScale = 1.0;
@@ -98,20 +94,18 @@ export class EngineCore {
     const h = Math.max(1, container.clientHeight);
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: false, // PostProcessingPipeline FXAA / hardware AA handles smoothing without MSAA resolve stalls
+      antialias: true,
       powerPreference: 'high-performance',
     });
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(this.computeEffectivePixelRatio());
     this.renderer.toneMapping =
-      quality === 'low' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+      quality === 'low' ? THREE.NeutralToneMapping : THREE.NoToneMapping;
     this.renderer.toneMappingExposure = this.exposure;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = quality !== 'low';
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
-
-    initAssetLoaders(this.renderer);
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(50, w / h, 0.25, 2400);
@@ -129,23 +123,8 @@ export class EngineCore {
     return this.mobileFlag;
   }
 
-  public computeEffectivePixelRatio(): number {
-    const base = computeBasePixelRatio(this.quality, this.mobileFlag, this.frameRateMode);
-    const scale = this.drsEnabled ? this.drsScale : 1.0;
-    return Math.max(0.65, base * scale);
-  }
-
   public getQuality(): GraphicsQuality {
     return this.quality;
-  }
-
-  public getVisualStyle(): VisualStyle {
-    return this.visualStyle;
-  }
-
-  public setVisualStyle(style: VisualStyle): void {
-    this.visualStyle = style;
-    this.applyRendererToneMapping();
   }
 
   public getFrameRateMode(): FrameRateMode {
@@ -156,48 +135,26 @@ export class EngineCore {
     if (this.frameRateMode === mode) return;
     this.frameRateMode = mode;
     this.drsScale = 1.0;
-    this.cooldownFrames = 30;
+    this.frameTimeWindow = [];
+    this.frameWindowSum = 0;
+    this.cooldownFrames = 0;
     this.lowLoadStreak = 0;
     this.applyPixelRatioAndResize();
   }
 
-  public isDrsEnabled(): boolean {
-    return this.drsEnabled;
-  }
-
   public setDrsEnabled(enabled: boolean): void {
+    if (this.drsEnabled === enabled) return;
     this.drsEnabled = enabled;
-    if (!enabled) this.drsScale = 1.0;
-    this.applyPixelRatioAndResize();
-  }
-
-  public getDrsScale(): number {
-    return this.drsScale;
-  }
-
-  public getMaxAnisotropy(): number {
-    const hw = this.renderer.capabilities.getMaxAnisotropy();
-    if (this.mobileFlag) {
-      if (this.quality === 'low') return 1;
-      if (this.frameRateMode === 'high_refresh') return Math.min(2, hw);
-      return Math.min(4, hw);
+    if (!enabled) {
+      this.drsScale = 1.0;
+      this.applyPixelRatioAndResize();
     }
-    if (this.quality === 'extreme') return Math.min(16, hw);
-    if (this.quality === 'high') return Math.min(8, hw);
-    if (this.quality === 'medium') return Math.min(4, hw);
-    return 1;
   }
 
-  private applyRendererToneMapping(): void {
-    if (this.quality === 'low') {
-      this.renderer.toneMapping =
-        this.visualStyle === 'nextgen_aa'
-          ? THREE.ACESFilmicToneMapping
-          : THREE.NeutralToneMapping;
-    } else {
-      // High/medium/extreme run final tone mapping inside PostProcessingPipeline
-      this.renderer.toneMapping = THREE.NoToneMapping;
-    }
+  private computeEffectivePixelRatio(): number {
+    const base = computeBasePixelRatio(this.quality, this.mobileFlag, this.frameRateMode);
+    if (!this.drsEnabled || this.quality === 'low') return base;
+    return Math.max(0.65, Number((base * this.drsScale).toFixed(3)));
   }
 
   private applyPixelRatioAndResize(): void {
@@ -205,49 +162,23 @@ export class EngineCore {
     this.onResize();
   }
 
+  public getMaxAnisotropy(): number {
+    const hw = this.renderer.capabilities.getMaxAnisotropy();
+    if (this.quality === 'extreme') return Math.min(16, hw);
+    if (this.quality === 'high') return Math.min(8, hw);
+    if (this.quality === 'medium') return Math.min(4, hw);
+    return 1;
+  }
+
   public setQuality(quality: GraphicsQuality): void {
     this.quality = quality;
     this.drsScale = 1.0;
-    this.applyRendererToneMapping();
+    this.renderer.toneMapping =
+      quality === 'low' ? THREE.NeutralToneMapping : THREE.NoToneMapping;
     this.renderer.shadowMap.enabled = quality !== 'low';
     this.applyPixelRatioAndResize();
   }
 
-  public getExposure(): number {
-    return this.exposure;
-  }
-
-  public setExposure(exposure: number): void {
-    this.exposure = Math.max(0.5, Math.min(2.0, exposure));
-    this.renderer.toneMappingExposure = this.exposure;
-    for (const cb of this.exposureListeners) cb(this.exposure);
-  }
-
-  public onExposureCallback(cb: (exp: number) => void): () => void {
-    this.exposureListeners.push(cb);
-    return () => {
-      this.exposureListeners = this.exposureListeners.filter((x) => x !== cb);
-    };
-  }
-
-  public setEnvironmentTarget(rt: THREE.WebGLRenderTarget | null): void {
-    if (this.envRenderTarget && this.envRenderTarget !== rt) {
-      this.envRenderTarget.dispose();
-    }
-    this.envRenderTarget = rt;
-    this.scene.environment = rt ? rt.texture : null;
-  }
-
-  public onResizeCallback(cb: (w: number, h: number) => void): () => void {
-    this.resizeListeners.push(cb);
-    return () => {
-      this.resizeListeners = this.resizeListeners.filter((x) => x !== cb);
-    };
-  }
-
-  /**
-   * Tracks real RAF frame delta and dynamically adjusts resolution when enabled.
-   */
   public recordFrameTime(frameMs: number): void {
     const clamped = Math.max(1, Math.min(100, frameMs));
     this.frameTimeWindow.push(clamped);
@@ -290,19 +221,35 @@ export class EngineCore {
     }
   }
 
-  public getPerfStats(sceneStats?: { drawCalls: number; triangles: number }): EnginePerfStats {
-    const info = this.renderer.info;
-    return {
-      fps: Math.round(1000 / Math.max(1, this.avgFrameMs)),
-      frameMs: Number(this.avgFrameMs.toFixed(1)),
-      drawCalls: sceneStats ? sceneStats.drawCalls : info.render.calls,
-      triangles: sceneStats ? sceneStats.triangles : info.render.triangles,
-      geometries: info.memory.geometries,
-      textures: info.memory.textures,
-      drsScale: Number(this.drsScale.toFixed(2)),
-      dpr: Number(this.renderer.getPixelRatio().toFixed(2)),
-      visualStyle: this.visualStyle,
-      frameRateMode: this.frameRateMode,
+  public getExposure(): number {
+    return this.exposure;
+  }
+
+  public setExposure(exposure: number): void {
+    this.exposure = Math.max(0.5, Math.min(2.0, exposure));
+    this.renderer.toneMappingExposure = this.exposure;
+    for (const cb of this.exposureListeners) cb(this.exposure);
+  }
+
+  public onExposureCallback(cb: (exp: number) => void): () => void {
+    this.exposureListeners.push(cb);
+    return () => {
+      this.exposureListeners = this.exposureListeners.filter((x) => x !== cb);
+    };
+  }
+
+  public setEnvironmentTarget(rt: THREE.WebGLRenderTarget | null): void {
+    if (this.envRenderTarget && this.envRenderTarget !== rt) {
+      this.envRenderTarget.dispose();
+    }
+    this.envRenderTarget = rt;
+    this.scene.environment = rt ? rt.texture : null;
+  }
+
+  public onResizeCallback(cb: (w: number, h: number) => void): () => void {
+    this.resizeListeners.push(cb);
+    return () => {
+      this.resizeListeners = this.resizeListeners.filter((x) => x !== cb);
     };
   }
 

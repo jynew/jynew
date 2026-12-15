@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { SceneDef } from '../../core/schema/modSchema';
-import type { AnimatedCharacterHandle, CharacterClipKey, VisualStyle } from '../core/types';
+import type { AnimatedCharacterHandle, CharacterClipKey } from '../core/types';
 import { createCharacterRig, type CharacterRig } from '../pipeline/WuxiaPrefabs';
 import { loadNativeCharacter } from './CharacterAnimator';
 import { NAV_AREA_NORMAL, NavMeshPathfinder } from './NavMeshPathfinder';
@@ -88,11 +88,6 @@ export class CharacterController {
   private raycaster = new THREE.Raycaster();
   private floorTarget: THREE.Object3D | null = null;
   private worldGroup: THREE.Group;
-  private prevPosForMotion = new THREE.Vector3();
-  private prevRotForMotion = 0;
-  private lookTarget: THREE.Vector3 | null = null;
-  private windStrength = 1.0;
-  private onFootstepCb: ((worldPos: THREE.Vector3, foot: 'left' | 'right') => void) | null = null;
 
   constructor(worldGroup: THREE.Group) {
     this.worldGroup = worldGroup;
@@ -102,7 +97,7 @@ export class CharacterController {
     sceneDef: SceneDef,
     style: string,
     gltfUrl: string | undefined,
-    opts: { visible: boolean; isCancelled: () => boolean; visualStyle?: VisualStyle }
+    opts: { visible: boolean; isCancelled: () => boolean }
   ): Promise<void> {
     this.waypoints = [];
     this.navMesh = null;
@@ -120,9 +115,6 @@ export class CharacterController {
     this.pos.set(sceneDef.spawnPoint.x, sceneDef.spawnPoint.y, sceneDef.spawnPoint.z);
     this.rotY = sceneDef.spawnPoint.rotY ?? 0;
     this.targetRotY = this.rotY;
-    this.prevPosForMotion.copy(this.pos);
-    this.prevRotForMotion = this.rotY;
-    this.lookTarget = null;
     this.scale = sceneDef.isWorldMap ? 0.7 : 1.0;
     this.baseSpeed = sceneDef.isWorldMap ? 12.0 : 7.8;
 
@@ -151,15 +143,10 @@ export class CharacterController {
     this.worldGroup.add(this.destRing);
 
     if (gltfUrl) {
-      return loadNativeCharacter(gltfUrl, 0xf59e0b, {
-        visualStyle: opts.visualStyle,
-        attachHeroGear: (opts.visualStyle ?? 'nextgen_aa') === 'nextgen_aa',
-        startWeaponDrawn: false,
-      })
+      return loadNativeCharacter(gltfUrl, 0xf59e0b)
         .then((handle) => {
           if (opts.isCancelled()) return;
           this.gltfHandle = handle;
-          handle.setOnFootstep?.(this.onFootstepCb);
           handle.group.position.copy(this.pos);
           handle.group.rotation.y = this.rotY;
           handle.group.scale.setScalar(this.scale);
@@ -230,19 +217,6 @@ export class CharacterController {
     this.syncTransform();
   }
 
-  public setLookTarget(pos: THREE.Vector3 | null): void {
-    this.lookTarget = pos ? pos.clone() : null;
-  }
-
-  public setWindStrength(strength: number): void {
-    this.windStrength = strength;
-  }
-
-  public setOnFootstep(cb: ((worldPos: THREE.Vector3, foot: 'left' | 'right') => void) | null): void {
-    this.onFootstepCb = cb;
-    this.gltfHandle?.setOnFootstep?.(cb);
-  }
-
   public setVisible(visible: boolean): void {
     if (this.fallbackRig) this.fallbackRig.group.visible = visible && !this.gltfHandle;
     if (this.gltfHandle) this.gltfHandle.group.visible = visible;
@@ -306,8 +280,8 @@ export class CharacterController {
     this.gltfHandle?.play('idle');
   }
 
-  public stopMovement(preserveCutscene = false): void {
-    this.keysPressed.clear();
+  public stopMovement(preserveCutscene = false, clearKeys = false): void {
+    if (clearKeys) this.keysPressed.clear();
     this.virtualInput = { x: 0, y: 0 };
     this.waypoints = [];
     this.navPointerTimer = 0;
@@ -637,25 +611,6 @@ export class CharacterController {
       }
     }
 
-    const safeDt = Math.max(0.004, dt);
-    const frameMoved = Math.hypot(
-      this.pos.x - this.prevPosForMotion.x,
-      this.pos.z - this.prevPosForMotion.z
-    );
-    const rotDelta = Math.atan2(
-      Math.sin(this.rotY - this.prevRotForMotion),
-      Math.cos(this.rotY - this.prevRotForMotion)
-    );
-    this.prevPosForMotion.copy(this.pos);
-    this.prevRotForMotion = this.rotY;
-
-    this.gltfHandle?.setMotionState?.({
-      speedRatio: moving ? THREE.MathUtils.clamp(frameMoved / (this.baseSpeed * safeDt), 0, 1.5) : 0,
-      turnRate: rotDelta / safeDt,
-      isGrounded: true,
-      lookTarget: this.lookTarget,
-      windStrength: this.windStrength,
-    });
     this.gltfHandle?.update(dt);
     return { moved: moving };
   }
