@@ -11,6 +11,8 @@ import {
   fetchSceneMeta,
   loadCachedTexture,
   loadSceneGlb,
+  waitAnimationFrames,
+  waitForPendingTextures,
 } from '../core/AssetCache';
 import type {
   AnimatedCharacterHandle,
@@ -55,6 +57,7 @@ interface BattleUnitEntry {
   alive: boolean;
   deathTimer: number;
   pendingHits: PendingHitReaction[];
+  hasPendingGltf: boolean;
 }
 
 let cachedBlockTextures: {
@@ -198,10 +201,12 @@ export class BattleStageRenderer {
   };
 
   private loadedSceneUrl: string | null = null;
+  private loadedBattleId: string | null = null;
   private loadedMeta: Jyx2SceneMeta | null = null;
   private builtGridSig: string | null = null;
   private battleSpeed: 1 | 2 = 1;
   private loadSeq = 0;
+  private pendingUnitLoads = new Set<Promise<void>>();
   private floorRaycaster = new THREE.Raycaster();
   private cameraRig: CameraRig;
   private quality: GraphicsQuality = 'extreme';
@@ -252,23 +257,48 @@ export class BattleStageRenderer {
     gltfUrl: string | undefined,
     metaUrl: string | undefined,
     opts: {
+      battleId?: string;
       onLoading?: (loading: boolean, name?: string) => void;
       onConfigureLighting?: (meta: Jyx2SceneMeta | null, center: THREE.Vector3) => void;
     } = {}
   ): Promise<void> {
-    const seq = ++this.loadSeq;
+    const reqBattleId = opts.battleId ?? this.state?.battleId ?? null;
     if (!gltfUrl) {
       this.loadedSceneUrl = null;
+      this.loadedBattleId = reqBattleId;
       this.loadedMeta = null;
       this.clearBackdrop();
       opts.onConfigureLighting?.(null, new THREE.Vector3());
       return;
     }
-    if (this.loadedSceneUrl === gltfUrl) return;
+    if (this.loadedSceneUrl === gltfUrl && this.loadedBattleId === reqBattleId) return;
+
+    const seq = ++this.loadSeq;
+    this.loadedBattleId = reqBattleId;
+    if (this.loadedSceneUrl === gltfUrl) {
+      opts.onLoading?.(true, this.state?.battleName || '战场');
+      try {
+        await Promise.resolve();
+        if (this.pendingUnitLoads.size > 0) {
+          await Promise.race([
+            Promise.allSettled(Array.from(this.pendingUnitLoads)),
+            new Promise<void>((r) => setTimeout(r, 3500)),
+          ]);
+        }
+        await waitForPendingTextures(3500);
+        if (this.loadSeq !== seq) return;
+        await waitAnimationFrames(2);
+      } finally {
+        if (this.loadSeq === seq) {
+          opts.onLoading?.(false);
+        }
+      }
+      return;
+    }
 
     this.clearBackdrop();
     this.loadedSceneUrl = gltfUrl;
-    opts.onLoading?.(true, '战场载入');
+    opts.onLoading?.(true, this.state?.battleName || '战场');
     try {
       const [gltf, meta] = await Promise.all([
         loadSceneGlb(gltfUrl),
@@ -376,6 +406,17 @@ export class BattleStageRenderer {
 
       this.cameraRig.updateBattleFraming(meta?.camera);
       opts.onConfigureLighting?.(meta, arenaCenter);
+
+      if (this.pendingUnitLoads.size > 0) {
+        await Promise.race([
+          Promise.allSettled(Array.from(this.pendingUnitLoads)),
+          new Promise<void>((r) => setTimeout(r, 3500)),
+        ]);
+      }
+      if (this.loadSeq !== seq) return;
+      await waitForPendingTextures(3500);
+      if (this.loadSeq !== seq) return;
+      await waitAnimationFrames(2);
     } catch (err) {
       console.warn(`[BattleStageRenderer] Failed loading battle GLB ${gltfUrl}:`, err);
     } finally {
@@ -394,6 +435,7 @@ export class BattleStageRenderer {
     if (overlay) this.overlay = overlay;
     if (!state) {
       this.loadedSceneUrl = null;
+      this.loadedBattleId = null;
       this.loadedMeta = null;
       this.builtGridSig = null;
       this.lastActiveUnitId = null;
@@ -478,9 +520,11 @@ export class BattleStageRenderer {
       let entry = this.units.get(unit.unitId);
       if (!entry) {
         const ringColor = unit.team === 'player' ? 0x38bdf8 : 0xef4444;
+        const charGltf = charCatalog.get(unit.role.characterId)?.gltfUrl;
         const rig = createCharacterRig(unit.role.modelStyle as never, ringColor);
         rig.group.position.set(worldPos.x, groundY, worldPos.z);
         rig.group.rotation.y = unit.facingRotY;
+        rig.group.visible = !charGltf && unit.alive;
         this.battleGroup.add(rig.group);
         entry = {
           rig,
@@ -499,14 +543,14 @@ export class BattleStageRenderer {
           alive: unit.alive,
           deathTimer: 0,
           pendingHits: [],
+          hasPendingGltf: Boolean(charGltf),
         };
         this.units.set(unit.unitId, entry);
 
-        const charGltf = charCatalog.get(unit.role.characterId)?.gltfUrl;
         if (charGltf) {
           const targetEntry = entry;
           const bId = state.battleId;
-          void loadNativeCharacter(charGltf, ringColor)
+          const loadPromise = loadNativeCharacter(charGltf, ringColor)
             .then((handle) => {
               if (this.state?.battleId !== bId) return;
               targetEntry.rig.group.clear();
@@ -514,12 +558,23 @@ export class BattleStageRenderer {
               handle.ringMesh.visible = false;
               targetEntry.rig.ringMesh = handle.ringMesh;
               targetEntry.gltf = handle;
+              targetEntry.hasPendingGltf = false;
+              targetEntry.rig.group.visible = targetEntry.alive || targetEntry.deathTimer > 0;
               handle.setTimeScale(this.battleSpeed === 2 ? 1.75 : 1.0);
               handle.play(targetEntry.alive ? 'battle_idle' : 'die', !targetEntry.alive, undefined, {
                 clampWhenFinished: true,
               });
             })
-            .catch(() => {});
+            .catch(() => {
+              targetEntry.hasPendingGltf = false;
+              if (this.state?.battleId === bId) {
+                targetEntry.rig.group.visible = targetEntry.alive || targetEntry.deathTimer > 0;
+              }
+            })
+            .finally(() => {
+              this.pendingUnitLoads.delete(loadPromise);
+            });
+          this.pendingUnitLoads.add(loadPromise);
         }
       } else {
         const wasAlive = entry.alive;
@@ -542,7 +597,9 @@ export class BattleStageRenderer {
         }
       }
 
-      if (entry.alive) {
+      if (entry.hasPendingGltf) {
+        entry.rig.group.visible = false;
+      } else if (entry.alive) {
         entry.rig.group.visible = true;
       } else if (entry.deathTimer <= 0) {
         entry.rig.group.visible = false;
@@ -717,7 +774,7 @@ export class BattleStageRenderer {
     const out: ScreenLabelItem[] = [];
     const hover = this.overlay.hoverCell;
     for (const [unitId, entry] of this.units.entries()) {
-      if (!entry.alive || !entry.rig.group.visible) continue;
+      if (!entry.alive || entry.hasPendingGltf || !entry.rig.group.visible) continue;
       const sc = proj(entry.rig.group.position.clone().add(new THREE.Vector3(0, 2.25, 0)));
       if (!sc) continue;
       const hovered = Boolean(hover && hover.col === entry.col && hover.row === entry.row);

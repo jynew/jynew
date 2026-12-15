@@ -251,6 +251,7 @@ interface GameStoreState {
 
   // Battle actions
   setBattleMode: (ui: BattleUiMode) => void;
+  notifyBattleVisualReady: (battleId: string) => void;
   toggleAutoBattle: () => void;
   toggleBattleSpeed: () => void;
   performBattleMove: (to: GridCoord) => void;
@@ -268,6 +269,8 @@ interface GameStoreState {
 }
 
 let battlePromiseResolver: ((outcome: 'victory' | 'defeat' | 'retreated') => void) | null = null;
+let battleVisualReadyResolver: ((battleId: string) => void) | null = null;
+let pendingVisualReadyBattleId: string | null = null;
 let cutsceneWaitResolver: (() => void) | null = null;
 let nextCutsceneCmdId = 1;
 const loadedBuiltinCache = new Map<string, ModPackage>();
@@ -303,7 +306,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       subtitle: '5场景 · 可视化节点图示例工程',
     },
   ],
-  loadingMod: false,
+  loadingMod: typeof window !== 'undefined',
   customMods: [],
   saves: [],
   runtime: null,
@@ -330,12 +333,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   audioMuted: false,
 
   initPersistence: async () => {
-    const [customMods, saves] = await Promise.all([listStoredMods(), listSaveSlots()]);
-    set({ customMods, saves });
+    try {
+      const [customMods, saves] = await Promise.all([listStoredMods(), listSaveSlots()]);
+      set({ customMods, saves });
 
-    // Auto-load real JYX2 remake mod on first boot
-    if (get().activeMod.meta.id === SAMPLE_MOD.meta.id && !loadedBuiltinCache.has('jyx2-remake')) {
-      await get().selectBuiltinMod('jyx2-remake');
+      // Auto-load real JYX2 remake mod on first boot
+      if (get().activeMod.meta.id === SAMPLE_MOD.meta.id && !loadedBuiltinCache.has('jyx2-remake')) {
+        await get().selectBuiltinMod('jyx2-remake');
+      }
+    } finally {
+      set({ loadingMod: false });
     }
   },
 
@@ -1856,6 +1863,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   setBattleMode: (battleUi) => set({ battleUi }),
 
+  notifyBattleVisualReady: (battleId) => {
+    pendingVisualReadyBattleId = battleId;
+    const fn = battleVisualReadyResolver;
+    if (fn) {
+      battleVisualReadyResolver = null;
+      fn(battleId);
+    }
+  },
+
   toggleAutoBattle: () => {
     const next = !get().autoBattle;
     set({ autoBattle: next });
@@ -2163,15 +2179,38 @@ async function initBattleSession(
     ? await fetchSceneMeta(battleDef.battleSceneMetaUrl).catch(() => null)
     : null;
   const bState = createBattleState(battleDef, runtime.party, activeMod, battleMeta);
+  pendingVisualReadyBattleId = null;
   audioEngine.playBgm(battleDef.bgmId || '5');
   set({
     battle: bState,
     battleUi: { mode: 'move' },
     autoBattle: false,
-    battleBanner: '战斗开始',
+    battleBanner: null,
     lastMovePath: null,
     pendingVfx: null,
   });
+
+  if (typeof window !== 'undefined' && battleDef.battleSceneGltfUrl && pendingVisualReadyBattleId !== bState.battleId) {
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        battleVisualReadyResolver = null;
+        resolve();
+      };
+      battleVisualReadyResolver = (id) => {
+        if (id === bState.battleId) done();
+      };
+      const timer = setTimeout(done, 2600);
+    });
+  }
+
+  if (get().battle?.battleId !== bState.battleId) {
+    return 'retreated';
+  }
+  set({ battleBanner: '战斗开始' });
   setTimeout(() => {
     if (get().battle?.battleId === bState.battleId) {
       set({ battleBanner: null });
@@ -2182,7 +2221,7 @@ async function initBattleSession(
     battlePromiseResolver = resolve;
     const first = getActiveUnit(bState);
     if (first && (first.team === 'enemy' || get().autoBattle)) {
-      setTimeout(() => runEnemyTurnLoop(get, set), get().battleSpeed === 2 ? 320 : 620);
+      setTimeout(() => runEnemyTurnLoop(get, set), get().battleSpeed === 2 ? 260 : 520);
     }
   });
 }

@@ -96,7 +96,7 @@ export class CharacterController {
     style: string,
     gltfUrl: string | undefined,
     opts: { visible: boolean; isCancelled: () => boolean }
-  ): void {
+  ): Promise<void> {
     this.waypoints = [];
     this.navMesh = null;
     this.wasOnNavMesh = false;
@@ -141,7 +141,7 @@ export class CharacterController {
     this.worldGroup.add(this.destRing);
 
     if (gltfUrl) {
-      void loadNativeCharacter(gltfUrl, 0xf59e0b)
+      return loadNativeCharacter(gltfUrl, 0xf59e0b)
         .then((handle) => {
           if (opts.isCancelled()) return;
           this.gltfHandle = handle;
@@ -166,6 +166,7 @@ export class CharacterController {
           if (this.fallbackRig) this.fallbackRig.group.visible = opts.visible;
         });
     }
+    return Promise.resolve();
   }
 
   public setNavMesh(nav: NavMeshPathfinder | null): void {

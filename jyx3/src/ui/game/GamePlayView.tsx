@@ -70,6 +70,7 @@ export const GamePlayView: React.FC = () => {
     performBattleUsePoison,
     performBattleHeal,
     performBattleDepoison,
+    notifyBattleVisualReady,
     returnToEditor,
   } = useGameStore();
 
@@ -88,6 +89,10 @@ export const GamePlayView: React.FC = () => {
   const [sceneLoading, setSceneLoading] = useState<{ loading: boolean; name?: string }>({
     loading: false,
   });
+  const [readySceneKey, setReadySceneKey] = useState<string | null>(null);
+  const [readyBattleId, setReadyBattleId] = useState<string | null>(null);
+  const activeSceneKeyRef = useRef<string | null>(null);
+  const activeBattleIdRef = useRef<string | null>(null);
   const wasInBattleRef = useRef(false);
   const lastVfxKeyRef = useRef<number>(0);
   const lastPopupSigRef = useRef<string>('');
@@ -120,6 +125,7 @@ export const GamePlayView: React.FC = () => {
     performBattleUsePoison,
     performBattleHeal,
     performBattleDepoison,
+    notifyBattleVisualReady,
     handleBattleCancelOrUndo,
   });
   callbacksRef.current = {
@@ -132,6 +138,7 @@ export const GamePlayView: React.FC = () => {
     performBattleUsePoison,
     performBattleHeal,
     performBattleDepoison,
+    notifyBattleVisualReady,
     handleBattleCancelOrUndo,
   };
 
@@ -166,7 +173,18 @@ export const GamePlayView: React.FC = () => {
       },
       onBattleRightClick: () => callbacksRef.current.handleBattleCancelOrUndo(),
       onScreenLabels: (next) => setLabels(next),
-      onSceneLoading: (loading, sceneName) => setSceneLoading({ loading, name: sceneName }),
+      onSceneLoading: (loading, sceneName) => {
+        setSceneLoading({ loading, name: sceneName });
+        if (!loading) {
+          if (activeBattleIdRef.current) {
+            const bid = activeBattleIdRef.current;
+            setReadyBattleId(bid);
+            callbacksRef.current.notifyBattleVisualReady(bid);
+          } else if (activeSceneKeyRef.current) {
+            setReadySceneKey(activeSceneKeyRef.current);
+          }
+        }
+      },
     });
 
     rendererRef.current = renderer;
@@ -190,13 +208,34 @@ export const GamePlayView: React.FC = () => {
     rendererRef.current?.setBattleSpeed(battleSpeed);
   }, [battleSpeed]);
 
-  // Block background 3D exploration input while any modal, dialogue, shop, ending, or event runs
+  const currentScene = activeMod.scenes.find((s) => s.id === runtime?.sceneId);
+  const currentSceneKey = currentScene ? `${activeMod.meta.id}:${currentScene.id}` : null;
+  activeSceneKeyRef.current = currentSceneKey;
+  activeBattleIdRef.current = battle?.battleId ?? null;
+
+  const battleDefForCurtain = battle
+    ? activeMod.battles.find((b) => b.id === battle.battleId)
+    : undefined;
+  const needsBattleCurtain = Boolean(
+    battle &&
+      battleDefForCurtain?.battleSceneGltfUrl &&
+      readyBattleId !== battle.battleId
+  );
+  const needsSceneCurtain = Boolean(
+    !battle &&
+      currentScene?.sceneGltfUrl &&
+      currentSceneKey &&
+      readySceneKey !== currentSceneKey
+  );
+  const showLoadingCurtain = sceneLoading.loading || needsBattleCurtain || needsSceneCurtain;
+
+  // Block background 3D exploration input while loading or any modal/dialogue/shop/ending/event runs
   useEffect(() => {
     const blocked = Boolean(
-      dialogue || activeShopId || ending || modal !== 'none' || isEventRunning
+      showLoadingCurtain || dialogue || activeShopId || ending || modal !== 'none' || isEventRunning
     );
     rendererRef.current?.setInputBlocked(blocked);
-  }, [dialogue, activeShopId, ending, modal, isEventRunning]);
+  }, [showLoadingCurtain, dialogue, activeShopId, ending, modal, isEventRunning]);
 
   useEffect(() => {
     const renderer = rendererRef.current;
@@ -294,11 +333,13 @@ export const GamePlayView: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, [nearTarget, modal, interactWithTarget, closeShop]);
 
-  const currentScene = activeMod.scenes.find((s) => s.id === runtime?.sceneId);
   useEffect(() => {
     setNearTarget(null);
     const renderer = rendererRef.current;
     if (!renderer || !currentScene) return;
+    if (currentScene.sceneGltfUrl) {
+      setReadySceneKey(null);
+    }
     renderer.setCharacterCatalog(
       activeMod.characters.map((c) => ({
         id: c.id,
@@ -338,10 +379,14 @@ export const GamePlayView: React.FC = () => {
     const renderer = rendererRef.current;
     if (!renderer) return;
     if (!battle) {
+      setReadyBattleId(null);
       renderer.setMode('explore');
       renderer.syncBattle(null);
       if (wasInBattleRef.current && currentScene) {
         wasInBattleRef.current = false;
+        if (currentScene.sceneGltfUrl) {
+          setReadySceneKey(null);
+        }
         const protStyle = runtime?.party[0]?.modelStyle ?? 'hero';
         const protCharDef = activeMod.characters.find((c) => c.id === runtime?.party[0]?.characterId);
         renderer.loadScene(currentScene, protStyle, protCharDef?.gltfUrl);
@@ -360,7 +405,11 @@ export const GamePlayView: React.FC = () => {
 
     wasInBattleRef.current = true;
     const battleDef = activeMod.battles.find((b) => b.id === battle.battleId);
-    void renderer.setBattleSceneAssets(battleDef?.battleSceneGltfUrl, battleDef?.battleSceneMetaUrl);
+    void renderer.setBattleSceneAssets(
+      battleDef?.battleSceneGltfUrl,
+      battleDef?.battleSceneMetaUrl,
+      battle.battleId
+    );
     renderer.setMode('battle');
     const active = getActiveUnit(battle);
     let reachable: GridCoord[] = [];
@@ -501,14 +550,18 @@ export const GamePlayView: React.FC = () => {
       {/* Three.js Canvas */}
       <div ref={containerRef} className="h-full w-full" />
 
-      {/* 1:1 Scene GLB Loading Banner */}
-      {sceneLoading.loading && (
-        <div className="pointer-events-none fixed inset-x-0 top-16 z-30 flex justify-center">
-          <div className="jyx2-frame-sm jyx2-font px-5 py-1.5 text-base tracking-wider text-white">
-            正在载入实景【{sceneLoading.name ?? '江湖场景'}】…
-          </div>
+      {/* 1:1 LoadingPanelCanvas solid opaque black curtain: instant cover on load start, clean fade-out once GPU & textures are ready */}
+      <div
+        className={`fixed inset-0 z-[60] flex items-center justify-center bg-black ${
+          showLoadingCurtain
+            ? 'pointer-events-auto opacity-100 transition-none'
+            : 'pointer-events-none opacity-0 transition-opacity duration-200'
+        }`}
+      >
+        <div className="jyx2-font text-xl tracking-[0.25em] text-stone-200">
+          {sceneLoading.name ? `载入【${sceneLoading.name}】…` : '载入中…'}
         </div>
-      )}
+      </div>
 
       {/* ScreenVignette & DarkScence */}
       {screenVignette && (

@@ -6,7 +6,11 @@ import { CameraRig } from './camera/CameraRig';
 import { loadNativeCharacter } from './character/CharacterAnimator';
 import { CharacterController } from './character/CharacterController';
 import { NavMeshPathfinder } from './character/NavMeshPathfinder';
-import { disposeObjectSubtree } from './core/AssetCache';
+import {
+  disposeObjectSubtree,
+  waitAnimationFrames,
+  waitForPendingTextures,
+} from './core/AssetCache';
 import { EngineCore } from './core/EngineCore';
 import { PostProcessingPipeline } from './core/PostProcessingPipeline';
 import type {
@@ -472,13 +476,20 @@ export class WuxiaEngine {
     const savedPos = isSameScene ? this.player.pos.clone() : null;
     const savedRot = isSameScene ? this.player.rotY : null;
 
+    const hasRealGlb = Boolean(sceneDef.sceneGltfUrl);
+    if (hasRealGlb) {
+      this.callbacks.onSceneLoading?.(true, sceneDef.name);
+    }
+
     this.clearWorld();
     this.currentSceneDef = sceneDef;
 
-    this.env.applySceneAtmosphere(sceneDef.theme, {
-      isWorldMap: sceneDef.isWorldMap,
-      center: new THREE.Vector3(sceneDef.spawnPoint.x, sceneDef.spawnPoint.y, sceneDef.spawnPoint.z),
-    });
+    if (!hasRealGlb) {
+      this.env.applySceneAtmosphere(sceneDef.theme, {
+        isWorldMap: sceneDef.isWorldMap,
+        center: new THREE.Vector3(sceneDef.spawnPoint.x, sceneDef.spawnPoint.y, sceneDef.spawnPoint.z),
+      });
+    }
 
     const size = sceneDef.groundSize || 64;
     const gridHelper = new THREE.GridHelper(size, Math.floor(size / 2), 0x78716c, 0x44403c);
@@ -487,7 +498,7 @@ export class WuxiaEngine {
     this.worldGroup.add(gridHelper);
     this.editor.alignmentGrid = gridHelper;
 
-    this.player.initPlayer(sceneDef, protagonistStyle, protagonistGltfUrl, {
+    const playerReady = this.player.initPlayer(sceneDef, protagonistStyle, protagonistGltfUrl, {
       visible: this.mode === 'explore',
       isCancelled: () => this.disposed || this.loadSeq !== mySeq,
     });
@@ -500,16 +511,14 @@ export class WuxiaEngine {
       });
     }
 
-    const hasRealGlb = Boolean(sceneDef.sceneGltfUrl);
-    if (hasRealGlb) {
-      this.callbacks.onSceneLoading?.(true, sceneDef.name);
-    }
+    const entityPromises = this.populateSceneEntities(sceneDef, hasRealGlb, mySeq);
 
-    void composeNativeScene(sceneDef, this.core.getQuality(), {
-      isCancelled: () => this.disposed || this.loadSeq !== mySeq,
-      maxAnisotropy: this.core.getMaxAnisotropy(),
-    })
-      .then((composed) => {
+    void (async () => {
+      try {
+        const composed = await composeNativeScene(sceneDef, this.core.getQuality(), {
+          isCancelled: () => this.disposed || this.loadSeq !== mySeq,
+          maxAnisotropy: this.core.getMaxAnisotropy(),
+        });
         if (!composed || this.disposed || this.loadSeq !== mySeq) return;
         this.composedScene = composed;
         this.worldGroup.add(composed.root);
@@ -542,6 +551,11 @@ export class WuxiaEngine {
               playerRotY: this.player.rotY,
             });
           }
+        } else if (hasRealGlb) {
+          this.env.applySceneAtmosphere(sceneDef.theme, {
+            isWorldMap: sceneDef.isWorldMap,
+            center: new THREE.Vector3(sceneDef.spawnPoint.x, sceneDef.spawnPoint.y, sceneDef.spawnPoint.z),
+          });
         }
 
         // Only attach a subtle warm lantern point light on dark night/altar scenes
@@ -553,17 +567,31 @@ export class WuxiaEngine {
 
         this.player.setFloorTarget(composed.glbRoot ?? composed.terrainMesh);
         this.applyVisibilityFlags();
-      })
-      .catch((err) => {
+
+        if (hasRealGlb) {
+          await Promise.race([
+            Promise.allSettled([playerReady, ...entityPromises]),
+            new Promise<void>((r) => setTimeout(r, 3500)),
+          ]);
+          if (this.disposed || this.loadSeq !== mySeq) return;
+          await waitForPendingTextures(3500);
+          if (this.disposed || this.loadSeq !== mySeq) return;
+          await waitAnimationFrames(2);
+        }
+      } catch (err) {
         console.warn(`[WuxiaEngine] Scene compose failed for ${sceneDef.id}:`, err);
-      })
-      .finally(() => {
+        if (hasRealGlb && !this.disposed && this.loadSeq === mySeq) {
+          this.env.applySceneAtmosphere(sceneDef.theme, {
+            isWorldMap: sceneDef.isWorldMap,
+            center: new THREE.Vector3(sceneDef.spawnPoint.x, sceneDef.spawnPoint.y, sceneDef.spawnPoint.z),
+          });
+        }
+      } finally {
         if (!this.disposed && this.loadSeq === mySeq) {
           this.callbacks.onSceneLoading?.(false);
         }
-      });
-
-    this.populateSceneEntities(sceneDef, hasRealGlb, mySeq);
+      }
+    })();
 
     if (this.mode === 'editor') {
       this.cameraRig.configureEditor(
@@ -579,19 +607,26 @@ export class WuxiaEngine {
     this.editor.rebuildBattleGrid(sceneDef);
   }
 
-  private populateSceneEntities(sceneDef: SceneDef, hasRealGlb: boolean, seq: number): void {
+  private populateSceneEntities(sceneDef: SceneDef, hasRealGlb: boolean, seq: number): Promise<void>[] {
+    const pending: Promise<void>[] = [];
     for (const prop of sceneDef.props) {
       const holder = new THREE.Group();
       holder.position.set(prop.position.x, prop.position.y, prop.position.z);
       holder.rotation.set(prop.rotation.x, prop.rotation.y, prop.rotation.z);
       holder.scale.set(prop.scale.x, prop.scale.y, prop.scale.z);
       if (prop.gltfUrl) {
-        holder.add(createPropMesh(prop.kind, prop.colorTint));
-        void buildScenePropObject(prop.kind, prop.colorTint, prop.gltfUrl).then((obj) => {
-          if (this.disposed || this.loadSeq !== seq) return;
-          holder.clear();
-          holder.add(obj);
-        });
+        pending.push(
+          buildScenePropObject(prop.kind, prop.colorTint, prop.gltfUrl)
+            .then((obj) => {
+              if (this.disposed || this.loadSeq !== seq) return;
+              holder.clear();
+              holder.add(obj);
+            })
+            .catch(() => {
+              if (this.disposed || this.loadSeq !== seq) return;
+              holder.add(createPropMesh(prop.kind, prop.colorTint));
+            })
+        );
       } else {
         holder.add(createPropMesh(prop.kind, prop.colorTint));
       }
@@ -614,14 +649,16 @@ export class WuxiaEngine {
         obj = new THREE.Group();
         const url = info?.gltfUrl;
         if (url) {
-          void loadNativeCharacter(url, 0x38bdf8)
-            .then((handle) => {
-              if (this.disposed || this.loadSeq !== seq) return;
-              obj.clear();
-              obj.add(handle.group);
-              this.npcHandles.push(handle);
-            })
-            .catch(() => {});
+          pending.push(
+            loadNativeCharacter(url, 0x38bdf8)
+              .then((handle) => {
+                if (this.disposed || this.loadSeq !== seq) return;
+                obj.clear();
+                obj.add(handle.group);
+                this.npcHandles.push(handle);
+              })
+              .catch(() => {})
+          );
         } else {
           obj.add(createCharacterRig((info?.modelStyle as never) ?? 'hero', 0x38bdf8).group);
         }
@@ -676,6 +713,7 @@ export class WuxiaEngine {
       mesh.visible = this.mode === 'editor';
       this.registerEntity('trigger', trig.id, mesh);
     }
+    return pending;
   }
 
   private createInteractProxyRing(colorHex: number, radius: number): THREE.Group {
@@ -804,8 +842,9 @@ export class WuxiaEngine {
   }
 
   // ===== BATTLE PASSTHROUGHS =====
-  public setBattleSceneAssets(gltfUrl?: string, metaUrl?: string): Promise<void> {
+  public setBattleSceneAssets(gltfUrl?: string, metaUrl?: string, battleId?: string): Promise<void> {
     return this.battleStage.setBattleSceneAssets(gltfUrl, metaUrl, {
+      battleId,
       onLoading: this.callbacks.onSceneLoading,
       onConfigureLighting: (meta, center) => {
         if (meta) {

@@ -159,9 +159,14 @@ export const TitleScreen: React.FC = () => {
   ];
 
   const isClassicJyx2 = loadingMod || activeMod.meta.id === 'jyx2-remake';
-  const logoUrl =
-    activeMod.jyx2Meta?.titleLogoUrl ??
-    (loadingMod ? getJyx2UiUrl('Login/imagelogo.png') : undefined);
+  if (loadingMod) {
+    return (
+      <div className="flex h-full w-full items-center justify-center bg-black select-none">
+        <div className="jyx2-font text-xl tracking-[0.25em] text-stone-300">载入中…</div>
+      </div>
+    );
+  }
+  const logoUrl = activeMod.jyx2Meta?.titleLogoUrl;
   const bgUrl = !isClassicJyx2 ? activeMod.jyx2Meta?.titleBgUrl : undefined;
 
   return (

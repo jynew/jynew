@@ -18,6 +18,39 @@ const sceneBufferCache = new Map<string, Promise<ArrayBuffer>>();
 const modelCache = new Map<string, Promise<{ root: THREE.Object3D; animations: THREE.AnimationClip[] }>>();
 const skyboxCache = new Map<string, THREE.CubeTexture>();
 const texCache = new Map<string, THREE.Texture>();
+const pendingTextures = new Set<Promise<void>>();
+
+function trackTexturePromise(p: Promise<void>): void {
+  pendingTextures.add(p);
+  void p.finally(() => {
+    pendingTextures.delete(p);
+  });
+}
+
+export async function waitForPendingTextures(timeoutMs = 3500): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (let pass = 0; pass < 3; pass++) {
+    if (pendingTextures.size === 0) break;
+    const rem = deadline - Date.now();
+    if (rem <= 0) break;
+    await Promise.race([
+      Promise.allSettled(Array.from(pendingTextures)),
+      new Promise<void>((r) => setTimeout(r, rem)),
+    ]);
+  }
+}
+
+export async function waitAnimationFrames(count = 2): Promise<void> {
+  for (let i = 0; i < count; i++) {
+    await new Promise<void>((resolve) => {
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => resolve());
+      } else {
+        setTimeout(resolve, 16);
+      }
+    });
+  }
+}
 
 export async function fetchSceneMeta(metaUrl: string): Promise<Jyx2SceneMeta> {
   let cached = metaCache.get(metaUrl);
@@ -86,14 +119,25 @@ export async function loadNativeModelAsset(
 export function loadSkyboxCubemap(baseUrl: string): THREE.CubeTexture {
   const existing = skyboxCache.get(baseUrl);
   if (existing) return existing;
-  const tex = cubeLoader.load([
-    `${baseUrl}/px.jpg`,
-    `${baseUrl}/nx.jpg`,
-    `${baseUrl}/py.jpg`,
-    `${baseUrl}/ny.jpg`,
-    `${baseUrl}/pz.jpg`,
-    `${baseUrl}/nz.jpg`,
-  ]);
+  let settle: (() => void) | undefined;
+  const p = new Promise<void>((resolve) => {
+    settle = resolve;
+  });
+  trackTexturePromise(p);
+  const done = () => settle?.();
+  const tex = cubeLoader.load(
+    [
+      `${baseUrl}/px.jpg`,
+      `${baseUrl}/nx.jpg`,
+      `${baseUrl}/py.jpg`,
+      `${baseUrl}/ny.jpg`,
+      `${baseUrl}/pz.jpg`,
+      `${baseUrl}/nz.jpg`,
+    ],
+    done,
+    undefined,
+    done
+  );
   tex.colorSpace = THREE.SRGBColorSpace;
   skyboxCache.set(baseUrl, tex);
   return tex;
@@ -107,7 +151,13 @@ export function loadCachedTexture(
   const cached = texCache.get(key);
   if (cached) return cached;
 
-  const tex = textureLoader.load(url);
+  let settle: (() => void) | undefined;
+  const p = new Promise<void>((resolve) => {
+    settle = resolve;
+  });
+  trackTexturePromise(p);
+  const done = () => settle?.();
+  const tex = textureLoader.load(url, done, undefined, done);
   tex.flipY = false;
   if (opts.isControlMap) {
     tex.colorSpace = THREE.NoColorSpace;
