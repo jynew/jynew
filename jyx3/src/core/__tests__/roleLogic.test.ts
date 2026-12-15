@@ -41,7 +41,7 @@ describe('roleLogic & SaveSchema', () => {
     const lvRes = applyExpAndLevelUp(role, 260, SAMPLE_MOD);
     expect(lvRes.levelsGained).toBeGreaterThanOrEqual(1);
     expect(lvRes.role.skills.some((s) => s.skillId === 'cangjian_cross')).toBe(true);
-    expect(lvRes.role.xiulianItemId).toBeUndefined();
+    expect(lvRes.role.xiulianItemId).toBe('cangjian_manual');
   });
 
   it('validates GameSaveData round-trip against GameSaveDataSchema', () => {

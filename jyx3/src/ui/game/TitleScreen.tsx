@@ -420,21 +420,25 @@ export const TitleScreen: React.FC = () => {
                   存档为空
                 </div>
               ) : (
-                saves.map((sv, idx) => (
+                saves.map((sv) => {
+                  const slotNumMatch = /(\d+)$/.exec(sv.slotId);
+                  const slotNum = slotNumMatch ? Number(slotNumMatch[1]) : 1;
+                  const cnNum = ['零', '一', '二', '三', '四', '五'][slotNum] ?? String(slotNum);
+                  return (
                   <div
                     key={sv.slotId}
                     className="jyx2-frame-sm flex items-center justify-between gap-4 px-4 py-2.5"
                   >
                     <div className="flex items-center gap-5">
                       <span className="jyx2-font text-2xl text-[#FF9610]">
-                        存档{['一', '二', '三', '四', '五'][idx] ?? idx + 1}
+                        存档{cnNum}
                       </span>
                       <div>
                         <div className="jyx2-font text-lg text-white">
-                          {sv.label} · {sv.sceneName}
+                          {sv.label}
                         </div>
                         <div className="text-xs text-[#C8C8C8]">
-                          {sv.modName} · {new Date(sv.savedAt).toLocaleString()}
+                          {sv.sceneName} · {sv.modName} · {new Date(sv.savedAt).toLocaleString()}
                         </div>
                       </div>
                     </div>
@@ -454,7 +458,8 @@ export const TitleScreen: React.FC = () => {
                       </button>
                     </div>
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>

@@ -133,6 +133,10 @@ class WuxiaAudioEngine {
     }
   }
 
+  public getCurrentBgm(): string | null {
+    return this.currentTrack;
+  }
+
   public stopBgm(): void {
     this.currentTrack = null;
     this.stopBgmTimer();
@@ -194,11 +198,28 @@ class WuxiaAudioEngine {
 
   public playWave(waveIndex: number): void {
     if (this.muted || typeof window === 'undefined') return;
-    const audio = new Audio(`/assets/jyx2/sfx/atk${String(waveIndex).padStart(2, '0')}.wav`);
+    const audio = new Audio(`/assets/jyx2/sfx/e${String(waveIndex).padStart(2, '0')}.wav`);
     audio.volume = this.sfxVolume;
     void audio.play().catch(() => {
       this.playSfx('slash');
     });
+  }
+
+  public playClip(relPath: string | undefined, delaySec = 0): void {
+    if (!relPath || this.muted || typeof window === 'undefined') return;
+    const norm = relPath.replace(/^\/+/, '').replace(/\\/g, '/');
+    const url = norm.startsWith('assets/') ? `/${norm}` : `/assets/jyx2/sfx/${norm}`;
+    const fire = () => {
+      if (this.muted) return;
+      const audio = new Audio(url);
+      audio.volume = this.sfxVolume;
+      void audio.play().catch(() => {});
+    };
+    if (delaySec > 0.01) {
+      window.setTimeout(fire, Math.round(delaySec * 1000));
+    } else {
+      fire();
+    }
   }
 
   public playSfx(kind: SfxKind | string): void {

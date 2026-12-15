@@ -14,7 +14,7 @@ export const RoleInstanceSchema = z.object({
   title: z.string().default(''),
   portraitId: z.string().default('hero_azure'),
   modelStyle: z.string().default('hero'),
-  sex: z.enum(['male', 'female']).default('male'),
+  sex: z.enum(['male', 'female', 'eunuch']).default('male'),
   level: z.number().int().min(1).default(1),
   exp: z.number().int().min(0).default(0),
   hp: z.number().int().min(0),
@@ -49,6 +49,7 @@ export const RoleInstanceSchema = z.object({
   armorId: z.string().optional(),
   xiulianItemId: z.string().optional(),
   expForItem: z.number().int().min(0).default(0),
+  expForMakeItem: z.number().int().min(0).default(0),
 });
 export type RoleInstance = z.infer<typeof RoleInstanceSchema>;
 
@@ -90,5 +91,25 @@ export const GameSaveDataSchema = z.object({
     )
     .default({}),
   questLog: z.array(z.string()).default([]),
+  allRoles: z.record(z.string(), z.lazy(() => RoleInstanceSchema)).default({}),
+  eventCounters: z.record(z.string(), z.number().int()).default({}),
+  eventPics: z.record(z.string(), z.number().int()).default({}),
+  fixObjectFlags: z.record(z.string(), z.string()).default({}),
+  sceneObjectStates: z.record(z.string(), z.boolean()).default({}),
+  shopBoughtCounts: z.record(z.string(), z.number().int()).default({}),
+  itemOwners: z.record(z.string(), z.string()).default({}),
+  openedChestIds: z.array(z.string()).default([]),
+  leaveMusicOverride: z.record(z.string(), z.string()).default({}),
+  worldBoat: z
+    .object({
+      x: z.number(),
+      y: z.number(),
+      z: z.number(),
+      rotY: z.number(),
+      onBoat: z.boolean(),
+      areaMask: z.number().int(),
+    })
+    .optional(),
+  startDateIso: z.string().optional(),
 });
 export type GameSaveData = z.infer<typeof GameSaveDataSchema>;

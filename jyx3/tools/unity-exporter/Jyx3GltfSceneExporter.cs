@@ -25,6 +25,7 @@ public static class Jyx3GltfSceneExporter
         public HashSet<string> OnlyFilters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public bool SkipModels = false;
         public bool SkipScenes = false;
+        public bool SkipBattleScenes = false;
         public bool SkipExisting = false;
         public string CaptureRefsDir = "";
     }
@@ -53,6 +54,7 @@ public static class Jyx3GltfSceneExporter
 
             if (!opts.SkipScenes)
             {
+                ExportChestAnimationClips(opts.OutDir);
                 ExportAllScenes(opts);
             }
 
@@ -105,6 +107,10 @@ public static class Jyx3GltfSceneExporter
             else if (args[i] == "--skipScenes")
             {
                 opts.SkipScenes = true;
+            }
+            else if (args[i] == "--skipBattleScenes")
+            {
+                opts.SkipBattleScenes = true;
             }
             else if (args[i] == "--skipExisting")
             {
@@ -758,6 +764,15 @@ public static class Jyx3GltfSceneExporter
             {
                 if (mat.HasProperty("_ASEOutlineWidth")) extrasParts.Add($"\"outlineWidth\":{F(mat.GetFloat("_ASEOutlineWidth"))}");
                 if (mat.HasProperty("_ASEOutlineColor")) extrasParts.Add($"\"outlineColor\":{ColorJson(mat.GetColor("_ASEOutlineColor"))}");
+            }
+
+            bool hasDissolve = mat.IsKeywordEnabled("_DISSOLVE_ON") ||
+                               (mat.HasProperty("_DissolveOn") && mat.GetFloat("_DissolveOn") > 0.5f);
+            if (hasDissolve)
+            {
+                extrasParts.Add("\"jyx2Dissolve\":true");
+                if (mat.HasProperty("_DissolveRatio")) extrasParts.Add($"\"dissolveRatio\":{F(mat.GetFloat("_DissolveRatio"))}");
+                if (mat.HasProperty("_WorkDistance")) extrasParts.Add($"\"workDistance\":{F(mat.GetFloat("_WorkDistance"))}");
             }
 
             sb.Append($",\"extras\":{{{string.Join(",", extrasParts)}}}");
@@ -1720,8 +1735,169 @@ public static class Jyx3GltfSceneExporter
     {
         "NavOnlyForBake", "BattleboxRoot", "BattleboxBlock", "CameraGroup", "Main Camera",
         "LevelMasterBooster", "Triggers", "EventSystem", "Timeline",
-        "Player", "PlayerBoat", "PlayerRoot"
+        "Player", "PlayerRoot"
     };
+
+    private static void ExportChestAnimationClips(string outDir)
+    {
+        string[] specs = new[]
+        {
+            "Box_1|Assets/3DScene/Model/Common/mode_01/Prefab/Box_1.prefab|",
+            "Box_2|Assets/3DScene/Model/Common/mode_01/Prefab/Box_2.prefab|",
+            "Box_3|Assets/3DScene/Model/Common/mode_01/Prefab/Box_3.prefab|",
+            "Sark_1|Assets/3DScene/Model/Common/mode_01/Prefab/Sark_1.prefab|",
+            "Sark_3|Assets/3DScene/Model/Common/mode_01/Prefab/Sark_3.prefab|",
+            "Sark_4|Assets/3DScene/Model/Common/mode_01/Prefab/Sark_4.prefab|",
+            "Baoxiang_02_Open|Assets/3DScene/Model/Common/BuildingParts/Others/Mesh/Baoxiang_02_Animation.FBX|Assets/3DScene/Model/Common/BuildingParts/Others/Mesh/Baoxiang_02_Animation.FBX"
+        };
+
+        var prevScene = SceneManager.GetActiveScene().path;
+        EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+
+        var entries = new List<string>();
+        foreach (var spec in specs)
+        {
+            var parts = spec.Split('|');
+            string key = parts[0];
+            string prefabPath = parts[1];
+            string clipOverridePath = parts.Length > 2 ? parts[2] : "";
+
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+            if (prefab == null) continue;
+
+            GameObject inst = null;
+            try
+            {
+                inst = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+                if (inst == null) inst = UnityEngine.Object.Instantiate(prefab);
+                inst.transform.position = Vector3.zero;
+                inst.transform.rotation = Quaternion.identity;
+                inst.transform.localScale = Vector3.one;
+
+                var interact = inst.GetComponent<Jyx2.MapChestInteract>();
+                AnimationClip clip = interact != null ? interact.clip : null;
+                if (clip == null && !string.IsNullOrEmpty(clipOverridePath))
+                {
+                    clip = LoadAnimationClipFromAsset(clipOverridePath);
+                }
+                if (clip == null || clip.length <= 0.005f) continue;
+
+                var children = new List<Transform>();
+                foreach (Transform ch in inst.GetComponentsInChildren<Transform>(true))
+                {
+                    if (ch != inst.transform) children.Add(ch);
+                }
+                int cCount = children.Count;
+                var restPos = new Vector3[cCount];
+                var restRot = new Quaternion[cCount];
+                for (int i = 0; i < cCount; i++)
+                {
+                    restPos[i] = ToGltfPos(children[i].localPosition);
+                    restRot[i] = ToGltfRot(children[i].localRotation);
+                }
+
+                int frameCount = Mathf.Clamp(Mathf.CeilToInt(clip.length * 24f) + 1, 6, 48);
+                float[] times = new float[frameCount];
+                for (int f = 0; f < frameCount; f++)
+                {
+                    times[f] = (f == frameCount - 1) ? clip.length : (clip.length * f / (frameCount - 1));
+                }
+
+                var posFrames = new Vector3[cCount][];
+                var rotFrames = new Quaternion[cCount][];
+                for (int i = 0; i < cCount; i++)
+                {
+                    posFrames[i] = new Vector3[frameCount];
+                    rotFrames[i] = new Quaternion[frameCount];
+                }
+
+                var anim = inst.GetComponent<Animator>();
+                if (anim == null) anim = inst.AddComponent<Animator>();
+                anim.enabled = true;
+                anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                anim.applyRootMotion = false;
+
+                PlayableGraph graph = default;
+                AnimationClipPlayable playable = default;
+                bool usePlayable = !clip.legacy;
+                try
+                {
+                    if (usePlayable)
+                    {
+                        graph = PlayableGraph.Create("ChestClipSample");
+                        var output = AnimationPlayableOutput.Create(graph, "Anim", anim);
+                        playable = AnimationClipPlayable.Create(graph, clip);
+                        output.SetSourcePlayable(playable);
+                        graph.SetTimeUpdateMode(DirectorUpdateMode.Manual);
+                    }
+                    for (int f = 0; f < frameCount; f++)
+                    {
+                        if (usePlayable)
+                        {
+                            playable.SetTime(times[f]);
+                            graph.Evaluate(0f);
+                        }
+                        else
+                        {
+                            clip.SampleAnimation(inst, times[f]);
+                        }
+                        for (int i = 0; i < cCount; i++)
+                        {
+                            posFrames[i][f] = ToGltfPos(children[i].localPosition);
+                            rotFrames[i][f] = ToGltfRot(children[i].localRotation);
+                        }
+                    }
+                }
+                finally
+                {
+                    if (graph.IsValid()) graph.Destroy();
+                }
+
+                var trackSb = new List<string>();
+                for (int i = 0; i < cCount; i++)
+                {
+                    bool pVaries = (posFrames[i][frameCount - 1] - posFrames[i][0]).sqrMagnitude > 1e-6f;
+                    bool rVaries = Mathf.Abs(Quaternion.Dot(rotFrames[i][0], rotFrames[i][frameCount - 1])) < 0.9999f;
+                    for (int f = 1; f < frameCount && (!pVaries || !rVaries); f++)
+                    {
+                        if ((posFrames[i][f] - posFrames[i][0]).sqrMagnitude > 1e-6f) pVaries = true;
+                        if (Mathf.Abs(Quaternion.Dot(rotFrames[i][0], rotFrames[i][f])) < 0.9999f) rVaries = true;
+                    }
+                    if (!pVaries && !rVaries) continue;
+
+                    var pArr = string.Join(",", posFrames[i].Select(v => $"[{F(v.x)},{F(v.y)},{F(v.z)}]"));
+                    var rArr = string.Join(",", rotFrames[i].Select(q => $"[{F(q.x)},{F(q.y)},{F(q.z)},{F(q.w)}]"));
+                    trackSb.Add(
+                        $"{{\"childName\":{EscJson(children[i].name)},\"positions\":[{pArr}],\"rotations\":[{rArr}]}}"
+                    );
+                }
+
+                if (trackSb.Count > 0)
+                {
+                    string timesArr = string.Join(",", times.Select(F));
+                    entries.Add(
+                        $"  {EscJson(key)}: {{\"duration\":{F(clip.length)},\"times\":[{timesArr}],\"tracks\":[{string.Join(",", trackSb)}]}}"
+                    );
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[Jyx3Exporter] Failed chest clip {key}: {ex.Message}");
+            }
+            finally
+            {
+                if (inst != null) UnityEngine.Object.DestroyImmediate(inst);
+            }
+        }
+
+        string outPath = Path.Combine(outDir, "chest-clips.json");
+        File.WriteAllText(outPath, "{\n" + string.Join(",\n", entries) + "\n}\n", new UTF8Encoding(false));
+        Debug.Log($"[Jyx3Exporter] Exported {entries.Count} chest animation clips -> {outPath}");
+        if (!string.IsNullOrEmpty(prevScene) && File.Exists(prevScene))
+        {
+            EditorSceneManager.OpenScene(prevScene, OpenSceneMode.Single);
+        }
+    }
 
     private static void ExportAllScenes(ExportOptions opts)
     {
@@ -1737,6 +1913,10 @@ public static class Jyx3GltfSceneExporter
 
         foreach (var entry in sceneEntries)
         {
+            if (opts.SkipBattleScenes && entry.isBattle)
+            {
+                continue;
+            }
             if (opts.OnlyFilters.Count > 0 && !opts.OnlyFilters.Contains(entry.sceneName) && !opts.OnlyFilters.Contains($"{entry.modKey}/{entry.sceneName}"))
             {
                 continue;
@@ -1817,8 +1997,18 @@ public static class Jyx3GltfSceneExporter
         Vector3 bMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
         Vector3 bMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
 
-        // Identify all GameEvent targets so we keep hidden-by-default dynamic objects when needed
+        // Identify all GameEvent targets + inactive Level/NPC, Level/Dynamic, Level/GasWalls, FixWithGameRuntime & MapChest subtrees
         var eventTargetSet = new HashSet<GameObject>();
+        var keepInactiveTransforms = new HashSet<Transform>();
+        Action<Transform> addSubtreeToKeep = (tr) =>
+        {
+            if (tr == null) return;
+            foreach (var child in tr.GetComponentsInChildren<Transform>(true))
+            {
+                keepInactiveTransforms.Add(child);
+            }
+        };
+
         var gameEvents = UnityEngine.Object.FindObjectsOfType<GameEvent>(true);
         foreach (var ge in gameEvents)
         {
@@ -1826,7 +2016,11 @@ public static class Jyx3GltfSceneExporter
             {
                 foreach (var t in ge.m_EventTargets)
                 {
-                    if (t != null) eventTargetSet.Add(t);
+                    if (t != null)
+                    {
+                        eventTargetSet.Add(t);
+                        addSubtreeToKeep(t.transform);
+                    }
                 }
             }
         }
@@ -1837,9 +2031,31 @@ public static class Jyx3GltfSceneExporter
             {
                 foreach (var t in tp.m_EventTargets)
                 {
-                    if (t != null) eventTargetSet.Add(t);
+                    if (t != null)
+                    {
+                        eventTargetSet.Add(t);
+                        addSubtreeToKeep(t.transform);
+                    }
                 }
             }
+        }
+
+        var levelGo = GameObject.Find("Level");
+        if (levelGo != null)
+        {
+            foreach (var folderName in new[] { "NPC", "Dynamic", "GasWalls" })
+            {
+                var sub = levelGo.transform.Find(folderName);
+                if (sub != null) addSubtreeToKeep(sub);
+            }
+        }
+        foreach (var fw in UnityEngine.Object.FindObjectsOfType<FixWithGameRuntime>(true))
+        {
+            addSubtreeToKeep(fw.transform);
+        }
+        foreach (var mc in UnityEngine.Object.FindObjectsOfType<MapChest>(true))
+        {
+            addSubtreeToKeep(mc.transform);
         }
 
         // Export Terrains first
@@ -1854,10 +2070,10 @@ public static class Jyx3GltfSceneExporter
             }
         }
 
-        // Export Scene Hierarchy (all active renderers + inactive event targets + live skinned NPC animations)
+        // Export Scene Hierarchy (all active renderers + inactive event/NPC/dynamic targets + live skinned NPC animations)
         foreach (var rootGo in scene.GetRootGameObjects())
         {
-            int nodeIdx = ExportSceneTransformRecursive(gltf, rootGo.transform, eventTargetSet, isBattle, globalCfg, ref bMin, ref bMax);
+            int nodeIdx = ExportSceneTransformRecursive(gltf, rootGo.transform, eventTargetSet, keepInactiveTransforms, isBattle, isWorldMap, globalCfg, ref bMin, ref bMax);
             if (nodeIdx >= 0)
             {
                 gltf.RootNodes.Add(nodeIdx);
@@ -1879,16 +2095,17 @@ public static class Jyx3GltfSceneExporter
         }
     }
 
-    private static bool ShouldSkipTransform(Transform t, bool isBattle, HashSet<GameObject> eventTargetSet)
+    private static bool ShouldSkipTransform(Transform t, bool isBattle, bool isWorldMap, HashSet<Transform> keepInactiveTransforms)
     {
         if (SkippedNodeNames.Contains(t.name)) return true;
+        if (!isWorldMap && t.name.Equals("PlayerBoat", StringComparison.OrdinalIgnoreCase)) return true;
         if (t.GetComponent<Terrain>() != null) return true; // Handled separately
         if (t.GetComponent<Camera>() != null) return true;
         if (t.GetComponent<Canvas>() != null) return true;
         if (t.GetComponent<BattleboxManager>() != null) return true;
 
-        bool isEventTarget = eventTargetSet.Contains(t.gameObject);
-        if (!t.gameObject.activeInHierarchy && !isEventTarget)
+        bool keepInactive = keepInactiveTransforms.Contains(t);
+        if (!t.gameObject.activeInHierarchy && !keepInactive)
         {
             return true;
         }
@@ -1911,9 +2128,9 @@ public static class Jyx3GltfSceneExporter
         return sawAny;
     }
 
-    private static bool HasExportableDescendant(Transform t, bool isBattle, HashSet<GameObject> eventTargetSet)
+    private static bool HasExportableDescendant(Transform t, bool isBattle, bool isWorldMap, HashSet<GameObject> eventTargetSet, HashSet<Transform> keepInactiveTransforms)
     {
-        if (ShouldSkipTransform(t, isBattle, eventTargetSet)) return false;
+        if (ShouldSkipTransform(t, isBattle, isWorldMap, keepInactiveTransforms)) return false;
 
         var mf = t.GetComponent<MeshFilter>();
         var mr = t.GetComponent<MeshRenderer>();
@@ -1929,9 +2146,15 @@ public static class Jyx3GltfSceneExporter
             return true;
         }
 
+        var sr = t.GetComponent<SpriteRenderer>();
+        if (sr != null && sr.enabled && sr.sprite != null && sr.sprite.texture != null)
+        {
+            return true;
+        }
+
         for (int i = 0; i < t.childCount; i++)
         {
-            if (HasExportableDescendant(t.GetChild(i), isBattle, eventTargetSet)) return true;
+            if (HasExportableDescendant(t.GetChild(i), isBattle, isWorldMap, eventTargetSet, keepInactiveTransforms)) return true;
         }
         return false;
     }
@@ -1940,12 +2163,14 @@ public static class Jyx3GltfSceneExporter
         GltfBufferWriter gltf,
         Transform t,
         HashSet<GameObject> eventTargetSet,
+        HashSet<Transform> keepInactiveTransforms,
         bool isBattle,
+        bool isWorldMap,
         GlobalAssetConfig globalCfg,
         ref Vector3 bMin,
         ref Vector3 bMax)
     {
-        if (!HasExportableDescendant(t, isBattle, eventTargetSet)) return -1;
+        if (!HasExportableDescendant(t, isBattle, isWorldMap, eventTargetSet, keepInactiveTransforms)) return -1;
 
         // If this transform has an Animator and valid skinned character sub-hierarchy, export as live animated NPC (zero T-pose!)
         var anim = t.GetComponent<Animator>();
@@ -1957,7 +2182,7 @@ public static class Jyx3GltfSceneExporter
         var childNodes = new List<int>();
         for (int i = 0; i < t.childCount; i++)
         {
-            int c = ExportSceneTransformRecursive(gltf, t.GetChild(i), eventTargetSet, isBattle, globalCfg, ref bMin, ref bMax);
+            int c = ExportSceneTransformRecursive(gltf, t.GetChild(i), eventTargetSet, keepInactiveTransforms, isBattle, isWorldMap, globalCfg, ref bMin, ref bMax);
             if (c >= 0) childNodes.Add(c);
         }
 
@@ -1991,6 +2216,14 @@ public static class Jyx3GltfSceneExporter
                     }
                     UnityEngine.Object.DestroyImmediate(baked);
                 }
+                else
+                {
+                    var sr = t.GetComponent<SpriteRenderer>();
+                    if (sr != null && sr.enabled && sr.sprite != null && sr.sprite.texture != null)
+                    {
+                        meshIdx = ExportSpriteRendererToGltf(gltf, sr, ref bMin, ref bMax);
+                    }
+                }
             }
         }
 
@@ -2010,6 +2243,60 @@ public static class Jyx3GltfSceneExporter
             meshIdx: meshIdx,
             children: childNodes,
             extrasJson: extras);
+    }
+
+    private static int ExportSpriteRendererToGltf(
+        GltfBufferWriter gltf,
+        SpriteRenderer sr,
+        ref Vector3 bMin,
+        ref Vector3 bMax)
+    {
+        var sp = sr.sprite;
+        if (sp == null || sp.texture == null) return -1;
+        var sVerts = sp.vertices;
+        var sTris = sp.triangles;
+        var sUvs = sp.uv;
+        if (sVerts == null || sVerts.Length == 0 || sTris == null || sTris.Length < 3) return -1;
+
+        var gVerts = new Vector3[sVerts.Length];
+        var gNorms = new Vector3[sVerts.Length];
+        var gUvs = new Vector2[sVerts.Length];
+        float fx = sr.flipX ? -1f : 1f;
+        float fy = sr.flipY ? -1f : 1f;
+        for (int i = 0; i < sVerts.Length; i++)
+        {
+            gVerts[i] = ToGltfPos(new Vector3(sVerts[i].x * fx, sVerts[i].y * fy, 0f));
+            gNorms[i] = Vector3.back;
+            Vector2 uv = (sUvs != null && i < sUvs.Length) ? sUvs[i] : Vector2.zero;
+            gUvs[i] = new Vector2(uv.x, 1f - uv.y);
+        }
+        var trisInt = new int[sTris.Length];
+        for (int i = 0; i < sTris.Length; i++) trisInt[i] = sTris[i];
+        // Flip winding for diag(-1,1,1)
+        for (int i = 0; i + 2 < trisInt.Length; i += 3)
+        {
+            int tmp = trisInt[i + 1];
+            trisInt[i + 1] = trisInt[i + 2];
+            trisInt[i + 2] = tmp;
+        }
+
+        int texIdx = gltf.AddUnityTexture(sp.texture, preserveAlpha: true, out _);
+        int matIdx = gltf.AddPbrMaterialWithTexture(
+            "Sprite_" + sp.name,
+            texIdx,
+            roughness: 0.92f,
+            factor: new[] { sr.color.r, sr.color.g, sr.color.b, sr.color.a },
+            extrasJson: "{\"jyx2Shader\":\"scenesuf\"}");
+        gltf.Materials[matIdx] = InjectFieldIntoJsonObj(gltf.Materials[matIdx], "\"alphaMode\":\"BLEND\",\"doubleSided\":true");
+
+        int posAcc = gltf.AddVec3Accessor(gVerts);
+        int normAcc = gltf.AddVec3Accessor(gNorms);
+        int uvAcc = gltf.AddVec2Accessor(gUvs);
+        int flippedIdxAcc = gltf.AddUInt32IndicesAccessor(trisInt);
+        int gMeshIdx = gltf.Meshes.Count;
+        gltf.Meshes.Add($"{{\"primitives\":[{{\"attributes\":{{\"POSITION\":{posAcc},\"NORMAL\":{normAcc},\"TEXCOORD_0\":{uvAcc}}},\"indices\":{flippedIdxAcc},\"material\":{matIdx}}}]}}");
+        UpdateConvertedBounds(sr.bounds, ref bMin, ref bMax);
+        return gMeshIdx;
     }
 
     private static bool ShouldExportAsAnimatedNpc(Transform t, Animator anim)
@@ -2350,17 +2637,22 @@ public static class Jyx3GltfSceneExporter
             var sc = tp.GetComponent<SphereCollider>();
             if (sc != null) rad = Mathf.Clamp(sc.radius * Mathf.Max(tp.transform.lossyScale.x, tp.transform.lossyScale.z), 1.5f, 8f);
 
+            var targetNames = new List<string>();
             var targetPaths = new List<string>();
             if (tp.m_EventTargets != null)
             {
                 foreach (var tgt in tp.m_EventTargets)
                 {
-                    if (tgt != null) targetPaths.Add(EscJson(tgt.name));
+                    if (tgt != null)
+                    {
+                        targetNames.Add(EscJson(tgt.name));
+                        targetPaths.Add(EscJson(GetTransformPath(tgt.transform)));
+                    }
                 }
             }
 
             portalsJson.Add(
-                $"    {{\"name\": {EscJson(tp.gameObject.name)}, \"label\": {EscJson(tp.ButtonText ?? "")}, \"transportTriggerName\": {EscJson(tp.TransportTriggerName ?? "")}, \"x\": {F(pp.x)}, \"y\": {F(pp.y)}, \"z\": {F(pp.z)}, \"radius\": {F(rad)}, \"targetNodeNames\": [{string.Join(",", targetPaths)}]}}"
+                $"    {{\"name\": {EscJson(tp.gameObject.name)}, \"label\": {EscJson(tp.ButtonText ?? "")}, \"transportTriggerName\": {EscJson(tp.TransportTriggerName ?? "")}, \"extraCommand\": {EscJson(tp.ExtraCommand ?? "")}, \"x\": {F(pp.x)}, \"y\": {F(pp.y)}, \"z\": {F(pp.z)}, \"radius\": {F(rad)}, \"targetNodeNames\": [{string.Join(",", targetNames)}], \"targetNodePaths\": [{string.Join(",", targetPaths)}]}}"
             );
         }
         sb.Append($"  \"portals\": [\n{string.Join(",\n", portalsJson)}\n  ],\n");
@@ -2391,6 +2683,109 @@ public static class Jyx3GltfSceneExporter
             );
         }
         sb.Append($"  \"events\": [\n{string.Join(",\n", eventsJson)}\n  ],\n");
+
+        // MapChests (persistent chest ID, displayType, prefabKey, lock state)
+        var chestsJson = new List<string>();
+        foreach (var mc in UnityEngine.Object.FindObjectsOfType<MapChest>(true).OrderBy(c => GetTransformPath(c.transform)))
+        {
+            Vector3 cp = ToGltfPos(mc.transform.position);
+            string displayStr = mc.displayType == MapChest.MapChestOpenDisplayType.Hide ? "hide" : "setOpened";
+            string prefabKey = "";
+            var interact = mc.GetComponent<Jyx2.MapChestInteract>();
+            if (interact != null && interact.clip != null)
+            {
+                string clipAssetPath = AssetDatabase.GetAssetPath(interact.clip) ?? "";
+                foreach (var k in new[] { "Box_1", "Box_2", "Box_3", "Sark_1", "Sark_3", "Sark_4", "Baoxiang_02" })
+                {
+                    if (clipAssetPath.IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        prefabKey = k == "Baoxiang_02" ? "Baoxiang_02_Open" : k;
+                        break;
+                    }
+                }
+            }
+            if (string.IsNullOrEmpty(prefabKey))
+            {
+                foreach (var k in new[] { "Box_1", "Box_2", "Box_3", "Sark_1", "Sark_3", "Sark_4", "Baoxiang_02" })
+                {
+                    if (mc.name.IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        prefabKey = k == "Baoxiang_02" ? "Baoxiang_02_Open" : k;
+                        break;
+                    }
+                }
+            }
+            chestsJson.Add(
+                $"    {{\"id\": {EscJson(mc.ID ?? "")}, \"nodePath\": {EscJson(GetTransformPath(mc.transform))}, \"displayType\": {EscJson(displayStr)}, \"prefabKey\": {EscJson(prefabKey)}, \"isLock\": {(mc.isLock ? "true" : "false")}, \"x\": {F(cp.x)}, \"y\": {F(cp.y)}, \"z\": {F(cp.z)}}}"
+            );
+        }
+        sb.Append($"  \"chests\": [\n{string.Join(",\n", chestsJson)}\n  ],\n");
+
+        // FixWithGameRuntime (doors, secret rocks, guards moving on story flags)
+        var fixJson = new List<string>();
+        foreach (var fw in UnityEngine.Object.FindObjectsOfType<FixWithGameRuntime>(true).OrderBy(f => GetTransformPath(f.transform)))
+        {
+            if (fw.MoveTo == null || string.IsNullOrEmpty(fw.Flag)) continue;
+            Vector3 mp = ToGltfPos(fw.MoveTo.position);
+            Quaternion mr = ToGltfRot(fw.MoveTo.rotation);
+            Vector3 ms = fw.MoveTo.localScale;
+            fixJson.Add(
+                $"    {{\"flag\": {EscJson(fw.Flag)}, \"nodePath\": {EscJson(GetTransformPath(fw.transform))}, \"worldPos\": {Vec3Json(mp)}, \"worldRot\": [{F(mr.x)},{F(mr.y)},{F(mr.z)},{F(mr.w)}], \"localScale\": {Vec3Json(ms)}}}"
+            );
+        }
+        sb.Append($"  \"fixObjects\": [\n{string.Join(",\n", fixJson)}\n  ],\n");
+
+        // Dynamic & NavigateObjs empty markers (for jyx2_MovePlayer & jyx2_WalkFromTo)
+        var markersJson = new List<string>();
+        var markerSeen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var rootName in new[] { "Level/Dynamic", "Level/NavigateObjs" })
+        {
+            var rGo = GameObject.Find(rootName);
+            if (rGo == null) continue;
+            foreach (Transform ch in rGo.GetComponentsInChildren<Transform>(true))
+            {
+                if (ch == rGo.transform) continue;
+                string fullP = GetTransformPath(ch);
+                if (!markerSeen.Add(fullP)) continue;
+                Vector3 mp = ToGltfPos(ch.position);
+                float mRot = -ch.eulerAngles.y * Mathf.Deg2Rad;
+                markersJson.Add(
+                    $"    {{\"path\": {EscJson(fullP)}, \"name\": {EscJson(ch.name)}, \"x\": {F(mp.x)}, \"y\": {F(mp.y)}, \"z\": {F(mp.z)}, \"rotY\": {F(mRot)}}}"
+                );
+            }
+        }
+        sb.Append($"  \"dynamicMarkers\": [\n{string.Join(",\n", markersJson)}\n  ],\n");
+
+        // WorldMap Boat & SecretNav triggers
+        if (isWorldMap)
+        {
+            var boatGo = GameObject.Find("PlayerBoat");
+            if (boatGo != null)
+            {
+                Vector3 bp = ToGltfPos(boatGo.transform.position);
+                float bRot = -boatGo.transform.eulerAngles.y * Mathf.Deg2Rad;
+                sb.Append($"  \"boatSpawn\": {{\"nodePath\": {EscJson(GetTransformPath(boatGo.transform))}, \"x\": {F(bp.x)}, \"y\": {F(bp.y)}, \"z\": {F(bp.z)}, \"rotY\": {F(bRot)}}},\n");
+            }
+            else
+            {
+                sb.Append("  \"boatSpawn\": null,\n");
+            }
+
+            var secretJson = new List<string>();
+            foreach (var sn in UnityEngine.Object.FindObjectsOfType<SecretNav>(true))
+            {
+                Vector3 sp = ToGltfPos(sn.transform.position);
+                float rad = 2.2f;
+                var bc = sn.GetComponent<BoxCollider>();
+                if (bc != null) rad = Mathf.Clamp(Mathf.Max(bc.size.x * sn.transform.lossyScale.x, bc.size.z * sn.transform.lossyScale.z) * 0.55f, 1.2f, 8f);
+                var sc = sn.GetComponent<SphereCollider>();
+                if (sc != null) rad = Mathf.Clamp(sc.radius * Mathf.Max(sn.transform.lossyScale.x, sn.transform.lossyScale.z), 1.2f, 8f);
+                secretJson.Add(
+                    $"    {{\"path\": {EscJson(GetTransformPath(sn.transform))}, \"isEnterSecret\": {(sn.IsEnterSecret ? "true" : "false")}, \"x\": {F(sp.x)}, \"y\": {F(sp.y)}, \"z\": {F(sp.z)}, \"radius\": {F(rad)}}}"
+                );
+            }
+            sb.Append($"  \"secretNavs\": [\n{string.Join(",\n", secretJson)}\n  ],\n");
+        }
 
         // BattleCells if BattleMap
         var cellsJson = new List<string>();
@@ -2443,7 +2838,16 @@ public static class Jyx3GltfSceneExporter
                 if (i > 0) niSb.Append(',');
                 niSb.Append(navTri.indices[i]);
             }
-            sb.Append($"  \"navMesh\": {{\"vertices\": [{nvSb}], \"indices\": [{niSb}]}}\n");
+            var naSb = new StringBuilder();
+            if (navTri.areas != null && navTri.areas.Length > 0)
+            {
+                for (int i = 0; i < navTri.areas.Length; i++)
+                {
+                    if (i > 0) naSb.Append(',');
+                    naSb.Append(navTri.areas[i]);
+                }
+            }
+            sb.Append($"  \"navMesh\": {{\"vertices\": [{nvSb}], \"indices\": [{niSb}], \"areas\": [{naSb}]}}\n");
         }
         else
         {
@@ -2633,7 +3037,7 @@ public static class Jyx3GltfSceneExporter
                 !opts.OnlyFilters.Contains(ma.name) &&
                 !opts.OnlyFilters.Contains(ma.m_View.name))
             {
-                // Still always export key main/NPC models during smoke runs if not filtered strictly
+                continue;
             }
 
             string rel = ExportCharacterPrefabIfNeeded(
@@ -2655,20 +3059,27 @@ public static class Jyx3GltfSceneExporter
             }
         }
 
-        // Write manifest.json
-        var msb = new StringBuilder();
-        msb.Append("{\n");
-        var keys = manifest.Keys.OrderBy(k => k, StringComparer.Ordinal).ToList();
-        for (int i = 0; i < keys.Count; i++)
+        // Write manifest.json (only on full export so filtered --only runs don't clobber the full catalog)
+        if (opts.OnlyFilters.Count == 0 || opts.OnlyFilters.Contains("ALL_MODELS"))
         {
-            string k = keys[i];
-            msb.Append($"  {EscJson(k)}: {EscJson(manifest[k])}");
-            if (i < keys.Count - 1) msb.Append(',');
-            msb.Append('\n');
+            var msb = new StringBuilder();
+            msb.Append("{\n");
+            var keys = manifest.Keys.OrderBy(k => k, StringComparer.Ordinal).ToList();
+            for (int i = 0; i < keys.Count; i++)
+            {
+                string k = keys[i];
+                msb.Append($"  {EscJson(k)}: {EscJson(manifest[k])}");
+                if (i < keys.Count - 1) msb.Append(',');
+                msb.Append('\n');
+            }
+            msb.Append("}\n");
+            File.WriteAllText(Path.Combine(modelsDir, "manifest.json"), msb.ToString(), new UTF8Encoding(false));
+            Debug.Log($"[Jyx3Exporter] Exported {exportedPrefabs.Count} unique character .glb models ({keys.Count} manifest entries).");
         }
-        msb.Append("}\n");
-        File.WriteAllText(Path.Combine(modelsDir, "manifest.json"), msb.ToString(), new UTF8Encoding(false));
-        Debug.Log($"[Jyx3Exporter] Exported {exportedPrefabs.Count} unique character .glb models ({keys.Count} manifest entries).");
+        else
+        {
+            Debug.Log($"[Jyx3Exporter] Exported {exportedPrefabs.Count} filtered character .glb models (manifest.json preserved).");
+        }
     }
 
     private static string ExportCharacterPrefabIfNeeded(
@@ -2827,21 +3238,70 @@ public static class Jyx3GltfSceneExporter
         return fallback ?? AssetDatabase.LoadAssetAtPath<AnimationClip>(assetPath);
     }
 
+    private static void RegisterClipByTag(Dictionary<string, AnimationClip> clips, string tag, AnimationClip c)
+    {
+        if (c == null || string.IsNullOrEmpty(tag)) return;
+        string ln = tag.ToLowerInvariant();
+        if (!clips.ContainsKey("Idle") && (ln.Contains("idle") || ln.Contains("stand") || tag.Contains("站立"))) clips["Idle"] = c;
+        else if (!clips.ContainsKey("BattleIdle") && (ln.Contains("battle") || tag.Contains("战斗"))) clips["BattleIdle"] = c;
+        else if (!clips.ContainsKey("Walk") && (ln.Contains("walk") || ln.Contains("move") || ln.Contains("run") || ln.Contains("glide"))) clips["Walk"] = c;
+        else if (!clips.ContainsKey("Attack") && (ln.Contains("attack") || ln.Contains("magic") || ln.Contains("sword") || ln.Contains("blade") || ln.Contains("kick") || ln.Contains("bite") || ln.Contains("cast") || tag.Contains("拳"))) clips["Attack"] = c;
+        else if (!clips.ContainsKey("BeHit") && (ln.Contains("hit") || ln.Contains("hurt") || ln.Contains("stun"))) clips["BeHit"] = c;
+        else if (!clips.ContainsKey("Die") && (ln.Contains("die") || ln.Contains("death"))) clips["Die"] = c;
+    }
+
     private static Dictionary<string, AnimationClip> CollectCharacterClips(GameObject inst, string modelName, GlobalAssetConfig globalCfg)
     {
         var clips = new Dictionary<string, AnimationClip>(StringComparer.Ordinal);
-        var anim = inst.GetComponentInChildren<Animator>();
+        var anim = inst.GetComponentInChildren<Animator>(true);
+        bool isNonHumanoidAnimal = anim != null && !anim.isHuman &&
+            (modelName.IndexOf("bear", StringComparison.OrdinalIgnoreCase) >= 0 ||
+             modelName.IndexOf("wolf", StringComparison.OrdinalIgnoreCase) >= 0 ||
+             modelName.IndexOf("viper", StringComparison.OrdinalIgnoreCase) >= 0 ||
+             modelName.IndexOf("crocodile", StringComparison.OrdinalIgnoreCase) >= 0 ||
+             modelName.IndexOf("huozhizhu", StringComparison.OrdinalIgnoreCase) >= 0 ||
+             modelName.IndexOf("spider", StringComparison.OrdinalIgnoreCase) >= 0);
+
         if (anim != null && anim.runtimeAnimatorController != null)
         {
+            if (anim.runtimeAnimatorController is AnimatorController ac && ac.layers != null && ac.layers.Length > 0)
+            {
+                var sm = ac.layers[0].stateMachine;
+                if (sm != null && sm.states != null)
+                {
+                    foreach (var st in sm.states)
+                    {
+                        var c = ExtractFirstClipFromMotion(st.state.motion);
+                        if (c != null)
+                        {
+                            RegisterClipByTag(clips, st.state.name + " " + c.name, c);
+                        }
+                    }
+                }
+            }
             foreach (var c in anim.runtimeAnimatorController.animationClips)
             {
                 if (c == null) continue;
-                string ln = c.name.ToLowerInvariant();
-                if (!clips.ContainsKey("Idle") && (ln.Contains("idle") || ln.Contains("stand"))) clips["Idle"] = c;
-                else if (!clips.ContainsKey("Walk") && (ln.Contains("walk") || ln.Contains("move") || ln.Contains("run"))) clips["Walk"] = c;
-                else if (!clips.ContainsKey("Attack") && (ln.Contains("attack") || ln.Contains("magic") || ln.Contains("sword") || ln.Contains("blade") || ln.Contains("kick"))) clips["Attack"] = c;
-                else if (!clips.ContainsKey("BeHit") && (ln.Contains("hit") || ln.Contains("hurt") || ln.Contains("stun"))) clips["BeHit"] = c;
-                else if (!clips.ContainsKey("Die") && (ln.Contains("die") || ln.Contains("death"))) clips["Die"] = c;
+                RegisterClipByTag(clips, c.name, c);
+            }
+        }
+
+        // Fallback scan of animal pack FBX clips so Bear/Wolf/Crocodile/Viper always get Attack/Walk/Die
+        if (isNonHumanoidAnimal && (!clips.ContainsKey("Attack") || !clips.ContainsKey("Die") || !clips.ContainsKey("Walk")))
+        {
+            string animalPrefix = "";
+            if (modelName.IndexOf("bear", StringComparison.OrdinalIgnoreCase) >= 0) animalPrefix = "Bear_";
+            else if (modelName.IndexOf("wolf", StringComparison.OrdinalIgnoreCase) >= 0) animalPrefix = "Wolf_";
+            else if (modelName.IndexOf("viper", StringComparison.OrdinalIgnoreCase) >= 0) animalPrefix = "Viper_";
+            else if (modelName.IndexOf("crocodile", StringComparison.OrdinalIgnoreCase) >= 0) animalPrefix = "Crocodile_";
+
+            if (!string.IsNullOrEmpty(animalPrefix) && Directory.Exists("Assets/3D/Animal pack deluxe/Animations"))
+            {
+                foreach (string f in Directory.GetFiles("Assets/3D/Animal pack deluxe/Animations", animalPrefix + "*.fbx"))
+                {
+                    var c = LoadAnimationClipFromAsset(f.Replace('\\', '/'));
+                    if (c != null) RegisterClipByTag(clips, Path.GetFileNameWithoutExtension(f), c);
+                }
             }
         }
 
@@ -2913,20 +3373,27 @@ public static class Jyx3GltfSceneExporter
             ? globalCfg.anqiClip
             : AssetDatabase.LoadAssetAtPath<AnimationClip>("Assets/BuildSource/Animations/DarkerAction.anim");
 
-        if (!clips.ContainsKey("Idle") && defaultIdle != null) clips["Idle"] = defaultIdle;
-        if (!clips.ContainsKey("BattleIdle") && defaultIdle != null) clips["BattleIdle"] = defaultIdle;
-        if (!clips.ContainsKey("Walk") && defaultMove != null) clips["Walk"] = defaultMove;
-        if (!clips.ContainsKey("BeHit") && defaultBeHit != null) clips["BeHit"] = defaultBeHit;
-        if (!clips.ContainsKey("Die") && defaultDie != null) clips["Die"] = defaultDie;
-        if (!clips.ContainsKey("Attack"))
+        if (!isNonHumanoidAnimal)
         {
-            var atkFallback = AssetDatabase.LoadAssetAtPath<AnimationClip>("Assets/BuildSource/Animations/Luohanquan.anim");
-            if (atkFallback != null) clips["Attack"] = atkFallback;
+            if (!clips.ContainsKey("Idle") && defaultIdle != null) clips["Idle"] = defaultIdle;
+            if (!clips.ContainsKey("BattleIdle") && defaultIdle != null) clips["BattleIdle"] = defaultIdle;
+            if (!clips.ContainsKey("Walk") && defaultMove != null) clips["Walk"] = defaultMove;
+            if (!clips.ContainsKey("BeHit") && defaultBeHit != null) clips["BeHit"] = defaultBeHit;
+            if (!clips.ContainsKey("Die") && defaultDie != null) clips["Die"] = defaultDie;
+            if (!clips.ContainsKey("Attack"))
+            {
+                var atkFallback = AssetDatabase.LoadAssetAtPath<AnimationClip>("Assets/BuildSource/Animations/Luohanquan.anim");
+                if (atkFallback != null) clips["Attack"] = atkFallback;
+            }
+            if (!clips.ContainsKey("SwordAttack"))
+            {
+                var swFallback = AssetDatabase.LoadAssetAtPath<AnimationClip>("Assets/BuildSource/Animations/commonact_sword.anim");
+                if (swFallback != null) clips["SwordAttack"] = swFallback;
+            }
         }
-        if (!clips.ContainsKey("SwordAttack"))
+        else
         {
-            var swFallback = AssetDatabase.LoadAssetAtPath<AnimationClip>("Assets/BuildSource/Animations/commonact_sword.anim");
-            if (swFallback != null) clips["SwordAttack"] = swFallback;
+            if (!clips.ContainsKey("BattleIdle") && clips.ContainsKey("Idle")) clips["BattleIdle"] = clips["Idle"];
         }
         if (modelName.Equals("Zhujue", StringComparison.OrdinalIgnoreCase))
         {
@@ -2939,8 +3406,11 @@ public static class Jyx3GltfSceneExporter
             if (bm1 != null) clips["BigMapIdle1"] = bm1;
             if (bm2 != null) clips["BigMapIdle2"] = bm2;
         }
-        if (!clips.ContainsKey("UseItem") && useItemClip != null) clips["UseItem"] = useItemClip;
-        if (!clips.ContainsKey("Anqi") && anqiClip != null) clips["Anqi"] = anqiClip;
+        if (!isNonHumanoidAnimal)
+        {
+            if (!clips.ContainsKey("UseItem") && useItemClip != null) clips["UseItem"] = useItemClip;
+            if (!clips.ContainsKey("Anqi") && anqiClip != null) clips["Anqi"] = anqiClip;
+        }
 
         return clips;
     }

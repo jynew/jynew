@@ -26,6 +26,43 @@ function renderRichWuxiaText(raw: string): React.ReactNode {
   });
 }
 
+const TALK_PAGE_CHARS = 156;
+
+function paginateDialogueText(raw: string, maxChars = TALK_PAGE_CHARS): string[] {
+  if (!raw || raw.length <= maxChars) return [raw];
+  const pages: string[] = [];
+  let cursor = 0;
+  while (cursor < raw.length) {
+    let end = Math.min(raw.length, cursor + maxChars);
+    if (end < raw.length) {
+      // Avoid splitting inside <color=...>...</color> tag or mid-sentence
+      const lastOpenTag = raw.lastIndexOf('<color=', end);
+      const lastCloseTag = raw.lastIndexOf('</color>', end);
+      if (lastOpenTag > lastCloseTag) {
+        const tagEnd = raw.indexOf('</color>', lastOpenTag);
+        if (tagEnd >= 0 && tagEnd + 8 - cursor <= maxChars + 40) {
+          end = tagEnd + 8;
+        } else if (lastOpenTag > cursor + 20) {
+          end = lastOpenTag;
+        }
+      } else {
+        const punct = Math.max(
+          raw.lastIndexOf('。', end),
+          raw.lastIndexOf('！', end),
+          raw.lastIndexOf('？', end),
+          raw.lastIndexOf('\n', end)
+        );
+        if (punct > cursor + maxChars * 0.45) {
+          end = punct + 1;
+        }
+      }
+    }
+    pages.push(raw.slice(cursor, end));
+    cursor = end;
+  }
+  return pages.length > 0 ? pages : [raw];
+}
+
 /* ============================================================================
  * 1:1 ChatUIPanel.prefab
  * ========================================================================== */
@@ -33,13 +70,25 @@ export const DialogueModal: React.FC = () => {
   const { dialogue, activeMod } = useGameStore();
   const headPrefix = activeMod.jyx2Meta?.assetHeadPrefix ?? 'head';
   const [focusIdx, setFocusIdx] = useState(0);
+  const [pageIdx, setPageIdx] = useState(0);
+
+  const pages =
+    dialogue && (dialogue.kind === 'talk' || dialogue.kind === 'message')
+      ? paginateDialogueText(dialogue.text)
+      : [''];
+  const activePageText = pages[Math.min(pageIdx, pages.length - 1)] ?? '';
 
   useEffect(() => {
     setFocusIdx(0);
+    setPageIdx(0);
   }, [dialogue]);
 
   const handleAdvance = () => {
     if (!dialogue || (dialogue.kind !== 'talk' && dialogue.kind !== 'message')) return;
+    if (pageIdx < pages.length - 1) {
+      setPageIdx((p) => p + 1);
+      return;
+    }
     dialogue.resolve();
   };
 
@@ -95,7 +144,7 @@ export const DialogueModal: React.FC = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [dialogue, focusIdx]);
+  }, [dialogue, focusIdx, pageIdx, pages.length]);
 
   if (!dialogue) return null;
 
@@ -131,10 +180,15 @@ export const DialogueModal: React.FC = () => {
                 {dialogue.speakerName}
               </div>
             </div>
-            <div className="jyx2-frame min-h-[144px] w-full px-8 py-4 sm:min-h-[168px]">
+            <div className="jyx2-frame relative min-h-[144px] w-full px-8 py-4 sm:min-h-[168px]">
               <p className="jyx2-font min-h-[4.5rem] text-xl leading-relaxed text-white sm:text-2xl">
-                {renderRichWuxiaText(dialogue.text)}
+                {renderRichWuxiaText(activePageText)}
               </p>
+              {pages.length > 1 && (
+                <div className="jyx2-font mt-1 text-right text-sm text-[#FF9610]">
+                  ({pageIdx + 1}/{pages.length}) ▼
+                </div>
+              )}
             </div>
           </div>
 
@@ -164,9 +218,13 @@ export const DialogueModal: React.FC = () => {
         >
           <div className="jyx2-frame w-full px-8 py-5 text-center">
             <p className="jyx2-font text-xl leading-relaxed text-white sm:text-2xl">
-              {renderRichWuxiaText(dialogue.text)}
+              {renderRichWuxiaText(activePageText)}
             </p>
-            <div className="jyx2-font mt-2 text-sm text-[#FF9610]">点击或按空格继续</div>
+            <div className="jyx2-font mt-2 text-sm text-[#FF9610]">
+              {pageIdx < pages.length - 1
+                ? `点击或按空格继续 (${pageIdx + 1}/${pages.length})`
+                : '点击或按空格继续'}
+            </div>
           </div>
         </div>
       )}
@@ -174,6 +232,24 @@ export const DialogueModal: React.FC = () => {
       {(dialogue.kind === 'yesno' || dialogue.kind === 'choice') && (
         <div className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-black/55 p-4">
           <div className="jyx2-frame w-full max-w-xl px-6 py-5">
+            {dialogue.speakerName && (
+              <div className="mb-3 flex items-center gap-3 border-b border-white/15 pb-2.5">
+                {dialogue.portraitId && (
+                  <img
+                    src={getPortraitUrl(dialogue.portraitId, dialogue.speakerName, headPrefix)}
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).src = getFallbackPortraitUrl(
+                        dialogue.portraitId!,
+                        dialogue.speakerName
+                      );
+                    }}
+                    alt={dialogue.speakerName}
+                    className="h-14 w-14 shrink-0 border border-white/20 bg-black object-cover"
+                  />
+                )}
+                <div className="jyx2-font text-2xl text-[#FF9610]">{dialogue.speakerName}</div>
+              </div>
+            )}
             <p className="jyx2-font mb-4 text-center text-xl leading-relaxed text-white sm:text-2xl">
               {renderRichWuxiaText(dialogue.prompt)}
             </p>
@@ -236,21 +312,39 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [actionTargetMode, setActionTargetMode] = useState<'none' | 'heal' | 'depoison'>('none');
   const [equipPickKind, setEquipPickKind] = useState<'weapon' | 'armor' | 'manual' | null>(null);
+  const [confirmLeaveIdx, setConfirmLeaveIdx] = useState<number | null>(null);
+
+  const partyLen = runtime?.party.length ?? 0;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (equipPickKind) {
-        e.stopPropagation();
-        setEquipPickKind(null);
-      } else if (actionTargetMode !== 'none') {
-        e.stopPropagation();
-        setActionTargetMode('none');
+      if (e.key === 'Escape') {
+        if (confirmLeaveIdx !== null) {
+          e.stopPropagation();
+          setConfirmLeaveIdx(null);
+        } else if (equipPickKind) {
+          e.stopPropagation();
+          setEquipPickKind(null);
+        } else if (actionTargetMode !== 'none') {
+          e.stopPropagation();
+          setActionTargetMode('none');
+        }
+        return;
+      }
+      if (!equipPickKind && confirmLeaveIdx === null && partyLen > 1) {
+        const k = e.key.toLowerCase();
+        if (k === 'q') {
+          e.preventDefault();
+          setSelectedIdx((i) => (i - 1 + partyLen) % partyLen);
+        } else if (k === 'e') {
+          e.preventDefault();
+          setSelectedIdx((i) => (i + 1) % partyLen);
+        }
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [equipPickKind, actionTargetMode]);
+  }, [equipPickKind, actionTargetMode, confirmLeaveIdx, partyLen]);
 
   if (!runtime) return null;
 
@@ -381,13 +475,28 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               </div>
               <div>体力 {role.tili}/100</div>
               <div>
-                生命：<span style={{ color: '#FD726F' }}>{role.hp}</span>/
-                <span style={{ color: '#4ade80' }}>{eff.maxHp}</span>
+                生命：
+                <span style={{ color: role.hp / Math.max(1, eff.maxHp) <= 0.3 ? '#EF4444' : '#FD726F' }}>
+                  {role.hp}
+                </span>
+                /<span style={{ color: '#4ade80' }}>{eff.maxHp}</span>
                 {role.hurt > 0 && <span className="ml-2 text-red-400">(内伤 {role.hurt})</span>}
               </div>
               <div>
-                内力：{role.mp}/{eff.maxMp} (
-                {role.mpType === 'yin' ? '阴性' : role.mpType === 'yang' ? '阳性' : '调和'})
+                内力：
+                <span
+                  style={{
+                    color:
+                      role.mpType === 'yin'
+                        ? '#C084FC'
+                        : role.mpType === 'yang'
+                          ? '#FACC15'
+                          : '#FFFFFF',
+                  }}
+                >
+                  {role.mp}/{eff.maxMp}
+                </span>{' '}
+                ({role.mpType === 'yin' ? '阴性' : role.mpType === 'yang' ? '阳性' : '调和'})
               </div>
               <div className="grid grid-cols-2 gap-x-4 pt-1">
                 <div>攻击 {eff.attack}</div>
@@ -434,10 +543,7 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               <div className="flex flex-col gap-1.5">
                 {selectedIdx > 0 && (
                   <button
-                    onClick={() => {
-                      onClose();
-                      void leavePartyMember(selectedIdx);
-                    }}
+                    onClick={() => setConfirmLeaveIdx(selectedIdx)}
                     className="jyx2-btn py-1 text-center text-lg"
                   >
                     离队
@@ -555,6 +661,43 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           </div>
         </div>
       )}
+
+      {confirmLeaveIdx !== null && (
+        <div
+          onClick={() => setConfirmLeaveIdx(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="jyx2-frame flex w-full max-w-sm flex-col items-center gap-5 px-6 py-6 text-center"
+          >
+            <div className="jyx2-font text-2xl text-white">
+              确定让【{runtime.party[confirmLeaveIdx]?.name ?? '队员'}】暂时离队？
+            </div>
+            <div className="flex gap-4">
+              <button
+                onClick={() => {
+                  const idxToLeave = confirmLeaveIdx;
+                  setConfirmLeaveIdx(null);
+                  setSelectedIdx(0);
+                  onClose();
+                  void leavePartyMember(idxToLeave);
+                }}
+                className="jyx2-btn px-7 py-1.5 text-xl"
+              >
+                确定
+              </button>
+              <button
+                onClick={() => setConfirmLeaveIdx(null)}
+                className="jyx2-btn px-7 py-1.5 text-xl"
+                style={{ color: '#FFFFFF' }}
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -563,6 +706,23 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
  * 1:1 BagUIPanel.prefab
  * ========================================================================== */
 type BagTab = 'all' | 'quest' | 'consumable' | 'equip' | 'manual' | 'hidden';
+const BAG_TABS: BagTab[] = ['all', 'quest', 'consumable', 'equip', 'manual', 'hidden'];
+const COND_STAT_LABELS: Record<string, string> = {
+  attack: '攻击',
+  defence: '防御',
+  qinggong: '轻功',
+  maxHp: '生命',
+  maxMp: '内力',
+  usePoison: '用毒',
+  heal: '医疗',
+  dePoison: '解毒',
+  quanzhang: '拳掌',
+  yujian: '御剑',
+  shuadao: '耍刀',
+  qimen: '特殊兵器',
+  anqi: '暗器',
+  iq: '资质',
+};
 
 export const BagModal: React.FC<{
   onClose: () => void;
@@ -572,6 +732,27 @@ export const BagModal: React.FC<{
   const [targetIdx, setTargetIdx] = useState(0);
   const [tab, setTab] = useState<BagTab>(onSelectForEvent ? 'quest' : 'all');
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase();
+      if (k === 'q') {
+        e.preventDefault();
+        setTab((cur) => {
+          const idx = BAG_TABS.indexOf(cur);
+          return BAG_TABS[(idx - 1 + BAG_TABS.length) % BAG_TABS.length];
+        });
+      } else if (k === 'e') {
+        e.preventDefault();
+        setTab((cur) => {
+          const idx = BAG_TABS.indexOf(cur);
+          return BAG_TABS[(idx + 1) % BAG_TABS.length];
+        });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   if (!runtime) return null;
   const itemsById = buildItemMap(activeMod);
@@ -597,6 +778,12 @@ export const BagModal: React.FC<{
     (targetRole?.weaponId === activeItem.id ||
       targetRole?.armorId === activeItem.id ||
       targetRole?.xiulianItemId === activeItem.id);
+  const activeOwnerId = activeItem ? runtime.itemOwners[activeItem.id] : undefined;
+  const activeOwnerName = activeOwnerId
+    ? runtime.party.find((p) => p.characterId === activeOwnerId)?.name ??
+      activeMod.characters.find((c) => c.id === activeOwnerId)?.name ??
+      `角色${activeOwnerId}`
+    : null;
 
   const canUse =
     activeItem &&
@@ -645,18 +832,50 @@ export const BagModal: React.FC<{
             {activeItem ? (
               <>
                 <div className="text-2xl text-[#FFDB00]">{activeItem.name}</div>
+                {activeOwnerName && (
+                  <div className="text-sm text-[#65FF12]">使用人：{activeOwnerName}</div>
+                )}
                 <div className="text-base leading-relaxed text-white">
                   {activeItem.description || '江湖器物'}
                 </div>
                 <div className="mt-2 space-y-1 text-base text-[#FF9610]">
                   {activeItem.hpRestore > 0 && <div>生命恢复：+{activeItem.hpRestore}</div>}
                   {activeItem.mpRestore > 0 && <div>内力恢复：+{activeItem.mpRestore}</div>}
+                  {activeItem.tiliRestore > 0 && <div>体力恢复：+{activeItem.tiliRestore}</div>}
+                  {activeItem.hurtRestore > 0 && <div>治疗内伤：-{activeItem.hurtRestore}</div>}
+                  {activeItem.poisonRestore > 0 && <div>解毒能力：-{activeItem.poisonRestore}</div>}
+                  {activeItem.maxHp !== 0 && <div>生命上限：+{activeItem.maxHp}</div>}
+                  {activeItem.maxMp !== 0 && <div>内力上限：+{activeItem.maxMp}</div>}
                   {activeItem.attack !== 0 && <div>攻击加成：+{activeItem.attack}</div>}
                   {activeItem.defence !== 0 && <div>防御加成：+{activeItem.defence}</div>}
                   {activeItem.qinggong !== 0 && <div>轻功加成：+{activeItem.qinggong}</div>}
+                  {activeItem.poisonAttack > 0 && <div>攻击带毒：+{activeItem.poisonAttack}</div>}
                   {activeItem.teachesSkillId && (
                     <div className="text-[#FFDB00]">
                       习得：{activeMod.skills.find((s) => s.id === activeItem.teachesSkillId)?.name}
+                    </div>
+                  )}
+                  {activeItem.type === 'manual' && activeItem.needMpType !== 'harmony' && (
+                    <div className="text-sky-300">
+                      内力需求：{activeItem.needMpType === 'yin' ? '阴性内力' : '阳性内力'}
+                    </div>
+                  )}
+                  {activeItem.needCastration && (
+                    <div className="text-red-400">修炼条件：需自宫方可习练</div>
+                  )}
+                  {activeItem.conditions &&
+                    Object.entries(activeItem.conditions).map(([sk, req]) => (
+                      <div key={sk} className="text-amber-300">
+                        条件：{COND_STAT_LABELS[sk] ?? sk} {req >= 0 ? `≥ ${req}` : `≤ ${-req}`}
+                      </div>
+                    ))}
+                  {activeItem.makeItems && activeItem.makeItems.length > 0 && (
+                    <div className="text-emerald-300">
+                      可炼制：
+                      {activeItem.makeItems
+                        .map((mk) => `${itemsById.get(mk.itemId)?.name ?? mk.itemId}×${mk.count}`)
+                        .join('、')}
+                      {activeItem.expForMakeItem ? `（需经验 ${activeItem.expForMakeItem}）` : ''}
                     </div>
                   )}
                 </div>
@@ -799,13 +1018,22 @@ export const ShopModal: React.FC = () => {
 
   const selectedEntry = shop.items.find((i) => i.itemId === selectedId) ?? shop.items[0];
   const selectedItem = selectedEntry ? itemsById.get(selectedEntry.itemId) : undefined;
-  const qty = selectedEntry ? (qtyMap[selectedEntry.itemId] ?? 1) : 1;
+  const getRemainingStock = (entry: (typeof shop.items)[number]) => {
+    if (entry.stock < 0) return Infinity;
+    const bought = runtime.shopBoughtCounts[`${shop.id}:${entry.itemId}`] ?? 0;
+    return Math.max(0, entry.stock - bought);
+  };
+  const selectedRemaining = selectedEntry ? getRemainingStock(selectedEntry) : 0;
+  const rawQty = selectedEntry ? (qtyMap[selectedEntry.itemId] ?? 1) : 1;
+  const qty = Number.isFinite(selectedRemaining)
+    ? Math.max(1, Math.min(rawQty, Math.max(1, selectedRemaining)))
+    : rawQty;
+  const totalCost = selectedEntry ? selectedEntry.price * qty : 0;
+  const canAfford = Boolean(selectedEntry && selectedRemaining > 0 && runtime.silver >= totalCost);
 
   const handleBuySelected = () => {
-    if (!selectedEntry) return;
-    for (let k = 0; k < qty; k++) {
-      buyShopItem(shop.id, selectedEntry.itemId);
-    }
+    if (!selectedEntry || !canAfford) return;
+    buyShopItem(shop.id, selectedEntry.itemId, qty);
   };
 
   return (
@@ -824,6 +1052,16 @@ export const ShopModal: React.FC = () => {
                 <p className="mt-2 text-base leading-relaxed text-white">
                   {selectedItem.description}
                 </p>
+                {selectedEntry && (
+                  <div
+                    className={`mt-4 text-lg ${
+                      canAfford ? 'text-[#FFDB00]' : 'text-red-400'
+                    }`}
+                  >
+                    总价：{totalCost} 两
+                    {selectedRemaining <= 0 && '（已售罄）'}
+                  </div>
+                )}
               </>
             ) : null}
           </div>
@@ -833,14 +1071,17 @@ export const ShopModal: React.FC = () => {
               const item = itemsById.get(entry.itemId);
               if (!item) return null;
               const isSel = selectedEntry?.itemId === entry.itemId;
-              const q = qtyMap[entry.itemId] ?? 1;
+              const rem = getRemainingStock(entry);
+              const q = Number.isFinite(rem)
+                ? Math.max(1, Math.min(qtyMap[entry.itemId] ?? 1, Math.max(1, rem)))
+                : (qtyMap[entry.itemId] ?? 1);
               return (
                 <div
                   key={entry.itemId}
                   onClick={() => setSelectedId(entry.itemId)}
                   className={`flex cursor-pointer items-center justify-between gap-2 p-2.5 ${
                     isSel ? 'jyx2-frame-active' : 'jyx2-frame-sm'
-                  }`}
+                  } ${rem <= 0 ? 'opacity-50' : ''}`}
                 >
                   <div className="flex items-center gap-3">
                     <img
@@ -854,11 +1095,17 @@ export const ShopModal: React.FC = () => {
                     />
                     <div className="jyx2-font text-white">
                       <div className="text-lg">{item.name}</div>
-                      <div className="text-sm text-[#FFDB00]">单价：{entry.price}</div>
+                      <div className="text-sm text-[#FFDB00]">
+                        单价：{entry.price}
+                        {entry.stock >= 0 && (
+                          <span className="ml-2 text-xs text-stone-300">余:{rem}</span>
+                        )}
+                      </div>
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
                     <button
+                      disabled={rem <= 0}
                       onClick={(e) => {
                         e.stopPropagation();
                         setQtyMap((m) => ({ ...m, [entry.itemId]: Math.max(1, q - 1) }));
@@ -869,9 +1116,11 @@ export const ShopModal: React.FC = () => {
                     </button>
                     <span className="jyx2-font w-6 text-center text-lg text-white">{q}</span>
                     <button
+                      disabled={rem <= 0}
                       onClick={(e) => {
                         e.stopPropagation();
-                        setQtyMap((m) => ({ ...m, [entry.itemId]: Math.min(99, q + 1) }));
+                        const maxQ = Number.isFinite(rem) ? Math.max(1, rem) : 99;
+                        setQtyMap((m) => ({ ...m, [entry.itemId]: Math.min(maxQ, q + 1) }));
                       }}
                       className="p-1"
                     >
@@ -885,11 +1134,14 @@ export const ShopModal: React.FC = () => {
 
           <div className="flex shrink-0 flex-row justify-end gap-3 md:w-44 md:flex-col md:justify-start">
             <button
-              disabled={!selectedEntry || runtime.silver < selectedEntry.price * qty}
+              disabled={!canAfford}
               onClick={handleBuySelected}
-              className="jyx2-btn px-6 py-2.5 text-2xl tracking-widest"
+              className={`jyx2-btn px-6 py-2.5 text-2xl tracking-widest ${
+                !canAfford ? 'opacity-45' : ''
+              }`}
+              style={{ color: canAfford ? '#EFCB28' : '#EF4444' }}
             >
-              购 买
+              {selectedRemaining <= 0 ? '售 罄' : '购 买'}
             </button>
             <button
               onClick={closeShop}
@@ -923,22 +1175,24 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     runDebugCommand,
   } = useGameStore();
   const [view, setView] = useState<'menu' | 'save' | 'load' | 'settings' | 'console'>('menu');
+  const [confirmExit, setConfirmExit] = useState(false);
   const [bgmVol, setBgmVol] = useState(() => Math.round(audioEngine.getBgmVolume() * 100));
   const [sfxVol, setSfxVol] = useState(() => Math.round(audioEngine.getSfxVolume() * 100));
   const [cmdInput, setCmdInput] = useState('');
   const slots = ['slot_1', 'slot_2', 'slot_3'];
 
   useEffect(() => {
-    if (view === 'menu') return;
+    if (view === 'menu' && !confirmExit) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        setView('menu');
+        if (confirmExit) setConfirmExit(false);
+        else setView('menu');
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [view]);
+  }, [view, confirmExit]);
 
   const handleExecConsole = async () => {
     const closedNeeded = await runDebugCommand(cmdInput);
@@ -955,7 +1209,7 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             { label: '载入游戏', onClick: () => setView('load') },
             { label: '游戏设置', onClick: () => setView('settings') },
             { label: '调试台', onClick: () => setView('console') },
-            { label: '回到主菜单', onClick: exitToTitle },
+            { label: '回到主菜单', onClick: () => setConfirmExit(true) },
           ].map((btn) => (
             <button
               key={btn.label}
@@ -965,6 +1219,32 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               {btn.label}
             </button>
           ))}
+        </div>
+      )}
+
+      {confirmExit && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="jyx2-frame flex w-full max-w-sm flex-col items-center gap-5 px-6 py-6 text-center">
+            <div className="jyx2-font text-2xl text-white">未保存的进度将会丢失，确定回到主菜单？</div>
+            <div className="flex gap-4">
+              <button
+                onClick={() => {
+                  setConfirmExit(false);
+                  exitToTitle();
+                }}
+                className="jyx2-btn px-7 py-1.5 text-xl"
+              >
+                确定
+              </button>
+              <button
+                onClick={() => setConfirmExit(false)}
+                className="jyx2-btn px-7 py-1.5 text-xl"
+                style={{ color: '#FFFFFF' }}
+              >
+                取消
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1170,15 +1450,34 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 };
 
 /* ============================================================================
- * 1:1 GameOver / TheEnd Panel
+ * 1:1 GameOver / TheEnd Panel + Confirmation & Battle Select Modals
  * ========================================================================== */
 export const EndingModal: React.FC = () => {
-  const { ending, exitToTitle } = useGameStore();
+  const { ending, runtime, exitToTitle } = useGameStore();
+  const [creditsDone, setCreditsDone] = useState(false);
+  const [fastForward, setFastForward] = useState(false);
+
+  useEffect(() => {
+    if (!ending) {
+      setCreditsDone(false);
+      setFastForward(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setCreditsDone(true), fastForward ? 1800 : 5200);
+    return () => window.clearTimeout(timer);
+  }, [ending, fastForward]);
+
   if (!ending) return null;
 
   const isDefeat = ending.title.includes('败') || ending.title.includes('死');
+  const lead = runtime?.party[0];
   return (
-    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/92 p-4">
+    <div
+      onClick={() => {
+        if (!creditsDone) setFastForward(true);
+      }}
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/94 p-4"
+    >
       <div className="jyx2-frame flex w-full max-w-2xl flex-col items-center p-6 text-center">
         <img
           src={getJyx2UiUrl(isDefeat ? 'Jyx2UI/gameoverImage.png' : 'Jyx2UI/theend.png')}
@@ -1186,26 +1485,288 @@ export const EndingModal: React.FC = () => {
           onError={(e) => {
             (e.currentTarget as HTMLImageElement).style.display = 'none';
           }}
-          className="max-h-56 w-auto object-contain"
+          className="max-h-52 w-auto object-contain"
         />
         <h2 className="jyx2-font-lishu mt-4 text-4xl text-[#FF9610]">{ending.title}</h2>
-        <p className="jyx2-font mt-3 text-lg leading-relaxed text-white">{ending.summary}</p>
-        <div className="mt-6 flex justify-center gap-4">
+        <div className="mt-4 max-h-48 w-full overflow-hidden border-y border-white/15 py-3">
+          <p className="jyx2-font text-lg leading-relaxed text-white">{ending.summary}</p>
+          {lead && (
+            <div className="jyx2-font mt-3 text-base text-[#FFDB00]">
+              少侠【{lead.name}】· {lead.level}级 · 声望 {lead.shengwang} · 道德 {lead.pinde} · 同行 {runtime?.party.length ?? 1} 人
+            </div>
+          )}
+          <div className="jyx2-font mt-3 text-sm text-stone-400">
+            十四天书：飞雪连天射白鹿，笑书神侠倚碧鸳 · 侠客传奇，永志难忘
+          </div>
+        </div>
+        {!creditsDone && !fastForward && (
+          <div className="jyx2-font mt-3 text-xs text-stone-400">终章落幕中… 点击加速显示选项</div>
+        )}
+        {(creditsDone || fastForward) && (
+          <div className="mt-5 flex justify-center gap-4">
+            <button
+              onClick={() => ending.resolve()}
+              className="jyx2-btn px-6 py-2 text-xl"
+              style={{ color: '#FFFFFF' }}
+            >
+              继续江湖
+            </button>
+            <button
+              onClick={() => {
+                ending.resolve();
+                exitToTitle();
+              }}
+              className="jyx2-btn px-6 py-2 text-xl"
+            >
+              回到主菜单
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export const GameOverModal: React.FC = () => {
+  const { gameOver, saves, loadFromSave, exitToTitle } = useGameStore();
+  const [showLoads, setShowLoads] = useState(false);
+  if (!gameOver) return null;
+
+  return (
+    <div className="fixed inset-0 z-[70] flex flex-col items-center justify-center bg-black/95 p-4">
+      <div className="jyx2-frame flex w-full max-w-xl flex-col items-center p-6 text-center">
+        <img
+          src={getJyx2UiUrl('Jyx2UI/gameoverImage.png')}
+          alt="胜败乃兵家常事"
+          onError={(e) => {
+            (e.currentTarget as HTMLImageElement).style.display = 'none';
+          }}
+          className="max-h-52 w-auto object-contain"
+        />
+        <h2 className="jyx2-font-lishu mt-4 text-4xl text-red-400">侠客陨落</h2>
+        <p className="jyx2-font mt-2 text-lg text-stone-200">
+          胜败乃兵家常事，请大侠重新来过！
+        </p>
+
+        {showLoads && (
+          <div className="mt-4 max-h-48 w-full space-y-2 overflow-y-auto text-left">
+            {saves.length === 0 ? (
+              <div className="jyx2-font py-4 text-center text-stone-400">尚无可用存档</div>
+            ) : (
+              saves.map((sv) => (
+                <div
+                  key={sv.slotId}
+                  className="jyx2-frame-sm flex items-center justify-between px-3 py-2"
+                >
+                  <div className="jyx2-font text-sm text-white">
+                    {sv.label} · {sv.sceneName}
+                  </div>
+                  <button
+                    onClick={() => {
+                      setShowLoads(false);
+                      loadFromSave(sv);
+                    }}
+                    className="jyx2-btn px-4 py-1 text-sm"
+                  >
+                    读取
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        <div className="mt-6 flex gap-4">
           <button
-            onClick={() => ending.resolve()}
+            onClick={() => setShowLoads((v) => !v)}
             className="jyx2-btn px-6 py-2 text-xl"
             style={{ color: '#FFFFFF' }}
           >
-            继续江湖
+            读取存档
           </button>
           <button
             onClick={() => {
-              ending.resolve();
+              setShowLoads(false);
               exitToTitle();
             }}
             className="jyx2-btn px-6 py-2 text-xl"
           >
-            回到主菜单
+            返回标题
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const BattleSelectRoleModal: React.FC = () => {
+  const { pendingBattleSelect, runtime, activeMod, resolveBattlePartySelect } = useGameStore();
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!pendingBattleSelect || !runtime) {
+      setSelectedIds([]);
+      return;
+    }
+    const init = [...pendingBattleSelect.requiredIds];
+    for (const member of runtime.party) {
+      if (init.length >= pendingBattleSelect.maxSize) break;
+      if (!init.includes(member.characterId)) {
+        init.push(member.characterId);
+      }
+    }
+    setSelectedIds(init);
+  }, [pendingBattleSelect, runtime]);
+
+  if (!pendingBattleSelect || !runtime) return null;
+  const headPrefix = activeMod.jyx2Meta?.assetHeadPrefix ?? 'head';
+  const reqSet = new Set(pendingBattleSelect.requiredIds);
+
+  const toggle = (cid: string) => {
+    if (reqSet.has(cid)) return;
+    setSelectedIds((prev) => {
+      if (prev.includes(cid)) return prev.filter((id) => id !== cid);
+      if (prev.length >= pendingBattleSelect.maxSize) return prev;
+      return [...prev, cid];
+    });
+  };
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/85 p-4">
+      <div className="jyx2-frame flex w-full max-w-2xl flex-col gap-4 p-6">
+        <div className="flex items-center justify-between border-b border-white/15 pb-3">
+          <h2 className="jyx2-font text-2xl text-[#FF9610]">
+            选择出战人员 · {pendingBattleSelect.battleDef.name}
+          </h2>
+          <span className="jyx2-font text-lg text-[#FFDB00]">
+            已选 {selectedIds.length} / {pendingBattleSelect.maxSize} 人
+          </span>
+        </div>
+
+        <div className="grid max-h-80 grid-cols-1 gap-2.5 overflow-y-auto sm:grid-cols-2">
+          {runtime.party.map((member) => {
+            const isReq = reqSet.has(member.characterId);
+            const checked = selectedIds.includes(member.characterId);
+            return (
+              <button
+                key={member.characterId}
+                onClick={() => toggle(member.characterId)}
+                className={`flex items-center gap-3 px-3 py-2 text-left transition ${
+                  checked ? 'jyx2-frame-active' : 'jyx2-frame-sm opacity-75'
+                }`}
+              >
+                <img
+                  src={getPortraitUrl(member.portraitId, member.name, headPrefix)}
+                  onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).src = getFallbackPortraitUrl(
+                      member.portraitId,
+                      member.name
+                    );
+                  }}
+                  alt={member.name}
+                  className="h-14 w-14 shrink-0 border border-white/20 bg-black object-cover"
+                />
+                <div className="jyx2-font min-w-0 flex-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-lg text-white">{member.name}</span>
+                    <span className="text-xs text-[#FFDB00]">
+                      {isReq ? '必选' : checked ? '已出战' : '待命'}
+                    </span>
+                  </div>
+                  <div className="text-xs text-stone-300">
+                    Lv.{member.level} · HP {member.hp}/{member.maxHp} · 内力 {member.mp}/{member.maxMp}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex justify-end gap-3">
+          <button
+            onClick={() => resolveBattlePartySelect(null)}
+            className="jyx2-btn px-6 py-1.5 text-xl"
+            style={{ color: '#FFFFFF' }}
+          >
+            撤回
+          </button>
+          <button
+            disabled={selectedIds.length === 0}
+            onClick={() => resolveBattlePartySelect(selectedIds)}
+            className="jyx2-btn px-7 py-1.5 text-xl"
+          >
+            开始战斗
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const OwnerTransferConfirmModal: React.FC = () => {
+  const {
+    pendingOwnerTransfer,
+    runtime,
+    activeMod,
+    confirmOwnerTransfer,
+    cancelOwnerTransfer,
+  } = useGameStore();
+  if (!pendingOwnerTransfer || !runtime) return null;
+  const item = activeMod.items.find((i) => i.id === pendingOwnerTransfer.itemId);
+  const nextRole = runtime.party[pendingOwnerTransfer.roleIndex];
+
+  return (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/78 p-4">
+      <div className="jyx2-frame flex w-full max-w-md flex-col items-center gap-5 px-6 py-6 text-center">
+        <div className="jyx2-font text-xl leading-relaxed text-white">
+          【{item?.name ?? '物品'}】目前由 <span className="text-[#FF9610]">{pendingOwnerTransfer.currentOwnerName}</span> 持有修炼/装备，
+          是否将其卸下并转交 <span className="text-[#EFCB28]">{nextRole?.name ?? '该角色'}</span>？
+        </div>
+        <div className="flex gap-4">
+          <button onClick={confirmOwnerTransfer} className="jyx2-btn px-7 py-1.5 text-xl">
+            确定
+          </button>
+          <button
+            onClick={cancelOwnerTransfer}
+            className="jyx2-btn px-7 py-1.5 text-xl"
+            style={{ color: '#FFFFFF' }}
+          >
+            取消
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const CastrationConfirmModal: React.FC = () => {
+  const { pendingCastration, activeMod, confirmCastrateAndUse, cancelCastration } =
+    useGameStore();
+  if (!pendingCastration) return null;
+  const item = activeMod.items.find((i) => i.id === pendingCastration.itemId);
+
+  return (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/82 p-4">
+      <div className="jyx2-frame flex w-full max-w-md flex-col items-center gap-5 px-6 py-6 text-center">
+        <div className="jyx2-font text-2xl text-red-400">
+          欲练【{item?.name ?? '此神功'}】，必先自宫！
+        </div>
+        <p className="jyx2-font text-lg text-white">
+          挥刀自宫后方可修炼绝世武学，此决定无法挽回，是否确定？
+        </p>
+        <div className="flex gap-4">
+          <button
+            onClick={confirmCastrateAndUse}
+            className="jyx2-btn px-7 py-1.5 text-xl text-red-300"
+          >
+            是（挥刀自宫）
+          </button>
+          <button
+            onClick={cancelCastration}
+            className="jyx2-btn px-7 py-1.5 text-xl"
+            style={{ color: '#FFFFFF' }}
+          >
+            否（取消）
           </button>
         </div>
       </div>

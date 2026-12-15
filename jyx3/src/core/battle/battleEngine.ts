@@ -31,6 +31,7 @@ export interface BattleUnit {
   facingRotY: number;
   turnStartPos?: GridCoord;
   hasDeferred?: boolean;
+  expGot?: number;
 }
 
 export interface CombatPopup {
@@ -69,6 +70,7 @@ export interface ActionResult {
   affectedCells?: GridCoord[];
   hitUnitIds?: string[];
   killedUnitIds?: string[];
+  extraCast?: { skillId: string; targetPos: GridCoord };
   castVfx?: {
     style: SkillDef['vfxStyle'] | string;
     skillName?: string;
@@ -820,7 +822,26 @@ export function executeMove(
   }
 
   const path = findPath(state, unitId, { col: active.col, row: active.row }, to);
-  const facingRotY = computeFacingRotY(state.grid, { col: active.col, row: active.row }, to);
+  let facingRotY = computeFacingRotY(state.grid, { col: active.col, row: active.row }, to);
+  // 1:1 jyx2 post-move auto-face nearest living opponent
+  const foes = state.units.filter((u) => u.alive && u.team !== active.team);
+  if (foes.length > 0) {
+    let nearestFoe = foes[0];
+    let nearestDist = manhattan(to, { col: nearestFoe.col, row: nearestFoe.row });
+    for (let i = 1; i < foes.length; i++) {
+      const d = manhattan(to, { col: foes[i].col, row: foes[i].row });
+      if (d < nearestDist) {
+        nearestDist = d;
+        nearestFoe = foes[i];
+      }
+    }
+    if (nearestFoe.col !== to.col || nearestFoe.row !== to.row) {
+      facingRotY = computeFacingRotY(state.grid, to, {
+        col: nearestFoe.col,
+        row: nearestFoe.row,
+      });
+    }
+  }
 
   const units = state.units.map((u) =>
     u.unitId === unitId
@@ -991,7 +1012,8 @@ export function executeSkill(
   skillId: string,
   targetPos: GridCoord,
   mod: ModPackage,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  isExtraCast = false
 ): ActionResult {
   if (state.status !== 'ongoing') {
     return { state, ok: false, reason: '战斗已结束' };
@@ -1000,7 +1022,7 @@ export function executeSkill(
   if (!active || active.unitId !== unitId) {
     return { state, ok: false, reason: '当前并非该角色回合' };
   }
-  if (active.hasActed) {
+  if (active.hasActed && !isExtraCast) {
     return { state, ok: false, reason: '本回合已行动' };
   }
 
@@ -1052,99 +1074,116 @@ export function executeSkill(
     );
   }
 
-  const hits = caster.role.zuoyouhubo && skill.category !== 'heal' && rng() < 0.45 ? 2 : 1;
   const popups: CombatPopup[] = [];
   const logs: string[] = [];
   const hitUnitIds = new Set<string>();
   const killedUnitIds = new Set<string>();
 
-  if (hits === 2) {
-    logs.push(`${caster.role.name} 施展左右互搏，连出两招【${skill.name}】！`);
+  if (isExtraCast) {
+    logs.push(`${caster.role.name} 发动左右互搏，再出一招【${skill.name}】！`);
   }
 
   const isHealSkill = skill.category === 'heal' || skill.healPower > 0 || skill.detoxPower > 0;
   const affectedSet = new Set(affectedCells.map((c) => gridKey(c.col, c.row)));
 
-  for (let h = 0; h < hits; h++) {
-    for (const target of units) {
-      if (!target.alive) continue;
-      if (!affectedSet.has(gridKey(target.col, target.row))) continue;
+  for (const target of units) {
+    if (!target.alive) continue;
+    if (!affectedSet.has(gridKey(target.col, target.row))) continue;
 
-      if (isHealSkill) {
-        if (target.team !== caster.team) continue;
-        const targetEff = getEffectiveStats(target.role, itemsById);
-        const healAmt = Math.max(
-          15,
-          Math.round(
-            (skill.healPower + caster.role.heal * 1.4 + learned.level * 14) *
-              (0.95 + rng() * 0.1)
-          )
-        );
-        const beforeHp = target.role.hp;
-        target.role.hp = Math.min(targetEff.maxHp, target.role.hp + healAmt);
-        const realHeal = target.role.hp - beforeHp;
-        if (skill.detoxPower > 0 || caster.role.dePoison > 0) {
-          const detox = Math.max(skill.detoxPower, Math.floor(caster.role.dePoison / 2));
-          target.role.poison = Math.max(0, target.role.poison - detox);
+    if (isHealSkill) {
+      if (target.team !== caster.team) continue;
+      const targetEff = getEffectiveStats(target.role, itemsById);
+      const healAmt = Math.max(
+        15,
+        Math.round(
+          (skill.healPower + caster.role.heal * 1.4 + learned.level * 14) *
+            (0.95 + rng() * 0.1)
+        )
+      );
+      const beforeHp = target.role.hp;
+      target.role.hp = Math.min(targetEff.maxHp, target.role.hp + healAmt);
+      const realHeal = target.role.hp - beforeHp;
+      caster.expGot = (caster.expGot ?? 0) + Math.max(10, Math.floor(realHeal / 3));
+      if (skill.detoxPower > 0 || caster.role.dePoison > 0) {
+        const detox = Math.max(skill.detoxPower, Math.floor(caster.role.dePoison / 2));
+        target.role.poison = Math.max(0, target.role.poison - detox);
+      }
+      popups.push({
+        id: `p_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`,
+        col: target.col,
+        row: target.row,
+        text: `+${realHeal > 0 ? realHeal : healAmt}`,
+        tone: 'heal',
+      });
+      logs.push(
+        `${caster.role.name} 以【${skill.name}】为 ${target.role.name} 疗伤，恢复 ${realHeal} 生命！`
+      );
+    } else {
+      if (target.team === caster.team) continue;
+      const baseEst = estimateSkillDamage(caster, target, skill, learned.level, mod);
+      const variance = 0.92 + rng() * 0.16;
+      const damage = Math.max(12, Math.round(baseEst * variance));
+
+      target.role.hp = Math.max(0, target.role.hp - damage);
+      target.role.hurt = Math.min(
+        100,
+        target.role.hurt + Math.max(1, Math.floor(damage / 28))
+      );
+      caster.expGot = (caster.expGot ?? 0) + Math.max(12, Math.floor(damage / 2));
+
+      // Drain MP (吸星大法 / 北冥神功 / 化功大法)
+      if (params.killMp > 0) {
+        const drained = Math.min(target.role.mp, params.killMp);
+        target.role.mp -= drained;
+        if (drained > 0) {
+          popups.push({
+            id: `mpd_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`,
+            col: target.col,
+            row: target.row,
+            text: `内力 -${drained}`,
+            tone: 'info',
+          });
         }
-        popups.push({
-          id: `p_${Date.now()}_${target.unitId}_${h}`,
-          col: target.col,
-          row: target.row,
-          text: `+${realHeal > 0 ? realHeal : healAmt}`,
-          tone: 'heal',
-        });
-        logs.push(
-          `${caster.role.name} 以【${skill.name}】为 ${target.role.name} 疗伤，恢复 ${realHeal} 生命！`
-        );
-      } else {
-        if (target.team === caster.team) continue;
-        const baseEst = estimateSkillDamage(caster, target, skill, learned.level, mod);
-        const variance = 0.92 + rng() * 0.16;
-        const damage = Math.max(12, Math.round(baseEst * variance));
-
-        target.role.hp = Math.max(0, target.role.hp - damage);
-        target.role.hurt = Math.min(
-          100,
-          target.role.hurt + Math.max(1, Math.floor(damage / 28))
-        );
-
-        // Drain MP (吸星大法 / 北冥神功 / 化功大法)
-        if (params.killMp > 0) {
-          const drained = Math.min(target.role.mp, params.killMp);
-          target.role.mp -= drained;
-          if (params.addMp > 0) {
-            caster.role.mp = Math.min(casterEff.maxMp, caster.role.mp + Math.min(drained, params.addMp));
-          }
+        if (params.addMp > 0 && drained > 0) {
+          const absorbed = Math.min(drained, params.addMp);
+          caster.role.mp = Math.min(casterEff.maxMp, caster.role.mp + absorbed);
+          popups.push({
+            id: `mpa_${Date.now()}_${caster.unitId}_${isExtraCast ? 1 : 0}`,
+            col: caster.col,
+            row: caster.row,
+            text: `内力 +${absorbed}`,
+            tone: 'heal',
+          });
         }
+      }
 
-        let poisonInflicted = 0;
-        const totalPoison = skill.poisonPower + casterEff.attackPoison;
-        if (totalPoison > 0 && target.role.antiPoison < 85) {
-          poisonInflicted = Math.max(
-            0,
-            Math.round(totalPoison * (1 - target.role.antiPoison / 120))
-          );
-          target.role.poison = Math.min(100, target.role.poison + poisonInflicted);
-        }
-
-        popups.push({
-          id: `p_${Date.now()}_${target.unitId}_${h}`,
-          col: target.col,
-          row: target.row,
-          text: poisonInflicted > 0 ? `-${damage} 毒+${poisonInflicted}` : `-${damage}`,
-          tone: poisonInflicted > 0 ? 'poison' : 'damage',
-        });
-        logs.push(
-          `${caster.role.name} 施展【${skill.name}】，对 ${target.role.name} 造成 ${damage} 点伤害！`
+      let poisonInflicted = 0;
+      const totalPoison = skill.poisonPower + casterEff.attackPoison;
+      if (totalPoison > 0 && target.role.antiPoison < 85) {
+        poisonInflicted = Math.max(
+          0,
+          Math.round(totalPoison * (1 - target.role.antiPoison / 120))
         );
-        hitUnitIds.add(target.unitId);
+        target.role.poison = Math.min(100, target.role.poison + poisonInflicted);
+      }
 
-        if (target.role.hp <= 0) {
-          target.alive = false;
-          killedUnitIds.add(target.unitId);
-          logs.push(`${target.role.name} 力竭倒地！`);
-        }
+      popups.push({
+        id: `p_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`,
+        col: target.col,
+        row: target.row,
+        text: poisonInflicted > 0 ? `-${damage} 毒+${poisonInflicted}` : `-${damage}`,
+        tone: poisonInflicted > 0 ? 'poison' : 'damage',
+      });
+      logs.push(
+        `${caster.role.name} 施展【${skill.name}】，对 ${target.role.name} 造成 ${damage} 点伤害！`
+      );
+      hitUnitIds.add(target.unitId);
+
+      if (target.role.hp <= 0) {
+        target.alive = false;
+        caster.expGot = (caster.expGot ?? 0) + 50;
+        killedUnitIds.add(target.unitId);
+        logs.push(`${target.role.name} 力竭倒地！`);
       }
     }
   }
@@ -1164,11 +1203,21 @@ export function executeSkill(
   }
 
   const nextStatus = evaluateBattleStatus(units);
+  const canExtraCast =
+    !isExtraCast &&
+    nextStatus === 'ongoing' &&
+    caster.role.zuoyouhubo &&
+    skill.category !== 'heal' &&
+    caster.role.mp >= skill.mpCost &&
+    caster.role.tili >= skill.tiliCost &&
+    rng() < 0.45;
+
   return {
     ok: true,
     affectedCells,
     hitUnitIds: Array.from(hitUnitIds),
     killedUnitIds: Array.from(killedUnitIds),
+    ...(canExtraCast ? { extraCast: { skillId, targetPos } } : {}),
     castVfx: {
       style: skill.vfxStyle,
       skillName: skill.name,
@@ -1450,11 +1499,13 @@ export function executeRest(
   unit.hasActed = true;
 
   const restText =
-    hpGain > 0
-      ? `调息 +${hpGain}HP`
-      : mpGain > 0
-        ? `调息 +${mpGain}MP`
-        : '调息';
+    hpGain > 0 && mpGain > 0
+      ? `调息 +${hpGain}HP +${mpGain}MP`
+      : hpGain > 0
+        ? `调息 +${hpGain}HP`
+        : mpGain > 0
+          ? `调息 +${mpGain}MP`
+          : '调息';
   const popups: CombatPopup[] = [
     {
       id: `rest_${Date.now()}`,
@@ -1464,6 +1515,15 @@ export function executeRest(
       tone: 'heal',
     },
   ];
+  if (mpGain > 0 && hpGain > 0) {
+    popups.push({
+      id: `rest_mp_${Date.now()}`,
+      col: unit.col,
+      row: unit.row,
+      text: `+${mpGain}MP`,
+      tone: 'info',
+    });
+  }
   return {
     ok: true,
     state: {
@@ -1500,26 +1560,39 @@ export function advanceTurn(state: BattleState, mod: ModPackage): BattleState {
   const logs = [...state.logs];
   const popups: CombatPopup[] = [];
 
-  // jyx2 BattleLoop.RunPosionHurtLogic: hurt / 20, poison / 10
+  // jyx2 BattleLoop.RunPosionHurtLogic: hurt / 20, poison / 10 (separate popups)
   if (prevActive) {
     const target = units.find((u) => u.unitId === prevActive.unitId);
     if (target && target.alive) {
       const hurtEffect = Math.floor(target.role.hurt / 20);
       const poisonEffect = Math.floor(target.role.poison / 10);
-      const totalTick = hurtEffect + poisonEffect;
-      if (totalTick > 0) {
-        const dealt = Math.min(Math.max(0, target.role.hp - 1), totalTick);
-        target.role.hp -= dealt;
+      if (hurtEffect > 0) {
+        const dealtHurt = Math.min(Math.max(0, target.role.hp - 1), hurtEffect);
+        target.role.hp -= dealtHurt;
+        if (dealtHurt > 0) {
+          popups.push({
+            id: `hurt_${Date.now()}`,
+            col: target.col,
+            row: target.row,
+            text: `内伤 -${dealtHurt}`,
+            tone: 'damage',
+          });
+          logs.push(`${target.role.name} 内伤发作，损失 ${dealtHurt} 点生命！`);
+        }
+      }
+      if (poisonEffect > 0) {
+        const dealtPoison = Math.min(Math.max(0, target.role.hp - 1), poisonEffect);
+        target.role.hp -= dealtPoison;
         target.role.poison = Math.max(0, target.role.poison - 5);
-        if (dealt > 0) {
+        if (dealtPoison > 0) {
           popups.push({
             id: `psn_${Date.now()}`,
             col: target.col,
             row: target.row,
-            text: `毒伤 -${dealt}`,
+            text: `中毒 -${dealtPoison}`,
             tone: 'poison',
           });
-          logs.push(`${target.role.name} 内伤/中毒发作，损失 ${dealt} 点生命！`);
+          logs.push(`${target.role.name} 剧毒攻心，损失 ${dealtPoison} 点生命！`);
         }
       }
     }
@@ -1572,6 +1645,7 @@ export interface AIDecision {
   moveTo?: GridCoord;
   skillId?: string;
   targetPos?: GridCoord;
+  actionKind?: 'skill' | 'heal' | 'depoison' | 'use_poison' | 'rest';
   rest: boolean;
 }
 
@@ -1581,16 +1655,54 @@ export function computeBestAIAction(
   mod: ModPackage
 ): AIDecision {
   const unit = state.units.find((u) => u.unitId === unitId && u.alive);
-  if (!unit) return { rest: true };
+  if (!unit) return { rest: true, actionKind: 'rest' };
 
   const foes = state.units.filter((u) => u.alive && u.team !== unit.team);
   const allies = state.units.filter((u) => u.alive && u.team === unit.team);
-  if (foes.length === 0) return { rest: true };
+  if (foes.length === 0) return { rest: true, actionKind: 'rest' };
 
   const candidateMoves: GridCoord[] = [
     { col: unit.col, row: unit.row },
     ...getReachableCells(state, unitId, mod),
   ];
+
+  // Low-HP self/ally heal priority or depoison priority matching jyx2 AI
+  if (unit.role.heal > 20 && unit.role.mp >= 10) {
+    const woundedAlly = allies
+      .filter((a) => a.role.hp < a.role.maxHp * 0.4)
+      .sort((a, b) => a.role.hp / a.role.maxHp - b.role.hp / b.role.maxHp)[0];
+    if (woundedAlly) {
+      const reachMove = candidateMoves.find(
+        (m) => manhattan(m, { col: woundedAlly.col, row: woundedAlly.row }) <= 3
+      );
+      if (reachMove) {
+        return {
+          moveTo:
+            reachMove.col === unit.col && reachMove.row === unit.row ? undefined : reachMove,
+          targetPos: { col: woundedAlly.col, row: woundedAlly.row },
+          actionKind: 'heal',
+          rest: false,
+        };
+      }
+    }
+  }
+  if (unit.role.dePoison > 20 && unit.role.mp >= 5) {
+    const poisonedAlly = allies.find((a) => a.role.poison >= 35);
+    if (poisonedAlly) {
+      const reachMove = candidateMoves.find(
+        (m) => manhattan(m, { col: poisonedAlly.col, row: poisonedAlly.row }) <= 3
+      );
+      if (reachMove) {
+        return {
+          moveTo:
+            reachMove.col === unit.col && reachMove.row === unit.row ? undefined : reachMove,
+          targetPos: { col: poisonedAlly.col, row: poisonedAlly.row },
+          actionKind: 'depoison',
+          rest: false,
+        };
+      }
+    }
+  }
 
   const usableSkills = unit.role.skills
     .map((learned) => ({
@@ -1605,7 +1717,7 @@ export function computeBestAIAction(
     );
 
   let bestScore = -Infinity;
-  let bestDecision: AIDecision = { rest: true };
+  let bestDecision: AIDecision = { rest: true, actionKind: 'rest' };
 
   for (const movePos of candidateMoves) {
     const virtualCaster: BattleUnit = {
@@ -1649,6 +1761,7 @@ export function computeBestAIAction(
                 : movePos,
             skillId: skill.id,
             targetPos,
+            actionKind: 'skill',
             rest: false,
           };
         }
@@ -1658,6 +1771,20 @@ export function computeBestAIAction(
 
   if (bestScore > 0) {
     return bestDecision;
+  }
+
+  if (unit.role.usePoison > 25 && unit.role.mp >= 5) {
+    for (const movePos of candidateMoves) {
+      const nearFoe = foes.find((f) => manhattan(movePos, { col: f.col, row: f.row }) <= 3);
+      if (nearFoe) {
+        return {
+          moveTo: movePos.col === unit.col && movePos.row === unit.row ? undefined : movePos,
+          targetPos: { col: nearFoe.col, row: nearFoe.row },
+          actionKind: 'use_poison',
+          rest: false,
+        };
+      }
+    }
   }
 
   let bestDist = Infinity;
@@ -1671,14 +1798,15 @@ export function computeBestAIAction(
       }
     }
   }
-  return { moveTo: bestMove, rest: true };
+  return { moveTo: bestMove, actionKind: 'rest', rest: true };
 }
 
 export function applyBattleVictoryRewards(
   battleDef: BattleDef,
   party: RoleInstance[],
   inventory: InventoryEntry[],
-  mod: ModPackage
+  mod: ModPackage,
+  unitExpBonus?: Record<string, number>
 ): {
   party: RoleInstance[];
   inventory: InventoryEntry[];
@@ -1686,14 +1814,23 @@ export function applyBattleVictoryRewards(
   logs: string[];
 } {
   const logs: string[] = [];
+  let nextInventory = [...inventory];
   const nextParty = party.map((member) => {
-    const res = applyExpAndLevelUp(member, battleDef.rewardExp, mod);
-    logs.push(`${member.name} 获得经验 +${battleDef.rewardExp}`);
+    const totalExp = battleDef.rewardExp + (unitExpBonus?.[member.characterId] ?? 0);
+    const res = applyExpAndLevelUp(member, totalExp, mod, nextInventory);
+    logs.push(`${member.name} 获得经验 +${totalExp}`);
     logs.push(...res.logs);
+    for (const ci of res.craftedItems) {
+      if (ci.costItemId && ci.costCount) {
+        nextInventory = removeInventoryItem(nextInventory, ci.costItemId, ci.costCount).inventory;
+      }
+      nextInventory = addInventoryItem(nextInventory, ci.itemId, ci.count);
+      const craftedDef = mod.items.find((i) => i.id === ci.itemId);
+      logs.push(`${member.name} 炼制出【${craftedDef?.name ?? ci.itemId}】 × ${ci.count}`);
+    }
     return res.role;
   });
 
-  let nextInventory = [...inventory];
   for (const drop of battleDef.rewardItems) {
     nextInventory = addInventoryItem(nextInventory, drop.itemId, drop.count);
     const item = mod.items.find((i) => i.id === drop.itemId);

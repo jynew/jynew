@@ -3,7 +3,7 @@ import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { TGALoader } from 'three/examples/jsm/loaders/TGALoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
-import type { Jyx2SceneMeta } from './types';
+import type { ChestClipCatalog, Jyx2SceneMeta } from './types';
 
 const loadingManager = new THREE.LoadingManager();
 loadingManager.addHandler(/\.tga$/i, new TGALoader(loadingManager));
@@ -14,6 +14,7 @@ const textureLoader = new THREE.TextureLoader(loadingManager);
 const cubeLoader = new THREE.CubeTextureLoader(loadingManager);
 
 const metaCache = new Map<string, Promise<Jyx2SceneMeta>>();
+let chestClipsPromise: Promise<ChestClipCatalog> | null = null;
 const sceneBufferCache = new Map<string, Promise<ArrayBuffer>>();
 const modelCache = new Map<string, Promise<{ root: THREE.Object3D; animations: THREE.AnimationClip[] }>>();
 const skyboxCache = new Map<string, THREE.CubeTexture>();
@@ -62,6 +63,18 @@ export async function fetchSceneMeta(metaUrl: string): Promise<Jyx2SceneMeta> {
     metaCache.set(metaUrl, cached);
   }
   return cached;
+}
+
+export async function fetchChestClips(): Promise<ChestClipCatalog> {
+  if (!chestClipsPromise) {
+    chestClipsPromise = fetch('/assets/jyx2-3d/chest-clips.json')
+      .then((r) => {
+        if (!r.ok) return {} as ChestClipCatalog;
+        return r.json() as Promise<ChestClipCatalog>;
+      })
+      .catch(() => ({} as ChestClipCatalog));
+  }
+  return chestClipsPromise;
 }
 
 async function fetchGlbBuffer(gltfUrl: string): Promise<ArrayBuffer> {

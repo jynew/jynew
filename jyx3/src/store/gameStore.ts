@@ -28,6 +28,7 @@ import {
 import {
   addInventoryItem,
   applyExpAndLevelUp,
+  canUseItem,
   createRoleInstance,
   depoisonAllyOutOfBattle,
   healAllyOutOfBattle,
@@ -50,12 +51,38 @@ export type AppMode = 'title' | 'playing' | 'editor';
 
 export interface CutsceneCommand {
   id: number;
-  type: 'face' | 'timeline' | 'stop_timeline' | 'move';
+  type:
+    | 'face'
+    | 'timeline'
+    | 'stop_timeline'
+    | 'move'
+    | 'walk_from_to'
+    | 'open_chest'
+    | 'camera_follow'
+    | 'switch_anim';
   dir?: number;
   name?: string;
   tagRole?: string;
   speed?: number;
   targetName?: string;
+  parentPath?: string;
+  targetObj?: string;
+  fromName?: string;
+  toName?: string;
+  entityKey?: string;
+  chestId?: string;
+  displayType?: 'hide' | 'setOpened';
+  prefabKey?: string;
+  targetPath?: string;
+  rolePath?: string;
+  animPath?: string;
+  scene?: string;
+}
+
+export interface DialoguePromptVariantWithSpeaker {
+  speakerId?: string;
+  speakerName?: string;
+  portraitId?: string;
 }
 
 export type DialoguePrompt =
@@ -76,12 +103,18 @@ export type DialoguePrompt =
   | {
       kind: 'yesno';
       prompt: string;
+      speakerId?: string;
+      speakerName?: string;
+      portraitId?: string;
       resolve: (yes: boolean) => void;
     }
   | {
       kind: 'choice';
       prompt: string;
       options: string[];
+      speakerId?: string;
+      speakerName?: string;
+      portraitId?: string;
       resolve: (index: number) => void;
     };
 
@@ -100,18 +133,38 @@ export interface EventOverride {
   eventNum?: number;
 }
 
+export interface WorldBoatState {
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  onBoat: boolean;
+  areaMask: number;
+}
+
 export interface GameRuntimeState {
   sceneId: string;
   playerPos: { x: number; y: number; z: number; rotY: number };
   lastWorldPos?: { x: number; y: number; z: number; rotY: number };
   silver: number;
   party: RoleInstance[];
+  allRoles: Record<string, RoleInstance>;
   inventory: InventoryEntry[];
   flags: Record<string, boolean | number | string>;
   openedChests: string[];
+  openedChestIds: string[];
   triggeredOnce: string[];
   hiddenEntities: string[];
   eventOverrides: Record<string, EventOverride>;
+  eventCounters: Record<string, number>;
+  eventPics: Record<string, number>;
+  fixObjectFlags: Record<string, string>;
+  sceneObjectStates: Record<string, boolean>;
+  shopBoughtCounts: Record<string, number>;
+  itemOwners: Record<string, string>;
+  leaveMusicOverride: Record<string, string>;
+  worldBoat?: WorldBoatState;
+  startDateIso: string;
   questLog: string[];
   startedAtMs: number;
 }
@@ -171,7 +224,17 @@ interface PendingVfxPayload {
   cells: GridCoord[];
   attackerUnitId?: string;
   impactDelayMs?: number;
+  isGhostShadowOn?: boolean;
+  ghostShadowColor?: string;
+  behitDelayMs?: number;
   key: number;
+}
+
+export interface PendingBattleSelectState {
+  battleDef: BattleDef;
+  requiredIds: string[];
+  maxSize: number;
+  resolve: (selectedIds: string[] | null) => void;
 }
 
 interface GameStoreState {
@@ -197,6 +260,11 @@ interface GameStoreState {
   activeShopId: string | null;
   shopResolve: (() => void) | null;
   ending: EndingState | null;
+  gameOver: boolean;
+  screenRedFlash: boolean;
+  pendingBattleSelect: PendingBattleSelectState | null;
+  pendingOwnerTransfer: { itemId: string; roleIndex: number; currentOwnerName: string } | null;
+  pendingCastration: { itemId: string; roleIndex: number } | null;
   isEventRunning: boolean;
   cutsceneWaitActive: boolean;
   cutsceneQueue: CutsceneCommand[];
@@ -216,7 +284,14 @@ interface GameStoreState {
   setViewportMode: (mode: ViewportMode) => void;
   pushToast: (text: string, tone?: 'info' | 'success' | 'warn') => void;
   ackCutsceneCommands: (upToId: number) => void;
+  resolveCutsceneCommand: (cmdId: number) => void;
   skipCutsceneWait: () => void;
+  setWorldBoatState: (boat: WorldBoatState) => void;
+  resolveBattlePartySelect: (selectedIds: string[] | null) => void;
+  confirmOwnerTransfer: () => void;
+  cancelOwnerTransfer: () => void;
+  confirmCastrateAndUse: () => void;
+  cancelCastration: () => void;
   runDebugCommand: (rawCmd: string) => Promise<boolean>;
 
   startNewGame: (
@@ -238,13 +313,13 @@ interface GameStoreState {
     eventId: string,
     ctx?: { eventIndex?: number; entityKey?: string; useItemId?: string }
   ) => Promise<void>;
-  teleportToScene: (sceneId: string) => void;
+  teleportToScene: (sceneId: string, force?: boolean) => void;
 
-  useOrEquipInventoryItem: (itemId: string, roleIndex: number) => void;
+  useOrEquipInventoryItem: (itemId: string, roleIndex: number, skipChecks?: boolean) => void;
   healPartyMemberOutOfBattle: (healerIdx: number, targetIdx: number) => void;
   depoisonPartyMemberOutOfBattle: (healerIdx: number, targetIdx: number) => void;
   leavePartyMember: (roleIdx: number) => Promise<void>;
-  buyShopItem: (shopId: string, itemId: string) => void;
+  buyShopItem: (shopId: string, itemId: string, qty?: number) => void;
   closeShop: () => void;
 
   saveToSlot: (slotId: string, label?: string) => Promise<void>;
@@ -273,8 +348,62 @@ let battlePromiseResolver: ((outcome: 'victory' | 'defeat' | 'retreated') => voi
 let battleVisualReadyResolver: ((battleId: string) => void) | null = null;
 let pendingVisualReadyBattleId: string | null = null;
 let cutsceneWaitResolver: (() => void) | null = null;
+let preBattleBgm: string | null = null;
 let nextCutsceneCmdId = 1;
+const cutsceneCmdResolvers = new Map<number, () => void>();
 const loadedBuiltinCache = new Map<string, ModPackage>();
+
+function applyTransitionBgm(
+  prevScene: SceneDef | undefined,
+  nextScene: SceneDef,
+  runtime: GameRuntimeState
+): void {
+  const leaveTrack = prevScene ? runtime.leaveMusicOverride[prevScene.id] ?? prevScene.outMusicId : undefined;
+  if (leaveTrack && leaveTrack !== '-1') {
+    audioEngine.playBgm(leaveTrack);
+    return;
+  }
+  if (nextScene.bgmId && nextScene.bgmId !== '-1') {
+    audioEngine.playBgm(nextScene.bgmId);
+  }
+}
+
+function checkPortalCanEnter(
+  nextScene: SceneDef,
+  enterCondition: number | undefined,
+  runtime: GameRuntimeState,
+  pushToast: (text: string, tone?: 'info' | 'success' | 'warn') => void
+): boolean {
+  if (
+    !nextScene.isWorldMap &&
+    enterCondition === 1 &&
+    !runtime.flags.openall &&
+    runtime.flags[`SceneEntraceCondition_${nextScene.id}`] !== 0
+  ) {
+    pushToast('尚不知此地去向，可往各客栈向店小二打听江湖风声。', 'warn');
+    return false;
+  }
+  if (enterCondition === 2 && !runtime.flags.openall && runtime.flags[`SceneEntraceCondition_${nextScene.id}`] !== 0) {
+    const hasQinggong = runtime.party.some((r) => r.qinggong >= 75);
+    if (!hasQinggong) {
+      pushToast('山崖陡峭，需要队中有人轻功 ≥ 75 方可攀登！', 'warn');
+      return false;
+    }
+  }
+  return true;
+}
+
+function buildTransportWeiPatch(prevStates: Record<string, boolean>): Record<string, boolean> {
+  const innIds = ['1', '3', '40', '60', '61'];
+  const picked = innIds[Math.floor(Math.random() * innIds.length)];
+  const nextStates = { ...prevStates };
+  for (const id of innIds) {
+    const show = id === picked;
+    nextStates[`${id}|NPC/韦小宝`] = show;
+    nextStates[`${id}|NPC/weixiaobao`] = show;
+  }
+  return nextStates;
+}
 
 function cloneMod(mod: ModPackage): ModPackage {
   return JSON.parse(JSON.stringify(mod)) as ModPackage;
@@ -349,6 +478,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   activeShopId: null,
   shopResolve: null,
   ending: null,
+  gameOver: false,
+  screenRedFlash: false,
+  pendingBattleSelect: null,
+  pendingOwnerTransfer: null,
+  pendingCastration: null,
   isEventRunning: false,
   cutsceneWaitActive: false,
   cutsceneQueue: [],
@@ -447,12 +581,59 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }));
   },
 
+  resolveCutsceneCommand: (cmdId) => {
+    const fn = cutsceneCmdResolvers.get(cmdId);
+    if (fn) {
+      cutsceneCmdResolvers.delete(cmdId);
+      fn();
+    }
+  },
+
   skipCutsceneWait: () => {
     const fn = cutsceneWaitResolver;
     cutsceneWaitResolver = null;
     set({ cutsceneWaitActive: false });
     fn?.();
   },
+
+  setWorldBoatState: (boat) => {
+    set((s) =>
+      s.runtime ? { runtime: { ...s.runtime, worldBoat: boat } } : s
+    );
+  },
+
+  resolveBattlePartySelect: (selectedIds) => {
+    const pending = get().pendingBattleSelect;
+    set({ pendingBattleSelect: null });
+    pending?.resolve(selectedIds);
+  },
+
+  confirmOwnerTransfer: () => {
+    const p = get().pendingOwnerTransfer;
+    set({ pendingOwnerTransfer: null });
+    if (p) get().useOrEquipInventoryItem(p.itemId, p.roleIndex, true);
+  },
+
+  cancelOwnerTransfer: () => set({ pendingOwnerTransfer: null }),
+
+  confirmCastrateAndUse: () => {
+    const p = get().pendingCastration;
+    set({ pendingCastration: null });
+    if (!p) return;
+    const rt = get().runtime;
+    if (!rt) return;
+    audioEngine.playClip('nancanjiao.wav');
+    set({ screenRedFlash: true });
+    setTimeout(() => set({ screenRedFlash: false }), 2000);
+    const nextParty = rt.party.map((r, idx) =>
+      idx === p.roleIndex ? { ...r, sex: 'eunuch' as const } : r
+    );
+    set({ runtime: { ...rt, party: nextParty } });
+    get().pushToast(`${rt.party[p.roleIndex]?.name ?? '主角'} 挥剑自宫，习得绝世奇功！`, 'warn');
+    get().useOrEquipInventoryItem(p.itemId, p.roleIndex, true);
+  },
+
+  cancelCastration: () => set({ pendingCastration: null }),
 
   runDebugCommand: async (rawCmd) => {
     const raw = rawCmd.trim();
@@ -473,7 +654,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         (s) => s.id === tpMatch[1] || s.unitySceneName === tpMatch[1] || s.name === tpMatch[1]
       );
       if (target) {
-        teleportToScene(target.id);
+        teleportToScene(target.id, true);
         return true;
       }
       pushToast(`未找到场景：${tpMatch[1]}`, 'warn');
@@ -516,18 +697,27 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const protDef = mod.characters.find((c) => c.id === mod.protagonistId) ?? mod.characters[0];
     const mainRole = protagonistRole ? { ...protagonistRole } : createRoleInstance(protDef);
     const party: RoleInstance[] = [mainRole];
+    const allRoles: Record<string, RoleInstance> = { [mainRole.characterId]: { ...mainRole } };
 
     for (const pid of mod.startingPartyIds) {
       if (pid === protDef.id) continue;
       const def = mod.characters.find((c) => c.id === pid);
-      if (def) party.push(createRoleInstance(def));
+      if (def) {
+        const inst = createRoleInstance(def);
+        party.push(inst);
+        allRoles[inst.characterId] = { ...inst };
+      }
     }
 
     const startSceneId = startSceneOverride || mod.startSceneId;
     const scene = mod.scenes.find((s) => s.id === startSceneId) ?? mod.scenes[0];
     const spawn = scene?.spawnPoint ?? { x: 0, y: 0, z: 8, rotY: 0 };
 
-    audioEngine.playBgm(scene?.bgmId ?? '19');
+    if (scene?.bgmId && scene.bgmId !== '-1') {
+      audioEngine.playBgm(scene.bgmId);
+    } else if (!scene?.bgmId) {
+      audioEngine.playBgm('19');
+    }
 
     set({
       appMode: 'playing',
@@ -537,6 +727,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       dialogue: null,
       activeShopId: null,
       ending: null,
+      gameOver: false,
+      screenRedFlash: false,
+      pendingBattleSelect: null,
+      pendingOwnerTransfer: null,
+      pendingCastration: null,
       isEventRunning: false,
       cutsceneWaitActive: false,
       cutsceneQueue: [],
@@ -547,12 +742,22 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         playerPos: { ...spawn },
         silver: mod.startingSilver,
         party,
+        allRoles,
         inventory: mod.startingItems.map((i) => ({ ...i })),
         flags: {},
         openedChests: [],
+        openedChestIds: [],
         triggeredOnce: [],
         hiddenEntities: [],
         eventOverrides: {},
+        eventCounters: {},
+        eventPics: {},
+        fixObjectFlags: {},
+        sceneObjectStates: {},
+        shopBoughtCounts: {},
+        itemOwners: {},
+        leaveMusicOverride: {},
+        startDateIso: new Date().toISOString(),
         questLog: [`踏入【${mod.meta.name}】江湖`],
         startedAtMs: Date.now(),
       },
@@ -581,6 +786,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       dialogue: null,
       activeShopId: null,
       ending: null,
+      gameOver: false,
+      screenRedFlash: false,
+      pendingBattleSelect: null,
+      pendingOwnerTransfer: null,
+      pendingCastration: null,
       isEventRunning: false,
       cutsceneWaitActive: false,
       cutsceneQueue: [],
@@ -614,7 +824,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set((s) => (s.runtime ? { runtime: { ...s.runtime, playerPos: pos } } : s));
   },
 
-  teleportToScene: (sceneId) => {
+  teleportToScene: (sceneId, force = false) => {
     const { activeMod, runtime, pushToast } = get();
     if (!runtime) return;
     const prevScene = activeMod.scenes.find((s) => s.id === runtime.sceneId);
@@ -622,6 +832,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const nextScene = activeMod.scenes.find((s) => s.id === sceneId);
     if (!nextScene) return;
     const worldScene = activeMod.scenes.find((s) => s.isWorldMap);
+
+    if (!force && prevScene?.isWorldMap && !nextScene.isWorldMap) {
+      const worldPortal = prevScene.portals.find((p) => p.targetSceneId === nextScene.id);
+      if (!checkPortalCanEnter(nextScene, worldPortal?.enterCondition, runtime, pushToast)) {
+        return;
+      }
+    }
 
     let nextLastWorldPos = runtime.lastWorldPos;
     if (prevScene?.isWorldMap && !nextScene.isWorldMap) {
@@ -658,7 +875,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         }
       }
     }
-    audioEngine.playBgm(nextScene.bgmId);
+    applyTransitionBgm(prevScene, nextScene, runtime);
     set({
       runtime: {
         ...runtime,
@@ -716,7 +933,27 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (target.kind === 'chest') {
       const chest = scene.chests.find((c) => c.id === target.id);
       if (!chest) return;
-      if (state.runtime.openedChests.includes(chest.id)) {
+      const ov =
+        chest.eventIndex !== undefined
+          ? state.runtime.eventOverrides[getOverrideKey(scene.id, chest.eventIndex)]
+          : undefined;
+      const effInter = ov?.interactiveEventId ?? chest.eventId;
+      const effUseItem = ov?.useItemEventId ?? chest.useItemEventId;
+      const effEvId = useItemId ? effUseItem : effInter;
+
+      if (effEvId && effEvId !== '-1' && effEvId !== 'lua:-1' && effEvId !== '-2' && effEvId !== 'lua:-2') {
+        await get().runEventById(effEvId, {
+          eventIndex: chest.eventIndex,
+          entityKey: chest.id,
+          useItemId,
+        });
+        return;
+      }
+
+      if (
+        state.runtime.openedChests.includes(chest.id) ||
+        (chest.chestId && state.runtime.openedChestIds.includes(chest.chestId))
+      ) {
         state.pushToast('此箱已空。', 'info');
         return;
       }
@@ -724,24 +961,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         state.pushToast('宝箱封印未解，尚无法开启！', 'warn');
         return;
       }
-
-      if (chest.eventId) {
-        audioEngine.playSfx('chest');
-        set((s) =>
-          s.runtime
-            ? {
-                runtime: {
-                  ...s.runtime,
-                  openedChests: [...s.runtime.openedChests, chest.id],
-                },
-              }
-            : s
-        );
-        await get().runEventById(chest.eventId, {
-          eventIndex: chest.eventIndex,
-          entityKey: chest.id,
-        });
-        return;
+      if (chest.isLocked || effInter === '-1' || effInter === 'lua:-1') {
+        if (!chest.items.length && chest.silver === 0) {
+          state.pushToast('此箱已上锁，或许需要特定钥匙开启。', 'warn');
+          return;
+        }
       }
 
       audioEngine.playSfx('chest');
@@ -762,6 +986,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
                 silver: s.runtime.silver + chest.silver,
                 inventory: inv,
                 openedChests: [...s.runtime.openedChests, chest.id],
+                openedChestIds: chest.chestId
+                  ? Array.from(new Set([...s.runtime.openedChestIds, chest.chestId]))
+                  : s.runtime.openedChestIds,
               },
             }
           : s
@@ -787,25 +1014,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         state.pushToast('前方道路尚未打通。', 'warn');
         return;
       }
-      // Check jyx2 EnterCondition=1 (locked until unlocked by OpenScene / openall)
       const nextScene = state.activeMod.scenes.find((s) => s.id === portal.targetSceneId);
       if (!nextScene) return;
-      if (
-        !nextScene.isWorldMap &&
-        portal.enterCondition === 1 &&
-        !state.runtime.flags.openall &&
-        state.runtime.flags[`SceneEntraceCondition_${nextScene.id}`] !== 0
-      ) {
-        state.pushToast('尚不知此地去向，可往各客栈向店小二打听江湖风声。', 'warn');
+      if (!checkPortalCanEnter(nextScene, portal.enterCondition, state.runtime, state.pushToast)) {
         return;
-      }
-      // Check jyx2 EnterCondition=2 (Qinggong >= 75 e.g. 摩天崖)
-      if (portal.enterCondition === 2 && !state.runtime.flags.openall) {
-        const hasQinggong = state.runtime.party.some((r) => r.qinggong >= 75);
-        if (!hasQinggong) {
-          state.pushToast('山崖陡峭，需要队中有人轻功 ≥ 75 方可攀登！', 'warn');
-          return;
-        }
       }
       let nextLastWorldPos = state.runtime.lastWorldPos;
       if (scene.isWorldMap && !nextScene.isWorldMap) {
@@ -839,8 +1051,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           };
         }
       }
+      let nextSceneObjStates = state.runtime.sceneObjectStates;
+      if (portal.extraCommand === 'TransportWei') {
+        nextSceneObjStates = buildTransportWeiPatch(nextSceneObjStates);
+      }
       audioEngine.playSfx('click');
-      audioEngine.playBgm(nextScene.bgmId);
+      applyTransitionBgm(scene, nextScene, state.runtime);
       set((s) =>
         s.runtime
           ? {
@@ -849,6 +1065,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
                 sceneId: nextScene.id,
                 playerPos: { ...spawn },
                 lastWorldPos: nextLastWorldPos,
+                sceneObjectStates: nextSceneObjStates,
               },
             }
           : s
@@ -904,6 +1121,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         const rt = get().runtime;
         const member = rt?.party.find((p) => p.characterId === sid);
         if (member) return member;
+        if (rt?.allRoles?.[sid]) return rt.allRoles[sid];
         return get().activeMod.characters.find((c) => c.id === sid);
       };
 
@@ -911,13 +1129,61 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         const sid = String(roleId);
         set((s) => {
           if (!s.runtime) return s;
+          let inParty = false;
           const party = s.runtime.party.map((r) => {
             if (r.characterId !== sid) return r;
+            inParty = true;
             const copy = { ...r, skills: r.skills.map((sk) => ({ ...sk })) };
             fn(copy);
             return copy;
           });
-          return { runtime: { ...s.runtime, party } };
+          const nextAll = { ...s.runtime.allRoles };
+          if (inParty) {
+            const p = party.find((r) => r.characterId === sid);
+            if (p) nextAll[sid] = { ...p };
+          } else {
+            const def = s.activeMod.characters.find((c) => c.id === sid);
+            const base = nextAll[sid] ?? (def ? createRoleInstance(def) : undefined);
+            if (base) {
+              const copy = { ...base, skills: base.skills.map((sk) => ({ ...sk })) };
+              fn(copy);
+              nextAll[sid] = copy;
+            }
+          }
+          return { runtime: { ...s.runtime, party, allRoles: nextAll } };
+        });
+      };
+
+      let lastSpeakerMeta: { speakerId: string; speakerName: string; portraitId: string } | null = null;
+      const runSubLua = async (subKey: string) => {
+        const subCode = get().activeMod.luaScripts?.[subKey];
+        if (subCode) {
+          await runJyx2LuaScript(subCode, luaHost);
+        }
+      };
+      const enqueueAsyncCmd = (cmdData: Omit<CutsceneCommand, 'id'>, fallbackMs = 1200) => {
+        const id = nextCutsceneCmdId++;
+        return new Promise<void>((resolve) => {
+          if (typeof window === 'undefined') {
+            set((s) => ({
+              cutsceneQueue: [...s.cutsceneQueue, { id, ...cmdData } as CutsceneCommand],
+            }));
+            resolve();
+            return;
+          }
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            cutsceneCmdResolvers.delete(id);
+            window.clearTimeout(timer);
+            resolve();
+          };
+          cutsceneCmdResolvers.set(id, finish);
+          const timer = window.setTimeout(finish, fallbackMs);
+          set((s) => ({
+            cutsceneQueue: [...s.cutsceneQueue, { id, ...cmdData } as CutsceneCommand],
+          }));
         });
       };
 
@@ -936,6 +1202,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               ? rt?.party[0]?.name || ch?.name || '小虾米'
               : storyFixName || ch?.name || `角色${sid}`;
           const portraitId = storyFixName ? sid : ch?.portraitId ?? sid;
+          lastSpeakerMeta = { speakerId: sid, speakerName: name, portraitId };
           await new Promise<void>((resolve) => {
             if (talkType === 2 || talkType === 3) {
               set({
@@ -963,18 +1230,36 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         },
         askYesNo: async (prompt) => {
           const yes = await new Promise<boolean>((resolve) => {
-            set({ dialogue: { kind: 'yesno', prompt, resolve } });
+            set({
+              dialogue: {
+                kind: 'yesno',
+                prompt,
+                ...(lastSpeakerMeta ?? {}),
+                resolve,
+              },
+            });
           });
           set({ dialogue: null });
           return yes;
         },
-        showSelectPanel: async (_roleId, prompt, options) => {
+        showSelectPanel: async (roleId, prompt, options) => {
+          const mod = get().activeMod;
+          const rt = get().runtime;
+          const sid = String(roleId);
+          const ch = mod.characters.find((c) => c.id === sid);
+          const spName =
+            sid === mod.protagonistId
+              ? rt?.party[0]?.name || ch?.name || '小虾米'
+              : mod.jyx2Meta?.storyIdNameFixes?.[sid] || ch?.name || lastSpeakerMeta?.speakerName;
           const idx = await new Promise<number>((resolve) => {
             set({
               dialogue: {
                 kind: 'choice',
                 prompt: prompt || '请选择：',
                 options: options.length > 0 ? options : ['确定'],
+                speakerId: sid,
+                speakerName: spName,
+                portraitId: ch?.portraitId ?? lastSpeakerMeta?.portraitId,
                 resolve,
               },
             });
@@ -1010,18 +1295,24 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           const { activeMod, runtime } = get();
           const bDef = activeMod.battles.find((b) => b.id === String(battleId));
           if (!bDef || !runtime) return false;
+          preBattleBgm = audioEngine.getCurrentBgm();
           const outcome = await initBattleSession(bDef, get, set);
           const curScene = get().getCurrentScene();
-          audioEngine.playBgm(curScene?.bgmId ?? '19');
+          const fallbackBgm =
+            curScene?.bgmId && curScene.bgmId !== '-1' ? curScene.bgmId : '19';
+          audioEngine.playBgm(preBattleBgm ?? fallbackBgm);
+          preBattleBgm = null;
           return outcome === 'victory';
         },
         darkScene: async () => {
+          if (get().screenDark) return;
           set({ screenDark: true });
-          await new Promise((r) => setTimeout(r, 260));
+          await new Promise((r) => setTimeout(r, 750));
         },
         lightScene: async () => {
+          if (!get().screenDark) return;
           set({ screenDark: false });
-          await new Promise((r) => setTimeout(r, 260));
+          await new Promise((r) => setTimeout(r, 750));
         },
         screenVignette: (on) => set({ screenVignette: on }),
         openScene: async (sid) => {
@@ -1061,6 +1352,23 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           get().exitToTitle();
         },
         playMusic: (id) => audioEngine.playBgm(String(id)),
+        changeMMapMusic: (id) => {
+          const scId = get().runtime?.sceneId;
+          if (!scId) return;
+          set((s) =>
+            s.runtime
+              ? {
+                  runtime: {
+                    ...s.runtime,
+                    leaveMusicOverride: {
+                      ...s.runtime.leaveMusicOverride,
+                      [scId]: String(id),
+                    },
+                  },
+                }
+              : s
+          );
+        },
         playWave: (id) => audioEngine.playWave(id),
         waitSeconds: async (sec) => {
           const ms = Math.round(Math.min(4.2, Math.max(0.15, sec)) * 1000);
@@ -1087,6 +1395,25 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             ],
           }));
         },
+        cameraFollow: (objPath) => {
+          set((s) => ({
+            cutsceneQueue: [
+              ...s.cutsceneQueue,
+              { id: nextCutsceneCmdId++, type: 'camera_follow', targetPath: objPath },
+            ],
+          }));
+        },
+        cameraFollowPlayer: () => {
+          set((s) => ({
+            cutsceneQueue: [
+              ...s.cutsceneQueue,
+              { id: nextCutsceneCmdId++, type: 'camera_follow', targetPath: '' },
+            ],
+          }));
+        },
+        walkFromTo: async (fromName, toName) => {
+          await enqueueAsyncCmd({ type: 'walk_from_to', fromName, toName }, 4500);
+        },
         playTimeline: (name, _playMode, _isMovePlayer, tagRole, speed) => {
           set((s) => ({
             cutsceneQueue: [
@@ -1103,11 +1430,19 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             ],
           }));
         },
-        movePlayer: (targetName) => {
+        movePlayer: (targetName, parentPath, targetObj) => {
           set((s) => ({
             cutsceneQueue: [
               ...s.cutsceneQueue,
-              { id: nextCutsceneCmdId++, type: 'move', targetName },
+              { id: nextCutsceneCmdId++, type: 'move', targetName, parentPath, targetObj },
+            ],
+          }));
+        },
+        switchRoleAnimation: (rolePath, animPath, scene) => {
+          set((s) => ({
+            cutsceneQueue: [
+              ...s.cutsceneQueue,
+              { id: nextCutsceneCmdId++, type: 'switch_anim', rolePath, animPath, scene },
             ],
           }));
         },
@@ -1133,6 +1468,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           if (showHint && count > 0) {
             audioEngine.playSfx('chest');
             get().pushToast(`获得【${itemDef?.name ?? `物品${sid}`}】 × ${count}`, 'success');
+          } else if (showHint && count < 0) {
+            get().pushToast(`失去【${itemDef?.name ?? `物品${sid}`}】 × ${Math.abs(count)}`, 'info');
           }
         },
         haveItem: (itemId) => {
@@ -1148,10 +1485,47 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           if (!runtime || runtime.party.some((p) => p.characterId === sid)) return;
           const def = activeMod.characters.find((c) => c.id === sid);
           if (!def) return;
+          const baseRole = runtime.allRoles[sid]
+            ? {
+                ...runtime.allRoles[sid],
+                skills: runtime.allRoles[sid].skills.map((sk) => ({ ...sk })),
+              }
+            : createRoleInstance(def);
+          let nextInv = runtime.inventory;
+          const joinedKey = `joined_items_${sid}`;
+          const npcExtraKey = `npc_items_${sid}`;
+          const nextFlags = { ...runtime.flags };
+          if (!nextFlags[joinedKey]) {
+            if (def.items?.length) {
+              for (const entry of def.items) {
+                if (entry.count > 0) {
+                  nextInv = addInventoryItem(nextInv, entry.itemId, entry.count);
+                }
+              }
+            }
+            const extraRaw = nextFlags[npcExtraKey];
+            if (typeof extraRaw === 'string' && extraRaw) {
+              try {
+                const extras = JSON.parse(extraRaw) as Array<{ itemId: string; count: number }>;
+                for (const entry of extras) {
+                  if (entry.count > 0) {
+                    nextInv = addInventoryItem(nextInv, entry.itemId, entry.count);
+                  }
+                }
+              } catch {
+                // ignore malformed stored array
+              }
+              delete nextFlags[npcExtraKey];
+            }
+            nextFlags[joinedKey] = true;
+          }
           set({
             runtime: {
               ...runtime,
-              party: [...runtime.party, createRoleInstance(def)],
+              inventory: nextInv,
+              flags: nextFlags,
+              allRoles: { ...runtime.allRoles, [sid]: { ...baseRole } },
+              party: [...runtime.party, baseRole],
             },
           });
           if (showHint) {
@@ -1162,16 +1536,20 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         leave: (roleId, showHint) => {
           const sid = String(roleId);
           const ch = get().activeMod.characters.find((c) => c.id === sid);
-          set((s) =>
-            s.runtime
-              ? {
-                  runtime: {
-                    ...s.runtime,
-                    party: s.runtime.party.filter((p) => p.characterId !== sid),
-                  },
-                }
-              : s
-          );
+          set((s) => {
+            if (!s.runtime) return s;
+            const leaving = s.runtime.party.find((p) => p.characterId === sid);
+            const nextAll = leaving
+              ? { ...s.runtime.allRoles, [sid]: { ...leaving } }
+              : s.runtime.allRoles;
+            return {
+              runtime: {
+                ...s.runtime,
+                allRoles: nextAll,
+                party: s.runtime.party.filter((p) => p.characterId !== sid),
+              },
+            };
+          });
           if (showHint && ch) get().pushToast(`【${ch.name}】离开了队伍`, 'info');
         },
         inTeam: (roleId) =>
@@ -1185,19 +1563,39 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         judgeFemaleInTeam: () =>
           Boolean(get().runtime?.party.some((p) => p.sex === 'female')),
         allLeave: () => {
-          set((s) =>
-            s.runtime
-              ? { runtime: { ...s.runtime, party: s.runtime.party.slice(0, 1) } }
-              : s
-          );
+          set((s) => {
+            if (!s.runtime) return s;
+            const nextAll = { ...s.runtime.allRoles };
+            for (const m of s.runtime.party.slice(1)) {
+              nextAll[m.characterId] = { ...m };
+            }
+            return {
+              runtime: {
+                ...s.runtime,
+                allRoles: nextAll,
+                party: s.runtime.party.slice(0, 1),
+              },
+            };
+          });
         },
         rest: () => {
           const { activeMod, runtime } = get();
           if (!runtime) return;
           audioEngine.playSfx('heal');
-          set({ runtime: { ...runtime, party: restParty(runtime.party, activeMod) } });
+          set({ runtime: { ...runtime, party: restParty(runtime.party, activeMod, 'rest') } });
         },
-        restTeam: () => luaHost.rest(),
+        restFight: () => {
+          const { activeMod, runtime } = get();
+          if (!runtime) return;
+          audioEngine.playSfx('heal');
+          set({ runtime: { ...runtime, party: restParty(runtime.party, activeMod, 'restFight') } });
+        },
+        restTeam: () => {
+          const { activeMod, runtime } = get();
+          if (!runtime) return;
+          audioEngine.playSfx('heal');
+          set({ runtime: { ...runtime, party: restParty(runtime.party, activeMod, 'restTeam') } });
+        },
         zeroAllMp: () => {
           set((s) =>
             s.runtime
@@ -1212,14 +1610,18 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         },
         getMoneyCount: () => get().runtime?.silver ?? 0,
         judgeMoney: (n) => (get().runtime?.silver ?? 0) >= n,
-        addEthics: (v) =>
+        addEthics: (v) => {
           mutatePartyRole(0, (r) => {
             r.pinde = Math.max(0, Math.min(100, r.pinde + v));
-          }),
-        addRepute: (v) =>
+          });
+          if (v !== 0) get().pushToast(`道德${v >= 0 ? '增加' : '减少'} ${Math.abs(v)}`, 'info');
+        },
+        addRepute: (v) => {
           mutatePartyRole(0, (r) => {
             r.shengwang = Math.max(0, Math.min(999, r.shengwang + v));
-          }),
+          });
+          if (v !== 0) get().pushToast(`声望${v >= 0 ? '增加' : '减少'} ${Math.abs(v)}`, 'info');
+        },
         judgeEthics: (rid, low, high) => {
           const v = findPartyOrDef(rid)?.pinde ?? 50;
           return v >= low && v <= high;
@@ -1252,9 +1654,26 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           const v = findPartyOrDef(rid)?.defence ?? 0;
           return v >= low && v <= high;
         },
+        judgeWch: (rid, low, high) => {
+          const v = findPartyOrDef(rid)?.wuxuechangshi ?? 0;
+          return v >= low && v <= high;
+        },
+        judgeAttackPoison: (rid, low, high) => {
+          const v = findPartyOrDef(rid)?.attackPoison ?? 0;
+          return v >= low && v <= high;
+        },
         judgeSexual: (sex) =>
           (get().runtime?.party[0]?.sex === 'female' ? 1 : 0) === sex,
         getRoleLevel: (rid) => findPartyOrDef(rid)?.level ?? 1,
+        addLevelReturnUper: (rid, delta) => {
+          let actual = 0;
+          mutatePartyRole(rid, (r) => {
+            const prev = r.level;
+            r.level = Math.max(1, Math.min(30, r.level + delta));
+            actual = r.level - prev;
+          });
+          return actual;
+        },
         addExp: (rid, v, showHint) => {
           const mod = get().activeMod;
           mutatePartyRole(rid, (r) => {
@@ -1263,87 +1682,161 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             if (showHint && res.logs[0]) get().pushToast(res.logs[0], 'success');
           });
         },
-        addHp: (rid, v) =>
+        addHp: (rid, v, showHint = true) => {
+          const name = findPartyOrDef(rid)?.name ?? '角色';
           mutatePartyRole(rid, (r) => {
             r.maxHp = Math.min(999, Math.max(1, r.maxHp + v));
             r.hp = Math.min(r.maxHp, Math.max(1, r.hp + v));
-          }),
-        addMp: (rid, v) =>
+          });
+          if (showHint && v !== 0) {
+            get().pushToast(`${name} 生命上限${v >= 0 ? '+' : ''}${v}`, v >= 0 ? 'success' : 'warn');
+          }
+        },
+        addMp: (rid, v, showHint = true) => {
+          const name = findPartyOrDef(rid)?.name ?? '角色';
           mutatePartyRole(rid, (r) => {
             r.maxMp = Math.min(999, Math.max(0, r.maxMp + v));
             r.mp = Math.min(r.maxMp, Math.max(0, r.mp + v));
-          }),
-        addAttack: (rid, v) =>
+          });
+          if (showHint && v !== 0) {
+            get().pushToast(`${name} 内力上限${v >= 0 ? '+' : ''}${v}`, v >= 0 ? 'success' : 'warn');
+          }
+        },
+        addAttack: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.attack = Math.min(100, Math.max(1, r.attack + v));
-          }),
-        addDefence: (rid, v) =>
+          });
+          if (v !== 0) get().pushToast(`攻击力 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
+        addDefence: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.defence = Math.min(100, Math.max(0, r.defence + v));
-          }),
-        addSpeed: (rid, v) =>
+          });
+          if (v !== 0) get().pushToast(`防御力 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
+        addSpeed: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.qinggong = Math.min(100, Math.max(1, r.qinggong + v));
-          }),
-        addHeal: (rid, v) =>
+          });
+          if (v !== 0) get().pushToast(`轻功 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
+        addHeal: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.heal = Math.min(100, Math.max(0, r.heal + v));
-          }),
-        addQuanzhang: (rid, v) =>
+          });
+          if (v !== 0) get().pushToast(`医疗 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
+        addQuanzhang: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.quanzhang = Math.min(100, Math.max(0, r.quanzhang + v));
-          }),
-        addYujian: (rid, v) =>
+          });
+          if (v !== 0) get().pushToast(`拳掌 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
+        addYujian: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.yujian = Math.min(100, Math.max(0, r.yujian + v));
-          }),
-        addShuadao: (rid, v) =>
+          });
+          if (v !== 0) get().pushToast(`御剑 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
+        addShuadao: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.shuadao = Math.min(100, Math.max(0, r.shuadao + v));
-          }),
-        addAnqi: (rid, v) =>
+          });
+          if (v !== 0) get().pushToast(`耍刀 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
+        addAnqi: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.anqi = Math.min(100, Math.max(0, r.anqi + v));
-          }),
-        addQimen: (rid, v) =>
+          });
+          if (v !== 0) get().pushToast(`暗器 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
+        addQimen: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.qimen = Math.min(100, Math.max(0, r.qimen + v));
-          }),
-        addWuchang: (rid, v) =>
+          });
+          if (v !== 0) get().pushToast(`特殊兵器 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
+        addWuchang: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.wuxuechangshi = Math.min(100, Math.max(0, r.wuxuechangshi + v));
-          }),
-        addAptitude: (rid, v) =>
+          });
+          if (v !== 0) get().pushToast(`武学常识 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
+        addAptitude: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.iq = Math.min(100, Math.max(1, r.iq + v));
-          }),
-        addAttackPoison: (rid, v) =>
+          });
+          if (v !== 0) get().pushToast(`资质 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
+        addAttackPoison: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.attackPoison = Math.min(100, Math.max(0, r.attackPoison + v));
-          }),
-        addAntiPoison: (rid, v) =>
+          });
+          if (v !== 0) get().pushToast(`带毒 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
+        addAntiPoison: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.antiPoison = Math.min(100, Math.max(0, r.antiPoison + v));
-          }),
+          });
+          if (v !== 0) get().pushToast(`抗毒 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
         addAttr: (rid, attr, v, disp) => {
+          const ATTR_MAP: Record<string, string> = {
+            Attack: 'attack',
+            Defence: 'defence',
+            Qinggong: 'qinggong',
+            Speed: 'qinggong',
+            MaxHp: 'maxHp',
+            Hp: 'hp',
+            MaxMp: 'maxMp',
+            Mp: 'mp',
+            Heal: 'heal',
+            UsePoison: 'usePoison',
+            DePoison: 'dePoison',
+            AntiPoison: 'antiPoison',
+            Quanzhang: 'quanzhang',
+            Yujian: 'yujian',
+            Shuadao: 'shuadao',
+            Qimen: 'qimen',
+            Anqi: 'anqi',
+            Wuxuechangshi: 'wuxuechangshi',
+            Pinde: 'pinde',
+            Shengwang: 'shengwang',
+            Iq: 'iq',
+            IQ: 'iq',
+            AttackPoison: 'attackPoison',
+            Tili: 'tili',
+          };
+          const mapped = ATTR_MAP[attr] ?? attr;
+          const roleName = findPartyOrDef(rid)?.name ?? '侠客';
           mutatePartyRole(rid, (r) => {
             const rec = r as unknown as Record<string, unknown>;
-            if (typeof rec[attr] === 'number') {
-              rec[attr] = Math.max(0, (rec[attr] as number) + v);
+            if (typeof rec[mapped] === 'number') {
+              rec[mapped] = Math.max(0, (rec[mapped] as number) + v);
             }
           });
-          if (disp) get().pushToast(`${disp} ${v >= 0 ? '+' : ''}${v}`, 'success');
+          if (disp) {
+            get().pushToast(
+              `${roleName}${disp}${v >= 0 ? '增加' : '减少'}${Math.abs(v)}`,
+              v >= 0 ? 'success' : 'warn'
+            );
+          }
         },
         learnMagic2: (rid, magicId, noDisplay) => {
           const mid = String(magicId);
           const skDef = get().activeMod.skills.find((s) => s.id === mid);
+          const inTeam = get().runtime?.party.some((p) => p.characterId === String(rid));
+          const roleName = findPartyOrDef(rid)?.name ?? '侠客';
           mutatePartyRole(rid, (r) => {
-            if (!r.skills.some((s) => s.skillId === mid)) {
+            const existing = r.skills.find((s) => s.skillId === mid);
+            if (existing) {
+              existing.level = Math.min(10, existing.level + 1);
+            } else {
               r.skills.push({ skillId: mid, level: 1, exp: 0 });
             }
           });
-          if (!noDisplay && skDef) {
-            get().pushToast(`习得武学【${skDef.name}】！`, 'success');
+          if (noDisplay !== 0 && inTeam && skDef) {
+            get().pushToast(`${roleName}习得武学【${skDef.name}】！`, 'success');
           }
         },
         setOneMagic: (rid, idx, magicId, level) => {
@@ -1368,13 +1861,63 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           mutatePartyRole(rid, (r) => {
             r.usePoison = val;
           }),
-        npcGetItem: () => {},
+        npcGetItem: (rid, itemId, count) => {
+          const sidItem = String(itemId);
+          const sidRole = String(rid);
+          if (rid === 0 || get().runtime?.party.some((p) => p.characterId === sidRole)) {
+            luaHost.addItem(itemId, count, rid === 0);
+            return;
+          }
+          set((s) => {
+            if (!s.runtime) return s;
+            const flagKey = `npc_items_${sidRole}`;
+            let list: Array<{ itemId: string; count: number }> = [];
+            const raw = s.runtime.flags[flagKey];
+            if (typeof raw === 'string' && raw) {
+              try {
+                list = JSON.parse(raw) as Array<{ itemId: string; count: number }>;
+              } catch {
+                list = [];
+              }
+            }
+            const idx = list.findIndex((e) => e.itemId === sidItem);
+            if (idx >= 0) {
+              list[idx] = { ...list[idx], count: Math.max(0, list[idx].count + count) };
+            } else if (count > 0) {
+              list.push({ itemId: sidItem, count });
+            }
+            list = list.filter((e) => e.count > 0);
+            return {
+              runtime: {
+                ...s.runtime,
+                flags: { ...s.runtime.flags, [flagKey]: JSON.stringify(list) },
+              },
+            };
+          });
+        },
         roleUseItem: (rid, itemId) => {
           const item = get().activeMod.items.find((i) => i.id === String(itemId));
           if (!item) return;
           mutatePartyRole(rid, (r) => {
             const res = useItemOnRole(r, item, get().activeMod);
             Object.assign(r, res.role);
+          });
+        },
+        roleUnequipItem: (rid, itemId) => {
+          const sidItem = String(itemId);
+          const sidRole = String(rid);
+          mutatePartyRole(rid, (r) => {
+            if (r.weaponId === sidItem) r.weaponId = undefined;
+            if (r.armorId === sidItem) r.armorId = undefined;
+            if (r.xiulianItemId === sidItem) r.xiulianItemId = undefined;
+          });
+          set((s) => {
+            if (!s.runtime) return s;
+            const nextOwners = { ...s.runtime.itemOwners };
+            if (nextOwners[sidItem] === sidRole) {
+              delete nextOwners[sidItem];
+            }
+            return { runtime: { ...s.runtime, itemOwners: nextOwners } };
           });
         },
         setFlag: (k, v) =>
@@ -1387,15 +1930,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             s.runtime ? { runtime: { ...s.runtime, flags: { ...s.runtime.flags, [k]: v } } } : s
           ),
         getFlagInt: (k) => Number(get().runtime?.flags[k] ?? 0) || 0,
-        modifyEvent: (
+        modifyEvent: async (
           sc,
           evIdx,
-          canPass,
+          _canPass,
           _chg,
           iEv,
           uEv,
           eEv,
-          _p0,
+          p0,
           _p1,
           _p2
         ) => {
@@ -1409,53 +1952,110 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           if (iEv !== -2) nextOv.interactiveEventId = iEv === -1 ? '-1' : `lua:${iEv}`;
           if (uEv !== -2) nextOv.useItemEventId = uEv === -1 ? '-1' : `lua:${uEv}`;
           if (eEv !== -2) nextOv.enterEventId = eEv === -1 ? '-1' : `lua:${eEv}`;
-          if (canPass === 0) nextOv.visible = false;
-          else if (canPass === 1) nextOv.visible = true;
+          // In jyx2, canPass controls navmesh passability, not visibility. Only hide via explicit ReplaceSceneObject or chest hide.
+
+          const scDef = get().activeMod.scenes.find((s) => s.id === targetSc);
+          const targetChest = scDef?.chests.find((c) => c.eventIndex === targetIdx);
+          const shouldOpenChest = Boolean(iEv === -1 && targetChest && !targetChest.isLocked);
 
           set((s) => {
             if (!s.runtime) return s;
-            const hidden = new Set(s.runtime.hiddenEntities);
-            if (ctx.entityKey && targetIdx === ctx.eventIndex) {
-              if (canPass === 0) hidden.add(ctx.entityKey);
-              else if (canPass === 1) hidden.delete(ctx.entityKey);
-            }
+            const nextPics =
+              p0 !== undefined && p0 !== -2
+                ? { ...s.runtime.eventPics, [ovKey]: p0 }
+                : s.runtime.eventPics;
+            const nextOpenedChests =
+              shouldOpenChest && targetChest && !s.runtime.openedChests.includes(targetChest.id)
+                ? [...s.runtime.openedChests, targetChest.id]
+                : s.runtime.openedChests;
+            const nextOpenedChestIds =
+              shouldOpenChest &&
+              targetChest?.chestId &&
+              !s.runtime.openedChestIds.includes(targetChest.chestId)
+                ? [...s.runtime.openedChestIds, targetChest.chestId]
+                : s.runtime.openedChestIds;
             return {
               runtime: {
                 ...s.runtime,
-                hiddenEntities: Array.from(hidden),
+                eventPics: nextPics,
+                openedChests: nextOpenedChests,
+                openedChestIds: nextOpenedChestIds,
                 eventOverrides: { ...s.runtime.eventOverrides, [ovKey]: nextOv },
               },
             };
           });
+
+          if (shouldOpenChest && targetChest && targetSc === rt.sceneId) {
+            await enqueueAsyncCmd(
+              {
+                type: 'open_chest',
+                entityKey: targetChest.id,
+                chestId: targetChest.chestId,
+                displayType: targetChest.displayType ?? 'setOpened',
+                prefabKey: targetChest.prefabKey,
+                targetPath: targetChest.targetNodePaths?.[0],
+              },
+              1400
+            );
+          }
+        },
+        judgeScenePic: (sc, evIdx, pic) => {
+          const rt = get().runtime;
+          if (!rt) return false;
+          const targetSc = sc === -2 ? rt.sceneId : String(sc);
+          const targetIdx = evIdx === -2 ? ctx.eventIndex ?? 0 : evIdx;
+          const ovKey = getOverrideKey(targetSc, targetIdx);
+          if (ovKey in rt.eventPics) {
+            return rt.eventPics[ovKey] === pic;
+          }
+          const scDef = get().activeMod.scenes.find((s) => s.id === targetSc);
+          const npcPic = scDef?.npcs.find((n) => n.eventIndex === targetIdx)?.mapPic;
+          return npcPic !== undefined ? npcPic === pic : false;
         },
         judgeEventNum: (evIdx, value) => {
           const rt = get().runtime;
           if (!rt) return false;
           const ov = rt.eventOverrides[getOverrideKey(rt.sceneId, evIdx)];
-          const cur = ov?.interactiveEventId ?? `lua:${evIdx}`;
+          const scDef = get().activeMod.scenes.find((s) => s.id === rt.sceneId);
+          const defEv =
+            scDef?.npcs.find((n) => n.eventIndex === evIdx)?.eventId ??
+            scDef?.chests.find((c) => c.eventIndex === evIdx)?.eventId ??
+            scDef?.triggers.find((t) => t.eventIndex === evIdx)?.eventId ??
+            '-1';
+          const cur = ov?.interactiveEventId ?? defEv;
           return cur === `lua:${value}` || (value === -1 && cur === '-1');
         },
         judgePointEventNum: (evIdx, targetEv, value) => {
           const rt = get().runtime;
           if (!rt) return false;
-          const ov = rt.eventOverrides[getOverrideKey(rt.sceneId, evIdx)];
-          const cur = ov?.interactiveEventId ?? `lua:${evIdx}`;
-          return cur === `lua:${targetEv}` || (ov?.eventNum ?? 0) === value;
+          const ovKey = getOverrideKey(rt.sceneId, evIdx);
+          const ov = rt.eventOverrides[ovKey];
+          const scDef = get().activeMod.scenes.find((s) => s.id === rt.sceneId);
+          const defEv =
+            scDef?.npcs.find((n) => n.eventIndex === evIdx)?.eventId ??
+            scDef?.chests.find((c) => c.eventIndex === evIdx)?.eventId ??
+            scDef?.triggers.find((t) => t.eventIndex === evIdx)?.eventId ??
+            '-1';
+          const cur = ov?.interactiveEventId ?? defEv;
+          if (targetEv !== -2) {
+            return cur === `lua:${targetEv}` || (targetEv === -1 && cur === '-1');
+          }
+          return (rt.eventCounters[ovKey] ?? ov?.eventNum ?? 0) === value;
         },
         add3EventNum: (sc, evIdx, v1) => {
           const rt = get().runtime;
           if (!rt) return;
           const targetSc = sc === -2 ? rt.sceneId : String(sc);
           const ovKey = getOverrideKey(targetSc, evIdx);
-          const cur = rt.eventOverrides[ovKey] ?? {};
+          const prevCount = rt.eventCounters[ovKey] ?? 0;
           set((s) =>
             s.runtime
               ? {
                   runtime: {
                     ...s.runtime,
-                    eventOverrides: {
-                      ...s.runtime.eventOverrides,
-                      [ovKey]: { ...cur, eventNum: (cur.eventNum ?? 0) + v1 },
+                    eventCounters: {
+                      ...s.runtime.eventCounters,
+                      [ovKey]: prevCount + v1,
                     },
                   },
                 }
@@ -1466,20 +2066,25 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           const rt = get().runtime;
           if (!rt) return 0;
           const targetSc = sc === -2 ? rt.sceneId : String(sc);
-          const ov = rt.eventOverrides[getOverrideKey(targetSc, evIdx)];
-          return ov?.interactiveEventId === `lua:${targetEv}` ? 1 : 0;
+          const ovKey = getOverrideKey(targetSc, evIdx);
+          if (ovKey in rt.eventCounters) {
+            return rt.eventCounters[ovKey];
+          }
+          const ov = rt.eventOverrides[ovKey];
+          if (targetEv > 0 && ov?.interactiveEventId === `lua:${targetEv}`) return 1;
+          return ov?.eventNum ?? 0;
         },
         replaceSceneObject: (sc, objPath, stateVal) => {
           const rt = get().runtime;
           if (!rt) return;
           const targetSc = !sc || sc === '' ? rt.sceneId : String(sc);
           const scDef = get().activeMod.scenes.find((s) => s.id === targetSc);
-          if (!scDef) return;
-          const matchedNpcs = scDef.npcs.filter((n) =>
-            n.targetNodePaths?.some((p) => p === objPath || p.endsWith('/' + objPath))
-          );
-          if (matchedNpcs.length === 0) return;
           const hide = stateVal === '' || stateVal === '0' || stateVal === 'false';
+          const stateKey = `${targetSc}:${objPath}`;
+          const matchedNpcs =
+            scDef?.npcs.filter((n) =>
+              n.targetNodePaths?.some((p) => p === objPath || p.endsWith('/' + objPath))
+            ) ?? [];
           set((s) => {
             if (!s.runtime) return s;
             const nextHidden = new Set(s.runtime.hiddenEntities);
@@ -1492,8 +2097,32 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
                 nextHidden.add(`show:${n.id}`);
               }
             }
-            return { runtime: { ...s.runtime, hiddenEntities: Array.from(nextHidden) } };
+            return {
+              runtime: {
+                ...s.runtime,
+                hiddenEntities: Array.from(nextHidden),
+                sceneObjectStates: {
+                  ...s.runtime.sceneObjectStates,
+                  [stateKey]: !hide,
+                },
+              },
+            };
           });
+        },
+        fixMapObject: (key, val) => {
+          set((s) =>
+            s.runtime
+              ? {
+                  runtime: {
+                    ...s.runtime,
+                    fixObjectFlags: {
+                      ...s.runtime.fixObjectFlags,
+                      [key]: val,
+                    },
+                  },
+                }
+              : s
+          );
         },
         openAllScene: () => {
           set((s) =>
@@ -1504,27 +2133,135 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           get().pushToast('天下场景已全数开启！', 'success');
         },
         judge14BooksPlaced: () => {
-          const inv = get().runtime?.inventory ?? [];
-          let count = 0;
+          const rt = get().runtime;
+          if (!rt) return false;
+          const counter = rt.eventCounters[getOverrideKey('82', 999)] ?? 0;
+          if (counter >= 14) return true;
+          let placed = 0;
           for (let id = 144; id <= 157; id++) {
-            if (inv.some((e) => e.itemId === String(id) && e.count > 0)) count += 1;
+            const k1 = `83:Dynamic/book${id}`;
+            const k2 = `83:Level/Dynamic/book${id}`;
+            if (rt.sceneObjectStates[k1] || rt.sceneObjectStates[k2]) placed += 1;
           }
-          return count >= 14;
+          return placed >= 14;
         },
         askSoftStar: async () => {
+          const id = 801 + Math.floor(Math.random() * 19);
+          const key = String(id);
+          if (get().activeMod.luaScripts?.[key]) {
+            await runSubLua(key);
+            return;
+          }
           const yes = await luaHost.askYesNo('软体之星木桩：休息可恢复全部体力与气血，是否休息？');
           if (yes) {
             luaHost.rest();
             await luaHost.showMessage('在小虾米居安稳歇息了一晚，精神饱满！');
           }
         },
+        fightForTop: async () => {
+          const heads: Array<[number, string]> = [
+            [8, '唐文亮来领教阁下的高招。'],
+            [21, '贫尼定闲愿领教阁下高招。'],
+            [23, '贫道天门领教阁下高招。'],
+            [31, '小兄弟，我们再来玩玩。'],
+            [32, '小兄弟，秃笔翁陪你玩玩。'],
+            [43, '白某愿领教阁下高招。'],
+            [7, '何太冲来领教阁下的高招。'],
+            [11, '杨逍技痒，和少侠玩玩。'],
+            [14, '韦一笑技痒，和少侠玩玩。'],
+            [20, '莫某再次领教阁下高招。'],
+            [33, '小兄弟，黑白子向你讨教。'],
+            [34, '小兄弟，黄钟公向你讨教。'],
+            [10, '范某技痒，和少侠玩玩。'],
+            [12, '老朽技痒，和少侠玩玩。'],
+            [19, '岳某不才，向少侠挑战。'],
+            [22, '左冷禅愿领教阁下高招。'],
+            [56, '黄蓉愿领教阁下高招。'],
+            [68, '丘处机领教阁下高招。'],
+            [13, '谢某技痒，和少侠玩玩。'],
+            [55, '郭靖愿领教阁下高招。'],
+            [62, '老夫领教少侠高招！'],
+            [67, '裘千仞来领教阁下的高招。'],
+            [70, '阿弥陀佛，贫僧愿向少侠挑战。'],
+            [71, '洪某拜教！'],
+            [26, '任某来领教阁下的高招。'],
+            [57, '少侠的确武功高强，我黄老邪来领教领教。'],
+            [60, '让我老毒物来会会你。'],
+            [64, '哇！你又学了这么多新奇的功夫。来，来，老顽童陪你玩玩。'],
+            [3, '苗某向少侠讨教。'],
+            [69, '不错不错，七公我来领教领教。'],
+          ];
+          for (let round = 0; round < 5; round++) {
+            const picked: number[] = [];
+            for (let k = 0; k < 3; k++) {
+              let j = Math.floor(Math.random() * 6);
+              while (picked.includes(j)) {
+                j = Math.floor(Math.random() * 6);
+              }
+              picked.push(j);
+              const idx = round * 6 + j;
+              const [roleId, line] = heads[idx];
+              await luaHost.talk(roleId, line, '', 0);
+              const won = await luaHost.tryBattle(102 + idx);
+              if (!won) {
+                luaHost.dead();
+                return;
+              }
+            }
+            if (round !== 4) {
+              await luaHost.talk(70, '少侠已连战三场，可先休息再战。', 'talkname0', 0);
+              luaHost.restFight?.();
+              await luaHost.darkScene();
+              await luaHost.lightScene();
+            }
+          }
+          await luaHost.talk(0, '接下来换谁？', 'talkname0', 1);
+          await luaHost.talk(0, '…………', 'talkname0', 1);
+          await luaHost.talk(0, '没有人了吗？', 'talkname0', 1);
+          await luaHost.talk(
+            70,
+            '如果还没有人要出来向这位少侠挑战，那么这武功天下第一之名，武林盟主之位，就由这位少侠夺得。',
+            'talkname0',
+            0
+          );
+          await luaHost.talk(70, '………………', 'talkname0', 0);
+          await luaHost.talk(
+            70,
+            '好，恭喜少侠，这武林盟主之位就由少侠获得，而这把“武林神杖”也由你保管。',
+            'talkname0',
+            0
+          );
+          await luaHost.talk(12, '恭喜少侠！', 'talkname0', 0);
+          await luaHost.talk(64, '小兄弟，恭喜你！', 'talkname0', 0);
+          await luaHost.talk(
+            19,
+            '好，今年的武林大会到此已圆满结束，希望明年各位武林同道能再到我华山一游。',
+            'talkname0',
+            0
+          );
+          await luaHost.darkScene();
+          luaHost.replaceSceneObject('', 'NPC/华山弟子', '');
+          luaHost.replaceSceneObject('', 'NPC/battleNPC', '');
+          await luaHost.lightScene();
+          await luaHost.talk(
+            0,
+            '历经千辛万苦，我终于打败群雄，得到这武林盟主之位及神杖。但是“圣堂”在哪呢？为什么没人告诉我，难道大家都不知道。这会儿又有的找了。',
+            'talkname0',
+            1
+          );
+          luaHost.addItem(143, 1, true);
+        },
         checkBookAndRepute: () => {
           const sw = get().runtime?.party[0]?.shengwang ?? 0;
-          return sw >= 200 || luaHost.judge14BooksPlaced();
+          if (sw < 200) return false;
+          const inv = get().runtime?.inventory ?? [];
+          for (let id = 144; id <= 157; id++) {
+            if (!inv.some((e) => e.itemId === String(id) && e.count > 0)) return false;
+          }
+          return true;
         },
         dead: () => {
-          get().pushToast('重伤不治，重返起点！', 'warn');
-          get().exitToTitle();
+          set({ gameOver: true });
         },
       };
 
@@ -1757,12 +2494,41 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }
   },
 
-  useOrEquipInventoryItem: (itemId, roleIndex) => {
+  useOrEquipInventoryItem: (itemId, roleIndex, skipChecks = false) => {
     const { activeMod, runtime, pushToast } = get();
     if (!runtime) return;
     const item = activeMod.items.find((i) => i.id === itemId);
     const role = runtime.party[roleIndex];
     if (!item || !role) return;
+
+    const ownerBound = item.type === 'weapon' || item.type === 'armor' || item.type === 'manual';
+    const currentOwnerId = runtime.itemOwners[itemId];
+    if (
+      !skipChecks &&
+      ownerBound &&
+      currentOwnerId &&
+      currentOwnerId !== role.characterId
+    ) {
+      const ownerInParty = runtime.party.find((p) => p.characterId === currentOwnerId);
+      const ownerDef = activeMod.characters.find((c) => c.id === currentOwnerId);
+      const currentOwnerName = ownerInParty?.name ?? ownerDef?.name ?? `角色${currentOwnerId}`;
+      set({
+        pendingOwnerTransfer: {
+          itemId,
+          roleIndex,
+          currentOwnerName,
+        },
+      });
+      return;
+    }
+
+    if (!skipChecks && item.needCastration && role.sex === 'male') {
+      const elig = canUseItem(role, item);
+      if (elig.ok && elig.needsCastration) {
+        set({ pendingCastration: { itemId, roleIndex } });
+        return;
+      }
+    }
 
     const res = useItemOnRole(role, item, activeMod);
     if (!res.ok) {
@@ -1774,9 +2540,43 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (res.consumed) {
       nextInv = removeInventoryItem(runtime.inventory, itemId, 1).inventory;
     }
-    const nextParty = runtime.party.map((r, idx) => (idx === roleIndex ? res.role : r));
+
+    const nextOwners = { ...runtime.itemOwners };
+    let nextParty = runtime.party;
+
+    // Clear previous owner's slot if transferring an owned weapon/armor/manual
+    if (ownerBound && currentOwnerId && currentOwnerId !== role.characterId) {
+      nextParty = nextParty.map((m) => {
+        if (m.characterId !== currentOwnerId) return m;
+        return {
+          ...m,
+          weaponId: item.type === 'weapon' && m.weaponId === itemId ? undefined : m.weaponId,
+          armorId: item.type === 'armor' && m.armorId === itemId ? undefined : m.armorId,
+          xiulianItemId:
+            item.type === 'manual' && m.xiulianItemId === itemId ? undefined : m.xiulianItemId,
+        };
+      });
+    }
+
+    if (ownerBound) {
+      nextOwners[itemId] = role.characterId;
+    }
+
+    nextParty = nextParty.map((r, idx) => (idx === roleIndex ? res.role : r));
+    const nextAll = { ...runtime.allRoles };
+    for (const p of nextParty) {
+      nextAll[p.characterId] = { ...p };
+    }
     audioEngine.playSfx(item.type === 'consumable' ? 'heal' : 'click');
-    set({ runtime: { ...runtime, party: nextParty, inventory: nextInv } });
+    set({
+      runtime: {
+        ...runtime,
+        party: nextParty,
+        allRoles: nextAll,
+        inventory: nextInv,
+        itemOwners: nextOwners,
+      },
+    });
     pushToast(res.message, 'success');
   },
 
@@ -1831,21 +2631,32 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({
       runtime: {
         ...runtime,
+        allRoles: { ...runtime.allRoles, [member.characterId]: { ...member } },
         party: runtime.party.filter((_, idx) => idx !== roleIdx),
       },
     });
     pushToast(`${member.name} 已离队`, 'info');
   },
 
-  buyShopItem: (shopId, itemId) => {
+  buyShopItem: (shopId, itemId, qty = 1) => {
     const { activeMod, runtime, pushToast } = get();
     if (!runtime) return;
     const shop = activeMod.shops.find((s) => s.id === shopId);
     const entry = shop?.items.find((i) => i.itemId === itemId);
     const item = activeMod.items.find((i) => i.id === itemId);
-    if (!entry || !item) return;
+    if (!entry || !item || qty <= 0) return;
 
-    if (runtime.silver < entry.price) {
+    const stockKey = `${shopId}:${itemId}`;
+    const boughtSoFar = runtime.shopBoughtCounts[stockKey] ?? 0;
+    const remainingStock = entry.stock >= 0 ? Math.max(0, entry.stock - boughtSoFar) : Infinity;
+    const actualQty = Number.isFinite(remainingStock) ? Math.min(qty, remainingStock) : qty;
+    if (actualQty <= 0) {
+      pushToast(`【${item.name}】已售罄！`, 'warn');
+      return;
+    }
+
+    const totalCost = entry.price * actualQty;
+    if (runtime.silver < totalCost) {
       pushToast('银两不足！', 'warn');
       return;
     }
@@ -1853,11 +2664,18 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({
       runtime: {
         ...runtime,
-        silver: runtime.silver - entry.price,
-        inventory: addInventoryItem(runtime.inventory, itemId, 1),
+        silver: runtime.silver - totalCost,
+        inventory: addInventoryItem(runtime.inventory, itemId, actualQty),
+        shopBoughtCounts: {
+          ...runtime.shopBoughtCounts,
+          [stockKey]: boughtSoFar + actualQty,
+        },
       },
     });
-    pushToast(`购入【${item.name}】（-${entry.price}两）`, 'success');
+    pushToast(
+      `购入【${item.name}】 × ${actualQty}（-${totalCost}两）`,
+      'success'
+    );
   },
 
   closeShop: () => {
@@ -1870,10 +2688,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const { activeMod, runtime, pushToast } = get();
     if (!runtime) return;
     const scene = get().getCurrentScene();
+    const lv = runtime.party[0]?.level ?? 1;
+    const defaultLabel = `${lv}级 · ${scene?.name ?? '江湖'} · 队伍:${runtime.party.length}人`;
     const save: GameSaveData = {
       version: '1.0.0',
       slotId,
-      label: label || `${scene?.name ?? '江湖'} · ${runtime.party[0]?.name ?? '侠客'}`,
+      label: label || defaultLabel,
       modId: activeMod.meta.id,
       modName: activeMod.meta.name,
       savedAt: new Date().toISOString(),
@@ -1884,12 +2704,23 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       lastWorldPos: runtime.lastWorldPos ? { ...runtime.lastWorldPos } : undefined,
       silver: runtime.silver,
       party: runtime.party,
+      allRoles: runtime.allRoles,
       inventory: runtime.inventory,
       flags: runtime.flags,
       openedChests: runtime.openedChests,
+      openedChestIds: runtime.openedChestIds,
       triggeredOnce: runtime.triggeredOnce,
       hiddenEntities: runtime.hiddenEntities,
       eventOverrides: runtime.eventOverrides,
+      eventCounters: runtime.eventCounters,
+      eventPics: runtime.eventPics,
+      fixObjectFlags: runtime.fixObjectFlags,
+      sceneObjectStates: runtime.sceneObjectStates,
+      shopBoughtCounts: runtime.shopBoughtCounts,
+      itemOwners: runtime.itemOwners,
+      leaveMusicOverride: runtime.leaveMusicOverride,
+      worldBoat: runtime.worldBoat,
+      startDateIso: runtime.startDateIso,
       questLog: runtime.questLog,
     };
     await saveGameSlot(save);
@@ -1910,7 +2741,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           customMods.find((m) => m.meta.id === save.modId) ??
           activeMod;
     const scene = targetMod.scenes.find((s) => s.id === save.sceneId) ?? targetMod.scenes[0];
-    audioEngine.playBgm(scene?.bgmId ?? '19');
+    if (scene?.bgmId && scene.bgmId !== '-1') {
+      audioEngine.playBgm(scene.bgmId);
+    } else if (!scene?.bgmId) {
+      audioEngine.playBgm('19');
+    }
     set({
       appMode: 'playing',
       activeMod: cloneMod(targetMod),
@@ -1919,18 +2754,34 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       dialogue: null,
       activeShopId: null,
       ending: null,
+      gameOver: false,
+      screenRedFlash: false,
+      pendingBattleSelect: null,
+      pendingOwnerTransfer: null,
+      pendingCastration: null,
       runtime: {
         sceneId: scene.id,
         playerPos: { ...save.playerPos },
         lastWorldPos: save.lastWorldPos ? { ...save.lastWorldPos } : undefined,
         silver: save.silver,
         party: save.party,
+        allRoles: save.allRoles ?? {},
         inventory: save.inventory,
         flags: save.flags,
         openedChests: save.openedChests,
+        openedChestIds: save.openedChestIds ?? [],
         triggeredOnce: save.triggeredOnce,
         hiddenEntities: save.hiddenEntities,
         eventOverrides: save.eventOverrides ?? {},
+        eventCounters: save.eventCounters ?? {},
+        eventPics: save.eventPics ?? {},
+        fixObjectFlags: save.fixObjectFlags ?? {},
+        sceneObjectStates: save.sceneObjectStates ?? {},
+        shopBoughtCounts: save.shopBoughtCounts ?? {},
+        itemOwners: save.itemOwners ?? {},
+        leaveMusicOverride: save.leaveMusicOverride ?? {},
+        worldBoat: save.worldBoat,
+        startDateIso: save.startDateIso ?? save.savedAt,
         questLog: save.questLog,
         startedAtMs: Date.now() - save.playtimeSec * 1000,
       },
@@ -2016,18 +2867,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       pushToast(res.reason ?? '无法施招', 'warn');
       return;
     }
-    const style = res.castVfx?.style ?? 'slash';
-    audioEngine.playSfx(
-      style === 'golden_heal'
-        ? 'heal'
-        : style === 'poison_mist'
-          ? 'poison'
-          : style === 'palm'
-            ? 'palm'
-            : 'slash'
-    );
     const skillDef = activeMod.skills.find((s) => s.id === skillId);
+    const speedFactor = get().battleSpeed === 2 ? 0.55 : 1;
+    playSkillAudio(skillDef, res.castVfx?.style ?? 'slash', speedFactor);
     const impactDelayMs = get().battleSpeed === 2 ? 130 : 240;
+    const behitDelayMs =
+      skillDef?.behitDelay !== undefined
+        ? Math.max(80, Math.round(skillDef.behitDelay * 1000 * speedFactor))
+        : impactDelayMs;
     const hadKill = (res.killedUnitIds?.length ?? 0) > 0;
     set({
       battle: res.state,
@@ -2041,10 +2888,60 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             cells: res.castVfx.cells,
             attackerUnitId: active.unitId,
             impactDelayMs,
+            behitDelayMs,
+            isGhostShadowOn: skillDef?.isGhostShadowOn,
+            ghostShadowColor: skillDef?.ghostShadowColor,
             key: Date.now(),
           }
         : null,
     });
+    const extraCast = res.extraCast;
+    if (res.state.status === 'ongoing' && extraCast) {
+      const wait2 = get().battleSpeed === 2 ? 320 : 620;
+      setTimeout(() => {
+        const curB = get().battle;
+        if (!curB || curB.status !== 'ongoing') return;
+        const r2 = executeSkill(
+          curB,
+          active.unitId,
+          extraCast.skillId,
+          extraCast.targetPos,
+          activeMod,
+          Math.random,
+          true
+        );
+        if (r2.ok) {
+          playSkillAudio(skillDef, r2.castVfx?.style ?? 'slash', speedFactor);
+          set({
+            battle: r2.state,
+            pendingVfx: r2.castVfx
+              ? {
+                  style: r2.castVfx.style,
+                  skillName: `${skillDef?.name ?? '连击'}·左右互搏`,
+                  category: skillDef?.category,
+                  fromCell: r2.castVfx.from,
+                  cells: r2.castVfx.cells,
+                  attackerUnitId: active.unitId,
+                  impactDelayMs,
+                  behitDelayMs,
+                  isGhostShadowOn: skillDef?.isGhostShadowOn,
+                  ghostShadowColor: skillDef?.ghostShadowColor,
+                  key: Date.now() + 1,
+                }
+              : null,
+          });
+          const killed2 = hadKill || (r2.killedUnitIds?.length ?? 0) > 0;
+          if (r2.state.status !== 'ongoing') {
+            checkBattleResolution(get, set);
+          } else {
+            schedulePostActionAdvance(get, set, killed2);
+          }
+          return;
+        }
+        schedulePostActionAdvance(get, set, hadKill);
+      }, wait2);
+      return;
+    }
     if (res.state.status !== 'ongoing') {
       checkBattleResolution(get, set);
     } else {
@@ -2069,8 +2966,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       pushToast(result.reason ?? '无法使用物品', 'warn');
       return;
     }
-    audioEngine.playSfx('heal');
     const itemDef = activeMod.items.find((i) => i.id === itemId);
+    audioEngine.playSfx(itemDef?.type === 'hidden_weapon' ? 'slash' : 'heal');
     const impactDelayMs = get().battleSpeed === 2 ? 130 : 240;
     const hadKill = (result.killedUnitIds?.length ?? 0) > 0;
     set({
@@ -2085,6 +2982,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         cells: [targetPos],
         attackerUnitId: active.unitId,
         impactDelayMs,
+        behitDelayMs: impactDelayMs,
         key: Date.now(),
       },
     });
@@ -2247,6 +3145,29 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 }));
 
+function playSkillAudio(
+  skillDef: ModPackage['skills'][number] | undefined,
+  style: string,
+  speedFactor: number
+): void {
+  if (skillDef?.audio) {
+    audioEngine.playClip(skillDef.audio, (skillDef.audioDelay ?? 0) * speedFactor);
+  } else {
+    audioEngine.playSfx(
+      style === 'golden_heal'
+        ? 'heal'
+        : style === 'poison_mist'
+          ? 'poison'
+          : style === 'palm'
+            ? 'palm'
+            : 'slash'
+    );
+  }
+  if (skillDef?.audio2) {
+    audioEngine.playClip(skillDef.audio2, (skillDef.audioDelay2 ?? 0.2) * speedFactor);
+  }
+}
+
 async function initBattleSession(
   battleDef: BattleDef,
   get: () => GameStoreState,
@@ -2254,11 +3175,47 @@ async function initBattleSession(
 ): Promise<'victory' | 'defeat' | 'retreated'> {
   const { activeMod, runtime } = get();
   if (!runtime) return 'defeat';
+
+  let selectedParty = runtime.party;
+  const maxSize = Math.max(1, battleDef.maxPartySize ?? 6);
+  const autoIds = battleDef.autoTeamMates ?? [];
+  if (autoIds.length > 0) {
+    const autoSet = new Set(autoIds);
+    const filtered = runtime.party.filter((r) => autoSet.has(r.characterId));
+    selectedParty = filtered.length > 0 ? filtered.slice(0, maxSize) : runtime.party.slice(0, maxSize);
+  } else if (typeof window !== 'undefined' && runtime.party.length > 1) {
+    const requiredIds =
+      battleDef.teamMates && battleDef.teamMates.length > 0
+        ? battleDef.teamMates.filter((id) => runtime.party.some((r) => r.characterId === id))
+        : runtime.party[0]
+          ? [runtime.party[0].characterId]
+          : [];
+    const optionalMembers = runtime.party.filter((r) => !requiredIds.includes(r.characterId));
+    if (optionalMembers.length > 0 && maxSize > requiredIds.length) {
+      const pickedIds = await new Promise<string[] | null>((resolve) => {
+        set({
+          pendingBattleSelect: {
+            battleDef,
+            requiredIds,
+            maxSize,
+            resolve,
+          },
+        });
+      });
+      if (!pickedIds) return 'retreated';
+      const pickedSet = new Set([...requiredIds, ...pickedIds]);
+      selectedParty = runtime.party.filter((r) => pickedSet.has(r.characterId)).slice(0, maxSize);
+    }
+  }
+
   const battleMeta = battleDef.battleSceneMetaUrl
     ? await fetchSceneMeta(battleDef.battleSceneMetaUrl).catch(() => null)
     : null;
-  const bState = createBattleState(battleDef, runtime.party, activeMod, battleMeta);
+  const bState = createBattleState(battleDef, selectedParty, activeMod, battleMeta);
   pendingVisualReadyBattleId = null;
+  if (!preBattleBgm) {
+    preBattleBgm = audioEngine.getCurrentBgm();
+  }
   audioEngine.playBgm(battleDef.bgmId || '5');
   set({
     battle: bState,
@@ -2360,7 +3317,73 @@ function runAITurnForUnit(
     const speedNow = get().battleSpeed;
     const impactDelayMs = speedNow === 2 ? 130 : 240;
 
-    if (decision.skillId && decision.targetPos) {
+    if (decision.actionKind === 'heal' && decision.targetPos) {
+      const healRes = executeHealAction(after, unit.unitId, decision.targetPos, activeMod);
+      if (healRes.ok) {
+        after = healRes.state;
+        audioEngine.playSfx('heal');
+        set({
+          battle: after,
+          pendingVfx: healRes.castVfx
+            ? {
+                style: healRes.castVfx.style,
+                skillName: '医疗',
+                category: 'heal',
+                fromCell: healRes.castVfx.from,
+                cells: healRes.castVfx.cells,
+                attackerUnitId: unit.unitId,
+                impactDelayMs,
+                behitDelayMs: impactDelayMs,
+                key: Date.now(),
+              }
+            : null,
+        });
+      }
+    } else if (decision.actionKind === 'depoison' && decision.targetPos) {
+      const depRes = executeDepoisonAction(after, unit.unitId, decision.targetPos);
+      if (depRes.ok) {
+        after = depRes.state;
+        audioEngine.playSfx('heal');
+        set({
+          battle: after,
+          pendingVfx: depRes.castVfx
+            ? {
+                style: depRes.castVfx.style,
+                skillName: '解毒',
+                category: 'heal',
+                fromCell: depRes.castVfx.from,
+                cells: depRes.castVfx.cells,
+                attackerUnitId: unit.unitId,
+                impactDelayMs,
+                behitDelayMs: impactDelayMs,
+                key: Date.now(),
+              }
+            : null,
+        });
+      }
+    } else if (decision.actionKind === 'use_poison' && decision.targetPos) {
+      const psnRes = executeUsePoison(after, unit.unitId, decision.targetPos);
+      if (psnRes.ok) {
+        after = psnRes.state;
+        audioEngine.playSfx('poison');
+        set({
+          battle: after,
+          pendingVfx: psnRes.castVfx
+            ? {
+                style: psnRes.castVfx.style,
+                skillName: '施毒',
+                category: 'poison',
+                fromCell: psnRes.castVfx.from,
+                cells: psnRes.castVfx.cells,
+                attackerUnitId: unit.unitId,
+                impactDelayMs,
+                behitDelayMs: impactDelayMs,
+                key: Date.now(),
+              }
+            : null,
+        });
+      }
+    } else if (decision.skillId && decision.targetPos) {
       const skillDef = activeMod.skills.find((s) => s.id === decision.skillId);
       const skillRes = executeSkill(
         after,
@@ -2372,9 +3395,12 @@ function runAITurnForUnit(
       if (skillRes.ok) {
         after = skillRes.state;
         hadKill = (skillRes.killedUnitIds?.length ?? 0) > 0;
-        audioEngine.playSfx(
-          skillRes.castVfx?.style === 'poison_mist' ? 'poison' : 'slash'
-        );
+        const speedFactor = speedNow === 2 ? 0.55 : 1;
+        playSkillAudio(skillDef, skillRes.castVfx?.style ?? 'slash', speedFactor);
+        const behitDelayMs =
+          skillDef?.behitDelay !== undefined
+            ? Math.max(80, Math.round(skillDef.behitDelay * 1000 * speedFactor))
+            : impactDelayMs;
         set({
           battle: after,
           pendingVfx: skillRes.castVfx
@@ -2386,6 +3412,9 @@ function runAITurnForUnit(
                 cells: skillRes.castVfx.cells,
                 attackerUnitId: unit.unitId,
                 impactDelayMs,
+                behitDelayMs,
+                isGhostShadowOn: skillDef?.isGhostShadowOn,
+                ghostShadowColor: skillDef?.ghostShadowColor,
                 key: Date.now(),
               }
             : null,
@@ -2464,11 +3493,18 @@ function checkBattleResolution(
     });
 
     if (battleDef) {
+      const unitExpBonus: Record<string, number> = {};
+      for (const u of battle.units) {
+        if (u.team === 'player' && u.expGot) {
+          unitExpBonus[u.role.characterId] = (unitExpBonus[u.role.characterId] ?? 0) + u.expGot;
+        }
+      }
       const rewards = applyBattleVictoryRewards(
         battleDef,
         syncedParty,
         runtime.inventory,
-        activeMod
+        activeMod,
+        unitExpBonus
       );
       summaryLines = rewards.logs;
       set({
@@ -2484,10 +3520,10 @@ function checkBattleResolution(
     }
   } else if (battle.status === 'defeat') {
     audioEngine.playSfx('defeat');
-    summaryLines = ['胜败乃兵家常事，全队气血暂恢复三成。'];
+    summaryLines = ['胜败乃兵家常事，幸得脱险保住性命。'];
     const revived = runtime.party.map((p) => ({
       ...p,
-      hp: Math.max(10, Math.floor(p.maxHp * 0.3)),
+      hp: 1,
     }));
     set({ runtime: { ...runtime, party: revived } });
   } else {
@@ -2503,6 +3539,11 @@ function checkBattleResolution(
         outcome,
         lines: summaryLines.length > 0 ? summaryLines : ['战斗结束'],
         resolve: () => {
+          const curScene = get().getCurrentScene();
+          const fallbackBgm =
+            curScene?.bgmId && curScene.bgmId !== '-1' ? curScene.bgmId : '19';
+          audioEngine.playBgm(preBattleBgm ?? fallbackBgm);
+          preBattleBgm = null;
           set({ battleResultSummary: null, battle: null, battleBanner: null, autoBattle: false });
           battlePromiseResolver?.(outcome);
           battlePromiseResolver = null;

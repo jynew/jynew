@@ -20,6 +20,7 @@ export interface Jyx2LuaBridgeHost {
   showEndScene: () => Promise<void>;
   backToMainMenu: () => void;
   playMusic: (musicId: number) => void;
+  changeMMapMusic?: (musicId: number) => void;
   playWave: (waveId: number) => void;
   waitSeconds: (sec: number) => Promise<void>;
 
@@ -37,6 +38,7 @@ export interface Jyx2LuaBridgeHost {
   judgeFemaleInTeam: () => boolean;
   allLeave: () => void;
   rest: () => void;
+  restFight?: () => void;
   restTeam: () => void;
   zeroAllMp: () => void;
 
@@ -52,8 +54,11 @@ export interface Jyx2LuaBridgeHost {
   judgeYujian: (roleId: number, low: number, high: number) => boolean;
   judgeQimen: (roleId: number, low: number, high: number) => boolean;
   judgeDefence: (roleId: number, low: number, high: number) => boolean;
+  judgeWch?: (roleId: number, low: number, high: number) => boolean;
+  judgeAttackPoison?: (roleId: number, low: number, high: number) => boolean;
   judgeSexual: (sex: number) => boolean;
   getRoleLevel: (roleId: number) => number;
+  addLevelReturnUper?: (roleId: number, delta: number) => number;
   addExp: (roleId: number, delta: number, showHint: boolean) => void;
   addHp: (roleId: number, delta: number, showHint: boolean) => void;
   addMp: (roleId: number, delta: number, showHint: boolean) => void;
@@ -78,6 +83,7 @@ export interface Jyx2LuaBridgeHost {
   setOneUsePoi: (roleId: number, val: number) => void;
   npcGetItem: (roleId: number, itemId: number, count: number) => void;
   roleUseItem: (roleId: number, itemId: number) => void;
+  roleUnequipItem?: (roleId: number, itemId: number) => void;
 
   setFlag: (key: string, val: string) => void;
   getFlag: (key: string) => string;
@@ -98,18 +104,24 @@ export interface Jyx2LuaBridgeHost {
     x: number,
     y: number,
     z: number
-  ) => void;
+  ) => void | Promise<void>;
+  judgeScenePic?: (scene: number, eventIndex: number, pic: number) => boolean;
   judgeEventNum: (eventIndex: number, value: number) => boolean;
   judgePointEventNum: (eventIndex: number, targetEvent: number, value: number) => boolean;
   add3EventNum: (scene: number, eventIndex: number, v1: number, v2: number, v3: number) => void;
   checkEventCount: (scene: number, eventIndex: number, targetEvent: number) => number;
   replaceSceneObject: (scene: string, objPath: string, state: string) => void;
+  fixMapObject?: (key: string, val: string) => void;
   openAllScene: () => void;
   judge14BooksPlaced: () => boolean;
   askSoftStar: () => Promise<void>;
+  fightForTop?: () => Promise<void>;
   checkBookAndRepute: () => boolean;
   dead: () => void;
   setRoleFace?: (dir: number) => void;
+  cameraFollow?: (objPath: string) => void;
+  cameraFollowPlayer?: () => void;
+  walkFromTo?: (fromName: string, toName: string) => Promise<void>;
   playTimeline?: (
     name: string,
     playMode: number,
@@ -118,8 +130,8 @@ export interface Jyx2LuaBridgeHost {
     speed?: number
   ) => void;
   stopTimeline?: (name: string) => void;
-  movePlayer?: (targetName: string, parentPath?: string) => void;
-  switchRoleAnimation?: (rolePath: string, animPath: string) => void;
+  movePlayer?: (targetName: string, parentPath?: string, targetObj?: string) => void;
+  switchRoleAnimation?: (rolePath: string, animPath: string, scene?: string) => void;
 }
 
 let sharedFactory: LuaFactory | null = null;
@@ -169,6 +181,9 @@ export async function runJyx2LuaScript(
     lua.global.set('__showEndScene', () => host.showEndScene());
     lua.global.set('__backToMainMenu', () => host.backToMainMenu());
     lua.global.set('__playMusic', (id: number) => host.playMusic(Number(id)));
+    lua.global.set('__changeMMapMusic', (id: number) =>
+      host.changeMMapMusic ? host.changeMMapMusic(Number(id)) : host.playMusic(Number(id))
+    );
     lua.global.set('__playWave', (id: number) => host.playWave(Number(id)));
     let timelineSpeed = 1.0;
     lua.global.set('__setTimelineSpeed', (spd: number) => {
@@ -185,11 +200,19 @@ export async function runJyx2LuaScript(
       host.playTimeline?.(String(n ?? ''), 0, false, String(r ?? ''), timelineSpeed)
     );
     lua.global.set('__stopTimeline', (n: string) => host.stopTimeline?.(String(n ?? '')));
-    lua.global.set('__movePlayer', (t: string, p: string) =>
-      host.movePlayer?.(String(t ?? ''), String(p ?? ''))
+    lua.global.set('__movePlayer', (t: string, p: string, targetObj?: string) =>
+      host.movePlayer?.(String(t ?? ''), String(p ?? ''), targetObj ? String(targetObj) : undefined)
     );
-    lua.global.set('__switchRoleAnim', (rp: string, ap: string) =>
-      host.switchRoleAnimation?.(String(rp ?? ''), String(ap ?? ''))
+    lua.global.set('__switchRoleAnim', (rp: string, ap: string, sc?: string) =>
+      host.switchRoleAnimation?.(String(rp ?? ''), String(ap ?? ''), sc ? String(sc) : undefined)
+    );
+    lua.global.set('__fixMapObject', (k: string, v: string) =>
+      host.fixMapObject?.(String(k ?? ''), String(v ?? ''))
+    );
+    lua.global.set('__cameraFollow', (objPath: string) => host.cameraFollow?.(String(objPath ?? '')));
+    lua.global.set('__cameraFollowPlayer', () => host.cameraFollowPlayer?.());
+    lua.global.set('__walkFromTo', (fromName: string, toName: string) =>
+      host.walkFromTo ? host.walkFromTo(String(fromName ?? ''), String(toName ?? '')) : Promise.resolve()
     );
 
     lua.global.set('__addItem', (id: number, cnt: number, hint: boolean) =>
@@ -207,6 +230,7 @@ export async function runJyx2LuaScript(
     lua.global.set('__judgeFemale', () => host.judgeFemaleInTeam());
     lua.global.set('__allLeave', () => host.allLeave());
     lua.global.set('__rest', () => host.rest());
+    lua.global.set('__restFight', () => (host.restFight ? host.restFight() : host.rest()));
     lua.global.set('__restTeam', () => host.restTeam());
     lua.global.set('__zeroAllMp', () => host.zeroAllMp());
 
@@ -222,8 +246,17 @@ export async function runJyx2LuaScript(
     lua.global.set('__judgeYujian', (r: number, l: number, h: number) => host.judgeYujian(Number(r), Number(l), Number(h)));
     lua.global.set('__judgeQimen', (r: number, l: number, h: number) => host.judgeQimen(Number(r), Number(l), Number(h)));
     lua.global.set('__judgeDefence', (r: number, l: number, h: number) => host.judgeDefence(Number(r), Number(l), Number(h)));
+    lua.global.set('__judgeWch', (r: number, l: number, h: number) =>
+      host.judgeWch ? host.judgeWch(Number(r), Number(l), Number(h)) : false
+    );
+    lua.global.set('__judgeAttackPoison', (r: number, l: number, h: number) =>
+      host.judgeAttackPoison ? host.judgeAttackPoison(Number(r), Number(l), Number(h)) : false
+    );
     lua.global.set('__judgeSexual', (s: number) => host.judgeSexual(Number(s)));
     lua.global.set('__getRoleLevel', (r: number) => host.getRoleLevel(Number(r)));
+    lua.global.set('__addLevelReturnUper', (r: number, v: number) =>
+      host.addLevelReturnUper ? host.addLevelReturnUper(Number(r), Number(v)) : host.getRoleLevel(Number(r))
+    );
     lua.global.set('__addExp', (r: number, v: number, h: boolean) => host.addExp(Number(r), Number(v), Boolean(h)));
     lua.global.set('__addHp', (r: number, v: number, h: boolean) => host.addHp(Number(r), Number(v), Boolean(h)));
     lua.global.set('__addMp', (r: number, v: number, h: boolean) => host.addMp(Number(r), Number(v), Boolean(h)));
@@ -248,6 +281,7 @@ export async function runJyx2LuaScript(
     lua.global.set('__setOneUsePoi', (r: number, v: number) => host.setOneUsePoi(Number(r), Number(v)));
     lua.global.set('__npcGetItem', (r: number, i: number, c: number) => host.npcGetItem(Number(r), Number(i), Number(c)));
     lua.global.set('__roleUseItem', (r: number, i: number) => host.roleUseItem(Number(r), Number(i)));
+    lua.global.set('__roleUnequipItem', (r: number, i: number) => host.roleUnequipItem?.(Number(r), Number(i)));
 
     lua.global.set('__setFlag', (k: string, v: string) => host.setFlag(String(k), String(v)));
     lua.global.set('__getFlag', (k: string) => host.getFlag(String(k)));
@@ -271,21 +305,26 @@ export async function runJyx2LuaScript(
         y: number,
         z: number
       ) =>
-        host.modifyEvent(
-          Number(sc ?? -2),
-          Number(evIdx ?? -2),
-          Number(cp ?? -2),
-          Number(chg ?? -2),
-          Number(iEv ?? -2),
-          Number(uEv ?? -2),
-          Number(eEv ?? -2),
-          Number(p0 ?? -2),
-          Number(p1 ?? -2),
-          Number(p2 ?? -2),
-          Number(x ?? -2),
-          Number(y ?? -2),
-          Number(z ?? -2)
+        Promise.resolve(
+          host.modifyEvent(
+            Number(sc ?? -2),
+            Number(evIdx ?? -2),
+            Number(cp ?? -2),
+            Number(chg ?? -2),
+            Number(iEv ?? -2),
+            Number(uEv ?? -2),
+            Number(eEv ?? -2),
+            Number(p0 ?? -2),
+            Number(p1 ?? -2),
+            Number(p2 ?? -2),
+            Number(x ?? -2),
+            Number(y ?? -2),
+            Number(z ?? -2)
+          )
         )
+    );
+    lua.global.set('__judgeScenePic', (sc: number, evIdx: number, pic: number) =>
+      host.judgeScenePic ? host.judgeScenePic(Number(sc ?? -2), Number(evIdx ?? -2), Number(pic ?? 0)) : false
     );
     lua.global.set('__judgeEventNum', (evIdx: number, val: number) =>
       host.judgeEventNum(Number(evIdx), Number(val))
@@ -305,6 +344,9 @@ export async function runJyx2LuaScript(
     lua.global.set('__openAllScene', () => host.openAllScene());
     lua.global.set('__judge14Books', () => host.judge14BooksPlaced());
     lua.global.set('__askSoftStar', () => host.askSoftStar());
+    lua.global.set('__fightForTop', () =>
+      host.fightForTop ? host.fightForTop() : host.tryBattle(103).then(() => {})
+    );
     lua.global.set('__checkBookAndRepute', () => host.checkBookAndRepute());
     lua.global.set('__dead', () => host.dead());
     lua.global.set('__getMapId', () => Number(host.currentSceneId) || 0);
@@ -353,7 +395,13 @@ export async function runJyx2LuaScript(
       function DarkScence()
         return __darkScene():await()
       end
+      function DarkScene()
+        return __darkScene():await()
+      end
       function LightScence()
+        return __lightScene():await()
+      end
+      function LightScene()
         return __lightScene():await()
       end
       function ScreenVignette(on)
@@ -372,7 +420,7 @@ export async function runJyx2LuaScript(
         __playMusic(id)
       end
       function ChangeMMapMusic(id)
-        __playMusic(id)
+        __changeMMapMusic(id)
       end
       function PlayWave(id)
         __playWave(id)
@@ -399,7 +447,7 @@ export async function runJyx2LuaScript(
       function AllLeave() __allLeave() end
       function Rest() __rest() end
       function RestTeam() __restTeam() end
-      function RestFight() __restTeam() end
+      function RestFight() __restFight() end
       function ZeroAllMP() __zeroAllMp() end
 
       function GetMoneyCount() return __getMoney() end
@@ -414,13 +462,13 @@ export async function runJyx2LuaScript(
       function JudgeYujian(r, l, h) return __judgeYujian(r, l, h) end
       function JudgeQimen(r, l, h) return __judgeQimen(r, l, h) end
       function JudgeDefence(r, l, h) return __judgeDefence(r, l, h) end
-      function JudgeWCH(r, l, h) return true end
-      function JudgeAttackPoison(r, l, h) return true end
+      function JudgeWCH(r, l, h) return __judgeWch(r, l, h) end
+      function JudgeAttackPoison(r, l, h) return __judgeAttackPoison(r, l, h) end
       function JudgeSexual(s) return __judgeSexual(s) end
       function GetRoleLevel(r) return __getRoleLevel(r) end
       function AddExp(r, v) __addExp(r, v, true) end
       function AddExpWithoutHint(r, v) __addExp(r, v, false) end
-      function AddLevelreturnUper(r, v) __addExp(r, (v or 1) * 200, true); return __getRoleLevel(r) end
+      function AddLevelreturnUper(r, v) return __addLevelReturnUper(r, v or 1) end
       function AddHp(r, v) __addHp(r, v, true) end
       function AddHpWithoutHint(r, v) __addHp(r, v, false) end
       function AddMp(r, v) __addMp(r, v, true) end
@@ -445,17 +493,23 @@ export async function runJyx2LuaScript(
       function SetSexual(r, v) __setSexual(r, v) end
       function SetOneUsePoi(r, v) __setOneUsePoi(r, v) end
       function NPCGetItem(r, i, c) __npcGetItem(r, i, c or 1) end
+      function NPCAddItem(r, i, c) __npcGetItem(r, i, c or 1) end
       function RoleUseItem(r, i) __roleUseItem(r, i) end
-      function RoleUnequipItem(r, i) end
+      function RoleUnequipItem(r, i) __roleUnequipItem(r, i) end
 
       function jyx2_SetFlag(k, v) __setFlag(k, tostring(v)) end
       function jyx2_GetFlag(k) return __getFlag(k) end
       function jyx2_SetFlagInt(k, v) __setFlagInt(k, v or 0) end
       function jyx2_GetFlagInt(k) return __getFlagInt(k) end
+      function SetFlag(k, v) __setFlag(k, tostring(v)) end
+      function GetFlag(k) return __getFlag(k) end
+      function SetFlagInt(k, v) __setFlagInt(k, v or 0) end
+      function GetFlagInt(k) return __getFlagInt(k) end
 
       function ModifyEvent(sc, evIdx, cp, chg, iEv, uEv, eEv, p0, p1, p2, x, y, z)
-        __modifyEvent(sc or -2, evIdx or -2, cp or -2, chg or -2, iEv or -2, uEv or -2, eEv or -2, p0 or -2, p1 or -2, p2 or -2, x or -2, y or -2, z or -2)
+        return __modifyEvent(sc or -2, evIdx or -2, cp or -2, chg or -2, iEv or -2, uEv or -2, eEv or -2, p0 or -2, p1 or -2, p2 or -2, x or -2, y or -2, z or -2):await()
       end
+      function JudgeScenePic(sc, evIdx, pic) return __judgeScenePic(sc or -2, evIdx or -2, pic or 0) end
       function JudgeEventNum(evIdx, val) return __judgeEventNum(evIdx, val) end
       function JudgePointEventNum(evIdx, targetEv, val) return __judgePointEventNum(evIdx, targetEv, val) end
       function Add3EventNum(sc, evIdx, v1, v2, v3) __add3EventNum(sc, evIdx, v1, v2, v3) end
@@ -468,13 +522,18 @@ export async function runJyx2LuaScript(
       function Dead() __dead() end
       function GetCurrentGameMapid() return __getMapId() end
       function GetCurrentEventID() return __getEventId() end
-      function GetImbalancedRandomInt(a, b) return math.random(a or 1, b or 100) end
-      function jyx2_FixMapObject() end
-      function jyx2_MovePlayer(t, p) __movePlayer(t or "", p or "") end
-      function jyx2_CameraFollow() end
-      function jyx2_CameraFollowPlayer() end
-      function jyx2_WalkFromTo() end
-      function jyx2_SwitchRoleAnimation(rp, ap) __switchRoleAnim(rp or "", ap or "") end
+      function GetImbalancedRandomInt(a, b)
+        local lo = a or 1
+        local hi = b or 100
+        local u = math.random() * math.random()
+        return math.floor(lo + u * (hi - lo + 1))
+      end
+      function jyx2_FixMapObject(k, v) __fixMapObject(k or "", tostring(v or "")) end
+      function jyx2_MovePlayer(t, p, target) __movePlayer(t or "", p or "", target) end
+      function jyx2_CameraFollow(obj) __cameraFollow(obj or "") end
+      function jyx2_CameraFollowPlayer() __cameraFollowPlayer() end
+      function jyx2_WalkFromTo(f, t) return __walkFromTo(tostring(f or ""), tostring(t or "")):await() end
+      function jyx2_SwitchRoleAnimation(rp, ap, sc) __switchRoleAnim(rp or "", ap or "", sc) end
       function jyx2_StopTimeline(n) __stopTimeline(n or "") end
       function jyx2_SetTimelineSpeed(s) __setTimelineSpeed(s or 1) end
       function jyx2_PlayTimelineSimple(n, hp, r) __playTimelineSimple(n or "", hp or false, r or "") end
@@ -492,7 +551,33 @@ export async function runJyx2LuaScript(
       function instruct_57() end
       function EnterPond() end
       function LeavePond() end
-      function FightForTop() return __tryBattle(103):await() end
+      function FightForTop() return __fightForTop():await() end
+
+      scene_api = {
+        Register = function() end,
+        SetActive = function(p, a) __replaceSceneObj("", tostring(p or ""), a and "1" or "0") end,
+        BindEvent = function(idx, iEv, uEv, eEv) __modifyEvent(-2, idx or -2, -2, -2, iEv or -2, uEv or -2, eEv or -2, -2, -2, -2, -2, -2, -2):await() end,
+        Dark = function() return __darkScene():await() end,
+        Light = function() return __lightScene():await() end,
+        CallOnce = function(k, fn)
+          if __getFlagInt("_once_" .. tostring(k)) == 0 then
+            __setFlagInt("_once_" .. tostring(k), 1)
+            if fn then fn() end
+          end
+        end,
+        CallOnceWithFlag = function(k, fn)
+          if __getFlagInt(tostring(k)) == 0 then
+            __setFlagInt(tostring(k), 1)
+            if fn then fn() end
+          end
+        end,
+        GetInt = function(k) return __getFlagInt(tostring(k)) end,
+        SetInt = function(k, v) __setFlagInt(tostring(k), v or 0) end,
+        GetString = function(k) return __getFlag(tostring(k)) end,
+        SetString = function(k, v) __setFlag(tostring(k), tostring(v or "")) end,
+        GetBool = function(k) return __getFlagInt(tostring(k)) ~= 0 end,
+        SetBool = function(k, v) __setFlagInt(tostring(k), v and 1 or 0) end,
+      }
     `);
 
     await lua.doString(script);

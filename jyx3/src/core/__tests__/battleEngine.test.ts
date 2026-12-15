@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { SAMPLE_MOD } from '../../data/sampleMod';
 import {
   advanceTurn,
+  applyBattleVictoryRewards,
   buildGridFromBattleMeta,
   computeBestAIAction,
   computeFacingRotY,
@@ -235,5 +236,81 @@ describe('battleEngine tactical grid & combat', () => {
     const rectCells = getAffectedCells({ col: 0, row: 1 }, { col: 1, row: 1 }, rectSkill, realGrid, 1);
     expect(rectCells.some((c) => c.col === 2 && c.row === 0)).toBe(false);
     expect(rectCells.some((c) => c.col === 1 && c.row === 1)).toBe(true);
+  });
+
+  it('triggers sequential zuoyouhubo extraCast, separates hurt/poison turn ticks, and faces nearest enemy after move', () => {
+    const protDef = SAMPLE_MOD.characters.find((c) => c.id === SAMPLE_MOD.protagonistId)!;
+    const role = createRoleInstance(protDef);
+    role.zuoyouhubo = true;
+    role.mp = 200;
+    role.tili = 100;
+    const battleDef = SAMPLE_MOD.battles.find((b) => b.id === 'battle_village_spar')!;
+    let state = createBattleState(battleDef, [role], SAMPLE_MOD);
+
+    const pUnit = state.units.find((u) => u.team === 'player')!;
+    const eUnit = state.units.find((u) => u.team === 'enemy')!;
+    eUnit.role.hp = 800;
+    eUnit.role.maxHp = 800;
+
+    // Move player near enemy and check post-move facing aims at enemy
+    const adjCell = { col: Math.max(0, eUnit.col - 1), row: eUnit.row };
+    state = {
+      ...state,
+      units: state.units.map((u) =>
+        u.unitId === pUnit.unitId ? { ...u, col: Math.max(0, adjCell.col - 1), row: adjCell.row } : u
+      ),
+    };
+    const mv = executeMove(state, pUnit.unitId, adjCell, SAMPLE_MOD);
+    expect(mv.ok).toBe(true);
+    const movedPlayer = mv.state.units.find((u) => u.unitId === pUnit.unitId)!;
+    const expectedRot = computeFacingRotY(state.grid, adjCell, { col: eUnit.col, row: eUnit.row });
+    expect(Math.abs(movedPlayer.facingRotY - expectedRot)).toBeLessThan(0.01);
+
+    // 1st cast returns extraCast (does not execute 2 hits inside one call); 2nd call with isExtraCast=true does not chain a 3rd
+    const cast1 = executeSkill(
+      mv.state,
+      pUnit.unitId,
+      'basic_fist',
+      { col: eUnit.col, row: eUnit.row },
+      SAMPLE_MOD,
+      () => 0.1,
+      false
+    );
+    expect(cast1.ok).toBe(true);
+    expect(cast1.extraCast).toEqual({
+      skillId: 'basic_fist',
+      targetPos: { col: eUnit.col, row: eUnit.row },
+    });
+
+    const cast2 = executeSkill(
+      cast1.state,
+      pUnit.unitId,
+      cast1.extraCast!.skillId,
+      cast1.extraCast!.targetPos,
+      SAMPLE_MOD,
+      () => 0.1,
+      true
+    );
+    expect(cast2.ok).toBe(true);
+    expect(cast2.extraCast).toBeUndefined();
+
+    // Separate hurt & poison popups on turn advance
+    const poisonedPlayer = cast2.state.units.find((u) => u.unitId === pUnit.unitId)!;
+    poisonedPlayer.role.hurt = 40;
+    poisonedPlayer.role.poison = 30;
+    poisonedPlayer.role.hp = 150;
+    const afterTurn = advanceTurn(cast2.state, SAMPLE_MOD);
+    expect(afterTurn.lastPopups.some((p) => p.text.startsWith('内伤') && p.tone === 'damage')).toBe(true);
+    expect(afterTurn.lastPopups.some((p) => p.text.startsWith('中毒') && p.tone === 'poison')).toBe(true);
+
+    // Victory rewards apply unitExpBonus and craftedItems
+    const res = applyBattleVictoryRewards(
+      { ...battleDef, rewardExp: 50 },
+      [role],
+      [],
+      SAMPLE_MOD,
+      { [role.characterId]: 75 }
+    );
+    expect(res.logs.some((l) => l.includes('获得经验 +125'))).toBe(true);
   });
 });

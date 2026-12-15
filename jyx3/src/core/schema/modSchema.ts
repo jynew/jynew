@@ -67,8 +67,22 @@ export const SkillDefSchema = z.object({
   description: z.string().default(''),
   damageType: z.number().int().optional(),
   levels: z.array(SkillLevelEntrySchema).optional(),
+  audio: z.string().optional(),
+  audioDelay: z.number().min(0).optional(),
+  audio2: z.string().optional(),
+  audioDelay2: z.number().min(0).optional(),
+  behitDelay: z.number().min(0).optional(),
+  duration: z.number().min(0).optional(),
+  weaponCode: z.number().int().optional(),
+  isGhostShadowOn: z.boolean().optional(),
+  ghostShadowColor: z.string().optional(),
 });
 export type SkillDef = z.infer<typeof SkillDefSchema>;
+
+export const CharacterItemEntrySchema = z.object({
+  itemId: z.string().min(1),
+  count: z.number().int().min(1).default(1),
+});
 
 export const ItemTypeSchema = z.enum([
   'weapon',
@@ -112,6 +126,12 @@ export const ItemDefSchema = z.object({
   grantsZuoyouhubo: z.boolean().optional(),
   teachesSkillId: z.string().optional(),
   onlySuitableRoleId: z.string().optional(),
+  needCastration: z.boolean().optional(),
+  needMpType: z.enum(['yin', 'yang', 'harmony']).optional(),
+  conditions: z.record(z.string(), z.number()).optional(),
+  makeItems: z.array(CharacterItemEntrySchema).optional(),
+  needMaterialId: z.string().optional(),
+  expForMakeItem: z.number().int().min(0).optional(),
   requiredStat: z
     .object({
       stat: z.enum([
@@ -140,11 +160,6 @@ export type ItemDef = z.infer<typeof ItemDefSchema>;
 export const CharacterSkillEntrySchema = z.object({
   skillId: z.string().min(1),
   level: z.number().int().min(1).max(10).default(1),
-});
-
-export const CharacterItemEntrySchema = z.object({
-  itemId: z.string().min(1),
-  count: z.number().int().min(1).default(1),
 });
 
 export const ModelStyleSchema = z.enum([
@@ -256,6 +271,10 @@ export const SceneNpcSchema = z.object({
   hiddenByDefault: z.boolean().default(false),
   embeddedInScene: z.boolean().optional(),
   targetNodePaths: z.array(z.string()).optional(),
+  mapPic: z.number().int().optional(),
+  chestId: z.string().optional(),
+  displayType: z.enum(['hide', 'setOpened']).optional(),
+  prefabKey: z.string().optional(),
 });
 export type SceneNpc = z.infer<typeof SceneNpcSchema>;
 
@@ -267,10 +286,16 @@ export const SceneChestSchema = z.object({
   items: z.array(CharacterItemEntrySchema).default([]),
   silver: z.number().int().min(0).default(0),
   eventId: z.string().optional(),
+  useItemEventId: z.string().optional(),
+  enterEventId: z.string().optional(),
   eventIndex: z.number().int().optional(),
   requiredFlag: z.string().optional(),
   embeddedInScene: z.boolean().optional(),
   targetNodePaths: z.array(z.string()).optional(),
+  chestId: z.string().optional(),
+  displayType: z.enum(['hide', 'setOpened']).optional(),
+  prefabKey: z.string().optional(),
+  isLocked: z.boolean().optional(),
 });
 export type SceneChest = z.infer<typeof SceneChestSchema>;
 
@@ -283,6 +308,8 @@ export const ScenePortalSchema = z.object({
   targetSpawn: Vec3Schema.extend({ rotY: z.number().default(0) }).optional(),
   requiredFlag: z.string().optional(),
   enterCondition: z.number().int().optional(),
+  extraCommand: z.string().optional(),
+  targetNodePaths: z.array(z.string()).optional(),
 });
 export type ScenePortal = z.infer<typeof ScenePortalSchema>;
 
@@ -332,6 +359,8 @@ export const SceneDefSchema = z.object({
   sceneGltfUrl: z.string().optional(),
   sceneMetaUrl: z.string().optional(),
   isWorldMap: z.boolean().default(false),
+  hasPointLight: z.boolean().optional(),
+  noNavAgent: z.boolean().optional(),
   theme: SceneThemeSchema.default('village'),
   groundSize: z.number().min(20).max(320).default(64),
   bgmId: z.string().default('0'),

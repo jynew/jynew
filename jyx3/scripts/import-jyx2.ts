@@ -45,11 +45,13 @@ interface ExportedMetaJson {
     name: string;
     label: string;
     transportTriggerName: string;
+    extraCommand?: string;
     x: number;
     y: number;
     z: number;
     radius: number;
     targetNodeNames?: string[];
+    targetNodePaths?: string[];
   }>;
   events: Array<{
     name: string;
@@ -62,6 +64,16 @@ interface ExportedMetaJson {
     useItemEventId: string;
     enterEventId: string;
     targetNodePaths?: string[];
+  }>;
+  chests?: Array<{
+    id: string;
+    nodePath: string;
+    displayType: 'hide' | 'setOpened';
+    prefabKey: string;
+    isLock: boolean;
+    x: number;
+    y: number;
+    z: number;
   }>;
   battleCells?: Array<{ gx: number; gz: number; x: number; y: number; z: number }>;
   navMesh?: { vertices: number[]; indices: number[] } | null;
@@ -682,6 +694,106 @@ function mapModelStyle(sex: number, idNum: number): ModelStyle {
   return 'scholar';
 }
 
+function mapSkillVfxStyle(sk: Record<string, unknown>, category: SkillCategory, idNum: number): SkillDef['vfxStyle'] {
+  if (category === 'heal') return 'golden_heal';
+  if (category === 'poison') return 'poison_mist';
+  const name = String(sk.Name ?? '');
+  if (/寒|冰|雪|霜|玄冥|玉女/.test(name)) return 'frost';
+  if (/火|炎|阳|阳春|烈焰|融雪|九阳|火焰|乾坤/.test(name)) return 'flame';
+  if (/指|光线|玄铁|一阳|六脉|激光|神光/.test(name)) return 'beam';
+  if (category === 'yujian') return 'sword_rain';
+  if (category === 'shuadao') return 'slash';
+  if (category === 'qimen' || category === 'anqi') return 'slash';
+  if (idNum % 4 === 1 && category === 'neigong') return 'beam';
+  return 'palm';
+}
+
+interface ParsedSkillDisplay {
+  audio?: string;
+  audioDelay?: number;
+  audio2?: string;
+  audioDelay2?: number;
+  behitDelay?: number;
+  duration?: number;
+  weaponCode?: number;
+  isGhostShadowOn?: boolean;
+  ghostShadowColor?: string;
+}
+
+function buildAudioGuidMap(): Map<string, string> {
+  const guidToRel = new Map<string, string>();
+  const sfxRoot = path.join(PUBLIC_ASSETS, 'sfx');
+  const walkMeta = (dir: string, stripPrefix: string) => {
+    if (!fs.existsSync(dir)) return;
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) {
+        walkMeta(full, stripPrefix);
+      } else if (ent.name.endsWith('.meta')) {
+        const assetPath = full.slice(0, -5);
+        if (!fs.existsSync(assetPath)) continue;
+        const metaTxt = fs.readFileSync(full, 'utf-8');
+        const gm = /^guid:\s*([0-9a-f]+)/im.exec(metaTxt);
+        if (!gm) continue;
+        const rel = path.relative(stripPrefix, assetPath).replace(/\\/g, '/');
+        if (fs.existsSync(path.join(sfxRoot, rel))) {
+          guidToRel.set(gm[1].toLowerCase(), rel);
+        } else {
+          const flat = path.basename(assetPath);
+          if (fs.existsSync(path.join(sfxRoot, flat))) {
+            guidToRel.set(gm[1].toLowerCase(), flat);
+          }
+        }
+      }
+    }
+  };
+  walkMeta(path.join(JYX2_ROOT, 'Assets', 'BuildSource', 'SoundEffect'), path.join(JYX2_ROOT, 'Assets', 'BuildSource', 'SoundEffect'));
+  walkMeta(path.join(JYX2_ROOT, 'Assets', 'BuildSource', 'sound'), path.join(JYX2_ROOT, 'Assets', 'BuildSource', 'sound'));
+  return guidToRel;
+}
+
+function loadSkillDisplayAssets(modDir: string, guidToAudio: Map<string, string>): Map<string, ParsedSkillDisplay> {
+  const map = new Map<string, ParsedSkillDisplay>();
+  const skillsDir = path.join(modDir, 'Skills');
+  if (!fs.existsSync(skillsDir)) return map;
+  for (const file of fs.readdirSync(skillsDir)) {
+    if (!file.endsWith('.asset')) continue;
+    const stem = file.replace(/\.asset$/i, '');
+    const txt = fs.readFileSync(path.join(skillsDir, file), 'utf-8');
+    const getNum = (key: string): number | undefined => {
+      const m = new RegExp(`^\\s*${key}:\\s*([-\\d.]+)`, 'm').exec(txt);
+      return m ? Number(m[1]) : undefined;
+    };
+    const getAudio = (key: string): string | undefined => {
+      const m = new RegExp(`^\\s*${key}:\\s*\\{fileID:\\s*\\d+,\\s*guid:\\s*([0-9a-f]+)`, 'im').exec(txt);
+      return m ? guidToAudio.get(m[1].toLowerCase()) : undefined;
+    };
+    const ghostColorMatch = /ghostShadowColor:\s*\{r:\s*([\d.]+),\s*g:\s*([\d.]+),\s*b:\s*([\d.]+)/.exec(txt);
+    const ghostShadowColor = ghostColorMatch
+      ? `#${[ghostColorMatch[1], ghostColorMatch[2], ghostColorMatch[3]]
+          .map((c) => Math.max(0, Math.min(255, Math.round(Number(c) * 255))).toString(16).padStart(2, '0'))
+          .join('')}`
+      : undefined;
+    const disp: ParsedSkillDisplay = {
+      audio: getAudio('audio'),
+      audioDelay: getNum('audioDelay'),
+      audio2: getAudio('audio2'),
+      audioDelay2: getNum('audioDelay2'),
+      behitDelay: getNum('behitDelay'),
+      duration: getNum('duration'),
+      weaponCode: getNum('weaponCode'),
+      isGhostShadowOn: getNum('isGhostShadowOn') === 1,
+      ghostShadowColor,
+    };
+    map.set(stem, disp);
+    const nameMatch = /^\s*m_Name:\s*(.+)/m.exec(txt);
+    if (nameMatch) {
+      map.set(nameMatch[1].trim().replace(/^"|"$/g, ''), disp);
+    }
+  }
+  return map;
+}
+
 function mapSkillCategory(sk: Record<string, unknown>, idNum: number): SkillCategory {
   const dmgType = Number(sk.DamageType ?? 0);
   if (dmgType === 4 || idNum === 95) return 'heal';
@@ -763,7 +875,9 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
     }
   }
 
-  // Skills
+  // Skills (enriched with real Jyx2SkillDisplayAsset SFX, timing, weaponCode & GhostShadow)
+  const audioGuidMap = buildAudioGuidMap();
+  const skillDisplayMap = loadSkillDisplayAssets(modDir, audioGuidMap);
   const skills: SkillDef[] = rawSkills.map((sk) => {
     const idNum = Number(sk.Id ?? 0);
     const dmgType = Number(sk.DamageType ?? 0);
@@ -780,6 +894,9 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
     const lv0 = levels[0] ?? { power: 50, castRange: 1, coverSize: 1 };
     const lv9 = levels[9] ?? lv0;
     const category = mapSkillCategory(sk, idNum);
+    const dispRaw = String(sk.DisplayFileName ?? '').trim();
+    const dispStem = path.basename(dispRaw).replace(/\.(asset|prefab)$/i, '');
+    const disp = skillDisplayMap.get(dispStem) ?? skillDisplayMap.get(String(sk.Name ?? '')) ?? undefined;
     return {
       id: String(idNum),
       name: String(sk.Name ?? `武学${idNum}`),
@@ -794,19 +911,19 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
       poisonPower: Math.max(0, Number(sk.Poison ?? 0)),
       healPower: dmgType === 4 || idNum === 95 ? Math.max(60, lv0.power) : 0,
       detoxPower: dmgType === 3 || idNum === 94 ? Math.max(40, lv0.power) : 0,
-      vfxStyle:
-        category === 'heal'
-          ? 'golden_heal'
-          : category === 'poison'
-            ? 'poison_mist'
-            : category === 'yujian'
-              ? 'sword_rain'
-              : category === 'shuadao'
-                ? 'slash'
-                : 'palm',
+      vfxStyle: mapSkillVfxStyle(sk, category, idNum),
       description: `${String(sk.Name ?? '')}（${mapSkillCover(Number(sk.SkillCoverType ?? 0))}）`,
       damageType: dmgType,
       levels,
+      audio: disp?.audio,
+      audioDelay: disp?.audioDelay,
+      audio2: disp?.audio2,
+      audioDelay2: disp?.audioDelay2,
+      behitDelay: disp?.behitDelay,
+      duration: disp?.duration,
+      weaponCode: disp?.weaponCode,
+      isGhostShadowOn: disp?.isGhostShadowOn,
+      ghostShadowColor: disp?.ghostShadowColor,
     };
   });
   const skillSet = new Set(skills.map((s) => s.id));
@@ -827,6 +944,35 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
       skillIdRaw >= 0 && skillSet.has(String(skillIdRaw))
         ? String(skillIdRaw)
         : undefined;
+
+    const conds: Record<string, number> = {};
+    const condMap: Array<[string, string]> = [
+      ['maxMp', 'ConditionMp'],
+      ['attack', 'ConditionAttack'],
+      ['qinggong', 'ConditionQinggong'],
+      ['usePoison', 'ConditionPoison'],
+      ['heal', 'ConditionHeal'],
+      ['dePoison', 'ConditionDePoison'],
+      ['quanzhang', 'ConditionQuanzhang'],
+      ['yujian', 'ConditionYujian'],
+      ['shuadao', 'ConditionShuadao'],
+      ['qimen', 'ConditionQimen'],
+      ['anqi', 'ConditionAnqi'],
+      ['iq', 'ConditionIQ'],
+    ];
+    for (const [k, rawK] of condMap) {
+      const val = Number(it[rawK] ?? 0);
+      if (val !== 0) conds[k] = val;
+    }
+
+    const rawGen = Array.isArray(it.GenerateItems) ? (it.GenerateItems as unknown[][]) : [];
+    const makeItems = rawGen
+      .filter((p) => Array.isArray(p) && Number(p[0]) >= 0)
+      .map((p) => ({ itemId: String(p[0]), count: Math.max(1, Number(p[1] ?? 1)) }));
+
+    const needMpRaw = Number(it.NeedMPType ?? 2);
+    const needMpType = needMpRaw === 0 ? 'yin' : needMpRaw === 1 ? 'yang' : undefined;
+    const onlyRoleRaw = Number(it.OnlySuitableRole ?? -1);
 
     return {
       id: String(idNum),
@@ -859,6 +1005,13 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
       pindeGain: Number(it.AddPinde ?? 0),
       grantsZuoyouhubo: Number(it.Zuoyouhubo ?? 0) > 0,
       teachesSkillId,
+      onlySuitableRoleId: onlyRoleRaw >= 0 ? String(onlyRoleRaw) : undefined,
+      needCastration: Number(it.NeedCastration ?? 0) === 1 || undefined,
+      needMpType,
+      conditions: Object.keys(conds).length > 0 ? conds : undefined,
+      makeItems: makeItems.length > 0 ? makeItems : undefined,
+      needMaterialId: Number(it.GenerateItemNeedCost ?? -1) >= 0 ? String(it.GenerateItemNeedCost) : undefined,
+      expForMakeItem: Number(it.GenerateItemNeedExp ?? 0) > 0 ? Number(it.GenerateItemNeedExp) : undefined,
       expNeeded: Math.max(1, Number(it.NeedExp ?? 120)),
       consumable: type === 'consumable' || type === 'hidden_weapon',
       jyx2ItemType: jyx2Type,
@@ -1018,10 +1171,12 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
             name: tp.name,
             buttonText: tp.label || '离开',
             transportTriggerName: tp.transportTriggerName || '',
+            extraCommand: tp.extraCommand || '',
             x: tp.x,
             y: tp.y,
             z: tp.z,
             radius: tp.radius,
+            targetNodePaths: tp.targetNodePaths ?? [],
           })),
         }
       : parseUnitySceneFile(unityPath).events.length > 0 || parseUnitySceneFile(unityPath).teleportors.length > 0
@@ -1029,7 +1184,7 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
             const p = parseUnitySceneFile(unityPath);
             return {
               events: p.events.map((ev) => ({ ...ev, radius: 2.8, targetNodePaths: [] as string[] })),
-              teleportors: p.teleportors.map((tp) => ({ ...tp, radius: 2.6 })),
+              teleportors: p.teleportors.map((tp) => ({ ...tp, radius: 2.6, extraCommand: '', targetNodePaths: [] as string[] })),
             };
           })()
         : { events: [], teleportors: [] };
@@ -1074,12 +1229,17 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
 
     for (const ev of parsed.events) {
       const pos = toLocal(ev.x, ev.y, ev.z);
-      const hasInteractive = ev.interactiveEventId && ev.interactiveEventId !== '-1';
-      const hasUseItem = ev.useItemEventId && ev.useItemEventId !== '-1';
-      const hasEnter = ev.enterEventId && ev.enterEventId !== '-1';
-      if (!hasInteractive && !hasUseItem && !hasEnter) continue;
+      const isValidEv = (v: string | undefined): boolean => {
+        if (!v || v === '-1' || v === '-2') return false;
+        const n = Number(v);
+        return Number.isNaN(n) || n >= 0;
+      };
+      const hasInteractive = isValidEv(ev.interactiveEventId);
+      const hasUseItem = isValidEv(ev.useItemEventId);
+      const hasEnter = isValidEv(ev.enterEventId);
+      if (!hasInteractive && !hasUseItem && !hasEnter && ev.eventIndex < 0) continue;
 
-      if (hasEnter && !hasInteractive) {
+      if (hasEnter && !hasInteractive && !hasUseItem) {
         const enterLua = luaScripts[ev.enterEventId] ?? '';
         const selfModifying = ev.eventIndex >= 0 && /ModifyEvent/.test(enterLua);
         triggers.push({
@@ -1095,9 +1255,27 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
         continue;
       }
 
-      const luaCode = luaScripts[ev.interactiveEventId] ?? luaScripts[ev.useItemEventId];
+      const luaCode =
+        (hasInteractive ? luaScripts[ev.interactiveEventId] : undefined) ??
+        (hasUseItem ? luaScripts[ev.useItemEventId] : undefined);
       const info = inferEntityFromLua(luaCode, charSet);
       const charDef = characters.find((c) => c.id === info.characterId);
+
+      // Match real Unity MapChest metadata (by targetNodePaths + closest XZ coordinate)
+      const metaChests = exportedMeta?.chests ?? [];
+      let matchedChest: NonNullable<ExportedMetaJson['chests']>[number] | undefined;
+      if (metaChests.length > 0 && ev.targetNodePaths?.length) {
+        let bestD = Infinity;
+        for (const mc of metaChests) {
+          if (ev.targetNodePaths.some((p) => p === mc.nodePath || p.endsWith('/' + mc.nodePath))) {
+            const d = Math.hypot(mc.x - pos.x, mc.z - pos.z);
+            if (d < bestD) {
+              bestD = d;
+              matchedChest = mc;
+            }
+          }
+        }
+      }
 
       const inferDisplayName = (): string | undefined => {
         const rawPath = ev.targetNodePaths?.[0] ?? '';
@@ -1114,7 +1292,8 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
         return `机关(${ev.name})`;
       };
 
-      if (info.kind === 'chest') {
+      const isRealChest = Boolean(matchedChest) || (!exportedMeta && info.kind === 'chest');
+      if (isRealChest) {
         chests.push({
           id: `chest_${mapId}_${ev.eventIndex}_${chests.length}`,
           name: '宝箱',
@@ -1123,9 +1302,15 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
           items: [],
           silver: 0,
           eventId: hasInteractive ? `lua:${ev.interactiveEventId}` : undefined,
+          useItemEventId: hasUseItem ? `lua:${ev.useItemEventId}` : undefined,
+          enterEventId: hasEnter ? `lua:${ev.enterEventId}` : undefined,
           eventIndex: ev.eventIndex >= 0 ? ev.eventIndex : undefined,
           embeddedInScene: hasReal3d,
           targetNodePaths: ev.targetNodePaths,
+          chestId: matchedChest?.id || undefined,
+          displayType: matchedChest?.displayType,
+          prefabKey: matchedChest?.prefabKey || undefined,
+          isLocked: ev.useItemEventId !== '-1' && ev.useItemEventId !== undefined,
         });
       } else {
         npcs.push({
@@ -1232,6 +1417,8 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
         targetSceneId,
         targetSpawn,
         enterCondition: Number(destMap?.EnterCondition ?? 0),
+        extraCommand: tp.extraCommand || undefined,
+        targetNodePaths: tp.targetNodePaths?.length ? tp.targetNodePaths : undefined,
       });
     }
 
@@ -1342,6 +1529,8 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
       sceneGltfUrl: hasReal3d ? `/assets/jyx2-3d/scenes/${modKey}/${sceneFile}.glb` : undefined,
       sceneMetaUrl: hasReal3d ? `/assets/jyx2-3d/scenes/${modKey}/${sceneFile}.meta.json` : undefined,
       isWorldMap: isWorld,
+      hasPointLight: tags.includes('POINTLIGHT') || undefined,
+      noNavAgent: tags.includes('NONAVAGENT') || undefined,
       theme,
       groundSize: Math.min(320, spanGround),
       bgmId:
@@ -1349,7 +1538,7 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
           ? String(m.InMusic)
           : isWorld
             ? '0'
-            : '1',
+            : '-1',
       outMusicId:
         Number(m.OutMusic ?? -1) >= 0 ? String(m.OutMusic) : undefined,
       ambientColor: exportedMeta?.ambient.sky || '#d9cbb8',
@@ -1376,6 +1565,10 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
     const hasBattle3d =
       Boolean(battleMapName) && fs.existsSync(battleGlbPath) && fs.existsSync(battleMetaPath);
 
+    const rawTeamMates = Array.isArray(b.TeamMates) ? (b.TeamMates as number[]) : [];
+    const teamMates = rawTeamMates
+      .filter((id) => id >= 0 && charSet.has(String(id)))
+      .map((id) => String(id));
     const rawAuto = Array.isArray(b.AutoTeamMates) ? (b.AutoTeamMates as number[]) : [];
     const autoTeamMates = rawAuto
       .filter((id) => id >= 0 && charSet.has(String(id)))
@@ -1398,6 +1591,7 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
       bgmId: String(b.Music ?? 5),
       canRetreat: true,
       maxPartySize: 6,
+      teamMates: teamMates.length > 0 ? teamMates : undefined,
       autoTeamMates,
       enemies: enemies.length > 0 ? enemies : [{ characterId: characters[1]?.id ?? '0' }],
       rewardExp: Math.max(0, Number(b.Exp ?? 100)),

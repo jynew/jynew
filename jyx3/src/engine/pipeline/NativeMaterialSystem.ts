@@ -27,6 +27,7 @@ export interface NativeShaderUniformRef {
   uHitFlash?: { value: number };
   uHitFlashColor?: { value: THREE.Color };
   uHighlight?: { value: number };
+  uPlayerPos?: { value: THREE.Vector3 };
 }
 
 export interface NativeMaterialOptions {
@@ -42,27 +43,36 @@ export interface NativeMaterialOptions {
 export interface MaterialAnimationContext {
   windMaterials: Array<{ uTime: { value: number }; uWindStrength: { value: number } }>;
   timeMaterials: Array<{ uTime: { value: number } }>;
+  dissolveMaterials: Array<{ uPlayerPos: { value: THREE.Vector3 } }>;
   clear: () => void;
-  update: (elapsed: number, windStrength: number) => void;
+  update: (elapsed: number, windStrength: number, playerPos?: THREE.Vector3) => void;
 }
 
 export function createMaterialAnimationContext(): MaterialAnimationContext {
   const windMaterials: MaterialAnimationContext['windMaterials'] = [];
   const timeMaterials: MaterialAnimationContext['timeMaterials'] = [];
+  const dissolveMaterials: MaterialAnimationContext['dissolveMaterials'] = [];
   return {
     windMaterials,
     timeMaterials,
+    dissolveMaterials,
     clear() {
       windMaterials.length = 0;
       timeMaterials.length = 0;
+      dissolveMaterials.length = 0;
     },
-    update(elapsed: number, windStrength: number) {
+    update(elapsed: number, windStrength: number, playerPos?: THREE.Vector3) {
       for (const w of windMaterials) {
         w.uTime.value = elapsed;
         w.uWindStrength.value = windStrength;
       }
       for (const t of timeMaterials) {
         t.uTime.value = elapsed;
+      }
+      if (playerPos) {
+        for (const d of dissolveMaterials) {
+          d.uPlayerPos.value.copy(playerPos);
+        }
       }
     },
   };
@@ -83,6 +93,9 @@ export interface StylizedWuxiaOpts {
   steps?: number;
   toonEffect?: number;
   rimStrength?: number;
+  dissolve?: boolean;
+  dissolveWorkDistance?: number;
+  dissolveRatio?: number;
   onUniforms?: (refs: NativeShaderUniformRef) => void;
 }
 
@@ -168,9 +181,12 @@ export function patchStylizedWuxiaLambert(
   const steps = Math.max(1, opts.steps ?? 3);
   const toonEffect = THREE.MathUtils.clamp(opts.toonEffect ?? 0.5, 0, 1);
   const rimStrength = opts.rimStrength ?? 0;
+  const dissolve = Boolean(opts.dissolve);
+  const dissolveWorkDist = Math.max(0.5, opts.dissolveWorkDistance ?? 2.2);
+  const dissolveRatio = THREE.MathUtils.clamp(opts.dissolveRatio ?? 0.65, 0.05, 0.95);
 
   mat.customProgramCacheKey = () =>
-    `jyx3:v4:${mode}:${cylindricalBillboard ? 'billboard' : 'mesh'}:${windSway ? 'wind' : 'still'}:${normalLift > 0.01 ? 'foliage' : 'solid'}`;
+    `jyx3:v5:${mode}:${cylindricalBillboard ? 'billboard' : 'mesh'}:${windSway ? 'wind' : 'still'}:${normalLift > 0.01 ? 'foliage' : 'solid'}:${dissolve ? 'dissolve' : 'opaque'}`;
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = { value: 0 };
@@ -189,6 +205,9 @@ export function patchStylizedWuxiaLambert(
     shader.uniforms.uSteps = { value: steps };
     shader.uniforms.uToonEffect = { value: toonEffect };
     shader.uniforms.uRimStrength = { value: rimStrength };
+    shader.uniforms.uPlayerPos = { value: new THREE.Vector3(0, -999, 0) };
+    shader.uniforms.uDissolveWorkDist = { value: dissolveWorkDist };
+    shader.uniforms.uDissolveRatio = { value: dissolveRatio };
     mat.userData._uHighlight = shader.uniforms.uHighlight;
 
     opts.onUniforms?.({
@@ -197,6 +216,7 @@ export function patchStylizedWuxiaLambert(
       uHitFlash: shader.uniforms.uHitFlash,
       uHitFlashColor: shader.uniforms.uHitFlashColor,
       uHighlight: shader.uniforms.uHighlight,
+      ...(dissolve ? { uPlayerPos: shader.uniforms.uPlayerPos } : {}),
     });
 
     if (cylindricalBillboard) {
@@ -265,6 +285,26 @@ transformed.z += cos( jyxPhase * 0.85 ) * jyxAmp * 0.7;
 #include <project_vertex>
 `
         );
+    } else if (dissolve) {
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          /* glsl */ `
+#include <common>
+varying vec3 vJyxDissolveWorldPos;
+`
+        )
+        .replace(
+          '#include <project_vertex>',
+          /* glsl */ `
+#include <project_vertex>
+#ifdef USE_INSTANCING
+  vJyxDissolveWorldPos = ( modelMatrix * instanceMatrix * vec4( transformed, 1.0 ) ).xyz;
+#else
+  vJyxDissolveWorldPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
+#endif
+`
+        );
     }
 
     let lambertPars = THREE.ShaderChunk.lights_lambert_pars_fragment
@@ -327,6 +367,65 @@ void RE_Direct_Lambert(`
       '#include <lights_lambert_pars_fragment>',
       lambertPars
     );
+
+    if (dissolve) {
+      frag = frag
+        .replace(
+          '#include <common>',
+          /* glsl */ `
+#include <common>
+varying vec3 vJyxDissolveWorldPos;
+uniform vec3 uPlayerPos;
+uniform float uDissolveWorkDist;
+uniform float uDissolveRatio;
+float jyxBayer4x4( vec2 p ) {
+  int x = int( mod( p.x, 4.0 ) );
+  int y = int( mod( p.y, 4.0 ) );
+  int idx = x + y * 4;
+  if ( idx == 0 ) return 0.0625;
+  if ( idx == 1 ) return 0.5625;
+  if ( idx == 2 ) return 0.1875;
+  if ( idx == 3 ) return 0.6875;
+  if ( idx == 4 ) return 0.8125;
+  if ( idx == 5 ) return 0.3125;
+  if ( idx == 6 ) return 0.9375;
+  if ( idx == 7 ) return 0.4375;
+  if ( idx == 8 ) return 0.2500;
+  if ( idx == 9 ) return 0.7500;
+  if ( idx == 10 ) return 0.1250;
+  if ( idx == 11 ) return 0.6250;
+  if ( idx == 12 ) return 1.0000;
+  if ( idx == 13 ) return 0.5000;
+  if ( idx == 14 ) return 0.8750;
+  return 0.3750;
+}
+`
+        )
+        .replace(
+          '#include <clipping_planes_fragment>',
+          /* glsl */ `
+#include <clipping_planes_fragment>
+if ( uPlayerPos.y > -500.0 ) {
+  vec3 jyxTargetPos = uPlayerPos + vec3( 0.0, 0.9, 0.0 );
+  vec3 jyxRay = jyxTargetPos - cameraPosition;
+  float jyxRayLen = length( jyxRay );
+  if ( jyxRayLen > 0.6 ) {
+    vec3 jyxDir = jyxRay / jyxRayLen;
+    vec3 jyxToFrag = vJyxDissolveWorldPos - cameraPosition;
+    float jyxProj = dot( jyxToFrag, jyxDir );
+    if ( jyxProj > 0.35 && jyxProj < jyxRayLen - 0.15 ) {
+      float jyxPerp = length( jyxToFrag - jyxDir * jyxProj );
+      if ( jyxPerp < uDissolveWorkDist ) {
+        float jyxKeep = smoothstep( 0.0, uDissolveWorkDist, jyxPerp );
+        jyxKeep = mix( 1.0 - uDissolveRatio, 1.0, jyxKeep );
+        if ( jyxKeep < jyxBayer4x4( gl_FragCoord.xy ) ) discard;
+      }
+    }
+  }
+}
+`
+        );
+    }
 
     if (mode === 'mktoon') {
       const lightsBegin = THREE.ShaderChunk.lights_fragment_begin.replace(
@@ -832,6 +931,9 @@ export function applyNativeWuxiaMaterials(
           shadowColor: ud.shadowColor ? String(ud.shadowColor) : '#00124D',
           highlightColor: ud.highlightColor ? String(ud.highlightColor) : '#FFFFFF',
           brightness: 0.78,
+          dissolve: Boolean(ud.jyx2Dissolve),
+          dissolveWorkDistance: ud.dissolveWorkDist !== undefined ? Number(ud.dissolveWorkDist) : undefined,
+          dissolveRatio: ud.dissolveRatio !== undefined ? Number(ud.dissolveRatio) : undefined,
           onUniforms: (refs) => options.onShaderCreated?.(mkm, refs),
         });
         replacement = mkm;
@@ -855,6 +957,9 @@ export function applyNativeWuxiaMaterials(
           toonEffect: ud.toonEffect !== undefined ? Number(ud.toonEffect) : 0.5,
           brightness: kind === 'character' ? 0.96 : 0.92,
           rimStrength: kind === 'character' ? 0.14 : 0.04,
+          dissolve: Boolean(ud.jyx2Dissolve),
+          dissolveWorkDistance: ud.dissolveWorkDist !== undefined ? Number(ud.dissolveWorkDist) : undefined,
+          dissolveRatio: ud.dissolveRatio !== undefined ? Number(ud.dissolveRatio) : undefined,
           onUniforms: (refs) => options.onShaderCreated?.(cm, refs),
         });
         replacement = cm;
@@ -876,6 +981,9 @@ export function applyNativeWuxiaMaterials(
           mode: 'lambert',
           wrap: 0.1,
           brightness: 0.96,
+          dissolve: Boolean(ud.jyx2Dissolve),
+          dissolveWorkDistance: ud.dissolveWorkDist !== undefined ? Number(ud.dissolveWorkDist) : undefined,
+          dissolveRatio: ud.dissolveRatio !== undefined ? Number(ud.dissolveRatio) : undefined,
           onUniforms: (refs) => options.onShaderCreated?.(pm, refs),
         });
         replacement = pm;

@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { NavMeshPathfinder } from '../character/NavMeshPathfinder';
+import {
+  NAV_AREA_NORMAL,
+  NAV_AREA_SECRET,
+  NAV_AREA_WATER,
+  NavMeshPathfinder,
+} from '../character/NavMeshPathfinder';
 
 /**
  * Builds a N x N grid of paired walkable triangles with an optional blocked square hole in the middle.
@@ -94,5 +99,36 @@ describe('NavMeshPathfinder', () => {
 
     expect(path.length).toBeGreaterThan(0);
     expect(elapsed).toBeLessThan(150);
+  });
+
+  it('filters walkable/water/secret triangles by areaMask and samples shore points', () => {
+    const nav = buildGridNavMesh(6, 2);
+    const triCount = nav.indices.length / 3;
+    // Left columns (x < 4): land area=0; middle (4 <= x < 8): water area=3; right (x >= 8): secret area=4
+    const areas: number[] = [];
+    for (let t = 0; t < triCount; t++) {
+      const i0 = nav.indices[t * 3] * 3;
+      const cx = (nav.vertices[i0] + nav.vertices[nav.indices[t * 3 + 1] * 3] + nav.vertices[nav.indices[t * 3 + 2] * 3]) / 3;
+      if (cx < 4) areas.push(0);
+      else if (cx < 8) areas.push(3);
+      else areas.push(4);
+    }
+
+    const pf = new NavMeshPathfinder({ ...nav, areas }, 8);
+    expect(pf.sampleAt(2.5, 6.0, 0, NAV_AREA_NORMAL).inside).toBe(true);
+    expect(pf.sampleAt(6.0, 6.0, 0, NAV_AREA_NORMAL).inside).toBe(false);
+    expect(pf.sampleAt(10.0, 6.0, 0, NAV_AREA_NORMAL).inside).toBe(false);
+
+    expect(pf.sampleAt(6.0, 6.0, 0, NAV_AREA_WATER).inside).toBe(true);
+    expect(pf.sampleAt(2.5, 6.0, 0, NAV_AREA_WATER).inside).toBe(false);
+
+    expect(pf.sampleAt(10.0, 6.0, 0, NAV_AREA_SECRET).inside).toBe(true);
+    expect(pf.sampleAt(6.0, 6.0, 0, NAV_AREA_SECRET).inside).toBe(false);
+
+    // Shore sample from water near x=5.2 should find walkable land edge within 2.5m
+    const shore = pf.samplePosition({ x: 5.2, y: 0, z: 6.0 }, 2.5, NAV_AREA_NORMAL);
+    expect(shore).not.toBeNull();
+    expect(shore!.area).toBe(0);
+    expect(shore!.x).toBeLessThan(4.2);
   });
 });

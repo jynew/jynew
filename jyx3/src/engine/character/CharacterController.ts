@@ -3,7 +3,7 @@ import type { SceneDef } from '../../core/schema/modSchema';
 import type { AnimatedCharacterHandle, CharacterClipKey } from '../core/types';
 import { createCharacterRig, type CharacterRig } from '../pipeline/WuxiaPrefabs';
 import { loadNativeCharacter } from './CharacterAnimator';
-import { NavMeshPathfinder } from './NavMeshPathfinder';
+import { NAV_AREA_NORMAL, NavMeshPathfinder } from './NavMeshPathfinder';
 
 let cachedNavPointerTex: THREE.CanvasTexture | null = null;
 function getNavPointerTexture(): THREE.CanvasTexture {
@@ -67,6 +67,7 @@ export class CharacterController {
   private gltfHandle: AnimatedCharacterHandle | null = null;
   private pointLight: THREE.PointLight | null = null;
   private navMesh: NavMeshPathfinder | null = null;
+  private areaMask = NAV_AREA_NORMAL;
   private wasOnNavMesh = false;
 
   private waypoints: THREE.Vector3[] = [];
@@ -173,12 +174,32 @@ export class CharacterController {
   public setNavMesh(nav: NavMeshPathfinder | null): void {
     this.navMesh = nav;
     if (nav && !nav.isEmpty) {
-      const check = nav.sampleAt(this.pos.x, this.pos.z, this.pos.y);
+      const check = nav.sampleAt(this.pos.x, this.pos.z, this.pos.y, this.areaMask);
       this.wasOnNavMesh = check.inside;
       if (check.inside) {
         this.pos.y = check.y;
         this.syncTransform();
       }
+    }
+  }
+
+  public setAreaMask(mask: number): void {
+    this.areaMask = mask;
+    if (this.navMesh && !this.navMesh.isEmpty) {
+      const check = this.navMesh.sampleAt(this.pos.x, this.pos.z, this.pos.y, this.areaMask);
+      this.wasOnNavMesh = check.inside;
+    }
+  }
+
+  public getAreaMask(): number {
+    return this.areaMask;
+  }
+
+  public warpTo(pos: { x: number; y: number; z: number; rotY?: number }): void {
+    this.setPosition(pos);
+    if (this.navMesh && !this.navMesh.isEmpty) {
+      const check = this.navMesh.sampleAt(this.pos.x, this.pos.z, this.pos.y, this.areaMask);
+      this.wasOnNavMesh = check.inside;
     }
   }
 
@@ -326,7 +347,7 @@ export class CharacterController {
     this.onArriveCallback = undefined;
     this.arriveThreshold = 0.28;
     if (this.navMesh && !this.navMesh.isEmpty) {
-      this.waypoints = this.navMesh.findPath(this.pos, goal);
+      this.waypoints = this.navMesh.findPath(this.pos, goal, 4000, this.areaMask);
     } else {
       this.waypoints = [goal.clone()];
     }
@@ -341,7 +362,7 @@ export class CharacterController {
     this.onArriveCallback = onArrive;
     this.arriveThreshold = arriveDist;
     if (this.navMesh && !this.navMesh.isEmpty) {
-      this.waypoints = this.navMesh.findPath(this.pos, goal);
+      this.waypoints = this.navMesh.findPath(this.pos, goal, 4000, this.areaMask);
     } else {
       this.waypoints = [goal.clone()];
     }
@@ -375,7 +396,7 @@ export class CharacterController {
   private tryMoveXZ(nextX: number, nextZ: number, dt: number): void {
     const yAlpha = 1 - Math.exp(-16 * Math.max(0.001, dt));
     if (this.navMesh && !this.navMesh.isEmpty) {
-      const full = this.navMesh.sampleAt(nextX, nextZ, this.pos.y);
+      const full = this.navMesh.sampleAt(nextX, nextZ, this.pos.y, this.areaMask);
       if (full.inside) {
         this.pos.x = nextX;
         this.pos.z = nextZ;
@@ -384,13 +405,13 @@ export class CharacterController {
         return;
       }
       if (this.wasOnNavMesh) {
-        const tryX = this.navMesh.sampleAt(nextX, this.pos.z, this.pos.y);
+        const tryX = this.navMesh.sampleAt(nextX, this.pos.z, this.pos.y, this.areaMask);
         if (tryX.inside) {
           this.pos.x = nextX;
           this.pos.y = THREE.MathUtils.lerp(this.pos.y, tryX.y, yAlpha);
           return;
         }
-        const tryZ = this.navMesh.sampleAt(this.pos.x, nextZ, this.pos.y);
+        const tryZ = this.navMesh.sampleAt(this.pos.x, nextZ, this.pos.y, this.areaMask);
         if (tryZ.inside) {
           this.pos.z = nextZ;
           this.pos.y = THREE.MathUtils.lerp(this.pos.y, tryZ.y, yAlpha);
@@ -567,7 +588,7 @@ export class CharacterController {
         this.fallbackRig.rightArm.rotation.x = swing * 0.7;
       }
     } else {
-      if (!this.cutsceneAnim && !this.playingBigMapIdle && this.gltfHandle) {
+      if (sceneDef.isWorldMap && !this.cutsceneAnim && !this.playingBigMapIdle && this.gltfHandle) {
         this.bigMapIdleTimer += dt;
         if (this.bigMapIdleTimer > 6.5) {
           this.bigMapIdleTimer = 0;

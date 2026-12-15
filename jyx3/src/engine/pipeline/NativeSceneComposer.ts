@@ -177,6 +177,9 @@ export async function composeNativeScene(
         } else if (refs.uTime) {
           matAnims.timeMaterials.push({ uTime: refs.uTime });
         }
+        if (refs.uPlayerPos) {
+          matAnims.dissolveMaterials.push({ uPlayerPos: refs.uPlayerPos });
+        }
       },
     });
 

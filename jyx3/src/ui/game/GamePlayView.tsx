@@ -18,12 +18,17 @@ import { useGameStore } from '../../store/gameStore';
 import { BattleHUD } from './BattleHUD';
 import {
   BagModal,
+  BattleSelectRoleModal,
+  CastrationConfirmModal,
   DialogueModal,
   EndingModal,
+  GameOverModal,
+  OwnerTransferConfirmModal,
   ShopModal,
   SystemModal,
   TeamModal,
 } from './GameModals';
+import type { BoatPromptInfo } from '../../engine/core/types';
 
 interface FloatingPopup {
   id: string;
@@ -55,10 +60,13 @@ export const GamePlayView: React.FC = () => {
     viewportMode,
     screenDark,
     screenVignette,
+    screenRedFlash,
     returnToEditorAfterTest,
     toasts,
     updatePlayerPos,
+    setWorldBoatState,
     ackCutsceneCommands,
+    resolveCutsceneCommand,
     skipCutsceneWait,
     interactWithTarget,
     triggerSceneEventById,
@@ -84,6 +92,7 @@ export const GamePlayView: React.FC = () => {
     hasUseItem?: boolean;
   } | null>(null);
   const [hoverCell, setHoverCell] = useState<GridCoord | null>(null);
+  const [boatPrompt, setBoatPrompt] = useState<BoatPromptInfo | null>(null);
   const [modal, setModal] = useState<'none' | 'team' | 'bag' | 'system' | 'useitem' | 'map'>('none');
   const [mapQuery, setMapQuery] = useState('');
   const [sceneLoading, setSceneLoading] = useState<{ loading: boolean; name?: string }>({
@@ -117,6 +126,8 @@ export const GamePlayView: React.FC = () => {
 
   const callbacksRef = useRef({
     updatePlayerPos,
+    setWorldBoatState,
+    resolveCutsceneCommand,
     interactWithTarget,
     triggerSceneEventById,
     performBattleMove,
@@ -130,6 +141,8 @@ export const GamePlayView: React.FC = () => {
   });
   callbacksRef.current = {
     updatePlayerPos,
+    setWorldBoatState,
+    resolveCutsceneCommand,
     interactWithTarget,
     triggerSceneEventById,
     performBattleMove,
@@ -149,7 +162,42 @@ export const GamePlayView: React.FC = () => {
     const renderer = new SceneRenderer(el, {
       onPlayerMove: (pos) => callbacksRef.current.updatePlayerPos(pos),
       onNearInteractable: (target) => setNearTarget(target),
-      onInteractClick: (target) => void callbacksRef.current.interactWithTarget(target),
+      onBoatPrompt: (prompt) => setBoatPrompt(prompt),
+      onBoatStateChange: (boat) => callbacksRef.current.setWorldBoatState(boat),
+      onCutsceneDone: (cmdId) => callbacksRef.current.resolveCutsceneCommand(cmdId),
+      onInteractClick: (target) => {
+        const st = useGameStore.getState();
+        const sc = st.getCurrentScene();
+        if (st.runtime && sc && (target.kind === 'npc' || target.kind === 'chest')) {
+          const list = target.kind === 'npc' ? sc.npcs : sc.chests;
+          const ent = list.find((e) => e.id === target.id);
+          if (ent && ent.eventIndex !== undefined) {
+            const ov = st.runtime.eventOverrides[`${sc.id}:${ent.eventIndex}`];
+            const ev1 = ov?.interactiveEventId ?? ent.eventId;
+            const ev2 = ov?.useItemEventId ?? ent.useItemEventId;
+            const hasInt = Boolean(ev1 && ev1 !== '-1' && ev1 !== 'lua:-1');
+            const hasUse = Boolean(ev2 && ev2 !== '-1' && ev2 !== 'lua:-1');
+            if (!hasInt && hasUse) {
+              const lbl =
+                'displayName' in ent && ent.displayName
+                  ? ent.displayName
+                  : 'name' in ent && ent.name
+                    ? ent.name
+                    : target.id;
+              setNearTarget({
+                kind: target.kind,
+                id: target.id,
+                label: String(lbl),
+                hasInteractive: false,
+                hasUseItem: true,
+              });
+              setModal('useitem');
+              return;
+            }
+          }
+        }
+        void callbacksRef.current.interactWithTarget(target);
+      },
       onTriggerEnter: (trigId) => void callbacksRef.current.triggerSceneEventById(trigId),
       onBattleCellHover: (coord) => setHoverCell(coord),
       onBattleCellClick: (coord) => {
@@ -250,7 +298,22 @@ export const GamePlayView: React.FC = () => {
       } else if (cmd.type === 'stop_timeline') {
         renderer.stopCutsceneTimeline(cmd.name);
       } else if (cmd.type === 'move' && cmd.targetName) {
-        renderer.movePlayerToNamedNode(cmd.targetName);
+        renderer.movePlayerToNamedNode(cmd.targetName, cmd.parentPath, cmd.targetObj);
+      } else if (cmd.type === 'walk_from_to' && cmd.fromName && cmd.toName) {
+        renderer.walkPlayerFromTo(cmd.fromName, cmd.toName, cmd.id);
+      } else if (cmd.type === 'open_chest') {
+        renderer.playChestOpenAnimation({
+          cmdId: cmd.id,
+          entityKey: cmd.entityKey,
+          chestId: cmd.chestId,
+          displayType: cmd.displayType,
+          prefabKey: cmd.prefabKey,
+          targetPath: cmd.targetPath,
+        });
+      } else if (cmd.type === 'camera_follow') {
+        renderer.setCameraFollowTarget(cmd.targetPath);
+      } else if (cmd.type === 'switch_anim' && cmd.rolePath !== undefined && cmd.animPath) {
+        renderer.switchRoleAnimation(cmd.rolePath, cmd.animPath);
       }
     }
     if (maxId > 0) ackCutsceneCommands(maxId);
@@ -302,13 +365,19 @@ export const GamePlayView: React.FC = () => {
         } else if (k === 'b' && modal === 'bag') {
           e.preventDefault();
           setModal('none');
+        } else if (k === 'm' && modal === 'map') {
+          e.preventDefault();
+          setModal('none');
         }
         return;
       }
 
       if (st.isEventRunning) return;
 
-      if ((e.key === ' ' || e.key === 'Enter') && nearTarget) {
+      if ((e.key === ' ' || e.key === 'Enter') && boatPrompt && !nearTarget) {
+        e.preventDefault();
+        rendererRef.current?.toggleBoat();
+      } else if ((e.key === ' ' || e.key === 'Enter') && nearTarget) {
         e.preventDefault();
         if (nearTarget.hasInteractive !== false) {
           void interactWithTarget({ kind: nearTarget.kind, id: nearTarget.id });
@@ -318,6 +387,9 @@ export const GamePlayView: React.FC = () => {
       } else if (k === 'f' && nearTarget?.hasUseItem) {
         e.preventDefault();
         setModal('useitem');
+      } else if (k === 'm' && useGameStore.getState().getCurrentScene()?.isWorldMap) {
+        e.preventDefault();
+        setModal((m) => (m === 'map' ? 'none' : 'map'));
       } else if (k === 'c') {
         e.preventDefault();
         setModal('team');
@@ -331,7 +403,7 @@ export const GamePlayView: React.FC = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [nearTarget, modal, interactWithTarget, closeShop]);
+  }, [nearTarget, boatPrompt, modal, interactWithTarget, closeShop]);
 
   useEffect(() => {
     setNearTarget(null);
@@ -356,9 +428,13 @@ export const GamePlayView: React.FC = () => {
       renderer.setPlayerPosition(runtime.playerPos);
       renderer.setRuntimeFlags({
         openedChests: runtime.openedChests,
+        openedChestIds: runtime.openedChestIds,
         hiddenEntities: runtime.hiddenEntities,
         triggeredOnce: runtime.triggeredOnce,
         eventOverrides: runtime.eventOverrides,
+        fixObjectFlags: runtime.fixObjectFlags,
+        sceneObjectStates: runtime.sceneObjectStates,
+        worldBoat: runtime.worldBoat ?? null,
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -369,11 +445,23 @@ export const GamePlayView: React.FC = () => {
     rendererRef.current.setPlayerName(runtime.party[0]?.name ?? '小虾米');
     rendererRef.current.setRuntimeFlags({
       openedChests: runtime.openedChests,
+      openedChestIds: runtime.openedChestIds,
       hiddenEntities: runtime.hiddenEntities,
       triggeredOnce: runtime.triggeredOnce,
       eventOverrides: runtime.eventOverrides,
+      fixObjectFlags: runtime.fixObjectFlags,
+      sceneObjectStates: runtime.sceneObjectStates,
     });
-  }, [runtime?.openedChests, runtime?.hiddenEntities, runtime?.triggeredOnce, runtime?.eventOverrides, runtime?.party]);
+  }, [
+    runtime?.openedChests,
+    runtime?.openedChestIds,
+    runtime?.hiddenEntities,
+    runtime?.triggeredOnce,
+    runtime?.eventOverrides,
+    runtime?.fixObjectFlags,
+    runtime?.sceneObjectStates,
+    runtime?.party,
+  ]);
 
   useEffect(() => {
     const renderer = rendererRef.current;
@@ -394,9 +482,13 @@ export const GamePlayView: React.FC = () => {
           renderer.setPlayerPosition(runtime.playerPos);
           renderer.setRuntimeFlags({
             openedChests: runtime.openedChests,
+            openedChestIds: runtime.openedChestIds,
             hiddenEntities: runtime.hiddenEntities,
             triggeredOnce: runtime.triggeredOnce,
             eventOverrides: runtime.eventOverrides,
+            fixObjectFlags: runtime.fixObjectFlags,
+            sceneObjectStates: runtime.sceneObjectStates,
+            worldBoat: runtime.worldBoat ?? null,
           });
         }
       }
@@ -484,6 +576,9 @@ export const GamePlayView: React.FC = () => {
         fromCell: pendingVfx.fromCell,
         cells: pendingVfx.cells,
         attackerUnitId: pendingVfx.attackerUnitId,
+        behitDelayMs: pendingVfx.behitDelayMs,
+        isGhostShadowOn: pendingVfx.isGhostShadowOn,
+        ghostShadowColor: pendingVfx.ghostShadowColor,
       });
 
       if (pendingVfx.skillName && pendingVfx.fromCell) {
@@ -511,13 +606,16 @@ export const GamePlayView: React.FC = () => {
       const items = battle.lastPopups;
       const spawnPopups = () => {
         const projected: FloatingPopup[] = [];
-        for (const p of items) {
+        for (let idx = 0; idx < items.length; idx++) {
+          const p = items[idx];
           const sc = renderer.projectGridCell({ col: p.col, row: p.row });
           if (sc) {
+            const jitterX = items.length > 1 ? Math.round((Math.random() - 0.5) * 30) : 0;
+            const jitterY = idx * -14;
             projected.push({
               id: p.id,
-              x: sc.x,
-              y: sc.y,
+              x: sc.x + jitterX,
+              y: sc.y + jitterY,
               text: p.text,
               tone: p.tone,
             });
@@ -572,6 +670,11 @@ export const GamePlayView: React.FC = () => {
           screenDark ? 'opacity-100' : 'opacity-0'
         }`}
       />
+      <div
+        className={`pointer-events-none fixed inset-0 z-[65] bg-red-800/45 transition-opacity duration-500 ${
+          screenRedFlash ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
 
       {/* Projected 3D Labels (Clean BigMap landmarks + Battle Unit HP Bars) */}
       <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
@@ -602,8 +705,14 @@ export const GamePlayView: React.FC = () => {
                     backgroundImage: `url(${getJyx2UiUrl('Common/image-progressback.png')})`,
                     backgroundSize: '100% 100%',
                   }}
-                  className="h-2 w-14 p-[1px] shadow-[0_1px_3px_rgba(0,0,0,0.9)]"
+                  className="relative h-2 w-14 overflow-hidden p-[1px] shadow-[0_1px_3px_rgba(0,0,0,0.9)]"
                 >
+                  <div
+                    style={{
+                      width: `${Math.max(0, Math.min(100, Math.round((lbl.hpPct ?? 1) * 100)))}%`,
+                    }}
+                    className="h-full bg-amber-200/85 transition-all duration-700 ease-out"
+                  />
                   <div
                     style={{
                       width: `${Math.max(0, Math.min(100, Math.round((lbl.hpPct ?? 1) * 100)))}%`,
@@ -616,7 +725,7 @@ export const GamePlayView: React.FC = () => {
                             ? '#4ADE80'
                             : '#EE2616',
                     }}
-                    className="h-full transition-all duration-200"
+                    className="absolute inset-y-[1px] left-[1px] transition-all duration-150"
                   />
                 </div>
               </div>
@@ -719,15 +828,24 @@ export const GamePlayView: React.FC = () => {
           <div className="flex items-end justify-between px-4 pb-5">
             <div className="flex flex-col gap-2">
               {currentScene.isWorldMap && (
-                <div className="pointer-events-auto flex items-center gap-3">
-                  <span className="jyx2-font text-lg text-white">
-                    人({Math.round(runtime.playerPos.z)},{Math.round(runtime.playerPos.x)})
-                  </span>
+                <div className="pointer-events-auto flex flex-wrap items-center gap-3">
+                  {runtime.inventory.some((e) => e.itemId === '182' && e.count > 0) && (
+                    <div className="jyx2-frame-sm jyx2-font flex items-center gap-3 px-3 py-0.5 text-base text-white">
+                      <span>
+                        人({Math.round(runtime.playerPos.z)},{Math.round(runtime.playerPos.x)})
+                      </span>
+                      {runtime.worldBoat && (
+                        <span className="text-sky-300">
+                          船({Math.round(runtime.worldBoat.z)},{Math.round(runtime.worldBoat.x)})
+                        </span>
+                      )}
+                    </div>
+                  )}
                   <button
                     onClick={() => setModal('map')}
                     className="jyx2-btn px-3 py-0.5 text-sm"
                   >
-                    地点索引
+                    地点索引 [M]
                   </button>
                 </div>
               )}
@@ -774,27 +892,40 @@ export const GamePlayView: React.FC = () => {
               </div>
             </div>
 
-            {/* 1:1 InteractUIPanel (Anchored Bottom-Right: InteractiveButton1 / InteractiveButton2) */}
-            {nearTarget && (
+            {/* 1:1 InteractUIPanel (Anchored Bottom-Right: InteractiveButton1 / InteractiveButton2 + Boat Prompt) */}
+            {(nearTarget || boatPrompt) && (
               <div className="pointer-events-auto flex flex-col items-end gap-2 pr-2 pb-2">
-                {nearTarget.hasUseItem && (
+                {boatPrompt && !nearTarget && (
                   <button
-                    onClick={() => setModal('useitem')}
-                    className="jyx2-btn min-w-[200px] px-5 py-1.5 text-center text-2xl tracking-wider"
+                    onClick={() => rendererRef.current?.toggleBoat()}
+                    className="jyx2-btn flex min-w-[200px] items-center justify-between gap-2 px-5 py-1.5 text-2xl tracking-wider"
                   >
-                    使用物品
+                    <span>{boatPrompt.label}</span>
+                    <span className="text-xs text-[#FFDB00]">[Space]</span>
                   </button>
                 )}
-                {nearTarget.hasInteractive !== false && (
+                {nearTarget?.hasUseItem && (
+                  <button
+                    onClick={() => setModal('useitem')}
+                    className="jyx2-btn flex min-w-[200px] items-center justify-between gap-2 px-5 py-1.5 text-2xl tracking-wider"
+                  >
+                    <span>使用物品</span>
+                    <span className="text-xs text-[#FFDB00]">[F]</span>
+                  </button>
+                )}
+                {nearTarget && nearTarget.hasInteractive !== false && (
                   <button
                     onClick={() =>
                       void interactWithTarget({ kind: nearTarget.kind, id: nearTarget.id })
                     }
-                    className="jyx2-btn min-w-[200px] px-5 py-1.5 text-center text-2xl tracking-wider"
+                    className="jyx2-btn flex min-w-[200px] items-center justify-between gap-2 px-5 py-1.5 text-2xl tracking-wider"
                   >
-                    {nearTarget.kind === 'portal'
-                      ? nearTarget.label
-                      : `交互 · ${nearTarget.label}`}
+                    <span>
+                      {nearTarget.kind === 'portal'
+                        ? nearTarget.label
+                        : `交互 · ${nearTarget.label}`}
+                    </span>
+                    <span className="text-xs text-[#FFDB00]">[Space]</span>
                   </button>
                 )}
               </div>
@@ -845,6 +976,10 @@ export const GamePlayView: React.FC = () => {
       <DialogueModal />
       <ShopModal />
       <EndingModal />
+      <GameOverModal />
+      <BattleSelectRoleModal />
+      <OwnerTransferConfirmModal />
+      <CastrationConfirmModal />
       {modal === 'team' && <TeamModal onClose={() => setModal('none')} />}
       {modal === 'bag' && <BagModal onClose={() => setModal('none')} />}
       {modal === 'useitem' && nearTarget && (
@@ -878,21 +1013,35 @@ export const GamePlayView: React.FC = () => {
             <div className="mt-4 grid flex-1 grid-cols-2 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-3">
               {currentScene.portals
                 .filter((p) => !mapQuery.trim() || p.label.includes(mapQuery.trim()))
-                .map((p) => (
-                  <button
-                    key={p.id}
-                    onClick={() => {
-                      setModal('none');
-                      teleportToScene(p.targetSceneId);
-                    }}
-                    className="jyx2-frame-sm jyx2-selection px-3 py-2 text-left"
-                  >
-                    <div className="jyx2-font text-lg text-[#FF9610]">{p.label}</div>
-                    <div className="text-[11px] text-stone-300">
-                      ({Math.round(p.position.z)}, {Math.round(p.position.x)})
-                    </div>
-                  </button>
-                ))}
+                .map((p) => {
+                  const isLocked =
+                    !runtime.flags.openall &&
+                    runtime.flags[`SceneEntraceCondition_${p.targetSceneId}`] !== 0 &&
+                    ((p.enterCondition === 1) ||
+                      (p.enterCondition === 2 && !runtime.party.some((r) => r.qinggong >= 75)));
+                  return (
+                    <button
+                      key={p.id}
+                      onClick={() => {
+                        setModal('none');
+                        teleportToScene(p.targetSceneId);
+                      }}
+                      className={`jyx2-frame-sm jyx2-selection px-3 py-2 text-left ${
+                        isLocked ? 'opacity-60' : ''
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="jyx2-font text-lg text-[#FF9610]">{p.label}</span>
+                        {isLocked && (
+                          <span className="text-[11px] text-amber-300">未解锁</span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-stone-300">
+                        ({Math.round(p.position.z)}, {Math.round(p.position.x)})
+                      </div>
+                    </button>
+                  );
+                })}
             </div>
           </div>
         </div>

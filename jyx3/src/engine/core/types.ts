@@ -52,6 +52,9 @@ export interface BattleVfxRequest {
   cells: GridCoord[];
   attackerUnitId?: string;
   targetUnitIds?: string[];
+  behitDelayMs?: number;
+  isGhostShadowOn?: boolean;
+  ghostShadowColor?: string;
 }
 
 export interface CharacterCatalogEntry {
@@ -60,6 +63,34 @@ export interface CharacterCatalogEntry {
   modelStyle: string;
   gltfUrl?: string;
 }
+
+export interface BoatPromptInfo {
+  mode: 'board' | 'disembark';
+  label: string;
+}
+
+export interface EngineWorldBoatState {
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  onBoat: boolean;
+  areaMask: number;
+}
+
+export interface ChestClipTrack {
+  childName: string;
+  positions: Array<[number, number, number]>;
+  rotations: Array<[number, number, number, number]>;
+}
+
+export interface ChestClipData {
+  duration: number;
+  times: number[];
+  tracks: ChestClipTrack[];
+}
+
+export type ChestClipCatalog = Record<string, ChestClipData>;
 
 export interface WuxiaEngineCallbacks {
   onPlayerMove?: (pos: { x: number; y: number; z: number; rotY: number }) => void;
@@ -88,6 +119,9 @@ export interface WuxiaEngineCallbacks {
   onEditorPaintCell?: (coord: GridCoord) => void;
   onScreenLabels?: (labels: ScreenLabelItem[]) => void;
   onSceneLoading?: (loading: boolean, sceneName?: string) => void;
+  onBoatPrompt?: (prompt: BoatPromptInfo | null) => void;
+  onBoatStateChange?: (boat: EngineWorldBoatState) => void;
+  onCutsceneDone?: (cmdId: number) => void;
 }
 export type RendererCallbacks = WuxiaEngineCallbacks;
 
@@ -149,11 +183,13 @@ export interface Jyx2SceneMeta {
     name: string;
     label: string;
     transportTriggerName: string;
+    extraCommand?: string;
     x: number;
     y: number;
     z: number;
     radius: number;
     targetNodeNames?: string[];
+    targetNodePaths?: string[];
   }>;
   events: Array<{
     name: string;
@@ -167,9 +203,49 @@ export interface Jyx2SceneMeta {
     enterEventId: string;
     targetNodePaths?: string[];
   }>;
+  chests?: Array<{
+    id: string;
+    nodePath: string;
+    displayType: 'hide' | 'setOpened';
+    prefabKey: string;
+    isLock: boolean;
+    x: number;
+    y: number;
+    z: number;
+  }>;
+  fixObjects?: Array<{
+    flag: string;
+    nodePath: string;
+    worldPos: { x: number; y: number; z: number };
+    worldRot: [number, number, number, number];
+    localScale: { x: number; y: number; z: number };
+  }>;
+  dynamicMarkers?: Array<{
+    path: string;
+    name: string;
+    x: number;
+    y: number;
+    z: number;
+    rotY: number;
+  }>;
+  secretNavs?: Array<{
+    path: string;
+    isEnterSecret: boolean;
+    x: number;
+    y: number;
+    z: number;
+    radius: number;
+  }>;
+  boatSpawn?: {
+    nodePath: string;
+    x: number;
+    y: number;
+    z: number;
+    rotY: number;
+  } | null;
   battleCells: Array<{ gx: number; gz: number; x: number; y: number; z: number }>;
   battleSpawns: Array<{ name: string; x: number; y: number; z: number }>;
-  navMesh: { vertices: number[]; indices: number[] } | null;
+  navMesh: { vertices: number[]; indices: number[]; areas?: number[] } | null;
 }
 
 export type CharacterClipKey =

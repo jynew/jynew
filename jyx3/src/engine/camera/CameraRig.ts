@@ -318,18 +318,41 @@ export class CameraRig {
     this.shakeDuration = Math.max(0.05, duration);
   }
 
+  private cutsceneFocus: THREE.Vector3 | null = null;
+  private followOccluderRoot: THREE.Object3D | null = null;
+  private followRaycaster = new THREE.Raycaster();
+  private smoothedPullbackDist = -1;
+
+  public setCutsceneFocus(targetPos: THREE.Vector3 | null): void {
+    this.cutsceneFocus = targetPos ? targetPos.clone() : null;
+  }
+
+  public setFollowOccluderRoot(root: THREE.Object3D | null): void {
+    this.followOccluderRoot = root;
+    this.smoothedPullbackDist = -1;
+  }
+
+  public triggerExploreShake(strength = 0.3, duration = 0.35): void {
+    this.shake(strength, duration);
+  }
+
   public updateExplore(dt: number, targetPos: THREE.Vector3, _playerRotY = 0): void {
     // Cinemachine-equivalent frame-rate-independent damping on single followAnchor
-    const dampXZ = this.isWorldMap
-      ? 1 - Math.exp(-12.0 * dt)
-      : 1 - Math.exp(-6.2 * dt);
-    const dampY = this.isWorldMap
-      ? 1 - Math.exp(-6.5 * dt)
-      : 1 - Math.exp(-4.5 * dt);
+    const goal = this.cutsceneFocus ?? targetPos;
+    const dampXZ = this.cutsceneFocus
+      ? 1 - Math.exp(-5.0 * dt)
+      : this.isWorldMap
+        ? 1 - Math.exp(-12.0 * dt)
+        : 1 - Math.exp(-6.2 * dt);
+    const dampY = this.cutsceneFocus
+      ? 1 - Math.exp(-5.0 * dt)
+      : this.isWorldMap
+        ? 1 - Math.exp(-6.5 * dt)
+        : 1 - Math.exp(-4.5 * dt);
 
-    this.followAnchor.x = THREE.MathUtils.lerp(this.followAnchor.x, targetPos.x, dampXZ);
-    this.followAnchor.z = THREE.MathUtils.lerp(this.followAnchor.z, targetPos.z, dampXZ);
-    this.followAnchor.y = THREE.MathUtils.lerp(this.followAnchor.y, targetPos.y, dampY);
+    this.followAnchor.x = THREE.MathUtils.lerp(this.followAnchor.x, goal.x, dampXZ);
+    this.followAnchor.z = THREE.MathUtils.lerp(this.followAnchor.z, goal.z, dampXZ);
+    this.followAnchor.y = THREE.MathUtils.lerp(this.followAnchor.y, goal.y, dampY);
 
     if (!this.isWorldMap) {
       if (this.viewportMode === 'follow') {
@@ -344,6 +367,49 @@ export class CameraRig {
     }
 
     this.applyExploreFromAnchor();
+
+    // Pull follow camera inside obstructing walls while recovering smoothly when clear
+    if (!this.isWorldMap && this.viewportMode === 'follow' && this.followOccluderRoot && !this.cutsceneFocus) {
+      const origin = new THREE.Vector3(this.followAnchor.x, this.followAnchor.y + 1.35, this.followAnchor.z);
+      const toCam = this.camera.position.clone().sub(origin);
+      const desiredDist = toCam.length();
+      if (desiredDist > 0.6) {
+        const dir = toCam.clone().divideScalar(desiredDist);
+        this.followRaycaster.set(origin, dir);
+        this.followRaycaster.near = 0.3;
+        this.followRaycaster.far = desiredDist;
+        const hits = this.followRaycaster.intersectObject(this.followOccluderRoot, true);
+        let wallDist = desiredDist;
+        for (const h of hits) {
+          const obj = h.object as THREE.Mesh;
+          if (!obj.visible || obj.userData?.isJyx2Lightbeam || obj.userData?.isJyx2Outline) continue;
+          const m = obj.material as THREE.Material | undefined;
+          if (m && m.transparent && m.opacity < 0.9) continue;
+          wallDist = Math.max(0.95, h.distance - 0.28);
+          break;
+        }
+        if (this.smoothedPullbackDist < 0) this.smoothedPullbackDist = desiredDist;
+        if (wallDist < this.smoothedPullbackDist) {
+          this.smoothedPullbackDist = wallDist;
+        } else {
+          this.smoothedPullbackDist = THREE.MathUtils.lerp(
+            this.smoothedPullbackDist,
+            desiredDist,
+            1 - Math.exp(-6.0 * dt)
+          );
+        }
+        if (this.smoothedPullbackDist < desiredDist - 0.02) {
+          this.camera.position.copy(origin).addScaledVector(dir, this.smoothedPullbackDist);
+        }
+      }
+    }
+
+    if (this.shakeTimer > 0) {
+      this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+      const decay = (this.shakeTimer / this.shakeDuration) * this.shakeStrength;
+      this.camera.position.x += (Math.random() - 0.5) * decay;
+      this.camera.position.y += (Math.random() - 0.5) * decay;
+    }
   }
 
   public updateBattle(dt: number): void {

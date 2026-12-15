@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   getFallbackPortraitUrl,
   getJyx2UiUrl,
@@ -71,6 +71,43 @@ export const BattleHUD: React.FC<{
   const [hoveredSkillId, setHoveredSkillId] = useState<string | null>(null);
   const [confirmSurrender, setConfirmSurrender] = useState(false);
   const [logExpanded, setLogExpanded] = useState(false);
+  const summaryOpenedAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (battleResultSummary) {
+      summaryOpenedAtRef.current = Date.now();
+    }
+  }, [battleResultSummary]);
+
+  useEffect(() => {
+    if (!battleResultSummary && !confirmSurrender && !showItemsTray) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (battleResultSummary) {
+        if (
+          (e.key === ' ' || e.key === 'Enter' || e.key === 'Escape') &&
+          Date.now() - summaryOpenedAtRef.current >= 500
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          battleResultSummary.resolve();
+        }
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (confirmSurrender) {
+          e.preventDefault();
+          e.stopPropagation();
+          setConfirmSurrender(false);
+        } else if (showItemsTray) {
+          e.preventDefault();
+          e.stopPropagation();
+          setShowItemsTray(false);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [battleResultSummary, confirmSurrender, showItemsTray]);
 
   if (!battle || !runtime) return null;
 
@@ -149,11 +186,11 @@ export const BattleHUD: React.FC<{
 
   return (
     <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between">
-      {/* 1:1 CommonTipsUIPanel "战斗开始" center-top banner */}
-      {battleBanner && (
+      {/* 1:1 CommonTipsUIPanel "战斗开始" / "敌方回合" center-top banner */}
+      {(battleBanner || (!isPlayerTurn && battle.status === 'ongoing' && !autoBattle)) && (
         <div className="pointer-events-none fixed inset-x-0 top-24 z-40 flex justify-center">
           <div className="jyx2-frame jyx2-font px-10 py-2 text-2xl tracking-[0.25em] text-[#FFDB00] shadow-2xl">
-            {battleBanner}
+            {battleBanner || '敌方回合'}
           </div>
         </div>
       )}
@@ -593,7 +630,14 @@ export const BattleHUD: React.FC<{
 
       {/* 1:1 FullSuggestUIPanel.prefab */}
       {battleResultSummary && (
-        <div className="pointer-events-auto fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-black/94 p-4">
+        <div
+          onClick={() => {
+            if (Date.now() - summaryOpenedAtRef.current >= 500) {
+              battleResultSummary.resolve();
+            }
+          }}
+          className="pointer-events-auto fixed inset-0 z-50 flex cursor-pointer flex-col items-center justify-center gap-4 bg-black/94 p-4"
+        >
           <div className="jyx2-frame jyx2-font w-full max-w-2xl py-2.5 text-center text-3xl tracking-widest text-white">
             {battleResultSummary.outcome === 'victory'
               ? '战斗胜利'
@@ -607,11 +651,15 @@ export const BattleHUD: React.FC<{
             ))}
           </div>
           <button
-            onClick={battleResultSummary.resolve}
+            onClick={(e) => {
+              e.stopPropagation();
+              battleResultSummary.resolve();
+            }}
             className="jyx2-btn px-10 py-2 text-2xl tracking-widest"
           >
             确定
           </button>
+          <div className="jyx2-font text-sm text-stone-400">点击任意位置或按空格继续</div>
         </div>
       )}
     </div>

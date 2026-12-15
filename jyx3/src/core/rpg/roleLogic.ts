@@ -69,6 +69,7 @@ export function createRoleInstance(def: CharacterDef): RoleInstance {
     armorId: def.armorId,
     xiulianItemId: undefined,
     expForItem: 0,
+    expForMakeItem: 0,
   };
 }
 
@@ -171,22 +172,26 @@ export interface LevelUpResult {
   role: RoleInstance;
   levelsGained: number;
   learnedSkillNames: string[];
+  craftedItems: Array<{ itemId: string; count: number; costItemId?: string; costCount?: number }>;
   logs: string[];
 }
 
 export function applyExpAndLevelUp(
   role: RoleInstance,
   expGain: number,
-  mod: ModPackage
+  mod: ModPackage,
+  inventory: InventoryEntry[] = []
 ): LevelUpResult {
   const next: RoleInstance = {
     ...role,
+    expForMakeItem: role.expForMakeItem ?? 0,
     skills: role.skills.map((s) => ({ ...s })),
   };
   const itemsById = buildItemMap(mod);
   const skillsById = new Map(mod.skills.map((s) => [s.id, s]));
   const logs: string[] = [];
   const learnedSkillNames: string[] = [];
+  const craftedItems: Array<{ itemId: string; count: number; costItemId?: string; costCount?: number }> = [];
   let levelsGained = 0;
 
   next.exp += Math.max(0, expGain);
@@ -206,14 +211,34 @@ export function applyExpAndLevelUp(
     logs.push(`${next.name} 升至 ${next.level} 级！（生命+${hpGain} 内力+${mpGain}）`);
   }
 
-  // Advance cultivation manual if equipped
+  // Advance cultivation manual if equipped (1:1 jyx2 while loop + LianZhiItem crafting)
   if (next.xiulianItemId && expGain > 0) {
     const manual = itemsById.get(next.xiulianItemId);
     if (manual && manual.type === 'manual') {
-      const iqBonus = 1 + next.iq / 200;
-      next.expForItem += Math.round(expGain * iqBonus);
-      if (next.expForItem >= manual.expNeeded) {
-        next.expForItem = 0;
+      const gained = Math.max(1, Math.round(expGain * 0.8));
+      next.expForItem += gained;
+      next.expForMakeItem += gained;
+
+      const iqFactor = Math.max(1, 7 - Math.floor(next.iq / 15));
+      const baseNeed = Math.max(1, manual.expNeeded);
+
+      while (true) {
+        const existingSkill = manual.teachesSkillId
+          ? next.skills.find((s) => s.skillId === manual.teachesSkillId)
+          : undefined;
+        if (existingSkill && existingSkill.level >= 10) {
+          next.xiulianItemId = undefined;
+          break;
+        }
+        const curLv = existingSkill ? existingSkill.level : 0;
+        // Scale exp need conservatively so both sampleMod & JYX2 progress reliably
+        const stepNeed = Math.max(
+          baseNeed,
+          Math.round(baseNeed * (manual.expNeeded >= 50 ? 1 + curLv * 0.5 : iqFactor * (1 + curLv * 0.5)))
+        );
+        if (next.expForItem < stepNeed) break;
+
+        next.expForItem -= stepNeed;
         next.maxHp = Math.min(999, next.maxHp + manual.maxHp);
         next.maxMp = Math.min(999, next.maxMp + manual.maxMp);
         next.attack = Math.min(100, next.attack + manual.attack);
@@ -235,15 +260,16 @@ export function applyExpAndLevelUp(
 
         if (manual.teachesSkillId) {
           const skillDef = skillsById.get(manual.teachesSkillId);
-          const existing = next.skills.find(
-            (s) => s.skillId === manual.teachesSkillId
-          );
-          if (existing) {
-            if (existing.level < 10) {
-              existing.level += 1;
+          if (existingSkill) {
+            if (existingSkill.level < 10) {
+              existingSkill.level += 1;
               logs.push(
-                `${next.name} 研习《${manual.name}》有成，【${skillDef?.name ?? manual.teachesSkillId}】升至 ${existing.level} 重！`
+                `${next.name} 研习《${manual.name}》有成，【${skillDef?.name ?? manual.teachesSkillId}】升至 ${existingSkill.level} 重！`
               );
+              if (existingSkill.level >= 10) {
+                next.xiulianItemId = undefined;
+                break;
+              }
             }
           } else {
             next.skills.push({
@@ -257,34 +283,134 @@ export function applyExpAndLevelUp(
           }
         } else {
           logs.push(`${next.name} 修炼《${manual.name}》圆满，功力大增！`);
+          next.xiulianItemId = undefined;
+          break;
         }
-        next.xiulianItemId = undefined;
+      }
+
+      // LianZhiItem (alchemy / crafting from manual)
+      if (manual.makeItems?.length && manual.needMaterialId && manual.expForMakeItem) {
+        const makeNeed = iqFactor * manual.expForMakeItem;
+        const costEntry = inventory.find((e) => e.itemId === manual.needMaterialId);
+        if (
+          next.expForMakeItem >= makeNeed &&
+          costEntry &&
+          costEntry.count >= manual.makeItems.length
+        ) {
+          const pick =
+            manual.makeItems[Math.floor(Math.random() * manual.makeItems.length)];
+          const hasOut = inventory.some((e) => e.itemId === pick.itemId && e.count > 0);
+          const outCount = hasOut ? 1 : 1 + Math.floor(Math.random() * 3);
+          craftedItems.push({
+            itemId: pick.itemId,
+            count: outCount,
+            costItemId: manual.needMaterialId,
+            costCount: pick.count,
+          });
+          next.expForMakeItem = 0;
+          const craftedName = itemsById.get(pick.itemId)?.name ?? pick.itemId;
+          logs.push(`${next.name} 炼制出【${craftedName}】 × ${outCount}！`);
+        }
       }
     }
   }
 
-  return { role: next, levelsGained, learnedSkillNames, logs };
+  return { role: next, levelsGained, learnedSkillNames, craftedItems, logs };
+}
+
+const STAT_LABEL_ZH: Record<string, string> = {
+  maxMp: '最大内力',
+  attack: '攻击力',
+  qinggong: '轻功',
+  usePoison: '用毒',
+  heal: '医疗',
+  dePoison: '解毒',
+  quanzhang: '拳掌',
+  yujian: '御剑',
+  shuadao: '耍刀',
+  qimen: '特殊兵器',
+  anqi: '暗器',
+  iq: '资质',
+};
+
+export function canUseItem(
+  role: RoleInstance,
+  item: ItemDef
+): { ok: boolean; needsCastration?: boolean; reason?: string } {
+  if (item.type === 'quest' || item.type === 'hidden_weapon') {
+    return { ok: false, reason: '该物品无法直接装备或修炼' };
+  }
+  if (item.type === 'consumable') return { ok: true };
+
+  if (item.type === 'manual') {
+    // Already learned this martial art -> allow continuing to equip for upgrades
+    if (
+      item.teachesSkillId &&
+      role.skills.some((s) => s.skillId === item.teachesSkillId)
+    ) {
+      return { ok: true };
+    }
+    if (item.onlySuitableRoleId && item.onlySuitableRoleId !== role.characterId) {
+      return { ok: false, reason: '此秘籍仅限特定人物修炼' };
+    }
+    if (item.needCastration) {
+      if (role.sex === 'female') {
+        return { ok: false, reason: '女性角色无法修炼此神功' };
+      }
+      if (role.sex === 'male') {
+        return { ok: true, needsCastration: true };
+      }
+    }
+    if (
+      item.needMpType &&
+      item.needMpType !== 'harmony' &&
+      role.mpType !== 'harmony' &&
+      role.mpType !== item.needMpType
+    ) {
+      return {
+        ok: false,
+        reason: `内力属性不合（需${item.needMpType === 'yin' ? '阴' : '阳'}性内力）`,
+      };
+    }
+    if (item.teachesSkillId && role.skills.length >= 10) {
+      return { ok: false, reason: '已学武学已达上限（10种）' };
+    }
+  }
+
+  if (item.requiredStat) {
+    const val = role[item.requiredStat.stat];
+    if (val < item.requiredStat.min) {
+      return {
+        ok: false,
+        reason: `需要 ${STAT_LABEL_ZH[item.requiredStat.stat] ?? item.requiredStat.stat} ≥ ${item.requiredStat.min}（当前 ${val}）`,
+      };
+    }
+  }
+
+  if (item.conditions) {
+    for (const [statKey, need] of Object.entries(item.conditions)) {
+      const curVal = Number((role as Record<string, unknown>)[statKey] ?? 0);
+      const label = STAT_LABEL_ZH[statKey] ?? statKey;
+      if (need > 0 && curVal < need) {
+        return { ok: false, reason: `需要 ${label} ≥ ${need}（当前 ${curVal}）` };
+      }
+      if (need < 0 && curVal > -need) {
+        return { ok: false, reason: `需要 ${label} ≤ ${-need}（当前 ${curVal}）` };
+      }
+    }
+  }
+
+  return { ok: true };
 }
 
 export function canCultivateManual(
   role: RoleInstance,
   item: ItemDef
-): { ok: boolean; reason?: string } {
+): { ok: boolean; needsCastration?: boolean; reason?: string } {
   if (item.type !== 'manual') {
     return { ok: false, reason: '该物品并非武功秘籍' };
   }
-  if (item.onlySuitableRoleId && item.onlySuitableRoleId !== role.characterId) {
-    return { ok: false, reason: '此秘籍仅限特定人物修炼' };
-  }
-  if (!item.requiredStat) return { ok: true };
-  const val = role[item.requiredStat.stat];
-  if (val < item.requiredStat.min) {
-    return {
-      ok: false,
-      reason: `需要 ${item.requiredStat.stat} ≥ ${item.requiredStat.min}（当前 ${val}）`,
-    };
-  }
-  return { ok: true };
+  return canUseItem(role, item);
 }
 
 export function useItemOnRole(
@@ -292,6 +418,21 @@ export function useItemOnRole(
   item: ItemDef,
   mod: ModPackage
 ): { ok: boolean; role: RoleInstance; consumed: boolean; message: string } {
+  if (item.type === 'weapon' || item.type === 'armor') {
+    const isEquip =
+      item.type === 'weapon' ? role.weaponId !== item.id : role.armorId !== item.id;
+    if (isEquip) {
+      const check = canUseItem(role, item);
+      if (!check.ok) {
+        return {
+          ok: false,
+          role,
+          consumed: false,
+          message: check.reason ?? '条件不足',
+        };
+      }
+    }
+  }
   if (item.type === 'weapon') {
     return {
       ok: true,
@@ -457,14 +598,24 @@ export function removeInventoryItem(
   return { ok: true, inventory: next };
 }
 
-export function restParty(party: RoleInstance[], mod: ModPackage): RoleInstance[] {
+export function restParty(
+  party: RoleInstance[],
+  mod: ModPackage,
+  mode: 'rest' | 'restFight' | 'restTeam' = 'rest'
+): RoleInstance[] {
   const itemsById = buildItemMap(mod);
   return party.map((role) => {
     const eff = getEffectiveStats(role, itemsById);
-    if (role.hurt > 65 || role.poison > 60) {
+    const blocked =
+      mode === 'rest'
+        ? role.hurt >= 33 || role.poison > 0
+        : mode === 'restFight'
+          ? role.hurt >= 50 || role.poison > 0
+          : false;
+    if (blocked) {
       return {
         ...role,
-        tili: Math.min(100, role.tili + 30),
+        tili: Math.min(100, role.tili + 20),
       };
     }
     return {
@@ -472,7 +623,6 @@ export function restParty(party: RoleInstance[], mod: ModPackage): RoleInstance[
       hp: eff.maxHp,
       mp: eff.maxMp,
       tili: 100,
-      hurt: Math.max(0, role.hurt - 20),
     };
   });
 }

@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 
+export const NAV_AREA_NORMAL = (1 << 0) | (1 << 2);
+export const NAV_AREA_WATER = (1 << 2) | (1 << 3);
+export const NAV_AREA_SECRET = (1 << 0) | (1 << 2) | (1 << 4);
+
 export interface NavTriangle {
   ax: number;
   ay: number;
@@ -17,6 +21,7 @@ export interface NavTriangle {
   maxX: number;
   minZ: number;
   maxZ: number;
+  area: number;
   neighbors: number[];
 }
 
@@ -25,12 +30,16 @@ export class NavMeshPathfinder {
   public readonly tris: NavTriangle[] = [];
   private readonly grid = new Map<string, number[]>();
 
-  constructor(nav: { vertices: number[]; indices: number[] } | null, cellSize = 8) {
+  constructor(
+    nav: { vertices: number[]; indices: number[]; areas?: number[] } | null,
+    cellSize = 8
+  ) {
     this.cellSize = cellSize;
     if (!nav || !nav.vertices?.length || !nav.indices?.length) return;
 
     const v = nav.vertices;
     const idx = nav.indices;
+    const areas = nav.areas;
     const edgeOwners = new Map<string, number>();
 
     // Quantize vertices to 2cm grid so shared seams match robustly
@@ -61,6 +70,7 @@ export class NavMeshPathfinder {
         centY: (ay + by + cy) / 3,
         centZ: (az + bz + cz) / 3,
         minX, maxX, minZ, maxZ,
+        area: areas?.[triIdx] ?? 0,
         neighbors: [],
       };
       this.tris.push(tri);
@@ -111,7 +121,8 @@ export class NavMeshPathfinder {
   public sampleAt(
     x: number,
     z: number,
-    refY?: number
+    refY?: number,
+    areaMask = NAV_AREA_NORMAL
   ): { inside: boolean; y: number; triIdx: number } {
     const gx = Math.floor(x / this.cellSize);
     const gz = Math.floor(z / this.cellSize);
@@ -127,6 +138,7 @@ export class NavMeshPathfinder {
     for (let k = 0; k < candidateIds.length; k++) {
       const ti = candidateIds[k];
       const t = this.tris[ti];
+      if (((1 << t.area) & areaMask) === 0) continue;
       if (x < t.minX || x > t.maxX || z < t.minZ || z > t.maxZ) continue;
 
       const v0x = t.cx - t.ax, v0z = t.cz - t.az;
@@ -163,9 +175,10 @@ export class NavMeshPathfinder {
     x: number,
     z: number,
     refY?: number,
-    maxCellsRadius = 3
+    maxCellsRadius = 3,
+    areaMask = NAV_AREA_NORMAL
   ): { triIdx: number; point: THREE.Vector3 } | null {
-    const direct = this.sampleAt(x, z, refY);
+    const direct = this.sampleAt(x, z, refY, areaMask);
     if (direct.inside) {
       return { triIdx: direct.triIdx, point: new THREE.Vector3(x, direct.y, z) };
     }
@@ -181,6 +194,7 @@ export class NavMeshPathfinder {
         if (!ids) continue;
         for (const ti of ids) {
           const t = this.tris[ti];
+          if (((1 << t.area) & areaMask) === 0) continue;
           const d2 =
             (t.centX - x) * (t.centX - x) +
             (t.centZ - z) * (t.centZ - z) +
@@ -198,10 +212,32 @@ export class NavMeshPathfinder {
     return { triIdx: bestTri, point: new THREE.Vector3(t.centX, t.centY, t.centZ) };
   }
 
+  public samplePosition(
+    pos: { x: number; y: number; z: number },
+    maxDistance = 2.5,
+    areaMask = NAV_AREA_NORMAL
+  ): { x: number; y: number; z: number; area: number } | null {
+    const direct = this.sampleAt(pos.x, pos.z, pos.y, areaMask);
+    if (direct.inside) {
+      return { x: pos.x, y: direct.y, z: pos.z, area: this.tris[direct.triIdx].area };
+    }
+    const maxR = Math.max(1, Math.ceil(maxDistance / this.cellSize) + 1);
+    const nearest = this.findNearestTriangle(pos.x, pos.z, pos.y, maxR, areaMask);
+    if (!nearest) return null;
+    const dist = Math.hypot(nearest.point.x - pos.x, nearest.point.z - pos.z);
+    if (dist > maxDistance) return null;
+    return {
+      x: nearest.point.x,
+      y: nearest.point.y,
+      z: nearest.point.z,
+      area: this.tris[nearest.triIdx].area,
+    };
+  }
+
   /**
    * Line-of-sight walkability test across navmesh triangles (string-pulling helper).
    */
-  public hasLineOfSight(a: THREE.Vector3, b: THREE.Vector3): boolean {
+  public hasLineOfSight(a: THREE.Vector3, b: THREE.Vector3, areaMask = NAV_AREA_NORMAL): boolean {
     const dist = Math.hypot(b.x - a.x, b.z - a.z);
     const steps = Math.max(2, Math.ceil(dist / 0.45));
     let curY = a.y;
@@ -209,7 +245,7 @@ export class NavMeshPathfinder {
       const t = i / steps;
       const sx = a.x + (b.x - a.x) * t;
       const sz = a.z + (b.z - a.z) * t;
-      const hit = this.sampleAt(sx, sz, curY);
+      const hit = this.sampleAt(sx, sz, curY, areaMask);
       if (!hit.inside || Math.abs(hit.y - curY) > 1.8) return false;
       curY = hit.y;
     }
@@ -219,15 +255,20 @@ export class NavMeshPathfinder {
   /**
    * A* triangle pathfinding + greedy LOS string pulling. Returns smoothed waypoints in world space.
    */
-  public findPath(start: THREE.Vector3, goal: THREE.Vector3, maxExpansions = 4000): THREE.Vector3[] {
+  public findPath(
+    start: THREE.Vector3,
+    goal: THREE.Vector3,
+    maxExpansions = 4000,
+    areaMask = NAV_AREA_NORMAL
+  ): THREE.Vector3[] {
     if (this.tris.length === 0) return [goal.clone()];
 
-    const startSnap = this.findNearestTriangle(start.x, start.z, start.y);
-    const goalSnap = this.findNearestTriangle(goal.x, goal.z, goal.y);
+    const startSnap = this.findNearestTriangle(start.x, start.z, start.y, 3, areaMask);
+    const goalSnap = this.findNearestTriangle(goal.x, goal.z, goal.y, 3, areaMask);
     if (!startSnap || !goalSnap) return [goal.clone()];
 
     const endPt = goalSnap.point;
-    if (startSnap.triIdx === goalSnap.triIdx || this.hasLineOfSight(start, endPt)) {
+    if (startSnap.triIdx === goalSnap.triIdx || this.hasLineOfSight(start, endPt, areaMask)) {
       return [endPt];
     }
 
@@ -301,6 +342,7 @@ export class NavMeshPathfinder {
       for (const nb of curTri.neighbors) {
         if (closed.has(nb)) continue;
         const nbTri = this.tris[nb];
+        if (((1 << nbTri.area) & areaMask) === 0) continue;
         const step = Math.hypot(nbTri.centX - curTri.centX, nbTri.centZ - curTri.centZ);
         const tentG = curG + step;
         if (tentG < (gScore.get(nb) ?? Infinity)) {
@@ -337,7 +379,7 @@ export class NavMeshPathfinder {
     while (idxCursor < rawWaypoints.length) {
       let furthest = idxCursor;
       for (let probe = Math.min(rawWaypoints.length - 1, idxCursor + 12); probe > idxCursor; probe--) {
-        if (this.hasLineOfSight(anchor, rawWaypoints[probe])) {
+        if (this.hasLineOfSight(anchor, rawWaypoints[probe], areaMask)) {
           furthest = probe;
           break;
         }
