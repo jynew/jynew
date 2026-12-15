@@ -32,6 +32,36 @@ function renderRichWuxiaText(raw: string): React.ReactNode {
 export const DialogueModal: React.FC = () => {
   const { dialogue, activeMod } = useGameStore();
   const headPrefix = activeMod.jyx2Meta?.assetHeadPrefix ?? 'head';
+  const [revealCount, setRevealCount] = useState(Number.MAX_SAFE_INTEGER);
+
+  const fullText =
+    dialogue?.kind === 'talk' || dialogue?.kind === 'message' ? dialogue.text : '';
+  const plainLen = fullText.replace(/<[^>]+>/g, '').length;
+  const isRevealing = revealCount < plainLen;
+
+  useEffect(() => {
+    if (!dialogue || (dialogue.kind !== 'talk' && dialogue.kind !== 'message')) return;
+    setRevealCount(Math.min(plainLen, 4));
+    const timer = window.setInterval(() => {
+      setRevealCount((c) => {
+        if (c >= plainLen) {
+          window.clearInterval(timer);
+          return c;
+        }
+        return c + 3;
+      });
+    }, 32);
+    return () => window.clearInterval(timer);
+  }, [dialogue, plainLen]);
+
+  const handleAdvance = () => {
+    if (!dialogue || (dialogue.kind !== 'talk' && dialogue.kind !== 'message')) return;
+    if (isRevealing) {
+      setRevealCount(plainLen);
+      return;
+    }
+    dialogue.resolve();
+  };
 
   useEffect(() => {
     if (!dialogue) return;
@@ -39,21 +69,25 @@ export const DialogueModal: React.FC = () => {
       if (e.key === ' ' || e.key === 'Enter') {
         if (dialogue.kind === 'talk' || dialogue.kind === 'message') {
           e.preventDefault();
-          dialogue.resolve();
+          handleAdvance();
         }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [dialogue]);
+  }, [dialogue, isRevealing, plainLen]);
 
   if (!dialogue) return null;
+
+  const displayedText = isRevealing
+    ? fullText.replace(/<[^>]+>/g, '').slice(0, revealCount)
+    : fullText;
 
   return (
     <>
       {dialogue.kind === 'talk' && (
         <div
-          onClick={dialogue.resolve}
+          onClick={handleAdvance}
           className="fixed inset-x-0 bottom-0 z-40 flex cursor-pointer items-end"
         >
           {dialogue.side === 'left' && (
@@ -83,7 +117,7 @@ export const DialogueModal: React.FC = () => {
             </div>
             <div className="jyx2-frame min-h-[144px] w-full px-8 py-4 sm:min-h-[168px]">
               <p className="jyx2-font min-h-[4.5rem] text-xl leading-relaxed text-white sm:text-2xl">
-                {renderRichWuxiaText(dialogue.text)}
+                {renderRichWuxiaText(displayedText)}
               </p>
             </div>
           </div>
@@ -110,11 +144,11 @@ export const DialogueModal: React.FC = () => {
       {dialogue.kind === 'message' && (
         <div className="fixed inset-x-0 bottom-0 z-40 flex justify-center">
           <div
-            onClick={dialogue.resolve}
+            onClick={handleAdvance}
             className="jyx2-frame w-full cursor-pointer px-8 py-5 text-center"
           >
             <p className="jyx2-font text-xl leading-relaxed text-white sm:text-2xl">
-              {renderRichWuxiaText(dialogue.text)}
+              {renderRichWuxiaText(displayedText)}
             </p>
             <div className="jyx2-font mt-2 text-sm text-[#FF9610]">点击继续</div>
           </div>
@@ -835,8 +869,17 @@ export const ShopModal: React.FC = () => {
  * 1:1 SystemUIPanel.prefab + SavePanel.prefab
  * ========================================================================== */
 export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
-  const { saves, audioMuted, toggleAudio, saveToSlot, loadFromSave, exitToTitle, runEventById, pushToast } =
-    useGameStore();
+  const {
+    saves,
+    audioMuted,
+    graphicsQuality,
+    toggleAudio,
+    setGraphicsQuality,
+    saveToSlot,
+    loadFromSave,
+    exitToTitle,
+    runDebugCommand,
+  } = useGameStore();
   const [view, setView] = useState<'menu' | 'save' | 'load' | 'settings' | 'console'>('menu');
   const [bgmVol, setBgmVol] = useState(() => Math.round(audioEngine.getBgmVolume() * 100));
   const [sfxVol, setSfxVol] = useState(() => Math.round(audioEngine.getSfxVolume() * 100));
@@ -844,19 +887,8 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const slots = ['slot_1', 'slot_2', 'slot_3'];
 
   const handleExecConsole = async () => {
-    const raw = cmdInput.trim();
-    if (!raw) return;
-    if (raw === 'openall') {
-      pushToast('大地图已解锁全部地点', 'success');
-      return;
-    }
-    const evMatch = /^event\s+(\S+)$/.exec(raw);
-    if (evMatch) {
-      onClose();
-      await runEventById(evMatch[1]);
-      return;
-    }
-    pushToast('支持指令：event lua:1 | event lua:693', 'info');
+    const closedNeeded = await runDebugCommand(cmdInput);
+    if (closedNeeded) onClose();
   };
 
   return (
@@ -961,6 +993,30 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 <span>{audioMuted ? '已静音' : '开启中'}</span>
               </button>
             </div>
+            <div className="flex items-center justify-between">
+              <span className="jyx2-font text-lg text-white">画面品质</span>
+              <div className="flex gap-1.5">
+                {(
+                  [
+                    ['low', '低'],
+                    ['medium', '中'],
+                    ['high', '高'],
+                  ] as const
+                ).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    onClick={() => setGraphicsQuality(val)}
+                    className={`px-3 py-1 text-base ${
+                      graphicsQuality === val
+                        ? 'jyx2-frame-active jyx2-font text-[#EFCB28]'
+                        : 'jyx2-btn'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div>
               <div className="jyx2-font mb-1 flex justify-between text-lg text-white">
                 <span>背景音乐</span>
@@ -1013,7 +1069,10 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             <input
               value={cmdInput}
               onChange={(e) => setCmdInput(e.target.value)}
-              placeholder="event lua:1"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void handleExecConsole();
+              }}
+              placeholder="tp 28 或 event lua:91"
               className="jyx2-frame-sm jyx2-font flex-1 bg-transparent px-3 py-1 text-lg text-white focus:outline-none"
             />
             <button onClick={() => void handleExecConsole()} className="jyx2-btn px-4 py-1 text-lg">

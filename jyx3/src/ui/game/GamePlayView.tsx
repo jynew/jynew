@@ -44,6 +44,7 @@ export const GamePlayView: React.FC = () => {
     activeShopId,
     battleUi,
     pendingVfx,
+    graphicsQuality,
     screenDark,
     screenVignette,
     returnToEditorAfterTest,
@@ -71,6 +72,7 @@ export const GamePlayView: React.FC = () => {
   } | null>(null);
   const [hoverCell, setHoverCell] = useState<GridCoord | null>(null);
   const [modal, setModal] = useState<'none' | 'team' | 'bag' | 'system' | 'useitem' | 'map'>('none');
+  const [mapQuery, setMapQuery] = useState('');
   const [sceneLoading, setSceneLoading] = useState<{ loading: boolean; name?: string }>({
     loading: false,
   });
@@ -133,11 +135,16 @@ export const GamePlayView: React.FC = () => {
     });
 
     rendererRef.current = renderer;
+    renderer.setGraphicsQuality(useGameStore.getState().graphicsQuality);
     return () => {
       renderer.dispose();
       rendererRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    rendererRef.current?.setGraphicsQuality(graphicsQuality);
+  }, [graphicsQuality]);
 
   // Spacebar quick-interact
   useEffect(() => {
@@ -263,7 +270,13 @@ export const GamePlayView: React.FC = () => {
     const renderer = rendererRef.current;
     if (!renderer || !battle) return;
     if (pendingVfx) {
-      renderer.playSkillVfx(pendingVfx.style as never, pendingVfx.cells);
+      renderer.playSkillVfx({
+        style: pendingVfx.style,
+        category: pendingVfx.category,
+        fromCell: pendingVfx.fromCell,
+        cells: pendingVfx.cells,
+        attackerUnitId: pendingVfx.attackerUnitId,
+      });
     }
     if (battle.lastPopups.length > 0) {
       const projected: FloatingPopup[] = [];
@@ -559,8 +572,14 @@ export const GamePlayView: React.FC = () => {
       {modal === 'map' && currentScene.isWorldMap && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
           <div className="jyx2-frame flex max-h-[82vh] w-full max-w-2xl flex-col p-5">
-            <div className="flex items-center justify-between border-b border-white/15 pb-3">
+            <div className="flex items-center justify-between gap-3 border-b border-white/15 pb-3">
               <h2 className="jyx2-font text-2xl text-[#FF9610]">江湖地点索引</h2>
+              <input
+                value={mapQuery}
+                onChange={(e) => setMapQuery(e.target.value)}
+                placeholder="搜索地名…"
+                className="jyx2-frame-sm jyx2-font w-44 bg-transparent px-3 py-0.5 text-sm text-white focus:outline-none"
+              />
               <button
                 onClick={() => setModal('none')}
                 className="jyx2-btn px-4 py-1 text-base"
@@ -569,21 +588,23 @@ export const GamePlayView: React.FC = () => {
               </button>
             </div>
             <div className="mt-4 grid flex-1 grid-cols-2 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-3">
-              {currentScene.portals.map((p) => (
-                <button
-                  key={p.id}
-                  onClick={() => {
-                    setModal('none');
-                    teleportToScene(p.targetSceneId);
-                  }}
-                  className="jyx2-frame-sm jyx2-selection px-3 py-2 text-left"
-                >
-                  <div className="jyx2-font text-lg text-[#FF9610]">{p.label}</div>
-                  <div className="text-[11px] text-stone-300">
-                    ({Math.round(p.position.z)}, {Math.round(p.position.x)})
-                  </div>
-                </button>
-              ))}
+              {currentScene.portals
+                .filter((p) => !mapQuery.trim() || p.label.includes(mapQuery.trim()))
+                .map((p) => (
+                  <button
+                    key={p.id}
+                    onClick={() => {
+                      setModal('none');
+                      teleportToScene(p.targetSceneId);
+                    }}
+                    className="jyx2-frame-sm jyx2-selection px-3 py-2 text-left"
+                  >
+                    <div className="jyx2-font text-lg text-[#FF9610]">{p.label}</div>
+                    <div className="text-[11px] text-stone-300">
+                      ({Math.round(p.position.z)}, {Math.round(p.position.x)})
+                    </div>
+                  </button>
+                ))}
             </div>
           </div>
         </div>

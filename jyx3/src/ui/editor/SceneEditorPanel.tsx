@@ -47,6 +47,13 @@ export const SceneEditorPanel: React.FC = () => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<SceneRenderer | null>(null);
   const [sceneLoading, setSceneLoading] = useState(false);
+  const [gridSnap, setGridSnap] = useState(false);
+  const [atmo, setAtmo] = useState({
+    sunElevation: 38,
+    exposure: 1.0,
+    bloomStrength: 0.12,
+    fogDensity: 0.0024,
+  });
 
   const {
     mod,
@@ -109,6 +116,8 @@ export const SceneEditorPanel: React.FC = () => {
     };
   }, []);
 
+  const lastLoadedSceneKeyRef = useRef<string | null>(null);
+
   useEffect(() => {
     const renderer = rendererRef.current;
     if (!renderer || !scene) return;
@@ -121,8 +130,14 @@ export const SceneEditorPanel: React.FC = () => {
       }))
     );
     const protDef = mod.characters.find((c) => c.id === mod.protagonistId);
-    renderer.loadScene(scene, protDef?.modelStyle ?? 'hero', protDef?.gltfUrl);
-    renderer.setMode('editor');
+    const loadKey = `${scene.id}|${scene.sceneGltfUrl ?? ''}|${scene.groundSize}`;
+    if (lastLoadedSceneKeyRef.current !== loadKey) {
+      lastLoadedSceneKeyRef.current = loadKey;
+      renderer.loadScene(scene, protDef?.modelStyle ?? 'hero', protDef?.gltfUrl);
+      renderer.setMode('editor');
+    } else if (!renderer.isEditorDragging()) {
+      renderer.syncEditorEntities(scene);
+    }
     renderer.setEditorSelection(selectedTarget);
     renderer.setEditorPaintActive(paintTool !== 'off');
     renderer.setEditorPlaceActive(Boolean(placePropKind));
@@ -144,6 +159,24 @@ export const SceneEditorPanel: React.FC = () => {
   useEffect(() => {
     rendererRef.current?.setEditorPlaceActive(Boolean(placePropKind));
   }, [placePropKind]);
+
+  useEffect(() => {
+    rendererRef.current?.setGridSnap(gridSnap);
+  }, [gridSnap]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const k = e.key.toLowerCase();
+      if (k === 'w') setGizmoMode('translate');
+      else if (k === 'e') setGizmoMode('rotate');
+      else if (k === 'r') setGizmoMode('scale');
+      else if (k === 'delete' || k === 'backspace') deleteSelectedEntity();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [setGizmoMode, deleteSelectedEntity]);
 
   if (!scene) return null;
 
@@ -204,9 +237,11 @@ export const SceneEditorPanel: React.FC = () => {
             {PROP_CATALOG.map((item) => (
               <button
                 key={item.kind}
-                onClick={() =>
-                  setPlacePropKind(placePropKind === item.kind ? null : item.kind)
-                }
+                onClick={() => {
+                  const next = placePropKind === item.kind ? null : item.kind;
+                  rendererRef.current?.setEditorPlaceActive(Boolean(next));
+                  setPlacePropKind(next);
+                }}
                 className={`rounded border px-2 py-1 text-left text-[11px] transition ${
                   placePropKind === item.kind
                     ? 'border-amber-400 bg-amber-500 text-stone-950 font-bold'
@@ -365,6 +400,17 @@ export const SceneEditorPanel: React.FC = () => {
               }`}
             >
               <Maximize2 className="h-3.5 w-3.5" /> 缩放
+            </button>
+            <button
+              onClick={() => setGridSnap((v) => !v)}
+              className={`rounded-lg px-2 py-1 text-[11px] ${
+                gridSnap
+                  ? 'bg-emerald-500/80 font-bold text-stone-950'
+                  : 'text-stone-300 hover:bg-stone-800'
+              }`}
+              title="平移 0.5m / 旋转 15° 吸附"
+            >
+              吸附
             </button>
           </div>
 
@@ -714,15 +760,17 @@ export const SceneEditorPanel: React.FC = () => {
                 className="inp"
               />
             </Field>
-            <Field label="场景主题">
+            <Field label="场景主题（实时切换 Three.js 天空盒/山水/打光）">
               <select
                 value={scene.theme}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const theme = e.target.value as SceneTheme;
                   mutateMod((d) => {
                     const s = d.scenes.find((x) => x.id === scene.id);
-                    if (s) s.theme = e.target.value as SceneTheme;
-                  })
-                }
+                    if (s) s.theme = theme;
+                  });
+                  rendererRef.current?.setAtmosphereOverrides({ theme });
+                }}
                 className="inp"
               >
                 {THEMES.map((t) => (
@@ -732,6 +780,74 @@ export const SceneEditorPanel: React.FC = () => {
                 ))}
               </select>
             </Field>
+            <div className="space-y-2 rounded-lg border border-stone-800 bg-stone-950/75 p-2.5">
+              <div className="text-[11px] font-semibold text-amber-300">
+                Three.js 实时氛围与后处理
+              </div>
+              <Field label={`太阳高度角 (${atmo.sunElevation}°)`}>
+                <input
+                  type="range"
+                  min={4}
+                  max={75}
+                  value={atmo.sunElevation}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    const next = { ...atmo, sunElevation: v };
+                    setAtmo(next);
+                    rendererRef.current?.setAtmosphereOverrides(next);
+                  }}
+                  className="w-full accent-amber-400"
+                />
+              </Field>
+              <Field label={`泛光 Bloom (${atmo.bloomStrength.toFixed(2)})`}>
+                <input
+                  type="range"
+                  min={0}
+                  max={0.8}
+                  step={0.02}
+                  value={atmo.bloomStrength}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    const next = { ...atmo, bloomStrength: v };
+                    setAtmo(next);
+                    rendererRef.current?.setAtmosphereOverrides(next);
+                  }}
+                  className="w-full accent-amber-400"
+                />
+              </Field>
+              <Field label={`曝光 Exposure (${atmo.exposure.toFixed(2)})`}>
+                <input
+                  type="range"
+                  min={0.65}
+                  max={1.5}
+                  step={0.02}
+                  value={atmo.exposure}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    const next = { ...atmo, exposure: v };
+                    setAtmo(next);
+                    rendererRef.current?.setAtmosphereOverrides(next);
+                  }}
+                  className="w-full accent-amber-400"
+                />
+              </Field>
+              <Field label={`雾效浓度 (${atmo.fogDensity.toFixed(4)})`}>
+                <input
+                  type="range"
+                  min={0}
+                  max={0.012}
+                  step={0.0004}
+                  value={atmo.fogDensity}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    const next = { ...atmo, fogDensity: v };
+                    setAtmo(next);
+                    rendererRef.current?.setAtmosphereOverrides(next);
+                  }}
+                  className="w-full accent-amber-400"
+                />
+              </Field>
+            </div>
             <Field label="背景音乐 Track">
               <select
                 value={scene.bgmId}
@@ -766,7 +882,7 @@ export const SceneEditorPanel: React.FC = () => {
               />
             </Field>
             <p className="rounded-lg bg-stone-950 p-2.5 text-[11px] leading-relaxed text-stone-400">
-              提示：点击 3D 视口中的任意建筑、NPC、宝箱或传送阵，即可拖拽坐标轴所见即所得修改其空间位置、旋转与缩放。
+              快捷键：W 移动 · E 旋转 · R 缩放 · F 聚焦选中 · Del 删除。点击 3D 视口任意建筑/NPC/宝箱可所见即所得编辑。
             </p>
           </div>
         )}

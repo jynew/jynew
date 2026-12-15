@@ -32,7 +32,7 @@ import {
   restParty,
   useItemOnRole,
 } from '../core/rpg/roleLogic';
-import type { ModPackage, SceneDef } from '../core/schema/modSchema';
+import type { ModPackage, SceneDef, SkillCategory } from '../core/schema/modSchema';
 import type { GameSaveData, InventoryEntry, RoleInstance } from '../core/schema/saveSchema';
 import { SAMPLE_MOD } from '../data/sampleMod';
 import {
@@ -121,6 +121,27 @@ export interface BattleResultSummary {
   resolve: () => void;
 }
 
+import type { GraphicsQuality } from '../engine/core/types';
+
+function loadSavedQuality(): GraphicsQuality {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('jyx3_graphics_quality') : null;
+    if (raw === 'low' || raw === 'medium' || raw === 'high') return raw;
+  } catch {
+    // Ignore storage restriction
+  }
+  return 'high';
+}
+
+interface PendingVfxPayload {
+  style: string;
+  category?: SkillCategory;
+  fromCell?: GridCoord;
+  cells: GridCoord[];
+  attackerUnitId?: string;
+  key: number;
+}
+
 interface GameStoreState {
   appMode: AppMode;
   returnToEditorAfterTest: boolean;
@@ -133,8 +154,10 @@ interface GameStoreState {
   battle: BattleState | null;
   battleUi: BattleUiMode;
   autoBattle: boolean;
+  battleSpeed: 1 | 2;
+  graphicsQuality: GraphicsQuality;
   battleResultSummary: BattleResultSummary | null;
-  pendingVfx: { style: string; cells: GridCoord[]; key: number } | null;
+  pendingVfx: PendingVfxPayload | null;
   dialogue: DialoguePrompt | null;
   activeShopId: string | null;
   shopResolve: (() => void) | null;
@@ -152,7 +175,9 @@ interface GameStoreState {
   removeCustomMod: (modId: string) => Promise<void>;
   setAppMode: (mode: AppMode) => void;
   toggleAudio: () => void;
+  setGraphicsQuality: (quality: GraphicsQuality) => void;
   pushToast: (text: string, tone?: 'info' | 'success' | 'warn') => void;
+  runDebugCommand: (rawCmd: string) => Promise<boolean>;
 
   startNewGame: (
     protagonistRole?: RoleInstance,
@@ -188,6 +213,7 @@ interface GameStoreState {
   // Battle actions
   setBattleMode: (ui: BattleUiMode) => void;
   toggleAutoBattle: () => void;
+  toggleBattleSpeed: () => void;
   performBattleMove: (to: GridCoord) => void;
   performBattleSkill: (skillId: string, targetPos: GridCoord) => void;
   performBattleItem: (itemId: string, targetPos: GridCoord) => void;
@@ -240,6 +266,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   battle: null,
   battleUi: { mode: 'move' },
   autoBattle: false,
+  battleSpeed: 1,
+  graphicsQuality: loadSavedQuality(),
   battleResultSummary: null,
   pendingVfx: null,
   dialogue: null,
@@ -312,6 +340,44 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   toggleAudio: () => {
     const muted = audioEngine.toggleMute();
     set({ audioMuted: muted });
+  },
+
+  setGraphicsQuality: (quality) => {
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem('jyx3_graphics_quality', quality);
+    } catch {
+      // Ignore storage restriction
+    }
+    set({ graphicsQuality: quality });
+  },
+
+  runDebugCommand: async (rawCmd) => {
+    const raw = rawCmd.trim();
+    if (!raw) return false;
+    const { pushToast, activeMod, teleportToScene, runEventById } = get();
+    if (raw === 'openall') {
+      pushToast('大地图已解锁全部地点', 'success');
+      return false;
+    }
+    const tpMatch = /^tp\s+(\S+)$/i.exec(raw);
+    if (tpMatch) {
+      const target = activeMod.scenes.find(
+        (s) => s.id === tpMatch[1] || s.unitySceneName === tpMatch[1] || s.name === tpMatch[1]
+      );
+      if (target) {
+        teleportToScene(target.id);
+        return true;
+      }
+      pushToast(`未找到场景：${tpMatch[1]}`, 'warn');
+      return false;
+    }
+    const evMatch = /^event\s+(\S+)$/i.exec(raw);
+    if (evMatch) {
+      await runEventById(evMatch[1]);
+      return true;
+    }
+    pushToast('支持指令：tp 28 | event lua:1 | event lua:91 | openall', 'info');
+    return false;
   },
 
   pushToast: (text, tone = 'info') => {
@@ -1635,9 +1701,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (next && battle && battle.status === 'ongoing') {
       const active = getActiveUnit(battle);
       if (active && active.team === 'player') {
-        setTimeout(() => runAITurnForUnit(get, set), 300);
+        setTimeout(() => runAITurnForUnit(get, set), get().battleSpeed === 2 ? 90 : 220);
       }
     }
+  },
+
+  toggleBattleSpeed: () => {
+    set((s) => ({ battleSpeed: s.battleSpeed === 1 ? 2 : 1 }));
   },
 
   performBattleMove: (to) => {
@@ -1674,11 +1744,19 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             ? 'palm'
             : 'slash'
     );
+    const skillDef = activeMod.skills.find((s) => s.id === skillId);
     set({
       battle: res.state,
       battleUi: { mode: 'move' },
       pendingVfx: res.castVfx
-        ? { style: res.castVfx.style, cells: res.castVfx.cells, key: Date.now() }
+        ? {
+            style: res.castVfx.style,
+            category: skillDef?.category,
+            fromCell: res.castVfx.from,
+            cells: res.castVfx.cells,
+            attackerUnitId: active.unitId,
+            key: Date.now(),
+          }
         : null,
     });
     checkBattleResolution(get, set);
@@ -1725,7 +1803,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       battle: res.state,
       battleUi: { mode: 'move' },
       pendingVfx: res.castVfx
-        ? { style: res.castVfx.style, cells: res.castVfx.cells, key: Date.now() }
+        ? {
+            style: res.castVfx.style,
+            category: 'poison',
+            fromCell: res.castVfx.from,
+            cells: res.castVfx.cells,
+            attackerUnitId: active.unitId,
+            key: Date.now(),
+          }
         : null,
     });
   },
@@ -1745,7 +1830,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       battle: res.state,
       battleUi: { mode: 'move' },
       pendingVfx: res.castVfx
-        ? { style: res.castVfx.style, cells: res.castVfx.cells, key: Date.now() }
+        ? {
+            style: res.castVfx.style,
+            category: 'heal',
+            fromCell: res.castVfx.from,
+            cells: res.castVfx.cells,
+            attackerUnitId: active.unitId,
+            key: Date.now(),
+          }
         : null,
     });
   },
@@ -1765,7 +1857,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       battle: res.state,
       battleUi: { mode: 'move' },
       pendingVfx: res.castVfx
-        ? { style: res.castVfx.style, cells: res.castVfx.cells, key: Date.now() }
+        ? {
+            style: res.castVfx.style,
+            category: 'heal',
+            fromCell: res.castVfx.from,
+            cells: res.castVfx.cells,
+            attackerUnitId: active.unitId,
+            key: Date.now(),
+          }
         : null,
     });
   },
@@ -1784,13 +1883,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   performBattleEndTurn: () => {
-    const { battle, activeMod, autoBattle } = get();
+    const { battle, activeMod, autoBattle, battleSpeed } = get();
     if (!battle || battle.status !== 'ongoing') return;
     const next = advanceTurn(battle, activeMod);
     set({ battle: next, battleUi: { mode: 'move' } });
     const nextActive = getActiveUnit(next);
     if (nextActive && (nextActive.team === 'enemy' || autoBattle)) {
-      setTimeout(() => runEnemyTurnLoop(get, set), 420);
+      setTimeout(() => runEnemyTurnLoop(get, set), battleSpeed === 2 ? 90 : 220);
     }
   },
 
@@ -1821,6 +1920,7 @@ function runAITurnForUnit(
   }
 
   if (decision.skillId && decision.targetPos && !unit.hasActed) {
+    const skillDef = activeMod.skills.find((s) => s.id === decision.skillId);
     const skillRes = executeSkill(
       cur,
       unit.unitId,
@@ -1836,7 +1936,14 @@ function runAITurnForUnit(
       set({
         battle: cur,
         pendingVfx: skillRes.castVfx
-          ? { style: skillRes.castVfx.style, cells: skillRes.castVfx.cells, key: Date.now() }
+          ? {
+              style: skillRes.castVfx.style,
+              category: skillDef?.category,
+              fromCell: skillRes.castVfx.from,
+              cells: skillRes.castVfx.cells,
+              attackerUnitId: unit.unitId,
+              key: Date.now(),
+            }
           : null,
       });
     }
@@ -1851,6 +1958,7 @@ function runAITurnForUnit(
     return;
   }
 
+  const delay = get().battleSpeed === 2 ? 95 : 240;
   setTimeout(() => {
     const latest = get().battle;
     if (!latest || latest.status !== 'ongoing') return;
@@ -1858,9 +1966,9 @@ function runAITurnForUnit(
     set({ battle: advanced, battleUi: { mode: 'move' } });
     const nextActive = getActiveUnit(advanced);
     if (nextActive && (nextActive.team === 'enemy' || get().autoBattle)) {
-      setTimeout(() => runEnemyTurnLoop(get, set), 420);
+      setTimeout(() => runEnemyTurnLoop(get, set), get().battleSpeed === 2 ? 80 : 180);
     }
-  }, 480);
+  }, delay);
 }
 
 function runEnemyTurnLoop(

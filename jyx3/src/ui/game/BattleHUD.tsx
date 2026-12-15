@@ -43,17 +43,20 @@ export const BattleHUD: React.FC = () => {
     battle,
     battleUi,
     autoBattle,
+    battleSpeed,
     battleResultSummary,
     activeMod,
     runtime,
     setBattleMode,
     toggleAutoBattle,
+    toggleBattleSpeed,
     performBattleRest,
     performBattleEndTurn,
     performBattleRetreat,
   } = useGameStore();
 
   const [showItemsTray, setShowItemsTray] = useState(false);
+  const [hoveredSkillId, setHoveredSkillId] = useState<string | null>(null);
 
   if (!battle || !runtime) return null;
 
@@ -121,18 +124,28 @@ export const BattleHUD: React.FC = () => {
           })}
         </div>
 
-        {/* AutoBattle Button (1:1 BattleMainUIPanel AutoBattle + checkmark) */}
-        <button
-          onClick={toggleAutoBattle}
-          className={`pointer-events-auto flex items-center gap-1.5 px-5 py-1 text-xl tracking-widest ${
-            autoBattle ? 'jyx2-frame-active jyx2-font text-[#EFCB28]' : 'jyx2-btn'
-          }`}
-        >
-          {autoBattle && (
-            <img src={getJyx2UiUrl('Common/checkmark.png')} alt="" className="h-5 w-5" />
-          )}
-          <span>自动</span>
-        </button>
+        {/* Speed + AutoBattle Buttons (1:1 BattleMainUIPanel) */}
+        <div className="pointer-events-auto flex items-center gap-2">
+          <button
+            onClick={toggleBattleSpeed}
+            className={`px-3.5 py-1 text-lg tracking-wider ${
+              battleSpeed === 2 ? 'jyx2-frame-active jyx2-font text-[#EFCB28]' : 'jyx2-btn'
+            }`}
+          >
+            {battleSpeed}x
+          </button>
+          <button
+            onClick={toggleAutoBattle}
+            className={`flex items-center gap-1.5 px-5 py-1 text-xl tracking-widest ${
+              autoBattle ? 'jyx2-frame-active jyx2-font text-[#EFCB28]' : 'jyx2-btn'
+            }`}
+          >
+            {autoBattle && (
+              <img src={getJyx2UiUrl('Common/checkmark.png')} alt="" className="h-5 w-5" />
+            )}
+            <span>自动</span>
+          </button>
+        </div>
       </div>
 
       {/* Middle Row: CurrentRole (Left) | RightActions (Right) */}
@@ -305,6 +318,19 @@ export const BattleHUD: React.FC = () => {
           )}
         </div>
 
+        {/* Hovered Skill Tooltip */}
+        {isPlayerTurn && hoveredSkillId && (() => {
+          const skDef = activeMod.skills.find((s) => s.id === hoveredSkillId);
+          const learned = active?.role.skills.find((s) => s.skillId === hoveredSkillId);
+          if (!skDef) return null;
+          return (
+            <div className="pointer-events-none mx-auto jyx2-frame-sm jyx2-font px-4 py-1 text-sm text-stone-100">
+              <span className="text-[#FF9610]">{skDef.name}</span> · Lv{learned?.level ?? 1} · 内力
+              {skDef.mpCost} · 体力{skDef.tiliCost} · 射程{skDef.castRange} · 威力{skDef.basePower}
+            </div>
+          );
+        })()}
+
         {/* Full-width bottom Skills Strip (1:1 ui-frame-statusbar.png) */}
         {isPlayerTurn && active && (
           <div
@@ -326,6 +352,8 @@ export const BattleHUD: React.FC = () => {
                   <button
                     key={def.id}
                     disabled={!canPay}
+                    onMouseEnter={() => setHoveredSkillId(def.id)}
+                    onMouseLeave={() => setHoveredSkillId(null)}
                     onClick={() => {
                       setShowItemsTray(false);
                       setBattleMode({ mode: 'skill', selectedSkillId: def.id });

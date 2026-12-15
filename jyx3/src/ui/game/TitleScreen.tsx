@@ -29,6 +29,7 @@ export const TitleScreen: React.FC = () => {
     customMods,
     saves,
     audioMuted,
+    graphicsQuality,
     selectBuiltinMod,
     setActiveMod,
     saveCustomMod,
@@ -37,6 +38,7 @@ export const TitleScreen: React.FC = () => {
     loadFromSave,
     setAppMode,
     toggleAudio,
+    setGraphicsQuality,
     pushToast,
     initPersistence,
   } = useGameStore();
@@ -137,7 +139,7 @@ export const TitleScreen: React.FC = () => {
   const logoUrl =
     activeMod.jyx2Meta?.titleLogoUrl ??
     (loadingMod ? getJyx2UiUrl('Login/imagelogo.png') : undefined);
-  const bgUrl = activeMod.jyx2Meta?.titleBgUrl ?? getJyx2UiUrl('sample-bg.png');
+  const bgUrl = !isClassicJyx2 ? activeMod.jyx2Meta?.titleBgUrl : undefined;
 
   return (
     <div
@@ -160,14 +162,16 @@ export const TitleScreen: React.FC = () => {
         </>
       ) : (
         <>
-          <img
-            src={bgUrl}
-            alt="Wuxia Backdrop"
-            onError={(e) => {
-              (e.currentTarget as HTMLImageElement).style.display = 'none';
-            }}
-            className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-55"
-          />
+          {bgUrl && (
+            <img
+              src={bgUrl}
+              alt="Wuxia Backdrop"
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).style.display = 'none';
+              }}
+              className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-55"
+            />
+          )}
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/75 via-black/45 to-black/90" />
         </>
       )}
@@ -548,6 +552,30 @@ export const TitleScreen: React.FC = () => {
                   {audioMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
                   <span>{audioMuted ? '已静音' : '开启中'}</span>
                 </button>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="jyx2-font text-lg text-white">画面品质</span>
+                <div className="flex gap-1.5">
+                  {(
+                    [
+                      ['low', '低'],
+                      ['medium', '中'],
+                      ['high', '高'],
+                    ] as const
+                  ).map(([val, lbl]) => (
+                    <button
+                      key={val}
+                      onClick={() => setGraphicsQuality(val)}
+                      className={`px-3 py-1 text-base ${
+                        graphicsQuality === val
+                          ? 'jyx2-frame-active jyx2-font text-[#EFCB28]'
+                          : 'jyx2-btn'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
               </div>
               <div>
                 <div className="jyx2-font mb-1.5 flex justify-between text-lg text-white">

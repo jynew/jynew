@@ -1,0 +1,378 @@
+import * as THREE from 'three';
+import type { SceneDef } from '../../core/schema/modSchema';
+import type { AnimatedCharacterHandle } from '../core/types';
+import { createCharacterRig, type CharacterRig } from '../pipeline/WuxiaPrefabs';
+import { loadNativeCharacter } from './CharacterAnimator';
+import { NavMeshPathfinder } from './NavMeshPathfinder';
+
+export class CharacterController {
+  public readonly pos = new THREE.Vector3(0, 0, 8);
+  public rotY = Math.PI;
+  private targetRotY = Math.PI;
+  public scale = 1.0;
+  public baseSpeed = 7.5;
+
+  private fallbackRig: CharacterRig | null = null;
+  private gltfHandle: AnimatedCharacterHandle | null = null;
+  private pointLight: THREE.PointLight | null = null;
+  private navMesh: NavMeshPathfinder | null = null;
+  private wasOnNavMesh = false;
+
+  private waypoints: THREE.Vector3[] = [];
+  private pathLine: THREE.Line | null = null;
+  private destRing: THREE.Mesh | null = null;
+
+  private keysPressed = new Set<string>();
+  private virtualInput = { x: 0, y: 0 };
+  private bigMapIdleTimer = 0;
+  private playingBigMapIdle = false;
+
+  private raycaster = new THREE.Raycaster();
+  private floorTarget: THREE.Object3D | null = null;
+  private worldGroup: THREE.Group;
+
+  constructor(worldGroup: THREE.Group) {
+    this.worldGroup = worldGroup;
+  }
+
+  public initPlayer(
+    sceneDef: SceneDef,
+    style: string,
+    gltfUrl: string | undefined,
+    opts: { visible: boolean; isCancelled: () => boolean }
+  ): void {
+    this.waypoints = [];
+    this.navMesh = null;
+    this.wasOnNavMesh = false;
+    this.bigMapIdleTimer = 0;
+    this.playingBigMapIdle = false;
+
+    this.pos.set(sceneDef.spawnPoint.x, sceneDef.spawnPoint.y, sceneDef.spawnPoint.z);
+    this.rotY = sceneDef.spawnPoint.rotY ?? 0;
+    this.targetRotY = this.rotY;
+    this.scale = sceneDef.isWorldMap ? 0.7 : 1.0;
+    this.baseSpeed = sceneDef.isWorldMap ? 12.0 : 7.8;
+
+    this.fallbackRig = createCharacterRig(style as never, 0xf59e0b);
+    this.fallbackRig.group.position.copy(this.pos);
+    this.fallbackRig.group.rotation.y = this.rotY;
+    this.fallbackRig.group.visible = opts.visible && !gltfUrl;
+    this.worldGroup.add(this.fallbackRig.group);
+    this.gltfHandle = null;
+
+    // Destination beacon & A* breadcrumb ribbon
+    this.destRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.26, 0.42, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0xffc857,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.85,
+      })
+    );
+    this.destRing.rotation.x = -Math.PI / 2;
+    this.destRing.visible = false;
+    this.worldGroup.add(this.destRing);
+
+    const lineMat = new THREE.LineBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.72,
+    });
+    this.pathLine = new THREE.Line(new THREE.BufferGeometry(), lineMat);
+    this.pathLine.visible = false;
+    this.worldGroup.add(this.pathLine);
+
+    if (gltfUrl) {
+      void loadNativeCharacter(gltfUrl, 0xf59e0b)
+        .then((handle) => {
+          if (opts.isCancelled()) return;
+          this.gltfHandle = handle;
+          handle.group.position.copy(this.pos);
+          handle.group.rotation.y = this.rotY;
+          handle.group.scale.setScalar(this.scale);
+          handle.group.visible = opts.visible;
+          this.worldGroup.add(handle.group);
+          if (this.fallbackRig) this.fallbackRig.group.visible = false;
+        })
+        .catch(() => {
+          if (this.fallbackRig) this.fallbackRig.group.visible = opts.visible;
+        });
+    }
+  }
+
+  public setNavMesh(nav: NavMeshPathfinder | null): void {
+    this.navMesh = nav;
+    if (nav && !nav.isEmpty) {
+      const check = nav.sampleAt(this.pos.x, this.pos.z, this.pos.y);
+      this.wasOnNavMesh = check.inside;
+      if (check.inside) {
+        this.pos.y = check.y;
+        this.syncTransform();
+      }
+    }
+  }
+
+  public setFloorTarget(target: THREE.Object3D | null): void {
+    this.floorTarget = target;
+    const fy = this.sampleFloor(this.pos.x, this.pos.y, this.pos.z);
+    if (fy !== null && Math.abs(fy - this.pos.y) < 3.5) {
+      this.pos.y = fy;
+      this.syncTransform();
+    }
+  }
+
+  public attachPointLight(light: THREE.PointLight | null): void {
+    this.pointLight = light;
+    this.syncTransform();
+  }
+
+  public setVisible(visible: boolean): void {
+    if (this.fallbackRig) this.fallbackRig.group.visible = visible && !this.gltfHandle;
+    if (this.gltfHandle) this.gltfHandle.group.visible = visible;
+    if (!visible) {
+      if (this.destRing) this.destRing.visible = false;
+      if (this.pathLine) this.pathLine.visible = false;
+    }
+  }
+
+  public setPosition(pos: { x: number; y: number; z: number; rotY?: number }): void {
+    this.pos.set(pos.x, pos.y, pos.z);
+    if (pos.rotY !== undefined) {
+      this.rotY = pos.rotY;
+      this.targetRotY = pos.rotY;
+    }
+    this.waypoints = [];
+    this.refreshPathVisual();
+    this.syncTransform();
+  }
+
+  public setVirtualInput(x: number, y: number): void {
+    this.virtualInput = { x, y };
+  }
+
+  public onKeyChange(key: string, down: boolean): void {
+    if (down) this.keysPressed.add(key);
+    else this.keysPressed.delete(key);
+  }
+
+  public clearInputs(): void {
+    this.keysPressed.clear();
+  }
+
+  public getMoveAxes(): { x: number; z: number } {
+    let x = this.virtualInput.x;
+    let z = this.virtualInput.y;
+    if (this.keysPressed.has('w') || this.keysPressed.has('arrowup')) z -= 1;
+    if (this.keysPressed.has('s') || this.keysPressed.has('arrowdown')) z += 1;
+    if (this.keysPressed.has('a') || this.keysPressed.has('arrowleft')) x -= 1;
+    if (this.keysPressed.has('d') || this.keysPressed.has('arrowright')) x += 1;
+    return { x, z };
+  }
+
+  public navigateTo(goal: THREE.Vector3): void {
+    if (this.navMesh && !this.navMesh.isEmpty) {
+      this.waypoints = this.navMesh.findPath(this.pos, goal);
+    } else {
+      this.waypoints = [goal.clone()];
+    }
+    this.refreshPathVisual();
+  }
+
+  private refreshPathVisual(): void {
+    if (!this.destRing || !this.pathLine) return;
+    if (this.waypoints.length === 0) {
+      this.destRing.visible = false;
+      this.pathLine.visible = false;
+      return;
+    }
+    const end = this.waypoints[this.waypoints.length - 1];
+    this.destRing.position.set(end.x, end.y + 0.08, end.z);
+    this.destRing.visible = true;
+
+    const pts = [
+      new THREE.Vector3(this.pos.x, this.pos.y + 0.09, this.pos.z),
+      ...this.waypoints.map((p) => new THREE.Vector3(p.x, p.y + 0.09, p.z)),
+    ];
+    this.pathLine.geometry.dispose();
+    this.pathLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
+    this.pathLine.visible = pts.length >= 2;
+  }
+
+  private sampleFloor(x: number, refY: number, z: number): number | null {
+    if (!this.floorTarget) return null;
+    this.raycaster.set(new THREE.Vector3(x, refY + 4.5, z), new THREE.Vector3(0, -1, 0));
+    const hits = this.raycaster.intersectObject(this.floorTarget, true);
+    for (const h of hits) {
+      if (Math.abs(h.point.y - refY) <= 4.0) return h.point.y;
+    }
+    return hits.length > 0 ? hits[0].point.y : null;
+  }
+
+  private tryMoveXZ(nextX: number, nextZ: number): void {
+    if (this.navMesh && !this.navMesh.isEmpty) {
+      const full = this.navMesh.sampleAt(nextX, nextZ, this.pos.y);
+      if (full.inside) {
+        this.pos.x = nextX;
+        this.pos.z = nextZ;
+        this.pos.y = THREE.MathUtils.lerp(this.pos.y, full.y, 0.55);
+        this.wasOnNavMesh = true;
+        return;
+      }
+      if (this.wasOnNavMesh) {
+        const tryX = this.navMesh.sampleAt(nextX, this.pos.z, this.pos.y);
+        if (tryX.inside) {
+          this.pos.x = nextX;
+          this.pos.y = THREE.MathUtils.lerp(this.pos.y, tryX.y, 0.55);
+          return;
+        }
+        const tryZ = this.navMesh.sampleAt(this.pos.x, nextZ, this.pos.y);
+        if (tryZ.inside) {
+          this.pos.z = nextZ;
+          this.pos.y = THREE.MathUtils.lerp(this.pos.y, tryZ.y, 0.55);
+          return;
+        }
+        return;
+      }
+    }
+
+    this.pos.x = nextX;
+    this.pos.z = nextZ;
+    const hitY = this.sampleFloor(nextX, this.pos.y, nextZ);
+    if (hitY !== null && Math.abs(hitY - this.pos.y) <= 2.2) {
+      this.pos.y = THREE.MathUtils.lerp(this.pos.y, hitY, 0.55);
+    }
+  }
+
+  public syncTransform(): void {
+    if (this.fallbackRig) {
+      this.fallbackRig.group.position.copy(this.pos);
+      this.fallbackRig.group.rotation.y = this.rotY;
+      this.fallbackRig.group.scale.setScalar(this.scale);
+    }
+    if (this.gltfHandle) {
+      this.gltfHandle.group.position.copy(this.pos);
+      this.gltfHandle.group.rotation.y = this.rotY;
+      this.gltfHandle.group.scale.setScalar(this.scale);
+    }
+    if (this.pointLight) {
+      this.pointLight.position.set(
+        this.pos.x + Math.sin(this.rotY) * 0.37,
+        this.pos.y + 1.38,
+        this.pos.z + Math.cos(this.rotY) * 0.37
+      );
+    }
+  }
+
+  public update(
+    dt: number,
+    elapsed: number,
+    sceneDef: SceneDef,
+    cameraYaw: number
+  ): { moved: boolean; yawDelta: number } {
+    let yawDelta = 0;
+    if (this.keysPressed.has('q')) yawDelta -= dt * 1.65;
+    if (this.keysPressed.has('e')) yawDelta += dt * 1.65;
+
+    let moveX = this.virtualInput.x;
+    let moveZ = this.virtualInput.y;
+    if (this.keysPressed.has('w') || this.keysPressed.has('arrowup')) moveZ -= 1;
+    if (this.keysPressed.has('s') || this.keysPressed.has('arrowdown')) moveZ += 1;
+    if (this.keysPressed.has('a') || this.keysPressed.has('arrowleft')) moveX -= 1;
+    if (this.keysPressed.has('d') || this.keysPressed.has('arrowright')) moveX += 1;
+
+    const sprinting = this.keysPressed.has('shift');
+    const speed = this.baseSpeed * (sprinting ? 1.42 : 1.0);
+    let moving = false;
+
+    if (Math.abs(moveX) > 0.05 || Math.abs(moveZ) > 0.05) {
+      if (this.waypoints.length > 0) {
+        this.waypoints = [];
+        this.refreshPathVisual();
+      }
+      const len = Math.hypot(moveX, moveZ);
+      const nx = moveX / len;
+      const nz = moveZ / len;
+      const cos = Math.cos(cameraYaw);
+      const sin = Math.sin(cameraYaw);
+      const wx = nx * cos + nz * sin;
+      const wz = -nx * sin + nz * cos;
+      this.tryMoveXZ(this.pos.x + wx * speed * dt, this.pos.z + wz * speed * dt);
+      this.targetRotY = Math.atan2(wx, wz);
+      moving = true;
+    } else if (this.waypoints.length > 0) {
+      const wp = this.waypoints[0];
+      const dx = wp.x - this.pos.x;
+      const dz = wp.z - this.pos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 0.28) {
+        const step = Math.min(dist, speed * dt);
+        this.tryMoveXZ(this.pos.x + (dx / dist) * step, this.pos.z + (dz / dist) * step);
+        this.targetRotY = Math.atan2(dx, dz);
+        moving = true;
+      } else {
+        this.waypoints.shift();
+        this.refreshPathVisual();
+        if (this.waypoints.length > 0) moving = true;
+      }
+    }
+
+    const angleDiff = Math.atan2(
+      Math.sin(this.targetRotY - this.rotY),
+      Math.cos(this.targetRotY - this.rotY)
+    );
+    this.rotY += angleDiff * Math.min(1, dt * 15);
+
+    // Clamp only procedural custom scenes without exported geometry
+    if (!sceneDef.sceneGltfUrl) {
+      const half = (sceneDef.groundSize || 64) * 0.47;
+      this.pos.x = Math.max(-half, Math.min(half, this.pos.x));
+      this.pos.z = Math.max(-half, Math.min(half, this.pos.z));
+    }
+
+    this.syncTransform();
+
+    if (this.destRing && this.destRing.visible) {
+      const pulse = 1 + Math.sin(elapsed * 6) * 0.14;
+      this.destRing.scale.setScalar(pulse);
+    }
+
+    if (moving) {
+      this.bigMapIdleTimer = 0;
+      this.playingBigMapIdle = false;
+      this.gltfHandle?.play(sprinting ? 'run' : 'walk');
+      if (this.fallbackRig) {
+        const swing = Math.sin(elapsed * (sprinting ? 14 : 11)) * 0.6;
+        this.fallbackRig.leftLeg.rotation.x = swing;
+        this.fallbackRig.rightLeg.rotation.x = -swing;
+        this.fallbackRig.leftArm.rotation.x = -swing * 0.7;
+        this.fallbackRig.rightArm.rotation.x = swing * 0.7;
+      }
+    } else {
+      if (sceneDef.isWorldMap && !this.playingBigMapIdle && this.gltfHandle) {
+        this.bigMapIdleTimer += dt;
+        if (this.bigMapIdleTimer > 7.0) {
+          this.bigMapIdleTimer = 0;
+          this.playingBigMapIdle = true;
+          const variant = Math.random() < 0.5 ? 'bigmap_idle1' : 'bigmap_idle2';
+          this.gltfHandle.play(variant, true, () => {
+            this.playingBigMapIdle = false;
+            this.gltfHandle?.play('idle');
+          });
+        }
+      }
+      if (!this.playingBigMapIdle) {
+        this.gltfHandle?.play('idle');
+      }
+      if (this.fallbackRig) {
+        this.fallbackRig.leftLeg.rotation.x *= 0.85;
+        this.fallbackRig.rightLeg.rotation.x *= 0.85;
+        this.fallbackRig.leftArm.rotation.x *= 0.85;
+        this.fallbackRig.rightArm.rotation.x *= 0.85;
+      }
+    }
+
+    this.gltfHandle?.update(dt);
+    return { moved: moving, yawDelta };
+  }
+}
