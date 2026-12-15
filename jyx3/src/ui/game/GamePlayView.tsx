@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Hammer } from 'lucide-react';
 import { getJyx2UiUrl } from '../../assets/jyx2Assets';
 import {
+  getActionTargetableCells,
   getAffectedCells,
   getActiveUnit,
   getCastableTargets,
@@ -29,7 +30,7 @@ interface FloatingPopup {
   x: number;
   y: number;
   text: string;
-  tone: 'damage' | 'heal' | 'poison' | 'info';
+  tone: 'damage' | 'heal' | 'poison' | 'info' | 'skill';
 }
 
 export const GamePlayView: React.FC = () => {
@@ -47,6 +48,7 @@ export const GamePlayView: React.FC = () => {
     cutsceneWaitActive,
     cutsceneQueue,
     battleUi,
+    battleSpeed,
     pendingVfx,
     lastMovePath,
     graphicsQuality,
@@ -87,6 +89,8 @@ export const GamePlayView: React.FC = () => {
     loading: false,
   });
   const wasInBattleRef = useRef(false);
+  const lastVfxKeyRef = useRef<number>(0);
+  const lastPopupSigRef = useRef<string>('');
 
   const handleBattleCancelOrUndo = () => {
     const st = useGameStore.getState();
@@ -94,6 +98,7 @@ export const GamePlayView: React.FC = () => {
     const active = getActiveUnit(st.battle);
     if (!active || active.team !== 'player' || st.autoBattle || active.hasActed) return;
     if (
+      st.battleUi.mode === 'skill' ||
       st.battleUi.mode === 'item' ||
       st.battleUi.mode === 'use_poison' ||
       st.battleUi.mode === 'heal' ||
@@ -102,8 +107,6 @@ export const GamePlayView: React.FC = () => {
       st.setBattleMode({ mode: active.hasMoved ? 'idle' : 'move' });
     } else if (active.hasMoved) {
       st.performBattleUndoMove();
-    } else if (st.battleUi.mode === 'skill') {
-      st.setBattleMode({ mode: 'move' });
     }
   };
 
@@ -183,6 +186,10 @@ export const GamePlayView: React.FC = () => {
     rendererRef.current?.setViewportMode(viewportMode);
   }, [viewportMode]);
 
+  useEffect(() => {
+    rendererRef.current?.setBattleSpeed(battleSpeed);
+  }, [battleSpeed]);
+
   // Block background 3D exploration input while any modal, dialogue, shop, ending, or event runs
   useEffect(() => {
     const blocked = Boolean(
@@ -231,6 +238,9 @@ export const GamePlayView: React.FC = () => {
         if (e.key === 'Escape') {
           e.preventDefault();
           handleBattleCancelOrUndo();
+        } else if (e.key === ' ' || e.key === 'Home') {
+          e.preventDefault();
+          rendererRef.current?.recenterBattleCamera();
         }
         return;
       }
@@ -383,9 +393,16 @@ export const GamePlayView: React.FC = () => {
           battleUi.mode === 'depoison') &&
         !active.hasActed
       ) {
-        castable = battle.units
-          .filter((u) => u.alive)
-          .map((u) => ({ col: u.col, row: u.row }));
+        castable = getActionTargetableCells(
+          battle,
+          active.unitId,
+          battleUi.mode,
+          battleUi.selectedItemId,
+          activeMod
+        );
+        if (hoverCell && castable.some((c) => c.col === hoverCell.col && c.row === hoverCell.row)) {
+          affected = [hoverCell];
+        }
       }
     }
 
@@ -402,8 +419,16 @@ export const GamePlayView: React.FC = () => {
 
   useEffect(() => {
     const renderer = rendererRef.current;
-    if (!renderer || !battle) return;
-    if (pendingVfx) {
+    if (!renderer || !battle) {
+      lastVfxKeyRef.current = 0;
+      lastPopupSigRef.current = '';
+      return;
+    }
+
+    let impactDelay = 0;
+    if (pendingVfx && pendingVfx.key !== lastVfxKeyRef.current) {
+      lastVfxKeyRef.current = pendingVfx.key;
+      impactDelay = pendingVfx.impactDelayMs ?? 0;
       renderer.playSkillVfx({
         style: pendingVfx.style,
         category: pendingVfx.category,
@@ -411,28 +436,58 @@ export const GamePlayView: React.FC = () => {
         cells: pendingVfx.cells,
         attackerUnitId: pendingVfx.attackerUnitId,
       });
-    }
-    if (battle.lastPopups.length > 0) {
-      const projected: FloatingPopup[] = [];
-      for (const p of battle.lastPopups) {
-        const sc = renderer.projectGridCell({ col: p.col, row: p.row });
+
+      if (pendingVfx.skillName && pendingVfx.fromCell) {
+        const sc = renderer.projectGridCell(pendingVfx.fromCell);
         if (sc) {
-          projected.push({
-            id: p.id,
+          const calloutId = `skill_${pendingVfx.key}`;
+          const callout: FloatingPopup = {
+            id: calloutId,
             x: sc.x,
-            y: sc.y,
-            text: p.text,
-            tone: p.tone,
-          });
+            y: sc.y - 30,
+            text: `【${pendingVfx.skillName}】`,
+            tone: 'skill',
+          };
+          setPopups((prev) => [...prev, callout]);
+          setTimeout(() => {
+            setPopups((prev) => prev.filter((item) => item.id !== calloutId));
+          }, 1150);
         }
       }
-      if (projected.length > 0) {
-        setPopups((prev) => [...prev, ...projected]);
-        setTimeout(() => {
-          setPopups((prev) =>
-            prev.filter((item) => !projected.some((p) => p.id === item.id))
-          );
-        }, 1150);
+    }
+
+    const popupSig = battle.lastPopups.map((p) => p.id).join(',');
+    if (battle.lastPopups.length > 0 && popupSig !== lastPopupSigRef.current) {
+      lastPopupSigRef.current = popupSig;
+      const items = battle.lastPopups;
+      const spawnPopups = () => {
+        const projected: FloatingPopup[] = [];
+        for (const p of items) {
+          const sc = renderer.projectGridCell({ col: p.col, row: p.row });
+          if (sc) {
+            projected.push({
+              id: p.id,
+              x: sc.x,
+              y: sc.y,
+              text: p.text,
+              tone: p.tone,
+            });
+          }
+        }
+        if (projected.length > 0) {
+          setPopups((prev) => [...prev, ...projected]);
+          setTimeout(() => {
+            setPopups((prev) =>
+              prev.filter((item) => !projected.some((p) => p.id === item.id))
+            );
+          }, 1180);
+        }
+      };
+
+      if (impactDelay > 0) {
+        setTimeout(spawnPopups, impactDelay);
+      } else {
+        spawnPopups();
       }
     }
   }, [pendingVfx, battle]);
@@ -494,12 +549,19 @@ export const GamePlayView: React.FC = () => {
                     backgroundImage: `url(${getJyx2UiUrl('Common/image-progressback.png')})`,
                     backgroundSize: '100% 100%',
                   }}
-                  className="h-1.5 w-12 p-[1px]"
+                  className="h-2 w-14 p-[1px] shadow-[0_1px_3px_rgba(0,0,0,0.9)]"
                 >
                   <div
                     style={{
                       width: `${Math.max(0, Math.min(100, Math.round((lbl.hpPct ?? 1) * 100)))}%`,
-                      backgroundColor: lbl.team === 'player' ? '#65FF12' : '#EE2616',
+                      backgroundColor:
+                        (lbl.poison ?? 0) > 0
+                          ? lbl.team === 'player'
+                            ? '#22D3EE'
+                            : '#D800BD'
+                          : lbl.team === 'player'
+                            ? '#4ADE80'
+                            : '#EE2616',
                     }}
                     className="h-full transition-all duration-200"
                   />
@@ -516,13 +578,20 @@ export const GamePlayView: React.FC = () => {
         {popups.map((p) => (
           <div
             key={p.id}
-            style={{ left: p.x, top: p.y }}
-            className={`animate-float-up jyx2-font absolute text-xl font-bold ${
-              p.tone === 'heal'
-                ? 'text-emerald-300'
-                : p.tone === 'poison'
-                  ? 'text-purple-300'
-                  : 'text-red-400'
+            style={{
+              left: p.x,
+              top: p.y,
+              textShadow:
+                '0 2px 3px rgba(0,0,0,0.98), 0 -1px 2px rgba(0,0,0,0.95), -1px 0 2px rgba(0,0,0,0.95), 1px 0 2px rgba(0,0,0,0.95)',
+            }}
+            className={`animate-float-up jyx2-font absolute -translate-x-1/2 font-bold tracking-wide whitespace-nowrap ${
+              p.tone === 'skill'
+                ? 'rounded border border-amber-400/50 bg-black/75 px-2 py-0.5 text-sm text-[#FFDB00]'
+                : p.tone === 'heal'
+                  ? 'text-xl text-emerald-300'
+                  : p.tone === 'poison'
+                    ? 'text-xl text-purple-300'
+                    : 'text-2xl text-white'
             }`}
           >
             {p.text}
@@ -682,7 +751,11 @@ export const GamePlayView: React.FC = () => {
       )}
 
       {battle && (
-        <BattleHUD hoverCell={hoverCell} onCancelOrUndo={handleBattleCancelOrUndo} />
+        <BattleHUD
+          hoverCell={hoverCell}
+          onCancelOrUndo={handleBattleCancelOrUndo}
+          onFocusUnit={(uid) => rendererRef.current?.focusBattleUnit(uid)}
+        />
       )}
 
       {/* Cutscene Wait Skip Overlay (allows instant click/Space skip during Timeline pauses) */}

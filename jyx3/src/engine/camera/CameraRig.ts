@@ -35,9 +35,10 @@ export class CameraRig {
   private battleFocus = new THREE.Vector3();
   private battleSmoothFocus = new THREE.Vector3();
   private battleAutoTarget: THREE.Vector3 | null = null;
-  private battleYaw = 0;
-  private battlePitch = 0.78;
-  private battleDist = 23.5;
+  private battleLockedToUnit = true;
+  private battleYaw = Math.atan2(-7, 8);
+  private battlePitch = Math.atan2(10, Math.hypot(-7, 8));
+  private battleDist = Math.hypot(-7, 10, 8);
 
   private shakeTimer = 0;
   private shakeDuration = 0.25;
@@ -129,19 +130,51 @@ export class CameraRig {
     this.snapExplore(opts.targetPos, opts.playerRotY ?? 0);
   }
 
-  public configureBattle(center: THREE.Vector3): void {
+  public configureBattle(
+    center: THREE.Vector3,
+    metaCamera?: { offset?: { x: number; y: number; z: number }; fov?: number }
+  ): void {
+    const off = metaCamera?.offset ?? { x: -7, y: 10, z: 8 };
+    const horiz = Math.hypot(off.x, off.z);
     this.battleFocus.copy(center);
     this.battleSmoothFocus.copy(center);
     this.battleAutoTarget = null;
-    this.battleYaw = 0.14;
-    this.battlePitch = 0.76;
-    this.battleDist = 23.5;
-    this.camera.fov = 48;
+    this.battleLockedToUnit = true;
+    this.battleYaw = Math.atan2(off.x, off.z);
+    this.battlePitch = Math.atan2(off.y, Math.max(0.01, horiz));
+    this.battleDist = Math.max(8, Math.hypot(horiz, off.y));
+    this.camera.fov =
+      metaCamera?.fov && metaCamera.fov > 20 ? metaCamera.fov : 50;
     this.camera.updateProjectionMatrix();
     this.applyBattleTransform();
   }
 
-  public setBattleFocusTarget(worldPos: THREE.Vector3): void {
+  public updateBattleFraming(
+    metaCamera?: { offset?: { x: number; y: number; z: number }; fov?: number }
+  ): void {
+    const off = metaCamera?.offset ?? { x: -7, y: 10, z: 8 };
+    const horiz = Math.hypot(off.x, off.z);
+    this.battleYaw = Math.atan2(off.x, off.z);
+    this.battlePitch = Math.atan2(off.y, Math.max(0.01, horiz));
+    this.battleDist = Math.max(8, Math.hypot(horiz, off.y));
+    this.camera.fov =
+      metaCamera?.fov && metaCamera.fov > 20 ? metaCamera.fov : 50;
+    this.camera.updateProjectionMatrix();
+    this.applyBattleTransform();
+  }
+
+  public setBattleFocusTarget(worldPos: THREE.Vector3, lock = true): void {
+    this.battleAutoTarget = worldPos.clone();
+    if (lock) this.battleLockedToUnit = true;
+  }
+
+  public recenterBattle(worldPos: THREE.Vector3): void {
+    this.battleLockedToUnit = true;
+    this.battleAutoTarget = worldPos.clone();
+  }
+
+  public followBattleUnit(worldPos: THREE.Vector3): void {
+    if (!this.battleLockedToUnit) return;
     this.battleAutoTarget = worldPos.clone();
   }
 
@@ -234,8 +267,8 @@ export class CameraRig {
         this.targetSceneYaw -= dx * 0.0065;
       }
     } else if (mode === 'battle') {
-      this.battleYaw -= dx * 0.005;
-      this.battlePitch = Math.max(0.52, Math.min(1.16, this.battlePitch + dy * 0.0035));
+      this.battleYaw -= dx * 0.0055;
+      this.battlePitch = Math.max(0.42, Math.min(1.18, this.battlePitch + dy * 0.0035));
     }
   }
 
@@ -250,12 +283,13 @@ export class CameraRig {
         this.targetZoomScale = Math.max(0.65, Math.min(1.55, this.targetZoomScale + Math.sign(deltaY) * 0.08));
       }
     } else if (mode === 'battle') {
-      this.battleDist = Math.max(12, Math.min(42, this.battleDist + step));
+      this.battleDist = Math.max(7.5, Math.min(24, this.battleDist + step));
     }
   }
 
   public panBattle(dx: number, dz: number): void {
     this.battleAutoTarget = null;
+    this.battleLockedToUnit = false;
     const cos = Math.cos(this.battleYaw);
     const sin = Math.sin(this.battleYaw);
     this.battleFocus.x += dx * cos + dz * sin;
@@ -264,7 +298,7 @@ export class CameraRig {
 
   public focusBattleSlightly(worldPos: THREE.Vector3): void {
     this.battleAutoTarget = null;
-    this.battleFocus.lerp(worldPos, 0.22);
+    this.battleFocus.lerp(worldPos, 0.25);
   }
 
   public shake(strength = 0.28, duration = 0.24): void {
@@ -324,6 +358,9 @@ export class CameraRig {
   private applyBattleTransform(): void {
     const horiz = Math.cos(this.battlePitch) * this.battleDist;
     const vert = Math.sin(this.battlePitch) * this.battleDist;
+    this.yaw = this.battleYaw;
+    this.elevation = this.battlePitch;
+    this.distance = this.battleDist;
     this.camera.position.set(
       this.battleSmoothFocus.x + Math.sin(this.battleYaw) * horiz,
       this.battleSmoothFocus.y + vert,
@@ -331,7 +368,7 @@ export class CameraRig {
     );
     this.camera.lookAt(
       this.battleSmoothFocus.x,
-      this.battleSmoothFocus.y + 0.6,
+      this.battleSmoothFocus.y + 0.85,
       this.battleSmoothFocus.z
     );
   }

@@ -807,14 +807,28 @@ export class WuxiaEngine {
   public setBattleSceneAssets(gltfUrl?: string, metaUrl?: string): Promise<void> {
     return this.battleStage.setBattleSceneAssets(gltfUrl, metaUrl, {
       onLoading: this.callbacks.onSceneLoading,
-      onConfigureLighting: (meta) => {
+      onConfigureLighting: (meta, center) => {
         if (meta) {
           this.env.applySceneAtmosphere(this.currentSceneDef?.theme ?? 'village', {
             sceneMeta: meta,
+            center,
           });
+          this.env.followFocusPoint(center);
         }
       },
     });
+  }
+
+  public setBattleSpeed(speed: 1 | 2): void {
+    this.battleStage.setBattleSpeed(speed);
+  }
+
+  public recenterBattleCamera(): void {
+    this.battleStage.recenterActiveUnit();
+  }
+
+  public focusBattleUnit(unitId: string): void {
+    this.battleStage.focusUnitById(unitId);
   }
 
   public syncBattle(state: BattleState | null, overlay?: BattleGridOverlayState): void {
@@ -1237,9 +1251,17 @@ export class WuxiaEngine {
           this.checkProximity();
         }
       } else if (this.mode === 'battle') {
-        const axes = this.inputBlocked ? { x: 0, z: 0 } : this.player.getMoveAxes();
-        if (Math.abs(axes.x) > 0.05 || Math.abs(axes.z) > 0.05) {
-          this.cameraRig.panBattle(axes.x * dt * 16, axes.z * dt * 16);
+        if (!this.inputBlocked) {
+          if (this.rotateKeys.has('q')) {
+            this.cameraRig.orbitDrag('battle', -dt * 320, 0);
+          }
+          if (this.rotateKeys.has('e')) {
+            this.cameraRig.orbitDrag('battle', dt * 320, 0);
+          }
+          const axes = this.player.getMoveAxes();
+          if (Math.abs(axes.x) > 0.05 || Math.abs(axes.z) > 0.05) {
+            this.cameraRig.panBattle(axes.x * dt * 16, axes.z * dt * 16);
+          }
         }
         this.battleStage.update(dt, elapsed);
         this.cameraRig.updateBattle(dt);

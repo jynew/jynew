@@ -119,10 +119,11 @@ body,
   border-image-slice: 27 25 27 25 fill;
   border-image-width: 16px;
   border-image-repeat: stretch;
-  background-color: transparent;
-  color: #ff9610;
+  background-color: rgba(12, 13, 18, 0.56);
+  background-clip: padding-box;
+  color: #ffb024;
   font-family: 'Jyx2Font', 'LXGW WenKai', 'KaiTi', 'STKaiti', 'Microsoft YaHei', sans-serif;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
   transition: filter 120ms ease, transform 120ms ease;
   cursor: pointer;
 }

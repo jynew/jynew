@@ -7,6 +7,7 @@ import {
 import {
   estimateSkillDamage,
   getActiveUnit,
+  getSkillParamsForLevel,
   getUnitAt,
   type GridCoord,
 } from '../../core/battle/battleEngine';
@@ -46,9 +47,11 @@ const SkillSpriteIcon: React.FC<{ category: SkillCategory }> = ({ category }) =>
 export const BattleHUD: React.FC<{
   hoverCell?: GridCoord | null;
   onCancelOrUndo?: () => void;
-}> = ({ hoverCell = null, onCancelOrUndo }) => {
+  onFocusUnit?: (unitId: string) => void;
+}> = ({ hoverCell = null, onCancelOrUndo, onFocusUnit }) => {
   const {
     battle,
+    battleBanner,
     battleUi,
     autoBattle,
     battleSpeed,
@@ -67,6 +70,7 @@ export const BattleHUD: React.FC<{
   const [showItemsTray, setShowItemsTray] = useState(false);
   const [hoveredSkillId, setHoveredSkillId] = useState<string | null>(null);
   const [confirmSurrender, setConfirmSurrender] = useState(false);
+  const [logExpanded, setLogExpanded] = useState(false);
 
   if (!battle || !runtime) return null;
 
@@ -120,9 +124,41 @@ export const BattleHUD: React.FC<{
     return def && (def.type === 'consumable' || def.type === 'hidden_weapon');
   });
 
+  const hpRatio = active ? active.role.hp / Math.max(1, active.role.maxHp) : 1;
+  const hpColor =
+    hpRatio >= 0.6 ? '#65FF12' : hpRatio >= 0.25 ? '#FACC15' : '#F87171';
+  const mpColor =
+    active?.role.mpType === 'yin'
+      ? '#C084FC'
+      : active?.role.mpType === 'yang'
+        ? '#FACC15'
+        : '#FFFFFF';
+
+  const aimingLabel =
+    battleUi.mode === 'skill' && selectedSkillDef
+      ? `正在瞄准【${selectedSkillDef.name}】· 左键确认施展 · 右键/ESC取消`
+      : battleUi.mode === 'item' && battleUi.selectedItemId
+        ? `正在瞄准暗器【${activeMod.items.find((i) => i.id === battleUi.selectedItemId)?.name ?? '暗器'}】· 左键投掷 · 右键/ESC取消`
+        : battleUi.mode === 'use_poison'
+          ? '选择4格内敌方目标施毒 · 左键确认 · 右键/ESC取消'
+          : battleUi.mode === 'heal'
+            ? '选择3格内友方目标疗伤 · 左键确认 · 右键/ESC取消'
+            : battleUi.mode === 'depoison'
+              ? '选择3格内友方目标解毒 · 左键确认 · 右键/ESC取消'
+              : null;
+
   return (
     <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between">
-      {/* Top Row: Surrender (Left) | Turn Order (Center) | AutoBattle (Right) */}
+      {/* 1:1 CommonTipsUIPanel "战斗开始" center-top banner */}
+      {battleBanner && (
+        <div className="pointer-events-none fixed inset-x-0 top-24 z-40 flex justify-center">
+          <div className="jyx2-frame jyx2-font px-10 py-2 text-2xl tracking-[0.25em] text-[#FFDB00] shadow-2xl">
+            {battleBanner}
+          </div>
+        </div>
+      )}
+
+      {/* Top Row: Surrender (Left) | Turn Order (Center) | Speed+AutoBattle (Right) */}
       <div className="flex items-start justify-between gap-2 p-2.5">
         <div className="pointer-events-auto flex items-center gap-2">
           {battle.canRetreat && battle.status === 'ongoing' && (
@@ -138,38 +174,48 @@ export const BattleHUD: React.FC<{
           </div>
         </div>
 
-        {/* Turn Order Strip (1:1 BattleActionOrderPanel.prefab: 120x120 HeadItem + 轻功XX badge) */}
-        <div className="pointer-events-auto hidden max-w-2xl items-center gap-1.5 overflow-x-auto px-2 py-0.5 md:flex">
+        {/* Turn Order Strip (1:1 BattleActionOrderPanel.prefab: HeadItem + 轻功:XX badge, clickable to focus camera) */}
+        <div className="pointer-events-auto hidden max-w-2xl items-center gap-2 overflow-x-auto px-3 py-1 md:flex">
           {battle.turnOrder.map((uid, idx) => {
             const u = battle.units.find((x) => x.unitId === uid);
             if (!u || !u.alive) return null;
             const isCur = idx === battle.activeUnitIndex;
             return (
-              <div
+              <button
                 key={uid}
-                className={`relative h-14 w-14 shrink-0 overflow-hidden bg-black/75 ${
-                  isCur ? 'jyx2-frame-active' : 'jyx2-frame-sm'
+                type="button"
+                title={`${u.role.name}（轻功:${u.role.qinggong}）`}
+                onClick={() => onFocusUnit?.(uid)}
+                className={`block h-16 w-16 shrink-0 bg-black/80 p-0 transition-transform hover:brightness-110 ${
+                  isCur ? 'jyx2-frame-active scale-110' : 'jyx2-frame-sm'
                 }`}
               >
-                <img
-                  src={getPortraitUrl(u.role.portraitId, u.role.name, headPrefix)}
-                  onError={(e) => {
-                    (e.currentTarget as HTMLImageElement).src = getFallbackPortraitUrl(
-                      u.role.portraitId,
-                      u.role.name
-                    );
-                  }}
-                  alt={u.role.name}
-                  className="h-full w-full object-cover"
-                />
-                <span
-                  className={`jyx2-font absolute inset-x-0 bottom-0 bg-black/75 text-center text-[10px] leading-tight ${
-                    isCur ? 'text-[#FF9610]' : u.team === 'player' ? 'text-sky-200' : 'text-red-300'
-                  }`}
-                >
-                  轻功{u.role.qinggong}
-                </span>
-              </div>
+                <div className="relative h-full w-full overflow-hidden">
+                  <img
+                    src={getPortraitUrl(u.role.portraitId, u.role.name, headPrefix)}
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).src = getFallbackPortraitUrl(
+                        u.role.portraitId,
+                        u.role.name
+                      );
+                    }}
+                    alt={u.role.name}
+                    className="h-full w-full object-cover"
+                  />
+                  <span
+                    className={`absolute inset-x-0 top-0 h-[3px] ${
+                      u.team === 'player' ? 'bg-emerald-400' : 'bg-red-500'
+                    }`}
+                  />
+                  <span
+                    className={`jyx2-font absolute inset-x-0 bottom-0 whitespace-nowrap bg-black/85 px-0.5 text-center text-[10px] leading-[14px] ${
+                      isCur ? 'text-[#FF9610]' : u.team === 'player' ? 'text-sky-200' : 'text-red-300'
+                    }`}
+                  >
+                    轻功:{u.role.qinggong}
+                  </span>
+                </div>
+              </button>
             );
           })}
         </div>
@@ -200,7 +246,7 @@ export const BattleHUD: React.FC<{
 
       {/* Middle Row: CurrentRole (Left) | Hovered Target Preview + RightActions (Right) */}
       <div className="flex flex-1 items-center justify-between px-2.5">
-        {/* Left: CurrentRole matching BattleMainUIPanel.prefab */}
+        {/* Left: CurrentRole matching BattleMainUIPanel.prefab + BattleMainUIPanel.cs */}
         <div className="flex flex-col gap-2">
           {active && (
             <div className="pointer-events-auto jyx2-frame flex w-40 flex-col items-center px-3 py-3 sm:w-48">
@@ -224,11 +270,25 @@ export const BattleHUD: React.FC<{
               <div className="jyx2-font mt-1 w-full space-y-0.5 text-sm leading-snug text-white">
                 <div>体力 {active.role.tili}/100</div>
                 <div>
-                  生命 {active.role.hp}/{active.role.maxHp}
+                  生命 <span style={{ color: hpColor }}>{active.role.hp}</span>/
+                  <span className="text-stone-200">{active.role.maxHp}</span>
                 </div>
                 <div>
-                  内力 {active.role.mp}/{active.role.maxMp}
+                  内力{' '}
+                  <span style={{ color: mpColor }}>
+                    {active.role.mp}/{active.role.maxMp}
+                  </span>
                 </div>
+                {(active.role.hurt > 0 || active.role.poison > 0) && (
+                  <div className="flex gap-2 pt-0.5 text-xs">
+                    {active.role.hurt > 0 && (
+                      <span className="text-amber-300">内伤{active.role.hurt}</span>
+                    )}
+                    {active.role.poison > 0 && (
+                      <span className="text-purple-300">中毒{active.role.poison}</span>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -269,18 +329,19 @@ export const BattleHUD: React.FC<{
         {/* Right: Vertical RightActions matching BattleActionUIPanel.prefab */}
         {isPlayerTurn && active && (
           <div className="pointer-events-auto flex flex-col gap-1.5">
-            <button
-              disabled={active.hasMoved}
-              onClick={() => {
-                setShowItemsTray(false);
-                setBattleMode({ mode: 'move' });
-              }}
-              className={`jyx2-font w-32 py-1 text-center text-xl tracking-widest ${
-                battleUi.mode === 'move' ? 'jyx2-frame-active text-[#FFDB00]' : 'jyx2-btn'
-              }`}
-            >
-              {active.hasMoved ? '已移动' : '移动'}
-            </button>
+            {!active.hasMoved && (
+              <button
+                onClick={() => {
+                  setShowItemsTray(false);
+                  setBattleMode({ mode: 'move' });
+                }}
+                className={`jyx2-font w-32 py-1 text-center text-xl tracking-widest ${
+                  battleUi.mode === 'move' ? 'jyx2-frame-active text-[#FFDB00]' : 'jyx2-btn'
+                }`}
+              >
+                移动
+              </button>
+            )}
 
             {!active.hasActed && active.role.usePoison >= 15 && (
               <button
@@ -362,6 +423,7 @@ export const BattleHUD: React.FC<{
                 style={{ color: '#FFFFFF' }}
               >
                 {active.hasMoved &&
+                battleUi.mode !== 'skill' &&
                 battleUi.mode !== 'item' &&
                 battleUi.mode !== 'use_poison' &&
                 battleUi.mode !== 'heal' &&
@@ -374,14 +436,28 @@ export const BattleHUD: React.FC<{
         )}
       </div>
 
-      {/* Bottom: Compact Log + Item Tray + 1:1 ui-frame-statusbar Skills Bar */}
+      {/* Bottom: Compact Collapsible Log + Item Tray + BlockNotice Aiming Hint + ui-frame-statusbar Skills Bar */}
       <div className="flex flex-col gap-1.5">
         <div className="flex items-end justify-between gap-3 px-2.5">
-          {/* Compact Combat Log */}
-          <div className="pointer-events-auto jyx2-frame-sm max-h-24 w-72 overflow-y-auto px-3 py-1.5 text-xs leading-relaxed text-stone-200">
-            {battle.logs.slice(-5).map((line, i) => (
-              <div key={`${i}_${line.slice(0, 8)}`}>• {line}</div>
-            ))}
+          {/* Compact Collapsible Combat Log */}
+          <div className="pointer-events-auto jyx2-frame-sm w-64 px-2.5 py-1 text-xs leading-snug text-stone-200 sm:w-72">
+            <div className="flex items-center justify-between text-[11px] text-amber-300/90">
+              <span className="jyx2-font">战报</span>
+              <button
+                type="button"
+                onClick={() => setLogExpanded((v) => !v)}
+                className="text-stone-300 hover:text-white"
+              >
+                {logExpanded ? '收起' : '展开'}
+              </button>
+            </div>
+            <div className={logExpanded ? 'mt-0.5 max-h-28 overflow-y-auto' : 'mt-0.5 max-h-10 overflow-hidden'}>
+              {(logExpanded ? battle.logs.slice(-10) : battle.logs.slice(-2)).map((line, i) => (
+                <div key={`${i}_${line.slice(0, 8)}`} className="truncate">
+                  • {line}
+                </div>
+              ))}
+            </div>
           </div>
 
           {/* Toggleable Battle Item Picker */}
@@ -415,18 +491,24 @@ export const BattleHUD: React.FC<{
           )}
         </div>
 
-        {/* Hovered Skill Tooltip */}
-        {isPlayerTurn && hoveredSkillId && (() => {
+        {/* Hovered Skill Tooltip or 1:1 BlockNotice Targeting Hint */}
+        {isPlayerTurn && (hoveredSkillId ? (() => {
           const skDef = activeMod.skills.find((s) => s.id === hoveredSkillId);
           const learned = active?.role.skills.find((s) => s.skillId === hoveredSkillId);
           if (!skDef) return null;
+          const lv = learned?.level ?? 1;
+          const params = getSkillParamsForLevel(skDef, lv);
           return (
             <div className="pointer-events-none mx-auto jyx2-frame-sm jyx2-font px-4 py-1 text-sm text-stone-100">
-              <span className="text-[#FF9610]">{skDef.name}</span> · Lv{learned?.level ?? 1} · 内力
-              {skDef.mpCost} · 体力{skDef.tiliCost} · 射程{skDef.castRange} · 威力{skDef.basePower}
+              <span className="text-[#FF9610]">{skDef.name}</span> · Lv{lv} · 内力
+              {skDef.mpCost} · 体力{skDef.tiliCost} · 射程{params.castRange} · 威力{params.power}
             </div>
           );
-        })()}
+        })() : aimingLabel ? (
+          <div className="pointer-events-none mx-auto jyx2-frame-sm jyx2-font px-4 py-1 text-sm text-[#FFDB00]">
+            {aimingLabel}
+          </div>
+        ) : null)}
 
         {/* Full-width bottom Skills Strip (1:1 ui-frame-statusbar.png) */}
         {isPlayerTurn && active && (

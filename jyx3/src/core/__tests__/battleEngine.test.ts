@@ -2,14 +2,21 @@ import { describe, expect, it } from 'vitest';
 import { SAMPLE_MOD } from '../../data/sampleMod';
 import {
   advanceTurn,
+  buildGridFromBattleMeta,
   computeBestAIAction,
+  computeFacingRotY,
   createBattleState,
   deferTurnWait,
   executeMove,
   executeSkill,
+  getActionTargetableCells,
   getActiveUnit,
   getAffectedCells,
+  getCastableTargets,
+  getMovePoints,
   getReachableCells,
+  gridToWorld,
+  isCellBlocked,
   revertMove,
 } from '../battle/battleEngine';
 import { createRoleInstance } from '../rpg/roleLogic';
@@ -107,5 +114,126 @@ describe('battleEngine tactical grid & combat', () => {
     expect(waited.deferred).toBe(true);
     expect(waited.state.turnOrder[waited.state.turnOrder.length - 1]).toBe(first.unitId);
     expect(getActiveUnit(waited.state)?.unitId).not.toBe(first.unitId);
+  });
+
+  it('builds real 1:1 BattleboxDataset grid, world-space facing, and spawn ordering from meta', () => {
+    // Unity->glTF X-mirrored grid fixture (1.0m & 1.5m spacing test)
+    const cells = [
+      { gx: 0, gz: 0, x: 10, y: 2.0, z: -5 },
+      { gx: 1, gz: 0, x: 9, y: 2.0, z: -5 },
+      { gx: 2, gz: 0, x: 8, y: 2.0, z: -5 },
+      { gx: 3, gz: 0, x: 7, y: 2.0, z: -5 },
+      { gx: 4, gz: 0, x: 6, y: 2.0, z: -5 },
+      { gx: 5, gz: 0, x: 5, y: 2.0, z: -5 },
+      { gx: 0, gz: 1, x: 10, y: 2.0, z: -4 },
+      // Missing (1, 1) obstacle hole
+      { gx: 2, gz: 1, x: 8, y: 2.0, z: -4 },
+      { gx: 3, gz: 1, x: 7, y: 2.0, z: -4 },
+      { gx: 4, gz: 1, x: 6, y: 2.0, z: -4 },
+      { gx: 5, gz: 1, x: 5, y: 2.0, z: -4 },
+      { gx: 0, gz: 5, x: 10, y: 2.0, z: 0 },
+      { gx: 5, gz: 5, x: 5, y: 2.0, z: 0 },
+    ];
+    const spawns = [
+      { name: '0_1', x: 9, y: 2.0, z: -5 },
+      { name: '0_0', x: 10, y: 2.0, z: 0 },
+      { name: '1_0', x: 5, y: 2.0, z: -4 },
+      { name: '1_0', x: 5, y: 2.0, z: -4 }, // duplicate ignored
+    ];
+    const grid = buildGridFromBattleMeta({ battleCells: cells, battleSpawns: spawns })!;
+    expect(grid).not.toBeNull();
+    expect(grid.isRealBattlebox).toBe(true);
+    expect(grid.cellSize).toBeCloseTo(1.0, 2);
+    expect(grid.cols).toBe(6);
+    expect(grid.rows).toBe(6);
+    expect(isCellBlocked(grid, { col: 1, row: 1 })).toBe(true);
+    expect(isCellBlocked(grid, { col: 2, row: 1 })).toBe(false);
+    expect(gridToWorld(grid, { col: 0, row: 5 })).toEqual({ x: 10, y: 2.0, z: 0 });
+    expect(grid.playerSpawnOrder).toEqual([
+      { col: 0, row: 5 },
+      { col: 1, row: 0 },
+    ]);
+    expect(grid.enemySpawnOrder).toEqual([{ col: 5, row: 1 }]);
+
+    // World-space X is mirrored vs col, so facing from col=0 (x=10) toward col=5 (x=5) points toward -X (-Math.PI/2)
+    const rot = computeFacingRotY(grid, { col: 0, row: 0 }, { col: 5, row: 0 });
+    expect(rot).toBeCloseTo(-Math.PI / 2, 3);
+
+    const protDef = SAMPLE_MOD.characters.find((c) => c.id === SAMPLE_MOD.protagonistId)!;
+    const enemyDef = SAMPLE_MOD.characters[1] ?? protDef;
+    const state = createBattleState(
+      {
+        id: 'test_real_box',
+        name: '实景测试战',
+        sceneId: SAMPLE_MOD.scenes[1].id,
+        bgmId: '5',
+        canRetreat: true,
+        maxPartySize: 6,
+        enemies: [{ characterId: enemyDef.id }],
+        rewardExp: 50,
+        rewardSilver: 0,
+        rewardItems: [],
+      },
+      [createRoleInstance(protDef)],
+      SAMPLE_MOD,
+      { battleCells: cells, battleSpawns: spawns }
+    );
+    const pUnit = state.units.find((u) => u.team === 'player')!;
+    const eUnit = state.units.find((u) => u.team === 'enemy')!;
+    expect(pUnit.col).toBe(0);
+    expect(pUnit.row).toBe(5);
+    expect(eUnit.col).toBe(5);
+    expect(eUnit.row).toBe(1);
+    expect(pUnit.unitId).not.toBe(eUnit.unitId);
+
+    // Exhausted tili stops movement per RoleInstance.GetMoveAbility()
+    pUnit.role.tili = 4;
+    expect(getMovePoints(pUnit, SAMPLE_MOD)).toBe(0);
+
+    // Action targetable cells restrict heal to allies and poison to enemies in range
+    eUnit.col = 2;
+    eUnit.row = 5;
+    expect(getActionTargetableCells(state, pUnit.unitId, 'use_poison')).toEqual([{ col: 2, row: 5 }]);
+    expect(getActionTargetableCells(state, pUnit.unitId, 'heal')).toEqual([{ col: 0, row: 5 }]);
+  });
+
+  it('allows LINE skills to aim along all cardinal rays within range and skips blocked AOE cells', () => {
+    const grid = SAMPLE_MOD.scenes[1].battleGrid;
+    const lineSkill = SAMPLE_MOD.skills.find((s) => s.coverType === 'LINE')!;
+    const protDef = SAMPLE_MOD.characters.find((c) => c.id === SAMPLE_MOD.protagonistId)!;
+    const unit = {
+      unitId: 'u1',
+      team: 'player' as const,
+      role: createRoleInstance(protDef),
+      col: 4,
+      row: 5,
+      hasMoved: false,
+      hasActed: false,
+      alive: true,
+      facingRotY: 0,
+    };
+    const targets = getCastableTargets(unit, lineSkill, grid, 1);
+    expect(targets.some((c) => c.col === 5 && c.row === 5)).toBe(true);
+    expect(targets.some((c) => c.col === 6 && c.row === 5)).toBe(true);
+    expect(targets.some((c) => c.col === 4 && c.row === 4)).toBe(true);
+    expect(targets.every((c) => c.col === 4 || c.row === 5)).toBe(true);
+
+    // On a real battlebox grid, blocked cells inside an AOE footprint are omitted
+    const realGrid = buildGridFromBattleMeta({
+      battleCells: [
+        { gx: 0, gz: 0, x: 0, y: 0, z: 0 },
+        { gx: 1, gz: 0, x: -1, y: 0, z: 0 },
+        { gx: 0, gz: 1, x: 0, y: 0, z: 1 },
+        { gx: 1, gz: 1, x: -1, y: 0, z: 1 },
+        { gx: 2, gz: 1, x: -2, y: 0, z: 1 },
+        // hole at (2, 0)
+        { gx: 2, gz: 2, x: -2, y: 0, z: 2 },
+        { gx: 3, gz: 3, x: -3, y: 0, z: 3 },
+      ],
+    })!;
+    const rectSkill = SAMPLE_MOD.skills.find((s) => s.coverType === 'RECT')!;
+    const rectCells = getAffectedCells({ col: 0, row: 1 }, { col: 1, row: 1 }, rectSkill, realGrid, 1);
+    expect(rectCells.some((c) => c.col === 2 && c.row === 0)).toBe(false);
+    expect(rectCells.some((c) => c.col === 1 && c.row === 1)).toBe(true);
   });
 });

@@ -306,12 +306,20 @@ export const GridCellTypeSchema = z.enum([
 export type GridCellType = z.infer<typeof GridCellTypeSchema>;
 
 export const BattleGridConfigSchema = z.object({
-  cols: z.number().int().min(6).max(24).default(12),
-  rows: z.number().int().min(6).max(24).default(10),
-  cellSize: z.number().min(1.2).max(4).default(2.2),
+  cols: z.number().int().min(6).max(64).default(12),
+  rows: z.number().int().min(6).max(64).default(10),
+  cellSize: z.number().min(0.5).max(4).default(2.2),
   originX: z.number().default(-12),
   originZ: z.number().default(-10),
   cells: z.record(z.string(), GridCellTypeSchema).default({}),
+  worldCells: z.record(z.string(), Vec3Schema).optional(),
+  isRealBattlebox: z.boolean().optional(),
+  playerSpawnOrder: z
+    .array(z.object({ col: z.number().int(), row: z.number().int() }))
+    .optional(),
+  enemySpawnOrder: z
+    .array(z.object({ col: z.number().int(), row: z.number().int() }))
+    .optional(),
 });
 export type BattleGridConfig = z.infer<typeof BattleGridConfigSchema>;
 
@@ -365,6 +373,7 @@ export const BattleDefSchema = z.object({
   bgmId: z.string().default('5'),
   canRetreat: z.boolean().default(true),
   maxPartySize: z.number().int().min(1).max(6).default(6),
+  teamMates: z.array(z.string()).optional(),
   autoTeamMates: z.array(z.string()).optional(),
   enemies: z.array(BattleEnemySlotSchema).min(1),
   rewardExp: z.number().int().min(0).default(120),

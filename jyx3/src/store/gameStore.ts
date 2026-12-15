@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { audioEngine } from '../assets/audioEngine';
+import { fetchSceneMeta } from '../engine/core/AssetCache';
 import {
   advanceTurn,
   applyBattleVictoryRewards,
@@ -34,7 +35,7 @@ import {
   restParty,
   useItemOnRole,
 } from '../core/rpg/roleLogic';
-import type { ModPackage, SceneDef, SkillCategory } from '../core/schema/modSchema';
+import type { BattleDef, ModPackage, SceneDef, SkillCategory } from '../core/schema/modSchema';
 import type { GameSaveData, InventoryEntry, RoleInstance } from '../core/schema/saveSchema';
 import { SAMPLE_MOD } from '../data/sampleMod';
 import {
@@ -163,10 +164,12 @@ function loadSavedViewportMode(): ViewportMode {
 
 interface PendingVfxPayload {
   style: string;
+  skillName?: string;
   category?: SkillCategory;
   fromCell?: GridCoord;
   cells: GridCoord[];
   attackerUnitId?: string;
+  impactDelayMs?: number;
   key: number;
 }
 
@@ -180,6 +183,7 @@ interface GameStoreState {
   saves: GameSaveData[];
   runtime: GameRuntimeState | null;
   battle: BattleState | null;
+  battleBanner: string | null;
   battleUi: BattleUiMode;
   autoBattle: boolean;
   battleSpeed: 1 | 2;
@@ -304,6 +308,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   saves: [],
   runtime: null,
   battle: null,
+  battleBanner: null,
   battleUi: { mode: 'move' },
   autoBattle: false,
   battleSpeed: 1,
@@ -447,7 +452,22 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       await runEventById(evMatch[1]);
       return true;
     }
-    pushToast('支持指令：tp 28 | event lua:1 | event lua:91 | openall', 'info');
+    const btlMatch = /^battle\s+(\S+)$/i.exec(raw);
+    if (btlMatch) {
+      const targetBattle = get().activeMod.battles.find(
+        (b) => b.id === btlMatch[1] || b.name === btlMatch[1]
+      );
+      if (targetBattle && get().runtime) {
+        void initBattleSession(targetBattle, get, set).then(() => {
+          const curScene = get().getCurrentScene();
+          audioEngine.playBgm(curScene?.bgmId ?? '19');
+        });
+        return true;
+      }
+      pushToast(`未找到战斗：${btlMatch[1]}`, 'warn');
+      return false;
+    }
+    pushToast('支持指令：tp 28 | event lua:1 | battle 0 | openall', 'info');
     return false;
   },
 
@@ -906,18 +926,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           const { activeMod, runtime } = get();
           const bDef = activeMod.battles.find((b) => b.id === String(battleId));
           if (!bDef || !runtime) return false;
-          const bState = createBattleState(bDef, runtime.party, activeMod);
-          audioEngine.playBgm(bDef.bgmId || '5');
-          set({ battle: bState, battleUi: { mode: 'move' }, autoBattle: false });
-
-          const outcome = await new Promise<'victory' | 'defeat' | 'retreated'>((resolve) => {
-            battlePromiseResolver = resolve;
-            const first = getActiveUnit(bState);
-            if (first && first.team === 'enemy') {
-              setTimeout(() => runEnemyTurnLoop(get, set), 600);
-            }
-          });
-
+          const outcome = await initBattleSession(bDef, get, set);
           const curScene = get().getCurrentScene();
           audioEngine.playBgm(curScene?.bgmId ?? '19');
           return outcome === 'victory';
@@ -1518,20 +1527,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         const { activeMod, runtime } = get();
         const battleDef = activeMod.battles.find((b) => b.id === battleId);
         if (!battleDef || !runtime) return 'defeat';
-        const bState = createBattleState(battleDef, runtime.party, activeMod);
-        audioEngine.playBgm(battleDef.bgmId || 'battle');
-        set({ battle: bState, battleUi: { mode: 'move' }, autoBattle: false });
-
-        const outcome = await new Promise<'victory' | 'defeat' | 'retreated'>((resolve) => {
-          battlePromiseResolver = resolve;
-          const first = getActiveUnit(bState);
-          if (first && first.team === 'enemy') {
-            setTimeout(() => runEnemyTurnLoop(get, set), 600);
-          }
-        });
-
+        const outcome = await initBattleSession(battleDef, get, set);
         const scene = get().getCurrentScene();
-        audioEngine.playBgm(scene?.bgmId ?? 'village');
+        audioEngine.playBgm(scene?.bgmId ?? '19');
         return outcome;
       },
       addItem: (itemId, count) => {
@@ -1934,16 +1932,20 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             : 'slash'
     );
     const skillDef = activeMod.skills.find((s) => s.id === skillId);
+    const impactDelayMs = get().battleSpeed === 2 ? 130 : 240;
+    const hadKill = (res.killedUnitIds?.length ?? 0) > 0;
     set({
       battle: res.state,
       battleUi: { mode: 'idle' },
       pendingVfx: res.castVfx
         ? {
             style: res.castVfx.style,
+            skillName: res.castVfx.skillName ?? skillDef?.name,
             category: skillDef?.category,
             fromCell: res.castVfx.from,
             cells: res.castVfx.cells,
             attackerUnitId: active.unitId,
+            impactDelayMs,
             key: Date.now(),
           }
         : null,
@@ -1951,7 +1953,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (res.state.status !== 'ongoing') {
       checkBattleResolution(get, set);
     } else {
-      schedulePostActionAdvance(get, set);
+      schedulePostActionAdvance(get, set, hadKill);
     }
   },
 
@@ -1974,23 +1976,27 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }
     audioEngine.playSfx('heal');
     const itemDef = activeMod.items.find((i) => i.id === itemId);
+    const impactDelayMs = get().battleSpeed === 2 ? 130 : 240;
+    const hadKill = (result.killedUnitIds?.length ?? 0) > 0;
     set({
       battle: result.state,
       runtime: { ...runtime, inventory },
       battleUi: { mode: 'idle' },
       pendingVfx: {
         style: itemDef?.type === 'hidden_weapon' ? 'anqi' : 'golden_heal',
+        skillName: itemDef?.name,
         category: itemDef?.type === 'hidden_weapon' ? 'anqi' : 'heal',
         fromCell: { col: active.col, row: active.row },
         cells: [targetPos],
         attackerUnitId: active.unitId,
+        impactDelayMs,
         key: Date.now(),
       },
     });
     if (result.state.status !== 'ongoing') {
       checkBattleResolution(get, set);
     } else {
-      schedulePostActionAdvance(get, set);
+      schedulePostActionAdvance(get, set, hadKill);
     }
   },
 
@@ -2013,16 +2019,19 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
     audioEngine.playSfx('poison');
+    const impactDelayMs = get().battleSpeed === 2 ? 130 : 240;
     set({
       battle: res.state,
       battleUi: { mode: 'idle' },
       pendingVfx: res.castVfx
         ? {
             style: res.castVfx.style,
+            skillName: res.castVfx.skillName ?? '施毒',
             category: 'poison',
             fromCell: res.castVfx.from,
             cells: res.castVfx.cells,
             attackerUnitId: active.unitId,
+            impactDelayMs,
             key: Date.now(),
           }
         : null,
@@ -2045,16 +2054,19 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
     audioEngine.playSfx('heal');
+    const impactDelayMs = get().battleSpeed === 2 ? 130 : 240;
     set({
       battle: res.state,
       battleUi: { mode: 'idle' },
       pendingVfx: res.castVfx
         ? {
             style: res.castVfx.style,
+            skillName: res.castVfx.skillName ?? '医疗',
             category: 'heal',
             fromCell: res.castVfx.from,
             cells: res.castVfx.cells,
             attackerUnitId: active.unitId,
+            impactDelayMs,
             key: Date.now(),
           }
         : null,
@@ -2073,16 +2085,19 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
     audioEngine.playSfx('heal');
+    const impactDelayMs = get().battleSpeed === 2 ? 130 : 240;
     set({
       battle: res.state,
       battleUi: { mode: 'idle' },
       pendingVfx: res.castVfx
         ? {
             style: res.castVfx.style,
+            skillName: res.castVfx.skillName ?? '解毒',
             category: 'heal',
             fromCell: res.castVfx.from,
             cells: res.castVfx.cells,
             attackerUnitId: active.unitId,
+            impactDelayMs,
             key: Date.now(),
           }
         : null,
@@ -2137,12 +2152,49 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 }));
 
-function schedulePostActionAdvance(
+async function initBattleSession(
+  battleDef: BattleDef,
   get: () => GameStoreState,
   set: (partial: Partial<GameStoreState>) => void
+): Promise<'victory' | 'defeat' | 'retreated'> {
+  const { activeMod, runtime } = get();
+  if (!runtime) return 'defeat';
+  const battleMeta = battleDef.battleSceneMetaUrl
+    ? await fetchSceneMeta(battleDef.battleSceneMetaUrl).catch(() => null)
+    : null;
+  const bState = createBattleState(battleDef, runtime.party, activeMod, battleMeta);
+  audioEngine.playBgm(battleDef.bgmId || '5');
+  set({
+    battle: bState,
+    battleUi: { mode: 'move' },
+    autoBattle: false,
+    battleBanner: '战斗开始',
+    lastMovePath: null,
+    pendingVfx: null,
+  });
+  setTimeout(() => {
+    if (get().battle?.battleId === bState.battleId) {
+      set({ battleBanner: null });
+    }
+  }, 1450);
+
+  return new Promise<'victory' | 'defeat' | 'retreated'>((resolve) => {
+    battlePromiseResolver = resolve;
+    const first = getActiveUnit(bState);
+    if (first && (first.team === 'enemy' || get().autoBattle)) {
+      setTimeout(() => runEnemyTurnLoop(get, set), get().battleSpeed === 2 ? 320 : 620);
+    }
+  });
+}
+
+function schedulePostActionAdvance(
+  get: () => GameStoreState,
+  set: (partial: Partial<GameStoreState>) => void,
+  hadKill = false
 ): void {
   const { battleSpeed, activeMod } = get();
-  const delay = battleSpeed === 2 ? 220 : 480;
+  const baseDelay = battleSpeed === 2 ? 440 : 840;
+  const delay = baseDelay + (hadKill ? (battleSpeed === 2 ? 260 : 450) : 0);
   setTimeout(() => {
     const latest = get().battle;
     if (!latest || latest.status !== 'ongoing') return;
@@ -2150,7 +2202,7 @@ function schedulePostActionAdvance(
     set({ battle: next, lastMovePath: null, battleUi: { mode: 'move' } });
     const nextActive = getActiveUnit(next);
     if (nextActive && (nextActive.team === 'enemy' || get().autoBattle)) {
-      setTimeout(() => runEnemyTurnLoop(get, set), get().battleSpeed === 2 ? 90 : 220);
+      setTimeout(() => runEnemyTurnLoop(get, set), get().battleSpeed === 2 ? 120 : 260);
     }
   }, delay);
 }
@@ -2166,13 +2218,13 @@ function runAITurnForUnit(
 
   const decision = computeBestAIAction(battle, unit.unitId, activeMod);
   let cur = battle;
-  let moved = false;
+  let movedSteps = 0;
 
   if (decision.moveTo && !unit.hasMoved) {
     const moveRes = executeMove(cur, unit.unitId, decision.moveTo, activeMod);
     if (moveRes.ok) {
       cur = moveRes.state;
-      moved = true;
+      movedSteps = Math.max(1, (moveRes.path?.length ?? 2) - 1);
       set({
         battle: cur,
         lastMovePath: moveRes.path
@@ -2186,6 +2238,9 @@ function runAITurnForUnit(
     const curBattle = get().battle;
     if (!curBattle || curBattle.status !== 'ongoing') return;
     let after = curBattle;
+    let hadKill = false;
+    const speedNow = get().battleSpeed;
+    const impactDelayMs = speedNow === 2 ? 130 : 240;
 
     if (decision.skillId && decision.targetPos) {
       const skillDef = activeMod.skills.find((s) => s.id === decision.skillId);
@@ -2198,6 +2253,7 @@ function runAITurnForUnit(
       );
       if (skillRes.ok) {
         after = skillRes.state;
+        hadKill = (skillRes.killedUnitIds?.length ?? 0) > 0;
         audioEngine.playSfx(
           skillRes.castVfx?.style === 'poison_mist' ? 'poison' : 'slash'
         );
@@ -2206,10 +2262,12 @@ function runAITurnForUnit(
           pendingVfx: skillRes.castVfx
             ? {
                 style: skillRes.castVfx.style,
+                skillName: skillRes.castVfx.skillName ?? skillDef?.name,
                 category: skillDef?.category,
                 fromCell: skillRes.castVfx.from,
                 cells: skillRes.castVfx.cells,
                 attackerUnitId: unit.unitId,
+                impactDelayMs,
                 key: Date.now(),
               }
             : null,
@@ -2226,7 +2284,8 @@ function runAITurnForUnit(
       return;
     }
 
-    const delay = get().battleSpeed === 2 ? 190 : 420;
+    const baseDelay = speedNow === 2 ? 420 : 800;
+    const delay = baseDelay + (hadKill ? (speedNow === 2 ? 260 : 450) : 0);
     setTimeout(() => {
       const latest = get().battle;
       if (!latest || latest.status !== 'ongoing') return;
@@ -2234,13 +2293,17 @@ function runAITurnForUnit(
       set({ battle: advanced, lastMovePath: null, battleUi: { mode: 'move' } });
       const nextActive = getActiveUnit(advanced);
       if (nextActive && (nextActive.team === 'enemy' || get().autoBattle)) {
-        setTimeout(() => runEnemyTurnLoop(get, set), get().battleSpeed === 2 ? 80 : 190);
+        setTimeout(() => runEnemyTurnLoop(get, set), get().battleSpeed === 2 ? 110 : 240);
       }
     }, delay);
   };
 
-  if (moved) {
-    setTimeout(executeStep2, battleSpeed === 2 ? 190 : 380);
+  if (movedSteps > 0) {
+    const moveWaitMs = Math.max(
+      260,
+      Math.min(1350, movedSteps * (battleSpeed === 2 ? 95 : 165))
+    );
+    setTimeout(executeStep2, moveWaitMs);
   } else {
     executeStep2();
   }
@@ -2314,6 +2377,7 @@ function checkBattleResolution(
   }
 
   const outcome = battle.status;
+  const finishDelayMs = get().battleSpeed === 2 ? 520 : 1050;
   setTimeout(() => {
     set({
       battleResultSummary: {
@@ -2321,11 +2385,11 @@ function checkBattleResolution(
         outcome,
         lines: summaryLines.length > 0 ? summaryLines : ['战斗结束'],
         resolve: () => {
-          set({ battleResultSummary: null, battle: null, autoBattle: false });
+          set({ battleResultSummary: null, battle: null, battleBanner: null, autoBattle: false });
           battlePromiseResolver?.(outcome);
           battlePromiseResolver = null;
         },
       },
     });
-  }, 650);
+  }, finishDelayMs);
 }

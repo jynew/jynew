@@ -56,14 +56,22 @@ export interface BattleState {
   lastPopups: CombatPopup[];
 }
 
+export interface BattleMetaGridSource {
+  battleCells?: Array<{ gx: number; gz: number; x: number; y: number; z: number }>;
+  battleSpawns?: Array<{ name: string; x: number; y: number; z: number }>;
+}
+
 export interface ActionResult {
   state: BattleState;
   ok: boolean;
   reason?: string;
   path?: GridCoord[];
   affectedCells?: GridCoord[];
+  hitUnitIds?: string[];
+  killedUnitIds?: string[];
   castVfx?: {
-    style: SkillDef['vfxStyle'];
+    style: SkillDef['vfxStyle'] | string;
+    skillName?: string;
     from: GridCoord;
     to: GridCoord;
     cells: GridCoord[];
@@ -85,9 +93,14 @@ export function manhattan(a: GridCoord, b: GridCoord): number {
 export function gridToWorld(
   grid: BattleGridConfig,
   c: GridCoord
-): { x: number; z: number } {
+): { x: number; y: number; z: number } {
+  const exact = grid.worldCells?.[gridKey(c.col, c.row)];
+  if (exact) {
+    return { x: exact.x, y: exact.y, z: exact.z };
+  }
   return {
     x: grid.originX + (c.col + 0.5) * grid.cellSize,
+    y: 0,
     z: grid.originZ + (c.row + 0.5) * grid.cellSize,
   };
 }
@@ -97,6 +110,19 @@ export function worldToGrid(
   x: number,
   z: number
 ): GridCoord | null {
+  if (grid.worldCells) {
+    let best: GridCoord | null = null;
+    let bestD2 = (grid.cellSize * 0.85) ** 2;
+    for (const [k, wp] of Object.entries(grid.worldCells)) {
+      const d2 = (wp.x - x) ** 2 + (wp.z - z) ** 2;
+      if (d2 <= bestD2) {
+        bestD2 = d2;
+        const [cs, rs] = k.split(',');
+        best = { col: Number(cs), row: Number(rs) };
+      }
+    }
+    return best;
+  }
   const col = Math.floor((x - grid.originX) / grid.cellSize);
   const row = Math.floor((z - grid.originZ) / grid.cellSize);
   const coord = { col, row };
@@ -104,7 +130,202 @@ export function worldToGrid(
 }
 
 export function isCellBlocked(grid: BattleGridConfig, c: GridCoord): boolean {
-  return grid.cells[gridKey(c.col, c.row)] === 'blocked';
+  if (!isInsideGrid(grid, c)) return true;
+  const k = gridKey(c.col, c.row);
+  if (grid.cells[k] === 'blocked') return true;
+  if (grid.isRealBattlebox && !grid.worldCells?.[k]) return true;
+  return false;
+}
+
+export function computeFacingRotY(
+  grid: BattleGridConfig,
+  from: GridCoord,
+  to: GridCoord
+): number {
+  const fw = gridToWorld(grid, from);
+  const tw = gridToWorld(grid, to);
+  const dx = tw.x - fw.x;
+  const dz = tw.z - fw.z;
+  if (Math.hypot(dx, dz) < 1e-4) return 0;
+  return Math.atan2(dx, dz);
+}
+
+export function buildGridFromBattleMeta(
+  meta: BattleMetaGridSource
+): BattleGridConfig | null {
+  const rawCells = meta.battleCells;
+  if (!rawCells || rawCells.length === 0) return null;
+
+  let minGx = Infinity;
+  let maxGx = -Infinity;
+  let minGz = Infinity;
+  let maxGz = -Infinity;
+  let minX = Infinity;
+  let minZ = Infinity;
+
+  for (const c of rawCells) {
+    if (c.gx < minGx) minGx = c.gx;
+    if (c.gx > maxGx) maxGx = c.gx;
+    if (c.gz < minGz) minGz = c.gz;
+    if (c.gz > maxGz) maxGz = c.gz;
+    if (c.x < minX) minX = c.x;
+    if (c.z < minZ) minZ = c.z;
+  }
+
+  const cols = Math.min(64, Math.max(6, maxGx - minGx + 1));
+  const rows = Math.min(64, Math.max(6, maxGz - minGz + 1));
+
+  // Sample median cardinal distance between adjacent grid coordinates (1.0m or 1.5m)
+  const rawLookup = new Map<string, { x: number; y: number; z: number }>();
+  for (const c of rawCells) {
+    rawLookup.set(`${c.gx},${c.gz}`, { x: c.x, y: c.y, z: c.z });
+  }
+  const spacings: number[] = [];
+  for (const c of rawCells) {
+    const right = rawLookup.get(`${c.gx + 1},${c.gz}`);
+    if (right) {
+      const d = Math.hypot(right.x - c.x, right.z - c.z);
+      if (d >= 0.45 && d <= 4.0) spacings.push(d);
+    }
+    const down = rawLookup.get(`${c.gx},${c.gz + 1}`);
+    if (down) {
+      const d = Math.hypot(down.x - c.x, down.z - c.z);
+      if (d >= 0.45 && d <= 4.0) spacings.push(d);
+    }
+    if (spacings.length >= 64) break;
+  }
+  spacings.sort((a, b) => a - b);
+  const rawMedian =
+    spacings.length > 0 ? spacings[Math.floor(spacings.length / 2)] : 1.0;
+  const cellSize = Math.max(
+    0.5,
+    Math.min(4.0, Math.round(rawMedian * 20) / 20)
+  );
+
+  const worldCells: Record<string, { x: number; y: number; z: number }> = {};
+  const validList: Array<{ coord: GridCoord; x: number; y: number; z: number }> = [];
+  for (const c of rawCells) {
+    const col = c.gx - minGx;
+    const row = c.gz - minGz;
+    if (col < 0 || col >= cols || row < 0 || row >= rows) continue;
+    const k = gridKey(col, row);
+    if (!worldCells[k]) {
+      worldCells[k] = { x: c.x, y: c.y, z: c.z };
+      validList.push({ coord: { col, row }, x: c.x, y: c.y, z: c.z });
+    }
+  }
+
+  const cells: Record<string, BattleGridConfig['cells'][string]> = {};
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const k = gridKey(c, r);
+      cells[k] = worldCells[k] ? 'walkable' : 'blocked';
+    }
+  }
+
+  const usedSpawnKeys = new Set<string>();
+  const nearestFreeCell = (wx: number, wy: number, wz: number): GridCoord | null => {
+    let best: GridCoord | null = null;
+    let bestDist = Infinity;
+    for (const v of validList) {
+      const k = gridKey(v.coord.col, v.coord.row);
+      if (usedSpawnKeys.has(k)) continue;
+      const d2 = (v.x - wx) ** 2 + (v.z - wz) ** 2 + (v.y - wy) ** 2 * 0.25;
+      if (d2 < bestDist) {
+        bestDist = d2;
+        best = v.coord;
+      }
+    }
+    return best;
+  };
+
+  const resolveTeamSpawns = (
+    prefix: '0' | '1',
+    cellKind: 'player_spawn' | 'enemy_spawn'
+  ): GridCoord[] => {
+    const byIndex = new Map<number, { x: number; y: number; z: number }>();
+    const re = new RegExp(`^${prefix}_(\\d+)$`);
+    for (const sp of meta.battleSpawns ?? []) {
+      const m = re.exec(sp.name.trim());
+      if (!m) continue;
+      const idx = Number(m[1]);
+      if (!byIndex.has(idx)) {
+        byIndex.set(idx, { x: sp.x, y: sp.y, z: sp.z });
+      }
+    }
+    const indices = Array.from(byIndex.keys()).sort((a, b) => a - b);
+    const out: GridCoord[] = [];
+    for (const idx of indices) {
+      const sp = byIndex.get(idx)!;
+      const c = nearestFreeCell(sp.x, sp.y, sp.z);
+      if (c) {
+        const k = gridKey(c.col, c.row);
+        usedSpawnKeys.add(k);
+        cells[k] = cellKind;
+        out.push(c);
+      }
+    }
+    return out;
+  };
+
+  let playerSpawnOrder = resolveTeamSpawns('0', 'player_spawn');
+  let enemySpawnOrder = resolveTeamSpawns('1', 'enemy_spawn');
+
+  // Fallback when battleSpawns is absent or incomplete on a scene
+  if ((playerSpawnOrder.length === 0 || enemySpawnOrder.length === 0) && validList.length > 0) {
+    const avgX = validList.reduce((s, v) => s + v.x, 0) / validList.length;
+    const avgZ = validList.reduce((s, v) => s + v.z, 0) / validList.length;
+    const spanX =
+      Math.max(...validList.map((v) => v.x)) - Math.min(...validList.map((v) => v.x));
+    const spanZ =
+      Math.max(...validList.map((v) => v.z)) - Math.min(...validList.map((v) => v.z));
+    const sorted = [...validList].sort((a, b) =>
+      spanX >= spanZ ? a.x - b.x || a.z - b.z : a.z - b.z || a.x - b.x
+    );
+    const pickNearRatio = (ratio: number, count: number, kind: 'player_spawn' | 'enemy_spawn') => {
+      const anchor = sorted[Math.max(0, Math.min(sorted.length - 1, Math.floor(sorted.length * ratio)))];
+      const byDist = [...validList]
+        .filter((v) => !usedSpawnKeys.has(gridKey(v.coord.col, v.coord.row)))
+        .sort(
+          (a, b) =>
+            (a.x - anchor.x) ** 2 +
+            (a.z - anchor.z) ** 2 -
+            ((b.x - anchor.x) ** 2 + (b.z - anchor.z) ** 2)
+        );
+      const picked: GridCoord[] = [];
+      for (const v of byDist) {
+        if (picked.length >= count) break;
+        const k = gridKey(v.coord.col, v.coord.row);
+        usedSpawnKeys.add(k);
+        cells[k] = kind;
+        picked.push(v.coord);
+      }
+      if (picked.length === 0) {
+        const fb = nearestFreeCell(avgX, anchor.y, avgZ);
+        if (fb) picked.push(fb);
+      }
+      return picked;
+    };
+    if (playerSpawnOrder.length === 0) {
+      playerSpawnOrder = pickNearRatio(0.22, 6, 'player_spawn');
+    }
+    if (enemySpawnOrder.length === 0) {
+      enemySpawnOrder = pickNearRatio(0.78, 12, 'enemy_spawn');
+    }
+  }
+
+  return {
+    cols,
+    rows,
+    cellSize,
+    originX: minX - cellSize * 0.5,
+    originZ: minZ - cellSize * 0.5,
+    cells,
+    worldCells,
+    isRealBattlebox: true,
+    playerSpawnOrder,
+    enemySpawnOrder,
+  };
 }
 
 export function getUnitAt(
@@ -120,9 +341,11 @@ export function getActiveUnit(state: BattleState): BattleUnit | undefined {
 }
 
 export function getMovePoints(unit: BattleUnit, mod: ModPackage): number {
+  if (unit.role.tili <= 5) return 0;
   const itemsById = buildItemMap(mod);
   const eff = getEffectiveStats(unit.role, itemsById);
-  return Math.max(2, Math.min(8, Math.floor(eff.qinggong / 14) + 1));
+  const raw = Math.floor(eff.qinggong / 15) + 1 - Math.floor(unit.role.hurt / 40);
+  return Math.max(2, Math.min(8, raw));
 }
 
 export function getSkillParamsForLevel(
@@ -174,20 +397,60 @@ function collectSpawnCells(
 export function createBattleState(
   battleDef: BattleDef,
   party: RoleInstance[],
-  mod: ModPackage
+  mod: ModPackage,
+  battleMeta?: BattleMetaGridSource | null
 ): BattleState {
   const scene = mod.scenes.find((s) => s.id === battleDef.sceneId) ?? mod.scenes[0];
-  const grid: BattleGridConfig = scene?.battleGrid ?? {
-    cols: 12,
-    rows: 10,
-    cellSize: 2.2,
-    originX: -12,
-    originZ: -10,
-    cells: {},
-  };
+  const grid: BattleGridConfig =
+    (battleMeta ? buildGridFromBattleMeta(battleMeta) : null) ??
+    scene?.battleGrid ?? {
+      cols: 12,
+      rows: 10,
+      cellSize: 2.2,
+      originX: -12,
+      originZ: -10,
+      cells: {},
+    };
 
-  const playerSpawns = collectSpawnCells(grid, 'player_spawn');
-  const enemySpawns = collectSpawnCells(grid, 'enemy_spawn');
+  const playerSpawns =
+    grid.playerSpawnOrder && grid.playerSpawnOrder.length > 0
+      ? grid.playerSpawnOrder
+      : collectSpawnCells(grid, 'player_spawn');
+  const enemySpawns =
+    grid.enemySpawnOrder && grid.enemySpawnOrder.length > 0
+      ? grid.enemySpawnOrder
+      : collectSpawnCells(grid, 'enemy_spawn');
+
+  const occupied = new Set<string>();
+  const claimFreeCell = (preferred: GridCoord[]): GridCoord => {
+    for (const c of preferred) {
+      const k = gridKey(c.col, c.row);
+      if (!isCellBlocked(grid, c) && !occupied.has(k)) {
+        occupied.add(k);
+        return c;
+      }
+    }
+    const anchor = preferred[0] ?? { col: Math.floor(grid.cols / 2), row: Math.floor(grid.rows / 2) };
+    let best: GridCoord | null = null;
+    let bestD = Infinity;
+    for (let r = 0; r < grid.rows; r++) {
+      for (let c = 0; c < grid.cols; c++) {
+        const cand = { col: c, row: r };
+        const k = gridKey(c, r);
+        if (isCellBlocked(grid, cand) || occupied.has(k)) continue;
+        const d = manhattan(cand, anchor);
+        if (d < bestD) {
+          bestD = d;
+          best = cand;
+        }
+      }
+    }
+    if (best) {
+      occupied.add(gridKey(best.col, best.row));
+      return best;
+    }
+    return anchor;
+  };
 
   let activeParty: RoleInstance[] = [];
   if (battleDef.autoTeamMates && battleDef.autoTeamMates.length > 0) {
@@ -208,10 +471,10 @@ export function createBattleState(
 
   const units: BattleUnit[] = [];
   fallbackParty.forEach((member, idx) => {
-    const pos = playerSpawns[idx % Math.max(1, playerSpawns.length)] ?? {
-      col: 1,
-      row: idx + 2,
-    };
+    const pos = claimFreeCell([
+      ...playerSpawns.slice(idx),
+      ...playerSpawns.slice(0, idx),
+    ]);
     units.push({
       unitId: `player_${member.characterId}_${idx}`,
       team: 'player',
@@ -241,10 +504,10 @@ export function createBattleState(
       role.attack += diff * 3;
       role.defence += diff * 2;
     }
-    const pos = enemySpawns[idx % Math.max(1, enemySpawns.length)] ?? {
-      col: grid.cols - 2,
-      row: idx + 2,
-    };
+    const pos = claimFreeCell([
+      ...enemySpawns.slice(idx),
+      ...enemySpawns.slice(0, idx),
+    ]);
     units.push({
       unitId: `enemy_${slot.characterId}_${idx}`,
       team: 'enemy',
@@ -257,6 +520,28 @@ export function createBattleState(
       facingRotY: -Math.PI / 2,
     });
   });
+
+  // 1:1 BattleManager.AddBattleRole: orient every unit toward its nearest enemy in world space
+  for (const u of units) {
+    const foes = units.filter((o) => o.team !== u.team);
+    if (foes.length === 0) continue;
+    const uw = gridToWorld(grid, { col: u.col, row: u.row });
+    let nearest = foes[0];
+    let bestD2 = Infinity;
+    for (const f of foes) {
+      const fw = gridToWorld(grid, { col: f.col, row: f.row });
+      const d2 = (fw.x - uw.x) ** 2 + (fw.z - uw.z) ** 2;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        nearest = f;
+      }
+    }
+    u.facingRotY = computeFacingRotY(
+      grid,
+      { col: u.col, row: u.row },
+      { col: nearest.col, row: nearest.row }
+    );
+  }
 
   const turnOrder = buildTurnOrder(units, mod);
   return {
@@ -379,6 +664,7 @@ export function getCastableTargets(
 ): GridCoord[] {
   const params = getSkillParamsForLevel(skill, skillLevel);
   const castRange = params.castRange;
+  const lineRange = Math.max(1, castRange, params.coverSize);
   const out: GridCoord[] = [];
   for (let r = 0; r < grid.rows; r++) {
     for (let c = 0; c < grid.cols; c++) {
@@ -388,7 +674,7 @@ export function getCastableTargets(
       if (skill.coverType === 'LINE') {
         const dc = Math.abs(c - caster.col);
         const dr = Math.abs(r - caster.row);
-        if (dist >= 1 && dist <= castRange && (dc === 0 || dr === 0)) {
+        if (dist >= 1 && dist <= lineRange && (dc === 0 || dr === 0)) {
           out.push(coord);
         }
       } else if (dist <= castRange) {
@@ -397,6 +683,38 @@ export function getCastableTargets(
     }
   }
   return out;
+}
+
+export function getActionTargetableCells(
+  state: BattleState,
+  unitId: string,
+  mode: 'use_poison' | 'heal' | 'depoison' | 'item',
+  itemId?: string,
+  mod?: ModPackage
+): GridCoord[] {
+  const active = state.units.find((u) => u.unitId === unitId && u.alive);
+  if (!active) return [];
+  const origin = { col: active.col, row: active.row };
+
+  if (mode === 'use_poison') {
+    return state.units
+      .filter((u) => u.alive && u.team !== active.team && manhattan(origin, { col: u.col, row: u.row }) <= 4)
+      .map((u) => ({ col: u.col, row: u.row }));
+  }
+  if (mode === 'heal' || mode === 'depoison') {
+    return state.units
+      .filter((u) => u.alive && u.team === active.team && manhattan(origin, { col: u.col, row: u.row }) <= 3)
+      .map((u) => ({ col: u.col, row: u.row }));
+  }
+  const item = itemId && mod ? buildItemMap(mod).get(itemId) : undefined;
+  if (item?.type === 'hidden_weapon') {
+    return state.units
+      .filter((u) => u.alive && u.team !== active.team && manhattan(origin, { col: u.col, row: u.row }) <= 6)
+      .map((u) => ({ col: u.col, row: u.row }));
+  }
+  return state.units
+    .filter((u) => u.alive && u.team === active.team && manhattan(origin, { col: u.col, row: u.row }) <= 1)
+    .map((u) => ({ col: u.col, row: u.row }));
 }
 
 export function getAffectedCells(
@@ -410,6 +728,7 @@ export function getAffectedCells(
   const seen = new Set<string>();
   const add = (c: GridCoord) => {
     if (!isInsideGrid(grid, c)) return;
+    if (grid.isRealBattlebox && isCellBlocked(grid, c)) return;
     const k = gridKey(c.col, c.row);
     if (!seen.has(k)) {
       seen.add(k);
@@ -501,9 +820,7 @@ export function executeMove(
   }
 
   const path = findPath(state, unitId, { col: active.col, row: active.row }, to);
-  const dx = to.col - active.col;
-  const dz = to.row - active.row;
-  const facingRotY = Math.atan2(dx, dz);
+  const facingRotY = computeFacingRotY(state.grid, { col: active.col, row: active.row }, to);
 
   const units = state.units.map((u) =>
     u.unitId === unitId
@@ -728,15 +1045,18 @@ export function executeSkill(
   caster.role.tili = Math.max(0, caster.role.tili - skill.tiliCost);
   caster.hasActed = true;
   if (targetPos.col !== caster.col || targetPos.row !== caster.row) {
-    caster.facingRotY = Math.atan2(
-      targetPos.col - caster.col,
-      targetPos.row - caster.row
+    caster.facingRotY = computeFacingRotY(
+      state.grid,
+      { col: caster.col, row: caster.row },
+      targetPos
     );
   }
 
   const hits = caster.role.zuoyouhubo && skill.category !== 'heal' && rng() < 0.45 ? 2 : 1;
   const popups: CombatPopup[] = [];
   const logs: string[] = [];
+  const hitUnitIds = new Set<string>();
+  const killedUnitIds = new Set<string>();
 
   if (hits === 2) {
     logs.push(`${caster.role.name} 施展左右互搏，连出两招【${skill.name}】！`);
@@ -818,9 +1138,11 @@ export function executeSkill(
         logs.push(
           `${caster.role.name} 施展【${skill.name}】，对 ${target.role.name} 造成 ${damage} 点伤害！`
         );
+        hitUnitIds.add(target.unitId);
 
         if (target.role.hp <= 0) {
           target.alive = false;
+          killedUnitIds.add(target.unitId);
           logs.push(`${target.role.name} 力竭倒地！`);
         }
       }
@@ -845,8 +1167,11 @@ export function executeSkill(
   return {
     ok: true,
     affectedCells,
+    hitUnitIds: Array.from(hitUnitIds),
+    killedUnitIds: Array.from(killedUnitIds),
     castVfx: {
       style: skill.vfxStyle,
+      skillName: skill.name,
       from: { col: caster.col, row: caster.row },
       to: targetPos,
       cells: affectedCells,
@@ -886,9 +1211,13 @@ export function executeUsePoison(
   target.role.poison = Math.min(100, target.role.poison + inflict);
   caster.role.tili = Math.max(0, caster.role.tili - 8);
   caster.hasActed = true;
+  if (targetPos.col !== caster.col || targetPos.row !== caster.row) {
+    caster.facingRotY = computeFacingRotY(state.grid, { col: caster.col, row: caster.row }, targetPos);
+  }
   return {
     ok: true,
-    castVfx: { style: 'poison_mist', from: { col: caster.col, row: caster.row }, to: targetPos, cells: [targetPos] },
+    hitUnitIds: [target.unitId],
+    castVfx: { style: 'poison_mist', skillName: '施毒', from: { col: caster.col, row: caster.row }, to: targetPos, cells: [targetPos] },
     state: {
       ...state,
       units,
@@ -926,9 +1255,12 @@ export function executeHealAction(
   target.role.hurt = Math.max(0, target.role.hurt - Math.floor(caster.role.heal / 3));
   caster.role.tili = Math.max(0, caster.role.tili - 8);
   caster.hasActed = true;
+  if (targetPos.col !== caster.col || targetPos.row !== caster.row) {
+    caster.facingRotY = computeFacingRotY(state.grid, { col: caster.col, row: caster.row }, targetPos);
+  }
   return {
     ok: true,
-    castVfx: { style: 'golden_heal', from: { col: caster.col, row: caster.row }, to: targetPos, cells: [targetPos] },
+    castVfx: { style: 'golden_heal', skillName: '医疗', from: { col: caster.col, row: caster.row }, to: targetPos, cells: [targetPos] },
     state: {
       ...state,
       units,
@@ -963,9 +1295,12 @@ export function executeDepoisonAction(
   target.role.poison = Math.max(0, target.role.poison - detox);
   caster.role.tili = Math.max(0, caster.role.tili - 8);
   caster.hasActed = true;
+  if (targetPos.col !== caster.col || targetPos.row !== caster.row) {
+    caster.facingRotY = computeFacingRotY(state.grid, { col: caster.col, row: caster.row }, targetPos);
+  }
   return {
     ok: true,
-    castVfx: { style: 'golden_heal', from: { col: caster.col, row: caster.row }, to: targetPos, cells: [targetPos] },
+    castVfx: { style: 'golden_heal', skillName: '解毒', from: { col: caster.col, row: caster.row }, to: targetPos, cells: [targetPos] },
     state: {
       ...state,
       units,
@@ -1062,11 +1397,25 @@ export function executeItemInBattle(
   }
 
   caster.hasActed = true;
+  if (targetPos.col !== caster.col || targetPos.row !== caster.row) {
+    caster.facingRotY = computeFacingRotY(state.grid, { col: caster.col, row: caster.row }, targetPos);
+  }
+  const hitUnitIds = item.type === 'hidden_weapon' ? [target.unitId] : [];
+  const killedUnitIds = item.type === 'hidden_weapon' && !target.alive ? [target.unitId] : [];
   const nextStatus = evaluateBattleStatus(units);
   return {
     inventory: nextInventory,
     result: {
       ok: true,
+      hitUnitIds,
+      killedUnitIds,
+      castVfx: {
+        style: item.type === 'hidden_weapon' ? 'anqi' : 'golden_heal',
+        skillName: item.name,
+        from: { col: caster.col, row: caster.row },
+        to: targetPos,
+        cells: [targetPos],
+      },
       state: {
         ...state,
         units,
@@ -1100,12 +1449,18 @@ export function executeRest(
   unit.hasMoved = true;
   unit.hasActed = true;
 
+  const restText =
+    hpGain > 0
+      ? `调息 +${hpGain}HP`
+      : mpGain > 0
+        ? `调息 +${mpGain}MP`
+        : '调息';
   const popups: CombatPopup[] = [
     {
       id: `rest_${Date.now()}`,
       col: unit.col,
       row: unit.row,
-      text: `休息 +${hpGain}HP`,
+      text: restText,
       tone: 'heal',
     },
   ];

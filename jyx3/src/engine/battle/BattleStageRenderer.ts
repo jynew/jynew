@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   gridKey,
   gridToWorld,
+  isCellBlocked,
   type BattleState,
   type GridCoord,
 } from '../../core/battle/battleEngine';
@@ -17,6 +18,7 @@ import type {
   BattleVfxRequest,
   CharacterCatalogEntry,
   GraphicsQuality,
+  Jyx2SceneMeta,
   ScreenLabelItem,
 } from '../core/types';
 import { loadNativeCharacter } from '../character/CharacterAnimator';
@@ -28,6 +30,12 @@ import { upgradeTerrainMaterial } from '../pipeline/NativeTerrainSystem';
 import { createCharacterRig, type CharacterRig } from '../pipeline/WuxiaPrefabs';
 import type { CameraRig } from '../camera/CameraRig';
 import { MartialArtsVfxEngine } from './MartialArtsVfxEngine';
+
+interface PendingHitReaction {
+  timer: number;
+  flashColor: number;
+  playHitAnim: boolean;
+}
 
 interface BattleUnitEntry {
   rig: CharacterRig;
@@ -44,13 +52,55 @@ interface BattleUnitEntry {
   mpPct: number;
   poison: number;
   active: boolean;
+  alive: boolean;
+  deathTimer: number;
+  pendingHits: PendingHitReaction[];
 }
 
 let cachedBlockTextures: {
   blue: THREE.Texture;
   red: THREE.Texture;
   green: THREE.Texture;
+  roleTag: THREE.CanvasTexture;
 } | null = null;
+
+function createBattleRoleTagTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, 256, 256);
+
+  // Outer warm golden radial glow
+  const glow = ctx.createRadialGradient(128, 128, 62, 128, 128, 122);
+  glow.addColorStop(0.0, 'rgba(255, 196, 64, 0)');
+  glow.addColorStop(0.62, 'rgba(255, 184, 48, 0.42)');
+  glow.addColorStop(0.82, 'rgba(255, 224, 110, 0.25)');
+  glow.addColorStop(1.0, 'rgba(255, 180, 40, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Double calligraphic Wuxia halo arcs
+  ctx.strokeStyle = 'rgba(255, 215, 90, 0.96)';
+  ctx.lineWidth = 10;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(128, 128, 92, 0.2, Math.PI * 1.15);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(128, 128, 92, Math.PI + 0.2, Math.PI * 2.15);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(255, 145, 24, 0.85)';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(128, 128, 74, 0, Math.PI * 2);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 
 function getBlockTextures() {
   if (!cachedBlockTextures) {
@@ -58,6 +108,7 @@ function getBlockTextures() {
       blue: loadCachedTexture('/assets/jyx2/ui/Jyx2UI/block_blue.png'),
       red: loadCachedTexture('/assets/jyx2/ui/Jyx2UI/block_red.png'),
       green: loadCachedTexture('/assets/jyx2/ui/Jyx2UI/block_green.png'),
+      roleTag: createBattleRoleTagTexture(),
     };
   }
   return cachedBlockTextures;
@@ -73,6 +124,9 @@ function createTacticalTileMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
     side: THREE.DoubleSide,
     uniforms: {
       uTexBlue: { value: tex.blue },
@@ -98,19 +152,26 @@ function createTacticalTileMaterial(): THREE.ShaderMaterial {
       void main() {
         if (uState < 0.5) discard;
         vec4 s;
-        float pulse = 0.88 + 0.12 * sin(uTime * 4.5);
+        float pulse = 0.88 + 0.12 * sin(uTime * 4.2);
+        float alphaMul = 0.72;
         if (uState < 1.5) {
           s = texture2D(uTexBlue, vUv);
+          s.rgb = mix(s.rgb, vec3(0.55, 0.90, 1.0), 0.28);
+          alphaMul = 0.66;
         } else if (uState < 2.5) {
           s = texture2D(uTexRed, vUv);
+          s.rgb = mix(s.rgb, vec3(1.0, 0.34, 0.24), 0.24);
+          alphaMul = 0.72;
         } else {
           s = texture2D(uTexGreen, vUv);
+          alphaMul = 0.82;
           if (uState > 3.5) {
-            s.rgb *= vec3(1.18, 1.15, 0.72);
+            s.rgb = mix(s.rgb, vec3(1.0, 0.92, 0.42), 0.45);
             pulse = 0.96 + 0.14 * sin(uTime * 6.0);
+            alphaMul = 0.90;
           }
         }
-        float a = s.a * 0.86 * pulse;
+        float a = s.a * alphaMul * pulse;
         if (a < 0.03) discard;
         gl_FragColor = vec4(s.rgb, a);
       }
@@ -137,6 +198,9 @@ export class BattleStageRenderer {
   };
 
   private loadedSceneUrl: string | null = null;
+  private loadedMeta: Jyx2SceneMeta | null = null;
+  private builtGridSig: string | null = null;
+  private battleSpeed: 1 | 2 = 1;
   private loadSeq = 0;
   private floorRaycaster = new THREE.Raycaster();
   private cameraRig: CameraRig;
@@ -155,6 +219,27 @@ export class BattleStageRenderer {
     this.quality = q;
   }
 
+  public setBattleSpeed(speed: 1 | 2): void {
+    this.battleSpeed = speed;
+    for (const entry of this.units.values()) {
+      entry.gltf?.setTimeScale(speed === 2 ? 1.75 : 1.0);
+    }
+  }
+
+  public recenterActiveUnit(): void {
+    const active = Array.from(this.units.values()).find((u) => u.active && u.alive);
+    if (active) {
+      this.cameraRig.recenterBattle(active.targetPos);
+    }
+  }
+
+  public focusUnitById(unitId: string): void {
+    const entry = this.units.get(unitId);
+    if (entry && entry.alive) {
+      this.cameraRig.recenterBattle(entry.rig.group.position);
+    }
+  }
+
   public setVisible(visible: boolean): void {
     this.battleGroup.visible = visible;
   }
@@ -168,14 +253,15 @@ export class BattleStageRenderer {
     metaUrl: string | undefined,
     opts: {
       onLoading?: (loading: boolean, name?: string) => void;
-      onConfigureLighting?: (meta: NonNullable<Awaited<ReturnType<typeof fetchSceneMeta>>> | null) => void;
+      onConfigureLighting?: (meta: Jyx2SceneMeta | null, center: THREE.Vector3) => void;
     } = {}
   ): Promise<void> {
     const seq = ++this.loadSeq;
     if (!gltfUrl) {
       this.loadedSceneUrl = null;
+      this.loadedMeta = null;
       this.clearBackdrop();
-      opts.onConfigureLighting?.(null);
+      opts.onConfigureLighting?.(null, new THREE.Vector3());
       return;
     }
     if (this.loadedSceneUrl === gltfUrl) return;
@@ -190,6 +276,7 @@ export class BattleStageRenderer {
       ]);
       if (this.loadSeq !== seq) return;
 
+      this.loadedMeta = meta;
       const bRoot = gltf.scene;
       let terrainMesh: THREE.Mesh | null = null;
       bRoot.traverse((obj) => {
@@ -229,7 +316,9 @@ export class BattleStageRenderer {
         upgradeTerrainMaterial(terrainMesh, meta.terrainSplat);
       }
 
-      if (this.state) {
+      // 1:1 BattleboxDataset: keep real GLB world origin when using real battleCells;
+      // only shift legacy procedural fallback scenes without real battleCells.
+      if (this.state && !this.state.grid.isRealBattlebox) {
         const grid = this.state.grid;
         const gcx = grid.originX + (grid.cols * grid.cellSize) / 2;
         const gcz = grid.originZ + (grid.rows * grid.cellSize) / 2;
@@ -249,20 +338,44 @@ export class BattleStageRenderer {
 
       this.backdropGroup.add(bRoot);
 
-      // Snap tiles and units onto loaded battle GLB floor heights
-      for (const mesh of this.tiles.values()) {
-        const fy = this.sampleFloor(mesh.position.x, 0, mesh.position.z);
-        if (fy !== null) mesh.position.y = fy + 0.08;
-      }
-      for (const u of this.units.values()) {
-        const fy = this.sampleFloor(u.targetPos.x, 0, u.targetPos.z);
-        if (fy !== null) {
-          u.targetPos.y = fy;
-          u.rig.group.position.y = fy;
+      // Compute arena center for shadow frustum & camera fallback
+      const arenaCenter = new THREE.Vector3();
+      if (meta && meta.battleCells.length > 0) {
+        for (const c of meta.battleCells) {
+          arenaCenter.x += c.x;
+          arenaCenter.y += c.y;
+          arenaCenter.z += c.z;
         }
+        arenaCenter.divideScalar(meta.battleCells.length);
+      } else if (this.state) {
+        arenaCenter.set(
+          this.state.grid.originX + (this.state.grid.cols * this.state.grid.cellSize) / 2,
+          0,
+          this.state.grid.originZ + (this.state.grid.rows * this.state.grid.cellSize) / 2
+        );
       }
 
-      opts.onConfigureLighting?.(meta);
+      // Snap tiles and units onto loaded battle GLB floor heights (clamped against roof rays)
+      for (const mesh of this.tiles.values()) {
+        const coord = mesh.userData.battleCell as GridCoord | undefined;
+        const refY = coord && this.state ? gridToWorld(this.state.grid, coord).y : 0;
+        const fy = this.sampleFloor(mesh.position.x, refY, mesh.position.z);
+        if (fy !== null && Math.abs(fy - refY) <= 0.75) {
+          mesh.position.y = fy + 0.055;
+        } else {
+          mesh.position.y = refY + 0.055;
+        }
+      }
+      for (const u of this.units.values()) {
+        const refY = this.state ? gridToWorld(this.state.grid, { col: u.col, row: u.row }).y : 0;
+        const fy = this.sampleFloor(u.targetPos.x, refY, u.targetPos.z);
+        const finalY = fy !== null && Math.abs(fy - refY) <= 0.75 ? fy : refY;
+        u.targetPos.y = finalY;
+        u.rig.group.position.y = finalY;
+      }
+
+      this.cameraRig.updateBattleFraming(meta?.camera);
+      opts.onConfigureLighting?.(meta, arenaCenter);
     } catch (err) {
       console.warn(`[BattleStageRenderer] Failed loading battle GLB ${gltfUrl}:`, err);
     } finally {
@@ -281,6 +394,8 @@ export class BattleStageRenderer {
     if (overlay) this.overlay = overlay;
     if (!state) {
       this.loadedSceneUrl = null;
+      this.loadedMeta = null;
+      this.builtGridSig = null;
       this.lastActiveUnitId = null;
       this.focusRing = null;
       this.vfx.clear();
@@ -291,53 +406,75 @@ export class BattleStageRenderer {
       return;
     }
 
-    if (this.tiles.size !== state.grid.cols * state.grid.rows) {
+    const gridSig = `${state.battleId}:${state.grid.cols}x${state.grid.rows}:${state.grid.cellSize}:${state.grid.isRealBattlebox ? 1 : 0}`;
+    if (this.builtGridSig !== gridSig) {
+      this.builtGridSig = gridSig;
       this.clearForeground();
       this.tiles.clear();
       this.units.clear();
       this.lastActiveUnitId = null;
 
+      // 1:1 CurrentBattleRoleTag spinning reticle
+      const roleTagTex = getBlockTextures().roleTag;
+      const tagSize = Math.max(1.05, state.grid.cellSize * 1.1);
       this.focusRing = new THREE.Mesh(
-        new THREE.RingGeometry(0.62, 0.82, 32),
+        new THREE.PlaneGeometry(tagSize, tagSize),
         new THREE.MeshBasicMaterial({
-          color: 0xffd166,
+          map: roleTagTex,
+          color: 0xffffff,
           side: THREE.DoubleSide,
           transparent: true,
-          opacity: 0.92,
+          opacity: 0.96,
           depthWrite: false,
         })
       );
       this.focusRing.rotation.x = -Math.PI / 2;
+      this.focusRing.renderOrder = 6;
       this.focusRing.visible = false;
       this.battleGroup.add(this.focusRing);
 
       const tileGeo = new THREE.PlaneGeometry(
-        state.grid.cellSize * 0.94,
-        state.grid.cellSize * 0.94
+        state.grid.cellSize * 0.93,
+        state.grid.cellSize * 0.93
       );
       for (let r = 0; r < state.grid.rows; r++) {
         for (let c = 0; c < state.grid.cols; c++) {
+          const coord = { col: c, row: r };
+          if (isCellBlocked(state.grid, coord)) continue;
           const mat = createTacticalTileMaterial();
           const mesh = new THREE.Mesh(tileGeo, mat);
           mesh.rotation.x = -Math.PI / 2;
-          const pos = gridToWorld(state.grid, { col: c, row: r });
-          const fy = this.sampleFloor(pos.x, 0, pos.z) ?? 0;
-          mesh.position.set(pos.x, fy + 0.08, pos.z);
-          mesh.userData = { battleCell: { col: c, row: r } };
+          mesh.renderOrder = 4;
+          const pos = gridToWorld(state.grid, coord);
+          const fy = this.sampleFloor(pos.x, pos.y, pos.z);
+          const finalY = fy !== null && Math.abs(fy - pos.y) <= 0.75 ? fy : pos.y;
+          mesh.position.set(pos.x, finalY + 0.055, pos.z);
+          mesh.userData = { battleCell: coord, baseY: finalY + 0.055 };
           this.battleGroup.add(mesh);
           this.tiles.set(gridKey(c, r), mesh);
         }
       }
 
-      const cx = state.grid.originX + (state.grid.cols * state.grid.cellSize) / 2;
-      const cz = state.grid.originZ + (state.grid.rows * state.grid.cellSize) / 2;
-      this.cameraRig.configureBattle(new THREE.Vector3(cx, 0, cz));
+      const activeId = state.turnOrder[state.activeUnitIndex];
+      const firstUnit = state.units.find((u) => u.unitId === activeId) ?? state.units[0];
+      const focusCenter = firstUnit
+        ? (() => {
+            const p = gridToWorld(state.grid, { col: firstUnit.col, row: firstUnit.row });
+            return new THREE.Vector3(p.x, p.y, p.z);
+          })()
+        : new THREE.Vector3(
+            state.grid.originX + (state.grid.cols * state.grid.cellSize) / 2,
+            0,
+            state.grid.originZ + (state.grid.rows * state.grid.cellSize) / 2
+          );
+      this.cameraRig.configureBattle(focusCenter, this.loadedMeta?.camera);
     }
 
     const activeUnitId = state.turnOrder[state.activeUnitIndex];
     for (const unit of state.units) {
       const worldPos = gridToWorld(state.grid, { col: unit.col, row: unit.row });
-      const groundY = this.sampleFloor(worldPos.x, 0, worldPos.z) ?? 0;
+      const fy = this.sampleFloor(worldPos.x, worldPos.y, worldPos.z);
+      const groundY = fy !== null && Math.abs(fy - worldPos.y) <= 0.75 ? fy : worldPos.y;
       let entry = this.units.get(unit.unitId);
       if (!entry) {
         const ringColor = unit.team === 'player' ? 0x38bdf8 : 0xef4444;
@@ -359,6 +496,9 @@ export class BattleStageRenderer {
           mpPct: unit.role.mp / Math.max(1, unit.role.maxMp),
           poison: unit.role.poison,
           active: unit.unitId === activeUnitId,
+          alive: unit.alive,
+          deathTimer: 0,
+          pendingHits: [],
         };
         this.units.set(unit.unitId, entry);
 
@@ -371,14 +511,18 @@ export class BattleStageRenderer {
               if (this.state?.battleId !== bId) return;
               targetEntry.rig.group.clear();
               targetEntry.rig.group.add(handle.group);
-              handle.ringMesh.visible = true;
+              handle.ringMesh.visible = false;
               targetEntry.rig.ringMesh = handle.ringMesh;
               targetEntry.gltf = handle;
-              handle.play('battle_idle');
+              handle.setTimeScale(this.battleSpeed === 2 ? 1.75 : 1.0);
+              handle.play(targetEntry.alive ? 'battle_idle' : 'die', !targetEntry.alive, undefined, {
+                clampWhenFinished: true,
+              });
             })
             .catch(() => {});
         }
       } else {
+        const wasAlive = entry.alive;
         entry.targetPos.set(worldPos.x, groundY, worldPos.z);
         entry.baseRotY = unit.facingRotY;
         if (entry.moveQueue.length === 0) {
@@ -390,25 +534,37 @@ export class BattleStageRenderer {
         entry.mpPct = unit.role.mp / Math.max(1, unit.role.maxMp);
         entry.poison = unit.role.poison;
         entry.active = unit.unitId === activeUnitId;
+
+        if (wasAlive && !unit.alive) {
+          entry.alive = false;
+          entry.deathTimer = this.battleSpeed === 2 ? 1.05 : 1.8;
+          entry.gltf?.play('die', true, undefined, { clampWhenFinished: true, forceRestart: true });
+        }
       }
 
-      entry.rig.group.visible = unit.alive;
-      const ringMat = entry.rig.ringMesh.material as THREE.MeshBasicMaterial;
-      ringMat.color.setHex(
-        unit.unitId === activeUnitId
-          ? 0xfacc15
-          : unit.team === 'player'
-            ? 0x38bdf8
-            : 0xef4444
-      );
-      ringMat.opacity = unit.unitId === activeUnitId ? 0.95 : 0.65;
+      if (entry.alive) {
+        entry.rig.group.visible = true;
+      } else if (entry.deathTimer <= 0) {
+        entry.rig.group.visible = false;
+      }
+      if (!entry.gltf) {
+        const ringMat = entry.rig.ringMesh.material as THREE.MeshBasicMaterial;
+        ringMat.color.setHex(
+          unit.unitId === activeUnitId
+            ? 0xfacc15
+            : unit.team === 'player'
+              ? 0x38bdf8
+              : 0xef4444
+        );
+        ringMat.opacity = unit.unitId === activeUnitId ? 0.9 : 0.45;
+      }
     }
 
     if (activeUnitId && activeUnitId !== this.lastActiveUnitId) {
       this.lastActiveUnitId = activeUnitId;
       const activeEntry = this.units.get(activeUnitId);
       if (activeEntry) {
-        this.cameraRig.setBattleFocusTarget(activeEntry.targetPos);
+        this.cameraRig.setBattleFocusTarget(activeEntry.targetPos, true);
       }
     }
 
@@ -421,8 +577,9 @@ export class BattleStageRenderer {
     if (!entry) return;
     entry.moveQueue = path.slice(1).map((c) => {
       const wp = gridToWorld(this.state!.grid, c);
-      const fy = this.sampleFloor(wp.x, 0, wp.z) ?? 0;
-      return new THREE.Vector3(wp.x, fy, wp.z);
+      const fy = this.sampleFloor(wp.x, wp.y, wp.z);
+      const finalY = fy !== null && Math.abs(fy - wp.y) <= 0.75 ? fy : wp.y;
+      return new THREE.Vector3(wp.x, finalY, wp.z);
     });
   }
 
@@ -442,16 +599,27 @@ export class BattleStageRenderer {
     for (const [k, mesh] of this.tiles.entries()) {
       const mat = mesh.material as THREE.ShaderMaterial;
       if (!mat.uniforms?.uState) continue;
+      const baseY = (mesh.userData.baseY as number | undefined) ?? mesh.position.y;
       if (affSet.has(k)) {
         mat.uniforms.uState.value = 3.0;
+        mesh.renderOrder = 5;
+        mesh.position.y = baseY + 0.018;
       } else if (k === hoverK && (reachSet.has(k) || castSet.has(k))) {
         mat.uniforms.uState.value = 4.0;
+        mesh.renderOrder = 5;
+        mesh.position.y = baseY + 0.018;
       } else if (castSet.has(k)) {
         mat.uniforms.uState.value = 2.0;
+        mesh.renderOrder = 4;
+        mesh.position.y = baseY;
       } else if (reachSet.has(k)) {
         mat.uniforms.uState.value = 1.0;
+        mesh.renderOrder = 4;
+        mesh.position.y = baseY;
       } else {
         mat.uniforms.uState.value = 0.0;
+        mesh.renderOrder = 4;
+        mesh.position.y = baseY;
       }
     }
   }
@@ -460,7 +628,9 @@ export class BattleStageRenderer {
     if (!this.state) return;
     const targets = req.cells.map((c) => {
       const wp = gridToWorld(this.state!.grid, c);
-      return new THREE.Vector3(wp.x, this.sampleFloor(wp.x, 0, wp.z) ?? 0, wp.z);
+      const fy = this.sampleFloor(wp.x, wp.y, wp.z);
+      const finalY = fy !== null && Math.abs(fy - wp.y) <= 0.75 ? fy : wp.y;
+      return new THREE.Vector3(wp.x, finalY, wp.z);
     });
     const center =
       targets.length > 0
@@ -470,20 +640,22 @@ export class BattleStageRenderer {
     let fromWorld: THREE.Vector3 | undefined;
     if (req.fromCell) {
       const fp = gridToWorld(this.state.grid, req.fromCell);
-      fromWorld = new THREE.Vector3(fp.x, this.sampleFloor(fp.x, 0, fp.z) ?? 0, fp.z);
+      const fy = this.sampleFloor(fp.x, fp.y, fp.z);
+      const finalY = fy !== null && Math.abs(fy - fp.y) <= 0.75 ? fy : fp.y;
+      fromWorld = new THREE.Vector3(fp.x, finalY, fp.z);
     }
 
-    // Attacker choreography (face target + attack anim + brief lunge)
+    // Attacker choreography (face target + weapon-matched attack anim + brief lunge)
     const activeId = req.attackerUnitId ?? this.state.turnOrder[this.state.activeUnitIndex];
     const attacker = activeId ? this.units.get(activeId) : undefined;
     if (attacker) {
-      if (center) {
+      if (center && center.distanceToSquared(attacker.rig.group.position) > 0.01) {
         attacker.rig.group.rotation.y = Math.atan2(
           center.x - attacker.rig.group.position.x,
           center.z - attacker.rig.group.position.z
         );
       }
-      attacker.lungeTimer = 0.24;
+      attacker.lungeTimer = this.battleSpeed === 2 ? 0.14 : 0.22;
       const clip =
         req.category === 'yujian' || req.category === 'shuadao' || req.style === 'slash' || req.style === 'sword_rain'
           ? 'sword_attack'
@@ -495,27 +667,27 @@ export class BattleStageRenderer {
       attacker.gltf?.play(clip, true, () => attacker.gltf?.play('battle_idle'));
     }
 
-    // Target hit-flash & hit reaction
+    // Schedule delayed target hit-flash + BeHit reaction aligned with VFX strike timing
     const isHarmful = req.style !== 'golden_heal' && req.style !== 'heal';
+    const impactDelay = this.battleSpeed === 2 ? 0.13 : 0.24;
     if (isHarmful) {
       for (const u of this.state.units) {
-        if (!u.alive) continue;
         if (req.cells.some((c) => c.col === u.col && c.row === u.row)) {
           const targetEntry = this.units.get(u.unitId);
-          if (targetEntry && targetEntry !== attacker) {
-            targetEntry.gltf?.triggerHitFlash(
-              req.style === 'poison_mist' ? 0xc084fc : 0xfff0c0,
-              0.3
-            );
-            targetEntry.gltf?.play('hit', true, () => targetEntry.gltf?.play('battle_idle'));
+          if (targetEntry && targetEntry !== attacker && (targetEntry.alive || targetEntry.deathTimer > 0)) {
+            targetEntry.pendingHits.push({
+              timer: impactDelay,
+              flashColor: req.style === 'poison_mist' ? 0xc084fc : 0xfff0c0,
+              playHitAnim: u.alive,
+            });
           }
         }
       }
       if (center) this.cameraRig.focusBattleSlightly(center);
-      this.cameraRig.shake(0.24, 0.22);
+      this.cameraRig.shake(0.22, 0.2);
     }
 
-    this.vfx.spawn(req.style, targets, fromWorld);
+    this.vfx.spawn(req.style, targets, fromWorld, this.state.grid.cellSize);
   }
 
   public projectGridCell(
@@ -525,8 +697,14 @@ export class BattleStageRenderer {
     h: number
   ): { x: number; y: number } | null {
     if (!this.state) return null;
+    const unitAtCell = Array.from(this.units.values()).find(
+      (u) => u.col === coord.col && u.row === coord.row && (u.alive || u.deathTimer > 0)
+    );
     const world = gridToWorld(this.state.grid, coord);
-    const v = new THREE.Vector3(world.x, 2.2, world.z).project(camera);
+    const px = unitAtCell ? unitAtCell.rig.group.position.x : world.x;
+    const py = (unitAtCell ? unitAtCell.rig.group.position.y : world.y) + 2.05;
+    const pz = unitAtCell ? unitAtCell.rig.group.position.z : world.z;
+    const v = new THREE.Vector3(px, py, pz).project(camera);
     return {
       x: (v.x * 0.5 + 0.5) * w,
       y: (-v.y * 0.5 + 0.5) * h,
@@ -539,8 +717,8 @@ export class BattleStageRenderer {
     const out: ScreenLabelItem[] = [];
     const hover = this.overlay.hoverCell;
     for (const [unitId, entry] of this.units.entries()) {
-      if (!entry.rig.group.visible) continue;
-      const sc = proj(entry.rig.group.position.clone().add(new THREE.Vector3(0, 2.35, 0)));
+      if (!entry.alive || !entry.rig.group.visible) continue;
+      const sc = proj(entry.rig.group.position.clone().add(new THREE.Vector3(0, 2.25, 0)));
       if (!sc) continue;
       const hovered = Boolean(hover && hover.col === entry.col && hover.row === entry.row);
       out.push({
@@ -566,10 +744,35 @@ export class BattleStageRenderer {
       if (mat.uniforms?.uTime) mat.uniforms.uTime.value = elapsed;
     }
 
+    const moveSpeed = this.battleSpeed === 2 ? 12.2 : 7.0;
     let activeEntry: BattleUnitEntry | null = null;
     for (const entry of this.units.values()) {
       if (!entry.rig.group.visible) continue;
-      if (entry.active) activeEntry = entry;
+      if (entry.active && entry.alive) activeEntry = entry;
+
+      // Advance delayed hit-flash & hit reaction timers
+      for (let i = entry.pendingHits.length - 1; i >= 0; i--) {
+        const hit = entry.pendingHits[i];
+        hit.timer -= dt;
+        if (hit.timer <= 0) {
+          entry.gltf?.triggerHitFlash(hit.flashColor, 0.28);
+          if (hit.playHitAnim && entry.alive) {
+            entry.gltf?.play('hit', true, () => entry.gltf?.play('battle_idle'));
+          }
+          entry.pendingHits.splice(i, 1);
+        }
+      }
+
+      // Let dying units complete their collapse animation before hiding
+      if (!entry.alive) {
+        entry.deathTimer = Math.max(0, entry.deathTimer - dt);
+        entry.gltf?.update(dt);
+        if (entry.deathTimer <= 0) {
+          entry.rig.group.visible = false;
+        }
+        continue;
+      }
+
       entry.gltf?.update(dt);
 
       if (entry.moveQueue.length > 0 && entry.lungeTimer <= 0) {
@@ -577,8 +780,8 @@ export class BattleStageRenderer {
         const dx = nextWp.x - entry.rig.group.position.x;
         const dz = nextWp.z - entry.rig.group.position.z;
         const dist = Math.hypot(dx, dz);
-        if (dist > 0.08) {
-          const step = Math.min(dist, dt * 11.5);
+        if (dist > 0.07) {
+          const step = Math.min(dist, dt * moveSpeed);
           entry.rig.group.position.x += (dx / dist) * step;
           entry.rig.group.position.z += (dz / dist) * step;
           entry.rig.group.position.y = THREE.MathUtils.lerp(
@@ -587,8 +790,11 @@ export class BattleStageRenderer {
             Math.min(1, dt * 14)
           );
           entry.rig.group.rotation.y = Math.atan2(dx, dz);
+          if (entry.active) {
+            this.cameraRig.followBattleUnit(entry.rig.group.position);
+          }
           if (entry.gltf) {
-            entry.gltf.play('walk');
+            entry.gltf.play('run');
           } else {
             const swing = Math.sin(elapsed * 14) * 0.55;
             entry.rig.leftLeg.rotation.x = swing;
@@ -607,17 +813,18 @@ export class BattleStageRenderer {
 
       const desired = entry.targetPos.clone();
       if (entry.lungeTimer > 0) {
+        const lungeDur = this.battleSpeed === 2 ? 0.14 : 0.22;
         entry.lungeTimer = Math.max(0, entry.lungeTimer - dt);
-        const f = Math.sin((entry.lungeTimer / 0.24) * Math.PI) * 0.42;
+        const f = Math.sin((entry.lungeTimer / lungeDur) * Math.PI) * 0.36;
         desired.x += Math.sin(entry.rig.group.rotation.y) * f;
         desired.z += Math.cos(entry.rig.group.rotation.y) * f;
       }
 
       const dist = entry.rig.group.position.distanceTo(desired);
       if (dist > 0.06 && entry.lungeTimer <= 0) {
-        entry.rig.group.position.lerp(desired, Math.min(1, dt * 11));
+        entry.rig.group.position.lerp(desired, Math.min(1, dt * moveSpeed * 1.4));
         if (entry.gltf) {
-          entry.gltf.play('walk');
+          entry.gltf.play('run');
         } else {
           const swing = Math.sin(elapsed * 13) * 0.55;
           entry.rig.leftLeg.rotation.x = swing;
@@ -626,7 +833,7 @@ export class BattleStageRenderer {
       } else {
         if (entry.lungeTimer > 0) {
           entry.rig.group.position.lerp(desired, Math.min(1, dt * 20));
-        } else if (entry.gltf && entry.gltf.currentAnim === 'walk') {
+        } else if (entry.gltf && (entry.gltf.currentAnim === 'walk' || entry.gltf.currentAnim === 'run')) {
           entry.gltf.play('battle_idle');
         } else {
           entry.rig.leftLeg.rotation.x *= 0.8;
@@ -640,10 +847,11 @@ export class BattleStageRenderer {
         this.focusRing.visible = true;
         this.focusRing.position.set(
           activeEntry.rig.group.position.x,
-          activeEntry.rig.group.position.y + 0.12,
+          activeEntry.rig.group.position.y + 0.14,
           activeEntry.rig.group.position.z
         );
-        const pulse = 1.0 + Math.sin(elapsed * 5.0) * 0.09;
+        this.focusRing.rotation.z = elapsed * 2.4;
+        const pulse = 0.96 + Math.sin(elapsed * 4.2) * 0.08;
         this.focusRing.scale.setScalar(pulse);
       } else {
         this.focusRing.visible = false;
@@ -656,12 +864,18 @@ export class BattleStageRenderer {
 
   private sampleFloor(x: number, refY: number, z: number): number | null {
     if (this.backdropGroup.children.length === 0) return null;
-    this.floorRaycaster.set(new THREE.Vector3(x, refY + 4.5, z), new THREE.Vector3(0, -1, 0));
+    this.floorRaycaster.set(new THREE.Vector3(x, refY + 2.5, z), new THREE.Vector3(0, -1, 0));
     const hits = this.floorRaycaster.intersectObject(this.backdropGroup, true);
+    let bestY: number | null = null;
+    let bestDiff = Infinity;
     for (const h of hits) {
-      if (Math.abs(h.point.y - refY) <= 4.0) return h.point.y;
+      const d = Math.abs(h.point.y - refY);
+      if (d <= 1.2 && d < bestDiff) {
+        bestDiff = d;
+        bestY = h.point.y;
+      }
     }
-    return hits.length > 0 ? hits[0].point.y : null;
+    return bestY;
   }
 
   private clearBackdrop(): void {
