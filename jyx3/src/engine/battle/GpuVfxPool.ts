@@ -118,7 +118,7 @@ function createGroundDecalMaterial(): THREE.ShaderMaterial {
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
-    blending: THREE.AdditiveBlending,
+    blending: THREE.NormalBlending,
     side: THREE.DoubleSide,
     uniforms: {
       uColor: { value: new THREE.Color(0xfacc15) },
@@ -144,44 +144,47 @@ function createGroundDecalMaterial(): THREE.ShaderMaterial {
         if (r > 1.0) discard;
         float ang = atan(p.y, p.x);
 
-        float fadeIn = smoothstep(0.0, 0.14, uAge);
+        float fadeIn = smoothstep(0.0, 0.12, uAge);
         float fadeOut = 1.0 - smoothstep(0.55, 1.0, uAge);
         float envelope = fadeIn * fadeOut;
 
         float pattern = 0.0;
-        vec3 col = uColor * 1.45;
+        float inkHalo = smoothstep(0.92, 0.22, r) * 0.62;
+        vec3 colGold = mix(uColor, vec3(1.0, 0.85, 0.36), 0.35) * 1.95;
 
         if (uKind < 0.5) {
-          // Scorch / impact shock cracks
+          // Scorch sumi-ink crater + golden shock cracks
           float rays = pow(abs(sin(ang * 7.0 + sin(r * 10.0) * 0.45)), 8.0);
           float crack = rays * smoothstep(0.95, 0.12, r);
-          float ring = exp(-pow((r - (0.32 + uAge * 0.52)) / 0.09, 2.0));
-          float core = smoothstep(0.55, 0.0, r) * 0.45;
-          pattern = crack * 0.9 + ring * 0.85 + core;
+          float ring = exp(-pow((r - (0.32 + uAge * 0.52)) / 0.08, 2.0));
+          float core = smoothstep(0.55, 0.0, r) * 0.52;
+          pattern = crack * 0.95 + ring * 0.92 + core;
         } else if (uKind < 1.5) {
           // 6-fold Arcane Frost crystal mandala
           float rot = ang + uAge * 1.2;
           float hex = pow(abs(cos(rot * 3.0)), 6.0) * smoothstep(0.96, 0.18, r);
           float ring1 = exp(-pow((r - 0.72) / 0.045, 2.0));
           float ring2 = exp(-pow((r - 0.42) / 0.035, 2.0));
-          pattern = hex * 0.85 + ring1 + ring2 * 0.8;
+          pattern = hex * 0.88 + ring1 + ring2 * 0.85;
         } else if (uKind < 2.5) {
           // Rotating 8-petal Golden Taiji Lotus rune
           float rot = ang + uAge * 2.4;
           float petals = smoothstep(0.18, 0.55, cos(rot * 8.0)) * smoothstep(0.88, 0.3, r) * smoothstep(0.16, 0.45, r);
           float outerRing = exp(-pow((r - 0.82) / 0.04, 2.0));
           float innerRing = exp(-pow((r - 0.34) / 0.035, 2.0));
-          pattern = petals * 0.85 + outerRing + innerRing;
+          pattern = petals * 0.9 + outerRing + innerRing;
         } else {
           // Spiraling Toxic Miasma ring
           float swirl = sin(ang * 4.0 + r * 9.0 - uAge * 6.0) * 0.5 + 0.5;
           float ring = smoothstep(0.98, 0.45, r) * smoothstep(0.1, 0.55, r);
-          pattern = swirl * ring * 0.9;
+          pattern = swirl * ring * 0.95;
         }
 
-        float a = clamp(pattern * envelope, 0.0, 1.0);
+        float hotMask = smoothstep(0.28, 0.92, pattern);
+        vec3 col = mix(vec3(0.03, 0.035, 0.06), colGold * (0.85 + pattern * 0.75), hotMask);
+        float a = clamp(max(pattern, inkHalo * (1.0 - smoothstep(0.8, 1.0, uAge))) * envelope, 0.0, 1.0);
         if (a < 0.015) discard;
-        gl_FragColor = vec4(col * (0.7 + pattern * 0.9), a * 0.92);
+        gl_FragColor = vec4(col, a * 0.94);
       }
     `,
   });

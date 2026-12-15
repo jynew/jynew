@@ -180,7 +180,7 @@ export class WuxiaEngine {
 
     this.worldGroup.name = 'NativeExploreWorld';
     this.core.scene.add(this.worldGroup);
-    this.worldGroup.add(this.exploreFootsteps.mesh);
+    this.core.scene.add(this.exploreFootsteps.mesh);
 
     this.player = new CharacterController(this.worldGroup);
     this.player.setOnFootstep((footPos) => {
@@ -281,6 +281,7 @@ export class WuxiaEngine {
     const isEditor = mode === 'editor';
     const isBattle = mode === 'battle';
     this.worldGroup.visible = !isBattle;
+    this.exploreFootsteps.mesh.visible = mode === 'explore';
     this.battleStage.setVisible(isBattle);
     this.player.setVisible(mode === 'explore' && !this.onBoat);
     this.editor.setMode(isEditor);

@@ -26,6 +26,7 @@ import {
   NativeWaterSystem,
 } from './NativeWaterSystem';
 import { createPropMesh } from './WuxiaPrefabs';
+import { buildWuxiaSceneDressing } from './WuxiaSceneDressing';
 
 export interface ComposedSceneHandle {
   root: THREE.Group;
@@ -473,6 +474,17 @@ export async function composeNativeScene(
         { bounds: grassBounds, isMobile: opts.isMobile, visualStyle }
       );
       if (foliageGroup) root.add(foliageGroup);
+    }
+
+    if (visualStyle === 'nextgen_aa' && !meta?.isBattle && !/^battle/i.test(sceneDef.id)) {
+      const dressingGroup = buildWuxiaSceneDressing(
+        sceneDef,
+        glbRoot,
+        meta,
+        Boolean(opts.isMobile),
+        (_m, refs) => registerShaderRefs(_m, refs)
+      );
+      if (dressingGroup) root.add(dressingGroup);
     }
 
     if (terrainMesh && sceneDef.isWorldMap) {

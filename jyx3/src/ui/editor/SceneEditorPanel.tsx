@@ -115,6 +115,8 @@ export const SceneEditorPanel: React.FC = () => {
     renderer.setMode('editor');
     rendererRef.current = renderer;
     return () => {
+      lastLoadedSceneKeyRef.current = null;
+      setSceneLoading(false);
       renderer.dispose();
       rendererRef.current = null;
     };

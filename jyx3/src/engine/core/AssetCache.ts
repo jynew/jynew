@@ -16,6 +16,12 @@ const textureLoader = new THREE.TextureLoader(loadingManager);
 const cubeLoader = new THREE.CubeTextureLoader(loadingManager);
 let sharedKtx2Loader: KTX2Loader | null = null;
 let meshoptBound = false;
+try {
+  gltfLoader.setMeshoptDecoder(MeshoptDecoder);
+  meshoptBound = true;
+} catch {
+  // Retried in initAssetLoaders when runtime is ready
+}
 
 /**
  * Binds hardware-accelerated KTX2 (ASTC/BC7) & Meshopt decoders once a WebGLRenderer exists.
@@ -56,7 +62,7 @@ function trackTexturePromise(p: Promise<void>): void {
   });
 }
 
-export async function waitForPendingTextures(timeoutMs = 3500): Promise<void> {
+export async function waitForPendingTextures(timeoutMs = 2200): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   for (let pass = 0; pass < 3; pass++) {
     if (pendingTextures.size === 0) break;
@@ -84,10 +90,15 @@ export async function waitAnimationFrames(count = 2): Promise<void> {
 export async function fetchSceneMeta(metaUrl: string): Promise<Jyx2SceneMeta> {
   let cached = metaCache.get(metaUrl);
   if (!cached) {
-    cached = fetch(metaUrl).then((r) => {
-      if (!r.ok) throw new Error(`Failed to fetch scene meta ${metaUrl}: ${r.status}`);
-      return r.json() as Promise<Jyx2SceneMeta>;
-    });
+    cached = fetch(metaUrl)
+      .then((r) => {
+        if (!r.ok) throw new Error(`Failed to fetch scene meta ${metaUrl}: ${r.status}`);
+        return r.json() as Promise<Jyx2SceneMeta>;
+      })
+      .catch((err) => {
+        metaCache.delete(metaUrl);
+        throw err;
+      });
     metaCache.set(metaUrl, cached);
   }
   return cached;
@@ -112,10 +123,15 @@ async function fetchGlbBuffer(gltfUrl: string): Promise<ArrayBuffer> {
       const oldestKey = sceneBufferCache.keys().next().value;
       if (oldestKey) sceneBufferCache.delete(oldestKey);
     }
-    cached = fetch(gltfUrl).then((r) => {
-      if (!r.ok) throw new Error(`Failed to fetch scene GLB ${gltfUrl}: ${r.status}`);
-      return r.arrayBuffer();
-    });
+    cached = fetch(gltfUrl)
+      .then((r) => {
+        if (!r.ok) throw new Error(`Failed to fetch scene GLB ${gltfUrl}: ${r.status}`);
+        return r.arrayBuffer();
+      })
+      .catch((err) => {
+        sceneBufferCache.delete(gltfUrl);
+        throw err;
+      });
     sceneBufferCache.set(gltfUrl, cached);
   }
   return cached;
@@ -123,6 +139,17 @@ async function fetchGlbBuffer(gltfUrl: string): Promise<ArrayBuffer> {
 
 export async function loadSceneGlb(gltfUrl: string): Promise<GLTF> {
   const buf = await fetchGlbBuffer(gltfUrl);
+  if (MeshoptDecoder?.ready) {
+    await MeshoptDecoder.ready.catch(() => {});
+  }
+  if (!meshoptBound) {
+    try {
+      gltfLoader.setMeshoptDecoder(MeshoptDecoder);
+      meshoptBound = true;
+    } catch {
+      // Safe fallback
+    }
+  }
   return new Promise<GLTF>((resolve, reject) => {
     gltfLoader.parse(buf, '', resolve, reject);
   });
@@ -138,15 +165,38 @@ export async function loadNativeModelAsset(
   let cached = modelCache.get(url);
   if (!cached) {
     if (/\.fbx(\?|$)/i.test(url)) {
-      cached = fbxLoader.loadAsync(url).then((group) => ({
-        root: group,
-        animations: group.animations ?? [],
-      }));
+      cached = fbxLoader
+        .loadAsync(url)
+        .then((group) => ({
+          root: group,
+          animations: group.animations ?? [],
+        }))
+        .catch((err) => {
+          modelCache.delete(url);
+          throw err;
+        });
     } else {
-      cached = gltfLoader.loadAsync(url).then((gltf) => ({
-        root: gltf.scene,
-        animations: gltf.animations ?? [],
-      }));
+      cached = (async () => {
+        if (MeshoptDecoder?.ready) {
+          await MeshoptDecoder.ready.catch(() => {});
+        }
+        if (!meshoptBound) {
+          try {
+            gltfLoader.setMeshoptDecoder(MeshoptDecoder);
+            meshoptBound = true;
+          } catch {
+            // Safe fallback
+          }
+        }
+        const gltf = await gltfLoader.loadAsync(url);
+        return {
+          root: gltf.scene,
+          animations: gltf.animations ?? [],
+        };
+      })().catch((err) => {
+        modelCache.delete(url);
+        throw err;
+      });
     }
     modelCache.set(url, cached);
   }
@@ -199,6 +249,9 @@ export function loadCachedTexture(
   trackTexturePromise(p);
   const done = () => settle?.();
   const tex = textureLoader.load(url, done, undefined, done);
+  if (tex.image) {
+    done();
+  }
   tex.flipY = false;
   if (opts.isControlMap) {
     tex.colorSpace = THREE.NoColorSpace;

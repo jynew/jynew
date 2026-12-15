@@ -33,44 +33,44 @@ export interface ThemeAtmospherePreset {
 
 export const THEME_PRESETS: Record<SceneTheme, ThemeAtmospherePreset> = {
   village: {
-    sunElevation: 41,
-    sunAzimuth: 145,
-    sunColor: '#FFEBC9',
-    sunIntensity: 1.38,
-    skyColor: '#8dc1ea',
-    groundColor: '#2c311f',
-    hemiIntensity: 1.25,
-    fogColor: '#b7ced6',
-    fogDensity: 0.0024,
-    mountainFarColor: '#7ca0b8',
-    mountainNearColor: '#48665e',
-    skirtGroundColor: '#66762a',
-    grassTint: '#6c8432',
-    gradeTint: '#fffef8',
-    gradeShadow: '#edf2fa',
+    sunElevation: 27,
+    sunAzimuth: 136,
+    sunColor: '#ffd99e',
+    sunIntensity: 2.25,
+    skyColor: '#6f9ec9',
+    groundColor: '#4e463a',
+    hemiIntensity: 0.78,
+    fogColor: '#bfd4de',
+    fogDensity: 0.0022,
+    mountainFarColor: '#698fa8',
+    mountainNearColor: '#3a5852',
+    skirtGroundColor: '#566924',
+    grassTint: '#728e34',
+    gradeTint: '#fffaf0',
+    gradeShadow: '#cedbf0',
     turbidity: 4.5,
     rayleigh: 1.5,
-    particleColor: '#fff2be',
-    particleCount: 90,
+    particleColor: '#ffe79c',
+    particleCount: 95,
     particleMode: 'motes',
     isNight: false,
   },
   bamboo: {
-    sunElevation: 38,
-    sunAzimuth: 125,
-    sunColor: '#E9F6D4',
-    sunIntensity: 1.32,
-    skyColor: '#88b8a8',
-    groundColor: '#243422',
-    hemiIntensity: 1.22,
-    fogColor: '#9dc2b3',
+    sunElevation: 26,
+    sunAzimuth: 128,
+    sunColor: '#f3f2be',
+    sunIntensity: 2.15,
+    skyColor: '#76ab9d',
+    groundColor: '#384835',
+    hemiIntensity: 0.72,
+    fogColor: '#98bfb2',
     fogDensity: 0.0036,
-    mountainFarColor: '#6f9b8d',
-    mountainNearColor: '#2d5144',
-    skirtGroundColor: '#567230',
-    grassTint: '#64853d',
-    gradeTint: '#f7fff4',
-    gradeShadow: '#e4f0ec',
+    mountainFarColor: '#5d8a7e',
+    mountainNearColor: '#254539',
+    skirtGroundColor: '#486328',
+    grassTint: '#5e8238',
+    gradeTint: '#f6ffef',
+    gradeShadow: '#cadfe0',
     turbidity: 6.0,
     rayleigh: 1.9,
     particleColor: '#a6dc82',
@@ -79,21 +79,21 @@ export const THEME_PRESETS: Record<SceneTheme, ThemeAtmospherePreset> = {
     isNight: false,
   },
   manor: {
-    sunElevation: 33,
-    sunAzimuth: 160,
-    sunColor: '#FFE3BD',
-    sunIntensity: 1.3,
-    skyColor: '#9bb6d2',
-    groundColor: '#363029',
-    hemiIntensity: 1.15,
-    fogColor: '#c3b8b0',
+    sunElevation: 26,
+    sunAzimuth: 156,
+    sunColor: '#ffd49c',
+    sunIntensity: 2.15,
+    skyColor: '#7c9bc0',
+    groundColor: '#49423a',
+    hemiIntensity: 0.74,
+    fogColor: '#c3b8b2',
     fogDensity: 0.0022,
-    mountainFarColor: '#8d9cb4',
-    mountainNearColor: '#545b70',
-    skirtGroundColor: '#5c6638',
+    mountainFarColor: '#7b8da8',
+    mountainNearColor: '#434b60',
+    skirtGroundColor: '#525d31',
     grassTint: '#6e8340',
-    gradeTint: '#fff8ef',
-    gradeShadow: '#ebeef8',
+    gradeTint: '#fff5e8',
+    gradeShadow: '#cbd7ef',
     turbidity: 5.5,
     rayleigh: 1.7,
     particleColor: '#ffb7cf',
@@ -102,21 +102,21 @@ export const THEME_PRESETS: Record<SceneTheme, ThemeAtmospherePreset> = {
     isNight: false,
   },
   world: {
-    sunElevation: 48,
+    sunElevation: 34,
     sunAzimuth: 138,
-    sunColor: '#FFF4E1',
-    sunIntensity: 1.36,
-    skyColor: '#8bc1eb',
-    groundColor: '#2e3820',
-    hemiIntensity: 1.35,
-    fogColor: '#8bc1eb',
+    sunColor: '#ffe8c2',
+    sunIntensity: 2.08,
+    skyColor: '#78b2e0',
+    groundColor: '#3a462c',
+    hemiIntensity: 0.76,
+    fogColor: '#92bad6',
     fogDensity: 0.0011,
-    mountainFarColor: '#7ca8cc',
-    mountainNearColor: '#48717a',
-    skirtGroundColor: '#66762a',
+    mountainFarColor: '#6d98bc',
+    mountainNearColor: '#3d636e',
+    skirtGroundColor: '#5c6b27',
     grassTint: '#6f8736',
-    gradeTint: '#ffffff',
-    gradeShadow: '#f2f6fc',
+    gradeTint: '#fffdf7',
+    gradeShadow: '#d4e2f5',
     turbidity: 3.8,
     rayleigh: 1.35,
     particleColor: '#fff6d6',
@@ -125,21 +125,21 @@ export const THEME_PRESETS: Record<SceneTheme, ThemeAtmospherePreset> = {
     isNight: false,
   },
   snow: {
-    sunElevation: 35,
+    sunElevation: 28,
     sunAzimuth: 140,
-    sunColor: '#EFF7FF',
-    sunIntensity: 1.24,
-    skyColor: '#b7cedc',
-    groundColor: '#546672',
-    hemiIntensity: 1.28,
-    fogColor: '#cbdbe5',
-    fogDensity: 0.0038,
-    mountainFarColor: '#9eb6c7',
-    mountainNearColor: '#678094',
-    skirtGroundColor: '#9db1be',
-    grassTint: '#91a8a2',
-    gradeTint: '#f5fbff',
-    gradeShadow: '#e3edf7',
+    sunColor: '#ffe8c4',
+    sunIntensity: 2.25,
+    skyColor: '#7fa8cc',
+    groundColor: '#2e3f54',
+    hemiIntensity: 0.66,
+    fogColor: '#c2d8e8',
+    fogDensity: 0.0036,
+    mountainFarColor: '#8ba8be',
+    mountainNearColor: '#526c84',
+    skirtGroundColor: '#8fa6b5',
+    grassTint: '#8da8a2',
+    gradeTint: '#fffaf2',
+    gradeShadow: '#c2daf7',
     turbidity: 2.4,
     rayleigh: 1.1,
     particleColor: '#ffffff',
@@ -151,18 +151,18 @@ export const THEME_PRESETS: Record<SceneTheme, ThemeAtmospherePreset> = {
     sunElevation: 16,
     sunAzimuth: 165,
     sunColor: '#8ba8e0',
-    sunIntensity: 0.9,
-    skyColor: '#253352',
-    groundColor: '#1d1714',
-    hemiIntensity: 0.95,
-    fogColor: '#1d2638',
+    sunIntensity: 0.65,
+    skyColor: '#1c2944',
+    groundColor: '#14100e',
+    hemiIntensity: 0.36,
+    fogColor: '#172033',
     fogDensity: 0.0034,
-    mountainFarColor: '#222d44',
-    mountainNearColor: '#161e2e',
-    skirtGroundColor: '#2a3320',
-    grassTint: '#415130',
+    mountainFarColor: '#1e283d',
+    mountainNearColor: '#121928',
+    skirtGroundColor: '#222b1a',
+    grassTint: '#3b4a2b',
     gradeTint: '#ffe3c4',
-    gradeShadow: '#8ba0c8',
+    gradeShadow: '#7b94c4',
     turbidity: 9.0,
     rayleigh: 2.4,
     particleColor: '#ffd468',
@@ -174,21 +174,21 @@ export const THEME_PRESETS: Record<SceneTheme, ThemeAtmospherePreset> = {
     sunElevation: 18,
     sunAzimuth: 190,
     sunColor: '#ffaa78',
-    sunIntensity: 0.98,
-    skyColor: '#3b243f',
-    groundColor: '#22161c',
-    hemiIntensity: 0.9,
-    fogColor: '#26182c',
-    fogDensity: 0.0042,
-    mountainFarColor: '#36213f',
-    mountainNearColor: '#221329',
-    skirtGroundColor: '#2e2420',
-    grassTint: '#4a3d2e',
-    gradeTint: '#ffe4cc',
-    gradeShadow: '#937db2',
+    sunIntensity: 0.48,
+    skyColor: '#221c33',
+    groundColor: '#141018',
+    hemiIntensity: 0.28,
+    fogColor: '#191a2c',
+    fogDensity: 0.0044,
+    mountainFarColor: '#2b2038',
+    mountainNearColor: '#191224',
+    skirtGroundColor: '#241c1a',
+    grassTint: '#44382b',
+    gradeTint: '#ffdec4',
+    gradeShadow: '#7b80b5',
     turbidity: 10.0,
     rayleigh: 2.8,
-    particleColor: '#ff7b3b',
+    particleColor: '#ff8a42',
     particleCount: 130,
     particleMode: 'embers',
     isNight: true,
@@ -613,18 +613,23 @@ export class EnvironmentRig {
       );
       if (uVec.lengthSq() > 0.001) {
         uVec.normalize().negate();
-        if (!preset.isNight && uVec.y < 0.22) uVec.y = 0.28;
+        // Keep outdoor directional angle scenic (golden-hour range) in NextGen AA so shadows sculpt architecture
+        if (isNextGen && !preset.isNight && !isWorldMap) {
+          uVec.y = THREE.MathUtils.clamp(uVec.y, 0.34, 0.56);
+        } else if (!preset.isNight && uVec.y < 0.22) {
+          uVec.y = 0.28;
+        }
         this.sunDir.copy(uVec.normalize());
       }
-      this.sunLight.color.set(unityPrimary.color || preset.sunColor);
-      this.sunLight.intensity = THREE.MathUtils.clamp(
-        unityPrimary.intensity * (isNextGen ? 1.15 : 1.0),
-        0.65,
-        1.75
-      );
+      this.sunLight.color.set(isNextGen ? preset.sunColor : unityPrimary.color || preset.sunColor);
+      this.sunLight.intensity = isNextGen
+        ? preset.isNight
+          ? 0.55
+          : THREE.MathUtils.clamp(unityPrimary.intensity * 1.65, 1.85, 2.5)
+        : THREE.MathUtils.clamp(unityPrimary.intensity, 0.65, 1.75);
     } else {
       this.sunLight.color.set(preset.sunColor);
-      this.sunLight.intensity = preset.sunIntensity;
+      this.sunLight.intensity = isNextGen ? preset.sunIntensity : Math.min(1.45, preset.sunIntensity);
     }
 
     if (unitySecondary) {
@@ -637,12 +642,16 @@ export class EnvironmentRig {
         sVec.normalize().negate().multiplyScalar(42);
         this.fillLight.position.copy(sVec);
       }
-      this.fillLight.color.set(unitySecondary.color || '#DAE5FF');
-      this.fillLight.intensity = THREE.MathUtils.clamp(unitySecondary.intensity, 0.15, 0.75);
+      this.fillLight.color.set(isNextGen ? '#7fa7dc' : unitySecondary.color || '#DAE5FF');
+      this.fillLight.intensity = isNextGen
+        ? preset.isNight
+          ? 0.14
+          : 0.28
+        : THREE.MathUtils.clamp(unitySecondary.intensity, 0.15, 0.75);
     } else {
       this.fillLight.position.set(-28, 22, -24);
-      this.fillLight.color.set(preset.skyColor);
-      this.fillLight.intensity = preset.isNight ? 0.14 : 0.22;
+      this.fillLight.color.set(isNextGen ? '#7fa7dc' : preset.skyColor);
+      this.fillLight.intensity = preset.isNight ? 0.12 : 0.26;
     }
 
     this.sunOffset.copy(this.sunDir).multiplyScalar(56);
@@ -652,14 +661,22 @@ export class EnvironmentRig {
       const eq = new THREE.Color(meta.ambient.equator || meta.ambient.sky || '#1D2022');
       const skyC = new THREE.Color(meta.ambient.sky || '#363A42').lerp(eq, 0.35);
       const groundC = new THREE.Color(meta.ambient.ground || '#0C0B09').lerp(eq, 0.45);
+      if (isNextGen && !preset.isNight) {
+        skyC.lerp(new THREE.Color(preset.skyColor), 0.55);
+        groundC.lerp(new THREE.Color(preset.groundColor), 0.55);
+      }
       this.hemiLight.color.copy(skyC);
       this.hemiLight.groundColor.copy(groundC);
-      this.hemiLight.intensity = isWorldMap
-        ? 1.55
-        : preset.isNight
-          ? 0.95
-          : isNextGen
-            ? 1.45
+      this.hemiLight.intensity = isNextGen
+        ? isWorldMap
+          ? 0.72
+          : preset.isNight
+            ? 0.26
+            : preset.hemiIntensity
+        : isWorldMap
+          ? 1.55
+          : preset.isNight
+            ? 0.95
             : 1.7;
     } else {
       this.hemiLight.color.set(preset.skyColor);
@@ -709,12 +726,12 @@ export class EnvironmentRig {
       this.core.setEnvironmentTarget(envTarget);
       const iblDefault =
         resolvedTheme === 'snow'
-          ? 0.85
+          ? 0.56
           : preset.isNight
-            ? 0.48
+            ? 0.22
             : isWorldMap
-              ? 0.62
-              : 0.72;
+              ? 0.48
+              : 0.42;
       this.core.scene.environmentIntensity = this.overrides.iblIntensity ?? iblDefault;
     } else if (preset.isNight) {
       const envTarget = this.core.pmrem.fromScene(this.skyScene, 0.04);
@@ -751,17 +768,36 @@ export class EnvironmentRig {
       this.core.scene.fog = null;
     }
 
-    this.core.setExposure(this.overrides.exposure ?? (preset.isNight ? 1.02 : 1.04));
+    this.core.setExposure(this.overrides.exposure ?? (isNextGen ? (preset.isNight ? 0.96 : 1.04) : 1.0));
     this.post.setDefaultBloomStrength(
-      isNextGen ? (preset.isNight ? 0.34 : 0.22) : preset.isNight ? 0.22 : 0.12
+      isNextGen ? (preset.isNight ? 0.36 : 0.21) : preset.isNight ? 0.22 : 0.12
     );
     this.post.setBloomStrength(this.overrides.bloomStrength);
     this.post.setColorGrade({
       tint: preset.gradeTint,
       shadowTint: preset.gradeShadow,
-      contrast: isNextGen ? (isWorldMap ? 1.05 : 1.07) : 1.03,
-      saturation: isNextGen ? (isWorldMap ? 1.08 : 1.09) : isWorldMap ? 1.05 : 1.04,
-      vignette: preset.isNight ? 0.2 : isWorldMap ? 0.04 : 0.07,
+      contrast: isNextGen ? (isWorldMap ? 1.03 : preset.isNight ? 1.05 : 1.02) : 1.02,
+      saturation: isNextGen ? (isWorldMap ? 1.11 : 1.09) : isWorldMap ? 1.05 : 1.04,
+      vignette: preset.isNight ? 0.22 : isWorldMap ? 0.05 : 0.09,
+    });
+    const centerY = opts.center?.y ?? 0;
+    this.post.setAtmospherePost({
+      mistColor: preset.fogColor,
+      mistDensity: isNextGen
+        ? isWorldMap
+          ? 0.0032
+          : preset.isNight
+            ? 0.0115
+            : resolvedTheme === 'bamboo'
+              ? 0.0072
+              : 0.0044
+        : 0.0,
+      mistStart: isWorldMap ? 28 : preset.isNight ? 7.5 : 14.5,
+      mistHeightFalloff: isWorldMap ? 0.08 : 0.14,
+      mistBaseY: centerY,
+      sunDir: this.sunDir,
+      sunScatterColor: preset.sunColor,
+      aoStrength: isNextGen ? (preset.isNight ? 1.0 : 0.92) : 0.0,
     });
     this.windStrength = this.overrides.windStrength ?? 1.0;
 
@@ -845,14 +881,15 @@ export class EnvironmentRig {
     this.lastSortPos.set(Infinity, 0, Infinity);
 
     if (!meta?.lights) return;
+    const isNextGenStyle = this.core.getVisualStyle() === 'nextgen_aa';
     for (let i = 0; i < meta.lights.length; i++) {
       const l = meta.lights[i];
       if (l.type !== 'point') continue;
       this.pointLightSpecs.push({
         pos: new THREE.Vector3(l.position.x, l.position.y, l.position.z),
-        color: new THREE.Color(l.color || '#ffae66'),
-        intensity: Math.min(4.8, l.intensity * 1.25),
-        range: Math.max(5.5, l.range * 1.9),
+        color: new THREE.Color(l.color || '#ff9f4d'),
+        intensity: isNextGenStyle ? Math.min(7.2, Math.max(2.6, l.intensity * 1.9)) : Math.min(4.8, l.intensity * 1.25),
+        range: Math.max(6.8, l.range * 2.2),
         phase: i * 1.37,
       });
     }
@@ -860,44 +897,86 @@ export class EnvironmentRig {
 
     const poolSize = Math.min(this.getMaxActivePointLights(), this.pointLightSpecs.length);
     for (let i = 0; i < poolSize; i++) {
-      const pl = new THREE.PointLight('#ffae66', 0, 8, 1.5);
+      const pl = new THREE.PointLight('#ff9f4d', 0, 10, 1.45);
       this.pointLightsGroup.add(pl);
       this.pointLightPool.push(pl);
     }
 
-    // Batched HDR torch/lantern halos at EVERY point light (even when culled from dynamic shading)
-    if (this.core.getVisualStyle() === 'nextgen_aa') {
-      const p1 = new THREE.PlaneGeometry(0.84, 0.84);
-      const p2 = new THREE.PlaneGeometry(0.84, 0.84);
-      p2.rotateY(Math.PI / 2);
-      const p3 = new THREE.PlaneGeometry(0.72, 0.72);
-      p3.rotateX(Math.PI / 2);
-      const haloGeo = mergeGeometries([p1, p2, p3], false) ?? new THREE.PlaneGeometry(0.84, 0.84);
+    // Bespoke 3D Animated Volumetric Flame Tongues at every torch/lantern point light (zero flat beige spheres!)
+    if (isNextGenStyle) {
+      const p1 = new THREE.PlaneGeometry(0.32, 0.56);
+      p1.translate(0, 0.14, 0);
+      const p2 = new THREE.PlaneGeometry(0.32, 0.56);
+      p2.translate(0, 0.14, 0);
+      p2.rotateY(Math.PI * 0.33);
+      const p3 = new THREE.PlaneGeometry(0.32, 0.56);
+      p3.translate(0, 0.14, 0);
+      p3.rotateY(Math.PI * 0.66);
+      const flameGeo = mergeGeometries([p1, p2, p3], false) ?? new THREE.PlaneGeometry(0.32, 0.56);
       p1.dispose();
       p2.dispose();
       p3.dispose();
 
-      const haloMat = new THREE.MeshBasicMaterial({
-        map: getSoftParticleTexture(),
-        color: new THREE.Color(2.2, 1.45, 0.72),
+      const flameMat = new THREE.ShaderMaterial({
         transparent: true,
-        opacity: 0.42,
-        blending: THREE.AdditiveBlending,
         depthWrite: false,
+        blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
+        uniforms: {
+          uTime: { value: 0 },
+        },
+        vertexShader: /* glsl */ `
+          uniform float uTime;
+          varying vec2 vUv;
+          varying float vPhase;
+          void main() {
+            vUv = uv;
+            #ifdef USE_INSTANCING
+              vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
+              vPhase = wp.x * 1.7 + wp.z * 2.3;
+            #else
+              vec4 wp = modelMatrix * vec4(position, 1.0);
+              vPhase = 0.0;
+            #endif
+            float sway = sin(uTime * 7.5 + vPhase + uv.y * 5.0) * 0.055 * uv.y;
+            vec3 pos = position;
+            pos.x += sway;
+            pos.z += cos(uTime * 6.2 + vPhase) * 0.04 * uv.y;
+            #ifdef USE_INSTANCING
+              gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(pos, 1.0);
+            #else
+              gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+            #endif
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uTime;
+          varying vec2 vUv;
+          varying float vPhase;
+          void main() {
+            float xCentered = abs(vUv.x - 0.5) * 2.0;
+            float taper = mix(0.95, 0.05, pow(vUv.y, 0.72));
+            float flicker = 0.82 + 0.18 * sin(uTime * 11.0 + vPhase + vUv.y * 8.0);
+            float tongue = smoothstep(taper, max(0.0, taper - 0.45), xCentered) * smoothstep(0.0, 0.2, vUv.y) * smoothstep(1.0, 0.55, vUv.y);
+            float core = exp(-pow(xCentered * 2.4, 2.0)) * smoothstep(0.65, 0.1, vUv.y);
+            vec3 col = mix(vec3(1.5, 0.36, 0.06), vec3(2.4, 1.15, 0.25), tongue);
+            col = mix(col, vec3(3.4, 2.6, 1.4), core * 0.85);
+            float a = clamp((tongue * 0.85 + core * 0.75) * flicker, 0.0, 1.0);
+            if (a < 0.02) discard;
+            gl_FragColor = vec4(col, a * 0.92);
+          }
+        `,
       });
-      const halos = new THREE.InstancedMesh(haloGeo, haloMat, this.pointLightSpecs.length);
-      halos.name = 'BatchedPointLightHalos';
+      const halos = new THREE.InstancedMesh(flameGeo, flameMat, this.pointLightSpecs.length);
+      halos.name = 'BatchedPointLightFlames';
       const dummy = new THREE.Object3D();
       for (let i = 0; i < this.pointLightSpecs.length; i++) {
         dummy.position.copy(this.pointLightSpecs[i].pos);
         dummy.rotation.set(0, i * 0.7, 0);
         dummy.updateMatrix();
         halos.setMatrixAt(i, dummy.matrix);
-        halos.setColorAt(i, this.pointLightSpecs[i].color);
       }
       halos.instanceMatrix.needsUpdate = true;
-      if (halos.instanceColor) halos.instanceColor.needsUpdate = true;
       this.flameHalosMesh = halos;
       this.pointLightsGroup.add(halos);
     }
@@ -1171,6 +1250,10 @@ export class EnvironmentRig {
   }
 
   public update(dt: number, elapsed: number): void {
+    if (this.flameHalosMesh) {
+      const fMat = this.flameHalosMesh.material as THREE.ShaderMaterial;
+      if (fMat.uniforms?.uTime) fMat.uniforms.uTime.value = elapsed;
+    }
     if (this.cloudDome.mesh.visible) {
       this.cloudDome.mat.uniforms.uTime.value = elapsed;
     }

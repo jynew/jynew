@@ -88,11 +88,11 @@ function createDissolveTrailMaterial(coreHex: number, rimHex: number): THREE.Sha
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    blending: THREE.AdditiveBlending,
+    blending: THREE.NormalBlending,
     side: THREE.DoubleSide,
     uniforms: {
-      uCoreColor: { value: new THREE.Color(coreHex).multiplyScalar(1.9) },
-      uRimColor: { value: new THREE.Color(rimHex).multiplyScalar(1.4) },
+      uCoreColor: { value: new THREE.Color(coreHex).multiplyScalar(2.35) },
+      uRimColor: { value: new THREE.Color(rimHex).lerp(new THREE.Color('#ffd166'), 0.45).multiplyScalar(1.9) },
       uTime: { value: 0 },
       uProgress: { value: 0 },
     },
@@ -125,16 +125,22 @@ function createDissolveTrailMaterial(coreHex: number, rimHex: number): THREE.Sha
       }
 
       void main() {
-        // vUv.x = trail history [0=oldest .. 1=sword edge], vUv.y = [0=hilt .. 1=tip]
-        float ageFade = pow(clamp(vUv.x, 0.0, 1.0), 1.65);
-        float tipFocus = smoothstep(0.0, 0.25, vUv.y) * smoothstep(1.0, 0.85, vUv.y) + smoothstep(0.55, 1.0, vUv.y) * 0.65;
-        float n = noise(vec2(vUv.x * 7.0 - uTime * 8.0, vUv.y * 5.0));
-        float dissolveMask = smoothstep(uProgress * 0.82 - 0.12, uProgress * 0.82 + 0.16, ageFade * n + vUv.x * 0.45);
-        float hotEdge = smoothstep(0.55, 1.0, vUv.y) * pow(clamp(vUv.x, 0.0, 1.0), 3.0);
-        vec3 col = mix(uRimColor, uCoreColor, hotEdge + 0.35);
-        float alpha = ageFade * tipFocus * dissolveMask * (1.0 - smoothstep(0.7, 1.0, uProgress));
-        if (alpha < 0.015) discard;
-        gl_FragColor = vec4(col, alpha * 0.92);
+        // Calligraphic sumi-ink brush sweep framed by blazing HDR gold/azure blade edge
+        float ageFade = pow(clamp(vUv.x, 0.0, 1.0), 1.35);
+        float brushFibers = noise(vec2(vUv.x * 10.0 - uTime * 8.5, vUv.y * 15.0));
+        float splatter = noise(vec2(vUv.x * 22.0 - uTime * 12.0, vUv.y * 28.0));
+        float tipFocus = smoothstep(0.02, 0.24, vUv.y) * smoothstep(1.0, 0.88, vUv.y);
+        float inkMask = smoothstep(uProgress * 0.84 - 0.14, uProgress * 0.84 + 0.14, ageFade * (0.55 + brushFibers * 0.55) + vUv.x * 0.35);
+
+        float bladeRim = smoothstep(0.70, 0.96, vUv.y) * pow(clamp(vUv.x, 0.0, 1.0), 1.4);
+        float veinSpark = smoothstep(0.76, 0.95, splatter) * smoothstep(0.35, 0.9, vUv.x);
+        float hotEdge = clamp(bladeRim * 1.35 + veinSpark * 0.85, 0.0, 1.0);
+
+        vec3 sumiInk = vec3(0.028, 0.036, 0.068);
+        vec3 col = mix(sumiInk, mix(uRimColor, uCoreColor, bladeRim), hotEdge);
+        float alpha = ageFade * tipFocus * inkMask * (1.0 - smoothstep(0.72, 1.0, uProgress));
+        if (alpha < 0.02) discard;
+        gl_FragColor = vec4(col, clamp(alpha * 0.96, 0.0, 1.0));
       }
     `,
   });
@@ -144,11 +150,11 @@ function createVolumetricQiSphereMaterial(coreHex: number, rimHex: number): THRE
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    blending: THREE.AdditiveBlending,
+    blending: THREE.NormalBlending,
     side: THREE.FrontSide,
     uniforms: {
-      uCoreColor: { value: new THREE.Color(coreHex).multiplyScalar(1.85) },
-      uRimColor: { value: new THREE.Color(rimHex).multiplyScalar(1.6) },
+      uCoreColor: { value: new THREE.Color(coreHex).multiplyScalar(2.15) },
+      uRimColor: { value: new THREE.Color(rimHex).lerp(new THREE.Color('#ffd166'), 0.42).multiplyScalar(1.9) },
       uTime: { value: 0 },
       uProgress: { value: 0 },
     },
@@ -176,12 +182,16 @@ function createVolumetricQiSphereMaterial(coreHex: number, rimHex: number): THRE
       void main() {
         vec3 V = normalize(cameraPosition - vWorldPos);
         float ndv = clamp(abs(dot(normalize(vNormalW), V)), 0.0, 1.0);
-        float fresnel = pow(1.0 - ndv, 2.2);
-        float bands = 0.6 + 0.4 * sin(vUv.y * 16.0 - uTime * 11.0 + vUv.x * 6.28318);
+        float fresnel = pow(1.0 - ndv, 2.0);
+        float swirl = sin(vUv.y * 16.0 - uTime * 11.0 + vUv.x * 6.28318);
+        float bands = 0.5 + 0.5 * swirl;
         float envelope = sin(clamp(uProgress, 0.0, 1.0) * 3.14159);
-        vec3 col = mix(uCoreColor, uRimColor, fresnel) * (0.65 + bands * 0.55);
-        float a = clamp((fresnel * 0.9 + 0.16) * bands * envelope, 0.0, 0.95);
-        if (a < 0.015) discard;
+        float energyMask = clamp(fresnel * 1.15 + pow(bands, 3.0) * 0.72, 0.0, 1.0);
+        vec3 inkBody = vec3(0.025, 0.035, 0.072);
+        vec3 goldGlow = mix(uCoreColor, uRimColor, fresnel);
+        vec3 col = mix(inkBody, goldGlow, energyMask);
+        float a = clamp((fresnel * 0.85 + bands * 0.42 + 0.14) * envelope, 0.0, 0.94);
+        if (a < 0.02) discard;
         gl_FragColor = vec4(col, a);
       }
     `,

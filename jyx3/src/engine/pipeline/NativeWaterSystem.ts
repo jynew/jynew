@@ -23,16 +23,23 @@ export interface NativeWaterOptions {
 export function createNativeWaterMaterial(opts: NativeWaterOptions = {}): THREE.ShaderMaterial {
   const isNextGen = (opts.visualStyle ?? 'nextgen_aa') === 'nextgen_aa';
   const deepCol =
-    opts.deepColor instanceof THREE.Color
-      ? opts.deepColor.clone()
-      : new THREE.Color(opts.deepColor || (opts.isWorldMap ? '#0a326d' : '#104957'));
-  if (opts.isWorldMap) {
-    deepCol.lerp(new THREE.Color('#0a326d'), 0.65);
+    opts.isWorldMap
+      ? new THREE.Color('#021f35')
+      : opts.deepColor instanceof THREE.Color
+        ? opts.deepColor.clone()
+        : new THREE.Color(opts.deepColor || '#083840');
+  if (!opts.isWorldMap && isNextGen) {
+    deepCol.lerp(new THREE.Color('#083840'), 0.52);
   }
   const shallowCol =
-    opts.shallowColor instanceof THREE.Color
-      ? opts.shallowColor.clone()
-      : new THREE.Color(opts.shallowColor || (opts.isWorldMap ? '#1d7cb5' : '#3eb2a8'));
+    opts.isWorldMap
+      ? new THREE.Color('#0c6970')
+      : opts.shallowColor instanceof THREE.Color
+        ? opts.shallowColor.clone()
+        : new THREE.Color(opts.shallowColor || '#1e8884');
+  if (!opts.isWorldMap && isNextGen && !opts.shallowColor) {
+    shallowCol.lerp(new THREE.Color('#1e8884'), 0.65);
+  }
   const skyCol =
     opts.skyColor instanceof THREE.Color
       ? opts.skyColor.clone()
@@ -165,45 +172,60 @@ export function createNativeWaterMaterial(opts: NativeWaterOptions = {}): THREE.
         float shoreAlpha = uOpacity;
         vec2 screenUv = clamp(gl_FragCoord.xy / max(vec2(1.0), uResolution), vec2(0.001), vec2(0.999));
 
+        float sn1 = sin(dot(vWorldPos.xz, vec2(0.62, 0.54)) + cos(vWorldPos.z * 0.48));
+        float sn2 = sin(dot(vWorldPos.xz, vec2(-1.18, 0.94)) + sn1 * 0.95);
+        float sn3 = sin(dot(vWorldPos.xz, vec2(2.15, -1.85)) + sn2 * 0.75);
+        float shoreFbm = 0.5 + 0.25 * sn1 + 0.17 * sn2 + 0.08 * sn3;
+
         if (uHasSceneDepth > 0.5) {
           float rawSceneD = texture2D(uDepthTex, screenUv).r;
           if (rawSceneD < 0.99998) {
             float sceneLin = linearizeDepth(rawSceneD);
             float fragLin = linearizeDepth(gl_FragCoord.z);
             waterDepth = max(0.0, sceneLin - fragLin);
-            shoreAlpha = uOpacity * smoothstep(0.0, 0.42, waterDepth);
+            float organicDepth = max(0.0, waterDepth + (shoreFbm - 0.5) * 0.95);
+            shoreAlpha = uOpacity * smoothstep(0.0, 0.62, organicDepth);
             if (shoreAlpha < 0.01) discard;
           }
         }
 
-        float absorb = 1.0 - exp(-waterDepth * 0.65);
-        vec3 baseWater = mix(uShallowColor, uDeepColor, clamp(absorb * 0.88 + (1.0 - wave) * 0.18, 0.0, 1.0));
+        float absorb = 1.0 - exp(-waterDepth * 0.95);
+        vec3 baseWater = mix(uShallowColor, uDeepColor, clamp(absorb * 0.92 + (1.0 - wave) * 0.16, 0.0, 1.0));
 
-        // Shallow screen-space refraction + caustics
-        if (uHasSceneDepth > 0.5 && waterDepth < 3.6) {
-          vec2 refractUv = clamp(screenUv + N.xz * (0.018 * (1.0 - smoothstep(0.0, 3.6, waterDepth))), vec2(0.001), vec2(0.999));
+        // Shallow screen-space refraction tinted by water absorption (avoids snow/sand lavender washout)
+        if (uHasSceneDepth > 0.5 && waterDepth < 2.4) {
+          vec2 refractUv = clamp(screenUv + N.xz * (0.014 * (1.0 - smoothstep(0.0, 2.4, waterDepth))), vec2(0.001), vec2(0.999));
           vec3 bedCol = texture2D(uSceneColorTex, refractUv).rgb;
           float caust = causticPattern(vWorldPos.xz * 0.72, uTime);
-          bedCol += uSunColor * (caust * 0.16 * (1.0 - absorb));
-          float refractMix = (1.0 - absorb) * 0.65;
-          baseWater = mix(baseWater, bedCol * mix(vec3(1.0), uShallowColor * 1.45, 0.45), refractMix);
+          bedCol += uSunColor * (caust * 0.12 * (1.0 - absorb));
+          float refractMix = (1.0 - absorb) * 0.34;
+          vec3 tintedBed = bedCol * mix(uShallowColor * 1.15, uDeepColor * 2.2, 0.38);
+          baseWater = mix(baseWater, tintedBed, refractMix);
         }
 
-        // Fresnel sky & horizon reflection
-        float fresnel = pow(max(0.0001, 1.0 - max(0.0, dot(N, V))), 3.4);
-        vec3 col = mix(baseWater, uSkyColor * 0.96, clamp(0.08 + fresnel * 0.56, 0.0, 0.68));
+        // Subsurface sunlit emerald-jade crest glow
+        float crestSss = pow(max(0.0, wave), 2.2) * max(0.25, dot(V, -uSunDir) * 0.5 + 0.5);
+        baseWater += mix(uShallowColor, vec3(0.05, 0.46, 0.48), 0.5) * (crestSss * 0.22);
 
-        // Crisp HDR sun specular glints (triggers soft Kawase Bloom on water!)
+        // Fresnel sky & horizon reflection (subtle indigo-jade mirror without purple shift)
+        float fresnel = pow(max(0.0001, 1.0 - max(0.0, dot(N, V))), 4.0);
+        vec3 reflSky = mix(uDeepColor * 1.6, uSkyColor * vec3(0.72, 0.88, 0.95), 0.45);
+        vec3 col = mix(baseWater, reflSky, clamp(0.04 + fresnel * 0.28, 0.0, 0.34));
+
+        // Crisp HDR sun specular glints (tight sparkle without blurry bright patch)
         vec3 H = normalize(uSunDir + V);
-        float specSharp = pow(max(0.0001, dot(N, H)), 180.0);
-        float specBroad = pow(max(0.0001, dot(N, H)), 24.0);
-        col += uSunColor * (specSharp * 1.45 + specBroad * 0.14);
+        float specSharp = pow(max(0.0001, dot(N, H)), 240.0);
+        float specBroad = pow(max(0.0001, dot(N, H)), 48.0);
+        col += uSunColor * (specSharp * 1.2 + specBroad * 0.045);
 
-        // Animated shoreline surf foam
-        if (uHasSceneDepth > 0.5 && waterDepth < 0.9) {
-          float surfWave = sin(waterDepth * 14.0 - uTime * 3.1 + wave * 3.2) * 0.5 + 0.5;
-          float shoreLine = (1.0 - smoothstep(0.05, 0.65, waterDepth)) * smoothstep(0.35, 0.85, surfWave);
-          col = mix(col, vec3(0.94, 0.98, 1.0), shoreLine * 0.72);
+        // Broken patchy surf whitecaps near shallow shoreline (no continuous polygon outline)
+        if (uHasSceneDepth > 0.5 && waterDepth < 1.1) {
+          float surfDepth = max(0.0, waterDepth + (shoreFbm - 0.5) * 0.85);
+          float surfWave1 = sin(surfDepth * 13.0 - uTime * 2.6 + wave * 3.4) * 0.5 + 0.5;
+          float patchBreak = smoothstep(0.48, 0.78, shoreFbm) * smoothstep(0.38, 0.82, wave);
+          float foamBand = smoothstep(0.04, 0.22, surfDepth) * (1.0 - smoothstep(0.28, 0.82, surfDepth));
+          float foamLace = foamBand * smoothstep(0.45, 0.90, surfWave1) * patchBreak;
+          col = mix(col, vec3(0.90, 0.96, 0.98), clamp(foamLace * 0.65, 0.0, 0.68));
         }
 
         // PlayerBoat sailing wake rings

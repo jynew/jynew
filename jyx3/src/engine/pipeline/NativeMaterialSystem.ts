@@ -412,7 +412,23 @@ export function patchNextGenWuxiaPBR(
   const hasExternalNormal = Boolean(mat.normalMap);
 
   mat.customProgramCacheKey = () =>
-    `jyx3:nextgen:pbr:v1:${profile.category}:${cylindricalBillboard ? 'billboard' : windSway ? 'wind' : 'mesh'}:${playerBend ? 'bend' : 'nb'}:${normalLift > 0.01 ? 'nl' : 'sn'}:${dissolve ? 'dis' : 'opq'}:${hasExternalNormal ? 'nmap' : 'mbump'}`;
+    `jyx3:nextgen:pbr:v2:${profile.category}:${cylindricalBillboard ? 'billboard' : windSway ? 'wind' : 'mesh'}:${playerBend ? 'bend' : 'nb'}:${normalLift > 0.01 ? 'nl' : 'sn'}:${dissolve ? 'dis' : 'opq'}:${hasExternalNormal ? 'nmap' : 'mbump'}:${mat.userData?.jyx3CanopyShadow ? 'can' : 'ncan'}`;
+
+  const lowerMatName = (mat.name || '').toLowerCase();
+  const isWettableSurf =
+    !cylindricalBillboard &&
+    profile.category !== 'character' &&
+    (/stone|tile|brick|floor|slate|ground|courtyard|road|step|rock|cliff|wall|bridge/.test(lowerMatName) ||
+      profile.category === 'stone_tile' ||
+      profile.category === 'architect');
+  const isWoodSurf =
+    !cylindricalBillboard &&
+    profile.category !== 'character' &&
+    (/wood|timber|pillar|beam|bamboo|plank|door|chair|table|desk|cabinet|fence|eave|roof/.test(lowerMatName) ||
+      profile.category === 'wood_lacquer');
+  const isSnowSurf =
+    /snow|ice|frost|glacier/.test(lowerMatName) || profile.category === 'snow_ice';
+  const hasCanopyShadow = Boolean(mat.userData?.jyx3CanopyShadow);
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = { value: 0 };
@@ -420,12 +436,16 @@ export function patchNextGenWuxiaPBR(
     shader.uniforms.uPlayerPos = { value: new THREE.Vector3(0, -999, 0) };
     shader.uniforms.uSunDir = { value: new THREE.Vector3(0.45, 0.78, 0.42).normalize() };
     shader.uniforms.uMicroBump = { value: hasExternalNormal ? 0.0 : profile.microBump };
-    shader.uniforms.uCavityAo = { value: profile.cavityAo };
+    shader.uniforms.uCavityAo = { value: Math.min(0.28, profile.cavityAo) };
     shader.uniforms.uTranslucency = { value: profile.translucency };
-    shader.uniforms.uSssWrap = { value: profile.sssWrap };
+    shader.uniforms.uSssWrap = { value: profile.category === 'character' ? Math.max(profile.sssWrap, 0.24) : profile.sssWrap };
     shader.uniforms.uAnisoSheen = { value: profile.anisoSheen };
-    shader.uniforms.uRimStrength = { value: profile.rimStrength };
+    shader.uniforms.uRimStrength = { value: profile.category === 'character' ? Math.max(profile.rimStrength, 0.32) : profile.rimStrength };
     shader.uniforms.uNormalLift = { value: normalLift };
+    shader.uniforms.uWetnessPatch = { value: isWettableSurf ? (hasCanopyShadow ? 0.52 : 0.28) : 0.0 };
+    shader.uniforms.uWoodGrain = { value: isWoodSurf ? 0.36 : 0.0 };
+    shader.uniforms.uSnowSparkle = { value: isSnowSurf ? 0.88 : 0.0 };
+    shader.uniforms.uCanopyShadow = { value: hasCanopyShadow ? 1.0 : 0.0 };
     shader.uniforms.uHitFlash = { value: 0.0 };
     shader.uniforms.uHitFlashColor = { value: new THREE.Color('#fff0c0') };
     shader.uniforms.uHighlight = { value: 0.0 };
@@ -585,13 +605,70 @@ ${BAYER_DISSOLVE_CLIP}
 
     frag = frag
       .replace(
+        '#include <dithering_pars_fragment>',
+        /* glsl */ `
+#include <dithering_pars_fragment>
+uniform float uWetnessPatch;
+uniform float uWoodGrain;
+uniform float uSnowSparkle;
+uniform float uCanopyShadow;
+`
+      )
+      .replace(
         '#include <roughnessmap_fragment>',
         /* glsl */ `
 #include <roughnessmap_fragment>
 float jyxSurfLuma = dot( diffuseColor.rgb, vec3( 0.299, 0.587, 0.114 ) );
-roughnessFactor = clamp( roughnessFactor * mix( 0.84, 1.16, 1.0 - jyxSurfLuma ), 0.14, 0.98 );
+roughnessFactor = clamp( roughnessFactor * mix( 0.80, 1.18, 1.0 - jyxSurfLuma ), 0.12, 0.98 );
 if ( uCavityAo > 0.001 ) {
-  diffuseColor.rgb *= mix( 1.0 - uCavityAo, 1.0, smoothstep( 0.05, 0.36, jyxSurfLuma ) );
+  diffuseColor.rgb *= mix( 1.0 - uCavityAo, 1.0, smoothstep( 0.05, 0.38, jyxSurfLuma ) );
+}
+mat3 jyxV3 = mat3( viewMatrix );
+vec3 jyxRelV = -vViewPosition;
+vec3 jyxWorldPos = cameraPosition + vec3(
+  dot( jyxV3[ 0 ], jyxRelV ),
+  dot( jyxV3[ 1 ], jyxRelV ),
+  dot( jyxV3[ 2 ], jyxRelV )
+);
+#ifdef FLAT_SHADED
+vec3 jyxFaceN = normalize( cross( dFdx( jyxRelV ), dFdy( jyxRelV ) ) + vec3( 0.0, 0.0, 0.0001 ) );
+vec3 jyxWorldN = normalize( vec3(
+  dot( jyxV3[ 0 ], jyxFaceN ),
+  dot( jyxV3[ 1 ], jyxFaceN ),
+  dot( jyxV3[ 2 ], jyxFaceN )
+) + vec3( 0.0, 0.0001, 0.0 ) );
+#else
+vec3 jyxWorldN = normalize( vec3(
+  dot( jyxV3[ 0 ], vNormal ),
+  dot( jyxV3[ 1 ], vNormal ),
+  dot( jyxV3[ 2 ], vNormal )
+) + vec3( 0.0, 0.0001, 0.0 ) );
+#endif
+float jyxMacro1 = sin( dot( jyxWorldPos.xz, vec2( 0.37, 0.29 ) ) + cos( jyxWorldPos.z * 0.24 ) );
+float jyxMacro2 = sin( dot( jyxWorldPos.xz, vec2( -0.58, 0.71 ) ) + jyxMacro1 * 0.85 );
+float jyxMacroNoise = 0.5 + 0.25 * jyxMacro1 + 0.25 * jyxMacro2;
+float jyxMicro1 = sin( dot( jyxWorldPos.xz + jyxWorldPos.yy * 0.65, vec2( 16.4, 11.2 ) ) );
+float jyxMicro2 = sin( dot( jyxWorldPos.xz + jyxWorldPos.yy * 0.45, vec2( -27.8, 21.9 ) ) + jyxMicro1 * 0.7 );
+float jyxMicroNoise = 0.5 + 0.25 * jyxMicro1 + 0.25 * jyxMicro2;
+if ( uWetnessPatch > 0.01 ) {
+  float jyxUp = smoothstep( 0.48, 0.88, jyxWorldN.y );
+  float jyxWet = smoothstep( 0.50, 0.76, jyxMacroNoise + ( jyxMicroNoise - 0.5 ) * 0.14 ) * jyxUp * uWetnessPatch;
+  roughnessFactor = mix( roughnessFactor, 0.16, clamp( jyxWet * 1.15, 0.0, 0.85 ) );
+  diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.88, 0.90, 0.92 ), jyxWet * 0.65 );
+  diffuseColor.rgb *= mix( 0.94, 1.06, jyxMicroNoise );
+}
+if ( uWoodGrain > 0.01 ) {
+  float jyxGrain = 0.5 + 0.5 * sin( jyxWorldPos.y * 4.2 + jyxWorldPos.x * 24.0 + jyxWorldPos.z * 21.0 + jyxMacroNoise * 3.4 );
+  diffuseColor.rgb *= mix( 0.90, 1.09, jyxGrain * uWoodGrain + ( 1.0 - uWoodGrain ) * 0.5 );
+  roughnessFactor = clamp( roughnessFactor * mix( 0.86, 1.14, jyxGrain ), 0.18, 0.96 );
+}
+if ( uCanopyShadow > 0.5 ) {
+  float jyxDrift = uTime * 0.24;
+  float jyxLeaf1 = sin( dot( jyxWorldPos.xz + vec2( jyxDrift * 0.45, jyxDrift * 0.28 ), vec2( 0.74, -0.52 ) ) );
+  float jyxLeaf2 = cos( dot( jyxWorldPos.xz - vec2( jyxDrift * 0.32, -jyxDrift * 0.40 ), vec2( -0.49, 0.81 ) ) + jyxLeaf1 * 0.9 );
+  float jyxCanopy = smoothstep( -0.35, 0.65, 0.5 * ( jyxLeaf1 + jyxLeaf2 ) );
+  float jyxCanopyUp = smoothstep( 0.25, 0.78, jyxWorldN.y );
+  diffuseColor.rgb *= mix( 1.0, mix( 0.84, 1.06, jyxCanopy ), jyxCanopyUp );
 }
 `
       )
@@ -632,6 +709,13 @@ if ( uMicroBump > 0.001 ) {
 vec3 jyxViewDir = normalize( vViewPosition );
 vec3 jyxSunView = normalize( ( viewMatrix * vec4( uSunDir, 0.0 ) ).xyz );
 float jyxNdotV = clamp( dot( normal, jyxViewDir ), 0.0, 1.0 );
+if ( uSnowSparkle > 0.01 ) {
+  float jyxGlintHash = fract( sin( dot( floor( jyxWorldPos.xz * 22.0 ) + floor( jyxWorldPos.yy * 22.0 ), vec2( 12.9898, 78.233 ) ) ) * 43758.5453 );
+  float jyxViewSpec = pow( clamp( dot( reflect( -jyxSunView, normal ), jyxViewDir ), 0.0, 1.0 ), 18.0 );
+  float jyxGlint = step( 0.91, jyxGlintHash ) * smoothstep( 0.35, 0.85, jyxWorldN.y ) * ( 0.28 + 1.45 * jyxViewSpec );
+  outgoingLight += vec3( 1.10, 1.04, 0.94 ) * ( jyxGlint * uSnowSparkle * 0.55 );
+  outgoingLight += vec3( 0.12, 0.20, 0.32 ) * pow( 1.0 - jyxNdotV, 2.2 ) * 0.22;
+}
 
 // Warm Skin SSS wrap for character faces/hands & snow subsurface soften
 if ( uSssWrap > 0.001 ) {
@@ -661,12 +745,12 @@ if ( uRimStrength > 0.001 ) {
   outgoingLight += mix( diffuseColor.rgb * 1.15, vec3( 0.92, 0.95, 1.0 ), 0.4 ) * ( jyxFresnel * jyxSunBias * uRimStrength );
 }
 
-// Next-gen animated warm-gold Fresnel interact highlight (replaces chunky red tint)
+// Next-gen animated warm-gold Fresnel interact highlight (crisp silhouette rim without blowing out textures)
 if ( uHighlight > 0.005 ) {
-  float jyxPulse = 0.82 + 0.18 * sin( uTime * 5.2 );
-  float jyxGoldRim = pow( 1.0 - jyxNdotV, 2.0 );
-  vec3 jyxGoldCol = vec3( 1.45, 1.06, 0.34 ) * jyxPulse;
-  outgoingLight = mix( outgoingLight, outgoingLight * 1.25 + jyxGoldCol * ( 0.24 + 0.85 * jyxGoldRim ), uHighlight );
+  float jyxPulse = 0.84 + 0.16 * sin( uTime * 5.0 );
+  float jyxGoldRim = pow( 1.0 - jyxNdotV, 2.4 );
+  vec3 jyxGoldCol = vec3( 1.02, 0.78, 0.26 ) * jyxPulse;
+  outgoingLight += jyxGoldCol * ( 0.04 + 0.64 * jyxGoldRim ) * uHighlight;
 }
 
 // Hit flash pulse
@@ -1165,7 +1249,7 @@ function isMaterialTransparent(mat: THREE.Material | THREE.Material[]): boolean 
 }
 
 function applyTextureAnisotropy(tex: THREE.Texture | null | undefined, aniso: number): void {
-  if (!tex) return;
+  if (!tex || !tex.image) return;
   tex.anisotropy = aniso;
   tex.needsUpdate = true;
 }
@@ -1182,7 +1266,7 @@ export function updateSceneTexturesAnisotropy(root: THREE.Object3D, aniso: numbe
     for (const mat of mats) {
       const anyMat = mat as THREE.MeshStandardMaterial;
       for (const tex of [anyMat.map, anyMat.emissiveMap, anyMat.normalMap, anyMat.roughnessMap]) {
-        if (tex && !seen.has(tex)) {
+        if (tex && tex.image && !seen.has(tex)) {
           seen.add(tex);
           tex.anisotropy = aniso;
           tex.needsUpdate = true;
@@ -1191,7 +1275,7 @@ export function updateSceneTexturesAnisotropy(root: THREE.Object3D, aniso: numbe
       const uniforms = (mat as THREE.ShaderMaterial).uniforms;
       if (uniforms) {
         for (const u of Object.values(uniforms)) {
-          if (u?.value instanceof THREE.Texture && !seen.has(u.value)) {
+          if (u?.value instanceof THREE.Texture && u.value.image && !seen.has(u.value)) {
             seen.add(u.value);
             u.value.anisotropy = aniso;
             u.value.needsUpdate = true;
@@ -1419,6 +1503,9 @@ export function applyNativeWuxiaMaterials(
               ? alphaTest
               : 0,
         });
+
+        pbr.userData.jyx3CanopyShadow =
+          !options.isWorldMap && !isFoliage && profile.category !== 'character';
 
         patchNextGenWuxiaPBR(pbr, {
           profile,
