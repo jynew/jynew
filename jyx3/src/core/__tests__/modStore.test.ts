@@ -1,0 +1,351 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  buildModCatalog,
+  pruneDistForSelectedMods,
+} from '../../../scripts/modBundleUtils';
+import { SAMPLE_MOD } from '../../data/sampleMod';
+import { collectEnabledStoreMods, useModStore } from '../../store/modStore';
+import {
+  ALL_BUILTIN_MOD_KEYS,
+  DEFAULT_BUILD_MOD_KEYS,
+  parseSelectedModKeys,
+} from '../store/builtinModsMeta';
+import {
+  parseModSourcePayload,
+  rewriteModAssetUrls,
+  type ModSourceCatalog,
+  type ResolvedStoreModItem,
+} from '../store/modSourceSchema';
+import {
+  collectStoreFacets,
+  DEFAULT_MOD_STORE_FILTER,
+  filterAndSortStoreMods,
+} from '../store/modStoreFilter';
+
+describe('MOD Store & Multi-Source System', () => {
+  it('parses build-time MOD keys with sample as default, aliases, all, and strict validation', () => {
+    expect(parseSelectedModKeys(undefined, DEFAULT_BUILD_MOD_KEYS)).toEqual(['sample']);
+    expect(parseSelectedModKeys('', DEFAULT_BUILD_MOD_KEYS)).toEqual(['sample']);
+    expect(parseSelectedModKeys('sample, roguelike, jyx2')).toEqual([
+      'sample',
+      'roguelike',
+      'jyx2',
+    ]);
+    expect(parseSelectedModKeys('ducheng;xiastart_roguelike;jyx2-remake')).toEqual([
+      'sample',
+      'roguelike',
+      'jyx2',
+    ]);
+    expect(parseSelectedModKeys('all')).toEqual([...ALL_BUILTIN_MOD_KEYS]);
+    expect(() => parseSelectedModKeys('sample,nonexistent_mod')).toThrow(/未知 MOD 标识/);
+  });
+
+  it('parses remote catalog payloads, wraps single ModPackage files, and resolves relative URLs', () => {
+    const rawCatalog = {
+      schemaVersion: '1.0.0',
+      sourceName: '社区镜像源',
+      description: '测试多数据源',
+      mods: [
+        {
+          id: 'mod-a',
+          name: '笑傲江湖外传',
+          category: 'wuxia',
+          tags: ['剧情', '高自由度'],
+          coverUrl: 'covers/mod-a.png',
+          packageUrl: './packages/mod-a.jyx3mod.json',
+          assetBaseUrl: './assets/',
+          stats: { scenes: 10, characters: 30, skills: 20, items: 40, battles: 8, luaScripts: 25 },
+        },
+      ],
+    };
+
+    const parsed = parseModSourcePayload(
+      rawCatalog,
+      'https://cdn.example.com/jyx3/catalog.json'
+    );
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.catalog.mods[0].coverUrl).toBe(
+        'https://cdn.example.com/jyx3/covers/mod-a.png'
+      );
+      expect(parsed.catalog.mods[0].packageUrl).toBe(
+        'https://cdn.example.com/jyx3/packages/mod-a.jyx3mod.json'
+      );
+      expect(parsed.catalog.mods[0].assetBaseUrl).toBe(
+        'https://cdn.example.com/jyx3/assets/'
+      );
+    }
+
+    const wrapped = parseModSourcePayload(
+      SAMPLE_MOD,
+      'https://cdn.example.com/custom/azure.jyx3mod.json'
+    );
+    expect(wrapped.ok).toBe(true);
+    if (wrapped.ok) {
+      expect(wrapped.singleModPackage?.meta.id).toBe(SAMPLE_MOD.meta.id);
+      expect(wrapped.catalog.mods).toHaveLength(1);
+      expect(wrapped.catalog.mods[0].stats?.scenes).toBe(SAMPLE_MOD.scenes.length);
+    }
+
+    const bad = parseModSourcePayload({ foo: 'bar' });
+    expect(bad.ok).toBe(false);
+  });
+
+  it('rewrites relative asset URLs inside remote ModPackage payloads', () => {
+    const modClone = structuredClone(SAMPLE_MOD);
+    modClone.jyx2Meta = {
+      assetHeadPrefix: 'head',
+      titleBgUrl: '/assets/jyx2/ui/sample-bg.png',
+      moneyItemId: '174',
+      worldMapSceneId: 'qingyun_village',
+      titleMusicId: '16',
+      defaultRoleName: '莫穿林',
+      useJyx2Roller: false,
+    };
+    modClone.scenes[0].sceneGltfUrl = '/assets/jyx2-3d/scenes/sample/0.glb';
+    modClone.characters[0].gltfUrl = '/assets/jyx2-3d/models/hero.glb';
+
+    const rewritten = rewriteModAssetUrls(modClone, 'https://mirror.example.com/bundle/');
+    expect(rewritten.jyx2Meta?.titleBgUrl).toBe(
+      'https://mirror.example.com/assets/jyx2/ui/sample-bg.png'
+    );
+    expect(rewritten.scenes[0].sceneGltfUrl).toBe(
+      'https://mirror.example.com/assets/jyx2-3d/scenes/sample/0.glb'
+    );
+    expect(rewritten.characters[0].gltfUrl).toBe(
+      'https://mirror.example.com/assets/jyx2-3d/models/hero.glb'
+    );
+  });
+
+  it('filters and sorts MOD store items across category, source, tags, favorites, saves, and query', () => {
+    const items: ResolvedStoreModItem[] = [
+      {
+        key: 'builtin::sample',
+        sourceId: 'builtin',
+        sourceName: '官方内置源',
+        sourceKind: 'builtin',
+        isFavorite: true,
+        saveCount: 2,
+        lastPlayedAt: '2026-12-16T01:00:00Z',
+        entry: {
+          id: 'sample',
+          name: '渡城残魂传',
+          subtitle: '剧情推理',
+          description: '莫穿林破案',
+          version: '1.0.0',
+          author: 'qige2016',
+          category: 'wuxia',
+          tags: ['剧情', '官方默认'],
+          stats: { scenes: 21, characters: 61, skills: 29, items: 75, battles: 27, luaScripts: 249 },
+        },
+      },
+      {
+        key: 'remote::roguelike',
+        sourceId: 'community-src',
+        sourceName: '社区肉鸽源',
+        sourceKind: 'remote',
+        isFavorite: false,
+        saveCount: 0,
+        entry: {
+          id: 'roguelike',
+          name: '无限肉鸽武侠 DEMO',
+          subtitle: '爬塔挑战',
+          description: '自动战斗 build 构筑',
+          version: '1.0.0',
+          author: '知大虾',
+          category: 'roguelike',
+          tags: ['Roguelike', '自动战斗'],
+          stats: { scenes: 1, characters: 320, skills: 98, items: 200, battles: 26, luaScripts: 2 },
+        },
+      },
+    ];
+
+    const facets = collectStoreFacets(items);
+    expect(facets.totalCount).toBe(2);
+    expect(facets.favoritesCount).toBe(1);
+    expect(facets.withSavesCount).toBe(1);
+    expect(facets.sources).toHaveLength(2);
+
+    expect(
+      filterAndSortStoreMods(items, { ...DEFAULT_MOD_STORE_FILTER, category: 'roguelike' }).map(
+        (i) => i.entry.id
+      )
+    ).toEqual(['roguelike']);
+
+    expect(
+      filterAndSortStoreMods(items, {
+        ...DEFAULT_MOD_STORE_FILTER,
+        sourceIds: ['community-src'],
+      }).map((i) => i.entry.id)
+    ).toEqual(['roguelike']);
+
+    expect(
+      filterAndSortStoreMods(items, {
+        ...DEFAULT_MOD_STORE_FILTER,
+        favoritesOnly: true,
+        withSavesOnly: true,
+      }).map((i) => i.entry.id)
+    ).toEqual(['sample']);
+
+    expect(
+      filterAndSortStoreMods(items, { ...DEFAULT_MOD_STORE_FILTER, query: '莫穿林' }).map(
+        (i) => i.entry.id
+      )
+    ).toEqual(['sample']);
+  });
+
+  it('manages custom inline-json sources, favorites, toggle enable, export/import in useModStore', async () => {
+    const customCatalog: ModSourceCatalog = {
+      schemaVersion: '1.0.0',
+      sourceName: '测试江湖社区源',
+      description: '包含两个自制模组',
+      mods: [
+        {
+          id: 'test-mod-1',
+          name: '独孤九剑传',
+          subtitle: '测试剑法剧情',
+          description: '测试模组 1',
+          version: '1.0.0',
+          author: '测试作者',
+          category: 'wuxia',
+          tags: ['剑修', '测试源'],
+          inlinePackage: SAMPLE_MOD,
+        },
+        {
+          id: 'test-mod-2',
+          name: '侠客肉鸽试炼',
+          subtitle: '测试肉鸽',
+          description: '测试模组 2',
+          version: '1.0.0',
+          author: '测试作者',
+          category: 'roguelike',
+          tags: ['Roguelike', '测试源'],
+          inlinePackage: SAMPLE_MOD,
+        },
+      ],
+    };
+
+    const st = useModStore.getState();
+    const res = st.addInlineJsonSource({
+      name: '测试江湖社区源',
+      rawJson: JSON.stringify(customCatalog),
+    });
+    expect(res.ok).toBe(true);
+    const sid = res.sourceId!;
+
+    let items = collectEnabledStoreMods(
+      useModStore.getState().sources,
+      useModStore.getState().prefs,
+      {}
+    );
+    expect(items.filter((i) => i.sourceId === sid)).toHaveLength(2);
+
+    useModStore.getState().toggleFavorite('test-mod-1');
+    expect(useModStore.getState().prefs.favorites).toContain('test-mod-1');
+
+    // Disable source hides its mods cleanly without deleting subscription
+    useModStore.getState().toggleSourceEnabled(sid);
+    items = collectEnabledStoreMods(
+      useModStore.getState().sources,
+      useModStore.getState().prefs,
+      {}
+    );
+    expect(items.filter((i) => i.sourceId === sid)).toHaveLength(0);
+
+    // Export and remove source, then re-import
+    useModStore.getState().toggleSourceEnabled(sid);
+    const exported = useModStore.getState().exportSourcesJson();
+    useModStore.getState().removeSource(sid);
+    expect(useModStore.getState().sources.some((s) => s.config.id === sid)).toBe(false);
+
+    const impRes = await useModStore.getState().importSourcesJson(exported);
+    expect(impRes.ok).toBe(true);
+    expect(impRes.added).toBe(1);
+    const reimported = useModStore
+      .getState()
+      .sources.find((s) => s.config.name === '测试江湖社区源');
+    expect(reimported?.mods).toHaveLength(2);
+    if (reimported) {
+      useModStore.getState().removeSource(reimported.config.id);
+    }
+  });
+
+  it('builds selected catalog and prunes unselected dist assets cleanly', () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'jyx3-bundle-test-'));
+    try {
+      const publicDir = path.join(tmpRoot, 'public');
+      fs.mkdirSync(path.join(publicDir, 'mods'), { recursive: true });
+      fs.writeFileSync(path.join(publicDir, 'mods', 'sample.json'), JSON.stringify(SAMPLE_MOD));
+      fs.writeFileSync(path.join(publicDir, 'mods', 'roguelike.json'), JSON.stringify(SAMPLE_MOD));
+      fs.writeFileSync(path.join(publicDir, 'mods', 'jyx2.json'), JSON.stringify(SAMPLE_MOD));
+
+      // Default catalog -> only sample
+      const catDefault = buildModCatalog({ publicDir });
+      expect(catDefault.mods.map((m) => m.id)).toEqual(['jyx2-sample-ducheng']);
+
+      // Multi catalog -> sample, roguelike, jyx2
+      const catAll = buildModCatalog({
+        publicDir,
+        selectedKeys: ['sample', 'roguelike', 'jyx2'],
+      });
+      expect(catAll.mods.map((m) => m.id)).toEqual([
+        'jyx2-sample-ducheng',
+        'xiastart-roguelike',
+        'jyx2-remake',
+      ]);
+
+      // Helper to populate a fake dist folder
+      const seedDist = (name: string) => {
+        const d = path.join(tmpRoot, name);
+        fs.mkdirSync(path.join(d, 'mods'), { recursive: true });
+        fs.mkdirSync(path.join(d, 'assets', 'jyx2-3d', 'scenes', 'sample'), { recursive: true });
+        fs.mkdirSync(path.join(d, 'assets', 'jyx2-3d', 'scenes', 'jyx2'), { recursive: true });
+        fs.mkdirSync(path.join(d, 'assets', 'jyx2', 'sample-head'), { recursive: true });
+        fs.mkdirSync(path.join(d, 'assets', 'jyx2', 'roguelike-head'), { recursive: true });
+        fs.mkdirSync(path.join(d, 'assets', 'jyx2', 'ui'), { recursive: true });
+
+        for (const f of ['sample.json', 'roguelike.json', 'jyx2.json']) {
+          fs.writeFileSync(path.join(d, 'mods', f), '{}');
+        }
+        fs.writeFileSync(path.join(d, 'assets', 'jyx2', 'ui', 'roguelike-bg.png'), 'x');
+        fs.writeFileSync(
+          path.join(d, 'assets', 'jyx2-3d', 'scenes', 'jyx2', '70_xiaoxiamiju.glb'),
+          'x'
+        );
+        fs.writeFileSync(
+          path.join(d, 'assets', 'jyx2-3d', 'scenes', 'jyx2', 'Jyx2Battle_0.glb'),
+          'x'
+        );
+        return d;
+      };
+
+      // 1) sample-only build prunes jyx2 + roguelike
+      const d1 = seedDist('dist-sample');
+      pruneDistForSelectedMods(d1, ['sample']);
+      expect(fs.existsSync(path.join(d1, 'mods', 'sample.json'))).toBe(true);
+      expect(fs.existsSync(path.join(d1, 'mods', 'roguelike.json'))).toBe(false);
+      expect(fs.existsSync(path.join(d1, 'mods', 'jyx2.json'))).toBe(false);
+      expect(fs.existsSync(path.join(d1, 'assets', 'jyx2-3d', 'scenes', 'jyx2'))).toBe(false);
+      expect(fs.existsSync(path.join(d1, 'assets', 'jyx2-3d', 'scenes', 'sample'))).toBe(true);
+
+      // 2) sample + roguelike keeps Jyx2Battle_0.glb and prunes non-battle jyx2 maps
+      const d2 = seedDist('dist-rogue');
+      pruneDistForSelectedMods(d2, ['sample', 'roguelike']);
+      expect(fs.existsSync(path.join(d2, 'mods', 'roguelike.json'))).toBe(true);
+      expect(fs.existsSync(path.join(d2, 'mods', 'jyx2.json'))).toBe(false);
+      expect(
+        fs.existsSync(path.join(d2, 'assets', 'jyx2-3d', 'scenes', 'jyx2', 'Jyx2Battle_0.glb'))
+      ).toBe(true);
+      expect(
+        fs.existsSync(
+          path.join(d2, 'assets', 'jyx2-3d', 'scenes', 'jyx2', '70_xiaoxiamiju.glb')
+        )
+      ).toBe(false);
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+});

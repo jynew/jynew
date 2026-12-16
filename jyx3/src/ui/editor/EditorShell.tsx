@@ -59,7 +59,7 @@ export const EditorShell: React.FC = () => {
     loadModIntoEditor,
   } = useEditorStore();
 
-  const { saveCustomMod, setActiveMod, startNewGame, exitToTitle, pushToast } =
+  const { saveCustomMod, setActiveMod, startNewGame, exitToTitle, exitToStore, pushToast } =
     useGameStore();
 
   const handleSave = async () => {
@@ -97,6 +97,12 @@ export const EditorShell: React.FC = () => {
       {/* Top Toolbar */}
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 bg-stone-900 px-4 py-2.5">
         <div className="flex items-center gap-3">
+          <button
+            onClick={exitToStore}
+            className="flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-200 hover:bg-amber-500/20"
+          >
+            MOD 商城
+          </button>
           <button
             onClick={exitToTitle}
             className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-xs text-stone-300 hover:border-amber-500"

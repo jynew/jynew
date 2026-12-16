@@ -1,8 +1,11 @@
 import type { ModPackage } from '../core/schema/modSchema';
 import type { GameSaveData } from '../core/schema/saveSchema';
+import type { ModSourceConfig, ModStorePrefs } from '../core/store/modSourceSchema';
 
 const LS_MODS_KEY = 'jyx3_custom_mods_v1';
 const LS_SAVES_KEY = 'jyx3_game_saves_v1';
+const LS_SOURCES_KEY = 'jyx3_mod_sources_v1';
+const LS_STORE_PREFS_KEY = 'jyx3_store_prefs_v1';
 
 export interface ModSummary {
   id: string;
@@ -137,6 +140,48 @@ export async function deleteSaveSlot(slotId: string): Promise<void> {
   const map = readLocalRecord<GameSaveData>(LS_SAVES_KEY);
   delete map[slotId];
   writeLocalRecord(LS_SAVES_KEY, map);
+}
+
+export function listModSources(): ModSourceConfig[] {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  try {
+    const raw = window.localStorage.getItem(LS_SOURCES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as ModSourceConfig[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveModSources(sources: ModSourceConfig[]): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  window.localStorage.setItem(LS_SOURCES_KEY, JSON.stringify(sources));
+}
+
+export function loadStorePrefs(): ModStorePrefs {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return { favorites: [], recentPlayed: {} };
+  }
+  try {
+    const raw = window.localStorage.getItem(LS_STORE_PREFS_KEY);
+    if (!raw) return { favorites: [], recentPlayed: {} };
+    const parsed = JSON.parse(raw) as Partial<ModStorePrefs>;
+    return {
+      favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
+      recentPlayed:
+        parsed.recentPlayed && typeof parsed.recentPlayed === 'object'
+          ? parsed.recentPlayed
+          : {},
+    };
+  } catch {
+    return { favorites: [], recentPlayed: {} };
+  }
+}
+
+export function saveStorePrefs(prefs: ModStorePrefs): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  window.localStorage.setItem(LS_STORE_PREFS_KEY, JSON.stringify(prefs));
 }
 
 export function downloadJsonFile(filename: string, data: unknown): void {

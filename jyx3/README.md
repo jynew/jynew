@@ -20,8 +20,22 @@
 cd jyx3
 pnpm install
 pnpm run export:jyx2-3d   # 若需重新导出实景 .glb/.meta.json（需要本机安装 Unity 2022.3）
-pnpm run import:jyx2      # 从 ../jyx2 同步立绘、音效、UI 与 Lua 配置脚本到 public/
-pnpm dev                  # 启动开发服务器，访问 http://localhost:1420
+pnpm run import:jyx2      # 从 ../jyx2 同步立绘、音效、UI 与 Lua 配置脚本（jyx2/sample/roguelike）到 public/
+pnpm dev                  # 启动开发服务器，访问 http://localhost:1420（默认进入 MOD 商城主页）
+```
+
+## MOD 应用商城入口 & 打包数据源选择
+
+Web 端默认入口为 **JYX3 江湖工坊 · MOD 商城**（支持 `?mod=sample` / `?mod=roguelike` / `?mod=jyx2` 直达单个 MOD）：
+- **多数据源订阅与过滤**：玩家可在前端商城中添加多个远程 HTTP(S) `catalog.json` / `.jyx3mod.json` URL 数据源、粘贴 JSON 清单或导入本地文件，支持按分类、关键词、数据源、标签、收藏与本地存档联合过滤。
+- **打包时选择内置 MOD 数据源**（`pnpm build` 默认仅包含 `sample` 渡城残魂传并自动裁剪未选 MOD 的重资产以控制体积）：
+
+```bash
+pnpm run build                                   # 默认打包：仅含 渡城残魂传 (sample)
+pnpm run build:roguelike                         # 打包：渡城残魂传 + 无限肉鸽武侠 DEMO
+pnpm run build:all                               # 全量打包：sample + roguelike + 金庸群侠传3D (jyx2) + 青云残卷 (azure)
+pnpm run build:web -- --mods=sample,roguelike    # 任意组合（支持 --interactive 交互勾选）
+pnpm run generate:catalog -- --mods=jyx2,roguelike --base-url=https://cdn.example.com/jyx3/
 ```
 
 更多文档请参阅 [AI 开发者指南](AGENTS.md)、[架构说明](docs/ARCHITECTURE.md) 与 [多端打包指南](docs/CROSS_PLATFORM.md)。

@@ -38,6 +38,7 @@ export const TitleScreen: React.FC = () => {
     startNewGame,
     loadFromSave,
     setAppMode,
+    exitToStore,
     toggleAudio,
     setGraphicsQuality,
     setViewportMode,
@@ -204,18 +205,30 @@ export const TitleScreen: React.FC = () => {
         </>
       )}
 
-      {/* Top Strip matching ReleaseNoteButton (left) ONLY */}
-      <header className="relative z-10 flex w-full items-start justify-start px-3 pt-2.5">
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            setSubView('info');
-          }}
-          className="jyx2-btn px-4 py-1 text-base tracking-wider"
-          style={{ color: '#FFE0DE' }}
-        >
-          更新日志
-        </button>
+      {/* Top Strip: Return to MOD Store + ReleaseNoteButton */}
+      <header className="relative z-10 flex w-full items-start justify-between px-3 pt-2.5">
+        <div className="flex items-center gap-2">
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              exitToStore();
+            }}
+            className="jyx2-btn px-4 py-1 text-base tracking-wider"
+            style={{ color: '#FF9610' }}
+          >
+            ← MOD 商城
+          </button>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setSubView('info');
+            }}
+            className="jyx2-btn px-4 py-1 text-base tracking-wider"
+            style={{ color: '#FFE0DE' }}
+          >
+            更新日志
+          </button>
+        </div>
       </header>
 
       {/* Center Stage matching GameMainMenu.prefab */}
@@ -269,8 +282,8 @@ export const TitleScreen: React.FC = () => {
                   },
                 },
                 {
-                  label: 'MOD 切换',
-                  onClick: () => setSubView('mods'),
+                  label: 'MOD 商城',
+                  onClick: exitToStore,
                 },
                 {
                   label: '游戏设置',

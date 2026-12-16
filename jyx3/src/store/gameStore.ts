@@ -47,8 +47,13 @@ import {
   saveGameSlot,
   saveStoredMod,
 } from '../platform/storage';
+import {
+  BUILTIN_MOD_DESCRIPTORS,
+  parseSelectedModKeys,
+} from '../core/store/builtinModsMeta';
+import { collectEnabledStoreMods, useModStore } from './modStore';
 
-export type AppMode = 'title' | 'playing' | 'editor';
+export type AppMode = 'store' | 'title' | 'playing' | 'editor';
 
 export interface CutsceneCommand {
   id: number;
@@ -313,6 +318,8 @@ interface GameStoreState {
   initPersistence: () => Promise<void>;
   selectBuiltinMod: (modId: string) => Promise<void>;
   setActiveMod: (mod: ModPackage) => void;
+  launchModFromStore: (mod: ModPackage, target?: 'title' | 'editor') => void;
+  exitToStore: () => void;
   saveCustomMod: (mod: ModPackage) => Promise<void>;
   removeCustomMod: (modId: string) => Promise<void>;
   setAppMode: (mode: AppMode) => void;
@@ -526,16 +533,10 @@ function resolveSubSceneEntranceSpawn(
 }
 
 export const useGameStore = create<GameStoreState>((set, get) => ({
-  appMode: 'title',
+  appMode: 'store',
   returnToEditorAfterTest: false,
   activeMod: cloneMod(SAMPLE_MOD),
   builtinMods: [
-    {
-      id: 'jyx2-remake',
-      label: '金庸群侠传 3D 重制版',
-      subtitle: '85场景 · 320角色 · 1020原版剧情 · 14本天书主线',
-      url: '/mods/jyx2.json',
-    },
     {
       id: 'jyx2-sample-ducheng',
       label: '渡城残魂传 (样例MOD)',
@@ -543,12 +544,24 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       url: '/mods/sample.json',
     },
     {
+      id: 'xiastart-roguelike',
+      label: '无限肉鸽武侠 DEMO',
+      subtitle: '无名山谷爬塔 · 自动战斗 Build 构筑',
+      url: '/mods/roguelike.json',
+    },
+    {
+      id: 'jyx2-remake',
+      label: '金庸群侠传 3D 重制版',
+      subtitle: '85场景 · 320角色 · 1020原版剧情 · 14本天书主线',
+      url: '/mods/jyx2.json',
+    },
+    {
       id: SAMPLE_MOD.meta.id,
       label: SAMPLE_MOD.meta.name,
       subtitle: '5场景 · 可视化节点图示例工程',
     },
   ],
-  loadingMod: typeof window !== 'undefined',
+  loadingMod: false,
   customMods: [],
   saves: [],
   runtime: null,
@@ -583,17 +596,47 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   screenDark: false,
   screenVignette: false,
   toasts: [],
-  audioMuted: false,
+  audioMuted: audioEngine.isMuted(),
 
   initPersistence: async () => {
     try {
       const [customMods, saves] = await Promise.all([listStoredMods(), listSaveSlots()]);
       set({ customMods, saves });
 
-      // Auto-load real JYX2 remake mod on first boot
-      if (get().activeMod.meta.id === SAMPLE_MOD.meta.id && !loadedBuiltinCache.has('jyx2-remake')) {
-        await get().selectBuiltinMod('jyx2-remake');
+      await useModStore.getState().initSources(customMods);
+
+      // Optional deep link: ?mod=sample | ?mod=jyx2 | ?mod=roguelike | ?mod=<id>
+      if (typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        const rawModParam = params.get('mod')?.trim();
+        if (rawModParam) {
+          let targetId = rawModParam.toLowerCase();
+          try {
+            const [resolvedKey] = parseSelectedModKeys(rawModParam, []);
+            if (resolvedKey) {
+              targetId = BUILTIN_MOD_DESCRIPTORS[resolvedKey].id.toLowerCase();
+            }
+          } catch {
+            // Treat as arbitrary mod id / slug
+          }
+          const modSt = useModStore.getState();
+          const allItems = collectEnabledStoreMods(modSt.sources, modSt.prefs, {});
+          const matched = allItems.find(
+            (it) =>
+              it.entry.id.toLowerCase() === targetId ||
+              it.entry.slug?.toLowerCase() === targetId ||
+              it.entry.name.toLowerCase() === targetId
+          );
+          if (matched) {
+            set({ loadingMod: true });
+            const pkg = await modSt.resolveModPackage(matched);
+            get().launchModFromStore(pkg, 'title');
+            modSt.recordPlayed(matched.entry.id);
+          }
+        }
       }
+    } catch {
+      // keep store resilient
     } finally {
       set({ loadingMod: false });
     }
@@ -630,15 +673,90 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({ activeMod: cloneMod(mod) });
   },
 
+  launchModFromStore: (mod, target = 'title') => {
+    clearBattleTimers();
+    activeBattleSessionId++;
+    battlePromiseResolver = null;
+    battleVisualReadyResolver = null;
+    pendingVisualReadyBattleKey = null;
+    cutsceneWaitResolver?.();
+    cutsceneWaitResolver = null;
+    const cloned = cloneMod(mod);
+    if (target === 'title') {
+      audioEngine.playBgm(cloned.jyx2Meta?.titleMusicId ?? 'title');
+    } else {
+      audioEngine.stopBgm();
+    }
+    set({
+      activeMod: cloned,
+      appMode: target,
+      loadingMod: false,
+      returnToEditorAfterTest: false,
+      runtime: null,
+      battle: null,
+      battleResultSummary: null,
+      dialogue: null,
+      activeShopId: null,
+      ending: null,
+      gameOver: false,
+      screenRedFlash: false,
+      pendingBattleSelect: null,
+      pendingOwnerTransfer: null,
+      pendingCastration: null,
+      isEventRunning: false,
+      isEventBlockingInput: false,
+      isTimelineActive: false,
+      cutsceneWaitActive: false,
+      cutsceneQueue: [],
+      screenDark: false,
+      screenVignette: false,
+    });
+  },
+
+  exitToStore: () => {
+    clearBattleTimers();
+    activeBattleSessionId++;
+    battlePromiseResolver = null;
+    battleVisualReadyResolver = null;
+    pendingVisualReadyBattleKey = null;
+    cutsceneWaitResolver?.();
+    cutsceneWaitResolver = null;
+    audioEngine.stopBgm();
+    set({
+      appMode: 'store',
+      returnToEditorAfterTest: false,
+      runtime: null,
+      battle: null,
+      battleResultSummary: null,
+      dialogue: null,
+      activeShopId: null,
+      ending: null,
+      gameOver: false,
+      screenRedFlash: false,
+      pendingBattleSelect: null,
+      pendingOwnerTransfer: null,
+      pendingCastration: null,
+      isEventRunning: false,
+      isEventBlockingInput: false,
+      isTimelineActive: false,
+      cutsceneWaitActive: false,
+      cutsceneQueue: [],
+      screenDark: false,
+      screenVignette: false,
+    });
+  },
+
   saveCustomMod: async (mod) => {
     await saveStoredMod(mod);
     const customMods = await listStoredMods();
+    useModStore.getState().syncLocalSource(customMods);
     set({ customMods, activeMod: cloneMod(mod) });
   },
 
   removeCustomMod: async (modId) => {
     await deleteStoredMod(modId);
     const customMods = await listStoredMods();
+    useModStore.getState().syncLocalSource(customMods);
     set({ customMods });
   },
 
@@ -1273,10 +1391,21 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       }
     };
 
-    // 1. Handle real jyx2 Lua script events (`lua:<scriptKey>`)
+    // 1. Handle real jyx2 Lua script events (`lua:<scriptKey>` or `lua:<scriptKey>:<fnName>`)
     if (eventId.startsWith('lua:')) {
-      const key = eventId.slice(4);
-      const luaCode = state.activeMod.luaScripts?.[key];
+      const rawRef = eventId.slice(4);
+      let luaCode = state.activeMod.luaScripts?.[rawRef];
+      if (!luaCode) {
+        const sepIdx = rawRef.search(/[:.]/);
+        if (sepIdx > 0) {
+          const scriptKey = rawRef.slice(0, sepIdx);
+          const fnName = rawRef.slice(sepIdx + 1).replace(/[^A-Za-z0-9_]/g, '');
+          const baseCode = state.activeMod.luaScripts?.[scriptKey];
+          if (baseCode) {
+            luaCode = fnName ? `${baseCode}\nif type(${fnName}) == "function" then ${fnName}() end` : baseCode;
+          }
+        }
+      }
       if (!luaCode) return;
 
       let timelinePlayed = false;
@@ -1482,6 +1611,68 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           audioEngine.playBgm(preBattleBgm ?? fallbackBgm);
           preBattleBgm = null;
           return outcome === 'victory';
+        },
+        tryDynamicBattle: async (cfg) => {
+          ensureInputBlocked();
+          const { activeMod, runtime } = get();
+          if (!runtime) return false;
+          const mapStem = (cfg.mapScene || '').trim();
+          const arenaDef =
+            activeMod.battles.find((b) => mapStem && b.battleSceneGltfUrl?.includes(mapStem)) ??
+            activeMod.battles[0];
+          const charSet = new Set(activeMod.characters.map((c) => c.id));
+          const fallbackCid = activeMod.characters[1]?.id ?? activeMod.characters[0]?.id ?? '1';
+          const enemies = (cfg.enemies ?? [])
+            .map((e) => ({
+              characterId: charSet.has(String(e.characterId)) ? String(e.characterId) : fallbackCid,
+              levelOverride:
+                typeof e.level === 'number' && Number.isFinite(e.level) && e.level > 0
+                  ? Math.round(e.level)
+                  : undefined,
+            }))
+            .filter((e) => e.characterId);
+          const dynBattle: BattleDef = {
+            id: `dyn_${Date.now()}`,
+            name: arenaDef?.name ?? '随机江湖试炼',
+            sceneId: runtime.sceneId,
+            battleSceneGltfUrl: arenaDef?.battleSceneGltfUrl,
+            battleSceneMetaUrl: arenaDef?.battleSceneMetaUrl,
+            shadowOnlyNodePaths: arenaDef?.shadowOnlyNodePaths,
+            bgmId: String(cfg.music ?? arenaDef?.bgmId ?? 22),
+            canRetreat: false,
+            maxPartySize: 6,
+            enemies: enemies.length > 0 ? enemies : [{ characterId: fallbackCid }],
+            rewardExp: Math.max(0, Math.round(cfg.exp ?? 400)),
+            rewardSilver: 0,
+            rewardItems: [],
+          };
+          preBattleBgm = audioEngine.getCurrentBgm();
+          const outcome = await initBattleSession(dynBattle, get, set);
+          const curScene = get().getCurrentScene();
+          const fallbackBgm =
+            curScene?.bgmId && curScene.bgmId !== '-1' ? curScene.bgmId : '0';
+          audioEngine.playBgm(preBattleBgm ?? fallbackBgm);
+          preBattleBgm = null;
+          return outcome === 'victory';
+        },
+        getRoleConfig: (roleId) => {
+          const ch = get().activeMod.characters.find((c) => c.id === String(roleId));
+          if (!ch) return null;
+          return {
+            id: Number(ch.id) || roleId,
+            name: ch.name,
+            level: ch.level,
+            maxHp: ch.maxHp,
+            maxMp: ch.maxMp,
+            skills: ch.skills,
+          };
+        },
+        getItemName: (itemId) => {
+          const it = get().activeMod.items.find((i) => i.id === String(itemId));
+          return it?.name ?? `物品${itemId}`;
+        },
+        autoSave: () => {
+          void get().saveToSlot('autosave', '自动存档');
         },
         darkScene: async () => {
           ensureInputBlocked();
@@ -3583,7 +3774,8 @@ async function initBattleSession(
   set({
     battle: bState,
     battleUi: { mode: 'animating' },
-    autoBattle: false,
+    autoBattle: Boolean(activeMod.jyx2Meta?.autoBattleOnly),
+    battleSpeed: (activeMod.jyx2Meta?.battleTimeScale ?? 1) >= 1.5 ? 2 : get().battleSpeed,
     battleBanner: null,
     lastMovePath: null,
     pendingVfx: null,

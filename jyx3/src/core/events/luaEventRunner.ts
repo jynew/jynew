@@ -132,6 +132,28 @@ export interface Jyx2LuaBridgeHost {
   stopTimeline?: (name: string) => void;
   movePlayer?: (targetName: string, parentPath?: string, targetObj?: string) => void;
   switchRoleAnimation?: (rolePath: string, animPath: string, scene?: string) => void;
+  tryDynamicBattle?: (cfg: {
+    mapScene?: string;
+    exp?: number;
+    music?: number;
+    enemies: Array<{
+      characterId: string;
+      level?: number;
+      maxHp?: number;
+      maxMp?: number;
+      skills?: Array<{ skillId: string; level: number }>;
+    }>;
+  }) => Promise<boolean>;
+  getRoleConfig?: (roleId: number) => {
+    id: number;
+    name: string;
+    level: number;
+    maxHp: number;
+    maxMp: number;
+    skills: Array<{ skillId: string; level: number }>;
+  } | null;
+  getItemName?: (itemId: number) => string;
+  autoSave?: () => void;
 }
 
 let sharedFactory: LuaFactory | null = null;
@@ -349,6 +371,23 @@ export async function runJyx2LuaScript(
     lua.global.set('__dead', () => host.dead());
     lua.global.set('__getMapId', () => Number(host.currentSceneId) || 0);
     lua.global.set('__getEventId', () => host.currentEventIndex);
+    lua.global.set('__getRoleConfig', (rid: number) =>
+      host.getRoleConfig ? host.getRoleConfig(Number(rid)) : null
+    );
+    lua.global.set('__getItemName', (iid: number) =>
+      host.getItemName ? host.getItemName(Number(iid)) : `物品${iid}`
+    );
+    lua.global.set('__encodeJsonStr', (s: unknown) => JSON.stringify(String(s ?? '')));
+    lua.global.set('__tryDynamicBattle', (payloadJson: string) => {
+      if (!host.tryDynamicBattle) return Promise.resolve(false);
+      try {
+        const parsed = JSON.parse(String(payloadJson || '{}'));
+        return host.tryDynamicBattle(parsed);
+      } catch {
+        return Promise.resolve(false);
+      }
+    });
+    lua.global.set('__autoSave', () => host.autoSave?.());
 
     await lua.doString(`
       function Talk(roleId, content, talkName, talkType)
@@ -554,16 +593,28 @@ export async function runJyx2LuaScript(
       scene_api = {
         Register = function() end,
         SetActive = function(p, a) __replaceSceneObj("", tostring(p or ""), a and "1" or "0") end,
-        BindEvent = function(idx, iEv, uEv, eEv) __modifyEvent(-2, idx or -2, -2, -2, iEv or -2, uEv or -2, eEv or -2, -2, -2, -2, -2, -2, -2):await() end,
+        BindEvent = function(idx, iEv, uEv, eEv)
+          if type(idx) == "number" then
+            return __modifyEvent(-2, idx, -2, -2, iEv or -2, uEv or -2, eEv or -2, -2, -2, -2, -2, -2, -2):await()
+          end
+        end,
         Dark = function() return __darkScene():await() end,
         Light = function() return __lightScene():await() end,
         CallOnce = function(k, fn)
+          if type(k) == "function" then
+            fn = k
+            k = "scene_once"
+          end
           if __getFlagInt("_once_" .. tostring(k)) == 0 then
             __setFlagInt("_once_" .. tostring(k), 1)
             if fn then fn() end
           end
         end,
         CallOnceWithFlag = function(k, fn)
+          if type(k) == "function" then
+            fn = k
+            k = "scene_once"
+          end
           if __getFlagInt(tostring(k)) == 0 then
             __setFlagInt(tostring(k), 1)
             if fn then fn() end
@@ -576,6 +627,117 @@ export async function runJyx2LuaScript(
         GetBool = function(k) return __getFlagInt(tostring(k)) ~= 0 end,
         SetBool = function(k, v) __setFlagInt(tostring(k), v and 1 or 0) end,
       }
+
+      -- Lightweight JYX2 C#/CS & ConfigMgr compatibility shims (for community/roguelike Lua scripts)
+      local function __makeRoleObj(rid)
+        local cfg = __getRoleConfig(tonumber(rid) or 0) or {}
+        local baseName = cfg.name or ("角色" .. tostring(rid))
+        local role = {
+          Key = tonumber(rid) or 0,
+          Name = baseName,
+          Level = tonumber(cfg.level) or 1,
+          MaxHp = tonumber(cfg.maxHp) or 120,
+          MaxMp = tonumber(cfg.maxMp) or 80,
+          Items = { Clear = function() end },
+        }
+        local wgList = {}
+        if cfg.skills then
+          for i, sk in ipairs(cfg.skills) do
+            wgList[i - 1] = { Key = tonumber(sk.skillId) or 0, Level = ((tonumber(sk.level) or 1) - 1) * 100 }
+          end
+        end
+        role.Wugongs = setmetatable({ Count = cfg.skills and #cfg.skills or 0 }, {
+          __index = function(_, k)
+            if type(k) == "number" then return wgList[k] end
+            return nil
+          end
+        })
+        function role:Clone()
+          return __makeRoleObj(self.Key)
+        end
+        function role:ResetItems() end
+        function role:LevelUp()
+          self.Level = self.Level + 1
+          self.MaxHp = self.MaxHp + 28
+          self.MaxMp = self.MaxMp + 16
+        end
+        function role:LearnMagic(sid)
+          local c = self.Wugongs.Count
+          wgList[c] = { Key = tonumber(sid) or 0, Level = 100 }
+          self.Wugongs.Count = c + 1
+        end
+        function role:Recover() end
+        return role
+      end
+
+      Jyx2 = Jyx2 or {}
+      Jyx2.ConfigMgr = {
+        Item = setmetatable({}, {
+          __index = function(_, id) return { Id = tonumber(id) or 0, Name = __getItemName(tonumber(id) or 0) } end
+        }),
+        Character = setmetatable({}, {
+          __index = function(_, id) return __makeRoleObj(tonumber(id) or 0) end
+        }),
+      }
+
+      CS = CS or {}
+      CS.GameConst = CS.GameConst or { MAX_ROLE_LEVEL = 30, MAX_ROLE_HP = 999, MAX_ROLE_MP = 999 }
+      CS.Jyx2 = CS.Jyx2 or {}
+      CS.Jyx2.GameRuntimeData = {
+        Instance = {
+          GetRole = function(_, rid) return __makeRoleObj(rid) end
+        }
+      }
+      CS.Jyx2.CsBattleConfig = function()
+        return {
+          Id = 9999,
+          MapScene = "Jyx2Battle_0",
+          Exp = 400,
+          Music = 22,
+          TeamMates = { 0 },
+          Enemies = {},
+          AutoTeamMates = { -1 },
+          DynamicEnemies = {
+            _list = {},
+            InitForDynamicData = function() end,
+            Add = function(self, role) table.insert(self._list, role) end,
+          },
+          InitForDynamicData = function() end,
+        }
+      end
+      CS.LevelMaster = {
+        Instance = {
+          OnManuelSave = function() __autoSave() end
+        }
+      }
+
+      function TryBattleWithConfig(cfg)
+        local enemies = {}
+        local dyn = (cfg and cfg.DynamicEnemies and cfg.DynamicEnemies._list) or {}
+        for _, r in ipairs(dyn) do
+          local sks = {}
+          local count = (r.Wugongs and r.Wugongs.Count) or 0
+          for i = 0, count - 1 do
+            local w = r.Wugongs[i]
+            if w and w.Key then
+              local lv = math.max(1, math.min(10, math.floor((tonumber(w.Level) or 0) / 100) + 1))
+              table.insert(sks, string.format('{"skillId":"%s","level":%d}', tostring(w.Key), lv))
+            end
+          end
+          table.insert(enemies, string.format(
+            '{"characterId":"%s","level":%d,"maxHp":%d,"maxMp":%d,"skills":[%s]}',
+            tostring(r.Key or 1), math.floor(tonumber(r.Level) or 1), math.floor(tonumber(r.MaxHp) or 120), math.floor(tonumber(r.MaxMp) or 80), table.concat(sks, ",")
+          ))
+        end
+        local payload = string.format(
+          '{"mapScene":%s,"exp":%d,"music":%d,"enemies":[%s]}',
+          __encodeJsonStr((cfg and cfg.MapScene) or "Jyx2Battle_0"),
+          math.floor(tonumber(cfg and cfg.Exp) or 400),
+          math.floor(tonumber(cfg and cfg.Music) or 22),
+          table.concat(enemies, ",")
+        )
+        return __tryDynamicBattle(payload):await()
+      end
     `);
 
     await lua.doString(script);

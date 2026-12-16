@@ -37,9 +37,14 @@ export function validateMod(rawMod: unknown): ModValidationResult {
   const shopIds = new Set(mod.shops.map((s) => s.id));
   const eventIds = new Set(mod.events.map((e) => e.id));
   const luaScripts = mod.luaScripts ?? {};
-  const hasEventRef = (eventId: string) =>
-    eventIds.has(eventId) ||
-    (eventId.startsWith('lua:') && Object.prototype.hasOwnProperty.call(luaScripts, eventId.slice(4)));
+  const hasEventRef = (eventId: string) => {
+    if (eventIds.has(eventId)) return true;
+    if (!eventId.startsWith('lua:')) return false;
+    const ref = eventId.slice(4);
+    if (Object.prototype.hasOwnProperty.call(luaScripts, ref)) return true;
+    const baseKey = ref.split(/[:.]/)[0];
+    return Boolean(baseKey && Object.prototype.hasOwnProperty.call(luaScripts, baseKey));
+  };
 
   if (!sceneIds.has(mod.startSceneId)) {
     errors.push({

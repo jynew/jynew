@@ -1236,10 +1236,11 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     saveToSlot,
     loadFromSave,
     exitToTitle,
+    exitToStore,
     runDebugCommand,
   } = useGameStore();
   const [view, setView] = useState<'menu' | 'save' | 'load' | 'settings' | 'console'>('menu');
-  const [confirmExit, setConfirmExit] = useState(false);
+  const [confirmExit, setConfirmExit] = useState<null | 'title' | 'store'>(null);
   const [bgmVol, setBgmVol] = useState(() => Math.round(audioEngine.getBgmVolume() * 100));
   const [sfxVol, setSfxVol] = useState(() => Math.round(audioEngine.getSfxVolume() * 100));
   const [cmdInput, setCmdInput] = useState('');
@@ -1250,7 +1251,7 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        if (confirmExit) setConfirmExit(false);
+        if (confirmExit) setConfirmExit(null);
         else setView('menu');
       }
     };
@@ -1273,7 +1274,8 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             { label: '载入游戏', onClick: () => setView('load') },
             { label: '游戏设置', onClick: () => setView('settings') },
             { label: '调试台', onClick: () => setView('console') },
-            { label: '回到主菜单', onClick: () => setConfirmExit(true) },
+            { label: '回到主菜单', onClick: () => setConfirmExit('title') },
+            { label: '返回 MOD 商城', onClick: () => setConfirmExit('store') },
           ].map((btn) => (
             <button
               key={btn.label}
@@ -1289,19 +1291,25 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
       {confirmExit && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
           <div className="jyx2-frame flex w-full max-w-sm flex-col items-center gap-5 px-6 py-6 text-center">
-            <div className="jyx2-font text-2xl text-white">未保存的进度将会丢失，确定回到主菜单？</div>
+            <div className="jyx2-font text-2xl text-white">
+              {confirmExit === 'store'
+                ? '未保存的进度将会丢失，确定返回 MOD 商城？'
+                : '未保存的进度将会丢失，确定回到主菜单？'}
+            </div>
             <div className="flex gap-4">
               <button
                 onClick={() => {
-                  setConfirmExit(false);
-                  exitToTitle();
+                  const target = confirmExit;
+                  setConfirmExit(null);
+                  if (target === 'store') exitToStore();
+                  else exitToTitle();
                 }}
                 className="jyx2-btn px-7 py-1.5 text-xl"
               >
                 确定
               </button>
               <button
-                onClick={() => setConfirmExit(false)}
+                onClick={() => setConfirmExit(null)}
                 className="jyx2-btn px-7 py-1.5 text-xl"
                 style={{ color: '#FFFFFF' }}
               >

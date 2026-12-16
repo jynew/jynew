@@ -503,6 +503,9 @@ export const Jyx2ModMetaSchema = z.object({
   titleMusicId: z.string().default('16'),
   defaultRoleName: z.string().default('小虾米'),
   useJyx2Roller: z.boolean().default(true),
+  autoBattleOnly: z.boolean().optional(),
+  battleTimeScale: z.number().min(0.5).max(4).optional(),
+  assetBaseUrl: z.string().optional(),
   storyIdNameFixes: z.record(z.string(), z.string()).optional(),
 });
 export type Jyx2ModMeta = z.infer<typeof Jyx2ModMetaSchema>;

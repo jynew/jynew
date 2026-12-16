@@ -7,6 +7,11 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:web": "tsx scripts/build-web.ts",
+    "build:sample": "tsx scripts/build-web.ts --mods=sample",
+    "build:roguelike": "tsx scripts/build-web.ts --mods=sample,roguelike",
+    "build:all": "tsx scripts/build-web.ts --mods=sample,roguelike,jyx2,azure",
+    "generate:catalog": "tsx scripts/generate-catalog.ts",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

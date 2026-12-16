@@ -1,0 +1,514 @@
+import React, { useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  ClipboardCopy,
+  Database,
+  Download,
+  FileJson,
+  Globe,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { validateMod } from '../../core/mod/validateMod';
+import type { ModPackage } from '../../core/schema/modSchema';
+import {
+  MOD_SOURCE_TEMPLATE_JSON,
+  parseModSourcePayload,
+  type ModSourceKind,
+} from '../../core/store/modSourceSchema';
+import { downloadJsonFile } from '../../platform/storage';
+import { useGameStore } from '../../store/gameStore';
+import { type SourcePreviewResult, useModStore } from '../../store/modStore';
+
+interface SourceManagerModalProps {
+  initialTab?: 'list' | 'add';
+  onClose: () => void;
+}
+
+type AddMode = 'remote' | 'json' | 'file';
+
+const KIND_LABELS: Record<ModSourceKind, string> = {
+  builtin: '内置',
+  remote: '远程',
+  'inline-json': 'JSON',
+  local: '本地',
+};
+
+export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
+  initialTab = 'list',
+  onClose,
+}) => {
+  const { customMods, saveCustomMod, pushToast } = useGameStore();
+  const {
+    sources,
+    syncingAll,
+    refreshSource,
+    refreshAllSources,
+    previewRemoteSource,
+    previewJsonSource,
+    addRemoteSource,
+    addInlineJsonSource,
+    toggleSourceEnabled,
+    removeSource,
+    exportSourcesJson,
+    importSourcesJson,
+  } = useModStore();
+
+  const [section, setSection] = useState<'list' | 'add'>(initialTab);
+  const [addMode, setAddMode] = useState<AddMode>('remote');
+
+  const [remoteName, setRemoteName] = useState('');
+  const [remoteUrl, setRemoteUrl] = useState('');
+  const [remoteLoading, setRemoteLoading] = useState(false);
+  const [remotePreview, setRemotePreview] = useState<SourcePreviewResult | null>(null);
+  const [showTemplate, setShowTemplate] = useState(false);
+
+  const [jsonName, setJsonName] = useState('');
+  const [jsonText, setJsonText] = useState('');
+  const [jsonPreview, setJsonPreview] = useState<SourcePreviewResult | null>(null);
+
+  const handlePreviewRemote = async () => {
+    setRemoteLoading(true);
+    try {
+      setRemotePreview(await previewRemoteSource(remoteUrl));
+    } finally {
+      setRemoteLoading(false);
+    }
+  };
+
+  const handleAddRemote = async () => {
+    setRemoteLoading(true);
+    try {
+      const res = await addRemoteSource({ name: remoteName, url: remoteUrl });
+      if (!res.ok) {
+        setRemotePreview({ ok: false, error: res.error });
+        pushToast(res.error || '添加失败', 'warn');
+        return;
+      }
+      pushToast('已添加远程数据源', 'success');
+      setRemoteName('');
+      setRemoteUrl('');
+      setRemotePreview(null);
+      setSection('list');
+    } finally {
+      setRemoteLoading(false);
+    }
+  };
+
+  const handlePreviewJson = () => {
+    setJsonPreview(previewJsonSource(jsonText));
+  };
+
+  const handleAddJson = () => {
+    const res = addInlineJsonSource({ name: jsonName, rawJson: jsonText });
+    if (!res.ok) {
+      setJsonPreview({ ok: false, error: res.error });
+      pushToast(res.error || '添加失败', 'warn');
+      return;
+    }
+    pushToast('已添加 JSON 数据源', 'success');
+    setJsonName('');
+    setJsonText('');
+    setJsonPreview(null);
+    setSection('list');
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const raw = JSON.parse(text) as unknown;
+
+      const modCheck = validateMod(raw);
+      if (modCheck.valid) {
+        const modPkg = raw as ModPackage;
+        await saveCustomMod(modPkg);
+        pushToast(`已导入【${modPkg.meta.name}】`, 'success');
+        setSection('list');
+        return;
+      }
+
+      const catCheck = parseModSourcePayload(raw, undefined, file.name.replace(/\.json$/i, ''));
+      if (catCheck.ok) {
+        const added = addInlineJsonSource({
+          name: catCheck.catalog.sourceName,
+          rawJson: text,
+        });
+        if (added.ok) {
+          pushToast(`已导入【${catCheck.catalog.sourceName}】`, 'success');
+          setSection('list');
+          return;
+        }
+      }
+
+      pushToast('不支持的 JSON 格式', 'warn');
+    } catch {
+      pushToast('JSON 解析失败', 'warn');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleImportSubscriptions = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const res = await importSourcesJson(await file.text());
+      if (!res.ok) pushToast(res.error || '导入失败', 'warn');
+      else pushToast(`已导入 ${res.added} 个数据源`, 'success');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const copyText = (txt: string, tip: string) => {
+    void navigator.clipboard?.writeText(txt).then(() => pushToast(tip, 'info'));
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4 backdrop-blur-sm">
+      <div className="flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-amber-500/35 bg-[#12141b] shadow-2xl">
+        <div className="flex items-center justify-between border-b border-stone-800 bg-[#171a23] px-5 py-3.5">
+          <div className="flex items-center gap-2">
+            <Database className="h-4 w-4 text-amber-400" />
+            <h2 className="jyx2-font text-lg font-bold text-amber-300">数据源管理</h2>
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="flex rounded-lg border border-stone-700 bg-stone-900 p-0.5 text-xs">
+              <button
+                onClick={() => setSection('list')}
+                className={`rounded-md px-2.5 py-1 transition ${
+                  section === 'list'
+                    ? 'bg-amber-500/25 font-medium text-amber-200'
+                    : 'text-stone-400 hover:text-white'
+                }`}
+              >
+                已添加 ({sources.length})
+              </button>
+              <button
+                onClick={() => setSection('add')}
+                className={`flex items-center gap-1 rounded-md px-2.5 py-1 transition ${
+                  section === 'add'
+                    ? 'bg-amber-500/25 font-medium text-amber-200'
+                    : 'text-stone-400 hover:text-white'
+                }`}
+              >
+                <Plus className="h-3 w-3" /> 添加
+              </button>
+            </div>
+            <button
+              onClick={onClose}
+              aria-label="关闭数据源管理"
+              className="rounded-lg border border-stone-700 bg-stone-900 p-1.5 text-stone-300 hover:border-amber-500"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-4">
+          {section === 'list' ? (
+            <div className="space-y-3">
+              <div className="flex items-center justify-end gap-2 text-xs">
+                <button
+                  onClick={() =>
+                    downloadJsonFile('jyx3-mod-sources.json', JSON.parse(exportSourcesJson()))
+                  }
+                  className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1 text-stone-200 hover:border-stone-500"
+                >
+                  <Download className="h-3.5 w-3.5" /> 导出
+                </button>
+                <label className="flex cursor-pointer items-center gap-1 rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1 text-stone-200 hover:border-stone-500">
+                  <Upload className="h-3.5 w-3.5" /> 导入
+                  <input
+                    type="file"
+                    accept=".json"
+                    onChange={handleImportSubscriptions}
+                    className="hidden"
+                  />
+                </label>
+                <button
+                  disabled={syncingAll}
+                  onClick={() => void refreshAllSources(customMods)}
+                  className="flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${syncingAll ? 'animate-spin' : ''}`} />
+                  同步
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                {sources.map((st) => {
+                  const { config } = st;
+                  const canDelete =
+                    config.kind === 'remote' || config.kind === 'inline-json';
+                  return (
+                    <div
+                      key={config.id}
+                      className={`rounded-xl border p-3 transition ${
+                        config.enabled
+                          ? 'border-stone-700/80 bg-[#171923]'
+                          : 'border-stone-800/60 bg-stone-950/60 opacity-60'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="jyx2-font text-sm font-bold text-white">
+                              {config.name}
+                            </span>
+                            <span className="rounded bg-stone-900 px-1.5 py-0.5 text-[10px] text-stone-300">
+                              {KIND_LABELS[config.kind]}
+                            </span>
+                            <span className="text-[11px] text-amber-300">{st.mods.length} 个</span>
+                            {st.status === 'loading' && (
+                              <Loader2 className="h-3 w-3 animate-spin text-sky-300" />
+                            )}
+                            {st.status === 'ready' && (
+                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                            )}
+                            {st.status === 'error' && (
+                              <AlertCircle className="h-3.5 w-3.5 text-red-400" />
+                            )}
+                          </div>
+                          {config.url && (
+                            <div className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-stone-500">
+                              <span className="truncate">{config.url}</span>
+                              <button
+                                onClick={() => copyText(config.url!, '已复制 URL')}
+                                className="shrink-0 hover:text-amber-300"
+                              >
+                                <ClipboardCopy className="h-3 w-3" />
+                              </button>
+                            </div>
+                          )}
+                          {st.error && (
+                            <div className="mt-1.5 text-xs text-red-300">{st.error}</div>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() => toggleSourceEnabled(config.id)}
+                            className={`rounded-lg border px-2 py-1 text-xs ${
+                              config.enabled
+                                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+                                : 'border-stone-700 bg-stone-900 text-stone-400'
+                            }`}
+                          >
+                            {config.enabled ? '启用' : '停用'}
+                          </button>
+                          {config.kind !== 'local' && (
+                            <button
+                              onClick={() => void refreshSource(config.id)}
+                              aria-label={`刷新 ${config.name}`}
+                              className="rounded-lg border border-stone-700 bg-stone-900 p-1.5 text-stone-300 hover:border-amber-500"
+                            >
+                              <RefreshCw
+                                className={`h-3.5 w-3.5 ${
+                                  st.status === 'loading' ? 'animate-spin' : ''
+                                }`}
+                              />
+                            </button>
+                          )}
+                          {canDelete && (
+                            <button
+                              onClick={() => {
+                                removeSource(config.id);
+                                pushToast(`已移除【${config.name}】`, 'info');
+                              }}
+                              aria-label={`移除 ${config.name}`}
+                              className="rounded-lg border border-stone-700 bg-stone-900 p-1.5 text-stone-400 hover:border-red-500/60 hover:text-red-300"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3.5">
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    { id: 'remote', label: '远程 URL', icon: Globe },
+                    { id: 'json', label: 'JSON 清单', icon: FileJson },
+                    { id: 'file', label: '本地文件', icon: Upload },
+                  ] as const
+                ).map(({ id, label, icon: Icon }) => (
+                  <button
+                    key={id}
+                    onClick={() => setAddMode(id)}
+                    className={`flex items-center justify-center gap-1.5 rounded-xl border py-2 text-xs font-semibold transition ${
+                      addMode === id
+                        ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                        : 'border-stone-800 bg-stone-900 text-stone-400 hover:text-stone-200'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {addMode === 'remote' && (
+                <div className="space-y-3 rounded-xl border border-stone-800 bg-stone-950/70 p-4">
+                  <input
+                    value={remoteName}
+                    onChange={(e) => setRemoteName(e.target.value)}
+                    placeholder="名称（可选）"
+                    className="w-full rounded-xl border border-stone-700 bg-stone-900 px-3 py-2 text-sm text-white placeholder:text-stone-500 focus:border-amber-500 focus:outline-none"
+                  />
+                  <input
+                    value={remoteUrl}
+                    onChange={(e) => setRemoteUrl(e.target.value)}
+                    placeholder="URL（catalog.json 或 .jyx3mod.json）"
+                    className="w-full rounded-xl border border-stone-700 bg-stone-900 px-3 py-2 font-mono text-xs text-white placeholder:text-stone-500 focus:border-amber-500 focus:outline-none"
+                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      disabled={remoteLoading || !remoteUrl.trim()}
+                      onClick={() => void handlePreviewRemote()}
+                      className="flex items-center gap-1.5 rounded-xl border border-stone-700 bg-stone-900 px-3.5 py-1.5 text-xs text-stone-200 hover:border-amber-500 disabled:opacity-50"
+                    >
+                      {remoteLoading && <Loader2 className="h-3 w-3 animate-spin" />}
+                      预览
+                    </button>
+                    <button
+                      disabled={remoteLoading || !remoteUrl.trim()}
+                      onClick={() => void handleAddRemote()}
+                      className="rounded-xl bg-amber-500 px-4 py-1.5 text-xs font-bold text-stone-950 hover:bg-amber-400 disabled:opacity-50"
+                    >
+                      添加
+                    </button>
+                    <button
+                      onClick={() => setShowTemplate((v) => !v)}
+                      className="ml-auto text-xs text-amber-300/90 hover:underline"
+                    >
+                      {showTemplate ? '收起模板' : '格式模板'}
+                    </button>
+                  </div>
+
+                  {remotePreview && (
+                    <div
+                      className={`rounded-xl border p-2.5 text-xs ${
+                        remotePreview.ok
+                          ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
+                          : 'border-red-500/40 bg-red-950/30 text-red-200'
+                      }`}
+                    >
+                      {remotePreview.ok
+                        ? `✓ ${remotePreview.sourceName}（${remotePreview.modsCount} 个 MOD）`
+                        : `✗ ${remotePreview.error}`}
+                    </div>
+                  )}
+
+                  {showTemplate && (
+                    <div className="space-y-2 rounded-xl border border-stone-800 bg-black/60 p-3">
+                      <div className="flex items-center justify-between text-xs text-stone-400">
+                        <span>catalog.json 示例</span>
+                        <button
+                          onClick={() => copyText(MOD_SOURCE_TEMPLATE_JSON, '已复制模板')}
+                          className="text-amber-300 hover:underline"
+                        >
+                          复制
+                        </button>
+                      </div>
+                      <pre className="max-h-44 overflow-auto font-mono text-[11px] text-stone-300">
+                        {MOD_SOURCE_TEMPLATE_JSON}
+                      </pre>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {addMode === 'json' && (
+                <div className="space-y-3 rounded-xl border border-stone-800 bg-stone-950/70 p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <input
+                      value={jsonName}
+                      onChange={(e) => setJsonName(e.target.value)}
+                      placeholder="名称（可选）"
+                      className="flex-1 rounded-xl border border-stone-700 bg-stone-900 px-3 py-1.5 text-sm text-white placeholder:text-stone-500 focus:border-amber-500 focus:outline-none"
+                    />
+                    <button
+                      onClick={() => setJsonText(MOD_SOURCE_TEMPLATE_JSON)}
+                      className="text-xs text-amber-300 hover:underline"
+                    >
+                      填入示例
+                    </button>
+                  </div>
+                  <textarea
+                    value={jsonText}
+                    onChange={(e) => setJsonText(e.target.value)}
+                    rows={7}
+                    placeholder="粘贴 catalog.json 或 .jyx3mod.json..."
+                    className="w-full rounded-xl border border-stone-700 bg-stone-900 p-3 font-mono text-xs text-stone-100 placeholder:text-stone-500 focus:border-amber-500 focus:outline-none"
+                  />
+                  <div className="flex items-center gap-2">
+                    <button
+                      disabled={!jsonText.trim()}
+                      onClick={handlePreviewJson}
+                      className="rounded-xl border border-stone-700 bg-stone-900 px-3.5 py-1.5 text-xs text-stone-200 hover:border-amber-500 disabled:opacity-50"
+                    >
+                      预览
+                    </button>
+                    <button
+                      disabled={!jsonText.trim()}
+                      onClick={handleAddJson}
+                      className="rounded-xl bg-amber-500 px-4 py-1.5 text-xs font-bold text-stone-950 hover:bg-amber-400 disabled:opacity-50"
+                    >
+                      添加
+                    </button>
+                  </div>
+
+                  {jsonPreview && (
+                    <div
+                      className={`rounded-xl border p-2.5 text-xs ${
+                        jsonPreview.ok
+                          ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
+                          : 'border-red-500/40 bg-red-950/30 text-red-200'
+                      }`}
+                    >
+                      {jsonPreview.ok
+                        ? `✓ ${jsonPreview.sourceName}（${jsonPreview.modsCount} 个 MOD）`
+                        : `✗ ${jsonPreview.error}`}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {addMode === 'file' && (
+                <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-stone-700 bg-stone-950/60 px-6 py-10 text-center">
+                  <Upload className="h-7 w-7 text-amber-400" />
+                  <p className="mt-2.5 text-xs text-stone-300">
+                    选择 <code>.jyx3mod.json</code> 或 <code>catalog.json</code>
+                  </p>
+                  <label className="mt-3 cursor-pointer rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-stone-950 hover:bg-amber-400">
+                    选择文件
+                    <input
+                      type="file"
+                      accept=".json"
+                      onChange={handleFileUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -180,7 +180,7 @@ function loadModelManifest(): Record<string, string> {
 
 function resolveCharacterGltfUrl(
   manifest: Record<string, string>,
-  modFolder: 'JYX2' | 'SAMPLE',
+  modFolder: 'JYX2' | 'SAMPLE' | 'xiastart_roguelike',
   idNum: number,
   name: string,
   modelFileKey?: unknown
@@ -196,7 +196,7 @@ function resolveCharacterGltfUrl(
   // Strip trailing numerals like "华山弟子1" -> "华山弟子"
   const stripped = name.replace(/[\d\s]+$/g, '');
   if (stripped && stripped !== name) candidates.push(stripped);
-  if (idNum === 0 && modFolder === 'JYX2') {
+  if (idNum === 0 && (modFolder === 'JYX2' || modFolder === 'xiastart_roguelike')) {
     candidates.unshift('Zhujue', '小虾米');
   }
   for (const key of candidates) {
@@ -274,6 +274,23 @@ function syncJyx2Media(): void {
     fs.mkdirSync(path.dirname(sampleBgDst), { recursive: true });
     fs.copyFileSync(sampleBgSrc, sampleBgDst);
   }
+
+  // Sync Roguelike MOD assets (cover background, portraits, music) strictly read-only
+  const rogueDir = path.join(JYX2_ROOT, 'Assets', 'Mods', 'xiastart_roguelike');
+  const rogueCoverSrc = path.join(rogueDir, 'ModAssets', 'coverbg.png');
+  const rogueCoverDst = path.join(PUBLIC_ASSETS, 'ui', 'roguelike-bg.png');
+  if (fs.existsSync(rogueCoverSrc)) {
+    fs.mkdirSync(path.dirname(rogueCoverDst), { recursive: true });
+    fs.copyFileSync(rogueCoverSrc, rogueCoverDst);
+  }
+  copyDirSync(
+    path.join(rogueDir, 'BuildSource', 'head'),
+    path.join(PUBLIC_ASSETS, 'roguelike-head')
+  );
+  copyDirSync(
+    path.join(rogueDir, 'BuildSource', 'Musics'),
+    path.join(PUBLIC_ASSETS, 'musics')
+  );
 
   const wasmSrc = path.join(JYX3_ROOT, 'node_modules', 'wasmoon', 'dist', 'glue.wasm');
   const wasmDst = path.join(JYX3_ROOT, 'public', 'wasm', 'glue.wasm');
@@ -943,16 +960,19 @@ function parseStoryIdNameFixes(modDir: string): Record<string, string> {
 }
 
 interface BuildModOptions {
-  modFolder: 'JYX2' | 'SAMPLE';
+  modFolder: 'JYX2' | 'SAMPLE' | 'xiastart_roguelike';
   modId: string;
   modName: string;
   modAuthor: string;
   modDesc: string;
+  tags?: string[];
   assetHeadPrefix: string;
   titleLogoUrl?: string;
   titleBgUrl: string;
   defaultRoleName: string;
   useJyx2Roller: boolean;
+  autoBattleOnly?: boolean;
+  battleTimeScale?: number;
 }
 
 async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
@@ -962,13 +982,15 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
   const mapsDir = path.join(modDir, 'Maps', 'GameMaps');
 
   const tables = await loadLuaTables(configDir);
-  const rawChars = (tables['Character'] ?? []) as Array<Record<string, unknown>>;
-  const rawSkills = (tables['Skill'] ?? []) as Array<Record<string, unknown>>;
-  const rawItems = (tables['Item'] ?? []) as Array<Record<string, unknown>>;
-  const rawMaps = (tables['Map'] ?? []) as Array<Record<string, unknown>>;
-  const rawBattles = (tables['Battle'] ?? []) as Array<Record<string, unknown>>;
-  const rawShops = (tables['Shop'] ?? []) as Array<Record<string, unknown>>;
-  const rawSettings = (tables['Settings'] ?? []) as Array<Record<string, unknown>>;
+  const toArr = (v: unknown): Array<Record<string, unknown>> =>
+    Array.isArray(v) ? (v as Array<Record<string, unknown>>) : [];
+  const rawChars = toArr(tables['Character']);
+  const rawSkills = toArr(tables['Skill']);
+  const rawItems = toArr(tables['Item']);
+  const rawMaps = toArr(tables['Map']);
+  const rawBattles = toArr(tables['Battle']);
+  const rawShops = toArr(tables['Shop']);
+  const rawSettings = toArr(tables['Settings']);
 
   const settingsMap = new Map<string, string>();
   for (const s of rawSettings) {
@@ -1580,7 +1602,51 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
     }
 
     // Fallback portals only if no real 3D portals existed
-    if (isWorld && !exportedMeta) {
+    if (opts.modFolder === 'xiastart_roguelike' && mapId === '0') {
+      // Remove stale Unity editor placeholder trigger pointing to non-existent talk_NanXian
+      for (let i = npcs.length - 1; i >= 0; i--) {
+        if (npcs[i].eventId === 'lua:wumingshangu.talk_NanXian') {
+          npcs.splice(i, 1);
+        }
+      }
+      if (!npcs.some((n) => n.id === 'npc_nanxian')) {
+        npcs.push({
+          id: 'npc_nanxian',
+          characterId: charSet.has('73') ? '73' : characters[0].id,
+          displayName: '南贤',
+          position: { x: -2.2, y: 0, z: -3.5 },
+          rotY: 0.25,
+          eventId: 'lua:wumingshangu:TalkNanXian',
+          interactRadius: 3.0,
+          hiddenByDefault: false,
+          targetNodePaths: ['NPC/Nanxian'],
+        });
+      }
+      if (!npcs.some((n) => n.id === 'npc_beichou')) {
+        npcs.push({
+          id: 'npc_beichou',
+          characterId: charSet.has('74') ? '74' : characters[0].id,
+          displayName: '北丑',
+          position: { x: 2.6, y: 0, z: -3.0 },
+          rotY: -0.35,
+          eventId: 'lua:wumingshangu:TalkBeichou',
+          interactRadius: 3.0,
+          hiddenByDefault: true,
+          targetNodePaths: ['NPC/Beichou'],
+        });
+      }
+      if (!triggers.some((t) => t.id === 'trig_wumingshangu_intro')) {
+        triggers.push({
+          id: 'trig_wumingshangu_intro',
+          name: '初入无名山谷',
+          position: { x: 0, y: 0, z: 6.5 },
+          radius: 14,
+          eventId: 'lua:wumingshangu:Start',
+          once: true,
+          autoTrigger: true,
+        });
+      }
+    } else if (isWorld && !exportedMeta) {
       const linked = new Set(portals.map((p) => p.targetSceneId));
       let fallbackIdx = 0;
       for (const other of rawMaps) {
@@ -1602,7 +1668,7 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
         });
         fallbackIdx += 1;
       }
-    } else if (portals.length === 0 && mapId !== worldMapSceneId) {
+    } else if (portals.length === 0 && mapId !== worldMapSceneId && opts.modFolder !== 'xiastart_roguelike') {
       portals.push({
         id: `portal_${mapId}_exit`,
         label: '离开 · 返回大地图',
@@ -1656,12 +1722,14 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
             z: (portals.find((p) => p.targetSceneId === startSceneId)?.position.z ?? 0) + 4,
             rotY: 0,
           }
-        : {
-            x: firstPortal ? Number((firstPortal.position.x * 0.6).toFixed(2)) : 0,
-            y: 0,
-            z: firstPortal ? Number((firstPortal.position.z * 0.6 + 2).toFixed(2)) : 8,
-            rotY: Math.PI,
-          };
+        : opts.modFolder === 'xiastart_roguelike'
+          ? { x: 0, y: 0, z: 6.5, rotY: Math.PI }
+          : {
+              x: firstPortal ? Number((firstPortal.position.x * 0.6).toFixed(2)) : 0,
+              y: 0,
+              z: firstPortal ? Number((firstPortal.position.z * 0.6 + 2).toFixed(2)) : 8,
+              rotY: Math.PI,
+            };
     }
 
     const spanGround = exportedMeta
@@ -1717,7 +1785,7 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
   }
 
   // Battles
-  const battles: BattleDef[] = rawBattles.map((b) => {
+  let battles: BattleDef[] = rawBattles.map((b) => {
     const idNum = Number(b.Id ?? 0);
     const battleMapName = String(b.MapScene ?? '');
     const battleGlbPath = path.join(PUBLIC_3D_ASSETS, 'scenes', modKey, `${battleMapName}.glb`);
@@ -1772,6 +1840,33 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
       rewardItems: [],
     };
   });
+
+  if (opts.modFolder === 'xiastart_roguelike' && battles.length === 0) {
+    battles = Array.from({ length: 26 }, (_, idx) => {
+      const battleMapName = `Jyx2Battle_${idx}`;
+      const battleGlbPath = path.join(PUBLIC_3D_ASSETS, 'scenes', 'jyx2', `${battleMapName}.glb`);
+      const battleMetaPath = path.join(PUBLIC_3D_ASSETS, 'scenes', 'jyx2', `${battleMapName}.meta.json`);
+      const hasSharedBattle3d = fs.existsSync(battleGlbPath) && fs.existsSync(battleMetaPath);
+      return {
+        id: `roguelike_arena_${idx}`,
+        name: `无名谷试炼 · 战境 ${idx + 1}`,
+        sceneId: startSceneId,
+        battleSceneGltfUrl: hasSharedBattle3d
+          ? `/assets/jyx2-3d/scenes/jyx2/${battleMapName}.glb`
+          : undefined,
+        battleSceneMetaUrl: hasSharedBattle3d
+          ? `/assets/jyx2-3d/scenes/jyx2/${battleMapName}.meta.json`
+          : undefined,
+        bgmId: '22',
+        canRetreat: false,
+        maxPartySize: 6,
+        enemies: [{ characterId: characters[1]?.id ?? '1' }],
+        rewardExp: 400,
+        rewardSilver: 0,
+        rewardItems: [],
+      };
+    });
+  }
   console.log(
     `[Import ${opts.modFolder}] 1:1 3D scenes linked: ${real3dScenesCount}/${scenes.length}, 3D characters linked: ${characters.filter((c) => Boolean(c.gltfUrl)).length}/${characters.length}`
   );
@@ -1810,7 +1905,7 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
       version: '1.0.0',
       author: opts.modAuthor,
       description: opts.modDesc,
-      tags: ['jyx2', 'wuxia', '3d-remake'],
+      tags: opts.tags ?? ['jyx2', 'wuxia', '3d-remake'],
     },
     jyx2Meta: {
       assetHeadPrefix: opts.assetHeadPrefix,
@@ -1821,6 +1916,8 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
       titleMusicId,
       defaultRoleName: opts.defaultRoleName,
       useJyx2Roller: opts.useJyx2Roller,
+      autoBattleOnly: opts.autoBattleOnly,
+      battleTimeScale: opts.battleTimeScale,
       storyIdNameFixes:
         Object.keys(storyIdNameFixes).length > 0 ? storyIdNameFixes : undefined,
     },
@@ -1876,8 +1973,9 @@ async function main(): Promise<void> {
     modFolder: 'SAMPLE',
     modId: 'jyx2-sample-ducheng',
     modName: '渡城残魂传 (样例MOD)',
-    modAuthor: 'jynew 开源社区',
+    modAuthor: 'qige2016 / jynew 社区',
     modDesc: '《群侠传，启动！》官方原版样例 MOD，扮演借尸还魂的小乞丐莫穿林，七日之内查明死亡真相。',
+    tags: ['jyx2', 'wuxia', 'official-default'],
     assetHeadPrefix: 'sample-head',
     titleBgUrl: '/assets/jyx2/ui/sample-bg.png',
     defaultRoleName: '莫穿林',
@@ -1886,6 +1984,26 @@ async function main(): Promise<void> {
   fs.writeFileSync(
     path.join(PUBLIC_MODS, 'sample.json'),
     JSON.stringify(sampleMod),
+    'utf-8'
+  );
+
+  const roguelikeMod = await buildJyxModPackage({
+    modFolder: 'xiastart_roguelike',
+    modId: 'xiastart-roguelike',
+    modName: '无限肉鸽武侠 DEMO',
+    modAuthor: '知大虾',
+    modDesc: '在无名山谷逐层挑战随机武林强敌，赢取神兵、秘笈与江湖队友，纯自动战斗 Build 构筑与无 S/L 挑战！',
+    tags: ['roguelike', 'wuxia', 'auto-battle'],
+    assetHeadPrefix: 'head',
+    titleBgUrl: '/assets/jyx2/ui/roguelike-bg.png',
+    defaultRoleName: '陶六一',
+    useJyx2Roller: false,
+    autoBattleOnly: true,
+    battleTimeScale: 2,
+  });
+  fs.writeFileSync(
+    path.join(PUBLIC_MODS, 'roguelike.json'),
+    JSON.stringify(roguelikeMod),
     'utf-8'
   );
 }
