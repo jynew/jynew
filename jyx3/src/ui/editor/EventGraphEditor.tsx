@@ -8,6 +8,7 @@ import {
   type EventNodeType,
 } from '../../core/schema/modSchema';
 import { useEditorStore } from '../../store/editorStore';
+import { AudioAssetField } from './AssetPreviewWidgets';
 
 const NODE_TYPES: Array<{ type: EventNodeType; label: string; color: string }> = [
   { type: 'talk', label: '角色对话', color: 'border-sky-500/60 bg-sky-950/60' },
@@ -16,8 +17,10 @@ const NODE_TYPES: Array<{ type: EventNodeType; label: string; color: string }> =
   { type: 'showMessage', label: '提示框', color: 'border-stone-500/60 bg-stone-900' },
   { type: 'startBattle', label: '触发战斗', color: 'border-red-500/60 bg-red-950/60' },
   { type: 'addItem', label: '获得物品', color: 'border-emerald-500/60 bg-emerald-950/60' },
+  { type: 'removeItem', label: '移除物品', color: 'border-emerald-700/60 bg-emerald-950/50' },
   { type: 'checkItem', label: '检查物品', color: 'border-teal-500/60 bg-teal-950/60' },
   { type: 'joinTeam', label: '邀入队伍', color: 'border-cyan-500/60 bg-cyan-950/60' },
+  { type: 'leaveTeam', label: '移出队伍', color: 'border-cyan-700/60 bg-cyan-950/50' },
   { type: 'checkTeam', label: '检查入队', color: 'border-cyan-500/60 bg-cyan-950/60' },
   { type: 'setFlag', label: '设置Flag', color: 'border-purple-500/60 bg-purple-950/60' },
   { type: 'checkFlag', label: '检查Flag', color: 'border-purple-500/60 bg-purple-950/60' },
@@ -26,6 +29,7 @@ const NODE_TYPES: Array<{ type: EventNodeType; label: string; color: string }> =
   { type: 'rest', label: '客栈休息', color: 'border-green-500/60 bg-green-950/60' },
   { type: 'teleport', label: '场景传送', color: 'border-blue-500/60 bg-blue-950/60' },
   { type: 'setEntityVisible', label: '实体显隐', color: 'border-pink-500/60 bg-pink-950/60' },
+  { type: 'playAudio', label: '播放音频', color: 'border-violet-500/60 bg-violet-950/60' },
   { type: 'endGame', label: '结局终章', color: 'border-rose-500/60 bg-rose-950/70' },
 ];
 
@@ -187,18 +191,37 @@ export const EventGraphEditor: React.FC = () => {
                 </button>
               )}
             </div>
-            <button
-              onClick={() => {
-                const nk = `custom_${Date.now().toString(36)}`;
-                mutateMod((d) => {
-                  d.luaScripts = { ...(d.luaScripts ?? {}), [nk]: 'Talk(0, "新脚本测试", "talkname0", 1);\ndo return end;' };
-                });
-                setSelectedLuaKey(nk);
-              }}
-              className="rounded bg-amber-500/20 px-3 py-1 text-amber-300 hover:bg-amber-500/30"
-            >
-              + 新建 Lua 脚本
-            </button>
+            <div className="flex items-center gap-2">
+              {selectedLuaKey && mod.luaScripts?.[selectedLuaKey] !== undefined && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    let nextKey = '';
+                    mutateMod((d) => {
+                      if (!d.luaScripts) return;
+                      delete d.luaScripts[selectedLuaKey];
+                      nextKey = Object.keys(d.luaScripts)[0] ?? '';
+                    });
+                    setSelectedLuaKey(nextKey);
+                  }}
+                  className="flex items-center gap-1 rounded border border-red-900/60 bg-red-950/50 px-2.5 py-1 text-red-300 hover:bg-red-900/60"
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> 删除脚本
+                </button>
+              )}
+              <button
+                onClick={() => {
+                  const nk = `custom_${Date.now().toString(36)}`;
+                  mutateMod((d) => {
+                    d.luaScripts = { ...(d.luaScripts ?? {}), [nk]: 'Talk(0, "新脚本测试", "talkname0", 1);\ndo return end;' };
+                  });
+                  setSelectedLuaKey(nk);
+                }}
+                className="rounded bg-amber-500/20 px-3 py-1 text-amber-300 hover:bg-amber-500/30"
+              >
+                + 新建 Lua 脚本
+              </button>
+            </div>
           </div>
           <textarea
             value={activeLuaCode}
@@ -229,15 +252,23 @@ export const EventGraphEditor: React.FC = () => {
               ? { battleId: mod.battles[0]?.id ?? '' }
               : type === 'openShop'
                 ? { shopId: mod.shops[0]?.id ?? '' }
-                : type === 'addItem' || type === 'checkItem'
+                : type === 'addItem' || type === 'removeItem' || type === 'checkItem'
                   ? { itemId: mod.items[0]?.id ?? '', count: 1 }
-                  : type === 'joinTeam' || type === 'checkTeam'
+                  : type === 'joinTeam' || type === 'leaveTeam' || type === 'checkTeam'
                     ? { characterId: mod.characters[1]?.id ?? mod.protagonistId }
                     : type === 'setFlag' || type === 'checkFlag'
                       ? { key: 'custom_flag', value: true, equals: true }
-                      : type === 'endGame'
-                        ? { title: '江湖新篇', summary: '自定义结局描述', endingKind: 'good' }
-                        : {};
+                      : type === 'modifyStat'
+                        ? { targetId: 'protagonist', stat: 'pinde', delta: 5 }
+                        : type === 'teleport'
+                          ? { sceneId: mod.scenes[0]?.id ?? '' }
+                          : type === 'setEntityVisible'
+                            ? { entityId: '', visible: false }
+                            : type === 'playAudio'
+                              ? { kind: 'sfx', id: 'click' }
+                              : type === 'endGame'
+                                ? { title: '江湖新篇', summary: '自定义结局描述', endingKind: 'good' }
+                                : {};
 
     mutateMod((d) => {
       const ev = d.events.find((e) => e.id === eventGraph.id);
@@ -443,14 +474,12 @@ export const EventGraphEditor: React.FC = () => {
             >
               <Code2 className="h-3.5 w-3.5" /> JSON DSL 源码
             </button>
-            {luaKeys.length > 0 && (
-              <button
-                onClick={() => setModeSwitch('lua')}
-                className="flex items-center gap-1.5 rounded-lg border border-stone-700 px-3 py-1.5 text-stone-300 hover:border-amber-500"
-              >
-                <FileCode2 className="h-3.5 w-3.5" /> Lua 脚本 ({luaKeys.length})
-              </button>
-            )}
+            <button
+              onClick={() => setModeSwitch('lua')}
+              className="flex items-center gap-1.5 rounded-lg border border-stone-700 px-3 py-1.5 text-stone-300 hover:border-amber-500"
+            >
+              <FileCode2 className="h-3.5 w-3.5" /> Lua 脚本 ({luaKeys.length})
+            </button>
             {linkingFrom && (
               <span className="ml-2 rounded-full bg-sky-500/20 px-3 py-1 text-sky-200">
                 请点击目标节点卡片完成连线（右键或点击空白取消）
@@ -655,7 +684,24 @@ export const EventGraphEditor: React.FC = () => {
       {/* Right Node Inspector */}
       <div className="w-72 shrink-0 overflow-y-auto border-l border-stone-800 bg-stone-900/95 p-4 text-xs">
         <div className="mb-3 border-b border-stone-800 pb-2">
-          <div className="font-bold text-amber-200">事件基本属性</div>
+          <div className="flex items-center justify-between">
+            <span className="font-bold text-amber-200">事件基本属性</span>
+            <button
+              type="button"
+              onClick={() => {
+                let nextId = '';
+                mutateMod((d) => {
+                  d.events = d.events.filter((x) => x.id !== eventGraph.id);
+                  nextId = d.events[0]?.id ?? '';
+                });
+                setSelectedEventId(nextId);
+                setSelectedNodeId(null);
+              }}
+              className="rounded border border-red-900/60 bg-red-950/50 px-1.5 py-0.5 text-[10px] text-red-300 hover:bg-red-900/60"
+            >
+              删除事件
+            </button>
+          </div>
           <label className="mt-2 block text-[11px] text-stone-400">事件名称</label>
           <input
             value={eventGraph.name}
@@ -817,6 +863,270 @@ export const EventGraphEditor: React.FC = () => {
               </>
             )}
 
+            {selectedNode.type === 'choice' && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] text-stone-400">分支选项</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      mutateMod((d) => {
+                        const n = d.events
+                          .find((x) => x.id === eventGraph.id)
+                          ?.nodes.find((x) => x.id === selectedNode.id);
+                        if (!n) return;
+                        n.choices = [...(n.choices ?? []), { label: `选项 ${(n.choices?.length ?? 0) + 1}` }];
+                      })
+                    }
+                    className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300"
+                  >
+                    + 选项
+                  </button>
+                </div>
+                {(selectedNode.choices ?? []).map((ch, idx) => (
+                  <div key={idx} className="flex items-center gap-1">
+                    <input
+                      value={ch.label}
+                      onChange={(e) =>
+                        mutateMod((d) => {
+                          const n = d.events
+                            .find((x) => x.id === eventGraph.id)
+                            ?.nodes.find((x) => x.id === selectedNode.id);
+                          if (n?.choices?.[idx]) n.choices[idx].label = e.target.value;
+                        })
+                      }
+                      className="flex-1 rounded border border-stone-700 bg-stone-950 px-2 py-1"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        mutateMod((d) => {
+                          const n = d.events
+                            .find((x) => x.id === eventGraph.id)
+                            ?.nodes.find((x) => x.id === selectedNode.id);
+                          if (n?.choices && n.choices.length > 1) n.choices.splice(idx, 1);
+                        })
+                      }
+                      className="text-stone-500 hover:text-red-400"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {(selectedNode.type === 'addItem' ||
+              selectedNode.type === 'removeItem' ||
+              selectedNode.type === 'checkItem') && (
+              <>
+                <label className="block text-[11px] text-stone-400">选择道具</label>
+                <select
+                  value={String(selectedNode.data.itemId ?? '')}
+                  onChange={(e) =>
+                    mutateMod((d) => {
+                      const n = d.events
+                        .find((x) => x.id === eventGraph.id)
+                        ?.nodes.find((x) => x.id === selectedNode.id);
+                      if (n) n.data.itemId = e.target.value;
+                    })
+                  }
+                  className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1"
+                >
+                  {mod.items.map((it) => (
+                    <option key={it.id} value={it.id}>
+                      {it.name} ({it.id})
+                    </option>
+                  ))}
+                </select>
+                <label className="block text-[11px] text-stone-400">数量</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={Number(selectedNode.data.count ?? 1)}
+                  onChange={(e) =>
+                    mutateMod((d) => {
+                      const n = d.events
+                        .find((x) => x.id === eventGraph.id)
+                        ?.nodes.find((x) => x.id === selectedNode.id);
+                      if (n) n.data.count = Math.max(1, Number(e.target.value) || 1);
+                    })
+                  }
+                  className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1"
+                />
+              </>
+            )}
+
+            {(selectedNode.type === 'joinTeam' ||
+              selectedNode.type === 'leaveTeam' ||
+              selectedNode.type === 'checkTeam') && (
+              <>
+                <label className="block text-[11px] text-stone-400">选择角色</label>
+                <select
+                  value={String(selectedNode.data.characterId ?? '')}
+                  onChange={(e) =>
+                    mutateMod((d) => {
+                      const n = d.events
+                        .find((x) => x.id === eventGraph.id)
+                        ?.nodes.find((x) => x.id === selectedNode.id);
+                      if (n) n.data.characterId = e.target.value;
+                    })
+                  }
+                  className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1"
+                >
+                  {mod.characters.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.id})
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
+
+            {selectedNode.type === 'modifyStat' && (
+              <>
+                <label className="block text-[11px] text-stone-400">目标角色</label>
+                <select
+                  value={String(selectedNode.data.targetId ?? 'protagonist')}
+                  onChange={(e) =>
+                    mutateMod((d) => {
+                      const n = d.events
+                        .find((x) => x.id === eventGraph.id)
+                        ?.nodes.find((x) => x.id === selectedNode.id);
+                      if (n) n.data.targetId = e.target.value;
+                    })
+                  }
+                  className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1"
+                >
+                  <option value="protagonist">主角 (protagonist)</option>
+                  {mod.characters.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.id})
+                    </option>
+                  ))}
+                </select>
+                <label className="block text-[11px] text-stone-400">属性名 (如 pinde / silver / attack / hp)</label>
+                <input
+                  value={String(selectedNode.data.stat ?? 'pinde')}
+                  onChange={(e) =>
+                    mutateMod((d) => {
+                      const n = d.events
+                        .find((x) => x.id === eventGraph.id)
+                        ?.nodes.find((x) => x.id === selectedNode.id);
+                      if (n) n.data.stat = e.target.value;
+                    })
+                  }
+                  className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1"
+                />
+                <label className="block text-[11px] text-stone-400">变化值 (delta)</label>
+                <input
+                  type="number"
+                  value={Number(selectedNode.data.delta ?? 0)}
+                  onChange={(e) =>
+                    mutateMod((d) => {
+                      const n = d.events
+                        .find((x) => x.id === eventGraph.id)
+                        ?.nodes.find((x) => x.id === selectedNode.id);
+                      if (n) n.data.delta = Number(e.target.value) || 0;
+                    })
+                  }
+                  className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1"
+                />
+              </>
+            )}
+
+            {selectedNode.type === 'teleport' && (
+              <>
+                <label className="block text-[11px] text-stone-400">目标场景</label>
+                <select
+                  value={String(selectedNode.data.sceneId ?? '')}
+                  onChange={(e) =>
+                    mutateMod((d) => {
+                      const n = d.events
+                        .find((x) => x.id === eventGraph.id)
+                        ?.nodes.find((x) => x.id === selectedNode.id);
+                      if (n) n.data.sceneId = e.target.value;
+                    })
+                  }
+                  className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1"
+                >
+                  {mod.scenes.map((sc) => (
+                    <option key={sc.id} value={sc.id}>
+                      {sc.name} ({sc.id})
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
+
+            {selectedNode.type === 'setEntityVisible' && (
+              <>
+                <label className="block text-[11px] text-stone-400">实体 ID</label>
+                <input
+                  value={String(selectedNode.data.entityId ?? '')}
+                  onChange={(e) =>
+                    mutateMod((d) => {
+                      const n = d.events
+                        .find((x) => x.id === eventGraph.id)
+                        ?.nodes.find((x) => x.id === selectedNode.id);
+                      if (n) n.data.entityId = e.target.value;
+                    })
+                  }
+                  className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1"
+                />
+                <label className="flex items-center gap-2 text-stone-300">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(selectedNode.data.visible)}
+                    onChange={(e) =>
+                      mutateMod((d) => {
+                        const n = d.events
+                          .find((x) => x.id === eventGraph.id)
+                          ?.nodes.find((x) => x.id === selectedNode.id);
+                        if (n) n.data.visible = e.target.checked;
+                      })
+                    }
+                    className="accent-amber-400"
+                  />
+                  显示该实体 (visible)
+                </label>
+              </>
+            )}
+
+            {selectedNode.type === 'playAudio' && (
+              <>
+                <label className="block text-[11px] text-stone-400">音频类型</label>
+                <select
+                  value={String(selectedNode.data.kind ?? 'sfx')}
+                  onChange={(e) =>
+                    mutateMod((d) => {
+                      const n = d.events
+                        .find((x) => x.id === eventGraph.id)
+                        ?.nodes.find((x) => x.id === selectedNode.id);
+                      if (n) n.data.kind = e.target.value;
+                    })
+                  }
+                  className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1"
+                >
+                  <option value="sfx">音效 (sfx)</option>
+                  <option value="bgm">背景音乐 (bgm)</option>
+                </select>
+                <AudioAssetField
+                  label="音频资源"
+                  kind={String(selectedNode.data.kind) === 'bgm' ? 'bgm' : 'sfx'}
+                  value={String(selectedNode.data.id ?? '')}
+                  onChange={(val) =>
+                    mutateMod((d) => {
+                      const n = d.events
+                        .find((x) => x.id === eventGraph.id)
+                        ?.nodes.find((x) => x.id === selectedNode.id);
+                      if (n) n.data.id = val;
+                    })
+                  }
+                />
+              </>
+            )}
+
             {(selectedNode.type === 'setFlag' || selectedNode.type === 'checkFlag') && (
               <>
                 <label className="block text-[11px] text-stone-400">Flag 键名</label>
@@ -830,6 +1140,36 @@ export const EventGraphEditor: React.FC = () => {
                       if (n) n.data.key = e.target.value;
                     })
                   }
+                  className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1"
+                />
+                <label className="block text-[11px] text-stone-400">
+                  {selectedNode.type === 'setFlag' ? '设定值 (value)' : '比较值 (equals)'}
+                </label>
+                <input
+                  value={String(
+                    selectedNode.type === 'setFlag'
+                      ? selectedNode.data.value ?? true
+                      : selectedNode.data.equals ?? true
+                  )}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    const parsed: boolean | number | string =
+                      raw === 'true'
+                        ? true
+                        : raw === 'false'
+                          ? false
+                          : raw !== '' && !Number.isNaN(Number(raw))
+                            ? Number(raw)
+                            : raw;
+                    mutateMod((d) => {
+                      const n = d.events
+                        .find((x) => x.id === eventGraph.id)
+                        ?.nodes.find((x) => x.id === selectedNode.id);
+                      if (!n) return;
+                      if (selectedNode.type === 'setFlag') n.data.value = parsed;
+                      else n.data.equals = parsed;
+                    });
+                  }}
                   className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1"
                 />
               </>

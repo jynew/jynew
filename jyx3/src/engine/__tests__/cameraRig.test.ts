@@ -154,4 +154,44 @@ describe('CameraRig 1:1 JYX2 behavior', () => {
     expect(rig.elevation).toBeCloseTo(battlePitch0 + 0.2, 4);
     expect(cam.position.distanceTo(battlePos0)).toBeGreaterThan(1.0);
   });
+
+  it('supports Unity Scene View editor controls (RMB look + WASD/QE/Shift fly, Alt+LMB orbit, MMB pan, wheel zoom)', () => {
+    const cam = new THREE.PerspectiveCamera(50, 16 / 9, 0.25, 2400);
+    const rig = new CameraRig(cam, createStubDomElement());
+
+    rig.configureEditor(new THREE.Vector3(0, 0, 0));
+    const startPos = cam.position.clone();
+    const startTarget = rig.getEditorTarget();
+
+    // 1. RMB look rotates camera view in-place without moving camera position
+    rig.editorLookDrag(120, -40);
+    expect(cam.position.distanceTo(startPos)).toBeLessThan(1e-5);
+    expect(rig.getEditorTarget().distanceTo(startTarget)).toBeGreaterThan(0.5);
+
+    // 2. RMB + WASD + QE + Shift moves BOTH camera and target smoothly
+    const beforeFlyCam = cam.position.clone();
+    const beforeFlyTarget = rig.getEditorTarget();
+    rig.editorFlyStep(0.1, { forward: 1, right: 0.5, up: 0.5, fast: true });
+    const camDelta = cam.position.clone().sub(beforeFlyCam);
+    const tgtDelta = rig.getEditorTarget().sub(beforeFlyTarget);
+    expect(camDelta.length()).toBeGreaterThan(2.0);
+    expect(camDelta.distanceTo(tgtDelta)).toBeLessThan(1e-4);
+
+    // 3. MMB pan moves camera & target equally
+    const beforePanCam = cam.position.clone();
+    rig.editorPanDrag(80, -40);
+    expect(cam.position.distanceTo(beforePanCam)).toBeGreaterThan(0.2);
+
+    // 4. Alt+LMB orbits camera around fixed editor target
+    const pivot = rig.getEditorTarget();
+    const orbitCam0 = cam.position.clone();
+    rig.editorOrbitDrag(150, 40);
+    expect(rig.getEditorTarget().distanceTo(pivot)).toBeLessThan(1e-5);
+    expect(cam.position.distanceTo(orbitCam0)).toBeGreaterThan(1.0);
+
+    // 5. Wheel zoom moves closer to target without shifting target
+    const distBeforeZoom = cam.position.distanceTo(pivot);
+    rig.editorZoom(-200);
+    expect(cam.position.distanceTo(pivot)).toBeLessThan(distBeforeZoom);
+  });
 });

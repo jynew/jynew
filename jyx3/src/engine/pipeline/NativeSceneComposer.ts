@@ -7,6 +7,7 @@ import {
   loadNativeModelAsset,
   loadSceneGlb,
 } from '../core/AssetCache';
+import { indexGlbNodePaths, matchesGlbPath } from '../core/glbNodeIndex';
 import type { GraphicsQuality, Jyx2SceneMeta } from '../core/types';
 import { getTerrainTexture } from '../wuxiaTextures';
 import { THEME_PRESETS } from './EnvironmentRig';
@@ -66,7 +67,15 @@ function batchBillboardTrees(glbRoot: THREE.Object3D, batchParent: THREE.Group):
 
   glbRoot.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
-    if (!mesh.isMesh || !isVisibleInHierarchy(mesh, glbRoot) || mesh.userData?.isJyx2Outline || mesh.userData?.isShadowsOnly) return;
+    if (
+      !mesh.isMesh ||
+      !isVisibleInHierarchy(mesh, glbRoot) ||
+      mesh.userData?.isJyx2Outline ||
+      mesh.userData?.isJyx2GhostDepth ||
+      mesh.userData?.isShadowsOnly
+    ) {
+      return;
+    }
     if (!mesh.geometry || Array.isArray(mesh.material)) return;
     const mat = mesh.material;
     if (!mat || mat.userData?.jyx2Converted !== 'billboard') return;
@@ -110,20 +119,7 @@ function batchBillboardTrees(glbRoot: THREE.Object3D, batchParent: THREE.Group):
   }
 }
 
-export function matchesGlbPath(actualPath: string, queryPath: string): boolean {
-  if (actualPath === queryPath) return true;
-  const actSegs = actualPath.split('/');
-  const qSegs = queryPath.split('/');
-  if (actSegs.length !== qSegs.length) return false;
-  for (let i = 0; i < qSegs.length; i++) {
-    const act = actSegs[i];
-    const q = THREE.PropertyBinding.sanitizeNodeName(qSegs[i]);
-    if (act === q) continue;
-    if (act.startsWith(`${q}_`) && /^\d+$/.test(act.slice(q.length + 1))) continue;
-    return false;
-  }
-  return true;
-}
+export { indexGlbNodePaths, matchesGlbPath } from '../core/glbNodeIndex';
 
 /**
  * Collects all Object3D nodes (and their subtrees) that must NOT be statically batched because
@@ -237,6 +233,8 @@ export function optimizeStaticSceneBatches(
     if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) return;
     if (
       mesh.userData?.isJyx2Outline ||
+      mesh.userData?.isJyx2GhostDepth ||
+      mesh.userData?.isJyx2Ghost ||
       mesh.userData?._jyx2OutlineMesh ||
       mesh.userData?.isNativeWater ||
       mesh.userData?.isJyx2Lightbeam ||
@@ -252,6 +250,7 @@ export function optimizeStaticSceneBatches(
     if (
       kind === 'water' ||
       kind === 'lightbeam' ||
+      kind === 'ghost' ||
       kind === 'billboard' ||
       kind === 'terrain' ||
       mat.transparent ||
@@ -381,7 +380,7 @@ export function optimizeStaticSceneBatches(
 export async function composeNativeScene(
   sceneDef: SceneDef,
   quality: GraphicsQuality,
-  opts: { isCancelled: () => boolean; maxAnisotropy?: number }
+  opts: { isCancelled: () => boolean; maxAnisotropy?: number; isEditor?: boolean }
 ): Promise<ComposedSceneHandle | null> {
   const root = new THREE.Group();
   root.name = `NativeScene_${sceneDef.id}`;
@@ -406,20 +405,11 @@ export async function composeNativeScene(
     meta = loadedMeta;
     glbRoot = gltf.scene;
 
+    const indexed = indexGlbNodePaths(glbRoot);
+    for (const [k, v] of indexed.nodeByPath) nodeByPath.set(k, v);
+    for (const [k, v] of indexed.nodesByPath) nodesByPath.set(k, v);
+
     glbRoot.traverse((obj) => {
-      const parts: string[] = [];
-      let cur: THREE.Object3D | null = obj;
-      while (cur && cur !== glbRoot) {
-        if (cur.name) parts.unshift(cur.name);
-        cur = cur.parent;
-      }
-      if (parts.length > 0) {
-        const key = parts.join('/');
-        nodeByPath.set(key, obj);
-        const list = nodesByPath.get(key);
-        if (list) list.push(obj);
-        else nodesByPath.set(key, [obj]);
-      }
       if (obj.userData?.hiddenByDefault && !hasHiddenDefaultAncestor(obj, glbRoot)) {
         obj.visible = false;
         obj.userData._jyx2HiddenRoot = true;
@@ -476,6 +466,11 @@ export async function composeNativeScene(
     for (const p of sceneDef.portals) {
       if (p.targetNodePaths) protectedPaths.push(...p.targetNodePaths);
     }
+    if (sceneDef.sceneNodeOverrides) {
+      for (const pathKey of Object.keys(sceneDef.sceneNodeOverrides)) {
+        protectedPaths.push(pathKey);
+      }
+    }
     if (meta?.chests) {
       for (const ch of meta.chests) protectedPaths.push(ch.nodePath);
     }
@@ -486,8 +481,10 @@ export async function composeNativeScene(
     if (meta?.dynamicMarkers) {
       for (const dm of meta.dynamicMarkers) protectedPaths.push(dm.path);
     }
-    const protectedSet = collectProtectedNodes(glbRoot, nodesByPath, protectedPaths, gltf.animations);
-    optimizeStaticSceneBatches(glbRoot, protectedSet, root, sceneDef.isWorldMap ? 64 : 36);
+    if (!opts.isEditor) {
+      const protectedSet = collectProtectedNodes(glbRoot, nodesByPath, protectedPaths, gltf.animations);
+      optimizeStaticSceneBatches(glbRoot, protectedSet, root, sceneDef.isWorldMap ? 64 : 36);
+    }
 
     if (terrainMesh && sceneDef.isWorldMap) {
       // Reuse the exact GLB ocean ShaderMaterial and Y height so inner ocean & outer horizon have ZERO seam
@@ -588,19 +585,40 @@ export async function composeNativeScene(
 }
 
 /**
- * Helper to load a custom user prop (optional GLB/FBX model override or WuxiaPrefab fallback).
+ * Helper to load a custom user prop (optional GLB/GLTF/FBX/OBJ model override or WuxiaPrefab fallback).
  */
 export async function buildScenePropObject(
   kind: Parameters<typeof createPropMesh>[0],
   colorTint?: string,
-  gltfUrl?: string
+  gltfUrl?: string,
+  opts?: { onError?: (err: unknown) => void }
 ): Promise<THREE.Object3D> {
   if (gltfUrl) {
     try {
       const asset = await loadNativeModelAsset(gltfUrl);
-      applyNativeWuxiaMaterials(asset.root, { defaultShader: 'static' });
+      applyNativeWuxiaMaterials(asset.root, {
+        defaultShader: 'static',
+        enableOutlines: false,
+      });
+      if (colorTint) {
+        const tint = new THREE.Color(colorTint);
+        asset.root.traverse((obj) => {
+          const m = obj as THREE.Mesh;
+          if (!m.isMesh || !m.material) return;
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          for (const mat of mats) {
+            const cMat = mat as THREE.MeshLambertMaterial;
+            if (cMat.color) cMat.color.multiply(tint);
+          }
+        });
+      }
+      const box = new THREE.Box3().setFromObject(asset.root);
+      if (!box.isEmpty() && Number.isFinite(box.min.y) && Math.abs(box.min.y) > 0.08) {
+        asset.root.position.y -= box.min.y;
+      }
       return asset.root;
-    } catch {
+    } catch (err) {
+      opts?.onError?.(err);
       // Fallback to WuxiaPrefab below
     }
   }

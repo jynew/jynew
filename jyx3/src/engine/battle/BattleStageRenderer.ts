@@ -24,10 +24,12 @@ import type {
   Jyx2SceneMeta,
   ScreenLabelItem,
 } from '../core/types';
-import type { SkillCategory } from '../../core/schema/modSchema';
+import type { SkillCategory, SkillVfxConfig } from '../../core/schema/modSchema';
 import { loadNativeCharacter } from '../character/CharacterAnimator';
 import {
   applyNativeWuxiaMaterials,
+  createGhostDepthMaterial,
+  createGhostShadowMaterial,
   createMaterialAnimationContext,
 } from '../pipeline/NativeMaterialSystem';
 import { upgradeTerrainMaterial } from '../pipeline/NativeTerrainSystem';
@@ -47,6 +49,7 @@ interface PendingHitReaction {
 interface PendingVfxSpawn {
   timer: number;
   style: string;
+  vfxConfig?: SkillVfxConfig;
   targets: THREE.Vector3[];
   fromWorld?: THREE.Vector3;
   cellSize: number;
@@ -54,9 +57,114 @@ interface PendingVfxSpawn {
 
 interface GhostShadowClone {
   root: THREE.Object3D;
-  materials: THREE.MeshBasicMaterial[];
+  materials: THREE.ShaderMaterial[];
+  depthMaterials: THREE.MeshBasicMaterial[];
+  geometries: THREE.BufferGeometry[];
   age: number;
   duration: number;
+  baseAlpha: number;
+}
+
+interface GhostShadowEmitter {
+  attacker: BattleUnitEntry;
+  color: THREE.Color;
+  forwardVec: THREE.Vector3;
+  elapsed: number;
+  remaining: number;
+  interval: number;
+  nextSpawnAt: number;
+  spawnedCount: number;
+  maxCount: number;
+  ghostLife: number;
+}
+
+function bakeMeshSnapshotGeometry(mesh: THREE.Mesh): THREE.BufferGeometry {
+  const srcGeo = mesh.geometry;
+  const skinned = mesh as THREE.SkinnedMesh;
+  if (skinned.isSkinnedMesh && skinned.skeleton) {
+    skinned.updateMatrixWorld(true);
+    skinned.skeleton.update();
+    const posAttr = srcGeo.getAttribute('position');
+    const normAttr = srcGeo.getAttribute('normal');
+    const skinIdxAttr = srcGeo.getAttribute('skinIndex');
+    const skinWtAttr = srcGeo.getAttribute('skinWeight');
+
+    if (posAttr && skinIdxAttr && skinWtAttr) {
+      const geo = new THREE.BufferGeometry();
+      if (srcGeo.index) geo.setIndex(srcGeo.index.clone());
+      const vCount = posAttr.count;
+      const outPos = new Float32Array(vCount * 3);
+      const outNorm = normAttr ? new Float32Array(vCount * 3) : null;
+
+      const boneCount = skinned.skeleton.bones.length;
+      const boneMats: THREE.Matrix4[] = new Array(boneCount);
+      const tmpMat = new THREE.Matrix4();
+      for (let b = 0; b < boneCount; b++) {
+        const m = new THREE.Matrix4();
+        tmpMat.multiplyMatrices(skinned.skeleton.bones[b].matrixWorld, skinned.skeleton.boneInverses[b]);
+        m.multiplyMatrices(skinned.bindMatrixInverse, tmpMat).multiply(skinned.bindMatrix);
+        boneMats[b] = m;
+      }
+
+      const baseP = new THREE.Vector3();
+      const tmpP = new THREE.Vector3();
+      const accP = new THREE.Vector3();
+      const baseN = new THREE.Vector3();
+      const tmpN = new THREE.Vector3();
+      const accN = new THREE.Vector3();
+
+      for (let i = 0; i < vCount; i++) {
+        baseP.fromBufferAttribute(posAttr, i);
+        accP.set(0, 0, 0);
+        if (outNorm && normAttr) {
+          baseN.fromBufferAttribute(normAttr, i);
+          accN.set(0, 0, 0);
+        }
+        const i0 = skinIdxAttr.getX(i);
+        const i1 = skinIdxAttr.getY(i);
+        const i2 = skinIdxAttr.getZ(i);
+        const i3 = skinIdxAttr.getW(i);
+        const w0 = skinWtAttr.getX(i);
+        const w1 = skinWtAttr.getY(i);
+        const w2 = skinWtAttr.getZ(i);
+        const w3 = skinWtAttr.getW(i);
+        const idxs = [i0, i1, i2, i3];
+        const wts = [w0, w1, w2, w3];
+
+        for (let k = 0; k < 4; k++) {
+          const w = wts[k];
+          if (w === 0) continue;
+          const m = boneMats[idxs[k]];
+          if (!m) continue;
+          accP.addScaledVector(tmpP.copy(baseP).applyMatrix4(m), w);
+          if (outNorm) {
+            accN.addScaledVector(tmpN.copy(baseN).transformDirection(m), w);
+          }
+        }
+        outPos[i * 3] = accP.x;
+        outPos[i * 3 + 1] = accP.y;
+        outPos[i * 3 + 2] = accP.z;
+        if (outNorm) {
+          if (accN.lengthSq() > 1e-8) accN.normalize();
+          else accN.set(0, 1, 0);
+          outNorm[i * 3] = accN.x;
+          outNorm[i * 3 + 1] = accN.y;
+          outNorm[i * 3 + 2] = accN.z;
+        }
+      }
+
+      geo.setAttribute('position', new THREE.BufferAttribute(outPos, 3));
+      if (outNorm) {
+        geo.setAttribute('normal', new THREE.BufferAttribute(outNorm, 3));
+      } else {
+        geo.computeVertexNormals();
+      }
+      return geo;
+    }
+  }
+  const cloned = srcGeo.clone();
+  if (!cloned.getAttribute('normal')) cloned.computeVertexNormals();
+  return cloned;
 }
 
 interface BattleUnitEntry {
@@ -219,6 +327,7 @@ export class BattleStageRenderer {
   private tiles = new Map<string, THREE.Mesh>();
   private units = new Map<string, BattleUnitEntry>();
   private ghostShadows: GhostShadowClone[] = [];
+  private ghostEmitters: GhostShadowEmitter[] = [];
   private pendingVfxSpawns: PendingVfxSpawn[] = [];
   private focusRing: THREE.Mesh | null = null;
   private lastActiveKey: string | null = null;
@@ -950,38 +1059,23 @@ export class BattleStageRenderer {
       if (req.isGhostShadowOn) {
         const ghostColor = new THREE.Color(req.ghostShadowColor || '#38bdf8');
         const forwardVec = center
-          ? center.clone().sub(attacker.rig.group.position).setY(0).normalize()
+          ? center.clone().sub(attacker.rig.group.position).setY(0)
           : new THREE.Vector3(Math.sin(attacker.rig.group.rotation.y), 0, Math.cos(attacker.rig.group.rotation.y));
-        const sourceRoot = attacker.gltf?.modelRoot ?? attacker.rig.group;
-        const ghostLife = Math.max(0.45, Math.min(1.2, totalDur * 0.72));
-        for (let k = 1; k <= 3; k++) {
-          const cloneRoot = new THREE.Group();
-          const ghostMats: THREE.MeshBasicMaterial[] = [];
-          sourceRoot.traverse((child) => {
-            const m = child as THREE.Mesh;
-            if (!m.isMesh || !m.geometry || m.userData?.isJyx2Outline) return;
-            const gm = new THREE.MeshBasicMaterial({
-              color: ghostColor,
-              transparent: true,
-              opacity: 0.42 - k * 0.08,
-              blending: THREE.AdditiveBlending,
-              depthWrite: false,
-            });
-            ghostMats.push(gm);
-            const gMesh = new THREE.Mesh(m.geometry, gm);
-            m.updateWorldMatrix(true, false);
-            gMesh.applyMatrix4(m.matrixWorld);
-            cloneRoot.add(gMesh);
-          });
-          cloneRoot.position.addScaledVector(forwardVec, k * 0.3);
-          this.battleGroup.add(cloneRoot);
-          this.ghostShadows.push({
-            root: cloneRoot,
-            materials: ghostMats,
-            age: -(k - 1) * 0.14,
-            duration: ghostLife,
-          });
-        }
+        if (forwardVec.lengthSq() > 1e-4) forwardVec.normalize();
+        else forwardVec.set(0, 0, 1);
+        const ghostLife = Math.max(0.55, Math.min(1.1, totalDur * 0.75));
+        this.ghostEmitters.push({
+          attacker,
+          color: ghostColor,
+          forwardVec,
+          elapsed: 0,
+          remaining: Math.min(totalDur, 0.95),
+          interval: 0.16,
+          nextSpawnAt: 0.08,
+          spawnedCount: 0,
+          maxCount: 4,
+          ghostLife,
+        });
       }
     }
 
@@ -1009,20 +1103,46 @@ export class BattleStageRenderer {
       }
     }
 
-    const isProjectile =
-      req.style === 'anqi' ||
-      req.style === 'beam' ||
-      req.style === 'frost' ||
-      req.style === 'sword_rain';
-    const leadOffset = isProjectile ? 0.30 : 0.14;
-    const vfxDelay = Math.max(0, impactDelay - leadOffset);
-    this.pendingVfxSpawns.push({
-      timer: vfxDelay,
-      style: req.style,
-      targets,
-      fromWorld,
-      cellSize: this.state.grid.cellSize,
-    });
+    const hasAuthenticJyx2Layers = Boolean(req.castVfx || req.blockVfx || req.blockVfxAdd);
+    if (hasAuthenticJyx2Layers) {
+      const speedFactor = this.battleSpeed === 2 ? 0.55 : 1.0;
+      const scaleLayer = (layer: typeof req.castVfx) =>
+        layer
+          ? {
+              ...layer,
+              delay: Number(((layer.delay ?? 0) * speedFactor).toFixed(3)),
+            }
+          : undefined;
+      const originWorld =
+        fromWorld ??
+        (attacker ? attacker.rig.group.position.clone() : targets[0]?.clone() ?? new THREE.Vector3());
+      this.vfx.spawnSkillLayers({
+        castVfx: scaleLayer(req.castVfx),
+        blockVfx: scaleLayer(req.blockVfx),
+        blockVfxAdd: scaleLayer(req.blockVfxAdd),
+        fromWorld: originWorld,
+        targets,
+        rotY: attacker?.rig.group.rotation.y,
+        vfxConfig: req.vfxConfig,
+        cellSize: this.state.grid.cellSize,
+      });
+    } else {
+      const isProjectile =
+        req.style === 'anqi' ||
+        req.style === 'beam' ||
+        req.style === 'frost' ||
+        req.style === 'sword_rain';
+      const leadOffset = isProjectile ? 0.30 : 0.14;
+      const vfxDelay = Math.max(0, impactDelay - leadOffset);
+      this.pendingVfxSpawns.push({
+        timer: vfxDelay,
+        style: req.style,
+        vfxConfig: req.vfxConfig,
+        targets,
+        fromWorld,
+        cellSize: this.state.grid.cellSize,
+      });
+    }
   }
 
   public projectGridCell(
@@ -1079,7 +1199,7 @@ export class BattleStageRenderer {
       const sp = this.pendingVfxSpawns[i];
       sp.timer -= dt;
       if (sp.timer <= 0) {
-        this.vfx.spawn(sp.style, sp.targets, sp.fromWorld, sp.cellSize);
+        this.vfx.spawn(sp.style, sp.targets, sp.fromWorld, sp.cellSize, sp.vfxConfig);
         this.pendingVfxSpawns.splice(i, 1);
       }
     }
@@ -1226,6 +1346,79 @@ export class BattleStageRenderer {
       }
     }
 
+    // Tick active GhostShadow emitters (periodic posed snapshots during attack animation)
+    for (let i = this.ghostEmitters.length - 1; i >= 0; i--) {
+      const em = this.ghostEmitters[i];
+      em.elapsed += dt;
+      em.remaining -= dt;
+      while (em.spawnedCount < em.maxCount && em.elapsed >= em.nextSpawnAt) {
+        em.spawnedCount++;
+        em.nextSpawnAt += em.interval;
+        const sourceRoot = em.attacker.gltf?.modelRoot ?? em.attacker.rig.group;
+        sourceRoot.updateMatrixWorld(true);
+        const cloneRoot = new THREE.Group();
+        const ghostMats: THREE.ShaderMaterial[] = [];
+        const depthMats: THREE.MeshBasicMaterial[] = [];
+        const geos: THREE.BufferGeometry[] = [];
+        const baseAlpha = Math.max(0.42, 0.85 - (em.spawnedCount - 1) * 0.12);
+
+        sourceRoot.traverse((child) => {
+          const m = child as THREE.Mesh;
+          if (
+            !m.isMesh ||
+            !m.visible ||
+            !m.geometry ||
+            m.userData?.isJyx2Outline ||
+            m.userData?.isJyx2GhostDepth ||
+            m.userData?.isShadowsOnly
+          ) {
+            return;
+          }
+          const bakedGeo = bakeMeshSnapshotGeometry(m);
+          geos.push(bakedGeo);
+          m.updateWorldMatrix(true, false);
+
+          const orderBase = 10 + (em.spawnedCount - 1) * 2;
+          const depthMat = createGhostDepthMaterial(THREE.FrontSide, 'BattleGhostDepth');
+          depthMats.push(depthMat);
+          const dMesh = new THREE.Mesh(bakedGeo, depthMat);
+          dMesh.applyMatrix4(m.matrixWorld);
+          dMesh.renderOrder = orderBase;
+          dMesh.userData = { isJyx2GhostDepth: true };
+          cloneRoot.add(dMesh);
+
+          const rimMat = createGhostShadowMaterial({
+            name: 'BattleGhostShadow',
+            rimColor: em.color,
+            rimIntensity: 0.4,
+            alpha: baseAlpha,
+          });
+          ghostMats.push(rimMat);
+          const gMesh = new THREE.Mesh(bakedGeo, rimMat);
+          gMesh.applyMatrix4(m.matrixWorld);
+          gMesh.renderOrder = orderBase + 1;
+          cloneRoot.add(gMesh);
+        });
+
+        if (geos.length > 0) {
+          cloneRoot.position.addScaledVector(em.forwardVec, -em.spawnedCount * 0.18);
+          this.battleGroup.add(cloneRoot);
+          this.ghostShadows.push({
+            root: cloneRoot,
+            materials: ghostMats,
+            depthMaterials: depthMats,
+            geometries: geos,
+            age: 0,
+            duration: em.ghostLife,
+            baseAlpha,
+          });
+        }
+      }
+      if (em.remaining <= 0 || em.spawnedCount >= em.maxCount) {
+        this.ghostEmitters.splice(i, 1);
+      }
+    }
+
     // Advance GhostShadow clones
     for (let i = this.ghostShadows.length - 1; i >= 0; i--) {
       const gs = this.ghostShadows[i];
@@ -1234,16 +1427,18 @@ export class BattleStageRenderer {
       const frac = Math.min(1, gs.age / gs.duration);
       const fade = Math.max(0, 1 - frac);
       for (const gm of gs.materials) {
-        gm.opacity = 0.36 * fade;
+        gm.uniforms.uAlpha.value = gs.baseAlpha * fade;
       }
       if (frac >= 1) {
         this.battleGroup.remove(gs.root);
         for (const gm of gs.materials) gm.dispose();
+        for (const dm of gs.depthMaterials) dm.dispose();
+        for (const geo of gs.geometries) geo.dispose();
         this.ghostShadows.splice(i, 1);
       }
     }
 
-    this.vfx.update(dt);
+    this.vfx.update(dt, this.cameraRig.camera);
     this.backdropMatAnims.update(elapsed, 0.35);
   }
 
@@ -1257,6 +1452,7 @@ export class BattleStageRenderer {
       if (
         !h.object.visible ||
         h.object.userData?.isJyx2Outline ||
+        h.object.userData?.isJyx2GhostDepth ||
         h.object.userData?.isShadowsOnly ||
         h.object.userData?.isJyx2Lightbeam
       ) {
@@ -1281,8 +1477,11 @@ export class BattleStageRenderer {
   }
 
   private clearForeground(): void {
+    this.ghostEmitters = [];
     for (const gs of this.ghostShadows) {
       for (const gm of gs.materials) gm.dispose();
+      for (const dm of gs.depthMaterials) dm.dispose();
+      for (const geo of gs.geometries) geo.dispose();
     }
     this.ghostShadows = [];
     for (const child of [...this.battleGroup.children]) {

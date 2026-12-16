@@ -1,4 +1,12 @@
-// Hybrid Real MP3/SFX Audio Engine (jyx2 remixed OST) + Web Audio Pentatonic Fallback
+// Hybrid Real MP3/SFX Audio Engine (jyx2 remixed OST) + Custom MOD Audio + Web Audio Pentatonic Fallback
+import { isLocalModAssetPath, resolveModAssetUrlAsync, resolveModAssetUrlSync } from './assetResolver';
+
+function isDirectAudioSource(raw: string): boolean {
+  if (!raw) return false;
+  if (/^(https?:|blob:|data:|\/)/i.test(raw)) return true;
+  if (isLocalModAssetPath(raw)) return true;
+  return /\.(mp3|wav|ogg|m4a)$/i.test(raw);
+}
 
 type BgmTrack = 'title' | 'world' | 'village' | 'manor' | 'bamboo' | 'battle' | 'boss' | 'altar';
 type SfxKind = 'click' | 'slash' | 'palm' | 'heal' | 'poison' | 'chest' | 'levelup' | 'victory' | 'defeat';
@@ -34,6 +42,7 @@ function detectDefaultMuted(): boolean {
 class WuxiaAudioEngine {
   private ctx: AudioContext | null = null;
   private bgmAudio: HTMLAudioElement | null = null;
+  private previewEl: HTMLAudioElement | null = null;
   private muted = detectDefaultMuted();
   private bgmVolume = 0.45;
   private sfxVolume = 0.6;
@@ -91,7 +100,8 @@ class WuxiaAudioEngine {
     }
     if (muted) {
       this.stopBgmTimer();
-    } else if (this.currentTrack && !/^\d+$/.test(this.currentTrack)) {
+      this.stopPreview();
+    } else if (this.currentTrack && !/^\d+$/.test(this.currentTrack) && !isDirectAudioSource(this.currentTrack)) {
       this.startBgmTimer(this.currentTrack as BgmTrack);
     }
   }
@@ -129,6 +139,33 @@ class WuxiaAudioEngine {
         void this.bgmAudio.play().catch(() => {
           // Will start automatically once user interacts
         });
+      }
+      return;
+    }
+
+    // Custom MOD audio file or direct URL
+    if (isDirectAudioSource(id)) {
+      const playResolved = (src: string) => {
+        if (this.currentTrack !== id) return;
+        if (!this.bgmAudio) {
+          this.bgmAudio = new Audio();
+          this.bgmAudio.loop = true;
+        }
+        this.bgmAudio.src = src;
+        this.bgmAudio.volume = this.muted ? 0 : this.bgmVolume;
+        if (!this.muted) {
+          void this.bgmAudio.play().catch(() => {});
+        }
+      };
+      if (isLocalModAssetPath(id)) {
+        const syncSrc = resolveModAssetUrlSync(id);
+        if (syncSrc && !isLocalModAssetPath(syncSrc)) {
+          playResolved(syncSrc);
+        } else {
+          void resolveModAssetUrlAsync(id).then(playResolved);
+        }
+      } else {
+        playResolved(id);
       }
       return;
     }
@@ -224,19 +261,83 @@ class WuxiaAudioEngine {
 
   public playClip(relPath: string | undefined, delaySec = 0): void {
     if (!relPath || this.muted || typeof window === 'undefined') return;
-    const norm = relPath.replace(/^\/+/, '').replace(/\\/g, '/');
-    const url = norm.startsWith('assets/') ? `/${norm}` : `/assets/jyx2/sfx/${norm}`;
+    const raw = relPath.trim();
     const fire = () => {
       if (this.muted) return;
-      const audio = new Audio(url);
-      audio.volume = this.sfxVolume;
-      void audio.play().catch(() => {});
+      const launch = (url: string) => {
+        if (this.muted || !url) return;
+        const audio = new Audio(url);
+        audio.volume = this.sfxVolume;
+        void audio.play().catch(() => {});
+      };
+      if (isLocalModAssetPath(raw)) {
+        const syncUrl = resolveModAssetUrlSync(raw);
+        if (syncUrl && !isLocalModAssetPath(syncUrl)) {
+          launch(syncUrl);
+        } else {
+          void resolveModAssetUrlAsync(raw).then(launch);
+        }
+        return;
+      }
+      if (/^(https?:|blob:|data:|\/)/i.test(raw)) {
+        launch(raw);
+        return;
+      }
+      const norm = raw.replace(/^\/+/, '').replace(/\\/g, '/');
+      const url = norm.startsWith('assets/') ? `/${norm}` : `/assets/jyx2/sfx/${norm}`;
+      launch(url);
     };
     if (delaySec > 0.01) {
       window.setTimeout(fire, Math.round(delaySec * 1000));
     } else {
       fire();
     }
+  }
+
+  public stopPreview(): void {
+    if (this.previewEl) {
+      this.previewEl.pause();
+      this.previewEl.src = '';
+      this.previewEl = null;
+    }
+  }
+
+  public previewAudio(source: string | undefined, kind: 'bgm' | 'sfx' = 'sfx'): void {
+    this.stopPreview();
+    if (!source || this.muted || typeof window === 'undefined') return;
+    const raw = source.trim();
+    if (!raw || raw === '-1') return;
+
+    const launch = (url: string) => {
+      if (this.muted || !url) return;
+      const el = new Audio(url);
+      el.volume = kind === 'bgm' ? this.bgmVolume : this.sfxVolume;
+      this.previewEl = el;
+      el.addEventListener('ended', () => {
+        if (this.previewEl === el) this.previewEl = null;
+      });
+      void el.play().catch(() => {});
+    };
+
+    if (isLocalModAssetPath(raw)) {
+      const syncUrl = resolveModAssetUrlSync(raw);
+      if (syncUrl && !isLocalModAssetPath(syncUrl)) launch(syncUrl);
+      else void resolveModAssetUrlAsync(raw).then(launch);
+      return;
+    }
+    if (/^(https?:|blob:|data:|\/)/i.test(raw)) {
+      launch(raw);
+      return;
+    }
+    if (kind === 'bgm') {
+      if (/^\d+$/.test(raw)) {
+        launch(`/assets/jyx2/musics/${raw}.mp3`);
+      } else {
+        this.playSfx('click');
+      }
+      return;
+    }
+    this.playClip(raw, 0);
   }
 
   public playSfx(kind: SfxKind | string): void {

@@ -1,0 +1,120 @@
+import * as THREE from 'three';
+
+export interface IndexedGlbNodes {
+  nodeByPath: Map<string, THREE.Object3D>;
+  nodesByPath: Map<string, THREE.Object3D[]>;
+}
+
+/**
+ * Indexes every node in a GLB hierarchy by both unique sibling-disambiguated paths
+ * (`Foo/Bar#2`) for 1:1 editor picking/instantiation AND raw paths (`Foo/Bar`) for legacy lookups.
+ */
+export function indexGlbNodePaths(glbRoot: THREE.Object3D): IndexedGlbNodes {
+  const nodeByPath = new Map<string, THREE.Object3D>();
+  const nodesByPath = new Map<string, THREE.Object3D[]>();
+
+  const registerRaw = (rawPath: string, obj: THREE.Object3D) => {
+    const list = nodesByPath.get(rawPath);
+    if (list) list.push(obj);
+    else nodesByPath.set(rawPath, [obj]);
+  };
+
+  const walk = (parent: THREE.Object3D, uniquePrefix: string, rawPrefix: string) => {
+    const counts = new Map<string, number>();
+    for (const child of parent.children) {
+      const baseName = child.name || child.type || 'Node';
+      const nextCount = (counts.get(baseName) ?? 0) + 1;
+      counts.set(baseName, nextCount);
+      const uniqueSeg = nextCount === 1 ? baseName : `${baseName}#${nextCount}`;
+      const uniquePath = uniquePrefix ? `${uniquePrefix}/${uniqueSeg}` : uniqueSeg;
+      const rawPath = rawPrefix ? `${rawPrefix}/${baseName}` : baseName;
+
+      child.userData._jyx3NodePath = uniquePath;
+      child.userData._jyx3RawPath = rawPath;
+
+      nodeByPath.set(uniquePath, child);
+      registerRaw(uniquePath, child);
+      if (rawPath !== uniquePath) {
+        registerRaw(rawPath, child);
+      }
+
+      if (child.children.length > 0) {
+        walk(child, uniquePath, rawPath);
+      }
+    }
+  };
+
+  walk(glbRoot, '', '');
+  return { nodeByPath, nodesByPath };
+}
+
+export function sanitizeGlbPath(rawPath: string): string {
+  return rawPath
+    .split('/')
+    .map((seg) => {
+      const m = seg.match(/^(.*?)(#\d+)$/);
+      if (m) {
+        return `${THREE.PropertyBinding.sanitizeNodeName(m[1])}${m[2]}`;
+      }
+      return THREE.PropertyBinding.sanitizeNodeName(seg);
+    })
+    .join('/');
+}
+
+export function resolveIndexedGlbNode(
+  indexed: IndexedGlbNodes,
+  queryPath: string
+): THREE.Object3D | null {
+  if (!queryPath) return null;
+
+  const tryDirect = (p: string): THREE.Object3D | null =>
+    indexed.nodeByPath.get(p) ?? indexed.nodesByPath.get(p)?.[0] ?? null;
+
+  const exact = tryDirect(queryPath);
+  if (exact) return exact;
+
+  const sanitized = sanitizeGlbPath(queryPath);
+  if (sanitized !== queryPath) {
+    const sanHit = tryDirect(sanitized);
+    if (sanHit) return sanHit;
+  }
+
+  const stripped = queryPath.replace(/#\d+(?=\/|$)/g, '');
+  if (stripped !== queryPath) {
+    const strippedHit = tryDirect(stripped);
+    if (strippedHit) return strippedHit;
+  }
+
+  const sanStripped = sanitizeGlbPath(stripped);
+  if (sanStripped !== sanitized && sanStripped !== stripped) {
+    const sanStrippedHit = tryDirect(sanStripped);
+    if (sanStrippedHit) return sanStrippedHit;
+  }
+
+  for (const [actualPath, obj] of indexed.nodeByPath.entries()) {
+    if (matchesGlbPath(actualPath, queryPath)) return obj;
+  }
+  if (stripped !== queryPath) {
+    for (const [actualPath, obj] of indexed.nodeByPath.entries()) {
+      if (matchesGlbPath(actualPath, stripped)) return obj;
+    }
+  }
+  return null;
+}
+
+export function matchesGlbPath(actualPath: string, queryPath: string): boolean {
+  if (actualPath === queryPath) return true;
+  const actSegs = actualPath.split('/');
+  const qSegs = queryPath.split('/');
+  if (actSegs.length !== qSegs.length) return false;
+  for (let i = 0; i < qSegs.length; i++) {
+    const qRaw = qSegs[i];
+    const qHasIndex = /#\d+$/.test(qRaw);
+    const actSeg = qHasIndex ? actSegs[i] : actSegs[i].replace(/#\d+$/, '');
+    const q = THREE.PropertyBinding.sanitizeNodeName(qRaw);
+    if (actSeg === q || actSeg === qRaw) continue;
+    if (actSeg.startsWith(`${q}_`) && /^\d+$/.test(actSeg.slice(q.length + 1))) continue;
+    return false;
+  }
+  return true;
+}

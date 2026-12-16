@@ -279,6 +279,10 @@ public static class Jyx3GltfSceneExporter
             {
                 return "lightbeam";
             }
+            if (shaderName.IndexOf("GhostShadow", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return "ghost";
+            }
             if (shaderName.IndexOf("MK/Toon", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 return "mktoon";
@@ -584,8 +588,9 @@ public static class Jyx3GltfSceneExporter
             bool isWater = jyx2Shader == "water";
             bool isAdditive = jyx2Shader == "additive";
             bool isLightbeam = jyx2Shader == "lightbeam";
+            bool isGhost = jyx2Shader == "ghost";
 
-            bool isCutout = !isAdditive && !isLightbeam && (
+            bool isCutout = !isAdditive && !isLightbeam && !isGhost && (
                             jyx2Shader == "grass" ||
                             jyx2Shader == "leaf" ||
                             jyx2Shader == "billboard" ||
@@ -593,7 +598,7 @@ public static class Jyx3GltfSceneExporter
                             shaderName.IndexOf("BillboardTree", StringComparison.OrdinalIgnoreCase) >= 0 ||
                             string.Equals(mat.GetTag("RenderType", false, ""), "TransparentCutout", StringComparison.OrdinalIgnoreCase));
 
-            bool isTransparent = isWater || isAdditive || isLightbeam ||
+            bool isTransparent = isWater || isAdditive || isLightbeam || isGhost ||
                                  string.Equals(mat.GetTag("RenderType", false, ""), "Transparent", StringComparison.OrdinalIgnoreCase);
 
             // Detect multi-layer splat terrain/surface materials
@@ -612,7 +617,7 @@ public static class Jyx3GltfSceneExporter
                     texOffset = Vector2.zero;
                 }
             }
-            else if (!string.IsNullOrEmpty(texProp))
+            else if (!isGhost && !string.IsNullOrEmpty(texProp))
             {
                 Texture t = mat.GetTexture(texProp);
                 if (t != null)
@@ -712,7 +717,7 @@ public static class Jyx3GltfSceneExporter
                     alphaCutoff = Mathf.Clamp(mat.GetFloat("_Cutoff"), 0.15f, 0.85f);
                 }
             }
-            else if (isWater || isAdditive || isLightbeam || (isTransparent && (a < 0.99f || texHasAlpha)))
+            else if (isWater || isAdditive || isLightbeam || isGhost || (isTransparent && (a < 0.99f || texHasAlpha)))
             {
                 alphaMode = "BLEND";
             }
@@ -771,6 +776,11 @@ public static class Jyx3GltfSceneExporter
                     extrasParts.Add($"\"lbDetailAnimX\":{F(dAnim.r)}");
                     extrasParts.Add($"\"lbDetailAnimY\":{F(dAnim.g)}");
                 }
+            }
+            else if (isGhost)
+            {
+                if (mat.HasProperty("_RimColor")) extrasParts.Add($"\"rimColor\":{ColorJson(mat.GetColor("_RimColor"))}");
+                if (mat.HasProperty("_RimIntensity")) extrasParts.Add($"\"rimIntensity\":{F(mat.GetFloat("_RimIntensity"))}");
             }
             else if (jyx2Shader == "mktoon")
             {

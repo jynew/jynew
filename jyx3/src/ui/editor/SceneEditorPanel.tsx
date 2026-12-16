@@ -2,45 +2,75 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
   Box,
+  BoxSelect,
   Compass,
   Copy,
   Crosshair,
+  Eraser,
   Eye,
   EyeOff,
+  Footprints,
   Grid3X3,
+  Layers,
+  ListTree,
+  Lock,
   MapPin,
   Maximize2,
   Move,
   Package,
+  Paintbrush,
   Plus,
+  RefreshCw,
+  RotateCcw,
   RotateCw,
   Search,
+  ShieldAlert,
   Sparkles,
   Trash2,
+  Unlink,
+  Unlock,
+  Upload,
   UserPlus,
+  X,
   Zap,
 } from 'lucide-react';
+import { loadBuiltinAssetCatalog } from '../../assets/builtinCatalog';
 import { getFallbackPortraitUrl, getPortraitUrl } from '../../assets/jyx2Assets';
-import type { PropKind, SceneTheme } from '../../core/schema/modSchema';
-import { SceneRenderer, type ScreenLabelItem } from '../../engine/SceneRenderer';
-import { useEditorStore, type EditorPlacementTool } from '../../store/editorStore';
-
-const PROP_CATALOG: Array<{ kind: PropKind; label: string }> = [
-  { kind: 'pavilion', label: '凉亭' },
-  { kind: 'house', label: '民居/客栈' },
-  { kind: 'gate', label: '山门牌楼' },
-  { kind: 'pagoda', label: '古塔/剑阁' },
-  { kind: 'bridge', label: '木石桥' },
-  { kind: 'lantern', label: '石灯笼' },
-  { kind: 'banner', label: '战旗' },
-  { kind: 'altar', label: '祭坛' },
-  { kind: 'pine', label: '松树' },
-  { kind: 'bamboo', label: '翠竹' },
-  { kind: 'rock', label: '山石' },
-  { kind: 'water', label: '水池' },
-  { kind: 'campfire', label: '篝火' },
-  { kind: 'blossom_tree', label: '桃花树' },
-];
+import {
+  SCENE_PREFAB_CATEGORY_LABELS,
+  type SceneObjectSummary,
+  type ScenePrefabCategory,
+  type ScenePrefabTemplate,
+} from '../../core/editor/sceneAssetCatalog';
+import { isModelAssetFormat } from '../../core/mod/modProjectFormat';
+import type { ModAssetCategory, SceneTheme } from '../../core/schema/modSchema';
+import {
+  SceneRenderer,
+  type EditorMarqueeRect,
+  type EditorPlacementGhostSpec,
+  type ScreenLabelItem,
+  type SelectedEditorTarget,
+} from '../../engine/SceneRenderer';
+import { setActiveModAssetContext } from '../../platform/localWorkspace';
+import {
+  editorTargetKey,
+  useEditorStore,
+  type EditorPlacementTool,
+} from '../../store/editorStore';
+import { useGameStore } from '../../store/gameStore';
+import {
+  getAllAssetCollections,
+  getBuiltinAssetCollection,
+} from '../../core/mod/assetUsage';
+import {
+  AssetDetailModal,
+  getCollectionBadgeClass,
+} from './AssetDetailModal';
+import {
+  AudioAssetField,
+  Model3DThumbnail,
+} from './AssetPreviewWidgets';
+import { ModelAssetLibrary, ModelSelectorField } from './ModelAssetLibrary';
 
 const THEMES: SceneTheme[] = [
   'village',
@@ -64,8 +94,8 @@ function getToolPreviewColor(tool: EditorPlacementTool | null): number {
 
 function describePlacementTool(tool: EditorPlacementTool): string {
   if (tool.kind === 'prop') {
-    const lbl = PROP_CATALOG.find((p) => p.kind === tool.propKind)?.label ?? tool.propKind;
-    return `3D 摆件：${lbl}`;
+    if (tool.name) return `3D 素材：${tool.name}`;
+    return `3D 素材：${tool.propKind}`;
   }
   if (tool.kind === 'npc') return 'NPC 实体';
   if (tool.kind === 'chest') return '宝箱';
@@ -88,11 +118,25 @@ export const SceneEditorPanel: React.FC = () => {
   const [sceneLoading, setSceneLoading] = useState(false);
   const [gridSnap, setGridSnap] = useState(false);
   const [showLabels, setShowLabels] = useState(true);
+  const [allowSceneNodes, setAllowSceneNodes] = useState(true);
+  const [leftTab, setLeftTab] = useState<'place' | 'models' | 'outliner'>('place');
+  const [uniformPropScale, setUniformPropScale] = useState(false);
   const [screenLabels, setScreenLabels] = useState<ScreenLabelItem[]>([]);
   const [outlinerQuery, setOutlinerQuery] = useState('');
   const [outlinerFilter, setOutlinerFilter] = useState<
-    'all' | 'npc' | 'chest' | 'portal' | 'trigger' | 'prop'
+    'all' | 'npc' | 'chest' | 'portal' | 'trigger' | 'prop' | 'sceneNode' | 'sceneObj'
   >('all');
+  const [scenePrefabs, setScenePrefabs] = useState<ScenePrefabTemplate[]>([]);
+  const [builtinPrefabs, setBuiltinPrefabs] = useState<ScenePrefabTemplate[]>([]);
+  const [sceneObjects, setSceneObjects] = useState<SceneObjectSummary[]>([]);
+  const [prefabSourceTab, setPrefabSourceTab] = useState<'scene' | 'builtin'>('scene');
+  const [prefabCatFilter, setPrefabCatFilter] = useState<'all' | ScenePrefabCategory>('all');
+  const [prefabCollectionFilter, setPrefabCollectionFilter] = useState<string>('ALL');
+  const [prefabQuery, setPrefabQuery] = useState('');
+  const [previewPrefab, setPreviewPrefab] = useState<ScenePrefabTemplate | null>(null);
+  const [placementYawDeg, setPlacementYawDeg] = useState(0);
+  const [marqueeRect, setMarqueeRect] = useState<EditorMarqueeRect | null>(null);
+  const [customNudge, setCustomNudge] = useState({ x: 0, y: 0, z: 0 });
 
   const [brushCharId, setBrushCharId] = useState('');
   const [brushNpcKind, setBrushNpcKind] = useState<'npc' | 'bed' | 'object'>('npc');
@@ -109,16 +153,30 @@ export const SceneEditorPanel: React.FC = () => {
 
   const {
     mod,
+    activeProject,
     selectedSceneId,
     selectedTarget,
+    selectedTargets,
     gizmoMode,
     paintTool,
+    walkablePaintTool,
+    walkableBrushRadius,
+    showWalkableOverlay,
+    showColliders,
     placementTool,
     continuousPlace,
     setSelectedSceneId,
     setSelectedTarget,
+    setSelectedTargets,
+    toggleSelectedTarget,
+    addSelectedTargets,
+    clearSelection,
     setGizmoMode,
     setPaintTool,
+    setWalkablePaintTool,
+    setWalkableBrushRadius,
+    setShowWalkableOverlay,
+    setShowColliders,
     setPlacementTool,
     setContinuousPlace,
     setActiveTab,
@@ -126,15 +184,29 @@ export const SceneEditorPanel: React.FC = () => {
     beginTransformDrag,
     endTransformDrag,
     updateEntityTransform,
+    updateMultiEntityTransforms,
+    nudgeSelectedEntities,
     duplicateSelectedEntity,
     deleteSelectedEntity,
+    paintWalkableAt,
+    clearWalkableEdits,
+    setWalkableAutoObstacles,
     createNewScene,
     duplicateScene,
     deleteScene,
     placeEntityAt,
+    addPropAt,
+    addNpcToScene,
+    addChestToScene,
+    addPortalToScene,
+    addTriggerToScene,
     createQuickDialogueEventForNpc,
     paintBattleCell,
+    updateSceneNodeOverride,
+    resetSceneNodeOverride,
+    detachBakedEntity,
   } = useEditorStore();
+  const { pushToast } = useGameStore();
 
   const scene = mod.scenes.find((s) => s.id === selectedSceneId) ?? mod.scenes[0];
 
@@ -158,39 +230,86 @@ export const SceneEditorPanel: React.FC = () => {
 
   const callbacksRef = useRef({
     setSelectedTarget,
+    setSelectedTargets,
+    toggleSelectedTarget,
+    addSelectedTargets,
     beginTransformDrag,
     endTransformDrag,
     updateEntityTransform,
+    updateMultiEntityTransforms,
     placeEntityAt,
     setPlacementTool,
     paintBattleCell,
+    paintWalkableAt,
+    pushToast,
   });
   callbacksRef.current = {
     setSelectedTarget,
+    setSelectedTargets,
+    toggleSelectedTarget,
+    addSelectedTargets,
     beginTransformDrag,
     endTransformDrag,
     updateEntityTransform,
+    updateMultiEntityTransforms,
     placeEntityAt,
     setPlacementTool,
     paintBattleCell,
+    paintWalkableAt,
+    pushToast,
   };
 
+  const selectedTargetRef = useRef(selectedTarget);
+  selectedTargetRef.current = selectedTarget;
+  const selectedTargetsRef = useRef(selectedTargets);
+  selectedTargetsRef.current = selectedTargets;
+
   const lastLoadedSceneKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    void loadBuiltinAssetCatalog().then((cat) => setBuiltinPrefabs(cat.prefabs));
+  }, []);
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const renderer = new SceneRenderer(el, {
-      onEditorSelect: (t) => callbacksRef.current.setSelectedTarget(t),
+      onEditorSelect: (t, opts) => {
+        if (opts?.additive && t) {
+          callbacksRef.current.toggleSelectedTarget(t);
+        } else {
+          callbacksRef.current.setSelectedTarget(t);
+        }
+      },
+      onEditorSelectMany: (targets, opts) => {
+        if (opts?.additive) {
+          callbacksRef.current.addSelectedTargets(targets);
+        } else {
+          callbacksRef.current.setSelectedTargets(targets);
+        }
+      },
+      onEditorMarqueeChange: (rect) => setMarqueeRect(rect),
       onEditorTransformStart: () => callbacksRef.current.beginTransformDrag(),
       onEditorTransform: (t, pos, rot, sc) =>
         callbacksRef.current.updateEntityTransform(t, pos, rot, sc, false),
+      onEditorMultiTransform: (items) =>
+        callbacksRef.current.updateMultiEntityTransforms(items, false),
       onEditorTransformEnd: () => callbacksRef.current.endTransformDrag(),
-      onEditorPlaceAt: (pos) => callbacksRef.current.placeEntityAt(pos),
+      onEditorPlaceAt: (pos, rotY) => callbacksRef.current.placeEntityAt(pos, rotY),
       onEditorCancelPlace: () => callbacksRef.current.setPlacementTool(null),
       onEditorPaintCell: (coord) => callbacksRef.current.paintBattleCell(coord.col, coord.row),
+      onEditorPaintWalkable: (pos) => callbacksRef.current.paintWalkableAt(pos),
+      onEditorModelError: (_entityKey, url, msg) =>
+        callbacksRef.current.pushToast(`3D 模型加载失败 (${url}): ${msg}`, 'warn'),
       onScreenLabels: (items) => setScreenLabels(items),
-      onSceneLoading: (loading) => setSceneLoading(loading),
+      onSceneLoading: (loading) => {
+        setSceneLoading(loading);
+        if (!loading) {
+          setScenePrefabs(renderer.getCurrentSceneAssetTemplates());
+          setSceneObjects(renderer.listCurrentSceneObjects());
+          renderer.refreshEditorWalkableAndColliders();
+        }
+      },
     });
     renderer.setMode('editor');
     rendererRef.current = renderer;
@@ -205,6 +324,7 @@ export const SceneEditorPanel: React.FC = () => {
   useEffect(() => {
     const renderer = rendererRef.current;
     if (!renderer || !scene) return;
+    setActiveModAssetContext(activeProject, mod.meta.id);
     renderer.setCharacterCatalog(
       mod.characters.map((c) => ({
         id: c.id,
@@ -217,24 +337,46 @@ export const SceneEditorPanel: React.FC = () => {
     const loadKey = `${scene.id}|${scene.sceneGltfUrl ?? ''}|${scene.sceneMetaUrl ?? ''}|${scene.groundSize}|${scene.isWorldMap}`;
     if (lastLoadedSceneKeyRef.current !== loadKey) {
       lastLoadedSceneKeyRef.current = loadKey;
+      setScenePrefabs([]);
+      setSceneObjects([]);
       renderer.loadScene(scene, protDef?.modelStyle ?? 'hero', protDef?.gltfUrl);
       renderer.setMode('editor');
     } else if (!renderer.isEditorDragging()) {
       renderer.syncEditorEntities(scene);
+      if (scene.sceneGltfUrl) {
+        setSceneObjects(renderer.listCurrentSceneObjects());
+      }
     }
-    renderer.setEditorSelection(selectedTarget);
+    if (!renderer.isEditorDragging()) {
+      renderer.setEditorSelectionTargets(selectedTargetsRef.current);
+    }
     renderer.setEditorPaintActive(paintTool !== 'off');
+    renderer.setEditorWalkablePaintMode(walkablePaintTool, walkableBrushRadius);
+    renderer.setEditorWalkableVisualOptions(showWalkableOverlay, showColliders);
     renderer.setEditorPlaceActive(Boolean(placementTool));
     renderer.setEditorPlacePreviewColor(getToolPreviewColor(placementTool));
-  }, [scene, mod.characters, mod.protagonistId]);
+  }, [scene, mod.characters, mod.protagonistId, mod.meta.id, activeProject]);
 
   useEffect(() => {
     rendererRef.current?.setGizmoMode(gizmoMode);
   }, [gizmoMode]);
 
   useEffect(() => {
-    rendererRef.current?.setEditorSelection(selectedTarget);
-  }, [selectedTarget]);
+    if (!rendererRef.current || rendererRef.current.isEditorDragging()) return;
+    rendererRef.current.setEditorSelectionTargets(selectedTargets);
+  }, [selectedTargets]);
+
+  useEffect(() => {
+    rendererRef.current?.setEditorWalkablePaintMode(walkablePaintTool, walkableBrushRadius);
+  }, [walkablePaintTool, walkableBrushRadius]);
+
+  useEffect(() => {
+    rendererRef.current?.setEditorWalkableVisualOptions(showWalkableOverlay, showColliders);
+  }, [showWalkableOverlay, showColliders]);
+
+  useEffect(() => {
+    rendererRef.current?.setEditorAllowSceneNodes(allowSceneNodes);
+  }, [allowSceneNodes]);
 
   useEffect(() => {
     rendererRef.current?.setEditorPaintActive(paintTool !== 'off');
@@ -242,22 +384,91 @@ export const SceneEditorPanel: React.FC = () => {
   }, [paintTool, scene?.battleGrid]);
 
   useEffect(() => {
-    rendererRef.current?.setEditorPlaceActive(Boolean(placementTool));
-    rendererRef.current?.setEditorPlacePreviewColor(getToolPreviewColor(placementTool));
-  }, [placementTool]);
+    const renderer = rendererRef.current;
+    if (!renderer) return;
+    renderer.setEditorPlaceActive(Boolean(placementTool));
+    const colorHex = getToolPreviewColor(placementTool);
+    renderer.setEditorPlacePreviewColor(colorHex);
+    if (!placementTool) {
+      renderer.setEditorPlacementGhost(null);
+      return;
+    }
+    let spec: EditorPlacementGhostSpec;
+    if (placementTool.kind === 'prop') {
+      spec = { kind: 'prop', gltfUrl: placementTool.gltfUrl, colorHex };
+    } else if (placementTool.kind === 'npc') {
+      const ch = mod.characters.find((c) => c.id === placementTool.characterId);
+      spec = {
+        kind: 'npc',
+        gltfUrl: placementTool.gltfUrl || ch?.gltfUrl,
+        modelStyle: ch?.modelStyle ?? 'hero',
+        entityKind: placementTool.entityKind ?? 'npc',
+        colorHex,
+      };
+    } else if (placementTool.kind === 'chest') {
+      spec = { kind: 'chest', gltfUrl: placementTool.gltfUrl, colorHex };
+    } else if (placementTool.kind === 'portal') {
+      spec = { kind: 'portal', colorHex };
+    } else if (placementTool.kind === 'trigger') {
+      spec = { kind: 'trigger', radius: 3, colorHex };
+    } else {
+      spec = { kind: 'spawn', colorHex };
+    }
+    renderer.setEditorPlacementGhost(spec);
+    renderer.setEditorPlacementRotationY(degToRad(placementYawDeg));
+  }, [placementTool, mod.characters, placementYawDeg]);
 
   useEffect(() => {
     rendererRef.current?.setGridSnap(gridSnap);
   }, [gridSnap]);
 
+  const handleDuplicateSelected = () => {
+    const targets = selectedTargetsRef.current;
+    const nodeTargets = targets.filter((t) => t.kind === 'sceneNode');
+    if (nodeTargets.length > 0) {
+      const posMap: Record<string, { x: number; y: number; z: number }> = {};
+      for (const nt of nodeTargets) {
+        const wp = rendererRef.current?.getSceneNodeWorldPosition(nt.id);
+        if (wp) posMap[nt.id] = wp;
+      }
+      duplicateSelectedEntity(posMap);
+      return;
+    }
+    duplicateSelectedEntity();
+  };
+
+  const handleNudgeSelected = (delta: { x: number; y: number; z: number }) => {
+    if (delta.x === 0 && delta.y === 0 && delta.z === 0) return;
+    const nodePaths = selectedTargetsRef.current
+      .filter((t) => t.kind === 'sceneNode')
+      .map((t) => t.id);
+    const nodeMap =
+      nodePaths.length > 0
+        ? rendererRef.current?.getSceneNodeCurrentTransforms(nodePaths, delta)
+        : undefined;
+    nudgeSelectedEntities(delta, nodeMap);
+  };
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (rendererRef.current?.isEditorNavigating()) return;
       const k = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && k === 'd') {
         e.preventDefault();
-        duplicateSelectedEntity();
+        handleDuplicateSelected();
+        return;
+      }
+      if (e.altKey) return;
+      if (placementTool && (k === '[' || k === ']' || k === 'q' || k === 'e')) {
+        const step = e.shiftKey ? 15 : 45;
+        const delta = k === '[' || k === 'q' ? -step : step;
+        setPlacementYawDeg((prev) => {
+          const next = (((prev + delta) % 360) + 360) % 360;
+          rendererRef.current?.setEditorPlacementRotationY(degToRad(next));
+          return next;
+        });
         return;
       }
       if (k === 'w') setGizmoMode('translate');
@@ -267,7 +478,9 @@ export const SceneEditorPanel: React.FC = () => {
       else if (k === 'delete' || k === 'backspace') deleteSelectedEntity();
       else if (e.key === 'Escape') {
         if (placementTool) setPlacementTool(null);
-        else setSelectedTarget(null);
+        else if (walkablePaintTool !== 'off') setWalkablePaintTool('off');
+        else if (paintTool !== 'off') setPaintTool('off');
+        else clearSelection();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -278,7 +491,11 @@ export const SceneEditorPanel: React.FC = () => {
     duplicateSelectedEntity,
     placementTool,
     setPlacementTool,
-    setSelectedTarget,
+    walkablePaintTool,
+    setWalkablePaintTool,
+    paintTool,
+    setPaintTool,
+    clearSelection,
   ]);
 
   if (!scene) return null;
@@ -304,46 +521,151 @@ export const SceneEditorPanel: React.FC = () => {
       ? scene.triggers.find((t) => t.id === selectedTarget.id)
       : undefined;
   const isSpawnSelected = selectedTarget?.kind === 'spawn';
+  const selectedSceneNodePath =
+    selectedTarget?.kind === 'sceneNode' ? selectedTarget.id : undefined;
+  const selectedSceneNodeOverride = selectedSceneNodePath
+    ? scene.sceneNodeOverrides?.[selectedSceneNodePath]
+    : undefined;
+  const selectedSceneNodeLiveTransform = selectedSceneNodePath
+    ? rendererRef.current?.getSceneNodeTransform(selectedSceneNodePath) ?? null
+    : null;
+
+  const getViewportPoint = () =>
+    rendererRef.current?.getEditorTargetPoint() ?? {
+      x: scene.spawnPoint.x,
+      y: scene.spawnPoint.y,
+      z: scene.spawnPoint.z,
+    };
+
+  const isMultiSelected = selectedTargets.length > 1;
+  const selectedKeySet = new Set(selectedTargets.map(editorTargetKey));
+  const isTargetSelected = (t: SelectedEditorTarget) => selectedKeySet.has(editorTargetKey(t));
+  const handleSelectClick = (e: React.MouseEvent, t: SelectedEditorTarget) => {
+    if (e.shiftKey || e.ctrlKey || e.metaKey) {
+      toggleSelectedTarget(t);
+    } else {
+      setSelectedTarget(t);
+    }
+  };
+
+  const describeTarget = (t: SelectedEditorTarget): { tag: string; label: string } => {
+    if (t.kind === 'prop') {
+      const p = scene.props.find((x) => x.id === t.id);
+      return { tag: '摆件', label: p?.name ?? t.id };
+    }
+    if (t.kind === 'npc') {
+      const n = scene.npcs.find((x) => x.id === t.id);
+      const ch = n ? mod.characters.find((c) => c.id === n.characterId) : undefined;
+      return { tag: 'NPC', label: n?.displayName || ch?.name || t.id };
+    }
+    if (t.kind === 'chest') {
+      const c = scene.chests.find((x) => x.id === t.id);
+      return { tag: '宝箱', label: c?.name ?? t.id };
+    }
+    if (t.kind === 'portal') {
+      const p = scene.portals.find((x) => x.id === t.id);
+      return { tag: '传送', label: p?.label ?? t.id };
+    }
+    if (t.kind === 'trigger') {
+      const tr = scene.triggers.find((x) => x.id === t.id);
+      return { tag: '触发', label: tr?.name ?? t.id };
+    }
+    if (t.kind === 'spawn') {
+      return { tag: '出生点', label: '玩家出生点' };
+    }
+    const seg = t.id.split('/').pop() || t.id;
+    return { tag: '实景', label: seg };
+  };
+
+  const walkableCellsCount = Object.keys(scene.walkableArea?.cells ?? {}).length;
+  const walkableAutoObstacles = scene.walkableArea?.autoUpdateFromObstacles ?? true;
 
   const snapSelectedToGround = () => {
-    if (!selectedTarget || !rendererRef.current) return;
+    const targets = selectedTargets.length > 0 ? selectedTargets : selectedTarget ? [selectedTarget] : [];
+    if (targets.length === 0 || !rendererRef.current) return;
     const renderer = rendererRef.current;
     mutateMod((d) => {
       const sc = d.scenes.find((s) => s.id === scene.id);
       if (!sc) return;
-      if (selectedTarget.kind === 'prop') {
-        const p = sc.props.find((x) => x.id === selectedTarget.id);
-        if (p) p.position.y = renderer.sampleGroundHeight(p.position.x, p.position.z);
-      } else if (selectedTarget.kind === 'npc') {
-        const n = sc.npcs.find((x) => x.id === selectedTarget.id);
-        if (n) n.position.y = renderer.sampleGroundHeight(n.position.x, n.position.z);
-      } else if (selectedTarget.kind === 'chest') {
-        const c = sc.chests.find((x) => x.id === selectedTarget.id);
-        if (c) c.position.y = renderer.sampleGroundHeight(c.position.x, c.position.z);
-      } else if (selectedTarget.kind === 'portal') {
-        const p = sc.portals.find((x) => x.id === selectedTarget.id);
-        if (p) p.position.y = renderer.sampleGroundHeight(p.position.x, p.position.z);
-      } else if (selectedTarget.kind === 'trigger') {
-        const t = sc.triggers.find((x) => x.id === selectedTarget.id);
-        if (t) t.position.y = renderer.sampleGroundHeight(t.position.x, t.position.z);
-      } else if (selectedTarget.kind === 'spawn') {
-        sc.spawnPoint.y = renderer.sampleGroundHeight(sc.spawnPoint.x, sc.spawnPoint.z);
+      for (const t of targets) {
+        if (t.kind === 'prop') {
+          const p = sc.props.find((x) => x.id === t.id);
+          if (p) p.position.y = renderer.sampleGroundHeight(p.position.x, p.position.z);
+        } else if (t.kind === 'npc') {
+          const n = sc.npcs.find((x) => x.id === t.id);
+          if (n) n.position.y = renderer.sampleGroundHeight(n.position.x, n.position.z);
+        } else if (t.kind === 'chest') {
+          const c = sc.chests.find((x) => x.id === t.id);
+          if (c) c.position.y = renderer.sampleGroundHeight(c.position.x, c.position.z);
+        } else if (t.kind === 'portal') {
+          const p = sc.portals.find((x) => x.id === t.id);
+          if (p) p.position.y = renderer.sampleGroundHeight(p.position.x, p.position.z);
+        } else if (t.kind === 'trigger') {
+          const tr = sc.triggers.find((x) => x.id === t.id);
+          if (tr) tr.position.y = renderer.sampleGroundHeight(tr.position.x, tr.position.z);
+        } else if (t.kind === 'spawn') {
+          sc.spawnPoint.y = renderer.sampleGroundHeight(sc.spawnPoint.x, sc.spawnPoint.z);
+        }
       }
     });
   };
 
   const placeAtViewportCenter = () => {
-    const pt = rendererRef.current?.getEditorTargetPoint() ?? {
-      x: scene.spawnPoint.x,
-      y: scene.spawnPoint.y,
-      z: scene.spawnPoint.z,
-    };
+    const pt = getViewportPoint();
+    const yaw = degToRad(placementYawDeg);
     if (placementTool) {
-      placeEntityAt(pt);
+      placeEntityAt(pt, yaw);
     } else {
       setPlacementTool({ kind: 'chest', silver: brushChestSilver });
-      useEditorStore.getState().placeEntityAt(pt);
+      useEditorStore.getState().placeEntityAt(pt, yaw);
     }
+  };
+
+  const handleApplyAssetToSelected = (assetPath: string, _cat: ModAssetCategory) => {
+    if (!selectedTarget) return;
+    if (selectedTarget.kind === 'prop') {
+      mutateMod((d) => {
+        const p = d.scenes
+          .find((s) => s.id === scene.id)
+          ?.props.find((x) => x.id === selectedTarget.id);
+        if (p) p.gltfUrl = assetPath;
+      });
+      pushToast('已应用外部模型到选中摆件', 'success');
+    } else if (selectedTarget.kind === 'npc') {
+      mutateMod((d) => {
+        const n = d.scenes
+          .find((s) => s.id === scene.id)
+          ?.npcs.find((x) => x.id === selectedTarget.id);
+        if (n) n.gltfUrl = assetPath;
+      });
+      pushToast('已应用外部模型到选中 NPC', 'success');
+    } else if (selectedTarget.kind === 'chest') {
+      mutateMod((d) => {
+        const c = d.scenes
+          .find((s) => s.id === scene.id)
+          ?.chests.find((x) => x.id === selectedTarget.id);
+        if (c) c.gltfUrl = assetPath;
+      });
+      pushToast('已应用外部模型到选中宝箱', 'success');
+    }
+  };
+
+  const normalizeSelectedPropScale = () => {
+    if (!selectedProp) return;
+    const bounds = rendererRef.current?.getSelectedEntityBounds();
+    if (!bounds || bounds.maxDim <= 0.001) return;
+    const factor = 2 / bounds.maxDim;
+    mutateMod((d) => {
+      const p = d.scenes
+        .find((s) => s.id === scene.id)
+        ?.props.find((x) => x.id === selectedProp.id);
+      if (!p) return;
+      p.scale = {
+        x: Number((p.scale.x * factor).toFixed(2)),
+        y: Number((p.scale.y * factor).toFixed(2)),
+        z: Number((p.scale.z * factor).toFixed(2)),
+      };
+    });
   };
 
   const queryLower = outlinerQuery.trim().toLowerCase();
@@ -353,10 +675,28 @@ export const SceneEditorPanel: React.FC = () => {
     ? mod.characters.find((c) => c.id === selectedNpc.characterId)
     : undefined;
 
+  const sceneNodeOverrideEntries = Object.entries(scene.sceneNodeOverrides ?? {});
+  const totalOutlinerCount =
+    scene.npcs.length +
+    scene.chests.length +
+    scene.portals.length +
+    scene.triggers.length +
+    scene.props.length +
+    sceneNodeOverrideEntries.length +
+    1;
+
+  const selectedSummaryLabel = selectedProp
+    ? selectedProp.name
+    : selectedNpc
+      ? selectedNpc.displayName || selectedNpcCharacter?.name || selectedNpc.id
+      : selectedChest
+        ? selectedChest.name
+        : null;
+
   return (
     <div className="flex h-full w-full overflow-hidden">
-      {/* Left Outliner & Full Asset/Entity Placement Palette */}
-      <div className="flex w-72 shrink-0 flex-col border-r border-stone-800 bg-stone-900/95">
+      {/* Left 3-Tab Palette: Placement Brushes / External Models / Scene Outliner */}
+      <div className="flex w-76 shrink-0 flex-col border-r border-stone-800 bg-stone-900/95">
         <div className="border-b border-stone-800 p-3">
           <div className="mb-1.5 flex items-center justify-between">
             <span className="text-xs font-semibold text-stone-400">
@@ -399,78 +739,124 @@ export const SceneEditorPanel: React.FC = () => {
           </select>
         </div>
 
-        {/* Full Click-to-Place Brush Palette */}
-        <div className="space-y-2.5 border-b border-stone-800 p-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-stone-300">交互实体画笔</span>
-            <label className="flex cursor-pointer items-center gap-1 text-[11px] text-stone-400">
-              <input
-                type="checkbox"
-                checked={continuousPlace}
-                onChange={(e) => setContinuousPlace(e.target.checked)}
-                className="accent-amber-400"
-              />
-              连续放置
-            </label>
-          </div>
+        {/* Left Mode Switcher Tabs */}
+        <div className="grid grid-cols-3 border-b border-stone-800 bg-stone-950/60 p-1 text-[11px]">
+          <button
+            onClick={() => setLeftTab('place')}
+            className={`flex items-center justify-center gap-1 rounded-lg py-1.5 transition ${
+              leftTab === 'place'
+                ? 'bg-amber-500 font-bold text-stone-950'
+                : 'text-stone-400 hover:text-stone-100'
+            }`}
+          >
+            <Paintbrush className="h-3 w-3" /> 摆放组件
+          </button>
+          <button
+            onClick={() => setLeftTab('models')}
+            className={`flex items-center justify-center gap-1 rounded-lg py-1.5 transition ${
+              leftTab === 'models'
+                ? 'bg-amber-500 font-bold text-stone-950'
+                : 'text-stone-400 hover:text-stone-100'
+            }`}
+          >
+            <Upload className="h-3 w-3" /> 模型 (
+            {(mod.assets ?? []).filter((a) => isModelAssetFormat(a.format)).length})
+          </button>
+          <button
+            onClick={() => setLeftTab('outliner')}
+            className={`flex items-center justify-center gap-1 rounded-lg py-1.5 transition ${
+              leftTab === 'outliner'
+                ? 'bg-amber-500 font-bold text-stone-950'
+                : 'text-stone-400 hover:text-stone-100'
+            }`}
+          >
+            <ListTree className="h-3 w-3" /> 大纲 ({totalOutlinerCount})
+          </button>
+        </div>
 
-          <div className="space-y-1.5 rounded-lg border border-stone-800 bg-stone-950/70 p-2 text-[11px]">
-            <div className="flex items-center gap-1">
-              <select
-                value={resolvedBrushCharId}
-                onChange={(e) => {
-                  const nextId = e.target.value;
-                  setBrushCharId(nextId);
-                  if (placementTool?.kind === 'npc') {
-                    setPlacementTool({ ...placementTool, characterId: nextId });
-                  }
-                }}
-                className="min-w-0 flex-1 rounded border border-stone-800 bg-stone-900 px-1.5 py-1 text-stone-200"
-              >
-                {mod.characters.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={brushNpcKind}
-                onChange={(e) => {
-                  const nextKind = e.target.value as 'npc' | 'bed' | 'object';
-                  setBrushNpcKind(nextKind);
-                  if (placementTool?.kind === 'npc') {
-                    setPlacementTool({ ...placementTool, entityKind: nextKind });
-                  }
-                }}
-                className="rounded border border-stone-800 bg-stone-900 px-1 py-1 text-stone-300"
-              >
-                <option value="npc">NPC</option>
-                <option value="bed">床榻</option>
-                <option value="object">碑石</option>
-              </select>
-              <button
-                onClick={() =>
-                  setPlacementTool(
-                    placementTool?.kind === 'npc'
-                      ? null
-                      : {
-                          kind: 'npc',
-                          characterId: resolvedBrushCharId,
-                          entityKind: brushNpcKind,
-                        }
-                  )
-                }
-                className={`flex shrink-0 items-center gap-1 rounded border px-2 py-1 font-medium ${
-                  placementTool?.kind === 'npc'
-                    ? 'border-sky-400 bg-sky-500 text-stone-950 font-bold'
-                    : 'border-sky-700/60 bg-sky-950/60 text-sky-200 hover:bg-sky-900/60'
-                }`}
-              >
-                <UserPlus className="h-3 w-3" /> 摆NPC
-              </button>
+        {/* Tab 1: Entity & Prop Placement Brushes */}
+        {leftTab === 'place' && (
+          <div className="flex-1 space-y-3 overflow-y-auto p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-stone-300">交互实体画笔</span>
+              <label className="flex cursor-pointer items-center gap-1 text-[11px] text-stone-400">
+                <input
+                  type="checkbox"
+                  checked={continuousPlace}
+                  onChange={(e) => setContinuousPlace(e.target.checked)}
+                  className="accent-amber-400"
+                />
+                连续放置
+              </label>
             </div>
 
-            <div className="grid grid-cols-2 gap-1">
+            <div className="space-y-1.5 rounded-lg border border-stone-800 bg-stone-950/70 p-2 text-[11px]">
+              <div className="flex items-center gap-1">
+                <select
+                  value={resolvedBrushCharId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setBrushCharId(nextId);
+                    if (placementTool?.kind === 'npc') {
+                      setPlacementTool({ ...placementTool, characterId: nextId });
+                    }
+                  }}
+                  className="min-w-0 flex-1 rounded border border-stone-800 bg-stone-900 px-1.5 py-1 text-stone-200"
+                >
+                  {mod.characters.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={brushNpcKind}
+                  onChange={(e) => {
+                    const nextKind = e.target.value as 'npc' | 'bed' | 'object';
+                    setBrushNpcKind(nextKind);
+                    if (placementTool?.kind === 'npc') {
+                      setPlacementTool({ ...placementTool, entityKind: nextKind });
+                    }
+                  }}
+                  className="rounded border border-stone-800 bg-stone-900 px-1 py-1 text-stone-300"
+                >
+                  <option value="npc">NPC</option>
+                  <option value="bed">床榻</option>
+                  <option value="object">碑石</option>
+                </select>
+                <button
+                  onClick={() =>
+                    setPlacementTool(
+                      placementTool?.kind === 'npc'
+                        ? null
+                        : {
+                            kind: 'npc',
+                            characterId: resolvedBrushCharId,
+                            entityKind: brushNpcKind,
+                          }
+                    )
+                  }
+                  className={`flex shrink-0 items-center gap-1 rounded border px-2 py-1 font-medium ${
+                    placementTool?.kind === 'npc'
+                      ? 'border-sky-400 bg-sky-500 text-stone-950 font-bold'
+                      : 'border-sky-700/60 bg-sky-950/60 text-sky-200 hover:bg-sky-900/60'
+                  }`}
+                >
+                  <UserPlus className="h-3 w-3" /> 摆NPC
+                </button>
+                <button
+                  title="立即在视口中心生成 NPC"
+                  onClick={() =>
+                    addNpcToScene(resolvedBrushCharId, getViewportPoint(), {
+                      entityKind: brushNpcKind,
+                    })
+                  }
+                  className="rounded border border-sky-800 bg-stone-900 p-1 text-sky-300 hover:bg-sky-900/50"
+                >
+                  <Plus className="h-3 w-3" />
+                </button>
+              </div>
+
               <div className="flex items-center gap-1">
                 <input
                   type="number"
@@ -501,307 +887,612 @@ export const SceneEditorPanel: React.FC = () => {
                 >
                   <Package className="h-3 w-3" /> 放宝箱
                 </button>
+                <button
+                  title="立即在视口中心放置宝箱"
+                  onClick={() => addChestToScene(getViewportPoint(), { silver: brushChestSilver })}
+                  className="rounded border border-amber-800 bg-stone-900 p-1 text-amber-300 hover:bg-amber-900/50"
+                >
+                  <Plus className="h-3 w-3" />
+                </button>
+                <button
+                  onClick={() =>
+                    setPlacementTool(placementTool?.kind === 'spawn' ? null : { kind: 'spawn' })
+                  }
+                  className={`flex items-center justify-center gap-1 rounded border px-2 py-1 font-medium ${
+                    placementTool?.kind === 'spawn'
+                      ? 'border-emerald-400 bg-emerald-500 text-stone-950 font-bold'
+                      : 'border-emerald-700/60 bg-emerald-950/60 text-emerald-200 hover:bg-emerald-900/60'
+                  }`}
+                >
+                  <MapPin className="h-3 w-3" /> 出生点
+                </button>
               </div>
 
-              <button
-                onClick={() =>
-                  setPlacementTool(placementTool?.kind === 'spawn' ? null : { kind: 'spawn' })
-                }
-                className={`flex items-center justify-center gap-1 rounded border py-1 font-medium ${
-                  placementTool?.kind === 'spawn'
-                    ? 'border-emerald-400 bg-emerald-500 text-stone-950 font-bold'
-                    : 'border-emerald-700/60 bg-emerald-950/60 text-emerald-200 hover:bg-emerald-900/60'
-                }`}
-              >
-                <MapPin className="h-3 w-3" /> 设出生点
-              </button>
-            </div>
-
-            <div className="flex items-center gap-1">
-              <select
-                value={resolvedBrushPortalTarget}
-                onChange={(e) => {
-                  const nextTarget = e.target.value;
-                  setBrushPortalTargetId(nextTarget);
-                  if (placementTool?.kind === 'portal') {
-                    setPlacementTool({ ...placementTool, targetSceneId: nextTarget });
+              <div className="flex items-center gap-1">
+                <select
+                  value={resolvedBrushPortalTarget}
+                  onChange={(e) => {
+                    const nextTarget = e.target.value;
+                    setBrushPortalTargetId(nextTarget);
+                    if (placementTool?.kind === 'portal') {
+                      setPlacementTool({ ...placementTool, targetSceneId: nextTarget });
+                    }
+                  }}
+                  className="min-w-0 flex-1 rounded border border-stone-800 bg-stone-900 px-1.5 py-1 text-stone-200"
+                >
+                  {mod.scenes.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      → {s.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  onClick={() =>
+                    setPlacementTool(
+                      placementTool?.kind === 'portal'
+                        ? null
+                        : { kind: 'portal', targetSceneId: resolvedBrushPortalTarget }
+                    )
                   }
-                }}
-                className="min-w-0 flex-1 rounded border border-stone-800 bg-stone-900 px-1.5 py-1 text-stone-200"
-              >
-                {mod.scenes.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    → {s.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                onClick={() =>
-                  setPlacementTool(
+                  className={`flex shrink-0 items-center gap-1 rounded border px-2 py-1 font-medium ${
                     placementTool?.kind === 'portal'
-                      ? null
-                      : { kind: 'portal', targetSceneId: resolvedBrushPortalTarget }
-                  )
-                }
-                className={`flex shrink-0 items-center gap-1 rounded border px-2 py-1 font-medium ${
-                  placementTool?.kind === 'portal'
-                    ? 'border-cyan-400 bg-cyan-500 text-stone-950 font-bold'
-                    : 'border-cyan-700/60 bg-cyan-950/60 text-cyan-200 hover:bg-cyan-900/60'
-                }`}
-              >
-                <Compass className="h-3 w-3" /> 传送点
-              </button>
-            </div>
+                      ? 'border-cyan-400 bg-cyan-500 text-stone-950 font-bold'
+                      : 'border-cyan-700/60 bg-cyan-950/60 text-cyan-200 hover:bg-cyan-900/60'
+                  }`}
+                >
+                  <Compass className="h-3 w-3" /> 传送点
+                </button>
+                <button
+                  title="立即在视口中心放置传送点"
+                  onClick={() => addPortalToScene(resolvedBrushPortalTarget, getViewportPoint())}
+                  className="rounded border border-cyan-800 bg-stone-900 p-1 text-cyan-300 hover:bg-cyan-900/50"
+                >
+                  <Plus className="h-3 w-3" />
+                </button>
+              </div>
 
-            <div className="flex items-center gap-1">
-              <select
-                value={resolvedBrushTriggerEvent}
-                onChange={(e) => {
-                  const nextEv = e.target.value;
-                  setBrushTriggerEventId(nextEv);
-                  if (placementTool?.kind === 'trigger') {
-                    setPlacementTool({ ...placementTool, eventId: nextEv });
+              <div className="flex items-center gap-1">
+                <select
+                  value={resolvedBrushTriggerEvent}
+                  onChange={(e) => {
+                    const nextEv = e.target.value;
+                    setBrushTriggerEventId(nextEv);
+                    if (placementTool?.kind === 'trigger') {
+                      setPlacementTool({ ...placementTool, eventId: nextEv });
+                    }
+                  }}
+                  className="min-w-0 flex-1 rounded border border-stone-800 bg-stone-900 px-1.5 py-1 text-stone-200"
+                >
+                  <option value="">（自动新建事件）</option>
+                  {mod.events.map((ev) => (
+                    <option key={ev.id} value={ev.id}>
+                      {ev.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  onClick={() =>
+                    setPlacementTool(
+                      placementTool?.kind === 'trigger'
+                        ? null
+                        : { kind: 'trigger', eventId: resolvedBrushTriggerEvent }
+                    )
                   }
-                }}
-                className="min-w-0 flex-1 rounded border border-stone-800 bg-stone-900 px-1.5 py-1 text-stone-200"
-              >
-                <option value="">（自动新建事件）</option>
-                {mod.events.map((ev) => (
-                  <option key={ev.id} value={ev.id}>
-                    {ev.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                onClick={() =>
-                  setPlacementTool(
+                  className={`flex shrink-0 items-center gap-1 rounded border px-2 py-1 font-medium ${
                     placementTool?.kind === 'trigger'
-                      ? null
-                      : { kind: 'trigger', eventId: resolvedBrushTriggerEvent }
-                  )
-                }
-                className={`flex shrink-0 items-center gap-1 rounded border px-2 py-1 font-medium ${
-                  placementTool?.kind === 'trigger'
-                    ? 'border-purple-400 bg-purple-500 text-stone-950 font-bold'
-                    : 'border-purple-700/60 bg-purple-950/60 text-purple-200 hover:bg-purple-900/60'
-                }`}
-              >
-                <Zap className="h-3 w-3" /> 触发器
-              </button>
+                      ? 'border-purple-400 bg-purple-500 text-stone-950 font-bold'
+                      : 'border-purple-700/60 bg-purple-950/60 text-purple-200 hover:bg-purple-900/60'
+                  }`}
+                >
+                  <Zap className="h-3 w-3" /> 触发器
+                </button>
+                <button
+                  title="立即在视口中心放置触发器"
+                  onClick={() => addTriggerToScene(resolvedBrushTriggerEvent, getViewportPoint())}
+                  className="rounded border border-purple-800 bg-stone-900 p-1 text-purple-300 hover:bg-purple-900/50"
+                >
+                  <Plus className="h-3 w-3" />
+                </button>
+              </div>
             </div>
-          </div>
 
-          <div>
-            <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-stone-400">
-              <span>3D 建筑与自然摆件</span>
+            <div>
+              <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-stone-400">
+                <span>已有 3D 素材库（点击画笔 / + 放中心）</span>
+              </div>
               {placementTool && (
                 <button
                   onClick={placeAtViewportCenter}
-                  className="text-amber-300 hover:underline"
+                  className="mb-1.5 w-full rounded-lg border border-amber-500/40 bg-amber-500/15 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25"
                 >
-                  放到视口中心
+                  把当前画笔【{describePlacementTool(placementTool)}】放到视口中心
                 </button>
               )}
+
+              {(() => {
+                const effSource =
+                  scene.sceneGltfUrl && scenePrefabs.length > 0 ? prefabSourceTab : 'builtin';
+                const sourceList = effSource === 'scene' ? scenePrefabs : builtinPrefabs;
+                const allCols = getAllAssetCollections(mod);
+                const q = prefabQuery.trim().toLowerCase();
+                const filteredPrefabs = sourceList.filter((item) => {
+                  if (prefabCatFilter !== 'all' && item.category !== prefabCatFilter) return false;
+                  const itemCol = getBuiltinAssetCollection(mod, `builtin:prefab:${item.id}`);
+                  if (prefabCollectionFilter !== 'ALL' && itemCol !== prefabCollectionFilter) {
+                    return false;
+                  }
+                  if (
+                    q &&
+                    !`${item.name} ${item.rawName} ${item.sourceScene ?? ''} ${itemCol}`.toLowerCase().includes(q)
+                  ) {
+                    return false;
+                  }
+                  return true;
+                });
+                const shownPrefabs = filteredPrefabs.slice(0, 80);
+                return (
+                  <div className="space-y-1.5">
+                    {scene.sceneGltfUrl && (
+                      <div className="grid grid-cols-2 gap-1 text-[10px]">
+                        <button
+                          type="button"
+                          onClick={() => setPrefabSourceTab('scene')}
+                          className={`rounded border py-1 ${
+                            effSource === 'scene'
+                              ? 'border-amber-500/60 bg-amber-500/20 font-semibold text-amber-200'
+                              : 'border-stone-800 bg-stone-950 text-stone-400 hover:text-stone-200'
+                          }`}
+                        >
+                          当前场景 ({scenePrefabs.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPrefabSourceTab('builtin')}
+                          className={`rounded border py-1 ${
+                            effSource === 'builtin'
+                              ? 'border-amber-500/60 bg-amber-500/20 font-semibold text-amber-200'
+                              : 'border-stone-800 bg-stone-950 text-stone-400 hover:text-stone-200'
+                          }`}
+                        >
+                          全部内置素材 ({builtinPrefabs.length})
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 text-stone-500" />
+                      <input
+                        value={prefabQuery}
+                        onChange={(e) => setPrefabQuery(e.target.value)}
+                        placeholder="搜索墙体、门窗、桌椅、书架、树花..."
+                        className="w-full rounded border border-stone-800 bg-stone-950 py-1 pr-2 pl-6 text-[11px] text-stone-200 placeholder:text-stone-600 focus:border-amber-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap gap-1 text-[10px]">
+                      <button
+                        type="button"
+                        onClick={() => setPrefabCollectionFilter('ALL')}
+                        className={`rounded-full border px-1.5 py-0.5 ${
+                          prefabCollectionFilter === 'ALL'
+                            ? 'border-amber-500/60 bg-amber-500/20 text-amber-200'
+                            : 'border-stone-800 bg-stone-950 text-stone-400 hover:text-stone-200'
+                        }`}
+                      >
+                        全部集合
+                      </button>
+                      {allCols.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => setPrefabCollectionFilter(c)}
+                          className={`rounded-full border px-1.5 py-0.5 ${
+                            prefabCollectionFilter === c
+                              ? getCollectionBadgeClass(c)
+                              : 'border-stone-800 bg-stone-950 text-stone-400 hover:text-stone-200'
+                          }`}
+                        >
+                          {c}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex flex-wrap gap-1 text-[10px]">
+                      {(
+                        [
+                          ['all', '全部'],
+                          ['arch', SCENE_PREFAB_CATEGORY_LABELS.arch],
+                          ['furniture', SCENE_PREFAB_CATEGORY_LABELS.furniture],
+                          ['nature', SCENE_PREFAB_CATEGORY_LABELS.nature],
+                          ['decor', SCENE_PREFAB_CATEGORY_LABELS.decor],
+                          ...(effSource === 'builtin'
+                            ? ([['character', SCENE_PREFAB_CATEGORY_LABELS.character]] as const)
+                            : []),
+                        ] as const
+                      ).map(([catKey, catLbl]) => (
+                        <button
+                          key={catKey}
+                          type="button"
+                          onClick={() => setPrefabCatFilter(catKey)}
+                          className={`rounded border px-1.5 py-0.5 ${
+                            prefabCatFilter === catKey
+                              ? 'border-amber-500/60 bg-amber-500/20 text-amber-200'
+                              : 'border-stone-800 bg-stone-950 text-stone-400 hover:text-stone-200'
+                          }`}
+                        >
+                          {catLbl}
+                        </button>
+                      ))}
+                    </div>
+
+                    {shownPrefabs.length === 0 ? (
+                      <div className="rounded-lg border border-stone-800 bg-stone-950/60 p-3 text-center text-[11px] text-stone-500">
+                        {sourceList.length === 0
+                          ? '正在加载已有 3D 素材列表…'
+                          : '无匹配素材，请尝试更换分类或关键词'}
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {shownPrefabs.map((item) => {
+                          const active =
+                            placementTool?.kind === 'prop' &&
+                            placementTool.gltfUrl === item.gltfUrl;
+                          const itemCol = getBuiltinAssetCollection(
+                            mod,
+                            `builtin:prefab:${item.id}`
+                          );
+                          return (
+                            <div
+                              key={item.id}
+                              className={`group relative flex flex-col overflow-hidden rounded-xl border transition ${
+                                active
+                                  ? 'border-amber-400 bg-amber-500/20 ring-1 ring-amber-400/60'
+                                  : 'border-stone-800 bg-stone-950/90 hover:border-stone-600'
+                              }`}
+                            >
+                              <span
+                                className={`pointer-events-none absolute top-1 left-1 z-10 max-w-[55%] truncate rounded-full border px-1 py-0.2 text-[8px] font-semibold backdrop-blur-xs ${getCollectionBadgeClass(itemCol)}`}
+                              >
+                                {itemCol}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPlacementTool(
+                                    active
+                                      ? null
+                                      : {
+                                          kind: 'prop',
+                                          propKind: 'rock',
+                                          gltfUrl: item.gltfUrl,
+                                          name: item.name,
+                                        }
+                                  )
+                                }
+                                title={`点击启用画笔：${item.name}${item.sourceScene ? ` · 来源: ${item.sourceScene}` : ''}`}
+                                className="flex flex-1 flex-col text-left"
+                              >
+                                <Model3DThumbnail
+                                  url={item.gltfUrl}
+                                  preset={item.category === 'character' ? 'character' : 'prop'}
+                                  className="h-20 w-full rounded-none border-0 border-b border-stone-800/80"
+                                  alt={item.name}
+                                />
+                                <div className="px-1.5 py-1">
+                                  <div
+                                    className={`truncate text-[10px] font-semibold ${
+                                      active ? 'text-amber-200' : 'text-stone-200'
+                                    }`}
+                                  >
+                                    {item.name}
+                                  </div>
+                                  <div className="flex items-center justify-between text-[9px] text-stone-500">
+                                    <span>{SCENE_PREFAB_CATEGORY_LABELS[item.category]}</span>
+                                    {item.count > 1 && <span>×{item.count}</span>}
+                                  </div>
+                                </div>
+                              </button>
+
+                              {/* Quick hover controls: 3D Preview + Stamp at Center */}
+                              <div className="absolute top-1 right-1 flex items-center gap-0.5">
+                                <button
+                                  type="button"
+                                  title={`3D 旋转预览「${item.name}」`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setPreviewPrefab(item);
+                                  }}
+                                  className="rounded bg-black/70 p-1 text-stone-300 opacity-80 backdrop-blur-xs transition hover:bg-sky-500 hover:text-stone-950 group-hover:opacity-100"
+                                >
+                                  <Eye className="h-2.5 w-2.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title={`直接在视口中心放置「${item.name}」`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    addPropAt(
+                                      'rock',
+                                      getViewportPoint(),
+                                      item.gltfUrl,
+                                      item.name,
+                                      degToRad(placementYawDeg)
+                                    );
+                                  }}
+                                  className="rounded bg-black/70 p-1 text-amber-300 opacity-80 backdrop-blur-xs transition hover:bg-amber-500 hover:text-stone-950 group-hover:opacity-100"
+                                >
+                                  <Plus className="h-2.5 w-2.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                        {filteredPrefabs.length > shownPrefabs.length && (
+                          <div className="col-span-2 pt-1 text-center text-[10px] text-stone-500">
+                            还有 {filteredPrefabs.length - shownPrefabs.length} 个素材，请输入关键词过滤显示
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
-            <div className="grid grid-cols-2 gap-1">
-              {PROP_CATALOG.map((item) => {
-                const active =
-                  placementTool?.kind === 'prop' && placementTool.propKind === item.kind;
-                return (
-                  <button
-                    key={item.kind}
-                    onClick={() =>
-                      setPlacementTool(
-                        active ? null : { kind: 'prop', propKind: item.kind }
-                      )
-                    }
-                    className={`rounded border px-2 py-1 text-left text-[11px] transition ${
-                      active
-                        ? 'border-amber-400 bg-amber-500 text-stone-950 font-bold'
-                        : 'border-stone-800 bg-stone-950 text-stone-300 hover:border-stone-600'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
+          </div>
+        )}
+
+        {/* Tab 2: External 3D Model Asset Library */}
+        {leftTab === 'models' && (
+          <ModelAssetLibrary
+            defaultCharacterId={resolvedBrushCharId}
+            onGetViewportPoint={getViewportPoint}
+            onApplyToSelected={handleApplyAssetToSelected}
+            selectedLabel={selectedSummaryLabel}
+          />
+        )}
+
+        {/* Tab 3: Scene Entity Outliner */}
+        {leftTab === 'outliner' && (
+          <div className="flex min-h-0 flex-1 flex-col p-3 text-xs">
+            <div className="mb-1.5 flex items-center justify-between font-semibold text-stone-400">
+              <span>场景实体大纲</span>
+              <span className="text-[10px] text-stone-500">Shift/Ctrl 多选 · 双击聚焦</span>
+            </div>
+            <div className="relative mb-1.5">
+              <Search className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 text-stone-500" />
+              <input
+                value={outlinerQuery}
+                onChange={(e) => setOutlinerQuery(e.target.value)}
+                placeholder="过滤名称、模型或 ID..."
+                className="w-full rounded border border-stone-800 bg-stone-950 py-1 pr-2 pl-6 text-[11px] text-stone-200 placeholder:text-stone-600 focus:border-amber-500 focus:outline-none"
+              />
+            </div>
+            <div className="mb-2 flex flex-wrap gap-1 text-[10px]">
+              {(
+                [
+                  ['all', '全部'],
+                  ['npc', `NPC(${scene.npcs.length})`],
+                  ['chest', `宝箱(${scene.chests.length})`],
+                  ['portal', `传送(${scene.portals.length})`],
+                  ['trigger', `触发(${scene.triggers.length})`],
+                  ['prop', `摆件(${scene.props.length})`],
+                  ...(sceneNodeOverrideEntries.length > 0
+                    ? ([['sceneNode', `已改(${sceneNodeOverrideEntries.length})`]] as const)
+                    : []),
+                  ...(sceneObjects.length > 0
+                    ? ([['sceneObj', `场景原件(${sceneObjects.length})`]] as const)
+                    : []),
+                ] as const
+              ).map(([k, lbl]) => (
+                <button
+                  key={k}
+                  onClick={() => setOutlinerFilter(k)}
+                  className={`rounded border px-1.5 py-0.5 ${
+                    outlinerFilter === k
+                      ? 'border-amber-500/60 bg-amber-500/20 text-amber-200'
+                      : 'border-stone-800 bg-stone-950 text-stone-400 hover:text-stone-200'
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex-1 space-y-1 overflow-y-auto">
+              {outlinerFilter === 'all' && matchQuery('玩家出生点 spawnPoint') && (
+                <button
+                  onClick={(e) => handleSelectClick(e, { kind: 'spawn', id: 'spawnPoint' })}
+                  onDoubleClick={() => {
+                    setSelectedTarget({ kind: 'spawn', id: 'spawnPoint' });
+                    setTimeout(() => rendererRef.current?.focusSelection(), 20);
+                  }}
+                  className={`block w-full truncate rounded px-2 py-1 text-left ${
+                    isTargetSelected({ kind: 'spawn', id: 'spawnPoint' })
+                      ? 'bg-emerald-500/20 text-emerald-200 font-semibold'
+                      : 'text-emerald-300/90 hover:bg-stone-800'
+                  }`}
+                >
+                  [出生点] 玩家出生点 ({scene.spawnPoint.x}, {scene.spawnPoint.z})
+                </button>
+              )}
+
+              {(outlinerFilter === 'all' || outlinerFilter === 'npc') &&
+                scene.npcs.map((n) => {
+                  const label =
+                    n.displayName ||
+                    mod.characters.find((c) => c.id === n.characterId)?.name ||
+                    n.characterId;
+                  if (!matchQuery(`${label} ${n.id} ${n.characterId} ${n.gltfUrl ?? ''}`)) {
+                    return null;
+                  }
+                  const target: SelectedEditorTarget = { kind: 'npc', id: n.id };
+                  return (
+                    <button
+                      key={n.id}
+                      onClick={(e) => handleSelectClick(e, target)}
+                      onDoubleClick={() => {
+                        setSelectedTarget(target);
+                        setTimeout(() => rendererRef.current?.focusSelection(), 20);
+                      }}
+                      className={`block w-full truncate rounded px-2 py-1 text-left ${
+                        isTargetSelected(target)
+                          ? 'bg-amber-500/20 text-amber-200 font-semibold'
+                          : 'text-sky-200/90 hover:bg-stone-800'
+                      }`}
+                    >
+                      [NPC] {label}
+                      {n.gltfUrl ? ' ★模型' : n.embeddedInScene ? ' (烘焙)' : ''}
+                    </button>
+                  );
+                })}
+
+              {(outlinerFilter === 'all' || outlinerFilter === 'chest') &&
+                scene.chests.map((c) => {
+                  if (!matchQuery(`${c.name} ${c.id} ${c.gltfUrl ?? ''}`)) return null;
+                  const target: SelectedEditorTarget = { kind: 'chest', id: c.id };
+                  return (
+                    <button
+                      key={c.id}
+                      onClick={(e) => handleSelectClick(e, target)}
+                      onDoubleClick={() => {
+                        setSelectedTarget(target);
+                        setTimeout(() => rendererRef.current?.focusSelection(), 20);
+                      }}
+                      className={`block w-full truncate rounded px-2 py-1 text-left ${
+                        isTargetSelected(target)
+                          ? 'bg-amber-500/20 text-amber-200 font-semibold'
+                          : 'text-amber-200/90 hover:bg-stone-800'
+                      }`}
+                    >
+                      [宝箱] {c.name}
+                      {c.gltfUrl ? ' ★模型' : c.embeddedInScene ? ' (烘焙)' : ''}
+                    </button>
+                  );
+                })}
+
+              {(outlinerFilter === 'all' || outlinerFilter === 'portal') &&
+                scene.portals.map((p) => {
+                  if (!matchQuery(`${p.label} ${p.id} ${p.targetSceneId}`)) return null;
+                  const target: SelectedEditorTarget = { kind: 'portal', id: p.id };
+                  return (
+                    <button
+                      key={p.id}
+                      onClick={(e) => handleSelectClick(e, target)}
+                      onDoubleClick={() => {
+                        setSelectedTarget(target);
+                        setTimeout(() => rendererRef.current?.focusSelection(), 20);
+                      }}
+                      className={`block w-full truncate rounded px-2 py-1 text-left ${
+                        isTargetSelected(target)
+                          ? 'bg-amber-500/20 text-amber-200 font-semibold'
+                          : 'text-cyan-200/90 hover:bg-stone-800'
+                      }`}
+                    >
+                      [传送] {p.label}
+                    </button>
+                  );
+                })}
+
+              {(outlinerFilter === 'all' || outlinerFilter === 'trigger') &&
+                scene.triggers.map((t) => {
+                  if (!matchQuery(`${t.name} ${t.id} ${t.eventId}`)) return null;
+                  const target: SelectedEditorTarget = { kind: 'trigger', id: t.id };
+                  return (
+                    <button
+                      key={t.id}
+                      onClick={(e) => handleSelectClick(e, target)}
+                      onDoubleClick={() => {
+                        setSelectedTarget(target);
+                        setTimeout(() => rendererRef.current?.focusSelection(), 20);
+                      }}
+                      className={`block w-full truncate rounded px-2 py-1 text-left ${
+                        isTargetSelected(target)
+                          ? 'bg-amber-500/20 text-amber-200 font-semibold'
+                          : 'text-purple-200/90 hover:bg-stone-800'
+                      }`}
+                    >
+                      [触发] {t.name}
+                    </button>
+                  );
+                })}
+
+              {(outlinerFilter === 'all' || outlinerFilter === 'prop') &&
+                scene.props.map((p) => {
+                  if (!matchQuery(`${p.name} ${p.kind} ${p.id} ${p.gltfUrl ?? ''}`)) return null;
+                  const target: SelectedEditorTarget = { kind: 'prop', id: p.id };
+                  return (
+                    <button
+                      key={p.id}
+                      onClick={(e) => handleSelectClick(e, target)}
+                      onDoubleClick={() => {
+                        setSelectedTarget(target);
+                        setTimeout(() => rendererRef.current?.focusSelection(), 20);
+                      }}
+                      className={`block w-full truncate rounded px-2 py-1 text-left ${
+                        isTargetSelected(target)
+                          ? 'bg-amber-500/20 text-amber-200 font-semibold'
+                          : 'text-stone-300 hover:bg-stone-800'
+                      }`}
+                    >
+                      [摆件] {p.name} {p.gltfUrl ? '★外模' : `(${p.kind})`}
+                    </button>
+                  );
+                })}
+
+              {(outlinerFilter === 'all' || outlinerFilter === 'sceneNode') &&
+                sceneNodeOverrideEntries.map(([nodePath, ov]) => {
+                  if (!matchQuery(nodePath)) return null;
+                  const shortName = nodePath.split('/').pop() || nodePath;
+                  const target: SelectedEditorTarget = { kind: 'sceneNode', id: nodePath };
+                  return (
+                    <button
+                      key={nodePath}
+                      onClick={(e) => handleSelectClick(e, target)}
+                      onDoubleClick={() => {
+                        setSelectedTarget(target);
+                        setTimeout(() => rendererRef.current?.focusSelection(), 20);
+                      }}
+                      className={`block w-full truncate rounded px-2 py-1 text-left ${
+                        isTargetSelected(target)
+                          ? 'bg-sky-500/20 text-sky-200 font-semibold'
+                          : 'text-stone-400 hover:bg-stone-800'
+                      }`}
+                    >
+                      [实景] {shortName}
+                      {ov.visible === false ? ' (已隐藏)' : ''}
+                    </button>
+                  );
+                })}
+
+              {outlinerFilter === 'sceneObj' &&
+                sceneObjects
+                  .filter((obj) => matchQuery(`${obj.name} ${obj.nodePath}`))
+                  .slice(0, 200)
+                  .map((obj) => {
+                    const target: SelectedEditorTarget = { kind: 'sceneNode', id: obj.nodePath };
+                    return (
+                      <button
+                        key={obj.nodePath}
+                        onClick={(e) => handleSelectClick(e, target)}
+                        onDoubleClick={() => {
+                          setSelectedTarget(target);
+                          setTimeout(() => rendererRef.current?.focusSelection(), 20);
+                        }}
+                        title={obj.nodePath}
+                        className={`block w-full truncate rounded px-2 py-1 text-left ${
+                          isTargetSelected(target)
+                            ? 'bg-sky-500/20 text-sky-200 font-semibold'
+                            : 'text-stone-300 hover:bg-stone-800'
+                        }`}
+                      >
+                        [{SCENE_PREFAB_CATEGORY_LABELS[obj.category]}] {obj.name}
+                        {!obj.visible ? ' (隐藏)' : ''}
+                      </button>
+                    );
+                  })}
             </div>
           </div>
-        </div>
-
-        {/* Scene Entity Outliner */}
-        <div className="flex min-h-0 flex-1 flex-col p-3 text-xs">
-          <div className="mb-1.5 flex items-center justify-between font-semibold text-stone-400">
-            <span>场景实体大纲</span>
-            <span className="text-[10px] text-stone-500">双击聚焦</span>
-          </div>
-          <div className="relative mb-1.5">
-            <Search className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 text-stone-500" />
-            <input
-              value={outlinerQuery}
-              onChange={(e) => setOutlinerQuery(e.target.value)}
-              placeholder="过滤名称或 ID..."
-              className="w-full rounded border border-stone-800 bg-stone-950 py-1 pr-2 pl-6 text-[11px] text-stone-200 placeholder:text-stone-600 focus:border-amber-500 focus:outline-none"
-            />
-          </div>
-          <div className="mb-2 flex flex-wrap gap-1 text-[10px]">
-            {(
-              [
-                ['all', '全部'],
-                ['npc', `NPC(${scene.npcs.length})`],
-                ['chest', `宝箱(${scene.chests.length})`],
-                ['portal', `传送(${scene.portals.length})`],
-                ['trigger', `触发(${scene.triggers.length})`],
-                ['prop', `摆件(${scene.props.length})`],
-              ] as const
-            ).map(([k, lbl]) => (
-              <button
-                key={k}
-                onClick={() => setOutlinerFilter(k)}
-                className={`rounded border px-1.5 py-0.5 ${
-                  outlinerFilter === k
-                    ? 'border-amber-500/60 bg-amber-500/20 text-amber-200'
-                    : 'border-stone-800 bg-stone-950 text-stone-400 hover:text-stone-200'
-                }`}
-              >
-                {lbl}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex-1 space-y-1 overflow-y-auto">
-            {outlinerFilter === 'all' && matchQuery('玩家出生点 spawnPoint') && (
-              <button
-                onClick={() => setSelectedTarget({ kind: 'spawn', id: 'spawnPoint' })}
-                onDoubleClick={() => {
-                  setSelectedTarget({ kind: 'spawn', id: 'spawnPoint' });
-                  setTimeout(() => rendererRef.current?.focusSelection(), 20);
-                }}
-                className={`block w-full truncate rounded px-2 py-1 text-left ${
-                  isSpawnSelected
-                    ? 'bg-emerald-500/20 text-emerald-200 font-semibold'
-                    : 'text-emerald-300/90 hover:bg-stone-800'
-                }`}
-              >
-                [出生点] 玩家出生点 ({scene.spawnPoint.x}, {scene.spawnPoint.z})
-              </button>
-            )}
-
-            {(outlinerFilter === 'all' || outlinerFilter === 'npc') &&
-              scene.npcs.map((n) => {
-                const label =
-                  n.displayName ||
-                  mod.characters.find((c) => c.id === n.characterId)?.name ||
-                  n.characterId;
-                if (!matchQuery(`${label} ${n.id} ${n.characterId}`)) return null;
-                return (
-                  <button
-                    key={n.id}
-                    onClick={() => setSelectedTarget({ kind: 'npc', id: n.id })}
-                    onDoubleClick={() => {
-                      setSelectedTarget({ kind: 'npc', id: n.id });
-                      setTimeout(() => rendererRef.current?.focusSelection(), 20);
-                    }}
-                    className={`block w-full truncate rounded px-2 py-1 text-left ${
-                      selectedTarget?.kind === 'npc' && selectedTarget.id === n.id
-                        ? 'bg-amber-500/20 text-amber-200'
-                        : 'text-sky-200/90 hover:bg-stone-800'
-                    }`}
-                  >
-                    [NPC] {label}
-                  </button>
-                );
-              })}
-
-            {(outlinerFilter === 'all' || outlinerFilter === 'chest') &&
-              scene.chests.map((c) => {
-                if (!matchQuery(`${c.name} ${c.id}`)) return null;
-                return (
-                  <button
-                    key={c.id}
-                    onClick={() => setSelectedTarget({ kind: 'chest', id: c.id })}
-                    onDoubleClick={() => {
-                      setSelectedTarget({ kind: 'chest', id: c.id });
-                      setTimeout(() => rendererRef.current?.focusSelection(), 20);
-                    }}
-                    className={`block w-full truncate rounded px-2 py-1 text-left ${
-                      selectedTarget?.kind === 'chest' && selectedTarget.id === c.id
-                        ? 'bg-amber-500/20 text-amber-200'
-                        : 'text-amber-200/90 hover:bg-stone-800'
-                    }`}
-                  >
-                    [宝箱] {c.name}
-                  </button>
-                );
-              })}
-
-            {(outlinerFilter === 'all' || outlinerFilter === 'portal') &&
-              scene.portals.map((p) => {
-                if (!matchQuery(`${p.label} ${p.id} ${p.targetSceneId}`)) return null;
-                return (
-                  <button
-                    key={p.id}
-                    onClick={() => setSelectedTarget({ kind: 'portal', id: p.id })}
-                    onDoubleClick={() => {
-                      setSelectedTarget({ kind: 'portal', id: p.id });
-                      setTimeout(() => rendererRef.current?.focusSelection(), 20);
-                    }}
-                    className={`block w-full truncate rounded px-2 py-1 text-left ${
-                      selectedTarget?.kind === 'portal' && selectedTarget.id === p.id
-                        ? 'bg-amber-500/20 text-amber-200'
-                        : 'text-cyan-200/90 hover:bg-stone-800'
-                    }`}
-                  >
-                    [传送] {p.label}
-                  </button>
-                );
-              })}
-
-            {(outlinerFilter === 'all' || outlinerFilter === 'trigger') &&
-              scene.triggers.map((t) => {
-                if (!matchQuery(`${t.name} ${t.id} ${t.eventId}`)) return null;
-                return (
-                  <button
-                    key={t.id}
-                    onClick={() => setSelectedTarget({ kind: 'trigger', id: t.id })}
-                    onDoubleClick={() => {
-                      setSelectedTarget({ kind: 'trigger', id: t.id });
-                      setTimeout(() => rendererRef.current?.focusSelection(), 20);
-                    }}
-                    className={`block w-full truncate rounded px-2 py-1 text-left ${
-                      selectedTarget?.kind === 'trigger' && selectedTarget.id === t.id
-                        ? 'bg-amber-500/20 text-amber-200'
-                        : 'text-purple-200/90 hover:bg-stone-800'
-                    }`}
-                  >
-                    [触发] {t.name}
-                  </button>
-                );
-              })}
-
-            {(outlinerFilter === 'all' || outlinerFilter === 'prop') &&
-              scene.props.map((p) => {
-                if (!matchQuery(`${p.name} ${p.kind} ${p.id}`)) return null;
-                return (
-                  <button
-                    key={p.id}
-                    onClick={() => setSelectedTarget({ kind: 'prop', id: p.id })}
-                    onDoubleClick={() => {
-                      setSelectedTarget({ kind: 'prop', id: p.id });
-                      setTimeout(() => rendererRef.current?.focusSelection(), 20);
-                    }}
-                    className={`block w-full truncate rounded px-2 py-1 text-left ${
-                      selectedTarget?.kind === 'prop' && selectedTarget.id === p.id
-                        ? 'bg-amber-500/20 text-amber-200'
-                        : 'text-stone-400 hover:bg-stone-800'
-                    }`}
-                  >
-                    [摆件] {p.name} ({p.kind})
-                  </button>
-                );
-              })}
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Center 3D Viewport */}
@@ -858,8 +1549,13 @@ export const SceneEditorPanel: React.FC = () => {
             >
               吸附
             </button>
-            {selectedTarget && (
+            {selectedTargets.length > 0 && (
               <>
+                {selectedTargets.length > 1 && (
+                  <span className="flex items-center gap-1 rounded-lg bg-sky-500/20 px-2 py-1 text-[11px] font-bold text-sky-200">
+                    <BoxSelect className="h-3 w-3" /> 已选 {selectedTargets.length}
+                  </span>
+                )}
                 <button
                   onClick={snapSelectedToGround}
                   className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-stone-200 hover:bg-stone-800"
@@ -874,9 +1570,9 @@ export const SceneEditorPanel: React.FC = () => {
                 >
                   <Crosshair className="h-3 w-3" /> 聚焦
                 </button>
-                {selectedTarget.kind !== 'spawn' && (
+                {selectedTargets.some((t) => t.kind !== 'spawn') && (
                   <button
-                    onClick={duplicateSelectedEntity}
+                    onClick={handleDuplicateSelected}
                     className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-stone-200 hover:bg-stone-800"
                     title="复制选中实体 (Ctrl+D)"
                   >
@@ -891,6 +1587,115 @@ export const SceneEditorPanel: React.FC = () => {
               title="显示/隐藏 3D 实体浮标"
             >
               {showLabels ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />} 标签
+            </button>
+            {scene.sceneGltfUrl && (
+              <button
+                onClick={() => setAllowSceneNodes((v) => !v)}
+                className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] ${
+                  allowSceneNodes
+                    ? 'bg-sky-500 font-bold text-stone-950'
+                    : 'text-stone-300 hover:bg-stone-800'
+                }`}
+                title="开启后可直接在 3D 视口中点击编辑场景内的墙体、桌椅、门窗、树木等素材"
+              >
+                <Layers className="h-3 w-3" /> 编辑场景原件
+              </button>
+            )}
+            <button
+              onClick={() => setLeftTab('models')}
+              className="flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25"
+              title="导入并管理外部 GLB / GLTF / FBX / OBJ 3D 模型"
+            >
+              <Upload className="h-3 w-3" /> 导入模型
+            </button>
+          </div>
+
+          {/* Walkable Area & Live Collider Toolbar */}
+          <div className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-xl border border-stone-700 bg-stone-900/90 p-1 text-[11px] backdrop-blur">
+            <button
+              type="button"
+              onClick={() => setShowWalkableOverlay(!showWalkableOverlay)}
+              title="切换显示整个场景的可行走范围（绿=可行走 / 青=手绘可行走 / 红=阻挡）"
+              className={`flex items-center gap-1 rounded-lg px-2 py-1 whitespace-nowrap ${
+                showWalkableOverlay
+                  ? 'bg-emerald-500 font-bold text-stone-950'
+                  : 'text-stone-300 hover:bg-stone-800'
+              }`}
+            >
+              <Footprints className="h-3 w-3" /> 可行走区
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowColliders(!showColliders)}
+              title="切换显示墙体/摆件实时碰撞盒线框"
+              className={`flex items-center gap-1 rounded-lg px-2 py-1 whitespace-nowrap ${
+                showColliders
+                  ? 'bg-orange-500 font-bold text-stone-950'
+                  : 'text-stone-300 hover:bg-stone-800'
+              }`}
+            >
+              <ShieldAlert className="h-3 w-3" /> 碰撞盒
+            </button>
+            <span className="mx-0.5 h-3.5 w-px bg-stone-700" />
+            {(
+              [
+                ['walkable', '涂可走', 'bg-cyan-500 text-stone-950'],
+                ['blocked', '涂阻挡', 'bg-rose-500 text-white'],
+                ['erase', '擦除', 'bg-amber-400 text-stone-950'],
+              ] as const
+            ).map(([mode, lbl, activeCls]) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setWalkablePaintTool(walkablePaintTool === mode ? 'off' : mode)}
+                className={`rounded-lg px-2 py-1 whitespace-nowrap ${
+                  walkablePaintTool === mode
+                    ? `${activeCls} font-bold`
+                    : 'text-stone-300 hover:bg-stone-800'
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+            {walkablePaintTool !== 'off' && (
+              <div className="flex items-center gap-0.5 pl-0.5">
+                {(
+                  [
+                    [1.0, '小'],
+                    [2.0, '中'],
+                    [3.5, '大'],
+                  ] as const
+                ).map(([r, lbl]) => (
+                  <button
+                    key={lbl}
+                    type="button"
+                    onClick={() => setWalkableBrushRadius(r)}
+                    className={`rounded px-1.5 py-0.5 text-[10px] ${
+                      Math.abs(walkableBrushRadius - r) < 0.25
+                        ? 'bg-stone-100 font-bold text-stone-950'
+                        : 'text-stone-400 hover:bg-stone-800'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                const stats = rendererRef.current?.refreshEditorWalkableAndColliders();
+                if (stats) {
+                  pushToast(
+                    `已刷新碰撞与可行走区：障碍 ${stats.obstacles} 个，已打通原位 ${stats.openings} 处，手绘 ${stats.manualCells} 格`,
+                    'info'
+                  );
+                }
+              }}
+              title="立即重新计算全部动态墙体碰撞盒与可行走区域"
+              className="rounded-lg p-1 text-stone-300 hover:bg-stone-800 hover:text-emerald-300"
+            >
+              <RefreshCw className="h-3 w-3" />
             </button>
           </div>
 
@@ -923,11 +1728,27 @@ export const SceneEditorPanel: React.FC = () => {
           </div>
         </div>
 
+        {/* Marquee Box Selection Overlay */}
+        {marqueeRect && (
+          <div
+            data-testid="scene-marquee-box"
+            className="pointer-events-none absolute z-30 border-2 border-sky-400 bg-sky-400/15 shadow-[0_0_12px_rgba(56,189,248,0.35)]"
+            style={{
+              left: Math.min(marqueeRect.x1, marqueeRect.x2),
+              top: Math.min(marqueeRect.y1, marqueeRect.y2),
+              width: Math.abs(marqueeRect.x2 - marqueeRect.x1),
+              height: Math.abs(marqueeRect.y2 - marqueeRect.y1),
+            }}
+          />
+        )}
+
         {/* Clickable Screen-Space Entity Label Badges */}
         {showLabels &&
           screenLabels.map((lbl) => {
-            const [kind, id] = lbl.id.split(':');
-            const isSel = selectedTarget?.kind === kind && selectedTarget?.id === id;
+            const colonIdx = lbl.id.indexOf(':');
+            const kind = colonIdx >= 0 ? lbl.id.slice(0, colonIdx) : '';
+            const id = colonIdx >= 0 ? lbl.id.slice(colonIdx + 1) : '';
+            const isSel = Boolean(kind && id && isTargetSelected({ kind: kind as never, id }));
             const tone =
               lbl.kind === 'npc'
                 ? 'border-sky-500/60 bg-sky-950/85 text-sky-200'
@@ -937,13 +1758,15 @@ export const SceneEditorPanel: React.FC = () => {
                     ? 'border-cyan-500/60 bg-cyan-950/85 text-cyan-200'
                     : lbl.kind === 'trigger'
                       ? 'border-purple-500/60 bg-purple-950/85 text-purple-200'
-                      : 'border-emerald-500/60 bg-emerald-950/85 text-emerald-200';
+                      : lbl.kind === 'prop'
+                        ? 'border-stone-500/60 bg-stone-900/85 text-stone-200'
+                        : 'border-emerald-500/60 bg-emerald-950/85 text-emerald-200';
             return (
               <button
                 key={lbl.id}
-                onClick={() => {
+                onClick={(e) => {
                   if (kind && id) {
-                    setSelectedTarget({ kind: kind as never, id });
+                    handleSelectClick(e, { kind: kind as never, id });
                   }
                 }}
                 style={{ left: lbl.x, top: lbl.y }}
@@ -956,17 +1779,88 @@ export const SceneEditorPanel: React.FC = () => {
             );
           })}
 
+        {walkablePaintTool !== 'off' && (
+          <div className="pointer-events-auto absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-full border border-emerald-400/80 bg-stone-950/95 px-4 py-1.5 text-xs text-stone-100 shadow-xl backdrop-blur">
+            <span className="flex items-center gap-1.5 font-bold text-emerald-300">
+              <Footprints className="h-3.5 w-3.5" />
+              可行走区编辑：
+              {walkablePaintTool === 'walkable'
+                ? '涂抹可行走 (青色)'
+                : walkablePaintTool === 'blocked'
+                  ? '涂抹阻挡 (红色)'
+                  : '橡皮擦 (恢复默认)'}
+            </span>
+            <span className="text-[11px] text-stone-400">
+              左键拖拽涂抹 · 已手绘 {walkableCellsCount} 格
+            </span>
+            <div className="flex items-center gap-1">
+              {[1.0, 2.0, 3.5].map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setWalkableBrushRadius(r)}
+                  className={`rounded-full px-2 py-0.5 text-[10px] ${
+                    Math.abs(walkableBrushRadius - r) < 0.25
+                      ? 'bg-emerald-400 font-bold text-stone-950'
+                      : 'bg-stone-800 text-stone-300 hover:bg-stone-700'
+                  }`}
+                >
+                  半径 {r}m
+                </button>
+              ))}
+            </div>
+            {walkableCellsCount > 0 && (
+              <button
+                type="button"
+                onClick={clearWalkableEdits}
+                className="flex items-center gap-1 rounded-full bg-rose-950/80 px-2.5 py-0.5 text-[11px] text-rose-200 hover:bg-rose-900"
+              >
+                <Eraser className="h-3 w-3" /> 清空手绘
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setWalkablePaintTool('off')}
+              className="rounded-full bg-stone-800 px-2.5 py-0.5 text-[11px] text-stone-200 hover:bg-stone-700"
+            >
+              Esc 退出
+            </button>
+          </div>
+        )}
+
         {placementTool && (
-          <div className="pointer-events-auto absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-3 rounded-full border border-amber-400 bg-amber-500/95 px-4 py-1.5 text-xs font-bold text-stone-950 shadow-xl">
+          <div className="pointer-events-auto absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-full border border-amber-400 bg-amber-500/95 px-4 py-1.5 text-xs font-bold text-stone-950 shadow-xl">
             <span>
-              左键点击地面放置【{describePlacementTool(placementTool)}】
-              {continuousPlace ? '（连续模式）' : ''} · 右键或 Esc 取消
+              摆放【{describePlacementTool(placementTool)}】
+              {continuousPlace ? '（连续）' : ''} · 朝向 {placementYawDeg}°
             </span>
             <button
-              onClick={() => setPlacementTool(null)}
+              type="button"
+              onClick={() =>
+                setPlacementYawDeg((prev) => {
+                  const next = (prev + 45) % 360;
+                  rendererRef.current?.setEditorPlacementRotationY(degToRad(next));
+                  return next;
+                })
+              }
+              title="旋转预览模型朝向（快捷键 Q / E 或 [ / ]）"
+              className="flex items-center gap-1 rounded-full bg-stone-950/20 px-2 py-0.5 text-[11px] hover:bg-stone-950/35"
+            >
+              <RotateCw className="h-3 w-3" /> +45°
+            </button>
+            <button
+              type="button"
+              onClick={placeAtViewportCenter}
               className="rounded-full bg-stone-950/20 px-2 py-0.5 text-[11px] hover:bg-stone-950/35"
             >
-              退出画笔
+              放视口中心
+            </button>
+            <button
+              type="button"
+              onClick={() => setPlacementTool(null)}
+              className="rounded-full bg-stone-950/25 px-2 py-0.5 text-[11px] hover:bg-stone-950/40"
+            >
+              Esc 退出
             </button>
           </div>
         )}
@@ -976,7 +1870,161 @@ export const SceneEditorPanel: React.FC = () => {
 
       {/* Right Full Property Inspector */}
       <div className="w-80 shrink-0 overflow-y-auto border-l border-stone-800 bg-stone-900/95 p-4 text-xs">
-        {selectedTarget ? (
+        {isMultiSelected ? (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between border-b border-stone-800 pb-2">
+              <span className="flex items-center gap-1.5 font-bold text-sky-200">
+                <BoxSelect className="h-4 w-4" />
+                已多选 {selectedTargets.length} 个对象
+              </span>
+              <button
+                type="button"
+                onClick={clearSelection}
+                className="rounded border border-stone-700 bg-stone-950 px-2 py-0.5 text-[11px] text-stone-300 hover:border-amber-500"
+              >
+                清空
+              </button>
+            </div>
+
+            <div className="rounded-lg border border-sky-700/40 bg-sky-950/30 p-2.5 text-[11px] text-sky-200">
+              可在 3D 视口中直接拖拽群体坐标轴同步移动 / 旋转 / 缩放，或使用下方批量微调与操作。
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={snapSelectedToGround}
+                className="flex items-center justify-center gap-1 rounded-lg border border-stone-700 bg-stone-950 py-1.5 text-stone-200 hover:border-amber-500"
+              >
+                <ArrowDownToLine className="h-3.5 w-3.5" /> 批量贴地
+              </button>
+              <button
+                type="button"
+                onClick={() => rendererRef.current?.focusSelection()}
+                className="flex items-center justify-center gap-1 rounded-lg border border-stone-700 bg-stone-950 py-1.5 text-stone-200 hover:border-amber-500"
+              >
+                <Crosshair className="h-3.5 w-3.5" /> 聚焦群体 (F)
+              </button>
+              {selectedTargets.some((t) => t.kind !== 'spawn') && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleDuplicateSelected}
+                    className="flex items-center justify-center gap-1 rounded-lg border border-amber-600/50 bg-amber-950/40 py-1.5 text-amber-200 hover:bg-amber-900/50"
+                  >
+                    <Copy className="h-3.5 w-3.5" /> 批量复制 (Ctrl+D)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={deleteSelectedEntity}
+                    className="flex items-center justify-center gap-1 rounded-lg bg-red-950/70 py-1.5 text-red-200 hover:bg-red-900"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> 删除 / 隐藏 (Del)
+                  </button>
+                </>
+              )}
+            </div>
+
+            <div className="space-y-2 rounded-lg border border-stone-800 bg-stone-950/75 p-2.5">
+              <div className="font-semibold text-amber-200">群体世界坐标位移 (m)</div>
+              <div className="grid grid-cols-3 gap-1 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => handleNudgeSelected({ x: -1, y: 0, z: 0 })}
+                  className="rounded border border-stone-700 bg-stone-900 py-1 text-stone-200 hover:border-amber-500"
+                >
+                  X -1
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleNudgeSelected({ x: 0, y: 0.5, z: 0 })}
+                  className="rounded border border-stone-700 bg-stone-900 py-1 text-stone-200 hover:border-amber-500"
+                >
+                  Y +0.5
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleNudgeSelected({ x: 0, y: 0, z: -1 })}
+                  className="rounded border border-stone-700 bg-stone-900 py-1 text-stone-200 hover:border-amber-500"
+                >
+                  Z -1
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleNudgeSelected({ x: 1, y: 0, z: 0 })}
+                  className="rounded border border-stone-700 bg-stone-900 py-1 text-stone-200 hover:border-amber-500"
+                >
+                  X +1
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleNudgeSelected({ x: 0, y: -0.5, z: 0 })}
+                  className="rounded border border-stone-700 bg-stone-900 py-1 text-stone-200 hover:border-amber-500"
+                >
+                  Y -0.5
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleNudgeSelected({ x: 0, y: 0, z: 1 })}
+                  className="rounded border border-stone-700 bg-stone-900 py-1 text-stone-200 hover:border-amber-500"
+                >
+                  Z +1
+                </button>
+              </div>
+              <Vec3Fields
+                label="自定义位移 ΔX / ΔY / ΔZ"
+                val={customNudge}
+                step={0.5}
+                onChange={setCustomNudge}
+              />
+              <button
+                type="button"
+                onClick={() => handleNudgeSelected(customNudge)}
+                className="w-full rounded-lg border border-amber-500/50 bg-amber-500/20 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/30"
+              >
+                应用位移 ({customNudge.x}, {customNudge.y}, {customNudge.z})
+              </button>
+            </div>
+
+            <div className="space-y-1">
+              <div className="text-[11px] font-semibold text-stone-400">
+                选中清单（点击单选 · × 移出）
+              </div>
+              <div className="max-h-72 space-y-1 overflow-y-auto rounded-lg border border-stone-800 bg-stone-950/70 p-1.5">
+                {selectedTargets.map((t) => {
+                  const key = editorTargetKey(t);
+                  const info = describeTarget(t);
+                  return (
+                    <div
+                      key={key}
+                      className="flex items-center justify-between gap-1 rounded px-1.5 py-1 hover:bg-stone-800/80"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setSelectedTarget(t)}
+                        className="min-w-0 flex-1 truncate text-left text-[11px] text-stone-200"
+                        title={t.id}
+                      >
+                        <span className="mr-1 rounded bg-stone-800 px-1 py-0.5 text-[10px] text-sky-300">
+                          {info.tag}
+                        </span>
+                        {info.label}
+                      </button>
+                      <button
+                        type="button"
+                        title="移出多选"
+                        onClick={() => toggleSelectedTarget(t)}
+                        className="rounded p-0.5 text-stone-500 hover:bg-stone-700 hover:text-stone-100"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        ) : selectedTarget ? (
           <div className="space-y-3">
             <div className="flex items-center justify-between border-b border-stone-800 pb-2">
               <span className="flex items-center gap-1.5 font-bold text-amber-200">
@@ -984,13 +2032,15 @@ export const SceneEditorPanel: React.FC = () => {
                 属性 ({selectedTarget.kind})
               </span>
               <div className="flex items-center gap-1">
-                <button
-                  onClick={snapSelectedToGround}
-                  title="贴合地面"
-                  className="rounded border border-stone-700 bg-stone-950 p-1 text-stone-300 hover:border-amber-500"
-                >
-                  <ArrowDownToLine className="h-3.5 w-3.5" />
-                </button>
+                {selectedTarget.kind !== 'sceneNode' && (
+                  <button
+                    onClick={snapSelectedToGround}
+                    title="贴合地面"
+                    className="rounded border border-stone-700 bg-stone-950 p-1 text-stone-300 hover:border-amber-500"
+                  >
+                    <ArrowDownToLine className="h-3.5 w-3.5" />
+                  </button>
+                )}
                 <button
                   onClick={() => rendererRef.current?.focusSelection()}
                   title="聚焦 (F)"
@@ -1001,7 +2051,7 @@ export const SceneEditorPanel: React.FC = () => {
                 {selectedTarget.kind !== 'spawn' && (
                   <>
                     <button
-                      onClick={duplicateSelectedEntity}
+                      onClick={handleDuplicateSelected}
                       title="复制 (Ctrl+D)"
                       className="rounded border border-stone-700 bg-stone-950 p-1 text-stone-300 hover:border-amber-500"
                     >
@@ -1009,9 +2059,11 @@ export const SceneEditorPanel: React.FC = () => {
                     </button>
                     <button
                       onClick={deleteSelectedEntity}
+                      title={selectedTarget.kind === 'sceneNode' ? '隐藏该实景物体' : '删除实体'}
                       className="flex items-center gap-1 rounded bg-red-950/70 px-2 py-1 text-red-300 hover:bg-red-900"
                     >
-                      <Trash2 className="h-3.5 w-3.5" /> 删除
+                      <Trash2 className="h-3.5 w-3.5" />{' '}
+                      {selectedTarget.kind === 'sceneNode' ? '隐藏' : '删除'}
                     </button>
                   </>
                 )}
@@ -1034,41 +2086,20 @@ export const SceneEditorPanel: React.FC = () => {
                     className="inp"
                   />
                 </Field>
-                <Field label="类型">
-                  <select
-                    value={selectedProp.kind}
-                    onChange={(e) =>
-                      mutateMod((d) => {
-                        const p = d.scenes
-                          .find((s) => s.id === scene.id)
-                          ?.props.find((x) => x.id === selectedProp.id);
-                        if (p) p.kind = e.target.value as PropKind;
-                      })
-                    }
-                    className="inp"
-                  >
-                    {PROP_CATALOG.map((k) => (
-                      <option key={k.kind} value={k.kind}>
-                        {k.label} ({k.kind})
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label="自定义 glTF URL（可选）">
-                  <input
-                    value={selectedProp.gltfUrl ?? ''}
-                    placeholder="/assets/.../model.glb"
-                    onChange={(e) =>
-                      mutateMod((d) => {
-                        const p = d.scenes
-                          .find((s) => s.id === scene.id)
-                          ?.props.find((x) => x.id === selectedProp.id);
-                        if (p) p.gltfUrl = e.target.value || undefined;
-                      })
-                    }
-                    className="inp"
-                  />
-                </Field>
+                <ModelSelectorField
+                  label="3D 素材模型 (内置#node / 本地导入 / URL)"
+                  value={selectedProp.gltfUrl ?? ''}
+                  category="prop"
+                  placeholder="/assets/... 或 assets/models/...glb"
+                  onChange={(url) =>
+                    mutateMod((d) => {
+                      const p = d.scenes
+                        .find((s) => s.id === scene.id)
+                        ?.props.find((x) => x.id === selectedProp.id);
+                      if (p) p.gltfUrl = url || undefined;
+                    })
+                  }
+                />
                 <Field label="染色 Tint（可选）">
                   <div className="flex items-center gap-2">
                     <input
@@ -1149,23 +2180,85 @@ export const SceneEditorPanel: React.FC = () => {
                     })
                   }
                 />
-                <Vec3Fields
-                  label="缩放"
-                  val={selectedProp.scale}
-                  onChange={(v) =>
-                    mutateMod((d) => {
-                      const p = d.scenes
-                        .find((s) => s.id === scene.id)
-                        ?.props.find((x) => x.id === selectedProp.id);
-                      if (p) p.scale = v;
-                    })
-                  }
-                />
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] text-stone-400">缩放 (X / Y / Z)</span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setUniformPropScale((v) => !v)}
+                        className={`flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[10px] ${
+                          uniformPropScale
+                            ? 'border-amber-500/60 bg-amber-500/20 text-amber-200'
+                            : 'border-stone-700 bg-stone-950 text-stone-400'
+                        }`}
+                        title="锁定等比缩放"
+                      >
+                        {uniformPropScale ? <Lock className="h-2.5 w-2.5" /> : <Unlock className="h-2.5 w-2.5" />}
+                        等比
+                      </button>
+                      <button
+                        type="button"
+                        onClick={normalizeSelectedPropScale}
+                        className="rounded border border-sky-700/50 bg-sky-950/50 px-1.5 py-0.5 text-[10px] text-sky-200 hover:bg-sky-900/50"
+                        title="按外包围盒自动缩放到约 2m 标准尺寸"
+                      >
+                        适配2m
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          mutateMod((d) => {
+                            const p = d.scenes
+                              .find((s) => s.id === scene.id)
+                              ?.props.find((x) => x.id === selectedProp.id);
+                            if (p) {
+                              p.rotation = { x: 0, y: 0, z: 0 };
+                              p.scale = { x: 1, y: 1, z: 1 };
+                            }
+                          })
+                        }
+                        className="rounded border border-stone-700 bg-stone-950 p-0.5 text-stone-400 hover:text-white"
+                        title="重置旋转与缩放"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                  <Vec3Fields
+                    hideLabel
+                    label="缩放"
+                    step={0.1}
+                    uniformLock={uniformPropScale}
+                    val={selectedProp.scale}
+                    onChange={(v) =>
+                      mutateMod((d) => {
+                        const p = d.scenes
+                          .find((s) => s.id === scene.id)
+                          ?.props.find((x) => x.id === selectedProp.id);
+                        if (p) p.scale = v;
+                      })
+                    }
+                  />
+                </div>
               </>
             )}
 
             {selectedNpc && (
               <>
+                {(selectedNpc.embeddedInScene || selectedNpc.targetNodePaths?.length) && (
+                  <div className="space-y-1.5 rounded-lg border border-sky-700/40 bg-sky-950/30 p-2 text-[11px] text-sky-200">
+                    <div>当前 NPC 关联实景 GLB 内置网格，移动或缩放将同步作用于场景中的模型。</div>
+                    <button
+                      type="button"
+                      onClick={() => detachBakedEntity('npc', selectedNpc.id)}
+                      className="flex w-full items-center justify-center gap-1 rounded border border-sky-500/40 bg-sky-500/15 py-1 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25"
+                    >
+                      <Unlink className="h-3 w-3" /> 脱离烘焙网格（转为可替换独立实体）
+                    </button>
+                  </div>
+                )}
+
                 {selectedNpcCharacter && (
                   <div className="flex items-center gap-2.5 rounded-xl border border-stone-800 bg-stone-950/70 p-2">
                     <img
@@ -1314,6 +2407,22 @@ export const SceneEditorPanel: React.FC = () => {
                   />
                 </Field>
 
+                <ModelSelectorField
+                  label="NPC 模型覆盖 (gltfUrl，可选)"
+                  value={selectedNpc.gltfUrl ?? ''}
+                  category="character"
+                  builtinKind="character"
+                  placeholder="留空则使用角色库模型或场景内置网格"
+                  onChange={(url) =>
+                    mutateMod((d) => {
+                      const n = d.scenes
+                        .find((s) => s.id === scene.id)
+                        ?.npcs.find((x) => x.id === selectedNpc.id);
+                      if (n) n.gltfUrl = url || undefined;
+                    })
+                  }
+                />
+
                 <Vec3Fields
                   label="位置"
                   val={selectedNpc.position}
@@ -1322,7 +2431,32 @@ export const SceneEditorPanel: React.FC = () => {
                       const n = d.scenes
                         .find((s) => s.id === scene.id)
                         ?.npcs.find((x) => x.id === selectedNpc.id);
-                      if (n) n.position = v;
+                      if (n) {
+                        if (n.embeddedInScene && !n.bakedOrigin) {
+                          n.bakedOrigin = { ...n.position, rotY: n.rotY };
+                        }
+                        n.position = v;
+                      }
+                    })
+                  }
+                />
+
+                <Vec3Fields
+                  label="缩放"
+                  step={0.1}
+                  uniformLock
+                  val={selectedNpc.scale ?? { x: 1, y: 1, z: 1 }}
+                  onChange={(v) =>
+                    mutateMod((d) => {
+                      const n = d.scenes
+                        .find((s) => s.id === scene.id)
+                        ?.npcs.find((x) => x.id === selectedNpc.id);
+                      if (n) {
+                        if (n.embeddedInScene && !n.bakedOrigin) {
+                          n.bakedOrigin = { ...n.position, rotY: n.rotY };
+                        }
+                        n.scale = v;
+                      }
                     })
                   }
                 />
@@ -1339,7 +2473,12 @@ export const SceneEditorPanel: React.FC = () => {
                           const n = d.scenes
                             .find((s) => s.id === scene.id)
                             ?.npcs.find((x) => x.id === selectedNpc.id);
-                          if (n) n.rotY = degToRad(Number(e.target.value));
+                          if (n) {
+                            if (n.embeddedInScene && !n.bakedOrigin) {
+                              n.bakedOrigin = { ...n.position, rotY: n.rotY };
+                            }
+                            n.rotY = degToRad(Number(e.target.value));
+                          }
                         })
                       }
                       className="w-full accent-amber-400"
@@ -1386,6 +2525,18 @@ export const SceneEditorPanel: React.FC = () => {
 
             {selectedChest && (
               <>
+                {(selectedChest.embeddedInScene || selectedChest.targetNodePaths?.length) && (
+                  <div className="space-y-1.5 rounded-lg border border-amber-700/40 bg-amber-950/30 p-2 text-[11px] text-amber-200">
+                    <div>当前宝箱关联实景 GLB 内置网格，移动/旋转/缩放将同步作用于场景模型。</div>
+                    <button
+                      type="button"
+                      onClick={() => detachBakedEntity('chest', selectedChest.id)}
+                      className="flex w-full items-center justify-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25"
+                    >
+                      <Unlink className="h-3 w-3" /> 脱离烘焙网格（转为独立宝箱模型）
+                    </button>
+                  </div>
+                )}
                 <Field label="宝箱名称">
                   <input
                     value={selectedChest.name}
@@ -1400,6 +2551,20 @@ export const SceneEditorPanel: React.FC = () => {
                     className="inp"
                   />
                 </Field>
+                <ModelSelectorField
+                  label="自定义宝箱模型 (gltfUrl，可选)"
+                  value={selectedChest.gltfUrl ?? ''}
+                  category="chest"
+                  placeholder="留空使用默认宝箱/内置网格"
+                  onChange={(url) =>
+                    mutateMod((d) => {
+                      const c = d.scenes
+                        .find((s) => s.id === scene.id)
+                        ?.chests.find((x) => x.id === selectedChest.id);
+                      if (c) c.gltfUrl = url || undefined;
+                    })
+                  }
+                />
                 <Vec3Fields
                   label="位置"
                   val={selectedChest.position}
@@ -1408,7 +2573,31 @@ export const SceneEditorPanel: React.FC = () => {
                       const c = d.scenes
                         .find((s) => s.id === scene.id)
                         ?.chests.find((x) => x.id === selectedChest.id);
-                      if (c) c.position = v;
+                      if (c) {
+                        if (c.embeddedInScene && !c.bakedOrigin) {
+                          c.bakedOrigin = { ...c.position, rotY: c.rotY };
+                        }
+                        c.position = v;
+                      }
+                    })
+                  }
+                />
+                <Vec3Fields
+                  label="缩放"
+                  step={0.1}
+                  uniformLock
+                  val={selectedChest.scale ?? { x: 1, y: 1, z: 1 }}
+                  onChange={(v) =>
+                    mutateMod((d) => {
+                      const c = d.scenes
+                        .find((s) => s.id === scene.id)
+                        ?.chests.find((x) => x.id === selectedChest.id);
+                      if (c) {
+                        if (c.embeddedInScene && !c.bakedOrigin) {
+                          c.bakedOrigin = { ...c.position, rotY: c.rotY };
+                        }
+                        c.scale = v;
+                      }
                     })
                   }
                 />
@@ -1424,7 +2613,12 @@ export const SceneEditorPanel: React.FC = () => {
                           const c = d.scenes
                             .find((s) => s.id === scene.id)
                             ?.chests.find((x) => x.id === selectedChest.id);
-                          if (c) c.rotY = degToRad(Number(e.target.value));
+                          if (c) {
+                            if (c.embeddedInScene && !c.bakedOrigin) {
+                              c.bakedOrigin = { ...c.position, rotY: c.rotY };
+                            }
+                            c.rotY = degToRad(Number(e.target.value));
+                          }
                         })
                       }
                       className="w-full accent-amber-400"
@@ -1855,6 +3049,99 @@ export const SceneEditorPanel: React.FC = () => {
               </>
             )}
 
+            {selectedSceneNodePath && (
+              <>
+                <div className="space-y-1.5 rounded-lg border border-sky-700/40 bg-sky-950/30 p-2.5 text-[11px] text-sky-200">
+                  <div className="font-semibold">实景物体节点 (GLB Node)</div>
+                  <div className="break-all font-mono text-[10px] text-sky-300">
+                    {selectedSceneNodePath}
+                  </div>
+                  <div className="text-[10px] text-emerald-300/90">
+                    移动、旋转、缩放或隐藏墙体/障碍物时，碰撞盒与可行走范围会实时同步更新。
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedSceneNodePath.includes('/') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const parent = selectedSceneNodePath.split('/').slice(0, -1).join('/');
+                          if (parent) setSelectedTarget({ kind: 'sceneNode', id: parent });
+                        }}
+                        className="rounded border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] text-sky-200 hover:bg-sky-500/25"
+                      >
+                        选中父级节点
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleDuplicateSelected}
+                      className="flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] text-amber-200 hover:bg-amber-500/25"
+                    >
+                      <Copy className="h-2.5 w-2.5" /> 复制为独立摆件 (Ctrl+D)
+                    </button>
+                  </div>
+                </div>
+
+                {(() => {
+                  const pos =
+                    selectedSceneNodeOverride?.position ??
+                    selectedSceneNodeLiveTransform?.position ?? { x: 0, y: 0, z: 0 };
+                  const rot =
+                    selectedSceneNodeOverride?.rotation ??
+                    selectedSceneNodeLiveTransform?.rotation ?? { x: 0, y: 0, z: 0 };
+                  const scale =
+                    selectedSceneNodeOverride?.scale ??
+                    selectedSceneNodeLiveTransform?.scale ?? { x: 1, y: 1, z: 1 };
+                  const visible = selectedSceneNodeOverride?.visible ?? true;
+                  return (
+                    <>
+                      <Vec3Fields
+                        label="局部位置"
+                        val={pos}
+                        onChange={(v) => updateSceneNodeOverride(selectedSceneNodePath, { position: v })}
+                      />
+                      <Vec3Fields
+                        label="旋转 (度)"
+                        step={5}
+                        val={{ x: radToDeg(rot.x), y: radToDeg(rot.y), z: radToDeg(rot.z) }}
+                        onChange={(v) =>
+                          updateSceneNodeOverride(selectedSceneNodePath, {
+                            rotation: { x: degToRad(v.x), y: degToRad(v.y), z: degToRad(v.z) },
+                          })
+                        }
+                      />
+                      <Vec3Fields
+                        label="缩放"
+                        step={0.1}
+                        val={scale}
+                        onChange={(v) => updateSceneNodeOverride(selectedSceneNodePath, { scale: v })}
+                      />
+                      <label className="flex items-center gap-2 text-stone-300">
+                        <input
+                          type="checkbox"
+                          checked={visible}
+                          onChange={(e) =>
+                            updateSceneNodeOverride(selectedSceneNodePath, {
+                              visible: e.target.checked,
+                            })
+                          }
+                          className="accent-sky-400"
+                        />
+                        在场景中显示此物体
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => resetSceneNodeOverride(selectedSceneNodePath)}
+                        className="flex w-full items-center justify-center gap-1 rounded-lg border border-stone-700 bg-stone-950 py-1.5 text-[11px] text-stone-300 hover:border-amber-500 hover:text-amber-200"
+                      >
+                        <RotateCcw className="h-3 w-3" /> 恢复场景原位与初始显隐
+                      </button>
+                    </>
+                  );
+                })()}
+              </>
+            )}
+
             {isSpawnSelected && (
               <>
                 <div className="rounded-lg border border-emerald-700/40 bg-emerald-950/30 p-2.5 text-[11px] text-emerald-200">
@@ -2039,19 +3326,29 @@ export const SceneEditorPanel: React.FC = () => {
               </Field>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <Field label="背景音乐">
-                <input
-                  value={scene.bgmId}
-                  onChange={(e) =>
-                    mutateMod((d) => {
-                      const s = d.scenes.find((x) => x.id === scene.id);
-                      if (s) s.bgmId = e.target.value;
-                    })
-                  }
-                  className="inp"
-                />
-              </Field>
+            <AudioAssetField
+              label="进入场景背景音乐 (bgmId)"
+              kind="bgm"
+              value={scene.bgmId}
+              onChange={(val) =>
+                mutateMod((d) => {
+                  const s = d.scenes.find((x) => x.id === scene.id);
+                  if (s) s.bgmId = val;
+                })
+              }
+            />
+            <AudioAssetField
+              label="离开场景背景音乐 (outMusicId，可选)"
+              kind="bgm"
+              value={scene.outMusicId ?? ''}
+              onChange={(val) =>
+                mutateMod((d) => {
+                  const s = d.scenes.find((x) => x.id === scene.id);
+                  if (s) s.outMusicId = val || undefined;
+                })
+              }
+            />
+            <div className="grid grid-cols-3 gap-2">
               <Field label="地面边长 (m)">
                 <input
                   type="number"
@@ -2065,21 +3362,56 @@ export const SceneEditorPanel: React.FC = () => {
                   className="inp"
                 />
               </Field>
+              <Field label="环境光颜色">
+                <input
+                  type="color"
+                  value={scene.ambientColor || '#b7c9d8'}
+                  onChange={(e) =>
+                    mutateMod((d) => {
+                      const s = d.scenes.find((x) => x.id === scene.id);
+                      if (s) s.ambientColor = e.target.value;
+                    })
+                  }
+                  className="h-7 w-full rounded border border-stone-700 bg-stone-950"
+                />
+              </Field>
+              <Field label="雾效颜色">
+                <input
+                  type="color"
+                  value={scene.fogColor || '#1a232e'}
+                  onChange={(e) =>
+                    mutateMod((d) => {
+                      const s = d.scenes.find((x) => x.id === scene.id);
+                      if (s) s.fogColor = e.target.value;
+                    })
+                  }
+                  className="h-7 w-full rounded border border-stone-700 bg-stone-950"
+                />
+              </Field>
             </div>
 
-            <Field label="实景 glTF URL（可选）">
-              <input
-                value={scene.sceneGltfUrl ?? ''}
-                placeholder="留空则使用程序化武侠地形"
-                onChange={(e) =>
-                  mutateMod((d) => {
-                    const s = d.scenes.find((x) => x.id === scene.id);
-                    if (s) s.sceneGltfUrl = e.target.value || undefined;
-                  })
-                }
-                className="inp"
-              />
-            </Field>
+            <ModelSelectorField
+              label="实景 3D 模型（内置/导入 .glb/.gltf/.fbx/.obj）"
+              value={scene.sceneGltfUrl ?? ''}
+              category="scene"
+              builtinKind="scene"
+              placeholder="留空则使用程序化武侠地形"
+              onChange={(url) =>
+                mutateMod((d) => {
+                  const s = d.scenes.find((x) => x.id === scene.id);
+                  if (s) s.sceneGltfUrl = url || undefined;
+                })
+              }
+              onSelectSceneWithMeta={(gltfUrl, metaUrl) =>
+                mutateMod((d) => {
+                  const s = d.scenes.find((x) => x.id === scene.id);
+                  if (s) {
+                    s.sceneGltfUrl = gltfUrl;
+                    s.sceneMetaUrl = metaUrl;
+                  }
+                })
+              }
+            />
             <Field label="实景 Meta JSON URL（可选）">
               <input
                 value={scene.sceneMetaUrl ?? ''}
@@ -2093,6 +3425,116 @@ export const SceneEditorPanel: React.FC = () => {
                 className="inp"
               />
             </Field>
+
+            {/* Scene Walkable Area & Live Colliders Settings */}
+            <div className="space-y-2 rounded-lg border border-emerald-800/60 bg-stone-950/80 p-2.5">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1 font-semibold text-emerald-300">
+                  <Footprints className="h-3.5 w-3.5" /> 场景可行走范围与碰撞体
+                </span>
+                <span className="text-[10px] text-stone-400">手绘 {walkableCellsCount} 格</span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setShowWalkableOverlay(!showWalkableOverlay)}
+                  className={`rounded border py-1 ${
+                    showWalkableOverlay
+                      ? 'border-emerald-400 bg-emerald-500/20 font-semibold text-emerald-200'
+                      : 'border-stone-700 bg-stone-900 text-stone-300 hover:border-emerald-500/50'
+                  }`}
+                >
+                  {showWalkableOverlay ? '隐藏可行走区' : '显示可行走区'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowColliders(!showColliders)}
+                  className={`rounded border py-1 ${
+                    showColliders
+                      ? 'border-orange-400 bg-orange-500/20 font-semibold text-orange-200'
+                      : 'border-stone-700 bg-stone-900 text-stone-300 hover:border-orange-500/50'
+                  }`}
+                >
+                  {showColliders ? '隐藏碰撞盒' : '显示碰撞盒'}
+                </button>
+              </div>
+              <label className="flex items-center gap-2 text-[11px] text-stone-300">
+                <input
+                  type="checkbox"
+                  checked={walkableAutoObstacles}
+                  onChange={(e) => setWalkableAutoObstacles(e.target.checked)}
+                  className="accent-emerald-400"
+                />
+                移动墙体/摆件时实时更新碰撞盒与可行走区
+              </label>
+              <div className="grid grid-cols-4 gap-1 text-[10px]">
+                {(
+                  [
+                    ['off', '关闭'],
+                    ['walkable', '涂可走'],
+                    ['blocked', '涂阻挡'],
+                    ['erase', '擦除'],
+                  ] as const
+                ).map(([m, lbl]) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setWalkablePaintTool(m)}
+                    className={`rounded border py-1 ${
+                      walkablePaintTool === m
+                        ? 'border-emerald-400 bg-emerald-500 font-bold text-stone-950'
+                        : 'border-stone-700 bg-stone-900 text-stone-300 hover:border-emerald-500/50'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center justify-between gap-1.5 text-[10px]">
+                <span className="text-stone-400">画笔半径</span>
+                <div className="flex gap-1">
+                  {[1.0, 2.0, 3.5].map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setWalkableBrushRadius(r)}
+                      className={`rounded border px-2 py-0.5 ${
+                        Math.abs(walkableBrushRadius - r) < 0.25
+                          ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                          : 'border-stone-700 bg-stone-900 text-stone-400'
+                      }`}
+                    >
+                      {r}m
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const stats = rendererRef.current?.refreshEditorWalkableAndColliders();
+                    if (stats) {
+                      pushToast(
+                        `已刷新碰撞与可行走区：障碍 ${stats.obstacles} 个，已打通原位 ${stats.openings} 处`,
+                        'info'
+                      );
+                    }
+                  }}
+                  className="flex flex-1 items-center justify-center gap-1 rounded border border-emerald-700/50 bg-emerald-950/50 py-1 text-[11px] text-emerald-200 hover:bg-emerald-900/50"
+                >
+                  <RefreshCw className="h-3 w-3" /> 刷新碰撞
+                </button>
+                <button
+                  type="button"
+                  disabled={walkableCellsCount === 0}
+                  onClick={clearWalkableEdits}
+                  className="rounded border border-stone-700 bg-stone-900 px-2 py-1 text-[11px] text-stone-300 hover:border-red-500 disabled:opacity-40"
+                >
+                  清空手绘
+                </button>
+              </div>
+            </div>
 
             {/* Battle Grid Settings */}
             <div className="space-y-2 rounded-lg border border-stone-800 bg-stone-950/75 p-2.5">
@@ -2206,11 +3648,50 @@ export const SceneEditorPanel: React.FC = () => {
             </div>
 
             <p className="rounded-lg bg-stone-950 p-2.5 text-[11px] leading-relaxed text-stone-400">
-              快捷键：W 移动 · E 旋转 · R 缩放 · F 聚焦选中 · Ctrl+D 复制 · Del 删除 · Esc 退出画笔。
+              Unity 视窗操作：按住右键 + 鼠标环视 / WSAD+QE 飞行（滚轮调速 / Shift 加速）· 中键平移 · Alt+左键环绕 · 滚轮缩放。
+              <br />
+              选择与编辑：左键拖拽框选多选 · Shift/Ctrl+左键加选 · W 移动 · E 旋转 · R 缩放 · F 聚焦 · Ctrl+D 复制 · Del 删除/隐藏 · Esc 取消。
             </p>
           </div>
         )}
       </div>
+
+      {previewPrefab && (
+        <AssetDetailModal
+          asset={{
+            origin: 'builtin',
+            key: `builtin:prefab:${previewPrefab.id}`,
+            name: previewPrefab.name,
+            subtitle: previewPrefab.sourceScene
+              ? `来自 ${previewPrefab.sourceScene}`
+              : previewPrefab.rawName,
+            previewKind: 'model',
+            modelPreset: previewPrefab.category === 'character' ? 'character' : 'prop',
+            url: previewPrefab.gltfUrl,
+            category: previewPrefab.category === 'character' ? 'character' : 'prop',
+            format: 'glb',
+            canCloneToLocal: !previewPrefab.gltfUrl.includes('#node='),
+          }}
+          onClose={() => setPreviewPrefab(null)}
+          onUseBrush={() =>
+            setPlacementTool({
+              kind: 'prop',
+              propKind: 'rock',
+              gltfUrl: previewPrefab.gltfUrl,
+              name: previewPrefab.name,
+            })
+          }
+          onPlaceCenter={() =>
+            addPropAt(
+              'rock',
+              getViewportPoint(),
+              previewPrefab.gltfUrl,
+              previewPrefab.name,
+              degToRad(placementYawDeg)
+            )
+          }
+        />
+      )}
 
       <style>{`.inp{width:100%;border-radius:0.5rem;border:1px solid #44403c;background:#0c0a09;padding:0.35rem 0.5rem;color:#f5f5f4;font-size:12px;}`}</style>
     </div>
@@ -2253,24 +3734,80 @@ const Field: React.FC<{ label: string; children: React.ReactNode }> = ({
   </div>
 );
 
+const NumericInput: React.FC<{
+  value: number;
+  step?: number;
+  className?: string;
+  onCommit: (next: number) => void;
+}> = ({ value, step = 0.25, className = 'inp text-center', onCommit }) => {
+  const [text, setText] = useState(String(value));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) {
+      setText(String(value));
+    }
+  }, [value, focused]);
+
+  return (
+    <input
+      type="number"
+      step={step}
+      value={text}
+      onFocus={() => setFocused(true)}
+      onBlur={() => {
+        setFocused(false);
+        const parsed = Number(text);
+        if (text.trim() === '' || !Number.isFinite(parsed)) {
+          setText(String(value));
+        } else {
+          setText(String(parsed));
+          if (parsed !== value) onCommit(parsed);
+        }
+      }}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setText(raw);
+        const parsed = Number(raw);
+        if (raw.trim() !== '' && raw !== '-' && raw !== '-.' && Number.isFinite(parsed)) {
+          onCommit(parsed);
+        }
+      }}
+      className={className}
+    />
+  );
+};
+
 const Vec3Fields: React.FC<{
   label: string;
   val: { x: number; y: number; z: number };
   step?: number;
+  hideLabel?: boolean;
+  uniformLock?: boolean;
   onChange: (v: { x: number; y: number; z: number }) => void;
-}> = ({ label, val, step = 0.25, onChange }) => (
+}> = ({ label, val, step = 0.25, hideLabel = false, uniformLock = false, onChange }) => (
   <div>
-    <label className="mb-1 block text-[11px] text-stone-400">{label} (X / Y / Z)</label>
+    {!hideLabel && (
+      <label className="mb-1 block text-[11px] text-stone-400">{label} (X / Y / Z)</label>
+    )}
     <div className="grid grid-cols-3 gap-1">
       {(['x', 'y', 'z'] as const).map((axis) => (
-        <input
+        <NumericInput
           key={axis}
-          type="number"
           step={step}
           value={val[axis]}
-          onChange={(e) =>
-            onChange({ ...val, [axis]: Number(e.target.value) || 0 })
-          }
+          onCommit={(nextVal) => {
+            if (uniformLock && Math.abs(val[axis]) > 1e-4) {
+              const ratio = nextVal / val[axis];
+              onChange({
+                x: Number((val.x * ratio).toFixed(2)),
+                y: Number((val.y * ratio).toFixed(2)),
+                z: Number((val.z * ratio).toFixed(2)),
+              });
+            } else {
+              onChange({ ...val, [axis]: nextVal });
+            }
+          }}
           className="inp text-center"
         />
       ))}

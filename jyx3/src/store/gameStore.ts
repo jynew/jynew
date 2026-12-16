@@ -37,7 +37,14 @@ import {
   restParty,
   useItemOnRole,
 } from '../core/rpg/roleLogic';
-import type { BattleDef, ModPackage, SceneDef, SkillCategory } from '../core/schema/modSchema';
+import type {
+  BattleDef,
+  ModPackage,
+  SceneDef,
+  SkillCategory,
+  SkillVfxConfig,
+  SkillVfxLayer,
+} from '../core/schema/modSchema';
 import type { GameSaveData, InventoryEntry, RoleInstance } from '../core/schema/saveSchema';
 import { createBlankMod } from '../data/blankMod';
 import {
@@ -55,7 +62,7 @@ import type { ModSourceKind } from '../core/store/modSourceSchema';
 import type { LocalProjectBinding } from '../platform/localWorkspace';
 import { collectEnabledStoreMods, useModStore } from './modStore';
 
-export type AppMode = 'store' | 'title' | 'playing' | 'editor';
+export type AppMode = 'store' | 'title' | 'playing' | 'editor' | 'assets';
 
 export interface ActiveModOrigin {
   sourceKind: ModSourceKind;
@@ -262,6 +269,10 @@ function loadSavedViewportMode(): ViewportMode {
 
 interface PendingVfxPayload {
   style: string;
+  vfxConfig?: SkillVfxConfig;
+  castVfx?: SkillVfxLayer;
+  blockVfx?: SkillVfxLayer;
+  blockVfxAdd?: SkillVfxLayer;
   skillName?: string;
   category?: SkillCategory;
   fromCell?: GridCoord;
@@ -3424,6 +3435,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       pendingVfx: res.castVfx
         ? {
             style: res.castVfx.style,
+            vfxConfig: skillDef?.vfxConfig,
+            castVfx: skillDef?.castVfx,
+            blockVfx: skillDef?.blockVfx,
+            blockVfxAdd: skillDef?.blockVfxAdd,
             skillName: res.castVfx.skillName ?? skillDef?.name,
             category: skillDef?.category,
             fromCell: res.castVfx.from,
@@ -3467,6 +3482,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             pendingVfx: r2.castVfx
               ? {
                   style: r2.castVfx.style,
+                  vfxConfig: skillDef?.vfxConfig,
+                  castVfx: skillDef?.castVfx,
+                  blockVfx: skillDef?.blockVfx,
+                  blockVfxAdd: skillDef?.blockVfxAdd,
                   skillName: `${skillDef?.name ?? '连击'}·左右互搏`,
                   category: skillDef?.category,
                   fromCell: r2.castVfx.from,
@@ -4158,6 +4177,10 @@ function runAITurnForUnit(
           pendingVfx: skillRes.castVfx
             ? {
                 style: skillRes.castVfx.style,
+                vfxConfig: skillDef?.vfxConfig,
+                castVfx: skillDef?.castVfx,
+                blockVfx: skillDef?.blockVfx,
+                blockVfxAdd: skillDef?.blockVfxAdd,
                 skillName: skillRes.castVfx.skillName ?? skillDef?.name,
                 category: skillDef?.category,
                 fromCell: skillRes.castVfx.from,
@@ -4199,6 +4222,10 @@ function runAITurnForUnit(
                 pendingVfx: r2.castVfx
                   ? {
                       style: r2.castVfx.style,
+                      vfxConfig: skillDef?.vfxConfig,
+                      castVfx: skillDef?.castVfx,
+                      blockVfx: skillDef?.blockVfx,
+                      blockVfxAdd: skillDef?.blockVfxAdd,
                       skillName: `${skillDef?.name ?? '连击'}·左右互搏`,
                       category: skillDef?.category,
                       fromCell: r2.castVfx.from,

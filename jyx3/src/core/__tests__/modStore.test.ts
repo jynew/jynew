@@ -3,11 +3,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  deleteProjectAssetFromDisk,
   deleteProjectFromDisk,
   isSafeRelativePath,
+  listProjectModelAssetsOnDisk,
+  readProjectAssetFromDisk,
   readProjectFromDisk,
+  readWorkspaceStateFromDisk,
   scanLocalSourceDirectory,
+  writeProjectAssetToDisk,
   writeProjectToDisk,
+  writeWorkspaceStateToDisk,
 } from '../../../scripts/localWorkspaceServer';
 import {
   buildModCatalog,
@@ -488,6 +494,102 @@ describe('MOD Store & Multi-Source System', () => {
       // Guarded deletion removes valid project dir
       expect(deleteProjectFromDisk(projDir).deleted).toBe(true);
       expect(fs.existsSync(projDir)).toBe(false);
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('writes, reads, lists, serves MIME types, and guards local project 3D model assets', () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'jyx3-local-assets-'));
+    try {
+      const projDir = path.join(tmpRoot, 'asset-proj');
+      const files = serializeModToProjectFiles(structuredClone(TEST_MOD));
+      writeProjectToDisk(projDir, files, true);
+
+      const glbBytes = Buffer.from([0x67, 0x6c, 0x54, 0x46, 0x02, 0x00, 0x00, 0x00]);
+      const fbxBytes = Buffer.from('Kaydara FBX Binary  \0');
+      const objBytes = Buffer.from('v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n', 'utf-8');
+      const texBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+
+      const glbWrite = writeProjectAssetToDisk(projDir, 'assets/models/sword.glb', glbBytes);
+      expect(glbWrite).toEqual({ relPath: 'assets/models/sword.glb', sizeBytes: glbBytes.byteLength });
+      writeProjectAssetToDisk(projDir, 'assets/models/chars/hero.fbx', fbxBytes);
+      writeProjectAssetToDisk(projDir, 'assets/models/crate.obj', objBytes);
+      writeProjectAssetToDisk(projDir, 'assets/models/crate.png', texBytes);
+
+      const glbRead = readProjectAssetFromDisk(projDir, 'assets/models/sword.glb');
+      expect(glbRead.buffer.equals(glbBytes)).toBe(true);
+      expect(glbRead.contentType).toBe('model/gltf-binary');
+
+      const objRead = readProjectAssetFromDisk(projDir, 'assets/models/crate.obj');
+      expect(objRead.contentType).toContain('text/plain');
+
+      // Only model extensions (.glb/.gltf/.fbx/.obj) should appear in listProjectModelAssetsOnDisk
+      const listed = listProjectModelAssetsOnDisk(projDir);
+      expect(listed.map((a) => a.path)).toEqual([
+        'assets/models/chars/hero.fbx',
+        'assets/models/crate.obj',
+        'assets/models/sword.glb',
+      ]);
+
+      const projRead = readProjectFromDisk(projDir);
+      expect(projRead.discoveredAssets?.map((a) => a.path)).toEqual([
+        'assets/models/chars/hero.fbx',
+        'assets/models/crate.obj',
+        'assets/models/sword.glb',
+      ]);
+
+      // Reject traversal or non-assets/ paths
+      expect(() => writeProjectAssetToDisk(projDir, '../evil.glb', glbBytes)).toThrow();
+      expect(() => writeProjectAssetToDisk(projDir, 'scenes/evil.glb', glbBytes)).toThrow();
+      expect(() => readProjectAssetFromDisk(projDir, 'mod.manifest.json')).toThrow();
+      expect(() => deleteProjectAssetFromDisk(projDir, 'scenes/qingyun_village.scene.json')).toThrow();
+
+      expect(deleteProjectAssetFromDisk(projDir, 'assets/models/sword.glb')).toEqual({ deleted: true });
+      expect(deleteProjectAssetFromDisk(projDir, 'assets/models/sword.glb')).toEqual({ deleted: false });
+      expect(listProjectModelAssetsOnDisk(projDir).map((a) => a.path)).toEqual([
+        'assets/models/chars/hero.fbx',
+        'assets/models/crate.obj',
+      ]);
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('persists and restores user local MOD sources & recent project paths on disk', () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'jyx3-ws-state-'));
+    try {
+      const stateFile = path.join(tmpRoot, 'workspace-state.json');
+      expect(readWorkspaceStateFromDisk(stateFile).userSources).toEqual([]);
+
+      writeWorkspaceStateToDisk(
+        {
+          userSources: [
+            {
+              id: 'src_local_test',
+              name: '我的本地 MOD 库',
+              kind: 'local-dir',
+              enabled: true,
+              localPath: 'D:\\Mods\\MyWuxia',
+              description: '测试持久化',
+              addedAt: '2026-12-16T00:00:00.000Z',
+            },
+          ],
+          recentProjectPaths: ['D:\\Mods\\ProjectA'],
+        },
+        stateFile
+      );
+
+      // Partial update of recentProjectPaths should keep userSources intact
+      writeWorkspaceStateToDisk(
+        { recentProjectPaths: ['D:\\Mods\\ProjectB', 'D:\\Mods\\ProjectA'] },
+        stateFile
+      );
+
+      const loaded = readWorkspaceStateFromDisk(stateFile);
+      expect(loaded.userSources).toHaveLength(1);
+      expect(loaded.userSources[0].localPath).toBe('D:\\Mods\\MyWuxia');
+      expect(loaded.recentProjectPaths).toEqual(['D:\\Mods\\ProjectB', 'D:\\Mods\\ProjectA']);
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }

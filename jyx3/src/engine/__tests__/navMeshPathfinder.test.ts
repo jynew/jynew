@@ -266,4 +266,124 @@ describe('NavMeshPathfinder', () => {
     expect(pf1000.sampleAt(wt.centX, wt.centZ, wt.centY, NAV_AREA_NORMAL).inside).toBe(false);
     expect(pf1000.sampleAt(wt.centX, wt.centZ, wt.centY, NAV_AREA_WATER).inside).toBe(true);
   });
+
+  it('updates live wall colliders, opens vacated wall footprints, and supports manual walkable overrides', () => {
+    // Baked NavMesh [0..20] x [0..20] with a baked wall hole at x=[6..10], z=[8..12]
+    const nav = buildGridNavMesh(10, 2, { minGx: 3, maxGx: 4, minGz: 4, maxGz: 5 });
+    const pf = new NavMeshPathfinder(nav, 8);
+
+    // Before moving wall: old hole (8, 10) is blocked; courtyard center (14, 10) is walkable
+    expect(pf.sampleAt(8, 10).inside).toBe(false);
+    expect(pf.sampleAt(14, 10).inside).toBe(true);
+
+    // Move wall from (8, 10) to (14, 10):
+    // 1. Vacated opening bridges the old baked hole at (8, 10)
+    // 2. Dynamic OBB obstacle blocks the moved wall at (14, 10)
+    pf.setDynamicObstacles(
+      [
+        {
+          nodePath: 'Level/Walls/Wall_A',
+          shape: 'box',
+          carve: true,
+          activeByDefault: true,
+          center: [14, 0, 10],
+          halfExtents: [2.0, 2.0, 2.0],
+          axisX: [1, 0],
+          axisZ: [0, 1],
+        },
+      ],
+      [
+        {
+          nodePath: 'Level/Walls/Wall_A',
+          center: [8, 0, 10],
+          halfExtents: [2.6, 2, 2.6],
+          axisX: [1, 0],
+          axisZ: [0, 1],
+          floorY: 0,
+        },
+      ]
+    );
+
+    expect(pf.sampleAt(8, 10).inside).toBe(true);
+    expect(pf.sampleAt(14, 10).inside).toBe(false);
+
+    // WASD movement stops cleanly before the moved wall at x=12..16
+    const blockedMove = pf.moveAlongNavMesh({ x: 11.4, y: 0, z: 10 }, 13.5, 10);
+    expect(blockedMove.x).toBeLessThan(12.05);
+
+    // Click-to-move A* routes RIGHT THROUGH the opened old doorway (4,10 -> 11,10)
+    expect(pf.isSegmentWalkable(4, 10, 0, 11, 10)).toBe(true);
+    const throughOldHole = pf.findPath(new THREE.Vector3(4, 0, 10), new THREE.Vector3(11, 0, 10));
+    expect(throughOldHole.length).toBeGreaterThanOrEqual(1);
+    expect(Math.hypot(throughOldHole[throughOldHole.length - 1].x - 11, throughOldHole[throughOldHole.length - 1].z - 10)).toBeLessThan(0.5);
+
+    // Click-to-move A* routes AROUND the newly moved wall (11,10 -> 18,10)
+    const aroundMovedWall = pf.findPath(new THREE.Vector3(11, 0, 10), new THREE.Vector3(18, 0, 10));
+    expect(aroundMovedWall.length).toBeGreaterThanOrEqual(2);
+    expect(Math.hypot(aroundMovedWall[aroundMovedWall.length - 1].x - 18, aroundMovedWall[aroundMovedWall.length - 1].z - 10)).toBeLessThan(1.0);
+    for (const wp of aroundMovedWall) {
+      expect(pf.sampleAt(wp.x, wp.z).inside).toBe(true);
+    }
+
+    // Manual walkable overrides:
+    // - Block (2, 2) inside baked NavMesh
+    // - Expand walkable bridge outside baked NavMesh along x=[20..24], z=[10]
+    const cells: Record<string, 'walkable' | 'blocked'> = {
+      '2,2': 'blocked',
+      '19,10': 'walkable',
+      '20,10': 'walkable',
+      '21,10': 'walkable',
+      '22,10': 'walkable',
+      '23,10': 'walkable',
+    };
+    pf.setWalkableOverrides({
+      cellSize: 1.0,
+      cells,
+      defaultY: 0,
+      autoUpdateFromObstacles: true,
+    });
+    expect(pf.sampleAt(2.5, 2.5).inside).toBe(false);
+    expect(pf.sampleAt(22.5, 10.5).inside).toBe(true);
+
+    const expandedPath = pf.findPath(new THREE.Vector3(18.5, 0, 10.5), new THREE.Vector3(23.5, 0, 10.5));
+    expect(expandedPath.length).toBeGreaterThanOrEqual(1);
+    expect(expandedPath[expandedPath.length - 1].x).toBeGreaterThan(22.5);
+  });
+
+  it('supports procedural scenes without baked NavMesh triangles using baseGroundBounds + dynamic obstacles + overrides', () => {
+    const pf = new NavMeshPathfinder({ vertices: [], indices: [] }, 8);
+    pf.setBaseGroundBounds({ halfSize: 12, defaultY: 0 });
+
+    expect(pf.sampleAt(0, 0).inside).toBe(true);
+    expect(pf.sampleAt(20, 0).inside).toBe(false);
+
+    pf.setDynamicObstacles([
+      {
+        nodePath: 'prop:wall_1',
+        shape: 'box',
+        carve: true,
+        activeByDefault: true,
+        center: [0, 0, 0],
+        halfExtents: [1.5, 2, 4],
+        axisX: [1, 0],
+        axisZ: [0, 1],
+      },
+    ]);
+    pf.setWalkableOverrides({
+      cellSize: 1,
+      cells: { '12,0': 'walkable', '13,0': 'walkable', '14,0': 'walkable' },
+      defaultY: 0,
+      autoUpdateFromObstacles: true,
+    });
+
+    expect(pf.sampleAt(0, 0).inside).toBe(false);
+    expect(pf.sampleAt(13.5, 0.5).inside).toBe(true);
+
+    const route = pf.findPath(new THREE.Vector3(-5, 0, 0), new THREE.Vector3(5, 0, 0));
+    expect(route.length).toBeGreaterThanOrEqual(2);
+    expect(Math.hypot(route[route.length - 1].x - 5, route[route.length - 1].z)).toBeLessThan(1.0);
+    for (const wp of route) {
+      expect(pf.sampleAt(wp.x, wp.z).inside).toBe(true);
+    }
+  });
 });

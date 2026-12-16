@@ -4,6 +4,7 @@ import {
   Database,
   FileUp,
   FolderPlus,
+  Layers,
   Loader2,
   Play,
   Plus,
@@ -41,6 +42,7 @@ import { collectEnabledStoreMods, useModStore } from '../../store/modStore';
 import { LocalProjectModal, type CloneSourcePayload } from './LocalProjectModal';
 import { ModDetailModal } from './ModDetailModal';
 import { SourceManagerModal } from './SourceManagerModal';
+import { DeleteLocalConfirmModal } from '../common/DeleteLocalConfirmModal';
 
 const SHORT_CATEGORY_LABELS: Record<ModCategory, string> = {
   wuxia: '武侠',
@@ -126,7 +128,7 @@ export const ModStoreHub: React.FC = () => {
     setAppMode,
     pushToast,
   } = useGameStore();
-  const { activeProject, loadProjectIntoEditor } = useEditorStore();
+  const { activeProject, loadProjectIntoEditor, setActiveProjectBinding } = useEditorStore();
 
   const {
     sources,
@@ -136,6 +138,8 @@ export const ModStoreHub: React.FC = () => {
     recordPlayed,
     resolveModPackage,
     syncLocalWorkspace,
+    refreshSource,
+    removeSource,
     setLaunchingKey,
   } = useModStore();
 
@@ -147,6 +151,8 @@ export const ModStoreHub: React.FC = () => {
     cloneSource?: CloneSourcePayload;
   }>({ open: false, mode: 'open' });
   const [detailItem, setDetailItem] = useState<ResolvedStoreModItem | null>(null);
+  const [pendingDeleteItem, setPendingDeleteItem] = useState<ResolvedStoreModItem | null>(null);
+  const [deletingLocal, setDeletingLocal] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -161,7 +167,8 @@ export const ModStoreHub: React.FC = () => {
         !inInput &&
         sourceModalMode === 'closed' &&
         !projectModalState.open &&
-        !detailItem
+        !detailItem &&
+        !pendingDeleteItem
       ) {
         e.preventDefault();
         searchInputRef.current?.focus();
@@ -169,7 +176,7 @@ export const ModStoreHub: React.FC = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [sourceModalMode, projectModalState.open, detailItem]);
+  }, [sourceModalMode, projectModalState.open, detailItem, pendingDeleteItem]);
 
   const saveCountsByModId = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -251,24 +258,115 @@ export const ModStoreHub: React.FC = () => {
     }
   };
 
-  const handleDeleteLocalItem = async (item: ResolvedStoreModItem) => {
+  const handleConfirmDeleteLocalItem = async (
+    item: ResolvedStoreModItem,
+    { deleteDiskFiles }: { deleteDiskFiles: boolean }
+  ) => {
     const { entry } = item;
-    if (entry.projectPath) {
-      const res = await deleteLocalProject({
-        backend: 'disk-path',
-        projectPath: entry.projectPath,
-        modId: entry.id,
-        format: entry.projectFormat === 'single-file' ? 'single-file' : 'directory',
-      });
-      if (!res.ok) {
-        pushToast(res.error || '删除失败', 'warn');
-        return;
+    setDeletingLocal(true);
+    try {
+      const clearMatchingActiveProject = () => {
+        if (!activeProject) return;
+        const matchesDisk =
+          activeProject.backend === 'disk-path' &&
+          entry.projectPath &&
+          activeProject.projectPath.toLowerCase() === entry.projectPath.toLowerCase();
+        const matchesFs =
+          activeProject.backend === 'fs-handle' &&
+          entry.fsHandleKey &&
+          activeProject.handleKey === entry.fsHandleKey &&
+          (activeProject.relativePath || '') === (entry.fsRelativePath || '');
+        const matchesIdb =
+          activeProject.backend === 'browser-idb' &&
+          !entry.projectPath &&
+          !entry.fsHandleKey &&
+          activeProject.modId === entry.id;
+        if (matchesDisk || matchesFs || matchesIdb) {
+          setActiveProjectBinding(null);
+        }
+      };
+
+      if (entry.projectPath) {
+        const res = await deleteLocalProject(
+          {
+            backend: 'disk-path',
+            projectPath: entry.projectPath,
+            modId: entry.id,
+            format: entry.projectFormat === 'single-file' ? 'single-file' : 'directory',
+          },
+          { deleteDiskFiles }
+        );
+        if (!res.ok) {
+          pushToast(res.error || '删除失败', 'warn');
+          return;
+        }
+        clearMatchingActiveProject();
+        if (item.sourceKind === 'local-dir') {
+          const srcState = sources.find((s) => s.config.id === item.sourceId);
+          const isSingleRootDir =
+            srcState?.config.localPath?.toLowerCase() === entry.projectPath.toLowerCase();
+          if (isSingleRootDir) {
+            removeSource(item.sourceId);
+          } else {
+            await refreshSource(item.sourceId);
+          }
+        } else if (deleteDiskFiles) {
+          for (const st of sources) {
+            if (
+              st.config.kind === 'local-dir' &&
+              st.config.localPath?.toLowerCase() === entry.projectPath.toLowerCase()
+            ) {
+              removeSource(st.config.id);
+            }
+          }
+        }
+        await syncLocalWorkspace(customMods);
+        pushToast(
+          deleteDiskFiles
+            ? `已删除【${entry.name}】及本地磁盘文件`
+            : `已从列表移除【${entry.name}】（本地磁盘文件已保留）`,
+          'info'
+        );
+      } else if (entry.fsHandleKey) {
+        const res = await deleteLocalProject(
+          {
+            backend: 'fs-handle',
+            handleKey: entry.fsHandleKey,
+            dirName: item.sourceName,
+            relativePath: entry.fsRelativePath || undefined,
+            modId: entry.id,
+            format: 'directory',
+          },
+          { deleteDiskFiles }
+        );
+        if (!res.ok) {
+          pushToast(res.error || '删除失败', 'warn');
+          return;
+        }
+        clearMatchingActiveProject();
+        if (item.sourceKind === 'local-dir') {
+          if (!entry.fsRelativePath) {
+            removeSource(item.sourceId);
+          } else {
+            await refreshSource(item.sourceId);
+          }
+        }
+        await syncLocalWorkspace(customMods);
+        pushToast(
+          deleteDiskFiles
+            ? `已删除【${entry.name}】及本地文件夹中的工程文件`
+            : `已从列表移除【${entry.name}】（本地磁盘文件已保留）`,
+          'info'
+        );
+      } else {
+        await removeCustomMod(entry.id);
+        clearMatchingActiveProject();
+        pushToast(`已删除浏览器本地工程【${entry.name}】`, 'info');
       }
-      await syncLocalWorkspace(customMods);
-    } else {
-      await removeCustomMod(entry.id);
+      setPendingDeleteItem(null);
+    } finally {
+      setDeletingLocal(false);
     }
-    pushToast(`已删除【${entry.name}】`, 'info');
   };
 
   const handleImportLocalMod = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -336,6 +434,14 @@ export const ModStoreHub: React.FC = () => {
           </div>
 
           <div className="order-2 flex items-center gap-2 md:order-3">
+            <button
+              onClick={() => setAppMode('assets')}
+              className="flex items-center gap-1.5 rounded-xl border border-sky-500/50 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/25"
+            >
+              <Layers className="h-3.5 w-3.5" />
+              <span>资产中心</span>
+            </button>
+
             <button
               onClick={() => setSourceModalMode('list')}
               className="relative flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/25"
@@ -641,10 +747,11 @@ export const ModStoreHub: React.FC = () => {
                             <CopyPlus className="h-3.5 w-3.5" />
                           </button>
                         )}
-                        {item.sourceKind === 'local' && (
+                        {(item.sourceKind === 'local' || item.sourceKind === 'local-dir') && (
                           <button
-                            onClick={() => void handleDeleteLocalItem(item)}
+                            onClick={() => setPendingDeleteItem(item)}
                             aria-label={`删除 ${entry.name}`}
+                            title="移除或删除本地工程"
                             className="rounded-xl border border-stone-700 bg-stone-900 p-2 text-stone-400 hover:border-red-500/60 hover:text-red-300"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -687,6 +794,35 @@ export const ModStoreHub: React.FC = () => {
             setDetailItem(null);
             openCloneModal(it);
           }}
+        />
+      )}
+
+      {pendingDeleteItem && (
+        <DeleteLocalConfirmModal
+          title="删除本地 MOD 工程"
+          targetName={pendingDeleteItem.entry.name}
+          targetKindLabel={
+            pendingDeleteItem.entry.projectPath
+              ? '本地磁盘工程'
+              : pendingDeleteItem.entry.fsHandleKey
+                ? '本地授权目录工程'
+                : '浏览器本地工程'
+          }
+          localPath={
+            pendingDeleteItem.entry.projectPath ||
+            (pendingDeleteItem.entry.fsHandleKey
+              ? pendingDeleteItem.entry.fsRelativePath
+                ? `${pendingDeleteItem.sourceName}/${pendingDeleteItem.entry.fsRelativePath}`
+                : `${pendingDeleteItem.sourceName}（本地授权目录）`
+              : undefined)
+          }
+          supportsDeleteLocalFiles={Boolean(
+            pendingDeleteItem.entry.projectPath || pendingDeleteItem.entry.fsHandleKey
+          )}
+          nonDiskNotice="该工程仅保存在浏览器本地数据库（IndexedDB）中，无本地磁盘文件；删除后无法恢复。"
+          busy={deletingLocal}
+          onCancel={() => setPendingDeleteItem(null)}
+          onConfirm={(opts) => handleConfirmDeleteLocalItem(pendingDeleteItem, opts)}
         />
       )}
     </div>

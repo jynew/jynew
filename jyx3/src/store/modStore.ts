@@ -18,8 +18,11 @@ import {
 } from '../core/store/modSourceSchema';
 import {
   listDefaultWorkspaceProjects,
+  loadPersistedWorkspaceState,
   readModPackageFromLocalEntry,
+  savePersistedWorkspaceState,
   scanLocalDirectorySource,
+  unhideLocalProjectPath,
 } from '../platform/localWorkspace';
 import {
   deleteDirectoryHandle,
@@ -150,6 +153,12 @@ export interface ModStoreState {
     fsHandleKey?: string;
     description?: string;
   }) => Promise<{ ok: boolean; error?: string; sourceId?: string }>;
+  ensureLocalDirSource: (input: {
+    name?: string;
+    localPath?: string;
+    fsHandleKey?: string;
+    description?: string;
+  }) => Promise<void>;
   authorizeAndRefreshLocalDirSource: (sourceId: string) => Promise<{ ok: boolean; error?: string }>;
 
   toggleSourceEnabled: (sourceId: string) => void;
@@ -213,6 +222,7 @@ function persistUserSources(sources: ModSourceState[]): void {
       (c) => c.kind === 'remote' || c.kind === 'inline-json' || c.kind === 'local-dir'
     );
   saveModSources(userConfigs);
+  void savePersistedWorkspaceState({ userSources: userConfigs });
 }
 
 export const useModStore = create<ModStoreState>((set, get) => ({
@@ -222,7 +232,9 @@ export const useModStore = create<ModStoreState>((set, get) => ({
   launchingKey: null,
 
   initSources: async (customMods) => {
-    const savedUserConfigs = listModSources();
+    const persisted = await loadPersistedWorkspaceState();
+    const savedUserConfigs =
+      persisted.userSources.length > 0 ? persisted.userSources : listModSources();
     const userStates: ModSourceState[] = savedUserConfigs.map((cfg) => {
       if (cfg.kind === 'inline-json' && cfg.rawJson) {
         try {
@@ -573,6 +585,9 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     if (!cleanPath && !fsHandleKey) {
       return { ok: false, error: '请指定本地目录路径或授权本地文件夹' };
     }
+    if (cleanPath) {
+      unhideLocalProjectPath(cleanPath);
+    }
     const prev = await get().previewLocalDirSource({
       localPath: cleanPath,
       fsHandleKey,
@@ -603,6 +618,25 @@ export const useModStore = create<ModStoreState>((set, get) => ({
       return { sources: next };
     });
     return { ok: true, sourceId: id };
+  },
+
+  ensureLocalDirSource: async ({ name, localPath, fsHandleKey, description }) => {
+    const cleanPath = localPath?.trim() || undefined;
+    if (!cleanPath && !fsHandleKey) return;
+    if (cleanPath) {
+      unhideLocalProjectPath(cleanPath);
+    }
+    const existing = get().sources.find(
+      (s) =>
+        s.config.kind === 'local-dir' &&
+        ((cleanPath && s.config.localPath?.toLowerCase() === cleanPath.toLowerCase()) ||
+          (fsHandleKey && s.config.fsHandleKey === fsHandleKey))
+    );
+    if (existing) {
+      await get().refreshSource(existing.config.id);
+      return;
+    }
+    await get().addLocalDirSource({ name, localPath: cleanPath, fsHandleKey, description });
   },
 
   authorizeAndRefreshLocalDirSource: async (sourceId) => {
@@ -767,6 +801,14 @@ export const useModStore = create<ModStoreState>((set, get) => ({
               added++;
             }
           } else if (rec.kind === 'local-dir' && (rec.localPath || rec.fsHandleKey)) {
+            const existsLocal = next.some(
+              (s) =>
+                s.config.kind === 'local-dir' &&
+                ((rec.localPath &&
+                  s.config.localPath?.toLowerCase() === rec.localPath.toLowerCase()) ||
+                  (rec.fsHandleKey && s.config.fsHandleKey === rec.fsHandleKey))
+            );
+            if (existsLocal) continue;
             const id = `src_local_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
             next.push({
               config: {
@@ -881,11 +923,17 @@ export function collectEnabledStoreMods(
 ): ResolvedStoreModItem[] {
   const favSet = new Set(prefs.favorites);
   const out: ResolvedStoreModItem[] = [];
+  const seenKeys = new Map<string, number>();
   for (const src of sources) {
     if (!src.config.enabled) continue;
     for (const entry of src.mods) {
+      const baseKey = entry.projectPath
+        ? `${src.config.id}::${entry.id}::${entry.projectPath}`
+        : `${src.config.id}::${entry.id}`;
+      const dup = seenKeys.get(baseKey) ?? 0;
+      seenKeys.set(baseKey, dup + 1);
       out.push({
-        key: `${src.config.id}::${entry.id}`,
+        key: dup === 0 ? baseKey : `${baseKey}#${dup}`,
         sourceId: src.config.id,
         sourceName: src.config.name,
         sourceKind: src.config.kind,

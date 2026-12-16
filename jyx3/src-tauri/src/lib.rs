@@ -17,6 +17,12 @@ struct DirEntryInfo {
     is_dir: bool,
 }
 
+#[derive(Serialize)]
+struct AssetFileInfo {
+    path: String,
+    size_bytes: u64,
+}
+
 fn sanitize_id(raw: &str) -> Result<String, String> {
     let cleaned: String = raw
         .chars()
@@ -284,6 +290,133 @@ fn write_mod_project_dir(
     Ok(())
 }
 
+fn is_safe_asset_rel_path(rel: &str) -> bool {
+    if !is_safe_rel_path(rel) {
+        return false;
+    }
+    let norm = rel.replace('\\', '/');
+    let trimmed = norm.trim_start_matches("./");
+    trimmed.starts_with("assets/")
+}
+
+fn is_model_asset_file(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".glb")
+        || lower.ends_with(".gltf")
+        || lower.ends_with(".fbx")
+        || lower.ends_with(".obj")
+}
+
+fn is_supported_asset_file(name: &str) -> bool {
+    if is_model_asset_file(name) {
+        return true;
+    }
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".png")
+        || lower.ends_with(".jpg")
+        || lower.ends_with(".jpeg")
+        || lower.ends_with(".webp")
+        || lower.ends_with(".svg")
+        || lower.ends_with(".mp3")
+        || lower.ends_with(".wav")
+        || lower.ends_with(".ogg")
+}
+
+fn collect_model_assets_recursive(
+    abs_root: &Path,
+    dir: &Path,
+    out: &mut Vec<AssetFileInfo>,
+) -> Result<(), String> {
+    if !dir.exists() || !dir.is_dir() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let p = entry.path();
+        if p.is_dir() {
+            collect_model_assets_recursive(abs_root, &p, out)?;
+        } else if p.is_file() {
+            let fname = entry.file_name().to_string_lossy().to_string();
+            let rel = p
+                .strip_prefix(abs_root)
+                .map_err(|e| e.to_string())?
+                .to_string_lossy()
+                .replace('\\', "/");
+            let is_models_dir = rel.to_ascii_lowercase().starts_with("assets/models/");
+            let keep = if is_models_dir {
+                is_model_asset_file(&fname)
+            } else {
+                is_supported_asset_file(&fname)
+            };
+            if keep {
+                let size_bytes = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+                out.push(AssetFileInfo {
+                    path: rel,
+                    size_bytes,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn write_mod_project_asset(
+    project_path: String,
+    rel_path: String,
+    data: Vec<u8>,
+) -> Result<u64, String> {
+    let norm = rel_path.replace('\\', '/');
+    let trimmed = norm.trim_start_matches("./").to_string();
+    if !is_safe_asset_rel_path(&trimmed) {
+        return Err(format!("Unsafe asset path: {trimmed}"));
+    }
+    let root = PathBuf::from(&project_path);
+    fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    let target = root.join(&trimmed);
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let len = data.len() as u64;
+    fs::write(&target, data).map_err(|e| e.to_string())?;
+    Ok(len)
+}
+
+#[tauri::command]
+fn read_mod_project_asset(project_path: String, rel_path: String) -> Result<Vec<u8>, String> {
+    let norm = rel_path.replace('\\', '/');
+    let trimmed = norm.trim_start_matches("./").to_string();
+    if !is_safe_asset_rel_path(&trimmed) {
+        return Err(format!("Unsafe asset path: {trimmed}"));
+    }
+    let target = PathBuf::from(&project_path).join(&trimmed);
+    fs::read(&target).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_mod_project_assets(project_path: String) -> Result<Vec<AssetFileInfo>, String> {
+    let root = PathBuf::from(&project_path);
+    let assets_dir = root.join("assets");
+    let mut out = Vec::new();
+    collect_model_assets_recursive(&root, &assets_dir, &mut out)?;
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(out)
+}
+
+#[tauri::command]
+fn delete_mod_project_asset(project_path: String, rel_path: String) -> Result<(), String> {
+    let norm = rel_path.replace('\\', '/');
+    let trimmed = norm.trim_start_matches("./").to_string();
+    if !is_safe_asset_rel_path(&trimmed) {
+        return Err(format!("Unsafe asset path: {trimmed}"));
+    }
+    let target = PathBuf::from(&project_path).join(&trimmed);
+    if target.exists() && target.is_file() {
+        fs::remove_file(&target).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn delete_mod_project_dir(project_path: String) -> Result<(), String> {
     let root = PathBuf::from(&project_path);
@@ -304,6 +437,30 @@ fn delete_mod_project_dir(project_path: String) -> Result<(), String> {
     fs::remove_dir_all(&root).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn read_workspace_state(app: AppHandle) -> Result<String, String> {
+    let base = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?;
+    let file = base.join("workspace-state.json");
+    if !file.exists() {
+        return Ok("{}".to_string());
+    }
+    fs::read_to_string(file).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn write_workspace_state(app: AppHandle, payload: String) -> Result<(), String> {
+    let base = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?;
+    fs::create_dir_all(&base).map_err(|e| e.to_string())?;
+    let file = base.join("workspace-state.json");
+    fs::write(file, payload).map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -319,7 +476,13 @@ pub fn run() {
             list_dir_entries,
             read_mod_project_dir,
             write_mod_project_dir,
-            delete_mod_project_dir
+            delete_mod_project_dir,
+            write_mod_project_asset,
+            read_mod_project_asset,
+            list_mod_project_assets,
+            delete_mod_project_asset,
+            read_workspace_state,
+            write_workspace_state
         ])
         .run(tauri::generate_context!())
         .expect("error while running JYX3 tauri application");

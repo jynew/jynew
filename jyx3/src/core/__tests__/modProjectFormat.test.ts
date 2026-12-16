@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   deserializeProjectFilesToMod,
+  inferAssetCategoryFromPath,
+  inferAssetFormatFromPath,
+  inferModelFormatFromPath,
+  mergeDiscoveredModelAssets,
+  sanitizeAssetFileName,
   sanitizeProjectFileStem,
   serializeModToProjectFiles,
 } from '../mod/modProjectFormat';
+import { setRuntimeAssetResolvers } from '../../assets/assetResolver';
+import { getItemIconUrl, getPortraitUrl, resolveImageAssetUrl } from '../../assets/jyx2Assets';
 import { validateMod } from '../mod/validateMod';
 import type { ModPackage } from '../schema/modSchema';
 import { TEST_MOD } from './fixtures/testModFixture';
@@ -155,5 +162,153 @@ describe('AI-Friendly Multi-File MOD Project Format', () => {
       expect(single.format).toBe('single-file');
       expect(single.mod.meta.id).toBe(TEST_MOD.meta.id);
     }
+  });
+
+  it('roundtrips registered external 3D model assets and discovers local asset files', () => {
+    const modWithAssets: ModPackage = {
+      ...structuredClone(TEST_MOD),
+      assets: [
+        {
+          id: 'asset_lion',
+          name: '镇宅石狮',
+          path: 'assets/models/stone_lion.glb',
+          category: 'prop',
+          format: 'glb',
+          sizeBytes: 20480,
+          addedAt: '2026-12-16T00:00:00.000Z',
+        },
+      ],
+    };
+
+    const files = serializeModToProjectFiles(modWithAssets);
+    expect(files['AGENTS.md']).toContain('assets/models/');
+    expect(files['AGENTS.md']).toContain('assets/models/stone_lion.glb');
+    const ctx = JSON.parse(files['ai/ai-context.json']) as {
+      assets: Array<{ id: string; name: string; path: string; format: string }>;
+    };
+    expect(ctx.assets).toHaveLength(1);
+    expect(ctx.assets[0].path).toBe('assets/models/stone_lion.glb');
+
+    const restored = deserializeProjectFilesToMod(files);
+    expect(restored.ok).toBe(true);
+    if (restored.ok) {
+      expect(restored.mod.assets).toHaveLength(1);
+      expect(restored.mod.assets?.[0]).toMatchObject({
+        id: 'asset_lion',
+        name: '镇宅石狮',
+        path: 'assets/models/stone_lion.glb',
+        format: 'glb',
+      });
+    }
+
+    expect(sanitizeAssetFileName('..\\evil\\CON.FBX')).toBe('_CON.fbx');
+    expect(sanitizeAssetFileName('Dragon Statue 01.GLB')).toBe('Dragon_Statue_01.glb');
+    expect(inferModelFormatFromPath('assets/models/a.GLTF?v=1')).toBe('gltf');
+    expect(inferModelFormatFromPath('assets/models/b.fbx')).toBe('fbx');
+    expect(inferModelFormatFromPath('assets/models/c.obj')).toBe('obj');
+    expect(inferModelFormatFromPath('assets/models/tex.png')).toBeNull();
+
+    const merged = mergeDiscoveredModelAssets(
+      [
+        {
+          id: 'asset_lion',
+          name: '镇宅石狮',
+          path: './assets/models/stone_lion.glb',
+          category: 'prop',
+          format: 'glb',
+        },
+      ],
+      [
+        { path: 'assets/models/stone_lion.glb', sizeBytes: 12345 },
+        { path: 'assets/models/new_hero.fbx', sizeBytes: 54321 },
+        { path: 'assets/models/diffuse.png', sizeBytes: 999 },
+      ]
+    );
+    expect(merged).toHaveLength(2);
+    expect(merged[0]).toMatchObject({
+      id: 'asset_lion',
+      name: '镇宅石狮',
+      path: 'assets/models/stone_lion.glb',
+      sizeBytes: 12345,
+    });
+    expect(merged[1]).toMatchObject({
+      name: 'new_hero',
+      path: 'assets/models/new_hero.fbx',
+      category: 'prop',
+      format: 'fbx',
+      sizeBytes: 54321,
+    });
+  });
+
+  it('supports portraits, icons, audio, VFX, UI assets and SkillDef vfxConfig round-trip', () => {
+    expect(inferAssetFormatFromPath('assets/portraits/hero.png')).toBe('png');
+    expect(inferAssetFormatFromPath('assets/icons/sword.webp')).toBe('webp');
+    expect(inferAssetFormatFromPath('assets/audio/boss.mp3')).toBe('mp3');
+    expect(inferAssetFormatFromPath('assets/audio/hit.wav')).toBe('wav');
+    expect(inferAssetCategoryFromPath('assets/portraits/hero.png')).toBe('portrait');
+    expect(inferAssetCategoryFromPath('assets/icons/sword.png')).toBe('icon');
+    expect(inferAssetCategoryFromPath('assets/audio/boss.mp3')).toBe('audio');
+    expect(inferAssetCategoryFromPath('assets/vfx/slash_ring.png')).toBe('vfx');
+    expect(inferAssetCategoryFromPath('assets/ui/title_bg.jpg')).toBe('ui');
+
+    const discovered = mergeDiscoveredModelAssets(undefined, [
+      { path: 'assets/models/dragon.glb', sizeBytes: 4000 },
+      { path: 'assets/models/sidecar_diffuse.png', sizeBytes: 500 },
+      { path: 'assets/portraits/custom_hero.png', sizeBytes: 1200 },
+      { path: 'assets/icons/jade_pill.webp', sizeBytes: 800 },
+      { path: 'assets/audio/theme.ogg', sizeBytes: 9000 },
+      { path: 'assets/vfx/nova.png', sizeBytes: 700 },
+      { path: 'assets/ui/bg.jpg', sizeBytes: 5000 },
+    ]);
+    // sidecar texture under assets/models/ must be skipped; all 6 primary assets kept
+    expect(discovered).toHaveLength(6);
+    expect(discovered.map((a) => `${a.category}:${a.format}`)).toEqual([
+      'prop:glb',
+      'portrait:png',
+      'icon:webp',
+      'audio:ogg',
+      'vfx:png',
+      'ui:jpg',
+    ]);
+
+    // Skill vfxConfig roundtrips through project files cleanly
+    const modWithCustomAssets: ModPackage = structuredClone(TEST_MOD);
+    modWithCustomAssets.skills[0].vfxConfig = {
+      primaryColor: '#ff0088',
+      secondaryColor: '#00ffee',
+      scale: 1.5,
+      speed: 1.25,
+      particleCount: 24,
+      textureUrl: 'assets/vfx/nova.png',
+      modelUrl: 'assets/models/dragon.glb',
+    };
+    modWithCustomAssets.characters[0].portraitId = 'assets/portraits/custom_hero.png';
+    modWithCustomAssets.items[0].iconId = 'assets/icons/jade_pill.webp';
+    modWithCustomAssets.assets = discovered;
+
+    const files = serializeModToProjectFiles(modWithCustomAssets);
+    const parsed = deserializeProjectFilesToMod(files);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.mod.skills[0].vfxConfig).toEqual(modWithCustomAssets.skills[0].vfxConfig);
+    expect(parsed.mod.characters[0].portraitId).toBe('assets/portraits/custom_hero.png');
+    expect(parsed.mod.items[0].iconId).toBe('assets/icons/jade_pill.webp');
+    expect(parsed.mod.assets).toHaveLength(6);
+
+    // Runtime custom asset URL resolution for portraits, icons, and UI images
+    setRuntimeAssetResolvers(
+      (raw) => `/__jyx3_fs__/asset/tok/${raw}`,
+      async (raw) => `/__jyx3_fs__/asset/tok/${raw}`
+    );
+    expect(getPortraitUrl('assets/portraits/custom_hero.png')).toBe(
+      '/__jyx3_fs__/asset/tok/assets/portraits/custom_hero.png'
+    );
+    expect(getItemIconUrl('assets/icons/jade_pill.webp')).toBe(
+      '/__jyx3_fs__/asset/tok/assets/icons/jade_pill.webp'
+    );
+    expect(resolveImageAssetUrl('assets/ui/bg.jpg')).toBe(
+      '/__jyx3_fs__/asset/tok/assets/ui/bg.jpg'
+    );
+    setRuntimeAssetResolvers(null, null);
   });
 });

@@ -40,6 +40,26 @@ export const SkillVfxStyleSchema = z.enum([
 ]);
 export type SkillVfxStyle = z.infer<typeof SkillVfxStyleSchema>;
 
+export const SkillVfxLayerSchema = z.object({
+  prefabId: z.string().min(1),
+  delay: z.number().min(0).default(0),
+  offset: Vec3Schema.default({ x: 0, y: 0, z: 0 }),
+  scale: z.number().min(0.05).max(30).default(1),
+  duration: z.number().min(0).max(20).optional(),
+});
+export type SkillVfxLayer = z.infer<typeof SkillVfxLayerSchema>;
+
+export const SkillVfxConfigSchema = z.object({
+  primaryColor: z.string().optional(),
+  secondaryColor: z.string().optional(),
+  scale: z.number().min(0.25).max(4).optional(),
+  speed: z.number().min(0.25).max(4).optional(),
+  particleCount: z.number().int().min(4).max(48).optional(),
+  textureUrl: z.string().optional(),
+  modelUrl: z.string().optional(),
+});
+export type SkillVfxConfig = z.infer<typeof SkillVfxConfigSchema>;
+
 export const SkillLevelEntrySchema = z.object({
   power: z.number(),
   castRange: z.number().int().min(1),
@@ -64,6 +84,11 @@ export const SkillDefSchema = z.object({
   healPower: z.number().int().min(0).default(0),
   detoxPower: z.number().int().min(0).default(0),
   vfxStyle: SkillVfxStyleSchema.default('slash'),
+  vfxConfig: SkillVfxConfigSchema.optional(),
+  animationDelay: z.number().min(0).optional(),
+  castVfx: SkillVfxLayerSchema.optional(),
+  blockVfx: SkillVfxLayerSchema.optional(),
+  blockVfxAdd: SkillVfxLayerSchema.optional(),
   description: z.string().default(''),
   damageType: z.number().int().optional(),
   levels: z.array(SkillLevelEntrySchema).optional(),
@@ -262,6 +287,9 @@ export const SceneNpcSchema = z.object({
   displayName: z.string().optional(),
   position: Vec3Schema,
   rotY: z.number().default(0),
+  scale: Vec3Schema.optional(),
+  gltfUrl: z.string().optional(),
+  bakedOrigin: Vec3Schema.extend({ rotY: z.number().default(0) }).optional(),
   eventId: z.string().optional(),
   useItemEventId: z.string().optional(),
   enterEventId: z.string().optional(),
@@ -283,6 +311,9 @@ export const SceneChestSchema = z.object({
   name: z.string().default('宝箱'),
   position: Vec3Schema,
   rotY: z.number().default(0),
+  scale: Vec3Schema.optional(),
+  gltfUrl: z.string().optional(),
+  bakedOrigin: Vec3Schema.extend({ rotY: z.number().default(0) }).optional(),
   items: z.array(CharacterItemEntrySchema).default([]),
   silver: z.number().int().min(0).default(0),
   eventId: z.string().optional(),
@@ -298,6 +329,14 @@ export const SceneChestSchema = z.object({
   isLocked: z.boolean().optional(),
 });
 export type SceneChest = z.infer<typeof SceneChestSchema>;
+
+export const SceneNodeOverrideSchema = z.object({
+  position: Vec3Schema.optional(),
+  rotation: Vec3Schema.optional(),
+  scale: Vec3Schema.optional(),
+  visible: z.boolean().optional(),
+});
+export type SceneNodeOverride = z.infer<typeof SceneNodeOverrideSchema>;
 
 export const ScenePortalSchema = z.object({
   id: z.string().min(1),
@@ -334,6 +373,17 @@ export const GridCellTypeSchema = z.enum([
   'enemy_spawn',
 ]);
 export type GridCellType = z.infer<typeof GridCellTypeSchema>;
+
+export const WalkableCellOverrideSchema = z.enum(['walkable', 'blocked']);
+export type WalkableCellOverride = z.infer<typeof WalkableCellOverrideSchema>;
+
+export const WalkableAreaConfigSchema = z.object({
+  cellSize: z.number().min(0.4).max(4).default(1.0),
+  cells: z.record(z.string(), WalkableCellOverrideSchema).default({}),
+  defaultY: z.number().optional(),
+  autoUpdateFromObstacles: z.boolean().default(true),
+});
+export type WalkableAreaConfig = z.infer<typeof WalkableAreaConfigSchema>;
 
 export const BattleGridConfigSchema = z.object({
   cols: z.number().int().min(6).max(64).default(12),
@@ -381,6 +431,8 @@ export const SceneDefSchema = z.object({
   chests: z.array(SceneChestSchema).default([]),
   portals: z.array(ScenePortalSchema).default([]),
   triggers: z.array(SceneTriggerSchema).default([]),
+  sceneNodeOverrides: z.record(z.string(), SceneNodeOverrideSchema).optional(),
+  walkableArea: WalkableAreaConfigSchema.optional(),
   battleGrid: BattleGridConfigSchema.default({
     cols: 12,
     rows: 10,
@@ -510,6 +562,51 @@ export const Jyx2ModMetaSchema = z.object({
 });
 export type Jyx2ModMeta = z.infer<typeof Jyx2ModMetaSchema>;
 
+export const ModAssetCategorySchema = z.enum([
+  'prop',
+  'character',
+  'scene',
+  'chest',
+  'portrait',
+  'icon',
+  'audio',
+  'vfx',
+  'ui',
+]);
+export type ModAssetCategory = z.infer<typeof ModAssetCategorySchema>;
+
+export const ModAssetFormatSchema = z.enum([
+  'glb',
+  'gltf',
+  'fbx',
+  'obj',
+  'png',
+  'jpg',
+  'webp',
+  'svg',
+  'mp3',
+  'wav',
+  'ogg',
+]);
+export type ModAssetFormat = z.infer<typeof ModAssetFormatSchema>;
+
+export const DEFAULT_BUILTIN_COLLECTION = '默认集合';
+export const DEFAULT_LOCAL_COLLECTION = '本地集合';
+
+export const ModAssetEntrySchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  path: z.string().min(1),
+  category: ModAssetCategorySchema.default('prop'),
+  format: ModAssetFormatSchema.default('glb'),
+  collection: z.string().min(1).optional(),
+  tags: z.array(z.string()).optional(),
+  description: z.string().optional(),
+  sizeBytes: z.number().int().min(0).optional(),
+  addedAt: z.string().optional(),
+});
+export type ModAssetEntry = z.infer<typeof ModAssetEntrySchema>;
+
 export const ModPackageSchema = z.object({
   schemaVersion: z.literal('1.0.0').default('1.0.0'),
   meta: ModMetaSchema,
@@ -527,5 +624,9 @@ export const ModPackageSchema = z.object({
   shops: z.array(ShopDefSchema).default([]),
   events: z.array(EventGraphSchema).default([]),
   luaScripts: z.record(z.string(), z.string()).optional(),
+  assets: z.array(ModAssetEntrySchema).optional(),
+  ignoredAssetPaths: z.array(z.string()).optional(),
+  assetCollections: z.array(z.string()).optional(),
+  builtinAssetCollections: z.record(z.string(), z.string()).optional(),
 });
 export type ModPackage = z.infer<typeof ModPackageSchema>;

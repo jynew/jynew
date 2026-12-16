@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
   collectProtectedNodes,
+  indexGlbNodePaths,
   markShadowOnlySubtrees,
+  matchesGlbPath,
   optimizeStaticSceneBatches,
 } from '../pipeline/NativeSceneComposer';
+import { resolveIndexedGlbNode } from '../core/glbNodeIndex';
 import { applyNativeWuxiaMaterials } from '../pipeline/NativeMaterialSystem';
 
 describe('Static Scene Batching & Protected Node Isolation', () => {
@@ -177,5 +180,60 @@ describe('Static Scene Batching & Protected Node Isolation', () => {
     const res = optimizeStaticSceneBatches(level, protectedSet, batchParent, 36);
     expect(res.instancedCount).toBe(0);
     expect(res.mergedCount).toBe(0);
+  });
+
+  it('indexes duplicate sibling GLB nodes with unique #2/#3 suffixes while keeping legacy matchesGlbPath compatible', () => {
+    const glbRoot = new THREE.Group();
+    const doorFolder = new THREE.Group();
+    doorFolder.name = 'Door';
+    glbRoot.add(doorFolder);
+
+    const geo = new THREE.BoxGeometry(1, 2, 0.2);
+    const d1 = new THREE.Mesh(geo);
+    d1.name = 'Door_01';
+    const d2 = new THREE.Mesh(geo);
+    d2.name = 'Door_01';
+    const d3 = new THREE.Mesh(geo);
+    d3.name = 'Door_01';
+    doorFolder.add(d1, d2, d3);
+
+    const { nodeByPath, nodesByPath } = indexGlbNodePaths(glbRoot);
+    expect(nodeByPath.get('Door/Door_01')).toBe(d1);
+    expect(nodeByPath.get('Door/Door_01#2')).toBe(d2);
+    expect(nodeByPath.get('Door/Door_01#3')).toBe(d3);
+    expect(nodesByPath.get('Door/Door_01')).toEqual([d1, d2, d3]);
+    expect(matchesGlbPath('Door/Door_01#2', 'Door/Door_01')).toBe(true);
+    expect(matchesGlbPath('Door/Door_01#2', 'Door/Door_01#2')).toBe(true);
+    expect(matchesGlbPath('Door/Door_01#3', 'Door/Door_01#2')).toBe(false);
+  });
+
+  it('resolves raw GLTF node paths against Three.js GLTFLoader sanitized names', () => {
+    const glbRoot = new THREE.Group();
+    const level = new THREE.Group();
+    level.name = 'Level';
+    const bake = new THREE.Group();
+    bake.name = 'Bake';
+    const stat = new THREE.Group();
+    stat.name = 'Static';
+    const others = new THREE.Group();
+    others.name = 'Others';
+    const sarkSanitized = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
+    sarkSanitized.name = 'Sark_4_(1)';
+    const sarkSanitizedDup = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
+    sarkSanitizedDup.name = 'Sark_4_(1)_2';
+
+    others.add(sarkSanitized, sarkSanitizedDup);
+    stat.add(others);
+    bake.add(stat);
+    level.add(bake);
+    glbRoot.add(level);
+
+    const indexed = indexGlbNodePaths(glbRoot);
+    expect(resolveIndexedGlbNode(indexed, 'Level/Bake/Static/Others/Sark_4 (1)')).toBe(
+      sarkSanitized
+    );
+    expect(resolveIndexedGlbNode(indexed, 'Level/Bake/Static/Others/Sark_4 (1)_2')).toBe(
+      sarkSanitizedDup
+    );
   });
 });

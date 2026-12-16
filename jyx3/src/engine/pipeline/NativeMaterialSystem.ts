@@ -7,6 +7,7 @@ export type Jyx2ShaderKind =
   | 'lightbeam'
   | 'mktoon'
   | 'additive'
+  | 'ghost'
   | 'grass'
   | 'leaf'
   | 'billboard'
@@ -150,7 +151,7 @@ const MKTOON_DIR_LOOP_REPLACEMENT = `#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_D
 			jyxShad = mix( jyxLit, uShadowColor, uShadowIntensity );
 			reflectedLight.directDiffuse += material.diffuseColor * mix( jyxShad, jyxLit, jyxMask );
 		} else {
-			reflectedLight.directDiffuse += material.diffuseColor * ( jyxLit * ( mix( 0.28, 1.0, jyxToon ) * jyxAtten * 0.85 ) );
+			reflectedLight.directDiffuse += material.diffuseColor * ( jyxLit * ( mix( 0.28, 1.0, jyxToon ) * jyxAtten ) );
 		}
 		jyxDirIdx ++;
 	}
@@ -659,6 +660,107 @@ if ( jyxOutLen > 0.0001 ) {
   return mat;
 }
 
+export interface GhostShadowMaterialOptions {
+  name?: string;
+  rimColor?: THREE.Color | string;
+  rimIntensity?: number;
+  alpha?: number;
+  side?: THREE.Side;
+}
+
+/**
+ * Pass 1 of Unity SkillEffect/GhostShadow: transparent-queue depth-only pre-pass
+ * (`ColorMask 0`, `ZWrite On`) so back/internal overlapping limbs don't bleed through.
+ */
+export function createGhostDepthMaterial(
+  side: THREE.Side = THREE.FrontSide,
+  name = 'GhostDepth'
+): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({
+    name,
+    colorWrite: false,
+    depthWrite: true,
+    depthTest: true,
+    transparent: true,
+    side,
+  });
+}
+
+/**
+ * Pass 2 of Unity SkillEffect/GhostShadow: view-space Fresnel rim glow with additive
+ * `Blend SrcAlpha One`, `ZWrite Off`, supporting SkinnedMesh and MorphTargets.
+ */
+export function createGhostShadowMaterial(
+  opts: GhostShadowMaterialOptions = {}
+): THREE.ShaderMaterial {
+  const rimCol =
+    opts.rimColor instanceof THREE.Color
+      ? opts.rimColor.clone()
+      : new THREE.Color(opts.rimColor || '#D2D2F1');
+  const rimIntensity = opts.rimIntensity ?? 0.1;
+  const alpha = opts.alpha ?? 1.0;
+
+  return new THREE.ShaderMaterial({
+    name: opts.name || 'GhostShadow',
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    depthFunc: THREE.LessEqualDepth,
+    side: opts.side ?? THREE.FrontSide,
+    blending: THREE.CustomBlending,
+    blendEquation: THREE.AddEquation,
+    blendSrc: THREE.SrcAlphaFactor,
+    blendDst: THREE.OneFactor,
+    blendSrcAlpha: THREE.ZeroFactor,
+    blendDstAlpha: THREE.OneFactor,
+    uniforms: {
+      uRimColor: { value: rimCol },
+      uRimIntensity: { value: rimIntensity },
+      uAlpha: { value: alpha },
+    },
+    vertexShader: /* glsl */ `
+      #include <common>
+      #include <morphtarget_pars_vertex>
+      #include <skinning_pars_vertex>
+      varying vec3 vGhostViewNormal;
+      varying vec3 vGhostViewDir;
+      void main() {
+        #include <beginnormal_vertex>
+        #include <morphnormal_vertex>
+        #include <skinbase_vertex>
+        #include <skinnormal_vertex>
+        #include <defaultnormal_vertex>
+        #include <begin_vertex>
+        #include <morphtarget_vertex>
+        #include <skinning_vertex>
+        #include <project_vertex>
+        vGhostViewNormal = normalize( transformedNormal );
+        vGhostViewDir = normalize( -mvPosition.xyz );
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uRimColor;
+      uniform float uRimIntensity;
+      uniform float uAlpha;
+      varying vec3 vGhostViewNormal;
+      varying vec3 vGhostViewDir;
+      void main() {
+        vec3 n = normalize( vGhostViewNormal );
+        if ( !gl_FrontFacing ) n = -n;
+        vec3 v = normalize( vGhostViewDir );
+        float val = 1.0 - clamp( dot( n, v ), 0.0, 1.0 );
+        float mult = val * ( 1.0 + uRimIntensity );
+        vec3 rgb = uRimColor * mult;
+        float a = clamp( uAlpha * mult, 0.0, 1.0 );
+        if ( a < 0.002 ) discard;
+        gl_FragColor = vec4( rgb, a );
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+
 function classifyShaderFromMaterial(
   srcMat: THREE.Material,
   fallbackShader: Jyx2ShaderKind
@@ -668,6 +770,7 @@ function classifyShaderFromMaterial(
     tag === 'lightbeam' ||
     tag === 'mktoon' ||
     tag === 'additive' ||
+    tag === 'ghost' ||
     tag === 'grass' ||
     tag === 'leaf' ||
     tag === 'billboard' ||
@@ -686,6 +789,7 @@ function classifyShaderFromMaterial(
   if (lowerName.includes('terraincompositemat')) return 'terrain';
   if (lowerName.includes('bigmaptree')) return 'billboard';
   if (lowerName.includes('exitlight') || lowerName.includes('lightbeam')) return 'lightbeam';
+  if (lowerName.includes('ghost') && !(srcMat as THREE.MeshStandardMaterial).map) return 'ghost';
   return fallbackShader;
 }
 
@@ -746,10 +850,18 @@ export function applyNativeWuxiaMaterials(
   const slabLightbeamMap = new Map<THREE.Material, THREE.Material>();
   const disposedSrc = new Set<THREE.Material>();
   const outlineTargets: Array<{ mesh: THREE.Mesh; width: number; color: string }> = [];
+  const ghostDepthTargets: Array<{ mesh: THREE.Mesh; side: THREE.Side }> = [];
 
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
-    if (!mesh.isMesh || !mesh.material || mesh.userData?.isJyx2Outline) return;
+    if (
+      !mesh.isMesh ||
+      !mesh.material ||
+      mesh.userData?.isJyx2Outline ||
+      mesh.userData?.isJyx2GhostDepth
+    ) {
+      return;
+    }
 
     const srcList = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     // Hide invisible Unity obstacle/trigger Cubes exported with empty m_Materials: [] ('DefaultJyx2Mat')
@@ -799,6 +911,7 @@ export function applyNativeWuxiaMaterials(
     let meshCastShadow = true;
     let meshReceiveShadow = true;
     let bestOutline: { width: number; color: string } | null = null;
+    let ghostDepthSide: THREE.Side | null = null;
 
     for (const rawMat of srcList) {
       if (!rawMat) continue;
@@ -812,6 +925,7 @@ export function applyNativeWuxiaMaterials(
       if (
         kind === 'lightbeam' ||
         kind === 'additive' ||
+        kind === 'ghost' ||
         kind === 'grass' ||
         kind === 'billboard' ||
         kind === 'water'
@@ -821,6 +935,12 @@ export function applyNativeWuxiaMaterials(
         if (kind === 'lightbeam') {
           mesh.renderOrder = 6;
           mesh.userData.isJyx2Lightbeam = true;
+        } else if (kind === 'ghost') {
+          mesh.renderOrder = 11;
+          mesh.userData.isJyx2Ghost = true;
+          if (ghostDepthSide === null) {
+            ghostDepthSide = rawMat.side ?? THREE.FrontSide;
+          }
         }
       } else if (kind === 'leaf') {
         meshCastShadow = true;
@@ -873,6 +993,7 @@ export function applyNativeWuxiaMaterials(
       const opacity = std.opacity ?? 1;
       const transparent = Boolean(std.transparent);
       const alphaTest = std.alphaTest ?? 0;
+      const vertexColors = Boolean(std.vertexColors);
 
       let replacement: THREE.Material;
 
@@ -886,6 +1007,14 @@ export function applyNativeWuxiaMaterials(
           { topFaceOnly: isExitSlab }
         );
         if (lbRefs) options.onShaderCreated?.(replacement, lbRefs);
+      } else if (kind === 'ghost') {
+        replacement = createGhostShadowMaterial({
+          name: std.name || 'SiSheEr_ghost',
+          rimColor: ud.rimColor ? String(ud.rimColor) : '#D2D2F1',
+          rimIntensity: ud.rimIntensity !== undefined ? Number(ud.rimIntensity) : 0.1,
+          alpha: opacity > 0.02 ? opacity : 1.0,
+          side,
+        });
       } else if (kind === 'additive') {
         replacement = new THREE.MeshBasicMaterial({
           name: std.name,
@@ -914,27 +1043,68 @@ export function applyNativeWuxiaMaterials(
           color,
           side: THREE.FrontSide,
         });
-        patchStylizedWuxiaLambert(tm, { mode: 'lambert', wrap: 0.08, brightness: 0.96 });
+        patchStylizedWuxiaLambert(tm, { mode: 'lambert', wrap: 0.08, brightness: 1.0 });
         replacement = tm;
-      } else if (kind === 'grass' || kind === 'leaf' || kind === 'billboard') {
+      } else if (kind === 'grass') {
+        const gm = new THREE.MeshBasicMaterial({
+          name: std.name,
+          map,
+          color,
+          side: THREE.DoubleSide,
+          transparent: false,
+          alphaTest: Math.max(0.36, alphaTest || 0.44),
+          vertexColors,
+          fog: true,
+        });
+        gm.customProgramCacheKey = () => 'jyx3:v5:grass_unlit_wind';
+        gm.onBeforeCompile = (shader) => {
+          shader.uniforms.uTime = { value: 0 };
+          shader.uniforms.uWindStrength = { value: 1.0 };
+          options.onShaderCreated?.(gm, {
+            uTime: shader.uniforms.uTime,
+            uWindStrength: shader.uniforms.uWindStrength,
+          });
+          shader.vertexShader = shader.vertexShader
+            .replace(
+              '#include <common>',
+              /* glsl */ `
+#include <common>
+uniform float uTime;
+uniform float uWindStrength;
+`
+            )
+            .replace(
+              '#include <project_vertex>',
+              /* glsl */ `
+vec4 jyxWindW = modelMatrix * vec4( transformed, 1.0 );
+float jyxPhase = uTime * 1.7 + jyxWindW.x * 0.42 + jyxWindW.z * 0.37;
+float jyxAmp = clamp( max(0.0, transformed.y) * 0.065, 0.0, 0.18 ) * uWindStrength;
+transformed.x += sin( jyxPhase ) * jyxAmp;
+transformed.z += cos( jyxPhase * 0.85 ) * jyxAmp * 0.7;
+#include <project_vertex>
+`
+            );
+        };
+        replacement = gm;
+      } else if (kind === 'leaf' || kind === 'billboard') {
         const isBillboard = kind === 'billboard';
-        const isGrass = kind === 'grass';
         const lm = new THREE.MeshLambertMaterial({
           name: std.name,
           map,
           color,
           emissive,
           emissiveMap,
-          emissiveIntensity: 0.45,
+          emissiveIntensity: 1.0,
           side: THREE.DoubleSide,
           transparent: false,
           alphaTest: isBillboard ? Math.max(0.42, alphaTest || 0.45) : Math.max(0.36, alphaTest || 0.44),
+          vertexColors,
         });
         patchStylizedWuxiaLambert(lm, {
           mode: 'lambert',
-          wrap: isBillboard ? 0.55 : isGrass ? 0.45 : 0.3,
-          brightness: isBillboard ? 1.04 : isGrass ? 1.02 : 0.98,
-          normalLift: isBillboard ? 0.85 : isGrass ? 0.8 : 0.44,
+          wrap: isBillboard ? 0.55 : 0.3,
+          brightness: isBillboard ? 1.04 : 1.0,
+          normalLift: isBillboard ? 0.85 : 0.55,
           cylindricalBillboard: isBillboard,
           windSway: true,
           onUniforms: (refs) => options.onShaderCreated?.(lm, refs),
@@ -948,11 +1118,12 @@ export function applyNativeWuxiaMaterials(
           color,
           emissive,
           emissiveMap,
-          emissiveIntensity: hasBrightEmission(emissive) ? 1.15 : 0.45,
+          emissiveIntensity: hasBrightEmission(emissive) ? 1.15 : 1.0,
           side: isCutout ? THREE.DoubleSide : side,
           transparent: !isCutout && transparent,
           opacity,
           alphaTest: isCutout ? alphaTest : 0,
+          vertexColors,
         });
         patchStylizedWuxiaLambert(mkm, {
           mode: 'mktoon',
@@ -961,7 +1132,7 @@ export function applyNativeWuxiaMaterials(
           shadowIntensity: ud.shadowIntensity !== undefined ? Number(ud.shadowIntensity) : 0.8,
           shadowColor: ud.shadowColor ? String(ud.shadowColor) : '#00124D',
           highlightColor: ud.highlightColor ? String(ud.highlightColor) : '#FFFFFF',
-          brightness: 0.78,
+          brightness: 0.82,
           dissolve: Boolean(ud.jyx2Dissolve),
           dissolveWorkDistance: ud.dissolveWorkDist !== undefined ? Number(ud.dissolveWorkDist) : undefined,
           dissolveRatio: ud.dissolveRatio !== undefined ? Number(ud.dissolveRatio) : undefined,
@@ -976,17 +1147,18 @@ export function applyNativeWuxiaMaterials(
           color,
           emissive,
           emissiveMap,
-          emissiveIntensity: hasBrightEmission(emissive) ? 1.15 : 0.48,
+          emissiveIntensity: hasBrightEmission(emissive) ? 1.15 : 1.0,
           side: isCutout ? THREE.DoubleSide : side,
           transparent: !isCutout && transparent,
           opacity,
           alphaTest: isCutout ? alphaTest : 0,
+          vertexColors,
         });
         patchStylizedWuxiaLambert(cm, {
           mode: 'cartoon',
           steps: ud.steps !== undefined ? Number(ud.steps) : 3,
           toonEffect: ud.toonEffect !== undefined ? Number(ud.toonEffect) : 0.5,
-          brightness: kind === 'character' ? 0.96 : 0.92,
+          brightness: 1.0,
           rimStrength: kind === 'character' ? 0.14 : 0.04,
           dissolve: Boolean(ud.jyx2Dissolve),
           dissolveWorkDistance: ud.dissolveWorkDist !== undefined ? Number(ud.dissolveWorkDist) : undefined,
@@ -1002,16 +1174,17 @@ export function applyNativeWuxiaMaterials(
           color,
           emissive,
           emissiveMap,
-          emissiveIntensity: hasBrightEmission(emissive) ? 1.15 : 0.5,
+          emissiveIntensity: hasBrightEmission(emissive) ? 1.15 : 1.0,
           side: isCutout ? THREE.DoubleSide : side,
           transparent: !isCutout && transparent,
           opacity,
           alphaTest: isCutout ? alphaTest : 0,
+          vertexColors,
         });
         patchStylizedWuxiaLambert(pm, {
           mode: 'lambert',
           wrap: 0.1,
-          brightness: 0.96,
+          brightness: 1.0,
           dissolve: Boolean(ud.jyx2Dissolve),
           dissolveWorkDistance: ud.dissolveWorkDist !== undefined ? Number(ud.dissolveWorkDist) : undefined,
           dissolveRatio: ud.dissolveRatio !== undefined ? Number(ud.dissolveRatio) : undefined,
@@ -1022,7 +1195,7 @@ export function applyNativeWuxiaMaterials(
 
       replacement.userData = { ...rawMat.userData, jyx2Converted: kind };
       targetCache.set(rawMat, replacement);
-      if (!disposedSrc.has(rawMat)) {
+      if (!disposedSrc.has(rawMat) && !rawMat.userData?._sharedCachedMaterial) {
         disposedSrc.add(rawMat);
         rawMat.dispose();
       }
@@ -1033,6 +1206,10 @@ export function applyNativeWuxiaMaterials(
     mesh.receiveShadow = meshReceiveShadow;
     mesh.material = Array.isArray(mesh.material) ? nextList : (nextList[0] ?? mesh.material);
 
+    if (ghostDepthSide !== null && mesh.geometry) {
+      ghostDepthTargets.push({ mesh, side: ghostDepthSide });
+    }
+
     if (bestOutline && mesh.geometry && !isMaterialTransparent(mesh.material)) {
       const posAttr = mesh.geometry.getAttribute('position');
       if (posAttr && posAttr.count <= 18000) {
@@ -1040,6 +1217,31 @@ export function applyNativeWuxiaMaterials(
       }
     }
   });
+
+  for (const t of ghostDepthTargets) {
+    const parent = t.mesh.parent;
+    if (!parent) continue;
+    const skinned = t.mesh as THREE.SkinnedMesh;
+    const isSkinned = Boolean(skinned.isSkinnedMesh && skinned.skeleton);
+    const mat = createGhostDepthMaterial(t.side, `${t.mesh.name || 'Ghost'}_DepthMat`);
+    const depthObj = isSkinned
+      ? new THREE.SkinnedMesh(t.mesh.geometry, mat)
+      : new THREE.Mesh(t.mesh.geometry, mat);
+    if (isSkinned && depthObj instanceof THREE.SkinnedMesh) {
+      depthObj.bind(skinned.skeleton, skinned.bindMatrix);
+    }
+    depthObj.name = `${t.mesh.name}_GhostDepth`;
+    depthObj.position.copy(t.mesh.position);
+    depthObj.rotation.copy(t.mesh.rotation);
+    depthObj.scale.copy(t.mesh.scale);
+    depthObj.castShadow = false;
+    depthObj.receiveShadow = false;
+    depthObj.renderOrder = 10;
+    depthObj.visible = t.mesh.visible;
+    depthObj.userData = { isJyx2GhostDepth: true, ghostDepthForUuid: t.mesh.uuid };
+    t.mesh.userData._jyx2GhostDepthMesh = depthObj;
+    parent.add(depthObj);
+  }
 
   for (const t of outlineTargets) {
     const parent = t.mesh.parent;

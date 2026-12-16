@@ -11,6 +11,7 @@ import {
   type BuiltinModKey,
 } from '../src/core/store/builtinModsMeta';
 import { detectAvailableBuiltinKeys } from './modBundleUtils';
+import { optimizeWebDist } from './optimize-web-dist';
 
 function parseCliFlag(args: string[], prefix: string): string | undefined {
   for (let i = 0; i < args.length; i++) {
@@ -117,6 +118,17 @@ async function main(): Promise<void> {
 
   if (result.status !== 0) {
     process.exit(result.status ?? 1);
+  }
+
+  const shouldOptimize =
+    !args.includes('--no-optimize') &&
+    process.env.JYX3_OPTIMIZE !== '0' &&
+    process.env.JYX3_OPTIMIZE !== 'false';
+
+  if (shouldOptimize) {
+    await optimizeWebDist(path.resolve(process.cwd(), 'dist'));
+  } else {
+    console.log('[JYX3 Build] 已跳过 Web 包体压缩 (--no-optimize / JYX3_OPTIMIZE=0)。');
   }
 }
 

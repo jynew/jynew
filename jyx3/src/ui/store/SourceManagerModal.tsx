@@ -23,15 +23,19 @@ import {
   MOD_SOURCE_TEMPLATE_JSON,
   parseModSourcePayload,
   type ModSourceKind,
+  type ModSourceState,
 } from '../../core/store/modSourceSchema';
 import {
+  deleteLocalProject,
   detectLocalWorkspaceCapabilities,
   pickLocalSourceDirectory,
   type LocalWorkspaceCapabilities,
 } from '../../platform/localWorkspace';
 import { downloadJsonFile } from '../../platform/storage';
+import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { type SourcePreviewResult, useModStore } from '../../store/modStore';
+import { DeleteLocalConfirmModal } from '../common/DeleteLocalConfirmModal';
 
 interface SourceManagerModalProps {
   initialTab?: 'list' | 'add';
@@ -67,11 +71,15 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
     authorizeAndRefreshLocalDirSource,
     toggleSourceEnabled,
     removeSource,
+    syncLocalWorkspace,
     exportSourcesJson,
     importSourcesJson,
   } = useModStore();
+  const { activeProject, setActiveProjectBinding } = useEditorStore();
 
   const [section, setSection] = useState<'list' | 'add'>(initialTab);
+  const [pendingRemoveSource, setPendingRemoveSource] = useState<ModSourceState | null>(null);
+  const [removingSource, setRemovingSource] = useState(false);
   const [addMode, setAddMode] = useState<AddMode>('remote');
   const [caps, setCaps] = useState<LocalWorkspaceCapabilities>({
     hasDiskBridge: false,
@@ -428,10 +436,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                           )}
                           {canDelete && (
                             <button
-                              onClick={() => {
-                                removeSource(config.id);
-                                pushToast(`已移除【${config.name}】`, 'info');
-                              }}
+                              onClick={() => setPendingRemoveSource(st)}
                               aria-label={`移除 ${config.name}`}
                               className="rounded-lg border border-stone-700 bg-stone-900 p-1.5 text-stone-400 hover:border-red-500/60 hover:text-red-300"
                             >
@@ -711,6 +716,105 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
           )}
         </div>
       </div>
+
+      {pendingRemoveSource && (() => {
+        const cfg = pendingRemoveSource.config;
+        const singleRootMod =
+          cfg.kind === 'local-dir' && pendingRemoveSource.mods.length === 1
+            ? pendingRemoveSource.mods[0]
+            : undefined;
+        const isSingleRootDisk = Boolean(
+          singleRootMod?.projectPath &&
+            cfg.localPath &&
+            singleRootMod.projectPath.toLowerCase() === cfg.localPath.toLowerCase()
+        );
+        const isSingleRootFs = Boolean(
+          singleRootMod && cfg.fsHandleKey && !singleRootMod.fsRelativePath
+        );
+        const supportsDeleteDisk = isSingleRootDisk || isSingleRootFs;
+
+        return (
+          <DeleteLocalConfirmModal
+            title={cfg.kind === 'local-dir' ? '移除本地目录数据源' : '移除数据源'}
+            targetName={cfg.name}
+            targetKindLabel={KIND_LABELS[cfg.kind]}
+            localPath={
+              cfg.localPath ||
+              (cfg.fsHandleKey ? `${cfg.name}（本地授权目录）` : cfg.url)
+            }
+            supportsDeleteLocalFiles={supportsDeleteDisk}
+            keepFilesDescription="仅从数据源列表取消挂载，本地磁盘上的目录与 MOD 文件保持完好。"
+            deleteFilesWarning="危险操作：将移除该数据源，并永久删除本地磁盘上该 MOD 工程目录中的文件，此操作无法撤销！"
+            nonDiskNotice={
+              cfg.kind === 'local-dir'
+                ? '移除本地目录数据源仅取消挂载，不会删除本地磁盘上的任何文件。如需删除单个 MOD 工程文件，请在 MOD 卡片上操作。'
+                : '仅从数据源列表中移除该订阅配置，不影响已克隆到本地的 MOD 工程。'
+            }
+            confirmLabelWhenKeeping="仅移除数据源（保留本地文件）"
+            confirmLabelWhenDeletingFiles="确认并删除本地文件"
+            confirmLabelWhenNonDisk="确认移除数据源"
+            busy={removingSource}
+            onCancel={() => setPendingRemoveSource(null)}
+            onConfirm={async ({ deleteDiskFiles }) => {
+              setRemovingSource(true);
+              try {
+                if (deleteDiskFiles && supportsDeleteDisk && singleRootMod) {
+                  const res = isSingleRootDisk
+                    ? await deleteLocalProject(
+                        {
+                          backend: 'disk-path',
+                          projectPath: singleRootMod.projectPath!,
+                          modId: singleRootMod.id,
+                          format:
+                            singleRootMod.projectFormat === 'single-file'
+                              ? 'single-file'
+                              : 'directory',
+                        },
+                        { deleteDiskFiles: true }
+                      )
+                    : await deleteLocalProject(
+                        {
+                          backend: 'fs-handle',
+                          handleKey: cfg.fsHandleKey!,
+                          dirName: cfg.name,
+                          modId: singleRootMod.id,
+                          format: 'directory',
+                        },
+                        { deleteDiskFiles: true }
+                      );
+                  if (!res.ok) {
+                    pushToast(res.error || '删除本地文件失败', 'warn');
+                    return;
+                  }
+                  if (
+                    activeProject &&
+                    ((activeProject.backend === 'disk-path' &&
+                      singleRootMod.projectPath &&
+                      activeProject.projectPath.toLowerCase() ===
+                        singleRootMod.projectPath.toLowerCase()) ||
+                      (activeProject.backend === 'fs-handle' &&
+                        cfg.fsHandleKey &&
+                        activeProject.handleKey === cfg.fsHandleKey))
+                  ) {
+                    setActiveProjectBinding(null);
+                  }
+                }
+                removeSource(cfg.id);
+                await syncLocalWorkspace(customMods);
+                pushToast(
+                  deleteDiskFiles && supportsDeleteDisk
+                    ? `已移除数据源【${cfg.name}】并删除本地文件`
+                    : `已移除数据源【${cfg.name}】（本地文件已保留）`,
+                  'info'
+                );
+                setPendingRemoveSource(null);
+              } finally {
+                setRemovingSource(false);
+              }
+            }}
+          />
+        );
+      })()}
     </div>
   );
 };

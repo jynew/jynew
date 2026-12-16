@@ -1,13 +1,19 @@
 import type * as THREE from 'three';
 import type { GridCoord } from '../../core/battle/battleEngine';
-import type { SceneTheme, SkillCategory, SkillVfxStyle } from '../../core/schema/modSchema';
+import type {
+  SceneTheme,
+  SkillCategory,
+  SkillVfxConfig,
+  SkillVfxLayer,
+  SkillVfxStyle,
+} from '../../core/schema/modSchema';
 
 export type EngineMode = 'explore' | 'battle' | 'editor';
 export type RendererMode = EngineMode;
 export type GraphicsQuality = 'low' | 'medium' | 'high' | 'extreme';
 export type FrameRateMode = 'steady60' | 'high_refresh';
 export type ViewportMode = 'topdown' | 'topdown_close' | 'follow';
-export type EditorEntityKind = 'prop' | 'npc' | 'chest' | 'portal' | 'trigger' | 'spawn';
+export type EditorEntityKind = 'prop' | 'npc' | 'chest' | 'portal' | 'trigger' | 'spawn' | 'sceneNode';
 
 export interface SelectedEditorTarget {
   kind: EditorEntityKind;
@@ -20,7 +26,7 @@ export interface ScreenLabelItem {
   y: number;
   title: string;
   subtitle?: string;
-  kind: 'npc' | 'chest' | 'portal' | 'unit' | 'trigger' | 'spawn';
+  kind: 'npc' | 'chest' | 'portal' | 'unit' | 'trigger' | 'spawn' | 'prop';
   hpPct?: number;
   mpPct?: number;
   team?: 'player' | 'enemy';
@@ -49,6 +55,10 @@ export interface BattleGridOverlayState {
 
 export interface BattleVfxRequest {
   style: SkillVfxStyle | string;
+  vfxConfig?: SkillVfxConfig;
+  castVfx?: SkillVfxLayer;
+  blockVfx?: SkillVfxLayer;
+  blockVfxAdd?: SkillVfxLayer;
   skillName?: string;
   category?: SkillCategory;
   fromCell?: GridCoord;
@@ -96,6 +106,31 @@ export interface ChestClipData {
 
 export type ChestClipCatalog = Record<string, ChestClipData>;
 
+export interface EditorPlacementGhostSpec {
+  kind: 'prop' | 'npc' | 'chest' | 'portal' | 'trigger' | 'spawn';
+  gltfUrl?: string;
+  modelStyle?: string;
+  entityKind?: 'npc' | 'bed' | 'object';
+  colorHex?: number;
+  radius?: number;
+}
+
+export interface EditorMarqueeRect {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+export type EditorWalkablePaintMode = 'off' | 'walkable' | 'blocked' | 'erase';
+
+export interface EditorBatchTransformItem {
+  target: SelectedEditorTarget;
+  position: { x: number; y: number; z: number };
+  rotation: { x: number; y: number; z: number };
+  scale: { x: number; y: number; z: number };
+}
+
 export interface WuxiaEngineCallbacks {
   onPlayerMove?: (pos: { x: number; y: number; z: number; rotY: number }) => void;
   onNearInteractable?: (
@@ -112,7 +147,9 @@ export interface WuxiaEngineCallbacks {
   onBattleCellHover?: (coord: GridCoord | null) => void;
   onBattleCellClick?: (coord: GridCoord) => void;
   onBattleRightClick?: () => void;
-  onEditorSelect?: (target: SelectedEditorTarget | null) => void;
+  onEditorSelect?: (target: SelectedEditorTarget | null, opts?: { additive?: boolean }) => void;
+  onEditorSelectMany?: (targets: SelectedEditorTarget[], opts?: { additive?: boolean }) => void;
+  onEditorMarqueeChange?: (rect: EditorMarqueeRect | null) => void;
   onEditorTransformStart?: () => void;
   onEditorTransform?: (
     target: SelectedEditorTarget,
@@ -120,10 +157,13 @@ export interface WuxiaEngineCallbacks {
     rotation: { x: number; y: number; z: number },
     scale: { x: number; y: number; z: number }
   ) => void;
+  onEditorMultiTransform?: (items: EditorBatchTransformItem[]) => void;
   onEditorTransformEnd?: () => void;
-  onEditorPlaceAt?: (pos: { x: number; y: number; z: number }) => void;
+  onEditorPlaceAt?: (pos: { x: number; y: number; z: number }, rotY?: number) => void;
   onEditorCancelPlace?: () => void;
   onEditorPaintCell?: (coord: GridCoord) => void;
+  onEditorPaintWalkable?: (pos: { x: number; y: number; z: number }) => void;
+  onEditorModelError?: (entityKey: string, url: string, message: string) => void;
   onScreenLabels?: (labels: ScreenLabelItem[]) => void;
   onSceneLoading?: (loading: boolean, sceneName?: string) => void;
   onBattleLoading?: (loading: boolean, battleSessionKey?: string, battleName?: string) => void;

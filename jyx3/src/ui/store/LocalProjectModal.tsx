@@ -28,6 +28,7 @@ import {
   openLocalProjectFromPicker,
   pickWritableDirectoryHandle,
   readModPackageFromLocalEntry,
+  recordRecentLocalProject,
   type LocalWorkspaceCapabilities,
 } from '../../platform/localWorkspace';
 import { useEditorStore } from '../../store/editorStore';
@@ -148,7 +149,13 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
   ) => {
     if (binding.backend === 'browser-idb') {
       await saveCustomMod(mod);
+    } else if (binding.backend === 'fs-handle') {
+      await useModStore.getState().ensureLocalDirSource({
+        name: binding.dirName,
+        fsHandleKey: binding.handleKey,
+      });
     } else {
+      recordRecentLocalProject(binding.projectPath);
       await syncLocalWorkspace(customMods);
     }
     loadProjectIntoEditor(mod, binding);

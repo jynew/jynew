@@ -1,11 +1,29 @@
 import {
   deserializeProjectFilesToMod,
+  inferAssetFormatFromPath,
+  inferModelFormatFromPath,
+  isAudioAssetFormat,
+  isImageAssetFormat,
+  isModelAssetFormat,
   MANAGED_PRUNE_PREFIXES,
+  mergeDiscoveredModelAssets,
+  sanitizeAssetFileName,
+  sanitizeProjectFileStem,
   serializeModToProjectFiles,
   type ProjectMarker,
 } from '../core/mod/modProjectFormat';
+import {
+  notifyRuntimeAssetContextChanged,
+  setRuntimeAssetResolvers,
+} from '../assets/assetResolver';
 import { validateMod } from '../core/mod/validateMod';
-import { ModPackageSchema, type ModPackage } from '../core/schema/modSchema';
+import {
+  DEFAULT_LOCAL_COLLECTION,
+  ModPackageSchema,
+  type ModAssetCategory,
+  type ModAssetEntry,
+  type ModPackage,
+} from '../core/schema/modSchema';
 import {
   buildEntryFromModPackage,
   parseModSourcePayload,
@@ -16,15 +34,32 @@ import {
 } from '../core/store/modSourceSchema';
 import { createBlankMod } from '../data/blankMod';
 import {
+  invalidateModelAssetCache,
+  setModAssetUrlResolver,
+} from '../engine/core/AssetCache';
+import {
+  addHiddenLocalProjectPath,
   addRecentLocalProjectPath,
+  deleteDirectoryHandle,
+  deleteModAssetBlob,
+  deleteModAssetBlobsByModId,
   deleteStoredMod,
   getDirectoryHandle,
   getLocalProjectMeta,
+  getModAssetBlob,
   isTauriRuntime,
+  listHiddenLocalProjectPaths,
+  listModAssetBlobs,
+  listModAssetKeys,
+  listModSources,
   listRecentLocalProjectPaths,
+  removeHiddenLocalProjectPath,
   removeRecentLocalProjectPath,
   saveDirectoryHandle,
+  saveHiddenLocalProjectPaths,
   saveLocalProjectMeta,
+  saveModAssetBlob,
+  saveModSources,
   saveStoredMod,
 } from './storage';
 
@@ -103,6 +138,231 @@ async function fetchFsBridge<T>(
 
 let cachedBridgeProbe: { checkedAt: number; cap: LocalWorkspaceCapabilities } | null = null;
 
+function normalizeProjectPathKey(rawPath: string): string {
+  return rawPath.trim().replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase();
+}
+
+export function makeFsHiddenProjectKey(handleKey: string, relativePath?: string): string {
+  const rel = (relativePath ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  return `fs://${handleKey}/${rel}`;
+}
+
+export function hasLocalDiskFilesForAsset(binding: LocalProjectBinding | null): boolean {
+  if (!binding) return false;
+  return (
+    (binding.backend === 'disk-path' && binding.format === 'directory') ||
+    binding.backend === 'fs-handle'
+  );
+}
+
+export function formatLocalAssetDisplayPath(
+  binding: LocalProjectBinding | null,
+  relPath: string
+): string {
+  const norm = relPath.replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!binding) return norm;
+  if (binding.backend === 'disk-path' && binding.format === 'directory') {
+    const usesBackslash = binding.projectPath.includes('\\');
+    const sep = usesBackslash ? '\\' : '/';
+    const base = binding.projectPath.replace(/[\\/]+$/, '');
+    const joinedRel = usesBackslash ? norm.replace(/\//g, '\\') : norm;
+    return `${base}${sep}${joinedRel}`;
+  }
+  if (binding.backend === 'fs-handle') {
+    const prefix = binding.relativePath
+      ? `${binding.dirName}/${binding.relativePath.replace(/^\/+|\/+$/g, '')}`
+      : binding.dirName;
+    return `${prefix}/${norm}`;
+  }
+  return norm;
+}
+
+export async function loadPersistedWorkspaceState(): Promise<{
+  userSources: ModSourceConfig[];
+  recentProjectPaths: string[];
+  hiddenProjectPaths: string[];
+}> {
+  let diskSources: ModSourceConfig[] = [];
+  let diskRecent: string[] = [];
+  let diskHidden: string[] = [];
+  let loadedFromDisk = false;
+
+  try {
+    const cap = await detectLocalWorkspaceCapabilities();
+    if (cap.hasDiskBridge) {
+      if (cap.runtimeKind === 'vite-dev') {
+        const res = await fetchFsBridge<{
+          ok?: boolean;
+          state?: {
+            userSources?: ModSourceConfig[];
+            recentProjectPaths?: string[];
+            hiddenProjectPaths?: string[];
+          };
+        }>('/workspace-state', 'GET');
+        if (res.state) {
+          loadedFromDisk = true;
+          if (Array.isArray(res.state.userSources)) diskSources = res.state.userSources;
+          if (Array.isArray(res.state.recentProjectPaths)) diskRecent = res.state.recentProjectPaths;
+          if (Array.isArray(res.state.hiddenProjectPaths)) diskHidden = res.state.hiddenProjectPaths;
+        }
+      } else if (cap.runtimeKind === 'tauri') {
+        const raw = await tauriInvoke<string>('read_workspace_state');
+        const parsed = JSON.parse(raw || '{}') as {
+          userSources?: ModSourceConfig[];
+          recentProjectPaths?: string[];
+          hiddenProjectPaths?: string[];
+        };
+        loadedFromDisk = true;
+        if (Array.isArray(parsed.userSources)) diskSources = parsed.userSources;
+        if (Array.isArray(parsed.recentProjectPaths)) diskRecent = parsed.recentProjectPaths;
+        if (Array.isArray(parsed.hiddenProjectPaths)) diskHidden = parsed.hiddenProjectPaths;
+      }
+    }
+  } catch {
+    // fallback cleanly to localStorage
+  }
+
+  const localSources = listModSources();
+  const mergedSources: ModSourceConfig[] = [];
+  const seenSourceKeys = new Set<string>();
+  const pushSrc = (cfg: ModSourceConfig) => {
+    if (!cfg || !cfg.id || !cfg.kind) return;
+    const key =
+      cfg.kind === 'local-dir' && cfg.localPath
+        ? `local-dir:${cfg.localPath.toLowerCase()}`
+        : cfg.kind === 'remote' && cfg.url
+          ? `remote:${cfg.url}`
+          : cfg.kind === 'local-dir' && cfg.fsHandleKey
+            ? `fs:${cfg.fsHandleKey}`
+            : `id:${cfg.id}`;
+    if (seenSourceKeys.has(key)) return;
+    seenSourceKeys.add(key);
+    mergedSources.push(cfg);
+  };
+  for (const s of diskSources) pushSrc(s);
+  for (const s of localSources) pushSrc(s);
+
+  const localHidden = listHiddenLocalProjectPaths();
+  const mergedHidden: string[] = [];
+  const seenHiddenKeys = new Set<string>();
+  for (const p of [...diskHidden, ...localHidden]) {
+    const clean = p.trim();
+    if (!clean) continue;
+    const key = normalizeProjectPathKey(clean);
+    if (seenHiddenKeys.has(key)) continue;
+    seenHiddenKeys.add(key);
+    mergedHidden.push(clean);
+  }
+
+  const localRecent = listRecentLocalProjectPaths();
+  const mergedRecent: string[] = [];
+  const seenPaths = new Set<string>();
+  // When disk state is loaded, respect hidden paths so removed local projects stay hidden
+  for (const p of [...diskRecent, ...localRecent]) {
+    const clean = p.trim();
+    if (!clean) continue;
+    const key = normalizeProjectPathKey(clean);
+    if (seenHiddenKeys.has(key) && loadedFromDisk) continue;
+    if (seenPaths.has(key)) continue;
+    seenPaths.add(key);
+    mergedRecent.push(clean);
+  }
+
+  if (mergedSources.length > 0) {
+    saveModSources(mergedSources);
+  }
+  saveHiddenLocalProjectPaths(mergedHidden);
+  for (let i = mergedRecent.length - 1; i >= 0; i--) {
+    addRecentLocalProjectPath(mergedRecent[i]);
+  }
+  if (
+    mergedSources.length > diskSources.length ||
+    mergedRecent.length > diskRecent.length ||
+    mergedHidden.length > diskHidden.length
+  ) {
+    void savePersistedWorkspaceState({
+      userSources: mergedSources,
+      recentProjectPaths: mergedRecent,
+      hiddenProjectPaths: mergedHidden,
+    });
+  }
+
+  return {
+    userSources: mergedSources,
+    recentProjectPaths: mergedRecent,
+    hiddenProjectPaths: mergedHidden,
+  };
+}
+
+export async function savePersistedWorkspaceState(patch: {
+  userSources?: ModSourceConfig[];
+  recentProjectPaths?: string[];
+  hiddenProjectPaths?: string[];
+}): Promise<void> {
+  try {
+    const cap = await detectLocalWorkspaceCapabilities();
+    if (!cap.hasDiskBridge) return;
+    if (cap.runtimeKind === 'vite-dev') {
+      await fetchFsBridge('/workspace-state', 'POST', patch);
+    } else if (cap.runtimeKind === 'tauri') {
+      let existing: Record<string, unknown> = {};
+      try {
+        existing = JSON.parse((await tauriInvoke<string>('read_workspace_state')) || '{}');
+      } catch {
+        existing = {};
+      }
+      const next = {
+        version: 1,
+        ...existing,
+        ...(patch.userSources !== undefined ? { userSources: patch.userSources } : {}),
+        ...(patch.recentProjectPaths !== undefined
+          ? { recentProjectPaths: patch.recentProjectPaths }
+          : {}),
+        ...(patch.hiddenProjectPaths !== undefined
+          ? { hiddenProjectPaths: patch.hiddenProjectPaths }
+          : {}),
+        updatedAt: new Date().toISOString(),
+      };
+      await tauriInvoke<void>('write_workspace_state', { payload: JSON.stringify(next, null, 2) });
+    }
+  } catch {
+    // non-fatal persistence mirror
+  }
+}
+
+export function recordRecentLocalProject(projectPath: string): void {
+  removeHiddenLocalProjectPath(projectPath);
+  addRecentLocalProjectPath(projectPath);
+  void savePersistedWorkspaceState({
+    recentProjectPaths: listRecentLocalProjectPaths(),
+    hiddenProjectPaths: listHiddenLocalProjectPaths(),
+  });
+}
+
+export function forgetRecentLocalProject(projectPath: string): void {
+  removeRecentLocalProjectPath(projectPath);
+  void savePersistedWorkspaceState({
+    recentProjectPaths: listRecentLocalProjectPaths(),
+    hiddenProjectPaths: listHiddenLocalProjectPaths(),
+  });
+}
+
+export function hideLocalProjectPath(projectPath: string): void {
+  addHiddenLocalProjectPath(projectPath);
+  void savePersistedWorkspaceState({
+    recentProjectPaths: listRecentLocalProjectPaths(),
+    hiddenProjectPaths: listHiddenLocalProjectPaths(),
+  });
+}
+
+export function unhideLocalProjectPath(projectPath: string): void {
+  removeHiddenLocalProjectPath(projectPath);
+  void savePersistedWorkspaceState({
+    recentProjectPaths: listRecentLocalProjectPaths(),
+    hiddenProjectPaths: listHiddenLocalProjectPaths(),
+  });
+}
+
 export async function detectLocalWorkspaceCapabilities(
   forceRefresh = false
 ): Promise<LocalWorkspaceCapabilities> {
@@ -136,7 +396,7 @@ export async function detectLocalWorkspaceCapabilities(
     return cachedBridgeProbe.cap;
   }
 
-  if (typeof fetch === 'function' && typeof window !== 'undefined') {
+  if (import.meta.env.DEV && typeof fetch === 'function' && typeof window !== 'undefined') {
     try {
       const info = await fetchFsBridge<{
         available?: boolean;
@@ -436,33 +696,8 @@ export function createStarterWuxiaMod(opts: {
   ];
 
   startScene.name = '青云村口';
-  startScene.subtitle = '初入江湖 · 3D 场景编辑器可自由增删摆件/NPC/宝箱';
-  startScene.props = [
-    {
-      id: 'prop_pavilion_1',
-      name: '迎客凉亭',
-      kind: 'pavilion',
-      position: { x: -6, y: 0, z: -4 },
-      rotation: { x: 0, y: 0.35, z: 0 },
-      scale: { x: 1, y: 1, z: 1 },
-    },
-    {
-      id: 'prop_pine_1',
-      name: '苍松',
-      kind: 'pine',
-      position: { x: 8, y: 0, z: -7 },
-      rotation: { x: 0, y: 0, z: 0 },
-      scale: { x: 1.1, y: 1.1, z: 1.1 },
-    },
-    {
-      id: 'prop_lantern_1',
-      name: '石灯笼',
-      kind: 'lantern',
-      position: { x: 2.5, y: 0, z: 1.5 },
-      rotation: { x: 0, y: 0, z: 0 },
-      scale: { x: 1, y: 1, z: 1 },
-    },
-  ];
+  startScene.subtitle = '初入江湖 · 可直接使用内置 3D 资产或导入外部模型进行搭建';
+  startScene.props = [];
   startScene.npcs = [
     {
       id: 'npc_guide_1',
@@ -518,6 +753,8 @@ export async function listDefaultWorkspaceProjects(): Promise<ModCatalogEntry[]>
   const cap = await detectLocalWorkspaceCapabilities();
   if (!cap.hasDiskBridge || !cap.defaultWorkspaceDir) return [];
 
+  const hiddenKeys = new Set(listHiddenLocalProjectPaths().map(normalizeProjectPathKey));
+
   let entries: ModCatalogEntry[] = [];
   if (cap.runtimeKind === 'vite-dev') {
     try {
@@ -535,18 +772,25 @@ export async function listDefaultWorkspaceProjects(): Promise<ModCatalogEntry[]>
     entries = scan.mods;
   }
 
+  entries = entries.filter(
+    (e) => !e.projectPath || !hiddenKeys.has(normalizeProjectPathKey(e.projectPath))
+  );
+
   // Also include recent custom-path local projects outside defaultWorkspaceDir
   const seenPaths = new Set(
     entries
-      .map((e) => e.projectPath?.toLowerCase())
-      .filter((p): p is string => Boolean(p))
+      .map((e) => (e.projectPath ? normalizeProjectPathKey(e.projectPath) : ''))
+      .filter(Boolean)
   );
   const recentPaths = listRecentLocalProjectPaths();
   for (const p of recentPaths) {
-    if (seenPaths.has(p.toLowerCase())) continue;
+    const pKey = normalizeProjectPathKey(p);
+    if (seenPaths.has(pKey) || hiddenKeys.has(pKey)) continue;
     const opened = await openLocalProjectFromPath(p, { recordRecent: false });
     if (opened.ok && opened.mod && opened.binding?.backend === 'disk-path') {
-      seenPaths.add(opened.binding.projectPath.toLowerCase());
+      const resolvedKey = normalizeProjectPathKey(opened.binding.projectPath);
+      if (hiddenKeys.has(resolvedKey) || seenPaths.has(resolvedKey)) continue;
+      seenPaths.add(resolvedKey);
       entries.push(
         buildEntryFromModPackage(opened.mod, {
           projectPath: opened.binding.projectPath,
@@ -701,7 +945,7 @@ export async function createLocalModProject(
             ? { projectPath: directPath, files }
             : { parentDir, folderName, files }
         );
-        addRecentLocalProjectPath(res.projectPath);
+        recordRecentLocalProject(res.projectPath);
         return {
           ok: true,
           mod,
@@ -726,7 +970,7 @@ export async function createLocalModProject(
         files,
         pruneStale: true,
       });
-      addRecentLocalProjectPath(projectPath);
+      recordRecentLocalProject(projectPath);
       return {
         ok: true,
         mod,
@@ -913,7 +1157,15 @@ export async function reloadLocalModProject(binding: LocalProjectBinding): Promi
       const files = await readFilesFromDirHandle(targetHandle);
       const res = deserializeProjectFilesToMod(files);
       if (!res.ok) return { ok: false, error: res.error };
-      return { ok: true, mod: res.mod, marker: res.marker };
+      const disc = await listModelAssetsInDirHandle(targetHandle);
+      const mergedAssets = mergeDiscoveredModelAssets(
+        res.mod.assets,
+        disc,
+        res.mod.ignoredAssetPaths
+      );
+      const modWithAssets =
+        mergedAssets.length > 0 ? { ...res.mod, assets: mergedAssets } : res.mod;
+      return { ok: true, mod: modWithAssets, marker: res.marker };
     }
 
     // disk-path
@@ -923,29 +1175,42 @@ export async function reloadLocalModProject(binding: LocalProjectBinding): Promi
     }
     const files =
       cap.runtimeKind === 'vite-dev'
-        ? (
-            await fetchFsBridge<{ ok: boolean; files: Record<string, string> }>(
-              '/read-project',
-              'POST',
+        ? await fetchFsBridge<{
+            ok: boolean;
+            files: Record<string, string>;
+            discoveredAssets?: Array<{ path: string; sizeBytes: number }>;
+          }>('/read-project', 'POST', { projectPath: binding.projectPath })
+        : {
+            files: await tauriInvoke<Record<string, string>>('read_mod_project_dir', {
+              projectPath: binding.projectPath,
+            }),
+            discoveredAssets: await tauriInvoke<Array<{ path: string; size_bytes: number }>>(
+              'list_mod_project_assets',
               { projectPath: binding.projectPath }
             )
-          ).files
-        : await tauriInvoke<Record<string, string>>('read_mod_project_dir', {
-            projectPath: binding.projectPath,
-          });
+              .then((list) => list.map((a) => ({ path: a.path, sizeBytes: a.size_bytes })))
+              .catch(() => []),
+          };
 
-    const res = deserializeProjectFilesToMod(files);
+    const res = deserializeProjectFilesToMod(files.files);
     if (!res.ok) return { ok: false, error: res.error };
-    const report = validateMod(res.mod);
+    const mergedAssets = mergeDiscoveredModelAssets(
+      res.mod.assets,
+      files.discoveredAssets ?? [],
+      res.mod.ignoredAssetPaths
+    );
+    const modWithAssets =
+      mergedAssets.length > 0 ? { ...res.mod, assets: mergedAssets } : res.mod;
+    const report = validateMod(modWithAssets);
     if (!report.valid) {
       return {
         ok: true,
-        mod: res.mod,
+        mod: modWithAssets,
         marker: res.marker,
         error: `已重载但存在校验错误: ${report.errors[0]?.message ?? ''}`,
       };
     }
-    return { ok: true, mod: res.mod, marker: res.marker };
+    return { ok: true, mod: modWithAssets, marker: res.marker };
   } catch (err) {
     return { ok: false, error: (err as Error).message || '读取磁盘工程失败' };
   }
@@ -972,16 +1237,24 @@ export async function openLocalProjectFromPicker(): Promise<{
     if (!res.ok) {
       return { ok: false, error: res.error };
     }
-    const handleKey = `proj_${res.mod.meta.id}_${Date.now().toString(36)}`;
+    const disc = await listModelAssetsInDirHandle(dirHandle);
+    const mergedAssets = mergeDiscoveredModelAssets(
+      res.mod.assets,
+      disc,
+      res.mod.ignoredAssetPaths
+    );
+    const modWithAssets =
+      mergedAssets.length > 0 ? { ...res.mod, assets: mergedAssets } : res.mod;
+    const handleKey = `proj_${modWithAssets.meta.id}_${Date.now().toString(36)}`;
     await saveDirectoryHandle(handleKey, dirHandle);
     return {
       ok: true,
-      mod: res.mod,
+      mod: modWithAssets,
       binding: {
         backend: 'fs-handle',
         handleKey,
         dirName: dirHandle.name,
-        modId: res.mod.meta.id,
+        modId: modWithAssets.meta.id,
         format: 'directory',
         clonedFrom: res.marker?.clonedFrom,
       },
@@ -1013,34 +1286,52 @@ export async function openLocalProjectFromPath(
     let files: Record<string, string>;
     let format: 'directory' | 'single-file' = 'directory';
     let resolvedPath = clean;
+    let discoveredAssets: Array<{ path: string; sizeBytes: number }> = [];
     if (cap.runtimeKind === 'vite-dev') {
       const res = await fetchFsBridge<{
         ok: boolean;
         projectPath: string;
         format: 'directory' | 'single-file';
         files: Record<string, string>;
+        discoveredAssets?: Array<{ path: string; sizeBytes: number }>;
       }>('/read-project', 'POST', { projectPath: clean });
       files = res.files;
       format = res.format;
       resolvedPath = res.projectPath;
+      discoveredAssets = res.discoveredAssets ?? [];
     } else {
       files = await tauriInvoke<Record<string, string>>('read_mod_project_dir', {
         projectPath: clean,
       });
       format = files['mod.manifest.json'] ? 'directory' : 'single-file';
+      if (format === 'directory') {
+        discoveredAssets = await tauriInvoke<Array<{ path: string; size_bytes: number }>>(
+          'list_mod_project_assets',
+          { projectPath: clean }
+        )
+          .then((list) => list.map((a) => ({ path: a.path, sizeBytes: a.size_bytes })))
+          .catch(() => []);
+      }
     }
     const parsed = deserializeProjectFilesToMod(files);
     if (!parsed.ok) return { ok: false, error: parsed.error };
+    const mergedAssets = mergeDiscoveredModelAssets(
+      parsed.mod.assets,
+      discoveredAssets,
+      parsed.mod.ignoredAssetPaths
+    );
+    const modWithAssets =
+      mergedAssets.length > 0 ? { ...parsed.mod, assets: mergedAssets } : parsed.mod;
     if (opts.recordRecent !== false) {
-      addRecentLocalProjectPath(resolvedPath);
+      recordRecentLocalProject(resolvedPath);
     }
     return {
       ok: true,
-      mod: parsed.mod,
+      mod: modWithAssets,
       binding: {
         backend: 'disk-path',
         projectPath: resolvedPath,
-        modId: parsed.mod.meta.id,
+        modId: modWithAssets.meta.id,
         format,
         clonedFrom: parsed.marker?.clonedFrom,
       },
@@ -1088,6 +1379,8 @@ export async function scanLocalDirectorySource(
   mods: ModCatalogEntry[];
   error?: string;
 }> {
+  const hiddenKeys = new Set(listHiddenLocalProjectPaths().map(normalizeProjectPathKey));
+
   if (config.localPath) {
     const cap = await detectLocalWorkspaceCapabilities();
     if (!cap.hasDiskBridge) {
@@ -1115,7 +1408,9 @@ export async function scanLocalDirectorySource(
           status: 'ready',
           sourceName: res.sourceName,
           description: res.description,
-          mods: res.mods,
+          mods: res.mods.filter(
+            (m) => !m.projectPath || !hiddenKeys.has(normalizeProjectPathKey(m.projectPath))
+          ),
         };
       } catch (err) {
         return { ok: false, status: 'error', mods: [], error: (err as Error).message };
@@ -1130,7 +1425,9 @@ export async function scanLocalDirectorySource(
       status: 'ready',
       sourceName: tauriScan.sourceName,
       description: tauriScan.description,
-      mods: tauriScan.mods,
+      mods: tauriScan.mods.filter(
+        (m) => !m.projectPath || !hiddenKeys.has(normalizeProjectPathKey(m.projectPath))
+      ),
     };
   }
 
@@ -1207,6 +1504,9 @@ export async function scanLocalDirectorySource(
     const h = rootHandle as FsHandleExt;
     for await (const ent of h.values()) {
       if (ent.kind === 'directory') {
+        if (hiddenKeys.has(normalizeProjectPathKey(makeFsHiddenProjectKey(config.fsHandleKey, ent.name)))) {
+          continue;
+        }
         const sub = ent as FileSystemDirectoryHandle;
         const subManifest = await tryGetFileText(sub, 'mod.manifest.json');
         if (subManifest !== null) {
@@ -1298,14 +1598,22 @@ export async function readModPackageFromLocalEntry(entry: ModCatalogEntry): Prom
     if (!parsed.ok) {
       throw new Error(parsed.error);
     }
+    const disc = await listModelAssetsInDirHandle(targetHandle);
+    const mergedAssets = mergeDiscoveredModelAssets(
+      parsed.mod.assets,
+      disc,
+      parsed.mod.ignoredAssetPaths
+    );
+    const modWithAssets =
+      mergedAssets.length > 0 ? { ...parsed.mod, assets: mergedAssets } : parsed.mod;
     return {
-      mod: parsed.mod,
+      mod: modWithAssets,
       binding: {
         backend: 'fs-handle',
         handleKey: entry.fsHandleKey,
         dirName: rootHandle.name,
         relativePath: entry.fsRelativePath || undefined,
-        modId: parsed.mod.meta.id,
+        modId: modWithAssets.meta.id,
         format: 'directory',
         clonedFrom: parsed.marker?.clonedFrom ?? entry.clonedFrom,
       },
@@ -1314,8 +1622,16 @@ export async function readModPackageFromLocalEntry(entry: ModCatalogEntry): Prom
 
   if (entry.inlinePackage) {
     const meta = await getLocalProjectMeta(entry.id);
+    const disc = await listModAssetKeys(entry.id);
+    const mergedAssets = mergeDiscoveredModelAssets(
+      entry.inlinePackage.assets,
+      disc,
+      entry.inlinePackage.ignoredAssetPaths
+    );
+    const modWithAssets =
+      mergedAssets.length > 0 ? { ...entry.inlinePackage, assets: mergedAssets } : entry.inlinePackage;
     return {
-      mod: entry.inlinePackage,
+      mod: modWithAssets,
       binding: {
         backend: 'browser-idb',
         modId: entry.id,
@@ -1329,17 +1645,31 @@ export async function readModPackageFromLocalEntry(entry: ModCatalogEntry): Prom
 }
 
 export async function deleteLocalProject(
-  binding: LocalProjectBinding
-): Promise<{ ok: boolean; error?: string }> {
+  binding: LocalProjectBinding,
+  opts?: { deleteDiskFiles?: boolean }
+): Promise<{ ok: boolean; deletedDiskFiles?: boolean; error?: string }> {
+  const deleteDiskFiles = Boolean(opts?.deleteDiskFiles);
   try {
     if (binding.backend === 'browser-idb') {
       await deleteStoredMod(binding.modId);
-      return { ok: true };
+      await deleteModAssetBlobsByModId(binding.modId);
+      return { ok: true, deletedDiskFiles: false };
     }
+
     if (binding.backend === 'disk-path') {
+      if (!deleteDiskFiles) {
+        removeRecentLocalProjectPath(binding.projectPath);
+        addHiddenLocalProjectPath(binding.projectPath);
+        await savePersistedWorkspaceState({
+          recentProjectPaths: listRecentLocalProjectPaths(),
+          hiddenProjectPaths: listHiddenLocalProjectPaths(),
+        });
+        return { ok: true, deletedDiskFiles: false };
+      }
+
       const cap = await detectLocalWorkspaceCapabilities();
       if (!cap.hasDiskBridge) {
-        return { ok: false, error: '当前运行环境无磁盘桥接服务' };
+        return { ok: false, error: '当前运行环境无磁盘桥接服务，无法删除本地文件' };
       }
       if (cap.runtimeKind === 'vite-dev') {
         await fetchFsBridge('/delete-project', 'POST', { projectPath: binding.projectPath });
@@ -1349,10 +1679,852 @@ export async function deleteLocalProject(
         });
       }
       removeRecentLocalProjectPath(binding.projectPath);
-      return { ok: true };
+      removeHiddenLocalProjectPath(binding.projectPath);
+      await savePersistedWorkspaceState({
+        recentProjectPaths: listRecentLocalProjectPaths(),
+        hiddenProjectPaths: listHiddenLocalProjectPaths(),
+      });
+      return { ok: true, deletedDiskFiles: true };
     }
-    return { ok: false, error: '浏览器授权文件夹工程请直接在系统文件管理器中删除' };
+
+    if (binding.backend === 'fs-handle') {
+      if (!deleteDiskFiles) {
+        if (binding.relativePath) {
+          addHiddenLocalProjectPath(makeFsHiddenProjectKey(binding.handleKey, binding.relativePath));
+          await savePersistedWorkspaceState({
+            hiddenProjectPaths: listHiddenLocalProjectPaths(),
+          });
+        }
+        return { ok: true, deletedDiskFiles: false };
+      }
+
+      const rootHandle = await getDirectoryHandle(binding.handleKey);
+      if (!rootHandle) {
+        return { ok: false, error: '找不到授权文件夹句柄，无法删除本地磁盘文件' };
+      }
+      const granted = await ensureDirHandlePermission(rootHandle, 'readwrite', true);
+      if (!granted) {
+        return { ok: false, error: '未获得该本地文件夹的写入/删除权限' };
+      }
+
+      if (binding.relativePath) {
+        const subHandle = await getSubDirHandle(rootHandle, binding.relativePath, false);
+        const hasMarker =
+          (await tryGetFileText(subHandle, '.jyx3-project.json')) !== null ||
+          (await tryGetFileText(subHandle, 'mod.manifest.json')) !== null;
+        if (!hasMarker) {
+          return {
+            ok: false,
+            error: '安全保护：仅允许删除包含 .jyx3-project.json 或 mod.manifest.json 的 MOD 工程目录',
+          };
+        }
+        const parts = binding.relativePath.replace(/\\/g, '/').split('/').filter(Boolean);
+        const leaf = parts.pop();
+        if (!leaf) {
+          return { ok: false, error: '无效的子目录路径' };
+        }
+        const parentHandle =
+          parts.length > 0 ? await getSubDirHandle(rootHandle, parts.join('/'), false) : rootHandle;
+        await parentHandle.removeEntry(leaf, { recursive: true });
+        removeHiddenLocalProjectPath(makeFsHiddenProjectKey(binding.handleKey, binding.relativePath));
+        await savePersistedWorkspaceState({
+          hiddenProjectPaths: listHiddenLocalProjectPaths(),
+        });
+        return { ok: true, deletedDiskFiles: true };
+      }
+
+      const hasRootMarker =
+        (await tryGetFileText(rootHandle, '.jyx3-project.json')) !== null ||
+        (await tryGetFileText(rootHandle, 'mod.manifest.json')) !== null;
+      if (!hasRootMarker) {
+        return {
+          ok: false,
+          error: '安全保护：仅允许删除包含 .jyx3-project.json 或 mod.manifest.json 的 MOD 工程文件',
+        };
+      }
+      const managedEntries = [
+        '.jyx3-project.json',
+        'mod.manifest.json',
+        'AGENTS.md',
+        'ai',
+        'data',
+        'scenes',
+        'events',
+        'scripts',
+        'assets',
+      ];
+      for (const entryName of managedEntries) {
+        try {
+          await rootHandle.removeEntry(entryName, { recursive: true });
+        } catch {
+          // ignore missing optional entries
+        }
+      }
+      await deleteDirectoryHandle(binding.handleKey);
+      return { ok: true, deletedDiskFiles: true };
+    }
+
+    return { ok: false, error: '不支持的本地工程类型' };
   } catch (err) {
     return { ok: false, error: (err as Error).message || '删除本地工程失败' };
   }
+}
+
+// ============================================================================
+// External 3D Model Asset Storage, Serving & Resolution
+// ============================================================================
+
+let activeAssetContext: {
+  binding: LocalProjectBinding | null;
+  modId: string;
+} = {
+  binding: null,
+  modId: '',
+};
+
+const activeBlobUrlCache = new Map<string, string>();
+
+export function encodeProjectPathToken(rawPath: string): string {
+  const bytes = new TextEncoder().encode(rawPath);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+export function clearAssetBlobUrlCache(): void {
+  for (const blobUrl of activeBlobUrlCache.values()) {
+    try {
+      URL.revokeObjectURL(blobUrl);
+    } catch {
+      // ignore
+    }
+  }
+  activeBlobUrlCache.clear();
+}
+
+export function resolveLocalProjectAssetUrlSync(
+  binding: LocalProjectBinding | null,
+  modId: string,
+  rawUrl: string
+): string {
+  if (!rawUrl) return rawUrl;
+  const trimmed = rawUrl.trim();
+  if (
+    /^(https?:|blob:|data:|\/)/i.test(trimmed) ||
+    !trimmed.replace(/\\/g, '/').replace(/^\.\//, '').startsWith('assets/')
+  ) {
+    return trimmed;
+  }
+  const normRel = trimmed.replace(/\\/g, '/').replace(/^\.\//, '');
+  if (binding?.backend === 'disk-path' && binding.format === 'directory' && !isTauriRuntime()) {
+    const token = encodeProjectPathToken(binding.projectPath);
+    const encodedRel = normRel
+      .split('/')
+      .map((s) => encodeURIComponent(s))
+      .join('/');
+    return `/__jyx3_fs__/asset/${token}/${encodedRel}`;
+  }
+  const cacheKey = `${modId || binding?.modId || 'default'}::${
+    binding?.backend === 'disk-path'
+      ? binding.projectPath
+      : binding?.backend === 'fs-handle'
+        ? binding.handleKey
+        : 'idb'
+  }::${normRel}`;
+  return activeBlobUrlCache.get(cacheKey) ?? trimmed;
+}
+
+export function setActiveModAssetContext(
+  binding: LocalProjectBinding | null,
+  modId: string
+): void {
+  const prevKey = `${activeAssetContext.modId}::${activeAssetContext.binding?.backend ?? ''}::${
+    activeAssetContext.binding?.backend === 'disk-path'
+      ? activeAssetContext.binding.projectPath
+      : activeAssetContext.binding?.backend === 'fs-handle'
+        ? activeAssetContext.binding.handleKey
+        : ''
+  }`;
+  const nextKey = `${modId}::${binding?.backend ?? ''}::${
+    binding?.backend === 'disk-path'
+      ? binding.projectPath
+      : binding?.backend === 'fs-handle'
+        ? binding.handleKey
+        : ''
+  }`;
+  if (prevKey !== nextKey) {
+    clearAssetBlobUrlCache();
+    invalidateModelAssetCache();
+  }
+  activeAssetContext = { binding, modId };
+  const asyncFn = (rawUrl: string) =>
+    resolveLocalProjectAssetUrl(activeAssetContext.binding, activeAssetContext.modId, rawUrl);
+  const syncFn = (rawUrl: string) =>
+    resolveLocalProjectAssetUrlSync(activeAssetContext.binding, activeAssetContext.modId, rawUrl);
+  setModAssetUrlResolver(asyncFn);
+  setRuntimeAssetResolvers(syncFn, asyncFn);
+}
+
+function guessAssetMimeType(relPath: string): string {
+  const lower = relPath.toLowerCase();
+  if (lower.endsWith('.glb')) return 'model/gltf-binary';
+  if (lower.endsWith('.gltf')) return 'model/gltf+json';
+  if (lower.endsWith('.obj')) return 'text/plain; charset=utf-8';
+  if (lower.endsWith('.mtl')) return 'text/plain; charset=utf-8';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.svg')) return 'image/svg+xml';
+  if (lower.endsWith('.mp3')) return 'audio/mpeg';
+  if (lower.endsWith('.wav')) return 'audio/wav';
+  if (lower.endsWith('.ogg')) return 'audio/ogg';
+  if (lower.endsWith('.m4a')) return 'audio/mp4';
+  return 'application/octet-stream';
+}
+
+async function listModelAssetsInDirHandle(
+  rootHandle: FileSystemDirectoryHandle
+): Promise<Array<{ path: string; sizeBytes: number }>> {
+  const out: Array<{ path: string; sizeBytes: number }> = [];
+  const walk = async (dir: FileSystemDirectoryHandle, prefix: string) => {
+    const h = dir as FsHandleExt;
+    for await (const entry of h.values()) {
+      const rel = `${prefix}/${entry.name}`;
+      if (entry.kind === 'directory') {
+        await walk(entry as FileSystemDirectoryHandle, rel);
+      } else if (entry.kind === 'file') {
+        const isModels = rel.toLowerCase().startsWith('assets/models/');
+        const ok = isModels
+          ? Boolean(inferModelFormatFromPath(entry.name))
+          : Boolean(inferAssetFormatFromPath(entry.name));
+        if (ok) {
+          const file = await (entry as FileSystemFileHandle).getFile();
+          out.push({ path: rel, sizeBytes: file.size });
+        }
+      }
+    }
+  };
+  try {
+    const assetsDir = await rootHandle.getDirectoryHandle('assets', { create: false });
+    await walk(assetsDir, 'assets');
+  } catch {
+    // assets missing
+  }
+  return out.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+async function readBinaryFromDirHandle(
+  rootHandle: FileSystemDirectoryHandle,
+  relPath: string
+): Promise<{ buffer: ArrayBuffer; mimeType: string } | null> {
+  const norm = relPath.replace(/\\/g, '/').replace(/^\.\//, '');
+  const parts = norm.split('/').filter(Boolean);
+  const fileName = parts.pop();
+  if (!fileName) return null;
+  try {
+    const dir = parts.length > 0 ? await getSubDirHandle(rootHandle, parts.join('/'), false) : rootHandle;
+    const fh = await dir.getFileHandle(fileName, { create: false });
+    const file = await fh.getFile();
+    return {
+      buffer: await file.arrayBuffer(),
+      mimeType: file.type || guessAssetMimeType(norm),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function writeBinaryToDirHandle(
+  rootHandle: FileSystemDirectoryHandle,
+  relPath: string,
+  buffer: ArrayBuffer
+): Promise<void> {
+  const norm = relPath.replace(/\\/g, '/').replace(/^\.\//, '');
+  const parts = norm.split('/').filter(Boolean);
+  const fileName = parts.pop();
+  if (!fileName) throw new Error('无效的资源文件路径');
+  const dir = parts.length > 0 ? await getSubDirHandle(rootHandle, parts.join('/'), true) : rootHandle;
+  const fh = await dir.getFileHandle(fileName, { create: true });
+  const writable = await fh.createWritable();
+  await writable.write(buffer);
+  await writable.close();
+}
+
+async function writeBinaryAssetToTarget(
+  binding: LocalProjectBinding | null,
+  modId: string,
+  relPath: string,
+  buffer: ArrayBuffer,
+  mimeType: string
+): Promise<void> {
+  const norm = relPath.replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!norm.startsWith('assets/')) {
+    throw new Error(`资源路径必须位于 assets/ 下: ${relPath}`);
+  }
+
+  if (binding?.backend === 'disk-path' && binding.format === 'directory') {
+    const cap = await detectLocalWorkspaceCapabilities();
+    if (cap.hasDiskBridge && cap.runtimeKind === 'vite-dev') {
+      const resp = await fetch('/__jyx3_fs__/write-asset', {
+        method: 'POST',
+        headers: {
+          'x-jyx3-project-path': encodeURIComponent(binding.projectPath),
+          'x-jyx3-asset-path': encodeURIComponent(norm),
+        },
+        body: buffer,
+      });
+      const json = (await resp.json()) as { ok?: boolean; error?: string };
+      if (!resp.ok || !json.ok) {
+        throw new Error(json.error || `写入本地资源失败 (HTTP ${resp.status})`);
+      }
+      return;
+    }
+    if (cap.hasDiskBridge && cap.runtimeKind === 'tauri') {
+      await tauriInvoke<number>('write_mod_project_asset', {
+        projectPath: binding.projectPath,
+        relPath: norm,
+        data: Array.from(new Uint8Array(buffer)),
+      });
+      return;
+    }
+  }
+
+  if (binding?.backend === 'fs-handle') {
+    const rootHandle = await getDirectoryHandle(binding.handleKey);
+    if (!rootHandle) throw new Error('找不到本地文件夹句柄，请重新打开工程目录');
+    const granted = await ensureDirHandlePermission(rootHandle, 'readwrite', true);
+    if (!granted) throw new Error('未获得文件夹写入权限');
+    const targetHandle = binding.relativePath
+      ? await getSubDirHandle(rootHandle, binding.relativePath, true)
+      : rootHandle;
+    await writeBinaryToDirHandle(targetHandle, norm, buffer);
+    return;
+  }
+
+  // Fallback for unbound editor sessions or browser-idb / single-file bindings
+  const ok = await saveModAssetBlob(modId || binding?.modId || 'default', norm, buffer, mimeType);
+  if (!ok) {
+    throw new Error('保存本地模型资源到 IndexedDB 失败');
+  }
+}
+
+async function readBinaryAssetRaw(
+  binding: LocalProjectBinding | null,
+  modId: string,
+  relPath: string
+): Promise<{ buffer: ArrayBuffer; mimeType: string } | null> {
+  const norm = relPath.replace(/\\/g, '/').replace(/^\.\//, '');
+
+  if (binding?.backend === 'fs-handle') {
+    const rootHandle = await getDirectoryHandle(binding.handleKey);
+    if (rootHandle) {
+      const granted = await ensureDirHandlePermission(rootHandle, 'read', false);
+      if (granted) {
+        const targetHandle = binding.relativePath
+          ? await getSubDirHandle(rootHandle, binding.relativePath, false)
+          : rootHandle;
+        const hit = await readBinaryFromDirHandle(targetHandle, norm);
+        if (hit) return hit;
+      }
+    }
+  }
+
+  if (binding?.backend === 'disk-path' && binding.format === 'directory') {
+    const cap = await detectLocalWorkspaceCapabilities();
+    if (cap.hasDiskBridge && cap.runtimeKind === 'tauri') {
+      try {
+        const bytes = await tauriInvoke<number[]>('read_mod_project_asset', {
+          projectPath: binding.projectPath,
+          relPath: norm,
+        });
+        return {
+          buffer: new Uint8Array(bytes).buffer,
+          mimeType: guessAssetMimeType(norm),
+        };
+      } catch {
+        // fall through to IDB fallback
+      }
+    }
+  }
+
+  const effectiveModId = modId || binding?.modId || 'default';
+  const stored = await getModAssetBlob(effectiveModId, norm);
+  if (stored?.buffer) {
+    return { buffer: stored.buffer, mimeType: stored.mimeType || guessAssetMimeType(norm) };
+  }
+  return null;
+}
+
+async function rewriteGltfRelativeUrisToBlob(
+  gltfText: string,
+  gltfRelPath: string,
+  binding: LocalProjectBinding | null,
+  modId: string
+): Promise<string> {
+  try {
+    const doc = JSON.parse(gltfText) as {
+      buffers?: Array<{ uri?: string }>;
+      images?: Array<{ uri?: string }>;
+    };
+    const baseParts = gltfRelPath.split('/');
+    baseParts.pop();
+    const resolveRel = async (uri?: string) => {
+      if (!uri || /^([a-z]+:|data:|blob:|\/)/i.test(uri)) return uri;
+      const cleanRel = [...baseParts, ...uri.replace(/\\/g, '/').split('/')]
+        .filter((s) => s && s !== '.')
+        .join('/');
+      return resolveLocalProjectAssetUrl(binding, modId, cleanRel);
+    };
+    if (Array.isArray(doc.buffers)) {
+      for (const b of doc.buffers) {
+        if (b.uri) b.uri = await resolveRel(b.uri);
+      }
+    }
+    if (Array.isArray(doc.images)) {
+      for (const img of doc.images) {
+        if (img.uri) img.uri = await resolveRel(img.uri);
+      }
+    }
+    return JSON.stringify(doc);
+  } catch {
+    return gltfText;
+  }
+}
+
+export async function resolveLocalProjectAssetUrl(
+  binding: LocalProjectBinding | null,
+  modId: string,
+  rawUrl: string
+): Promise<string> {
+  if (!rawUrl) return rawUrl;
+  const trimmed = rawUrl.trim();
+  if (
+    /^(https?:|blob:|data:|\/)/i.test(trimmed) ||
+    !trimmed.replace(/\\/g, '/').replace(/^\.\//, '').startsWith('assets/')
+  ) {
+    return trimmed;
+  }
+
+  const normRel = trimmed.replace(/\\/g, '/').replace(/^\.\//, '');
+
+  if (binding?.backend === 'disk-path' && binding.format === 'directory') {
+    const cap = await detectLocalWorkspaceCapabilities();
+    if (cap.hasDiskBridge && cap.runtimeKind === 'vite-dev') {
+      const token = encodeProjectPathToken(binding.projectPath);
+      const encodedRel = normRel
+        .split('/')
+        .map((s) => encodeURIComponent(s))
+        .join('/');
+      const directDiskUrl = `/__jyx3_fs__/asset/${token}/${encodedRel}`;
+      // Verify whether file exists in disk project; if it was staged in IDB earlier, fall back cleanly
+      const effectiveModId = modId || binding.modId || 'default';
+      const staged = await getModAssetBlob(effectiveModId, normRel);
+      if (!staged) {
+        return directDiskUrl;
+      }
+      // If both exist or staged exists, prefer disk when reachable
+      try {
+        const probe = await fetch(directDiskUrl, { method: 'GET' });
+        if (probe.ok) return directDiskUrl;
+      } catch {
+        // fall through to IDB blob
+      }
+    }
+  }
+
+  const cacheKey = `${modId || binding?.modId || 'default'}::${
+    binding?.backend === 'disk-path'
+      ? binding.projectPath
+      : binding?.backend === 'fs-handle'
+        ? binding.handleKey
+        : 'idb'
+  }::${normRel}`;
+  const cachedUrl = activeBlobUrlCache.get(cacheKey);
+  if (cachedUrl) return cachedUrl;
+
+  const raw = await readBinaryAssetRaw(binding, modId, normRel);
+  if (!raw) return trimmed;
+
+  let blob: Blob;
+  if (normRel.toLowerCase().endsWith('.gltf')) {
+    const txt = new TextDecoder().decode(raw.buffer);
+    const rewritten = await rewriteGltfRelativeUrisToBlob(txt, normRel, binding, modId);
+    blob = new Blob([rewritten], { type: 'model/gltf+json' });
+  } else {
+    blob = new Blob([raw.buffer], { type: raw.mimeType || guessAssetMimeType(normRel) });
+  }
+  const objectUrl = URL.createObjectURL(blob);
+  activeBlobUrlCache.set(cacheKey, objectUrl);
+  return objectUrl;
+}
+
+export async function importExternalModelFiles(
+  binding: LocalProjectBinding | null,
+  modId: string,
+  files: File[],
+  category: ModAssetCategory = 'prop',
+  collection: string = DEFAULT_LOCAL_COLLECTION
+): Promise<{
+  ok: boolean;
+  entries: ModAssetEntry[];
+  primaryEntry?: ModAssetEntry;
+  error?: string;
+}> {
+  if (!files || files.length === 0) {
+    return { ok: false, entries: [], error: '未选择任何模型文件' };
+  }
+
+  const modelFiles = files.filter((f) => inferModelFormatFromPath(f.name) !== null);
+  const companionFiles = files.filter((f) => inferModelFormatFromPath(f.name) === null);
+
+  if (modelFiles.length === 0) {
+    return {
+      ok: false,
+      entries: [],
+      error: '请选择支持的 3D 模型文件（.glb / .gltf / .fbx / .obj）',
+    };
+  }
+
+  try {
+    const entries: ModAssetEntry[] = [];
+    const multiBundle = companionFiles.length > 0 && modelFiles.length === 1;
+    const bundleStem = multiBundle
+      ? sanitizeProjectFileStem(modelFiles[0].name.replace(/\.[^.]+$/, ''))
+      : '';
+
+    const getRelTarget = (file: File): string => {
+      const webkitRel = (file as File & { webkitRelativePath?: string }).webkitRelativePath;
+      if (multiBundle) {
+        const cleanSub = webkitRel
+          ? webkitRel
+              .replace(/\\/g, '/')
+              .split('/')
+              .slice(1)
+              .map((seg, i, arr) =>
+                i === arr.length - 1 ? sanitizeAssetFileName(seg) : sanitizeProjectFileStem(seg)
+              )
+              .join('/')
+          : sanitizeAssetFileName(file.name);
+        return `assets/models/${bundleStem}/${cleanSub || sanitizeAssetFileName(file.name)}`;
+      }
+      return `assets/models/${sanitizeAssetFileName(file.name)}`;
+    };
+
+    for (const file of files) {
+      const relPath = getRelTarget(file);
+      const buffer = await file.arrayBuffer();
+      const mimeType = file.type || guessAssetMimeType(relPath);
+      await writeBinaryAssetToTarget(binding, modId, relPath, buffer, mimeType);
+      invalidateModelAssetCache(relPath);
+      clearAssetBlobUrlCache();
+
+      const fmt = inferModelFormatFromPath(relPath);
+      if (fmt) {
+        const rawBase = file.name.replace(/\.[^.]+$/, '') || file.name;
+        entries.push({
+          id: `asset_${sanitizeProjectFileStem(rawBase)}_${Date.now().toString(36).slice(-4)}`,
+          name: rawBase,
+          path: relPath,
+          category,
+          format: fmt,
+          collection: collection.trim() || DEFAULT_LOCAL_COLLECTION,
+          sizeBytes: file.size,
+          addedAt: new Date().toISOString(),
+        });
+      }
+    }
+
+    setActiveModAssetContext(binding, modId);
+    return {
+      ok: true,
+      entries,
+      primaryEntry: entries[0],
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      entries: [],
+      error: (err as Error).message || '导入外部模型失败',
+    };
+  }
+}
+
+export async function importModAssetFiles(
+  binding: LocalProjectBinding | null,
+  modId: string,
+  files: File[],
+  category: ModAssetCategory,
+  collection: string = DEFAULT_LOCAL_COLLECTION
+): Promise<{
+  ok: boolean;
+  entries: ModAssetEntry[];
+  primaryEntry?: ModAssetEntry;
+  error?: string;
+}> {
+  if (!files || files.length === 0) {
+    return { ok: false, entries: [], error: '未选择任何资源文件' };
+  }
+  if (category === 'prop' || category === 'character' || category === 'scene' || category === 'chest') {
+    return importExternalModelFiles(binding, modId, files, category, collection);
+  }
+
+  const folderMap: Record<ModAssetCategory, string> = {
+    prop: 'models',
+    character: 'models',
+    scene: 'models',
+    chest: 'models',
+    portrait: 'portraits',
+    icon: 'icons',
+    audio: 'audio',
+    vfx: 'vfx',
+    ui: 'ui',
+  };
+  const subFolder = folderMap[category] ?? 'ui';
+
+  const validFiles = files.filter((f) => {
+    const fmt = inferAssetFormatFromPath(f.name);
+    if (!fmt) return false;
+    if (category === 'audio') return isAudioAssetFormat(fmt);
+    if (category === 'vfx') return isImageAssetFormat(fmt) || isModelAssetFormat(fmt);
+    return isImageAssetFormat(fmt);
+  });
+
+  if (validFiles.length === 0) {
+    const hint =
+      category === 'audio'
+        ? '.mp3 / .wav / .ogg'
+        : category === 'vfx'
+          ? '.png / .jpg / .webp / .svg / .glb / .gltf / .fbx / .obj'
+          : '.png / .jpg / .webp / .svg';
+    return { ok: false, entries: [], error: `请选择支持的资源文件（${hint}）` };
+  }
+
+  try {
+    const entries: ModAssetEntry[] = [];
+    for (const file of validFiles) {
+      const fmt = inferAssetFormatFromPath(file.name);
+      if (!fmt) continue;
+      const safeName = sanitizeAssetFileName(file.name);
+      const relPath = `assets/${subFolder}/${safeName}`;
+      const buffer = await file.arrayBuffer();
+      const mimeType = file.type || guessAssetMimeType(relPath);
+      await writeBinaryAssetToTarget(binding, modId, relPath, buffer, mimeType);
+      invalidateModelAssetCache(relPath);
+      clearAssetBlobUrlCache();
+      // Pre-warm blob URL for non-disk backends so <img>/<audio> render synchronously right away
+      await resolveLocalProjectAssetUrl(binding, modId, relPath);
+
+      const rawBase = file.name.replace(/\.[^.]+$/, '') || file.name;
+      entries.push({
+        id: `asset_${sanitizeProjectFileStem(rawBase)}_${Date.now().toString(36).slice(-4)}`,
+        name: rawBase,
+        path: relPath,
+        category,
+        format: fmt,
+        collection: collection.trim() || DEFAULT_LOCAL_COLLECTION,
+        sizeBytes: file.size,
+        addedAt: new Date().toISOString(),
+      });
+    }
+    setActiveModAssetContext(binding, modId);
+    notifyRuntimeAssetContextChanged();
+    return {
+      ok: true,
+      entries,
+      primaryEntry: entries[0],
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      entries: [],
+      error: (err as Error).message || '导入资源失败',
+    };
+  }
+}
+
+export async function replaceLocalProjectAssetFile(
+  binding: LocalProjectBinding | null,
+  modId: string,
+  relPath: string,
+  file: File
+): Promise<{ ok: boolean; sizeBytes?: number; error?: string }> {
+  try {
+    const norm = relPath.replace(/\\/g, '/').replace(/^\.\//, '');
+    const buffer = await file.arrayBuffer();
+    const mimeType = file.type || guessAssetMimeType(norm);
+    await writeBinaryAssetToTarget(binding, modId, norm, buffer, mimeType);
+    invalidateModelAssetCache(norm);
+    clearAssetBlobUrlCache();
+    await resolveLocalProjectAssetUrl(binding, modId, norm);
+    setActiveModAssetContext(binding, modId);
+    notifyRuntimeAssetContextChanged();
+    return { ok: true, sizeBytes: file.size };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message || '替换资源文件失败' };
+  }
+}
+
+export async function cloneBuiltinAssetToLocal(
+  binding: LocalProjectBinding | null,
+  modId: string,
+  sourceUrl: string,
+  category: ModAssetCategory,
+  suggestedName: string,
+  collection: string = DEFAULT_LOCAL_COLLECTION
+): Promise<{ ok: boolean; entry?: ModAssetEntry; error?: string }> {
+  try {
+    const cleanUrl = sourceUrl.split('#')[0];
+    const res = await fetch(cleanUrl);
+    if (!res.ok) {
+      return { ok: false, error: `下载内置资源失败 (${res.status})` };
+    }
+    const blob = await res.blob();
+    const rawExt = cleanUrl.split('?')[0].split('.').pop()?.toLowerCase() || 'png';
+    const fileName = `${sanitizeProjectFileStem(suggestedName)}.${rawExt}`;
+    const file = new File([blob], fileName, { type: blob.type || guessAssetMimeType(fileName) });
+    const imported = await importModAssetFiles(binding, modId, [file], category, collection);
+    if (!imported.ok || !imported.primaryEntry) {
+      return { ok: false, error: imported.error || '克隆到本地集合失败' };
+    }
+    return { ok: true, entry: imported.primaryEntry };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message || '克隆内置资源失败' };
+  }
+}
+
+export async function listLocalProjectModelAssets(
+  binding: LocalProjectBinding | null,
+  modId: string
+): Promise<Array<{ path: string; sizeBytes: number }>> {
+  if (binding?.backend === 'disk-path' && binding.format === 'directory') {
+    const cap = await detectLocalWorkspaceCapabilities();
+    if (cap.hasDiskBridge && cap.runtimeKind === 'vite-dev') {
+      try {
+        const res = await fetchFsBridge<{
+          ok: boolean;
+          assets?: Array<{ path: string; sizeBytes: number }>;
+        }>('/list-assets', 'POST', { projectPath: binding.projectPath });
+        return res.assets ?? [];
+      } catch {
+        return [];
+      }
+    }
+    if (cap.hasDiskBridge && cap.runtimeKind === 'tauri') {
+      try {
+        const list = await tauriInvoke<Array<{ path: string; size_bytes: number }>>(
+          'list_mod_project_assets',
+          { projectPath: binding.projectPath }
+        );
+        return list.map((a) => ({ path: a.path, sizeBytes: a.size_bytes }));
+      } catch {
+        return [];
+      }
+    }
+  }
+  if (binding?.backend === 'fs-handle') {
+    const rootHandle = await getDirectoryHandle(binding.handleKey);
+    if (!rootHandle) return [];
+    const granted = await ensureDirHandlePermission(rootHandle, 'read', false);
+    if (!granted) return [];
+    const targetHandle = binding.relativePath
+      ? await getSubDirHandle(rootHandle, binding.relativePath, false)
+      : rootHandle;
+    return listModelAssetsInDirHandle(targetHandle);
+  }
+  return listModAssetKeys(modId || binding?.modId || 'default');
+}
+
+export async function deleteLocalProjectAsset(
+  binding: LocalProjectBinding | null,
+  modId: string,
+  relPath: string,
+  opts?: { deleteDiskFiles?: boolean }
+): Promise<{ ok: boolean; deletedDiskFiles: boolean; error?: string }> {
+  const deleteDiskFiles = Boolean(opts?.deleteDiskFiles);
+  const norm = relPath.replace(/\\/g, '/').replace(/^\.\//, '');
+  invalidateModelAssetCache(norm);
+  clearAssetBlobUrlCache();
+
+  try {
+    if (binding?.backend === 'disk-path' && binding.format === 'directory') {
+      if (!deleteDiskFiles) {
+        return { ok: true, deletedDiskFiles: false };
+      }
+      await deleteModAssetBlob(modId || binding.modId || 'default', norm);
+      const cap = await detectLocalWorkspaceCapabilities();
+      if (cap.hasDiskBridge && cap.runtimeKind === 'vite-dev') {
+        await fetchFsBridge('/delete-asset', 'POST', {
+          projectPath: binding.projectPath,
+          relPath: norm,
+        });
+        return { ok: true, deletedDiskFiles: true };
+      }
+      if (cap.hasDiskBridge && cap.runtimeKind === 'tauri') {
+        await tauriInvoke<void>('delete_mod_project_asset', {
+          projectPath: binding.projectPath,
+          relPath: norm,
+        });
+        return { ok: true, deletedDiskFiles: true };
+      }
+      return { ok: false, deletedDiskFiles: false, error: '当前运行环境无磁盘桥接服务' };
+    }
+
+    if (binding?.backend === 'fs-handle') {
+      if (!deleteDiskFiles) {
+        return { ok: true, deletedDiskFiles: false };
+      }
+      await deleteModAssetBlob(modId || binding.modId || 'default', norm);
+      const rootHandle = await getDirectoryHandle(binding.handleKey);
+      if (!rootHandle) {
+        return { ok: false, deletedDiskFiles: false, error: '找不到本地目录句柄' };
+      }
+      const granted = await ensureDirHandlePermission(rootHandle, 'readwrite', true);
+      if (!granted) {
+        return { ok: false, deletedDiskFiles: false, error: '未获得该本地文件夹的写入/删除权限' };
+      }
+      const targetHandle = binding.relativePath
+        ? await getSubDirHandle(rootHandle, binding.relativePath, false)
+        : rootHandle;
+      const parts = norm.split('/').filter(Boolean);
+      const fname = parts.pop();
+      if (fname) {
+        const dir =
+          parts.length > 0 ? await getSubDirHandle(targetHandle, parts.join('/'), false) : targetHandle;
+        await dir.removeEntry(fname);
+      }
+      return { ok: true, deletedDiskFiles: true };
+    }
+
+    await deleteModAssetBlob(modId || binding?.modId || 'default', norm);
+    return { ok: true, deletedDiskFiles: false };
+  } catch (err) {
+    return {
+      ok: false,
+      deletedDiskFiles: false,
+      error: (err as Error).message || '删除本地资产文件失败',
+    };
+  }
+}
+
+export async function migrateStagedAssetsToBinding(
+  modId: string,
+  binding: LocalProjectBinding
+): Promise<void> {
+  if (binding.backend === 'browser-idb') return;
+  const staged = await listModAssetBlobs(modId);
+  if (staged.length === 0) return;
+  for (const item of staged) {
+    await writeBinaryAssetToTarget(
+      binding,
+      modId,
+      item.relPath,
+      item.buffer,
+      item.mimeType || guessAssetMimeType(item.relPath)
+    );
+    await deleteModAssetBlob(modId, item.relPath);
+  }
+  clearAssetBlobUrlCache();
+  invalidateModelAssetCache();
 }

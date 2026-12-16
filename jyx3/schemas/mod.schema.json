@@ -413,6 +413,173 @@
             ],
             "default": "slash"
           },
+          "vfxConfig": {
+            "type": "object",
+            "properties": {
+              "primaryColor": {
+                "type": "string"
+              },
+              "secondaryColor": {
+                "type": "string"
+              },
+              "scale": {
+                "type": "number"
+              },
+              "speed": {
+                "type": "number"
+              },
+              "particleCount": {
+                "type": "integer"
+              },
+              "textureUrl": {
+                "type": "string"
+              },
+              "modelUrl": {
+                "type": "string"
+              }
+            }
+          },
+          "animationDelay": {
+            "type": "number"
+          },
+          "castVfx": {
+            "type": "object",
+            "properties": {
+              "prefabId": {
+                "type": "string"
+              },
+              "delay": {
+                "type": "number",
+                "default": 0
+              },
+              "offset": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  },
+                  "z": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "z"
+                ],
+                "default": {
+                  "x": 0,
+                  "y": 0,
+                  "z": 0
+                }
+              },
+              "scale": {
+                "type": "number",
+                "default": 1
+              },
+              "duration": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "prefabId"
+            ]
+          },
+          "blockVfx": {
+            "type": "object",
+            "properties": {
+              "prefabId": {
+                "type": "string"
+              },
+              "delay": {
+                "type": "number",
+                "default": 0
+              },
+              "offset": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  },
+                  "z": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "z"
+                ],
+                "default": {
+                  "x": 0,
+                  "y": 0,
+                  "z": 0
+                }
+              },
+              "scale": {
+                "type": "number",
+                "default": 1
+              },
+              "duration": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "prefabId"
+            ]
+          },
+          "blockVfxAdd": {
+            "type": "object",
+            "properties": {
+              "prefabId": {
+                "type": "string"
+              },
+              "delay": {
+                "type": "number",
+                "default": 0
+              },
+              "offset": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  },
+                  "z": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "z"
+                ],
+                "default": {
+                  "x": 0,
+                  "y": 0,
+                  "z": 0
+                }
+              },
+              "scale": {
+                "type": "number",
+                "default": 1
+              },
+              "duration": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "prefabId"
+            ]
+          },
           "description": {
             "type": "string",
             "default": ""
@@ -951,6 +1118,51 @@
                   "type": "number",
                   "default": 0
                 },
+                "scale": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                },
+                "gltfUrl": {
+                  "type": "string"
+                },
+                "bakedOrigin": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    },
+                    "rotY": {
+                      "type": "number",
+                      "default": 0
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                },
                 "eventId": {
                   "type": "string"
                 },
@@ -1048,6 +1260,51 @@
                 "rotY": {
                   "type": "number",
                   "default": 0
+                },
+                "scale": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                },
+                "gltfUrl": {
+                  "type": "string"
+                },
+                "bakedOrigin": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    },
+                    "rotY": {
+                      "type": "number",
+                      "default": 0
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
                 },
                 "items": {
                   "type": "array",
@@ -1268,6 +1525,101 @@
               ]
             },
             "default": []
+          },
+          "sceneNodeOverrides": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "position": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                },
+                "rotation": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                },
+                "scale": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                },
+                "visible": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "walkableArea": {
+            "type": "object",
+            "properties": {
+              "cellSize": {
+                "type": "number",
+                "default": 1
+              },
+              "cells": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "enum": [
+                    "walkable",
+                    "blocked"
+                  ]
+                },
+                "default": {}
+              },
+              "defaultY": {
+                "type": "number"
+              },
+              "autoUpdateFromObstacles": {
+                "type": "boolean",
+                "default": true
+              }
+            }
           },
           "battleGrid": {
             "type": "object",
@@ -1653,6 +2005,96 @@
       "default": []
     },
     "luaScripts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "assets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "prop",
+              "character",
+              "scene",
+              "chest",
+              "portrait",
+              "icon",
+              "audio",
+              "vfx",
+              "ui"
+            ],
+            "default": "prop"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "glb",
+              "gltf",
+              "fbx",
+              "obj",
+              "png",
+              "jpg",
+              "webp",
+              "svg",
+              "mp3",
+              "wav",
+              "ogg"
+            ],
+            "default": "glb"
+          },
+          "collection": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "description": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer"
+          },
+          "addedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "path"
+        ]
+      }
+    },
+    "ignoredAssetPaths": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "assetCollections": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "builtinAssetCollections": {
       "type": "object",
       "additionalProperties": {
         "type": "string"

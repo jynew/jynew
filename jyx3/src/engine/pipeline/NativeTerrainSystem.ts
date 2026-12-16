@@ -50,10 +50,10 @@ export function upgradeTerrainMaterial(
   patchStylizedWuxiaLambert(mat, {
     mode: 'lambert',
     wrap: isWorldMap ? 0.22 : 0.1,
-    brightness: isWorldMap ? 1.05 : 0.98,
+    brightness: 1.0,
   });
   const baseCompile = mat.onBeforeCompile;
-  mat.customProgramCacheKey = () => `jyx3:v2:terrain_splat_${count}`;
+  mat.customProgramCacheKey = () => `jyx3:v3:terrain_splat_${count}`;
   mat.onBeforeCompile = (shader, renderer) => {
     baseCompile(shader, renderer);
     shader.uniforms.uSplat0 = { value: splat0 };
@@ -111,6 +111,12 @@ uniform float uLayerCount;
   diffuseColor.rgb *= finalRgb;
 #endif
 `
+      )
+      .replace(
+        'reflectedLight.directDiffuse += ( dotNL * directLight.color ) * material.diffuseColor;',
+        /* glsl */ `reflectedLight.directDiffuse += ( dotNL * directLight.color ) * material.diffuseColor;
+	float jyxTerrainSpec = pow( max( 0.0, dot( geometryNormal, normalize( directLight.direction + geometryViewDir ) ) ), 10.0 ) * 0.032;
+	reflectedLight.directDiffuse += directLight.color * jyxTerrainSpec;`
       );
   };
 

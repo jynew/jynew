@@ -15,6 +15,8 @@ import {
   SceneRenderer,
   type ScreenLabelItem,
 } from '../../engine/SceneRenderer';
+import { setActiveModAssetContext } from '../../platform/localWorkspace';
+import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { BattleHUD } from './BattleHUD';
 import {
@@ -45,6 +47,7 @@ export const GamePlayView: React.FC = () => {
 
   const {
     activeMod,
+    activeModOrigin,
     runtime,
     battle,
     activeBattleDef,
@@ -172,6 +175,15 @@ export const GamePlayView: React.FC = () => {
     notifyBattleVisualReady,
     handleBattleCancelOrUndo,
   };
+
+  const editorActiveProject = useEditorStore((s) => s.activeProject);
+
+  useEffect(() => {
+    const effectiveBinding = returnToEditorAfterTest
+      ? (editorActiveProject ?? activeModOrigin?.binding ?? null)
+      : (activeModOrigin?.binding ?? null);
+    setActiveModAssetContext(effectiveBinding, activeMod.meta.id);
+  }, [returnToEditorAfterTest, editorActiveProject, activeModOrigin, activeMod.meta.id]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -762,6 +774,10 @@ export const GamePlayView: React.FC = () => {
       popupDelay = pendingVfx.behitDelayMs ?? pendingVfx.impactDelayMs ?? battlePopupDelayMs;
       renderer.playSkillVfx({
         style: pendingVfx.style,
+        vfxConfig: pendingVfx.vfxConfig,
+        castVfx: pendingVfx.castVfx,
+        blockVfx: pendingVfx.blockVfx,
+        blockVfxAdd: pendingVfx.blockVfxAdd,
         category: pendingVfx.category,
         fromCell: pendingVfx.fromCell,
         cells: pendingVfx.cells,
@@ -860,7 +876,7 @@ export const GamePlayView: React.FC = () => {
 
       {/* ScreenVignette & DarkScence */}
       {screenVignette && (
-        <div className="pointer-events-none fixed inset-0 z-10 bg-[radial-gradient(circle,_transparent_45%,_rgba(0,0,0,0.85)_100%)]" />
+        <div className="pointer-events-none fixed inset-0 z-10 bg-[radial-gradient(circle,_transparent_55%,_rgba(12,6,8,0.68)_100%)]" />
       )}
       <div
         className={`pointer-events-none fixed inset-0 z-40 bg-black transition-opacity duration-300 ${

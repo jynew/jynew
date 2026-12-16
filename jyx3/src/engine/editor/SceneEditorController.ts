@@ -1,44 +1,221 @@
 import * as THREE from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { gridKey, gridToWorld, type GridCoord } from '../../core/battle/battleEngine';
-import type { GridCellType, SceneDef } from '../../core/schema/modSchema';
+import { isStructuralFolderName } from '../../core/editor/sceneAssetCatalog';
+import type { GridCellType, ModelStyle, SceneDef } from '../../core/schema/modSchema';
 import type { CameraRig } from '../camera/CameraRig';
-import { disposeObjectSubtree } from '../core/AssetCache';
-import type { SelectedEditorTarget, WuxiaEngineCallbacks } from '../core/types';
+import type { NavMeshPathfinder } from '../character/NavMeshPathfinder';
+import { disposeObjectSubtree, loadNativeModelAsset } from '../core/AssetCache';
+import type {
+  EditorBatchTransformItem,
+  EditorMarqueeRect,
+  EditorPlacementGhostSpec,
+  EditorWalkablePaintMode,
+  SelectedEditorTarget,
+  WuxiaEngineCallbacks,
+} from '../core/types';
+import {
+  createBedMesh,
+  createCharacterRig,
+  createChestMesh,
+  createPortalMesh,
+  createSpawnPointMarkerMesh,
+  createSteleMesh,
+  createTriggerMarkerMesh,
+} from '../pipeline/WuxiaPrefabs';
+
+function convertSubtreeToPlacementGhost(root: THREE.Object3D, tintHex: number): void {
+  const tint = new THREE.Color(tintHex);
+  root.traverse((obj) => {
+    obj.raycast = () => {};
+    if (obj.userData?.isJyx2Outline || obj.userData?.isJyx2GhostDepth) {
+      obj.visible = false;
+      return;
+    }
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.material) return;
+    const origMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const ghostMats = origMats.map((m) => {
+      const std = m as THREE.MeshStandardMaterial;
+      const cloned = new THREE.MeshStandardMaterial({
+        color: std.color ? std.color.clone().lerp(tint, 0.28) : tint.clone(),
+        map: std.map ?? null,
+        emissive: tint.clone(),
+        emissiveIntensity: 0.28,
+        roughness: 0.65,
+        metalness: 0.1,
+        transparent: true,
+        opacity: 0.64,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      return cloned;
+    });
+    mesh.material = Array.isArray(mesh.material) ? ghostMats : ghostMats[0];
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.renderOrder = 10;
+  });
+}
+
+function isVisibleHierarchy(obj: THREE.Object3D): boolean {
+  let cur: THREE.Object3D | null = obj;
+  while (cur) {
+    if (!cur.visible) return false;
+    cur = cur.parent;
+  }
+  return true;
+}
+
+function isTerrainOrBackdropNode(obj: THREE.Object3D): boolean {
+  let cur: THREE.Object3D | null = obj;
+  while (cur) {
+    const lower = (cur.name || '').toLowerCase();
+    if (
+      lower === 'terrain' ||
+      lower.includes('terrainmesh') ||
+      lower === 'customsceneterrain' ||
+      lower.includes('skybox') ||
+      cur.userData?.isNativeWater
+    ) {
+      return true;
+    }
+    if (cur.userData?._jyx3NodePath && cur.parent && isStructuralFolderName(cur.parent.name || '')) {
+      break;
+    }
+    cur = cur.parent;
+  }
+  return false;
+}
+
+function resolvePickableSceneNodePath(hitObj: THREE.Object3D, glbRoot: THREE.Object3D): string | null {
+  if (isTerrainOrBackdropNode(hitObj)) return null;
+  const mesh = hitObj as THREE.Mesh;
+  const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+  const matKind = (mat?.userData?.jyx2Converted as string | undefined) ?? '';
+  if (matKind === 'terrain' || matKind === 'water') return null;
+
+  const chain: THREE.Object3D[] = [];
+  let cur: THREE.Object3D | null = hitObj;
+  while (cur && cur !== glbRoot) {
+    if (cur.userData?._jyx3NodePath) {
+      chain.push(cur);
+    }
+    cur = cur.parent;
+  }
+  if (chain.length === 0) return null;
+
+  // Walk from outermost ancestor down to hit object, skipping structural/category folders
+  // (e.g. Level/Bake/Static/Wall1 or Bamboo) so clicking lands on the individual wall/table/chair/tree.
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const node = chain[i];
+    const hasOwnMesh = Boolean((node as THREE.Mesh).isMesh);
+    if (!hasOwnMesh && isStructuralFolderName(node.name || '')) continue;
+    if (!hasOwnMesh && i > 0 && chain.length > 2 && isStructuralFolderName(chain[i - 1].name || '')) {
+      // Unlisted container wrapping another category folder (skip only if it has deeper folders)
+      continue;
+    }
+    return String(node.userData._jyx3NodePath);
+  }
+  return String(chain[0].userData._jyx3NodePath);
+}
+
+interface GroupTransformMember {
+  target: SelectedEditorTarget;
+  obj: THREE.Object3D;
+  startWorldMat: THREE.Matrix4;
+  parentInvMat: THREE.Matrix4;
+}
 
 export class SceneEditorController {
   public readonly editorGridGroup = new THREE.Group();
+  public readonly walkableOverlayGroup = new THREE.Group();
+  public readonly colliderWireframeGroup = new THREE.Group();
   public alignmentGrid: THREE.GridHelper | null = null;
 
   private scene: THREE.Scene;
   private cameraRig: CameraRig;
   private callbacks: WuxiaEngineCallbacks;
+  private onLocalTransformSync?: (target: SelectedEditorTarget, obj: THREE.Object3D) => void;
   private transformControls: TransformControls;
   private transformHelper: THREE.Object3D;
-  private selectionBox: THREE.BoxHelper | null = null;
+  private selectionBoxes: THREE.BoxHelper[] = [];
+  private groupPivot: THREE.Group;
+  private groupMembers: GroupTransformMember[] = [];
+  private pivotStartInvMat = new THREE.Matrix4();
   private placementCursorGroup: THREE.Group;
+  private placementGhostContainer: THREE.Group;
+  private placementRingMesh: THREE.Mesh;
+  private placementArrowMesh: THREE.Mesh;
+  private placementPinMesh: THREE.Mesh;
   private placementRingMat: THREE.MeshBasicMaterial;
   private placementPinMat: THREE.MeshBasicMaterial;
+  private placementYaw = 0;
+  private ghostLoadSeq = 0;
+  private activeGhostSig = '';
+
+  private walkableBrushRing: THREE.Mesh;
+  private walkableBrushMat: THREE.MeshBasicMaterial;
+  private walkablePaintMode: EditorWalkablePaintMode = 'off';
+  private walkableBrushRadius = 1.2;
+  private showWalkableOverlay = false;
+  private showColliders = false;
 
   private selected: SelectedEditorTarget | null = null;
+  private selectedTargets: SelectedEditorTarget[] = [];
+  private isEditorActive = false;
   private paintActive = false;
   private placeActive = false;
   private gridSnap = false;
+  private gizmoDragging = false;
+  private gizmoInteracted = false;
   private battleCellTiles: THREE.Mesh[] = [];
 
   constructor(
     scene: THREE.Scene,
     cameraRig: CameraRig,
     domElement: HTMLElement,
-    callbacks: WuxiaEngineCallbacks
+    callbacks: WuxiaEngineCallbacks,
+    onLocalTransformSync?: (target: SelectedEditorTarget, obj: THREE.Object3D) => void
   ) {
     this.scene = scene;
     this.cameraRig = cameraRig;
     this.callbacks = callbacks;
+    this.onLocalTransformSync = onLocalTransformSync;
 
     this.editorGridGroup.name = 'NativeEditorBattleGrid';
     this.editorGridGroup.visible = false;
     this.scene.add(this.editorGridGroup);
+
+    this.walkableOverlayGroup.name = 'EditorWalkableOverlay';
+    this.walkableOverlayGroup.visible = false;
+    this.scene.add(this.walkableOverlayGroup);
+
+    this.colliderWireframeGroup.name = 'EditorColliderWireframes';
+    this.colliderWireframeGroup.visible = false;
+    this.scene.add(this.colliderWireframeGroup);
+
+    this.groupPivot = new THREE.Group();
+    this.groupPivot.name = 'EditorMultiSelectPivot';
+    this.groupPivot.raycast = () => {};
+    this.scene.add(this.groupPivot);
+
+    this.walkableBrushMat = new THREE.MeshBasicMaterial({
+      color: 0x10b981,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.walkableBrushRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.84, 1.0, 40),
+      this.walkableBrushMat
+    );
+    this.walkableBrushRing.rotation.x = -Math.PI / 2;
+    this.walkableBrushRing.visible = false;
+    this.walkableBrushRing.renderOrder = 16;
+    this.walkableBrushRing.raycast = () => {};
+    this.scene.add(this.walkableBrushRing);
 
     this.placementCursorGroup = new THREE.Group();
     this.placementCursorGroup.name = 'EditorPlacementCursor';
@@ -48,26 +225,42 @@ export class SceneEditorController {
       transparent: true,
       opacity: 0.85,
       side: THREE.DoubleSide,
+      depthWrite: false,
     });
-    const cursorRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.55, 0.78, 28),
+    this.placementRingMesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.55, 0.78, 32),
       this.placementRingMat
     );
-    cursorRing.rotation.x = -Math.PI / 2;
-    cursorRing.position.y = 0.08;
-    this.placementCursorGroup.add(cursorRing);
+    this.placementRingMesh.rotation.x = -Math.PI / 2;
+    this.placementRingMesh.position.y = 0.08;
+    this.placementRingMesh.raycast = () => {};
+    this.placementCursorGroup.add(this.placementRingMesh);
+
+    // Forward direction indicator cone (+Z) rotated along with ghost yaw
+    const arrowGeo = new THREE.ConeGeometry(0.16, 0.42, 10);
+    arrowGeo.rotateX(Math.PI / 2);
+    this.placementArrowMesh = new THREE.Mesh(arrowGeo, this.placementRingMat);
+    this.placementArrowMesh.position.set(0, 0.14, 0.96);
+    this.placementArrowMesh.raycast = () => {};
+
+    this.placementGhostContainer = new THREE.Group();
+    this.placementGhostContainer.name = 'EditorPlacementGhostContainer';
+    this.placementGhostContainer.add(this.placementArrowMesh);
+    this.placementCursorGroup.add(this.placementGhostContainer);
 
     this.placementPinMat = new THREE.MeshBasicMaterial({
       color: 0xf59e0b,
       transparent: true,
       opacity: 0.5,
+      depthWrite: false,
     });
-    const cursorPin = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.06, 0.06, 1.4, 8),
+    this.placementPinMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.05, 0.05, 1.2, 8),
       this.placementPinMat
     );
-    cursorPin.position.y = 0.72;
-    this.placementCursorGroup.add(cursorPin);
+    this.placementPinMesh.position.y = 0.62;
+    this.placementPinMesh.raycast = () => {};
+    this.placementCursorGroup.add(this.placementPinMesh);
     this.scene.add(this.placementCursorGroup);
 
     this.transformControls = new TransformControls(cameraRig.camera, domElement);
@@ -75,18 +268,92 @@ export class SceneEditorController {
     this.transformHelper.visible = false;
     this.scene.add(this.transformHelper);
 
+    this.transformControls.addEventListener('mouseDown' as never, () => {
+      this.gizmoInteracted = true;
+    });
     this.transformControls.addEventListener('dragging-changed', (ev) => {
       const dragging = Boolean(ev.value);
-      this.cameraRig.orbitControls.enabled = !dragging;
+      this.gizmoDragging = dragging;
+      if (dragging) {
+        this.gizmoInteracted = true;
+        if (this.selectedTargets.length > 1 && this.transformControls.object === this.groupPivot) {
+          this.groupPivot.updateMatrixWorld(true);
+          this.pivotStartInvMat.copy(this.groupPivot.matrixWorld).invert();
+          for (const m of this.groupMembers) {
+            m.obj.updateMatrixWorld(true);
+            m.startWorldMat.copy(m.obj.matrixWorld);
+            if (m.obj.parent) {
+              m.obj.parent.updateMatrixWorld(true);
+              m.parentInvMat.copy(m.obj.parent.matrixWorld).invert();
+            } else {
+              m.parentInvMat.identity();
+            }
+          }
+        }
+      }
+      this.cameraRig.orbitControls.enabled = false;
       if (dragging) {
         this.callbacks.onEditorTransformStart?.();
       } else {
+        if (this.selectedTargets.length > 1 && this.groupMembers.length > 0) {
+          this.recenterGroupPivot();
+        }
         this.callbacks.onEditorTransformEnd?.();
       }
     });
     this.transformControls.addEventListener('objectChange', () => {
       const obj = this.transformControls.object;
-      if (!obj || !this.selected) return;
+      if (!obj) return;
+      if (obj === this.groupPivot && this.groupMembers.length > 1) {
+        this.groupPivot.updateMatrixWorld(true);
+        const deltaWorld = new THREE.Matrix4().multiplyMatrices(
+          this.groupPivot.matrixWorld,
+          this.pivotStartInvMat
+        );
+        const targetWorld = new THREE.Matrix4();
+        const localMat = new THREE.Matrix4();
+        const pos = new THREE.Vector3();
+        const quat = new THREE.Quaternion();
+        const scale = new THREE.Vector3();
+        const euler = new THREE.Euler();
+        const batch: EditorBatchTransformItem[] = [];
+
+        for (const m of this.groupMembers) {
+          targetWorld.multiplyMatrices(deltaWorld, m.startWorldMat);
+          localMat.multiplyMatrices(m.parentInvMat, targetWorld);
+          localMat.decompose(pos, quat, scale);
+          euler.setFromQuaternion(quat, 'XYZ');
+          m.obj.position.copy(pos);
+          m.obj.rotation.copy(euler);
+          m.obj.scale.copy(scale);
+          m.obj.updateMatrixWorld(true);
+          this.onLocalTransformSync?.(m.target, m.obj);
+          batch.push({
+            target: m.target,
+            position: {
+              x: Number(pos.x.toFixed(2)),
+              y: Number(pos.y.toFixed(2)),
+              z: Number(pos.z.toFixed(2)),
+            },
+            rotation: {
+              x: Number(euler.x.toFixed(3)),
+              y: Number(euler.y.toFixed(3)),
+              z: Number(euler.z.toFixed(3)),
+            },
+            scale: {
+              x: Number(scale.x.toFixed(2)),
+              y: Number(scale.y.toFixed(2)),
+              z: Number(scale.z.toFixed(2)),
+            },
+          });
+        }
+        this.callbacks.onEditorMultiTransform?.(batch);
+        this.updateSelectionBox();
+        return;
+      }
+
+      if (!this.selected) return;
+      this.onLocalTransformSync?.(this.selected, obj);
       this.callbacks.onEditorTransform?.(
         this.selected,
         {
@@ -105,32 +372,344 @@ export class SceneEditorController {
           z: Number(obj.scale.z.toFixed(2)),
         }
       );
-      this.selectionBox?.update();
+      this.updateSelectionBox();
     });
   }
 
   public isDragging(): boolean {
-    return this.transformControls.dragging;
+    return this.gizmoDragging || this.transformControls.dragging;
+  }
+
+  public isGizmoActive(): boolean {
+    return Boolean(this.gizmoDragging || this.transformControls.dragging || this.transformControls.axis !== null);
+  }
+
+  public consumeGizmoInteraction(): boolean {
+    const val = this.gizmoInteracted;
+    this.gizmoInteracted = false;
+    return val;
+  }
+
+  public resetGizmoInteraction(): void {
+    this.gizmoInteracted = false;
+  }
+
+  public getSelectedObject(): THREE.Object3D | null {
+    return this.transformControls.object ?? null;
   }
 
   public isPaintActive(): boolean {
     return this.paintActive;
   }
 
+  public isWalkablePaintActive(): boolean {
+    return this.walkablePaintMode !== 'off';
+  }
+
   public isPlaceActive(): boolean {
     return this.placeActive;
   }
 
+  private syncGizmoAvailability(): void {
+    const allow =
+      this.isEditorActive &&
+      !this.placeActive &&
+      !this.paintActive &&
+      this.walkablePaintMode === 'off';
+    this.transformControls.enabled = allow;
+    this.transformHelper.visible = allow && Boolean(this.transformControls.object);
+  }
+
   public setMode(isEditor: boolean): void {
-    this.cameraRig.orbitControls.enabled = isEditor;
-    this.transformHelper.visible = isEditor && Boolean(this.selected);
+    this.isEditorActive = isEditor;
+    this.cameraRig.orbitControls.enabled = false;
     this.editorGridGroup.visible = isEditor && this.paintActive;
+    this.walkableOverlayGroup.visible =
+      isEditor && (this.showWalkableOverlay || this.walkablePaintMode !== 'off');
+    this.colliderWireframeGroup.visible =
+      isEditor && (this.showColliders || this.walkablePaintMode !== 'off');
     if (!isEditor || !this.placeActive) {
       this.placementCursorGroup.visible = false;
     }
+    if (!isEditor || this.walkablePaintMode === 'off') {
+      this.walkableBrushRing.visible = false;
+    }
     if (this.alignmentGrid) this.alignmentGrid.visible = isEditor;
-    if (this.selectionBox) this.selectionBox.visible = isEditor;
-    if (!isEditor) this.transformControls.detach();
+    for (const box of this.selectionBoxes) box.visible = isEditor;
+    if (!isEditor) {
+      this.gizmoDragging = false;
+      this.gizmoInteracted = false;
+      this.transformControls.detach();
+    }
+    this.syncGizmoAvailability();
+  }
+
+  public setWalkablePaintMode(
+    mode: EditorWalkablePaintMode,
+    radius: number,
+    isEditor: boolean
+  ): void {
+    this.isEditorActive = isEditor;
+    this.walkablePaintMode = mode;
+    this.walkableBrushRadius = Math.max(0.4, radius);
+    this.walkableBrushRing.scale.setScalar(this.walkableBrushRadius);
+    if (mode === 'walkable') {
+      this.walkableBrushMat.color.setHex(0x10b981);
+    } else if (mode === 'blocked') {
+      this.walkableBrushMat.color.setHex(0xef4444);
+    } else {
+      this.walkableBrushMat.color.setHex(0xe7e5e4);
+    }
+    if (mode === 'off') {
+      this.walkableBrushRing.visible = false;
+    }
+    this.walkableOverlayGroup.visible =
+      isEditor && (this.showWalkableOverlay || mode !== 'off');
+    this.colliderWireframeGroup.visible =
+      isEditor && (this.showColliders || mode !== 'off');
+    this.syncGizmoAvailability();
+  }
+
+  public setWalkableVisualOptions(
+    showWalkable: boolean,
+    showColliders: boolean,
+    isEditor: boolean
+  ): void {
+    this.isEditorActive = isEditor;
+    this.showWalkableOverlay = showWalkable;
+    this.showColliders = showColliders;
+    this.walkableOverlayGroup.visible =
+      isEditor && (showWalkable || this.walkablePaintMode !== 'off');
+    this.colliderWireframeGroup.visible =
+      isEditor && (showColliders || this.walkablePaintMode !== 'off');
+  }
+
+  public updateWalkableBrushHover(
+    raycaster: THREE.Raycaster,
+    pickableFloor: THREE.Object3D | null,
+    groundPlane: THREE.Plane
+  ): { x: number; y: number; z: number } | null {
+    if (this.walkablePaintMode === 'off') {
+      this.walkableBrushRing.visible = false;
+      return null;
+    }
+    const pt = this.raycastPlacementPoint(raycaster, pickableFloor, groundPlane);
+    if (pt) {
+      this.walkableBrushRing.position.set(pt.x, pt.y + 0.12, pt.z);
+      this.walkableBrushRing.scale.setScalar(this.walkableBrushRadius);
+      this.walkableBrushRing.visible = true;
+      return pt;
+    }
+    this.walkableBrushRing.visible = false;
+    return null;
+  }
+
+  public rebuildWalkableAndColliderVisuals(
+    nav: NavMeshPathfinder | null,
+    sceneDef: SceneDef | null
+  ): void {
+    while (this.colliderWireframeGroup.children.length > 0) {
+      const ch = this.colliderWireframeGroup.children[0];
+      this.colliderWireframeGroup.remove(ch);
+      disposeObjectSubtree(ch);
+    }
+    while (this.walkableOverlayGroup.children.length > 0) {
+      const ch = this.walkableOverlayGroup.children[0];
+      this.walkableOverlayGroup.remove(ch);
+      disposeObjectSubtree(ch);
+    }
+    if (!nav || !sceneDef) return;
+
+    // 1. Live Obstacle Collider Wireframes (moved/placed walls, props & active doors)
+    const activeObstacles = nav.getActiveObstacles();
+    const dynamicSet = new Set(nav.getDynamicObstacles().map((d) => d.nodePath));
+    for (const o of activeObstacles) {
+      const hx = Math.max(0.15, o.halfExtents[0]);
+      const hy = Math.max(0.2, o.halfExtents[1]);
+      const hz = Math.max(0.15, o.halfExtents[2]);
+      const boxGeo = new THREE.BoxGeometry(hx * 2, hy * 2, hz * 2);
+      const edgesGeo = new THREE.EdgesGeometry(boxGeo);
+      boxGeo.dispose();
+      const isDyn = dynamicSet.has(o.nodePath);
+      const mat = new THREE.LineBasicMaterial({
+        color: isDyn ? 0xf97316 : 0xef4444,
+        transparent: true,
+        opacity: 0.92,
+      });
+      const wire = new THREE.LineSegments(edgesGeo, mat);
+      wire.position.set(o.center[0], o.center[1], o.center[2]);
+      wire.rotation.y = Math.atan2(-o.axisX[1], o.axisX[0]);
+      wire.renderOrder = 18;
+      wire.raycast = () => {};
+      this.colliderWireframeGroup.add(wire);
+    }
+
+    // 2. Effective Live Walkable Surface Overlay (InstancedMesh for crisp 60fps updates)
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    const expand = (x: number, z: number) => {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    };
+    for (const tri of nav.tris) {
+      expand(tri.minX, tri.minZ);
+      expand(tri.maxX, tri.maxZ);
+    }
+    const baseBounds = nav.getBaseGroundBounds();
+    if (baseBounds) {
+      expand(-baseBounds.halfSize, -baseBounds.halfSize);
+      expand(baseBounds.halfSize, baseBounds.halfSize);
+    }
+    for (const op of nav.getVacatedOpenings()) {
+      expand(op.center[0] - op.halfExtents[0], op.center[2] - op.halfExtents[2]);
+      expand(op.center[0] + op.halfExtents[0], op.center[2] + op.halfExtents[2]);
+    }
+    const manualCfg = nav.getWalkableOverrides();
+    const csManual = manualCfg?.cellSize ?? 1.0;
+    if (manualCfg?.cells) {
+      for (const key of Object.keys(manualCfg.cells)) {
+        const [gxStr, gzStr] = key.split(',');
+        const gx = Number(gxStr);
+        const gz = Number(gzStr);
+        if (Number.isFinite(gx) && Number.isFinite(gz)) {
+          expand(gx * csManual, gz * csManual);
+          expand((gx + 1) * csManual, (gz + 1) * csManual);
+        }
+      }
+    }
+    if (!Number.isFinite(minX)) {
+      const hs = Math.min(32, (sceneDef.groundSize || 40) * 0.5);
+      minX = -hs;
+      maxX = hs;
+      minZ = -hs;
+      maxZ = hs;
+    }
+
+    const spanX = Math.max(2, maxX - minX);
+    const spanZ = Math.max(2, maxZ - minZ);
+    // Keep total sample cells <= ~6400 for instant real-time rebuilds even on giant maps
+    let step = csManual;
+    while ((spanX / step) * (spanZ / step) > 6400) {
+      step *= 1.5;
+    }
+    step = Number(step.toFixed(2));
+
+    const cellsToDraw: Array<{ x: number; y: number; z: number; color: number }> = [];
+    const gx0 = Math.floor(minX / step);
+    const gx1 = Math.ceil(maxX / step);
+    const gz0 = Math.floor(minZ / step);
+    const gz1 = Math.ceil(maxZ / step);
+    const refY = sceneDef.spawnPoint.y || 0;
+
+    for (let gx = gx0; gx <= gx1; gx++) {
+      const wx = (gx + 0.5) * step;
+      for (let gz = gz0; gz <= gz1; gz++) {
+        const wz = (gz + 0.5) * step;
+        const mKey = `${Math.floor(wx / csManual)},${Math.floor(wz / csManual)}`;
+        const manualVal = manualCfg?.cells[mKey];
+        if (manualVal === 'blocked' || manualVal === 'walkable') {
+          // Manual painted cells are rendered at full csManual resolution in the dedicated manual layer below
+          continue;
+        }
+        const hit = nav.sampleAt(wx, wz, refY);
+        if (hit.inside) {
+          const color = hit.triIdx === -3 ? 0x34d399 : 0x22c55e;
+          cellsToDraw.push({ x: wx, y: hit.y + 0.14, z: wz, color });
+        }
+      }
+    }
+
+    if (cellsToDraw.length > 0) {
+      const tileGeo = new THREE.PlaneGeometry(step * 0.9, step * 0.9);
+      tileGeo.rotateX(-Math.PI / 2);
+      const tileMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.42,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      });
+      const inst = new THREE.InstancedMesh(tileGeo, tileMat, cellsToDraw.length);
+      inst.raycast = () => {};
+      inst.renderOrder = 8;
+      const mat4 = new THREE.Matrix4();
+      const col = new THREE.Color();
+      for (let i = 0; i < cellsToDraw.length; i++) {
+        const c = cellsToDraw[i];
+        mat4.makeTranslation(c.x, c.y, c.z);
+        inst.setMatrixAt(i, mat4);
+        col.setHex(c.color);
+        inst.setColorAt(i, col);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      this.walkableOverlayGroup.add(inst);
+    }
+
+    // Dedicated crisp high-contrast layer for manually painted walkable (cyan) & blocked (red) cells
+    if (manualCfg?.cells) {
+      const manualDraw: Array<{ x: number; y: number; z: number; color: number }> = [];
+      for (const [key, val] of Object.entries(manualCfg.cells)) {
+        const [gxStr, gzStr] = key.split(',');
+        const gx = Number(gxStr);
+        const gz = Number(gzStr);
+        if (!Number.isFinite(gx) || !Number.isFinite(gz)) continue;
+        const wx = (gx + 0.5) * csManual;
+        const wz = (gz + 0.5) * csManual;
+        const floorY = nav.sampleFloorHeight(wx, refY, wz);
+        const navHit = val === 'walkable' ? nav.sampleAt(wx, wz, refY) : null;
+        const baseY =
+          floorY !== null
+            ? navHit?.inside
+              ? Math.max(floorY, navHit.y)
+              : floorY
+            : navHit?.inside
+              ? navHit.y
+              : manualCfg.defaultY ?? refY;
+        manualDraw.push({
+          x: wx,
+          y: baseY + 0.22,
+          z: wz,
+          color: val === 'blocked' ? 0xef4444 : 0x06b6d4,
+        });
+      }
+      if (manualDraw.length > 0) {
+        const mGeo = new THREE.PlaneGeometry(csManual * 0.92, csManual * 0.92);
+        mGeo.rotateX(-Math.PI / 2);
+        const mMat = new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0.72,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -4,
+          polygonOffsetUnits: -4,
+        });
+        const mInst = new THREE.InstancedMesh(mGeo, mMat, manualDraw.length);
+        mInst.raycast = () => {};
+        mInst.renderOrder = 12;
+        const mat4 = new THREE.Matrix4();
+        const col = new THREE.Color();
+        for (let i = 0; i < manualDraw.length; i++) {
+          const c = manualDraw[i];
+          mat4.makeTranslation(c.x, c.y, c.z);
+          mInst.setMatrixAt(i, mat4);
+          col.setHex(c.color);
+          mInst.setColorAt(i, col);
+        }
+        mInst.instanceMatrix.needsUpdate = true;
+        if (mInst.instanceColor) mInst.instanceColor.needsUpdate = true;
+        this.walkableOverlayGroup.add(mInst);
+      }
+    }
   }
 
   public setGizmoMode(mode: 'translate' | 'rotate' | 'scale'): void {
@@ -149,8 +728,10 @@ export class SceneEditorController {
   }
 
   public setPaintActive(active: boolean, isEditor: boolean): void {
+    this.isEditorActive = isEditor;
     this.paintActive = active;
     this.editorGridGroup.visible = isEditor && active;
+    this.syncGizmoAvailability();
   }
 
   public setPlaceActive(active: boolean): void {
@@ -158,11 +739,120 @@ export class SceneEditorController {
     if (!active) {
       this.placementCursorGroup.visible = false;
     }
+    this.syncGizmoAvailability();
   }
 
   public setPlacePreviewColor(colorHex: number): void {
     this.placementRingMat.color.setHex(colorHex);
     this.placementPinMat.color.setHex(colorHex);
+  }
+
+  public setPlacementRotationY(rotY: number): void {
+    const normalized = ((rotY % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    this.placementYaw = Number(normalized.toFixed(3));
+    this.placementGhostContainer.rotation.y = this.placementYaw;
+  }
+
+  public rotatePlacementBy(deltaRad: number): number {
+    this.setPlacementRotationY(this.placementYaw + deltaRad);
+    return this.placementYaw;
+  }
+
+  public getPlacementRotationY(): number {
+    return this.placementYaw;
+  }
+
+  private clearPlacementGhostMesh(): void {
+    for (let i = this.placementGhostContainer.children.length - 1; i >= 0; i--) {
+      const ch = this.placementGhostContainer.children[i];
+      if (ch === this.placementArrowMesh) continue;
+      this.placementGhostContainer.remove(ch);
+      disposeObjectSubtree(ch);
+    }
+    this.placementPinMesh.visible = true;
+    this.placementRingMesh.scale.setScalar(1);
+    this.placementArrowMesh.position.set(0, 0.14, 0.96);
+  }
+
+  private fitPlacementRingToObject(obj: THREE.Object3D): void {
+    obj.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(obj);
+    if (box.isEmpty()) return;
+    const size = new THREE.Vector3();
+    box.getSize(size);
+    const footprint = Math.max(0.75, Math.min(8, Math.max(size.x, size.z) * 0.62));
+    this.placementRingMesh.scale.setScalar(footprint / 0.78);
+    this.placementArrowMesh.position.set(0, 0.14, footprint + 0.25);
+  }
+
+  public setPlacementGhost(spec: EditorPlacementGhostSpec | null): void {
+    const sig = spec
+      ? `${spec.kind}|${spec.gltfUrl ?? ''}|${spec.modelStyle ?? ''}|${spec.entityKind ?? ''}|${spec.colorHex ?? ''}|${spec.radius ?? ''}`
+      : '';
+    if (sig === this.activeGhostSig) return;
+    this.activeGhostSig = sig;
+    const seq = ++this.ghostLoadSeq;
+    this.clearPlacementGhostMesh();
+
+    if (!spec) return;
+    const tintHex = spec.colorHex ?? 0xfbbf24;
+    this.setPlacePreviewColor(tintHex);
+
+    if (spec.gltfUrl) {
+      void loadNativeModelAsset(spec.gltfUrl)
+        .then(({ root }) => {
+          if (seq !== this.ghostLoadSeq) {
+            disposeObjectSubtree(root);
+            return;
+          }
+          // Sit external models flush at y=0 if not already normalized by #node= extractor
+          root.updateMatrixWorld(true);
+          const b = new THREE.Box3().setFromObject(root);
+          if (!b.isEmpty() && Math.abs(b.min.y) > 0.05 && !spec.gltfUrl?.includes('#node=')) {
+            const c = new THREE.Vector3();
+            b.getCenter(c);
+            root.position.set(-c.x, -b.min.y, -c.z);
+          }
+          convertSubtreeToPlacementGhost(root, tintHex);
+          this.placementGhostContainer.add(root);
+          this.placementPinMesh.visible = false;
+          this.fitPlacementRingToObject(root);
+        })
+        .catch(() => {
+          if (seq === this.ghostLoadSeq) {
+            this.placementPinMesh.visible = true;
+          }
+        });
+      return;
+    }
+
+    let previewObj: THREE.Object3D | null = null;
+    if (spec.kind === 'npc') {
+      if (spec.entityKind === 'bed') {
+        previewObj = createBedMesh();
+      } else if (spec.entityKind === 'object') {
+        previewObj = createSteleMesh();
+      } else {
+        const rig = createCharacterRig((spec.modelStyle as ModelStyle) || 'hero', tintHex);
+        rig.ringMesh.visible = false;
+        previewObj = rig.group;
+      }
+    } else if (spec.kind === 'chest') {
+      previewObj = createChestMesh(false).group;
+    } else if (spec.kind === 'portal') {
+      previewObj = createPortalMesh();
+    } else if (spec.kind === 'trigger') {
+      previewObj = createTriggerMarkerMesh(spec.radius ?? 3);
+    } else if (spec.kind === 'spawn') {
+      previewObj = createSpawnPointMarkerMesh();
+    }
+
+    if (previewObj) {
+      convertSubtreeToPlacementGhost(previewObj, tintHex);
+      this.placementGhostContainer.add(previewObj);
+      this.placementPinMesh.visible = false;
+      this.fitPlacementRingToObject(previewObj);
+    }
   }
 
   private snapPlacementPoint(raw: THREE.Vector3): { x: number; y: number; z: number } {
@@ -208,44 +898,144 @@ export class SceneEditorController {
     }
   }
 
+  private recenterGroupPivot(): void {
+    if (this.groupMembers.length === 0) return;
+    const centroid = new THREE.Vector3();
+    const wp = new THREE.Vector3();
+    for (const m of this.groupMembers) {
+      m.obj.updateWorldMatrix(true, false);
+      m.obj.getWorldPosition(wp);
+      centroid.add(wp);
+    }
+    centroid.divideScalar(this.groupMembers.length);
+    this.groupPivot.position.copy(centroid);
+    this.groupPivot.rotation.set(0, 0, 0);
+    this.groupPivot.scale.set(1, 1, 1);
+    this.groupPivot.updateMatrixWorld(true);
+  }
+
   public setSelection(
     target: SelectedEditorTarget | null,
     entityObjects: Map<string, { obj: THREE.Object3D }>,
-    isEditor: boolean
+    isEditor: boolean,
+    sceneNodeResolver?: (nodePath: string) => THREE.Object3D | null
   ): void {
-    this.selected = target;
-    if (this.selectionBox) {
-      this.scene.remove(this.selectionBox);
-      this.selectionBox.dispose();
-      this.selectionBox = null;
-    }
+    this.setSelectionTargets(target ? [target] : [], entityObjects, isEditor, sceneNodeResolver);
+  }
 
-    if (!target || !isEditor) {
-      this.transformControls.detach();
-      this.transformHelper.visible = false;
+  public setSelectionTargets(
+    targets: SelectedEditorTarget[],
+    entityObjects: Map<string, { obj: THREE.Object3D }>,
+    isEditor: boolean,
+    sceneNodeResolver?: (nodePath: string) => THREE.Object3D | null
+  ): void {
+    this.isEditorActive = isEditor;
+    this.selectedTargets = targets;
+    this.selected = targets.length > 0 ? targets[targets.length - 1] : null;
+
+    if (this.gizmoDragging || this.transformControls.dragging) {
+      this.updateSelectionBox();
       return;
     }
 
-    const entry = entityObjects.get(`${target.kind}:${target.id}`);
-    if (entry) {
-      this.transformControls.attach(entry.obj);
-      this.transformHelper.visible = true;
-      const b = new THREE.Box3().setFromObject(entry.obj);
+    for (const box of this.selectionBoxes) {
+      this.scene.remove(box);
+      box.dispose();
+    }
+    this.selectionBoxes = [];
+    this.groupMembers = [];
+
+    if (targets.length === 0 || !isEditor) {
+      this.transformControls.detach();
+      this.syncGizmoAvailability();
+      return;
+    }
+
+    const resolved: Array<{ target: SelectedEditorTarget; obj: THREE.Object3D }> = [];
+    for (const t of targets) {
+      const obj =
+        t.kind === 'sceneNode'
+          ? sceneNodeResolver?.(t.id) ?? null
+          : entityObjects.get(`${t.kind}:${t.id}`)?.obj ?? null;
+      if (obj) resolved.push({ target: t, obj });
+    }
+
+    if (resolved.length === 0) {
+      this.transformControls.detach();
+      this.syncGizmoAvailability();
+      return;
+    }
+
+    for (const r of resolved) {
+      const b = new THREE.Box3().setFromObject(r.obj);
       if (!b.isEmpty()) {
-        this.selectionBox = new THREE.BoxHelper(entry.obj, 0xfbbf24);
-        this.scene.add(this.selectionBox);
+        const helper = new THREE.BoxHelper(
+          r.obj,
+          r.target.kind === 'sceneNode' ? 0x38bdf8 : 0xfbbf24
+        );
+        this.scene.add(helper);
+        this.selectionBoxes.push(helper);
+      }
+    }
+
+    if (resolved.length === 1) {
+      const onlyObj = resolved[0].obj;
+      if (this.transformControls.object !== onlyObj) {
+        this.transformControls.attach(onlyObj);
       }
     } else {
-      this.transformControls.detach();
-      this.transformHelper.visible = false;
+      this.groupMembers = resolved.map((r) => ({
+        target: r.target,
+        obj: r.obj,
+        startWorldMat: new THREE.Matrix4(),
+        parentInvMat: new THREE.Matrix4(),
+      }));
+      this.recenterGroupPivot();
+      if (this.transformControls.object !== this.groupPivot) {
+        this.transformControls.attach(this.groupPivot);
+      }
     }
+    this.syncGizmoAvailability();
   }
 
-  public focusSelection(entityObjects: Map<string, { obj: THREE.Object3D }>): void {
-    if (!this.selected) return;
-    const entry = entityObjects.get(`${this.selected.kind}:${this.selected.id}`);
-    if (entry) {
-      this.cameraRig.focusEditorOn(entry.obj.position);
+  public focusSelection(
+    entityObjects: Map<string, { obj: THREE.Object3D }>,
+    sceneNodeResolver?: (nodePath: string) => THREE.Object3D | null
+  ): void {
+    const targets =
+      this.selectedTargets.length > 0
+        ? this.selectedTargets
+        : this.selected
+          ? [this.selected]
+          : [];
+    if (targets.length === 0) return;
+
+    const unionBox = new THREE.Box3();
+    let fallbackPt: THREE.Vector3 | null = null;
+    for (const t of targets) {
+      const obj =
+        t.kind === 'sceneNode'
+          ? sceneNodeResolver?.(t.id) ?? null
+          : entityObjects.get(`${t.kind}:${t.id}`)?.obj ?? null;
+      if (!obj) continue;
+      obj.updateWorldMatrix(true, true);
+      const b = new THREE.Box3().setFromObject(obj);
+      if (!b.isEmpty()) {
+        unionBox.union(b);
+      } else if (!fallbackPt) {
+        fallbackPt = new THREE.Vector3();
+        obj.getWorldPosition(fallbackPt);
+      }
+    }
+
+    if (!unionBox.isEmpty()) {
+      const center = new THREE.Vector3();
+      const sphere = new THREE.Sphere();
+      unionBox.getCenter(center);
+      unionBox.getBoundingSphere(sphere);
+      this.cameraRig.focusEditorOn(center, sphere.radius);
+    } else if (fallbackPt) {
+      this.cameraRig.focusEditorOn(fallbackPt);
     }
   }
 
@@ -292,25 +1082,190 @@ export class SceneEditorController {
   }
 
   public clearSelectionVisual(): void {
+    this.gizmoDragging = false;
     this.transformControls.detach();
     this.transformHelper.visible = false;
-    if (this.selectionBox) {
-      this.scene.remove(this.selectionBox);
-      this.selectionBox.dispose();
-      this.selectionBox = null;
+    this.groupMembers = [];
+    for (const box of this.selectionBoxes) {
+      this.scene.remove(box);
+      box.dispose();
     }
+    this.selectionBoxes = [];
   }
 
   public updateSelectionBox(): void {
-    this.selectionBox?.update();
+    for (const box of this.selectionBoxes) {
+      box.update();
+    }
+  }
+
+  public collectTargetsInScreenRect(
+    rect: EditorMarqueeRect,
+    viewportW: number,
+    viewportH: number,
+    entityObjects: Map<string, { obj: THREE.Object3D }>,
+    opts?: { glbRoot?: THREE.Object3D | null; allowSceneNodePicking?: boolean }
+  ): SelectedEditorTarget[] {
+    if (viewportW <= 1 || viewportH <= 1) return [];
+    const minX = Math.min(rect.x1, rect.x2);
+    const maxX = Math.max(rect.x1, rect.x2);
+    const minY = Math.min(rect.y1, rect.y2);
+    const maxY = Math.max(rect.y1, rect.y2);
+    if (maxX - minX < 4 && maxY - minY < 4) return [];
+
+    const cam = this.cameraRig.camera;
+    cam.updateMatrixWorld();
+    const tmpV = new THREE.Vector3();
+    const box = new THREE.Box3();
+
+    const pointInsideRect = (worldPt: THREE.Vector3): boolean => {
+      tmpV.copy(worldPt).project(cam);
+      if (tmpV.z < -1 || tmpV.z > 1) return false;
+      const sx = (tmpV.x * 0.5 + 0.5) * viewportW;
+      const sy = (-tmpV.y * 0.5 + 0.5) * viewportH;
+      return sx >= minX && sx <= maxX && sy >= minY && sy <= maxY;
+    };
+
+    const objIntersectsRect = (obj: THREE.Object3D): boolean => {
+      if (!isVisibleHierarchy(obj)) return false;
+      obj.updateWorldMatrix(true, false);
+      box.setFromObject(obj);
+      if (box.isEmpty()) {
+        obj.getWorldPosition(tmpV);
+        return pointInsideRect(tmpV);
+      }
+      const center = new THREE.Vector3();
+      box.getCenter(center);
+      if (pointInsideRect(center)) return true;
+      // Also check screen-space AABB overlap against marquee rect for large walls
+      let sMinX = Infinity;
+      let sMaxX = -Infinity;
+      let sMinY = Infinity;
+      let sMaxY = -Infinity;
+      let anyInFront = false;
+      const xs = [box.min.x, box.max.x];
+      const ys = [box.min.y, box.max.y];
+      const zs = [box.min.z, box.max.z];
+      for (const x of xs) {
+        for (const y of ys) {
+          for (const z of zs) {
+            tmpV.set(x, y, z).project(cam);
+            if (tmpV.z >= -1 && tmpV.z <= 1) {
+              anyInFront = true;
+              const sx = (tmpV.x * 0.5 + 0.5) * viewportW;
+              const sy = (-tmpV.y * 0.5 + 0.5) * viewportH;
+              if (sx >= minX && sx <= maxX && sy >= minY && sy <= maxY) return true;
+              if (sx < sMinX) sMinX = sx;
+              if (sx > sMaxX) sMaxX = sx;
+              if (sy < sMinY) sMinY = sy;
+              if (sy > sMaxY) sMaxY = sy;
+            }
+          }
+        }
+      }
+      if (!anyInFront) return false;
+      // Only match if object's center is inside or the marquee overlaps a reasonably-sized object
+      return (
+        sMaxX >= minX &&
+        sMinX <= maxX &&
+        sMaxY >= minY &&
+        sMinY <= maxY &&
+        sMaxX - sMinX < viewportW * 0.75 &&
+        sMaxY - sMinY < viewportH * 0.75
+      );
+    };
+
+    const hits: SelectedEditorTarget[] = [];
+    const seen = new Set<string>();
+    const addHit = (t: SelectedEditorTarget) => {
+      const k = `${t.kind}:${t.id}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        hits.push(t);
+      }
+    };
+
+    for (const [key, entry] of entityObjects.entries()) {
+      const colon = key.indexOf(':');
+      if (colon < 0) continue;
+      const kind = key.slice(0, colon) as SelectedEditorTarget['kind'];
+      const id = key.slice(colon + 1);
+      if (objIntersectsRect(entry.obj)) {
+        addHit({ kind, id });
+      }
+    }
+
+    if (opts?.allowSceneNodePicking && opts.glbRoot) {
+      const glbRoot = opts.glbRoot;
+      const walk = (node: THREE.Object3D) => {
+        if (!node.visible) return;
+        const name = node.name || '';
+        const lower = name.toLowerCase();
+        if (
+          lower === 'terrain' ||
+          lower.includes('terrainmesh') ||
+          lower === 'npc' ||
+          lower === 'fx' ||
+          lower === 'gaswalls' ||
+          node.userData?.isJyx2Outline ||
+          node.userData?.isJyx2GhostDepth ||
+          node.userData?.isJyx2Lightbeam ||
+          node.userData?.isShadowsOnly ||
+          node.userData?.isNativeWater ||
+          node.userData?.jyx3EntityRef
+        ) {
+          return;
+        }
+        const hasOwnMesh = Boolean((node as THREE.Mesh).isMesh);
+        if (!hasOwnMesh && isStructuralFolderName(name)) {
+          for (const ch of node.children) walk(ch);
+          return;
+        }
+        const nodePath = node.userData?._jyx3NodePath as string | undefined;
+        if (!nodePath) {
+          for (const ch of node.children) walk(ch);
+          return;
+        }
+        if (isTerrainOrBackdropNode(node)) return;
+        if (
+          /(^|\/)(ground|floor|terrain|road|water|river|lake|pond)([/_#(]|$)/i.test(nodePath)
+        ) {
+          return;
+        }
+        let hasMesh = hasOwnMesh;
+        if (!hasMesh) {
+          node.traverse((c) => {
+            if ((c as THREE.Mesh).isMesh && !c.userData?.isJyx2Outline && !c.userData?.isJyx2GhostDepth && !c.userData?.isShadowsOnly) {
+              hasMesh = true;
+            }
+          });
+        }
+        if (!hasMesh) return;
+        if (objIntersectsRect(node)) {
+          addHit({ kind: 'sceneNode', id: nodePath });
+        }
+      };
+      for (const ch of glbRoot.children) walk(ch);
+    }
+
+    return hits;
   }
 
   public handlePointerClick(
     raycaster: THREE.Raycaster,
     pickableEntities: THREE.Object3D[],
     pickableFloor: THREE.Object3D | null,
-    groundPlane: THREE.Plane
+    groundPlane: THREE.Plane,
+    opts?: { glbRoot?: THREE.Object3D | null; allowSceneNodePicking?: boolean; additive?: boolean }
   ): void {
+    if (this.walkablePaintMode !== 'off') {
+      const pt = this.raycastPlacementPoint(raycaster, pickableFloor, groundPlane);
+      if (pt) {
+        this.callbacks.onEditorPaintWalkable?.(pt);
+      }
+      return;
+    }
+
     if (this.paintActive) {
       const hits = raycaster.intersectObjects(this.battleCellTiles, false);
       if (hits.length > 0) {
@@ -323,29 +1278,82 @@ export class SceneEditorController {
     if (this.placeActive) {
       const pt = this.raycastPlacementPoint(raycaster, pickableFloor, groundPlane);
       if (pt) {
-        this.callbacks.onEditorPlaceAt?.(pt);
+        this.callbacks.onEditorPlaceAt?.(pt, this.placementYaw);
       }
       return;
     }
 
+    const selOpts = opts?.additive ? { additive: true } : undefined;
+
     const hits = raycaster.intersectObjects(pickableEntities, true);
-    if (hits.length > 0) {
-      let cur: THREE.Object3D | null = hits[0].object;
+    for (const h of hits) {
+      if (!isVisibleHierarchy(h.object) || h.object.userData?.isJyx2Outline || h.object.userData?.isJyx2GhostDepth) continue;
+      let cur: THREE.Object3D | null = h.object;
       while (cur && !cur.userData?.entityKind) cur = cur.parent;
       if (cur?.userData?.entityKind) {
-        this.callbacks.onEditorSelect?.({
-          kind: cur.userData.entityKind,
-          id: cur.userData.entityId,
-        });
+        this.callbacks.onEditorSelect?.(
+          {
+            kind: cur.userData.entityKind,
+            id: cur.userData.entityId,
+          },
+          selOpts
+        );
         return;
       }
     }
 
-    this.callbacks.onEditorSelect?.(null);
+    if (opts?.glbRoot) {
+      const glbHits = raycaster.intersectObject(opts.glbRoot, true);
+      for (const h of glbHits) {
+        if (
+          !isVisibleHierarchy(h.object) ||
+          h.object.userData?.isJyx2Outline ||
+          h.object.userData?.isJyx2GhostDepth ||
+          h.object.userData?.isJyx2Lightbeam ||
+          h.object.userData?.isShadowsOnly
+        ) {
+          continue;
+        }
+        const m = h.object as THREE.Mesh;
+        const mat = Array.isArray(m.material) ? m.material[0] : m.material;
+        if (mat && mat.transparent && !mat.depthWrite) continue;
+
+        let cur: THREE.Object3D | null = h.object;
+        while (cur && cur !== opts.glbRoot && !cur.userData?.jyx3EntityRef) {
+          cur = cur.parent;
+        }
+        if (cur?.userData?.jyx3EntityRef) {
+          const ref = cur.userData.jyx3EntityRef as SelectedEditorTarget;
+          this.callbacks.onEditorSelect?.({ kind: ref.kind, id: ref.id }, selOpts);
+          return;
+        }
+
+        if (opts.allowSceneNodePicking) {
+          const nodePath = resolvePickableSceneNodePath(h.object, opts.glbRoot);
+          if (nodePath) {
+            this.callbacks.onEditorSelect?.({ kind: 'sceneNode', id: nodePath }, selOpts);
+            return;
+          }
+        }
+        break;
+      }
+    }
+
+    if (!opts?.additive) {
+      this.callbacks.onEditorSelect?.(null);
+    }
   }
 
   public dispose(): void {
     this.clearSelectionVisual();
+    this.scene.remove(this.groupPivot);
+    this.scene.remove(this.walkableBrushRing);
+    this.walkableBrushRing.geometry.dispose();
+    this.walkableBrushMat.dispose();
+    this.scene.remove(this.walkableOverlayGroup);
+    disposeObjectSubtree(this.walkableOverlayGroup);
+    this.scene.remove(this.colliderWireframeGroup);
+    disposeObjectSubtree(this.colliderWireframeGroup);
     this.scene.remove(this.placementCursorGroup);
     disposeObjectSubtree(this.placementCursorGroup);
     this.transformControls.dispose();

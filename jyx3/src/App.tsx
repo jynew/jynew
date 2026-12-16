@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { useGameStore } from './store/gameStore';
 import { EditorShell } from './ui/editor/EditorShell';
+import { GlobalAssetCenterView } from './ui/editor/GlobalAssetCenterView';
 import { GamePlayView } from './ui/game/GamePlayView';
 import { TitleScreen } from './ui/game/TitleScreen';
 import { ModStoreHub } from './ui/store/ModStoreHub';
@@ -13,7 +14,8 @@ export const App: React.FC = () => {
   }, [initPersistence]);
 
   const toastOverlay =
-    (appMode === 'store' || appMode === 'title') && toasts.length > 0 ? (
+    (appMode === 'store' || appMode === 'title' || appMode === 'editor' || appMode === 'assets') &&
+    toasts.length > 0 ? (
       <div className="pointer-events-none fixed right-4 bottom-4 z-[80] flex max-w-sm flex-col gap-2">
         {toasts.map((t) => (
           <div
@@ -36,7 +38,20 @@ export const App: React.FC = () => {
     return <GamePlayView />;
   }
   if (appMode === 'editor') {
-    return <EditorShell />;
+    return (
+      <>
+        <EditorShell />
+        {toastOverlay}
+      </>
+    );
+  }
+  if (appMode === 'assets') {
+    return (
+      <>
+        <GlobalAssetCenterView />
+        {toastOverlay}
+      </>
+    );
   }
   if (appMode === 'title') {
     return (

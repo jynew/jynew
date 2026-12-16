@@ -11,11 +11,11 @@ const WuxiaColorGradeShader = {
   uniforms: {
     tDiffuse: { value: null },
     uExposure: { value: 1.0 },
-    uTint: { value: new THREE.Color(1.0, 0.996, 0.988) },
-    uShadowTint: { value: new THREE.Color(0.95, 0.97, 1.0) },
-    uContrast: { value: 1.06 },
-    uSaturation: { value: 1.09 },
-    uVignette: { value: 0.05 },
+    uTint: { value: new THREE.Color(1.0, 1.0, 1.0) },
+    uShadowTint: { value: new THREE.Color(1.0, 1.0, 1.0) },
+    uContrast: { value: 1.0 },
+    uSaturation: { value: 1.0 },
+    uVignette: { value: 0.0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -38,25 +38,35 @@ const WuxiaColorGradeShader = {
       vec4 tex = texture2D(tDiffuse, vUv);
       vec3 col = max(vec3(0.0), tex.rgb) * uExposure;
 
-      // Unity PostProcess ColorGrading (Linear space): vivid saturation + gentle contrast
+      // Unity PostProcess ColorGrading (Linear space): vivid saturation without crushing blacks
       float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = max(vec3(0.0), mix(vec3(luma), col, uSaturation));
+      if (abs(uSaturation - 1.0) > 0.001) {
+        col = max(vec3(0.0), mix(vec3(luma), col, uSaturation));
+      }
 
       float hiFactor = clamp(luma / (luma + 0.45), 0.0, 1.0);
       col *= mix(uShadowTint, uTint, hiFactor);
 
-      // Soft midtone contrast anchored cleanly at linear 0.217 (50% perceptual gray)
-      col = max(vec3(0.0), (col - 0.217) * uContrast + 0.217);
+      // Perceptual sRGB midtone contrast (preserves linear black point & HDR headroom)
+      if (abs(uContrast - 1.0) > 0.001) {
+        vec3 ldr = clamp(col, vec3(0.0), vec3(1.0));
+        vec3 hdrAbove = max(vec3(0.0), col - vec3(1.0));
+        vec3 srgb = pow(ldr, vec3(1.0 / 2.2));
+        srgb = clamp((srgb - 0.5) * uContrast + 0.5, 0.0, 1.0);
+        col = pow(srgb, vec3(2.2)) + hdrAbove;
+      }
 
-      // Smooth highlight shoulder above 0.92 (preserves rich sunlit color without harsh clipping)
-      vec3 excess = max(vec3(0.0), col - vec3(0.92));
+      // Soft highlight shoulder above 1.05 so crisp sunlit LDR matches Unity 1:1
+      vec3 excess = max(vec3(0.0), col - vec3(1.05));
       col = col - excess + excess / (1.0 + excess * 0.85);
 
-      // Subtle Unity Vignette (centered smoothly)
-      vec2 centered = vUv - 0.5;
-      float distSq = dot(centered, centered);
-      float vig = clamp(1.0 - distSq * uVignette * 1.4, 0.72, 1.0);
-      col *= vig;
+      // Subtle Unity Vignette (only when non-zero)
+      if (uVignette > 0.001) {
+        vec2 centered = vUv - 0.5;
+        float distSq = dot(centered, centered);
+        float vig = clamp(1.0 - distSq * uVignette * 1.4, 0.72, 1.0);
+        col *= vig;
+      }
 
       gl_FragColor = vec4(col, tex.a);
     }

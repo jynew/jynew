@@ -21,6 +21,7 @@ import type {
   SkillCategory,
   SkillCoverType,
   SkillDef,
+  SkillVfxLayer,
 } from '../src/core/schema/modSchema';
 
 const JYX3_ROOT = process.cwd();
@@ -859,10 +860,27 @@ interface ParsedSkillDisplay {
   audio2?: string;
   audioDelay2?: number;
   behitDelay?: number;
+  animationDelay?: number;
   duration?: number;
   weaponCode?: number;
   isGhostShadowOn?: boolean;
   ghostShadowColor?: string;
+  castVfx?: SkillVfxLayer;
+  blockVfx?: SkillVfxLayer;
+  blockVfxAdd?: SkillVfxLayer;
+}
+
+function loadVfxGuidToIdMap(): Record<string, string> {
+  const catalogPath = path.join(PUBLIC_3D_ASSETS, 'vfx', 'vfx-catalog.json');
+  if (!fs.existsSync(catalogPath)) return {};
+  try {
+    const parsed = JSON.parse(fs.readFileSync(catalogPath, 'utf-8')) as {
+      guidToId?: Record<string, string>;
+    };
+    return parsed.guidToId ?? {};
+  } catch {
+    return {};
+  }
 }
 
 function buildAudioGuidMap(): Map<string, string> {
@@ -897,7 +915,11 @@ function buildAudioGuidMap(): Map<string, string> {
   return guidToRel;
 }
 
-function loadSkillDisplayAssets(modDir: string, guidToAudio: Map<string, string>): Map<string, ParsedSkillDisplay> {
+function loadSkillDisplayAssets(
+  modDir: string,
+  guidToAudio: Map<string, string>,
+  vfxGuidToId: Record<string, string>
+): Map<string, ParsedSkillDisplay> {
   const map = new Map<string, ParsedSkillDisplay>();
   const skillsDir = path.join(modDir, 'Skills');
   if (!fs.existsSync(skillsDir)) return map;
@@ -906,12 +928,48 @@ function loadSkillDisplayAssets(modDir: string, guidToAudio: Map<string, string>
     const stem = file.replace(/\.asset$/i, '');
     const txt = fs.readFileSync(path.join(skillsDir, file), 'utf-8');
     const getNum = (key: string): number | undefined => {
-      const m = new RegExp(`^\\s*${key}:\\s*([-\\d.]+)`, 'm').exec(txt);
+      const m = new RegExp(`^\\s*${key}:\\s*([-\\d.eE+]+)`, 'm').exec(txt);
       return m ? Number(m[1]) : undefined;
+    };
+    const getVec3 = (key: string): { x: number; y: number; z: number } => {
+      const m = new RegExp(
+        `^\\s*${key}:\\s*\\{x:\\s*([-\\d.eE+]+),\\s*y:\\s*([-\\d.eE+]+),\\s*z:\\s*([-\\d.eE+]+)\\}`,
+        'm'
+      ).exec(txt);
+      return m ? { x: Number(m[1]), y: Number(m[2]), z: Number(m[3]) } : { x: 0, y: 0, z: 0 };
     };
     const getAudio = (key: string): string | undefined => {
       const m = new RegExp(`^\\s*${key}:\\s*\\{fileID:\\s*\\d+,\\s*guid:\\s*([0-9a-f]+)`, 'im').exec(txt);
       return m ? guidToAudio.get(m[1].toLowerCase()) : undefined;
+    };
+    const getVfxPrefabId = (key: string): string | undefined => {
+      const m = new RegExp(`^\\s*${key}:\\s*\\{[^}]*guid:\\s*([0-9a-f]{32})`, 'im').exec(txt);
+      return m ? vfxGuidToId[m[1].toLowerCase()] : undefined;
+    };
+    const buildLayer = (
+      prefabKey: string,
+      delayKey: string,
+      offsetKey: string,
+      scaleKey: string,
+      durationKey?: string
+    ): SkillVfxLayer | undefined => {
+      const prefabId = getVfxPrefabId(prefabKey);
+      if (!prefabId) return undefined;
+      const delay = Math.max(0, Number((getNum(delayKey) ?? 0).toFixed(3)));
+      const rawScale = getNum(scaleKey);
+      const scale =
+        rawScale !== undefined && rawScale > 0.01
+          ? Math.min(30, Math.max(0.05, Number(rawScale.toFixed(3))))
+          : 1;
+      const offset = getVec3(offsetKey);
+      const rawDur = durationKey ? getNum(durationKey) : undefined;
+      return {
+        prefabId,
+        delay,
+        offset,
+        scale,
+        ...(rawDur !== undefined && rawDur > 0 ? { duration: Number(rawDur.toFixed(3)) } : {}),
+      };
     };
     const ghostColorMatch = /ghostShadowColor:\s*\{r:\s*([\d.]+),\s*g:\s*([\d.]+),\s*b:\s*([\d.]+)/.exec(txt);
     const ghostShadowColor = ghostColorMatch
@@ -925,10 +983,25 @@ function loadSkillDisplayAssets(modDir: string, guidToAudio: Map<string, string>
       audio2: getAudio('audio2'),
       audioDelay2: getNum('audioDelay2'),
       behitDelay: getNum('behitDelay'),
+      animationDelay: getNum('animationDelay'),
       duration: getNum('duration'),
       weaponCode: getNum('weaponCode'),
       isGhostShadowOn: getNum('isGhostShadowOn') === 1,
       ghostShadowColor,
+      castVfx: buildLayer('partilePrefab', 'particleDelay', 'partileOffset', 'particleScale'),
+      blockVfx: buildLayer(
+        'blockPartilePrefab',
+        'blockParticleDelay',
+        'blockPartileOffset',
+        'blockParticleScale'
+      ),
+      blockVfxAdd: buildLayer(
+        'blockPartilePrefabAdd',
+        'blockParticleDelayAdd',
+        'blockPartileOffsetAdd',
+        'blockParticleScaleAdd',
+        'bloackParticleAddDuration'
+      ),
     };
     map.set(stem, disp);
     const nameMatch = /^\s*m_Name:\s*(.+)/m.exec(txt);
@@ -1025,9 +1098,10 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
     }
   }
 
-  // Skills (enriched with real Jyx2SkillDisplayAsset SFX, timing, weaponCode & GhostShadow)
+  // Skills (enriched with real Jyx2SkillDisplayAsset SFX, timing, 3-layer VFX prefabs, weaponCode & GhostShadow)
   const audioGuidMap = buildAudioGuidMap();
-  const skillDisplayMap = loadSkillDisplayAssets(modDir, audioGuidMap);
+  const vfxGuidToId = loadVfxGuidToIdMap();
+  const skillDisplayMap = loadSkillDisplayAssets(modDir, audioGuidMap, vfxGuidToId);
   const skills: SkillDef[] = rawSkills.map((sk) => {
     const idNum = Number(sk.Id ?? 0);
     const dmgType = Number(sk.DamageType ?? 0);
@@ -1062,6 +1136,10 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
       healPower: dmgType === 4 || idNum === 95 ? Math.max(60, lv0.power) : 0,
       detoxPower: dmgType === 3 || idNum === 94 ? Math.max(40, lv0.power) : 0,
       vfxStyle: mapSkillVfxStyle(sk, category, idNum),
+      ...(disp?.animationDelay !== undefined ? { animationDelay: disp.animationDelay } : {}),
+      ...(disp?.castVfx ? { castVfx: disp.castVfx } : {}),
+      ...(disp?.blockVfx ? { blockVfx: disp.blockVfx } : {}),
+      ...(disp?.blockVfxAdd ? { blockVfxAdd: disp.blockVfxAdd } : {}),
       description: `${String(sk.Name ?? '')}（${mapSkillCover(Number(sk.SkillCoverType ?? 0))}）`,
       damageType: dmgType,
       levels,

@@ -3,12 +3,14 @@ import {
   BattleDefSchema,
   CharacterDefSchema,
   CharacterItemEntrySchema,
+  DEFAULT_LOCAL_COLLECTION,
   EventGraphSchema,
   EventNodeTypeSchema,
   GridCellTypeSchema,
   ItemDefSchema,
   ItemTypeSchema,
   Jyx2ModMetaSchema,
+  ModAssetEntrySchema,
   ModMetaSchema,
   ModPackageSchema,
   ModelStyleSchema,
@@ -20,6 +22,9 @@ import {
   SkillCoverTypeSchema,
   SkillDefSchema,
   SkillVfxStyleSchema,
+  type ModAssetCategory,
+  type ModAssetEntry,
+  type ModAssetFormat,
   type ModPackage,
 } from '../schema/modSchema';
 import { ModCloneOriginSchema, type ModCloneOrigin } from '../store/modSourceSchema';
@@ -48,6 +53,10 @@ export const ModManifestSchema = z.object({
   sceneOrder: z.array(z.string()).default([]),
   eventOrder: z.array(z.string()).default([]),
   luaKeyMap: z.record(z.string(), z.string()).optional(),
+  assets: z.array(ModAssetEntrySchema).optional(),
+  ignoredAssetPaths: z.array(z.string()).optional(),
+  assetCollections: z.array(z.string()).optional(),
+  builtinAssetCollections: z.record(z.string(), z.string()).optional(),
 });
 export type ModManifest = z.infer<typeof ModManifestSchema>;
 
@@ -97,6 +106,7 @@ export interface AiModContextSnapshot {
   shops: Array<{ id: string; name: string; keeperName: string; itemCount: number }>;
   events: Array<{ id: string; name: string; nodeCount: number }>;
   luaScriptKeys: string[];
+  assets: Array<{ id: string; name: string; path: string; category: string; format: string; collection?: string }>;
 }
 
 export type DeserializeProjectResult =
@@ -149,6 +159,125 @@ export function sanitizeProjectFileStem(raw: string): string {
   return cleaned;
 }
 
+export function sanitizeAssetFileName(rawName: string): string {
+  const normalized = rawName.trim().replace(/\\/g, '/').split('/').pop() || 'model.glb';
+  const dotIdx = normalized.lastIndexOf('.');
+  if (dotIdx <= 0 || dotIdx === normalized.length - 1) {
+    return `${sanitizeProjectFileStem(normalized)}.glb`;
+  }
+  const stem = sanitizeProjectFileStem(normalized.slice(0, dotIdx));
+  const ext = normalized
+    .slice(dotIdx + 1)
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+  return `${stem}.${ext || 'glb'}`;
+}
+
+export function inferModelFormatFromPath(raw: string): 'glb' | 'gltf' | 'fbx' | 'obj' | null {
+  const clean = raw.split(/[?#]/)[0].trim().toLowerCase();
+  if (clean.endsWith('.glb')) return 'glb';
+  if (clean.endsWith('.gltf')) return 'gltf';
+  if (clean.endsWith('.fbx')) return 'fbx';
+  if (clean.endsWith('.obj')) return 'obj';
+  return null;
+}
+
+export function inferAssetFormatFromPath(raw: string): ModAssetFormat | null {
+  const modelFmt = inferModelFormatFromPath(raw);
+  if (modelFmt) return modelFmt;
+  const clean = raw.split(/[?#]/)[0].trim().toLowerCase();
+  if (clean.endsWith('.png')) return 'png';
+  if (clean.endsWith('.jpg') || clean.endsWith('.jpeg')) return 'jpg';
+  if (clean.endsWith('.webp')) return 'webp';
+  if (clean.endsWith('.svg')) return 'svg';
+  if (clean.endsWith('.mp3')) return 'mp3';
+  if (clean.endsWith('.wav')) return 'wav';
+  if (clean.endsWith('.ogg')) return 'ogg';
+  return null;
+}
+
+export function isModelAssetFormat(fmt: ModAssetFormat): boolean {
+  return fmt === 'glb' || fmt === 'gltf' || fmt === 'fbx' || fmt === 'obj';
+}
+
+export function isImageAssetFormat(fmt: ModAssetFormat): boolean {
+  return fmt === 'png' || fmt === 'jpg' || fmt === 'webp' || fmt === 'svg';
+}
+
+export function isAudioAssetFormat(fmt: ModAssetFormat): boolean {
+  return fmt === 'mp3' || fmt === 'wav' || fmt === 'ogg';
+}
+
+export function inferAssetCategoryFromPath(relPath: string): ModAssetCategory {
+  const norm = relPath.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
+  if (norm.startsWith('assets/portraits/')) return 'portrait';
+  if (norm.startsWith('assets/icons/')) return 'icon';
+  if (norm.startsWith('assets/audio/')) return 'audio';
+  if (norm.startsWith('assets/vfx/')) return 'vfx';
+  if (norm.startsWith('assets/ui/')) return 'ui';
+  const fmt = inferAssetFormatFromPath(norm);
+  if (fmt && isAudioAssetFormat(fmt)) return 'audio';
+  if (fmt && isImageAssetFormat(fmt)) return 'ui';
+  return 'prop';
+}
+
+export function mergeDiscoveredModelAssets(
+  existing: ModAssetEntry[] | undefined,
+  discovered: Array<{ path: string; sizeBytes?: number }>,
+  ignoredPaths?: string[]
+): ModAssetEntry[] {
+  const ignoredSet = new Set(
+    (ignoredPaths ?? []).map((p) => p.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase())
+  );
+  const byPath = new Map<string, ModAssetEntry>();
+  const out: ModAssetEntry[] = [];
+  for (const entry of existing ?? []) {
+    const normPath = entry.path.replace(/\\/g, '/').replace(/^\.\//, '');
+    const normalizedEntry: ModAssetEntry = {
+      ...entry,
+      path: normPath,
+      collection: entry.collection?.trim() || DEFAULT_LOCAL_COLLECTION,
+    };
+    if (!byPath.has(normPath)) {
+      byPath.set(normPath, normalizedEntry);
+      out.push(normalizedEntry);
+    }
+  }
+  for (const disc of discovered) {
+    const normPath = disc.path.replace(/\\/g, '/').replace(/^\.\//, '');
+    if (ignoredSet.has(normPath.toLowerCase())) continue;
+    if (byPath.has(normPath)) {
+      const cur = byPath.get(normPath)!;
+      if (disc.sizeBytes !== undefined && cur.sizeBytes === undefined) {
+        cur.sizeBytes = disc.sizeBytes;
+      }
+      continue;
+    }
+    const lower = normPath.toLowerCase();
+    // Skip sidecar textures inside assets/models/ (only primary 3D models belong in registry there)
+    const format = lower.startsWith('assets/models/')
+      ? inferModelFormatFromPath(normPath)
+      : inferAssetFormatFromPath(normPath);
+    if (!format) continue;
+    const fileName = normPath.split('/').pop() || normPath;
+    const baseName = fileName.replace(/\.[^.]+$/, '') || fileName;
+    const stem = sanitizeProjectFileStem(
+      normPath.replace(/^assets\/(?:models|portraits|icons|audio|vfx|ui)\//i, '').replace(/\.[^.]+$/, '')
+    );
+    const entry: ModAssetEntry = {
+      id: `asset_${stem}`,
+      name: baseName,
+      path: normPath,
+      category: inferAssetCategoryFromPath(normPath),
+      format,
+      collection: DEFAULT_LOCAL_COLLECTION,
+      ...(disc.sizeBytes !== undefined ? { sizeBytes: disc.sizeBytes } : {}),
+    };
+    byPath.set(normPath, entry);
+    out.push(entry);
+  }
+  return out;
+}
 function allocateUniqueStem(raw: string, used: Set<string>): string {
   const base = sanitizeProjectFileStem(raw);
   if (!used.has(base)) {
@@ -271,6 +400,14 @@ export function buildAiContextSnapshot(mod: ModPackage): AiModContextSnapshot {
       nodeCount: ev.nodes.length,
     })),
     luaScriptKeys: Object.keys(mod.luaScripts ?? {}),
+    assets: (mod.assets ?? []).map((a) => ({
+      id: a.id,
+      name: a.name,
+      path: a.path,
+      category: a.category,
+      format: a.format,
+      collection: a.collection,
+    })),
   };
 }
 
@@ -326,6 +463,7 @@ ${cloneLine}
 | \`scenes/*.scene.json\` | One standalone JSON file per \`SceneDef\` (props, NPCs, chests, portals, triggers, battleGrid) |
 | \`events/*.event.json\` | One standalone JSON file per \`EventGraph\` (visual/JSON node story graphs) |
 | \`scripts/*.lua\` | Optional JYX2-compatible Lua 5.4 story scripts (\`lua:<key>\` bindings) |
+| \`assets/models/*\` | Imported external 3D models (\`.glb\`, \`.gltf\`, \`.fbx\`, \`.obj\`) referenced via relative \`assets/models/...\` paths |
 | \`ai/ai-context.json\` | Compact index of all existing IDs, entities, coordinates, and valid enums |
 
 > Tip: You can drop a brand-new \`scenes/my_scene.scene.json\` or \`events/my_quest.event.json\` file into those folders without needing to edit \`mod.manifest.json\` — JYX3 auto-discovers new files on reload.
@@ -394,7 +532,8 @@ ${sceneRows}
 - **Skills (${ctx.skills.length})**: ${skillSample}${ctx.skills.length > 40 ? ' ...' : ''}
 - **Items (${ctx.items.length})**: ${itemSample}${ctx.items.length > 40 ? ' ...' : ''}
 - **Events (${ctx.events.length})**: ${eventSample}${ctx.events.length > 40 ? ' ...' : ''}
-- **Battles**: ${ctx.battles.length} | **Shops**: ${ctx.shops.length} | **Lua Scripts**: ${ctx.luaScriptKeys.length}
+- **Battles**: ${ctx.battles.length} | **Shops**: ${ctx.shops.length} | **Lua Scripts**: ${ctx.luaScriptKeys.length} | **Model Assets**: ${ctx.assets.length}
+${ctx.assets.length > 0 ? `- **Imported Models**: ${ctx.assets.slice(0, 30).map((a) => `\`${a.path}\`(${a.name})`).join(', ')}${ctx.assets.length > 30 ? ' ...' : ''}\n` : ''}
 
 ## 5. Validate & Hot-Reload
 
@@ -434,6 +573,16 @@ export function serializeModToProjectFiles(
     sceneOrder: mod.scenes.map((s) => s.id),
     eventOrder: mod.events.map((e) => e.id),
     ...(Object.keys(luaKeyMap).length > 0 ? { luaKeyMap } : {}),
+    ...(mod.assets && mod.assets.length > 0 ? { assets: mod.assets } : {}),
+    ...(mod.ignoredAssetPaths && mod.ignoredAssetPaths.length > 0
+      ? { ignoredAssetPaths: mod.ignoredAssetPaths }
+      : {}),
+    ...(mod.assetCollections && mod.assetCollections.length > 0
+      ? { assetCollections: mod.assetCollections }
+      : {}),
+    ...(mod.builtinAssetCollections && Object.keys(mod.builtinAssetCollections).length > 0
+      ? { builtinAssetCollections: mod.builtinAssetCollections }
+      : {}),
   };
 
   const marker: ProjectMarker = {
@@ -644,6 +793,17 @@ export function deserializeProjectFilesToMod(
       shops: shopsRes.items,
       events: parsedEvents,
       ...(Object.keys(luaScripts).length > 0 ? { luaScripts } : {}),
+      ...(manifest.assets && manifest.assets.length > 0 ? { assets: manifest.assets } : {}),
+      ...(manifest.ignoredAssetPaths && manifest.ignoredAssetPaths.length > 0
+        ? { ignoredAssetPaths: manifest.ignoredAssetPaths }
+        : {}),
+      ...(manifest.assetCollections && manifest.assetCollections.length > 0
+        ? { assetCollections: manifest.assetCollections }
+        : {}),
+      ...(manifest.builtinAssetCollections &&
+      Object.keys(manifest.builtinAssetCollections).length > 0
+        ? { builtinAssetCollections: manifest.builtinAssetCollections }
+        : {}),
     };
 
     const pkgRes = ModPackageSchema.safeParse(assembled);

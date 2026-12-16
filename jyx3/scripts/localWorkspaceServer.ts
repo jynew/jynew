@@ -1,8 +1,11 @@
 import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import {
   deserializeProjectFilesToMod,
+  inferAssetFormatFromPath,
+  inferModelFormatFromPath,
   MANAGED_PRUNE_PREFIXES,
 } from '../src/core/mod/modProjectFormat';
 import { ModPackageSchema } from '../src/core/schema/modSchema';
@@ -10,6 +13,7 @@ import {
   buildEntryFromModPackage,
   parseModSourcePayload,
   type ModCatalogEntry,
+  type ModSourceConfig,
 } from '../src/core/store/modSourceSchema';
 
 export function isSafeRelativePath(rel: string): boolean {
@@ -39,7 +43,112 @@ export interface ReadDiskProjectResult {
   projectPath: string;
   format: 'directory' | 'single-file';
   files: Record<string, string>;
+  discoveredAssets?: Array<{ path: string; sizeBytes: number }>;
   mtimeMs: number;
+}
+
+const ASSET_MIME_TYPES: Record<string, string> = {
+  '.glb': 'model/gltf-binary',
+  '.gltf': 'model/gltf+json; charset=utf-8',
+  '.fbx': 'application/octet-stream',
+  '.obj': 'text/plain; charset=utf-8',
+  '.mtl': 'text/plain; charset=utf-8',
+  '.bin': 'application/octet-stream',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.tga': 'application/octet-stream',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.m4a': 'audio/mp4',
+};
+
+function resolveAssetInsideProject(rawProjectPath: string, rawRelPath: string): {
+  absRoot: string;
+  normRel: string;
+  absFile: string;
+} {
+  const absRoot = path.resolve(rawProjectPath);
+  const normRel = rawRelPath.replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!isSafeRelativePath(normRel) || !normRel.startsWith('assets/')) {
+    throw new Error(`非法资源路径（必须位于 assets/ 目录下）: ${rawRelPath}`);
+  }
+  const absFile = resolveInsideRoot(absRoot, normRel);
+  return { absRoot, normRel, absFile };
+}
+
+export function writeProjectAssetToDisk(
+  rawProjectPath: string,
+  relPath: string,
+  data: Buffer
+): { relPath: string; sizeBytes: number } {
+  const { absRoot, normRel, absFile } = resolveAssetInsideProject(rawProjectPath, relPath);
+  fs.mkdirSync(absRoot, { recursive: true });
+  fs.mkdirSync(path.dirname(absFile), { recursive: true });
+  fs.writeFileSync(absFile, data);
+  return { relPath: normRel, sizeBytes: data.byteLength };
+}
+
+export function readProjectAssetFromDisk(
+  rawProjectPath: string,
+  relPath: string
+): { buffer: Buffer; contentType: string } {
+  const { absFile } = resolveAssetInsideProject(rawProjectPath, relPath);
+  if (!fs.existsSync(absFile) || !fs.statSync(absFile).isFile()) {
+    throw new Error(`资源文件不存在: ${relPath}`);
+  }
+  const ext = path.extname(absFile).toLowerCase();
+  return {
+    buffer: fs.readFileSync(absFile),
+    contentType: ASSET_MIME_TYPES[ext] ?? 'application/octet-stream',
+  };
+}
+
+export function listProjectModelAssetsOnDisk(
+  rawProjectPath: string
+): Array<{ path: string; sizeBytes: number }> {
+  const absRoot = path.resolve(rawProjectPath);
+  const assetsRoot = path.join(absRoot, 'assets');
+  if (!fs.existsSync(assetsRoot) || !fs.statSync(assetsRoot).isDirectory()) {
+    return [];
+  }
+  const out: Array<{ path: string; sizeBytes: number }> = [];
+  const walk = (dir: string) => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) {
+        walk(full);
+      } else if (ent.isFile()) {
+        const rel = path.relative(absRoot, full).replace(/\\/g, '/');
+        const isModelsDir = rel.toLowerCase().startsWith('assets/models/');
+        const ok = isModelsDir
+          ? Boolean(inferModelFormatFromPath(ent.name))
+          : Boolean(inferAssetFormatFromPath(ent.name));
+        if (ok) {
+          const st = fs.statSync(full);
+          out.push({ path: rel, sizeBytes: st.size });
+        }
+      }
+    }
+  };
+  walk(assetsRoot);
+  out.sort((a, b) => a.path.localeCompare(b.path));
+  return out;
+}
+
+export function deleteProjectAssetFromDisk(
+  rawProjectPath: string,
+  relPath: string
+): { deleted: boolean } {
+  const { absFile } = resolveAssetInsideProject(rawProjectPath, relPath);
+  if (!fs.existsSync(absFile)) {
+    return { deleted: false };
+  }
+  fs.rmSync(absFile, { force: true });
+  return { deleted: true };
 }
 
 export function readProjectFromDisk(rawProjectPath: string): ReadDiskProjectResult {
@@ -107,6 +216,7 @@ export function readProjectFromDisk(rawProjectPath: string): ReadDiskProjectResu
     projectPath: absPath,
     format: files['mod.manifest.json'] ? 'directory' : 'single-file',
     files,
+    discoveredAssets: files['mod.manifest.json'] ? listProjectModelAssetsOnDisk(absPath) : [],
     mtimeMs: latestMtime,
   };
 }
@@ -355,6 +465,15 @@ function isLoopbackRequest(req: IncomingMessage): boolean {
   return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
 }
 
+function readRequestBuffer(req: IncomingMessage): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
 function readRequestJson(req: IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -369,6 +488,69 @@ function readRequestJson(req: IncomingMessage): Promise<Record<string, unknown>>
     });
     req.on('error', reject);
   });
+}
+
+export interface PersistedWorkspaceState {
+  version: 1;
+  userSources: ModSourceConfig[];
+  recentProjectPaths: string[];
+  hiddenProjectPaths: string[];
+  updatedAt: string;
+}
+
+export function getWorkspaceStateFilePath(): string {
+  return path.join(os.homedir(), '.jyx3', 'workspace-state.json');
+}
+
+export function readWorkspaceStateFromDisk(
+  stateFilePath = getWorkspaceStateFilePath()
+): PersistedWorkspaceState {
+  const empty: PersistedWorkspaceState = {
+    version: 1,
+    userSources: [],
+    recentProjectPaths: [],
+    hiddenProjectPaths: [],
+    updatedAt: '',
+  };
+  try {
+    if (!fs.existsSync(stateFilePath)) return empty;
+    const raw = fs.readFileSync(stateFilePath, 'utf-8');
+    const parsed = JSON.parse(raw) as Partial<PersistedWorkspaceState>;
+    return {
+      version: 1,
+      userSources: Array.isArray(parsed.userSources) ? parsed.userSources : [],
+      recentProjectPaths: Array.isArray(parsed.recentProjectPaths)
+        ? parsed.recentProjectPaths.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+        : [],
+      hiddenProjectPaths: Array.isArray(parsed.hiddenProjectPaths)
+        ? parsed.hiddenProjectPaths.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+        : [],
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
+    };
+  } catch {
+    return empty;
+  }
+}
+
+export function writeWorkspaceStateToDisk(
+  patch: Partial<PersistedWorkspaceState>,
+  stateFilePath = getWorkspaceStateFilePath()
+): PersistedWorkspaceState {
+  const prev = readWorkspaceStateFromDisk(stateFilePath);
+  const next: PersistedWorkspaceState = {
+    version: 1,
+    userSources: Array.isArray(patch.userSources) ? patch.userSources : prev.userSources,
+    recentProjectPaths: Array.isArray(patch.recentProjectPaths)
+      ? patch.recentProjectPaths.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+      : prev.recentProjectPaths,
+    hiddenProjectPaths: Array.isArray(patch.hiddenProjectPaths)
+      ? patch.hiddenProjectPaths.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+      : prev.hiddenProjectPaths,
+    updatedAt: new Date().toISOString(),
+  };
+  fs.mkdirSync(path.dirname(stateFilePath), { recursive: true });
+  fs.writeFileSync(stateFilePath, JSON.stringify(next, null, 2), 'utf-8');
+  return next;
 }
 
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
@@ -406,7 +588,103 @@ export function createLocalWorkspaceMiddleware(projectRoot: string) {
         return;
       }
 
+      if (rawUrl === '/__jyx3_fs__/workspace-state' && req.method === 'GET') {
+        sendJson(res, 200, { ok: true, state: readWorkspaceStateFromDisk() });
+        return;
+      }
+
+      if (rawUrl === '/__jyx3_fs__/workspace-state' && req.method === 'POST') {
+        const stateBody = await readRequestJson(req);
+        const patch: Partial<PersistedWorkspaceState> = {};
+        if (Array.isArray(stateBody.userSources)) {
+          patch.userSources = stateBody.userSources as ModSourceConfig[];
+        }
+        if (Array.isArray(stateBody.recentProjectPaths)) {
+          patch.recentProjectPaths = stateBody.recentProjectPaths as string[];
+        }
+        if (Array.isArray(stateBody.hiddenProjectPaths)) {
+          patch.hiddenProjectPaths = stateBody.hiddenProjectPaths as string[];
+        }
+        const state = writeWorkspaceStateToDisk(patch);
+        sendJson(res, 200, { ok: true, state });
+        return;
+      }
+
+      if (rawUrl.startsWith('/__jyx3_fs__/asset/') && req.method === 'GET') {
+        const rest = rawUrl.slice('/__jyx3_fs__/asset/'.length);
+        const slashIdx = rest.indexOf('/');
+        if (slashIdx <= 0) {
+          sendJson(res, 400, { ok: false, error: '无效的资源 URL' });
+          return;
+        }
+        const token = rest.slice(0, slashIdx);
+        const relEncoded = rest.slice(slashIdx + 1);
+        const base64 = token.replace(/-/g, '+').replace(/_/g, '/');
+        const projectPath = Buffer.from(base64, 'base64').toString('utf-8');
+        const relPath = decodeURIComponent(relEncoded);
+        const { buffer, contentType } = readProjectAssetFromDisk(projectPath, relPath);
+        res.statusCode = 200;
+        res.setHeader('Content-Type', contentType);
+        res.setHeader('Cache-Control', 'no-cache');
+        res.end(buffer);
+        return;
+      }
+
+      if (rawUrl === '/__jyx3_fs__/write-asset' && req.method === 'POST') {
+        const hdrProject = req.headers['x-jyx3-project-path'];
+        const hdrRel = req.headers['x-jyx3-asset-path'];
+        if (typeof hdrProject === 'string' && typeof hdrRel === 'string') {
+          const projectPath = decodeURIComponent(hdrProject).trim();
+          const relPath = decodeURIComponent(hdrRel).trim();
+          if (!projectPath || !relPath) {
+            sendJson(res, 400, { ok: false, error: '缺少资源目标路径参数' });
+            return;
+          }
+          const rawBuf = await readRequestBuffer(req);
+          const result = writeProjectAssetToDisk(projectPath, relPath, rawBuf);
+          sendJson(res, 200, { ok: true, ...result });
+          return;
+        }
+        const assetBody = await readRequestJson(req);
+        const projectPath = String(assetBody.projectPath ?? '').trim();
+        const relPath = String(assetBody.relPath ?? '').trim();
+        const base64 = String(assetBody.base64 ?? '');
+        if (!projectPath || !relPath) {
+          sendJson(res, 400, { ok: false, error: '缺少 projectPath 或 relPath 参数' });
+          return;
+        }
+        const result = writeProjectAssetToDisk(
+          projectPath,
+          relPath,
+          Buffer.from(base64, 'base64')
+        );
+        sendJson(res, 200, { ok: true, ...result });
+        return;
+      }
+
       const body = req.method === 'POST' ? await readRequestJson(req) : {};
+
+      if (rawUrl === '/__jyx3_fs__/list-assets') {
+        const projectPath = String(body.projectPath ?? '').trim();
+        if (!projectPath) {
+          sendJson(res, 400, { ok: false, error: '缺少 projectPath 参数' });
+          return;
+        }
+        sendJson(res, 200, { ok: true, assets: listProjectModelAssetsOnDisk(projectPath) });
+        return;
+      }
+
+      if (rawUrl === '/__jyx3_fs__/delete-asset') {
+        const projectPath = String(body.projectPath ?? '').trim();
+        const relPath = String(body.relPath ?? '').trim();
+        if (!projectPath || !relPath) {
+          sendJson(res, 400, { ok: false, error: '缺少 projectPath 或 relPath 参数' });
+          return;
+        }
+        const result = deleteProjectAssetFromDisk(projectPath, relPath);
+        sendJson(res, 200, { ok: true, ...result });
+        return;
+      }
 
       if (rawUrl === '/__jyx3_fs__/list-workspace') {
         if (body.createIfMissing) {

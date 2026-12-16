@@ -8,6 +8,7 @@ import {
   GitBranch,
   HardDrive,
   Home,
+  Layers,
   Map,
   Play,
   Redo2,
@@ -27,8 +28,10 @@ import type { ModPackage } from '../../core/schema/modSchema';
 import {
   createLocalModProject,
   detectLocalWorkspaceCapabilities,
+  migrateStagedAssetsToBinding,
   reloadLocalModProject,
   saveLocalModProject,
+  setActiveModAssetContext,
 } from '../../platform/localWorkspace';
 import { downloadJsonFile } from '../../platform/storage';
 import { useEditorStore, type EditorTab } from '../../store/editorStore';
@@ -43,10 +46,12 @@ import {
   SkillsEditor,
 } from './DataEditorsPanel';
 import { EventGraphEditor } from './EventGraphEditor';
+import { ModAssetsOverviewPanel } from './ModAssetsOverviewPanel';
 import { SceneEditorPanel } from './SceneEditorPanel';
 
 const TABS: Array<{ id: EditorTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'scene', label: '3D 场景', icon: Map },
+  { id: 'assets', label: '资产中心', icon: Layers },
   { id: 'events', label: '剧情节点', icon: GitBranch },
   { id: 'characters', label: '角色库', icon: Users },
   { id: 'skills', label: '武学库', icon: Wand2 },
@@ -54,7 +59,7 @@ const TABS: Array<{ id: EditorTab; label: string; icon: React.ComponentType<{ cl
   { id: 'battles', label: '战棋战斗', icon: Swords },
   { id: 'shops', label: '商店货架', icon: Store },
   { id: 'ai', label: 'AI 协作', icon: Sparkles },
-  { id: 'meta', label: '工程/校验', icon: Settings },
+  { id: 'meta', label: '工程设置', icon: Settings },
 ];
 
 export const EditorShell: React.FC = () => {
@@ -82,6 +87,10 @@ export const EditorShell: React.FC = () => {
 
   const [projectModalMode, setProjectModalMode] = useState<'closed' | 'open' | 'create'>('closed');
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setActiveModAssetContext(activeProject, mod.meta.id);
+  }, [activeProject, mod.meta.id]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -112,6 +121,8 @@ export const EditorShell: React.FC = () => {
           folderName: mod.meta.id,
         });
         if (created.ok && created.binding) {
+          await migrateStagedAssetsToBinding(mod.meta.id, created.binding);
+          setActiveModAssetContext(created.binding, mod.meta.id);
           setActiveProjectBinding(created.binding);
           useModStore.getState().invalidateModCache(mod.meta.id);
           await useModStore.getState().syncLocalWorkspace(customMods);
@@ -315,7 +326,7 @@ export const EditorShell: React.FC = () => {
       {/* Main Editor Body */}
       <div className="flex flex-1 overflow-hidden">
         {/* Left Navigation Rail */}
-        <nav className="flex w-20 shrink-0 flex-col items-center gap-1.5 border-r border-stone-800 bg-stone-900/80 py-3">
+        <nav className="flex w-20 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-stone-800 bg-stone-900/80 py-2.5">
           {TABS.map((t) => {
             const Icon = t.icon;
             const active = activeTab === t.id;
@@ -339,6 +350,13 @@ export const EditorShell: React.FC = () => {
         {/* Active Panel */}
         <main className="flex-1 overflow-hidden">
           {activeTab === 'scene' && <SceneEditorPanel />}
+          {activeTab === 'assets' && (
+            <div className="h-full overflow-y-auto p-5">
+              <div className="mx-auto max-w-[1600px]">
+                <ModAssetsOverviewPanel />
+              </div>
+            </div>
+          )}
           {activeTab === 'events' && <EventGraphEditor />}
           {activeTab === 'characters' && <CharactersEditor />}
           {activeTab === 'skills' && <SkillsEditor />}

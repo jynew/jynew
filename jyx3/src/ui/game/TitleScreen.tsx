@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Trash2, Volume2, VolumeX } from 'lucide-react';
+import { useResolvedAssetUrl } from '../../assets/assetResolver';
 import { audioEngine } from '../../assets/audioEngine';
 import {
   getFallbackPortraitUrl,
   getJyx2UiUrl,
   getPortraitUrl,
+  resolveImageAssetUrl,
 } from '../../assets/jyx2Assets';
 import { validateMod } from '../../core/mod/validateMod';
 import { rollProtagonistStats } from '../../core/rpg/roleLogic';
@@ -19,6 +21,7 @@ import {
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { LocalProjectModal } from '../store/LocalProjectModal';
+import { DeleteLocalConfirmModal } from '../common/DeleteLocalConfirmModal';
 
 type MenuSubView = 'home' | 'name' | 'stats' | 'load' | 'mods' | 'settings' | 'info';
 
@@ -50,6 +53,8 @@ export const TitleScreen: React.FC = () => {
 
   const loadProjectIntoEditor = useEditorStore((s) => s.loadProjectIntoEditor);
   const [showCloneModal, setShowCloneModal] = useState(false);
+  const [pendingDeleteMod, setPendingDeleteMod] = useState<ModPackage | null>(null);
+  const [deletingMod, setDeletingMod] = useState(false);
 
   const isActiveModEditable = activeModOrigin
     ? isModSourceEditable(activeModOrigin.sourceKind, activeModOrigin.writable)
@@ -178,8 +183,14 @@ export const TitleScreen: React.FC = () => {
       </div>
     );
   }
-  const logoUrl = activeMod.jyx2Meta?.titleLogoUrl;
-  const bgUrl = !isClassicJyx2 ? activeMod.jyx2Meta?.titleBgUrl : undefined;
+  const resolvedLogoUrl = useResolvedAssetUrl(activeMod.jyx2Meta?.titleLogoUrl);
+  const resolvedBgUrl = useResolvedAssetUrl(
+    !isClassicJyx2 ? activeMod.jyx2Meta?.titleBgUrl : undefined
+  );
+  const logoUrl = resolvedLogoUrl || resolveImageAssetUrl(activeMod.jyx2Meta?.titleLogoUrl);
+  const bgUrl = !isClassicJyx2
+    ? resolvedBgUrl || resolveImageAssetUrl(activeMod.jyx2Meta?.titleBgUrl)
+    : undefined;
 
   return (
     <div
@@ -571,7 +582,8 @@ export const TitleScreen: React.FC = () => {
                           {isActive ? '已启用' : '启用'}
                         </button>
                         <button
-                          onClick={() => void removeCustomMod(modItem.meta.id)}
+                          onClick={() => setPendingDeleteMod(modItem)}
+                          aria-label={`删除 ${modItem.meta.name}`}
                           className="jyx2-btn p-1.5"
                         >
                           <Trash2 className="h-4 w-4" />
@@ -734,6 +746,27 @@ export const TitleScreen: React.FC = () => {
             sourceName: activeModOrigin?.sourceName || '只读数据源',
           }}
           onClose={() => setShowCloneModal(false)}
+        />
+      )}
+      {pendingDeleteMod && (
+        <DeleteLocalConfirmModal
+          title="删除本地 MOD"
+          targetName={pendingDeleteMod.meta.name}
+          targetKindLabel="浏览器本地 MOD"
+          supportsDeleteLocalFiles={false}
+          nonDiskNotice="该模组仅保存在浏览器本地数据库（IndexedDB）中，无本地磁盘文件；删除后无法恢复。"
+          busy={deletingMod}
+          onCancel={() => setPendingDeleteMod(null)}
+          onConfirm={async () => {
+            setDeletingMod(true);
+            try {
+              await removeCustomMod(pendingDeleteMod.meta.id);
+              pushToast(`已删除【${pendingDeleteMod.meta.name}】`, 'info');
+              setPendingDeleteMod(null);
+            } finally {
+              setDeletingMod(false);
+            }
+          }}
         />
       )}
     </div>

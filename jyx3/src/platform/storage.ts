@@ -11,12 +11,23 @@ const LS_SAVES_KEY = 'jyx3_game_saves_v1';
 const LS_SOURCES_KEY = 'jyx3_mod_sources_v1';
 const LS_STORE_PREFS_KEY = 'jyx3_store_prefs_v1';
 const LS_RECENT_PROJECT_PATHS_KEY = 'jyx3_recent_project_paths_v1';
+const LS_HIDDEN_PROJECT_PATHS_KEY = 'jyx3_hidden_project_paths_v1';
 
 const IDB_NAME = 'jyx3_workspace_db_v1';
-const IDB_VERSION = 1;
+const IDB_VERSION = 2;
 const STORE_CUSTOM_MODS = 'custom_mods';
 const STORE_FS_HANDLES = 'fs_handles';
 const STORE_PROJECT_META = 'project_meta';
+const STORE_MOD_ASSETS = 'mod_assets';
+
+export interface StoredModAssetBlob {
+  key: string;
+  modId: string;
+  relPath: string;
+  mimeType: string;
+  buffer: ArrayBuffer;
+  updatedAt: string;
+}
 
 export interface StoredProjectMeta {
   modId: string;
@@ -47,6 +58,9 @@ function openWorkspaceDb(): Promise<IDBDatabase | null> {
         }
         if (!db.objectStoreNames.contains(STORE_PROJECT_META)) {
           db.createObjectStore(STORE_PROJECT_META);
+        }
+        if (!db.objectStoreNames.contains(STORE_MOD_ASSETS)) {
+          db.createObjectStore(STORE_MOD_ASSETS);
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -277,6 +291,62 @@ export async function deleteLocalProjectMeta(modId: string): Promise<void> {
   await idbDelete(STORE_PROJECT_META, modId);
 }
 
+function makeAssetBlobKey(modId: string, relPath: string): string {
+  const norm = relPath.replace(/\\/g, '/').replace(/^\.\//, '');
+  return `${modId}::${norm}`;
+}
+
+export async function saveModAssetBlob(
+  modId: string,
+  relPath: string,
+  buffer: ArrayBuffer,
+  mimeType = 'application/octet-stream'
+): Promise<boolean> {
+  const norm = relPath.replace(/\\/g, '/').replace(/^\.\//, '');
+  const key = makeAssetBlobKey(modId, norm);
+  return idbPut<StoredModAssetBlob>(STORE_MOD_ASSETS, key, {
+    key,
+    modId,
+    relPath: norm,
+    mimeType,
+    buffer,
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+export async function getModAssetBlob(
+  modId: string,
+  relPath: string
+): Promise<StoredModAssetBlob | undefined> {
+  return idbGet<StoredModAssetBlob>(STORE_MOD_ASSETS, makeAssetBlobKey(modId, relPath));
+}
+
+export async function listModAssetBlobs(modId: string): Promise<StoredModAssetBlob[]> {
+  const all = await idbGetAll<StoredModAssetBlob>(STORE_MOD_ASSETS);
+  return all.filter((entry) => entry && entry.modId === modId);
+}
+
+export async function listModAssetKeys(modId: string): Promise<Array<{ path: string; sizeBytes: number }>> {
+  const list = await listModAssetBlobs(modId);
+  return list
+    .map((entry) => ({
+      path: entry.relPath,
+      sizeBytes: entry.buffer?.byteLength ?? 0,
+    }))
+    .sort((a, b) => a.path.localeCompare(b.path));
+}
+
+export async function deleteModAssetBlob(modId: string, relPath: string): Promise<void> {
+  await idbDelete(STORE_MOD_ASSETS, makeAssetBlobKey(modId, relPath));
+}
+
+export async function deleteModAssetBlobsByModId(modId: string): Promise<void> {
+  const list = await listModAssetBlobs(modId);
+  for (const item of list) {
+    await idbDelete(STORE_MOD_ASSETS, item.key);
+  }
+}
+
 export async function listSaveSlots(): Promise<GameSaveData[]> {
   if (isTauriRuntime()) {
     const rawList = await tauriInvoke<string[]>('list_saves');
@@ -391,6 +461,55 @@ export function removeRecentLocalProjectPath(projectPath: string): void {
   const clean = projectPath.trim().toLowerCase();
   const next = listRecentLocalProjectPaths().filter((p) => p.toLowerCase() !== clean);
   window.localStorage.setItem(LS_RECENT_PROJECT_PATHS_KEY, JSON.stringify(next));
+}
+
+function normalizeTrackedPathKey(rawPath: string): string {
+  return rawPath.trim().replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase();
+}
+
+export function listHiddenLocalProjectPaths(): string[] {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  try {
+    const raw = window.localStorage.getItem(LS_HIDDEN_PROJECT_PATHS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveHiddenLocalProjectPaths(paths: string[]): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  const deduped: string[] = [];
+  const seen = new Set<string>();
+  for (const p of paths) {
+    const clean = p.trim();
+    if (!clean) continue;
+    const key = normalizeTrackedPathKey(clean);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(clean);
+  }
+  window.localStorage.setItem(LS_HIDDEN_PROJECT_PATHS_KEY, JSON.stringify(deduped.slice(0, 100)));
+}
+
+export function addHiddenLocalProjectPath(projectPath: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  const clean = projectPath.trim();
+  if (!clean) return;
+  const key = normalizeTrackedPathKey(clean);
+  const existing = listHiddenLocalProjectPaths().filter((p) => normalizeTrackedPathKey(p) !== key);
+  saveHiddenLocalProjectPaths([clean, ...existing]);
+}
+
+export function removeHiddenLocalProjectPath(projectPath: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  const key = normalizeTrackedPathKey(projectPath);
+  const next = listHiddenLocalProjectPaths().filter((p) => normalizeTrackedPathKey(p) !== key);
+  saveHiddenLocalProjectPaths(next);
 }
 
 export function downloadJsonFile(filename: string, data: unknown): void {

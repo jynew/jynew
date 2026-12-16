@@ -45,6 +45,13 @@ export class CameraRig {
   private shakeStrength = 0;
   private isWorldMap = false;
 
+  // Dedicated Unity-style Scene View camera state for MOD Editor
+  private editorTarget = new THREE.Vector3();
+  private editorYaw = Math.atan2(14, -18);
+  private editorPitch = -0.62;
+  private editorDistance = 28;
+  private editorFlySpeed = 14;
+
   constructor(camera: THREE.PerspectiveCamera, domElement: HTMLElement) {
     this.camera = camera;
     this.orbitControls = new OrbitControls(camera, domElement);
@@ -178,17 +185,113 @@ export class CameraRig {
     this.battleAutoTarget = worldPos.clone();
   }
 
+  private getEditorForwardDir(out = new THREE.Vector3()): THREE.Vector3 {
+    const cp = Math.cos(this.editorPitch);
+    return out.set(
+      cp * Math.sin(this.editorYaw),
+      Math.sin(this.editorPitch),
+      cp * Math.cos(this.editorYaw)
+    ).normalize();
+  }
+
+  private syncEditorFromOrbitTarget(): void {
+    const dir = this.getEditorForwardDir();
+    this.camera.position.copy(this.editorTarget).addScaledVector(dir, -this.editorDistance);
+    this.camera.lookAt(this.editorTarget);
+    this.orbitControls.target.copy(this.editorTarget);
+  }
+
   public configureEditor(target: THREE.Vector3): void {
     this.camera.fov = 50;
     this.camera.updateProjectionMatrix();
-    this.orbitControls.target.copy(target);
+    this.orbitControls.enabled = false;
+    this.editorTarget.copy(target);
     this.camera.position.set(target.x - 16, target.y + 20, target.z + 20);
-    this.orbitControls.update();
+    const dir = this.editorTarget.clone().sub(this.camera.position);
+    this.editorDistance = Math.max(4, dir.length());
+    dir.normalize();
+    this.editorPitch = THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(dir.y, -0.99, 0.99)), -1.48, 1.48);
+    this.editorYaw = Math.atan2(dir.x, dir.z);
+    this.camera.lookAt(this.editorTarget);
+    this.orbitControls.target.copy(this.editorTarget);
   }
 
-  public focusEditorOn(target: THREE.Vector3): void {
-    this.orbitControls.target.copy(target);
-    this.orbitControls.update();
+  public focusEditorOn(target: THREE.Vector3, radius?: number): void {
+    this.editorTarget.copy(target);
+    if (radius !== undefined && Number.isFinite(radius)) {
+      this.editorDistance = THREE.MathUtils.clamp(radius * 2.8, 3.5, 48);
+    }
+    this.syncEditorFromOrbitTarget();
+  }
+
+  public editorLookDrag(dx: number, dy: number): void {
+    this.editorYaw -= dx * 0.0042;
+    this.editorPitch = THREE.MathUtils.clamp(this.editorPitch - dy * 0.0042, -1.48, 1.48);
+    const dir = this.getEditorForwardDir();
+    this.editorTarget.copy(this.camera.position).addScaledVector(dir, this.editorDistance);
+    this.camera.lookAt(this.editorTarget);
+    this.orbitControls.target.copy(this.editorTarget);
+  }
+
+  public editorFlyStep(
+    dt: number,
+    input: { forward: number; right: number; up: number; fast: boolean }
+  ): void {
+    const f = input.forward;
+    const r = input.right;
+    const u = input.up;
+    if (Math.abs(f) < 1e-4 && Math.abs(r) < 1e-4 && Math.abs(u) < 1e-4) return;
+    const forwardDir = this.getEditorForwardDir();
+    const worldUp = new THREE.Vector3(0, 1, 0);
+    const rightDir = new THREE.Vector3().crossVectors(forwardDir, worldUp);
+    if (rightDir.lengthSq() < 1e-6) rightDir.set(1, 0, 0);
+    else rightDir.normalize();
+    const speed = this.editorFlySpeed * (input.fast ? 2.6 : 1.0) * dt;
+    const delta = new THREE.Vector3()
+      .addScaledVector(forwardDir, f * speed)
+      .addScaledVector(rightDir, r * speed)
+      .addScaledVector(worldUp, u * speed);
+    this.camera.position.add(delta);
+    this.editorTarget.add(delta);
+    this.orbitControls.target.copy(this.editorTarget);
+  }
+
+  public editorAdjustFlySpeed(deltaY: number): number {
+    const factor = deltaY < 0 ? 1.15 : 1 / 1.15;
+    this.editorFlySpeed = THREE.MathUtils.clamp(this.editorFlySpeed * factor, 3, 60);
+    return this.editorFlySpeed;
+  }
+
+  public editorOrbitDrag(dx: number, dy: number): void {
+    this.editorYaw -= dx * 0.0048;
+    this.editorPitch = THREE.MathUtils.clamp(this.editorPitch - dy * 0.0048, -1.48, 1.48);
+    this.syncEditorFromOrbitTarget();
+  }
+
+  public editorPanDrag(dx: number, dy: number): void {
+    const forwardDir = this.getEditorForwardDir();
+    const worldUp = new THREE.Vector3(0, 1, 0);
+    const rightDir = new THREE.Vector3().crossVectors(forwardDir, worldUp);
+    if (rightDir.lengthSq() < 1e-6) rightDir.set(1, 0, 0);
+    else rightDir.normalize();
+    const camUp = new THREE.Vector3().crossVectors(rightDir, forwardDir).normalize();
+    const scale = Math.max(0.01, this.editorDistance * 0.0016);
+    const delta = new THREE.Vector3()
+      .addScaledVector(rightDir, -dx * scale)
+      .addScaledVector(camUp, dy * scale);
+    this.camera.position.add(delta);
+    this.editorTarget.add(delta);
+    this.orbitControls.target.copy(this.editorTarget);
+  }
+
+  public editorZoom(deltaY: number): void {
+    const factor = Math.pow(1.0014, deltaY);
+    this.editorDistance = THREE.MathUtils.clamp(this.editorDistance * factor, 0.8, 220);
+    this.syncEditorFromOrbitTarget();
+  }
+
+  public getEditorTarget(): THREE.Vector3 {
+    return this.editorTarget.clone();
   }
 
   public snapExplore(targetPos: THREE.Vector3, _playerRotY = 0): void {
@@ -382,7 +485,7 @@ export class CameraRig {
         let wallDist = desiredDist;
         for (const h of hits) {
           const obj = h.object as THREE.Mesh;
-          if (!obj.visible || obj.userData?.isJyx2Lightbeam || obj.userData?.isJyx2Outline) continue;
+          if (!obj.visible || obj.userData?.isJyx2Lightbeam || obj.userData?.isJyx2Outline || obj.userData?.isJyx2GhostDepth || obj.userData?.isShadowsOnly) continue;
           const m = obj.material as THREE.Material | undefined;
           if (m && m.transparent && m.opacity < 0.9) continue;
           wallDist = Math.max(0.95, h.distance - 0.28);

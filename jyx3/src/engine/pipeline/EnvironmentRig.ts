@@ -6,6 +6,21 @@ import type { EngineCore } from '../core/EngineCore';
 import type { PostProcessingPipeline } from '../core/PostProcessingPipeline';
 import type { GraphicsQuality, Jyx2SceneMeta, SceneAtmosphereOverrides } from '../core/types';
 
+/**
+ * Decodes Unity RenderSettings ambient hex exported by ColorUtility.ToHtmlStringRGB
+ * from a Linear-space project directly as Linear RGB without double-gamma darkening.
+ */
+export function parseUnityLinearAmbientHex(hex: string): THREE.Color {
+  const clean = (hex || '').trim().replace(/^#/, '');
+  if (clean.length === 6 && /^[0-9a-fA-F]{6}$/.test(clean)) {
+    const r = parseInt(clean.slice(0, 2), 16) / 255;
+    const g = parseInt(clean.slice(2, 4), 16) / 255;
+    const b = parseInt(clean.slice(4, 6), 16) / 255;
+    return new THREE.Color().setRGB(r, g, b, THREE.LinearSRGBColorSpace);
+  }
+  return new THREE.Color().setRGB(0.212, 0.227, 0.259, THREE.LinearSRGBColorSpace);
+}
+
 export interface ThemeAtmospherePreset {
   sunElevation: number;
   sunAzimuth: number;
@@ -457,10 +472,14 @@ export class EnvironmentRig {
       }
       this.sunLight.color.set(unityPrimary.color || preset.sunColor);
       const minSun = opts.isEnclosedCave ? 1.15 : 0.65;
-      this.sunLight.intensity = THREE.MathUtils.clamp(unityPrimary.intensity, minSun, 1.55);
+      this.sunLight.intensity = THREE.MathUtils.clamp(unityPrimary.intensity, minSun, 1.8);
+      const shadowStr =
+        typeof unityPrimary.shadowStrength === 'number' ? unityPrimary.shadowStrength : 0.85;
+      this.sunLight.shadow.intensity = THREE.MathUtils.clamp(shadowStr, 0.25, 1.0);
     } else {
       this.sunLight.color.set(preset.sunColor);
       this.sunLight.intensity = preset.sunIntensity;
+      this.sunLight.shadow.intensity = 0.78;
     }
 
     if (unitySecondary) {
@@ -474,36 +493,50 @@ export class EnvironmentRig {
         this.fillLight.position.copy(sVec);
       }
       this.fillLight.color.set(unitySecondary.color || '#DAE5FF');
-      this.fillLight.intensity = THREE.MathUtils.clamp(unitySecondary.intensity, 0.15, 0.75);
+      this.fillLight.intensity = THREE.MathUtils.clamp(unitySecondary.intensity, 0.15, 0.85);
+    } else if (meta) {
+      this.fillLight.position.set(-28, 22, -24);
+      this.fillLight.color.set('#DAE5FF');
+      this.fillLight.intensity = 0;
     } else {
       this.fillLight.position.set(-28, 22, -24);
       this.fillLight.color.set(preset.skyColor);
-      this.fillLight.intensity = preset.isNight ? 0.12 : 0.14;
+      this.fillLight.intensity = preset.isNight ? 0.14 : 0.22;
     }
 
     this.sunOffset.copy(this.sunDir).multiplyScalar(56);
     this.sunLight.position.copy(this.sunOffset);
 
-    // Faithful Unity Trilight Ambient (#363A42 sky, #1D2022 equator, #0C0B09 ground) so shadows keep rich depth
+    // Unity Linear-space ambient decoding (Flat AmbientMode=3 applies skyColor uniformly; Trilight=1 uses sky/equator/ground)
     if (opts.isEnclosedCave) {
-      const skyC = new THREE.Color(meta?.ambient?.sky || '#4e5d75').lerp(
-        new THREE.Color('#4e5d75'),
-        0.55
+      const skyLin = parseUnityLinearAmbientHex(meta?.ambient?.sky || '#363A42');
+      const skyC = new THREE.Color().setRGB(
+        Math.max(skyLin.r, 0.22),
+        Math.max(skyLin.g, 0.25),
+        Math.max(skyLin.b, 0.32),
+        THREE.LinearSRGBColorSpace
       );
-      const groundC = new THREE.Color(meta?.ambient?.ground || '#262b36').lerp(
-        new THREE.Color('#262b36'),
-        0.65
-      );
+      const groundC = skyC.clone().multiplyScalar(0.88);
       this.hemiLight.color.copy(skyC);
       this.hemiLight.groundColor.copy(groundC);
-      this.hemiLight.intensity = 2.15;
+      this.hemiLight.intensity = 1.0;
     } else if (meta?.ambient) {
-      const eq = new THREE.Color(meta.ambient.equator || meta.ambient.sky || '#1D2022');
-      const skyC = new THREE.Color(meta.ambient.sky || '#363A42').lerp(eq, 0.35);
-      const groundC = new THREE.Color(meta.ambient.ground || '#0C0B09').lerp(eq, 0.45);
-      this.hemiLight.color.copy(skyC);
-      this.hemiLight.groundColor.copy(groundC);
-      this.hemiLight.intensity = opts.isWorldMap ? 1.65 : preset.isNight ? 1.1 : 1.7;
+      const skyLin = parseUnityLinearAmbientHex(meta.ambient.sky || '#363A42');
+      const ambInt = THREE.MathUtils.clamp(meta.ambient.intensity ?? 1.0, 0.5, 1.5);
+      if (meta.ambient.mode === 1) {
+        const eqLin = parseUnityLinearAmbientHex(
+          meta.ambient.equator || meta.ambient.sky || '#1D2022'
+        );
+        const grLin = parseUnityLinearAmbientHex(
+          meta.ambient.ground || meta.ambient.sky || '#0C0B09'
+        );
+        this.hemiLight.color.copy(skyLin).lerp(eqLin, 0.25);
+        this.hemiLight.groundColor.copy(grLin).lerp(eqLin, 0.35);
+      } else {
+        this.hemiLight.color.copy(skyLin);
+        this.hemiLight.groundColor.copy(skyLin).multiplyScalar(0.92);
+      }
+      this.hemiLight.intensity = ambInt;
     } else {
       this.hemiLight.color.set(preset.skyColor);
       this.hemiLight.groundColor.set(preset.groundColor);
@@ -561,16 +594,28 @@ export class EnvironmentRig {
       this.core.scene.fog = null;
     }
 
-    this.core.setExposure(this.overrides.exposure ?? (preset.isNight ? 0.96 : 1.0));
+    this.core.setExposure(
+      this.overrides.exposure ?? (meta ? 1.0 : preset.isNight ? 0.96 : 1.0)
+    );
     this.post.setDefaultBloomStrength(preset.isNight ? 0.22 : 0.12);
     this.post.setBloomStrength(this.overrides.bloomStrength);
-    this.post.setColorGrade({
-      tint: preset.gradeTint,
-      shadowTint: preset.gradeShadow,
-      contrast: opts.isWorldMap ? 1.03 : 1.03,
-      saturation: opts.isWorldMap ? 1.05 : 1.04,
-      vignette: preset.isNight ? 0.18 : opts.isWorldMap ? 0.03 : 0.05,
-    });
+    if (meta) {
+      this.post.setColorGrade({
+        tint: '#ffffff',
+        shadowTint: '#ffffff',
+        contrast: 1.0,
+        saturation: 1.02,
+        vignette: preset.isNight ? 0.10 : 0.0,
+      });
+    } else {
+      this.post.setColorGrade({
+        tint: preset.gradeTint,
+        shadowTint: preset.gradeShadow,
+        contrast: 1.02,
+        saturation: 1.04,
+        vignette: preset.isNight ? 0.14 : 0.03,
+      });
+    }
     this.windStrength = this.overrides.windStrength ?? 1.0;
 
     this.rebuildPointLights(meta);
