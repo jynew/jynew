@@ -8,7 +8,12 @@ import {
   type SceneObjectSummary,
   type ScenePrefabTemplate,
 } from '../core/editor/sceneAssetCatalog';
-import type { SceneDef } from '../core/schema/modSchema';
+import type {
+  BattleGridConfig,
+  SceneDef,
+  TerrainBounds,
+  TerrainEditConfig,
+} from '../core/schema/modSchema';
 import { BattleStageRenderer } from './battle/BattleStageRenderer';
 import { CameraRig } from './camera/CameraRig';
 import { loadNativeCharacter } from './character/CharacterAnimator';
@@ -40,6 +45,7 @@ import type {
   ChestClipData,
   EditorEntityKind,
   EditorPlacementGhostSpec,
+  EditorTerrainBrushMode,
   EditorWalkablePaintMode,
   EngineMode,
   EngineWorldBoatState,
@@ -62,6 +68,10 @@ import {
   composeNativeScene,
   type ComposedSceneHandle,
 } from './pipeline/NativeSceneComposer';
+import {
+  applyTerrainEditsToMesh,
+  getTerrainWorldBounds,
+} from './pipeline/NativeTerrainSystem';
 import {
   createBedMesh,
   createCharacterRig,
@@ -99,10 +109,14 @@ export class WuxiaEngine {
   private disposed = false;
   private editorSelectedTarget: SelectedEditorTarget | null = null;
   private editorSelectedTargets: SelectedEditorTarget[] = [];
+  private editorBattlePainting = false;
+  private lastBattlePaintedKey = '';
   private editorMarqueeStart: { x: number; y: number } | null = null;
   private editorMarqueeActive = false;
   private editorWalkablePainting = false;
   private lastWalkablePaintAt = 0;
+  private editorTerrainPainting = false;
+  private lastTerrainPaintAt = 0;
   private lastLiveCollisionRebuildAt = 0;
 
   private characterCatalog = new Map<string, CharacterCatalogEntry>();
@@ -961,7 +975,9 @@ export class WuxiaEngine {
   }
 
   private sampleFloorForNav(x: number, refY: number, z: number): number | null {
-    const floor = this.composedScene?.terrainMesh ?? this.composedScene?.glbRoot ?? null;
+    const playerHit = this.player.sampleWalkableSurface(x, z, refY, refY);
+    if (playerHit !== null) return playerHit;
+    const floor = this.composedScene?.root ?? this.composedScene?.terrainMesh ?? this.composedScene?.glbRoot ?? null;
     if (!floor) return null;
     const downRay = new THREE.Raycaster(
       new THREE.Vector3(x, refY + 3.5, z),
@@ -1444,7 +1460,6 @@ export class WuxiaEngine {
         }
 
         this.cameraRig.setFollowOccluderRoot(composed.glbRoot ?? composed.terrainMesh);
-        this.player.setFloorTarget(composed.glbRoot ?? composed.terrainMesh);
 
         // Tag baked GLB NPCs and chests for direct click-to-interact
         for (const npc of sceneDef.npcs) {
@@ -1467,6 +1482,11 @@ export class WuxiaEngine {
             });
           }
         }
+
+        // Bind walkable floor target after entity tagging so NPC/chest meshes are excluded
+        // and StaticBatchedScene under composed.root is included.
+        this.player.setTerrainEdits(sceneDef.terrainEdits);
+        this.player.setFloorTarget(composed.root, { isWorldMap: Boolean(sceneDef.isWorldMap) });
 
         // Register portal targetNodePaths from meta if present for outline highlighting
         if (composed.meta?.portals) {
@@ -1874,7 +1894,7 @@ export class WuxiaEngine {
     const ctx = canvas.getContext('2d')!;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    ctx.font = 'bold 52px "FZZY", "ZCOOL XiaoWei", "STKaiti", "KaiTi", serif';
+    ctx.font = 'bold 52px "Microsoft YaHei", "SimHei", "PingFang SC", "Heiti SC", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
@@ -1911,7 +1931,7 @@ export class WuxiaEngine {
     const mat = new THREE.SpriteMaterial({
       map: tex,
       transparent: true,
-      depthTest: true,
+      depthTest: false,
       depthWrite: false,
       fog: false,
       toneMapped: false,
@@ -1919,7 +1939,7 @@ export class WuxiaEngine {
     });
     const sprite = new THREE.Sprite(mat);
     sprite.scale.set(6.2, 1.55, 1);
-    sprite.renderOrder = 15;
+    sprite.renderOrder = 100;
     sprite.name = `BigMapLabel_${text}`;
     return { sprite, tex, mat };
   }
@@ -2062,7 +2082,7 @@ export class WuxiaEngine {
 
   // ===== EDITOR PASSTHROUGHS =====
   public isEditorDragging(): boolean {
-    return this.editor.isDragging();
+    return this.editor.isDragging() || this.editorTerrainPainting;
   }
 
   private resolveSceneNodeObject(nodePath: string): THREE.Object3D | null {
@@ -2516,8 +2536,11 @@ export class WuxiaEngine {
 
     this.applyBakedEntityTransforms(sceneDef);
     this.applySceneNodeOverrides(sceneDef);
+    this.applyEditorTerrainEdits(sceneDef.terrainEdits);
     this.applyVisibilityFlags();
-    this.rebuildDynamicNavCollisions(sceneDef);
+    if (!this.editorTerrainPainting) {
+      this.rebuildDynamicNavCollisions(sceneDef);
+    }
     if (this.mode === 'editor') {
       this.editor.setSelectionTargets(
         this.editorSelectedTargets,
@@ -2769,6 +2792,26 @@ export class WuxiaEngine {
     }
   }
 
+  public setEditorTerrainBrush(mode: EditorTerrainBrushMode, radius: number): void {
+    this.editor.setTerrainBrushMode(mode, radius, this.mode === 'editor');
+  }
+
+  public applyEditorTerrainEdits(edits?: TerrainEditConfig | null): void {
+    this.player.setTerrainEdits(edits);
+    const mesh = this.composedScene?.terrainMesh;
+    if (!mesh) return;
+    applyTerrainEditsToMesh(mesh, edits);
+  }
+
+  public getEditorTerrainInfo(): { hasTerrain: boolean; bounds: TerrainBounds | null } {
+    const mesh = this.composedScene?.terrainMesh;
+    if (!mesh) return { hasTerrain: false, bounds: null };
+    return {
+      hasTerrain: true,
+      bounds: getTerrainWorldBounds(mesh),
+    };
+  }
+
   public setEditorWalkableVisualOptions(showWalkable: boolean, showColliders: boolean): void {
     this.editor.setWalkableVisualOptions(showWalkable, showColliders, this.mode === 'editor');
     if ((showWalkable || showColliders) && this.currentSceneDef) {
@@ -2855,6 +2898,14 @@ export class WuxiaEngine {
     this.editor.setPaintActive(active, this.mode === 'editor');
   }
 
+  public setEditorBattleGridVisible(visible: boolean): void {
+    this.editor.setBattleGridVisible(visible, this.mode === 'editor');
+  }
+
+  public focusEditorOnBattleGrid(): void {
+    this.editor.focusBattleGrid();
+  }
+
   public setEditorPlaceActive(active: boolean): void {
     this.editor.setPlaceActive(active);
   }
@@ -2911,8 +2962,8 @@ export class WuxiaEngine {
     return { x, y, z };
   }
 
-  public rebuildEditorGrid(): void {
-    this.editor.rebuildBattleGrid(this.currentSceneDef);
+  public rebuildEditorGrid(gridOverride?: BattleGridConfig | null): void {
+    this.editor.rebuildBattleGrid(this.currentSceneDef, gridOverride);
   }
 
   public setSceneNodeVisibility(path: string, visible: boolean): void {
@@ -2964,6 +3015,7 @@ export class WuxiaEngine {
     this.editorAltRmbDown = false;
     this.editorFlyUsed = false;
     this.editorWalkablePainting = false;
+    this.editorTerrainPainting = false;
     if (this.editorMarqueeActive) {
       this.callbacks.onEditorMarqueeChange?.(null);
     }
@@ -3118,7 +3170,34 @@ export class WuxiaEngine {
             this.lastWalkablePaintAt = performance.now();
             this.callbacks.onEditorPaintWalkable?.(pt);
           }
-        } else if (!this.editor.isPlaceActive() && !this.editor.isPaintActive()) {
+        } else if (this.editor.isTerrainBrushActive()) {
+          this.editorTerrainPainting = true;
+          this.callbacks.onEditorTransformStart?.();
+          this.raycaster.setFromCamera(this.pointer, this.core.camera);
+          const pt = this.editor.updateTerrainBrushHover(
+            this.raycaster,
+            this.composedScene?.terrainMesh ?? null,
+            this.groundPlane
+          );
+          if (pt) {
+            this.lastTerrainPaintAt = performance.now();
+            this.callbacks.onEditorPaintTerrain?.(pt, 'start');
+          }
+        } else if (this.editor.isPaintActive()) {
+          this.editorBattlePainting = true;
+          this.lastBattlePaintedKey = '';
+          this.callbacks.onEditorTransformStart?.();
+          this.raycaster.setFromCamera(this.pointer, this.core.camera);
+          const coord = this.editor.pickBattleGridCell(this.raycaster);
+          if (coord) {
+            this.lastBattlePaintedKey = `${coord.col},${coord.row}`;
+            this.callbacks.onEditorPaintCell?.(coord);
+          }
+        } else if (
+          !this.editor.isPlaceActive() &&
+          !this.editor.isPaintActive() &&
+          !this.editor.isTerrainBrushActive()
+        ) {
           const rect = dom.getBoundingClientRect();
           this.editorMarqueeStart = { x: e.clientX - rect.left, y: e.clientY - rect.top };
           this.editorMarqueeActive = false;
@@ -3175,6 +3254,39 @@ export class WuxiaEngine {
           if (now - this.lastWalkablePaintAt >= 32) {
             this.lastWalkablePaintAt = now;
             this.callbacks.onEditorPaintWalkable?.(pt);
+          }
+        }
+        return;
+      }
+      if (
+        this.editor.isTerrainBrushActive() &&
+        (e.target === this.core.renderer.domElement || this.editorTerrainPainting)
+      ) {
+        this.updatePointerNDC(e);
+        this.raycaster.setFromCamera(this.pointer, this.core.camera);
+        const pt = this.editor.updateTerrainBrushHover(
+          this.raycaster,
+          this.composedScene?.terrainMesh ?? null,
+          this.groundPlane
+        );
+        if (this.editorTerrainPainting && pt) {
+          const now = performance.now();
+          if (now - this.lastTerrainPaintAt >= 32) {
+            this.lastTerrainPaintAt = now;
+            this.callbacks.onEditorPaintTerrain?.(pt, 'move');
+          }
+        }
+        return;
+      }
+      if (this.editorBattlePainting && this.editor.isPaintActive()) {
+        this.updatePointerNDC(e);
+        this.raycaster.setFromCamera(this.pointer, this.core.camera);
+        const coord = this.editor.pickBattleGridCell(this.raycaster);
+        if (coord) {
+          const key = `${coord.col},${coord.row}`;
+          if (key !== this.lastBattlePaintedKey) {
+            this.lastBattlePaintedKey = key;
+            this.callbacks.onEditorPaintCell?.(coord);
           }
         }
         return;
@@ -3319,9 +3431,23 @@ export class WuxiaEngine {
     if (e.button !== 0 || !wasLmbDown) return;
 
     if (this.mode === 'editor') {
+      if (this.editorBattlePainting) {
+        this.editorBattlePainting = false;
+        this.lastBattlePaintedKey = '';
+        this.callbacks.onEditorTransformEnd?.();
+        return;
+      }
       if (this.editorWalkablePainting) {
         this.editorWalkablePainting = false;
         this.callbacks.onEditorTransformEnd?.();
+        return;
+      }
+      if (this.editorTerrainPainting) {
+        this.editorTerrainPainting = false;
+        this.callbacks.onEditorTransformEnd?.();
+        if (this.currentSceneDef) {
+          this.rebuildDynamicNavCollisions(this.currentSceneDef);
+        }
         return;
       }
       if (this.editorMarqueeActive && this.editorMarqueeStart) {
@@ -3463,12 +3589,20 @@ export class WuxiaEngine {
 
   private raycastGroundUnderPointer(): THREE.Vector3 | null {
     this.raycaster.setFromCamera(this.pointer, this.core.camera);
-    const floorTarget = this.composedScene?.glbRoot ?? this.composedScene?.terrainMesh;
+    const floorTarget = this.composedScene?.root ?? this.composedScene?.glbRoot ?? this.composedScene?.terrainMesh;
     if (floorTarget) {
       const hits = this.raycaster.intersectObject(floorTarget, true);
       for (const hit of hits) {
         const obj = hit.object as THREE.Mesh;
-        if (obj.userData?.isJyx2Lightbeam || obj.userData?.isJyx2GhostDepth || obj.userData?.isShadowsOnly) continue;
+        if (
+          !obj.visible ||
+          obj.userData?.isJyx2Outline ||
+          obj.userData?.isJyx2Lightbeam ||
+          obj.userData?.isJyx2GhostDepth ||
+          obj.userData?.isShadowsOnly
+        ) {
+          continue;
+        }
         const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
         if (mat && mat.transparent && !mat.depthWrite) continue;
         return hit.point.clone();

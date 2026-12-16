@@ -1,7 +1,12 @@
 @import "tailwindcss";
 
+@theme {
+  --font-sans: 'Microsoft YaHei', '微软雅黑', 'SimHei', '黑体', 'PingFang SC', 'Heiti SC', 'Noto Sans SC', sans-serif;
+}
+
 :root {
   color-scheme: dark;
+  --app-font-sans: 'Microsoft YaHei', '微软雅黑', 'SimHei', '黑体', 'PingFang SC', 'Heiti SC', 'Noto Sans SC', sans-serif;
   --wuxia-ink: #0a0a0c;
   --jyx2-orange: #ff9610;
   --jyx2-gold: #efcb28;
@@ -18,16 +23,16 @@ body,
   padding: 0;
   overflow: hidden;
   background-color: #000000;
-  font-family: 'KaiTi', 'STKaiti', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  font-family: var(--app-font-sans);
 }
 
 .jyx2-font {
-  font-family: 'KaiTi', 'STKaiti', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  font-family: var(--app-font-sans);
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.88);
 }
 
 .jyx2-font-lishu {
-  font-family: 'LiSu', 'STLiti', 'KaiTi', 'STKaiti', 'Songti SC', serif;
+  font-family: var(--app-font-sans);
   text-shadow: 0 2px 3px rgba(0, 0, 0, 0.92);
 }
 
@@ -111,7 +116,7 @@ body,
   background-color: rgba(12, 13, 18, 0.56);
   background-clip: padding-box;
   color: #ffb024;
-  font-family: 'KaiTi', 'STKaiti', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  font-family: var(--app-font-sans);
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
   transition: filter 120ms ease, transform 120ms ease;
   cursor: pointer;

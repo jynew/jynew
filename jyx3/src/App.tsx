@@ -1,4 +1,9 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo } from 'react';
+import {
+  applyRouteToStores,
+  getInitialAppRoute,
+  startAppUrlSync,
+} from './platform/urlRouter';
 import { useGameStore } from './store/gameStore';
 import { EditorShell } from './ui/editor/EditorShell';
 import { GlobalAssetCenterView } from './ui/editor/GlobalAssetCenterView';
@@ -6,12 +11,48 @@ import { GamePlayView } from './ui/game/GamePlayView';
 import { TitleScreen } from './ui/game/TitleScreen';
 import { ModStoreHub } from './ui/store/ModStoreHub';
 
+let appBootPromise: Promise<void> | null = null;
+
+function ensureAppBooted(): Promise<void> {
+  if (!appBootPromise) {
+    appBootPromise = (async () => {
+      const gs = useGameStore.getState();
+      await gs.initPersistence();
+      const initialRoute = getInitialAppRoute();
+      if (initialRoute.mode !== 'store') {
+        await applyRouteToStores(initialRoute);
+      }
+      useGameStore.getState().setRouteHydrated(true);
+      startAppUrlSync();
+    })();
+  }
+  return appBootPromise;
+}
+
 export const App: React.FC = () => {
-  const { appMode, toasts, initPersistence } = useGameStore();
+  const { appMode, toasts, routeHydrated } = useGameStore();
+  const initialRoute = useMemo(() => getInitialAppRoute(), []);
 
   useEffect(() => {
-    void initPersistence();
-  }, [initPersistence]);
+    void ensureAppBooted();
+  }, []);
+
+  if (!routeHydrated && initialRoute.mode !== 'store') {
+    const label =
+      initialRoute.mode === 'editor'
+        ? '正在恢复 MOD 编辑器…'
+        : initialRoute.mode === 'playing'
+          ? '正在恢复游戏场景…'
+          : initialRoute.mode === 'assets'
+            ? '正在进入资产中心…'
+            : '正在载入 MOD…';
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-stone-950 text-stone-200 select-none">
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-amber-500/30 border-t-amber-400" />
+        <div className="text-sm tracking-wide text-stone-300">{label}</div>
+      </div>
+    );
+  }
 
   const toastOverlay =
     (appMode === 'store' || appMode === 'title' || appMode === 'editor' || appMode === 'assets') &&

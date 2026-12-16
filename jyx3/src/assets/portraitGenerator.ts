@@ -156,7 +156,7 @@ export function getPortraitDataUri(portraitId: string, name = '侠'): string {
     ${hatSvg}
     ${beardSvg}
     <rect x="6" y="74" width="16" height="18" rx="3" fill="#8f2424" opacity="0.88"/>
-    <text x="14" y="87" font-size="11" text-anchor="middle" fill="#f7ead4" font-family="serif">${initial}</text>
+    <text x="14" y="87" font-size="11" text-anchor="middle" fill="#f7ead4" font-family="'Microsoft YaHei', 'SimHei', sans-serif">${initial}</text>
   </svg>`;
 
   const uri = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;

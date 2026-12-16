@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  CopyPlus,
   Database,
   FileUp,
   FolderPlus,
@@ -244,11 +243,41 @@ export const ModStoreHub: React.FC = () => {
       } else {
         const pkg = await resolveModPackage(item);
         recordPlayed(item.entry.id);
+        const localBinding = item.entry.projectPath
+          ? {
+              backend: 'disk-path' as const,
+              projectPath: item.entry.projectPath,
+              modId: pkg.meta.id,
+              format:
+                item.entry.projectFormat === 'single-file'
+                  ? ('single-file' as const)
+                  : ('directory' as const),
+              clonedFrom: item.entry.clonedFrom,
+            }
+          : item.entry.fsHandleKey
+            ? {
+                backend: 'fs-handle' as const,
+                handleKey: item.entry.fsHandleKey,
+                dirName: item.sourceName,
+                relativePath: item.entry.fsRelativePath || undefined,
+                modId: pkg.meta.id,
+                format: 'directory' as const,
+                clonedFrom: item.entry.clonedFrom,
+              }
+            : item.sourceKind === 'local'
+              ? {
+                  backend: 'browser-idb' as const,
+                  modId: pkg.meta.id,
+                  format: 'storage' as const,
+                  clonedFrom: item.entry.clonedFrom,
+                }
+              : undefined;
         launchModFromStore(pkg, 'title', {
           sourceKind: item.sourceKind,
           sourceId: item.sourceId,
           sourceName: item.sourceName,
           writable: item.entry.writable,
+          binding: localBinding,
         });
       }
     } catch (err) {
@@ -720,13 +749,7 @@ export const ModStoreHub: React.FC = () => {
                           )}
                           进入游戏
                         </button>
-                        <button
-                          onClick={() => setDetailItem(item)}
-                          className="rounded-xl border border-stone-700 bg-stone-900 px-3 py-2 text-xs text-stone-200 hover:border-amber-500/60"
-                        >
-                          详情
-                        </button>
-                        {editable ? (
+                        {editable && (
                           <button
                             disabled={Boolean(launchingKey)}
                             onClick={() => void handleLaunch(item, 'editor')}
@@ -735,16 +758,6 @@ export const ModStoreHub: React.FC = () => {
                             className="rounded-xl border border-sky-700/60 bg-sky-950/50 p-2 text-sky-300 hover:border-sky-400"
                           >
                             <Wrench className="h-3.5 w-3.5" />
-                          </button>
-                        ) : (
-                          <button
-                            disabled={Boolean(launchingKey)}
-                            onClick={() => openCloneModal(item)}
-                            aria-label={`克隆 ${entry.name} 到本地修改`}
-                            title="只读数据源 · 克隆到本地修改"
-                            className="rounded-xl border border-stone-700 bg-stone-900 p-2 text-amber-300 hover:border-amber-500/60"
-                          >
-                            <CopyPlus className="h-3.5 w-3.5" />
                           </button>
                         )}
                         {(item.sourceKind === 'local' || item.sourceKind === 'local-dir') && (

@@ -147,6 +147,68 @@ export function isCellBlocked(grid: BattleGridConfig, c: GridCoord): boolean {
   return false;
 }
 
+export interface BattleGridRenderTile {
+  col: number;
+  row: number;
+  x: number;
+  y: number;
+  z: number;
+  cellType: BattleGridConfig['cells'][string] | undefined;
+}
+
+/**
+ * Computes the 3D world positions of every editable/renderable tile in a `BattleGridConfig`.
+ * For baked real battleboxes (`isRealBattlebox && worldCells`), void cells outside `worldCells`
+ * are excluded so non-existent cave-wall / sky void cells are never rendered at bogus coordinates.
+ */
+export function computeBattleGridRenderTiles(
+  grid: BattleGridConfig,
+  fallbackY = 0
+): BattleGridRenderTile[] {
+  const worldCells = grid.worldCells;
+  const hasRealWorldCells = Boolean(
+    grid.isRealBattlebox && worldCells && Object.keys(worldCells).length > 0
+  );
+
+  let effectiveFallbackY = fallbackY;
+  if (worldCells) {
+    const ys = Object.values(worldCells)
+      .map((p) => p.y)
+      .filter((y) => Number.isFinite(y))
+      .sort((a, b) => a - b);
+    if (ys.length > 0) {
+      effectiveFallbackY = ys[Math.floor(ys.length / 2)];
+    }
+  }
+
+  const tiles: BattleGridRenderTile[] = [];
+  for (let r = 0; r < grid.rows; r++) {
+    for (let c = 0; c < grid.cols; c++) {
+      const key = gridKey(c, r);
+      const exact = worldCells?.[key];
+      if (hasRealWorldCells && !exact) {
+        continue;
+      }
+      const pos = exact
+        ? { x: exact.x, y: exact.y, z: exact.z }
+        : {
+            x: grid.originX + (c + 0.5) * grid.cellSize,
+            y: effectiveFallbackY,
+            z: grid.originZ + (r + 0.5) * grid.cellSize,
+          };
+      tiles.push({
+        col: c,
+        row: r,
+        x: pos.x,
+        y: pos.y + 0.12,
+        z: pos.z,
+        cellType: grid.cells[key],
+      });
+    }
+  }
+  return tiles;
+}
+
 export function computeFacingRotY(
   grid: BattleGridConfig,
   from: GridCoord,
@@ -611,7 +673,11 @@ export function createBattleState(
   battleMeta?: BattleMetaGridSource | null
 ): BattleState {
   const scene = mod.scenes.find((s) => s.id === battleDef.sceneId) ?? mod.scenes[0];
+  const hasCustomBattleSceneGrid =
+    Boolean(scene?.isBattleScene && scene.battleGrid && Object.keys(scene.battleGrid.cells).length > 0);
   const grid: BattleGridConfig =
+    battleDef.battleGrid ??
+    (hasCustomBattleSceneGrid ? scene.battleGrid : null) ??
     (battleMeta ? buildGridFromBattleMeta(battleMeta, battleDef.id) : null) ??
     scene?.battleGrid ?? {
       cols: 12,

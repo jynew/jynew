@@ -47,8 +47,10 @@ import {
 } from '../../engine/core/AssetCache';
 import {
   getCachedModelThumbnail,
+  getCachedVfxThumbnail,
   requestModelStyleThumbnail,
   requestModelThumbnail,
+  requestVfxThumbnail,
   type ThumbnailPreset,
 } from '../../engine/editor/AssetThumbnailRenderer';
 import {
@@ -168,6 +170,89 @@ export const Model3DThumbnail: React.FC<{
         <div className="flex flex-col items-center justify-center gap-0.5 text-[9px] text-stone-500">
           <Box className={`h-4 w-4 ${failed ? 'text-stone-600' : 'animate-pulse text-amber-500/60'}`} />
           {!failed && <span>渲染中</span>}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const VfxPrefabThumbnail: React.FC<{
+  prefabId: string;
+  groupLabel?: string;
+  className?: string;
+  alt?: string;
+}> = ({ prefabId, groupLabel, className = 'h-24 w-full', alt = '战斗特效预览' }) => {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const [visible, setVisible] = useState(false);
+  const [dataUrl, setDataUrl] = useState<string | null>(() =>
+    prefabId ? getCachedVfxThumbnail(prefabId) : null
+  );
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setVisible(true);
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisible(true);
+          io.disconnect();
+        }
+      },
+      { rootMargin: '120px' }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  useEffect(() => {
+    setFailed(false);
+    if (!prefabId) {
+      setDataUrl(null);
+      return;
+    }
+    const hit = getCachedVfxThumbnail(prefabId);
+    if (hit) {
+      setDataUrl(hit);
+      return;
+    }
+    setDataUrl(null);
+    if (!visible) return;
+    let alive = true;
+    void requestVfxThumbnail(prefabId).then((res) => {
+      if (!alive) return;
+      if (res) setDataUrl(res);
+      else setFailed(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [prefabId, visible]);
+
+  return (
+    <div
+      ref={hostRef}
+      className={`relative flex shrink-0 items-center justify-center overflow-hidden bg-[#090b10] ${className}`}
+    >
+      {dataUrl ? (
+        <img
+          src={dataUrl}
+          alt={alt}
+          draggable={false}
+          className="h-full w-full object-contain"
+        />
+      ) : (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-[radial-gradient(circle_at_50%_40%,rgba(16,185,129,0.2),rgba(9,11,16,0.96))] px-2 text-center">
+          <Sparkles
+            className={`h-5 w-5 ${failed ? 'text-stone-600' : 'animate-pulse text-emerald-400/80'}`}
+          />
+          <span className="truncate text-[10px] text-stone-400">
+            {failed ? groupLabel || '战斗特效' : '生成预览帧…'}
+          </span>
         </div>
       )}
     </div>
@@ -1097,7 +1182,7 @@ export const VfxPrefabPreviewCanvas: React.FC<{
       <div className="flex items-center justify-between border-b border-stone-800 bg-stone-900/90 px-3 py-1.5 text-[11px]">
         <span className="flex items-center gap-1.5 font-semibold text-amber-200">
           <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-          JYX2 原版特效预制体：{prefabId}
+          战斗特效预制体：{prefabId}
         </span>
         <div className="flex items-center gap-1.5">
           <button

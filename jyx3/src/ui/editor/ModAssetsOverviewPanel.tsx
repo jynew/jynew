@@ -13,6 +13,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  Users,
   Volume2,
   X,
 } from 'lucide-react';
@@ -62,15 +63,23 @@ import {
   getCollectionBadgeClass,
   type InspectableAsset,
 } from './AssetDetailModal';
-import { Model3DThumbnail } from './AssetPreviewWidgets';
+import { Model3DThumbnail, VfxPrefabThumbnail } from './AssetPreviewWidgets';
 
-type TypeFilterKey = 'all' | 'model' | 'scene' | 'vfx_prefab' | 'portrait' | 'icon' | 'audio' | 'ui';
+type TypeFilterKey =
+  | 'all'
+  | 'character_model'
+  | 'scene_model'
+  | 'vfx_prefab'
+  | 'portrait'
+  | 'icon'
+  | 'audio'
+  | 'ui';
 
 const TYPE_FILTER_TABS: Array<{ key: TypeFilterKey; label: string }> = [
   { key: 'all', label: '全部类型' },
-  { key: 'model', label: '3D 模型' },
-  { key: 'scene', label: '3D 场景' },
-  { key: 'vfx_prefab', label: 'JYX2 战斗特效' },
+  { key: 'character_model', label: '3D 角色' },
+  { key: 'scene_model', label: '3D 场景模型' },
+  { key: 'vfx_prefab', label: '战斗特效' },
   { key: 'portrait', label: '角色立绘' },
   { key: 'icon', label: '道具图标' },
   { key: 'audio', label: '音乐/音效' },
@@ -79,18 +88,18 @@ const TYPE_FILTER_TABS: Array<{ key: TypeFilterKey; label: string }> = [
 
 const UPLOAD_CATEGORY_OPTIONS: Array<{ value: ModAssetCategory; label: string; accept: string }> = [
   {
-    value: 'prop',
-    label: '3D 场景摆件 (.glb/.gltf/.fbx/.obj)',
-    accept: '.glb,.gltf,.fbx,.obj,.bin,.mtl,.png,.jpg,.jpeg,.webp,.tga',
-  },
-  {
     value: 'character',
     label: '3D 角色模型 (.glb/.gltf/.fbx/.obj)',
     accept: '.glb,.gltf,.fbx,.obj,.bin,.mtl,.png,.jpg,.jpeg,.webp,.tga',
   },
   {
-    value: 'scene',
-    label: '3D 实景场景 (.glb/.gltf/.fbx/.obj)',
+    value: 'prop',
+    label: '3D 场景模型 / 摆件 (.glb/.gltf/.fbx/.obj)',
+    accept: '.glb,.gltf,.fbx,.obj,.bin,.mtl,.png,.jpg,.jpeg,.webp,.tga',
+  },
+  {
+    value: 'chest',
+    label: '3D 宝箱 / 器物 (.glb/.gltf/.fbx/.obj)',
     accept: '.glb,.gltf,.fbx,.obj,.bin,.mtl,.png,.jpg,.jpeg,.webp,.tga',
   },
   {
@@ -187,12 +196,13 @@ export const ModAssetsOverviewPanel: React.FC = () => {
           ? 'audio'
           : 'image';
       let typeBucket: UnifiedAssetCardItem['typeBucket'] = 'ui';
-      if (entry.category === 'scene' && isModel) typeBucket = 'scene';
-      else if (isModel) typeBucket = 'model';
+      if (isModel && entry.category === 'character') typeBucket = 'character_model';
+      else if (isModel && entry.category === 'vfx') typeBucket = 'vfx_prefab';
+      else if (isModel) typeBucket = 'scene_model';
       else if (entry.category === 'portrait') typeBucket = 'portrait';
       else if (entry.category === 'icon') typeBucket = 'icon';
       else if (entry.category === 'audio' || isAudio) typeBucket = 'audio';
-      else if (entry.category === 'vfx' && !isImg) typeBucket = 'model';
+      else if (entry.category === 'vfx' && !isImg) typeBucket = 'vfx_prefab';
       else typeBucket = 'ui';
 
       out.push({
@@ -240,7 +250,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
       });
     }
 
-    // 3. Built-in 3D Prefabs & Character GLBs
+    // 3. Built-in 3D Character GLBs & 3D Scene Model Prefabs (split cleanly into character_model vs scene_model)
     for (const pf of builtinCatalog?.prefabs ?? []) {
       const key = `builtin:prefab:${pf.id}`;
       const isChar = pf.category === 'character';
@@ -255,27 +265,8 @@ export const ModAssetsOverviewPanel: React.FC = () => {
         category: isChar ? 'character' : 'prop',
         format: 'glb',
         collection: getBuiltinAssetCollection(mod, key),
-        typeBucket: 'model',
+        typeBucket: isChar ? 'character_model' : 'scene_model',
         canCloneToLocal: !pf.gltfUrl.includes('#node='),
-      });
-    }
-
-    // 3b. Built-in 3D Scenes
-    for (const sc of builtinCatalog?.builtinAssets.scenes ?? []) {
-      const key = `builtin:scene:${sc.gltfUrl}`;
-      out.push({
-        origin: 'builtin',
-        key,
-        name: sc.name,
-        subtitle: sc.isBattle ? `战棋场景 · ${sc.gltfUrl}` : `实景场景 · ${sc.gltfUrl}`,
-        previewKind: 'model',
-        modelPreset: 'prop',
-        url: sc.gltfUrl,
-        category: 'scene',
-        format: 'glb',
-        collection: getBuiltinAssetCollection(mod, key),
-        typeBucket: 'scene',
-        canCloneToLocal: true,
       });
     }
 
@@ -397,19 +388,40 @@ export const ModAssetsOverviewPanel: React.FC = () => {
   );
   const builtinCount = unifiedItems.length - localCount;
 
-  const filteredItems = useMemo(() => {
+  const baseFilteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return unifiedItems.filter((item) => {
       if (originFilter !== 'all' && item.origin !== originFilter) return false;
       if (collectionFilter !== 'ALL' && item.collection !== collectionFilter) return false;
-      if (typeFilter !== 'all' && item.typeBucket !== typeFilter) return false;
       if (q) {
         const hay = `${item.name} ${item.subtitle ?? ''} ${item.collection} ${(item.tags ?? []).join(' ')} ${item.vfxPrefabId ?? ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [unifiedItems, originFilter, collectionFilter, typeFilter, searchQuery]);
+  }, [unifiedItems, originFilter, collectionFilter, searchQuery]);
+
+  const countsByType = useMemo(() => {
+    const map: Record<TypeFilterKey, number> = {
+      all: baseFilteredItems.length,
+      character_model: 0,
+      scene_model: 0,
+      vfx_prefab: 0,
+      portrait: 0,
+      icon: 0,
+      audio: 0,
+      ui: 0,
+    };
+    for (const item of baseFilteredItems) {
+      map[item.typeBucket] = (map[item.typeBucket] ?? 0) + 1;
+    }
+    return map;
+  }, [baseFilteredItems]);
+
+  const filteredItems = useMemo(() => {
+    if (typeFilter === 'all') return baseFilteredItems;
+    return baseFilteredItems.filter((item) => item.typeBucket === typeFilter);
+  }, [baseFilteredItems, typeFilter]);
 
   const visibleItems = filteredItems.slice(0, pageLimit);
 
@@ -525,7 +537,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
             全量资产中心 ({unifiedItems.length})
           </h3>
           <p className="text-[11px] text-stone-400">
-            统一预览、编辑并按「资产集合」（默认集合 / 本地集合 / 自定义集合）管理全部 3D 模型、实景场景、98 套 JYX2 战斗特效、立绘、图标与音频，以及你的本地导入资产。
+            统一预览、编辑并按「资产集合」（默认集合 / 本地集合 / 自定义集合）管理全部 3D 角色、3D 场景模型、98 套战斗特效、立绘、图标与音频，以及你的本地导入资产。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -774,7 +786,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
                   : 'border-stone-800 bg-stone-950 text-stone-400 hover:text-stone-200'
               }`}
             >
-              {tab.label}
+              {tab.label} ({countsByType[tab.key]})
             </button>
           ))}
         </div>
@@ -822,16 +834,13 @@ export const ModAssetsOverviewPanel: React.FC = () => {
                       className="h-full w-full rounded-none border-0"
                       alt={item.name}
                     />
-                  ) : item.previewKind === 'vfx_prefab' ? (
-                    <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-[radial-gradient(circle_at_50%_40%,rgba(16,185,129,0.22),rgba(9,9,11,0.95))] px-2 text-center">
-                      <Sparkles className="h-6 w-6 text-emerald-400" />
-                      <span className="truncate text-[10px] font-semibold text-emerald-200">
-                        {item.vfxMeta?.group ?? 'JYX2 VFX'}
-                      </span>
-                      <span className="text-[9px] text-stone-400">
-                        点击实时 3D 预览 ({item.vfxMeta?.emitterCount ?? 0} 发射器)
-                      </span>
-                    </div>
+                  ) : item.previewKind === 'vfx_prefab' && item.vfxPrefabId ? (
+                    <VfxPrefabThumbnail
+                      prefabId={item.vfxPrefabId}
+                      groupLabel={item.vfxMeta?.group}
+                      className="h-full w-full rounded-none border-0"
+                      alt={item.name}
+                    />
                   ) : item.previewKind === 'image' ? (
                     <ResolvedAssetImg path={item.url} alt={item.name} />
                   ) : (
@@ -866,7 +875,9 @@ export const ModAssetsOverviewPanel: React.FC = () => {
                 <div className="flex flex-1 flex-col justify-between gap-1.5 p-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1 truncate text-[11px] font-semibold text-stone-100">
-                      {item.previewKind === 'model' ? (
+                      {item.typeBucket === 'character_model' ? (
+                        <Users className="h-3 w-3 shrink-0 text-violet-400" />
+                      ) : item.previewKind === 'model' ? (
                         <Box className="h-3 w-3 shrink-0 text-amber-400" />
                       ) : item.previewKind === 'vfx_prefab' ? (
                         <Sparkles className="h-3 w-3 shrink-0 text-emerald-400" />

@@ -1,6 +1,12 @@
 import * as THREE from 'three';
+import {
+  packTerrainSplatBuffers,
+  sampleTerrainHeightDelta,
+} from '../../core/editor/terrainBrush';
+import type { TerrainBounds, TerrainEditConfig } from '../../core/schema/modSchema';
 import { loadCachedTexture } from '../core/AssetCache';
 import type { GraphicsQuality, Jyx2TerrainSplatMeta } from '../core/types';
+import { getTerrainPaintAtlasTexture } from '../wuxiaTextures';
 import {
   patchStylizedWuxiaLambert,
   type NativeShaderUniformRef,
@@ -375,4 +381,330 @@ export function scatterInstancedMeadowGrass(
   }
   inst.instanceMatrix.needsUpdate = true;
   return inst;
+}
+
+interface EditableTerrainUniforms {
+  uEditSplat: { value: THREE.DataTexture };
+  uEditAtlas: { value: THREE.CanvasTexture };
+  uEditBounds: { value: THREE.Vector4 };
+  uEditTexSize: { value: number };
+  uEditTileRepeat: { value: number };
+  uEditActive: { value: number };
+}
+
+interface EditableTerrainState {
+  baseLocalPositions: Float32Array;
+  baseWorldPositions: Float32Array;
+  baseWorldBounds: TerrainBounds;
+  splatTex: THREE.DataTexture;
+  texSize: number;
+  uniforms: EditableTerrainUniforms;
+  heightDirtyApplied: boolean;
+}
+
+function createPackedSplatDataTexture(texSize: number): THREE.DataTexture {
+  const width = texSize * 2;
+  const buf = new Uint8Array(width * texSize * 4);
+  const tex = new THREE.DataTexture(buf, width, texSize, THREE.RGBAFormat);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.flipY = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Returns the world-space XZ bounding rectangle of a terrain mesh.
+ * Uses the cached undeformed baseline bounds once editable state is attached.
+ */
+export function getTerrainWorldBounds(terrainMesh: THREE.Mesh): TerrainBounds {
+  const existing = terrainMesh.userData?.__jyx3TerrainEditable as EditableTerrainState | undefined;
+  if (existing) {
+    return { ...existing.baseWorldBounds };
+  }
+  terrainMesh.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(terrainMesh);
+  if (box.isEmpty()) {
+    return { minX: -32, maxX: 32, minZ: -32, maxZ: 32 };
+  }
+  return {
+    minX: Number(box.min.x.toFixed(3)),
+    maxX: Number(box.max.x.toFixed(3)),
+    minZ: Number(box.min.z.toFixed(3)),
+    maxZ: Number(box.max.z.toFixed(3)),
+  };
+}
+
+/**
+ * Idempotently attaches editable vertex-sculpting baselines and a 2-sampler GPU
+ * world-space 6-layer splat overlay onto any terrain mesh (both JYX2 GLB
+ * terrains upgraded with `upgradeTerrainMaterial` and procedural `CustomSceneTerrain`).
+ */
+export function attachEditableTerrainOverlay(terrainMesh: THREE.Mesh): void {
+  if (terrainMesh.userData?.__jyx3TerrainEditable) return;
+
+  terrainMesh.updateMatrixWorld(true);
+  // Clone geometry so live vertex sculpting never mutates shared cached buffers
+  terrainMesh.geometry = terrainMesh.geometry.clone();
+  const posAttr = terrainMesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+  if (!posAttr || posAttr.count === 0) return;
+
+  const count = posAttr.count;
+  const baseLocalPositions = new Float32Array(count * 3);
+  const baseWorldPositions = new Float32Array(count * 3);
+  const tmp = new THREE.Vector3();
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+
+  for (let i = 0; i < count; i++) {
+    const lx = posAttr.getX(i);
+    const ly = posAttr.getY(i);
+    const lz = posAttr.getZ(i);
+    baseLocalPositions[i * 3] = lx;
+    baseLocalPositions[i * 3 + 1] = ly;
+    baseLocalPositions[i * 3 + 2] = lz;
+
+    tmp.set(lx, ly, lz).applyMatrix4(terrainMesh.matrixWorld);
+    baseWorldPositions[i * 3] = tmp.x;
+    baseWorldPositions[i * 3 + 1] = tmp.y;
+    baseWorldPositions[i * 3 + 2] = tmp.z;
+
+    if (tmp.x < minX) minX = tmp.x;
+    if (tmp.x > maxX) maxX = tmp.x;
+    if (tmp.z < minZ) minZ = tmp.z;
+    if (tmp.z > maxZ) maxZ = tmp.z;
+  }
+
+  const baseWorldBounds: TerrainBounds = {
+    minX: Number((Number.isFinite(minX) ? minX : -32).toFixed(3)),
+    maxX: Number((Number.isFinite(maxX) ? maxX : 32).toFixed(3)),
+    minZ: Number((Number.isFinite(minZ) ? minZ : -32).toFixed(3)),
+    maxZ: Number((Number.isFinite(maxZ) ? maxZ : 32).toFixed(3)),
+  };
+
+  const initialTexSize = 65;
+  const splatTex = createPackedSplatDataTexture(initialTexSize);
+  const uniforms: EditableTerrainUniforms = {
+    uEditSplat: { value: splatTex },
+    uEditAtlas: { value: getTerrainPaintAtlasTexture() },
+    uEditBounds: {
+      value: new THREE.Vector4(
+        baseWorldBounds.minX,
+        baseWorldBounds.minZ,
+        baseWorldBounds.maxX,
+        baseWorldBounds.maxZ
+      ),
+    },
+    uEditTexSize: { value: initialTexSize },
+    uEditTileRepeat: { value: 10 },
+    uEditActive: { value: 0 },
+  };
+
+  const mats = Array.isArray(terrainMesh.material)
+    ? terrainMesh.material
+    : [terrainMesh.material];
+
+  for (const mat of mats) {
+    if (!mat || mat.userData?.__jyx3EditShaderPatched) continue;
+    const prevCompile = mat.onBeforeCompile.bind(mat);
+    const prevCacheKey =
+      typeof mat.customProgramCacheKey === 'function'
+        ? mat.customProgramCacheKey.bind(mat)
+        : null;
+
+    mat.customProgramCacheKey = () =>
+      `${prevCacheKey ? prevCacheKey() : mat.type}::jyx3_editable_terrain_v1`;
+
+    mat.onBeforeCompile = (shader, renderer) => {
+      prevCompile(shader, renderer);
+      shader.uniforms.uEditSplat = uniforms.uEditSplat;
+      shader.uniforms.uEditAtlas = uniforms.uEditAtlas;
+      shader.uniforms.uEditBounds = uniforms.uEditBounds;
+      shader.uniforms.uEditTexSize = uniforms.uEditTexSize;
+      shader.uniforms.uEditTileRepeat = uniforms.uEditTileRepeat;
+      shader.uniforms.uEditActive = uniforms.uEditActive;
+
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          /* glsl */ `
+#include <common>
+varying vec3 vJyxEditWorldPos;
+`
+        )
+        .replace(
+          '#include <project_vertex>',
+          /* glsl */ `
+vJyxEditWorldPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
+#include <project_vertex>
+`
+        );
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          /* glsl */ `
+#include <common>
+varying vec3 vJyxEditWorldPos;
+uniform sampler2D uEditSplat;
+uniform sampler2D uEditAtlas;
+uniform vec4 uEditBounds;
+uniform float uEditTexSize;
+uniform float uEditTileRepeat;
+uniform float uEditActive;
+
+vec3 jyxSampleEditLayer( vec2 tileUv, float col, float row ) {
+  vec2 f = fract( tileUv );
+  vec2 origin = vec2( col * 0.25, row * 0.5 );
+  vec2 span = vec2( 0.25 - 1.0 / 1024.0, 0.5 - 1.0 / 512.0 );
+  vec2 uv = origin + vec2( 0.5 / 1024.0, 0.5 / 512.0 ) + f * span;
+  return texture2D( uEditAtlas, uv ).rgb;
+}
+`
+        )
+        .replace(
+          '#include <color_fragment>',
+          /* glsl */ `
+if ( uEditActive > 0.5 ) {
+  vec2 jyxSpan = max( uEditBounds.zw - uEditBounds.xy, vec2( 0.001 ) );
+  vec2 jyxUv01 = ( vJyxEditWorldPos.xz - uEditBounds.xy ) / jyxSpan;
+  if ( jyxUv01.x >= 0.0 && jyxUv01.x <= 1.0 && jyxUv01.y >= 0.0 && jyxUv01.y <= 1.0 ) {
+    vec2 jyxSplatUv = ( jyxUv01 * ( uEditTexSize - 1.0 ) + 0.5 ) / uEditTexSize;
+    vec4 jyxW0 = texture2D( uEditSplat, vec2( jyxSplatUv.x * 0.5, jyxSplatUv.y ) );
+    vec4 jyxW1 = texture2D( uEditSplat, vec2( 0.5 + jyxSplatUv.x * 0.5, jyxSplatUv.y ) );
+    float jyxAlpha = clamp( jyxW1.b, 0.0, 1.0 );
+    float jyxWSum = jyxW0.r + jyxW0.g + jyxW0.b + jyxW0.a + jyxW1.r + jyxW1.g;
+    if ( jyxAlpha > 0.004 && jyxWSum > 0.004 ) {
+      float jyxScale = uEditTileRepeat / max( jyxSpan.x, jyxSpan.y );
+      vec2 jyxTileUv = vJyxEditWorldPos.xz * jyxScale;
+      vec3 jyxPaintRgb = vec3( 0.0 );
+      if ( jyxW0.r > 0.002 ) jyxPaintRgb += jyxSampleEditLayer( jyxTileUv, 0.0, 0.0 ) * jyxW0.r;
+      if ( jyxW0.g > 0.002 ) jyxPaintRgb += jyxSampleEditLayer( jyxTileUv, 1.0, 0.0 ) * jyxW0.g;
+      if ( jyxW0.b > 0.002 ) jyxPaintRgb += jyxSampleEditLayer( jyxTileUv, 2.0, 0.0 ) * jyxW0.b;
+      if ( jyxW0.a > 0.002 ) jyxPaintRgb += jyxSampleEditLayer( jyxTileUv, 3.0, 0.0 ) * jyxW0.a;
+      if ( jyxW1.r > 0.002 ) jyxPaintRgb += jyxSampleEditLayer( jyxTileUv, 0.0, 1.0 ) * jyxW1.r;
+      if ( jyxW1.g > 0.002 ) jyxPaintRgb += jyxSampleEditLayer( jyxTileUv, 1.0, 1.0 ) * jyxW1.g;
+      jyxPaintRgb /= jyxWSum;
+      diffuseColor.rgb = mix( diffuseColor.rgb, jyxPaintRgb, jyxAlpha );
+    }
+  }
+}
+#include <color_fragment>
+`
+        );
+    };
+
+    mat.userData.__jyx3EditShaderPatched = true;
+    mat.needsUpdate = true;
+  }
+
+  terrainMesh.userData.__jyx3TerrainEditable = {
+    baseLocalPositions,
+    baseWorldPositions,
+    baseWorldBounds,
+    splatTex,
+    texSize: initialTexSize,
+    uniforms,
+    heightDirtyApplied: false,
+  } satisfies EditableTerrainState;
+}
+
+/**
+ * Applies `sceneDef.terrainEdits` (height sculpting + 6-layer splat paint/blend)
+ * live to `terrainMesh` without recreating materials or recompiling shaders.
+ */
+export function applyTerrainEditsToMesh(
+  terrainMesh: THREE.Mesh,
+  edits?: TerrainEditConfig | null
+): void {
+  attachEditableTerrainOverlay(terrainMesh);
+  const state = terrainMesh.userData?.__jyx3TerrainEditable as EditableTerrainState | undefined;
+  if (!state) return;
+
+  const posAttr = terrainMesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+  const hasHeights = Boolean(edits && Object.keys(edits.heightDeltas ?? {}).length > 0);
+  const hasSplats = Boolean(edits && Object.keys(edits.splatWeights ?? {}).length > 0);
+
+  if (posAttr && hasHeights && edits) {
+    terrainMesh.updateMatrixWorld(true);
+    const invWorld = terrainMesh.matrixWorld.clone().invert();
+    const tmp = new THREE.Vector3();
+    const count = posAttr.count;
+    const baseL = state.baseLocalPositions;
+    const baseW = state.baseWorldPositions;
+
+    for (let i = 0; i < count; i++) {
+      const i3 = i * 3;
+      const wx = baseW[i3];
+      const wy = baseW[i3 + 1];
+      const wz = baseW[i3 + 2];
+      const dy = sampleTerrainHeightDelta(edits, wx, wz);
+      if (dy === 0) {
+        posAttr.setXYZ(i, baseL[i3], baseL[i3 + 1], baseL[i3 + 2]);
+      } else {
+        tmp.set(wx, wy + dy, wz).applyMatrix4(invWorld);
+        posAttr.setXYZ(i, tmp.x, tmp.y, tmp.z);
+      }
+    }
+    posAttr.needsUpdate = true;
+    terrainMesh.geometry.computeVertexNormals();
+    terrainMesh.geometry.computeBoundingBox();
+    terrainMesh.geometry.computeBoundingSphere();
+    state.heightDirtyApplied = true;
+  } else if (posAttr && state.heightDirtyApplied) {
+    const baseL = state.baseLocalPositions;
+    for (let i = 0; i < posAttr.count; i++) {
+      const i3 = i * 3;
+      posAttr.setXYZ(i, baseL[i3], baseL[i3 + 1], baseL[i3 + 2]);
+    }
+    posAttr.needsUpdate = true;
+    terrainMesh.geometry.computeVertexNormals();
+    terrainMesh.geometry.computeBoundingBox();
+    terrainMesh.geometry.computeBoundingSphere();
+    state.heightDirtyApplied = false;
+  }
+
+  if (hasSplats && edits) {
+    const packed = packTerrainSplatBuffers(edits);
+    if (packed.texSize !== state.texSize) {
+      state.splatTex.dispose();
+      state.splatTex = createPackedSplatDataTexture(packed.texSize);
+      state.texSize = packed.texSize;
+      state.uniforms.uEditSplat.value = state.splatTex;
+      state.uniforms.uEditTexSize.value = packed.texSize;
+    }
+
+    const dest = state.splatTex.image.data as Uint8Array;
+    const rowBytes = packed.texSize * 4;
+    const strideBytes = packed.texSize * 2 * 4;
+    for (let row = 0; row < packed.texSize; row++) {
+      const srcOffset = row * rowBytes;
+      const dstOffset = row * strideBytes;
+      dest.set(packed.splat0.subarray(srcOffset, srcOffset + rowBytes), dstOffset);
+      dest.set(packed.splat1.subarray(srcOffset, srcOffset + rowBytes), dstOffset + rowBytes);
+    }
+    state.splatTex.needsUpdate = true;
+
+    const b = edits.bounds ?? state.baseWorldBounds;
+    state.uniforms.uEditBounds.value.set(b.minX, b.minZ, b.maxX, b.maxZ);
+    state.uniforms.uEditTileRepeat.value = edits.tileRepeat ?? 10;
+    state.uniforms.uEditActive.value = 1;
+  } else {
+    state.uniforms.uEditActive.value = 0;
+  }
+}
+
+/**
+ * Releases mutable GPU splat texture created by `attachEditableTerrainOverlay`.
+ */
+export function disposeEditableTerrainOverlay(terrainMesh: THREE.Mesh | null): void {
+  const state = terrainMesh?.userData?.__jyx3TerrainEditable as EditableTerrainState | undefined;
+  if (!state) return;
+  state.splatTex.dispose();
+  delete terrainMesh!.userData.__jyx3TerrainEditable;
 }

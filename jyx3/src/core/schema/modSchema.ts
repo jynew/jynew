@@ -385,6 +385,33 @@ export const WalkableAreaConfigSchema = z.object({
 });
 export type WalkableAreaConfig = z.infer<typeof WalkableAreaConfigSchema>;
 
+export const TerrainPaintLayerIdSchema = z.enum([
+  'grass',
+  'dirt',
+  'stone',
+  'sand',
+  'rock',
+  'snow',
+]);
+export type TerrainPaintLayerId = z.infer<typeof TerrainPaintLayerIdSchema>;
+
+export const TerrainBoundsSchema = z.object({
+  minX: z.number(),
+  maxX: z.number(),
+  minZ: z.number(),
+  maxZ: z.number(),
+});
+export type TerrainBounds = z.infer<typeof TerrainBoundsSchema>;
+
+export const TerrainEditConfigSchema = z.object({
+  gridSize: z.number().int().min(16).max(128).default(64),
+  bounds: TerrainBoundsSchema.optional(),
+  heightDeltas: z.record(z.string(), z.number()).default({}),
+  splatWeights: z.record(z.string(), z.record(z.string(), z.number())).default({}),
+  tileRepeat: z.number().min(2).max(40).default(10),
+});
+export type TerrainEditConfig = z.infer<typeof TerrainEditConfigSchema>;
+
 export const BattleGridConfigSchema = z.object({
   cols: z.number().int().min(6).max(64).default(12),
   rows: z.number().int().min(6).max(64).default(10),
@@ -411,6 +438,7 @@ export const SceneDefSchema = z.object({
   sceneGltfUrl: z.string().optional(),
   sceneMetaUrl: z.string().optional(),
   isWorldMap: z.boolean().default(false),
+  isBattleScene: z.boolean().optional(),
   hasPointLight: z.boolean().optional(),
   noNavAgent: z.boolean().optional(),
   shadowOnlyNodePaths: z.array(z.string()).optional(),
@@ -433,6 +461,7 @@ export const SceneDefSchema = z.object({
   triggers: z.array(SceneTriggerSchema).default([]),
   sceneNodeOverrides: z.record(z.string(), SceneNodeOverrideSchema).optional(),
   walkableArea: WalkableAreaConfigSchema.optional(),
+  terrainEdits: TerrainEditConfigSchema.optional(),
   battleGrid: BattleGridConfigSchema.default({
     cols: 12,
     rows: 10,
@@ -456,6 +485,7 @@ export const BattleDefSchema = z.object({
   battleSceneGltfUrl: z.string().optional(),
   battleSceneMetaUrl: z.string().optional(),
   shadowOnlyNodePaths: z.array(z.string()).optional(),
+  battleGrid: BattleGridConfigSchema.optional(),
   bgmId: z.string().default('5'),
   canRetreat: z.boolean().default(true),
   maxPartySize: z.number().int().min(1).max(6).default(6),

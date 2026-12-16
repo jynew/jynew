@@ -60,6 +60,7 @@ export function getCachedJyx2VfxPrefab(id: string): Jyx2VfxPrefabDef | undefined
 
 const vfxTexLoader = new THREE.TextureLoader();
 const vfxTexCache = new Map<string, THREE.Texture>();
+const vfxTexReadyCache = new Map<string, Promise<void>>();
 let whitePixelTex: THREE.DataTexture | null = null;
 
 function getWhiteTex(): THREE.DataTexture {
@@ -74,14 +75,60 @@ function loadVfxTexture(url?: string): THREE.Texture {
   if (!url) return getWhiteTex();
   const cached = vfxTexCache.get(url);
   if (cached) return cached;
-  const tex = vfxTexLoader.load(url);
+  let resolveReady!: () => void;
+  const ready = new Promise<void>((res) => {
+    resolveReady = res;
+  });
+  const tex = vfxTexLoader.load(
+    url,
+    () => resolveReady(),
+    undefined,
+    () => resolveReady()
+  );
   tex.flipY = true; // Unity / WebGL bottom-left UV convention
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.userData._sharedCachedAsset = true;
   vfxTexCache.set(url, tex);
+  vfxTexReadyCache.set(url, ready);
   return tex;
+}
+
+export async function preloadJyx2VfxPrefabAssets(
+  def: Jyx2VfxPrefabDef,
+  timeoutMs = 2500
+): Promise<void> {
+  const tasks: Array<Promise<unknown>> = [];
+  const queueMat = (mat?: Jyx2VfxMaterialData) => {
+    if (!mat) return;
+    for (const u of [mat.mainTexUrl, mat.noiseTexUrl, mat.maskTexUrl, mat.emissionTexUrl]) {
+      if (!u) continue;
+      loadVfxTexture(u);
+      const p = vfxTexReadyCache.get(u);
+      if (p) tasks.push(p);
+    }
+  };
+  for (const em of def.emitters ?? []) {
+    queueMat(em.material);
+    if (em.renderMode === 4 && em.meshUrl) {
+      tasks.push(loadVfxMeshGeometry(em.meshUrl));
+    }
+  }
+  for (const fb of def.flipbooks ?? []) {
+    queueMat(fb.material);
+  }
+  for (const mo of def.meshes ?? []) {
+    queueMat(mo.material);
+    if (mo.meshUrl) {
+      tasks.push(mo.isDragon ? loadDragonScene(mo.meshUrl) : loadVfxMeshGeometry(mo.meshUrl));
+    }
+  }
+  if (tasks.length === 0) return;
+  await Promise.race([
+    Promise.allSettled(tasks),
+    new Promise<void>((r) => setTimeout(r, timeoutMs)),
+  ]);
 }
 
 const vfxFbxLoader = new FBXLoader();

@@ -1,12 +1,114 @@
 import * as THREE from 'three';
-import type { SceneDef } from '../../core/schema/modSchema';
+import { sampleTerrainHeightDelta } from '../../core/editor/terrainBrush';
+import type { SceneDef, TerrainEditConfig } from '../../core/schema/modSchema';
 import type { AnimatedCharacterHandle, CharacterClipKey } from '../core/types';
 import { createCharacterRig, type CharacterRig } from '../pipeline/WuxiaPrefabs';
+import { isFoliageLeafMaterial } from '../pipeline/NativeMaterialSystem';
 import { loadNativeCharacter } from './CharacterAnimator';
 import { NAV_AREA_NORMAL, NavMeshPathfinder } from './NavMeshPathfinder';
 
+const _rayOrigin = new THREE.Vector3();
+const _rayDown = new THREE.Vector3(0, -1, 0);
+const _tmpInstMat = new THREE.Matrix4();
+const _tmpWorldMat = new THREE.Matrix4();
+const _tmpNormalMat = new THREE.Matrix3();
+const _tmpNormal = new THREE.Vector3();
+
+const NON_WALKABLE_MATERIAL_KINDS = new Set([
+  'water',
+  'grass',
+  'billboard',
+  'lightbeam',
+  'ghost',
+  'additive',
+]);
+
+function isVisibleInHierarchy(obj: THREE.Object3D, stopAt?: THREE.Object3D | null): boolean {
+  let cur: THREE.Object3D | null = obj;
+  while (cur) {
+    if (!cur.visible) return false;
+    if (cur === stopAt) break;
+    cur = cur.parent;
+  }
+  return true;
+}
+
+/**
+ * Identifies solid scene meshes (terrain, floors, bridges, stairs, static batches)
+ * eligible for walkable surface height snapping while excluding foliage, grass,
+ * water, outlines, lightbeams, proxies, and character/chest meshes.
+ */
+export function isWalkableSurfaceMesh(
+  obj: THREE.Object3D,
+  stopAt?: THREE.Object3D | null
+): obj is THREE.Mesh {
+  const mesh = obj as THREE.Mesh;
+  if (!mesh.isMesh || (mesh as THREE.SkinnedMesh).isSkinnedMesh) return false;
+  if (!mesh.geometry?.getAttribute('position')) return false;
+  if (
+    mesh.userData?.isJyx2Outline ||
+    mesh.userData?.isJyx2GhostDepth ||
+    mesh.userData?.isJyx2Ghost ||
+    mesh.userData?.isShadowsOnly ||
+    mesh.userData?.isJyx2Lightbeam ||
+    mesh.userData?.isInteractProxy
+  ) {
+    return false;
+  }
+  const refKind = mesh.userData?.jyx3EntityRef?.kind;
+  if (refKind === 'npc' || refKind === 'chest') return false;
+  if (
+    mesh.name === 'NativeMeadowGrass' ||
+    mesh.name === 'NativeSkyDome' ||
+    mesh.name === 'HorizonOcean' ||
+    mesh.name.startsWith('BigMapLabel_')
+  ) {
+    return false;
+  }
+
+  let cur: THREE.Object3D | null = mesh;
+  while (cur && cur !== stopAt) {
+    const nm = (cur.name || '').trim();
+    if (nm === 'NPC') return false;
+    const ek = cur.userData?.entityKind;
+    if (ek === 'npc' || ek === 'chest' || ek === 'portal' || ek === 'trigger' || ek === 'spawn') {
+      return false;
+    }
+    cur = cur.parent;
+  }
+
+  const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  for (const m of mats) {
+    if (!m) continue;
+    const conv = (m.userData?.jyx2Converted as string | undefined) ?? '';
+    if (NON_WALKABLE_MATERIAL_KINDS.has(conv)) continue;
+    if (conv === 'leaf' && isFoliageLeafMaterial(m.name)) continue;
+    if (m.transparent && !m.depthWrite) continue;
+    return true;
+  }
+  return false;
+}
+
+function getHitGeometricNormalY(hit: THREE.Intersection): number {
+  if (!hit.face) return 1;
+  const obj = hit.object;
+  if ((obj as THREE.InstancedMesh).isInstancedMesh && hit.instanceId !== undefined) {
+    (obj as THREE.InstancedMesh).getMatrixAt(hit.instanceId, _tmpInstMat);
+    _tmpWorldMat.multiplyMatrices(obj.matrixWorld, _tmpInstMat);
+  } else {
+    _tmpWorldMat.copy(obj.matrixWorld);
+  }
+  _tmpNormalMat.getNormalMatrix(_tmpWorldMat);
+  _tmpNormal.copy(hit.face.normal).applyMatrix3(_tmpNormalMat).normalize();
+  if (_tmpWorldMat.determinant() < 0) {
+    _tmpNormal.negate();
+  }
+  return _tmpNormal.y;
+}
+
 let cachedNavPointerTex: THREE.CanvasTexture | null = null;
-function getNavPointerTexture(): THREE.CanvasTexture {
+function getNavPointerTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
   if (!cachedNavPointerTex) {
     const canvas = document.createElement('canvas');
     canvas.width = 128;
@@ -87,6 +189,9 @@ export class CharacterController {
 
   private raycaster = new THREE.Raycaster();
   private floorTarget: THREE.Object3D | null = null;
+  private walkableMeshes: THREE.Mesh[] = [];
+  private isWorldMapScene = false;
+  private terrainEdits: TerrainEditConfig | null = null;
   private worldGroup: THREE.Group;
 
   constructor(worldGroup: THREE.Group) {
@@ -115,6 +220,7 @@ export class CharacterController {
     this.pos.set(sceneDef.spawnPoint.x, sceneDef.spawnPoint.y, sceneDef.spawnPoint.z);
     this.rotY = sceneDef.spawnPoint.rotY ?? 0;
     this.targetRotY = this.rotY;
+    this.isWorldMapScene = Boolean(sceneDef.isWorldMap);
     this.scale = sceneDef.isWorldMap ? 0.7 : 1.0;
     this.baseSpeed = sceneDef.isWorldMap ? 12.0 : 7.8;
 
@@ -176,12 +282,13 @@ export class CharacterController {
     if (nav && !nav.isEmpty) {
       const check = nav.sampleAt(this.pos.x, this.pos.z, this.pos.y, this.areaMask);
       if (check.inside) {
-        this.pos.y = check.y;
+        this.pos.y = this.resolveSurfaceY(this.pos.x, this.pos.z, check.y, this.pos.y);
         this.syncTransform();
       } else {
         const snap = nav.samplePosition(this.pos, 6.0, this.areaMask);
         if (snap) {
-          this.pos.set(snap.x, snap.y, snap.z);
+          const snappedY = this.resolveSurfaceY(snap.x, snap.z, snap.y, Math.max(this.pos.y, snap.y));
+          this.pos.set(snap.x, snappedY, snap.z);
           this.syncTransform();
         }
       }
@@ -211,13 +318,44 @@ export class CharacterController {
     this.setPosition(pos, allowOffNavMesh);
   }
 
-  public setFloorTarget(target: THREE.Object3D | null): void {
+  public setFloorTarget(
+    target: THREE.Object3D | null,
+    opts?: { isWorldMap?: boolean }
+  ): void {
     this.floorTarget = target;
-    const fy = this.sampleFloor(this.pos.x, this.pos.y, this.pos.z);
+    if (opts?.isWorldMap !== undefined) {
+      this.isWorldMapScene = opts.isWorldMap;
+    }
+    this.walkableMeshes = [];
+    if (target) {
+      target.updateMatrixWorld(true);
+      target.traverse((obj) => {
+        if (isWalkableSurfaceMesh(obj, target)) {
+          this.walkableMeshes.push(obj);
+        }
+      });
+    }
+    const navRefY =
+      this.navMesh && !this.navMesh.isEmpty
+        ? (() => {
+            const c = this.navMesh.sampleAt(this.pos.x, this.pos.z, this.pos.y, this.areaMask);
+            return c.inside ? c.y : this.pos.y;
+          })()
+        : this.pos.y;
+    const fy = this.sampleWalkableSurface(this.pos.x, this.pos.z, navRefY, this.pos.y);
     if (fy !== null && Math.abs(fy - this.pos.y) < 3.5) {
       this.pos.y = fy;
       this.syncTransform();
     }
+  }
+
+  public setTerrainEdits(edits?: TerrainEditConfig | null): void {
+    this.terrainEdits = edits ?? null;
+  }
+
+  private getTerrainDelta(x: number, z: number): number {
+    if (!this.terrainEdits) return 0;
+    return sampleTerrainHeightDelta(this.terrainEdits, x, z);
   }
 
   public attachPointLight(light: THREE.PointLight | null): void {
@@ -331,7 +469,7 @@ export class CharacterController {
     if (!allowOffNavMesh && this.navMesh && !this.navMesh.isEmpty) {
       const check = this.navMesh.sampleAt(targetX, targetZ, targetY, this.areaMask);
       if (check.inside) {
-        targetY = check.y;
+        targetY = this.resolveSurfaceY(targetX, targetZ, check.y, targetY);
       } else {
         const snap = this.navMesh.samplePosition(
           { x: targetX, y: targetY, z: targetZ },
@@ -340,7 +478,7 @@ export class CharacterController {
         );
         if (snap) {
           targetX = snap.x;
-          targetY = snap.y;
+          targetY = this.resolveSurfaceY(snap.x, snap.z, snap.y, Math.max(targetY, snap.y));
           targetZ = snap.z;
         }
       }
@@ -388,7 +526,7 @@ export class CharacterController {
     } else {
       this.waypoints = [goal.clone()];
     }
-    this.refreshPathVisual(showIndicator);
+    this.refreshPathVisual(showIndicator, goal.y);
   }
 
   public navigateToWithCallback(
@@ -405,10 +543,10 @@ export class CharacterController {
     } else {
       this.waypoints = [goal.clone()];
     }
-    this.refreshPathVisual(!scripted);
+    this.refreshPathVisual(!scripted, goal.y);
   }
 
-  private refreshPathVisual(showIndicator = true): void {
+  private refreshPathVisual(showIndicator = true, preferredEndY?: number): void {
     if (!this.destRing) return;
     if (!showIndicator || this.waypoints.length === 0) {
       this.destRing.visible = false;
@@ -416,30 +554,97 @@ export class CharacterController {
       return;
     }
     const end = this.waypoints[this.waypoints.length - 1];
-    this.destRing.position.set(end.x, end.y + 0.08, end.z);
+    const hintY = preferredEndY !== undefined ? Math.max(end.y, preferredEndY) : end.y;
+    const visualY = this.resolveSurfaceY(end.x, end.z, end.y, hintY);
+    this.destRing.position.set(end.x, visualY + 0.08, end.z);
     this.destRing.visible = true;
     this.navPointerTimer = 0.95;
     (this.destRing.material as THREE.MeshBasicMaterial).opacity = 0.78;
   }
 
+  /**
+   * Samples the actual upward-facing 3D walkable surface (stairs, arched bridges,
+   * terrain, floors) at (x, z) starting from waist height above `max(currentFeetY, navY)`.
+   * Starting from waist height (+0.95m) ensures indoor roofs/ceilings/door lintels
+   * are never hit while arched bridges and steep staircases track flush to the 3D deck
+   * even where Unity's coarse NavMesh triangulation cuts underneath the arch.
+   */
+  public sampleWalkableSurface(
+    x: number,
+    z: number,
+    navY: number,
+    currentFeetY: number
+  ): number | null {
+    if (!this.floorTarget || this.walkableMeshes.length === 0) return null;
+
+    const visibleMeshes: THREE.Mesh[] = [];
+    for (let i = 0; i < this.walkableMeshes.length; i++) {
+      const m = this.walkableMeshes[i];
+      if (isVisibleInHierarchy(m, this.floorTarget)) {
+        visibleMeshes.push(m);
+      }
+    }
+    if (visibleMeshes.length === 0) return null;
+
+    const terrainDelta = this.getTerrainDelta(x, z);
+    const baseNavY = navY + terrainDelta;
+    const stepUpCap = this.isWorldMapScene ? 0.55 : 0.9;
+    const maxAboveNav = this.isWorldMapScene ? 1.5 : 3.2;
+    const anchorY = Math.max(currentFeetY, baseNavY);
+    const maxAllowedY = Math.min(anchorY + stepUpCap, baseNavY + maxAboveNav);
+    const minAllowedY = baseNavY - 0.35;
+    const rayStartY = maxAllowedY + 0.12;
+
+    _rayOrigin.set(x, rayStartY, z);
+    this.raycaster.set(_rayOrigin, _rayDown);
+    this.raycaster.near = 0;
+    this.raycaster.far = Math.max(0.5, rayStartY - minAllowedY + 0.1);
+
+    const hits = this.raycaster.intersectObjects(visibleMeshes, false);
+    for (let i = 0; i < hits.length; i++) {
+      const h = hits[i];
+      if (h.point.y > maxAllowedY + 0.02 || h.point.y < minAllowedY) continue;
+      if (getHitGeometricNormalY(h) < 0.55) continue;
+      return h.point.y;
+    }
+    return null;
+  }
+
+  private resolveSurfaceY(x: number, z: number, navY: number, currentFeetY: number): number {
+    const surfaceY = this.sampleWalkableSurface(x, z, navY, currentFeetY);
+    if (surfaceY !== null) return surfaceY;
+    return navY + this.getTerrainDelta(x, z);
+  }
+
   private sampleFloor(x: number, refY: number, z: number): number | null {
+    const surfaceY = this.sampleWalkableSurface(x, z, refY, refY);
+    if (surfaceY !== null) return surfaceY;
     if (!this.floorTarget) return null;
-    this.raycaster.set(new THREE.Vector3(x, refY + 4.5, z), new THREE.Vector3(0, -1, 0));
+    this.raycaster.set(_rayOrigin.set(x, refY + 4.5, z), _rayDown);
+    this.raycaster.near = 0;
+    this.raycaster.far = 12.0;
     const hits = this.raycaster.intersectObject(this.floorTarget, true);
     for (const h of hits) {
-      if (Math.abs(h.point.y - refY) <= 4.0) return h.point.y;
+      if (!isVisibleInHierarchy(h.object, this.floorTarget)) continue;
+      if (Math.abs(h.point.y - refY) <= 4.0 && getHitGeometricNormalY(h) >= 0.55) {
+        return h.point.y;
+      }
     }
-    return hits.length > 0 ? hits[0].point.y : null;
+    return null;
   }
 
   private tryMoveXZ(nextX: number, nextZ: number, dt: number): boolean {
-    const yAlpha = 1 - Math.exp(-16 * Math.max(0.001, dt));
+    const clampedDt = Math.max(0.001, dt);
+    const downAlpha = 1 - Math.exp(-20 * clampedDt);
+    const upAlpha = 1 - Math.exp(-38 * clampedDt);
     if (this.navMesh && !this.navMesh.isEmpty) {
       const res = this.navMesh.moveAlongNavMesh(this.pos, nextX, nextZ, this.areaMask);
       if (res.moved) {
         this.pos.x = res.x;
         this.pos.z = res.z;
-        this.pos.y = THREE.MathUtils.lerp(this.pos.y, res.y, yAlpha);
+        const targetY = this.resolveSurfaceY(res.x, res.z, res.y, this.pos.y);
+        const alpha = targetY > this.pos.y ? upAlpha : downAlpha;
+        this.pos.y = THREE.MathUtils.lerp(this.pos.y, targetY, alpha);
         return true;
       }
       return false;
@@ -449,7 +654,8 @@ export class CharacterController {
     this.pos.z = nextZ;
     const hitY = this.sampleFloor(nextX, this.pos.y, nextZ);
     if (hitY !== null && Math.abs(hitY - this.pos.y) <= 2.2) {
-      this.pos.y = THREE.MathUtils.lerp(this.pos.y, hitY, yAlpha);
+      const alpha = hitY > this.pos.y ? upAlpha : downAlpha;
+      this.pos.y = THREE.MathUtils.lerp(this.pos.y, hitY, alpha);
     }
     return true;
   }

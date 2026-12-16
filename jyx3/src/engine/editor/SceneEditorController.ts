@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import { gridKey, gridToWorld, type GridCoord } from '../../core/battle/battleEngine';
+import {
+  computeBattleGridRenderTiles,
+  type GridCoord,
+} from '../../core/battle/battleEngine';
 import { isStructuralFolderName } from '../../core/editor/sceneAssetCatalog';
-import type { GridCellType, ModelStyle, SceneDef } from '../../core/schema/modSchema';
+import type { BattleGridConfig, GridCellType, ModelStyle, SceneDef } from '../../core/schema/modSchema';
 import type { CameraRig } from '../camera/CameraRig';
 import type { NavMeshPathfinder } from '../character/NavMeshPathfinder';
 import { disposeObjectSubtree, loadNativeModelAsset } from '../core/AssetCache';
@@ -10,6 +13,7 @@ import type {
   EditorBatchTransformItem,
   EditorMarqueeRect,
   EditorPlacementGhostSpec,
+  EditorTerrainBrushMode,
   EditorWalkablePaintMode,
   SelectedEditorTarget,
   WuxiaEngineCallbacks,
@@ -161,10 +165,17 @@ export class SceneEditorController {
   private showWalkableOverlay = false;
   private showColliders = false;
 
+  private terrainBrushGroup: THREE.Group;
+  private terrainBrushOuterMat: THREE.MeshBasicMaterial;
+  private terrainBrushFillMat: THREE.MeshBasicMaterial;
+  private terrainBrushMode: EditorTerrainBrushMode = 'off';
+  private terrainBrushRadius = 4;
+
   private selected: SelectedEditorTarget | null = null;
   private selectedTargets: SelectedEditorTarget[] = [];
   private isEditorActive = false;
   private paintActive = false;
+  private showBattleGrid = false;
   private placeActive = false;
   private gridSnap = false;
   private gizmoDragging = false;
@@ -216,6 +227,49 @@ export class SceneEditorController {
     this.walkableBrushRing.renderOrder = 16;
     this.walkableBrushRing.raycast = () => {};
     this.scene.add(this.walkableBrushRing);
+
+    this.terrainBrushGroup = new THREE.Group();
+    this.terrainBrushGroup.name = 'EditorTerrainBrushCursor';
+    this.terrainBrushGroup.visible = false;
+    this.terrainBrushOuterMat = new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.terrainBrushFillMat = new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.14,
+      side: THREE.DoubleSide,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const tOuter = new THREE.Mesh(
+      new THREE.RingGeometry(0.92, 1.0, 48),
+      this.terrainBrushOuterMat
+    );
+    tOuter.rotation.x = -Math.PI / 2;
+    tOuter.renderOrder = 19;
+    tOuter.raycast = () => {};
+    const tFill = new THREE.Mesh(
+      new THREE.CircleGeometry(0.92, 48),
+      this.terrainBrushFillMat
+    );
+    tFill.rotation.x = -Math.PI / 2;
+    tFill.renderOrder = 18;
+    tFill.raycast = () => {};
+    const tCenter = new THREE.Mesh(
+      new THREE.CircleGeometry(0.06, 16),
+      this.terrainBrushOuterMat
+    );
+    tCenter.rotation.x = -Math.PI / 2;
+    tCenter.renderOrder = 19;
+    tCenter.raycast = () => {};
+    this.terrainBrushGroup.add(tFill, tOuter, tCenter);
+    this.scene.add(this.terrainBrushGroup);
 
     this.placementCursorGroup = new THREE.Group();
     this.placementCursorGroup.name = 'EditorPlacementCursor';
@@ -406,6 +460,10 @@ export class SceneEditorController {
     return this.walkablePaintMode !== 'off';
   }
 
+  public isTerrainBrushActive(): boolean {
+    return this.terrainBrushMode !== 'off';
+  }
+
   public isPlaceActive(): boolean {
     return this.placeActive;
   }
@@ -415,7 +473,8 @@ export class SceneEditorController {
       this.isEditorActive &&
       !this.placeActive &&
       !this.paintActive &&
-      this.walkablePaintMode === 'off';
+      this.walkablePaintMode === 'off' &&
+      this.terrainBrushMode === 'off';
     this.transformControls.enabled = allow;
     this.transformHelper.visible = allow && Boolean(this.transformControls.object);
   }
@@ -423,7 +482,7 @@ export class SceneEditorController {
   public setMode(isEditor: boolean): void {
     this.isEditorActive = isEditor;
     this.cameraRig.orbitControls.enabled = false;
-    this.editorGridGroup.visible = isEditor && this.paintActive;
+    this.editorGridGroup.visible = isEditor && (this.showBattleGrid || this.paintActive);
     this.walkableOverlayGroup.visible =
       isEditor && (this.showWalkableOverlay || this.walkablePaintMode !== 'off');
     this.colliderWireframeGroup.visible =
@@ -434,7 +493,10 @@ export class SceneEditorController {
     if (!isEditor || this.walkablePaintMode === 'off') {
       this.walkableBrushRing.visible = false;
     }
-    if (this.alignmentGrid) this.alignmentGrid.visible = isEditor;
+    if (!isEditor || this.terrainBrushMode === 'off') {
+      this.terrainBrushGroup.visible = false;
+    }
+    if (this.alignmentGrid) this.alignmentGrid.visible = isEditor && !this.showBattleGrid;
     for (const box of this.selectionBoxes) box.visible = isEditor;
     if (!isEditor) {
       this.gizmoDragging = false;
@@ -501,6 +563,71 @@ export class SceneEditorController {
       return pt;
     }
     this.walkableBrushRing.visible = false;
+    return null;
+  }
+
+  public setTerrainBrushMode(
+    mode: EditorTerrainBrushMode,
+    radius: number,
+    isEditor: boolean
+  ): void {
+    this.isEditorActive = isEditor;
+    this.terrainBrushMode = mode;
+    this.terrainBrushRadius = Math.max(0.6, radius);
+    this.terrainBrushGroup.scale.setScalar(this.terrainBrushRadius);
+
+    const colorMap: Record<EditorTerrainBrushMode, number> = {
+      off: 0xf59e0b,
+      raise: 0xf59e0b,
+      lower: 0x38bdf8,
+      flatten: 0x22d3ee,
+      smooth: 0x818cf8,
+      paint: 0x10b981,
+      blend: 0xc084fc,
+      erase: 0xf43f5e,
+    };
+    const hex = colorMap[mode] ?? 0xf59e0b;
+    this.terrainBrushOuterMat.color.setHex(hex);
+    this.terrainBrushFillMat.color.setHex(hex);
+    if (mode === 'off' || !isEditor) {
+      this.terrainBrushGroup.visible = false;
+    }
+    this.syncGizmoAvailability();
+  }
+
+  public updateTerrainBrushHover(
+    raycaster: THREE.Raycaster,
+    terrainMesh: THREE.Mesh | null,
+    groundPlane: THREE.Plane
+  ): { x: number; y: number; z: number } | null {
+    if (this.terrainBrushMode === 'off') {
+      this.terrainBrushGroup.visible = false;
+      return null;
+    }
+    let pt: THREE.Vector3 | null = null;
+    if (terrainMesh) {
+      const hits = raycaster.intersectObject(terrainMesh, false);
+      if (hits.length > 0) {
+        pt = hits[0].point;
+      }
+    }
+    if (!pt) {
+      const out = new THREE.Vector3();
+      if (raycaster.ray.intersectPlane(groundPlane, out)) {
+        pt = out;
+      }
+    }
+    if (pt) {
+      this.terrainBrushGroup.position.set(pt.x, pt.y + 0.14, pt.z);
+      this.terrainBrushGroup.scale.setScalar(this.terrainBrushRadius);
+      this.terrainBrushGroup.visible = true;
+      return {
+        x: Number(pt.x.toFixed(3)),
+        y: Number(pt.y.toFixed(3)),
+        z: Number(pt.z.toFixed(3)),
+      };
+    }
+    this.terrainBrushGroup.visible = false;
     return null;
   }
 
@@ -730,8 +857,37 @@ export class SceneEditorController {
   public setPaintActive(active: boolean, isEditor: boolean): void {
     this.isEditorActive = isEditor;
     this.paintActive = active;
-    this.editorGridGroup.visible = isEditor && active;
+    this.editorGridGroup.visible = isEditor && (this.showBattleGrid || active);
     this.syncGizmoAvailability();
+  }
+
+  public setBattleGridVisible(visible: boolean, isEditor: boolean): void {
+    this.isEditorActive = isEditor;
+    this.showBattleGrid = visible;
+    this.editorGridGroup.visible = isEditor && (visible || this.paintActive);
+    if (this.alignmentGrid) {
+      this.alignmentGrid.visible = isEditor && !visible;
+    }
+  }
+
+  public pickBattleGridCell(raycaster: THREE.Raycaster): GridCoord | null {
+    if (this.battleCellTiles.length === 0) return null;
+    const hits = raycaster.intersectObjects(this.battleCellTiles, false);
+    if (hits.length > 0) {
+      return hits[0].object.userData.editorBattleCell as GridCoord;
+    }
+    return null;
+  }
+
+  public focusBattleGrid(): void {
+    if (this.battleCellTiles.length === 0) return;
+    const box = new THREE.Box3().setFromObject(this.editorGridGroup);
+    if (box.isEmpty()) return;
+    const center = new THREE.Vector3();
+    const sphere = new THREE.Sphere();
+    box.getCenter(center);
+    box.getBoundingSphere(sphere);
+    this.cameraRig.focusEditorOn(center, Math.max(4, sphere.radius));
   }
 
   public setPlaceActive(active: boolean): void {
@@ -1039,16 +1195,19 @@ export class SceneEditorController {
     }
   }
 
-  public rebuildBattleGrid(sceneDef: SceneDef | null): void {
+  public rebuildBattleGrid(
+    sceneDef: SceneDef | null,
+    gridOverride?: BattleGridConfig | null
+  ): void {
     while (this.editorGridGroup.children.length > 0) {
       const c = this.editorGridGroup.children[0];
       this.editorGridGroup.remove(c);
       disposeObjectSubtree(c);
     }
     this.battleCellTiles = [];
-    if (!sceneDef) return;
+    const g = gridOverride ?? sceneDef?.battleGrid;
+    if (!g) return;
 
-    const g = sceneDef.battleGrid;
     const cellGeo = new THREE.PlaneGeometry(g.cellSize * 0.9, g.cellSize * 0.9);
     const cellColor = (t?: GridCellType): number => {
       if (t === 'blocked') return 0xef4444;
@@ -1057,23 +1216,28 @@ export class SceneEditorController {
       return 0x38bdf8;
     };
 
-    for (let r = 0; r < g.rows; r++) {
-      for (let c = 0; c < g.cols; c++) {
-        const t = g.cells[gridKey(c, r)];
-        const mat = new THREE.MeshBasicMaterial({
-          color: cellColor(t),
-          transparent: true,
-          opacity: t && t !== 'walkable' ? 0.55 : 0.22,
-          side: THREE.DoubleSide,
-        });
-        const mesh = new THREE.Mesh(cellGeo, mat);
-        mesh.rotation.x = -Math.PI / 2;
-        const pos = gridToWorld(g, { col: c, row: r });
-        mesh.position.set(pos.x, (sceneDef.spawnPoint.y || 0) + 0.12, pos.z);
-        mesh.userData = { editorBattleCell: { col: c, row: r } };
-        this.editorGridGroup.add(mesh);
-        this.battleCellTiles.push(mesh);
-      }
+    const tiles = computeBattleGridRenderTiles(g, sceneDef?.spawnPoint.y || 0);
+    for (const tile of tiles) {
+      const t = tile.cellType;
+      const mat = new THREE.MeshBasicMaterial({
+        color: cellColor(t),
+        transparent: true,
+        opacity:
+          t === 'player_spawn' || t === 'enemy_spawn'
+            ? 0.68
+            : t === 'blocked'
+              ? 0.56
+              : 0.24,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(cellGeo, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(tile.x, tile.y, tile.z);
+      mesh.renderOrder = 14;
+      mesh.userData = { editorBattleCell: { col: tile.col, row: tile.row } };
+      this.editorGridGroup.add(mesh);
+      this.battleCellTiles.push(mesh);
     }
   }
 
@@ -1350,6 +1514,8 @@ export class SceneEditorController {
     this.scene.remove(this.walkableBrushRing);
     this.walkableBrushRing.geometry.dispose();
     this.walkableBrushMat.dispose();
+    this.scene.remove(this.terrainBrushGroup);
+    disposeObjectSubtree(this.terrainBrushGroup);
     this.scene.remove(this.walkableOverlayGroup);
     disposeObjectSubtree(this.walkableOverlayGroup);
     this.scene.remove(this.colliderWireframeGroup);

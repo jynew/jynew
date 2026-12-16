@@ -741,6 +741,10 @@ export function createLocalWorkspaceMiddleware(projectRoot: string) {
           sendJson(res, 400, { ok: false, error: '缺少 projectPath 参数' });
           return;
         }
+        if (body.optional && !fs.existsSync(path.resolve(projectPath))) {
+          sendJson(res, 200, { ok: false, missing: true, error: `路径不存在: ${projectPath}` });
+          return;
+        }
         const result = readProjectFromDisk(projectPath);
         sendJson(res, 200, { ok: true, ...result });
         return;

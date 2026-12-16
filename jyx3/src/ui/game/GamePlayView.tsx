@@ -315,9 +315,15 @@ export const GamePlayView: React.FC = () => {
   const battleDefForCurtain = battle
     ? activeBattleDef ?? activeMod.battles.find((b) => b.id === battle.battleId)
     : undefined;
+  const battleSceneForCurtain = battleDefForCurtain
+    ? activeMod.scenes.find((s) => s.id === battleDefForCurtain.sceneId)
+    : undefined;
+  const effectiveBattleGltfForCurtain =
+    battleDefForCurtain?.battleSceneGltfUrl ??
+    (battleSceneForCurtain?.isBattleScene ? battleSceneForCurtain.sceneGltfUrl : undefined);
   const needsBattleCurtain = Boolean(
     battle &&
-      battleDefForCurtain?.battleSceneGltfUrl &&
+      effectiveBattleGltfForCurtain &&
       currentBattleSessionKey &&
       readyBattleKey !== currentBattleSessionKey
   );
@@ -617,9 +623,16 @@ export const GamePlayView: React.FC = () => {
     const battleSessionKey = `${battle.battleId}:${battle.sessionId ?? 0}`;
     const battleDef =
       activeBattleDef ?? activeMod.battles.find((b) => b.id === battle.battleId);
-    const fallbackSceneGltf = battleDef
-      ? activeMod.scenes.find((s) => s.id === battleDef.sceneId)?.sceneGltfUrl
+    const linkedBattleScene = battleDef
+      ? activeMod.scenes.find((s) => s.id === battleDef.sceneId)
       : undefined;
+    const fallbackSceneGltf = linkedBattleScene?.sceneGltfUrl;
+    const effectiveBattleMetaUrl =
+      battleDef?.battleSceneMetaUrl ??
+      (linkedBattleScene?.isBattleScene ? linkedBattleScene.sceneMetaUrl : undefined);
+    const effectiveShadowOnly =
+      battleDef?.shadowOnlyNodePaths ??
+      (linkedBattleScene?.isBattleScene ? linkedBattleScene.shadowOnlyNodePaths : undefined);
     renderer.setMode('battle');
     const active = getActiveUnit(battle);
     let reachable: GridCoord[] = [];
@@ -694,9 +707,9 @@ export const GamePlayView: React.FC = () => {
       lastLoadedBattleKeyRef.current = battleSessionKey;
       void renderer.setBattleSceneAssets(
         battleDef?.battleSceneGltfUrl ?? fallbackSceneGltf,
-        battleDef?.battleSceneMetaUrl,
+        effectiveBattleMetaUrl,
         battleSessionKey,
-        battleDef?.shadowOnlyNodePaths
+        effectiveShadowOnly
       );
     }
   }, [battle, activeBattleDef, battleUi, autoBattle, hoverCell, activeMod]);

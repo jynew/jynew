@@ -1,9 +1,14 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  buildAiContextSnapshot,
   deserializeProjectFilesToMod,
+  generateProjectAgentsMarkdown,
   inferAssetCategoryFromPath,
   inferAssetFormatFromPath,
   inferModelFormatFromPath,
+  JYX3_GITHUB_REPO_URL,
   mergeDiscoveredModelAssets,
   sanitizeAssetFileName,
   sanitizeProjectFileStem,
@@ -12,7 +17,7 @@ import {
 import { setRuntimeAssetResolvers } from '../../assets/assetResolver';
 import { getItemIconUrl, getPortraitUrl, resolveImageAssetUrl } from '../../assets/jyx2Assets';
 import { validateMod } from '../mod/validateMod';
-import type { ModPackage } from '../schema/modSchema';
+import { EventNodeTypeSchema, type ModPackage } from '../schema/modSchema';
 import { TEST_MOD } from './fixtures/testModFixture';
 
 describe('AI-Friendly Multi-File MOD Project Format', () => {
@@ -310,5 +315,66 @@ describe('AI-Friendly Multi-File MOD Project Format', () => {
       '/__jyx3_fs__/asset/tok/assets/ui/bg.jpg'
     );
     setRuntimeAssetResolvers(null, null);
+  });
+
+  it('generates a complete standalone AGENTS.md covering all Lua APIs, EventGraph nodes, scene rules, assets, and GitHub link', () => {
+    const md = generateProjectAgentsMarkdown(TEST_MOD);
+    const ctx = buildAiContextSnapshot(TEST_MOD);
+
+    // 1. Points to official GitHub repository and does not require engine CLI
+    expect(md).toContain(JYX3_GITHUB_REPO_URL);
+    expect(md).toContain('https://github.com/jynew/jynew/blob/main/jyx3/src/core/events/luaEventRunner.ts');
+    expect(md).not.toContain('pnpm run validate:mod');
+    expect(ctx.engineRepository).toBe(JYX3_GITHUB_REPO_URL);
+
+    // 2. Every single global Lua function in luaEventRunner.ts is documented
+    const luaRunnerSource = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/core/events/luaEventRunner.ts'),
+      'utf-8'
+    );
+    const luaGlobalFns = [
+      ...luaRunnerSource.matchAll(/^\s+function\s+([A-Za-z0-9_]+)\s*\(/gm),
+    ].map((m) => m[1]);
+    expect(luaGlobalFns.length).toBeGreaterThan(100);
+    const missingLuaFns = luaGlobalFns.filter((fn) => !md.includes(fn));
+    expect(missingLuaFns).toEqual([]);
+
+    // 3. Key scene_api helpers & runnable Lua examples are included
+    for (const token of [
+      'scene_api.SetActive',
+      'scene_api.BindEvent',
+      'scene_api.CallOnce',
+      'scene_api.CallOnceWithFlag',
+      'TryBattleWithConfig',
+      'CS.Jyx2.CsBattleConfig',
+      'Jyx2.ConfigMgr.Character',
+      '```lua',
+    ]) {
+      expect(md).toContain(token);
+    }
+
+    // 4. Every EventNodeType (all 21) is documented
+    for (const nodeType of EventNodeTypeSchema.options) {
+      expect(md).toContain(`\`${nodeType}\``);
+    }
+
+    // 5. Complete scene organization rules & built-in asset / VFX conventions
+    for (const token of [
+      'sceneGltfUrl',
+      'sceneMetaUrl',
+      'sceneNodeOverrides',
+      'walkableArea',
+      'autoUpdateFromObstacles',
+      '#node=',
+      'battleGrid',
+      'targetSpawn',
+      'castVfx',
+      'blockVfx',
+      'sword_slash_3',
+      'long2',
+      'explode01',
+    ]) {
+      expect(md).toContain(token);
+    }
   });
 });

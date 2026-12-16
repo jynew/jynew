@@ -16,6 +16,7 @@ import {
   Lock,
   MapPin,
   Maximize2,
+  Mountain,
   Move,
   Package,
   Paintbrush,
@@ -37,13 +38,27 @@ import {
 import { loadBuiltinAssetCatalog } from '../../assets/builtinCatalog';
 import { getFallbackPortraitUrl, getPortraitUrl } from '../../assets/jyx2Assets';
 import {
+  createSplitNode,
+  createTabsNode,
+  type DockNode,
+} from '../../core/editor/dockLayout';
+import {
   SCENE_PREFAB_CATEGORY_LABELS,
   type SceneObjectSummary,
   type ScenePrefabCategory,
   type ScenePrefabTemplate,
 } from '../../core/editor/sceneAssetCatalog';
+import {
+  TERRAIN_LAYERS,
+  type TerrainBrushMode,
+} from '../../core/editor/terrainBrush';
+import { sortLuaScriptKeys } from '../../core/events/luaHighlight';
 import { isModelAssetFormat } from '../../core/mod/modProjectFormat';
-import type { ModAssetCategory, SceneTheme } from '../../core/schema/modSchema';
+import type {
+  ModAssetCategory,
+  SceneTheme,
+  TerrainBounds,
+} from '../../core/schema/modSchema';
 import {
   SceneRenderer,
   type EditorMarqueeRect,
@@ -70,7 +85,19 @@ import {
   AudioAssetField,
   Model3DThumbnail,
 } from './AssetPreviewWidgets';
+import { DockWorkspace } from './DockWorkspace';
 import { ModelAssetLibrary, ModelSelectorField } from './ModelAssetLibrary';
+
+const SCENE_DEFAULT_DOCK_LAYOUT: DockNode = createSplitNode(
+  'scene_root_split',
+  'horizontal',
+  [
+    createTabsNode('scene_left', ['palette'], 'palette'),
+    createTabsNode('scene_center', ['viewport'], 'viewport'),
+    createTabsNode('scene_right', ['inspector'], 'inspector'),
+  ],
+  [0.22, 0.55, 0.23]
+);
 
 const THEMES: SceneTheme[] = [
   'village',
@@ -119,6 +146,7 @@ export const SceneEditorPanel: React.FC = () => {
   const [gridSnap, setGridSnap] = useState(false);
   const [showLabels, setShowLabels] = useState(true);
   const [allowSceneNodes, setAllowSceneNodes] = useState(true);
+  const [sceneTypeFilter, setSceneTypeFilter] = useState<'all' | 'explore' | 'battle'>('all');
   const [leftTab, setLeftTab] = useState<'place' | 'models' | 'outliner'>('place');
   const [uniformPropScale, setUniformPropScale] = useState(false);
   const [screenLabels, setScreenLabels] = useState<ScreenLabelItem[]>([]);
@@ -137,6 +165,10 @@ export const SceneEditorPanel: React.FC = () => {
   const [placementYawDeg, setPlacementYawDeg] = useState(0);
   const [marqueeRect, setMarqueeRect] = useState<EditorMarqueeRect | null>(null);
   const [customNudge, setCustomNudge] = useState({ x: 0, y: 0, z: 0 });
+  const [terrainInfo, setTerrainInfo] = useState<{
+    hasTerrain: boolean;
+    bounds: TerrainBounds | null;
+  }>({ hasTerrain: true, bounds: null });
 
   const [brushCharId, setBrushCharId] = useState('');
   const [brushNpcKind, setBrushNpcKind] = useState<'npc' | 'bed' | 'object'>('npc');
@@ -158,11 +190,14 @@ export const SceneEditorPanel: React.FC = () => {
     selectedTarget,
     selectedTargets,
     gizmoMode,
-    paintTool,
     walkablePaintTool,
     walkableBrushRadius,
     showWalkableOverlay,
     showColliders,
+    terrainBrushMode,
+    terrainBrushRadius,
+    terrainBrushStrength,
+    terrainBrushLayer,
     placementTool,
     continuousPlace,
     setSelectedSceneId,
@@ -172,14 +207,18 @@ export const SceneEditorPanel: React.FC = () => {
     addSelectedTargets,
     clearSelection,
     setGizmoMode,
-    setPaintTool,
     setWalkablePaintTool,
     setWalkableBrushRadius,
     setShowWalkableOverlay,
     setShowColliders,
+    setTerrainBrushMode,
+    setTerrainBrushRadius,
+    setTerrainBrushStrength,
+    setTerrainBrushLayer,
     setPlacementTool,
     setContinuousPlace,
     setActiveTab,
+    setBattlefieldTargetMode,
     mutateMod,
     beginTransformDrag,
     endTransformDrag,
@@ -191,7 +230,14 @@ export const SceneEditorPanel: React.FC = () => {
     paintWalkableAt,
     clearWalkableEdits,
     setWalkableAutoObstacles,
+    paintTerrainAt,
+    setTerrainTileRepeat,
+    clearTerrainHeightEdits,
+    clearTerrainPaintEdits,
+    clearAllTerrainEdits,
     createNewScene,
+    createNewBattleScene,
+    extractBattleScenesFromBattles,
     duplicateScene,
     deleteScene,
     placeEntityAt,
@@ -200,8 +246,7 @@ export const SceneEditorPanel: React.FC = () => {
     addChestToScene,
     addPortalToScene,
     addTriggerToScene,
-    createQuickDialogueEventForNpc,
-    paintBattleCell,
+    createQuickLuaScriptForNpc,
     updateSceneNodeOverride,
     resetSceneNodeOverride,
     detachBakedEntity,
@@ -218,15 +263,20 @@ export const SceneEditorPanel: React.FC = () => {
     brushPortalTargetId && mod.scenes.some((s) => s.id === brushPortalTargetId)
       ? brushPortalTargetId
       : mod.scenes.find((s) => s.id !== scene?.id)?.id ?? mod.scenes[0]?.id ?? '';
-  const resolvedBrushTriggerEvent =
-    brushTriggerEventId && mod.events.some((e) => e.id === brushTriggerEventId)
-      ? brushTriggerEventId
-      : mod.events[0]?.id ?? '';
-
   const luaScriptKeys = useMemo(
-    () => Object.keys(mod.luaScripts ?? {}).sort((a, b) => Number(a) - Number(b)),
+    () => sortLuaScriptKeys(Object.keys(mod.luaScripts ?? {})),
     [mod.luaScripts]
   );
+
+  const resolvedBrushTriggerEvent =
+    brushTriggerEventId &&
+    ((brushTriggerEventId.startsWith('lua:') &&
+      luaScriptKeys.includes(brushTriggerEventId.slice(4))) ||
+      mod.events.some((e) => e.id === brushTriggerEventId))
+      ? brushTriggerEventId
+      : luaScriptKeys.length > 0
+        ? `lua:${luaScriptKeys[0]}`
+        : mod.events[0]?.id ?? '';
 
   const callbacksRef = useRef({
     setSelectedTarget,
@@ -239,8 +289,8 @@ export const SceneEditorPanel: React.FC = () => {
     updateMultiEntityTransforms,
     placeEntityAt,
     setPlacementTool,
-    paintBattleCell,
     paintWalkableAt,
+    paintTerrainAt,
     pushToast,
   });
   callbacksRef.current = {
@@ -254,8 +304,8 @@ export const SceneEditorPanel: React.FC = () => {
     updateMultiEntityTransforms,
     placeEntityAt,
     setPlacementTool,
-    paintBattleCell,
     paintWalkableAt,
+    paintTerrainAt,
     pushToast,
   };
 
@@ -297,8 +347,13 @@ export const SceneEditorPanel: React.FC = () => {
       onEditorTransformEnd: () => callbacksRef.current.endTransformDrag(),
       onEditorPlaceAt: (pos, rotY) => callbacksRef.current.placeEntityAt(pos, rotY),
       onEditorCancelPlace: () => callbacksRef.current.setPlacementTool(null),
-      onEditorPaintCell: (coord) => callbacksRef.current.paintBattleCell(coord.col, coord.row),
       onEditorPaintWalkable: (pos) => callbacksRef.current.paintWalkableAt(pos),
+      onEditorPaintTerrain: (pos, phase) => {
+        const info = renderer.getEditorTerrainInfo();
+        if (!info.hasTerrain) return;
+        const updated = callbacksRef.current.paintTerrainAt(pos, phase, info.bounds);
+        renderer.applyEditorTerrainEdits(updated);
+      },
       onEditorModelError: (_entityKey, url, msg) =>
         callbacksRef.current.pushToast(`3D 模型加载失败 (${url}): ${msg}`, 'warn'),
       onScreenLabels: (items) => setScreenLabels(items),
@@ -307,6 +362,7 @@ export const SceneEditorPanel: React.FC = () => {
         if (!loading) {
           setScenePrefabs(renderer.getCurrentSceneAssetTemplates());
           setSceneObjects(renderer.listCurrentSceneObjects());
+          setTerrainInfo(renderer.getEditorTerrainInfo());
           renderer.refreshEditorWalkableAndColliders();
         }
       },
@@ -350,9 +406,11 @@ export const SceneEditorPanel: React.FC = () => {
     if (!renderer.isEditorDragging()) {
       renderer.setEditorSelectionTargets(selectedTargetsRef.current);
     }
-    renderer.setEditorPaintActive(paintTool !== 'off');
+    renderer.setEditorPaintActive(false);
+    renderer.setEditorBattleGridVisible(false);
     renderer.setEditorWalkablePaintMode(walkablePaintTool, walkableBrushRadius);
     renderer.setEditorWalkableVisualOptions(showWalkableOverlay, showColliders);
+    renderer.setEditorTerrainBrush(terrainBrushMode, terrainBrushRadius);
     renderer.setEditorPlaceActive(Boolean(placementTool));
     renderer.setEditorPlacePreviewColor(getToolPreviewColor(placementTool));
   }, [scene, mod.characters, mod.protagonistId, mod.meta.id, activeProject]);
@@ -371,17 +429,16 @@ export const SceneEditorPanel: React.FC = () => {
   }, [walkablePaintTool, walkableBrushRadius]);
 
   useEffect(() => {
+    rendererRef.current?.setEditorTerrainBrush(terrainBrushMode, terrainBrushRadius);
+  }, [terrainBrushMode, terrainBrushRadius]);
+
+  useEffect(() => {
     rendererRef.current?.setEditorWalkableVisualOptions(showWalkableOverlay, showColliders);
   }, [showWalkableOverlay, showColliders]);
 
   useEffect(() => {
     rendererRef.current?.setEditorAllowSceneNodes(allowSceneNodes);
   }, [allowSceneNodes]);
-
-  useEffect(() => {
-    rendererRef.current?.setEditorPaintActive(paintTool !== 'off');
-    rendererRef.current?.rebuildEditorGrid();
-  }, [paintTool, scene?.battleGrid]);
 
   useEffect(() => {
     const renderer = rendererRef.current;
@@ -417,6 +474,15 @@ export const SceneEditorPanel: React.FC = () => {
     renderer.setEditorPlacementGhost(spec);
     renderer.setEditorPlacementRotationY(degToRad(placementYawDeg));
   }, [placementTool, mod.characters, placementYawDeg]);
+
+  useEffect(() => {
+    if (!scene) return;
+    if (sceneTypeFilter === 'battle' && !scene.isBattleScene) {
+      setSceneTypeFilter('all');
+    } else if (sceneTypeFilter === 'explore' && scene.isBattleScene) {
+      setSceneTypeFilter('all');
+    }
+  }, [scene?.id]);
 
   useEffect(() => {
     rendererRef.current?.setGridSnap(gridSnap);
@@ -471,6 +537,10 @@ export const SceneEditorPanel: React.FC = () => {
         });
         return;
       }
+      if (terrainBrushMode !== 'off' && (k === '[' || k === ']')) {
+        setTerrainBrushRadius(terrainBrushRadius + (k === '[' ? -1 : 1));
+        return;
+      }
       if (k === 'w') setGizmoMode('translate');
       else if (k === 'e') setGizmoMode('rotate');
       else if (k === 'r') setGizmoMode('scale');
@@ -479,7 +549,7 @@ export const SceneEditorPanel: React.FC = () => {
       else if (e.key === 'Escape') {
         if (placementTool) setPlacementTool(null);
         else if (walkablePaintTool !== 'off') setWalkablePaintTool('off');
-        else if (paintTool !== 'off') setPaintTool('off');
+        else if (terrainBrushMode !== 'off') setTerrainBrushMode('off');
         else clearSelection();
       }
     };
@@ -493,8 +563,10 @@ export const SceneEditorPanel: React.FC = () => {
     setPlacementTool,
     walkablePaintTool,
     setWalkablePaintTool,
-    paintTool,
-    setPaintTool,
+    terrainBrushMode,
+    terrainBrushRadius,
+    setTerrainBrushMode,
+    setTerrainBrushRadius,
     clearSelection,
   ]);
 
@@ -579,6 +651,21 @@ export const SceneEditorPanel: React.FC = () => {
 
   const walkableCellsCount = Object.keys(scene.walkableArea?.cells ?? {}).length;
   const walkableAutoObstacles = scene.walkableArea?.autoUpdateFromObstacles ?? true;
+  const terrainHeightCount = Object.keys(scene.terrainEdits?.heightDeltas ?? {}).length;
+  const terrainSplatCount = Object.keys(scene.terrainEdits?.splatWeights ?? {}).length;
+  const terrainTileRepeat = scene.terrainEdits?.tileRepeat ?? 10;
+
+  const activateTerrainBrush = (mode: TerrainBrushMode) => {
+    const next = terrainBrushMode === mode ? 'off' : mode;
+    if (next !== 'off' && !sceneLoading && !terrainInfo.hasTerrain) {
+      pushToast(
+        '当前导入场景未检测到独立地形网格（室外地图与自定义场景支持地形雕琢与地表刷）',
+        'warn'
+      );
+      return;
+    }
+    setTerrainBrushMode(next);
+  };
 
   const snapSelectedToGround = () => {
     const targets = selectedTargets.length > 0 ? selectedTargets : selectedTarget ? [selectedTarget] : [];
@@ -693,23 +780,38 @@ export const SceneEditorPanel: React.FC = () => {
         ? selectedChest.name
         : null;
 
-  return (
-    <div className="flex h-full w-full overflow-hidden">
-      {/* Left 3-Tab Palette: Placement Brushes / External Models / Scene Outliner */}
-      <div className="flex w-76 shrink-0 flex-col border-r border-stone-800 bg-stone-900/95">
-        <div className="border-b border-stone-800 p-3">
-          <div className="mb-1.5 flex items-center justify-between">
+  const palettePanel = (
+      <div className="flex h-full w-full flex-col bg-stone-900/95">
+        <div className="border-b border-stone-800 p-3 space-y-2">
+          <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-stone-400">
-              场景 ({mod.scenes.length})
+              3D 场景 ({mod.scenes.length})
             </span>
             <div className="flex items-center gap-1">
               <button
-                onClick={createNewScene}
+                type="button"
+                onClick={() => {
+                  setSceneTypeFilter('all');
+                  createNewScene();
+                }}
+                title="新建 3D 探索场景"
                 className="flex items-center gap-0.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[11px] text-amber-300 hover:bg-amber-500/30"
               >
-                <Plus className="h-3 w-3" /> 新建
+                <Plus className="h-3 w-3" /> 探索
               </button>
               <button
+                type="button"
+                onClick={() => {
+                  setSceneTypeFilter('all');
+                  createNewBattleScene();
+                }}
+                title="新建 3D 战斗场景"
+                className="flex items-center gap-0.5 rounded bg-rose-500/20 px-1.5 py-0.5 text-[11px] text-rose-300 hover:bg-rose-500/30"
+              >
+                <Plus className="h-3 w-3" /> 战斗
+              </button>
+              <button
+                type="button"
                 onClick={() => duplicateScene(scene.id)}
                 title="复制当前场景"
                 className="rounded border border-stone-700 bg-stone-950 p-1 text-stone-300 hover:border-amber-500"
@@ -717,6 +819,7 @@ export const SceneEditorPanel: React.FC = () => {
                 <Copy className="h-3 w-3" />
               </button>
               <button
+                type="button"
                 disabled={mod.scenes.length <= 1}
                 onClick={() => deleteScene(scene.id)}
                 title="删除当前场景"
@@ -726,17 +829,89 @@ export const SceneEditorPanel: React.FC = () => {
               </button>
             </div>
           </div>
-          <select
-            value={scene.id}
-            onChange={(e) => setSelectedSceneId(e.target.value)}
-            className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-xs text-stone-100"
-          >
-            {mod.scenes.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name} ({s.id}){s.id === mod.startSceneId ? ' [初始]' : ''}
-              </option>
-            ))}
-          </select>
+          {(() => {
+            const battleScenesCount = mod.scenes.filter((s) => s.isBattleScene).length;
+            const exploreScenesCount = mod.scenes.length - battleScenesCount;
+            const filteredScenes = mod.scenes.filter((s) =>
+              sceneTypeFilter === 'battle'
+                ? Boolean(s.isBattleScene)
+                : sceneTypeFilter === 'explore'
+                  ? !s.isBattleScene
+                  : true
+            );
+            const extractableArenaCount = new Set(
+              mod.battles
+                .map((b) => b.battleSceneGltfUrl?.trim())
+                .filter((u): u is string => Boolean(u))
+            ).size;
+            return (
+              <>
+                <div className="grid grid-cols-3 gap-1 rounded-lg bg-stone-950/70 p-0.5 text-[10px]">
+                  {(
+                    [
+                      ['all', `全部 ${mod.scenes.length}`],
+                      ['explore', `探索 ${exploreScenesCount}`],
+                      ['battle', `战斗 ${battleScenesCount}`],
+                    ] as const
+                  ).map(([val, lbl]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      data-testid={`scene-filter-${val}`}
+                      onClick={() => {
+                        setSceneTypeFilter(val);
+                        if (val === 'battle' && !scene.isBattleScene) {
+                          const firstBattle = mod.scenes.find((s) => s.isBattleScene);
+                          if (firstBattle) setSelectedSceneId(firstBattle.id);
+                        } else if (val === 'explore' && scene.isBattleScene) {
+                          const firstExplore = mod.scenes.find((s) => !s.isBattleScene);
+                          if (firstExplore) setSelectedSceneId(firstExplore.id);
+                        }
+                      }}
+                      className={`rounded py-0.5 transition ${
+                        sceneTypeFilter === val
+                          ? 'bg-stone-800 font-bold text-amber-200'
+                          : 'text-stone-400 hover:text-stone-200'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+                <select
+                  value={filteredScenes.some((s) => s.id === scene.id) ? scene.id : (filteredScenes[0]?.id ?? scene.id)}
+                  onChange={(e) => setSelectedSceneId(e.target.value)}
+                  className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-xs text-stone-100"
+                >
+                  {filteredScenes.length === 0 ? (
+                    <option value={scene.id}>（当前分类暂无场景）</option>
+                  ) : (
+                    filteredScenes.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.isBattleScene ? '[战斗] ' : s.isWorldMap ? '[大地图] ' : ''}
+                        {s.name} ({s.id}){s.id === mod.startSceneId ? ' [初始]' : ''}
+                      </option>
+                    ))
+                  )}
+                </select>
+                {extractableArenaCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const count = extractBattleScenesFromBattles();
+                      if (count > 0) {
+                        setSceneTypeFilter('battle');
+                        pushToast(`已从战斗配置提取 ${count} 个 3D 战斗场景，可直接进行 3D 地编`, 'success');
+                      }
+                    }}
+                    className="w-full rounded-lg border border-rose-500/40 bg-rose-950/35 px-2 py-1 text-[11px] text-rose-200 transition hover:bg-rose-900/45"
+                  >
+                    提取战斗 3D 场景入库 ({extractableArenaCount})
+                  </button>
+                )}
+              </>
+            );
+          })()}
         </div>
 
         {/* Left Mode Switcher Tabs */}
@@ -1494,9 +1669,10 @@ export const SceneEditorPanel: React.FC = () => {
           </div>
         )}
       </div>
+  );
 
-      {/* Center 3D Viewport */}
-      <div className="relative flex-1 overflow-hidden bg-stone-950">
+  const viewportPanel = (
+      <div className="relative h-full w-full flex-1 overflow-hidden bg-stone-950">
         {sceneLoading && (
           <div className="pointer-events-none absolute inset-x-0 top-14 z-20 flex justify-center">
             <div className="rounded border border-amber-500/50 bg-stone-950/90 px-4 py-1 text-xs text-amber-200 shadow">
@@ -1699,26 +1875,65 @@ export const SceneEditorPanel: React.FC = () => {
             </button>
           </div>
 
-          {/* Battle Grid Paint Toolbar */}
-          <div className="pointer-events-auto flex items-center gap-1 rounded-xl border border-stone-700 bg-stone-900/90 p-1 text-xs backdrop-blur">
-            <span className="flex items-center gap-1 px-2 text-stone-400">
-              <Grid3X3 className="h-3.5 w-3.5 text-sky-400" /> 战棋格刷:
+          {/* 3D Terrain Sculpt & Surface Splat Brush Toolbar */}
+          <div
+            data-testid="terrain-editor-toolbar"
+            className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-xl border border-stone-700 bg-stone-900/90 p-1 text-[11px] backdrop-blur"
+          >
+            <span
+              className={`flex items-center gap-1 rounded-lg px-2 py-1 font-medium whitespace-nowrap ${
+                terrainBrushMode !== 'off'
+                  ? 'bg-amber-500/20 text-amber-300'
+                  : terrainInfo.hasTerrain
+                    ? 'text-stone-300'
+                    : 'text-stone-500'
+              }`}
+              title={
+                terrainInfo.hasTerrain
+                  ? '地形高低雕琢与多图层地表刷（支持 Ctrl+Z 撤销）'
+                  : '当前导入场景不含独立地形网格'
+              }
+            >
+              <Mountain className="h-3 w-3" /> 地形
             </span>
             {(
               [
-                ['off', '关闭'],
-                ['walkable', '可走'],
-                ['blocked', '障碍'],
-                ['player_spawn', '我方出生'],
-                ['enemy_spawn', '敌方出生'],
+                ['raise', '抬高', 'bg-amber-500 text-stone-950'],
+                ['lower', '压低', 'bg-sky-500 text-stone-950'],
+                ['flatten', '抹平', 'bg-cyan-500 text-stone-950'],
+                ['smooth', '平滑', 'bg-indigo-400 text-stone-950'],
               ] as const
-            ).map(([val, lbl]) => (
+            ).map(([mode, lbl, activeCls]) => (
               <button
-                key={val}
-                onClick={() => setPaintTool(val)}
-                className={`rounded-lg px-2 py-1 ${
-                  paintTool === val
-                    ? 'bg-sky-500 font-bold text-stone-950'
+                key={mode}
+                type="button"
+                data-testid={`terrain-tool-${mode}`}
+                onClick={() => activateTerrainBrush(mode)}
+                className={`rounded-lg px-2 py-1 whitespace-nowrap ${
+                  terrainBrushMode === mode
+                    ? `${activeCls} font-bold`
+                    : 'text-stone-300 hover:bg-stone-800'
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+            <span className="mx-0.5 h-3.5 w-px bg-stone-700" />
+            {(
+              [
+                ['paint', '地表刷', 'bg-emerald-500 text-stone-950'],
+                ['blend', '混合', 'bg-purple-400 text-stone-950'],
+                ['erase', '擦除', 'bg-rose-500 text-white'],
+              ] as const
+            ).map(([mode, lbl, activeCls]) => (
+              <button
+                key={mode}
+                type="button"
+                data-testid={`terrain-tool-${mode}`}
+                onClick={() => activateTerrainBrush(mode)}
+                className={`rounded-lg px-2 py-1 whitespace-nowrap ${
+                  terrainBrushMode === mode
+                    ? `${activeCls} font-bold`
                     : 'text-stone-300 hover:bg-stone-800'
                 }`}
               >
@@ -1828,6 +2043,106 @@ export const SceneEditorPanel: React.FC = () => {
           </div>
         )}
 
+        {terrainBrushMode !== 'off' && (
+          <div
+            data-testid="terrain-brush-hud"
+            className="pointer-events-auto absolute bottom-4 left-1/2 z-20 flex max-w-[92%] -translate-x-1/2 flex-col items-center gap-2 rounded-2xl border border-amber-400/70 bg-stone-950/95 px-4 py-2 text-xs text-stone-100 shadow-2xl backdrop-blur"
+          >
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <span className="flex items-center gap-1.5 font-bold text-amber-300">
+                <Mountain className="h-3.5 w-3.5" />
+                地形编辑：
+                {terrainBrushMode === 'raise'
+                  ? '抬高地形'
+                  : terrainBrushMode === 'lower'
+                    ? '压低地形'
+                    : terrainBrushMode === 'flatten'
+                      ? '抹平地形'
+                      : terrainBrushMode === 'smooth'
+                        ? '平滑坡度'
+                        : terrainBrushMode === 'paint'
+                          ? `地表刷（${TERRAIN_LAYERS.find((l) => l.id === terrainBrushLayer)?.label ?? terrainBrushLayer}）`
+                          : terrainBrushMode === 'blend'
+                            ? '混合过渡'
+                            : '擦除恢复'}
+              </span>
+              <span className="text-[11px] text-stone-400">
+                左键拖拽刷绘 · 高度 {terrainHeightCount} · 地表 {terrainSplatCount}
+              </span>
+              <label className="flex items-center gap-1.5 text-[11px] text-stone-300">
+                半径 {terrainBrushRadius.toFixed(1)}m
+                <input
+                  type="range"
+                  min={1}
+                  max={16}
+                  step={0.5}
+                  value={terrainBrushRadius}
+                  onChange={(e) => setTerrainBrushRadius(Number(e.target.value))}
+                  className="w-20 accent-amber-400"
+                />
+              </label>
+              <label className="flex items-center gap-1.5 text-[11px] text-stone-300">
+                强度 {Math.round(terrainBrushStrength * 100)}%
+                <input
+                  type="range"
+                  min={0.1}
+                  max={1.0}
+                  step={0.05}
+                  value={terrainBrushStrength}
+                  onChange={(e) => setTerrainBrushStrength(Number(e.target.value))}
+                  className="w-20 accent-emerald-400"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => setTerrainBrushMode('off')}
+                className="rounded-full bg-stone-800 px-2.5 py-0.5 text-[11px] text-stone-200 hover:bg-stone-700"
+              >
+                Esc 退出
+              </button>
+            </div>
+            {(terrainBrushMode === 'paint' || terrainBrushMode === 'blend') && (
+              <div className="flex flex-wrap items-center justify-center gap-1.5 border-t border-stone-800 pt-1.5">
+                <span className="text-[10px] text-stone-400">地表纹理：</span>
+                {TERRAIN_LAYERS.map((layer) => (
+                  <button
+                    key={layer.id}
+                    type="button"
+                    data-testid={`terrain-layer-${layer.id}`}
+                    onClick={() => {
+                      setTerrainBrushLayer(layer.id);
+                      if (terrainBrushMode !== 'paint') setTerrainBrushMode('paint');
+                    }}
+                    title={layer.desc}
+                    className={`flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] transition ${
+                      terrainBrushMode === 'paint' && terrainBrushLayer === layer.id
+                        ? 'border-emerald-400 bg-emerald-500/20 font-bold text-emerald-200'
+                        : 'border-stone-700 bg-stone-900 text-stone-300 hover:border-stone-500'
+                    }`}
+                  >
+                    <span
+                      className="inline-block h-2.5 w-2.5 rounded-full border border-white/30"
+                      style={{ backgroundColor: layer.swatch }}
+                    />
+                    {layer.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setTerrainBrushMode('blend')}
+                  className={`rounded-full border px-2.5 py-0.5 text-[11px] transition ${
+                    terrainBrushMode === 'blend'
+                      ? 'border-purple-400 bg-purple-500/25 font-bold text-purple-200'
+                      : 'border-stone-700 bg-stone-900 text-stone-300 hover:border-purple-400/50'
+                  }`}
+                >
+                  混合羽化
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         {placementTool && (
           <div className="pointer-events-auto absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-full border border-amber-400 bg-amber-500/95 px-4 py-1.5 text-xs font-bold text-stone-950 shadow-xl">
             <span>
@@ -1867,9 +2182,10 @@ export const SceneEditorPanel: React.FC = () => {
 
         <div ref={containerRef} className="h-full w-full" />
       </div>
+  );
 
-      {/* Right Full Property Inspector */}
-      <div className="w-80 shrink-0 overflow-y-auto border-l border-stone-800 bg-stone-900/95 p-4 text-xs">
+  const inspectorPanel = (
+      <div className="h-full w-full overflow-y-auto bg-stone-900/95 p-4 text-xs">
         {isMultiSelected ? (
           <div className="space-y-3">
             <div className="flex items-center justify-between border-b border-stone-800 pb-2">
@@ -2343,7 +2659,7 @@ export const SceneEditorPanel: React.FC = () => {
                   </Field>
                 </div>
 
-                <Field label="交互触发剧情 (eventId)">
+                <Field label="交互触发脚本 (eventId)">
                   <div className="space-y-1.5">
                     <EventSelect
                       value={selectedNpc.eventId ?? ''}
@@ -2361,14 +2677,14 @@ export const SceneEditorPanel: React.FC = () => {
                     />
                     <button
                       onClick={() => {
-                        const createdId = createQuickDialogueEventForNpc(selectedNpc.id);
+                        const createdId = createQuickLuaScriptForNpc(selectedNpc.id);
                         if (createdId) {
                           setActiveTab('events');
                         }
                       }}
                       className="flex w-full items-center justify-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 py-1 text-[11px] text-amber-200 hover:bg-amber-500/25"
                     >
-                      <Sparkles className="h-3 w-3" /> 一键新建并绑定对话剧情
+                      <Sparkles className="h-3 w-3" /> 一键新建并绑定 Lua 脚本
                     </button>
                   </div>
                 </Field>
@@ -3221,20 +3537,25 @@ export const SceneEditorPanel: React.FC = () => {
                 className="inp"
               />
             </Field>
-            <label className="flex items-center gap-2 text-stone-300">
-              <input
-                type="checkbox"
-                checked={scene.isWorldMap}
-                onChange={(e) =>
+            <Field label="场景用途分类">
+              <select
+                value={scene.isBattleScene ? 'battle' : scene.isWorldMap ? 'world' : 'explore'}
+                onChange={(e) => {
+                  const v = e.target.value;
                   mutateMod((d) => {
                     const s = d.scenes.find((x) => x.id === scene.id);
-                    if (s) s.isWorldMap = e.target.checked;
-                  })
-                }
-                className="accent-amber-400"
-              />
-              大地图模式 (锁定俯视视角)
-            </label>
+                    if (!s) return;
+                    s.isWorldMap = v === 'world';
+                    s.isBattleScene = v === 'battle' ? true : undefined;
+                  });
+                }}
+                className="inp"
+              >
+                <option value="explore">探索场景（自由漫游 / 城镇 / 迷宫）</option>
+                <option value="world">江湖大地图（锁定俯视视角）</option>
+                <option value="battle">3D 战斗场景（供战场编辑与战斗调用）</option>
+              </select>
+            </Field>
 
             <Field label="场景主题（实时切换 Three.js 天空盒/山水/打光）">
               <select
@@ -3391,10 +3712,14 @@ export const SceneEditorPanel: React.FC = () => {
             </div>
 
             <ModelSelectorField
-              label="实景 3D 模型（内置/导入 .glb/.gltf/.fbx/.obj）"
+              label={
+                scene.isBattleScene
+                  ? '3D 战斗场景模型（内置/导入 .glb/.gltf/.fbx/.obj）'
+                  : '实景 3D 模型（内置/导入 .glb/.gltf/.fbx/.obj）'
+              }
               value={scene.sceneGltfUrl ?? ''}
               category="scene"
-              builtinKind="scene"
+              builtinKind={scene.isBattleScene ? 'battleScene' : 'scene'}
               placeholder="留空则使用程序化武侠地形"
               onChange={(url) =>
                 mutateMod((d) => {
@@ -3425,6 +3750,159 @@ export const SceneEditorPanel: React.FC = () => {
                 className="inp"
               />
             </Field>
+
+            {/* 3D Terrain Sculpt & Surface Splat Inspector Card */}
+            <div
+              data-testid="terrain-inspector-card"
+              className="space-y-2 rounded-lg border border-amber-700/60 bg-stone-950/80 p-2.5"
+            >
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1 font-semibold text-amber-300">
+                  <Mountain className="h-3.5 w-3.5" /> 地形雕琢与地表涂刷
+                </span>
+                <span className="text-[10px] text-stone-400">
+                  {terrainHeightCount > 0 || terrainSplatCount > 0
+                    ? `高度 ${terrainHeightCount} · 地表 ${terrainSplatCount}`
+                    : '未编辑'}
+                </span>
+              </div>
+              {!terrainInfo.hasTerrain && (
+                <div className="rounded border border-amber-800/50 bg-amber-950/30 px-2 py-1 text-[10px] text-amber-300">
+                  当前导入场景未检测到独立地形网格（自定义场景与室外地图支持地形编辑）。
+                </div>
+              )}
+              <div className="grid grid-cols-4 gap-1 text-[10px]">
+                {(
+                  [
+                    ['off', '关闭'],
+                    ['raise', '抬高'],
+                    ['lower', '压低'],
+                    ['flatten', '抹平'],
+                    ['smooth', '平滑'],
+                    ['paint', '地表刷'],
+                    ['blend', '混合'],
+                    ['erase', '擦除'],
+                  ] as const
+                ).map(([m, lbl]) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() =>
+                      m === 'off' ? setTerrainBrushMode('off') : activateTerrainBrush(m)
+                    }
+                    className={`rounded border py-1 ${
+                      terrainBrushMode === m
+                        ? 'border-amber-400 bg-amber-500 font-bold text-stone-950'
+                        : 'border-stone-700 bg-stone-900 text-stone-300 hover:border-amber-500/50'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+              <div className="space-y-1">
+                <div className="text-[10px] text-stone-400">地表刷材质图层（点击切换）</div>
+                <div className="grid grid-cols-3 gap-1 text-[10px]">
+                  {TERRAIN_LAYERS.map((layer) => (
+                    <button
+                      key={layer.id}
+                      type="button"
+                      onClick={() => {
+                        setTerrainBrushLayer(layer.id);
+                        if (terrainInfo.hasTerrain && terrainBrushMode !== 'paint') {
+                          setTerrainBrushMode('paint');
+                        }
+                      }}
+                      title={layer.desc}
+                      className={`flex items-center gap-1.5 rounded border px-1.5 py-1 ${
+                        terrainBrushLayer === layer.id
+                          ? 'border-emerald-400 bg-emerald-500/20 font-semibold text-emerald-200'
+                          : 'border-stone-700 bg-stone-900 text-stone-300 hover:border-stone-500'
+                      }`}
+                    >
+                      <span
+                        className="inline-block h-2.5 w-2.5 shrink-0 rounded-full border border-white/30"
+                        style={{ backgroundColor: layer.swatch }}
+                      />
+                      <span className="truncate">{layer.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="space-y-1.5 text-[10px]">
+                <label className="flex items-center justify-between gap-2 text-stone-300">
+                  <span>笔刷半径</span>
+                  <span className="font-mono text-amber-300">{terrainBrushRadius.toFixed(1)}m</span>
+                </label>
+                <input
+                  type="range"
+                  min={1}
+                  max={16}
+                  step={0.5}
+                  value={terrainBrushRadius}
+                  onChange={(e) => setTerrainBrushRadius(Number(e.target.value))}
+                  className="w-full accent-amber-400"
+                />
+                <label className="flex items-center justify-between gap-2 text-stone-300">
+                  <span>笔刷强度</span>
+                  <span className="font-mono text-emerald-300">
+                    {Math.round(terrainBrushStrength * 100)}%
+                  </span>
+                </label>
+                <input
+                  type="range"
+                  min={0.1}
+                  max={1.0}
+                  step={0.05}
+                  value={terrainBrushStrength}
+                  onChange={(e) => setTerrainBrushStrength(Number(e.target.value))}
+                  className="w-full accent-emerald-400"
+                />
+                {terrainSplatCount > 0 && (
+                  <>
+                    <label className="flex items-center justify-between gap-2 text-stone-300">
+                      <span>地表贴图平铺密度</span>
+                      <span className="font-mono text-stone-300">{terrainTileRepeat}×</span>
+                    </label>
+                    <input
+                      type="range"
+                      min={2}
+                      max={32}
+                      step={1}
+                      value={terrainTileRepeat}
+                      onChange={(e) => setTerrainTileRepeat(Number(e.target.value))}
+                      className="w-full accent-sky-400"
+                    />
+                  </>
+                )}
+              </div>
+              <div className="grid grid-cols-3 gap-1 text-[10px]">
+                <button
+                  type="button"
+                  disabled={terrainHeightCount === 0}
+                  onClick={clearTerrainHeightEdits}
+                  className="rounded border border-stone-700 bg-stone-900 py-1 text-stone-300 hover:border-amber-500 disabled:opacity-40"
+                >
+                  还原高度
+                </button>
+                <button
+                  type="button"
+                  disabled={terrainSplatCount === 0}
+                  onClick={clearTerrainPaintEdits}
+                  className="rounded border border-stone-700 bg-stone-900 py-1 text-stone-300 hover:border-emerald-500 disabled:opacity-40"
+                >
+                  清除涂刷
+                </button>
+                <button
+                  type="button"
+                  disabled={terrainHeightCount === 0 && terrainSplatCount === 0}
+                  onClick={clearAllTerrainEdits}
+                  className="rounded border border-stone-700 bg-stone-900 py-1 text-rose-300 hover:border-rose-500 disabled:opacity-40"
+                >
+                  全部重置
+                </button>
+              </div>
+            </div>
 
             {/* Scene Walkable Area & Live Colliders Settings */}
             <div className="space-y-2 rounded-lg border border-emerald-800/60 bg-stone-950/80 p-2.5">
@@ -3536,115 +4014,26 @@ export const SceneEditorPanel: React.FC = () => {
               </div>
             </div>
 
-            {/* Battle Grid Settings */}
-            <div className="space-y-2 rounded-lg border border-stone-800 bg-stone-950/75 p-2.5">
-              <div className="font-semibold text-sky-300">战棋棋盘参数</div>
-              <div className="grid grid-cols-3 gap-1.5">
-                <Field label="列 (cols)">
-                  <input
-                    type="number"
-                    min={6}
-                    max={64}
-                    value={scene.battleGrid.cols}
-                    onChange={(e) =>
-                      mutateMod((d) => {
-                        const s = d.scenes.find((x) => x.id === scene.id);
-                        if (s) s.battleGrid.cols = Math.max(6, Math.min(64, Number(e.target.value) || 12));
-                      })
-                    }
-                    className="inp text-center"
-                  />
-                </Field>
-                <Field label="行 (rows)">
-                  <input
-                    type="number"
-                    min={6}
-                    max={64}
-                    value={scene.battleGrid.rows}
-                    onChange={(e) =>
-                      mutateMod((d) => {
-                        const s = d.scenes.find((x) => x.id === scene.id);
-                        if (s) s.battleGrid.rows = Math.max(6, Math.min(64, Number(e.target.value) || 10));
-                      })
-                    }
-                    className="inp text-center"
-                  />
-                </Field>
-                <Field label="格宽 (m)">
-                  <input
-                    type="number"
-                    step="0.1"
-                    min={0.5}
-                    max={4}
-                    value={scene.battleGrid.cellSize}
-                    onChange={(e) =>
-                      mutateMod((d) => {
-                        const s = d.scenes.find((x) => x.id === scene.id);
-                        if (s) s.battleGrid.cellSize = Math.max(0.5, Math.min(4, Number(e.target.value) || 2.2));
-                      })
-                    }
-                    className="inp text-center"
-                  />
-                </Field>
+            {/* Link to standalone Battlefield Editor module */}
+            <div className="space-y-2 rounded-lg border border-sky-800/50 bg-sky-950/25 p-2.5">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1 font-semibold text-sky-300">
+                  <Grid3X3 className="h-3.5 w-3.5" /> 战场编辑已独立为专属模块
+                </span>
               </div>
-              <div className="grid grid-cols-2 gap-1.5">
-                <Field label="原点 X">
-                  <input
-                    type="number"
-                    step="0.5"
-                    value={scene.battleGrid.originX}
-                    onChange={(e) =>
-                      mutateMod((d) => {
-                        const s = d.scenes.find((x) => x.id === scene.id);
-                        if (s) s.battleGrid.originX = Number(e.target.value) || 0;
-                      })
-                    }
-                    className="inp text-center"
-                  />
-                </Field>
-                <Field label="原点 Z">
-                  <input
-                    type="number"
-                    step="0.5"
-                    value={scene.battleGrid.originZ}
-                    onChange={(e) =>
-                      mutateMod((d) => {
-                        const s = d.scenes.find((x) => x.id === scene.id);
-                        if (s) s.battleGrid.originZ = Number(e.target.value) || 0;
-                      })
-                    }
-                    className="inp text-center"
-                  />
-                </Field>
-              </div>
-              <div className="flex gap-1.5">
-                <button
-                  onClick={() =>
-                    mutateMod((d) => {
-                      const s = d.scenes.find((x) => x.id === scene.id);
-                      if (!s) return;
-                      const halfW = ((s.battleGrid.cols - 1) * s.battleGrid.cellSize) / 2;
-                      const halfH = ((s.battleGrid.rows - 1) * s.battleGrid.cellSize) / 2;
-                      s.battleGrid.originX = Number((s.spawnPoint.x - halfW).toFixed(2));
-                      s.battleGrid.originZ = Number((s.spawnPoint.z - halfH).toFixed(2));
-                    })
-                  }
-                  className="flex-1 rounded border border-sky-700/50 bg-sky-950/50 py-1 text-[11px] text-sky-200 hover:bg-sky-900/50"
-                >
-                  以出生点居中棋盘
-                </button>
-                <button
-                  onClick={() =>
-                    mutateMod((d) => {
-                      const s = d.scenes.find((x) => x.id === scene.id);
-                      if (s) s.battleGrid.cells = {};
-                    })
-                  }
-                  className="rounded border border-stone-700 bg-stone-900 px-2 py-1 text-[11px] text-stone-300 hover:border-red-500"
-                >
-                  清空格子
-                </button>
-              </div>
+              <p className="text-[11px] leading-relaxed text-stone-400">
+                当前页专注 3D 场景与模型地编（探索场景与战斗场景通用）。战棋棋盘、障碍格与敌我出生点请前往「战场编辑」模块配置。
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setBattlefieldTargetMode('scene');
+                  setActiveTab('battlefield');
+                }}
+                className="w-full rounded-lg border border-sky-500/50 bg-sky-500/15 py-1.5 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-500/25"
+              >
+                前往「战场编辑」编辑此场景棋盘 →
+              </button>
             </div>
 
             <p className="rounded-lg bg-stone-950 p-2.5 text-[11px] leading-relaxed text-stone-400">
@@ -3655,6 +4044,34 @@ export const SceneEditorPanel: React.FC = () => {
           </div>
         )}
       </div>
+  );
+
+  return (
+    <div className="relative flex h-full w-full overflow-hidden">
+      <DockWorkspace
+        workspaceId="scene"
+        defaultLayout={SCENE_DEFAULT_DOCK_LAYOUT}
+        panels={[
+          {
+            id: 'palette',
+            title: '场景组件与大纲',
+            icon: <ListTree className="h-3.5 w-3.5 text-amber-400" />,
+            content: palettePanel,
+          },
+          {
+            id: 'viewport',
+            title: '3D 场景视窗',
+            icon: <Compass className="h-3.5 w-3.5 text-sky-400" />,
+            content: viewportPanel,
+          },
+          {
+            id: 'inspector',
+            title: '属性检视器',
+            icon: <Layers className="h-3.5 w-3.5 text-emerald-400" />,
+            content: inspectorPanel,
+          },
+        ]}
+      />
 
       {previewPrefab && (
         <AssetDetailModal
@@ -3707,16 +4124,20 @@ const EventSelect: React.FC<{
 }> = ({ value, emptyLabel, events, luaKeys, onChange }) => (
   <select value={value} onChange={(e) => onChange(e.target.value)} className="inp">
     <option value="">{emptyLabel}</option>
-    {events.map((ev) => (
-      <option key={ev.id} value={ev.id}>
-        [节点图] {ev.name} ({ev.id})
-      </option>
-    ))}
     {luaKeys.length > 0 && (
       <optgroup label="Lua 脚本 (lua:key)">
         {luaKeys.slice(0, 200).map((k) => (
           <option key={`lua:${k}`} value={`lua:${k}`}>
             [Lua] lua:{k}
+          </option>
+        ))}
+      </optgroup>
+    )}
+    {events.length > 0 && (
+      <optgroup label="兼容旧版事件">
+        {events.map((ev) => (
+          <option key={ev.id} value={ev.id}>
+            [事件] {ev.name} ({ev.id})
           </option>
         ))}
       </optgroup>

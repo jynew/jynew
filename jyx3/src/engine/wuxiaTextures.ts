@@ -3,6 +3,7 @@ import type { SceneTheme } from '../core/schema/modSchema';
 
 let cachedToonGradient: THREE.DataTexture | null = null;
 const cachedTerrain = new Map<string, THREE.CanvasTexture>();
+let cachedTerrainPaintAtlas: THREE.CanvasTexture | null = null;
 let cachedSkyTex: THREE.CanvasTexture | null = null;
 
 export function getToonGradientMap(): THREE.DataTexture {
@@ -129,5 +130,267 @@ export function getSkyHorizonTexture(theme: SceneTheme): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   if (theme !== 'snow' && theme !== 'altar') cachedSkyTex = tex;
+  return tex;
+}
+
+/**
+ * Generates a cached 1024x512 (4 cols x 2 rows of 256x256 seamless tiles)
+ * texture atlas for the 6 built-in Wuxia terrain brush surface layers:
+ *   (0,0)=grass, (1,0)=dirt, (2,0)=stone, (3,0)=sand, (0,1)=rock, (1,1)=snow
+ * Uses a single sampler so it stays well within WebGL's 16-sampler limit even
+ * on JYX2 8-layer splat terrains.
+ */
+export function getTerrainPaintAtlasTexture(): THREE.CanvasTexture {
+  if (cachedTerrainPaintAtlas) return cachedTerrainPaintAtlas;
+
+  const tile = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = tile * 4; // 1024
+  canvas.height = tile * 2; // 512
+  const ctx = canvas.getContext('2d')!;
+
+  const hash = (n: number) => {
+    const s = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+    return s - Math.floor(s);
+  };
+
+  // Helper: draw callback clipped to tile (col, row) with toroidal wrap across 256x256 edges
+  const paintTile = (
+    col: number,
+    row: number,
+    baseColor: string,
+    drawFn: (wrapDraw: (fn: (dx: number, dy: number) => void) => void) => void
+  ) => {
+    const ox = col * tile;
+    const oy = row * tile;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(ox, oy, tile, tile);
+    ctx.clip();
+    ctx.fillStyle = baseColor;
+    ctx.fillRect(ox, oy, tile, tile);
+
+    const wrapDraw = (fn: (dx: number, dy: number) => void) => {
+      for (let wy = -1; wy <= 1; wy++) {
+        for (let wx = -1; wx <= 1; wx++) {
+          fn(ox + wx * tile, oy + wy * tile);
+        }
+      }
+    };
+    drawFn(wrapDraw);
+    ctx.restore();
+  };
+
+  // (0,0) 青草地 grass
+  paintTile(0, 0, '#4d7343', (wrap) => {
+    for (let i = 0; i < 420; i++) {
+      const x = hash(i * 3 + 1) * tile;
+      const y = hash(i * 3 + 2) * tile;
+      const r = 5 + hash(i * 3 + 3) * 18;
+      const col = i % 3 === 0 ? '#3e6136' : i % 3 === 1 ? '#5f874f' : '#6c9255';
+      ctx.fillStyle = col;
+      ctx.globalAlpha = 0.32;
+      wrap((ox, oy) => {
+        ctx.beginPath();
+        ctx.ellipse(ox + x, oy + y, r * 1.3, r * 0.65, hash(i) * Math.PI, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+    // Fine grass blades
+    ctx.lineWidth = 1.4;
+    for (let i = 0; i < 260; i++) {
+      const x = hash(i * 7 + 11) * tile;
+      const y = hash(i * 7 + 13) * tile;
+      const h = 4 + hash(i * 7 + 17) * 7;
+      ctx.strokeStyle = i % 2 === 0 ? '#79a15d' : '#35522d';
+      ctx.globalAlpha = 0.48;
+      wrap((ox, oy) => {
+        ctx.beginPath();
+        ctx.moveTo(ox + x, oy + y);
+        ctx.lineTo(ox + x + (hash(i) - 0.5) * 4, oy + y - h);
+        ctx.stroke();
+      });
+    }
+    ctx.globalAlpha = 1;
+  });
+
+  // (1,0) 黄土路 dirt
+  paintTile(1, 0, '#8d6d49', (wrap) => {
+    for (let i = 0; i < 460; i++) {
+      const x = hash(i * 5 + 101) * tile;
+      const y = hash(i * 5 + 103) * tile;
+      const r = 4 + hash(i * 5 + 107) * 16;
+      ctx.fillStyle = i % 3 === 0 ? '#785a3a' : i % 3 === 1 ? '#a18058' : '#6a4e32';
+      ctx.globalAlpha = 0.28;
+      wrap((ox, oy) => {
+        ctx.beginPath();
+        ctx.ellipse(ox + x, oy + y, r * 1.5, r * 0.75, hash(i + 20) * Math.PI, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+    // Fine pebbles
+    for (let i = 0; i < 200; i++) {
+      const x = hash(i * 11 + 211) * tile;
+      const y = hash(i * 11 + 213) * tile;
+      const r = 1.2 + hash(i * 11 + 217) * 2.6;
+      ctx.fillStyle = i % 2 === 0 ? '#b7986e' : '#57402a';
+      ctx.globalAlpha = 0.55;
+      wrap((ox, oy) => {
+        ctx.beginPath();
+        ctx.arc(ox + x, oy + y, r, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+    ctx.globalAlpha = 1;
+  });
+
+  // (2,0) 青石板 stone
+  paintTile(2, 0, '#5f6870', (wrap) => {
+    const ox = 2 * tile;
+    const oy = 0;
+    const rows = 4;
+    const rowH = tile / rows;
+    for (let r = 0; r < rows; r++) {
+      const cols = 4;
+      const colW = tile / cols;
+      const stagger = r % 2 === 1 ? colW * 0.5 : 0;
+      for (let c = -1; c <= cols; c++) {
+        const bx = ox + c * colW + stagger;
+        const by = oy + r * rowH;
+        const shade = hash(r * 31 + c * 17 + 7);
+        ctx.fillStyle =
+          shade < 0.33 ? '#69737b' : shade < 0.66 ? '#768089' : '#5b646c';
+        ctx.fillRect(bx + 2, by + 2, colW - 4, rowH - 4);
+        // Subtle bevel highlight
+        ctx.strokeStyle = 'rgba(210, 222, 232, 0.22)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(bx + 3, by + 3, colW - 6, rowH - 6);
+        // Dark mortar joint
+        ctx.strokeStyle = '#383f45';
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(bx, by, colW, rowH);
+      }
+    }
+    // Weathered stone speckles & subtle moss along seams
+    for (let i = 0; i < 160; i++) {
+      const x = hash(i * 13 + 301) * tile;
+      const y = hash(i * 13 + 307) * tile;
+      ctx.fillStyle = i % 5 === 0 ? '#4e6346' : i % 2 === 0 ? '#8a949c' : '#464e55';
+      ctx.globalAlpha = 0.25;
+      wrap((wx, wy) => {
+        ctx.beginPath();
+        ctx.arc(wx + x, wy + y, 1.5 + hash(i) * 4, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+    ctx.globalAlpha = 1;
+  });
+
+  // (3,0) 河滩沙 sand
+  paintTile(3, 0, '#ccb17e', (wrap) => {
+    // Wind ripple bands
+    ctx.lineWidth = 6;
+    for (let i = 0; i < 16; i++) {
+      const baseY = (i / 16) * tile;
+      ctx.strokeStyle = i % 2 === 0 ? '#d8bf8e' : '#ba9e6b';
+      ctx.globalAlpha = 0.35;
+      wrap((ox, oy) => {
+        ctx.beginPath();
+        for (let x = 0; x <= tile; x += 16) {
+          const y = baseY + Math.sin((x / tile) * Math.PI * 2 + i * 0.9) * 5;
+          if (x === 0) ctx.moveTo(ox + x, oy + y);
+          else ctx.lineTo(ox + x, oy + y);
+        }
+        ctx.stroke();
+      });
+    }
+    // Sand grains
+    for (let i = 0; i < 360; i++) {
+      const x = hash(i * 7 + 401) * tile;
+      const y = hash(i * 7 + 409) * tile;
+      ctx.fillStyle = i % 2 === 0 ? '#e6d3a7' : '#a88c5b';
+      ctx.globalAlpha = 0.42;
+      wrap((ox, oy) => {
+        ctx.fillRect(ox + x, oy + y, 2, 2);
+      });
+    }
+    ctx.globalAlpha = 1;
+  });
+
+  // (0,1) 山岩碎石 rock
+  paintTile(0, 1, '#58544f', (wrap) => {
+    for (let i = 0; i < 190; i++) {
+      const x = hash(i * 9 + 501) * tile;
+      const y = hash(i * 9 + 503) * tile;
+      const w = 10 + hash(i * 9 + 509) * 26;
+      const h = 6 + hash(i * 9 + 511) * 16;
+      const ang = (hash(i + 50) - 0.5) * 0.7;
+      ctx.fillStyle =
+        i % 3 === 0 ? '#45413d' : i % 3 === 1 ? '#6e6963' : '#5f5b54';
+      ctx.globalAlpha = 0.52;
+      wrap((ox, oy) => {
+        ctx.save();
+        ctx.translate(ox + x, oy + y);
+        ctx.rotate(ang);
+        ctx.fillRect(-w * 0.5, -h * 0.5, w, h);
+        ctx.restore();
+      });
+    }
+    // Cracks & stone ridges
+    ctx.strokeStyle = '#312e2b';
+    ctx.lineWidth = 1.6;
+    ctx.globalAlpha = 0.5;
+    for (let i = 0; i < 65; i++) {
+      const x = hash(i * 5 + 601) * tile;
+      const y = hash(i * 5 + 607) * tile;
+      const len = 12 + hash(i * 5 + 613) * 24;
+      const ang = (hash(i + 88) - 0.5) * 0.8;
+      wrap((ox, oy) => {
+        ctx.beginPath();
+        ctx.moveTo(ox + x, oy + y);
+        ctx.lineTo(ox + x + Math.cos(ang) * len, oy + y + Math.sin(ang) * len);
+        ctx.stroke();
+      });
+    }
+    ctx.globalAlpha = 1;
+  });
+
+  // (1,1) 积雪 snow
+  paintTile(1, 1, '#dde8f0', (wrap) => {
+    for (let i = 0; i < 340; i++) {
+      const x = hash(i * 7 + 701) * tile;
+      const y = hash(i * 7 + 709) * tile;
+      const r = 8 + hash(i * 7 + 719) * 26;
+      ctx.fillStyle = i % 2 === 0 ? '#c4d5e3' : '#f2f7fb';
+      ctx.globalAlpha = 0.34;
+      wrap((ox, oy) => {
+        ctx.beginPath();
+        ctx.ellipse(ox + x, oy + y, r * 1.4, r * 0.8, hash(i) * Math.PI, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+    // Crisp snow sparkles
+    for (let i = 0; i < 180; i++) {
+      const x = hash(i * 11 + 801) * tile;
+      const y = hash(i * 11 + 809) * tile;
+      ctx.fillStyle = '#ffffff';
+      ctx.globalAlpha = 0.65;
+      wrap((ox, oy) => {
+        ctx.fillRect(ox + x, oy + y, 2, 2);
+      });
+    }
+    ctx.globalAlpha = 1;
+  });
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.flipY = false;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  cachedTerrainPaintAtlas = tex;
   return tex;
 }

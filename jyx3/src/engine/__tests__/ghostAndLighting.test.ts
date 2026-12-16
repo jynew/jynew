@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { parseUnityLinearAmbientHex } from '../pipeline/EnvironmentRig';
-import { applyNativeWuxiaMaterials } from '../pipeline/NativeMaterialSystem';
+import {
+  applyNativeWuxiaMaterials,
+  isFoliageLeafMaterial,
+  shouldEnableGrassWindSway,
+} from '../pipeline/NativeMaterialSystem';
 
 describe('GhostShadow shader and lighting parity', () => {
   it('converts SiSheEr_ghost (even exported as standard without map) into 2-pass Fresnel GhostShadow + depth pre-pass for static and SkinnedMesh', () => {
@@ -115,9 +119,83 @@ describe('GhostShadow shader and lighting parity', () => {
     convertedGrass.onBeforeCompile(mockShader as never, {} as never);
     expect(capturedWindRefs?.uTime).toBeDefined();
     expect(capturedWindRefs?.uWindStrength).toBeDefined();
+    expect(mockShader.vertexShader).toContain('USE_INSTANCING');
+    expect(mockShader.vertexShader).toContain('jyxWindW.x +=');
+    expect(mockShader.vertexShader).not.toContain('transformed.z +=');
 
     const convertedRock = rockMesh.material as unknown as THREE.MeshLambertMaterial;
     expect(convertedRock.emissiveIntensity).toBe(1.0);
+  });
+
+  it('keeps Custom/Leaf props (beds, doors, cabinets, houses) and static Custom/Grass materials completely still (no wind sway)', () => {
+    const root = new THREE.Group();
+
+    const makeMesh = (name: string, jyx2Shader: string, extra: Record<string, unknown> = {}) => {
+      const m = new THREE.MeshStandardMaterial({ name, alphaTest: 0.5 });
+      m.userData = { jyx2Shader, ...extra };
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), m);
+      mesh.name = name;
+      root.add(mesh);
+      return mesh;
+    };
+
+    const bedMesh = makeMesh('Chuang_01', 'leaf');
+    const bed2Mesh = makeMesh('Bed_1_xin_2', 'leaf');
+    const doorMesh = makeMesh('Door_01_1', 'leaf');
+    const houseMesh = makeMesh('House_21', 'leaf');
+    const sarkMesh = makeMesh('Sark_12_2', 'leaf');
+    const treeMesh = makeMesh('Tree_09_2', 'leaf');
+    const bgTreeGrass = makeMesh('BackgroundTree_01_1', 'grass');
+    const bigMapBushGrass = makeMesh('BigMap B1_Bush_02', 'grass');
+    const zeroWindGrass = makeMesh('CustomGrass', 'grass', { windStrength: 0 });
+    const flagGrass = makeMesh('flag_2_emei', 'grass');
+
+    const windMats = new Set<THREE.Material>();
+    applyNativeWuxiaMaterials(root, {
+      defaultShader: 'static',
+      onShaderCreated: (mat, refs) => {
+        if (refs.uTime && refs.uWindStrength) windMats.add(mat);
+      },
+    });
+
+    // Rigid Custom/Leaf furniture & architecture must NEVER sway and must receive shadows with solid shading
+    for (const rigid of [bedMesh, bed2Mesh, doorMesh, houseMesh, sarkMesh]) {
+      const mat = rigid.material as unknown as THREE.MeshLambertMaterial;
+      expect(isFoliageLeafMaterial(mat.name)).toBe(false);
+      expect(mat.userData?.jyx2WindSway).toBe(false);
+      expect(mat.customProgramCacheKey()).toContain(':still:');
+      expect(mat.customProgramCacheKey()).toContain(':solid:');
+      expect(rigid.receiveShadow).toBe(true);
+
+      const mockShader = {
+        uniforms: {} as Record<string, { value: unknown }>,
+        vertexShader: '#include <common>\n#include <project_vertex>',
+        fragmentShader: '#include <lights_lambert_pars_fragment>\n#include <lights_fragment_begin>\nvec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;',
+      };
+      mat.onBeforeCompile(mockShader as never, {} as never);
+      expect(mockShader.vertexShader).not.toContain('uWindStrength');
+      expect(windMats.has(mat)).toBe(false);
+    }
+
+    // True foliage using Custom/Leaf also matches JYX2 Leaf.shader (no vertex wind pass), while keeping foliage shading
+    const treeMat = treeMesh.material as unknown as THREE.MeshLambertMaterial;
+    expect(isFoliageLeafMaterial(treeMat.name)).toBe(true);
+    expect(treeMat.userData?.jyx2WindSway).toBe(false);
+    expect(treeMat.customProgramCacheKey()).toContain(':still:foliage:');
+    expect(treeMesh.receiveShadow).toBe(false);
+
+    // Static Custom/Grass materials (_GlobalWind = 0 in JYX2) must NOT get wind shaders
+    for (const staticGrass of [bgTreeGrass, bigMapBushGrass, zeroWindGrass]) {
+      const mat = staticGrass.material as unknown as THREE.MeshBasicMaterial;
+      expect(mat.userData?.jyx2WindSway).toBe(false);
+      expect(mat.customProgramCacheKey()).not.toContain('grass_unlit_wind');
+      expect(shouldEnableGrassWindSway(mat)).toBe(false);
+    }
+
+    // Animated banner/grass using Custom/Grass keeps wind sway enabled
+    const flagMat = flagGrass.material as unknown as THREE.MeshBasicMaterial;
+    expect(flagMat.userData?.jyx2WindSway).toBe(true);
+    expect(flagMat.customProgramCacheKey()).toContain('grass_unlit_wind');
   });
 
   it('decodes Unity linear ambient hex without double-gamma darkening', () => {

@@ -212,8 +212,12 @@ export function patchStylizedWuxiaLambert(
     mat.userData._uHighlight = shader.uniforms.uHighlight;
 
     opts.onUniforms?.({
-      uTime: shader.uniforms.uTime,
-      uWindStrength: shader.uniforms.uWindStrength,
+      ...(windSway || cylindricalBillboard
+        ? {
+            uTime: shader.uniforms.uTime,
+            uWindStrength: shader.uniforms.uWindStrength,
+          }
+        : {}),
       uHitFlash: shader.uniforms.uHitFlash,
       uHitFlashColor: shader.uniforms.uHitFlashColor,
       uHighlight: shader.uniforms.uHighlight,
@@ -278,12 +282,20 @@ uniform float uWindStrength;
         .replace(
           '#include <project_vertex>',
           /* glsl */ `
-vec4 jyxWindW = modelMatrix * vec4( transformed, 1.0 );
+#ifdef USE_INSTANCING
+  mat4 jyxWindModel = modelMatrix * instanceMatrix;
+#else
+  mat4 jyxWindModel = modelMatrix;
+#endif
+vec4 jyxWindW = jyxWindModel * vec4( transformed, 1.0 );
+vec3 jyxWindOrigin = ( jyxWindModel * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
+float jyxWindH = max( 0.0, jyxWindW.y - jyxWindOrigin.y );
 float jyxPhase = uTime * 1.7 + jyxWindW.x * 0.42 + jyxWindW.z * 0.37;
-float jyxAmp = clamp( max(0.0, transformed.y) * 0.065, 0.0, 0.18 ) * uWindStrength;
-transformed.x += sin( jyxPhase ) * jyxAmp;
-transformed.z += cos( jyxPhase * 0.85 ) * jyxAmp * 0.7;
-#include <project_vertex>
+float jyxAmp = clamp( jyxWindH * 0.055, 0.0, 0.12 ) * uWindStrength;
+jyxWindW.x += sin( jyxPhase ) * jyxAmp;
+jyxWindW.z += cos( jyxPhase * 0.85 ) * jyxAmp * 0.7;
+vec4 mvPosition = viewMatrix * jyxWindW;
+gl_Position = projectionMatrix * mvPosition;
 `
         );
     } else if (dissolve) {
@@ -793,6 +805,41 @@ function classifyShaderFromMaterial(
   return fallbackShader;
 }
 
+const FOLIAGE_LEAF_MAT_RE =
+  /^(?:tree|bush|flower|grass|bamboo|palm|leaf|b[1-4]_(?:meihua|songshu|bush|leaf|grass)|wmg_tree)/i;
+
+const STATIC_GRASS_MAT_RE =
+  /^(?:background|bigmap\s+b1_bush|b1_bush|denglong|hehua|heye|chuang|bed|door|window|house|bridge|langan|stair|sark|pengzi|pot|penzai|pingfeng|rock|table|chair|desk|wall|roof|floor|ground|lantern)/i;
+
+/**
+ * Unity's Custom/Leaf shader is a static double-sided alpha-cutout Lambert shader
+ * (it has no vertex displacement pass) and is reused on both foliage cards and rigid
+ * architecture/furniture props (Chuang_01 beds, Door_01_1 doors/windows, Sark_12_2,
+ * House_21, Bridge_03, Langan_05, Stair_06, Pot_2_l, etc.). Only true foliage cards
+ * should receive upward-lifted foliage lighting and skip shadow reception.
+ */
+export function isFoliageLeafMaterial(name: string | undefined): boolean {
+  const trimmed = (name || '').trim();
+  if (!trimmed) return false;
+  return FOLIAGE_LEAF_MAT_RE.test(trimmed);
+}
+
+/**
+ * Unity's Custom/Grass shader multiplies vertex wind displacement by `_GlobalWind`.
+ * Static backdrop/prop materials (e.g. BackgroundTree_01_1, BigMap B1_Bush_02,
+ * BackgroundHouse_*, Denglong_02, Hehua, Heye) set `_GlobalWind = 0` in JYX2.
+ */
+export function shouldEnableGrassWindSway(srcMat: THREE.Material): boolean {
+  const explicitWind = srcMat.userData?.windStrength;
+  if (explicitWind !== undefined && explicitWind !== null) {
+    const val = Number(explicitWind);
+    if (Number.isFinite(val)) return val > 0.001;
+  }
+  const trimmed = (srcMat.name || '').trim();
+  if (!trimmed) return true;
+  return !STATIC_GRASS_MAT_RE.test(trimmed);
+}
+
 function isMaterialTransparent(mat: THREE.Material | THREE.Material[]): boolean {
   const arr = Array.isArray(mat) ? mat : [mat];
   return arr.some((m) => m.transparent || m.alphaTest > 0.01);
@@ -943,8 +990,9 @@ export function applyNativeWuxiaMaterials(
           }
         }
       } else if (kind === 'leaf') {
+        const isFoliageLeaf = isFoliageLeafMaterial(rawMat.name);
         meshCastShadow = true;
-        meshReceiveShadow = false;
+        meshReceiveShadow = !isFoliageLeaf;
       } else if (kind === 'terrain') {
         meshCastShadow = false;
         meshReceiveShadow = true;
@@ -1046,6 +1094,7 @@ export function applyNativeWuxiaMaterials(
         patchStylizedWuxiaLambert(tm, { mode: 'lambert', wrap: 0.08, brightness: 1.0 });
         replacement = tm;
       } else if (kind === 'grass') {
+        const enableGrassWind = shouldEnableGrassWindSway(rawMat);
         const gm = new THREE.MeshBasicMaterial({
           name: std.name,
           map,
@@ -1056,39 +1105,48 @@ export function applyNativeWuxiaMaterials(
           vertexColors,
           fog: true,
         });
-        gm.customProgramCacheKey = () => 'jyx3:v5:grass_unlit_wind';
-        gm.onBeforeCompile = (shader) => {
-          shader.uniforms.uTime = { value: 0 };
-          shader.uniforms.uWindStrength = { value: 1.0 };
-          options.onShaderCreated?.(gm, {
-            uTime: shader.uniforms.uTime,
-            uWindStrength: shader.uniforms.uWindStrength,
-          });
-          shader.vertexShader = shader.vertexShader
-            .replace(
-              '#include <common>',
-              /* glsl */ `
+        if (enableGrassWind) {
+          gm.customProgramCacheKey = () => 'jyx3:v6:grass_unlit_wind';
+          gm.onBeforeCompile = (shader) => {
+            shader.uniforms.uTime = { value: 0 };
+            shader.uniforms.uWindStrength = { value: 1.0 };
+            options.onShaderCreated?.(gm, {
+              uTime: shader.uniforms.uTime,
+              uWindStrength: shader.uniforms.uWindStrength,
+            });
+            shader.vertexShader = shader.vertexShader
+              .replace(
+                '#include <common>',
+                /* glsl */ `
 #include <common>
 uniform float uTime;
 uniform float uWindStrength;
 `
-            )
-            .replace(
-              '#include <project_vertex>',
-              /* glsl */ `
-vec4 jyxWindW = modelMatrix * vec4( transformed, 1.0 );
+              )
+              .replace(
+                '#include <project_vertex>',
+                /* glsl */ `
+#ifdef USE_INSTANCING
+  mat4 jyxWindModel = modelMatrix * instanceMatrix;
+#else
+  mat4 jyxWindModel = modelMatrix;
+#endif
+vec4 jyxWindW = jyxWindModel * vec4( transformed, 1.0 );
+vec3 jyxWindOrigin = ( jyxWindModel * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
+float jyxWindH = max( 0.0, jyxWindW.y - jyxWindOrigin.y );
 float jyxPhase = uTime * 1.7 + jyxWindW.x * 0.42 + jyxWindW.z * 0.37;
-float jyxAmp = clamp( max(0.0, transformed.y) * 0.065, 0.0, 0.18 ) * uWindStrength;
-transformed.x += sin( jyxPhase ) * jyxAmp;
-transformed.z += cos( jyxPhase * 0.85 ) * jyxAmp * 0.7;
-#include <project_vertex>
+float jyxAmp = clamp( jyxWindH * 0.05, 0.0, 0.10 ) * uWindStrength;
+jyxWindW.x += sin( jyxPhase ) * jyxAmp;
+jyxWindW.z += cos( jyxPhase * 0.85 ) * jyxAmp * 0.7;
+vec4 mvPosition = viewMatrix * jyxWindW;
+gl_Position = projectionMatrix * mvPosition;
 `
-            );
-        };
+              );
+          };
+        }
         replacement = gm;
-      } else if (kind === 'leaf' || kind === 'billboard') {
-        const isBillboard = kind === 'billboard';
-        const lm = new THREE.MeshLambertMaterial({
+      } else if (kind === 'billboard') {
+        const bm = new THREE.MeshLambertMaterial({
           name: std.name,
           map,
           color,
@@ -1097,16 +1155,45 @@ transformed.z += cos( jyxPhase * 0.85 ) * jyxAmp * 0.7;
           emissiveIntensity: 1.0,
           side: THREE.DoubleSide,
           transparent: false,
-          alphaTest: isBillboard ? Math.max(0.42, alphaTest || 0.45) : Math.max(0.36, alphaTest || 0.44),
+          alphaTest: Math.max(0.42, alphaTest || 0.45),
+          vertexColors,
+        });
+        patchStylizedWuxiaLambert(bm, {
+          mode: 'lambert',
+          wrap: 0.55,
+          brightness: 1.04,
+          normalLift: 0.85,
+          cylindricalBillboard: true,
+          windSway: true,
+          onUniforms: (refs) => options.onShaderCreated?.(bm, refs),
+        });
+        replacement = bm;
+      } else if (kind === 'leaf') {
+        // JYX2 Custom/Leaf has NO vertex wind displacement pass; it is a static double-sided
+        // alpha-cutout Lambert shader used for foliage AND rigid furniture/architecture (beds,
+        // doors, cabinets, houses, bridges, stairs, railings, pots).
+        const isFoliageLeaf = isFoliageLeafMaterial(std.name);
+        const lm = new THREE.MeshLambertMaterial({
+          name: std.name,
+          map,
+          color,
+          emissive,
+          emissiveMap,
+          emissiveIntensity: hasBrightEmission(emissive) ? 1.15 : 1.0,
+          side: THREE.DoubleSide,
+          transparent: false,
+          alphaTest: Math.max(0.36, alphaTest || 0.44),
           vertexColors,
         });
         patchStylizedWuxiaLambert(lm, {
           mode: 'lambert',
-          wrap: isBillboard ? 0.55 : 0.3,
-          brightness: isBillboard ? 1.04 : 1.0,
-          normalLift: isBillboard ? 0.85 : 0.55,
-          cylindricalBillboard: isBillboard,
-          windSway: true,
+          wrap: isFoliageLeaf ? 0.3 : 0.1,
+          brightness: 1.0,
+          normalLift: isFoliageLeaf ? 0.55 : 0,
+          windSway: false,
+          dissolve: Boolean(ud.jyx2Dissolve),
+          dissolveWorkDistance: ud.dissolveWorkDist !== undefined ? Number(ud.dissolveWorkDist) : undefined,
+          dissolveRatio: ud.dissolveRatio !== undefined ? Number(ud.dissolveRatio) : undefined,
           onUniforms: (refs) => options.onShaderCreated?.(lm, refs),
         });
         replacement = lm;
@@ -1193,7 +1280,13 @@ transformed.z += cos( jyxPhase * 0.85 ) * jyxAmp * 0.7;
         replacement = pm;
       }
 
-      replacement.userData = { ...rawMat.userData, jyx2Converted: kind };
+      const hasWindSway =
+        kind === 'billboard' || (kind === 'grass' && shouldEnableGrassWindSway(rawMat));
+      replacement.userData = {
+        ...rawMat.userData,
+        jyx2Converted: kind,
+        jyx2WindSway: hasWindSway,
+      };
       targetCache.set(rawMat, replacement);
       if (!disposedSrc.has(rawMat) && !rawMat.userData?._sharedCachedMaterial) {
         disposedSrc.add(rawMat);

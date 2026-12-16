@@ -1,0 +1,482 @@
+/**
+ * Pure TypeScript VS Code-style project explorer tree & multi-tab / split-pane
+ * workspace state manager for Lua scripts.
+ * Zero DOM / Monaco dependencies — 100% unit-testable in Vitest.
+ */
+
+import { sortLuaScriptKeys } from '../events/luaHighlight';
+
+export type ScriptPaneId = 'primary' | 'secondary';
+
+export interface ScriptFolderNode {
+  type: 'folder';
+  id: string;
+  name: string;
+  /** Logical folder path prefix (e.g. "quests/chapter1") or "" for root */
+  path: string;
+  count: number;
+  children: ScriptTreeNode[];
+}
+
+export interface ScriptFileNode {
+  type: 'file';
+  id: string;
+  name: string;
+  scriptKey: string;
+  /** Full logical path with .lua suffix */
+  path: string;
+}
+
+export type ScriptTreeNode = ScriptFolderNode | ScriptFileNode;
+
+export interface ScriptSceneRef {
+  sceneId: string;
+  sceneName: string;
+  label: string;
+}
+
+export interface ScriptWorkspaceState {
+  primaryTabs: string[];
+  primaryActive: string | null;
+  secondaryTabs: string[];
+  secondaryActive: string | null;
+  focusedPane: ScriptPaneId;
+}
+
+export function createInitialScriptWorkspace(initialKey?: string | null): ScriptWorkspaceState {
+  const k = initialKey?.trim() || null;
+  return {
+    primaryTabs: k ? [k] : [],
+    primaryActive: k,
+    secondaryTabs: [],
+    secondaryActive: null,
+    focusedPane: 'primary',
+  };
+}
+
+export function normalizeScriptFolderPath(raw: string): string {
+  return raw
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\/+|\/+$/g, '')
+    .split('/')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0 && s !== '.' && s !== '..')
+    .join('/');
+}
+
+export function getScriptBasename(scriptKey: string): string {
+  const norm = scriptKey.replace(/\\/g, '/');
+  const idx = norm.lastIndexOf('/');
+  const base = idx >= 0 ? norm.slice(idx + 1) : norm;
+  return base.endsWith('.lua') ? base : `${base}.lua`;
+}
+
+export function getScriptDirname(scriptKey: string): string {
+  const norm = scriptKey.replace(/\\/g, '/');
+  const idx = norm.lastIndexOf('/');
+  return idx >= 0 ? norm.slice(0, idx) : '';
+}
+
+interface MutableFolder {
+  name: string;
+  path: string;
+  folders: Map<string, MutableFolder>;
+  files: ScriptFileNode[];
+}
+
+function finalizeFolder(folder: MutableFolder): ScriptFolderNode {
+  const childFolders = Array.from(folder.folders.values())
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN', { numeric: true }))
+    .map(finalizeFolder);
+
+  const sortedFileKeys = sortLuaScriptKeys(folder.files.map((f) => f.scriptKey));
+  const fileByKey = new Map(folder.files.map((f) => [f.scriptKey, f]));
+  const childFiles = sortedFileKeys
+    .map((k) => fileByKey.get(k))
+    .filter((f): f is ScriptFileNode => Boolean(f));
+
+  const children: ScriptTreeNode[] = [...childFolders, ...childFiles];
+  const count =
+    childFiles.length + childFolders.reduce((acc, sub) => acc + sub.count, 0);
+
+  return {
+    type: 'folder',
+    id: `folder:${folder.path}`,
+    name: folder.name,
+    path: folder.path,
+    count,
+    children,
+  };
+}
+
+/**
+ * Builds a VS Code-style project directory tree from flat Lua script keys
+ * (e.g. "0", "quests/main_01", "npc/elder") plus optional empty folders.
+ */
+export function buildScriptFolderTree(
+  scriptKeys: string[],
+  extraFolders: string[] = []
+): ScriptTreeNode[] {
+  const root: MutableFolder = {
+    name: 'scripts',
+    path: '',
+    folders: new Map(),
+    files: [],
+  };
+
+  const ensureFolder = (folderPath: string): MutableFolder => {
+    const clean = normalizeScriptFolderPath(folderPath);
+    if (!clean) return root;
+    const segments = clean.split('/');
+    let cur = root;
+    let acc = '';
+    for (const seg of segments) {
+      acc = acc ? `${acc}/${seg}` : seg;
+      let next = cur.folders.get(seg);
+      if (!next) {
+        next = { name: seg, path: acc, folders: new Map(), files: [] };
+        cur.folders.set(seg, next);
+      }
+      cur = next;
+    }
+    return cur;
+  };
+
+  for (const folder of extraFolders) {
+    ensureFolder(folder);
+  }
+
+  for (const key of scriptKeys) {
+    const norm = key.replace(/\\/g, '/');
+    const lastSlash = norm.lastIndexOf('/');
+    const dirPath = lastSlash >= 0 ? norm.slice(0, lastSlash) : '';
+    const fileName = lastSlash >= 0 ? norm.slice(lastSlash + 1) : norm;
+    const parent = ensureFolder(dirPath);
+    parent.files.push({
+      type: 'file',
+      id: `file:${key}`,
+      name: `${fileName}.lua`,
+      scriptKey: key,
+      path: `scripts/${norm}.lua`,
+    });
+  }
+
+  return finalizeFolder(root).children;
+}
+
+/**
+ * Groups Lua scripts into virtual folders by their referencing 3D scenes,
+ * plus a trailing folder for unreferenced/common scripts.
+ */
+export function buildScriptSceneTree(
+  scriptKeys: string[],
+  refsByKey: Record<string, ScriptSceneRef[]>
+): ScriptFolderNode[] {
+  const sceneGroups = new Map<string, { sceneName: string; keys: Set<string> }>();
+  const unreferenced: string[] = [];
+
+  for (const key of scriptKeys) {
+    const refs = refsByKey[key];
+    if (!refs || refs.length === 0) {
+      unreferenced.push(key);
+      continue;
+    }
+    const seenScenes = new Set<string>();
+    for (const r of refs) {
+      if (seenScenes.has(r.sceneId)) continue;
+      seenScenes.add(r.sceneId);
+      let group = sceneGroups.get(r.sceneId);
+      if (!group) {
+        group = { sceneName: r.sceneName, keys: new Set() };
+        sceneGroups.set(r.sceneId, group);
+      }
+      group.keys.add(key);
+    }
+  }
+
+  const folders: ScriptFolderNode[] = [];
+  const sortedScenes = Array.from(sceneGroups.entries()).sort((a, b) =>
+    a[1].sceneName.localeCompare(b[1].sceneName, 'zh-Hans-CN', { numeric: true })
+  );
+
+  for (const [sceneId, group] of sortedScenes) {
+    const sorted = sortLuaScriptKeys(Array.from(group.keys));
+    folders.push({
+      type: 'folder',
+      id: `scene:${sceneId}`,
+      name: group.sceneName,
+      path: `scene:${sceneId}`,
+      count: sorted.length,
+      children: sorted.map((k) => ({
+        type: 'file',
+        id: `scene:${sceneId}:file:${k}`,
+        name: getScriptBasename(k),
+        scriptKey: k,
+        path: `scripts/${k}.lua`,
+      })),
+    });
+  }
+
+  if (unreferenced.length > 0) {
+    const sorted = sortLuaScriptKeys(unreferenced);
+    folders.push({
+      type: 'folder',
+      id: 'scene:__unreferenced__',
+      name: '公共 / 未绑定场景脚本',
+      path: 'scene:__unreferenced__',
+      count: sorted.length,
+      children: sorted.map((k) => ({
+        type: 'file',
+        id: `scene:__unreferenced__:file:${k}`,
+        name: getScriptBasename(k),
+        scriptKey: k,
+        path: `scripts/${k}.lua`,
+      })),
+    });
+  }
+
+  return folders;
+}
+
+export function collectAllFolderIds(nodes: ScriptTreeNode[]): string[] {
+  const ids: string[] = [];
+  const walk = (list: ScriptTreeNode[]) => {
+    for (const n of list) {
+      if (n.type === 'folder') {
+        ids.push(n.id);
+        walk(n.children);
+      }
+    }
+  };
+  walk(nodes);
+  return ids;
+}
+
+export function openScriptInWorkspace(
+  state: ScriptWorkspaceState,
+  scriptKey: string,
+  targetPane?: ScriptPaneId
+): ScriptWorkspaceState {
+  if (!scriptKey) return state;
+  const pane: ScriptPaneId =
+    targetPane ?? (state.focusedPane === 'secondary' && state.secondaryTabs.length > 0 ? 'secondary' : 'primary');
+
+  if (pane === 'secondary') {
+    const nextTabs = state.secondaryTabs.includes(scriptKey)
+      ? state.secondaryTabs
+      : [...state.secondaryTabs, scriptKey];
+    return {
+      ...state,
+      secondaryTabs: nextTabs,
+      secondaryActive: scriptKey,
+      focusedPane: 'secondary',
+    };
+  }
+
+  const nextTabs = state.primaryTabs.includes(scriptKey)
+    ? state.primaryTabs
+    : [...state.primaryTabs, scriptKey];
+  return {
+    ...state,
+    primaryTabs: nextTabs,
+    primaryActive: scriptKey,
+    focusedPane: 'primary',
+  };
+}
+
+export function openScriptSplitRight(
+  state: ScriptWorkspaceState,
+  scriptKey: string
+): ScriptWorkspaceState {
+  if (!scriptKey) return state;
+  const nextSecondaryTabs = state.secondaryTabs.includes(scriptKey)
+    ? state.secondaryTabs
+    : [...state.secondaryTabs, scriptKey];
+  return {
+    ...state,
+    secondaryTabs: nextSecondaryTabs,
+    secondaryActive: scriptKey,
+    focusedPane: 'secondary',
+  };
+}
+
+export function closeScriptTab(
+  state: ScriptWorkspaceState,
+  pane: ScriptPaneId,
+  scriptKey: string
+): ScriptWorkspaceState {
+  if (pane === 'secondary') {
+    const idx = state.secondaryTabs.indexOf(scriptKey);
+    if (idx < 0) return state;
+    const nextTabs = state.secondaryTabs.filter((k) => k !== scriptKey);
+    if (nextTabs.length === 0) {
+      return {
+        ...state,
+        secondaryTabs: [],
+        secondaryActive: null,
+        focusedPane: 'primary',
+      };
+    }
+    const nextActive =
+      state.secondaryActive === scriptKey
+        ? (nextTabs[Math.min(idx, nextTabs.length - 1)] ?? null)
+        : state.secondaryActive;
+    return {
+      ...state,
+      secondaryTabs: nextTabs,
+      secondaryActive: nextActive,
+    };
+  }
+
+  const idx = state.primaryTabs.indexOf(scriptKey);
+  if (idx < 0) return state;
+  const nextTabs = state.primaryTabs.filter((k) => k !== scriptKey);
+  if (nextTabs.length === 0 && state.secondaryTabs.length > 0) {
+    // Promote secondary pane to primary cleanly
+    return {
+      primaryTabs: [...state.secondaryTabs],
+      primaryActive: state.secondaryActive ?? state.secondaryTabs[0] ?? null,
+      secondaryTabs: [],
+      secondaryActive: null,
+      focusedPane: 'primary',
+    };
+  }
+  const nextActive =
+    state.primaryActive === scriptKey
+      ? (nextTabs[Math.min(idx, nextTabs.length - 1)] ?? null)
+      : state.primaryActive;
+  return {
+    ...state,
+    primaryTabs: nextTabs,
+    primaryActive: nextActive,
+  };
+}
+
+export function closeOtherScriptTabs(
+  state: ScriptWorkspaceState,
+  pane: ScriptPaneId,
+  keepKey: string
+): ScriptWorkspaceState {
+  if (pane === 'secondary') {
+    if (!state.secondaryTabs.includes(keepKey)) return state;
+    return {
+      ...state,
+      secondaryTabs: [keepKey],
+      secondaryActive: keepKey,
+    };
+  }
+  if (!state.primaryTabs.includes(keepKey)) return state;
+  return {
+    ...state,
+    primaryTabs: [keepKey],
+    primaryActive: keepKey,
+  };
+}
+
+export function closeAllScriptTabs(
+  state: ScriptWorkspaceState,
+  pane?: ScriptPaneId
+): ScriptWorkspaceState {
+  if (!pane) {
+    return {
+      primaryTabs: [],
+      primaryActive: null,
+      secondaryTabs: [],
+      secondaryActive: null,
+      focusedPane: 'primary',
+    };
+  }
+  if (pane === 'secondary') {
+    return {
+      ...state,
+      secondaryTabs: [],
+      secondaryActive: null,
+      focusedPane: 'primary',
+    };
+  }
+  if (state.secondaryTabs.length > 0) {
+    return {
+      primaryTabs: [...state.secondaryTabs],
+      primaryActive: state.secondaryActive ?? state.secondaryTabs[0] ?? null,
+      secondaryTabs: [],
+      secondaryActive: null,
+      focusedPane: 'primary',
+    };
+  }
+  return {
+    ...state,
+    primaryTabs: [],
+    primaryActive: null,
+    focusedPane: 'primary',
+  };
+}
+
+export function renameScriptInWorkspace(
+  state: ScriptWorkspaceState,
+  oldKey: string,
+  newKey: string
+): ScriptWorkspaceState {
+  const dedupe = (list: string[]) => Array.from(new Set(list));
+  const mapTabs = (tabs: string[]) => dedupe(tabs.map((k) => (k === oldKey ? newKey : k)));
+  return {
+    primaryTabs: mapTabs(state.primaryTabs),
+    primaryActive: state.primaryActive === oldKey ? newKey : state.primaryActive,
+    secondaryTabs: mapTabs(state.secondaryTabs),
+    secondaryActive: state.secondaryActive === oldKey ? newKey : state.secondaryActive,
+    focusedPane: state.focusedPane,
+  };
+}
+
+export function syncWorkspaceWithAvailableKeys(
+  state: ScriptWorkspaceState,
+  availableKeys: string[],
+  fallbackKey?: string | null
+): ScriptWorkspaceState {
+  const valid = new Set(availableKeys);
+  let primaryTabs = state.primaryTabs.filter((k) => valid.has(k));
+  let secondaryTabs = state.secondaryTabs.filter((k) => valid.has(k));
+  let primaryActive: string | null =
+    state.primaryActive && valid.has(state.primaryActive)
+      ? state.primaryActive
+      : (primaryTabs[0] ?? null);
+  let secondaryActive: string | null =
+    state.secondaryActive && valid.has(state.secondaryActive)
+      ? state.secondaryActive
+      : (secondaryTabs[0] ?? null);
+  let focusedPane = state.focusedPane;
+
+  if (primaryTabs.length === 0 && secondaryTabs.length > 0) {
+    primaryTabs = secondaryTabs;
+    primaryActive = secondaryActive ?? primaryTabs[0] ?? null;
+    secondaryTabs = [];
+    secondaryActive = null;
+    focusedPane = 'primary';
+  } else if (secondaryTabs.length === 0 && focusedPane === 'secondary') {
+    focusedPane = 'primary';
+  }
+
+  if (primaryTabs.length === 0 && fallbackKey && valid.has(fallbackKey)) {
+    primaryTabs = [fallbackKey];
+    primaryActive = fallbackKey;
+  }
+
+  return {
+    primaryTabs,
+    primaryActive,
+    secondaryTabs,
+    secondaryActive,
+    focusedPane,
+  };
+}
+
+export function getActiveScriptKey(state: ScriptWorkspaceState): string | null {
+  if (state.focusedPane === 'secondary' && state.secondaryActive) {
+    return state.secondaryActive;
+  }
+  return state.primaryActive ?? state.secondaryActive ?? null;
+}
+
+export function listAllOpenScriptKeys(state: ScriptWorkspaceState): string[] {
+  return Array.from(new Set([...state.primaryTabs, ...state.secondaryTabs]));
+}

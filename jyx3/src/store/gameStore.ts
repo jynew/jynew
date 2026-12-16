@@ -54,13 +54,9 @@ import {
   saveGameSlot,
   saveStoredMod,
 } from '../platform/storage';
-import {
-  BUILTIN_MOD_DESCRIPTORS,
-  parseSelectedModKeys,
-} from '../core/store/builtinModsMeta';
 import type { ModSourceKind } from '../core/store/modSourceSchema';
 import type { LocalProjectBinding } from '../platform/localWorkspace';
-import { collectEnabledStoreMods, useModStore } from './modStore';
+import { useModStore } from './modStore';
 
 export type AppMode = 'store' | 'title' | 'playing' | 'editor' | 'assets';
 
@@ -337,8 +333,19 @@ interface GameStoreState {
   screenVignette: boolean;
   toasts: ToastMessage[];
   audioMuted: boolean;
+  routeHydrated: boolean;
 
   initPersistence: () => Promise<void>;
+  setRouteHydrated: (hydrated: boolean) => void;
+  restoreRuntimeSession: (
+    mod: ModPackage,
+    runtime: GameRuntimeState,
+    opts?: {
+      origin?: ActiveModOrigin;
+      fromEditor?: boolean;
+      playtimeSec?: number;
+    }
+  ) => void;
   selectBuiltinMod: (modId: string) => Promise<void>;
   setActiveMod: (mod: ModPackage) => void;
   setActiveModOrigin: (origin: ActiveModOrigin | null) => void;
@@ -622,54 +629,68 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   screenVignette: false,
   toasts: [],
   audioMuted: audioEngine.isMuted(),
+  routeHydrated: false,
 
   initPersistence: async () => {
     try {
       const [customMods, saves] = await Promise.all([listStoredMods(), listSaveSlots()]);
       set({ customMods, saves });
-
       await useModStore.getState().initSources(customMods);
-
-      // Optional deep link: ?mod=sample | ?mod=jyx2 | ?mod=roguelike | ?mod=<id>
-      if (typeof window !== 'undefined') {
-        const params = new URLSearchParams(window.location.search);
-        const rawModParam = params.get('mod')?.trim();
-        if (rawModParam) {
-          let targetId = rawModParam.toLowerCase();
-          try {
-            const [resolvedKey] = parseSelectedModKeys(rawModParam, []);
-            if (resolvedKey) {
-              targetId = BUILTIN_MOD_DESCRIPTORS[resolvedKey].id.toLowerCase();
-            }
-          } catch {
-            // Treat as arbitrary mod id / slug
-          }
-          const modSt = useModStore.getState();
-          const allItems = collectEnabledStoreMods(modSt.sources, modSt.prefs, {});
-          const matched = allItems.find(
-            (it) =>
-              it.entry.id.toLowerCase() === targetId ||
-              it.entry.slug?.toLowerCase() === targetId ||
-              it.entry.name.toLowerCase() === targetId
-          );
-          if (matched) {
-            set({ loadingMod: true });
-            const pkg = await modSt.resolveModPackage(matched);
-            get().launchModFromStore(pkg, 'title', {
-              sourceKind: matched.sourceKind,
-              sourceId: matched.sourceId,
-              sourceName: matched.sourceName,
-              writable: matched.entry.writable,
-            });
-            modSt.recordPlayed(matched.entry.id);
-          }
-        }
-      }
     } catch {
       // keep store resilient
     } finally {
       set({ loadingMod: false });
     }
+  },
+
+  setRouteHydrated: (routeHydrated) => set({ routeHydrated }),
+
+  restoreRuntimeSession: (mod, runtime, opts) => {
+    clearBattleTimers();
+    activeBattleSessionId++;
+    battlePromiseResolver = null;
+    battleVisualReadyResolver = null;
+    pendingVisualReadyBattleKey = null;
+    cutsceneWaitResolver?.();
+    cutsceneWaitResolver = null;
+    const cloned = cloneMod(mod);
+    const scene = cloned.scenes.find((s) => s.id === runtime.sceneId) ?? cloned.scenes[0];
+    if (scene?.bgmId && scene.bgmId !== '-1') {
+      audioEngine.playBgm(scene.bgmId);
+    } else if (!scene?.bgmId) {
+      audioEngine.playBgm('19');
+    }
+    const playtimeMs = Math.max(0, (opts?.playtimeSec ?? 0) * 1000);
+    set((s) => ({
+      activeMod: cloned,
+      activeModOrigin: opts?.origin !== undefined ? opts.origin : s.activeModOrigin,
+      appMode: 'playing',
+      loadingMod: false,
+      returnToEditorAfterTest: Boolean(opts?.fromEditor),
+      battle: null,
+      activeBattleDef: null,
+      battleResultSummary: null,
+      dialogue: null,
+      activeShopId: null,
+      ending: null,
+      gameOver: false,
+      screenRedFlash: false,
+      pendingBattleSelect: null,
+      pendingOwnerTransfer: null,
+      pendingCastration: null,
+      isEventRunning: false,
+      isEventBlockingInput: false,
+      isTimelineActive: false,
+      cutsceneWaitActive: false,
+      cutsceneQueue: [],
+      screenDark: false,
+      screenVignette: false,
+      runtime: {
+        ...runtime,
+        sceneId: scene?.id ?? runtime.sceneId,
+        startedAtMs: Date.now() - playtimeMs,
+      },
+    }));
   },
 
   selectBuiltinMod: async (modId) => {
@@ -1657,10 +1678,21 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           const { activeMod, runtime } = get();
           if (!runtime) return false;
           const mapStem = (cfg.mapScene || '').trim();
+          const matchedBattleScene = mapStem
+            ? activeMod.scenes.find(
+                (s) => s.isBattleScene && s.sceneGltfUrl?.endsWith(`/${mapStem}.glb`)
+              )
+            : undefined;
           const arenaDef =
-            activeMod.battles.find(
-              (b) => mapStem && b.battleSceneGltfUrl?.endsWith(`/${mapStem}.glb`)
-            ) ?? activeMod.battles[0];
+            activeMod.battles.find((b) => {
+              if (!mapStem) return false;
+              if (b.battleSceneGltfUrl?.endsWith(`/${mapStem}.glb`)) return true;
+              const linked = activeMod.scenes.find((s) => s.id === b.sceneId);
+              return Boolean(linked?.sceneGltfUrl?.endsWith(`/${mapStem}.glb`));
+            }) ?? activeMod.battles[0];
+          const arenaLinkedScene =
+            matchedBattleScene ??
+            (arenaDef ? activeMod.scenes.find((s) => s.id === arenaDef.sceneId) : undefined);
           const charSet = new Set(activeMod.characters.map((c) => c.id));
           const fallbackCid = activeMod.characters[1]?.id ?? activeMod.characters[0]?.id ?? '1';
           const enemies = (cfg.enemies ?? [])
@@ -1674,11 +1706,19 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             .filter((e) => e.characterId);
           const dynBattle: BattleDef = {
             id: '9999',
-            name: arenaDef?.name ?? '随机江湖试炼',
-            sceneId: runtime.sceneId,
-            battleSceneGltfUrl: arenaDef?.battleSceneGltfUrl,
-            battleSceneMetaUrl: arenaDef?.battleSceneMetaUrl,
-            shadowOnlyNodePaths: arenaDef?.shadowOnlyNodePaths,
+            name: arenaDef?.name ?? matchedBattleScene?.name ?? '随机江湖试炼',
+            sceneId:
+              matchedBattleScene?.id ??
+              (arenaLinkedScene?.isBattleScene ? arenaLinkedScene.id : runtime.sceneId),
+            battleSceneGltfUrl:
+              arenaDef?.battleSceneGltfUrl ??
+              (matchedBattleScene ? undefined : arenaLinkedScene?.sceneGltfUrl),
+            battleSceneMetaUrl:
+              arenaDef?.battleSceneMetaUrl ??
+              (matchedBattleScene ? undefined : arenaLinkedScene?.sceneMetaUrl),
+            shadowOnlyNodePaths:
+              arenaDef?.shadowOnlyNodePaths ??
+              (matchedBattleScene ? undefined : arenaLinkedScene?.shadowOnlyNodePaths),
             bgmId: String(cfg.music ?? arenaDef?.bgmId ?? 22),
             canRetreat: false,
             maxPartySize: 6,
@@ -3823,8 +3863,12 @@ async function initBattleSession(
     }
   }
 
-  const battleMeta = battleDef.battleSceneMetaUrl
-    ? await fetchSceneMeta(battleDef.battleSceneMetaUrl).catch(() => null)
+  const battleLinkedScene = activeMod.scenes.find((s) => s.id === battleDef.sceneId);
+  const effectiveBattleMetaUrl =
+    battleDef.battleSceneMetaUrl ??
+    (battleLinkedScene?.isBattleScene ? battleLinkedScene.sceneMetaUrl : undefined);
+  const battleMeta = effectiveBattleMetaUrl
+    ? await fetchSceneMeta(effectiveBattleMetaUrl).catch(() => null)
     : null;
   const bState = createBattleState(battleDef, selectedParty, activeMod, battleMeta);
   const sessionId = bState.sessionId ?? ++activeBattleSessionId;
@@ -3851,9 +3895,12 @@ async function initBattleSession(
     battleResultSummary: null,
   });
 
+  const effectiveBattleGltfUrl =
+    battleDef.battleSceneGltfUrl ??
+    (battleLinkedScene?.isBattleScene ? battleLinkedScene.sceneGltfUrl : undefined);
   if (
     typeof window !== 'undefined' &&
-    battleDef.battleSceneGltfUrl &&
+    effectiveBattleGltfUrl &&
     pendingVisualReadyBattleKey !== battleSessionKey
   ) {
     await new Promise<void>((resolve) => {

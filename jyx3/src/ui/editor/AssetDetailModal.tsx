@@ -73,10 +73,9 @@ export interface InspectableAsset {
 }
 
 const CATEGORY_OPTIONS: Array<{ value: ModAssetCategory; label: string }> = [
-  { value: 'prop', label: '3D 场景摆件' },
   { value: 'character', label: '3D 角色模型' },
-  { value: 'chest', label: '3D 宝箱/器物' },
-  { value: 'scene', label: '3D 场景底图' },
+  { value: 'prop', label: '3D 场景模型 / 摆件' },
+  { value: 'chest', label: '3D 宝箱 / 器物' },
   { value: 'portrait', label: '角色立绘' },
   { value: 'icon', label: '道具图标' },
   { value: 'audio', label: '音乐/音效' },
@@ -642,6 +641,9 @@ export const AssetDetailModal: React.FC<{
                         {opt.label}
                       </option>
                     ))}
+                    {categoryInput === 'scene' && (
+                      <option value="scene">3D 场景模型（旧版场景分类）</option>
+                    )}
                   </select>
                 </div>
 

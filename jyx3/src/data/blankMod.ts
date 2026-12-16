@@ -174,7 +174,7 @@ export function createBlankMod(): ModPackage {
       {
         id: 'ev_welcome',
         name: '开场剧情',
-        description: '空白工程默认剧情节点。',
+        description: '空白工程默认事件。',
         nodes: [
           {
             id: 'start',
@@ -186,6 +186,20 @@ export function createBlankMod(): ModPackage {
         ],
       },
     ],
+    luaScripts: {
+      welcome: [
+        '-- 开场示例脚本 (在 NPC / 触发器中绑定为 lua:welcome)',
+        'local visited = GetFlagInt("welcome_done")',
+        'if visited == 0 then',
+        '  Talk(0, "初入江湖，前路漫漫，少侠保重！", "talkname0", 1)',
+        '  SetFlagInt("welcome_done", 1)',
+        'else',
+        '  Talk(0, "少侠可曾准备好闯荡武林？", "talkname0", 1)',
+        'end',
+        'do return end',
+        '',
+      ].join('\n'),
+    },
     battles: [
       {
         id: 'battle_demo',

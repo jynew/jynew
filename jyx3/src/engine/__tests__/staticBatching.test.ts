@@ -236,4 +236,37 @@ describe('Static Scene Batching & Protected Node Isolation', () => {
       sarkSanitizedDup
     );
   });
+
+  it('does not world-merge wind-swaying grass meshes in Pass 2 while still instancing identical ones in Pass 1', () => {
+    const root = new THREE.Group();
+    const windMat = new THREE.MeshBasicMaterial({ color: 0x44aa44 });
+    windMat.userData = { jyx2Converted: 'grass', jyx2WindSway: true };
+
+    // 2 distinct geometries -> eligible for Pass 2 only; must NOT be merged because jyx2WindSway is true
+    const gA = new THREE.PlaneGeometry(1, 1);
+    const gB = new THREE.PlaneGeometry(1.5, 1.2);
+    const mA = new THREE.Mesh(gA, windMat);
+    const mB = new THREE.Mesh(gB, windMat);
+    mA.position.set(1, 10, 1);
+    mB.position.set(3, 10, 2);
+    root.add(mA, mB);
+
+    // 4 identical geometries -> eligible for Pass 1 InstancedMesh (preserves per-instance pivot)
+    const sharedGrassGeo = new THREE.PlaneGeometry(1, 1);
+    const instMeshes: THREE.Mesh[] = [];
+    for (let i = 0; i < 4; i++) {
+      const m = new THREE.Mesh(sharedGrassGeo, windMat);
+      m.position.set(i * 2, 10, 5);
+      root.add(m);
+      instMeshes.push(m);
+    }
+
+    const batchParent = new THREE.Group();
+    const res = optimizeStaticSceneBatches(root, new Set(), batchParent, 36);
+    expect(res.mergedCount).toBe(0);
+    expect(res.instancedCount).toBe(4);
+    expect(mA.visible).toBe(true);
+    expect(mB.visible).toBe(true);
+    for (const im of instMeshes) expect(im.visible).toBe(false);
+  });
 });

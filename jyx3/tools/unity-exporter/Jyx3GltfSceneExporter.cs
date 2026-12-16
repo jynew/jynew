@@ -803,6 +803,16 @@ public static class Jyx3GltfSceneExporter
                 if (mat.HasProperty("_ASEOutlineWidth")) extrasParts.Add($"\"outlineWidth\":{F(mat.GetFloat("_ASEOutlineWidth"))}");
                 if (mat.HasProperty("_ASEOutlineColor")) extrasParts.Add($"\"outlineColor\":{ColorJson(mat.GetColor("_ASEOutlineColor"))}");
             }
+            else if (jyx2Shader == "grass")
+            {
+                float wind = mat.HasProperty("_GlobalWind") ? mat.GetFloat("_GlobalWind") : 0f;
+                if (mat.HasProperty("_OffsetScale"))
+                {
+                    var off = mat.GetVector("_OffsetScale");
+                    if (Mathf.Abs(off.x) + Mathf.Abs(off.y) + Mathf.Abs(off.z) < 0.0001f) wind = 0f;
+                }
+                extrasParts.Add($"\"windStrength\":{F(wind)}");
+            }
 
             bool hasDissolve = mat.IsKeywordEnabled("_DISSOLVE_ON") ||
                                (mat.HasProperty("_DissolveOn") && mat.GetFloat("_DissolveOn") > 0.5f);

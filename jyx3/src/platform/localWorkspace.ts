@@ -1,3 +1,4 @@
+import { normalizeBattleScenesInMod } from '../core/mod/normalizeBattleScenes';
 import {
   deserializeProjectFilesToMod,
   inferAssetFormatFromPath,
@@ -786,7 +787,7 @@ export async function listDefaultWorkspaceProjects(): Promise<ModCatalogEntry[]>
   for (const p of recentPaths) {
     const pKey = normalizeProjectPathKey(p);
     if (seenPaths.has(pKey) || hiddenKeys.has(pKey)) continue;
-    const opened = await openLocalProjectFromPath(p, { recordRecent: false });
+    const opened = await openLocalProjectFromPath(p, { recordRecent: false, optional: true });
     if (opened.ok && opened.mod && opened.binding?.backend === 'disk-path') {
       const resolvedKey = normalizeProjectPathKey(opened.binding.projectPath);
       if (hiddenKeys.has(resolvedKey) || seenPaths.has(resolvedKey)) continue;
@@ -919,8 +920,10 @@ export async function createLocalModProject(
   mod?: ModPackage;
   error?: string;
 }> {
-  const folderName = sanitizeModId(opts.folderName || mod.meta.id);
-  const files = serializeModToProjectFiles(mod, { clonedFrom: opts.clonedFrom });
+  const normalizedMod = JSON.parse(JSON.stringify(mod)) as ModPackage;
+  normalizeBattleScenesInMod(normalizedMod);
+  const folderName = sanitizeModId(opts.folderName || normalizedMod.meta.id);
+  const files = serializeModToProjectFiles(normalizedMod, { clonedFrom: opts.clonedFrom });
 
   try {
     if (opts.target === 'workspace-disk' || opts.target === 'custom-path') {
@@ -948,11 +951,11 @@ export async function createLocalModProject(
         recordRecentLocalProject(res.projectPath);
         return {
           ok: true,
-          mod,
+          mod: normalizedMod,
           binding: {
             backend: 'disk-path',
             projectPath: res.projectPath,
-            modId: mod.meta.id,
+            modId: normalizedMod.meta.id,
             format: 'directory',
             clonedFrom: opts.clonedFrom,
           },
@@ -973,11 +976,11 @@ export async function createLocalModProject(
       recordRecentLocalProject(projectPath);
       return {
         ok: true,
-        mod,
+        mod: normalizedMod,
         binding: {
           backend: 'disk-path',
           projectPath,
-          modId: mod.meta.id,
+          modId: normalizedMod.meta.id,
           format: 'directory',
           clonedFrom: opts.clonedFrom,
         },
@@ -999,16 +1002,16 @@ export async function createLocalModProject(
         }
       }
       await writeFilesToDirHandle(dirHandle, files, true);
-      const handleKey = `proj_${mod.meta.id}_${Date.now().toString(36)}`;
+      const handleKey = `proj_${normalizedMod.meta.id}_${Date.now().toString(36)}`;
       await saveDirectoryHandle(handleKey, dirHandle);
       return {
         ok: true,
-        mod,
+        mod: normalizedMod,
         binding: {
           backend: 'fs-handle',
           handleKey,
           dirName: dirHandle.name,
-          modId: mod.meta.id,
+          modId: normalizedMod.meta.id,
           format: 'directory',
           clonedFrom: opts.clonedFrom,
         },
@@ -1016,18 +1019,18 @@ export async function createLocalModProject(
     }
 
     // browser-idb fallback (or explicit browser library target)
-    await saveStoredMod(mod);
+    await saveStoredMod(normalizedMod);
     await saveLocalProjectMeta({
-      modId: mod.meta.id,
+      modId: normalizedMod.meta.id,
       clonedFrom: opts.clonedFrom,
       updatedAt: new Date().toISOString(),
     });
     return {
       ok: true,
-      mod,
+      mod: normalizedMod,
       binding: {
         backend: 'browser-idb',
-        modId: mod.meta.id,
+        modId: normalizedMod.meta.id,
         format: 'storage',
         clonedFrom: opts.clonedFrom,
       },
@@ -1269,7 +1272,7 @@ export async function openLocalProjectFromPicker(): Promise<{
 
 export async function openLocalProjectFromPath(
   projectPath: string,
-  opts: { recordRecent?: boolean } = {}
+  opts: { recordRecent?: boolean; optional?: boolean } = {}
 ): Promise<{
   ok: boolean;
   mod?: ModPackage;
@@ -1290,13 +1293,18 @@ export async function openLocalProjectFromPath(
     if (cap.runtimeKind === 'vite-dev') {
       const res = await fetchFsBridge<{
         ok: boolean;
-        projectPath: string;
-        format: 'directory' | 'single-file';
-        files: Record<string, string>;
+        missing?: boolean;
+        error?: string;
+        projectPath?: string;
+        format?: 'directory' | 'single-file';
+        files?: Record<string, string>;
         discoveredAssets?: Array<{ path: string; sizeBytes: number }>;
-      }>('/read-project', 'POST', { projectPath: clean });
+      }>('/read-project', 'POST', { projectPath: clean, optional: Boolean(opts.optional) });
+      if (!res.ok || !res.files || !res.projectPath) {
+        return { ok: false, error: res.error || `路径不存在: ${clean}` };
+      }
       files = res.files;
-      format = res.format;
+      format = res.format ?? 'directory';
       resolvedPath = res.projectPath;
       discoveredAssets = res.discoveredAssets ?? [];
     } else {

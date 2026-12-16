@@ -1,5 +1,6 @@
 import type * as THREE from 'three';
 import type { GridCoord } from '../../core/battle/battleEngine';
+import type { TerrainBrushMode } from '../../core/editor/terrainBrush';
 import type {
   SceneTheme,
   SkillCategory,
@@ -123,6 +124,7 @@ export interface EditorMarqueeRect {
 }
 
 export type EditorWalkablePaintMode = 'off' | 'walkable' | 'blocked' | 'erase';
+export type EditorTerrainBrushMode = TerrainBrushMode;
 
 export interface EditorBatchTransformItem {
   target: SelectedEditorTarget;
@@ -163,6 +165,7 @@ export interface WuxiaEngineCallbacks {
   onEditorCancelPlace?: () => void;
   onEditorPaintCell?: (coord: GridCoord) => void;
   onEditorPaintWalkable?: (pos: { x: number; y: number; z: number }) => void;
+  onEditorPaintTerrain?: (pos: { x: number; y: number; z: number }, phase: 'start' | 'move') => void;
   onEditorModelError?: (entityKey: string, url: string, message: string) => void;
   onScreenLabels?: (labels: ScreenLabelItem[]) => void;
   onSceneLoading?: (loading: boolean, sceneName?: string) => void;

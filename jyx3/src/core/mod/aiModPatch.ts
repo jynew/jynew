@@ -634,8 +634,9 @@ export function buildAiPromptPackage(
     '',
     '关键约束：',
     '1. 所有引用 ID（characterId, itemId, teachesSkillId, battleId, shopId, eventId, targetSceneId）必须在本补丁内新增或已存在于上下文索引中。',
-    '2. EventGraph 必须包含至少 1 个 type="start" 节点，且所有 next / outputs / choices[].nextNodeId 指向同一事件内的有效节点 ID。',
-    '3. 3D 坐标单位为米，地面通常为 y = 0；场景主题和摆件 kind 必须使用枚举列表中的合法值。',
+    '2. EventGraph 必须包含至少 1 个 type="start" 节点，且所有 next / outputs / choices[].nextNodeId 指向同一事件内的有效节点 ID；也可以通过 setLuaScript 编写 JYX2 兼容 Lua 5.4 脚本并用 lua:<key> 或 lua:<key>:<fn> 绑定。',
+    '3. 3D 坐标为右手系 Y-up（单位：米，地面通常为 y = 0）；场景主题、摆件 kind、SkillDef.coverType（必须大写）必须使用枚举列表中的合法值。',
+    '4. 完整引擎文档与 Lua API 源码参考：https://github.com/jynew/jynew （完整离线说明已随工程生成至 AGENTS.md）。',
   ].join('\n');
 
   const scopeExtra =

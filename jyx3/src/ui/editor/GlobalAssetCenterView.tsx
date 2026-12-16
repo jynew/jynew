@@ -154,7 +154,7 @@ export const GlobalAssetCenterView: React.FC = () => {
                 {dirty && <span className="text-[11px] text-amber-400">● 未保存</span>}
               </div>
               <div className="text-[10px] text-stone-400">
-                一站式预览与管理全部内置资产及本地导入资产（3D 模型 / 场景 / 战斗特效 / 立绘 / 图标 / 音频）
+                一站式预览与管理全部内置资产及本地导入资产（3D 角色 / 3D 场景模型 / 战斗特效 / 立绘 / 图标 / 音频）
               </div>
             </div>
           </div>

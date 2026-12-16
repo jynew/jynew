@@ -1,4 +1,13 @@
 import { create } from 'zustand';
+import {
+  applyTerrainBrushStroke,
+  createDefaultTerrainEdits,
+  hasAnyTerrainEdits,
+  sampleTerrainHeightDelta,
+  type TerrainBrushMode,
+} from '../core/editor/terrainBrush';
+import { sortLuaScriptKeys } from '../core/events/luaHighlight';
+import { normalizeBattleScenesInMod } from '../core/mod/normalizeBattleScenes';
 import { validateMod, type ModValidationResult } from '../core/mod/validateMod';
 import {
   DEFAULT_BUILTIN_COLLECTION,
@@ -15,6 +24,9 @@ import {
   type SceneNodeOverride,
   type ShopDef,
   type SkillDef,
+  type TerrainBounds,
+  type TerrainEditConfig,
+  type TerrainPaintLayerId,
 } from '../core/schema/modSchema';
 import { createBlankMod } from '../data/blankMod';
 import type {
@@ -26,6 +38,7 @@ import type { LocalProjectBinding } from '../platform/localWorkspace';
 
 export type EditorTab =
   | 'scene'
+  | 'battlefield'
   | 'assets'
   | 'events'
   | 'characters'
@@ -33,8 +46,9 @@ export type EditorTab =
   | 'items'
   | 'battles'
   | 'shops'
-  | 'ai'
   | 'meta';
+
+export type BattlefieldTargetMode = 'battle' | 'scene';
 
 export type GizmoMode = 'translate' | 'rotate' | 'scale';
 export type GridPaintTool = 'off' | GridCellType;
@@ -92,31 +106,42 @@ interface EditorStoreState {
   walkableBrushRadius: number;
   showWalkableOverlay: boolean;
   showColliders: boolean;
+  terrainBrushMode: TerrainBrushMode;
+  terrainBrushRadius: number;
+  terrainBrushStrength: number;
+  terrainBrushLayer: TerrainPaintLayerId;
+  terrainFlattenTarget: number | null;
   placementTool: EditorPlacementTool | null;
   continuousPlace: boolean;
 
   selectedEventId: string;
   selectedNodeId: string | null;
   eventViewMode: 'graph' | 'json';
+  selectedLuaScriptKey: string;
 
   selectedCharacterId: string;
   selectedSkillId: string;
   selectedItemId: string;
   selectedBattleId: string;
   selectedShopId: string;
+  battlefieldTargetMode: BattlefieldTargetMode;
 
   loadModIntoEditor: (mod: ModPackage) => void;
   loadProjectIntoEditor: (mod: ModPackage, binding: LocalProjectBinding | null) => void;
   setActiveProjectBinding: (binding: LocalProjectBinding | null) => void;
   resetToSampleMod: () => void;
-  mutateMod: (updater: (draft: ModPackage) => void, recordHistory?: boolean) => void;
+  mutateMod: (
+    updater: (draft: ModPackage) => void,
+    recordHistory?: boolean,
+    coalesceKey?: string
+  ) => void;
   applyModReplacement: (
     nextMod: ModPackage,
     recordHistory?: boolean,
     focus?: { sceneId?: string; eventId?: string }
   ) => void;
-  undo: () => void;
-  redo: () => void;
+  undo: () => boolean;
+  redo: () => boolean;
   markSaved: () => void;
   markReloaded: () => void;
 
@@ -133,6 +158,10 @@ interface EditorStoreState {
   setWalkableBrushRadius: (radius: number) => void;
   setShowWalkableOverlay: (show: boolean) => void;
   setShowColliders: (show: boolean) => void;
+  setTerrainBrushMode: (mode: TerrainBrushMode) => void;
+  setTerrainBrushRadius: (radius: number) => void;
+  setTerrainBrushStrength: (strength: number) => void;
+  setTerrainBrushLayer: (layer: TerrainPaintLayerId) => void;
   setPlacementTool: (tool: EditorPlacementTool | null) => void;
   setPlacePropKind: (kind: PropKind | null) => void;
   setContinuousPlace: (enabled: boolean) => void;
@@ -140,12 +169,14 @@ interface EditorStoreState {
   setSelectedEventId: (id: string) => void;
   setSelectedNodeId: (id: string | null) => void;
   setEventViewMode: (mode: 'graph' | 'json') => void;
+  setSelectedLuaScriptKey: (key: string) => void;
 
   setSelectedCharacterId: (id: string) => void;
   setSelectedSkillId: (id: string) => void;
   setSelectedItemId: (id: string) => void;
   setSelectedBattleId: (id: string) => void;
   setSelectedShopId: (id: string) => void;
+  setBattlefieldTargetMode: (mode: BattlefieldTargetMode) => void;
 
   beginTransformDrag: () => void;
   endTransformDrag: () => void;
@@ -183,7 +214,25 @@ interface EditorStoreState {
   ) => void;
   clearWalkableEdits: () => void;
   setWalkableAutoObstacles: (enabled: boolean) => void;
+  paintTerrainAt: (
+    pos: { x: number; y: number; z: number },
+    phase: 'start' | 'move',
+    terrainBounds?: TerrainBounds | null,
+    opts?: {
+      mode?: Exclude<TerrainBrushMode, 'off'>;
+      radius?: number;
+      strength?: number;
+      layer?: TerrainPaintLayerId;
+    }
+  ) => TerrainEditConfig | null;
+  setTerrainTileRepeat: (repeat: number) => void;
+  clearTerrainHeightEdits: () => void;
+  clearTerrainPaintEdits: () => void;
+  clearAllTerrainEdits: () => void;
   createNewScene: () => void;
+  createNewBattleScene: () => string;
+  promoteBattleArenaToScene: (battleId: string) => string | null;
+  extractBattleScenesFromBattles: () => number;
   duplicateScene: (sceneId: string) => void;
   deleteScene: (sceneId: string) => void;
   placeEntityAt: (pos: { x: number; y: number; z: number }, rotY?: number) => void;
@@ -206,7 +255,13 @@ interface EditorStoreState {
   addPortalToScene: (targetSceneId: string, pos: { x: number; y: number; z: number }) => void;
   addTriggerToScene: (eventId: string, pos: { x: number; y: number; z: number }) => void;
   createQuickDialogueEventForNpc: (npcId: string) => string | null;
+  createQuickLuaScriptForNpc: (npcId: string) => string | null;
   paintBattleCell: (col: number, row: number) => void;
+  paintBattleGridCell: (
+    target: { kind: 'scene'; sceneId: string } | { kind: 'battle'; battleId: string },
+    col: number,
+    row: number
+  ) => void;
   registerModelAssets: (entries: ModAssetEntry[]) => void;
   updateModAsset: (
     relPath: string,
@@ -233,9 +288,11 @@ function makeEntityId(prefix: string): string {
 }
 
 function initialIds(mod: ModPackage) {
+  const luaKeys = sortLuaScriptKeys(Object.keys(mod.luaScripts ?? {}));
   return {
     selectedSceneId: mod.startSceneId || mod.scenes[0]?.id || '',
     selectedEventId: mod.events[0]?.id || '',
+    selectedLuaScriptKey: luaKeys[0] || '',
     selectedCharacterId: mod.characters[0]?.id || '',
     selectedSkillId: mod.skills[0]?.id || '',
     selectedItemId: mod.items[0]?.id || '',
@@ -244,8 +301,76 @@ function initialIds(mod: ModPackage) {
   };
 }
 
+const MAX_UNDO_HISTORY = 100;
+const COALESCE_WINDOW_MS = 650;
+
+function clampSelectionsAfterHistoryStep(
+  mod: ModPackage,
+  s: Pick<
+    EditorStoreState,
+    | 'selectedSceneId'
+    | 'selectedEventId'
+    | 'selectedLuaScriptKey'
+    | 'selectedCharacterId'
+    | 'selectedSkillId'
+    | 'selectedItemId'
+    | 'selectedBattleId'
+    | 'selectedShopId'
+    | 'selectedTargets'
+  >
+) {
+  const selectedSceneId = mod.scenes.some((x) => x.id === s.selectedSceneId)
+    ? s.selectedSceneId
+    : mod.startSceneId || mod.scenes[0]?.id || '';
+  const activeScene = mod.scenes.find((x) => x.id === selectedSceneId);
+  const validTargets = activeScene
+    ? s.selectedTargets.filter((t) => {
+        if (t.kind === 'spawn' || t.kind === 'sceneNode') return true;
+        if (t.kind === 'prop') return activeScene.props.some((p) => p.id === t.id);
+        if (t.kind === 'npc') return activeScene.npcs.some((n) => n.id === t.id);
+        if (t.kind === 'chest') return activeScene.chests.some((c) => c.id === t.id);
+        if (t.kind === 'portal') return activeScene.portals.some((p) => p.id === t.id);
+        if (t.kind === 'trigger') return activeScene.triggers.some((tr) => tr.id === t.id);
+        return false;
+      })
+    : [];
+  const luaKeys = sortLuaScriptKeys(Object.keys(mod.luaScripts ?? {}));
+  const selectedLuaScriptKey =
+    s.selectedLuaScriptKey &&
+    mod.luaScripts &&
+    Object.prototype.hasOwnProperty.call(mod.luaScripts, s.selectedLuaScriptKey)
+      ? s.selectedLuaScriptKey
+      : luaKeys[0] || '';
+  return {
+    selectedSceneId,
+    selectedTarget: validTargets.length > 0 ? validTargets[validTargets.length - 1] : null,
+    selectedTargets: validTargets,
+    selectedEventId: mod.events.some((x) => x.id === s.selectedEventId)
+      ? s.selectedEventId
+      : mod.events[0]?.id || '',
+    selectedLuaScriptKey,
+    selectedCharacterId: mod.characters.some((x) => x.id === s.selectedCharacterId)
+      ? s.selectedCharacterId
+      : mod.characters[0]?.id || '',
+    selectedSkillId: mod.skills.some((x) => x.id === s.selectedSkillId)
+      ? s.selectedSkillId
+      : mod.skills[0]?.id || '',
+    selectedItemId: mod.items.some((x) => x.id === s.selectedItemId)
+      ? s.selectedItemId
+      : mod.items[0]?.id || '',
+    selectedBattleId: mod.battles.some((x) => x.id === s.selectedBattleId)
+      ? s.selectedBattleId
+      : mod.battles[0]?.id || '',
+    selectedShopId: mod.shops.some((x) => x.id === s.selectedShopId)
+      ? s.selectedShopId
+      : mod.shops[0]?.id || '',
+  };
+}
+
 export const useEditorStore = create<EditorStoreState>((set, get) => {
   const initMod = createBlankMod();
+  let lastCoalesceKey: string | null = null;
+  let lastCoalesceAt = 0;
   return {
     mod: initMod,
     activeProject: null,
@@ -267,11 +392,17 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
     walkableBrushRadius: 1.2,
     showWalkableOverlay: false,
     showColliders: false,
+    terrainBrushMode: 'off',
+    terrainBrushRadius: 4.0,
+    terrainBrushStrength: 0.55,
+    terrainBrushLayer: 'dirt',
+    terrainFlattenTarget: null,
     placementTool: null,
     continuousPlace: false,
 
     selectedNodeId: null,
     eventViewMode: 'graph',
+    battlefieldTargetMode: 'battle',
 
     loadModIntoEditor: (mod) => {
       get().loadProjectIntoEditor(mod, null);
@@ -279,6 +410,9 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
 
     loadProjectIntoEditor: (mod, binding) => {
       const cloned = deepClone(mod);
+      normalizeBattleScenesInMod(cloned);
+      lastCoalesceKey = null;
+      lastCoalesceAt = 0;
       set({
         mod: cloned,
         activeProject: binding,
@@ -295,6 +429,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         placementTool: null,
         paintTool: 'off',
         walkablePaintTool: 'off',
+        terrainBrushMode: 'off',
+        terrainFlattenTarget: null,
         ...initialIds(cloned),
       });
     },
@@ -305,16 +441,34 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       get().loadProjectIntoEditor(createBlankMod(), null);
     },
 
-    mutateMod: (updater, recordHistory = true) => {
+    mutateMod: (updater, recordHistory = true, coalesceKey) => {
       const prev = get().mod;
-      const next = deepClone(prev);
+      const prevJson = JSON.stringify(prev);
+      const next = JSON.parse(prevJson) as ModPackage;
       updater(next);
+      const nextJson = JSON.stringify(next);
+      if (nextJson === prevJson) return;
       const validation = validateMod(next);
+      const now = Date.now();
+      const canCoalesce = Boolean(
+        recordHistory &&
+          coalesceKey &&
+          coalesceKey === lastCoalesceKey &&
+          now - lastCoalesceAt < COALESCE_WINDOW_MS &&
+          get().history.length > 0
+      );
+      if (recordHistory) {
+        lastCoalesceKey = coalesceKey ?? null;
+        lastCoalesceAt = now;
+      }
       set((s) => ({
         mod: next,
         dirty: true,
         validation,
-        history: recordHistory ? [...s.history.slice(-49), prev] : s.history,
+        history:
+          recordHistory && !canCoalesce
+            ? [...s.history.slice(-(MAX_UNDO_HISTORY - 1)), prev]
+            : s.history,
         future: recordHistory ? [] : s.future,
       }));
     },
@@ -322,7 +476,10 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
     applyModReplacement: (nextMod, recordHistory = true, focus) => {
       const prev = get().mod;
       const cloned = deepClone(nextMod);
+      normalizeBattleScenesInMod(cloned);
       const validation = validateMod(cloned);
+      lastCoalesceKey = null;
+      lastCoalesceAt = 0;
       set((s) => {
         const nextSceneId =
           focus?.sceneId && cloned.scenes.some((sc) => sc.id === focus.sceneId)
@@ -336,14 +493,24 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
             : cloned.events.some((ev) => ev.id === s.selectedEventId)
               ? s.selectedEventId
               : cloned.events[0]?.id || '';
+        const nextLuaKeys = sortLuaScriptKeys(Object.keys(cloned.luaScripts ?? {}));
+        const nextLuaKey =
+          s.selectedLuaScriptKey &&
+          cloned.luaScripts &&
+          Object.prototype.hasOwnProperty.call(cloned.luaScripts, s.selectedLuaScriptKey)
+            ? s.selectedLuaScriptKey
+            : nextLuaKeys[0] || '';
         return {
           mod: cloned,
           dirty: recordHistory ? true : false,
           validation,
-          history: recordHistory ? [...s.history.slice(-49), prev] : s.history,
+          history: recordHistory
+            ? [...s.history.slice(-(MAX_UNDO_HISTORY - 1)), prev]
+            : s.history,
           future: recordHistory ? [] : s.future,
           selectedSceneId: nextSceneId,
           selectedEventId: nextEventId,
+          selectedLuaScriptKey: nextLuaKey,
           selectedTarget: null,
           selectedTargets: [],
           selectedNodeId: null,
@@ -352,29 +519,37 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
     },
 
     undo: () => {
-      const { history, mod, future } = get();
-      if (history.length === 0) return;
-      const previous = history[history.length - 1];
+      const s = get();
+      if (s.history.length === 0) return false;
+      const previous = s.history[s.history.length - 1];
+      lastCoalesceKey = null;
+      lastCoalesceAt = 0;
       set({
         mod: previous,
-        history: history.slice(0, -1),
-        future: [mod, ...future.slice(0, 49)],
+        history: s.history.slice(0, -1),
+        future: [s.mod, ...s.future.slice(0, MAX_UNDO_HISTORY - 1)],
         validation: validateMod(previous),
         dirty: true,
+        ...clampSelectionsAfterHistoryStep(previous, s),
       });
+      return true;
     },
 
     redo: () => {
-      const { future, mod, history } = get();
-      if (future.length === 0) return;
-      const next = future[0];
+      const s = get();
+      if (s.future.length === 0) return false;
+      const next = s.future[0];
+      lastCoalesceKey = null;
+      lastCoalesceAt = 0;
       set({
         mod: next,
-        history: [...history, mod],
-        future: future.slice(1),
+        history: [...s.history.slice(-(MAX_UNDO_HISTORY - 1)), s.mod],
+        future: s.future.slice(1),
         validation: validateMod(next),
         dirty: true,
+        ...clampSelectionsAfterHistoryStep(next, s),
       });
+      return true;
     },
 
     markSaved: () => set({ dirty: false, lastSavedAt: new Date().toISOString() }),
@@ -382,7 +557,12 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
 
     setActiveTab: (activeTab) => set({ activeTab }),
     setSelectedSceneId: (selectedSceneId) =>
-      set({ selectedSceneId, selectedTarget: null, selectedTargets: [] }),
+      set({
+        selectedSceneId,
+        selectedTarget: null,
+        selectedTargets: [],
+        terrainFlattenTarget: null,
+      }),
     setSelectedTarget: (selectedTarget) =>
       set({
         selectedTarget,
@@ -420,12 +600,14 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       set({
         paintTool,
         walkablePaintTool: paintTool !== 'off' ? 'off' : get().walkablePaintTool,
+        terrainBrushMode: paintTool !== 'off' ? 'off' : get().terrainBrushMode,
         placementTool: paintTool !== 'off' ? null : get().placementTool,
       }),
     setWalkablePaintTool: (walkablePaintTool) =>
       set((s) => ({
         walkablePaintTool,
         paintTool: walkablePaintTool !== 'off' ? 'off' : s.paintTool,
+        terrainBrushMode: walkablePaintTool !== 'off' ? 'off' : s.terrainBrushMode,
         placementTool: walkablePaintTool !== 'off' ? null : s.placementTool,
         showWalkableOverlay: walkablePaintTool !== 'off' ? true : s.showWalkableOverlay,
         showColliders: walkablePaintTool !== 'off' ? true : s.showColliders,
@@ -434,11 +616,25 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       set({ walkableBrushRadius: Math.max(0.5, Math.min(8, walkableBrushRadius)) }),
     setShowWalkableOverlay: (showWalkableOverlay) => set({ showWalkableOverlay }),
     setShowColliders: (showColliders) => set({ showColliders }),
+    setTerrainBrushMode: (terrainBrushMode) =>
+      set((s) => ({
+        terrainBrushMode,
+        terrainFlattenTarget: null,
+        paintTool: terrainBrushMode !== 'off' ? 'off' : s.paintTool,
+        walkablePaintTool: terrainBrushMode !== 'off' ? 'off' : s.walkablePaintTool,
+        placementTool: terrainBrushMode !== 'off' ? null : s.placementTool,
+      })),
+    setTerrainBrushRadius: (terrainBrushRadius) =>
+      set({ terrainBrushRadius: Math.max(0.8, Math.min(18, terrainBrushRadius)) }),
+    setTerrainBrushStrength: (terrainBrushStrength) =>
+      set({ terrainBrushStrength: Math.max(0.1, Math.min(1.0, terrainBrushStrength)) }),
+    setTerrainBrushLayer: (terrainBrushLayer) => set({ terrainBrushLayer }),
     setPlacementTool: (placementTool) =>
       set({
         placementTool,
         paintTool: placementTool ? 'off' : get().paintTool,
         walkablePaintTool: placementTool ? 'off' : get().walkablePaintTool,
+        terrainBrushMode: placementTool ? 'off' : get().terrainBrushMode,
       }),
     setPlacePropKind: (kind) =>
       get().setPlacementTool(kind ? { kind: 'prop', propKind: kind } : null),
@@ -448,30 +644,40 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       set({ selectedEventId, selectedNodeId: null }),
     setSelectedNodeId: (selectedNodeId) => set({ selectedNodeId }),
     setEventViewMode: (eventViewMode) => set({ eventViewMode }),
+    setSelectedLuaScriptKey: (selectedLuaScriptKey) => set({ selectedLuaScriptKey }),
 
     setSelectedCharacterId: (selectedCharacterId) => set({ selectedCharacterId }),
     setSelectedSkillId: (selectedSkillId) => set({ selectedSkillId }),
     setSelectedItemId: (selectedItemId) => set({ selectedItemId }),
     setSelectedBattleId: (selectedBattleId) => set({ selectedBattleId }),
     setSelectedShopId: (selectedShopId) => set({ selectedShopId }),
+    setBattlefieldTargetMode: (battlefieldTargetMode) => set({ battlefieldTargetMode }),
 
     beginTransformDrag: () => {
+      lastCoalesceKey = null;
+      lastCoalesceAt = 0;
       set({ transformDragStartMod: deepClone(get().mod) });
     },
 
     endTransformDrag: () => {
       const { transformDragStartMod, mod, history } = get();
-      if (!transformDragStartMod) return;
+      if (!transformDragStartMod) {
+        set({ terrainFlattenTarget: null });
+        return;
+      }
       const before = JSON.stringify(transformDragStartMod);
       const after = JSON.stringify(mod);
+      lastCoalesceKey = null;
+      lastCoalesceAt = 0;
       if (before !== after) {
         set({
-          history: [...history.slice(-49), transformDragStartMod],
+          history: [...history.slice(-(MAX_UNDO_HISTORY - 1)), transformDragStartMod],
           future: [],
           transformDragStartMod: null,
+          terrainFlattenTarget: null,
         });
       } else {
-        set({ transformDragStartMod: null });
+        set({ transformDragStartMod: null, terrainFlattenTarget: null });
       }
     },
 
@@ -865,6 +1071,138 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       });
     },
 
+    paintTerrainAt: (pos, phase, terrainBounds, opts) => {
+      const state = get();
+      const mode =
+        opts?.mode ?? (state.terrainBrushMode !== 'off' ? state.terrainBrushMode : null);
+      if (!mode) return null;
+      const radius = opts?.radius ?? state.terrainBrushRadius;
+      const strength = opts?.strength ?? state.terrainBrushStrength;
+      const layer = opts?.layer ?? state.terrainBrushLayer;
+      const sceneId = state.selectedSceneId;
+
+      const curScene = state.mod.scenes.find((s) => s.id === sceneId);
+      if (!curScene) return null;
+
+      const fallbackHalf = (curScene.groundSize || 64) * 0.5;
+      const effectiveBounds: TerrainBounds = curScene.terrainEdits?.bounds ??
+        terrainBounds ?? {
+          minX: -fallbackHalf,
+          maxX: fallbackHalf,
+          minZ: -fallbackHalf,
+          maxZ: fallbackHalf,
+        };
+
+      let flattenTargetDelta = state.terrainFlattenTarget ?? undefined;
+      if (mode === 'flatten' && phase === 'start') {
+        const previewEdits =
+          curScene.terrainEdits ?? createDefaultTerrainEdits(effectiveBounds, 64);
+        flattenTargetDelta = sampleTerrainHeightDelta(previewEdits, pos.x, pos.z);
+        set({ terrainFlattenTarget: flattenTargetDelta });
+      }
+
+      let resultingEdits: TerrainEditConfig | null = curScene.terrainEdits ?? null;
+      state.mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        if (!scene) return;
+        const edits: TerrainEditConfig = scene.terrainEdits
+          ? {
+              gridSize: scene.terrainEdits.gridSize ?? 64,
+              bounds: scene.terrainEdits.bounds ?? effectiveBounds,
+              heightDeltas: { ...(scene.terrainEdits.heightDeltas ?? {}) },
+              splatWeights: Object.fromEntries(
+                Object.entries(scene.terrainEdits.splatWeights ?? {}).map(([k, v]) => [
+                  k,
+                  { ...v },
+                ])
+              ),
+              tileRepeat: scene.terrainEdits.tileRepeat ?? 10,
+            }
+          : createDefaultTerrainEdits(effectiveBounds, 64);
+
+        const res = applyTerrainBrushStroke(edits, {
+          mode,
+          worldX: pos.x,
+          worldZ: pos.z,
+          radius,
+          strength,
+          layer,
+          flattenTargetDelta,
+        });
+        if (res.changed || !scene.terrainEdits) {
+          if (hasAnyTerrainEdits(edits)) {
+            scene.terrainEdits = edits;
+            resultingEdits = edits;
+          } else {
+            delete scene.terrainEdits;
+            resultingEdits = null;
+          }
+        }
+      }, false);
+
+      return resultingEdits;
+    },
+
+    setTerrainTileRepeat: (repeat) => {
+      const clamped = Math.max(2, Math.min(48, Math.round(repeat)));
+      const sceneId = get().selectedSceneId;
+      get().mutateMod(
+        (draft) => {
+          const scene = draft.scenes.find((s) => s.id === sceneId);
+          if (!scene || !scene.terrainEdits) return;
+          scene.terrainEdits = {
+            ...scene.terrainEdits,
+            tileRepeat: clamped,
+          };
+        },
+        true,
+        `terrain-tile-repeat:${sceneId}`
+      );
+    },
+
+    clearTerrainHeightEdits: () => {
+      const sceneId = get().selectedSceneId;
+      get().mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        if (!scene?.terrainEdits) return;
+        const next: TerrainEditConfig = {
+          ...scene.terrainEdits,
+          heightDeltas: {},
+        };
+        if (hasAnyTerrainEdits(next)) {
+          scene.terrainEdits = next;
+        } else {
+          delete scene.terrainEdits;
+        }
+      });
+    },
+
+    clearTerrainPaintEdits: () => {
+      const sceneId = get().selectedSceneId;
+      get().mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        if (!scene?.terrainEdits) return;
+        const next: TerrainEditConfig = {
+          ...scene.terrainEdits,
+          splatWeights: {},
+        };
+        if (hasAnyTerrainEdits(next)) {
+          scene.terrainEdits = next;
+        } else {
+          delete scene.terrainEdits;
+        }
+      });
+    },
+
+    clearAllTerrainEdits: () => {
+      const sceneId = get().selectedSceneId;
+      get().mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        if (!scene?.terrainEdits) return;
+        delete scene.terrainEdits;
+      });
+    },
+
     createNewScene: () => {
       const id = makeEntityId('scene');
       get().mutateMod((draft) => {
@@ -896,6 +1234,156 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         draft.scenes.push(scene);
       });
       set({ selectedSceneId: id, selectedTarget: null, selectedTargets: [] });
+    },
+
+    createNewBattleScene: () => {
+      const id = makeEntityId('battle_scene');
+      get().mutateMod((draft) => {
+        const battleCount = draft.scenes.filter((s) => s.isBattleScene).length;
+        const cells: SceneDef['battleGrid']['cells'] = {};
+        for (const r of [3, 4, 5, 6]) {
+          cells[`1,${r}`] = 'player_spawn';
+          cells[`10,${r}`] = 'enemy_spawn';
+        }
+        cells['2,4'] = 'player_spawn';
+        cells['2,5'] = 'player_spawn';
+        cells['9,4'] = 'enemy_spawn';
+        cells['9,5'] = 'enemy_spawn';
+        const scene: SceneDef = {
+          id,
+          name: `战斗场景 ${battleCount + 1}`,
+          subtitle: '3D 战棋战斗场景',
+          isWorldMap: false,
+          isBattleScene: true,
+          theme: 'altar',
+          groundSize: 56,
+          bgmId: '5',
+          ambientColor: '#c9bba8',
+          fogColor: '#1f232b',
+          spawnPoint: { x: 0, y: 0, z: 0, rotY: 0 },
+          props: [],
+          npcs: [],
+          chests: [],
+          portals: [],
+          triggers: [],
+          battleGrid: {
+            cols: 12,
+            rows: 10,
+            cellSize: 2.2,
+            originX: -12.1,
+            originZ: -9.9,
+            cells,
+          },
+        };
+        draft.scenes.push(scene);
+      });
+      set({ selectedSceneId: id, selectedTarget: null, selectedTargets: [] });
+      return id;
+    },
+
+    promoteBattleArenaToScene: (battleId) => {
+      const state = get();
+      const battle = state.mod.battles.find((b) => b.id === battleId);
+      if (!battle) return null;
+      const linked = state.mod.scenes.find((s) => s.id === battle.sceneId);
+      if (linked?.isBattleScene && (!battle.battleSceneGltfUrl || linked.sceneGltfUrl === battle.battleSceneGltfUrl)) {
+        set({ selectedSceneId: linked.id, selectedTarget: null, selectedTargets: [] });
+        return linked.id;
+      }
+
+      const arenaUrl = battle.battleSceneGltfUrl?.trim();
+      if (arenaUrl) {
+        const existingArena = state.mod.scenes.find(
+          (s) => s.isBattleScene && s.sceneGltfUrl === arenaUrl
+        );
+        if (existingArena) {
+          get().mutateMod((draft) => {
+            const b = draft.battles.find((x) => x.id === battleId);
+            if (b) {
+              b.sceneId = existingArena.id;
+              delete b.battleSceneGltfUrl;
+              delete b.battleSceneMetaUrl;
+              delete b.shadowOnlyNodePaths;
+            }
+          });
+          set({ selectedSceneId: existingArena.id, selectedTarget: null, selectedTargets: [] });
+          return existingArena.id;
+        }
+      }
+
+      const stem = arenaUrl
+        ? arenaUrl.split('/').pop()?.replace(/\.(glb|gltf|fbx|obj)$/i, '') || battle.name
+        : battle.name;
+      const safeStem = stem.replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase() || 'arena';
+      let nextId = `battle_${safeStem}`;
+      const usedIds = new Set(state.mod.scenes.map((s) => s.id));
+      let idx = 1;
+      while (usedIds.has(nextId)) {
+        nextId = `battle_${safeStem}_${idx++}`;
+      }
+
+      get().mutateMod((draft) => {
+        const b = draft.battles.find((x) => x.id === battleId);
+        if (!b) return;
+        const baseScene = draft.scenes.find((s) => s.id === b.sceneId) ?? draft.scenes[0];
+        const nextScene: SceneDef = {
+          id: nextId,
+          name: arenaUrl ? `战场·${stem}` : `战场·${b.name}`,
+          subtitle: `由战斗「${b.name}」提取的 3D 战斗场景`,
+          isWorldMap: false,
+          isBattleScene: true,
+          sceneGltfUrl: arenaUrl || baseScene?.sceneGltfUrl,
+          sceneMetaUrl: b.battleSceneMetaUrl || (arenaUrl ? undefined : baseScene?.sceneMetaUrl),
+          shadowOnlyNodePaths: b.shadowOnlyNodePaths ? [...b.shadowOnlyNodePaths] : undefined,
+          theme: baseScene?.theme ?? 'altar',
+          groundSize: baseScene?.groundSize ?? 56,
+          bgmId: b.bgmId || '5',
+          ambientColor: baseScene?.ambientColor ?? '#c9bba8',
+          fogColor: baseScene?.fogColor ?? '#1f232b',
+          spawnPoint: { x: 0, y: 0, z: 0, rotY: 0 },
+          props: [],
+          npcs: [],
+          chests: [],
+          portals: [],
+          triggers: [],
+          battleGrid: deepClone(
+            b.battleGrid ??
+              (b.battleSceneMetaUrl
+                ? {
+                    cols: 12,
+                    rows: 10,
+                    cellSize: 1.5,
+                    originX: -9,
+                    originZ: -7.5,
+                    cells: {},
+                  }
+                : baseScene?.battleGrid ?? {
+                    cols: 12,
+                    rows: 10,
+                    cellSize: 2.2,
+                    originX: -12,
+                    originZ: -10,
+                    cells: {},
+                  })
+          ),
+        };
+        draft.scenes.push(nextScene);
+        b.sceneId = nextId;
+        delete b.battleSceneGltfUrl;
+        delete b.battleSceneMetaUrl;
+        delete b.shadowOnlyNodePaths;
+      });
+      set({ selectedSceneId: nextId, selectedTarget: null, selectedTargets: [] });
+      return nextId;
+    },
+
+    extractBattleScenesFromBattles: () => {
+      let created = 0;
+      get().mutateMod((draft) => {
+        const res = normalizeBattleScenesInMod(draft);
+        created = res.createdCount;
+      });
+      return created;
     },
 
     duplicateScene: (sceneId) => {
@@ -1158,17 +1646,84 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       return evId;
     },
 
+    createQuickLuaScriptForNpc: (npcId) => {
+      const sceneId = get().selectedSceneId;
+      const scene = get().mod.scenes.find((s) => s.id === sceneId);
+      const npc = scene?.npcs.find((n) => n.id === npcId);
+      if (!scene || !npc) return null;
+
+      const ch = get().mod.characters.find((c) => c.id === npc.characterId);
+      const npcName = npc.displayName || ch?.name || '江湖人士';
+      const existing = new Set(Object.keys(get().mod.luaScripts ?? {}));
+      const baseSlug = `npc_${npc.characterId.replace(/[^a-zA-Z0-9_-]/g, '') || 'talk'}`;
+      let scriptKey = baseSlug;
+      let suffix = 1;
+      while (existing.has(scriptKey)) {
+        scriptKey = `${baseSlug}_${suffix++}`;
+      }
+      const eventRef = `lua:${scriptKey}`;
+      const safeSpeakerName = npcName.replace(/["\\]/g, '');
+      const safeSceneName = scene.name.replace(/["\\]/g, '');
+      const code = [
+        `-- 场景「${safeSceneName}」NPC「${safeSpeakerName}」交互脚本`,
+        `Talk(0, "少侠安好，此处乃${safeSceneName}，有何需要${safeSpeakerName}效劳的？", "talkname0", 1)`,
+        'do return end',
+        '',
+      ].join('\n');
+
+      get().mutateMod((draft) => {
+        const targetScene = draft.scenes.find((s) => s.id === sceneId);
+        const targetNpc = targetScene?.npcs.find((n) => n.id === npcId);
+        if (!targetNpc) return;
+        draft.luaScripts = {
+          ...(draft.luaScripts ?? {}),
+          [scriptKey]: code,
+        };
+        targetNpc.eventId = eventRef;
+      });
+      set({ selectedLuaScriptKey: scriptKey });
+      return eventRef;
+    },
+
     paintBattleCell: (col, row) => {
-      const { paintTool, selectedSceneId, mutateMod } = get();
+      const { selectedSceneId } = get();
+      get().paintBattleGridCell({ kind: 'scene', sceneId: selectedSceneId }, col, row);
+    },
+
+    paintBattleGridCell: (target, col, row) => {
+      const { paintTool, mutateMod } = get();
       if (paintTool === 'off') return;
       const key = `${col},${row}`;
       mutateMod((draft) => {
-        const scene = draft.scenes.find((s) => s.id === selectedSceneId);
-        if (!scene) return;
+        if (target.kind === 'scene') {
+          const scene = draft.scenes.find((s) => s.id === target.sceneId);
+          if (!scene) return;
+          if (paintTool === 'walkable') {
+            delete scene.battleGrid.cells[key];
+          } else {
+            scene.battleGrid.cells[key] = paintTool;
+          }
+          return;
+        }
+        const battle = draft.battles.find((b) => b.id === target.battleId);
+        if (!battle) return;
+        if (!battle.battleGrid) {
+          const linked = draft.scenes.find((s) => s.id === battle.sceneId) ?? draft.scenes[0];
+          battle.battleGrid = deepClone(
+            linked?.battleGrid ?? {
+              cols: 12,
+              rows: 10,
+              cellSize: 2.2,
+              originX: -12,
+              originZ: -10,
+              cells: {},
+            }
+          );
+        }
         if (paintTool === 'walkable') {
-          delete scene.battleGrid.cells[key];
+          delete battle.battleGrid.cells[key];
         } else {
-          scene.battleGrid.cells[key] = paintTool;
+          battle.battleGrid.cells[key] = paintTool;
         }
       }, false);
     },

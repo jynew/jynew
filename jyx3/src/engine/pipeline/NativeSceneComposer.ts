@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { hasAnyTerrainEdits } from '../../core/editor/terrainBrush';
 import type { SceneDef } from '../../core/schema/modSchema';
 import {
   disposeObjectSubtree,
@@ -17,7 +18,10 @@ import {
   patchStylizedWuxiaLambert,
 } from './NativeMaterialSystem';
 import {
+  applyTerrainEditsToMesh,
+  attachEditableTerrainOverlay,
   buildSeamlessTerrainSkirt,
+  disposeEditableTerrainOverlay,
   upgradeTerrainMaterial,
 } from './NativeTerrainSystem';
 import {
@@ -307,6 +311,9 @@ export function optimizeStaticSceneBatches(
   const mergeBuckets = new Map<string, THREE.Mesh[]>();
   for (const m of candidates) {
     if (handled.has(m)) continue;
+    // Never bake world transforms into wind-swaying meshes: merging collapses each mesh's
+    // local pivot to world (0,0,0), causing roots at high terrain elevations to float/drift.
+    if ((m.material as THREE.Material).userData?.jyx2WindSway) continue;
     const posAttr = m.geometry.getAttribute('position');
     if (posAttr.count > 12000) continue;
     m.getWorldPosition(wp);
@@ -483,6 +490,7 @@ export async function composeNativeScene(
     }
     if (!opts.isEditor) {
       const protectedSet = collectProtectedNodes(glbRoot, nodesByPath, protectedPaths, gltf.animations);
+      if (terrainMesh) protectedSet.add(terrainMesh);
       optimizeStaticSceneBatches(glbRoot, protectedSet, root, sceneDef.isWorldMap ? 64 : 36);
     }
 
@@ -527,7 +535,7 @@ export async function composeNativeScene(
   } else {
     // Custom MOD scene without an exported Unity GLB: full Three.js Native terrain + skirt + prefabs
     const size = sceneDef.groundSize || 64;
-    const groundGeo = new THREE.PlaneGeometry(size, size, 32, 32);
+    const groundGeo = new THREE.PlaneGeometry(size, size, 64, 64);
     const groundMat = new THREE.MeshLambertMaterial({
       map: getTerrainTexture(sceneDef.theme),
     });
@@ -551,6 +559,13 @@ export async function composeNativeScene(
       root.add(sea);
     } else {
       root.add(buildSeamlessTerrainSkirt(terrainMesh, preset.skirtGroundColor));
+    }
+  }
+
+  if (terrainMesh && (opts.isEditor || hasAnyTerrainEdits(sceneDef.terrainEdits))) {
+    attachEditableTerrainOverlay(terrainMesh);
+    if (hasAnyTerrainEdits(sceneDef.terrainEdits)) {
+      applyTerrainEditsToMesh(terrainMesh, sceneDef.terrainEdits);
     }
   }
 
@@ -579,6 +594,7 @@ export async function composeNativeScene(
       sceneMixer?.stopAllAction();
       matAnims.clear();
       waterSystem.clear();
+      disposeEditableTerrainOverlay(terrainMesh);
       disposeObjectSubtree(root);
     },
   };

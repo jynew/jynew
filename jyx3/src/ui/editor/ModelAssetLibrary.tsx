@@ -50,10 +50,10 @@ import {
 import { Model3DThumbnail, ModelPreviewModal } from './AssetPreviewWidgets';
 
 const CATEGORY_LABELS: Record<ModAssetCategory, string> = {
-  prop: '场景摆件',
-  character: '人物/NPC',
-  chest: '宝箱/器物',
-  scene: '场景实景',
+  prop: '3D 场景模型',
+  character: '3D 角色',
+  chest: '3D 宝箱/器物',
+  scene: '3D 场景模型',
   portrait: '角色立绘',
   icon: '道具图标',
   audio: '音效/乐曲',
@@ -61,11 +61,10 @@ const CATEGORY_LABELS: Record<ModAssetCategory, string> = {
   ui: '界面图片',
 };
 
-const MODEL_CATEGORIES: Array<Extract<ModAssetCategory, 'prop' | 'character' | 'chest' | 'scene'>> = [
+const MODEL_CATEGORIES: Array<Extract<ModAssetCategory, 'prop' | 'character' | 'chest'>> = [
   'prop',
   'character',
   'chest',
-  'scene',
 ];
 
 function formatFileSize(bytes?: number): string {
@@ -292,6 +291,7 @@ export const ModelAssetLibrary: React.FC<{
   const [category, setCategory] = useState<ModAssetCategory>('prop');
   const [uploadCollection, setUploadCollection] = useState<string>(DEFAULT_LOCAL_COLLECTION);
   const [collectionFilter, setCollectionFilter] = useState<string>('ALL');
+  const [modelKindFilter, setModelKindFilter] = useState<'all' | 'character' | 'scene_model'>('all');
   const [draggingOver, setDraggingOver] = useState(false);
   const [importing, setImporting] = useState(false);
   const [remoteUrl, setRemoteUrl] = useState('');
@@ -313,10 +313,15 @@ export const ModelAssetLibrary: React.FC<{
 
   const assets = useMemo(
     () =>
-      collectionFilter === 'ALL'
-        ? allModelAssets
-        : allModelAssets.filter((a) => getLocalAssetCollection(a.collection) === collectionFilter),
-    [allModelAssets, collectionFilter]
+      allModelAssets.filter((a) => {
+        if (collectionFilter !== 'ALL' && getLocalAssetCollection(a.collection) !== collectionFilter) {
+          return false;
+        }
+        if (modelKindFilter === 'character') return a.category === 'character';
+        if (modelKindFilter === 'scene_model') return a.category !== 'character';
+        return true;
+      }),
+    [allModelAssets, collectionFilter, modelKindFilter]
   );
 
   const handleFiles = async (files: File[]) => {
@@ -559,6 +564,29 @@ export const ModelAssetLibrary: React.FC<{
         <div className="flex items-center justify-between text-[11px] font-semibold text-stone-400">
           <span>工程模型库 ({assets.length})</span>
           <span className="text-[10px] text-stone-500">assets/models/</span>
+        </div>
+
+        <div className="flex flex-wrap gap-1 text-[10px]">
+          {(
+            [
+              { id: 'all', label: '全部模型' },
+              { id: 'character', label: '3D 角色' },
+              { id: 'scene_model', label: '3D 场景模型' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setModelKindFilter(tab.id)}
+              className={`rounded-md border px-2 py-0.5 transition ${
+                modelKindFilter === tab.id
+                  ? 'border-amber-500/70 bg-amber-500/20 font-semibold text-amber-200'
+                  : 'border-stone-800 bg-stone-950 text-stone-400 hover:text-stone-200'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
 
         {allCollections.length > 1 && (

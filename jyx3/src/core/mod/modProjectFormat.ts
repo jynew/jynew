@@ -28,6 +28,12 @@ import {
   type ModPackage,
 } from '../schema/modSchema';
 import { ModCloneOriginSchema, type ModCloneOrigin } from '../store/modSourceSchema';
+import {
+  generateProjectAgentsMarkdown as buildFullProjectAgentsMarkdown,
+  JYX3_GITHUB_REPO_URL,
+} from './modAgentsDocs';
+
+export { JYX3_GITHUB_REPO_URL };
 
 export const PROJECT_FORMAT_VERSION = '1.0.0';
 export const MANAGED_PRUNE_PREFIXES = ['scenes/', 'events/', 'scripts/'] as const;
@@ -62,6 +68,7 @@ export type ModManifest = z.infer<typeof ModManifestSchema>;
 
 export interface AiModContextSnapshot {
   schemaVersion: string;
+  engineRepository: string;
   mod: {
     id: string;
     name: string;
@@ -88,9 +95,14 @@ export interface AiModContextSnapshot {
     id: string;
     name: string;
     theme: string;
+    bgmId: string;
     groundSize: number;
     isWorldMap: boolean;
     hasRealGlb: boolean;
+    sceneGltfUrl?: string;
+    sceneMetaUrl?: string;
+    nodeOverrideCount: number;
+    walkableOverrideCount: number;
     spawnPoint: { x: number; y: number; z: number; rotY: number };
     battleGrid: { cols: number; rows: number; cellSize: number; originX: number; originZ: number };
     npcs: Array<{ id: string; characterId: string; displayName?: string; position: { x: number; y: number; z: number }; eventId?: string }>;
@@ -106,6 +118,7 @@ export interface AiModContextSnapshot {
   shops: Array<{ id: string; name: string; keeperName: string; itemCount: number }>;
   events: Array<{ id: string; name: string; nodeCount: number }>;
   luaScriptKeys: string[];
+  assetCollections: string[];
   assets: Array<{ id: string; name: string; path: string; category: string; format: string; collection?: string }>;
 }
 
@@ -296,6 +309,7 @@ function allocateUniqueStem(raw: string, used: Set<string>): string {
 export function buildAiContextSnapshot(mod: ModPackage): AiModContextSnapshot {
   return {
     schemaVersion: mod.schemaVersion,
+    engineRepository: JYX3_GITHUB_REPO_URL,
     mod: {
       id: mod.meta.id,
       name: mod.meta.name,
@@ -322,9 +336,14 @@ export function buildAiContextSnapshot(mod: ModPackage): AiModContextSnapshot {
       id: sc.id,
       name: sc.name,
       theme: sc.theme,
+      bgmId: sc.bgmId,
       groundSize: sc.groundSize,
       isWorldMap: sc.isWorldMap,
       hasRealGlb: Boolean(sc.sceneGltfUrl),
+      ...(sc.sceneGltfUrl ? { sceneGltfUrl: sc.sceneGltfUrl } : {}),
+      ...(sc.sceneMetaUrl ? { sceneMetaUrl: sc.sceneMetaUrl } : {}),
+      nodeOverrideCount: Object.keys(sc.sceneNodeOverrides ?? {}).length,
+      walkableOverrideCount: Object.keys(sc.walkableArea?.cells ?? {}).length,
       spawnPoint: sc.spawnPoint,
       battleGrid: {
         cols: sc.battleGrid.cols,
@@ -400,6 +419,7 @@ export function buildAiContextSnapshot(mod: ModPackage): AiModContextSnapshot {
       nodeCount: ev.nodes.length,
     })),
     luaScriptKeys: Object.keys(mod.luaScripts ?? {}),
+    assetCollections: mod.assetCollections ?? [],
     assets: (mod.assets ?? []).map((a) => ({
       id: a.id,
       name: a.name,
@@ -416,133 +436,7 @@ export function generateProjectAgentsMarkdown(
   clonedFrom?: ModCloneOrigin
 ): string {
   const ctx = buildAiContextSnapshot(mod);
-  const cloneLine = clonedFrom
-    ? `- **Cloned From**: ${clonedFrom.originalName} (\`${clonedFrom.originalModId}\`, v${clonedFrom.originalVersion}) from ${clonedFrom.sourceName}\n`
-    : '';
-
-  const sceneRows = ctx.scenes
-    .map(
-      (s) =>
-        `| \`${s.id}\` | ${s.name} | \`${s.theme}\` | ${s.npcs.length} | ${s.chests.length} | ${s.portals.length} | ${s.triggers.length} | ${s.propCount} |`
-    )
-    .join('\n');
-
-  const charSample = ctx.characters
-    .slice(0, 40)
-    .map((c) => `\`${c.id}\`(${c.name})`)
-    .join(', ');
-  const itemSample = ctx.items
-    .slice(0, 40)
-    .map((i) => `\`${i.id}\`(${i.name})`)
-    .join(', ');
-  const skillSample = ctx.skills
-    .slice(0, 40)
-    .map((s) => `\`${s.id}\`(${s.name})`)
-    .join(', ');
-  const eventSample = ctx.events
-    .slice(0, 40)
-    .map((e) => `\`${e.id}\`(${e.name})`)
-    .join(', ');
-
-  return `# ${mod.meta.name} (\`${mod.meta.id}\`) — JYX3 AI-Friendly MOD Project
-
-- **Version**: ${mod.meta.version}
-- **Author**: ${mod.meta.author}
-- **Start Scene**: \`${mod.startSceneId}\` | **Protagonist**: \`${mod.protagonistId}\`
-${cloneLine}
-## 1. Directory Layout (Edit Any File Directly)
-
-| Path | Content |
-| :--- | :--- |
-| \`mod.manifest.json\` | Metadata, start scene, protagonist, starting party/items, scene & event ordering |
-| \`data/characters.json\` | Array of \`CharacterDef\` |
-| \`data/skills.json\` | Array of \`SkillDef\` |
-| \`data/items.json\` | Array of \`ItemDef\` |
-| \`data/battles.json\` | Array of \`BattleDef\` |
-| \`data/shops.json\` | Array of \`ShopDef\` |
-| \`scenes/*.scene.json\` | One standalone JSON file per \`SceneDef\` (props, NPCs, chests, portals, triggers, battleGrid) |
-| \`events/*.event.json\` | One standalone JSON file per \`EventGraph\` (visual/JSON node story graphs) |
-| \`scripts/*.lua\` | Optional JYX2-compatible Lua 5.4 story scripts (\`lua:<key>\` bindings) |
-| \`assets/models/*\` | Imported external 3D models (\`.glb\`, \`.gltf\`, \`.fbx\`, \`.obj\`) referenced via relative \`assets/models/...\` paths |
-| \`ai/ai-context.json\` | Compact index of all existing IDs, entities, coordinates, and valid enums |
-
-> Tip: You can drop a brand-new \`scenes/my_scene.scene.json\` or \`events/my_quest.event.json\` file into those folders without needing to edit \`mod.manifest.json\` — JYX3 auto-discovers new files on reload.
-
-## 2. Valid Enum Reference
-
-- **SceneTheme**: ${ctx.enums.sceneThemes.map((v) => `\`${v}\``).join(', ')}
-- **PropKind**: ${ctx.enums.propKinds.map((v) => `\`${v}\``).join(', ')}
-- **ModelStyle**: ${ctx.enums.modelStyles.map((v) => `\`${v}\``).join(', ')}
-- **SkillCategory**: ${ctx.enums.skillCategories.map((v) => `\`${v}\``).join(', ')}
-- **SkillCoverType**: ${ctx.enums.skillCoverTypes.map((v) => `\`${v}\``).join(', ')}
-- **SkillVfxStyle**: ${ctx.enums.skillVfxStyles.map((v) => `\`${v}\``).join(', ')}
-- **ItemType**: ${ctx.enums.itemTypes.map((v) => `\`${v}\``).join(', ')}
-- **EventNodeType**: ${ctx.enums.eventNodeTypes.map((v) => `\`${v}\``).join(', ')}
-- **GridCellType**: ${ctx.enums.gridCellTypes.map((v) => `\`${v}\``).join(', ')}
-
-## 3. Common AI Authoring Recipes
-
-### Place a Chest in a Scene (\`scenes/<scene>.scene.json\` -> \`chests[]\`)
-\`\`\`json
-{
-  "id": "chest_secret_1",
-  "name": "玄铁宝箱",
-  "position": { "x": 4, "y": 0, "z": -3 },
-  "rotY": 0,
-  "silver": 200,
-  "items": [{ "itemId": "${ctx.items[0]?.id ?? 'jinchuang_pill'}", "count": 2 }]
-}
-\`\`\`
-
-### Place an NPC in a Scene (\`scenes/<scene>.scene.json\` -> \`npcs[]\`)
-\`\`\`json
-{
-  "id": "npc_guide_1",
-  "characterId": "${ctx.characters[0]?.id ?? 'protagonist'}",
-  "displayName": "引路侠客",
-  "position": { "x": -2, "y": 0, "z": 2 },
-  "rotY": 0,
-  "interactRadius": 2.8,
-  "hiddenByDefault": false,
-  "eventId": "${ctx.events[0]?.id ?? 'ev_welcome'}"
-}
-\`\`\`
-
-### Add a Story EventGraph (\`events/<id>.event.json\`)
-\`\`\`json
-{
-  "id": "ev_new_quest",
-  "name": "客栈奇遇",
-  "description": "支线对话与赠宝事件",
-  "nodes": [
-    { "id": "n_start", "type": "start", "position": { "x": 80, "y": 140 }, "data": {}, "next": "n_talk", "outputs": {} },
-    { "id": "n_talk", "type": "talk", "position": { "x": 320, "y": 140 }, "data": { "speakerId": "${mod.protagonistId}", "text": "前辈请留步！" }, "outputs": {} }
-  ]
-}
-\`\`\`
-
-## 4. Current Project Index
-
-### Scenes (${ctx.scenes.length})
-| ID | Name | Theme | NPCs | Chests | Portals | Triggers | Props |
-| :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-${sceneRows}
-
-- **Characters (${ctx.characters.length})**: ${charSample}${ctx.characters.length > 40 ? ' ...' : ''}
-- **Skills (${ctx.skills.length})**: ${skillSample}${ctx.skills.length > 40 ? ' ...' : ''}
-- **Items (${ctx.items.length})**: ${itemSample}${ctx.items.length > 40 ? ' ...' : ''}
-- **Events (${ctx.events.length})**: ${eventSample}${ctx.events.length > 40 ? ' ...' : ''}
-- **Battles**: ${ctx.battles.length} | **Shops**: ${ctx.shops.length} | **Lua Scripts**: ${ctx.luaScriptKeys.length} | **Model Assets**: ${ctx.assets.length}
-${ctx.assets.length > 0 ? `- **Imported Models**: ${ctx.assets.slice(0, 30).map((a) => `\`${a.path}\`(${a.name})`).join(', ')}${ctx.assets.length > 30 ? ' ...' : ''}\n` : ''}
-
-## 5. Validate & Hot-Reload
-
-Run from \`jyx3/\`:
-\`\`\`bash
-pnpm run validate:mod <this-project-dir>
-\`\`\`
-Then click **「从磁盘重载」** in the JYX3 MOD Editor toolbar to inspect & playtest immediately.
-`;
+  return buildFullProjectAgentsMarkdown(mod, ctx, clonedFrom);
 }
 
 export function serializeModToProjectFiles(

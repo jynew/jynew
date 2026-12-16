@@ -1,27 +1,29 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Backpack,
   CheckCircle2,
   Download,
+  FileCode2,
   FolderOpen,
-  GitBranch,
+  Grid3X3,
   HardDrive,
-  Home,
   Layers,
+  LayoutGrid,
+  LogOut,
   Map,
   Play,
   Redo2,
   RefreshCw,
   Save,
   Settings,
-  Sparkles,
   Store,
   Swords,
   Undo2,
   Upload,
   Users,
   Wand2,
+  X,
 } from 'lucide-react';
 import { validateMod } from '../../core/mod/validateMod';
 import type { ModPackage } from '../../core/schema/modSchema';
@@ -34,31 +36,32 @@ import {
   setActiveModAssetContext,
 } from '../../platform/localWorkspace';
 import { downloadJsonFile } from '../../platform/storage';
+import { useDockLayoutStore } from '../../store/dockLayoutStore';
 import { useEditorStore, type EditorTab } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { useModStore } from '../../store/modStore';
 import { LocalProjectModal } from '../store/LocalProjectModal';
-import { AiAssistantPanel } from './AiAssistantPanel';
+import { BattlefieldEditorPanel } from './BattlefieldEditorPanel';
 import {
   BattlesAndShopsEditor,
   CharactersEditor,
   ItemsEditor,
   SkillsEditor,
 } from './DataEditorsPanel';
-import { EventGraphEditor } from './EventGraphEditor';
+import { LuaScriptEditor } from './LuaScriptEditor';
 import { ModAssetsOverviewPanel } from './ModAssetsOverviewPanel';
 import { SceneEditorPanel } from './SceneEditorPanel';
 
 const TABS: Array<{ id: EditorTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'scene', label: '3D 场景', icon: Map },
+  { id: 'battlefield', label: '战场编辑', icon: Grid3X3 },
   { id: 'assets', label: '资产中心', icon: Layers },
-  { id: 'events', label: '剧情节点', icon: GitBranch },
+  { id: 'events', label: '脚本', icon: FileCode2 },
   { id: 'characters', label: '角色库', icon: Users },
   { id: 'skills', label: '武学库', icon: Wand2 },
   { id: 'items', label: '道具秘籍', icon: Backpack },
-  { id: 'battles', label: '战棋战斗', icon: Swords },
+  { id: 'battles', label: '战斗配置', icon: Swords },
   { id: 'shops', label: '商店货架', icon: Store },
-  { id: 'ai', label: 'AI 协作', icon: Sparkles },
   { id: 'meta', label: '工程设置', icon: Settings },
 ];
 
@@ -82,24 +85,39 @@ export const EditorShell: React.FC = () => {
     loadProjectIntoEditor,
   } = useEditorStore();
 
-  const { customMods, saveCustomMod, setActiveMod, startNewGame, exitToTitle, exitToStore, pushToast } =
+  const { customMods, saveCustomMod, setActiveMod, startNewGame, exitToStore, pushToast } =
     useGameStore();
+  const resetWorkspaceLayout = useDockLayoutStore((s) => s.resetWorkspaceLayout);
+  const resetAllLayouts = useDockLayoutStore((s) => s.resetAllLayouts);
+  const storedDockLayouts = useDockLayoutStore((s) => s.layouts);
 
   const [projectModalMode, setProjectModalMode] = useState<'closed' | 'open' | 'create'>('closed');
   const [saving, setSaving] = useState(false);
+  const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
 
   useEffect(() => {
     setActiveModAssetContext(activeProject, mod.meta.id);
   }, [activeProject, mod.meta.id]);
 
-  const handleSave = async () => {
+  useEffect(() => {
+    if (!exitConfirmOpen) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving) {
+        setExitConfirmOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [exitConfirmOpen, saving]);
+
+  const handleSave = async (): Promise<boolean> => {
     setSaving(true);
     try {
       if (activeProject) {
         const res = await saveLocalModProject(activeProject, mod);
         if (!res.ok) {
           pushToast(res.error || '保存失败', 'warn');
-          return;
+          return false;
         }
         if (activeProject.backend === 'browser-idb') {
           await saveCustomMod(mod);
@@ -110,7 +128,7 @@ export const EditorShell: React.FC = () => {
         setActiveMod(mod);
         markSaved();
         pushToast(`已保存本地工程【${mod.meta.name}】`, 'success');
-        return;
+        return true;
       }
 
       const caps = await detectLocalWorkspaceCapabilities();
@@ -129,7 +147,7 @@ export const EditorShell: React.FC = () => {
           setActiveMod(mod);
           markSaved();
           pushToast(`已保存为 AI 友好本地工程【${mod.meta.name}】`, 'success');
-          return;
+          return true;
         }
       }
 
@@ -141,8 +159,24 @@ export const EditorShell: React.FC = () => {
       });
       markSaved();
       pushToast(`已保存 MOD【${mod.meta.name}】`, 'success');
+      return true;
+    } catch (err) {
+      pushToast(`保存失败: ${(err as Error).message || String(err)}`, 'warn');
+      return false;
     } finally {
       setSaving(false);
+    }
+  };
+
+  const performExit = () => {
+    setExitConfirmOpen(false);
+    exitToStore();
+  };
+
+  const handleSaveAndExit = async () => {
+    const ok = await handleSave();
+    if (ok) {
+      performExit();
     }
   };
 
@@ -186,27 +220,45 @@ export const EditorShell: React.FC = () => {
     }
   };
 
+  const saveRef = useRef(handleSave);
+  saveRef.current = handleSave;
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === 's') {
         e.preventDefault();
-        void handleSave();
+        void saveRef.current();
         return;
       }
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        if (e.shiftKey) redo();
-        else undo();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
-        e.preventDefault();
-        redo();
+      if (key !== 'z' && key !== 'y') return;
+      if (e.defaultPrevented) return;
+
+      // Let embedded CodeMirror / Monaco editors or scratch search/prompt inputs handle their own undo
+      const targetEl = e.target as HTMLElement | null;
+      if (
+        targetEl?.closest(
+          '.cm-editor, .monaco-editor, [data-native-undo="true"], [contenteditable="true"]'
+        )
+      ) {
+        return;
+      }
+
+      e.preventDefault();
+      if (key === 'z' && !e.shiftKey) {
+        if (useEditorStore.getState().undo()) {
+          pushToast('已撤销上一步修改 (Ctrl+Z)', 'info');
+        }
+      } else {
+        if (useEditorStore.getState().redo()) {
+          pushToast('已重做修改 (Ctrl+Y)', 'info');
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  });
+  }, [pushToast]);
 
   const projectBadgeText =
     activeProject?.backend === 'disk-path'
@@ -223,16 +275,12 @@ export const EditorShell: React.FC = () => {
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 bg-stone-900 px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-2.5">
           <button
-            onClick={exitToStore}
-            className="flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-200 hover:bg-amber-500/20"
+            type="button"
+            data-testid="editor-exit-btn"
+            onClick={() => setExitConfirmOpen(true)}
+            className="flex items-center gap-1.5 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-xs text-stone-200 hover:border-amber-500 hover:text-amber-200"
           >
-            MOD 商城
-          </button>
-          <button
-            onClick={exitToTitle}
-            className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-xs text-stone-300 hover:border-amber-500"
-          >
-            <Home className="h-3.5 w-3.5" /> 主菜单
+            <LogOut className="h-3.5 w-3.5" /> 退出
           </button>
           <button
             onClick={() => setProjectModalMode('open')}
@@ -270,20 +318,55 @@ export const EditorShell: React.FC = () => {
           </button>
 
           <button
+            type="button"
             disabled={history.length === 0}
-            onClick={undo}
-            className="rounded-lg border border-stone-700 bg-stone-950 p-1.5 text-stone-300 disabled:opacity-35"
-            title="撤销 (Ctrl+Z)"
+            onClick={() => {
+              if (undo()) pushToast('已撤销上一步修改', 'info');
+            }}
+            data-testid="editor-undo-btn"
+            className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-950 px-2 py-1.5 text-stone-300 hover:border-amber-500 hover:text-amber-200 disabled:opacity-35"
+            title={`撤销 (Ctrl+Z)${history.length > 0 ? ` · 可撤销 ${history.length} 步` : ''}`}
           >
-            <Undo2 className="h-4 w-4" />
+            <Undo2 className="h-3.5 w-3.5" />
+            {history.length > 0 && (
+              <span className="font-mono text-[10px] text-amber-300 tabular-nums">
+                {history.length}
+              </span>
+            )}
           </button>
           <button
+            type="button"
             disabled={future.length === 0}
-            onClick={redo}
-            className="rounded-lg border border-stone-700 bg-stone-950 p-1.5 text-stone-300 disabled:opacity-35"
-            title="重做 (Ctrl+Y)"
+            onClick={() => {
+              if (redo()) pushToast('已重做修改', 'info');
+            }}
+            data-testid="editor-redo-btn"
+            className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-950 px-2 py-1.5 text-stone-300 hover:border-amber-500 hover:text-amber-200 disabled:opacity-35"
+            title={`重做 (Ctrl+Y / Ctrl+Shift+Z)${future.length > 0 ? ` · 可重做 ${future.length} 步` : ''}`}
           >
-            <Redo2 className="h-4 w-4" />
+            <Redo2 className="h-3.5 w-3.5" />
+            {future.length > 0 && (
+              <span className="font-mono text-[10px] text-sky-300 tabular-nums">
+                {future.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              if (e.shiftKey || !(activeTab in storedDockLayouts)) {
+                resetAllLayouts();
+                pushToast('已恢复全部工作区默认窗口布局', 'info');
+              } else {
+                resetWorkspaceLayout(activeTab);
+                pushToast('已恢复当前页签默认窗口布局（按住 Shift 点击可重置全部）', 'info');
+              }
+            }}
+            className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-stone-300 hover:border-amber-500 hover:text-amber-200"
+            title="恢复当前页签默认窗口布局（按住 Shift 点击重置全部工作区布局）"
+          >
+            <LayoutGrid className="h-3.5 w-3.5" /> 重置布局
           </button>
 
           {(activeProject?.backend === 'disk-path' ||
@@ -350,6 +433,7 @@ export const EditorShell: React.FC = () => {
         {/* Active Panel */}
         <main className="flex-1 overflow-hidden">
           {activeTab === 'scene' && <SceneEditorPanel />}
+          {activeTab === 'battlefield' && <BattlefieldEditorPanel />}
           {activeTab === 'assets' && (
             <div className="h-full overflow-y-auto p-5">
               <div className="mx-auto max-w-[1600px]">
@@ -357,11 +441,10 @@ export const EditorShell: React.FC = () => {
               </div>
             </div>
           )}
-          {activeTab === 'events' && <EventGraphEditor />}
+          {activeTab === 'events' && <LuaScriptEditor />}
           {activeTab === 'characters' && <CharactersEditor />}
           {activeTab === 'skills' && <SkillsEditor />}
           {activeTab === 'items' && <ItemsEditor />}
-          {activeTab === 'ai' && <AiAssistantPanel />}
           {(activeTab === 'battles' || activeTab === 'shops' || activeTab === 'meta') && (
             <BattlesAndShopsEditor kind={activeTab} />
           )}
@@ -373,6 +456,115 @@ export const EditorShell: React.FC = () => {
           mode={projectModalMode}
           onClose={() => setProjectModalMode('closed')}
         />
+      )}
+
+      {exitConfirmOpen && (
+        <div
+          data-testid="editor-exit-confirm-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onClick={() => {
+            if (!saving) setExitConfirmOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="editor-exit-dialog-title"
+            className="w-full max-w-md rounded-2xl border border-stone-700 bg-stone-900 p-5 text-stone-100 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
+                    dirty
+                      ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+                      : 'border-stone-700 bg-stone-800 text-stone-200'
+                  }`}
+                >
+                  {dirty ? (
+                    <AlertTriangle className="h-4.5 w-4.5" />
+                  ) : (
+                    <LogOut className="h-4.5 w-4.5" />
+                  )}
+                </div>
+                <div>
+                  <h3 id="editor-exit-dialog-title" className="text-sm font-bold text-stone-100">
+                    确认退出 MOD 编辑器？
+                  </h3>
+                  <p className="mt-0.5 text-xs text-stone-400">
+                    退出后将返回 MOD 商城主页
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setExitConfirmOpen(false)}
+                className="rounded-lg p-1 text-stone-400 hover:bg-stone-800 hover:text-stone-200 disabled:opacity-40"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {dirty ? (
+              <div className="mt-4 rounded-xl border border-amber-500/40 bg-amber-950/35 px-3.5 py-2.5 text-xs leading-relaxed text-amber-200">
+                当前工程「<span className="font-semibold text-amber-100">{mod.meta.name}</span>
+                」存在<span className="font-bold text-amber-300">未保存的修改</span>
+                ，直接退出将丢失本次未保存内容。建议先保存工程再退出。
+              </div>
+            ) : (
+              <div className="mt-4 rounded-xl border border-stone-800 bg-stone-950/70 px-3.5 py-2.5 text-xs leading-relaxed text-stone-300">
+                当前工程「<span className="font-semibold text-stone-100">{mod.meta.name}</span>
+                」所有修改均已保存，确认要退出编辑器吗？
+              </div>
+            )}
+
+            <div className="mt-5 flex flex-wrap items-center justify-end gap-2 text-xs">
+              <button
+                type="button"
+                data-testid="editor-exit-cancel-btn"
+                disabled={saving}
+                onClick={() => setExitConfirmOpen(false)}
+                className="rounded-lg border border-stone-700 bg-stone-950 px-3.5 py-2 text-stone-300 hover:bg-stone-800 hover:text-stone-100 disabled:opacity-40"
+              >
+                取消
+              </button>
+              {dirty ? (
+                <>
+                  <button
+                    type="button"
+                    data-testid="editor-exit-discard-btn"
+                    disabled={saving}
+                    onClick={performExit}
+                    className="rounded-lg border border-rose-700/60 bg-rose-950/50 px-3.5 py-2 font-medium text-rose-200 hover:bg-rose-900/60 disabled:opacity-40"
+                  >
+                    不保存直接退出
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="editor-exit-save-btn"
+                    disabled={saving}
+                    onClick={() => void handleSaveAndExit()}
+                    className="flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 font-bold text-stone-950 hover:bg-amber-400 disabled:opacity-50"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    {saving ? '正在保存…' : '保存并退出'}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="editor-exit-confirm-btn"
+                  onClick={performExit}
+                  className="flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 font-bold text-stone-950 hover:bg-amber-400"
+                >
+                  <LogOut className="h-3.5 w-3.5" /> 确认退出
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

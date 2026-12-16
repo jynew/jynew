@@ -8,6 +8,7 @@ import {
   resolveImageAssetUrl,
 } from '../../assets/jyx2Assets';
 import { getAffectedCells } from '../../core/battle/battleEngine';
+import { createSplitNode, createTabsNode } from '../../core/editor/dockLayout';
 import type {
   BattleGridConfig,
   ItemType,
@@ -26,6 +27,7 @@ import {
   Model3DInteractivePreview,
   SkillVfxPreviewCanvas,
 } from './AssetPreviewWidgets';
+import { DockWorkspace } from './DockWorkspace';
 import { ModelSelectorField } from './ModelAssetLibrary';
 
 const MODEL_STYLES: ModelStyle[] = [
@@ -153,22 +155,27 @@ export const CharactersEditor: React.FC = () => {
   };
 
   return (
-    <div className="flex h-full overflow-hidden">
-      <ListSidebar
-        title={`角色列表 (${mod.characters.length})`}
-        onAdd={addChar}
-        items={mod.characters.map((c) => ({
-          id: c.id,
-          label: `${c.name}${c.id === mod.protagonistId ? ' [主角]' : ''}`,
-          sub: `Lv.${c.level} · ${c.title}`,
-          thumbSrc: getPortraitUrl(c.portraitId, c.name, headPrefix),
-          thumbFallback: getFallbackPortraitUrl(c.portraitId, c.name),
-        }))}
-        selectedId={ch.id}
-        onSelect={setSelectedCharacterId}
-      />
-
-      <div className="flex-1 overflow-y-auto p-6 text-xs">
+    <DataDockSplit
+      workspaceId="characters"
+      listTitle={`角色列表 (${mod.characters.length})`}
+      detailTitle={`角色属性 · ${ch.name}`}
+      list={
+        <ListSidebar
+          title={`角色列表 (${mod.characters.length})`}
+          onAdd={addChar}
+          items={mod.characters.map((c) => ({
+            id: c.id,
+            label: `${c.name}${c.id === mod.protagonistId ? ' [主角]' : ''}`,
+            sub: `Lv.${c.level} · ${c.title}`,
+            thumbSrc: getPortraitUrl(c.portraitId, c.name, headPrefix),
+            thumbFallback: getFallbackPortraitUrl(c.portraitId, c.name),
+          }))}
+          selectedId={ch.id}
+          onSelect={setSelectedCharacterId}
+        />
+      }
+      detail={
+        <div className="h-full w-full overflow-y-auto p-6 text-xs">
         <div className="mx-auto max-w-5xl space-y-5">
           {/* Header Actions */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 pb-3">
@@ -598,7 +605,8 @@ export const CharactersEditor: React.FC = () => {
           </div>
         </div>
       </div>
-    </div>
+      }
+    />
   );
 };
 
@@ -742,20 +750,25 @@ export const SkillsEditor: React.FC = () => {
   };
 
   return (
-    <div className="flex h-full overflow-hidden">
-      <ListSidebar
-        title={`武功列表 (${mod.skills.length})`}
-        onAdd={addSkill}
-        items={mod.skills.map((s) => ({
-          id: s.id,
-          label: s.name,
-          sub: `${s.coverType} · ${s.vfxStyle} · 威力 ${s.basePower}`,
-        }))}
-        selectedId={skill.id}
-        onSelect={setSelectedSkillId}
-      />
-
-      <div className="flex-1 overflow-y-auto p-6 text-xs">
+    <DataDockSplit
+      workspaceId="skills"
+      listTitle={`武功列表 (${mod.skills.length})`}
+      detailTitle={`武学编辑 · ${skill.name}`}
+      list={
+        <ListSidebar
+          title={`武功列表 (${mod.skills.length})`}
+          onAdd={addSkill}
+          items={mod.skills.map((s) => ({
+            id: s.id,
+            label: s.name,
+            sub: `${s.coverType} · ${s.vfxStyle} · 威力 ${s.basePower}`,
+          }))}
+          selectedId={skill.id}
+          onSelect={setSelectedSkillId}
+        />
+      }
+      detail={
+        <div className="h-full w-full overflow-y-auto p-6 text-xs">
         <div className="mx-auto max-w-6xl space-y-5">
           {/* Header */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 pb-3">
@@ -1452,7 +1465,8 @@ export const SkillsEditor: React.FC = () => {
           </div>
         </div>
       </div>
-    </div>
+      }
+    />
   );
 };
 
@@ -1527,22 +1541,27 @@ export const ItemsEditor: React.FC = () => {
   };
 
   return (
-    <div className="flex h-full overflow-hidden">
-      <ListSidebar
-        title={`物品列表 (${mod.items.length})`}
-        onAdd={addItem}
-        items={mod.items.map((i) => ({
-          id: i.id,
-          label: i.name,
-          sub: `${i.type} · ${i.price}两`,
-          thumbSrc: getItemIconUrl(i.iconId),
-          thumbFallback: getFallbackItemIconUrl(i.iconId),
-        }))}
-        selectedId={item.id}
-        onSelect={setSelectedItemId}
-      />
-
-      <div className="flex-1 overflow-y-auto p-6 text-xs">
+    <DataDockSplit
+      workspaceId="items"
+      listTitle={`物品列表 (${mod.items.length})`}
+      detailTitle={`道具属性 · ${item.name}`}
+      list={
+        <ListSidebar
+          title={`物品列表 (${mod.items.length})`}
+          onAdd={addItem}
+          items={mod.items.map((i) => ({
+            id: i.id,
+            label: i.name,
+            sub: `${i.type} · ${i.price}两`,
+            thumbSrc: getItemIconUrl(i.iconId),
+            thumbFallback: getFallbackItemIconUrl(i.iconId),
+          }))}
+          selectedId={item.id}
+          onSelect={setSelectedItemId}
+        />
+      }
+      detail={
+        <div className="h-full w-full overflow-y-auto p-6 text-xs">
         <div className="mx-auto max-w-4xl space-y-5">
           {/* Header */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 pb-3">
@@ -1965,7 +1984,8 @@ export const ItemsEditor: React.FC = () => {
           </div>
         </div>
       </div>
-    </div>
+      }
+    />
   );
 };
 
@@ -2389,7 +2409,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' | 'meta
                 全量资产中心（已移至一级菜单「资产中心」）
               </div>
               <div className="text-[11px] text-stone-400">
-                可统一预览与编辑全部内置 3D 模型、场景、98 套 JYX2 战斗特效、立绘、图标、音频以及你的本地导入资产（当前已导入 {(mod.assets ?? []).length} 项）。
+                可统一预览与编辑全部内置 3D 角色、3D 场景模型、98 套战斗特效、立绘、图标、音频以及你的本地导入资产（当前已导入 {(mod.assets ?? []).length} 项）。
               </div>
             </div>
             <button
@@ -2469,32 +2489,65 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' | 'meta
     };
 
     return (
-      <div className="flex h-full overflow-hidden">
-        <ListSidebar
-          title={`战斗配置 (${mod.battles.length})`}
-          onAdd={addBattle}
-          items={mod.battles.map((b) => ({
-            id: b.id,
-            label: b.name,
-            sub: `${b.enemies.length} 敌 · 经验 ${b.rewardExp}`,
-          }))}
-          selectedId={battle.id}
-          onSelect={setSelectedBattleId}
-        />
-
-        <div className="flex-1 overflow-y-auto p-6 text-xs">
+      <DataDockSplit
+        workspaceId="battles"
+        listTitle={`战斗配置 (${mod.battles.length})`}
+        detailTitle={`战斗详情 · ${battle.name}`}
+        list={
+          <ListSidebar
+            title={`战斗配置 (${mod.battles.length})`}
+            onAdd={addBattle}
+            items={mod.battles.map((b) => ({
+              id: b.id,
+              label: b.name,
+              sub: `${b.enemies.length} 敌 · 经验 ${b.rewardExp}`,
+            }))}
+            selectedId={battle.id}
+            onSelect={setSelectedBattleId}
+          />
+        }
+        detail={
+          <div className="h-full w-full overflow-y-auto p-6 text-xs">
           <div className="mx-auto max-w-3xl space-y-4 rounded-2xl border border-stone-800 bg-stone-900 p-5">
-            <div className="flex items-center justify-between border-b border-stone-800 pb-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 pb-2">
               <div className="font-bold text-amber-200">
                 {battle.name} <span className="font-normal text-stone-500">({battle.id})</span>
               </div>
-              <button
-                type="button"
-                onClick={deleteBattle}
-                className="flex items-center gap-1 rounded border border-red-900/60 bg-red-950/50 px-2 py-1 text-red-300 hover:bg-red-900/60"
-              >
-                <Trash2 className="h-3.5 w-3.5" /> 删除战斗
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const es = useEditorStore.getState();
+                    es.setSelectedBattleId(battle.id);
+                    es.setBattlefieldTargetMode('battle');
+                    es.setActiveTab('battlefield');
+                  }}
+                  className="rounded border border-sky-500/50 bg-sky-500/15 px-2.5 py-1 text-sky-200 hover:bg-sky-500/25"
+                >
+                  在「战场编辑」中编辑棋盘 →
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const es = useEditorStore.getState();
+                    const scId = es.promoteBattleArenaToScene(battle.id);
+                    if (scId) {
+                      es.setSelectedSceneId(scId);
+                      es.setActiveTab('scene');
+                    }
+                  }}
+                  className="rounded border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-amber-200 hover:bg-amber-500/25"
+                >
+                  在「3D 场景」中编辑模型 →
+                </button>
+                <button
+                  type="button"
+                  onClick={deleteBattle}
+                  className="flex items-center gap-1 rounded border border-red-900/60 bg-red-950/50 px-2 py-1 text-red-300 hover:bg-red-900/60"
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> 删除战斗
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -2509,22 +2562,45 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' | 'meta
                 }
               />
               <div>
-                <label className="mb-1 block text-stone-400">所属场景棋盘</label>
+                <label className="mb-1 block text-stone-400">关联 3D 场景（战斗场景 / 探索场景）</label>
                 <select
                   value={battle.sceneId}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const nextId = e.target.value;
                     mutateMod((d) => {
                       const b = d.battles.find((x) => x.id === battle.id);
-                      if (b) b.sceneId = e.target.value;
-                    })
-                  }
+                      if (!b) return;
+                      b.sceneId = nextId;
+                      const picked = d.scenes.find((s) => s.id === nextId);
+                      if (picked?.isBattleScene) {
+                        delete b.battleSceneGltfUrl;
+                        delete b.battleSceneMetaUrl;
+                        delete b.shadowOnlyNodePaths;
+                      }
+                    });
+                  }}
                   className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1.5"
                 >
-                  {mod.scenes.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({s.id})
-                    </option>
-                  ))}
+                  {mod.scenes.some((s) => s.isBattleScene) && (
+                    <optgroup label="3D 战斗场景">
+                      {mod.scenes
+                        .filter((s) => s.isBattleScene)
+                        .map((s) => (
+                          <option key={s.id} value={s.id}>
+                            [战斗场景] {s.name} ({s.id})
+                          </option>
+                        ))}
+                    </optgroup>
+                  )}
+                  <optgroup label="探索 / 其他场景">
+                    {mod.scenes
+                      .filter((s) => !s.isBattleScene)
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} ({s.id})
+                        </option>
+                      ))}
+                  </optgroup>
                 </select>
               </div>
             </div>
@@ -2759,7 +2835,8 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' | 'meta
             </div>
           </div>
         </div>
-      </div>
+        }
+      />
     );
   }
 
@@ -2803,20 +2880,25 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' | 'meta
   };
 
   return (
-    <div className="flex h-full overflow-hidden">
-      <ListSidebar
-        title={`商店列表 (${mod.shops.length})`}
-        onAdd={addShop}
-        items={mod.shops.map((s) => ({
-          id: s.id,
-          label: s.name,
-          sub: `${s.keeperName} · ${s.items.length} 商品`,
-        }))}
-        selectedId={shop.id}
-        onSelect={setSelectedShopId}
-      />
-
-      <div className="flex-1 overflow-y-auto p-6 text-xs">
+    <DataDockSplit
+      workspaceId="shops"
+      listTitle={`商店列表 (${mod.shops.length})`}
+      detailTitle={`商店货架 · ${shop.name}`}
+      list={
+        <ListSidebar
+          title={`商店列表 (${mod.shops.length})`}
+          onAdd={addShop}
+          items={mod.shops.map((s) => ({
+            id: s.id,
+            label: s.name,
+            sub: `${s.keeperName} · ${s.items.length} 商品`,
+          }))}
+          selectedId={shop.id}
+          onSelect={setSelectedShopId}
+        />
+      }
+      detail={
+        <div className="h-full w-full overflow-y-auto p-6 text-xs">
         <div className="mx-auto max-w-3xl space-y-4 rounded-2xl border border-stone-800 bg-stone-900 p-5">
           <div className="flex items-center justify-between border-b border-stone-800 pb-2">
             <div className="font-bold text-amber-200">
@@ -2954,13 +3036,47 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' | 'meta
           </div>
         </div>
       </div>
-    </div>
+      }
+    />
   );
 };
 
 // ============================================================================
 // Shared Sidebar & Inputs
 // ============================================================================
+
+const DataDockSplit: React.FC<{
+  workspaceId: string;
+  listTitle: string;
+  detailTitle: string;
+  list: React.ReactNode;
+  detail: React.ReactNode;
+}> = ({ workspaceId, listTitle, detailTitle, list, detail }) => {
+  const defaultLayout = useMemo(
+    () =>
+      createSplitNode(
+        `${workspaceId}_root_split`,
+        'horizontal',
+        [
+          createTabsNode(`${workspaceId}_left`, ['list'], 'list'),
+          createTabsNode(`${workspaceId}_right`, ['detail'], 'detail'),
+        ],
+        [0.2, 0.8]
+      ),
+    [workspaceId]
+  );
+
+  return (
+    <DockWorkspace
+      workspaceId={workspaceId}
+      defaultLayout={defaultLayout}
+      panels={[
+        { id: 'list', title: listTitle, content: list },
+        { id: 'detail', title: detailTitle, content: detail },
+      ]}
+    />
+  );
+};
 
 const ListSidebar: React.FC<{
   title: string;
@@ -2983,7 +3099,7 @@ const ListSidebar: React.FC<{
   }, [items, query]);
 
   return (
-    <div className="flex w-64 shrink-0 flex-col border-r border-stone-800 bg-stone-900/95">
+    <div className="flex h-full w-full flex-col bg-stone-900/95">
       <div className="space-y-2 border-b border-stone-800 p-3">
         <div className="flex items-center justify-between">
           <span className="text-xs font-semibold text-stone-400">{title}</span>
@@ -2998,6 +3114,7 @@ const ListSidebar: React.FC<{
         <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 text-stone-500" />
           <input
+            data-native-undo="true"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="搜索名称或 ID..."
