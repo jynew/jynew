@@ -1,4 +1,4 @@
-import type { BattleGridConfig, ModPackage } from '../core/schema/modSchema';
+import type { BattleGridConfig, ModPackage } from '../../schema/modSchema';
 
 function buildGrid(
   cols: number,
@@ -23,7 +23,7 @@ function buildGrid(
   };
 }
 
-export const SAMPLE_MOD: ModPackage = {
+export const TEST_MOD: ModPackage = {
   schemaVersion: '1.0.0',
   meta: {
     id: 'azure-cloud-chronicles',

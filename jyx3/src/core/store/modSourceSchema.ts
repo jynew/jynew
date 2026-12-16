@@ -28,6 +28,26 @@ export const ModCatalogStatsSchema = z.object({
 });
 export type ModCatalogStats = z.infer<typeof ModCatalogStatsSchema>;
 
+export const ModSourceKindSchema = z.enum([
+  'builtin',
+  'remote',
+  'inline-json',
+  'local',
+  'local-dir',
+]);
+export type ModSourceKind = z.infer<typeof ModSourceKindSchema>;
+
+export const ModCloneOriginSchema = z.object({
+  sourceId: z.string(),
+  sourceName: z.string(),
+  sourceKind: ModSourceKindSchema,
+  originalModId: z.string(),
+  originalName: z.string(),
+  originalVersion: z.string(),
+  clonedAt: z.string(),
+});
+export type ModCloneOrigin = z.infer<typeof ModCloneOriginSchema>;
+
 export const ModCatalogEntrySchema = z.object({
   id: z.string().min(1),
   slug: z.string().optional(),
@@ -47,6 +67,12 @@ export const ModCatalogEntrySchema = z.object({
   updatedAt: z.string().optional(),
   featured: z.boolean().optional(),
   stats: ModCatalogStatsSchema.optional(),
+  projectPath: z.string().optional(),
+  projectFormat: z.enum(['directory', 'single-file', 'storage']).optional(),
+  fsHandleKey: z.string().optional(),
+  fsRelativePath: z.string().optional(),
+  writable: z.boolean().optional(),
+  clonedFrom: ModCloneOriginSchema.optional(),
 });
 export type ModCatalogEntry = z.infer<typeof ModCatalogEntrySchema>;
 
@@ -60,8 +86,6 @@ export const ModSourceCatalogSchema = z.object({
 });
 export type ModSourceCatalog = z.infer<typeof ModSourceCatalogSchema>;
 
-export type ModSourceKind = 'builtin' | 'remote' | 'inline-json' | 'local';
-
 export interface ModSourceConfig {
   id: string;
   name: string;
@@ -69,13 +93,16 @@ export interface ModSourceConfig {
   enabled: boolean;
   url?: string;
   rawJson?: string;
+  localPath?: string;
+  fsHandleKey?: string;
+  readOnly?: boolean;
   description?: string;
   addedAt: string;
 }
 
 export interface ModSourceState {
   config: ModSourceConfig;
-  status: 'idle' | 'loading' | 'ready' | 'error';
+  status: 'idle' | 'loading' | 'ready' | 'error' | 'needs-permission';
   error?: string;
   lastSyncedAt?: string;
   latencyMs?: number;
@@ -138,7 +165,7 @@ export function inferModCategory(
   if (lowerId === 'jyx2-remake' || lowerTags.some((t) => t.includes('classic') || t.includes('复刻') || t === '3d-remake')) {
     return 'classic';
   }
-  if (lowerId === 'azure-cloud-chronicles' || lowerTags.some((t) => t.includes('sample') || t.includes('示例') || t.includes('official-sample'))) {
+  if (lowerTags.some((t) => t.includes('sample') || t.includes('示例') || t.includes('official-sample'))) {
     return 'sandbox';
   }
   if (lowerTags.some((t) => t.includes('wuxia') || t.includes('武侠') || t.includes('story'))) {
@@ -181,7 +208,70 @@ export function buildEntryFromModPackage(
     updatedAt: overrides?.updatedAt,
     featured: overrides?.featured,
     stats: overrides?.stats ?? stats,
+    projectPath: overrides?.projectPath,
+    projectFormat: overrides?.projectFormat,
+    fsHandleKey: overrides?.fsHandleKey,
+    fsRelativePath: overrides?.fsRelativePath,
+    writable: overrides?.writable,
+    clonedFrom: overrides?.clonedFrom,
   };
+}
+
+/**
+ * Online, builtin, and inline-json sources are strictly read-only and must be
+ * cloned into a local project before editing.
+ */
+export function isModSourceEditable(
+  sourceKind: ModSourceKind,
+  writable?: boolean
+): boolean {
+  if (sourceKind !== 'local' && sourceKind !== 'local-dir') {
+    return false;
+  }
+  return writable !== false;
+}
+
+export function canEditStoreMod(
+  item: Pick<ResolvedStoreModItem, 'sourceKind' | 'entry'>
+): boolean {
+  return isModSourceEditable(item.sourceKind, item.entry.writable);
+}
+
+export function sanitizeModId(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-_]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return cleaned || 'custom-mod';
+}
+
+export function createClonedModPackage(
+  sourceMod: ModPackage,
+  opts: {
+    newId: string;
+    newName: string;
+    newAuthor?: string;
+    assetBaseUrl?: string;
+    tags?: string[];
+  }
+): ModPackage {
+  const base = opts.assetBaseUrl
+    ? rewriteModAssetUrls(sourceMod, opts.assetBaseUrl)
+    : sourceMod;
+  const cloned = JSON.parse(JSON.stringify(base)) as ModPackage;
+  const baseTags = opts.tags ?? cloned.meta.tags ?? [];
+  const tags = baseTags.includes('本地克隆')
+    ? [...baseTags]
+    : [...baseTags, '本地克隆'];
+  cloned.meta = {
+    ...cloned.meta,
+    id: sanitizeModId(opts.newId),
+    name: opts.newName.trim() || `${cloned.meta.name}（本地克隆）`,
+    author: opts.newAuthor?.trim() || cloned.meta.author || 'JYX3 Creator',
+    tags,
+  };
+  return cloned;
 }
 
 /**

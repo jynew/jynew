@@ -523,17 +523,20 @@ export function healAllyOutOfBattle(
   if (healer.heal < 20) {
     return { ok: false, healer, target, message: `${healer.name} 医疗不足 20` };
   }
-  if (healer.tili < 10) {
-    return { ok: false, healer, target, message: `${healer.name} 体力不足` };
+  if (healer.tili < 50) {
+    return { ok: false, healer, target, message: `${healer.name} 体力不足（需≥50）` };
   }
   const itemsById = buildItemMap(mod);
   const eff = getEffectiveStats(target, itemsById);
   const amount = Math.max(15, Math.round(healer.heal * 1.4));
-  const nextHealer = { ...healer, tili: Math.max(0, healer.tili - 10) };
+  const nextHp = Math.min(eff.maxHp, target.hp + amount);
+  const nextHurt = Math.max(0, target.hurt - Math.floor(healer.heal / 3));
+  const healed = nextHp > target.hp || nextHurt < target.hurt;
+  const nextHealer = { ...healer, tili: healed ? Math.max(0, healer.tili - 2) : healer.tili };
   const nextTarget = {
     ...target,
-    hp: Math.min(eff.maxHp, target.hp + amount),
-    hurt: Math.max(0, target.hurt - Math.floor(healer.heal / 3)),
+    hp: nextHp,
+    hurt: nextHurt,
   };
   return {
     ok: true,
@@ -553,11 +556,13 @@ export function depoisonAllyOutOfBattle(
   if (healer.tili < 10) {
     return { ok: false, healer, target, message: `${healer.name} 体力不足` };
   }
-  const nextHealer = { ...healer, tili: Math.max(0, healer.tili - 10) };
   const detox = Math.max(15, Math.floor(healer.dePoison * 0.8));
+  const nextPoison = Math.max(0, target.poison - detox);
+  const cured = nextPoison < target.poison;
+  const nextHealer = { ...healer, tili: cured ? Math.max(0, healer.tili - 2) : healer.tili };
   const nextTarget = {
     ...target,
-    poison: Math.max(0, target.poison - detox),
+    poison: nextPoison,
   };
   return {
     ok: true,

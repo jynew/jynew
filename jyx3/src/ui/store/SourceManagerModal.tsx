@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -6,10 +6,13 @@ import {
   Database,
   Download,
   FileJson,
+  FolderOpen,
   Globe,
+  HardDrive,
   Loader2,
   Plus,
   RefreshCw,
+  ShieldCheck,
   Trash2,
   Upload,
   X,
@@ -21,6 +24,11 @@ import {
   parseModSourcePayload,
   type ModSourceKind,
 } from '../../core/store/modSourceSchema';
+import {
+  detectLocalWorkspaceCapabilities,
+  pickLocalSourceDirectory,
+  type LocalWorkspaceCapabilities,
+} from '../../platform/localWorkspace';
 import { downloadJsonFile } from '../../platform/storage';
 import { useGameStore } from '../../store/gameStore';
 import { type SourcePreviewResult, useModStore } from '../../store/modStore';
@@ -30,13 +38,14 @@ interface SourceManagerModalProps {
   onClose: () => void;
 }
 
-type AddMode = 'remote' | 'json' | 'file';
+type AddMode = 'remote' | 'local-dir' | 'json' | 'file';
 
 const KIND_LABELS: Record<ModSourceKind, string> = {
   builtin: '内置',
   remote: '远程',
   'inline-json': 'JSON',
-  local: '本地',
+  local: '本地工程',
+  'local-dir': '本地目录',
 };
 
 export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
@@ -51,8 +60,11 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
     refreshAllSources,
     previewRemoteSource,
     previewJsonSource,
+    previewLocalDirSource,
     addRemoteSource,
     addInlineJsonSource,
+    addLocalDirSource,
+    authorizeAndRefreshLocalDirSource,
     toggleSourceEnabled,
     removeSource,
     exportSourcesJson,
@@ -61,6 +73,11 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
 
   const [section, setSection] = useState<'list' | 'add'>(initialTab);
   const [addMode, setAddMode] = useState<AddMode>('remote');
+  const [caps, setCaps] = useState<LocalWorkspaceCapabilities>({
+    hasDiskBridge: false,
+    hasDirectoryPicker: false,
+    runtimeKind: 'browser',
+  });
 
   const [remoteName, setRemoteName] = useState('');
   const [remoteUrl, setRemoteUrl] = useState('');
@@ -68,9 +85,19 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
   const [remotePreview, setRemotePreview] = useState<SourcePreviewResult | null>(null);
   const [showTemplate, setShowTemplate] = useState(false);
 
+  const [localName, setLocalName] = useState('');
+  const [localPath, setLocalPath] = useState('');
+  const [localHandleKey, setLocalHandleKey] = useState<string | undefined>(undefined);
+  const [localLoading, setLocalLoading] = useState(false);
+  const [localPreview, setLocalPreview] = useState<SourcePreviewResult | null>(null);
+
   const [jsonName, setJsonName] = useState('');
   const [jsonText, setJsonText] = useState('');
   const [jsonPreview, setJsonPreview] = useState<SourcePreviewResult | null>(null);
+
+  useEffect(() => {
+    void detectLocalWorkspaceCapabilities().then(setCaps);
+  }, []);
 
   const handlePreviewRemote = async () => {
     setRemoteLoading(true);
@@ -90,13 +117,78 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
         pushToast(res.error || '添加失败', 'warn');
         return;
       }
-      pushToast('已添加远程数据源', 'success');
+      pushToast('已添加远程数据源（只读，可克隆到本地编辑）', 'success');
       setRemoteName('');
       setRemoteUrl('');
       setRemotePreview(null);
       setSection('list');
     } finally {
       setRemoteLoading(false);
+    }
+  };
+
+  const handlePickLocalDir = async () => {
+    setLocalLoading(true);
+    try {
+      const picked = await pickLocalSourceDirectory();
+      if (!picked.ok || !picked.handleKey) {
+        if (picked.error && !picked.error.includes('取消')) {
+          pushToast(picked.error, 'warn');
+        }
+        return;
+      }
+      setLocalHandleKey(picked.handleKey);
+      setLocalPath('');
+      if (!localName.trim() && picked.name) {
+        setLocalName(picked.name);
+      }
+      setLocalPreview(
+        await previewLocalDirSource({
+          fsHandleKey: picked.handleKey,
+          requestPermission: true,
+        })
+      );
+    } finally {
+      setLocalLoading(false);
+    }
+  };
+
+  const handlePreviewLocalDir = async () => {
+    setLocalLoading(true);
+    try {
+      setLocalPreview(
+        await previewLocalDirSource({
+          localPath: localPath || undefined,
+          fsHandleKey: localHandleKey,
+          requestPermission: true,
+        })
+      );
+    } finally {
+      setLocalLoading(false);
+    }
+  };
+
+  const handleAddLocalDir = async () => {
+    setLocalLoading(true);
+    try {
+      const res = await addLocalDirSource({
+        name: localName,
+        localPath: localPath || undefined,
+        fsHandleKey: localHandleKey,
+      });
+      if (!res.ok) {
+        setLocalPreview({ ok: false, error: res.error });
+        pushToast(res.error || '添加本地目录源失败', 'warn');
+        return;
+      }
+      pushToast('已添加本地目录数据源', 'success');
+      setLocalName('');
+      setLocalPath('');
+      setLocalHandleKey(undefined);
+      setLocalPreview(null);
+      setSection('list');
+    } finally {
+      setLocalLoading(false);
     }
   };
 
@@ -129,7 +221,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
       if (modCheck.valid) {
         const modPkg = raw as ModPackage;
         await saveCustomMod(modPkg);
-        pushToast(`已导入【${modPkg.meta.name}】`, 'success');
+        pushToast(`已导入【${modPkg.meta.name}】到本地工程工作区`, 'success');
         setSection('list');
         return;
       }
@@ -215,39 +307,46 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
         <div className="flex-1 overflow-y-auto p-4">
           {section === 'list' ? (
             <div className="space-y-3">
-              <div className="flex items-center justify-end gap-2 text-xs">
-                <button
-                  onClick={() =>
-                    downloadJsonFile('jyx3-mod-sources.json', JSON.parse(exportSourcesJson()))
-                  }
-                  className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1 text-stone-200 hover:border-stone-500"
-                >
-                  <Download className="h-3.5 w-3.5" /> 导出
-                </button>
-                <label className="flex cursor-pointer items-center gap-1 rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1 text-stone-200 hover:border-stone-500">
-                  <Upload className="h-3.5 w-3.5" /> 导入
-                  <input
-                    type="file"
-                    accept=".json"
-                    onChange={handleImportSubscriptions}
-                    className="hidden"
-                  />
-                </label>
-                <button
-                  disabled={syncingAll}
-                  onClick={() => void refreshAllSources(customMods)}
-                  className="flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${syncingAll ? 'animate-spin' : ''}`} />
-                  同步
-                </button>
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="text-[11px] text-stone-400">
+                  远程 / 内置源为只读模式（需克隆到本地编辑）；本地工程与本地目录源可直接编辑。
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() =>
+                      downloadJsonFile('jyx3-mod-sources.json', JSON.parse(exportSourcesJson()))
+                    }
+                    className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1 text-stone-200 hover:border-stone-500"
+                  >
+                    <Download className="h-3.5 w-3.5" /> 导出
+                  </button>
+                  <label className="flex cursor-pointer items-center gap-1 rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1 text-stone-200 hover:border-stone-500">
+                    <Upload className="h-3.5 w-3.5" /> 导入
+                    <input
+                      type="file"
+                      accept=".json"
+                      onChange={handleImportSubscriptions}
+                      className="hidden"
+                    />
+                  </label>
+                  <button
+                    disabled={syncingAll}
+                    onClick={() => void refreshAllSources(customMods)}
+                    className="flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${syncingAll ? 'animate-spin' : ''}`} />
+                    同步
+                  </button>
+                </div>
               </div>
 
               <div className="space-y-2">
                 {sources.map((st) => {
                   const { config } = st;
                   const canDelete =
-                    config.kind === 'remote' || config.kind === 'inline-json';
+                    config.kind === 'remote' ||
+                    config.kind === 'inline-json' ||
+                    config.kind === 'local-dir';
                   return (
                     <div
                       key={config.id}
@@ -273,15 +372,17 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                             {st.status === 'ready' && (
                               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
                             )}
-                            {st.status === 'error' && (
-                              <AlertCircle className="h-3.5 w-3.5 text-red-400" />
+                            {(st.status === 'error' || st.status === 'needs-permission') && (
+                              <AlertCircle className="h-3.5 w-3.5 text-amber-400" />
                             )}
                           </div>
-                          {config.url && (
+                          {(config.url || config.localPath) && (
                             <div className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-stone-500">
-                              <span className="truncate">{config.url}</span>
+                              <span className="truncate">{config.url || config.localPath}</span>
                               <button
-                                onClick={() => copyText(config.url!, '已复制 URL')}
+                                onClick={() =>
+                                  copyText((config.url || config.localPath)!, '已复制路径/URL')
+                                }
                                 className="shrink-0 hover:text-amber-300"
                               >
                                 <ClipboardCopy className="h-3 w-3" />
@@ -289,11 +390,19 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                             </div>
                           )}
                           {st.error && (
-                            <div className="mt-1.5 text-xs text-red-300">{st.error}</div>
+                            <div className="mt-1.5 text-xs text-amber-300">{st.error}</div>
                           )}
                         </div>
 
                         <div className="flex items-center gap-1.5">
+                          {st.status === 'needs-permission' && config.kind === 'local-dir' && (
+                            <button
+                              onClick={() => void authorizeAndRefreshLocalDirSource(config.id)}
+                              className="flex items-center gap-1 rounded-lg border border-amber-500/60 bg-amber-500/20 px-2.5 py-1 text-xs text-amber-200 hover:bg-amber-500/30"
+                            >
+                              <ShieldCheck className="h-3.5 w-3.5" /> 授权并刷新
+                            </button>
+                          )}
                           <button
                             onClick={() => toggleSourceEnabled(config.id)}
                             className={`rounded-lg border px-2 py-1 text-xs ${
@@ -338,10 +447,11 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
             </div>
           ) : (
             <div className="space-y-3.5">
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-4 gap-2">
                 {(
                   [
                     { id: 'remote', label: '远程 URL', icon: Globe },
+                    { id: 'local-dir', label: '本地目录源', icon: FolderOpen },
                     { id: 'json', label: 'JSON 清单', icon: FileJson },
                     { id: 'file', label: '本地文件', icon: Upload },
                   ] as const
@@ -427,6 +537,98 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                       <pre className="max-h-44 overflow-auto font-mono text-[11px] text-stone-300">
                         {MOD_SOURCE_TEMPLATE_JSON}
                       </pre>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {addMode === 'local-dir' && (
+                <div className="space-y-3 rounded-xl border border-stone-800 bg-stone-950/70 p-4 text-xs">
+                  <p className="text-[11px] text-stone-400">
+                    挂载包含多个本地 MOD 工程子目录（含 <code className="text-amber-300">mod.manifest.json</code>）、
+                    <code className="text-amber-300">.jyx3mod.json</code> 或本地{' '}
+                    <code className="text-amber-300">catalog.json</code> 的磁盘目录，支持直接读取、编辑与热重载。
+                  </p>
+                  <input
+                    value={localName}
+                    onChange={(e) => setLocalName(e.target.value)}
+                    placeholder="数据源显示名称（可选）"
+                    className="w-full rounded-xl border border-stone-700 bg-stone-900 px-3 py-2 text-sm text-white placeholder:text-stone-500 focus:border-amber-500 focus:outline-none"
+                  />
+
+                  {caps.hasDirectoryPicker && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        disabled={localLoading}
+                        onClick={() => void handlePickLocalDir()}
+                        className="flex items-center gap-1.5 rounded-xl border border-amber-500/50 bg-amber-500/15 px-3.5 py-2 font-medium text-amber-200 hover:bg-amber-500/25"
+                      >
+                        <FolderOpen className="h-4 w-4" /> 选择本地文件夹...
+                      </button>
+                      {localHandleKey && (
+                        <span className="text-emerald-300">✓ 已授权浏览器文件夹句柄</span>
+                      )}
+                    </div>
+                  )}
+
+                  {caps.hasDiskBridge && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-2">
+                        <HardDrive className="h-3.5 w-3.5 text-stone-400" />
+                        <span className="text-stone-300">或填写本地磁盘目录路径：</span>
+                        {caps.defaultWorkspaceDir && (
+                          <button
+                            onClick={() => {
+                              setLocalPath(caps.defaultWorkspaceDir!);
+                              setLocalHandleKey(undefined);
+                            }}
+                            className="ml-auto text-amber-300 hover:underline"
+                          >
+                            填入默认工作区
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        value={localPath}
+                        onChange={(e) => {
+                          setLocalPath(e.target.value);
+                          setLocalHandleKey(undefined);
+                        }}
+                        placeholder={caps.defaultWorkspaceDir || 'D:\\my-jyx3-mods'}
+                        className="w-full rounded-xl border border-stone-700 bg-stone-900 px-3 py-2 font-mono text-xs text-white placeholder:text-stone-500 focus:border-amber-500 focus:outline-none"
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      disabled={localLoading || (!localPath.trim() && !localHandleKey)}
+                      onClick={() => void handlePreviewLocalDir()}
+                      className="flex items-center gap-1.5 rounded-xl border border-stone-700 bg-stone-900 px-3.5 py-1.5 text-xs text-stone-200 hover:border-amber-500 disabled:opacity-50"
+                    >
+                      {localLoading && <Loader2 className="h-3 w-3 animate-spin" />}
+                      扫描预览
+                    </button>
+                    <button
+                      disabled={localLoading || (!localPath.trim() && !localHandleKey)}
+                      onClick={() => void handleAddLocalDir()}
+                      className="rounded-xl bg-amber-500 px-4 py-1.5 text-xs font-bold text-stone-950 hover:bg-amber-400 disabled:opacity-50"
+                    >
+                      添加本地目录源
+                    </button>
+                  </div>
+
+                  {localPreview && (
+                    <div
+                      className={`rounded-xl border p-2.5 text-xs ${
+                        localPreview.ok
+                          ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
+                          : 'border-red-500/40 bg-red-950/30 text-red-200'
+                      }`}
+                    >
+                      {localPreview.ok
+                        ? `✓ ${localPreview.sourceName}（扫描到 ${localPreview.modsCount} 个 MOD）`
+                        : `✗ ${localPreview.error}`}
                     </div>
                   )}
                 </div>

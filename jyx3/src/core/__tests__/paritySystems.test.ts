@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { audioEngine } from '../../assets/audioEngine';
-import { SAMPLE_MOD } from '../../data/sampleMod';
+import { TEST_MOD } from './fixtures/testModFixture';
 import type { ModPackage } from '../schema/modSchema';
 import { useGameStore } from '../../store/gameStore';
 import { runJyx2LuaScript, type Jyx2LuaBridgeHost } from '../events/luaEventRunner';
@@ -33,7 +33,7 @@ describe('paritySystems — Audio, Chest, Ownership, Castration, Shop & Lua APIs
   });
 
   it('unlocks chest open animation dynamically on useItemEventId===-1 and never blocks input or emits stop_timeline', async () => {
-    const mod: ModPackage = structuredClone(SAMPLE_MOD);
+    const mod: ModPackage = structuredClone(TEST_MOD);
     const s0 = mod.scenes.find((s) => s.id === mod.startSceneId)!;
     s0.chests = [
       {
@@ -103,7 +103,7 @@ describe('paritySystems — Audio, Chest, Ownership, Castration, Shop & Lua APIs
   });
 
   it('verifies Fixed Lua APIs: JudgeScenePic, Add3EventNum/CheckEventCount/Judge14BooksPlaced, ReplaceSceneObject, FixMapObject, CheckBookAndRepute, Dead', async () => {
-    const mod: ModPackage = structuredClone(SAMPLE_MOD);
+    const mod: ModPackage = structuredClone(TEST_MOD);
     const extraItems = [];
     for (let id = 144; id <= 157; id++) {
       extraItems.push({
@@ -142,7 +142,7 @@ describe('paritySystems — Audio, Chest, Ownership, Castration, Shop & Lua APIs
   });
 
   it('handles ownership transfer prompt, castration confirmation + red flash, and shop stock clamp', () => {
-    const mod: ModPackage = structuredClone(SAMPLE_MOD);
+    const mod: ModPackage = structuredClone(TEST_MOD);
     mod.items.push({
       ...mod.items[2],
       id: 'kuihua_manual',
@@ -320,7 +320,7 @@ describe('paritySystems — Audio, Chest, Ownership, Castration, Shop & Lua APIs
   });
 
   it('handles ReplaceSceneObject parent folders, TransportWei Dynamic/ keys, and npc_enter dynamic enter events', async () => {
-    const mod: ModPackage = structuredClone(SAMPLE_MOD);
+    const mod: ModPackage = structuredClone(TEST_MOD);
     const s0 = mod.scenes.find((s) => s.id === mod.startSceneId)!;
     const s1 = mod.scenes.find((s) => s.id !== mod.startSceneId)!;
     s0.npcs.push({

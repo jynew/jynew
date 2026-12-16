@@ -1,0 +1,693 @@
+import { z } from 'zod';
+import {
+  BattleDefSchema,
+  CharacterDefSchema,
+  CharacterItemEntrySchema,
+  EventGraphSchema,
+  EventNodeTypeSchema,
+  GridCellTypeSchema,
+  ItemDefSchema,
+  ItemTypeSchema,
+  Jyx2ModMetaSchema,
+  ModMetaSchema,
+  ModPackageSchema,
+  ModelStyleSchema,
+  PropKindSchema,
+  SceneDefSchema,
+  SceneThemeSchema,
+  ShopDefSchema,
+  SkillCategorySchema,
+  SkillCoverTypeSchema,
+  SkillDefSchema,
+  SkillVfxStyleSchema,
+  type ModPackage,
+} from '../schema/modSchema';
+import { ModCloneOriginSchema, type ModCloneOrigin } from '../store/modSourceSchema';
+
+export const PROJECT_FORMAT_VERSION = '1.0.0';
+export const MANAGED_PRUNE_PREFIXES = ['scenes/', 'events/', 'scripts/'] as const;
+
+export const ProjectMarkerSchema = z.object({
+  formatVersion: z.string().default(PROJECT_FORMAT_VERSION),
+  modId: z.string().min(1),
+  modName: z.string().min(1),
+  updatedAt: z.string(),
+  clonedFrom: ModCloneOriginSchema.optional(),
+});
+export type ProjectMarker = z.infer<typeof ProjectMarkerSchema>;
+
+export const ModManifestSchema = z.object({
+  schemaVersion: z.literal('1.0.0').default('1.0.0'),
+  meta: ModMetaSchema,
+  jyx2Meta: Jyx2ModMetaSchema.optional(),
+  startSceneId: z.string().min(1),
+  protagonistId: z.string().min(1),
+  startingPartyIds: z.array(z.string()).default([]),
+  startingSilver: z.number().int().min(0).default(200),
+  startingItems: z.array(CharacterItemEntrySchema).default([]),
+  sceneOrder: z.array(z.string()).default([]),
+  eventOrder: z.array(z.string()).default([]),
+  luaKeyMap: z.record(z.string(), z.string()).optional(),
+});
+export type ModManifest = z.infer<typeof ModManifestSchema>;
+
+export interface AiModContextSnapshot {
+  schemaVersion: string;
+  mod: {
+    id: string;
+    name: string;
+    version: string;
+    author: string;
+    description: string;
+    startSceneId: string;
+    protagonistId: string;
+    startingSilver: number;
+    startingPartyIds: string[];
+  };
+  enums: {
+    sceneThemes: readonly string[];
+    propKinds: readonly string[];
+    modelStyles: readonly string[];
+    skillCategories: readonly string[];
+    skillCoverTypes: readonly string[];
+    skillVfxStyles: readonly string[];
+    itemTypes: readonly string[];
+    eventNodeTypes: readonly string[];
+    gridCellTypes: readonly string[];
+  };
+  scenes: Array<{
+    id: string;
+    name: string;
+    theme: string;
+    groundSize: number;
+    isWorldMap: boolean;
+    hasRealGlb: boolean;
+    spawnPoint: { x: number; y: number; z: number; rotY: number };
+    battleGrid: { cols: number; rows: number; cellSize: number; originX: number; originZ: number };
+    npcs: Array<{ id: string; characterId: string; displayName?: string; position: { x: number; y: number; z: number }; eventId?: string }>;
+    chests: Array<{ id: string; name: string; position: { x: number; y: number; z: number }; silver: number; items: Array<{ itemId: string; count: number }> }>;
+    portals: Array<{ id: string; label: string; targetSceneId: string; position: { x: number; y: number; z: number } }>;
+    triggers: Array<{ id: string; name: string; eventId: string; position: { x: number; y: number; z: number } }>;
+    propCount: number;
+  }>;
+  characters: Array<{ id: string; name: string; title: string; level: number; modelStyle: string }>;
+  skills: Array<{ id: string; name: string; category: string; coverType: string; basePower: number }>;
+  items: Array<{ id: string; name: string; type: string; price: number; teachesSkillId?: string }>;
+  battles: Array<{ id: string; name: string; sceneId: string; enemies: string[] }>;
+  shops: Array<{ id: string; name: string; keeperName: string; itemCount: number }>;
+  events: Array<{ id: string; name: string; nodeCount: number }>;
+  luaScriptKeys: string[];
+}
+
+export type DeserializeProjectResult =
+  | {
+      ok: true;
+      mod: ModPackage;
+      marker?: ProjectMarker;
+      format: 'directory' | 'single-file';
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+const WINDOWS_RESERVED_NAMES = new Set([
+  'CON',
+  'PRN',
+  'AUX',
+  'NUL',
+  'COM1',
+  'COM2',
+  'COM3',
+  'COM4',
+  'COM5',
+  'COM6',
+  'COM7',
+  'COM8',
+  'COM9',
+  'LPT1',
+  'LPT2',
+  'LPT3',
+  'LPT4',
+  'LPT5',
+  'LPT6',
+  'LPT7',
+  'LPT8',
+  'LPT9',
+]);
+
+export function sanitizeProjectFileStem(raw: string): string {
+  let cleaned = raw
+    .trim()
+    .replace(/[<>:"/\\|?*\s\x00-\x1f]+/g, '_')
+    .replace(/^\.+|\.+$/g, '')
+    .replace(/^_+|_+$/g, '');
+  if (!cleaned) cleaned = 'entry';
+  if (WINDOWS_RESERVED_NAMES.has(cleaned.toUpperCase())) {
+    cleaned = `_${cleaned}`;
+  }
+  return cleaned;
+}
+
+function allocateUniqueStem(raw: string, used: Set<string>): string {
+  const base = sanitizeProjectFileStem(raw);
+  if (!used.has(base)) {
+    used.add(base);
+    return base;
+  }
+  let idx = 2;
+  while (used.has(`${base}_${idx}`)) {
+    idx++;
+  }
+  const unique = `${base}_${idx}`;
+  used.add(unique);
+  return unique;
+}
+
+export function buildAiContextSnapshot(mod: ModPackage): AiModContextSnapshot {
+  return {
+    schemaVersion: mod.schemaVersion,
+    mod: {
+      id: mod.meta.id,
+      name: mod.meta.name,
+      version: mod.meta.version,
+      author: mod.meta.author,
+      description: mod.meta.description,
+      startSceneId: mod.startSceneId,
+      protagonistId: mod.protagonistId,
+      startingSilver: mod.startingSilver,
+      startingPartyIds: mod.startingPartyIds,
+    },
+    enums: {
+      sceneThemes: SceneThemeSchema.options,
+      propKinds: PropKindSchema.options,
+      modelStyles: ModelStyleSchema.options,
+      skillCategories: SkillCategorySchema.options,
+      skillCoverTypes: SkillCoverTypeSchema.options,
+      skillVfxStyles: SkillVfxStyleSchema.options,
+      itemTypes: ItemTypeSchema.options,
+      eventNodeTypes: EventNodeTypeSchema.options,
+      gridCellTypes: GridCellTypeSchema.options,
+    },
+    scenes: mod.scenes.map((sc) => ({
+      id: sc.id,
+      name: sc.name,
+      theme: sc.theme,
+      groundSize: sc.groundSize,
+      isWorldMap: sc.isWorldMap,
+      hasRealGlb: Boolean(sc.sceneGltfUrl),
+      spawnPoint: sc.spawnPoint,
+      battleGrid: {
+        cols: sc.battleGrid.cols,
+        rows: sc.battleGrid.rows,
+        cellSize: sc.battleGrid.cellSize,
+        originX: sc.battleGrid.originX,
+        originZ: sc.battleGrid.originZ,
+      },
+      npcs: sc.npcs.map((n) => ({
+        id: n.id,
+        characterId: n.characterId,
+        displayName: n.displayName,
+        position: n.position,
+        eventId: n.eventId,
+      })),
+      chests: sc.chests.map((c) => ({
+        id: c.id,
+        name: c.name,
+        position: c.position,
+        silver: c.silver,
+        items: c.items.map((it) => ({ itemId: it.itemId, count: it.count })),
+      })),
+      portals: sc.portals.map((p) => ({
+        id: p.id,
+        label: p.label,
+        targetSceneId: p.targetSceneId,
+        position: p.position,
+      })),
+      triggers: sc.triggers.map((t) => ({
+        id: t.id,
+        name: t.name,
+        eventId: t.eventId,
+        position: t.position,
+      })),
+      propCount: sc.props.length,
+    })),
+    characters: mod.characters.map((c) => ({
+      id: c.id,
+      name: c.name,
+      title: c.title,
+      level: c.level,
+      modelStyle: c.modelStyle,
+    })),
+    skills: mod.skills.map((s) => ({
+      id: s.id,
+      name: s.name,
+      category: s.category,
+      coverType: s.coverType,
+      basePower: s.basePower,
+    })),
+    items: mod.items.map((i) => ({
+      id: i.id,
+      name: i.name,
+      type: i.type,
+      price: i.price,
+      teachesSkillId: i.teachesSkillId,
+    })),
+    battles: mod.battles.map((b) => ({
+      id: b.id,
+      name: b.name,
+      sceneId: b.sceneId,
+      enemies: b.enemies.map((e) => e.characterId),
+    })),
+    shops: mod.shops.map((sh) => ({
+      id: sh.id,
+      name: sh.name,
+      keeperName: sh.keeperName,
+      itemCount: sh.items.length,
+    })),
+    events: mod.events.map((ev) => ({
+      id: ev.id,
+      name: ev.name,
+      nodeCount: ev.nodes.length,
+    })),
+    luaScriptKeys: Object.keys(mod.luaScripts ?? {}),
+  };
+}
+
+export function generateProjectAgentsMarkdown(
+  mod: ModPackage,
+  clonedFrom?: ModCloneOrigin
+): string {
+  const ctx = buildAiContextSnapshot(mod);
+  const cloneLine = clonedFrom
+    ? `- **Cloned From**: ${clonedFrom.originalName} (\`${clonedFrom.originalModId}\`, v${clonedFrom.originalVersion}) from ${clonedFrom.sourceName}\n`
+    : '';
+
+  const sceneRows = ctx.scenes
+    .map(
+      (s) =>
+        `| \`${s.id}\` | ${s.name} | \`${s.theme}\` | ${s.npcs.length} | ${s.chests.length} | ${s.portals.length} | ${s.triggers.length} | ${s.propCount} |`
+    )
+    .join('\n');
+
+  const charSample = ctx.characters
+    .slice(0, 40)
+    .map((c) => `\`${c.id}\`(${c.name})`)
+    .join(', ');
+  const itemSample = ctx.items
+    .slice(0, 40)
+    .map((i) => `\`${i.id}\`(${i.name})`)
+    .join(', ');
+  const skillSample = ctx.skills
+    .slice(0, 40)
+    .map((s) => `\`${s.id}\`(${s.name})`)
+    .join(', ');
+  const eventSample = ctx.events
+    .slice(0, 40)
+    .map((e) => `\`${e.id}\`(${e.name})`)
+    .join(', ');
+
+  return `# ${mod.meta.name} (\`${mod.meta.id}\`) — JYX3 AI-Friendly MOD Project
+
+- **Version**: ${mod.meta.version}
+- **Author**: ${mod.meta.author}
+- **Start Scene**: \`${mod.startSceneId}\` | **Protagonist**: \`${mod.protagonistId}\`
+${cloneLine}
+## 1. Directory Layout (Edit Any File Directly)
+
+| Path | Content |
+| :--- | :--- |
+| \`mod.manifest.json\` | Metadata, start scene, protagonist, starting party/items, scene & event ordering |
+| \`data/characters.json\` | Array of \`CharacterDef\` |
+| \`data/skills.json\` | Array of \`SkillDef\` |
+| \`data/items.json\` | Array of \`ItemDef\` |
+| \`data/battles.json\` | Array of \`BattleDef\` |
+| \`data/shops.json\` | Array of \`ShopDef\` |
+| \`scenes/*.scene.json\` | One standalone JSON file per \`SceneDef\` (props, NPCs, chests, portals, triggers, battleGrid) |
+| \`events/*.event.json\` | One standalone JSON file per \`EventGraph\` (visual/JSON node story graphs) |
+| \`scripts/*.lua\` | Optional JYX2-compatible Lua 5.4 story scripts (\`lua:<key>\` bindings) |
+| \`ai/ai-context.json\` | Compact index of all existing IDs, entities, coordinates, and valid enums |
+
+> Tip: You can drop a brand-new \`scenes/my_scene.scene.json\` or \`events/my_quest.event.json\` file into those folders without needing to edit \`mod.manifest.json\` — JYX3 auto-discovers new files on reload.
+
+## 2. Valid Enum Reference
+
+- **SceneTheme**: ${ctx.enums.sceneThemes.map((v) => `\`${v}\``).join(', ')}
+- **PropKind**: ${ctx.enums.propKinds.map((v) => `\`${v}\``).join(', ')}
+- **ModelStyle**: ${ctx.enums.modelStyles.map((v) => `\`${v}\``).join(', ')}
+- **SkillCategory**: ${ctx.enums.skillCategories.map((v) => `\`${v}\``).join(', ')}
+- **SkillCoverType**: ${ctx.enums.skillCoverTypes.map((v) => `\`${v}\``).join(', ')}
+- **SkillVfxStyle**: ${ctx.enums.skillVfxStyles.map((v) => `\`${v}\``).join(', ')}
+- **ItemType**: ${ctx.enums.itemTypes.map((v) => `\`${v}\``).join(', ')}
+- **EventNodeType**: ${ctx.enums.eventNodeTypes.map((v) => `\`${v}\``).join(', ')}
+- **GridCellType**: ${ctx.enums.gridCellTypes.map((v) => `\`${v}\``).join(', ')}
+
+## 3. Common AI Authoring Recipes
+
+### Place a Chest in a Scene (\`scenes/<scene>.scene.json\` -> \`chests[]\`)
+\`\`\`json
+{
+  "id": "chest_secret_1",
+  "name": "玄铁宝箱",
+  "position": { "x": 4, "y": 0, "z": -3 },
+  "rotY": 0,
+  "silver": 200,
+  "items": [{ "itemId": "${ctx.items[0]?.id ?? 'jinchuang_pill'}", "count": 2 }]
+}
+\`\`\`
+
+### Place an NPC in a Scene (\`scenes/<scene>.scene.json\` -> \`npcs[]\`)
+\`\`\`json
+{
+  "id": "npc_guide_1",
+  "characterId": "${ctx.characters[0]?.id ?? 'protagonist'}",
+  "displayName": "引路侠客",
+  "position": { "x": -2, "y": 0, "z": 2 },
+  "rotY": 0,
+  "interactRadius": 2.8,
+  "hiddenByDefault": false,
+  "eventId": "${ctx.events[0]?.id ?? 'ev_welcome'}"
+}
+\`\`\`
+
+### Add a Story EventGraph (\`events/<id>.event.json\`)
+\`\`\`json
+{
+  "id": "ev_new_quest",
+  "name": "客栈奇遇",
+  "description": "支线对话与赠宝事件",
+  "nodes": [
+    { "id": "n_start", "type": "start", "position": { "x": 80, "y": 140 }, "data": {}, "next": "n_talk", "outputs": {} },
+    { "id": "n_talk", "type": "talk", "position": { "x": 320, "y": 140 }, "data": { "speakerId": "${mod.protagonistId}", "text": "前辈请留步！" }, "outputs": {} }
+  ]
+}
+\`\`\`
+
+## 4. Current Project Index
+
+### Scenes (${ctx.scenes.length})
+| ID | Name | Theme | NPCs | Chests | Portals | Triggers | Props |
+| :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
+${sceneRows}
+
+- **Characters (${ctx.characters.length})**: ${charSample}${ctx.characters.length > 40 ? ' ...' : ''}
+- **Skills (${ctx.skills.length})**: ${skillSample}${ctx.skills.length > 40 ? ' ...' : ''}
+- **Items (${ctx.items.length})**: ${itemSample}${ctx.items.length > 40 ? ' ...' : ''}
+- **Events (${ctx.events.length})**: ${eventSample}${ctx.events.length > 40 ? ' ...' : ''}
+- **Battles**: ${ctx.battles.length} | **Shops**: ${ctx.shops.length} | **Lua Scripts**: ${ctx.luaScriptKeys.length}
+
+## 5. Validate & Hot-Reload
+
+Run from \`jyx3/\`:
+\`\`\`bash
+pnpm run validate:mod <this-project-dir>
+\`\`\`
+Then click **「从磁盘重载」** in the JYX3 MOD Editor toolbar to inspect & playtest immediately.
+`;
+}
+
+export function serializeModToProjectFiles(
+  mod: ModPackage,
+  options?: { clonedFrom?: ModCloneOrigin; updatedAt?: string }
+): Record<string, string> {
+  const files: Record<string, string> = {};
+  const updatedAt = options?.updatedAt ?? new Date().toISOString();
+
+  const luaEntries = Object.entries(mod.luaScripts ?? {});
+  const usedLuaStems = new Set<string>();
+  const luaKeyMap: Record<string, string> = {};
+  for (const [key, code] of luaEntries) {
+    const stem = allocateUniqueStem(key, usedLuaStems);
+    luaKeyMap[stem] = key;
+    files[`scripts/${stem}.lua`] = code;
+  }
+
+  const manifest: ModManifest = {
+    schemaVersion: mod.schemaVersion,
+    meta: mod.meta,
+    ...(mod.jyx2Meta ? { jyx2Meta: mod.jyx2Meta } : {}),
+    startSceneId: mod.startSceneId,
+    protagonistId: mod.protagonistId,
+    startingPartyIds: mod.startingPartyIds,
+    startingSilver: mod.startingSilver,
+    startingItems: mod.startingItems,
+    sceneOrder: mod.scenes.map((s) => s.id),
+    eventOrder: mod.events.map((e) => e.id),
+    ...(Object.keys(luaKeyMap).length > 0 ? { luaKeyMap } : {}),
+  };
+
+  const marker: ProjectMarker = {
+    formatVersion: PROJECT_FORMAT_VERSION,
+    modId: mod.meta.id,
+    modName: mod.meta.name,
+    updatedAt,
+    ...(options?.clonedFrom ? { clonedFrom: options.clonedFrom } : {}),
+  };
+
+  files['.jyx3-project.json'] = JSON.stringify(marker, null, 2);
+  files['mod.manifest.json'] = JSON.stringify(manifest, null, 2);
+  files['data/characters.json'] = JSON.stringify(mod.characters, null, 2);
+  files['data/skills.json'] = JSON.stringify(mod.skills, null, 2);
+  files['data/items.json'] = JSON.stringify(mod.items, null, 2);
+  files['data/battles.json'] = JSON.stringify(mod.battles, null, 2);
+  files['data/shops.json'] = JSON.stringify(mod.shops, null, 2);
+
+  const usedSceneStems = new Set<string>();
+  for (const scene of mod.scenes) {
+    const stem = allocateUniqueStem(scene.id, usedSceneStems);
+    files[`scenes/${stem}.scene.json`] = JSON.stringify(scene, null, 2);
+  }
+
+  const usedEventStems = new Set<string>();
+  for (const ev of mod.events) {
+    const stem = allocateUniqueStem(ev.id, usedEventStems);
+    files[`events/${stem}.event.json`] = JSON.stringify(ev, null, 2);
+  }
+
+  files['ai/ai-context.json'] = JSON.stringify(buildAiContextSnapshot(mod), null, 2);
+  files['AGENTS.md'] = generateProjectAgentsMarkdown(mod, options?.clonedFrom);
+
+  return files;
+}
+
+function normalizeFilesMap(rawFiles: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(rawFiles)) {
+    const norm = k.replace(/\\/g, '/').replace(/^\.\//, '');
+    out[norm] = v;
+  }
+  return out;
+}
+
+function parseJsonSafe<T>(
+  raw: string,
+  filePath: string
+): { ok: true; data: T } | { ok: false; error: string } {
+  try {
+    return { ok: true, data: JSON.parse(raw) as T };
+  } catch (err) {
+    return {
+      ok: false,
+      error: `解析 ${filePath} 失败: ${(err as Error).message}`,
+    };
+  }
+}
+
+export function deserializeProjectFilesToMod(
+  rawFiles: Record<string, string>
+): DeserializeProjectResult {
+  const files = normalizeFilesMap(rawFiles);
+  let marker: ProjectMarker | undefined;
+
+  if (files['.jyx3-project.json']) {
+    const mRes = parseJsonSafe<unknown>(files['.jyx3-project.json'], '.jyx3-project.json');
+    if (mRes.ok) {
+      const parsedMarker = ProjectMarkerSchema.safeParse(mRes.data);
+      if (parsedMarker.success) {
+        marker = parsedMarker.data;
+      }
+    }
+  }
+
+  if (files['mod.manifest.json']) {
+    const manifestJson = parseJsonSafe<unknown>(files['mod.manifest.json'], 'mod.manifest.json');
+    if (!manifestJson.ok) return manifestJson;
+
+    const manifestParsed = ModManifestSchema.safeParse(manifestJson.data);
+    if (!manifestParsed.success) {
+      const iss = manifestParsed.error.issues[0];
+      return {
+        ok: false,
+        error: `mod.manifest.json 校验失败 (${iss?.path.join('.') || 'root'}: ${iss?.message ?? '格式错误'})`,
+      };
+    }
+    const manifest = manifestParsed.data;
+
+    const parseDataArray = <T>(
+      filePath: string,
+      itemSchema: z.ZodType<T>,
+      required: boolean
+    ): { ok: true; items: T[] } | { ok: false; error: string } => {
+      const raw = files[filePath];
+      if (!raw) {
+        if (required) {
+          return { ok: false, error: `缺少必需的数据文件: ${filePath}` };
+        }
+        return { ok: true, items: [] };
+      }
+      const parsedJson = parseJsonSafe<unknown>(raw, filePath);
+      if (!parsedJson.ok) return parsedJson;
+      const arrRes = z.array(itemSchema).safeParse(parsedJson.data);
+      if (!arrRes.success) {
+        const iss = arrRes.error.issues[0];
+        return {
+          ok: false,
+          error: `${filePath} 校验失败 (${iss?.path.join('.') || 'root'}: ${iss?.message ?? '格式错误'})`,
+        };
+      }
+      return { ok: true, items: arrRes.data };
+    };
+
+    const charsRes = parseDataArray('data/characters.json', CharacterDefSchema, true);
+    if (!charsRes.ok) return charsRes;
+    const skillsRes = parseDataArray('data/skills.json', SkillDefSchema, true);
+    if (!skillsRes.ok) return skillsRes;
+    const itemsRes = parseDataArray('data/items.json', ItemDefSchema, false);
+    if (!itemsRes.ok) return itemsRes;
+    const battlesRes = parseDataArray('data/battles.json', BattleDefSchema, false);
+    if (!battlesRes.ok) return battlesRes;
+    const shopsRes = parseDataArray('data/shops.json', ShopDefSchema, false);
+    if (!shopsRes.ok) return shopsRes;
+
+    const sceneFiles = Object.keys(files)
+      .filter((k) => k.startsWith('scenes/') && k.endsWith('.scene.json'))
+      .sort();
+    const parsedScenes = [];
+    for (const sf of sceneFiles) {
+      const j = parseJsonSafe<unknown>(files[sf], sf);
+      if (!j.ok) return j;
+      const sRes = SceneDefSchema.safeParse(j.data);
+      if (!sRes.success) {
+        const iss = sRes.error.issues[0];
+        return {
+          ok: false,
+          error: `${sf} 校验失败 (${iss?.path.join('.') || 'root'}: ${iss?.message ?? '格式错误'})`,
+        };
+      }
+      parsedScenes.push(sRes.data);
+    }
+
+    const sceneOrderIndex = new Map<string, number>();
+    manifest.sceneOrder.forEach((id, idx) => sceneOrderIndex.set(id, idx));
+    parsedScenes.sort((a, b) => {
+      const ia = sceneOrderIndex.get(a.id);
+      const ib = sceneOrderIndex.get(b.id);
+      if (ia !== undefined && ib !== undefined) return ia - ib;
+      if (ia !== undefined) return -1;
+      if (ib !== undefined) return 1;
+      return a.id.localeCompare(b.id);
+    });
+
+    const eventFiles = Object.keys(files)
+      .filter((k) => k.startsWith('events/') && k.endsWith('.event.json'))
+      .sort();
+    const parsedEvents = [];
+    for (const ef of eventFiles) {
+      const j = parseJsonSafe<unknown>(files[ef], ef);
+      if (!j.ok) return j;
+      const eRes = EventGraphSchema.safeParse(j.data);
+      if (!eRes.success) {
+        const iss = eRes.error.issues[0];
+        return {
+          ok: false,
+          error: `${ef} 校验失败 (${iss?.path.join('.') || 'root'}: ${iss?.message ?? '格式错误'})`,
+        };
+      }
+      parsedEvents.push(eRes.data);
+    }
+
+    const eventOrderIndex = new Map<string, number>();
+    manifest.eventOrder.forEach((id, idx) => eventOrderIndex.set(id, idx));
+    parsedEvents.sort((a, b) => {
+      const ia = eventOrderIndex.get(a.id);
+      const ib = eventOrderIndex.get(b.id);
+      if (ia !== undefined && ib !== undefined) return ia - ib;
+      if (ia !== undefined) return -1;
+      if (ib !== undefined) return 1;
+      return a.id.localeCompare(b.id);
+    });
+
+    const scriptFiles = Object.keys(files)
+      .filter((k) => k.startsWith('scripts/') && k.endsWith('.lua'))
+      .sort();
+    const luaScripts: Record<string, string> = {};
+    for (const lf of scriptFiles) {
+      const stem = lf.slice('scripts/'.length, -'.lua'.length);
+      const originalKey = manifest.luaKeyMap?.[stem] ?? stem;
+      luaScripts[originalKey] = files[lf];
+    }
+
+    const assembled = {
+      schemaVersion: manifest.schemaVersion,
+      meta: manifest.meta,
+      ...(manifest.jyx2Meta ? { jyx2Meta: manifest.jyx2Meta } : {}),
+      startSceneId: manifest.startSceneId,
+      protagonistId: manifest.protagonistId,
+      startingPartyIds: manifest.startingPartyIds,
+      startingSilver: manifest.startingSilver,
+      startingItems: manifest.startingItems,
+      characters: charsRes.items,
+      skills: skillsRes.items,
+      items: itemsRes.items,
+      scenes: parsedScenes,
+      battles: battlesRes.items,
+      shops: shopsRes.items,
+      events: parsedEvents,
+      ...(Object.keys(luaScripts).length > 0 ? { luaScripts } : {}),
+    };
+
+    const pkgRes = ModPackageSchema.safeParse(assembled);
+    if (!pkgRes.success) {
+      const iss = pkgRes.error.issues[0];
+      return {
+        ok: false,
+        error: `组装 ModPackage 校验失败 (${iss?.path.join('.') || 'root'}: ${iss?.message ?? '格式错误'})`,
+      };
+    }
+
+    return {
+      ok: true,
+      mod: pkgRes.data,
+      marker,
+      format: 'directory',
+    };
+  }
+
+  // Fallback: single .jyx3mod.json / mod.json / *.json file in root
+  const candidates = Object.keys(files)
+    .filter((k) => !k.includes('/') && k.endsWith('.json') && k !== '.jyx3-project.json' && k !== 'catalog.json')
+    .sort((a, b) => {
+      const aScore = a.endsWith('.jyx3mod.json') ? 0 : a === 'mod.json' ? 1 : 2;
+      const bScore = b.endsWith('.jyx3mod.json') ? 0 : b === 'mod.json' ? 1 : 2;
+      return aScore - bScore || a.localeCompare(b);
+    });
+
+  for (const cand of candidates) {
+    const j = parseJsonSafe<unknown>(files[cand], cand);
+    if (!j.ok) continue;
+    const pkgRes = ModPackageSchema.safeParse(j.data);
+    if (pkgRes.success) {
+      return {
+        ok: true,
+        mod: pkgRes.data,
+        marker,
+        format: 'single-file',
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    error: '未找到有效的 mod.manifest.json 或 .jyx3mod.json 工程文件',
+  };
+}

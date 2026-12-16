@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { SAMPLE_MOD } from '../../data/sampleMod';
+import { TEST_MOD } from '../../core/__tests__/fixtures/testModFixture';
 import { useGameStore } from '../../store/gameStore';
 import { CharacterController } from '../character/CharacterController';
 
@@ -25,7 +25,7 @@ describe('First-Entry Trigger & Held-Key Preservation', () => {
   });
 
   it('does not block player input when walking into a no-op Lua enter trigger (e.g. 70_xiaoxiamiju lua:1018)', async () => {
-    const mod = structuredClone(SAMPLE_MOD);
+    const mod = structuredClone(TEST_MOD);
     const scene = mod.scenes[0];
     scene.triggers.push({
       id: 'trig_noop_leave',
@@ -62,7 +62,7 @@ describe('First-Entry Trigger & Held-Key Preservation', () => {
   });
 
   it('blocks input once a walk-in trigger actually starts a dialogue and clears it afterwards', async () => {
-    const mod = structuredClone(SAMPLE_MOD);
+    const mod = structuredClone(TEST_MOD);
     const scene = mod.scenes[0];
     scene.triggers.push({
       id: 'trig_story',

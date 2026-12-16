@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SAMPLE_MOD } from '../../data/sampleMod';
+import { TEST_MOD } from './fixtures/testModFixture';
 import {
   advanceTurn,
   applyBattleVictoryRewards,
@@ -27,9 +27,9 @@ import { createRoleInstance } from '../rpg/roleLogic';
 
 describe('battleEngine tactical grid & combat', () => {
   it('computes all 5 SkillCoverTypes accurately', () => {
-    const grid = SAMPLE_MOD.scenes[1].battleGrid;
+    const grid = TEST_MOD.scenes[1].battleGrid;
     const byCover = (coverType: string) =>
-      SAMPLE_MOD.skills.find((s) => s.coverType === coverType)!;
+      TEST_MOD.skills.find((s) => s.coverType === coverType)!;
 
     const pt = getAffectedCells({ col: 2, row: 4 }, { col: 3, row: 4 }, byCover('POINT'), grid);
     expect(pt).toEqual([{ col: 3, row: 4 }]);
@@ -52,19 +52,19 @@ describe('battleEngine tactical grid & combat', () => {
   });
 
   it('executes move, skill attack, AI decision, and turn advancement', () => {
-    const protDef = SAMPLE_MOD.characters.find((c) => c.id === SAMPLE_MOD.protagonistId)!;
+    const protDef = TEST_MOD.characters.find((c) => c.id === TEST_MOD.protagonistId)!;
     const party = [createRoleInstance(protDef)];
-    const battleDef = SAMPLE_MOD.battles.find((b) => b.id === 'battle_village_spar')!;
-    let state = createBattleState(battleDef, party, SAMPLE_MOD);
+    const battleDef = TEST_MOD.battles.find((b) => b.id === 'battle_village_spar')!;
+    let state = createBattleState(battleDef, party, TEST_MOD);
 
     const playerUnit = state.units.find((u) => u.team === 'player')!;
     const enemyUnit = state.units.find((u) => u.team === 'enemy')!;
-    const reachable = getReachableCells(state, playerUnit.unitId, SAMPLE_MOD);
+    const reachable = getReachableCells(state, playerUnit.unitId, TEST_MOD);
     expect(reachable.length).toBeGreaterThan(0);
 
     // Move player closer to enemy
     const moveTarget = reachable[0];
-    const moveRes = executeMove(state, playerUnit.unitId, moveTarget, SAMPLE_MOD);
+    const moveRes = executeMove(state, playerUnit.unitId, moveTarget, TEST_MOD);
     expect(moveRes.ok).toBe(true);
     state = moveRes.state;
 
@@ -77,36 +77,36 @@ describe('battleEngine tactical grid & combat', () => {
       playerUnit.unitId,
       'qingyun_sword',
       { col: moveTarget.col + 1, row: moveTarget.row },
-      SAMPLE_MOD,
+      TEST_MOD,
       () => 0.5
     );
     expect(skillRes.ok).toBe(true);
     const damagedEnemy = skillRes.state.units.find((u) => u.unitId === enemyUnit.unitId)!;
     expect(damagedEnemy.role.hp).toBeLessThan(enemyUnit.role.hp);
 
-    const nextState = advanceTurn(skillRes.state, SAMPLE_MOD);
+    const nextState = advanceTurn(skillRes.state, TEST_MOD);
     expect(nextState.activeUnitIndex).toBe(0);
     expect(nextState.turnOrder[nextState.turnOrder.length - 1]).toBe(playerUnit.unitId);
     const aiUnit = getActiveUnit(nextState)!;
     expect(aiUnit.unitId).toBe(enemyUnit.unitId);
-    const aiDecision = computeBestAIAction(nextState, aiUnit.unitId, SAMPLE_MOD);
+    const aiDecision = computeBestAIAction(nextState, aiUnit.unitId, TEST_MOD);
     expect(aiDecision.rest || Boolean(aiDecision.skillId)).toBe(true);
   });
 
   it('supports move revert and rotating turn wait defer matching original jyx2', () => {
-    const protDef = SAMPLE_MOD.characters.find((c) => c.id === SAMPLE_MOD.protagonistId)!;
-    const allyDef = SAMPLE_MOD.characters.find((c) => c.id !== protDef.id) ?? protDef;
+    const protDef = TEST_MOD.characters.find((c) => c.id === TEST_MOD.protagonistId)!;
+    const allyDef = TEST_MOD.characters.find((c) => c.id !== protDef.id) ?? protDef;
     const party = [createRoleInstance(protDef), createRoleInstance(allyDef)];
-    const battleDef = SAMPLE_MOD.battles.find((b) => b.id === 'battle_village_spar')!;
-    const initial = createBattleState(battleDef, party, SAMPLE_MOD);
+    const battleDef = TEST_MOD.battles.find((b) => b.id === 'battle_village_spar')!;
+    const initial = createBattleState(battleDef, party, TEST_MOD);
 
     const first = getActiveUnit(initial)!;
     const startCol = first.col;
     const startRow = first.row;
-    const reachable = getReachableCells(initial, first.unitId, SAMPLE_MOD);
+    const reachable = getReachableCells(initial, first.unitId, TEST_MOD);
     expect(reachable.length).toBeGreaterThan(0);
 
-    const moved = executeMove(initial, first.unitId, reachable[0], SAMPLE_MOD);
+    const moved = executeMove(initial, first.unitId, reachable[0], TEST_MOD);
     expect(moved.ok).toBe(true);
     expect(moved.path?.length).toBeGreaterThan(1);
 
@@ -118,7 +118,7 @@ describe('battleEngine tactical grid & combat', () => {
     expect(afterRevert.hasMoved).toBe(false);
 
     expect(isLastUnactedRole(reverted.state, first.unitId)).toBe(false);
-    const waited = deferTurnWait(reverted.state, first.unitId, SAMPLE_MOD);
+    const waited = deferTurnWait(reverted.state, first.unitId, TEST_MOD);
     expect(waited.deferred).toBe(true);
     expect(waited.state.activeUnitIndex).toBe(0);
     expect(waited.state.turnOrder[waited.state.turnOrder.length - 1]).toBe(first.unitId);
@@ -128,12 +128,12 @@ describe('battleEngine tactical grid & combat', () => {
     let progressed = waited.state;
     while (!isLastUnactedRole(progressed, getActiveUnit(progressed)!.unitId)) {
       const cur = getActiveUnit(progressed)!;
-      const rested = executeRest(progressed, cur.unitId, SAMPLE_MOD);
+      const rested = executeRest(progressed, cur.unitId, TEST_MOD);
       expect(rested.ok).toBe(true);
-      progressed = advanceTurn(rested.state, SAMPLE_MOD);
+      progressed = advanceTurn(rested.state, TEST_MOD);
     }
     const lastUnit = getActiveUnit(progressed)!;
-    expect(deferTurnWait(progressed, lastUnit.unitId, SAMPLE_MOD).deferred).toBe(false);
+    expect(deferTurnWait(progressed, lastUnit.unitId, TEST_MOD).deferred).toBe(false);
   });
 
   it('builds real 1:1 BattleboxDataset grid, world-space facing, and spawn ordering from meta', () => {
@@ -179,13 +179,13 @@ describe('battleEngine tactical grid & combat', () => {
     const rot = computeFacingRotY(grid, { col: 0, row: 0 }, { col: 5, row: 0 });
     expect(rot).toBeCloseTo(-Math.PI / 2, 3);
 
-    const protDef = SAMPLE_MOD.characters.find((c) => c.id === SAMPLE_MOD.protagonistId)!;
-    const enemyDef = SAMPLE_MOD.characters[1] ?? protDef;
+    const protDef = TEST_MOD.characters.find((c) => c.id === TEST_MOD.protagonistId)!;
+    const enemyDef = TEST_MOD.characters[1] ?? protDef;
     const state = createBattleState(
       {
         id: 'test_real_box',
         name: '实景测试战',
-        sceneId: SAMPLE_MOD.scenes[1].id,
+        sceneId: TEST_MOD.scenes[1].id,
         bgmId: '5',
         canRetreat: true,
         maxPartySize: 6,
@@ -195,7 +195,7 @@ describe('battleEngine tactical grid & combat', () => {
         rewardItems: [],
       },
       [createRoleInstance(protDef)],
-      SAMPLE_MOD,
+      TEST_MOD,
       { battleCells: cells, battleSpawns: spawns }
     );
     const pUnit = state.units.find((u) => u.team === 'player')!;
@@ -208,7 +208,7 @@ describe('battleEngine tactical grid & combat', () => {
 
     // Exhausted tili stops movement per RoleInstance.GetMoveAbility()
     pUnit.role.tili = 4;
-    expect(getMovePoints(pUnit, SAMPLE_MOD)).toBe(0);
+    expect(getMovePoints(pUnit, TEST_MOD)).toBe(0);
 
     // Action targetable cells return full Manhattan diamond of valid tiles (ability / 15 + 1)
     pUnit.role.usePoison = 45; // range = floor(45/15)+1 = 4
@@ -223,9 +223,9 @@ describe('battleEngine tactical grid & combat', () => {
   });
 
   it('matches jyx2 LINE 4-direction targeting, JYX2 CROSS/POINT/RECT shapes, and skips blocked AOE cells', () => {
-    const grid = SAMPLE_MOD.scenes[1].battleGrid;
-    const lineSkill = SAMPLE_MOD.skills.find((s) => s.coverType === 'LINE')!;
-    const protDef = SAMPLE_MOD.characters.find((c) => c.id === SAMPLE_MOD.protagonistId)!;
+    const grid = TEST_MOD.scenes[1].battleGrid;
+    const lineSkill = TEST_MOD.skills.find((s) => s.coverType === 'LINE')!;
+    const protDef = TEST_MOD.characters.find((c) => c.id === TEST_MOD.protagonistId)!;
     const unit = {
       unitId: 'u1',
       team: 'player' as const,
@@ -291,21 +291,21 @@ describe('battleEngine tactical grid & combat', () => {
         { gx: 3, gz: 3, x: -3, y: 0, z: 3 },
       ],
     })!;
-    const rectSkill = SAMPLE_MOD.skills.find((s) => s.coverType === 'RECT')!;
+    const rectSkill = TEST_MOD.skills.find((s) => s.coverType === 'RECT')!;
     const rectCells = getAffectedCells({ col: 0, row: 1 }, { col: 1, row: 1 }, rectSkill, realGrid, 1);
     expect(rectCells.some((c) => c.col === 2 && c.row === 0)).toBe(false);
     expect(rectCells.some((c) => c.col === 1 && c.row === 1)).toBe(true);
   });
 
   it('triggers sequential zuoyouhubo extraCast, separates start-of-turn hurt/poison ticks, handles xinei drain, and faces nearest enemy after move', () => {
-    const protDef = SAMPLE_MOD.characters.find((c) => c.id === SAMPLE_MOD.protagonistId)!;
+    const protDef = TEST_MOD.characters.find((c) => c.id === TEST_MOD.protagonistId)!;
     const role = createRoleInstance(protDef);
     role.zuoyouhubo = true;
     role.mp = 200;
     role.maxMp = 200;
     role.tili = 100;
-    const battleDef = SAMPLE_MOD.battles.find((b) => b.id === 'battle_village_spar')!;
-    let state = createBattleState(battleDef, [role], SAMPLE_MOD);
+    const battleDef = TEST_MOD.battles.find((b) => b.id === 'battle_village_spar')!;
+    let state = createBattleState(battleDef, [role], TEST_MOD);
 
     const pUnit = state.units.find((u) => u.team === 'player')!;
     const eUnit = state.units.find((u) => u.team === 'enemy')!;
@@ -320,7 +320,7 @@ describe('battleEngine tactical grid & combat', () => {
         u.unitId === pUnit.unitId ? { ...u, col: Math.max(0, adjCell.col - 1), row: adjCell.row } : u
       ),
     };
-    const mv = executeMove(state, pUnit.unitId, adjCell, SAMPLE_MOD);
+    const mv = executeMove(state, pUnit.unitId, adjCell, TEST_MOD);
     expect(mv.ok).toBe(true);
     const movedPlayer = mv.state.units.find((u) => u.unitId === pUnit.unitId)!;
     const expectedRot = computeFacingRotY(state.grid, adjCell, { col: eUnit.col, row: eUnit.row });
@@ -332,7 +332,7 @@ describe('battleEngine tactical grid & combat', () => {
       pUnit.unitId,
       'basic_fist',
       { col: eUnit.col, row: eUnit.row },
-      SAMPLE_MOD,
+      TEST_MOD,
       () => 0.9,
       false
     );
@@ -348,7 +348,7 @@ describe('battleEngine tactical grid & combat', () => {
       pUnit.unitId,
       cast1.extraCast!.skillId,
       cast1.extraCast!.targetPos,
-      SAMPLE_MOD,
+      TEST_MOD,
       () => 0.1,
       true
     );
@@ -371,9 +371,9 @@ describe('battleEngine tactical grid & combat', () => {
 
     // Drain MP (DamageType === 1) drains enemy MP and increases caster MP/maxMp without dealing HP damage
     const drainMod = {
-      ...SAMPLE_MOD,
+      ...TEST_MOD,
       skills: [
-        ...SAMPLE_MOD.skills,
+        ...TEST_MOD.skills,
         {
           id: 'test_xinei',
           name: '吸星测试',
@@ -439,41 +439,41 @@ describe('battleEngine tactical grid & combat', () => {
       { ...battleDef, rewardExp: 50 },
       [role],
       [],
-      SAMPLE_MOD,
+      TEST_MOD,
       { [role.characterId]: 75 }
     );
     expect(res.logs.some((l) => l.includes('获得经验 +125'))).toBe(true);
   });
 
   it('assigns monotonic sessionId, matches GetMoveAbility & OnRest, guards low-tili AI, and handles empty enemies', () => {
-    const protDef = SAMPLE_MOD.characters.find((c) => c.id === SAMPLE_MOD.protagonistId)!;
+    const protDef = TEST_MOD.characters.find((c) => c.id === TEST_MOD.protagonistId)!;
     const role = createRoleInstance(protDef);
     role.qinggong = 30;
     role.tili = 40;
-    const battleDef = SAMPLE_MOD.battles.find((b) => b.id === 'battle_village_spar')!;
+    const battleDef = TEST_MOD.battles.find((b) => b.id === 'battle_village_spar')!;
 
-    const s1 = createBattleState(battleDef, [role], SAMPLE_MOD);
-    const s2 = createBattleState(battleDef, [role], SAMPLE_MOD);
+    const s1 = createBattleState(battleDef, [role], TEST_MOD);
+    const s2 = createBattleState(battleDef, [role], TEST_MOD);
     expect(s1.sessionId).toBeDefined();
     expect(s2.sessionId).toBeGreaterThan(s1.sessionId!);
 
     const active = getActiveUnit(s1)!;
-    expect(getMovePoints(active, SAMPLE_MOD)).toBe(2); // floor(30/15) - floor(0/40) = 2
+    expect(getMovePoints(active, TEST_MOD)).toBe(2); // floor(30/15) - floor(0/40) = 2
     const hpBefore = active.role.hp;
     const mpBefore = active.role.mp;
     active.role.hp = Math.max(1, hpBefore - 20);
     active.role.mp = Math.max(0, mpBefore - 20);
-    const rested1 = executeRest(s1, active.unitId, SAMPLE_MOD, () => 0);
+    const rested1 = executeRest(s1, active.unitId, TEST_MOD, () => 0);
     expect(rested1.ok).toBe(true);
     const afterRest = getActiveUnit(rested1.state)!;
     expect(afterRest.role.tili).toBe(43); // +3 when rng()=0
     expect(afterRest.role.hp).toBe(Math.max(1, hpBefore - 20) + 3);
     // Double rest & post-action wait are rejected once hasActed === true
-    expect(executeRest(rested1.state, active.unitId, SAMPLE_MOD).ok).toBe(false);
-    expect(deferTurnWait(rested1.state, active.unitId, SAMPLE_MOD).deferred).toBe(false);
+    expect(executeRest(rested1.state, active.unitId, TEST_MOD).ok).toBe(false);
+    expect(deferTurnWait(rested1.state, active.unitId, TEST_MOD).deferred).toBe(false);
 
     // AI with tili < 10 falls back to rest instead of heal/depoison/use_poison (which require tili >= 10 / 50)
-    const healerState = createBattleState(battleDef, [role], SAMPLE_MOD);
+    const healerState = createBattleState(battleDef, [role], TEST_MOD);
     const healer = getActiveUnit(healerState)!;
     healer.role.heal = 60;
     healer.role.dePoison = 60;
@@ -482,12 +482,92 @@ describe('battleEngine tactical grid & combat', () => {
     healer.role.tili = 4;
     healer.role.hp = 10;
     healer.role.skills = [];
-    const lowTiliDecision = computeBestAIAction(healerState, healer.unitId, SAMPLE_MOD);
+    const lowTiliDecision = computeBestAIAction(healerState, healer.unitId, TEST_MOD);
     expect(lowTiliDecision.actionKind).toBe('rest');
     expect(lowTiliDecision.rest).toBe(true);
 
     // Battle with 0 enemies resolves immediately as victory instead of hanging in 'ongoing'
-    const emptyBattle = createBattleState({ ...battleDef, enemies: [] }, [role], SAMPLE_MOD);
+    const emptyBattle = createBattleState({ ...battleDef, enemies: [] }, [role], TEST_MOD);
     expect(emptyBattle.status).toBe('victory');
+  });
+
+  it('selects battleId-matched battleSpawns group (e.g. battle9999) and expands default 0/1 team anchors', () => {
+    const cells: Array<{ gx: number; gz: number; x: number; y: number; z: number }> = [];
+    for (let gx = 0; gx < 8; gx++) {
+      for (let gz = 0; gz < 8; gz++) {
+        cells.push({ gx, gz, x: gx * 1.5, y: 0, z: gz * 1.5 });
+      }
+    }
+
+    const groupedGrid = buildGridFromBattleMeta(
+      {
+        battleCells: cells,
+        battleSpawns: [
+          { group: 'battle0', name: '0_0', x: 0, y: 0, z: 0 },
+          { group: 'battle0', name: '1_0', x: 1.5, y: 0, z: 1.5 },
+          { group: 'battle9999', name: '0_0', x: 1.5, y: 0, z: 9.0 },
+          { group: 'battle9999', name: '1_0', x: 9.0, y: 0, z: 9.0 },
+        ],
+      },
+      '9999'
+    )!;
+    expect(groupedGrid.playerSpawnOrder).toEqual([{ col: 1, row: 6 }]);
+    expect(groupedGrid.enemySpawnOrder).toEqual([{ col: 6, row: 6 }]);
+
+    const defaultAnchorGrid = buildGridFromBattleMeta(
+      {
+        battleCells: cells,
+        battleSpawns: [
+          { group: 'default', name: '0', x: 0, y: 0, z: 0 },
+          { group: 'default', name: '1', x: 10.5, y: 0, z: 10.5 },
+        ],
+      },
+      '9'
+    )!;
+    expect(defaultAnchorGrid.playerSpawnOrder?.length).toBeGreaterThanOrEqual(6);
+    expect(defaultAnchorGrid.enemySpawnOrder?.length).toBeGreaterThanOrEqual(6);
+    expect(defaultAnchorGrid.playerSpawnOrder?.[0]).toEqual({ col: 0, row: 0 });
+    expect(defaultAnchorGrid.enemySpawnOrder?.[0]).toEqual({ col: 7, row: 7 });
+    const pKeys = new Set(defaultAnchorGrid.playerSpawnOrder?.map((c) => `${c.col},${c.row}`));
+    for (const ec of defaultAnchorGrid.enemySpawnOrder ?? []) {
+      expect(pKeys.has(`${ec.col},${ec.row}`)).toBe(false);
+    }
+  });
+
+  it('selects matching Battlebox from battleBoxes when scene contains multiple BattleboxManagers', () => {
+    const meta = {
+      battleCells: [{ gx: 0, gz: 0, x: -5, y: 0, z: 0 }],
+      battleBoxes: [
+        {
+          name: 'Battlebox_0',
+          cells: [
+            { gx: 0, gz: 0, x: -22, y: 0, z: 9 },
+            { gx: 1, gz: 0, x: -26, y: 0, z: 9 },
+          ],
+        },
+        {
+          name: 'Battlebox_1',
+          cells: [
+            { gx: 0, gz: 0, x: -6, y: 0, z: 1 },
+            { gx: 1, gz: 0, x: -6, y: 0, z: -3 },
+          ],
+        },
+      ],
+      battleSpawns: [
+        { group: 'battle10', name: '0_0', x: -21.9, y: 0, z: 9.1 },
+        { group: 'battle10', name: '1_0', x: -26.6, y: 0, z: 9.1 },
+        { group: 'battle20', name: '0_0', x: -5.75, y: 0, z: 1.29 },
+        { group: 'battle20', name: '1_0', x: -5.71, y: 0, z: -2.98 },
+      ],
+    };
+
+    const grid10 = buildGridFromBattleMeta(meta, '10')!;
+    expect(gridToWorld(grid10, grid10.playerSpawnOrder![0]).x).toBeCloseTo(-22, 1);
+    expect(gridToWorld(grid10, grid10.enemySpawnOrder![0]).x).toBeCloseTo(-26, 1);
+
+    const grid20 = buildGridFromBattleMeta(meta, '20')!;
+    expect(gridToWorld(grid20, grid20.playerSpawnOrder![0]).x).toBeCloseTo(-6, 1);
+    expect(gridToWorld(grid20, grid20.playerSpawnOrder![0]).z).toBeCloseTo(1, 1);
+    expect(gridToWorld(grid20, grid20.enemySpawnOrder![0]).z).toBeCloseTo(-3, 1);
   });
 });

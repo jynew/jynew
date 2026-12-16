@@ -77,6 +77,15 @@
           "type": "boolean",
           "default": true
         },
+        "autoBattleOnly": {
+          "type": "boolean"
+        },
+        "battleTimeScale": {
+          "type": "number"
+        },
+        "assetBaseUrl": {
+          "type": "string"
+        },
         "storyIdNameFixes": {
           "type": "object",
           "additionalProperties": {
@@ -440,6 +449,33 @@
                 "coverSize"
               ]
             }
+          },
+          "audio": {
+            "type": "string"
+          },
+          "audioDelay": {
+            "type": "number"
+          },
+          "audio2": {
+            "type": "string"
+          },
+          "audioDelay2": {
+            "type": "number"
+          },
+          "behitDelay": {
+            "type": "number"
+          },
+          "duration": {
+            "type": "number"
+          },
+          "weaponCode": {
+            "type": "integer"
+          },
+          "isGhostShadowOn": {
+            "type": "boolean"
+          },
+          "ghostShadowColor": {
+            "type": "string"
           }
         },
         "required": [
@@ -574,6 +610,47 @@
           "onlySuitableRoleId": {
             "type": "string"
           },
+          "needCastration": {
+            "type": "boolean"
+          },
+          "needMpType": {
+            "type": "string",
+            "enum": [
+              "yin",
+              "yang",
+              "harmony"
+            ]
+          },
+          "conditions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "makeItems": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "itemId": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer",
+                  "default": 1
+                }
+              },
+              "required": [
+                "itemId"
+              ]
+            }
+          },
+          "needMaterialId": {
+            "type": "string"
+          },
+          "expForMakeItem": {
+            "type": "integer"
+          },
           "requiredStat": {
             "type": "object",
             "properties": {
@@ -650,6 +727,18 @@
           "isWorldMap": {
             "type": "boolean",
             "default": false
+          },
+          "hasPointLight": {
+            "type": "boolean"
+          },
+          "noNavAgent": {
+            "type": "boolean"
+          },
+          "shadowOnlyNodePaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "theme": {
             "type": "string",
@@ -899,6 +988,22 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "mapPic": {
+                  "type": "integer"
+                },
+                "chestId": {
+                  "type": "string"
+                },
+                "displayType": {
+                  "type": "string",
+                  "enum": [
+                    "hide",
+                    "setOpened"
+                  ]
+                },
+                "prefabKey": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -970,6 +1075,12 @@
                 "eventId": {
                   "type": "string"
                 },
+                "useItemEventId": {
+                  "type": "string"
+                },
+                "enterEventId": {
+                  "type": "string"
+                },
                 "eventIndex": {
                   "type": "integer"
                 },
@@ -984,6 +1095,22 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "chestId": {
+                  "type": "string"
+                },
+                "displayType": {
+                  "type": "string",
+                  "enum": [
+                    "hide",
+                    "setOpened"
+                  ]
+                },
+                "prefabKey": {
+                  "type": "string"
+                },
+                "isLocked": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -1058,6 +1185,21 @@
                 },
                 "enterCondition": {
                   "type": "integer"
+                },
+                "extraCommand": {
+                  "type": "string"
+                },
+                "targetNodePaths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "hiddenByDefault": {
+                  "type": "boolean"
+                },
+                "nodePath": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -1106,6 +1248,9 @@
                 },
                 "eventId": {
                   "type": "string"
+                },
+                "eventIndex": {
+                  "type": "integer"
                 },
                 "once": {
                   "type": "boolean",
@@ -1159,6 +1304,67 @@
                   ]
                 },
                 "default": {}
+              },
+              "worldCells": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                }
+              },
+              "isRealBattlebox": {
+                "type": "boolean"
+              },
+              "playerSpawnOrder": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "col": {
+                      "type": "integer"
+                    },
+                    "row": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "col",
+                    "row"
+                  ]
+                }
+              },
+              "enemySpawnOrder": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "col": {
+                      "type": "integer"
+                    },
+                    "row": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "col",
+                    "row"
+                  ]
+                }
               }
             },
             "default": {
@@ -1197,6 +1403,12 @@
           "battleSceneMetaUrl": {
             "type": "string"
           },
+          "shadowOnlyNodePaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "bgmId": {
             "type": "string",
             "default": "5"
@@ -1208,6 +1420,12 @@
           "maxPartySize": {
             "type": "integer",
             "default": 6
+          },
+          "teamMates": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "autoTeamMates": {
             "type": "array",

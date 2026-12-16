@@ -10,7 +10,7 @@ import { validateMod } from '../../core/mod/validateMod';
 import { rollProtagonistStats } from '../../core/rpg/roleLogic';
 import type { ModPackage } from '../../core/schema/modSchema';
 import type { RoleInstance } from '../../core/schema/saveSchema';
-import { SAMPLE_MOD } from '../../data/sampleMod';
+import { isModSourceEditable } from '../../core/store/modSourceSchema';
 import {
   deleteSaveSlot,
   downloadJsonFile,
@@ -18,12 +18,14 @@ import {
 } from '../../platform/storage';
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
+import { LocalProjectModal } from '../store/LocalProjectModal';
 
 type MenuSubView = 'home' | 'name' | 'stats' | 'load' | 'mods' | 'settings' | 'info';
 
 export const TitleScreen: React.FC = () => {
   const {
     activeMod,
+    activeModOrigin,
     builtinMods,
     loadingMod,
     customMods,
@@ -46,7 +48,12 @@ export const TitleScreen: React.FC = () => {
     initPersistence,
   } = useGameStore();
 
-  const loadModIntoEditor = useEditorStore((s) => s.loadModIntoEditor);
+  const loadProjectIntoEditor = useEditorStore((s) => s.loadProjectIntoEditor);
+  const [showCloneModal, setShowCloneModal] = useState(false);
+
+  const isActiveModEditable = activeModOrigin
+    ? isModSourceEditable(activeModOrigin.sourceKind, activeModOrigin.writable)
+    : !builtinMods.some((b) => b.id === activeMod.meta.id);
 
   const [subView, setSubView] = useState<MenuSubView>('home');
   const [bgmVol, setBgmVol] = useState(() => Math.round(audioEngine.getBgmVolume() * 100));
@@ -113,7 +120,11 @@ export const TitleScreen: React.FC = () => {
   }, [subView, rolledRole, customName]);
 
   const handleOpenEditor = () => {
-    loadModIntoEditor(activeMod);
+    if (!isActiveModEditable) {
+      setShowCloneModal(true);
+      return;
+    }
+    loadProjectIntoEditor(activeMod, activeModOrigin?.binding ?? null);
     setAppMode('editor');
   };
 
@@ -216,7 +227,7 @@ export const TitleScreen: React.FC = () => {
             className="jyx2-btn px-4 py-1 text-base tracking-wider"
             style={{ color: '#FF9610' }}
           >
-            ← MOD 商城
+            ← 群侠传！启动
           </button>
           <button
             onClick={(e) => {
@@ -282,16 +293,8 @@ export const TitleScreen: React.FC = () => {
                   },
                 },
                 {
-                  label: 'MOD 商城',
-                  onClick: exitToStore,
-                },
-                {
                   label: '游戏设置',
                   onClick: () => setSubView('settings'),
-                },
-                {
-                  label: 'MOD 编辑器',
-                  onClick: handleOpenEditor,
                 },
               ].map((item) => (
                 <button
@@ -511,7 +514,7 @@ export const TitleScreen: React.FC = () => {
                 onClick={handleOpenEditor}
                 className="jyx2-btn px-4 py-1.5 text-sm"
               >
-                进入所见即所得 MOD 编辑器
+                {isActiveModEditable ? '进入所见即所得 MOD 编辑器' : '克隆当前 MOD 到本地编辑'}
               </button>
             </div>
 
@@ -545,11 +548,7 @@ export const TitleScreen: React.FC = () => {
               })}
 
               {customMods
-                .filter(
-                  (m) =>
-                    m.meta.id !== SAMPLE_MOD.meta.id &&
-                    !builtinMods.some((b) => b.id === m.meta.id)
-                )
+                .filter((m) => !builtinMods.some((b) => b.id === m.meta.id))
                 .map((modItem) => {
                   const isActive = modItem.meta.id === activeMod.meta.id;
                   return (
@@ -726,6 +725,16 @@ export const TitleScreen: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+      {showCloneModal && (
+        <LocalProjectModal
+          mode="clone"
+          cloneSource={{
+            mod: activeMod,
+            sourceName: activeModOrigin?.sourceName || '只读数据源',
+          }}
+          onClose={() => setShowCloneModal(false)}
+        />
       )}
     </div>
   );

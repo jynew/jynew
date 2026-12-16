@@ -63,7 +63,11 @@ export interface BattleState {
 
 export interface BattleMetaGridSource {
   battleCells?: Array<{ gx: number; gz: number; x: number; y: number; z: number }>;
-  battleSpawns?: Array<{ name: string; x: number; y: number; z: number }>;
+  battleBoxes?: Array<{
+    name: string;
+    cells: Array<{ gx: number; gz: number; x: number; y: number; z: number }>;
+  }>;
+  battleSpawns?: Array<{ group?: string; name: string; x: number; y: number; z: number }>;
 }
 
 export interface ActionResult {
@@ -156,10 +160,88 @@ export function computeFacingRotY(
   return Math.atan2(dx, dz);
 }
 
+function selectBattleBoxCells(
+  meta: BattleMetaGridSource,
+  battleId?: string
+): Array<{ gx: number; gz: number; x: number; y: number; z: number }> | undefined {
+  const nonEmptyBoxes = (meta.battleBoxes ?? []).filter(
+    (b) => Array.isArray(b.cells) && b.cells.length > 0
+  );
+  if (nonEmptyBoxes.length === 0) return meta.battleCells;
+  if (nonEmptyBoxes.length === 1) return nonEmptyBoxes[0].cells;
+
+  const allSpawns = meta.battleSpawns ?? [];
+  const targetGroup = battleId ? `battle${battleId}` : undefined;
+  const groupedSpawns = targetGroup
+    ? allSpawns.filter((sp) => sp.group === targetGroup)
+    : [];
+  const defaultAnchors = allSpawns.filter(
+    (sp) =>
+      (sp.group === 'default' || !sp.group) &&
+      (sp.name.trim() === '0' || sp.name.trim() === '1')
+  );
+  const anchors =
+    groupedSpawns.length > 0
+      ? groupedSpawns
+      : defaultAnchors.length > 0
+        ? defaultAnchors
+        : allSpawns;
+
+  if (anchors.length === 0) return nonEmptyBoxes[0].cells;
+
+  let bestCells = nonEmptyBoxes[0].cells;
+  let bestContained = -1;
+  let bestDistSum = Infinity;
+
+  for (const box of nonEmptyBoxes) {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const c of box.cells) {
+      if (c.x < minX) minX = c.x;
+      if (c.x > maxX) maxX = c.x;
+      if (c.z < minZ) minZ = c.z;
+      if (c.z > maxZ) maxZ = c.z;
+    }
+
+    let contained = 0;
+    let distSum = 0;
+    for (const sp of anchors) {
+      if (
+        sp.x >= minX - 1.5 &&
+        sp.x <= maxX + 1.5 &&
+        sp.z >= minZ - 1.5 &&
+        sp.z <= maxZ + 1.5
+      ) {
+        contained++;
+      }
+      let minD2 = Infinity;
+      for (const c of box.cells) {
+        const d2 = (c.x - sp.x) ** 2 + (c.z - sp.z) ** 2;
+        if (d2 < minD2) minD2 = d2;
+      }
+      distSum += minD2;
+    }
+
+    if (
+      contained > bestContained ||
+      (contained === bestContained && distSum < bestDistSum)
+    ) {
+      bestContained = contained;
+      bestDistSum = distSum;
+      bestCells = box.cells;
+    }
+  }
+
+  return bestCells;
+}
+
 export function buildGridFromBattleMeta(
-  meta: BattleMetaGridSource
+  meta: BattleMetaGridSource,
+  battleId?: string
 ): BattleGridConfig | null {
-  const rawCells = meta.battleCells;
+  const rawCells = selectBattleBoxCells(meta, battleId);
   if (!rawCells || rawCells.length === 0) return null;
 
   let minGx = Infinity;
@@ -249,9 +331,16 @@ export function buildGridFromBattleMeta(
     prefix: '0' | '1',
     cellKind: 'player_spawn' | 'enemy_spawn'
   ): GridCoord[] => {
+    const allSpawns = meta.battleSpawns ?? [];
+    const targetGroup = battleId ? `battle${battleId}` : undefined;
+    const groupedPool = targetGroup
+      ? allSpawns.filter((sp) => sp.group === targetGroup)
+      : [];
+    const slotPool = groupedPool.length > 0 ? groupedPool : allSpawns;
+
     const byIndex = new Map<number, { x: number; y: number; z: number }>();
     const re = new RegExp(`^${prefix}_(\\d+)$`);
-    for (const sp of meta.battleSpawns ?? []) {
+    for (const sp of slotPool) {
       const m = re.exec(sp.name.trim());
       if (!m) continue;
       const idx = Number(m[1]);
@@ -269,6 +358,29 @@ export function buildGridFromBattleMeta(
         usedSpawnKeys.add(k);
         cells[k] = cellKind;
         out.push(c);
+      }
+    }
+    if (out.length > 0) return out;
+
+    // Fallback to default team anchor ("0" / "1") from Level/BattlePos/<team> (matching BattleLoader.cs)
+    const teamAnchor = allSpawns.find(
+      (sp) =>
+        (sp.group === 'default' || !sp.group) && sp.name.trim() === prefix
+    );
+    if (teamAnchor) {
+      const candidates = [...validList]
+        .filter((v) => !usedSpawnKeys.has(gridKey(v.coord.col, v.coord.row)))
+        .sort(
+          (a, b) =>
+            (a.x - teamAnchor.x) ** 2 +
+            (a.z - teamAnchor.z) ** 2 -
+            ((b.x - teamAnchor.x) ** 2 + (b.z - teamAnchor.z) ** 2)
+        );
+      for (const v of candidates.slice(0, 10)) {
+        const k = gridKey(v.coord.col, v.coord.row);
+        usedSpawnKeys.add(k);
+        cells[k] = cellKind;
+        out.push(v.coord);
       }
     }
     return out;
@@ -500,7 +612,7 @@ export function createBattleState(
 ): BattleState {
   const scene = mod.scenes.find((s) => s.id === battleDef.sceneId) ?? mod.scenes[0];
   const grid: BattleGridConfig =
-    (battleMeta ? buildGridFromBattleMeta(battleMeta) : null) ??
+    (battleMeta ? buildGridFromBattleMeta(battleMeta, battleDef.id) : null) ??
     scene?.battleGrid ?? {
       cols: 12,
       rows: 10,

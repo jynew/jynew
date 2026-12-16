@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SAMPLE_MOD } from '../../data/sampleMod';
+import { TEST_MOD } from './fixtures/testModFixture';
 import { runEventGraph, type EventRuntimeBridge } from '../events/eventRunner';
 
 function createMockBridge(opts: { yesNo?: boolean; choice?: number; battleOutcome?: 'victory' | 'defeat' } = {}) {
@@ -55,7 +55,7 @@ function createMockBridge(opts: { yesNo?: boolean; choice?: number; battleOutcom
 
 describe('eventRunner', () => {
   it('runs elder event and grants azure_token on first talk', async () => {
-    const graph = SAMPLE_MOD.events.find((e) => e.id === 'ev_village_elder')!;
+    const graph = TEST_MOD.events.find((e) => e.id === 'ev_village_elder')!;
     const mock = createMockBridge({ yesNo: true });
     const report = await runEventGraph(graph, mock.bridge);
     expect(report.completed).toBe(true);
@@ -64,7 +64,7 @@ describe('eventRunner', () => {
   });
 
   it('branches cleanly to good ending after final boss victory', async () => {
-    const graph = SAMPLE_MOD.events.find((e) => e.id === 'ev_final_confrontation')!;
+    const graph = TEST_MOD.events.find((e) => e.id === 'ev_final_confrontation')!;
     const mock = createMockBridge({ battleOutcome: 'victory', choice: 0 });
     const report = await runEventGraph(graph, mock.bridge);
     expect(report.completed).toBe(true);

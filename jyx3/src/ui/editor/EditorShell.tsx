@@ -1,16 +1,20 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Backpack,
   CheckCircle2,
   Download,
+  FolderOpen,
   GitBranch,
+  HardDrive,
   Home,
   Map,
   Play,
   Redo2,
+  RefreshCw,
   Save,
   Settings,
+  Sparkles,
   Store,
   Swords,
   Undo2,
@@ -20,9 +24,18 @@ import {
 } from 'lucide-react';
 import { validateMod } from '../../core/mod/validateMod';
 import type { ModPackage } from '../../core/schema/modSchema';
+import {
+  createLocalModProject,
+  detectLocalWorkspaceCapabilities,
+  reloadLocalModProject,
+  saveLocalModProject,
+} from '../../platform/localWorkspace';
 import { downloadJsonFile } from '../../platform/storage';
 import { useEditorStore, type EditorTab } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
+import { useModStore } from '../../store/modStore';
+import { LocalProjectModal } from '../store/LocalProjectModal';
+import { AiAssistantPanel } from './AiAssistantPanel';
 import {
   BattlesAndShopsEditor,
   CharactersEditor,
@@ -40,12 +53,14 @@ const TABS: Array<{ id: EditorTab; label: string; icon: React.ComponentType<{ cl
   { id: 'items', label: '道具秘籍', icon: Backpack },
   { id: 'battles', label: '战棋战斗', icon: Swords },
   { id: 'shops', label: '商店货架', icon: Store },
+  { id: 'ai', label: 'AI 协作', icon: Sparkles },
   { id: 'meta', label: '工程/校验', icon: Settings },
 ];
 
 export const EditorShell: React.FC = () => {
   const {
     mod,
+    activeProject,
     dirty,
     history,
     future,
@@ -53,19 +68,87 @@ export const EditorShell: React.FC = () => {
     activeTab,
     selectedSceneId,
     setActiveTab,
+    setActiveProjectBinding,
+    applyModReplacement,
     undo,
     redo,
     markSaved,
-    loadModIntoEditor,
+    markReloaded,
+    loadProjectIntoEditor,
   } = useEditorStore();
 
-  const { saveCustomMod, setActiveMod, startNewGame, exitToTitle, exitToStore, pushToast } =
+  const { customMods, saveCustomMod, setActiveMod, startNewGame, exitToTitle, exitToStore, pushToast } =
     useGameStore();
 
+  const [projectModalMode, setProjectModalMode] = useState<'closed' | 'open' | 'create'>('closed');
+  const [saving, setSaving] = useState(false);
+
   const handleSave = async () => {
-    await saveCustomMod(mod);
-    markSaved();
-    pushToast(`已保存 MOD【${mod.meta.name}】`, 'success');
+    setSaving(true);
+    try {
+      if (activeProject) {
+        const res = await saveLocalModProject(activeProject, mod);
+        if (!res.ok) {
+          pushToast(res.error || '保存失败', 'warn');
+          return;
+        }
+        if (activeProject.backend === 'browser-idb') {
+          await saveCustomMod(mod);
+        } else {
+          useModStore.getState().invalidateModCache(mod.meta.id);
+          await useModStore.getState().syncLocalWorkspace(customMods);
+        }
+        setActiveMod(mod);
+        markSaved();
+        pushToast(`已保存本地工程【${mod.meta.name}】`, 'success');
+        return;
+      }
+
+      const caps = await detectLocalWorkspaceCapabilities();
+      if (caps.hasDiskBridge) {
+        const created = await createLocalModProject(mod, {
+          target: 'workspace-disk',
+          parentDir: caps.defaultWorkspaceDir,
+          folderName: mod.meta.id,
+        });
+        if (created.ok && created.binding) {
+          setActiveProjectBinding(created.binding);
+          useModStore.getState().invalidateModCache(mod.meta.id);
+          await useModStore.getState().syncLocalWorkspace(customMods);
+          setActiveMod(mod);
+          markSaved();
+          pushToast(`已保存为 AI 友好本地工程【${mod.meta.name}】`, 'success');
+          return;
+        }
+      }
+
+      await saveCustomMod(mod);
+      setActiveProjectBinding({
+        backend: 'browser-idb',
+        modId: mod.meta.id,
+        format: 'storage',
+      });
+      markSaved();
+      pushToast(`已保存 MOD【${mod.meta.name}】`, 'success');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleReloadFromDisk = async () => {
+    if (!activeProject || activeProject.backend === 'browser-idb') return;
+    const res = await reloadLocalModProject(activeProject);
+    if (!res.ok || !res.mod) {
+      pushToast(res.error || '重载失败', 'warn');
+      return;
+    }
+    applyModReplacement(res.mod, true);
+    markReloaded();
+    useModStore.getState().invalidateModCache(res.mod.meta.id);
+    pushToast(
+      res.error ? res.error : `已从磁盘重载【${res.mod.meta.name}】`,
+      res.error ? 'warn' : 'success'
+    );
   };
 
   const handlePlayInEditor = () => {
@@ -83,7 +166,7 @@ export const EditorShell: React.FC = () => {
         pushToast(`导入失败：${report.errors[0]?.message ?? '格式错误'}`, 'warn');
         return;
       }
-      loadModIntoEditor(parsed);
+      loadProjectIntoEditor(parsed, null);
       pushToast(`已载入 MOD【${parsed.meta.name}】进行编辑`, 'success');
     } catch {
       pushToast('JSON 解析失败', 'warn');
@@ -92,11 +175,42 @@ export const EditorShell: React.FC = () => {
     }
   };
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void handleSave();
+        return;
+      }
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  const projectBadgeText =
+    activeProject?.backend === 'disk-path'
+      ? `本地目录: ${activeProject.projectPath}`
+      : activeProject?.backend === 'fs-handle'
+        ? `授权目录: ${activeProject.dirName}`
+        : activeProject?.backend === 'browser-idb'
+          ? '本地工程库'
+          : '未绑定工程目录';
+
   return (
     <div className="flex h-full w-full flex-col bg-stone-950 text-stone-100">
       {/* Top Toolbar */}
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 bg-stone-900 px-4 py-2.5">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             onClick={exitToStore}
             className="flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-200 hover:bg-amber-500/20"
@@ -109,10 +223,20 @@ export const EditorShell: React.FC = () => {
           >
             <Home className="h-3.5 w-3.5" /> 主菜单
           </button>
+          <button
+            onClick={() => setProjectModalMode('open')}
+            className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-xs text-stone-200 hover:border-amber-500"
+          >
+            <FolderOpen className="h-3.5 w-3.5 text-amber-400" /> 工程管理
+          </button>
           <div>
             <div className="flex items-center gap-2 text-sm font-bold text-amber-200">
-              JYX3 MOD 编辑器 · {mod.meta.name}
+              <span>{mod.meta.name}</span>
               {dirty && <span className="text-[11px] text-amber-400">● 未保存</span>}
+            </div>
+            <div className="flex items-center gap-1.5 text-[10px] text-stone-400">
+              <HardDrive className="h-2.5 w-2.5" />
+              <span className="max-w-[260px] truncate">{projectBadgeText}</span>
             </div>
           </div>
         </div>
@@ -131,14 +255,14 @@ export const EditorShell: React.FC = () => {
             ) : (
               <AlertTriangle className="h-3.5 w-3.5" />
             )}
-            {validation.valid ? 'Schema 校验通过' : `${validation.errors.length} 处错误`}
+            {validation.valid ? 'Schema 通过' : `${validation.errors.length} 处错误`}
           </button>
 
           <button
             disabled={history.length === 0}
             onClick={undo}
             className="rounded-lg border border-stone-700 bg-stone-950 p-1.5 text-stone-300 disabled:opacity-35"
-            title="撤销"
+            title="撤销 (Ctrl+Z)"
           >
             <Undo2 className="h-4 w-4" />
           </button>
@@ -146,10 +270,21 @@ export const EditorShell: React.FC = () => {
             disabled={future.length === 0}
             onClick={redo}
             className="rounded-lg border border-stone-700 bg-stone-950 p-1.5 text-stone-300 disabled:opacity-35"
-            title="重做"
+            title="重做 (Ctrl+Y)"
           >
             <Redo2 className="h-4 w-4" />
           </button>
+
+          {(activeProject?.backend === 'disk-path' ||
+            activeProject?.backend === 'fs-handle') && (
+            <button
+              onClick={() => void handleReloadFromDisk()}
+              className="flex items-center gap-1 rounded-lg border border-emerald-700/60 bg-emerald-950/50 px-2.5 py-1.5 text-emerald-200 hover:bg-emerald-900/50"
+              title="读取外部 AI Agent 或编辑器在磁盘上的最新修改"
+            >
+              <RefreshCw className="h-3.5 w-3.5" /> 从磁盘重载
+            </button>
+          )}
 
           <label className="flex cursor-pointer items-center gap-1 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-stone-200 hover:border-sky-500">
             <Upload className="h-3.5 w-3.5" /> 导入
@@ -162,8 +297,9 @@ export const EditorShell: React.FC = () => {
             <Download className="h-3.5 w-3.5" /> 导出 JSON
           </button>
           <button
+            disabled={saving}
             onClick={() => void handleSave()}
-            className="flex items-center gap-1 rounded-lg border border-amber-500/60 bg-amber-500/15 px-3 py-1.5 font-semibold text-amber-200 hover:bg-amber-500/25"
+            className="flex items-center gap-1 rounded-lg border border-amber-500/60 bg-amber-500/15 px-3 py-1.5 font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
           >
             <Save className="h-3.5 w-3.5" /> 保存工程
           </button>
@@ -207,11 +343,19 @@ export const EditorShell: React.FC = () => {
           {activeTab === 'characters' && <CharactersEditor />}
           {activeTab === 'skills' && <SkillsEditor />}
           {activeTab === 'items' && <ItemsEditor />}
+          {activeTab === 'ai' && <AiAssistantPanel />}
           {(activeTab === 'battles' || activeTab === 'shops' || activeTab === 'meta') && (
             <BattlesAndShopsEditor kind={activeTab} />
           )}
         </main>
       </div>
+
+      {projectModalMode !== 'closed' && (
+        <LocalProjectModal
+          mode={projectModalMode}
+          onClose={() => setProjectModalMode('closed')}
+        />
+      )}
     </div>
   );
 };

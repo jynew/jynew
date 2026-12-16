@@ -518,9 +518,19 @@ export class BattleStageRenderer {
 
       this.backdropGroup.add(bRoot);
 
-      // Compute arena center for shadow frustum & camera fallback
+      // Compute arena center from the active battle grid first (handles multi-Battlebox scenes)
       const arenaCenter = new THREE.Vector3();
-      if (meta && meta.battleCells.length > 0) {
+      const activeCells = this.state?.grid.worldCells
+        ? Object.values(this.state.grid.worldCells)
+        : [];
+      if (activeCells.length > 0) {
+        for (const c of activeCells) {
+          arenaCenter.x += c.x;
+          arenaCenter.y += c.y;
+          arenaCenter.z += c.z;
+        }
+        arenaCenter.divideScalar(activeCells.length);
+      } else if (meta && meta.battleCells.length > 0) {
         for (const c of meta.battleCells) {
           arenaCenter.x += c.x;
           arenaCenter.y += c.y;

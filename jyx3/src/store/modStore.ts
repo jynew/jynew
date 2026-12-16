@@ -16,8 +16,13 @@ import {
   type ModStorePrefs,
   type ResolvedStoreModItem,
 } from '../core/store/modSourceSchema';
-import { SAMPLE_MOD } from '../data/sampleMod';
 import {
+  listDefaultWorkspaceProjects,
+  readModPackageFromLocalEntry,
+  scanLocalDirectorySource,
+} from '../platform/localWorkspace';
+import {
+  deleteDirectoryHandle,
   listModSources,
   loadStorePrefs,
   saveModSources,
@@ -51,20 +56,6 @@ function buildFallbackBuiltinEntries(): ModCatalogEntry[] {
   const keys = bundledMods.length > 0 ? bundledMods : [...DEFAULT_BUILD_MOD_KEYS];
   return keys.map((key) => {
     const desc = BUILTIN_MOD_DESCRIPTORS[key];
-    if (desc.inlineBuiltin) {
-      return buildEntryFromModPackage(SAMPLE_MOD, {
-        id: desc.id,
-        slug: desc.slug,
-        name: desc.name,
-        subtitle: desc.subtitle,
-        description: desc.description,
-        author: desc.author,
-        version: desc.version,
-        category: desc.category,
-        tags: desc.tags,
-        featured: desc.featured,
-      });
-    }
     return {
       id: desc.id,
       slug: desc.slug,
@@ -83,14 +74,34 @@ function buildFallbackBuiltinEntries(): ModCatalogEntry[] {
   });
 }
 
-function buildLocalEntries(customMods: ModPackage[]): ModCatalogEntry[] {
-  return customMods.map((mod) =>
-    buildEntryFromModPackage(mod, {
-      inlinePackage: mod,
-      category: 'community',
-      tags: mod.meta.tags?.length ? mod.meta.tags : ['本地自制', '编辑器工程'],
-    })
-  );
+function buildLocalEntries(
+  customMods: ModPackage[],
+  workspaceEntries: ModCatalogEntry[] = []
+): ModCatalogEntry[] {
+  const out: ModCatalogEntry[] = [];
+  const seenIds = new Set<string>();
+  for (const w of workspaceEntries) {
+    seenIds.add(w.id);
+    out.push({
+      ...w,
+      writable: w.writable ?? true,
+      tags: w.tags?.length ? w.tags : ['本地工程', 'AI友好'],
+    });
+  }
+  for (const mod of customMods) {
+    if (seenIds.has(mod.meta.id)) continue;
+    seenIds.add(mod.meta.id);
+    out.push(
+      buildEntryFromModPackage(mod, {
+        inlinePackage: mod,
+        projectFormat: 'storage',
+        writable: true,
+        category: 'community',
+        tags: mod.meta.tags?.length ? mod.meta.tags : ['本地自制', '编辑器工程'],
+      })
+    );
+  }
+  return out;
 }
 
 const resolvedPkgCache = new Map<string, ModPackage>();
@@ -111,12 +122,18 @@ export interface ModStoreState {
   launchingKey: string | null;
 
   initSources: (customMods: ModPackage[]) => Promise<void>;
-  syncLocalSource: (customMods: ModPackage[]) => void;
+  syncLocalSource: (customMods: ModPackage[], workspaceEntries?: ModCatalogEntry[]) => void;
+  syncLocalWorkspace: (customMods: ModPackage[], refreshLocalDirs?: boolean) => Promise<void>;
   refreshSource: (sourceId: string) => Promise<void>;
   refreshAllSources: (customMods?: ModPackage[]) => Promise<void>;
 
   previewRemoteSource: (url: string) => Promise<SourcePreviewResult>;
   previewJsonSource: (rawJson: string) => SourcePreviewResult;
+  previewLocalDirSource: (input: {
+    localPath?: string;
+    fsHandleKey?: string;
+    requestPermission?: boolean;
+  }) => Promise<SourcePreviewResult>;
   addRemoteSource: (input: {
     name?: string;
     url: string;
@@ -127,6 +144,13 @@ export interface ModStoreState {
     rawJson: string;
     description?: string;
   }) => { ok: boolean; error?: string; sourceId?: string };
+  addLocalDirSource: (input: {
+    name?: string;
+    localPath?: string;
+    fsHandleKey?: string;
+    description?: string;
+  }) => Promise<{ ok: boolean; error?: string; sourceId?: string }>;
+  authorizeAndRefreshLocalDirSource: (sourceId: string) => Promise<{ ok: boolean; error?: string }>;
 
   toggleSourceEnabled: (sourceId: string) => void;
   removeSource: (sourceId: string) => void;
@@ -140,6 +164,7 @@ export interface ModStoreState {
   toggleFavorite: (modId: string) => void;
   recordPlayed: (modId: string) => void;
   resolveModPackage: (item: ResolvedStoreModItem) => Promise<ModPackage>;
+  invalidateModCache: (modId?: string) => void;
   setLaunchingKey: (key: string | null) => void;
 }
 
@@ -162,26 +187,31 @@ function createBuiltinInitialState(): ModSourceState {
   };
 }
 
-function createLocalSourceState(customMods: ModPackage[]): ModSourceState {
+function createLocalSourceState(
+  customMods: ModPackage[],
+  workspaceEntries: ModCatalogEntry[] = []
+): ModSourceState {
   return {
     config: {
       id: LOCAL_CUSTOM_SOURCE_ID,
-      name: '本地自制与导入数据源',
+      name: '本地工程工作区',
       kind: 'local',
       enabled: true,
-      description: '通过本地 .jyx3mod.json 导入或 MOD 编辑器保存的自制工程',
+      description: '本地创建的 AI 友好分片 MOD 工程与导入工程',
       addedAt: '2026-12-16T00:00:00.000Z',
     },
     status: 'ready',
     lastSyncedAt: new Date().toISOString(),
-    mods: buildLocalEntries(customMods),
+    mods: buildLocalEntries(customMods, workspaceEntries),
   };
 }
 
 function persistUserSources(sources: ModSourceState[]): void {
   const userConfigs = sources
     .map((s) => s.config)
-    .filter((c) => c.kind === 'remote' || c.kind === 'inline-json');
+    .filter(
+      (c) => c.kind === 'remote' || c.kind === 'inline-json' || c.kind === 'local-dir'
+    );
   saveModSources(userConfigs);
 }
 
@@ -228,10 +258,10 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     await get().refreshAllSources(customMods);
   },
 
-  syncLocalSource: (customMods) => {
+  syncLocalSource: (customMods, workspaceEntries = []) => {
     set((s) => {
       const idx = s.sources.findIndex((st) => st.config.id === LOCAL_CUSTOM_SOURCE_ID);
-      const nextLocal = createLocalSourceState(customMods);
+      const nextLocal = createLocalSourceState(customMods, workspaceEntries);
       if (idx < 0) {
         return { sources: [...s.sources, nextLocal] };
       }
@@ -247,12 +277,46 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     });
   },
 
+  syncLocalWorkspace: async (customMods, refreshLocalDirs = true) => {
+    const workspaceEntries = await listDefaultWorkspaceProjects();
+    get().syncLocalSource(customMods, workspaceEntries);
+    if (refreshLocalDirs) {
+      const localDirs = get().sources.filter(
+        (s) => s.config.kind === 'local-dir' && s.config.enabled
+      );
+      await Promise.all(localDirs.map((s) => get().refreshSource(s.config.id)));
+    }
+  },
+
   refreshSource: async (sourceId) => {
     const target = get().sources.find((s) => s.config.id === sourceId);
     if (!target) return;
     const { config } = target;
 
     if (config.kind === 'local') {
+      return;
+    }
+
+    if (config.kind === 'local-dir') {
+      set((s) => ({
+        sources: s.sources.map((st) =>
+          st.config.id === sourceId ? { ...st, status: 'loading', error: undefined } : st
+        ),
+      }));
+      const scan = await scanLocalDirectorySource(config, { requestPermission: false });
+      set((s) => ({
+        sources: s.sources.map((st) =>
+          st.config.id === sourceId
+            ? {
+                ...st,
+                status: scan.status,
+                error: scan.error,
+                lastSyncedAt: new Date().toISOString(),
+                mods: scan.mods,
+              }
+            : st
+        ),
+      }));
       return;
     }
 
@@ -364,7 +428,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
 
   refreshAllSources: async (customMods) => {
     if (customMods) {
-      get().syncLocalSource(customMods);
+      await get().syncLocalWorkspace(customMods, false);
     }
     set({ syncingAll: true });
     try {
@@ -424,6 +488,29 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     }
   },
 
+  previewLocalDirSource: async ({ localPath, fsHandleKey, requestPermission }) => {
+    const tempCfg: ModSourceConfig = {
+      id: 'preview',
+      name: '本地目录',
+      kind: 'local-dir',
+      enabled: true,
+      localPath: localPath?.trim() || undefined,
+      fsHandleKey,
+      addedAt: new Date().toISOString(),
+    };
+    const scan = await scanLocalDirectorySource(tempCfg, { requestPermission });
+    if (!scan.ok) {
+      return { ok: false, error: scan.error || '无法读取本地目录' };
+    }
+    return {
+      ok: true,
+      sourceName: scan.sourceName,
+      description: scan.description,
+      modsCount: scan.mods.length,
+      modsPreview: scan.mods,
+    };
+  },
+
   addRemoteSource: async ({ name, url, description }) => {
     const cleanUrl = url.trim();
     if (!cleanUrl) return { ok: false, error: '请输入有效 URL' };
@@ -481,6 +568,65 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     return { ok: true, sourceId: id };
   },
 
+  addLocalDirSource: async ({ name, localPath, fsHandleKey, description }) => {
+    const cleanPath = localPath?.trim() || undefined;
+    if (!cleanPath && !fsHandleKey) {
+      return { ok: false, error: '请指定本地目录路径或授权本地文件夹' };
+    }
+    const prev = await get().previewLocalDirSource({
+      localPath: cleanPath,
+      fsHandleKey,
+      requestPermission: true,
+    });
+    if (!prev.ok) return { ok: false, error: prev.error };
+
+    const id = `src_local_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const cfg: ModSourceConfig = {
+      id,
+      name: name?.trim() || prev.sourceName || '本地 MOD 目录源',
+      kind: 'local-dir',
+      enabled: true,
+      localPath: cleanPath,
+      fsHandleKey,
+      description: description?.trim() || prev.description || '',
+      addedAt: new Date().toISOString(),
+    };
+    const nextState: ModSourceState = {
+      config: cfg,
+      status: 'ready',
+      lastSyncedAt: new Date().toISOString(),
+      mods: prev.modsPreview ?? [],
+    };
+    set((s) => {
+      const next = [...s.sources, nextState];
+      persistUserSources(next);
+      return { sources: next };
+    });
+    return { ok: true, sourceId: id };
+  },
+
+  authorizeAndRefreshLocalDirSource: async (sourceId) => {
+    const target = get().sources.find((s) => s.config.id === sourceId);
+    if (!target || target.config.kind !== 'local-dir') {
+      return { ok: false, error: '数据源不是本地目录源' };
+    }
+    const scan = await scanLocalDirectorySource(target.config, { requestPermission: true });
+    set((s) => ({
+      sources: s.sources.map((st) =>
+        st.config.id === sourceId
+          ? {
+              ...st,
+              status: scan.status,
+              error: scan.error,
+              lastSyncedAt: new Date().toISOString(),
+              mods: scan.mods,
+            }
+          : st
+      ),
+    }));
+    return scan.ok ? { ok: true } : { ok: false, error: scan.error };
+  },
+
   toggleSourceEnabled: (sourceId) => {
     set((s) => {
       const next = s.sources.map((st) =>
@@ -496,8 +642,15 @@ export const useModStore = create<ModStoreState>((set, get) => ({
   removeSource: (sourceId) => {
     set((s) => {
       const target = s.sources.find((st) => st.config.id === sourceId);
-      if (!target || target.config.kind === 'builtin' || target.config.kind === 'local') {
+      if (
+        !target ||
+        target.config.kind === 'builtin' ||
+        target.config.kind === 'local'
+      ) {
         return s;
+      }
+      if (target.config.fsHandleKey) {
+        void deleteDirectoryHandle(target.config.fsHandleKey);
       }
       const next = s.sources.filter((st) => st.config.id !== sourceId);
       persistUserSources(next);
@@ -536,7 +689,9 @@ export const useModStore = create<ModStoreState>((set, get) => ({
   exportSourcesJson: () => {
     const userSources = get()
       .sources.map((s) => s.config)
-      .filter((c) => c.kind === 'remote' || c.kind === 'inline-json');
+      .filter(
+        (c) => c.kind === 'remote' || c.kind === 'inline-json' || c.kind === 'local-dir'
+      );
     return JSON.stringify(
       {
         schemaVersion: '1.0.0',
@@ -611,6 +766,24 @@ export const useModStore = create<ModStoreState>((set, get) => ({
               });
               added++;
             }
+          } else if (rec.kind === 'local-dir' && (rec.localPath || rec.fsHandleKey)) {
+            const id = `src_local_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+            next.push({
+              config: {
+                id,
+                name: rec.name || '导入的本地目录源',
+                kind: 'local-dir',
+                enabled: rec.enabled !== false,
+                localPath: rec.localPath,
+                fsHandleKey: rec.fsHandleKey,
+                description: rec.description || '',
+                addedAt: rec.addedAt || new Date().toISOString(),
+              },
+              status: 'idle',
+              mods: [],
+            });
+            toRefresh.push(id);
+            added++;
           }
         }
         persistUserSources(next);
@@ -652,13 +825,19 @@ export const useModStore = create<ModStoreState>((set, get) => ({
 
   resolveModPackage: async (item) => {
     const cacheKey = `${item.sourceId}::${item.entry.id}`;
+    if (
+      (item.sourceKind === 'local' || item.sourceKind === 'local-dir') &&
+      (item.entry.projectPath || item.entry.fsHandleKey)
+    ) {
+      const loaded = await readModPackageFromLocalEntry(item.entry);
+      const rw = rewriteModAssetUrls(loaded.mod, item.entry.assetBaseUrl);
+      resolvedPkgCache.set(cacheKey, rw);
+      return rw;
+    }
     if (item.entry.inlinePackage) {
       const rw = rewriteModAssetUrls(item.entry.inlinePackage, item.entry.assetBaseUrl);
       resolvedPkgCache.set(cacheKey, rw);
       return rw;
-    }
-    if (item.entry.id === SAMPLE_MOD.meta.id && !item.entry.packageUrl) {
-      return SAMPLE_MOD;
     }
     const cached = resolvedPkgCache.get(cacheKey);
     if (cached) return cached;
@@ -678,6 +857,18 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     const rewritten = rewriteModAssetUrls(rawPkg, item.entry.assetBaseUrl);
     resolvedPkgCache.set(cacheKey, rewritten);
     return rewritten;
+  },
+
+  invalidateModCache: (modId) => {
+    if (!modId) {
+      resolvedPkgCache.clear();
+      return;
+    }
+    for (const key of resolvedPkgCache.keys()) {
+      if (key.endsWith(`::${modId}`)) {
+        resolvedPkgCache.delete(key);
+      }
+    }
   },
 
   setLaunchingKey: (key) => set({ launchingKey: key }),

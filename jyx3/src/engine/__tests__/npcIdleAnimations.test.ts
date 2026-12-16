@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const SCENES_DIR = path.resolve(process.cwd(), 'public', 'assets', 'jyx2-3d', 'scenes', 'jyx2');
+const SCENES_ROOT = path.resolve(process.cwd(), 'public', 'assets', 'jyx2-3d', 'scenes');
+const SCENES_DIR = path.join(SCENES_ROOT, 'jyx2');
 
 interface GlbParsed {
   json: {
@@ -36,59 +37,66 @@ function parseGlb(filePath: string): GlbParsed {
 }
 
 describe('Scene GLB NPC idle animations', () => {
-  it('ensures every embedded NPC body skin across all exported scenes has valid animation channels', () => {
-    const files = fs.readdirSync(SCENES_DIR).filter((f) => f.endsWith('.glb'));
-    expect(files.length).toBeGreaterThan(50);
+  it('ensures every embedded NPC body skin across all exported scenes (jyx2, sample, xiastart_roguelike) has valid animation channels', () => {
+    const modDirs = ['jyx2', 'sample', 'xiastart_roguelike']
+      .map((m) => ({ m, dir: path.join(SCENES_ROOT, m) }))
+      .filter(({ dir }) => fs.existsSync(dir));
+    expect(modDirs.length).toBeGreaterThanOrEqual(2);
 
     const missingBodyNpcs: string[] = [];
 
-    for (const f of files) {
-      const { json, binLen } = parseGlb(path.join(SCENES_DIR, f));
-      const nodes = json.nodes ?? [];
-      const skins = json.skins ?? [];
-      const anims = json.animations ?? [];
-      const bvs = json.bufferViews ?? [];
-      const accs = json.accessors ?? [];
+    for (const { m, dir } of modDirs) {
+      const files = fs.readdirSync(dir).filter((f) => f.endsWith('.glb'));
+      if (m === 'jyx2') expect(files.length).toBeGreaterThan(50);
 
-      if (json.buffers?.length) {
-        expect(json.buffers[0].byteLength).toBeLessThanOrEqual(binLen);
-      }
-      for (const bv of bvs) {
-        const off = bv.byteOffset ?? 0;
-        expect(off + bv.byteLength).toBeLessThanOrEqual(json.buffers?.[0]?.byteLength ?? binLen);
-      }
+      for (const f of files) {
+        const { json, binLen } = parseGlb(path.join(dir, f));
+        const nodes = json.nodes ?? [];
+        const skins = json.skins ?? [];
+        const anims = json.animations ?? [];
+        const bvs = json.bufferViews ?? [];
+        const accs = json.accessors ?? [];
 
-      const animatedNodes = new Set<number>();
-      for (const a of anims) {
-        for (const ch of a.channels) {
-          expect(ch.sampler).toBeGreaterThanOrEqual(0);
-          expect(ch.sampler).toBeLessThan(a.samplers.length);
-          const smp = a.samplers[ch.sampler];
-          expect(smp.input).toBeLessThan(accs.length);
-          expect(smp.output).toBeLessThan(accs.length);
-          if (typeof ch.target.node === 'number') {
-            expect(ch.target.node).toBeLessThan(nodes.length);
-            animatedNodes.add(ch.target.node);
+        if (json.buffers?.length) {
+          expect(json.buffers[0].byteLength).toBeLessThanOrEqual(binLen);
+        }
+        for (const bv of bvs) {
+          const off = bv.byteOffset ?? 0;
+          expect(off + bv.byteLength).toBeLessThanOrEqual(json.buffers?.[0]?.byteLength ?? binLen);
+        }
+
+        const animatedNodes = new Set<number>();
+        for (const a of anims) {
+          for (const ch of a.channels) {
+            expect(ch.sampler).toBeGreaterThanOrEqual(0);
+            expect(ch.sampler).toBeLessThan(a.samplers.length);
+            const smp = a.samplers[ch.sampler];
+            expect(smp.input).toBeLessThan(accs.length);
+            expect(smp.output).toBeLessThan(accs.length);
+            if (typeof ch.target.node === 'number') {
+              expect(ch.target.node).toBeLessThan(nodes.length);
+              animatedNodes.add(ch.target.node);
+            }
           }
         }
+
+        const parent = new Map<number, number>();
+        nodes.forEach((n, idx) => (n.children ?? []).forEach((c) => parent.set(c, idx)));
+
+        skins.forEach((sk, si) => {
+          const owner = nodes.findIndex((n) => n.skin === si);
+          const rootIdx = owner >= 0 ? (parent.get(owner) ?? owner) : -1;
+          const rootName = rootIdx >= 0 ? (nodes[rootIdx]?.name ?? '') : '';
+          if (rootName === 'Doll_1') return;
+          if (sk.joints.length <= 4 && sk.joints.every((j) => /^Bone\d+$/.test(nodes[j]?.name ?? ''))) {
+            return;
+          }
+          const hasAnim = sk.joints.some((j) => animatedNodes.has(j));
+          if (!hasAnim) {
+            missingBodyNpcs.push(`${m}/${f}::${rootName}`);
+          }
+        });
       }
-
-      const parent = new Map<number, number>();
-      nodes.forEach((n, idx) => (n.children ?? []).forEach((c) => parent.set(c, idx)));
-
-      skins.forEach((sk, si) => {
-        const owner = nodes.findIndex((n) => n.skin === si);
-        const rootIdx = owner >= 0 ? (parent.get(owner) ?? owner) : -1;
-        const rootName = rootIdx >= 0 ? (nodes[rootIdx]?.name ?? '') : '';
-        if (rootName === 'Doll_1') return;
-        if (sk.joints.length <= 4 && sk.joints.every((j) => /^Bone\d+$/.test(nodes[j]?.name ?? ''))) {
-          return;
-        }
-        const hasAnim = sk.joints.some((j) => animatedNodes.has(j));
-        if (!hasAnim) {
-          missingBodyNpcs.push(`${f}::${rootName}`);
-        }
-      });
     }
 
     expect(missingBodyNpcs).toEqual([]);

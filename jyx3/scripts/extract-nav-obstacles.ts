@@ -4,9 +4,11 @@ import type { Jyx2NavObstacleMeta } from '../src/engine/core/types';
 
 const JYX3_ROOT = process.cwd();
 const JYX2_ASSETS_DIR = path.resolve(JYX3_ROOT, '..', 'jyx2', 'Assets');
-const GAMEMAPS_DIR = path.join(JYX2_ASSETS_DIR, 'Mods', 'JYX2', 'Maps', 'GameMaps');
-const SCENE_META_DIR = path.join(JYX3_ROOT, 'public', 'assets', 'jyx2-3d', 'scenes', 'jyx2');
-const JYX2_MOD_PATH = path.join(JYX3_ROOT, 'public', 'mods', 'jyx2.json');
+const MOD_TARGETS = [
+  { modFolder: 'JYX2', modKey: 'jyx2', jsonFile: 'jyx2.json' },
+  { modFolder: 'SAMPLE', modKey: 'sample', jsonFile: 'sample.json' },
+  { modFolder: 'xiastart_roguelike', modKey: 'xiastart_roguelike', jsonFile: 'roguelike.json' },
+];
 
 type Vec3 = [number, number, number];
 type Quat = [number, number, number, number];
@@ -263,21 +265,36 @@ function main(): void {
     return parsedPrefabs.get(guid)!;
   };
 
-  const sceneFiles = fs.readdirSync(GAMEMAPS_DIR).filter((f) => f.endsWith('.unity')).sort();
   let updatedScenes = 0;
   let totalObstacles = 0;
   let blockedSpawns = 0;
 
-  const modData = JSON.parse(fs.readFileSync(JYX2_MOD_PATH, 'utf8')) as {
-    scenes: Array<{ id: string; unitySceneName?: string; name: string; spawnPoint: { x: number; y: number; z: number } }>;
-  };
+  for (const target of MOD_TARGETS) {
+    const metaDir = path.join(JYX3_ROOT, 'public', 'assets', 'jyx2-3d', 'scenes', target.modKey);
+    const modJsonPath = path.join(JYX3_ROOT, 'public', 'mods', target.jsonFile);
+    if (!fs.existsSync(metaDir)) continue;
 
-  for (const unityFile of sceneFiles) {
-    const sceneName = unityFile.replace(/\.unity$/i, '');
-    const metaPath = path.join(SCENE_META_DIR, `${sceneName}.meta.json`);
-    if (!fs.existsSync(metaPath)) continue;
+    const modData = fs.existsSync(modJsonPath)
+      ? (JSON.parse(fs.readFileSync(modJsonPath, 'utf8')) as {
+          scenes: Array<{
+            id: string;
+            unitySceneName?: string;
+            name: string;
+            spawnPoint: { x: number; y: number; z: number };
+          }>;
+        })
+      : { scenes: [] };
 
-    const unityData = parseUnityYaml(path.join(GAMEMAPS_DIR, unityFile));
+    for (const subDir of ['GameMaps', 'BattlesMaps']) {
+      const mapsDir = path.join(JYX2_ASSETS_DIR, 'Mods', target.modFolder, 'Maps', subDir);
+      if (!fs.existsSync(mapsDir)) continue;
+      const sceneFiles = fs.readdirSync(mapsDir).filter((f) => f.endsWith('.unity')).sort();
+      for (const unityFile of sceneFiles) {
+        const sceneName = unityFile.replace(/\.unity$/i, '');
+        const metaPath = path.join(metaDir, `${sceneName}.meta.json`);
+        if (!fs.existsSync(metaPath)) continue;
+
+        const unityData = parseUnityYaml(path.join(mapsDir, unityFile));
     const carvingObs = unityData.obstacles.filter((o) => o.enabled && o.carve);
 
     const extracted: Jyx2NavObstacleMeta[] = [];
@@ -515,10 +532,12 @@ function main(): void {
           sp.y <= o.center[1] + o.halfExtents[1] + 0.5
         ) {
           blockedSpawns++;
-          console.warn(
-            `  [WARN] spawnPoint overlaps active obstacle in ${sceneName}: sp=(${sp.x}, ${sp.y}, ${sp.z}) obs=${o.nodePath} center=${o.center} half=${o.halfExtents}`
-          );
+            console.warn(
+              `  [WARN] spawnPoint overlaps active obstacle in ${target.modKey}/${sceneName}: sp=(${sp.x}, ${sp.y}, ${sp.z}) obs=${o.nodePath} center=${o.center} half=${o.halfExtents}`
+            );
+          }
         }
+      }
       }
     }
   }

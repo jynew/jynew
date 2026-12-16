@@ -85,7 +85,7 @@ async function main(): Promise<void> {
 
   for (const key of selected) {
     const desc = BUILTIN_MOD_DESCRIPTORS[key];
-    if (!desc.inlineBuiltin && desc.jsonFile) {
+    if (desc.jsonFile) {
       const target = path.join(publicDir, 'mods', desc.jsonFile);
       if (!fs.existsSync(target)) {
         throw new Error(

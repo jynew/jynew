@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { SAMPLE_MOD } from '../../data/sampleMod';
+import { TEST_MOD } from './fixtures/testModFixture';
 import { useGameStore } from '../../store/gameStore';
 import type { ModPackage } from '../schema/modSchema';
 
@@ -14,7 +14,7 @@ function loadJyx2Mod(): ModPackage {
 
 describe('Portal re-entry & world return spawns', () => {
   it('spawns at courtyard Leave gate on re-entry to startSceneId and preserves lastWorldPos on exit', async () => {
-    const mod: ModPackage = structuredClone(SAMPLE_MOD);
+    const mod: ModPackage = structuredClone(TEST_MOD);
     const templateScene = mod.scenes[0];
     mod.startSceneId = '70';
     mod.scenes = [

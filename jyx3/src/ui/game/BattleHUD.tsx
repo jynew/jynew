@@ -21,6 +21,7 @@ import {
 import { buildItemMap, getEffectiveStats } from '../../core/rpg/roleLogic';
 import type { SkillCategory } from '../../core/schema/modSchema';
 import { useGameStore } from '../../store/gameStore';
+import { BagModal } from './GameModals';
 
 // Circular 69x69 icon coordinates in 1024x1024 /assets/jyx2/ui/Jyx2UI/icons.png (top-left origin)
 const SKILL_ICON_COORDS: Record<SkillCategory, { x: number; y: number }> = {
@@ -75,7 +76,7 @@ export const BattleHUD: React.FC<{
     performBattleRetreat,
   } = useGameStore();
 
-  const [showItemsTray, setShowItemsTray] = useState(false);
+  const [showBattleBag, setShowBattleBag] = useState(false);
   const [hoveredSkillId, setHoveredSkillId] = useState<string | null>(null);
   const [confirmSurrender, setConfirmSurrender] = useState(false);
   const [logExpanded, setLogExpanded] = useState(false);
@@ -84,7 +85,7 @@ export const BattleHUD: React.FC<{
   useEffect(() => {
     if (battleUi.mode !== 'menu') {
       setHoveredSkillId(null);
-      setShowItemsTray(false);
+      setShowBattleBag(false);
     }
   }, [battleUi.mode]);
 
@@ -95,7 +96,7 @@ export const BattleHUD: React.FC<{
   }, [battleResultSummary]);
 
   useEffect(() => {
-    if (!battleResultSummary && !confirmSurrender && !showItemsTray) return;
+    if (!battleResultSummary && !confirmSurrender && !showBattleBag) return;
     const onKey = (e: KeyboardEvent) => {
       if (battleResultSummary) {
         if (
@@ -113,16 +114,12 @@ export const BattleHUD: React.FC<{
           e.preventDefault();
           e.stopPropagation();
           setConfirmSurrender(false);
-        } else if (showItemsTray) {
-          e.preventDefault();
-          e.stopPropagation();
-          setShowItemsTray(false);
         }
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [battleResultSummary, confirmSurrender, showItemsTray]);
+  }, [battleResultSummary, confirmSurrender, showBattleBag]);
 
   if (!battle || !runtime) return null;
 
@@ -180,12 +177,8 @@ export const BattleHUD: React.FC<{
   const hasRemainingWait = Boolean(
     active && !active.hasActed && !isLastUnactedRole(battle, active.unitId)
   );
-  const canCancelInMenu = Boolean(active && (active.hasMoved || showItemsTray));
-
-  const battleItems = runtime.inventory.filter((entry) => {
-    const def = activeMod.items.find((i) => i.id === entry.itemId);
-    return def && (def.type === 'consumable' || def.type === 'hidden_weapon');
-  });
+  const canCancelInMenu = Boolean(active && active.hasMoved);
+  const isAutoOnly = Boolean(activeMod.jyx2Meta?.autoBattleOnly);
 
   // 1:1 RoleInstance.GetHPColor1 / GetHPColor2 / GetMPColor
   const hpColor = active
@@ -303,10 +296,12 @@ export const BattleHUD: React.FC<{
             {battleSpeed}x
           </button>
           <button
+            disabled={isAutoOnly}
             onClick={toggleAutoBattle}
+            title={isAutoOnly ? '本MOD仅允许自动战斗' : '切换自动战斗 [E]'}
             className={`flex items-center gap-1.5 px-5 py-1 text-xl tracking-widest ${
               autoBattle ? 'jyx2-frame-active jyx2-font text-[#EFCB28]' : 'jyx2-btn'
-            }`}
+            } ${isAutoOnly ? 'cursor-not-allowed opacity-85' : ''}`}
           >
             {autoBattle && (
               <img src={getJyx2UiUrl('Common/checkmark.png')} alt="" className="h-5 w-5" />
@@ -404,7 +399,7 @@ export const BattleHUD: React.FC<{
             {canMove && (
               <button
                 onClick={() => {
-                  setShowItemsTray(false);
+                  setShowBattleBag(false);
                   setBattleMode({ mode: 'move' });
                 }}
                 className="jyx2-btn jyx2-font w-32 py-1 text-center text-xl tracking-widest"
@@ -416,7 +411,7 @@ export const BattleHUD: React.FC<{
             {canUsePoison && (
               <button
                 onClick={() => {
-                  setShowItemsTray(false);
+                  setShowBattleBag(false);
                   setBattleMode({ mode: 'use_poison' });
                 }}
                 className="jyx2-btn jyx2-font w-32 py-1 text-center text-xl tracking-widest"
@@ -428,7 +423,7 @@ export const BattleHUD: React.FC<{
             {canDepoison && (
               <button
                 onClick={() => {
-                  setShowItemsTray(false);
+                  setShowBattleBag(false);
                   setBattleMode({ mode: 'depoison' });
                 }}
                 className="jyx2-btn jyx2-font w-32 py-1 text-center text-xl tracking-widest"
@@ -440,7 +435,7 @@ export const BattleHUD: React.FC<{
             {canHeal && (
               <button
                 onClick={() => {
-                  setShowItemsTray(false);
+                  setShowBattleBag(false);
                   setBattleMode({ mode: 'heal' });
                 }}
                 className="jyx2-btn jyx2-font w-32 py-1 text-center text-xl tracking-widest"
@@ -449,16 +444,14 @@ export const BattleHUD: React.FC<{
               </button>
             )}
 
-            {battleItems.length > 0 && (
-              <button
-                onClick={() => setShowItemsTray((v) => !v)}
-                className={`jyx2-font w-32 py-1 text-center text-xl tracking-widest ${
-                  showItemsTray ? 'jyx2-frame-active text-[#FFDB00]' : 'jyx2-btn'
-                }`}
-              >
-                物品
-              </button>
-            )}
+            <button
+              onClick={() => setShowBattleBag(true)}
+              className={`jyx2-font w-32 py-1 text-center text-xl tracking-widest ${
+                showBattleBag ? 'jyx2-frame-active text-[#FFDB00]' : 'jyx2-btn'
+              }`}
+            >
+              物品
+            </button>
 
             {hasRemainingWait && (
               <button
@@ -478,7 +471,7 @@ export const BattleHUD: React.FC<{
             {canCancelInMenu && (
               <button
                 onClick={() => {
-                  setShowItemsTray(false);
+                  setShowBattleBag(false);
                   onCancelOrUndo?.();
                 }}
                 className="jyx2-btn w-32 py-1 text-center text-xl tracking-widest"
@@ -491,7 +484,7 @@ export const BattleHUD: React.FC<{
         )}
       </div>
 
-      {/* Bottom: Compact Collapsible Log + Item Tray + BlockNotice (Phase 2) / Skills Strip (Phase 1) */}
+      {/* Bottom: Compact Collapsible Log + BlockNotice (Phase 2) / Skills Strip (Phase 1) */}
       <div className="flex flex-col gap-1.5">
         <div className="flex items-end justify-between gap-3 px-2.5">
           {/* Compact Collapsible Combat Log */}
@@ -514,32 +507,6 @@ export const BattleHUD: React.FC<{
               ))}
             </div>
           </div>
-
-          {/* Toggleable Battle Item Picker (Phase 1 Menu ONLY) */}
-          {isPhase1Menu && showItemsTray && battleItems.length > 0 && (
-            <div className="pointer-events-auto jyx2-frame flex max-w-xl flex-wrap gap-2 px-4 py-2">
-              {battleItems.map((entry) => {
-                const item = activeMod.items.find((i) => i.id === entry.itemId);
-                if (!item) return null;
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => {
-                      setShowItemsTray(false);
-                      if (item.type === 'consumable') {
-                        performBattleSelfItem(item.id);
-                      } else {
-                        setBattleMode({ mode: 'item', selectedItemId: item.id });
-                      }
-                    }}
-                    className="jyx2-btn jyx2-font px-3 py-1 text-base"
-                  >
-                    {item.name} ×{entry.count}
-                  </button>
-                );
-              })}
-            </div>
-          )}
         </div>
 
         {/* Hovered Skill Tooltip (Phase 1 ONLY) */}
@@ -597,7 +564,7 @@ export const BattleHUD: React.FC<{
                   onMouseEnter={() => setHoveredSkillId(def.id)}
                   onMouseLeave={() => setHoveredSkillId(null)}
                   onClick={() => {
-                    setShowItemsTray(false);
+                    setShowBattleBag(false);
                     setHoveredSkillId(null);
                     setBattleMode({ mode: 'skill', selectedSkillId: def.id });
                   }}
@@ -618,6 +585,25 @@ export const BattleHUD: React.FC<{
           </div>
         )}
       </div>
+
+      {/* 1:1 BagUIPanel opened in battle for Consumables + Anqi */}
+      {isPhase1Menu && showBattleBag && (
+        <div className="pointer-events-auto">
+          <BagModal
+            onClose={() => setShowBattleBag(false)}
+            battleItemSelect={{
+              onUseConsumable: (id) => {
+                setShowBattleBag(false);
+                performBattleSelfItem(id);
+              },
+              onSelectAnqi: (id) => {
+                setShowBattleBag(false);
+                setBattleMode({ mode: 'item', selectedItemId: id });
+              },
+            }}
+          />
+        </div>
+      )}
 
       {/* Surrender Confirmation (1:1 BattleActionUIPanel.OnSurrenderClick) */}
       {confirmSurrender && (

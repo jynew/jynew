@@ -7,7 +7,7 @@ export type RendererMode = EngineMode;
 export type GraphicsQuality = 'low' | 'medium' | 'high' | 'extreme';
 export type FrameRateMode = 'steady60' | 'high_refresh';
 export type ViewportMode = 'topdown' | 'topdown_close' | 'follow';
-export type EditorEntityKind = 'prop' | 'npc' | 'chest' | 'portal' | 'trigger';
+export type EditorEntityKind = 'prop' | 'npc' | 'chest' | 'portal' | 'trigger' | 'spawn';
 
 export interface SelectedEditorTarget {
   kind: EditorEntityKind;
@@ -20,7 +20,7 @@ export interface ScreenLabelItem {
   y: number;
   title: string;
   subtitle?: string;
-  kind: 'npc' | 'chest' | 'portal' | 'unit';
+  kind: 'npc' | 'chest' | 'portal' | 'unit' | 'trigger' | 'spawn';
   hpPct?: number;
   mpPct?: number;
   team?: 'player' | 'enemy';
@@ -113,13 +113,16 @@ export interface WuxiaEngineCallbacks {
   onBattleCellClick?: (coord: GridCoord) => void;
   onBattleRightClick?: () => void;
   onEditorSelect?: (target: SelectedEditorTarget | null) => void;
+  onEditorTransformStart?: () => void;
   onEditorTransform?: (
     target: SelectedEditorTarget,
     position: { x: number; y: number; z: number },
     rotation: { x: number; y: number; z: number },
     scale: { x: number; y: number; z: number }
   ) => void;
+  onEditorTransformEnd?: () => void;
   onEditorPlaceAt?: (pos: { x: number; y: number; z: number }) => void;
+  onEditorCancelPlace?: () => void;
   onEditorPaintCell?: (coord: GridCoord) => void;
   onScreenLabels?: (labels: ScreenLabelItem[]) => void;
   onSceneLoading?: (loading: boolean, sceneName?: string) => void;
@@ -249,7 +252,11 @@ export interface Jyx2SceneMeta {
     rotY: number;
   } | null;
   battleCells: Array<{ gx: number; gz: number; x: number; y: number; z: number }>;
-  battleSpawns: Array<{ name: string; x: number; y: number; z: number }>;
+  battleBoxes?: Array<{
+    name: string;
+    cells: Array<{ gx: number; gz: number; x: number; y: number; z: number }>;
+  }>;
+  battleSpawns: Array<{ group?: string; name: string; x: number; y: number; z: number }>;
   navObstacles?: Jyx2NavObstacleMeta[];
   navMesh: { vertices: number[]; indices: number[]; areas?: number[] } | null;
 }

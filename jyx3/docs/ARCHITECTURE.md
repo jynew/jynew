@@ -11,7 +11,7 @@ jyx3/
 │   │   ├── mod/               # Schema + cross-reference validator (validateMod.ts)
 │   │   └── __tests__/         # Vitest headless unit tests
 │   ├── assets/                # Procedural SVG portraits/icons + Web Audio pentatonic synth
-│   ├── data/                  # Built-in self-contained SAMPLE_MOD ("Azure Cloud Chronicles")
+│   ├── data/                  # Built-in blank MOD template (blankMod.ts)
 │   ├── engine/                # Three.js SceneRenderer (Explore / Battle / Editor) + Procedural Models + glTF hook
 │   ├── platform/              # Unified storage (Tauri v2 IPC <-> Browser localStorage)
 │   ├── store/                 # Zustand gameStore & editorStore (with Undo/Redo)

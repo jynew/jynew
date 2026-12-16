@@ -476,3 +476,34 @@ export function createTriggerMarkerMesh(radius: number): THREE.Mesh {
   mesh.position.y = 0.08;
   return mesh;
 }
+
+export function createSpawnPointMarkerMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const baseRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.75, 0.07, 8, 24),
+    new THREE.MeshBasicMaterial({ color: 0x10b981 })
+  );
+  baseRing.rotation.x = -Math.PI / 2;
+  baseRing.position.y = 0.08;
+  g.add(baseRing);
+
+  const beacon = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.08, 0.22, 1.5, 10),
+    new THREE.MeshBasicMaterial({
+      color: 0x34d399,
+      transparent: true,
+      opacity: 0.72,
+    })
+  );
+  beacon.position.y = 0.8;
+  g.add(beacon);
+
+  const arrow = new THREE.Mesh(
+    new THREE.ConeGeometry(0.24, 0.6, 8),
+    new THREE.MeshBasicMaterial({ color: 0xfbbf24 })
+  );
+  arrow.rotation.x = Math.PI / 2;
+  arrow.position.set(0, 0.38, 0.85);
+  g.add(arrow);
+  return g;
+}

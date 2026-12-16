@@ -1,11 +1,126 @@
 import type { ModPackage } from '../core/schema/modSchema';
 import type { GameSaveData } from '../core/schema/saveSchema';
-import type { ModSourceConfig, ModStorePrefs } from '../core/store/modSourceSchema';
+import type {
+  ModCloneOrigin,
+  ModSourceConfig,
+  ModStorePrefs,
+} from '../core/store/modSourceSchema';
 
 const LS_MODS_KEY = 'jyx3_custom_mods_v1';
 const LS_SAVES_KEY = 'jyx3_game_saves_v1';
 const LS_SOURCES_KEY = 'jyx3_mod_sources_v1';
 const LS_STORE_PREFS_KEY = 'jyx3_store_prefs_v1';
+const LS_RECENT_PROJECT_PATHS_KEY = 'jyx3_recent_project_paths_v1';
+
+const IDB_NAME = 'jyx3_workspace_db_v1';
+const IDB_VERSION = 1;
+const STORE_CUSTOM_MODS = 'custom_mods';
+const STORE_FS_HANDLES = 'fs_handles';
+const STORE_PROJECT_META = 'project_meta';
+
+export interface StoredProjectMeta {
+  modId: string;
+  clonedFrom?: ModCloneOrigin;
+  updatedAt: string;
+}
+
+let dbPromise: Promise<IDBDatabase | null> | null = null;
+let migratedLsMods = false;
+
+function hasIndexedDb(): boolean {
+  return typeof window !== 'undefined' && typeof window.indexedDB !== 'undefined';
+}
+
+function openWorkspaceDb(): Promise<IDBDatabase | null> {
+  if (!hasIndexedDb()) return Promise.resolve(null);
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise((resolve) => {
+    try {
+      const req = window.indexedDB.open(IDB_NAME, IDB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(STORE_CUSTOM_MODS)) {
+          db.createObjectStore(STORE_CUSTOM_MODS);
+        }
+        if (!db.objectStoreNames.contains(STORE_FS_HANDLES)) {
+          db.createObjectStore(STORE_FS_HANDLES);
+        }
+        if (!db.objectStoreNames.contains(STORE_PROJECT_META)) {
+          db.createObjectStore(STORE_PROJECT_META);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return dbPromise;
+}
+
+async function idbGetAll<T>(storeName: string): Promise<T[]> {
+  const db = await openWorkspaceDb();
+  if (!db) return [];
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(storeName, 'readonly');
+      const store = tx.objectStore(storeName);
+      const req = store.getAll();
+      req.onsuccess = () => resolve((req.result as T[]) ?? []);
+      req.onerror = () => resolve([]);
+    } catch {
+      resolve([]);
+    }
+  });
+}
+
+async function idbGet<T>(storeName: string, key: string): Promise<T | undefined> {
+  const db = await openWorkspaceDb();
+  if (!db) return undefined;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(storeName, 'readonly');
+      const store = tx.objectStore(storeName);
+      const req = store.get(key);
+      req.onsuccess = () => resolve(req.result as T | undefined);
+      req.onerror = () => resolve(undefined);
+    } catch {
+      resolve(undefined);
+    }
+  });
+}
+
+async function idbPut<T>(storeName: string, key: string, value: T): Promise<boolean> {
+  const db = await openWorkspaceDb();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(storeName, 'readwrite');
+      const store = tx.objectStore(storeName);
+      const req = store.put(value, key);
+      req.onsuccess = () => resolve(true);
+      req.onerror = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+async function idbDelete(storeName: string, key: string): Promise<boolean> {
+  const db = await openWorkspaceDb();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(storeName, 'readwrite');
+      const store = tx.objectStore(storeName);
+      const req = store.delete(key);
+      req.onsuccess = () => resolve(true);
+      req.onerror = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
+}
 
 export interface ModSummary {
   id: string;
@@ -75,6 +190,29 @@ export async function listStoredMods(): Promise<ModPackage[]> {
     }
     return out;
   }
+
+  const db = await openWorkspaceDb();
+  if (db) {
+    if (!migratedLsMods) {
+      migratedLsMods = true;
+      const legacyMap = readLocalRecord<ModPackage>(LS_MODS_KEY);
+      const legacyList = Object.values(legacyMap);
+      if (legacyList.length > 0) {
+        for (const item of legacyList) {
+          if (item?.meta?.id) {
+            await idbPut(STORE_CUSTOM_MODS, item.meta.id, item);
+          }
+        }
+        try {
+          window.localStorage.removeItem(LS_MODS_KEY);
+        } catch {
+          // ignore
+        }
+      }
+    }
+    return idbGetAll<ModPackage>(STORE_CUSTOM_MODS);
+  }
+
   const map = readLocalRecord<ModPackage>(LS_MODS_KEY);
   return Object.values(map);
 }
@@ -87,6 +225,8 @@ export async function saveStoredMod(mod: ModPackage): Promise<void> {
     });
     return;
   }
+  const wroteIdb = await idbPut(STORE_CUSTOM_MODS, mod.meta.id, mod);
+  if (wroteIdb) return;
   const map = readLocalRecord<ModPackage>(LS_MODS_KEY);
   map[mod.meta.id] = mod;
   writeLocalRecord(LS_MODS_KEY, map);
@@ -97,9 +237,44 @@ export async function deleteStoredMod(modId: string): Promise<void> {
     await tauriInvoke<void>('delete_mod', { modId });
     return;
   }
+  await idbDelete(STORE_CUSTOM_MODS, modId);
+  await idbDelete(STORE_PROJECT_META, modId);
   const map = readLocalRecord<ModPackage>(LS_MODS_KEY);
-  delete map[modId];
-  writeLocalRecord(LS_MODS_KEY, map);
+  if (modId in map) {
+    delete map[modId];
+    writeLocalRecord(LS_MODS_KEY, map);
+  }
+}
+
+export async function saveDirectoryHandle(
+  handleKey: string,
+  handle: FileSystemDirectoryHandle
+): Promise<boolean> {
+  return idbPut(STORE_FS_HANDLES, handleKey, handle);
+}
+
+export async function getDirectoryHandle(
+  handleKey: string
+): Promise<FileSystemDirectoryHandle | undefined> {
+  return idbGet<FileSystemDirectoryHandle>(STORE_FS_HANDLES, handleKey);
+}
+
+export async function deleteDirectoryHandle(handleKey: string): Promise<void> {
+  await idbDelete(STORE_FS_HANDLES, handleKey);
+}
+
+export async function saveLocalProjectMeta(meta: StoredProjectMeta): Promise<void> {
+  await idbPut(STORE_PROJECT_META, meta.modId, meta);
+}
+
+export async function getLocalProjectMeta(
+  modId: string
+): Promise<StoredProjectMeta | undefined> {
+  return idbGet<StoredProjectMeta>(STORE_PROJECT_META, modId);
+}
+
+export async function deleteLocalProjectMeta(modId: string): Promise<void> {
+  await idbDelete(STORE_PROJECT_META, modId);
 }
 
 export async function listSaveSlots(): Promise<GameSaveData[]> {
@@ -182,6 +357,40 @@ export function loadStorePrefs(): ModStorePrefs {
 export function saveStorePrefs(prefs: ModStorePrefs): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
   window.localStorage.setItem(LS_STORE_PREFS_KEY, JSON.stringify(prefs));
+}
+
+export function listRecentLocalProjectPaths(): string[] {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  try {
+    const raw = window.localStorage.getItem(LS_RECENT_PROJECT_PATHS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function addRecentLocalProjectPath(projectPath: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  const clean = projectPath.trim();
+  if (!clean) return;
+  const existing = listRecentLocalProjectPaths().filter(
+    (p) => p.toLowerCase() !== clean.toLowerCase()
+  );
+  window.localStorage.setItem(
+    LS_RECENT_PROJECT_PATHS_KEY,
+    JSON.stringify([clean, ...existing].slice(0, 30))
+  );
+}
+
+export function removeRecentLocalProjectPath(projectPath: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  const clean = projectPath.trim().toLowerCase();
+  const next = listRecentLocalProjectPaths().filter((p) => p.toLowerCase() !== clean);
+  window.localStorage.setItem(LS_RECENT_PROJECT_PATHS_KEY, JSON.stringify(next));
 }
 
 export function downloadJsonFile(filename: string, data: unknown): void {

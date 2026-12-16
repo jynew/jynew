@@ -76,7 +76,20 @@ interface ExportedMetaJson {
     z: number;
   }>;
   battleCells?: Array<{ gx: number; gz: number; x: number; y: number; z: number }>;
+  dynamicMarkers?: Array<{ path: string; name: string; x: number; y: number; z: number; rotY: number }>;
   navMesh?: { vertices: number[]; indices: number[] } | null;
+}
+
+function resolveExactSceneStem(sceneDir: string, sceneFile: string): string {
+  if (!sceneFile || !fs.existsSync(sceneDir)) return sceneFile;
+  const targetLower = `${sceneFile.toLowerCase()}.glb`;
+  const targetMetaLower = `${sceneFile.toLowerCase()}.meta.json`;
+  for (const entry of fs.readdirSync(sceneDir)) {
+    const lower = entry.toLowerCase();
+    if (lower === targetLower) return entry.slice(0, -'.glb'.length);
+    if (lower === targetMetaLower) return entry.slice(0, -'.meta.json'.length);
+  }
+  return sceneFile;
 }
 
 function pointInNavMesh(
@@ -1262,12 +1275,16 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
 
   // Pass 1: Preload all exported .meta.json files so portal resolution can cross-reference target spawns & BigMap dry land
   const modKey = opts.modFolder.toLowerCase();
+  const modSceneDir = path.join(PUBLIC_3D_ASSETS, 'scenes', modKey);
+  const exactStemByMapId = new Map<string, string>();
   const metaByMapId = new Map<string, ExportedMetaJson>();
   for (const m of rawMaps) {
     const mapId = String(m.Id ?? '');
-    const sceneFile = String(m.MapScene ?? '');
-    const glbDiskPath = path.join(PUBLIC_3D_ASSETS, 'scenes', modKey, `${sceneFile}.glb`);
-    const metaDiskPath = path.join(PUBLIC_3D_ASSETS, 'scenes', modKey, `${sceneFile}.meta.json`);
+    const rawSceneFile = String(m.MapScene ?? '');
+    const exactStem = resolveExactSceneStem(modSceneDir, rawSceneFile);
+    exactStemByMapId.set(mapId, exactStem);
+    const glbDiskPath = path.join(modSceneDir, `${exactStem}.glb`);
+    const metaDiskPath = path.join(modSceneDir, `${exactStem}.meta.json`);
     if (fs.existsSync(glbDiskPath) && fs.existsSync(metaDiskPath)) {
       metaByMapId.set(mapId, JSON.parse(fs.readFileSync(metaDiskPath, 'utf-8')) as ExportedMetaJson);
     }
@@ -1280,7 +1297,7 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
   for (const m of rawMaps) {
     const mapId = String(m.Id ?? '');
     const mapName = String(m.Name ?? `场景${mapId}`);
-    const sceneFile = String(m.MapScene ?? '');
+    const sceneFile = exactStemByMapId.get(mapId) ?? String(m.MapScene ?? '');
     const tags = String(m.Tags ?? '');
     const isWorld = tags.includes('WORLDMAP');
 
@@ -1290,7 +1307,7 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
     if (hasReal3d) real3dScenesCount += 1;
 
     const unityPath = path.join(mapsDir, `${sceneFile}.unity`);
-    const glbDiskPath = path.join(PUBLIC_3D_ASSETS, 'scenes', modKey, `${sceneFile}.glb`);
+    const glbDiskPath = path.join(modSceneDir, `${sceneFile}.glb`);
     const glbHiddenPaths = readGlbHiddenPaths(glbDiskPath);
     const isTargetHiddenInGlb = (paths?: string[]): boolean => {
       if (!paths || paths.length === 0 || glbHiddenPaths.size === 0) return false;
@@ -1601,25 +1618,38 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
       });
     }
 
-    // Fallback portals only if no real 3D portals existed
+    // Fallback portals & roguelike NPC bindings
     if (opts.modFolder === 'xiastart_roguelike' && mapId === '0') {
       // Remove stale Unity editor placeholder trigger pointing to non-existent talk_NanXian
+      // and empty placeholder GameEvent objects (all -1 event IDs, e.g. Level/Triggers/0)
       for (let i = npcs.length - 1; i >= 0; i--) {
-        if (npcs[i].eventId === 'lua:wumingshangu.talk_NanXian') {
+        if (
+          npcs[i].eventId === 'lua:wumingshangu.talk_NanXian' ||
+          (!npcs[i].eventId && !npcs[i].useItemEventId && !npcs[i].enterEventId)
+        ) {
           npcs.splice(i, 1);
         }
       }
+      const nanxianMarker = exportedMeta?.dynamicMarkers?.find(
+        (mk) => mk.path === 'Level/NPC/Nanxian' || mk.name === 'Nanxian'
+      );
+      const beichouMarker = exportedMeta?.dynamicMarkers?.find(
+        (mk) => mk.path === 'Level/NPC/Beichou' || mk.name === 'Beichou'
+      );
       if (!npcs.some((n) => n.id === 'npc_nanxian')) {
         npcs.push({
           id: 'npc_nanxian',
           characterId: charSet.has('73') ? '73' : characters[0].id,
           displayName: '南贤',
-          position: { x: -2.2, y: 0, z: -3.5 },
-          rotY: 0.25,
+          position: nanxianMarker
+            ? { x: nanxianMarker.x, y: nanxianMarker.y, z: nanxianMarker.z }
+            : { x: -12, y: 0, z: -3 },
+          rotY: nanxianMarker ? nanxianMarker.rotY : -1.3928,
           eventId: 'lua:wumingshangu:TalkNanXian',
           interactRadius: 3.0,
           hiddenByDefault: false,
-          targetNodePaths: ['NPC/Nanxian'],
+          embeddedInScene: hasReal3d,
+          targetNodePaths: ['Level/NPC/Nanxian'],
         });
       }
       if (!npcs.some((n) => n.id === 'npc_beichou')) {
@@ -1627,12 +1657,15 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
           id: 'npc_beichou',
           characterId: charSet.has('74') ? '74' : characters[0].id,
           displayName: '北丑',
-          position: { x: 2.6, y: 0, z: -3.0 },
-          rotY: -0.35,
+          position: beichouMarker
+            ? { x: beichouMarker.x, y: beichouMarker.y, z: beichouMarker.z }
+            : { x: -12.27, y: 0, z: 2.05 },
+          rotY: beichouMarker ? beichouMarker.rotY : -2.363,
           eventId: 'lua:wumingshangu:TalkBeichou',
           interactRadius: 3.0,
           hiddenByDefault: true,
-          targetNodePaths: ['NPC/Beichou'],
+          embeddedInScene: hasReal3d,
+          targetNodePaths: ['Level/NPC/Beichou'],
         });
       }
       if (!triggers.some((t) => t.id === 'trig_wumingshangu_intro')) {
@@ -1732,6 +1765,13 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
             };
     }
 
+    if (opts.modFolder === 'xiastart_roguelike' && mapId === '0') {
+      const introTrig = triggers.find((t) => t.id === 'trig_wumingshangu_intro');
+      if (introTrig) {
+        introTrig.position = { x: spawnPoint.x, y: spawnPoint.y, z: spawnPoint.z };
+      }
+    }
+
     const spanGround = exportedMeta
       ? Math.max(
           48,
@@ -1787,9 +1827,10 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
   // Battles
   let battles: BattleDef[] = rawBattles.map((b) => {
     const idNum = Number(b.Id ?? 0);
-    const battleMapName = String(b.MapScene ?? '');
-    const battleGlbPath = path.join(PUBLIC_3D_ASSETS, 'scenes', modKey, `${battleMapName}.glb`);
-    const battleMetaPath = path.join(PUBLIC_3D_ASSETS, 'scenes', modKey, `${battleMapName}.meta.json`);
+    const rawBattleMapName = String(b.MapScene ?? '');
+    const battleMapName = resolveExactSceneStem(modSceneDir, rawBattleMapName);
+    const battleGlbPath = path.join(modSceneDir, `${battleMapName}.glb`);
+    const battleMetaPath = path.join(modSceneDir, `${battleMapName}.meta.json`);
     const hasBattle3d =
       Boolean(battleMapName) && fs.existsSync(battleGlbPath) && fs.existsSync(battleMetaPath);
 
@@ -1844,19 +1885,34 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
   if (opts.modFolder === 'xiastart_roguelike' && battles.length === 0) {
     battles = Array.from({ length: 26 }, (_, idx) => {
       const battleMapName = `Jyx2Battle_${idx}`;
-      const battleGlbPath = path.join(PUBLIC_3D_ASSETS, 'scenes', 'jyx2', `${battleMapName}.glb`);
-      const battleMetaPath = path.join(PUBLIC_3D_ASSETS, 'scenes', 'jyx2', `${battleMapName}.meta.json`);
-      const hasSharedBattle3d = fs.existsSync(battleGlbPath) && fs.existsSync(battleMetaPath);
+      const sharedGlbPath = path.join(PUBLIC_3D_ASSETS, 'scenes', 'jyx2', `${battleMapName}.glb`);
+      const rogueMetaPath = path.join(
+        PUBLIC_3D_ASSETS,
+        'scenes',
+        'xiastart_roguelike',
+        `${battleMapName}.meta.json`
+      );
+      const sharedMetaPath = path.join(
+        PUBLIC_3D_ASSETS,
+        'scenes',
+        'jyx2',
+        `${battleMapName}.meta.json`
+      );
+      const hasSharedGlb = fs.existsSync(sharedGlbPath);
+      const hasRogueMeta = fs.existsSync(rogueMetaPath);
+      const hasSharedMeta = fs.existsSync(sharedMetaPath);
       return {
         id: `roguelike_arena_${idx}`,
         name: `无名谷试炼 · 战境 ${idx + 1}`,
         sceneId: startSceneId,
-        battleSceneGltfUrl: hasSharedBattle3d
+        battleSceneGltfUrl: hasSharedGlb
           ? `/assets/jyx2-3d/scenes/jyx2/${battleMapName}.glb`
           : undefined,
-        battleSceneMetaUrl: hasSharedBattle3d
-          ? `/assets/jyx2-3d/scenes/jyx2/${battleMapName}.meta.json`
-          : undefined,
+        battleSceneMetaUrl: hasRogueMeta
+          ? `/assets/jyx2-3d/scenes/xiastart_roguelike/${battleMapName}.meta.json`
+          : hasSharedMeta
+            ? `/assets/jyx2-3d/scenes/jyx2/${battleMapName}.meta.json`
+            : undefined,
         bgmId: '22',
         canRetreat: false,
         maxPartySize: 6,

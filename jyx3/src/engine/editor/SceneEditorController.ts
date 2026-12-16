@@ -16,6 +16,9 @@ export class SceneEditorController {
   private transformControls: TransformControls;
   private transformHelper: THREE.Object3D;
   private selectionBox: THREE.BoxHelper | null = null;
+  private placementCursorGroup: THREE.Group;
+  private placementRingMat: THREE.MeshBasicMaterial;
+  private placementPinMat: THREE.MeshBasicMaterial;
 
   private selected: SelectedEditorTarget | null = null;
   private paintActive = false;
@@ -37,13 +40,49 @@ export class SceneEditorController {
     this.editorGridGroup.visible = false;
     this.scene.add(this.editorGridGroup);
 
+    this.placementCursorGroup = new THREE.Group();
+    this.placementCursorGroup.name = 'EditorPlacementCursor';
+    this.placementCursorGroup.visible = false;
+    this.placementRingMat = new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+    });
+    const cursorRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.55, 0.78, 28),
+      this.placementRingMat
+    );
+    cursorRing.rotation.x = -Math.PI / 2;
+    cursorRing.position.y = 0.08;
+    this.placementCursorGroup.add(cursorRing);
+
+    this.placementPinMat = new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.5,
+    });
+    const cursorPin = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.06, 0.06, 1.4, 8),
+      this.placementPinMat
+    );
+    cursorPin.position.y = 0.72;
+    this.placementCursorGroup.add(cursorPin);
+    this.scene.add(this.placementCursorGroup);
+
     this.transformControls = new TransformControls(cameraRig.camera, domElement);
     this.transformHelper = this.transformControls.getHelper();
     this.transformHelper.visible = false;
     this.scene.add(this.transformHelper);
 
     this.transformControls.addEventListener('dragging-changed', (ev) => {
-      this.cameraRig.orbitControls.enabled = !ev.value;
+      const dragging = Boolean(ev.value);
+      this.cameraRig.orbitControls.enabled = !dragging;
+      if (dragging) {
+        this.callbacks.onEditorTransformStart?.();
+      } else {
+        this.callbacks.onEditorTransformEnd?.();
+      }
     });
     this.transformControls.addEventListener('objectChange', () => {
       const obj = this.transformControls.object;
@@ -86,6 +125,9 @@ export class SceneEditorController {
     this.cameraRig.orbitControls.enabled = isEditor;
     this.transformHelper.visible = isEditor && Boolean(this.selected);
     this.editorGridGroup.visible = isEditor && this.paintActive;
+    if (!isEditor || !this.placeActive) {
+      this.placementCursorGroup.visible = false;
+    }
     if (this.alignmentGrid) this.alignmentGrid.visible = isEditor;
     if (this.selectionBox) this.selectionBox.visible = isEditor;
     if (!isEditor) this.transformControls.detach();
@@ -113,6 +155,57 @@ export class SceneEditorController {
 
   public setPlaceActive(active: boolean): void {
     this.placeActive = active;
+    if (!active) {
+      this.placementCursorGroup.visible = false;
+    }
+  }
+
+  public setPlacePreviewColor(colorHex: number): void {
+    this.placementRingMat.color.setHex(colorHex);
+    this.placementPinMat.color.setHex(colorHex);
+  }
+
+  private snapPlacementPoint(raw: THREE.Vector3): { x: number; y: number; z: number } {
+    const x = this.gridSnap ? Math.round(raw.x * 2) / 2 : Number(raw.x.toFixed(2));
+    const y = Number(raw.y.toFixed(2));
+    const z = this.gridSnap ? Math.round(raw.z * 2) / 2 : Number(raw.z.toFixed(2));
+    return { x, y, z };
+  }
+
+  private raycastPlacementPoint(
+    raycaster: THREE.Raycaster,
+    pickableFloor: THREE.Object3D | null,
+    groundPlane: THREE.Plane
+  ): { x: number; y: number; z: number } | null {
+    if (pickableFloor) {
+      const hits = raycaster.intersectObject(pickableFloor, true);
+      if (hits.length > 0) {
+        return this.snapPlacementPoint(hits[0].point);
+      }
+    }
+    const out = new THREE.Vector3();
+    if (raycaster.ray.intersectPlane(groundPlane, out)) {
+      return this.snapPlacementPoint(out);
+    }
+    return null;
+  }
+
+  public updatePlacementHover(
+    raycaster: THREE.Raycaster,
+    pickableFloor: THREE.Object3D | null,
+    groundPlane: THREE.Plane
+  ): void {
+    if (!this.placeActive) {
+      this.placementCursorGroup.visible = false;
+      return;
+    }
+    const pt = this.raycastPlacementPoint(raycaster, pickableFloor, groundPlane);
+    if (pt) {
+      this.placementCursorGroup.position.set(pt.x, pt.y, pt.z);
+      this.placementCursorGroup.visible = true;
+    } else {
+      this.placementCursorGroup.visible = false;
+    }
   }
 
   public setSelection(
@@ -228,24 +321,9 @@ export class SceneEditorController {
     }
 
     if (this.placeActive) {
-      if (pickableFloor) {
-        const hits = raycaster.intersectObject(pickableFloor, true);
-        if (hits.length > 0) {
-          this.callbacks.onEditorPlaceAt?.({
-            x: Number(hits[0].point.x.toFixed(2)),
-            y: Number(hits[0].point.y.toFixed(2)),
-            z: Number(hits[0].point.z.toFixed(2)),
-          });
-          return;
-        }
-      }
-      const out = new THREE.Vector3();
-      if (raycaster.ray.intersectPlane(groundPlane, out)) {
-        this.callbacks.onEditorPlaceAt?.({
-          x: Number(out.x.toFixed(2)),
-          y: 0,
-          z: Number(out.z.toFixed(2)),
-        });
+      const pt = this.raycastPlacementPoint(raycaster, pickableFloor, groundPlane);
+      if (pt) {
+        this.callbacks.onEditorPlaceAt?.(pt);
       }
       return;
     }
@@ -259,12 +337,17 @@ export class SceneEditorController {
           kind: cur.userData.entityKind,
           id: cur.userData.entityId,
         });
+        return;
       }
     }
+
+    this.callbacks.onEditorSelect?.(null);
   }
 
   public dispose(): void {
     this.clearSelectionVisual();
+    this.scene.remove(this.placementCursorGroup);
+    disposeObjectSubtree(this.placementCursorGroup);
     this.transformControls.dispose();
   }
 }

@@ -3,10 +3,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  deleteProjectFromDisk,
+  isSafeRelativePath,
+  readProjectFromDisk,
+  scanLocalSourceDirectory,
+  writeProjectToDisk,
+} from '../../../scripts/localWorkspaceServer';
+import {
   buildModCatalog,
   pruneDistForSelectedMods,
 } from '../../../scripts/modBundleUtils';
-import { SAMPLE_MOD } from '../../data/sampleMod';
+import { serializeModToProjectFiles } from '../mod/modProjectFormat';
+import { TEST_MOD } from './fixtures/testModFixture';
 import { collectEnabledStoreMods, useModStore } from '../../store/modStore';
 import {
   ALL_BUILTIN_MOD_KEYS,
@@ -14,6 +22,9 @@ import {
   parseSelectedModKeys,
 } from '../store/builtinModsMeta';
 import {
+  canEditStoreMod,
+  createClonedModPackage,
+  isModSourceEditable,
   parseModSourcePayload,
   rewriteModAssetUrls,
   type ModSourceCatalog,
@@ -39,7 +50,8 @@ describe('MOD Store & Multi-Source System', () => {
       'roguelike',
       'jyx2',
     ]);
-    expect(parseSelectedModKeys('all')).toEqual([...ALL_BUILTIN_MOD_KEYS]);
+    expect(ALL_BUILTIN_MOD_KEYS).toEqual(['sample', 'roguelike', 'jyx2']);
+    expect(parseSelectedModKeys('all')).toEqual(['sample', 'roguelike', 'jyx2']);
     expect(() => parseSelectedModKeys('sample,nonexistent_mod')).toThrow(/未知 MOD 标识/);
   });
 
@@ -80,14 +92,14 @@ describe('MOD Store & Multi-Source System', () => {
     }
 
     const wrapped = parseModSourcePayload(
-      SAMPLE_MOD,
-      'https://cdn.example.com/custom/azure.jyx3mod.json'
+      TEST_MOD,
+      'https://cdn.example.com/custom/test.jyx3mod.json'
     );
     expect(wrapped.ok).toBe(true);
     if (wrapped.ok) {
-      expect(wrapped.singleModPackage?.meta.id).toBe(SAMPLE_MOD.meta.id);
+      expect(wrapped.singleModPackage?.meta.id).toBe(TEST_MOD.meta.id);
       expect(wrapped.catalog.mods).toHaveLength(1);
-      expect(wrapped.catalog.mods[0].stats?.scenes).toBe(SAMPLE_MOD.scenes.length);
+      expect(wrapped.catalog.mods[0].stats?.scenes).toBe(TEST_MOD.scenes.length);
     }
 
     const bad = parseModSourcePayload({ foo: 'bar' });
@@ -95,7 +107,7 @@ describe('MOD Store & Multi-Source System', () => {
   });
 
   it('rewrites relative asset URLs inside remote ModPackage payloads', () => {
-    const modClone = structuredClone(SAMPLE_MOD);
+    const modClone = structuredClone(TEST_MOD);
     modClone.jyx2Meta = {
       assetHeadPrefix: 'head',
       titleBgUrl: '/assets/jyx2/ui/sample-bg.png',
@@ -212,7 +224,7 @@ describe('MOD Store & Multi-Source System', () => {
           author: '测试作者',
           category: 'wuxia',
           tags: ['剑修', '测试源'],
-          inlinePackage: SAMPLE_MOD,
+          inlinePackage: TEST_MOD,
         },
         {
           id: 'test-mod-2',
@@ -223,7 +235,7 @@ describe('MOD Store & Multi-Source System', () => {
           author: '测试作者',
           category: 'roguelike',
           tags: ['Roguelike', '测试源'],
-          inlinePackage: SAMPLE_MOD,
+          inlinePackage: TEST_MOD,
         },
       ],
     };
@@ -278,9 +290,9 @@ describe('MOD Store & Multi-Source System', () => {
     try {
       const publicDir = path.join(tmpRoot, 'public');
       fs.mkdirSync(path.join(publicDir, 'mods'), { recursive: true });
-      fs.writeFileSync(path.join(publicDir, 'mods', 'sample.json'), JSON.stringify(SAMPLE_MOD));
-      fs.writeFileSync(path.join(publicDir, 'mods', 'roguelike.json'), JSON.stringify(SAMPLE_MOD));
-      fs.writeFileSync(path.join(publicDir, 'mods', 'jyx2.json'), JSON.stringify(SAMPLE_MOD));
+      fs.writeFileSync(path.join(publicDir, 'mods', 'sample.json'), JSON.stringify(TEST_MOD));
+      fs.writeFileSync(path.join(publicDir, 'mods', 'roguelike.json'), JSON.stringify(TEST_MOD));
+      fs.writeFileSync(path.join(publicDir, 'mods', 'jyx2.json'), JSON.stringify(TEST_MOD));
 
       // Default catalog -> only sample
       const catDefault = buildModCatalog({ publicDir });
@@ -303,6 +315,9 @@ describe('MOD Store & Multi-Source System', () => {
         fs.mkdirSync(path.join(d, 'mods'), { recursive: true });
         fs.mkdirSync(path.join(d, 'assets', 'jyx2-3d', 'scenes', 'sample'), { recursive: true });
         fs.mkdirSync(path.join(d, 'assets', 'jyx2-3d', 'scenes', 'jyx2'), { recursive: true });
+        fs.mkdirSync(path.join(d, 'assets', 'jyx2-3d', 'scenes', 'xiastart_roguelike'), {
+          recursive: true,
+        });
         fs.mkdirSync(path.join(d, 'assets', 'jyx2', 'sample-head'), { recursive: true });
         fs.mkdirSync(path.join(d, 'assets', 'jyx2', 'roguelike-head'), { recursive: true });
         fs.mkdirSync(path.join(d, 'assets', 'jyx2', 'ui'), { recursive: true });
@@ -311,6 +326,10 @@ describe('MOD Store & Multi-Source System', () => {
           fs.writeFileSync(path.join(d, 'mods', f), '{}');
         }
         fs.writeFileSync(path.join(d, 'assets', 'jyx2', 'ui', 'roguelike-bg.png'), 'x');
+        fs.writeFileSync(
+          path.join(d, 'assets', 'jyx2-3d', 'scenes', 'xiastart_roguelike', '0_wumingshangu.glb'),
+          'x'
+        );
         fs.writeFileSync(
           path.join(d, 'assets', 'jyx2-3d', 'scenes', 'jyx2', '70_xiaoxiamiju.glb'),
           'x'
@@ -329,13 +348,21 @@ describe('MOD Store & Multi-Source System', () => {
       expect(fs.existsSync(path.join(d1, 'mods', 'roguelike.json'))).toBe(false);
       expect(fs.existsSync(path.join(d1, 'mods', 'jyx2.json'))).toBe(false);
       expect(fs.existsSync(path.join(d1, 'assets', 'jyx2-3d', 'scenes', 'jyx2'))).toBe(false);
+      expect(
+        fs.existsSync(path.join(d1, 'assets', 'jyx2-3d', 'scenes', 'xiastart_roguelike'))
+      ).toBe(false);
       expect(fs.existsSync(path.join(d1, 'assets', 'jyx2-3d', 'scenes', 'sample'))).toBe(true);
 
-      // 2) sample + roguelike keeps Jyx2Battle_0.glb and prunes non-battle jyx2 maps
+      // 2) sample + roguelike keeps xiastart_roguelike + Jyx2Battle_0.glb and prunes non-battle jyx2 maps
       const d2 = seedDist('dist-rogue');
       pruneDistForSelectedMods(d2, ['sample', 'roguelike']);
       expect(fs.existsSync(path.join(d2, 'mods', 'roguelike.json'))).toBe(true);
       expect(fs.existsSync(path.join(d2, 'mods', 'jyx2.json'))).toBe(false);
+      expect(
+        fs.existsSync(
+          path.join(d2, 'assets', 'jyx2-3d', 'scenes', 'xiastart_roguelike', '0_wumingshangu.glb')
+        )
+      ).toBe(true);
       expect(
         fs.existsSync(path.join(d2, 'assets', 'jyx2-3d', 'scenes', 'jyx2', 'Jyx2Battle_0.glb'))
       ).toBe(true);
@@ -344,6 +371,123 @@ describe('MOD Store & Multi-Source System', () => {
           path.join(d2, 'assets', 'jyx2-3d', 'scenes', 'jyx2', '70_xiaoxiamiju.glb')
         )
       ).toBe(false);
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces clone-only policy for online/builtin sources and editable policy for local sources', () => {
+    expect(isModSourceEditable('remote')).toBe(false);
+    expect(isModSourceEditable('remote', true)).toBe(false);
+    expect(isModSourceEditable('builtin')).toBe(false);
+    expect(isModSourceEditable('inline-json')).toBe(false);
+    expect(isModSourceEditable('local')).toBe(true);
+    expect(isModSourceEditable('local-dir')).toBe(true);
+    expect(isModSourceEditable('local-dir', false)).toBe(false);
+
+    const remoteItem: ResolvedStoreModItem = {
+      key: 'r::m1',
+      sourceId: 'r',
+      sourceName: '在线源',
+      sourceKind: 'remote',
+      isFavorite: false,
+      saveCount: 0,
+      entry: {
+        id: 'm1',
+        name: '在线MOD',
+        subtitle: '',
+        description: '',
+        version: '1.0.0',
+        author: 'A',
+        category: 'wuxia',
+        tags: [],
+        writable: true,
+      },
+    };
+    expect(canEditStoreMod(remoteItem)).toBe(false);
+
+    const localDirItem: ResolvedStoreModItem = {
+      ...remoteItem,
+      key: 'ld::m1',
+      sourceId: 'ld',
+      sourceName: '本地目录',
+      sourceKind: 'local-dir',
+      entry: { ...remoteItem.entry, writable: true },
+    };
+    expect(canEditStoreMod(localDirItem)).toBe(true);
+
+    const cloned = createClonedModPackage(TEST_MOD, {
+      newId: 'My Clone MOD!',
+      newName: '我的魔改版',
+      newAuthor: 'PlayerOne',
+      assetBaseUrl: 'https://cdn.example.com/jyx3/',
+    });
+    expect(cloned.meta.id).toBe('my-clone-mod');
+    expect(cloned.meta.name).toBe('我的魔改版');
+    expect(cloned.meta.author).toBe('PlayerOne');
+    expect(cloned.meta.tags).toContain('本地克隆');
+    expect(cloned.jyx2Meta?.assetBaseUrl).toBe('https://cdn.example.com/jyx3/');
+    expect(cloned).not.toBe(TEST_MOD);
+  });
+
+  it('writes, reads, prunes, scans, and guards local disk MOD projects', () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'jyx3-local-ws-'));
+    try {
+      expect(isSafeRelativePath('scenes/a.scene.json')).toBe(true);
+      expect(isSafeRelativePath('../escape.txt')).toBe(false);
+      expect(isSafeRelativePath('/abs/path.txt')).toBe(false);
+      expect(isSafeRelativePath('C:\\win\\path.txt')).toBe(false);
+
+      const nestedDir = path.join(tmpRoot, 'nested', 'missing-parent', 'auto-created');
+      const files = serializeModToProjectFiles(structuredClone(TEST_MOD));
+      writeProjectToDisk(nestedDir, files, true);
+      expect(fs.existsSync(path.join(nestedDir, 'mod.manifest.json'))).toBe(true);
+
+      const projDir = path.join(tmpRoot, 'my-proj');
+      writeProjectToDisk(projDir, files, true);
+      fs.writeFileSync(path.join(projDir, 'notes.txt'), 'keep me');
+
+      // Writing an updated file set without one scene should prune the stale scene while keeping notes.txt
+      const smallerMod = structuredClone(TEST_MOD);
+      smallerMod.scenes = [smallerMod.scenes[0]];
+      const smallerFiles = serializeModToProjectFiles(smallerMod);
+      writeProjectToDisk(projDir, smallerFiles, true);
+
+      const readBack = readProjectFromDisk(projDir);
+      expect(readBack.format).toBe('directory');
+      expect(Object.keys(readBack.files).filter((k) => k.startsWith('scenes/'))).toHaveLength(1);
+      expect(fs.existsSync(path.join(projDir, 'notes.txt'))).toBe(true);
+
+      // Path traversal must throw
+      expect(() =>
+        writeProjectToDisk(projDir, { '../outside.txt': 'evil' }, false)
+      ).toThrow();
+
+      // Add a single-file mod alongside projDir and scan parent dir
+      const singleMod = structuredClone(TEST_MOD);
+      singleMod.meta.id = 'single-file-mod';
+      singleMod.meta.name = '单文件本地MOD';
+      fs.writeFileSync(
+        path.join(tmpRoot, 'single.jyx3mod.json'),
+        JSON.stringify(singleMod, null, 2)
+      );
+
+      const scan = scanLocalSourceDirectory(tmpRoot);
+      expect(scan.ok).toBe(true);
+      expect(scan.mods.map((m) => m.id).sort()).toEqual([
+        'azure-cloud-chronicles',
+        'single-file-mod',
+      ]);
+      expect(scan.mods.every((m) => m.writable === true)).toBe(true);
+
+      // Guarded deletion refuses arbitrary directory without marker
+      const unguardedDir = path.join(tmpRoot, 'random-dir');
+      fs.mkdirSync(unguardedDir);
+      expect(() => deleteProjectFromDisk(unguardedDir)).toThrow(/安全保护/);
+
+      // Guarded deletion removes valid project dir
+      expect(deleteProjectFromDisk(projDir).deleted).toBe(true);
+      expect(fs.existsSync(projDir)).toBe(false);
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }

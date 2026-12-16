@@ -99,7 +99,10 @@ interface IdleTemplate {
 
 const JYX3_ROOT = process.cwd();
 const MODELS_DIR = path.join(JYX3_ROOT, 'public', 'assets', 'jyx2-3d', 'models');
-const SCENES_DIR = path.join(JYX3_ROOT, 'public', 'assets', 'jyx2-3d', 'scenes', 'jyx2');
+const SCENE_MOD_DIRS = ['jyx2', 'sample', 'xiastart_roguelike'].map((mod) => ({
+  mod,
+  dir: path.join(JYX3_ROOT, 'public', 'assets', 'jyx2-3d', 'scenes', mod),
+}));
 const BAD_SCENE_ANIM_RE = /chair|sit|lay|sleep|die|death|faint|dead|kneel/i;
 const COMP_COUNTS: Record<GltfAccessor['type'], number> = {
   SCALAR: 1,
@@ -296,41 +299,44 @@ function collectTemplates(): IdleTemplate[] {
     }
   }
 
-  for (const f of fs.readdirSync(SCENES_DIR).filter((x) => x.endsWith('.glb')).sort()) {
-    const doc = readGlb(path.join(SCENES_DIR, f));
-    const anims = doc.json.animations ?? [];
-    const skins = doc.json.skins ?? [];
-    const nodes = doc.json.nodes ?? [];
-    if (!anims.length || !skins.length) continue;
+  for (const { mod, dir } of SCENE_MOD_DIRS) {
+    if (!fs.existsSync(dir)) continue;
+    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.glb')).sort()) {
+      const doc = readGlb(path.join(dir, f));
+      const anims = doc.json.animations ?? [];
+      const skins = doc.json.skins ?? [];
+      const nodes = doc.json.nodes ?? [];
+      if (!anims.length || !skins.length) continue;
 
-    const nodeToAnim = new Map<number, GltfAnimation>();
-    for (const a of anims) {
-      if (BAD_SCENE_ANIM_RE.test(a.name ?? '')) continue;
-      for (const ch of a.channels) {
-        if (ch.target.node !== undefined) {
-          nodeToAnim.set(ch.target.node, a);
+      const nodeToAnim = new Map<number, GltfAnimation>();
+      for (const a of anims) {
+        if (BAD_SCENE_ANIM_RE.test(a.name ?? '')) continue;
+        for (const ch of a.channels) {
+          if (ch.target.node !== undefined) {
+            nodeToAnim.set(ch.target.node, a);
+          }
         }
       }
-    }
 
-    const seenKeys = new Set<string>();
-    for (let si = 0; si < skins.length; si++) {
-      const sk = skins[si];
-      const anim = sk.joints.map((j) => nodeToAnim.get(j)).find(Boolean);
-      if (!anim) continue;
-      const channels = extractChannels(doc, anim);
-      const animBones = new Set(channels.map((c) => c.boneName));
-      const key = `${(anim.name ?? '').replace(/^npc_\d+_/, '')}|${sk.joints.length}|${nodes[sk.joints[0]]?.name ?? ''}`;
-      if (seenKeys.has(key)) continue;
-      seenKeys.add(key);
-      templates.push({
-        kind: 'scene',
-        source: `scenes/${f}#${anim.name ?? 'clip'}`,
-        clipName: anim.name ?? 'Idle',
-        rig: buildRigSig(doc, si),
-        animBones,
-        channels,
-      });
+      const seenKeys = new Set<string>();
+      for (let si = 0; si < skins.length; si++) {
+        const sk = skins[si];
+        const anim = sk.joints.map((j) => nodeToAnim.get(j)).find(Boolean);
+        if (!anim) continue;
+        const channels = extractChannels(doc, anim);
+        const animBones = new Set(channels.map((c) => c.boneName));
+        const key = `${(anim.name ?? '').replace(/^npc_\d+_/, '')}|${sk.joints.length}|${nodes[sk.joints[0]]?.name ?? ''}`;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        templates.push({
+          kind: 'scene',
+          source: `scenes/${mod}/${f}#${anim.name ?? 'clip'}`,
+          clipName: anim.name ?? 'Idle',
+          rig: buildRigSig(doc, si),
+          animBones,
+          channels,
+        });
+      }
     }
   }
 
@@ -366,9 +372,11 @@ function main(): void {
   let skippedExisting = 0;
   let totalByteDelta = 0;
 
-  const sceneFiles = fs.readdirSync(SCENES_DIR).filter((x) => x.endsWith('.glb')).sort();
-  for (const f of sceneFiles) {
-    const fullPath = path.join(SCENES_DIR, f);
+  for (const { mod, dir } of SCENE_MOD_DIRS) {
+    if (!fs.existsSync(dir)) continue;
+    const sceneFiles = fs.readdirSync(dir).filter((x) => x.endsWith('.glb')).sort();
+    for (const f of sceneFiles) {
+      const fullPath = path.join(dir, f);
     const origBytes = fs.statSync(fullPath).size;
     const doc = readGlb(fullPath);
     const nodes = doc.json.nodes ?? [];
@@ -542,14 +550,15 @@ function main(): void {
       }
     }
 
-    if (sceneAddedAnims > 0) {
-      const nextBytes = writeGlb(fullPath, doc.json, binChunks);
-      const delta = nextBytes - origBytes;
-      totalByteDelta += delta;
-      patchedScenes++;
-      console.log(
-        `  patched ${f}: +${sceneAddedAnims} NPC idle anim(s) (+${(delta / 1024).toFixed(1)} KB)`
-      );
+      if (sceneAddedAnims > 0) {
+        const nextBytes = writeGlb(fullPath, doc.json, binChunks);
+        const delta = nextBytes - origBytes;
+        totalByteDelta += delta;
+        patchedScenes++;
+        console.log(
+          `  patched ${mod}/${f}: +${sceneAddedAnims} NPC idle anim(s) (+${(delta / 1024).toFixed(1)} KB)`
+        );
+      }
     }
   }
 

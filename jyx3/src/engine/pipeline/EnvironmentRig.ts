@@ -415,6 +415,7 @@ export class EnvironmentRig {
     theme: SceneTheme,
     opts: {
       isWorldMap?: boolean;
+      isEnclosedCave?: boolean;
       sceneMeta?: Jyx2SceneMeta | null;
       center?: THREE.Vector3;
       overrides?: SceneAtmosphereOverrides;
@@ -455,7 +456,8 @@ export class EnvironmentRig {
         this.sunDir.copy(uVec.normalize());
       }
       this.sunLight.color.set(unityPrimary.color || preset.sunColor);
-      this.sunLight.intensity = THREE.MathUtils.clamp(unityPrimary.intensity, 0.65, 1.55);
+      const minSun = opts.isEnclosedCave ? 1.15 : 0.65;
+      this.sunLight.intensity = THREE.MathUtils.clamp(unityPrimary.intensity, minSun, 1.55);
     } else {
       this.sunLight.color.set(preset.sunColor);
       this.sunLight.intensity = preset.sunIntensity;
@@ -483,7 +485,19 @@ export class EnvironmentRig {
     this.sunLight.position.copy(this.sunOffset);
 
     // Faithful Unity Trilight Ambient (#363A42 sky, #1D2022 equator, #0C0B09 ground) so shadows keep rich depth
-    if (meta?.ambient) {
+    if (opts.isEnclosedCave) {
+      const skyC = new THREE.Color(meta?.ambient?.sky || '#4e5d75').lerp(
+        new THREE.Color('#4e5d75'),
+        0.55
+      );
+      const groundC = new THREE.Color(meta?.ambient?.ground || '#262b36').lerp(
+        new THREE.Color('#262b36'),
+        0.65
+      );
+      this.hemiLight.color.copy(skyC);
+      this.hemiLight.groundColor.copy(groundC);
+      this.hemiLight.intensity = 2.15;
+    } else if (meta?.ambient) {
       const eq = new THREE.Color(meta.ambient.equator || meta.ambient.sky || '#1D2022');
       const skyC = new THREE.Color(meta.ambient.sky || '#363A42').lerp(eq, 0.35);
       const groundC = new THREE.Color(meta.ambient.ground || '#0C0B09').lerp(eq, 0.45);
@@ -499,6 +513,9 @@ export class EnvironmentRig {
     if (meta?.skybox?.baseUrl) {
       this.core.scene.background = loadSkyboxCubemap(meta.skybox.baseUrl);
       this.sky.visible = false;
+    } else if (opts.isEnclosedCave) {
+      this.sky.visible = false;
+      this.core.scene.background = new THREE.Color('#0c0e14');
     } else {
       this.sky.visible = true;
       const skyUniforms = this.sky.material.uniforms;

@@ -98,8 +98,18 @@ export function filterAndSortStoreMods(
       const fa = a.entry.featured ? 1 : 0;
       const fb = b.entry.featured ? 1 : 0;
       if (fa !== fb) return fb - fa;
-      const ka = a.sourceKind === 'builtin' ? 2 : a.sourceKind === 'local' ? 1 : 0;
-      const kb = b.sourceKind === 'builtin' ? 2 : b.sourceKind === 'local' ? 1 : 0;
+      const ka =
+        a.sourceKind === 'builtin'
+          ? 2
+          : a.sourceKind === 'local' || a.sourceKind === 'local-dir'
+            ? 1
+            : 0;
+      const kb =
+        b.sourceKind === 'builtin'
+          ? 2
+          : b.sourceKind === 'local' || b.sourceKind === 'local-dir'
+            ? 1
+            : 0;
       if (ka !== kb) return kb - ka;
       if (a.saveCount !== b.saveCount) return b.saveCount - a.saveCount;
     }

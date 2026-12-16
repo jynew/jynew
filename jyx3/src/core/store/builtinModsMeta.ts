@@ -1,13 +1,12 @@
 import type { ModCategory } from './modSourceSchema';
 
-export type BuiltinModKey = 'sample' | 'roguelike' | 'jyx2' | 'azure';
+export type BuiltinModKey = 'sample' | 'roguelike' | 'jyx2';
 
 export const DEFAULT_BUILD_MOD_KEYS: readonly BuiltinModKey[] = ['sample'];
 export const ALL_BUILTIN_MOD_KEYS: readonly BuiltinModKey[] = [
   'sample',
   'roguelike',
   'jyx2',
-  'azure',
 ];
 
 export interface BuiltinModDescriptor {
@@ -26,7 +25,6 @@ export interface BuiltinModDescriptor {
   coverUrl?: string;
   logoUrl?: string;
   featured: boolean;
-  inlineBuiltin?: boolean;
 }
 
 export const BUILTIN_MOD_DESCRIPTORS: Record<BuiltinModKey, BuiltinModDescriptor> = {
@@ -81,22 +79,6 @@ export const BUILTIN_MOD_DESCRIPTORS: Record<BuiltinModKey, BuiltinModDescriptor
     coverUrl: '/assets/jyx2/ui/Login/imagelogin1.png',
     logoUrl: '/assets/jyx2/ui/Login/imagelogo.png',
     featured: true,
-  },
-  azure: {
-    key: 'azure',
-    id: 'azure-cloud-chronicles',
-    slug: 'azure',
-    aliases: ['azure', 'azure-cloud', 'azure-cloud-chronicles', '青云残卷'],
-    name: '《青云残卷》官方示例MOD',
-    subtitle: '零依赖纯前端原创示例 · 可视化剧情节点图',
-    description:
-      '完全独立于旧版资产的原创武侠战棋 RPG 示例工程，包含江湖大地图、青云村、竹林古道、苍剑山庄、幽冥祭坛五大 3D 场景与双结局，适合在 MOD 编辑器中直接学习与二次创作。',
-    author: 'JYX3 Core Team',
-    version: '1.0.0',
-    category: 'sandbox',
-    tags: ['编辑器示例', '零依赖', '节点剧情', '双结局'],
-    featured: false,
-    inlineBuiltin: true,
   },
 };
 

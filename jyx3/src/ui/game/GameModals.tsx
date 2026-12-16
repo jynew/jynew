@@ -230,64 +230,100 @@ export const DialogueModal: React.FC = () => {
       )}
 
       {(dialogue.kind === 'yesno' || dialogue.kind === 'choice') && (
-        <div className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-black/55 p-4">
-          <div className="jyx2-frame w-full max-w-xl px-6 py-5">
-            {dialogue.speakerName && (
-              <div className="mb-3 flex items-center gap-3 border-b border-white/15 pb-2.5">
-                {dialogue.portraitId && (
-                  <img
-                    src={getPortraitUrl(dialogue.portraitId, dialogue.speakerName, headPrefix)}
-                    onError={(e) => {
-                      (e.currentTarget as HTMLImageElement).src = getFallbackPortraitUrl(
-                        dialogue.portraitId!,
-                        dialogue.speakerName
-                      );
-                    }}
-                    alt={dialogue.speakerName}
-                    className="h-14 w-14 shrink-0 border border-white/20 bg-black object-cover"
-                  />
-                )}
-                <div className="jyx2-font text-2xl text-[#FF9610]">{dialogue.speakerName}</div>
+        <div className="fixed inset-0 z-40 flex items-end justify-end">
+          <div className="flex w-full items-end">
+            {dialogue.portraitId && dialogue.speakerId !== activeMod.protagonistId && dialogue.speakerId !== '0' && (
+              <div className="relative h-48 w-48 shrink-0 overflow-hidden sm:h-64 sm:w-64">
+                <img
+                  src={getPortraitUrl(dialogue.portraitId, dialogue.speakerName ?? '', headPrefix)}
+                  onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).src = getFallbackPortraitUrl(
+                      dialogue.portraitId!,
+                      dialogue.speakerName ?? ''
+                    );
+                  }}
+                  alt={dialogue.speakerName ?? ''}
+                  className="h-full w-full bg-black object-cover p-2"
+                />
+                <div className="jyx2-frame-outline pointer-events-none absolute inset-0" />
               </div>
             )}
-            <p className="jyx2-font mb-4 text-center text-xl leading-relaxed text-white sm:text-2xl">
-              {renderRichWuxiaText(dialogue.prompt)}
-            </p>
-            {dialogue.kind === 'yesno' ? (
-              <div className="flex flex-col items-center gap-2">
-                <button
-                  onMouseEnter={() => setFocusIdx(0)}
-                  onClick={() => dialogue.resolve(true)}
-                  className={`jyx2-font w-64 py-2 text-center text-2xl text-white ${
-                    focusIdx === 0 ? 'jyx2-frame-active text-[#EFCB28]' : 'jyx2-selection'
-                  }`}
-                >
-                  是
-                </button>
-                <button
-                  onMouseEnter={() => setFocusIdx(1)}
-                  onClick={() => dialogue.resolve(false)}
-                  className={`jyx2-font w-64 py-2 text-center text-2xl text-white ${
-                    focusIdx === 1 ? 'jyx2-frame-active text-[#EFCB28]' : 'jyx2-selection'
-                  }`}
-                >
-                  否
-                </button>
+
+            <div className="flex min-w-0 flex-1 flex-col">
+              {/* 1:1 ChatUIPanel SelectionPanel docked above the dialogue box */}
+              <div className="mb-2 flex flex-col items-end gap-1.5 pr-4">
+                {dialogue.kind === 'yesno' ? (
+                  <>
+                    <button
+                      onMouseEnter={() => setFocusIdx(0)}
+                      onClick={() => dialogue.resolve(true)}
+                      className={`jyx2-font w-64 py-2 text-center text-2xl text-white ${
+                        focusIdx === 0 ? 'jyx2-frame-active text-[#EFCB28]' : 'jyx2-selection'
+                      }`}
+                    >
+                      是
+                    </button>
+                    <button
+                      onMouseEnter={() => setFocusIdx(1)}
+                      onClick={() => dialogue.resolve(false)}
+                      className={`jyx2-font w-64 py-2 text-center text-2xl text-white ${
+                        focusIdx === 1 ? 'jyx2-frame-active text-[#EFCB28]' : 'jyx2-selection'
+                      }`}
+                    >
+                      否
+                    </button>
+                  </>
+                ) : (
+                  dialogue.options.map((opt, idx) => (
+                    <button
+                      key={`${opt}_${idx}`}
+                      onMouseEnter={() => setFocusIdx(idx)}
+                      onClick={() => dialogue.resolve(idx)}
+                      className={`jyx2-font min-w-[260px] max-w-xl px-6 py-2 text-center text-xl text-white sm:text-2xl ${
+                        focusIdx === idx ? 'jyx2-frame-active text-[#EFCB28]' : 'jyx2-selection'
+                      }`}
+                    >
+                      {opt}
+                    </button>
+                  ))
+                )}
               </div>
-            ) : (
-              <div className="flex flex-col items-center gap-2">
-                {dialogue.options.map((opt, idx) => (
-                  <button
-                    key={`${opt}_${idx}`}
-                    onMouseEnter={() => setFocusIdx(idx)}
-                    onClick={() => dialogue.resolve(idx)}
-                    className={`jyx2-font w-full py-2 text-center text-xl text-white sm:text-2xl ${
-                      focusIdx === idx ? 'jyx2-frame-active text-[#EFCB28]' : 'jyx2-selection'
-                    }`}
-                  >
-                    {opt}
-                  </button>
-                ))}
+
+              {dialogue.speakerName && (
+                <div
+                  className={`flex ${
+                    dialogue.speakerId === activeMod.protagonistId || dialogue.speakerId === '0'
+                      ? 'justify-end'
+                      : 'justify-start'
+                  }`}
+                >
+                  <div className="jyx2-frame-sm jyx2-font min-w-[190px] px-6 py-1 text-center text-2xl text-white">
+                    {dialogue.speakerName}
+                  </div>
+                </div>
+              )}
+
+              <div className="jyx2-frame relative min-h-[144px] w-full px-8 py-4 sm:min-h-[168px]">
+                <p className="jyx2-font min-h-[4.5rem] text-xl leading-relaxed text-white sm:text-2xl">
+                  {renderRichWuxiaText(dialogue.prompt)}
+                </p>
+              </div>
+            </div>
+
+            {dialogue.portraitId && (dialogue.speakerId === activeMod.protagonistId || dialogue.speakerId === '0') && (
+              <div className="relative h-48 w-48 shrink-0 overflow-hidden sm:h-64 sm:w-64">
+                <img
+                  src={getPortraitUrl(dialogue.portraitId, dialogue.speakerName ?? '', headPrefix)}
+                  onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).src = getFallbackPortraitUrl(
+                      dialogue.portraitId!,
+                      dialogue.speakerName ?? ''
+                    );
+                  }}
+                  alt={dialogue.speakerName ?? ''}
+                  className="h-full w-full bg-black object-cover p-2"
+                />
+                <div className="jyx2-frame-outline pointer-events-none absolute inset-0" />
               </div>
             )}
           </div>
@@ -298,19 +334,133 @@ export const DialogueModal: React.FC = () => {
 };
 
 /* ============================================================================
+ * 1:1 SelectRolePanel.prefab (Single-Role Picker for Bag Use & Team Heal/Depoison)
+ * ========================================================================== */
+export const SelectRolePickerModal: React.FC<{
+  title: string;
+  isDefaultSelect?: boolean;
+  onConfirm: (roleIndex: number) => void;
+  onCancel: () => void;
+}> = ({ title, isDefaultSelect = true, onConfirm, onCancel }) => {
+  const { runtime, activeMod } = useGameStore();
+  const [selectedIdx, setSelectedIdx] = useState<number | null>(() =>
+    isDefaultSelect && (runtime?.party.length ?? 0) > 0 ? 0 : null
+  );
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onCancel();
+      } else if ((e.key === ' ' || e.key === 'Enter') && selectedIdx !== null) {
+        e.preventDefault();
+        e.stopPropagation();
+        onConfirm(selectedIdx);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [selectedIdx, onConfirm, onCancel]);
+
+  if (!runtime) return null;
+  const headPrefix = activeMod.jyx2Meta?.assetHeadPrefix ?? 'head';
+  const itemsById = buildItemMap(activeMod);
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/82 p-4">
+      <div className="jyx2-frame flex w-full max-w-4xl flex-col gap-4 p-6">
+        <div className="border-b border-white/15 pb-3">
+          <h2 className="jyx2-font text-2xl text-[#FF9610]">{title}</h2>
+        </div>
+
+        <div className="flex flex-col gap-4 md:flex-row">
+          <div className="grid max-h-[55vh] flex-1 grid-cols-1 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2">
+            {runtime.party.map((member, idx) => {
+              const eff = getEffectiveStats(member, itemsById);
+              const checked = selectedIdx === idx;
+              return (
+                <button
+                  key={`${member.characterId}_${idx}`}
+                  onClick={() => setSelectedIdx(idx)}
+                  className={`flex items-center gap-3 px-3 py-2 text-left transition ${
+                    checked ? 'jyx2-role-card-on' : 'jyx2-role-card hover:brightness-110'
+                  }`}
+                >
+                  <img
+                    src={getPortraitUrl(member.portraitId, member.name, headPrefix)}
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).src = getFallbackPortraitUrl(
+                        member.portraitId,
+                        member.name
+                      );
+                    }}
+                    alt={member.name}
+                    className="h-16 w-16 shrink-0 border border-white/20 bg-black object-cover"
+                  />
+                  <div className="jyx2-font min-w-0 flex-1 text-sm text-white">
+                    <div className="flex items-center justify-between">
+                      <span className="truncate text-lg text-[#FFDB00]">{member.name}</span>
+                      <span className="text-xs text-[#FF9610]">Lv.{member.level}</span>
+                    </div>
+                    <div>体力 {member.tili}/100</div>
+                    <div>
+                      生命 <span className="text-orange-300">{member.hp}</span>/
+                      <span className="text-green-400">{eff.maxHp}</span>
+                      {member.hurt > 0 && (
+                        <span className="ml-1.5 text-xs text-red-400">内伤{member.hurt}</span>
+                      )}
+                    </div>
+                    <div>
+                      内力 {member.mp}/{eff.maxMp}
+                      {member.poison > 0 && (
+                        <span className="ml-1.5 text-xs text-emerald-300">毒{member.poison}</span>
+                      )}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex shrink-0 flex-row justify-end gap-3 md:w-36 md:flex-col md:justify-start">
+            <button
+              disabled={selectedIdx === null}
+              onClick={() => selectedIdx !== null && onConfirm(selectedIdx)}
+              className={`jyx2-btn px-6 py-2 text-xl tracking-widest ${
+                selectedIdx === null ? 'opacity-45' : ''
+              }`}
+            >
+              确认
+            </button>
+            <button
+              onClick={onCancel}
+              className="jyx2-btn px-6 py-2 text-xl tracking-widest"
+              style={{ color: '#FFFFFF' }}
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ============================================================================
  * 1:1 XiakeUIPanel.prefab
  * ========================================================================== */
 export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const {
     runtime,
     activeMod,
+    pushToast,
     healPartyMemberOutOfBattle,
     depoisonPartyMemberOutOfBattle,
     leavePartyMember,
-    useOrEquipInventoryItem,
   } = useGameStore();
   const [selectedIdx, setSelectedIdx] = useState(0);
-  const [actionTargetMode, setActionTargetMode] = useState<'none' | 'heal' | 'depoison'>('none');
+  const [rolePickerMode, setRolePickerMode] = useState<'none' | 'heal' | 'depoison'>('none');
   const [equipPickKind, setEquipPickKind] = useState<'weapon' | 'armor' | 'manual' | null>(null);
   const [confirmLeaveIdx, setConfirmLeaveIdx] = useState<number | null>(null);
 
@@ -320,18 +470,21 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (confirmLeaveIdx !== null) {
+          e.preventDefault();
           e.stopPropagation();
           setConfirmLeaveIdx(null);
         } else if (equipPickKind) {
+          e.preventDefault();
           e.stopPropagation();
           setEquipPickKind(null);
-        } else if (actionTargetMode !== 'none') {
+        } else if (rolePickerMode !== 'none') {
+          e.preventDefault();
           e.stopPropagation();
-          setActionTargetMode('none');
+          setRolePickerMode('none');
         }
         return;
       }
-      if (!equipPickKind && confirmLeaveIdx === null && partyLen > 1) {
+      if (!equipPickKind && rolePickerMode === 'none' && confirmLeaveIdx === null && partyLen > 1) {
         const k = e.key.toLowerCase();
         if (k === 'q') {
           e.preventDefault();
@@ -344,7 +497,7 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [equipPickKind, actionTargetMode, confirmLeaveIdx, partyLen]);
+  }, [equipPickKind, rolePickerMode, confirmLeaveIdx, partyLen]);
 
   if (!runtime) return null;
 
@@ -356,9 +509,8 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const weapon = role.weaponId ? itemsById.get(role.weaponId) : undefined;
   const armor = role.armorId ? itemsById.get(role.armorId) : undefined;
   const manual = role.xiulianItemId ? itemsById.get(role.xiulianItemId) : undefined;
-  const selectableItems = equipPickKind
-    ? runtime.inventory.filter((inv) => itemsById.get(inv.itemId)?.type === equipPickKind)
-    : [];
+  const canHeal = role.heal >= 20 && role.tili >= 50;
+  const canDepoison = role.dePoison >= 20 && role.tili >= 10;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/88 p-3 md:p-6">
@@ -382,23 +534,9 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               return (
                 <button
                   key={member.characterId}
-                  onClick={() => {
-                    if (actionTargetMode === 'heal') {
-                      healPartyMemberOutOfBattle(selectedIdx, idx);
-                      setActionTargetMode('none');
-                    } else if (actionTargetMode === 'depoison') {
-                      depoisonPartyMemberOutOfBattle(selectedIdx, idx);
-                      setActionTargetMode('none');
-                    } else {
-                      setSelectedIdx(idx);
-                    }
-                  }}
+                  onClick={() => setSelectedIdx(idx)}
                   className={`flex shrink-0 items-center gap-3 px-3 py-2 text-left transition ${
-                    actionTargetMode !== 'none'
-                      ? 'jyx2-role-card-on ring-1 ring-[#FF9610]'
-                      : isSelected
-                        ? 'jyx2-role-card-on'
-                        : 'jyx2-role-card hover:brightness-110'
+                    isSelected ? 'jyx2-role-card-on' : 'jyx2-role-card hover:brightness-110'
                   }`}
                 >
                   <img
@@ -462,14 +600,6 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 
             {/* Col 2: InfoText (Classic 1:1 Attribute List) */}
             <div className="jyx2-font flex-1 space-y-1 text-lg leading-relaxed text-[#f0f0f0]">
-              {actionTargetMode !== 'none' && (
-                <div className="jyx2-frame-active mb-2 flex items-center justify-between px-3 py-1 text-base text-[#EFCB28]">
-                  <span>请在左侧点击要{actionTargetMode === 'heal' ? '医疗' : '解毒'}的侠客…</span>
-                  <button onClick={() => setActionTargetMode('none')} className="underline">
-                    取消
-                  </button>
-                </div>
-              )}
               <div>
                 等级 {role.level}　经验 {role.exp}/{expNeededForLevel(role.level)}
               </div>
@@ -541,25 +671,29 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               </div>
 
               <div className="flex flex-col gap-1.5">
-                {selectedIdx > 0 && (
+                <button
+                  onClick={() => {
+                    if (selectedIdx === 0 || role.characterId === activeMod.protagonistId) {
+                      pushToast('主角不能离开队伍', 'warn');
+                      return;
+                    }
+                    setConfirmLeaveIdx(selectedIdx);
+                  }}
+                  className="jyx2-btn py-1 text-center text-lg"
+                >
+                  离队
+                </button>
+                {canHeal && (
                   <button
-                    onClick={() => setConfirmLeaveIdx(selectedIdx)}
-                    className="jyx2-btn py-1 text-center text-lg"
-                  >
-                    离队
-                  </button>
-                )}
-                {role.heal >= 20 && (
-                  <button
-                    onClick={() => setActionTargetMode('heal')}
+                    onClick={() => setRolePickerMode('heal')}
                     className="jyx2-btn py-1 text-center text-lg"
                   >
                     医疗
                   </button>
                 )}
-                {role.dePoison >= 20 && (
+                {canDepoison && (
                   <button
-                    onClick={() => setActionTargetMode('depoison')}
+                    onClick={() => setRolePickerMode('depoison')}
                     className="jyx2-btn py-1 text-center text-lg"
                   >
                     解毒
@@ -589,77 +723,38 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
         </div>
       </div>
 
-      {/* Inline Filtered Selector for 武器 / 防具 / 修炼 */}
+      {/* 1:1 SelectRolePanel for 医疗 / 解毒 */}
+      {rolePickerMode !== 'none' && (
+        <SelectRolePickerModal
+          title={rolePickerMode === 'heal' ? '选择需要医疗的人' : '选择需要解毒的人'}
+          isDefaultSelect={false}
+          onConfirm={(targetIdx) => {
+            if (rolePickerMode === 'heal') {
+              healPartyMemberOutOfBattle(selectedIdx, targetIdx);
+            } else {
+              depoisonPartyMemberOutOfBattle(selectedIdx, targetIdx);
+            }
+            setRolePickerMode('none');
+          }}
+          onCancel={() => setRolePickerMode('none')}
+        />
+      )}
+
+      {/* 1:1 BagUIPanel opened from XiakeUIPanel for 选择武器 / 选择防具 / 选择修炼 */}
       {equipPickKind && (
-        <div
-          onClick={() => setEquipPickKind(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="jyx2-frame w-full max-w-md p-5"
-          >
-            <div className="flex items-center justify-between border-b border-white/15 pb-2">
-              <h3 className="jyx2-font text-2xl text-[#FF9610]">
-                {equipPickKind === 'weapon'
-                  ? '选择武器'
-                  : equipPickKind === 'armor'
-                    ? '选择防具'
-                    : '选择修炼'}
-              </h3>
-              <button onClick={() => setEquipPickKind(null)} className="jyx2-btn px-3 py-0.5 text-base">
-                关闭
-              </button>
-            </div>
-            <div className="mt-3 max-h-72 space-y-2 overflow-y-auto">
-              {selectableItems.length === 0 ? (
-                <div className="jyx2-font py-8 text-center text-lg text-stone-400">
-                  行囊中暂无可选物品
-                </div>
-              ) : (
-                selectableItems.map((inv) => {
-                  const item = itemsById.get(inv.itemId)!;
-                  const equipped =
-                    role.weaponId === item.id ||
-                    role.armorId === item.id ||
-                    role.xiulianItemId === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      onClick={() => {
-                        useOrEquipInventoryItem(item.id, selectedIdx);
-                        setEquipPickKind(null);
-                      }}
-                      className={`flex w-full items-center justify-between px-3 py-2 text-left ${
-                        equipped ? 'jyx2-frame-active' : 'jyx2-frame-sm hover:brightness-110'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <img
-                          src={getItemIconUrl(item.iconId)}
-                          onError={(e) => {
-                            (e.currentTarget as HTMLImageElement).src = getFallbackItemIconUrl(
-                              item.iconId
-                            );
-                          }}
-                          alt={item.name}
-                          className="h-9 w-9 object-contain"
-                        />
-                        <div className="jyx2-font">
-                          <div className="text-lg text-white">{item.name}</div>
-                          <div className="text-xs text-[#FF9610]">{item.description}</div>
-                        </div>
-                      </div>
-                      <span className="jyx2-font text-sm text-[#EFCB28]">
-                        {equipped ? '已装备' : `×${inv.count}`}
-                      </span>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </div>
-        </div>
+        <BagModal
+          onClose={() => setEquipPickKind(null)}
+          equipSelect={{
+            kind: equipPickKind,
+            roleIndex: selectedIdx,
+            currentItemId:
+              equipPickKind === 'weapon'
+                ? role.weaponId
+                : equipPickKind === 'armor'
+                  ? role.armorId
+                  : role.xiulianItemId,
+          }}
+        />
       )}
 
       {confirmLeaveIdx !== null && (
@@ -671,9 +766,7 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             onClick={(e) => e.stopPropagation()}
             className="jyx2-frame flex w-full max-w-sm flex-col items-center gap-5 px-6 py-6 text-center"
           >
-            <div className="jyx2-font text-2xl text-white">
-              确定让【{runtime.party[confirmLeaveIdx]?.name ?? '队员'}】暂时离队？
-            </div>
+            <div className="jyx2-font text-2xl text-white">确定让该角色离开队伍?</div>
             <div className="flex gap-4">
               <button
                 onClick={() => {
@@ -706,7 +799,6 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
  * 1:1 BagUIPanel.prefab
  * ========================================================================== */
 type BagTab = 'all' | 'quest' | 'consumable' | 'equip' | 'manual' | 'hidden';
-const BAG_TABS: BagTab[] = ['all', 'quest', 'consumable', 'equip', 'manual', 'hidden'];
 const COND_STAT_LABELS: Record<string, string> = {
   attack: '攻击',
   defence: '防御',
@@ -724,49 +816,103 @@ const COND_STAT_LABELS: Record<string, string> = {
   iq: '资质',
 };
 
+export interface BagEquipSelectProps {
+  kind: 'weapon' | 'armor' | 'manual';
+  roleIndex: number;
+  currentItemId?: string;
+}
+
+export interface BagBattleItemSelectProps {
+  onUseConsumable: (itemId: string) => void;
+  onSelectAnqi: (itemId: string) => void;
+}
+
 export const BagModal: React.FC<{
   onClose: () => void;
   onSelectForEvent?: (itemId: string) => void;
-}> = ({ onClose, onSelectForEvent }) => {
-  const { runtime, activeMod, useOrEquipInventoryItem } = useGameStore();
-  const [targetIdx, setTargetIdx] = useState(0);
-  const [tab, setTab] = useState<BagTab>(onSelectForEvent ? 'quest' : 'all');
-  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  equipSelect?: BagEquipSelectProps;
+  battleItemSelect?: BagBattleItemSelectProps;
+}> = ({ onClose, onSelectForEvent, equipSelect, battleItemSelect }) => {
+  const { runtime, activeMod, pushToast, useOrEquipInventoryItem } = useGameStore();
+  const [tab, setTab] = useState<BagTab>('all');
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(
+    equipSelect?.currentItemId ?? null
+  );
+  const [pickingItemForRole, setPickingItemForRole] = useState<string | null>(null);
 
   const activeActionRef = useRef<(() => void) | null>(null);
 
+  const visibleTabs: Array<readonly [BagTab, string]> = battleItemSelect
+    ? [
+        ['all', '全部'],
+        ['consumable', '消耗品'],
+        ['hidden', '暗器'],
+      ]
+    : equipSelect
+      ? []
+      : [
+          ['all', '全部'],
+          ['quest', '道具'],
+          ['consumable', '消耗品'],
+          ['equip', '装备'],
+          ['manual', '经书'],
+          ['hidden', '暗器'],
+        ];
+
   useEffect(() => {
+    setSelectedItemId(equipSelect?.currentItemId ?? null);
+  }, [equipSelect?.kind, equipSelect?.roleIndex, equipSelect?.currentItemId]);
+
+  useEffect(() => {
+    if (pickingItemForRole) return;
+    const tabList = visibleTabs.map((t) => t[0]);
     const onKey = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
-      if (k === 'q') {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      } else if (k === 'q' && tabList.length > 1) {
         e.preventDefault();
         setTab((cur) => {
-          const idx = BAG_TABS.indexOf(cur);
-          return BAG_TABS[(idx - 1 + BAG_TABS.length) % BAG_TABS.length];
+          const idx = tabList.indexOf(cur);
+          return tabList[(Math.max(0, idx) - 1 + tabList.length) % tabList.length];
         });
-      } else if (k === 'e') {
+        setSelectedItemId(null);
+      } else if (k === 'e' && tabList.length > 1) {
         e.preventDefault();
         setTab((cur) => {
-          const idx = BAG_TABS.indexOf(cur);
-          return BAG_TABS[(idx + 1) % BAG_TABS.length];
+          const idx = tabList.indexOf(cur);
+          return tabList[(Math.max(0, idx) + 1) % tabList.length];
         });
+        setSelectedItemId(null);
       } else if (e.key === ' ' || e.key === 'Enter') {
         if (activeActionRef.current) {
           e.preventDefault();
+          e.stopPropagation();
           activeActionRef.current();
         }
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [pickingItemForRole, onClose, visibleTabs.length]);
 
   if (!runtime) return null;
   const itemsById = buildItemMap(activeMod);
+  const equipRole = equipSelect ? runtime.party[equipSelect.roleIndex] : undefined;
 
   const filtered = runtime.inventory.filter((entry) => {
     const it = itemsById.get(entry.itemId);
     if (!it) return false;
+    if (equipSelect) {
+      if (it.type !== equipSelect.kind) return false;
+      const ownerId = runtime.itemOwners[it.id];
+      return !ownerId || ownerId === equipRole?.characterId;
+    }
+    if (battleItemSelect) {
+      if (it.type !== 'consumable' && it.type !== 'hidden_weapon') return false;
+    }
     if (tab === 'all') return true;
     if (tab === 'quest') return it.type === 'quest';
     if (tab === 'consumable') return it.type === 'consumable';
@@ -779,12 +925,9 @@ export const BagModal: React.FC<{
   const activeEntry =
     filtered.find((e) => e.itemId === selectedItemId) ?? filtered[0] ?? null;
   const activeItem = activeEntry ? itemsById.get(activeEntry.itemId) : undefined;
-  const targetRole = runtime.party[targetIdx];
-  const isEquipped =
-    activeItem &&
-    (targetRole?.weaponId === activeItem.id ||
-      targetRole?.armorId === activeItem.id ||
-      targetRole?.xiulianItemId === activeItem.id);
+  const isUnequipSelected = Boolean(
+    equipSelect && activeItem && equipSelect.currentItemId === activeItem.id
+  );
   const activeOwnerId = activeItem ? runtime.itemOwners[activeItem.id] : undefined;
   const activeOwnerName = activeOwnerId
     ? runtime.party.find((p) => p.characterId === activeOwnerId)?.name ??
@@ -792,20 +935,35 @@ export const BagModal: React.FC<{
       `角色${activeOwnerId}`
     : null;
 
-  const canUse =
-    activeItem &&
-    (onSelectForEvent ||
-      activeItem.type === 'consumable' ||
-      activeItem.type === 'weapon' ||
-      activeItem.type === 'armor' ||
-      activeItem.type === 'manual');
-  activeActionRef.current =
-    canUse && activeItem
-      ? () => {
-          if (onSelectForEvent) onSelectForEvent(activeItem.id);
-          else useOrEquipInventoryItem(activeItem.id, targetIdx);
-        }
-      : null;
+  const handleUseSelected = () => {
+    if (!activeItem) return;
+    if (onSelectForEvent) {
+      onSelectForEvent(activeItem.id);
+      return;
+    }
+    if (equipSelect) {
+      useOrEquipInventoryItem(activeItem.id, equipSelect.roleIndex);
+      onClose();
+      return;
+    }
+    if (battleItemSelect) {
+      if (activeItem.type === 'consumable') {
+        battleItemSelect.onUseConsumable(activeItem.id);
+      } else if (activeItem.type === 'hidden_weapon') {
+        battleItemSelect.onSelectAnqi(activeItem.id);
+      }
+      return;
+    }
+    // 1:1 MainUIPanel.OnUseItem: quest & anqi cannot be used directly in bag
+    if (activeItem.type === 'quest' || activeItem.type === 'hidden_weapon') {
+      pushToast('此道具不能在此使用', 'warn');
+      return;
+    }
+    setPickingItemForRole(activeItem.id);
+  };
+
+  activeActionRef.current = activeItem ? handleUseSelected : null;
+  const pickingItemDef = pickingItemForRole ? itemsById.get(pickingItemForRole) : undefined;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/88 p-3 md:p-6">
@@ -813,19 +971,13 @@ export const BagModal: React.FC<{
         {/* Top FilterTabs */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-2">
-            {(
-              [
-                ['all', '全部'],
-                ['quest', '道具'],
-                ['consumable', '消耗品'],
-                ['equip', '装备'],
-                ['manual', '经书'],
-                ['hidden', '暗器'],
-              ] as const
-            ).map(([id, lbl]) => (
+            {visibleTabs.map(([id, lbl]) => (
               <button
                 key={id}
-                onClick={() => setTab(id)}
+                onClick={() => {
+                  setTab(id);
+                  setSelectedItemId(null);
+                }}
                 className={`jyx2-font px-5 py-1 text-xl tracking-wider ${
                   tab === id ? 'jyx2-frame-active text-[#FFDB00]' : 'jyx2-btn'
                 }`}
@@ -901,27 +1053,8 @@ export const BagModal: React.FC<{
             )}
           </div>
 
-          {/* Center: ItemScroll (bag-kuang.png icon grid + party target selector) */}
+          {/* Center: ItemScroll (1:1 BagUIPanel icon grid — click to select, button to use) */}
           <div className="jyx2-frame flex min-h-0 flex-1 flex-col p-4">
-            {!onSelectForEvent && (
-              <div className="mb-3 flex flex-wrap items-center gap-2 border-b border-white/15 pb-2">
-                <span className="jyx2-font text-base text-stone-300">使用对象：</span>
-                {runtime.party.map((m, idx) => (
-                  <button
-                    key={m.characterId}
-                    onClick={() => setTargetIdx(idx)}
-                    className={`jyx2-font px-3 py-0.5 text-base ${
-                      idx === targetIdx
-                        ? 'jyx2-frame-active text-[#FFDB00]'
-                        : 'jyx2-frame-sm text-white'
-                    }`}
-                  >
-                    {m.name}
-                  </button>
-                ))}
-              </div>
-            )}
-
             <div className="grid flex-1 grid-cols-3 content-start gap-2.5 overflow-y-auto pr-1 sm:grid-cols-5 md:grid-cols-6">
               {filtered.length === 0 ? (
                 <div className="jyx2-font col-span-full py-12 text-center text-xl text-stone-400">
@@ -931,27 +1064,14 @@ export const BagModal: React.FC<{
                 filtered.map((entry) => {
                   const item = itemsById.get(entry.itemId)!;
                   const selected = activeEntry?.itemId === item.id;
-                  const equippedThis =
-                    targetRole?.weaponId === item.id ||
-                    targetRole?.armorId === item.id ||
-                    targetRole?.xiulianItemId === item.id;
+                  const ownerId = runtime.itemOwners[item.id];
+                  const isOwned = Boolean(ownerId);
                   return (
                     <button
                       key={entry.itemId}
                       onClick={() => setSelectedItemId(item.id)}
-                      onDoubleClick={() => {
-                        if (onSelectForEvent) onSelectForEvent(item.id);
-                        else if (
-                          item.type === 'consumable' ||
-                          item.type === 'weapon' ||
-                          item.type === 'armor' ||
-                          item.type === 'manual'
-                        ) {
-                          useOrEquipInventoryItem(item.id, targetIdx);
-                        }
-                      }}
                       className={`relative flex aspect-square flex-col items-center justify-center p-2 transition hover:brightness-125 ${
-                        selected || equippedThis ? 'jyx2-slot-on' : 'jyx2-slot'
+                        selected ? 'jyx2-slot-on' : 'jyx2-slot'
                       }`}
                     >
                       <img
@@ -969,9 +1089,9 @@ export const BagModal: React.FC<{
                       <span className="jyx2-font absolute top-1 right-1.5 text-xs text-[#FFDB00]">
                         {entry.count}
                       </span>
-                      {equippedThis && (
+                      {isOwned && (
                         <span className="jyx2-font absolute top-1 left-1.5 text-[10px] text-[#65FF12]">
-                          {item.type === 'manual' ? '修' : '装'}
+                          {item.type === 'manual' ? '修' : '用'}
                         </span>
                       )}
                     </button>
@@ -981,27 +1101,14 @@ export const BagModal: React.FC<{
             </div>
           </div>
 
-          {/* Right: Btns (使 用 / 关 闭) */}
+          {/* Right: Btns (使 用 / 卸 下 + 关 闭) */}
           <div className="flex shrink-0 flex-row justify-end gap-3 md:w-44 md:flex-col md:justify-start">
-            {canUse && activeItem && (
+            {activeItem && (
               <button
-                onClick={() => {
-                  if (onSelectForEvent) onSelectForEvent(activeItem.id);
-                  else useOrEquipInventoryItem(activeItem.id, targetIdx);
-                }}
+                onClick={handleUseSelected}
                 className="jyx2-btn px-6 py-2.5 text-2xl tracking-widest"
               >
-                {onSelectForEvent
-                  ? '使 用'
-                  : activeItem.type === 'manual'
-                    ? isEquipped
-                      ? '停 修'
-                      : '修 炼'
-                    : activeItem.type === 'weapon' || activeItem.type === 'armor'
-                      ? isEquipped
-                        ? '卸 下'
-                        : '装 备'
-                      : '使 用'}
+                {isUnequipSelected ? '卸 下' : '使 用'}
               </button>
             )}
             <button
@@ -1013,6 +1120,20 @@ export const BagModal: React.FC<{
           </div>
         </div>
       </div>
+
+      {/* 1:1 SelectRolePanel when clicking 使 用 in normal exploration BagModal */}
+      {pickingItemForRole && (
+        <SelectRolePickerModal
+          title={`选择使用【${pickingItemDef?.name ?? '物品'}】的角色`}
+          isDefaultSelect
+          onConfirm={(pickedIdx) => {
+            const idToUse = pickingItemForRole;
+            setPickingItemForRole(null);
+            useOrEquipInventoryItem(idToUse, pickedIdx);
+          }}
+          onCancel={() => setPickingItemForRole(null)}
+        />
+      )}
     </div>
   );
 };
@@ -1224,7 +1345,10 @@ export const ShopModal: React.FC = () => {
 /* ============================================================================
  * 1:1 SystemUIPanel.prefab + SavePanel.prefab
  * ========================================================================== */
-export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+export const SystemModal: React.FC<{
+  onClose: () => void;
+  initialView?: 'menu' | 'console';
+}> = ({ onClose, initialView = 'menu' }) => {
   const {
     saves,
     audioMuted,
@@ -1236,11 +1360,10 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     saveToSlot,
     loadFromSave,
     exitToTitle,
-    exitToStore,
     runDebugCommand,
   } = useGameStore();
-  const [view, setView] = useState<'menu' | 'save' | 'load' | 'settings' | 'console'>('menu');
-  const [confirmExit, setConfirmExit] = useState<null | 'title' | 'store'>(null);
+  const [view, setView] = useState<'menu' | 'save' | 'load' | 'settings' | 'console'>(initialView);
+  const [confirmExit, setConfirmExit] = useState(false);
   const [bgmVol, setBgmVol] = useState(() => Math.round(audioEngine.getBgmVolume() * 100));
   const [sfxVol, setSfxVol] = useState(() => Math.round(audioEngine.getSfxVolume() * 100));
   const [cmdInput, setCmdInput] = useState('');
@@ -1251,7 +1374,7 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        if (confirmExit) setConfirmExit(null);
+        if (confirmExit) setConfirmExit(false);
         else setView('menu');
       }
     };
@@ -1269,13 +1392,11 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
       {view === 'menu' && (
         <div className="jyx2-frame flex w-72 flex-col items-center gap-2 px-4 py-6">
           {[
-            { label: '返回游戏', onClick: onClose },
             { label: '保存游戏', onClick: () => setView('save') },
             { label: '载入游戏', onClick: () => setView('load') },
             { label: '游戏设置', onClick: () => setView('settings') },
-            { label: '调试台', onClick: () => setView('console') },
-            { label: '回到主菜单', onClick: () => setConfirmExit('title') },
-            { label: '返回 MOD 商城', onClick: () => setConfirmExit('store') },
+            { label: '回到主菜单', onClick: () => setConfirmExit(true) },
+            { label: '返回游戏', onClick: onClose },
           ].map((btn) => (
             <button
               key={btn.label}
@@ -1285,6 +1406,12 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               {btn.label}
             </button>
           ))}
+          <button
+            onClick={() => setView('console')}
+            className="jyx2-font mt-1 text-xs text-stone-400 hover:text-stone-200"
+          >
+            控制台 [`]
+          </button>
         </div>
       )}
 
@@ -1292,28 +1419,24 @@ export const SystemModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
           <div className="jyx2-frame flex w-full max-w-sm flex-col items-center gap-5 px-6 py-6 text-center">
             <div className="jyx2-font text-2xl text-white">
-              {confirmExit === 'store'
-                ? '未保存的进度将会丢失，确定返回 MOD 商城？'
-                : '未保存的进度将会丢失，确定回到主菜单？'}
+              将丢失未保存进度，是否继续？
             </div>
             <div className="flex gap-4">
               <button
                 onClick={() => {
-                  const target = confirmExit;
-                  setConfirmExit(null);
-                  if (target === 'store') exitToStore();
-                  else exitToTitle();
+                  setConfirmExit(false);
+                  exitToTitle();
                 }}
                 className="jyx2-btn px-7 py-1.5 text-xl"
               >
-                确定
+                是
               </button>
               <button
-                onClick={() => setConfirmExit(null)}
+                onClick={() => setConfirmExit(false)}
                 className="jyx2-btn px-7 py-1.5 text-xl"
                 style={{ color: '#FFFFFF' }}
               >
-                取消
+                否
               </button>
             </div>
           </div>
@@ -1690,9 +1813,26 @@ export const BattleSelectRoleModal: React.FC = () => {
     setSelectedIds(init);
   }, [pendingBattleSelect, runtime]);
 
+  useEffect(() => {
+    if (!pendingBattleSelect) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && pendingBattleSelect.battleDef.canRetreat !== false) {
+        e.preventDefault();
+        resolveBattlePartySelect(null);
+      } else if (e.key === 'Enter' && selectedIds.length > 0) {
+        e.preventDefault();
+        resolveBattlePartySelect(selectedIds);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [pendingBattleSelect, selectedIds, resolveBattlePartySelect]);
+
   if (!pendingBattleSelect || !runtime) return null;
   const headPrefix = activeMod.jyx2Meta?.assetHeadPrefix ?? 'head';
   const reqSet = new Set(pendingBattleSelect.requiredIds);
+  const canCancel = pendingBattleSelect.battleDef.canRetreat !== false;
+  const canSelectAll = pendingBattleSelect.maxSize > 1;
 
   const toggle = (cid: string) => {
     if (reqSet.has(cid)) return;
@@ -1701,6 +1841,17 @@ export const BattleSelectRoleModal: React.FC = () => {
       if (prev.length >= pendingBattleSelect.maxSize) return prev;
       return [...prev, cid];
     });
+  };
+
+  const handleSelectAll = () => {
+    const next = [...pendingBattleSelect.requiredIds];
+    for (const member of runtime.party) {
+      if (next.length >= pendingBattleSelect.maxSize) break;
+      if (!next.includes(member.characterId)) {
+        next.push(member.characterId);
+      }
+    }
+    setSelectedIds(next);
   };
 
   return (
@@ -1755,19 +1906,29 @@ export const BattleSelectRoleModal: React.FC = () => {
         </div>
 
         <div className="flex justify-end gap-3">
-          <button
-            onClick={() => resolveBattlePartySelect(null)}
-            className="jyx2-btn px-6 py-1.5 text-xl"
-            style={{ color: '#FFFFFF' }}
-          >
-            撤回
-          </button>
+          {canSelectAll && (
+            <button
+              onClick={handleSelectAll}
+              className="jyx2-btn px-6 py-1.5 text-xl"
+            >
+              全选
+            </button>
+          )}
+          {canCancel && (
+            <button
+              onClick={() => resolveBattlePartySelect(null)}
+              className="jyx2-btn px-6 py-1.5 text-xl"
+              style={{ color: '#FFFFFF' }}
+            >
+              取消
+            </button>
+          )}
           <button
             disabled={selectedIds.length === 0}
             onClick={() => resolveBattlePartySelect(selectedIds)}
             className="jyx2-btn px-7 py-1.5 text-xl"
           >
-            开始战斗
+            确认
           </button>
         </div>
       </div>

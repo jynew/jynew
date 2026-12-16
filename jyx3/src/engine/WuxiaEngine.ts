@@ -50,6 +50,7 @@ import {
   createChestMesh,
   createPortalMesh,
   createPropMesh,
+  createSpawnPointMarkerMesh,
   createSteleMesh,
   createTriggerMarkerMesh,
 } from './pipeline/WuxiaPrefabs';
@@ -74,9 +75,11 @@ export class WuxiaEngine {
   private composedScene: ComposedSceneHandle | null = null;
   private currentSceneDef: SceneDef | null = null;
   private loadSeq = 0;
+  private entitySyncSeq = 0;
   private mode: EngineMode = 'explore';
   private rafId: number | null = null;
   private disposed = false;
+  private editorSelectedTarget: SelectedEditorTarget | null = null;
 
   private characterCatalog = new Map<string, CharacterCatalogEntry>();
   private entityObjects = new Map<string, { kind: EditorEntityKind; id: string; obj: THREE.Object3D }>();
@@ -150,6 +153,8 @@ export class WuxiaEngine {
 
   private isLmbDown = false;
   private isRmbDown = false;
+  private editorRmbDown = false;
+  private editorRmbDrag = 0;
   private activeRmbPointerId: number | null = null;
   private lmbDownTime = 0;
   private rmbDownTime = 0;
@@ -241,7 +246,9 @@ export class WuxiaEngine {
     this.editor.setMode(isEditor);
 
     for (const entry of this.entityObjects.values()) {
-      if (entry.kind === 'trigger') entry.obj.visible = isEditor;
+      if (entry.kind === 'trigger' || entry.kind === 'spawn') {
+        entry.obj.visible = isEditor;
+      }
     }
     for (const ring of this.interactProxyRings) {
       ring.visible = isEditor;
@@ -1276,7 +1283,15 @@ export class WuxiaEngine {
   }
 
   private populateSceneEntities(sceneDef: SceneDef, hasRealGlb: boolean, seq: number): Promise<void>[] {
+    const syncSeq = this.entitySyncSeq;
     const pending: Promise<void>[] = [];
+    const applyEntityMeta = (kind: EditorEntityKind, id: string, root: THREE.Object3D) => {
+      root.userData = { ...root.userData, entityKind: kind, entityId: id };
+      root.traverse((c) => {
+        c.userData = { ...c.userData, entityKind: kind, entityId: id };
+      });
+    };
+
     for (const prop of sceneDef.props) {
       const holder = new THREE.Group();
       holder.position.set(prop.position.x, prop.position.y, prop.position.z);
@@ -1286,13 +1301,22 @@ export class WuxiaEngine {
         pending.push(
           buildScenePropObject(prop.kind, prop.colorTint, prop.gltfUrl)
             .then((obj) => {
-              if (this.disposed || this.loadSeq !== seq) return;
+              if (this.disposed || this.loadSeq !== seq || this.entitySyncSeq !== syncSeq) return;
               holder.clear();
               holder.add(obj);
+              applyEntityMeta('prop', prop.id, holder);
+              if (
+                this.mode === 'editor' &&
+                this.editorSelectedTarget?.kind === 'prop' &&
+                this.editorSelectedTarget.id === prop.id
+              ) {
+                this.editor.setSelection(this.editorSelectedTarget, this.entityObjects, true);
+              }
             })
             .catch(() => {
-              if (this.disposed || this.loadSeq !== seq) return;
+              if (this.disposed || this.loadSeq !== seq || this.entitySyncSeq !== syncSeq) return;
               holder.add(createPropMesh(prop.kind, prop.colorTint));
+              applyEntityMeta('prop', prop.id, holder);
             })
         );
       } else {
@@ -1323,14 +1347,26 @@ export class WuxiaEngine {
           pending.push(
             loadNativeCharacter(url, 0x38bdf8)
               .then((handle) => {
-                if (this.disposed || this.loadSeq !== seq) return;
+                if (this.disposed || this.loadSeq !== seq || this.entitySyncSeq !== syncSeq) return;
                 obj.clear();
                 obj.add(handle.group);
+                applyEntityMeta('npc', npc.id, obj);
                 this.npcHandles.push(handle);
                 this.npcHandlesById.set(npc.id, handle);
                 if (npc.displayName) this.npcHandlesById.set(npc.displayName, handle);
+                if (
+                  this.mode === 'editor' &&
+                  this.editorSelectedTarget?.kind === 'npc' &&
+                  this.editorSelectedTarget.id === npc.id
+                ) {
+                  this.editor.setSelection(this.editorSelectedTarget, this.entityObjects, true);
+                }
               })
-              .catch(() => {})
+              .catch(() => {
+                if (this.disposed || this.loadSeq !== seq || this.entitySyncSeq !== syncSeq) return;
+                obj.add(createCharacterRig((info?.modelStyle as never) ?? 'hero', 0x38bdf8).group);
+                applyEntityMeta('npc', npc.id, obj);
+              })
           );
         } else {
           obj.add(createCharacterRig((info?.modelStyle as never) ?? 'hero', 0x38bdf8).group);
@@ -1388,6 +1424,12 @@ export class WuxiaEngine {
       mesh.visible = this.mode === 'editor';
       this.registerEntity('trigger', trig.id, mesh);
     }
+
+    const spawnMarker = createSpawnPointMarkerMesh();
+    spawnMarker.position.set(sceneDef.spawnPoint.x, sceneDef.spawnPoint.y, sceneDef.spawnPoint.z);
+    spawnMarker.rotation.y = sceneDef.spawnPoint.rotY;
+    spawnMarker.visible = this.mode === 'editor';
+    this.registerEntity('spawn', 'spawnPoint', spawnMarker);
     return pending;
   }
 
@@ -1548,9 +1590,14 @@ export class WuxiaEngine {
       },
       onConfigureLighting: (meta, center) => {
         if (meta) {
+          const isEnclosedCave =
+            Boolean(meta.isBattle) &&
+            !meta.skybox?.baseUrl &&
+            !meta.terrainSplat;
           this.env.applySceneAtmosphere(this.currentSceneDef?.theme ?? 'village', {
             sceneMeta: meta,
             center,
+            isEnclosedCave,
           });
           this.env.followFocusPoint(center);
         }
@@ -1621,6 +1668,7 @@ export class WuxiaEngine {
   }
 
   public syncEditorEntities(sceneDef: SceneDef): void {
+    this.entitySyncSeq++;
     this.currentSceneDef = sceneDef;
     this.editor.clearSelectionVisual();
     for (const entry of this.entityObjects.values()) {
@@ -1634,6 +1682,7 @@ export class WuxiaEngine {
     this.chestLids.clear();
     this.portalsList = [];
     this.npcHandles = [];
+    this.npcHandlesById.clear();
 
     const hasRealGlb = Boolean(sceneDef.sceneGltfUrl);
     this.populateSceneEntities(sceneDef, hasRealGlb, this.loadSeq);
@@ -1653,6 +1702,7 @@ export class WuxiaEngine {
   }
 
   public setEditorSelection(target: SelectedEditorTarget | null): void {
+    this.editorSelectedTarget = target;
     this.editor.setSelection(target, this.entityObjects, this.mode === 'editor');
   }
 
@@ -1662,6 +1712,33 @@ export class WuxiaEngine {
 
   public setEditorPlaceActive(active: boolean): void {
     this.editor.setPlaceActive(active);
+  }
+
+  public setEditorPlacePreviewColor(colorHex: number): void {
+    this.editor.setPlacePreviewColor(colorHex);
+  }
+
+  public sampleGroundHeight(x: number, z: number): number {
+    const floor = this.composedScene?.glbRoot ?? this.composedScene?.terrainMesh ?? null;
+    if (floor) {
+      const downRay = new THREE.Raycaster(
+        new THREE.Vector3(x, (this.currentSceneDef?.spawnPoint.y ?? 0) + 60, z),
+        new THREE.Vector3(0, -1, 0)
+      );
+      const hits = downRay.intersectObject(floor, true);
+      if (hits.length > 0) {
+        return Number(hits[0].point.y.toFixed(2));
+      }
+    }
+    return Number((this.currentSceneDef?.spawnPoint.y ?? 0).toFixed(2));
+  }
+
+  public getEditorTargetPoint(): { x: number; y: number; z: number } {
+    const t = this.cameraRig.orbitControls.target;
+    const x = Number(t.x.toFixed(2));
+    const z = Number(t.z.toFixed(2));
+    const y = this.sampleGroundHeight(x, z);
+    return { x, y, z };
   }
 
   public rebuildEditorGrid(): void {
@@ -1702,6 +1779,8 @@ export class WuxiaEngine {
     }
     this.isLmbDown = false;
     this.isRmbDown = false;
+    this.editorRmbDown = false;
+    this.editorRmbDrag = 0;
     dom.style.cursor = '';
   }
 
@@ -1752,7 +1831,10 @@ export class WuxiaEngine {
     if (this.inputBlocked) return;
 
     const dom = this.core.renderer.domElement;
-    if (e.button === 2 && (this.mode === 'explore' || this.mode === 'battle') && e.target === dom) {
+    if (e.button === 2 && this.mode === 'editor' && e.target === dom) {
+      this.editorRmbDown = true;
+      this.editorRmbDrag = 0;
+    } else if (e.button === 2 && (this.mode === 'explore' || this.mode === 'battle') && e.target === dom) {
       this.isRmbDown = true;
       this.rmbDragDistance = 0;
       this.rmbDownTime = performance.now();
@@ -1787,12 +1869,26 @@ export class WuxiaEngine {
     const dy = e.clientY - this.lastPointerPos.y;
     const stepDist = Math.hypot(dx, dy);
     if (this.isRmbDown) this.rmbDragDistance += stepDist;
+    if (this.editorRmbDown) this.editorRmbDrag += stepDist;
     if (this.isLmbDown) this.lmbDragDistance += stepDist;
     this.lastPointerPos = { x: e.clientX, y: e.clientY };
     if (this.isLmbDown || this.isRmbDown) this.updatePointerNDC(e);
 
     if (this.inputBlocked) {
       this.releasePointerState();
+      return;
+    }
+
+    if (this.mode === 'editor') {
+      if (this.editor.isPlaceActive() && e.target === this.core.renderer.domElement) {
+        this.updatePointerNDC(e);
+        this.raycaster.setFromCamera(this.pointer, this.core.camera);
+        this.editor.updatePlacementHover(
+          this.raycaster,
+          this.composedScene?.glbRoot ?? this.composedScene?.terrainMesh ?? null,
+          this.groundPlane
+        );
+      }
       return;
     }
 
@@ -1827,6 +1923,15 @@ export class WuxiaEngine {
     const dom = this.core.renderer.domElement;
 
     if (e.button === 2) {
+      if (this.mode === 'editor') {
+        const wasEditorClick = this.editorRmbDown && this.editorRmbDrag <= 6;
+        this.editorRmbDown = false;
+        this.editorRmbDrag = 0;
+        if (!this.inputBlocked && wasEditorClick && this.editor.isPlaceActive()) {
+          this.callbacks.onEditorCancelPlace?.();
+        }
+        return;
+      }
       const wasClick = this.isRmbDown && this.rmbDragDistance <= 6;
       const wasHoldWalk = performance.now() - this.rmbDownTime >= 240;
       if (this.activeRmbPointerId !== null) {
@@ -2424,7 +2529,8 @@ export class WuxiaEngine {
       if (this.isValidEventId(effEnter)) continue;
       const effInteractive = ov?.interactiveEventId ?? npc.eventId;
       const effUseItem = ov?.useItemEventId ?? npc.useItemEventId;
-      const hasInteractive = this.isValidEventId(effInteractive);
+      const hasInteractive =
+        npc.eventIndex === undefined ? true : this.isValidEventId(effInteractive);
       const hasUseItem = this.isValidEventId(effUseItem);
       // For imported jyx2 events, skip placeholder objects with no active events
       if (npc.eventIndex !== undefined && !hasInteractive && !hasUseItem) continue;
@@ -2634,6 +2740,19 @@ export class WuxiaEngine {
           kind: 'npc',
         });
       }
+      for (const chest of this.currentSceneDef.chests) {
+        const entry = this.entityObjects.get(`chest:${chest.id}`);
+        if (!entry || !entry.obj.visible) continue;
+        const sc = proj(entry.obj.position.clone().add(new THREE.Vector3(0, 1.35, 0)));
+        if (!sc) continue;
+        labels.push({
+          id: `chest:${chest.id}`,
+          x: sc.x,
+          y: sc.y,
+          title: chest.name,
+          kind: 'chest',
+        });
+      }
       for (const portal of this.currentSceneDef.portals) {
         const entry = this.entityObjects.get(`portal:${portal.id}`);
         if (!entry) continue;
@@ -2646,6 +2765,32 @@ export class WuxiaEngine {
           title: portal.targetSceneId === '70' || portal.label === '小虾米居' ? `${this.playerName}居` : portal.label,
           kind: 'portal',
         });
+      }
+      for (const trig of this.currentSceneDef.triggers) {
+        const entry = this.entityObjects.get(`trigger:${trig.id}`);
+        if (!entry || !entry.obj.visible) continue;
+        const sc = proj(entry.obj.position.clone().add(new THREE.Vector3(0, 1.1, 0)));
+        if (!sc) continue;
+        labels.push({
+          id: `trigger:${trig.id}`,
+          x: sc.x,
+          y: sc.y,
+          title: trig.name,
+          kind: 'trigger',
+        });
+      }
+      const spawnEntry = this.entityObjects.get('spawn:spawnPoint');
+      if (spawnEntry && spawnEntry.obj.visible) {
+        const sc = proj(spawnEntry.obj.position.clone().add(new THREE.Vector3(0, 2.0, 0)));
+        if (sc) {
+          labels.push({
+            id: 'spawn:spawnPoint',
+            x: sc.x,
+            y: sc.y,
+            title: '出生点',
+            kind: 'spawn',
+          });
+        }
       }
     } else if (this.mode === 'battle') {
       labels = this.battleStage.collectUnitLabels(proj);

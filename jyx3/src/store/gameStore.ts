@@ -39,7 +39,7 @@ import {
 } from '../core/rpg/roleLogic';
 import type { BattleDef, ModPackage, SceneDef, SkillCategory } from '../core/schema/modSchema';
 import type { GameSaveData, InventoryEntry, RoleInstance } from '../core/schema/saveSchema';
-import { SAMPLE_MOD } from '../data/sampleMod';
+import { createBlankMod } from '../data/blankMod';
 import {
   deleteStoredMod,
   listSaveSlots,
@@ -51,9 +51,19 @@ import {
   BUILTIN_MOD_DESCRIPTORS,
   parseSelectedModKeys,
 } from '../core/store/builtinModsMeta';
+import type { ModSourceKind } from '../core/store/modSourceSchema';
+import type { LocalProjectBinding } from '../platform/localWorkspace';
 import { collectEnabledStoreMods, useModStore } from './modStore';
 
 export type AppMode = 'store' | 'title' | 'playing' | 'editor';
+
+export interface ActiveModOrigin {
+  sourceKind: ModSourceKind;
+  sourceId?: string;
+  sourceName?: string;
+  writable?: boolean;
+  binding?: LocalProjectBinding;
+}
 
 export interface CutsceneCommand {
   id: number;
@@ -277,12 +287,14 @@ interface GameStoreState {
   appMode: AppMode;
   returnToEditorAfterTest: boolean;
   activeMod: ModPackage;
+  activeModOrigin: ActiveModOrigin | null;
   builtinMods: Array<{ id: string; label: string; subtitle: string; url?: string }>;
   loadingMod: boolean;
   customMods: ModPackage[];
   saves: GameSaveData[];
   runtime: GameRuntimeState | null;
   battle: BattleState | null;
+  activeBattleDef: BattleDef | null;
   battleBanner: string | null;
   battleUi: BattleUiMode;
   autoBattle: boolean;
@@ -318,7 +330,12 @@ interface GameStoreState {
   initPersistence: () => Promise<void>;
   selectBuiltinMod: (modId: string) => Promise<void>;
   setActiveMod: (mod: ModPackage) => void;
-  launchModFromStore: (mod: ModPackage, target?: 'title' | 'editor') => void;
+  setActiveModOrigin: (origin: ActiveModOrigin | null) => void;
+  launchModFromStore: (
+    mod: ModPackage,
+    target?: 'title' | 'editor',
+    origin?: ActiveModOrigin
+  ) => void;
   exitToStore: () => void;
   saveCustomMod: (mod: ModPackage) => Promise<void>;
   removeCustomMod: (modId: string) => Promise<void>;
@@ -535,7 +552,8 @@ function resolveSubSceneEntranceSpawn(
 export const useGameStore = create<GameStoreState>((set, get) => ({
   appMode: 'store',
   returnToEditorAfterTest: false,
-  activeMod: cloneMod(SAMPLE_MOD),
+  activeMod: createBlankMod(),
+  activeModOrigin: null,
   builtinMods: [
     {
       id: 'jyx2-sample-ducheng',
@@ -555,17 +573,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       subtitle: '85场景 · 320角色 · 1020原版剧情 · 14本天书主线',
       url: '/mods/jyx2.json',
     },
-    {
-      id: SAMPLE_MOD.meta.id,
-      label: SAMPLE_MOD.meta.name,
-      subtitle: '5场景 · 可视化节点图示例工程',
-    },
   ],
   loadingMod: false,
   customMods: [],
   saves: [],
   runtime: null,
   battle: null,
+  activeBattleDef: null,
   battleBanner: null,
   battleUi: { mode: 'menu' },
   autoBattle: false,
@@ -630,7 +644,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           if (matched) {
             set({ loadingMod: true });
             const pkg = await modSt.resolveModPackage(matched);
-            get().launchModFromStore(pkg, 'title');
+            get().launchModFromStore(pkg, 'title', {
+              sourceKind: matched.sourceKind,
+              sourceId: matched.sourceId,
+              sourceName: matched.sourceName,
+              writable: matched.entry.writable,
+            });
             modSt.recordPlayed(matched.entry.id);
           }
         }
@@ -643,14 +662,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   selectBuiltinMod: async (modId) => {
-    if (modId === SAMPLE_MOD.meta.id) {
-      set({ activeMod: cloneMod(SAMPLE_MOD) });
-      audioEngine.playBgm('title');
-      return;
-    }
+    const builtinOrigin: ActiveModOrigin = {
+      sourceKind: 'builtin',
+      sourceId: 'jyx3-builtin',
+      sourceName: 'JYX3 官方内置数据源',
+      writable: false,
+    };
     const cached = loadedBuiltinCache.get(modId);
     if (cached) {
-      set({ activeMod: cloneMod(cached) });
+      set({ activeMod: cloneMod(cached), activeModOrigin: builtinOrigin });
       audioEngine.playBgm(cached.jyx2Meta?.titleMusicId ?? 'title');
       return;
     }
@@ -662,7 +682,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const pkg = (await resp.json()) as ModPackage;
       loadedBuiltinCache.set(modId, pkg);
-      set({ activeMod: cloneMod(pkg), loadingMod: false });
+      set({ activeMod: cloneMod(pkg), activeModOrigin: builtinOrigin, loadingMod: false });
       audioEngine.playBgm(pkg.jyx2Meta?.titleMusicId ?? 'title');
     } catch {
       set({ loadingMod: false });
@@ -673,7 +693,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({ activeMod: cloneMod(mod) });
   },
 
-  launchModFromStore: (mod, target = 'title') => {
+  setActiveModOrigin: (origin) => {
+    set({ activeModOrigin: origin });
+  },
+
+  launchModFromStore: (mod, target = 'title', origin) => {
     clearBattleTimers();
     activeBattleSessionId++;
     battlePromiseResolver = null;
@@ -687,13 +711,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     } else {
       audioEngine.stopBgm();
     }
-    set({
+    set((s) => ({
       activeMod: cloned,
+      activeModOrigin: origin !== undefined ? origin : s.activeModOrigin,
       appMode: target,
       loadingMod: false,
       returnToEditorAfterTest: false,
       runtime: null,
       battle: null,
+      activeBattleDef: null,
       battleResultSummary: null,
       dialogue: null,
       activeShopId: null,
@@ -710,7 +736,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       cutsceneQueue: [],
       screenDark: false,
       screenVignette: false,
-    });
+    }));
   },
 
   exitToStore: () => {
@@ -727,6 +753,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       returnToEditorAfterTest: false,
       runtime: null,
       battle: null,
+      activeBattleDef: null,
       battleResultSummary: null,
       dialogue: null,
       activeShopId: null,
@@ -749,14 +776,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   saveCustomMod: async (mod) => {
     await saveStoredMod(mod);
     const customMods = await listStoredMods();
-    useModStore.getState().syncLocalSource(customMods);
+    await useModStore.getState().syncLocalWorkspace(customMods);
     set({ customMods, activeMod: cloneMod(mod) });
   },
 
   removeCustomMod: async (modId) => {
     await deleteStoredMod(modId);
     const customMods = await listStoredMods();
-    useModStore.getState().syncLocalSource(customMods);
+    await useModStore.getState().syncLocalWorkspace(customMods);
     set({ customMods });
   },
 
@@ -1009,6 +1036,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       appMode: 'title',
       returnToEditorAfterTest: false,
       battle: null,
+      activeBattleDef: null,
       battleResultSummary: null,
       dialogue: null,
       activeShopId: null,
@@ -1039,6 +1067,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       appMode: 'editor',
       returnToEditorAfterTest: false,
       battle: null,
+      activeBattleDef: null,
       battleResultSummary: null,
       dialogue: null,
       activeShopId: null,
@@ -1523,7 +1552,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
                   speakerName: name,
                   portraitId,
                   text: content,
-                  side: talkType === 1 || sid === mod.protagonistId ? 'right' : 'left',
+                  side: sid === '0' || sid === mod.protagonistId ? 'right' : 'left',
                   resolve,
                 },
               });
@@ -1618,8 +1647,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           if (!runtime) return false;
           const mapStem = (cfg.mapScene || '').trim();
           const arenaDef =
-            activeMod.battles.find((b) => mapStem && b.battleSceneGltfUrl?.includes(mapStem)) ??
-            activeMod.battles[0];
+            activeMod.battles.find(
+              (b) => mapStem && b.battleSceneGltfUrl?.endsWith(`/${mapStem}.glb`)
+            ) ?? activeMod.battles[0];
           const charSet = new Set(activeMod.characters.map((c) => c.id));
           const fallbackCid = activeMod.characters[1]?.id ?? activeMod.characters[0]?.id ?? '1';
           const enemies = (cfg.enemies ?? [])
@@ -1632,7 +1662,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             }))
             .filter((e) => e.characterId);
           const dynBattle: BattleDef = {
-            id: `dyn_${Date.now()}`,
+            id: '9999',
             name: arenaDef?.name ?? '随机江湖试炼',
             sceneId: runtime.sceneId,
             battleSceneGltfUrl: arenaDef?.battleSceneGltfUrl,
@@ -3174,6 +3204,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       appMode: 'playing',
       activeMod: cloneMod(targetMod),
       battle: null,
+      activeBattleDef: null,
       battleResultSummary: null,
       dialogue: null,
       activeShopId: null,
@@ -3248,6 +3279,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   toggleAutoBattle: () => {
+    if (get().activeMod.jyx2Meta?.autoBattleOnly) {
+      if (!get().autoBattle) {
+        set({ autoBattle: true });
+      }
+      return;
+    }
     const next = !get().autoBattle;
     set({ autoBattle: next });
     const battle = get().battle;
@@ -3729,11 +3766,19 @@ async function initBattleSession(
 
   let selectedParty = runtime.party;
   const maxSize = Math.max(1, battleDef.maxPartySize ?? 6);
-  const autoIds = battleDef.autoTeamMates ?? [];
+  const autoIds = (battleDef.autoTeamMates ?? []).map((id) => String(id));
   if (autoIds.length > 0) {
-    const autoSet = new Set(autoIds);
-    const filtered = runtime.party.filter((r) => autoSet.has(r.characterId));
-    selectedParty = filtered.length > 0 ? filtered.slice(0, maxSize) : runtime.party.slice(0, maxSize);
+    const resolvedAuto = autoIds
+      .map((id) => {
+        const fromParty = runtime.party.find((r) => r.characterId === id);
+        if (fromParty) return fromParty;
+        const fromAll = runtime.allRoles[id];
+        if (fromAll) return fromAll;
+        const charDef = activeMod.characters.find((c) => c.id === id);
+        return charDef ? createRoleInstance(charDef) : undefined;
+      })
+      .filter((r): r is NonNullable<typeof r> => Boolean(r));
+    selectedParty = resolvedAuto.length > 0 ? resolvedAuto.slice(0, maxSize) : runtime.party.slice(0, maxSize);
   } else if (typeof window !== 'undefined' && runtime.party.length > 1) {
     const requiredIds =
       battleDef.teamMates && battleDef.teamMates.length > 0
@@ -3773,6 +3818,7 @@ async function initBattleSession(
   audioEngine.playBgm(battleDef.bgmId || '5');
   set({
     battle: bState,
+    activeBattleDef: battleDef,
     battleUi: { mode: 'animating' },
     autoBattle: Boolean(activeMod.jyx2Meta?.autoBattleOnly),
     battleSpeed: (activeMod.jyx2Meta?.battleTimeScale ?? 1) >= 1.5 ? 2 : get().battleSpeed,
@@ -4301,7 +4347,13 @@ function checkBattleResolution(
             curScene?.bgmId && curScene.bgmId !== '-1' ? curScene.bgmId : '19';
           audioEngine.playBgm(preBattleBgm ?? fallbackBgm);
           preBattleBgm = null;
-          set({ battleResultSummary: null, battle: null, battleBanner: null, autoBattle: false });
+          set({
+            battleResultSummary: null,
+            battle: null,
+            activeBattleDef: null,
+            battleBanner: null,
+            autoBattle: false,
+          });
           battlePromiseResolver?.(outcome);
           battlePromiseResolver = null;
         },

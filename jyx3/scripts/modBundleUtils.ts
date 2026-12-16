@@ -12,7 +12,6 @@ import {
   type ModCatalogEntry,
   type ModSourceCatalog,
 } from '../src/core/store/modSourceSchema';
-import { SAMPLE_MOD } from '../src/data/sampleMod';
 
 export interface BuildCatalogOptions {
   publicDir: string;
@@ -28,12 +27,8 @@ export interface BuildCatalogOptions {
  */
 export function detectAvailableBuiltinKeys(publicDir: string): BuiltinModKey[] {
   const out: BuiltinModKey[] = [];
-  for (const key of ['sample', 'roguelike', 'jyx2', 'azure'] as const) {
+  for (const key of ['sample', 'roguelike', 'jyx2'] as const) {
     const desc = BUILTIN_MOD_DESCRIPTORS[key];
-    if (desc.inlineBuiltin) {
-      out.push(key);
-      continue;
-    }
     if (desc.jsonFile) {
       const diskPath = path.join(publicDir, 'mods', desc.jsonFile);
       if (fs.existsSync(diskPath)) {
@@ -54,29 +49,8 @@ export function buildModCatalog(opts: BuildCatalogOptions): ModSourceCatalog {
 
   for (const key of selected) {
     const desc = BUILTIN_MOD_DESCRIPTORS[key];
-    if (!desc) continue;
+    if (!desc || !desc.jsonFile) continue;
 
-    if (desc.inlineBuiltin) {
-      entries.push(
-        buildEntryFromModPackage(SAMPLE_MOD, {
-          id: desc.id,
-          slug: desc.slug,
-          name: desc.name,
-          subtitle: desc.subtitle,
-          description: desc.description,
-          author: desc.author,
-          version: desc.version,
-          category: desc.category,
-          tags: desc.tags,
-          featured: desc.featured,
-          coverUrl: resolveRelativeUrl(desc.coverUrl, baseUrl),
-          logoUrl: resolveRelativeUrl(desc.logoUrl, baseUrl),
-        })
-      );
-      continue;
-    }
-
-    if (!desc.jsonFile) continue;
     const jsonPath = path.join(opts.publicDir, 'mods', desc.jsonFile);
     if (!fs.existsSync(jsonPath)) continue;
 
@@ -161,8 +135,11 @@ export function pruneDistForSelectedMods(
     removedDirs += removeDirIfExists(path.join(distDir, 'assets', 'jyx2', 'sample-head'));
   }
 
-  // 3. Roguelike-exclusive portraits & cover banner
+  // 3. Roguelike-exclusive scenes, portraits & cover banner
   if (!keptSet.has('roguelike')) {
+    removedDirs += removeDirIfExists(
+      path.join(distDir, 'assets', 'jyx2-3d', 'scenes', 'xiastart_roguelike')
+    );
     removedDirs += removeDirIfExists(path.join(distDir, 'assets', 'jyx2', 'roguelike-head'));
     removedFiles += removeFileIfExists(path.join(distDir, 'assets', 'jyx2', 'ui', 'roguelike-bg.png'));
   }

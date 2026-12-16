@@ -23,9 +23,12 @@ public static class Jyx3GltfSceneExporter
     {
         public string OutDir = "";
         public HashSet<string> OnlyFilters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> ModFilters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public bool SkipModels = false;
         public bool SkipScenes = false;
         public bool SkipBattleScenes = false;
+        public bool BattleOnly = false;
+        public bool MetaOnly = false;
         public bool SkipExisting = false;
         public string CaptureRefsDir = "";
     }
@@ -100,6 +103,23 @@ public static class Jyx3GltfSceneExporter
                     opts.OnlyFilters.Add(p.Trim());
                 }
             }
+            else if (args[i] == "--mod" && i + 1 < args.Length)
+            {
+                var parts = args[++i].Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries);
+                foreach (var p in parts)
+                {
+                    opts.ModFilters.Add(p.Trim());
+                }
+            }
+            else if (args[i].StartsWith("--mod=", StringComparison.Ordinal))
+            {
+                var raw = args[i].Substring("--mod=".Length);
+                var parts = raw.Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries);
+                foreach (var p in parts)
+                {
+                    opts.ModFilters.Add(p.Trim());
+                }
+            }
             else if (args[i] == "--skipModels")
             {
                 opts.SkipModels = true;
@@ -111,6 +131,14 @@ public static class Jyx3GltfSceneExporter
             else if (args[i] == "--skipBattleScenes")
             {
                 opts.SkipBattleScenes = true;
+            }
+            else if (args[i] == "--battleOnly")
+            {
+                opts.BattleOnly = true;
+            }
+            else if (args[i] == "--metaOnly")
+            {
+                opts.MetaOnly = true;
             }
             else if (args[i] == "--skipExisting")
             {
@@ -1907,13 +1935,23 @@ public static class Jyx3GltfSceneExporter
         CollectScenes(sceneEntries, "jyx2", "Assets/Mods/JYX2/Maps/BattlesMaps", true);
         CollectScenes(sceneEntries, "sample", "Assets/Mods/SAMPLE/Maps/GameMaps", false);
         CollectScenes(sceneEntries, "sample", "Assets/Mods/SAMPLE/Maps/BattlesMaps", true);
+        CollectScenes(sceneEntries, "xiastart_roguelike", "Assets/Mods/xiastart_roguelike/Maps/GameMaps", false);
+        CollectScenes(sceneEntries, "xiastart_roguelike", "Assets/Mods/xiastart_roguelike/Maps/BattlesMaps", true);
 
         var exportedSkyboxes = new Dictionary<string, string>(StringComparer.Ordinal);
         int count = 0;
 
         foreach (var entry in sceneEntries)
         {
+            if (opts.ModFilters.Count > 0 && !opts.ModFilters.Contains(entry.modKey))
+            {
+                continue;
+            }
             if (opts.SkipBattleScenes && entry.isBattle)
+            {
+                continue;
+            }
+            if (opts.BattleOnly && !entry.isBattle)
             {
                 continue;
             }
@@ -1927,14 +1965,14 @@ public static class Jyx3GltfSceneExporter
             string glbPath = Path.Combine(outSceneDir, entry.sceneName + ".glb");
             string metaPath = Path.Combine(outSceneDir, entry.sceneName + ".meta.json");
 
-            if (opts.SkipExisting && File.Exists(glbPath) && File.Exists(metaPath))
+            if (opts.SkipExisting && File.Exists(metaPath) && (opts.MetaOnly || File.Exists(glbPath)))
             {
                 continue;
             }
 
             try
             {
-                ExportSingleScene(entry.unityPath, entry.sceneName, entry.modKey, entry.isBattle, opts.OutDir, glbPath, metaPath, exportedSkyboxes, opts.CaptureRefsDir);
+                ExportSingleScene(entry.unityPath, entry.sceneName, entry.modKey, entry.isBattle, opts.MetaOnly, opts.OutDir, glbPath, metaPath, exportedSkyboxes, opts.CaptureRefsDir);
                 count++;
             }
             catch (Exception ex)
@@ -1976,6 +2014,7 @@ public static class Jyx3GltfSceneExporter
         string sceneName,
         string modKey,
         bool isBattle,
+        bool metaOnly,
         string outDir,
         string glbPath,
         string metaPath,
@@ -1983,104 +2022,129 @@ public static class Jyx3GltfSceneExporter
         string captureRefsDir)
     {
         bool isWorldMap = sceneName.IndexOf("daditu", StringComparison.OrdinalIgnoreCase) >= 0;
-        Debug.Log($"[Jyx3Exporter] Exporting scene [{modKey}] {sceneName} ...");
+        Debug.Log($"[Jyx3Exporter] Exporting scene [{modKey}] {sceneName}{(metaOnly ? " (metaOnly)" : "")} ...");
 
         Scene scene = EditorSceneManager.OpenScene(unityPath, OpenSceneMode.Single);
         var globalCfg = LoadGlobalConfig();
 
-        var gltf = new GltfBufferWriter
-        {
-            IsWorldMap = isWorldMap,
-            MaxTextureRes = 1024,
-        };
-
         Vector3 bMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
         Vector3 bMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
 
-        // Identify all GameEvent targets + inactive Level/NPC, Level/Dynamic, Level/GasWalls, FixWithGameRuntime & MapChest subtrees
-        var eventTargetSet = new HashSet<GameObject>();
-        var keepInactiveTransforms = new HashSet<Transform>();
-        Action<Transform> addSubtreeToKeep = (tr) =>
-        {
-            if (tr == null) return;
-            foreach (var child in tr.GetComponentsInChildren<Transform>(true))
-            {
-                keepInactiveTransforms.Add(child);
-            }
-        };
-
         var gameEvents = UnityEngine.Object.FindObjectsOfType<GameEvent>(true);
-        foreach (var ge in gameEvents)
-        {
-            if (ge.m_EventTargets != null)
-            {
-                foreach (var t in ge.m_EventTargets)
-                {
-                    if (t != null)
-                    {
-                        eventTargetSet.Add(t);
-                        addSubtreeToKeep(t.transform);
-                    }
-                }
-            }
-        }
         var teleportors = UnityEngine.Object.FindObjectsOfType<MapTeleportor>(true);
-        foreach (var tp in teleportors)
-        {
-            if (tp.m_EventTargets != null)
-            {
-                foreach (var t in tp.m_EventTargets)
-                {
-                    if (t != null)
-                    {
-                        eventTargetSet.Add(t);
-                        addSubtreeToKeep(t.transform);
-                    }
-                }
-            }
-        }
 
-        var levelGo = GameObject.Find("Level");
-        if (levelGo != null)
-        {
-            foreach (var folderName in new[] { "NPC", "Dynamic", "GasWalls" })
-            {
-                var sub = levelGo.transform.Find(folderName);
-                if (sub != null) addSubtreeToKeep(sub);
-            }
-        }
-        foreach (var fw in UnityEngine.Object.FindObjectsOfType<FixWithGameRuntime>(true))
-        {
-            addSubtreeToKeep(fw.transform);
-        }
-        foreach (var mc in UnityEngine.Object.FindObjectsOfType<MapChest>(true))
-        {
-            addSubtreeToKeep(mc.transform);
-        }
-
-        // Export Terrains first
         string terrainSplatJson = "null";
         var terrains = UnityEngine.Object.FindObjectsOfType<Terrain>(false);
-        foreach (var terrain in terrains)
+
+        if (metaOnly)
         {
-            if (terrain != null && terrain.enabled)
+            foreach (var terrain in terrains)
             {
-                string splat = ExportTerrain(gltf, terrain, isWorldMap, outDir, modKey, sceneName, ref bMin, ref bMax);
-                if (splat != "null") terrainSplatJson = splat;
+                if (terrain != null && terrain.enabled && terrain.terrainData != null)
+                {
+                    var td = terrain.terrainData;
+                    var tb = new Bounds(terrain.transform.position + td.size * 0.5f, td.size);
+                    UpdateConvertedBounds(tb, ref bMin, ref bMax);
+                    string splat = ExportTerrainSplatData(td, outDir, modKey, sceneName);
+                    if (splat != "null") terrainSplatJson = splat;
+                }
+            }
+            foreach (var r in UnityEngine.Object.FindObjectsOfType<Renderer>(false))
+            {
+                if (r == null || !r.enabled) continue;
+                if (r.GetComponent<Terrain>() != null) continue;
+                UpdateConvertedBounds(r.bounds, ref bMin, ref bMax);
             }
         }
-
-        // Export Scene Hierarchy (all active renderers + inactive event/NPC/dynamic targets + live skinned NPC animations)
-        foreach (var rootGo in scene.GetRootGameObjects())
+        else
         {
-            int nodeIdx = ExportSceneTransformRecursive(gltf, rootGo.transform, eventTargetSet, keepInactiveTransforms, isBattle, isWorldMap, globalCfg, ref bMin, ref bMax);
-            if (nodeIdx >= 0)
+            var gltf = new GltfBufferWriter
             {
-                gltf.RootNodes.Add(nodeIdx);
-            }
-        }
+                IsWorldMap = isWorldMap,
+                MaxTextureRes = 1024,
+            };
 
-        gltf.WriteGlb(glbPath);
+            // Identify all GameEvent targets + inactive Level/NPC, Level/Dynamic, Level/GasWalls, FixWithGameRuntime & MapChest subtrees
+            var eventTargetSet = new HashSet<GameObject>();
+            var keepInactiveTransforms = new HashSet<Transform>();
+            Action<Transform> addSubtreeToKeep = (tr) =>
+            {
+                if (tr == null) return;
+                foreach (var child in tr.GetComponentsInChildren<Transform>(true))
+                {
+                    keepInactiveTransforms.Add(child);
+                }
+            };
+
+            foreach (var ge in gameEvents)
+            {
+                if (ge.m_EventTargets != null)
+                {
+                    foreach (var t in ge.m_EventTargets)
+                    {
+                        if (t != null)
+                        {
+                            eventTargetSet.Add(t);
+                            addSubtreeToKeep(t.transform);
+                        }
+                    }
+                }
+            }
+            foreach (var tp in teleportors)
+            {
+                if (tp.m_EventTargets != null)
+                {
+                    foreach (var t in tp.m_EventTargets)
+                    {
+                        if (t != null)
+                        {
+                            eventTargetSet.Add(t);
+                            addSubtreeToKeep(t.transform);
+                        }
+                    }
+                }
+            }
+
+            var levelGo = GameObject.Find("Level");
+            if (levelGo != null)
+            {
+                foreach (var folderName in new[] { "NPC", "Dynamic", "GasWalls" })
+                {
+                    var sub = levelGo.transform.Find(folderName);
+                    if (sub != null) addSubtreeToKeep(sub);
+                }
+            }
+            foreach (var fw in UnityEngine.Object.FindObjectsOfType<FixWithGameRuntime>(true))
+            {
+                addSubtreeToKeep(fw.transform);
+            }
+            foreach (var mc in UnityEngine.Object.FindObjectsOfType<MapChest>(true))
+            {
+                addSubtreeToKeep(mc.transform);
+            }
+
+            // Export Terrains first
+            foreach (var terrain in terrains)
+            {
+                if (terrain != null && terrain.enabled)
+                {
+                    string splat = ExportTerrain(gltf, terrain, isWorldMap, outDir, modKey, sceneName, ref bMin, ref bMax);
+                    if (splat != "null") terrainSplatJson = splat;
+                }
+            }
+
+            // Export Scene Hierarchy (all active renderers + inactive event/NPC/dynamic targets + live skinned NPC animations)
+            foreach (var rootGo in scene.GetRootGameObjects())
+            {
+                int nodeIdx = ExportSceneTransformRecursive(gltf, rootGo.transform, eventTargetSet, keepInactiveTransforms, isBattle, isWorldMap, globalCfg, ref bMin, ref bMax);
+                if (nodeIdx >= 0)
+                {
+                    gltf.RootNodes.Add(nodeIdx);
+                }
+            }
+
+            gltf.WriteGlb(glbPath);
+        }
 
         // Export Skybox cubemap
         string skyboxBaseUrl = ExportSkyboxIfAny(RenderSettings.skybox, outDir, exportedSkyboxes);
@@ -2735,10 +2799,10 @@ public static class Jyx3GltfSceneExporter
         }
         sb.Append($"  \"fixObjects\": [\n{string.Join(",\n", fixJson)}\n  ],\n");
 
-        // Dynamic & NavigateObjs empty markers (for jyx2_MovePlayer & jyx2_WalkFromTo)
+        // Dynamic, NavigateObjs & NPC markers (for jyx2_MovePlayer, jyx2_WalkFromTo & embedded NPC coords)
         var markersJson = new List<string>();
         var markerSeen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var rootName in new[] { "Level/Dynamic", "Level/NavigateObjs" })
+        foreach (var rootName in new[] { "Level/Dynamic", "Level/NavigateObjs", "Level/NPC" })
         {
             var rGo = GameObject.Find(rootName);
             if (rGo == null) continue;
@@ -2789,36 +2853,75 @@ public static class Jyx3GltfSceneExporter
 
         // BattleCells if BattleMap
         var cellsJson = new List<string>();
+        var battleBoxesJson = new List<string>();
         var battleSpawnsJson = new List<string>();
         if (isBattle)
         {
-            var mgrs = UnityEngine.Object.FindObjectsOfType<BattleboxManager>(true);
+            var mgrs = UnityEngine.Object.FindObjectsOfType<BattleboxManager>(true)
+                .OrderBy(m => m.name, StringComparer.Ordinal);
             foreach (var mgr in mgrs)
             {
                 mgr.InitFromData();
                 if (mgr.m_Dataset != null && mgr.m_Dataset.Blocks != null)
                 {
+                    var boxCells = new List<string>();
                     foreach (var blk in mgr.m_Dataset.Blocks)
                     {
                         if (!blk.IsValid) continue;
                         Vector3 gp = ToGltfPos(new Vector3(blk.WorldPosX, blk.WorldPosY, blk.WorldPosZ));
-                        cellsJson.Add($"{{\"gx\":{blk.XIndex},\"gz\":{blk.YIndex},\"x\":{F(gp.x)},\"y\":{F(gp.y)},\"z\":{F(gp.z)}}}");
+                        boxCells.Add($"{{\"gx\":{blk.XIndex},\"gz\":{blk.YIndex},\"x\":{F(gp.x)},\"y\":{F(gp.y)},\"z\":{F(gp.z)}}}");
                     }
-                    break;
+                    if (boxCells.Count > 0)
+                    {
+                        if (cellsJson.Count == 0)
+                        {
+                            cellsJson.AddRange(boxCells);
+                        }
+                        battleBoxesJson.Add($"{{\"name\":{EscJson(mgr.name)},\"cells\":[{string.Join(",", boxCells)}]}}");
+                    }
                 }
             }
 
-            // Also capture BattleHelper / player & enemy initial positions if present (e.g. group1)
-            foreach (var go in UnityEngine.Object.FindObjectsOfType<Transform>(true))
+            // Capture Level/BattlePos grouped spawns + default "0"/"1" team anchors (1:1 with BattleLoader.cs)
+            var battlePosGo = GameObject.Find("Level/BattlePos") ?? GameObject.Find("BattlePos");
+            if (battlePosGo != null)
             {
-                if (go.name.StartsWith("1_") || go.name.StartsWith("0_"))
+                foreach (Transform child in battlePosGo.transform)
                 {
-                    Vector3 gp = ToGltfPos(go.position);
-                    battleSpawnsJson.Add($"{{\"name\":{EscJson(go.name)},\"x\":{F(gp.x)},\"y\":{F(gp.y)},\"z\":{F(gp.z)}}}");
+                    if (child.name == "0" || child.name == "1")
+                    {
+                        Vector3 gp = ToGltfPos(child.position);
+                        battleSpawnsJson.Add($"{{\"group\":\"default\",\"name\":{EscJson(child.name)},\"x\":{F(gp.x)},\"y\":{F(gp.y)},\"z\":{F(gp.z)}}}");
+                    }
+                    else
+                    {
+                        string grpName = child.name;
+                        foreach (Transform slot in child)
+                        {
+                            if (slot.name.StartsWith("1_") || slot.name.StartsWith("0_"))
+                            {
+                                Vector3 gp = ToGltfPos(slot.position);
+                                battleSpawnsJson.Add($"{{\"group\":{EscJson(grpName)},\"name\":{EscJson(slot.name)},\"x\":{F(gp.x)},\"y\":{F(gp.y)},\"z\":{F(gp.z)}}}");
+                            }
+                        }
+                    }
+                }
+            }
+            if (battleSpawnsJson.Count == 0)
+            {
+                foreach (var go in UnityEngine.Object.FindObjectsOfType<Transform>(true))
+                {
+                    if (go.name.StartsWith("1_") || go.name.StartsWith("0_"))
+                    {
+                        string grpName = go.parent != null ? go.parent.name : "default";
+                        Vector3 gp = ToGltfPos(go.position);
+                        battleSpawnsJson.Add($"{{\"group\":{EscJson(grpName)},\"name\":{EscJson(go.name)},\"x\":{F(gp.x)},\"y\":{F(gp.y)},\"z\":{F(gp.z)}}}");
+                    }
                 }
             }
         }
         sb.Append($"  \"battleCells\": [{string.Join(",", cellsJson)}],\n");
+        sb.Append($"  \"battleBoxes\": [{string.Join(",", battleBoxesJson)}],\n");
         sb.Append($"  \"battleSpawns\": [{string.Join(",", battleSpawnsJson)}],\n");
 
         // Carving NavMeshObstacles (air walls, GasWalls, dynamic doors)

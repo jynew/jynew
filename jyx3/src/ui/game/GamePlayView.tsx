@@ -47,6 +47,7 @@ export const GamePlayView: React.FC = () => {
     activeMod,
     runtime,
     battle,
+    activeBattleDef,
     dialogue,
     activeShopId,
     ending,
@@ -107,7 +108,7 @@ export const GamePlayView: React.FC = () => {
   } | null>(null);
   const [hoverCell, setHoverCell] = useState<GridCoord | null>(null);
   const [boatPrompt, setBoatPrompt] = useState<BoatPromptInfo | null>(null);
-  const [modal, setModal] = useState<'none' | 'team' | 'bag' | 'system' | 'useitem' | 'map'>('none');
+  const [modal, setModal] = useState<'none' | 'team' | 'bag' | 'system' | 'console' | 'useitem' | 'map'>('none');
   const [mapQuery, setMapQuery] = useState('');
   const [sceneLoading, setSceneLoading] = useState<{ loading: boolean; name?: string }>({
     loading: false,
@@ -300,7 +301,7 @@ export const GamePlayView: React.FC = () => {
   activeBattleKeyRef.current = currentBattleSessionKey;
 
   const battleDefForCurtain = battle
-    ? activeMod.battles.find((b) => b.id === battle.battleId)
+    ? activeBattleDef ?? activeMod.battles.find((b) => b.id === battle.battleId)
     : undefined;
   const needsBattleCurtain = Boolean(
     battle &&
@@ -432,6 +433,9 @@ export const GamePlayView: React.FC = () => {
         if (e.key === 'Escape') {
           e.preventDefault();
           handleBattleCancelOrUndo();
+        } else if (k === 'e') {
+          e.preventDefault();
+          st.toggleAutoBattle();
         } else if (e.key === ' ' || e.key === 'Home') {
           e.preventDefault();
           rendererRef.current?.recenterBattleCamera();
@@ -458,6 +462,9 @@ export const GamePlayView: React.FC = () => {
           e.preventDefault();
           setModal('none');
         } else if (k === 'm' && modal === 'map') {
+          e.preventDefault();
+          setModal('none');
+        } else if (e.key === '`' && modal === 'console') {
           e.preventDefault();
           setModal('none');
         }
@@ -490,6 +497,9 @@ export const GamePlayView: React.FC = () => {
       } else if (k === 'b') {
         e.preventDefault();
         setModal('bag');
+      } else if (e.key === '`') {
+        e.preventDefault();
+        setModal('console');
       } else if (e.key === 'Escape') {
         e.preventDefault();
         setModal('system');
@@ -593,7 +603,11 @@ export const GamePlayView: React.FC = () => {
 
     wasInBattleRef.current = true;
     const battleSessionKey = `${battle.battleId}:${battle.sessionId ?? 0}`;
-    const battleDef = activeMod.battles.find((b) => b.id === battle.battleId);
+    const battleDef =
+      activeBattleDef ?? activeMod.battles.find((b) => b.id === battle.battleId);
+    const fallbackSceneGltf = battleDef
+      ? activeMod.scenes.find((s) => s.id === battleDef.sceneId)?.sceneGltfUrl
+      : undefined;
     renderer.setMode('battle');
     const active = getActiveUnit(battle);
     let reachable: GridCoord[] = [];
@@ -667,13 +681,13 @@ export const GamePlayView: React.FC = () => {
     if (lastLoadedBattleKeyRef.current !== battleSessionKey) {
       lastLoadedBattleKeyRef.current = battleSessionKey;
       void renderer.setBattleSceneAssets(
-        battleDef?.battleSceneGltfUrl,
+        battleDef?.battleSceneGltfUrl ?? fallbackSceneGltf,
         battleDef?.battleSceneMetaUrl,
         battleSessionKey,
         battleDef?.shadowOnlyNodePaths
       );
     }
-  }, [battle, battleUi, autoBattle, hoverCell, activeMod]);
+  }, [battle, activeBattleDef, battleUi, autoBattle, hoverCell, activeMod]);
 
   useEffect(() => {
     const renderer = rendererRef.current;
@@ -955,12 +969,7 @@ export const GamePlayView: React.FC = () => {
           <div className="flex items-start justify-between">
             {/* Image-left: Protagonist Name (#FF9610) + Level + Exp + MapName (White) */}
             {lead && (
-              <button
-                onClick={() => {
-                  if (!dialogue && !isEventBlockingInput) setModal('team');
-                }}
-                className="pointer-events-auto jyx2-frame-sm jyx2-font flex flex-wrap items-center gap-x-5 gap-y-0.5 px-5 py-1.5 text-left text-xl tracking-wider transition hover:brightness-110 md:text-2xl"
-              >
+              <div className="pointer-events-auto jyx2-frame-sm jyx2-font flex flex-wrap items-center gap-x-5 gap-y-0.5 px-5 py-1.5 text-left text-xl tracking-wider md:text-2xl">
                 <span style={{ color: '#FF9610' }}>{lead.name}</span>
                 <span className="text-white">{lead.level}级</span>
                 <span className="text-white">
@@ -971,7 +980,7 @@ export const GamePlayView: React.FC = () => {
                     ? `${lead.name}居`
                     : currentScene.name}
                 </span>
-              </button>
+              </div>
             )}
 
             {/* Image-right: 侠客 / 背包 / 系统 ONLY */}
@@ -1022,30 +1031,28 @@ export const GamePlayView: React.FC = () => {
           {/* Bottom Row: Compass (BigMap) / Coarse-Pointer D-Pad + InteractUIPanel (Bottom-Right) */}
           <div className="flex items-end justify-between px-4 pb-5">
             <div className="flex flex-col gap-2">
-              {currentScene.isWorldMap && (
-                <div className="pointer-events-auto flex flex-wrap items-center gap-3">
-                  {runtime.inventory.some((e) => e.itemId === '182' && e.count > 0) && (
-                    <div className="jyx2-frame-sm jyx2-font flex items-center gap-3 px-3 py-0.5 text-base text-white">
+              {currentScene.isWorldMap &&
+                (runtime.flags['获得罗盘'] === 1 ||
+                  runtime.inventory.some((e) => e.itemId === '182' && e.count > 0)) && (
+                  <div className="pointer-events-auto jyx2-frame-sm jyx2-font flex items-center gap-3 px-3 py-0.5 text-base text-white">
+                    {runtime.worldBoat?.onBoat ? (
                       <span>
-                        人({Math.round(runtime.playerPos.z)},{Math.round(runtime.playerPos.x)})
+                        船({Math.floor(runtime.playerPos.z)},{Math.floor(runtime.playerPos.x)})
                       </span>
-                      {runtime.worldBoat && (
-                        <span className="text-sky-300">
-                          船({Math.round(runtime.worldBoat.z)},{Math.round(runtime.worldBoat.x)})
+                    ) : (
+                      <>
+                        <span>
+                          人({Math.floor(runtime.playerPos.z)},{Math.floor(runtime.playerPos.x)})
                         </span>
-                      )}
-                    </div>
-                  )}
-                  <button
-                    onClick={() => {
-                      if (!dialogue && !isEventBlockingInput) setModal('map');
-                    }}
-                    className="jyx2-btn px-3 py-0.5 text-sm"
-                  >
-                    地点索引 [M]
-                  </button>
-                </div>
-              )}
+                        {runtime.worldBoat && (
+                          <span className="text-sky-300">
+                            船({Math.round(runtime.worldBoat.z)},{Math.round(runtime.worldBoat.x)})
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
 
               {/* Touch-only Virtual D-Pad matching original mobile UI */}
               <div className="pointer-events-auto hidden grid-cols-3 gap-1 rounded bg-black/50 p-1.5 [@media(pointer:coarse)]:grid">
@@ -1113,7 +1120,9 @@ export const GamePlayView: React.FC = () => {
                     <span>
                       {nearTarget.kind === 'portal'
                         ? nearTarget.label
-                        : `交互 · ${nearTarget.label}`}
+                        : nearTarget.kind === 'chest'
+                          ? `查看 · ${nearTarget.label}`
+                          : `对话 · ${nearTarget.label}`}
                     </span>
                     <span className="text-xs text-[#FFDB00]">[Space]</span>
                   </button>
@@ -1193,6 +1202,9 @@ export const GamePlayView: React.FC = () => {
         />
       )}
       {modal === 'system' && <SystemModal onClose={() => setModal('none')} />}
+      {modal === 'console' && (
+        <SystemModal initialView="console" onClose={() => setModal('none')} />
+      )}
       {modal === 'map' && currentScene.isWorldMap && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
           <div className="jyx2-frame flex max-h-[82vh] w-full max-w-2xl flex-col p-5">

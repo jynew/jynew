@@ -33,7 +33,7 @@ Web 端默认入口为 **JYX3 江湖工坊 · MOD 商城**（支持 `?mod=sample
 ```bash
 pnpm run build                                   # 默认打包：仅含 渡城残魂传 (sample)
 pnpm run build:roguelike                         # 打包：渡城残魂传 + 无限肉鸽武侠 DEMO
-pnpm run build:all                               # 全量打包：sample + roguelike + 金庸群侠传3D (jyx2) + 青云残卷 (azure)
+pnpm run build:all                               # 全量打包：sample + roguelike + 金庸群侠传3D (jyx2)
 pnpm run build:web -- --mods=sample,roguelike    # 任意组合（支持 --interactive 交互勾选）
 pnpm run generate:catalog -- --mods=jyx2,roguelike --base-url=https://cdn.example.com/jyx3/
 ```

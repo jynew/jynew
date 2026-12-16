@@ -14,6 +14,7 @@ import {
   detectAvailableBuiltinKeys,
   pruneDistForSelectedMods,
 } from './scripts/modBundleUtils';
+import { createLocalWorkspaceMiddleware } from './scripts/localWorkspaceServer';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, 'public');
@@ -56,8 +57,13 @@ function jyx3ModCatalogPlugin(): Plugin {
       };
     },
     configureServer(server) {
+      const workspaceMiddleware = createLocalWorkspaceMiddleware(__dirname);
       server.middlewares.use((req, res, next) => {
         const cleanUrl = (req.url || '').split('?')[0];
+        if (cleanUrl.startsWith('/__jyx3_fs__')) {
+          void workspaceMiddleware(req, res, next);
+          return;
+        }
         if (cleanUrl === '/mods/catalog.json') {
           const catalog = buildModCatalog({
             publicDir: PUBLIC_DIR,

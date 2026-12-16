@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CopyPlus,
   Database,
   FileUp,
+  FolderPlus,
   Loader2,
   Play,
   Plus,
@@ -18,6 +20,7 @@ import { getJyx2UiUrl } from '../../assets/jyx2Assets';
 import { validateMod } from '../../core/mod/validateMod';
 import type { ModPackage } from '../../core/schema/modSchema';
 import {
+  canEditStoreMod,
   type ModCategory,
   type ResolvedStoreModItem,
 } from '../../core/store/modSourceSchema';
@@ -28,9 +31,14 @@ import {
   type ModStoreFilterState,
   type ModStoreSortBy,
 } from '../../core/store/modStoreFilter';
+import {
+  deleteLocalProject,
+  readModPackageFromLocalEntry,
+} from '../../platform/localWorkspace';
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { collectEnabledStoreMods, useModStore } from '../../store/modStore';
+import { LocalProjectModal, type CloneSourcePayload } from './LocalProjectModal';
 import { ModDetailModal } from './ModDetailModal';
 import { SourceManagerModal } from './SourceManagerModal';
 
@@ -108,7 +116,7 @@ const ModBannerVisual: React.FC<{ item: ResolvedStoreModItem }> = ({ item }) => 
 
 export const ModStoreHub: React.FC = () => {
   const {
-    activeMod,
+    customMods,
     saves,
     audioMuted,
     toggleAudio,
@@ -118,7 +126,7 @@ export const ModStoreHub: React.FC = () => {
     setAppMode,
     pushToast,
   } = useGameStore();
-  const loadModIntoEditor = useEditorStore((s) => s.loadModIntoEditor);
+  const { activeProject, loadProjectIntoEditor } = useEditorStore();
 
   const {
     sources,
@@ -127,11 +135,17 @@ export const ModStoreHub: React.FC = () => {
     toggleFavorite,
     recordPlayed,
     resolveModPackage,
+    syncLocalWorkspace,
     setLaunchingKey,
   } = useModStore();
 
   const [filter, setFilter] = useState<ModStoreFilterState>(DEFAULT_MOD_STORE_FILTER);
   const [sourceModalMode, setSourceModalMode] = useState<'closed' | 'list' | 'add'>('closed');
+  const [projectModalState, setProjectModalState] = useState<{
+    open: boolean;
+    mode: 'create' | 'open' | 'clone';
+    cloneSource?: CloneSourcePayload;
+  }>({ open: false, mode: 'open' });
   const [detailItem, setDetailItem] = useState<ResolvedStoreModItem | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -142,14 +156,20 @@ export const ModStoreHub: React.FC = () => {
         target?.tagName === 'INPUT' ||
         target?.tagName === 'TEXTAREA' ||
         target?.tagName === 'SELECT';
-      if (e.key === '/' && !inInput && sourceModalMode === 'closed' && !detailItem) {
+      if (
+        e.key === '/' &&
+        !inInput &&
+        sourceModalMode === 'closed' &&
+        !projectModalState.open &&
+        !detailItem
+      ) {
         e.preventDefault();
         searchInputRef.current?.focus();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [sourceModalMode, detailItem]);
+  }, [sourceModalMode, projectModalState.open, detailItem]);
 
   const saveCountsByModId = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -178,28 +198,77 @@ export const ModStoreHub: React.FC = () => {
     filter.withSavesOnly;
 
   const activeSourceCount = sources.filter((s) => s.config.enabled).length;
-  const hasSourceError = sources.some((s) => s.config.enabled && s.status === 'error');
+  const hasSourceError = sources.some(
+    (s) => s.config.enabled && (s.status === 'error' || s.status === 'needs-permission')
+  );
+
+  const openCloneModal = (item: ResolvedStoreModItem) => {
+    setProjectModalState({
+      open: true,
+      mode: 'clone',
+      cloneSource: { item },
+    });
+  };
 
   const handleLaunch = async (
     item: ResolvedStoreModItem,
     target: 'title' | 'editor' = 'title'
   ) => {
     if (launchingKey) return;
+
+    if (target === 'editor' && !canEditStoreMod(item)) {
+      openCloneModal(item);
+      return;
+    }
+
     setLaunchingKey(item.key);
     try {
-      const pkg = await resolveModPackage(item);
-      recordPlayed(item.entry.id);
       if (target === 'editor') {
-        loadModIntoEditor(pkg);
-        launchModFromStore(pkg, 'editor');
+        const loaded = await readModPackageFromLocalEntry(item.entry);
+        recordPlayed(item.entry.id);
+        loadProjectIntoEditor(loaded.mod, loaded.binding);
+        launchModFromStore(loaded.mod, 'editor', {
+          sourceKind: item.sourceKind,
+          sourceId: item.sourceId,
+          sourceName: item.sourceName,
+          writable: true,
+          binding: loaded.binding,
+        });
       } else {
-        launchModFromStore(pkg, 'title');
+        const pkg = await resolveModPackage(item);
+        recordPlayed(item.entry.id);
+        launchModFromStore(pkg, 'title', {
+          sourceKind: item.sourceKind,
+          sourceId: item.sourceId,
+          sourceName: item.sourceName,
+          writable: item.entry.writable,
+        });
       }
     } catch (err) {
       pushToast(`载入失败: ${(err as Error).message}`, 'warn');
     } finally {
       setLaunchingKey(null);
     }
+  };
+
+  const handleDeleteLocalItem = async (item: ResolvedStoreModItem) => {
+    const { entry } = item;
+    if (entry.projectPath) {
+      const res = await deleteLocalProject({
+        backend: 'disk-path',
+        projectPath: entry.projectPath,
+        modId: entry.id,
+        format: entry.projectFormat === 'single-file' ? 'single-file' : 'directory',
+      });
+      if (!res.ok) {
+        pushToast(res.error || '删除失败', 'warn');
+        return;
+      }
+      await syncLocalWorkspace(customMods);
+    } else {
+      await removeCustomMod(entry.id);
+    }
+    pushToast(`已删除【${entry.name}】`, 'info');
   };
 
   const handleImportLocalMod = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -213,7 +282,7 @@ export const ModStoreHub: React.FC = () => {
         return;
       }
       await saveCustomMod(parsed);
-      pushToast(`已导入【${parsed.meta.name}】`, 'success');
+      pushToast(`已导入【${parsed.meta.name}】到本地工程工作区`, 'success');
     } catch {
       pushToast('JSON 解析失败', 'warn');
     } finally {
@@ -242,7 +311,7 @@ export const ModStoreHub: React.FC = () => {
               <Sparkles className="h-4 w-4 text-amber-400" />
             </div>
             <h1 className="jyx2-font text-lg font-bold tracking-wider text-amber-300 md:text-xl">
-              JYX3 商城
+              《群侠传！启动》开源武侠社区
             </h1>
           </div>
 
@@ -274,8 +343,16 @@ export const ModStoreHub: React.FC = () => {
               <Database className="h-3.5 w-3.5" />
               <span>数据源 ({activeSourceCount})</span>
               {hasSourceError && (
-                <span className="h-2 w-2 rounded-full bg-red-400" title="数据源同步异常" />
+                <span className="h-2 w-2 rounded-full bg-red-400" title="数据源同步异常或需授权" />
               )}
+            </button>
+
+            <button
+              onClick={() => setProjectModalState({ open: true, mode: 'create' })}
+              className="flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25"
+            >
+              <FolderPlus className="h-3.5 w-3.5" />
+              <span>新建工程</span>
             </button>
 
             <label className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-stone-800 bg-stone-900 px-3 py-1.5 text-xs text-stone-200 hover:border-stone-600">
@@ -291,8 +368,11 @@ export const ModStoreHub: React.FC = () => {
 
             <button
               onClick={() => {
-                loadModIntoEditor(activeMod);
-                setAppMode('editor');
+                if (activeProject) {
+                  setAppMode('editor');
+                } else {
+                  setProjectModalState({ open: true, mode: 'open' });
+                }
               }}
               className="flex items-center gap-1.5 rounded-xl border border-stone-800 bg-stone-900 px-3 py-1.5 text-xs text-stone-200 hover:border-stone-600"
             >
@@ -439,6 +519,12 @@ export const ModStoreHub: React.FC = () => {
                   </button>
                 )}
                 <button
+                  onClick={() => setProjectModalState({ open: true, mode: 'create' })}
+                  className="rounded-xl bg-emerald-500/20 px-3.5 py-1.5 text-xs text-emerald-200"
+                >
+                  + 新建本地工程
+                </button>
+                <button
                   onClick={() => setSourceModalMode('add')}
                   className="rounded-xl bg-amber-500/20 px-3.5 py-1.5 text-xs text-amber-200"
                 >
@@ -451,6 +537,7 @@ export const ModStoreHub: React.FC = () => {
               {visibleItems.map((item) => {
                 const { entry } = item;
                 const isLaunching = launchingKey === item.key;
+                const editable = canEditStoreMod(item);
 
                 return (
                   <article
@@ -479,9 +566,20 @@ export const ModStoreHub: React.FC = () => {
                       </button>
 
                       <div className="absolute right-2.5 bottom-2.5 left-2.5 z-10 flex items-center justify-between text-[11px]">
-                        <span className="rounded bg-black/70 px-2 py-0.5 text-stone-200 backdrop-blur-sm">
-                          {SHORT_CATEGORY_LABELS[entry.category]}
-                        </span>
+                        <div className="flex items-center gap-1">
+                          <span className="rounded bg-black/70 px-2 py-0.5 text-stone-200 backdrop-blur-sm">
+                            {SHORT_CATEGORY_LABELS[entry.category]}
+                          </span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 backdrop-blur-sm ${
+                              editable
+                                ? 'bg-emerald-950/85 text-emerald-300'
+                                : 'bg-stone-900/85 text-stone-400'
+                            }`}
+                          >
+                            {editable ? '本地工程' : '只读'}
+                          </span>
+                        </div>
                         {item.saveCount > 0 && (
                           <span className="rounded bg-emerald-950/85 px-2 py-0.5 text-emerald-300">
                             {item.saveCount} 存档
@@ -522,20 +620,30 @@ export const ModStoreHub: React.FC = () => {
                         >
                           详情
                         </button>
-                        <button
-                          disabled={Boolean(launchingKey)}
-                          onClick={() => void handleLaunch(item, 'editor')}
-                          aria-label={`编辑 ${entry.name}`}
-                          className="rounded-xl border border-stone-700 bg-stone-900 p-2 text-stone-300 hover:border-sky-500/60 hover:text-sky-300"
-                        >
-                          <Wrench className="h-3.5 w-3.5" />
-                        </button>
+                        {editable ? (
+                          <button
+                            disabled={Boolean(launchingKey)}
+                            onClick={() => void handleLaunch(item, 'editor')}
+                            aria-label={`编辑 ${entry.name}`}
+                            title="打开本地工程编辑器"
+                            className="rounded-xl border border-sky-700/60 bg-sky-950/50 p-2 text-sky-300 hover:border-sky-400"
+                          >
+                            <Wrench className="h-3.5 w-3.5" />
+                          </button>
+                        ) : (
+                          <button
+                            disabled={Boolean(launchingKey)}
+                            onClick={() => openCloneModal(item)}
+                            aria-label={`克隆 ${entry.name} 到本地修改`}
+                            title="只读数据源 · 克隆到本地修改"
+                            className="rounded-xl border border-stone-700 bg-stone-900 p-2 text-amber-300 hover:border-amber-500/60"
+                          >
+                            <CopyPlus className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                         {item.sourceKind === 'local' && (
                           <button
-                            onClick={() => {
-                              void removeCustomMod(entry.id);
-                              pushToast(`已删除【${entry.name}】`, 'info');
-                            }}
+                            onClick={() => void handleDeleteLocalItem(item)}
                             aria-label={`删除 ${entry.name}`}
                             className="rounded-xl border border-stone-700 bg-stone-900 p-2 text-stone-400 hover:border-red-500/60 hover:text-red-300"
                           >
@@ -559,6 +667,14 @@ export const ModStoreHub: React.FC = () => {
         />
       )}
 
+      {projectModalState.open && (
+        <LocalProjectModal
+          mode={projectModalState.mode}
+          cloneSource={projectModalState.cloneSource}
+          onClose={() => setProjectModalState({ open: false, mode: 'open' })}
+        />
+      )}
+
       {detailItem && (
         <ModDetailModal
           item={detailItem}
@@ -566,6 +682,10 @@ export const ModStoreHub: React.FC = () => {
           onLaunch={(it, target) => {
             setDetailItem(null);
             void handleLaunch(it, target);
+          }}
+          onCloneToLocal={(it) => {
+            setDetailItem(null);
+            openCloneModal(it);
           }}
         />
       )}
