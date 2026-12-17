@@ -1,5 +1,6 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useId, useState } from 'react';
 import { AlertTriangle, FolderOpen, Loader2, ShieldCheck, Trash2, X } from 'lucide-react';
+import { useEscapeKey } from './useEscapeKey';
 
 export interface DeleteLocalConfirmModalProps {
   title: string;
@@ -39,17 +40,9 @@ export const DeleteLocalConfirmModal: React.FC<DeleteLocalConfirmModalProps> = (
   const [deleteDiskFiles, setDeleteDiskFiles] = useState(false);
   const checkboxId = useId();
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !busy && !e.defaultPrevented) {
-        e.preventDefault();
-        e.stopPropagation();
-        onCancel();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [busy, onCancel]);
+  useEscapeKey(() => {
+    if (!busy) onCancel();
+  });
 
   const willDeleteDisk = supportsDeleteLocalFiles && deleteDiskFiles;
 

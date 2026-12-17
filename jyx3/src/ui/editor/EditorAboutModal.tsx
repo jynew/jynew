@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Check,
   Copy,
@@ -19,6 +19,7 @@ import {
 import { JYX3_GITHUB_REPO_URL, JYX3_GITHUB_TREE_URL } from '../../core/mod/modAgentsDocs';
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
+import { useEscapeKey } from '../common/useEscapeKey';
 
 interface EditorAboutModalProps {
   onClose: () => void;
@@ -33,13 +34,7 @@ export const EditorAboutModal: React.FC<EditorAboutModalProps> = ({ onClose }) =
   const [copied, setCopied] = useState(false);
   const [activeTab, setActiveTab] = useState<'overview' | 'credits'>('overview');
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEscapeKey(onClose);
 
   const isTauri =
     typeof window !== 'undefined' &&

@@ -35,6 +35,7 @@ import {
 } from '../../platform/steamWorkshop';
 import { useGameStore } from '../../store/gameStore';
 import { useModStore } from '../../store/modStore';
+import { useEscapeKey } from '../common/useEscapeKey';
 import { SteamWorkshopPublishModal } from '../editor/SteamWorkshopPublishModal';
 import type { ModPackage } from '../../core/schema/modSchema';
 
@@ -74,6 +75,8 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
   } = useModStore();
   const [exporting, setExporting] = useState(false);
   const [publishingMod, setPublishingMod] = useState<ModPackage | null>(null);
+
+  useEscapeKey(onClose);
 
   const isFavorite = prefs.favorites.includes(item.entry.id);
   const { entry } = item;

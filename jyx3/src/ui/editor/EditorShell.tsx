@@ -7,6 +7,7 @@ import {
   Database,
   FileCode2,
   FolderOpen,
+  FolderPlus,
   FolderSymlink,
   Grid3X3,
   Layers,
@@ -31,9 +32,11 @@ import type { ConfigImportMode } from '../../core/editor/configTableCsv';
 import { SCENE_LAYOUT_PRESETS } from '../../core/editor/sceneLayouts';
 import { validateMod } from '../../core/mod/validateMod';
 import type { ModPackage } from '../../core/schema/modSchema';
+import { createBlankMod } from '../../data/blankMod';
 import {
   canOpenLocalProjectDirectory,
   createLocalModProject,
+  deleteLocalProject,
   detectLocalWorkspaceCapabilities,
   migrateStagedAssetsToBinding,
   openLocalProjectDirectory,
@@ -49,6 +52,8 @@ import { editorLog } from '../../store/editorConsoleStore';
 import { isDataConfigTab, useEditorStore, type EditorTab } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { useModStore } from '../../store/modStore';
+import { DeleteLocalConfirmModal } from '../common/DeleteLocalConfirmModal';
+import { useEscapeKey } from '../common/useEscapeKey';
 import { LocalProjectModal } from '../store/LocalProjectModal';
 import { BattlefieldEditorPanel } from './BattlefieldEditorPanel';
 import { DataConfigHubPanel } from './data/DataConfigHubPanel';
@@ -59,6 +64,7 @@ import { EditorMenuBar } from './EditorMenuBar';
 import { ProjectSettingsPanel } from './ProjectSettingsPanel';
 import { SceneEditorPanel } from './SceneEditorPanel';
 import { SteamWorkshopPublishModal } from './SteamWorkshopPublishModal';
+import type { StudioBootStage } from './StudioLoadingScreen';
 
 const TABS: Array<{ id: EditorTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'scene', label: '3D 场景', icon: Map },
@@ -69,7 +75,12 @@ const TABS: Array<{ id: EditorTab; label: string; icon: React.ComponentType<{ cl
   { id: 'meta', label: '工程设置', icon: Settings },
 ];
 
-export const EditorShell: React.FC = () => {
+export interface EditorShellProps {
+  onBootStage?: (stage: StudioBootStage, detail?: string) => void;
+  onBootReady?: () => void;
+}
+
+export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootReady }) => {
   const {
     mod,
     activeProject,
@@ -90,7 +101,7 @@ export const EditorShell: React.FC = () => {
     loadProjectIntoEditor,
   } = useEditorStore();
 
-  const { customMods, saveCustomMod, setActiveMod, startNewGame, exitToStore, pushToast } =
+  const { customMods, saveCustomMod, removeCustomMod, setActiveMod, startNewGame, exitToStore, pushToast } =
     useGameStore();
   const resetWorkspaceLayout = useDockLayoutStore((s) => s.resetWorkspaceLayout);
   const resetAllLayouts = useDockLayoutStore((s) => s.resetAllLayouts);
@@ -103,39 +114,54 @@ export const EditorShell: React.FC = () => {
   >({ open: false });
   const [saving, setSaving] = useState(false);
   const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
+  const [deleteProjectOpen, setDeleteProjectOpen] = useState(false);
+  const [deletingProject, setDeletingProject] = useState(false);
   const [steamPublishOpen, setSteamPublishOpen] = useState(false);
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
   const importJsonInputRef = useRef<HTMLInputElement | null>(null);
   const canPublishSteamWorkshop = isSteamWorkshopRuntimeAvailable();
+  const bootReportedRef = useRef(false);
+  const bootCallbacksRef = useRef({ onBootStage, onBootReady });
+  bootCallbacksRef.current = { onBootStage, onBootReady };
+
+  useEffect(() => {
+    bootCallbacksRef.current.onBootStage?.('engine', '正在初始化 3D 视口与编辑引擎…');
+    if (activeTab !== 'scene' || mod.scenes.length === 0) {
+      let raf2 = 0;
+      const raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => {
+          if (!bootReportedRef.current) {
+            bootReportedRef.current = true;
+            bootCallbacksRef.current.onBootReady?.();
+          }
+        });
+      });
+      return () => {
+        cancelAnimationFrame(raf1);
+        if (raf2) cancelAnimationFrame(raf2);
+      };
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (!layoutMenuOpen) return;
     const close = () => setLayoutMenuOpen(false);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close();
-    };
     window.addEventListener('pointerdown', close);
-    window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('pointerdown', close);
-      window.removeEventListener('keydown', onKey);
     };
   }, [layoutMenuOpen]);
+
+  useEscapeKey(() => setLayoutMenuOpen(false), layoutMenuOpen);
 
   useEffect(() => {
     setActiveModAssetContext(activeProject, mod.meta.id);
   }, [activeProject, mod.meta.id]);
 
-  useEffect(() => {
-    if (!exitConfirmOpen) return;
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !saving) {
-        setExitConfirmOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onEsc);
-    return () => window.removeEventListener('keydown', onEsc);
-  }, [exitConfirmOpen, saving]);
+  useEscapeKey(() => {
+    if (!saving) setExitConfirmOpen(false);
+  }, exitConfirmOpen);
 
   const handleSave = async (): Promise<boolean> => {
     setSaving(true);
@@ -232,6 +258,47 @@ export const EditorShell: React.FC = () => {
     }
     pushToast(`已打开工程目录：${res.path}`, 'info');
     editorLog(`打开本地工程目录：${res.path}`, { level: 'info', source: 'Editor' });
+  };
+
+  const handleNewBlankProject = () => {
+    const blank = createBlankMod();
+    setActiveModAssetContext(null, blank.meta.id);
+    loadProjectIntoEditor(blank, null);
+    pushToast('已切换到空白工程草稿（保存时将自动创建本地工程）', 'info');
+    editorLog('已新建空白工程草稿', { level: 'info', source: 'Editor' });
+  };
+
+  const handleConfirmDeleteCurrentProject = async (deleteDiskFiles: boolean) => {
+    if (!activeProject) return;
+    setDeletingProject(true);
+    const targetName = mod.meta.name;
+    try {
+      if (activeProject.backend === 'browser-idb') {
+        await removeCustomMod(activeProject.modId);
+        pushToast(`已删除浏览器本地工程【${targetName}】`, 'info');
+      } else {
+        const res = await deleteLocalProject(activeProject, { deleteDiskFiles });
+        if (!res.ok) {
+          pushToast(res.error || '删除失败', 'warn');
+          return;
+        }
+        useModStore.getState().invalidateModCache(activeProject.modId);
+        await useModStore.getState().syncLocalWorkspace(customMods);
+        pushToast(
+          deleteDiskFiles
+            ? `已删除【${targetName}】及本地磁盘文件`
+            : `已从列表移除【${targetName}】（本地磁盘文件已保留）`,
+          'info'
+        );
+      }
+      const blank = createBlankMod();
+      setActiveModAssetContext(null, blank.meta.id);
+      loadProjectIntoEditor(blank, null);
+      setDeleteProjectOpen(false);
+      editorLog(`已删除本地工程【${targetName}】，已切回空工程`, { level: 'info', source: 'Editor' });
+    } finally {
+      setDeletingProject(false);
+    }
   };
 
   const handleOpenLocalProjectDirRef = useRef(handleOpenLocalProjectDir);
@@ -360,7 +427,7 @@ export const EditorShell: React.FC = () => {
         ? activeProject.dirName
         : activeProject?.backend === 'browser-idb'
           ? '本地工程库'
-          : '未绑定目录';
+          : '空工程（未绑定目录）';
 
   const activeSceneName =
     mod.scenes.find((s) => s.id === selectedSceneId)?.name ?? mod.scenes[0]?.name ?? '';
@@ -381,6 +448,7 @@ export const EditorShell: React.FC = () => {
       <EditorMenuBar
         projectBadgeText={projectBadgeText}
         onOpenProjectModal={setProjectModalMode}
+        onNewBlankProject={handleNewBlankProject}
         onSave={() => void handleSave()}
         onReloadFromDisk={() => void handleReloadFromDisk()}
         canReloadFromDisk={
@@ -388,6 +456,8 @@ export const EditorShell: React.FC = () => {
         }
         onOpenLocalProjectDir={() => void handleOpenLocalProjectDir()}
         canOpenLocalProjectDir={canOpenLocalProjectDirectory(activeProject)}
+        onRequestDeleteCurrentProject={() => setDeleteProjectOpen(true)}
+        canDeleteCurrentProject={Boolean(activeProject)}
         onOpenProjectTablesModal={(initialTab) => setTablesModal({ open: true, initialTab })}
         onTriggerImportJson={() => importJsonInputRef.current?.click()}
         onExportJson={() => downloadJsonFile(`${mod.meta.id}.jyx3mod.json`, mod)}
@@ -490,9 +560,20 @@ export const EditorShell: React.FC = () => {
 
           <button
             type="button"
+            data-testid="editor-new-project-btn"
+            onClick={() => setProjectModalMode('create')}
+            className="hidden items-center gap-1 rounded-md border border-stone-700/90 bg-stone-900/90 px-2 py-1 text-stone-300 transition hover:border-amber-500/60 hover:text-amber-200 md:flex"
+            title="新建本地 MOD 工程"
+          >
+            <FolderPlus className="h-3.5 w-3.5 text-amber-400/90" />
+            <span className="hidden xl:inline">新建</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setProjectModalMode('open')}
             className="hidden items-center gap-1 rounded-md border border-stone-700/90 bg-stone-900/90 px-2 py-1 text-stone-300 transition hover:border-amber-500/60 hover:text-amber-200 md:flex"
-            title="切换、新建或管理本地 MOD 工程"
+            title="打开、切换或管理本地 MOD 工程"
           >
             <FolderOpen className="h-3.5 w-3.5 text-amber-400/90" />
             <span className="hidden xl:inline">工程</span>
@@ -687,7 +768,22 @@ export const EditorShell: React.FC = () => {
 
         {/* Active Panel */}
         <main className="flex-1 overflow-hidden">
-          {activeTab === 'scene' && <SceneEditorPanel />}
+          {activeTab === 'scene' && (
+            <SceneEditorPanel
+              onInitialSceneLoading={(sceneName) =>
+                bootCallbacksRef.current.onBootStage?.(
+                  'scene',
+                  sceneName ? `正在载入场景「${sceneName}」与资产…` : '正在载入场景与工程资产…'
+                )
+              }
+              onInitialSceneReady={() => {
+                if (!bootReportedRef.current) {
+                  bootReportedRef.current = true;
+                  bootCallbacksRef.current.onBootReady?.();
+                }
+              }}
+            />
+          )}
           {activeTab === 'battlefield' && <BattlefieldEditorPanel />}
           {activeTab === 'assets' && (
             <div className="h-full overflow-y-auto p-5">
@@ -706,6 +802,36 @@ export const EditorShell: React.FC = () => {
         <LocalProjectModal
           mode={projectModalMode}
           onClose={() => setProjectModalMode('closed')}
+        />
+      )}
+
+      {deleteProjectOpen && activeProject && (
+        <DeleteLocalConfirmModal
+          title="删除当前本地 MOD 工程"
+          targetName={mod.meta.name}
+          targetKindLabel={
+            activeProject.backend === 'disk-path'
+              ? '本地磁盘工程'
+              : activeProject.backend === 'fs-handle'
+                ? '本地授权目录工程'
+                : '浏览器本地工程'
+          }
+          localPath={
+            activeProject.backend === 'disk-path'
+              ? activeProject.projectPath
+              : activeProject.backend === 'fs-handle'
+                ? activeProject.relativePath
+                  ? `${activeProject.dirName}/${activeProject.relativePath}`
+                  : `${activeProject.dirName}（本地授权目录）`
+                : undefined
+          }
+          supportsDeleteLocalFiles={activeProject.backend !== 'browser-idb'}
+          nonDiskNotice="该工程仅保存在浏览器本地数据库（IndexedDB）中，删除后无法恢复。"
+          busy={deletingProject}
+          onCancel={() => setDeleteProjectOpen(false)}
+          onConfirm={({ deleteDiskFiles }) =>
+            void handleConfirmDeleteCurrentProject(deleteDiskFiles)
+          }
         />
       )}
 
@@ -842,3 +968,5 @@ export const EditorShell: React.FC = () => {
     </div>
   );
 };
+
+export default EditorShell;

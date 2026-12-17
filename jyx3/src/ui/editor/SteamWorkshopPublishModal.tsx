@@ -27,6 +27,7 @@ import {
   startPublishProjectToSteamWorkshop,
 } from '../../platform/steamWorkshop';
 import { useModStore } from '../../store/modStore';
+import { useEscapeKey } from '../common/useEscapeKey';
 import { SteamIcon } from '../game/Ink';
 
 export interface SteamWorkshopPublishModalProps {
@@ -99,15 +100,9 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
     };
   }, [projectPath]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !submitting) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, submitting]);
+  useEscapeKey(() => {
+    if (!submitting) onClose();
+  });
 
   const handleReconnect = async () => {
     setCheckingSteam(true);

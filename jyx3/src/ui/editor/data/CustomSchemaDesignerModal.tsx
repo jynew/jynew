@@ -29,6 +29,7 @@ import type {
   CustomTableDef,
 } from '../../../core/schema/modSchema';
 import { useGameStore } from '../../../store/gameStore';
+import { useEscapeKey } from '../../common/useEscapeKey';
 
 interface EditableFieldDraft {
   uid: string;
@@ -109,6 +110,7 @@ export const CustomSchemaDesignerModal: React.FC<{
   onClose: () => void;
 }> = ({ mode, initialTable, existingTables, onSave, onClose }) => {
   const pushToast = useGameStore((s) => s.pushToast);
+  useEscapeKey(onClose);
 
   const seed = initialTable ?? CUSTOM_TABLE_TEMPLATES[0].table;
   const [tableId, setTableId] = useState(

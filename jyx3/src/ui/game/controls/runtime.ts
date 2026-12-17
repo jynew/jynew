@@ -89,6 +89,8 @@ export function startControls() {
     if (s.prefs !== prev.prefs || s.device !== prev.device) reflect();
   });
 
+  let lastTalkAdvance = 0;
+
   function keyboard(e: KeyboardEvent) {
     if (e.isComposing || e.keyCode === 229 || e.metaKey || e.altKey || e.ctrlKey) return;
     const root = surface();
@@ -117,10 +119,26 @@ export function startControls() {
     )
       return;
     if (root.hasAttribute('data-free') && !direct && ['w', 'a', 's', 'd', 'q', 'e'].includes(k)) return;
-    if (e.repeat && (direct || (!(cmd in directions) && cmd !== 'pageUp' && cmd !== 'pageDown'))) {
+    const allowTalkRepeat = !direct && cmd === 'accept' && root.dataset.gameScope === 'talk';
+    if (
+      e.repeat &&
+      !allowTalkRepeat &&
+      (direct || (!(cmd in directions) && cmd !== 'pageUp' && cmd !== 'pageDown'))
+    ) {
       e.preventDefault();
       e.stopImmediatePropagation();
       return;
+    }
+    if (e.repeat && allowTalkRepeat) {
+      const now = performance.now();
+      if (now - lastTalkAdvance < 110) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+      lastTalkAdvance = now;
+    } else if (!e.repeat && cmd === 'accept') {
+      lastTalkAdvance = performance.now();
     }
     if (direct) direct.click();
     else if (!navigate(root, cmd, 'keyboard', k, e.shiftKey)) return;

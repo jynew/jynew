@@ -224,6 +224,7 @@ export class WuxiaEngine {
   private nearCooldown = 0;
   private labelCooldown = 0;
   private lastFrameTimeMs = 0;
+  private readonly actorCutoutTarget = new THREE.Vector3(0, -999, 0);
   private readonly actorCutoutWeight = { value: 0 };
   private readonly lastOcclusionCamPos = new THREE.Vector3(Infinity, Infinity, Infinity);
   private readonly lastOcclusionActorPos = new THREE.Vector3(Infinity, Infinity, Infinity);
@@ -1560,11 +1561,13 @@ export class WuxiaEngine {
     holder.rotation.set(prop.rotation.x, prop.rotation.y, prop.rotation.z);
     holder.scale.set(prop.scale.x, prop.scale.y, prop.scale.z);
     // Props start loading before composeNativeScene has finished.
-    const viewTarget = this.mode === 'editor' ? undefined : this.player.pos;
+    const viewTarget = this.mode === 'editor' ? undefined : this.actorCutoutTarget;
+    const cutoutWeight = this.mode === 'editor' ? undefined : this.actorCutoutWeight;
     if (prop.gltfUrl) {
       holder.add(this.createLoadingPlaceholderBox(0xfbbf24));
       const p = buildScenePropObject(prop.kind, prop.colorTint, prop.gltfUrl, {
         viewTarget,
+        cutoutWeight,
         onError: (err) => {
           this.callbacks.onEditorModelError?.(
             `prop:${prop.id}`,
@@ -1596,7 +1599,7 @@ export class WuxiaEngine {
       });
       pending?.push(p);
     } else {
-      holder.add(createPropMesh(prop.kind, prop.colorTint, viewTarget));
+      holder.add(createPropMesh(prop.kind, prop.colorTint, viewTarget, cutoutWeight));
     }
     return { obj: holder, sig };
   }
@@ -1929,6 +1932,7 @@ export class WuxiaEngine {
     this.clearTargetHighlight();
     this.cameraRig.setCutsceneFocus(null);
     this.cameraRig.setFollowOccluderRoot(null);
+    this.actorCutoutTarget.y = -999;
     this.actorCutoutWeight.value = 0;
     this.actorOccluded = false;
     this.occlusionCheckCooldown = 0;
@@ -3965,7 +3969,7 @@ export class WuxiaEngine {
           this.env.getSunDirection(),
           this.env.getSkyColor()
         );
-        if (this.mode === 'explore' && this.composedScene.terrainMesh?.userData.isWorldRelief) {
+        if (this.mode === 'explore') {
           this.occlusionCheckCooldown -= dt;
           const camPos = this.core.camera.position;
           const moved =
@@ -3987,12 +3991,17 @@ export class WuxiaEngine {
               occluders
             );
           }
-          const weight = this.actorCutoutWeight;
-          weight.value = this.actorOccluded
-            ? Math.min(1, weight.value + dt * 9)
-            : Math.max(0, weight.value - dt * 8.5);
+          this.composedScene.matAnims.update(elapsed, this.env.getWindStrength(), this.player.pos, {
+            occluded: this.actorOccluded,
+            dt,
+          });
+          this.actorCutoutTarget.copy(this.composedScene.matAnims.viewTarget);
+          this.actorCutoutWeight.value = this.composedScene.matAnims.cutoutWeight.value;
+        } else {
+          this.composedScene.matAnims.update(elapsed, this.env.getWindStrength(), undefined);
+          this.actorCutoutTarget.y = -999;
+          this.actorCutoutWeight.value = 0;
         }
-        this.composedScene.matAnims.update(elapsed, this.env.getWindStrength(), this.player.pos);
       }
       if (this.activeChestAnims.length > 0) {
         const remaining: typeof this.activeChestAnims = [];

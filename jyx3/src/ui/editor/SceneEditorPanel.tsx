@@ -59,6 +59,7 @@ import {
   type EditorPlacementTool,
 } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
+import { useEscapeKey } from '../common/useEscapeKey';
 import { AssetDetailModal } from './AssetDetailModal';
 import { DockWorkspace } from './DockWorkspace';
 import { EditorConsolePanel } from './scene/EditorConsolePanel';
@@ -100,10 +101,29 @@ function describePlacementTool(tool: EditorPlacementTool): string {
 
 let lastBootLogAt = 0;
 
-export const SceneEditorPanel: React.FC = () => {
+export interface SceneEditorPanelProps {
+  onInitialSceneLoading?: (sceneName: string) => void;
+  onInitialSceneReady?: () => void;
+}
+
+export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
+  onInitialSceneLoading,
+  onInitialSceneReady,
+}) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<SceneRenderer | null>(null);
   const loadStartMsRef = useRef<number>(0);
+  const initialReadyNotifiedRef = useRef(false);
+  const bootHooksRef = useRef({ onInitialSceneLoading, onInitialSceneReady });
+  bootHooksRef.current = { onInitialSceneLoading, onInitialSceneReady };
+
+  const notifyInitialReady = useCallback(() => {
+    if (initialReadyNotifiedRef.current) return;
+    initialReadyNotifiedRef.current = true;
+    requestAnimationFrame(() => {
+      bootHooksRef.current.onInitialSceneReady?.();
+    });
+  }, []);
 
   const [sceneLoading, setSceneLoading] = useState(false);
   const [gridSnap, setGridSnap] = useState(false);
@@ -342,6 +362,8 @@ export const SceneEditorPanel: React.FC = () => {
     return () => window.removeEventListener('pointerdown', close);
   }, [layoutMenuOpen]);
 
+  useEscapeKey(() => setLayoutMenuOpen(false), layoutMenuOpen);
+
   // Mount Three.js WuxiaEngine in Editor Mode
   useEffect(() => {
     const el = containerRef.current;
@@ -397,6 +419,9 @@ export const SceneEditorPanel: React.FC = () => {
       onSceneLoading: (loading) => {
         setSceneLoading(loading);
         setAtmosphereDefaults(loading ? undefined : renderer.getSceneAtmosphereDefaults());
+        if (loading && !initialReadyNotifiedRef.current) {
+          bootHooksRef.current.onInitialSceneLoading?.(sceneNameRef.current);
+        }
         if (!loading) {
           const templates = renderer.getCurrentSceneAssetTemplates();
           const tree = renderer.getSceneHierarchyTree();
@@ -417,6 +442,7 @@ export const SceneEditorPanel: React.FC = () => {
               details: `地形网格: ${tInfo.hasTerrain ? '支持雕琢与地表刷' : '无独立地形网格'}\n动态碰撞体: ${navStats.obstacles}\n打通原位: ${navStats.openings}\n手绘可行走格: ${navStats.manualCells}`,
             }
           );
+          notifyInitialReady();
         }
       },
     });
@@ -433,7 +459,11 @@ export const SceneEditorPanel: React.FC = () => {
   // Load / Sync active scene into 3D renderer
   useEffect(() => {
     const renderer = rendererRef.current;
-    if (!renderer || !scene) return;
+    if (!renderer) return;
+    if (!scene) {
+      notifyInitialReady();
+      return;
+    }
     setActiveModAssetContext(activeProject, mod.meta.id);
     renderer.setCharacterCatalog(
       mod.characters.map((c) => ({
@@ -455,8 +485,14 @@ export const SceneEditorPanel: React.FC = () => {
       setGlbTree([]);
       setHasWater(false);
       setInspectorLocked(false);
+      if (scene.sceneGltfUrl && !initialReadyNotifiedRef.current) {
+        bootHooksRef.current.onInitialSceneLoading?.(scene.name);
+      }
       renderer.loadScene(scene, protDef?.modelStyle ?? 'hero', protDef?.gltfUrl);
-      if (!scene.sceneGltfUrl) setAtmosphereDefaults(renderer.getSceneAtmosphereDefaults());
+      if (!scene.sceneGltfUrl) {
+        setAtmosphereDefaults(renderer.getSceneAtmosphereDefaults());
+        notifyInitialReady();
+      }
       renderer.setMode('editor');
     } else if (!renderer.isEditorDragging()) {
       renderer.syncEditorEntities(scene);

@@ -273,6 +273,28 @@ describe('MOD Store & Multi-Source System', () => {
     );
     expect(items.filter((i) => i.sourceId === sid)).toHaveLength(0);
 
+    // Update source metadata and inline JSON payload (CRUD edit)
+    const updatedCatalog: ModSourceCatalog = {
+      ...customCatalog,
+      sourceName: '测试江湖社区源（已修改）',
+      mods: [customCatalog.mods[0]],
+    };
+    const badUpdate = await useModStore.getState().updateSourceMeta(sid, {
+      rawJson: '{ not valid json',
+    });
+    expect(badUpdate.ok).toBe(false);
+
+    const okUpdate = await useModStore.getState().updateSourceMeta(sid, {
+      name: '测试江湖社区源（已修改）',
+      description: '更新后的备注',
+      rawJson: JSON.stringify(updatedCatalog),
+    });
+    expect(okUpdate.ok).toBe(true);
+    const edited = useModStore.getState().sources.find((s) => s.config.id === sid);
+    expect(edited?.config.name).toBe('测试江湖社区源（已修改）');
+    expect(edited?.config.description).toBe('更新后的备注');
+    expect(edited?.mods).toHaveLength(1);
+
     // Export and remove source, then re-import
     useModStore.getState().toggleSourceEnabled(sid);
     const exported = useModStore.getState().exportSourcesJson();
@@ -284,8 +306,8 @@ describe('MOD Store & Multi-Source System', () => {
     expect(impRes.added).toBe(1);
     const reimported = useModStore
       .getState()
-      .sources.find((s) => s.config.name === '测试江湖社区源');
-    expect(reimported?.mods).toHaveLength(2);
+      .sources.find((s) => s.config.name === '测试江湖社区源（已修改）');
+    expect(reimported?.mods).toHaveLength(1);
     if (reimported) {
       useModStore.getState().removeSource(reimported.config.id);
     }

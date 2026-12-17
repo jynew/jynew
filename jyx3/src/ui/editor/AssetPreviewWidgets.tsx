@@ -28,6 +28,7 @@ import {
   getPortraitUrl,
   resolveImageAssetUrl,
 } from '../../assets/jyx2Assets';
+import { useEscapeKey } from '../common/useEscapeKey';
 import { withBasePath } from '../../platform/basePath';
 import { getAffectedCells } from '../../core/battle/battleEngine';
 import type {
@@ -595,60 +596,65 @@ export const ModelPreviewModal: React.FC<{
   onClose: () => void;
   onUseBrush?: () => void;
   onPlaceCenter?: () => void;
-}> = ({ title, url, preset = 'prop', onClose, onUseBrush, onPlaceCenter }) => (
-  <div
-    className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
-    onClick={onClose}
-  >
+}> = ({ title, url, preset = 'prop', onClose, onUseBrush, onPlaceCenter }) => {
+  useEscapeKey(onClose);
+  return (
     <div
-      className="w-full max-w-lg space-y-3 rounded-2xl border border-stone-700 bg-stone-900 p-4 shadow-2xl"
-      onClick={(e) => e.stopPropagation()}
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+      onClick={onClose}
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <div className="truncate text-sm font-bold text-amber-200">{title}</div>
-          <div className="truncate text-[10px] text-stone-500">{url}</div>
+      <div
+        className="w-full max-w-lg space-y-3 rounded-2xl border border-stone-700 bg-stone-900 p-4 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="truncate text-sm font-bold text-amber-200">{title}</div>
+            <div className="truncate text-[10px] text-stone-500">{url}</div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-stone-700 p-1 text-stone-400 hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded-lg border border-stone-700 p-1 text-stone-400 hover:text-white"
-        >
-          <X className="h-4 w-4" />
-        </button>
+        <Model3DInteractivePreview url={url} preset={preset} height={320} title={title} />
+        {(onUseBrush || onPlaceCenter) && (
+          <div className="flex justify-end gap-2 text-xs">
+            {onUseBrush && (
+              <button
+                type="button"
+                onClick={() => {
+                  onUseBrush();
+                  onClose();
+                }}
+                className="rounded-lg bg-amber-500 px-3 py-1.5 font-bold text-stone-950 hover:bg-amber-400"
+              >
+                使用画笔摆放
+              </button>
+            )}
+            {onPlaceCenter && (
+              <button
+                type="button"
+                onClick={() => {
+                  onPlaceCenter();
+                  onClose();
+                }}
+                className="rounded-lg border border-emerald-600/60 bg-emerald-950/70 px-3 py-1.5 text-emerald-200 hover:bg-emerald-900/70"
+              >
+                直接放到视口中心
+              </button>
+            )}
+          </div>
+        )}
       </div>
-      <Model3DInteractivePreview url={url} preset={preset} height={320} title={title} />
-      {(onUseBrush || onPlaceCenter) && (
-        <div className="flex justify-end gap-2 text-xs">
-          {onUseBrush && (
-            <button
-              type="button"
-              onClick={() => {
-                onUseBrush();
-                onClose();
-              }}
-              className="rounded-lg bg-amber-500 px-3 py-1.5 font-bold text-stone-950 hover:bg-amber-400"
-            >
-              使用画笔摆放
-            </button>
-          )}
-          {onPlaceCenter && (
-            <button
-              type="button"
-              onClick={() => {
-                onPlaceCenter();
-                onClose();
-              }}
-              className="rounded-lg border border-emerald-600/60 bg-emerald-950/70 px-3 py-1.5 text-emerald-200 hover:bg-emerald-900/70"
-            >
-              直接放到视口中心
-            </button>
-          )}
-        </div>
-      )}
     </div>
-  </div>
-);
+  );
+};
 
 // ============================================================================
 // 3. Live 3D Skill VFX Preview Canvas (Real MartialArtsVfxEngine)
@@ -1546,6 +1552,8 @@ export const ImageAssetField: React.FC<{
     return list.filter((it) => !q || `${it.id} ${it.label}`.toLowerCase().includes(q));
   }, [category, galleryQuery, importedOfCategory, builtin, headPrefix, fallbackName]);
 
+  useEscapeKey(() => setGalleryOpen(false), galleryOpen);
+
   return (
     <div className="space-y-1.5">
       <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -1619,6 +1627,8 @@ export const ImageAssetField: React.FC<{
 
       {galleryOpen && (
         <div
+          role="dialog"
+          aria-modal="true"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
           onClick={() => setGalleryOpen(false)}
         >

@@ -92,10 +92,12 @@ export function Portrait({
   id,
   name,
   large = false,
+  onMissing,
 }: {
   id?: string | number;
   name: string;
   large?: boolean;
+  onMissing?: () => void;
 }) {
   const prefix = useGameStore((s) => s.activeMod.jyx2Meta?.assetHeadPrefix ?? 'head');
   const resolved = useResolvedAssetUrl(typeof id === 'string' && id.includes('/') ? id : undefined);
@@ -106,6 +108,10 @@ export function Portrait({
       alt={name}
       draggable={false}
       onError={(e) => {
+        if (onMissing) {
+          onMissing();
+          return;
+        }
         if (!e.currentTarget.src.startsWith('data:'))
           e.currentTarget.src = getFallbackPortraitUrl(id, name);
       }}

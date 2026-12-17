@@ -218,7 +218,12 @@ function animateProp(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.Material>, ver
   };
 }
 
-export function createPropMesh(kind: PropKind, colorTint?: string, viewTarget?: THREE.Vector3): THREE.Group {
+export function createPropMesh(
+  kind: PropKind,
+  colorTint?: string,
+  viewTarget?: THREE.Vector3,
+  cutoutWeight?: { value: number }
+): THREE.Group {
   const g = new THREE.Group();
   const tintColor = colorTint ? new THREE.Color(colorTint).getHex() : undefined;
 
@@ -341,7 +346,7 @@ export function createPropMesh(kind: PropKind, colorTint?: string, viewTarget?: 
   }
   if (viewTarget && ['house', 'gate', 'pavilion', 'pagoda', 'pine', 'blossom_tree', 'bamboo', 'rock'].includes(kind)) {
     const mesh = g.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
-    protectActorView(mesh.material, viewTarget);
+    protectActorView(mesh.material, viewTarget, cutoutWeight);
   }
   return g;
 }

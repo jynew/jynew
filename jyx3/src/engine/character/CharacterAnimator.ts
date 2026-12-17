@@ -148,15 +148,19 @@ export async function loadNativeCharacter(
       motion.play(name, once, cb, options);
     },
     setLocomotion(sprinting, speedRatio, turnAmount) {
+      const clampedRatio = THREE.MathUtils.clamp(speedRatio, 0.25, 2.4);
       if (source?.locomotion) {
-        motion.play(sprinting ? 'run' : 'walk', false, undefined, { timeScale: sprinting ? 1.42 : 1 });
+        const baseRate = sprinting ? 1.42 : 1;
+        motion.play(sprinting ? 'run' : 'walk', false, undefined, {
+          timeScale: baseRate * clampedRatio,
+        });
         return;
       }
       turn = THREE.MathUtils.clamp(turnAmount, -1, 1);
       motion.play(sprinting ? 'run' : 'walk');
       const clip = sprinting ? actions.run ?? actions.walk : actions.walk ?? actions.run;
       const tempo = sprinting && !actions.run ? 1.42 : !sprinting && !actions.walk ? 0.8 : 1;
-      clip?.setEffectiveTimeScale(tempo * THREE.MathUtils.clamp(speedRatio, 0.25, 1.12));
+      clip?.setEffectiveTimeScale(tempo * clampedRatio);
     },
     update(dt: number) {
       motion.update(dt);

@@ -43,6 +43,7 @@ import {
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { DeleteLocalConfirmModal } from '../common/DeleteLocalConfirmModal';
+import { useEscapeKey } from '../common/useEscapeKey';
 import {
   Model3DInteractivePreview,
   VfxPrefabPreviewCanvas,
@@ -152,6 +153,10 @@ export const AssetDetailModal: React.FC<{
   const [cloning, setCloning] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deletingLocal, setDeletingLocal] = useState(false);
+
+  useEscapeKey(() => {
+    if (!deletingLocal) onClose();
+  });
   const [previewVersion, setPreviewVersion] = useState(0);
   const [imgZoom, setImgZoom] = useState<'fit' | '100' | '200'>('fit');
   const [imgDims, setImgDims] = useState<{ w: number; h: number } | null>(null);
@@ -329,6 +334,8 @@ export const AssetDetailModal: React.FC<{
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
       onClick={onClose}
     >

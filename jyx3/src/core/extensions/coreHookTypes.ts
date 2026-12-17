@@ -134,6 +134,65 @@ export interface VersionBannerExtension {
   extraButtons?: Array<{ id: string; label: string; actionApi: string }>;
 }
 
+export type LoadingScreenKind = 'scene' | 'battle' | 'mod';
+export type LoadingScreenTheme = 'poster' | 'minimal' | 'cinematic';
+
+export interface LoadingScreenContext {
+  /** Whether loading an exploration scene, tactical battle, or initial MOD package. */
+  kind: LoadingScreenKind;
+  /** Target scene ID when entering a scene or battle arena. */
+  sceneId?: string;
+  /** Resolved target scene name (e.g. `"南贤居"` / `"大地图"`). */
+  sceneName?: string;
+  /** Target battle ID when entering a tactical battle. */
+  battleId?: string;
+  /** Target battle name when entering a tactical battle. */
+  battleName?: string;
+  /** Default poster background URL resolved from MOD metadata (`titleBgUrl` or built-in banner). */
+  defaultPosterUrl?: string;
+  /** Active MOD metadata snapshot. */
+  mod: {
+    id: string;
+    name: string;
+    version: string;
+    author: string;
+    description: string;
+  };
+  /** Current runtime snapshot (party, flags, silver, etc.) when available. */
+  runtime?: Record<string, unknown>;
+}
+
+export interface LoadingScreenConfig {
+  /** Custom background image URL or local MOD asset path (e.g. `"assets/ui/loading.png"`). Pass `""` to hide poster image. */
+  backgroundUrl?: string;
+  /** Background image object-fit mode (default `'contain'` to display the full poster without cropping). */
+  backgroundFit?: 'cover' | 'contain';
+  /** Solid color or CSS gradient behind/instead of the background image (default `'#11100e'`). */
+  backgroundColor?: string;
+  /** Darkness of the ink overlay over the poster (`0..1`, default `0.42`). */
+  overlayOpacity?: number;
+  /** Custom logo image URL or local MOD asset path. Pass `""` to hide default MOD logo. */
+  logoUrl?: string;
+  /** Primary title displayed on the loading screen. */
+  title?: string;
+  /** Optional subtitle / poetic tagline shown below the title. */
+  subtitle?: string;
+  /** Vertical seal text (default `'战阵'` / `'江湖'` / `'启程'`). Pass `""` to hide seal. */
+  seal?: string;
+  /** Single tip/hint text displayed near the bottom. */
+  tip?: string;
+  /** Optional array of tips — engine picks one deterministically per load transition when `tip` is omitted. */
+  tips?: string[];
+  /** Status label shown beside the progress shimmer (default `'载入中…'`). */
+  loadingText?: string;
+  /** Visual layout preset (`'poster'` full-bleed default | `'minimal'` clean ink | `'cinematic'` letterboxed). */
+  theme?: LoadingScreenTheme;
+  /** Optional accent color for progress shimmer & hairline accents (e.g. `'#f2cf87'`). */
+  accentColor?: string;
+  /** Set `true` to hide the bottom animated progress shimmer bar. */
+  hideProgressBar?: boolean;
+}
+
 export interface ModAudioSynthStep {
   /** Oscillator frequency in Hz (`0` or `wave: 'noise'` = filtered noise burst). */
   freq: number;

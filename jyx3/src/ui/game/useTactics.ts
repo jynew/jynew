@@ -216,13 +216,13 @@ export function useTactics(renderer: RefObject<SceneRenderer | null>) {
         focus(ids[(ids.indexOf(inspect || unit?.unitId || '') + ids.length + sign) % ids.length]);
     }
   };
-  useCommands('tactical', (cmd, _source, key) => {
+  useCommands('tactical', (cmd) => {
     if (!battle) return false;
     if (cmd === 'back') {
       cancel();
       return true;
     }
-    if (cmd === 'center' || key === ' ') {
+    if (cmd === 'center') {
       center();
       return true;
     }

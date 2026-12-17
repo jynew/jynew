@@ -96,6 +96,9 @@ const PENTATONIC: Record<BgmTrack, number[]> = {
 };
 
 export const AUDIO_SETTINGS_STORAGE_KEY = 'jyx3_audio_settings_v1';
+export const DEFAULT_BGM_CROSSFADE_MS = 1200;
+const INITIAL_BGM_FADE_IN_MS = 500;
+const BGM_FADE_TICK_MS = 25;
 const DEFAULT_BGM_VOLUME = 0.45;
 const DEFAULT_SFX_VOLUME = 0.6;
 
@@ -165,6 +168,16 @@ class WuxiaAudioEngine {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private bgmAudio: HTMLAudioElement | null = null;
+  private bgmFadeGain = 1;
+  private bgmFadeIn: { startTime: number; durationMs: number; fromGain: number } | null = null;
+  private fadingOutBgms: Array<{
+    el: HTMLAudioElement;
+    startGain: number;
+    currentGain: number;
+    startTime: number;
+    durationMs: number;
+  }> = [];
+  private fadeTimer: number | null = null;
   private previewEl: HTMLAudioElement | null = null;
   private savedMuted = false;
   private muted = false;
@@ -180,6 +193,183 @@ class WuxiaAudioEngine {
     this.reloadSavedSettings();
   }
 
+  private applyActiveBgmVolumes(): void {
+    if (this.bgmAudio) {
+      this.bgmAudio.volume = this.muted ? 0 : clampVolume(this.bgmVolume * this.bgmFadeGain, 0);
+    }
+    for (const entry of this.fadingOutBgms) {
+      entry.el.volume = this.muted ? 0 : clampVolume(this.bgmVolume * entry.currentGain, 0);
+    }
+  }
+
+  private stopFadeLoop(): void {
+    if (this.fadeTimer !== null && typeof window !== 'undefined') {
+      window.clearInterval(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+  }
+
+  private clearAllFadingOutBgms(): void {
+    for (const entry of this.fadingOutBgms) {
+      entry.el.onerror = null;
+      entry.el.volume = 0;
+      entry.el.pause();
+    }
+    this.fadingOutBgms = [];
+  }
+
+  private ensureFadeLoop(): void {
+    if (this.fadeTimer !== null || typeof window === 'undefined') return;
+    this.fadeTimer = window.setInterval(() => {
+      this.tickBgmFade();
+    }, BGM_FADE_TICK_MS);
+  }
+
+  private enqueueFadeOut(el: HTMLAudioElement, startGain: number, durationMs: number): void {
+    el.onerror = null;
+    if (this.muted || el.paused || startGain <= 0.001 || durationMs <= 0) {
+      el.volume = 0;
+      el.pause();
+      return;
+    }
+    this.fadingOutBgms.push({
+      el,
+      startGain,
+      currentGain: startGain,
+      startTime: Date.now(),
+      durationMs,
+    });
+    this.ensureFadeLoop();
+  }
+
+  private startFadeIn(durationMs: number, fromGain = 0): void {
+    if (this.muted || durationMs <= 0) {
+      this.bgmFadeGain = 1;
+      this.bgmFadeIn = null;
+      this.applyActiveBgmVolumes();
+      return;
+    }
+    this.bgmFadeGain = clampVolume(fromGain, 0);
+    this.bgmFadeIn = {
+      startTime: Date.now(),
+      durationMs,
+      fromGain: this.bgmFadeGain,
+    };
+    this.applyActiveBgmVolumes();
+    this.ensureFadeLoop();
+  }
+
+  private tickBgmFade(): void {
+    const now = Date.now();
+
+    if (this.bgmFadeIn) {
+      const elapsed = Math.max(0, now - this.bgmFadeIn.startTime);
+      const t = Math.min(1, elapsed / Math.max(1, this.bgmFadeIn.durationMs));
+      const eased = Math.sin(t * Math.PI * 0.5);
+      this.bgmFadeGain = this.bgmFadeIn.fromGain + (1 - this.bgmFadeIn.fromGain) * eased;
+      if (t >= 1) {
+        this.bgmFadeGain = 1;
+        this.bgmFadeIn = null;
+      }
+      if (this.bgmAudio) {
+        this.bgmAudio.volume = this.muted ? 0 : clampVolume(this.bgmVolume * this.bgmFadeGain, 0);
+      }
+    }
+
+    if (this.fadingOutBgms.length > 0) {
+      const remaining: typeof this.fadingOutBgms = [];
+      for (const entry of this.fadingOutBgms) {
+        const elapsed = Math.max(0, now - entry.startTime);
+        const t = Math.min(1, elapsed / Math.max(1, entry.durationMs));
+        const eased = Math.cos(t * Math.PI * 0.5);
+        entry.currentGain = entry.startGain * eased;
+        if (t >= 1 || entry.currentGain <= 0.001) {
+          entry.el.volume = 0;
+          entry.el.onerror = null;
+          entry.el.pause();
+        } else {
+          entry.el.volume = this.muted ? 0 : clampVolume(this.bgmVolume * entry.currentGain, 0);
+          remaining.push(entry);
+        }
+      }
+      this.fadingOutBgms = remaining;
+    }
+
+    if (!this.bgmFadeIn && this.fadingOutBgms.length === 0) {
+      this.stopFadeLoop();
+    }
+  }
+
+  private transitionToAudioTrack(
+    src: string,
+    opts?: {
+      fallbackSrc?: string;
+      trackId?: string;
+      fadeMs?: number;
+      hadPreviousTrack?: boolean;
+    }
+  ): void {
+    const prevEl = this.bgmAudio;
+    const prevGain = this.bgmFadeGain;
+    const hadActiveAudio = Boolean(prevEl && !prevEl.paused && prevGain > 0.001);
+    const isCrossfade = hadActiveAudio || Boolean(opts?.hadPreviousTrack) || this.fadingOutBgms.length > 0;
+    const fadeMs = opts?.fadeMs ?? (isCrossfade ? DEFAULT_BGM_CROSSFADE_MS : INITIAL_BGM_FADE_IN_MS);
+
+    if (prevEl) {
+      if (!this.muted && hadActiveAudio && fadeMs > 0) {
+        this.enqueueFadeOut(prevEl, prevGain, fadeMs);
+      } else {
+        prevEl.onerror = null;
+        prevEl.volume = 0;
+        prevEl.pause();
+      }
+    }
+
+    const nextEl = new Audio();
+    nextEl.loop = true;
+    this.bgmAudio = nextEl;
+
+    if (opts?.fallbackSrc && opts.fallbackSrc !== src) {
+      const fallbackSrc = opts.fallbackSrc;
+      const trackId = opts.trackId;
+      nextEl.onerror = () => {
+        nextEl.onerror = null;
+        if (
+          this.bgmAudio === nextEl &&
+          (!trackId || this.currentTrack === trackId) &&
+          nextEl.getAttribute('src') === src
+        ) {
+          this.currentTrackKey = fallbackSrc;
+          nextEl.src = fallbackSrc;
+          if (!this.muted) {
+            void nextEl.play().catch(() => {});
+          }
+        }
+      };
+    } else {
+      nextEl.onerror = null;
+    }
+
+    nextEl.src = src;
+    if (this.muted) {
+      this.bgmFadeGain = 1;
+      this.bgmFadeIn = null;
+      nextEl.volume = 0;
+      return;
+    }
+
+    if (fadeMs > 0) {
+      this.startFadeIn(fadeMs, 0);
+    } else {
+      this.bgmFadeGain = 1;
+      this.bgmFadeIn = null;
+      nextEl.volume = this.bgmVolume;
+    }
+    void nextEl.play().catch(() => {
+      // Will start automatically once user interacts
+    });
+  }
+
   public reloadSavedSettings(): void {
     const saved = loadSavedAudioSettings();
     this.savedMuted = saved.muted ?? false;
@@ -187,11 +377,16 @@ class WuxiaAudioEngine {
     this.sfxVolume = saved.sfxVolume ?? DEFAULT_SFX_VOLUME;
     const forced = detectForcedMute();
     this.muted = forced !== null ? forced : this.savedMuted;
-    if (this.bgmAudio) {
-      this.bgmAudio.volume = this.muted ? 0 : this.bgmVolume;
-      if (this.muted) {
+    if (this.muted) {
+      this.stopFadeLoop();
+      this.bgmFadeIn = null;
+      this.clearAllFadingOutBgms();
+      if (this.bgmAudio) {
+        this.bgmAudio.volume = 0;
         this.bgmAudio.pause();
       }
+    } else {
+      this.applyActiveBgmVolumes();
     }
   }
 
@@ -232,9 +427,7 @@ class WuxiaAudioEngine {
 
   public setBgmVolume(vol: number, opts?: { persist?: boolean }): void {
     this.bgmVolume = clampVolume(vol, DEFAULT_BGM_VOLUME);
-    if (this.bgmAudio) {
-      this.bgmAudio.volume = this.muted ? 0 : this.bgmVolume;
-    }
+    this.applyActiveBgmVolumes();
     if (opts?.persist !== false) {
       this.persistSettings();
     }
@@ -253,19 +446,25 @@ class WuxiaAudioEngine {
       this.savedMuted = muted;
       this.persistSettings();
     }
-    if (this.bgmAudio) {
-      this.bgmAudio.volume = muted ? 0 : this.bgmVolume;
-      if (muted) {
-        this.bgmAudio.pause();
-      } else {
-        void this.bgmAudio.play().catch(() => {});
-      }
-    }
     if (muted) {
+      this.stopFadeLoop();
+      this.bgmFadeIn = null;
+      this.clearAllFadingOutBgms();
+      if (this.bgmAudio) {
+        this.bgmAudio.volume = 0;
+        this.bgmAudio.pause();
+      }
       this.stopBgmTimer();
       this.stopPreview();
-    } else if (this.currentTrack && !/^\d+$/.test(this.currentTrack) && !isDirectAudioSource(this.currentTrack)) {
-      this.startBgmTimer(this.currentTrack as BgmTrack);
+    } else {
+      if (this.bgmAudio) {
+        this.startFadeIn(INITIAL_BGM_FADE_IN_MS, 0);
+        void this.bgmAudio.play().catch(() => {});
+      }
+      if (this.currentTrack && !/^\d+$/.test(this.currentTrack) && !isDirectAudioSource(this.currentTrack)) {
+        this.startFadeIn(INITIAL_BGM_FADE_IN_MS, 0);
+        this.startBgmTimer(this.currentTrack as BgmTrack);
+      }
     }
   }
 
@@ -287,7 +486,12 @@ class WuxiaAudioEngine {
       this.currentTrack = null;
       this.currentTrackKey = null;
       if (this.bgmAudio) {
-        this.bgmAudio.pause();
+        const prev = this.bgmAudio;
+        const prevGain = this.bgmFadeGain;
+        this.bgmAudio = null;
+        this.bgmFadeIn = null;
+        this.bgmFadeGain = 1;
+        this.enqueueFadeOut(prev, prevGain, DEFAULT_BGM_CROSSFADE_MS);
       }
     }
   }
@@ -296,7 +500,7 @@ class WuxiaAudioEngine {
     return this.bgmAudio?.getAttribute('src') ?? this.currentTrackKey;
   }
 
-  public playBgm(track: string): void {
+  public playBgm(track: string, opts?: { fadeMs?: number }): void {
     const id = String(track ?? '').trim();
     if (!id || id === '-1') return;
     const isNumeric = /^\d+$/.test(id);
@@ -305,63 +509,40 @@ class WuxiaAudioEngine {
 
     if (this.currentTrackKey === trackKey && (this.bgmAudio || this.timer !== null)) {
       if (this.bgmAudio && this.bgmAudio.paused && !this.muted) {
+        this.startFadeIn(opts?.fadeMs ?? INITIAL_BGM_FADE_IN_MS, 0);
         void this.bgmAudio.play().catch(() => {});
       }
       return;
     }
 
+    const hadPreviousTrack = this.currentTrack !== null || this.timer !== null;
     this.currentTrack = id;
     this.currentTrackKey = trackKey;
     this.stopBgmTimer();
 
     if (typeof window === 'undefined') return;
 
-    // Numeric track ID -> play active MOD's isolated MP3 bank (with graceful base-bank fallback)!
+    // Numeric track ID -> play active MOD's isolated MP3 bank (with graceful base-bank fallback) with crossfade!
     if (resolvedNumericSrc) {
-      if (!this.bgmAudio) {
-        this.bgmAudio = new Audio();
-        this.bgmAudio.loop = true;
-      }
       const fallbackSrc = withBasePath(`/assets/jyx2/${DEFAULT_MUSIC_PREFIX}/${id}.mp3`);
-      const audioEl = this.bgmAudio;
-      if (resolvedNumericSrc !== fallbackSrc) {
-        audioEl.onerror = () => {
-          audioEl.onerror = null;
-          if (this.currentTrack === id && audioEl.getAttribute('src') === resolvedNumericSrc) {
-            this.currentTrackKey = fallbackSrc;
-            audioEl.src = fallbackSrc;
-            if (!this.muted) {
-              void audioEl.play().catch(() => {});
-            }
-          }
-        };
-      } else {
-        audioEl.onerror = null;
-      }
-      audioEl.src = resolvedNumericSrc;
-      audioEl.volume = this.muted ? 0 : this.bgmVolume;
-      if (!this.muted) {
-        void audioEl.play().catch(() => {
-          // Will start automatically once user interacts
-        });
-      }
+      this.transitionToAudioTrack(resolvedNumericSrc, {
+        fallbackSrc,
+        trackId: id,
+        fadeMs: opts?.fadeMs,
+        hadPreviousTrack,
+      });
       return;
     }
 
-    // Custom MOD audio file or direct URL
+    // Custom MOD audio file or direct URL with crossfade
     if (isDirectAudioSource(id)) {
       const playResolved = (src: string) => {
         if (this.currentTrack !== id) return;
-        if (!this.bgmAudio) {
-          this.bgmAudio = new Audio();
-          this.bgmAudio.loop = true;
-        }
-        this.bgmAudio.onerror = null;
-        this.bgmAudio.src = src;
-        this.bgmAudio.volume = this.muted ? 0 : this.bgmVolume;
-        if (!this.muted) {
-          void this.bgmAudio.play().catch(() => {});
-        }
+        this.transitionToAudioTrack(src, {
+          trackId: id,
+          fadeMs: opts?.fadeMs,
+          hadPreviousTrack,
+        });
       };
       if (isLocalModAssetPath(id)) {
         const syncSrc = resolveModAssetUrlSync(id);
@@ -377,11 +558,15 @@ class WuxiaAudioEngine {
     }
 
     if (this.bgmAudio) {
-      this.bgmAudio.pause();
+      const prev = this.bgmAudio;
+      const prevGain = this.bgmFadeGain;
+      this.bgmAudio = null;
+      this.enqueueFadeOut(prev, prevGain, opts?.fadeMs ?? DEFAULT_BGM_CROSSFADE_MS);
     }
     const normalized = (id in PENTATONIC ? id : 'village') as BgmTrack;
     this.step = 0;
     if (!this.muted) {
+      this.startFadeIn(opts?.fadeMs ?? (hadPreviousTrack ? DEFAULT_BGM_CROSSFADE_MS : INITIAL_BGM_FADE_IN_MS), 0);
       this.startBgmTimer(normalized);
     }
   }
@@ -389,6 +574,7 @@ class WuxiaAudioEngine {
   public resumeIfNeeded(): void {
     if (this.muted) return;
     if (this.bgmAudio && this.bgmAudio.paused && this.bgmAudio.src) {
+      this.startFadeIn(INITIAL_BGM_FADE_IN_MS, 0);
       void this.bgmAudio.play().catch(() => {});
     }
   }
@@ -397,12 +583,27 @@ class WuxiaAudioEngine {
     return this.currentTrack;
   }
 
-  public stopBgm(): void {
+  public stopBgm(opts?: { fadeMs?: number }): void {
     this.currentTrack = null;
     this.currentTrackKey = null;
     this.stopBgmTimer();
+    const fadeMs = opts?.fadeMs ?? 0;
+    if (fadeMs > 0 && !this.muted && this.bgmAudio && !this.bgmAudio.paused) {
+      const prev = this.bgmAudio;
+      const prevGain = this.bgmFadeGain;
+      this.bgmAudio = null;
+      this.bgmFadeIn = null;
+      this.bgmFadeGain = 1;
+      this.enqueueFadeOut(prev, prevGain, fadeMs);
+      return;
+    }
+    this.stopFadeLoop();
+    this.bgmFadeIn = null;
+    this.bgmFadeGain = 1;
+    this.clearAllFadingOutBgms();
     if (this.bgmAudio) {
       this.bgmAudio.onerror = null;
+      this.bgmAudio.volume = 0;
       this.bgmAudio.pause();
     }
   }
@@ -429,9 +630,12 @@ class WuxiaAudioEngine {
           : [0, 2, 3, 4, 2, 1, 0, 3];
       const noteIdx = pattern[this.step % pattern.length] % scale.length;
       const freq = scale[noteIdx];
-      this.pluckNote(ctx, freq, track === 'battle' || track === 'boss' ? 0.25 : 0.48, 0.08 * this.bgmVolume);
-      if (this.step % 4 === 0) {
-        this.pluckNote(ctx, scale[0] * 0.5, 0.8, 0.05 * this.bgmVolume, 'triangle');
+      const effectiveBgm = this.bgmVolume * this.bgmFadeGain;
+      if (effectiveBgm > 0.001) {
+        this.pluckNote(ctx, freq, track === 'battle' || track === 'boss' ? 0.25 : 0.48, 0.08 * effectiveBgm);
+        if (this.step % 4 === 0) {
+          this.pluckNote(ctx, scale[0] * 0.5, 0.8, 0.05 * effectiveBgm, 'triangle');
+        }
       }
       this.step += 1;
     }, tempoMs);

@@ -209,7 +209,13 @@ export interface ModStoreState {
   removeSource: (sourceId: string) => void;
   updateSourceMeta: (
     sourceId: string,
-    patch: { name?: string; url?: string; description?: string }
+    patch: {
+      name?: string;
+      url?: string;
+      description?: string;
+      localPath?: string;
+      rawJson?: string;
+    }
   ) => Promise<{ ok: boolean; error?: string }>;
   exportSourcesJson: () => string;
   importSourcesJson: (rawJson: string) => Promise<{ ok: boolean; added: number; error?: string }>;
@@ -309,8 +315,21 @@ export const useModStore = create<ModStoreState>((set, get) => ({
 
   initSources: async (customMods) => {
     const persisted = await loadPersistedWorkspaceState();
-    const savedUserConfigs =
+    const rawSavedConfigs =
       persisted.userSources.length > 0 ? persisted.userSources : listModSources();
+    const isDemoPlaceholderSource = (cfg: ModSourceConfig): boolean =>
+      cfg.kind === 'inline-json' &&
+      Boolean(
+        cfg.rawJson?.includes('"sourceId": "community-demo-source"') ||
+          cfg.rawJson?.includes('https://example.com/mods/feihu/')
+      );
+    const savedUserConfigs = rawSavedConfigs.filter((cfg) => !isDemoPlaceholderSource(cfg));
+    if (savedUserConfigs.length !== rawSavedConfigs.length || persisted.userSources.length > 0) {
+      saveModSources(savedUserConfigs);
+      if (savedUserConfigs.length !== rawSavedConfigs.length) {
+        void savePersistedWorkspaceState({ userSources: savedUserConfigs });
+      }
+    }
     const userStates: ModSourceState[] = savedUserConfigs.map((cfg) => {
       if (cfg.kind === 'inline-json' && cfg.rawJson) {
         try {
@@ -1001,15 +1020,50 @@ export const useModStore = create<ModStoreState>((set, get) => ({
   updateSourceMeta: async (sourceId, patch) => {
     const target = get().sources.find((s) => s.config.id === sourceId);
     if (!target) return { ok: false, error: '数据源不存在' };
+
+    let parsedInlineMods: ModCatalogEntry[] | undefined;
+    if (patch.rawJson !== undefined && target.config.kind === 'inline-json') {
+      const trimmedJson = patch.rawJson.trim();
+      if (!trimmedJson) return { ok: false, error: 'JSON 内容不能为空' };
+      try {
+        const parsed = parseModSourcePayload(
+          JSON.parse(trimmedJson) as unknown,
+          undefined,
+          patch.name?.trim() || target.config.name
+        );
+        if (!parsed.ok) return { ok: false, error: parsed.error };
+        parsedInlineMods = parsed.catalog.mods;
+      } catch {
+        return { ok: false, error: 'JSON 解析失败，请检查语法' };
+      }
+    }
+
+    if (patch.url !== undefined && target.config.kind === 'remote') {
+      const cleanUrl = patch.url.trim();
+      if (!cleanUrl) return { ok: false, error: '请输入有效 URL' };
+    }
+
     set((s) => {
       const next = s.sources.map((st) =>
         st.config.id === sourceId
           ? {
               ...st,
+              ...(parsedInlineMods
+                ? {
+                    mods: parsedInlineMods,
+                    status: 'ready' as const,
+                    error: undefined,
+                    lastSyncedAt: new Date().toISOString(),
+                  }
+                : {}),
               config: {
                 ...st.config,
                 ...(patch.name !== undefined ? { name: patch.name.trim() || st.config.name } : {}),
                 ...(patch.url !== undefined ? { url: patch.url.trim() } : {}),
+                ...(patch.localPath !== undefined
+                  ? { localPath: patch.localPath.trim() || undefined }
+                  : {}),
+                ...(patch.rawJson !== undefined ? { rawJson: patch.rawJson.trim() } : {}),
                 ...(patch.description !== undefined
                   ? { description: patch.description.trim() }
                   : {}),
@@ -1021,6 +1075,8 @@ export const useModStore = create<ModStoreState>((set, get) => ({
       return { sources: next };
     });
     if (patch.url !== undefined && target.config.kind === 'remote') {
+      await get().refreshSource(sourceId);
+    } else if (patch.localPath !== undefined && target.config.kind === 'local-dir') {
       await get().refreshSource(sourceId);
     }
     return { ok: true };

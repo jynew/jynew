@@ -13,18 +13,18 @@
 }
 .talk-line {
   position: relative;
-  padding: clamp(16px, 2.7cqh, 45px) max(5cqw, var(--safe-r)) max(16px, var(--safe-b))
+  padding: clamp(16px, 2.4cqh, 34px) max(5cqw, var(--safe-r)) max(14px, var(--safe-b))
     max(5cqw, var(--safe-l));
-  min-height: 25cqh;
+  height: clamp(178px, 24.5cqh, 258px);
+  flex: none;
   display: flex;
   flex-direction: column;
-  gap: 0.5em;
+  gap: 0.45em;
   box-shadow: 0 -10px 35px #17130e34;
   background:
     linear-gradient(105deg, #f8f5edf9, #faf8f2d4),
     var(--ferry) center/cover;
   animation: ink-page 0.22s ease-out both;
-  max-height: 50cqh;
 }
 .talk-line h3 {
   font-size: clamp(20px, 1.9cqw, 40px);
@@ -53,11 +53,16 @@
   right: max(1cqw, var(--safe-r));
 }
 .talk-words {
-  font: 500 clamp(18px, 1.64cqw, 34px) / 1.75 var(--song);
-  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+  font: 500 clamp(18px, 1.56cqw, 30px) / 1.72 var(--song);
+  overflow: hidden;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   animation: ink-enter 0.18s ease-out;
+}
+.asking .talk-words {
+  overflow-y: auto;
 }
 .talk-next {
   display: flex;
@@ -271,7 +276,7 @@
 @container game (max-height: 550px) {
   .talk-line {
     padding-block: 10px max(6px, var(--safe-b));
-    min-height: 29cqh;
+    height: clamp(132px, 29cqh, 178px);
     gap: 3px;
   }
   .talk-words {

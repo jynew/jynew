@@ -48,6 +48,7 @@ import {
 import { subscribeEditorCommands } from '../../store/editorCommandBus';
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
+import { useEscapeKey } from '../common/useEscapeKey';
 import { TsCodeEditor, type TsCodeEditorHandle } from './TsCodeEditor';
 
 const TS_SNIPPETS: Array<{ label: string; code: string }> = [
@@ -244,16 +245,13 @@ export const ScriptEditor: React.FC = () => {
   useEffect(() => {
     if (!tabContextMenu) return;
     const close = () => setTabContextMenu(null);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close();
-    };
     window.addEventListener('pointerdown', close);
-    window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('pointerdown', close);
-      window.removeEventListener('keydown', onKey);
     };
   }, [tabContextMenu]);
+
+  useEscapeKey(() => setTabContextMenu(null), Boolean(tabContextMenu));
 
   // Build scene reference index for "按场景分组"
   const refsByKey = useMemo(() => {

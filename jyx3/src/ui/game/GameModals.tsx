@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -9,6 +9,8 @@ import {
   BookOpen,
   ChevronLeft,
 } from 'lucide-react';
+import { hasIllustratedDialoguePortrait } from '../../assets/jyx2Assets';
+import { paginateDialogueText, type DialoguePaginationOptions } from '../../core/ui/dialoguePagination';
 import { useGameStore } from '../../store/gameStore';
 import { renderRichWuxiaText, Confirm, Portrait, Vitals } from './Ink';
 import { KeyHint } from './controls/Controls';
@@ -19,83 +21,92 @@ import './overlays.css';
 export { TeamModal, BagModal, ShopModal, SelectRolePickerModal } from './Inventory';
 export type { BagEquipSelectProps, BagBattleItemSelectProps } from './Inventory';
 
-const TALK_PAGE_CHARS = 156;
-
-function paginateDialogueText(raw: string, maxChars = TALK_PAGE_CHARS): string[] {
-  if (!raw || raw.length <= maxChars) return [raw];
-  const pages: string[] = [];
-  let cursor = 0;
-  while (cursor < raw.length) {
-    let end = Math.min(raw.length, cursor + maxChars);
-    if (end < raw.length) {
-      // Avoid splitting inside <color=...>...</color> tag or mid-sentence
-      const lastOpenTag = raw.lastIndexOf('<color=', end);
-      const lastCloseTag = raw.lastIndexOf('</color>', end);
-      if (lastOpenTag > lastCloseTag) {
-        const tagEnd = raw.indexOf('</color>', lastOpenTag);
-        if (tagEnd >= 0 && tagEnd + 8 - cursor <= maxChars + 40) {
-          end = tagEnd + 8;
-        } else if (lastOpenTag > cursor + 20) {
-          end = lastOpenTag;
-        }
-      } else {
-        const punct = Math.max(
-          raw.lastIndexOf('。', end),
-          raw.lastIndexOf('！', end),
-          raw.lastIndexOf('？', end),
-          raw.lastIndexOf('\n', end)
-        );
-        if (punct > cursor + maxChars * 0.45) {
-          end = punct + 1;
-        }
-      }
-    }
-    pages.push(raw.slice(cursor, end));
-    cursor = end;
-  }
-  return pages.length > 0 ? pages : [raw];
-}
-
 export const DialogueModal: React.FC = () => {
   const { dialogue, activeMod } = useGameStore();
 
   const [pageIdx, setPageIdx] = useState(0);
+  const [portraitMissing, setPortraitMissing] = useState(false);
   const passage = useRef<HTMLDivElement>(null);
 
-  const pages =
-    dialogue && (dialogue.kind === 'talk' || dialogue.kind === 'message')
-      ? paginateDialogueText(dialogue.text)
-      : [''];
-  const activePageText = pages[Math.min(pageIdx, pages.length - 1)] ?? '';
+  const asking = Boolean(dialogue && (dialogue.kind === 'yesno' || dialogue.kind === 'choice'));
+  const speaker = dialogue && dialogue.kind !== 'message' ? dialogue : null;
+  const headPrefix = activeMod.jyx2Meta?.assetHeadPrefix ?? 'head';
+  const showPortrait = Boolean(
+    !portraitMissing &&
+      speaker?.portraitId != null &&
+      hasIllustratedDialoguePortrait(speaker.portraitId, headPrefix)
+  );
+
+  const [pageBudget, setPageBudget] = useState<DialoguePaginationOptions>(() => ({
+    maxColsPerLine: showPortrait ? 26 : 36,
+    maxLines: 2,
+    maxVisualChars: showPortrait ? 56 : 74,
+  }));
+
+  useLayoutEffect(() => {
+    const pane = passage.current;
+    if (!pane) return;
+    const measure = () => {
+      const style = getComputedStyle(pane);
+      const fontSize = Math.max(14, parseFloat(style.fontSize) || 20);
+      const lineHeight = Math.max(fontSize * 1.35, parseFloat(style.lineHeight) || fontSize * 1.7);
+      const width = pane.clientWidth;
+      const height = pane.clientHeight;
+      if (width <= 0 || height <= 0) return;
+
+      // Keep comfortable RPG line capacity (strictly fitting inside fixed height, never scrolling)
+      const measuredCols = Math.max(12, Math.floor((width * 0.92) / fontSize));
+      const measuredLines = Math.max(1, Math.min(3, Math.floor((height + 2) / lineHeight)));
+      const maxColsPerLine = Math.min(showPortrait ? 30 : 38, measuredCols);
+      const maxLines = measuredLines;
+      const maxVisualChars = Math.min(showPortrait ? 68 : 82, maxColsPerLine * maxLines);
+
+      setPageBudget((prev) =>
+        prev.maxColsPerLine === maxColsPerLine &&
+        prev.maxLines === maxLines &&
+        prev.maxVisualChars === maxVisualChars
+          ? prev
+          : { maxColsPerLine, maxLines, maxVisualChars }
+      );
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(pane);
+    return () => ro.disconnect();
+  }, [Boolean(dialogue), showPortrait, Boolean(speaker?.speakerName)]);
+
+  const pages = useMemo(
+    () =>
+      dialogue && (dialogue.kind === 'talk' || dialogue.kind === 'message')
+        ? paginateDialogueText(dialogue.text, pageBudget)
+        : [''],
+    [dialogue, pageBudget]
+  );
+  const clampedPageIdx = Math.min(pageIdx, Math.max(0, pages.length - 1));
+  const activePageText = pages[clampedPageIdx] ?? '';
 
   useEffect(() => {
     setPageIdx(0);
+    setPortraitMissing(false);
   }, [dialogue]);
 
   const handleAdvance = () => {
     if (!dialogue || (dialogue.kind !== 'talk' && dialogue.kind !== 'message')) return;
-    const pane = passage.current;
-    if (pane && pane.scrollHeight > pane.clientHeight + pane.scrollTop + 1) {
-      // A short landscape screen can fit fewer lines than a script page.
-      const line = parseFloat(getComputedStyle(pane).lineHeight);
-      pane.scrollTop += Math.max(line, Math.floor(pane.clientHeight / line) * line);
-      return;
-    }
-    if (pageIdx < pages.length - 1) {
-      setPageIdx((p) => p + 1);
+    if (clampedPageIdx < pages.length - 1) {
+      setPageIdx(clampedPageIdx + 1);
       return;
     }
     dialogue.resolve();
   };
 
   if (!dialogue) return null;
-  const asking = dialogue.kind === 'yesno' || dialogue.kind === 'choice';
-  const speaker = dialogue.kind === 'message' ? null : dialogue;
   const right =
     dialogue.kind === 'talk'
       ? dialogue.side === 'right'
       : speaker && (speaker.speakerId === activeMod.protagonistId || speaker.speakerId === '0');
-  const words = asking ? dialogue.prompt : activePageText;
+  const words =
+    dialogue.kind === 'yesno' || dialogue.kind === 'choice' ? dialogue.prompt : activePageText;
   const choices = dialogue.kind === 'choice' ? dialogue.options : ['是', '否'];
   return (
     <div
@@ -103,7 +114,7 @@ export const DialogueModal: React.FC = () => {
         'ink-talk ' +
         (right ? 'right ' : '') +
         (asking ? 'asking ' : '') +
-        (speaker?.portraitId != null ? 'with-face' : '')
+        (showPortrait ? 'with-face' : '')
       }
       data-game-scope={asking ? 'choice' : 'talk'}
       data-layer="65"
@@ -130,15 +141,20 @@ export const DialogueModal: React.FC = () => {
         </div>
       )}
       <section className="talk-line ink-paper">
-        {speaker?.portraitId != null && (
-          <Portrait large name={speaker.speakerName || ''} id={speaker.portraitId} />
+        {showPortrait && speaker?.portraitId != null && (
+          <Portrait
+            large
+            name={speaker.speakerName || ''}
+            id={speaker.portraitId}
+            onMissing={() => setPortraitMissing(true)}
+          />
         )}
         {speaker?.speakerName && <h3>{speaker.speakerName}</h3>}
         <div
           ref={passage}
           className="talk-words"
-          key={pageIdx + '-' + words}
-          data-scroll="detail"
+          key={clampedPageIdx + '-' + words}
+          data-scroll={asking ? 'detail' : undefined}
           aria-live="polite"
         >
           {renderRichWuxiaText(words)}
@@ -147,7 +163,7 @@ export const DialogueModal: React.FC = () => {
           <button data-default className="talk-next">
             {pages.length > 1 && (
               <span>
-                {pageIdx + 1} / {pages.length}
+                {clampedPageIdx + 1} / {pages.length}
               </span>
             )}
             <KeyHint keyName="Space" action="accept" />
@@ -204,9 +220,7 @@ export const SystemModal: React.FC<{
   return (
     <div className="ink-shade" data-game-scope="system" data-layer="55">
       <nav className="ink-paper ink-dialog system-menu">
-        <h2>
-          <span className="ink-seal">江湖</span>系统
-        </h2>
+        <h2>系统</h2>
         <button data-default onClick={() => setView('save')}>
           <Save />
           保存游戏

@@ -1,6 +1,7 @@
 import React from 'react';
 import { ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { useGameStore } from '../../store/gameStore';
+import { useEscapeKey } from '../common/useEscapeKey';
 
 /**
  * Security consent modal displayed before executing TypeScript MOD scripts
@@ -9,6 +10,7 @@ import { useGameStore } from '../../store/gameStore';
  */
 export const ModScriptTrustModal: React.FC = () => {
   const { pendingScriptTrust, resolveScriptTrust } = useGameStore();
+  useEscapeKey(() => resolveScriptTrust(false), Boolean(pendingScriptTrust));
   if (!pendingScriptTrust) return null;
 
   return (

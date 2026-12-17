@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Database,
   Download,
   ExternalLink,
   FolderOpen,
@@ -7,6 +8,7 @@ import {
   HardDrive,
   Layers,
   Loader2,
+  Lock,
   Play,
   Plus,
   RefreshCw,
@@ -21,8 +23,6 @@ import {
   X,
 } from 'lucide-react';
 import { getJyx2UiUrl, resolveImageAssetUrl } from '../../assets/jyx2Assets';
-import { validateMod } from '../../core/mod/validateMod';
-import type { ModPackage } from '../../core/schema/modSchema';
 import {
   canEditStoreMod,
   getModSourceOriginBadge,
@@ -42,6 +42,7 @@ import {
   getWorkshopDownloadPercent,
   getWorkshopItemStatusBadge,
   isPlayableWorkshopEntry,
+  JYX3_STEAM_STORE_URL,
   JYX3_STEAM_WORKSHOP_URL,
   STEAM_WORKSHOP_SORT_OPTIONS,
   STEAM_WORKSHOP_SOURCE_ID,
@@ -147,7 +148,6 @@ export const ModStoreHub: React.FC = () => {
     saves,
     audioMuted,
     toggleAudio,
-    saveCustomMod,
     removeCustomMod,
     launchModFromStore,
     setAppMode,
@@ -249,7 +249,6 @@ export const ModStoreHub: React.FC = () => {
     filter.withSavesOnly ||
     (scopeTab === 'workshop' && workshopSubscribedOnly);
 
-  const activeSourceCount = sources.filter((s) => s.config.enabled).length;
   const hasSourceError = sources.some(
     (s) => s.config.enabled && (s.status === 'error' || s.status === 'needs-permission')
   );
@@ -443,25 +442,6 @@ export const ModStoreHub: React.FC = () => {
     }
   };
 
-  const handleImportLocalMod = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const parsed = JSON.parse(await file.text()) as ModPackage;
-      const report = validateMod(parsed);
-      if (!report.valid) {
-        pushToast(`MOD 校验失败：${report.errors[0]?.message ?? '格式无效'}`, 'warn');
-        return;
-      }
-      await saveCustomMod(parsed);
-      pushToast(`已导入【${parsed.meta.name}】到本地工程工作区`, 'success');
-    } catch {
-      pushToast('JSON 解析失败', 'warn');
-    } finally {
-      e.target.value = '';
-    }
-  };
-
   const toggleSourceChip = (sourceId: string) => {
     setFilter((f) => ({
       ...f,
@@ -538,8 +518,13 @@ export const ModStoreHub: React.FC = () => {
     <div data-game-scope="store" className="ink-paper library">
       <header className="ink-head">
         <span className="ink-seal">开源</span>
-        <h1>群侠传，启动！ 2.0</h1>
-        <span>武侠社区</span>
+        <div className="library-brand">
+          <div className="library-brand-row">
+            <h1>群侠传，启动！ 2.0</h1>
+            <span className="library-brand-tag">武侠社区</span>
+          </div>
+          <p className="library-brand-tagline">开源+自由社区，一切均免费</p>
+        </div>
         <div className="ink-tools">
           <GitHubLink />
           {!isDesktopRuntime ? (
@@ -566,7 +551,16 @@ export const ModStoreHub: React.FC = () => {
           )}
           <button data-command="view" className="ink-back" onClick={() => setOpen('studio')}>
             <Wrench />
-            制作工具{hasSourceError && <i title="数据源异常或需要授权" />}
+            制作工具
+          </button>
+          <button
+            type="button"
+            data-testid="header-source-settings-btn"
+            className="ink-back"
+            onClick={() => setSourceModalMode('list')}
+          >
+            <Database />
+            数据源设置{hasSourceError && <i title="数据源异常或需要授权" />}
           </button>
           <button
             data-command="start"
@@ -590,7 +584,7 @@ export const ModStoreHub: React.FC = () => {
       <main className="library-main">
         <div className="library-toolbar">
           <div className="library-toolbar-left">
-            {isDesktopRuntime && steamWorkshopSource?.config.enabled && (
+            {(!isDesktopRuntime || steamWorkshopSource?.config.enabled) && (
               <div className="library-scope-tabs" role="tablist" aria-label="作品范围">
                 <button
                   type="button"
@@ -612,11 +606,26 @@ export const ModStoreHub: React.FC = () => {
                   type="button"
                   role="tab"
                   data-testid="scope-tab-workshop"
+                  data-unavailable={!isDesktopRuntime ? 'true' : undefined}
                   aria-selected={scopeTab === 'workshop'}
+                  title={
+                    isDesktopRuntime
+                      ? '查看 Steam 创意工坊作品'
+                      : '网页版不可用，需要 Steam 版本；点击查看并跳转 Steam 创意工坊'
+                  }
                   onClick={() => setScopeTab('workshop')}
                 >
                   <SteamIcon />
-                  创意工坊 <small>{workshopItems.length}</small>
+                  {isDesktopRuntime ? (
+                    <>
+                      创意工坊 <small>{workshopItems.length}</small>
+                    </>
+                  ) : (
+                    <>
+                      Steam 创意工坊
+                      <span className="library-tab-unavail">不可用</span>
+                    </>
+                  )}
                 </button>
               </div>
             )}
@@ -772,7 +781,63 @@ export const ModStoreHub: React.FC = () => {
           </div>
         )}
 
-        {visibleItems.length > 0 ? (
+        {!isDesktopRuntime && scopeTab === 'workshop' ? (
+          <section
+            className="library-steam-web-unavail"
+            data-testid="web-steam-workshop-panel"
+            aria-label="Steam 创意工坊（网页版不可用）"
+          >
+            <div className="library-steam-web-card">
+              <div className="library-steam-web-badge">
+                <Lock aria-hidden="true" />
+                网页版不可用 · 需要 Steam 版本
+              </div>
+              <h2 className="library-steam-web-title">
+                <SteamIcon />
+                Steam 创意工坊
+              </h2>
+              <p className="library-steam-web-desc">
+                当前为网页版，无法直连本地 Steam 客户端与创意工坊订阅目录。使用 Steam PC 桌面版可直接在游戏内浏览、一键订阅下载并游玩创意工坊 MOD；你也可以直接点击下方链接访问 Steam 创意工坊或前往 Steam 商店。
+              </p>
+              <a
+                href={JYX3_STEAM_WORKSHOP_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="library-steam-web-url"
+              >
+                <span>{JYX3_STEAM_WORKSHOP_URL}</span>
+                <ExternalLink aria-hidden="true" />
+              </a>
+              <div className="library-steam-web-actions">
+                <a
+                  href={JYX3_STEAM_WORKSHOP_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="ink-primary"
+                >
+                  <ExternalLink aria-hidden="true" />
+                  前往 Steam 创意工坊
+                </a>
+                <a
+                  href={JYX3_STEAM_STORE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="ink-btn"
+                >
+                  <SteamIcon />
+                  前往 Steam 商店（获取桌面版）
+                </a>
+                <button
+                  type="button"
+                  className="ink-back"
+                  onClick={() => setScopeTab('all')}
+                >
+                  返回全部作品
+                </button>
+              </div>
+            </div>
+          </section>
+        ) : visibleItems.length > 0 ? (
           <section
             className="library-grid ink-scroll"
             data-scroll=""
@@ -1092,6 +1157,20 @@ export const ModStoreHub: React.FC = () => {
                       <small>{s.mods.length}</small>
                     </button>
                   ))}
+                {!isDesktopRuntime && (
+                  <a
+                    href={JYX3_STEAM_WORKSHOP_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="ink-btn library-filter-steam-unavail"
+                    title="网页版不可用，需要 Steam 版本；点击前往 Steam 创意工坊"
+                  >
+                    <SteamIcon />
+                    Steam 创意工坊
+                    <small>不可用 · 需 Steam 版</small>
+                    <ExternalLink aria-hidden="true" />
+                  </a>
+                )}
                 <button
                   className="ink-back"
                   onClick={() => {
@@ -1123,41 +1202,10 @@ export const ModStoreHub: React.FC = () => {
       {open === 'studio' && (
         <StudioShowcaseModal
           activeProjectName={activeProject ? editorMod.meta.name : null}
-          activeSourceCount={activeSourceCount}
-          hasSourceError={hasSourceError}
-          currentItem={current}
-          canEditCurrent={Boolean(current && canEditStoreMod(current))}
-          canDeleteCurrent={Boolean(
-            current && (current.sourceKind === 'local' || current.sourceKind === 'local-dir')
-          )}
           onClose={() => setOpen(null)}
           onLaunchStudio={() => {
             setOpen(null);
-            if (activeProject) setAppMode('editor');
-            else setProjectModalState({ open: true, mode: 'open' });
-          }}
-          onCreateProject={() => {
-            setOpen(null);
-            setProjectModalState({ open: true, mode: 'create' });
-          }}
-          onOpenAssets={() => {
-            setOpen(null);
-            setAppMode('assets');
-          }}
-          onOpenSources={() => {
-            setOpen(null);
-            setSourceModalMode('list');
-          }}
-          onImportModFile={handleImportLocalMod}
-          onEditCurrent={() => {
-            if (!current) return;
-            setOpen(null);
-            void handleLaunch(current, 'editor');
-          }}
-          onDeleteCurrent={() => {
-            if (!current) return;
-            setOpen(null);
-            setPendingDeleteItem(current);
+            setAppMode('editor');
           }}
         />
       )}

@@ -44,6 +44,7 @@ import {
   type SceneGlbHierarchyNode,
   type SceneHierarchyNode,
 } from '../../../core/editor/sceneHierarchy';
+import { useEscapeKey } from '../../common/useEscapeKey';
 import type { ModPackage, PropKind, SceneDef } from '../../../core/schema/modSchema';
 import type { SelectedEditorTarget } from '../../../engine/core/types';
 
@@ -238,16 +239,16 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
       setContextMenu(null);
       setCreateMenuOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close();
-    };
     window.addEventListener('pointerdown', close);
-    window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('pointerdown', close);
-      window.removeEventListener('keydown', onKey);
     };
   }, [contextMenu, createMenuOpen]);
+
+  useEscapeKey(() => {
+    setContextMenu(null);
+    setCreateMenuOpen(false);
+  }, Boolean(contextMenu || createMenuOpen));
 
   const { tree: filteredTree, isFiltered, matchCount } = useMemo(
     () => filterSceneHierarchyTree(fullTree, query, typeFilter),

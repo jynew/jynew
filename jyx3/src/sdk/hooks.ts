@@ -10,6 +10,8 @@ import type {
   GridCoord,
   InventoryEntry,
   ItemDef,
+  LoadingScreenConfig,
+  LoadingScreenContext,
   MainHudExtraData,
   RoleInstance,
   RolePanelExtraData,
@@ -314,6 +316,7 @@ export interface CoreHookMap {
   'ui.getItemDescription': HookEntry<{ item: ItemDef; defaultText: string }, string>;
   'ui.getItemNameColor': HookEntry<{ item: ItemDef }, string | undefined>;
   'ui.getVersionBanner': HookEntry<Record<string, unknown>, VersionBannerExtension>;
+  'ui.getLoadingScreen': HookEntry<LoadingScreenContext, LoadingScreenConfig | null | undefined>;
   'ui.renderCustomPanel': HookEntry<
     {
       panelId: string;

@@ -40,6 +40,7 @@ import type {
   SelectedEditorTarget,
 } from '../../../engine/core/types';
 import type { EditorPlacementTool } from '../../../store/editorStore';
+import { useEscapeKey } from '../../common/useEscapeKey';
 import {
   parseDraggedAsset,
   type DraggedEditorAssetPayload,
@@ -215,16 +216,16 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
       setOpenMenu('none');
       onCloseContextMenu();
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onDown();
-    };
     window.addEventListener('pointerdown', onDown);
-    window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('pointerdown', onDown);
-      window.removeEventListener('keydown', onKey);
     };
   }, [openMenu, viewportContextMenu, onCloseContextMenu]);
+
+  useEscapeKey(() => {
+    setOpenMenu('none');
+    onCloseContextMenu();
+  }, openMenu !== 'none' || Boolean(viewportContextMenu));
 
   return (
     <div

@@ -44,49 +44,80 @@ export interface NativeMaterialOptions {
   isWorldMap?: boolean;
   enableOutlines?: boolean;
   viewTarget?: THREE.Vector3;
+  cutoutWeight?: { value: number };
   maxAnisotropy?: number;
   onShaderCreated?: (mat: THREE.Material, refs: NativeShaderUniformRef) => void;
 }
 
 export interface MaterialAnimationContext {
   viewTarget: THREE.Vector3;
+  cutoutWeight: { value: number };
   windMaterials: Array<{ uTime: { value: number }; uWindStrength: { value: number } }>;
   timeMaterials: Array<{ uTime: { value: number } }>;
   dissolveMaterials: Array<{ uPlayerPos: { value: THREE.Vector3 } }>;
   clear: () => void;
-  update: (elapsed: number, windStrength: number, playerPos?: THREE.Vector3) => void;
+  update: (
+    elapsed: number,
+    windStrength: number,
+    playerPos?: THREE.Vector3,
+    opts?: { occluded?: boolean; dt?: number }
+  ) => void;
 }
 
 export function createMaterialAnimationContext(): MaterialAnimationContext {
   const viewTarget = new THREE.Vector3(0, -999, 0);
+  const cutoutWeight = { value: 0 };
   const windMaterials: MaterialAnimationContext['windMaterials'] = [];
   const timeMaterials: MaterialAnimationContext['timeMaterials'] = [];
   const dissolveMaterials: MaterialAnimationContext['dissolveMaterials'] = [];
   return {
     viewTarget,
+    cutoutWeight,
     windMaterials,
     timeMaterials,
     dissolveMaterials,
     clear() {
       viewTarget.y = -999;
+      cutoutWeight.value = 0;
       windMaterials.length = 0;
       timeMaterials.length = 0;
       dissolveMaterials.length = 0;
     },
-    update(elapsed: number, windStrength: number, playerPos?: THREE.Vector3) {
-      if (playerPos) viewTarget.copy(playerPos);
-      else viewTarget.y = -999;
+    update(
+      elapsed: number,
+      windStrength: number,
+      playerPos?: THREE.Vector3,
+      opts?: { occluded?: boolean; dt?: number }
+    ) {
+      const occluded = Boolean(playerPos) && (opts?.occluded ?? true);
+      const dt = opts?.dt;
+      if (occluded && playerPos) {
+        viewTarget.copy(playerPos);
+        cutoutWeight.value = dt !== undefined ? Math.min(1, cutoutWeight.value + dt * 9.0) : 1;
+        for (const d of dissolveMaterials) {
+          d.uPlayerPos.value.copy(playerPos);
+        }
+      } else {
+        if (dt !== undefined && cutoutWeight.value > 0.001 && playerPos) {
+          viewTarget.copy(playerPos);
+          cutoutWeight.value = Math.max(0, cutoutWeight.value - dt * 8.5);
+        } else {
+          cutoutWeight.value = 0;
+        }
+        if (cutoutWeight.value <= 0.001) {
+          cutoutWeight.value = 0;
+          viewTarget.y = -999;
+          for (const d of dissolveMaterials) {
+            d.uPlayerPos.value.y = -999;
+          }
+        }
+      }
       for (const w of windMaterials) {
         w.uTime.value = elapsed;
         w.uWindStrength.value = windStrength;
       }
       for (const t of timeMaterials) {
         t.uTime.value = elapsed;
-      }
-      if (playerPos) {
-        for (const d of dissolveMaterials) {
-          d.uPlayerPos.value.copy(playerPos);
-        }
       }
     },
   };
@@ -201,41 +232,69 @@ export interface StylizedWuxiaOpts {
 }
 
 /**
- * Clear only the cone between the eye and the active actor. Compute the
- * perpendicular offset in the vertex stage. The varying is affine in world
- * space, including for instanced cards and the displaced wind vertices.
- * The depth pass still casts the full tree shadow.
+ * Clear a tight dithered window strictly IN FRONT of the active actor only when
+ * scene geometry actually occludes the actor's body capsule from the camera.
+ * Geometry behind or beside the actor is never cut. The depth pass still casts
+ * full shadows.
  */
-export function protectActorView(mat: THREE.Material, target: THREE.Vector3): void {
+export function protectActorView(
+  mat: THREE.Material,
+  target: THREE.Vector3,
+  cutoutWeight: { value: number } = { value: 1 }
+): void {
   const baseCompile = mat.onBeforeCompile;
   const key = mat.customProgramCacheKey();
-  mat.customProgramCacheKey = () => key + ':view';
+  mat.customProgramCacheKey = () => key + ':view2';
   mat.onBeforeCompile = (shader, renderer) => {
     baseCompile.call(mat, shader, renderer);
     shader.uniforms.uActorTarget = { value: target };
-    shader.vertexShader = 'uniform vec3 uActorTarget; varying vec4 vSight; varying float vHeight;\n' +
-      shader.vertexShader.replace('#include <logdepthbuf_vertex>', /* glsl */ `
+    shader.uniforms.uActorCutoutWeight = cutoutWeight;
+    shader.vertexShader =
+      'varying vec3 vActorRelCam;\n' +
+      shader.vertexShader.replace(
+        '#include <logdepthbuf_vertex>',
+        /* glsl */ `
         #include <logdepthbuf_vertex>
-        vec3 sight = uActorTarget + vec3(0., 0.95, 0.) - cameraPosition;
-        float t = dot(mvPosition.xyz, mat3(viewMatrix) * sight) / max(0.01, dot(sight, sight));
-        vec3 eye = mvPosition.xyz * mat3(viewMatrix);
-        vSight = vec4(eye - sight * t, t);
-        vHeight = eye.y + cameraPosition.y - uActorTarget.y;
-      `);
-    shader.fragmentShader = 'varying vec4 vSight; varying float vHeight;\n' + shader.fragmentShader.replace(
-      '#include <clipping_planes_fragment>', /* glsl */ `
+        vActorRelCam = mvPosition.xyz * mat3(viewMatrix);
+      `
+      );
+    shader.fragmentShader =
+      'uniform vec3 uActorTarget; uniform float uActorCutoutWeight; varying vec3 vActorRelCam;\n' +
+      shader.fragmentShader.replace(
+        '#include <clipping_planes_fragment>',
+        /* glsl */ `
       #include <clipping_planes_fragment>
-      if (vHeight > 0.28 && vSight.w > 0. && vSight.w < 0.997) {
-        // Keep benches and tabletops intact beside the player. Near the feet
-        // only trim pixels directly over the body. Open up for tall canopies.
-        float high = smoothstep(0.92, 3.12, vHeight);
-        float d = length(vSight.xyz) / max(0.45, vSight.w);
-        float keep = smoothstep(mix(0.36, 1.06, high), mix(0.74, 2.75, high), d);
-        keep = mix(1., keep, smoothstep(0.28, 0.63, vHeight) * (1. - smoothstep(0.969, 0.997, vSight.w)));
-        float threshold = fract(52.982 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711, 0.00584))));
-        if (keep <= threshold) discard;
+      if (uActorTarget.y > -500.0 && uActorCutoutWeight > 0.001) {
+        float fragDist = length(vActorRelCam);
+        if (fragDist > 0.35) {
+          vec3 rayDir = vActorRelCam / fragDist;
+          vec3 segA = uActorTarget + vec3(0.0, 0.18, 0.0) - cameraPosition;
+          float segH = 1.54;
+          float denom = max(0.0001, 1.0 - rayDir.y * rayDir.y);
+          float uSeg = clamp((dot(rayDir, segA) * rayDir.y - segA.y) / (segH * denom), 0.0, 1.0);
+          vec3 bodyPt = segA + vec3(0.0, uSeg * segH, 0.0);
+          float bodyDist = dot(bodyPt, rayDir);
+          if (bodyDist > 0.5 && fragDist < bodyDist - 0.25) {
+            float bodyHeight = vActorRelCam.y + cameraPosition.y - uActorTarget.y;
+            if (bodyHeight > 0.28) {
+              float perpDist = length(bodyPt - rayDir * bodyDist);
+              float high = smoothstep(1.3, 3.6, bodyHeight);
+              float innerR = mix(0.42, 0.78, high);
+              float outerR = mix(0.86, 1.50, high);
+              if (perpDist < outerR) {
+                float keep = smoothstep(innerR, outerR, perpDist);
+                float depthFade = 1.0 - smoothstep(bodyDist - 0.65, bodyDist - 0.25, fragDist);
+                float heightFade = smoothstep(0.28, 0.58, bodyHeight);
+                keep = mix(1.0, keep, depthFade * heightFade * uActorCutoutWeight);
+                float threshold = fract(52.982 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711, 0.00584))));
+                if (keep <= threshold) discard;
+              }
+            }
+          }
+        }
       }
-    `);
+    `
+      );
   };
 }
 
@@ -606,15 +665,18 @@ float jyxBayer4x4( vec2 p ) {
           /* glsl */ `
 #include <clipping_planes_fragment>
 if ( uPlayerPos.y > -500.0 ) {
-  vec3 jyxTargetPos = uPlayerPos + vec3( 0.0, 0.9, 0.0 );
-  vec3 jyxRay = jyxTargetPos - cameraPosition;
-  float jyxRayLen = length( jyxRay );
-  if ( jyxRayLen > 0.6 ) {
-    vec3 jyxDir = jyxRay / jyxRayLen;
-    vec3 jyxToFrag = vJyxDissolveWorldPos - cameraPosition;
-    float jyxProj = dot( jyxToFrag, jyxDir );
-    if ( jyxProj > 0.35 && jyxProj < jyxRayLen - 0.15 ) {
-      float jyxPerp = length( jyxToFrag - jyxDir * jyxProj );
+  vec3 jyxToFrag = vJyxDissolveWorldPos - cameraPosition;
+  float jyxFragDist = length( jyxToFrag );
+  if ( jyxFragDist > 0.35 ) {
+    vec3 jyxRayDir = jyxToFrag / jyxFragDist;
+    vec3 jyxSegA = uPlayerPos + vec3( 0.0, 0.18, 0.0 ) - cameraPosition;
+    float jyxSegH = 1.54;
+    float jyxDenom = max( 0.0001, 1.0 - jyxRayDir.y * jyxRayDir.y );
+    float jyxU = clamp( ( dot( jyxRayDir, jyxSegA ) * jyxRayDir.y - jyxSegA.y ) / ( jyxSegH * jyxDenom ), 0.0, 1.0 );
+    vec3 jyxBodyPt = jyxSegA + vec3( 0.0, jyxU * jyxSegH, 0.0 );
+    float jyxBodyDist = dot( jyxBodyPt, jyxRayDir );
+    if ( jyxBodyDist > 0.5 && jyxFragDist < jyxBodyDist - 0.25 ) {
+      float jyxPerp = length( jyxBodyPt - jyxRayDir * jyxBodyDist );
       if ( jyxPerp < uDissolveWorkDist ) {
         float jyxKeep = smoothstep( 0.0, uDissolveWorkDist, jyxPerp );
         jyxKeep = mix( 1.0 - uDissolveRatio, 1.0, jyxKeep );
@@ -1544,7 +1606,7 @@ export function applyNativeWuxiaMaterials(
       delete replacement.userData._sharedCachedMaterial;
       if (options.viewTarget && !(mesh as THREE.SkinnedMesh).isSkinnedMesh &&
           ['grass', 'leaf', 'billboard', 'mktoon', 'static', 'bigmap_items', 'scenesuf'].includes(kind)) {
-        protectActorView(replacement, options.viewTarget);
+        protectActorView(replacement, options.viewTarget, options.cutoutWeight);
       }
       if (foot) blendRockFooting(replacement, foot);
       if (!portrait) targetCache.set(rawMat, replacement);
@@ -1605,7 +1667,7 @@ export function applyNativeWuxiaMaterials(
     const surfaces = Array.isArray(t.mesh.material) ? t.mesh.material : [t.mesh.material];
     mat.userData.isCharacterOutline = defaultShader === 'character' ||
       surfaces.some(m => m.userData.jyx2Converted === 'character');
-    if (options.viewTarget && !isSkinned) protectActorView(mat, options.viewTarget);
+    if (options.viewTarget && !isSkinned) protectActorView(mat, options.viewTarget, options.cutoutWeight);
     const outObj = isSkinned
       ? new THREE.SkinnedMesh(t.mesh.geometry, mat)
       : new THREE.Mesh(t.mesh.geometry, mat);

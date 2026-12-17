@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Trash2, ArrowLeft, ScrollText, Dice5, BookOpen, Feather } from 'lucide-react';
 import { Back, KeyHint } from './controls/Controls';
 import { GameSettings } from './GameSettings';
+import { GameLoadingScreen } from './GameLoadingScreen';
 import { SaveSheet } from './SaveSheet';
 import { GitHubLink, Sheet, Meter, Portrait, sampleId } from './Ink';
 import './title.css';
@@ -174,12 +175,6 @@ export const TitleScreen: React.FC = () => {
     setRolledRole(rollProtagonistStats(protDef, name, Math.random, useJyx2Roller, modExtensionRuntime));
     setSubView('stats');
   };
-  if (loadingMod)
-    return (
-      <div className="ink-paper ink-loading" data-game-scope="loading">
-        <span className="ink-seal">启程</span>载入中…
-      </div>
-    );
   return (
     <div
       className="ink-title ink-paper"
@@ -206,8 +201,7 @@ export const TitleScreen: React.FC = () => {
             <h1>{activeMod.meta.name}</h1>
           )}
           <div className="title-motto">
-            {sample ? '借躯追魂　七日破局' : activeMod.meta.author || '江湖行'}
-            <span className="ink-seal">{sample ? '渡城' : '江湖'}</span>
+            {sample ? '借躯追魂　七日破局' : activeMod.meta.author || activeMod.meta.name}
           </div>
         </div>
         <nav className="title-menu" data-scroll="">
@@ -473,6 +467,13 @@ export const TitleScreen: React.FC = () => {
         />
       )}
       <CustomModPanelModal />
+      <GameLoadingScreen
+        visible={loadingMod}
+        mod={activeMod}
+        kind="mod"
+        hooks={modExtensionRuntime}
+        transitionKey={`mod:${activeMod.meta.id}`}
+      />
     </div>
   );
 };

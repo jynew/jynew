@@ -1,15 +1,17 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AUDIO_SETTINGS_STORAGE_KEY,
   audioEngine,
+  DEFAULT_BGM_CROSSFADE_MS,
   isBuiltinMusicUrl,
   loadSavedAudioSettings,
   resolveBuiltinMusicUrl,
   resolveModMusicPrefix,
 } from '../../assets/audioEngine';
+import { hasIllustratedDialoguePortrait } from '../../assets/jyx2Assets';
 
 function fileMd5Prefix(filePath: string): string {
   const buf = fs.readFileSync(filePath);
@@ -277,5 +279,134 @@ describe('Per-MOD audio bank isolation (JYX2 vs SAMPLE vs Roguelike)', () => {
       (globalThis as Record<string, unknown>).window = prevWindow;
       (globalThis as Record<string, unknown>).Audio = prevAudio;
     }
+  });
+
+  it('crossfades smoothly between BGM tracks instead of hard-cutting and handles mute/rapid switches', () => {
+    vi.useFakeTimers();
+    const created: MockAudio[] = [];
+
+    class MockAudio {
+      public src = '';
+      public loop = false;
+      public volume = 1;
+      public paused = true;
+      public onerror: (() => void) | null = null;
+      constructor() {
+        created.push(this);
+      }
+      getAttribute(attr: string) {
+        return attr === 'src' ? this.src : null;
+      }
+      play() {
+        this.paused = false;
+        return Promise.resolve();
+      }
+      pause() {
+        this.paused = true;
+      }
+    }
+
+    (globalThis as Record<string, unknown>).window = {
+      location: { search: '' },
+      clearInterval: globalThis.clearInterval,
+      setInterval: globalThis.setInterval,
+    };
+    (globalThis as Record<string, unknown>).Audio = MockAudio;
+
+    try {
+      audioEngine.setMuted(false, { persist: false });
+      audioEngine.setBgmVolume(0.5, { persist: false });
+      audioEngine.setMusicPrefix('musics');
+
+      // 1. Start track 16 and let initial fade-in complete
+      audioEngine.playBgm('16');
+      expect(created.length).toBe(1);
+      const trackA = created[0];
+      expect(trackA.paused).toBe(false);
+      expect(trackA.volume).toBe(0);
+
+      vi.advanceTimersByTime(600);
+      expect(trackA.volume).toBeCloseTo(0.5, 3);
+
+      // 2. Switch to track 19 -> trackA fades out smoothly while trackB fades in from 0
+      audioEngine.playBgm('19');
+      expect(created.length).toBe(2);
+      const trackB = created[1];
+      expect(trackA.paused).toBe(false); // NOT hard-cut!
+      expect(trackB.paused).toBe(false);
+      expect(trackB.volume).toBe(0);
+
+      // Mid-crossfade (~50%): both tracks audible at equal-power levels
+      vi.advanceTimersByTime(DEFAULT_BGM_CROSSFADE_MS / 2);
+      expect(trackA.paused).toBe(false);
+      expect(trackA.volume).toBeGreaterThan(0.15);
+      expect(trackA.volume).toBeLessThan(0.45);
+      expect(trackB.volume).toBeGreaterThan(0.15);
+      expect(trackB.volume).toBeLessThan(0.45);
+
+      // Finish crossfade: trackA paused at volume 0, trackB steady at 0.5
+      vi.advanceTimersByTime(DEFAULT_BGM_CROSSFADE_MS);
+      expect(trackA.paused).toBe(true);
+      expect(trackA.volume).toBe(0);
+      expect(trackB.paused).toBe(false);
+      expect(trackB.volume).toBeCloseTo(0.5, 3);
+
+      // 3. Rapid double switch (19 -> 22 -> 0) and immediate mute stops ALL decks
+      audioEngine.playBgm('22');
+      vi.advanceTimersByTime(200);
+      audioEngine.playBgm('0');
+      expect(created.length).toBe(4);
+      const trackC = created[2];
+      const trackD = created[3];
+      expect(trackB.paused).toBe(false);
+      expect(trackC.paused).toBe(false);
+      expect(trackD.paused).toBe(false);
+
+      audioEngine.setMuted(true, { persist: false });
+      expect(trackB.paused).toBe(true);
+      expect(trackC.paused).toBe(true);
+      expect(trackD.paused).toBe(true);
+      expect(trackD.volume).toBe(0);
+    } finally {
+      audioEngine.stopBgm();
+      vi.useRealTimers();
+    }
+  });
+
+  it('hides 3D model-snapshot portraits in dialogue while keeping real illustrated portraits', () => {
+    // JYX2 default head bank: 0..75, 109, 111, 112 are hand-drawn bust portraits
+    expect(hasIllustratedDialoguePortrait('0', 'head')).toBe(true);
+    expect(hasIllustratedDialoguePortrait('59', 'head')).toBe(true);
+    expect(hasIllustratedDialoguePortrait('75', 'head')).toBe(true);
+    expect(hasIllustratedDialoguePortrait('109', 'head')).toBe(true);
+    expect(hasIllustratedDialoguePortrait('111', 'head')).toBe(true);
+    expect(hasIllustratedDialoguePortrait('112', 'head')).toBe(true);
+
+    // JYX2 model snapshots & tiny sprites (e.g. 85 泰山弟子, 105 道士, 106 店小二, 114 红星)
+    expect(hasIllustratedDialoguePortrait('76', 'head')).toBe(false);
+    expect(hasIllustratedDialoguePortrait('85', 'head')).toBe(false);
+    expect(hasIllustratedDialoguePortrait('98', 'head')).toBe(false);
+    expect(hasIllustratedDialoguePortrait('106', 'head')).toBe(false);
+    expect(hasIllustratedDialoguePortrait('110', 'head')).toBe(false);
+    expect(hasIllustratedDialoguePortrait('113', 'head')).toBe(false);
+    expect(hasIllustratedDialoguePortrait('114', 'head')).toBe(false);
+
+    // Sample-head bank: illustrated portraits allowed, 3D model snapshots filtered out
+    expect(hasIllustratedDialoguePortrait('0', 'sample-head')).toBe(true);
+    expect(hasIllustratedDialoguePortrait('110', 'sample-head')).toBe(true);
+    expect(hasIllustratedDialoguePortrait('1120', 'sample-head')).toBe(true);
+    expect(hasIllustratedDialoguePortrait('150', 'sample-head')).toBe(false);
+    expect(hasIllustratedDialoguePortrait('1110', 'sample-head')).toBe(false);
+    expect(hasIllustratedDialoguePortrait('1170', 'sample-head')).toBe(false);
+    expect(hasIllustratedDialoguePortrait('1180', 'sample-head')).toBe(false);
+    expect(hasIllustratedDialoguePortrait('1190', 'sample-head')).toBe(false);
+    expect(hasIllustratedDialoguePortrait('1195', 'sample-head')).toBe(false);
+
+    // Custom MOD asset URLs remain enabled; empty / procedural fallback keys are excluded
+    expect(hasIllustratedDialoguePortrait('assets/portraits/custom.png', 'head')).toBe(true);
+    expect(hasIllustratedDialoguePortrait('/custom/hero.webp', 'head')).toBe(true);
+    expect(hasIllustratedDialoguePortrait('hero_azure', 'head')).toBe(false);
+    expect(hasIllustratedDialoguePortrait('', 'head')).toBe(false);
+    expect(hasIllustratedDialoguePortrait(undefined, 'head')).toBe(false);
   });
 });

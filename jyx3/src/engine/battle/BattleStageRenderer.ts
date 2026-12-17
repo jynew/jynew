@@ -36,6 +36,7 @@ import { resolveEffectiveWeaponCode } from '../../core/battle/jyx2WeaponTypes';
 import {
   applyNativeWuxiaMaterials,
   applySceneQuality,
+  checkActorOccludedFromCamera,
   createGhostDepthMaterial,
   createGhostShadowMaterial,
   createMaterialAnimationContext,
@@ -265,6 +266,9 @@ export class BattleStageRenderer {
   private readonly backdropGroup = new THREE.Group();
   private readonly vfx: MartialArtsVfxEngine;
   private readonly backdropMatAnims = createMaterialAnimationContext();
+  private readonly lastOccCamPos = new THREE.Vector3(Infinity, Infinity, Infinity);
+  private readonly lastOccActorPos = new THREE.Vector3(Infinity, Infinity, Infinity);
+  private actorOccluded = false;
 
   // Pick proxies cover the whole board, even while the overlay is hidden.
   private tiles = new Map<string, THREE.Mesh>();
@@ -560,6 +564,7 @@ export class BattleStageRenderer {
       applyNativeWuxiaMaterials(bRoot, {
         defaultShader: 'static',
         viewTarget: this.backdropMatAnims.viewTarget,
+        cutoutWeight: this.backdropMatAnims.cutoutWeight,
         terrainSplat: meta?.terrainSplat,
         terrainMesh,
         maxAnisotropy: this.maxAnisotropy,
@@ -1455,7 +1460,25 @@ export class BattleStageRenderer {
     }
 
     this.vfx.update(dt, this.cameraRig.camera);
-    this.backdropMatAnims.update(elapsed, wind, activeEntry?.rig.group.position);
+    const activePos = activeEntry?.rig.group.position;
+    if (activePos) {
+      const camPos = this.cameraRig.camera.position;
+      if (
+        camPos.distanceToSquared(this.lastOccCamPos) > 0.0016 ||
+        activePos.distanceToSquared(this.lastOccActorPos) > 0.0016
+      ) {
+        this.lastOccCamPos.copy(camPos);
+        this.lastOccActorPos.copy(activePos);
+        this.actorOccluded = checkActorOccludedFromCamera(camPos, activePos, this.backdropGroup);
+      }
+      this.backdropMatAnims.update(elapsed, wind, activePos, {
+        occluded: this.actorOccluded,
+        dt,
+      });
+    } else {
+      this.actorOccluded = false;
+      this.backdropMatAnims.update(elapsed, wind, undefined, { occluded: false, dt });
+    }
   }
 
   private sampleFloor(x: number, refY: number, z: number): number | null {
@@ -1485,6 +1508,9 @@ export class BattleStageRenderer {
 
   private clearBackdrop(): void {
     this.backdropMatAnims.clear();
+    this.actorOccluded = false;
+    this.lastOccCamPos.set(Infinity, Infinity, Infinity);
+    this.lastOccActorPos.set(Infinity, Infinity, Infinity);
     this.water.clear();
     while (this.backdropGroup.children.length > 0) {
       const c = this.backdropGroup.children[0];

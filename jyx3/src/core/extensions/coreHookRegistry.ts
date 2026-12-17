@@ -66,6 +66,7 @@ const HOOK_KEY_MAP: Record<CoreHookName, true> = {
   'ui.getMainHudExtra': true,
   'ui.getShopConfig': true,
   'ui.getVersionBanner': true,
+  'ui.getLoadingScreen': true,
   'ui.renderCustomPanel': true,
 };
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
@@ -36,6 +36,7 @@ import {
 import { decodeTextBytes } from '../../../core/editor/zipArchive';
 import type { CustomTableDef, ModPackage } from '../../../core/schema/modSchema';
 import { downloadBlobFile, downloadJsonFile } from '../../../platform/storage';
+import { useEscapeKey } from '../../common/useEscapeKey';
 
 // ============================================================================
 // Single-Table CSV Import Modal
@@ -64,13 +65,7 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
   const [preview, setPreview] = useState<ParsedTableImportPreview | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEscapeKey(onClose);
 
   const parseFile = async (file: File) => {
     setReadError(null);
@@ -464,13 +459,7 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
   const stats = useMemo(() => getProjectConfigTablesStats(mod), [mod]);
   const customTables = mod.customTables ?? [];
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEscapeKey(onClose);
 
   const handleExportZip = () => {
     const zipBytes = exportAllConfigTablesToZip(mod);

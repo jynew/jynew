@@ -261,7 +261,7 @@ function Aim({ tactics: t, extra }: { tactics: Tactics; extra: BattleHudExtraDat
           disabled={!p.canCommit}
           onClick={() => t.confirm()}
         >
-          <KeyHint keyName="Enter" action="accept" />
+          <KeyHint keyName="Space / Enter" action="accept" />
           {move
             ? '移至此处'
             : o.skill
@@ -316,7 +316,7 @@ function Summary() {
           onClick={resolve}
         >
           确定
-          <KeyHint keyName="Enter" action="accept" />
+          <KeyHint keyName="Space / Enter" action="accept" />
         </button>
       </section>
     </div>

@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
-  BATTLE_ORBIT_PITCH_SENSITIVITY,
   BATTLE_ORBIT_YAW_SENSITIVITY,
   CameraRig,
   EXPLORE_ORBIT_YAW_SENSITIVITY,
@@ -156,7 +155,7 @@ describe('CameraRig 1:1 JYX2 behavior', () => {
 
     rig.orbitDrag('battle', 100, 50);
     expect(rig.yaw).toBeCloseTo(battleYaw0 - 100 * BATTLE_ORBIT_YAW_SENSITIVITY, 4);
-    expect(rig.elevation).toBeCloseTo(battlePitch0 + 50 * BATTLE_ORBIT_PITCH_SENSITIVITY, 4);
+    expect(rig.elevation).toBeCloseTo(battlePitch0, 6);
     expect(cam.position.distanceTo(battlePos0)).toBeGreaterThan(1.0);
   });
 

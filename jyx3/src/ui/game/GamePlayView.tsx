@@ -1,10 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Hammer,
-  Map as MapIcon,
-  Users,
   Backpack,
-  Menu,
   Compass,
   MapPin,
   Ship,
@@ -31,6 +28,7 @@ import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { BattleHUD } from './BattleHUD';
 import { CustomModPanelModal } from './CustomModPanelModal';
+import { GameLoadingScreen } from './GameLoadingScreen';
 import {
   BagModal,
   BattleSelectRoleModal,
@@ -54,6 +52,74 @@ interface FloatingPopup {
 }
 
 type EventItemTarget = { kind: 'npc' | 'chest' | 'portal'; id: string };
+
+const WuxiaScrollMapIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 20 20"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.5"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <rect x="2.2" y="4.2" width="2.4" height="11.6" rx="1" />
+    <rect x="15.4" y="4.2" width="2.4" height="11.6" rx="1" />
+    <path d="M4.6 5.6h10.8M4.6 14.4h10.8" />
+    <path d="M6.4 12.2l2.3-3.4 2.1 2.4 1.3-1.7 1.6 2.7" />
+  </svg>
+);
+
+const WuxiaSwordIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 20 20"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.5"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M16.8 3.2L15.6 7l-6.3 6.3-2.6-2.6L13 4.4l3.8-1.2z" />
+    <path d="M9.7 10.3L14.6 5.4" />
+    <path d="M5.3 9.7l5 5" />
+    <path d="M6.5 13.5l-2.1 2.1" />
+    <circle cx="3.5" cy="16.5" r="1.15" />
+  </svg>
+);
+
+const WuxiaPouchIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 20 20"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.5"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M7.2 3.2l1.2 2.6h3.2l1.2-2.6" />
+    <path d="M6.6 6.8h6.8" />
+    <path d="M7.2 6.8C4.8 8.3 3.9 11.1 4.5 13.9c.5 2 2.4 3 5.5 3s5-1 5.5-3c.6-2.8-.3-5.6-2.7-7.1" />
+    <path d="M10 9.6l1.7 1.7-1.7 1.7-1.7-1.7z" />
+  </svg>
+);
+
+const WuxiaSealMenuIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 20 20"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.5"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M6 2.8h8l3.2 3.2v8L14 17.2H6L2.8 14V6L6 2.8z" />
+    <path d="M10 6.4l3.6 3.6-3.6 3.6L6.4 10 10 6.4z" />
+    <path d="M10 2.8v2.2M10 15v2.2M2.8 10h2.2M15 10h2.2" />
+  </svg>
+);
 
 export const GamePlayView: React.FC = () => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -312,6 +378,12 @@ export const GamePlayView: React.FC = () => {
   const leftHanded = useControls((s) => s.prefs.leftHanded);
   const [browse, setBrowse] = useState(false);
   const [battleDialog, setBattleDialog] = useState(false);
+  const [sceneBanner, setSceneBanner] = useState<{
+    key: string;
+    title: string;
+  } | null>(null);
+  const lastAnnouncedSceneKeyRef = useRef<string | null>(null);
+  const sceneBannerSeqRef = useRef(0);
   const padMoved = useRef(false);
   const touchInput = useRef({ x: 0, y: 0 });
   const canExplore =
@@ -338,6 +410,39 @@ export const GamePlayView: React.FC = () => {
   useEffect(() => {
     if (!battle) setBattleDialog(false);
   }, [!!battle]);
+
+  const leadNameForScene = runtime?.party[0]?.name || '小虾米';
+  const resolvedSceneTitle = currentScene
+    ? currentScene.id === '70' || currentScene.name === '小虾米居'
+      ? `${leadNameForScene}居`
+      : currentScene.name
+    : '';
+
+  useEffect(() => {
+    if (battle || showLoadingCurtain || screenDark || !currentScene || !currentSceneKey) {
+      if (battle || showLoadingCurtain) {
+        setSceneBanner(null);
+      }
+      return;
+    }
+    if (currentScene.isWorldMap) {
+      lastAnnouncedSceneKeyRef.current = currentSceneKey;
+      setSceneBanner(null);
+      return;
+    }
+    if (lastAnnouncedSceneKeyRef.current === currentSceneKey) return;
+    lastAnnouncedSceneKeyRef.current = currentSceneKey;
+    const seq = ++sceneBannerSeqRef.current;
+    const bannerKey = `${currentSceneKey}:${seq}`;
+    setSceneBanner({
+      key: bannerKey,
+      title: resolvedSceneTitle,
+    });
+    const timer = window.setTimeout(() => {
+      setSceneBanner((prev) => (prev?.key === bannerKey ? null : prev));
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [battle, showLoadingCurtain, screenDark, currentScene, currentSceneKey, resolvedSceneTitle]);
   usePadAxes((pad, dt) => {
     const renderer = rendererRef.current;
     if (!renderer) return;
@@ -786,22 +891,27 @@ export const GamePlayView: React.FC = () => {
       {/* Three.js Canvas */}
       <div ref={containerRef} className="h-full w-full" />
 
-      {/* 1:1 LoadingPanelCanvas solid opaque black curtain: instant cover on load start, clean fade-out once GPU & textures are ready */}
-      <div
-        data-game-scope={showLoadingCurtain ? 'loading' : undefined}
-        data-layer="110"
-        aria-hidden={!showLoadingCurtain}
-        className={`game-curtain fixed inset-0 z-[60] flex items-center justify-center bg-black ${
-          showLoadingCurtain
-            ? 'pointer-events-auto opacity-100 transition-none'
-            : 'pointer-events-none opacity-0 transition-opacity duration-200'
-        }`}
-      >
-        <div className="curtain-word">
-          <span className="ink-seal">江湖</span>
-          载入中…
-        </div>
-      </div>
+      {/* Poster-first loading curtain, programmatically customizable by MODs via `ui.getLoadingScreen` */}
+      <GameLoadingScreen
+        visible={showLoadingCurtain}
+        mod={activeMod}
+        kind={battle ? 'battle' : 'scene'}
+        sceneId={battle ? battleSceneForCurtain?.id ?? currentScene.id : currentScene.id}
+        sceneName={
+          battle
+            ? battleSceneForCurtain?.name ?? resolvedSceneTitle
+            : resolvedSceneTitle
+        }
+        battleId={battle?.battleId}
+        battleName={battleDefForCurtain?.name}
+        runtime={runtime as unknown as Record<string, unknown>}
+        hooks={modExtensionRuntime}
+        transitionKey={
+          battle
+            ? currentBattleSessionKey ?? undefined
+            : currentSceneKey ?? undefined
+        }
+      />
 
       {/* ScreenVignette & DarkScence */}
       {screenVignette && (
@@ -891,6 +1001,22 @@ export const GamePlayView: React.FC = () => {
         ))}
       </div>
 
+      {sceneBanner && !battle && !showLoadingCurtain && (
+        <div
+          key={sceneBanner.key}
+          className="world-scene-banner"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="world-scene-banner-inner">
+            <span className="world-scene-ornament" aria-hidden="true" />
+            <h1 className="world-scene-title">{sceneBanner.title}</h1>
+            <span className="world-scene-ornament is-right" aria-hidden="true" />
+          </div>
+          <span className="world-scene-rule" aria-hidden="true" />
+        </div>
+      )}
+
       {canExplore && (
         <section
           className={'world-hud ' + (leftHanded ? 'mirror ' : '') + (browse ? 'browse' : '')}
@@ -911,33 +1037,27 @@ export const GamePlayView: React.FC = () => {
                 </div>
               </div>
             )}
-            <h1 key={currentScene.id} className="world-place">
-              <span className="ink-seal">江湖</span>
-              {currentScene.id === '70' || currentScene.name === '小虾米居'
-                ? lead?.name + '居'
-                : currentScene.name}
-            </h1>
-            <nav className="world-nav">
+            <nav className="world-nav" aria-label="江湖菜单">
               {currentScene.isWorldMap && (
                 <button data-key="m" onClick={() => setModal('map')}>
-                  <MapIcon />
-                  地图
+                  <WuxiaScrollMapIcon />
+                  <span className="world-nav-label">地图</span>
                   <KeyHint keyName="M" action="view" />
                 </button>
               )}
               <button data-default data-key="c" onClick={() => setModal('team')}>
-                <Users />
-                侠客
+                <WuxiaSwordIcon />
+                <span className="world-nav-label">侠客</span>
                 <KeyHint keyName="C" action="info" />
               </button>
               <button data-key="b" onClick={() => setModal('bag')}>
-                <Backpack />
-                背包
+                <WuxiaPouchIcon />
+                <span className="world-nav-label">背包</span>
                 <KeyHint keyName="B" action="next" />
               </button>
               <button onClick={() => setModal('system')}>
-                <Menu />
-                系统
+                <WuxiaSealMenuIcon />
+                <span className="world-nav-label">系统</span>
                 <KeyHint keyName="Esc" action="start" />
               </button>
             </nav>

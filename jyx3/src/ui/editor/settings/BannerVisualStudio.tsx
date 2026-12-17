@@ -31,6 +31,7 @@ import {
 } from '../../../platform/localWorkspace';
 import { useEditorStore } from '../../../store/editorStore';
 import { useGameStore } from '../../../store/gameStore';
+import { useEscapeKey } from '../../common/useEscapeKey';
 import { AudioAssetField, ImageAssetField } from '../AssetPreviewWidgets';
 import { FieldLabel, SettingsCard } from './SettingsWidgets';
 
@@ -145,13 +146,7 @@ const FullscreenImageLightbox: React.FC<{
   const [checker, setChecker] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEscapeKey(onClose);
 
   const ratioInfo = dims ? formatAspectRatioInfo(dims.w, dims.h) : null;
 

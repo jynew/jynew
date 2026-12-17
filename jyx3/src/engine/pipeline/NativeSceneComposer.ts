@@ -479,6 +479,7 @@ export async function composeNativeScene(
     applyNativeWuxiaMaterials(glbRoot, {
       defaultShader: 'static',
       viewTarget: opts.isEditor ? undefined : matAnims.viewTarget,
+      cutoutWeight: opts.isEditor ? undefined : matAnims.cutoutWeight,
       terrainSplat: meta?.terrainSplat,
       terrainMesh,
       waterSystem,
@@ -663,13 +664,18 @@ export async function buildScenePropObject(
   kind: Parameters<typeof createPropMesh>[0],
   colorTint?: string,
   gltfUrl?: string,
-  opts?: { onError?: (err: unknown) => void; viewTarget?: THREE.Vector3 }
+  opts?: {
+    onError?: (err: unknown) => void;
+    viewTarget?: THREE.Vector3;
+    cutoutWeight?: { value: number };
+  }
 ): Promise<THREE.Object3D> {
   if (gltfUrl) {
     try {
       const asset = await loadNativeModelAsset(gltfUrl);
       applyNativeWuxiaMaterials(asset.root, {
         viewTarget: opts?.viewTarget,
+        cutoutWeight: opts?.cutoutWeight,
         defaultShader: 'static',
         enableOutlines: false,
       });
@@ -695,5 +701,5 @@ export async function buildScenePropObject(
       // Fallback to WuxiaPrefab below
     }
   }
-  return createPropMesh(kind, colorTint, opts?.viewTarget);
+  return createPropMesh(kind, colorTint, opts?.viewTarget, opts?.cutoutWeight);
 }

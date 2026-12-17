@@ -836,8 +836,24 @@ export class CharacterController {
       this.bigMapIdleTimer = 0;
       this.playingBigMapIdle = false;
       const pace = travel / Math.max(0.0001, dt * speed);
-      this.gltfHandle?.setLocomotion?.(sprinting, pace, angleDiff);
-      if (this.fallbackRig) poseFigure(this.fallbackRig, elapsed, dt, sprinting ? 14 : 11);
+      if (sceneDef.isWorldMap) {
+        // On BigMap the avatar is scaled down (0.7) while moving much faster (>=12 m/s);
+        // keep ground speed intact and accelerate the run cycle proportionally to avoid foot skating.
+        const refSceneSprint = 7.8 * 1.42;
+        const effectiveGroundSpeed = speed / Math.max(0.4, this.scale);
+        const worldMapStrideBoost = THREE.MathUtils.clamp(
+          effectiveGroundSpeed / refSceneSprint,
+          1.25,
+          1.95
+        );
+        this.gltfHandle?.setLocomotion?.(true, pace * worldMapStrideBoost, angleDiff);
+        if (this.fallbackRig) {
+          poseFigure(this.fallbackRig, elapsed, dt, (sprinting ? 14 : 11) * worldMapStrideBoost);
+        }
+      } else {
+        this.gltfHandle?.setLocomotion?.(sprinting, Math.min(pace, 1.12), angleDiff);
+        if (this.fallbackRig) poseFigure(this.fallbackRig, elapsed, dt, sprinting ? 14 : 11);
+      }
     } else {
       if (sceneDef.isWorldMap && !this.cutsceneAnim && !this.playingBigMapIdle && this.gltfHandle) {
         this.bigMapIdleTimer += dt;

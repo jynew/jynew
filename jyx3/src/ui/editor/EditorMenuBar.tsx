@@ -12,6 +12,7 @@ import { dispatchEditorCommand } from '../../store/editorCommandBus';
 import { editorLog } from '../../store/editorConsoleStore';
 import { useEditorStore, type EditorTab } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
+import { useEscapeKey } from '../common/useEscapeKey';
 import { EditorAboutModal } from './EditorAboutModal';
 
 interface MenuItemSpec {
@@ -33,11 +34,14 @@ interface TopMenuSpec {
 interface EditorMenuBarProps {
   projectBadgeText: string;
   onOpenProjectModal: (mode: 'open' | 'create') => void;
+  onNewBlankProject: () => void;
   onSave: () => void;
   onReloadFromDisk: () => void;
   canReloadFromDisk: boolean;
   onOpenLocalProjectDir: () => void;
   canOpenLocalProjectDir: boolean;
+  onRequestDeleteCurrentProject: () => void;
+  canDeleteCurrentProject: boolean;
   onOpenProjectTablesModal: (tab: 'export' | 'import') => void;
   onTriggerImportJson: () => void;
   onExportJson: () => void;
@@ -74,11 +78,14 @@ const SCENE_PANELS_MENU: Array<{ id: ScenePanelId; label: string }> = [
 export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
   projectBadgeText,
   onOpenProjectModal,
+  onNewBlankProject,
   onSave,
   onReloadFromDisk,
   canReloadFromDisk,
   onOpenLocalProjectDir,
   canOpenLocalProjectDir,
+  onRequestDeleteCurrentProject,
+  canDeleteCurrentProject,
   onOpenProjectTablesModal,
   onTriggerImportJson,
   onExportJson,
@@ -124,25 +131,14 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
   useEffect(() => {
     if (!openMenuId) return;
     const onDown = () => setOpenMenuId(null);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenMenuId(null);
-    };
     window.addEventListener('pointerdown', onDown);
-    window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('pointerdown', onDown);
-      window.removeEventListener('keydown', onKey);
     };
   }, [openMenuId]);
 
-  useEffect(() => {
-    if (!helpOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setHelpOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [helpOpen]);
+  useEscapeKey(() => setOpenMenuId(null), Boolean(openMenuId));
+  useEscapeKey(() => setHelpOpen(false), helpOpen);
 
   const ensureSceneAndRun = (fn: () => void) => {
     if (activeTab !== 'scene') {
@@ -203,11 +199,18 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
       label: '文件',
       items: [
         { label: '新建本地 MOD 工程...', onClick: () => onOpenProjectModal('create') },
+        { label: '新建空白工程（空工程草稿）', onClick: onNewBlankProject },
         { label: '打开 / 管理工程...', onClick: () => onOpenProjectModal('open') },
         {
           label: '打开本地工程目录',
           disabled: !canOpenLocalProjectDir,
           onClick: onOpenLocalProjectDir,
+        },
+        {
+          label: '删除当前本地工程...',
+          danger: true,
+          disabled: !canDeleteCurrentProject,
+          onClick: onRequestDeleteCurrentProject,
         },
         { type: 'separator' },
         {
@@ -675,6 +678,8 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
       {/* Unity Shortcuts & Controls Help Modal */}
       {helpOpen && (
         <div
+          role="dialog"
+          aria-modal="true"
           className="fixed inset-0 z-[120] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
           onClick={() => setHelpOpen(false)}
         >

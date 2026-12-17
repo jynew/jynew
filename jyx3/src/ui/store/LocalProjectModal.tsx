@@ -36,6 +36,7 @@ import {
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { collectEnabledStoreMods, useModStore } from '../../store/modStore';
+import { useEscapeKey } from '../common/useEscapeKey';
 
 export interface CloneSourcePayload {
   item?: ResolvedStoreModItem;
@@ -67,6 +68,10 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
     runtimeKind: 'browser',
   });
   const [busy, setBusy] = useState(false);
+
+  useEscapeKey(() => {
+    if (!busy) onClose();
+  });
 
   const sourceMeta = useMemo(() => {
     if (cloneSource?.item) {
@@ -373,8 +378,20 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
   };
 
   return (
-    <div role="dialog" data-game-scope="project" data-layer="50" className="library-admin fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-amber-500/35 bg-[#12141b] shadow-2xl">
+    <div
+      role="dialog"
+      aria-modal="true"
+      data-game-scope="project"
+      data-layer="50"
+      onClick={() => {
+        if (!busy) onClose();
+      }}
+      className="library-admin fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4 backdrop-blur-sm"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-amber-500/35 bg-[#12141b] shadow-2xl"
+      >
         <div className="flex items-center justify-between border-b border-stone-800 bg-[#171a23] px-5 py-3.5">
           <div className="flex items-center gap-2">
             {tab === 'clone' ? (

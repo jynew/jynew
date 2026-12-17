@@ -430,7 +430,7 @@ export class CameraRig {
   public orbitDrag(
     mode: 'explore' | 'battle',
     dx: number,
-    dy: number,
+    _dy: number,
     immediate = true
   ): void {
     if (mode === 'explore') {
@@ -447,11 +447,8 @@ export class CameraRig {
         this.applyExploreFromAnchor();
       }
     } else if (mode === 'battle') {
+      // Battle camera only orbits horizontally; elevation angle stays locked to battle framing
       this.battleYaw -= dx * BATTLE_ORBIT_YAW_SENSITIVITY;
-      this.battlePitch = Math.max(
-        0.42,
-        Math.min(1.18, this.battlePitch + dy * BATTLE_ORBIT_PITCH_SENSITIVITY)
-      );
       this.applyBattleTransform();
     }
   }

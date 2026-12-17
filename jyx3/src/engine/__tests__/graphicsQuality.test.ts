@@ -3,7 +3,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { disposeObjectSubtree, markSharedModelSubtree, retainSceneTextures } from '../core/AssetCache';
 import { capPixelRatioToMaxResolution } from '../core/EngineCore';
 import { GRAPHICS_LEVELS, GRAPHICS_PROFILES, recommendedQuality } from '../core/graphicsQuality';
-import { applyNativeWuxiaMaterials, applySceneQuality, createMaterialAnimationContext } from '../pipeline/NativeMaterialSystem';
+import {
+  applyNativeWuxiaMaterials,
+  applySceneQuality,
+  checkActorOccludedFromCamera,
+  createMaterialAnimationContext,
+} from '../pipeline/NativeMaterialSystem';
 import { addLandscapeDetails } from '../pipeline/LandscapeDetails';
 import { buildShoreField } from '../pipeline/Shoreline';
 import { terrainGrid } from '../pipeline/TerrainGrid';
@@ -114,6 +119,71 @@ describe('visual settings', () => {
     expect(mesh.material.alphaToCoverage).toBe(false);
     ctx.clear();
     expect(ctx.viewTarget.y).toBeLessThan(-500);
+  });
+
+  it('only enables scene cutout when geometry actually occludes the actor from the camera', () => {
+    const camPos = new THREE.Vector3(0, 8, 7);
+    const actorPos = new THREE.Vector3(0, 0, 0);
+    const root = new THREE.Group();
+
+    // 1. Stone wall strictly BEHIND the actor (like standing in front of an indoor wall) -> NOT occluded
+    const backWall = new THREE.Mesh(
+      new THREE.BoxGeometry(6, 3.2, 0.4),
+      new THREE.MeshLambertMaterial()
+    );
+    backWall.position.set(0, 1.6, -0.8);
+    root.add(backWall);
+
+    // 2. Side wall beside the actor -> NOT occluded
+    const sideWall = new THREE.Mesh(
+      new THREE.BoxGeometry(0.4, 3.2, 4),
+      new THREE.MeshLambertMaterial()
+    );
+    sideWall.position.set(2.5, 1.6, 2.0);
+    root.add(sideWall);
+
+    // 3. Floor plane under the actor -> NOT occluded
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(12, 12).rotateX(-Math.PI / 2),
+      new THREE.MeshLambertMaterial()
+    );
+    floor.position.set(0, 0, 0);
+    root.add(floor);
+    root.updateMatrixWorld(true);
+
+    expect(checkActorOccludedFromCamera(camPos, actorPos, root)).toBe(false);
+
+    // Material animation context keeps cutout disabled when occluded=false
+    const ctx = createMaterialAnimationContext();
+    ctx.update(0, 1, actorPos, { occluded: false, dt: 0.016 });
+    expect(ctx.cutoutWeight.value).toBe(0);
+    expect(ctx.viewTarget.y).toBeLessThan(-500);
+
+    // 4. Add a wall strictly BETWEEN camera and actor -> occluded = true!
+    const frontWall = new THREE.Mesh(
+      new THREE.BoxGeometry(4, 3.2, 0.4),
+      new THREE.MeshLambertMaterial()
+    );
+    frontWall.position.set(0, 1.6, 1.8);
+    root.add(frontWall);
+    root.updateMatrixWorld(true);
+
+    expect(checkActorOccludedFromCamera(camPos, actorPos, root)).toBe(true);
+
+    // Smoothly ramps cutoutWeight up while occluded, then smoothly back to 0 when clear
+    ctx.update(0.1, 1, actorPos, { occluded: true, dt: 0.05 });
+    expect(ctx.cutoutWeight.value).toBeGreaterThan(0);
+    expect(ctx.viewTarget.x).toBe(0);
+    expect(ctx.viewTarget.y).toBe(0);
+
+    ctx.update(0.3, 1, actorPos, { occluded: true, dt: 0.2 });
+    expect(ctx.cutoutWeight.value).toBe(1);
+
+    ctx.update(0.6, 1, actorPos, { occluded: false, dt: 0.25 });
+    expect(ctx.cutoutWeight.value).toBe(0);
+    expect(ctx.viewTarget.y).toBeLessThan(-500);
+
+    disposeObjectSubtree(root);
   });
 });
 
