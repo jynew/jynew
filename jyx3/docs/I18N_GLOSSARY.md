@@ -74,8 +74,11 @@ Hanyu Pinyin in `en` (胡斐 = Hu Fei, 乔峰 = Qiao Feng).
 ## 5. Wording rules for docs & store copy (enforced)
 
 - Do not describe the project as "下一代 / 新一代 / 次世代 / 차세대 /
-  Next-Generation / Next-Gen". Describe what it *is* (e.g. "Web-First
-  open-source 3D Wuxia RPG engine").
+  Next-Generation / Next-Gen", and do not lead with "Web 优先 / Web-First".
+- Position the product as a **Wuxia RPG content platform with a built-in
+  editor**: zh-CN 武侠 RPG 内容平台（带编辑器）, zh-TW 武俠 RPG 內容平台（附編輯器）,
+  en *Wuxia RPG content platform with a built-in editor*, ja エディタ内蔵の武侠RPG
+  コンテンツプラットフォーム, ko 편집기를 내장한 무협 RPG 콘텐츠 플랫폼.
 - READMEs present the product by its brand name only (《群侠传，启动！》 /
   **Wuxia GO!** and the localized forms above). Do not expose the internal
   codename "JYX3" there; refer to the workspace by its path (`jyx3/`) when needed.

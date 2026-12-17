@@ -1,8 +1,8 @@
 **English** · [简体中文](./README.zh-CN.md) · [繁體中文](./README.zh-TW.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md)
 
-# Wuxia GO! · Web / Three.js 3D Wuxia RPG Engine & XiaStart STUDIO
+# Wuxia GO! · Wuxia RPG Content Platform & XiaStart STUDIO Editor
 
-**`jyx3/`** is the **sole active workspace** of `jynew` — a Web-first 3D Wuxia Tactical RPG engine and WYSIWYG MOD workbench built with **Three.js + React 19 + TypeScript 5 + Tauri v2 (Rust)**. It delivers a 1:1 recreation of the archived `jyx2` experience (*Heroes of Jin Yong 3D Remake*, *Echoes of Ducheng*, and *Endless Wuxia Roguelike DEMO*) in browsers and lightweight native clients, engineered for both human developers and AI agents.
+**`jyx3/`** is the **sole active workspace** of `jynew` — a Wuxia RPG content platform with a built-in WYSIWYG editor, built with **Three.js + React 19 + TypeScript 5 + Tauri v2 (Rust)**. It delivers a 1:1 recreation of the archived `jyx2` experience (*Heroes of Jin Yong 3D Remake*, *Echoes of Ducheng*, and *Endless Wuxia Roguelike DEMO*) in browsers and lightweight native clients, engineered for both human developers and AI agents.
 
 ## Core Highlights
 

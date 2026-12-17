@@ -1,8 +1,8 @@
 [English](./README.md) · [简体中文](./README.zh-CN.md) · [繁體中文](./README.zh-TW.md) · [日本語](./README.ja.md) · **한국어**
 
-# 《군협전, 기동!》 · Web / Three.js 3D 무협 RPG 엔진 및 XiaStart STUDIO
+# 《군협전, 기동!》 · 무협 RPG 콘텐츠 플랫폼 및 XiaStart STUDIO 편집기
 
-**`jyx3/`** 는 `jynew` 프로젝트의 **유일한 활성 워크스페이스**로, **Three.js + React 19 + TypeScript 5 + Tauri v2 (Rust)** 기반의 웹 우선 3D 무협 전술 RPG 엔진 및 WYSIWYG MOD 제작 스위트입니다. 동결 아카이브된 `jyx2` 의 모든 경험을 브라우저와 경량 네이티브 앱에서 1:1 재현합니다.
+**`jyx3/`** 는 `jynew` 프로젝트의 **유일한 활성 워크스페이스**로, **Three.js + React 19 + TypeScript 5 + Tauri v2 (Rust)** 기반의 WYSIWYG 편집기를 내장한 무협 RPG 콘텐츠 플랫폼입니다. 동결 아카이브된 `jyx2` 의 모든 경험을 브라우저와 경량 네이티브 앱에서 1:1 재현합니다.
 
 ## 핵심 특징
 
