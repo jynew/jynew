@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { type MaterialAnimationContext, patchStylizedWuxiaLambert, protectActorView } from './NativeMaterialSystem';
 import { terrainGrid } from './TerrainGrid';
 
-type Shape = 'sprig' | 'tuft' | 'litter' | 'petal';
+type Shape = 'sprig' | 'tuft' | 'litter' | 'petal' | 'shoot';
 type Placement = { position: THREE.Vector3; color: THREE.Color; scale: number };
 const green = /^(Tree_(01|08_2|09_3|10_2|13_2|14_1|17)|Bamboo_Leaf_01)$/i;
 const autumn = /^Tree_(09_4|20_2)$/i;
@@ -42,7 +42,8 @@ function foliageGeometry(shape: Shape): THREE.BufferGeometry {
   const pos: number[] = [], colors: number[] = [], index: number[] = [];
   const tuft = shape === 'tuft', litter = shape === 'litter';
   const falling = shape === 'petal';
-  const n = falling ? 1 : tuft ? 9 : litter ? 3 : 6;
+  const blade = tuft || shape === 'shoot';
+  const n = falling ? 1 : tuft ? 8 : litter ? 3 : 6;
   for (let i = 0; i < n; ++i) {
     const a = 2.4 * i + Math.sin(18 * i) * 0.32;
     const c = Math.cos(a), s = Math.sin(a);
@@ -50,17 +51,24 @@ function foliageGeometry(shape: Shape): THREE.BufferGeometry {
     const start = pos.length / 3;
     const vertex = (r: number, y: number, offset: number, shade: number) => {
       pos.push(r * c - offset * s, y, r * s + offset * c);
-      colors.push(shade * (tuft ? 0.28 + y * 1.12 : 1), shade, shade * (tuft ? 1.25 - y : 1));
+      colors.push(shade * (blade ? .56 + y * 1.19 : 1), shade, shade * (blade ? 1.21 - y : 1));
     };
-    if (tuft) {
-      const reach = 0.22 + 0.49 * t;
-      const height = 0.77 - 0.38 * t;
-      const w = 0.024 + 0.014 * t;
-      vertex(reach * 0.38, -0.06, -w, 0.13);
-      vertex(reach * 0.38, -0.06, w, 0.18);
-      vertex(reach * 0.52, height * 0.78, -w * 0.75, 0.72);
-      vertex(reach * 0.52, height * 0.78, w * 0.75, 0.43);
-      vertex(reach, height, 0.055, 1.48);
+    if (shape === 'shoot') {
+      // One tapered triangle per short blade, darker along its ground contact.
+      const r = .065 + .19 * t;
+      vertex(r, -.11, -.078, .16);
+      vertex(r, -.11, .078, .32);
+      vertex(.36 + .57 * t, .82 - t * .48, .22, 1.84 + .26 * t);
+      index.push(start, start + 1, start + 2);
+    } else if (tuft) {
+      const reach = .24 + .44 * t;
+      const height = .66 - .38 * t;
+      const w = .028 + .018 * t;
+      vertex(reach * .14, -.045, -w, .29);
+      vertex(reach * .14, -.045, w, .42);
+      vertex(reach * .54, height * .66, -w * .65, 1.05);
+      vertex(reach * .54, height * .66, w * .65, .63);
+      vertex(reach, height, .077, 1.88);
       index.push(start, start + 1, start + 2, start + 1, start + 3, start + 2, start + 2, start + 3, start + 4);
     } else {
       const h = falling ? 0.012 : litter ? 0.009 : 0.085 * (0.8 - t);
@@ -86,6 +94,52 @@ function foliageGeometry(shape: Shape): THREE.BufferGeometry {
   return geo;
 }
 
+interface Meadow {
+  control: THREE.Texture;
+  gate?: THREE.Vector4;
+}
+
+/** Pass the terrain UVs through the world-space origins of the grass instances.
+ * The splat map stays on the GPU, and the ends of paths stay clear. */
+function meadowMaterial(
+  terrain: THREE.Mesh,
+  grid: NonNullable<ReturnType<typeof terrainGrid>>,
+  meadow: Meadow,
+  anims: MaterialAnimationContext,
+) {
+  const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, vertexColors: true });
+  patchStylizedWuxiaLambert(mat, {
+    wrap: .35, normalLift: .8, windSway: true,
+    onUniforms({ uTime, uWindStrength }) {
+      if (uTime && uWindStrength) anims.windMaterials.push({ uTime, uWindStrength });
+    },
+  });
+  const uv = terrain.geometry.getAttribute('uv');
+  const last = grid.side - 1;
+  const uvAt = (i: number) => new THREE.Vector2(uv.getX(i), uv.getY(i));
+  const origin = uvAt(0);
+  const step = (i: number, span: number) => uvAt(i).sub(origin).divideScalar(span);
+  const x = step(last, grid.dx * last), z = step(grid.side * last, grid.dz * last);
+  origin.addScaledVector(x, -grid.x0).addScaledVector(z, -grid.z0);
+  const worldToUv = new THREE.Matrix3().set(x.x, z.x, origin.x, x.y, z.y, origin.y, 0, 0, 1);
+  const compile = mat.onBeforeCompile, key = mat.customProgramCacheKey();
+  mat.customProgramCacheKey = () => key + ':meadow';
+  mat.onBeforeCompile = (shader, renderer) => {
+    compile.call(mat, shader, renderer);
+    shader.uniforms.uMeadow = { value: meadow.control };
+    shader.uniforms.uMeadowUv = { value: worldToUv };
+    shader.vertexShader = 'uniform sampler2D uMeadow; uniform mat3 uMeadowUv;\n' +
+      shader.vertexShader.replace('#include <begin_vertex>', /* glsl */ `
+      #include <begin_vertex>
+      vec2 foot = (modelMatrix * instanceMatrix)[3].xz;
+      vec2 meadowUv = (uMeadowUv * vec3(foot, 1.)).xy;
+      float amount = textureLod(uMeadow, meadowUv, 0.).r;
+      transformed *= smoothstep(.47, .94, amount);
+      `);
+  };
+  return mat;
+}
+
 /** Grow details only on known, authored plants. Dynamic, hidden and editable
  * objects never get a detached copy. No extra scene assets or collision mesh. */
 export function addLandscapeDetails(
@@ -97,6 +151,9 @@ export function addLandscapeDetails(
 ): void {
   source.updateWorldMatrix(true, true);
   const grid = terrain && terrainGrid(terrain);
+  const meadow: Meadow | undefined = terrain && !Array.isArray(terrain.material)
+    && terrain.geometry.hasAttribute('uv') ? terrain.material.userData.meadow : undefined;
+  const plots = new Map<string, THREE.Vector3>();
   const cells = new Map<string, { shape: Shape; items: Placement[] }>();
   let seed = 7247, count = 0;
   const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
@@ -114,6 +171,11 @@ export function addLandscapeDetails(
         obj instanceof THREE.SkinnedMesh || protectedNodes.has(obj) || count >= 7600 ||
         Array.isArray(obj.material) || obj.userData.isJyx2Outline || obj.userData.isShadowsOnly) return;
     const name = obj.material.name;
+    if (meadow && /^(?:Grass_|Flowers?_)/i.test(name)) {
+      pivot.setFromMatrixPosition(obj.matrixWorld);
+      const key = Math.floor(pivot.x / 3) + ':' + Math.floor(pivot.z / 3);
+      if (!plots.has(key)) plots.set(key, pivot.clone());
+    }
     const grass = /^Grass_(01|t_04)$/i.test(name);
     const gold = autumn.test(name), pink = blossom.test(name);
     if (!grass && !gold && !pink && !green.test(name)) return;
@@ -135,7 +197,7 @@ export function addLandscapeDetails(
         const y = grid.sample(x, z);
         if (y === null || Math.abs(y - pivot.y) > 1.1) continue;
         const p = new THREE.Vector3(x, y + (grass ? -0.015 : 0.021), z);
-        const shade = grass ? new THREE.Color(0x2d7853).lerp(new THREE.Color(0x9fc477), random())
+        const shade = grass ? new THREE.Color(0x4a9556).lerp(new THREE.Color(0xabca68), random())
           : new THREE.Color(gold ? 0xfbbb32 : 0xffabac);
         if (!grass && i % 2 === 0) {
           // Only release petals under real golden or flowering trees.
@@ -168,6 +230,33 @@ export function addLandscapeDetails(
     }
   });
 
+  // Scatter small groups around existing ground cover. Keep the extra
+  // foliage below ankle height and out of the path painted at the exit.
+  let shoots: THREE.MeshLambertMaterial | undefined;
+  if (terrain && grid && meadow && plots.size) {
+    const gate = meadow.gate;
+    const light = new THREE.Color(0xb8d978), dark = new THREE.Color(0x51883e);
+    const maxShoots = 3400;
+    let budget = maxShoots;
+    for (const center of plots.values()) {
+      if (!budget) break;
+      for (let i = 0; budget > 0 && i < 8; ++i) {
+        const theta = random() * Math.PI * 2, d = Math.sqrt(random()) * 3.4;
+        const cx = center.x + Math.cos(theta) * d, cz = center.z + Math.sin(theta) * d;
+        const tint = dark.clone().lerp(light, random());
+        for (let j = 0; budget > 0 && j < 3; ++j) {
+          const x = cx + random() * .71, z = cz + random() * .71;
+          const y = grid.sample(x, z);
+          if (y === null || Math.abs(y - center.y) > .77) continue;
+          if (gate && Math.abs((x - gate.x) * gate.z + (z - gate.y) * gate.w) < 11.7 &&
+              Math.abs((x - gate.x) * gate.w - (z - gate.y) * gate.z) < 1.95) continue;
+          place('shoot', new THREE.Vector3(x, y, z), tint, .111 + random() * .161);
+          budget--;
+        }
+      }
+    }
+    if (budget < maxShoots) shoots = meadowMaterial(terrain, grid, meadow, anims);
+  }
   if (!cells.size) return;
   const shapes = new Map<Shape, THREE.BufferGeometry>();
   const material = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, vertexColors: true });
@@ -183,12 +272,13 @@ export function addLandscapeDetails(
   for (const { shape, items } of cells.values()) {
     if (!shapes.has(shape)) shapes.set(shape, foliageGeometry(shape));
     const falling = shape === 'petal';
-    const mat = falling ? flutter ??= petalMaterial(anims) : material;
+    const mat = falling ? flutter ??= petalMaterial(anims) :
+      shape === 'shoot' && shoots ? shoots : material;
     const mesh = new THREE.InstancedMesh(shapes.get(shape), mat, items.length);
     mesh.name = 'Landscape_' + shape;
     mesh.userData.isLandscapeDetail = true;
     mesh.raycast = () => {};
-    mesh.receiveShadow = shape === 'tuft' || shape === 'litter';
+    mesh.receiveShadow = shape === 'tuft' || shape === 'litter' || shape === 'shoot';
     // A deterministic shuffle keeps the same distribution at every detail level.
     for (let i = 0; i < items.length; i++) {
       const j = i + Math.floor(random() * (items.length - i));

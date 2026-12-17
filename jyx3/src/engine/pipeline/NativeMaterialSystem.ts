@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import { blendRockFooting, rockFloor } from './RockFooting';
 import { addCharacterInk, characterInkProfile } from '../character/CharacterInk';
 import { loadCachedTexture } from '../core/AssetCache';
 import type { GraphicsQuality, Jyx2TerrainSplatMeta } from '../core/types';
 import { GRAPHICS_PROFILES } from '../core/graphicsQuality';
+import { getGroundDetail } from './GroundDetail';
 import { getBrushTile, paintedGrass, paintedGround, paintedLeaves } from './PaintedSurfaces';
 import { createNativeWaterMaterial, NativeWaterSystem } from './NativeWaterSystem';
 
@@ -37,6 +39,7 @@ export interface NativeShaderUniformRef {
 export interface NativeMaterialOptions {
   defaultShader?: Jyx2ShaderKind;
   terrainSplat?: Jyx2TerrainSplatMeta | null;
+  terrainMesh?: THREE.Mesh | null;
   waterSystem?: NativeWaterSystem;
   isWorldMap?: boolean;
   enableOutlines?: boolean;
@@ -380,6 +383,13 @@ varying vec3 vJyxDissolveWorldPos;
 
     if (surface && surface !== 'character') {
       shader.uniforms.uBrush = { value: getBrushTile() };
+      if (surface === 'terrain') {
+        shader.uniforms.uGroundDetail = { value: getGroundDetail() };
+        // The native splat pass and any editable overlay can supply grass weights.
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <map_fragment>', 'float jyxGrassCover = -1.;\n#include <map_fragment>'
+        );
+      }
       const canopy = surface === 'canopy';
       const varying = `varying vec3 vJyxPaintPos; ${canopy ? 'varying float vJyxHeight;' : ''}`;
       shader.vertexShader = `${varying}\n` + shader.vertexShader.replace(
@@ -398,7 +408,7 @@ ${canopy ? `
 `
       );
       const pigment = canopy ? paintedLeaves : surface === 'terrain'
-        ? `diffuseColor.rgb = paintGround(diffuseColor.rgb, vJyxPaintPos.xz * ${opts.worldScale ? '0.50' : '1.0'});`
+        ? `diffuseColor.rgb = paintGround(diffuseColor.rgb, vJyxPaintPos.xz * ${opts.worldScale ? '0.50' : '1.0'}, jyxGrassCover);`
         : /* glsl */ `
   vec3 stone = diffuseColor.rgb;
   // Cool coloured tiles and lift dark carved wood without bleaching the plaster.
@@ -1057,11 +1067,15 @@ export function applyNativeWuxiaMaterials(
     }
 
     const srcList = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    // Hide invisible Unity obstacle/trigger Cubes exported with empty m_Materials: [] ('DefaultJyx2Mat')
+    // Unity leaves trigger cubes unpainted and strips the second material
+    // from the desert's bare trees. The exporter fills both with a solid
+    // placeholder. Confirm the bark sibling before hiding the leaf cards.
     if (
-      srcList.length === 1 &&
-      srcList[0]?.name === 'DefaultJyx2Mat' &&
-      /^cube(\s*\(\d+\))?$/i.test((mesh.name || '').trim())
+      srcList.length === 1 && srcList[0]?.name === 'DefaultJyx2Mat' &&
+      (/^cube(\s*\(\d+\))?$/i.test(mesh.name.trim()) ||
+        (/^Tree_06/i.test(mesh.parent?.name ?? '') && mesh.parent?.children.some(
+          child => child instanceof THREE.Mesh && child.material.name === 'Tree_06_Bark'
+        )))
     ) {
       mesh.visible = false;
       mesh.castShadow = false;
@@ -1110,6 +1124,8 @@ export function applyNativeWuxiaMaterials(
       if (!rawMat) continue;
 
       const kind = classifyShaderFromMaterial(rawMat, defaultShader);
+      const foot = options.terrainMesh && (kind === 'static' || kind === 'mktoon')
+        ? rockFloor(options.terrainMesh, rawMat.name) : undefined;
       const isExitSlab =
         kind === 'lightbeam' &&
         (/exitlight/i.test(mesh.name || '') ||
@@ -1145,9 +1161,14 @@ export function applyNativeWuxiaMaterials(
       }
 
       const ud = rawMat.userData || {};
+      if (foot) {
+        // A solid shadow or outline would put the hard-edged apron back.
+        meshCastShadow = false;
+        mesh.renderOrder = -1;
+      }
       const rawOw = Number(ud.outlineWidth ?? 0);
       if (
-        enableOutlines &&
+        enableOutlines && !foot &&
         // Ink on the many thin twigs produces a black net at the game camera distance.
         !/^(tree_|bamboo_|bush_)/i.test(rawMat.name) &&
         !bestOutline &&
@@ -1448,6 +1469,7 @@ export function applyNativeWuxiaMaterials(
           ['grass', 'leaf', 'billboard', 'mktoon', 'static', 'bigmap_items', 'scenesuf'].includes(kind)) {
         protectActorView(replacement, options.viewTarget);
       }
+      if (foot) blendRockFooting(replacement, foot);
       if (!portrait) targetCache.set(rawMat, replacement);
       if (!disposedSrc.has(rawMat) && !rawMat.userData?._sharedCachedMaterial) {
         disposedSrc.add(rawMat);

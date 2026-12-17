@@ -43,20 +43,42 @@ export function getBrushTile(): THREE.DataTexture {
 // Weights are derived from the original albedo *before* lighting. Snow, paving
 // and rock therefore keep their authored hue even in warm light or blue shade.
 export const paintedGround = /* glsl */ `
-vec3 paintGround(vec3 base, vec2 point) {
+uniform sampler2D uGroundDetail;
+vec3 paintGround(vec3 base, vec2 point, float grassCover) {
   vec3 brush = texture2D(uBrush, point * 0.173).rgb - 0.5;
   vec2 broad = texture2D(uBrush, point * 0.061 + vec2(0.4, 0.12)).rg - 0.5;
   float fleck = brush.r * 0.44 + brush.g * 0.28 + brush.b * 0.24 + broad.g * 0.19;
   float stroke = smoothstep(0.04, 0.12, brush.g + brush.b * 0.5 + broad.r * 0.4) - 0.39;
-  float wash = broad.r * 0.58 + fleck * 0.85 + stroke * 0.16;
+  // Two non-aligned scales break the repeat. Keep gradients in world
+  // space so continuous movement and zoom select the matching mip levels.
+  vec4 marks = texture2D(uGroundDetail, point * .148 + broad * .004, -.22) * 2. - 1.;
+  vec2 fineUv = mat2(.19, -.124, .124, .19) * point + vec2(.27, .06);
+  vec4 fine = texture2D(uGroundDetail, fineUv, -.15) * 2. - 1.;
+  float wash = broad.r * .53 + fleck * .64 + stroke * .09;
+  float meadow = smoothstep(-.19, .22, broad.g + brush.r * .45);
+  float blades = (marks.r * .84 + marks.g * .95) * (.39 + meadow)
+               + (fine.r * .58 + fine.g * .68) * (1.14 - .68 * meadow);
+  float grit = .66 * marks.a + .64 * fine.a;
+  float chips = marks.b * (.44 + meadow) + fine.b * (1. - .64 * meadow);
   float green = smoothstep(0.20, 0.65, (base.g - base.b) / max(base.g, 0.025))
       * smoothstep(-0.25, 0.025, (base.g - base.r) / max(base.g, 0.025) + fleck * 0.22);
+  if (grassCover >= 0.) {
+    // Texture colour is ambiguous at a grass/earth junction. Use the
+    // artist's weights, then chip that margin with the tips of the blades.
+    float edge = 4. * grassCover * (1. - grassCover);
+    green = clamp(grassCover + edge * (.19 * blades + .22 * brush.g + .31 * broad.r), 0., 1.);
+  }
   float ochre = smoothstep(0.13, 0.39, (base.r - base.b) / max(base.r, 0.04)) * (1. - green);
-  vec3 jade = base.g * vec3(0.54, 1.24, 0.485) + vec3(0.002, 0.01, 0.002);
-  jade += vec3(0.07, 0.099, -0.003) * wash;
+  vec3 jade = base.g * vec3(.54, 1.24, .485) + vec3(.002, .01, .002);
+  jade += vec3(.070, .099, -.003) * wash;
+  jade *= 1. + clamp(.59 * blades + .09 * grit + .10 * chips, -.60, .76);
+  jade += vec3(.038, .032, -.004) * max(0., blades);
   vec3 path = base * vec3(1.36, 1.34, 1.28) + vec3(0.019, 0.013, 0.007);
-  vec3 color = mix(mix(base, path, ochre), max(jade, vec3(0.015)), green);
-  return color * (1. + fleck * 0.46 + broad.r * 0.22 + stroke * (0.068 + ochre * 0.06));
+  vec3 mineral = mix(base, path, ochre);
+  float relief = grit * (.105 + ochre * .18) + chips * (.12 + ochre * .34);
+  mineral *= 1. + clamp(relief, -.48, .47);
+  vec3 color = mix(mineral, max(jade, vec3(.009)), green);
+  return color * (1. + fleck * .39 + broad.r * .19 + stroke * (.045 + ochre * .038));
 }
 `;
 

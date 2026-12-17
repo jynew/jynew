@@ -41,6 +41,7 @@ import {
 } from '../pipeline/NativeMaterialSystem';
 import { NativeWaterSystem } from '../pipeline/NativeWaterSystem';
 import { GRAPHICS_PROFILES } from '../core/graphicsQuality';
+import { updateRockFloor } from '../pipeline/RockFooting';
 import { upgradeTerrainMaterial } from '../pipeline/NativeTerrainSystem';
 import { finishCaveCutaway } from '../pipeline/CaveCutaway';
 import { addTerrainBorder } from '../pipeline/TerrainBorder';
@@ -542,6 +543,7 @@ export class BattleStageRenderer {
         defaultShader: 'static',
         viewTarget: this.backdropMatAnims.viewTarget,
         terrainSplat: meta?.terrainSplat,
+        terrainMesh,
         maxAnisotropy: this.maxAnisotropy,
         waterSystem: this.water,
         onShaderCreated: (_mat, refs) => {
@@ -577,6 +579,7 @@ export class BattleStageRenderer {
           az /= meta.battleCells.length;
         }
         bRoot.position.set(gcx - ax, -ay, gcz - az);
+        if (terrainMesh) updateRockFloor(terrainMesh);
       }
 
       const protectedNodes = collectProtectedNodes(bRoot, nodesByPath, [], gltf.animations);

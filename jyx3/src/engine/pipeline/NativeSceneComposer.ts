@@ -471,6 +471,7 @@ export async function composeNativeScene(
       defaultShader: 'static',
       viewTarget: opts.isEditor ? undefined : matAnims.viewTarget,
       terrainSplat: meta?.terrainSplat,
+      terrainMesh,
       waterSystem,
       isWorldMap: sceneDef.isWorldMap,
       maxAnisotropy: opts.maxAnisotropy ?? GRAPHICS_PROFILES[quality].anisotropy,

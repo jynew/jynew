@@ -6,6 +6,7 @@ import {
 import type { TerrainBounds, TerrainEditConfig } from '../../core/schema/modSchema';
 import { loadCachedTexture, retainSceneTextures } from '../core/AssetCache';
 import type { GraphicsQuality, Jyx2TerrainSplatMeta } from '../core/types';
+import { updateRockFloor } from './RockFooting';
 import { terrainGrid } from './TerrainGrid';
 import { getTerrainPaintAtlasTexture } from '../wuxiaTextures';
 import {
@@ -52,28 +53,21 @@ export function upgradeTerrainMaterial(
   const fallbackTile = splat.layers.find((l) => l && l.url)?.url;
   if (!fallbackTile) return;
 
+  // The exported meadow sets use this specific base layer. Other terrains
+  // (including snow and custom layers) retain albedo-based classification.
+  const meadow = !isWorldMap && !!splat.layers[0]?.url.includes('Tex_Ground_15_');
   const gate = !isWorldMap && scene ? gatePath(scene, terrainMesh, splat.layers) : undefined;
-  const splat0 = loadCachedTexture(splat.splatUrls[0], { isControlMap: true });
-  const splat1 = loadCachedTexture(splat.splatUrls[1] ?? splat.splatUrls[0], {
-    isControlMap: true,
-  });
+  const controls = splat.splatUrls.slice(0, 2).map(url => loadCachedTexture(url, { isControlMap: true }));
+  const count = Math.min(controls.length * 4, splat.layers.length);
+  const layers = splat.layers.slice(0, count);
+  const layerMaps = layers.map(l => loadCachedTexture(l?.url || fallbackTile, { repeat: true }));
+  const layerRepeats = layers.map(l => new THREE.Vector2(l?.repeatX || 12, l?.repeatY || 12));
+  // Specialise for the actual layers. An unused alpha channel can be opaque
+  // on RGB masks. It must neither darken the other layers nor bind a tile.
+  const weights = layers.map((_, i) => `w${i < 4 ? 0 : 1}.${'rgba'[i % 4]}`);
+  const samples = weights.map((w, i) => `texture2D(uLayer${i}, vMapUv * uRepeats[${i}]).rgb * ${w}`);
 
-  const layerMaps: THREE.Texture[] = [];
-  const layerRepeats: THREE.Vector2[] = [];
-  const count = Math.min(8, splat.layers.length);
-
-  for (let i = 0; i < 8; i++) {
-    const l = i < count ? splat.layers[i] : null;
-    if (l && l.url) {
-      layerMaps.push(loadCachedTexture(l.url, { repeat: true }));
-      layerRepeats.push(new THREE.Vector2(l.repeatX || 12, l.repeatY || 12));
-    } else {
-      layerMaps.push(loadCachedTexture(fallbackTile, { repeat: true }));
-      layerRepeats.push(new THREE.Vector2(12, 12));
-    }
-  }
-
-  retainSceneTextures(terrainMesh, [splat0, splat1, ...layerMaps]);
+  retainSceneTextures(terrainMesh, [...controls, ...layerMaps]);
   const prevMat = terrainMesh.material as THREE.MeshStandardMaterial;
   const map = prevMat?.map ?? layerMaps[0];
   const mat = new THREE.MeshLambertMaterial({
@@ -83,6 +77,7 @@ export function upgradeTerrainMaterial(
   });
 
   mat.userData.terrainTiles = layerMaps;
+  if (meadow) mat.userData.meadow = { control: controls[0], gate: gate?.axis };
   patchStylizedWuxiaLambert(mat, {
     surface: 'terrain',
     worldScale: isWorldMap,
@@ -92,21 +87,13 @@ export function upgradeTerrainMaterial(
   });
   const baseCompile = mat.onBeforeCompile;
   mat.customProgramCacheKey = () =>
-    `jyx3:v5:terrain_splat_${count}_${isWorldMap}:${gate ? gate.grass + gate.layer : '-'}`;
+    `jyx3:v6:terrain_splat_${count}_${isWorldMap}_${meadow}:${gate ? gate.grass + gate.layer : '-'}`;
   mat.onBeforeCompile = (shader, renderer) => {
     baseCompile(shader, renderer);
-    shader.uniforms.uSplat0 = { value: splat0 };
-    shader.uniforms.uSplat1 = { value: splat1 };
-    shader.uniforms.uLayer0 = { value: layerMaps[0] };
-    shader.uniforms.uLayer1 = { value: layerMaps[1] };
-    shader.uniforms.uLayer2 = { value: layerMaps[2] };
-    shader.uniforms.uLayer3 = { value: layerMaps[3] };
-    shader.uniforms.uLayer4 = { value: layerMaps[4] };
-    shader.uniforms.uLayer5 = { value: layerMaps[5] };
-    shader.uniforms.uLayer6 = { value: layerMaps[6] };
-    shader.uniforms.uLayer7 = { value: layerMaps[7] };
+    shader.uniforms.uSplat0 = { value: controls[0] };
+    if (count > 4) shader.uniforms.uSplat1 = { value: controls[1] };
+    layerMaps.forEach((value, i) => { shader.uniforms[`uLayer${i}`] = { value }; });
     shader.uniforms.uRepeats = { value: layerRepeats };
-    shader.uniforms.uLayerCount = { value: count };
     if (gate) {
       shader.uniforms.uGate = { value: gate.axis };
       shader.uniforms.uOrigin = { value: new THREE.Vector3(gate.uv.x, gate.uv.y, gate.y) };
@@ -118,19 +105,11 @@ export function upgradeTerrainMaterial(
         /* glsl */ `
 #include <map_pars_fragment>
 uniform sampler2D uSplat0;
-uniform sampler2D uSplat1;
-uniform sampler2D uLayer0;
-uniform sampler2D uLayer1;
-uniform sampler2D uLayer2;
-uniform sampler2D uLayer3;
-uniform sampler2D uLayer4;
-uniform sampler2D uLayer5;
-uniform sampler2D uLayer6;
-uniform sampler2D uLayer7;
-uniform vec2 uRepeats[8];
+${count > 4 ? 'uniform sampler2D uSplat1;' : ''}
+${layers.map((_, i) => `uniform sampler2D uLayer${i};`).join('\n')}
+uniform vec2 uRepeats[${count}];
 uniform vec4 uGate;
 uniform vec3 uOrigin;
-uniform float uLayerCount;
 `
       )
       .replace(
@@ -138,21 +117,18 @@ uniform float uLayerCount;
         /* glsl */ `
 #ifdef USE_MAP
   vec4 w0 = texture2D( uSplat0, vMapUv );
-  vec3 splatRgb = vec3( 0.0 );
-  float wSum = w0.r + w0.g + w0.b + w0.a;
-  splatRgb += texture2D( uLayer0, vMapUv * uRepeats[0] ).rgb * w0.r;
-  if ( uLayerCount > 1.5 ) splatRgb += texture2D( uLayer1, vMapUv * uRepeats[1] ).rgb * w0.g;
-  if ( uLayerCount > 2.5 ) splatRgb += texture2D( uLayer2, vMapUv * uRepeats[2] ).rgb * w0.b;
-  if ( uLayerCount > 3.5 ) splatRgb += texture2D( uLayer3, vMapUv * uRepeats[3] ).rgb * w0.a;
-  if ( uLayerCount > 4.5 ) {
-    vec4 w1 = texture2D( uSplat1, vMapUv );
-    wSum += w1.r + w1.g + w1.b + w1.a;
-    splatRgb += texture2D( uLayer4, vMapUv * uRepeats[4] ).rgb * w1.r;
-    if ( uLayerCount > 5.5 ) splatRgb += texture2D( uLayer5, vMapUv * uRepeats[5] ).rgb * w1.g;
-    if ( uLayerCount > 6.5 ) splatRgb += texture2D( uLayer6, vMapUv * uRepeats[6] ).rgb * w1.b;
-    if ( uLayerCount > 7.5 ) splatRgb += texture2D( uLayer7, vMapUv * uRepeats[7] ).rgb * w1.a;
-  }
-  vec3 finalRgb = wSum > 0.01 ? ( splatRgb / wSum ) : texture2D( map, vMapUv ).rgb;
+  ${count > 1 ? `
+  // Keep original albedo UVs and soften only the paint masks. Combine the
+  // fine footprint with a slightly broken, wider one at hard brush borders.
+  vec2 margin = texture2D(uBrush, vJyxPaintPos.xz * ${isWorldMap ? '.055' : '.123'}).rg - .5;
+  vec2 blendUv = vMapUv + margin * 2.35 / vec2(textureSize(uSplat0, 0));
+  w0 = mix(w0, textureLod(uSplat0, blendUv, 1.68), .59);` : ''}
+  ${count > 4 ? `
+  vec4 w1 = mix(texture2D(uSplat1, vMapUv), textureLod(uSplat1, blendUv, 1.68), .59);` : ''}
+  float wSum = ${weights.join(' + ')};
+  vec3 splatRgb = ${samples.join('\n      + ')};
+  ${meadow ? 'jyxGrassCover = wSum > .001 ? w0.r / wSum : -1.;' : ''}
+  vec3 finalRgb = mix(texture2D(map, vMapUv).rgb, splatRgb / max(.001, wSum), smoothstep(.001, .08, wSum));
   ${gate ? `
     vec2 fromGate = vJyxPaintPos.xz - uGate.xy;
     float along = dot(fromGate, uGate.zw);
@@ -167,6 +143,7 @@ uniform float uLayerCount;
         * smoothstep(0.13, 0.63, path) * w0.${gate.grass};
       vec3 dirt = texture2D(uLayer${gate.index}, vMapUv * uRepeats[${gate.index}]).rgb;
       finalRgb = mix(finalRgb, dirt, wear * 0.96);
+      ${meadow ? 'jyxGrassCover *= 1. - wear * .96;' : ''}
     }` : ''}
   diffuseColor.rgb *= finalRgb;
 #endif
@@ -646,6 +623,9 @@ if ( uEditActive > 0.5 ) {
       if ( jyxW1.g > 0.002 ) jyxPaintRgb += jyxSampleEditLayer( jyxTileUv, 1.0, 1.0 ) * jyxW1.g;
       jyxPaintRgb /= jyxWSum;
       diffuseColor.rgb = mix( diffuseColor.rgb, jyxPaintRgb, jyxAlpha );
+      // The first editor brush is grass. Fade the native weights at the
+      // same rate as the paint colour so a faint stroke leaves no contour.
+      ${mat.userData.meadow ? 'if (jyxGrassCover >= 0.) jyxGrassCover = mix(jyxGrassCover, jyxW0.r / jyxWSum, jyxAlpha);' : ''}
     }
   }
 }
@@ -685,6 +665,7 @@ export function applyTerrainEditsToMesh(
   const hasHeights = Boolean(edits && Object.keys(edits.heightDeltas ?? {}).length > 0);
   const hasSplats = Boolean(edits && Object.keys(edits.splatWeights ?? {}).length > 0);
 
+  const heightChanged = hasHeights || state.heightDirtyApplied;
   if (posAttr && hasHeights && edits) {
     terrainMesh.updateMatrixWorld(true);
     const invWorld = terrainMesh.matrixWorld.clone().invert();
@@ -723,6 +704,8 @@ export function applyTerrainEditsToMesh(
     terrainMesh.geometry.computeBoundingSphere();
     state.heightDirtyApplied = false;
   }
+
+  if (heightChanged) updateRockFloor(terrainMesh);
 
   if (hasSplats && edits) {
     const packed = packTerrainSplatBuffers(edits);
