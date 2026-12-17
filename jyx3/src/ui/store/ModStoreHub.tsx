@@ -1,11 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Database,
   Download,
   ExternalLink,
-  FileUp,
   FolderOpen,
-  FolderPlus,
   Globe,
   HardDrive,
   Layers,
@@ -18,7 +15,6 @@ import {
   SlidersHorizontal,
   BookOpen,
   Star,
-  Trash2,
   Volume2,
   VolumeX,
   Wrench,
@@ -62,6 +58,7 @@ import { collectEnabledStoreMods, useModStore } from '../../store/modStore';
 import { LocalProjectModal, type CloneSourcePayload } from './LocalProjectModal';
 import { ModDetailModal } from './ModDetailModal';
 import { SourceManagerModal } from './SourceManagerModal';
+import { StudioShowcaseModal } from './StudioShowcaseModal';
 import { DeleteLocalConfirmModal } from '../common/DeleteLocalConfirmModal';
 import { GitHubLink, SteamIcon, SteamLink, sampleId } from '../game/Ink';
 import { isTauriRuntime } from '../../platform/storage';
@@ -156,7 +153,12 @@ export const ModStoreHub: React.FC = () => {
     setAppMode,
     pushToast,
   } = useGameStore();
-  const { activeProject, loadProjectIntoEditor, setActiveProjectBinding } = useEditorStore();
+  const {
+    mod: editorMod,
+    activeProject,
+    loadProjectIntoEditor,
+    setActiveProjectBinding,
+  } = useEditorStore();
 
   const {
     sources,
@@ -1119,79 +1121,45 @@ export const ModStoreHub: React.FC = () => {
         </div>
       )}
       {open === 'studio' && (
-        <div className="ink-shade" data-game-scope="studio-tools" data-layer="25">
-          <section role="dialog" aria-label="制作工具" className="ink-dialog ink-paper">
-            <div className="ink-row">
-              <h2>制作工具</h2>
-              <Back onClick={() => setOpen(null)} primary />
-            </div>
-            <div className="ink-scroll library-tools" data-scroll="">
-              <button className="ink-btn" onClick={() => setAppMode('assets')}>
-                <Layers />
-                资产中心
-              </button>
-              <button
-                className="ink-btn"
-                onClick={() => {
-                  setOpen(null);
-                  setSourceModalMode('list');
-                }}
-              >
-                <Database />
-                数据源 ({activeSourceCount}){hasSourceError && ' · 异常'}
-              </button>
-              <button
-                className="ink-btn"
-                onClick={() => {
-                  setOpen(null);
-                  setProjectModalState({ open: true, mode: 'create' });
-                }}
-              >
-                <FolderPlus />
-                新建工程
-              </button>
-              <label tabIndex={0} role="button" className="ink-btn">
-                <FileUp />
-                导入 MOD
-                <input type="file" accept=".json" onChange={handleImportLocalMod} className="hidden" />
-              </label>
-              <button
-                className="ink-btn"
-                onClick={() => {
-                  setOpen(null);
-                  if (activeProject) setAppMode('editor');
-                  else setProjectModalState({ open: true, mode: 'open' });
-                }}
-              >
-                <Wrench />
-                侠启Studio
-              </button>
-              {current && canEditStoreMod(current) && (
-                <button
-                  className="ink-btn"
-                  onClick={() => {
-                    setOpen(null);
-                    void handleLaunch(current, 'editor');
-                  }}
-                >
-                  编辑当前作品
-                </button>
-              )}
-              {current && (current.sourceKind === 'local' || current.sourceKind === 'local-dir') && (
-                <button
-                  className="ink-danger"
-                  onClick={() => {
-                    setOpen(null);
-                    setPendingDeleteItem(current);
-                  }}
-                >
-                  <Trash2 />
-                  删除当前工程
-                </button>
-              )}
-            </div>
-          </section>
-        </div>
+        <StudioShowcaseModal
+          activeProjectName={activeProject ? editorMod.meta.name : null}
+          activeSourceCount={activeSourceCount}
+          hasSourceError={hasSourceError}
+          currentItem={current}
+          canEditCurrent={Boolean(current && canEditStoreMod(current))}
+          canDeleteCurrent={Boolean(
+            current && (current.sourceKind === 'local' || current.sourceKind === 'local-dir')
+          )}
+          onClose={() => setOpen(null)}
+          onLaunchStudio={() => {
+            setOpen(null);
+            if (activeProject) setAppMode('editor');
+            else setProjectModalState({ open: true, mode: 'open' });
+          }}
+          onCreateProject={() => {
+            setOpen(null);
+            setProjectModalState({ open: true, mode: 'create' });
+          }}
+          onOpenAssets={() => {
+            setOpen(null);
+            setAppMode('assets');
+          }}
+          onOpenSources={() => {
+            setOpen(null);
+            setSourceModalMode('list');
+          }}
+          onImportModFile={handleImportLocalMod}
+          onEditCurrent={() => {
+            if (!current) return;
+            setOpen(null);
+            void handleLaunch(current, 'editor');
+          }}
+          onDeleteCurrent={() => {
+            if (!current) return;
+            setOpen(null);
+            setPendingDeleteItem(current);
+          }}
+        />
       )}
 
       {sourceModalMode !== 'closed' && (
