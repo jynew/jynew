@@ -48,7 +48,7 @@ import {
   ItemsEditor,
   SkillsEditor,
 } from './DataEditorsPanel';
-import { LuaScriptEditor } from './LuaScriptEditor';
+import { ScriptEditor } from './ScriptEditor';
 import { ModAssetsOverviewPanel } from './ModAssetsOverviewPanel';
 import { SceneEditorPanel } from './SceneEditorPanel';
 
@@ -441,7 +441,7 @@ export const EditorShell: React.FC = () => {
               </div>
             </div>
           )}
-          {activeTab === 'events' && <LuaScriptEditor />}
+          {activeTab === 'events' && <ScriptEditor />}
           {activeTab === 'characters' && <CharactersEditor />}
           {activeTab === 'skills' && <SkillsEditor />}
           {activeTab === 'items' && <ItemsEditor />}

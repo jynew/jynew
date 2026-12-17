@@ -216,9 +216,9 @@ describe('Structured AI MOD Patch Engine', () => {
           cells: { '3,3': 'blocked', '1,4': 'player_spawn' },
         },
         {
-          op: 'setLuaScript',
-          key: '888',
-          code: 'Talk(0, "太虚剑意", "talkname0", 1);',
+          op: 'setScript',
+          key: 'events/888',
+          code: "import type { StoryContext } from 'jyx3';\nexport async function run(ctx: StoryContext) { await ctx.talk(0, '太虚剑意', 'talkname0', 1); }",
         },
       ],
     };
@@ -237,7 +237,7 @@ describe('Structured AI MOD Patch Engine', () => {
       expect(sc.npcs.some((n) => n.id === 'npc_master_1')).toBe(true);
       expect(sc.props.some((p) => p.id === 'prop_pavilion_ai')).toBe(true);
       expect(sc.battleGrid.cells['3,3']).toBe('blocked');
-      expect(res.mod.luaScripts?.['888']).toContain('太虚剑意');
+      expect(res.mod.scripts?.['events/888']).toContain('太虚剑意');
     }
   });
 

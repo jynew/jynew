@@ -3,7 +3,8 @@ import { audioEngine } from '../../assets/audioEngine';
 import { TEST_MOD } from './fixtures/testModFixture';
 import type { ModPackage } from '../schema/modSchema';
 import { useGameStore } from '../../store/gameStore';
-import { runJyx2LuaScript, type Jyx2LuaBridgeHost } from '../events/luaEventRunner';
+import { TsModRuntime } from '../runtime';
+import type { StoryBridgeHost } from '../../sdk';
 
 describe('paritySystems — Audio, Chest, Ownership, Castration, Shop & Lua APIs', () => {
   it('audioEngine.playWave resolves jyx2 path /assets/jyx2/sfx/e{id}.wav', () => {
@@ -67,10 +68,10 @@ describe('paritySystems — Audio, Chest, Ownership, Castration, Shop & Lua APIs
         isLocked: true,
       },
     ];
-    mod.luaScripts = {
-      '500': 'ModifyEvent(-2, -2, 0, -2, -1, -1, -1, -2, -2, -2, -2, -2, -2); AddItem(144, 1);',
-      '501': 'ModifyEvent(-2, -2, 0, -2, -1, -2, -1, -2, -2, -2, -2, -2, -2);',
-      '502': 'ModifyEvent(-2, -2, 0, -2, -1, -1, -1, -2, -2, -2, -2, -2, -2);',
+    mod.scripts = {
+      'events/500': `import type { StoryContext } from 'jyx3';\nexport async function run(ctx: StoryContext) { await ctx.modifyEvent(-2, -2, 0, -2, -1, -1, -1, -2, -2, -2, -2, -2, -2); ctx.addItem(144, 1); }`,
+      'events/501': `import type { StoryContext } from 'jyx3';\nexport async function run(ctx: StoryContext) { await ctx.modifyEvent(-2, -2, 0, -2, -1, -2, -1, -2, -2, -2, -2, -2, -2); }`,
+      'events/502': `import type { StoryContext } from 'jyx3';\nexport async function run(ctx: StoryContext) { await ctx.modifyEvent(-2, -2, 0, -2, -1, -1, -1, -2, -2, -2, -2, -2, -2); }`,
     };
 
     useGameStore.getState().setActiveMod(mod);
@@ -114,16 +115,19 @@ describe('paritySystems — Audio, Chest, Ownership, Castration, Shop & Lua APIs
       });
     }
     mod.items.push(...extraItems);
-    mod.luaScripts = {
-      '910': [
-        'ModifyEvent(-2, 1, -2, -2, -2, -2, -2, 4664, -2, -2, -2, -2, -2);',
-        'if JudgeScenePic(-2, 1, 4664) then SetFlag("pic_ok", "1") end;',
-        'Add3EventNum(82, 999, 14, 0, 0);',
-        'if Judge14BooksPlaced() then SetFlagInt("books_ok", 1) end;',
-        'jyx2_ReplaceSceneObject("", "Dynamic/book144", "1");',
-        'jyx2_FixMapObject("圣堂开门", "1");',
-        'if jyx2_CheckBookAndRepute() then SetFlag("repute_and_books", "yes") end;',
-        'Dead();',
+    mod.scripts = {
+      'events/910': [
+        "import type { StoryContext } from 'jyx3';",
+        'export async function run(ctx: StoryContext) {',
+        '  await ctx.modifyEvent(-2, 1, -2, -2, -2, -2, -2, 4664, -2, -2, -2, -2, -2);',
+        "  if (ctx.judgeScenePic(-2, 1, 4664)) ctx.setFlag('pic_ok', '1');",
+        '  ctx.add3EventNum(82, 999, 14, 0, 0);',
+        "  if (ctx.judge14BooksPlaced()) ctx.setFlagInt('books_ok', 1);",
+        "  ctx.replaceSceneObject('', 'Dynamic/book144', '1');",
+        "  ctx.fixMapObject('圣堂开门', '1');",
+        "  if (ctx.checkBookAndRepute()) ctx.setFlag('repute_and_books', 'yes');",
+        '  ctx.dead();',
+        '}',
       ].join('\n'),
     };
 
@@ -310,12 +314,20 @@ describe('paritySystems — Audio, Chest, Ownership, Castration, Shop & Lua APIs
       dead: () => {},
       cameraFollow: (p: string) => called.push(`cam:${p}`),
       cameraFollowPlayer: () => called.push('cam:player'),
-    } satisfies Jyx2LuaBridgeHost;
+    } satisfies StoryBridgeHost;
 
-    await runJyx2LuaScript(
-      `jyx2_Wait(0.5); jyx2_CameraFollow("Dynamic/Target"); jyx2_CameraFollowPlayer();`,
-      stubHost
-    );
+    const camMod: ModPackage = {
+      ...structuredClone(TEST_MOD),
+      scripts: {
+        'events/cam_test': `import type { StoryContext } from 'jyx3';\nexport async function run(ctx: StoryContext) { await ctx.wait(0.5); ctx.cameraFollow('Dynamic/Target'); ctx.cameraFollowPlayer(); }`,
+      },
+    };
+    const camRt = await TsModRuntime.create(camMod);
+    try {
+      await camRt.runEventScript('events/cam_test#run', stubHost);
+    } finally {
+      camRt.dispose();
+    }
     expect(called).toEqual(['wait:0.5', 'cam:Dynamic/Target', 'cam:player']);
   });
 
@@ -351,10 +363,10 @@ describe('paritySystems — Audio, Chest, Ownership, Castration, Shop & Lua APIs
       targetSceneId: s1.id,
       extraCommand: 'TransportWei',
     });
-    mod.luaScripts = {
-      '710': 'SetFlag("npc_enter_ok", "1"); ModifyEvent(-2, -2, -2, -2, -2, -2, -1, -2, -2, -2, -2, -2, -2);',
-      '711': 'jyx2_ReplaceSceneObject("", "NPC/正派NPC", "1");',
-      '712': 'jyx2_ReplaceSceneObject("", "NPC/正派NPC", "0");',
+    mod.scripts = {
+      'events/710': `import type { StoryContext } from 'jyx3';\nexport async function run(ctx: StoryContext) { ctx.setFlag('npc_enter_ok', '1'); await ctx.modifyEvent(-2, -2, -2, -2, -2, -2, -1, -2, -2, -2, -2, -2, -2); }`,
+      'events/711': `import type { StoryContext } from 'jyx3';\nexport async function run(ctx: StoryContext) { ctx.replaceSceneObject('', 'NPC/正派NPC', '1'); }`,
+      'events/712': `import type { StoryContext } from 'jyx3';\nexport async function run(ctx: StoryContext) { ctx.replaceSceneObject('', 'NPC/正派NPC', '0'); }`,
     };
 
     useGameStore.getState().setActiveMod(mod);

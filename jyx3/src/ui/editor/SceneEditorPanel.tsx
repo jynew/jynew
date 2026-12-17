@@ -52,7 +52,7 @@ import {
   TERRAIN_LAYERS,
   type TerrainBrushMode,
 } from '../../core/editor/terrainBrush';
-import { sortLuaScriptKeys } from '../../core/events/luaHighlight';
+import { sortScriptKeys } from '../../core/editor/scriptWorkspace';
 import { isModelAssetFormat } from '../../core/mod/modProjectFormat';
 import type {
   ModAssetCategory,
@@ -264,18 +264,21 @@ export const SceneEditorPanel: React.FC = () => {
       ? brushPortalTargetId
       : mod.scenes.find((s) => s.id !== scene?.id)?.id ?? mod.scenes[0]?.id ?? '';
   const luaScriptKeys = useMemo(
-    () => sortLuaScriptKeys(Object.keys(mod.luaScripts ?? {})),
-    [mod.luaScripts]
+    () => sortScriptKeys(Object.keys(mod.scripts ?? {})),
+    [mod.scripts]
   );
 
   const resolvedBrushTriggerEvent =
     brushTriggerEventId &&
     ((brushTriggerEventId.startsWith('lua:') &&
       luaScriptKeys.includes(brushTriggerEventId.slice(4))) ||
+      (brushTriggerEventId.includes('#') &&
+        luaScriptKeys.includes(brushTriggerEventId.split('#')[0])) ||
+      luaScriptKeys.includes(brushTriggerEventId) ||
       mod.events.some((e) => e.id === brushTriggerEventId))
       ? brushTriggerEventId
       : luaScriptKeys.length > 0
-        ? `lua:${luaScriptKeys[0]}`
+        ? `${luaScriptKeys[0]}#run`
         : mod.events[0]?.id ?? '';
 
   const callbacksRef = useRef({
@@ -4129,10 +4132,10 @@ const EventSelect: React.FC<{
   <select value={value} onChange={(e) => onChange(e.target.value)} className="inp">
     <option value="">{emptyLabel}</option>
     {luaKeys.length > 0 && (
-      <optgroup label="Lua 脚本 (lua:key)">
+      <optgroup label="TypeScript 脚本 (scripts/*.ts)">
         {luaKeys.slice(0, 200).map((k) => (
-          <option key={`lua:${k}`} value={`lua:${k}`}>
-            [Lua] lua:{k}
+          <option key={`${k}#run`} value={`${k}#run`}>
+            [TS] {k}#run
           </option>
         ))}
       </optgroup>

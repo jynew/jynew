@@ -152,7 +152,7 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
-    include: ['wasmoon'],
+    include: ['sucrase'],
   },
   clearScreen: false,
   server: {

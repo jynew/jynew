@@ -6,263 +6,50 @@ export const JYX3_GITHUB_REPO_URL = 'https://github.com/jynew/jynew';
 export const JYX3_GITHUB_TREE_URL = `${JYX3_GITHUB_REPO_URL}/tree/main/jyx3`;
 export const JYX3_GITHUB_BLOB_BASE = `${JYX3_GITHUB_REPO_URL}/blob/main/jyx3`;
 
-function formatLuaApiSection(): string {
-  return `## 4. Lua 5.4 Scripting Reference (JYX2-Compatible)
+function formatTsScriptingSection(): string {
+  return `## 4. TypeScript Scripting Reference (\`scripts/**/*.ts\` & \`jyx3\` SDK)
 
-JYX3 runs Lua scripts in a sandboxed **Lua 5.4 (wasmoon)** VM. Blocking UI/battle/cutscene functions (\`Talk\`, \`AskBattle\`, \`ShowSelectPanel\`, \`TryBattle\`, \`DarkScence\`, \`LightScence\`, \`jyx2_Wait\`, etc.) are automatically coroutine-awaited, so you write clean top-to-bottom synchronous Lua code (standard Lua 5.4 \`goto ::label::\` is also supported).
+JYX3 runs all MOD scripts as native **TypeScript** (\`ES2022\`) via an in-engine \`sucrase\` virtual module runtime — zero Lua VM overhead, full strict typing via \`.jyx3/jyx3.d.ts\` and \`tsconfig.json\`.
 
-### 4.1 How Lua Scripts Are Stored & Triggered
-1. Put each script in \`scripts/<stem>.lua\` (UTF-8, BOM stripped automatically). New \`.lua\` files are auto-discovered on reload.
-2. If the logical script key differs from the safe filename stem, map it in \`mod.manifest.json\` under \`"luaKeyMap": { "<stem>": "<originalKey>" }\`.
-3. Bind a Lua script to any NPC (\`eventId\` / \`useItemEventId\` / \`enterEventId\`), Chest (\`eventId\` / \`useItemEventId\`), or Trigger (\`eventId\`):
-   - \`"lua:<scriptKey>"\` — executes top-level code in \`scripts/<scriptKey>.lua\`.
-   - \`"lua:<scriptKey>:<fnName>"\` or \`"lua:<scriptKey>.<fnName>"\` — loads \`scripts/<scriptKey>.lua\` and invokes global function \`fnName()\`.
-   - \`"-1"\` or \`"lua:-1"\` — disables interaction (no event fires).
-4. **Numeric ID Rule for Lua APIs**: Most classic JYX2 Lua functions take numeric IDs (\`roleId\`, \`itemId\`, \`battleId\`, \`sceneId\`, \`magicId\`), which the engine converts via \`String(id)\` to look up entries in \`data/*.json\` and \`scenes/*.scene.json\`.
-   - If you use classic Lua functions like \`Talk(101, ...)\`, \`AddItem(174, 200)\`, or \`TryBattle(5)\`, give those characters/items/battles/scenes numeric string IDs (\`"101"\`, \`"174"\`, \`"5"\`).
-   - For arbitrary string IDs (e.g. \`"npc_elder_guide"\`, \`"sk_azure_sword"\`), either use **EventGraph JSON** (\`events/*.event.json\`) or keep numeric IDs for Lua-referenced entities.
+### 4.1 Unified MOD Script Directory Layout
+1. \`scripts/index.ts\` — Explicit MOD entry point (\`export default defineMod((sdk) => { ... })\`). Registers core gameplay hooks, custom APIs, custom UI panels, and console commands.
+2. \`scripts/rules/*.ts\` — Core RPG / tactical battle / bridge rule overrides via \`sdk.hook(hookName, (ctx, next) => ...)\`.
+3. \`scripts/ui/*.ts\` — Declarative custom Wuxia UI panels (\`defineCustomPanel\`) and HUD/Role/Title screen extensions.
+4. \`scripts/apis/*.ts\` — Custom APIs (\`sdk.api.register\`) callable by UI panels, console commands, and directly importable from \`scripts/events/*.ts\`.
+5. \`scripts/events/*.ts\` — Async story & scene event scripts (\`export async function run(ctx: StoryContext)\` or named exports like \`TalkNanXian(ctx)\`).
+6. \`scripts/shared/*.ts\` — Internal shared types, data tables, and helper modules imported with standard relative \`import\`.
 
-### 4.2 Dialogue, Prompts, Choices & Shop UI
-| Function Signature | Returns | Description |
-| :--- | :--- | :--- |
-| \`Talk(roleId, content, talkName?, talkType?)\` | — (awaits) | Shows portrait dialogue. Protagonist or \`roleId == 0\` renders on the right; NPCs on the left. \`talkType = 2\` or \`3\` renders a narration message box without portrait. |
-| \`ShowMessage(msg)\` | — (awaits) | Blocking centered system narration box. |
-| \`ShowToast(msg)\` | — | Non-blocking corner toast notification. |
-| \`AskBattle()\` | \`boolean\` | Asks \`"是否与之过招？"\` (Yes/No). |
-| \`AskJoin()\` | \`boolean\` | Asks \`"是否要求加入？"\` (Yes/No). |
-| \`AskRest()\` | \`boolean\` | Asks \`"是否休息？"\` (Yes/No). |
-| \`ShowYesOrNoSelectPanel(msg)\` | \`boolean\` | Custom Yes/No confirmation prompt. |
-| \`ShowSelectPanel(roleId, prompt, optionsTable)\` | \`number\` (**0-based**) | Multi-choice menu (\`optionsTable = { "选项一", "选项二", ... }\`). **Important:** returns \`0\` for the 1st option, \`1\` for the 2nd, etc. |
-| \`ShowMessageSelectPanel(msg, yesTxt?, noTxt?)\` | \`number\` (\`0\` or \`1\`) | 2-option selector with custom labels (defaults \`"是"\` / \`"否"\`). |
-| \`ShowEthics()\` / \`ShowRepute()\` | — (awaits) | Displays protagonist's current moral ethics (\`pinde\`) or reputation (\`shengwang\`). |
-| \`WeiShop()\` | — (awaits) | Opens the shop in \`data/shops.json\` whose \`id\` matches the current \`sceneId\`. |
+### 4.2 Trigger Bindings (Scene NPCs / Chests / Triggers)
+- \`"events/<name>#<exportFn>"\` (or \`"ts:events/<name>#<exportFn>"\`) — invokes exported async function \`exportFn(ctx)\` in \`scripts/events/<name>.ts\`.
+- Legacy trigger format \`"lua:<key>"\` / \`"lua:<key>:<fn>"\` / \`"lua:<key>.<fn>"\` is transparently mapped to \`scripts/events/<key>.ts\` so existing scene JSONs remain 100% compatible.
+- \`"-1"\` — disables interaction (no event fires).
+- **Classic JYX2 Story Semantics Preserved 1:1**:
+  - \`await ctx.showSelectPanel(roleId, prompt, options)\` returns a **0-based** index.
+  - \`await ctx.modifyEvent(sc, evIdx, ...)\` uses \`-2\` (keep unchanged) and \`-1\` (clear).
+  - \`ctx.randomInt(min, max)\` returns an inclusive integer in \`[min, max]\`.
+  - \`await ctx.sceneApi.callOnce(key, fn)\` stores \`_once_<key>\` flags.
 
-### 4.3 Battle, Dynamic Battle & Endings
-| Function Signature | Returns | Description |
-| :--- | :--- | :--- |
-| \`TryBattle(battleId)\` | \`boolean\` (awaits) | Starts tactical battle \`String(battleId)\` from \`data/battles.json\`. Returns \`true\` on victory, \`false\` on defeat/retreat. Automatically restores scene BGM afterward. |
-| \`TryBattleWithConfig(cfg)\` | \`boolean\` (awaits) | Runs a dynamically constructed battle built with \`CS.Jyx2.CsBattleConfig()\` (see Example 4 below). |
-| \`FightForTop()\` | — (awaits) | Runs the tournament/final gauntlet battle (defaults to battle \`103\` if no custom handler). |
-| \`Dead()\` | — | Triggers party defeat / game-over handling. |
-| \`jyx2_ShowEndScene()\` | — (awaits) | Plays victory ending overlay. |
-| \`BackToMainMenu()\` | — | Returns immediately to title screen. |
+### 4.3 Core Extensions, 50 Typed Hooks & Declarative UI Panels
+Import everything from \`'jyx3'\` (backed by \`.jyx3/jyx3.d.ts\`):
+- \`defineMod((sdk) => { ... })\` — entry point definition.
+- \`sdk.hook(hookName, (ctx, next) => ..., { priority, id })\` — chainable typed override across all 50 official hooks (\`rpg.*\`, \`battle.*\`, \`bridge.*\`, \`game.*\`, \`console.*\`, \`ui.*\`).
+- \`sdk.on(eventName, (ctx) => { ... })\` — event listener (\`game.onNewGame\`, \`game.onLoad\`, etc.).
+- \`defineCustomPanel(panelId, (ctx, sdk) => CustomPanelSpec)\` + \`sdk.ui.openPanel(panelId, params?)\` — build multi-tab Wuxia modals with \`banner\`, \`stats\`, \`progress\`, \`text\`, \`cards\`, \`list\`, \`actions\`, \`divider\` widgets.
+- \`sdk.api.register(name, fn, meta)\` / \`sdk.console.register(cmd, fn, meta)\` — expose custom actions to UI buttons, story scripts, and debug console.
+- \`sdk.state.*\`, \`sdk.battle.*\`, \`sdk.data.*\`, \`sdk.storage.*\`, \`sdk.ui.*\` — full typed runtime SDK.
+- **Validation**: Edit and type-check directly in the JYX3 Editor **"脚本" (VS Code / Monaco)** tab with native TypeScript IntelliSense, or click **「校验 & 试运行」** for full dry-run verification.
 
-### 4.4 Items, Equipment & Silver
-| Function Signature | Returns | Description |
-| :--- | :--- | :--- |
-| \`AddItem(itemId, count?)\` | — | Adds \`count\` (default \`1\`) of item to party inventory with toast. **Pass a negative \`count\` (e.g. \`-1\`) to remove items.** |
-| \`AddItemWithoutHint(itemId, count?)\` | — | Same as \`AddItem\`, silently without toast. |
-| \`HaveItem(itemId)\` | \`boolean\` | \`true\` if party inventory has at least 1 of \`itemId\`. |
-| \`UseItem(itemId)\` | \`boolean\` | Inside a \`useItemEventId\` script, returns \`true\` if the player used \`itemId\` on this NPC/chest. |
-| \`GetMoneyCount()\` | \`number\` | Returns current silver / money count (controlled by \`jyx2Meta.moneyItemId\`, default \`"174"\`). |
-| \`JudgeMoney(amount)\` | \`boolean\` | \`true\` if party silver \`>= amount\`. |
-| \`NPCGetItem(roleId, itemId, count?)\` / \`NPCAddItem(...)\` | — | Adds item to a party member or stores it in NPC stash flag \`npc_items_<roleId>\`. |
-| \`RoleUseItem(roleId, itemId)\` | — | Applies consumable/manual/equipment item directly to \`roleId\`. |
-| \`RoleUnequipItem(roleId, itemId)\` | — | Unequips weapon/armor/manual from \`roleId\`. |
+\`\`\`ts
+import { defineMod } from 'jyx3';
 
-### 4.5 Party Management & Rest
-| Function Signature | Returns | Description |
-| :--- | :--- | :--- |
-| \`Join(roleId)\` / \`JoinWithoutHint(roleId)\` | — | Recruits character \`String(roleId)\` into the party. |
-| \`Leave(roleId)\` / \`LeaveWithoutHint(roleId)\` | — | Removes character from the party. |
-| \`InTeam(roleId)\` | \`boolean\` | \`true\` if \`roleId\` is currently in the active party. |
-| \`TeamIsFull()\` | \`boolean\` | \`true\` if party has reached max size (6). |
-| \`GetTeamMembersCount()\` | \`number\` | Current number of party members. |
-| \`GetTeamTotalLevel()\` / \`GetTeamMaxLevel()\` | \`number\` | Sum / maximum level across party members. |
-| \`JudgeFemaleInTeam()\` | \`boolean\` | \`true\` if any party member has \`sex == "female"\`. |
-| \`AllLeave()\` | — | Dismisses all teammates except protagonist. |
-| \`Rest()\` / \`RestTeam()\` / \`RestFight()\` | — | Fully restores HP/MP/Tili for party. |
-| \`ZeroAllMP()\` | — | Sets MP of all party members to \`0\`. |
-
-### 4.6 Character Stats, Checks & Martial Arts
-| Function Signature | Returns | Description |
-| :--- | :--- | :--- |
-| \`JudgeEthics(roleId, low, high)\` | \`boolean\` | Inclusive range check \`low <= value <= high\`. Also available: \`JudgeAttack\`, \`JudgeDefence\`, \`JudgeIQ\`, \`JudgeHeal\`, \`JudgeQuanzhang\`, \`JudgeYujian\`, \`JudgeQimen\`, \`JudgeWCH\` (武学常识), \`JudgeAttackPoison\`. |
-| \`JudgeSexual(sex)\` | \`boolean\` | Checks protagonist gender (\`0\` = male, \`1\` = female). |
-| \`GetRoleLevel(roleId)\` | \`number\` | Returns current level of \`roleId\`. |
-| \`AddEthics(delta)\` / \`AddRepute(delta)\` | — | Adjusts protagonist's moral ethics (\`pinde\`) or reputation (\`shengwang\`). |
-| \`AddExp(roleId, delta)\` / \`AddExpWithoutHint(roleId, delta)\` | — | Grants EXP (triggers level-up when threshold met). |
-| \`AddLevelreturnUper(roleId, delta?)\` | \`number\` | Levels up \`roleId\` by \`delta\` (default \`1\`) and returns new level. |
-| \`AddHp(roleId, delta)\` / \`AddHpWithoutHint(roleId, delta)\` | — | Modifies current/max HP. |
-| \`AddMp(roleId, delta)\` / \`AddMpWithoutHint(roleId, delta)\` | — | Modifies current/max MP. |
-| \`AddAttack(roleId, v)\` / \`AddDefence\` / \`AddSpeed\` / \`AddHeal\` | — | Permanently modifies combat stats (\`AddSpeed\` modifies \`qinggong\`). |
-| \`AddQuanzhang\` / \`AddYujian\` / \`AddShuadao\` / \`AddAnqi\` / \`AddQimen\` / \`AddWuchang\` / \`AddAptitude\` / \`AddAttackPoison\` / \`AddAntiPoison\` | — | Permanently modifies martial proficiencies / aptitude (\`iq\`) / poison stats for \`roleId\`. |
-| \`AddAttr(roleId, attrName, delta, dispName)\` | — | Generic attribute modifier with toast. Valid \`attrName\`: \`Attack\`, \`Defence\`, \`Qinggong\`/\`Speed\`, \`MaxHp\`, \`Hp\`, \`MaxMp\`, \`Mp\`, \`Heal\`, \`UsePoison\`, \`DePoison\`, \`AntiPoison\`, \`Quanzhang\`, \`Yujian\`, \`Shuadao\`, \`Qimen\`, \`Anqi\`, \`Wuxuechangshi\`, \`Pinde\`, \`Shengwang\`, \`Iq\`/\`IQ\`, \`AttackPoison\`, \`Tili\`. |
-| \`LearnMagic2(roleId, magicId, showHint)\` | — | Teaches skill \`String(magicId)\` at level 1 (or levels it up by +1, max 10). Shows toast when \`showHint ~= 0\`. |
-| \`SetOneMagic(roleId, slotIdx, magicId, level)\` | — | Sets skill slot \`slotIdx\` (0-based) to \`magicId\` at \`level\` (1–10). |
-| \`SetPersonMPPro(roleId, mpType)\` | — | Sets MP affinity: \`0\` = \`"yin"\`, \`1\` = \`"yang"\`, \`2\` = \`"harmony"\`. |
-| \`SetSexual(roleId, sex)\` / \`SetOneUsePoi(roleId, val)\` | — | Sets gender (\`0\`=male, \`1\`=female) or \`usePoison\` stat. |
-
-### 4.7 Persistent Flags & State
-| Function Signature | Returns | Description |
-| :--- | :--- | :--- |
-| \`SetFlag(key, val)\` / \`jyx2_SetFlag(key, val)\` | — | Saves string flag into runtime save state (shared with EventGraph \`checkFlag\`/\`setFlag\`). |
-| \`GetFlag(key)\` / \`jyx2_GetFlag(key)\` | \`string\` | Reads string flag (\`""\` if unset). |
-| \`SetFlagInt(key, n)\` / \`jyx2_SetFlagInt(key, n)\` | — | Saves integer flag into runtime save state. |
-| \`GetFlagInt(key)\` / \`jyx2_GetFlagInt(key)\` | \`number\` | Reads integer flag (\`0\` if unset). |
-
-### 4.8 Scene Control, Events, Cutscenes, Camera & Audio
-| Function Signature | Returns | Description |
-| :--- | :--- | :--- |
-| \`DarkScence()\` / \`DarkScene()\` | — (awaits) | Fades screen to black (~0.75s). |
-| \`LightScence()\` / \`LightScene()\` | — (awaits) | Fades screen back in (~0.75s). |
-| \`ScreenVignette(on)\` | — | Toggles dramatic dark vignette overlay (\`true\` / \`false\`). |
-| \`jyx2_Wait(seconds)\` | — (awaits) | Pauses script execution for \`seconds\` (scaled by timeline speed). |
-| \`OpenScene(sceneId)\` | — (awaits) | Unlocks world-map/portal access to \`String(sceneId)\` (sets flag \`SceneEntraceCondition_<sceneId> = 0\`). |
-| \`OpenAllScene()\` | — | Unlocks all scenes with \`enterCondition\`. |
-| \`ModifyEvent(sc, evIdx, canPass, chg, iEv, uEv, eEv, p0, p1, p2, x, y, z)\` | — | Rebinds runtime events of entity \`evIdx\` in scene \`sc\`. **Pass \`-2\` to keep current value, \`-1\` to clear/disable.** \`sc = -2\` targets current scene; \`evIdx = -2\` targets current triggering entity. Setting a chest's \`iEv = -1\` (when unlocked) also plays its open animation & marks it opened. |
-| \`JudgeEventNum(evIdx, value)\` | \`boolean\` | Checks if entity \`evIdx\` in current scene currently has interactive event \`lua:<value>\` (or \`-1\`). |
-| \`JudgePointEventNum(evIdx, targetEv, value)\` | \`boolean\` | Checks interactive event match (when \`targetEv ~= -2\`) or event counter equality. |
-| \`JudgeScenePic(sc, evIdx, pic)\` | \`boolean\` | Checks \`eventPics\` override or NPC \`mapPic\`. |
-| \`Add3EventNum(sc, evIdx, v1, v2, v3)\` / \`jyx2_CheckEventCount(sc, evIdx, targetEv)\` | — / \`number\` | Increments / reads persistent per-entity numeric counter. |
-| \`jyx2_ReplaceSceneObject(sceneId, objPath, state)\` | — | Shows (\`"1"\`) or hides (\`"0"\` / \`""\`) a GLB node by path AND toggles any NPC whose \`targetNodePaths\` matches \`objPath\`. Pass \`""\` as \`sceneId\` for current scene. |
-| \`jyx2_FixMapObject(key, val)\` | — | Persists named map object state flag. |
-| \`jyx2_MovePlayer(targetName, parentPath?, targetObj?)\` | — | Moves protagonist to a named scene marker/object. |
-| \`jyx2_WalkFromTo(fromName, toName)\` | — (awaits) | Walks character smoothly from marker \`fromName\` to \`toName\`. |
-| \`SetRoleFace(dir)\` | — | Rotates player facing direction. |
-| \`jyx2_CameraFollow(objPath)\` / \`jyx2_CameraFollowPlayer()\` | — | Switches camera target to a scene object or back to player. |
-| \`jyx2_SwitchRoleAnimation(rolePath, animPath, scene?)\` | — | Plays an animation override on a role node. |
-| \`jyx2_PlayTimeline(name, mode, movePlayer, tagRole)\` / \`jyx2_PlayTimelineSimple(name, hp, tagRole)\` / \`jyx2_StopTimeline(name)\` / \`jyx2_SetTimelineSpeed(speed)\` | — | Controls named cutscene timelines & playback speed (\`0.25..10\`). |
-| \`PlayMusic(id)\` / \`ChangeMMapMusic(id)\` | — | Plays built-in numeric BGM (\`0..23\`, maps to \`/assets/jyx2/musics/<id>.mp3\`). |
-| \`PlayWave(id)\` | — | Plays built-in numeric SFX (\`0..200\`). |
-| \`GetCurrentGameMapid()\` / \`GetCurrentEventID()\` | \`number\` | Returns current numeric scene ID / event index. |
-| \`GetImbalancedRandomInt(lo, hi)\` | \`number\` | Low-biased random integer in \`[lo, hi]\`. |
-| \`CS.LevelMaster.Instance:OnManuelSave()\` | — | Triggers an immediate autosave. |
-| \`Judge14BooksPlaced()\` / \`jyx2_CheckBookAndRepute()\` / \`AskSoftStar()\` | \`boolean\` / — | Classic JYX2 main-story helpers. |
-
-> **Legacy Compatibility No-Ops:** \`SetScenceMap\`, \`ChangeScencePic\`, \`PlayAnimation\`, \`WalkFromTo\`, \`ScenceFromTo\`, \`Play2Amination\`, \`EndAmination\`, \`SetScencePosition2\`, \`instruct_50\`, \`instruct_57\`, \`EnterPond\`, \`LeavePond\` are defined as safe no-op functions so legacy JYX2 scripts never crash.
-
-### 4.9 \`scene_api\` & Dynamic Battle Shims (\`Jyx2.ConfigMgr\`, \`CS.Jyx2\`)
-- \`scene_api.SetActive(objPath, visibleBool)\` — shorthand for \`jyx2_ReplaceSceneObject("", objPath, visible and "1" or "0")\`.
-- \`scene_api.BindEvent(eventIndex, interactEvId, useItemEvId?, enterEvId?)\` — shorthand for \`ModifyEvent\` on current scene.
-- \`scene_api.Dark()\` / \`scene_api.Light()\` — fade out / fade in.
-- \`scene_api.CallOnce(key, fn)\` / \`scene_api.CallOnceWithFlag(flagKey, fn)\` — runs \`fn()\` only once per save.
-- \`scene_api.GetInt(k)\` / \`SetInt(k, v)\` / \`GetString(k)\` / \`SetString(k, v)\` / \`GetBool(k)\` / \`SetBool(k, v)\` — typed flag helpers.
-- \`Jyx2.ConfigMgr.Character[roleId]\` — returns a mutable role object (\`Key\`, \`Name\`, \`Level\`, \`MaxHp\`, \`MaxMp\`, \`Wugongs\`, \`:Clone()\`, \`:LevelUp()\`, \`:LearnMagic(skillId)\`, \`:Recover()\`).
-- \`Jyx2.ConfigMgr.Item[itemId]\` — returns \`{ Id, Name }\`.
-- \`CS.Jyx2.GameRuntimeData.Instance:GetRole(roleId)\` — returns a role handle.
-- \`CS.Jyx2.CsBattleConfig()\` — constructs a dynamic battle config for \`TryBattleWithConfig(cfg)\`.
-
-### 4.10 Runnable Lua Script Examples
-
-#### Example 1: Branching NPC Quest with Persistent Flag, Multi-Choice & Reward (\`scripts/quest_elder.lua\`, bound via \`"eventId": "lua:quest_elder"\`)
-\`\`\`lua
-local stage = GetFlagInt("quest_qingyun_stage")
-
-if stage == 0 then
-  Talk(101, "少侠留步！近来山谷有恶贼出没，可愿助老朽一臂之力？")
-  local choice = ShowSelectPanel(0, "如何回应青云老丈？", {
-    "义不容辞，立刻前往！",
-    "先给我些盘缠再说。",
-    "容我再考虑一下。"
-  })
-  if choice == 0 then
-    AddEthics(2)
-    SetFlagInt("quest_qingyun_stage", 1)
-    AddItem(1, 2) -- 赠金创药 x2
-    Talk(101, "好志气！这两枚疗伤药请收下，东面山道便是贼窝。")
-  elseif choice == 1 then
-    AddEthics(-1)
-    AddItem(174, 100) -- 银两 x100
-    SetFlagInt("quest_qingyun_stage", 1)
-    Talk(101, "也罢，这一百两银子先拿去备些干粮。")
-  else
-    Talk(101, "随时来找老朽便是。")
-  end
-elseif stage == 1 then
-  Talk(101, "贼寇尚在东面山道，少侠多加小心。")
-else
-  Talk(101, "多亏少侠除暴安良，村里总算太平了！")
-end
+export default defineMod((sdk) => {
+  sdk.hook('battle.calcSkillDamage', (ctx, next) => {
+    const res = next(ctx);
+    const dmg = typeof res === 'number' ? res : res.damage;
+    return { damage: Math.round(dmg * 1.1), popupText: '会心一击' };
+  });
+});
 \`\`\`
-
-#### Example 2: Boss Encounter with Battle, Recruitment, Skill Learning & Event Rebinding (\`scripts/boss_duel.lua\`, bound via \`"eventId": "lua:boss_duel:Challenge"\`)
-\`\`\`lua
-function Challenge()
-  Talk(102, "阁下身手不凡，可敢与我切磋十招？")
-  if not AskBattle() then
-    Talk(102, "改日再战！")
-    return
-  end
-
-  local won = TryBattle(10) -- references battle id "10" in data/battles.json
-  if won then
-    Talk(102, "痛快！阁下武艺精湛，我甘拜下风！")
-    AddRepute(15)
-    LearnMagic2(0, 12, 1) -- protagonist ("0") learns skill "12" with toast
-    SetFlagInt("boss_102_defeated", 1)
-    if not InTeam(102) and not TeamIsFull() and AskJoin() then
-      Join(102)
-      -- Disable this NPC's interactive event in current scene so they don't repeat duel
-      ModifyEvent(-2, -2, -2, -2, -1, -2, -2, -2, -2, -2, -2, -2, -2)
-      jyx2_ReplaceSceneObject("", "NPC/剑客", "0")
-    end
-  else
-    Talk(102, "火候尚浅，回去再练几年吧。")
-    RestTeam()
-  end
-end
-\`\`\`
-
-#### Example 3: Cutscene Fade, Reveal Hidden Object & Unlock New World Map Location (\`scripts/unlock_secret.lua\`)
-\`\`\`lua
-scene_api.CallOnceWithFlag("secret_gate_opened", function()
-  if not HaveItem(25) then
-    ShowMessage("石门紧闭，似乎需要一块玄铁令牌才能开启。")
-    return
-  end
-  AddItem(25, -1) -- consume key item
-  DarkScence()
-  PlayWave(12)
-  jyx2_ReplaceSceneObject("", "Level/Dynamic/SecretDoor", "0")
-  jyx2_ReplaceSceneObject("", "NPC/隐世高人", "1")
-  jyx2_Wait(0.5)
-  LightScence()
-  OpenScene(15) -- unlocks scene "15" on world map / portal with enterCondition
-  Talk(105, "百年无人踏足此地，有缘人请进。")
-end)
-\`\`\`
-
-#### Example 4: Dynamic Scaling Battle (\`TryBattleWithConfig\`, great for Roguelike / Arena MODs)
-\`\`\`lua
-local floor = GetFlagInt("tower_floor") + 1
-local cfg = CS.Jyx2.CsBattleConfig()
-cfg.MapScene = "Jyx2Battle_0"
-cfg.Exp = 200 * floor
-cfg.Music = 22
-
-local enemy = Jyx2.ConfigMgr.Character[102]:Clone()
-for i = 1, floor do
-  enemy:LevelUp()
-end
-enemy:LearnMagic(12)
-cfg.DynamicEnemies:Add(enemy)
-
-if TryBattleWithConfig(cfg) then
-  SetFlagInt("tower_floor", floor)
-  ShowToast("突破第 " .. tostring(floor) .. " 层！")
-  CS.LevelMaster.Instance:OnManuelSave()
-end
-\`\`\`
-
-### 4.11 MOD Core Extensions & Custom Global Lua APIs (\`scripts/core/*.lua\`, \`jyx3.*\`)
-
-JYX3 supports sandboxed, dynamic **Core Extensions** that can override or extend core RPG formulas, tactical battle rules, Lua bridge commands, game lifecycle events, console commands, and data-driven UI panels — and can register brand-new **global Lua APIs** callable from any story script.
-
-- **Auto-boot Convention**: Any script under \`scripts/core/*.lua\` (excluding \`scripts/core/lib/*\`) or listed in \`mod.coreScripts\` (in \`mod.manifest.json\`) automatically boots inside the MOD's persistent Lua 5.4 sandbox VM when the MOD loads.
-- **Shared Modules**: Place reusable helper modules under \`scripts/lib/*.lua\` or \`scripts/core/lib/*.lua\` and import them with \`require("lib/my_helper")\`.
-- **No xLua \`util.hotfix_ex\`**: JYX3 replaces fragile C# reflection hotfixes with 49 official, typed hooks (\`rpg.*\`, \`battle.*\`, \`bridge.*\`, \`game.*\`, \`console.*\`, \`ui.*\`) and the \`jyx3.*\` SDK:
-  - \`jyx3.hook(hookName, function(ctx, next) ... end, { priority = 0, id = "..." })\` — chainable override hook (call \`next(ctx)\` to invoke lower-priority hooks or the engine default).
-  - \`jyx3.on(eventName, function(ctx) ... end)\` — event observer.
-  - \`jyx3.api.register(apiName, fn, { signature, params, detail, doc })\` — exposes a new global Lua function (sync or coroutine-yielding async calling \`Talk\`, \`TryBattle\`, etc.) to ALL story scripts AND live Monaco IntelliSense!
-  - \`jyx3.console.register(cmdName, handler, { usage, description })\` — adds custom debug console commands.
-  - \`jyx3.ui.*\` — open/close/refresh declarative custom Wuxia UI modals (\`openPanel(panelId, params?)\`, \`closePanel()\`, \`refreshPanel()\`, \`getOpenPanelId()\`) rendered via the \`ui.renderCustomPanel\` hook.
-  - \`jyx3.state.*\` — read/write runtime state (\`getParty\`, \`getRole\`, \`updateRole\`, \`getSilver\`, \`setSilver\`, \`getItemCount\`, \`addItem\`, \`getFlag\`, \`setFlag\`, \`getFlagInt\`, \`setFlagInt\`, \`getModData\`, \`setModData\`, \`appendLog\`, \`toast\`, \`autoSave\`, \`teleport\`).
-  - \`jyx3.battle.*\` — live combat SDK (\`isActive\`, \`getUnits\`, \`getUnit\`, \`getUnitByRole\`, \`getBuff\`, \`setBuff\`, \`addBuff\`, \`removeBuff\`, \`clearBuffs\`, \`getBuffs\`, \`getTag\`, \`setTag\`, \`queueExtraTurn\`, \`spawnUnit\`, \`addPopup\`, \`addLog\`).
-  - \`jyx3.data.*\` — lazy read-only MOD config lookup (\`characters\`, \`skills\`, \`items\`, \`scenes\`, \`battles\`, \`meta\`, \`listIds\`).
-  - \`jyx3.storage.*\` — cross-save persistent storage isolated per \`modId\` (ideal for NG+ / 多周目 & global unlocks).
-  - \`jyx3.shared\` — shared in-memory Lua table across core & story scripts for the current session.
-- **Validation**: Edit and validate core scripts directly in the **"脚本" (VS Code / Monaco)** tab inside JYX3 MOD Editor — click **「校验 & 试运行」** to run real-time Lua 5.4 syntax, hook name, sandbox security, and dry-run boot checks.
 `;
 }
 
@@ -479,7 +266,7 @@ function formatDataSchemasAndAssetsSection(ctx: AiModContextSnapshot): string {
   return `## 6. Data File Schemas (\`data/*.json\` & \`mod.manifest.json\`)
 
 ### 6.1 \`mod.manifest.json\`
-Controls \`meta\` (\`id\`, \`name\`, \`version\`, \`author\`, \`description\`, \`tags\`), \`startSceneId\`, \`protagonistId\`, \`startingPartyIds\`, \`startingSilver\`, \`startingItems\`, \`sceneOrder\`, \`eventOrder\`, optional \`jyx2Meta\` (\`assetHeadPrefix\`, \`assetMusicPrefix\`, \`moneyItemId\`, \`worldMapSceneId\`, \`titleMusicId\`, \`defaultRoleName\`, \`useJyx2Roller\`, \`assetBaseUrl\`), \`luaKeyMap\`, \`assets[]\`, \`assetCollections[]\`, \`builtinAssetCollections\`, and \`ignoredAssetPaths[]\`.
+Controls \`meta\` (\`id\`, \`name\`, \`version\`, \`author\`, \`description\`, \`tags\`), \`startSceneId\`, \`protagonistId\`, \`startingPartyIds\`, \`startingSilver\`, \`startingItems\`, \`sceneOrder\`, \`eventOrder\`, optional \`preset\`, \`entryScript\`, \`jyx2Meta\` (\`assetHeadPrefix\`, \`assetMusicPrefix\`, \`moneyItemId\`, \`worldMapSceneId\`, \`titleMusicId\`, \`defaultRoleName\`, \`useJyx2Roller\`, \`assetBaseUrl\`), \`scriptKeyMap\`, \`assets[]\`, \`assetCollections[]\`, \`builtinAssetCollections\`, and \`ignoredAssetPaths[]\`.
 
 ### 6.2 \`data/characters.json\` (\`CharacterDef[]\`, min 1)
 Key fields:
@@ -597,19 +384,20 @@ export function generateProjectAgentsMarkdown(
     .slice(0, 40)
     .map((e) => `\`${e.id}\`(${e.name})`)
     .join(', ');
-  const luaSample = ctx.luaScriptKeys
+  const scriptSample = ctx.scriptKeys
     .slice(0, 40)
-    .map((k) => `\`lua:${k}\``)
+    .map((k) => `\`scripts/${k}.ts\``)
     .join(', ');
 
   return `# ${mod.meta.name} (\`${mod.meta.id}\`) — JYX3 Standalone MOD Authoring Guide
 
-> **Note for AI Agents:** This folder is a **standalone JYX3 MOD project** — it does **not** contain the JYX3 engine source code. Everything you need to author scenes, stories, Lua 5.4 scripts, characters, martial arts, battles, shops, and 3D assets is documented in this file and indexed in \`ai/ai-context.json\`.
+> **Note for AI Agents:** This folder is a **standalone JYX3 MOD project** — it does **not** contain the JYX3 engine source code. Everything you need to author scenes, stories, TypeScript scripts, characters, martial arts, battles, shops, and 3D assets is documented in this file and indexed in \`ai/ai-context.json\`.
 >
 > **Official Open-Source Engine Repository:** [${JYX3_GITHUB_REPO_URL}](${JYX3_GITHUB_REPO_URL})
 > - Engine root: [${JYX3_GITHUB_TREE_URL}](${JYX3_GITHUB_TREE_URL})
 > - Full Zod Schemas (\`modSchema.ts\`): [${JYX3_GITHUB_BLOB_BASE}/src/core/schema/modSchema.ts](${JYX3_GITHUB_BLOB_BASE}/src/core/schema/modSchema.ts)
-> - Lua 5.4 Runtime Bridge (\`luaEventRunner.ts\`): [${JYX3_GITHUB_BLOB_BASE}/src/core/events/luaEventRunner.ts](${JYX3_GITHUB_BLOB_BASE}/src/core/events/luaEventRunner.ts)
+> - TypeScript Story SDK (\`story.ts\`): [${JYX3_GITHUB_BLOB_BASE}/src/sdk/story.ts](${JYX3_GITHUB_BLOB_BASE}/src/sdk/story.ts)
+> - Typed Core Hooks (\`hooks.ts\`): [${JYX3_GITHUB_BLOB_BASE}/src/sdk/hooks.ts](${JYX3_GITHUB_BLOB_BASE}/src/sdk/hooks.ts)
 > - EventGraph Runner (\`eventRunner.ts\`): [${JYX3_GITHUB_BLOB_BASE}/src/core/events/eventRunner.ts](${JYX3_GITHUB_BLOB_BASE}/src/core/events/eventRunner.ts)
 > - MOD Validator (\`validateMod.ts\`): [${JYX3_GITHUB_BLOB_BASE}/src/core/mod/validateMod.ts](${JYX3_GITHUB_BLOB_BASE}/src/core/mod/validateMod.ts)
 
@@ -621,12 +409,13 @@ export function generateProjectAgentsMarkdown(
 ${cloneLine}
 ## 2. Directory Layout & File Rules
 
-Edit any JSON/Lua file directly (UTF-8, valid JSON with no trailing commas/comments):
+Edit any JSON/TypeScript file directly (UTF-8, valid JSON with no trailing commas/comments):
 
 | Path | Content & Auto-Discovery Rules |
 | :--- | :--- |
-| \`mod.manifest.json\` | Metadata, start scene, protagonist, starting party/items, \`sceneOrder\`, \`eventOrder\`, \`luaKeyMap\`, asset registry & collections, optional \`jyx2Meta\`. |
+| \`mod.manifest.json\` | Metadata, start scene, protagonist, starting party/items, \`sceneOrder\`, \`eventOrder\`, \`entryScript\`, \`scriptKeyMap\`, asset registry & collections, optional \`jyx2Meta\`. |
 | \`.jyx3-project.json\` | JYX3 project marker (identifies this directory as a valid MOD project — **do not delete**). |
+| \`tsconfig.json\` & \`.jyx3/jyx3.d.ts\` | Auto-generated TypeScript configuration & full \`declare module 'jyx3'\` SDK types for VS Code / Monaco IntelliSense. |
 | \`data/characters.json\` | Array of \`CharacterDef\` (at least 1 required). |
 | \`data/skills.json\` | Array of \`SkillDef\` (at least 1 required). |
 | \`data/items.json\` | Array of \`ItemDef\`. |
@@ -634,12 +423,12 @@ Edit any JSON/Lua file directly (UTF-8, valid JSON with no trailing commas/comme
 | \`data/shops.json\` | Array of \`ShopDef\`. |
 | \`scenes/*.scene.json\` | One standalone JSON file per \`SceneDef\`. Dropping a new \`scenes/<id>.scene.json\` file is auto-discovered on reload without editing \`mod.manifest.json\`. |
 | \`events/*.event.json\` | One standalone JSON file per \`EventGraph\`. Dropping a new \`events/<id>.event.json\` file is auto-discovered on reload. |
-| \`scripts/*.lua\` | JYX2-compatible Lua 5.4 scripts referenced via \`lua:<key>\` or \`lua:<key>:<fnName>\`. Auto-discovered on reload. |
+| \`scripts/**/*.ts\` | Native TypeScript MOD entry (\`scripts/index.ts\`), rules, UI panels, APIs, and story event scripts referenced via \`events/<key>#<fn>\` (or legacy \`lua:<key>\`). Auto-discovered on reload. |
 | \`assets/*\` | Local 3D models (\`assets/models/\`), portraits (\`assets/portraits/\`), icons (\`assets/icons/\`), audio (\`assets/audio/\`), VFX (\`assets/vfx/\`), UI (\`assets/ui/\`). |
 | \`ai/ai-context.json\` | Machine-readable compact index of all existing IDs, entity coordinates, scene details, and valid enums. Read this first before making bulk edits. |
 
 ${formatSceneRulesSection(ctx)}
-${formatLuaApiSection()}
+${formatTsScriptingSection()}
 ${formatEventGraphSection(ctx)}
 ${formatDataSchemasAndAssetsSection(ctx)}
 ## 8. Self-Validation Checklist & Hot-Reload Workflow
@@ -651,14 +440,14 @@ Because this folder does not include the JYX3 engine CLI, **always verify these 
 3. **Start & Party References**: \`mod.manifest.json\` -> \`startSceneId\` exists in \`scenes/\`, \`protagonistId\` and all \`startingPartyIds\` exist in \`data/characters.json\`, and all \`startingItems[].itemId\` exist in \`data/items.json\`.
 4. **Character / Item / Shop References**: Every \`character.skills[].skillId\` and \`item.teachesSkillId\` exists in \`data/skills.json\`; every \`weaponId\`, \`armorId\`, \`chest.items[].itemId\`, \`battle.rewardItems[].itemId\`, and \`shop.items[].itemId\` exists in \`data/items.json\`.
 5. **Scene & Portal References**: Every \`npc.characterId\` exists in \`data/characters.json\`; every \`portal.targetSceneId\` and \`battle.sceneId\` exists in \`scenes/\`; every \`battle.enemies[].characterId\` exists in \`data/characters.json\`.
-6. **Event & Lua Bindings**: Every \`eventId\` on NPCs, chests, and triggers is either an existing \`EventGraph.id\` in \`events/*.event.json\` OR \`lua:<key>\` / \`lua:<key>:<fn>\` where \`<key>\` exists in \`scripts/*.lua\` (or \`luaKeyMap\`).
+6. **Event & TypeScript Script Bindings**: Every \`eventId\` on NPCs, chests, and triggers is either an existing \`EventGraph.id\` in \`events/*.event.json\` OR \`events/<key>#<fn>\` (or legacy \`lua:<key>\` / \`lua:<key>:<fn>\`) where \`<key>\` exists in \`scripts/**/*.ts\` (or \`scriptKeyMap\`).
 7. **EventGraph Integrity**: Every \`node.next\`, \`node.outputs[*]\`, and \`node.choices[].nextNodeId\` points to a real \`node.id\` inside the same EventGraph; \`startBattle\`, \`openShop\`, \`teleport\`, \`addItem\`/\`removeItem\`/\`checkItem\`, and \`joinTeam\`/\`leaveTeam\`/\`checkTeam\` reference valid IDs.
 8. **Enum Exactness**: \`SkillDef.coverType\` is UPPERCASE (\`POINT\`, \`LINE\`, \`CROSS\`, \`RECT\`, \`RHOMBUS\`); \`SceneDef.theme\`, \`PropKind\`, \`ModelStyle\`, \`SkillCategory\`, \`ItemType\`, and \`EventNodeType\` match Section 7.3 exactly.
 
 ### Previewing Your Changes in JYX3
 1. Save all edited files directly to this MOD folder.
 2. Ask the user to click **「从磁盘重载」** in the JYX3 MOD Editor top toolbar.
-3. JYX3 automatically re-reads all JSON/Lua/assets, runs full schema + cross-reference validation (surfacing any exact error path in the editor header), and lets the user preview in 3D or playtest immediately.
+3. JYX3 automatically re-reads all JSON/TypeScript/assets, runs full schema + cross-reference validation (surfacing any exact error path in the editor header), and lets the user preview in 3D or playtest immediately.
 
 ## 9. Current Project Index (Live Snapshot)
 
@@ -675,7 +464,7 @@ ${sceneRows}
 - **Battles (${ctx.battles.length})**: ${battleSample || '(none)'}${ctx.battles.length > 30 ? ' ...' : ''}
 - **Shops (${ctx.shops.length})**: ${shopSample || '(none)'}${ctx.shops.length > 20 ? ' ...' : ''}
 - **EventGraphs (${ctx.events.length})**: ${eventSample || '(none)'}${ctx.events.length > 40 ? ' ...' : ''}
-- **Lua Scripts (${ctx.luaScriptKeys.length})**: ${luaSample || '(none)'}${ctx.luaScriptKeys.length > 40 ? ' ...' : ''}
+- **TypeScript Scripts (${ctx.scriptKeys.length})**: ${scriptSample || '(none)'}${ctx.scriptKeys.length > 40 ? ' ...' : ''}
 - **Local Assets (${ctx.assets.length})**: ${ctx.assets.length > 0 ? `${ctx.assets.slice(0, 30).map((a) => `\`${a.path}\`(${a.name})`).join(', ')}${ctx.assets.length > 30 ? ' ...' : ''}` : '(none)'}
 `;
 }

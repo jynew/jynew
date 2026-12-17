@@ -8,6 +8,7 @@ import { useGameStore } from './store/gameStore';
 import { EditorShell } from './ui/editor/EditorShell';
 import { GlobalAssetCenterView } from './ui/editor/GlobalAssetCenterView';
 import { GamePlayView } from './ui/game/GamePlayView';
+import { ModScriptTrustModal } from './ui/game/ModScriptTrustModal';
 import { TitleScreen } from './ui/game/TitleScreen';
 import { ModStoreHub } from './ui/store/ModStoreHub';
 
@@ -76,13 +77,19 @@ export const App: React.FC = () => {
     ) : null;
 
   if (appMode === 'playing') {
-    return <GamePlayView />;
+    return (
+      <>
+        <GamePlayView />
+        <ModScriptTrustModal />
+      </>
+    );
   }
   if (appMode === 'editor') {
     return (
       <>
         <EditorShell />
         {toastOverlay}
+        <ModScriptTrustModal />
       </>
     );
   }
@@ -91,6 +98,7 @@ export const App: React.FC = () => {
       <>
         <GlobalAssetCenterView />
         {toastOverlay}
+        <ModScriptTrustModal />
       </>
     );
   }
@@ -99,6 +107,7 @@ export const App: React.FC = () => {
       <>
         <TitleScreen />
         {toastOverlay}
+        <ModScriptTrustModal />
       </>
     );
   }
@@ -106,6 +115,7 @@ export const App: React.FC = () => {
     <>
       <ModStoreHub />
       {toastOverlay}
+      <ModScriptTrustModal />
     </>
   );
 };

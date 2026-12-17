@@ -184,7 +184,7 @@ export function buildEntryFromModPackage(
     skills: mod.skills.length,
     items: mod.items.length,
     battles: mod.battles.length,
-    luaScripts: Object.keys(mod.luaScripts ?? {}).length,
+    luaScripts: Object.keys(mod.scripts ?? {}).length,
   };
   const tags = overrides?.tags ?? mod.meta.tags ?? [];
   return {

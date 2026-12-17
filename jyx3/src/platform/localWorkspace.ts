@@ -521,7 +521,7 @@ export async function readFilesFromDirHandle(
   await readSub('data', '.json');
   await readSub('scenes', '.scene.json');
   await readSub('events', '.event.json');
-  await readSub('scripts', '.lua', true);
+  await readSub('scripts', '.ts', true);
 
   if (!files['mod.manifest.json']) {
     const h = rootHandle as FsHandleExt;
@@ -578,7 +578,7 @@ export async function writeFilesToDirHandle(
         const isManaged =
           (subName === 'scenes' && entry.name.endsWith('.scene.json')) ||
           (subName === 'events' && entry.name.endsWith('.event.json')) ||
-          (subName === 'scripts' && entry.name.endsWith('.lua'));
+          (subName === 'scripts' && entry.name.endsWith('.ts'));
         if (!isManaged) continue;
         if (!writtenKeys.has(`${relPrefix}/${entry.name}`)) {
           toDelete.push(entry.name);

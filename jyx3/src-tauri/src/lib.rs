@@ -219,7 +219,7 @@ fn read_mod_project_dir(project_path: String) -> Result<HashMap<String, String>,
         ("data", ".json", false),
         ("scenes", ".scene.json", false),
         ("events", ".event.json", false),
-        ("scripts", ".lua", true),
+        ("scripts", ".ts", true),
     ] {
         let sub_dir = root.join(sub);
         if sub_dir.exists() && sub_dir.is_dir() {
@@ -302,7 +302,7 @@ fn write_mod_project_dir(
         for (sub, ext, recursive) in [
             ("scenes", ".scene.json", false),
             ("events", ".event.json", false),
-            ("scripts", ".lua", true),
+            ("scripts", ".ts", true),
         ] {
             let sub_dir = root.join(sub);
             if sub_dir.exists() && sub_dir.is_dir() {

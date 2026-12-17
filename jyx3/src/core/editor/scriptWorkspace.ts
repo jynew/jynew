@@ -1,10 +1,32 @@
 /**
  * Pure TypeScript VS Code-style project explorer tree & multi-tab / split-pane
- * workspace state manager for Lua scripts.
+ * workspace state manager for TypeScript MOD scripts (`scripts/*.ts`).
  * Zero DOM / Monaco dependencies — 100% unit-testable in Vitest.
  */
 
-import { sortLuaScriptKeys } from '../events/luaHighlight';
+export function sortScriptKeys(keys: string[]): string[] {
+  const rank = (k: string): number => {
+    const n = k.replace(/\\/g, '/');
+    if (n === 'index') return 0;
+    if (n.startsWith('rules/')) return 1;
+    if (n.startsWith('ui/')) return 2;
+    if (n.startsWith('apis/')) return 3;
+    if (n.startsWith('shared/')) return 4;
+    if (n.startsWith('events/')) return 5;
+    return 6;
+  };
+  return [...keys].sort((a, b) => {
+    const ra = rank(a);
+    const rb = rank(b);
+    if (ra !== rb) return ra - rb;
+    const na = Number(a.split('/').pop());
+    const nb = Number(b.split('/').pop());
+    if (Number.isFinite(na) && Number.isFinite(nb) && a.split('/').slice(0, -1).join('/') === b.split('/').slice(0, -1).join('/')) {
+      return na - nb;
+    }
+    return a.localeCompare(b, 'zh-Hans-CN', { numeric: true });
+  });
+}
 
 export type ScriptPaneId = 'primary' | 'secondary';
 
@@ -23,7 +45,7 @@ export interface ScriptFileNode {
   id: string;
   name: string;
   scriptKey: string;
-  /** Full logical path with .lua suffix */
+  /** Full logical path with .ts suffix */
   path: string;
 }
 
@@ -69,7 +91,7 @@ export function getScriptBasename(scriptKey: string): string {
   const norm = scriptKey.replace(/\\/g, '/');
   const idx = norm.lastIndexOf('/');
   const base = idx >= 0 ? norm.slice(idx + 1) : norm;
-  return base.endsWith('.lua') ? base : `${base}.lua`;
+  return base.endsWith('.ts') ? base : `${base}.ts`;
 }
 
 export function getScriptDirname(scriptKey: string): string {
@@ -90,7 +112,7 @@ function finalizeFolder(folder: MutableFolder): ScriptFolderNode {
     .sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN', { numeric: true }))
     .map(finalizeFolder);
 
-  const sortedFileKeys = sortLuaScriptKeys(folder.files.map((f) => f.scriptKey));
+  const sortedFileKeys = sortScriptKeys(folder.files.map((f) => f.scriptKey));
   const fileByKey = new Map(folder.files.map((f) => [f.scriptKey, f]));
   const childFiles = sortedFileKeys
     .map((k) => fileByKey.get(k))
@@ -156,9 +178,9 @@ export function buildScriptFolderTree(
     parent.files.push({
       type: 'file',
       id: `file:${key}`,
-      name: `${fileName}.lua`,
+      name: `${fileName}.ts`,
       scriptKey: key,
-      path: `scripts/${norm}.lua`,
+      path: `scripts/${norm}.ts`,
     });
   }
 
@@ -172,7 +194,7 @@ export function buildScriptFolderTree(
 export function buildScriptSceneTree(
   scriptKeys: string[],
   refsByKey: Record<string, ScriptSceneRef[]>,
-  opts?: { coreScriptKeys?: Set<string> }
+  opts?: { entryScriptKey?: string | null; coreScriptKeys?: Set<string> }
 ): ScriptFolderNode[] {
   const coreKeys: string[] = [];
   const libKeys: string[] = [];
@@ -182,9 +204,12 @@ export function buildScriptSceneTree(
   for (const key of scriptKeys) {
     const norm = key.replace(/\\/g, '/').replace(/^\/+/, '');
     const isCore =
+      norm === (opts?.entryScriptKey ?? 'index') ||
       opts?.coreScriptKeys?.has(key) ||
-      (norm.startsWith('core/') && !norm.startsWith('core/lib/'));
-    const isLib = !isCore && (norm.startsWith('lib/') || norm.startsWith('core/lib/'));
+      norm.startsWith('rules/') ||
+      norm.startsWith('ui/') ||
+      norm.startsWith('apis/');
+    const isLib = !isCore && (norm.startsWith('shared/') || norm.startsWith('lib/'));
     if (isCore) {
       coreKeys.push(key);
       continue;
@@ -213,11 +238,11 @@ export function buildScriptSceneTree(
 
   const folders: ScriptFolderNode[] = [];
   if (coreKeys.length > 0) {
-    const sorted = sortLuaScriptKeys(coreKeys);
+    const sorted = sortScriptKeys(coreKeys);
     folders.push({
       type: 'folder',
       id: 'scene:__core__',
-      name: '⚡ 核心扩展脚本 (启动加载)',
+      name: '⚡ MOD 入口 · 规则 / UI / API',
       path: 'scene:__core__',
       count: sorted.length,
       children: sorted.map((k) => ({
@@ -225,16 +250,16 @@ export function buildScriptSceneTree(
         id: `scene:__core__:file:${k}`,
         name: getScriptBasename(k),
         scriptKey: k,
-        path: `scripts/${k}.lua`,
+        path: `scripts/${k}.ts`,
       })),
     });
   }
   if (libKeys.length > 0) {
-    const sorted = sortLuaScriptKeys(libKeys);
+    const sorted = sortScriptKeys(libKeys);
     folders.push({
       type: 'folder',
       id: 'scene:__lib__',
-      name: '📦 公共模块 (require)',
+      name: '📦 共享模块 (shared)',
       path: 'scene:__lib__',
       count: sorted.length,
       children: sorted.map((k) => ({
@@ -242,7 +267,7 @@ export function buildScriptSceneTree(
         id: `scene:__lib__:file:${k}`,
         name: getScriptBasename(k),
         scriptKey: k,
-        path: `scripts/${k}.lua`,
+        path: `scripts/${k}.ts`,
       })),
     });
   }
@@ -251,7 +276,7 @@ export function buildScriptSceneTree(
   );
 
   for (const [sceneId, group] of sortedScenes) {
-    const sorted = sortLuaScriptKeys(Array.from(group.keys));
+    const sorted = sortScriptKeys(Array.from(group.keys));
     folders.push({
       type: 'folder',
       id: `scene:${sceneId}`,
@@ -263,13 +288,13 @@ export function buildScriptSceneTree(
         id: `scene:${sceneId}:file:${k}`,
         name: getScriptBasename(k),
         scriptKey: k,
-        path: `scripts/${k}.lua`,
+        path: `scripts/${k}.ts`,
       })),
     });
   }
 
   if (unreferenced.length > 0) {
-    const sorted = sortLuaScriptKeys(unreferenced);
+    const sorted = sortScriptKeys(unreferenced);
     folders.push({
       type: 'folder',
       id: 'scene:__unreferenced__',
@@ -281,7 +306,7 @@ export function buildScriptSceneTree(
         id: `scene:__unreferenced__:file:${k}`,
         name: getScriptBasename(k),
         scriptKey: k,
-        path: `scripts/${k}.lua`,
+        path: `scripts/${k}.ts`,
       })),
     });
   }

@@ -4,7 +4,7 @@
 
 ## 1. Strict Purity Contract
 Every file under `src/core/` MUST run headlessly in Node.js / Vitest / CLI scripts:
-- **Allowed imports**: TypeScript standard library, `zod`, and `wasmoon` (strictly inside `src/core/events/luaEventRunner.ts`, `src/core/extensions/modExtensionRuntime.ts`, and `src/core/extensions/luaValidator.ts`).
+- **Allowed imports**: TypeScript standard library, `zod`, and `sucrase` (strictly inside `src/core/runtime/tsModRuntime.ts` and `src/core/runtime/tsScriptValidator.ts`).
 - **Forbidden imports**: `react`, `three`, `zustand`, `@tauri-apps/api`, or direct browser globals (`window`, `document`, `localStorage`).
 
 ---
@@ -14,10 +14,10 @@ Every file under `src/core/` MUST run headlessly in Node.js / Vitest / CLI scrip
 | Subdirectory | Key Files | Responsibility |
 | :--- | :--- | :--- |
 | `schema/` | `modSchema.ts`, `saveSchema.ts` | Zod schemas & inferred TS types for `ModPackage`, `SceneDef`, `CharacterDef`, `SkillDef`, `ItemDef`, `BattleDef`, `ShopDef`, `EventGraph`, `GameSaveData`, `RoleInstance`. Source of truth for `schemas/mod.schema.json`. |
-| `rpg/` | `roleLogic.ts` | Classic JYX2 30-level EXP table (`JYX2_LEVEL_UP_EXP`), `createRoleInstance`, `getEffectiveStats`, equipment/consumable/manual item usage (`canUseItem`, `useItemOnRole`), `applyExpAndLevelUp`, out-of-battle `healAllyOutOfBattle`, `depoisonAllyOutOfBattle`, `restParty`, inventory helpers. |
-| `battle/` | `battleEngine.ts`, `jyx2WeaponTypes.ts` | Tactical turn-based grid state machine (`createBattleState`, `advanceTurn`, `deferTurnWait`, `executeMove`, `revertMove`, `executeSkill`, `executeUsePoison`, `executeDepoisonAction`, `executeHealAction`, `executeItemInBattle`, `executeRest`, `retreatBattle`), BFS movement & 5 AoE shapes (`POINT`, `LINE`, `CROSS`, `RECT`, `RHOMBUS`), greedy AI (`computeBestAIAction`), victory EXP/item rewards, and Unity Euler → glTF quaternion weapon mount math (`unityEulerToGltfQuat`). |
-| `events/` | `eventRunner.ts`, `luaEventRunner.ts`, `luaHighlight.ts` | Dual story runtimes: 21-node visual `EventGraph` async interpreter (`runEventGraph`) + sandboxed Lua 5.4 WASM VM (`runJyx2LuaScript` / shared `installJyx2LuaBridge`) with coroutine `:await()` bridge; Lua script key sorting & syntax token helper. |
-| `extensions/` | `coreHookTypes.ts`, `coreHookRegistry.ts`, `modExtensionRuntime.ts`, `luaValidator.ts`, `index.ts` | Sandboxed Lua 5.4 **MOD Core Extension & Custom Lua API** runtime: 50 official typed hooks (`rpg.*`, `battle.*`, `bridge.*`, `game.*`, `console.*`, `ui.*`, including declarative `ui.renderCustomPanel`), chainable `jyx3.hook`/`jyx3.on`, dynamic `jyx3.api.register(...)` (sync & coroutine-yielding async APIs), virtual `require()`, `jyx3.state`/`jyx3.battle`/`jyx3.data`/`jyx3.storage`/`jyx3.console`/`jyx3.ui` SDKs, and full static + Lua 5.4 bytecode + sandbox dry-run validator. |
+| `presets/classicWuxia/` | `roleLogic.ts`, `battleEngine.ts`, `jyx2WeaponTypes.ts`, `index.ts` | Default Classic Wuxia gameplay rule preset (re-exported via `rpg/roleLogic.ts` & `battle/battleEngine.ts` for backwards compatibility): 30-level EXP table, tactical grid combat, BFS movement, 5 AoE shapes (`POINT`/`LINE`/`CROSS`/`RECT`/`RHOMBUS`), greedy AI, victory rewards, weapon mount math. |
+| `events/` | `eventRunner.ts` | Visual 21-node `EventGraph` async interpreter (`runEventGraph`). |
+| `runtime/` | `tsModRuntime.ts`, `tsScriptValidator.ts`, `triggerResolver.ts`, `index.ts` | Pure TypeScript MOD runtime (`sucrase` type stripping + virtual ESM `import/export` + hot reload + 50 typed hooks + native `async/await` story execution + backward-compatible `lua:*` / `events/*#fn` trigger resolution). |
+| `extensions/` | `coreHookTypes.ts`, `coreHookRegistry.ts`, `index.ts` | Pure typed metadata & registry for all 50 official hooks (`rpg.*`, `battle.*`, `bridge.*`, `game.*`, `console.*`, `ui.*`, including `ui.renderCustomPanel`). |
 | `mod/` | `validateMod.ts`, `modProjectFormat.ts`, `aiModPatch.ts`, `modAgentsDocs.ts`, `assetUsage.ts`, `normalizeBattleScenes.ts` | Schema + cross-reference validator; single-file `.jyx3mod.json` ↔ multi-file workspace serializer; typed AI patch applier (`AiModOperationSchema`); standalone MOD `AGENTS.md` generator; unused/used asset graph analyzer; battle scene normalizer. |
 | `save/` | `saveIsolation.ts` | Deterministic, Tauri-safe (`[a-zA-Z0-9_-]`) save key scoping (`makeScopedSaveStorageKey(modId, slotId)` → `<modId>__<slotId>`), legacy flat-key migration (`normalizeScopedSavesRecord`), per-MOD slot lookup & formatting. |
 | `navigation/` | `appRoute.ts` | Pure parser/serializer for canonical hash routes (`/`, `#/assets`, `#/title/<modId>`, `#/play/<modId>`, `#/editor/<modId>`) while preserving `location.search` (e.g. `?mute=1`). |
@@ -44,26 +44,11 @@ Every file under `src/core/` MUST run headlessly in Node.js / Vitest / CLI scrip
 - Supports **21 node types**: `start`, `talk`, `choice`, `askYesNo`, `showMessage`, `startBattle`, `addItem`, `removeItem`, `checkItem`, `joinTeam`, `leaveTeam`, `checkTeam`, `modifyStat`, `setFlag`, `checkFlag`, `rest`, `openShop`, `teleport`, `setEntityVisible`, `playAudio`, `endGame`.
 - Hard loop guard: terminates after **500 steps** to prevent infinite cycles.
 
-### 4.2 Lua 5.4 VM (`luaEventRunner.ts`)
-- Powered by `wasmoon` (WASM Lua 5.4; `public/wasm/glue.wasm` in browser).
-- Blocking UI/battle/cutscene APIs (`Talk`, `AskBattle`, `AskJoin`, `AskRest`, `ShowSelectPanel`, `ShowYesOrNoSelectPanel`, `TryBattle`, `TryBattleWithConfig`, `WeiShop`, `DarkScence`, `LightScence`, `jyx2_Wait`, `jyx2_WalkFromTo`, `OpenScene`, `jyx2_ShowEndScene`, etc.) transparently yield via Lua coroutines (`:await()`), allowing synchronous top-to-bottom original JYX2 scripts.
-- **Trigger Format**:
-  - `"lua:<scriptKey>"` — executes script top-level.
-  - `"lua:<scriptKey>:<fnName>"` or `"lua:<scriptKey>.<fnName>"` — invokes global function `fnName()`.
-  - `"-1"` or `"lua:-1"` — disabled / no-op.
-- **Critical Lua Gotchas**:
-  - `ShowSelectPanel(roleId, prompt, options)` returns a **0-based** index (`0` = first option).
-  - Classic Lua APIs take numeric IDs (`roleId`, `itemId`, `battleId`, `sceneId`, `magicId`) converted via `String(id)` to match `ModPackage` IDs.
-  - `ModifyEvent(sc, evIdx, ...)` uses `-2` = keep current value, `-1` = clear/disable.
-  - Includes compatibility shims for `scene_api.*`, `Jyx2.ConfigMgr.Character[id]`, `Jyx2.ConfigMgr.Item[id]`, `CS.Jyx2.CsBattleConfig()`, and `CS.LevelMaster.Instance:OnManuelSave()`.
-  - Full Lua API table is maintained in `src/core/mod/modAgentsDocs.ts` (`formatLuaApiSection`).
-
-### 4.3 MOD Core Extensions & Custom Lua APIs (`src/core/extensions/`)
-- **Isolation**: `coreHookTypes.ts` and `coreHookRegistry.ts` are 100% pure TypeScript (zero `wasmoon` import), so `roleLogic.ts` and `battleEngine.ts` accept an optional `CoreHookInvoker | null` without ever depending on `wasmoon`.
-- **Boot & Modules**: `scripts/core/*.lua` (excluding `core/lib/*`) and explicit `mod.coreScripts` boot inside a persistent per-MOD `ModExtensionRuntime` (`enableProxy: false`, 64 MiB memory cap, timeout guard, stripped `io`/`debug`/`dofile`/`loadfile`/`os.execute`). Shared modules under `scripts/lib/` or `scripts/core/lib/` load via virtual `require()`.
-- **Live Battle Mutation Binding**: `battleEngine.ts` wraps battle hook calls with `hooks.withActiveBattle(workingState, fn)` + 3-way unit buff/tag/spawn merge so both functional return overrides and imperative `jyx3.battle.setBuff` / `queueExtraTurn` / `spawnUnit` calls take effect reliably in browser and headless tests.
-- **Custom Lua APIs**: `jyx3.api.register(name, fn, meta)` binds `fn` into the VM global scope so story scripts (`runEventScript`) and UI extension actions (`invokeCustomLuaApi`) can call it directly (including yielding on `Talk`/`TryBattle` while synchronous battle hooks run safely on the main Lua state).
-- **Editor & CLI Validation**: `validateModLuaWorkspace` combines static AST/token analysis (hook typos, forbidden sandbox globals, missing `require()`, legacy `util.hotfix_ex` warnings), real Lua 5.4 `load()` bytecode compilation, and disposable sandbox core dry-run boot — powering Monaco squiggly markers, dynamic custom-API IntelliSense, the Problems/Extensions/Output drawer in `LuaScriptEditor.tsx`, and `pnpm run validate:mod`.
+### 4.2 Pure TypeScript MOD Scripts & Core Extensions (`src/sdk/`, `src/core/runtime/`)
+- **Zero-WASM Runtime**: All MOD scripts (`scripts/index.ts`, `rules/*.ts`, `ui/*.ts`, `apis/*.ts`, `events/*.ts`, `shared/*.ts`) compile on-demand via `sucrase` into a virtual CommonJS/ESM module loader (`TsModRuntime`). External/remote MODs require user trust confirmation (`ModScriptTrustModal.tsx`) keyed by `modId + contentHash`.
+- **Single-Source Typed SDK (`src/sdk/`)**: `scripts/generate-sdk-dts.ts` emits `src/sdk/generatedSdkDts.ts` (`declare module 'jyx3'`), injected simultaneously into in-browser Monaco (`ts.worker`), every local MOD workspace (`.jyx3/jyx3.d.ts` + `tsconfig.json`), and CLI strict `tsc` validation (`scripts/tsProgramValidator.ts`).
+- **Story Events & Legacy Trigger Parity**: `events/*.ts` export `async function run(ctx: StoryContext)` (or named functions like `TalkNanXian(ctx)`). `triggerResolver.ts` maps both `"events/<name>#<fn>"` and legacy `"lua:<key>"` / `"lua:<key>.<fn>"` cleanly, preserving 0-based `showSelectPanel`, `-2`/`-1` `modifyEvent`, inclusive `randomInt`, and `_once_*` flags 1:1.
+- **Live Hot Reload & Editor**: `ScriptEditor.tsx` runs Monaco's native TypeScript language service (`monacoTsSetup.ts`), surfaces real-time TS + JYX3 diagnostics, lists registered Hooks/APIs/Console commands, and hot-reloads active MOD scripts via `TsModRuntime.reloadScripts()`.
 
 ---
 

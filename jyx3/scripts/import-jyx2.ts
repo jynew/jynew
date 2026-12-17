@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { LuaFactory } from 'wasmoon';
 import { validateMod } from '../src/core/mod/validateMod';
-import { applyRoguelikeShowcaseExtensions } from '../src/data/roguelikeShowcaseScripts';
+import { applyRoguelikeTsScripts } from '../src/data/roguelikeTsScripts';
+import { transpileLuaEventToTs } from './luaToTsTranspiler';
 import type {
   BattleDef,
   BattleGridConfig,
@@ -329,13 +330,6 @@ function syncJyx2Media(): void {
     path.join(rogueDir, 'BuildSource', 'Musics'),
     path.join(PUBLIC_ASSETS, 'roguelike-musics')
   );
-
-  const wasmSrc = path.join(JYX3_ROOT, 'node_modules', 'wasmoon', 'dist', 'glue.wasm');
-  const wasmDst = path.join(JYX3_ROOT, 'public', 'wasm', 'glue.wasm');
-  if (fs.existsSync(wasmSrc)) {
-    fs.mkdirSync(path.dirname(wasmDst), { recursive: true });
-    fs.copyFileSync(wasmSrc, wasmDst);
-  }
 
   console.log(
     `[Sync Media] head=${headCount}, sampleHead=${sampleHeadCount}, items=${itemCount}, musics=${musicCount}, sampleMusics=${sampleMusicCount}, roguelikeMusics=${rogueMusicCount}, sfx=${soundCount + sfxCount}, ui=${uiCount}`
@@ -2093,7 +2087,13 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
     battles,
     shops,
     events: [],
-    luaScripts,
+    preset: 'classic-wuxia',
+    scripts: Object.fromEntries(
+      Object.entries(luaScripts).map(([k, luaCode]) => {
+        const tsKey = k.includes('/') ? k : `events/${k}`;
+        return [tsKey, transpileLuaEventToTs(luaCode, k).code];
+      })
+    ),
   };
 
   const report = validateMod(modPkg);
@@ -2102,7 +2102,7 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
     throw new Error(`Validation failed for ${opts.modFolder}`);
   }
   console.log(
-    `[Import ${opts.modFolder}] ✓ ${scenes.length} scenes, ${characters.length} chars, ${skills.length} skills, ${items.length} items, ${battles.length} battles, ${Object.keys(luaScripts).length} Lua scripts`
+    `[Import ${opts.modFolder}] ✓ ${scenes.length} scenes, ${characters.length} chars, ${skills.length} skills, ${items.length} items, ${battles.length} battles, ${Object.keys(modPkg.scripts ?? {}).length} TS scripts`
   );
   return modPkg;
 }
@@ -2164,7 +2164,7 @@ async function main(): Promise<void> {
     autoBattleOnly: true,
     battleTimeScale: 2,
   });
-  const roguelikeMod = applyRoguelikeShowcaseExtensions(roguelikeModBase);
+  const roguelikeMod = applyRoguelikeTsScripts(roguelikeModBase);
   fs.writeFileSync(
     path.join(PUBLIC_MODS, 'roguelike.json'),
     JSON.stringify(roguelikeMod),

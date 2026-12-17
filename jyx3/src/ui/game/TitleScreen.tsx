@@ -769,13 +769,13 @@ export const TitleScreen: React.FC = () => {
             </div>
             <div className="mt-4 space-y-2 text-sm leading-relaxed text-stone-200">
               <p>
-                本工程基于 Three.js + React + Lua 5.4 (wasmoon) + Tauri v2 构建，完整 1:1
+                本工程基于 Three.js + React + TypeScript (sucrase) + Tauri v2 构建，完整 1:1
                 导出《金庸群侠传3D重制版》(jyx2) 全部 Unity 场景、角色骨骼动画、原版配乐、立绘与 Lua 剧情脚本。
               </p>
               <p className="text-[#FF9610]">
                 当前模组：{activeMod.meta.name}（{activeMod.scenes.length} 场景 /{' '}
                 {activeMod.characters.length} 人物 /{' '}
-                {Object.keys(activeMod.luaScripts ?? {}).length} 原版 Lua 事件）
+                {Object.keys(activeMod.scripts ?? {}).length} 段 TypeScript 脚本）
               </p>
             </div>
           </div>

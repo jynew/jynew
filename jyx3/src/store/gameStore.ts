@@ -23,15 +23,14 @@ import {
   type GridCoord,
 } from '../core/battle/battleEngine';
 import { runEventGraph, type EventRuntimeBridge } from '../core/events/eventRunner';
+import type { ModExtensionHostAdapter } from '../core/extensions/coreHookTypes';
 import {
-  runJyx2LuaScript,
-  type Jyx2LuaBridgeHost,
-} from '../core/events/luaEventRunner';
-import {
-  ModExtensionRuntime,
-  resolveBootCoreScriptKeys,
-  type ModExtensionHostAdapter,
-} from '../core/extensions';
+  computeScriptsContentHash,
+  parseEventTriggerRef,
+  resolveModEntryScriptKey,
+  TsModRuntime,
+} from '../core/runtime';
+import type { StoryBridgeHost } from '../sdk';
 import {
   addInventoryItem,
   applyExpAndLevelUp,
@@ -249,6 +248,7 @@ export interface BattleResultSummary {
 }
 
 import type { GraphicsQuality, ViewportMode } from '../engine/core/types';
+import { deviceQuality } from '../engine/core/graphicsQuality';
 
 function loadSavedQuality(): GraphicsQuality {
   try {
@@ -257,7 +257,7 @@ function loadSavedQuality(): GraphicsQuality {
   } catch {
     // Ignore storage restriction
   }
-  return 'extreme';
+  return deviceQuality();
 }
 
 function loadSavedViewportMode(): ViewportMode {
@@ -342,7 +342,13 @@ interface GameStoreState {
   toasts: ToastMessage[];
   audioMuted: boolean;
   routeHydrated: boolean;
-  modExtensionRuntime: ModExtensionRuntime | null;
+  modExtensionRuntime: TsModRuntime | null;
+  pendingScriptTrust: {
+    modId: string;
+    modName: string;
+    scriptCount: number;
+    scriptHash: string;
+  } | null;
   activeCustomPanel: {
     panelId: string;
     params?: Record<string, unknown>;
@@ -351,6 +357,7 @@ interface GameStoreState {
   } | null;
 
   initPersistence: () => Promise<void>;
+  resolveScriptTrust: (trusted: boolean) => void;
   openCustomPanel: (panelId: string, params?: Record<string, unknown>) => void;
   closeCustomPanel: (panelId?: string) => void;
   setCustomPanelTab: (tabId: string) => void;
@@ -362,7 +369,7 @@ interface GameStoreState {
     ensureInputBlocked?: () => void;
     onTimelinePlayed?: () => void;
     onPlayerAnimSwitched?: () => void;
-  }) => Jyx2LuaBridgeHost;
+  }) => StoryBridgeHost;
   setRouteHydrated: (hydrated: boolean) => void;
   restoreRuntimeSession: (
     mod: ModPackage,
@@ -469,7 +476,44 @@ const cutsceneCmdResolvers = new Map<number, () => void>();
 const loadedBuiltinCache = new Map<string, ModPackage>();
 
 let modExtensionBootSeq = 0;
-let modExtensionBootPromise: Promise<ModExtensionRuntime | null> | null = null;
+let modExtensionBootPromise: Promise<TsModRuntime | null> | null = null;
+let pendingScriptTrustResolver: ((trusted: boolean) => void) | null = null;
+
+const BUILTIN_TRUSTED_MOD_IDS = new Set([
+  'jyx2-sample-ducheng',
+  'xiastart-roguelike',
+  'jyx2-remake',
+  'custom-blank-mod',
+]);
+const SCRIPT_TRUST_STORAGE_KEY = 'jyx3_trusted_mod_scripts_v1';
+
+function isModScriptsTrusted(mod: ModPackage, origin: ActiveModOrigin | null): boolean {
+  const scriptKeys = Object.keys(mod.scripts ?? {});
+  if (scriptKeys.length === 0) return true;
+  if (typeof window === 'undefined') return true;
+  if (BUILTIN_TRUSTED_MOD_IDS.has(mod.meta.id)) return true;
+  if (origin?.sourceKind === 'builtin' || origin?.sourceKind === 'local') return true;
+  try {
+    const raw = localStorage.getItem(SCRIPT_TRUST_STORAGE_KEY);
+    if (!raw) return false;
+    const map = JSON.parse(raw) as Record<string, string>;
+    return map[mod.meta.id] === computeScriptsContentHash(mod.scripts);
+  } catch {
+    return false;
+  }
+}
+
+function rememberModScriptsTrusted(mod: ModPackage): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = localStorage.getItem(SCRIPT_TRUST_STORAGE_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    map[mod.meta.id] = computeScriptsContentHash(mod.scripts);
+    localStorage.setItem(SCRIPT_TRUST_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 let modExtensionSourceMod: ModPackage | null = null;
 const modStorageMemFallback = new Map<string, Record<string, unknown>>();
 
@@ -803,11 +847,11 @@ async function ensureModExtensionRuntime(
       | Partial<GameStoreState>
       | ((state: GameStoreState) => Partial<GameStoreState> | GameStoreState)
   ) => void,
-  opts?: { force?: boolean; onlyIfCoreScripts?: boolean; onReady?: (rt: ModExtensionRuntime) => void }
-): Promise<ModExtensionRuntime | null> {
+  opts?: { force?: boolean; onlyIfCoreScripts?: boolean; onReady?: (rt: TsModRuntime) => void }
+): Promise<TsModRuntime | null> {
   const mod = get().activeMod;
-  const hasCore = resolveBootCoreScriptKeys(mod.luaScripts, mod.coreScripts).length > 0;
-  if (opts?.onlyIfCoreScripts && !hasCore) {
+  const hasEntry = resolveModEntryScriptKey(mod) !== null;
+  if (opts?.onlyIfCoreScripts && !hasEntry) {
     if (opts.force) {
       disposeModExtensionRuntime(get, set);
     }
@@ -827,6 +871,28 @@ async function ensureModExtensionRuntime(
     }
   }
 
+  // External MOD trust consent gate (Scheme A security guard)
+  if (!isModScriptsTrusted(mod, get().activeModOrigin)) {
+    const scriptCount = Object.keys(mod.scripts ?? {}).length;
+    const scriptHash = computeScriptsContentHash(mod.scripts);
+    const trusted = await new Promise<boolean>((resolve) => {
+      pendingScriptTrustResolver = resolve;
+      set({
+        pendingScriptTrust: {
+          modId: mod.meta.id,
+          modName: mod.meta.name,
+          scriptCount,
+          scriptHash,
+        },
+      });
+    });
+    if (!trusted) {
+      get().pushToast(`已阻止未信任外部 MOD「${mod.meta.name}」的脚本执行`, 'info');
+      return null;
+    }
+    rememberModScriptsTrusted(mod);
+  }
+
   const prev = get().modExtensionRuntime;
   if (prev) {
     prev.dispose();
@@ -837,7 +903,7 @@ async function ensureModExtensionRuntime(
 
   const bootPromise = (async () => {
     try {
-      const rt = await ModExtensionRuntime.create(mod, createModExtensionHostAdapter(get, set));
+      const rt = await TsModRuntime.create(mod, createModExtensionHostAdapter(get, set));
       if (seq !== modExtensionBootSeq) {
         rt.dispose();
         return null;
@@ -854,7 +920,7 @@ async function ensureModExtensionRuntime(
       return rt;
     } catch (err) {
       if (seq === modExtensionBootSeq) {
-        get().pushToast(`初始化 MOD 扩展运行时失败: ${(err as Error).message}`, 'warn');
+        get().pushToast(`初始化 MOD TypeScript 运行时失败: ${(err as Error).message}`, 'warn');
       }
       return null;
     }
@@ -1068,7 +1134,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   audioMuted: audioEngine.isMuted(),
   routeHydrated: false,
   modExtensionRuntime: null,
+  pendingScriptTrust: null,
   activeCustomPanel: null,
+
+  resolveScriptTrust: (trusted) => {
+    const fn = pendingScriptTrustResolver;
+    pendingScriptTrustResolver = null;
+    set({ pendingScriptTrust: null });
+    fn?.(trusted);
+  },
 
   openCustomPanel: (panelId, params) => {
     const initialTab =
@@ -1428,8 +1502,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const { pushToast, activeMod, teleportToScene, runEventById } = get();
     const extRt = await ensureModExtensionRuntime(get, set, { onlyIfCoreScripts: true });
     if (extRt) {
-      const bridgeHost = get()._createLuaBridgeHost({});
-      const extRes = await extRt.runConsoleCommand(raw, bridgeHost);
+      const extRes = await extRt.runConsoleCommand(raw);
       if (extRes.handled) {
         if (extRes.message) pushToast(extRes.message, 'info');
         return Boolean(extRes.closeConsole);
@@ -1990,7 +2063,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
 
-    if (triggerId.startsWith('lua:')) {
+    if (triggerId.startsWith('lua:') || triggerId.startsWith('ts:') || triggerId.includes('#')) {
       await get().runEventById(triggerId, { deferInputBlock: true });
       return;
     }
@@ -2073,15 +2146,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       };
 
       let lastSpeakerMeta: { speakerId: string; speakerName: string; portraitId: string } | null = null;
-      const runSubLua = async (subKey: string) => {
-        const subCode = get().activeMod.luaScripts?.[subKey];
-        if (!subCode) return;
-        const extRt = get().modExtensionRuntime;
-        if (extRt && !extRt.isDisposed()) {
-          await extRt.runEventScript(subCode, luaHost, { scriptName: subKey });
-        } else {
-          await runJyx2LuaScript(subCode, luaHost);
-        }
+      const runSubScript = async (subRef: string) => {
+        const extRt = await ensureModExtensionRuntime(get, set);
+        if (!extRt || extRt.isDisposed()) return;
+        await extRt.runEventScript(subRef, luaHost);
       };
       const enqueueAsyncCmd = (cmdData: Omit<CutsceneCommand, 'id'>, fallbackMs = 1200) => {
         const id = nextCutsceneCmdId++;
@@ -2109,7 +2177,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         });
       };
 
-      const luaHost: Jyx2LuaBridgeHost = {
+      const luaHost: StoryBridgeHost = {
         currentSceneId: sceneIdNow,
         currentEventIndex: ctx.eventIndex ?? 0,
         currentUseItemId: ctx.useItemId,
@@ -3232,8 +3300,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         askSoftStar: async () => {
           const id = 801 + Math.floor(Math.random() * 19);
           const key = String(id);
-          if (get().activeMod.luaScripts?.[key]) {
-            await runSubLua(key);
+          const scripts = get().activeMod.scripts ?? {};
+          if (scripts[`events/${key}`] || scripts[key]) {
+            await runSubScript(`lua:${key}`);
             return;
           }
           const yes = await luaHost.askYesNo('软体之星木桩：休息可恢复全部体力与气血，是否休息？');
@@ -3354,29 +3423,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   invokeCustomLuaApi: async (apiName, args = []) => {
     const extRt = await ensureModExtensionRuntime(get, set);
     if (!extRt || !extRt.hasCustomApi(apiName)) {
-      get().pushToast(`未找到自定义 Lua API：${apiName}`, 'warn');
+      get().pushToast(`未找到自定义 API：${apiName}`, 'warn');
       return undefined;
     }
     const wasRunning = get().isEventRunning;
-    let timelinePlayed = false;
-    let playerAnimSwitched = false;
-    const ensureInputBlocked = () => {
-      if (!get().isEventBlockingInput) {
-        set({ isEventBlockingInput: true });
-      }
-    };
-    const luaHost = get()._createLuaBridgeHost({
-      ensureInputBlocked,
-      onTimelinePlayed: () => {
-        timelinePlayed = true;
-      },
-      onPlayerAnimSwitched: () => {
-        playerAnimSwitched = true;
-      },
-    });
     if (!wasRunning) set({ isEventRunning: true });
     try {
-      const res = await extRt.callCustomApi(apiName, args, luaHost);
+      const res = await extRt.callCustomApi(apiName, args);
       if (get().activeCustomPanel) {
         get().refreshCustomPanel();
       }
@@ -3388,18 +3441,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       if (!wasRunning) {
         cutsceneWaitResolver?.();
         cutsceneWaitResolver = null;
-        set((s) => ({
+        set({
           isEventRunning: false,
           isEventBlockingInput: false,
           isTimelineActive: false,
           cutsceneWaitActive: false,
-          cutsceneQueue:
-            timelinePlayed || playerAnimSwitched
-              ? [...s.cutsceneQueue, { id: nextCutsceneCmdId++, type: 'stop_timeline' }]
-              : s.cutsceneQueue,
           dialogue: null,
           screenDark: false,
-        }));
+        });
       }
     }
   },
@@ -3415,21 +3464,19 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       }
     };
 
-    // 1. Handle real jyx2/jyx3 Lua script events (`lua:<scriptKey>` or `lua:<scriptKey>:<fnName>`)
-    if (eventId.startsWith('lua:')) {
-      const rawRef = eventId.slice(4);
-      let scriptKey = rawRef;
-      let invokeFnName: string | undefined;
-      let luaCode = state.activeMod.luaScripts?.[rawRef];
-      if (!luaCode) {
-        const sepIdx = rawRef.search(/[:.]/);
-        if (sepIdx > 0) {
-          scriptKey = rawRef.slice(0, sepIdx);
-          invokeFnName = rawRef.slice(sepIdx + 1).replace(/[^A-Za-z0-9_]/g, '') || undefined;
-          luaCode = state.activeMod.luaScripts?.[scriptKey];
-        }
-      }
-      if (!luaCode) return;
+    const scripts = state.activeMod.scripts ?? {};
+    const graphIds = new Set(state.activeMod.events.map((e) => e.id));
+    const parsed = parseEventTriggerRef(eventId, scripts, graphIds);
+    if (parsed.kind === 'disabled') return;
+
+    if (parsed.kind === 'api' && parsed.apiName) {
+      await get().invokeCustomLuaApi(parsed.apiName, []);
+      return;
+    }
+
+    // 1. Handle TypeScript event scripts (`events/<key>#<fn>`, `ts:<key>`, or legacy `lua:<key>`)
+    if (parsed.kind === 'script' && parsed.scriptKey) {
+      if (typeof scripts[parsed.scriptKey] !== 'string') return;
 
       let timelinePlayed = false;
       let playerAnimSwitched = false;
@@ -3439,7 +3486,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           : { isEventRunning: true, isEventBlockingInput: true }
       );
 
-      const luaHost = get()._createLuaBridgeHost({
+      const storyHost = get()._createLuaBridgeHost({
         eventIndex: ctx.eventIndex,
         useItemId: ctx.useItemId,
         ensureInputBlocked,
@@ -3454,15 +3501,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       try {
         const extRt = await ensureModExtensionRuntime(get, set);
         if (extRt && !extRt.isDisposed()) {
-          await extRt.runEventScript(luaCode, luaHost, {
-            scriptName: scriptKey,
-            invokeFnName,
-          });
-        } else {
-          const fallbackCode = invokeFnName
-            ? `${luaCode}\nif type(${invokeFnName}) == "function" then ${invokeFnName}() end`
-            : luaCode;
-          await runJyx2LuaScript(fallbackCode, luaHost);
+          await extRt.runEventScript(parsed.scriptKey, storyHost, parsed.exportName);
         }
       } catch (err) {
         get().pushToast(`剧情脚本异常: ${(err as Error).message}`, 'warn');
@@ -3851,7 +3890,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const member = runtime.party[roleIdx];
     if (!member) return;
     const def = activeMod.characters.find((c) => c.id === member.characterId);
-    if (def?.leaveEventId && activeMod.luaScripts?.[def.leaveEventId]) {
+    const scripts = activeMod.scripts ?? {};
+    if (
+      def?.leaveEventId &&
+      (scripts[`events/${def.leaveEventId}`] || scripts[def.leaveEventId])
+    ) {
       await get().runEventById(`lua:${def.leaveEventId}`);
       return;
     }

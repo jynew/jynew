@@ -28,6 +28,7 @@ import {
   type ModPackage,
 } from '../schema/modSchema';
 import { ModCloneOriginSchema, type ModCloneOrigin } from '../store/modSourceSchema';
+import { DEFAULT_MOD_TSCONFIG_JSON, JYX3_SDK_DTS } from '../../sdk/generatedSdkDts';
 import {
   generateProjectAgentsMarkdown as buildFullProjectAgentsMarkdown,
   JYX3_GITHUB_REPO_URL,
@@ -58,8 +59,9 @@ export const ModManifestSchema = z.object({
   startingItems: z.array(CharacterItemEntrySchema).default([]),
   sceneOrder: z.array(z.string()).default([]),
   eventOrder: z.array(z.string()).default([]),
-  luaKeyMap: z.record(z.string(), z.string()).optional(),
-  coreScripts: z.array(z.string()).optional(),
+  preset: z.enum(['classic-wuxia', 'blank']).optional(),
+  entryScript: z.string().min(1).optional(),
+  scriptKeyMap: z.record(z.string(), z.string()).optional(),
   assets: z.array(ModAssetEntrySchema).optional(),
   ignoredAssetPaths: z.array(z.string()).optional(),
   assetCollections: z.array(z.string()).optional(),
@@ -118,8 +120,8 @@ export interface AiModContextSnapshot {
   battles: Array<{ id: string; name: string; sceneId: string; enemies: string[] }>;
   shops: Array<{ id: string; name: string; keeperName: string; itemCount: number }>;
   events: Array<{ id: string; name: string; nodeCount: number }>;
-  luaScriptKeys: string[];
-  coreScriptKeys: string[];
+  scriptKeys: string[];
+  entryScriptKey?: string;
   assetCollections: string[];
   assets: Array<{ id: string; name: string; path: string; category: string; format: string; collection?: string }>;
 }
@@ -308,6 +310,31 @@ function allocateUniqueStem(raw: string, used: Set<string>): string {
   return unique;
 }
 
+/**
+ * Sanitizes a hierarchical TypeScript script key (e.g. `events/101`, `rules/rogueRules`, `ui/fortunePavilion`)
+ * while preserving safe nested `/` path segments and guaranteeing collision-free file paths on Windows/POSIX.
+ */
+function allocateUniqueScriptPath(rawKey: string, used: Set<string>): string {
+  const normalized = rawKey.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  const segments = normalized
+    .split('/')
+    .filter((seg) => seg.length > 0 && seg !== '.' && seg !== '..')
+    .map((seg) => sanitizeProjectFileStem(seg));
+  const base = segments.length > 0 ? segments.join('/') : 'entry';
+  const lower = base.toLowerCase();
+  if (!used.has(lower)) {
+    used.add(lower);
+    return base;
+  }
+  let idx = 2;
+  while (used.has(`${lower}_${idx}`)) {
+    idx++;
+  }
+  const unique = `${base}_${idx}`;
+  used.add(`${lower}_${idx}`);
+  return unique;
+}
+
 export function buildAiContextSnapshot(mod: ModPackage): AiModContextSnapshot {
   return {
     schemaVersion: mod.schemaVersion,
@@ -420,8 +447,8 @@ export function buildAiContextSnapshot(mod: ModPackage): AiModContextSnapshot {
       name: ev.name,
       nodeCount: ev.nodes.length,
     })),
-    luaScriptKeys: Object.keys(mod.luaScripts ?? {}),
-    coreScriptKeys: mod.coreScripts ?? [],
+    scriptKeys: Object.keys(mod.scripts ?? {}),
+    entryScriptKey: mod.entryScript ?? (mod.scripts?.['index'] !== undefined ? 'index' : undefined),
     assetCollections: mod.assetCollections ?? [],
     assets: (mod.assets ?? []).map((a) => ({
       id: a.id,
@@ -449,13 +476,13 @@ export function serializeModToProjectFiles(
   const files: Record<string, string> = {};
   const updatedAt = options?.updatedAt ?? new Date().toISOString();
 
-  const luaEntries = Object.entries(mod.luaScripts ?? {});
-  const usedLuaStems = new Set<string>();
-  const luaKeyMap: Record<string, string> = {};
-  for (const [key, code] of luaEntries) {
-    const stem = allocateUniqueStem(key, usedLuaStems);
-    luaKeyMap[stem] = key;
-    files[`scripts/${stem}.lua`] = code;
+  const scriptEntries = Object.entries(mod.scripts ?? {});
+  const usedScriptPaths = new Set<string>();
+  const scriptKeyMap: Record<string, string> = {};
+  for (const [key, code] of scriptEntries) {
+    const relPath = allocateUniqueScriptPath(key, usedScriptPaths);
+    if (relPath !== key) scriptKeyMap[relPath] = key;
+    files[`scripts/${relPath}.ts`] = code;
   }
 
   const manifest: ModManifest = {
@@ -469,8 +496,9 @@ export function serializeModToProjectFiles(
     startingItems: mod.startingItems,
     sceneOrder: mod.scenes.map((s) => s.id),
     eventOrder: mod.events.map((e) => e.id),
-    ...(Object.keys(luaKeyMap).length > 0 ? { luaKeyMap } : {}),
-    ...(mod.coreScripts && mod.coreScripts.length > 0 ? { coreScripts: mod.coreScripts } : {}),
+    ...(mod.preset ? { preset: mod.preset } : {}),
+    ...(mod.entryScript ? { entryScript: mod.entryScript } : {}),
+    ...(Object.keys(scriptKeyMap).length > 0 ? { scriptKeyMap } : {}),
     ...(mod.assets && mod.assets.length > 0 ? { assets: mod.assets } : {}),
     ...(mod.ignoredAssetPaths && mod.ignoredAssetPaths.length > 0
       ? { ignoredAssetPaths: mod.ignoredAssetPaths }
@@ -513,6 +541,8 @@ export function serializeModToProjectFiles(
 
   files['ai/ai-context.json'] = JSON.stringify(buildAiContextSnapshot(mod), null, 2);
   files['AGENTS.md'] = generateProjectAgentsMarkdown(mod, options?.clonedFrom);
+  files['tsconfig.json'] = DEFAULT_MOD_TSCONFIG_JSON;
+  files['.jyx3/jyx3.d.ts'] = JYX3_SDK_DTS;
 
   return files;
 }
@@ -665,13 +695,13 @@ export function deserializeProjectFilesToMod(
     });
 
     const scriptFiles = Object.keys(files)
-      .filter((k) => k.startsWith('scripts/') && k.endsWith('.lua'))
+      .filter((k) => k.startsWith('scripts/') && k.endsWith('.ts'))
       .sort();
-    const luaScripts: Record<string, string> = {};
-    for (const lf of scriptFiles) {
-      const stem = lf.slice('scripts/'.length, -'.lua'.length);
-      const originalKey = manifest.luaKeyMap?.[stem] ?? stem;
-      luaScripts[originalKey] = files[lf];
+    const scripts: Record<string, string> = {};
+    for (const sf of scriptFiles) {
+      const stem = sf.slice('scripts/'.length, -'.ts'.length);
+      const originalKey = manifest.scriptKeyMap?.[stem] ?? stem;
+      scripts[originalKey] = files[sf];
     }
 
     const assembled = {
@@ -690,10 +720,9 @@ export function deserializeProjectFilesToMod(
       battles: battlesRes.items,
       shops: shopsRes.items,
       events: parsedEvents,
-      ...(Object.keys(luaScripts).length > 0 ? { luaScripts } : {}),
-      ...(manifest.coreScripts && manifest.coreScripts.length > 0
-        ? { coreScripts: manifest.coreScripts }
-        : {}),
+      ...(manifest.preset ? { preset: manifest.preset } : {}),
+      ...(manifest.entryScript ? { entryScript: manifest.entryScript } : {}),
+      ...(Object.keys(scripts).length > 0 ? { scripts } : {}),
       ...(manifest.assets && manifest.assets.length > 0 ? { assets: manifest.assets } : {}),
       ...(manifest.ignoredAssetPaths && manifest.ignoredAssetPaths.length > 0
         ? { ignoredAssetPaths: manifest.ignoredAssetPaths }

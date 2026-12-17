@@ -29,29 +29,31 @@ describe('Global Undo/Redo (Ctrl+Z / Ctrl+Y) Across All MOD Editor Modules', () 
     });
     expect(useEditorStore.getState().history).toHaveLength(2);
 
-    // 4. Rapid coalesced Lua script edits merge into ONE undo step
+    // 4. Rapid coalesced TypeScript script edits merge into ONE undo step
     useEditorStore.getState().mutateMod(
       (d) => {
-        d.luaScripts = { ...(d.luaScripts ?? {}), quest_1: 'Talk(0, "a")' };
+        d.scripts = { ...(d.scripts ?? {}), 'events/quest_1': 'export async function run() {}' };
       },
       true,
-      'lua:quest_1'
+      'ts:quest_1'
     );
-    useEditorStore.getState().setSelectedLuaScriptKey('quest_1');
+    useEditorStore.getState().setSelectedLuaScriptKey('events/quest_1');
     useEditorStore.getState().mutateMod(
       (d) => {
-        d.luaScripts = { ...(d.luaScripts ?? {}), quest_1: 'Talk(0, "abc")' };
+        d.scripts = { ...(d.scripts ?? {}), 'events/quest_1': 'export async function run() { return; }' };
       },
       true,
-      'lua:quest_1'
+      'ts:quest_1'
     );
     expect(useEditorStore.getState().history).toHaveLength(3);
-    expect(useEditorStore.getState().mod.luaScripts?.quest_1).toBe('Talk(0, "abc")');
+    expect(useEditorStore.getState().mod.scripts?.['events/quest_1']).toBe(
+      'export async function run() { return; }'
+    );
 
-    // 5. Undo Lua edit -> quest_1 removed & selectedLuaScriptKey safely clamped to valid script!
+    // 5. Undo script edit -> quest_1 removed & selection safely clamped to valid script!
     expect(useEditorStore.getState().undo()).toBe(true);
-    expect(useEditorStore.getState().mod.luaScripts?.quest_1).toBeUndefined();
-    expect(useEditorStore.getState().selectedLuaScriptKey).not.toBe('quest_1');
+    expect(useEditorStore.getState().mod.scripts?.['events/quest_1']).toBeUndefined();
+    expect(useEditorStore.getState().selectedLuaScriptKey).not.toBe('events/quest_1');
 
     // 6. Undo skill edit & character edit
     expect(useEditorStore.getState().undo()).toBe(true);
@@ -66,7 +68,9 @@ describe('Global Undo/Redo (Ctrl+Z / Ctrl+Y) Across All MOD Editor Modules', () 
     expect(useEditorStore.getState().redo()).toBe(true);
     expect(useEditorStore.getState().mod.skills[0].basePower).toBe(999);
     expect(useEditorStore.getState().redo()).toBe(true);
-    expect(useEditorStore.getState().mod.luaScripts?.quest_1).toBe('Talk(0, "abc")');
+    expect(useEditorStore.getState().mod.scripts?.['events/quest_1']).toBe(
+      'export async function run() { return; }'
+    );
     expect(useEditorStore.getState().redo()).toBe(false);
   });
 });

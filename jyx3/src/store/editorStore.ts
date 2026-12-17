@@ -7,7 +7,7 @@ import {
   sampleTerrainHeightDelta,
   type TerrainBrushMode,
 } from '../core/editor/terrainBrush';
-import { sortLuaScriptKeys } from '../core/events/luaHighlight';
+import { sortScriptKeys } from '../core/editor/scriptWorkspace';
 import { normalizeBattleScenesInMod } from '../core/mod/normalizeBattleScenes';
 import { validateMod, type ModValidationResult } from '../core/mod/validateMod';
 import {
@@ -289,11 +289,11 @@ function makeEntityId(prefix: string): string {
 }
 
 function initialIds(mod: ModPackage) {
-  const luaKeys = sortLuaScriptKeys(Object.keys(mod.luaScripts ?? {}));
+  const scriptKeys = sortScriptKeys(Object.keys(mod.scripts ?? {}));
   return {
     selectedSceneId: mod.startSceneId || mod.scenes[0]?.id || '',
     selectedEventId: mod.events[0]?.id || '',
-    selectedLuaScriptKey: luaKeys[0] || '',
+    selectedLuaScriptKey: scriptKeys[0] || '',
     selectedCharacterId: mod.characters[0]?.id || '',
     selectedSkillId: mod.skills[0]?.id || '',
     selectedItemId: mod.items[0]?.id || '',
@@ -335,13 +335,13 @@ function clampSelectionsAfterHistoryStep(
         return false;
       })
     : [];
-  const luaKeys = sortLuaScriptKeys(Object.keys(mod.luaScripts ?? {}));
+  const scriptKeys = sortScriptKeys(Object.keys(mod.scripts ?? {}));
   const selectedLuaScriptKey =
     s.selectedLuaScriptKey &&
-    mod.luaScripts &&
-    Object.prototype.hasOwnProperty.call(mod.luaScripts, s.selectedLuaScriptKey)
+    mod.scripts &&
+    Object.prototype.hasOwnProperty.call(mod.scripts, s.selectedLuaScriptKey)
       ? s.selectedLuaScriptKey
-      : luaKeys[0] || '';
+      : scriptKeys[0] || '';
   return {
     selectedSceneId,
     selectedTarget: validTargets.length > 0 ? validTargets[validTargets.length - 1] : null,
@@ -495,13 +495,13 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
             : cloned.events.some((ev) => ev.id === s.selectedEventId)
               ? s.selectedEventId
               : cloned.events[0]?.id || '';
-        const nextLuaKeys = sortLuaScriptKeys(Object.keys(cloned.luaScripts ?? {}));
+        const nextScriptKeys = sortScriptKeys(Object.keys(cloned.scripts ?? {}));
         const nextLuaKey =
           s.selectedLuaScriptKey &&
-          cloned.luaScripts &&
-          Object.prototype.hasOwnProperty.call(cloned.luaScripts, s.selectedLuaScriptKey)
+          cloned.scripts &&
+          Object.prototype.hasOwnProperty.call(cloned.scripts, s.selectedLuaScriptKey)
             ? s.selectedLuaScriptKey
-            : nextLuaKeys[0] || '';
+            : nextScriptKeys[0] || '';
         return {
           mod: cloned,
           dirty: recordHistory ? true : false,
@@ -1656,20 +1656,23 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
 
       const ch = get().mod.characters.find((c) => c.id === npc.characterId);
       const npcName = npc.displayName || ch?.name || '江湖人士';
-      const existing = new Set(Object.keys(get().mod.luaScripts ?? {}));
-      const baseSlug = `npc_${npc.characterId.replace(/[^a-zA-Z0-9_-]/g, '') || 'talk'}`;
+      const existing = new Set(Object.keys(get().mod.scripts ?? {}));
+      const baseSlug = `events/npc_${npc.characterId.replace(/[^a-zA-Z0-9_-]/g, '') || 'talk'}`;
       let scriptKey = baseSlug;
       let suffix = 1;
       while (existing.has(scriptKey)) {
         scriptKey = `${baseSlug}_${suffix++}`;
       }
-      const eventRef = `lua:${scriptKey}`;
-      const safeSpeakerName = npcName.replace(/["\\]/g, '');
-      const safeSceneName = scene.name.replace(/["\\]/g, '');
+      const eventRef = `${scriptKey}#run`;
+      const safeSpeakerName = npcName.replace(/['\\]/g, '');
+      const safeSceneName = scene.name.replace(/['\\]/g, '');
       const code = [
-        `-- 场景「${safeSceneName}」NPC「${safeSpeakerName}」交互脚本`,
-        `Talk(0, "少侠安好，此处乃${safeSceneName}，有何需要${safeSpeakerName}效劳的？", "talkname0", 1)`,
-        'do return end',
+        "import type { StoryContext } from 'jyx3';",
+        '',
+        `// 场景「${safeSceneName}」NPC「${safeSpeakerName}」交互脚本`,
+        'export async function run(ctx: StoryContext): Promise<void> {',
+        `  await ctx.talk(0, '少侠安好，此处乃${safeSceneName}，有何需要${safeSpeakerName}效劳的？', 'talkname0', 1);`,
+        '}',
         '',
       ].join('\n');
 
@@ -1677,8 +1680,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         const targetScene = draft.scenes.find((s) => s.id === sceneId);
         const targetNpc = targetScene?.npcs.find((n) => n.id === npcId);
         if (!targetNpc) return;
-        draft.luaScripts = {
-          ...(draft.luaScripts ?? {}),
+        draft.scripts = {
+          ...(draft.scripts ?? {}),
           [scriptKey]: code,
         };
         targetNpc.eventId = eventRef;

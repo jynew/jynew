@@ -57,7 +57,15 @@ export interface ModExtensionDiagnostic {
   severity: 'error' | 'warning' | 'info';
   code: string;
   message: string;
-  source: 'lua-syntax' | 'jyx3-hook' | 'jyx3-api' | 'jyx3-require' | 'jyx3-sandbox' | 'jyx3-runtime';
+  source:
+    | 'lua-syntax'
+    | 'ts-syntax'
+    | 'ts-type'
+    | 'jyx3-hook'
+    | 'jyx3-api'
+    | 'jyx3-require'
+    | 'jyx3-sandbox'
+    | 'jyx3-runtime';
 }
 
 export interface ModExtensionLogEntry {

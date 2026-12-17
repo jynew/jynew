@@ -654,8 +654,12 @@ export const ModPackageSchema = z.object({
   battles: z.array(BattleDefSchema).default([]),
   shops: z.array(ShopDefSchema).default([]),
   events: z.array(EventGraphSchema).default([]),
-  luaScripts: z.record(z.string(), z.string()).optional(),
-  coreScripts: z.array(z.string()).optional(),
+  /** Gameplay rule preset inherited by this MOD (defaults to classic-wuxia). */
+  preset: z.enum(['classic-wuxia', 'blank']).optional(),
+  /** Unified TypeScript MOD scripts (`scripts/<key>.ts`), e.g. `index`, `rules/battle`, `ui/panel`, `events/0`. */
+  scripts: z.record(z.string(), z.string()).optional(),
+  /** Optional explicit entry script key (defaults to `"index"` when `scripts["index"]` exists). */
+  entryScript: z.string().min(1).optional(),
   assets: z.array(ModAssetEntrySchema).optional(),
   ignoredAssetPaths: z.array(z.string()).optional(),
   assetCollections: z.array(z.string()).optional(),

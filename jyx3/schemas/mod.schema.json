@@ -2162,17 +2162,21 @@
       },
       "default": []
     },
-    "luaScripts": {
+    "preset": {
+      "type": "string",
+      "enum": [
+        "classic-wuxia",
+        "blank"
+      ]
+    },
+    "scripts": {
       "type": "object",
       "additionalProperties": {
         "type": "string"
       }
     },
-    "coreScripts": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
+    "entryScript": {
+      "type": "string"
     },
     "assets": {
       "type": "array",

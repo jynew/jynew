@@ -182,6 +182,8 @@ export function readProjectFromDisk(rawProjectPath: string): ReadDiskProjectResu
   tryRead('.jyx3-project.json');
   tryRead('mod.manifest.json');
   tryRead('AGENTS.md');
+  tryRead('tsconfig.json');
+  tryRead('.jyx3/jyx3.d.ts');
   tryRead('ai/ai-context.json');
 
   const readSubdir = (
@@ -210,7 +212,7 @@ export function readProjectFromDisk(rawProjectPath: string): ReadDiskProjectResu
   readSubdir('data', (n) => n.endsWith('.json'));
   readSubdir('scenes', (n) => n.endsWith('.scene.json'));
   readSubdir('events', (n) => n.endsWith('.event.json'));
-  readSubdir('scripts', (n) => n.endsWith('.lua'), true);
+  readSubdir('scripts', (n) => n.endsWith('.ts'), true);
 
   if (!files['mod.manifest.json']) {
     for (const ent of fs.readdirSync(absPath, { withFileTypes: true })) {
@@ -312,7 +314,7 @@ export function writeProjectToDisk(
           const isManaged =
             (subName === 'scenes' && ent.name.endsWith('.scene.json')) ||
             (subName === 'events' && ent.name.endsWith('.event.json')) ||
-            (subName === 'scripts' && ent.name.endsWith('.lua'));
+            (subName === 'scripts' && ent.name.endsWith('.ts'));
           if (!isManaged) continue;
           const rel = `${relPrefix}/${ent.name}`;
           if (!normalizedKeys.has(rel)) {

@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { validateModLuaWorkspace } from '../src/core/extensions/luaValidator';
 import { deserializeProjectFilesToMod } from '../src/core/mod/modProjectFormat';
 import { validateMod } from '../src/core/mod/validateMod';
+import { validateModTsWorkspace } from '../src/core/runtime';
 import type { ModPackage } from '../src/core/schema/modSchema';
 import { readProjectFromDisk } from './localWorkspaceServer';
+import { typecheckModScriptsStrict } from './tsProgramValidator';
 
 async function main() {
   const targetArg = process.argv[2] ?? 'public/mods/sample.json';
@@ -24,36 +25,54 @@ async function main() {
   }
 
   const report = validateMod(rawMod);
-  let luaSyntaxErrorCount = 0;
+  let tsExtraErrorCount = 0;
 
   if (report.valid) {
     const mod = rawMod as ModPackage;
-    const luaReport = await validateModLuaWorkspace(mod, { dryRunCore: true });
-    for (const d of luaReport.diagnostics) {
-      if (d.source === 'lua-syntax' || d.source === 'jyx3-runtime') {
+    // 1. Dry-run TypeScript entry & runtime checks
+    const tsReport = await validateModTsWorkspace(mod, { dryRunEntry: true });
+    for (const d of tsReport.diagnostics) {
+      if (d.source === 'jyx3-runtime') {
         const entry = {
           level: d.severity === 'error' ? ('error' as const) : ('warning' as const),
-          path: `luaScripts.${d.scriptKey}:${d.line}`,
+          path: `scripts.${d.scriptKey}:${d.line}`,
           message: `[${d.code}] ${d.message}`,
         };
         if (d.severity === 'error') {
           report.errors.push(entry);
-          luaSyntaxErrorCount++;
+          tsExtraErrorCount++;
         } else if (d.severity === 'warning') {
           report.warnings.push(entry);
         }
       }
     }
-    if (luaReport.bootScriptKeys.length > 0) {
+
+    // 2. Full strict TypeScript compiler check across all scripts/*.ts
+    const tscDiags = typecheckModScriptsStrict(mod);
+    for (const d of tscDiags) {
+      const entry = {
+        level: d.severity === 'error' ? ('error' as const) : ('warning' as const),
+        path: `scripts.${d.scriptKey}:${d.line}`,
+        message: `[${d.code}] ${d.message}`,
+      };
+      if (d.severity === 'error') {
+        report.errors.push(entry);
+        tsExtraErrorCount++;
+      } else if (d.severity === 'warning') {
+        report.warnings.push(entry);
+      }
+    }
+
+    if (tsReport.bootScriptKeys.length > 0) {
       console.log(
-        `[JYX3 Core Extensions] Booted ${luaReport.bootScriptKeys.length} core script(s): ` +
-          `${luaReport.hooks.length} hook(s), ${luaReport.customApis.length} custom API(s), ` +
-          `${luaReport.consoleCommands.length} console command(s)`
+        `[JYX3 TS Runtime] Booted entry (${tsReport.bootScriptKeys.join(', ')}): ` +
+          `${tsReport.hooks.length} hook(s), ${tsReport.customApis.length} custom API(s), ` +
+          `${tsReport.consoleCommands.length} console command(s)`
       );
     }
   }
 
-  const valid = report.valid && luaSyntaxErrorCount === 0;
+  const valid = report.valid && tsExtraErrorCount === 0;
   console.log(`[JYX3 MOD Validator] Target: ${abs}`);
   console.log(`Errors: ${report.errors.length}, Warnings: ${report.warnings.length}`);
 

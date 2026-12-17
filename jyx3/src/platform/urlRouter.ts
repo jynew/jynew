@@ -467,8 +467,8 @@ function applyEditorSubState(route: Extract<AppRoute, { mode: 'editor' }>, mod: 
   }
   if (
     route.scriptKey &&
-    mod.luaScripts &&
-    Object.prototype.hasOwnProperty.call(mod.luaScripts, route.scriptKey)
+    mod.scripts &&
+    Object.prototype.hasOwnProperty.call(mod.scripts, route.scriptKey)
   ) {
     es.setSelectedLuaScriptKey(route.scriptKey);
   }

@@ -28,7 +28,7 @@ describe('VS Code Project Explorer Tree & Multi-Tab / Split-Pane Lua Workspace',
     const folderNames = tree.filter((n) => n.type === 'folder').map((n) => n.name);
     const rootFiles = tree.filter((n) => n.type === 'file').map((n) => n.name);
     expect(folderNames).toEqual(['empty_dir', 'npc', 'quests']);
-    expect(rootFiles).toEqual(['0.lua', '2.lua', '10.lua']);
+    expect(rootFiles).toEqual(['0.ts', '2.ts', '10.ts']);
 
     const questsFolder = tree.find((n) => n.type === 'folder' && n.name === 'quests');
     expect(questsFolder?.type === 'folder' && questsFolder.count).toBe(2);
@@ -97,20 +97,21 @@ describe('VS Code Project Explorer Tree & Multi-Tab / Split-Pane Lua Workspace',
     expect(ws.primaryActive).toBeNull();
   });
 
-  it('roundtrips subdirectory Lua script paths cleanly in multi-file MOD projects', () => {
+  it('roundtrips subdirectory TypeScript script paths cleanly in multi-file MOD projects', () => {
     const mod = structuredClone(TEST_MOD);
-    mod.luaScripts = {
-      '0': 'Talk(0, "根脚本", "talkname0", 1)\n',
-      'quests/chapter1/intro': 'Talk(0, "子目录脚本", "talkname0", 1)\n',
+    mod.scripts = {
+      '0': "import type { StoryContext } from 'jyx3';\nexport async function run(ctx: StoryContext) { await ctx.talk(0, '根脚本', 'talkname0', 1); }\n",
+      'quests/chapter1/intro':
+        "import type { StoryContext } from 'jyx3';\nexport async function run(ctx: StoryContext) { await ctx.talk(0, '子目录脚本', 'talkname0', 1); }\n",
     };
     const files = serializeModToProjectFiles(mod);
-    expect(files['scripts/0.lua']).toBeDefined();
+    expect(files['scripts/0.ts']).toBeDefined();
 
     const restored = deserializeProjectFilesToMod(files);
     expect(restored.ok).toBe(true);
     if (restored.ok) {
-      expect(restored.mod.luaScripts?.['quests/chapter1/intro']).toContain('子目录脚本');
-      expect(restored.mod.luaScripts?.['0']).toContain('根脚本');
+      expect(restored.mod.scripts?.['quests/chapter1/intro']).toContain('子目录脚本');
+      expect(restored.mod.scripts?.['0']).toContain('根脚本');
     }
   });
 });

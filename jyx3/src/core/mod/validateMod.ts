@@ -1,4 +1,4 @@
-import { validateModLuaStatic } from '../extensions/luaValidator';
+import { parseEventTriggerRef, validateModTsStatic } from '../runtime';
 import { ModPackageSchema, type ModPackage } from '../schema/modSchema';
 
 export interface ValidationIssue {
@@ -37,14 +37,17 @@ export function validateMod(rawMod: unknown): ModValidationResult {
   const battleIds = new Set(mod.battles.map((b) => b.id));
   const shopIds = new Set(mod.shops.map((s) => s.id));
   const eventIds = new Set(mod.events.map((e) => e.id));
-  const luaScripts = mod.luaScripts ?? {};
+  const scripts = mod.scripts ?? {};
   const hasEventRef = (eventId: string) => {
-    if (eventIds.has(eventId)) return true;
-    if (!eventId.startsWith('lua:')) return false;
-    const ref = eventId.slice(4);
-    if (Object.prototype.hasOwnProperty.call(luaScripts, ref)) return true;
-    const baseKey = ref.split(/[:.]/)[0];
-    return Boolean(baseKey && Object.prototype.hasOwnProperty.call(luaScripts, baseKey));
+    const parsed = parseEventTriggerRef(eventId, scripts, eventIds);
+    if (parsed.kind === 'disabled' || parsed.kind === 'api') return true;
+    if (parsed.kind === 'eventGraph') {
+      return Boolean(parsed.eventGraphId && eventIds.has(parsed.eventGraphId));
+    }
+    if (parsed.kind === 'script' && parsed.scriptKey) {
+      return Object.prototype.hasOwnProperty.call(scripts, parsed.scriptKey);
+    }
+    return false;
   };
 
   if (!sceneIds.has(mod.startSceneId)) {
@@ -303,12 +306,12 @@ export function validateMod(rawMod: unknown): ModValidationResult {
     }
   }
 
-  // Static validation for Lua scripts & MOD Core Extensions (hooks, custom APIs, require, sandbox)
-  const { diagnostics: luaDiags } = validateModLuaStatic(mod);
-  for (const d of luaDiags) {
+  // Static + syntax validation for TypeScript MOD scripts (sucrase syntax, imports, hooks, sandbox)
+  const tsDiags = validateModTsStatic(mod);
+  for (const d of tsDiags) {
     const issue: ValidationIssue = {
       level: d.severity === 'error' ? 'error' : 'warning',
-      path: `luaScripts.${d.scriptKey}:${d.line}`,
+      path: `scripts.${d.scriptKey}:${d.line}`,
       message: `[${d.code}] ${d.message}`,
     };
     if (d.severity === 'error') {

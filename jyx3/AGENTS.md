@@ -7,7 +7,7 @@
 
 | Layer | Directory | Imports Allowed | Purpose |
 | :--- | :--- | :--- | :--- |
-| **Pure Core Domain** | `src/core/` | TypeScript stdlib + `zod` (+ `wasmoon` in `events/luaEventRunner.ts` only) | Headless schemas (`schema/`), RPG stats (`rpg/`), tactical battle & weapon types (`battle/`), EventGraph + Lua 5.4 VM (`events/`), MOD validator/project format/AI patch/doc gen (`mod/`), save isolation (`save/`), URL routes (`navigation/`), store filters (`store/`), editor pure logic (`editor/`), VFX types (`vfx/`). **NEVER import `react`, `three`, or DOM globals here.** |
+| **Pure Core Domain & SDK** | `src/core/`, `src/sdk/` | TypeScript stdlib + `zod` + `sucrase` (in `core/runtime/` only) | Headless schemas (`schema/`), Classic Wuxia gameplay preset (`presets/classicWuxia/`), TypeScript MOD runtime (`runtime/tsModRuntime.ts` + `tsScriptValidator.ts` + `triggerResolver.ts`), typed SDK (`src/sdk/` + auto-generated `generatedSdkDts.ts`), EventGraph (`events/eventRunner.ts`), MOD validator/project format/AI patch/doc gen (`mod/`), save isolation (`save/`), URL routes (`navigation/`), store filters (`store/`), editor pure logic (`editor/`), VFX types (`vfx/`). **NEVER import `react`, `three`, or DOM globals here.** |
 | **Runtime Assets & Audio** | `src/assets/` | Browser DOM/SVG/WebAudio, `src/core`, `src/platform` | Per-MOD MP3/SFX + pentatonic WebAudio engine (`audioEngine.ts`), asset URL resolver (`assetResolver.ts`), SVG procedural portraits/icons (`portraitGenerator.ts`), JYX2 asset helpers (`jyx2Assets.ts`, `builtinCatalog.ts`). |
 | **Built-In Template** | `src/data/` | `src/core/schema` | Minimal starter MOD factory (`blankMod.ts`). Built-in playable MOD JSONs (`sample.json`, `roguelike.json`, `jyx2.json`) are generated into git-ignored `public/mods/`. |
 | **Three.js 3D Engine** | `src/engine/` | `three`, `src/core`, `src/assets` | Facade `WuxiaEngine.ts` (aliased as `SceneRenderer.ts`) orchestrating `core/` (`EngineCore`, `AssetCache`, `PostProcessingPipeline`), `pipeline/` (`NativeSceneComposer`, `NativeMaterialSystem`, `NativeTerrainSystem`, `NativeWaterSystem`, `EnvironmentRig`, `WuxiaPrefabs`), `character/` (`CharacterController`, `CharacterAnimator`, `NavMeshPathfinder`, `WeaponMountManager`), `battle/` (`BattleStageRenderer`, `Jyx2VfxPlayer`, `MartialArtsVfxEngine`), `camera/` (`CameraRig`), `editor/` (`SceneEditorController`, `AssetThumbnailRenderer`). |
@@ -27,6 +27,7 @@ Run all commands from `d:\jynew\jyx3`:
 pnpm run typecheck      # tsc --noEmit (must pass with 0 errors)
 pnpm test               # vitest run (35 headless suites across src/core & src/engine)
 pnpm run validate:mod   # validates public/mods/sample.json or a target .jyx3mod.json / project dir
+pnpm run generate:sdk-dts # regenerates src/sdk/generatedSdkDts.ts whenever src/sdk/ changes
 pnpm run export:schema  # regenerates schemas/mod.schema.json whenever modSchema.ts changes
 pnpm run build          # vite build production bundle (+ catalog generation & asset pruning)
 ```
@@ -58,11 +59,11 @@ pnpm run build          # vite build production bundle (+ catalog generation & a
 4. Update visual/data authoring UI in `src/ui/editor/LuaScriptEditor.tsx` and document the node in `src/core/mod/modAgentsDocs.ts`.
 5. Add unit tests in `src/core/__tests__/eventRunner.test.ts`.
 
-### Add a New JYX2-Compatible Lua API Function
-1. Add the host callback signature to `Jyx2LuaBridgeHost` and register the Lua binding inside `src/core/events/luaEventRunner.ts` (wrap async calls with coroutine `:await()` handling if blocking).
-2. Implement the host callback in `src/store/gameStore.ts`.
-3. Update Monaco Lua completion/docs if applicable (`src/ui/editor/monacoLuaSetup.ts` and `src/core/mod/modAgentsDocs.ts`).
-4. Add coverage in `src/core/__tests__/luaEventRunner.test.ts`.
+### Add a New Story Context API Method
+1. Add the host callback signature to `StoryBridgeHost` (`src/sdk/types.ts`) and expose the method on `StoryContext` / `createStoryContext` (`src/sdk/story.ts`).
+2. Sync the ambient declaration in `scripts/generate-sdk-dts.ts` and run `pnpm run generate:sdk-dts`.
+3. Implement the host callback in `src/store/gameStore.ts` (`_createLuaBridgeHost`).
+4. Add coverage in `src/core/__tests__/modExtensions.test.ts`.
 
 ### Add a New Procedural 3D Prop Kind
 1. Add the enum literal to `PropKindSchema` in `src/core/schema/modSchema.ts` and run `pnpm run export:schema`.

@@ -21,12 +21,12 @@ import { EventNodeTypeSchema, type ModPackage } from '../schema/modSchema';
 import { TEST_MOD } from './fixtures/testModFixture';
 
 describe('AI-Friendly Multi-File MOD Project Format', () => {
-  it('roundtrips a complete ModPackage with luaScripts and clonedFrom marker losslessly', () => {
-    const modWithLua: ModPackage = {
+  it('roundtrips a complete ModPackage with TypeScript scripts and clonedFrom marker losslessly', () => {
+    const modWithTs: ModPackage = {
       ...structuredClone(TEST_MOD),
-      luaScripts: {
-        '101': 'Talk(0, "测试对话", "talkname0", 1);\ndo return end;',
-        'custom:side_quest': 'AddItem(1, 2);\ndo return end;',
+      scripts: {
+        'events/101': "import type { StoryContext } from 'jyx3';\nexport async function run(ctx: StoryContext) { await ctx.talk(0, '测试对话', 'talkname0', 1); }",
+        'custom:side_quest': "import type { StoryContext } from 'jyx3';\nexport async function run(ctx: StoryContext) { ctx.addItem(1, 2); }",
       },
     };
     const clonedFrom = {
@@ -39,10 +39,12 @@ describe('AI-Friendly Multi-File MOD Project Format', () => {
       clonedAt: '2026-12-16T00:00:00.000Z',
     };
 
-    const files = serializeModToProjectFiles(modWithLua, { clonedFrom });
+    const files = serializeModToProjectFiles(modWithTs, { clonedFrom });
     expect(files['mod.manifest.json']).toBeDefined();
     expect(files['.jyx3-project.json']).toBeDefined();
-    expect(files['AGENTS.md']).toContain(modWithLua.meta.name);
+    expect(files['tsconfig.json']).toContain('.jyx3/jyx3.d.ts');
+    expect(files['.jyx3/jyx3.d.ts']).toContain("declare module 'jyx3'");
+    expect(files['AGENTS.md']).toContain(modWithTs.meta.name);
     expect(files['AGENTS.md']).toContain('qingyun_village');
     expect(files['AGENTS.md']).toContain('原始武侠');
     expect(files['ai/ai-context.json']).toBeDefined();
@@ -50,7 +52,7 @@ describe('AI-Friendly Multi-File MOD Project Format', () => {
     expect(files['data/characters.json']).toBeDefined();
     expect(files['data/skills.json']).toBeDefined();
     expect(files['data/items.json']).toBeDefined();
-    expect(files['scripts/101.lua']).toContain('测试对话');
+    expect(files['scripts/events/101.ts']).toContain('测试对话');
 
     const ctx = JSON.parse(files['ai/ai-context.json']) as {
       enums: { propKinds: string[]; eventNodeTypes: string[] };
@@ -65,10 +67,10 @@ describe('AI-Friendly Multi-File MOD Project Format', () => {
     if (restored.ok) {
       expect(restored.format).toBe('directory');
       expect(restored.marker?.clonedFrom?.originalModId).toBe('orig-mod');
-      expect(restored.mod.meta).toEqual(modWithLua.meta);
-      expect(restored.mod.scenes.length).toBe(modWithLua.scenes.length);
-      expect(restored.mod.events.length).toBe(modWithLua.events.length);
-      expect(restored.mod.luaScripts).toEqual(modWithLua.luaScripts);
+      expect(restored.mod.meta).toEqual(modWithTs.meta);
+      expect(restored.mod.scenes.length).toBe(modWithTs.scenes.length);
+      expect(restored.mod.events.length).toBe(modWithTs.events.length);
+      expect(restored.mod.scripts).toEqual(modWithTs.scripts);
       expect(validateMod(restored.mod).valid).toBe(true);
     }
   });
@@ -125,14 +127,14 @@ describe('AI-Friendly Multi-File MOD Project Format', () => {
       ],
     });
 
-    files['scripts/9001.lua'] = 'Talk(0, "AI 脚本", "talkname0", 1);';
+    files['scripts/events/9001.ts'] = "import type { StoryContext } from 'jyx3';\nexport async function run(ctx: StoryContext) { await ctx.talk(0, 'AI 脚本', 'talkname0', 1); }";
 
     const restored = deserializeProjectFilesToMod(files);
     expect(restored.ok).toBe(true);
     if (restored.ok) {
       expect(restored.mod.scenes.some((s) => s.id === 'ai_inn')).toBe(true);
       expect(restored.mod.events.some((e) => e.id === 'ev_ai_quest')).toBe(true);
-      expect(restored.mod.luaScripts?.['9001']).toContain('AI 脚本');
+      expect(restored.mod.scripts?.['events/9001']).toContain('AI 脚本');
     }
   });
 
@@ -144,18 +146,18 @@ describe('AI-Friendly Multi-File MOD Project Format', () => {
     // Duplicate stem collision resolution when two scripts sanitize to same stem
     const modDup: ModPackage = {
       ...structuredClone(TEST_MOD),
-      luaScripts: {
-        'a/b': 'return 1',
-        'a:b': 'return 2',
+      scripts: {
+        'a/b': 'export const v = 1;',
+        'a:b': 'export const v = 2;',
       },
     };
     const files = serializeModToProjectFiles(modDup);
-    expect(files['scripts/a_b.lua']).toBe('return 1');
-    expect(files['scripts/a_b_2.lua']).toBe('return 2');
+    expect(files['scripts/a/b.ts']).toBe('export const v = 1;');
+    expect(files['scripts/a_b.ts']).toBe('export const v = 2;');
     const back = deserializeProjectFilesToMod(files);
     expect(back.ok).toBe(true);
     if (back.ok) {
-      expect(back.mod.luaScripts).toEqual({ 'a/b': 'return 1', 'a:b': 'return 2' });
+      expect(back.mod.scripts).toEqual({ 'a/b': 'export const v = 1;', 'a:b': 'export const v = 2;' });
     }
 
     // Single-file fallback
@@ -317,38 +319,39 @@ describe('AI-Friendly Multi-File MOD Project Format', () => {
     setRuntimeAssetResolvers(null, null);
   });
 
-  it('generates a complete standalone AGENTS.md covering all Lua APIs, EventGraph nodes, scene rules, assets, and GitHub link', () => {
+  it('generates a complete standalone AGENTS.md covering TypeScript SDK, EventGraph nodes, scene rules, assets, and GitHub link', () => {
     const md = generateProjectAgentsMarkdown(TEST_MOD);
     const ctx = buildAiContextSnapshot(TEST_MOD);
 
     // 1. Points to official GitHub repository and does not require engine CLI
     expect(md).toContain(JYX3_GITHUB_REPO_URL);
-    expect(md).toContain('https://github.com/jynew/jynew/blob/main/jyx3/src/core/events/luaEventRunner.ts');
+    expect(md).toContain('https://github.com/jynew/jynew/blob/main/jyx3/src/sdk/story.ts');
+    expect(md).toContain('https://github.com/jynew/jynew/blob/main/jyx3/src/sdk/hooks.ts');
     expect(md).not.toContain('pnpm run validate:mod');
     expect(ctx.engineRepository).toBe(JYX3_GITHUB_REPO_URL);
 
-    // 2. Every single global Lua function in luaEventRunner.ts is documented
-    const luaRunnerSource = fs.readFileSync(
-      path.resolve(process.cwd(), 'src/core/events/luaEventRunner.ts'),
+    // 2. TypeScript SDK source files exist on disk
+    const storySource = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/sdk/story.ts'),
       'utf-8'
     );
-    const luaGlobalFns = [
-      ...luaRunnerSource.matchAll(/^\s+function\s+([A-Za-z0-9_]+)\s*\(/gm),
-    ].map((m) => m[1]);
-    expect(luaGlobalFns.length).toBeGreaterThan(100);
-    const missingLuaFns = luaGlobalFns.filter((fn) => !md.includes(fn));
-    expect(missingLuaFns).toEqual([]);
+    expect(storySource).toContain('export interface StoryContext');
 
-    // 3. Key scene_api helpers & runnable Lua examples are included
+    // 3. Key TypeScript MOD SDK helpers & runnable TS examples are included
     for (const token of [
-      'scene_api.SetActive',
-      'scene_api.BindEvent',
-      'scene_api.CallOnce',
-      'scene_api.CallOnceWithFlag',
-      'TryBattleWithConfig',
-      'CS.Jyx2.CsBattleConfig',
-      'Jyx2.ConfigMgr.Character',
-      '```lua',
+      'scripts/index.ts',
+      'scripts/rules/*.ts',
+      'scripts/ui/*.ts',
+      'scripts/events/*.ts',
+      'defineMod',
+      'defineCustomPanel',
+      'sdk.hook',
+      'sdk.api.register',
+      'StoryContext',
+      'ctx.sceneApi.callOnce',
+      'tsconfig.json',
+      '.jyx3/jyx3.d.ts',
+      '```ts',
     ]) {
       expect(md).toContain(token);
     }

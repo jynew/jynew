@@ -37,9 +37,9 @@ describe('First-Entry Trigger & Held-Key Preservation', () => {
       once: false,
       autoTrigger: true,
     });
-    mod.luaScripts = {
-      ...(mod.luaScripts ?? {}),
-      '1018_test': `if jyx2_CheckBookAndRepute() == true then goto label0 end;\n  do return end;\n::label0::\n  Talk(0, "should not run", "talkname0", 1);\n  do return end;`,
+    mod.scripts = {
+      ...(mod.scripts ?? {}),
+      'events/1018_test': `import type { StoryContext } from 'jyx3';\nexport async function run(ctx: StoryContext) {\n  if (!ctx.checkBookAndRepute()) return;\n  await ctx.talk(0, 'should not run', 'talkname0', 1);\n}\n`,
     };
 
     const store = useGameStore.getState();
@@ -74,9 +74,9 @@ describe('First-Entry Trigger & Held-Key Preservation', () => {
       once: true,
       autoTrigger: true,
     });
-    mod.luaScripts = {
-      ...(mod.luaScripts ?? {}),
-      story_test: `Talk(0, "测试触发对话", "talkname0", 1);\ndo return end;`,
+    mod.scripts = {
+      ...(mod.scripts ?? {}),
+      'events/story_test': `import type { StoryContext } from 'jyx3';\nexport async function run(ctx: StoryContext) {\n  await ctx.talk(0, '测试触发对话', 'talkname0', 1);\n}\n`,
     };
 
     const store = useGameStore.getState();
