@@ -17,7 +17,18 @@ function viewport(mobile: boolean) {
     unlock: vi.fn(),
   };
   vi.stubGlobal('window', win);
-  vi.stubGlobal('document', Object.assign(new EventTarget(), { documentElement: { dataset } }));
+  const doc = Object.assign(new EventTarget(), {
+    fullscreenElement: null as unknown,
+    exitFullscreen: vi.fn(() => Promise.resolve()),
+    documentElement: {
+      dataset,
+      requestFullscreen: vi.fn(function (this: unknown) {
+        doc.fullscreenElement = this;
+        return Promise.resolve();
+      }),
+    },
+  });
+  vi.stubGlobal('document', doc);
   vi.stubGlobal('matchMedia', () => media);
   vi.stubGlobal('navigator', {
     maxTouchPoints: mobile ? 5 : 0,
@@ -27,7 +38,7 @@ function viewport(mobile: boolean) {
   const onTurn = vi.fn();
   win.addEventListener(viewportTurn, onTurn);
   release = bindGameViewport();
-  return { win, media, orientation, dataset, onTurn };
+  return { win, doc, media, orientation, dataset, onTurn };
 }
 afterEach(() => {
   release?.();
@@ -67,5 +78,27 @@ describe('phone landscape viewport', () => {
     expect(dataset.gameLayout).toBe('normal');
     expect(orientation.lock).not.toHaveBeenCalled();
     expect(onTurn).not.toHaveBeenCalled();
+  });
+  it('enters fullscreen on a phone tap, again after the player leaves it, and exits on release', async () => {
+    const { doc } = viewport(true);
+    const request = doc.documentElement.requestFullscreen;
+    expect(request).not.toHaveBeenCalled();
+    doc.dispatchEvent(new Event('touchend'));
+    await Promise.resolve();
+    expect(request).toHaveBeenCalledWith({ navigationUI: 'hide' });
+    doc.dispatchEvent(new Event('click'));
+    expect(request).toHaveBeenCalledTimes(1);
+    doc.fullscreenElement = null;
+    doc.dispatchEvent(new Event('click'));
+    await Promise.resolve();
+    expect(request).toHaveBeenCalledTimes(2);
+    release?.();
+    release = undefined;
+    expect(doc.exitFullscreen).toHaveBeenCalled();
+  });
+  it('never requests fullscreen on desktop', () => {
+    const { doc } = viewport(false);
+    doc.dispatchEvent(new Event('click'));
+    expect(doc.documentElement.requestFullscreen).not.toHaveBeenCalled();
   });
 });
