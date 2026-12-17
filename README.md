@@ -2,29 +2,21 @@
 
 # 《群侠传，启动！》 · JYX3 (`jynew`)
 
-**新一代 Web 优先 3D 武侠战棋 RPG 引擎、MOD 应用商城与所见即所得创作工坊**  
-*Wuxia, Start! — Next-Generation Web-First 3D Wuxia Tactical RPG Engine, MOD Store & WYSIWYG Studio*
+**新一代 Web 优先 3D 武侠战棋 RPG 引擎、MOD 应用商城与「侠启STUDIO」创作工坊**  
+*Wuxia, Start! — Next-Generation Web-First 3D Wuxia Tactical RPG Engine, MOD Store & Xiaqi STUDIO*
 
 [![在线试玩](https://img.shields.io/badge/%F0%9F%8C%90_%E7%AB%8B%E5%8D%B3%E5%9C%A8%E7%BA%BF%E8%AF%95%E7%8E%A9-JYX3_Web_%E9%9B%B6%E5%AE%89%E8%A3%85%E4%BD%93%E9%AA%8C-f59e0b?style=for-the-badge)](https://jynew.github.io/jynew/)
 [![活跃工程](https://img.shields.io/badge/%F0%9F%9A%80_%E6%B4%BB%E8%B7%83%E5%B7%A5%E7%A8%8B-jyx3%2F_(Three.js_%2B_Tauri_v2)-16a34a?style=for-the-badge)](./jyx3/README.md)
 [![历史归档](https://img.shields.io/badge/%F0%9F%93%9C_%E5%8E%86%E5%8F%B2%E7%89%88%E6%9C%AC-jyx2%2F_(Unity_%E5%AE%8C%E7%BB%93%E5%B0%81%E5%AD%98)-64748b?style=for-the-badge)](./jyx2/README.md)
 
 [![License](https://img.shields.io/badge/license-%E9%87%91%E7%BE%A43D%E9%87%8D%E5%88%B6%E7%89%88%E7%A4%BE%E5%8C%BA%E5%8D%8F%E8%AE%AE-blue)](./LICENSE)
-[![Tech Stack](https://img.shields.io/badge/stack-Three.js_%7C_React_19_%7C_TypeScript_%7C_Lua_5.4_WASM_%7C_Tauri_v2-indigo)](./jyx3/docs/ARCHITECTURE.md)
+[![Tech Stack](https://img.shields.io/badge/stack-Three.js_%7C_React_19_%7C_TypeScript_5_%7C_Monaco_%7C_AG_Grid_%7C_Tauri_v2-indigo)](./jyx3/docs/ARCHITECTURE.md)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome_(jyx3)-brightgreen.svg)](./CONTRIBUTING.md)
 ![Last Commit](https://img.shields.io/github/last-commit/jynew/jynew)
 ![Stars](https://img.shields.io/github/stars/jynew/jynew?style=social)
 ![Forks](https://img.shields.io/github/forks/jynew/jynew?style=social)
 
-[🌐 在线试玩](https://jynew.github.io/jynew/) · [✨ JYX3 核心亮点](#jyx3-核心亮点) · [🎮 内置三大模组](#内置三大官方模组开箱即玩) · [🛠️ MOD 创作工坊](#所见即所得wysiwygmod-创作工坊) · [⚙️ 技术架构](#技术架构与-ai-原生工作流) · [🚀 快速开始](#快速开始所有活跃开发均在-jyx3-下执行) · [🙏 开源组件致谢](#第三方开源组件与致谢) · [📜 历史版本 (JYX2)](#历史介绍初代-unity-完结版-jyx2) · [📚 文档导航](#渐进式文档导航)
-
-<br/>
-
-<a href="https://jynew.github.io/jynew/">
-  <img src="./docs/images/jyx3/mod-store-hub.webp" alt="JYX3 MOD 应用商城（《群侠传！启动》开源武侠社区）" width="100%" />
-</a>
-
-<sub>▲ <b>JYX3 MOD 应用商城</b>：浏览器零安装即点即玩，支持官方内置源、远程 HTTP(S) 社区源订阅与本地可写 MOD 工程工作区</sub>
+[🌐 在线试玩](https://jynew.github.io/jynew/) · [✨ JYX3 核心亮点](#jyx3-核心亮点) · [🎮 内置三大模组](#内置三大官方模组开箱即玩) · [🛠️ 侠启STUDIO](#侠启studio官方-3d-武侠创作套件) · [⚙️ 技术架构](#技术架构与-ai-原生工作流) · [🚀 快速开始](#快速开始所有活跃开发均在-jyx3-下执行) · [🙏 开源组件致谢](#第三方开源组件与致谢) · [📜 历史版本 (JYX2)](#历史介绍初代-unity-完结版-jyx2) · [📚 文档导航](#渐进式文档导航)
 
 </div>
 
@@ -34,7 +26,7 @@
 
 **《群侠传，启动！》· JYX3** 是一个开放源代码、纯粹用爱发电的新一代 **Web 优先 3D 武侠战棋 RPG 引擎与 MOD 创作平台**，旨在致敬经典 DOS 游戏《金庸群侠传》，并为所有武侠游戏爱好者、MOD 作者与 AI 协作开发提供现代化的创作与游玩生态。
 
-基于 **Three.js 0.174 + React 19 + TypeScript + Lua 5.4 WASM (`wasmoon`) + Tauri v2 (Rust)** 全面重构，JYX3 不仅在浏览器与跨端轻应用中 **1:1 复刻了初代 Unity 完结版（`jyx2`）的全部 3D 实景、骨骼角色、武器挂点、粒子武学特效、原声音乐与原版 Lua 剧情**，更带来了开箱即用的 **MOD 应用商城、多停靠面板 IDE 级 3D MOD 工坊、全量资产中心与 AI 原生多文件 MOD 工程体系**。
+基于 **Three.js 0.174 + React 19 + TypeScript 5 + Tauri v2 (Rust)** 全面重构，JYX3 不仅在浏览器与跨端轻应用中 **1:1 复刻了初代 Unity 完结版（`jyx2`）的全部 3D 实景、骨骼角色、武器挂点、粒子武学特效、原声音乐与原版剧情**，更内置了官方 3D 武侠创作套件 **「侠启STUDIO」**——集 Unity 风格停靠式 3D 场景工作台、战棋沙盘编辑器、Monaco TypeScript 5 脚本 IDE、AG Grid 全量配表中心、933+ 资产中心与 AI 原生多文件 MOD 工程体系于一体。
 
 > [!TIP]
 > **想先体验一下？** 无需安装 Unity 或下载数 GB 客户端，直接在浏览器打开 **[https://jynew.github.io/jynew/](https://jynew.github.io/jynew/)** 即可畅玩全部内置 3D 武侠模组！
@@ -47,10 +39,10 @@
 
 | 维度 | 初代 `jyx2`（历史封存版） | 新一代 `jyx3`（当前唯一活跃版本） |
 | :--- | :--- | :--- |
-| **底层技术栈** | Unity 2022.3 LTS (C# / UGUI / xLua / EasySave3) | **Three.js + React 19 + TypeScript + Lua 5.4 (WASM) + Tauri v2 (Rust)** |
+| **底层技术栈** | Unity 2022.3 LTS (C# / UGUI / xLua / EasySave3) | **Three.js + React 19 + TypeScript 5 (Sucrase SDK) + Monaco / AG Grid + Tauri v2 (Rust)** |
 | **游玩方式** | 需下载安装原生客户端（Steam / TapTap / App Store） | **浏览器零安装即点即玩** + **PC / Android / iOS 轻量原生壳** |
-| **MOD 编辑工具** | 依赖 Unity Editor + 商业插件（Odin Inspector 等） | **内置浏览器停靠式 WYSIWYG 3D MOD 工坊**，零商业插件依赖 |
-| **脚本与剧情** | xLua + ScriptableObject | **原生兼容原版 `ka*.lua` / `SAMPLE/*.lua`（Lua 5.4 协程）+ 21 节点可视化 `EventGraph`** |
+| **MOD 编辑工具** | 依赖 Unity Editor + 商业插件（Odin Inspector 等） | **内置「侠启STUDIO」官方 3D 武侠创作套件**（Unity 风格停靠工作台 / AG Grid 配表 / Monaco TS IDE / 零商业插件） |
+| **脚本与剧情** | xLua + ScriptableObject | **纯 TypeScript 5 分层 MOD SDK（`defineMod` / 50 项强类型 Hook / 声明式 UI 面板）+ 原版 Lua 剧情离线迁移与 21 节点 `EventGraph`** |
 | **资产复用与体量** | AssetBundle 整包分发 | **离线 1:1 提取复用全部 3D/VFX/立绘/音库 + Plan-A 压缩（Meshopt + WebP + FFmpeg）** |
 | **AI 协作与工程化** | Unity 场景 YAML / 强引擎耦合 | **纯核心逻辑解耦 + Zod Schema + 35 组单元测试 + 本地多文件 MOD 自动生成 `AGENTS.md` 与 JSON Patch** |
 | **当前维护状态** | 🔒 **已正式完结并封存只读**（详见 [`jyx2/README.md`](./jyx2/README.md)） | 🚀 **唯一活跃工作空间**（位于 [`jyx3/`](./jyx3/)） |
@@ -61,32 +53,42 @@
 
 JYX3 内置完整转换并 1:1 还原的三大官方模组，所有存档与音乐/立绘库均按 MOD 自动隔离，互不干扰。
 
-### 1. 《金庸群侠传 3D 重制版》(`jyx2-remake`)
+### 1. 《金庸群侠传 3D 复刻版》(`jyx2-remake`)
 
-1:1 复刻经典开放世界武侠体验：涵盖 **85 处 3D 实景与大地图**、**320 位江湖侠客**、**98 门武功与 3D 粒子/网格武学特效**、**200 种道具秘籍**、**140 场战棋战斗**与 **1,020+ 段原版 Lua 剧情脚本**；完整支持开局 12 项经典属性随机、大地图行船探索、战棋用毒/解毒/医疗/暗器/五种范围覆盖（`POINT` / `LINE` / `CROSS` / `RECT` / `RHOMBUS`）与自动战斗。
+原作：**河洛工作室**《金庸群侠传》。1:1 复刻经典开放世界武侠体验：涵盖 **85 处 3D 实景与大地图**、**320 位江湖侠客**、**98 门武功与 3D 粒子/网格武学特效**、**203 种道具秘籍**、**140 场战棋战斗**、**1,020+ 段原版剧情脚本**与经典 **14 本天书主线**；完整支持开局 12 项经典属性随机、大地图行船探索、战棋用毒/解毒/医疗/暗器/五种范围覆盖（`POINT` / `LINE` / `CROSS` / `RECT` / `RHOMBUS`）、敌方范围预览与自动战斗。
 
 <table>
   <tr>
     <td width="50%" align="center">
+      <img src="./jyx3/assets/banners/jyx2-banner.png" alt="金庸群侠传 3D 复刻版 官方主视觉" width="100%" /><br/>
+      <sub><b>《金庸群侠传 3D 复刻版》官方主视觉</b>（原作者：河洛工作室 · 水墨群侠全新重绘）</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/images/jyx3/explore-world-map.webp" alt="3D 江湖大地图（武当派地标）" width="100%" /><br/>
+      <sub><b>3D 江湖大地图</b>（贴地门派地标、高清地形混合与水墨探索 HUD）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
       <img src="./docs/images/jyx3/explore-heluo-inn.webp" alt="河洛客栈 3D 实景探索" width="100%" /><br/>
-      <sub><b>河洛客栈 · 3D 实景探索</b>（Three.js 体积光束、植被着色器与经典江湖 HUD）</sub>
+      <sub><b>河洛客栈 · 夜景 3D 实景</b>（暖光灯笼光源、萤火粒子氛围、卡通描边角色与水墨 HUD）</sub>
     </td>
     <td width="50%" align="center">
       <img src="./docs/images/jyx3/explore-wudang.webp" alt="武当派 3D 实景" width="100%" /><br/>
-      <sub><b>武当派 · 实景还原</b>（石桥地形贴合、NavMesh 寻路与实时阴影）</sub>
+      <sub><b>武当派 · 实景还原</b>（石桥地形贴合、飘落花瓣氛围、NavMesh 寻路与实时阴影）</sub>
     </td>
   </tr>
   <tr>
     <td colspan="2" align="center">
-      <img src="./docs/images/jyx3/tactical-battle-snow.webp" alt="雪原松林 3D 战棋战斗" width="100%" /><br/>
-      <sub><b>3D 战棋实战（斗胡斐）</b>：按轻功排序的顶部行动条、角色立绘与状态面板、移动 / 用毒 / 解毒 / 医疗 / 物品 / 休息 / 自动战斗与 3D 武器挂点</sub>
+      <img src="./docs/images/jyx3/tactical-battle-snow.webp" alt="雪原松林 3D 战棋战斗（斗胡斐）" width="100%" /><br/>
+      <sub><b>3D 战棋实战（斗胡斐）</b>：全新水墨战棋 HUD、雪松描边与飘雪氛围、轻功行动条、移动 / 用毒 / 解毒 / 医疗 / 物品 / 休息 / 敌方范围预览与自动战斗</sub>
     </td>
   </tr>
 </table>
 
 ### 2. 《渡城残魂传》(`jyx2-sample-ducheng`)
 
-官方默认剧情样例 MOD：约 3–4 小时原创悬疑武侠主线，扮演灵魂附身于小乞丐的莫桥山庄掌门 **“莫穿林”**，在七日之内穿梭 **21 处 3D 实景**、结交风格各异的可入队队友、习得十余门武学并解开死亡真相（含多结局、**249 段原版 Lua 剧情**与独立分 MOD 原声音乐库）。
+官方默认剧情样例 MOD：约 3–4 小时原创悬疑武侠主线，扮演灵魂附身于小乞丐的莫桥山庄掌门 **“莫穿林”**，在七日之内穿梭 **21 处 3D 实景**、结交风格各异的可入队队友、习得十余门武学并解开死亡真相（含多结局、**249 段剧情脚本**与独立分 MOD 原声音乐库）。
 
 <table>
   <tr>
@@ -96,50 +98,85 @@ JYX3 内置完整转换并 1:1 还原的三大官方模组，所有存档与音�
     </td>
     <td width="50%" align="center">
       <img src="./docs/images/jyx3/story-dialogue-ducheng.webp" alt="渡城残魂传 实景剧情与对话" width="100%" /><br/>
-      <sub><b>莫穿林居 · 3D 实景剧情</b>（灵魂半透明着色器 + 原汁原味立绘对话窗）</sub>
+      <sub><b>莫穿林居 · 3D 实景剧情</b>（灵魂半透明着色器、光影氛围粒子与全新宣纸水墨立绘对话窗）</sub>
     </td>
   </tr>
 </table>
 
 ### 3. 《无限肉鸽武侠 DEMO》(`xiastart-roguelike`)
 
-纯自动战棋 Roguelike 构筑挑战模组：困于无名山谷，向南贤开启逐层试炼，击败随机强敌后在北丑处抽取神兵、秘笈与江湖豪侠，体验高自由度 **Build 构筑、无 S/L 直面人生** 与自动战棋对决（含 **26 套战境**、**320 侠客池** 与 **98 门武学**）。
-
-<div align="center">
-  <img src="./jyx3/assets/banners/roguelike-banner.png" alt="无限肉鸽武侠 DEMO 官方海报" width="76%" /><br/>
-  <sub>▲ <b>《无限肉鸽武侠 DEMO》</b>：百将构筑 · 无尽爬塔 · 纯自动战棋试炼</sub>
-</div>
-
----
-
-## 所见即所得（WYSIWYG）MOD 创作工坊
-
-JYX3 内置面向创作者的 **10 标签可自由停靠分屏 IDE 编辑器**（`#/editor/<modId>`），无需安装 Unity，打开浏览器即可完成从 3D 场景搭建、战场棋盘涂刷、Lua 剧情编写到角色/武学/道具/商店数值配置的全流程制作，并支持 **全模块 Undo/Redo** 与一键 **▶ 实时试玩**。
-
-- **在线只读、本地克隆**：官方内置源与远程订阅 MOD 保持只读安全，点击编辑可一键克隆为本地多文件可写工程（支持 Tauri 本地磁盘、Vite 开发目录 `jyx3/local-mods/`、浏览器 File System Access API 与 IndexedDB）。
-- **模块化 3D 关卡编辑**：支持 `TransformControls` 移动/旋转/缩放、框选多选、3D 子节点预制体复用、场景原件无损覆写（`sceneNodeOverrides`）、可行走区笔刷与 8 层 GPU 实时地形雕刻。
-- **双模式脚本与可视化剧情**：内置 **VS Code 同款 Monaco Lua 5.4 编辑器**（带 JYX2 API 自动补全与引用计数角标），并兼容 21 种节点的 `EventGraph` 剧情图。
-- **全量资产中心（`#/assets`）**：一站式浏览、筛选、实时缩略图预览与集合管理 **933+ 项内置与本地导入资产**。
+纯自动战棋 Roguelike 构筑挑战模组：困于无名山谷，向南贤开启逐层试炼，击败随机强敌后在北丑处进行**神兵 / 秘笈 / 豪侠三选一翻牌抽卡**，体验高自由度 **Build 构筑、无 S/L 直面人生** 与自动战棋对决；内置纯 TypeScript MOD 扩展驱动的 **「无名谷 · 气运阁」** 水墨成就统计面板（含 **26 套战境**、**320 侠客池** 与 **98 门武学**）。
 
 <table>
   <tr>
-    <td width="50%" align="center">
-      <img src="./docs/images/jyx3/editor-3d-scene.webp" alt="JYX3 停靠式 3D 场景编辑器" width="100%" /><br/>
-      <sub><b>3D 场景编辑器</b>：TransformControls Gizmo、可行走区/地形雕刻刷、3D 子节点预制体库与 Three.js 实时氛围后处理</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="./docs/images/jyx3/editor-battlefield-grid.webp" alt="JYX3 3D 战棋格网编辑器" width="100%" /><br/>
-      <sub><b>3D 战场格网编辑器</b>：在实景中直接涂刷可走格 / 障碍格 / 双方出生点并实时对齐战棋棋盘</sub>
+    <td colspan="2" align="center">
+      <img src="./jyx3/assets/banners/roguelike-banner.png" alt="无限肉鸽武侠 DEMO 官方海报" width="84%" /><br/>
+      <sub><b>《无限肉鸽武侠 DEMO》官方主视觉</b>（百将构筑 · 无尽爬塔 · 自动战棋试炼）</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/images/jyx3/editor-lua-ide.webp" alt="JYX3 内置 Monaco Lua 5.4 脚本工作区" width="100%" /><br/>
-      <sub><b>Monaco Lua 5.4 脚本工作区</b>：脚本目录树与引用统计、代码高亮、小地图与一键剧情模板插入</sub>
+      <img src="./docs/images/jyx3/roguelike-reward-draft.webp" alt="无限肉鸽武侠 怪人三选一抽卡" width="100%" /><br/>
+      <sub><b>北丑战后三选一翻牌抽卡</b>（由 MOD 脚本声明式自定义 UI 驱动：神兵 / 秘笈 / 绝世豪侠三者择一）</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/images/jyx3/global-asset-center.webp" alt="JYX3 全量资产中心" width="100%" /><br/>
-      <sub><b>全量资产中心（933+）</b>：统一预览与管理 3D 角色 / 场景模型 / 98 套战斗特效 / 立绘 / 图标 / 音库</sub>
+      <img src="./docs/images/jyx3/roguelike-fortune.webp" alt="无限肉鸽武侠 气运阁水墨成就面板" width="100%" /><br/>
+      <sub><b>无名谷 · 气运阁</b>（由 MOD 自定义数据表 <code>rogue_achievements</code> 驱动的宣纸水墨成就与统计画卷）</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 侠启STUDIO（官方 3D 武侠创作套件）
+
+**侠启STUDIO** 是内置于 JYX3 中的官方所见即所得（WYSIWYG）3D 武侠 MOD 创作工作台（在首页点击 **「制作工具」** 或进入任意本地工程 `#/editor/<modId>` 即可启动）。无需安装 Unity 或任何商业插件，在浏览器或桌面端即可完成从 **3D 实景搭建、实时光影调校、战棋沙盘刷涂、TypeScript 5 魔改脚本、AG Grid 全量配表、933+ 资产管理到封面视觉与 Steam 创意工坊发布** 的全流程创作，支持 **全模块 Undo/Redo、Zod Schema 实时校验与一键 ▶ 试玩往返调试**。
+
+<div align="center">
+  <img src="./docs/images/jyx3/studio-showcase.webp" alt="侠启STUDIO 官方 3D 武侠创作套件总览" width="96%" /><br/>
+  <sub>▲ <b>侠启STUDIO</b>：官方 3D 武侠创作套件——涵盖 AI 友好工程、3D 实景、战棋沙盘、强类型脚本、全量配表与海量资产六大核心能力</sub>
+</div>
+
+### 六大核心创作能力
+
+- **🤖 01 · AI 友好，对话造江湖（规范工程 · 强类型 · 热重载）**：在线只读 MOD 支持一键克隆为本地多文件可写工程（支持 Tauri 本地磁盘、Vite 开发目录 `jyx3/local-mods/`、浏览器 File System Access API 与 IndexedDB）；自动生成专属 `AGENTS.md`、`ai/ai-context.json`、`.jyx3/jyx3.d.ts` 与 `tsconfig.json`，并支持从磁盘一键重载与全量 Schema 实时诊断，让人与 AI Agent 在同一强类型规范下协同创作。
+- **🏔️ 02 · 3D 实景，所见即所得（拖拽布景 · 实时光影）**：采用 Unity 风格可自由停靠分屏工作台（`层级 Hierarchy` / `3D 场景 Scene` / `资产 Assets` / `日志 Console` / `属性 Inspector` / `地编 Terrain` 六大面板 + `开发默认` / `紧凑标签` / `全展开 2×3` / `地编专注` / `宽屏视口` 5 套布局预设）；支持 `TransformControls` 移动/旋转/缩放、实景原件无损拾取与覆写（`sceneNodeOverrides`）、3D 子节点预制体拖拽摆放、可行走区笔刷、8 层 GPU 实时地形雕刻，以及**光照与后处理/环境特效**实时调校（曝光、对比度、饱和度、暗角、清晰度、泛光、AO 与粒子氛围）。
+- **♟️ 03 · 战棋沙盘，一笔成阵（格网刷涂 · 敌我布阵）**：直接在 3D 战斗实景中涂刷可走格、障碍格、我方出生位与敌方出生位，支持关联 3D 战斗场景、从原版 Meta 一键导入格网、棋盘原点与格宽空间对齐及一键 `6v6` 自动布阵。
+- **🧩 04 · 强类型脚本，自由魔改（TS 补全 · 实时校验）**：内置 **VS Code 同款 Monaco TypeScript 5 IDE**，基于 `defineMod` 分层 SDK（`apis / events / rules / shared / ui / index.ts`）开放 **50 项强类型核心 Hook**（`rpg.*` / `battle.*` / `bridge.*` / `game.*` / `ui.*` / `console.*`）、声明式水墨 UI 面板（`defineCustomPanel`，含三选一抽卡等交互组件）、自定义 API 与调试控制台指令；支持静态语法 + 沙盒试运行双校验与 8 类快捷模板一键插入。
+- **📊 05 · 全量配表，批量直编（角色武学 · CSV 同步）**：基于开源 **AG Grid Community** 构建「游戏逻辑配置中心」，统一管理 **角色库 / 武学库 / 道具秘籍 / 战斗配置 / 商店货架** 5 张内置核心表，并支持可视化新建**自定义数据结构**（脚本内可通过 `sdk.data.table()` 直接读取）；支持表格单击直编、详情精修、列筛选排序、与 Excel `Ctrl+C`/`Ctrl+V` 互通，以及单表 CSV / 整项目 `ZIP / CSV / JSON` 批量导入导出。
+- **🎨 06 · 海量资产与发布工具链（933+ 素材 · 封面工作室）**：内置全量资产中心统一预览与按集合管理 **933+ 项** 3D 角色、场景模型、98 套战斗特效、角色立绘、道具图标、音库与贴图，支持随时导入本地素材；工程设置集成 **16:9 封面与标题屏视觉工作室**、一键打开本地工程目录、`.jyx3mod.json` 导出，并在 PC 本地端支持直接打包发布至 **Steam 创意工坊**。
+
+### 侠启STUDIO 实机工作台截图
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/images/jyx3/studio-3d-scene.webp" alt="侠启STUDIO 3D 实景编辑器" width="100%" /><br/>
+      <sub><b>3D 实景工作台</b>：Unity 风格多停靠面板（层级 / 视口 / 资产 / 日志 / 属性 / 地编）、实景拾取与光照后处理实时调校</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/images/jyx3/studio-battlefield.webp" alt="侠启STUDIO 3D 战棋沙盘编辑器" width="100%" /><br/>
+      <sub><b>3D 战棋沙盘编辑器</b>：实景格网刷涂可走格 / 障碍格 / 敌我出生点、原版格网导入与自动 6v6 布阵</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/images/jyx3/studio-ts-ide.webp" alt="侠启STUDIO Monaco TypeScript 5 脚本工作区" width="100%" /><br/>
+      <sub><b>Monaco TypeScript 5 脚本工作区</b>：<code>defineMod</code> 分层 SDK、50 项核心 Hook、静态与沙盒试运行校验及快捷模板</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/images/jyx3/studio-data-grid.webp" alt="侠启STUDIO 游戏逻辑配置中心（AG Grid）" width="100%" /><br/>
+      <sub><b>游戏逻辑配置中心（AG Grid）</b>：5 张内置核心表 + 自定义数据表、表格直编、Excel 互通与 CSV/ZIP 批量同步</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/images/jyx3/studio-asset-center.webp" alt="侠启STUDIO 全量资产中心" width="100%" /><br/>
+      <sub><b>全量资产中心（933+）</b>：统一预览与按集合管理 3D 角色 / 场景模型 / 98 套战斗特效 / 立绘 / 图标 / 音库与本地导入素材</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/images/jyx3/studio-project-settings.webp" alt="侠启STUDIO 工程设置与封面工作室" width="100%" /><br/>
+      <sub><b>工程设置与封面工作室</b>：MOD 元信息、16:9 封面与标题屏视觉工作室、Schema 校验、本地目录快捷入口与整包导出</sub>
     </td>
   </tr>
 </table>
@@ -153,8 +190,8 @@ JYX3 内置面向创作者的 **10 标签可自由停靠分屏 IDE 编辑器**�
 ```mermaid
 flowchart TD
   Sources["MOD 数据源（内置官方源 / 远程 HTTP catalog.json / 本地磁盘 / IndexedDB）"] --> ModStore["Zustand 状态层（modStore / gameStore / editorStore / dockLayoutStore）"]
-  ModStore --> UI["React 19 + Tailwind v4 UI（MOD 商城 / 实机游玩 / 停靠式 10 标签 IDE / 资产中心）"]
-  ModStore --> Core["src/core 纯领域核心（零 DOM / React / Three.js 依赖）<br/>Zod Schema · RPG 成长 · 战棋引擎 · EventGraph · Lua 5.4 WASM · 存档隔离"]
+  ModStore --> UI["React 19 + Tailwind v4 UI（MOD 商城 / 实机游玩 / 侠启STUDIO 停靠工作台 / AG Grid 配表 / 资产中心）"]
+  ModStore --> Core["src/core 纯领域核心（零 DOM / React / Three.js 依赖）<br/>Zod Schema · RPG 成长 · 战棋引擎 · TypeScript 5 SDK (50 Hooks) · EventGraph · 存档隔离"]
   ModStore --> Engine["src/engine 模块化 Three.js 3D 引擎<br/>15 种 JYX2 材质 · 8 层 GPU 地形 · NavMesh · 武器挂点 · 98 套 VFX · DRS 自适应渲染"]
   ModStore --> Platform["src/platform 跨端适配层"]
   Platform --> Web["Web 静态部署（GitHub Pages / Cloudflare Pages）"]
@@ -164,7 +201,7 @@ flowchart TD
 ### AI 原生 MOD 开发与工程质量保障
 
 - **纯核心逻辑与强类型 Schema**：`jyx3/src/core/` 彻底无头化，以 Zod 作为唯一事实源自动导出 [`jyx3/schemas/mod.schema.json`](./jyx3/schemas/mod.schema.json)，并配备 **35 组 Vitest 自动化测试**（24 组核心逻辑 + 11 组 3D 引擎）。
-- **多文件 AI 友好 MOD 目录结构**：任何本地 MOD 工程（`jyx3/local-mods/<slug>/`）都会自动拆分为 `mod.manifest.json`、`data/*.json`、`scenes/*.scene.json`、`events/*.event.json`、`scripts/*.lua` 与 `assets/`，并自动生成专属 **`AGENTS.md`** 与 **`ai/ai-context.json`**，供 AI Agent 直接读取并通过 `pnpm run mod:project apply-patch` 执行经校验的增量修改。
+- **多文件 AI 友好 MOD 目录结构**：任何由 **侠启STUDIO** 创建或克隆的本地 MOD 工程（`jyx3/local-mods/<slug>/`）都会自动拆分为 `mod.manifest.json`、`data/*.json`、`scenes/*.scene.json`、`events/*.event.json`、`scripts/**/*.ts`（含 `index.ts` / `events/` / `rules/` / `ui/` / `apis/` / `shared/`）与 `assets/`，并自动生成专属 **`AGENTS.md`**、**`ai/ai-context.json`** 与 **`.jyx3/jyx3.d.ts`**，供 AI Agent 直接读取并通过 `pnpm run mod:project apply-patch` 执行经校验的增量修改。
 - **渐进式仓库文档体系**：仓库根目录提供 [`AGENTS.md`](./AGENTS.md)（Level 0）→ [`jyx3/AGENTS.md`](./jyx3/AGENTS.md)（Level 1）→ `jyx3/docs/*.md`（Level 2）三层按需文档，让人类开发者与 AI Agent 都能低噪音精准定位上下文。
 
 ---
@@ -210,7 +247,7 @@ pnpm run tauri:build                              # 打包 Windows / macOS / Lin
 
 ```text
 jynew/
-├── jyx3/                       # [唯一活跃工作空间] 新一代引擎、MOD 商城、WYSIWYG 工坊与 Tauri v2 轻端
+├── jyx3/                       # [唯一活跃工作空间] 新一代引擎、MOD 商城、侠启STUDIO 与 Tauri v2 轻端
 │   ├── src/                    #   core (纯逻辑) / engine (Three.js) / store / platform / ui / assets
 │   ├── scripts/                #   离线资产提取、MOD 校验、AI 工程 CLI、Web 裁剪与 Plan-A 压缩管线
 │   ├── schemas/                #   自动导出的 JSON Schema (mod.schema.json)
