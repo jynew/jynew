@@ -82,6 +82,11 @@ Hanyu Pinyin in `en` (胡斐 = Hu Fei, 乔峰 = Qiao Feng).
 - READMEs present the product by its brand name only (《群侠传，启动！》 /
   **Wuxia GO!** and the localized forms above). Do not expose the internal
   codename "JYX3" there; refer to the workspace by its path (`jyx3/`) when needed.
+- The project is **not** MIT-licensed. Its code and resources fall under the
+  custom project license in the root `LICENSE` (no use without the project's
+  public authorization; no unauthorized commercial use), plus the supplementary
+  `COMMUNITY_LICENSE_FOR_JYX2/` terms for some directories and assets. Only
+  third-party components (React, Three.js, AG Grid …) may be listed as MIT.
 - Keep scene object paths, file paths, script keys and IDs untranslated
   (e.g. `NPC/华山弟子` passed to `replaceSceneObject`). Only display text goes
   through `t()` / `tMod()`.

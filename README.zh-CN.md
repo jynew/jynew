@@ -13,7 +13,7 @@
 [![活跃工程](https://img.shields.io/badge/%F0%9F%9A%80_%E6%B4%BB%E8%B7%83%E5%B7%A5%E7%A8%8B-jyx3%2F-16a34a?style=for-the-badge)](./jyx3/README.zh-CN.md)
 [![历史归档](https://img.shields.io/badge/%F0%9F%93%9C_%E5%8E%86%E5%8F%B2%E7%89%88%E6%9C%AC-jyx2%2F_(Unity_%E5%B0%81%E5%AD%98)-64748b?style=for-the-badge)](./jyx2/README.md)
 
-[![License](https://img.shields.io/badge/license-MIT_%2B_%E7%A4%BE%E5%8C%BA%E7%B4%A0%E6%9D%90%E5%8D%8F%E8%AE%AE-blue)](./LICENSE)
+[![License](https://img.shields.io/badge/license-%E9%A1%B9%E7%9B%AE%E6%8E%88%E6%9D%83%E5%8D%8F%E8%AE%AE_%2B_%E7%A4%BE%E5%8C%BA%E7%B4%A0%E6%9D%90%E5%8D%8F%E8%AE%AE-blue)](./LICENSE)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](./CONTRIBUTING.md)
 ![Last Commit](https://img.shields.io/github/last-commit/jynew/jynew)
 ![Stars](https://img.shields.io/github/stars/jynew/jynew?style=social)
@@ -277,8 +277,8 @@ jynew/
 │   └── images/jyx3/            #   首页实机展示截图
 ├── AGENTS.md                   # Level 0：仓库级 AI 入口规则与渐进式文档导航
 ├── jyx3.code-workspace         # 聚焦 jyx3/ 的 IDE 工作区配置
-├── LICENSE                     # MIT 开源协议
-└── COMMUNITY_LICENSE_FOR_JYX2/ # 社区素材授权协议（在素材条款上覆盖 MIT）
+├── LICENSE                     # 项目授权协议（需授权使用）
+└── COMMUNITY_LICENSE_FOR_JYX2/ # 补充的社区素材协议
 ```
 
 </details>
@@ -354,5 +354,5 @@ jynew/
 > [!IMPORTANT]
 > **社区承诺**：本项目除爱好者自愿捐款外，不在任何渠道获取收入。全部代码、资源与包体仅供学习交流，严禁用于任何商业用途；未经允许禁止在本项目及其 MOD 以外的任何场景使用本项目素材（含非商用），违者记入 [耻辱榜](https://github.com/jynew/jynew/wiki/%E8%80%BB%E8%BE%B1%E6%A6%9C)。
 
-- **开源协议**：代码遵循 [MIT 协议](./LICENSE)，项目素材受 [金庸群侠传 3D 重制版社区素材协议](./COMMUNITY_LICENSE_FOR_JYX2) 约束（在素材条款上覆盖 MIT 协议）。
+- **授权协议**：本项目代码与资源受[项目授权协议](./LICENSE)约束：未经本项目公开声明授权，不得使用本工程任何资源和代码，严禁任何未授权的商业使用。部分目录和素材另受 [金庸群侠传 3D 重制版社区素材协议](./COMMUNITY_LICENSE_FOR_JYX2) 补充约束。
 - **社区与交流**：[贡献指南](./CONTRIBUTING.md) · [素材授权列表](https://github.com/jynew/jynew/wiki/%E9%A1%B9%E7%9B%AE%E7%B4%A0%E6%9D%90%E6%8E%88%E6%9D%83%E4%BD%BF%E7%94%A8%E5%88%97%E8%A1%A8) · [捐助项目](https://github.com/jynew/jynew/wiki/%E6%8D%90%E5%8A%A9%E9%A1%B9%E7%9B%AE) · [美术源文件 `jynew_art`](https://github.com/jynew/jynew_art) · [玩家论坛](https://tiexuedanxin.net/forum-38290-1.html) · [联系我们](mailto:jy_remastered@163.com)

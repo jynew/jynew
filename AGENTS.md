@@ -9,7 +9,7 @@
 | **`jyx3/`** | **ACTIVE (Sole Workspace)** | Three.js + React 19 + TypeScript + Lua 5.4 (wasmoon) + Tauri v2 engine, WYSIWYG MOD Studio, CLI tools, tests, and local MOD workspaces (`jyx3/local-mods/`). |
 | **`jyx2/`** | **ARCHIVED / READ-ONLY (封存只读)** | Completed legacy Unity 2022 project. Kept strictly as a frozen 1:1 gameplay/UI reference and offline asset extraction source for `jyx3/scripts/`. |
 | **`docs/`** | **Repo-level Reference** | Repository-level archive reference ([`docs/JYX2_ARCHIVE.md`](docs/JYX2_ARCHIVE.md)). All JYX3 technical docs live under [`jyx3/docs/`](jyx3/docs/). |
-| **`COMMUNITY_LICENSE_FOR_JYX2/`** | **Legal (Do Not Alter)** | Community asset license overriding MIT for project assets. |
+| **`COMMUNITY_LICENSE_FOR_JYX2/`** | **Legal (Do Not Alter)** | Supplementary community license for some project directories and assets (the project itself uses the custom license in `LICENSE`, not MIT). |
 
 ### Hard Workspace Rules (Mandatory)
 1. **All active work happens under `jyx3/`**: Run all `pnpm`, `vitest`, `tsc`, `vite`, and `tauri` commands with working directory `jyx3/` (never install packages or create workspaces at repo root).
