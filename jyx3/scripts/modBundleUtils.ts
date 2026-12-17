@@ -69,7 +69,10 @@ export function buildModCatalog(opts: BuildCatalogOptions): ModSourceCatalog {
         tags: desc.tags,
         packageUrl: resolveRelativeUrl(`/mods/${desc.jsonFile}`, baseUrl),
         coverUrl: resolveRelativeUrl(desc.coverUrl ?? raw.jyx2Meta?.titleBgUrl, baseUrl),
-        logoUrl: resolveRelativeUrl(desc.logoUrl ?? raw.jyx2Meta?.titleLogoUrl, baseUrl),
+        logoUrl: resolveRelativeUrl(
+          desc.logoUrl ?? (desc.coverUrl ? undefined : raw.jyx2Meta?.titleLogoUrl),
+          baseUrl
+        ),
         assetBaseUrl: baseUrl,
         packageSizeBytes: stat.size,
         updatedAt: stat.mtime.toISOString(),
@@ -151,6 +154,9 @@ export function pruneDistForSelectedMods(
   // 4. JYX2 scenes: prune everything if neither jyx2 nor roguelike selected;
   //    if only roguelike is selected, keep ONLY `Jyx2Battle_*` battle arena files!
   if (!keptSet.has('jyx2')) {
+    removedFiles += removeFileIfExists(path.join(distDir, 'assets', 'jyx2', 'ui', 'jyx2-bg.png'));
+    removedFiles += removeFileIfExists(path.join(distDir, 'assets', 'jyx2', 'ui', 'jyx2-banner.png'));
+    removedFiles += removeFileIfExists(path.join(distDir, 'assets', 'jyx2', 'ui', 'jyx2-logo.png'));
     const jyx2ScenesDir = path.join(distDir, 'assets', 'jyx2-3d', 'scenes', 'jyx2');
     if (fs.existsSync(jyx2ScenesDir)) {
       if (!keptSet.has('roguelike')) {

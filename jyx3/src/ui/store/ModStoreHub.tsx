@@ -95,7 +95,11 @@ const ModBannerVisual: React.FC<{ item: ResolvedStoreModItem }> = ({ item }) => 
     setImgFailed(false);
   }, [entry.coverUrl, entry.logoUrl]);
 
-  if (entry.logoUrl && !imgFailed) {
+  const useLegacyLogoBackdrop =
+    Boolean(entry.logoUrl) &&
+    (!entry.coverUrl || entry.coverUrl.includes('Login/imagelogin1.png'));
+
+  if (useLegacyLogoBackdrop && entry.logoUrl && !imgFailed) {
     return (
       <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-black">
         <img

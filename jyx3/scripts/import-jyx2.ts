@@ -292,6 +292,18 @@ function syncJyx2Media(): void {
   const customBannerDir = path.join(JYX3_ROOT, 'assets', 'banners');
   const bannerPairs: Array<{ customFile: string; fallbackSrc?: string; dstFile: string }> = [
     {
+      customFile: 'jyx2-bg.png',
+      dstFile: 'jyx2-bg.png',
+    },
+    {
+      customFile: 'jyx2-banner.png',
+      dstFile: 'jyx2-banner.png',
+    },
+    {
+      customFile: 'jyx2-logo.png',
+      dstFile: 'jyx2-logo.png',
+    },
+    {
       customFile: 'sample-bg.png',
       fallbackSrc: path.join(JYX2_ROOT, 'Assets', 'Mods', 'SAMPLE', 'bg.png'),
       dstFile: 'sample-bg.png',
@@ -2117,13 +2129,13 @@ async function main(): Promise<void> {
   const jyx2Mod = await buildJyxModPackage({
     modFolder: 'JYX2',
     modId: 'jyx2-remake',
-    modName: '金庸群侠传 3D 重制版',
-    modAuthor: 'jynew 开源社区',
-    modDesc: '1:1 完整还原《金庸群侠传3D重制版》原版剧情、角色立绘、音乐音效、84个经典江湖场景、战棋战斗与 14 本天书主线。',
+    modName: '金庸群侠传3D复刻版',
+    modAuthor: '原作者：河洛工作室 · jynew 开源社区',
+    modDesc: '原作：河洛工作室《金庸群侠传》。1:1 完整复刻原版剧情、角色立绘、音乐音效、84个经典江湖场景、战棋战斗与 14 本天书主线。',
     assetHeadPrefix: 'head',
     assetMusicPrefix: 'musics',
-    titleLogoUrl: '/assets/jyx2/ui/Login/imagelogo.png',
-    titleBgUrl: '/assets/jyx2/ui/sample-bg.png',
+    titleLogoUrl: '/assets/jyx2/ui/jyx2-logo.png',
+    titleBgUrl: '/assets/jyx2/ui/jyx2-bg.png',
     defaultRoleName: '小虾米',
     useJyx2Roller: true,
   });

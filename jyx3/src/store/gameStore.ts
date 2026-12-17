@@ -1124,8 +1124,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     },
     {
       id: 'jyx2-remake',
-      label: '金庸群侠传 3D 重制版',
-      subtitle: '85场景 · 320角色 · 1020原版剧情 · 14本天书主线',
+      label: '金庸群侠传3D复刻版',
+      subtitle: '原作：河洛工作室 · 85场景 · 320角色 · 1020原版剧情 · 14本天书主线',
       url: withBasePath('/mods/jyx2.json'),
     },
   ],

@@ -80,21 +80,23 @@
   mix-blend-mode: multiply;
 }
 .title-motto {
-  font: 600 clamp(12px, 1.28cqw, 26px) var(--song);
-  letter-spacing: 0.28em;
+  font: 600 clamp(11px, 1.12cqw, 22px) var(--song);
+  letter-spacing: 0.16em;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 1em;
+  gap: 0.8em;
   color: #533d2b;
   max-height: 10cqh;
   position: relative;
+  white-space: nowrap;
 }
 .title-motto::before,
 .title-motto::after {
   content: '';
   height: 1px;
-  width: 12%;
+  flex: 0 1 12%;
+  min-width: 14px;
   background: linear-gradient(90deg, transparent, #574632);
 }
 .title-motto::after {
