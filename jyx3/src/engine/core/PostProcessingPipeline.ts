@@ -169,6 +169,10 @@ export class PostProcessingPipeline {
     this.resize();
   }
 
+  public get samples(): number {
+    return this.sceneTarget.samples;
+  }
+
   public setDefaultBloomStrength(strength: number): void {
     this.defaultBloomStrength = THREE.MathUtils.clamp(strength, 0, 0.6);
   }

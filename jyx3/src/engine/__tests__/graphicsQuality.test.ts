@@ -32,6 +32,45 @@ describe('visual settings', () => {
     expect(GRAPHICS_LEVELS.map(q => GRAPHICS_PROFILES[q].contactSamples)).toEqual([0, 0, 6, 12]);
   });
 
+  it('retains ink, authored toon steps and diffuse occlusion at every quality level', () => {
+    const actor = new THREE.Group();
+    const map = new THREE.Texture(), aoMap = new THREE.Texture();
+    const source = new THREE.MeshStandardMaterial({ map, aoMap, aoMapIntensity: 0.5, metalness: 1 });
+    source.userData = {
+      jyx2Shader: 'character', steps: 3.07, toonEffect: 1, outlineWidth: 0.01, outlineColor: '#452727',
+    };
+    const body = new THREE.Mesh(new THREE.BoxGeometry(), source);
+    actor.add(body);
+    applyNativeWuxiaMaterials(actor, { defaultShader: 'character' });
+    const ink = body.userData._jyx2OutlineMesh as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+    const prop = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
+    prop.userData.isJyx2Outline = true;
+    actor.add(prop);
+    const material = body.material as THREE.Material;
+    expect(material).toBeInstanceOf(THREE.MeshLambertMaterial);
+    expect((material as THREE.MeshLambertMaterial).map).toBe(map);
+    expect((material as THREE.MeshLambertMaterial).aoMap).toBe(aoMap);
+    expect((material as THREE.MeshLambertMaterial).aoMapIntensity).toBe(0.5);
+    const shader = { ...THREE.ShaderLib.lambert, uniforms: {} as Record<string, THREE.IUniform> };
+    material.onBeforeCompile(shader as never, {} as never);
+    expect(shader.uniforms.uSteps.value).toBe(3.07);
+    expect(shader.uniforms.uToonEffect.value).toBe(1);
+    expect(shader.uniforms.uRimStrength.value).toBe(0.14);
+    expect(shader.uniforms.uBrush).toBeUndefined();
+    expect(shader.fragmentShader).toContain('floor( jyxDif * uSteps )');
+    expect(shader.fragmentShader.match(/outgoingLight \+= .*jyxRim.*/g))
+      .toEqual(['outgoingLight += diffuseColor.rgb * jyxRim * uRimStrength;']);
+    for (const level of [...GRAPHICS_LEVELS, 'low'] as const) {
+      applySceneQuality(actor, level);
+      expect(ink.material.visible).toBe(true);
+      expect(ink.material.color.getHexString()).toBe('452727');
+      expect(ink.material.userData._baseOutlineNDC).toBe(0.002);
+      expect(prop.material.visible).toBe(level !== 'low');
+      expect(aoMap.anisotropy).toBe(GRAPHICS_PROFILES[level].anisotropy);
+    }
+    disposeObjectSubtree(actor);
+  });
+
   it('changes foliage density in place and keeps hidden objects hidden', () => {
     const root = new THREE.Group();
     const mat = new THREE.MeshBasicMaterial({ map: new THREE.Texture(), alphaTest: 0.4 });
@@ -68,6 +107,9 @@ describe('visual settings', () => {
       expect(shader.fragmentShader).toContain('vBladeTip');
       expect(shader.fragmentShader.includes('float fw =')).toBe(GRAPHICS_PROFILES[level].samples > 0);
     }
+    // High-quality HDR may have no supported multisample format on a phone.
+    applySceneQuality(mesh, 'high', 4, 0);
+    expect(mesh.material.alphaToCoverage).toBe(false);
     ctx.clear();
     expect(ctx.viewTarget.y).toBeLessThan(-500);
   });

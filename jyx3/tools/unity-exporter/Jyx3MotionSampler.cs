@@ -47,6 +47,7 @@ public static class Jyx3MotionSampler
     {
         public bool human;
         public float height;
+        public float[] modelTransform;
         public List<Bone> bones = new List<Bone>();
         public List<Take> takes = new List<Take>();
     }
@@ -150,7 +151,13 @@ public static class Jyx3MotionSampler
     {
         var go = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(m.path));
         try {
+            // BattleRole instantiates the prefab and zeroes only its position.
+            // Store the authored scale and rotation separately. GLBs and bone
+            // samples are both normalized, so this must be applied just once.
+            var scale = go.transform.localScale;
+            var rot = go.transform.localRotation;
             var rig = new Skeleton(go);
+            rig.result.modelTransform = new[] { scale.x, scale.y, scale.z, rot.x, -rot.y, -rot.z, rot.w };
             var file = "Raw/" + m.model;
             using (var stream = File.Create(file + ".bin")) {
                 foreach (var s in input.clips) {

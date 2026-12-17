@@ -38,7 +38,7 @@ function getContactShadowTexture(): THREE.CanvasTexture {
 export async function loadNativeCharacter(
   modelUrl: string,
   ringColor = 0xf59e0b,
-  opts: { maxAnisotropy?: number; enableOutlines?: boolean } = {}
+  opts: { maxAnisotropy?: number; enableOutlines?: boolean; battle?: boolean } = {}
 ): Promise<AnimatedCharacterHandle> {
   const model = jyx2ModelName(modelUrl);
   const [loaded, bank] = await Promise.all([
@@ -47,6 +47,7 @@ export async function loadNativeCharacter(
   ]);
   const wrapper = new THREE.Group();
   const cloned = loaded.root;
+  if (opts.battle && model) bank?.applyBattleTransform(model, cloned);
 
   const hitFlashRefs: NativeShaderUniformRef[] = [];
   applyNativeWuxiaMaterials(cloned, {
@@ -62,6 +63,8 @@ export async function loadNativeCharacter(
   if (!box.isEmpty() && Number.isFinite(box.min.y) && Math.abs(box.min.y) > 0.08) {
     cloned.position.y -= box.min.y;
   }
+  // A heavy contact shadow can swallow small ground-dwelling creatures.
+  const lowProfile = opts.battle && model && !box.isEmpty() && box.max.y - box.min.y < 0.32;
   const posture = new THREE.Group();
   posture.name = 'CharacterPosture';
   posture.add(cloned);
@@ -74,7 +77,7 @@ export async function loadNativeCharacter(
       map: getContactShadowTexture(),
       transparent: true,
       depthWrite: false,
-      opacity: 0.85,
+      opacity: lowProfile ? 0.5 : 0.85,
     })
   );
   contactShadow.rotation.x = -Math.PI / 2;

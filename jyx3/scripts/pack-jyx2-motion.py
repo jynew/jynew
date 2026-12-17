@@ -17,7 +17,7 @@ project = Path(sys.argv[1])
 output = Path(sys.argv[2])
 config = json.loads((project / "input.json").read_text("utf-8"))
 bank = {k: config[k] for k in ("skills", "defaults", "controllers")}
-bank.update(version=1, rigs={}, curves=[], clips={}, local={}, timelines={})
+bank.update(version=1, rigs={}, curves=[], clips={}, local={}, timelines={}, battleTransforms={})
 payload = bytearray()
 groups = {}
 
@@ -149,6 +149,10 @@ def sample(model, file, shared):
     raw = np.memmap(file.with_suffix(".bin"), "<f4", "r").reshape(-1, len(desc["bones"]), 7)
     if not np.isfinite(raw).all():
         raise ValueError("Non-finite pose in " + model)
+    if shared:
+        transform = desc["modelTransform"]
+        if transform != [1, 1, 1, 0, 0, 0, 1]:
+            bank["battleTransforms"][model] = transform
     if shared and desc["human"]:
         human(model, desc, raw)
     else:

@@ -298,6 +298,7 @@ export class BattleStageRenderer {
   private cameraRig: CameraRig;
   private quality: GraphicsQuality = 'extreme';
   private maxAnisotropy = GRAPHICS_PROFILES.extreme.anisotropy;
+  private samples = GRAPHICS_PROFILES.extreme.samples;
   private readonly water = new NativeWaterSystem();
 
   constructor(cameraRig: CameraRig) {
@@ -309,11 +310,14 @@ export class BattleStageRenderer {
     this.vfx = new MartialArtsVfxEngine(this.battleGroup);
   }
 
-  public setQuality(q: GraphicsQuality, aniso = GRAPHICS_PROFILES[q].anisotropy): void {
+  public setQuality(
+    q: GraphicsQuality, aniso = GRAPHICS_PROFILES[q].anisotropy, samples = GRAPHICS_PROFILES[q].samples
+  ): void {
     this.quality = q;
+    this.samples = samples;
     this.vfx.setParticleDensity(GRAPHICS_PROFILES[q].particles);
     this.maxAnisotropy = aniso;
-    applySceneQuality(this.battleGroup, q, aniso);
+    applySceneQuality(this.battleGroup, q, aniso, samples);
   }
 
   public setSkillCatalog(modId: string, skills: readonly SkillDef[]): void {
@@ -583,7 +587,7 @@ export class BattleStageRenderer {
       addLandscapeDetails(bRoot, this.backdropGroup, protectedNodes, terrainMesh, this.backdropMatAnims);
       optimizeStaticSceneBatches(bRoot, protectedNodes, this.backdropGroup, 24);
       this.backdropGroup.updateMatrixWorld(true);
-      applySceneQuality(this.backdropGroup, this.quality, this.maxAnisotropy);
+      applySceneQuality(this.backdropGroup, this.quality, this.maxAnisotropy, this.samples);
 
       // Compute arena center from the active battle grid first (handles multi-Battlebox scenes)
       const arenaCenter = new THREE.Vector3();
@@ -820,7 +824,7 @@ export class BattleStageRenderer {
         if (charGltf) {
           const targetEntry = entry;
           const bId = state.battleId;
-          const loadPromise = loadNativeCharacter(charGltf, ringColor, { maxAnisotropy: this.maxAnisotropy })
+          const loadPromise = loadNativeCharacter(charGltf, ringColor, { battle: true, maxAnisotropy: this.maxAnisotropy })
             .then(async (handle) => {
               if (this.state?.battleId !== bId || this.units.get(unit.unitId) !== targetEntry) {
                 disposeObjectSubtree(handle.group);
@@ -836,7 +840,7 @@ export class BattleStageRenderer {
               targetEntry.hasPendingGltf = false;
               targetEntry.rig.group.visible = targetEntry.alive || targetEntry.deathTimer > 0;
               handle.setTimeScale(this.battleSpeed === 2 ? 1 / 0.55 : 1.0);
-              applySceneQuality(handle.group, this.quality, this.maxAnisotropy);
+              applySceneQuality(handle.group, this.quality, this.maxAnisotropy, this.samples);
               this.bindSkillMotion(targetEntry);
               handle.play(targetEntry.alive ? 'battle_idle' : 'die', !targetEntry.alive, undefined, {
                 fadeDuration: 0,

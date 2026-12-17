@@ -67,7 +67,14 @@ describe('built-in scene kit', () => {
   it('animates all eight built-in styles without moving the interaction root', () => {
     for (const style of ModelStyleSchema.options) {
       const rig = createCharacterRig(style);
-      expect(inspect(rig.group)).toBe(6);
+      expect(inspect(rig.group)).toBe(11);
+      for (const joint of [rig.torso, rig.leftArm, rig.rightArm, rig.leftLeg, rig.rightLeg]) {
+        const line = joint.userData._jyx2OutlineMesh;
+        expect(line.userData.isJyx2Outline).toBe(true);
+        expect(line.material.userData.isCharacterOutline).toBe(true);
+        expect(line.geometry).toBe((joint as THREE.Mesh).geometry);
+        expect(line.parent).toBe(joint);
+      }
       const start = rig.group.matrixWorld.clone();
       poseFigure(rig, 0.5, 0.3, 14, true);
       expect(rig.leftLeg.rotation.x).toBeCloseTo(-rig.rightLeg.rotation.x);

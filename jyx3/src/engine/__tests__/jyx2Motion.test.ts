@@ -12,6 +12,7 @@ function packedFixture() {
     version: 1,
     defaults: { idle: 1, walk: 2, move: 2, worldIdle: [1, 1], die: [2] },
     controllers: { sit: 1 },
+    battleTransforms: { spider: [20, 20, 20, 0, -1, 0, 0] },
     curves: [[0, 4, 3]],
     rigs: { actor: [{ n: 'body:hip', c: 0, w: [0.1, 0.5], s: 0.5, fix: [[2, 3, 1, 0]] }] },
     local: {}, clips: { 1: take(1, 0), 2: take(2, 2) },
@@ -36,6 +37,21 @@ function fixture() {
 }
 
 describe('JYX2 motion playback', () => {
+  it('restores authored battle size and facing only on the visual model', () => {
+    const bank = fixture();
+    const unit = new THREE.Group(), spider = new THREE.Group();
+    unit.position.set(5, 0, 7);
+    unit.add(spider);
+    bank.applyBattleTransform('spider', spider);
+    bank.applyBattleTransform('spider', spider);
+    expect(spider.scale.toArray()).toEqual([20, 20, 20]);
+    expect(spider.getWorldDirection(new THREE.Vector3()).z).toBeCloseTo(-1);
+    expect(unit.position.toArray()).toEqual([5, 0, 7]);
+    expect(unit.scale.toArray()).toEqual([1, 1, 1]);
+    bank.applyBattleTransform('custom', unit);
+    expect(unit.scale.toArray()).toEqual([1, 1, 1]);
+  });
+
   it('decodes a streamed bank to the same poses as the offline reader', async () => {
     const response = new Response(new Uint8Array(packedFixture()));
     const streamed = await Jyx2MotionBank.fromResponse(response);

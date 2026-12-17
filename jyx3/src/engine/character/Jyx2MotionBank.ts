@@ -51,6 +51,7 @@ interface MotionIndex {
   local: Record<string, Record<number, Take>>;
   controllers: Record<string, number>;
   skills: Record<string, Record<string, SkillDisplay>>;
+  battleTransforms?: Record<string, number[]>;
   defaults: {
     idle: number; walk: number; move: number; battle_idle: number; hurt: number; stun: number;
     die: number[]; worldIdle: number[]; anqi: number; use_item: number;
@@ -85,6 +86,16 @@ export class Jyx2MotionBank {
     this.index = JSON.parse(new TextDecoder().decode(data.subarray(4, length + 4)));
     if (this.index.version !== 1) throw new Error('Unsupported JYX2 motion bank');
     this.samples = new Int16Array(data.buffer, data.byteOffset + 4 + length + (length % 2));
+  }
+
+  /** The character exporter normalizes the outer transform. Restore it on
+   * the battle model only, leaving the grid, ring and scene actors alone. */
+  applyBattleTransform(model: string, root: THREE.Object3D) {
+    const values = this.index.battleTransforms?.[model];
+    if (!values) return;
+    root.scale.fromArray(values);
+    root.quaternion.fromArray(values, 3).normalize();
+    root.updateMatrixWorld(true);
   }
 
   display(modId: string, skillId?: string, name?: string): SkillDisplay | undefined {

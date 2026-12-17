@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { PropertyBinding } from 'three';
+import { Object3D, PropertyBinding } from 'three';
 import { Jyx2MotionBank } from '../src/engine/character/Jyx2MotionBank';
 
 const project = path.resolve('.cache/battle-poses');
@@ -14,6 +14,14 @@ const failures = new Set<string>();
 
 function compare(model: string, file: string, nodes?: Set<string>) {
   const desc = JSON.parse(fs.readFileSync(file + '.json', 'utf8'));
+  if (nodes) {
+    const root = new Object3D();
+    bank.applyBattleTransform(model, root);
+    const pose = [...root.scale.toArray(), ...root.quaternion.toArray()];
+    if (!desc.modelTransform || pose.some((v, i) => Math.abs(v - desc.modelTransform[i]) > 1e-5)) {
+      failures.add(model + ': battle prefab scale or rotation');
+    }
+  }
   const raw = fs.readFileSync(file + '.bin');
   const floats = new Float32Array(raw.buffer, raw.byteOffset, raw.length / 4);
   let offset = 0;

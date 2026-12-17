@@ -69,6 +69,7 @@ import { SceneEditorController } from './editor/SceneEditorController';
 import { EnvironmentRig } from './pipeline/EnvironmentRig';
 import {
   createOutlineMaterial,
+  applyOutlineQuality,
   applySceneQuality,
 } from './pipeline/NativeMaterialSystem';
 import {
@@ -241,12 +242,12 @@ export class WuxiaEngine {
       player: this.player,
       find: path => this.findSceneNodesByPath(path)[0],
       handle: path => this.findRoleHandle(path),
-      prepare: group => applySceneQuality(group, this.core.getQuality(), this.core.getMaxAnisotropy()),
+      prepare: group => this.applyCurrentQuality(group),
       focus: point => this.cameraRig.setCutsceneFocus(point),
       complete: id => this.callbacks.onCutsceneDone?.(id),
     });
     this.battleStage = new BattleStageRenderer(this.cameraRig);
-    this.battleStage.setQuality(initialQuality, this.core.getMaxAnisotropy());
+    this.battleStage.setQuality(initialQuality, this.core.getMaxAnisotropy(), this.post.samples);
     this.core.scene.add(this.battleStage.battleGroup);
 
     const editorCallbacks: WuxiaEngineCallbacks = {
@@ -271,14 +272,18 @@ export class WuxiaEngine {
     this.startLoop();
   }
 
+  private applyCurrentQuality(root: THREE.Object3D): void {
+    applySceneQuality(root, this.core.getQuality(), this.core.getMaxAnisotropy(), this.post.samples);
+  }
+
   public setGraphicsQuality(quality: GraphicsQuality): void {
     if (quality === this.core.getQuality()) return;
     this.core.setQuality(quality);
     this.post.setQuality(quality);
     this.env.setQuality(quality);
     const aniso = this.core.getMaxAnisotropy();
-    this.battleStage.setQuality(quality, aniso);
-    applySceneQuality(this.worldGroup, quality, aniso);
+    this.battleStage.setQuality(quality, aniso, this.post.samples);
+    this.applyCurrentQuality(this.worldGroup);
   }
 
   public setViewportMode(mode: ViewportMode): void {
@@ -1317,7 +1322,7 @@ export class WuxiaEngine {
     const playerReady = this.player.initPlayer(sceneDef, protagonistStyle, protagonistGltfUrl, {
       visible: this.mode === 'explore',
       isCancelled: () => this.disposed || this.loadSeq !== mySeq,
-      onModelReady: group => applySceneQuality(group, this.core.getQuality(), this.core.getMaxAnisotropy()),
+      onModelReady: group => this.applyCurrentQuality(group),
     });
     if (savedPos) {
       this.player.setPosition({
@@ -1459,7 +1464,7 @@ export class WuxiaEngine {
           }
         }
 
-        applySceneQuality(this.worldGroup, this.core.getQuality(), this.core.getMaxAnisotropy());
+        this.applyCurrentQuality(this.worldGroup);
         this.applyBakedEntityTransforms(sceneDef);
         this.applySceneNodeOverrides(sceneDef);
         this.applyVisibilityFlags();
@@ -1627,7 +1632,7 @@ export class WuxiaEngine {
             }
             disposeObjectSubtree(obj);
             obj.clear();
-            applySceneQuality(handle.group, this.core.getQuality(), this.core.getMaxAnisotropy());
+            this.applyCurrentQuality(handle.group);
             obj.add(handle.group);
             this.tagEntitySubtree('npc', npc.id, obj);
             this.npcHandles.push(handle);
@@ -4065,6 +4070,7 @@ export class WuxiaEngine {
         }
         this.battleStage.update(dt, elapsed, this.env.getSunDirection(), this.env.getSkyColor());
         this.cameraRig.updateBattle(dt);
+        this.env.followFocusPoint(this.cameraRig.battleViewCenter);
       } else if (this.mode === 'editor') {
         if (this.editorRmbDown && !this.inputBlocked) {
           const forward =
@@ -4209,7 +4215,7 @@ export class WuxiaEngine {
           this.highlightedRestore.push(() => {
             existingOutline.visible = mesh.visible ? prevVisible : false;
             outMat.userData.interacting = false;
-            outMat.visible = this.core.getQuality() !== 'low';
+            applyOutlineQuality(outMat, this.core.getQuality());
             outMat.color.copy(prevColor);
             outMat.toneMapped = prevTone;
             outMat.userData._targetOutlineNDC = prevNdc;

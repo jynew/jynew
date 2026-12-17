@@ -576,6 +576,11 @@ export class CameraRig {
     }
   }
 
+  /** Smoothed centre of the board view. It is independent of camera shake. */
+  public get battleViewCenter(): THREE.Vector3 {
+    return this.battleSmoothFocus;
+  }
+
   public updateBattle(dt: number): void {
     if (this.battleAutoTarget) {
       this.battleFocus.lerp(this.battleAutoTarget, 1 - Math.exp(-6.5 * dt));

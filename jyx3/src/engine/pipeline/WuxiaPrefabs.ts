@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { ModelStyle, PropKind } from '../../core/schema/modSchema';
-import { patchStylizedWuxiaLambert, protectActorView } from './NativeMaterialSystem';
+import { createOutlineMaterial, patchStylizedWuxiaLambert, protectActorView } from './NativeMaterialSystem';
 import { buildGardenProp, pondBorder } from './GardenProps';
 import { buildFurnishing, buildStructure } from './TraditionalProps';
 import { ModelBuilder } from './ModelBuilder';
@@ -138,12 +138,18 @@ export function createCharacterRig(style: ModelStyle, ringColor = 0xf59e0b): Cha
   const shape = tailorFigure(style);
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
   patchStylizedWuxiaLambert(mat, {
-    mode: 'cartoon', surface: 'character', steps: 3, rimStrength: 0.18, brightness: 0.91,
+    mode: 'cartoon', surface: 'character', steps: 3, rimStrength: 0.14, brightness: 0.91,
   });
   const joint = (parent: THREE.Object3D, part: THREE.BufferGeometry, x: number, y: number) => {
     const mesh = new THREE.Mesh(part, mat);
     mesh.position.set(x, y, 0);
     mesh.castShadow = mesh.receiveShadow = true;
+    // Share the geometry and transform. The hover highlight owns each outline separately.
+    const outline = new THREE.Mesh(part, createOutlineMaterial('#251c1a', 0.0018));
+    outline.material.userData.isCharacterOutline = true;
+    outline.userData = { isJyx2Outline: true, outlineForUuid: mesh.uuid };
+    mesh.userData._jyx2OutlineMesh = outline;
+    mesh.add(outline);
     parent.add(mesh);
     return mesh;
   };

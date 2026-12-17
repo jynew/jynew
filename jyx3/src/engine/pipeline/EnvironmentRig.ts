@@ -724,7 +724,8 @@ export class EnvironmentRig {
     this.lantern = undefined;
     const focus = center ?? this.sunLight.target.position;
     if (cave) {
-      const lantern = new THREE.PointLight('#ffbf76', 1.65, 5.8, 1.45);
+      const lantern = new THREE.PointLight('#ffbf76',
+        meta?.isBattle ? 2.85 : 1.65, meta?.isBattle ? 7.5 : 5.8, 1.45);
       lantern.position.copy(focus);
       lantern.position.y += 2.45;
       lantern.position.z += 0.35;

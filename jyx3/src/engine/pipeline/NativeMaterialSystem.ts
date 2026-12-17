@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { addCharacterInk, characterInkProfile } from '../character/CharacterInk';
 import { loadCachedTexture } from '../core/AssetCache';
 import type { GraphicsQuality, Jyx2TerrainSplatMeta } from '../core/types';
 import { GRAPHICS_PROFILES } from '../core/graphicsQuality';
@@ -136,10 +137,13 @@ export function protectActorView(mat: THREE.Material, target: THREE.Vector3): vo
     shader.fragmentShader = 'varying vec4 vSight; varying float vHeight;\n' + shader.fragmentShader.replace(
       '#include <clipping_planes_fragment>', /* glsl */ `
       #include <clipping_planes_fragment>
-      if (vHeight > 0.15 && vSight.w > 0. && vSight.w < 0.989) {
-        // Perspective compensation and a feathered, depth-writing edge.
+      if (vHeight > 0.28 && vSight.w > 0. && vSight.w < 0.997) {
+        // Keep benches and tabletops intact beside the player. Near the feet
+        // only trim pixels directly over the body. Open up for tall canopies.
+        float high = smoothstep(0.92, 3.12, vHeight);
         float d = length(vSight.xyz) / max(0.45, vSight.w);
-        float keep = smoothstep(1.06, 2.75, d);
+        float keep = smoothstep(mix(0.36, 1.06, high), mix(0.74, 2.75, high), d);
+        keep = mix(1., keep, smoothstep(0.28, 0.63, vHeight) * (1. - smoothstep(0.969, 0.997, vSight.w)));
         float threshold = fract(52.982 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711, 0.00584))));
         if (keep <= threshold) discard;
       }
@@ -552,13 +556,6 @@ vec3 outgoingLight = ( reflectedLight.directDiffuse + reflectedLight.indirectDif
 if ( uRimStrength > 0.001 ) {
   float jyxRim = pow( clamp( 1.0 - max( 0.0, dot( geometryNormal, geometryViewDir ) ), 0.0, 1.0 ), 3.2 );
   outgoingLight += diffuseColor.rgb * jyxRim * uRimStrength;
-  ${surface === 'character' ? `
-    // A gold sun-side edge keeps dark hair and sleeves readable at tactical scale.
-    #if NUM_DIR_LIGHTS > 0
-      float edge = smoothstep(-0.15, 0.52, dot(geometryNormal, directionalLights[0].direction));
-      outgoingLight += jyxRim * mix(vec3(0.035, 0.067, 0.09), vec3(0.46, 0.32, 0.15), edge);
-    #endif
-  ` : ''}
 }
 outgoingLight = mix( outgoingLight, vec3( 0.85, 0.22, 0.16 ) + outgoingLight * 0.35, uHighlight * 0.65 );
 outgoingLight = mix( outgoingLight, uHitFlashColor * 1.25, uHitFlash );
@@ -980,12 +977,18 @@ function applyTextureAnisotropy(tex: THREE.Texture | null | undefined, aniso: nu
   if (tex.image) tex.needsUpdate = true;
 }
 
+/** Preserve authored actor silhouettes even when low quality skips scenery outlines. */
+export function applyOutlineQuality(mat: THREE.Material, quality: GraphicsQuality): void {
+  mat.visible = quality !== 'low' || mat.userData.isCharacterOutline === true;
+}
+
 /**
  * Keep node visibility under gameplay control. A quality change can turn off
  * an outline material without revealing hidden NPCs, chests or their siblings.
  */
 export function applySceneQuality(
-  root: THREE.Object3D, quality: GraphicsQuality, aniso = GRAPHICS_PROFILES[quality].anisotropy
+  root: THREE.Object3D, quality: GraphicsQuality,
+  aniso = GRAPHICS_PROFILES[quality].anisotropy, samples = GRAPHICS_PROFILES[quality].samples
 ): void {
   const seen = new Set<THREE.Material>();
   root.traverse((obj) => {
@@ -1000,10 +1003,10 @@ export function applySceneQuality(
       if (!mat || seen.has(mat)) continue;
       seen.add(mat);
       if (m.userData.isJyx2Outline && !m.userData.isTempHighlightOutline && !mat.userData.interacting) {
-        mat.visible = quality !== 'low';
+        applyOutlineQuality(mat, quality);
       }
       if (mat.alphaTest > 0 && ['grass', 'leaf', 'billboard'].includes(mat.userData.jyx2Converted)) {
-        const coverage = GRAPHICS_PROFILES[quality].samples > 0;
+        const coverage = samples > 0;
         if (mat.alphaToCoverage !== coverage) {
           mat.alphaToCoverage = coverage;
           mat.needsUpdate = true;
@@ -1012,6 +1015,7 @@ export function applySceneQuality(
       const anyMat = mat as THREE.MeshLambertMaterial;
       applyTextureAnisotropy(anyMat.map, aniso);
       applyTextureAnisotropy(anyMat.emissiveMap, aniso);
+      applyTextureAnisotropy(anyMat.aoMap, aniso);
       for (const tile of mat.userData.terrainTiles ?? []) {
         applyTextureAnisotropy(tile, aniso);
       }
@@ -1166,8 +1170,10 @@ export function applyNativeWuxiaMaterials(
         bestOutline = { width: 0.0021, color: '#1b1410' };
       }
 
+      // A body can share its source material with a separate hat, staff or basket.
+      const portrait = kind === 'character' ? characterInkProfile(mesh, rawMat) : undefined;
       const targetCache = isExitSlab ? slabLightbeamMap : convertedMap;
-      const cached = targetCache.get(rawMat);
+      const cached = portrait ? undefined : targetCache.get(rawMat);
       if (cached) {
         nextList.push(cached);
         continue;
@@ -1375,6 +1381,9 @@ export function applyNativeWuxiaMaterials(
         const cm = new THREE.MeshLambertMaterial({
           name: std.name,
           map,
+          // Optional baked occlusion can describe cloth folds without a specular lobe.
+          aoMap: kind === 'character' ? std.aoMap ?? null : null,
+          aoMapIntensity: std.aoMapIntensity ?? 1,
           color,
           emissive,
           emissiveMap,
@@ -1391,12 +1400,13 @@ export function applyNativeWuxiaMaterials(
           steps: ud.steps !== undefined ? Number(ud.steps) : 3,
           toonEffect: ud.toonEffect !== undefined ? Number(ud.toonEffect) : 0.5,
           brightness: 1.0,
-          rimStrength: kind === 'character' ? 0.22 : 0.04,
+          rimStrength: kind === 'character' ? 0.14 : 0.04,
           dissolve: Boolean(ud.jyx2Dissolve),
           dissolveWorkDistance: ud.dissolveWorkDist !== undefined ? Number(ud.dissolveWorkDist) : undefined,
           dissolveRatio: ud.dissolveRatio !== undefined ? Number(ud.dissolveRatio) : undefined,
           onUniforms: (refs) => options.onShaderCreated?.(cm, refs),
         });
+        if (portrait) addCharacterInk(mesh.geometry, cm, portrait);
         replacement = cm;
       } else {
         const isCutout = alphaTest > 0.01;
@@ -1438,7 +1448,7 @@ export function applyNativeWuxiaMaterials(
           ['grass', 'leaf', 'billboard', 'mktoon', 'static', 'bigmap_items', 'scenesuf'].includes(kind)) {
         protectActorView(replacement, options.viewTarget);
       }
-      targetCache.set(rawMat, replacement);
+      if (!portrait) targetCache.set(rawMat, replacement);
       if (!disposedSrc.has(rawMat) && !rawMat.userData?._sharedCachedMaterial) {
         disposedSrc.add(rawMat);
         rawMat.dispose();
@@ -1493,6 +1503,9 @@ export function applyNativeWuxiaMaterials(
     const skinned = t.mesh as THREE.SkinnedMesh;
     const isSkinned = Boolean(skinned.isSkinnedMesh && skinned.skeleton);
     const mat = createOutlineMaterial(t.color, t.width);
+    const surfaces = Array.isArray(t.mesh.material) ? t.mesh.material : [t.mesh.material];
+    mat.userData.isCharacterOutline = defaultShader === 'character' ||
+      surfaces.some(m => m.userData.jyx2Converted === 'character');
     if (options.viewTarget && !isSkinned) protectActorView(mat, options.viewTarget);
     const outObj = isSkinned
       ? new THREE.SkinnedMesh(t.mesh.geometry, mat)
