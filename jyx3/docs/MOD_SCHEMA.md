@@ -1,0 +1,82 @@
+# JYX3 MOD Schema & Multi-File Project Specification (`jyx3/docs/MOD_SCHEMA.md`)
+
+> **Level 2 Topic Guide** — Load when editing `src/core/schema/modSchema.ts`, authoring `.jyx3mod.json` packages, or working with multi-file local MOD workspaces.
+
+## 1. Single Source of Truth
+
+- **Zod Schema**: [`src/core/schema/modSchema.ts`](../src/core/schema/modSchema.ts) (`ModPackageSchema`)
+- **Generated JSON Schema**: [`schemas/mod.schema.json`](../schemas/mod.schema.json) (regenerate via `pnpm run export:schema`)
+- **Cross-Reference Validator**: [`src/core/mod/validateMod.ts`](../src/core/mod/validateMod.ts)
+- **Standalone MOD Authoring Spec Generator**: [`src/core/mod/modAgentsDocs.ts`](../src/core/mod/modAgentsDocs.ts) (contains exhaustive Lua API tables, all 21 EventGraph node specs, and built-in JYX2 scene/VFX/asset lists)
+
+---
+
+## 2. `ModPackage` Top-Level Structure (`.jyx3mod.json`)
+
+| Field | Type / Purpose |
+| :--- | :--- |
+| `schemaVersion` | `"1.0.0"` |
+| `meta` | `{ id, name, version, author, description, tags }` |
+| `jyx2Meta?` | Optional JYX2 parity & bank config: `assetHeadPrefix`, `assetMusicPrefix`, `moneyItemId`, `worldMapSceneId`, `titleMusicId`, `defaultRoleName`, `useJyx2Roller`, `assetBaseUrl`, `titleBgUrl`, `titleLogoUrl` |
+| `startSceneId` / `protagonistId` | Must reference valid IDs in `scenes[]` and `characters[]` |
+| `startingPartyIds` / `startingSilver` / `startingItems` | Initial party composition, silver, and inventory |
+| `characters[]` | Jin Yong-style stats (`maxHp`, `maxMp`, `mpType`, `attack`, `defence`, `qinggong`, `iq`, `hpInc`, `zuoyouhubo`, `heal`, `usePoison`, `dePoison`, `antiPoison`, `quanzhang`, `yujian`, `shuadao`, `qimen`, `anqi`, `wuxuechangshi`, `pinde`, `shengwang`, `attackPoison`), `portraitId`, `modelStyle`, optional `gltfUrl`, `skills[]`, `weaponId`, `armorId`, `items[]` |
+| `skills[]` | Martial arts with `category`, **uppercase** `coverType` (`POINT` \| `LINE` \| `CROSS` \| `RECT` \| `RHOMBUS`), `castRange`, `coverSize`, `mpCost`, `tiliCost`, `basePower`, `levelBonus`, `levels[]`, `vfxStyle`, `vfxConfig`, and authentic 3D `castVfx` / `blockVfx` / `blockVfxAdd` (`SkillVfxLayer`) |
+| `items[]` | `type` (`weapon` \| `armor` \| `consumable` \| `manual` \| `hidden_weapon` \| `quest`), `iconId`, stat deltas, `teachesSkillId`, `expNeeded`, `requireAttr` |
+| `scenes[]` | 3D scenes supporting both real GLB (`sceneGltfUrl` + `sceneMetaUrl`) and procedural `theme` (`village`, `bamboo`, `manor`, `world`, `altar`, `snow`, `night_inn`); includes `spawnPoint`, `props[]` (supports `#node=<path>` sub-node prefabs), `npcs[]`, `chests[]`, `portals[]`, `triggers[]`, `battleGrid`, `sceneNodeOverrides`, `walkableArea`, `terrainEdits` |
+| `battles[]` | Tactical encounters referencing `sceneId`, optional `battleSceneGltfUrl` / `battleSceneMetaUrl`, `enemies[]`, `teamMates[]`, `autoTeamMates[]`, `rewardExp`, `rewardSilver`, `rewardItems[]`, `canRetreat`, `bgmId` |
+| `shops[]` | Merchant inventories (`id` matches `sceneId` for Lua `WeiShop()`) |
+| `events[]` | Structured visual/JSON `EventGraph` definitions (21 `EventNodeType`s) |
+| `luaScripts?` | Map of `<scriptKey> -> Lua 5.4 source string` (triggered via `"lua:<key>"` or `"lua:<key>:<fn>"`) |
+| `assets?` / `assetCollections?` / `builtinAssetCollections?` / `ignoredAssetPaths?` | MOD-local asset registry and Asset Center collection grouping |
+
+---
+
+### 场景光照与后处理
+
+在 MOD 场景编辑器的「层级 → Environment → 光照与后处理」中修改当前地图。按住「对照」临时查看场景默认效果，松手恢复。滑杆拖动期间实时预览，放开后记录一次修改。预览画质只影响编辑器。
+
+`SceneDef.atmosphere` 是可选对象，只保存修改过的字段。单文件 MOD 的 `scenes[]` 与目录工程的 `scenes/*.scene.json` 使用相同格式。下面的片段让庭院保留原有光向，减弱泛光并飘落少量花瓣。
+
+```json
+{
+  "atmosphere": {
+    "exposure": 1.12,
+    "shadowTint": "#c8e2ff",
+    "bloomStrength": 0.1,
+    "ambientOcclusion": 1.1,
+    "particleMode": "blossom",
+    "particleDensity": 0.55
+  }
+}
+```
+
+| 分类 | 字段及取值范围 |
+| --- | --- |
+| 主光 | `sunElevation` 4–88°，`sunAzimuth` 0–360°，`sunIntensity` 0–3，`sunColor` 为 #RRGGBB，`shadowStrength` 0–1 |
+| 调色 | `exposure` 0.5–2，`contrast` 0.7–1.35，`saturation` 0–1.8，`tint` 与 `shadowTint` 为 #RRGGBB，`vignette` 0–0.65 |
+| 后处理 | `sharpness` 0–1，`bloomStrength` 0–1.5，`ambientOcclusion` 0–2，`occlusionRadius` 0.2–3 米 |
+| 空气和天气 | `lightShafts` 0–2，`cloudShadows` 0–1，`aerialPerspective` 0–0.6，`fogDensity` 0–0.05，`windStrength` 0–3 |
+| 环境粒子 | `particleMode` 取 `none`、`motes`、`blossom`、`snow`、`firefly`、`embers` 或 `dust`，`particleDensity` 0–2 |
+
+删除某项会恢复主题和场景元数据推导的默认值。显式的零会保留，例如 `fogDensity: 0` 关闭场景雾，删除该字段会恢复导入的原始雾。空气透视独立于场景雾。原有的 `theme`、`ambientColor` 和 `fogColor` 仍在场景顶层。独立战斗场景使用自身设置。均衡档开始启用 AO、清晰度和空气透视，高清及以上启用光束、云影和支持设备上的泛光。
+
+## 3. Portable Single File vs Multi-File Directory Workspace
+
+`src/core/mod/modProjectFormat.ts` converts losslessly between:
+- **Single Portable File (`*.jyx3mod.json`)**: Ideal for distribution, remote `catalog.json`, and browser import/export.
+- **Directory Workspace (`local-mods/<slug>/`)**: Splits into `mod.manifest.json`, `data/*.json`, `scenes/*.scene.json`, `events/*.event.json`, `scripts/*.lua`, binary `assets/`, `ai/ai-context.json`, and auto-generated `AGENTS.md` for git-friendly and AI-friendly collaboration.
+
+---
+
+## 4. CLI Validation & Schema Commands
+
+Run from `d:\jynew\jyx3`:
+
+```bash
+pnpm run export:schema                               # Regenerate schemas/mod.schema.json
+pnpm run validate:mod                                # Validate public/mods/sample.json
+pnpm run validate:mod path/to/custom.jyx3mod.json    # Validate a portable single-file MOD
+pnpm run validate:mod local-mods/my-mod              # Validate an unpacked multi-file MOD workspace
+pnpm run mod:project pack local-mods/my-mod out.jyx3mod.json
+```

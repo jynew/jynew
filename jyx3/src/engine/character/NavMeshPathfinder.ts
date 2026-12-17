@@ -1,0 +1,1183 @@
+import * as THREE from 'three';
+import type { WalkableAreaConfig } from '../../core/schema/modSchema';
+import type { Jyx2NavObstacleMeta } from '../core/types';
+
+export interface VacatedNavOpening {
+  nodePath: string;
+  center: [number, number, number];
+  halfExtents: [number, number, number];
+  axisX: [number, number];
+  axisZ: [number, number];
+  floorY: number;
+}
+
+export const NAV_AREA_NORMAL = (1 << 0) | (1 << 2);
+export const NAV_AREA_WATER = (1 << 2) | (1 << 3);
+export const NAV_AREA_SECRET = (1 << 0) | (1 << 2) | (1 << 4);
+
+export interface NavTriangle {
+  ax: number;
+  ay: number;
+  az: number;
+  bx: number;
+  by: number;
+  bz: number;
+  cx: number;
+  cy: number;
+  cz: number;
+  centX: number;
+  centY: number;
+  centZ: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  area: number;
+  neighbors: number[];
+}
+
+interface RuntimeNavObstacle extends Jyx2NavObstacleMeta {
+  active: boolean;
+}
+
+const DEFAULT_AGENT_RADIUS = 0.35;
+const SLIDE_ANGLES = [
+  Math.PI / 6,
+  -Math.PI / 6,
+  (Math.PI * 55) / 180,
+  (-Math.PI * 55) / 180,
+  (Math.PI * 75) / 180,
+  (-Math.PI * 75) / 180,
+];
+
+function closestPointOnTriangleXZ(
+  px: number,
+  pz: number,
+  t: NavTriangle
+): { x: number; y: number; z: number; distSq: number } {
+  const abx = t.bx - t.ax, abz = t.bz - t.az;
+  const acx = t.cx - t.ax, acz = t.cz - t.az;
+  const apx = px - t.ax, apz = pz - t.az;
+
+  const d1 = abx * apx + abz * apz;
+  const d2 = acx * apx + acz * apz;
+  if (d1 <= 0 && d2 <= 0) {
+    return { x: t.ax, y: t.ay, z: t.az, distSq: (t.ax - px) ** 2 + (t.az - pz) ** 2 };
+  }
+
+  const bpx = px - t.bx, bpz = pz - t.bz;
+  const d3 = abx * bpx + abz * bpz;
+  const d4 = acx * bpx + acz * bpz;
+  if (d3 >= 0 && d4 <= d3) {
+    return { x: t.bx, y: t.by, z: t.bz, distSq: (t.bx - px) ** 2 + (t.bz - pz) ** 2 };
+  }
+
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+    const v = d1 / (d1 - d3);
+    const qx = t.ax + v * abx;
+    const qy = t.ay + v * (t.by - t.ay);
+    const qz = t.az + v * abz;
+    return { x: qx, y: qy, z: qz, distSq: (qx - px) ** 2 + (qz - pz) ** 2 };
+  }
+
+  const cpx = px - t.cx, cpz = pz - t.cz;
+  const d5 = abx * cpx + abz * cpz;
+  const d6 = acx * cpx + acz * cpz;
+  if (d6 >= 0 && d5 <= d6) {
+    return { x: t.cx, y: t.cy, z: t.cz, distSq: (t.cx - px) ** 2 + (t.cz - pz) ** 2 };
+  }
+
+  const vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+    const w = d2 / (d2 - d6);
+    const qx = t.ax + w * acx;
+    const qy = t.ay + w * (t.cy - t.ay);
+    const qz = t.az + w * acz;
+    return { x: qx, y: qy, z: qz, distSq: (qx - px) ** 2 + (qz - pz) ** 2 };
+  }
+
+  const va = d3 * d6 - d5 * d4;
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+    const w = (d4 - d3) / (d4 - d3 + (d5 - d6));
+    const qx = t.bx + w * (t.cx - t.bx);
+    const qy = t.by + w * (t.cy - t.by);
+    const qz = t.bz + w * (t.cz - t.bz);
+    return { x: qx, y: qy, z: qz, distSq: (qx - px) ** 2 + (qz - pz) ** 2 };
+  }
+
+  const denom = 1 / (va + vb + vc);
+  const v = vb * denom;
+  const w = vc * denom;
+  const qx = t.ax + abx * v + acx * w;
+  const qy = t.ay + (t.by - t.ay) * v + (t.cy - t.ay) * w;
+  const qz = t.az + abz * v + acz * w;
+  return { x: qx, y: qy, z: qz, distSq: (qx - px) ** 2 + (qz - pz) ** 2 };
+}
+
+export class NavMeshPathfinder {
+  public readonly cellSize: number;
+  public readonly tris: NavTriangle[] = [];
+  private readonly grid = new Map<string, number[]>();
+  private readonly obstacles: RuntimeNavObstacle[] = [];
+  private dynamicObstacles: RuntimeNavObstacle[] = [];
+  private vacatedOpenings: VacatedNavOpening[] = [];
+  private walkableOverrides: WalkableAreaConfig | null = null;
+  private baseGroundBounds: { halfSize: number; defaultY: number } | null = null;
+  private floorHeightSampler: ((x: number, refY: number, z: number) => number | null) | null = null;
+  private hasManualWalkableCells = false;
+  private hasManualBlockedCells = false;
+
+  constructor(
+    nav: { vertices: number[]; indices: number[]; areas?: number[] } | null,
+    cellSize = 8,
+    obstacles?: Jyx2NavObstacleMeta[]
+  ) {
+    this.cellSize = cellSize;
+    if (obstacles?.length) {
+      for (const o of obstacles) {
+        this.obstacles.push({ ...o, active: o.activeByDefault });
+      }
+    }
+    if (!nav || !nav.vertices?.length || !nav.indices?.length) return;
+
+    const v = nav.vertices;
+    const idx = nav.indices;
+    const areas = nav.areas;
+    const edgeOwners = new Map<string, number>();
+
+    // Quantize vertices to 2cm grid so shared seams match robustly
+    const vertKey = (vx: number, vz: number) =>
+      `${Math.round(vx * 50)},${Math.round(vz * 50)}`;
+
+    for (let i = 0; i + 2 < idx.length; i += 3) {
+      const i0 = idx[i] * 3;
+      const i1 = idx[i + 1] * 3;
+      const i2 = idx[i + 2] * 3;
+      if (i0 + 2 >= v.length || i1 + 2 >= v.length || i2 + 2 >= v.length) continue;
+
+      const ax = v[i0], ay = v[i0 + 1], az = v[i0 + 2];
+      const bx = v[i1], by = v[i1 + 1], bz = v[i1 + 2];
+      const cx = v[i2], cy = v[i2 + 1], cz = v[i2 + 2];
+
+      const triIdx = this.tris.length;
+      const minX = Math.min(ax, bx, cx) - 0.05;
+      const maxX = Math.max(ax, bx, cx) + 0.05;
+      const minZ = Math.min(az, bz, cz) - 0.05;
+      const maxZ = Math.max(az, bz, cz) + 0.05;
+
+      const tri: NavTriangle = {
+        ax, ay, az,
+        bx, by, bz,
+        cx, cy, cz,
+        centX: (ax + bx + cx) / 3,
+        centY: (ay + by + cy) / 3,
+        centZ: (az + bz + cz) / 3,
+        minX, maxX, minZ, maxZ,
+        area: areas?.[triIdx] ?? 0,
+        neighbors: [],
+      };
+      this.tris.push(tri);
+
+      const gx0 = Math.floor(minX / cellSize);
+      const gx1 = Math.floor(maxX / cellSize);
+      const gz0 = Math.floor(minZ / cellSize);
+      const gz1 = Math.floor(maxZ / cellSize);
+      for (let gx = gx0; gx <= gx1; gx++) {
+        for (let gz = gz0; gz <= gz1; gz++) {
+          const gKey = `${gx},${gz}`;
+          let bucket = this.grid.get(gKey);
+          if (!bucket) {
+            bucket = [];
+            this.grid.set(gKey, bucket);
+          }
+          bucket.push(triIdx);
+        }
+      }
+
+      const ka = vertKey(ax, az);
+      const kb = vertKey(bx, bz);
+      const kc = vertKey(cx, cz);
+      const edges: Array<[string, string]> = [
+        [ka, kb],
+        [kb, kc],
+        [kc, ka],
+      ];
+      for (const [u, w] of edges) {
+        if (u === w) continue;
+        const ek = u < w ? `${u}|${w}` : `${w}|${u}`;
+        const prev = edgeOwners.get(ek);
+        if (prev === undefined) {
+          edgeOwners.set(ek, triIdx);
+        } else if (prev !== triIdx) {
+          if (!tri.neighbors.includes(prev)) tri.neighbors.push(prev);
+          const prevTri = this.tris[prev];
+          if (!prevTri.neighbors.includes(triIdx)) prevTri.neighbors.push(triIdx);
+        }
+      }
+    }
+  }
+
+  public get isEmpty(): boolean {
+    return (
+      this.tris.length === 0 &&
+      !this.baseGroundBounds &&
+      !this.hasManualWalkableCells &&
+      this.vacatedOpenings.length === 0
+    );
+  }
+
+  public setFloorHeightSampler(
+    sampler: ((x: number, refY: number, z: number) => number | null) | null
+  ): void {
+    this.floorHeightSampler = sampler;
+  }
+
+  public sampleFloorHeight(x: number, refY: number, z: number): number | null {
+    return this.floorHeightSampler ? this.floorHeightSampler(x, refY, z) : null;
+  }
+
+  public setBaseGroundBounds(bounds: { halfSize: number; defaultY: number } | null): void {
+    this.baseGroundBounds = bounds;
+  }
+
+  public setWalkableOverrides(config: WalkableAreaConfig | null | undefined): void {
+    this.walkableOverrides = config ?? null;
+    this.hasManualWalkableCells = false;
+    this.hasManualBlockedCells = false;
+    if (config?.cells) {
+      for (const v of Object.values(config.cells)) {
+        if (v === 'walkable') this.hasManualWalkableCells = true;
+        else if (v === 'blocked') this.hasManualBlockedCells = true;
+      }
+    }
+  }
+
+  public getWalkableOverrides(): WalkableAreaConfig | null {
+    return this.walkableOverrides;
+  }
+
+  public setDynamicObstacles(
+    obstacles: Jyx2NavObstacleMeta[],
+    vacatedOpenings: VacatedNavOpening[] = []
+  ): void {
+    this.dynamicObstacles = obstacles.map((o) => ({ ...o, active: o.activeByDefault }));
+    this.vacatedOpenings = vacatedOpenings;
+  }
+
+  public getDynamicObstacles(): ReadonlyArray<Jyx2NavObstacleMeta> {
+    return this.dynamicObstacles;
+  }
+
+  public getActiveObstacles(): Jyx2NavObstacleMeta[] {
+    const out: Jyx2NavObstacleMeta[] = [];
+    for (const o of this.obstacles) {
+      if (o.active && o.carve) out.push(o);
+    }
+    for (const o of this.dynamicObstacles) {
+      if (o.active && o.carve) out.push(o);
+    }
+    return out;
+  }
+
+  public getVacatedOpenings(): ReadonlyArray<VacatedNavOpening> {
+    return this.vacatedOpenings;
+  }
+
+  public getBaseGroundBounds(): { halfSize: number; defaultY: number } | null {
+    return this.baseGroundBounds;
+  }
+
+  public hasDynamicWalkableEdits(): boolean {
+    return (
+      this.tris.length === 0 ||
+      this.dynamicObstacles.length > 0 ||
+      this.vacatedOpenings.length > 0 ||
+      this.hasManualWalkableCells ||
+      this.hasManualBlockedCells
+    );
+  }
+
+  public syncObstacleStates(resolver: (nodePath: string, defaultActive: boolean) => boolean): void {
+    for (const o of this.obstacles) {
+      o.active = resolver(o.nodePath, o.activeByDefault);
+    }
+  }
+
+  private getManualCellOverride(x: number, z: number): 'walkable' | 'blocked' | undefined {
+    const cfg = this.walkableOverrides;
+    if (!cfg || (!this.hasManualWalkableCells && !this.hasManualBlockedCells)) return undefined;
+    const cs = cfg.cellSize || 1.0;
+    const gx = Math.floor(x / cs);
+    const gz = Math.floor(z / cs);
+    return cfg.cells[`${gx},${gz}`];
+  }
+
+  private isInsideVacatedOpening(x: number, z: number): VacatedNavOpening | null {
+    for (let i = 0; i < this.vacatedOpenings.length; i++) {
+      const op = this.vacatedOpenings[i];
+      const dx = x - op.center[0];
+      const dz = z - op.center[2];
+      const lx = dx * op.axisX[0] + dz * op.axisX[1];
+      const lz = dx * op.axisZ[0] + dz * op.axisZ[1];
+      if (Math.abs(lx) <= op.halfExtents[0] && Math.abs(lz) <= op.halfExtents[2]) {
+        return op;
+      }
+    }
+    return null;
+  }
+
+  private resolveExtensionY(x: number, z: number, refY?: number, fallbackY?: number): number {
+    const hintY = refY ?? fallbackY ?? this.walkableOverrides?.defaultY ?? this.baseGroundBounds?.defaultY ?? 0;
+    if (this.floorHeightSampler) {
+      const fy = this.floorHeightSampler(x, hintY, z);
+      if (fy !== null && Number.isFinite(fy) && Math.abs(fy - hintY) <= 4.0) {
+        return fy;
+      }
+    }
+    return hintY;
+  }
+
+  private checkObstacleList(
+    list: RuntimeNavObstacle[],
+    x: number,
+    z: number,
+    refY?: number,
+    inflateRadius = DEFAULT_AGENT_RADIUS
+  ): boolean {
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i];
+      if (!o.active || !o.carve) continue;
+      if (refY !== undefined) {
+        const minY = o.center[1] - o.halfExtents[1] - 0.5;
+        const maxY = o.center[1] + o.halfExtents[1] + 0.5;
+        if (refY + 1.8 < minY || refY > maxY) continue;
+      }
+      if (o.shape === 'capsule') {
+        const r = o.halfExtents[0] + inflateRadius;
+        const dx = x - o.center[0];
+        const dz = z - o.center[2];
+        if (dx * dx + dz * dz < r * r) return true;
+      } else {
+        const dx = x - o.center[0];
+        const dz = z - o.center[2];
+        const lx = dx * o.axisX[0] + dz * o.axisX[1];
+        const lz = dx * o.axisZ[0] + dz * o.axisZ[1];
+        if (
+          Math.abs(lx) < o.halfExtents[0] + inflateRadius &&
+          Math.abs(lz) < o.halfExtents[2] + inflateRadius
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  public isBlockedByObstacle(
+    x: number,
+    z: number,
+    refY?: number,
+    inflateRadius = DEFAULT_AGENT_RADIUS
+  ): boolean {
+    if (this.obstacles.length > 0 && this.checkObstacleList(this.obstacles, x, z, refY, inflateRadius)) {
+      return true;
+    }
+    if (
+      this.dynamicObstacles.length > 0 &&
+      this.checkObstacleList(this.dynamicObstacles, x, z, refY, inflateRadius)
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  public sampleAt(
+    x: number,
+    z: number,
+    refY?: number,
+    areaMask = NAV_AREA_NORMAL,
+    ignoreObstacles = false
+  ): { inside: boolean; y: number; triIdx: number } {
+    const manualOv = this.getManualCellOverride(x, z);
+    if (manualOv === 'blocked') {
+      return { inside: false, y: refY ?? 0, triIdx: -1 };
+    }
+    if (!ignoreObstacles && this.isBlockedByObstacle(x, z, refY)) {
+      return { inside: false, y: refY ?? 0, triIdx: -1 };
+    }
+
+    const gx = Math.floor(x / this.cellSize);
+    const gz = Math.floor(z / this.cellSize);
+    const candidateIds = this.grid.get(`${gx},${gz}`);
+
+    let bestScore = Infinity;
+    let bestY = refY ?? 0;
+    let bestTri = -1;
+
+    if (candidateIds && candidateIds.length > 0) {
+      for (let k = 0; k < candidateIds.length; k++) {
+        const ti = candidateIds[k];
+        const t = this.tris[ti];
+        if (((1 << t.area) & areaMask) === 0) continue;
+        if (x < t.minX || x > t.maxX || z < t.minZ || z > t.maxZ) continue;
+
+        const v0x = t.cx - t.ax, v0z = t.cz - t.az;
+        const v1x = t.bx - t.ax, v1z = t.bz - t.az;
+        const v2x = x - t.ax, v2z = z - t.az;
+
+        const dot00 = v0x * v0x + v0z * v0z;
+        const dot01 = v0x * v1x + v0z * v1z;
+        const dot02 = v0x * v2x + v0z * v2z;
+        const dot11 = v1x * v1x + v1z * v1z;
+        const dot12 = v1x * v2x + v1z * v2z;
+
+        const denom = dot00 * dot11 - dot01 * dot01;
+        if (Math.abs(denom) < 1e-7) continue;
+        const invDenom = 1 / denom;
+        const u = (dot11 * dot02 - dot01 * dot12) * invDenom;
+        const v = (dot00 * dot12 - dot01 * dot02) * invDenom;
+
+        if (u >= -1e-4 && v >= -1e-4 && u + v <= 1 + 1e-4) {
+          const y = t.ay + u * (t.cy - t.ay) + v * (t.by - t.ay);
+          const dy = refY !== undefined ? Math.abs(y - refY) : 0;
+          if (bestTri < 0 || dy < bestScore) {
+            bestScore = dy;
+            bestY = y;
+            bestTri = ti;
+          }
+        }
+      }
+    }
+
+    if (bestTri >= 0) {
+      return { inside: true, y: bestY, triIdx: bestTri };
+    }
+
+    if (manualOv === 'walkable') {
+      return { inside: true, y: this.resolveExtensionY(x, z, refY), triIdx: -2 };
+    }
+
+    const opening = this.isInsideVacatedOpening(x, z);
+    if (opening) {
+      return {
+        inside: true,
+        y: this.resolveExtensionY(x, z, refY, opening.floorY),
+        triIdx: -3,
+      };
+    }
+
+    if (this.tris.length === 0 && this.baseGroundBounds) {
+      const hs = this.baseGroundBounds.halfSize;
+      if (Math.abs(x) <= hs && Math.abs(z) <= hs) {
+        return {
+          inside: true,
+          y: this.resolveExtensionY(x, z, refY, this.baseGroundBounds.defaultY),
+          triIdx: -4,
+        };
+      }
+    }
+
+    return { inside: false, y: refY ?? 0, triIdx: -1 };
+  }
+
+  public findNearestTriangle(
+    x: number,
+    z: number,
+    refY?: number,
+    maxCellsRadius = 4,
+    areaMask = NAV_AREA_NORMAL,
+    ignoreObstacles = false
+  ): { triIdx: number; point: THREE.Vector3 } | null {
+    const direct = this.sampleAt(x, z, refY, areaMask, ignoreObstacles);
+    if (direct.inside) {
+      return { triIdx: direct.triIdx, point: new THREE.Vector3(x, direct.y, z) };
+    }
+
+    const cgx = Math.floor(x / this.cellSize);
+    const cgz = Math.floor(z / this.cellSize);
+    let bestTri = -1;
+    let bestScore = Infinity;
+    let bestX = x;
+    let bestY = refY ?? 0;
+    let bestZ = z;
+    const seen = new Set<number>();
+
+    for (let dx = -maxCellsRadius; dx <= maxCellsRadius; dx++) {
+      for (let dz = -maxCellsRadius; dz <= maxCellsRadius; dz++) {
+        const ids = this.grid.get(`${cgx + dx},${cgz + dz}`);
+        if (!ids) continue;
+        for (const ti of ids) {
+          if (seen.has(ti)) continue;
+          seen.add(ti);
+          const t = this.tris[ti];
+          if (((1 << t.area) & areaMask) === 0) continue;
+          const cp = closestPointOnTriangleXZ(x, z, t);
+          if (!ignoreObstacles && this.isBlockedByObstacle(cp.x, cp.z, cp.y)) continue;
+          const dy = refY !== undefined ? Math.abs(cp.y - refY) : 0;
+          const score = cp.distSq + dy * dy * 0.25;
+          if (score < bestScore) {
+            bestScore = score;
+            bestTri = ti;
+            bestX = cp.x;
+            bestY = cp.y;
+            bestZ = cp.z;
+          }
+        }
+      }
+    }
+
+    if (bestTri < 0) return null;
+    return { triIdx: bestTri, point: new THREE.Vector3(bestX, bestY, bestZ) };
+  }
+
+  public samplePosition(
+    pos: { x: number; y: number; z: number },
+    maxDistance = 2.5,
+    areaMask = NAV_AREA_NORMAL
+  ): { x: number; y: number; z: number; area: number } | null {
+    const direct = this.sampleAt(pos.x, pos.z, pos.y, areaMask);
+    if (direct.inside) {
+      const area = direct.triIdx >= 0 ? this.tris[direct.triIdx].area : 0;
+      return { x: pos.x, y: direct.y, z: pos.z, area };
+    }
+    if (this.hasDynamicWalkableEdits()) {
+      const near = this.findNearestWalkablePoint(pos.x, pos.z, pos.y, maxDistance, areaMask);
+      if (near) return { x: near.x, y: near.y, z: near.z, area: 0 };
+    }
+    const maxR = Math.max(1, Math.ceil(maxDistance / this.cellSize) + 1);
+    const nearest = this.findNearestTriangle(pos.x, pos.z, pos.y, maxR, areaMask);
+    if (!nearest) return null;
+    if (this.getManualCellOverride(nearest.point.x, nearest.point.z) === 'blocked') return null;
+    const dist = Math.hypot(nearest.point.x - pos.x, nearest.point.z - pos.z);
+    if (dist > maxDistance) return null;
+    return {
+      x: nearest.point.x,
+      y: nearest.point.y,
+      z: nearest.point.z,
+      area: this.tris[nearest.triIdx].area,
+    };
+  }
+
+  private findNearestWalkablePoint(
+    x: number,
+    z: number,
+    refY: number,
+    maxRadius: number,
+    areaMask: number
+  ): THREE.Vector3 | null {
+    const direct = this.sampleAt(x, z, refY, areaMask);
+    if (direct.inside) return new THREE.Vector3(x, direct.y, z);
+    const step = 0.55;
+    const maxRings = Math.max(1, Math.ceil(maxRadius / step));
+    let best: THREE.Vector3 | null = null;
+    let bestD2 = Infinity;
+    for (let ring = 1; ring <= maxRings; ring++) {
+      const r = ring * step;
+      const samples = Math.max(8, ring * 8);
+      for (let i = 0; i < samples; i++) {
+        const ang = (i / samples) * Math.PI * 2;
+        const cx = x + Math.cos(ang) * r;
+        const cz = z + Math.sin(ang) * r;
+        const h = this.sampleAt(cx, cz, refY, areaMask);
+        if (h.inside) {
+          const d2 = (cx - x) ** 2 + (cz - z) ** 2;
+          if (d2 < bestD2) {
+            bestD2 = d2;
+            best = new THREE.Vector3(cx, h.y, cz);
+          }
+        }
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+
+  private traceSegment(
+    ax: number,
+    az: number,
+    ay: number,
+    bx: number,
+    bz: number,
+    areaMask = NAV_AREA_NORMAL,
+    stepSize = 0.22
+  ): { walkable: boolean; endY: number } {
+    const dist = Math.hypot(bx - ax, bz - az);
+    const steps = Math.max(1, Math.ceil(dist / stepSize));
+    let curY = ay;
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const sx = ax + (bx - ax) * t;
+      const sz = az + (bz - az) * t;
+      const hit = this.sampleAt(sx, sz, curY, areaMask);
+      if (!hit.inside || Math.abs(hit.y - curY) > 1.25) {
+        return { walkable: false, endY: curY };
+      }
+      curY = hit.y;
+    }
+    return { walkable: true, endY: curY };
+  }
+
+  public isSegmentWalkable(
+    ax: number,
+    az: number,
+    ay: number,
+    bx: number,
+    bz: number,
+    areaMask = NAV_AREA_NORMAL,
+    stepSize = 0.22
+  ): boolean {
+    return this.traceSegment(ax, az, ay, bx, bz, areaMask, stepSize).walkable;
+  }
+
+  /**
+   * Moves incrementally across the NavMesh while blocking thin-wall tunneling,
+   * carving obstacles, and out-of-bounds leakage; smoothly slides along edges.
+   */
+  public moveAlongNavMesh(
+    curPos: { x: number; y: number; z: number },
+    nextX: number,
+    nextZ: number,
+    areaMask = NAV_AREA_NORMAL
+  ): { moved: boolean; x: number; y: number; z: number } {
+    const dx = nextX - curPos.x;
+    const dz = nextZ - curPos.z;
+    const stepDist = Math.hypot(dx, dz);
+    const curHit = this.sampleAt(curPos.x, curPos.z, curPos.y, areaMask);
+
+    if (stepDist < 1e-6) {
+      return {
+        moved: false,
+        x: curPos.x,
+        y: curHit.inside ? curHit.y : curPos.y,
+        z: curPos.z,
+      };
+    }
+
+    if (curHit.inside) {
+      const fullSeg = this.traceSegment(curPos.x, curPos.z, curHit.y, nextX, nextZ, areaMask);
+      if (fullSeg.walkable) {
+        return { moved: true, x: nextX, y: fullSeg.endY, z: nextZ };
+      }
+
+      // Binary search maximal straight approach flush against edge/obstacle
+      let lo = 0;
+      let hi = 1;
+      let safeY = curHit.y;
+      for (let iter = 0; iter < 4; iter++) {
+        const mid = (lo + hi) * 0.5;
+        const probe = this.traceSegment(
+          curPos.x,
+          curPos.z,
+          curHit.y,
+          curPos.x + dx * mid,
+          curPos.z + dz * mid,
+          areaMask
+        );
+        if (probe.walkable) {
+          lo = mid;
+          safeY = probe.endY;
+        } else {
+          hi = mid;
+        }
+      }
+
+      const baseX = lo > 0.05 ? curPos.x + dx * lo : curPos.x;
+      const baseZ = lo > 0.05 ? curPos.z + dz * lo : curPos.z;
+      const baseY = lo > 0.05 ? safeY : curHit.y;
+      const remDist = Math.max(stepDist * 0.35, stepDist * (1 - lo));
+      const ux = dx / stepDist;
+      const uz = dz / stepDist;
+
+      // Tangent slide candidates ordered by alignment with desired direction
+      const dirs: Array<{ cx: number; cz: number; align: number }> = [];
+      if (Math.abs(ux) > 0.05) {
+        const sx = Math.sign(ux);
+        dirs.push({ cx: sx, cz: 0, align: Math.abs(ux) });
+      }
+      if (Math.abs(uz) > 0.05) {
+        const sz = Math.sign(uz);
+        dirs.push({ cx: 0, cz: sz, align: Math.abs(uz) });
+      }
+      for (const ang of SLIDE_ANGLES) {
+        const c = Math.cos(ang);
+        const s = Math.sin(ang);
+        const cx = ux * c - uz * s;
+        const cz = ux * s + uz * c;
+        const align = cx * ux + cz * uz;
+        if (align > 0.08) dirs.push({ cx, cz, align });
+      }
+      dirs.sort((a, b) => b.align - a.align);
+
+      for (const d of dirs) {
+        for (const frac of [1.0, 0.5]) {
+          const candX = baseX + d.cx * remDist * frac;
+          const candZ = baseZ + d.cz * remDist * frac;
+          const seg = this.traceSegment(baseX, baseZ, baseY, candX, candZ, areaMask);
+          if (seg.walkable) {
+            return { moved: true, x: candX, y: seg.endY, z: candZ };
+          }
+        }
+      }
+
+      if (lo > 0.05) {
+        return { moved: true, x: baseX, y: baseY, z: baseZ };
+      }
+      return { moved: false, x: curPos.x, y: curHit.y, z: curPos.z };
+    }
+
+    // Off-mesh recovery: only permit stepping strictly closer to nearest walkable point
+    const nearest = this.hasDynamicWalkableEdits()
+      ? (() => {
+          const pt = this.findNearestWalkablePoint(curPos.x, curPos.z, curPos.y, 12, areaMask);
+          return pt ? { point: pt } : null;
+        })()
+      : this.findNearestTriangle(curPos.x, curPos.z, curPos.y, 4, areaMask);
+    if (!nearest) {
+      return { moved: false, x: curPos.x, y: curPos.y, z: curPos.z };
+    }
+    const curD2 = (curPos.x - nearest.point.x) ** 2 + (curPos.z - nearest.point.z) ** 2;
+    const nextD2 = (nextX - nearest.point.x) ** 2 + (nextZ - nearest.point.z) ** 2;
+    if (nextD2 < curD2) {
+      const recovered = this.sampleAt(nextX, nextZ, nearest.point.y, areaMask);
+      return {
+        moved: true,
+        x: nextX,
+        y: recovered.inside ? recovered.y : THREE.MathUtils.lerp(curPos.y, nearest.point.y, 0.5),
+        z: nextZ,
+      };
+    }
+    return { moved: false, x: curPos.x, y: curPos.y, z: curPos.z };
+  }
+
+  private hasSharedPortalClearance(aIdx: number, bIdx: number): boolean {
+    const a = this.tris[aIdx];
+    const b = this.tris[bIdx];
+    const vertsA: Array<[number, number, number]> = [
+      [a.ax, a.ay, a.az],
+      [a.bx, a.by, a.bz],
+      [a.cx, a.cy, a.cz],
+    ];
+    const vertsB: Array<[number, number, number]> = [
+      [b.ax, b.ay, b.az],
+      [b.bx, b.by, b.bz],
+      [b.cx, b.cy, b.cz],
+    ];
+    const shared: Array<[number, number, number]> = [];
+    for (const va of vertsA) {
+      for (const vb of vertsB) {
+        if (Math.abs(va[0] - vb[0]) < 0.03 && Math.abs(va[2] - vb[2]) < 0.03) {
+          shared.push(va);
+          break;
+        }
+      }
+    }
+    if (shared.length < 2) {
+      const mx = (a.centX + b.centX) * 0.5;
+      const my = (a.centY + b.centY) * 0.5;
+      const mz = (a.centZ + b.centZ) * 0.5;
+      return !this.isBlockedByObstacle(mx, mz, my);
+    }
+    const p0 = shared[0];
+    const p1 = shared[1];
+    for (const t of [0.25, 0.5, 0.75]) {
+      const px = p0[0] + (p1[0] - p0[0]) * t;
+      const py = p0[1] + (p1[1] - p0[1]) * t;
+      const pz = p0[2] + (p1[2] - p0[2]) * t;
+      if (!this.isBlockedByObstacle(px, pz, py)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Line-of-sight walkability test across navmesh triangles & obstacles.
+   */
+  public hasLineOfSight(a: THREE.Vector3, b: THREE.Vector3, areaMask = NAV_AREA_NORMAL): boolean {
+    return this.isSegmentWalkable(a.x, a.z, a.y, b.x, b.z, areaMask, 0.22);
+  }
+
+  /**
+   * Finds furthest walkable point along straight line from start toward goal before hitting edge/obstacle.
+   */
+  private maxWalkablePointAlongRay(
+    start: THREE.Vector3,
+    goal: THREE.Vector3,
+    areaMask: number
+  ): THREE.Vector3 | null {
+    const startHit = this.sampleAt(start.x, start.z, start.y, areaMask);
+    if (!startHit.inside) return null;
+    const dx = goal.x - start.x;
+    const dz = goal.z - start.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.25) return null;
+
+    let bestT = 0;
+    let bestY = startHit.y;
+    const samples = Math.min(80, Math.max(8, Math.ceil(dist / 0.35)));
+    for (let i = 1; i <= samples; i++) {
+      const t = i / samples;
+      const sx = start.x + dx * t;
+      const sz = start.z + dz * t;
+      const hit = this.sampleAt(sx, sz, bestY, areaMask);
+      if (!hit.inside || Math.abs(hit.y - bestY) > 1.25) break;
+      bestT = t;
+      bestY = hit.y;
+    }
+    if (bestT <= 0) return null;
+    return new THREE.Vector3(start.x + dx * bestT, bestY, start.z + dz * bestT);
+  }
+
+  /**
+   * Hybrid 8-connected Grid A* used whenever dynamic wall colliders, vacated openings,
+   * user-painted walkable/blocked overrides, or procedural scenes are active.
+   */
+  private findPathOnHybridGrid(
+    start: THREE.Vector3,
+    goal: THREE.Vector3,
+    maxExpansions: number,
+    areaMask: number
+  ): THREE.Vector3[] {
+    const startPt = this.findNearestWalkablePoint(start.x, start.z, start.y, 8, areaMask);
+    const goalPt = this.findNearestWalkablePoint(goal.x, goal.z, goal.y, 12, areaMask);
+    if (!startPt || !goalPt) return [];
+    if (this.hasLineOfSight(startPt, goalPt, areaMask)) {
+      return [goalPt];
+    }
+
+    const step = Math.max(0.5, Math.min(0.85, (this.walkableOverrides?.cellSize ?? 1.0) * 0.75));
+    const toCell = (p: THREE.Vector3): [number, number] => [
+      Math.round(p.x / step),
+      Math.round(p.z / step),
+    ];
+    const [sx, sz] = toCell(startPt);
+    const [gx, gz] = toCell(goalPt);
+    const keyOf = (cx: number, cz: number) => `${cx},${cz}`;
+
+    const startKey = keyOf(sx, sz);
+    const goalKey = keyOf(gx, gz);
+    const gScore = new Map<string, number>([[startKey, 0]]);
+    const cameFrom = new Map<string, string>();
+    const nodePos = new Map<string, THREE.Vector3>([[startKey, startPt.clone()]]);
+    const closed = new Set<string>();
+
+    const heap: Array<[number, string, number, number]> = [
+      [Math.hypot(gx - sx, gz - sz) * step, startKey, sx, sz],
+    ];
+    const pushHeap = (item: [number, string, number, number]) => {
+      heap.push(item);
+      let i = heap.length - 1;
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (heap[p][0] <= heap[i][0]) break;
+        [heap[p], heap[i]] = [heap[i], heap[p]];
+        i = p;
+      }
+    };
+    const popHeap = (): [number, string, number, number] => {
+      const top = heap[0];
+      const last = heap.pop()!;
+      if (heap.length > 0) {
+        heap[0] = last;
+        let i = 0;
+        while (true) {
+          let s = i;
+          const l = i * 2 + 1;
+          const r = i * 2 + 2;
+          if (l < heap.length && heap[l][0] < heap[s][0]) s = l;
+          if (r < heap.length && heap[r][0] < heap[s][0]) s = r;
+          if (s === i) break;
+          [heap[i], heap[s]] = [heap[s], heap[i]];
+          i = s;
+        }
+      }
+      return top;
+    };
+
+    const DIRS: Array<[number, number, number]> = [
+      [1, 0, step],
+      [-1, 0, step],
+      [0, 1, step],
+      [0, -1, step],
+      [1, 1, step * Math.SQRT2],
+      [1, -1, step * Math.SQRT2],
+      [-1, 1, step * Math.SQRT2],
+      [-1, -1, step * Math.SQRT2],
+    ];
+
+    let reachedKey = startKey;
+    let bestH = Math.hypot(gx - sx, gz - sz) * step;
+    let expansions = 0;
+    const sampleCache = new Map<string, { inside: boolean; y: number }>();
+    const sampleCell = (cx: number, cz: number, refY: number) => {
+      const k = keyOf(cx, cz);
+      const cached = sampleCache.get(k);
+      if (cached) return cached;
+      const hit = this.sampleAt(cx * step, cz * step, refY, areaMask);
+      const val = { inside: hit.inside, y: hit.y };
+      sampleCache.set(k, val);
+      return val;
+    };
+
+    while (heap.length > 0 && expansions < maxExpansions) {
+      const [, curKey, cx, cz] = popHeap();
+      if (closed.has(curKey)) continue;
+      closed.add(curKey);
+      expansions++;
+
+      if (curKey === goalKey || (Math.abs(cx - gx) <= 1 && Math.abs(cz - gz) <= 1)) {
+        const curP = nodePos.get(curKey)!;
+        if (this.hasLineOfSight(curP, goalPt, areaMask)) {
+          reachedKey = curKey;
+          break;
+        }
+      }
+
+      const curH = Math.hypot(gx - cx, gz - cz) * step;
+      if (curH < bestH) {
+        bestH = curH;
+        reachedKey = curKey;
+      }
+
+      const curP = nodePos.get(curKey)!;
+      const curG = gScore.get(curKey) ?? Infinity;
+
+      for (const [dx, dz, cost] of DIRS) {
+        const nx = cx + dx;
+        const nz = cz + dz;
+        const nk = keyOf(nx, nz);
+        if (closed.has(nk)) continue;
+        // Prevent diagonal corner-cutting through walls
+        if (dx !== 0 && dz !== 0) {
+          if (!sampleCell(cx + dx, cz, curP.y).inside || !sampleCell(cx, cz + dz, curP.y).inside) {
+            continue;
+          }
+        }
+        const nh = sampleCell(nx, nz, curP.y);
+        if (!nh.inside || Math.abs(nh.y - curP.y) > 1.25) continue;
+        const tentG = curG + cost;
+        if (tentG < (gScore.get(nk) ?? Infinity)) {
+          cameFrom.set(nk, curKey);
+          gScore.set(nk, tentG);
+          nodePos.set(nk, new THREE.Vector3(nx * step, nh.y, nz * step));
+          const h = Math.hypot(gx - nx, gz - nz) * step;
+          pushHeap([tentG + h, nk, nx, nz]);
+        }
+      }
+    }
+
+    const raw: THREE.Vector3[] = [];
+    let cur: string | undefined = reachedKey;
+    while (cur && cur !== startKey) {
+      const pt = nodePos.get(cur);
+      if (pt) raw.push(pt);
+      cur = cameFrom.get(cur);
+    }
+    raw.reverse();
+    const lastPt = raw.length > 0 ? raw[raw.length - 1] : startPt;
+    if (this.hasLineOfSight(lastPt, goalPt, areaMask)) {
+      raw.push(goalPt.clone());
+    }
+    if (raw.length === 0) {
+      const clipped = this.maxWalkablePointAlongRay(startPt, goalPt, areaMask);
+      return clipped ? [clipped] : [];
+    }
+
+    // String-pull smoothed path using strict LOS
+    const smoothed: THREE.Vector3[] = [];
+    let anchor = startPt.clone();
+    let idxCursor = 0;
+    while (idxCursor < raw.length) {
+      let furthest = idxCursor;
+      for (let probe = Math.min(raw.length - 1, idxCursor + 18); probe > idxCursor; probe--) {
+        if (this.hasLineOfSight(anchor, raw[probe], areaMask)) {
+          furthest = probe;
+          break;
+        }
+      }
+      const nextPt = raw[furthest];
+      smoothed.push(nextPt);
+      anchor = nextPt;
+      idxCursor = furthest + 1;
+    }
+    return smoothed;
+  }
+
+  /**
+   * A* triangle pathfinding + strict LOS string pulling. Returns smoothed waypoints in world space.
+   */
+  public findPath(
+    start: THREE.Vector3,
+    goal: THREE.Vector3,
+    maxExpansions = 4000,
+    areaMask = NAV_AREA_NORMAL
+  ): THREE.Vector3[] {
+    if (this.isEmpty) return [goal.clone()];
+    if (this.hasDynamicWalkableEdits()) {
+      return this.findPathOnHybridGrid(start, goal, Math.min(maxExpansions, 3500), areaMask);
+    }
+
+    const startSnap =
+      this.findNearestTriangle(start.x, start.z, start.y, 4, areaMask) ??
+      this.findNearestTriangle(start.x, start.z, start.y, 10, areaMask);
+    const goalSnap =
+      this.findNearestTriangle(goal.x, goal.z, goal.y, 6, areaMask) ??
+      this.findNearestTriangle(goal.x, goal.z, goal.y, 16, areaMask);
+    if (!startSnap || !goalSnap) return [];
+
+    const endPt = goalSnap.point;
+    if (this.hasLineOfSight(start, endPt, areaMask)) {
+      return [endPt];
+    }
+
+    const hasActiveObstacles = this.obstacles.some((o) => o.active && o.carve);
+    const startIdx = startSnap.triIdx;
+    const goalIdx = goalSnap.triIdx;
+
+    if (startIdx === goalIdx) {
+      const clipped = this.maxWalkablePointAlongRay(start, endPt, areaMask);
+      return clipped ? [clipped] : [];
+    }
+
+    const gScore = new Map<number, number>([[startIdx, 0]]);
+    const fScore = new Map<number, number>([
+      [
+        startIdx,
+        Math.hypot(this.tris[startIdx].centX - endPt.x, this.tris[startIdx].centZ - endPt.z),
+      ],
+    ]);
+    const cameFrom = new Map<number, number>();
+    const closed = new Set<number>();
+
+    // Binary min-heap on [fScore, triIdx]
+    const heap: Array<[number, number]> = [[fScore.get(startIdx)!, startIdx]];
+    const pushHeap = (item: [number, number]) => {
+      heap.push(item);
+      let i = heap.length - 1;
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (heap[p][0] <= heap[i][0]) break;
+        [heap[p], heap[i]] = [heap[i], heap[p]];
+        i = p;
+      }
+    };
+    const popHeap = (): number => {
+      const top = heap[0][1];
+      const last = heap.pop()!;
+      if (heap.length > 0) {
+        heap[0] = last;
+        let i = 0;
+        while (true) {
+          let smallest = i;
+          const l = i * 2 + 1;
+          const r = i * 2 + 2;
+          if (l < heap.length && heap[l][0] < heap[smallest][0]) smallest = l;
+          if (r < heap.length && heap[r][0] < heap[smallest][0]) smallest = r;
+          if (smallest === i) break;
+          [heap[i], heap[smallest]] = [heap[smallest], heap[i]];
+          i = smallest;
+        }
+      }
+      return top;
+    };
+
+    let reached = startIdx;
+    let bestHeuristic = Math.hypot(
+      this.tris[startIdx].centX - endPt.x,
+      this.tris[startIdx].centZ - endPt.z
+    );
+    let expansions = 0;
+
+    while (heap.length > 0 && expansions < maxExpansions) {
+      const current = popHeap();
+      if (closed.has(current)) continue;
+      closed.add(current);
+      expansions++;
+
+      if (current === goalIdx) {
+        reached = goalIdx;
+        break;
+      }
+
+      const curTri = this.tris[current];
+      const curH = Math.hypot(curTri.centX - endPt.x, curTri.centZ - endPt.z);
+      if (curH < bestHeuristic) {
+        bestHeuristic = curH;
+        reached = current;
+      }
+
+      const curG = gScore.get(current) ?? Infinity;
+      for (const nb of curTri.neighbors) {
+        if (closed.has(nb)) continue;
+        const nbTri = this.tris[nb];
+        if (((1 << nbTri.area) & areaMask) === 0) continue;
+        if (hasActiveObstacles && !this.hasSharedPortalClearance(current, nb)) continue;
+        const step = Math.hypot(nbTri.centX - curTri.centX, nbTri.centZ - curTri.centZ);
+        const tentG = curG + step;
+        if (tentG < (gScore.get(nb) ?? Infinity)) {
+          cameFrom.set(nb, current);
+          gScore.set(nb, tentG);
+          const h = Math.hypot(nbTri.centX - endPt.x, nbTri.centZ - endPt.z);
+          fScore.set(nb, tentG + h);
+          pushHeap([tentG + h, nb]);
+        }
+      }
+    }
+
+    const triChain: number[] = [];
+    let c: number | undefined = reached;
+    while (c !== undefined && c !== startIdx) {
+      triChain.push(c);
+      c = cameFrom.get(c);
+    }
+    triChain.reverse();
+
+    const rawWaypoints: THREE.Vector3[] = [];
+    for (const ti of triChain) {
+      const t = this.tris[ti];
+      if (!this.isBlockedByObstacle(t.centX, t.centZ, t.centY)) {
+        rawWaypoints.push(new THREE.Vector3(t.centX, t.centY, t.centZ));
+      }
+    }
+
+    if (reached === goalIdx) {
+      rawWaypoints.push(endPt.clone());
+    } else {
+      // Disconnected / obstacle-blocked target: stop strictly within reachable component
+      const stopAnchor = rawWaypoints.length > 0 ? rawWaypoints[rawWaypoints.length - 1] : start;
+      const clipped = this.maxWalkablePointAlongRay(stopAnchor, endPt, areaMask);
+      if (clipped) {
+        rawWaypoints.push(clipped);
+      } else {
+        const cp = closestPointOnTriangleXZ(endPt.x, endPt.z, this.tris[reached]);
+        if (
+          !this.isBlockedByObstacle(cp.x, cp.z, cp.y) &&
+          this.isSegmentWalkable(stopAnchor.x, stopAnchor.z, stopAnchor.y, cp.x, cp.z, areaMask)
+        ) {
+          rawWaypoints.push(new THREE.Vector3(cp.x, cp.y, cp.z));
+        }
+      }
+    }
+
+    if (rawWaypoints.length === 0) return [];
+
+    // String-pull / smooth redundant collinear triangle centers using strict LOS
+    const smoothed: THREE.Vector3[] = [];
+    let anchor = start.clone();
+    let idxCursor = 0;
+    while (idxCursor < rawWaypoints.length) {
+      let furthest = idxCursor;
+      for (let probe = Math.min(rawWaypoints.length - 1, idxCursor + 12); probe > idxCursor; probe--) {
+        if (this.hasLineOfSight(anchor, rawWaypoints[probe], areaMask)) {
+          furthest = probe;
+          break;
+        }
+      }
+      const nextPt = rawWaypoints[furthest];
+      smoothed.push(nextPt);
+      anchor = nextPt;
+      idxCursor = furthest + 1;
+    }
+
+    return smoothed;
+  }
+}

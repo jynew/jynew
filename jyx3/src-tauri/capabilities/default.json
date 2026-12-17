@@ -1,0 +1,18 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default capability for JYX3 desktop and mobile runtimes",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        { "url": "https://github.com/jynew/*" },
+        { "url": "https://store.steampowered.com/*" },
+        { "url": "https://steamcommunity.com/*" },
+        { "url": "steam://*" }
+      ]
+    }
+  ]
+}

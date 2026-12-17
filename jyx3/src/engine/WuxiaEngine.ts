@@ -1,0 +1,4809 @@
+import * as THREE from 'three';
+import { canvasFraction, gameDelta, viewportTurn } from './core/gameViewport';
+import type { BattleState, GridCoord } from '../core/battle/battleEngine';
+import {
+  classifyJyx2AssetName,
+  extractAssetBaseName,
+  formatJyx2AssetLabel,
+  isStructuralFolderName,
+  type SceneObjectSummary,
+  type ScenePrefabTemplate,
+} from '../core/editor/sceneAssetCatalog';
+import type { SceneGlbHierarchyNode, SceneGlbNodeKind } from '../core/editor/sceneHierarchy';
+import type {
+  BattleGridConfig,
+  SceneAtmosphere,
+  SceneDef,
+  TerrainBounds,
+  TerrainEditConfig,
+} from '../core/schema/modSchema';
+import { BattleStageRenderer } from './battle/BattleStageRenderer';
+import { CameraRig, FOLLOW_ORBIT_YAW_SENSITIVITY } from './camera/CameraRig';
+import { loadNativeCharacter } from './character/CharacterAnimator';
+import { StoryMotion, type TimelineOptions } from './character/StoryMotion';
+import { CharacterController } from './character/CharacterController';
+import {
+  NavMeshPathfinder,
+  NAV_AREA_NORMAL,
+  NAV_AREA_SECRET,
+  NAV_AREA_WATER,
+  type VacatedNavOpening,
+} from './character/NavMeshPathfinder';
+import {
+  disposeObjectSubtree,
+  fetchChestClips,
+  waitAnimationFrames,
+  waitForPendingTextures,
+} from './core/AssetCache';
+import { EngineCore } from './core/EngineCore';
+import { resolveIndexedGlbNode } from './core/glbNodeIndex';
+import { PostProcessingPipeline } from './core/PostProcessingPipeline';
+import type {
+  AnimatedCharacterHandle,
+  BattleGridOverlayState,
+  BattleVfxRequest,
+  BoatPromptInfo,
+  CharacterCatalogEntry,
+  CharacterClipKey,
+  ChestClipCatalog,
+  ChestClipData,
+  EditorCameraState,
+  EditorCameraViewPreset,
+  EditorEntityKind,
+  EditorGizmoMode,
+  EditorGizmoSpace,
+  EditorPlacementGhostSpec,
+  EditorShadingMode,
+  EditorTerrainBrushMode,
+  EditorWalkablePaintMode,
+  EngineMode,
+  EngineWorldBoatState,
+  GraphicsQuality,
+  Jyx2NavObstacleMeta,
+  SceneAtmosphereOverrides,
+  ScreenLabelItem,
+  SelectedEditorTarget,
+  ViewportMode,
+  WuxiaEngineCallbacks,
+} from './core/types';
+import { SceneEditorController } from './editor/SceneEditorController';
+import { EnvironmentRig } from './pipeline/EnvironmentRig';
+import { revealMapPlayer, worldCaveTarget } from './pipeline/WorldLandmarks';
+import {
+  checkActorOccludedFromCamera,
+  createOutlineMaterial,
+  applyOutlineQuality,
+  applySceneQuality,
+} from './pipeline/NativeMaterialSystem';
+import {
+  buildScenePropObject,
+  composeNativeScene,
+  type ComposedSceneHandle,
+} from './pipeline/NativeSceneComposer';
+import {
+  applyTerrainEditsToMesh,
+  getTerrainWorldBounds,
+} from './pipeline/NativeTerrainSystem';
+import {
+  createBedMesh,
+  createCharacterRig,
+  poseFigure,
+  type CharacterRig,
+  createChestMesh,
+  createPortalMesh,
+  createPropMesh,
+  createSpawnPointMarkerMesh,
+  createSteleMesh,
+  createTriggerMarkerMesh,
+} from './pipeline/WuxiaPrefabs';
+
+/**
+ * Modular Three.js Native Wuxia Engine orchestrator.
+ * Replaces the monolithic legacy SceneRenderer with focused systems:
+ * EngineCore, PostProcessingPipeline, EnvironmentRig, NativeSceneComposer,
+ * CharacterController + NavMeshPathfinder, CameraRig, BattleStageRenderer, SceneEditorController.
+ */
+export class WuxiaEngine {
+  private readonly core: EngineCore;
+  private readonly post: PostProcessingPipeline;
+  private readonly env: EnvironmentRig;
+  private readonly cameraRig: CameraRig;
+  private readonly player: CharacterController;
+  private readonly battleStage: BattleStageRenderer;
+  private readonly editor: SceneEditorController;
+  private readonly callbacks: WuxiaEngineCallbacks;
+
+  private readonly worldGroup = new THREE.Group();
+  private composedScene: ComposedSceneHandle | null = null;
+  private currentSceneDef: SceneDef | null = null;
+  private loadSeq = 0;
+  private entitySyncSeq = 0;
+  private mode: EngineMode = 'explore';
+  private rafId: number | null = null;
+  private disposed = false;
+  private editorSelectedTarget: SelectedEditorTarget | null = null;
+  private editorSelectedTargets: SelectedEditorTarget[] = [];
+  private editorBattlePainting = false;
+  private lastBattlePaintedKey = '';
+  private editorMarqueeStart: { x: number; y: number } | null = null;
+  private editorMarqueeActive = false;
+  private editorWalkablePainting = false;
+  private lastWalkablePaintAt = 0;
+  private editorTerrainPainting = false;
+  private lastTerrainPaintAt = 0;
+  private lastLiveCollisionRebuildAt = 0;
+
+  private characterCatalog = new Map<string, CharacterCatalogEntry>();
+  private entityObjects = new Map<string, { kind: EditorEntityKind; id: string; obj: THREE.Object3D }>();
+  private entityVisualSigs = new Map<string, string>();
+  private overriddenSceneNodePaths = new Set<string>();
+  private allowSceneNodePicking = true;
+  private entityTargetPaths = new Map<string, string[]>();
+  private pickableEntities: THREE.Object3D[] = [];
+  private interactProxyRings: THREE.Mesh[] = [];
+  private chestLids = new Map<string, THREE.Object3D>();
+  private portalsList: Array<{ id: string; obj: THREE.Object3D }> = [];
+  private bigMapLabelSprites: Array<{
+    portalId: string;
+    isHome: boolean;
+    label: string;
+    sprite: THREE.Sprite;
+    tex: THREE.CanvasTexture;
+    mat: THREE.SpriteMaterial;
+  }> = [];
+  private lastEmittedLabelCount = -1;
+  private npcHandles: AnimatedCharacterHandle[] = [];
+  private figures = new Map<THREE.Object3D, CharacterRig>();
+  private npcHandlesById = new Map<string, AnimatedCharacterHandle>();
+
+  private openedChests = new Set<string>();
+  private openedChestIds = new Set<string>();
+  private hiddenEntities = new Set<string>();
+  private triggeredOnce = new Set<string>();
+  private insideTriggerIds = new Set<string>();
+  private eventOverrides: Record<
+    string,
+    { interactiveEventId?: string; useItemEventId?: string; enterEventId?: string; visible?: boolean }
+  > = {};
+  private fixObjectFlags: Record<string, string> = {};
+  private sceneObjectStates: Record<string, boolean> = {};
+  private chestClipsCache: ChestClipCatalog | null = null;
+  private activeChestAnims: Array<{
+    node: THREE.Object3D;
+    clip: ChestClipData;
+    elapsed: number;
+    cmdId?: number;
+    hideOnEnd?: boolean;
+    entityObj?: THREE.Object3D;
+    allNodes?: THREE.Object3D[];
+  }> = [];
+  private boatNode: THREE.Object3D | null = null;
+  private boatInitialTransform: { x: number; y: number; z: number; rotY: number } | null = null;
+  private onBoat = false;
+  private savedWorldBoat: EngineWorldBoatState | null = null;
+  private lastBoatPromptKey = '';
+  private lastEmittedBoat: { x: number; z: number; onBoat: boolean } = { x: NaN, z: NaN, onBoat: false };
+  private inputBlocked = false;
+  private playerName = '小虾米';
+
+  private highlightedKey: string | null = null;
+  private highlightedRestore: Array<() => void> = [];
+  private highlightedOutlineTargets: Array<{ mat: THREE.MeshBasicMaterial; baseNdc: number }> = [];
+
+  private readonly story: StoryMotion;
+  private roleAnimations: Record<string, string> = {};
+  private fallbackTimeline?: string;
+  private rotateKeys = new Set<string>();
+
+  private raycaster = new THREE.Raycaster();
+  private pointer = new THREE.Vector2();
+  private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+  private isLmbDown = false;
+  private isRmbDown = false;
+  private editorRmbDown = false;
+  private editorRmbDrag = 0;
+  private editorMmbDown = false;
+  private editorAltLmbDown = false;
+  private editorAltRmbDown = false;
+  private editorHandPanDown = false;
+  private editorFlyUsed = false;
+  private editorFlyKeys = new Set<string>();
+  private editorShadingMode: EditorShadingMode = 'shaded';
+  private origWireframeMap = new WeakMap<THREE.Material, boolean>();
+  private lastEditorCamSig = '';
+  private activeEditorNavPointerId: number | null = null;
+  private activeRmbPointerId: number | null = null;
+  private lmbDownTime = 0;
+  private rmbDownTime = 0;
+  private lmbDragDistance = 0;
+  private rmbDragDistance = 0;
+  private lastHoldWalkTime = 0;
+  private lastPointerPos = { x: 0, y: 0 };
+  private hoverCooldown = 0;
+  private nearCooldown = 0;
+  private labelCooldown = 0;
+  private lastFrameTimeMs = 0;
+  private readonly actorCutoutTarget = new THREE.Vector3(0, -999, 0);
+  private readonly actorCutoutWeight = { value: 0 };
+  private readonly lastOcclusionCamPos = new THREE.Vector3(Infinity, Infinity, Infinity);
+  private readonly lastOcclusionActorPos = new THREE.Vector3(Infinity, Infinity, Infinity);
+  private occlusionCheckCooldown = 0;
+  private actorOccluded = false;
+
+  constructor(
+    container: HTMLElement,
+    callbacks: WuxiaEngineCallbacks = {},
+    initialQuality: GraphicsQuality = 'extreme'
+  ) {
+    this.callbacks = callbacks;
+    this.core = new EngineCore(container, initialQuality);
+    this.post = new PostProcessingPipeline(this.core, initialQuality);
+    this.env = new EnvironmentRig(this.core, this.post);
+    this.cameraRig = new CameraRig(this.core.camera, this.core.renderer.domElement);
+
+    this.worldGroup.name = 'NativeExploreWorld';
+    this.core.scene.add(this.worldGroup);
+
+    this.player = new CharacterController(this.worldGroup);
+    this.story = new StoryMotion({
+      world: this.worldGroup,
+      player: this.player,
+      find: path => this.findSceneNodesByPath(path)[0],
+      handle: path => this.findRoleHandle(path),
+      prepare: group => this.applyCurrentQuality(group),
+      focus: point => this.cameraRig.setCutsceneFocus(point),
+      complete: id => this.callbacks.onCutsceneDone?.(id),
+    });
+    this.battleStage = new BattleStageRenderer(this.cameraRig);
+    this.battleStage.setQuality(initialQuality, this.core.getMaxAnisotropy(), this.post.samples);
+    this.core.scene.add(this.battleStage.battleGroup);
+
+    const editorCallbacks: WuxiaEngineCallbacks = {
+      ...callbacks,
+      onEditorTransformEnd: () => {
+        callbacks.onEditorTransformEnd?.();
+        this.rebuildDynamicNavCollisions(this.currentSceneDef);
+      },
+    };
+    this.editor = new SceneEditorController(
+      this.core.scene,
+      this.cameraRig,
+      this.core.renderer.domElement,
+      editorCallbacks,
+      (target, obj) => this.handleLocalGizmoSync(target, obj)
+    );
+    // Re-connect OrbitControls AFTER TransformControls so gizmo handles intercept pointerdown first
+    this.cameraRig.orbitControls.disconnect();
+    this.cameraRig.orbitControls.connect();
+
+    this.bindInputEvents();
+    this.startLoop();
+  }
+
+  private applyCurrentQuality(root: THREE.Object3D): void {
+    applySceneQuality(root, this.core.getQuality(), this.core.getMaxAnisotropy(), this.post.samples);
+  }
+
+  public setGraphicsQuality(quality: GraphicsQuality): void {
+    if (quality === this.core.getQuality()) return;
+    this.core.setQuality(quality);
+    this.post.setQuality(quality);
+    this.env.setQuality(quality);
+    const aniso = this.core.getMaxAnisotropy();
+    this.battleStage.setQuality(quality, aniso, this.post.samples);
+    this.applyCurrentQuality(this.worldGroup);
+  }
+
+  public setViewportMode(mode: ViewportMode): void {
+    this.cameraRig.setViewportMode(mode, this.player.pos, this.player.rotY);
+  }
+
+  private configureSceneLighting(scene: SceneDef, composed?: ComposedSceneHandle): void {
+    const meta = composed?.meta;
+    this.env.applySceneAtmosphere(scene.theme, {
+      overrides: this.atmosphereFor(scene),
+      isWorldMap: scene.isWorldMap,
+      hasPointLight: scene.hasPointLight,
+      sceneMeta: meta,
+      fixtures: composed?.fixtures,
+      isEnclosedCave: Boolean(meta && !scene.isWorldMap && !meta.skybox?.baseUrl && !meta.terrainSplat),
+      center: meta && scene.isWorldMap ? new THREE.Vector3(-240, 0, 240) :
+        meta ? this.player.pos.clone() : new THREE.Vector3().copy(scene.spawnPoint),
+    });
+  }
+
+  public getSceneAtmosphereDefaults(): Required<SceneAtmosphere> | undefined {
+    return this.env.getDefaults();
+  }
+
+  private atmosphereFor(scene: SceneDef | null | undefined): SceneAtmosphereOverrides {
+    if (!scene) return {};
+    const { theme, ambientColor, fogColor, atmosphere } = scene;
+    return { theme, ambientColor, fogColor, ...atmosphere };
+  }
+
+  public setAtmosphereOverrides(overrides: SceneAtmosphereOverrides): void {
+    const scene = this.currentSceneDef;
+    this.env.setOverrides({
+      theme: scene?.theme, ambientColor: scene?.ambientColor, fogColor: scene?.fogColor, ...overrides,
+    });
+  }
+
+  public setCharacterCatalog(
+    chars: CharacterCatalogEntry[],
+    modId = '',
+    skills: readonly import('../core/schema/modSchema').SkillDef[] = []
+  ): void {
+    this.battleStage.setSkillCatalog(modId, skills);
+    this.characterCatalog.clear();
+    for (const c of chars) this.characterCatalog.set(c.id, c);
+  }
+
+  public setMode(mode: EngineMode): void {
+    this.mode = mode;
+    const isEditor = mode === 'editor';
+    const isBattle = mode === 'battle';
+    if (isBattle) {
+      this.loadSeq++;
+      this.callbacks.onSceneLoading?.(false);
+    } else {
+      this.battleStage.cancelPendingLoad();
+      this.callbacks.onBattleLoading?.(false);
+    }
+    this.worldGroup.visible = !isBattle;
+    this.battleStage.setVisible(isBattle);
+    this.player.setVisible(mode === 'explore' && !this.onBoat);
+    this.editor.setMode(isEditor);
+
+    for (const entry of this.entityObjects.values()) {
+      if (entry.kind === 'trigger' || entry.kind === 'spawn') {
+        entry.obj.visible = isEditor;
+      }
+    }
+    for (const ring of this.interactProxyRings) {
+      ring.visible = isEditor;
+    }
+    for (const lbl of this.bigMapLabelSprites) {
+      lbl.sprite.visible = mode === 'explore';
+    }
+    this.applyVisibilityFlags();
+  }
+
+  public setInputBlocked(blocked: boolean): void {
+    this.inputBlocked = blocked;
+    if (blocked) {
+      this.releasePointerState();
+      this.rotateKeys.clear();
+      this.player.clearInputs();
+      this.player.stopMovement(true);
+    } else {
+      this.nearCooldown = 0.2;
+    }
+  }
+
+  public setPlayerFacing(dir: number): void {
+    // 1:1 Jyx2_PlayerMovement.SetRotation: Unity {-90, 0, 180, 90} -> Three.js RH {+pi/2, 0, pi, -pi/2}
+    const angles = [Math.PI / 2, 0, Math.PI, -Math.PI / 2];
+    const targetRot = angles[((dir % 4) + 4) % 4] ?? 0;
+    this.player.setFacingImmediate(targetRot);
+  }
+
+  public playCutsceneTimeline(name: string, tagRole = '', speed = 1, options: TimelineOptions = {}): void {
+    this.story.play(name, tagRole, speed, options, () => {
+      // Custom MODs without the optional bank can still use embedded clips.
+      const clip = mapJyx2AnimToClip(name);
+      if (tagRole && tagRole !== 'PLAYER') {
+        this.findRoleHandle(tagRole)?.play(clip, true, undefined, { timeScale: speed });
+      } else if (!options.simple) {
+        this.fallbackTimeline = name;
+        this.player.playCutsceneAnim(clip, true, { timeScale: speed });
+      }
+    });
+  }
+
+  public stopCutsceneTimeline(name?: string): void {
+    this.story.stop(name);
+    if (!name || this.fallbackTimeline === name) {
+      this.player.clearCutsceneAnim();
+      this.fallbackTimeline = undefined;
+    }
+  }
+
+  public movePlayerToNamedNode(targetName: string, parentPath?: string, targetObj?: string): void {
+    if (!targetName || !this.composedScene) return;
+    let targetWorldPos: THREE.Vector3 | null = null;
+    let targetRotY: number | undefined;
+
+    const marker = this.composedScene.meta?.dynamicMarkers?.find(
+      (m) => m.name === targetName || m.path === targetName || m.path.endsWith(`/${targetName}`)
+    );
+    if (marker) {
+      targetWorldPos = new THREE.Vector3(marker.x, marker.y, marker.z);
+      targetRotY = marker.rotY;
+    }
+
+    if (!targetWorldPos) {
+      const spawn = this.composedScene.meta?.spawns.find(
+        (s) => s.name === targetName || s.name.includes(targetName)
+      );
+      if (spawn) {
+        targetWorldPos = new THREE.Vector3(spawn.x, spawn.y, spawn.z);
+        targetRotY = spawn.rotY;
+      }
+    }
+
+    if (!targetWorldPos) {
+      const candidates =
+        (parentPath
+          ? this.findSceneNodesByPath(`${parentPath}/${targetName}`)
+          : []) as THREE.Object3D[];
+      const matchedNode =
+        candidates[0] ??
+        this.findSceneNodesByPath(targetName)[0];
+      if (matchedNode) {
+        matchedNode.updateWorldMatrix(true, false);
+        targetWorldPos = new THREE.Vector3();
+        matchedNode.getWorldPosition(targetWorldPos);
+      }
+    }
+
+    if (!targetWorldPos) return;
+
+    if (targetObj && targetObj !== '' && targetObj !== 'PLAYER') {
+      const nodes = this.findSceneNodesByPath(targetObj);
+      for (const n of nodes) {
+        if (n.parent) {
+          n.parent.updateWorldMatrix(true, false);
+          n.position.copy(n.parent.worldToLocal(targetWorldPos.clone()));
+        } else {
+          n.position.copy(targetWorldPos);
+        }
+        if (targetRotY !== undefined) n.rotation.y = targetRotY;
+      }
+      return;
+    }
+
+    const nav = this.player.getNavMesh();
+    const offMesh = Boolean(nav && !nav.isEmpty && !nav.samplePosition(targetWorldPos, 1.5, this.player.getAreaMask()));
+    this.player.warpTo(
+      {
+        x: targetWorldPos.x,
+        y: targetWorldPos.y,
+        z: targetWorldPos.z,
+        rotY: targetRotY,
+      },
+      offMesh
+    );
+  }
+
+  public walkPlayerFromTo(fromName: string, toName: string, cmdId?: number): void {
+    const finish = () => {
+      if (cmdId !== undefined) this.callbacks.onCutsceneDone?.(cmdId);
+    };
+    if (!this.composedScene) {
+      finish();
+      return;
+    }
+    const resolveNamed = (n: string): { x: number; y: number; z: number; rotY?: number } | null => {
+      if (!n || n === '-1') return null;
+      const m = this.composedScene?.meta?.dynamicMarkers?.find(
+        (dm) => dm.name === n || dm.path === n || dm.path.endsWith(`/${n}`)
+      );
+      if (m) return { x: m.x, y: m.y, z: m.z, rotY: m.rotY };
+      const sp = this.composedScene?.meta?.spawns.find((s) => s.name === n || s.name.includes(n));
+      if (sp) return sp;
+      const node = this.findSceneNodesByPath(n)[0];
+      if (node) {
+        const wp = new THREE.Vector3();
+        node.getWorldPosition(wp);
+        return { x: wp.x, y: wp.y, z: wp.z };
+      }
+      return null;
+    };
+    const fromPt = resolveNamed(fromName);
+    if (fromPt) {
+      this.player.warpTo(fromPt, true);
+    }
+    const toPt = resolveNamed(toName);
+    if (!toPt) {
+      finish();
+      return;
+    }
+    this.player.navigateToWithCallback(new THREE.Vector3(toPt.x, toPt.y, toPt.z), finish, 0.5, true);
+  }
+
+  private findRoleHandle(path: string) {
+    const clean = path.replace(/^Level\//, '');
+    return this.npcHandlesById.get(clean) ?? this.npcHandlesById.get(clean.replace(/^NPC\//, ''));
+  }
+
+  private restoreRoleAnimations() {
+    if (!this.currentSceneDef || !this.composedScene || this.mode === 'editor') return;
+    const prefix = this.currentSceneDef.id + ':';
+    for (const [key, controller] of Object.entries(this.roleAnimations)) {
+      if (key.startsWith(prefix)) this.switchRoleAnimation(key.slice(prefix.length), controller);
+    }
+  }
+
+  public switchRoleAnimation(rolePath: string, animPath: string): void {
+    if (!rolePath || rolePath === 'PLAYER') {
+      const take = this.player.modelHandle?.bindStoryController?.(animPath);
+      if (take) this.player.playCutsceneAnim('story', !take.loop);
+      else {
+        const clip = mapJyx2AnimToClip(animPath);
+        this.player.playCutsceneAnim(clip, clip === 'die' || clip === 'laying' || clip === 'faint');
+      }
+      return;
+    }
+    this.story.setController(rolePath, animPath);
+  }
+
+  public setCameraFollowTarget(targetPath?: string): void {
+    if (!targetPath || !this.composedScene) {
+      this.cameraRig.setCutsceneFocus(null);
+      return;
+    }
+    const m = this.composedScene.meta?.dynamicMarkers?.find(
+      (dm) => dm.name === targetPath || dm.path === targetPath || dm.path.endsWith(`/${targetPath}`)
+    );
+    if (m) {
+      this.cameraRig.setCutsceneFocus(new THREE.Vector3(m.x, m.y, m.z));
+      return;
+    }
+    const node = this.findSceneNodesByPath(targetPath)[0];
+    if (node) {
+      const wp = new THREE.Vector3();
+      node.getWorldPosition(wp);
+      this.cameraRig.setCutsceneFocus(wp);
+    }
+  }
+
+  public playChestOpenAnimation(opts: {
+    cmdId?: number;
+    entityKey?: string;
+    chestId?: string;
+    displayType?: 'hide' | 'setOpened';
+    prefabKey?: string;
+    targetPath?: string;
+  }): void {
+    const done = () => {
+      if (opts.cmdId !== undefined) this.callbacks.onCutsceneDone?.(opts.cmdId);
+    };
+    const chestDef = this.currentSceneDef?.chests.find(
+      (c) =>
+        (opts.entityKey && c.id === opts.entityKey) ||
+        (opts.chestId && c.chestId === opts.chestId)
+    );
+    const key = chestDef ? `chest:${chestDef.id}` : opts.entityKey ? `chest:${opts.entityKey}` : '';
+    const ent = key ? this.entityObjects.get(key) : undefined;
+    const paths = opts.targetPath
+      ? [opts.targetPath]
+      : chestDef?.targetNodePaths ?? (key ? this.entityTargetPaths.get(key) : undefined) ?? [];
+
+    const nodes =
+      paths.length > 0 && this.composedScene
+        ? this.resolveTargetNodes(paths, ent?.obj.position ?? chestDef?.position)
+        : [];
+    const displayType = opts.displayType ?? chestDef?.displayType ?? 'setOpened';
+    const prefabKey = opts.prefabKey ?? chestDef?.prefabKey;
+    const clip = prefabKey && this.chestClipsCache ? this.chestClipsCache[prefabKey] : undefined;
+
+    if (clip && nodes.length > 0) {
+      const targetNode = nodes[0];
+      for (const n of nodes) this.setNodeVisible(n, true);
+      if (displayType === 'hide' && ent) ent.obj.visible = false;
+      this.activeChestAnims = this.activeChestAnims.filter((a) => a.node !== targetNode);
+      applyChestClipAtTime(targetNode, clip, 0);
+      this.activeChestAnims.push({
+        node: targetNode,
+        clip,
+        elapsed: 0,
+        cmdId: opts.cmdId,
+        hideOnEnd: displayType === 'hide',
+        entityObj: ent?.obj,
+        allNodes: nodes,
+      });
+      return;
+    }
+
+    if (displayType === 'hide') {
+      for (const n of nodes) this.setNodeVisible(n, false);
+      if (ent) ent.obj.visible = false;
+      done();
+      return;
+    }
+
+    const lid = key ? this.chestLids.get(key) : undefined;
+    if (lid) {
+      lid.rotation.x = -Math.PI * 0.45;
+    }
+    done();
+  }
+
+  public isOnBoat(): boolean {
+    return this.onBoat;
+  }
+
+  public toggleBoat(): boolean {
+    if (!this.currentSceneDef?.isWorldMap || !this.boatNode || this.mode !== 'explore') {
+      return false;
+    }
+    if (!this.onBoat) {
+      const bp = new THREE.Vector3();
+      this.boatNode.getWorldPosition(bp);
+      const dist = Math.hypot(bp.x - this.player.pos.x, bp.z - this.player.pos.z);
+      if (dist > 3.6) return false;
+      this.onBoat = true;
+      this.player.setVisible(false);
+      this.player.setAreaMask(NAV_AREA_WATER);
+      this.player.warpTo({ x: bp.x, y: bp.y, z: bp.z, rotY: this.boatNode.rotation.y });
+      this.emitBoatStateNow();
+      this.lastBoatPromptKey = '';
+      this.callbacks.onBoatPrompt?.(null);
+      return true;
+    }
+
+    const nav = this.player.getNavMesh();
+    const shore = nav?.samplePosition(this.player.pos, 2.6, NAV_AREA_NORMAL);
+    const minShoreY = (this.boatInitialTransform?.y ?? 4.85) + 0.08;
+    if (shore && shore.y >= Math.max(4.95, minShoreY)) {
+      this.onBoat = false;
+      this.player.setAreaMask(NAV_AREA_NORMAL);
+      this.player.setVisible(true);
+      this.player.warpTo({ x: shore.x, y: shore.y, z: shore.z });
+      this.emitBoatStateNow();
+      this.lastBoatPromptKey = '';
+      this.callbacks.onBoatPrompt?.(null);
+      return true;
+    }
+    return false;
+  }
+
+  private emitBoatStateNow(): void {
+    if (!this.boatNode || !this.currentSceneDef?.isWorldMap) return;
+    const bp = new THREE.Vector3();
+    this.boatNode.getWorldPosition(bp);
+    this.lastEmittedBoat = { x: bp.x, z: bp.z, onBoat: this.onBoat };
+    this.callbacks.onBoatStateChange?.({
+      x: bp.x,
+      y: bp.y,
+      z: bp.z,
+      rotY: this.boatNode.rotation.y,
+      onBoat: this.onBoat,
+      areaMask: this.player.getAreaMask(),
+    });
+  }
+
+  private findSceneNodesByPath(rawPath: string): THREE.Object3D[] {
+    if (!this.composedScene || !rawPath) return [];
+    const out: THREE.Object3D[] = [];
+    const seen = new Set<THREE.Object3D>();
+    const variants = [
+      rawPath,
+      rawPath.startsWith('Level/') ? rawPath.slice(6) : `Level/${rawPath}`,
+    ];
+    for (const v of variants) {
+      const list =
+        this.composedScene.findNodesByUnityPath?.(v) ??
+        this.composedScene.nodesByPath?.get(v);
+      if (list) {
+        for (const n of list) {
+          if (!seen.has(n)) {
+            seen.add(n);
+            out.push(n);
+          }
+        }
+      }
+      const one = this.composedScene.nodeByPath.get(v);
+      if (one && !seen.has(one)) {
+        seen.add(one);
+        out.push(one);
+      }
+    }
+    if (out.length === 0) {
+      const suffix = `/${rawPath}`;
+      for (const [p, node] of this.composedScene.nodeByPath.entries()) {
+        if ((p === rawPath || p.endsWith(suffix)) && !seen.has(node)) {
+          seen.add(node);
+          out.push(node);
+        }
+      }
+    }
+    return out;
+  }
+
+  public setPlayerName(name: string): void {
+    const next = (name || '小虾米').trim() || '小虾米';
+    if (this.playerName === next) return;
+    this.playerName = next;
+    for (const entry of this.bigMapLabelSprites) {
+      if (!entry.isHome) continue;
+      const nextTitle = `${this.playerName}居`;
+      const rebuilt = this.buildBigMapLabelTexture(nextTitle);
+      entry.mat.map = rebuilt;
+      entry.mat.needsUpdate = true;
+      entry.tex.dispose();
+      entry.tex = rebuilt;
+      entry.label = nextTitle;
+    }
+  }
+
+  public setRuntimeFlags(opts: {
+    openedChests: string[];
+    openedChestIds?: string[];
+    hiddenEntities: string[];
+    triggeredOnce: string[];
+    eventOverrides?: Record<
+      string,
+      { interactiveEventId?: string; useItemEventId?: string; enterEventId?: string; visible?: boolean }
+    >;
+    fixObjectFlags?: Record<string, string>;
+    sceneObjectStates?: Record<string, boolean>;
+    sceneRoleAnimations?: Record<string, string>;
+    worldBoat?: EngineWorldBoatState | null;
+  }): void {
+    this.openedChests = new Set(opts.openedChests);
+    if (opts.openedChestIds) {
+      this.openedChestIds = new Set(opts.openedChestIds);
+    }
+    this.hiddenEntities = new Set(opts.hiddenEntities);
+    this.triggeredOnce = new Set(opts.triggeredOnce);
+    if (opts.eventOverrides) {
+      this.eventOverrides = opts.eventOverrides;
+    }
+    if (opts.fixObjectFlags) {
+      this.fixObjectFlags = opts.fixObjectFlags;
+    }
+    if (opts.sceneObjectStates) {
+      this.sceneObjectStates = opts.sceneObjectStates;
+    }
+    if (opts.sceneRoleAnimations) {
+      this.roleAnimations = opts.sceneRoleAnimations;
+      this.restoreRoleAnimations();
+    }
+    if (opts.worldBoat !== undefined) {
+      this.savedWorldBoat = opts.worldBoat;
+      if (this.composedScene && this.currentSceneDef?.isWorldMap && this.boatNode) {
+        this.applySavedBoatState();
+      }
+    }
+    this.applyVisibilityFlags();
+    if (this.mode === 'explore' && this.currentSceneDef && this.composedScene && !this.inputBlocked) {
+      this.checkProximity();
+    }
+  }
+
+  private setNodeVisible(node: THREE.Object3D, visible: boolean): void {
+    node.visible = visible;
+    const outline = node.userData?._jyx2OutlineMesh as THREE.Object3D | undefined;
+    if (outline) outline.visible = visible;
+    const ghostDepth = node.userData?._jyx2GhostDepthMesh as THREE.Object3D | undefined;
+    if (ghostDepth) ghostDepth.visible = visible;
+  }
+
+  private isValidEventId(v?: string): boolean {
+    return Boolean(v && v !== '-1' && v !== 'lua:-1' && v !== '-2' && v !== 'lua:-2');
+  }
+
+  private resolveSceneObjectState(paths?: string[]): boolean | undefined {
+    if (!paths || paths.length === 0 || !this.currentSceneDef) return undefined;
+    const scId = this.currentSceneDef.id;
+    const prefix = `${scId}:`;
+    let resolved: boolean | undefined;
+    for (const rawPath of paths) {
+      const cleanPath = rawPath.replace(/^Level\//, '');
+      const exactKeys = [
+        `${prefix}${rawPath}`,
+        `${prefix}${cleanPath}`,
+        `${prefix}Level/${cleanPath}`,
+      ];
+      for (const k of exactKeys) {
+        if (k in this.sceneObjectStates) {
+          resolved = this.sceneObjectStates[k];
+        }
+      }
+      if (resolved !== undefined) continue;
+      for (const [fullKey, val] of Object.entries(this.sceneObjectStates)) {
+        if (!fullKey.startsWith(prefix)) continue;
+        const objPath = fullKey.slice(prefix.length).replace(/^Level\//, '');
+        if (
+          cleanPath === objPath ||
+          cleanPath.startsWith(`${objPath}/`) ||
+          cleanPath.includes(`/${objPath}/`)
+        ) {
+          resolved = val;
+        }
+      }
+    }
+    return resolved;
+  }
+
+  private isEntityCurrentlyInteractable(kind: 'npc' | 'chest' | 'portal', id: string): boolean {
+    if (!this.currentSceneDef) return false;
+    const ent = this.entityObjects.get(`${kind}:${id}`);
+    if (!ent || !ent.obj.visible) return false;
+    if (kind === 'portal') return true;
+    if (kind === 'chest') {
+      const chest = this.currentSceneDef.chests.find((c) => c.id === id);
+      if (!chest) return false;
+      if (
+        this.openedChests.has(chest.id) ||
+        (chest.chestId && this.openedChestIds.has(chest.chestId))
+      ) {
+        return false;
+      }
+      const ov =
+        chest.eventIndex !== undefined
+          ? this.eventOverrides[`${this.currentSceneDef.id}:${chest.eventIndex}`]
+          : undefined;
+      const effInter = ov?.interactiveEventId ?? chest.eventId;
+      const effUse = ov?.useItemEventId ?? chest.useItemEventId;
+      const hasInteractive =
+        chest.eventIndex === undefined ? true : this.isValidEventId(effInter);
+      const hasUseItem = this.isValidEventId(effUse);
+      return chest.eventIndex === undefined || hasInteractive || hasUseItem;
+    }
+    const npc = this.currentSceneDef.npcs.find((n) => n.id === id);
+    if (!npc) return false;
+    if (npc.eventIndex === undefined) return true;
+    const ov = this.eventOverrides[`${this.currentSceneDef.id}:${npc.eventIndex}`];
+    const effEnter = ov?.enterEventId ?? npc.enterEventId;
+    if (this.isValidEventId(effEnter)) return false;
+    const effInter = ov?.interactiveEventId ?? npc.eventId;
+    const effUse = ov?.useItemEventId ?? npc.useItemEventId;
+    return this.isValidEventId(effInter) || this.isValidEventId(effUse);
+  }
+
+  private applySavedBoatState(): void {
+    if (!this.currentSceneDef?.isWorldMap || !this.boatNode) return;
+    if (this.savedWorldBoat) {
+      const b = this.savedWorldBoat;
+      this.boatNode.position.set(b.x, b.y, b.z);
+      this.boatNode.rotation.y = b.rotY;
+      this.onBoat = b.onBoat;
+      this.player.setAreaMask(b.areaMask || (b.onBoat ? NAV_AREA_WATER : NAV_AREA_NORMAL));
+      this.player.setVisible(this.mode === 'explore' && !b.onBoat);
+      if (b.onBoat) {
+        this.player.warpTo({ x: b.x, y: b.y, z: b.z, rotY: b.rotY }, true);
+      }
+    } else {
+      this.onBoat = false;
+      this.player.setAreaMask(NAV_AREA_NORMAL);
+      this.player.setVisible(this.mode === 'explore');
+    }
+  }
+
+  private isHierarchyVisible(obj: THREE.Object3D): boolean {
+    let cur: THREE.Object3D | null = obj;
+    while (cur) {
+      if (!cur.visible) return false;
+      cur = cur.parent;
+    }
+    return true;
+  }
+
+  private syncNavObstacles(): void {
+    const nav = this.player.getNavMesh();
+    if (!nav || !this.currentSceneDef) return;
+    const fixActivePaths = new Set<string>();
+    if (this.composedScene?.meta?.fixObjects?.length) {
+      for (const fo of this.composedScene.meta.fixObjects) {
+        const flagVal = this.fixObjectFlags[fo.flag];
+        if (flagVal === '1' || flagVal === 'true') {
+          fixActivePaths.add(fo.nodePath);
+        }
+      }
+    }
+    const overriddenSet = new Set(Object.keys(this.currentSceneDef.sceneNodeOverrides ?? {}));
+    nav.syncObstacleStates((nodePath, defaultActive) => {
+      if (overriddenSet.has(nodePath)) return false;
+      for (const fp of fixActivePaths) {
+        if (nodePath === fp || nodePath.startsWith(`${fp}/`)) return false;
+      }
+      const st = this.resolveSceneObjectState([nodePath]);
+      if (st !== undefined) return st;
+      if (this.composedScene) {
+        const matched = this.findSceneNodesByPath(nodePath);
+        if (matched.length > 0) {
+          return matched.some((n) => this.isHierarchyVisible(n));
+        }
+      }
+      return defaultActive;
+    });
+  }
+
+  private sampleFloorForNav(x: number, refY: number, z: number): number | null {
+    const playerHit = this.player.sampleWalkableSurface(x, z, refY, refY);
+    if (playerHit !== null) return playerHit;
+    const floor = this.composedScene?.root ?? this.composedScene?.terrainMesh ?? this.composedScene?.glbRoot ?? null;
+    if (!floor) return null;
+    const downRay = new THREE.Raycaster(
+      new THREE.Vector3(x, refY + 3.5, z),
+      new THREE.Vector3(0, -1, 0)
+    );
+    const hits = downRay.intersectObject(floor, true);
+    let bestY: number | null = null;
+    let bestDiff = Infinity;
+    for (const h of hits) {
+      if (
+        !h.object.visible ||
+        h.object.userData?.isJyx2Outline ||
+        h.object.userData?.isJyx2GhostDepth ||
+        h.object.userData?.isShadowsOnly ||
+        h.object.userData?.isJyx2Lightbeam
+      ) {
+        continue;
+      }
+      const d = Math.abs(h.point.y - refY);
+      if (d <= 8.0 && d < bestDiff) {
+        bestDiff = d;
+        bestY = h.point.y;
+      }
+    }
+    return bestY;
+  }
+
+  private computeObjectWorldObb(
+    obj: THREE.Object3D,
+    nodePath: string
+  ): Jyx2NavObstacleMeta | null {
+    // Never treat floor slabs, roads, carpets, terrain, water, or stairs as blocking wall obstacles
+    if (
+      /(^|\/)(ground|floor|terrain|road|carpet|rug|water|river|lake|pond|bridge|grass|lawn|field|step|stair)([/_#(]|$)/i.test(
+        nodePath
+      )
+    ) {
+      return null;
+    }
+    obj.updateMatrixWorld(true);
+    const invRoot = new THREE.Matrix4().copy(obj.matrixWorld).invert();
+    const relMat = new THREE.Matrix4();
+    const localBox = new THREE.Box3();
+    const tmpBox = new THREE.Box3();
+    let meshCount = 0;
+
+    obj.traverse((child) => {
+      const m = child as THREE.Mesh;
+      if (
+        !m.isMesh ||
+        !m.geometry ||
+        !m.visible ||
+        m.userData?.isJyx2Outline ||
+        m.userData?.isJyx2GhostDepth ||
+        m.userData?.isShadowsOnly ||
+        m.userData?.isJyx2Lightbeam ||
+        m.userData?.isNativeWater ||
+        m.userData?.isInteractProxy
+      ) {
+        return;
+      }
+      const mat = Array.isArray(m.material) ? m.material[0] : m.material;
+      const matKind = (mat?.userData?.jyx2Converted as string | undefined) ?? '';
+      if (matKind === 'terrain' || matKind === 'water') return;
+      if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+      if (!m.geometry.boundingBox || m.geometry.boundingBox.isEmpty()) return;
+      relMat.multiplyMatrices(invRoot, m.matrixWorld);
+      tmpBox.copy(m.geometry.boundingBox).applyMatrix4(relMat);
+      localBox.union(tmpBox);
+      meshCount++;
+    });
+
+    if (meshCount === 0 || localBox.isEmpty()) return null;
+    const localCenter = new THREE.Vector3();
+    const localSize = new THREE.Vector3();
+    localBox.getCenter(localCenter);
+    localBox.getSize(localSize);
+
+    const worldPos = new THREE.Vector3();
+    const worldQuat = new THREE.Quaternion();
+    const worldScale = new THREE.Vector3();
+    obj.matrixWorld.decompose(worldPos, worldQuat, worldScale);
+
+    const sx = Math.abs(worldScale.x);
+    const sy = Math.abs(worldScale.y);
+    const sz = Math.abs(worldScale.z);
+    const wx = localSize.x * sx;
+    const wy = localSize.y * sy;
+    const wz = localSize.z * sz;
+
+    // Filter out flat carpets/floors/tiny pebbles, sunken foundations, or whole terrain slabs
+    if (wy < 0.35 || Math.max(wx, wz) < 0.22) return null;
+    if (wx > 42 && wz > 42 && wy < 2.0) return null;
+
+    const worldCenter = localCenter.clone().applyMatrix4(obj.matrixWorld);
+    const refFloorY = this.currentSceneDef?.spawnPoint.y ?? 0;
+    const worldTopY = worldCenter.y + wy * 0.5;
+    if (worldTopY <= refFloorY + 0.32 && Math.max(wx, wz) > 2.5) return null;
+    const xAxis = new THREE.Vector3(1, 0, 0).applyQuaternion(worldQuat);
+    const xLen = Math.hypot(xAxis.x, xAxis.z);
+    const axX = xLen > 1e-4 ? xAxis.x / xLen : 1;
+    const axZ = xLen > 1e-4 ? xAxis.z / xLen : 0;
+    // Perpendicular XZ Z-axis
+    const azX = -axZ;
+    const azZ = axX;
+
+    return {
+      nodePath,
+      shape: 'box',
+      center: [
+        Number(worldCenter.x.toFixed(3)),
+        Number(worldCenter.y.toFixed(3)),
+        Number(worldCenter.z.toFixed(3)),
+      ],
+      halfExtents: [
+        Number(Math.max(0.15, wx * 0.5).toFixed(3)),
+        Number(Math.max(0.2, wy * 0.5).toFixed(3)),
+        Number(Math.max(0.15, wz * 0.5).toFixed(3)),
+      ],
+      axisX: [Number(axX.toFixed(4)), Number(axZ.toFixed(4))],
+      axisZ: [Number(azX.toFixed(4)), Number(azZ.toFixed(4))],
+      carve: true,
+      activeByDefault: true,
+    };
+  }
+
+  private ensureNavPathfinder(sceneDef: SceneDef): NavMeshPathfinder {
+    let nav = this.player.getNavMesh();
+    if (!nav) {
+      nav = new NavMeshPathfinder(null, 8);
+      nav.setBaseGroundBounds({
+        halfSize: Math.max(8, (sceneDef.groundSize || 64) * 0.5 - 1),
+        defaultY: sceneDef.spawnPoint.y || 0,
+      });
+      this.player.setNavMesh(nav);
+    }
+    nav.setFloorHeightSampler((x, refY, z) => this.sampleFloorForNav(x, refY, z));
+    return nav;
+  }
+
+  private rebuildDynamicNavCollisions(sceneDef: SceneDef | null): void {
+    if (!sceneDef) return;
+    const nav = this.ensureNavPathfinder(sceneDef);
+    nav.setWalkableOverrides(sceneDef.walkableArea);
+
+    const autoObstacles = sceneDef.walkableArea?.autoUpdateFromObstacles !== false;
+    const dynamicObstacles: Jyx2NavObstacleMeta[] = [];
+    const vacatedOpenings: VacatedNavOpening[] = [];
+
+    if (autoObstacles) {
+      // 1. Overridden baked scene nodes (walls, pillars, buildings, furniture)
+      for (const [nodePath, ov] of Object.entries(sceneDef.sceneNodeOverrides ?? {})) {
+        const node = this.resolveSceneNodeObject(nodePath);
+        if (!node) continue;
+        const origObb = node.userData._jyx3OrigWorldObb as Jyx2NavObstacleMeta | undefined;
+        const curObb = ov.visible === false ? null : this.computeObjectWorldObb(node, nodePath);
+
+        if (origObb) {
+          const moved =
+            !curObb ||
+            Math.hypot(
+              curObb.center[0] - origObb.center[0],
+              curObb.center[2] - origObb.center[2]
+            ) > 0.12 ||
+            Math.abs(curObb.axisX[0] - origObb.axisX[0]) > 0.06 ||
+            curObb.halfExtents[0] < origObb.halfExtents[0] * 0.9 ||
+            curObb.halfExtents[2] < origObb.halfExtents[2] * 0.9;
+          if (moved) {
+            // Expand vacated footprint by +0.55m to bridge Unity's baked agentRadius margin around the old wall
+            vacatedOpenings.push({
+              nodePath,
+              center: [...origObb.center],
+              halfExtents: [
+                Number((origObb.halfExtents[0] + 0.55).toFixed(3)),
+                origObb.halfExtents[1],
+                Number((origObb.halfExtents[2] + 0.55).toFixed(3)),
+              ],
+              axisX: [...origObb.axisX],
+              axisZ: [...origObb.axisZ],
+              floorY: Math.max(
+                sceneDef.spawnPoint.y || 0,
+                origObb.center[1] - origObb.halfExtents[1]
+              ),
+            });
+          }
+        }
+        if (curObb) {
+          dynamicObstacles.push(curObb);
+        }
+      }
+
+      // 2. Editor-placed solid 3D props (walls, buildings, rocks, trees, imported models)
+      for (const prop of sceneDef.props) {
+        if (prop.kind === 'water') continue;
+        const ent = this.entityObjects.get(`prop:${prop.id}`);
+        if (!ent || !ent.obj.visible) continue;
+        const obb = this.computeObjectWorldObb(ent.obj, `prop:${prop.id}`);
+        if (obb) {
+          dynamicObstacles.push(obb);
+        }
+      }
+    }
+
+    nav.setDynamicObstacles(dynamicObstacles, vacatedOpenings);
+    this.syncNavObstacles();
+
+    if (this.mode === 'editor') {
+      this.editor.rebuildWalkableAndColliderVisuals(nav, sceneDef);
+    }
+  }
+
+  private applyVisibilityFlags(): void {
+    const isEditor = this.mode === 'editor';
+    const propLights: THREE.PointLight[] = [];
+    for (const [key, entry] of this.entityObjects.entries()) {
+      if (entry.kind === 'prop' && this.mode !== 'battle' && entry.obj.visible) {
+        // Lanterns and fires are direct children of the generated model.
+        for (const child of entry.obj.children[0]?.children ?? []) {
+          if (child instanceof THREE.PointLight) propLights.push(child);
+        }
+      }
+      if (entry.kind === 'npc') {
+        const npcDef = this.currentSceneDef?.npcs.find((n) => n.id === entry.id);
+        const ov =
+          npcDef?.eventIndex !== undefined && this.currentSceneDef
+            ? this.eventOverrides[`${this.currentSceneDef.id}:${npcDef.eventIndex}`]
+            : undefined;
+        const paths = this.entityTargetPaths.get(key);
+        const sceneStateVal = this.resolveSceneObjectState(paths);
+        const explicitlyShown =
+          ov?.visible === true ||
+          sceneStateVal === true ||
+          this.hiddenEntities.has(`show:${entry.id}`);
+        const explicitlyHidden =
+          ov?.visible === false ||
+          sceneStateVal === false ||
+          this.hiddenEntities.has(entry.id);
+        const defaultHidden = Boolean(npcDef?.hiddenByDefault);
+        const hidden = explicitlyHidden || (defaultHidden && !explicitlyShown);
+        entry.obj.visible = isEditor ? true : !hidden;
+        if (paths && this.composedScene) {
+          const refPos = npcDef?.bakedOrigin ?? entry.obj.position;
+          for (const node of this.resolveTargetNodes(paths, refPos)) {
+            if (npcDef?.gltfUrl) {
+              this.setNodeVisible(node, false);
+              continue;
+            }
+            const nodeDefaultHidden = Boolean(node.userData?._jyx2HiddenRoot);
+            const effHidden = hidden || (nodeDefaultHidden && !explicitlyShown);
+            this.setNodeVisible(node, isEditor ? true : !effHidden);
+            if (effHidden && !isEditor) entry.obj.visible = false;
+          }
+        }
+      } else if (entry.kind === 'chest') {
+        const chestDef = this.currentSceneDef?.chests.find((c) => c.id === entry.id);
+        const isOpened =
+          this.openedChests.has(entry.id) ||
+          Boolean(chestDef?.chestId && this.openedChestIds.has(chestDef.chestId));
+        const paths = chestDef?.targetNodePaths ?? this.entityTargetPaths.get(key);
+        if (paths && this.composedScene) {
+          const nodes = this.resolveTargetNodes(paths, chestDef?.bakedOrigin ?? entry.obj.position);
+          if (chestDef?.gltfUrl) {
+            for (const node of nodes) this.setNodeVisible(node, false);
+          } else if (isOpened) {
+            if (chestDef?.displayType === 'hide') {
+              const animatingNow = nodes.some((n) =>
+                this.activeChestAnims.some((a) => a.node === n)
+              );
+              if (!animatingNow) {
+                for (const node of nodes) this.setNodeVisible(node, isEditor);
+                entry.obj.visible = isEditor;
+              }
+            } else if (chestDef?.prefabKey && this.chestClipsCache?.[chestDef.prefabKey]) {
+              const clip = this.chestClipsCache[chestDef.prefabKey];
+              for (const node of nodes) {
+                if (this.activeChestAnims.some((a) => a.node === node)) continue;
+                applyChestClipAtTime(node, clip, clip.duration);
+              }
+            }
+          }
+        }
+        const lid = this.chestLids.get(key);
+        if (lid) {
+          lid.rotation.x = isOpened ? -Math.PI * 0.45 : 0;
+        }
+      } else if (entry.kind === 'portal') {
+        const portalDef = this.currentSceneDef?.portals.find((p) => p.id === entry.id);
+        const portalPaths = [
+          ...(portalDef?.nodePath ? [portalDef.nodePath] : []),
+          ...(portalDef?.targetNodePaths ?? []),
+        ];
+        const sceneStateVal = this.resolveSceneObjectState(portalPaths);
+        const defaultHidden = Boolean(portalDef?.hiddenByDefault);
+        const visible = isEditor
+          ? true
+          : sceneStateVal !== undefined
+            ? sceneStateVal
+            : !defaultHidden;
+        entry.obj.visible = visible;
+        if (portalPaths.length > 0 && this.composedScene) {
+          for (const node of this.resolveTargetNodes(portalPaths, entry.obj.position)) {
+            this.setNodeVisible(node, visible);
+          }
+        }
+      }
+    }
+
+    this.env.setPropLights(propLights);
+
+    // Apply FixWithGameRuntime transforms (e.g. 圣堂开门 moving twin doors on "1", restoring on "0")
+    if (this.composedScene?.meta?.fixObjects?.length) {
+      for (const fo of this.composedScene.meta.fixObjects) {
+        const flagVal = this.fixObjectFlags[fo.flag];
+        const isFixed = flagVal === '1' || flagVal === 'true';
+        const nodes = this.findSceneNodesByPath(fo.nodePath);
+        const targetWorldPos = new THREE.Vector3(fo.worldPos.x, fo.worldPos.y, fo.worldPos.z);
+        const targetWorldQuat = new THREE.Quaternion(
+          fo.worldRot[0],
+          fo.worldRot[1],
+          fo.worldRot[2],
+          fo.worldRot[3]
+        );
+        for (const node of nodes) {
+          if (!node.userData._jyx2OrigTransform) {
+            node.userData._jyx2OrigTransform = {
+              position: node.position.clone(),
+              quaternion: node.quaternion.clone(),
+              scale: node.scale.clone(),
+            };
+          }
+          if (isFixed) {
+            if (node.parent) {
+              node.parent.updateWorldMatrix(true, false);
+              node.position.copy(node.parent.worldToLocal(targetWorldPos.clone()));
+              const pQuat = new THREE.Quaternion();
+              node.parent.getWorldQuaternion(pQuat);
+              node.quaternion.copy(pQuat.invert().multiply(targetWorldQuat));
+            } else {
+              node.position.copy(targetWorldPos);
+              node.quaternion.copy(targetWorldQuat);
+            }
+            node.scale.set(fo.localScale.x, fo.localScale.y, fo.localScale.z);
+          } else {
+            const orig = node.userData._jyx2OrigTransform as {
+              position: THREE.Vector3;
+              quaternion: THREE.Quaternion;
+              scale: THREE.Vector3;
+            };
+            node.position.copy(orig.position);
+            node.quaternion.copy(orig.quaternion);
+            node.scale.copy(orig.scale);
+          }
+          node.updateMatrixWorld(true);
+        }
+      }
+    }
+
+    // Apply ReplaceSceneObject overrides (e.g. 83_shengtang book144..157, FightForTop NPC hiding)
+    if (this.composedScene && this.currentSceneDef) {
+      const prefix = `${this.currentSceneDef.id}:`;
+      for (const [fullKey, visible] of Object.entries(this.sceneObjectStates)) {
+        if (!fullKey.startsWith(prefix)) continue;
+        const objPath = fullKey.slice(prefix.length);
+        const nodes = this.findSceneNodesByPath(objPath);
+        for (const node of nodes) {
+          this.setNodeVisible(node, isEditor ? true : visible);
+        }
+      }
+    }
+    this.syncNavObstacles();
+  }
+
+  public setPlayerPosition(pos: { x: number; y: number; z: number; rotY?: number }): void {
+    this.player.setPosition(pos);
+    if (this.mode === 'explore') {
+      this.cameraRig.snapExplore(this.player.pos, this.player.rotY);
+    }
+  }
+
+  public setVirtualInput(x: number, y: number, sprint = false): void {
+    if (this.inputBlocked && (x || y)) return;
+    this.player.setVirtualInput(x, y, sprint);
+  }
+
+  private zoomRemainder = 0;
+
+  /** CameraRig.zoom advances one notch per call. Accumulate analog input independently of FPS. */
+  public adjustCamera(x: number, y: number, zoom: number, dt: number): void {
+    if (this.inputBlocked || (this.mode !== 'explore' && this.mode !== 'battle')) return;
+    if (x || y) {
+      const dx = x * dt * 520;
+      this.cameraRig.orbitDrag(this.mode, dx, y * dt * 360);
+      if (this.mode === 'explore' && this.cameraRig.isFollowMode() && this.cameraRig.canRotateExplore()) {
+        this.player.rotateFacingBy(-dx * FOLLOW_ORBIT_YAW_SENSITIVITY);
+      }
+    }
+    this.zoomRemainder = zoom ? this.zoomRemainder + zoom * dt * 8 : 0;
+    if (Math.abs(this.zoomRemainder) >= 1) {
+      this.cameraRig.zoom(this.mode, this.zoomRemainder);
+      this.zoomRemainder -= Math.sign(this.zoomRemainder);
+    }
+  }
+
+  public loadScene(
+    sceneDef: SceneDef,
+    protagonistStyle = 'hero',
+    protagonistGltfUrl?: string
+  ): void {
+    const mySeq = ++this.loadSeq;
+    const isSameScene = this.currentSceneDef?.id === sceneDef.id && Boolean(this.composedScene);
+    const savedPos = isSameScene ? this.player.pos.clone() : null;
+    const savedRot = isSameScene ? this.player.rotY : null;
+
+    const hasRealGlb = Boolean(sceneDef.sceneGltfUrl);
+    if (hasRealGlb) {
+      this.callbacks.onSceneLoading?.(true, sceneDef.name);
+    }
+
+    this.clearWorld();
+    this.currentSceneDef = sceneDef;
+
+    if (!hasRealGlb) this.configureSceneLighting(sceneDef);
+
+    const size = sceneDef.groundSize || 64;
+    const gridHelper = new THREE.GridHelper(size, Math.floor(size / 2), 0x78716c, 0x44403c);
+    gridHelper.position.y = (sceneDef.spawnPoint.y || 0) + 0.03;
+    gridHelper.visible = this.mode === 'editor';
+    this.worldGroup.add(gridHelper);
+    this.editor.alignmentGrid = gridHelper;
+
+    const playerReady = this.player.initPlayer(sceneDef, protagonistStyle, protagonistGltfUrl, {
+      visible: this.mode === 'explore',
+      isCancelled: () => this.disposed || this.loadSeq !== mySeq,
+      onModelReady: group => this.applyCurrentQuality(group),
+    });
+    if (savedPos) {
+      this.player.setPosition({
+        x: savedPos.x,
+        y: savedPos.y,
+        z: savedPos.z,
+        rotY: savedRot ?? 0,
+      });
+    }
+
+    const entityPromises = this.populateSceneEntities(sceneDef, hasRealGlb, mySeq);
+
+    void (async () => {
+      try {
+        const composed = await composeNativeScene(sceneDef, this.core.getQuality(), {
+          isCancelled: () => this.disposed || this.loadSeq !== mySeq,
+          maxAnisotropy: this.core.getMaxAnisotropy(),
+          isEditor: this.mode === 'editor',
+        });
+        if (!composed || this.disposed || this.loadSeq !== mySeq) return;
+        this.composedScene = composed;
+        this.worldGroup.add(composed.root);
+        if (composed.terrainMesh?.userData.isWorldRelief) {
+          void playerReady.then(() => {
+            const hero = this.player.modelHandle?.group;
+            if (hero && !this.disposed && this.composedScene === composed && this.mode === 'explore') {
+              revealMapPlayer(hero, this.actorCutoutWeight);
+            }
+          });
+        }
+        for (const { portalId, sprite } of this.bigMapLabelSprites) {
+          const height = composed.worldLabelHeights?.get(portalId);
+          if (height !== undefined) sprite.position.y = height;
+        }
+
+        if (hasRealGlb) this.configureSceneLighting(this.currentSceneDef ?? sceneDef, composed);
+        if (composed.meta) {
+          if (typeof composed.meta.playerScale === 'number' && composed.meta.playerScale > 0.1) {
+            this.player.scale = composed.meta.playerScale;
+          }
+          if (typeof composed.meta.playerSpeed === 'number' && composed.meta.playerSpeed > 0.5) {
+            this.player.baseSpeed = sceneDef.isWorldMap
+              ? Math.max(composed.meta.playerSpeed, 12.0)
+              : composed.meta.playerSpeed;
+          }
+          if (composed.meta.navMesh) {
+            this.player.setNavMesh(
+              new NavMeshPathfinder(composed.meta.navMesh, 8, composed.meta.navObstacles)
+            );
+            this.syncNavObstacles();
+          }
+          if (this.mode === 'explore') {
+            this.cameraRig.configureExplore({
+              isWorldMap: sceneDef.isWorldMap,
+              fov: composed.meta.camera?.fov,
+              offset: composed.meta.camera?.offset,
+              targetPos: this.player.pos,
+              playerRotY: this.player.rotY,
+            });
+          }
+        }
+
+        this.cameraRig.setFollowOccluderRoot(composed.glbRoot ?? composed.terrainMesh);
+
+        // Tag baked GLB NPCs and chests for direct click-to-interact
+        for (const npc of sceneDef.npcs) {
+          if (!npc.targetNodePaths?.length) continue;
+          for (const node of this.resolveTargetNodes(npc.targetNodePaths, npc.position)) {
+            node.traverse((child) => {
+              if ((child as THREE.Mesh).isMesh && !child.userData?.isJyx2Outline && !child.userData?.isJyx2GhostDepth) {
+                child.userData.jyx3EntityRef = { kind: 'npc', id: npc.id };
+              }
+            });
+          }
+        }
+        for (const chest of sceneDef.chests) {
+          if (!chest.targetNodePaths?.length) continue;
+          for (const node of this.resolveTargetNodes(chest.targetNodePaths, chest.position)) {
+            node.traverse((child) => {
+              if ((child as THREE.Mesh).isMesh && !child.userData?.isJyx2Outline && !child.userData?.isJyx2GhostDepth) {
+                child.userData.jyx3EntityRef = { kind: 'chest', id: chest.id };
+              }
+            });
+          }
+        }
+
+        // Bind walkable floor target after entity tagging so NPC/chest meshes are excluded
+        // and StaticBatchedScene under composed.root is included.
+        this.player.setTerrainEdits(sceneDef.terrainEdits);
+        this.player.setFloorTarget(composed.root, { isWorldMap: Boolean(sceneDef.isWorldMap) });
+
+        // Register portal targetNodePaths from meta if present for outline highlighting
+        if (composed.meta?.portals) {
+          for (const portal of sceneDef.portals) {
+            if (portal.targetNodePaths?.length) {
+              this.entityTargetPaths.set(`portal:${portal.id}`, portal.targetNodePaths);
+              continue;
+            }
+            const metaPortal = composed.meta.portals.find(
+              (mp) =>
+                mp.name === portal.label ||
+                Math.hypot(mp.x - portal.position.x, mp.z - portal.position.z) < 0.8
+            );
+            if (metaPortal?.targetNodePaths?.length) {
+              this.entityTargetPaths.set(`portal:${portal.id}`, metaPortal.targetNodePaths);
+            }
+          }
+        }
+
+        // Preload chest open clips before visibility/open-state snap
+        if (!this.chestClipsCache && sceneDef.chests.length > 0) {
+          this.chestClipsCache = await fetchChestClips();
+          if (this.disposed || this.loadSeq !== mySeq) return;
+        }
+
+        // Locate PlayerBoat on WorldMap
+        if (sceneDef.isWorldMap && composed.meta?.boatSpawn?.nodePath) {
+          const bNode = this.findSceneNodesByPath(composed.meta.boatSpawn.nodePath)[0] ?? null;
+          this.boatNode = bNode;
+          if (bNode) {
+            this.boatInitialTransform = {
+              x: composed.meta.boatSpawn.x,
+              y: composed.meta.boatSpawn.y,
+              z: composed.meta.boatSpawn.z,
+              rotY: composed.meta.boatSpawn.rotY,
+            };
+            this.applySavedBoatState();
+          }
+        }
+
+        this.applyCurrentQuality(this.worldGroup);
+        this.applyBakedEntityTransforms(sceneDef);
+        this.applySceneNodeOverrides(sceneDef);
+        this.applyVisibilityFlags();
+        this.rebuildDynamicNavCollisions(sceneDef);
+        if (this.mode === 'editor' && this.editorShadingMode === 'wireframe') {
+          this.setEditorWireframeMode('wireframe');
+        }
+        if (this.mode === 'editor' && this.editorSelectedTargets.length > 0) {
+          this.editor.setSelectionTargets(
+            this.editorSelectedTargets,
+            this.entityObjects,
+            true,
+            (p) => this.resolveSceneNodeObject(p)
+          );
+        }
+
+        if (hasRealGlb) {
+          await Promise.race([
+            Promise.allSettled([playerReady, ...entityPromises]),
+            new Promise<void>((r) => setTimeout(r, 3500)),
+          ]);
+          if (this.disposed || this.loadSeq !== mySeq) return;
+          await waitForPendingTextures(3500);
+          if (this.disposed || this.loadSeq !== mySeq) return;
+          if (this.mode === 'explore') {
+            this.restoreRoleAnimations();
+            this.checkEnterTriggers(true);
+          }
+          await waitAnimationFrames(2);
+        }
+      } catch (err) {
+        console.warn(`[WuxiaEngine] Scene compose failed for ${sceneDef.id}:`, err);
+        if (hasRealGlb && !this.disposed && this.loadSeq === mySeq) {
+          this.configureSceneLighting(this.currentSceneDef ?? sceneDef);
+        }
+      } finally {
+        if (!this.disposed && this.loadSeq === mySeq) {
+          this.callbacks.onSceneLoading?.(false);
+        }
+      }
+    })();
+
+    if (this.mode === 'editor') {
+      this.cameraRig.configureEditor(
+        new THREE.Vector3(sceneDef.spawnPoint.x, sceneDef.spawnPoint.y + 1, sceneDef.spawnPoint.z)
+      );
+      this.emitEditorCameraState(true);
+    } else {
+      this.cameraRig.configureExplore({
+        isWorldMap: sceneDef.isWorldMap,
+        targetPos: this.player.pos,
+        playerRotY: this.player.rotY,
+      });
+    }
+    this.editor.rebuildBattleGrid(sceneDef);
+  }
+
+  private createLoadingPlaceholderBox(colorHex: number): THREE.Mesh {
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(1.1, 1.4, 1.1),
+      new THREE.MeshBasicMaterial({ color: colorHex, wireframe: true, transparent: true, opacity: 0.75 })
+    );
+    mesh.position.y = 0.7;
+    mesh.userData.isLoadingPlaceholder = true;
+    return mesh;
+  }
+
+  private createPropObjectForDef(
+    prop: SceneDef['props'][number],
+    seq: number,
+    syncSeq: number,
+    pending?: Promise<void>[]
+  ): { obj: THREE.Object3D; sig: string } {
+    const sig = `prop|${prop.kind}|${prop.gltfUrl ?? ''}|${prop.colorTint ?? ''}`;
+    const holder = new THREE.Group();
+    holder.position.set(prop.position.x, prop.position.y, prop.position.z);
+    holder.rotation.set(prop.rotation.x, prop.rotation.y, prop.rotation.z);
+    holder.scale.set(prop.scale.x, prop.scale.y, prop.scale.z);
+    // Props start loading before composeNativeScene has finished.
+    const viewTarget = this.mode === 'editor' ? undefined : this.actorCutoutTarget;
+    const cutoutWeight = this.mode === 'editor' ? undefined : this.actorCutoutWeight;
+    if (prop.gltfUrl) {
+      holder.add(this.createLoadingPlaceholderBox(0xfbbf24));
+      const p = buildScenePropObject(prop.kind, prop.colorTint, prop.gltfUrl, {
+        viewTarget,
+        cutoutWeight,
+        onError: (err) => {
+          this.callbacks.onEditorModelError?.(
+            `prop:${prop.id}`,
+            prop.gltfUrl!,
+            (err as Error)?.message || '模型加载失败'
+          );
+        },
+      }).then((obj) => {
+        if (this.disposed || this.loadSeq !== seq || this.entitySyncSeq !== syncSeq) {
+          disposeObjectSubtree(obj);
+          return;
+        }
+        disposeObjectSubtree(holder);
+        holder.clear();
+        holder.add(obj);
+        this.tagEntitySubtree('prop', prop.id, holder);
+        this.rebuildDynamicNavCollisions(this.currentSceneDef);
+        if (
+          this.mode === 'editor' &&
+          this.editorSelectedTargets.some((t) => t.kind === 'prop' && t.id === prop.id)
+        ) {
+          this.editor.setSelectionTargets(
+            this.editorSelectedTargets,
+            this.entityObjects,
+            true,
+            (np) => this.resolveSceneNodeObject(np)
+          );
+        }
+      });
+      pending?.push(p);
+    } else {
+      holder.add(createPropMesh(prop.kind, prop.colorTint, viewTarget, cutoutWeight));
+    }
+    return { obj: holder, sig };
+  }
+
+  private createNpcObjectForDef(
+    npc: SceneDef['npcs'][number],
+    hasRealGlb: boolean,
+    seq: number,
+    syncSeq: number,
+    pending?: Promise<void>[]
+  ): { obj: THREE.Object3D; sig: string } {
+    const info = this.characterCatalog.get(npc.characterId);
+    const customUrl = npc.gltfUrl || info?.gltfUrl;
+    const isBakedInGlb =
+      hasRealGlb &&
+      !npc.gltfUrl &&
+      (Boolean(npc.embeddedInScene) || Boolean(npc.targetNodePaths?.length));
+    const sig = `npc|${npc.characterId}|${npc.entityKind ?? 'npc'}|${customUrl ?? ''}|${
+      isBakedInGlb ? 1 : 0
+    }|${npc.interactRadius}|${info?.modelStyle ?? 'hero'}`;
+
+    let obj: THREE.Object3D;
+    if (isBakedInGlb) {
+      obj = this.createInteractProxyRing(0x38bdf8, Math.min(1.1, npc.interactRadius * 0.45));
+      if (npc.targetNodePaths?.length) {
+        this.entityTargetPaths.set(`npc:${npc.id}`, npc.targetNodePaths);
+      }
+    } else if (!npc.gltfUrl && npc.entityKind === 'bed') {
+      obj = createBedMesh();
+    } else if (!npc.gltfUrl && npc.entityKind === 'object') {
+      obj = createSteleMesh();
+    } else {
+      obj = new THREE.Group();
+      const useFigure = () => {
+        const rig = createCharacterRig((info?.modelStyle as never) ?? 'hero', 0x38bdf8);
+        obj.add(rig.group);
+        this.figures.set(obj, rig);
+      };
+      if (customUrl) {
+        obj.add(this.createLoadingPlaceholderBox(0x38bdf8));
+        const p = loadNativeCharacter(customUrl, 0x38bdf8)
+          .then((handle) => {
+            if (this.disposed || this.loadSeq !== seq || this.entitySyncSeq !== syncSeq) {
+              disposeObjectSubtree(handle.group);
+              return;
+            }
+            disposeObjectSubtree(obj);
+            obj.clear();
+            this.applyCurrentQuality(handle.group);
+            obj.add(handle.group);
+            this.tagEntitySubtree('npc', npc.id, obj);
+            this.npcHandles.push(handle);
+            this.npcHandlesById.set(npc.id, handle);
+            if (npc.displayName) this.npcHandlesById.set(npc.displayName, handle);
+            if (
+              this.mode === 'editor' &&
+              this.editorSelectedTarget?.kind === 'npc' &&
+              this.editorSelectedTarget.id === npc.id
+            ) {
+              this.editor.setSelection(
+                this.editorSelectedTarget,
+                this.entityObjects,
+                true,
+                (np) => this.resolveSceneNodeObject(np)
+              );
+            }
+          })
+          .catch((err) => {
+            if (this.disposed || this.loadSeq !== seq || this.entitySyncSeq !== syncSeq) return;
+            this.callbacks.onEditorModelError?.(
+              `npc:${npc.id}`,
+              customUrl,
+              (err as Error)?.message || '角色模型加载失败'
+            );
+            disposeObjectSubtree(obj);
+            obj.clear();
+            useFigure();
+            this.tagEntitySubtree('npc', npc.id, obj);
+          });
+        pending?.push(p);
+      } else {
+        useFigure();
+      }
+    }
+    obj.position.set(npc.position.x, npc.position.y, npc.position.z);
+    obj.rotation.y = npc.rotY;
+    if (npc.scale) {
+      obj.scale.set(npc.scale.x, npc.scale.y, npc.scale.z);
+    }
+    return { obj, sig };
+  }
+
+  private createChestObjectForDef(
+    chest: SceneDef['chests'][number],
+    hasRealGlb: boolean,
+    seq: number,
+    syncSeq: number,
+    pending?: Promise<void>[]
+  ): { obj: THREE.Object3D; sig: string } {
+    const isBakedInGlb =
+      hasRealGlb &&
+      !chest.gltfUrl &&
+      (Boolean(chest.embeddedInScene) || Boolean(chest.targetNodePaths?.length));
+    const sig = `chest|${isBakedInGlb ? 1 : 0}|${chest.gltfUrl ?? ''}`;
+
+    let group: THREE.Object3D;
+    if (isBakedInGlb) {
+      group = this.createInteractProxyRing(0xf59e0b, 0.85);
+      if (chest.targetNodePaths?.length) {
+        this.entityTargetPaths.set(`chest:${chest.id}`, chest.targetNodePaths);
+      }
+    } else if (chest.gltfUrl) {
+      const holder = new THREE.Group();
+      holder.add(this.createLoadingPlaceholderBox(0xf59e0b));
+      const p = buildScenePropObject('altar', undefined, chest.gltfUrl, {
+        onError: (err) => {
+          this.callbacks.onEditorModelError?.(
+            `chest:${chest.id}`,
+            chest.gltfUrl!,
+            (err as Error)?.message || '宝箱模型加载失败'
+          );
+        },
+      }).then((loaded) => {
+        if (this.disposed || this.loadSeq !== seq || this.entitySyncSeq !== syncSeq) {
+          disposeObjectSubtree(loaded);
+          return;
+        }
+        disposeObjectSubtree(holder);
+        holder.clear();
+        holder.add(loaded);
+        this.tagEntitySubtree('chest', chest.id, holder);
+        if (
+          this.mode === 'editor' &&
+          this.editorSelectedTarget?.kind === 'chest' &&
+          this.editorSelectedTarget.id === chest.id
+        ) {
+          this.editor.setSelection(
+            this.editorSelectedTarget,
+            this.entityObjects,
+            true,
+            (np) => this.resolveSceneNodeObject(np)
+          );
+        }
+      });
+      pending?.push(p);
+      group = holder;
+    } else {
+      const created = createChestMesh(this.openedChests.has(chest.id));
+      group = created.group;
+      this.chestLids.set(`chest:${chest.id}`, created.lid);
+    }
+    group.position.set(chest.position.x, chest.position.y, chest.position.z);
+    group.rotation.y = chest.rotY;
+    if (chest.scale) {
+      group.scale.set(chest.scale.x, chest.scale.y, chest.scale.z);
+    }
+    return { obj: group, sig };
+  }
+
+  private tagEntitySubtree(kind: EditorEntityKind, id: string, root: THREE.Object3D): void {
+    root.userData = { ...root.userData, entityKind: kind, entityId: id };
+    root.traverse((c) => {
+      c.userData = { ...c.userData, entityKind: kind, entityId: id };
+    });
+  }
+
+  private populateSceneEntities(sceneDef: SceneDef, hasRealGlb: boolean, seq: number): Promise<void>[] {
+    const syncSeq = this.entitySyncSeq;
+    const pending: Promise<void>[] = [];
+
+    for (const prop of sceneDef.props) {
+      const { obj, sig } = this.createPropObjectForDef(prop, seq, syncSeq, pending);
+      this.entityVisualSigs.set(`prop:${prop.id}`, sig);
+      this.registerEntity('prop', prop.id, obj);
+    }
+
+    for (const npc of sceneDef.npcs) {
+      const { obj, sig } = this.createNpcObjectForDef(npc, hasRealGlb, seq, syncSeq, pending);
+      this.entityVisualSigs.set(`npc:${npc.id}`, sig);
+      this.registerEntity('npc', npc.id, obj);
+    }
+
+    for (const chest of sceneDef.chests) {
+      const { obj, sig } = this.createChestObjectForDef(chest, hasRealGlb, seq, syncSeq, pending);
+      this.entityVisualSigs.set(`chest:${chest.id}`, sig);
+      this.registerEntity('chest', chest.id, obj);
+    }
+
+    for (const portal of sceneDef.portals) {
+      const mesh = hasRealGlb
+        ? this.createInteractProxyRing(0x22d3ee, Math.min(1.3, portal.radius * 0.45))
+        : createPortalMesh();
+      mesh.position.set(portal.position.x, portal.position.y, portal.position.z);
+      if (!hasRealGlb) this.portalsList.push({ id: portal.id, obj: mesh });
+      this.entityVisualSigs.set(`portal:${portal.id}`, `portal|${hasRealGlb ? 1 : 0}|${portal.radius}`);
+      this.registerEntity('portal', portal.id, mesh);
+
+      if (sceneDef.isWorldMap) {
+        const isHome = portal.targetSceneId === '70' || portal.label === '小虾米居';
+        const title = isHome ? `${this.playerName}居` : portal.label;
+        const created = this.createBigMapLabelSprite(title);
+        created.sprite.position.set(portal.position.x, portal.position.y + 3.1, portal.position.z);
+        created.sprite.visible = this.mode === 'explore';
+        this.worldGroup.add(created.sprite);
+        this.bigMapLabelSprites.push({
+          portalId: portal.id,
+          isHome,
+          label: title,
+          ...created,
+        });
+      }
+    }
+
+    for (const trig of sceneDef.triggers) {
+      const mesh = createTriggerMarkerMesh(trig.radius);
+      mesh.position.set(trig.position.x, trig.position.y, trig.position.z);
+      mesh.visible = this.mode === 'editor';
+      this.entityVisualSigs.set(`trigger:${trig.id}`, `trigger|${trig.radius}`);
+      this.registerEntity('trigger', trig.id, mesh);
+    }
+
+    const spawnMarker = createSpawnPointMarkerMesh();
+    spawnMarker.position.set(sceneDef.spawnPoint.x, sceneDef.spawnPoint.y, sceneDef.spawnPoint.z);
+    spawnMarker.rotation.y = sceneDef.spawnPoint.rotY;
+    spawnMarker.visible = this.mode === 'editor';
+    this.entityVisualSigs.set('spawn:spawnPoint', 'spawn');
+    this.registerEntity('spawn', 'spawnPoint', spawnMarker);
+    return pending;
+  }
+
+  private createInteractProxyRing(colorHex: number, radius: number): THREE.Group {
+    const g = new THREE.Group();
+    const collider = new THREE.Mesh(
+      new THREE.CylinderGeometry(Math.max(0.6, radius), Math.max(0.6, radius), 2.2, 10),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    collider.position.y = 1.1;
+    collider.userData.isInteractProxy = true;
+    g.add(collider);
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(Math.max(0.4, radius - 0.14), Math.max(0.55, radius), 24),
+      new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+      })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.08;
+    ring.visible = this.mode === 'editor';
+    ring.userData.isInteractProxy = true;
+    this.interactProxyRings.push(ring);
+    g.add(ring);
+    return g;
+  }
+
+  private registerEntity(kind: EditorEntityKind, id: string, obj: THREE.Object3D): void {
+    obj.userData = { ...obj.userData, entityKind: kind, entityId: id };
+    obj.traverse((c) => {
+      c.userData = { ...c.userData, entityKind: kind, entityId: id };
+    });
+    this.worldGroup.add(obj);
+    this.entityObjects.set(`${kind}:${id}`, { kind, id, obj });
+    this.pickableEntities.push(obj);
+  }
+
+  private buildBigMapLabelTexture(text: string): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    ctx.font = 'bold 52px "Microsoft YaHei", "SimHei", "PingFang SC", "Heiti SC", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.88)';
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 2;
+
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = 'rgba(10, 6, 4, 0.94)';
+    ctx.strokeText(text, canvas.width / 2, canvas.height / 2);
+
+    ctx.shadowColor = 'transparent';
+    ctx.fillStyle = '#FFF6DE';
+    ctx.fillText(text, canvas.width / 2, canvas.height / 2);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = Math.min(8, this.core.getMaxAnisotropy());
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  private createBigMapLabelSprite(text: string): {
+    sprite: THREE.Sprite;
+    tex: THREE.CanvasTexture;
+    mat: THREE.SpriteMaterial;
+  } {
+    const tex = this.buildBigMapLabelTexture(text);
+    const mat = new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+      fog: false,
+      toneMapped: false,
+      alphaTest: 0.02,
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(6.2, 1.55, 1);
+    sprite.renderOrder = 100;
+    sprite.name = `BigMapLabel_${text}`;
+    return { sprite, tex, mat };
+  }
+
+  private clearWorld(): void {
+    this.story.clear();
+    this.player.clearCutsceneAnim();
+    this.fallbackTimeline = undefined;
+    this.clearTargetHighlight();
+    this.cameraRig.setCutsceneFocus(null);
+    this.cameraRig.setFollowOccluderRoot(null);
+    this.actorCutoutTarget.y = -999;
+    this.actorCutoutWeight.value = 0;
+    this.actorOccluded = false;
+    this.occlusionCheckCooldown = 0;
+    this.lastOcclusionCamPos.set(Infinity, Infinity, Infinity);
+    this.lastOcclusionActorPos.set(Infinity, Infinity, Infinity);
+    this.editor.clearSelectionVisual();
+    this.editor.alignmentGrid = null;
+    this.player.setFloorTarget(null);
+    this.player.setAreaMask(NAV_AREA_NORMAL);
+    this.entityObjects.clear();
+    this.entityVisualSigs.clear();
+    this.overriddenSceneNodePaths.clear();
+    this.entityTargetPaths.clear();
+    this.pickableEntities = [];
+    this.interactProxyRings = [];
+    this.chestLids.clear();
+    this.activeChestAnims = [];
+    this.boatNode = null;
+    this.boatInitialTransform = null;
+    this.onBoat = false;
+    this.lastBoatPromptKey = '';
+    this.callbacks.onBoatPrompt?.(null);
+    this.portalsList = [];
+    for (const lbl of this.bigMapLabelSprites) {
+      lbl.tex.dispose();
+      lbl.mat.dispose();
+    }
+    this.bigMapLabelSprites = [];
+    this.lastEmittedLabelCount = -1;
+    this.insideTriggerIds.clear();
+    this.npcHandles = [];
+    this.npcHandlesById.clear();
+    this.figures.clear();
+    this.env.setPropLights([]);
+
+    if (this.composedScene) {
+      this.composedScene.root.removeFromParent();
+      this.composedScene.dispose();
+      this.composedScene = null;
+    }
+    while (this.worldGroup.children.length > 0) {
+      const c = this.worldGroup.children[0];
+      this.worldGroup.remove(c);
+      disposeObjectSubtree(c);
+    }
+  }
+
+  // ===== BATTLE PASSTHROUGHS =====
+  public setBattleSceneAssets(
+    gltfUrl?: string,
+    metaUrl?: string,
+    battleSessionKey?: string,
+    shadowOnlyNodePaths?: string[],
+    lightingScene?: SceneDef
+  ): Promise<void> {
+    return this.battleStage.setBattleSceneAssets(gltfUrl, metaUrl, {
+      battleSessionKey,
+      shadowOnlyNodePaths,
+      onLoading: (loading, key, name) => {
+        if (this.callbacks.onBattleLoading) {
+          this.callbacks.onBattleLoading(loading, key, name);
+        } else {
+          this.callbacks.onSceneLoading?.(loading, name);
+        }
+      },
+      onConfigureLighting: (meta, center, fixtures) => {
+        this.env.applySceneAtmosphere(lightingScene?.theme ?? 'village', {
+          sceneMeta: meta,
+          center,
+          fixtures,
+          overrides: this.atmosphereFor(lightingScene),
+          hasPointLight: lightingScene?.hasPointLight,
+          isEnclosedCave: Boolean(meta && !meta.skybox?.baseUrl && !meta.terrainSplat),
+        });
+      },
+    });
+  }
+
+  public setBattleSpeed(speed: 1 | 2): void {
+    this.battleStage.setBattleSpeed(speed);
+  }
+
+  public recenterBattleCamera(): void {
+    this.battleStage.recenterActiveUnit();
+  }
+
+  public focusBattleUnit(unitId: string): void {
+    this.battleStage.focusUnitById(unitId);
+  }
+
+  public syncBattle(state: BattleState | null, overlay?: BattleGridOverlayState): void {
+    this.battleStage.syncBattle(state, overlay, this.characterCatalog);
+  }
+
+  public updateBattleOverlay(overlay: BattleGridOverlayState): void {
+    this.battleStage.updateOverlay(overlay);
+  }
+
+  public tileScreenPoint(coord: GridCoord, keepInView = false) {
+    return this.battleStage.tileScreenPoint(coord, this.core.container.clientWidth,
+      this.core.container.clientHeight, keepInView);
+  }
+
+  public playSkillVfx(req: BattleVfxRequest | string, cells?: GridCoord[]): void {
+    if (typeof req === 'string') {
+      this.battleStage.playSkillVfx({ style: req, cells: cells ?? [] });
+    } else {
+      this.battleStage.playSkillVfx(req);
+    }
+  }
+
+  public playBattleUnitPath(unitId: string, path: GridCoord[]): void {
+    this.battleStage.setUnitMovePath(unitId, path);
+  }
+
+  public switchBattleUnitSkillStance(
+    unitId: string,
+    category?: import('../core/schema/modSchema').SkillCategory,
+    weaponCode?: number,
+    skillId?: string
+  ): void {
+    this.battleStage.switchUnitSkillStance(unitId, category, weaponCode, skillId);
+  }
+
+  public playBattleUnitClip(unitId: string, clip: CharacterClipKey): void {
+    this.battleStage.playUnitClip(unitId, clip);
+  }
+
+  public snapBattleUnit(unitId: string, coord: GridCoord, facingRotY?: number): void {
+    this.battleStage.snapUnitToGrid(unitId, coord, facingRotY);
+  }
+
+  public projectGridCell(coord: GridCoord): { x: number; y: number } | null {
+    return this.battleStage.projectGridCell(
+      coord,
+      this.core.camera,
+      this.core.container.clientWidth,
+      this.core.container.clientHeight
+    );
+  }
+
+  // ===== EDITOR PASSTHROUGHS =====
+  public isEditorDragging(): boolean {
+    return this.editor.isDragging() || this.editorTerrainPainting;
+  }
+
+  private resolveSceneNodeObject(nodePath: string): THREE.Object3D | null {
+    if (!this.composedScene || !nodePath) return null;
+    const direct = resolveIndexedGlbNode(this.composedScene, nodePath);
+    if (direct) return direct;
+    const alt = nodePath.startsWith('Level/') ? nodePath.slice(6) : `Level/${nodePath}`;
+    return resolveIndexedGlbNode(this.composedScene, alt);
+  }
+
+  private applyNodeTransformToList(
+    node: THREE.Object3D,
+    position: { x: number; y: number; z: number },
+    rotation: { x: number; y: number; z: number },
+    scale: { x: number; y: number; z: number },
+    visible?: boolean
+  ): void {
+    node.position.set(position.x, position.y, position.z);
+    node.rotation.set(rotation.x, rotation.y, rotation.z);
+    node.scale.set(scale.x, scale.y, scale.z);
+    if (visible !== undefined) {
+      node.visible = visible;
+    }
+    node.updateMatrixWorld(true);
+    const outline = node.userData?._jyx2OutlineMesh as THREE.Object3D | undefined;
+    if (outline) {
+      outline.position.copy(node.position);
+      outline.rotation.copy(node.rotation);
+      outline.scale.copy(node.scale);
+      if (visible !== undefined) outline.visible = visible;
+    }
+  }
+
+  private applySceneNodeOverrides(sceneDef: SceneDef): void {
+    if (!this.composedScene) return;
+    const overrides = sceneDef.sceneNodeOverrides ?? {};
+    const isEditor = this.mode === 'editor';
+
+    for (const prevPath of Array.from(this.overriddenSceneNodePaths)) {
+      if (prevPath in overrides) continue;
+      const node = this.resolveSceneNodeObject(prevPath);
+      const orig = node?.userData?._jyx3OrigNodeTransform as
+        | { position: THREE.Vector3; rotation: THREE.Euler; scale: THREE.Vector3; visible: boolean }
+        | undefined;
+      if (node && orig) {
+        this.applyNodeTransformToList(node, orig.position, orig.rotation, orig.scale, orig.visible);
+      }
+      this.overriddenSceneNodePaths.delete(prevPath);
+    }
+
+    for (const [nodePath, ov] of Object.entries(overrides)) {
+      const node = this.resolveSceneNodeObject(nodePath);
+      if (!node) continue;
+      if (!node.userData._jyx3OrigNodeTransform) {
+        node.userData._jyx3OrigNodeTransform = {
+          position: node.position.clone(),
+          rotation: node.rotation.clone(),
+          scale: node.scale.clone(),
+          visible: node.visible,
+        };
+        node.userData._jyx3OrigWorldObb = this.computeObjectWorldObb(node, nodePath);
+      }
+      const orig = node.userData._jyx3OrigNodeTransform as {
+        position: THREE.Vector3;
+        rotation: THREE.Euler;
+        scale: THREE.Vector3;
+        visible: boolean;
+      };
+      this.overriddenSceneNodePaths.add(nodePath);
+      const nextVis = ov.visible !== undefined ? ov.visible : orig.visible;
+      this.applyNodeTransformToList(
+        node,
+        ov.position ?? orig.position,
+        ov.rotation ?? orig.rotation,
+        ov.scale ?? orig.scale,
+        isEditor ? (ov.visible !== false) : nextVis
+      );
+    }
+  }
+
+  private applySingleBakedEntityTransform(
+    paths: string[],
+    pos: { x: number; y: number; z: number },
+    rotY: number,
+    scale: { x: number; y: number; z: number },
+    origin?: { x: number; y: number; z: number; rotY: number },
+    hasCustomModel = false
+  ): void {
+    if (!this.composedScene || paths.length === 0) return;
+    const baseOrigin = origin ?? { x: pos.x, y: pos.y, z: pos.z, rotY };
+    const nodes = this.resolveTargetNodes(paths, baseOrigin);
+    if (hasCustomModel) {
+      for (const n of nodes) this.setNodeVisible(n, false);
+      return;
+    }
+
+    const dx = pos.x - baseOrigin.x;
+    const dy = pos.y - baseOrigin.y;
+    const dz = pos.z - baseOrigin.z;
+    const dRotY = rotY - (baseOrigin.rotY ?? 0);
+    const rotQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), dRotY);
+    const originVec = new THREE.Vector3(baseOrigin.x, baseOrigin.y, baseOrigin.z);
+    const targetVec = new THREE.Vector3(pos.x, pos.y, pos.z);
+    const scaleVec = new THREE.Vector3(scale.x, scale.y, scale.z);
+
+    for (const node of nodes) {
+      if (!node.userData._jyx3BakedWorldBase) {
+        node.updateWorldMatrix(true, false);
+        const wp = new THREE.Vector3();
+        const wq = new THREE.Quaternion();
+        const ws = new THREE.Vector3();
+        node.matrixWorld.decompose(wp, wq, ws);
+        node.userData._jyx3BakedWorldBase = { wp, wq, ws };
+      }
+      const base = node.userData._jyx3BakedWorldBase as {
+        wp: THREE.Vector3;
+        wq: THREE.Quaternion;
+        ws: THREE.Vector3;
+      };
+      if (
+        Math.abs(dx) < 1e-4 &&
+        Math.abs(dy) < 1e-4 &&
+        Math.abs(dz) < 1e-4 &&
+        Math.abs(dRotY) < 1e-4 &&
+        Math.abs(scale.x - 1) < 1e-3 &&
+        Math.abs(scale.y - 1) < 1e-3 &&
+        Math.abs(scale.z - 1) < 1e-3
+      ) {
+        if (node.parent) {
+          node.parent.updateWorldMatrix(true, false);
+          node.position.copy(node.parent.worldToLocal(base.wp.clone()));
+          const pQuat = new THREE.Quaternion();
+          node.parent.getWorldQuaternion(pQuat);
+          node.quaternion.copy(pQuat.invert().multiply(base.wq));
+          const pScale = new THREE.Vector3();
+          node.parent.getWorldScale(pScale);
+          node.scale.set(
+            base.ws.x / (pScale.x || 1),
+            base.ws.y / (pScale.y || 1),
+            base.ws.z / (pScale.z || 1)
+          );
+        }
+        node.updateMatrixWorld(true);
+        continue;
+      }
+
+      const offsetFromOrigin = base.wp.clone().sub(originVec).multiply(scaleVec).applyQuaternion(rotQuat);
+      const nextWorldPos = targetVec.clone().add(offsetFromOrigin);
+      const nextWorldQuat = rotQuat.clone().multiply(base.wq);
+      const nextWorldScale = base.ws.clone().multiply(scaleVec);
+
+      if (node.parent) {
+        node.parent.updateWorldMatrix(true, false);
+        node.position.copy(node.parent.worldToLocal(nextWorldPos));
+        const pQuat = new THREE.Quaternion();
+        node.parent.getWorldQuaternion(pQuat);
+        node.quaternion.copy(pQuat.invert().multiply(nextWorldQuat));
+        const pScale = new THREE.Vector3();
+        node.parent.getWorldScale(pScale);
+        node.scale.set(
+          nextWorldScale.x / (pScale.x || 1),
+          nextWorldScale.y / (pScale.y || 1),
+          nextWorldScale.z / (pScale.z || 1)
+        );
+      } else {
+        node.position.copy(nextWorldPos);
+        node.quaternion.copy(nextWorldQuat);
+        node.scale.copy(nextWorldScale);
+      }
+      node.updateMatrixWorld(true);
+    }
+  }
+
+  private applyBakedEntityTransforms(sceneDef: SceneDef): void {
+    if (!this.composedScene) return;
+    for (const npc of sceneDef.npcs) {
+      if (!npc.targetNodePaths?.length) continue;
+      this.applySingleBakedEntityTransform(
+        npc.targetNodePaths,
+        npc.position,
+        npc.rotY,
+        npc.scale ?? { x: 1, y: 1, z: 1 },
+        npc.bakedOrigin,
+        Boolean(npc.gltfUrl)
+      );
+    }
+    for (const chest of sceneDef.chests) {
+      if (!chest.targetNodePaths?.length) continue;
+      this.applySingleBakedEntityTransform(
+        chest.targetNodePaths,
+        chest.position,
+        chest.rotY,
+        chest.scale ?? { x: 1, y: 1, z: 1 },
+        chest.bakedOrigin,
+        Boolean(chest.gltfUrl)
+      );
+    }
+  }
+
+  private handleLocalGizmoSync(target: SelectedEditorTarget, obj: THREE.Object3D): void {
+    if (!this.currentSceneDef || !this.composedScene) return;
+    if (target.kind === 'sceneNode') {
+      if (!obj.userData._jyx3OrigNodeTransform) {
+        obj.userData._jyx3OrigNodeTransform = {
+          position: obj.position.clone(),
+          rotation: obj.rotation.clone(),
+          scale: obj.scale.clone(),
+          visible: obj.visible,
+        };
+        obj.userData._jyx3OrigWorldObb = this.computeObjectWorldObb(obj, target.id);
+      }
+      const outline = obj.userData?._jyx2OutlineMesh as THREE.Object3D | undefined;
+      if (outline) {
+        outline.position.copy(obj.position);
+        outline.rotation.copy(obj.rotation);
+        outline.scale.copy(obj.scale);
+      }
+      const now = performance.now();
+      if (now - this.lastLiveCollisionRebuildAt >= 75) {
+        this.lastLiveCollisionRebuildAt = now;
+        this.rebuildDynamicNavCollisions(this.currentSceneDef);
+      }
+      return;
+    }
+    if (target.kind === 'prop') {
+      const now = performance.now();
+      if (now - this.lastLiveCollisionRebuildAt >= 75) {
+        this.lastLiveCollisionRebuildAt = now;
+        this.rebuildDynamicNavCollisions(this.currentSceneDef);
+      }
+      return;
+    }
+    if (target.kind === 'npc') {
+      const npc = this.currentSceneDef.npcs.find((n) => n.id === target.id);
+      if (npc?.targetNodePaths?.length && !npc.gltfUrl) {
+        this.applySingleBakedEntityTransform(
+          npc.targetNodePaths,
+          { x: obj.position.x, y: obj.position.y, z: obj.position.z },
+          obj.rotation.y,
+          { x: obj.scale.x, y: obj.scale.y, z: obj.scale.z },
+          npc.bakedOrigin ?? { ...npc.position, rotY: npc.rotY },
+          false
+        );
+      }
+    } else if (target.kind === 'chest') {
+      const chest = this.currentSceneDef.chests.find((c) => c.id === target.id);
+      if (chest?.targetNodePaths?.length && !chest.gltfUrl) {
+        this.applySingleBakedEntityTransform(
+          chest.targetNodePaths,
+          { x: obj.position.x, y: obj.position.y, z: obj.position.z },
+          obj.rotation.y,
+          { x: obj.scale.x, y: obj.scale.y, z: obj.scale.z },
+          chest.bakedOrigin ?? { ...chest.position, rotY: chest.rotY },
+          false
+        );
+      }
+    }
+  }
+
+  public syncEditorEntities(sceneDef: SceneDef): void {
+    this.entitySyncSeq++;
+    const syncSeq = this.entitySyncSeq;
+    const loadSeq = this.loadSeq;
+    const previous = this.currentSceneDef;
+    this.currentSceneDef = sceneDef;
+    if (previous?.theme !== sceneDef.theme || previous?.ambientColor !== sceneDef.ambientColor ||
+        previous?.fogColor !== sceneDef.fogColor ||
+        JSON.stringify(previous?.atmosphere) !== JSON.stringify(sceneDef.atmosphere)) {
+      this.env.setOverrides(this.atmosphereFor(sceneDef));
+    }
+    const hasRealGlb = Boolean(sceneDef.sceneGltfUrl);
+
+    const desiredKeys = new Set<string>();
+    for (const p of sceneDef.props) desiredKeys.add(`prop:${p.id}`);
+    for (const n of sceneDef.npcs) desiredKeys.add(`npc:${n.id}`);
+    for (const c of sceneDef.chests) desiredKeys.add(`chest:${c.id}`);
+    for (const pt of sceneDef.portals) desiredKeys.add(`portal:${pt.id}`);
+    for (const tr of sceneDef.triggers) desiredKeys.add(`trigger:${tr.id}`);
+    desiredKeys.add('spawn:spawnPoint');
+
+    const removeEntry = (key: string) => {
+      const old = this.entityObjects.get(key);
+      if (old) {
+        if (this.editor.getSelectedObject() === old.obj) {
+          this.editor.clearSelectionVisual();
+        }
+        this.worldGroup.remove(old.obj);
+        disposeObjectSubtree(old.obj);
+        this.entityObjects.delete(key);
+      }
+      this.entityVisualSigs.delete(key);
+      this.entityTargetPaths.delete(key);
+      this.chestLids.delete(key);
+    };
+
+    for (const existingKey of Array.from(this.entityObjects.keys())) {
+      if (!desiredKeys.has(existingKey)) {
+        removeEntry(existingKey);
+      }
+    }
+
+    const rebuildIfChanged = (
+      key: string,
+      kind: EditorEntityKind,
+      id: string,
+      build: () => { obj: THREE.Object3D; sig: string },
+      nextSig: string,
+      updateTransform: (obj: THREE.Object3D) => void
+    ) => {
+      const existing = this.entityObjects.get(key);
+      const prevSig = this.entityVisualSigs.get(key);
+      if (existing && prevSig === nextSig) {
+        updateTransform(existing.obj);
+        return;
+      }
+      if (existing) removeEntry(key);
+      const created = build();
+      this.entityVisualSigs.set(key, created.sig);
+      this.registerEntity(kind, id, created.obj);
+    };
+
+    for (const prop of sceneDef.props) {
+      const nextSig = `prop|${prop.kind}|${prop.gltfUrl ?? ''}|${prop.colorTint ?? ''}`;
+      rebuildIfChanged(
+        `prop:${prop.id}`,
+        'prop',
+        prop.id,
+        () => this.createPropObjectForDef(prop, loadSeq, syncSeq),
+        nextSig,
+        (obj) => {
+          obj.position.set(prop.position.x, prop.position.y, prop.position.z);
+          obj.rotation.set(prop.rotation.x, prop.rotation.y, prop.rotation.z);
+          obj.scale.set(prop.scale.x, prop.scale.y, prop.scale.z);
+        }
+      );
+    }
+
+    for (const npc of sceneDef.npcs) {
+      const info = this.characterCatalog.get(npc.characterId);
+      const customUrl = npc.gltfUrl || info?.gltfUrl;
+      const isBakedInGlb =
+        hasRealGlb &&
+        !npc.gltfUrl &&
+        (Boolean(npc.embeddedInScene) || Boolean(npc.targetNodePaths?.length));
+      const nextSig = `npc|${npc.characterId}|${npc.entityKind ?? 'npc'}|${customUrl ?? ''}|${
+        isBakedInGlb ? 1 : 0
+      }|${npc.interactRadius}|${info?.modelStyle ?? 'hero'}`;
+      rebuildIfChanged(
+        `npc:${npc.id}`,
+        'npc',
+        npc.id,
+        () => this.createNpcObjectForDef(npc, hasRealGlb, loadSeq, syncSeq),
+        nextSig,
+        (obj) => {
+          obj.position.set(npc.position.x, npc.position.y, npc.position.z);
+          obj.rotation.y = npc.rotY;
+          const s = npc.scale ?? { x: 1, y: 1, z: 1 };
+          obj.scale.set(s.x, s.y, s.z);
+        }
+      );
+    }
+
+    for (const chest of sceneDef.chests) {
+      const isBakedInGlb =
+        hasRealGlb &&
+        !chest.gltfUrl &&
+        (Boolean(chest.embeddedInScene) || Boolean(chest.targetNodePaths?.length));
+      const nextSig = `chest|${isBakedInGlb ? 1 : 0}|${chest.gltfUrl ?? ''}`;
+      rebuildIfChanged(
+        `chest:${chest.id}`,
+        'chest',
+        chest.id,
+        () => this.createChestObjectForDef(chest, hasRealGlb, loadSeq, syncSeq),
+        nextSig,
+        (obj) => {
+          obj.position.set(chest.position.x, chest.position.y, chest.position.z);
+          obj.rotation.y = chest.rotY;
+          const s = chest.scale ?? { x: 1, y: 1, z: 1 };
+          obj.scale.set(s.x, s.y, s.z);
+        }
+      );
+    }
+
+    this.portalsList = [];
+    for (const portal of sceneDef.portals) {
+      const nextSig = `portal|${hasRealGlb ? 1 : 0}|${portal.radius}`;
+      rebuildIfChanged(
+        `portal:${portal.id}`,
+        'portal',
+        portal.id,
+        () => {
+          const mesh = hasRealGlb
+            ? this.createInteractProxyRing(0x22d3ee, Math.min(1.3, portal.radius * 0.45))
+            : createPortalMesh();
+          mesh.position.set(portal.position.x, portal.position.y, portal.position.z);
+          return { obj: mesh, sig: nextSig };
+        },
+        nextSig,
+        (obj) => {
+          obj.position.set(portal.position.x, portal.position.y, portal.position.z);
+        }
+      );
+      const pEnt = this.entityObjects.get(`portal:${portal.id}`);
+      if (pEnt && !hasRealGlb) {
+        this.portalsList.push({ id: portal.id, obj: pEnt.obj });
+      }
+    }
+
+    for (const trig of sceneDef.triggers) {
+      const nextSig = `trigger|${trig.radius}`;
+      rebuildIfChanged(
+        `trigger:${trig.id}`,
+        'trigger',
+        trig.id,
+        () => {
+          const mesh = createTriggerMarkerMesh(trig.radius);
+          mesh.position.set(trig.position.x, trig.position.y, trig.position.z);
+          mesh.visible = this.mode === 'editor';
+          return { obj: mesh, sig: nextSig };
+        },
+        nextSig,
+        (obj) => {
+          obj.position.set(trig.position.x, trig.position.y, trig.position.z);
+          obj.visible = this.mode === 'editor';
+        }
+      );
+    }
+
+    rebuildIfChanged(
+      'spawn:spawnPoint',
+      'spawn',
+      'spawnPoint',
+      () => {
+        const spawnMarker = createSpawnPointMarkerMesh();
+        spawnMarker.position.set(sceneDef.spawnPoint.x, sceneDef.spawnPoint.y, sceneDef.spawnPoint.z);
+        spawnMarker.rotation.y = sceneDef.spawnPoint.rotY;
+        spawnMarker.visible = this.mode === 'editor';
+        return { obj: spawnMarker, sig: 'spawn' };
+      },
+      'spawn',
+      (obj) => {
+        obj.position.set(sceneDef.spawnPoint.x, sceneDef.spawnPoint.y, sceneDef.spawnPoint.z);
+        obj.rotation.y = sceneDef.spawnPoint.rotY;
+        obj.visible = this.mode === 'editor';
+      }
+    );
+
+    this.pickableEntities = Array.from(this.entityObjects.values()).map((e) => e.obj);
+    this.interactProxyRings = [];
+    for (const ent of this.entityObjects.values()) {
+      ent.obj.traverse((c) => {
+        if (c.userData?.isInteractProxy && (c as THREE.Mesh).geometry?.type === 'RingGeometry') {
+          this.interactProxyRings.push(c as THREE.Mesh);
+        }
+      });
+    }
+
+    this.applyBakedEntityTransforms(sceneDef);
+    this.applySceneNodeOverrides(sceneDef);
+    this.applyEditorTerrainEdits(sceneDef.terrainEdits);
+    this.applyVisibilityFlags();
+    if (!this.editorTerrainPainting) {
+      this.rebuildDynamicNavCollisions(sceneDef);
+    }
+    if (this.mode === 'editor') {
+      this.editor.setSelectionTargets(
+        this.editorSelectedTargets,
+        this.entityObjects,
+        true,
+        (np) => this.resolveSceneNodeObject(np)
+      );
+      this.editor.updateSelectionBox();
+    }
+  }
+
+  public setEditorAllowSceneNodes(enabled: boolean): void {
+    this.allowSceneNodePicking = enabled;
+  }
+
+  public getSelectedEntityBounds(): {
+    width: number;
+    height: number;
+    depth: number;
+    maxDim: number;
+  } | null {
+    const obj = this.editor.getSelectedObject();
+    if (!obj) return null;
+    obj.updateWorldMatrix(true, true);
+    const box = new THREE.Box3().setFromObject(obj);
+    if (box.isEmpty()) return null;
+    const size = new THREE.Vector3();
+    box.getSize(size);
+    return {
+      width: Number(size.x.toFixed(2)),
+      height: Number(size.y.toFixed(2)),
+      depth: Number(size.z.toFixed(2)),
+      maxDim: Number(Math.max(size.x, size.y, size.z).toFixed(2)),
+    };
+  }
+
+  public getSceneNodeTransform(nodePath: string): {
+    position: { x: number; y: number; z: number };
+    rotation: { x: number; y: number; z: number };
+    scale: { x: number; y: number; z: number };
+    visible: boolean;
+  } | null {
+    const node = this.resolveSceneNodeObject(nodePath);
+    if (!node) return null;
+    return {
+      position: {
+        x: Number(node.position.x.toFixed(2)),
+        y: Number(node.position.y.toFixed(2)),
+        z: Number(node.position.z.toFixed(2)),
+      },
+      rotation: {
+        x: Number(node.rotation.x.toFixed(3)),
+        y: Number(node.rotation.y.toFixed(3)),
+        z: Number(node.rotation.z.toFixed(3)),
+      },
+      scale: {
+        x: Number(node.scale.x.toFixed(2)),
+        y: Number(node.scale.y.toFixed(2)),
+        z: Number(node.scale.z.toFixed(2)),
+      },
+      visible: node.visible,
+    };
+  }
+
+  public getSceneNodeWorldPosition(nodePath: string): { x: number; y: number; z: number } | null {
+    const node = this.resolveSceneNodeObject(nodePath);
+    if (!node) return null;
+    node.updateWorldMatrix(true, true);
+    const box = new THREE.Box3().setFromObject(node);
+    if (!box.isEmpty()) {
+      const c = new THREE.Vector3();
+      box.getCenter(c);
+      return {
+        x: Number(c.x.toFixed(2)),
+        y: Number(box.min.y.toFixed(2)),
+        z: Number(c.z.toFixed(2)),
+      };
+    }
+    const wp = new THREE.Vector3();
+    node.getWorldPosition(wp);
+    return {
+      x: Number(wp.x.toFixed(2)),
+      y: Number(wp.y.toFixed(2)),
+      z: Number(wp.z.toFixed(2)),
+    };
+  }
+
+  public getCurrentSceneAssetTemplates(): ScenePrefabTemplate[] {
+    if (!this.composedScene?.glbRoot || !this.currentSceneDef?.sceneGltfUrl) return [];
+    const glbRoot = this.composedScene.glbRoot;
+    const baseUrl = this.currentSceneDef.sceneGltfUrl;
+    const sceneLabel = this.currentSceneDef.name;
+    const map = new Map<string, ScenePrefabTemplate>();
+
+    const walk = (node: THREE.Object3D, parentFolder: string) => {
+      const name = node.name || '';
+      const lower = name.toLowerCase();
+      if (
+        !node.visible ||
+        lower === 'terrain' ||
+        lower.includes('terrainmesh') ||
+        lower === 'npc' ||
+        lower === 'fx' ||
+        lower === 'gaswalls' ||
+        node.userData?.isJyx2Outline ||
+        node.userData?.isJyx2GhostDepth ||
+        node.userData?.isJyx2Lightbeam ||
+        node.userData?.isShadowsOnly ||
+        node.userData?.jyx3EntityRef
+      ) {
+        return;
+      }
+      const hasOwnMesh = Boolean((node as THREE.Mesh).isMesh);
+      if (!hasOwnMesh && isStructuralFolderName(name)) {
+        for (const ch of node.children) walk(ch, name);
+        return;
+      }
+      const nodePath = node.userData?._jyx3NodePath as string | undefined;
+      if (!nodePath) {
+        for (const ch of node.children) walk(ch, name);
+        return;
+      }
+      let hasDescendantMesh = hasOwnMesh;
+      if (!hasDescendantMesh) {
+        node.traverse((c) => {
+          if ((c as THREE.Mesh).isMesh && !c.userData?.isJyx2Outline && !c.userData?.isJyx2GhostDepth && !c.userData?.isShadowsOnly) {
+            hasDescendantMesh = true;
+          }
+        });
+      }
+      if (!hasDescendantMesh) return;
+
+      const base = extractAssetBaseName(name) || name;
+      if (
+        /^(cube|plane|sphere|cylinder|box\d*|对象\d*)$/i.test(base) &&
+        !parentFolder.toLowerCase().startsWith('wall') &&
+        !parentFolder.toLowerCase().startsWith('ground')
+      ) {
+        return;
+      }
+
+      const key = `${parentFolder}::${base}`;
+      const existing = map.get(key);
+      if (existing) {
+        existing.count++;
+        return;
+      }
+      map.set(key, {
+        id: `scene_${this.currentSceneDef?.id ?? 'cur'}_${map.size}`,
+        name: formatJyx2AssetLabel(name, parentFolder),
+        rawName: base,
+        category: classifyJyx2AssetName(base, parentFolder),
+        gltfUrl: `${baseUrl}#node=${encodeURIComponent(nodePath)}`,
+        sourceScene: sceneLabel,
+        count: 1,
+      });
+    };
+
+    for (const rootChild of glbRoot.children) {
+      walk(rootChild, '');
+    }
+    return Array.from(map.values()).sort((a, b) => b.count - a.count);
+  }
+
+  public listCurrentSceneObjects(): SceneObjectSummary[] {
+    if (!this.composedScene?.glbRoot) return [];
+    const glbRoot = this.composedScene.glbRoot;
+    const out: SceneObjectSummary[] = [];
+    const walk = (node: THREE.Object3D, parentFolder: string) => {
+      const name = node.name || '';
+      const lower = name.toLowerCase();
+      if (
+        lower === 'terrain' ||
+        lower.includes('terrainmesh') ||
+        lower === 'npc' ||
+        lower === 'fx' ||
+        lower === 'gaswalls' ||
+        node.userData?.isJyx2Outline ||
+        node.userData?.isJyx2GhostDepth ||
+        node.userData?.isJyx2Lightbeam ||
+        node.userData?.isShadowsOnly ||
+        node.userData?.jyx3EntityRef
+      ) {
+        return;
+      }
+      const hasOwnMesh = Boolean((node as THREE.Mesh).isMesh);
+      if (!hasOwnMesh && isStructuralFolderName(name)) {
+        for (const ch of node.children) walk(ch, name);
+        return;
+      }
+      const nodePath = node.userData?._jyx3NodePath as string | undefined;
+      if (!nodePath) {
+        for (const ch of node.children) walk(ch, name);
+        return;
+      }
+      let hasMesh = hasOwnMesh;
+      if (!hasMesh) {
+        node.traverse((c) => {
+          if ((c as THREE.Mesh).isMesh && !c.userData?.isJyx2Outline && !c.userData?.isJyx2GhostDepth && !c.userData?.isShadowsOnly) {
+            hasMesh = true;
+          }
+        });
+      }
+      if (!hasMesh) return;
+      out.push({
+        nodePath,
+        name: formatJyx2AssetLabel(name, parentFolder),
+        category: classifyJyx2AssetName(name, parentFolder),
+        visible: node.visible,
+      });
+    };
+    for (const rootChild of glbRoot.children) {
+      walk(rootChild, '');
+    }
+    return out;
+  }
+
+  public getSceneHierarchyTree(): SceneGlbHierarchyNode[] {
+    if (!this.composedScene?.glbRoot) return [];
+    const glbRoot = this.composedScene.glbRoot;
+    const overrides = this.currentSceneDef?.sceneNodeOverrides ?? {};
+
+    const classifyNodeKind = (node: THREE.Object3D): SceneGlbNodeKind => {
+      const lower = (node.name || '').toLowerCase();
+      if (node.userData?.isNativeWater || /water|river|lake|pond/.test(lower)) return 'water';
+      if (lower === 'terrain' || lower.includes('terrainmesh')) return 'terrain';
+      if ((node as THREE.Light).isLight || /light/.test(lower)) return 'light';
+      if ((node as THREE.Mesh).isMesh) return 'mesh';
+      return 'group';
+    };
+
+    const buildNode = (node: THREE.Object3D, parentFolder: string, depth: number): SceneGlbHierarchyNode | null => {
+      if (
+        node.userData?.isJyx2Outline ||
+        node.userData?.isJyx2GhostDepth ||
+        node.userData?.isJyx2Lightbeam ||
+        node.userData?.isShadowsOnly
+      ) {
+        return null;
+      }
+      const rawName = node.name || node.type || 'Node';
+      const nodePath = (node.userData?._jyx3NodePath as string | undefined) ?? '';
+      const hasOwnMesh = Boolean((node as THREE.Mesh).isMesh);
+      const children: SceneGlbHierarchyNode[] = [];
+      let meshCount = hasOwnMesh ? 1 : 0;
+
+      if (depth < 14) {
+        for (const ch of node.children) {
+          const built = buildNode(ch, rawName, depth + 1);
+          if (built) {
+            children.push(built);
+            meshCount += built.meshCount;
+          }
+        }
+      }
+
+      // Prune empty non-mesh helper nodes with no path and no children
+      if (!nodePath && children.length === 0 && !hasOwnMesh) return null;
+      if (!hasOwnMesh && children.length === 0 && isStructuralFolderName(rawName)) return null;
+
+      const isFolder = !hasOwnMesh && (children.length > 0 || isStructuralFolderName(rawName));
+      const displayName = isFolder
+        ? rawName
+        : formatJyx2AssetLabel(rawName, parentFolder);
+      const entRef = node.userData?.jyx3EntityRef as
+        | { kind: 'npc' | 'chest' | 'portal'; id: string }
+        | undefined;
+
+      return {
+        nodePath: nodePath || rawName,
+        name: rawName,
+        displayName,
+        nodeKind: classifyNodeKind(node),
+        visible: node.visible,
+        overridden: Boolean(nodePath && overrides[nodePath]),
+        meshCount,
+        entityRef: entRef,
+        children,
+      };
+    };
+
+    const roots: SceneGlbHierarchyNode[] = [];
+    for (const ch of glbRoot.children) {
+      const built = buildNode(ch, '', 0);
+      if (built) roots.push(built);
+    }
+    return roots;
+  }
+
+  public hasSceneWater(): boolean {
+    if (!this.composedScene) return false;
+    let found = false;
+    this.composedScene.root.traverse((obj) => {
+      if (!found && obj.userData?.isNativeWater) found = true;
+    });
+    return found;
+  }
+
+  public setGizmoMode(mode: EditorGizmoMode): void {
+    this.editor.setGizmoMode(mode);
+    const dom = this.core.renderer.domElement;
+    if (this.mode === 'editor') {
+      dom.style.cursor = mode === 'hand' ? 'grab' : '';
+    }
+  }
+
+  public setGizmoSpace(space: EditorGizmoSpace): void {
+    this.editor.setGizmoSpace(space);
+  }
+
+  public setGridSnap(
+    enabled: boolean,
+    translateStep = 0.5,
+    rotateDegStep = 15,
+    scaleStep = 0.1
+  ): void {
+    this.editor.setGridSnap(enabled, translateStep, rotateDegStep, scaleStep);
+  }
+
+  public setEditorGridVisible(visible: boolean): void {
+    this.editor.setAlignmentGridVisible(visible, this.mode === 'editor');
+  }
+
+  public setEditorWireframeMode(mode: EditorShadingMode): void {
+    this.editorShadingMode = mode;
+    const applyRoot = (root: THREE.Object3D | null | undefined) => {
+      if (!root) return;
+      root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh || !mesh.material) return;
+        if (
+          mesh.userData?.isJyx2Outline ||
+          mesh.userData?.isJyx2GhostDepth ||
+          mesh.userData?.isJyx2Lightbeam
+        ) {
+          return;
+        }
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          const matWithWire = m as THREE.Material & { wireframe?: boolean };
+          if (typeof matWithWire.wireframe !== 'boolean') continue;
+          if (!this.origWireframeMap.has(m)) {
+            this.origWireframeMap.set(m, matWithWire.wireframe);
+          }
+          matWithWire.wireframe =
+            mode === 'wireframe' ? true : (this.origWireframeMap.get(m) ?? false);
+        }
+      });
+    };
+    applyRoot(this.composedScene?.root);
+    applyRoot(this.worldGroup);
+  }
+
+  public setEditorCameraView(preset: EditorCameraViewPreset): void {
+    this.cameraRig.setEditorCameraView(preset);
+    this.emitEditorCameraState(true);
+  }
+
+  public setEditorCameraFov(fov: number): void {
+    this.cameraRig.setEditorFov(fov);
+    this.emitEditorCameraState(true);
+  }
+
+  public setEditorFlySpeed(speed: number): void {
+    this.cameraRig.setEditorFlySpeed(speed);
+    this.emitEditorCameraState(true);
+  }
+
+  public getEditorCameraState(): EditorCameraState {
+    return this.cameraRig.getEditorCameraState();
+  }
+
+  private emitEditorCameraState(force = false): void {
+    if (this.mode !== 'editor' || !this.callbacks.onEditorCameraChange) return;
+    const st = this.cameraRig.getEditorCameraState();
+    const sig = `${st.yaw.toFixed(3)}|${st.pitch.toFixed(3)}|${st.fov.toFixed(1)}|${st.flySpeed.toFixed(1)}|${st.viewLabel}`;
+    if (!force && sig === this.lastEditorCamSig) return;
+    this.lastEditorCamSig = sig;
+    this.callbacks.onEditorCameraChange(st);
+  }
+
+  public raycastEditorClientPoint(
+    clientX: number,
+    clientY: number
+  ): { x: number; y: number; z: number } | null {
+    const dom = this.core.renderer.domElement;
+    const rect = dom.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    this.raycaster.setFromCamera(ndc, this.core.camera);
+    return this.editor.raycastPlacementPoint(
+      this.raycaster,
+      this.composedScene?.glbRoot ?? this.composedScene?.terrainMesh ?? null,
+      this.groundPlane
+    );
+  }
+
+  public updateEditorDropHover(
+    clientX: number,
+    clientY: number
+  ): { x: number; y: number; z: number } | null {
+    const dom = this.core.renderer.domElement;
+    const rect = dom.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    this.raycaster.setFromCamera(ndc, this.core.camera);
+    const pt = this.editor.raycastPlacementPoint(
+      this.raycaster,
+      this.composedScene?.glbRoot ?? this.composedScene?.terrainMesh ?? null,
+      this.groundPlane
+    );
+    if (pt) {
+      this.editor.setPlaceActive(true);
+      this.editor.updatePlacementHover(
+        this.raycaster,
+        this.composedScene?.glbRoot ?? this.composedScene?.terrainMesh ?? null,
+        this.groundPlane
+      );
+    }
+    return pt;
+  }
+
+  public clearEditorDropHover(restorePlaceActive = false): void {
+    this.editor.setPlaceActive(restorePlaceActive);
+  }
+
+  public focusSelection(): void {
+    this.editor.focusSelection(this.entityObjects, (np) => this.resolveSceneNodeObject(np));
+  }
+
+  public setEditorSelection(target: SelectedEditorTarget | null): void {
+    this.setEditorSelectionTargets(target ? [target] : []);
+  }
+
+  public setEditorSelectionTargets(targets: SelectedEditorTarget[]): void {
+    this.editorSelectedTargets = targets;
+    this.editorSelectedTarget = targets.length > 0 ? targets[targets.length - 1] : null;
+    this.editor.setSelectionTargets(
+      targets,
+      this.entityObjects,
+      this.mode === 'editor',
+      (np) => this.resolveSceneNodeObject(np)
+    );
+  }
+
+  public setEditorWalkablePaintMode(mode: EditorWalkablePaintMode, radius: number): void {
+    this.editor.setWalkablePaintMode(mode, radius, this.mode === 'editor');
+    if (mode !== 'off' && this.currentSceneDef) {
+      this.rebuildDynamicNavCollisions(this.currentSceneDef);
+    }
+  }
+
+  public setEditorTerrainBrush(mode: EditorTerrainBrushMode, radius: number): void {
+    this.editor.setTerrainBrushMode(mode, radius, this.mode === 'editor');
+  }
+
+  public applyEditorTerrainEdits(edits?: TerrainEditConfig | null): void {
+    this.player.setTerrainEdits(edits);
+    const mesh = this.composedScene?.terrainMesh;
+    if (!mesh) return;
+    applyTerrainEditsToMesh(mesh, edits);
+  }
+
+  public getEditorTerrainInfo(): { hasTerrain: boolean; bounds: TerrainBounds | null } {
+    const mesh = this.composedScene?.terrainMesh;
+    if (!mesh) return { hasTerrain: false, bounds: null };
+    return {
+      hasTerrain: true,
+      bounds: getTerrainWorldBounds(mesh),
+    };
+  }
+
+  public setEditorWalkableVisualOptions(showWalkable: boolean, showColliders: boolean): void {
+    this.editor.setWalkableVisualOptions(showWalkable, showColliders, this.mode === 'editor');
+    if ((showWalkable || showColliders) && this.currentSceneDef) {
+      this.rebuildDynamicNavCollisions(this.currentSceneDef);
+    }
+  }
+
+  public refreshEditorWalkableAndColliders(): {
+    obstacles: number;
+    openings: number;
+    manualCells: number;
+  } {
+    this.rebuildDynamicNavCollisions(this.currentSceneDef);
+    const nav = this.player.getNavMesh();
+    const manualCells = Object.keys(this.currentSceneDef?.walkableArea?.cells ?? {}).length;
+    return {
+      obstacles: nav?.getActiveObstacles().length ?? 0,
+      openings: nav?.getVacatedOpenings().length ?? 0,
+      manualCells,
+    };
+  }
+
+  public probeWalkableAt(x: number, z: number, refY?: number): { inside: boolean; y: number } {
+    const nav = this.player.getNavMesh();
+    if (!nav) return { inside: true, y: refY ?? 0 };
+    const hit = nav.sampleAt(x, z, refY);
+    return { inside: hit.inside, y: hit.y };
+  }
+
+  public getSceneNodeCurrentTransforms(
+    paths: string[],
+    worldDelta?: { x: number; y: number; z: number }
+  ): Record<
+    string,
+    {
+      position: { x: number; y: number; z: number };
+      nextPosition?: { x: number; y: number; z: number };
+      rotation: { x: number; y: number; z: number };
+      scale: { x: number; y: number; z: number };
+    }
+  > {
+    const out: Record<
+      string,
+      {
+        position: { x: number; y: number; z: number };
+        nextPosition?: { x: number; y: number; z: number };
+        rotation: { x: number; y: number; z: number };
+        scale: { x: number; y: number; z: number };
+      }
+    > = {};
+    for (const p of paths) {
+      const node = this.resolveSceneNodeObject(p);
+      const tr = this.getSceneNodeTransform(p);
+      if (!tr || !node) continue;
+      let nextPosition: { x: number; y: number; z: number } | undefined;
+      if (worldDelta) {
+        node.updateWorldMatrix(true, false);
+        const wp = new THREE.Vector3();
+        node.getWorldPosition(wp);
+        wp.x += worldDelta.x;
+        wp.y += worldDelta.y;
+        wp.z += worldDelta.z;
+        if (node.parent) {
+          node.parent.updateWorldMatrix(true, false);
+          node.parent.worldToLocal(wp);
+        }
+        nextPosition = {
+          x: Number(wp.x.toFixed(2)),
+          y: Number(wp.y.toFixed(2)),
+          z: Number(wp.z.toFixed(2)),
+        };
+      }
+      out[p] = {
+        position: tr.position,
+        nextPosition,
+        rotation: tr.rotation,
+        scale: tr.scale,
+      };
+    }
+    return out;
+  }
+
+  public setEditorPaintActive(active: boolean): void {
+    this.editor.setPaintActive(active, this.mode === 'editor');
+  }
+
+  public setEditorBattleGridVisible(visible: boolean): void {
+    this.editor.setBattleGridVisible(visible, this.mode === 'editor');
+  }
+
+  public focusEditorOnBattleGrid(): void {
+    this.editor.focusBattleGrid();
+  }
+
+  public setEditorPlaceActive(active: boolean): void {
+    this.editor.setPlaceActive(active);
+  }
+
+  public setEditorPlacePreviewColor(colorHex: number): void {
+    this.editor.setPlacePreviewColor(colorHex);
+  }
+
+  public setEditorPlacementGhost(spec: EditorPlacementGhostSpec | null): void {
+    this.editor.setPlacementGhost(spec);
+  }
+
+  public setEditorPlacementRotationY(rotY: number): void {
+    this.editor.setPlacementRotationY(rotY);
+  }
+
+  public rotateEditorPlacement(deltaRad: number): number {
+    return this.editor.rotatePlacementBy(deltaRad);
+  }
+
+  public getEditorPlacementRotationY(): number {
+    return this.editor.getPlacementRotationY();
+  }
+
+  public sampleGroundHeight(x: number, z: number): number {
+    const floor = this.composedScene?.glbRoot ?? this.composedScene?.terrainMesh ?? null;
+    if (floor) {
+      const downRay = new THREE.Raycaster(
+        new THREE.Vector3(x, (this.currentSceneDef?.spawnPoint.y ?? 0) + 60, z),
+        new THREE.Vector3(0, -1, 0)
+      );
+      const hits = downRay.intersectObject(floor, true);
+      if (hits.length > 0) {
+        return Number(hits[0].point.y.toFixed(2));
+      }
+    }
+    return Number((this.currentSceneDef?.spawnPoint.y ?? 0).toFixed(2));
+  }
+
+  public isEditorNavigating(): boolean {
+    return (
+      this.editorRmbDown ||
+      this.editorMmbDown ||
+      this.editorAltLmbDown ||
+      this.editorAltRmbDown ||
+      this.editorHandPanDown
+    );
+  }
+
+  public getEditorTargetPoint(): { x: number; y: number; z: number } {
+    const t = this.cameraRig.getEditorTarget();
+    const x = Number(t.x.toFixed(2));
+    const z = Number(t.z.toFixed(2));
+    const y = this.sampleGroundHeight(x, z);
+    return { x, y, z };
+  }
+
+  public rebuildEditorGrid(gridOverride?: BattleGridConfig | null): void {
+    this.editor.rebuildBattleGrid(this.currentSceneDef, gridOverride);
+  }
+
+  public setSceneNodeVisibility(path: string, visible: boolean): void {
+    const clean = path.replace(/^Level\//, '');
+    const node =
+      this.composedScene?.nodeByPath.get(path) ??
+      this.composedScene?.nodeByPath.get(`Level/${clean}`);
+    if (node) node.visible = visible;
+  }
+
+  // ===== INPUT & FRAME LOOP =====
+  private bindInputEvents(): void {
+    const dom = this.core.renderer.domElement;
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    dom.addEventListener('wheel', this.onWheel, { passive: false });
+    dom.addEventListener('pointerdown', this.onPointerDown);
+    dom.addEventListener('dblclick', this.onDoubleClick);
+    dom.addEventListener('contextmenu', this.onContextMenu);
+    window.addEventListener('pointermove', this.onPointerMove);
+    window.addEventListener('pointerup', this.onPointerUp);
+    window.addEventListener('pointercancel', this.onPointerCancel);
+    window.addEventListener('blur', this.onWindowBlur);
+    window.addEventListener(viewportTurn, this.onWindowBlur);
+  }
+
+  private releasePointerState(): void {
+    this.touchPoints.clear();
+    this.touchDrag = false;
+    const dom = this.core.renderer.domElement;
+    if (this.activeRmbPointerId !== null) {
+      try {
+        dom.releasePointerCapture?.(this.activeRmbPointerId);
+      } catch {
+        // Ignore if capture was already released
+      }
+      this.activeRmbPointerId = null;
+    }
+    if (this.activeEditorNavPointerId !== null) {
+      try {
+        dom.releasePointerCapture?.(this.activeEditorNavPointerId);
+      } catch {
+        // Ignore
+      }
+      this.activeEditorNavPointerId = null;
+    }
+    this.isLmbDown = false;
+    this.isRmbDown = false;
+    this.editorRmbDown = false;
+    this.editorRmbDrag = 0;
+    this.editorMmbDown = false;
+    this.editorAltLmbDown = false;
+    this.editorAltRmbDown = false;
+    this.editorHandPanDown = false;
+    this.editorFlyUsed = false;
+    this.editorWalkablePainting = false;
+    this.editorTerrainPainting = false;
+    if (this.editorMarqueeActive) {
+      this.callbacks.onEditorMarqueeChange?.(null);
+    }
+    this.editorMarqueeActive = false;
+    this.editorMarqueeStart = null;
+    dom.style.cursor = '';
+  }
+
+  private onPointerCancel = (e: PointerEvent) => {
+    if (e.pointerType === 'touch' && this.mode !== 'editor' && !this.touchPoints.has(e.pointerId)) return;
+    this.releasePointerState();
+  };
+
+  private onWindowBlur = () => {
+    this.releasePointerState();
+    this.rotateKeys.clear();
+    this.editorFlyKeys.clear();
+    this.player.clearInputs();
+  };
+
+  private onKeyDown = (e: KeyboardEvent) => {
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    const k = e.key.toLowerCase();
+    if (this.mode !== 'editor' && (this.inputBlocked || e.defaultPrevented)) return;
+    if (this.mode !== 'editor' && (k === '+' || k === '=' || k === '-')) {
+      this.cameraRig.zoom(this.mode === 'battle' ? 'battle' : 'explore', k === '-' ? 1 : -1);
+      return;
+    }
+    this.player.onKeyChange(k, true);
+    this.editorFlyKeys.add(k);
+    if (this.inputBlocked) return;
+    if (k === 'q' || k === 'e') {
+      this.rotateKeys.add(k);
+    }
+    if (this.mode === 'editor') {
+      if (k === 'f') this.focusSelection();
+    }
+  };
+
+  private onKeyUp = (e: KeyboardEvent) => {
+    const k = e.key.toLowerCase();
+    this.player.onKeyChange(k, false);
+    this.rotateKeys.delete(k);
+    this.editorFlyKeys.delete(k);
+  };
+
+  private onWheel = (e: WheelEvent) => {
+    if (this.inputBlocked) return;
+    if (this.mode === 'editor') {
+      e.preventDefault();
+      if (this.editorRmbDown) {
+        this.cameraRig.editorAdjustFlySpeed(e.deltaY);
+      } else {
+        this.cameraRig.editorZoom(e.deltaY);
+      }
+      return;
+    }
+    if (this.mode === 'explore' || this.mode === 'battle') {
+      this.cameraRig.zoom(this.mode, e.deltaY);
+    }
+  };
+
+  private onContextMenu = (e: MouseEvent) => {
+    if (this.mode === 'explore' || this.mode === 'battle' || this.mode === 'editor') {
+      e.preventDefault();
+    }
+  };
+
+  private onDoubleClick = (e: MouseEvent) => {
+    if (
+      this.mode !== 'editor' ||
+      this.inputBlocked ||
+      e.target !== this.core.renderer.domElement ||
+      this.editor.isPlaceActive() ||
+      this.editor.isTerrainBrushActive() ||
+      this.editor.isWalkablePaintActive() ||
+      this.editor.isPaintActive() ||
+      this.editor.isHandToolActive()
+    ) {
+      return;
+    }
+    if (this.editorSelectedTargets.length > 0) {
+      this.focusSelection();
+    }
+  };
+
+  private readonly touchPoints = new Map<number, { x: number; y: number; startX: number; startY: number }>();
+  private touchDrag = false;
+  private pinchPixels = 0;
+
+  private onPointerDown = (e: PointerEvent) => {
+    this.lastPointerPos = { x: e.clientX, y: e.clientY };
+    if (this.inputBlocked) return;
+
+    const dom = this.core.renderer.domElement;
+    if (e.pointerType === 'touch' && this.mode !== 'editor') {
+      this.touchPoints.set(e.pointerId, { x:e.clientX, y:e.clientY, startX:e.clientX, startY:e.clientY });
+      if (this.touchPoints.size === 1) {
+        this.touchDrag = false;
+        this.pinchPixels = 0;
+      } else {
+        this.touchDrag = true;
+      }
+      dom.setPointerCapture?.(e.pointerId);
+      return;
+    }
+    if (this.mode === 'editor' && e.target === dom) {
+      if (e.button === 2) {
+        if (e.altKey) {
+          this.editorAltRmbDown = true;
+        } else {
+          this.editorRmbDown = true;
+          this.editorRmbDrag = 0;
+          this.editorFlyUsed = false;
+        }
+        this.activeEditorNavPointerId = e.pointerId;
+        try {
+          dom.setPointerCapture?.(e.pointerId);
+        } catch {
+          // ignore
+        }
+        dom.style.cursor = 'grabbing';
+        return;
+      }
+      if (e.button === 1) {
+        e.preventDefault();
+        this.editorMmbDown = true;
+        this.activeEditorNavPointerId = e.pointerId;
+        try {
+          dom.setPointerCapture?.(e.pointerId);
+        } catch {
+          // ignore
+        }
+        dom.style.cursor = 'move';
+        return;
+      }
+      if (e.button === 0 && e.altKey && !this.editor.isGizmoActive()) {
+        this.editorAltLmbDown = true;
+        this.activeEditorNavPointerId = e.pointerId;
+        try {
+          dom.setPointerCapture?.(e.pointerId);
+        } catch {
+          // ignore
+        }
+        dom.style.cursor = 'grabbing';
+        return;
+      }
+      if (
+        e.button === 0 &&
+        this.editor.isHandToolActive() &&
+        !this.editor.isPlaceActive() &&
+        !this.editor.isWalkablePaintActive() &&
+        !this.editor.isTerrainBrushActive() &&
+        !this.editor.isPaintActive()
+      ) {
+        this.editorHandPanDown = true;
+        this.activeEditorNavPointerId = e.pointerId;
+        try {
+          dom.setPointerCapture?.(e.pointerId);
+        } catch {
+          // ignore
+        }
+        dom.style.cursor = 'grabbing';
+        return;
+      }
+    }
+
+    if (e.button === 2 && (this.mode === 'explore' || this.mode === 'battle') && e.target === dom) {
+      this.isRmbDown = true;
+      this.rmbDragDistance = 0;
+      this.rmbDownTime = performance.now();
+      this.activeRmbPointerId = e.pointerId;
+      try {
+        dom.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore environments without pointer capture
+      }
+      if (this.mode === 'battle' || this.cameraRig.canRotateExplore()) {
+        dom.style.cursor = 'grabbing';
+      }
+      if (this.mode === 'explore') {
+        this.lastHoldWalkTime = 0;
+        this.updatePointerNDC(e);
+      }
+    } else if (
+      e.button === 0 &&
+      (this.mode === 'explore' || this.mode === 'editor' || this.mode === 'battle') &&
+      e.target === dom
+    ) {
+      this.isLmbDown = true;
+      this.lmbDragDistance = 0;
+      this.lmbDownTime = performance.now();
+      this.lastHoldWalkTime = 0;
+      this.updatePointerNDC(e);
+      if (this.mode === 'editor' && !this.editor.isGizmoActive()) {
+        this.editor.resetGizmoInteraction();
+        if (this.editor.isWalkablePaintActive()) {
+          this.editorWalkablePainting = true;
+          this.callbacks.onEditorTransformStart?.();
+          this.raycaster.setFromCamera(this.pointer, this.core.camera);
+          const pt = this.editor.updateWalkableBrushHover(
+            this.raycaster,
+            this.composedScene?.terrainMesh ?? this.composedScene?.glbRoot ?? null,
+            this.groundPlane
+          );
+          if (pt) {
+            this.lastWalkablePaintAt = performance.now();
+            this.callbacks.onEditorPaintWalkable?.(pt);
+          }
+        } else if (this.editor.isTerrainBrushActive()) {
+          this.editorTerrainPainting = true;
+          this.callbacks.onEditorTransformStart?.();
+          this.raycaster.setFromCamera(this.pointer, this.core.camera);
+          const pt = this.editor.updateTerrainBrushHover(
+            this.raycaster,
+            this.composedScene?.terrainMesh ?? null,
+            this.groundPlane
+          );
+          if (pt) {
+            this.lastTerrainPaintAt = performance.now();
+            this.callbacks.onEditorPaintTerrain?.(pt, 'start');
+          }
+        } else if (this.editor.isPaintActive()) {
+          this.editorBattlePainting = true;
+          this.lastBattlePaintedKey = '';
+          this.callbacks.onEditorTransformStart?.();
+          this.raycaster.setFromCamera(this.pointer, this.core.camera);
+          const coord = this.editor.pickBattleGridCell(this.raycaster);
+          if (coord) {
+            this.lastBattlePaintedKey = `${coord.col},${coord.row}`;
+            this.callbacks.onEditorPaintCell?.(coord);
+          }
+        } else if (
+          !this.editor.isPlaceActive() &&
+          !this.editor.isPaintActive() &&
+          !this.editor.isTerrainBrushActive()
+        ) {
+          const rect = dom.getBoundingClientRect();
+          this.editorMarqueeStart = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+          this.editorMarqueeActive = false;
+        }
+      }
+    }
+  };
+
+  private onPointerMove = (e: PointerEvent) => {
+    if (e.pointerType === 'touch' && this.mode !== 'editor') {
+      // Only contacts that began on this canvas can pan or pinch. The HUD owns its own contacts.
+      const point = this.touchPoints.get(e.pointerId);
+      if (!point || this.inputBlocked) return;
+      const {x:dx,y:dy} = gameDelta(e.clientX - point.x,e.clientY - point.y);
+      if (Math.hypot(e.clientX - point.startX, e.clientY - point.startY) > 8) this.touchDrag = true;
+      if (this.touchDrag && (this.mode === 'battle' || this.mode === 'explore')) {
+        const other = Array.from(this.touchPoints.values()).find(p => p !== point);
+        if (other) {
+          this.pinchPixels += Math.hypot(point.x - other.x, point.y - other.y) -
+            Math.hypot(e.clientX - other.x, e.clientY - other.y);
+          if (Math.abs(this.pinchPixels) >= 18) {
+            this.cameraRig.zoom(this.mode, this.pinchPixels);
+            this.pinchPixels %= 18;
+          }
+          if (this.mode === 'battle') this.cameraRig.orbitDrag('battle', dx / 2, dy / 2);
+        } else if (this.mode === 'battle') {
+          const scale = 15 / Math.max(this.core.renderer.domElement.clientHeight, 1);
+          this.cameraRig.panBattle(-dx * scale, -dy * scale);
+        } else if (this.cameraRig.canRotateExplore()) {
+          this.cameraRig.orbitDrag('explore', dx, dy);
+          if (this.cameraRig.isFollowMode()) this.player.rotateFacingBy(-dx * FOLLOW_ORBIT_YAW_SENSITIVITY);
+        }
+      }
+      point.x = e.clientX;
+      point.y = e.clientY;
+      return;
+    }
+    const {x:dx,y:dy} = gameDelta(e.clientX - this.lastPointerPos.x,e.clientY - this.lastPointerPos.y);
+    const stepDist = Math.hypot(dx, dy);
+    if (this.isRmbDown) this.rmbDragDistance += stepDist;
+    if (this.editorRmbDown) this.editorRmbDrag += stepDist;
+    if (this.isLmbDown) this.lmbDragDistance += stepDist;
+    this.lastPointerPos = { x: e.clientX, y: e.clientY };
+    if (this.isLmbDown || this.isRmbDown) this.updatePointerNDC(e);
+
+    if (this.inputBlocked) {
+      this.releasePointerState();
+      return;
+    }
+
+    if (this.mode === 'editor') {
+      if (this.editorRmbDown) {
+        this.cameraRig.editorLookDrag(dx, dy);
+        return;
+      }
+      if (this.editorAltRmbDown) {
+        this.cameraRig.editorZoom(dy * 4);
+        return;
+      }
+      if (this.editorMmbDown || this.editorHandPanDown) {
+        this.cameraRig.editorPanDrag(dx, dy);
+        return;
+      }
+      if (this.editorAltLmbDown) {
+        this.cameraRig.editorOrbitDrag(dx, dy);
+        return;
+      }
+      if (
+        this.editor.isWalkablePaintActive() &&
+        (e.target === this.core.renderer.domElement || this.editorWalkablePainting)
+      ) {
+        this.updatePointerNDC(e);
+        this.raycaster.setFromCamera(this.pointer, this.core.camera);
+        const pt = this.editor.updateWalkableBrushHover(
+          this.raycaster,
+          this.composedScene?.terrainMesh ?? this.composedScene?.glbRoot ?? null,
+          this.groundPlane
+        );
+        if (this.editorWalkablePainting && pt) {
+          const now = performance.now();
+          if (now - this.lastWalkablePaintAt >= 32) {
+            this.lastWalkablePaintAt = now;
+            this.callbacks.onEditorPaintWalkable?.(pt);
+          }
+        }
+        return;
+      }
+      if (
+        this.editor.isTerrainBrushActive() &&
+        (e.target === this.core.renderer.domElement || this.editorTerrainPainting)
+      ) {
+        this.updatePointerNDC(e);
+        this.raycaster.setFromCamera(this.pointer, this.core.camera);
+        const pt = this.editor.updateTerrainBrushHover(
+          this.raycaster,
+          this.composedScene?.terrainMesh ?? null,
+          this.groundPlane
+        );
+        if (this.editorTerrainPainting && pt) {
+          const now = performance.now();
+          if (now - this.lastTerrainPaintAt >= 32) {
+            this.lastTerrainPaintAt = now;
+            this.callbacks.onEditorPaintTerrain?.(pt, 'move');
+          }
+        }
+        return;
+      }
+      if (this.editorBattlePainting && this.editor.isPaintActive()) {
+        this.updatePointerNDC(e);
+        this.raycaster.setFromCamera(this.pointer, this.core.camera);
+        const coord = this.editor.pickBattleGridCell(this.raycaster);
+        if (coord) {
+          const key = `${coord.col},${coord.row}`;
+          if (key !== this.lastBattlePaintedKey) {
+            this.lastBattlePaintedKey = key;
+            this.callbacks.onEditorPaintCell?.(coord);
+          }
+        }
+        return;
+      }
+      if (this.editor.isPlaceActive() && e.target === this.core.renderer.domElement) {
+        this.updatePointerNDC(e);
+        this.raycaster.setFromCamera(this.pointer, this.core.camera);
+        this.editor.updatePlacementHover(
+          this.raycaster,
+          this.composedScene?.glbRoot ?? this.composedScene?.terrainMesh ?? null,
+          this.groundPlane
+        );
+        return;
+      }
+      if (
+        this.editorMarqueeStart &&
+        this.isLmbDown &&
+        !this.editor.isDragging() &&
+        !this.editor.isGizmoActive()
+      ) {
+        const rect = this.core.renderer.domElement.getBoundingClientRect();
+        const cx = e.clientX - rect.left;
+        const cy = e.clientY - rect.top;
+        if (
+          this.editorMarqueeActive ||
+          Math.hypot(cx - this.editorMarqueeStart.x, cy - this.editorMarqueeStart.y) > 6
+        ) {
+          this.editorMarqueeActive = true;
+          this.callbacks.onEditorMarqueeChange?.({
+            x1: this.editorMarqueeStart.x,
+            y1: this.editorMarqueeStart.y,
+            x2: cx,
+            y2: cy,
+          });
+        }
+      }
+      return;
+    }
+
+    if (this.mode === 'explore') {
+      // BigMap NEVER rotates camera; regular scenes rotate immediately via RMB drag
+      if (this.isRmbDown && this.cameraRig.canRotateExplore()) {
+        this.cameraRig.orbitDrag('explore', dx, dy, true);
+        if (this.cameraRig.isFollowMode()) {
+          this.player.rotateFacingBy(-dx * FOLLOW_ORBIT_YAW_SENSITIVITY);
+        }
+      }
+      return;
+    }
+
+    if (this.isRmbDown && this.mode === 'battle') {
+      this.cameraRig.orbitDrag('battle', dx, dy, true);
+      return;
+    }
+
+    if (this.mode === 'battle' && e.target === this.core.renderer.domElement) {
+      const now = performance.now();
+      if (now - this.hoverCooldown > 40) {
+        this.hoverCooldown = now;
+        this.updatePointerNDC(e);
+        this.raycaster.setFromCamera(this.pointer, this.core.camera);
+        this.callbacks.onBattleCellHover?.(this.battleStage.pickBattleCell(this.raycaster, true));
+      }
+    }
+  };
+
+  private onPointerUp = (e: PointerEvent) => {
+    const dom = this.core.renderer.domElement;
+    if (e.pointerType === 'touch' && this.mode !== 'editor') {
+      const point = this.touchPoints.get(e.pointerId);
+      this.touchPoints.delete(e.pointerId);
+      if (!point || this.touchDrag || this.inputBlocked || e.target !== dom ||
+        Math.hypot(e.clientX-point.startX, e.clientY-point.startY) > 8) return;
+      // Route only a clean single tap through the existing world/battle hit tests.
+      this.isLmbDown = true;
+      this.lmbDragDistance = 0;
+      this.lmbDownTime = performance.now();
+    }
+
+    if (this.mode === 'editor') {
+      if (this.activeEditorNavPointerId !== null && (e.button === 2 || e.button === 1 || e.button === 0)) {
+        try {
+          dom.releasePointerCapture?.(this.activeEditorNavPointerId);
+        } catch {
+          // ignore
+        }
+        this.activeEditorNavPointerId = null;
+      }
+      if (e.button === 2) {
+        const wasEditorClick = this.editorRmbDown && this.editorRmbDrag <= 6 && !this.editorFlyUsed;
+        this.editorRmbDown = false;
+        this.editorAltRmbDown = false;
+        this.editorRmbDrag = 0;
+        this.editorFlyUsed = false;
+        dom.style.cursor = this.editor.isHandToolActive() ? 'grab' : '';
+        if (!this.inputBlocked && wasEditorClick) {
+          if (this.editor.isPlaceActive()) {
+            this.callbacks.onEditorCancelPlace?.();
+          } else {
+            const worldPos = this.raycastEditorClientPoint(e.clientX, e.clientY);
+            this.callbacks.onEditorContextMenu?.({
+              clientX: e.clientX,
+              clientY: e.clientY,
+              worldPos,
+            });
+          }
+        }
+        return;
+      }
+      if (e.button === 1 && this.editorMmbDown) {
+        this.editorMmbDown = false;
+        dom.style.cursor = this.editor.isHandToolActive() ? 'grab' : '';
+        return;
+      }
+      if (e.button === 0 && this.editorAltLmbDown) {
+        this.editorAltLmbDown = false;
+        dom.style.cursor = this.editor.isHandToolActive() ? 'grab' : '';
+        return;
+      }
+      if (e.button === 0 && this.editorHandPanDown) {
+        this.editorHandPanDown = false;
+        dom.style.cursor = 'grab';
+        return;
+      }
+    }
+
+    if (e.button === 2) {
+      const wasClick = this.isRmbDown && this.rmbDragDistance <= 6;
+      const wasHoldWalk = performance.now() - this.rmbDownTime >= 240;
+      if (this.activeRmbPointerId !== null) {
+        try {
+          dom.releasePointerCapture?.(this.activeRmbPointerId);
+        } catch {
+          // Ignore
+        }
+        this.activeRmbPointerId = null;
+      }
+      this.isRmbDown = false;
+      dom.style.cursor = '';
+      if (this.inputBlocked) return;
+      if (this.mode === 'battle') {
+        if (wasClick) this.callbacks.onBattleRightClick?.();
+        return;
+      }
+      if (
+        this.mode === 'explore' &&
+        wasClick &&
+        !wasHoldWalk &&
+        e.target === dom
+      ) {
+        // Non-drag RMB click walks on ground (while RMB drag orbits camera)
+        this.updatePointerNDC(e);
+        const pt = this.raycastGroundUnderPointer();
+        if (pt) this.player.navigateTo(pt, true);
+      }
+      return;
+    }
+
+    const lmbDrag = this.lmbDragDistance;
+    const lmbDuration = performance.now() - this.lmbDownTime;
+    const wasHoldWalk = lmbDuration >= 240;
+    const wasLmbDown = this.isLmbDown;
+    this.isLmbDown = false;
+
+    if (this.inputBlocked) return;
+    if (e.button !== 0 || !wasLmbDown) return;
+
+    if (this.mode === 'editor') {
+      if (this.editorBattlePainting) {
+        this.editorBattlePainting = false;
+        this.lastBattlePaintedKey = '';
+        this.callbacks.onEditorTransformEnd?.();
+        return;
+      }
+      if (this.editorWalkablePainting) {
+        this.editorWalkablePainting = false;
+        this.callbacks.onEditorTransformEnd?.();
+        return;
+      }
+      if (this.editorTerrainPainting) {
+        this.editorTerrainPainting = false;
+        this.callbacks.onEditorTransformEnd?.();
+        if (this.currentSceneDef) {
+          this.rebuildDynamicNavCollisions(this.currentSceneDef);
+        }
+        return;
+      }
+      if (this.editorMarqueeActive && this.editorMarqueeStart) {
+        const rectDom = dom.getBoundingClientRect();
+        const cx = Math.max(0, Math.min(rectDom.width, e.clientX - rectDom.left));
+        const cy = Math.max(0, Math.min(rectDom.height, e.clientY - rectDom.top));
+        const marqueeRect = {
+          x1: this.editorMarqueeStart.x,
+          y1: this.editorMarqueeStart.y,
+          x2: cx,
+          y2: cy,
+        };
+        this.editorMarqueeStart = null;
+        this.editorMarqueeActive = false;
+        this.callbacks.onEditorMarqueeChange?.(null);
+        const hits = this.editor.collectTargetsInScreenRect(
+          marqueeRect,
+          rectDom.width,
+          rectDom.height,
+          this.entityObjects,
+          {
+            glbRoot: this.composedScene?.glbRoot ?? null,
+            allowSceneNodePicking: this.allowSceneNodePicking,
+          }
+        );
+        this.callbacks.onEditorSelectMany?.(hits, {
+          additive: e.shiftKey || e.ctrlKey || e.metaKey,
+        });
+        return;
+      }
+      this.editorMarqueeStart = null;
+      this.editorMarqueeActive = false;
+    }
+
+    if (e.target !== dom) return;
+    if (this.editor.isDragging() || (this.mode === 'editor' && this.editor.consumeGizmoInteraction())) return;
+
+    this.updatePointerNDC(e);
+    this.raycaster.setFromCamera(this.pointer, this.core.camera);
+
+    if (this.mode === 'editor') {
+      if (lmbDrag > 6) return;
+      this.editor.handlePointerClick(
+        this.raycaster,
+        this.pickableEntities,
+        this.composedScene?.glbRoot ?? this.composedScene?.terrainMesh ?? null,
+        this.groundPlane,
+        {
+          glbRoot: this.composedScene?.glbRoot ?? null,
+          allowSceneNodePicking: this.allowSceneNodePicking,
+          additive: e.shiftKey || e.ctrlKey || e.metaKey,
+        }
+      );
+      return;
+    }
+
+    if (this.mode === 'battle') {
+      if (lmbDrag > 24) return;
+      const picked = this.battleStage.pickBattleCell(this.raycaster, false);
+      if (picked) {
+        this.callbacks.onBattleCellClick?.(picked, e.pointerType);
+      }
+      return;
+    }
+
+    if (wasHoldWalk || (lmbDrag > 10 && this.cameraRig.isFollowMode())) return;
+
+    // Explore mode click: tap near interactable OR walk smoothly onto clicked point
+    const visiblePickables = this.pickableEntities.filter((o) => {
+      if (!o.visible) return false;
+      const k = o.userData?.entityKind as 'npc' | 'chest' | 'portal' | 'prop' | 'trigger' | undefined;
+      const eid = o.userData?.entityId as string | undefined;
+      if (!k || !eid || (k !== 'npc' && k !== 'chest' && k !== 'portal')) return false;
+      return this.isEntityCurrentlyInteractable(k, eid);
+    });
+    let entityHits = this.raycaster.intersectObjects(visiblePickables, true);
+    let hitRef: { kind: 'npc' | 'chest' | 'portal'; id: string } | null = null;
+    if (entityHits.length > 0) {
+      let cur: THREE.Object3D | null = entityHits[0].object;
+      while (cur && !cur.userData?.entityKind) cur = cur.parent;
+      if (cur?.userData?.entityKind && cur.userData.entityKind !== 'trigger') {
+        hitRef = {
+          kind: cur.userData.entityKind as 'npc' | 'chest' | 'portal',
+          id: cur.userData.entityId as string,
+        };
+      }
+    } else if (this.composedScene?.glbRoot) {
+      entityHits = this.raycaster.intersectObject(this.composedScene.glbRoot, true);
+      for (const h of entityHits) {
+        if (!h.object.visible || h.object.userData?.isJyx2Outline || h.object.userData?.isJyx2GhostDepth || h.object.userData?.isShadowsOnly) continue;
+        let cur: THREE.Object3D | null = h.object;
+        while (cur && !cur.userData?.jyx3EntityRef) cur = cur.parent;
+        if (cur?.userData?.jyx3EntityRef) {
+          hitRef = cur.userData.jyx3EntityRef as { kind: 'npc' | 'chest' | 'portal'; id: string };
+        }
+        break;
+      }
+    }
+
+    if (hitRef) {
+      const { kind, id } = hitRef;
+      const ent = this.entityObjects.get(`${kind}:${id}`);
+      if (ent && this.isEntityCurrentlyInteractable(kind, id)) {
+        const dist = Math.hypot(
+          this.player.pos.x - ent.obj.position.x,
+          this.player.pos.z - ent.obj.position.z
+        );
+        const occluded = this.isOccludedByWall(
+          ent.obj.position.x,
+          ent.obj.position.y,
+          ent.obj.position.z,
+          `${kind}:${id}`,
+          ent.obj
+        );
+        if (dist < 3.0 && !occluded) {
+          if (kind !== 'chest') {
+            this.player.stopMovement();
+          }
+          this.player.lookAtPoint(ent.obj.position);
+          this.callbacks.onInteractClick?.({ kind, id });
+        } else {
+          const targetPos = ent.obj.position.clone();
+          this.player.navigateToWithCallback(
+            targetPos,
+            () => {
+              this.player.lookAtPoint(targetPos);
+              this.callbacks.onInteractClick?.({ kind, id });
+            },
+            1.95
+          );
+        }
+        return;
+      }
+    }
+
+    const pt = this.raycastGroundUnderPointer();
+    if (pt) this.player.navigateTo(pt, true);
+  };
+
+  private raycastGroundUnderPointer(): THREE.Vector3 | null {
+    this.raycaster.setFromCamera(this.pointer, this.core.camera);
+    const floorTarget = this.composedScene?.root ?? this.composedScene?.glbRoot ?? this.composedScene?.terrainMesh;
+    if (floorTarget) {
+      const hits = this.raycaster.intersectObject(floorTarget, true);
+      if (this.currentSceneDef?.isWorldMap) {
+        const ground = hits.find(hit => hit.object === this.composedScene?.terrainMesh);
+        const entrance = ground && worldCaveTarget(ground);
+        if (entrance) return entrance;
+      }
+      for (const hit of hits) {
+        const obj = hit.object as THREE.Mesh;
+        if (
+          !obj.visible ||
+          obj.userData?.isJyx2Outline ||
+          obj.userData?.isJyx2Lightbeam ||
+          obj.userData?.isJyx2GhostDepth ||
+          obj.userData?.isShadowsOnly
+        ) {
+          continue;
+        }
+        const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+        if (mat && mat.transparent && !mat.depthWrite) continue;
+        return hit.point.clone();
+      }
+      if (hits.length > 0) return hits[0].point.clone();
+    }
+    const groundPt = new THREE.Vector3();
+    return this.raycaster.ray.intersectPlane(this.groundPlane, groundPt) ? groundPt : null;
+  }
+
+  private updatePointerNDC(e: PointerEvent): void {
+    const rect = this.core.renderer.domElement.getBoundingClientRect();
+    const { x, y } = canvasFraction(rect, e.clientX, e.clientY);
+    this.pointer.x = x * 2 - 1;
+    this.pointer.y = 1 - y * 2;
+  }
+
+  private startLoop(): void {
+    const tick = () => {
+      if (this.disposed) return;
+      this.rafId = requestAnimationFrame(tick);
+      const nowMs = performance.now();
+      const rawFrameMs = this.lastFrameTimeMs > 0 ? nowMs - this.lastFrameTimeMs : 16.6;
+      this.lastFrameTimeMs = nowMs;
+      this.core.recordFrameTime(rawFrameMs);
+      const dt = Math.min(0.05, this.core.clock.getDelta());
+      const elapsed = this.core.clock.elapsedTime;
+
+      this.env.update(dt, elapsed);
+      for (const p of this.portalsList) {
+        if (p.obj.children[0]) p.obj.children[0].rotation.z = elapsed * 0.9;
+      }
+      if (this.composedScene && this.mode !== 'battle') {
+        if (this.composedScene.sceneMixer) {
+          this.composedScene.sceneMixer.update(dt);
+        }
+        this.composedScene.waterSystem.update(
+          elapsed,
+          this.env.getSunDirection(),
+          this.env.getSkyColor()
+        );
+        if (this.mode === 'explore') {
+          this.occlusionCheckCooldown -= dt;
+          const camPos = this.core.camera.position;
+          const moved =
+            camPos.distanceToSquared(this.lastOcclusionCamPos) > 0.0016 ||
+            this.player.pos.distanceToSquared(this.lastOcclusionActorPos) > 0.0016;
+          if (moved || this.occlusionCheckCooldown <= 0) {
+            this.lastOcclusionCamPos.copy(camPos);
+            this.lastOcclusionActorPos.copy(this.player.pos);
+            this.occlusionCheckCooldown = 0.12;
+            const occluders: THREE.Object3D[] = [this.composedScene.root];
+            for (const [k, entry] of this.entityObjects) {
+              if (k.startsWith('prop:') && entry.obj.visible) {
+                occluders.push(entry.obj);
+              }
+            }
+            this.actorOccluded = checkActorOccludedFromCamera(
+              camPos,
+              this.player.pos,
+              occluders
+            );
+          }
+          this.composedScene.matAnims.update(elapsed, this.env.getWindStrength(), this.player.pos, {
+            occluded: this.actorOccluded,
+            dt,
+          });
+          this.actorCutoutTarget.copy(this.composedScene.matAnims.viewTarget);
+          this.actorCutoutWeight.value = this.composedScene.matAnims.cutoutWeight.value;
+        } else {
+          this.composedScene.matAnims.update(elapsed, this.env.getWindStrength(), undefined);
+          this.actorCutoutTarget.y = -999;
+          this.actorCutoutWeight.value = 0;
+        }
+      }
+      if (this.activeChestAnims.length > 0) {
+        const remaining: typeof this.activeChestAnims = [];
+        for (const anim of this.activeChestAnims) {
+          anim.elapsed += dt;
+          applyChestClipAtTime(anim.node, anim.clip, anim.elapsed);
+          if (anim.elapsed >= anim.clip.duration) {
+            if (anim.hideOnEnd) {
+              for (const n of anim.allNodes ?? [anim.node]) {
+                this.setNodeVisible(n, false);
+              }
+              if (anim.entityObj) anim.entityObj.visible = false;
+            }
+            if (anim.cmdId !== undefined) this.callbacks.onCutsceneDone?.(anim.cmdId);
+          } else {
+            remaining.push(anim);
+          }
+        }
+        this.activeChestAnims = remaining;
+      }
+      for (const h of this.npcHandles) h.update(dt);
+      for (const [obj, rig] of this.figures) {
+        if (!obj.parent) this.figures.delete(obj);
+        else if (obj.visible) poseFigure(rig, elapsed + obj.id, dt, 0);
+      }
+
+      if (this.mode === 'explore' && this.currentSceneDef) {
+        // Keyboard Q/E smooth horizontal scene camera rotation (regular scenes only, never BigMap)
+        if (!this.inputBlocked && this.cameraRig.canRotateExplore()) {
+          if (this.rotateKeys.has('q')) {
+            this.cameraRig.orbitDrag('explore', -500 * dt, 0, true);
+            if (this.cameraRig.isFollowMode()) {
+              this.player.rotateFacingBy(500 * dt * FOLLOW_ORBIT_YAW_SENSITIVITY);
+            }
+          }
+          if (this.rotateKeys.has('e')) {
+            this.cameraRig.orbitDrag('explore', 500 * dt, 0, true);
+            if (this.cameraRig.isFollowMode()) {
+              this.player.rotateFacingBy(-500 * dt * FOLLOW_ORBIT_YAW_SENSITIVITY);
+            }
+          }
+        }
+        // Hold LMB (or RMB on locked BigMap) continuous walking toward cursor
+        if (
+          !this.inputBlocked &&
+          (this.isLmbDown || (this.isRmbDown && this.cameraRig.isWorldMapLocked()))
+        ) {
+          const now = performance.now();
+          const downAt = this.isLmbDown ? this.lmbDownTime : this.rmbDownTime;
+          if (now - downAt > 55 && now - this.lastHoldWalkTime > 110) {
+            this.lastHoldWalkTime = now;
+            const pt = this.raycastGroundUnderPointer();
+            if (pt) this.player.navigateTo(pt, false);
+          }
+        }
+        const isScriptedWalking = this.inputBlocked && this.player.hasScriptedAutoWalk();
+        const res =
+          this.inputBlocked && !isScriptedWalking
+            ? { moved: false }
+            : this.player.update(dt, elapsed, this.currentSceneDef, this.cameraRig.yaw, this.inputBlocked);
+
+        // Sync WorldMap PlayerBoat & SecretNav regions
+        if (this.currentSceneDef.isWorldMap) {
+          if (this.onBoat && this.boatNode) {
+            this.boatNode.position.set(this.player.pos.x, this.boatInitialTransform?.y ?? this.player.pos.y, this.player.pos.z);
+            this.boatNode.rotation.y = this.player.rotY;
+            const movedDist = Math.hypot(
+              this.player.pos.x - this.lastEmittedBoat.x,
+              this.player.pos.z - this.lastEmittedBoat.z
+            );
+            if (!Number.isFinite(movedDist) || movedDist > 0.35 || !this.lastEmittedBoat.onBoat) {
+              this.emitBoatStateNow();
+            }
+          } else if (this.composedScene?.meta?.secretNavs?.length) {
+            for (const sn of this.composedScene.meta.secretNavs) {
+              const d = Math.hypot(this.player.pos.x - sn.x, this.player.pos.z - sn.z);
+              if (d <= sn.radius) {
+                const wantMask = sn.isEnterSecret ? NAV_AREA_SECRET : NAV_AREA_NORMAL;
+                if (this.player.getAreaMask() !== wantMask) {
+                  this.player.setAreaMask(wantMask);
+                }
+              }
+            }
+          }
+        }
+        if (this.inputBlocked) {
+          if (!isScriptedWalking) this.player.gltfHandleUpdateOnly(dt);
+        }
+        this.story.update(dt, this.core.camera);
+        this.cameraRig.updateExplore(dt, this.player.pos, this.player.rotY);
+        this.env.followFocusPoint(this.player.pos);
+        if (res.moved) {
+          this.callbacks.onPlayerMove?.({
+            x: this.player.pos.x,
+            y: this.player.pos.y,
+            z: this.player.pos.z,
+            rotY: this.player.rotY,
+          });
+        }
+        if (this.highlightedOutlineTargets.length > 0) {
+          const wave = 0.5 + 0.5 * Math.sin(elapsed * 5.2);
+          for (const item of this.highlightedOutlineTargets) {
+            const ndc = item.baseNdc * (0.9 + 0.2 * wave);
+            item.mat.userData._targetOutlineNDC = ndc;
+            const uNdc = item.mat.userData._uOutlineNDC as { value: number } | undefined;
+            if (uNdc) uNdc.value = ndc;
+            item.mat.color.setRGB(1.0, 0.12 + 0.14 * wave, 0.08 + 0.08 * wave);
+          }
+        }
+        this.nearCooldown += dt;
+        if (!this.inputBlocked && this.nearCooldown > 0.08) {
+          this.nearCooldown = 0;
+          this.checkProximity();
+        }
+      } else if (this.mode === 'battle') {
+        if (!this.inputBlocked) {
+          if (this.rotateKeys.has('q')) {
+            this.cameraRig.orbitDrag('battle', -dt * 520, 0);
+          }
+          if (this.rotateKeys.has('e')) {
+            this.cameraRig.orbitDrag('battle', dt * 520, 0);
+          }
+          const axes = this.player.getMoveAxes();
+          if (Math.abs(axes.x) > 0.05 || Math.abs(axes.z) > 0.05) {
+            this.cameraRig.panBattle(axes.x * dt * 16, axes.z * dt * 16);
+          }
+        }
+        this.battleStage.update(dt, elapsed, this.env.getSunDirection(), this.env.getSkyColor(), this.env.getWindStrength());
+        this.cameraRig.updateBattle(dt);
+        this.env.followFocusPoint(this.cameraRig.battleViewCenter);
+      } else if (this.mode === 'editor') {
+        if (this.editorRmbDown && !this.inputBlocked) {
+          const forward =
+            (this.editorFlyKeys.has('w') || this.editorFlyKeys.has('arrowup') ? 1 : 0) -
+            (this.editorFlyKeys.has('s') || this.editorFlyKeys.has('arrowdown') ? 1 : 0);
+          const right =
+            (this.editorFlyKeys.has('d') || this.editorFlyKeys.has('arrowright') ? 1 : 0) -
+            (this.editorFlyKeys.has('a') || this.editorFlyKeys.has('arrowleft') ? 1 : 0);
+          const up =
+            (this.editorFlyKeys.has('e') ? 1 : 0) - (this.editorFlyKeys.has('q') ? 1 : 0);
+          if (forward !== 0 || right !== 0 || up !== 0) {
+            this.editorFlyUsed = true;
+            this.cameraRig.editorFlyStep(dt, {
+              forward,
+              right,
+              up,
+              fast: this.editorFlyKeys.has('shift'),
+            });
+          }
+        }
+        this.env.followFocusPoint(this.cameraRig.orbitControls.target);
+        this.editor.updateSelectionBox();
+        this.emitEditorCameraState(false);
+      }
+
+      this.post.render();
+
+      if (this.mode === 'battle') {
+        this.emitScreenLabels();
+      } else {
+        this.labelCooldown += dt;
+        if (this.labelCooldown > 0.05) {
+          this.labelCooldown = 0;
+          this.emitScreenLabels();
+        }
+      }
+    };
+    tick();
+  }
+
+  private resolveTargetNodes(paths: string[], refPos?: { x: number; z: number }): THREE.Object3D[] {
+    if (!this.composedScene || paths.length === 0) return [];
+    const result: THREE.Object3D[] = [];
+    const box = new THREE.Box3();
+    const center = new THREE.Vector3();
+
+    for (const p of paths) {
+      const candidates =
+        this.composedScene.findNodesByUnityPath?.(p) ??
+        this.composedScene.nodesByPath?.get(p);
+      if (!candidates || candidates.length === 0) {
+        const single = this.composedScene.nodeByPath.get(p);
+        if (single) result.push(single);
+        continue;
+      }
+      if (candidates.length === 1 || !refPos) {
+        if (candidates.length === 1) result.push(candidates[0]);
+        else result.push(...candidates);
+        continue;
+      }
+
+      let best = candidates[0];
+      let bestDistSq = Infinity;
+      for (const c of candidates) {
+        c.updateWorldMatrix(true, true);
+        box.setFromObject(c);
+        if (!box.isEmpty()) {
+          box.getCenter(center);
+        } else {
+          c.getWorldPosition(center);
+        }
+        const dx = center.x - refPos.x;
+        const dz = center.z - refPos.z;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < bestDistSq) {
+          bestDistSq = distSq;
+          best = c;
+        }
+      }
+      result.push(best);
+    }
+    return result;
+  }
+
+  private clearTargetHighlight(): void {
+    for (const fn of this.highlightedRestore) fn();
+    this.highlightedRestore = [];
+    this.highlightedOutlineTargets = [];
+    this.highlightedKey = null;
+  }
+
+  private applyTargetHighlight(key: string | null): void {
+    if (this.highlightedKey === key) return;
+    this.clearTargetHighlight();
+    if (!key) return;
+    this.highlightedKey = key;
+
+    const ent = this.entityObjects.get(key);
+    const paths = this.entityTargetPaths.get(key);
+    const roots =
+      paths && this.composedScene ? this.resolveTargetNodes(paths, ent?.obj.position) : [];
+    if (ent && roots.length === 0) roots.push(ent.obj);
+
+    const seenMeshes = new Set<THREE.Mesh>();
+    for (const root of roots) {
+      root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (
+          !mesh.isMesh ||
+          !mesh.visible ||
+          mesh.userData?.isJyx2Outline ||
+          mesh.userData?.isJyx2GhostDepth ||
+          mesh.userData?.isInteractProxy ||
+          seenMeshes.has(mesh)
+        ) {
+          return;
+        }
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        if (!mats.some((m) => m && m.visible)) return;
+        seenMeshes.add(mesh);
+
+        const existingOutline = mesh.userData?._jyx2OutlineMesh as THREE.Mesh | undefined;
+        if (existingOutline && existingOutline.material instanceof THREE.MeshBasicMaterial) {
+          const outMat = existingOutline.material;
+          const prevColor = outMat.color.clone();
+          const prevTone = outMat.toneMapped;
+          const prevVisible = existingOutline.visible;
+          const prevNdc = Number(
+            outMat.userData._targetOutlineNDC ?? outMat.userData._baseOutlineNDC ?? 0.002
+          );
+          const hlNdc = Math.max(prevNdc * 2.6, 0.0048);
+
+          existingOutline.visible = true;
+          outMat.userData.interacting = true;
+          outMat.visible = true;
+          outMat.color.setHex(0xff2418);
+          outMat.toneMapped = false;
+          outMat.userData._targetOutlineNDC = hlNdc;
+          const uNdc = outMat.userData._uOutlineNDC as { value: number } | undefined;
+          if (uNdc) uNdc.value = hlNdc;
+
+          this.highlightedOutlineTargets.push({ mat: outMat, baseNdc: hlNdc });
+          this.highlightedRestore.push(() => {
+            existingOutline.visible = mesh.visible ? prevVisible : false;
+            outMat.userData.interacting = false;
+            applyOutlineQuality(outMat, this.core.getQuality());
+            outMat.color.copy(prevColor);
+            outMat.toneMapped = prevTone;
+            outMat.userData._targetOutlineNDC = prevNdc;
+            const uRestore = outMat.userData._uOutlineNDC as { value: number } | undefined;
+            if (uRestore) uRestore.value = prevNdc;
+          });
+        } else if (mesh.parent && mesh.geometry) {
+          const skinned = mesh as THREE.SkinnedMesh;
+          const isSkinned = Boolean(skinned.isSkinnedMesh && skinned.skeleton);
+          const tmpMat = createOutlineMaterial('#ff2418', 0.0048);
+          tmpMat.toneMapped = false;
+          const tmpOut = isSkinned
+            ? new THREE.SkinnedMesh(mesh.geometry, tmpMat)
+            : new THREE.Mesh(mesh.geometry, tmpMat);
+          if (isSkinned && tmpOut instanceof THREE.SkinnedMesh) {
+            tmpOut.bind(skinned.skeleton, skinned.bindMatrix);
+          }
+          tmpOut.name = `${mesh.name}_HighlightOutline`;
+          tmpOut.position.copy(mesh.position);
+          tmpOut.rotation.copy(mesh.rotation);
+          tmpOut.scale.copy(mesh.scale);
+          tmpOut.castShadow = false;
+          tmpOut.receiveShadow = false;
+          tmpOut.userData = { isJyx2Outline: true, isTempHighlightOutline: true };
+          mesh.parent.add(tmpOut);
+
+          this.highlightedOutlineTargets.push({ mat: tmpMat, baseNdc: 0.0048 });
+          this.highlightedRestore.push(() => {
+            tmpOut.parent?.remove(tmpOut);
+            tmpMat.dispose();
+          });
+        }
+      });
+    }
+  }
+
+  private isOccludedByWall(
+    tx: number,
+    ty: number,
+    tz: number,
+    targetKey: string,
+    targetEntryObj: THREE.Object3D
+  ): boolean {
+    if (!this.composedScene?.glbRoot) return false;
+    const origin = new THREE.Vector3(this.player.pos.x, this.player.pos.y + 0.9, this.player.pos.z);
+    const goal = new THREE.Vector3(tx, ty + 0.9, tz);
+    const diff = goal.clone().sub(origin);
+    const dist = diff.length();
+    if (dist < 0.75) return false;
+
+    const paths = this.entityTargetPaths.get(targetKey);
+    const ownNodes =
+      paths && this.composedScene
+        ? new Set(this.resolveTargetNodes(paths, targetEntryObj.position))
+        : new Set<THREE.Object3D>([targetEntryObj]);
+
+    const belongsToTarget = (obj: THREE.Object3D): boolean => {
+      let cur: THREE.Object3D | null = obj;
+      while (cur) {
+        if (ownNodes.has(cur)) return true;
+        cur = cur.parent;
+      }
+      return false;
+    };
+
+    const ray = new THREE.Raycaster(origin, diff.normalize(), 0.2, dist - 0.35);
+    const hits = ray.intersectObject(this.composedScene.glbRoot, true);
+    for (const h of hits) {
+      const m = h.object as THREE.Mesh;
+      if (!m.visible || m.userData?.isJyx2Outline || m.userData?.isJyx2GhostDepth || m.userData?.isJyx2Lightbeam || m.userData?.isShadowsOnly) continue;
+      if (belongsToTarget(m)) continue;
+      if (h.face && h.face.normal.y > 0.72) continue;
+      const mat = m.material as THREE.Material | undefined;
+      if (mat && mat.transparent && mat.opacity < 0.85) continue;
+      return true;
+    }
+    return false;
+  }
+
+  private checkProximity(): void {
+    if (!this.currentSceneDef) return;
+    const forward = this.player.getForwardDir();
+    const isInConeOrClose = (tx: number, tz: number) => {
+      const dx = tx - this.player.pos.x;
+      const dz = tz - this.player.pos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= 1.45) return true;
+      const dot = (dx * forward.x + dz * forward.z) / Math.max(0.001, dist);
+      // 150-degree front cone (cos 75 deg ≈ 0.258) matching Jyx2Player.CanSee
+      return dot >= 0.25;
+    };
+
+    // WorldMap boat prompt check
+    if (this.currentSceneDef.isWorldMap && this.boatNode) {
+      let nextPrompt: BoatPromptInfo | null = null;
+      if (!this.onBoat) {
+        const bp = new THREE.Vector3();
+        this.boatNode.getWorldPosition(bp);
+        if (Math.hypot(bp.x - this.player.pos.x, bp.z - this.player.pos.z) <= 3.5) {
+          nextPrompt = { mode: 'board', label: '上船' };
+        }
+      } else {
+        const nav = this.player.getNavMesh();
+        const shore = nav?.samplePosition(this.player.pos, 2.5, NAV_AREA_NORMAL);
+        const minShoreY = (this.boatInitialTransform?.y ?? 4.85) + 0.08;
+        if (shore && shore.y >= Math.max(4.95, minShoreY)) {
+          nextPrompt = { mode: 'disembark', label: '上岸' };
+        }
+      }
+      const key = nextPrompt ? `${nextPrompt.mode}:${nextPrompt.label}` : '';
+      if (key !== this.lastBoatPromptKey) {
+        this.lastBoatPromptKey = key;
+        this.callbacks.onBoatPrompt?.(nextPrompt);
+      }
+    } else if (this.lastBoatPromptKey) {
+      this.lastBoatPromptKey = '';
+      this.callbacks.onBoatPrompt?.(null);
+    }
+
+    let closest: {
+      kind: 'npc' | 'chest' | 'portal';
+      id: string;
+      label: string;
+      hasInteractive?: boolean;
+      hasUseItem?: boolean;
+      dist: number;
+    } | null = null;
+
+    for (const npc of this.currentSceneDef.npcs) {
+      const entry = this.entityObjects.get(`npc:${npc.id}`);
+      if (!entry || !entry.obj.visible) continue;
+
+      const ov =
+        npc.eventIndex !== undefined
+          ? this.eventOverrides[`${this.currentSceneDef.id}:${npc.eventIndex}`]
+          : undefined;
+      const effEnter = ov?.enterEventId ?? npc.enterEventId;
+      if (this.isValidEventId(effEnter)) continue;
+      const effInteractive = ov?.interactiveEventId ?? npc.eventId;
+      const effUseItem = ov?.useItemEventId ?? npc.useItemEventId;
+      const hasInteractive =
+        npc.eventIndex === undefined ? true : this.isValidEventId(effInteractive);
+      const hasUseItem = this.isValidEventId(effUseItem);
+      // For imported jyx2 events, skip placeholder objects with no active events
+      if (npc.eventIndex !== undefined && !hasInteractive && !hasUseItem) continue;
+
+      const dist = Math.hypot(
+        this.player.pos.x - entry.obj.position.x,
+        this.player.pos.z - entry.obj.position.z
+      );
+      const maxRange = Math.max(2.3, Math.min(3.2, npc.interactRadius));
+      if (
+        dist <= maxRange &&
+        isInConeOrClose(entry.obj.position.x, entry.obj.position.z) &&
+        (!closest || dist < closest.dist) &&
+        !this.isOccludedByWall(
+          entry.obj.position.x,
+          entry.obj.position.y,
+          entry.obj.position.z,
+          `npc:${npc.id}`,
+          entry.obj
+        )
+      ) {
+        const ch = this.characterCatalog.get(npc.characterId);
+        closest = {
+          kind: 'npc',
+          id: npc.id,
+          label: `${npc.displayName ?? ch?.name ?? npc.characterId}`,
+          hasInteractive,
+          hasUseItem,
+          dist,
+        };
+      }
+    }
+
+    for (const chest of this.currentSceneDef.chests) {
+      if (
+        this.openedChests.has(chest.id) ||
+        (chest.chestId && this.openedChestIds.has(chest.chestId))
+      ) {
+        continue;
+      }
+      const entry = this.entityObjects.get(`chest:${chest.id}`);
+      if (!entry || !entry.obj.visible) continue;
+      const ov =
+        chest.eventIndex !== undefined
+          ? this.eventOverrides[`${this.currentSceneDef.id}:${chest.eventIndex}`]
+          : undefined;
+      const effInteractive = ov?.interactiveEventId ?? chest.eventId;
+      const effUseItem = ov?.useItemEventId ?? chest.useItemEventId;
+      const hasInteractive =
+        chest.eventIndex === undefined ? true : this.isValidEventId(effInteractive);
+      const hasUseItem = this.isValidEventId(effUseItem);
+      if (chest.eventIndex !== undefined && !hasInteractive && !hasUseItem) continue;
+
+      const dist = Math.hypot(
+        this.player.pos.x - entry.obj.position.x,
+        this.player.pos.z - entry.obj.position.z
+      );
+      if (
+        dist <= 2.3 &&
+        isInConeOrClose(entry.obj.position.x, entry.obj.position.z) &&
+        (!closest || dist < closest.dist) &&
+        !this.isOccludedByWall(
+          entry.obj.position.x,
+          entry.obj.position.y,
+          entry.obj.position.z,
+          `chest:${chest.id}`,
+          entry.obj
+        )
+      ) {
+        closest = {
+          kind: 'chest',
+          id: chest.id,
+          label: chest.name,
+          hasInteractive,
+          hasUseItem,
+          dist,
+        };
+      }
+    }
+
+    for (const portal of this.currentSceneDef.portals) {
+      const entry = this.entityObjects.get(`portal:${portal.id}`);
+      if (!entry || !entry.obj.visible) continue;
+      const dist = Math.hypot(
+        this.player.pos.x - entry.obj.position.x,
+        this.player.pos.z - entry.obj.position.z
+      );
+      // Include hero capsule overlap (+0.55m) to match Unity CharacterController vs Leave BoxCollider
+      if (dist <= portal.radius + 0.55 && (!closest || dist < closest.dist)) {
+        closest = { kind: 'portal', id: portal.id, label: portal.label, hasInteractive: true, dist };
+      }
+    }
+
+    const highlightKey =
+      closest &&
+      (closest.kind === 'npc' ||
+        closest.kind === 'chest' ||
+        (closest.kind === 'portal' && this.entityTargetPaths.has(`portal:${closest.id}`)))
+        ? `${closest.kind}:${closest.id}`
+        : null;
+    this.applyTargetHighlight(highlightKey);
+
+    this.callbacks.onNearInteractable?.(
+      closest
+        ? {
+            kind: closest.kind,
+            id: closest.id,
+            label: closest.label,
+            hasInteractive: closest.hasInteractive,
+            hasUseItem: closest.hasUseItem,
+          }
+        : null
+    );
+
+    // Don't start GLB scene triggers until the 3D scene GLB finishes composing
+    this.checkEnterTriggers(false);
+  }
+
+  private checkEnterTriggers(initialCheck: boolean): void {
+    if (!this.currentSceneDef || this.inputBlocked) return;
+    if (this.currentSceneDef.sceneGltfUrl && !this.composedScene) return;
+
+    let firedOne = false;
+    for (const trig of this.currentSceneDef.triggers) {
+      let activeAuto = trig.autoTrigger;
+      if (trig.eventIndex !== undefined) {
+        const ov = this.eventOverrides[`${this.currentSceneDef.id}:${trig.eventIndex}`];
+        if (ov?.enterEventId === '-1' || ov?.enterEventId === 'lua:-1') continue;
+        if (ov?.enterEventId && ov.enterEventId !== '-1') activeAuto = true;
+      }
+      if (!activeAuto) continue;
+      if (trig.once && this.triggeredOnce.has(trig.id)) continue;
+
+      const dist = Math.hypot(
+        this.player.pos.x - trig.position.x,
+        this.player.pos.z - trig.position.z
+      );
+      if (dist <= trig.radius) {
+        if (!firedOne && (!this.insideTriggerIds.has(trig.id) || initialCheck)) {
+          const accepted = this.callbacks.onTriggerEnter?.(trig.id);
+          if (accepted !== false) {
+            this.insideTriggerIds.add(trig.id);
+            if (trig.once) this.triggeredOnce.add(trig.id);
+            firedOne = true;
+          }
+        }
+      } else if (dist > trig.radius + 0.45) {
+        this.insideTriggerIds.delete(trig.id);
+      }
+    }
+
+    // Dynamic enterEventId activated via ModifyEvent on NPC/object events
+    if (!firedOne) {
+      for (const npc of this.currentSceneDef.npcs) {
+        if (npc.eventIndex === undefined) continue;
+        const ent = this.entityObjects.get(`npc:${npc.id}`);
+        if (ent && !ent.obj.visible) continue;
+        const ov = this.eventOverrides[`${this.currentSceneDef.id}:${npc.eventIndex}`];
+        const effEnter = ov?.enterEventId ?? npc.enterEventId;
+        if (!this.isValidEventId(effEnter)) continue;
+        const enterKey = `npc_enter:${npc.id}`;
+        const dist = Math.hypot(
+          this.player.pos.x - npc.position.x,
+          this.player.pos.z - npc.position.z
+        );
+        const rad = Math.max(1.5, npc.interactRadius);
+        if (dist <= rad) {
+          if (!this.insideTriggerIds.has(enterKey) || initialCheck) {
+            const accepted = this.callbacks.onTriggerEnter?.(enterKey);
+            if (accepted !== false) {
+              this.insideTriggerIds.add(enterKey);
+              break;
+            }
+          }
+        } else if (dist > rad + 0.45) {
+          this.insideTriggerIds.delete(enterKey);
+        }
+      }
+    }
+  }
+
+  private emitScreenLabels(): void {
+    if (!this.callbacks.onScreenLabels || !this.currentSceneDef) return;
+    const w = this.core.container.clientWidth;
+    const h = this.core.container.clientHeight;
+    if (w <= 0 || h <= 0) return;
+
+    const proj = (pos: THREE.Vector3) => {
+      const v = pos.clone().project(this.core.camera);
+      if (v.z < -1 || v.z > 1) return null;
+      return { x: Math.round((v.x * 0.5 + 0.5) * w), y: Math.round((-v.y * 0.5 + 0.5) * h) };
+    };
+
+    let labels: ScreenLabelItem[] = [];
+    if (this.mode === 'editor') {
+      for (const npc of this.currentSceneDef.npcs) {
+        const entry = this.entityObjects.get(`npc:${npc.id}`);
+        if (!entry || !entry.obj.visible) continue;
+        const sc = proj(entry.obj.position.clone().add(new THREE.Vector3(0, 2.25, 0)));
+        if (!sc) continue;
+        const ch = this.characterCatalog.get(npc.characterId);
+        labels.push({
+          id: `npc:${npc.id}`,
+          x: sc.x,
+          y: sc.y,
+          title: npc.displayName ?? ch?.name ?? npc.characterId,
+          kind: 'npc',
+        });
+      }
+      for (const chest of this.currentSceneDef.chests) {
+        const entry = this.entityObjects.get(`chest:${chest.id}`);
+        if (!entry || !entry.obj.visible) continue;
+        const sc = proj(entry.obj.position.clone().add(new THREE.Vector3(0, 1.35, 0)));
+        if (!sc) continue;
+        labels.push({
+          id: `chest:${chest.id}`,
+          x: sc.x,
+          y: sc.y,
+          title: chest.name,
+          kind: 'chest',
+        });
+      }
+      for (const portal of this.currentSceneDef.portals) {
+        const entry = this.entityObjects.get(`portal:${portal.id}`);
+        if (!entry) continue;
+        const sc = proj(entry.obj.position.clone().add(new THREE.Vector3(0, 1.9, 0)));
+        if (!sc) continue;
+        labels.push({
+          id: `portal:${portal.id}`,
+          x: sc.x,
+          y: sc.y,
+          title: portal.targetSceneId === '70' || portal.label === '小虾米居' ? `${this.playerName}居` : portal.label,
+          kind: 'portal',
+        });
+      }
+      for (const trig of this.currentSceneDef.triggers) {
+        const entry = this.entityObjects.get(`trigger:${trig.id}`);
+        if (!entry || !entry.obj.visible) continue;
+        const sc = proj(entry.obj.position.clone().add(new THREE.Vector3(0, 1.1, 0)));
+        if (!sc) continue;
+        labels.push({
+          id: `trigger:${trig.id}`,
+          x: sc.x,
+          y: sc.y,
+          title: trig.name,
+          kind: 'trigger',
+        });
+      }
+      const spawnEntry = this.entityObjects.get('spawn:spawnPoint');
+      if (spawnEntry && spawnEntry.obj.visible) {
+        const sc = proj(spawnEntry.obj.position.clone().add(new THREE.Vector3(0, 2.0, 0)));
+        if (sc) {
+          labels.push({
+            id: 'spawn:spawnPoint',
+            x: sc.x,
+            y: sc.y,
+            title: '出生点',
+            kind: 'spawn',
+          });
+        }
+      }
+      let emittedProps = 0;
+      for (const prop of this.currentSceneDef.props) {
+        const isSel =
+          this.editorSelectedTarget?.kind === 'prop' && this.editorSelectedTarget.id === prop.id;
+        if (!isSel && !prop.gltfUrl && emittedProps >= 60) continue;
+        const entry = this.entityObjects.get(`prop:${prop.id}`);
+        if (!entry || !entry.obj.visible) continue;
+        const sc = proj(entry.obj.position.clone().add(new THREE.Vector3(0, 1.8, 0)));
+        if (!sc) continue;
+        emittedProps++;
+        labels.push({
+          id: `prop:${prop.id}`,
+          x: sc.x,
+          y: sc.y,
+          title: prop.name || prop.kind,
+          kind: 'prop',
+        });
+      }
+    } else if (this.mode === 'battle') {
+      labels = this.battleStage.collectUnitLabels(proj);
+    }
+
+    if (labels.length === 0 && this.lastEmittedLabelCount === 0) return;
+    this.lastEmittedLabelCount = labels.length;
+    this.callbacks.onScreenLabels(labels);
+  }
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+
+    const dom = this.core.renderer.domElement;
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    dom.removeEventListener('wheel', this.onWheel);
+    dom.removeEventListener('pointerdown', this.onPointerDown);
+    dom.removeEventListener('dblclick', this.onDoubleClick);
+    dom.removeEventListener('contextmenu', this.onContextMenu);
+    window.removeEventListener('pointermove', this.onPointerMove);
+    window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('pointercancel', this.onPointerCancel);
+    window.removeEventListener('blur', this.onWindowBlur);
+    window.removeEventListener(viewportTurn, this.onWindowBlur);
+
+    this.clearWorld();
+    this.battleStage.syncBattle(null, undefined, this.characterCatalog);
+    this.editor.dispose();
+    this.cameraRig.dispose();
+    this.env.dispose();
+    this.post.dispose();
+    this.core.dispose();
+  }
+}
+
+function applyChestClipAtTime(root: THREE.Object3D, clip: ChestClipData, rawTime: number): void {
+  const times = clip.times;
+  if (!times || times.length === 0) return;
+  const clamped = Math.max(0, Math.min(clip.duration || times[times.length - 1], rawTime));
+  let idx0 = 0;
+  let idx1 = times.length - 1;
+  let alpha = 0;
+  if (clamped >= times[times.length - 1]) {
+    idx0 = times.length - 1;
+    idx1 = times.length - 1;
+    alpha = 0;
+  } else {
+    for (let i = 0; i < times.length - 1; i++) {
+      if (clamped >= times[i] && clamped <= times[i + 1]) {
+        idx0 = i;
+        idx1 = i + 1;
+        const span = times[i + 1] - times[i];
+        alpha = span > 1e-5 ? (clamped - times[i]) / span : 0;
+        break;
+      }
+    }
+  }
+
+  for (const track of clip.tracks) {
+    let target = root.getObjectByName(track.childName);
+    if (!target) {
+      root.traverse((obj) => {
+        if (!target && (obj.name === track.childName || obj.name.startsWith(track.childName))) {
+          target = obj;
+        }
+      });
+    }
+    if (!target) continue;
+
+    if (track.positions.length > idx0) {
+      const p0 = track.positions[idx0];
+      const p1 = track.positions[Math.min(idx1, track.positions.length - 1)];
+      target.position.set(
+        THREE.MathUtils.lerp(p0[0], p1[0], alpha),
+        THREE.MathUtils.lerp(p0[1], p1[1], alpha),
+        THREE.MathUtils.lerp(p0[2], p1[2], alpha)
+      );
+    }
+    if (track.rotations.length > idx0) {
+      const r0 = track.rotations[idx0];
+      const r1 = track.rotations[Math.min(idx1, track.rotations.length - 1)];
+      const q0 = new THREE.Quaternion(r0[0], r0[1], r0[2], r0[3]);
+      const q1 = new THREE.Quaternion(r1[0], r1[1], r1[2], r1[3]);
+      target.quaternion.copy(q0).slerp(q1, alpha);
+    }
+    target.updateMatrixWorld(true);
+  }
+}
+
+function mapJyx2AnimToClip(name: string): CharacterClipKey {
+  if (name.includes('晕') || name.includes('倒') || name.includes('faint')) return 'faint';
+  if (name.includes('躺') || name.includes('醒来')) return 'laying';
+  if (name.includes('站起') || name.includes('苏醒')) return 'stand_up';
+  if (name.includes('四处观察')) return 'look_around';
+  if (name.includes('迷惑')) return 'maze_look';
+  if (name.includes('转身')) return 'turn_around';
+  if (name.includes('拔')) return 'pull_sword';
+  if (name.includes('剑')) return 'sword_attack';
+  if (name.includes('攻') || name.includes('打') || name.includes('掌')) return 'attack';
+  if (name.includes('走') || name.includes('walk')) return 'walk';
+  if (name.includes('跑') || name.includes('run')) return 'run';
+  if (name.includes('死') || name.includes('die')) return 'die';
+  if (name.includes('喝')) return 'drink';
+  if (name.includes('寻') || name.includes('挖')) return 'search';
+  return 'idle';
+}

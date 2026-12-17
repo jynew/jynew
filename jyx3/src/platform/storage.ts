@@ -1,0 +1,566 @@
+import type { ModPackage } from '../core/schema/modSchema';
+import type { GameSaveData } from '../core/schema/saveSchema';
+import {
+  makeScopedSaveStorageKey,
+  normalizeScopedSavesRecord,
+} from '../core/save/saveIsolation';
+import type {
+  ModCloneOrigin,
+  ModSourceConfig,
+  ModStorePrefs,
+} from '../core/store/modSourceSchema';
+
+const LS_MODS_KEY = 'jyx3_custom_mods_v1';
+const LS_SAVES_KEY = 'jyx3_game_saves_v1';
+const LS_SOURCES_KEY = 'jyx3_mod_sources_v1';
+const LS_STORE_PREFS_KEY = 'jyx3_store_prefs_v1';
+const LS_RECENT_PROJECT_PATHS_KEY = 'jyx3_recent_project_paths_v1';
+const LS_HIDDEN_PROJECT_PATHS_KEY = 'jyx3_hidden_project_paths_v1';
+
+const IDB_NAME = 'jyx3_workspace_db_v1';
+const IDB_VERSION = 2;
+const STORE_CUSTOM_MODS = 'custom_mods';
+const STORE_FS_HANDLES = 'fs_handles';
+const STORE_PROJECT_META = 'project_meta';
+const STORE_MOD_ASSETS = 'mod_assets';
+
+export interface StoredModAssetBlob {
+  key: string;
+  modId: string;
+  relPath: string;
+  mimeType: string;
+  buffer: ArrayBuffer;
+  updatedAt: string;
+}
+
+export interface StoredProjectMeta {
+  modId: string;
+  clonedFrom?: ModCloneOrigin;
+  updatedAt: string;
+}
+
+let dbPromise: Promise<IDBDatabase | null> | null = null;
+let migratedLsMods = false;
+
+function hasIndexedDb(): boolean {
+  return typeof window !== 'undefined' && typeof window.indexedDB !== 'undefined';
+}
+
+function openWorkspaceDb(): Promise<IDBDatabase | null> {
+  if (!hasIndexedDb()) return Promise.resolve(null);
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise((resolve) => {
+    try {
+      const req = window.indexedDB.open(IDB_NAME, IDB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(STORE_CUSTOM_MODS)) {
+          db.createObjectStore(STORE_CUSTOM_MODS);
+        }
+        if (!db.objectStoreNames.contains(STORE_FS_HANDLES)) {
+          db.createObjectStore(STORE_FS_HANDLES);
+        }
+        if (!db.objectStoreNames.contains(STORE_PROJECT_META)) {
+          db.createObjectStore(STORE_PROJECT_META);
+        }
+        if (!db.objectStoreNames.contains(STORE_MOD_ASSETS)) {
+          db.createObjectStore(STORE_MOD_ASSETS);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return dbPromise;
+}
+
+async function idbGetAll<T>(storeName: string): Promise<T[]> {
+  const db = await openWorkspaceDb();
+  if (!db) return [];
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(storeName, 'readonly');
+      const store = tx.objectStore(storeName);
+      const req = store.getAll();
+      req.onsuccess = () => resolve((req.result as T[]) ?? []);
+      req.onerror = () => resolve([]);
+    } catch {
+      resolve([]);
+    }
+  });
+}
+
+async function idbGet<T>(storeName: string, key: string): Promise<T | undefined> {
+  const db = await openWorkspaceDb();
+  if (!db) return undefined;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(storeName, 'readonly');
+      const store = tx.objectStore(storeName);
+      const req = store.get(key);
+      req.onsuccess = () => resolve(req.result as T | undefined);
+      req.onerror = () => resolve(undefined);
+    } catch {
+      resolve(undefined);
+    }
+  });
+}
+
+async function idbPut<T>(storeName: string, key: string, value: T): Promise<boolean> {
+  const db = await openWorkspaceDb();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(storeName, 'readwrite');
+      const store = tx.objectStore(storeName);
+      const req = store.put(value, key);
+      req.onsuccess = () => resolve(true);
+      req.onerror = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+async function idbDelete(storeName: string, key: string): Promise<boolean> {
+  const db = await openWorkspaceDb();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(storeName, 'readwrite');
+      const store = tx.objectStore(storeName);
+      const req = store.delete(key);
+      req.onsuccess = () => resolve(true);
+      req.onerror = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+export interface ModSummary {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  description: string;
+  updatedAt: string;
+}
+
+export interface SaveSlotSummary {
+  slotId: string;
+  label: string;
+  modId: string;
+  modName: string;
+  sceneName: string;
+  savedAt: string;
+}
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<T>(cmd, args);
+}
+
+function readLocalRecord<T>(key: string): Record<string, T> {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return {};
+    return JSON.parse(raw) as Record<string, T>;
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalRecord<T>(key: string, data: Record<string, T>): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  window.localStorage.setItem(key, JSON.stringify(data));
+}
+
+export async function getPlatformRuntimeLabel(): Promise<string> {
+  if (isTauriRuntime()) {
+    try {
+      const info = await tauriInvoke<{ os: string; arch: string }>('get_platform_info');
+      return `Tauri v2 (${info.os} / ${info.arch})`;
+    } catch {
+      return 'Tauri v2 Native';
+    }
+  }
+  return 'Web Browser';
+}
+
+export async function listStoredMods(): Promise<ModPackage[]> {
+  if (isTauriRuntime()) {
+    const rawList = await tauriInvoke<string[]>('list_mods');
+    const out: ModPackage[] = [];
+    for (const raw of rawList) {
+      try {
+        out.push(JSON.parse(raw) as ModPackage);
+      } catch {
+        // ignore corrupted mod file
+      }
+    }
+    return out;
+  }
+
+  const db = await openWorkspaceDb();
+  if (db) {
+    if (!migratedLsMods) {
+      migratedLsMods = true;
+      const legacyMap = readLocalRecord<ModPackage>(LS_MODS_KEY);
+      const legacyList = Object.values(legacyMap);
+      if (legacyList.length > 0) {
+        for (const item of legacyList) {
+          if (item?.meta?.id) {
+            await idbPut(STORE_CUSTOM_MODS, item.meta.id, item);
+          }
+        }
+        try {
+          window.localStorage.removeItem(LS_MODS_KEY);
+        } catch {
+          // ignore
+        }
+      }
+    }
+    return idbGetAll<ModPackage>(STORE_CUSTOM_MODS);
+  }
+
+  const map = readLocalRecord<ModPackage>(LS_MODS_KEY);
+  return Object.values(map);
+}
+
+export async function saveStoredMod(mod: ModPackage): Promise<void> {
+  if (isTauriRuntime()) {
+    await tauriInvoke<void>('save_mod', {
+      modId: mod.meta.id,
+      payload: JSON.stringify(mod, null, 2),
+    });
+    return;
+  }
+  const wroteIdb = await idbPut(STORE_CUSTOM_MODS, mod.meta.id, mod);
+  if (wroteIdb) return;
+  const map = readLocalRecord<ModPackage>(LS_MODS_KEY);
+  map[mod.meta.id] = mod;
+  writeLocalRecord(LS_MODS_KEY, map);
+}
+
+export async function deleteStoredMod(modId: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await tauriInvoke<void>('delete_mod', { modId });
+    return;
+  }
+  await idbDelete(STORE_CUSTOM_MODS, modId);
+  await idbDelete(STORE_PROJECT_META, modId);
+  const map = readLocalRecord<ModPackage>(LS_MODS_KEY);
+  if (modId in map) {
+    delete map[modId];
+    writeLocalRecord(LS_MODS_KEY, map);
+  }
+}
+
+export async function saveDirectoryHandle(
+  handleKey: string,
+  handle: FileSystemDirectoryHandle
+): Promise<boolean> {
+  return idbPut(STORE_FS_HANDLES, handleKey, handle);
+}
+
+export async function getDirectoryHandle(
+  handleKey: string
+): Promise<FileSystemDirectoryHandle | undefined> {
+  return idbGet<FileSystemDirectoryHandle>(STORE_FS_HANDLES, handleKey);
+}
+
+export async function deleteDirectoryHandle(handleKey: string): Promise<void> {
+  await idbDelete(STORE_FS_HANDLES, handleKey);
+}
+
+export async function saveLocalProjectMeta(meta: StoredProjectMeta): Promise<void> {
+  await idbPut(STORE_PROJECT_META, meta.modId, meta);
+}
+
+export async function getLocalProjectMeta(
+  modId: string
+): Promise<StoredProjectMeta | undefined> {
+  return idbGet<StoredProjectMeta>(STORE_PROJECT_META, modId);
+}
+
+export async function deleteLocalProjectMeta(modId: string): Promise<void> {
+  await idbDelete(STORE_PROJECT_META, modId);
+}
+
+function makeAssetBlobKey(modId: string, relPath: string): string {
+  const norm = relPath.replace(/\\/g, '/').replace(/^\.\//, '');
+  return `${modId}::${norm}`;
+}
+
+export async function saveModAssetBlob(
+  modId: string,
+  relPath: string,
+  buffer: ArrayBuffer,
+  mimeType = 'application/octet-stream'
+): Promise<boolean> {
+  const norm = relPath.replace(/\\/g, '/').replace(/^\.\//, '');
+  const key = makeAssetBlobKey(modId, norm);
+  return idbPut<StoredModAssetBlob>(STORE_MOD_ASSETS, key, {
+    key,
+    modId,
+    relPath: norm,
+    mimeType,
+    buffer,
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+export async function getModAssetBlob(
+  modId: string,
+  relPath: string
+): Promise<StoredModAssetBlob | undefined> {
+  return idbGet<StoredModAssetBlob>(STORE_MOD_ASSETS, makeAssetBlobKey(modId, relPath));
+}
+
+export async function listModAssetBlobs(modId: string): Promise<StoredModAssetBlob[]> {
+  const all = await idbGetAll<StoredModAssetBlob>(STORE_MOD_ASSETS);
+  return all.filter((entry) => entry && entry.modId === modId);
+}
+
+export async function listModAssetKeys(modId: string): Promise<Array<{ path: string; sizeBytes: number }>> {
+  const list = await listModAssetBlobs(modId);
+  return list
+    .map((entry) => ({
+      path: entry.relPath,
+      sizeBytes: entry.buffer?.byteLength ?? 0,
+    }))
+    .sort((a, b) => a.path.localeCompare(b.path));
+}
+
+export async function deleteModAssetBlob(modId: string, relPath: string): Promise<void> {
+  await idbDelete(STORE_MOD_ASSETS, makeAssetBlobKey(modId, relPath));
+}
+
+export async function deleteModAssetBlobsByModId(modId: string): Promise<void> {
+  const list = await listModAssetBlobs(modId);
+  for (const item of list) {
+    await idbDelete(STORE_MOD_ASSETS, item.key);
+  }
+}
+
+export async function listSaveSlots(modId?: string): Promise<GameSaveData[]> {
+  if (isTauriRuntime()) {
+    const rawList = await tauriInvoke<string[]>('list_saves');
+    const dedup = new Map<string, GameSaveData>();
+    for (const raw of rawList) {
+      try {
+        const parsed = JSON.parse(raw) as GameSaveData;
+        if (!parsed?.modId || !parsed?.slotId) continue;
+        const key = makeScopedSaveStorageKey(parsed.modId, parsed.slotId);
+        const prev = dedup.get(key);
+        if (!prev || (parsed.savedAt ?? '') >= (prev.savedAt ?? '')) {
+          dedup.set(key, parsed);
+        }
+      } catch {
+        // ignore corrupted save
+      }
+    }
+    const all = Array.from(dedup.values()).sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+    return modId ? all.filter((sv) => sv.modId === modId) : all;
+  }
+  const rawMap = readLocalRecord<GameSaveData>(LS_SAVES_KEY);
+  const { map, migrated } = normalizeScopedSavesRecord(rawMap);
+  if (migrated) {
+    writeLocalRecord(LS_SAVES_KEY, map);
+  }
+  const all = Object.values(map).sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+  return modId ? all.filter((sv) => sv.modId === modId) : all;
+}
+
+export async function saveGameSlot(save: GameSaveData): Promise<void> {
+  const storageKey = makeScopedSaveStorageKey(save.modId, save.slotId);
+  if (isTauriRuntime()) {
+    await tauriInvoke<void>('save_game_slot', {
+      slotId: storageKey,
+      payload: JSON.stringify(save, null, 2),
+    });
+    return;
+  }
+  const rawMap = readLocalRecord<GameSaveData>(LS_SAVES_KEY);
+  const { map } = normalizeScopedSavesRecord(rawMap);
+  map[storageKey] = save;
+  writeLocalRecord(LS_SAVES_KEY, map);
+}
+
+export async function deleteSaveSlot(slotId: string, modId?: string): Promise<void> {
+  if (isTauriRuntime()) {
+    if (modId) {
+      await tauriInvoke<void>('delete_save_slot', {
+        slotId: makeScopedSaveStorageKey(modId, slotId),
+      });
+    }
+    // Clean up legacy unscoped file if present and either no modId filter or matching legacy file
+    if (!modId) {
+      await tauriInvoke<void>('delete_save_slot', { slotId });
+    }
+    return;
+  }
+  const rawMap = readLocalRecord<GameSaveData>(LS_SAVES_KEY);
+  const { map } = normalizeScopedSavesRecord(rawMap);
+  if (modId) {
+    delete map[makeScopedSaveStorageKey(modId, slotId)];
+  } else {
+    for (const [k, sv] of Object.entries(map)) {
+      if (k === slotId || sv.slotId === slotId) {
+        delete map[k];
+      }
+    }
+  }
+  writeLocalRecord(LS_SAVES_KEY, map);
+}
+
+export function listModSources(): ModSourceConfig[] {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  try {
+    const raw = window.localStorage.getItem(LS_SOURCES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as ModSourceConfig[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveModSources(sources: ModSourceConfig[]): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  window.localStorage.setItem(LS_SOURCES_KEY, JSON.stringify(sources));
+}
+
+export function loadStorePrefs(): ModStorePrefs {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return { favorites: [], recentPlayed: {} };
+  }
+  try {
+    const raw = window.localStorage.getItem(LS_STORE_PREFS_KEY);
+    if (!raw) return { favorites: [], recentPlayed: {} };
+    const parsed = JSON.parse(raw) as Partial<ModStorePrefs>;
+    return {
+      favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
+      recentPlayed:
+        parsed.recentPlayed && typeof parsed.recentPlayed === 'object'
+          ? parsed.recentPlayed
+          : {},
+    };
+  } catch {
+    return { favorites: [], recentPlayed: {} };
+  }
+}
+
+export function saveStorePrefs(prefs: ModStorePrefs): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  window.localStorage.setItem(LS_STORE_PREFS_KEY, JSON.stringify(prefs));
+}
+
+export function listRecentLocalProjectPaths(): string[] {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  try {
+    const raw = window.localStorage.getItem(LS_RECENT_PROJECT_PATHS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function addRecentLocalProjectPath(projectPath: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  const clean = projectPath.trim();
+  if (!clean) return;
+  const existing = listRecentLocalProjectPaths().filter(
+    (p) => p.toLowerCase() !== clean.toLowerCase()
+  );
+  window.localStorage.setItem(
+    LS_RECENT_PROJECT_PATHS_KEY,
+    JSON.stringify([clean, ...existing].slice(0, 30))
+  );
+}
+
+export function removeRecentLocalProjectPath(projectPath: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  const clean = projectPath.trim().toLowerCase();
+  const next = listRecentLocalProjectPaths().filter((p) => p.toLowerCase() !== clean);
+  window.localStorage.setItem(LS_RECENT_PROJECT_PATHS_KEY, JSON.stringify(next));
+}
+
+function normalizeTrackedPathKey(rawPath: string): string {
+  return rawPath.trim().replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase();
+}
+
+export function listHiddenLocalProjectPaths(): string[] {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  try {
+    const raw = window.localStorage.getItem(LS_HIDDEN_PROJECT_PATHS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveHiddenLocalProjectPaths(paths: string[]): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  const deduped: string[] = [];
+  const seen = new Set<string>();
+  for (const p of paths) {
+    const clean = p.trim();
+    if (!clean) continue;
+    const key = normalizeTrackedPathKey(clean);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(clean);
+  }
+  window.localStorage.setItem(LS_HIDDEN_PROJECT_PATHS_KEY, JSON.stringify(deduped.slice(0, 100)));
+}
+
+export function addHiddenLocalProjectPath(projectPath: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  const clean = projectPath.trim();
+  if (!clean) return;
+  const key = normalizeTrackedPathKey(clean);
+  const existing = listHiddenLocalProjectPaths().filter((p) => normalizeTrackedPathKey(p) !== key);
+  saveHiddenLocalProjectPaths([clean, ...existing]);
+}
+
+export function removeHiddenLocalProjectPath(projectPath: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  const key = normalizeTrackedPathKey(projectPath);
+  const next = listHiddenLocalProjectPaths().filter((p) => normalizeTrackedPathKey(p) !== key);
+  saveHiddenLocalProjectPaths(next);
+}
+
+export function downloadBlobFile(filename: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export function downloadJsonFile(filename: string, data: unknown): void {
+  const blob = new Blob([JSON.stringify(data, null, 2)], {
+    type: 'application/json;charset=utf-8',
+  });
+  downloadBlobFile(filename, blob);
+}

@@ -1,0 +1,20 @@
+# Mark archived jyx2 Unity project as vendored/read-only for GitHub stats & PR diffs
+jyx2/** linguist-vendored
+
+# Keep shell git hooks in LF so they execute reliably across Windows/macOS/Linux
+.githooks/* text eol=lf
+*.sh text eol=lf
+
+# Binary assets
+*.glb binary
+*.fbx binary
+*.wasm binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.mp3 binary
+*.wav binary
+*.ogg binary
+*.ttf binary
+*.otf binary

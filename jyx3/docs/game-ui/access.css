@@ -1,0 +1,43 @@
+/* 动效与触控布局 */
+.calm #canvas *,.calm #canvas *:before,.calm #canvas *:after{transition:none!important;animation:none!important}
+.calm #canvas .glow,.calm .man .damage{display:none}
+.calm #canvas button:active{scale:1}
+.phone .hud-hero{left:25px;top:15px;padding-right:30px;height:54px;gap:10px}
+.phone .hud-hero>div{width:103px}
+.phone .hud-hero .line b{max-width:71px;font-size:17px;letter-spacing:1px}
+.phone .hud-hero .line>span{font-size:13px}
+.phone .hud-hero .meter{margin-block:3px;height:3px}
+.phone .hud-hero .minor>span{font-size:12px}
+.phone .location{top:12px;font-size:18px;gap:13px;padding:7px;letter-spacing:3px}
+.phone .location i{width:28px}
+.phone .hud-nav{top:13px;right:23px;gap:15px}
+.phone .hud-action{min-width:46px;gap:3px}
+.phone .hud-action>span{width:44px;height:44px}
+.phone .hud-action b{font-size:14px}
+.phone .hud-action svg,.phone .interact svg{width:24px!important;height:24px!important}
+.phone .interact{right:29px;bottom:36px;padding:0 12px 0 0;height:51px;gap:12px}
+.phone .interact b{font-size:17px;letter-spacing:1px}
+.phone .interact>span{width:57px;height:57px}
+.dpad{width:150px;height:150px;left:45px;bottom:23px;border:1px solid #e6e5e35e;border-radius:50%;background:radial-gradient(#1b1a1866,#151412a6);box-shadow:0 0 0 5px #1b1a183f;justify-content:center}
+.dpad i{font:23px var(--kai);color:var(--pale)}
+.dpad button{display:grid;place-items:center;border:1px solid #d2d1cf77;border-radius:50%;position:absolute;width:46px;height:46px;color:var(--pale);background:#181715cc;transform:rotate(var(--a)) translateX(51px)}
+.dpad button:active{background:#767573}
+.touch-aim{background:#2f2e2c}
+.mobile-stage{width:1600px;height:900px;position:absolute;top:-58px;left:-171px;transform-origin:0 0;scale:.639;background:url(art/bare.jpg) -230px -130px/2060px 1490px}
+.mobile-stage .flag>span{font-size:21px!important}
+.mobile-stage button{pointer-events:none}
+.phone-top,.phone-heading,.phone-foot,.phone-forecast{position:absolute;z-index:6}
+.phone-top,.phone-foot{display:flex;align-items:center;gap:12px}
+.phone-top{left:25px;top:16px;font-size:15px;text-shadow:0 1px 4px #000}
+.phone-top b{font:600 18px var(--song)}
+.phone-top .meter{height:6px;margin-top:7px}
+.phone-heading{left:50%;translate:-50% 0;top:17px;font:600 16px var(--song);text-shadow:0 2px 5px #000}
+.phone-forecast{right:20px;top:61px;width:175px;background:#1e1d1bf2;border-block:1px solid #c3c2c0;padding:13px 16px}
+.phone-forecast h3{font:600 17px var(--song);color:var(--pale);margin-bottom:10px}
+.phone-forecast .line{font-size:15px;margin:13px 0 6px}
+.phone-forecast .line b{color:var(--red)}
+.phone-forecast small{color:var(--quiet);display:block;font-size:13px;margin-top:13px}
+.phone-foot{inset:auto 0 0;background:#1c1b19f7;border-top:1px solid var(--edge);height:76px;justify-content:space-between;padding-inline:27px}
+.phone-foot b{font:600 18px var(--song)}
+.phone-foot small{display:block;color:var(--quiet);font-size:13px;margin-top:4px}
+.phone-foot button{font-size:17px;min-height:46px;letter-spacing:2px}

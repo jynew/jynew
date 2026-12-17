@@ -1,0 +1,56 @@
+# Repository AI Guide & Workspace Rules (`d:\jynew`)
+
+> **Level 0 Entry Point (Progressive Disclosure)** — Read this file first, then load **only** the Layer 1 / Layer 2 docs matching your task.
+
+## 1. Repository Layout & Workspace Boundaries
+
+| Directory | Status | Role |
+| :--- | :--- | :--- |
+| **`jyx3/`** | **ACTIVE (Sole Workspace)** | Next-generation Three.js + React 19 + TypeScript + Lua 5.4 (wasmoon) + Tauri v2 engine, WYSIWYG MOD Studio, CLI tools, tests, and local MOD workspaces (`jyx3/local-mods/`). |
+| **`jyx2/`** | **ARCHIVED / READ-ONLY (封存只读)** | Completed legacy Unity 2022 project. Kept strictly as a frozen 1:1 gameplay/UI reference and offline asset extraction source for `jyx3/scripts/`. |
+| **`docs/`** | **Repo-level Reference** | Repository-level archive reference ([`docs/JYX2_ARCHIVE.md`](docs/JYX2_ARCHIVE.md)). All JYX3 technical docs live under [`jyx3/docs/`](jyx3/docs/). |
+| **`COMMUNITY_LICENSE_FOR_JYX2/`** | **Legal (Do Not Alter)** | Community asset license overriding MIT for project assets. |
+
+### Hard Workspace Rules (Mandatory)
+1. **All active work happens under `jyx3/`**: Run all `pnpm`, `vitest`, `tsc`, `vite`, and `tauri` commands with working directory `jyx3/` (never install packages or create workspaces at repo root).
+2. **`jyx2/` is strictly READ-ONLY (封存)**:
+   - **NEVER** create, edit, rename, or delete any file inside `jyx2/`.
+   - **NEVER** import files or assets from `../jyx2` inside `jyx3/src/`. Only offline CLI pipelines under `jyx3/scripts/` read from `../jyx2` to generate git-ignored outputs in `jyx3/public/`.
+   - Read-only enforcement is backed by `.vscode/settings.json` (`files.readonlyInclude`), `.gitattributes` (`linguist-vendored`), and `.githooks/pre-commit` (blocks commits touching `jyx2/`).
+3. **Automated Self-Testing Audio Rule (Mandatory)**:
+   - **Mute audio by default during all automated self-testing** (Playwright, Puppeteer, Edge/Chrome headless or headed verification scripts, Vitest/browser harnesses, etc.):
+     - Always launch Chromium/Edge with `--mute-audio` in browser launch flags.
+     - Open `jyx3` with `?mute=1` (e.g. `http://localhost:1420/?mute=1`), in addition to `navigator.webdriver` auto-muting inside `jyx3/src/assets/audioEngine.ts`.
+     - Never unmute or play audible BGM/SFX during agent self-testing unless the user explicitly asks to verify audio output.
+4. **Verification Gate**: After any code or schema change in `jyx3/`, run from `jyx3/`:
+   ```bash
+   pnpm run typecheck && pnpm test && pnpm run build
+   ```
+   (Also run `pnpm run export:schema` if `modSchema.ts` changed, and `pnpm run validate:mod` if MOD data changed.)
+5. **Open-Source Component Attribution Rule (Mandatory / 第三方开源组件署名规范)**:
+   - Every third-party open-source library or tool referenced in `jyx3/package.json` or `jyx3/src-tauri/Cargo.toml` **MUST** be explicitly credited (name, package name, SPDX license, official URL, and purpose) in **BOTH**:
+     1. **In-app "About" dialogs** via the single source of truth [`jyx3/src/core/meta/openSourceCredits.ts`](jyx3/src/core/meta/openSourceCredits.ts) (automatically rendered in Editor `帮助 → 编辑器信息` [`EditorAboutModal.tsx`](jyx3/src/ui/editor/EditorAboutModal.tsx) and Game Title Screen `版本信息` [`TitleScreen.tsx`](jyx3/src/ui/game/TitleScreen.tsx));
+     2. **Open-source project homepages**: root [`README.md`](README.md) and [`jyx3/README.md`](jyx3/README.md) (`## 第三方开源组件与致谢`).
+   - This rule is enforced automatically by [`jyx3/src/core/__tests__/openSourceCredits.test.ts`](jyx3/src/core/__tests__/openSourceCredits.test.ts) — whenever adding, replacing, or removing an open-source dependency, update all three files before running `pnpm test`.
+
+---
+
+## 2. Progressive Documentation Map (Read Only What You Need)
+
+Follow **Level 0 → Level 1 → Level 2** to avoid overloading context:
+
+### Level 1 — Workspace Overview (Read Before Coding in `jyx3/`)
+- **[`jyx3/AGENTS.md`](jyx3/AGENTS.md)** — JYX3 architecture layers, dependency rules, extension recipes, and CLI verification commands.
+- **[`jyx3/docs/ARCHITECTURE.md`](jyx3/docs/ARCHITECTURE.md)** — Full module map, app modes, URL routing, Zustand stores, and data flow.
+
+### Level 2 — Task-Scoped Deep Guides (Load On Demand)
+| If your task involves… | Read this doc |
+| :--- | :--- |
+| RPG stats, tactical battle rules, EventGraph, Lua 5.4 VM, save isolation, routing, MOD validation | [`jyx3/docs/CORE_AND_EVENTS.md`](jyx3/docs/CORE_AND_EVENTS.md) |
+| Three.js scene/battle/character rendering, shaders, terrain, water, NavMesh, weapon mounts, VFX, gizmos | [`jyx3/docs/ENGINE_3D.md`](jyx3/docs/ENGINE_3D.md) |
+| MOD Store Hub, Dockable WYSIWYG Editor, local MOD workspaces (`local-mods/`), AI MOD patch/docs | [`jyx3/docs/EDITOR_AND_MOD_WORKFLOW.md`](jyx3/docs/EDITOR_AND_MOD_WORKFLOW.md) |
+| `.jyx3mod.json` / multi-file MOD format, Zod schemas, `schemas/mod.schema.json` | [`jyx3/docs/MOD_SCHEMA.md`](jyx3/docs/MOD_SCHEMA.md) |
+| Offline extraction from read-only `jyx2/`, `public/` asset layout, audio/head banks, Web bundle & Plan-A compression | [`jyx3/docs/ASSET_PIPELINE.md`](jyx3/docs/ASSET_PIPELINE.md) |
+| Running tests, 35-suite Vitest map, headless browser verification, critical invariants & pitfalls | [`jyx3/docs/TESTING_AND_INVARIANTS.md`](jyx3/docs/TESTING_AND_INVARIANTS.md) |
+| Web / Tauri v2 native desktop & mobile (Win/macOS/Linux/Android/iOS) builds & Rust IPC | [`jyx3/docs/CROSS_PLATFORM.md`](jyx3/docs/CROSS_PLATFORM.md) |
+| Looking up original Unity C# scripts, Lua events, prefabs, or scenes for 1:1 parity (read-only!) | [`docs/JYX2_ARCHIVE.md`](docs/JYX2_ARCHIVE.md) |

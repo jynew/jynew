@@ -1,0 +1,29 @@
+{
+  "files.readonlyInclude": {
+    "jyx2/**": true
+  },
+  "files.watcherExclude": {
+    "**/jyx2/**": true,
+    "**/jyx3/node_modules/**": true,
+    "**/jyx3/dist/**": true,
+    "**/jyx3/.cache/**": true,
+    "**/jyx3/public/assets/**": true,
+    "**/jyx3/src-tauri/target/**": true
+  },
+  "search.exclude": {
+    "jyx2/Library/**": true,
+    "jyx2/Logs/**": true,
+    "jyx2/UserSettings/**": true,
+    "jyx2/ModBuild/**": true,
+    "jyx2/*.csproj": true,
+    "jyx3/node_modules/**": true,
+    "jyx3/dist/**": true,
+    "jyx3/.cache/**": true,
+    "jyx3/public/assets/**": true,
+    "jyx3/public/mods/**": true,
+    "jyx3/src-tauri/target/**": true
+  },
+  "rust-analyzer.linkedProjects": [
+    "jyx3/src-tauri/Cargo.toml"
+  ]
+}

@@ -1,0 +1,885 @@
+import { transform } from 'sucrase';
+import type {
+  CoreHookInvoker,
+  CustomConsoleCommandMeta,
+  CustomLuaApiMeta,
+  ModExtensionHostAdapter,
+  ModExtensionLogEntry,
+  RegisteredHookSummary,
+} from '../extensions/coreHookTypes';
+import type { BattleState, BattleUnit } from '../presets/classicWuxia/battleEngine';
+import { createRoleInstance } from '../presets/classicWuxia/roleLogic';
+import type { CustomTableDef, CustomTableRow, ModPackage } from '../schema/modSchema';
+import {
+  createStoryContext,
+  defineCustomPanel,
+  defineEvent,
+  defineMod,
+  defineRules,
+  type CoreHookName,
+  type Jyx3Sdk,
+  type ModEntryDefinition,
+  type StoryBridgeHost,
+} from '../../sdk';
+import {
+  computeScriptsContentHash,
+  normalizeScriptKey,
+  parseEventTriggerRef,
+  resolveModEntryScriptKey,
+} from './triggerResolver';
+
+interface HookRegistration {
+  id: string;
+  hookName: string;
+  priority: number;
+  kind: 'override' | 'event';
+  handler: (ctx: unknown, next: (ctx: unknown) => unknown) => unknown;
+  scriptKey?: string;
+  order: number;
+}
+
+type ConsoleReturn =
+  | string
+  | { handled?: boolean; message?: string; closeConsole?: boolean }
+  | void;
+
+type CompiledModuleFn = (
+  require: (id: string) => unknown,
+  exports: Record<string, unknown>,
+  module: { exports: unknown }
+) => void;
+
+export interface TsModRuntimeOptions {
+  /** Override entry script key (defaults to `resolveModEntryScriptKey(mod)`). */
+  entryScriptKey?: string | null;
+}
+
+const SHADOWED_GLOBALS = [
+  'window',
+  'document',
+  'globalThis',
+  'self',
+  'localStorage',
+  'sessionStorage',
+  'fetch',
+  'XMLHttpRequest',
+  'WebSocket',
+] as const;
+
+function createDefaultHostAdapter(mod: ModPackage): ModExtensionHostAdapter {
+  const flags = new Map<string, string>();
+  const modData = new Map<string, unknown>();
+  const storage = new Map<string, unknown>();
+  const logs: string[] = [];
+  let silver = 0;
+  let openPanelId: string | null = null;
+  return {
+    getMod: () => mod,
+    getSceneId: () => mod.startSceneId ?? '0',
+    getSilver: () => silver,
+    setSilver: (v) => { silver = v; },
+    getParty: () => [],
+    getInventory: () => [],
+    getItemCount: () => 0,
+    getFlag: (k) => flags.get(k) ?? '',
+    setFlag: (k, v) => { flags.set(k, v); },
+    getFlagInt: (k) => Number.parseInt(flags.get(k) ?? '0', 10) || 0,
+    setFlagInt: (k, v) => { flags.set(k, String(Math.trunc(v))); },
+    getModData: (k) => modData.get(k),
+    setModData: (k, v) => { modData.set(k, v); },
+    appendLog: (t) => { logs.push(t); },
+    getLogs: () => logs,
+    storageGet: (k) => storage.get(k),
+    storageSet: (k, v) => { storage.set(k, v); },
+    storageRemove: (k) => { storage.delete(k); },
+    storageKeys: () => Array.from(storage.keys()),
+    storageClear: () => { storage.clear(); },
+    openCustomPanel: (panelId) => { openPanelId = panelId; },
+    closeCustomPanel: (panelId) => { if (!panelId || openPanelId === panelId) openPanelId = null; },
+    refreshCustomPanel: () => {},
+    getOpenCustomPanelId: () => openPanelId,
+  };
+}
+
+/** Resolves a relative or root-based TS import specifier inside `mod.scripts`. */
+export function resolveVirtualImportPath(
+  fromScriptKey: string,
+  specifier: string,
+  scripts: Record<string, string>
+): string | null {
+  const cleanSpec = specifier.trim().replace(/\\/g, '/');
+  let basePath: string;
+  if (cleanSpec.startsWith('./') || cleanSpec.startsWith('../')) {
+    const parts = normalizeScriptKey(fromScriptKey).split('/');
+    parts.pop();
+    for (const seg of cleanSpec.split('/')) {
+      if (!seg || seg === '.') continue;
+      if (seg === '..') parts.pop();
+      else parts.push(seg);
+    }
+    basePath = parts.join('/');
+  } else {
+    basePath = normalizeScriptKey(cleanSpec);
+  }
+  const norm = normalizeScriptKey(basePath);
+  for (const candidate of [norm, `${norm}/index`]) {
+    if (typeof scripts[candidate] === 'string') return candidate;
+  }
+  return null;
+}
+
+function spawnIntoBattleState(
+  mod: ModPackage,
+  st: BattleState,
+  opts: {
+    characterId: string;
+    team: 'player' | 'enemy';
+    col?: number;
+    row?: number;
+    hpRatio?: number;
+    attrScale?: number;
+    unitId?: string;
+    name?: string;
+  }
+): BattleUnit | null {
+  const ch = mod.characters.find((c) => c.id === opts.characterId) ?? mod.characters[0];
+  if (!ch) return null;
+  const role = createRoleInstance(ch);
+  if (opts.name) role.name = opts.name;
+  if (opts.attrScale && opts.attrScale > 0 && opts.attrScale !== 1) {
+    role.maxHp = Math.max(1, Math.round(role.maxHp * opts.attrScale));
+    role.hp = role.maxHp;
+    role.maxMp = Math.max(1, Math.round(role.maxMp * opts.attrScale));
+    role.mp = role.maxMp;
+    role.attack = Math.max(1, Math.round(role.attack * opts.attrScale));
+    role.defence = Math.max(1, Math.round(role.defence * opts.attrScale));
+  }
+  if (opts.hpRatio && opts.hpRatio > 0 && opts.hpRatio <= 1) {
+    role.hp = Math.max(1, Math.round(role.maxHp * opts.hpRatio));
+  }
+
+  let col = opts.col ?? Math.floor(st.grid.cols / 2);
+  let row = opts.row ?? Math.floor(st.grid.rows / 2);
+  const isFree = (c: number, r: number) =>
+    c >= 0 &&
+    r >= 0 &&
+    c < st.grid.cols &&
+    r < st.grid.rows &&
+    st.grid.cells[`${c},${r}`] !== 'blocked' &&
+    !st.units.some((u) => u.alive && u.col === c && u.row === r);
+
+  if (!isFree(col, row)) {
+    outer: for (let rad = 1; rad <= Math.max(st.grid.cols, st.grid.rows); rad++) {
+      for (let dr = -rad; dr <= rad; dr++) {
+        for (let dc = -rad; dc <= rad; dc++) {
+          if (Math.abs(dc) + Math.abs(dr) === rad && isFree(col + dc, row + dr)) {
+            col += dc;
+            row += dr;
+            break outer;
+          }
+        }
+      }
+    }
+  }
+
+  const uid =
+    opts.unitId && !st.units.some((u) => u.unitId === opts.unitId)
+      ? opts.unitId
+      : `${opts.team}_spawn_${opts.characterId}_${st.units.length + 1}`;
+  const unit: BattleUnit = {
+    unitId: uid,
+    team: opts.team,
+    role,
+    col,
+    row,
+    facingRotY: opts.team === 'player' ? 0 : Math.PI,
+    hasMoved: false,
+    hasActed: false,
+    isWaiting: false,
+    alive: true,
+    buffs: {},
+    tags: {},
+  };
+  st.units.push(unit);
+  if (!st.turnOrder.includes(uid)) st.turnOrder.push(uid);
+  return unit;
+}
+
+function makeLazyDataProxy<T extends { id: string }>(
+  getter: () => T[]
+): Readonly<Record<string, T | undefined>> {
+  return new Proxy({} as Record<string, T | undefined>, {
+    get: (_target, prop) => (typeof prop === 'string' ? getter().find((x) => x.id === prop) : undefined),
+    ownKeys: () => getter().map((x) => x.id),
+    getOwnPropertyDescriptor: (_target, prop) => {
+      if (typeof prop !== 'string') return undefined;
+      const item = getter().find((x) => x.id === prop);
+      return item ? { enumerable: true, configurable: true, value: item } : undefined;
+    },
+  });
+}
+
+/**
+ * Pure TypeScript MOD runtime powered by `sucrase` type stripping + virtual module loader.
+ * Zero WASM overhead: synchronous Core Hooks, native `async/await` event scripts, and live hot reload.
+ */
+export class TsModRuntime implements CoreHookInvoker {
+  private mod: ModPackage;
+  private scripts: Record<string, string>;
+  private adapter: ModExtensionHostAdapter;
+  private disposed = false;
+
+  private loadingScriptKey: string | undefined;
+  private readonly compiledCache = new Map<string, CompiledModuleFn>();
+  private readonly moduleCache = new Map<string, { exports: unknown }>();
+  private readonly hooksByName = new Map<string, HookRegistration[]>();
+  private readonly registeredApis = new Map<string, { meta: CustomLuaApiMeta; fn: (...args: unknown[]) => unknown }>();
+  private readonly registeredCommands = new Map<
+    string,
+    { meta: CustomConsoleCommandMeta; handler: (args: string[], raw: string) => ConsoleReturn | Promise<ConsoleReturn> }
+  >();
+  private readonly bootedScripts: string[] = [];
+  private readonly logs: ModExtensionLogEntry[] = [];
+  private readonly shared: Record<string, unknown> = {};
+  private readonly battleStateStack: BattleState[] = [];
+  private hookSeq = 0;
+
+  private readonly sdk: Jyx3Sdk;
+  private readonly sdkModuleExports: Record<string, unknown>;
+
+  private constructor(mod: ModPackage, adapter?: ModExtensionHostAdapter) {
+    this.mod = mod;
+    this.scripts = { ...(mod.scripts ?? {}) };
+    this.adapter = adapter ?? createDefaultHostAdapter(mod);
+    this.sdk = this.createSdk();
+    this.sdkModuleExports = {
+      __esModule: true,
+      default: this.sdk,
+      jyx3: this.sdk,
+      defineMod,
+      defineRules,
+      defineCustomPanel,
+      defineEvent,
+    };
+  }
+
+  static createSync(
+    mod: ModPackage,
+    adapter?: ModExtensionHostAdapter,
+    options?: TsModRuntimeOptions
+  ): TsModRuntime {
+    const rt = new TsModRuntime(mod, adapter);
+    rt.bootEntry(options?.entryScriptKey);
+    return rt;
+  }
+
+  static async create(
+    mod: ModPackage,
+    adapter?: ModExtensionHostAdapter,
+    options?: TsModRuntimeOptions
+  ): Promise<TsModRuntime> {
+    return TsModRuntime.createSync(mod, adapter, options);
+  }
+
+  setHostAdapter(adapter: ModExtensionHostAdapter): void { this.adapter = adapter; }
+  getSdk(): Jyx3Sdk { return this.sdk; }
+  getScriptHash(): string { return computeScriptsContentHash(this.scripts); }
+
+  reloadScripts(nextScripts: Record<string, string>, entryScriptKey?: string | null): void {
+    if (this.disposed) return;
+    this.scripts = { ...nextScripts };
+    this.compiledCache.clear();
+    this.moduleCache.clear();
+    this.hooksByName.clear();
+    this.registeredApis.clear();
+    this.registeredCommands.clear();
+    this.bootedScripts.length = 0;
+    this.bootEntry(entryScriptKey);
+  }
+
+  private bootEntry(overrideEntryKey?: string | null): void {
+    const entryKey = overrideEntryKey !== undefined ? overrideEntryKey : resolveModEntryScriptKey(this.mod);
+    if (!entryKey) return;
+    if (typeof this.scripts[entryKey] !== 'string') {
+      this.pushLog('warn', `入口脚本 "scripts/${entryKey}.ts" 不存在，跳过核心扩展启动。`, entryKey);
+      return;
+    }
+    try {
+      const modExports = this.loadModule(entryKey) as
+        | { default?: ModEntryDefinition | ((sdk: Jyx3Sdk) => void); setup?: (sdk: Jyx3Sdk) => void }
+        | undefined;
+      const defaultExport = modExports?.default;
+      const prevKey = this.loadingScriptKey;
+      this.loadingScriptKey = entryKey;
+      try {
+        if (typeof defaultExport === 'function') defaultExport(this.sdk);
+        else if (defaultExport && typeof defaultExport.setup === 'function') defaultExport.setup(this.sdk);
+        else if (typeof modExports?.setup === 'function') modExports.setup(this.sdk);
+      } finally {
+        this.loadingScriptKey = prevKey;
+      }
+      this.bootedScripts.push(entryKey);
+    } catch (err) {
+      this.pushLog(
+        'error',
+        `核心入口 scripts/${entryKey}.ts 启动失败: ${err instanceof Error ? err.message : String(err)}`,
+        entryKey
+      );
+    }
+  }
+
+  private pushLog(level: ModExtensionLogEntry['level'], message: string, scriptKey?: string): void {
+    this.logs.push({ level, message, timestamp: Date.now(), scriptKey: scriptKey ?? this.loadingScriptKey });
+    if (this.logs.length > 300) this.logs.splice(0, this.logs.length - 300);
+  }
+
+  private createSdk(): Jyx3Sdk {
+    const getLiveBattle = () => this.battleStateStack[this.battleStateStack.length - 1];
+    const findLiveUnit = (uid: string) => getLiveBattle()?.units.find((u) => u.unitId === uid);
+    const setUnitBuffValue = (u: BattleUnit, bid: string, val: number) => {
+      u.buffs ??= {};
+      if (val <= 0) {
+        delete u.buffs[bid];
+        return 0;
+      }
+      u.buffs[bid] = val;
+      return val;
+    };
+
+    const registerHook = (
+      hookName: string,
+      kind: 'override' | 'event',
+      handler: (ctx: unknown, next: (ctx: unknown) => unknown) => unknown,
+      opts?: { id?: string; priority?: number }
+    ): string => {
+      const order = ++this.hookSeq;
+      const id = opts?.id ? String(opts.id) : `hook_${order}`;
+      const priority = Number.isFinite(opts?.priority) ? Number(opts?.priority) : 0;
+      const list = (this.hooksByName.get(hookName) ?? []).filter((item) => item.id !== id);
+      list.push({ id, hookName, priority, kind, handler, scriptKey: this.loadingScriptKey, order });
+      list.sort((a, b) => b.priority - a.priority || a.order - b.order);
+      this.hooksByName.set(hookName, list);
+      return id;
+    };
+
+    const getAdapter = () => this.adapter;
+
+    const sdk: Jyx3Sdk = {
+      hook: (hookName, handler, opts) =>
+        registerHook(hookName, 'override', handler as (c: unknown, n: (c: unknown) => unknown) => unknown, opts),
+      on: (hookName, handler, opts) =>
+        registerHook(hookName, 'event', (ctx, next) => {
+          (handler as (c: unknown) => void)(ctx);
+          return next(ctx);
+        }, opts),
+      unhook: (hookName, id) => {
+        const list = this.hooksByName.get(hookName);
+        if (!list) return false;
+        const nextList = list.filter((h) => h.id !== id);
+        if (nextList.length === list.length) return false;
+        if (nextList.length === 0) this.hooksByName.delete(hookName);
+        else this.hooksByName.set(hookName, nextList);
+        return true;
+      },
+      api: {
+        register: (name, fn, meta) => {
+          const clean = String(name).trim();
+          if (!clean) return;
+          const m = typeof meta === 'string' ? { detail: meta } : meta;
+          this.registeredApis.set(clean, {
+            fn: fn as (...args: unknown[]) => unknown,
+            meta: {
+              name: clean,
+              signature: m?.signature ?? `${clean}()`,
+              params: m?.params,
+              detail: m?.detail,
+              doc: m?.doc,
+              snippet: m?.snippet,
+              async: m?.async,
+              scriptKey: m?.scriptKey ?? this.loadingScriptKey,
+            },
+          });
+        },
+        unregister: (name) => { this.registeredApis.delete(String(name)); },
+        has: (name) => this.registeredApis.has(String(name)),
+        list: () => Array.from(this.registeredApis.values()).map((e) => ({ ...e.meta })),
+        call: async <T = unknown>(name: string, ...args: unknown[]): Promise<T> =>
+          (await this.callCustomApi(name, args)) as T,
+      },
+      console: {
+        register: (name, handler, meta) => {
+          const key = String(name).trim().toLowerCase();
+          if (!key) return;
+          const m = typeof meta === 'string' ? { description: meta } : meta;
+          this.registeredCommands.set(key, {
+            handler,
+            meta: {
+              name: key,
+              usage: m?.usage ?? key,
+              description: m?.description,
+              scriptKey: m?.scriptKey ?? this.loadingScriptKey,
+            },
+          });
+        },
+      },
+      state: {
+        getSceneId: () => this.adapter.getSceneId?.() ?? '0',
+        getSilver: () => this.adapter.getSilver?.() ?? 0,
+        setSilver: (v) => this.adapter.setSilver?.(Number(v) || 0),
+        getParty: () => this.adapter.getParty?.() ?? [],
+        getRole: (id) => this.adapter.getRole?.(String(id)),
+        updateRole: (id, patch) => this.adapter.updateRole?.(String(id), patch) ?? false,
+        getInventory: () => this.adapter.getInventory?.() ?? [],
+        getItemCount: (id) => this.adapter.getItemCount?.(String(id)) ?? 0,
+        addItem: (id, count = 1, showHint = true) =>
+          this.adapter.addItem?.(String(id), Number(count) || 0, showHint),
+        getFlag: (k) => this.adapter.getFlag?.(String(k)) ?? '',
+        setFlag: (k, v) => this.adapter.setFlag?.(String(k), String(v ?? '')),
+        getFlagInt: (k) => {
+          if (this.adapter.getFlagInt) return this.adapter.getFlagInt(String(k));
+          const parsed = Number.parseInt(this.adapter.getFlag?.(String(k)) ?? '', 10);
+          return Number.isFinite(parsed) ? parsed : 0;
+        },
+        setFlagInt: (k, v) => {
+          const iv = Math.trunc(Number(v) || 0);
+          if (this.adapter.setFlagInt) this.adapter.setFlagInt(String(k), iv);
+          else this.adapter.setFlag?.(String(k), String(iv));
+        },
+        getModData: <T = unknown>(k: string) => this.adapter.getModData?.(String(k)) as T | undefined,
+        setModData: (k, v) => this.adapter.setModData?.(String(k), v),
+        appendLog: (t) => this.adapter.appendLog?.(String(t ?? '')),
+        getLogs: () => this.adapter.getLogs?.() ?? [],
+        toast: (msg, tone) => this.adapter.toast?.(String(msg ?? ''), tone ?? 'info'),
+        autoSave: () => this.adapter.autoSave?.(),
+        teleport: (sid) => this.adapter.teleport?.(String(sid)),
+      },
+      battle: {
+        isActive: () => {
+          const live = getLiveBattle();
+          return live ? live.status === 'ongoing' : (this.adapter.isInBattle?.() ?? false);
+        },
+        getUnits: () => getLiveBattle()?.units ?? this.adapter.getBattleUnits?.() ?? [],
+        getUnit: (uid) => {
+          const id = String(uid);
+          return getLiveBattle() ? findLiveUnit(id) : this.adapter.getBattleUnit?.(id);
+        },
+        getUnitByRole: (rid) => {
+          const id = String(rid);
+          const live = getLiveBattle();
+          return live
+            ? live.units.find((u) => u.role.characterId === id)
+            : this.adapter.getBattleUnitByRole?.(id);
+        },
+        getBuff: (uid, bid) => {
+          const u = findLiveUnit(String(uid));
+          return u ? (u.buffs?.[String(bid)] ?? 0) : (this.adapter.getUnitBuff?.(String(uid), String(bid)) ?? 0);
+        },
+        setBuff: (uid, bid, stacks) => {
+          const u = findLiveUnit(String(uid));
+          const val = Number(stacks) || 0;
+          return u ? setUnitBuffValue(u, String(bid), val) : (this.adapter.setUnitBuff?.(String(uid), String(bid), val) ?? 0);
+        },
+        addBuff: (uid, bid, delta) => {
+          const u = findLiveUnit(String(uid));
+          const d = Number(delta) || 0;
+          return u
+            ? setUnitBuffValue(u, String(bid), (u.buffs?.[String(bid)] ?? 0) + d)
+            : (this.adapter.addUnitBuff?.(String(uid), String(bid), d) ?? 0);
+        },
+        removeBuff: (uid, bid) => {
+          const u = findLiveUnit(String(uid));
+          if (u?.buffs) delete u.buffs[String(bid)];
+          else this.adapter.removeUnitBuff?.(String(uid), String(bid));
+        },
+        clearBuffs: (uid, prefix) => {
+          const u = findLiveUnit(String(uid));
+          if (u?.buffs) {
+            if (!prefix) u.buffs = {};
+            else for (const k of Object.keys(u.buffs)) if (k.startsWith(prefix)) delete u.buffs[k];
+          } else {
+            this.adapter.clearUnitBuffs?.(String(uid), prefix);
+          }
+        },
+        getBuffs: (uid) => {
+          const u = findLiveUnit(String(uid));
+          return u ? { ...(u.buffs ?? {}) } : (this.adapter.getUnitBuffs?.(String(uid)) ?? {});
+        },
+        getTag: <T = unknown>(uid: string, key: string) => {
+          const u = findLiveUnit(String(uid));
+          return (u ? u.tags?.[String(key)] : this.adapter.getUnitTag?.(String(uid), String(key))) as T | undefined;
+        },
+        setTag: (uid, key, val) => {
+          const u = findLiveUnit(String(uid));
+          if (u) {
+            u.tags ??= {};
+            if (val === undefined || val === null) delete u.tags[String(key)];
+            else u.tags[String(key)] = val;
+          } else {
+            this.adapter.setUnitTag?.(String(uid), String(key), val);
+          }
+        },
+        queueExtraTurn: (uid) => {
+          const live = getLiveBattle();
+          if (!live) return this.adapter.queueExtraTurn?.(String(uid)) ?? false;
+          const target = live.units.find((u) => u.unitId === String(uid) && u.alive);
+          if (!target) return false;
+          live.extraTurnQueue = [...(live.extraTurnQueue ?? []), target.unitId];
+          return true;
+        },
+        spawnUnit: (opts) => {
+          const live = getLiveBattle();
+          return live
+            ? spawnIntoBattleState(this.adapter.getMod(), live, {
+                ...opts,
+                characterId: String(opts.characterId),
+                team: opts.team === 'enemy' ? 'enemy' : 'player',
+              })
+            : (this.adapter.spawnBattleUnit?.(opts) ?? null);
+        },
+        addPopup: (col, row, text, tone) => {
+          const live = getLiveBattle();
+          if (live) {
+            live.lastPopups.push({
+              id: `ext_${Date.now()}_${live.lastPopups.length}`,
+              col: Math.trunc(Number(col) || 0),
+              row: Math.trunc(Number(row) || 0),
+              text: String(text ?? ''),
+              tone: tone ?? 'info',
+            });
+          } else {
+            this.adapter.addBattlePopup?.(col, row, text, tone);
+          }
+        },
+        addLog: (text) => {
+          const live = getLiveBattle();
+          if (live) live.logs.push(String(text ?? ''));
+          else this.adapter.addBattleLog?.(text);
+        },
+      },
+      data: {
+        get meta() { return getAdapter().getMod().meta; },
+        characters: makeLazyDataProxy(() => this.adapter.getMod().characters),
+        skills: makeLazyDataProxy(() => this.adapter.getMod().skills),
+        items: makeLazyDataProxy(() => this.adapter.getMod().items),
+        scenes: makeLazyDataProxy(() => this.adapter.getMod().scenes),
+        battles: makeLazyDataProxy(() => this.adapter.getMod().battles),
+        shops: makeLazyDataProxy(() => this.adapter.getMod().shops),
+        tables: new Proxy(
+          {} as Record<string, Readonly<Record<string, CustomTableRow | undefined>> | undefined>,
+          {
+            get: (_target, prop) => {
+              if (typeof prop !== 'string') return undefined;
+              const exists = (this.adapter.getMod().customTables ?? []).some((t) => t.id === prop);
+              if (!exists) return undefined;
+              return makeLazyDataProxy(
+                () =>
+                  (this.adapter.getMod().customTables ?? []).find((t) => t.id === prop)?.rows ?? []
+              );
+            },
+            ownKeys: () => (this.adapter.getMod().customTables ?? []).map((t) => t.id),
+            getOwnPropertyDescriptor: (_target, prop) => {
+              if (typeof prop !== 'string') return undefined;
+              const exists = (this.adapter.getMod().customTables ?? []).some((t) => t.id === prop);
+              if (!exists) return undefined;
+              return {
+                enumerable: true,
+                configurable: true,
+                value: makeLazyDataProxy(
+                  () =>
+                    (this.adapter.getMod().customTables ?? []).find((t) => t.id === prop)?.rows ?? []
+                ),
+              };
+            },
+          }
+        ),
+        table: <T extends CustomTableRow = CustomTableRow>(tableId: string) => {
+          const id = String(tableId);
+          const findTable = (): CustomTableDef | undefined =>
+            (this.adapter.getMod().customTables ?? []).find((t) => t.id === id);
+          return {
+            get id() { return id; },
+            get name() { return findTable()?.name ?? id; },
+            get exists() { return Boolean(findTable()); },
+            all: () => ((findTable()?.rows ?? []) as unknown as ReadonlyArray<T>),
+            get: (rowId: string) =>
+              (findTable()?.rows ?? []).find((r) => r.id === String(rowId)) as T | undefined,
+            ids: () => (findTable()?.rows ?? []).map((r) => r.id),
+            find: (predicate: (row: T) => boolean) =>
+              ((findTable()?.rows ?? []) as unknown as T[]).find(predicate),
+            filter: (predicate: (row: T) => boolean) =>
+              ((findTable()?.rows ?? []) as unknown as T[]).filter(predicate),
+            schema: () => findTable(),
+          };
+        },
+        listTables: () => (this.adapter.getMod().customTables ?? []).map((t) => t.id),
+        listIds: (kind) => (this.adapter.getMod()[kind] ?? []).map((x) => x.id),
+      },
+      storage: {
+        get: <T = unknown>(k: string) => this.adapter.storageGet?.(String(k)) as T | undefined,
+        set: (k, v) => this.adapter.storageSet?.(String(k), v),
+        remove: (k) => this.adapter.storageRemove?.(String(k)),
+        keys: () => this.adapter.storageKeys?.() ?? [],
+        clear: () => this.adapter.storageClear?.(),
+      },
+      ui: {
+        openPanel: (panelId, params) => this.adapter.openCustomPanel?.(String(panelId), params),
+        closePanel: (panelId) => this.adapter.closeCustomPanel?.(panelId),
+        refreshPanel: () => this.adapter.refreshCustomPanel?.(),
+        getOpenPanelId: () => this.adapter.getOpenCustomPanelId?.() ?? null,
+        panel: (panelId, render, opts) =>
+          sdk.hook(
+            'ui.renderCustomPanel',
+            (ctx, next) => (ctx.panelId === panelId ? render(ctx, sdk) : next(ctx)),
+            opts
+          ),
+      },
+      audio: {
+        playClip: (path, opts) => this.adapter.playAudioClip?.(String(path ?? ''), opts),
+        playSfx: (kind) => this.adapter.playAudioSfx?.(String(kind ?? 'click')),
+        playWave: (waveId) => this.adapter.playAudioWave?.(Math.trunc(Number(waveId) || 0)),
+        playBgm: (track) => this.adapter.playAudioBgm?.(String(track ?? '')),
+        playSynth: (steps, volume) => {
+          if (Array.isArray(steps) && steps.length > 0) {
+            this.adapter.playAudioSynth?.(steps, volume);
+          }
+        },
+      },
+      shared: this.shared,
+      log: (msg) => this.pushLog('info', String(msg ?? '')),
+      warn: (msg) => this.pushLog('warn', String(msg ?? '')),
+    };
+    return sdk;
+  }
+
+  private compileModule(scriptKey: string): CompiledModuleFn {
+    const cached = this.compiledCache.get(scriptKey);
+    if (cached) return cached;
+
+    const source = this.scripts[scriptKey];
+    if (typeof source !== 'string') throw new Error(`TS 模块不存在: scripts/${scriptKey}.ts`);
+
+    const transformed = transform(source, {
+      transforms: ['typescript', 'imports'],
+      disableESTransforms: true,
+      filePath: `scripts/${scriptKey}.ts`,
+    }).code;
+
+    const factory = new Function(
+      'require',
+      'exports',
+      'module',
+      'jyx3',
+      ...SHADOWED_GLOBALS,
+      `"use strict";\n${transformed}\n//# sourceURL=jyx3-mod:///scripts/${scriptKey}.ts`
+    ) as (
+      req: (id: string) => unknown,
+      exp: Record<string, unknown>,
+      mod: { exports: unknown },
+      sdk: Jyx3Sdk
+    ) => void;
+
+    const wrapped: CompiledModuleFn = (req, exp, mod) => factory(req, exp, mod, this.sdk);
+    this.compiledCache.set(scriptKey, wrapped);
+    return wrapped;
+  }
+
+  loadModule(scriptKey: string): Record<string, unknown> {
+    const norm = normalizeScriptKey(scriptKey);
+    const existing = this.moduleCache.get(norm);
+    if (existing) return existing.exports as Record<string, unknown>;
+
+    const modRecord: { exports: unknown } = { exports: {} };
+    this.moduleCache.set(norm, modRecord);
+
+    const localRequire = (specifier: string): unknown => {
+      if (specifier === 'jyx3' || specifier === '@jyx3/sdk') return this.sdkModuleExports;
+      const targetKey = resolveVirtualImportPath(norm, specifier, this.scripts);
+      if (!targetKey) throw new Error(`模块 "${specifier}" 未找到（引用自 scripts/${norm}.ts）`);
+      return this.loadModule(targetKey);
+    };
+
+    const prevKey = this.loadingScriptKey;
+    this.loadingScriptKey = norm;
+    try {
+      this.compileModule(norm)(localRequire, modRecord.exports as Record<string, unknown>, modRecord);
+      return modRecord.exports as Record<string, unknown>;
+    } catch (err) {
+      this.moduleCache.delete(norm);
+      throw err;
+    } finally {
+      this.loadingScriptKey = prevKey;
+    }
+  }
+
+  hasHook(hookName: string): boolean {
+    if (this.disposed) return false;
+    const list = this.hooksByName.get(hookName);
+    return Boolean(list && list.length > 0);
+  }
+
+  withActiveBattle<T>(state: BattleState, fn: () => T): T {
+    this.battleStateStack.push(state);
+    try {
+      return fn();
+    } finally {
+      this.battleStateStack.pop();
+    }
+  }
+
+  invokeHookSync<TCtx extends Record<string, unknown>, TRes>(
+    hookName: string,
+    ctx: TCtx,
+    defaultImpl: (ctx: TCtx) => TRes
+  ): TRes {
+    if (this.disposed) return defaultImpl(ctx);
+    const list = this.hooksByName.get(hookName);
+    if (!list || list.length === 0) return defaultImpl(ctx);
+
+    const dispatch = (index: number, currentCtx: TCtx): TRes => {
+      if (index >= list.length) return defaultImpl(currentCtx);
+      const entry = list[index];
+      try {
+        return entry.handler(currentCtx, (nextCtx) =>
+          dispatch(index + 1, (nextCtx ?? currentCtx) as TCtx)
+        ) as TRes;
+      } catch (err) {
+        this.pushLog(
+          'error',
+          `Hook "${hookName}" (${entry.id}) 执行异常，已回退默认逻辑: ${err instanceof Error ? err.message : String(err)}`,
+          entry.scriptKey
+        );
+        return dispatch(index + 1, currentCtx);
+      }
+    };
+    return dispatch(0, ctx);
+  }
+
+  emitHookSync<TCtx extends Record<string, unknown>>(hookName: string, ctx: TCtx): void {
+    if (this.disposed) return;
+    const list = this.hooksByName.get(hookName);
+    if (!list || list.length === 0) return;
+    for (const entry of list) {
+      try {
+        entry.handler(ctx, () => undefined);
+      } catch (err) {
+        this.pushLog(
+          'error',
+          `事件监听 "${hookName}" (${entry.id}) 执行异常: ${err instanceof Error ? err.message : String(err)}`,
+          entry.scriptKey
+        );
+      }
+    }
+  }
+
+  async runEventScript(
+    triggerOrScriptKey: string,
+    bridgeHost: StoryBridgeHost,
+    explicitExportName?: string
+  ): Promise<void> {
+    if (this.disposed) return;
+    const parsed = parseEventTriggerRef(triggerOrScriptKey, this.scripts);
+    if (parsed.kind === 'disabled') return;
+    if (parsed.kind === 'api' && parsed.apiName) {
+      await this.callCustomApi(parsed.apiName, []);
+      return;
+    }
+
+    const scriptKey = parsed.scriptKey ?? normalizeScriptKey(triggerOrScriptKey);
+    const exportName = explicitExportName ?? parsed.exportName;
+    if (typeof this.scripts[scriptKey] !== 'string') {
+      throw new Error(`剧情脚本不存在: scripts/${scriptKey}.ts（触发引用: ${triggerOrScriptKey}）`);
+    }
+
+    const modExports = this.loadModule(scriptKey);
+    const storyCtx = createStoryContext(bridgeHost, {
+      hasHook: (h) => this.hasHook(h),
+      invokeHookSync: (h, c, def) => this.invokeHookSync(h, c, def),
+      callCustomApi: (name, args) => this.callCustomApi(name, args),
+    });
+
+    let handler: ((ctx: typeof storyCtx) => unknown) | undefined;
+    if (exportName) {
+      const direct = modExports[exportName];
+      if (typeof direct === 'function') {
+        handler = direct as (ctx: typeof storyCtx) => unknown;
+      } else {
+        const lower = exportName.toLowerCase();
+        const found = Object.entries(modExports).find(([k, v]) => k.toLowerCase() === lower && typeof v === 'function');
+        handler = found?.[1] as ((ctx: typeof storyCtx) => unknown) | undefined;
+      }
+      if (!handler) throw new Error(`脚本 scripts/${scriptKey}.ts 未导出函数 "${exportName}"`);
+    } else {
+      for (const fallback of ['run', 'default', 'Start', 'start'] as const) {
+        if (typeof modExports[fallback] === 'function') {
+          handler = modExports[fallback] as (ctx: typeof storyCtx) => unknown;
+          break;
+        }
+      }
+    }
+    if (handler) await handler(storyCtx);
+  }
+
+  async callCustomApi(name: string, args: unknown[] = []): Promise<unknown> {
+    if (this.disposed) return undefined;
+    const entry = this.registeredApis.get(name);
+    if (!entry) throw new Error(`自定义 API "${name}" 未注册`);
+    return await entry.fn(...args);
+  }
+
+  async runConsoleCommand(
+    rawInput: string
+  ): Promise<{ handled: boolean; message?: string; closeConsole?: boolean }> {
+    if (this.disposed) return { handled: false };
+    const trimmed = rawInput.trim();
+    if (!trimmed) return { handled: false };
+    const [cmdRaw, ...args] = trimmed.split(/\s+/);
+    const cmd = cmdRaw.toLowerCase();
+
+    const direct = this.registeredCommands.get(cmd);
+    if (direct) {
+      try {
+        const out = await direct.handler(args, trimmed);
+        if (typeof out === 'string') return { handled: true, message: out };
+        if (out && typeof out === 'object') {
+          return { handled: out.handled ?? true, message: out.message, closeConsole: out.closeConsole };
+        }
+        return { handled: true, message: `已执行指令 ${cmd}` };
+      } catch (err) {
+        return { handled: true, message: `指令 ${cmd} 执行出错: ${err instanceof Error ? err.message : String(err)}` };
+      }
+    }
+
+    return this.hasHook('console.onCommand')
+      ? this.invokeHookSync('console.onCommand', { raw: trimmed, cmd, args }, () => ({ handled: false }))
+      : { handled: false };
+  }
+
+  getBootedScripts(): string[] { return [...this.bootedScripts]; }
+  isDisposed(): boolean { return this.disposed; }
+  hasCustomApi(name: string): boolean { return this.registeredApis.has(name); }
+  getLoadErrors(): ModExtensionLogEntry[] { return this.logs.filter((l) => l.level === 'error'); }
+  getRegisteredHooks(): RegisteredHookSummary[] {
+    const out: RegisteredHookSummary[] = [];
+    for (const list of this.hooksByName.values()) {
+      for (const h of list) out.push({ hookName: h.hookName, id: h.id, priority: h.priority, scriptKey: h.scriptKey });
+    }
+    return out;
+  }
+  getCustomApis(): CustomLuaApiMeta[] { return Array.from(this.registeredApis.values()).map((e) => ({ ...e.meta })); }
+  getConsoleCommands(): CustomConsoleCommandMeta[] {
+    return Array.from(this.registeredCommands.values()).map((e) => ({ ...e.meta }));
+  }
+  getLogs(): ModExtensionLogEntry[] { return [...this.logs]; }
+
+  dispose(): void {
+    this.disposed = true;
+    this.compiledCache.clear();
+    this.moduleCache.clear();
+    this.hooksByName.clear();
+    this.registeredApis.clear();
+    this.registeredCommands.clear();
+    this.battleStateStack.length = 0;
+  }
+}
+
+export type { CoreHookName };

@@ -1,0 +1,5325 @@
+import { create } from 'zustand';
+import { audioEngine, resolveModMusicPrefix } from '../assets/audioEngine';
+import { fetchSceneMeta } from '../engine/core/AssetCache';
+import { withBasePath } from '../platform/basePath';
+import {
+  advanceTurn,
+  applyBattleVictoryRewards,
+  applyStartOfTurnPoisonHurt,
+  computeBestAIAction,
+  createBattleState,
+  deferTurnWait,
+  executeDepoisonAction,
+  executeHealAction,
+  executeItemInBattle,
+  executeMove,
+  executeRest,
+  executeSkill,
+  executeUsePoison,
+  getActiveUnit,
+  retreatBattle,
+  revertMove,
+  type BattleState,
+  type GridCoord,
+} from '../core/battle/battleEngine';
+import { runEventGraph, type EventRuntimeBridge } from '../core/events/eventRunner';
+import type { ModExtensionHostAdapter } from '../core/extensions/coreHookTypes';
+import {
+  computeScriptsContentHash,
+  parseEventTriggerRef,
+  resolveModEntryScriptKey,
+  TsModRuntime,
+} from '../core/runtime';
+import type { StoryBridgeHost } from '../sdk';
+import {
+  addInventoryItem,
+  applyExpAndLevelUp,
+  canUseItem,
+  createRoleInstance,
+  depoisonAllyOutOfBattle,
+  healAllyOutOfBattle,
+  removeInventoryItem,
+  restParty,
+  useItemOnRole,
+} from '../core/rpg/roleLogic';
+import type {
+  BattleDef,
+  ModPackage,
+  SceneDef,
+  SkillCategory,
+  SkillVfxConfig,
+  SkillVfxLayer,
+} from '../core/schema/modSchema';
+import type { GameSaveData, InventoryEntry, RoleInstance } from '../core/schema/saveSchema';
+import { createBlankMod } from '../data/blankMod';
+import {
+  deleteStoredMod,
+  listSaveSlots,
+  listStoredMods,
+  saveGameSlot,
+  saveStoredMod,
+} from '../platform/storage';
+import type { ModSourceKind } from '../core/store/modSourceSchema';
+import type { LocalProjectBinding } from '../platform/localWorkspace';
+import { useModStore } from './modStore';
+
+export type AppMode = 'store' | 'title' | 'playing' | 'editor' | 'assets';
+
+export interface ActiveModOrigin {
+  sourceKind: ModSourceKind;
+  sourceId?: string;
+  sourceName?: string;
+  writable?: boolean;
+  binding?: LocalProjectBinding;
+}
+
+export interface CutsceneCommand {
+  id: number;
+  type:
+    | 'face'
+    | 'timeline'
+    | 'stop_timeline'
+    | 'move'
+    | 'walk_from_to'
+    | 'open_chest'
+    | 'camera_follow'
+    | 'switch_anim';
+  dir?: number;
+  name?: string;
+  tagRole?: string;
+  speed?: number;
+  isMovePlayer?: boolean;
+  waitForEnd?: boolean;
+  simple?: { hidePlayer: boolean; hideUI: boolean };
+  targetName?: string;
+  parentPath?: string;
+  targetObj?: string;
+  fromName?: string;
+  toName?: string;
+  entityKey?: string;
+  chestId?: string;
+  displayType?: 'hide' | 'setOpened';
+  prefabKey?: string;
+  targetPath?: string;
+  rolePath?: string;
+  animPath?: string;
+  scene?: string;
+}
+
+export interface DialoguePromptVariantWithSpeaker {
+  speakerId?: string;
+  speakerName?: string;
+  portraitId?: string;
+}
+
+export type DialoguePrompt =
+  | {
+      kind: 'talk';
+      speakerId: string;
+      speakerName: string;
+      portraitId: string;
+      text: string;
+      side: 'left' | 'right';
+      resolve: () => void;
+    }
+  | {
+      kind: 'message';
+      text: string;
+      resolve: () => void;
+    }
+  | {
+      kind: 'yesno';
+      prompt: string;
+      speakerId?: string;
+      speakerName?: string;
+      portraitId?: string;
+      resolve: (yes: boolean) => void;
+    }
+  | {
+      kind: 'choice';
+      prompt: string;
+      options: string[];
+      speakerId?: string;
+      speakerName?: string;
+      portraitId?: string;
+      resolve: (index: number) => void;
+    };
+
+export interface EndingState {
+  title: string;
+  summary: string;
+  endingKind: 'good' | 'neutral' | 'bad';
+  resolve: () => void;
+}
+
+export interface EventOverride {
+  interactiveEventId?: string;
+  useItemEventId?: string;
+  enterEventId?: string;
+  visible?: boolean;
+  eventNum?: number;
+}
+
+export interface WorldBoatState {
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  onBoat: boolean;
+  areaMask: number;
+}
+
+export interface GameRuntimeState {
+  sceneId: string;
+  playerPos: { x: number; y: number; z: number; rotY: number };
+  lastWorldPos?: { x: number; y: number; z: number; rotY: number };
+  silver: number;
+  party: RoleInstance[];
+  allRoles: Record<string, RoleInstance>;
+  inventory: InventoryEntry[];
+  flags: Record<string, boolean | number | string>;
+  openedChests: string[];
+  openedChestIds: string[];
+  triggeredOnce: string[];
+  hiddenEntities: string[];
+  eventOverrides: Record<string, EventOverride>;
+  eventCounters: Record<string, number>;
+  eventPics: Record<string, number>;
+  fixObjectFlags: Record<string, string>;
+  sceneObjectStates: Record<string, boolean>;
+  sceneRoleAnimations?: Record<string, string>;
+  shopBoughtCounts: Record<string, number>;
+  itemOwners: Record<string, string>;
+  leaveMusicOverride: Record<string, string>;
+  worldBoat?: WorldBoatState;
+  startDateIso: string;
+  questLog: string[];
+  startedAtMs: number;
+  modData?: Record<string, unknown>;
+}
+
+export interface ToastMessage {
+  id: string;
+  text: string;
+  tone: 'info' | 'success' | 'warn';
+}
+
+export interface BattleUiMode {
+  mode:
+    | 'menu'
+    | 'move'
+    | 'skill'
+    | 'item'
+    | 'use_poison'
+    | 'heal'
+    | 'depoison'
+    | 'animating';
+  selectedSkillId?: string;
+  selectedItemId?: string;
+}
+
+export interface BattleStanceCue {
+  unitId: string;
+  skillId?: string;
+  category?: SkillCategory;
+  weaponCode?: number;
+  key: number;
+}
+
+export interface BattleSnapCue {
+  unitId: string;
+  coord: GridCoord;
+  facingRotY?: number;
+  key: number;
+}
+
+export interface BattleUnitClipCue {
+  unitId: string;
+  clip: 'use_item' | 'anqi';
+  key: number;
+}
+
+export interface BattleMovePathPayload {
+  unitId: string;
+  path: GridCoord[];
+  key: number;
+}
+
+export interface BattleResultSummary {
+  battleName: string;
+  outcome: 'victory' | 'defeat' | 'retreated';
+  lines: string[];
+  resolve: () => void;
+}
+
+import type { GraphicsQuality, ViewportMode } from '../engine/core/types';
+import { deviceQuality } from '../engine/core/graphicsQuality';
+
+function loadSavedQuality(): GraphicsQuality {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('jyx3_graphics_quality') : null;
+    if (raw === 'low' || raw === 'medium' || raw === 'high' || raw === 'extreme') return raw;
+  } catch {
+    // Ignore storage restriction
+  }
+  return deviceQuality();
+}
+
+function loadSavedViewportMode(): ViewportMode {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('jyx3_viewport_mode') : null;
+    if (raw === 'topdown' || raw === 'topdown_close' || raw === 'follow') return raw;
+  } catch {
+    // Ignore storage restriction
+  }
+  return 'topdown';
+}
+
+function loadSavedBattleSpeed(): 1 | 2 {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('jyx3_battle_speed') : null;
+    if (raw === '2') return 2;
+    if (raw === '1') return 1;
+  } catch {
+    // Ignore storage restriction
+  }
+  return 1;
+}
+
+interface PendingVfxPayload {
+  style: string;
+  vfxConfig?: SkillVfxConfig;
+  castVfx?: SkillVfxLayer;
+  blockVfx?: SkillVfxLayer;
+  blockVfxAdd?: SkillVfxLayer;
+  skillName?: string;
+  skillId?: string;
+  category?: SkillCategory;
+  weaponCode?: number;
+  fromCell?: GridCoord;
+  cells: GridCoord[];
+  attackerUnitId?: string;
+  impactDelayMs?: number;
+  isGhostShadowOn?: boolean;
+  ghostShadowColor?: string;
+  behitDelayMs?: number;
+  durationMs?: number;
+  skillNameDelayMs?: number;
+  key: number;
+}
+
+export interface PendingBattleSelectState {
+  battleDef: BattleDef;
+  requiredIds: string[];
+  maxSize: number;
+  resolve: (selectedIds: string[] | null) => void;
+}
+
+interface GameStoreState {
+  appMode: AppMode;
+  returnToEditorAfterTest: boolean;
+  activeMod: ModPackage;
+  activeModOrigin: ActiveModOrigin | null;
+  builtinMods: Array<{ id: string; label: string; subtitle: string; url?: string }>;
+  loadingMod: boolean;
+  customMods: ModPackage[];
+  saves: GameSaveData[];
+  runtime: GameRuntimeState | null;
+  battle: BattleState | null;
+  activeBattleDef: BattleDef | null;
+  battleBanner: string | null;
+  battleUi: BattleUiMode;
+  autoBattle: boolean;
+  battleSpeed: 1 | 2;
+  graphicsQuality: GraphicsQuality;
+  viewportMode: ViewportMode;
+  battleResultSummary: BattleResultSummary | null;
+  pendingVfx: PendingVfxPayload | null;
+  battlePopupDelayMs: number;
+  battleStanceCue: BattleStanceCue | null;
+  battleSnapCue: BattleSnapCue | null;
+  battleUnitClipCue: BattleUnitClipCue | null;
+  lastMovePath: BattleMovePathPayload | null;
+  dialogue: DialoguePrompt | null;
+  activeShopId: string | null;
+  shopResolve: (() => void) | null;
+  ending: EndingState | null;
+  gameOver: boolean;
+  screenRedFlash: boolean;
+  pendingBattleSelect: PendingBattleSelectState | null;
+  pendingOwnerTransfer: { itemId: string; roleIndex: number; currentOwnerName: string } | null;
+  pendingCastration: { itemId: string; roleIndex: number } | null;
+  isEventRunning: boolean;
+  isEventBlockingInput: boolean;
+  isTimelineActive: boolean;
+  cutsceneWaitActive: boolean;
+  cutsceneQueue: CutsceneCommand[];
+  screenDark: boolean;
+  screenVignette: boolean;
+  toasts: ToastMessage[];
+  audioMuted: boolean;
+  routeHydrated: boolean;
+  modExtensionRuntime: TsModRuntime | null;
+  pendingScriptTrust: {
+    modId: string;
+    modName: string;
+    scriptCount: number;
+    scriptHash: string;
+  } | null;
+  activeCustomPanel: {
+    panelId: string;
+    params?: Record<string, unknown>;
+    activeTabId?: string;
+    version: number;
+  } | null;
+
+  initPersistence: () => Promise<void>;
+  resolveScriptTrust: (trusted: boolean) => void;
+  openCustomPanel: (panelId: string, params?: Record<string, unknown>) => void;
+  closeCustomPanel: (panelId?: string) => void;
+  setCustomPanelTab: (tabId: string) => void;
+  refreshCustomPanel: () => void;
+  invokeCustomLuaApi: (apiName: string, args?: unknown[]) => Promise<unknown>;
+  _createLuaBridgeHost: (ctx?: {
+    eventIndex?: number;
+    useItemId?: string;
+    ensureInputBlocked?: () => void;
+    onTimelinePlayed?: () => void;
+    onPlayerAnimSwitched?: () => void;
+  }) => StoryBridgeHost;
+  setRouteHydrated: (hydrated: boolean) => void;
+  restoreRuntimeSession: (
+    mod: ModPackage,
+    runtime: GameRuntimeState,
+    opts?: {
+      origin?: ActiveModOrigin;
+      fromEditor?: boolean;
+      playtimeSec?: number;
+    }
+  ) => void;
+  selectBuiltinMod: (modId: string) => Promise<void>;
+  setActiveMod: (mod: ModPackage) => void;
+  setActiveModOrigin: (origin: ActiveModOrigin | null) => void;
+  launchModFromStore: (
+    mod: ModPackage,
+    target?: 'title' | 'editor',
+    origin?: ActiveModOrigin
+  ) => void;
+  exitToStore: () => void;
+  saveCustomMod: (mod: ModPackage) => Promise<void>;
+  removeCustomMod: (modId: string) => Promise<void>;
+  setAppMode: (mode: AppMode) => void;
+  toggleAudio: () => void;
+  setGraphicsQuality: (quality: GraphicsQuality) => void;
+  setViewportMode: (mode: ViewportMode) => void;
+  pushToast: (text: string, tone?: 'info' | 'success' | 'warn') => void;
+  ackCutsceneCommands: (upToId: number) => void;
+  resolveCutsceneCommand: (cmdId: number) => void;
+  skipCutsceneWait: () => void;
+  setWorldBoatState: (boat: WorldBoatState) => void;
+  resolveBattlePartySelect: (selectedIds: string[] | null) => void;
+  confirmOwnerTransfer: () => void;
+  cancelOwnerTransfer: () => void;
+  confirmCastrateAndUse: () => void;
+  cancelCastration: () => void;
+  runDebugCommand: (rawCmd: string) => Promise<boolean>;
+
+  startNewGame: (
+    protagonistRole?: RoleInstance,
+    fromEditor?: boolean,
+    startSceneOverride?: string
+  ) => void;
+  exitToTitle: () => void;
+  returnToEditor: () => void;
+
+  getCurrentScene: () => SceneDef | undefined;
+  updatePlayerPos: (pos: { x: number; y: number; z: number; rotY: number }) => void;
+  interactWithTarget: (
+    target: { kind: 'npc' | 'chest' | 'portal'; id: string },
+    useItemId?: string
+  ) => Promise<void>;
+  triggerSceneEventById: (triggerId: string) => Promise<void>;
+  runEventById: (
+    eventId: string,
+    ctx?: {
+      eventIndex?: number;
+      entityKey?: string;
+      useItemId?: string;
+      deferInputBlock?: boolean;
+    }
+  ) => Promise<void>;
+  teleportToScene: (sceneId: string, force?: boolean) => void;
+
+  useOrEquipInventoryItem: (itemId: string, roleIndex: number, skipChecks?: boolean) => void;
+  healPartyMemberOutOfBattle: (healerIdx: number, targetIdx: number) => void;
+  depoisonPartyMemberOutOfBattle: (healerIdx: number, targetIdx: number) => void;
+  leavePartyMember: (roleIdx: number) => Promise<void>;
+  buyShopItem: (shopId: string, itemId: string, qty?: number) => void;
+  closeShop: () => void;
+
+  saveToSlot: (slotId: string, label?: string) => Promise<void>;
+  loadFromSave: (save: GameSaveData) => void;
+
+  // Battle actions
+  setBattleMode: (ui: BattleUiMode) => void;
+  notifyBattleVisualReady: (battleId: string) => void;
+  toggleAutoBattle: () => void;
+  toggleBattleSpeed: () => void;
+  performBattleMove: (to: GridCoord) => void;
+  performBattleUndoMove: () => boolean;
+  performBattleSkill: (skillId: string, targetPos: GridCoord) => void;
+  performBattleItem: (itemId: string, targetPos: GridCoord) => void;
+  performBattleSelfItem: (itemId: string) => void;
+  performBattleUsePoison: (targetPos: GridCoord) => void;
+  performBattleHeal: (targetPos: GridCoord) => void;
+  performBattleDepoison: (targetPos: GridCoord) => void;
+  performBattleWait: () => void;
+  performBattleRest: () => void;
+  performBattleEndTurn: () => void;
+  performBattleRetreat: () => void;
+}
+
+let battlePromiseResolver: ((outcome: 'victory' | 'defeat' | 'retreated') => void) | null = null;
+let battleVisualReadyResolver: ((battleKey: string) => void) | null = null;
+let pendingVisualReadyBattleKey: string | null = null;
+let activeBattleSessionId = 0;
+const activeBattleTimers = new Set<ReturnType<typeof setTimeout>>();
+let scheduledAdvanceTurnKey: string | null = null;
+let aiTurnInFlightKey: string | null = null;
+let cutsceneWaitResolver: (() => void) | null = null;
+let preBattleBgm: string | null = null;
+let nextCutsceneCmdId = 1;
+const cutsceneCmdResolvers = new Map<number, () => void>();
+const loadedBuiltinCache = new Map<string, ModPackage>();
+
+let modExtensionBootSeq = 0;
+let modExtensionBootPromise: Promise<TsModRuntime | null> | null = null;
+let pendingScriptTrustResolver: ((trusted: boolean) => void) | null = null;
+
+const BUILTIN_TRUSTED_MOD_IDS = new Set([
+  'jyx2-sample-ducheng',
+  'xiastart-roguelike',
+  'jyx2-remake',
+  'custom-blank-mod',
+]);
+const SCRIPT_TRUST_STORAGE_KEY = 'jyx3_trusted_mod_scripts_v1';
+
+function isModScriptsTrusted(mod: ModPackage, origin: ActiveModOrigin | null): boolean {
+  const scriptKeys = Object.keys(mod.scripts ?? {});
+  if (scriptKeys.length === 0) return true;
+  if (typeof window === 'undefined') return true;
+  if (BUILTIN_TRUSTED_MOD_IDS.has(mod.meta.id)) return true;
+  if (origin?.sourceKind === 'builtin' || origin?.sourceKind === 'local') return true;
+  try {
+    const raw = localStorage.getItem(SCRIPT_TRUST_STORAGE_KEY);
+    if (!raw) return false;
+    const map = JSON.parse(raw) as Record<string, string>;
+    return map[mod.meta.id] === computeScriptsContentHash(mod.scripts);
+  } catch {
+    return false;
+  }
+}
+
+function rememberModScriptsTrusted(mod: ModPackage): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = localStorage.getItem(SCRIPT_TRUST_STORAGE_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    map[mod.meta.id] = computeScriptsContentHash(mod.scripts);
+    localStorage.setItem(SCRIPT_TRUST_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+let modExtensionSourceMod: ModPackage | null = null;
+const modStorageMemFallback = new Map<string, Record<string, unknown>>();
+
+function getModStorageKey(modId: string): string {
+  const safe = (modId || 'default').replace(/[^A-Za-z0-9_-]/g, '_');
+  return `jyx3_mod_storage__${safe}`;
+}
+
+function readModStorageObj(modId: string): Record<string, unknown> {
+  const key = getModStorageKey(modId);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return parsed as Record<string, unknown>;
+        }
+      }
+      return {};
+    }
+  } catch {
+    // fallback to in-memory map
+  }
+  return { ...(modStorageMemFallback.get(key) ?? {}) };
+}
+
+function writeModStorageObj(modId: string, obj: Record<string, unknown>): void {
+  const key = getModStorageKey(modId);
+  modStorageMemFallback.set(key, { ...obj });
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(key, JSON.stringify(obj));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function disposeModExtensionRuntime(
+  get: () => GameStoreState,
+  set: (partial: Partial<GameStoreState>) => void
+): void {
+  modExtensionBootSeq++;
+  modExtensionBootPromise = null;
+  modExtensionSourceMod = null;
+  const cur = get().modExtensionRuntime;
+  if (cur) {
+    cur.dispose();
+    set({ modExtensionRuntime: null });
+  }
+}
+
+function createModExtensionHostAdapter(
+  get: () => GameStoreState,
+  set: (
+    partial:
+      | Partial<GameStoreState>
+      | ((state: GameStoreState) => Partial<GameStoreState> | GameStoreState)
+  ) => void
+): ModExtensionHostAdapter {
+  const getModId = () => get().activeMod.meta.id;
+  return {
+    getMod: () => get().activeMod,
+    getSceneId: () => get().runtime?.sceneId ?? get().activeMod.startSceneId,
+    getSilver: () => get().runtime?.silver ?? 0,
+    setSilver: (amount) => {
+      set((s) =>
+        s.runtime ? { runtime: { ...s.runtime, silver: Math.max(0, Math.round(amount)) } } : s
+      );
+    },
+    getParty: () => get().runtime?.party ?? [],
+    getRole: (roleId) => {
+      const sid = String(roleId);
+      const rt = get().runtime;
+      if (!rt) return undefined;
+      return rt.party.find((r) => r.characterId === sid) ?? rt.allRoles[sid];
+    },
+    updateRole: (roleId, patch) => {
+      const sid = String(roleId);
+      let updated = false;
+      set((s) => {
+        if (!s.runtime) return s;
+        let inParty = false;
+        const party = s.runtime.party.map((r) => {
+          if (r.characterId !== sid) return r;
+          inParty = true;
+          updated = true;
+          return { ...r, ...patch, characterId: r.characterId };
+        });
+        const nextAll = { ...s.runtime.allRoles };
+        if (inParty) {
+          const p = party.find((r) => r.characterId === sid);
+          if (p) nextAll[sid] = { ...p };
+        } else if (nextAll[sid]) {
+          updated = true;
+          nextAll[sid] = { ...nextAll[sid], ...patch, characterId: sid };
+        }
+        return updated ? { runtime: { ...s.runtime, party, allRoles: nextAll } } : s;
+      });
+      return updated;
+    },
+    getInventory: () => get().runtime?.inventory ?? [],
+    getItemCount: (itemId) => {
+      const sid = String(itemId);
+      return get().runtime?.inventory.find((i) => i.itemId === sid)?.count ?? 0;
+    },
+    addItem: (itemId, count, showHint = true) => {
+      const sid = String(itemId);
+      const moneyItemId = get().activeMod.jyx2Meta?.moneyItemId ?? '174';
+      const itemDef = get().activeMod.items.find((i) => i.id === sid);
+      set((s) => {
+        if (!s.runtime) return s;
+        let nextSilver = s.runtime.silver;
+        let nextInv = s.runtime.inventory;
+        if (sid === moneyItemId) {
+          nextSilver = Math.max(0, nextSilver + count);
+        }
+        if (count > 0) {
+          nextInv = addInventoryItem(nextInv, sid, count);
+        } else if (count < 0) {
+          nextInv = removeInventoryItem(nextInv, sid, Math.abs(count)).inventory;
+        }
+        return { runtime: { ...s.runtime, silver: nextSilver, inventory: nextInv } };
+      });
+      if (showHint && count > 0) {
+        get().pushToast(`获得【${itemDef?.name ?? `物品${sid}`}】 × ${count}`, 'success');
+      } else if (showHint && count < 0) {
+        get().pushToast(`失去【${itemDef?.name ?? `物品${sid}`}】 × ${Math.abs(count)}`, 'info');
+      }
+    },
+    getFlag: (k) => String(get().runtime?.flags[k] ?? ''),
+    setFlag: (k, v) => {
+      set((s) =>
+        s.runtime ? { runtime: { ...s.runtime, flags: { ...s.runtime.flags, [k]: v } } } : s
+      );
+    },
+    getFlagInt: (k) => Number(get().runtime?.flags[k] ?? 0) || 0,
+    setFlagInt: (k, v) => {
+      set((s) =>
+        s.runtime
+          ? { runtime: { ...s.runtime, flags: { ...s.runtime.flags, [k]: Math.trunc(v) } } }
+          : s
+      );
+    },
+    getModData: (k) => get().runtime?.modData?.[k],
+    setModData: (k, v) => {
+      set((s) => {
+        if (!s.runtime) return s;
+        const nextData = { ...(s.runtime.modData ?? {}) };
+        if (v === undefined || v === null) {
+          delete nextData[k];
+        } else {
+          nextData[k] = v;
+        }
+        return { runtime: { ...s.runtime, modData: nextData } };
+      });
+    },
+    appendLog: (text) => {
+      if (!text) return;
+      set((s) =>
+        s.runtime
+          ? { runtime: { ...s.runtime, questLog: [...s.runtime.questLog, text].slice(-120) } }
+          : s
+      );
+    },
+    getLogs: () => get().runtime?.questLog ?? [],
+    toast: (msg, tone = 'info') => get().pushToast(msg, tone),
+    autoSave: () => {
+      void get().saveToSlot('autosave', '自动存档');
+    },
+    teleport: (sceneId) => {
+      get().teleportToScene(sceneId, true);
+    },
+
+    // Live battle runtime helpers (fallback when called outside synchronous battle hooks)
+    isInBattle: () => Boolean(get().battle && get().battle?.status === 'ongoing'),
+    getBattleUnits: () => get().battle?.units ?? [],
+    getBattleUnit: (uid) => get().battle?.units.find((u) => u.unitId === uid),
+    getBattleUnitByRole: (rid) => get().battle?.units.find((u) => u.role.characterId === String(rid)),
+    getUnitBuff: (uid, bid) =>
+      get().battle?.units.find((u) => u.unitId === uid)?.buffs?.[bid] ?? 0,
+    getUnitBuffs: (uid) => ({
+      ...(get().battle?.units.find((u) => u.unitId === uid)?.buffs ?? {}),
+    }),
+    setUnitBuff: (uid, bid, stacks) => {
+      let result = 0;
+      set((s) => {
+        if (!s.battle) return s;
+        const units = s.battle.units.map((u) => {
+          if (u.unitId !== uid) return u;
+          const buffs = { ...(u.buffs ?? {}) };
+          if (stacks <= 0) {
+            delete buffs[bid];
+            result = 0;
+          } else {
+            buffs[bid] = stacks;
+            result = stacks;
+          }
+          return { ...u, buffs: Object.keys(buffs).length > 0 ? buffs : undefined };
+        });
+        return { battle: { ...s.battle, units } };
+      });
+      return result;
+    },
+    addUnitBuff: (uid, bid, delta) => {
+      let result = 0;
+      set((s) => {
+        if (!s.battle) return s;
+        const units = s.battle.units.map((u) => {
+          if (u.unitId !== uid) return u;
+          const buffs = { ...(u.buffs ?? {}) };
+          const next = (buffs[bid] ?? 0) + delta;
+          if (next <= 0) {
+            delete buffs[bid];
+            result = 0;
+          } else {
+            buffs[bid] = next;
+            result = next;
+          }
+          return { ...u, buffs: Object.keys(buffs).length > 0 ? buffs : undefined };
+        });
+        return { battle: { ...s.battle, units } };
+      });
+      return result;
+    },
+    removeUnitBuff: (uid, bid) => {
+      set((s) => {
+        if (!s.battle) return s;
+        const units = s.battle.units.map((u) => {
+          if (u.unitId !== uid || !u.buffs) return u;
+          const buffs = { ...u.buffs };
+          delete buffs[bid];
+          return { ...u, buffs: Object.keys(buffs).length > 0 ? buffs : undefined };
+        });
+        return { battle: { ...s.battle, units } };
+      });
+    },
+    clearUnitBuffs: (uid, prefix) => {
+      set((s) => {
+        if (!s.battle) return s;
+        const units = s.battle.units.map((u) => {
+          if (u.unitId !== uid || !u.buffs) return u;
+          if (!prefix) return { ...u, buffs: undefined };
+          const buffs: Record<string, number> = {};
+          for (const [k, v] of Object.entries(u.buffs)) {
+            if (!k.startsWith(prefix)) buffs[k] = v;
+          }
+          return { ...u, buffs: Object.keys(buffs).length > 0 ? buffs : undefined };
+        });
+        return { battle: { ...s.battle, units } };
+      });
+    },
+    getUnitTag: (uid, key) =>
+      get().battle?.units.find((u) => u.unitId === uid)?.tags?.[key],
+    setUnitTag: (uid, key, val) => {
+      set((s) => {
+        if (!s.battle) return s;
+        const units = s.battle.units.map((u) => {
+          if (u.unitId !== uid) return u;
+          const tags = { ...(u.tags ?? {}) };
+          if (val === undefined || val === null) delete tags[key];
+          else tags[key] = val;
+          return { ...u, tags: Object.keys(tags).length > 0 ? tags : undefined };
+        });
+        return { battle: { ...s.battle, units } };
+      });
+    },
+    queueExtraTurn: (uid) => {
+      const b = get().battle;
+      if (!b || !b.units.some((u) => u.unitId === uid && u.alive)) return false;
+      set({ battle: { ...b, extraTurnQueue: [...(b.extraTurnQueue ?? []), uid] } });
+      return true;
+    },
+    addBattlePopup: (col, row, text, tone = 'info') => {
+      set((s) =>
+        s.battle
+          ? {
+              battle: {
+                ...s.battle,
+                lastPopups: [
+                  ...s.battle.lastPopups,
+                  { id: `mod_p_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`, col, row, text, tone },
+                ],
+              },
+            }
+          : s
+      );
+    },
+    addBattleLog: (text) => {
+      set((s) =>
+        s.battle ? { battle: { ...s.battle, logs: [...s.battle.logs, text].slice(-40) } } : s
+      );
+    },
+
+    // Cross-save MOD persistent storage
+    storageGet: (key) => readModStorageObj(getModId())[key],
+    storageSet: (key, value) => {
+      const obj = readModStorageObj(getModId());
+      obj[key] = value;
+      writeModStorageObj(getModId(), obj);
+    },
+    storageRemove: (key) => {
+      const obj = readModStorageObj(getModId());
+      delete obj[key];
+      writeModStorageObj(getModId(), obj);
+    },
+    storageKeys: () => Object.keys(readModStorageObj(getModId())),
+    storageClear: () => {
+      writeModStorageObj(getModId(), {});
+    },
+
+    // Declarative custom MOD UI panels
+    openCustomPanel: (panelId, params) => {
+      get().openCustomPanel(panelId, params);
+    },
+    closeCustomPanel: (panelId) => {
+      get().closeCustomPanel(panelId);
+    },
+    refreshCustomPanel: () => {
+      get().refreshCustomPanel();
+    },
+    getOpenCustomPanelId: () => get().activeCustomPanel?.panelId ?? null,
+
+    // MOD Audio playback (`jyx3.audio.*`)
+    playAudioClip: (path, opts) => {
+      audioEngine.playClip(path, opts);
+    },
+    playAudioSfx: (kind) => {
+      audioEngine.playSfx(kind);
+    },
+    playAudioWave: (waveId) => {
+      audioEngine.playWave(waveId);
+    },
+    playAudioBgm: (track) => {
+      audioEngine.playBgm(track);
+    },
+    playAudioSynth: (steps, volume) => {
+      audioEngine.playSynth(steps, volume);
+    },
+  };
+}
+
+async function ensureModExtensionRuntime(
+  get: () => GameStoreState,
+  set: (
+    partial:
+      | Partial<GameStoreState>
+      | ((state: GameStoreState) => Partial<GameStoreState> | GameStoreState)
+  ) => void,
+  opts?: { force?: boolean; onlyIfCoreScripts?: boolean; onReady?: (rt: TsModRuntime) => void }
+): Promise<TsModRuntime | null> {
+  const mod = get().activeMod;
+  const hasEntry = resolveModEntryScriptKey(mod) !== null;
+  if (opts?.onlyIfCoreScripts && !hasEntry) {
+    if (opts.force) {
+      disposeModExtensionRuntime(get, set);
+    }
+    return null;
+  }
+
+  if (!opts?.force) {
+    const existing = get().modExtensionRuntime;
+    if (existing && !existing.isDisposed() && modExtensionSourceMod === mod) {
+      opts?.onReady?.(existing);
+      return existing;
+    }
+    if (modExtensionBootPromise && modExtensionSourceMod === mod) {
+      const rt = await modExtensionBootPromise;
+      if (rt && !rt.isDisposed()) opts?.onReady?.(rt);
+      return rt;
+    }
+  }
+
+  // External MOD trust consent gate (Scheme A security guard)
+  if (!isModScriptsTrusted(mod, get().activeModOrigin)) {
+    const scriptCount = Object.keys(mod.scripts ?? {}).length;
+    const scriptHash = computeScriptsContentHash(mod.scripts);
+    const trusted = await new Promise<boolean>((resolve) => {
+      pendingScriptTrustResolver = resolve;
+      set({
+        pendingScriptTrust: {
+          modId: mod.meta.id,
+          modName: mod.meta.name,
+          scriptCount,
+          scriptHash,
+        },
+      });
+    });
+    if (!trusted) {
+      get().pushToast(`已阻止未信任外部 MOD「${mod.meta.name}」的脚本执行`, 'info');
+      return null;
+    }
+    rememberModScriptsTrusted(mod);
+  }
+
+  const prev = get().modExtensionRuntime;
+  if (prev) {
+    prev.dispose();
+    set({ modExtensionRuntime: null });
+  }
+  const seq = ++modExtensionBootSeq;
+  modExtensionSourceMod = mod;
+
+  const bootPromise = (async () => {
+    try {
+      const rt = await TsModRuntime.create(mod, createModExtensionHostAdapter(get, set));
+      if (seq !== modExtensionBootSeq) {
+        rt.dispose();
+        return null;
+      }
+      set({ modExtensionRuntime: rt });
+      const errs = rt.getLoadErrors();
+      if (errs.length > 0) {
+        get().pushToast(
+          `核心扩展加载存在 ${errs.length} 个错误（可在“脚本”编辑器查看）: ${errs[0].message}`,
+          'warn'
+        );
+      }
+      opts?.onReady?.(rt);
+      return rt;
+    } catch (err) {
+      if (seq === modExtensionBootSeq) {
+        get().pushToast(`初始化 MOD TypeScript 运行时失败: ${(err as Error).message}`, 'warn');
+      }
+      return null;
+    }
+  })();
+
+  modExtensionBootPromise = bootPromise;
+  return bootPromise;
+}
+
+function getBattleTurnKey(battle: BattleState): string {
+  return `${battle.sessionId ?? 0}:${battle.turnSeq ?? 1}:${battle.turnOrder[0] ?? ''}`;
+}
+
+function clearBattleTimers(): void {
+  for (const timer of activeBattleTimers) {
+    clearTimeout(timer);
+  }
+  activeBattleTimers.clear();
+  scheduledAdvanceTurnKey = null;
+  aiTurnInFlightKey = null;
+}
+
+function scheduleBattleTimeout(sessionId: number, delayMs: number, fn: () => void): void {
+  const timer = setTimeout(() => {
+    activeBattleTimers.delete(timer);
+    if (activeBattleSessionId !== sessionId) return;
+    fn();
+  }, delayMs);
+  activeBattleTimers.add(timer);
+}
+
+function computeSkillTiming(
+  skillDef: ModPackage['skills'][number] | undefined,
+  battleSpeed: 1 | 2
+): {
+  speedFactor: number;
+  behitDelayMs: number;
+  durationMs: number;
+  skillNameDelayMs: number;
+} {
+  const speedFactor = battleSpeed === 2 ? 0.55 : 1.0;
+  const behitSec = skillDef?.behitDelay ?? 0.45;
+  const durSec = Math.max(behitSec, skillDef?.animationDelay ?? 0, skillDef?.duration || behitSec + 0.65);
+  return {
+    speedFactor,
+    behitDelayMs: Math.round(behitSec * 1000 * speedFactor),
+    durationMs: Math.round(durSec * 1000 * speedFactor),
+    skillNameDelayMs: Math.round(Math.min(0.5, Math.max(0.08, behitSec - 0.15)) * 1000 * speedFactor),
+  };
+}
+
+function resolveFallbackBgm(mod: ModPackage, scene?: SceneDef | null): string {
+  if (scene?.bgmId && scene.bgmId !== '-1') return scene.bgmId;
+  return mod.jyx2Meta?.titleMusicId ?? '16';
+}
+
+function applySceneEntryBgm(mod: ModPackage, scene?: SceneDef | null): void {
+  audioEngine.setMusicPrefix(resolveModMusicPrefix(mod));
+  if (scene?.bgmId && scene.bgmId !== '-1') {
+    audioEngine.playBgm(scene.bgmId);
+  } else if (!scene?.bgmId || !audioEngine.getCurrentBgm()) {
+    audioEngine.playBgm(mod.jyx2Meta?.titleMusicId ?? '16');
+  }
+}
+
+function applyTransitionBgm(
+  prevScene: SceneDef | undefined,
+  nextScene: SceneDef,
+  runtime: GameRuntimeState
+): void {
+  const leaveTrack = prevScene ? runtime.leaveMusicOverride[prevScene.id] ?? prevScene.outMusicId : undefined;
+  if (leaveTrack && leaveTrack !== '-1') {
+    audioEngine.playBgm(leaveTrack);
+    return;
+  }
+  if (nextScene.bgmId && nextScene.bgmId !== '-1') {
+    audioEngine.playBgm(nextScene.bgmId);
+  }
+}
+
+function checkPortalCanEnter(
+  nextScene: SceneDef,
+  enterCondition: number | undefined,
+  runtime: GameRuntimeState,
+  pushToast: (text: string, tone?: 'info' | 'success' | 'warn') => void
+): boolean {
+  if (
+    !nextScene.isWorldMap &&
+    enterCondition === 1 &&
+    !runtime.flags.openall &&
+    runtime.flags[`SceneEntraceCondition_${nextScene.id}`] !== 0
+  ) {
+    pushToast('尚不知此地去向，可往各客栈向店小二打听江湖风声。', 'warn');
+    return false;
+  }
+  if (enterCondition === 2 && !runtime.flags.openall && runtime.flags[`SceneEntraceCondition_${nextScene.id}`] !== 0) {
+    const hasQinggong = runtime.party.some((r) => r.qinggong >= 75);
+    if (!hasQinggong) {
+      pushToast('山崖陡峭，需要队中有人轻功 ≥ 75 方可攀登！', 'warn');
+      return false;
+    }
+  }
+  return true;
+}
+
+function buildTransportWeiPatch(prevStates: Record<string, boolean>): Record<string, boolean> {
+  const innIds = ['1', '3', '40', '60', '61'];
+  const picked = innIds[Math.floor(Math.random() * innIds.length)];
+  const nextStates = { ...prevStates };
+  for (const id of innIds) {
+    const show = id === picked;
+    nextStates[`${id}:Dynamic/韦小宝`] = show;
+    nextStates[`${id}:Dynamic/weixiaobao`] = show;
+  }
+  return nextStates;
+}
+
+function cloneMod(mod: ModPackage): ModPackage {
+  return JSON.parse(JSON.stringify(mod)) as ModPackage;
+}
+
+function getOverrideKey(sceneId: string, eventIndex: number): string {
+  return `${sceneId}:${eventIndex}`;
+}
+
+function resolveSubSceneEntranceSpawn(
+  scene: SceneDef,
+  isStartScene: boolean,
+  worldMapScene?: SceneDef
+): { x: number; y: number; z: number; rotY: number } {
+  if (isStartScene) {
+    const worldPortal = worldMapScene?.portals.find((p) => p.targetSceneId === scene.id);
+    if (worldPortal?.targetSpawn) {
+      return { ...worldPortal.targetSpawn };
+    }
+    const leavePortal = scene.portals.find((p) => p.label.includes('离开')) ?? scene.portals[0];
+    if (leavePortal) {
+      const inwardRotY = Math.atan2(-leavePortal.position.x, -leavePortal.position.z);
+      return {
+        x: leavePortal.position.x,
+        y: leavePortal.position.y,
+        z: leavePortal.position.z,
+        rotY: Number.isFinite(inwardRotY) ? inwardRotY : Math.PI,
+      };
+    }
+  }
+  return { ...scene.spawnPoint };
+}
+
+export const useGameStore = create<GameStoreState>((set, get) => ({
+  appMode: 'store',
+  returnToEditorAfterTest: false,
+  activeMod: createBlankMod(),
+  activeModOrigin: null,
+  builtinMods: [
+    {
+      id: 'jyx2-sample-ducheng',
+      label: '渡城残魂传 (样例MOD)',
+      subtitle: '21场景 · 61角色 · 249段原版剧情',
+      url: withBasePath('/mods/sample.json'),
+    },
+    {
+      id: 'xiastart-roguelike',
+      label: '无限肉鸽武侠 DEMO',
+      subtitle: '无名山谷爬塔 · 自动战斗 Build 构筑',
+      url: withBasePath('/mods/roguelike.json'),
+    },
+    {
+      id: 'jyx2-remake',
+      label: '金庸群侠传3D复刻版',
+      subtitle: '原作：河洛工作室 · 85场景 · 320角色 · 1020原版剧情 · 14本天书主线',
+      url: withBasePath('/mods/jyx2.json'),
+    },
+  ],
+  loadingMod: false,
+  customMods: [],
+  saves: [],
+  runtime: null,
+  battle: null,
+  activeBattleDef: null,
+  battleBanner: null,
+  battleUi: { mode: 'menu' },
+  autoBattle: false,
+  battleSpeed: loadSavedBattleSpeed(),
+  graphicsQuality: loadSavedQuality(),
+  viewportMode: loadSavedViewportMode(),
+  battleResultSummary: null,
+  pendingVfx: null,
+  battlePopupDelayMs: 0,
+  battleStanceCue: null,
+  battleSnapCue: null,
+  battleUnitClipCue: null,
+  lastMovePath: null,
+  dialogue: null,
+  activeShopId: null,
+  shopResolve: null,
+  ending: null,
+  gameOver: false,
+  screenRedFlash: false,
+  pendingBattleSelect: null,
+  pendingOwnerTransfer: null,
+  pendingCastration: null,
+  isEventRunning: false,
+  isEventBlockingInput: false,
+  isTimelineActive: false,
+  cutsceneWaitActive: false,
+  cutsceneQueue: [],
+  screenDark: false,
+  screenVignette: false,
+  toasts: [],
+  audioMuted: audioEngine.isMuted(),
+  routeHydrated: false,
+  modExtensionRuntime: null,
+  pendingScriptTrust: null,
+  activeCustomPanel: null,
+
+  resolveScriptTrust: (trusted) => {
+    const fn = pendingScriptTrustResolver;
+    pendingScriptTrustResolver = null;
+    set({ pendingScriptTrust: null });
+    fn?.(trusted);
+  },
+
+  openCustomPanel: (panelId, params) => {
+    const initialTab =
+      typeof params?.tab === 'string' && params.tab.trim() ? params.tab.trim() : undefined;
+    set((s) => ({
+      activeCustomPanel: {
+        panelId,
+        params,
+        activeTabId:
+          initialTab ??
+          (s.activeCustomPanel?.panelId === panelId ? s.activeCustomPanel.activeTabId : undefined),
+        version: (s.activeCustomPanel?.version ?? 0) + 1,
+      },
+    }));
+  },
+
+  closeCustomPanel: (panelId) => {
+    set((s) => {
+      if (!s.activeCustomPanel) return s;
+      if (panelId && s.activeCustomPanel.panelId !== panelId) return s;
+      return { activeCustomPanel: null };
+    });
+  },
+
+  setCustomPanelTab: (tabId) => {
+    set((s) =>
+      s.activeCustomPanel
+        ? {
+            activeCustomPanel: {
+              ...s.activeCustomPanel,
+              activeTabId: tabId,
+              version: s.activeCustomPanel.version + 1,
+            },
+          }
+        : s
+    );
+  },
+
+  refreshCustomPanel: () => {
+    set((s) =>
+      s.activeCustomPanel
+        ? {
+            activeCustomPanel: {
+              ...s.activeCustomPanel,
+              version: s.activeCustomPanel.version + 1,
+            },
+          }
+        : s
+    );
+  },
+
+  initPersistence: async () => {
+    try {
+      const [customMods, saves] = await Promise.all([listStoredMods(), listSaveSlots()]);
+      set({ customMods, saves });
+      await useModStore.getState().initSources(customMods);
+    } catch {
+      // keep store resilient
+    } finally {
+      set({ loadingMod: false });
+    }
+  },
+
+  setRouteHydrated: (routeHydrated) => set({ routeHydrated }),
+
+  restoreRuntimeSession: (mod, runtime, opts) => {
+    clearBattleTimers();
+    activeBattleSessionId++;
+    battlePromiseResolver = null;
+    battleVisualReadyResolver = null;
+    pendingVisualReadyBattleKey = null;
+    cutsceneWaitResolver?.();
+    cutsceneWaitResolver = null;
+    const cloned = cloneMod(mod);
+    const scene = cloned.scenes.find((s) => s.id === runtime.sceneId) ?? cloned.scenes[0];
+    applySceneEntryBgm(cloned, scene);
+    const playtimeMs = Math.max(0, (opts?.playtimeSec ?? 0) * 1000);
+    set((s) => ({
+      activeMod: cloned,
+      activeModOrigin: opts?.origin !== undefined ? opts.origin : s.activeModOrigin,
+      appMode: 'playing',
+      loadingMod: false,
+      returnToEditorAfterTest: Boolean(opts?.fromEditor),
+      battle: null,
+      activeBattleDef: null,
+      battleResultSummary: null,
+      dialogue: null,
+      activeShopId: null,
+      activeCustomPanel: null,
+      ending: null,
+      gameOver: false,
+      screenRedFlash: false,
+      pendingBattleSelect: null,
+      pendingOwnerTransfer: null,
+      pendingCastration: null,
+      isEventRunning: false,
+      isEventBlockingInput: false,
+      isTimelineActive: false,
+      cutsceneWaitActive: false,
+      cutsceneQueue: [],
+      screenDark: false,
+      screenVignette: false,
+      runtime: {
+        ...runtime,
+        sceneId: scene?.id ?? runtime.sceneId,
+        modData: runtime.modData ?? {},
+        startedAtMs: Date.now() - playtimeMs,
+      },
+    }));
+    void ensureModExtensionRuntime(get, set, {
+      force: true,
+      onlyIfCoreScripts: true,
+      onReady: (rt) => {
+        rt.emitHookSync('game.onLoad', { runtime: get().runtime });
+      },
+    });
+  },
+
+  selectBuiltinMod: async (modId) => {
+    const builtinOrigin: ActiveModOrigin = {
+      sourceKind: 'builtin',
+      sourceId: 'jyx3-builtin',
+      sourceName: '官方内置数据源',
+      writable: false,
+    };
+    const cached = loadedBuiltinCache.get(modId);
+    if (cached) {
+      set({ activeMod: cloneMod(cached), activeModOrigin: builtinOrigin });
+      audioEngine.setMusicPrefix(resolveModMusicPrefix(cached));
+      audioEngine.playBgm(cached.jyx2Meta?.titleMusicId ?? '16');
+      if (get().appMode === 'title' || get().appMode === 'playing') {
+        void ensureModExtensionRuntime(get, set, { force: true, onlyIfCoreScripts: true });
+      }
+      return;
+    }
+    const entry = get().builtinMods.find((m) => m.id === modId);
+    if (!entry?.url || typeof fetch === 'undefined') return;
+    set({ loadingMod: true });
+    try {
+      const resp = await fetch(entry.url);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const pkg = (await resp.json()) as ModPackage;
+      loadedBuiltinCache.set(modId, pkg);
+      set({ activeMod: cloneMod(pkg), activeModOrigin: builtinOrigin, loadingMod: false });
+      audioEngine.setMusicPrefix(resolveModMusicPrefix(pkg));
+      audioEngine.playBgm(pkg.jyx2Meta?.titleMusicId ?? '16');
+      if (get().appMode === 'title' || get().appMode === 'playing') {
+        void ensureModExtensionRuntime(get, set, { force: true, onlyIfCoreScripts: true });
+      }
+    } catch {
+      set({ loadingMod: false });
+    }
+  },
+
+  setActiveMod: (mod) => {
+    const cloned = cloneMod(mod);
+    audioEngine.setMusicPrefix(resolveModMusicPrefix(cloned));
+    set({ activeMod: cloned });
+    if (get().appMode === 'title' || get().appMode === 'playing') {
+      void ensureModExtensionRuntime(get, set, { force: true, onlyIfCoreScripts: true });
+    }
+  },
+
+  setActiveModOrigin: (origin) => {
+    set({ activeModOrigin: origin });
+  },
+
+  launchModFromStore: (mod, target = 'title', origin) => {
+    clearBattleTimers();
+    activeBattleSessionId++;
+    battlePromiseResolver = null;
+    battleVisualReadyResolver = null;
+    pendingVisualReadyBattleKey = null;
+    cutsceneWaitResolver?.();
+    cutsceneWaitResolver = null;
+    const cloned = cloneMod(mod);
+    audioEngine.setMusicPrefix(resolveModMusicPrefix(cloned));
+    if (target === 'title') {
+      audioEngine.playBgm(cloned.jyx2Meta?.titleMusicId ?? '16');
+    } else {
+      audioEngine.stopBgm();
+    }
+    set((s) => ({
+      activeMod: cloned,
+      activeModOrigin: origin !== undefined ? origin : s.activeModOrigin,
+      appMode: target,
+      loadingMod: false,
+      returnToEditorAfterTest: false,
+      runtime: null,
+      battle: null,
+      activeBattleDef: null,
+      battleResultSummary: null,
+      dialogue: null,
+      activeShopId: null,
+      activeCustomPanel: null,
+      ending: null,
+      gameOver: false,
+      screenRedFlash: false,
+      pendingBattleSelect: null,
+      pendingOwnerTransfer: null,
+      pendingCastration: null,
+      isEventRunning: false,
+      isEventBlockingInput: false,
+      isTimelineActive: false,
+      cutsceneWaitActive: false,
+      cutsceneQueue: [],
+      screenDark: false,
+      screenVignette: false,
+    }));
+    if (target === 'title') {
+      void ensureModExtensionRuntime(get, set, { force: true, onlyIfCoreScripts: true });
+    } else {
+      disposeModExtensionRuntime(get, set);
+    }
+  },
+
+  exitToStore: () => {
+    clearBattleTimers();
+    activeBattleSessionId++;
+    battlePromiseResolver = null;
+    battleVisualReadyResolver = null;
+    pendingVisualReadyBattleKey = null;
+    cutsceneWaitResolver?.();
+    cutsceneWaitResolver = null;
+    audioEngine.stopBgm();
+    disposeModExtensionRuntime(get, set);
+    set({
+      appMode: 'store',
+      returnToEditorAfterTest: false,
+      runtime: null,
+      battle: null,
+      activeBattleDef: null,
+      battleResultSummary: null,
+      dialogue: null,
+      activeShopId: null,
+      activeCustomPanel: null,
+      ending: null,
+      gameOver: false,
+      screenRedFlash: false,
+      pendingBattleSelect: null,
+      pendingOwnerTransfer: null,
+      pendingCastration: null,
+      isEventRunning: false,
+      isEventBlockingInput: false,
+      isTimelineActive: false,
+      cutsceneWaitActive: false,
+      cutsceneQueue: [],
+      screenDark: false,
+      screenVignette: false,
+    });
+  },
+
+  saveCustomMod: async (mod) => {
+    await saveStoredMod(mod);
+    const customMods = await listStoredMods();
+    await useModStore.getState().syncLocalWorkspace(customMods);
+    set({ customMods, activeMod: cloneMod(mod) });
+  },
+
+  removeCustomMod: async (modId) => {
+    await deleteStoredMod(modId);
+    const customMods = await listStoredMods();
+    await useModStore.getState().syncLocalWorkspace(customMods);
+    set({ customMods });
+  },
+
+  setAppMode: (mode) => {
+    set({ appMode: mode });
+  },
+
+  toggleAudio: () => {
+    const muted = audioEngine.toggleMute();
+    set({ audioMuted: muted });
+  },
+
+  setGraphicsQuality: (quality) => {
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem('jyx3_graphics_quality', quality);
+    } catch {
+      // Ignore storage restriction
+    }
+    set({ graphicsQuality: quality });
+  },
+
+  setViewportMode: (viewportMode) => {
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem('jyx3_viewport_mode', viewportMode);
+    } catch {
+      // Ignore storage restriction
+    }
+    set({ viewportMode });
+  },
+
+  ackCutsceneCommands: (upToId) => {
+    set((s) => ({
+      cutsceneQueue: s.cutsceneQueue.filter((c) => c.id > upToId),
+    }));
+  },
+
+  resolveCutsceneCommand: (cmdId) => {
+    const fn = cutsceneCmdResolvers.get(cmdId);
+    if (fn) {
+      cutsceneCmdResolvers.delete(cmdId);
+      fn();
+    }
+  },
+
+  skipCutsceneWait: () => {
+    const fn = cutsceneWaitResolver;
+    cutsceneWaitResolver = null;
+    set({ cutsceneWaitActive: false });
+    fn?.();
+  },
+
+  setWorldBoatState: (boat) => {
+    set((s) =>
+      s.runtime ? { runtime: { ...s.runtime, worldBoat: boat } } : s
+    );
+  },
+
+  resolveBattlePartySelect: (selectedIds) => {
+    const pending = get().pendingBattleSelect;
+    set({ pendingBattleSelect: null });
+    pending?.resolve(selectedIds);
+  },
+
+  confirmOwnerTransfer: () => {
+    const p = get().pendingOwnerTransfer;
+    set({ pendingOwnerTransfer: null });
+    if (p) get().useOrEquipInventoryItem(p.itemId, p.roleIndex, true);
+  },
+
+  cancelOwnerTransfer: () => set({ pendingOwnerTransfer: null }),
+
+  confirmCastrateAndUse: () => {
+    const p = get().pendingCastration;
+    set({ pendingCastration: null });
+    if (!p) return;
+    const rt = get().runtime;
+    if (!rt) return;
+    audioEngine.playClip('nancanjiao.wav');
+    set({ screenRedFlash: true });
+    setTimeout(() => set({ screenRedFlash: false }), 2000);
+    const nextParty = rt.party.map((r, idx) =>
+      idx === p.roleIndex ? { ...r, sex: 'eunuch' as const } : r
+    );
+    set({ runtime: { ...rt, party: nextParty } });
+    get().pushToast(`${rt.party[p.roleIndex]?.name ?? '主角'} 挥剑自宫，习得绝世奇功！`, 'warn');
+    get().useOrEquipInventoryItem(p.itemId, p.roleIndex, true);
+  },
+
+  cancelCastration: () => set({ pendingCastration: null }),
+
+  runDebugCommand: async (rawCmd) => {
+    const raw = rawCmd.trim();
+    if (!raw) return false;
+    const { pushToast, activeMod, teleportToScene, runEventById } = get();
+    const extRt = await ensureModExtensionRuntime(get, set, { onlyIfCoreScripts: true });
+    if (extRt) {
+      const extRes = await extRt.runConsoleCommand(raw);
+      if (extRes.handled) {
+        if (extRes.message) pushToast(extRes.message, 'info');
+        return Boolean(extRes.closeConsole);
+      }
+    }
+    if (raw === 'openall') {
+      set((s) =>
+        s.runtime
+          ? { runtime: { ...s.runtime, flags: { ...s.runtime.flags, openall: true } } }
+          : s
+      );
+      pushToast('大地图已解锁全部地点', 'success');
+      return false;
+    }
+    const tpMatch = /^tp\s+(\S+)$/i.exec(raw);
+    if (tpMatch) {
+      const target = activeMod.scenes.find(
+        (s) => s.id === tpMatch[1] || s.unitySceneName === tpMatch[1] || s.name === tpMatch[1]
+      );
+      if (target) {
+        teleportToScene(target.id, true);
+        return true;
+      }
+      pushToast(`未找到场景：${tpMatch[1]}`, 'warn');
+      return false;
+    }
+    const evMatch = /^event\s+(\S+)$/i.exec(raw);
+    if (evMatch) {
+      void runEventById(evMatch[1]);
+      return true;
+    }
+    const btlMatch = /^battle\s+(\S+)$/i.exec(raw);
+    if (btlMatch) {
+      if (get().battle) {
+        pushToast('当前已在战斗中', 'warn');
+        return false;
+      }
+      const targetBattle = get().activeMod.battles.find(
+        (b) => b.id === btlMatch[1] || b.name === btlMatch[1]
+      );
+      if (targetBattle && get().runtime) {
+        void initBattleSession(targetBattle, get, set).then(() => {
+          const curScene = get().getCurrentScene();
+          audioEngine.playBgm(resolveFallbackBgm(get().activeMod, curScene));
+        });
+        return true;
+      }
+      pushToast(`未找到战斗：${btlMatch[1]}`, 'warn');
+      return false;
+    }
+    pushToast('支持指令：tp 28 | event lua:1 | battle 0 | openall', 'info');
+    return false;
+  },
+
+  pushToast: (text, tone = 'info') => {
+    const id = `t_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    set((s) => ({ toasts: [...s.toasts.slice(-4), { id, text, tone }] }));
+    setTimeout(() => {
+      set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+    }, 3200);
+  },
+
+  startNewGame: (protagonistRole, fromEditor = false, startSceneOverride) => {
+    const prevRuntime = get().runtime;
+    clearBattleTimers();
+    activeBattleSessionId++;
+    battlePromiseResolver = null;
+    battleVisualReadyResolver = null;
+    pendingVisualReadyBattleKey = null;
+    const mod = get().activeMod;
+    const protDef = mod.characters.find((c) => c.id === mod.protagonistId) ?? mod.characters[0];
+    const mainRole = protagonistRole ? { ...protagonistRole } : createRoleInstance(protDef);
+    const party: RoleInstance[] = [mainRole];
+    const allRoles: Record<string, RoleInstance> = { [mainRole.characterId]: { ...mainRole } };
+
+    for (const pid of mod.startingPartyIds) {
+      if (pid === protDef.id) continue;
+      const def = mod.characters.find((c) => c.id === pid);
+      if (def) {
+        const inst = createRoleInstance(def);
+        party.push(inst);
+        allRoles[inst.characterId] = { ...inst };
+      }
+    }
+
+    const startSceneId = startSceneOverride || mod.startSceneId;
+    const scene = mod.scenes.find((s) => s.id === startSceneId) ?? mod.scenes[0];
+    const spawn = scene?.spawnPoint ?? { x: 0, y: 0, z: 8, rotY: 0 };
+
+    applySceneEntryBgm(mod, scene);
+
+    set({
+      appMode: 'playing',
+      returnToEditorAfterTest: fromEditor,
+      battle: null,
+      battleResultSummary: null,
+      dialogue: null,
+      activeShopId: null,
+      activeCustomPanel: null,
+      ending: null,
+      gameOver: false,
+      screenRedFlash: false,
+      pendingBattleSelect: null,
+      pendingOwnerTransfer: null,
+      pendingCastration: null,
+      isEventRunning: false,
+      isEventBlockingInput: false,
+      isTimelineActive: false,
+      cutsceneWaitActive: false,
+      cutsceneQueue: [],
+      screenDark: false,
+      screenVignette: false,
+      runtime: {
+        sceneId: scene.id,
+        playerPos: { ...spawn },
+        silver: mod.startingSilver,
+        party,
+        allRoles,
+        inventory: mod.startingItems.map((i) => ({ ...i })),
+        flags: {},
+        openedChests: [],
+        openedChestIds: [],
+        triggeredOnce: [],
+        hiddenEntities: [],
+        eventOverrides: {},
+        eventCounters: {},
+        eventPics: {},
+        fixObjectFlags: {},
+        sceneObjectStates: {},
+        shopBoughtCounts: {},
+        itemOwners: {},
+        leaveMusicOverride: {},
+        startDateIso: new Date().toISOString(),
+        questLog: [`踏入【${mod.meta.name}】江湖`],
+        startedAtMs: Date.now(),
+        modData: {},
+      },
+    });
+
+    void ensureModExtensionRuntime(get, set, {
+      force: Boolean(prevRuntime) || fromEditor,
+      onlyIfCoreScripts: true,
+      onReady: (rt) => {
+        rt.emitHookSync('game.onNewGame', {
+          runtime: get().runtime,
+          protagonist: get().runtime?.party[0] ?? null,
+        });
+      },
+    });
+
+    // Only auto-run enter triggers immediately on non-GLB scenes (GLB scenes trigger after 3D compose completes)
+    const enterTrig = scene?.triggers[0];
+    if (enterTrig && enterTrig.autoTrigger && !scene?.sceneGltfUrl) {
+      setTimeout(() => {
+        void get().triggerSceneEventById(enterTrig.id);
+      }, 450);
+    }
+  },
+
+  exitToTitle: () => {
+    clearBattleTimers();
+    activeBattleSessionId++;
+    battlePromiseResolver = null;
+    battleVisualReadyResolver = null;
+    pendingVisualReadyBattleKey = null;
+    cutsceneWaitResolver?.();
+    cutsceneWaitResolver = null;
+    const mod = get().activeMod;
+    audioEngine.setMusicPrefix(resolveModMusicPrefix(mod));
+    audioEngine.playBgm(mod.jyx2Meta?.titleMusicId ?? '16');
+    set({
+      appMode: 'title',
+      returnToEditorAfterTest: false,
+      battle: null,
+      activeBattleDef: null,
+      battleResultSummary: null,
+      dialogue: null,
+      activeShopId: null,
+      activeCustomPanel: null,
+      ending: null,
+      gameOver: false,
+      screenRedFlash: false,
+      pendingBattleSelect: null,
+      pendingOwnerTransfer: null,
+      pendingCastration: null,
+      isEventRunning: false,
+      isEventBlockingInput: false,
+      isTimelineActive: false,
+      cutsceneWaitActive: false,
+      cutsceneQueue: [],
+      screenDark: false,
+      screenVignette: false,
+    });
+    void ensureModExtensionRuntime(get, set, { force: true, onlyIfCoreScripts: true });
+  },
+
+  returnToEditor: () => {
+    clearBattleTimers();
+    activeBattleSessionId++;
+    battlePromiseResolver = null;
+    battleVisualReadyResolver = null;
+    pendingVisualReadyBattleKey = null;
+    audioEngine.stopBgm();
+    disposeModExtensionRuntime(get, set);
+    set({
+      appMode: 'editor',
+      returnToEditorAfterTest: false,
+      battle: null,
+      activeBattleDef: null,
+      battleResultSummary: null,
+      dialogue: null,
+      activeShopId: null,
+      activeCustomPanel: null,
+      ending: null,
+      isEventRunning: false,
+      isEventBlockingInput: false,
+    });
+  },
+
+  getCurrentScene: () => {
+    const { activeMod, runtime } = get();
+    if (!runtime) return undefined;
+    return activeMod.scenes.find((s) => s.id === runtime.sceneId);
+  },
+
+  updatePlayerPos: (pos) => {
+    set((s) => (s.runtime ? { runtime: { ...s.runtime, playerPos: pos } } : s));
+  },
+
+  teleportToScene: (sceneId, force = false) => {
+    const { activeMod, runtime, pushToast, modExtensionRuntime: hooks } = get();
+    if (!runtime) return;
+    const prevScene = activeMod.scenes.find((s) => s.id === runtime.sceneId);
+    const prevSceneId = runtime.sceneId;
+    let resolvedTargetId = sceneId;
+    if (hooks?.hasHook('game.onBeforeTeleport')) {
+      const res = hooks.invokeHookSync(
+        'game.onBeforeTeleport',
+        { fromSceneId: prevSceneId, toSceneId: sceneId, isDebug: force },
+        () => ({ allow: true, targetSceneId: sceneId })
+      ) as { allow?: boolean; reason?: string; targetSceneId?: string } | null;
+      if (res && res.allow === false) {
+        if (res.reason) pushToast(res.reason, 'warn');
+        return;
+      }
+      if (res?.targetSceneId) {
+        resolvedTargetId = String(res.targetSceneId);
+      }
+    }
+    const nextScene = activeMod.scenes.find((s) => s.id === resolvedTargetId);
+    if (!nextScene) return;
+    const worldScene = activeMod.scenes.find((s) => s.isWorldMap);
+
+    if (!force && prevScene?.isWorldMap && !nextScene.isWorldMap) {
+      const worldPortal = prevScene.portals.find((p) => p.targetSceneId === nextScene.id);
+      if (!checkPortalCanEnter(nextScene, worldPortal?.enterCondition, runtime, pushToast)) {
+        return;
+      }
+    }
+
+    let nextLastWorldPos = runtime.lastWorldPos;
+    if (prevScene?.isWorldMap && !nextScene.isWorldMap) {
+      nextLastWorldPos = { ...runtime.playerPos };
+    }
+
+    let spawn =
+      prevSceneId !== nextScene.id && nextScene.id === activeMod.startSceneId
+        ? resolveSubSceneEntranceSpawn(nextScene, true, worldScene)
+        : { ...nextScene.spawnPoint };
+
+    if (nextScene.isWorldMap && prevSceneId !== nextScene.id) {
+      const originPortal = nextScene.portals.find((p) => p.targetSceneId === prevSceneId);
+      const nearSavedWorld =
+        nextLastWorldPos &&
+        originPortal &&
+        Math.hypot(
+          nextLastWorldPos.x - originPortal.position.x,
+          nextLastWorldPos.z - originPortal.position.z
+        ) <= 24;
+      if (nearSavedWorld && nextLastWorldPos) {
+        spawn = { ...nextLastWorldPos };
+      } else if (prevScene) {
+        const exitPortal = prevScene.portals.find((p) => p.targetSceneId === nextScene.id);
+        if (exitPortal?.targetSpawn) {
+          spawn = { ...exitPortal.targetSpawn };
+        } else if (originPortal && prevSceneId !== '70') {
+          spawn = {
+            x: originPortal.position.x - 1.2,
+            y: originPortal.position.y,
+            z: originPortal.position.z - 1.5,
+            rotY: 0.785,
+          };
+        }
+      }
+    }
+    applyTransitionBgm(prevScene, nextScene, runtime);
+    set({
+      runtime: {
+        ...runtime,
+        sceneId: nextScene.id,
+        playerPos: spawn,
+        lastWorldPos: nextLastWorldPos,
+      },
+    });
+    hooks?.emitHookSync('game.onAfterTeleport', {
+      fromSceneId: prevSceneId,
+      toSceneId: nextScene.id,
+      fromWorldMap: Boolean(prevScene?.isWorldMap),
+      toWorldMap: Boolean(nextScene.isWorldMap),
+    });
+    pushToast(`到达【${nextScene.name}】`, 'info');
+  },
+
+  interactWithTarget: async (target, useItemId) => {
+    const state = get();
+    if (!state.runtime || state.isEventRunning || state.battle) return;
+    const scene = state.getCurrentScene();
+    if (!scene) return;
+
+    if (target.kind === 'npc') {
+      const npc = scene.npcs.find((n) => n.id === target.id);
+      if (!npc) return;
+      const ov =
+        npc.eventIndex !== undefined
+          ? state.runtime.eventOverrides[getOverrideKey(scene.id, npc.eventIndex)]
+          : undefined;
+      const evId = useItemId
+        ? ov?.useItemEventId ?? npc.useItemEventId
+        : ov?.interactiveEventId ?? npc.eventId;
+
+      if (evId && evId !== '-1' && evId !== 'lua:-1') {
+        await get().runEventById(evId, {
+          eventIndex: npc.eventIndex,
+          entityKey: npc.id,
+          useItemId,
+        });
+      } else if (!useItemId) {
+        const ch = state.activeMod.characters.find((c) => c.id === npc.characterId);
+        await new Promise<void>((resolve) => {
+          set({
+            dialogue: {
+              kind: 'talk',
+              speakerId: npc.characterId,
+              speakerName: npc.displayName ?? ch?.name ?? '江湖人士',
+              portraitId: ch?.portraitId ?? '0',
+              text: ch?.bio || '幸会，少侠！',
+              side: 'left',
+              resolve,
+            },
+          });
+        });
+        set({ dialogue: null });
+      }
+      return;
+    }
+
+    if (target.kind === 'chest') {
+      const chest = scene.chests.find((c) => c.id === target.id);
+      if (!chest) return;
+      const ov =
+        chest.eventIndex !== undefined
+          ? state.runtime.eventOverrides[getOverrideKey(scene.id, chest.eventIndex)]
+          : undefined;
+      const effInter = ov?.interactiveEventId ?? chest.eventId;
+      const effUseItem = ov?.useItemEventId ?? chest.useItemEventId;
+      const effEvId = useItemId ? effUseItem : effInter;
+
+      if (effEvId && effEvId !== '-1' && effEvId !== 'lua:-1' && effEvId !== '-2' && effEvId !== 'lua:-2') {
+        await get().runEventById(effEvId, {
+          eventIndex: chest.eventIndex,
+          entityKey: chest.id,
+          useItemId,
+        });
+        return;
+      }
+
+      if (
+        state.runtime.openedChests.includes(chest.id) ||
+        (chest.chestId && state.runtime.openedChestIds.includes(chest.chestId))
+      ) {
+        state.pushToast('此箱已空。', 'info');
+        return;
+      }
+      if (chest.requiredFlag && !state.runtime.flags[chest.requiredFlag]) {
+        state.pushToast('宝箱封印未解，尚无法开启！', 'warn');
+        return;
+      }
+      const isChestLockedNow = effUseItem
+        ? effUseItem !== '-1' && effUseItem !== 'lua:-1'
+        : Boolean(chest.isLocked);
+      if (isChestLockedNow || effInter === '-1' || effInter === 'lua:-1') {
+        if (!chest.items.length && chest.silver === 0) {
+          state.pushToast('此箱已上锁，或许需要特定钥匙开启。', 'warn');
+          return;
+        }
+      }
+
+      audioEngine.playSfx('chest');
+      let inv = [...state.runtime.inventory];
+      const rewardLines: string[] = [];
+      for (const entry of chest.items) {
+        inv = addInventoryItem(inv, entry.itemId, entry.count);
+        const item = state.activeMod.items.find((i) => i.id === entry.itemId);
+        rewardLines.push(`【${item?.name ?? entry.itemId}】 × ${entry.count}`);
+      }
+      if (chest.silver > 0) rewardLines.push(`银两 ${chest.silver} 两`);
+
+      set((s) =>
+        s.runtime
+          ? {
+              cutsceneQueue: [
+                ...s.cutsceneQueue,
+                {
+                  id: nextCutsceneCmdId++,
+                  type: 'open_chest',
+                  entityKey: chest.id,
+                  chestId: chest.chestId,
+                  displayType: chest.displayType ?? 'setOpened',
+                  prefabKey: chest.prefabKey,
+                  targetPath: chest.targetNodePaths?.[0],
+                },
+              ],
+              runtime: {
+                ...s.runtime,
+                silver: s.runtime.silver + chest.silver,
+                inventory: inv,
+                openedChests: [...s.runtime.openedChests, chest.id],
+                openedChestIds: chest.chestId
+                  ? Array.from(new Set([...s.runtime.openedChestIds, chest.chestId]))
+                  : s.runtime.openedChestIds,
+              },
+            }
+          : s
+      );
+
+      state.pushToast(
+        `开启【${chest.name}】，获得：${rewardLines.join('、') || '空空如也'}`,
+        'success'
+      );
+      return;
+    }
+
+    if (target.kind === 'portal') {
+      const portal = scene.portals.find((p) => p.id === target.id);
+      if (!portal) return;
+      if (portal.requiredFlag && !state.runtime.flags[portal.requiredFlag]) {
+        state.pushToast('前方道路尚未打通。', 'warn');
+        return;
+      }
+      const hooks = state.modExtensionRuntime;
+      let targetSceneId = portal.targetSceneId;
+      if (hooks?.hasHook('game.onBeforeTeleport')) {
+        const tpRes = hooks.invokeHookSync(
+          'game.onBeforeTeleport',
+          { fromSceneId: scene.id, toSceneId: portal.targetSceneId, isDebug: false },
+          () => ({ allow: true, targetSceneId: portal.targetSceneId })
+        ) as { allow?: boolean; reason?: string; targetSceneId?: string } | null;
+        if (tpRes && tpRes.allow === false) {
+          if (tpRes.reason) state.pushToast(tpRes.reason, 'warn');
+          return;
+        }
+        if (tpRes?.targetSceneId) targetSceneId = String(tpRes.targetSceneId);
+      }
+      const nextScene = state.activeMod.scenes.find((s) => s.id === targetSceneId);
+      if (!nextScene) return;
+      if (!checkPortalCanEnter(nextScene, portal.enterCondition, state.runtime, state.pushToast)) {
+        return;
+      }
+      let nextLastWorldPos = state.runtime.lastWorldPos;
+      if (scene.isWorldMap && !nextScene.isWorldMap) {
+        nextLastWorldPos = { ...state.runtime.playerPos };
+      }
+
+      const worldScene = state.activeMod.scenes.find((s) => s.isWorldMap);
+      let spawn =
+        portal.targetSpawn ??
+        (!nextScene.isWorldMap && nextScene.id === state.activeMod.startSceneId
+          ? resolveSubSceneEntranceSpawn(nextScene, true, worldScene)
+          : nextScene.spawnPoint);
+
+      if (nextScene.isWorldMap && scene.id !== nextScene.id) {
+        const originPortal = nextScene.portals.find((p) => p.targetSceneId === scene.id);
+        const nearSavedWorld =
+          nextLastWorldPos &&
+          originPortal &&
+          Math.hypot(
+            nextLastWorldPos.x - originPortal.position.x,
+            nextLastWorldPos.z - originPortal.position.z
+          ) <= 24;
+        if (nearSavedWorld && nextLastWorldPos) {
+          spawn = { ...nextLastWorldPos };
+        } else if (!portal.targetSpawn && scene.id !== '70' && originPortal) {
+          spawn = {
+            x: originPortal.position.x - 1.2,
+            y: originPortal.position.y,
+            z: originPortal.position.z - 1.5,
+            rotY: 0.785,
+          };
+        }
+      }
+      let nextSceneObjStates = state.runtime.sceneObjectStates;
+      if (portal.extraCommand === 'TransportWei') {
+        nextSceneObjStates = buildTransportWeiPatch(nextSceneObjStates);
+      }
+      audioEngine.playSfx('click');
+      applyTransitionBgm(scene, nextScene, state.runtime);
+      set((s) =>
+        s.runtime
+          ? {
+              runtime: {
+                ...s.runtime,
+                sceneId: nextScene.id,
+                playerPos: { ...spawn },
+                lastWorldPos: nextLastWorldPos,
+                sceneObjectStates: nextSceneObjStates,
+              },
+            }
+          : s
+      );
+      hooks?.emitHookSync('game.onAfterTeleport', {
+        fromSceneId: scene.id,
+        toSceneId: nextScene.id,
+        fromWorldMap: Boolean(scene.isWorldMap),
+        toWorldMap: Boolean(nextScene.isWorldMap),
+      });
+      state.pushToast(`进入【${nextScene.name}】`, 'info');
+    }
+  },
+
+  triggerSceneEventById: async (triggerId) => {
+    const state = get();
+    if (!state.runtime || state.isEventRunning || state.battle) return;
+    const scene = state.getCurrentScene();
+
+    if (triggerId.startsWith('npc_enter:')) {
+      const npcId = triggerId.slice('npc_enter:'.length);
+      const npc = scene?.npcs.find((n) => n.id === npcId);
+      if (!npc || !scene) return;
+      const ov =
+        npc.eventIndex !== undefined
+          ? state.runtime.eventOverrides[getOverrideKey(scene.id, npc.eventIndex)]
+          : undefined;
+      const effectiveEventId = ov?.enterEventId ?? npc.enterEventId;
+      if (
+        !effectiveEventId ||
+        effectiveEventId === '-1' ||
+        effectiveEventId === 'lua:-1' ||
+        effectiveEventId === '-2' ||
+        effectiveEventId === 'lua:-2'
+      ) {
+        return;
+      }
+      await get().runEventById(effectiveEventId, {
+        eventIndex: npc.eventIndex,
+        entityKey: npc.id,
+        deferInputBlock: true,
+      });
+      return;
+    }
+
+    if (triggerId.startsWith('lua:') || triggerId.startsWith('ts:') || triggerId.includes('#')) {
+      await get().runEventById(triggerId, { deferInputBlock: true });
+      return;
+    }
+
+    const trig = scene?.triggers.find((t) => t.id === triggerId);
+    if (!trig) return;
+    if (trig.once && state.runtime.triggeredOnce.includes(trig.id)) return;
+    const ov =
+      trig.eventIndex !== undefined && scene
+        ? state.runtime.eventOverrides[getOverrideKey(scene.id, trig.eventIndex)]
+        : undefined;
+    const effectiveEventId = ov?.enterEventId ?? trig.eventId;
+    if (!effectiveEventId || effectiveEventId === '-1' || effectiveEventId === 'lua:-1') return;
+    if (trig.once) {
+      set((s) =>
+        s.runtime
+          ? {
+              runtime: {
+                ...s.runtime,
+                triggeredOnce: [...s.runtime.triggeredOnce, trig.id],
+              },
+            }
+          : s
+      );
+    }
+    await get().runEventById(effectiveEventId, {
+      eventIndex: trig.eventIndex,
+      deferInputBlock: true,
+    });
+  },
+
+  _createLuaBridgeHost: (ctx = {}) => {
+    const state = get();
+    const ensureInputBlocked =
+      ctx.ensureInputBlocked ??
+      (() => {
+        if (!get().isEventBlockingInput) {
+          set({ isEventBlockingInput: true });
+        }
+      });
+    const sceneIdNow = state.runtime?.sceneId ?? state.activeMod.startSceneId;
+    const moneyItemId = state.activeMod.jyx2Meta?.moneyItemId ?? '174';
+
+      const findPartyOrDef = (roleId: number) => {
+        const sid = String(roleId);
+        const rt = get().runtime;
+        const member = rt?.party.find((p) => p.characterId === sid);
+        if (member) return member;
+        if (rt?.allRoles?.[sid]) return rt.allRoles[sid];
+        return get().activeMod.characters.find((c) => c.id === sid);
+      };
+
+      const mutatePartyRole = (roleId: number, fn: (role: RoleInstance) => void) => {
+        const sid = String(roleId);
+        set((s) => {
+          if (!s.runtime) return s;
+          let inParty = false;
+          const party = s.runtime.party.map((r) => {
+            if (r.characterId !== sid) return r;
+            inParty = true;
+            const copy = { ...r, skills: r.skills.map((sk) => ({ ...sk })) };
+            fn(copy);
+            return copy;
+          });
+          const nextAll = { ...s.runtime.allRoles };
+          if (inParty) {
+            const p = party.find((r) => r.characterId === sid);
+            if (p) nextAll[sid] = { ...p };
+          } else {
+            const def = s.activeMod.characters.find((c) => c.id === sid);
+            const base = nextAll[sid] ?? (def ? createRoleInstance(def) : undefined);
+            if (base) {
+              const copy = { ...base, skills: base.skills.map((sk) => ({ ...sk })) };
+              fn(copy);
+              nextAll[sid] = copy;
+            }
+          }
+          return { runtime: { ...s.runtime, party, allRoles: nextAll } };
+        });
+      };
+
+      let lastSpeakerMeta: { speakerId: string; speakerName: string; portraitId: string } | null = null;
+      const runSubScript = async (subRef: string) => {
+        const extRt = await ensureModExtensionRuntime(get, set);
+        if (!extRt || extRt.isDisposed()) return;
+        await extRt.runEventScript(subRef, luaHost);
+      };
+      const enqueueAsyncCmd = (cmdData: Omit<CutsceneCommand, 'id'>, fallbackMs = 1200) => {
+        const id = nextCutsceneCmdId++;
+        return new Promise<void>((resolve) => {
+          if (typeof window === 'undefined') {
+            set((s) => ({
+              cutsceneQueue: [...s.cutsceneQueue, { id, ...cmdData } as CutsceneCommand],
+            }));
+            resolve();
+            return;
+          }
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            cutsceneCmdResolvers.delete(id);
+            window.clearTimeout(timer);
+            resolve();
+          };
+          cutsceneCmdResolvers.set(id, finish);
+          const timer = window.setTimeout(finish, fallbackMs);
+          set((s) => ({
+            cutsceneQueue: [...s.cutsceneQueue, { id, ...cmdData } as CutsceneCommand],
+          }));
+        });
+      };
+
+      const luaHost: StoryBridgeHost = {
+        currentSceneId: sceneIdNow,
+        currentEventIndex: ctx.eventIndex ?? 0,
+        currentUseItemId: ctx.useItemId,
+        talk: async (roleId, content, _talkName, talkType = 0) => {
+          ensureInputBlocked();
+          const mod = get().activeMod;
+          const rt = get().runtime;
+          const sid = String(roleId);
+          const ch = mod.characters.find((c) => c.id === sid);
+          const storyFixName = mod.jyx2Meta?.storyIdNameFixes?.[sid];
+          const name =
+            sid === mod.protagonistId
+              ? rt?.party[0]?.name || ch?.name || '小虾米'
+              : storyFixName || ch?.name || `角色${sid}`;
+          const portraitId = storyFixName ? sid : ch?.portraitId ?? sid;
+          lastSpeakerMeta = { speakerId: sid, speakerName: name, portraitId };
+          await new Promise<void>((resolve) => {
+            if (talkType === 2 || talkType === 3) {
+              set({
+                dialogue: {
+                  kind: 'message',
+                  text: content,
+                  resolve,
+                },
+              });
+            } else {
+              set({
+                dialogue: {
+                  kind: 'talk',
+                  speakerId: sid,
+                  speakerName: name,
+                  portraitId,
+                  text: content,
+                  side: sid === '0' || sid === mod.protagonistId ? 'right' : 'left',
+                  resolve,
+                },
+              });
+            }
+          });
+          set({ dialogue: null });
+        },
+        askYesNo: async (prompt) => {
+          ensureInputBlocked();
+          const yes = await new Promise<boolean>((resolve) => {
+            set({
+              dialogue: {
+                kind: 'yesno',
+                prompt,
+                ...(lastSpeakerMeta ?? {}),
+                resolve,
+              },
+            });
+          });
+          set({ dialogue: null });
+          return yes;
+        },
+        showSelectPanel: async (roleId, prompt, options) => {
+          ensureInputBlocked();
+          const mod = get().activeMod;
+          const rt = get().runtime;
+          const sid = String(roleId);
+          const ch = mod.characters.find((c) => c.id === sid);
+          const spName =
+            sid === mod.protagonistId
+              ? rt?.party[0]?.name || ch?.name || '小虾米'
+              : mod.jyx2Meta?.storyIdNameFixes?.[sid] || ch?.name || lastSpeakerMeta?.speakerName;
+          const idx = await new Promise<number>((resolve) => {
+            set({
+              dialogue: {
+                kind: 'choice',
+                prompt: prompt || '请选择：',
+                options: options.length > 0 ? options : ['确定'],
+                speakerId: sid,
+                speakerName: spName,
+                portraitId: ch?.portraitId ?? lastSpeakerMeta?.portraitId,
+                resolve,
+              },
+            });
+          });
+          set({ dialogue: null });
+          return idx;
+        },
+        showMessage: async (msg) => {
+          ensureInputBlocked();
+          await new Promise<void>((resolve) => {
+            set({ dialogue: { kind: 'message', text: msg, resolve } });
+          });
+          set({ dialogue: null });
+        },
+        showToast: (msg) => get().pushToast(msg, 'info'),
+        showEthics: async () => {
+          const pinde = get().runtime?.party[0]?.pinde ?? 50;
+          await luaHost.showMessage(`你的道德指数为：${pinde}`);
+        },
+        showRepute: async () => {
+          const sw = get().runtime?.party[0]?.shengwang ?? 0;
+          await luaHost.showMessage(`你的声望指数为：${sw}`);
+        },
+        weiShop: async () => {
+          ensureInputBlocked();
+          const curSceneId = get().runtime?.sceneId ?? '';
+          const shop = get().activeMod.shops.find((sh) => sh.id === curSceneId);
+          if (!shop) return;
+          await new Promise<void>((resolve) => {
+            set({ activeShopId: shop.id, shopResolve: resolve });
+          });
+          set({ activeShopId: null, shopResolve: null });
+        },
+        tryBattle: async (battleId) => {
+          ensureInputBlocked();
+          const { activeMod, runtime } = get();
+          const bDef = activeMod.battles.find((b) => b.id === String(battleId));
+          if (!bDef || !runtime) return false;
+          preBattleBgm = audioEngine.getCurrentBgm();
+          const outcome = await initBattleSession(bDef, get, set);
+          const curScene = get().getCurrentScene();
+          const fallbackBgm = resolveFallbackBgm(get().activeMod, curScene);
+          audioEngine.playBgm(preBattleBgm ?? fallbackBgm);
+          preBattleBgm = null;
+          return outcome === 'victory';
+        },
+        tryDynamicBattle: async (cfg) => {
+          ensureInputBlocked();
+          const { activeMod, runtime } = get();
+          if (!runtime) return false;
+          const mapStem = (cfg.mapScene || '').trim();
+          const matchedBattleScene = mapStem
+            ? activeMod.scenes.find(
+                (s) => s.isBattleScene && s.sceneGltfUrl?.endsWith(`/${mapStem}.glb`)
+              )
+            : undefined;
+          const arenaDef =
+            activeMod.battles.find((b) => {
+              if (!mapStem) return false;
+              if (b.battleSceneGltfUrl?.endsWith(`/${mapStem}.glb`)) return true;
+              const linked = activeMod.scenes.find((s) => s.id === b.sceneId);
+              return Boolean(linked?.sceneGltfUrl?.endsWith(`/${mapStem}.glb`));
+            }) ?? activeMod.battles[0];
+          const arenaLinkedScene =
+            matchedBattleScene ??
+            (arenaDef ? activeMod.scenes.find((s) => s.id === arenaDef.sceneId) : undefined);
+          const charSet = new Set(activeMod.characters.map((c) => c.id));
+          const fallbackCid = activeMod.characters[1]?.id ?? activeMod.characters[0]?.id ?? '1';
+          const enemies = (cfg.enemies ?? [])
+            .map((e) => ({
+              characterId: charSet.has(String(e.characterId)) ? String(e.characterId) : fallbackCid,
+              levelOverride:
+                typeof e.level === 'number' && Number.isFinite(e.level) && e.level > 0
+                  ? Math.round(e.level)
+                  : undefined,
+            }))
+            .filter((e) => e.characterId);
+          const dynBattle: BattleDef = {
+            id: '9999',
+            name: arenaDef?.name ?? matchedBattleScene?.name ?? '随机江湖试炼',
+            sceneId:
+              matchedBattleScene?.id ??
+              (arenaLinkedScene?.isBattleScene ? arenaLinkedScene.id : runtime.sceneId),
+            battleSceneGltfUrl:
+              arenaDef?.battleSceneGltfUrl ??
+              (matchedBattleScene ? undefined : arenaLinkedScene?.sceneGltfUrl),
+            battleSceneMetaUrl:
+              arenaDef?.battleSceneMetaUrl ??
+              (matchedBattleScene ? undefined : arenaLinkedScene?.sceneMetaUrl),
+            shadowOnlyNodePaths:
+              arenaDef?.shadowOnlyNodePaths ??
+              (matchedBattleScene ? undefined : arenaLinkedScene?.shadowOnlyNodePaths),
+            bgmId: String(cfg.music ?? arenaDef?.bgmId ?? 22),
+            canRetreat: false,
+            maxPartySize: 6,
+            enemies: enemies.length > 0 ? enemies : [{ characterId: fallbackCid }],
+            rewardExp: Math.max(0, Math.round(cfg.exp ?? 400)),
+            rewardSilver: 0,
+            rewardItems: [],
+          };
+          preBattleBgm = audioEngine.getCurrentBgm();
+          const outcome = await initBattleSession(dynBattle, get, set);
+          const curScene = get().getCurrentScene();
+          const fallbackBgm = resolveFallbackBgm(get().activeMod, curScene);
+          audioEngine.playBgm(preBattleBgm ?? fallbackBgm);
+          preBattleBgm = null;
+          return outcome === 'victory';
+        },
+        getRoleConfig: (roleId) => {
+          const ch = get().activeMod.characters.find((c) => c.id === String(roleId));
+          if (!ch) return null;
+          return {
+            id: Number(ch.id) || roleId,
+            name: ch.name,
+            level: ch.level,
+            maxHp: ch.maxHp,
+            maxMp: ch.maxMp,
+            skills: ch.skills,
+          };
+        },
+        getItemName: (itemId) => {
+          const it = get().activeMod.items.find((i) => i.id === String(itemId));
+          return it?.name ?? `物品${itemId}`;
+        },
+        autoSave: () => {
+          void get().saveToSlot('autosave', '自动存档');
+        },
+        darkScene: async () => {
+          ensureInputBlocked();
+          if (get().screenDark) return;
+          set({ screenDark: true });
+          await new Promise((r) => setTimeout(r, 750));
+        },
+        lightScene: async () => {
+          ensureInputBlocked();
+          if (!get().screenDark) return;
+          set({ screenDark: false });
+          await new Promise((r) => setTimeout(r, 750));
+        },
+        screenVignette: (on) => set({ screenVignette: on }),
+        openScene: async (sid) => {
+          const targetId = String(sid);
+          const sc = get().activeMod.scenes.find((s) => s.id === targetId);
+          set((s) =>
+            s.runtime
+              ? {
+                  runtime: {
+                    ...s.runtime,
+                    flags: {
+                      ...s.runtime.flags,
+                      [`SceneEntraceCondition_${targetId}`]: 0,
+                    },
+                  },
+                }
+              : s
+          );
+          if (sc) get().pushToast(`大地图开启新地点：【${sc.name}】`, 'success');
+        },
+        showEndScene: async () => {
+          ensureInputBlocked();
+          audioEngine.playSfx('victory');
+          await new Promise<void>((resolve) => {
+            set({
+              ending: {
+                title: '十四天书归位 · 功德圆满',
+                summary:
+                  '你集齐十四部天书，击败江湖群雄登上武林至高殿堂，一段传奇终于落幕！',
+                endingKind: 'good',
+                resolve,
+              },
+            });
+          });
+          set({ ending: null });
+        },
+        backToMainMenu: () => {
+          get().exitToTitle();
+        },
+        playMusic: (id) => audioEngine.playBgm(String(id)),
+        changeMMapMusic: (id) => {
+          const scId = get().runtime?.sceneId;
+          if (!scId) return;
+          set((s) =>
+            s.runtime
+              ? {
+                  runtime: {
+                    ...s.runtime,
+                    leaveMusicOverride: {
+                      ...s.runtime.leaveMusicOverride,
+                      [scId]: String(id),
+                    },
+                  },
+                }
+              : s
+          );
+        },
+        playWave: (id) => audioEngine.playWave(id),
+        waitSeconds: async (sec) => {
+          ensureInputBlocked();
+          const ms = Math.round(Math.max(0, sec) * 1000);
+          set({ cutsceneWaitActive: true });
+          await new Promise<void>((resolve) => {
+            let done = false;
+            const finish = () => {
+              if (done) return;
+              done = true;
+              clearTimeout(timer);
+              if (cutsceneWaitResolver === finish) cutsceneWaitResolver = null;
+              set({ cutsceneWaitActive: false });
+              resolve();
+            };
+            cutsceneWaitResolver = finish;
+            const timer = setTimeout(finish, ms);
+          });
+        },
+        setRoleFace: (dir) => {
+          set((s) => ({
+            cutsceneQueue: [
+              ...s.cutsceneQueue,
+              { id: nextCutsceneCmdId++, type: 'face', dir },
+            ],
+          }));
+        },
+        cameraFollow: (objPath) => {
+          set((s) => ({
+            cutsceneQueue: [
+              ...s.cutsceneQueue,
+              { id: nextCutsceneCmdId++, type: 'camera_follow', targetPath: objPath },
+            ],
+          }));
+        },
+        cameraFollowPlayer: () => {
+          set((s) => ({
+            cutsceneQueue: [
+              ...s.cutsceneQueue,
+              { id: nextCutsceneCmdId++, type: 'camera_follow', targetPath: '' },
+            ],
+          }));
+        },
+        walkFromTo: async (fromName, toName) => {
+          ensureInputBlocked();
+          await enqueueAsyncCmd({ type: 'walk_from_to', fromName, toName }, 4500);
+        },
+        playTimeline: (name, playMode, isMovePlayer, tagRole, speed, simple) => {
+          ensureInputBlocked();
+          ctx.onTimelinePlayed?.();
+          const command = { type: 'timeline' as const, name, isMovePlayer, tagRole, speed, simple };
+          set({ isTimelineActive: !simple || simple.hideUI });
+          if (playMode === 1) return enqueueAsyncCmd({ ...command, waitForEnd: true }, 120_000);
+          set((s) => ({
+            cutsceneQueue: [...s.cutsceneQueue, { id: nextCutsceneCmdId++, ...command }],
+          }));
+        },
+        stopTimeline: (name) => {
+          set((s) => ({
+            isTimelineActive: false,
+            cutsceneQueue: [
+              ...s.cutsceneQueue,
+              { id: nextCutsceneCmdId++, type: 'stop_timeline', name },
+            ],
+          }));
+        },
+        movePlayer: (targetName, parentPath, targetObj) => {
+          set((s) => ({
+            cutsceneQueue: [
+              ...s.cutsceneQueue,
+              { id: nextCutsceneCmdId++, type: 'move', targetName, parentPath, targetObj },
+            ],
+          }));
+        },
+        switchRoleAnimation: (rolePath, animPath, scene) => {
+          if (!rolePath || rolePath === 'PLAYER') {
+            ctx.onPlayerAnimSwitched?.();
+          } else {
+            const rt = get().runtime;
+            if (!rt) return;
+            const target = scene || rt.sceneId;
+            set({ runtime: {
+              ...rt,
+              sceneRoleAnimations: { ...rt.sceneRoleAnimations, [target + ':' + rolePath]: animPath },
+            } });
+            if (target !== rt.sceneId) return;
+          }
+          set((s) => ({
+            cutsceneQueue: [
+              ...s.cutsceneQueue,
+              { id: nextCutsceneCmdId++, type: 'switch_anim', rolePath, animPath, scene },
+            ],
+          }));
+        },
+        addItem: (itemId, count, showHint) => {
+          const sid = String(itemId);
+          const itemDef = get().activeMod.items.find((i) => i.id === sid);
+          set((s) => {
+            if (!s.runtime) return s;
+            let nextSilver = s.runtime.silver;
+            let nextInv = s.runtime.inventory;
+            if (sid === moneyItemId) {
+              nextSilver = Math.max(0, nextSilver + count);
+            }
+            if (count > 0) {
+              nextInv = addInventoryItem(nextInv, sid, count);
+            } else if (count < 0) {
+              nextInv = removeInventoryItem(nextInv, sid, Math.abs(count)).inventory;
+            }
+            return {
+              runtime: { ...s.runtime, silver: nextSilver, inventory: nextInv },
+            };
+          });
+          if (showHint && count > 0) {
+            audioEngine.playSfx('chest');
+            get().pushToast(`获得【${itemDef?.name ?? `物品${sid}`}】 × ${count}`, 'success');
+          } else if (showHint && count < 0) {
+            get().pushToast(`失去【${itemDef?.name ?? `物品${sid}`}】 × ${Math.abs(count)}`, 'info');
+          }
+        },
+        haveItem: (itemId) => {
+          const sid = String(itemId);
+          return Boolean(get().runtime?.inventory.some((i) => i.itemId === sid && i.count > 0));
+        },
+        useItemMatch: (itemId) => {
+          return ctx.useItemId === String(itemId);
+        },
+        join: (roleId, showHint) => {
+          const sid = String(roleId);
+          const { activeMod, runtime } = get();
+          if (!runtime || runtime.party.some((p) => p.characterId === sid)) return;
+          const def = activeMod.characters.find((c) => c.id === sid);
+          if (!def) return;
+          const baseRole = runtime.allRoles[sid]
+            ? {
+                ...runtime.allRoles[sid],
+                skills: runtime.allRoles[sid].skills.map((sk) => ({ ...sk })),
+              }
+            : createRoleInstance(def);
+          let nextInv = runtime.inventory;
+          const joinedKey = `joined_items_${sid}`;
+          const npcExtraKey = `npc_items_${sid}`;
+          const nextFlags = { ...runtime.flags };
+          if (!nextFlags[joinedKey]) {
+            if (def.items?.length) {
+              for (const entry of def.items) {
+                if (entry.count > 0) {
+                  nextInv = addInventoryItem(nextInv, entry.itemId, entry.count);
+                }
+              }
+            }
+            const extraRaw = nextFlags[npcExtraKey];
+            if (typeof extraRaw === 'string' && extraRaw) {
+              try {
+                const extras = JSON.parse(extraRaw) as Array<{ itemId: string; count: number }>;
+                for (const entry of extras) {
+                  if (entry.count > 0) {
+                    nextInv = addInventoryItem(nextInv, entry.itemId, entry.count);
+                  }
+                }
+              } catch {
+                // ignore malformed stored array
+              }
+              delete nextFlags[npcExtraKey];
+            }
+            nextFlags[joinedKey] = true;
+          }
+          set({
+            runtime: {
+              ...runtime,
+              inventory: nextInv,
+              flags: nextFlags,
+              allRoles: { ...runtime.allRoles, [sid]: { ...baseRole } },
+              party: [...runtime.party, baseRole],
+            },
+          });
+          if (showHint) {
+            audioEngine.playSfx('levelup');
+            get().pushToast(`【${def.name}】加入了队伍！`, 'success');
+          }
+        },
+        leave: (roleId, showHint) => {
+          const sid = String(roleId);
+          const ch = get().activeMod.characters.find((c) => c.id === sid);
+          set((s) => {
+            if (!s.runtime) return s;
+            const leaving = s.runtime.party.find((p) => p.characterId === sid);
+            const nextAll = leaving
+              ? { ...s.runtime.allRoles, [sid]: { ...leaving } }
+              : s.runtime.allRoles;
+            return {
+              runtime: {
+                ...s.runtime,
+                allRoles: nextAll,
+                party: s.runtime.party.filter((p) => p.characterId !== sid),
+              },
+            };
+          });
+          if (showHint && ch) get().pushToast(`【${ch.name}】离开了队伍`, 'info');
+        },
+        inTeam: (roleId) =>
+          Boolean(get().runtime?.party.some((p) => p.characterId === String(roleId))),
+        teamIsFull: () => (get().runtime?.party.length ?? 0) >= 6,
+        getTeamMembersCount: () => get().runtime?.party.length ?? 0,
+        getTeamTotalLevel: () =>
+          (get().runtime?.party ?? []).reduce((sum, r) => sum + r.level, 0),
+        getTeamMaxLevel: () =>
+          Math.max(1, ...(get().runtime?.party ?? []).map((r) => r.level)),
+        judgeFemaleInTeam: () =>
+          Boolean(get().runtime?.party.some((p) => p.sex === 'female')),
+        allLeave: () => {
+          set((s) => {
+            if (!s.runtime) return s;
+            const nextAll = { ...s.runtime.allRoles };
+            for (const m of s.runtime.party.slice(1)) {
+              nextAll[m.characterId] = { ...m };
+            }
+            return {
+              runtime: {
+                ...s.runtime,
+                allRoles: nextAll,
+                party: s.runtime.party.slice(0, 1),
+              },
+            };
+          });
+        },
+        rest: () => {
+          const { activeMod, runtime, modExtensionRuntime } = get();
+          if (!runtime) return;
+          audioEngine.playSfx('heal');
+          set({
+            runtime: {
+              ...runtime,
+              party: restParty(runtime.party, activeMod, 'rest', modExtensionRuntime),
+            },
+          });
+        },
+        restFight: () => {
+          const { activeMod, runtime, modExtensionRuntime } = get();
+          if (!runtime) return;
+          audioEngine.playSfx('heal');
+          set({
+            runtime: {
+              ...runtime,
+              party: restParty(runtime.party, activeMod, 'restFight', modExtensionRuntime),
+            },
+          });
+        },
+        restTeam: () => {
+          const { activeMod, runtime, modExtensionRuntime } = get();
+          if (!runtime) return;
+          audioEngine.playSfx('heal');
+          set({
+            runtime: {
+              ...runtime,
+              party: restParty(runtime.party, activeMod, 'restTeam', modExtensionRuntime),
+            },
+          });
+        },
+        zeroAllMp: () => {
+          set((s) =>
+            s.runtime
+              ? {
+                  runtime: {
+                    ...s.runtime,
+                    party: s.runtime.party.map((r) => ({ ...r, mp: 0 })),
+                  },
+                }
+              : s
+          );
+        },
+        getMoneyCount: () => get().runtime?.silver ?? 0,
+        judgeMoney: (n) => (get().runtime?.silver ?? 0) >= n,
+        addEthics: (v) => {
+          mutatePartyRole(0, (r) => {
+            r.pinde = Math.max(0, Math.min(100, r.pinde + v));
+          });
+          if (v !== 0) get().pushToast(`道德${v >= 0 ? '增加' : '减少'} ${Math.abs(v)}`, 'info');
+        },
+        addRepute: (v) => {
+          mutatePartyRole(0, (r) => {
+            r.shengwang = Math.max(0, Math.min(999, r.shengwang + v));
+          });
+          if (v !== 0) get().pushToast(`声望${v >= 0 ? '增加' : '减少'} ${Math.abs(v)}`, 'info');
+        },
+        judgeEthics: (rid, low, high) => {
+          const v = findPartyOrDef(rid)?.pinde ?? 50;
+          return v >= low && v <= high;
+        },
+        judgeAttack: (rid, low, high) => {
+          const v = findPartyOrDef(rid)?.attack ?? 20;
+          return v >= low && v <= high;
+        },
+        judgeIQ: (rid, low, high) => {
+          const v = findPartyOrDef(rid)?.iq ?? 50;
+          return v >= low && v <= high;
+        },
+        judgeHeal: (rid, low, high) => {
+          const v = findPartyOrDef(rid)?.heal ?? 0;
+          return v >= low && v <= high;
+        },
+        judgeQuanzhang: (rid, low, high) => {
+          const v = findPartyOrDef(rid)?.quanzhang ?? 0;
+          return v >= low && v <= high;
+        },
+        judgeYujian: (rid, low, high) => {
+          const v = findPartyOrDef(rid)?.yujian ?? 0;
+          return v >= low && v <= high;
+        },
+        judgeQimen: (rid, low, high) => {
+          const v = findPartyOrDef(rid)?.qimen ?? 0;
+          return v >= low && v <= high;
+        },
+        judgeDefence: (rid, low, high) => {
+          const v = findPartyOrDef(rid)?.defence ?? 0;
+          return v >= low && v <= high;
+        },
+        judgeWch: (rid, low, high) => {
+          const v = findPartyOrDef(rid)?.wuxuechangshi ?? 0;
+          return v >= low && v <= high;
+        },
+        judgeAttackPoison: (rid, low, high) => {
+          const v = findPartyOrDef(rid)?.attackPoison ?? 0;
+          return v >= low && v <= high;
+        },
+        judgeSexual: (sex) =>
+          (get().runtime?.party[0]?.sex === 'female' ? 1 : 0) === sex,
+        getRoleLevel: (rid) => findPartyOrDef(rid)?.level ?? 1,
+        addLevelReturnUper: (rid, delta) => {
+          let actual = 0;
+          const hooks = get().modExtensionRuntime;
+          mutatePartyRole(rid, (r) => {
+            const prev = r.level;
+            const maxLv = hooks?.hasHook('rpg.getMaxLevel')
+              ? Math.max(1, Math.floor(Number(hooks.invokeHookSync('rpg.getMaxLevel', { role: r }, () => 30)) || 30))
+              : 30;
+            r.level = Math.max(1, Math.min(maxLv, r.level + delta));
+            actual = r.level - prev;
+          });
+          return actual;
+        },
+        addExp: (rid, v, showHint) => {
+          const { activeMod: mod, modExtensionRuntime } = get();
+          mutatePartyRole(rid, (r) => {
+            const res = applyExpAndLevelUp(r, v, mod, undefined, modExtensionRuntime);
+            Object.assign(r, res.role);
+            if (showHint && res.logs[0]) get().pushToast(res.logs[0], 'success');
+          });
+        },
+        addHp: (rid, v, showHint = true) => {
+          const name = findPartyOrDef(rid)?.name ?? '角色';
+          mutatePartyRole(rid, (r) => {
+            r.maxHp = Math.min(999, Math.max(1, r.maxHp + v));
+            r.hp = Math.min(r.maxHp, Math.max(1, r.hp + v));
+          });
+          if (showHint && v !== 0) {
+            get().pushToast(`${name} 生命上限${v >= 0 ? '+' : ''}${v}`, v >= 0 ? 'success' : 'warn');
+          }
+        },
+        addMp: (rid, v, showHint = true) => {
+          const name = findPartyOrDef(rid)?.name ?? '角色';
+          mutatePartyRole(rid, (r) => {
+            r.maxMp = Math.min(999, Math.max(0, r.maxMp + v));
+            r.mp = Math.min(r.maxMp, Math.max(0, r.mp + v));
+          });
+          if (showHint && v !== 0) {
+            get().pushToast(`${name} 内力上限${v >= 0 ? '+' : ''}${v}`, v >= 0 ? 'success' : 'warn');
+          }
+        },
+        addAttack: (rid, v) => {
+          mutatePartyRole(rid, (r) => {
+            r.attack = Math.min(100, Math.max(1, r.attack + v));
+          });
+          if (v !== 0) get().pushToast(`攻击力 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
+        addDefence: (rid, v) => {
+          mutatePartyRole(rid, (r) => {
+            r.defence = Math.min(100, Math.max(0, r.defence + v));
+          });
+          if (v !== 0) get().pushToast(`防御力 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
+        addSpeed: (rid, v) => {
+          mutatePartyRole(rid, (r) => {
+            r.qinggong = Math.min(100, Math.max(1, r.qinggong + v));
+          });
+          if (v !== 0) get().pushToast(`轻功 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
+        addHeal: (rid, v) => {
+          mutatePartyRole(rid, (r) => {
+            r.heal = Math.min(100, Math.max(0, r.heal + v));
+          });
+          if (v !== 0) get().pushToast(`医疗 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
+        addQuanzhang: (rid, v) => {
+          mutatePartyRole(rid, (r) => {
+            r.quanzhang = Math.min(100, Math.max(0, r.quanzhang + v));
+          });
+          if (v !== 0) get().pushToast(`拳掌 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
+        addYujian: (rid, v) => {
+          mutatePartyRole(rid, (r) => {
+            r.yujian = Math.min(100, Math.max(0, r.yujian + v));
+          });
+          if (v !== 0) get().pushToast(`御剑 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
+        addShuadao: (rid, v) => {
+          mutatePartyRole(rid, (r) => {
+            r.shuadao = Math.min(100, Math.max(0, r.shuadao + v));
+          });
+          if (v !== 0) get().pushToast(`耍刀 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
+        addAnqi: (rid, v) => {
+          mutatePartyRole(rid, (r) => {
+            r.anqi = Math.min(100, Math.max(0, r.anqi + v));
+          });
+          if (v !== 0) get().pushToast(`暗器 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
+        addQimen: (rid, v) => {
+          mutatePartyRole(rid, (r) => {
+            r.qimen = Math.min(100, Math.max(0, r.qimen + v));
+          });
+          if (v !== 0) get().pushToast(`特殊兵器 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
+        addWuchang: (rid, v) => {
+          mutatePartyRole(rid, (r) => {
+            r.wuxuechangshi = Math.min(100, Math.max(0, r.wuxuechangshi + v));
+          });
+          if (v !== 0) get().pushToast(`武学常识 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
+        addAptitude: (rid, v) => {
+          mutatePartyRole(rid, (r) => {
+            r.iq = Math.min(100, Math.max(1, r.iq + v));
+          });
+          if (v !== 0) get().pushToast(`资质 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
+        addAttackPoison: (rid, v) => {
+          mutatePartyRole(rid, (r) => {
+            r.attackPoison = Math.min(100, Math.max(0, r.attackPoison + v));
+          });
+          if (v !== 0) get().pushToast(`带毒 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
+        addAntiPoison: (rid, v) => {
+          mutatePartyRole(rid, (r) => {
+            r.antiPoison = Math.min(100, Math.max(0, r.antiPoison + v));
+          });
+          if (v !== 0) get().pushToast(`抗毒 ${v >= 0 ? '+' : ''}${v}`, 'success');
+        },
+        addAttr: (rid, attr, v, disp) => {
+          const ATTR_MAP: Record<string, string> = {
+            Attack: 'attack',
+            Defence: 'defence',
+            Qinggong: 'qinggong',
+            Speed: 'qinggong',
+            MaxHp: 'maxHp',
+            Hp: 'hp',
+            MaxMp: 'maxMp',
+            Mp: 'mp',
+            Heal: 'heal',
+            UsePoison: 'usePoison',
+            DePoison: 'dePoison',
+            AntiPoison: 'antiPoison',
+            Quanzhang: 'quanzhang',
+            Yujian: 'yujian',
+            Shuadao: 'shuadao',
+            Qimen: 'qimen',
+            Anqi: 'anqi',
+            Wuxuechangshi: 'wuxuechangshi',
+            Pinde: 'pinde',
+            Shengwang: 'shengwang',
+            Iq: 'iq',
+            IQ: 'iq',
+            AttackPoison: 'attackPoison',
+            Tili: 'tili',
+          };
+          const mapped = ATTR_MAP[attr] ?? attr;
+          const roleName = findPartyOrDef(rid)?.name ?? '侠客';
+          mutatePartyRole(rid, (r) => {
+            const rec = r as unknown as Record<string, unknown>;
+            if (typeof rec[mapped] === 'number') {
+              rec[mapped] = Math.max(0, (rec[mapped] as number) + v);
+            }
+          });
+          if (disp) {
+            get().pushToast(
+              `${roleName}${disp}${v >= 0 ? '增加' : '减少'}${Math.abs(v)}`,
+              v >= 0 ? 'success' : 'warn'
+            );
+          }
+        },
+        learnMagic2: (rid, magicId, noDisplay) => {
+          const mid = String(magicId);
+          const skDef = get().activeMod.skills.find((s) => s.id === mid);
+          const inTeam = get().runtime?.party.some((p) => p.characterId === String(rid));
+          const roleName = findPartyOrDef(rid)?.name ?? '侠客';
+          mutatePartyRole(rid, (r) => {
+            const existing = r.skills.find((s) => s.skillId === mid);
+            if (existing) {
+              existing.level = Math.min(10, existing.level + 1);
+            } else {
+              r.skills.push({ skillId: mid, level: 1, exp: 0 });
+            }
+          });
+          if (noDisplay !== 0 && inTeam && skDef) {
+            get().pushToast(`${roleName}习得武学【${skDef.name}】！`, 'success');
+          }
+        },
+        setOneMagic: (rid, idx, magicId, level) => {
+          const mid = String(magicId);
+          mutatePartyRole(rid, (r) => {
+            r.skills[Math.max(0, idx)] = {
+              skillId: mid,
+              level: Math.max(1, Math.min(10, level)),
+              exp: 0,
+            };
+          });
+        },
+        setPersonMpPro: (rid, val) =>
+          mutatePartyRole(rid, (r) => {
+            r.mpType = val === 0 ? 'yin' : val === 1 ? 'yang' : 'harmony';
+          }),
+        setSexual: (rid, val) =>
+          mutatePartyRole(rid, (r) => {
+            r.sex = val === 1 ? 'female' : 'male';
+          }),
+        setOneUsePoi: (rid, val) =>
+          mutatePartyRole(rid, (r) => {
+            r.usePoison = val;
+          }),
+        npcGetItem: (rid, itemId, count) => {
+          const sidItem = String(itemId);
+          const sidRole = String(rid);
+          if (rid === 0 || get().runtime?.party.some((p) => p.characterId === sidRole)) {
+            luaHost.addItem(itemId, count, rid === 0);
+            return;
+          }
+          set((s) => {
+            if (!s.runtime) return s;
+            const flagKey = `npc_items_${sidRole}`;
+            let list: Array<{ itemId: string; count: number }> = [];
+            const raw = s.runtime.flags[flagKey];
+            if (typeof raw === 'string' && raw) {
+              try {
+                list = JSON.parse(raw) as Array<{ itemId: string; count: number }>;
+              } catch {
+                list = [];
+              }
+            }
+            const idx = list.findIndex((e) => e.itemId === sidItem);
+            if (idx >= 0) {
+              list[idx] = { ...list[idx], count: Math.max(0, list[idx].count + count) };
+            } else if (count > 0) {
+              list.push({ itemId: sidItem, count });
+            }
+            list = list.filter((e) => e.count > 0);
+            return {
+              runtime: {
+                ...s.runtime,
+                flags: { ...s.runtime.flags, [flagKey]: JSON.stringify(list) },
+              },
+            };
+          });
+        },
+        roleUseItem: (rid, itemId) => {
+          const { activeMod, modExtensionRuntime } = get();
+          const item = activeMod.items.find((i) => i.id === String(itemId));
+          if (!item) return;
+          mutatePartyRole(rid, (r) => {
+            const res = useItemOnRole(r, item, activeMod, modExtensionRuntime);
+            Object.assign(r, res.role);
+          });
+        },
+        roleUnequipItem: (rid, itemId) => {
+          const sidItem = String(itemId);
+          const sidRole = String(rid);
+          const { activeMod, modExtensionRuntime } = get();
+          const item = activeMod.items.find((i) => i.id === sidItem);
+          let slot: 'weapon' | 'armor' | 'manual' | null = null;
+          let targetRole: RoleInstance | undefined;
+          mutatePartyRole(rid, (r) => {
+            if (r.weaponId === sidItem) {
+              r.weaponId = undefined;
+              slot = 'weapon';
+            }
+            if (r.armorId === sidItem) {
+              r.armorId = undefined;
+              slot = 'armor';
+            }
+            if (r.xiulianItemId === sidItem) {
+              r.xiulianItemId = undefined;
+              slot = 'manual';
+            }
+            targetRole = { ...r };
+          });
+          set((s) => {
+            if (!s.runtime) return s;
+            const nextOwners = { ...s.runtime.itemOwners };
+            if (nextOwners[sidItem] === sidRole) {
+              delete nextOwners[sidItem];
+            }
+            return { runtime: { ...s.runtime, itemOwners: nextOwners } };
+          });
+          if (slot && item && targetRole) {
+            modExtensionRuntime?.emitHookSync('rpg.onUnequipItem', {
+              role: targetRole,
+              item,
+              slot,
+            });
+          }
+        },
+        setFlag: (k, v) =>
+          set((s) =>
+            s.runtime ? { runtime: { ...s.runtime, flags: { ...s.runtime.flags, [k]: v } } } : s
+          ),
+        getFlag: (k) => String(get().runtime?.flags[k] ?? ''),
+        setFlagInt: (k, v) =>
+          set((s) =>
+            s.runtime ? { runtime: { ...s.runtime, flags: { ...s.runtime.flags, [k]: v } } } : s
+          ),
+        getFlagInt: (k) => Number(get().runtime?.flags[k] ?? 0) || 0,
+        modifyEvent: (
+          sc,
+          evIdx,
+          _canPass,
+          _chg,
+          iEv,
+          uEv,
+          eEv,
+          p0,
+          _p1,
+          _p2
+        ) => {
+          const rt = get().runtime;
+          if (!rt) return;
+          const targetSc = sc === -2 ? rt.sceneId : String(sc);
+          const targetIdx = evIdx === -2 ? ctx.eventIndex ?? 0 : evIdx;
+          const ovKey = getOverrideKey(targetSc, targetIdx);
+          const cur = rt.eventOverrides[ovKey] ?? {};
+          const nextOv: EventOverride = { ...cur };
+          if (iEv !== -2) nextOv.interactiveEventId = iEv === -1 ? '-1' : `lua:${iEv}`;
+          if (uEv !== -2) nextOv.useItemEventId = uEv === -1 ? '-1' : `lua:${uEv}`;
+          if (eEv !== -2) nextOv.enterEventId = eEv === -1 ? '-1' : `lua:${eEv}`;
+          // In jyx2, canPass controls navmesh passability, not visibility. Only hide via explicit ReplaceSceneObject or chest hide.
+
+          const scDef = get().activeMod.scenes.find((s) => s.id === targetSc);
+          const targetChest = scDef?.chests.find((c) => c.eventIndex === targetIdx);
+          const effInterAfter = nextOv.interactiveEventId ?? targetChest?.eventId ?? '-1';
+          const effUseAfter =
+            nextOv.useItemEventId ??
+            targetChest?.useItemEventId ??
+            (targetChest?.isLocked ? '-2' : '-1');
+          const isEffectivelyLocked = Boolean(
+            effUseAfter && effUseAfter !== '-1' && effUseAfter !== 'lua:-1'
+          );
+          const shouldOpenChest = Boolean(
+            targetChest &&
+              (effInterAfter === '-1' || effInterAfter === 'lua:-1') &&
+              !isEffectivelyLocked
+          );
+
+          set((s) => {
+            if (!s.runtime) return s;
+            const nextPics =
+              p0 !== undefined && p0 !== -2
+                ? { ...s.runtime.eventPics, [ovKey]: p0 }
+                : s.runtime.eventPics;
+            const nextOpenedChests =
+              shouldOpenChest && targetChest && !s.runtime.openedChests.includes(targetChest.id)
+                ? [...s.runtime.openedChests, targetChest.id]
+                : s.runtime.openedChests;
+            const nextOpenedChestIds =
+              shouldOpenChest &&
+              targetChest?.chestId &&
+              !s.runtime.openedChestIds.includes(targetChest.chestId)
+                ? [...s.runtime.openedChestIds, targetChest.chestId]
+                : s.runtime.openedChestIds;
+            const nextQueue =
+              shouldOpenChest && targetChest && targetSc === s.runtime.sceneId
+                ? [
+                    ...s.cutsceneQueue,
+                    {
+                      id: nextCutsceneCmdId++,
+                      type: 'open_chest' as const,
+                      entityKey: targetChest.id,
+                      chestId: targetChest.chestId,
+                      displayType: targetChest.displayType ?? ('setOpened' as const),
+                      prefabKey: targetChest.prefabKey,
+                      targetPath: targetChest.targetNodePaths?.[0],
+                    },
+                  ]
+                : s.cutsceneQueue;
+            return {
+              cutsceneQueue: nextQueue,
+              runtime: {
+                ...s.runtime,
+                eventPics: nextPics,
+                openedChests: nextOpenedChests,
+                openedChestIds: nextOpenedChestIds,
+                eventOverrides: { ...s.runtime.eventOverrides, [ovKey]: nextOv },
+              },
+            };
+          });
+        },
+        judgeScenePic: (sc, evIdx, pic) => {
+          const rt = get().runtime;
+          if (!rt) return false;
+          const targetSc = sc === -2 ? rt.sceneId : String(sc);
+          const targetIdx = evIdx === -2 ? ctx.eventIndex ?? 0 : evIdx;
+          const ovKey = getOverrideKey(targetSc, targetIdx);
+          if (ovKey in rt.eventPics) {
+            return rt.eventPics[ovKey] === pic;
+          }
+          const scDef = get().activeMod.scenes.find((s) => s.id === targetSc);
+          const npcPic = scDef?.npcs.find((n) => n.eventIndex === targetIdx)?.mapPic;
+          return npcPic !== undefined ? npcPic === pic : false;
+        },
+        judgeEventNum: (evIdx, value) => {
+          const rt = get().runtime;
+          if (!rt) return false;
+          const ov = rt.eventOverrides[getOverrideKey(rt.sceneId, evIdx)];
+          const scDef = get().activeMod.scenes.find((s) => s.id === rt.sceneId);
+          const defEv =
+            scDef?.npcs.find((n) => n.eventIndex === evIdx)?.eventId ??
+            scDef?.chests.find((c) => c.eventIndex === evIdx)?.eventId ??
+            scDef?.triggers.find((t) => t.eventIndex === evIdx)?.eventId ??
+            '-1';
+          const cur = ov?.interactiveEventId ?? defEv;
+          return cur === `lua:${value}` || (value === -1 && cur === '-1');
+        },
+        judgePointEventNum: (evIdx, targetEv, value) => {
+          const rt = get().runtime;
+          if (!rt) return false;
+          const ovKey = getOverrideKey(rt.sceneId, evIdx);
+          const ov = rt.eventOverrides[ovKey];
+          const scDef = get().activeMod.scenes.find((s) => s.id === rt.sceneId);
+          const defEv =
+            scDef?.npcs.find((n) => n.eventIndex === evIdx)?.eventId ??
+            scDef?.chests.find((c) => c.eventIndex === evIdx)?.eventId ??
+            scDef?.triggers.find((t) => t.eventIndex === evIdx)?.eventId ??
+            '-1';
+          const cur = ov?.interactiveEventId ?? defEv;
+          if (targetEv !== -2) {
+            return cur === `lua:${targetEv}` || (targetEv === -1 && cur === '-1');
+          }
+          return (rt.eventCounters[ovKey] ?? ov?.eventNum ?? 0) === value;
+        },
+        add3EventNum: (sc, evIdx, v1) => {
+          const rt = get().runtime;
+          if (!rt) return;
+          const targetSc = sc === -2 ? rt.sceneId : String(sc);
+          const ovKey = getOverrideKey(targetSc, evIdx);
+          const prevCount = rt.eventCounters[ovKey] ?? 0;
+          set((s) =>
+            s.runtime
+              ? {
+                  runtime: {
+                    ...s.runtime,
+                    eventCounters: {
+                      ...s.runtime.eventCounters,
+                      [ovKey]: prevCount + v1,
+                    },
+                  },
+                }
+              : s
+          );
+        },
+        checkEventCount: (sc, evIdx, targetEv) => {
+          const rt = get().runtime;
+          if (!rt) return 0;
+          const targetSc = sc === -2 ? rt.sceneId : String(sc);
+          const ovKey = getOverrideKey(targetSc, evIdx);
+          if (ovKey in rt.eventCounters) {
+            return rt.eventCounters[ovKey];
+          }
+          const ov = rt.eventOverrides[ovKey];
+          if (targetEv > 0 && ov?.interactiveEventId === `lua:${targetEv}`) return 1;
+          return ov?.eventNum ?? 0;
+        },
+        replaceSceneObject: (sc, objPath, stateVal) => {
+          const rt = get().runtime;
+          if (!rt) return;
+          const targetSc = !sc || sc === '' ? rt.sceneId : String(sc);
+          const scDef = get().activeMod.scenes.find((s) => s.id === targetSc);
+          const hide = stateVal === '' || stateVal === '0' || stateVal === 'false';
+          const stateKey = `${targetSc}:${objPath}`;
+          const cleanObjPath = objPath.replace(/^Level\//, '');
+          const matchedNpcs =
+            scDef?.npcs.filter((n) =>
+              n.targetNodePaths?.some((p) => {
+                const cleanP = p.replace(/^Level\//, '');
+                return (
+                  cleanP === cleanObjPath ||
+                  cleanP.endsWith('/' + cleanObjPath) ||
+                  cleanP.startsWith(cleanObjPath + '/') ||
+                  cleanP.includes('/' + cleanObjPath + '/')
+                );
+              })
+            ) ?? [];
+          set((s) => {
+            if (!s.runtime) return s;
+            const nextHidden = new Set(s.runtime.hiddenEntities);
+            for (const n of matchedNpcs) {
+              if (hide) {
+                nextHidden.add(n.id);
+                nextHidden.delete(`show:${n.id}`);
+              } else {
+                nextHidden.delete(n.id);
+                nextHidden.add(`show:${n.id}`);
+              }
+            }
+            return {
+              runtime: {
+                ...s.runtime,
+                hiddenEntities: Array.from(nextHidden),
+                sceneObjectStates: {
+                  ...s.runtime.sceneObjectStates,
+                  [stateKey]: !hide,
+                },
+              },
+            };
+          });
+        },
+        fixMapObject: (key, val) => {
+          set((s) =>
+            s.runtime
+              ? {
+                  runtime: {
+                    ...s.runtime,
+                    fixObjectFlags: {
+                      ...s.runtime.fixObjectFlags,
+                      [key]: val,
+                    },
+                  },
+                }
+              : s
+          );
+        },
+        openAllScene: () => {
+          set((s) =>
+            s.runtime
+              ? { runtime: { ...s.runtime, flags: { ...s.runtime.flags, openall: true } } }
+              : s
+          );
+          get().pushToast('天下场景已全数开启！', 'success');
+        },
+        judge14BooksPlaced: () => {
+          const rt = get().runtime;
+          if (!rt) return false;
+          const counter = rt.eventCounters[getOverrideKey('82', 999)] ?? 0;
+          if (counter >= 14) return true;
+          let placed = 0;
+          for (let id = 144; id <= 157; id++) {
+            const k1 = `83:Dynamic/book${id}`;
+            const k2 = `83:Level/Dynamic/book${id}`;
+            if (rt.sceneObjectStates[k1] || rt.sceneObjectStates[k2]) placed += 1;
+          }
+          return placed >= 14;
+        },
+        askSoftStar: async () => {
+          const id = 801 + Math.floor(Math.random() * 19);
+          const key = String(id);
+          const scripts = get().activeMod.scripts ?? {};
+          if (scripts[`events/${key}`] || scripts[key]) {
+            await runSubScript(`lua:${key}`);
+            return;
+          }
+          const yes = await luaHost.askYesNo('软体之星木桩：休息可恢复全部体力与气血，是否休息？');
+          if (yes) {
+            luaHost.rest();
+            await luaHost.showMessage('在小虾米居安稳歇息了一晚，精神饱满！');
+          }
+        },
+        fightForTop: async () => {
+          const heads: Array<[number, string]> = [
+            [8, '唐文亮来领教阁下的高招。'],
+            [21, '贫尼定闲愿领教阁下高招。'],
+            [23, '贫道天门领教阁下高招。'],
+            [31, '小兄弟，我们再来玩玩。'],
+            [32, '小兄弟，秃笔翁陪你玩玩。'],
+            [43, '白某愿领教阁下高招。'],
+            [7, '何太冲来领教阁下的高招。'],
+            [11, '杨逍技痒，和少侠玩玩。'],
+            [14, '韦一笑技痒，和少侠玩玩。'],
+            [20, '莫某再次领教阁下高招。'],
+            [33, '小兄弟，黑白子向你讨教。'],
+            [34, '小兄弟，黄钟公向你讨教。'],
+            [10, '范某技痒，和少侠玩玩。'],
+            [12, '老朽技痒，和少侠玩玩。'],
+            [19, '岳某不才，向少侠挑战。'],
+            [22, '左冷禅愿领教阁下高招。'],
+            [56, '黄蓉愿领教阁下高招。'],
+            [68, '丘处机领教阁下高招。'],
+            [13, '谢某技痒，和少侠玩玩。'],
+            [55, '郭靖愿领教阁下高招。'],
+            [62, '老夫领教少侠高招！'],
+            [67, '裘千仞来领教阁下的高招。'],
+            [70, '阿弥陀佛，贫僧愿向少侠挑战。'],
+            [71, '洪某拜教！'],
+            [26, '任某来领教阁下的高招。'],
+            [57, '少侠的确武功高强，我黄老邪来领教领教。'],
+            [60, '让我老毒物来会会你。'],
+            [64, '哇！你又学了这么多新奇的功夫。来，来，老顽童陪你玩玩。'],
+            [3, '苗某向少侠讨教。'],
+            [69, '不错不错，七公我来领教领教。'],
+          ];
+          for (let round = 0; round < 5; round++) {
+            const picked: number[] = [];
+            for (let k = 0; k < 3; k++) {
+              let j = Math.floor(Math.random() * 6);
+              while (picked.includes(j)) {
+                j = Math.floor(Math.random() * 6);
+              }
+              picked.push(j);
+              const idx = round * 6 + j;
+              const [roleId, line] = heads[idx];
+              await luaHost.talk(roleId, line, '', 0);
+              const won = await luaHost.tryBattle(102 + idx);
+              if (!won) {
+                luaHost.dead();
+                return;
+              }
+            }
+            if (round !== 4) {
+              await luaHost.talk(70, '少侠已连战三场，可先休息再战。', 'talkname0', 0);
+              luaHost.restFight?.();
+              await luaHost.darkScene();
+              await luaHost.lightScene();
+            }
+          }
+          await luaHost.talk(0, '接下来换谁？', 'talkname0', 1);
+          await luaHost.talk(0, '…………', 'talkname0', 1);
+          await luaHost.talk(0, '没有人了吗？', 'talkname0', 1);
+          await luaHost.talk(
+            70,
+            '如果还没有人要出来向这位少侠挑战，那么这武功天下第一之名，武林盟主之位，就由这位少侠夺得。',
+            'talkname0',
+            0
+          );
+          await luaHost.talk(70, '………………', 'talkname0', 0);
+          await luaHost.talk(
+            70,
+            '好，恭喜少侠，这武林盟主之位就由少侠获得，而这把“武林神杖”也由你保管。',
+            'talkname0',
+            0
+          );
+          await luaHost.talk(12, '恭喜少侠！', 'talkname0', 0);
+          await luaHost.talk(64, '小兄弟，恭喜你！', 'talkname0', 0);
+          await luaHost.talk(
+            19,
+            '好，今年的武林大会到此已圆满结束，希望明年各位武林同道能再到我华山一游。',
+            'talkname0',
+            0
+          );
+          await luaHost.darkScene();
+          luaHost.replaceSceneObject('', 'NPC/华山弟子', '');
+          luaHost.replaceSceneObject('', 'NPC/battleNPC', '');
+          await luaHost.lightScene();
+          await luaHost.talk(
+            0,
+            '历经千辛万苦，我终于打败群雄，得到这武林盟主之位及神杖。但是“圣堂”在哪呢？为什么没人告诉我，难道大家都不知道。这会儿又有的找了。',
+            'talkname0',
+            1
+          );
+          luaHost.addItem(143, 1, true);
+        },
+        checkBookAndRepute: () => {
+          const sw = get().runtime?.party[0]?.shengwang ?? 0;
+          if (sw < 200) return false;
+          const inv = get().runtime?.inventory ?? [];
+          for (let id = 144; id <= 157; id++) {
+            if (!inv.some((e) => e.itemId === String(id) && e.count > 0)) return false;
+          }
+          return true;
+        },
+        dead: () => {
+          set({ gameOver: true });
+        },
+      };
+      return luaHost;
+  },
+
+  invokeCustomLuaApi: async (apiName, args = []) => {
+    const extRt = await ensureModExtensionRuntime(get, set);
+    if (!extRt || !extRt.hasCustomApi(apiName)) {
+      get().pushToast(`未找到自定义 API：${apiName}`, 'warn');
+      return undefined;
+    }
+    const wasRunning = get().isEventRunning;
+    if (!wasRunning) set({ isEventRunning: true });
+    try {
+      const res = await extRt.callCustomApi(apiName, args);
+      if (get().activeCustomPanel) {
+        get().refreshCustomPanel();
+      }
+      return res;
+    } catch (err) {
+      get().pushToast(`自定义 API【${apiName}】异常: ${(err as Error).message}`, 'warn');
+      return undefined;
+    } finally {
+      if (!wasRunning) {
+        cutsceneWaitResolver?.();
+        cutsceneWaitResolver = null;
+        set({
+          isEventRunning: false,
+          isEventBlockingInput: false,
+          isTimelineActive: false,
+          cutsceneWaitActive: false,
+          dialogue: null,
+          screenDark: false,
+        });
+      }
+    }
+  },
+
+  runEventById: async (eventId, ctx = {}) => {
+    const state = get();
+    if (state.isEventRunning) return;
+
+    const defer = ctx.deferInputBlock !== false;
+    const ensureInputBlocked = () => {
+      if (!get().isEventBlockingInput) {
+        set({ isEventBlockingInput: true });
+      }
+    };
+
+    const scripts = state.activeMod.scripts ?? {};
+    const graphIds = new Set(state.activeMod.events.map((e) => e.id));
+    const parsed = parseEventTriggerRef(eventId, scripts, graphIds);
+    if (parsed.kind === 'disabled') return;
+
+    if (parsed.kind === 'api' && parsed.apiName) {
+      await get().invokeCustomLuaApi(parsed.apiName, []);
+      return;
+    }
+
+    // 1. Handle TypeScript event scripts (`events/<key>#<fn>`, `ts:<key>`, or legacy `lua:<key>`)
+    if (parsed.kind === 'script' && parsed.scriptKey) {
+      if (typeof scripts[parsed.scriptKey] !== 'string') return;
+
+      let timelinePlayed = false;
+      let playerAnimSwitched = false;
+      set(
+        defer
+          ? { isEventRunning: true }
+          : { isEventRunning: true, isEventBlockingInput: true }
+      );
+
+      const storyHost = get()._createLuaBridgeHost({
+        eventIndex: ctx.eventIndex,
+        useItemId: ctx.useItemId,
+        ensureInputBlocked,
+        onTimelinePlayed: () => {
+          timelinePlayed = true;
+        },
+        onPlayerAnimSwitched: () => {
+          playerAnimSwitched = true;
+        },
+      });
+
+      try {
+        const extRt = await ensureModExtensionRuntime(get, set);
+        if (extRt && !extRt.isDisposed()) {
+          await extRt.runEventScript(parsed.scriptKey, storyHost, parsed.exportName);
+        }
+      } catch (err) {
+        get().pushToast(`剧情脚本异常: ${(err as Error).message}`, 'warn');
+      } finally {
+        cutsceneWaitResolver?.();
+        cutsceneWaitResolver = null;
+        set((s) => ({
+          isEventRunning: false,
+          isEventBlockingInput: false,
+          isTimelineActive: false,
+          cutsceneWaitActive: false,
+          cutsceneQueue:
+            timelinePlayed || playerAnimSwitched
+              ? [...s.cutsceneQueue, { id: nextCutsceneCmdId++, type: 'stop_timeline' }]
+              : s.cutsceneQueue,
+          dialogue: null,
+          screenDark: false,
+        }));
+      }
+      return;
+    }
+
+    // 2. Visual Node Graph event
+    const graph = state.activeMod.events.find((e) => e.id === eventId);
+    if (!graph) return;
+
+    set(
+      defer
+        ? { isEventRunning: true }
+        : { isEventRunning: true, isEventBlockingInput: true }
+    );
+
+    const bridge: EventRuntimeBridge = {
+      talk: async (speakerId, speakerName, text) => {
+        ensureInputBlocked();
+        const mod = get().activeMod;
+        const rt = get().runtime;
+        const ch = mod.characters.find((c) => c.id === speakerId);
+        const resolvedName =
+          speakerName ||
+          (speakerId === mod.protagonistId ? rt?.party[0]?.name : undefined) ||
+          ch?.name ||
+          '江湖人';
+        const portraitId = ch?.portraitId ?? '0';
+        await new Promise<void>((resolve) => {
+          set({
+            dialogue: {
+              kind: 'talk',
+              speakerId,
+              speakerName: resolvedName,
+              portraitId,
+              text,
+              side: speakerId === mod.protagonistId ? 'right' : 'left',
+              resolve,
+            },
+          });
+        });
+        set({ dialogue: null });
+      },
+      choice: async (prompt, options) => {
+        ensureInputBlocked();
+        const picked = await new Promise<number>((resolve) => {
+          set({
+            dialogue: { kind: 'choice', prompt, options, resolve },
+          });
+        });
+        set({ dialogue: null });
+        return picked;
+      },
+      askYesNo: async (prompt) => {
+        ensureInputBlocked();
+        const yes = await new Promise<boolean>((resolve) => {
+          set({
+            dialogue: { kind: 'yesno', prompt, resolve },
+          });
+        });
+        set({ dialogue: null });
+        return yes;
+      },
+      showMessage: async (message) => {
+        ensureInputBlocked();
+        await new Promise<void>((resolve) => {
+          set({
+            dialogue: { kind: 'message', text: message, resolve },
+          });
+        });
+        set({ dialogue: null });
+      },
+      startBattle: async (battleId) => {
+        ensureInputBlocked();
+        const { activeMod, runtime } = get();
+        const battleDef = activeMod.battles.find((b) => b.id === battleId);
+        if (!battleDef || !runtime) return 'defeat';
+        const outcome = await initBattleSession(battleDef, get, set);
+        const scene = get().getCurrentScene();
+        audioEngine.playBgm(resolveFallbackBgm(get().activeMod, scene));
+        return outcome;
+      },
+      addItem: (itemId, count) => {
+        set((s) =>
+          s.runtime
+            ? {
+                runtime: {
+                  ...s.runtime,
+                  inventory: addInventoryItem(s.runtime.inventory, itemId, count),
+                },
+              }
+            : s
+        );
+      },
+      removeItem: (itemId, count) => {
+        const rt = get().runtime;
+        if (!rt) return false;
+        const res = removeInventoryItem(rt.inventory, itemId, count);
+        if (res.ok) {
+          set({ runtime: { ...rt, inventory: res.inventory } });
+        }
+        return res.ok;
+      },
+      hasItem: (itemId, minCount) => {
+        const rt = get().runtime;
+        if (!rt) return false;
+        const found = rt.inventory.find((i) => i.itemId === itemId);
+        return (found?.count ?? 0) >= minCount;
+      },
+      joinTeam: (characterId) => {
+        const { activeMod, runtime } = get();
+        if (!runtime) return;
+        if (runtime.party.some((p) => p.characterId === characterId)) return;
+        const def = activeMod.characters.find((c) => c.id === characterId);
+        if (!def) return;
+        audioEngine.playSfx('levelup');
+        set({
+          runtime: {
+            ...runtime,
+            party: [...runtime.party, createRoleInstance(def)],
+          },
+        });
+      },
+      leaveTeam: (characterId) => {
+        set((s) =>
+          s.runtime
+            ? {
+                runtime: {
+                  ...s.runtime,
+                  party: s.runtime.party.filter((p) => p.characterId !== characterId),
+                },
+              }
+            : s
+        );
+      },
+      isInTeam: (characterId) => {
+        return Boolean(get().runtime?.party.some((p) => p.characterId === characterId));
+      },
+      modifyStat: (target, stat, delta) => {
+        set((s) => {
+          if (!s.runtime) return s;
+          const party = s.runtime.party.map((role, idx) => {
+            const match = target === 'protagonist' ? idx === 0 : role.characterId === target;
+            if (!match) return role;
+            const copy = { ...role } as Record<string, unknown>;
+            if (typeof copy[stat] === 'number') {
+              copy[stat] = Math.max(0, (copy[stat] as number) + delta);
+            }
+            return copy as unknown as RoleInstance;
+          });
+          return { runtime: { ...s.runtime, party } };
+        });
+      },
+      setFlag: (key, value) => {
+        set((s) =>
+          s.runtime
+            ? { runtime: { ...s.runtime, flags: { ...s.runtime.flags, [key]: value } } }
+            : s
+        );
+      },
+      getFlag: (key) => get().runtime?.flags[key],
+      rest: async () => {
+        const { activeMod, runtime, modExtensionRuntime } = get();
+        if (!runtime) return;
+        audioEngine.playSfx('heal');
+        set({
+          runtime: {
+            ...runtime,
+            party: restParty(runtime.party, activeMod, 'rest', modExtensionRuntime),
+          },
+        });
+      },
+      openShop: async (shopId) => {
+        ensureInputBlocked();
+        await new Promise<void>((resolve) => {
+          set({ activeShopId: shopId, shopResolve: resolve });
+        });
+        set({ activeShopId: null, shopResolve: null });
+      },
+      teleport: async (sceneId, x, y, z, rotY = 0) => {
+        ensureInputBlocked();
+        const nextScene = get().activeMod.scenes.find((s) => s.id === sceneId);
+        if (!nextScene) return;
+        audioEngine.playBgm(nextScene.bgmId);
+        set((s) =>
+          s.runtime
+            ? {
+                runtime: {
+                  ...s.runtime,
+                  sceneId,
+                  playerPos: { x, y, z, rotY },
+                },
+              }
+            : s
+        );
+      },
+      setEntityVisible: (entityId, visible) => {
+        set((s) => {
+          if (!s.runtime) return s;
+          const setHidden = new Set(s.runtime.hiddenEntities);
+          if (visible) {
+            setHidden.delete(entityId);
+            setHidden.add(`show:${entityId}`);
+          } else {
+            setHidden.add(entityId);
+            setHidden.delete(`show:${entityId}`);
+          }
+          return { runtime: { ...s.runtime, hiddenEntities: Array.from(setHidden) } };
+        });
+      },
+      playAudio: (kind, id) => {
+        if (kind === 'bgm') audioEngine.playBgm(id);
+        else audioEngine.playSfx(id);
+      },
+      endGame: async (title, summary, endingKind) => {
+        ensureInputBlocked();
+        audioEngine.playSfx(endingKind === 'bad' ? 'defeat' : 'victory');
+        await new Promise<void>((resolve) => {
+          set({ ending: { title, summary, endingKind, resolve } });
+        });
+        set({ ending: null });
+      },
+    };
+
+    try {
+      await runEventGraph(graph, bridge);
+    } finally {
+      set({ isEventRunning: false, isEventBlockingInput: false });
+    }
+  },
+
+  useOrEquipInventoryItem: (itemId, roleIndex, skipChecks = false) => {
+    const { activeMod, runtime, pushToast, modExtensionRuntime: hooks } = get();
+    if (!runtime) return;
+    const item = activeMod.items.find((i) => i.id === itemId);
+    const role = runtime.party[roleIndex];
+    if (!item || !role) return;
+
+    const ownerBound = item.type === 'weapon' || item.type === 'armor' || item.type === 'manual';
+    const currentOwnerId = runtime.itemOwners[itemId];
+    if (
+      !skipChecks &&
+      ownerBound &&
+      currentOwnerId &&
+      currentOwnerId !== role.characterId
+    ) {
+      const ownerInParty = runtime.party.find((p) => p.characterId === currentOwnerId);
+      const ownerDef = activeMod.characters.find((c) => c.id === currentOwnerId);
+      const currentOwnerName = ownerInParty?.name ?? ownerDef?.name ?? `角色${currentOwnerId}`;
+      set({
+        pendingOwnerTransfer: {
+          itemId,
+          roleIndex,
+          currentOwnerName,
+        },
+      });
+      return;
+    }
+
+    if (!skipChecks && item.needCastration && role.sex === 'male') {
+      const elig = canUseItem(role, item, hooks);
+      if (elig.ok && elig.needsCastration) {
+        set({ pendingCastration: { itemId, roleIndex } });
+        return;
+      }
+    }
+
+    const res = useItemOnRole(role, item, activeMod, hooks);
+    if (!res.ok) {
+      pushToast(res.message, 'warn');
+      return;
+    }
+
+    let nextInv = runtime.inventory;
+    if (res.consumed) {
+      nextInv = removeInventoryItem(runtime.inventory, itemId, 1).inventory;
+    }
+
+    const nextOwners = { ...runtime.itemOwners };
+    let nextParty = runtime.party;
+
+    // Clear previous owner's slot if transferring an owned weapon/armor/manual
+    if (ownerBound && currentOwnerId && currentOwnerId !== role.characterId) {
+      nextParty = nextParty.map((m) => {
+        if (m.characterId !== currentOwnerId) return m;
+        return {
+          ...m,
+          weaponId: item.type === 'weapon' && m.weaponId === itemId ? undefined : m.weaponId,
+          armorId: item.type === 'armor' && m.armorId === itemId ? undefined : m.armorId,
+          xiulianItemId:
+            item.type === 'manual' && m.xiulianItemId === itemId ? undefined : m.xiulianItemId,
+        };
+      });
+    }
+
+    if (ownerBound) {
+      nextOwners[itemId] = role.characterId;
+    }
+
+    nextParty = nextParty.map((r, idx) => (idx === roleIndex ? res.role : r));
+    const nextAll = { ...runtime.allRoles };
+    for (const p of nextParty) {
+      nextAll[p.characterId] = { ...p };
+    }
+    audioEngine.playSfx(item.type === 'consumable' ? 'heal' : 'click');
+    set({
+      runtime: {
+        ...runtime,
+        party: nextParty,
+        allRoles: nextAll,
+        inventory: nextInv,
+        itemOwners: nextOwners,
+      },
+    });
+    pushToast(res.message, 'success');
+    if (res.afterScript) {
+      const scriptRef = res.afterScript.trim();
+      if (scriptRef.startsWith('api:')) {
+        void get().invokeCustomLuaApi(scriptRef.slice(4), [role.characterId, itemId]);
+      } else if (scriptRef) {
+        void get().runEventById(
+          scriptRef.startsWith('lua:') ? scriptRef : `lua:${scriptRef}`,
+          { useItemId: itemId }
+        );
+      }
+    }
+  },
+
+  healPartyMemberOutOfBattle: (healerIdx, targetIdx) => {
+    const { runtime, activeMod, pushToast } = get();
+    if (!runtime) return;
+    const healer = runtime.party[healerIdx];
+    const target = runtime.party[targetIdx];
+    if (!healer || !target) return;
+    const res = healAllyOutOfBattle(healer, target, activeMod);
+    if (!res.ok) {
+      pushToast(res.message, 'warn');
+      return;
+    }
+    audioEngine.playSfx('heal');
+    const nextParty = runtime.party.map((r, idx) =>
+      idx === healerIdx ? res.healer : idx === targetIdx ? res.target : r
+    );
+    set({ runtime: { ...runtime, party: nextParty } });
+    pushToast(res.message, 'success');
+  },
+
+  depoisonPartyMemberOutOfBattle: (healerIdx, targetIdx) => {
+    const { runtime, pushToast } = get();
+    if (!runtime) return;
+    const healer = runtime.party[healerIdx];
+    const target = runtime.party[targetIdx];
+    if (!healer || !target) return;
+    const res = depoisonAllyOutOfBattle(healer, target);
+    if (!res.ok) {
+      pushToast(res.message, 'warn');
+      return;
+    }
+    audioEngine.playSfx('heal');
+    const nextParty = runtime.party.map((r, idx) =>
+      idx === healerIdx ? res.healer : idx === targetIdx ? res.target : r
+    );
+    set({ runtime: { ...runtime, party: nextParty } });
+    pushToast(res.message, 'success');
+  },
+
+  leavePartyMember: async (roleIdx) => {
+    const { runtime, activeMod, pushToast } = get();
+    if (!runtime || roleIdx <= 0) return;
+    const member = runtime.party[roleIdx];
+    if (!member) return;
+    const def = activeMod.characters.find((c) => c.id === member.characterId);
+    const scripts = activeMod.scripts ?? {};
+    if (
+      def?.leaveEventId &&
+      (scripts[`events/${def.leaveEventId}`] || scripts[def.leaveEventId])
+    ) {
+      await get().runEventById(`lua:${def.leaveEventId}`);
+      return;
+    }
+    set({
+      runtime: {
+        ...runtime,
+        allRoles: { ...runtime.allRoles, [member.characterId]: { ...member } },
+        party: runtime.party.filter((_, idx) => idx !== roleIdx),
+      },
+    });
+    pushToast(`${member.name} 已离队`, 'info');
+  },
+
+  buyShopItem: (shopId, itemId, qty = 1) => {
+    const { activeMod, runtime, pushToast } = get();
+    if (!runtime) return;
+    const shop = activeMod.shops.find((s) => s.id === shopId);
+    const entry = shop?.items.find((i) => i.itemId === itemId);
+    const item = activeMod.items.find((i) => i.id === itemId);
+    if (!entry || !item || qty <= 0) return;
+
+    const stockKey = `${shopId}:${itemId}`;
+    const boughtSoFar = runtime.shopBoughtCounts[stockKey] ?? 0;
+    const remainingStock = entry.stock >= 0 ? Math.max(0, entry.stock - boughtSoFar) : Infinity;
+    const actualQty = Number.isFinite(remainingStock) ? Math.min(qty, remainingStock) : qty;
+    if (actualQty <= 0) {
+      pushToast(`【${item.name}】已售罄！`, 'warn');
+      return;
+    }
+
+    const totalCost = entry.price * actualQty;
+    if (runtime.silver < totalCost) {
+      pushToast('银两不足！', 'warn');
+      return;
+    }
+    audioEngine.playSfx('chest');
+    set({
+      runtime: {
+        ...runtime,
+        silver: runtime.silver - totalCost,
+        inventory: addInventoryItem(runtime.inventory, itemId, actualQty),
+        shopBoughtCounts: {
+          ...runtime.shopBoughtCounts,
+          [stockKey]: boughtSoFar + actualQty,
+        },
+      },
+    });
+    pushToast(
+      `购入【${item.name}】 × ${actualQty}（-${totalCost}两）`,
+      'success'
+    );
+  },
+
+  closeShop: () => {
+    const resolver = get().shopResolve;
+    set({ activeShopId: null, shopResolve: null });
+    resolver?.();
+  },
+
+  saveToSlot: async (slotId, label) => {
+    const { activeMod, runtime, pushToast, modExtensionRuntime: hooks } = get();
+    if (!runtime) return;
+    const scene = get().getCurrentScene();
+    const lv = runtime.party[0]?.level ?? 1;
+    const defaultLabel = `${lv}级 · ${scene?.name ?? '江湖'} · 队伍:${runtime.party.length}人`;
+    const resolvedLabel =
+      label ||
+      (hooks?.hasHook('game.formatSaveSummary')
+        ? String(
+            hooks.invokeHookSync(
+              'game.formatSaveSummary',
+              {
+                save: {
+                  slotId,
+                  sceneId: runtime.sceneId,
+                  sceneName: scene?.name ?? runtime.sceneId,
+                  silver: runtime.silver,
+                  party: runtime.party,
+                  flags: runtime.flags,
+                  modData: runtime.modData,
+                },
+                defaultSummary: defaultLabel,
+              },
+              () => defaultLabel
+            ) || defaultLabel
+          )
+        : defaultLabel);
+    const save: GameSaveData = {
+      version: '1.0.0',
+      slotId,
+      label: resolvedLabel,
+      modId: activeMod.meta.id,
+      modName: activeMod.meta.name,
+      savedAt: new Date().toISOString(),
+      playtimeSec: Math.round((Date.now() - runtime.startedAtMs) / 1000),
+      sceneId: runtime.sceneId,
+      sceneName: scene?.name ?? runtime.sceneId,
+      playerPos: { ...runtime.playerPos },
+      lastWorldPos: runtime.lastWorldPos ? { ...runtime.lastWorldPos } : undefined,
+      silver: runtime.silver,
+      party: runtime.party,
+      allRoles: runtime.allRoles,
+      inventory: runtime.inventory,
+      flags: runtime.flags,
+      openedChests: runtime.openedChests,
+      openedChestIds: runtime.openedChestIds,
+      triggeredOnce: runtime.triggeredOnce,
+      hiddenEntities: runtime.hiddenEntities,
+      eventOverrides: runtime.eventOverrides,
+      eventCounters: runtime.eventCounters,
+      eventPics: runtime.eventPics,
+      fixObjectFlags: runtime.fixObjectFlags,
+      sceneObjectStates: runtime.sceneObjectStates,
+      sceneRoleAnimations: runtime.sceneRoleAnimations,
+      shopBoughtCounts: runtime.shopBoughtCounts,
+      itemOwners: runtime.itemOwners,
+      leaveMusicOverride: runtime.leaveMusicOverride,
+      worldBoat: runtime.worldBoat,
+      startDateIso: runtime.startDateIso,
+      questLog: runtime.questLog,
+      modData: runtime.modData,
+    };
+    hooks?.emitHookSync('game.onSave', { slotId, save });
+    await saveGameSlot(save);
+    const saves = await listSaveSlots();
+    set({ saves });
+    pushToast(`已保存至【${save.label}】`, 'success');
+  },
+
+  loadFromSave: (save) => {
+    const { activeMod, pushToast } = get();
+    if (activeMod.meta.id !== save.modId) {
+      pushToast(
+        `存档已按 MOD 隔离：该存档属于【${save.modName || save.modId}】，无法在【${activeMod.meta.name}】中载入`,
+        'warn'
+      );
+      return;
+    }
+    clearBattleTimers();
+    activeBattleSessionId++;
+    battlePromiseResolver = null;
+    battleVisualReadyResolver = null;
+    pendingVisualReadyBattleKey = null;
+    const targetMod = activeMod;
+    const scene = targetMod.scenes.find((s) => s.id === save.sceneId) ?? targetMod.scenes[0];
+    applySceneEntryBgm(targetMod, scene);
+    set({
+      appMode: 'playing',
+      activeMod: cloneMod(targetMod),
+      battle: null,
+      activeBattleDef: null,
+      battleResultSummary: null,
+      dialogue: null,
+      activeShopId: null,
+      activeCustomPanel: null,
+      ending: null,
+      gameOver: false,
+      screenRedFlash: false,
+      pendingBattleSelect: null,
+      pendingOwnerTransfer: null,
+      pendingCastration: null,
+      isEventRunning: false,
+      isEventBlockingInput: false,
+      isTimelineActive: false,
+      runtime: {
+        sceneId: scene.id,
+        playerPos: { ...save.playerPos },
+        lastWorldPos: save.lastWorldPos ? { ...save.lastWorldPos } : undefined,
+        silver: save.silver,
+        party: save.party,
+        allRoles: save.allRoles ?? {},
+        inventory: save.inventory,
+        flags: save.flags,
+        openedChests: save.openedChests,
+        openedChestIds: save.openedChestIds ?? [],
+        triggeredOnce: save.triggeredOnce,
+        hiddenEntities: save.hiddenEntities,
+        eventOverrides: save.eventOverrides ?? {},
+        eventCounters: save.eventCounters ?? {},
+        eventPics: save.eventPics ?? {},
+        fixObjectFlags: save.fixObjectFlags ?? {},
+        sceneObjectStates: save.sceneObjectStates ?? {},
+        sceneRoleAnimations: save.sceneRoleAnimations ?? {},
+        shopBoughtCounts: save.shopBoughtCounts ?? {},
+        itemOwners: save.itemOwners ?? {},
+        leaveMusicOverride: save.leaveMusicOverride ?? {},
+        worldBoat: save.worldBoat,
+        startDateIso: save.startDateIso ?? save.savedAt,
+        questLog: save.questLog,
+        startedAtMs: Date.now() - save.playtimeSec * 1000,
+        modData: save.modData ?? {},
+      },
+    });
+    void ensureModExtensionRuntime(get, set, {
+      force: true,
+      onlyIfCoreScripts: true,
+      onReady: (rt) => {
+        rt.emitHookSync('game.onLoad', { save, runtime: get().runtime });
+      },
+    });
+    pushToast(`已读取存档：${save.label}`, 'success');
+  },
+
+  // ===== BATTLE ACTIONS =====
+
+  setBattleMode: (battleUi) => {
+    const { battle, activeMod } = get();
+    if (battleUi.mode === 'skill' && battleUi.selectedSkillId && battle) {
+      const active = getActiveUnit(battle);
+      const skillDef = activeMod.skills.find((s) => s.id === battleUi.selectedSkillId);
+      if (active && skillDef) {
+        set({
+          battleUi,
+          battleStanceCue: {
+            unitId: active.unitId,
+            skillId: skillDef.id,
+            category: skillDef.category,
+            weaponCode: skillDef.weaponCode,
+            key: Date.now(),
+          },
+        });
+        return;
+      }
+    }
+    set({ battleUi });
+  },
+
+  notifyBattleVisualReady: (battleKey) => {
+    pendingVisualReadyBattleKey = battleKey;
+    const fn = battleVisualReadyResolver;
+    if (fn) {
+      fn(battleKey);
+    }
+  },
+
+  toggleAutoBattle: () => {
+    if (get().activeMod.jyx2Meta?.autoBattleOnly) {
+      if (!get().autoBattle) {
+        set({ autoBattle: true });
+      }
+      return;
+    }
+    const next = !get().autoBattle;
+    set({ autoBattle: next });
+    const battle = get().battle;
+    if (next && battle && battle.status === 'ongoing') {
+      const active = getActiveUnit(battle);
+      if (
+        active &&
+        active.team === 'player' &&
+        !active.hasActed &&
+        get().battleUi.mode !== 'animating'
+      ) {
+        let curBattle = battle;
+        if (active.hasMoved) {
+          const rev = revertMove(battle, active.unitId);
+          if (rev.ok) {
+            curBattle = rev.state;
+            const revActive = getActiveUnit(curBattle);
+            set({
+              battle: curBattle,
+              lastMovePath: null,
+              battleSnapCue: revActive
+                ? {
+                    unitId: revActive.unitId,
+                    coord: { col: revActive.col, row: revActive.row },
+                    facingRotY: revActive.facingRotY,
+                    key: Date.now(),
+                  }
+                : null,
+            });
+          }
+        }
+        set({ battleUi: { mode: 'animating' } });
+        scheduleAiTurn(
+          get,
+          set,
+          curBattle.sessionId ?? activeBattleSessionId,
+          get().battleSpeed === 2 ? 90 : 220
+        );
+      }
+    }
+  },
+
+  toggleBattleSpeed: () => {
+    set((s) => {
+      const next: 1 | 2 = s.battleSpeed === 1 ? 2 : 1;
+      try {
+        if (typeof localStorage !== 'undefined') localStorage.setItem('jyx3_battle_speed', String(next));
+      } catch {
+        // Ignore storage restriction
+      }
+      return { battleSpeed: next };
+    });
+  },
+
+  performBattleMove: (to) => {
+    const { battle, activeMod, battleUi, battleSpeed, pushToast, modExtensionRuntime: hooks } = get();
+    if (!battle || battle.status !== 'ongoing' || battleUi.mode !== 'move') return;
+    const active = getActiveUnit(battle);
+    if (!active || active.team !== 'player' || active.hasMoved || active.hasActed) return;
+    // Ignore clicking caster's own cell or occupied cells (1:1 BattleActionUIPanel.cs:180)
+    if (to.col === active.col && to.row === active.row) return;
+    const res = executeMove(battle, active.unitId, to, activeMod, hooks);
+    if (!res.ok) {
+      pushToast(res.reason ?? '无法移动', 'warn');
+      return;
+    }
+    audioEngine.playSfx('click');
+    const sessionId = res.state.sessionId ?? activeBattleSessionId;
+    const turnKey = getBattleTurnKey(res.state);
+    const speedFactor = battleSpeed === 2 ? 0.55 : 1.0;
+    const steps = Math.max(1, (res.path?.length ?? 2) - 1);
+    const moveWaitMs = Math.max(180, Math.round(steps * 150 * speedFactor) + 80);
+
+    set({
+      battle: res.state,
+      battlePopupDelayMs: 0,
+      lastMovePath: res.path
+        ? { unitId: active.unitId, path: res.path, key: Date.now() }
+        : null,
+      battleUi: { mode: 'animating' },
+    });
+
+    scheduleBattleTimeout(sessionId, moveWaitMs, () => {
+      const latest = get().battle;
+      if (
+        !latest ||
+        (latest.sessionId ?? activeBattleSessionId) !== sessionId ||
+        latest.status !== 'ongoing' ||
+        getBattleTurnKey(latest) !== turnKey
+      ) {
+        return;
+      }
+      set({ battleUi: { mode: 'menu' } });
+    });
+  },
+
+  performBattleUndoMove: () => {
+    const { battle, battleUi } = get();
+    if (!battle || battle.status !== 'ongoing' || battleUi.mode !== 'menu') return false;
+    const active = getActiveUnit(battle);
+    if (!active || active.team !== 'player' || !active.hasMoved || active.hasActed) return false;
+    const res = revertMove(battle, active.unitId);
+    if (!res.ok) return false;
+    audioEngine.playSfx('click');
+    const updated = getActiveUnit(res.state);
+    set({
+      battle: res.state,
+      lastMovePath: null,
+      battleSnapCue: updated
+        ? {
+            unitId: updated.unitId,
+            coord: { col: updated.col, row: updated.row },
+            facingRotY: updated.facingRotY,
+            key: Date.now(),
+          }
+        : null,
+      battleUi: { mode: 'menu' },
+    });
+    return true;
+  },
+
+  performBattleSkill: (skillId, targetPos) => {
+    const { battle, activeMod, battleUi, pushToast, modExtensionRuntime: hooks } = get();
+    if (!battle || battle.status !== 'ongoing' || battleUi.mode === 'animating') return;
+    const active = getActiveUnit(battle);
+    if (!active || active.team !== 'player' || active.hasActed) return;
+    const res = executeSkill(battle, active.unitId, skillId, targetPos, activeMod, Math.random, false, hooks);
+    if (!res.ok) {
+      pushToast(res.reason ?? '无法施招', 'warn');
+      return;
+    }
+    const skillDef = activeMod.skills.find((s) => s.id === (res.castVfx?.skillId ?? skillId));
+    const { speedFactor, behitDelayMs, durationMs, skillNameDelayMs } = computeSkillTiming(
+      skillDef,
+      get().battleSpeed
+    );
+    playSkillAudio(skillDef, res.castVfx?.style ?? 'slash', speedFactor);
+    const hadKill = (res.killedUnitIds?.length ?? 0) > 0;
+    const sessionId = res.state.sessionId ?? activeBattleSessionId;
+
+    set({
+      battle: res.state,
+      battleUi: { mode: 'animating' },
+      battlePopupDelayMs: behitDelayMs,
+      pendingVfx: res.castVfx
+        ? {
+            style: res.castVfx.style,
+            skillId: skillDef?.id,
+            vfxConfig: skillDef?.vfxConfig,
+            castVfx: skillDef?.castVfx,
+            blockVfx: skillDef?.blockVfx,
+            blockVfxAdd: skillDef?.blockVfxAdd,
+            skillName: res.castVfx.skillName ?? skillDef?.name,
+            category: skillDef?.category,
+            weaponCode: skillDef?.weaponCode,
+            fromCell: res.castVfx.from,
+            cells: res.castVfx.cells,
+            attackerUnitId: active.unitId,
+            impactDelayMs: behitDelayMs,
+            behitDelayMs,
+            durationMs,
+            skillNameDelayMs,
+            isGhostShadowOn: skillDef?.isGhostShadowOn,
+            ghostShadowColor: skillDef?.ghostShadowColor,
+            key: Date.now(),
+          }
+        : null,
+    });
+
+    const extraCast = res.extraCast;
+    if (res.state.status === 'ongoing' && extraCast) {
+      // Wait full duration of 1st strike before executing 2nd zuoyouhubo strike (1:1 BattleLoop.CastOnce)
+      scheduleBattleTimeout(sessionId, durationMs, () => {
+        const curB = get().battle;
+        if (!curB || (curB.sessionId ?? activeBattleSessionId) !== sessionId || curB.status !== 'ongoing') {
+          return;
+        }
+        const t2 = computeSkillTiming(skillDef, get().battleSpeed);
+        const r2 = executeSkill(
+          curB,
+          active.unitId,
+          extraCast.skillId,
+          extraCast.targetPos,
+          activeMod,
+          Math.random,
+          true,
+          get().modExtensionRuntime
+        );
+        if (r2.ok) {
+          playSkillAudio(skillDef, r2.castVfx?.style ?? 'slash', t2.speedFactor);
+          set({
+            battle: r2.state,
+            battleUi: { mode: 'animating' },
+            battlePopupDelayMs: t2.behitDelayMs,
+            pendingVfx: r2.castVfx
+              ? {
+                  style: r2.castVfx.style,
+                  skillId: skillDef?.id,
+                  vfxConfig: skillDef?.vfxConfig,
+                  castVfx: skillDef?.castVfx,
+                  blockVfx: skillDef?.blockVfx,
+                  blockVfxAdd: skillDef?.blockVfxAdd,
+                  skillName: `${skillDef?.name ?? '连击'}·左右互搏`,
+                  category: skillDef?.category,
+                  weaponCode: skillDef?.weaponCode,
+                  fromCell: r2.castVfx.from,
+                  cells: r2.castVfx.cells,
+                  attackerUnitId: active.unitId,
+                  impactDelayMs: t2.behitDelayMs,
+                  behitDelayMs: t2.behitDelayMs,
+                  durationMs: t2.durationMs,
+                  skillNameDelayMs: t2.skillNameDelayMs,
+                  isGhostShadowOn: skillDef?.isGhostShadowOn,
+                  ghostShadowColor: skillDef?.ghostShadowColor,
+                  key: Date.now() + 1,
+                }
+              : null,
+          });
+          const killed2 = hadKill || (r2.killedUnitIds?.length ?? 0) > 0;
+          finishActionAfterCast(get, set, sessionId, r2.state, killed2, t2.durationMs);
+          return;
+        }
+        finishActionAfterCast(get, set, sessionId, curB, hadKill, 120);
+      });
+      return;
+    }
+
+    finishActionAfterCast(get, set, sessionId, res.state, hadKill, durationMs);
+  },
+
+  performBattleItem: (itemId, targetPos) => {
+    const { battle, runtime, activeMod, battleUi, battleSpeed, pushToast, modExtensionRuntime: hooks } = get();
+    if (!battle || battle.status !== 'ongoing' || !runtime || battleUi.mode === 'animating') return;
+    const active = getActiveUnit(battle);
+    if (!active || active.team !== 'player' || active.hasActed) return;
+    const { result, inventory } = executeItemInBattle(
+      battle,
+      active.unitId,
+      itemId,
+      targetPos,
+      runtime.inventory,
+      activeMod,
+      Math.random,
+      hooks
+    );
+    if (!result.ok) {
+      pushToast(result.reason ?? '无法使用物品', 'warn');
+      return;
+    }
+    const itemDef = activeMod.items.find((i) => i.id === itemId);
+    const speedFactor = battleSpeed === 2 ? 0.55 : 1.0;
+    const isAnqi = itemDef?.type === 'hidden_weapon';
+    audioEngine.playSfx(isAnqi ? 'slash' : 'heal');
+    const behitDelayMs = Math.round((isAnqi ? 420 : 120) * speedFactor);
+    const durationMs = Math.round((isAnqi ? 1050 : 750) * speedFactor);
+    const hadKill = (result.killedUnitIds?.length ?? 0) > 0;
+    const sessionId = result.state.sessionId ?? activeBattleSessionId;
+
+    set({
+      battle: result.state,
+      runtime: { ...runtime, inventory },
+      battleUi: { mode: 'animating' },
+      battlePopupDelayMs: behitDelayMs,
+      ...(isAnqi
+        ? {
+            pendingVfx: {
+              style: 'anqi',
+              skillName: itemDef?.name,
+              category: 'anqi',
+              weaponCode: 0,
+              fromCell: { col: active.col, row: active.row },
+              cells: [targetPos],
+              attackerUnitId: active.unitId,
+              impactDelayMs: behitDelayMs,
+              behitDelayMs,
+              durationMs,
+              key: Date.now(),
+            },
+          }
+        : {
+            battleStanceCue: {
+              unitId: active.unitId,
+              weaponCode: 0,
+              key: Date.now(),
+            },
+            battleUnitClipCue: {
+              unitId: active.unitId,
+              clip: 'use_item',
+              key: Date.now(),
+            },
+          }),
+    });
+    finishActionAfterCast(get, set, sessionId, result.state, hadKill, durationMs);
+  },
+
+  performBattleSelfItem: (itemId) => {
+    const { battle, battleUi } = get();
+    if (!battle || battle.status !== 'ongoing' || battleUi.mode === 'animating') return;
+    const active = getActiveUnit(battle);
+    if (!active || active.team !== 'player' || active.hasActed) return;
+    get().performBattleItem(itemId, { col: active.col, row: active.row });
+  },
+
+  performBattleUsePoison: (targetPos) => {
+    const { battle, battleUi, battleSpeed, pushToast, modExtensionRuntime: hooks } = get();
+    if (!battle || battle.status !== 'ongoing' || battleUi.mode === 'animating') return;
+    const active = getActiveUnit(battle);
+    if (!active || active.team !== 'player' || active.hasActed) return;
+    const res = executeUsePoison(battle, active.unitId, targetPos, hooks);
+    if (!res.ok) {
+      pushToast(res.reason ?? '无法用毒', 'warn');
+      return;
+    }
+    audioEngine.playSfx('poison');
+    const speedFactor = battleSpeed === 2 ? 0.55 : 1.0;
+    const behitDelayMs = Math.round(450 * speedFactor);
+    const durationMs = Math.round(1050 * speedFactor);
+    const sessionId = res.state.sessionId ?? activeBattleSessionId;
+    set({
+      battle: res.state,
+      battleUi: { mode: 'animating' },
+      battlePopupDelayMs: behitDelayMs,
+      pendingVfx: res.castVfx
+        ? {
+            style: res.castVfx.style,
+            skillName: res.castVfx.skillName ?? '施毒',
+            category: 'poison',
+            weaponCode: 0,
+            fromCell: res.castVfx.from,
+            cells: res.castVfx.cells,
+            attackerUnitId: active.unitId,
+            impactDelayMs: behitDelayMs,
+            behitDelayMs,
+            durationMs,
+            key: Date.now(),
+          }
+        : null,
+    });
+    finishActionAfterCast(get, set, sessionId, res.state, false, durationMs);
+  },
+
+  performBattleHeal: (targetPos) => {
+    const { battle, activeMod, battleUi, battleSpeed, pushToast, modExtensionRuntime: hooks } = get();
+    if (!battle || battle.status !== 'ongoing' || battleUi.mode === 'animating') return;
+    const active = getActiveUnit(battle);
+    if (!active || active.team !== 'player' || active.hasActed) return;
+    const res = executeHealAction(battle, active.unitId, targetPos, activeMod, Math.random, hooks);
+    if (!res.ok) {
+      pushToast(res.reason ?? '无法医疗', 'warn');
+      return;
+    }
+    audioEngine.playSfx('heal');
+    const speedFactor = battleSpeed === 2 ? 0.55 : 1.0;
+    const behitDelayMs = Math.round(450 * speedFactor);
+    const durationMs = Math.round(1050 * speedFactor);
+    const sessionId = res.state.sessionId ?? activeBattleSessionId;
+    set({
+      battle: res.state,
+      battleUi: { mode: 'animating' },
+      battlePopupDelayMs: behitDelayMs,
+      pendingVfx: res.castVfx
+        ? {
+            style: res.castVfx.style,
+            skillName: res.castVfx.skillName ?? '医疗',
+            category: 'heal',
+            weaponCode: 0,
+            fromCell: res.castVfx.from,
+            cells: res.castVfx.cells,
+            attackerUnitId: active.unitId,
+            impactDelayMs: behitDelayMs,
+            behitDelayMs,
+            durationMs,
+            key: Date.now(),
+          }
+        : null,
+    });
+    finishActionAfterCast(get, set, sessionId, res.state, false, durationMs);
+  },
+
+  performBattleDepoison: (targetPos) => {
+    const { battle, battleUi, battleSpeed, pushToast, modExtensionRuntime: hooks } = get();
+    if (!battle || battle.status !== 'ongoing' || battleUi.mode === 'animating') return;
+    const active = getActiveUnit(battle);
+    if (!active || active.team !== 'player' || active.hasActed) return;
+    const res = executeDepoisonAction(battle, active.unitId, targetPos, Math.random, hooks);
+    if (!res.ok) {
+      pushToast(res.reason ?? '无法解毒', 'warn');
+      return;
+    }
+    audioEngine.playSfx('heal');
+    const speedFactor = battleSpeed === 2 ? 0.55 : 1.0;
+    const behitDelayMs = Math.round(450 * speedFactor);
+    const durationMs = Math.round(1050 * speedFactor);
+    const sessionId = res.state.sessionId ?? activeBattleSessionId;
+    set({
+      battle: res.state,
+      battleUi: { mode: 'animating' },
+      battlePopupDelayMs: behitDelayMs,
+      pendingVfx: res.castVfx
+        ? {
+            style: res.castVfx.style,
+            skillName: res.castVfx.skillName ?? '解毒',
+            category: 'heal',
+            weaponCode: 0,
+            fromCell: res.castVfx.from,
+            cells: res.castVfx.cells,
+            attackerUnitId: active.unitId,
+            impactDelayMs: behitDelayMs,
+            behitDelayMs,
+            durationMs,
+            key: Date.now(),
+          }
+        : null,
+    });
+    finishActionAfterCast(get, set, sessionId, res.state, false, durationMs);
+  },
+
+  performBattleWait: () => {
+    const { battle, activeMod, battleUi } = get();
+    if (!battle || battle.status !== 'ongoing' || battleUi.mode === 'animating') return;
+    const active = getActiveUnit(battle);
+    if (!active || active.team !== 'player' || active.hasActed) return;
+    audioEngine.playSfx('click');
+    const res = deferTurnWait(battle, active.unitId, activeMod);
+    if (!res.deferred) return;
+    const sessionId = res.state.sessionId ?? activeBattleSessionId;
+    set({
+      battle: res.state,
+      lastMovePath: null,
+      battlePopupDelayMs: 0,
+      battleUi: { mode: 'animating' },
+    });
+    beginActiveTurn(get, set, sessionId);
+  },
+
+  performBattleRest: () => {
+    const { battle, activeMod, battleUi, battleSpeed, modExtensionRuntime: hooks } = get();
+    if (!battle || battle.status !== 'ongoing' || battleUi.mode === 'animating') return;
+    const active = getActiveUnit(battle);
+    if (!active || active.team !== 'player' || active.hasActed) return;
+    const res = executeRest(battle, active.unitId, activeMod, Math.random, hooks);
+    if (res.ok) {
+      audioEngine.playSfx('heal');
+      const speedFactor = battleSpeed === 2 ? 0.55 : 1.0;
+      const sessionId = res.state.sessionId ?? activeBattleSessionId;
+      set({
+        battle: res.state,
+        battlePopupDelayMs: 0,
+        battleUi: { mode: 'animating' },
+      });
+      finishActionAfterCast(get, set, sessionId, res.state, false, Math.round(500 * speedFactor));
+    }
+  },
+
+  performBattleEndTurn: () => {
+    const { battle, activeMod, modExtensionRuntime: hooks } = get();
+    if (!battle || battle.status !== 'ongoing') return;
+    const active = getActiveUnit(battle);
+    if (!active || active.hasActed) return;
+    const next = advanceTurn(battle, activeMod, hooks);
+    const sessionId = next.sessionId ?? activeBattleSessionId;
+    set({
+      battle: next,
+      lastMovePath: null,
+      battlePopupDelayMs: 0,
+      battleUi: { mode: 'animating' },
+    });
+    beginActiveTurn(get, set, sessionId);
+  },
+
+  performBattleRetreat: () => {
+    const { battle } = get();
+    if (!battle || battle.status !== 'ongoing' || !battle.canRetreat) return;
+    const next = retreatBattle(battle);
+    set({ battle: next, battleUi: { mode: 'animating' } });
+    checkBattleResolution(get, set, 120);
+  },
+}));
+
+function playSkillAudio(
+  skillDef: ModPackage['skills'][number] | undefined,
+  style: string,
+  speedFactor: number
+): void {
+  if (skillDef?.audio) {
+    audioEngine.playClip(skillDef.audio, (skillDef.audioDelay ?? 0) * speedFactor);
+  } else {
+    audioEngine.playSfx(
+      style === 'golden_heal'
+        ? 'heal'
+        : style === 'poison_mist'
+          ? 'poison'
+          : style === 'palm'
+            ? 'palm'
+            : 'slash'
+    );
+  }
+  if (skillDef?.audio2) {
+    audioEngine.playClip(skillDef.audio2, (skillDef.audioDelay2 ?? 0.2) * speedFactor);
+  }
+}
+
+async function initBattleSession(
+  battleDef: BattleDef,
+  get: () => GameStoreState,
+  set: (partial: Partial<GameStoreState>) => void
+): Promise<'victory' | 'defeat' | 'retreated'> {
+  clearBattleTimers();
+  const { activeMod, runtime } = get();
+  if (!runtime) return 'defeat';
+
+  let selectedParty = runtime.party;
+  const maxSize = Math.max(1, battleDef.maxPartySize ?? 6);
+  const autoIds = (battleDef.autoTeamMates ?? []).map((id) => String(id));
+  if (autoIds.length > 0) {
+    const resolvedAuto = autoIds
+      .map((id) => {
+        const fromParty = runtime.party.find((r) => r.characterId === id);
+        if (fromParty) return fromParty;
+        const fromAll = runtime.allRoles[id];
+        if (fromAll) return fromAll;
+        const charDef = activeMod.characters.find((c) => c.id === id);
+        return charDef ? createRoleInstance(charDef) : undefined;
+      })
+      .filter((r): r is NonNullable<typeof r> => Boolean(r));
+    selectedParty = resolvedAuto.length > 0 ? resolvedAuto.slice(0, maxSize) : runtime.party.slice(0, maxSize);
+  } else if (typeof window !== 'undefined' && runtime.party.length > 1) {
+    const requiredIds =
+      battleDef.teamMates && battleDef.teamMates.length > 0
+        ? battleDef.teamMates.filter((id) => runtime.party.some((r) => r.characterId === id))
+        : runtime.party[0]
+          ? [runtime.party[0].characterId]
+          : [];
+    const optionalMembers = runtime.party.filter((r) => !requiredIds.includes(r.characterId));
+    if (optionalMembers.length > 0 && maxSize > requiredIds.length) {
+      const pickedIds = await new Promise<string[] | null>((resolve) => {
+        set({
+          pendingBattleSelect: {
+            battleDef,
+            requiredIds,
+            maxSize,
+            resolve,
+          },
+        });
+      });
+      if (!pickedIds) return 'retreated';
+      const pickedSet = new Set([...requiredIds, ...pickedIds]);
+      selectedParty = runtime.party.filter((r) => pickedSet.has(r.characterId)).slice(0, maxSize);
+    }
+  }
+
+  const battleLinkedScene = activeMod.scenes.find((s) => s.id === battleDef.sceneId);
+  const effectiveBattleMetaUrl =
+    battleDef.battleSceneMetaUrl ??
+    (battleLinkedScene?.isBattleScene ? battleLinkedScene.sceneMetaUrl : undefined);
+  const battleMeta = effectiveBattleMetaUrl
+    ? await fetchSceneMeta(effectiveBattleMetaUrl).catch(() => null)
+    : null;
+  const hooks = get().modExtensionRuntime;
+  const bState = createBattleState(battleDef, selectedParty, activeMod, battleMeta, hooks);
+  const sessionId = bState.sessionId ?? ++activeBattleSessionId;
+  activeBattleSessionId = sessionId;
+  const battleSessionKey = `${bState.battleId}:${sessionId}`;
+  pendingVisualReadyBattleKey = null;
+  if (!preBattleBgm) {
+    preBattleBgm = audioEngine.getCurrentBgm();
+  }
+  audioEngine.playBgm(battleDef.bgmId || '5');
+  set({
+    battle: bState,
+    activeBattleDef: battleDef,
+    battleUi: { mode: 'animating' },
+    autoBattle: Boolean(activeMod.jyx2Meta?.autoBattleOnly),
+    battleSpeed: (activeMod.jyx2Meta?.battleTimeScale ?? 1) >= 1.5 ? 2 : get().battleSpeed,
+    battleBanner: null,
+    lastMovePath: null,
+    pendingVfx: null,
+    battlePopupDelayMs: 0,
+    battleStanceCue: null,
+    battleSnapCue: null,
+    battleUnitClipCue: null,
+    battleResultSummary: null,
+  });
+
+  const effectiveBattleGltfUrl =
+    battleDef.battleSceneGltfUrl ??
+    (battleLinkedScene?.isBattleScene ? battleLinkedScene.sceneGltfUrl : undefined);
+  if (
+    typeof window !== 'undefined' &&
+    effectiveBattleGltfUrl &&
+    pendingVisualReadyBattleKey !== battleSessionKey
+  ) {
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (battleVisualReadyResolver === onReady) {
+          battleVisualReadyResolver = null;
+        }
+        resolve();
+      };
+      const onReady = (key: string) => {
+        if (key === battleSessionKey || key === bState.battleId) done();
+      };
+      battleVisualReadyResolver = onReady;
+      const timer = setTimeout(done, 8000);
+    });
+  }
+
+  if (get().battle?.sessionId !== sessionId) {
+    return 'retreated';
+  }
+  set({ battleBanner: '战斗开始' });
+  scheduleBattleTimeout(sessionId, 1450, () => {
+    if (get().battle?.sessionId === sessionId) {
+      set({ battleBanner: null });
+    }
+  });
+
+  return new Promise<'victory' | 'defeat' | 'retreated'>((resolve) => {
+    battlePromiseResolver = resolve;
+    if (bState.status !== 'ongoing') {
+      checkBattleResolution(get, set, 120);
+      return;
+    }
+    beginActiveTurn(get, set, sessionId);
+  });
+}
+
+function beginActiveTurn(
+  get: () => GameStoreState,
+  set: (partial: Partial<GameStoreState>) => void,
+  sessionId: number
+): void {
+  const battle = get().battle;
+  if (!battle || (battle.sessionId ?? activeBattleSessionId) !== sessionId) return;
+  if (battle.status !== 'ongoing') {
+    checkBattleResolution(get, set, 120);
+    return;
+  }
+  const active = getActiveUnit(battle);
+  if (!active) return;
+
+  const speedFactor = get().battleSpeed === 2 ? 0.55 : 1.0;
+  const ph = applyStartOfTurnPoisonHurt(battle, get().modExtensionRuntime);
+  const proceed = () => {
+    const latest = get().battle;
+    if (!latest || (latest.sessionId ?? activeBattleSessionId) !== sessionId) return;
+    if (latest.status !== 'ongoing') {
+      checkBattleResolution(get, set, 120);
+      return;
+    }
+    if (ph.skipTurn) {
+      schedulePostActionAdvance(get, set, Math.round(350 * speedFactor));
+      return;
+    }
+    const curActive = getActiveUnit(latest);
+    if (!curActive) return;
+    if (curActive.team === 'enemy' || get().autoBattle) {
+      set({ battleUi: { mode: 'animating' } });
+      scheduleAiTurn(
+        get,
+        set,
+        sessionId,
+        Math.round(220 * (get().battleSpeed === 2 ? 0.55 : 1.0))
+      );
+    } else {
+      set({ battleUi: { mode: 'menu' } });
+    }
+  };
+
+  if (ph.triggered || ph.skipTurn) {
+    set({ battle: ph.state, battleUi: { mode: 'animating' }, battlePopupDelayMs: 0 });
+    scheduleBattleTimeout(sessionId, Math.round(300 * speedFactor), proceed);
+  } else {
+    proceed();
+  }
+}
+
+function scheduleAiTurn(
+  get: () => GameStoreState,
+  set: (partial: Partial<GameStoreState>) => void,
+  sessionId: number,
+  delayMs: number
+): void {
+  const battle = get().battle;
+  if (!battle || battle.status !== 'ongoing' || (battle.sessionId ?? activeBattleSessionId) !== sessionId) {
+    return;
+  }
+  const turnKey = getBattleTurnKey(battle);
+  if (aiTurnInFlightKey === turnKey || scheduledAdvanceTurnKey === turnKey) {
+    return;
+  }
+  scheduleBattleTimeout(sessionId, delayMs, () => runEnemyTurnLoop(get, set, sessionId));
+}
+
+function finishActionAfterCast(
+  get: () => GameStoreState,
+  set: (partial: Partial<GameStoreState>) => void,
+  sessionId: number,
+  resultState: BattleState,
+  hadKill: boolean,
+  castWaitMs: number
+): void {
+  const speedFactor = get().battleSpeed === 2 ? 0.55 : 1.0;
+  if (resultState.status !== 'ongoing') {
+    const endWait = Math.max(120, castWaitMs) + (hadKill ? Math.round(550 * speedFactor) : 0);
+    scheduleBattleTimeout(sessionId, endWait, () => {
+      const latest = get().battle;
+      if (!latest || (latest.sessionId ?? activeBattleSessionId) !== sessionId) return;
+      checkBattleResolution(get, set, 120);
+    });
+    return;
+  }
+  const totalDelay = Math.max(120, castWaitMs) + (hadKill ? Math.round(350 * speedFactor) : 0);
+  schedulePostActionAdvance(get, set, totalDelay);
+}
+
+function schedulePostActionAdvance(
+  get: () => GameStoreState,
+  set: (partial: Partial<GameStoreState>) => void,
+  delayMs: number
+): void {
+  const { battle, activeMod } = get();
+  if (!battle || battle.status !== 'ongoing') return;
+  const sessionId = battle.sessionId ?? activeBattleSessionId;
+  const turnKey = getBattleTurnKey(battle);
+  if (scheduledAdvanceTurnKey === turnKey) return;
+  scheduledAdvanceTurnKey = turnKey;
+
+  scheduleBattleTimeout(sessionId, delayMs, () => {
+    const latest = get().battle;
+    if (
+      !latest ||
+      (latest.sessionId ?? activeBattleSessionId) !== sessionId ||
+      latest.status !== 'ongoing' ||
+      getBattleTurnKey(latest) !== turnKey
+    ) {
+      return;
+    }
+    scheduledAdvanceTurnKey = null;
+    aiTurnInFlightKey = null;
+    const next = advanceTurn(latest, activeMod, get().modExtensionRuntime);
+    set({
+      battle: next,
+      lastMovePath: null,
+      battlePopupDelayMs: 0,
+      battleUi: { mode: 'animating' },
+    });
+    beginActiveTurn(get, set, sessionId);
+  });
+}
+
+function runAITurnForUnit(
+  get: () => GameStoreState,
+  set: (partial: Partial<GameStoreState>) => void,
+  sessionId: number
+): void {
+  const { battle, activeMod, battleSpeed } = get();
+  if (
+    !battle ||
+    battle.status !== 'ongoing' ||
+    (battle.sessionId ?? activeBattleSessionId) !== sessionId
+  ) {
+    return;
+  }
+  const unit = getActiveUnit(battle);
+  if (!unit || unit.hasActed) return;
+  const turnKey = getBattleTurnKey(battle);
+  if (aiTurnInFlightKey === turnKey || scheduledAdvanceTurnKey === turnKey) return;
+  aiTurnInFlightKey = turnKey;
+
+  const hooks = get().modExtensionRuntime;
+  const decision = computeBestAIAction(battle, unit.unitId, activeMod, hooks);
+  let cur = battle;
+  let movedSteps = 0;
+
+  if (decision.moveTo && !unit.hasMoved) {
+    const moveRes = executeMove(cur, unit.unitId, decision.moveTo, activeMod, hooks);
+    if (moveRes.ok) {
+      cur = moveRes.state;
+      movedSteps = Math.max(1, (moveRes.path?.length ?? 2) - 1);
+      set({
+        battle: cur,
+        battleUi: { mode: 'animating' },
+        battlePopupDelayMs: 0,
+        lastMovePath: moveRes.path
+          ? { unitId: unit.unitId, path: moveRes.path, key: Date.now() }
+          : null,
+      });
+    }
+  }
+
+  const executeStep2 = () => {
+    const curBattle = get().battle;
+    if (
+      !curBattle ||
+      (curBattle.sessionId ?? activeBattleSessionId) !== sessionId ||
+      curBattle.status !== 'ongoing'
+    ) {
+      return;
+    }
+    let after = curBattle;
+    let acted = false;
+    let hadKill = false;
+    const speedNow = get().battleSpeed;
+    const speedFactor = speedNow === 2 ? 0.55 : 1.0;
+
+    if (decision.actionKind === 'heal' && decision.targetPos) {
+      const healRes = executeHealAction(after, unit.unitId, decision.targetPos, activeMod, Math.random, hooks);
+      if (healRes.ok) {
+        after = healRes.state;
+        acted = true;
+        audioEngine.playSfx('heal');
+        const behitDelayMs = Math.round(450 * speedFactor);
+        const durationMs = Math.round(1050 * speedFactor);
+        set({
+          battle: after,
+          battlePopupDelayMs: behitDelayMs,
+          pendingVfx: healRes.castVfx
+            ? {
+                style: healRes.castVfx.style,
+                skillName: '医疗',
+                category: 'heal',
+                weaponCode: 0,
+                fromCell: healRes.castVfx.from,
+                cells: healRes.castVfx.cells,
+                attackerUnitId: unit.unitId,
+                impactDelayMs: behitDelayMs,
+                behitDelayMs,
+                durationMs,
+                key: Date.now(),
+              }
+            : null,
+        });
+        finishActionAfterCast(get, set, sessionId, after, false, durationMs);
+        return;
+      }
+    } else if (decision.actionKind === 'depoison' && decision.targetPos) {
+      const depRes = executeDepoisonAction(after, unit.unitId, decision.targetPos, Math.random, hooks);
+      if (depRes.ok) {
+        after = depRes.state;
+        acted = true;
+        audioEngine.playSfx('heal');
+        const behitDelayMs = Math.round(450 * speedFactor);
+        const durationMs = Math.round(1050 * speedFactor);
+        set({
+          battle: after,
+          battlePopupDelayMs: behitDelayMs,
+          pendingVfx: depRes.castVfx
+            ? {
+                style: depRes.castVfx.style,
+                skillName: '解毒',
+                category: 'heal',
+                weaponCode: 0,
+                fromCell: depRes.castVfx.from,
+                cells: depRes.castVfx.cells,
+                attackerUnitId: unit.unitId,
+                impactDelayMs: behitDelayMs,
+                behitDelayMs,
+                durationMs,
+                key: Date.now(),
+              }
+            : null,
+        });
+        finishActionAfterCast(get, set, sessionId, after, false, durationMs);
+        return;
+      }
+    } else if (decision.actionKind === 'use_poison' && decision.targetPos) {
+      const psnRes = executeUsePoison(after, unit.unitId, decision.targetPos, hooks);
+      if (psnRes.ok) {
+        after = psnRes.state;
+        acted = true;
+        audioEngine.playSfx('poison');
+        const behitDelayMs = Math.round(450 * speedFactor);
+        const durationMs = Math.round(1050 * speedFactor);
+        set({
+          battle: after,
+          battlePopupDelayMs: behitDelayMs,
+          pendingVfx: psnRes.castVfx
+            ? {
+                style: psnRes.castVfx.style,
+                skillName: '施毒',
+                category: 'poison',
+                weaponCode: 0,
+                fromCell: psnRes.castVfx.from,
+                cells: psnRes.castVfx.cells,
+                attackerUnitId: unit.unitId,
+                impactDelayMs: behitDelayMs,
+                behitDelayMs,
+                durationMs,
+                key: Date.now(),
+              }
+            : null,
+        });
+        finishActionAfterCast(get, set, sessionId, after, false, durationMs);
+        return;
+      }
+    } else if (decision.skillId && decision.targetPos) {
+      const skillRes = executeSkill(
+        after,
+        unit.unitId,
+        decision.skillId,
+        decision.targetPos,
+        activeMod,
+        Math.random,
+        false,
+        hooks
+      );
+      if (skillRes.ok) {
+        const skillDef = activeMod.skills.find((s) => s.id === (skillRes.castVfx?.skillId ?? decision.skillId));
+        const timing = computeSkillTiming(skillDef, speedNow);
+        after = skillRes.state;
+        acted = true;
+        hadKill = (skillRes.killedUnitIds?.length ?? 0) > 0;
+        playSkillAudio(skillDef, skillRes.castVfx?.style ?? 'slash', timing.speedFactor);
+        set({
+          battle: after,
+          battlePopupDelayMs: timing.behitDelayMs,
+          pendingVfx: skillRes.castVfx
+            ? {
+                style: skillRes.castVfx.style,
+                skillId: skillDef?.id,
+                vfxConfig: skillDef?.vfxConfig,
+                castVfx: skillDef?.castVfx,
+                blockVfx: skillDef?.blockVfx,
+                blockVfxAdd: skillDef?.blockVfxAdd,
+                skillName: skillRes.castVfx.skillName ?? skillDef?.name,
+                category: skillDef?.category,
+                weaponCode: skillDef?.weaponCode,
+                fromCell: skillRes.castVfx.from,
+                cells: skillRes.castVfx.cells,
+                attackerUnitId: unit.unitId,
+                impactDelayMs: timing.behitDelayMs,
+                behitDelayMs: timing.behitDelayMs,
+                durationMs: timing.durationMs,
+                skillNameDelayMs: timing.skillNameDelayMs,
+                isGhostShadowOn: skillDef?.isGhostShadowOn,
+                ghostShadowColor: skillDef?.ghostShadowColor,
+                key: Date.now(),
+              }
+            : null,
+        });
+
+        const extraCast = skillRes.extraCast;
+        if (after.status === 'ongoing' && extraCast) {
+          scheduleBattleTimeout(sessionId, timing.durationMs, () => {
+            const curB = get().battle;
+            if (!curB || (curB.sessionId ?? activeBattleSessionId) !== sessionId || curB.status !== 'ongoing') {
+              return;
+            }
+            const t2 = computeSkillTiming(skillDef, get().battleSpeed);
+            const r2 = executeSkill(
+              curB,
+              unit.unitId,
+              extraCast.skillId,
+              extraCast.targetPos,
+              activeMod,
+              Math.random,
+              true,
+              get().modExtensionRuntime
+            );
+            if (r2.ok) {
+              playSkillAudio(skillDef, r2.castVfx?.style ?? 'slash', t2.speedFactor);
+              set({
+                battle: r2.state,
+                battlePopupDelayMs: t2.behitDelayMs,
+                pendingVfx: r2.castVfx
+                  ? {
+                      style: r2.castVfx.style,
+                      skillId: skillDef?.id,
+                      vfxConfig: skillDef?.vfxConfig,
+                      castVfx: skillDef?.castVfx,
+                      blockVfx: skillDef?.blockVfx,
+                      blockVfxAdd: skillDef?.blockVfxAdd,
+                      skillName: `${skillDef?.name ?? '连击'}·左右互搏`,
+                      category: skillDef?.category,
+                      weaponCode: skillDef?.weaponCode,
+                      fromCell: r2.castVfx.from,
+                      cells: r2.castVfx.cells,
+                      attackerUnitId: unit.unitId,
+                      impactDelayMs: t2.behitDelayMs,
+                      behitDelayMs: t2.behitDelayMs,
+                      durationMs: t2.durationMs,
+                      skillNameDelayMs: t2.skillNameDelayMs,
+                      isGhostShadowOn: skillDef?.isGhostShadowOn,
+                      ghostShadowColor: skillDef?.ghostShadowColor,
+                      key: Date.now() + 1,
+                    }
+                  : null,
+              });
+              const killed2 = hadKill || (r2.killedUnitIds?.length ?? 0) > 0;
+              finishActionAfterCast(get, set, sessionId, r2.state, killed2, t2.durationMs);
+              return;
+            }
+            finishActionAfterCast(get, set, sessionId, curB, hadKill, 120);
+          });
+          return;
+        }
+        finishActionAfterCast(get, set, sessionId, after, hadKill, timing.durationMs);
+        return;
+      }
+    }
+
+    if (!acted) {
+      const restRes = executeRest(after, unit.unitId, activeMod, Math.random, hooks);
+      if (restRes.ok) after = restRes.state;
+      set({ battle: after, battlePopupDelayMs: 0 });
+    }
+
+    finishActionAfterCast(get, set, sessionId, after, hadKill, Math.round(500 * speedFactor));
+  };
+
+  if (movedSteps > 0) {
+    const speedFactor = battleSpeed === 2 ? 0.55 : 1.0;
+    const moveWaitMs = Math.max(180, Math.round(movedSteps * 150 * speedFactor) + 80);
+    scheduleBattleTimeout(sessionId, moveWaitMs, executeStep2);
+  } else {
+    executeStep2();
+  }
+}
+
+function runEnemyTurnLoop(
+  get: () => GameStoreState,
+  set: (partial: Partial<GameStoreState>) => void,
+  sessionId: number
+): void {
+  const { battle, autoBattle } = get();
+  if (
+    !battle ||
+    battle.status !== 'ongoing' ||
+    (battle.sessionId ?? activeBattleSessionId) !== sessionId
+  ) {
+    return;
+  }
+  const unit = getActiveUnit(battle);
+  if (!unit) return;
+  if (unit.team === 'player' && !autoBattle) return;
+  runAITurnForUnit(get, set, sessionId);
+}
+
+function checkBattleResolution(
+  get: () => GameStoreState,
+  set: (partial: Partial<GameStoreState>) => void,
+  overrideDelayMs?: number
+): void {
+  if (get().battleResultSummary) return;
+  const { battle, runtime, activeMod } = get();
+  if (!battle || battle.status === 'ongoing' || !runtime) return;
+  const sessionId = battle.sessionId ?? activeBattleSessionId;
+
+  const battleDef =
+    get().activeBattleDef ?? activeMod.battles.find((b) => b.id === battle.battleId);
+  let summaryLines: string[] = [];
+
+  if (battle.status === 'victory') {
+    audioEngine.playSfx('victory');
+    const syncedParty = runtime.party.map((member) => {
+      const unit = battle.units.find(
+        (u) => u.team === 'player' && u.role.characterId === member.characterId
+      );
+      if (!unit) return member;
+      return {
+        ...unit.role,
+        hp: Math.max(1, unit.role.hp),
+      };
+    });
+
+    if (battleDef) {
+      const unitExpBonus: Record<string, number> = {};
+      for (const u of battle.units) {
+        if (u.team === 'player' && u.expGot) {
+          unitExpBonus[u.role.characterId] = (unitExpBonus[u.role.characterId] ?? 0) + u.expGot;
+        }
+      }
+      const rewards = applyBattleVictoryRewards(
+        battleDef,
+        syncedParty,
+        runtime.inventory,
+        activeMod,
+        unitExpBonus,
+        get().modExtensionRuntime,
+        battle
+      );
+      summaryLines = rewards.logs;
+      const latestRuntime = get().runtime ?? runtime;
+      set({
+        runtime: {
+          ...latestRuntime,
+          party: rewards.party,
+          inventory: rewards.inventory,
+          silver: latestRuntime.silver + rewards.silverGain,
+        },
+      });
+    } else {
+      const latestRuntime = get().runtime ?? runtime;
+      set({ runtime: { ...latestRuntime, party: syncedParty } });
+    }
+  } else if (battle.status === 'defeat') {
+    audioEngine.playSfx('defeat');
+    summaryLines = ['胜败乃兵家常事，幸得脱险保住性命。'];
+    const revived = runtime.party.map((p) => ({
+      ...p,
+      hp: 1,
+    }));
+    set({ runtime: { ...runtime, party: revived } });
+  } else {
+    summaryLines = ['全队撤离战场。'];
+  }
+
+  const outcome = battle.status;
+  const finishDelayMs = overrideDelayMs ?? (get().battleSpeed === 2 ? 220 : 380);
+  scheduleBattleTimeout(sessionId, finishDelayMs, () => {
+    if (get().battle?.sessionId !== sessionId) return;
+    set({
+      battleResultSummary: {
+        battleName: battle.battleName,
+        outcome,
+        lines: summaryLines.length > 0 ? summaryLines : ['战斗结束'],
+        resolve: () => {
+          clearBattleTimers();
+          activeBattleSessionId++;
+          battleVisualReadyResolver = null;
+          pendingVisualReadyBattleKey = null;
+          const curScene = get().getCurrentScene();
+          const fallbackBgm = resolveFallbackBgm(get().activeMod, curScene);
+          audioEngine.playBgm(preBattleBgm ?? fallbackBgm);
+          preBattleBgm = null;
+          set({
+            battleResultSummary: null,
+            battle: null,
+            activeBattleDef: null,
+            battleBanner: null,
+            autoBattle: false,
+          });
+          battlePromiseResolver?.(outcome);
+          battlePromiseResolver = null;
+        },
+      },
+    });
+  });
+}

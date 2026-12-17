@@ -1,0 +1,233 @@
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  applyRouteToStores,
+  getInitialAppRoute,
+  startAppUrlSync,
+} from './platform/urlRouter';
+import { useEditorStore } from './store/editorStore';
+import { useGameStore } from './store/gameStore';
+import { GlobalAssetCenterView } from './ui/editor/GlobalAssetCenterView';
+import { StudioLoadingScreen, type StudioBootStage } from './ui/editor/StudioLoadingScreen';
+import { GameControls } from './ui/game/controls/Controls';
+import './ui/game/ink.css';
+import { GamePlayView } from './ui/game/GamePlayView';
+import { ModScriptTrustModal } from './ui/game/ModScriptTrustModal';
+import { TitleScreen } from './ui/game/TitleScreen';
+import { ModStoreHub } from './ui/store/ModStoreHub';
+
+const LazyEditorShell = React.lazy(() => import('./ui/editor/EditorShell'));
+
+const STUDIO_MIN_SPLASH_MS = 420;
+const STUDIO_POST_MOUNT_FAILSAFE_MS = 6000;
+
+/**
+ * Hosts 侠启STUDIO with an immediate Frame-0 branded loading splash so clicking
+ * "立即启动 侠启STUDIO！" responds instantaneously before Three.js / Monaco / DockLayout mount.
+ */
+const StudioWorkspaceHost: React.FC = () => {
+  const activeProject = useEditorStore((s) => s.activeProject);
+  const modName = useEditorStore((s) => s.mod.meta.name);
+  const [mountWorkbench, setMountWorkbench] = useState(false);
+  const [bootVisible, setBootVisible] = useState(true);
+  const [bootStage, setBootStage] = useState<StudioBootStage>('launching');
+  const [bootDetail, setBootDetail] = useState<string | undefined>(undefined);
+  const mountedAtRef = useRef<number>(typeof performance !== 'undefined' ? performance.now() : Date.now());
+  const readyDoneRef = useRef(false);
+  const dismissTimerRef = useRef<number | null>(null);
+  const failsafeTimerRef = useRef<number | null>(null);
+
+  const finishBoot = useCallback(() => {
+    if (readyDoneRef.current) return;
+    readyDoneRef.current = true;
+    if (failsafeTimerRef.current !== null) {
+      window.clearTimeout(failsafeTimerRef.current);
+      failsafeTimerRef.current = null;
+    }
+    setBootStage('ready');
+    setBootDetail(undefined);
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const elapsed = now - mountedAtRef.current;
+    const waitMs = Math.max(80, STUDIO_MIN_SPLASH_MS - elapsed);
+    dismissTimerRef.current = window.setTimeout(() => {
+      setBootVisible(false);
+    }, waitMs);
+  }, []);
+
+  const handleStage = useCallback(
+    (stage: StudioBootStage, detail?: string) => {
+      if (readyDoneRef.current) return;
+      setBootStage(stage);
+      setBootDetail(detail);
+      // Start the safety failsafe only once EditorShell's chunk has actually loaded and mounted.
+      if (failsafeTimerRef.current === null && (stage === 'engine' || stage === 'scene')) {
+        failsafeTimerRef.current = window.setTimeout(() => {
+          finishBoot();
+        }, STUDIO_POST_MOUNT_FAILSAFE_MS);
+      }
+    },
+    [finishBoot]
+  );
+
+  useEffect(() => {
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        setMountWorkbench(true);
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+      if (failsafeTimerRef.current !== null) {
+        window.clearTimeout(failsafeTimerRef.current);
+      }
+      if (dismissTimerRef.current !== null) {
+        window.clearTimeout(dismissTimerRef.current);
+      }
+    };
+  }, []);
+
+  return (
+    <>
+      {mountWorkbench && (
+        <Suspense fallback={null}>
+          <LazyEditorShell onBootStage={handleStage} onBootReady={finishBoot} />
+        </Suspense>
+      )}
+      <StudioLoadingScreen
+        visible={bootVisible}
+        stage={bootStage}
+        detail={bootDetail}
+        projectName={activeProject ? modName : null}
+      />
+    </>
+  );
+};
+
+let appBootPromise: Promise<void> | null = null;
+
+function ensureAppBooted(): Promise<void> {
+  if (!appBootPromise) {
+    appBootPromise = (async () => {
+      const gs = useGameStore.getState();
+      await gs.initPersistence();
+      const initialRoute = getInitialAppRoute();
+      if (initialRoute.mode !== 'store') {
+        await applyRouteToStores(initialRoute);
+      }
+      useGameStore.getState().setRouteHydrated(true);
+      startAppUrlSync();
+    })();
+  }
+  return appBootPromise;
+}
+
+export const App: React.FC = () => {
+  const { appMode, toasts, routeHydrated } = useGameStore();
+  const initialRoute = useMemo(() => getInitialAppRoute(), []);
+
+  useEffect(() => {
+    void ensureAppBooted();
+  }, []);
+
+  if (!routeHydrated && initialRoute.mode !== 'store') {
+    if (initialRoute.mode === 'editor') {
+      return (
+        <>
+          <StudioLoadingScreen
+            visible
+            stage="hydrating"
+            detail="正在恢复本地工程与工作区…"
+          />
+          <ModScriptTrustModal />
+        </>
+      );
+    }
+    const label =
+      initialRoute.mode === 'playing'
+        ? '正在恢复游戏场景…'
+        : initialRoute.mode === 'assets'
+          ? '正在进入资产中心…'
+          : '正在载入 MOD…';
+    return (
+      <>
+        <GameControls />
+        <div className="ink-boot" role="status"><span className="ink-seal">江湖</span>{label}</div>
+        <ModScriptTrustModal />
+      </>
+    );
+  }
+
+  const toastOverlay =
+    appMode === 'store' || appMode === 'title' ? (
+      <div className="ink-toasts" role="status">
+        {toasts.map(t=><div className={t.tone} key={t.id}>{t.text}</div>)}
+      </div>
+    ) : (appMode === 'editor' || appMode === 'assets') &&
+    toasts.length > 0 ? (
+      <div className="pointer-events-none fixed right-4 bottom-4 z-[80] flex max-w-sm flex-col gap-2">
+        {toasts.map((t) => (
+          <div
+            key={t.id}
+            className={`rounded-xl border px-3.5 py-2 text-xs font-medium shadow-xl backdrop-blur-md ${
+              t.tone === 'success'
+                ? 'border-emerald-500/50 bg-emerald-950/90 text-emerald-200'
+                : t.tone === 'warn'
+                  ? 'border-red-500/50 bg-red-950/90 text-red-200'
+                  : 'border-amber-500/40 bg-stone-900/95 text-amber-200'
+            }`}
+          >
+            {t.text}
+          </div>
+        ))}
+      </div>
+    ) : null;
+
+  if (appMode === 'playing') {
+    return (
+      <>
+        <GameControls />
+        <GamePlayView />
+        <ModScriptTrustModal />
+      </>
+    );
+  }
+  if (appMode === 'editor') {
+    return (
+      <>
+        <StudioWorkspaceHost />
+        {toastOverlay}
+        <ModScriptTrustModal />
+      </>
+    );
+  }
+  if (appMode === 'assets') {
+    return (
+      <>
+        <GlobalAssetCenterView />
+        {toastOverlay}
+        <ModScriptTrustModal />
+      </>
+    );
+  }
+  if (appMode === 'title') {
+    return (
+      <>
+        <GameControls />
+        <TitleScreen />
+        {toastOverlay}
+        <ModScriptTrustModal />
+      </>
+    );
+  }
+  return (
+    <>
+      <GameControls />
+      <ModStoreHub />
+      {toastOverlay}
+      <ModScriptTrustModal />
+    </>
+  );
+};
+
+export default App;

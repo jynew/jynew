@@ -1,0 +1,124 @@
+import { useState } from 'react';
+import { BookOpen, Save, Trash2 } from 'lucide-react';
+import { filterSavesForMod, findModSaveSlot, formatSaveSlotTitle } from '../../core/save/saveIsolation';
+import { deleteSaveSlot, listSaveSlots } from '../../platform/storage';
+import { useGameStore } from '../../store/gameStore';
+import { Confirm, Sheet } from './Ink';
+
+export function SaveSheet({
+  mode,
+  onBack,
+  onLoaded,
+  allowDelete = false,
+}: {
+  mode: 'load' | 'save';
+  onBack: () => void;
+  onLoaded?: () => void;
+  allowDelete?: boolean;
+}) {
+  const { saves, activeMod, loadFromSave, saveToSlot, pushToast } = useGameStore();
+  const [pending, setPending] = useState<{ slot: string; remove: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const modId = activeMod.meta.id;
+  const list = filterSavesForMod(saves, modId);
+  const slots = ['slot_1', 'slot_2', 'slot_3'];
+  if (mode === 'load')
+    for (const save of list) if (!slots.includes(save.slotId)) slots.push(save.slotId);
+  const first = mode === 'save' ? slots[0] : slots.find((slot) => list.some((s) => s.slotId === slot));
+  const act = async (slot: string, remove = false) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (remove) {
+        await deleteSaveSlot(slot, modId);
+        useGameStore.setState({ saves: await listSaveSlots() });
+      } else await saveToSlot(slot);
+      setPending(null);
+    } catch {
+      pushToast(remove ? '删除存档失败' : '保存失败', 'warn');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Sheet
+      title={mode === 'save' ? '保存游戏' : '载入游戏'}
+      seal="前尘"
+      id={mode}
+      onBack={onBack}
+      layer={58}
+      className="ink-saves"
+    >
+      <div className="ink-scroll save-list" data-scroll="">
+        <h3>{activeMod.meta.name}</h3>
+        {mode === 'load' && !list.length && <p>当前作品暂无存档</p>}
+        {slots.map((slot, i) => {
+          const existing = findModSaveSlot(list, modId, slot);
+          const title = formatSaveSlotTitle(slot, i);
+          return (
+            <article className="save-row" key={slot}>
+              <strong>{title}</strong>
+              <div>
+                <b>{existing?.label || '空档案'}</b>
+                <p>
+                  {existing
+                    ? existing.sceneName + '　' + new Date(existing.savedAt).toLocaleString()
+                    : '尚无存档'}
+                </p>
+              </div>
+              <div className="ink-actions">
+                {mode === 'save' ? (
+                  <button
+                    data-default={first === slot || undefined}
+                    className="ink-btn"
+                    disabled={busy}
+                    onClick={() => (existing ? setPending({ slot, remove: false }) : void act(slot))}
+                  >
+                    <Save size={17} />
+                    保存
+                  </button>
+                ) : (
+                  existing && (
+                    <button
+                      className="ink-btn"
+                      data-default={first === slot || undefined}
+                      disabled={busy}
+                      onClick={() => {
+                        loadFromSave(existing);
+                        onLoaded?.();
+                      }}
+                    >
+                      <BookOpen size={17} />
+                      载入
+                    </button>
+                  )
+                )}
+                {allowDelete && existing && (
+                  <button
+                    aria-label={'删除' + title}
+                    className="ink-danger"
+                    disabled={busy}
+                    onClick={() => setPending({ slot, remove: true })}
+                  >
+                    <Trash2 size={17} />
+                  </button>
+                )}
+              </div>
+            </article>
+          );
+        })}
+      </div>
+      {pending && (
+        <Confirm
+          title={(pending.remove ? '删除' : '覆盖') + formatSaveSlotTitle(pending.slot) + '？'}
+          cancel={() => !busy && setPending(null)}
+          risk
+          yes={pending.remove ? '确认删除' : '确认覆盖'}
+          confirm={() => void act(pending.slot, pending.remove)}
+        >
+          原来的进度将无法恢复。
+        </Confirm>
+      )}
+    </Sheet>
+  );
+}

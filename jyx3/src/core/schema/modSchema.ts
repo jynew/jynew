@@ -1,0 +1,747 @@
+import { z } from 'zod';
+
+export const Vec3Schema = z.object({
+  x: z.number(),
+  y: z.number(),
+  z: z.number(),
+});
+export type Vec3 = z.infer<typeof Vec3Schema>;
+
+export const SkillCoverTypeSchema = z.enum([
+  'POINT',
+  'LINE',
+  'CROSS',
+  'RECT',
+  'RHOMBUS',
+]);
+export type SkillCoverType = z.infer<typeof SkillCoverTypeSchema>;
+
+export const SkillCategorySchema = z.enum([
+  'quanzhang',
+  'yujian',
+  'shuadao',
+  'qimen',
+  'anqi',
+  'neigong',
+  'heal',
+  'poison',
+]);
+export type SkillCategory = z.infer<typeof SkillCategorySchema>;
+
+export const SkillVfxStyleSchema = z.enum([
+  'slash',
+  'palm',
+  'beam',
+  'sword_rain',
+  'poison_mist',
+  'golden_heal',
+  'frost',
+  'flame',
+]);
+export type SkillVfxStyle = z.infer<typeof SkillVfxStyleSchema>;
+
+export const SkillVfxLayerSchema = z.object({
+  prefabId: z.string().min(1),
+  delay: z.number().min(0).default(0),
+  offset: Vec3Schema.default({ x: 0, y: 0, z: 0 }),
+  scale: z.number().min(0.05).max(30).default(1),
+  duration: z.number().min(0).max(20).optional(),
+});
+export type SkillVfxLayer = z.infer<typeof SkillVfxLayerSchema>;
+
+export const SkillVfxConfigSchema = z.object({
+  primaryColor: z.string().optional(),
+  secondaryColor: z.string().optional(),
+  scale: z.number().min(0.25).max(4).optional(),
+  speed: z.number().min(0.25).max(4).optional(),
+  particleCount: z.number().int().min(4).max(48).optional(),
+  textureUrl: z.string().optional(),
+  modelUrl: z.string().optional(),
+});
+export type SkillVfxConfig = z.infer<typeof SkillVfxConfigSchema>;
+
+export const SkillLevelEntrySchema = z.object({
+  power: z.number(),
+  castRange: z.number().int().min(1),
+  coverSize: z.number().int().min(1),
+  addMp: z.number().default(0),
+  killMp: z.number().default(0),
+});
+export type SkillLevelEntry = z.infer<typeof SkillLevelEntrySchema>;
+
+export const SkillDefSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  category: SkillCategorySchema,
+  coverType: SkillCoverTypeSchema,
+  castRange: z.number().int().min(0).max(15),
+  coverSize: z.number().int().min(1).max(8),
+  mpCost: z.number().int().min(0),
+  tiliCost: z.number().int().min(0).default(5),
+  basePower: z.number().int().min(0),
+  levelBonus: z.number().int().min(0).default(28),
+  poisonPower: z.number().int().min(0).default(0),
+  healPower: z.number().int().min(0).default(0),
+  detoxPower: z.number().int().min(0).default(0),
+  vfxStyle: SkillVfxStyleSchema.default('slash'),
+  vfxConfig: SkillVfxConfigSchema.optional(),
+  animationDelay: z.number().min(0).optional(),
+  castVfx: SkillVfxLayerSchema.optional(),
+  blockVfx: SkillVfxLayerSchema.optional(),
+  blockVfxAdd: SkillVfxLayerSchema.optional(),
+  description: z.string().default(''),
+  damageType: z.number().int().optional(),
+  levels: z.array(SkillLevelEntrySchema).optional(),
+  audio: z.string().optional(),
+  audioDelay: z.number().min(0).optional(),
+  audio2: z.string().optional(),
+  audioDelay2: z.number().min(0).optional(),
+  behitDelay: z.number().min(0).optional(),
+  duration: z.number().min(0).optional(),
+  weaponCode: z.number().int().optional(),
+  isGhostShadowOn: z.boolean().optional(),
+  ghostShadowColor: z.string().optional(),
+});
+export type SkillDef = z.infer<typeof SkillDefSchema>;
+
+export const CharacterItemEntrySchema = z.object({
+  itemId: z.string().min(1),
+  count: z.number().int().min(1).default(1),
+});
+
+export const ItemTypeSchema = z.enum([
+  'weapon',
+  'armor',
+  'consumable',
+  'manual',
+  'hidden_weapon',
+  'quest',
+]);
+export type ItemType = z.infer<typeof ItemTypeSchema>;
+
+export const ItemDefSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  iconId: z.string().default('scroll'),
+  type: ItemTypeSchema,
+  price: z.number().int().min(0).default(0),
+  description: z.string().default(''),
+  attack: z.number().int().default(0),
+  defence: z.number().int().default(0),
+  qinggong: z.number().int().default(0),
+  maxHp: z.number().int().default(0),
+  maxMp: z.number().int().default(0),
+  hpRestore: z.number().int().default(0),
+  mpRestore: z.number().int().default(0),
+  tiliRestore: z.number().int().default(0),
+  hurtRestore: z.number().int().default(0),
+  poisonRestore: z.number().int().default(0),
+  poisonAttack: z.number().int().default(0),
+  healGain: z.number().int().optional(),
+  usePoisonGain: z.number().int().optional(),
+  dePoisonGain: z.number().int().optional(),
+  antiPoisonGain: z.number().int().optional(),
+  quanzhangGain: z.number().int().optional(),
+  yujianGain: z.number().int().optional(),
+  shuadaoGain: z.number().int().optional(),
+  qimenGain: z.number().int().optional(),
+  anqiGain: z.number().int().optional(),
+  wuxueGain: z.number().int().optional(),
+  pindeGain: z.number().int().optional(),
+  grantsZuoyouhubo: z.boolean().optional(),
+  teachesSkillId: z.string().optional(),
+  onlySuitableRoleId: z.string().optional(),
+  needCastration: z.boolean().optional(),
+  needMpType: z.enum(['yin', 'yang', 'harmony']).optional(),
+  conditions: z.record(z.string(), z.number()).optional(),
+  makeItems: z.array(CharacterItemEntrySchema).optional(),
+  needMaterialId: z.string().optional(),
+  expForMakeItem: z.number().int().min(0).optional(),
+  requiredStat: z
+    .object({
+      stat: z.enum([
+        'iq',
+        'quanzhang',
+        'yujian',
+        'shuadao',
+        'qimen',
+        'anqi',
+        'maxMp',
+        'attack',
+        'qinggong',
+        'heal',
+        'dePoison',
+        'usePoison',
+      ]),
+      min: z.number().int().min(0),
+    })
+    .optional(),
+  expNeeded: z.number().int().min(1).default(120),
+  consumable: z.boolean().default(true),
+  jyx2ItemType: z.number().int().optional(),
+});
+export type ItemDef = z.infer<typeof ItemDefSchema>;
+
+export const CharacterSkillEntrySchema = z.object({
+  skillId: z.string().min(1),
+  level: z.number().int().min(1).max(10).default(1),
+});
+
+export const ModelStyleSchema = z.enum([
+  'hero',
+  'swordswoman',
+  'elder',
+  'monk',
+  'bandit',
+  'villain',
+  'scholar',
+  'merchant',
+]);
+export type ModelStyle = z.infer<typeof ModelStyleSchema>;
+
+export const CharacterDefSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  title: z.string().default('江湖侠士'),
+  portraitId: z.string().default('0'),
+  modelStyle: ModelStyleSchema.default('hero'),
+  gltfUrl: z.string().optional(),
+  sex: z.enum(['male', 'female']).default('male'),
+  level: z.number().int().min(1).max(60).default(1),
+  exp: z.number().int().min(0).default(0),
+  maxHp: z.number().int().min(10).default(180),
+  maxMp: z.number().int().min(0).default(120),
+  mpType: z.enum(['yin', 'yang', 'harmony']).default('harmony'),
+  attack: z.number().int().min(1).default(28),
+  defence: z.number().int().min(0).default(20),
+  qinggong: z.number().int().min(1).default(30),
+  iq: z.number().int().min(1).max(100).default(65),
+  heal: z.number().int().min(0).max(100).default(10),
+  usePoison: z.number().int().min(0).max(100).default(0),
+  dePoison: z.number().int().min(0).max(100).default(5),
+  antiPoison: z.number().int().min(0).max(100).default(15),
+  quanzhang: z.number().int().min(0).max(100).default(20),
+  yujian: z.number().int().min(0).max(100).default(20),
+  shuadao: z.number().int().min(0).max(100).default(15),
+  qimen: z.number().int().min(0).max(100).default(10),
+  anqi: z.number().int().min(0).max(100).default(10),
+  wuxuechangshi: z.number().int().min(0).max(100).default(20),
+  pinde: z.number().int().min(0).max(100).default(60),
+  shengwang: z.number().int().min(0).max(999).default(0),
+  attackPoison: z.number().int().min(0).max(100).default(0),
+  zuoyouhubo: z.boolean().default(false),
+  hpInc: z.number().int().min(1).default(18),
+  skills: z.array(CharacterSkillEntrySchema).default([]),
+  weaponId: z.string().optional(),
+  armorId: z.string().optional(),
+  items: z.array(CharacterItemEntrySchema).default([]),
+  leaveEventId: z.string().optional(),
+  bio: z.string().default(''),
+});
+export type CharacterDef = z.infer<typeof CharacterDefSchema>;
+
+export const SceneThemeSchema = z.enum([
+  'village',
+  'bamboo',
+  'manor',
+  'world',
+  'altar',
+  'snow',
+  'night_inn',
+]);
+export type SceneTheme = z.infer<typeof SceneThemeSchema>;
+
+export const PropKindSchema = z.enum([
+  'pavilion',
+  'house',
+  'gate',
+  'pagoda',
+  'bridge',
+  'lantern',
+  'banner',
+  'altar',
+  'pine',
+  'bamboo',
+  'rock',
+  'water',
+  'campfire',
+  'blossom_tree',
+]);
+export type PropKind = z.infer<typeof PropKindSchema>;
+
+export const ScenePropSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().default('摆件'),
+  kind: PropKindSchema,
+  gltfUrl: z.string().optional(),
+  position: Vec3Schema,
+  rotation: Vec3Schema.default({ x: 0, y: 0, z: 0 }),
+  scale: Vec3Schema.default({ x: 1, y: 1, z: 1 }),
+  colorTint: z.string().optional(),
+});
+export type SceneProp = z.infer<typeof ScenePropSchema>;
+
+export const SceneNpcSchema = z.object({
+  id: z.string().min(1),
+  characterId: z.string().min(1),
+  displayName: z.string().optional(),
+  position: Vec3Schema,
+  rotY: z.number().default(0),
+  scale: Vec3Schema.optional(),
+  gltfUrl: z.string().optional(),
+  bakedOrigin: Vec3Schema.extend({ rotY: z.number().default(0) }).optional(),
+  eventId: z.string().optional(),
+  useItemEventId: z.string().optional(),
+  enterEventId: z.string().optional(),
+  eventIndex: z.number().int().optional(),
+  entityKind: z.enum(['npc', 'chest', 'bed', 'object']).optional(),
+  interactRadius: z.number().min(0.8).max(8).default(2.8),
+  hiddenByDefault: z.boolean().default(false),
+  embeddedInScene: z.boolean().optional(),
+  targetNodePaths: z.array(z.string()).optional(),
+  mapPic: z.number().int().optional(),
+  chestId: z.string().optional(),
+  displayType: z.enum(['hide', 'setOpened']).optional(),
+  prefabKey: z.string().optional(),
+});
+export type SceneNpc = z.infer<typeof SceneNpcSchema>;
+
+export const SceneChestSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().default('宝箱'),
+  position: Vec3Schema,
+  rotY: z.number().default(0),
+  scale: Vec3Schema.optional(),
+  gltfUrl: z.string().optional(),
+  bakedOrigin: Vec3Schema.extend({ rotY: z.number().default(0) }).optional(),
+  items: z.array(CharacterItemEntrySchema).default([]),
+  silver: z.number().int().min(0).default(0),
+  eventId: z.string().optional(),
+  useItemEventId: z.string().optional(),
+  enterEventId: z.string().optional(),
+  eventIndex: z.number().int().optional(),
+  requiredFlag: z.string().optional(),
+  embeddedInScene: z.boolean().optional(),
+  targetNodePaths: z.array(z.string()).optional(),
+  chestId: z.string().optional(),
+  displayType: z.enum(['hide', 'setOpened']).optional(),
+  prefabKey: z.string().optional(),
+  isLocked: z.boolean().optional(),
+});
+export type SceneChest = z.infer<typeof SceneChestSchema>;
+
+export const SceneNodeOverrideSchema = z.object({
+  position: Vec3Schema.optional(),
+  rotation: Vec3Schema.optional(),
+  scale: Vec3Schema.optional(),
+  visible: z.boolean().optional(),
+});
+export type SceneNodeOverride = z.infer<typeof SceneNodeOverrideSchema>;
+
+export const ScenePortalSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  position: Vec3Schema,
+  radius: z.number().min(0.8).max(8).default(2.6),
+  targetSceneId: z.string().min(1),
+  targetSpawn: Vec3Schema.extend({ rotY: z.number().default(0) }).optional(),
+  requiredFlag: z.string().optional(),
+  enterCondition: z.number().int().optional(),
+  extraCommand: z.string().optional(),
+  targetNodePaths: z.array(z.string()).optional(),
+  hiddenByDefault: z.boolean().optional(),
+  nodePath: z.string().optional(),
+});
+export type ScenePortal = z.infer<typeof ScenePortalSchema>;
+
+export const SceneTriggerSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().default('触发器'),
+  position: Vec3Schema,
+  radius: z.number().min(1).max(16).default(3),
+  eventId: z.string().min(1),
+  eventIndex: z.number().int().optional(),
+  once: z.boolean().default(true),
+  autoTrigger: z.boolean().default(true),
+});
+export type SceneTrigger = z.infer<typeof SceneTriggerSchema>;
+
+export const GridCellTypeSchema = z.enum([
+  'walkable',
+  'blocked',
+  'player_spawn',
+  'enemy_spawn',
+]);
+export type GridCellType = z.infer<typeof GridCellTypeSchema>;
+
+export const WalkableCellOverrideSchema = z.enum(['walkable', 'blocked']);
+export type WalkableCellOverride = z.infer<typeof WalkableCellOverrideSchema>;
+
+export const WalkableAreaConfigSchema = z.object({
+  cellSize: z.number().min(0.4).max(4).default(1.0),
+  cells: z.record(z.string(), WalkableCellOverrideSchema).default({}),
+  defaultY: z.number().optional(),
+  autoUpdateFromObstacles: z.boolean().default(true),
+});
+export type WalkableAreaConfig = z.infer<typeof WalkableAreaConfigSchema>;
+
+export const TerrainPaintLayerIdSchema = z.enum([
+  'grass',
+  'dirt',
+  'stone',
+  'sand',
+  'rock',
+  'snow',
+]);
+export type TerrainPaintLayerId = z.infer<typeof TerrainPaintLayerIdSchema>;
+
+export const TerrainBoundsSchema = z.object({
+  minX: z.number(),
+  maxX: z.number(),
+  minZ: z.number(),
+  maxZ: z.number(),
+});
+export type TerrainBounds = z.infer<typeof TerrainBoundsSchema>;
+
+export const TerrainEditConfigSchema = z.object({
+  gridSize: z.number().int().min(16).max(128).default(64),
+  bounds: TerrainBoundsSchema.optional(),
+  heightDeltas: z.record(z.string(), z.number()).default({}),
+  splatWeights: z.record(z.string(), z.record(z.string(), z.number())).default({}),
+  tileRepeat: z.number().min(2).max(40).default(10),
+});
+export type TerrainEditConfig = z.infer<typeof TerrainEditConfigSchema>;
+
+export const BattleGridConfigSchema = z.object({
+  cols: z.number().int().min(6).max(64).default(12),
+  rows: z.number().int().min(6).max(64).default(10),
+  cellSize: z.number().min(0.5).max(4).default(2.2),
+  originX: z.number().default(-12),
+  originZ: z.number().default(-10),
+  cells: z.record(z.string(), GridCellTypeSchema).default({}),
+  worldCells: z.record(z.string(), Vec3Schema).optional(),
+  isRealBattlebox: z.boolean().optional(),
+  playerSpawnOrder: z
+    .array(z.object({ col: z.number().int(), row: z.number().int() }))
+    .optional(),
+  enemySpawnOrder: z
+    .array(z.object({ col: z.number().int(), row: z.number().int() }))
+    .optional(),
+});
+export type BattleGridConfig = z.infer<typeof BattleGridConfigSchema>;
+
+/** Missing fields inherit the lighting of this specific scene, including its exported lights. */
+export const AtmosphereParticleSchema = z.enum(['none', 'motes', 'blossom', 'snow', 'firefly', 'embers', 'dust']);
+const tint = z.string().regex(/^#[0-9a-f]{6}$/i);
+export const SceneAtmosphereSchema = z.object({
+  sunElevation: z.number().min(4).max(88),
+  sunAzimuth: z.number().min(0).max(360),
+  sunIntensity: z.number().min(0).max(3),
+  sunColor: tint,
+  shadowStrength: z.number().min(0).max(1),
+  exposure: z.number().min(0.5).max(2),
+  contrast: z.number().min(0.7).max(1.35),
+  saturation: z.number().min(0).max(1.8),
+  tint,
+  shadowTint: tint,
+  vignette: z.number().min(0).max(0.65),
+  sharpness: z.number().min(0).max(1),
+  bloomStrength: z.number().min(0).max(1.5),
+  ambientOcclusion: z.number().min(0).max(2),
+  occlusionRadius: z.number().min(0.2).max(3),
+  lightShafts: z.number().min(0).max(2),
+  cloudShadows: z.number().min(0).max(1),
+  aerialPerspective: z.number().min(0).max(0.6),
+  fogDensity: z.number().min(0).max(0.05),
+  windStrength: z.number().min(0).max(3),
+  particleMode: AtmosphereParticleSchema,
+  particleDensity: z.number().min(0).max(2),
+}).partial();
+export type SceneAtmosphere = z.infer<typeof SceneAtmosphereSchema>;
+
+export const SceneDefSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  subtitle: z.string().default(''),
+  unitySceneName: z.string().optional(),
+  sceneGltfUrl: z.string().optional(),
+  sceneMetaUrl: z.string().optional(),
+  isWorldMap: z.boolean().default(false),
+  isBattleScene: z.boolean().optional(),
+  hasPointLight: z.boolean().optional(),
+  noNavAgent: z.boolean().optional(),
+  shadowOnlyNodePaths: z.array(z.string()).optional(),
+  theme: SceneThemeSchema.default('village'),
+  atmosphere: SceneAtmosphereSchema.optional(),
+  groundSize: z.number().min(20).max(320).default(64),
+  bgmId: z.string().default('0'),
+  outMusicId: z.string().optional(),
+  ambientColor: z.string().default('#a8c0d8'),
+  fogColor: z.string().default('#1c2530'),
+  spawnPoint: Vec3Schema.extend({ rotY: z.number().default(0) }).default({
+    x: 0,
+    y: 0,
+    z: 8,
+    rotY: 0,
+  }),
+  props: z.array(ScenePropSchema).default([]),
+  npcs: z.array(SceneNpcSchema).default([]),
+  chests: z.array(SceneChestSchema).default([]),
+  portals: z.array(ScenePortalSchema).default([]),
+  triggers: z.array(SceneTriggerSchema).default([]),
+  sceneNodeOverrides: z.record(z.string(), SceneNodeOverrideSchema).optional(),
+  walkableArea: WalkableAreaConfigSchema.optional(),
+  terrainEdits: TerrainEditConfigSchema.optional(),
+  battleGrid: BattleGridConfigSchema.default({
+    cols: 12,
+    rows: 10,
+    cellSize: 2.2,
+    originX: -12,
+    originZ: -10,
+    cells: {},
+  }),
+});
+export type SceneDef = z.infer<typeof SceneDefSchema>;
+
+export const BattleEnemySlotSchema = z.object({
+  characterId: z.string().min(1),
+  levelOverride: z.number().int().min(1).optional(),
+});
+
+export const BattleDefSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  sceneId: z.string().min(1),
+  battleSceneGltfUrl: z.string().optional(),
+  battleSceneMetaUrl: z.string().optional(),
+  shadowOnlyNodePaths: z.array(z.string()).optional(),
+  battleGrid: BattleGridConfigSchema.optional(),
+  bgmId: z.string().default('5'),
+  canRetreat: z.boolean().default(true),
+  maxPartySize: z.number().int().min(1).max(6).default(6),
+  teamMates: z.array(z.string()).optional(),
+  autoTeamMates: z.array(z.string()).optional(),
+  enemies: z.array(BattleEnemySlotSchema).min(1),
+  rewardExp: z.number().int().min(0).default(120),
+  rewardSilver: z.number().int().min(0).default(0),
+  rewardItems: z.array(CharacterItemEntrySchema).default([]),
+});
+export type BattleDef = z.infer<typeof BattleDefSchema>;
+
+export const ShopItemEntrySchema = z.object({
+  itemId: z.string().min(1),
+  price: z.number().int().min(0),
+  stock: z.number().int().min(-1).default(-1),
+});
+
+export const ShopDefSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  keeperName: z.string().default('掌柜'),
+  triggerEventId: z.string().optional(),
+  items: z.array(ShopItemEntrySchema).default([]),
+});
+export type ShopDef = z.infer<typeof ShopDefSchema>;
+
+export const EventNodeTypeSchema = z.enum([
+  'start',
+  'talk',
+  'choice',
+  'askYesNo',
+  'showMessage',
+  'startBattle',
+  'addItem',
+  'removeItem',
+  'checkItem',
+  'joinTeam',
+  'leaveTeam',
+  'checkTeam',
+  'modifyStat',
+  'setFlag',
+  'checkFlag',
+  'rest',
+  'openShop',
+  'teleport',
+  'setEntityVisible',
+  'playAudio',
+  'endGame',
+]);
+export type EventNodeType = z.infer<typeof EventNodeTypeSchema>;
+
+export const ChoiceOptionSchema = z.object({
+  label: z.string().min(1),
+  nextNodeId: z.string().optional(),
+});
+
+export const EventNodeSchema = z.object({
+  id: z.string().min(1),
+  type: EventNodeTypeSchema,
+  label: z.string().optional(),
+  position: z.object({
+    x: z.number(),
+    y: z.number(),
+  }),
+  data: z.record(z.string(), z.unknown()).default({}),
+  next: z.string().optional(),
+  outputs: z.record(z.string(), z.string()).default({}),
+  choices: z.array(ChoiceOptionSchema).optional(),
+});
+export type EventNode = z.infer<typeof EventNodeSchema>;
+
+export const EventGraphSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  description: z.string().default(''),
+  nodes: z.array(EventNodeSchema).min(1),
+});
+export type EventGraph = z.infer<typeof EventGraphSchema>;
+
+export const ModMetaSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  version: z.string().default('1.0.0'),
+  author: z.string().default('群侠传创作者'),
+  description: z.string().default(''),
+  tags: z.array(z.string()).default(['wuxia', 'rpg']),
+});
+export type ModMeta = z.infer<typeof ModMetaSchema>;
+
+export const Jyx2ModMetaSchema = z.object({
+  assetHeadPrefix: z.string().default('head'),
+  assetMusicPrefix: z.string().optional(),
+  titleLogoUrl: z.string().optional(),
+  titleBgUrl: z.string().optional(),
+  moneyItemId: z.string().default('174'),
+  worldMapSceneId: z.string().default('1000'),
+  titleMusicId: z.string().default('16'),
+  defaultRoleName: z.string().default('小虾米'),
+  useJyx2Roller: z.boolean().default(true),
+  autoBattleOnly: z.boolean().optional(),
+  battleTimeScale: z.number().min(0.5).max(4).optional(),
+  assetBaseUrl: z.string().optional(),
+  storyIdNameFixes: z.record(z.string(), z.string()).optional(),
+});
+export type Jyx2ModMeta = z.infer<typeof Jyx2ModMetaSchema>;
+
+export const ModAssetCategorySchema = z.enum([
+  'prop',
+  'character',
+  'scene',
+  'chest',
+  'portrait',
+  'icon',
+  'audio',
+  'vfx',
+  'ui',
+]);
+export type ModAssetCategory = z.infer<typeof ModAssetCategorySchema>;
+
+export const ModAssetFormatSchema = z.enum([
+  'glb',
+  'gltf',
+  'fbx',
+  'obj',
+  'png',
+  'jpg',
+  'webp',
+  'svg',
+  'mp3',
+  'wav',
+  'ogg',
+]);
+export type ModAssetFormat = z.infer<typeof ModAssetFormatSchema>;
+
+export const DEFAULT_BUILTIN_COLLECTION = '默认集合';
+export const DEFAULT_LOCAL_COLLECTION = '本地集合';
+
+export const ModAssetEntrySchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  path: z.string().min(1),
+  category: ModAssetCategorySchema.default('prop'),
+  format: ModAssetFormatSchema.default('glb'),
+  collection: z.string().min(1).optional(),
+  tags: z.array(z.string()).optional(),
+  description: z.string().optional(),
+  sizeBytes: z.number().int().min(0).optional(),
+  addedAt: z.string().optional(),
+});
+export type ModAssetEntry = z.infer<typeof ModAssetEntrySchema>;
+
+export const CustomFieldTypeSchema = z.enum([
+  'string',
+  'number',
+  'boolean',
+  'enum',
+  'ref',
+  'stringList',
+  'json',
+]);
+export type CustomFieldType = z.infer<typeof CustomFieldTypeSchema>;
+
+export const CustomFieldDefSchema = z.object({
+  key: z
+    .string()
+    .min(1)
+    .regex(/^[a-zA-Z_][a-zA-Z0-9_]*$/, '字段 key 必须为合法标识符（字母/下划线开头）'),
+  label: z.string().min(1),
+  type: CustomFieldTypeSchema.default('string'),
+  required: z.boolean().optional(),
+  defaultValue: z.unknown().optional(),
+  options: z.array(z.string()).optional(),
+  /** Target table for `ref` fields: builtin (`characters`/`skills`/`items`/`scenes`/`battles`/`shops`) or another custom table ID. */
+  refTarget: z.string().optional(),
+  description: z.string().optional(),
+});
+export type CustomFieldDef = z.infer<typeof CustomFieldDefSchema>;
+
+export const CustomTableRowSchema = z
+  .object({
+    id: z.string().min(1),
+  })
+  .catchall(z.unknown());
+export type CustomTableRow = z.infer<typeof CustomTableRowSchema>;
+
+export const CustomTableDefSchema = z.object({
+  id: z
+    .string()
+    .min(1)
+    .regex(/^[a-zA-Z_][a-zA-Z0-9_-]*$/, '自定义表 ID 必须以字母或下划线开头'),
+  name: z.string().min(1),
+  description: z.string().optional(),
+  icon: z.string().optional(),
+  fields: z.array(CustomFieldDefSchema).default([]),
+  rows: z.array(CustomTableRowSchema).default([]),
+});
+export type CustomTableDef = z.infer<typeof CustomTableDefSchema>;
+
+export const ModPackageSchema = z.object({
+  schemaVersion: z.literal('1.0.0').default('1.0.0'),
+  meta: ModMetaSchema,
+  jyx2Meta: Jyx2ModMetaSchema.optional(),
+  startSceneId: z.string().min(1),
+  protagonistId: z.string().min(1),
+  startingPartyIds: z.array(z.string()).default([]),
+  startingSilver: z.number().int().min(0).default(200),
+  startingItems: z.array(CharacterItemEntrySchema).default([]),
+  characters: z.array(CharacterDefSchema).min(1),
+  skills: z.array(SkillDefSchema).min(1),
+  items: z.array(ItemDefSchema).default([]),
+  scenes: z.array(SceneDefSchema).min(1),
+  battles: z.array(BattleDefSchema).default([]),
+  shops: z.array(ShopDefSchema).default([]),
+  events: z.array(EventGraphSchema).default([]),
+  /** User-defined abstract data tables editable as spreadsheets and accessible in TS scripts via `sdk.data.table(id)` / `sdk.data.tables[id]`. */
+  customTables: z.array(CustomTableDefSchema).optional(),
+  /** Gameplay rule preset inherited by this MOD (defaults to classic-wuxia). */
+  preset: z.enum(['classic-wuxia', 'blank']).optional(),
+  /** Unified TypeScript MOD scripts (`scripts/<key>.ts`), e.g. `index`, `rules/battle`, `ui/panel`, `events/0`. */
+  scripts: z.record(z.string(), z.string()).optional(),
+  /** Optional explicit entry script key (defaults to `"index"` when `scripts["index"]` exists). */
+  entryScript: z.string().min(1).optional(),
+  assets: z.array(ModAssetEntrySchema).optional(),
+  ignoredAssetPaths: z.array(z.string()).optional(),
+  assetCollections: z.array(z.string()).optional(),
+  builtinAssetCollections: z.record(z.string(), z.string()).optional(),
+});
+export type ModPackage = z.infer<typeof ModPackageSchema>;

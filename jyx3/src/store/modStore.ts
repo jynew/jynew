@@ -1,0 +1,1326 @@
+import { create } from 'zustand';
+import { validateMod } from '../core/mod/validateMod';
+import type { ModPackage } from '../core/schema/modSchema';
+import {
+  BUILTIN_MOD_DESCRIPTORS,
+  DEFAULT_BUILD_MOD_KEYS,
+  type BuiltinModKey,
+} from '../core/store/builtinModsMeta';
+import {
+  buildEntryFromModPackage,
+  parseModSourcePayload,
+  rewriteModAssetUrls,
+  type ModCatalogEntry,
+  type ModSourceConfig,
+  type ModSourceState,
+  type ModStorePrefs,
+  type ResolvedStoreModItem,
+} from '../core/store/modSourceSchema';
+import {
+  isPlayableWorkshopEntry,
+  STEAM_WORKSHOP_SOURCE_ID,
+  type SteamWorkshopActionResult,
+  type SteamWorkshopSort,
+  type SteamWorkshopStatus,
+} from '../core/store/steamWorkshop';
+import {
+  listDefaultWorkspaceProjects,
+  loadPersistedWorkspaceState,
+  pickLocalSourceDirectory,
+  readModPackageFromLocalEntry,
+  savePersistedWorkspaceState,
+  scanLocalDirectorySource,
+  unhideLocalProjectPath,
+} from '../platform/localWorkspace';
+import {
+  downloadSteamWorkshopItem,
+  getSavedCustomSteamWorkshopDir,
+  isSteamWorkshopRuntimeAvailable,
+  reconnectSteamWorkshop as reconnectSteamPlatform,
+  saveCustomSteamWorkshopDir,
+  subscribeSteamWorkshopItem,
+  syncSteamWorkshop,
+  unsubscribeSteamWorkshopItem,
+} from '../platform/steamWorkshop';
+import {
+  deleteDirectoryHandle,
+  listModSources,
+  loadStorePrefs,
+  saveModSources,
+  saveStorePrefs,
+} from '../platform/storage';
+import { withBasePath } from '../platform/basePath';
+
+export const BUILTIN_SOURCE_ID = 'jyx3-builtin';
+export const LOCAL_CUSTOM_SOURCE_ID = 'jyx3-local-custom';
+export { STEAM_WORKSHOP_SOURCE_ID };
+
+function getBuildMeta(): {
+  bundledMods: BuiltinModKey[];
+  defaultSourceUrl: string;
+  sourceName: string;
+} {
+  if (typeof __JYX3_BUILD_CONFIG__ !== 'undefined') {
+    return {
+      bundledMods: __JYX3_BUILD_CONFIG__.bundledMods,
+      defaultSourceUrl: withBasePath(__JYX3_BUILD_CONFIG__.defaultSourceUrl),
+      sourceName: __JYX3_BUILD_CONFIG__.sourceName,
+    };
+  }
+  return {
+    bundledMods: [...DEFAULT_BUILD_MOD_KEYS],
+    defaultSourceUrl: withBasePath('/mods/catalog.json'),
+    sourceName: '官方内置数据源',
+  };
+}
+
+function buildFallbackBuiltinEntries(): ModCatalogEntry[] {
+  const { bundledMods } = getBuildMeta();
+  const keys = bundledMods.length > 0 ? bundledMods : [...DEFAULT_BUILD_MOD_KEYS];
+  return keys.map((key) => {
+    const desc = BUILTIN_MOD_DESCRIPTORS[key];
+    return {
+      id: desc.id,
+      slug: desc.slug,
+      name: desc.name,
+      subtitle: desc.subtitle,
+      description: desc.description,
+      version: desc.version,
+      author: desc.author,
+      category: desc.category,
+      tags: desc.tags,
+      coverUrl: desc.coverUrl ? withBasePath(desc.coverUrl) : undefined,
+      logoUrl: desc.logoUrl ? withBasePath(desc.logoUrl) : undefined,
+      packageUrl: desc.jsonFile ? withBasePath(`/mods/${desc.jsonFile}`) : undefined,
+      featured: desc.featured,
+    };
+  });
+}
+
+function buildLocalEntries(
+  customMods: ModPackage[],
+  workspaceEntries: ModCatalogEntry[] = []
+): ModCatalogEntry[] {
+  const out: ModCatalogEntry[] = [];
+  const seenIds = new Set<string>();
+  for (const w of workspaceEntries) {
+    seenIds.add(w.id);
+    out.push({
+      ...w,
+      writable: w.writable ?? true,
+      tags: w.tags?.length ? w.tags : ['本地工程', 'AI友好'],
+    });
+  }
+  for (const mod of customMods) {
+    if (seenIds.has(mod.meta.id)) continue;
+    seenIds.add(mod.meta.id);
+    out.push(
+      buildEntryFromModPackage(mod, {
+        inlinePackage: mod,
+        projectFormat: 'storage',
+        writable: true,
+        category: 'community',
+        tags: mod.meta.tags?.length ? mod.meta.tags : ['本地自制', '编辑器工程'],
+      })
+    );
+  }
+  return out;
+}
+
+const resolvedPkgCache = new Map<string, ModPackage>();
+
+export interface SourcePreviewResult {
+  ok: boolean;
+  sourceName?: string;
+  description?: string;
+  modsCount?: number;
+  modsPreview?: ModCatalogEntry[];
+  error?: string;
+}
+
+export interface ModStoreState {
+  sources: ModSourceState[];
+  prefs: ModStorePrefs;
+  syncingAll: boolean;
+  launchingKey: string | null;
+
+  steamStatus: SteamWorkshopStatus | null;
+  steamSort: SteamWorkshopSort;
+  steamSearch: string;
+  steamPage: number;
+  steamHasMore: boolean;
+  steamOnlineAvailable: boolean;
+  steamBusyItemId: string | null;
+
+  initSources: (customMods: ModPackage[]) => Promise<void>;
+  syncLocalSource: (customMods: ModPackage[], workspaceEntries?: ModCatalogEntry[]) => void;
+  syncLocalWorkspace: (customMods: ModPackage[], refreshLocalDirs?: boolean) => Promise<void>;
+  refreshSource: (sourceId: string) => Promise<void>;
+  refreshAllSources: (customMods?: ModPackage[]) => Promise<void>;
+
+  syncSteamWorkshopSource: (opts?: {
+    sort?: SteamWorkshopSort;
+    page?: number;
+    append?: boolean;
+    search?: string;
+    customWorkshopDir?: string;
+  }) => Promise<void>;
+  reconnectSteamWorkshop: () => Promise<SteamWorkshopStatus | null>;
+  setSteamSort: (sort: SteamWorkshopSort) => Promise<void>;
+  setSteamSearch: (search: string) => Promise<void>;
+  setSteamCustomWorkshopDir: (dir?: string) => Promise<void>;
+  loadMoreSteamWorkshop: () => Promise<void>;
+  subscribeSteamItem: (publishedFileId: string) => Promise<SteamWorkshopActionResult>;
+  unsubscribeSteamItem: (publishedFileId: string) => Promise<SteamWorkshopActionResult>;
+  downloadSteamItem: (publishedFileId: string) => Promise<SteamWorkshopActionResult>;
+
+  previewRemoteSource: (url: string) => Promise<SourcePreviewResult>;
+  previewJsonSource: (rawJson: string) => SourcePreviewResult;
+  previewLocalDirSource: (input: {
+    localPath?: string;
+    fsHandleKey?: string;
+    requestPermission?: boolean;
+  }) => Promise<SourcePreviewResult>;
+  addRemoteSource: (input: {
+    name?: string;
+    url: string;
+    description?: string;
+  }) => Promise<{ ok: boolean; error?: string; sourceId?: string }>;
+  addInlineJsonSource: (input: {
+    name?: string;
+    rawJson: string;
+    description?: string;
+  }) => { ok: boolean; error?: string; sourceId?: string };
+  addLocalDirSource: (input: {
+    name?: string;
+    localPath?: string;
+    fsHandleKey?: string;
+    description?: string;
+  }) => Promise<{ ok: boolean; error?: string; sourceId?: string }>;
+  ensureLocalDirSource: (input: {
+    name?: string;
+    localPath?: string;
+    fsHandleKey?: string;
+    description?: string;
+  }) => Promise<void>;
+  authorizeAndRefreshLocalDirSource: (sourceId: string) => Promise<{ ok: boolean; error?: string }>;
+
+  toggleSourceEnabled: (sourceId: string) => void;
+  removeSource: (sourceId: string) => void;
+  updateSourceMeta: (
+    sourceId: string,
+    patch: {
+      name?: string;
+      url?: string;
+      description?: string;
+      localPath?: string;
+      rawJson?: string;
+    }
+  ) => Promise<{ ok: boolean; error?: string }>;
+  exportSourcesJson: () => string;
+  importSourcesJson: (rawJson: string) => Promise<{ ok: boolean; added: number; error?: string }>;
+
+  toggleFavorite: (modId: string) => void;
+  recordPlayed: (modId: string) => void;
+  resolveModPackage: (item: ResolvedStoreModItem) => Promise<ModPackage>;
+  invalidateModCache: (modId?: string) => void;
+  setLaunchingKey: (key: string | null) => void;
+}
+
+function createBuiltinInitialState(): ModSourceState {
+  const buildMeta = getBuildMeta();
+  return {
+    config: {
+      id: BUILTIN_SOURCE_ID,
+      name: buildMeta.sourceName,
+      kind: 'builtin',
+      enabled: true,
+      url: buildMeta.defaultSourceUrl,
+      description: `随包构建包含: ${buildMeta.bundledMods
+        .map((k) => BUILTIN_MOD_DESCRIPTORS[k]?.name ?? k)
+        .join('、')}`,
+      addedAt: '2026-12-16T00:00:00.000Z',
+    },
+    status: 'idle',
+    mods: buildFallbackBuiltinEntries(),
+  };
+}
+
+function createLocalSourceState(
+  customMods: ModPackage[],
+  workspaceEntries: ModCatalogEntry[] = []
+): ModSourceState {
+  return {
+    config: {
+      id: LOCAL_CUSTOM_SOURCE_ID,
+      name: '本地工程工作区',
+      kind: 'local',
+      enabled: true,
+      description: '本地创建的 AI 友好分片 MOD 工程与导入工程',
+      addedAt: '2026-12-16T00:00:00.000Z',
+    },
+    status: 'ready',
+    lastSyncedAt: new Date().toISOString(),
+    mods: buildLocalEntries(customMods, workspaceEntries),
+  };
+}
+
+function createSteamWorkshopInitialState(): ModSourceState {
+  const customDir = getSavedCustomSteamWorkshopDir();
+  return {
+    config: {
+      id: STEAM_WORKSHOP_SOURCE_ID,
+      name: 'Steam 创意工坊',
+      kind: 'steam-workshop',
+      enabled: true,
+      readOnly: true,
+      localPath: customDir,
+      description: '连接 Steam 创意工坊（AppID 2098790），自动整合已订阅、本地已安装与热门工坊作品',
+      addedAt: '2026-12-17T00:00:00.000Z',
+    },
+    status: 'idle',
+    mods: [],
+  };
+}
+
+function persistUserSources(sources: ModSourceState[]): void {
+  const userConfigs = sources
+    .map((s) => s.config)
+    .filter(
+      (c) => c.kind === 'remote' || c.kind === 'inline-json' || c.kind === 'local-dir'
+    );
+  saveModSources(userConfigs);
+  void savePersistedWorkspaceState({ userSources: userConfigs });
+}
+
+export const useModStore = create<ModStoreState>((set, get) => ({
+  sources: isSteamWorkshopRuntimeAvailable()
+    ? [
+        createBuiltinInitialState(),
+        createSteamWorkshopInitialState(),
+        createLocalSourceState([]),
+      ]
+    : [createBuiltinInitialState(), createLocalSourceState([])],
+  prefs: loadStorePrefs(),
+  syncingAll: false,
+  launchingKey: null,
+
+  steamStatus: null,
+  steamSort: 'trend',
+  steamSearch: '',
+  steamPage: 1,
+  steamHasMore: false,
+  steamOnlineAvailable: false,
+  steamBusyItemId: null,
+
+  initSources: async (customMods) => {
+    const persisted = await loadPersistedWorkspaceState();
+    const rawSavedConfigs =
+      persisted.userSources.length > 0 ? persisted.userSources : listModSources();
+    const isDemoPlaceholderSource = (cfg: ModSourceConfig): boolean =>
+      cfg.kind === 'inline-json' &&
+      Boolean(
+        cfg.rawJson?.includes('"sourceId": "community-demo-source"') ||
+          cfg.rawJson?.includes('https://example.com/mods/feihu/')
+      );
+    const savedUserConfigs = rawSavedConfigs.filter((cfg) => !isDemoPlaceholderSource(cfg));
+    if (savedUserConfigs.length !== rawSavedConfigs.length || persisted.userSources.length > 0) {
+      saveModSources(savedUserConfigs);
+      if (savedUserConfigs.length !== rawSavedConfigs.length) {
+        void savePersistedWorkspaceState({ userSources: savedUserConfigs });
+      }
+    }
+    const userStates: ModSourceState[] = savedUserConfigs.map((cfg) => {
+      if (cfg.kind === 'inline-json' && cfg.rawJson) {
+        try {
+          const parsed = parseModSourcePayload(JSON.parse(cfg.rawJson), undefined, cfg.name);
+          if (parsed.ok) {
+            return {
+              config: cfg,
+              status: 'ready',
+              lastSyncedAt: new Date().toISOString(),
+              mods: parsed.catalog.mods,
+            };
+          }
+        } catch {
+          // handled below
+        }
+      }
+      return {
+        config: cfg,
+        status: cfg.enabled ? 'idle' : 'idle',
+        mods: [],
+      };
+    });
+
+    const steamSource = isSteamWorkshopRuntimeAvailable()
+      ? [createSteamWorkshopInitialState()]
+      : [];
+
+    set({
+      sources: [
+        createBuiltinInitialState(),
+        ...steamSource,
+        ...userStates,
+        createLocalSourceState(customMods),
+      ],
+      prefs: loadStorePrefs(),
+    });
+
+    await get().refreshAllSources(customMods);
+  },
+
+  syncLocalSource: (customMods, workspaceEntries = []) => {
+    set((s) => {
+      const idx = s.sources.findIndex((st) => st.config.id === LOCAL_CUSTOM_SOURCE_ID);
+      const nextLocal = createLocalSourceState(customMods, workspaceEntries);
+      if (idx < 0) {
+        return { sources: [...s.sources, nextLocal] };
+      }
+      const next = [...s.sources];
+      next[idx] = {
+        ...nextLocal,
+        config: {
+          ...nextLocal.config,
+          enabled: s.sources[idx].config.enabled,
+        },
+      };
+      return { sources: next };
+    });
+  },
+
+  syncLocalWorkspace: async (customMods, refreshLocalDirs = true) => {
+    const workspaceEntries = await listDefaultWorkspaceProjects();
+    get().syncLocalSource(customMods, workspaceEntries);
+    if (refreshLocalDirs) {
+      const localDirs = get().sources.filter(
+        (s) => s.config.kind === 'local-dir' && s.config.enabled
+      );
+      await Promise.all(localDirs.map((s) => get().refreshSource(s.config.id)));
+    }
+  },
+
+  refreshSource: async (sourceId) => {
+    const target = get().sources.find((s) => s.config.id === sourceId);
+    if (!target) return;
+    const { config } = target;
+
+    if (config.kind === 'local') {
+      return;
+    }
+
+    if (config.kind === 'steam-workshop') {
+      await get().syncSteamWorkshopSource();
+      return;
+    }
+
+    if (config.kind === 'local-dir') {
+      set((s) => ({
+        sources: s.sources.map((st) =>
+          st.config.id === sourceId ? { ...st, status: 'loading', error: undefined } : st
+        ),
+      }));
+      const scan = await scanLocalDirectorySource(config, { requestPermission: false });
+      const upgradedDiskPath = scan.resolvedLocalPath;
+      if (upgradedDiskPath && config.fsHandleKey) {
+        void deleteDirectoryHandle(config.fsHandleKey);
+      }
+      set((s) => {
+        const next = s.sources.map((st) =>
+          st.config.id === sourceId
+            ? {
+                ...st,
+                config: upgradedDiskPath
+                  ? {
+                      ...st.config,
+                      localPath: upgradedDiskPath,
+                      fsHandleKey: undefined,
+                      description: scan.description || upgradedDiskPath,
+                    }
+                  : st.config,
+                status: scan.status,
+                error: scan.error,
+                lastSyncedAt: new Date().toISOString(),
+                mods: scan.mods,
+              }
+            : st
+        );
+        if (upgradedDiskPath) {
+          persistUserSources(next);
+        }
+        return { sources: next };
+      });
+      return;
+    }
+
+    if (config.kind === 'inline-json') {
+      try {
+        const raw = JSON.parse(config.rawJson ?? '{}');
+        const res = parseModSourcePayload(raw, undefined, config.name);
+        set((s) => ({
+          sources: s.sources.map((st) =>
+            st.config.id === sourceId
+              ? {
+                  ...st,
+                  status: res.ok ? 'ready' : 'error',
+                  error: res.ok ? undefined : res.error,
+                  lastSyncedAt: new Date().toISOString(),
+                  mods: res.ok ? res.catalog.mods : [],
+                }
+              : st
+          ),
+        }));
+      } catch (err) {
+        set((s) => ({
+          sources: s.sources.map((st) =>
+            st.config.id === sourceId
+              ? {
+                  ...st,
+                  status: 'error',
+                  error: `JSON 解析失败: ${(err as Error).message}`,
+                }
+              : st
+          ),
+        }));
+      }
+      return;
+    }
+
+    const url = config.url?.trim();
+    if (!url || typeof fetch === 'undefined') return;
+
+    set((s) => ({
+      sources: s.sources.map((st) =>
+        st.config.id === sourceId ? { ...st, status: 'loading', error: undefined } : st
+      ),
+    }));
+
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    try {
+      const resp = await fetch(url, { cache: 'no-cache' });
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
+      }
+      const json = (await resp.json()) as unknown;
+      const parsed = parseModSourcePayload(json, url, config.name);
+      if (!parsed.ok) {
+        throw new Error(parsed.error);
+      }
+      const latencyMs = Math.round(
+        (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0
+      );
+      if (parsed.singleModPackage) {
+        resolvedPkgCache.set(`${sourceId}::${parsed.singleModPackage.meta.id}`, parsed.singleModPackage);
+      }
+      set((s) => ({
+        sources: s.sources.map((st) =>
+          st.config.id === sourceId
+            ? {
+                ...st,
+                config:
+                  config.kind === 'builtin'
+                    ? {
+                        ...st.config,
+                        name: parsed.catalog.sourceName || st.config.name,
+                        description: parsed.catalog.description || st.config.description,
+                      }
+                    : st.config,
+                status: 'ready',
+                error: undefined,
+                latencyMs,
+                lastSyncedAt: new Date().toISOString(),
+                mods: parsed.catalog.mods,
+              }
+            : st
+        ),
+      }));
+    } catch (err) {
+      const msg = (err as Error).message || '拉取失败';
+      set((s) => ({
+        sources: s.sources.map((st) => {
+          if (st.config.id !== sourceId) return st;
+          // Builtin source keeps fallback list even when catalog fetch isn't available (e.g. unit tests)
+          if (config.kind === 'builtin') {
+            return {
+              ...st,
+              status: 'ready',
+              error: undefined,
+              mods:
+                st.mods.length > 0 ? st.mods : buildFallbackBuiltinEntries(),
+            };
+          }
+          return {
+            ...st,
+            status: 'error',
+            error: msg,
+          };
+        }),
+      }));
+    }
+  },
+
+  refreshAllSources: async (customMods) => {
+    if (customMods) {
+      await get().syncLocalWorkspace(customMods, false);
+    }
+    set({ syncingAll: true });
+    try {
+      const targets = get().sources.filter(
+        (s) => s.config.kind === 'builtin' || (s.config.enabled && s.config.kind !== 'local')
+      );
+      await Promise.all(targets.map((t) => get().refreshSource(t.config.id)));
+    } finally {
+      set({ syncingAll: false });
+    }
+  },
+
+  syncSteamWorkshopSource: async (opts) => {
+    if (!isSteamWorkshopRuntimeAvailable()) return;
+    const state = get();
+    const sort = opts?.sort ?? state.steamSort;
+    const page = opts?.page ?? (opts?.append ? state.steamPage + 1 : 1);
+    const search = opts?.search !== undefined ? opts.search : state.steamSearch;
+    const customWorkshopDir =
+      opts?.customWorkshopDir !== undefined
+        ? opts.customWorkshopDir
+        : getSavedCustomSteamWorkshopDir();
+
+    set((s) => ({
+      steamSort: sort,
+      steamSearch: search,
+      sources: s.sources.map((st) =>
+        st.config.id === STEAM_WORKSHOP_SOURCE_ID
+          ? { ...st, status: 'loading', error: undefined }
+          : st
+      ),
+    }));
+
+    try {
+      const synced = await syncSteamWorkshop({
+        sort,
+        page,
+        search,
+        includeBrowse: true,
+        customWorkshopDir,
+      });
+      if (!synced) return;
+      const { response, entries } = synced;
+
+      set((s) => {
+        const existingSource = s.sources.find((st) => st.config.id === STEAM_WORKSHOP_SOURCE_ID);
+        let mergedEntries = entries;
+        if (opts?.append && existingSource) {
+          const byFileId = new Map<string, ModCatalogEntry>();
+          for (const prev of existingSource.mods) {
+            const key = prev.steamWorkshop?.publishedFileId ?? prev.id;
+            byFileId.set(key, prev);
+          }
+          for (const nextEntry of entries) {
+            const key = nextEntry.steamWorkshop?.publishedFileId ?? nextEntry.id;
+            byFileId.set(key, nextEntry);
+          }
+          mergedEntries = Array.from(byFileId.values());
+        }
+
+        const hasError = !response.onlineAvailable && mergedEntries.length === 0 && Boolean(response.onlineError);
+        return {
+          steamStatus: response.status,
+          steamPage: response.page,
+          steamHasMore: response.hasMore,
+          steamOnlineAvailable: response.onlineAvailable,
+          sources: s.sources.map((st) =>
+            st.config.id === STEAM_WORKSHOP_SOURCE_ID
+              ? {
+                  ...st,
+                  config: {
+                    ...st.config,
+                    localPath: response.status.customWorkshopDir ?? response.status.workshopDirs[0],
+                    description: response.status.message,
+                  },
+                  status: hasError ? 'error' : 'ready',
+                  error: response.onlineError,
+                  lastSyncedAt: new Date().toISOString(),
+                  mods: mergedEntries,
+                }
+              : st
+          ),
+        };
+      });
+    } catch (err) {
+      const msg = (err as Error).message || '同步 Steam 创意工坊失败';
+      set((s) => ({
+        sources: s.sources.map((st) =>
+          st.config.id === STEAM_WORKSHOP_SOURCE_ID
+            ? { ...st, status: 'error', error: msg }
+            : st
+        ),
+      }));
+    }
+  },
+
+  reconnectSteamWorkshop: async () => {
+    if (!isSteamWorkshopRuntimeAvailable()) return null;
+    const status = await reconnectSteamPlatform();
+    if (status) {
+      set({ steamStatus: status });
+      await get().syncSteamWorkshopSource({ page: 1, append: false });
+    }
+    return status;
+  },
+
+  setSteamSort: async (sort) => {
+    await get().syncSteamWorkshopSource({ sort, page: 1, append: false });
+  },
+
+  setSteamSearch: async (search) => {
+    await get().syncSteamWorkshopSource({ search, page: 1, append: false });
+  },
+
+  setSteamCustomWorkshopDir: async (dir) => {
+    saveCustomSteamWorkshopDir(dir);
+    await get().syncSteamWorkshopSource({
+      customWorkshopDir: dir?.trim() || undefined,
+      page: 1,
+      append: false,
+    });
+  },
+
+  loadMoreSteamWorkshop: async () => {
+    const st = get();
+    if (!st.steamHasMore) return;
+    await st.syncSteamWorkshopSource({ page: st.steamPage + 1, append: true });
+  },
+
+  subscribeSteamItem: async (publishedFileId) => {
+    set({ steamBusyItemId: publishedFileId });
+    try {
+      const res = await subscribeSteamWorkshopItem(publishedFileId);
+      if (res.ok) {
+        await get().syncSteamWorkshopSource({ page: 1, append: false });
+      }
+      return res;
+    } finally {
+      set({ steamBusyItemId: null });
+    }
+  },
+
+  unsubscribeSteamItem: async (publishedFileId) => {
+    set({ steamBusyItemId: publishedFileId });
+    try {
+      const res = await unsubscribeSteamWorkshopItem(publishedFileId);
+      if (res.ok) {
+        await get().syncSteamWorkshopSource({ page: 1, append: false });
+      }
+      return res;
+    } finally {
+      set({ steamBusyItemId: null });
+    }
+  },
+
+  downloadSteamItem: async (publishedFileId) => {
+    set({ steamBusyItemId: publishedFileId });
+    try {
+      const res = await downloadSteamWorkshopItem(publishedFileId);
+      if (res.ok) {
+        await get().syncSteamWorkshopSource({ page: 1, append: false });
+      }
+      return res;
+    } finally {
+      set({ steamBusyItemId: null });
+    }
+  },
+
+  previewRemoteSource: async (url) => {
+    const cleanUrl = url.trim();
+    if (!cleanUrl) return { ok: false, error: '请输入数据源 URL 地址' };
+    try {
+      const parsedUrl = new URL(
+        cleanUrl,
+        typeof window !== 'undefined' ? window.location.origin : 'http://localhost'
+      );
+      const resp = await fetch(parsedUrl.href, { cache: 'no-cache' });
+      if (!resp.ok) {
+        return { ok: false, error: `请求失败: HTTP ${resp.status}` };
+      }
+      const json = (await resp.json()) as unknown;
+      const res = parseModSourcePayload(json, parsedUrl.href);
+      if (!res.ok) return { ok: false, error: res.error };
+      return {
+        ok: true,
+        sourceName: res.catalog.sourceName,
+        description: res.catalog.description,
+        modsCount: res.catalog.mods.length,
+        modsPreview: res.catalog.mods,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: `无法读取远程源（请检查地址及 CORS 设置）: ${(err as Error).message}`,
+      };
+    }
+  },
+
+  previewJsonSource: (rawJson) => {
+    try {
+      const parsed = JSON.parse(rawJson);
+      const res = parseModSourcePayload(parsed);
+      if (!res.ok) return { ok: false, error: res.error };
+      return {
+        ok: true,
+        sourceName: res.catalog.sourceName,
+        description: res.catalog.description,
+        modsCount: res.catalog.mods.length,
+        modsPreview: res.catalog.mods,
+      };
+    } catch (err) {
+      return { ok: false, error: `JSON 语法错误: ${(err as Error).message}` };
+    }
+  },
+
+  previewLocalDirSource: async ({ localPath, fsHandleKey, requestPermission }) => {
+    const tempCfg: ModSourceConfig = {
+      id: 'preview',
+      name: '本地目录',
+      kind: 'local-dir',
+      enabled: true,
+      localPath: localPath?.trim() || undefined,
+      fsHandleKey,
+      addedAt: new Date().toISOString(),
+    };
+    const scan = await scanLocalDirectorySource(tempCfg, { requestPermission });
+    if (!scan.ok) {
+      return { ok: false, error: scan.error || '无法读取本地目录' };
+    }
+    return {
+      ok: true,
+      sourceName: scan.sourceName,
+      description: scan.description,
+      modsCount: scan.mods.length,
+      modsPreview: scan.mods,
+    };
+  },
+
+  addRemoteSource: async ({ name, url, description }) => {
+    const cleanUrl = url.trim();
+    if (!cleanUrl) return { ok: false, error: '请输入有效 URL' };
+    const prev = await get().previewRemoteSource(cleanUrl);
+    if (!prev.ok) return { ok: false, error: prev.error };
+
+    const id = `src_remote_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const cfg: ModSourceConfig = {
+      id,
+      name: name?.trim() || prev.sourceName || '远程 MOD 数据源',
+      kind: 'remote',
+      enabled: true,
+      url: cleanUrl,
+      description: description?.trim() || prev.description || '',
+      addedAt: new Date().toISOString(),
+    };
+    const nextState: ModSourceState = {
+      config: cfg,
+      status: 'ready',
+      lastSyncedAt: new Date().toISOString(),
+      mods: prev.modsPreview ?? [],
+    };
+    set((s) => {
+      const next = [...s.sources, nextState];
+      persistUserSources(next);
+      return { sources: next };
+    });
+    return { ok: true, sourceId: id };
+  },
+
+  addInlineJsonSource: ({ name, rawJson, description }) => {
+    const prev = get().previewJsonSource(rawJson);
+    if (!prev.ok) return { ok: false, error: prev.error };
+    const id = `src_json_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const cfg: ModSourceConfig = {
+      id,
+      name: name?.trim() || prev.sourceName || '自定义 JSON 源',
+      kind: 'inline-json',
+      enabled: true,
+      rawJson,
+      description: description?.trim() || prev.description || '',
+      addedAt: new Date().toISOString(),
+    };
+    const nextState: ModSourceState = {
+      config: cfg,
+      status: 'ready',
+      lastSyncedAt: new Date().toISOString(),
+      mods: prev.modsPreview ?? [],
+    };
+    set((s) => {
+      const next = [...s.sources, nextState];
+      persistUserSources(next);
+      return { sources: next };
+    });
+    return { ok: true, sourceId: id };
+  },
+
+  addLocalDirSource: async ({ name, localPath, fsHandleKey, description }) => {
+    const cleanPath = localPath?.trim() || undefined;
+    if (!cleanPath && !fsHandleKey) {
+      return { ok: false, error: '请指定本地目录路径或授权本地文件夹' };
+    }
+    if (cleanPath) {
+      unhideLocalProjectPath(cleanPath);
+    }
+    const prev = await get().previewLocalDirSource({
+      localPath: cleanPath,
+      fsHandleKey,
+      requestPermission: true,
+    });
+    if (!prev.ok) return { ok: false, error: prev.error };
+
+    const id = `src_local_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const cfg: ModSourceConfig = {
+      id,
+      name: name?.trim() || prev.sourceName || '本地 MOD 目录源',
+      kind: 'local-dir',
+      enabled: true,
+      localPath: cleanPath,
+      fsHandleKey,
+      description: description?.trim() || prev.description || '',
+      addedAt: new Date().toISOString(),
+    };
+    const nextState: ModSourceState = {
+      config: cfg,
+      status: 'ready',
+      lastSyncedAt: new Date().toISOString(),
+      mods: prev.modsPreview ?? [],
+    };
+    set((s) => {
+      const next = [...s.sources, nextState];
+      persistUserSources(next);
+      return { sources: next };
+    });
+    return { ok: true, sourceId: id };
+  },
+
+  ensureLocalDirSource: async ({ name, localPath, fsHandleKey, description }) => {
+    const cleanPath = localPath?.trim() || undefined;
+    if (!cleanPath && !fsHandleKey) return;
+    if (cleanPath) {
+      unhideLocalProjectPath(cleanPath);
+    }
+    const existing = get().sources.find(
+      (s) =>
+        s.config.kind === 'local-dir' &&
+        ((cleanPath && s.config.localPath?.toLowerCase() === cleanPath.toLowerCase()) ||
+          (fsHandleKey && s.config.fsHandleKey === fsHandleKey))
+    );
+    if (existing) {
+      await get().refreshSource(existing.config.id);
+      return;
+    }
+    await get().addLocalDirSource({ name, localPath: cleanPath, fsHandleKey, description });
+  },
+
+  authorizeAndRefreshLocalDirSource: async (sourceId) => {
+    const target = get().sources.find((s) => s.config.id === sourceId);
+    if (!target || target.config.kind !== 'local-dir') {
+      return { ok: false, error: '数据源不是本地目录源' };
+    }
+    let nextConfig: ModSourceConfig = target.config;
+    let configChanged = false;
+    let scan = await scanLocalDirectorySource(target.config, { requestPermission: true });
+
+    if (scan.resolvedLocalPath) {
+      if (target.config.fsHandleKey) {
+        void deleteDirectoryHandle(target.config.fsHandleKey);
+      }
+      nextConfig = {
+        ...target.config,
+        localPath: scan.resolvedLocalPath,
+        fsHandleKey: undefined,
+        description: scan.description || scan.resolvedLocalPath,
+      };
+      configChanged = true;
+    } else if (!scan.ok && (scan.handleMissing || scan.status === 'needs-permission')) {
+      // Handle missing/expired in IndexedDB -> open directory picker so user can actually re-bind the folder!
+      const picked = await pickLocalSourceDirectory();
+      if (!picked.ok || (!picked.handleKey && !picked.localPath)) {
+        return { ok: false, error: picked.error || scan.error || '重新授权已取消' };
+      }
+      if (target.config.fsHandleKey && target.config.fsHandleKey !== picked.handleKey) {
+        void deleteDirectoryHandle(target.config.fsHandleKey);
+      }
+      nextConfig = picked.localPath
+        ? {
+            ...target.config,
+            name: target.config.name || picked.name || '本地目录',
+            localPath: picked.localPath,
+            fsHandleKey: undefined,
+            description: picked.localPath,
+          }
+        : {
+            ...target.config,
+            name: target.config.name || picked.name || '本地目录',
+            localPath: undefined,
+            fsHandleKey: picked.handleKey,
+            description: `本地授权目录: ${picked.name || target.config.name}`,
+          };
+      configChanged = true;
+      scan = await scanLocalDirectorySource(nextConfig, { requestPermission: true });
+    }
+
+    set((s) => {
+      const next = s.sources.map((st) =>
+        st.config.id === sourceId
+          ? {
+              ...st,
+              config: nextConfig,
+              status: scan.status,
+              error: scan.error,
+              lastSyncedAt: new Date().toISOString(),
+              mods: scan.mods,
+            }
+          : st
+      );
+      if (configChanged) {
+        persistUserSources(next);
+      }
+      return { sources: next };
+    });
+    return scan.ok ? { ok: true } : { ok: false, error: scan.error };
+  },
+
+  toggleSourceEnabled: (sourceId) => {
+    set((s) => {
+      const next = s.sources.map((st) =>
+        st.config.id === sourceId
+          ? { ...st, config: { ...st.config, enabled: !st.config.enabled } }
+          : st
+      );
+      persistUserSources(next);
+      return { sources: next };
+    });
+  },
+
+  removeSource: (sourceId) => {
+    set((s) => {
+      const target = s.sources.find((st) => st.config.id === sourceId);
+      if (
+        !target ||
+        target.config.kind === 'builtin' ||
+        target.config.kind === 'local' ||
+        target.config.kind === 'steam-workshop'
+      ) {
+        return s;
+      }
+      if (target.config.fsHandleKey) {
+        void deleteDirectoryHandle(target.config.fsHandleKey);
+      }
+      const next = s.sources.filter((st) => st.config.id !== sourceId);
+      persistUserSources(next);
+      return { sources: next };
+    });
+  },
+
+  updateSourceMeta: async (sourceId, patch) => {
+    const target = get().sources.find((s) => s.config.id === sourceId);
+    if (!target) return { ok: false, error: '数据源不存在' };
+
+    let parsedInlineMods: ModCatalogEntry[] | undefined;
+    if (patch.rawJson !== undefined && target.config.kind === 'inline-json') {
+      const trimmedJson = patch.rawJson.trim();
+      if (!trimmedJson) return { ok: false, error: 'JSON 内容不能为空' };
+      try {
+        const parsed = parseModSourcePayload(
+          JSON.parse(trimmedJson) as unknown,
+          undefined,
+          patch.name?.trim() || target.config.name
+        );
+        if (!parsed.ok) return { ok: false, error: parsed.error };
+        parsedInlineMods = parsed.catalog.mods;
+      } catch {
+        return { ok: false, error: 'JSON 解析失败，请检查语法' };
+      }
+    }
+
+    if (patch.url !== undefined && target.config.kind === 'remote') {
+      const cleanUrl = patch.url.trim();
+      if (!cleanUrl) return { ok: false, error: '请输入有效 URL' };
+    }
+
+    set((s) => {
+      const next = s.sources.map((st) =>
+        st.config.id === sourceId
+          ? {
+              ...st,
+              ...(parsedInlineMods
+                ? {
+                    mods: parsedInlineMods,
+                    status: 'ready' as const,
+                    error: undefined,
+                    lastSyncedAt: new Date().toISOString(),
+                  }
+                : {}),
+              config: {
+                ...st.config,
+                ...(patch.name !== undefined ? { name: patch.name.trim() || st.config.name } : {}),
+                ...(patch.url !== undefined ? { url: patch.url.trim() } : {}),
+                ...(patch.localPath !== undefined
+                  ? { localPath: patch.localPath.trim() || undefined }
+                  : {}),
+                ...(patch.rawJson !== undefined ? { rawJson: patch.rawJson.trim() } : {}),
+                ...(patch.description !== undefined
+                  ? { description: patch.description.trim() }
+                  : {}),
+              },
+            }
+          : st
+      );
+      persistUserSources(next);
+      return { sources: next };
+    });
+    if (patch.url !== undefined && target.config.kind === 'remote') {
+      await get().refreshSource(sourceId);
+    } else if (patch.localPath !== undefined && target.config.kind === 'local-dir') {
+      await get().refreshSource(sourceId);
+    }
+    return { ok: true };
+  },
+
+  exportSourcesJson: () => {
+    const userSources = get()
+      .sources.map((s) => s.config)
+      .filter(
+        (c) => c.kind === 'remote' || c.kind === 'inline-json' || c.kind === 'local-dir'
+      );
+    return JSON.stringify(
+      {
+        schemaVersion: '1.0.0',
+        exportedAt: new Date().toISOString(),
+        sources: userSources,
+      },
+      null,
+      2
+    );
+  },
+
+  importSourcesJson: async (rawJson) => {
+    try {
+      const parsed = JSON.parse(rawJson) as { sources?: unknown } | unknown[];
+      const list = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray((parsed as { sources?: unknown }).sources)
+          ? ((parsed as { sources: unknown[] }).sources)
+          : null;
+      if (!list) {
+        return { ok: false, added: 0, error: '订阅表 JSON 格式无效，需包含 sources 数组' };
+      }
+
+      const existingUrls = new Set(
+        get()
+          .sources.map((s) => s.config.url)
+          .filter(Boolean)
+      );
+      let added = 0;
+      const toRefresh: string[] = [];
+
+      set((s) => {
+        const next = [...s.sources];
+        for (const item of list) {
+          if (!item || typeof item !== 'object') continue;
+          const rec = item as Partial<ModSourceConfig>;
+          if (rec.kind === 'remote' && rec.url && !existingUrls.has(rec.url)) {
+            const id = `src_remote_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+            next.push({
+              config: {
+                id,
+                name: rec.name || '导入的远程数据源',
+                kind: 'remote',
+                enabled: rec.enabled !== false,
+                url: rec.url,
+                description: rec.description || '',
+                addedAt: rec.addedAt || new Date().toISOString(),
+              },
+              status: 'idle',
+              mods: [],
+            });
+            existingUrls.add(rec.url);
+            toRefresh.push(id);
+            added++;
+          } else if (rec.kind === 'inline-json' && rec.rawJson) {
+            const prev = get().previewJsonSource(rec.rawJson);
+            if (prev.ok) {
+              const id = `src_json_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+              next.push({
+                config: {
+                  id,
+                  name: rec.name || prev.sourceName || '导入的 JSON 数据源',
+                  kind: 'inline-json',
+                  enabled: rec.enabled !== false,
+                  rawJson: rec.rawJson,
+                  description: rec.description || prev.description || '',
+                  addedAt: rec.addedAt || new Date().toISOString(),
+                },
+                status: 'ready',
+                lastSyncedAt: new Date().toISOString(),
+                mods: prev.modsPreview ?? [],
+              });
+              added++;
+            }
+          } else if (rec.kind === 'local-dir' && (rec.localPath || rec.fsHandleKey)) {
+            const existsLocal = next.some(
+              (s) =>
+                s.config.kind === 'local-dir' &&
+                ((rec.localPath &&
+                  s.config.localPath?.toLowerCase() === rec.localPath.toLowerCase()) ||
+                  (rec.fsHandleKey && s.config.fsHandleKey === rec.fsHandleKey))
+            );
+            if (existsLocal) continue;
+            const id = `src_local_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+            next.push({
+              config: {
+                id,
+                name: rec.name || '导入的本地目录源',
+                kind: 'local-dir',
+                enabled: rec.enabled !== false,
+                localPath: rec.localPath,
+                fsHandleKey: rec.fsHandleKey,
+                description: rec.description || '',
+                addedAt: rec.addedAt || new Date().toISOString(),
+              },
+              status: 'idle',
+              mods: [],
+            });
+            toRefresh.push(id);
+            added++;
+          }
+        }
+        persistUserSources(next);
+        return { sources: next };
+      });
+
+      await Promise.all(toRefresh.map((id) => get().refreshSource(id)));
+      return { ok: true, added };
+    } catch (err) {
+      return { ok: false, added: 0, error: `解析失败: ${(err as Error).message}` };
+    }
+  },
+
+  toggleFavorite: (modId) => {
+    set((s) => {
+      const exists = s.prefs.favorites.includes(modId);
+      const favorites = exists
+        ? s.prefs.favorites.filter((id) => id !== modId)
+        : [...s.prefs.favorites, modId];
+      const prefs = { ...s.prefs, favorites };
+      saveStorePrefs(prefs);
+      return { prefs };
+    });
+  },
+
+  recordPlayed: (modId) => {
+    set((s) => {
+      const prefs: ModStorePrefs = {
+        ...s.prefs,
+        recentPlayed: {
+          ...s.prefs.recentPlayed,
+          [modId]: new Date().toISOString(),
+        },
+      };
+      saveStorePrefs(prefs);
+      return { prefs };
+    });
+  },
+
+  resolveModPackage: async (item) => {
+    const cacheKey = `${item.sourceId}::${item.entry.id}`;
+    if (item.sourceKind === 'steam-workshop') {
+      if (item.entry.projectPath && isPlayableWorkshopEntry(item.entry)) {
+        const loaded = await readModPackageFromLocalEntry(item.entry);
+        const rw = rewriteModAssetUrls(loaded.mod, item.entry.assetBaseUrl);
+        resolvedPkgCache.set(cacheKey, rw);
+        return rw;
+      }
+      if (item.entry.steamWorkshop?.compatibility === 'legacy-jyx2') {
+        throw new Error(
+          `【${item.entry.name}】为初代 Unity 版工坊模组，暂不支持在《群侠传，启动！》中直接运行`
+        );
+      }
+      throw new Error(
+        `【${item.entry.name}】尚未在本地完成下载安装，请先在 Steam 订阅并等待下载完成`
+      );
+    }
+    if (
+      (item.sourceKind === 'local' || item.sourceKind === 'local-dir') &&
+      (item.entry.projectPath || item.entry.fsHandleKey)
+    ) {
+      const loaded = await readModPackageFromLocalEntry(item.entry);
+      const rw = rewriteModAssetUrls(loaded.mod, item.entry.assetBaseUrl);
+      resolvedPkgCache.set(cacheKey, rw);
+      return rw;
+    }
+    if (item.entry.inlinePackage) {
+      const rw = rewriteModAssetUrls(item.entry.inlinePackage, item.entry.assetBaseUrl);
+      resolvedPkgCache.set(cacheKey, rw);
+      return rw;
+    }
+    const cached = resolvedPkgCache.get(cacheKey);
+    if (cached) return cached;
+
+    if (!item.entry.packageUrl) {
+      throw new Error(`MOD【${item.entry.name}】缺少 packageUrl 或内嵌数据包`);
+    }
+    const resp = await fetch(withBasePath(item.entry.packageUrl));
+    if (!resp.ok) {
+      throw new Error(`下载 MOD 包失败: HTTP ${resp.status}`);
+    }
+    const rawPkg = (await resp.json()) as ModPackage;
+    const report = validateMod(rawPkg);
+    if (!report.valid) {
+      throw new Error(`MOD 校验失败: ${report.errors[0]?.message ?? '格式无效'}`);
+    }
+    const rewritten = rewriteModAssetUrls(rawPkg, item.entry.assetBaseUrl);
+    resolvedPkgCache.set(cacheKey, rewritten);
+    return rewritten;
+  },
+
+  invalidateModCache: (modId) => {
+    if (!modId) {
+      resolvedPkgCache.clear();
+      return;
+    }
+    for (const key of resolvedPkgCache.keys()) {
+      if (key.endsWith(`::${modId}`)) {
+        resolvedPkgCache.delete(key);
+      }
+    }
+  },
+
+  setLaunchingKey: (key) => set({ launchingKey: key }),
+}));
+
+export function collectEnabledStoreMods(
+  sources: ModSourceState[],
+  prefs: ModStorePrefs,
+  saveCountsByModId: Record<string, number>
+): ResolvedStoreModItem[] {
+  const favSet = new Set(prefs.favorites);
+  const out: ResolvedStoreModItem[] = [];
+  const seenKeys = new Map<string, number>();
+  for (const src of sources) {
+    if (!src.config.enabled) continue;
+    for (const entry of src.mods) {
+      const baseKey = entry.projectPath
+        ? `${src.config.id}::${entry.id}::${entry.projectPath}`
+        : `${src.config.id}::${entry.id}`;
+      const dup = seenKeys.get(baseKey) ?? 0;
+      seenKeys.set(baseKey, dup + 1);
+      out.push({
+        key: dup === 0 ? baseKey : `${baseKey}#${dup}`,
+        sourceId: src.config.id,
+        sourceName: src.config.name,
+        sourceKind: src.config.kind,
+        entry,
+        isFavorite: favSet.has(entry.id),
+        saveCount: saveCountsByModId[entry.id] ?? 0,
+        lastPlayedAt: prefs.recentPlayed[entry.id],
+      });
+    }
+  }
+  return out;
+}

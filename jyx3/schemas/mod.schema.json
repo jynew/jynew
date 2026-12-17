@@ -1,0 +1,2447 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "JYX3 ModPackage Schema v1.0.0",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0.0",
+      "default": "1.0.0"
+    },
+    "meta": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string",
+          "default": "1.0.0"
+        },
+        "author": {
+          "type": "string",
+          "default": "群侠传创作者"
+        },
+        "description": {
+          "type": "string",
+          "default": ""
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "wuxia",
+            "rpg"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ]
+    },
+    "jyx2Meta": {
+      "type": "object",
+      "properties": {
+        "assetHeadPrefix": {
+          "type": "string",
+          "default": "head"
+        },
+        "assetMusicPrefix": {
+          "type": "string"
+        },
+        "titleLogoUrl": {
+          "type": "string"
+        },
+        "titleBgUrl": {
+          "type": "string"
+        },
+        "moneyItemId": {
+          "type": "string",
+          "default": "174"
+        },
+        "worldMapSceneId": {
+          "type": "string",
+          "default": "1000"
+        },
+        "titleMusicId": {
+          "type": "string",
+          "default": "16"
+        },
+        "defaultRoleName": {
+          "type": "string",
+          "default": "小虾米"
+        },
+        "useJyx2Roller": {
+          "type": "boolean",
+          "default": true
+        },
+        "autoBattleOnly": {
+          "type": "boolean"
+        },
+        "battleTimeScale": {
+          "type": "number"
+        },
+        "assetBaseUrl": {
+          "type": "string"
+        },
+        "storyIdNameFixes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "startSceneId": {
+      "type": "string"
+    },
+    "protagonistId": {
+      "type": "string"
+    },
+    "startingPartyIds": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "startingSilver": {
+      "type": "integer",
+      "default": 200
+    },
+    "startingItems": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "itemId": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "default": 1
+          }
+        },
+        "required": [
+          "itemId"
+        ]
+      },
+      "default": []
+    },
+    "characters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "default": "江湖侠士"
+          },
+          "portraitId": {
+            "type": "string",
+            "default": "0"
+          },
+          "modelStyle": {
+            "type": "string",
+            "enum": [
+              "hero",
+              "swordswoman",
+              "elder",
+              "monk",
+              "bandit",
+              "villain",
+              "scholar",
+              "merchant"
+            ],
+            "default": "hero"
+          },
+          "gltfUrl": {
+            "type": "string"
+          },
+          "sex": {
+            "type": "string",
+            "enum": [
+              "male",
+              "female"
+            ],
+            "default": "male"
+          },
+          "level": {
+            "type": "integer",
+            "default": 1
+          },
+          "exp": {
+            "type": "integer",
+            "default": 0
+          },
+          "maxHp": {
+            "type": "integer",
+            "default": 180
+          },
+          "maxMp": {
+            "type": "integer",
+            "default": 120
+          },
+          "mpType": {
+            "type": "string",
+            "enum": [
+              "yin",
+              "yang",
+              "harmony"
+            ],
+            "default": "harmony"
+          },
+          "attack": {
+            "type": "integer",
+            "default": 28
+          },
+          "defence": {
+            "type": "integer",
+            "default": 20
+          },
+          "qinggong": {
+            "type": "integer",
+            "default": 30
+          },
+          "iq": {
+            "type": "integer",
+            "default": 65
+          },
+          "heal": {
+            "type": "integer",
+            "default": 10
+          },
+          "usePoison": {
+            "type": "integer",
+            "default": 0
+          },
+          "dePoison": {
+            "type": "integer",
+            "default": 5
+          },
+          "antiPoison": {
+            "type": "integer",
+            "default": 15
+          },
+          "quanzhang": {
+            "type": "integer",
+            "default": 20
+          },
+          "yujian": {
+            "type": "integer",
+            "default": 20
+          },
+          "shuadao": {
+            "type": "integer",
+            "default": 15
+          },
+          "qimen": {
+            "type": "integer",
+            "default": 10
+          },
+          "anqi": {
+            "type": "integer",
+            "default": 10
+          },
+          "wuxuechangshi": {
+            "type": "integer",
+            "default": 20
+          },
+          "pinde": {
+            "type": "integer",
+            "default": 60
+          },
+          "shengwang": {
+            "type": "integer",
+            "default": 0
+          },
+          "attackPoison": {
+            "type": "integer",
+            "default": 0
+          },
+          "zuoyouhubo": {
+            "type": "boolean",
+            "default": false
+          },
+          "hpInc": {
+            "type": "integer",
+            "default": 18
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "skillId": {
+                  "type": "string"
+                },
+                "level": {
+                  "type": "integer",
+                  "default": 1
+                }
+              },
+              "required": [
+                "skillId"
+              ]
+            },
+            "default": []
+          },
+          "weaponId": {
+            "type": "string"
+          },
+          "armorId": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "itemId": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer",
+                  "default": 1
+                }
+              },
+              "required": [
+                "itemId"
+              ]
+            },
+            "default": []
+          },
+          "leaveEventId": {
+            "type": "string"
+          },
+          "bio": {
+            "type": "string",
+            "default": ""
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      }
+    },
+    "skills": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "quanzhang",
+              "yujian",
+              "shuadao",
+              "qimen",
+              "anqi",
+              "neigong",
+              "heal",
+              "poison"
+            ]
+          },
+          "coverType": {
+            "type": "string",
+            "enum": [
+              "POINT",
+              "LINE",
+              "CROSS",
+              "RECT",
+              "RHOMBUS"
+            ]
+          },
+          "castRange": {
+            "type": "integer"
+          },
+          "coverSize": {
+            "type": "integer"
+          },
+          "mpCost": {
+            "type": "integer"
+          },
+          "tiliCost": {
+            "type": "integer",
+            "default": 5
+          },
+          "basePower": {
+            "type": "integer"
+          },
+          "levelBonus": {
+            "type": "integer",
+            "default": 28
+          },
+          "poisonPower": {
+            "type": "integer",
+            "default": 0
+          },
+          "healPower": {
+            "type": "integer",
+            "default": 0
+          },
+          "detoxPower": {
+            "type": "integer",
+            "default": 0
+          },
+          "vfxStyle": {
+            "type": "string",
+            "enum": [
+              "slash",
+              "palm",
+              "beam",
+              "sword_rain",
+              "poison_mist",
+              "golden_heal",
+              "frost",
+              "flame"
+            ],
+            "default": "slash"
+          },
+          "vfxConfig": {
+            "type": "object",
+            "properties": {
+              "primaryColor": {
+                "type": "string"
+              },
+              "secondaryColor": {
+                "type": "string"
+              },
+              "scale": {
+                "type": "number"
+              },
+              "speed": {
+                "type": "number"
+              },
+              "particleCount": {
+                "type": "integer"
+              },
+              "textureUrl": {
+                "type": "string"
+              },
+              "modelUrl": {
+                "type": "string"
+              }
+            }
+          },
+          "animationDelay": {
+            "type": "number"
+          },
+          "castVfx": {
+            "type": "object",
+            "properties": {
+              "prefabId": {
+                "type": "string"
+              },
+              "delay": {
+                "type": "number",
+                "default": 0
+              },
+              "offset": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  },
+                  "z": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "z"
+                ],
+                "default": {
+                  "x": 0,
+                  "y": 0,
+                  "z": 0
+                }
+              },
+              "scale": {
+                "type": "number",
+                "default": 1
+              },
+              "duration": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "prefabId"
+            ]
+          },
+          "blockVfx": {
+            "type": "object",
+            "properties": {
+              "prefabId": {
+                "type": "string"
+              },
+              "delay": {
+                "type": "number",
+                "default": 0
+              },
+              "offset": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  },
+                  "z": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "z"
+                ],
+                "default": {
+                  "x": 0,
+                  "y": 0,
+                  "z": 0
+                }
+              },
+              "scale": {
+                "type": "number",
+                "default": 1
+              },
+              "duration": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "prefabId"
+            ]
+          },
+          "blockVfxAdd": {
+            "type": "object",
+            "properties": {
+              "prefabId": {
+                "type": "string"
+              },
+              "delay": {
+                "type": "number",
+                "default": 0
+              },
+              "offset": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  },
+                  "z": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "z"
+                ],
+                "default": {
+                  "x": 0,
+                  "y": 0,
+                  "z": 0
+                }
+              },
+              "scale": {
+                "type": "number",
+                "default": 1
+              },
+              "duration": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "prefabId"
+            ]
+          },
+          "description": {
+            "type": "string",
+            "default": ""
+          },
+          "damageType": {
+            "type": "integer"
+          },
+          "levels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "power": {
+                  "type": "number"
+                },
+                "castRange": {
+                  "type": "integer"
+                },
+                "coverSize": {
+                  "type": "integer"
+                },
+                "addMp": {
+                  "type": "number",
+                  "default": 0
+                },
+                "killMp": {
+                  "type": "number",
+                  "default": 0
+                }
+              },
+              "required": [
+                "power",
+                "castRange",
+                "coverSize"
+              ]
+            }
+          },
+          "audio": {
+            "type": "string"
+          },
+          "audioDelay": {
+            "type": "number"
+          },
+          "audio2": {
+            "type": "string"
+          },
+          "audioDelay2": {
+            "type": "number"
+          },
+          "behitDelay": {
+            "type": "number"
+          },
+          "duration": {
+            "type": "number"
+          },
+          "weaponCode": {
+            "type": "integer"
+          },
+          "isGhostShadowOn": {
+            "type": "boolean"
+          },
+          "ghostShadowColor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "category",
+          "coverType",
+          "castRange",
+          "coverSize",
+          "mpCost",
+          "basePower"
+        ]
+      }
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "iconId": {
+            "type": "string",
+            "default": "scroll"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "weapon",
+              "armor",
+              "consumable",
+              "manual",
+              "hidden_weapon",
+              "quest"
+            ]
+          },
+          "price": {
+            "type": "integer",
+            "default": 0
+          },
+          "description": {
+            "type": "string",
+            "default": ""
+          },
+          "attack": {
+            "type": "integer",
+            "default": 0
+          },
+          "defence": {
+            "type": "integer",
+            "default": 0
+          },
+          "qinggong": {
+            "type": "integer",
+            "default": 0
+          },
+          "maxHp": {
+            "type": "integer",
+            "default": 0
+          },
+          "maxMp": {
+            "type": "integer",
+            "default": 0
+          },
+          "hpRestore": {
+            "type": "integer",
+            "default": 0
+          },
+          "mpRestore": {
+            "type": "integer",
+            "default": 0
+          },
+          "tiliRestore": {
+            "type": "integer",
+            "default": 0
+          },
+          "hurtRestore": {
+            "type": "integer",
+            "default": 0
+          },
+          "poisonRestore": {
+            "type": "integer",
+            "default": 0
+          },
+          "poisonAttack": {
+            "type": "integer",
+            "default": 0
+          },
+          "healGain": {
+            "type": "integer"
+          },
+          "usePoisonGain": {
+            "type": "integer"
+          },
+          "dePoisonGain": {
+            "type": "integer"
+          },
+          "antiPoisonGain": {
+            "type": "integer"
+          },
+          "quanzhangGain": {
+            "type": "integer"
+          },
+          "yujianGain": {
+            "type": "integer"
+          },
+          "shuadaoGain": {
+            "type": "integer"
+          },
+          "qimenGain": {
+            "type": "integer"
+          },
+          "anqiGain": {
+            "type": "integer"
+          },
+          "wuxueGain": {
+            "type": "integer"
+          },
+          "pindeGain": {
+            "type": "integer"
+          },
+          "grantsZuoyouhubo": {
+            "type": "boolean"
+          },
+          "teachesSkillId": {
+            "type": "string"
+          },
+          "onlySuitableRoleId": {
+            "type": "string"
+          },
+          "needCastration": {
+            "type": "boolean"
+          },
+          "needMpType": {
+            "type": "string",
+            "enum": [
+              "yin",
+              "yang",
+              "harmony"
+            ]
+          },
+          "conditions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "makeItems": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "itemId": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer",
+                  "default": 1
+                }
+              },
+              "required": [
+                "itemId"
+              ]
+            }
+          },
+          "needMaterialId": {
+            "type": "string"
+          },
+          "expForMakeItem": {
+            "type": "integer"
+          },
+          "requiredStat": {
+            "type": "object",
+            "properties": {
+              "stat": {
+                "type": "string",
+                "enum": [
+                  "iq",
+                  "quanzhang",
+                  "yujian",
+                  "shuadao",
+                  "qimen",
+                  "anqi",
+                  "maxMp",
+                  "attack",
+                  "qinggong",
+                  "heal",
+                  "dePoison",
+                  "usePoison"
+                ]
+              },
+              "min": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "stat",
+              "min"
+            ]
+          },
+          "expNeeded": {
+            "type": "integer",
+            "default": 120
+          },
+          "consumable": {
+            "type": "boolean",
+            "default": true
+          },
+          "jyx2ItemType": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "type"
+        ]
+      },
+      "default": []
+    },
+    "scenes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "subtitle": {
+            "type": "string",
+            "default": ""
+          },
+          "unitySceneName": {
+            "type": "string"
+          },
+          "sceneGltfUrl": {
+            "type": "string"
+          },
+          "sceneMetaUrl": {
+            "type": "string"
+          },
+          "isWorldMap": {
+            "type": "boolean",
+            "default": false
+          },
+          "isBattleScene": {
+            "type": "boolean"
+          },
+          "hasPointLight": {
+            "type": "boolean"
+          },
+          "noNavAgent": {
+            "type": "boolean"
+          },
+          "shadowOnlyNodePaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "theme": {
+            "type": "string",
+            "enum": [
+              "village",
+              "bamboo",
+              "manor",
+              "world",
+              "altar",
+              "snow",
+              "night_inn"
+            ],
+            "default": "village"
+          },
+          "atmosphere": {
+            "type": "object",
+            "properties": {
+              "sunElevation": {
+                "type": "number"
+              },
+              "sunAzimuth": {
+                "type": "number"
+              },
+              "sunIntensity": {
+                "type": "number"
+              },
+              "sunColor": {
+                "type": "string"
+              },
+              "shadowStrength": {
+                "type": "number"
+              },
+              "exposure": {
+                "type": "number"
+              },
+              "contrast": {
+                "type": "number"
+              },
+              "saturation": {
+                "type": "number"
+              },
+              "tint": {
+                "type": "string"
+              },
+              "shadowTint": {
+                "type": "string"
+              },
+              "vignette": {
+                "type": "number"
+              },
+              "sharpness": {
+                "type": "number"
+              },
+              "bloomStrength": {
+                "type": "number"
+              },
+              "ambientOcclusion": {
+                "type": "number"
+              },
+              "occlusionRadius": {
+                "type": "number"
+              },
+              "lightShafts": {
+                "type": "number"
+              },
+              "cloudShadows": {
+                "type": "number"
+              },
+              "aerialPerspective": {
+                "type": "number"
+              },
+              "fogDensity": {
+                "type": "number"
+              },
+              "windStrength": {
+                "type": "number"
+              },
+              "particleMode": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "motes",
+                  "blossom",
+                  "snow",
+                  "firefly",
+                  "embers",
+                  "dust"
+                ]
+              },
+              "particleDensity": {
+                "type": "number"
+              }
+            }
+          },
+          "groundSize": {
+            "type": "number",
+            "default": 64
+          },
+          "bgmId": {
+            "type": "string",
+            "default": "0"
+          },
+          "outMusicId": {
+            "type": "string"
+          },
+          "ambientColor": {
+            "type": "string",
+            "default": "#a8c0d8"
+          },
+          "fogColor": {
+            "type": "string",
+            "default": "#1c2530"
+          },
+          "spawnPoint": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "z": {
+                "type": "number"
+              },
+              "rotY": {
+                "type": "number",
+                "default": 0
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ],
+            "default": {
+              "x": 0,
+              "y": 0,
+              "z": 8,
+              "rotY": 0
+            }
+          },
+          "props": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string",
+                  "default": "摆件"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "pavilion",
+                    "house",
+                    "gate",
+                    "pagoda",
+                    "bridge",
+                    "lantern",
+                    "banner",
+                    "altar",
+                    "pine",
+                    "bamboo",
+                    "rock",
+                    "water",
+                    "campfire",
+                    "blossom_tree"
+                  ]
+                },
+                "gltfUrl": {
+                  "type": "string"
+                },
+                "position": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                },
+                "rotation": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ],
+                  "default": {
+                    "x": 0,
+                    "y": 0,
+                    "z": 0
+                  }
+                },
+                "scale": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ],
+                  "default": {
+                    "x": 1,
+                    "y": 1,
+                    "z": 1
+                  }
+                },
+                "colorTint": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "position"
+              ]
+            },
+            "default": []
+          },
+          "npcs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "characterId": {
+                  "type": "string"
+                },
+                "displayName": {
+                  "type": "string"
+                },
+                "position": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                },
+                "rotY": {
+                  "type": "number",
+                  "default": 0
+                },
+                "scale": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                },
+                "gltfUrl": {
+                  "type": "string"
+                },
+                "bakedOrigin": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    },
+                    "rotY": {
+                      "type": "number",
+                      "default": 0
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                },
+                "eventId": {
+                  "type": "string"
+                },
+                "useItemEventId": {
+                  "type": "string"
+                },
+                "enterEventId": {
+                  "type": "string"
+                },
+                "eventIndex": {
+                  "type": "integer"
+                },
+                "entityKind": {
+                  "type": "string",
+                  "enum": [
+                    "npc",
+                    "chest",
+                    "bed",
+                    "object"
+                  ]
+                },
+                "interactRadius": {
+                  "type": "number",
+                  "default": 2.8
+                },
+                "hiddenByDefault": {
+                  "type": "boolean",
+                  "default": false
+                },
+                "embeddedInScene": {
+                  "type": "boolean"
+                },
+                "targetNodePaths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "mapPic": {
+                  "type": "integer"
+                },
+                "chestId": {
+                  "type": "string"
+                },
+                "displayType": {
+                  "type": "string",
+                  "enum": [
+                    "hide",
+                    "setOpened"
+                  ]
+                },
+                "prefabKey": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "characterId",
+                "position"
+              ]
+            },
+            "default": []
+          },
+          "chests": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string",
+                  "default": "宝箱"
+                },
+                "position": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                },
+                "rotY": {
+                  "type": "number",
+                  "default": 0
+                },
+                "scale": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                },
+                "gltfUrl": {
+                  "type": "string"
+                },
+                "bakedOrigin": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    },
+                    "rotY": {
+                      "type": "number",
+                      "default": 0
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "itemId": {
+                        "type": "string"
+                      },
+                      "count": {
+                        "type": "integer",
+                        "default": 1
+                      }
+                    },
+                    "required": [
+                      "itemId"
+                    ]
+                  },
+                  "default": []
+                },
+                "silver": {
+                  "type": "integer",
+                  "default": 0
+                },
+                "eventId": {
+                  "type": "string"
+                },
+                "useItemEventId": {
+                  "type": "string"
+                },
+                "enterEventId": {
+                  "type": "string"
+                },
+                "eventIndex": {
+                  "type": "integer"
+                },
+                "requiredFlag": {
+                  "type": "string"
+                },
+                "embeddedInScene": {
+                  "type": "boolean"
+                },
+                "targetNodePaths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "chestId": {
+                  "type": "string"
+                },
+                "displayType": {
+                  "type": "string",
+                  "enum": [
+                    "hide",
+                    "setOpened"
+                  ]
+                },
+                "prefabKey": {
+                  "type": "string"
+                },
+                "isLocked": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "position"
+              ]
+            },
+            "default": []
+          },
+          "portals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "position": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                },
+                "radius": {
+                  "type": "number",
+                  "default": 2.6
+                },
+                "targetSceneId": {
+                  "type": "string"
+                },
+                "targetSpawn": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    },
+                    "rotY": {
+                      "type": "number",
+                      "default": 0
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                },
+                "requiredFlag": {
+                  "type": "string"
+                },
+                "enterCondition": {
+                  "type": "integer"
+                },
+                "extraCommand": {
+                  "type": "string"
+                },
+                "targetNodePaths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "hiddenByDefault": {
+                  "type": "boolean"
+                },
+                "nodePath": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "label",
+                "position",
+                "targetSceneId"
+              ]
+            },
+            "default": []
+          },
+          "triggers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string",
+                  "default": "触发器"
+                },
+                "position": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                },
+                "radius": {
+                  "type": "number",
+                  "default": 3
+                },
+                "eventId": {
+                  "type": "string"
+                },
+                "eventIndex": {
+                  "type": "integer"
+                },
+                "once": {
+                  "type": "boolean",
+                  "default": true
+                },
+                "autoTrigger": {
+                  "type": "boolean",
+                  "default": true
+                }
+              },
+              "required": [
+                "id",
+                "position",
+                "eventId"
+              ]
+            },
+            "default": []
+          },
+          "sceneNodeOverrides": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "position": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                },
+                "rotation": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                },
+                "scale": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                },
+                "visible": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "walkableArea": {
+            "type": "object",
+            "properties": {
+              "cellSize": {
+                "type": "number",
+                "default": 1
+              },
+              "cells": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "enum": [
+                    "walkable",
+                    "blocked"
+                  ]
+                },
+                "default": {}
+              },
+              "defaultY": {
+                "type": "number"
+              },
+              "autoUpdateFromObstacles": {
+                "type": "boolean",
+                "default": true
+              }
+            }
+          },
+          "terrainEdits": {
+            "type": "object",
+            "properties": {
+              "gridSize": {
+                "type": "integer",
+                "default": 64
+              },
+              "bounds": {
+                "type": "object",
+                "properties": {
+                  "minX": {
+                    "type": "number"
+                  },
+                  "maxX": {
+                    "type": "number"
+                  },
+                  "minZ": {
+                    "type": "number"
+                  },
+                  "maxZ": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "minX",
+                  "maxX",
+                  "minZ",
+                  "maxZ"
+                ]
+              },
+              "heightDeltas": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "default": {}
+              },
+              "splatWeights": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "number"
+                  }
+                },
+                "default": {}
+              },
+              "tileRepeat": {
+                "type": "number",
+                "default": 10
+              }
+            }
+          },
+          "battleGrid": {
+            "type": "object",
+            "properties": {
+              "cols": {
+                "type": "integer",
+                "default": 12
+              },
+              "rows": {
+                "type": "integer",
+                "default": 10
+              },
+              "cellSize": {
+                "type": "number",
+                "default": 2.2
+              },
+              "originX": {
+                "type": "number",
+                "default": -12
+              },
+              "originZ": {
+                "type": "number",
+                "default": -10
+              },
+              "cells": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "enum": [
+                    "walkable",
+                    "blocked",
+                    "player_spawn",
+                    "enemy_spawn"
+                  ]
+                },
+                "default": {}
+              },
+              "worldCells": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                }
+              },
+              "isRealBattlebox": {
+                "type": "boolean"
+              },
+              "playerSpawnOrder": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "col": {
+                      "type": "integer"
+                    },
+                    "row": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "col",
+                    "row"
+                  ]
+                }
+              },
+              "enemySpawnOrder": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "col": {
+                      "type": "integer"
+                    },
+                    "row": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "col",
+                    "row"
+                  ]
+                }
+              }
+            },
+            "default": {
+              "cols": 12,
+              "rows": 10,
+              "cellSize": 2.2,
+              "originX": -12,
+              "originZ": -10,
+              "cells": {}
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      }
+    },
+    "battles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sceneId": {
+            "type": "string"
+          },
+          "battleSceneGltfUrl": {
+            "type": "string"
+          },
+          "battleSceneMetaUrl": {
+            "type": "string"
+          },
+          "shadowOnlyNodePaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "battleGrid": {
+            "type": "object",
+            "properties": {
+              "cols": {
+                "type": "integer",
+                "default": 12
+              },
+              "rows": {
+                "type": "integer",
+                "default": 10
+              },
+              "cellSize": {
+                "type": "number",
+                "default": 2.2
+              },
+              "originX": {
+                "type": "number",
+                "default": -12
+              },
+              "originZ": {
+                "type": "number",
+                "default": -10
+              },
+              "cells": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "enum": [
+                    "walkable",
+                    "blocked",
+                    "player_spawn",
+                    "enemy_spawn"
+                  ]
+                },
+                "default": {}
+              },
+              "worldCells": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                }
+              },
+              "isRealBattlebox": {
+                "type": "boolean"
+              },
+              "playerSpawnOrder": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "col": {
+                      "type": "integer"
+                    },
+                    "row": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "col",
+                    "row"
+                  ]
+                }
+              },
+              "enemySpawnOrder": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "col": {
+                      "type": "integer"
+                    },
+                    "row": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "col",
+                    "row"
+                  ]
+                }
+              }
+            }
+          },
+          "bgmId": {
+            "type": "string",
+            "default": "5"
+          },
+          "canRetreat": {
+            "type": "boolean",
+            "default": true
+          },
+          "maxPartySize": {
+            "type": "integer",
+            "default": 6
+          },
+          "teamMates": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "autoTeamMates": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "enemies": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "characterId": {
+                  "type": "string"
+                },
+                "levelOverride": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "characterId"
+              ]
+            }
+          },
+          "rewardExp": {
+            "type": "integer",
+            "default": 120
+          },
+          "rewardSilver": {
+            "type": "integer",
+            "default": 0
+          },
+          "rewardItems": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "itemId": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer",
+                  "default": 1
+                }
+              },
+              "required": [
+                "itemId"
+              ]
+            },
+            "default": []
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "sceneId",
+          "enemies"
+        ]
+      },
+      "default": []
+    },
+    "shops": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "keeperName": {
+            "type": "string",
+            "default": "掌柜"
+          },
+          "triggerEventId": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "itemId": {
+                  "type": "string"
+                },
+                "price": {
+                  "type": "integer"
+                },
+                "stock": {
+                  "type": "integer",
+                  "default": -1
+                }
+              },
+              "required": [
+                "itemId",
+                "price"
+              ]
+            },
+            "default": []
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "default": []
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "default": ""
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "start",
+                    "talk",
+                    "choice",
+                    "askYesNo",
+                    "showMessage",
+                    "startBattle",
+                    "addItem",
+                    "removeItem",
+                    "checkItem",
+                    "joinTeam",
+                    "leaveTeam",
+                    "checkTeam",
+                    "modifyStat",
+                    "setFlag",
+                    "checkFlag",
+                    "rest",
+                    "openShop",
+                    "teleport",
+                    "setEntityVisible",
+                    "playAudio",
+                    "endGame"
+                  ]
+                },
+                "label": {
+                  "type": "string"
+                },
+                "position": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y"
+                  ]
+                },
+                "data": {
+                  "type": "object",
+                  "additionalProperties": {},
+                  "default": {}
+                },
+                "next": {
+                  "type": "string"
+                },
+                "outputs": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "default": {}
+                },
+                "choices": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "type": "string"
+                      },
+                      "nextNodeId": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "label"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "type",
+                "position"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "nodes"
+        ]
+      },
+      "default": []
+    },
+    "customTables": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "enum",
+                    "ref",
+                    "stringList",
+                    "json"
+                  ],
+                  "default": "string"
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "defaultValue": {},
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "refTarget": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key",
+                "label"
+              ]
+            },
+            "default": []
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id"
+              ]
+            },
+            "default": []
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      }
+    },
+    "preset": {
+      "type": "string",
+      "enum": [
+        "classic-wuxia",
+        "blank"
+      ]
+    },
+    "scripts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "entryScript": {
+      "type": "string"
+    },
+    "assets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "prop",
+              "character",
+              "scene",
+              "chest",
+              "portrait",
+              "icon",
+              "audio",
+              "vfx",
+              "ui"
+            ],
+            "default": "prop"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "glb",
+              "gltf",
+              "fbx",
+              "obj",
+              "png",
+              "jpg",
+              "webp",
+              "svg",
+              "mp3",
+              "wav",
+              "ogg"
+            ],
+            "default": "glb"
+          },
+          "collection": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "description": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer"
+          },
+          "addedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "path"
+        ]
+      }
+    },
+    "ignoredAssetPaths": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "assetCollections": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "builtinAssetCollections": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "meta",
+    "startSceneId",
+    "protagonistId",
+    "characters",
+    "skills",
+    "scenes"
+  ]
+}

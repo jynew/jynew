@@ -1,0 +1,184 @@
+import * as THREE from 'three';
+import { loadNativeModelAsset } from '../core/AssetCache';
+import type { AnimatedCharacterHandle } from '../core/types';
+import { createCharacterMotion } from './CharacterMotion';
+import { connectJyx2Motions, jyx2ModelName, loadJyx2MotionBank } from './Jyx2MotionBank';
+import {
+  applyNativeWuxiaMaterials,
+  type NativeShaderUniformRef,
+} from '../pipeline/NativeMaterialSystem';
+import { createCharacterWeaponController } from './WeaponMountManager';
+
+function createSoftContactShadowTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+  grad.addColorStop(0, 'rgba(8, 10, 14, 0.58)');
+  grad.addColorStop(0.55, 'rgba(8, 10, 14, 0.25)');
+  grad.addColorStop(1, 'rgba(8, 10, 14, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+let sharedShadowTex: THREE.CanvasTexture | null = null;
+function getContactShadowTexture(): THREE.CanvasTexture {
+  if (!sharedShadowTex) sharedShadowTex = createSoftContactShadowTexture();
+  return sharedShadowTex;
+}
+
+/**
+ * Loads an animated GLB/FBX character onto the Three.js Native pipeline,
+ * attaching a soft contact shadow, ground selection ring, and hit-flash uniform control.
+ */
+export async function loadNativeCharacter(
+  modelUrl: string,
+  ringColor = 0xf59e0b,
+  opts: { maxAnisotropy?: number; enableOutlines?: boolean; battle?: boolean } = {}
+): Promise<AnimatedCharacterHandle> {
+  const model = jyx2ModelName(modelUrl);
+  const [loaded, bank] = await Promise.all([
+    loadNativeModelAsset(modelUrl),
+    model ? loadJyx2MotionBank() : null,
+  ]);
+  const wrapper = new THREE.Group();
+  const cloned = loaded.root;
+  if (opts.battle && model) bank?.applyBattleTransform(model, cloned);
+
+  const hitFlashRefs: NativeShaderUniformRef[] = [];
+  applyNativeWuxiaMaterials(cloned, {
+    defaultShader: 'character',
+    maxAnisotropy: opts.maxAnisotropy ?? 16,
+    enableOutlines: opts.enableOutlines ?? true,
+    onShaderCreated: (_mat, refs) => {
+      if (refs.uHitFlash) hitFlashRefs.push(refs);
+    },
+  });
+
+  const box = new THREE.Box3().setFromObject(cloned);
+  if (!box.isEmpty() && Number.isFinite(box.min.y) && Math.abs(box.min.y) > 0.08) {
+    cloned.position.y -= box.min.y;
+  }
+  // A heavy contact shadow can swallow small ground-dwelling creatures.
+  const lowProfile = opts.battle && model && !box.isEmpty() && box.max.y - box.min.y < 0.32;
+  const posture = new THREE.Group();
+  posture.name = 'CharacterPosture';
+  posture.add(cloned);
+  wrapper.add(posture);
+
+  // Soft grounded contact shadow
+  const contactShadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.15, 1.15),
+    new THREE.MeshBasicMaterial({
+      map: getContactShadowTexture(),
+      transparent: true,
+      depthWrite: false,
+      opacity: lowProfile ? 0.5 : 0.85,
+    })
+  );
+  contactShadow.rotation.x = -Math.PI / 2;
+  contactShadow.position.y = 0.025;
+  wrapper.add(contactShadow);
+
+  // Optional selection / battle team indicator ring
+  const ringMesh = new THREE.Mesh(
+    new THREE.RingGeometry(0.46, 0.58, 28),
+    new THREE.MeshBasicMaterial({
+      color: ringColor,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.78,
+    })
+  );
+  ringMesh.rotation.x = -Math.PI / 2;
+  ringMesh.position.y = 0.04;
+  ringMesh.visible = false;
+  wrapper.add(ringMesh);
+
+  const motion = createCharacterMotion(cloned, loaded.animations);
+  const { mixer, actions } = motion;
+  const source = model && bank && mixer ? connectJyx2Motions(model, bank, mixer, actions) : null;
+  if (source?.locomotion) motion.play('idle', false, undefined, { fadeDuration: 0 });
+  let turn = 0;
+
+  let flashTimer = 0;
+  let flashDur = 0.25;
+  const weaponController = createCharacterWeaponController(cloned, modelUrl);
+
+  const handle: AnimatedCharacterHandle = {
+    group: wrapper,
+    modelRoot: cloned,
+    ringMesh,
+    contactShadow,
+    mixer,
+    actions,
+    get currentAnim() { return motion.currentAnim; },
+    modelUrl,
+    mountWeapon(weaponCode, weaponOpts) {
+      return weaponController.mountWeapon(weaponCode, {
+        ...weaponOpts,
+        modelUrl: weaponOpts?.modelUrl ?? modelUrl,
+      });
+    },
+    unmountWeapon() {
+      weaponController.unmountWeapon();
+    },
+    getMountedWeaponCode() {
+      return weaponController.getCurrentWeaponCode();
+    },
+    setTimeScale(scale: number) {
+      if (mixer) mixer.timeScale = scale;
+    },
+    triggerHitFlash(colorHex = 0xfff0c0, duration = 0.28) {
+      flashTimer = duration;
+      flashDur = Math.max(0.05, duration);
+      for (const r of hitFlashRefs) {
+        r.uHitFlashColor?.value.setHex(colorHex);
+        if (r.uHitFlash) r.uHitFlash.value = 1.0;
+      }
+    },
+    equipBattleSkill: source?.equip,
+    bindStoryController: source?.controller,
+    play(name, once, cb, options) {
+      if (name === 'die') source?.die();
+      motion.play(name, once, cb, options);
+    },
+    setLocomotion(sprinting, speedRatio, turnAmount) {
+      const clampedRatio = THREE.MathUtils.clamp(speedRatio, 0.25, 2.4);
+      if (source?.locomotion) {
+        const baseRate = sprinting ? 1.42 : 1;
+        motion.play(sprinting ? 'run' : 'walk', false, undefined, {
+          timeScale: baseRate * clampedRatio,
+        });
+        return;
+      }
+      turn = THREE.MathUtils.clamp(turnAmount, -1, 1);
+      motion.play(sprinting ? 'run' : 'walk');
+      const clip = sprinting ? actions.run ?? actions.walk : actions.walk ?? actions.run;
+      const tempo = sprinting && !actions.run ? 1.42 : !sprinting && !actions.walk ? 0.8 : 1;
+      clip?.setEffectiveTimeScale(tempo * clampedRatio);
+    },
+    update(dt: number) {
+      motion.update(dt);
+      // Keep the contact patch, selection ring and gameplay root level.
+      const sprint = motion.currentAnim === 'run';
+      const moving = sprint || motion.currentAnim === 'walk';
+      if (!moving) turn = 0;
+      if (!source?.locomotion) posture.rotation.x = THREE.MathUtils.damp(posture.rotation.x, sprint ? 0.087 : moving ? 0.025 : 0, 14, dt);
+      posture.rotation.z = THREE.MathUtils.damp(posture.rotation.z, -turn * (sprint ? 0.105 : 0.059), 12, dt);
+      if (flashTimer > 0) {
+        flashTimer = Math.max(0, flashTimer - dt);
+        const val = flashTimer / flashDur;
+        for (const r of hitFlashRefs) {
+          if (r.uHitFlash) r.uHitFlash.value = val * 0.85;
+        }
+      }
+    },
+  };
+
+  return handle;
+}

@@ -1,0 +1,12 @@
+# The workbench is Z up, the front of a costume faces -Y.
+# The first part of each name selects the attachment, the rest labels its material.
+units("mm")
+
+# Hanging bi, cinnabar silk cord through a pierced jade disc and a silk skirt.
+pendant_head = revolve([(0,-14),(10,-11),(14,0),(10,11),(0,14)],segs=5) | color(.94,.62,.23)
+pendant_string = cyl(5,50,4) | move(0,-4,-31) | color(.83,.12,.09)
+pendant_bi = revolve([(11,-5),(21,-5),(25,0),(21,6),(11,6),(11,-5)],segs=10) | rot(90,0,0) | move(0,-5,-73) | color(.23,.8,.65)
+pendant_knot = cone(11,5,22,5) | move(0,-5,-102) | color(.8,.11,.08)
+pendant_cap = cyl(11,10,5) | move(0,-5,-115) | color(1,.72,.31)
+pendant_silk = cone(18,9,62,7) | move(0,-5,-150) | color(.85,.16,.11)
+pendant_tail = cone(6,4,55,4) | rot(0,-24,0) | move(14,-6,-144) | color(.63,.06,.085)

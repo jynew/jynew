@@ -1,0 +1,15 @@
+# The workbench is Z up, the front of a costume faces -Y.
+# The first part of each name selects the attachment, the rest labels its material.
+units("mm")
+
+# Tavern counter light. Separate paper, octagonal bands and plum wood lattice.
+lamp_foot = revolve([(0,0),(133,0),(137,18),(117,34),(117,46),(0,46)],segs=8) | color(.335,.125,.075)
+lamp_paper = revolve([(0,42),(96,42),(130,91),(130,251),(96,300),(0,300)],segs=8) | color(1,.615,.23)
+lamp_bottom = cyl(136,13,8) | move(0,0,92) | color(.64,.16,.065)
+lamp_top = cyl(136,13,8) | move(0,0,250) | color(.64,.16,.065)
+lamp_crown = revolve([(0,296),(116,296),(119,314),(80,340),(64,355),(0,355)],segs=8) | color(.35,.12,.065)
+lamp_tip = revolve([(0,350),(32,350),(25,372),(35,394),(0,427)],segs=6) | color(.85,.53,.2)
+lamp_front = cyl(8,154,4) | move(0,-130,171) | color(.63,.16,.055)
+lamp_back = cyl(8,154,4) | move(0,130,171) | color(.63,.16,.055)
+lamp_left = cyl(8,154,4) | move(-130,0,171) | color(.63,.16,.055)
+lamp_right = cyl(8,154,4) | move(130,0,171) | color(.63,.16,.055)

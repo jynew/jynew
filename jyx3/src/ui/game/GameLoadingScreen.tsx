@@ -1,0 +1,372 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { useResolvedAssetUrl } from '../../assets/assetResolver';
+import { resolveImageAssetUrl } from '../../assets/jyx2Assets';
+import type { CoreHookInvoker, LoadingScreenKind } from '../../core/extensions/coreHookTypes';
+import {
+  resolveLoadingScreenState,
+  type ResolvedLoadingScreenState,
+} from '../../core/extensions/loadingScreen';
+import type { ModPackage } from '../../core/schema/modSchema';
+import { Portrait, sampleId } from './Ink';
+import './title.css';
+import './loadingScreen.css';
+
+export interface GameLoadingScreenProps {
+  visible: boolean;
+  mod: ModPackage;
+  kind: LoadingScreenKind;
+  sceneId?: string;
+  sceneName?: string;
+  battleId?: string;
+  battleName?: string;
+  runtime?: Record<string, unknown>;
+  hooks?: CoreHookInvoker | null;
+  transitionKey?: string;
+}
+
+interface LoadingDisplaySnapshot {
+  state: ResolvedLoadingScreenState;
+  bgSrc?: string;
+  logoSrc?: string;
+  modId: string;
+  modName: string;
+  modAuthor?: string;
+  protagonistPortraitId?: string;
+  protagonistName?: string;
+}
+
+type LoadingPhase = 'hidden' | 'visible' | 'exiting';
+
+const EXIT_DURATION_MS = 560;
+
+export const GameLoadingScreen: React.FC<GameLoadingScreenProps> = ({
+  visible,
+  mod,
+  kind,
+  sceneId,
+  sceneName,
+  battleId,
+  battleName,
+  runtime,
+  hooks,
+  transitionKey,
+}) => {
+  const liveState = useMemo(
+    () =>
+      resolveLoadingScreenState({
+        mod,
+        kind,
+        sceneId,
+        sceneName,
+        battleId,
+        battleName,
+        runtime,
+        hooks,
+        seed: transitionKey,
+      }),
+    [mod, kind, sceneId, sceneName, battleId, battleName, runtime, hooks, transitionKey]
+  );
+
+  const asyncBg = useResolvedAssetUrl(liveState.backgroundUrl);
+  const liveBgSrc = asyncBg || resolveImageAssetUrl(liveState.backgroundUrl);
+  const asyncLogo = useResolvedAssetUrl(liveState.logoUrl);
+  const liveLogoSrc = asyncLogo || resolveImageAssetUrl(liveState.logoUrl);
+
+  const protDef = useMemo(
+    () => mod.characters.find((c) => c.id === mod.protagonistId) ?? mod.characters[0],
+    [mod.characters, mod.protagonistId]
+  );
+
+  const [prevVisible, setPrevVisible] = useState(visible);
+  const [prevTransitionKey, setPrevTransitionKey] = useState(transitionKey);
+  const [phase, setPhase] = useState<LoadingPhase>(visible ? 'visible' : 'hidden');
+  const [animCycle, setAnimCycle] = useState(visible ? 1 : 0);
+  const [exitSnapshot, setExitSnapshot] = useState<LoadingDisplaySnapshot | null>(null);
+
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
+    if (visible) {
+      setPhase('visible');
+      setAnimCycle((c) => c + 1);
+      setPrevTransitionKey(transitionKey);
+      setExitSnapshot(null);
+    } else if (phase === 'visible') {
+      setPhase('exiting');
+    }
+  } else if (visible && transitionKey !== prevTransitionKey) {
+    setPrevTransitionKey(transitionKey);
+    setAnimCycle((c) => c + 1);
+  }
+
+  // Keep a frozen copy of the latest visible payload so exit animation never flickers or swaps copy mid-fade.
+  useEffect(() => {
+    if (!visible) return;
+    setExitSnapshot({
+      state: liveState,
+      bgSrc: liveBgSrc,
+      logoSrc: liveLogoSrc,
+      modId: mod.meta.id,
+      modName: mod.meta.name,
+      modAuthor: mod.meta.author,
+      protagonistPortraitId: protDef?.portraitId,
+      protagonistName: protDef?.name,
+    });
+  }, [
+    visible,
+    liveState,
+    liveBgSrc,
+    liveLogoSrc,
+    mod.meta.id,
+    mod.meta.name,
+    mod.meta.author,
+    protDef?.portraitId,
+    protDef?.name,
+  ]);
+
+  useEffect(() => {
+    if (phase !== 'exiting') return;
+    const timer = window.setTimeout(() => {
+      setPhase('hidden');
+      setExitSnapshot(null);
+    }, EXIT_DURATION_MS);
+    return () => window.clearTimeout(timer);
+  }, [phase]);
+
+  const activeDisplay: LoadingDisplaySnapshot =
+    phase === 'exiting' && exitSnapshot
+      ? exitSnapshot
+      : {
+          state: liveState,
+          bgSrc: liveBgSrc,
+          logoSrc: liveLogoSrc,
+          modId: mod.meta.id,
+          modName: mod.meta.name,
+          modAuthor: mod.meta.author,
+          protagonistPortraitId: protDef?.portraitId,
+          protagonistName: protDef?.name,
+        };
+
+  const {
+    state,
+    bgSrc,
+    logoSrc,
+    modId,
+    modName,
+    modAuthor,
+    protagonistPortraitId,
+    protagonistName,
+  } = activeDisplay;
+
+  const [bgFailed, setBgFailed] = useState(false);
+  const [logoFailed, setLogoFailed] = useState(false);
+
+  useEffect(() => {
+    setBgFailed(false);
+  }, [bgSrc]);
+
+  useEffect(() => {
+    setLogoFailed(false);
+  }, [logoSrc]);
+
+  if (phase === 'hidden') return null;
+
+  const isExiting = phase === 'exiting';
+  const showBg = Boolean(bgSrc && !bgFailed);
+  const showLogo = Boolean(logoSrc && !logoFailed);
+  const isContain = state.backgroundFit !== 'cover';
+  const useTitleArt = !state.hasCustomBackground && state.theme === 'poster';
+  const isSample = modId === sampleId;
+  const showDestinationTitle = Boolean(state.title && state.title !== modName);
+
+  return (
+    <div
+      data-game-scope={visible ? 'loading' : undefined}
+      data-layer="110"
+      data-loading-theme={state.theme}
+      data-loading-mode={useTitleArt ? 'title-art' : 'custom'}
+      data-loading-phase={phase}
+      aria-hidden={!visible}
+      style={
+        {
+          '--loading-bg': state.backgroundColor,
+          '--loading-accent': state.accentColor,
+          '--loading-scrim': String(state.overlayOpacity),
+        } as React.CSSProperties
+      }
+      className={`game-curtain game-loading-screen fixed inset-0 z-[60] overflow-hidden ${
+        isExiting ? 'is-exiting pointer-events-none' : 'is-entering pointer-events-auto'
+      }`}
+    >
+      {useTitleArt ? (
+        <div key={animCycle} className="game-loading-stage game-loading-stage-title">
+          {/* Full Main-Menu Key Art (same composition as TitleScreen without any buttons or footer controls) */}
+          <div className="game-loading-title-canvas ink-title ink-paper">
+            {isSample ? (
+              <div className="title-company game-loading-title-art" />
+            ) : showBg ? (
+              <img
+                className="title-cover game-loading-title-art"
+                alt=""
+                src={bgSrc}
+                draggable={false}
+                onError={() => setBgFailed(true)}
+              />
+            ) : protagonistPortraitId ? (
+              <div className="title-solo game-loading-title-art">
+                <Portrait
+                  id={protagonistPortraitId}
+                  name={protagonistName || modName}
+                  large
+                />
+              </div>
+            ) : null}
+
+            {/* Warm golden paper sheen sweeping diagonally on enter */}
+            <div className="game-loading-sheen game-loading-sheen-paper" aria-hidden="true" />
+            {/* Subtle antique-gold top/bottom edge hairlines */}
+            <div className="game-loading-trim-top" aria-hidden="true" />
+            <div className="game-loading-trim-bottom" aria-hidden="true" />
+
+            <div className="title-main game-loading-title-main">
+              <div className="title-type game-loading-title-brand">
+                {showLogo ? (
+                  <img
+                    src={logoSrc}
+                    alt={modName}
+                    draggable={false}
+                    onError={() => setLogoFailed(true)}
+                  />
+                ) : isSample ? (
+                  <div className="title-calligraphy" role="img" aria-label={modName} />
+                ) : (
+                  <h1>{modName}</h1>
+                )}
+                <div className="title-motto">
+                  {isSample ? '借躯追魂　七日破局' : modAuthor || modName}
+                </div>
+              </div>
+
+              {/* Non-interactive ink-on-rice-paper loading indicator occupying the quiet lower-left space */}
+              <div className="game-loading-title-cue">
+                {(showDestinationTitle || state.seal) && (
+                  <div className="game-loading-title-dest">
+                    {state.seal && <span className="ink-seal game-loading-seal">{state.seal}</span>}
+                    {showDestinationTitle && (
+                      <span className="game-loading-title-scene">{state.title}</span>
+                    )}
+                  </div>
+                )}
+                {state.tip && <p className="game-loading-title-tip">{state.tip}</p>}
+                <div className="game-loading-title-status">
+                  <span className="game-loading-dot" aria-hidden="true" />
+                  <span>{state.loadingText}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {!state.hideProgressBar && (
+            <div
+              className={`game-loading-progress ${isExiting ? 'is-complete' : ''}`}
+              aria-hidden="true"
+            >
+              <i />
+            </div>
+          )}
+        </div>
+      ) : (
+        <div key={animCycle} className="game-loading-stage">
+          {/* Solid / gradient base ink veil */}
+          <div className="game-loading-veil" aria-hidden="true" />
+
+          {/* Ambient color-matched blurred aura behind full uncropped custom poster */}
+          {showBg && isContain && (
+            <img
+              src={bgSrc}
+              alt=""
+              draggable={false}
+              aria-hidden="true"
+              className="game-loading-backdrop"
+            />
+          )}
+
+          {/* Full uncropped custom poster (or explicit cover mode if overridden by MOD) */}
+          {showBg && (
+            <div className="game-loading-poster-wrap">
+              <img
+                src={bgSrc}
+                alt=""
+                draggable={false}
+                onError={() => setBgFailed(true)}
+                className={`game-loading-poster ${isContain ? 'fit-contain' : 'fit-cover'}`}
+              />
+            </div>
+          )}
+
+          {/* Refined bottom-weighted scrim so full painting stays bright & clear */}
+          <div className="game-loading-scrim" aria-hidden="true" />
+
+          {/* Diagonal golden brush-light sheen sweep on enter */}
+          <div className="game-loading-sheen" aria-hidden="true" />
+
+          {/* Subtle editorial gold horizon lines */}
+          <div className="game-loading-trim-top" aria-hidden="true" />
+          <div className="game-loading-trim-bottom" aria-hidden="true" />
+
+          {/* Floating warm gold wuxia dust motes */}
+          <div className="game-loading-motes" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+            <i />
+            <i />
+            <i />
+          </div>
+
+          {state.theme === 'cinematic' && (
+            <>
+              <div className="game-loading-bar-top" aria-hidden="true" />
+              <div className="game-loading-bar-bottom" aria-hidden="true" />
+            </>
+          )}
+
+          <div className="game-loading-content">
+            <div className="game-loading-meta">
+              {state.seal && <span className="ink-seal game-loading-seal">{state.seal}</span>}
+              <div className="game-loading-copy">
+                {showLogo && state.theme !== 'minimal' && (
+                  <img
+                    src={logoSrc}
+                    alt={modName}
+                    draggable={false}
+                    onError={() => setLogoFailed(true)}
+                    className="game-loading-logo"
+                  />
+                )}
+                <div className="game-loading-title-row">
+                  {state.title && <h2 className="game-loading-title">{state.title}</h2>}
+                  {state.subtitle && <span className="game-loading-subtitle">{state.subtitle}</span>}
+                </div>
+                {state.tip && <p className="game-loading-tip">{state.tip}</p>}
+              </div>
+            </div>
+
+            <div className="game-loading-status">
+              <span className="game-loading-dot" aria-hidden="true" />
+              <span>{state.loadingText}</span>
+            </div>
+          </div>
+
+          {!state.hideProgressBar && (
+            <div
+              className={`game-loading-progress ${isExiting ? 'is-complete' : ''}`}
+              aria-hidden="true"
+            >
+              <i />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

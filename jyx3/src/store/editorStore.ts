@@ -1,0 +1,2064 @@
+import { create } from 'zustand';
+import { audioEngine, resolveModMusicPrefix } from '../assets/audioEngine';
+import {
+  applyTerrainBrushStroke,
+  createDefaultTerrainEdits,
+  hasAnyTerrainEdits,
+  sampleTerrainHeightDelta,
+  type TerrainBrushMode,
+} from '../core/editor/terrainBrush';
+import { sortScriptKeys } from '../core/editor/scriptWorkspace';
+import { normalizeBattleScenesInMod } from '../core/mod/normalizeBattleScenes';
+import { validateMod, type ModValidationResult } from '../core/mod/validateMod';
+import {
+  DEFAULT_BUILTIN_COLLECTION,
+  DEFAULT_LOCAL_COLLECTION,
+  type BattleDef,
+  type CharacterDef,
+  type EventGraph,
+  type GridCellType,
+  type ItemDef,
+  type ModAssetEntry,
+  type ModPackage,
+  type PropKind,
+  type SceneDef,
+  type SceneNodeOverride,
+  type ShopDef,
+  type SkillDef,
+  type TerrainBounds,
+  type TerrainEditConfig,
+  type TerrainPaintLayerId,
+} from '../core/schema/modSchema';
+import { createBlankMod } from '../data/blankMod';
+import type {
+  EditorBatchTransformItem,
+  EditorWalkablePaintMode,
+  SelectedEditorTarget,
+} from '../engine/core/types';
+import type { LocalProjectBinding } from '../platform/localWorkspace';
+
+export type EditorTab =
+  | 'scene'
+  | 'battlefield'
+  | 'assets'
+  | 'events'
+  | 'data'
+  | 'characters'
+  | 'skills'
+  | 'items'
+  | 'battles'
+  | 'shops'
+  | 'meta';
+
+export type BuiltinDataTableKey = 'characters' | 'skills' | 'items' | 'battles' | 'shops';
+export type DataConfigTableKey = BuiltinDataTableKey | `custom:${string}`;
+
+export function isBuiltinDataTab(tab: EditorTab): tab is BuiltinDataTableKey {
+  return (
+    tab === 'characters' ||
+    tab === 'skills' ||
+    tab === 'items' ||
+    tab === 'battles' ||
+    tab === 'shops'
+  );
+}
+
+export function isDataConfigTab(tab: EditorTab): boolean {
+  return tab === 'data' || isBuiltinDataTab(tab);
+}
+
+export type BattlefieldTargetMode = 'battle' | 'scene';
+
+export type GizmoMode = 'hand' | 'translate' | 'rotate' | 'scale';
+export type GizmoSpace = 'world' | 'local';
+export type GridPaintTool = 'off' | GridCellType;
+export type WalkablePaintTool = EditorWalkablePaintMode;
+
+export function editorTargetKey(target: SelectedEditorTarget): string {
+  return `${target.kind}:${target.id}`;
+}
+
+function dedupeTargets(targets: SelectedEditorTarget[]): SelectedEditorTarget[] {
+  const seen = new Set<string>();
+  const out: SelectedEditorTarget[] = [];
+  for (const t of targets) {
+    const k = editorTargetKey(t);
+    if (!seen.has(k)) {
+      seen.add(k);
+      out.push(t);
+    }
+  }
+  return out;
+}
+
+export type EditorPlacementTool =
+  | { kind: 'prop'; propKind: PropKind; gltfUrl?: string; name?: string }
+  | {
+      kind: 'npc';
+      characterId: string;
+      entityKind?: 'npc' | 'bed' | 'object';
+      eventId?: string;
+      gltfUrl?: string;
+    }
+  | { kind: 'chest'; name?: string; silver?: number; gltfUrl?: string }
+  | { kind: 'portal'; targetSceneId: string }
+  | { kind: 'trigger'; eventId: string }
+  | { kind: 'spawn' };
+
+interface EditorStoreState {
+  mod: ModPackage;
+  activeProject: LocalProjectBinding | null;
+  lastSavedAt: string | null;
+  lastReloadedAt: string | null;
+  history: ModPackage[];
+  future: ModPackage[];
+  transformDragStartMod: ModPackage | null;
+  dirty: boolean;
+  validation: ModValidationResult;
+
+  activeTab: EditorTab;
+  selectedSceneId: string;
+  selectedTarget: SelectedEditorTarget | null;
+  selectedTargets: SelectedEditorTarget[];
+  gizmoMode: GizmoMode;
+  gizmoSpace: GizmoSpace;
+  paintTool: GridPaintTool;
+  walkablePaintTool: WalkablePaintTool;
+  walkableBrushRadius: number;
+  showWalkableOverlay: boolean;
+  showColliders: boolean;
+  terrainBrushMode: TerrainBrushMode;
+  terrainBrushRadius: number;
+  terrainBrushStrength: number;
+  terrainBrushLayer: TerrainPaintLayerId;
+  terrainFlattenTarget: number | null;
+  placementTool: EditorPlacementTool | null;
+  continuousPlace: boolean;
+
+  selectedEventId: string;
+  selectedNodeId: string | null;
+  eventViewMode: 'graph' | 'json';
+  selectedLuaScriptKey: string;
+
+  selectedCharacterId: string;
+  selectedSkillId: string;
+  selectedItemId: string;
+  selectedBattleId: string;
+  selectedShopId: string;
+  activeDataTable: DataConfigTableKey;
+  selectedCustomRowId: string;
+  battlefieldTargetMode: BattlefieldTargetMode;
+
+  loadModIntoEditor: (mod: ModPackage) => void;
+  loadProjectIntoEditor: (mod: ModPackage, binding: LocalProjectBinding | null) => void;
+  setActiveProjectBinding: (binding: LocalProjectBinding | null) => void;
+  resetToSampleMod: () => void;
+  mutateMod: (
+    updater: (draft: ModPackage) => void,
+    recordHistory?: boolean,
+    coalesceKey?: string
+  ) => void;
+  applyModReplacement: (
+    nextMod: ModPackage,
+    recordHistory?: boolean,
+    focus?: { sceneId?: string; eventId?: string }
+  ) => void;
+  undo: () => boolean;
+  redo: () => boolean;
+  markSaved: () => void;
+  markReloaded: () => void;
+
+  setActiveTab: (tab: EditorTab) => void;
+  setSelectedSceneId: (sceneId: string) => void;
+  setSelectedTarget: (target: SelectedEditorTarget | null) => void;
+  setSelectedTargets: (targets: SelectedEditorTarget[]) => void;
+  toggleSelectedTarget: (target: SelectedEditorTarget) => void;
+  addSelectedTargets: (targets: SelectedEditorTarget[]) => void;
+  clearSelection: () => void;
+  setGizmoMode: (mode: GizmoMode) => void;
+  setGizmoSpace: (space: GizmoSpace) => void;
+  setPaintTool: (tool: GridPaintTool) => void;
+  setWalkablePaintTool: (tool: WalkablePaintTool) => void;
+  setWalkableBrushRadius: (radius: number) => void;
+  setShowWalkableOverlay: (show: boolean) => void;
+  setShowColliders: (show: boolean) => void;
+  setTerrainBrushMode: (mode: TerrainBrushMode) => void;
+  setTerrainBrushRadius: (radius: number) => void;
+  setTerrainBrushStrength: (strength: number) => void;
+  setTerrainBrushLayer: (layer: TerrainPaintLayerId) => void;
+  setPlacementTool: (tool: EditorPlacementTool | null) => void;
+  setPlacePropKind: (kind: PropKind | null) => void;
+  setContinuousPlace: (enabled: boolean) => void;
+
+  setSelectedEventId: (id: string) => void;
+  setSelectedNodeId: (id: string | null) => void;
+  setEventViewMode: (mode: 'graph' | 'json') => void;
+  setSelectedLuaScriptKey: (key: string) => void;
+
+  setSelectedCharacterId: (id: string) => void;
+  setSelectedSkillId: (id: string) => void;
+  setSelectedItemId: (id: string) => void;
+  setSelectedBattleId: (id: string) => void;
+  setSelectedShopId: (id: string) => void;
+  setActiveDataTable: (tableKey: DataConfigTableKey) => void;
+  setSelectedCustomRowId: (rowId: string) => void;
+  setBattlefieldTargetMode: (mode: BattlefieldTargetMode) => void;
+
+  beginTransformDrag: () => void;
+  endTransformDrag: () => void;
+  updateEntityTransform: (
+    target: SelectedEditorTarget,
+    position: { x: number; y: number; z: number },
+    rotation: { x: number; y: number; z: number },
+    scale: { x: number; y: number; z: number },
+    recordHistory?: boolean
+  ) => void;
+  updateMultiEntityTransforms: (
+    items: EditorBatchTransformItem[],
+    recordHistory?: boolean
+  ) => void;
+  nudgeSelectedEntities: (
+    delta: { x: number; y: number; z: number },
+    sceneNodeCurrentMap?: Record<
+      string,
+      {
+        position: { x: number; y: number; z: number };
+        nextPosition?: { x: number; y: number; z: number };
+        rotation: { x: number; y: number; z: number };
+        scale: { x: number; y: number; z: number };
+      }
+    >
+  ) => void;
+  duplicateSelectedEntity: (
+    sceneNodeWorldPos?: { x: number; y: number; z: number } | Record<string, { x: number; y: number; z: number }>
+  ) => void;
+  deleteSelectedEntity: () => void;
+  renameEntity: (target: SelectedEditorTarget, nextName: string) => void;
+  paintWalkableAt: (
+    pos: { x: number; y: number; z: number },
+    overrideMode?: 'walkable' | 'blocked' | 'erase',
+    overrideRadius?: number
+  ) => void;
+  clearWalkableEdits: () => void;
+  setWalkableAutoObstacles: (enabled: boolean) => void;
+  paintTerrainAt: (
+    pos: { x: number; y: number; z: number },
+    phase: 'start' | 'move',
+    terrainBounds?: TerrainBounds | null,
+    opts?: {
+      mode?: Exclude<TerrainBrushMode, 'off'>;
+      radius?: number;
+      strength?: number;
+      layer?: TerrainPaintLayerId;
+    }
+  ) => TerrainEditConfig | null;
+  setTerrainTileRepeat: (repeat: number) => void;
+  clearTerrainHeightEdits: () => void;
+  clearTerrainPaintEdits: () => void;
+  clearAllTerrainEdits: () => void;
+  createNewScene: () => void;
+  createNewBattleScene: () => string;
+  promoteBattleArenaToScene: (battleId: string) => string | null;
+  extractBattleScenesFromBattles: () => number;
+  duplicateScene: (sceneId: string) => void;
+  deleteScene: (sceneId: string) => void;
+  placeEntityAt: (pos: { x: number; y: number; z: number }, rotY?: number) => void;
+  addPropAt: (
+    kind: PropKind,
+    pos: { x: number; y: number; z: number },
+    gltfUrl?: string,
+    name?: string,
+    rotY?: number
+  ) => void;
+  addNpcToScene: (
+    characterId: string,
+    pos: { x: number; y: number; z: number },
+    opts?: { entityKind?: 'npc' | 'bed' | 'object'; eventId?: string; gltfUrl?: string; rotY?: number }
+  ) => void;
+  addChestToScene: (
+    pos: { x: number; y: number; z: number },
+    opts?: { name?: string; silver?: number; gltfUrl?: string; rotY?: number }
+  ) => void;
+  addPortalToScene: (targetSceneId: string, pos: { x: number; y: number; z: number }) => void;
+  addTriggerToScene: (eventId: string, pos: { x: number; y: number; z: number }) => void;
+  createQuickDialogueEventForNpc: (npcId: string) => string | null;
+  createQuickLuaScriptForNpc: (npcId: string) => string | null;
+  paintBattleCell: (col: number, row: number) => void;
+  paintBattleGridCell: (
+    target: { kind: 'scene'; sceneId: string } | { kind: 'battle'; battleId: string },
+    col: number,
+    row: number
+  ) => void;
+  registerModelAssets: (entries: ModAssetEntry[]) => void;
+  updateModAsset: (
+    relPath: string,
+    patch: Partial<
+      Pick<ModAssetEntry, 'name' | 'category' | 'collection' | 'tags' | 'description' | 'sizeBytes'>
+    >
+  ) => void;
+  removeModelAsset: (relPath: string, opts?: { ignoreOnDisk?: boolean }) => void;
+  addAssetCollection: (name: string) => void;
+  renameAssetCollection: (oldName: string, newName: string) => void;
+  deleteAssetCollection: (name: string) => void;
+  setBuiltinAssetCollection: (assetKey: string, collection: string) => void;
+  updateSceneNodeOverride: (nodePath: string, patch: Partial<SceneNodeOverride>) => void;
+  resetSceneNodeOverride: (nodePath: string) => void;
+  detachBakedEntity: (kind: 'npc' | 'chest', id: string) => void;
+}
+
+function deepClone<T>(val: T): T {
+  return JSON.parse(JSON.stringify(val)) as T;
+}
+
+function makeEntityId(prefix: string): string {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+}
+
+function initialIds(mod: ModPackage) {
+  const scriptKeys = sortScriptKeys(Object.keys(mod.scripts ?? {}));
+  return {
+    selectedSceneId: mod.startSceneId || mod.scenes[0]?.id || '',
+    selectedEventId: mod.events[0]?.id || '',
+    selectedLuaScriptKey: scriptKeys[0] || '',
+    selectedCharacterId: mod.characters[0]?.id || '',
+    selectedSkillId: mod.skills[0]?.id || '',
+    selectedItemId: mod.items[0]?.id || '',
+    selectedBattleId: mod.battles[0]?.id || '',
+    selectedShopId: mod.shops[0]?.id || '',
+  };
+}
+
+const MAX_UNDO_HISTORY = 100;
+const COALESCE_WINDOW_MS = 650;
+
+function clampSelectionsAfterHistoryStep(
+  mod: ModPackage,
+  s: Pick<
+    EditorStoreState,
+    | 'selectedSceneId'
+    | 'selectedEventId'
+    | 'selectedLuaScriptKey'
+    | 'selectedCharacterId'
+    | 'selectedSkillId'
+    | 'selectedItemId'
+    | 'selectedBattleId'
+    | 'selectedShopId'
+    | 'selectedTargets'
+  >
+) {
+  const selectedSceneId = mod.scenes.some((x) => x.id === s.selectedSceneId)
+    ? s.selectedSceneId
+    : mod.startSceneId || mod.scenes[0]?.id || '';
+  const activeScene = mod.scenes.find((x) => x.id === selectedSceneId);
+  const validTargets = activeScene
+    ? s.selectedTargets.filter((t) => {
+        if (t.kind === 'spawn' || t.kind === 'sceneNode') return true;
+        if (t.kind === 'prop') return activeScene.props.some((p) => p.id === t.id);
+        if (t.kind === 'npc') return activeScene.npcs.some((n) => n.id === t.id);
+        if (t.kind === 'chest') return activeScene.chests.some((c) => c.id === t.id);
+        if (t.kind === 'portal') return activeScene.portals.some((p) => p.id === t.id);
+        if (t.kind === 'trigger') return activeScene.triggers.some((tr) => tr.id === t.id);
+        return false;
+      })
+    : [];
+  const scriptKeys = sortScriptKeys(Object.keys(mod.scripts ?? {}));
+  const selectedLuaScriptKey =
+    s.selectedLuaScriptKey &&
+    mod.scripts &&
+    Object.prototype.hasOwnProperty.call(mod.scripts, s.selectedLuaScriptKey)
+      ? s.selectedLuaScriptKey
+      : scriptKeys[0] || '';
+  return {
+    selectedSceneId,
+    selectedTarget: validTargets.length > 0 ? validTargets[validTargets.length - 1] : null,
+    selectedTargets: validTargets,
+    selectedEventId: mod.events.some((x) => x.id === s.selectedEventId)
+      ? s.selectedEventId
+      : mod.events[0]?.id || '',
+    selectedLuaScriptKey,
+    selectedCharacterId: mod.characters.some((x) => x.id === s.selectedCharacterId)
+      ? s.selectedCharacterId
+      : mod.characters[0]?.id || '',
+    selectedSkillId: mod.skills.some((x) => x.id === s.selectedSkillId)
+      ? s.selectedSkillId
+      : mod.skills[0]?.id || '',
+    selectedItemId: mod.items.some((x) => x.id === s.selectedItemId)
+      ? s.selectedItemId
+      : mod.items[0]?.id || '',
+    selectedBattleId: mod.battles.some((x) => x.id === s.selectedBattleId)
+      ? s.selectedBattleId
+      : mod.battles[0]?.id || '',
+    selectedShopId: mod.shops.some((x) => x.id === s.selectedShopId)
+      ? s.selectedShopId
+      : mod.shops[0]?.id || '',
+  };
+}
+
+export const useEditorStore = create<EditorStoreState>((set, get) => {
+  const initMod = createBlankMod();
+  let lastCoalesceKey: string | null = null;
+  let lastCoalesceAt = 0;
+  return {
+    mod: initMod,
+    activeProject: null,
+    lastSavedAt: null,
+    lastReloadedAt: null,
+    history: [],
+    future: [],
+    transformDragStartMod: null,
+    dirty: false,
+    validation: validateMod(initMod),
+
+    activeTab: 'scene',
+    activeDataTable: 'characters',
+    selectedCustomRowId: '',
+    ...initialIds(initMod),
+    selectedTarget: null,
+    selectedTargets: [],
+    gizmoMode: 'translate',
+    gizmoSpace: 'world',
+    paintTool: 'off',
+    walkablePaintTool: 'off',
+    walkableBrushRadius: 1.2,
+    showWalkableOverlay: false,
+    showColliders: false,
+    terrainBrushMode: 'off',
+    terrainBrushRadius: 4.0,
+    terrainBrushStrength: 0.55,
+    terrainBrushLayer: 'dirt',
+    terrainFlattenTarget: null,
+    placementTool: null,
+    continuousPlace: false,
+
+    selectedNodeId: null,
+    eventViewMode: 'graph',
+    battlefieldTargetMode: 'battle',
+
+    loadModIntoEditor: (mod) => {
+      get().loadProjectIntoEditor(mod, null);
+    },
+
+    loadProjectIntoEditor: (mod, binding) => {
+      const cloned = deepClone(mod);
+      normalizeBattleScenesInMod(cloned);
+      audioEngine.setMusicPrefix(resolveModMusicPrefix(cloned));
+      lastCoalesceKey = null;
+      lastCoalesceAt = 0;
+      set({
+        mod: cloned,
+        activeProject: binding,
+        lastSavedAt: null,
+        lastReloadedAt: null,
+        history: [],
+        future: [],
+        transformDragStartMod: null,
+        dirty: false,
+        validation: validateMod(cloned),
+        selectedTarget: null,
+        selectedTargets: [],
+        selectedNodeId: null,
+        placementTool: null,
+        paintTool: 'off',
+        walkablePaintTool: 'off',
+        terrainBrushMode: 'off',
+        terrainFlattenTarget: null,
+        ...initialIds(cloned),
+      });
+    },
+
+    setActiveProjectBinding: (activeProject) => set({ activeProject }),
+
+    resetToSampleMod: () => {
+      get().loadProjectIntoEditor(createBlankMod(), null);
+    },
+
+    mutateMod: (updater, recordHistory = true, coalesceKey) => {
+      const prev = get().mod;
+      const prevJson = JSON.stringify(prev);
+      const next = JSON.parse(prevJson) as ModPackage;
+      updater(next);
+      const nextJson = JSON.stringify(next);
+      if (nextJson === prevJson) return;
+      const validation = validateMod(next);
+      const now = Date.now();
+      const canCoalesce = Boolean(
+        recordHistory &&
+          coalesceKey &&
+          coalesceKey === lastCoalesceKey &&
+          now - lastCoalesceAt < COALESCE_WINDOW_MS &&
+          get().history.length > 0
+      );
+      if (recordHistory) {
+        lastCoalesceKey = coalesceKey ?? null;
+        lastCoalesceAt = now;
+      }
+      set((s) => ({
+        mod: next,
+        dirty: true,
+        validation,
+        history:
+          recordHistory && !canCoalesce
+            ? [...s.history.slice(-(MAX_UNDO_HISTORY - 1)), prev]
+            : s.history,
+        future: recordHistory ? [] : s.future,
+      }));
+    },
+
+    applyModReplacement: (nextMod, recordHistory = true, focus) => {
+      const prev = get().mod;
+      const cloned = deepClone(nextMod);
+      normalizeBattleScenesInMod(cloned);
+      const validation = validateMod(cloned);
+      lastCoalesceKey = null;
+      lastCoalesceAt = 0;
+      set((s) => {
+        const nextSceneId =
+          focus?.sceneId && cloned.scenes.some((sc) => sc.id === focus.sceneId)
+            ? focus.sceneId
+            : cloned.scenes.some((sc) => sc.id === s.selectedSceneId)
+              ? s.selectedSceneId
+              : cloned.startSceneId || cloned.scenes[0]?.id || '';
+        const nextEventId =
+          focus?.eventId && cloned.events.some((ev) => ev.id === focus.eventId)
+            ? focus.eventId
+            : cloned.events.some((ev) => ev.id === s.selectedEventId)
+              ? s.selectedEventId
+              : cloned.events[0]?.id || '';
+        const nextScriptKeys = sortScriptKeys(Object.keys(cloned.scripts ?? {}));
+        const nextLuaKey =
+          s.selectedLuaScriptKey &&
+          cloned.scripts &&
+          Object.prototype.hasOwnProperty.call(cloned.scripts, s.selectedLuaScriptKey)
+            ? s.selectedLuaScriptKey
+            : nextScriptKeys[0] || '';
+        return {
+          mod: cloned,
+          dirty: recordHistory ? true : false,
+          validation,
+          history: recordHistory
+            ? [...s.history.slice(-(MAX_UNDO_HISTORY - 1)), prev]
+            : s.history,
+          future: recordHistory ? [] : s.future,
+          selectedSceneId: nextSceneId,
+          selectedEventId: nextEventId,
+          selectedLuaScriptKey: nextLuaKey,
+          selectedTarget: null,
+          selectedTargets: [],
+          selectedNodeId: null,
+        };
+      });
+    },
+
+    undo: () => {
+      const s = get();
+      if (s.history.length === 0) return false;
+      const previous = s.history[s.history.length - 1];
+      lastCoalesceKey = null;
+      lastCoalesceAt = 0;
+      set({
+        mod: previous,
+        history: s.history.slice(0, -1),
+        future: [s.mod, ...s.future.slice(0, MAX_UNDO_HISTORY - 1)],
+        validation: validateMod(previous),
+        dirty: true,
+        ...clampSelectionsAfterHistoryStep(previous, s),
+      });
+      return true;
+    },
+
+    redo: () => {
+      const s = get();
+      if (s.future.length === 0) return false;
+      const next = s.future[0];
+      lastCoalesceKey = null;
+      lastCoalesceAt = 0;
+      set({
+        mod: next,
+        history: [...s.history.slice(-(MAX_UNDO_HISTORY - 1)), s.mod],
+        future: s.future.slice(1),
+        validation: validateMod(next),
+        dirty: true,
+        ...clampSelectionsAfterHistoryStep(next, s),
+      });
+      return true;
+    },
+
+    markSaved: () => set({ dirty: false, lastSavedAt: new Date().toISOString() }),
+    markReloaded: () => set({ dirty: false, lastReloadedAt: new Date().toISOString() }),
+
+    setActiveTab: (activeTab) =>
+      set((s) => ({
+        activeTab,
+        activeDataTable: isBuiltinDataTab(activeTab) ? activeTab : s.activeDataTable,
+      })),
+    setActiveDataTable: (activeDataTable) =>
+      set((s) => {
+        if (activeDataTable.startsWith('custom:')) {
+          const tableId = activeDataTable.slice('custom:'.length);
+          const tbl = (s.mod.customTables ?? []).find((t) => t.id === tableId);
+          return {
+            activeDataTable,
+            selectedCustomRowId: tbl?.rows[0]?.id ?? '',
+          };
+        }
+        return { activeDataTable };
+      }),
+    setSelectedCustomRowId: (selectedCustomRowId) => set({ selectedCustomRowId }),
+    setSelectedSceneId: (selectedSceneId) =>
+      set({
+        selectedSceneId,
+        selectedTarget: null,
+        selectedTargets: [],
+        terrainFlattenTarget: null,
+      }),
+    setSelectedTarget: (selectedTarget) =>
+      set({
+        selectedTarget,
+        selectedTargets: selectedTarget ? [selectedTarget] : [],
+      }),
+    setSelectedTargets: (targets) => {
+      const uniq = dedupeTargets(targets);
+      set({
+        selectedTargets: uniq,
+        selectedTarget: uniq.length > 0 ? uniq[uniq.length - 1] : null,
+      });
+    },
+    toggleSelectedTarget: (target) => {
+      const cur = get().selectedTargets;
+      const key = editorTargetKey(target);
+      const exists = cur.some((t) => editorTargetKey(t) === key);
+      const next = exists
+        ? cur.filter((t) => editorTargetKey(t) !== key)
+        : [...cur, target];
+      set({
+        selectedTargets: next,
+        selectedTarget: next.length > 0 ? next[next.length - 1] : null,
+      });
+    },
+    addSelectedTargets: (targets) => {
+      const merged = dedupeTargets([...get().selectedTargets, ...targets]);
+      set({
+        selectedTargets: merged,
+        selectedTarget: merged.length > 0 ? merged[merged.length - 1] : null,
+      });
+    },
+    clearSelection: () => set({ selectedTarget: null, selectedTargets: [] }),
+    setGizmoMode: (gizmoMode) => set({ gizmoMode }),
+    setGizmoSpace: (gizmoSpace) => set({ gizmoSpace }),
+    setPaintTool: (paintTool) =>
+      set({
+        paintTool,
+        walkablePaintTool: paintTool !== 'off' ? 'off' : get().walkablePaintTool,
+        terrainBrushMode: paintTool !== 'off' ? 'off' : get().terrainBrushMode,
+        placementTool: paintTool !== 'off' ? null : get().placementTool,
+      }),
+    setWalkablePaintTool: (walkablePaintTool) =>
+      set((s) => ({
+        walkablePaintTool,
+        paintTool: walkablePaintTool !== 'off' ? 'off' : s.paintTool,
+        terrainBrushMode: walkablePaintTool !== 'off' ? 'off' : s.terrainBrushMode,
+        placementTool: walkablePaintTool !== 'off' ? null : s.placementTool,
+        showWalkableOverlay: walkablePaintTool !== 'off' ? true : s.showWalkableOverlay,
+        showColliders: walkablePaintTool !== 'off' ? true : s.showColliders,
+      })),
+    setWalkableBrushRadius: (walkableBrushRadius) =>
+      set({ walkableBrushRadius: Math.max(0.5, Math.min(8, walkableBrushRadius)) }),
+    setShowWalkableOverlay: (showWalkableOverlay) => set({ showWalkableOverlay }),
+    setShowColliders: (showColliders) => set({ showColliders }),
+    setTerrainBrushMode: (terrainBrushMode) =>
+      set((s) => ({
+        terrainBrushMode,
+        terrainFlattenTarget: null,
+        paintTool: terrainBrushMode !== 'off' ? 'off' : s.paintTool,
+        walkablePaintTool: terrainBrushMode !== 'off' ? 'off' : s.walkablePaintTool,
+        placementTool: terrainBrushMode !== 'off' ? null : s.placementTool,
+      })),
+    setTerrainBrushRadius: (terrainBrushRadius) =>
+      set({ terrainBrushRadius: Math.max(0.8, Math.min(18, terrainBrushRadius)) }),
+    setTerrainBrushStrength: (terrainBrushStrength) =>
+      set({ terrainBrushStrength: Math.max(0.1, Math.min(1.0, terrainBrushStrength)) }),
+    setTerrainBrushLayer: (terrainBrushLayer) => set({ terrainBrushLayer }),
+    setPlacementTool: (placementTool) =>
+      set({
+        placementTool,
+        paintTool: placementTool ? 'off' : get().paintTool,
+        walkablePaintTool: placementTool ? 'off' : get().walkablePaintTool,
+        terrainBrushMode: placementTool ? 'off' : get().terrainBrushMode,
+      }),
+    setPlacePropKind: (kind) =>
+      get().setPlacementTool(kind ? { kind: 'prop', propKind: kind } : null),
+    setContinuousPlace: (continuousPlace) => set({ continuousPlace }),
+
+    setSelectedEventId: (selectedEventId) =>
+      set({ selectedEventId, selectedNodeId: null }),
+    setSelectedNodeId: (selectedNodeId) => set({ selectedNodeId }),
+    setEventViewMode: (eventViewMode) => set({ eventViewMode }),
+    setSelectedLuaScriptKey: (selectedLuaScriptKey) => set({ selectedLuaScriptKey }),
+
+    setSelectedCharacterId: (selectedCharacterId) => set({ selectedCharacterId }),
+    setSelectedSkillId: (selectedSkillId) => set({ selectedSkillId }),
+    setSelectedItemId: (selectedItemId) => set({ selectedItemId }),
+    setSelectedBattleId: (selectedBattleId) => set({ selectedBattleId }),
+    setSelectedShopId: (selectedShopId) => set({ selectedShopId }),
+    setBattlefieldTargetMode: (battlefieldTargetMode) => set({ battlefieldTargetMode }),
+
+    beginTransformDrag: () => {
+      lastCoalesceKey = null;
+      lastCoalesceAt = 0;
+      set({ transformDragStartMod: deepClone(get().mod) });
+    },
+
+    endTransformDrag: () => {
+      const { transformDragStartMod, mod, history } = get();
+      if (!transformDragStartMod) {
+        set({ terrainFlattenTarget: null });
+        return;
+      }
+      const before = JSON.stringify(transformDragStartMod);
+      const after = JSON.stringify(mod);
+      lastCoalesceKey = null;
+      lastCoalesceAt = 0;
+      if (before !== after) {
+        set({
+          history: [...history.slice(-(MAX_UNDO_HISTORY - 1)), transformDragStartMod],
+          future: [],
+          transformDragStartMod: null,
+          terrainFlattenTarget: null,
+        });
+      } else {
+        set({ transformDragStartMod: null, terrainFlattenTarget: null });
+      }
+    },
+
+    updateEntityTransform: (target, position, rotation, scale, recordHistory = false) => {
+      get().updateMultiEntityTransforms([{ target, position, rotation, scale }], recordHistory);
+    },
+
+    updateMultiEntityTransforms: (items, recordHistory = false) => {
+      if (!items || items.length === 0) return;
+      const sceneId = get().selectedSceneId;
+      get().mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        if (!scene) return;
+        for (const { target, position, rotation, scale } of items) {
+          if (target.kind === 'prop') {
+            const item = scene.props.find((p) => p.id === target.id);
+            if (item) {
+              item.position = position;
+              item.rotation = rotation;
+              item.scale = scale;
+            }
+          } else if (target.kind === 'npc') {
+            const item = scene.npcs.find((n) => n.id === target.id);
+            if (item) {
+              if (item.embeddedInScene && !item.bakedOrigin) {
+                item.bakedOrigin = {
+                  x: item.position.x,
+                  y: item.position.y,
+                  z: item.position.z,
+                  rotY: item.rotY,
+                };
+              }
+              item.position = position;
+              item.rotY = rotation.y;
+              item.scale = scale;
+            }
+          } else if (target.kind === 'chest') {
+            const item = scene.chests.find((c) => c.id === target.id);
+            if (item) {
+              if (item.embeddedInScene && !item.bakedOrigin) {
+                item.bakedOrigin = {
+                  x: item.position.x,
+                  y: item.position.y,
+                  z: item.position.z,
+                  rotY: item.rotY,
+                };
+              }
+              item.position = position;
+              item.rotY = rotation.y;
+              item.scale = scale;
+            }
+          } else if (target.kind === 'portal') {
+            const item = scene.portals.find((p) => p.id === target.id);
+            if (item) item.position = position;
+          } else if (target.kind === 'trigger') {
+            const item = scene.triggers.find((t) => t.id === target.id);
+            if (item) item.position = position;
+          } else if (target.kind === 'spawn') {
+            scene.spawnPoint = {
+              x: position.x,
+              y: position.y,
+              z: position.z,
+              rotY: rotation.y,
+            };
+          } else if (target.kind === 'sceneNode') {
+            scene.sceneNodeOverrides = scene.sceneNodeOverrides ?? {};
+            const prev = scene.sceneNodeOverrides[target.id] ?? {};
+            scene.sceneNodeOverrides[target.id] = {
+              ...prev,
+              position,
+              rotation,
+              scale,
+            };
+          }
+        }
+      }, recordHistory);
+    },
+
+    nudgeSelectedEntities: (delta, sceneNodeCurrentMap) => {
+      const { selectedTargets, selectedTarget, selectedSceneId, mutateMod } = get();
+      const targets =
+        selectedTargets.length > 0 ? selectedTargets : selectedTarget ? [selectedTarget] : [];
+      if (targets.length === 0) return;
+      const r2 = (n: number) => Number(n.toFixed(2));
+      mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === selectedSceneId);
+        if (!scene) return;
+        for (const t of targets) {
+          if (t.kind === 'prop') {
+            const x = scene.props.find((p) => p.id === t.id);
+            if (x) {
+              x.position = { x: r2(x.position.x + delta.x), y: r2(x.position.y + delta.y), z: r2(x.position.z + delta.z) };
+            }
+          } else if (t.kind === 'npc') {
+            const x = scene.npcs.find((n) => n.id === t.id);
+            if (x) {
+              if (x.embeddedInScene && !x.bakedOrigin) {
+                x.bakedOrigin = { x: x.position.x, y: x.position.y, z: x.position.z, rotY: x.rotY };
+              }
+              x.position = { x: r2(x.position.x + delta.x), y: r2(x.position.y + delta.y), z: r2(x.position.z + delta.z) };
+            }
+          } else if (t.kind === 'chest') {
+            const x = scene.chests.find((c) => c.id === t.id);
+            if (x) {
+              if (x.embeddedInScene && !x.bakedOrigin) {
+                x.bakedOrigin = { x: x.position.x, y: x.position.y, z: x.position.z, rotY: x.rotY };
+              }
+              x.position = { x: r2(x.position.x + delta.x), y: r2(x.position.y + delta.y), z: r2(x.position.z + delta.z) };
+            }
+          } else if (t.kind === 'portal') {
+            const x = scene.portals.find((p) => p.id === t.id);
+            if (x) {
+              x.position = { x: r2(x.position.x + delta.x), y: r2(x.position.y + delta.y), z: r2(x.position.z + delta.z) };
+            }
+          } else if (t.kind === 'trigger') {
+            const x = scene.triggers.find((tr) => tr.id === t.id);
+            if (x) {
+              x.position = { x: r2(x.position.x + delta.x), y: r2(x.position.y + delta.y), z: r2(x.position.z + delta.z) };
+            }
+          } else if (t.kind === 'spawn') {
+            scene.spawnPoint = {
+              ...scene.spawnPoint,
+              x: r2(scene.spawnPoint.x + delta.x),
+              y: r2(scene.spawnPoint.y + delta.y),
+              z: r2(scene.spawnPoint.z + delta.z),
+            };
+          } else if (t.kind === 'sceneNode') {
+            scene.sceneNodeOverrides = scene.sceneNodeOverrides ?? {};
+            const cur = sceneNodeCurrentMap?.[t.id];
+            const prev = scene.sceneNodeOverrides[t.id] ?? {};
+            const basePos = prev.position ?? cur?.position ?? { x: 0, y: 0, z: 0 };
+            const nextPos = cur?.nextPosition
+              ? { x: r2(cur.nextPosition.x), y: r2(cur.nextPosition.y), z: r2(cur.nextPosition.z) }
+              : { x: r2(basePos.x + delta.x), y: r2(basePos.y + delta.y), z: r2(basePos.z + delta.z) };
+            scene.sceneNodeOverrides[t.id] = {
+              ...prev,
+              position: nextPos,
+              rotation: prev.rotation ?? cur?.rotation,
+              scale: prev.scale ?? cur?.scale,
+            };
+          }
+        }
+      });
+    },
+
+    duplicateSelectedEntity: (sceneNodeWorldPos) => {
+      const { selectedTargets, selectedTarget, selectedSceneId, mutateMod } = get();
+      const targets = (
+        selectedTargets.length > 0 ? selectedTargets : selectedTarget ? [selectedTarget] : []
+      ).filter((t) => t.kind !== 'spawn');
+      if (targets.length === 0) return;
+
+      const isSinglePos =
+        sceneNodeWorldPos &&
+        typeof (sceneNodeWorldPos as { x?: unknown }).x === 'number';
+      const created: SelectedEditorTarget[] = [];
+
+      mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === selectedSceneId);
+        if (!scene) return;
+        const offset = (pos: { x: number; y: number; z: number }) => ({
+          x: Number((pos.x + 1.5).toFixed(2)),
+          y: pos.y,
+          z: Number((pos.z + 1.5).toFixed(2)),
+        });
+
+        for (const t of targets) {
+          if (t.kind === 'sceneNode') {
+            if (!scene.sceneGltfUrl) continue;
+            const nodePath = t.id;
+            const rawSeg = (nodePath.split('/').pop() || '物体').replace(/#\d+$/, '');
+            const pos = isSinglePos
+              ? (sceneNodeWorldPos as { x: number; y: number; z: number })
+              : ((sceneNodeWorldPos as Record<string, { x: number; y: number; z: number }> | undefined)?.[
+                  nodePath
+                ] ?? {
+                  x: scene.spawnPoint.x,
+                  y: scene.spawnPoint.y,
+                  z: scene.spawnPoint.z,
+                });
+            const newId = makeEntityId('prop');
+            scene.props.push({
+              id: newId,
+              name: `${rawSeg} (复制)`,
+              kind: 'rock',
+              gltfUrl: `${scene.sceneGltfUrl}#node=${encodeURIComponent(nodePath)}`,
+              position: {
+                x: Number((pos.x + 1.5).toFixed(2)),
+                y: Number(pos.y.toFixed(2)),
+                z: Number((pos.z + 1.5).toFixed(2)),
+              },
+              rotation: { x: 0, y: 0, z: 0 },
+              scale: { x: 1, y: 1, z: 1 },
+            });
+            created.push({ kind: 'prop', id: newId });
+          } else if (t.kind === 'prop') {
+            const src = scene.props.find((p) => p.id === t.id);
+            if (!src) continue;
+            const newId = makeEntityId('prop');
+            scene.props.push({
+              ...deepClone(src),
+              id: newId,
+              name: `${src.name} 副本`,
+              position: offset(src.position),
+            });
+            created.push({ kind: 'prop', id: newId });
+          } else if (t.kind === 'npc') {
+            const src = scene.npcs.find((n) => n.id === t.id);
+            if (!src) continue;
+            const newId = makeEntityId('npc');
+            scene.npcs.push({
+              ...deepClone(src),
+              id: newId,
+              position: offset(src.position),
+              embeddedInScene: false,
+              targetNodePaths: undefined,
+            });
+            created.push({ kind: 'npc', id: newId });
+          } else if (t.kind === 'chest') {
+            const src = scene.chests.find((c) => c.id === t.id);
+            if (!src) continue;
+            const newId = makeEntityId('chest');
+            scene.chests.push({
+              ...deepClone(src),
+              id: newId,
+              name: `${src.name} 副本`,
+              position: offset(src.position),
+              embeddedInScene: false,
+              targetNodePaths: undefined,
+              chestId: undefined,
+            });
+            created.push({ kind: 'chest', id: newId });
+          } else if (t.kind === 'portal') {
+            const src = scene.portals.find((p) => p.id === t.id);
+            if (!src) continue;
+            const newId = makeEntityId('portal');
+            scene.portals.push({
+              ...deepClone(src),
+              id: newId,
+              label: `${src.label} 副本`,
+              position: offset(src.position),
+              targetNodePaths: undefined,
+            });
+            created.push({ kind: 'portal', id: newId });
+          } else if (t.kind === 'trigger') {
+            const src = scene.triggers.find((tr) => tr.id === t.id);
+            if (!src) continue;
+            const newId = makeEntityId('trig');
+            scene.triggers.push({
+              ...deepClone(src),
+              id: newId,
+              name: `${src.name} 副本`,
+              position: offset(src.position),
+            });
+            created.push({ kind: 'trigger', id: newId });
+          }
+        }
+      });
+
+      if (created.length > 0) {
+        set({
+          selectedTargets: created,
+          selectedTarget: created[created.length - 1],
+        });
+      }
+    },
+
+    deleteSelectedEntity: () => {
+      const { selectedTargets, selectedTarget, selectedSceneId, mutateMod } = get();
+      const targets = (
+        selectedTargets.length > 0 ? selectedTargets : selectedTarget ? [selectedTarget] : []
+      ).filter((t) => t.kind !== 'spawn');
+      if (targets.length === 0) return;
+
+      mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === selectedSceneId);
+        if (!scene) return;
+        for (const t of targets) {
+          if (t.kind === 'sceneNode') {
+            scene.sceneNodeOverrides = scene.sceneNodeOverrides ?? {};
+            scene.sceneNodeOverrides[t.id] = {
+              ...(scene.sceneNodeOverrides[t.id] ?? {}),
+              visible: false,
+            };
+          } else if (t.kind === 'prop') {
+            scene.props = scene.props.filter((p) => p.id !== t.id);
+          } else if (t.kind === 'npc') {
+            const doomed = scene.npcs.find((n) => n.id === t.id);
+            if (doomed?.targetNodePaths?.length) {
+              scene.sceneNodeOverrides = scene.sceneNodeOverrides ?? {};
+              for (const np of doomed.targetNodePaths) {
+                scene.sceneNodeOverrides[np] = {
+                  ...(scene.sceneNodeOverrides[np] ?? {}),
+                  visible: false,
+                };
+              }
+            }
+            scene.npcs = scene.npcs.filter((n) => n.id !== t.id);
+          } else if (t.kind === 'chest') {
+            const doomed = scene.chests.find((c) => c.id === t.id);
+            if (doomed?.targetNodePaths?.length) {
+              scene.sceneNodeOverrides = scene.sceneNodeOverrides ?? {};
+              for (const np of doomed.targetNodePaths) {
+                scene.sceneNodeOverrides[np] = {
+                  ...(scene.sceneNodeOverrides[np] ?? {}),
+                  visible: false,
+                };
+              }
+            }
+            scene.chests = scene.chests.filter((c) => c.id !== t.id);
+          } else if (t.kind === 'portal') {
+            scene.portals = scene.portals.filter((p) => p.id !== t.id);
+          } else if (t.kind === 'trigger') {
+            scene.triggers = scene.triggers.filter((tr) => tr.id !== t.id);
+          }
+        }
+      });
+      set({ selectedTarget: null, selectedTargets: [] });
+    },
+
+    renameEntity: (target, nextName) => {
+      const clean = nextName.trim();
+      if (!clean) return;
+      const { selectedSceneId, mutateMod } = get();
+      mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === selectedSceneId);
+        if (!scene) return;
+        if (target.kind === 'prop') {
+          const item = scene.props.find((p) => p.id === target.id);
+          if (item) item.name = clean;
+        } else if (target.kind === 'npc') {
+          const item = scene.npcs.find((n) => n.id === target.id);
+          if (item) item.displayName = clean;
+        } else if (target.kind === 'chest') {
+          const item = scene.chests.find((c) => c.id === target.id);
+          if (item) item.name = clean;
+        } else if (target.kind === 'portal') {
+          const item = scene.portals.find((p) => p.id === target.id);
+          if (item) item.label = clean;
+        } else if (target.kind === 'trigger') {
+          const item = scene.triggers.find((tr) => tr.id === target.id);
+          if (item) item.name = clean;
+        }
+      });
+    },
+
+    paintWalkableAt: (pos, overrideMode, overrideRadius) => {
+      const { walkablePaintTool, walkableBrushRadius, selectedSceneId, mutateMod } = get();
+      const mode = overrideMode ?? (walkablePaintTool !== 'off' ? walkablePaintTool : null);
+      if (!mode) return;
+      const radius = Math.max(0.4, overrideRadius ?? walkableBrushRadius);
+      mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === selectedSceneId);
+        if (!scene) return;
+        const area = scene.walkableArea ?? {
+          cellSize: 1.0,
+          cells: {},
+          autoUpdateFromObstacles: true,
+        };
+        const cs = area.cellSize || 1.0;
+        if (area.defaultY === undefined) {
+          area.defaultY = Number(pos.y.toFixed(2));
+        }
+        const gx0 = Math.floor((pos.x - radius) / cs);
+        const gx1 = Math.floor((pos.x + radius) / cs);
+        const gz0 = Math.floor((pos.z - radius) / cs);
+        const gz1 = Math.floor((pos.z + radius) / cs);
+        let changed = false;
+        for (let gx = gx0; gx <= gx1; gx++) {
+          for (let gz = gz0; gz <= gz1; gz++) {
+            const cx = (gx + 0.5) * cs;
+            const cz = (gz + 0.5) * cs;
+            if (Math.hypot(cx - pos.x, cz - pos.z) > radius + cs * 0.25) continue;
+            const key = `${gx},${gz}`;
+            if (mode === 'erase') {
+              if (key in area.cells) {
+                delete area.cells[key];
+                changed = true;
+              }
+            } else if (area.cells[key] !== mode) {
+              area.cells[key] = mode;
+              changed = true;
+            }
+          }
+        }
+        if (changed || !scene.walkableArea) {
+          scene.walkableArea = area;
+        }
+      }, false);
+    },
+
+    clearWalkableEdits: () => {
+      const sceneId = get().selectedSceneId;
+      get().mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        if (!scene) return;
+        if (scene.walkableArea) {
+          scene.walkableArea = {
+            ...scene.walkableArea,
+            cells: {},
+          };
+        }
+      });
+    },
+
+    setWalkableAutoObstacles: (enabled) => {
+      const sceneId = get().selectedSceneId;
+      get().mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        if (!scene) return;
+        scene.walkableArea = {
+          cellSize: scene.walkableArea?.cellSize ?? 1.0,
+          cells: scene.walkableArea?.cells ?? {},
+          defaultY: scene.walkableArea?.defaultY,
+          autoUpdateFromObstacles: enabled,
+        };
+      });
+    },
+
+    paintTerrainAt: (pos, phase, terrainBounds, opts) => {
+      const state = get();
+      const mode =
+        opts?.mode ?? (state.terrainBrushMode !== 'off' ? state.terrainBrushMode : null);
+      if (!mode) return null;
+      const radius = opts?.radius ?? state.terrainBrushRadius;
+      const strength = opts?.strength ?? state.terrainBrushStrength;
+      const layer = opts?.layer ?? state.terrainBrushLayer;
+      const sceneId = state.selectedSceneId;
+
+      const curScene = state.mod.scenes.find((s) => s.id === sceneId);
+      if (!curScene) return null;
+
+      const fallbackHalf = (curScene.groundSize || 64) * 0.5;
+      const effectiveBounds: TerrainBounds = curScene.terrainEdits?.bounds ??
+        terrainBounds ?? {
+          minX: -fallbackHalf,
+          maxX: fallbackHalf,
+          minZ: -fallbackHalf,
+          maxZ: fallbackHalf,
+        };
+
+      let flattenTargetDelta = state.terrainFlattenTarget ?? undefined;
+      if (mode === 'flatten' && phase === 'start') {
+        const previewEdits =
+          curScene.terrainEdits ?? createDefaultTerrainEdits(effectiveBounds, 64);
+        flattenTargetDelta = sampleTerrainHeightDelta(previewEdits, pos.x, pos.z);
+        set({ terrainFlattenTarget: flattenTargetDelta });
+      }
+
+      let resultingEdits: TerrainEditConfig | null = curScene.terrainEdits ?? null;
+      state.mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        if (!scene) return;
+        const edits: TerrainEditConfig = scene.terrainEdits
+          ? {
+              gridSize: scene.terrainEdits.gridSize ?? 64,
+              bounds: scene.terrainEdits.bounds ?? effectiveBounds,
+              heightDeltas: { ...(scene.terrainEdits.heightDeltas ?? {}) },
+              splatWeights: Object.fromEntries(
+                Object.entries(scene.terrainEdits.splatWeights ?? {}).map(([k, v]) => [
+                  k,
+                  { ...v },
+                ])
+              ),
+              tileRepeat: scene.terrainEdits.tileRepeat ?? 10,
+            }
+          : createDefaultTerrainEdits(effectiveBounds, 64);
+
+        const res = applyTerrainBrushStroke(edits, {
+          mode,
+          worldX: pos.x,
+          worldZ: pos.z,
+          radius,
+          strength,
+          layer,
+          flattenTargetDelta,
+        });
+        if (res.changed || !scene.terrainEdits) {
+          if (hasAnyTerrainEdits(edits)) {
+            scene.terrainEdits = edits;
+            resultingEdits = edits;
+          } else {
+            delete scene.terrainEdits;
+            resultingEdits = null;
+          }
+        }
+      }, false);
+
+      return resultingEdits;
+    },
+
+    setTerrainTileRepeat: (repeat) => {
+      const clamped = Math.max(2, Math.min(48, Math.round(repeat)));
+      const sceneId = get().selectedSceneId;
+      get().mutateMod(
+        (draft) => {
+          const scene = draft.scenes.find((s) => s.id === sceneId);
+          if (!scene || !scene.terrainEdits) return;
+          scene.terrainEdits = {
+            ...scene.terrainEdits,
+            tileRepeat: clamped,
+          };
+        },
+        true,
+        `terrain-tile-repeat:${sceneId}`
+      );
+    },
+
+    clearTerrainHeightEdits: () => {
+      const sceneId = get().selectedSceneId;
+      get().mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        if (!scene?.terrainEdits) return;
+        const next: TerrainEditConfig = {
+          ...scene.terrainEdits,
+          heightDeltas: {},
+        };
+        if (hasAnyTerrainEdits(next)) {
+          scene.terrainEdits = next;
+        } else {
+          delete scene.terrainEdits;
+        }
+      });
+    },
+
+    clearTerrainPaintEdits: () => {
+      const sceneId = get().selectedSceneId;
+      get().mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        if (!scene?.terrainEdits) return;
+        const next: TerrainEditConfig = {
+          ...scene.terrainEdits,
+          splatWeights: {},
+        };
+        if (hasAnyTerrainEdits(next)) {
+          scene.terrainEdits = next;
+        } else {
+          delete scene.terrainEdits;
+        }
+      });
+    },
+
+    clearAllTerrainEdits: () => {
+      const sceneId = get().selectedSceneId;
+      get().mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        if (!scene?.terrainEdits) return;
+        delete scene.terrainEdits;
+      });
+    },
+
+    createNewScene: () => {
+      const id = makeEntityId('scene');
+      get().mutateMod((draft) => {
+        const scene: SceneDef = {
+          id,
+          name: `新场景 ${draft.scenes.length + 1}`,
+          subtitle: '自定义3D江湖场景',
+          isWorldMap: false,
+          theme: 'village',
+          groundSize: 64,
+          bgmId: 'village',
+          ambientColor: '#b7c9d8',
+          fogColor: '#1a232e',
+          spawnPoint: { x: 0, y: 0, z: 8, rotY: 3.14 },
+          props: [],
+          npcs: [],
+          chests: [],
+          portals: [],
+          triggers: [],
+          battleGrid: {
+            cols: 12,
+            rows: 10,
+            cellSize: 2.2,
+            originX: -12,
+            originZ: -10,
+            cells: {},
+          },
+        };
+        draft.scenes.push(scene);
+      });
+      set({ selectedSceneId: id, selectedTarget: null, selectedTargets: [] });
+    },
+
+    createNewBattleScene: () => {
+      const id = makeEntityId('battle_scene');
+      get().mutateMod((draft) => {
+        const battleCount = draft.scenes.filter((s) => s.isBattleScene).length;
+        const cells: SceneDef['battleGrid']['cells'] = {};
+        for (const r of [3, 4, 5, 6]) {
+          cells[`1,${r}`] = 'player_spawn';
+          cells[`10,${r}`] = 'enemy_spawn';
+        }
+        cells['2,4'] = 'player_spawn';
+        cells['2,5'] = 'player_spawn';
+        cells['9,4'] = 'enemy_spawn';
+        cells['9,5'] = 'enemy_spawn';
+        const scene: SceneDef = {
+          id,
+          name: `战斗场景 ${battleCount + 1}`,
+          subtitle: '3D 战棋战斗场景',
+          isWorldMap: false,
+          isBattleScene: true,
+          theme: 'altar',
+          groundSize: 56,
+          bgmId: '5',
+          ambientColor: '#c9bba8',
+          fogColor: '#1f232b',
+          spawnPoint: { x: 0, y: 0, z: 0, rotY: 0 },
+          props: [],
+          npcs: [],
+          chests: [],
+          portals: [],
+          triggers: [],
+          battleGrid: {
+            cols: 12,
+            rows: 10,
+            cellSize: 2.2,
+            originX: -12.1,
+            originZ: -9.9,
+            cells,
+          },
+        };
+        draft.scenes.push(scene);
+      });
+      set({ selectedSceneId: id, selectedTarget: null, selectedTargets: [] });
+      return id;
+    },
+
+    promoteBattleArenaToScene: (battleId) => {
+      const state = get();
+      const battle = state.mod.battles.find((b) => b.id === battleId);
+      if (!battle) return null;
+      const linked = state.mod.scenes.find((s) => s.id === battle.sceneId);
+      if (linked?.isBattleScene && (!battle.battleSceneGltfUrl || linked.sceneGltfUrl === battle.battleSceneGltfUrl)) {
+        set({ selectedSceneId: linked.id, selectedTarget: null, selectedTargets: [] });
+        return linked.id;
+      }
+
+      const arenaUrl = battle.battleSceneGltfUrl?.trim();
+      if (arenaUrl) {
+        const existingArena = state.mod.scenes.find(
+          (s) => s.isBattleScene && s.sceneGltfUrl === arenaUrl
+        );
+        if (existingArena) {
+          get().mutateMod((draft) => {
+            const b = draft.battles.find((x) => x.id === battleId);
+            if (b) {
+              b.sceneId = existingArena.id;
+              delete b.battleSceneGltfUrl;
+              delete b.battleSceneMetaUrl;
+              delete b.shadowOnlyNodePaths;
+            }
+          });
+          set({ selectedSceneId: existingArena.id, selectedTarget: null, selectedTargets: [] });
+          return existingArena.id;
+        }
+      }
+
+      const stem = arenaUrl
+        ? arenaUrl.split('/').pop()?.replace(/\.(glb|gltf|fbx|obj)$/i, '') || battle.name
+        : battle.name;
+      const safeStem = stem.replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase() || 'arena';
+      let nextId = `battle_${safeStem}`;
+      const usedIds = new Set(state.mod.scenes.map((s) => s.id));
+      let idx = 1;
+      while (usedIds.has(nextId)) {
+        nextId = `battle_${safeStem}_${idx++}`;
+      }
+
+      get().mutateMod((draft) => {
+        const b = draft.battles.find((x) => x.id === battleId);
+        if (!b) return;
+        const baseScene = draft.scenes.find((s) => s.id === b.sceneId) ?? draft.scenes[0];
+        const nextScene: SceneDef = {
+          id: nextId,
+          name: arenaUrl ? `战场·${stem}` : `战场·${b.name}`,
+          subtitle: `由战斗「${b.name}」提取的 3D 战斗场景`,
+          isWorldMap: false,
+          isBattleScene: true,
+          sceneGltfUrl: arenaUrl || baseScene?.sceneGltfUrl,
+          sceneMetaUrl: b.battleSceneMetaUrl || (arenaUrl ? undefined : baseScene?.sceneMetaUrl),
+          shadowOnlyNodePaths: b.shadowOnlyNodePaths ? [...b.shadowOnlyNodePaths] : undefined,
+          theme: baseScene?.theme ?? 'altar',
+          groundSize: baseScene?.groundSize ?? 56,
+          bgmId: b.bgmId || '5',
+          ambientColor: baseScene?.ambientColor ?? '#c9bba8',
+          fogColor: baseScene?.fogColor ?? '#1f232b',
+          spawnPoint: { x: 0, y: 0, z: 0, rotY: 0 },
+          props: [],
+          npcs: [],
+          chests: [],
+          portals: [],
+          triggers: [],
+          battleGrid: deepClone(
+            b.battleGrid ??
+              (b.battleSceneMetaUrl
+                ? {
+                    cols: 12,
+                    rows: 10,
+                    cellSize: 1.5,
+                    originX: -9,
+                    originZ: -7.5,
+                    cells: {},
+                  }
+                : baseScene?.battleGrid ?? {
+                    cols: 12,
+                    rows: 10,
+                    cellSize: 2.2,
+                    originX: -12,
+                    originZ: -10,
+                    cells: {},
+                  })
+          ),
+        };
+        draft.scenes.push(nextScene);
+        b.sceneId = nextId;
+        delete b.battleSceneGltfUrl;
+        delete b.battleSceneMetaUrl;
+        delete b.shadowOnlyNodePaths;
+      });
+      set({ selectedSceneId: nextId, selectedTarget: null, selectedTargets: [] });
+      return nextId;
+    },
+
+    extractBattleScenesFromBattles: () => {
+      let created = 0;
+      get().mutateMod((draft) => {
+        const res = normalizeBattleScenesInMod(draft);
+        created = res.createdCount;
+      });
+      return created;
+    },
+
+    duplicateScene: (sceneId) => {
+      const src = get().mod.scenes.find((s) => s.id === sceneId);
+      if (!src) return;
+      const id = makeEntityId('scene');
+      get().mutateMod((draft) => {
+        const clone = deepClone(src);
+        clone.id = id;
+        clone.name = `${src.name} 副本`;
+        draft.scenes.push(clone);
+      });
+      set({ selectedSceneId: id, selectedTarget: null, selectedTargets: [] });
+    },
+
+    deleteScene: (sceneId) => {
+      const { mod, mutateMod } = get();
+      if (mod.scenes.length <= 1) return;
+      let nextSelected = '';
+      mutateMod((draft) => {
+        draft.scenes = draft.scenes.filter((s) => s.id !== sceneId);
+        if (draft.startSceneId === sceneId && draft.scenes[0]) {
+          draft.startSceneId = draft.scenes[0].id;
+        }
+        nextSelected = draft.scenes[0]?.id ?? '';
+      });
+      if (get().selectedSceneId === sceneId) {
+        set({ selectedSceneId: nextSelected, selectedTarget: null, selectedTargets: [] });
+      }
+    },
+
+    placeEntityAt: (pos, rotY = 0) => {
+      const { placementTool, continuousPlace, selectedSceneId } = get();
+      if (!placementTool) return;
+
+      if (placementTool.kind === 'prop') {
+        get().addPropAt(
+          placementTool.propKind,
+          pos,
+          placementTool.gltfUrl,
+          placementTool.name,
+          rotY
+        );
+      } else if (placementTool.kind === 'npc') {
+        get().addNpcToScene(placementTool.characterId, pos, {
+          entityKind: placementTool.entityKind,
+          eventId: placementTool.eventId,
+          gltfUrl: placementTool.gltfUrl,
+          rotY,
+        });
+      } else if (placementTool.kind === 'chest') {
+        get().addChestToScene(pos, {
+          name: placementTool.name,
+          silver: placementTool.silver,
+          gltfUrl: placementTool.gltfUrl,
+          rotY,
+        });
+      } else if (placementTool.kind === 'portal') {
+        get().addPortalToScene(placementTool.targetSceneId, pos);
+      } else if (placementTool.kind === 'trigger') {
+        get().addTriggerToScene(placementTool.eventId, pos);
+      } else if (placementTool.kind === 'spawn') {
+        get().mutateMod((draft) => {
+          const scene = draft.scenes.find((s) => s.id === selectedSceneId);
+          if (scene) {
+            scene.spawnPoint = {
+              x: pos.x,
+              y: pos.y,
+              z: pos.z,
+              rotY: rotY || scene.spawnPoint.rotY,
+            };
+          }
+        });
+        set({
+          selectedTarget: { kind: 'spawn', id: 'spawnPoint' },
+          selectedTargets: [{ kind: 'spawn', id: 'spawnPoint' }],
+          placementTool: null,
+        });
+        return;
+      }
+
+      if (!continuousPlace) {
+        set({ placementTool: null });
+      }
+    },
+
+    addPropAt: (kind, pos, gltfUrl, name, rotY = 0) => {
+      const id = makeEntityId('prop');
+      const sceneId = get().selectedSceneId;
+      get().mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        if (!scene) return;
+        scene.props.push({
+          id,
+          name: name?.trim() || kind,
+          kind,
+          ...(gltfUrl ? { gltfUrl } : {}),
+          position: pos,
+          rotation: { x: 0, y: Number(rotY.toFixed(3)), z: 0 },
+          scale: { x: 1, y: 1, z: 1 },
+        });
+      });
+      set({ selectedTarget: { kind: 'prop', id }, selectedTargets: [{ kind: 'prop', id }] });
+    },
+
+    addNpcToScene: (characterId, pos, opts) => {
+      const id = makeEntityId('npc');
+      const sceneId = get().selectedSceneId;
+      get().mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        if (!scene) return;
+        const resolvedCharId =
+          draft.characters.find((c) => c.id === characterId)?.id ??
+          draft.characters[0]?.id ??
+          characterId;
+        scene.npcs.push({
+          id,
+          characterId: resolvedCharId,
+          position: pos,
+          rotY: Number((opts?.rotY ?? 0).toFixed(3)),
+          entityKind: opts?.entityKind ?? 'npc',
+          ...(opts?.gltfUrl ? { gltfUrl: opts.gltfUrl } : {}),
+          ...(opts?.eventId ? { eventId: opts.eventId } : {}),
+          interactRadius: 2.8,
+          hiddenByDefault: false,
+        });
+      });
+      set({ selectedTarget: { kind: 'npc', id }, selectedTargets: [{ kind: 'npc', id }] });
+    },
+
+    addChestToScene: (pos, opts) => {
+      const id = makeEntityId('chest');
+      const sceneId = get().selectedSceneId;
+      get().mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        if (!scene) return;
+        scene.chests.push({
+          id,
+          name: opts?.name?.trim() || '秘宝木箱',
+          position: pos,
+          rotY: Number((opts?.rotY ?? 0).toFixed(3)),
+          ...(opts?.gltfUrl ? { gltfUrl: opts.gltfUrl } : {}),
+          items: draft.items[0] ? [{ itemId: draft.items[0].id, count: 1 }] : [],
+          silver: opts?.silver ?? 100,
+        });
+      });
+      set({ selectedTarget: { kind: 'chest', id }, selectedTargets: [{ kind: 'chest', id }] });
+    },
+
+    addPortalToScene: (targetSceneId, pos) => {
+      const id = makeEntityId('portal');
+      const sceneId = get().selectedSceneId;
+      get().mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        const dest =
+          draft.scenes.find((s) => s.id === targetSceneId) ?? draft.scenes[0];
+        if (!scene || !dest) return;
+        scene.portals.push({
+          id,
+          label: `前往 ${dest.name}`,
+          position: pos,
+          radius: 2.5,
+          targetSceneId: dest.id,
+        });
+      });
+      set({ selectedTarget: { kind: 'portal', id }, selectedTargets: [{ kind: 'portal', id }] });
+    },
+
+    addTriggerToScene: (eventId, pos) => {
+      const id = makeEntityId('trig');
+      const sceneId = get().selectedSceneId;
+      let createdEventId = eventId;
+      get().mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        if (!scene) return;
+        if (!createdEventId) {
+          if (draft.events[0]) {
+            createdEventId = draft.events[0].id;
+          } else {
+            createdEventId = makeEntityId('ev');
+            draft.events.push({
+              id: createdEventId,
+              name: '区域触发剧情',
+              description: '',
+              nodes: [
+                {
+                  id: 'n_start',
+                  type: 'start',
+                  position: { x: 80, y: 140 },
+                  data: {},
+                  next: 'n_msg',
+                  outputs: {},
+                },
+                {
+                  id: 'n_msg',
+                  type: 'showMessage',
+                  position: { x: 320, y: 140 },
+                  data: { message: '踏入了未知之地……' },
+                  outputs: {},
+                },
+              ],
+            });
+          }
+        }
+        scene.triggers.push({
+          id,
+          name: '区域触发器',
+          position: pos,
+          radius: 3.2,
+          eventId: createdEventId,
+          once: true,
+          autoTrigger: true,
+        });
+      });
+      set({ selectedTarget: { kind: 'trigger', id }, selectedTargets: [{ kind: 'trigger', id }] });
+    },
+
+    createQuickDialogueEventForNpc: (npcId) => {
+      const sceneId = get().selectedSceneId;
+      const scene = get().mod.scenes.find((s) => s.id === sceneId);
+      const npc = scene?.npcs.find((n) => n.id === npcId);
+      if (!scene || !npc) return null;
+
+      const ch = get().mod.characters.find((c) => c.id === npc.characterId);
+      const npcName = npc.displayName || ch?.name || '江湖人士';
+      const evId = makeEntityId('ev_npc');
+
+      get().mutateMod((draft) => {
+        const targetScene = draft.scenes.find((s) => s.id === sceneId);
+        const targetNpc = targetScene?.npcs.find((n) => n.id === npcId);
+        if (!targetNpc) return;
+        draft.events.push({
+          id: evId,
+          name: `${npcName} 对话剧情`,
+          description: `由场景 ${scene.name} 的 ${npcName} 触发`,
+          nodes: [
+            {
+              id: 'n_start',
+              type: 'start',
+              position: { x: 80, y: 140 },
+              data: {},
+              next: 'n_talk',
+              outputs: {},
+            },
+            {
+              id: 'n_talk',
+              type: 'talk',
+              position: { x: 340, y: 140 },
+              data: {
+                speakerId: npc.characterId,
+                text: `少侠安好，此处乃${scene.name}，有何需要老朽效劳的？`,
+              },
+              outputs: {},
+            },
+          ],
+        });
+        targetNpc.eventId = evId;
+      });
+      set({ selectedEventId: evId });
+      return evId;
+    },
+
+    createQuickLuaScriptForNpc: (npcId) => {
+      const sceneId = get().selectedSceneId;
+      const scene = get().mod.scenes.find((s) => s.id === sceneId);
+      const npc = scene?.npcs.find((n) => n.id === npcId);
+      if (!scene || !npc) return null;
+
+      const ch = get().mod.characters.find((c) => c.id === npc.characterId);
+      const npcName = npc.displayName || ch?.name || '江湖人士';
+      const existing = new Set(Object.keys(get().mod.scripts ?? {}));
+      const baseSlug = `events/npc_${npc.characterId.replace(/[^a-zA-Z0-9_-]/g, '') || 'talk'}`;
+      let scriptKey = baseSlug;
+      let suffix = 1;
+      while (existing.has(scriptKey)) {
+        scriptKey = `${baseSlug}_${suffix++}`;
+      }
+      const eventRef = `${scriptKey}#run`;
+      const safeSpeakerName = npcName.replace(/['\\]/g, '');
+      const safeSceneName = scene.name.replace(/['\\]/g, '');
+      const code = [
+        "import type { StoryContext } from 'jyx3';",
+        '',
+        `// 场景「${safeSceneName}」NPC「${safeSpeakerName}」交互脚本`,
+        'export async function run(ctx: StoryContext): Promise<void> {',
+        `  await ctx.talk(0, '少侠安好，此处乃${safeSceneName}，有何需要${safeSpeakerName}效劳的？', 'talkname0', 1);`,
+        '}',
+        '',
+      ].join('\n');
+
+      get().mutateMod((draft) => {
+        const targetScene = draft.scenes.find((s) => s.id === sceneId);
+        const targetNpc = targetScene?.npcs.find((n) => n.id === npcId);
+        if (!targetNpc) return;
+        draft.scripts = {
+          ...(draft.scripts ?? {}),
+          [scriptKey]: code,
+        };
+        targetNpc.eventId = eventRef;
+      });
+      set({ selectedLuaScriptKey: scriptKey });
+      return eventRef;
+    },
+
+    paintBattleCell: (col, row) => {
+      const { selectedSceneId } = get();
+      get().paintBattleGridCell({ kind: 'scene', sceneId: selectedSceneId }, col, row);
+    },
+
+    paintBattleGridCell: (target, col, row) => {
+      const { paintTool, mutateMod } = get();
+      if (paintTool === 'off') return;
+      const key = `${col},${row}`;
+      mutateMod((draft) => {
+        if (target.kind === 'scene') {
+          const scene = draft.scenes.find((s) => s.id === target.sceneId);
+          if (!scene) return;
+          if (paintTool === 'walkable') {
+            delete scene.battleGrid.cells[key];
+          } else {
+            scene.battleGrid.cells[key] = paintTool;
+          }
+          return;
+        }
+        const battle = draft.battles.find((b) => b.id === target.battleId);
+        if (!battle) return;
+        if (!battle.battleGrid) {
+          const linked = draft.scenes.find((s) => s.id === battle.sceneId) ?? draft.scenes[0];
+          battle.battleGrid = deepClone(
+            linked?.battleGrid ?? {
+              cols: 12,
+              rows: 10,
+              cellSize: 2.2,
+              originX: -12,
+              originZ: -10,
+              cells: {},
+            }
+          );
+        }
+        if (paintTool === 'walkable') {
+          delete battle.battleGrid.cells[key];
+        } else {
+          battle.battleGrid.cells[key] = paintTool;
+        }
+      }, false);
+    },
+
+    registerModelAssets: (entries) => {
+      if (!entries || entries.length === 0) return;
+      get().mutateMod((draft) => {
+        const list = [...(draft.assets ?? [])];
+        for (const next of entries) {
+          const normPath = next.path.replace(/\\/g, '/').replace(/^\.\//, '');
+          const col = next.collection?.trim() || DEFAULT_LOCAL_COLLECTION;
+          const normalized = { ...next, path: normPath, collection: col };
+          const idx = list.findIndex((a) => a.path === normalized.path);
+          if (idx >= 0) {
+            list[idx] = { ...list[idx], ...normalized };
+          } else {
+            list.push(normalized);
+          }
+          if (draft.ignoredAssetPaths?.length) {
+            draft.ignoredAssetPaths = draft.ignoredAssetPaths.filter(
+              (p) => p.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase() !== normPath.toLowerCase()
+            );
+            if (draft.ignoredAssetPaths.length === 0) {
+              delete draft.ignoredAssetPaths;
+            }
+          }
+          if (
+            col !== DEFAULT_BUILTIN_COLLECTION &&
+            col !== DEFAULT_LOCAL_COLLECTION &&
+            !(draft.assetCollections ?? []).includes(col)
+          ) {
+            draft.assetCollections = [...(draft.assetCollections ?? []), col];
+          }
+        }
+        draft.assets = list;
+      });
+    },
+
+    updateModAsset: (relPath, patch) => {
+      get().mutateMod((draft) => {
+        if (!draft.assets) return;
+        const target = draft.assets.find((a) => a.path === relPath);
+        if (!target) return;
+        if (patch.name !== undefined) {
+          const trimmed = patch.name.trim();
+          if (trimmed) target.name = trimmed;
+        }
+        if (patch.category !== undefined) {
+          target.category = patch.category;
+        }
+        if (patch.collection !== undefined) {
+          const col = patch.collection.trim() || DEFAULT_LOCAL_COLLECTION;
+          target.collection = col;
+          if (
+            col !== DEFAULT_BUILTIN_COLLECTION &&
+            col !== DEFAULT_LOCAL_COLLECTION &&
+            !(draft.assetCollections ?? []).includes(col)
+          ) {
+            draft.assetCollections = [...(draft.assetCollections ?? []), col];
+          }
+        }
+        if (patch.tags !== undefined) {
+          const cleaned = patch.tags.map((t) => t.trim()).filter(Boolean);
+          target.tags = cleaned.length > 0 ? cleaned : undefined;
+        }
+        if (patch.description !== undefined) {
+          target.description = patch.description.trim() || undefined;
+        }
+        if (patch.sizeBytes !== undefined) {
+          target.sizeBytes = patch.sizeBytes;
+        }
+      });
+    },
+
+    removeModelAsset: (relPath, opts) => {
+      const norm = relPath.replace(/\\/g, '/').replace(/^\.\//, '');
+      get().mutateMod((draft) => {
+        if (draft.assets) {
+          draft.assets = draft.assets.filter(
+            (a) => a.path.replace(/\\/g, '/').replace(/^\.\//, '') !== norm
+          );
+        }
+        const existingIgnored = (draft.ignoredAssetPaths ?? []).filter(
+          (p) => p.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase() !== norm.toLowerCase()
+        );
+        if (opts?.ignoreOnDisk) {
+          draft.ignoredAssetPaths = [...existingIgnored, norm];
+        } else if (existingIgnored.length > 0) {
+          draft.ignoredAssetPaths = existingIgnored;
+        } else {
+          delete draft.ignoredAssetPaths;
+        }
+      });
+    },
+
+    addAssetCollection: (rawName) => {
+      const name = rawName.trim();
+      if (!name || name === DEFAULT_BUILTIN_COLLECTION || name === DEFAULT_LOCAL_COLLECTION) return;
+      get().mutateMod((draft) => {
+        const list = draft.assetCollections ?? [];
+        if (!list.includes(name)) {
+          draft.assetCollections = [...list, name];
+        }
+      });
+    },
+
+    renameAssetCollection: (oldRaw, newRaw) => {
+      const oldName = oldRaw.trim();
+      const newName = newRaw.trim();
+      if (
+        !oldName ||
+        !newName ||
+        oldName === newName ||
+        oldName === DEFAULT_BUILTIN_COLLECTION ||
+        oldName === DEFAULT_LOCAL_COLLECTION
+      ) {
+        return;
+      }
+      get().mutateMod((draft) => {
+        draft.assetCollections = Array.from(
+          new Set(
+            (draft.assetCollections ?? [])
+              .map((c) => (c === oldName ? newName : c))
+              .filter(
+                (c) => c !== DEFAULT_BUILTIN_COLLECTION && c !== DEFAULT_LOCAL_COLLECTION
+              )
+          )
+        );
+        for (const asset of draft.assets ?? []) {
+          if (asset.collection === oldName) asset.collection = newName;
+        }
+        if (draft.builtinAssetCollections) {
+          for (const [k, v] of Object.entries(draft.builtinAssetCollections)) {
+            if (v === oldName) {
+              if (newName === DEFAULT_BUILTIN_COLLECTION) {
+                delete draft.builtinAssetCollections[k];
+              } else {
+                draft.builtinAssetCollections[k] = newName;
+              }
+            }
+          }
+          if (Object.keys(draft.builtinAssetCollections).length === 0) {
+            delete draft.builtinAssetCollections;
+          }
+        }
+      });
+    },
+
+    deleteAssetCollection: (rawName) => {
+      const name = rawName.trim();
+      if (!name || name === DEFAULT_BUILTIN_COLLECTION || name === DEFAULT_LOCAL_COLLECTION) return;
+      get().mutateMod((draft) => {
+        draft.assetCollections = (draft.assetCollections ?? []).filter((c) => c !== name);
+        if (draft.assetCollections.length === 0) {
+          delete draft.assetCollections;
+        }
+        for (const asset of draft.assets ?? []) {
+          if (asset.collection === name) asset.collection = DEFAULT_LOCAL_COLLECTION;
+        }
+        if (draft.builtinAssetCollections) {
+          for (const [k, v] of Object.entries(draft.builtinAssetCollections)) {
+            if (v === name) delete draft.builtinAssetCollections[k];
+          }
+          if (Object.keys(draft.builtinAssetCollections).length === 0) {
+            delete draft.builtinAssetCollections;
+          }
+        }
+      });
+    },
+
+    setBuiltinAssetCollection: (assetKey, rawCollection) => {
+      const col = rawCollection.trim() || DEFAULT_BUILTIN_COLLECTION;
+      get().mutateMod((draft) => {
+        const map = { ...(draft.builtinAssetCollections ?? {}) };
+        if (col === DEFAULT_BUILTIN_COLLECTION) {
+          delete map[assetKey];
+        } else {
+          map[assetKey] = col;
+          if (
+            col !== DEFAULT_LOCAL_COLLECTION &&
+            !(draft.assetCollections ?? []).includes(col)
+          ) {
+            draft.assetCollections = [...(draft.assetCollections ?? []), col];
+          }
+        }
+        draft.builtinAssetCollections = Object.keys(map).length > 0 ? map : undefined;
+      });
+    },
+
+    updateSceneNodeOverride: (nodePath, patch) => {
+      const sceneId = get().selectedSceneId;
+      get().mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        if (!scene) return;
+        scene.sceneNodeOverrides = scene.sceneNodeOverrides ?? {};
+        scene.sceneNodeOverrides[nodePath] = {
+          ...(scene.sceneNodeOverrides[nodePath] ?? {}),
+          ...patch,
+        };
+      });
+    },
+
+    resetSceneNodeOverride: (nodePath) => {
+      const sceneId = get().selectedSceneId;
+      get().mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        if (!scene?.sceneNodeOverrides) return;
+        delete scene.sceneNodeOverrides[nodePath];
+        if (Object.keys(scene.sceneNodeOverrides).length === 0) {
+          delete scene.sceneNodeOverrides;
+        }
+      });
+    },
+
+    detachBakedEntity: (kind, id) => {
+      const sceneId = get().selectedSceneId;
+      get().mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        if (!scene) return;
+        if (kind === 'npc') {
+          const npc = scene.npcs.find((n) => n.id === id);
+          if (!npc) return;
+          if (npc.targetNodePaths?.length) {
+            scene.sceneNodeOverrides = scene.sceneNodeOverrides ?? {};
+            for (const np of npc.targetNodePaths) {
+              scene.sceneNodeOverrides[np] = {
+                ...(scene.sceneNodeOverrides[np] ?? {}),
+                visible: false,
+              };
+            }
+          }
+          npc.embeddedInScene = false;
+          npc.targetNodePaths = undefined;
+          npc.bakedOrigin = undefined;
+          if (npc.entityKind === 'object' || npc.entityKind === 'bed') {
+            npc.entityKind = 'npc';
+          }
+        } else {
+          const chest = scene.chests.find((c) => c.id === id);
+          if (!chest) return;
+          if (chest.targetNodePaths?.length) {
+            scene.sceneNodeOverrides = scene.sceneNodeOverrides ?? {};
+            for (const np of chest.targetNodePaths) {
+              scene.sceneNodeOverrides[np] = {
+                ...(scene.sceneNodeOverrides[np] ?? {}),
+                visible: false,
+              };
+            }
+          }
+          chest.embeddedInScene = false;
+          chest.targetNodePaths = undefined;
+          chest.bakedOrigin = undefined;
+          chest.chestId = undefined;
+        }
+      });
+    },
+  };
+});
+
+export type { BattleDef, CharacterDef, EventGraph, ItemDef, ShopDef, SkillDef };

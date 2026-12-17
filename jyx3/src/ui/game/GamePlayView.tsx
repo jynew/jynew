@@ -1,0 +1,1262 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Hammer,
+  Backpack,
+  Compass,
+  MapPin,
+  Ship,
+  MessagesSquare,
+  Eye,
+  LockKeyhole,
+  ChevronsRight,
+} from 'lucide-react';
+import { KeyHint, Back, Thumbstick } from './controls/Controls';
+import { useControls } from './controls/controlStore';
+import { useCommands, usePadAxes } from './controls/navigation';
+import { Portrait, Meter } from './Ink';
+import './world.css';
+import { useTactics } from './useTactics';
+import {
+  toLuaArray,
+  type MainHudExtraButton,
+  type MainHudExtraData,
+} from '../../core/extensions/coreHookTypes';
+import { expNeededForLevel } from '../../core/rpg/roleLogic';
+import { SceneRenderer, type ScreenLabelItem } from '../../engine/SceneRenderer';
+import { setActiveModAssetContext } from '../../platform/localWorkspace';
+import { useEditorStore } from '../../store/editorStore';
+import { useGameStore } from '../../store/gameStore';
+import { BattleHUD } from './BattleHUD';
+import { CustomModPanelModal } from './CustomModPanelModal';
+import { GameLoadingScreen } from './GameLoadingScreen';
+import {
+  BagModal,
+  BattleSelectRoleModal,
+  CastrationConfirmModal,
+  DialogueModal,
+  EndingModal,
+  GameOverModal,
+  OwnerTransferConfirmModal,
+  ShopModal,
+  SystemModal,
+  TeamModal,
+} from './GameModals';
+import type { BoatPromptInfo } from '../../engine/core/types';
+
+interface FloatingPopup {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+  tone: 'damage' | 'heal' | 'poison' | 'info' | 'skill' | 'hurt' | 'mp' | 'item';
+}
+
+type EventItemTarget = { kind: 'npc' | 'chest' | 'portal'; id: string };
+
+const WuxiaScrollMapIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 20 20"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.5"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <rect x="2.2" y="4.2" width="2.4" height="11.6" rx="1" />
+    <rect x="15.4" y="4.2" width="2.4" height="11.6" rx="1" />
+    <path d="M4.6 5.6h10.8M4.6 14.4h10.8" />
+    <path d="M6.4 12.2l2.3-3.4 2.1 2.4 1.3-1.7 1.6 2.7" />
+  </svg>
+);
+
+const WuxiaSwordIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 20 20"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.5"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M16.8 3.2L15.6 7l-6.3 6.3-2.6-2.6L13 4.4l3.8-1.2z" />
+    <path d="M9.7 10.3L14.6 5.4" />
+    <path d="M5.3 9.7l5 5" />
+    <path d="M6.5 13.5l-2.1 2.1" />
+    <circle cx="3.5" cy="16.5" r="1.15" />
+  </svg>
+);
+
+const WuxiaPouchIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 20 20"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.5"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M7.2 3.2l1.2 2.6h3.2l1.2-2.6" />
+    <path d="M6.6 6.8h6.8" />
+    <path d="M7.2 6.8C4.8 8.3 3.9 11.1 4.5 13.9c.5 2 2.4 3 5.5 3s5-1 5.5-3c.6-2.8-.3-5.6-2.7-7.1" />
+    <path d="M10 9.6l1.7 1.7-1.7 1.7-1.7-1.7z" />
+  </svg>
+);
+
+const WuxiaSealMenuIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 20 20"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.5"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M6 2.8h8l3.2 3.2v8L14 17.2H6L2.8 14V6L6 2.8z" />
+    <path d="M10 6.4l3.6 3.6-3.6 3.6L6.4 10 10 6.4z" />
+    <path d="M10 2.8v2.2M10 15v2.2M2.8 10h2.2M15 10h2.2" />
+  </svg>
+);
+
+export const GamePlayView: React.FC = () => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const rendererRef = useRef<SceneRenderer | null>(null);
+  const tactics = useTactics(rendererRef);
+
+  const {
+    activeMod,
+    activeModOrigin,
+    runtime,
+    battle,
+    activeBattleDef,
+    dialogue,
+    activeShopId,
+    activeCustomPanel,
+    ending,
+    gameOver,
+    pendingBattleSelect,
+    pendingScriptTrust,
+    pendingOwnerTransfer,
+    pendingCastration,
+    battleResultSummary,
+    isEventRunning,
+    isEventBlockingInput,
+    isTimelineActive,
+    cutsceneWaitActive,
+    cutsceneQueue,
+    battleSpeed,
+    pendingVfx,
+    battlePopupDelayMs,
+    battleStanceCue,
+    battleSnapCue,
+    battleUnitClipCue,
+    lastMovePath,
+    graphicsQuality,
+    viewportMode,
+    screenDark,
+    screenVignette,
+    screenRedFlash,
+    returnToEditorAfterTest,
+    modExtensionRuntime,
+    toasts,
+    pushToast,
+    invokeCustomLuaApi,
+    updatePlayerPos,
+    setWorldBoatState,
+    ackCutsceneCommands,
+    resolveCutsceneCommand,
+    skipCutsceneWait,
+    interactWithTarget,
+    triggerSceneEventById,
+    teleportToScene,
+    notifyBattleVisualReady,
+    returnToEditor,
+  } = useGameStore();
+
+  const [labels, setLabels] = useState<ScreenLabelItem[]>([]);
+  const [popups, setPopups] = useState<FloatingPopup[]>([]);
+  const [nearTarget, setNearTarget] = useState<{
+    kind: 'npc' | 'chest' | 'portal';
+    id: string;
+    label: string;
+    hasInteractive?: boolean;
+    hasUseItem?: boolean;
+  } | null>(null);
+  const [boatPrompt, setBoatPrompt] = useState<BoatPromptInfo | null>(null);
+  // Keep the intended recipient stable while the player chooses an item.
+  const [modal, setModal] = useState<
+    'none' | 'team' | 'bag' | 'system' | 'console' | 'map' | EventItemTarget
+  >('none');
+  const [mapQuery, setMapQuery] = useState('');
+  const [sceneLoading, setSceneLoading] = useState(false);
+  const [battleLoading, setBattleLoading] = useState(false);
+  const [readySceneKey, setReadySceneKey] = useState<string | null>(null);
+  const [readyBattleKey, setReadyBattleKey] = useState<string | null>(null);
+  const activeSceneKeyRef = useRef<string | null>(null);
+  const activeBattleKeyRef = useRef<string | null>(null);
+  const lastLoadedBattleKeyRef = useRef<string | null>(null);
+  const wasInBattleRef = useRef(false);
+  const lastVfxKeyRef = useRef<number>(0);
+  const lastMovePathKeyRef = useRef<number>(0);
+  const lastStanceKeyRef = useRef<number>(0);
+  const lastSnapKeyRef = useRef<number>(0);
+  const lastClipKeyRef = useRef<number>(0);
+  const lastPopupSigRef = useRef<string>('');
+  const battlePopupTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+
+  const callbacksRef = useRef({
+    updatePlayerPos,
+    setWorldBoatState,
+    resolveCutsceneCommand,
+    interactWithTarget,
+    triggerSceneEventById,
+    notifyBattleVisualReady,
+    tactics,
+  });
+  callbacksRef.current = {
+    updatePlayerPos,
+    setWorldBoatState,
+    resolveCutsceneCommand,
+    interactWithTarget,
+    triggerSceneEventById,
+    notifyBattleVisualReady,
+    tactics,
+  };
+
+  const editorActiveProject = useEditorStore((s) => s.activeProject);
+
+  useEffect(() => {
+    const effectiveBinding = returnToEditorAfterTest
+      ? (editorActiveProject ?? activeModOrigin?.binding ?? null)
+      : (activeModOrigin?.binding ?? null);
+    setActiveModAssetContext(effectiveBinding, activeMod.meta.id);
+  }, [returnToEditorAfterTest, editorActiveProject, activeModOrigin, activeMod.meta.id]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const renderer = new SceneRenderer(
+      el,
+      {
+        onPlayerMove: (pos) => callbacksRef.current.updatePlayerPos(pos),
+        onNearInteractable: (target) => setNearTarget(target),
+        onBoatPrompt: (prompt) => setBoatPrompt(prompt),
+        onBoatStateChange: (boat) => callbacksRef.current.setWorldBoatState(boat),
+        onCutsceneDone: (cmdId) => callbacksRef.current.resolveCutsceneCommand(cmdId),
+        onInteractClick: (target) => {
+          const st = useGameStore.getState();
+          const sc = st.getCurrentScene();
+          if (st.runtime && sc && (target.kind === 'npc' || target.kind === 'chest')) {
+            const list = target.kind === 'npc' ? sc.npcs : sc.chests;
+            const ent = list.find((e) => e.id === target.id);
+            if (ent && ent.eventIndex !== undefined) {
+              const ov = st.runtime.eventOverrides[`${sc.id}:${ent.eventIndex}`];
+              const ev1 = ov?.interactiveEventId ?? ent.eventId;
+              const ev2 = ov?.useItemEventId ?? ent.useItemEventId;
+              const hasInt = Boolean(ev1 && ev1 !== '-1' && ev1 !== 'lua:-1');
+              const hasUse = Boolean(ev2 && ev2 !== '-1' && ev2 !== 'lua:-1');
+              if (!hasInt && hasUse) {
+                const lbl =
+                  'displayName' in ent && ent.displayName
+                    ? ent.displayName
+                    : 'name' in ent && ent.name
+                      ? ent.name
+                      : target.id;
+                setNearTarget({
+                  kind: target.kind,
+                  id: target.id,
+                  label: String(lbl),
+                  hasInteractive: false,
+                  hasUseItem: true,
+                });
+                setModal(target);
+                return;
+              }
+            }
+          }
+          setNearTarget(null);
+          void callbacksRef.current.interactWithTarget(target);
+        },
+        onTriggerEnter: (trigId) => {
+          const st = useGameStore.getState();
+          if (!st.runtime || st.isEventRunning || st.battle) return false;
+          void callbacksRef.current.triggerSceneEventById(trigId);
+          return true;
+        },
+        onBattleCellHover: (coord) => callbacksRef.current.tactics.hover(coord),
+        onBattleCellClick: (coord, source) => callbacksRef.current.tactics.click(coord, source),
+        onBattleRightClick: () => callbacksRef.current.tactics.cancel(),
+        onScreenLabels: (next) => setLabels(next),
+        onSceneLoading: (loading) => {
+          setSceneLoading(loading);
+          if (!loading && activeSceneKeyRef.current && !activeBattleKeyRef.current) {
+            setReadySceneKey(activeSceneKeyRef.current);
+          }
+        },
+        onBattleLoading: (loading, battleSessionKey) => {
+          setBattleLoading(loading);
+          if (!loading && battleSessionKey) {
+            setReadyBattleKey(battleSessionKey);
+            callbacksRef.current.notifyBattleVisualReady(battleSessionKey);
+          }
+        },
+      },
+      useGameStore.getState().graphicsQuality
+    );
+
+    rendererRef.current = renderer;
+    renderer.setViewportMode(useGameStore.getState().viewportMode);
+    return () => {
+      renderer.dispose();
+      rendererRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    rendererRef.current?.setGraphicsQuality(graphicsQuality);
+  }, [graphicsQuality]);
+
+  useEffect(() => {
+    rendererRef.current?.setViewportMode(viewportMode);
+  }, [viewportMode]);
+
+  useEffect(() => {
+    rendererRef.current?.setBattleSpeed(battleSpeed);
+  }, [battleSpeed]);
+
+  useEffect(() => {
+    return () => {
+      for (const t of battlePopupTimersRef.current) clearTimeout(t);
+      battlePopupTimersRef.current.clear();
+    };
+  }, []);
+
+  const currentScene = activeMod.scenes.find((s) => s.id === runtime?.sceneId);
+  const currentSceneKey = currentScene ? `${activeMod.meta.id}:${currentScene.id}` : null;
+  const currentBattleSessionKey = battle ? `${battle.battleId}:${battle.sessionId ?? 0}` : null;
+  activeSceneKeyRef.current = currentSceneKey;
+  activeBattleKeyRef.current = currentBattleSessionKey;
+
+  const battleDefForCurtain = battle
+    ? (activeBattleDef ?? activeMod.battles.find((b) => b.id === battle.battleId))
+    : undefined;
+  const battleSceneForCurtain = battleDefForCurtain
+    ? activeMod.scenes.find((s) => s.id === battleDefForCurtain.sceneId)
+    : undefined;
+  const effectiveBattleGltfForCurtain =
+    battleDefForCurtain?.battleSceneGltfUrl ??
+    (battleSceneForCurtain?.isBattleScene ? battleSceneForCurtain.sceneGltfUrl : undefined);
+  const needsBattleCurtain = Boolean(
+    battle &&
+      effectiveBattleGltfForCurtain &&
+      currentBattleSessionKey &&
+      readyBattleKey !== currentBattleSessionKey
+  );
+  const needsSceneCurtain = Boolean(
+    !battle && currentScene?.sceneGltfUrl && currentSceneKey && readySceneKey !== currentSceneKey
+  );
+  const showLoadingCurtain = battle
+    ? battleLoading || needsBattleCurtain
+    : sceneLoading || needsSceneCurtain;
+
+  const handleToggleBoat = () => {
+    const renderer = rendererRef.current;
+    if (!renderer) return;
+    const wasOnBoat = renderer.isOnBoat();
+    const ok = renderer.toggleBoat();
+    if (wasOnBoat && !ok) {
+      pushToast('此处不能靠岸！', 'warn');
+    }
+  };
+
+  const device = useControls((s) => s.device);
+  const lastInput = useControls((s) => s.lastInput);
+  const leftHanded = useControls((s) => s.prefs.leftHanded);
+  const [browse, setBrowse] = useState(false);
+  const [battleDialog, setBattleDialog] = useState(false);
+  const [sceneBanner, setSceneBanner] = useState<{
+    key: string;
+    title: string;
+  } | null>(null);
+  const lastAnnouncedSceneKeyRef = useRef<string | null>(null);
+  const sceneBannerSeqRef = useRef(0);
+  const padMoved = useRef(false);
+  const touchInput = useRef({ x: 0, y: 0 });
+  const canExplore =
+    !battle &&
+    !isEventBlockingInput &&
+    !isTimelineActive &&
+    !activeShopId &&
+    !dialogue &&
+    !ending &&
+    !gameOver &&
+    !pendingBattleSelect &&
+    !pendingOwnerTransfer &&
+    !pendingCastration &&
+    !activeCustomPanel &&
+    !pendingScriptTrust &&
+    !cutsceneWaitActive &&
+    !showLoadingCurtain &&
+    !screenDark &&
+    modal === 'none';
+
+  useEffect(() => {
+    if (!canExplore || lastInput === 'touch' || lastInput === 'mouse') setBrowse(false);
+  }, [canExplore, lastInput]);
+  useEffect(() => {
+    if (!battle) setBattleDialog(false);
+  }, [!!battle]);
+
+  const leadNameForScene = runtime?.party[0]?.name || '小虾米';
+  const resolvedSceneTitle = currentScene
+    ? currentScene.id === '70' || currentScene.name === '小虾米居'
+      ? `${leadNameForScene}居`
+      : currentScene.name
+    : '';
+
+  useEffect(() => {
+    if (battle || showLoadingCurtain || screenDark || !currentScene || !currentSceneKey) {
+      if (battle || showLoadingCurtain) {
+        setSceneBanner(null);
+      }
+      return;
+    }
+    if (currentScene.isWorldMap) {
+      lastAnnouncedSceneKeyRef.current = currentSceneKey;
+      setSceneBanner(null);
+      return;
+    }
+    if (lastAnnouncedSceneKeyRef.current === currentSceneKey) return;
+    lastAnnouncedSceneKeyRef.current = currentSceneKey;
+    const seq = ++sceneBannerSeqRef.current;
+    const bannerKey = `${currentSceneKey}:${seq}`;
+    setSceneBanner({
+      key: bannerKey,
+      title: resolvedSceneTitle,
+    });
+    const timer = window.setTimeout(() => {
+      setSceneBanner((prev) => (prev?.key === bannerKey ? null : prev));
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [battle, showLoadingCurtain, screenDark, currentScene, currentSceneKey, resolvedSceneTitle]);
+  usePadAxes((pad, dt) => {
+    const renderer = rendererRef.current;
+    if (!renderer) return;
+    const move = !!(canExplore && !browse && dt);
+    if (move || padMoved.current) {
+      const { x, y } = move ? pad.move : touchInput.current;
+      renderer.setVirtualInput(x, y, move && pad.sprint);
+      padMoved.current = move;
+    }
+    if (dt && ((canExplore && !browse) || (battle && !battleDialog)))
+      renderer.adjustCamera(pad.look.x, pad.look.y, pad.zoom, dt);
+  });
+  useCommands('world', (cmd, source, key) => {
+    if (!canExplore) return true;
+    if (key === '`') {
+      setModal('console');
+      return true;
+    }
+    if (cmd === 'cycle' || cmd === 'prev') {
+      setBrowse(true);
+      return true;
+    }
+    if ((cmd === 'accept' || cmd === 'alt') && !isEventRunning) {
+      if (cmd === 'accept' && boatPrompt && (boatPrompt.mode === 'disembark' || !nearTarget)) {
+        handleToggleBoat();
+      } else if (cmd === 'accept' && nearTarget && nearTarget.hasInteractive !== false) {
+        const { kind, id } = nearTarget;
+        setNearTarget(null);
+        void interactWithTarget({ kind, id });
+      } else if (nearTarget?.hasUseItem) setModal({ kind: nearTarget.kind, id: nearTarget.id });
+      return true;
+    }
+    if (cmd === 'back' || cmd === 'start') {
+      setModal('system');
+      return true;
+    }
+    if (cmd === 'next') {
+      setModal('bag');
+      return true;
+    }
+    if (cmd === 'info') {
+      setModal('team');
+      return true;
+    }
+    if (cmd === 'view' && currentScene?.isWorldMap) {
+      setModal('map');
+      return true;
+    }
+    return source === 'gamepad';
+  });
+  useCommands('world-actions', (cmd) => {
+    if (cmd === 'back' || cmd === 'prev') {
+      setBrowse(false);
+      return true;
+    }
+    return false;
+  });
+
+  // Block background 3D input while loading or any modal/dialogue/shop/ending/blocking event runs.
+  // Never let an enclosing story event's isEventBlockingInput lock out an active battle!
+  useEffect(() => {
+    const blocked = Boolean(
+      browse ||
+        battleDialog ||
+        activeCustomPanel ||
+        pendingScriptTrust ||
+        cutsceneWaitActive ||
+        showLoadingCurtain ||
+        dialogue ||
+        activeShopId ||
+        ending ||
+        gameOver ||
+        screenDark ||
+        pendingBattleSelect ||
+        pendingOwnerTransfer ||
+        pendingCastration ||
+        battleResultSummary ||
+        modal !== 'none' ||
+        (!battle && isEventBlockingInput)
+    );
+    rendererRef.current?.setInputBlocked(blocked);
+  }, [
+    browse,
+    battleDialog,
+    activeCustomPanel,
+    pendingScriptTrust,
+    cutsceneWaitActive,
+    showLoadingCurtain,
+    dialogue,
+    activeShopId,
+    ending,
+    gameOver,
+    screenDark,
+    pendingBattleSelect,
+    pendingOwnerTransfer,
+    pendingCastration,
+    battleResultSummary,
+    modal,
+    battle,
+    isEventBlockingInput,
+  ]);
+
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    if (!renderer || cutsceneQueue.length === 0) return;
+    let maxId = 0;
+    for (const cmd of cutsceneQueue) {
+      if (cmd.id > maxId) maxId = cmd.id;
+      if (cmd.type === 'face' && cmd.dir !== undefined) {
+        renderer.setPlayerFacing(cmd.dir);
+      } else if (cmd.type === 'timeline' && cmd.name) {
+        renderer.playCutsceneTimeline(cmd.name, cmd.tagRole, cmd.speed, {
+          movePlayer: cmd.isMovePlayer,
+          simple: cmd.simple,
+          cmdId: cmd.waitForEnd ? cmd.id : undefined,
+        });
+      } else if (cmd.type === 'stop_timeline') {
+        renderer.stopCutsceneTimeline(cmd.name);
+      } else if (cmd.type === 'move' && cmd.targetName) {
+        renderer.movePlayerToNamedNode(cmd.targetName, cmd.parentPath, cmd.targetObj);
+      } else if (cmd.type === 'walk_from_to' && cmd.fromName && cmd.toName) {
+        renderer.walkPlayerFromTo(cmd.fromName, cmd.toName, cmd.id);
+      } else if (cmd.type === 'open_chest') {
+        renderer.playChestOpenAnimation({
+          cmdId: cmd.id,
+          entityKey: cmd.entityKey,
+          chestId: cmd.chestId,
+          displayType: cmd.displayType,
+          prefabKey: cmd.prefabKey,
+          targetPath: cmd.targetPath,
+        });
+      } else if (cmd.type === 'camera_follow') {
+        renderer.setCameraFollowTarget(cmd.targetPath);
+      } else if (cmd.type === 'switch_anim' && cmd.rolePath !== undefined && cmd.animPath) {
+        renderer.switchRoleAnimation(cmd.rolePath, cmd.animPath);
+      }
+    }
+    if (maxId > 0) ackCutsceneCommands(maxId);
+  }, [cutsceneQueue, ackCutsceneCommands]);
+
+  useEffect(() => {
+    setNearTarget(null);
+    setModal((value) => (value === 'map' || typeof value === 'object' ? 'none' : value));
+    const renderer = rendererRef.current;
+    if (!renderer || !currentScene) return;
+    if (currentScene.sceneGltfUrl) {
+      setReadySceneKey(null);
+    }
+    const skillById = new Map(activeMod.skills.map((s) => [s.id, s]));
+    renderer.setCharacterCatalog(
+      activeMod.characters.map((c) => {
+        const firstSkill = c.skills[0] ? skillById.get(c.skills[0].skillId) : undefined;
+        return {
+          id: c.id,
+          name: c.name,
+          modelStyle: c.modelStyle,
+          gltfUrl: c.gltfUrl,
+          defaultWeaponCode: firstSkill?.weaponCode,
+          defaultSkillCategory: firstSkill?.category,
+        };
+      }),
+      activeMod.meta.id,
+      activeMod.skills
+    );
+    const protStyle = runtime?.party[0]?.modelStyle ?? 'hero';
+    const protCharDef = activeMod.characters.find((c) => c.id === runtime?.party[0]?.characterId);
+    renderer.loadScene(currentScene, protStyle, protCharDef?.gltfUrl);
+    if (runtime) {
+      renderer.setPlayerName(runtime.party[0]?.name ?? '小虾米');
+      renderer.setPlayerPosition(runtime.playerPos);
+      renderer.setRuntimeFlags({
+        openedChests: runtime.openedChests,
+        openedChestIds: runtime.openedChestIds,
+        hiddenEntities: runtime.hiddenEntities,
+        triggeredOnce: runtime.triggeredOnce,
+        eventOverrides: runtime.eventOverrides,
+        fixObjectFlags: runtime.fixObjectFlags,
+        sceneObjectStates: runtime.sceneObjectStates,
+        sceneRoleAnimations: runtime.sceneRoleAnimations ?? {},
+        worldBoat: runtime.worldBoat ?? null,
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentScene?.id, activeMod]);
+
+  useEffect(() => {
+    if (!rendererRef.current || !runtime) return;
+    rendererRef.current.setPlayerName(runtime.party[0]?.name ?? '小虾米');
+    rendererRef.current.setRuntimeFlags({
+      openedChests: runtime.openedChests,
+      openedChestIds: runtime.openedChestIds,
+      hiddenEntities: runtime.hiddenEntities,
+      triggeredOnce: runtime.triggeredOnce,
+      eventOverrides: runtime.eventOverrides,
+      fixObjectFlags: runtime.fixObjectFlags,
+      sceneObjectStates: runtime.sceneObjectStates,
+      sceneRoleAnimations: runtime.sceneRoleAnimations ?? {},
+    });
+  }, [
+    runtime?.openedChests,
+    runtime?.openedChestIds,
+    runtime?.hiddenEntities,
+    runtime?.triggeredOnce,
+    runtime?.eventOverrides,
+    runtime?.fixObjectFlags,
+    runtime?.sceneObjectStates,
+    runtime?.sceneRoleAnimations,
+    runtime?.party,
+  ]);
+
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    if (!renderer) return;
+    if (!battle) {
+      setReadyBattleKey(null);
+      setBattleLoading(false);
+      lastLoadedBattleKeyRef.current = null;
+      renderer.setMode('explore');
+      renderer.syncBattle(null);
+      if (wasInBattleRef.current && currentScene) {
+        wasInBattleRef.current = false;
+        if (currentScene.sceneGltfUrl) {
+          setReadySceneKey(null);
+        }
+        const protStyle = runtime?.party[0]?.modelStyle ?? 'hero';
+        const protCharDef = activeMod.characters.find((c) => c.id === runtime?.party[0]?.characterId);
+        renderer.loadScene(currentScene, protStyle, protCharDef?.gltfUrl);
+        if (runtime) {
+          renderer.setPlayerPosition(runtime.playerPos);
+          renderer.setRuntimeFlags({
+            openedChests: runtime.openedChests,
+            openedChestIds: runtime.openedChestIds,
+            hiddenEntities: runtime.hiddenEntities,
+            triggeredOnce: runtime.triggeredOnce,
+            eventOverrides: runtime.eventOverrides,
+            fixObjectFlags: runtime.fixObjectFlags,
+            sceneObjectStates: runtime.sceneObjectStates,
+            sceneRoleAnimations: runtime.sceneRoleAnimations ?? {},
+            worldBoat: runtime.worldBoat ?? null,
+          });
+        }
+      }
+      return;
+    }
+
+    wasInBattleRef.current = true;
+    const battleSessionKey = `${battle.battleId}:${battle.sessionId ?? 0}`;
+    const battleDef = activeBattleDef ?? activeMod.battles.find((b) => b.id === battle.battleId);
+    const linkedBattleScene = battleDef
+      ? activeMod.scenes.find((s) => s.id === battleDef.sceneId)
+      : undefined;
+    const fallbackSceneGltf = linkedBattleScene?.sceneGltfUrl;
+    const effectiveBattleMetaUrl =
+      battleDef?.battleSceneMetaUrl ??
+      (linkedBattleScene?.isBattleScene ? linkedBattleScene.sceneMetaUrl : undefined);
+    const effectiveShadowOnly =
+      battleDef?.shadowOnlyNodePaths ??
+      (linkedBattleScene?.isBattleScene ? linkedBattleScene.shadowOnlyNodePaths : undefined);
+    renderer.setMode('battle');
+    renderer.syncBattle(battle);
+    if (lastLoadedBattleKeyRef.current !== battleSessionKey) {
+      lastLoadedBattleKeyRef.current = battleSessionKey;
+      void renderer.setBattleSceneAssets(
+        battleDef?.battleSceneGltfUrl ?? fallbackSceneGltf,
+        effectiveBattleMetaUrl,
+        battleSessionKey,
+        effectiveShadowOnly,
+        linkedBattleScene?.isBattleScene || !battleDef?.battleSceneGltfUrl ||
+          battleDef.battleSceneGltfUrl === fallbackSceneGltf ? linkedBattleScene : undefined
+      );
+    }
+  }, [battle, activeBattleDef, activeMod]);
+
+  useEffect(() => {
+    if (battle) rendererRef.current?.updateBattleOverlay(tactics.overlay);
+  }, [battle, tactics.overlay]);
+
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    if (!renderer || !battle) return;
+    if (lastMovePath && lastMovePath.key !== lastMovePathKeyRef.current) {
+      lastMovePathKeyRef.current = lastMovePath.key;
+      renderer.playBattleUnitPath(lastMovePath.unitId, lastMovePath.path);
+    }
+  }, [lastMovePath, battle]);
+
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    if (!renderer || !battle || !battleStanceCue) return;
+    if (battleStanceCue.key !== lastStanceKeyRef.current) {
+      lastStanceKeyRef.current = battleStanceCue.key;
+      renderer.switchBattleUnitSkillStance(
+        battleStanceCue.unitId,
+        battleStanceCue.category,
+        battleStanceCue.weaponCode,
+        battleStanceCue.skillId
+      );
+    }
+  }, [battleStanceCue, battle]);
+
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    if (!renderer || !battle || !battleSnapCue) return;
+    if (battleSnapCue.key !== lastSnapKeyRef.current) {
+      lastSnapKeyRef.current = battleSnapCue.key;
+      renderer.snapBattleUnit(battleSnapCue.unitId, battleSnapCue.coord, battleSnapCue.facingRotY);
+    }
+  }, [battleSnapCue, battle]);
+
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    if (!renderer || !battle || !battleUnitClipCue) return;
+    if (battleUnitClipCue.key !== lastClipKeyRef.current) {
+      lastClipKeyRef.current = battleUnitClipCue.key;
+      renderer.playBattleUnitClip(battleUnitClipCue.unitId, battleUnitClipCue.clip);
+    }
+  }, [battleUnitClipCue, battle]);
+
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    if (!renderer || !battle) {
+      lastVfxKeyRef.current = 0;
+      lastMovePathKeyRef.current = 0;
+      lastStanceKeyRef.current = 0;
+      lastSnapKeyRef.current = 0;
+      lastClipKeyRef.current = 0;
+      lastPopupSigRef.current = '';
+      for (const t of battlePopupTimersRef.current) clearTimeout(t);
+      battlePopupTimersRef.current.clear();
+      setPopups([]);
+      return;
+    }
+
+    const schedulePopupTimeout = (delay: number, fn: () => void) => {
+      const t = setTimeout(() => {
+        battlePopupTimersRef.current.delete(t);
+        fn();
+      }, delay);
+      battlePopupTimersRef.current.add(t);
+    };
+
+    let popupDelay = battlePopupDelayMs;
+    if (pendingVfx && pendingVfx.key !== lastVfxKeyRef.current) {
+      lastVfxKeyRef.current = pendingVfx.key;
+      popupDelay = pendingVfx.behitDelayMs ?? pendingVfx.impactDelayMs ?? battlePopupDelayMs;
+      renderer.playSkillVfx({
+        style: pendingVfx.style,
+        skillId: pendingVfx.skillId,
+        skillName: pendingVfx.skillName,
+        vfxConfig: pendingVfx.vfxConfig,
+        castVfx: pendingVfx.castVfx,
+        blockVfx: pendingVfx.blockVfx,
+        blockVfxAdd: pendingVfx.blockVfxAdd,
+        category: pendingVfx.category,
+        weaponCode: pendingVfx.weaponCode,
+        fromCell: pendingVfx.fromCell,
+        cells: pendingVfx.cells,
+        attackerUnitId: pendingVfx.attackerUnitId,
+        behitDelayMs: pendingVfx.behitDelayMs,
+        durationMs: pendingVfx.durationMs,
+        isGhostShadowOn: pendingVfx.isGhostShadowOn,
+        ghostShadowColor: pendingVfx.ghostShadowColor,
+      });
+
+      if (pendingVfx.skillName && pendingVfx.fromCell) {
+        const fromCell = pendingVfx.fromCell;
+        const skillName = pendingVfx.skillName;
+        const calloutId = `skill_${pendingVfx.key}`;
+        const nameDelay = pendingVfx.skillNameDelayMs ?? 120;
+        const emitCallout = () => {
+          const sc = renderer.projectGridCell(fromCell);
+          if (!sc) return;
+          const callout: FloatingPopup = {
+            id: calloutId,
+            x: sc.x,
+            y: sc.y - 30,
+            text: `【${skillName}】`,
+            tone: 'skill',
+          };
+          setPopups((prev) => [...prev, callout]);
+          schedulePopupTimeout(1150, () => {
+            setPopups((prev) => prev.filter((item) => item.id !== calloutId));
+          });
+        };
+        if (nameDelay > 0) schedulePopupTimeout(nameDelay, emitCallout);
+        else emitCallout();
+      }
+    }
+
+    const popupSig = battle.lastPopups.map((p) => p.id).join(',');
+    if (battle.lastPopups.length > 0 && popupSig !== lastPopupSigRef.current) {
+      lastPopupSigRef.current = popupSig;
+      const items = battle.lastPopups;
+      const spawnPopups = () => {
+        const projected: FloatingPopup[] = [];
+        const rowsByTarget = new Map<string, number>();
+        for (let idx = 0; idx < items.length; idx++) {
+          const p = items[idx];
+          const sc = renderer.projectGridCell({ col: p.col, row: p.row });
+          if (sc) {
+            // Stack status and damage on the same actor. Other targets have independent baselines.
+            const cell = p.col + ',' + p.row;
+            const row = rowsByTarget.get(cell) ?? 0;
+            rowsByTarget.set(cell, row + 1);
+            projected.push({
+              id: p.id,
+              x: sc.x + (row % 2) * 10,
+              y: Math.max(52, sc.y - row * 26),
+              text: p.text,
+              tone: p.tone,
+            });
+          }
+        }
+        if (projected.length > 0) {
+          setPopups((prev) => [...prev, ...projected]);
+          schedulePopupTimeout(1180, () => {
+            setPopups((prev) => prev.filter((item) => !projected.some((p) => p.id === item.id)));
+          });
+        }
+      };
+
+      if (popupDelay > 0) {
+        schedulePopupTimeout(popupDelay, spawnPopups);
+      } else {
+        spawnPopups();
+      }
+    }
+  }, [pendingVfx, battle, battlePopupDelayMs]);
+
+  if (!runtime || !currentScene) return null;
+  const lead = runtime.party[0];
+  const expNeed = lead ? expNeededForLevel(lead.level, lead, modExtensionRuntime) : 100;
+  const mainHudExtra: MainHudExtraData | null = modExtensionRuntime?.hasHook('ui.getMainHudExtra')
+    ? (modExtensionRuntime.invokeHookSync(
+        'ui.getMainHudExtra',
+        { runtime, scene: currentScene },
+        () => null
+      ) as MainHudExtraData | null)
+    : null;
+  const extraQuickBtns = mainHudExtra?.quickButtons
+    ? toLuaArray<MainHudExtraButton>(mainHudExtra.quickButtons)
+    : [];
+
+  return (
+    <div className="game-stage relative h-full w-full overflow-hidden bg-black select-none">
+      {/* Three.js Canvas */}
+      <div ref={containerRef} className="h-full w-full" />
+
+      {/* Poster-first loading curtain, programmatically customizable by MODs via `ui.getLoadingScreen` */}
+      <GameLoadingScreen
+        visible={showLoadingCurtain}
+        mod={activeMod}
+        kind={battle ? 'battle' : 'scene'}
+        sceneId={battle ? battleSceneForCurtain?.id ?? currentScene.id : currentScene.id}
+        sceneName={
+          battle
+            ? battleSceneForCurtain?.name ?? resolvedSceneTitle
+            : resolvedSceneTitle
+        }
+        battleId={battle?.battleId}
+        battleName={battleDefForCurtain?.name}
+        runtime={runtime as unknown as Record<string, unknown>}
+        hooks={modExtensionRuntime}
+        transitionKey={
+          battle
+            ? currentBattleSessionKey ?? undefined
+            : currentSceneKey ?? undefined
+        }
+      />
+
+      {/* ScreenVignette & DarkScence */}
+      {screenVignette && (
+        <div className="pointer-events-none fixed inset-0 z-10 bg-[radial-gradient(circle,_transparent_55%,_rgba(12,6,8,0.68)_100%)]" />
+      )}
+      <div
+        className={`pointer-events-none fixed inset-0 z-40 bg-black transition-opacity duration-300 ${
+          screenDark ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
+      <div
+        className={`pointer-events-none fixed inset-0 z-[65] bg-red-800/45 transition-opacity duration-500 ${
+          screenRedFlash ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
+
+      {/* Projected 3D Labels (Clean BigMap landmarks + Battle Unit HP Bars) */}
+      <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
+        {labels.map((lbl) => {
+          const index = tactics.preview?.hits.findIndex((h) => h.unit.unitId === lbl.id) ?? -1;
+          const hit = tactics.preview?.hits[index];
+          const health = Math.max(0, Math.min(100, (lbl.hpPct ?? 1) * 100));
+          const loss = hit?.hpLoss
+            ? health * Math.min(1, hit.hpLoss / Math.max(hit.unit.role.hp, 1))
+            : 0;
+          return (
+            <div
+              key={lbl.id}
+              style={{
+                left: 0,
+                top: 0,
+                transform: `translate3d(${lbl.x}px, ${lbl.y}px, 0) translate(-50%, -100%)`,
+              }}
+              className="absolute"
+            >
+              {lbl.kind === 'unit' ? (
+                <div
+                  className={
+                    'unit-flag ' +
+                    lbl.team +
+                    (lbl.active ? ' active' : '') +
+                    (lbl.hovered ? ' hovered' : '')
+                  }
+                >
+                  {hit && (
+                    <strong className="hit-stamp">{'甲乙丙丁戊己庚辛壬癸'[index] ?? index + 1}</strong>
+                  )}
+                  {(lbl.active || lbl.hovered || lbl.team === 'player') && <b>{lbl.title}</b>}
+                  <span>
+                    <em style={{ width: health + '%' }} />
+                    <i style={{ width: health + '%' }} />
+                    {loss > 0 && <u style={{ left: health - loss + '%', width: loss + '%' }} />}
+                  </span>
+                  {(lbl.poison ?? 0) > 0 && <small>毒</small>}
+                </div>
+              ) : (
+                <div className="world-label">{lbl.title}</div>
+              )}
+            </div>
+          );
+        })}
+        {popups.map((p) => (
+          <div
+            key={p.id}
+            style={{
+              left: p.x,
+              top: p.y,
+              textShadow:
+                '0 2px 3px rgba(0,0,0,0.98), 0 -1px 2px rgba(0,0,0,0.95), -1px 0 2px rgba(0,0,0,0.95), 1px 0 2px rgba(0,0,0,0.95)',
+            }}
+            className={`ink-impact jyx2-font absolute font-bold tracking-wide whitespace-nowrap ${
+              p.tone === 'skill'
+                ? 'rounded border border-[#d8ba7c]/60 bg-black/80 px-3 py-1 text-base text-[#f3d4a6]'
+                : p.tone === 'item'
+                  ? 'text-xl text-[#ffe4a7]'
+                  : p.tone === 'heal'
+                    ? 'text-xl text-[#ffe5a5]'
+                    : p.tone === 'poison'
+                      ? 'text-xl text-[#dec7ef]'
+                      : p.tone === 'mp'
+                        ? 'text-xl text-[#c0d3f2]'
+                        : 'text-2xl text-[#fff8e2]'
+            }`}
+          >
+            {p.text}
+          </div>
+        ))}
+      </div>
+
+      {sceneBanner && !battle && !showLoadingCurtain && (
+        <div
+          key={sceneBanner.key}
+          className="world-scene-banner"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="world-scene-banner-inner">
+            <span className="world-scene-ornament" aria-hidden="true" />
+            <h1 className="world-scene-title">{sceneBanner.title}</h1>
+            <span className="world-scene-ornament is-right" aria-hidden="true" />
+          </div>
+          <span className="world-scene-rule" aria-hidden="true" />
+        </div>
+      )}
+
+      {canExplore && (
+        <section
+          className={'world-hud ' + (leftHanded ? 'mirror ' : '') + (browse ? 'browse' : '')}
+          data-game-scope={browse ? 'world-actions' : 'world'}
+          data-free={!browse || undefined}
+          data-camera={!browse || undefined}
+        >
+          <div className="world-head">
+            {lead && (
+              <div className="world-hero">
+                <Portrait name={lead.name} id={lead.portraitId} />
+                <div>
+                  <b>{lead.name}</b> <small>{lead.level} 级</small>
+                  <Meter value={lead.exp} total={expNeed} kind="exp" />
+                  <small>
+                    经验　{lead.exp} / {expNeed}
+                  </small>
+                </div>
+              </div>
+            )}
+            <nav className="world-nav" aria-label="江湖菜单">
+              {currentScene.isWorldMap && (
+                <button data-key="m" onClick={() => setModal('map')}>
+                  <WuxiaScrollMapIcon />
+                  <span className="world-nav-label">地图</span>
+                  <KeyHint keyName="M" action="view" />
+                </button>
+              )}
+              <button data-default data-key="c" onClick={() => setModal('team')}>
+                <WuxiaSwordIcon />
+                <span className="world-nav-label">侠客</span>
+                <KeyHint keyName="C" action="info" />
+              </button>
+              <button data-key="b" onClick={() => setModal('bag')}>
+                <WuxiaPouchIcon />
+                <span className="world-nav-label">背包</span>
+                <KeyHint keyName="B" action="next" />
+              </button>
+              <button onClick={() => setModal('system')}>
+                <WuxiaSealMenuIcon />
+                <span className="world-nav-label">系统</span>
+                <KeyHint keyName="Esc" action="start" />
+              </button>
+            </nav>
+          </div>
+          <aside className="world-more">
+            {mainHudExtra?.difficultyBadge && <span>{mainHudExtra.difficultyBadge}</span>}
+            {mainHudExtra?.statusText && <span>{mainHudExtra.statusText}</span>}
+            {extraQuickBtns.map((btn) => (
+              <button key={btn.id} onClick={() => void invokeCustomLuaApi(btn.actionApi, [])}>
+                {btn.label}
+              </button>
+            ))}
+            {returnToEditorAfterTest && (
+              <button onClick={returnToEditor}>
+                <Hammer size={16} />
+                返回 侠启Studio
+              </button>
+            )}
+          </aside>
+          {currentScene.isWorldMap &&
+            (runtime.flags['获得罗盘'] === 1 ||
+              runtime.inventory.some((e) => e.itemId === '182' && e.count > 0)) && (
+              <div className="world-compass">
+                <Compass size={22} />
+                <span>
+                  {runtime.worldBoat?.onBoat ? '船' : '人'} ({Math.floor(runtime.playerPos.z)},{' '}
+                  {Math.floor(runtime.playerPos.x)})
+                </span>
+                {runtime.worldBoat && !runtime.worldBoat.onBoat && (
+                  <span>
+                    船 ({Math.round(runtime.worldBoat.z)}, {Math.round(runtime.worldBoat.x)})
+                  </span>
+                )}
+              </div>
+            )}
+          {device === 'touch' && (
+            <Thumbstick
+              move={(v) => {
+                touchInput.current = v;
+                if (!padMoved.current) rendererRef.current?.setVirtualInput(v.x, v.y);
+              }}
+            />
+          )}
+          {!isEventRunning && (nearTarget || boatPrompt) && (
+            <div className="world-context">
+              {boatPrompt && (boatPrompt.mode === 'disembark' || !nearTarget) && (
+                <button onClick={handleToggleBoat}>
+                  <Ship size={22} />
+                  {boatPrompt.label}
+                  <KeyHint keyName="Space" action="accept" />
+                </button>
+              )}
+              {nearTarget && nearTarget.hasInteractive !== false && (
+                <button
+                  onClick={() => {
+                    const { kind, id } = nearTarget;
+                    setNearTarget(null);
+                    void interactWithTarget({ kind, id });
+                  }}
+                >
+                  {nearTarget.kind === 'portal' ? (
+                    <MapPin />
+                  ) : nearTarget.kind === 'chest' ? (
+                    <Eye />
+                  ) : (
+                    <MessagesSquare />
+                  )}
+                  <span>
+                    {nearTarget.kind === 'portal'
+                      ? ''
+                      : nearTarget.kind === 'chest'
+                        ? '查看 · '
+                        : '对话 · '}
+                    {nearTarget.label}
+                  </span>
+                  <KeyHint keyName="Space" action="accept" />
+                </button>
+              )}
+              {nearTarget?.hasUseItem && (
+                <button
+                  data-key="f"
+                  onClick={() => setModal({ kind: nearTarget.kind, id: nearTarget.id })}
+                >
+                  <Backpack />
+                  使用物品
+                  <KeyHint keyName={nearTarget.hasInteractive === false ? 'Space' : 'F'} action="alt" />
+                </button>
+              )}
+            </div>
+          )}
+          {browse && (
+            <div className="world-browse">
+              选择操作　
+              <KeyHint keyName="Esc" action="back" /> 返回行走
+            </div>
+          )}
+        </section>
+      )}
+
+      {battle && <BattleHUD tactics={tactics} onDialogChange={setBattleDialog} />}
+
+      {cutsceneWaitActive && !dialogue && (
+        <div
+          className="world-skip"
+          data-game-scope="cutscene"
+          data-layer="32"
+          onClick={skipCutsceneWait}
+        >
+          <button data-command="back" data-default>
+            <ChevronsRight size={18} />
+            继续
+            <KeyHint keyName="Space" action="accept" />
+          </button>
+        </div>
+      )}
+
+      <div className="ink-toasts" role="status">
+        {toasts.map((t) => (
+          <div key={t.id} className={t.tone}>
+            {t.text}
+          </div>
+        ))}
+      </div>
+      {/* Modals */}
+      <DialogueModal />
+      <ShopModal />
+      <CustomModPanelModal />
+      <EndingModal />
+      <GameOverModal />
+      <BattleSelectRoleModal />
+      <OwnerTransferConfirmModal />
+      <CastrationConfirmModal />
+      {modal === 'team' && <TeamModal onClose={() => setModal('none')} />}
+      {modal === 'bag' && <BagModal onClose={() => setModal('none')} />}
+      {typeof modal === 'object' && (
+        <BagModal
+          onClose={() => setModal('none')}
+          onSelectForEvent={(itemId) => {
+            setModal('none');
+            void interactWithTarget(modal, itemId);
+          }}
+        />
+      )}
+      {modal === 'system' && <SystemModal onClose={() => setModal('none')} />}
+      {modal === 'console' && <SystemModal initialView="console" onClose={() => setModal('none')} />}
+      {modal === 'map' && currentScene.isWorldMap && (
+        <div className="world-map" data-game-scope="map" data-layer="48">
+          <div>
+            <header className="ink-row">
+              <h2>江湖地点索引</h2>
+              <Back keys="m" onClick={() => setModal('none')} />
+            </header>
+            <input
+              aria-label="搜索地名"
+              type="search"
+              value={mapQuery}
+              onChange={(e) => setMapQuery(e.target.value)}
+              placeholder="搜索地名…"
+            />
+            <div data-scroll="" className="map-links ink-scroll">
+              {!currentScene.portals.some((p) => p.label.includes(mapQuery.trim())) && (
+                <p>没有符合条件的地点</p>
+              )}
+              {currentScene.portals
+                .filter((p) => !mapQuery.trim() || p.label.includes(mapQuery.trim()))
+                .map((p) => {
+                  const isLocked =
+                    !runtime.flags.openall &&
+                    runtime.flags[`SceneEntraceCondition_${p.targetSceneId}`] !== 0 &&
+                    (p.enterCondition === 1 ||
+                      (p.enterCondition === 2 && !runtime.party.some((r) => r.qinggong >= 75)));
+                  return (
+                    <button
+                      key={p.id}
+                      onClick={() => {
+                        setModal('none');
+                        teleportToScene(p.targetSceneId);
+                      }}
+                      className="map-link"
+                    >
+                      <div>
+                        <b>{p.label}</b>
+                        {isLocked && (
+                          <small>
+                            <LockKeyhole size={13} />
+                            未解锁
+                          </small>
+                        )}
+                      </div>
+                      <div>
+                        ({Math.round(p.position.z)}, {Math.round(p.position.x)})
+                      </div>
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,257 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  FolderOpen,
+  HardDrive,
+  Layers,
+  Loader2,
+  Save,
+  Volume2,
+  VolumeX,
+  Wrench,
+} from 'lucide-react';
+import { canEditStoreMod } from '../../core/store/modSourceSchema';
+import {
+  readModPackageFromLocalEntry,
+  saveLocalModProject,
+  setActiveModAssetContext,
+} from '../../platform/localWorkspace';
+import { useEditorStore } from '../../store/editorStore';
+import { useGameStore } from '../../store/gameStore';
+import { collectEnabledStoreMods, useModStore } from '../../store/modStore';
+import { LocalProjectModal } from '../store/LocalProjectModal';
+import { ModAssetsOverviewPanel } from './ModAssetsOverviewPanel';
+
+export const GlobalAssetCenterView: React.FC = () => {
+  const {
+    mod,
+    activeProject,
+    dirty,
+    loadProjectIntoEditor,
+    markSaved,
+    setActiveTab,
+  } = useEditorStore();
+  const {
+    customMods,
+    saves,
+    audioMuted,
+    toggleAudio,
+    saveCustomMod,
+    setActiveMod,
+    setAppMode,
+    pushToast,
+  } = useGameStore();
+  const { sources, prefs, syncLocalWorkspace } = useModStore();
+
+  const [loadingProject, setLoadingProject] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [projectModalMode, setProjectModalMode] = useState<'closed' | 'open' | 'create'>('closed');
+  const autoLoadedRef = useRef(false);
+
+  useEffect(() => {
+    void syncLocalWorkspace(customMods);
+  }, [syncLocalWorkspace, customMods]);
+
+  useEffect(() => {
+    setActiveModAssetContext(activeProject, mod.meta.id);
+  }, [activeProject, mod.meta.id]);
+
+  const saveCountsByModId = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const sv of saves) {
+      counts[sv.modId] = (counts[sv.modId] ?? 0) + 1;
+    }
+    return counts;
+  }, [saves]);
+
+  const localProjects = useMemo(() => {
+    const all = collectEnabledStoreMods(sources, prefs, saveCountsByModId);
+    return all.filter((item) => canEditStoreMod(item));
+  }, [sources, prefs, saveCountsByModId]);
+
+  const handleSelectProjectKey = async (itemKey: string) => {
+    const item = localProjects.find((p) => p.key === itemKey);
+    if (!item) return;
+    setLoadingProject(true);
+    try {
+      const loaded = await readModPackageFromLocalEntry(item.entry);
+      setActiveModAssetContext(loaded.binding, loaded.mod.meta.id);
+      loadProjectIntoEditor(loaded.mod, loaded.binding);
+      setActiveMod(loaded.mod);
+    } catch (err) {
+      pushToast(`加载本地工程失败: ${(err as Error).message}`, 'warn');
+    } finally {
+      setLoadingProject(false);
+    }
+  };
+
+  // Auto-load the first local MOD project when opening Asset Center from Home without an active project
+  useEffect(() => {
+    if (autoLoadedRef.current || activeProject || localProjects.length === 0) return;
+    autoLoadedRef.current = true;
+    void handleSelectProjectKey(localProjects[0].key);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeProject, localProjects]);
+
+  const selectedLocalKey = useMemo(() => {
+    if (!activeProject) return '';
+    const activeDiskPath =
+      activeProject.backend === 'disk-path' ? activeProject.projectPath : undefined;
+    const match = localProjects.find(
+      (p) =>
+        (activeDiskPath && p.entry.projectPath === activeDiskPath) ||
+        p.entry.id === activeProject.modId
+    );
+    return match?.key ?? '';
+  }, [activeProject, localProjects]);
+
+  const handleSave = async () => {
+    if (!activeProject) {
+      setProjectModalMode('create');
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await saveLocalModProject(activeProject, mod);
+      if (!res.ok) {
+        pushToast(res.error || '保存工程失败', 'warn');
+        return;
+      }
+      if (activeProject.backend === 'browser-idb') {
+        await saveCustomMod(mod);
+      } else {
+        useModStore.getState().invalidateModCache(mod.meta.id);
+        await useModStore.getState().syncLocalWorkspace(customMods);
+      }
+      setActiveMod(mod);
+      markSaved();
+      pushToast(`已保存本地工程【${mod.meta.name}】的资产变更`, 'success');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0c0d12] text-stone-100">
+      {/* Top Bar */}
+      <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 bg-[#0c0d12]/95 px-4 py-2.5 backdrop-blur-md">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setAppMode('store')}
+            className="flex items-center gap-1.5 rounded-xl border border-stone-700 bg-stone-900 px-3 py-1.5 text-xs font-medium text-stone-200 hover:border-amber-500"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" /> 返回 MOD 商城
+          </button>
+
+          <div className="flex items-center gap-2">
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-sky-500/40 bg-sky-500/15 text-sky-300">
+              <Layers className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 text-sm font-bold text-amber-200">
+                <span>全量资产中心</span>
+                {dirty && <span className="text-[11px] text-amber-400">● 未保存</span>}
+              </div>
+              <div className="text-[10px] text-stone-400">
+                一站式预览与管理全部内置资产及本地导入资产（3D 角色 / 3D 场景模型 / 战斗特效 / 立绘 / 图标 / 音频）
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {/* Active Local MOD Project Selector */}
+          <div className="flex items-center gap-1.5 rounded-xl border border-stone-700 bg-stone-900 px-2.5 py-1">
+            <HardDrive className="h-3.5 w-3.5 text-emerald-400" />
+            <span className="text-[11px] text-stone-400">本地资产工程:</span>
+            {loadingProject ? (
+              <span className="flex items-center gap-1 text-[11px] text-amber-300">
+                <Loader2 className="h-3 w-3 animate-spin" /> 载入中...
+              </span>
+            ) : localProjects.length > 0 ? (
+              <select
+                aria-label="切换本地资产工程"
+                value={selectedLocalKey}
+                onChange={(e) => void handleSelectProjectKey(e.target.value)}
+                className="max-w-[220px] bg-transparent text-xs font-medium text-stone-100 focus:outline-none"
+              >
+                {!selectedLocalKey && (
+                  <option value="" className="bg-stone-900">
+                    {activeProject ? mod.meta.name : '（仅预览内置资产）'}
+                  </option>
+                )}
+                {localProjects.map((p) => (
+                  <option key={p.key} value={p.key} className="bg-stone-900">
+                    {p.entry.name} ({p.entry.projectPath ? '本地目录' : '浏览器'})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="text-[11px] text-stone-300">
+                {activeProject ? mod.meta.name : '暂未创建本地工程（仍可浏览内置资产）'}
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setProjectModalMode('open')}
+            className="flex items-center gap-1 rounded-xl border border-stone-700 bg-stone-900 px-2.5 py-1.5 text-stone-200 hover:border-amber-500"
+          >
+            <FolderOpen className="h-3.5 w-3.5 text-amber-400" /> 工程管理
+          </button>
+
+          {activeProject && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleSave()}
+              className="flex items-center gap-1 rounded-xl border border-amber-500/60 bg-amber-500/15 px-3 py-1.5 font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+            >
+              <Save className="h-3.5 w-3.5" /> 保存工程
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              if (activeProject) {
+                setActiveTab('assets');
+                setAppMode('editor');
+              } else {
+                setProjectModalMode('open');
+              }
+            }}
+            className="flex items-center gap-1 rounded-xl bg-amber-500 px-3 py-1.5 font-bold text-stone-950 hover:bg-amber-400"
+          >
+            <Wrench className="h-3.5 w-3.5" /> 打开 侠启Studio
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleAudio}
+            aria-label={audioMuted ? '取消静音' : '静音'}
+            className="rounded-xl border border-stone-800 bg-stone-900 p-1.5 text-stone-300 hover:border-stone-600"
+          >
+            {audioMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+          </button>
+        </div>
+      </header>
+
+      {/* Main Full-Screen Asset Center Body */}
+      <main className="flex-1 overflow-y-auto px-4 py-5 md:px-6">
+        <div className="mx-auto max-w-[1600px]">
+          <ModAssetsOverviewPanel />
+        </div>
+      </main>
+
+      {projectModalMode !== 'closed' && (
+        <LocalProjectModal
+          mode={projectModalMode}
+          onClose={() => setProjectModalMode('closed')}
+        />
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,229 @@
+import {
+  calMaxLevelByMp,
+  estimateSkillDamage,
+  findPath,
+  getActionTargetableCells,
+  getAffectedCells,
+  getCastableTargets,
+  getReachableCells,
+  getSkillMinTiliToUse,
+  getUsableBattleSkills,
+  gridKey,
+  isCellBlocked,
+  type BattleState,
+  type BattleUnit,
+  type GridCoord,
+} from './battleEngine';
+import type { ModPackage, SkillDef } from '../schema/modSchema';
+import { directions, type Direction, type Point } from '../navigation/controller';
+
+type Hooks = Parameters<typeof getReachableCells>[3];
+export interface Selection {
+  mode: 'move' | 'item' | 'skill' | 'heal' | 'depoison' | 'use_poison' | 'menu' | 'animating';
+  selectedSkillId?: string;
+  selectedItemId?: string;
+}
+export const cellKey = (c: GridCoord) => gridKey(c.col, c.row);
+export const sameCell = (a?: GridCoord | null, b?: GridCoord | null) =>
+  a === b || (!!a && !!b && a.col === b.col && a.row === b.row);
+const cell = (u: GridCoord): GridCoord => ({ col: u.col, row: u.row });
+
+function isSupport(skill: SkillDef) {
+  return (
+    skill.damageType === 4 ||
+    (skill.damageType !== 1 &&
+      skill.damageType !== 0 &&
+      (skill.category === 'heal' || skill.healPower > 0 || skill.detoxPower > 0))
+  );
+}
+function effective(caster: BattleUnit, skill: SkillDef, level: number) {
+  return skill.damageType === undefined ? level : calMaxLevelByMp(caster.role.mp, level, skill.mpCost);
+}
+
+/** Previews call rule queries only. Never simulate a turn or invoke before/after action hooks. */
+export function targetOptions(
+  state: BattleState,
+  unit: BattleUnit,
+  ui: Selection,
+  mod: ModPackage,
+  hooks?: Hooks
+) {
+  const origin = cell(unit);
+  const skill = ui.mode === 'skill' ? mod.skills.find((s) => s.id === ui.selectedSkillId) : undefined;
+  const level = unit.role.skills.find((s) => s.skillId === skill?.id)?.level ?? 1;
+  const effectLevel = skill ? effective(unit, skill, level) : level;
+  const support = skill ? isSupport(skill) : ui.mode === 'heal' || ui.mode === 'depoison';
+  let centers: GridCoord[] = [];
+  if (ui.mode === 'move' && !unit.hasMoved)
+    centers = [origin, ...getReachableCells(state, unit.unitId, mod, hooks)];
+  else if (skill) centers = getCastableTargets(unit, skill, state.grid, level);
+  else if (
+    ui.mode === 'heal' ||
+    ui.mode === 'depoison' ||
+    ui.mode === 'use_poison' ||
+    ui.mode === 'item'
+  ) {
+    centers = getActionTargetableCells(state, unit.unitId, ui.mode, ui.selectedItemId, mod, hooks);
+  }
+  const keys = new Set(centers.map(cellKey));
+  const targets = state.units.filter((u) => u.alive && (u.team === unit.team) === support);
+  // Calling a MOD for every possible cursor position would produce needless side effects.
+  const nearest = (coords: GridCoord[]) =>
+    coords
+      .slice()
+      .sort(
+        (a, b) =>
+          Math.abs(a.col - unit.col) +
+          Math.abs(a.row - unit.row) -
+          Math.abs(b.col - unit.col) -
+          Math.abs(b.row - unit.row)
+      )[0];
+  let preferred =
+    ui.mode === 'move' ? origin : nearest(targets.filter((t) => keys.has(cellKey(t))).map(cell));
+  if (skill && !hooks?.hasHook('battle.getSkillCoverCells')) {
+    const targetSet = new Set(targets.map(cellKey));
+    let best = -1;
+    for (const center of centers) {
+      const cells = getAffectedCells(origin, center, skill, state.grid, effectLevel);
+      const count = cells.reduce((n, c) => n + Number(targetSet.has(cellKey(c))), 0);
+      const score =
+        count * 10000 +
+        Number(targetSet.has(cellKey(center))) * 100 -
+        Math.abs(unit.row - center.row) -
+        Math.abs(unit.col - center.col);
+      if (score > best) {
+        best = score;
+        preferred = center;
+      }
+    }
+  }
+  return {
+    origin,
+    centers,
+    keys,
+    skill,
+    level,
+    effectLevel,
+    support,
+    preferred: preferred ?? nearest(centers) ?? null,
+  };
+}
+
+export interface Forecast {
+  unit: BattleUnit;
+  hpLoss?: number;
+  mpLoss?: number;
+}
+
+export function previewAt(
+  state: BattleState,
+  unit: BattleUnit,
+  ui: Selection,
+  options: ReturnType<typeof targetOptions>,
+  aim: GridCoord | null,
+  mod: ModPackage,
+  hooks?: Hooks
+) {
+  const { skill, level, effectLevel, support, origin, keys } = options;
+  const valid = aim && keys.has(cellKey(aim)) ? aim : null;
+  const path: GridCoord[] =
+    valid && ui.mode === 'move' ? findPath(state, unit.unitId, origin, valid) : [];
+  const affected: GridCoord[] =
+    !valid || ui.mode === 'move'
+      ? []
+      : skill
+        ? getAffectedCells(origin, valid, skill, state.grid, effectLevel, hooks)
+        : [valid];
+  const impacted = new Set(affected.map(cellKey));
+  const hits: Forecast[] = [];
+  for (const target of state.units) {
+    if (!target.alive || (target.team === unit.team) !== support || !impacted.has(cellKey(target)))
+      continue;
+    const hit: Forecast = { unit: target };
+    if (skill && !support && valid) {
+      const value = estimateSkillDamage(
+        unit,
+        target,
+        skill,
+        skill.damageType === 1 ? effectLevel : level,
+        mod,
+        { units: state.units, targetCenterPos: valid },
+        hooks
+      );
+      if (Number.isFinite(value)) {
+        if (skill.damageType === 1) hit.mpLoss = Math.min(target.role.mp, Math.max(0, value));
+        else hit.hpLoss = Math.max(0, value);
+      }
+    }
+    hits.push(hit);
+  }
+  const canCommit = !!valid && (ui.mode === 'move' ? path.length > 1 : !!skill || hits.length > 0);
+  return { affected, path, hits, valid, canCommit };
+}
+
+/** Union of available weapon arts after a possible move. This is not an AI intention or a probability. */
+export function enemyReach(state: BattleState, mod: ModPackage, hooks?: Hooks) {
+  const union = new Map<string, GridCoord>();
+  const add = (c: GridCoord) => {
+    if (!isCellBlocked(state.grid, c)) union.set(cellKey(c), c);
+  };
+  for (const enemy of state.units) {
+    if (!enemy.alive || enemy.team !== 'enemy') continue;
+    const starts = [cell(enemy), ...getReachableCells(state, enemy.unitId, mod, hooks)];
+    for (const learned of getUsableBattleSkills(enemy, mod, hooks)) {
+      const skill = mod.skills.find((s) => s.id === learned.skillId);
+      if (
+        !skill ||
+        isSupport(skill) ||
+        enemy.role.mp < skill.mpCost ||
+        enemy.role.tili < getSkillMinTiliToUse(skill)
+      )
+        continue;
+      const seen = new Set<string>();
+      const level = effective(enemy, skill, learned.level);
+      for (const from of starts) {
+        const centers = getCastableTargets({ ...enemy, ...from }, skill, state.grid, learned.level);
+        for (const to of centers) {
+          if (skill.coverType !== 'LINE' && !hooks?.hasHook('battle.getSkillCoverCells')) {
+            const key = cellKey(to);
+            if (seen.has(key)) continue;
+            seen.add(key);
+          }
+          getAffectedCells(from, to, skill, state.grid, level, hooks).forEach(add);
+        }
+      }
+    }
+  }
+  return Array.from(union.values());
+}
+
+/** Resolve movement against the projected grid. Baked scenes may reverse the column direction. */
+export function stepCursor(
+  candidates: GridCoord[],
+  from: GridCoord,
+  direction: Direction,
+  project: (c: GridCoord) => Point | null
+): GridCoord {
+  const at = project(from);
+  if (!at) return from;
+  const { x, y } = directions[direction];
+  let next = from,
+    best = Infinity;
+  for (const c of candidates) {
+    if (sameCell(c, from)) continue;
+    const pos = project(c);
+    if (!pos) continue;
+    const dx = pos.x - at.x,
+      dy = pos.y - at.y;
+    const forward = dx * x + dy * y;
+    const side = Math.abs(dx * y - dy * x);
+    if (forward <= 0.001 || side > forward * 2.4) continue;
+    const distance = Math.abs(c.col - from.col) + Math.abs(c.row - from.row);
+    const score = distance + (1.15 * side) / forward;
+    if (score < best) {
+      next = c;
+      best = score;
+    }
+  }
+  return next;
+}
