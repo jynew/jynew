@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { audioEngine, resolveModMusicPrefix } from '../assets/audioEngine';
 import { fetchSceneMeta } from '../engine/core/AssetCache';
+import { withBasePath } from '../platform/basePath';
 import {
   advanceTurn,
   applyBattleVictoryRewards,
@@ -592,19 +593,19 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       id: 'jyx2-sample-ducheng',
       label: '渡城残魂传 (样例MOD)',
       subtitle: '21场景 · 61角色 · 249段原版剧情',
-      url: '/mods/sample.json',
+      url: withBasePath('/mods/sample.json'),
     },
     {
       id: 'xiastart-roguelike',
       label: '无限肉鸽武侠 DEMO',
       subtitle: '无名山谷爬塔 · 自动战斗 Build 构筑',
-      url: '/mods/roguelike.json',
+      url: withBasePath('/mods/roguelike.json'),
     },
     {
       id: 'jyx2-remake',
       label: '金庸群侠传 3D 重制版',
       subtitle: '85场景 · 320角色 · 1020原版剧情 · 14本天书主线',
-      url: '/mods/jyx2.json',
+      url: withBasePath('/mods/jyx2.json'),
     },
   ],
   loadingMod: false,

@@ -8,6 +8,7 @@ import {
   getPortraitUrl,
   resolveImageAssetUrl,
 } from '../../assets/jyx2Assets';
+import { withBasePath } from '../../platform/basePath';
 import { getAffectedCells } from '../../core/battle/battleEngine';
 import { createSplitNode, createTabsNode } from '../../core/editor/dockLayout';
 import type {
@@ -691,7 +692,9 @@ export const SkillsEditor: React.FC = () => {
   const syncBuiltinJyx2Vfx = async () => {
     setSyncingVfx(true);
     try {
-      const candidateUrls = ['/mods/sample.json', '/mods/jyx2.json', '/mods/roguelike.json'];
+      const candidateUrls = ['/mods/sample.json', '/mods/jyx2.json', '/mods/roguelike.json'].map(
+        (u) => withBasePath(u)
+      );
       const byId = new Map<string, SkillDef>();
       const byName = new Map<string, SkillDef>();
       for (const u of candidateUrls) {

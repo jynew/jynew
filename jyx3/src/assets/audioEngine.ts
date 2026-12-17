@@ -1,5 +1,6 @@
 // Hybrid Real MP3/SFX Audio Engine (per-MOD jyx2 OST banks) + Custom MOD Audio + Web Audio Pentatonic Fallback
 import { isLocalModAssetPath, resolveModAssetUrlAsync, resolveModAssetUrlSync } from './assetResolver';
+import { withBasePath } from '../platform/basePath';
 
 const DEFAULT_MUSIC_PREFIX = 'musics';
 
@@ -58,9 +59,9 @@ export function resolveBuiltinMusicUrl(
   const prefix = normalizeMusicPrefix(musicPrefix);
   const knownSet = BUILTIN_MUSIC_BANK_TRACKS[prefix];
   if (prefix !== DEFAULT_MUSIC_PREFIX && (!knownSet || knownSet.has(id))) {
-    return `/assets/jyx2/${prefix}/${id}.mp3`;
+    return withBasePath(`/assets/jyx2/${prefix}/${id}.mp3`);
   }
-  return `/assets/jyx2/${DEFAULT_MUSIC_PREFIX}/${id}.mp3`;
+  return withBasePath(`/assets/jyx2/${DEFAULT_MUSIC_PREFIX}/${id}.mp3`);
 }
 
 export function isBuiltinMusicUrl(url: string | undefined | null): boolean {
@@ -228,7 +229,7 @@ class WuxiaAudioEngine {
         this.bgmAudio = new Audio();
         this.bgmAudio.loop = true;
       }
-      const fallbackSrc = `/assets/jyx2/${DEFAULT_MUSIC_PREFIX}/${id}.mp3`;
+      const fallbackSrc = withBasePath(`/assets/jyx2/${DEFAULT_MUSIC_PREFIX}/${id}.mp3`);
       const audioEl = this.bgmAudio;
       if (resolvedNumericSrc !== fallbackSrc) {
         audioEl.onerror = () => {
@@ -277,7 +278,7 @@ class WuxiaAudioEngine {
           void resolveModAssetUrlAsync(id).then(playResolved);
         }
       } else {
-        playResolved(id);
+        playResolved(withBasePath(id));
       }
       return;
     }
@@ -366,7 +367,7 @@ class WuxiaAudioEngine {
 
   public playWave(waveIndex: number): void {
     if (this.muted || typeof window === 'undefined') return;
-    const audio = new Audio(`/assets/jyx2/sfx/e${String(waveIndex).padStart(2, '0')}.wav`);
+    const audio = new Audio(withBasePath(`/assets/jyx2/sfx/e${String(waveIndex).padStart(2, '0')}.wav`));
     audio.volume = this.sfxVolume;
     void audio.play().catch(() => {
       this.playSfx('slash');
@@ -394,11 +395,11 @@ class WuxiaAudioEngine {
         return;
       }
       if (/^(https?:|blob:|data:|\/)/i.test(raw)) {
-        launch(raw);
+        launch(withBasePath(raw));
         return;
       }
       const norm = raw.replace(/^\/+/, '').replace(/\\/g, '/');
-      const url = norm.startsWith('assets/') ? `/${norm}` : `/assets/jyx2/sfx/${norm}`;
+      const url = withBasePath(norm.startsWith('assets/') ? `/${norm}` : `/assets/jyx2/sfx/${norm}`);
       launch(url);
     };
     if (delaySec > 0.01) {
@@ -453,14 +454,14 @@ class WuxiaAudioEngine {
       return;
     }
     if (/^(https?:|blob:|data:|\/)/i.test(raw)) {
-      launch(raw);
+      launch(withBasePath(raw));
       return;
     }
     if (kind === 'bgm') {
       if (/^\d+$/.test(raw)) {
         const prefix = musicPrefix ? normalizeMusicPrefix(musicPrefix) : this.musicPrefix;
         const primaryUrl = resolveBuiltinMusicUrl(raw, prefix);
-        const fallbackUrl = `/assets/jyx2/${DEFAULT_MUSIC_PREFIX}/${raw}.mp3`;
+        const fallbackUrl = withBasePath(`/assets/jyx2/${DEFAULT_MUSIC_PREFIX}/${raw}.mp3`);
         launch(primaryUrl, fallbackUrl);
       } else {
         this.playSfx('click');

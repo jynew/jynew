@@ -1028,6 +1028,9 @@ async function optimizeStandaloneImages(
   for (const f of walkFiles(path.join(distDir, 'assets', 'jyx2-vfx'))) {
     if (f.toLowerCase().endsWith('.png')) pngTasks.push({ filePath: f, mode: 'item' });
   }
+  for (const f of walkFiles(path.join(distDir, 'assets', 'jyx2-3d', 'weapons', 'textures'))) {
+    if (f.toLowerCase().endsWith('.png')) pngTasks.push({ filePath: f, mode: 'item' });
+  }
   for (const f of walkFiles(path.join(distDir, 'assets', 'jyx2-3d', 'scenes'))) {
     if (f.toLowerCase().endsWith('.png')) pngTasks.push({ filePath: f, mode: 'splat-lossless' });
   }

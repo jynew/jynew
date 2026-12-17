@@ -11,6 +11,7 @@ import type {
   Jyx2VfxPrefabDef,
 } from '../../core/vfx/jyx2VfxTypes';
 import type { SkillVfxConfig } from '../../core/schema/modSchema';
+import { withBasePath } from '../../platform/basePath';
 import { disposeObjectSubtree } from '../core/AssetCache';
 import {
   createGhostDepthMaterial,
@@ -26,7 +27,7 @@ const cachedPrefabsById = new Map<string, Jyx2VfxPrefabDef>();
 export async function loadJyx2VfxCatalog(): Promise<Jyx2VfxCatalog | null> {
   if (cachedCatalog) return cachedCatalog;
   if (!catalogPromise) {
-    catalogPromise = fetch(VFX_CATALOG_URL)
+    catalogPromise = fetch(withBasePath(VFX_CATALOG_URL))
       .then(async (res) => {
         if (!res.ok) return null;
         const data = (await res.json()) as Jyx2VfxCatalog;
@@ -73,14 +74,15 @@ function getWhiteTex(): THREE.DataTexture {
 
 function loadVfxTexture(url?: string): THREE.Texture {
   if (!url) return getWhiteTex();
-  const cached = vfxTexCache.get(url);
+  const resolved = withBasePath(url);
+  const cached = vfxTexCache.get(resolved);
   if (cached) return cached;
   let resolveReady!: () => void;
   const ready = new Promise<void>((res) => {
     resolveReady = res;
   });
   const tex = vfxTexLoader.load(
-    url,
+    resolved,
     () => resolveReady(),
     undefined,
     () => resolveReady()
@@ -90,8 +92,8 @@ function loadVfxTexture(url?: string): THREE.Texture {
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.userData._sharedCachedAsset = true;
-  vfxTexCache.set(url, tex);
-  vfxTexReadyCache.set(url, ready);
+  vfxTexCache.set(resolved, tex);
+  vfxTexReadyCache.set(resolved, ready);
   return tex;
 }
 
@@ -231,10 +233,11 @@ function loadVfxMeshGeometry(meshUrl: string): Promise<THREE.BufferGeometry> {
     vfxGeoCache.set(meshUrl, p);
     return p;
   }
-  const existing = vfxGeoCache.get(meshUrl);
+  const resolved = withBasePath(meshUrl);
+  const existing = vfxGeoCache.get(resolved);
   if (existing) return existing;
   const p = vfxFbxLoader
-    .loadAsync(meshUrl)
+    .loadAsync(resolved)
     .then((group) => {
       group.updateMatrixWorld(true);
       const collected: THREE.BufferGeometry[] = [];
@@ -269,20 +272,21 @@ function loadVfxMeshGeometry(meshUrl: string): Promise<THREE.BufferGeometry> {
       return merged;
     })
     .catch(() => createBuiltinGeometry('builtin:quad'));
-  vfxGeoCache.set(meshUrl, p);
+  vfxGeoCache.set(resolved, p);
   return p;
 }
 
 function loadDragonScene(
   meshUrl: string
 ): Promise<{ root: THREE.Object3D; animations: THREE.AnimationClip[] }> {
-  const existing = vfxDragonSceneCache.get(meshUrl);
+  const resolved = withBasePath(meshUrl);
+  const existing = vfxDragonSceneCache.get(resolved);
   if (existing) return existing;
-  const p = vfxFbxLoader.loadAsync(meshUrl).then((root) => {
+  const p = vfxFbxLoader.loadAsync(resolved).then((root) => {
     root.updateMatrixWorld(true);
     return { root, animations: root.animations ?? [] };
   });
-  vfxDragonSceneCache.set(meshUrl, p);
+  vfxDragonSceneCache.set(resolved, p);
   return p;
 }
 

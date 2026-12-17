@@ -28,6 +28,7 @@ import {
   getPortraitUrl,
   resolveImageAssetUrl,
 } from '../../assets/jyx2Assets';
+import { withBasePath } from '../../platform/basePath';
 import { getAffectedCells } from '../../core/battle/battleEngine';
 import type {
   BattleGridConfig,
@@ -1505,7 +1506,7 @@ export const ImageAssetField: React.FC<{
         list.push({
           id: h,
           label: `头像 #${h}`,
-          src: `/assets/jyx2/${headPrefix}/${h}.png`,
+          src: withBasePath(`/assets/jyx2/${headPrefix}/${h}.png`),
         });
       }
     } else if (category === 'icon') {
@@ -1521,7 +1522,7 @@ export const ImageAssetField: React.FC<{
         list.push({
           id: it,
           label: `图标 #${it}`,
-          src: `/assets/jyx2/items/${it}.png`,
+          src: withBasePath(`/assets/jyx2/items/${it}.png`),
         });
       }
     } else if (category === 'ui') {
@@ -1529,7 +1530,7 @@ export const ImageAssetField: React.FC<{
         list.push({
           id: u,
           label: u.split('/').pop() ?? u,
-          src: u,
+          src: withBasePath(u),
         });
       }
     } else if (category === 'vfx') {
@@ -1537,7 +1538,7 @@ export const ImageAssetField: React.FC<{
         list.push({
           id: v,
           label: v.split('/').pop() ?? v,
-          src: v,
+          src: withBasePath(v),
         });
       }
     }

@@ -1,0 +1,219 @@
+name: Deploy JYX3 Web
+
+on:
+  # Manual dispatch only for now (add `push: branches: [jyx3]` later if auto-CI is desired)
+  workflow_dispatch:
+    inputs:
+      mods:
+        description: 'Built-in MODs to include (sample, roguelike, jyx2)'
+        required: false
+        default: 'sample,roguelike,jyx2'
+      base_path:
+        description: 'Base URL path for GitHub Pages (use / for custom domain)'
+        required: false
+        default: '/jynew/'
+      assets_tag:
+        description: 'GitHub Release tag hosting jyx3-web-assets.tar.gz'
+        required: false
+        default: 'jyx3-web-assets'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-jyx3
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    outputs:
+      mods: ${{ steps.vars.outputs.mods }}
+      assets_tag: ${{ steps.vars.outputs.assets_tag }}
+      asset_key: ${{ steps.release.outputs.asset_key }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve build parameters
+        id: vars
+        shell: bash
+        run: |
+          MODS="${{ github.event.inputs.mods || 'sample,roguelike,jyx2' }}"
+          BASE_PATH="${{ github.event.inputs.base_path || '/jynew/' }}"
+          ASSETS_TAG="${{ github.event.inputs.assets_tag || 'jyx3-web-assets' }}"
+          echo "mods=${MODS}" >> "$GITHUB_OUTPUT"
+          echo "base_path=${BASE_PATH}" >> "$GITHUB_OUTPUT"
+          echo "assets_tag=${ASSETS_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: jyx3/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: jyx3
+        run: pnpm install --frozen-lockfile
+
+      - name: Resolve Web Assets Release version
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSETS_TAG: ${{ steps.vars.outputs.assets_tag }}
+        run: |
+          set -euo pipefail
+          META_JSON=$(gh release view "$ASSETS_TAG" --repo "$GITHUB_REPOSITORY" --json assets || true)
+          if [ -z "$META_JSON" ]; then
+            echo "::error::GitHub Release '${ASSETS_TAG}' not found in ${GITHUB_REPOSITORY}. Run 'cd jyx3 && pnpm run publish:assets' locally first."
+            exit 1
+          fi
+          ASSET_KEY=$(node -e '
+            const data = JSON.parse(process.argv[1]);
+            const asset = (data.assets || []).find(a => a.name === "jyx3-web-assets.tar.gz");
+            if (!asset) process.exit(2);
+            console.log(`${asset.id}-${asset.updatedAt}`);
+          ' "$META_JSON" || true)
+          if [ -z "$ASSET_KEY" ]; then
+            echo "::error::jyx3-web-assets.tar.gz missing in Release '${ASSETS_TAG}'. Run 'cd jyx3 && pnpm run publish:assets' locally."
+            exit 1
+          fi
+          echo "asset_key=${ASSET_KEY}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Web Assets archive
+        id: cache-assets
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/jyx3-web-assets
+          key: jyx3-web-assets-${{ steps.vars.outputs.assets_tag }}-${{ steps.release.outputs.asset_key }}
+
+      - name: Download Web Assets archive from Release
+        if: steps.cache-assets.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSETS_TAG: ${{ steps.vars.outputs.assets_tag }}
+        run: |
+          mkdir -p "$HOME/.cache/jyx3-web-assets"
+          gh release download "$ASSETS_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "jyx3-web-assets.tar.gz" \
+            --dir "$HOME/.cache/jyx3-web-assets" \
+            --clobber
+
+      - name: Extract Web Assets into jyx3/public
+        run: |
+          tar -xzf "$HOME/.cache/jyx3-web-assets/jyx3-web-assets.tar.gz" -C jyx3/public
+
+      - name: Typecheck & Unit Tests
+        working-directory: jyx3
+        env:
+          JYX3_CI_PACKED_ASSETS: '1'
+        run: |
+          pnpm run typecheck
+          pnpm test
+
+      - name: Build GitHub Pages bundle
+        working-directory: jyx3
+        env:
+          JYX3_BASE_PATH: ${{ steps.vars.outputs.base_path }}
+          JYX3_OPTIMIZE: '0'
+        run: |
+          pnpm run build:web -- --mods="${{ steps.vars.outputs.mods }}" --no-optimize
+          rm -rf dist/basis
+          test -f dist/index.html
+          test -f dist/404.html
+          test -f dist/.nojekyll
+          test -f dist/mods/catalog.json
+          du -sh dist
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: jyx3/dist
+
+  deploy-github-pages:
+    needs: build-and-test
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  deploy-cloudflare-pages:
+    needs: build-and-test
+    if: ${{ vars.CF_PAGES_PROJECT != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: jyx3/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: jyx3
+        run: pnpm install --frozen-lockfile
+
+      - name: Restore cached Web Assets archive
+        id: cf-cache-assets
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/jyx3-web-assets
+          key: jyx3-web-assets-${{ needs.build-and-test.outputs.assets_tag }}-${{ needs.build-and-test.outputs.asset_key }}
+
+      - name: Download Web Assets archive fallback
+        if: steps.cf-cache-assets.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSETS_TAG: ${{ needs.build-and-test.outputs.assets_tag }}
+        run: |
+          mkdir -p "$HOME/.cache/jyx3-web-assets"
+          gh release download "${ASSETS_TAG}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "jyx3-web-assets.tar.gz" \
+            --dir "$HOME/.cache/jyx3-web-assets" \
+            --clobber
+
+      - name: Extract Web Assets & Build root bundle (/)
+        working-directory: jyx3
+        env:
+          JYX3_BASE_PATH: '/'
+          JYX3_OPTIMIZE: '0'
+        run: |
+          tar -xzf "$HOME/.cache/jyx3-web-assets/jyx3-web-assets.tar.gz" -C public
+          pnpm run build:web -- --mods="${{ needs.build-and-test.outputs.mods }}" --no-optimize
+          rm -rf dist/basis
+
+      - name: Publish to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy jyx3/dist --project-name=${{ vars.CF_PAGES_PROJECT }}

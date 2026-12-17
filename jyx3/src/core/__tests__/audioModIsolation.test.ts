@@ -57,19 +57,27 @@ describe('Per-MOD audio bank isolation (JYX2 vs SAMPLE vs Roguelike)', () => {
       expect(fs.existsSync(p), `expected audio file to exist: ${p}`).toBe(true);
     }
 
-    // Authentic JYX2 tracks (must NOT be overwritten by SAMPLE / Roguelike tracks)
-    expect(fileMd5Prefix(jyx2Track0)).toBe('9e363e1b');
-    expect(fileMd5Prefix(jyx2Track16)).toBe('db34a391');
-    expect(fileMd5Prefix(jyx2Track22)).toBe('9f4be2f1');
+    if (process.env.JYX3_CI_PACKED_ASSETS === '1') {
+      // In CI against re-encoded 80kbps web-assets, verify each bank remains physically distinct
+      expect(fileMd5Prefix(jyx2Track0)).not.toBe(fileMd5Prefix(sampleTrack0));
+      expect(fileMd5Prefix(jyx2Track22)).not.toBe(fileMd5Prefix(sampleTrack22));
+      expect(fileMd5Prefix(sampleTrack0)).toBe(fileMd5Prefix(rogueTrack0));
+      expect(fileMd5Prefix(sampleTrack22)).toBe(fileMd5Prefix(rogueTrack22));
+    } else {
+      // Authentic JYX2 tracks (must NOT be overwritten by SAMPLE / Roguelike tracks)
+      expect(fileMd5Prefix(jyx2Track0)).toBe('9e363e1b');
+      expect(fileMd5Prefix(jyx2Track16)).toBe('db34a391');
+      expect(fileMd5Prefix(jyx2Track22)).toBe('9f4be2f1');
 
-    // Authentic SAMPLE (渡城残魂传) tracks
-    expect(fileMd5Prefix(sampleTrack0)).toBe('84bf5167');
-    expect(fileMd5Prefix(sampleTrack19)).toBe('a5527a18');
-    expect(fileMd5Prefix(sampleTrack22)).toBe('7e73cd1e');
+      // Authentic SAMPLE (渡城残魂传) tracks
+      expect(fileMd5Prefix(sampleTrack0)).toBe('84bf5167');
+      expect(fileMd5Prefix(sampleTrack19)).toBe('a5527a18');
+      expect(fileMd5Prefix(sampleTrack22)).toBe('7e73cd1e');
 
-    // Authentic Roguelike tracks
-    expect(fileMd5Prefix(rogueTrack0)).toBe('84bf5167');
-    expect(fileMd5Prefix(rogueTrack22)).toBe('7e73cd1e');
+      // Authentic Roguelike tracks
+      expect(fileMd5Prefix(rogueTrack0)).toBe('84bf5167');
+      expect(fileMd5Prefix(rogueTrack22)).toBe('7e73cd1e');
+    }
 
     // Built-in MOD JSONs declare isolated music banks & title tracks
     const publicMods = path.resolve(process.cwd(), 'public', 'mods');

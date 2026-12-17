@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { withBasePath } from '../platform/basePath';
 
 export type SyncModAssetResolver = (rawUrl: string) => string;
 export type AsyncModAssetResolver = (rawUrl: string) => Promise<string>;
@@ -84,9 +85,9 @@ export function useResolvedAssetUrl(rawUrl: string | undefined): string {
   };
 
   if (!input) return '';
-  if (syncUrl && !isLocalModAssetPath(syncUrl)) return appendRev(syncUrl);
+  if (syncUrl && !isLocalModAssetPath(syncUrl)) return appendRev(withBasePath(syncUrl));
   if (asyncResolved && asyncResolved.raw === input && asyncResolved.ver === version) {
-    return appendRev(asyncResolved.url);
+    return appendRev(withBasePath(asyncResolved.url));
   }
-  return appendRev(syncUrl || input);
+  return appendRev(withBasePath(syncUrl || input));
 }

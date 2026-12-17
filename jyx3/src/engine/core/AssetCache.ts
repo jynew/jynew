@@ -11,6 +11,7 @@ import {
   resolveIndexedGlbNode,
   type IndexedGlbNodes,
 } from './glbNodeIndex';
+import { withBasePath } from '../../platform/basePath';
 
 const loadingManager = new THREE.LoadingManager();
 loadingManager.addHandler(/\.tga$/i, new TGALoader(loadingManager));
@@ -124,25 +125,26 @@ export async function waitAnimationFrames(count = 2): Promise<void> {
 }
 
 export async function fetchSceneMeta(metaUrl: string): Promise<Jyx2SceneMeta> {
-  let cached = metaCache.get(metaUrl);
+  const url = withBasePath(metaUrl);
+  let cached = metaCache.get(url);
   if (!cached) {
-    cached = fetch(metaUrl)
+    cached = fetch(url)
       .then((r) => {
-        if (!r.ok) throw new Error(`Failed to fetch scene meta ${metaUrl}: ${r.status}`);
+        if (!r.ok) throw new Error(`Failed to fetch scene meta ${url}: ${r.status}`);
         return r.json() as Promise<Jyx2SceneMeta>;
       })
       .catch((err) => {
-        metaCache.delete(metaUrl);
+        metaCache.delete(url);
         throw err;
       });
-    metaCache.set(metaUrl, cached);
+    metaCache.set(url, cached);
   }
   return cached;
 }
 
 export async function fetchChestClips(): Promise<ChestClipCatalog> {
   if (!chestClipsPromise) {
-    chestClipsPromise = fetch('/assets/jyx2-3d/chest-clips.json')
+    chestClipsPromise = fetch(withBasePath('/assets/jyx2-3d/chest-clips.json'))
       .then((r) => {
         if (!r.ok) return {} as ChestClipCatalog;
         return r.json() as Promise<ChestClipCatalog>;
@@ -174,7 +176,7 @@ async function fetchGlbBuffer(gltfUrl: string): Promise<ArrayBuffer> {
 }
 
 export async function loadSceneGlb(gltfUrl: string): Promise<GLTF> {
-  const resolved = await resolveAssetUrl(gltfUrl);
+  const resolved = withBasePath(await resolveAssetUrl(gltfUrl));
   const fmt = detectModelFormat(gltfUrl, resolved);
   if (fmt === 'fbx' || fmt === 'obj') {
     const asset = await loadNativeModelAsset(gltfUrl);
@@ -326,7 +328,7 @@ export async function loadNativeModelAsset(
     };
   }
 
-  const resolved = await resolveAssetUrl(url);
+  const resolved = withBasePath(await resolveAssetUrl(url));
   const cacheKey = `${url}::${resolved}`;
   let cached = modelCache.get(cacheKey);
   if (!cached) {
@@ -376,7 +378,8 @@ export async function loadNativeModelAsset(
 }
 
 export function loadSkyboxCubemap(baseUrl: string): THREE.CubeTexture {
-  const existing = skyboxCache.get(baseUrl);
+  const resolvedBase = withBasePath(baseUrl);
+  const existing = skyboxCache.get(resolvedBase);
   if (existing) return existing;
   let settle: (() => void) | undefined;
   const p = new Promise<void>((resolve) => {
@@ -386,19 +389,19 @@ export function loadSkyboxCubemap(baseUrl: string): THREE.CubeTexture {
   const done = () => settle?.();
   const tex = cubeLoader.load(
     [
-      `${baseUrl}/px.jpg`,
-      `${baseUrl}/nx.jpg`,
-      `${baseUrl}/py.jpg`,
-      `${baseUrl}/ny.jpg`,
-      `${baseUrl}/pz.jpg`,
-      `${baseUrl}/nz.jpg`,
+      `${resolvedBase}/px.jpg`,
+      `${resolvedBase}/nx.jpg`,
+      `${resolvedBase}/py.jpg`,
+      `${resolvedBase}/ny.jpg`,
+      `${resolvedBase}/pz.jpg`,
+      `${resolvedBase}/nz.jpg`,
     ],
     done,
     undefined,
     done
   );
   tex.colorSpace = THREE.SRGBColorSpace;
-  skyboxCache.set(baseUrl, tex);
+  skyboxCache.set(resolvedBase, tex);
   return tex;
 }
 
@@ -406,7 +409,8 @@ export function loadCachedTexture(
   url: string,
   opts: { isControlMap?: boolean; repeat?: boolean } = {}
 ): THREE.Texture {
-  const key = `${opts.isControlMap ? 'ctrl' : 'srgb'}:${opts.repeat ? 'r' : 'c'}:${url}`;
+  const resolvedUrl = withBasePath(url);
+  const key = `${opts.isControlMap ? 'ctrl' : 'srgb'}:${opts.repeat ? 'r' : 'c'}:${resolvedUrl}`;
   const cached = texCache.get(key);
   if (cached) return cached;
 
@@ -416,7 +420,7 @@ export function loadCachedTexture(
   });
   trackTexturePromise(p);
   const done = () => settle?.();
-  const tex = textureLoader.load(url, done, undefined, done);
+  const tex = textureLoader.load(resolvedUrl, done, undefined, done);
   if (tex.image) {
     done();
   }

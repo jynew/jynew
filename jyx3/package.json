@@ -12,6 +12,8 @@
     "build:roguelike": "tsx scripts/build-web.ts --mods=sample,roguelike",
     "build:all": "tsx scripts/build-web.ts --mods=sample,roguelike,jyx2",
     "optimize:dist": "tsx scripts/optimize-web-dist.ts",
+    "pack:assets": "tsx scripts/publish-web-assets.ts --pack-only",
+    "publish:assets": "tsx scripts/publish-web-assets.ts",
     "generate:catalog": "tsx scripts/generate-catalog.ts",
     "generate:prefabs": "tsx scripts/generate-prefab-catalog.ts",
     "export:vfx": "tsx scripts/export-jyx2-vfx.ts",

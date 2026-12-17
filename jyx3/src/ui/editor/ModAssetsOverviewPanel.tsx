@@ -33,6 +33,7 @@ import {
   getPortraitUrl,
   resolveImageAssetUrl,
 } from '../../assets/jyx2Assets';
+import { withBasePath } from '../../platform/basePath';
 import {
   getAllAssetCollections,
   getBuiltinAssetCollection,
@@ -345,7 +346,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
         name: sfx.replace(/\.[^.]+$/, ''),
         subtitle: `sfx/${sfx}`,
         previewKind: 'audio',
-        url: `/assets/jyx2/sfx/${sfx}`,
+        url: withBasePath(`/assets/jyx2/sfx/${sfx}`),
         builtinId: sfx,
         category: 'audio',
         format: sfx.split('.').pop()?.toLowerCase() || 'wav',

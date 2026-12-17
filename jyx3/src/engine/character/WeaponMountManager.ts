@@ -10,6 +10,7 @@ import {
 import type { SkillCategory } from '../../core/schema/modSchema';
 import { loadCachedTexture } from '../core/AssetCache';
 import { applyNativeWuxiaMaterials } from '../pipeline/NativeMaterialSystem';
+import { withBasePath } from '../../platform/basePath';
 
 const WEAPON_CATALOG_URL = '/assets/jyx2-3d/weapons/weapon-catalog.json';
 const TINY_TRANSPARENT_GIF =
@@ -34,7 +35,7 @@ export function loadJyx2WeaponCatalog(): Promise<Jyx2WeaponCatalog | null> {
   if (cachedCatalog) return Promise.resolve(cachedCatalog);
   if (!catalogPromise) {
     if (typeof fetch === 'undefined') return Promise.resolve(null);
-    catalogPromise = fetch(WEAPON_CATALOG_URL)
+    catalogPromise = fetch(withBasePath(WEAPON_CATALOG_URL))
       .then((res) => {
         if (!res.ok) return null;
         return res.json() as Promise<Jyx2WeaponCatalog>;
@@ -99,7 +100,7 @@ async function loadWeaponTemplate(def: Jyx2WeaponMeshDef): Promise<THREE.Group> 
   let cached = weaponTemplateCache.get(key);
   if (!cached) {
     cached = weaponFbxLoader
-      .loadAsync(def.fbxUrl)
+      .loadAsync(withBasePath(def.fbxUrl))
       .then((group) => {
         normalizeWeaponFbxRoot(group, def.stripRootTransform);
         const sharedMat = buildWeaponMaterial(def);

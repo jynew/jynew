@@ -7,7 +7,7 @@ const SCENES_DIR = path.join(SCENES_ROOT, 'jyx2');
 
 interface GlbParsed {
   json: {
-    buffers?: Array<{ byteLength: number }>;
+    buffers?: Array<{ byteLength: number; uri?: string }>;
     bufferViews?: Array<{ buffer: number; byteOffset?: number; byteLength: number }>;
     accessors?: Array<{ bufferView?: number; byteOffset?: number; componentType: number; count: number; type: string }>;
     nodes?: Array<{ name?: string; children?: number[]; skin?: number; mesh?: number }>;
@@ -57,12 +57,13 @@ describe('Scene GLB NPC idle animations', () => {
         const bvs = json.bufferViews ?? [];
         const accs = json.accessors ?? [];
 
-        if (json.buffers?.length) {
+        if (json.buffers?.length && !json.buffers[0].uri) {
           expect(json.buffers[0].byteLength).toBeLessThanOrEqual(binLen);
         }
         for (const bv of bvs) {
           const off = bv.byteOffset ?? 0;
-          expect(off + bv.byteLength).toBeLessThanOrEqual(json.buffers?.[0]?.byteLength ?? binLen);
+          const targetBufLen = json.buffers?.[bv.buffer]?.byteLength ?? binLen;
+          expect(off + bv.byteLength).toBeLessThanOrEqual(targetBufLen);
         }
 
         const animatedNodes = new Set<number>();

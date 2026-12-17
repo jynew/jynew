@@ -18,7 +18,7 @@ pnpm run optimize:dist                        # Standalone Plan-A compression (M
 pnpm preview                                  # Preview dist/ at http://localhost:1420
 ```
 
-Deploy `jyx3/dist/` to any static host (GitHub Pages, Cloudflare Pages, Vercel, Nginx). To host external MOD catalogs separately, generate a manifest with:
+Deploy `jyx3/dist/` to any static host (GitHub Pages, Cloudflare Pages, Vercel, Nginx). For automated GitHub Releases asset caching + GitHub Actions CI/CD to GitHub Pages, see [WEB_DEPLOYMENT.md](WEB_DEPLOYMENT.md). To host external MOD catalogs separately, generate a manifest with:
 
 ```bash
 pnpm run generate:catalog -- --mods=jyx2,roguelike --base-url=https://cdn.example.com/jyx3/

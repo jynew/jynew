@@ -286,21 +286,40 @@ function syncJyx2Media(): void {
     }
   }
 
-  const sampleBgSrc = path.join(JYX2_ROOT, 'Assets', 'Mods', 'SAMPLE', 'bg.png');
-  const sampleBgDst = path.join(PUBLIC_ASSETS, 'ui', 'sample-bg.png');
-  if (fs.existsSync(sampleBgSrc)) {
-    fs.mkdirSync(path.dirname(sampleBgDst), { recursive: true });
-    fs.copyFileSync(sampleBgSrc, sampleBgDst);
+  // Prefer git-tracked JYX3 custom banners under jyx3/assets/banners/, falling back to read-only jyx2/
+  const customBannerDir = path.join(JYX3_ROOT, 'assets', 'banners');
+  const bannerPairs: Array<{ customFile: string; fallbackSrc?: string; dstFile: string }> = [
+    {
+      customFile: 'sample-bg.png',
+      fallbackSrc: path.join(JYX2_ROOT, 'Assets', 'Mods', 'SAMPLE', 'bg.png'),
+      dstFile: 'sample-bg.png',
+    },
+    {
+      customFile: 'sample-banner.png',
+      dstFile: 'sample-banner.png',
+    },
+    {
+      customFile: 'roguelike-bg.png',
+      fallbackSrc: path.join(JYX2_ROOT, 'Assets', 'Mods', 'xiastart_roguelike', 'ModAssets', 'coverbg.png'),
+      dstFile: 'roguelike-bg.png',
+    },
+    {
+      customFile: 'roguelike-banner.png',
+      dstFile: 'roguelike-banner.png',
+    },
+  ];
+  for (const bp of bannerPairs) {
+    const customSrc = path.join(customBannerDir, bp.customFile);
+    const resolvedSrc = fs.existsSync(customSrc) ? customSrc : bp.fallbackSrc;
+    if (resolvedSrc && fs.existsSync(resolvedSrc)) {
+      const dst = path.join(PUBLIC_ASSETS, 'ui', bp.dstFile);
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.copyFileSync(resolvedSrc, dst);
+    }
   }
 
-  // Sync Roguelike MOD assets (cover background, portraits, music) strictly read-only
+  // Sync Roguelike MOD assets (portraits, music) strictly read-only
   const rogueDir = path.join(JYX2_ROOT, 'Assets', 'Mods', 'xiastart_roguelike');
-  const rogueCoverSrc = path.join(rogueDir, 'ModAssets', 'coverbg.png');
-  const rogueCoverDst = path.join(PUBLIC_ASSETS, 'ui', 'roguelike-bg.png');
-  if (fs.existsSync(rogueCoverSrc)) {
-    fs.mkdirSync(path.dirname(rogueCoverDst), { recursive: true });
-    fs.copyFileSync(rogueCoverSrc, rogueCoverDst);
-  }
   copyDirSync(
     path.join(rogueDir, 'BuildSource', 'head'),
     path.join(PUBLIC_ASSETS, 'roguelike-head')

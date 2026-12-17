@@ -15,10 +15,18 @@ import {
   pruneDistForSelectedMods,
 } from './scripts/modBundleUtils';
 import { createLocalWorkspaceMiddleware } from './scripts/localWorkspaceServer';
+import { normalizeBasePath } from './src/platform/basePath';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, 'public');
 const DIST_DIR = path.resolve(__dirname, 'dist');
+
+function prefixRootUrl(url: string | undefined, basePath: string): string | undefined {
+  if (!url || basePath === '/') return url;
+  if (url.startsWith(basePath)) return url;
+  if (url.startsWith('/')) return `${basePath}${url.slice(1)}`;
+  return url;
+}
 
 function resolveSelectedModsForCommand(command: 'serve' | 'build'): BuiltinModKey[] {
   const envRaw = process.env.JYX3_MODS;
@@ -32,7 +40,7 @@ function resolveSelectedModsForCommand(command: 'serve' | 'build'): BuiltinModKe
   return available.length > 0 ? available : [...DEFAULT_BUILD_MOD_KEYS];
 }
 
-function jyx3ModCatalogPlugin(): Plugin {
+function jyx3ModCatalogPlugin(appBasePath: string): Plugin {
   let activeCommand: 'serve' | 'build' = 'serve';
   let selectedMods: BuiltinModKey[] = [...DEFAULT_BUILD_MOD_KEYS];
   let sourceName = process.env.JYX3_SOURCE_NAME?.trim() || 'JYX3 官方内置数据源';
@@ -49,7 +57,7 @@ function jyx3ModCatalogPlugin(): Plugin {
         define: {
           __JYX3_BUILD_CONFIG__: JSON.stringify({
             bundledMods: selectedMods,
-            defaultSourceUrl: '/mods/catalog.json',
+            defaultSourceUrl: `${appBasePath}mods/catalog.json`,
             sourceName,
             mode: env.command,
           }),
@@ -88,6 +96,17 @@ function jyx3ModCatalogPlugin(): Plugin {
         next();
       });
     },
+    generateBundle(_, bundle) {
+      if (activeCommand !== 'build' || appBasePath === '/') return;
+      for (const item of Object.values(bundle)) {
+        if (item.type === 'asset' && item.fileName.endsWith('.css') && typeof item.source === 'string') {
+          item.source = item.source
+            .replace(/url\('\/assets\//g, `url('${appBasePath}assets/`)
+            .replace(/url\("\/assets\//g, `url("${appBasePath}assets/`)
+            .replace(/url\(\/assets\//g, `url(${appBasePath}assets/`);
+        }
+      }
+    },
     closeBundle() {
       if (activeCommand !== 'build') return;
       fs.mkdirSync(path.join(DIST_DIR, 'mods'), { recursive: true });
@@ -96,21 +115,37 @@ function jyx3ModCatalogPlugin(): Plugin {
         selectedKeys: selectedMods,
         sourceName,
       });
+      if (appBasePath !== '/') {
+        catalog.mods = catalog.mods.map((m) => ({
+          ...m,
+          packageUrl: prefixRootUrl(m.packageUrl, appBasePath),
+          coverUrl: prefixRootUrl(m.coverUrl, appBasePath),
+          logoUrl: prefixRootUrl(m.logoUrl, appBasePath),
+        }));
+      }
       fs.writeFileSync(
         path.join(DIST_DIR, 'mods', 'catalog.json'),
         JSON.stringify(catalog, null, 2),
         'utf-8'
       );
+      fs.writeFileSync(path.join(DIST_DIR, '.nojekyll'), '', 'utf-8');
+      const distIndex = path.join(DIST_DIR, 'index.html');
+      if (fs.existsSync(distIndex)) {
+        fs.copyFileSync(distIndex, path.join(DIST_DIR, '404.html'));
+      }
       const pruneStats = pruneDistForSelectedMods(DIST_DIR, selectedMods);
       console.log(
-        `[JYX3 Bundle] 内置数据源写入 dist/mods/catalog.json (${catalog.mods.length} MODs: ${pruneStats.keptMods.join(', ')})；裁剪未选资源 ${pruneStats.removedFiles} 文件 / ${pruneStats.removedDirs} 目录。`
+        `[JYX3 Bundle] 内置数据源写入 dist/mods/catalog.json (${catalog.mods.length} MODs: ${pruneStats.keptMods.join(', ')})；base="${appBasePath}"；裁剪未选资源 ${pruneStats.removedFiles} 文件 / ${pruneStats.removedDirs} 目录。`
       );
     },
   };
 }
 
+const appBasePath = normalizeBasePath(process.env.JYX3_BASE_PATH);
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), jyx3ModCatalogPlugin()],
+  base: appBasePath,
+  plugins: [react(), tailwindcss(), jyx3ModCatalogPlugin(appBasePath)],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

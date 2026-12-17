@@ -32,6 +32,7 @@ import {
   saveModSources,
   saveStorePrefs,
 } from '../platform/storage';
+import { withBasePath } from '../platform/basePath';
 
 export const BUILTIN_SOURCE_ID = 'jyx3-builtin';
 export const LOCAL_CUSTOM_SOURCE_ID = 'jyx3-local-custom';
@@ -44,13 +45,13 @@ function getBuildMeta(): {
   if (typeof __JYX3_BUILD_CONFIG__ !== 'undefined') {
     return {
       bundledMods: __JYX3_BUILD_CONFIG__.bundledMods,
-      defaultSourceUrl: __JYX3_BUILD_CONFIG__.defaultSourceUrl,
+      defaultSourceUrl: withBasePath(__JYX3_BUILD_CONFIG__.defaultSourceUrl),
       sourceName: __JYX3_BUILD_CONFIG__.sourceName,
     };
   }
   return {
     bundledMods: [...DEFAULT_BUILD_MOD_KEYS],
-    defaultSourceUrl: '/mods/catalog.json',
+    defaultSourceUrl: withBasePath('/mods/catalog.json'),
     sourceName: 'JYX3 官方内置数据源',
   };
 }
@@ -70,9 +71,9 @@ function buildFallbackBuiltinEntries(): ModCatalogEntry[] {
       author: desc.author,
       category: desc.category,
       tags: desc.tags,
-      coverUrl: desc.coverUrl,
-      logoUrl: desc.logoUrl,
-      packageUrl: desc.jsonFile ? `/mods/${desc.jsonFile}` : undefined,
+      coverUrl: desc.coverUrl ? withBasePath(desc.coverUrl) : undefined,
+      logoUrl: desc.logoUrl ? withBasePath(desc.logoUrl) : undefined,
+      packageUrl: desc.jsonFile ? withBasePath(`/mods/${desc.jsonFile}`) : undefined,
       featured: desc.featured,
     };
   });
@@ -951,7 +952,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     if (!item.entry.packageUrl) {
       throw new Error(`MOD【${item.entry.name}】缺少 packageUrl 或内嵌数据包`);
     }
-    const resp = await fetch(item.entry.packageUrl);
+    const resp = await fetch(withBasePath(item.entry.packageUrl));
     if (!resp.ok) {
       throw new Error(`下载 MOD 包失败: HTTP ${resp.status}`);
     }

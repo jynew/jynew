@@ -42,7 +42,7 @@ export const BUILTIN_MOD_DESCRIPTORS: Record<BuiltinModKey, BuiltinModDescriptor
     category: 'wuxia',
     tags: ['官方默认', '剧情推理', '多结局', '经典样例'],
     jsonFile: 'sample.json',
-    coverUrl: '/assets/jyx2/ui/sample-bg.png',
+    coverUrl: '/assets/jyx2/ui/sample-banner.png',
     featured: true,
   },
   roguelike: {
@@ -59,7 +59,7 @@ export const BUILTIN_MOD_DESCRIPTORS: Record<BuiltinModKey, BuiltinModDescriptor
     category: 'roguelike',
     tags: ['Roguelike', '爬塔挑战', '自动战斗', 'Build构筑'],
     jsonFile: 'roguelike.json',
-    coverUrl: '/assets/jyx2/ui/roguelike-bg.png',
+    coverUrl: '/assets/jyx2/ui/roguelike-banner.png',
     featured: true,
   },
   jyx2: {

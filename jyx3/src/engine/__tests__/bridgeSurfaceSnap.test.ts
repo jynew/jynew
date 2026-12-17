@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as THREE from 'three';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { describe, expect, it } from 'vitest';
 import { SceneDefSchema, type SceneDef } from '../../core/schema/modSchema';
 import { CharacterController, isWalkableSurfaceMesh } from '../character/CharacterController';
@@ -98,7 +99,7 @@ describe('Walkable 3D surface snapping on arched bridges and indoor roofs', () =
     expect(Math.abs(controller.pos.y)).toBeLessThan(0.15);
   });
 
-  it('walks flush over the real 01_moqiaoshanzhuang Bridge_02 arch instead of sinking into the coarse NavMesh chord', () => {
+  it('walks flush over the real 01_moqiaoshanzhuang Bridge_02 arch instead of sinking into the coarse NavMesh chord', async () => {
     const glbPath = path.resolve(
       __dirname,
       '../../../public/assets/jyx2-3d/scenes/sample/01_moqiaoshanzhuang.glb'
@@ -111,7 +112,39 @@ describe('Walkable 3D surface snapping on arched bridges and indoor roofs', () =
     const buf = fs.readFileSync(glbPath);
     const jsonLen = buf.readUInt32LE(12);
     const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8'));
-    const bin = buf.subarray(20 + jsonLen + 8);
+    const binOff = 20 + jsonLen + 8;
+    const bin = binOff <= buf.length ? buf.subarray(binOff) : Buffer.alloc(0);
+
+    const readBufferViewData = async (bvIdx: number): Promise<Buffer> => {
+      const bv = gltf.bufferViews[bvIdx];
+      const ext = bv.extensions?.EXT_meshopt_compression;
+      if (ext) {
+        await MeshoptDecoder.ready;
+        const extBuf = gltf.buffers[ext.buffer];
+        const srcBuf = extBuf.uri
+          ? fs.readFileSync(path.resolve(path.dirname(glbPath), extBuf.uri))
+          : bin;
+        const slice = new Uint8Array(
+          srcBuf.buffer,
+          srcBuf.byteOffset + (ext.byteOffset || 0),
+          ext.byteLength
+        );
+        const decoded = await MeshoptDecoder.decodeGltfBufferAsync!(
+          ext.count,
+          ext.byteStride,
+          slice,
+          ext.mode,
+          ext.filter || 'NONE'
+        );
+        return Buffer.from(decoded.buffer, decoded.byteOffset, decoded.byteLength);
+      }
+      const bufDef = gltf.buffers[bv.buffer];
+      const srcBuf = bufDef?.uri
+        ? fs.readFileSync(path.resolve(path.dirname(glbPath), bufDef.uri))
+        : bin;
+      const start = bv.byteOffset || 0;
+      return srcBuf.subarray(start, start + bv.byteLength);
+    };
 
     const parentOf = new Map<number, number>();
     for (const [i, n] of (gltf.nodes as Array<{ children?: number[] }>).entries()) {
@@ -144,22 +177,24 @@ describe('Walkable 3D surface snapping on arched bridges and indoor roofs', () =
     const worldMat = getWorldMat(bIdx);
     const prim = gltf.meshes[gltf.nodes[bIdx].mesh].primitives[0];
     const posAcc = gltf.accessors[prim.attributes.POSITION];
-    const posBv = gltf.bufferViews[posAcc.bufferView];
-    const posOff = (posBv.byteOffset || 0) + (posAcc.byteOffset || 0);
+    const posBvData = await readBufferViewData(posAcc.bufferView);
+    const posOff = posAcc.byteOffset || 0;
     const posArr = new Float32Array(posAcc.count * 3);
-    for (let i = 0; i < posAcc.count * 3; i++) posArr[i] = bin.readFloatLE(posOff + i * 4);
+    for (let i = 0; i < posAcc.count * 3; i++) posArr[i] = posBvData.readFloatLE(posOff + i * 4);
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
     if (prim.indices !== undefined) {
       const iAcc = gltf.accessors[prim.indices];
-      const iBv = gltf.bufferViews[iAcc.bufferView];
-      const iOff = (iBv.byteOffset || 0) + (iAcc.byteOffset || 0);
+      const iBvData = await readBufferViewData(iAcc.bufferView);
+      const iOff = iAcc.byteOffset || 0;
       const idxArr =
         iAcc.componentType === 5123 ? new Uint16Array(iAcc.count) : new Uint32Array(iAcc.count);
       for (let i = 0; i < iAcc.count; i++) {
         idxArr[i] =
-          iAcc.componentType === 5123 ? bin.readUInt16LE(iOff + i * 2) : bin.readUInt32LE(iOff + i * 4);
+          iAcc.componentType === 5123
+            ? iBvData.readUInt16LE(iOff + i * 2)
+            : iBvData.readUInt32LE(iOff + i * 4);
       }
       geo.setIndex(new THREE.BufferAttribute(idxArr, 1));
     }

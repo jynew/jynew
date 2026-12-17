@@ -1,5 +1,6 @@
 import { isLocalModAssetPath, resolveModAssetUrlSync } from './assetResolver';
 import { getItemIconDataUri, getPortraitDataUri } from './portraitGenerator';
+import { withBasePath } from '../platform/basePath';
 
 function isDirectOrAssetUrl(raw: string): boolean {
   return /^(https?:|blob:|data:|\/)/i.test(raw) || isLocalModAssetPath(raw);
@@ -11,7 +12,7 @@ export function resolveImageAssetUrl(rawUrl: string | undefined): string {
   if (isLocalModAssetPath(trimmed)) {
     return resolveModAssetUrlSync(trimmed);
   }
-  return trimmed;
+  return withBasePath(trimmed);
 }
 
 export function getPortraitUrl(
@@ -24,7 +25,7 @@ export function getPortraitUrl(
     return resolveImageAssetUrl(idStr);
   }
   if (/^\d+$/.test(idStr)) {
-    return `/assets/jyx2/${headPrefix}/${idStr}.png`;
+    return withBasePath(`/assets/jyx2/${headPrefix}/${idStr}.png`);
   }
   return getPortraitDataUri(idStr || 'hero_azure', name);
 }
@@ -42,7 +43,7 @@ export function getItemIconUrl(iconId: string | number | undefined): string {
     return resolveImageAssetUrl(idStr);
   }
   if (/^\d+$/.test(idStr)) {
-    return `/assets/jyx2/items/${idStr}.png`;
+    return withBasePath(`/assets/jyx2/items/${idStr}.png`);
   }
   return getItemIconDataUri(idStr || 'scroll');
 }
@@ -52,5 +53,5 @@ export function getFallbackItemIconUrl(iconId: string | number | undefined): str
 }
 
 export function getJyx2UiUrl(relPath: string): string {
-  return `/assets/jyx2/ui/${relPath.replace(/^\/+/, '')}`;
+  return withBasePath(`/assets/jyx2/ui/${relPath.replace(/^\/+/, '')}`);
 }

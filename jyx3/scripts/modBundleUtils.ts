@@ -129,14 +129,15 @@ export function pruneDistForSelectedMods(
     }
   }
 
-  // 2. Sample-exclusive portraits, musics & 3D scenes
+  // 2. Sample-exclusive portraits, musics, 3D scenes & store banner
   if (!keptSet.has('sample')) {
     removedDirs += removeDirIfExists(path.join(distDir, 'assets', 'jyx2-3d', 'scenes', 'sample'));
     removedDirs += removeDirIfExists(path.join(distDir, 'assets', 'jyx2', 'sample-head'));
     removedDirs += removeDirIfExists(path.join(distDir, 'assets', 'jyx2', 'sample-musics'));
+    removedFiles += removeFileIfExists(path.join(distDir, 'assets', 'jyx2', 'ui', 'sample-banner.png'));
   }
 
-  // 3. Roguelike-exclusive scenes, portraits, musics & cover banner
+  // 3. Roguelike-exclusive scenes, portraits, musics & cover banners
   if (!keptSet.has('roguelike')) {
     removedDirs += removeDirIfExists(
       path.join(distDir, 'assets', 'jyx2-3d', 'scenes', 'xiastart_roguelike')
@@ -144,6 +145,7 @@ export function pruneDistForSelectedMods(
     removedDirs += removeDirIfExists(path.join(distDir, 'assets', 'jyx2', 'roguelike-head'));
     removedDirs += removeDirIfExists(path.join(distDir, 'assets', 'jyx2', 'roguelike-musics'));
     removedFiles += removeFileIfExists(path.join(distDir, 'assets', 'jyx2', 'ui', 'roguelike-bg.png'));
+    removedFiles += removeFileIfExists(path.join(distDir, 'assets', 'jyx2', 'ui', 'roguelike-banner.png'));
   }
 
   // 4. JYX2 scenes: prune everything if neither jyx2 nor roguelike selected;
