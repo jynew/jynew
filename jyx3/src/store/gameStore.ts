@@ -843,6 +843,23 @@ function createModExtensionHostAdapter(
       get().refreshCustomPanel();
     },
     getOpenCustomPanelId: () => get().activeCustomPanel?.panelId ?? null,
+
+    // MOD Audio playback (`jyx3.audio.*`)
+    playAudioClip: (path, opts) => {
+      audioEngine.playClip(path, opts);
+    },
+    playAudioSfx: (kind) => {
+      audioEngine.playSfx(kind);
+    },
+    playAudioWave: (waveId) => {
+      audioEngine.playWave(waveId);
+    },
+    playAudioBgm: (track) => {
+      audioEngine.playBgm(track);
+    },
+    playAudioSynth: (steps, volume) => {
+      audioEngine.playSynth(steps, volume);
+    },
   };
 }
 

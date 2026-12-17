@@ -34,9 +34,9 @@ Import everything from \`'jyx3'\` (backed by \`.jyx3/jyx3.d.ts\`):
 - \`defineMod((sdk) => { ... })\` — entry point definition.
 - \`sdk.hook(hookName, (ctx, next) => ..., { priority, id })\` — chainable typed override across all 50 official hooks (\`rpg.*\`, \`battle.*\`, \`bridge.*\`, \`game.*\`, \`console.*\`, \`ui.*\`).
 - \`sdk.on(eventName, (ctx) => { ... })\` — event listener (\`game.onNewGame\`, \`game.onLoad\`, etc.).
-- \`defineCustomPanel(panelId, (ctx, sdk) => CustomPanelSpec)\` + \`sdk.ui.openPanel(panelId, params?)\` — build multi-tab Wuxia modals with \`banner\`, \`stats\`, \`progress\`, \`text\`, \`cards\`, \`list\`, \`actions\`, \`divider\` widgets.
+- \`defineCustomPanel(panelId, (ctx, sdk) => CustomPanelSpec)\` + \`sdk.ui.openPanel(panelId, params?)\` — build multi-tab Ink-Wash / Ritual Wuxia modals (\`theme: 'ink' | 'ritual'\`, \`seal\`) with \`banner\`, \`stats\`, \`progress\`, \`text\`, \`cards\`, \`cardDraft\` (interactive 3-pick-1 gacha/drafting with flip animations & rarity SFX), \`list\`, \`actions\`, \`divider\` widgets.
 - \`sdk.api.register(name, fn, meta)\` / \`sdk.console.register(cmd, fn, meta)\` — expose custom actions to UI buttons, story scripts, and debug console.
-- \`sdk.state.*\`, \`sdk.battle.*\`, \`sdk.data.*\`, \`sdk.storage.*\`, \`sdk.ui.*\` — full typed runtime SDK.
+- \`sdk.state.*\`, \`sdk.battle.*\`, \`sdk.data.*\`, \`sdk.storage.*\`, \`sdk.ui.*\`, \`sdk.audio.*\` (\`playClip('assets/audio/xxx.wav')\`, \`playSfx\`, \`playSynth\`, \`playBgm\`) — full typed runtime SDK.
 - **Validation**: Edit and type-check directly in the JYX3 Editor **"脚本" (VS Code / Monaco)** tab with native TypeScript IntelliSense, or click **「校验 & 试运行」** for full dry-run verification.
 
 \`\`\`ts

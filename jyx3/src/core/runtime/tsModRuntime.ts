@@ -633,6 +633,17 @@ export class TsModRuntime implements CoreHookInvoker {
             opts
           ),
       },
+      audio: {
+        playClip: (path, opts) => this.adapter.playAudioClip?.(String(path ?? ''), opts),
+        playSfx: (kind) => this.adapter.playAudioSfx?.(String(kind ?? 'click')),
+        playWave: (waveId) => this.adapter.playAudioWave?.(Math.trunc(Number(waveId) || 0)),
+        playBgm: (track) => this.adapter.playAudioBgm?.(String(track ?? '')),
+        playSynth: (steps, volume) => {
+          if (Array.isArray(steps) && steps.length > 0) {
+            this.adapter.playAudioSynth?.(steps, volume);
+          }
+        },
+      },
       shared: this.shared,
       log: (msg) => this.pushLog('info', String(msg ?? '')),
       warn: (msg) => this.pushLog('warn', String(msg ?? '')),

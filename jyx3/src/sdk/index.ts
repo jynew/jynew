@@ -11,6 +11,8 @@ import type {
   CustomTableDef,
   CustomTableRow,
   ItemDef,
+  ModAudioClipOptions,
+  ModAudioSynthStep,
   ModPackage,
   RoleInstance,
   SceneDef,
@@ -132,6 +134,19 @@ export interface Jyx3UiSdk {
   ) => string;
 }
 
+export interface Jyx3AudioSdk {
+  /** Play a MOD-local audio file (`assets/audio/xxx.wav|mp3|ogg`), URL, or fallback synth cue. */
+  playClip: (path: string, opts?: ModAudioClipOptions) => void;
+  /** Play a built-in semantic SFX (`click`, `slash`, `palm`, `heal`, `poison`, `chest`, `levelup`, `victory`, `defeat`). */
+  playSfx: (kind: string) => void;
+  /** Play a classic numeric wave SFX (`0..200`). */
+  playWave: (waveId: number) => void;
+  /** Switch or play BGM (numeric ID, semantic track, or MOD-local `assets/audio/...`). */
+  playBgm: (track: string) => void;
+  /** Synthesize a custom declarative WebAudio tone/noise sequence (respects global SFX volume & mute). */
+  playSynth: (steps: ModAudioSynthStep[], volume?: number) => void;
+}
+
 export interface Jyx3ApiRegistrySdk {
   register: <TArgs extends unknown[] = unknown[], TResult = unknown>(
     name: string,
@@ -184,6 +199,7 @@ export interface Jyx3Sdk {
   readonly data: Jyx3DataSdk;
   readonly storage: Jyx3StorageSdk;
   readonly ui: Jyx3UiSdk;
+  readonly audio: Jyx3AudioSdk;
   readonly shared: Record<string, unknown>;
   log: (msg: string) => void;
   warn: (msg: string) => void;

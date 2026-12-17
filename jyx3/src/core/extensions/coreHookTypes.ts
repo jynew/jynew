@@ -134,6 +134,44 @@ export interface VersionBannerExtension {
   extraButtons?: Array<{ id: string; label: string; actionApi: string }>;
 }
 
+export interface ModAudioSynthStep {
+  /** Oscillator frequency in Hz (`0` or `wave: 'noise'` = filtered noise burst). */
+  freq: number;
+  /** Optional target frequency to glide toward over `duration` seconds. */
+  freqEnd?: number;
+  /** Delay in seconds from start of cue (default `0`). */
+  delay?: number;
+  /** Duration in seconds (default `0.22`). */
+  duration?: number;
+  /** Peak gain `0..1` relative to global SFX volume (default `0.24`). */
+  gain?: number;
+  /** Waveform (`'sine' | 'triangle' | 'sawtooth' | 'square' | 'noise'`, default `'sine'`). */
+  wave?: 'sine' | 'triangle' | 'sawtooth' | 'square' | 'noise';
+}
+
+export interface ModAudioClipOptions {
+  /** Delay in seconds before playback starts. */
+  delay?: number;
+  /** Volume multiplier (`0..1.5`) applied on top of global SFX volume. */
+  volume?: number;
+  /** Playback pitch / speed multiplier (`0.5..2.0`). */
+  pitch?: number;
+  /** Procedural WebAudio synth fallback if the local MOD audio clip is unavailable. */
+  fallbackSynth?: ModAudioSynthStep[];
+}
+
+export interface CustomPanelAudioCue {
+  /** Local MOD asset path (`assets/audio/xxx.wav`), semantic SFX (`click`/`chest`), or URL. */
+  clip?: string;
+  volume?: number;
+  pitch?: number;
+  /** Procedural WebAudio synth fallback (or standalone synth sound when `clip` is omitted). */
+  synth?: ModAudioSynthStep[];
+}
+
+export type CustomPanelRarity = 'common' | 'rare' | 'epic' | 'legendary' | 'mythic';
+export type CustomPanelTheme = 'ink' | 'ritual';
+
 export interface CustomPanelAction {
   id: string;
   label: string;
@@ -142,6 +180,8 @@ export interface CustomPanelAction {
   tone?: 'primary' | 'secondary' | 'danger' | 'gold';
   disabled?: boolean;
   closeAfter?: boolean;
+  /** Optional MOD audio cue triggered when the player clicks this action. */
+  sfx?: string | CustomPanelAudioCue;
 }
 
 export interface CustomPanelCardItem {
@@ -156,6 +196,57 @@ export interface CustomPanelCardItem {
   tags?: string[];
   meta?: string;
   action?: CustomPanelAction;
+  /** Visual rarity tier for ornamental framing and stamp tinting. */
+  rarity?: CustomPanelRarity;
+  /** Display label for the rarity stamp (e.g. `'传说'`, `'史诗'`). */
+  rarityLabel?: string;
+  /** Calligraphic single-character emblem displayed in an ink medallion. */
+  glyph?: string;
+  /** Optional custom MOD image path (`assets/ui/...`) or URL. */
+  artUrl?: string;
+  /** Optional item icon ID rendered via `ItemArt`. */
+  itemIconId?: string;
+  /** Optional character portrait ID rendered via `Portrait`. */
+  portraitId?: string;
+  /** Optional accent color for medallion & progress dots. */
+  accentColor?: string;
+  /** Optional level indicator (renders cultivation realm pips when paired with `maxLevel`). */
+  level?: number;
+  maxLevel?: number;
+}
+
+export interface CustomPanelDraftCard {
+  id: string;
+  title: string;
+  subtitle?: string;
+  category?: string;
+  rarity?: CustomPanelRarity;
+  rarityLabel?: string;
+  glyph?: string;
+  artUrl?: string;
+  itemIconId?: string;
+  portraitId?: string;
+  /** Prominent highlight callout strip (e.g. `'全队暴击 +22%'`). */
+  highlight?: string;
+  description?: string;
+  /** Optional poetic wuxia flavor line rendered at card bottom. */
+  flavor?: string;
+  tags?: string[];
+  badge?: string;
+  cardBackTitle?: string;
+  cardBackSubtitle?: string;
+  disabled?: boolean;
+  disabledReason?: string;
+  action: CustomPanelAction;
+}
+
+export interface CustomPanelDraftSfx {
+  open?: string | CustomPanelAudioCue;
+  deal?: string | CustomPanelAudioCue;
+  hover?: string | CustomPanelAudioCue;
+  flip?: string | CustomPanelAudioCue;
+  select?: string | CustomPanelAudioCue;
+  revealByRarity?: Partial<Record<CustomPanelRarity, string | CustomPanelAudioCue>>;
 }
 
 export interface CustomPanelListItem {
@@ -174,6 +265,7 @@ export type CustomPanelWidget =
       subtitle?: string;
       badge?: string;
       tone?: 'gold' | 'crimson' | 'jade' | 'violet';
+      action?: CustomPanelAction;
     }
   | {
       kind: 'stats';
@@ -190,6 +282,18 @@ export type CustomPanelWidget =
     }
   | { kind: 'text'; lines: string[] }
   | { kind: 'cards'; columns?: 1 | 2 | 3; items: CustomPanelCardItem[] }
+  | {
+      kind: 'cardDraft';
+      draftId: string;
+      prompt?: string;
+      hint?: string;
+      revealMode?: 'flip' | 'instant';
+      revealAllLabel?: string;
+      cardBackTitle?: string;
+      selectedCardId?: string;
+      sfx?: CustomPanelDraftSfx;
+      cards: CustomPanelDraftCard[];
+    }
   | { kind: 'list'; items: CustomPanelListItem[] }
   | { kind: 'actions'; align?: 'left' | 'center' | 'right'; items: CustomPanelAction[] }
   | { kind: 'divider'; label?: string };
@@ -207,6 +311,14 @@ export interface CustomPanelSpec {
   subtitle?: string;
   size?: 'sm' | 'md' | 'lg' | 'xl';
   closable?: boolean;
+  /** Visual aesthetic preset: `'ink'` (Xuan rice-paper scroll, default) or `'ritual'` (obsidian-gold altar). */
+  theme?: CustomPanelTheme;
+  /** Vertical cinnabar seal stamp text (1–2 CJK characters, e.g. `'气运'`, `'天命'`). */
+  seal?: string;
+  /** Optional subtle note rendered on the left side of the footer bar. */
+  footerHint?: string;
+  /** Optional MOD audio cue played once when this panel opens. */
+  openSfx?: string | CustomPanelAudioCue;
   headerBadges?: Array<{ label: string; value: string; color?: string }>;
   tabs?: CustomPanelTab[];
   activeTabId?: string;
@@ -315,6 +427,13 @@ export interface ModExtensionHostAdapter {
   closeCustomPanel?: (panelId?: string) => void;
   refreshCustomPanel?: () => void;
   getOpenCustomPanelId?: () => string | null;
+
+  // Audio playback (`jyx3.audio.*`)
+  playAudioClip?: (path: string, opts?: ModAudioClipOptions) => void;
+  playAudioSfx?: (kind: string) => void;
+  playAudioWave?: (waveId: number) => void;
+  playAudioBgm?: (track: string) => void;
+  playAudioSynth?: (steps: ModAudioSynthStep[], volume?: number) => void;
 }
 
 export interface BattleCoverHookCtx {

@@ -1,0 +1,2130 @@
+/* ==========================================================================
+   JYX3 Declarative Custom MOD Panel & Ceremonial 3-Pick-1 Card Draft UI
+   Themes:
+     - .ink-cp--ink    : Xuan rice-paper ink-wash scroll (default, matches Ink.tsx)
+     - .ink-cp--ritual : Obsidian lacquer & gilt-gold ceremonial altar (gacha/draft)
+   ========================================================================== */
+
+.ink-cp-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 75;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(14px, var(--safe-t)) max(14px, var(--safe-r)) max(14px, var(--safe-b))
+    max(14px, var(--safe-l));
+  background: radial-gradient(circle at 50% 42%, #1b1611b8, #0c0a08df 78%);
+  backdrop-filter: blur(6px);
+  pointer-events: auto;
+  animation: cp-fade-in 0.2s ease-out both;
+}
+
+.ink-cp-backdrop--ritual {
+  background: radial-gradient(circle at 50% 44%, #261b12e2, #090807f5 74%);
+  backdrop-filter: blur(10px);
+}
+
+.ink-cp {
+  position: relative;
+  width: 100%;
+  max-height: min(92cqh, 92vh);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  isolation: isolate;
+  animation: cp-scroll-open 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ink-cp--sm {
+  max-width: 560px;
+}
+.ink-cp--md {
+  max-width: 760px;
+}
+.ink-cp--lg {
+  max-width: 980px;
+}
+.ink-cp--xl {
+  max-width: 1140px;
+}
+
+/* ---------- Theme: Xuan Paper Ink-Wash Scroll (Default) ---------- */
+.ink-cp--ink {
+  color-scheme: light;
+  color: var(--charcoal);
+  background:
+    linear-gradient(156deg, #faf7eef2, #f5f0e4e8 62%, #eee5d4dc),
+    var(--ferry) center/cover,
+    #f7f3eb;
+  border: 1px solid #6e523285;
+  outline: 1px solid #8a693d38;
+  outline-offset: -7px;
+  border-radius: 3px;
+  box-shadow:
+    0 28px 90px #0c09058c,
+    0 0 0 1px #fffaf045 inset;
+}
+
+.ink-cp--ink::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(ellipse 68% 45% at 100% 0%, #c89d581c, transparent 70%),
+    radial-gradient(ellipse 52% 40% at 0% 100%, #a32e2412, transparent 70%);
+}
+
+/* ---------- Theme: Ceremonial Obsidian & Gold Altar ---------- */
+.ink-cp--ritual {
+  color-scheme: dark;
+  color: #f6ead4;
+  background:
+    radial-gradient(ellipse 85% 68% at 50% 34%, #2a1f16e6, #14110ef5 66%, #0d0b09fc 100%);
+  border: 1px solid #d4af6878;
+  outline: 1px solid #d4af6828;
+  outline-offset: -7px;
+  border-radius: 4px;
+  box-shadow:
+    0 32px 110px #000000cc,
+    0 0 60px #c9943c1a,
+    inset 0 1px 0 #ffe9ba28;
+}
+
+/* Ornamental corner fretwork */
+.cp-corner {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  pointer-events: none;
+  z-index: 4;
+  opacity: 0.72;
+}
+.ink-cp--ink .cp-corner {
+  color: #8b6333;
+}
+.ink-cp--ritual .cp-corner {
+  color: #e2be73;
+  opacity: 0.85;
+}
+.cp-corner--tl {
+  top: 7px;
+  left: 7px;
+}
+.cp-corner--tr {
+  top: 7px;
+  right: 7px;
+  transform: scaleX(-1);
+}
+.cp-corner--bl {
+  bottom: 7px;
+  left: 7px;
+  transform: scaleY(-1);
+}
+.cp-corner--br {
+  bottom: 7px;
+  right: 7px;
+  transform: scale(-1);
+}
+
+/* Celestial altar background aura & floating embers for ritual theme */
+.cp-ritual-bg {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.cp-ritual-ring {
+  position: absolute;
+  left: 50%;
+  top: 52%;
+  width: min(680px, 84vw);
+  height: min(680px, 84vw);
+  transform: translate(-50%, -50%);
+  opacity: 0.2;
+  color: #e5be70;
+  animation: cp-ring-spin 56s linear infinite;
+}
+
+.cp-ritual-ring--inner {
+  width: min(460px, 60vw);
+  height: min(460px, 60vw);
+  opacity: 0.14;
+  animation: cp-ring-spin-rev 38s linear infinite;
+}
+
+.cp-ritual-glow {
+  position: absolute;
+  left: 50%;
+  top: 48%;
+  width: min(760px, 90vw);
+  height: 360px;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(ellipse at center, #d99d3b2b 0%, #9b312312 45%, transparent 72%);
+  filter: blur(26px);
+  animation: cp-aura-breathe 5s ease-in-out infinite;
+}
+
+.cp-embers {
+  position: absolute;
+  inset: 0;
+}
+
+.cp-ember {
+  position: absolute;
+  bottom: -8px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff0be, #d79c3a 58%, transparent);
+  box-shadow: 0 0 8px #f0b84b;
+  opacity: 0;
+  animation: cp-ember-rise var(--dur, 7s) linear infinite;
+  animation-delay: var(--delay, 0s);
+  left: var(--x, 50%);
+}
+
+/* ---------- Header ---------- */
+.cp-head {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 18px 26px 14px;
+  flex: none;
+  border-bottom: 1px solid var(--rule);
+}
+
+.ink-cp--ink .cp-head {
+  background: linear-gradient(180deg, #fffdf696, #f4ece030);
+}
+
+.ink-cp--ritual .cp-head {
+  border-bottom-color: #d6b26d33;
+  background: linear-gradient(180deg, #271e1599, #15110d20);
+}
+
+.cp-head-title-group {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  flex: 1;
+}
+
+.cp-head-text {
+  min-width: 0;
+}
+
+.cp-head-text h2 {
+  margin: 0;
+  font-family: var(--song);
+  font-weight: 700;
+  font-size: clamp(21px, 2cqw, 32px);
+  letter-spacing: 0.14em;
+  line-height: 1.25;
+}
+
+.ink-cp--ink .cp-head-text h2 {
+  color: var(--charcoal);
+}
+
+.ink-cp--ritual .cp-head-text h2 {
+  color: #faeccd;
+  text-shadow: 0 2px 14px #c78b2e45;
+}
+
+.cp-head-sub {
+  margin: 3px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  letter-spacing: 0.04em;
+}
+
+.ink-cp--ink .cp-head-sub {
+  color: var(--muted-ink);
+}
+
+.ink-cp--ritual .cp-head-sub {
+  color: #cab99b;
+}
+
+.cp-head-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.cp-plaque {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 2px;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--rule);
+}
+
+.ink-cp--ink .cp-plaque {
+  background: #fffcf4b8;
+  border-color: #6b523542;
+}
+
+.ink-cp--ritual .cp-plaque {
+  background: #1a1510cc;
+  border-color: #d4af6845;
+}
+
+.cp-plaque-dot {
+  width: 6px;
+  height: 6px;
+  rotate: 45deg;
+  flex: none;
+  background: var(--plaque-color, var(--gold));
+}
+
+.cp-plaque-label {
+  font-size: 12px;
+  letter-spacing: 0.05em;
+}
+
+.ink-cp--ink .cp-plaque-label {
+  color: var(--muted-ink);
+}
+
+.ink-cp--ritual .cp-plaque-label {
+  color: #b7a487;
+}
+
+.cp-plaque-val {
+  font-family: var(--song);
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: 0.04em;
+  color: var(--plaque-color, var(--charcoal));
+}
+
+.cp-close-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 6px 14px;
+  font-family: var(--song);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.ink-cp--ink .cp-close-btn {
+  color: var(--charcoal);
+  background: #fffcf580;
+  border: 1px solid #4d3a2448;
+}
+
+.ink-cp--ink .cp-close-btn:hover {
+  color: var(--cinnabar);
+  background: #f0e3cebf;
+  border-color: #a32e247a;
+}
+
+.ink-cp--ritual .cp-close-btn {
+  color: #e9d9bc;
+  background: #221b14a6;
+  border: 1px solid #d4af684d;
+}
+
+.ink-cp--ritual .cp-close-btn:hover {
+  color: #fff5df;
+  background: #35271ac4;
+  border-color: #e6c27896;
+}
+
+/* ---------- Tabs Bar ---------- */
+.cp-tabs {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 26px;
+  flex: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--rule);
+}
+
+.ink-cp--ink .cp-tabs {
+  background: #f7f2e670;
+}
+
+.ink-cp--ritual .cp-tabs {
+  background: #14100c99;
+  border-bottom-color: #d6b26d29;
+}
+
+.cp-tab-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  white-space: nowrap;
+  min-height: 46px;
+  padding: 8px 16px;
+  border: 0;
+  background: transparent;
+  font-family: var(--song);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+}
+
+.ink-cp--ink .cp-tab-btn {
+  color: var(--muted-ink);
+}
+
+.ink-cp--ink .cp-tab-btn:hover,
+.ink-cp--ink .cp-tab-btn[aria-pressed='true'] {
+  color: var(--cinnabar);
+}
+
+.ink-cp--ink .cp-tab-btn[aria-pressed='true'] {
+  box-shadow: inset 0 -2px 0 var(--cinnabar);
+}
+
+.ink-cp--ink .cp-tab-btn[aria-pressed='true']::before {
+  content: '';
+  position: absolute;
+  bottom: -3px;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  translate: -50% 0;
+  rotate: 45deg;
+  background: var(--cinnabar);
+}
+
+.ink-cp--ritual .cp-tab-btn {
+  color: #9e8f77;
+}
+
+.ink-cp--ritual .cp-tab-btn:hover,
+.ink-cp--ritual .cp-tab-btn[aria-pressed='true'] {
+  color: #f6d58b;
+}
+
+.ink-cp--ritual .cp-tab-btn[aria-pressed='true'] {
+  box-shadow: inset 0 -2px 0 #e6bd68;
+}
+
+.cp-tab-badge {
+  font-family: var(--app-font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 2px;
+  letter-spacing: 0.02em;
+}
+
+.ink-cp--ink .cp-tab-badge {
+  background: #3d2b1814;
+  color: var(--gold);
+  border: 1px solid #6b4e2b29;
+}
+
+.ink-cp--ink .cp-tab-btn[aria-pressed='true'] .cp-tab-badge {
+  background: #a32e2418;
+  color: var(--cinnabar);
+  border-color: #a32e2445;
+}
+
+.ink-cp--ritual .cp-tab-badge {
+  background: #e5be701c;
+  color: #e8c77f;
+  border: 1px solid #e5be703d;
+}
+
+/* ---------- Scroll Body ---------- */
+.cp-body {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 26px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  animation: ink-enter 0.18s ease-out both;
+}
+
+.cp-body > * {
+  flex-shrink: 0;
+}
+
+/* ---------- Action Buttons ---------- */
+.cp-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 6px 16px;
+  border-radius: 2px;
+  font-family: var(--song);
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: 0.09em;
+  white-space: nowrap;
+  cursor: pointer;
+  isolation: isolate;
+}
+
+.cp-btn--compact {
+  min-height: 34px;
+  padding: 4px 12px;
+  font-size: 13px;
+}
+
+.cp-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+/* Ink Theme Button Variants */
+.ink-cp--ink .cp-btn--gold,
+.ink-cp--ink .cp-btn--primary {
+  color: #fff6e0;
+  border: 1px solid #2b2119;
+  background: linear-gradient(135deg, #2d251e, #1d1813);
+  box-shadow: 0 3px 10px #2b1d0f2e;
+}
+.ink-cp--ink .cp-btn--gold {
+  border-color: #8f3126;
+  background: linear-gradient(135deg, #ab3429, #88261d);
+  box-shadow: 0 3px 12px #a32e2438;
+}
+.ink-cp--ink .cp-btn--primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #a32e24, #7d2219);
+  border-color: #a32e24;
+  color: #fffaf0;
+}
+.ink-cp--ink .cp-btn--gold:hover:not(:disabled) {
+  background: linear-gradient(135deg, #be3c2f, #982b20);
+  box-shadow: 0 5px 16px #a32e2452;
+}
+.ink-cp--ink .cp-btn--secondary {
+  color: var(--charcoal);
+  background: #fffdf896;
+  border: 1px solid #4c39234d;
+}
+.ink-cp--ink .cp-btn--secondary:hover:not(:disabled) {
+  color: var(--cinnabar);
+  background: #eee1ccab;
+  border-color: #a32e2466;
+}
+.ink-cp--ink .cp-btn--danger {
+  color: var(--cinnabar);
+  background: #a32e2410;
+  border: 1px solid #a32e2466;
+}
+.ink-cp--ink .cp-btn--danger:hover:not(:disabled) {
+  color: #fff7ee;
+  background: var(--cinnabar);
+}
+
+/* Ritual Theme Button Variants */
+.ink-cp--ritual .cp-btn--gold,
+.ink-cp--ritual .cp-btn--primary {
+  color: #1c140a;
+  border: 1px solid #f5d88f;
+  background: linear-gradient(135deg, #f3d07c, #d19b3d);
+  box-shadow: 0 4px 18px #d9a03d42;
+}
+.ink-cp--ritual .cp-btn--gold:hover:not(:disabled),
+.ink-cp--ritual .cp-btn--primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #fbe19c, #dfab4a);
+  box-shadow: 0 6px 24px #e5b24d66;
+}
+.ink-cp--ritual .cp-btn--secondary {
+  color: #ebdcc0;
+  background: #231c15cc;
+  border: 1px solid #d4af6852;
+}
+.ink-cp--ritual .cp-btn--secondary:hover:not(:disabled) {
+  color: #fff5dd;
+  background: #34281de0;
+  border-color: #e8c67c96;
+}
+.ink-cp--ritual .cp-btn--danger {
+  color: #ffbeb6;
+  background: #8e292045;
+  border: 1px solid #db5e5078;
+}
+.ink-cp--ritual .cp-btn--danger:hover:not(:disabled) {
+  background: #a3322796;
+  color: #fff;
+}
+
+/* ---------- Banner Widget ---------- */
+.cp-banner {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 18px;
+  padding: 15px 20px;
+  border-radius: 2px;
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  border-left: 4px solid var(--banner-accent, var(--cinnabar));
+}
+
+.ink-cp--ink .cp-banner {
+  background: linear-gradient(
+    105deg,
+    color-mix(in srgb, var(--banner-accent, #9b6a2c) 11%, #fffdf8),
+    #faf5e899 72%,
+    #f6efe066
+  );
+}
+
+.ink-cp--ink .cp-banner::after {
+  content: '';
+  position: absolute;
+  right: -18px;
+  top: -28px;
+  width: 240px;
+  height: 150px;
+  background: var(--brush) center/contain no-repeat;
+  opacity: 0.08;
+  pointer-events: none;
+}
+
+.ink-cp--ritual .cp-banner {
+  background: linear-gradient(
+    105deg,
+    color-mix(in srgb, var(--banner-accent, #d9a446) 18%, #1d1712),
+    #14100ccc
+  );
+  border-color: color-mix(in srgb, var(--banner-accent, #d9a446) 42%, transparent);
+}
+
+.cp-banner--gold {
+  --banner-accent: #9e6622;
+}
+.cp-banner--crimson {
+  --banner-accent: #a32e24;
+}
+.cp-banner--jade {
+  --banner-accent: #2c6d5c;
+}
+.cp-banner--violet {
+  --banner-accent: #6c4680;
+}
+
+.ink-cp--ritual .cp-banner--gold {
+  --banner-accent: #e5b75a;
+}
+.ink-cp--ritual .cp-banner--crimson {
+  --banner-accent: #e16052;
+}
+.ink-cp--ritual .cp-banner--jade {
+  --banner-accent: #56c2a2;
+}
+.ink-cp--ritual .cp-banner--violet {
+  --banner-accent: #bd8bf2;
+}
+
+.cp-banner-main {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  flex: 1;
+}
+
+.cp-banner-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--song);
+  font-weight: 700;
+  font-size: 18px;
+  letter-spacing: 0.1em;
+}
+
+.cp-banner-ornament {
+  color: var(--banner-accent);
+  font-size: 14px;
+}
+
+.cp-banner-sub {
+  margin-top: 4px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.ink-cp--ink .cp-banner-sub {
+  color: var(--muted-ink);
+}
+.ink-cp--ritual .cp-banner-sub {
+  color: #cbbba0;
+}
+
+.cp-banner-side {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.cp-banner-badge {
+  font-family: var(--song);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  padding: 4px 10px;
+  border-radius: 2px;
+  border: 1px solid color-mix(in srgb, var(--banner-accent) 55%, transparent);
+  color: var(--banner-accent);
+  background: color-mix(in srgb, var(--banner-accent) 9%, transparent);
+}
+
+/* ---------- Stats Ledger Strip ---------- */
+.cp-stats {
+  display: grid;
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.cp-stats--2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.cp-stats--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.cp-stats--4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.ink-cp--ink .cp-stats {
+  background: #fffdf896;
+}
+
+.ink-cp--ritual .cp-stats {
+  background: #1a1510b3;
+  border-color: #d4af6833;
+}
+
+.cp-stat-cell {
+  position: relative;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-right: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+}
+
+.ink-cp--ritual .cp-stat-cell {
+  border-color: #d4af6824;
+}
+
+.cp-stat-label {
+  font-size: 12px;
+  letter-spacing: 0.08em;
+}
+.ink-cp--ink .cp-stat-label {
+  color: var(--muted-ink);
+}
+.ink-cp--ritual .cp-stat-label {
+  color: #a9977c;
+}
+
+.cp-stat-value {
+  font-family: var(--song);
+  font-weight: 700;
+  font-size: clamp(20px, 1.8cqw, 26px);
+  line-height: 1.25;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+}
+
+.cp-stat-sub {
+  font-size: 11px;
+  line-height: 1.4;
+}
+.ink-cp--ink .cp-stat-sub {
+  color: #7c7061;
+}
+.ink-cp--ritual .cp-stat-sub {
+  color: #9b8c74;
+}
+
+/* ---------- Cultivation Progress Gauge ---------- */
+.cp-progress {
+  padding: 12px 16px;
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+}
+
+.ink-cp--ink .cp-progress {
+  background: #fffcf580;
+}
+
+.ink-cp--ritual .cp-progress {
+  background: #19140fb8;
+  border-color: #d4af6833;
+}
+
+.cp-progress-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.cp-progress-label {
+  font-family: var(--song);
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: 0.08em;
+}
+
+.cp-progress-hint {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ink-cp--ink .cp-progress-hint {
+  color: var(--muted-ink);
+}
+.ink-cp--ritual .cp-progress-hint {
+  color: #cbb898;
+}
+
+.cp-progress-track {
+  position: relative;
+  height: 7px;
+  border-radius: 1px;
+  overflow: visible;
+}
+.ink-cp--ink .cp-progress-track {
+  background: #3a291522;
+}
+.ink-cp--ritual .cp-progress-track {
+  background: #ffffff1a;
+}
+
+.cp-progress-fill {
+  position: relative;
+  height: 100%;
+  border-radius: 1px;
+  transition: width 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cp-progress-fill::after {
+  content: '';
+  position: absolute;
+  right: -4px;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  translate: 0 -50%;
+  rotate: 45deg;
+  background: inherit;
+  box-shadow: 0 0 0 2px #faf6ec;
+}
+.ink-cp--ritual .cp-progress-fill::after {
+  box-shadow: 0 0 8px #f5ca6f;
+}
+
+/* ---------- Text Block ---------- */
+.cp-text-block {
+  padding: 13px 16px;
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  font-size: 14px;
+  line-height: 1.75;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ink-cp--ink .cp-text-block {
+  background: #fffdf678;
+}
+.ink-cp--ritual .cp-text-block {
+  background: #1a15109c;
+  border-color: #d4af682e;
+}
+
+/* ---------- Divider ---------- */
+.cp-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 2px 0;
+}
+
+.cp-divider-line {
+  flex: 1;
+  height: 1px;
+}
+.ink-cp--ink .cp-divider-line {
+  background: linear-gradient(90deg, transparent, #6a523452, transparent);
+}
+.ink-cp--ritual .cp-divider-line {
+  background: linear-gradient(90deg, transparent, #d4af6852, transparent);
+}
+
+.cp-divider-label {
+  font-family: var(--song);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+}
+.ink-cp--ink .cp-divider-label {
+  color: var(--gold);
+}
+.ink-cp--ritual .cp-divider-label {
+  color: #e4bf74;
+}
+
+/* ---------- Wuxia Talisman Cards Grid ---------- */
+.cp-cards {
+  display: grid;
+  gap: 14px;
+}
+.cp-cards--1 {
+  grid-template-columns: 1fr;
+}
+.cp-cards--2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.cp-cards--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.cp-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 16px 13px;
+  border-radius: 2px;
+  overflow: hidden;
+  transition:
+    transform 0.18s ease,
+    box-shadow 0.18s ease,
+    border-color 0.18s ease,
+    background-color 0.18s ease;
+}
+
+.cp-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--card-accent, #8b683b);
+  opacity: 0.72;
+}
+
+.ink-cp--ink .cp-card {
+  background: linear-gradient(165deg, #fffdf8db, #f7f0e2c9);
+  border: 1px solid #5c45293b;
+  box-shadow: 0 3px 12px #36221010;
+}
+
+.ink-cp--ink .cp-card:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--card-accent, #a32e24) 68%, transparent);
+  box-shadow: 0 10px 26px #3a23101d;
+}
+
+.ink-cp--ink .cp-card--active {
+  background: linear-gradient(165deg, #fffcf2f5, #f9eed8e8);
+  border-color: color-mix(in srgb, var(--card-accent, #a32e24) 78%, transparent);
+  box-shadow:
+    0 6px 20px color-mix(in srgb, var(--card-accent, #b17b2f) 18%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--card-accent, #b17b2f) 24%, transparent);
+}
+
+.ink-cp--ink .cp-card--locked {
+  background: linear-gradient(165deg, #f3ede0b8, #ebe3d3a6);
+  border-style: dashed;
+  border-color: #6b563c48;
+}
+
+.ink-cp--ritual .cp-card {
+  background: linear-gradient(165deg, #211b15e0, #15110de8);
+  border: 1px solid #d4af683b;
+}
+
+/* Rarity color tokens for normal cards */
+.cp-rarity--common {
+  --card-accent: #6c6257;
+}
+.cp-rarity--rare {
+  --card-accent: #2d7c6a;
+}
+.cp-rarity--epic {
+  --card-accent: #734896;
+}
+.cp-rarity--legendary {
+  --card-accent: #b3731d;
+}
+.cp-rarity--mythic {
+  --card-accent: #b12e24;
+}
+
+.cp-card-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.cp-card-emblem {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  isolation: isolate;
+  font-family: var(--song);
+  font-weight: 700;
+  font-size: 20px;
+  border: 1px solid color-mix(in srgb, var(--card-accent, #8b6333) 56%, transparent);
+  color: var(--card-accent, var(--charcoal));
+  background: color-mix(in srgb, var(--card-accent, #8b6333) 10%, #fffdf6);
+}
+
+.cp-card-emblem::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  background: var(--brush) left bottom/200% 200% no-repeat;
+  opacity: 0.2;
+  z-index: -1;
+}
+
+.cp-card-emblem img,
+.cp-card-emblem .ink-object,
+.cp-card-emblem .ink-avatar {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+}
+
+.cp-card-head-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.cp-card-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cp-card-title {
+  font-family: var(--song);
+  font-weight: 700;
+  font-size: 18px;
+  line-height: 1.25;
+  letter-spacing: 0.06em;
+}
+
+.cp-card-subtitle {
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--card-accent, var(--gold));
+}
+
+.cp-card-badge {
+  flex: none;
+  font-family: var(--song);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 2px 8px;
+  border-radius: 2px;
+  border: 1px solid color-mix(in srgb, var(--card-accent, #885622) 50%, transparent);
+  background: color-mix(in srgb, var(--card-accent, #885622) 11%, transparent);
+  color: var(--card-accent, var(--gold));
+}
+
+.cp-card--active .cp-card-badge {
+  background: var(--cinnabar);
+  border-color: var(--cinnabar);
+  color: #fff8ea;
+}
+
+.cp-card-pips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.cp-pip {
+  width: 8px;
+  height: 8px;
+  rotate: 45deg;
+  border: 1px solid color-mix(in srgb, var(--card-accent, #9e6622) 65%, transparent);
+  background: transparent;
+  transition: background-color 0.2s, transform 0.2s;
+}
+
+.cp-pip--filled {
+  background: var(--card-accent, #a32e24);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--card-accent, #a32e24) 45%, transparent);
+}
+
+.cp-card-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.ink-cp--ink .cp-card-desc {
+  color: #3f382f;
+}
+.ink-cp--ritual .cp-card-desc {
+  color: #d6c8b2;
+}
+
+.cp-card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.cp-tag {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 2px;
+  letter-spacing: 0.03em;
+}
+.ink-cp--ink .cp-tag {
+  background: #4e3b2412;
+  border: 1px solid #5c45292b;
+  color: #544332;
+}
+.ink-cp--ritual .cp-tag {
+  background: #e5be7018;
+  border: 1px solid #e5be7036;
+  color: #e4cba0;
+}
+
+.cp-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--rule);
+}
+.ink-cp--ritual .cp-card-footer {
+  border-top-color: #d4af6826;
+}
+
+.cp-card-meta {
+  font-size: 12px;
+}
+.ink-cp--ink .cp-card-meta {
+  color: var(--muted-ink);
+}
+.ink-cp--ritual .cp-card-meta {
+  color: #b5a387;
+}
+
+/* ---------- Ledger List Widget ---------- */
+.cp-list {
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.ink-cp--ink .cp-list {
+  background: #fffdf794;
+}
+.ink-cp--ritual .cp-list {
+  background: #1a1510b5;
+  border-color: #d4af6833;
+}
+
+.cp-list-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--rule);
+  transition: background-color 0.14s;
+}
+.cp-list-row:last-child {
+  border-bottom: 0;
+}
+.ink-cp--ink .cp-list-row:hover {
+  background: #f0e6d260;
+}
+.ink-cp--ritual .cp-list-row {
+  border-bottom-color: #d4af6822;
+}
+.ink-cp--ritual .cp-list-row:hover {
+  background: #2a211880;
+}
+
+.cp-list-main {
+  flex: 1;
+  min-width: 180px;
+}
+
+.cp-list-label-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cp-list-label {
+  font-family: var(--song);
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: 0.06em;
+}
+
+.cp-list-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 2px;
+  background: #a32e2418;
+  color: var(--cinnabar);
+  border: 1px solid #a32e243d;
+}
+.ink-cp--ritual .cp-list-badge {
+  background: #e5be7022;
+  color: #f0cb7e;
+  border-color: #e5be704a;
+}
+
+.cp-list-desc {
+  margin-top: 3px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.ink-cp--ink .cp-list-desc {
+  color: var(--muted-ink);
+}
+.ink-cp--ritual .cp-list-desc {
+  color: #b7a58a;
+}
+
+.cp-list-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.cp-list-value {
+  font-family: var(--song);
+  font-weight: 700;
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+  color: var(--gold);
+}
+.ink-cp--ritual .cp-list-value {
+  color: #f3cb74;
+}
+
+/* ---------- Actions Row ---------- */
+.cp-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* ---------- Footer ---------- */
+.cp-footer {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 13px 26px;
+  flex: none;
+  border-top: 1px solid var(--rule);
+}
+
+.ink-cp--ink .cp-footer {
+  background: linear-gradient(0deg, #f3ebda9e, #faf6ec66);
+}
+
+.ink-cp--ritual .cp-footer {
+  border-top-color: #d4af6833;
+  background: linear-gradient(0deg, #120e0be8, #1b151080);
+}
+
+.cp-footer-hint {
+  font-size: 12.5px;
+  letter-spacing: 0.04em;
+}
+.ink-cp--ink .cp-footer-hint {
+  color: var(--muted-ink);
+}
+.ink-cp--ritual .cp-footer-hint {
+  color: #b5a385;
+}
+
+.cp-footer-btns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+/* ==========================================================================
+   3-Pick-1 Interactive Card Draft / Gacha Stage (`kind: 'cardDraft'`)
+   ========================================================================== */
+
+.cp-draft-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  padding: 6px 0 4px;
+}
+
+.cp-draft-header {
+  text-align: center;
+  max-width: 720px;
+}
+
+.cp-draft-prompt {
+  font-family: var(--song);
+  font-weight: 700;
+  font-size: clamp(18px, 1.8cqw, 24px);
+  letter-spacing: 0.16em;
+  color: #fae8c2;
+  text-shadow: 0 2px 12px #d99b3248;
+}
+
+.ink-cp--ink .cp-draft-prompt {
+  color: var(--charcoal);
+  text-shadow: none;
+}
+
+.cp-draft-hint {
+  margin-top: 5px;
+  font-size: 13px;
+  letter-spacing: 0.05em;
+  color: #c2b093;
+}
+.ink-cp--ink .cp-draft-hint {
+  color: var(--muted-ink);
+}
+
+.cp-draft-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(14px, 2.2cqw, 26px);
+  perspective: 1400px;
+  padding: 6px 4px 10px;
+}
+
+/* Individual 3D Card Wrapper */
+.cp-draft-slot {
+  --rx: 0deg;
+  --ry: 0deg;
+  --mx: 50%;
+  --my: 50%;
+  --rarity-main: #d8a64a;
+  --rarity-glow: rgba(216, 166, 74, 0.45);
+  --rarity-bg-top: #261e15;
+  --rarity-bg-bot: #15110d;
+  position: relative;
+  min-height: 416px;
+  perspective: 1200px;
+  animation: cp-card-deal 0.56s cubic-bezier(0.2, 1.15, 0.34, 1) both;
+  animation-delay: calc(var(--deal-idx, 0) * 135ms);
+  transition:
+    opacity 0.4s ease,
+    transform 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.4s ease;
+}
+
+.cp-draft-slot--common {
+  --rarity-main: #b7a994;
+  --rarity-glow: rgba(183, 169, 148, 0.32);
+  --rarity-bg-top: #25221e;
+  --rarity-bg-bot: #151311;
+}
+.cp-draft-slot--rare {
+  --rarity-main: #4bd1b2;
+  --rarity-glow: rgba(75, 209, 178, 0.42);
+  --rarity-bg-top: #152825;
+  --rarity-bg-bot: #0e1716;
+}
+.cp-draft-slot--epic {
+  --rarity-main: #c084fc;
+  --rarity-glow: rgba(192, 132, 252, 0.48);
+  --rarity-bg-top: #241933;
+  --rarity-bg-bot: #130e1c;
+}
+.cp-draft-slot--legendary {
+  --rarity-main: #f6c453;
+  --rarity-glow: rgba(246, 196, 83, 0.62);
+  --rarity-bg-top: #322411;
+  --rarity-bg-bot: #181109;
+}
+.cp-draft-slot--mythic {
+  --rarity-main: #ff6952;
+  --rarity-glow: rgba(255, 105, 82, 0.68);
+  --rarity-bg-top: #381714;
+  --rarity-bg-bot: #190c0b;
+}
+
+.cp-draft-slot--chosen {
+  transform: translateY(-10px) scale(1.035);
+  z-index: 5;
+}
+
+.cp-draft-slot--dimmed {
+  opacity: 0.28;
+  transform: translateY(12px) scale(0.94);
+  filter: grayscale(0.65) blur(0.6px);
+  pointer-events: none;
+}
+
+.cp-draft-tilt {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 416px;
+  transform-style: preserve-3d;
+  transform: rotateX(var(--rx)) rotateY(var(--ry));
+  transition: transform 0.16s ease-out;
+}
+
+.cp-draft-slot:hover .cp-draft-tilt {
+  transform: translateY(-8px) rotateX(var(--rx)) rotateY(var(--ry));
+}
+
+.cp-draft-card-3d {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 416px;
+  transform-style: preserve-3d;
+  transition: transform 0.74s cubic-bezier(0.22, 1.16, 0.36, 1);
+  cursor: pointer;
+}
+
+.cp-draft-card-3d--flipped {
+  transform: rotateY(180deg);
+}
+
+.cp-draft-face {
+  position: absolute;
+  inset: 0;
+  border-radius: 6px;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---------- Card Back (Face-Down Mysterious Talisman) ---------- */
+.cp-draft-back {
+  background:
+    radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--rarity-main) 14%, #2d2219), #15110e 72%),
+    repeating-linear-gradient(
+      45deg,
+      rgba(222, 184, 114, 0.045) 0 1px,
+      transparent 1px 16px
+    ),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(222, 184, 114, 0.045) 0 1px,
+      transparent 1px 16px
+    );
+  border: 1.5px solid color-mix(in srgb, var(--rarity-main) 64%, #9a7b4c);
+  box-shadow:
+    0 18px 40px #00000099,
+    0 0 28px color-mix(in srgb, var(--rarity-glow) 56%, transparent),
+    inset 0 0 0 6px #120e0b,
+    inset 0 0 0 7px color-mix(in srgb, var(--rarity-main) 48%, transparent);
+  align-items: center;
+  justify-content: center;
+  padding: 24px 18px;
+  text-align: center;
+}
+
+.cp-draft-back-svg {
+  position: absolute;
+  inset: 12px;
+  width: calc(100% - 24px);
+  height: calc(100% - 24px);
+  pointer-events: none;
+  color: color-mix(in srgb, var(--rarity-main) 55%, #d6b26d);
+  opacity: 0.42;
+}
+
+.cp-draft-back-halo {
+  position: absolute;
+  width: 186px;
+  height: 186px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--rarity-glow), transparent 68%);
+  opacity: 0.45;
+  animation: cp-aura-breathe 2.6s ease-in-out infinite;
+}
+
+.cp-draft-slot:hover .cp-draft-back-halo {
+  opacity: 0.85;
+  transform: scale(1.1);
+}
+
+.cp-draft-back-ring {
+  position: relative;
+  width: 132px;
+  height: 132px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--rarity-main) 65%, transparent);
+  display: grid;
+  place-items: center;
+  box-shadow:
+    0 0 28px color-mix(in srgb, var(--rarity-glow) 55%, transparent),
+    inset 0 0 20px color-mix(in srgb, var(--rarity-glow) 28%, transparent);
+  background: radial-gradient(circle, #2a2016d6, #140f0bd8);
+}
+
+.cp-draft-back-ring::before {
+  content: '';
+  position: absolute;
+  inset: 7px;
+  border-radius: 50%;
+  border: 1px dashed color-mix(in srgb, var(--rarity-main) 52%, transparent);
+  animation: cp-ring-spin 22s linear infinite;
+}
+
+.cp-draft-back-title {
+  font-family: var(--song);
+  font-weight: 700;
+  font-size: 34px;
+  letter-spacing: 0.2em;
+  padding-left: 0.2em;
+  color: #f8e3b3;
+  text-shadow: 0 0 18px var(--rarity-glow);
+}
+
+.cp-draft-back-sub {
+  position: relative;
+  z-index: 1;
+  margin-top: 22px;
+  font-family: var(--song);
+  font-size: 13px;
+  letter-spacing: 0.18em;
+  color: color-mix(in srgb, var(--rarity-main) 78%, #f6e7c6);
+}
+
+.cp-draft-back-tap {
+  position: absolute;
+  bottom: 22px;
+  left: 50%;
+  translate: -50% 0;
+  white-space: nowrap;
+  font-family: var(--song);
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  padding: 5px 14px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--rarity-main) 55%, transparent);
+  color: #f5dfb0;
+  background: #140f0bc2;
+}
+
+/* ---------- Card Front (Revealed Ornate Fate Card) ---------- */
+.cp-draft-front {
+  transform: rotateY(180deg);
+  background: linear-gradient(170deg, var(--rarity-bg-top), var(--rarity-bg-bot) 68%, #100d0b);
+  border: 1.5px solid color-mix(in srgb, var(--rarity-main) 78%, #f2d598);
+  box-shadow:
+    0 20px 48px #000000a6,
+    0 0 32px color-mix(in srgb, var(--rarity-glow) 55%, transparent),
+    inset 0 1px 0 #fff1cc3d,
+    inset 0 0 0 5px #110d0ab3,
+    inset 0 0 0 6px color-mix(in srgb, var(--rarity-main) 34%, transparent);
+  padding: 16px 16px 14px;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cp-draft-slot--legendary .cp-draft-front,
+.cp-draft-slot--mythic .cp-draft-front {
+  box-shadow:
+    0 22px 54px #000000b8,
+    0 0 42px var(--rarity-glow),
+    inset 0 1px 0 #fff6d966,
+    inset 0 0 0 5px #140e09b8,
+    inset 0 0 0 6px color-mix(in srgb, var(--rarity-main) 55%, transparent);
+}
+
+/* Dynamic holographic sheen following cursor */
+.cp-draft-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+  opacity: 0;
+  transition: opacity 0.24s ease;
+  background: radial-gradient(
+    circle 210px at var(--mx) var(--my),
+    color-mix(in srgb, var(--rarity-main) 30%, rgba(255, 250, 232, 0.28)),
+    transparent 68%
+  );
+  mix-blend-mode: screen;
+}
+
+.cp-draft-slot:hover .cp-draft-sheen {
+  opacity: 0.9;
+}
+
+/* One-shot diagonal foil sweep on reveal */
+.cp-draft-foil-sweep {
+  position: absolute;
+  inset: -30%;
+  pointer-events: none;
+  z-index: 4;
+  background: linear-gradient(
+    112deg,
+    transparent 36%,
+    color-mix(in srgb, var(--rarity-main) 45%, #fff8dc) 49%,
+    rgba(255, 255, 255, 0.72) 51%,
+    transparent 64%
+  );
+  transform: translateX(-110%);
+  animation: cp-foil-sweep 0.85s 0.14s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Reveal burst VFX (shockwave, light pillar, radial sparks) */
+.cp-draft-burst {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 8;
+}
+
+.cp-draft-shockwave {
+  position: absolute;
+  left: 50%;
+  top: 44%;
+  width: 90px;
+  height: 90px;
+  border-radius: 50%;
+  border: 2.5px solid var(--rarity-main);
+  box-shadow: 0 0 28px var(--rarity-glow), inset 0 0 22px var(--rarity-glow);
+  transform: translate(-50%, -50%) scale(0.3);
+  opacity: 0;
+  animation: cp-shockwave 0.72s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.cp-draft-pillar {
+  position: absolute;
+  left: 50%;
+  top: -32px;
+  bottom: -32px;
+  width: 78%;
+  transform: translateX(-50%);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--rarity-main) 55%, #fff5d0),
+    transparent
+  );
+  filter: blur(14px);
+  opacity: 0;
+  animation: cp-pillar-flash 0.78s ease-out forwards;
+}
+
+.cp-draft-spark {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fff6d9;
+  box-shadow: 0 0 12px var(--rarity-main);
+  animation: cp-spark-fly 0.72s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Chosen Stamp Overlay */
+.cp-draft-chosen-stamp {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 9;
+  transform: translate(-50%, -50%) rotate(-12deg);
+  padding: 8px 18px;
+  font-family: var(--song);
+  font-weight: 700;
+  font-size: 24px;
+  letter-spacing: 0.24em;
+  padding-left: calc(18px + 0.24em);
+  color: #fff6e5;
+  background: #a82b20eb;
+  border: 2px solid #f7c59e;
+  box-shadow:
+    0 0 0 4px #a82b20,
+    0 12px 32px #00000099;
+  animation: cp-stamp-slam 0.34s cubic-bezier(0.18, 1.4, 0.32, 1) both;
+  pointer-events: none;
+}
+
+/* Front Card Internal Layout */
+.cp-draft-top-bar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cp-draft-rarity-pill {
+  font-family: var(--song);
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  padding: 2px 10px;
+  border-radius: 2px;
+  color: #161009;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--rarity-main) 88%, #fff), var(--rarity-main));
+  box-shadow: 0 2px 10px var(--rarity-glow);
+}
+
+.cp-draft-category {
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: #d6c5a7;
+  padding: 2px 8px;
+  border-radius: 2px;
+  border: 1px solid #d4af6833;
+  background: #0d0a0870;
+}
+
+.cp-draft-art-stage {
+  position: relative;
+  z-index: 2;
+  height: 116px;
+  display: grid;
+  place-items: center;
+  margin: 2px 0;
+}
+
+.cp-draft-art-aura {
+  position: absolute;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--rarity-glow), transparent 70%);
+  opacity: 0.65;
+}
+
+.cp-draft-art-ring {
+  position: relative;
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid color-mix(in srgb, var(--rarity-main) 72%, #fff0cc);
+  background: radial-gradient(circle at 38% 32%, #31251b, #15100c);
+  box-shadow:
+    0 8px 24px #0000007a,
+    0 0 24px color-mix(in srgb, var(--rarity-glow) 55%, transparent);
+}
+
+.cp-draft-art-ring::before {
+  content: '';
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
+  border: 1px dashed color-mix(in srgb, var(--rarity-main) 42%, transparent);
+  animation: cp-ring-spin 26s linear infinite;
+}
+
+.cp-draft-glyph {
+  font-family: var(--song);
+  font-weight: 700;
+  font-size: 42px;
+  line-height: 1;
+  color: color-mix(in srgb, var(--rarity-main) 68%, #fff6df);
+  text-shadow: 0 0 16px var(--rarity-glow);
+}
+
+.cp-draft-art-ring img,
+.cp-draft-art-ring .ink-object,
+.cp-draft-art-ring .ink-avatar {
+  width: 66px;
+  height: 66px;
+  border-radius: 50%;
+  object-fit: contain;
+}
+
+.cp-draft-titles {
+  position: relative;
+  z-index: 2;
+  text-align: center;
+}
+
+.cp-draft-title {
+  font-family: var(--song);
+  font-weight: 700;
+  font-size: 21px;
+  letter-spacing: 0.1em;
+  color: #fff3da;
+  line-height: 1.25;
+}
+
+.cp-draft-sub {
+  margin-top: 2px;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  color: color-mix(in srgb, var(--rarity-main) 78%, #f8ebd0);
+}
+
+.cp-draft-highlight {
+  position: relative;
+  z-index: 2;
+  text-align: center;
+  font-family: var(--song);
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: 0.06em;
+  padding: 6px 10px;
+  border-radius: 2px;
+  color: #fff4d8;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--rarity-main) 24%, #1a140f),
+    transparent
+  );
+  border-block: 1px solid color-mix(in srgb, var(--rarity-main) 42%, transparent);
+}
+
+.cp-draft-desc {
+  position: relative;
+  z-index: 2;
+  font-size: 12.5px;
+  line-height: 1.62;
+  color: #ddd0ba;
+  text-align: center;
+  min-height: 40px;
+}
+
+.cp-draft-flavor {
+  position: relative;
+  z-index: 2;
+  font-family: var(--song);
+  font-style: italic;
+  font-size: 11.5px;
+  color: #9e8d74;
+  text-align: center;
+}
+
+.cp-draft-tags {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+}
+
+.cp-draft-cta {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  min-height: 40px;
+  border-radius: 2px;
+  font-family: var(--song);
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: 0.16em;
+  padding-left: 0.16em;
+  cursor: pointer;
+  color: #1a1208;
+  border: 1px solid color-mix(in srgb, var(--rarity-main) 88%, #fff);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--rarity-main) 82%, #fff2cf),
+    var(--rarity-main)
+  );
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--rarity-glow) 52%, transparent);
+  transition:
+    filter 0.16s,
+    transform 0.14s,
+    box-shadow 0.16s;
+}
+
+.cp-draft-cta:hover:not(:disabled) {
+  filter: brightness(1.09);
+  box-shadow: 0 6px 24px var(--rarity-glow);
+}
+
+.cp-draft-cta:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.cp-draft-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 2px;
+}
+
+/* ---------- Keyframes ---------- */
+@keyframes cp-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes cp-scroll-open {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes cp-card-deal {
+  from {
+    opacity: 0;
+    transform: translateY(44px) scale(0.86) rotateZ(-2.5deg);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1) rotateZ(0deg);
+  }
+}
+
+@keyframes cp-ring-spin {
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+@keyframes cp-ring-spin-rev {
+  to {
+    transform: translate(-50%, -50%) rotate(-360deg);
+  }
+}
+
+.cp-draft-back-ring::before,
+.cp-draft-art-ring::before {
+  animation: cp-ring-spin-flat 24s linear infinite;
+}
+
+@keyframes cp-ring-spin-flat {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes cp-aura-breathe {
+  0%,
+  100% {
+    opacity: 0.48;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+
+@keyframes cp-ember-rise {
+  0% {
+    transform: translateY(0) translateX(0) scale(0.7);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.78;
+  }
+  80% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: translateY(-480px) translateX(var(--drift, 18px)) scale(0.2);
+    opacity: 0;
+  }
+}
+
+@keyframes cp-foil-sweep {
+  from {
+    transform: translateX(-115%);
+  }
+  to {
+    transform: translateX(125%);
+  }
+}
+
+@keyframes cp-shockwave {
+  0% {
+    transform: translate(-50%, -50%) scale(0.25);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(3.4);
+    opacity: 0;
+  }
+}
+
+@keyframes cp-pillar-flash {
+  0% {
+    opacity: 0;
+    transform: translateX(-50%) scaleX(0.4);
+  }
+  28% {
+    opacity: 0.85;
+    transform: translateX(-50%) scaleX(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-50%) scaleX(1.45);
+  }
+}
+
+@keyframes cp-spark-fly {
+  0% {
+    transform: translate(-50%, -50%) translate(0, 0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -50%) translate(var(--sx, 0px), var(--sy, -90px)) scale(0.15);
+    opacity: 0;
+  }
+}
+
+@keyframes cp-stamp-slam {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotate(-24deg) scale(2.1);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, -50%) rotate(-12deg) scale(1);
+  }
+}
+
+/* ---------- Responsive Layouts ---------- */
+@media (max-width: 960px) {
+  .cp-cards--3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cp-stats--4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .cp-cards--2,
+  .cp-cards--3 {
+    grid-template-columns: 1fr;
+  }
+  .cp-draft-grid {
+    grid-template-columns: 1fr;
+    max-width: 340px;
+  }
+  .cp-head,
+  .cp-tabs,
+  .cp-body,
+  .cp-footer {
+    padding-inline: 14px;
+  }
+}
+
+@container game (max-height: 540px) {
+  .ink-cp-backdrop {
+    padding: 6px;
+  }
+  .cp-head {
+    padding: 8px 14px;
+  }
+  .cp-body {
+    padding: 10px 14px;
+    gap: 10px;
+  }
+  .cp-footer {
+    padding: 8px 14px;
+  }
+  .cp-draft-slot,
+  .cp-draft-tilt,
+  .cp-draft-card-3d {
+    min-height: 310px;
+  }
+  .cp-draft-art-stage {
+    height: 76px;
+  }
+  .cp-draft-art-ring {
+    width: 60px;
+    height: 60px;
+  }
+  .cp-draft-glyph {
+    font-size: 30px;
+  }
+  .cp-draft-title {
+    font-size: 17px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cp-ritual-ring,
+  .cp-ember,
+  .cp-draft-back-ring::before,
+  .cp-draft-art-ring::before {
+    animation: none;
+  }
+}

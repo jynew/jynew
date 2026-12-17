@@ -133,10 +133,10 @@
 .world-more {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-top: 10px;
+  gap: 7px;
+  margin-top: 12px;
   width: max-content;
-  max-width: 30cqw;
+  max-width: 32cqw;
   max-height: 50cqh;
   pointer-events: auto;
   overflow: auto;
@@ -146,10 +146,35 @@
   display: none;
 }
 .world-more span,
-.world-more button,
 .world-compass {
-  background: #161410ad;
-  padding: 0.5em 0.85em;
+  background: linear-gradient(90deg, #161410d6, #1d1914b5);
+  border-left: 2px solid #d4af6888;
+  padding: 0.44em 0.9em;
+  letter-spacing: 0.05em;
+}
+.world-more button {
+  background: linear-gradient(95deg, #211a13eb, #17130fe0);
+  border: 1px solid #d9b46e78;
+  border-left: 3px solid #c94734;
+  padding: 0.52em 1em;
+  font-family: var(--song);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #fae8c2;
+  box-shadow: 0 4px 14px #0000005c;
+  transition:
+    transform 0.14s ease,
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    box-shadow 0.14s ease;
+}
+.world-more button:hover,
+.world-more button:focus-visible {
+  background: linear-gradient(95deg, #322417f5, #221912eb);
+  border-color: #f3d085b8;
+  color: #fff6dc;
+  transform: translateX(3px);
+  box-shadow: 0 6px 18px #b97c2940;
 }
 .world-context,
 .world-browse,

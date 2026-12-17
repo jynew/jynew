@@ -643,6 +643,7 @@ describe('JYX3 Pure TypeScript MOD Runtime, Core Extensions & Custom UI Panels',
     let openPanelId: string | null = null;
     let openPanelParams: Record<string, unknown> | undefined;
     let panelRefreshCount = 0;
+    const playedClips: string[] = [];
 
     const rt = await TsModRuntime.create(mod, {
       getMod: () => mod,
@@ -684,6 +685,9 @@ describe('JYX3 Pure TypeScript MOD Runtime, Core Extensions & Custom UI Panels',
         panelRefreshCount += 1;
       },
       getOpenCustomPanelId: () => openPanelId,
+      playAudioClip: (clipPath) => {
+        playedClips.push(clipPath);
+      },
     });
 
     try {
@@ -782,6 +786,55 @@ describe('JYX3 Pure TypeScript MOD Runtime, Core Extensions & Custom UI Panels',
           ? relicCardsWidget.items.some((it) => it.id === 'xuantie_heavy' && it.active)
           : false
       ).toBe(true);
+
+      // Verify upgraded Ink-Wash theme + MOD-owned 3-pick-1 Gacha & Audio integration
+      expect(specBefore?.theme).toBe('ink');
+      expect(specBefore?.seal).toBe('气运');
+      expect(playedClips.some((p) => p.includes('assets/audio/relic_equip.wav'))).toBe(true);
+      expect(playedClips.some((p) => p.includes('assets/audio/blessing_pray.wav'))).toBe(true);
+
+      expect(await rt.callCustomApi('OpenFortuneGacha', [])).toBe(true);
+      expect(openPanelId).toBe('roguelike_gacha');
+      const gachaSpec = rt.invokeHookSync(
+        'ui.renderCustomPanel',
+        { panelId: 'roguelike_gacha', params: {} },
+        () => undefined
+      ) as CustomPanelSpec | undefined;
+      expect(gachaSpec?.theme).toBe('ritual');
+      expect(gachaSpec?.seal).toBe('天命');
+      const draftWidget = (gachaSpec?.widgets ?? []).find((w) => w.kind === 'cardDraft');
+      expect(draftWidget && draftWidget.kind === 'cardDraft' ? draftWidget.cards.length : 0).toBe(3);
+      expect(
+        draftWidget && draftWidget.kind === 'cardDraft' && typeof draftWidget.sfx?.flip === 'object'
+          ? draftWidget.sfx.flip.clip
+          : ''
+      ).toBe('assets/audio/gacha_flip.wav');
+
+      const firstCardId =
+        draftWidget && draftWidget.kind === 'cardDraft' ? draftWidget.cards[0].id : '';
+      expect(await rt.callCustomApi('RerollFortuneCards', [])).toBe(true);
+      expect(playedClips.some((p) => p.includes('assets/audio/gacha_reroll.wav'))).toBe(true);
+
+      const gachaSpecAfterReroll = rt.invokeHookSync(
+        'ui.renderCustomPanel',
+        { panelId: 'roguelike_gacha', params: {} },
+        () => undefined
+      ) as CustomPanelSpec | undefined;
+      const rerolledDraft = (gachaSpecAfterReroll?.widgets ?? []).find(
+        (w) => w.kind === 'cardDraft'
+      );
+      expect(
+        rerolledDraft && rerolledDraft.kind === 'cardDraft' ? rerolledDraft.draftId : ''
+      ).not.toBe(draftWidget && draftWidget.kind === 'cardDraft' ? draftWidget.draftId : '');
+      const pickCardId =
+        rerolledDraft && rerolledDraft.kind === 'cardDraft'
+          ? rerolledDraft.cards[0].id
+          : firstCardId;
+      expect(await rt.callCustomApi('PickFortuneCard', [pickCardId])).toBe(true);
+      expect(playedClips.some((p) => p.includes('assets/audio/gacha_select.wav'))).toBe(true);
+
+      const gachaCmdRes = await rt.runConsoleCommand('gacha');
+      expect(gachaCmdRes.handled).toBe(true);
     } finally {
       rt.dispose();
     }

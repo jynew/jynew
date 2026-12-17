@@ -1,4 +1,9 @@
 // Hybrid Real MP3/SFX Audio Engine (per-MOD jyx2 OST banks) + Custom MOD Audio + Web Audio Pentatonic Fallback
+import type {
+  CustomPanelAudioCue,
+  ModAudioClipOptions,
+  ModAudioSynthStep,
+} from '../core/extensions/coreHookTypes';
 import { isLocalModAssetPath, resolveModAssetUrlAsync, resolveModAssetUrlSync } from './assetResolver';
 import { withBasePath } from '../platform/basePath';
 
@@ -109,6 +114,7 @@ function detectDefaultMuted(): boolean {
 
 class WuxiaAudioEngine {
   private ctx: AudioContext | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
   private bgmAudio: HTMLAudioElement | null = null;
   private previewEl: HTMLAudioElement | null = null;
   private muted = detectDefaultMuted();
@@ -374,23 +380,62 @@ class WuxiaAudioEngine {
     });
   }
 
-  public playClip(relPath: string | undefined, delaySec = 0): void {
+  public playClip(
+    relPath: string | undefined,
+    delayOrOpts: number | ModAudioClipOptions = 0
+  ): void {
     if (!relPath || this.muted || typeof window === 'undefined') return;
     const raw = relPath.trim();
+    if (!raw) return;
+
+    const opts: ModAudioClipOptions =
+      typeof delayOrOpts === 'number' ? { delay: delayOrOpts } : (delayOrOpts ?? {});
+    const delaySec = Math.max(0, Number(opts.delay) || 0);
+    const volMul = Math.max(0, Math.min(1.5, opts.volume ?? 1));
+    const pitch = Math.max(0.5, Math.min(2, opts.pitch ?? 1));
+    const fallbackSynth = opts.fallbackSynth;
+
+    const runFallback = () => {
+      if (this.muted) return;
+      if (fallbackSynth && fallbackSynth.length > 0) {
+        this.playSynth(fallbackSynth, volMul);
+      }
+    };
+
     const fire = () => {
       if (this.muted) return;
       const launch = (url: string) => {
-        if (this.muted || !url) return;
+        if (this.muted) return;
+        if (!url || isLocalModAssetPath(url)) {
+          runFallback();
+          return;
+        }
         const audio = new Audio(url);
-        audio.volume = this.sfxVolume;
-        void audio.play().catch(() => {});
+        audio.volume = Math.max(0, Math.min(1, this.sfxVolume * volMul));
+        if (pitch !== 1) {
+          audio.playbackRate = pitch;
+        }
+        let fellBack = false;
+        const onFail = () => {
+          if (fellBack) return;
+          fellBack = true;
+          runFallback();
+        };
+        audio.onerror = onFail;
+        void audio.play().catch(onFail);
       };
       if (isLocalModAssetPath(raw)) {
         const syncUrl = resolveModAssetUrlSync(raw);
         if (syncUrl && !isLocalModAssetPath(syncUrl)) {
           launch(syncUrl);
         } else {
-          void resolveModAssetUrlAsync(raw).then(launch);
+          void resolveModAssetUrlAsync(raw).then((resolved) => {
+            if (!resolved || isLocalModAssetPath(resolved)) {
+              runFallback();
+            } else {
+              launch(resolved);
+            }
+          });
         }
         return;
       }
@@ -406,6 +451,108 @@ class WuxiaAudioEngine {
       window.setTimeout(fire, Math.round(delaySec * 1000));
     } else {
       fire();
+    }
+  }
+
+  private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.noiseBuffer && this.noiseBuffer.sampleRate === ctx.sampleRate) {
+      return this.noiseBuffer;
+    }
+    const len = Math.floor(ctx.sampleRate * 1.2);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    this.noiseBuffer = buf;
+    return buf;
+  }
+
+  public playSynth(steps: ModAudioSynthStep[], volume = 1): void {
+    if (this.muted || !Array.isArray(steps) || steps.length === 0) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const baseTime = ctx.currentTime + 0.005;
+    const master = Math.max(0, Math.min(1.5, volume)) * this.sfxVolume;
+    if (master <= 0.001) return;
+
+    for (const step of steps) {
+      if (!step) continue;
+      const delay = Math.max(0, Number(step.delay) || 0);
+      const dur = Math.max(0.025, Math.min(3.5, Number(step.duration) || 0.22));
+      const gainPeak = Math.max(0.001, Math.min(0.65, (Number(step.gain) || 0.22) * master));
+      const startAt = baseTime + delay;
+      const endAt = startAt + dur;
+      const wave = step.wave ?? 'sine';
+
+      if (wave === 'noise' || step.freq <= 0) {
+        const src = ctx.createBufferSource();
+        src.buffer = this.getNoiseBuffer(ctx);
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        const f0 = Math.max(80, Number(step.freq) || 1200);
+        const f1 = Math.max(80, Number(step.freqEnd) || f0);
+        filter.frequency.setValueAtTime(f0, startAt);
+        if (f1 !== f0) {
+          filter.frequency.exponentialRampToValueAtTime(f1, endAt);
+        }
+        filter.Q.setValueAtTime(1.4, startAt);
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.0001, startAt);
+        gain.gain.linearRampToValueAtTime(gainPeak, startAt + Math.min(0.025, dur * 0.25));
+        gain.gain.exponentialRampToValueAtTime(0.0001, endAt);
+        src.connect(filter);
+        filter.connect(gain);
+        gain.connect(ctx.destination);
+        src.start(startAt);
+        src.stop(endAt + 0.02);
+      } else {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = wave;
+        const f0 = Math.max(25, Number(step.freq) || 440);
+        osc.frequency.setValueAtTime(f0, startAt);
+        if (step.freqEnd && step.freqEnd > 20 && step.freqEnd !== f0) {
+          osc.frequency.exponentialRampToValueAtTime(step.freqEnd, endAt);
+        }
+        gain.gain.setValueAtTime(0.0001, startAt);
+        gain.gain.linearRampToValueAtTime(gainPeak, startAt + Math.min(0.018, dur * 0.2));
+        gain.gain.exponentialRampToValueAtTime(0.0001, endAt);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(startAt);
+        osc.stop(endAt + 0.03);
+      }
+    }
+  }
+
+  public playCue(cue: string | CustomPanelAudioCue | undefined): void {
+    if (!cue || this.muted) return;
+    if (typeof cue === 'string') {
+      const trimmed = cue.trim();
+      if (!trimmed) return;
+      if (isDirectAudioSource(trimmed)) {
+        this.playClip(trimmed);
+      } else {
+        this.playSfx(trimmed);
+      }
+      return;
+    }
+    const clip = cue.clip?.trim();
+    if (clip) {
+      if (isDirectAudioSource(clip)) {
+        this.playClip(clip, {
+          volume: cue.volume,
+          pitch: cue.pitch,
+          fallbackSynth: cue.synth,
+        });
+      } else {
+        this.playSfx(clip);
+      }
+      return;
+    }
+    if (cue.synth && cue.synth.length > 0) {
+      this.playSynth(cue.synth, cue.volume ?? 1);
     }
   }
 
