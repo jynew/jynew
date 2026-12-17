@@ -2,6 +2,15 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeBasePath } from '../src/platform/basePath';
+import {
+  assertCleanWorktree,
+  assertValidGitBranch,
+  assertValidRepoSlug,
+  normalizeAndValidateMods,
+  OFFICIAL_REPO,
+  verifyAuthorizedDeployer,
+  verifyGitRemoteMatchesRepo,
+} from './deployGuard';
 
 interface DeployOptions {
   repo: string;
@@ -9,6 +18,7 @@ interface DeployOptions {
   basePath: string;
   mods: string;
   skipBuild: boolean;
+  allowDirty: boolean;
 }
 
 function parseFlag(args: string[], prefix: string): string | undefined {
@@ -21,13 +31,14 @@ function parseFlag(args: string[], prefix: string): string | undefined {
 }
 
 function parseOptions(args: string[]): DeployOptions {
-  const repo = parseFlag(args, '--repo')?.trim() || 'jynew/jynew';
-  const branch = parseFlag(args, '--branch')?.trim() || 'gh-pages';
+  const repo = assertValidRepoSlug(parseFlag(args, '--repo')?.trim() || OFFICIAL_REPO);
+  const branch = assertValidGitBranch(parseFlag(args, '--branch')?.trim() || 'gh-pages');
   const defaultSubpath = `/${repo.split('/')[1] || 'jynew'}/`;
   const basePath = normalizeBasePath(parseFlag(args, '--base-path') ?? defaultSubpath);
-  const mods = parseFlag(args, '--mods')?.trim() || 'sample,roguelike,jyx2';
+  const mods = normalizeAndValidateMods(parseFlag(args, '--mods')?.trim() || 'sample,roguelike,jyx2');
   const skipBuild = args.includes('--skip-build');
-  return { repo, branch, basePath, mods, skipBuild };
+  const allowDirty = args.includes('--allow-dirty');
+  return { repo, branch, basePath, mods, skipBuild, allowDirty };
 }
 
 function runOrThrow(
@@ -180,13 +191,20 @@ async function main(): Promise<void> {
 
   console.log(`[JYX3 Pages] Target: repo=${opts.repo}, branch=${opts.branch}, basePath=${opts.basePath}`);
 
+  // Security gate BEFORE build or force-push
+  const deployer = verifyAuthorizedDeployer(opts.repo);
+  const remoteUrl = verifyGitRemoteMatchesRepo(repoRoot, opts.repo);
+  assertCleanWorktree(repoRoot, opts.allowDirty);
+  console.log(`[JYX3 Pages] Deployer authorized: ${deployer} (origin=${opts.repo})`);
+
   if (!opts.skipBuild) {
     const pnpmCmd = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
-    runOrThrow(pnpmCmd, ['run', 'build:web', '--', `--mods=${opts.mods}`], {
+    runOrThrow(pnpmCmd, ['run', 'build:web'], {
       cwd: jyx3Root,
       shell: process.platform === 'win32',
       env: {
         ...process.env,
+        JYX3_MODS: opts.mods,
         JYX3_BASE_PATH: opts.basePath,
       },
     });
@@ -199,11 +217,6 @@ async function main(): Promise<void> {
     `[JYX3 Pages] Dist verified: ${stats.files} files, ${(stats.totalBytes / 1048576).toFixed(2)} MB (largest: ${stats.maxFile.rel} ${(stats.maxFile.bytes / 1048576).toFixed(2)} MB)`
   );
 
-  const remoteRes = runCapture('git', ['remote', 'get-url', 'origin'], { cwd: repoRoot });
-  const remoteUrl =
-    remoteRes.status === 0 && remoteRes.stdout
-      ? remoteRes.stdout
-      : `https://github.com/${opts.repo}.git`;
   const shaRes = runCapture('git', ['rev-parse', '--short', 'HEAD'], { cwd: repoRoot });
   const shortSha = shaRes.status === 0 && shaRes.stdout ? shaRes.stdout : 'local';
 
@@ -246,7 +259,6 @@ async function main(): Promise<void> {
     fs.rmSync(tmpGitDir, { recursive: true, force: true });
   }
 
-  runOrThrow('gh', ['auth', 'status']);
   const pageUrl = ensurePagesEnabled(opts.repo, opts.branch);
   const [owner, repoName] = opts.repo.split('/');
   const fallbackUrl =

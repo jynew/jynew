@@ -124,9 +124,13 @@ async function fetchFsBridge<T>(
   method: 'GET' | 'POST' = 'POST',
   body?: unknown
 ): Promise<T> {
+  const headers: Record<string, string> = { 'X-JYX3-Bridge': '1' };
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
   const resp = await fetch(`/__jyx3_fs__${route}`, {
     method,
-    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
     cache: 'no-cache',
   });
@@ -491,15 +495,24 @@ export async function readFilesFromDirHandle(
   await readSingle('AGENTS.md');
   await readSingle('ai/ai-context.json');
 
-  const readSub = async (sub: string, ext: string) => {
-    try {
-      const subDir = (await rootHandle.getDirectoryHandle(sub, { create: false })) as FsHandleExt;
-      for await (const entry of subDir.values()) {
+  const readSub = async (sub: string, ext: string, recursive = false) => {
+    const walk = async (dirHandle: FsHandleExt, relPrefix: string) => {
+      for await (const entry of dirHandle.values()) {
+        if (entry.kind === 'directory') {
+          if (recursive) {
+            await walk(entry as FsHandleExt, `${relPrefix}/${entry.name}`);
+          }
+          continue;
+        }
         if (entry.kind === 'file' && entry.name.endsWith(ext)) {
           const f = await (entry as FileSystemFileHandle).getFile();
-          files[`${sub}/${entry.name}`] = await f.text();
+          files[`${relPrefix}/${entry.name}`] = await f.text();
         }
       }
+    };
+    try {
+      const subDir = (await rootHandle.getDirectoryHandle(sub, { create: false })) as FsHandleExt;
+      await walk(subDir, sub);
     } catch {
       // folder missing
     }
@@ -508,7 +521,7 @@ export async function readFilesFromDirHandle(
   await readSub('data', '.json');
   await readSub('scenes', '.scene.json');
   await readSub('events', '.event.json');
-  await readSub('scripts', '.lua');
+  await readSub('scripts', '.lua', true);
 
   if (!files['mod.manifest.json']) {
     const h = rootHandle as FsHandleExt;
@@ -548,25 +561,38 @@ export async function writeFilesToDirHandle(
   }
 
   if (pruneStale) {
+    const pruneDir = async (
+      dirHandle: FsHandleExt,
+      subName: string,
+      relPrefix: string
+    ) => {
+      const toDelete: string[] = [];
+      for await (const entry of dirHandle.values()) {
+        if (entry.kind === 'directory') {
+          if (subName === 'scripts') {
+            await pruneDir(entry as FsHandleExt, subName, `${relPrefix}/${entry.name}`);
+          }
+          continue;
+        }
+        if (entry.kind !== 'file') continue;
+        const isManaged =
+          (subName === 'scenes' && entry.name.endsWith('.scene.json')) ||
+          (subName === 'events' && entry.name.endsWith('.event.json')) ||
+          (subName === 'scripts' && entry.name.endsWith('.lua'));
+        if (!isManaged) continue;
+        if (!writtenKeys.has(`${relPrefix}/${entry.name}`)) {
+          toDelete.push(entry.name);
+        }
+      }
+      for (const name of toDelete) {
+        await dirHandle.removeEntry(name);
+      }
+    };
     for (const prefix of MANAGED_PRUNE_PREFIXES) {
       const subName = prefix.slice(0, -1);
       try {
         const subDir = (await rootHandle.getDirectoryHandle(subName, { create: false })) as FsHandleExt;
-        const toDelete: string[] = [];
-        for await (const entry of subDir.values()) {
-          if (entry.kind !== 'file') continue;
-          const isManaged =
-            (subName === 'scenes' && entry.name.endsWith('.scene.json')) ||
-            (subName === 'events' && entry.name.endsWith('.event.json')) ||
-            (subName === 'scripts' && entry.name.endsWith('.lua'));
-          if (!isManaged) continue;
-          if (!writtenKeys.has(`${subName}/${entry.name}`)) {
-            toDelete.push(entry.name);
-          }
-        }
-        for (const name of toDelete) {
-          await subDir.removeEntry(name);
-        }
+        await pruneDir(subDir, subName, subName);
       } catch {
         // subfolder not present
       }
@@ -2078,6 +2104,7 @@ async function writeBinaryAssetToTarget(
       const resp = await fetch('/__jyx3_fs__/write-asset', {
         method: 'POST',
         headers: {
+          'X-JYX3-Bridge': '1',
           'x-jyx3-project-path': encodeURIComponent(binding.projectPath),
           'x-jyx3-asset-path': encodeURIComponent(norm),
         },

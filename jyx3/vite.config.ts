@@ -156,12 +156,12 @@ export default defineConfig({
   },
   clearScreen: false,
   server: {
-    host: true,
+    host: process.env.JYX3_DEV_HOST || '127.0.0.1',
     port: 1420,
     strictPort: false,
   },
   preview: {
-    host: true,
+    host: process.env.JYX3_DEV_HOST || '127.0.0.1',
     port: 1420,
   },
 });

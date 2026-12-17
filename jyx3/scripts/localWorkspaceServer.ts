@@ -184,22 +184,33 @@ export function readProjectFromDisk(rawProjectPath: string): ReadDiskProjectResu
   tryRead('AGENTS.md');
   tryRead('ai/ai-context.json');
 
-  const readSubdir = (sub: string, extFilter: (name: string) => boolean) => {
+  const readSubdir = (
+    sub: string,
+    extFilter: (name: string) => boolean,
+    recursive = false
+  ) => {
     const subDir = path.join(absPath, sub);
     if (!fs.existsSync(subDir) || !fs.statSync(subDir).isDirectory()) return;
-    for (const ent of fs.readdirSync(subDir, { withFileTypes: true })) {
-      if (!ent.isFile() || !extFilter(ent.name)) continue;
-      const p = path.join(subDir, ent.name);
-      const st = fs.statSync(p);
-      if (st.mtimeMs > latestMtime) latestMtime = st.mtimeMs;
-      files[`${sub}/${ent.name}`] = fs.readFileSync(p, 'utf-8');
-    }
+    const walk = (dir: string, relPrefix: string) => {
+      for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, ent.name);
+        if (ent.isDirectory()) {
+          if (recursive) walk(p, `${relPrefix}/${ent.name}`);
+          continue;
+        }
+        if (!ent.isFile() || !extFilter(ent.name)) continue;
+        const st = fs.statSync(p);
+        if (st.mtimeMs > latestMtime) latestMtime = st.mtimeMs;
+        files[`${relPrefix}/${ent.name}`] = fs.readFileSync(p, 'utf-8');
+      }
+    };
+    walk(subDir, sub);
   };
 
   readSubdir('data', (n) => n.endsWith('.json'));
   readSubdir('scenes', (n) => n.endsWith('.scene.json'));
   readSubdir('events', (n) => n.endsWith('.event.json'));
-  readSubdir('scripts', (n) => n.endsWith('.lua'));
+  readSubdir('scripts', (n) => n.endsWith('.lua'), true);
 
   if (!files['mod.manifest.json']) {
     for (const ent of fs.readdirSync(absPath, { withFileTypes: true })) {
@@ -221,12 +232,56 @@ export function readProjectFromDisk(rawProjectPath: string): ReadDiskProjectResu
   };
 }
 
+export function assertSafeProjectTargetDir(
+  rawProjectPath: string,
+  archivedReadOnlyDir?: string
+): string {
+  const absRoot = path.resolve(rawProjectPath);
+  const parsed = path.parse(absRoot);
+  if (absRoot === parsed.root) {
+    throw new Error(`安全保护：禁止直接操作磁盘根目录: ${absRoot}`);
+  }
+  const normLower = absRoot.replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '');
+  const homeLower = os.homedir().replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '');
+  if (normLower === homeLower) {
+    throw new Error(`安全保护：禁止直接以用户主目录作为 MOD 工程目录: ${absRoot}`);
+  }
+  const forbiddenPrefixes = [
+    '/etc',
+    '/usr',
+    '/bin',
+    '/sbin',
+    '/system',
+    '/library',
+    'c:/windows',
+    'c:/program files',
+    'c:/program files (x86)',
+  ];
+  for (const prefix of forbiddenPrefixes) {
+    if (normLower === prefix || normLower.startsWith(`${prefix}/`)) {
+      throw new Error(`安全保护：禁止在系统目录执行写入/删除操作: ${absRoot}`);
+    }
+  }
+  if (archivedReadOnlyDir) {
+    const roLower = path
+      .resolve(archivedReadOnlyDir)
+      .replace(/\\/g, '/')
+      .toLowerCase()
+      .replace(/\/+$/, '');
+    if (normLower === roLower || normLower.startsWith(`${roLower}/`)) {
+      throw new Error(`安全保护：禁止写入或删除已封存只读目录: ${absRoot}`);
+    }
+  }
+  return absRoot;
+}
+
 export function writeProjectToDisk(
   rawProjectPath: string,
   files: Record<string, string>,
-  pruneStale = true
+  pruneStale = true,
+  archivedReadOnlyDir?: string
 ): { projectPath: string; writtenCount: number } {
-  const absRoot = path.resolve(rawProjectPath);
+  const absRoot = assertSafeProjectTargetDir(rawProjectPath, archivedReadOnlyDir);
   fs.mkdirSync(absRoot, { recursive: true });
 
   const normalizedKeys = new Set<string>();
@@ -246,26 +301,37 @@ export function writeProjectToDisk(
       const subName = prefix.slice(0, -1);
       const subDir = path.join(absRoot, subName);
       if (!fs.existsSync(subDir) || !fs.statSync(subDir).isDirectory()) continue;
-      for (const ent of fs.readdirSync(subDir, { withFileTypes: true })) {
-        if (!ent.isFile()) continue;
-        const isManaged =
-          (subName === 'scenes' && ent.name.endsWith('.scene.json')) ||
-          (subName === 'events' && ent.name.endsWith('.event.json')) ||
-          (subName === 'scripts' && ent.name.endsWith('.lua'));
-        if (!isManaged) continue;
-        const rel = `${subName}/${ent.name}`;
-        if (!normalizedKeys.has(rel)) {
-          fs.rmSync(path.join(subDir, ent.name), { force: true });
+      const pruneWalk = (dir: string, relPrefix: string) => {
+        for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, ent.name);
+          if (ent.isDirectory()) {
+            if (subName === 'scripts') pruneWalk(full, `${relPrefix}/${ent.name}`);
+            continue;
+          }
+          if (!ent.isFile()) continue;
+          const isManaged =
+            (subName === 'scenes' && ent.name.endsWith('.scene.json')) ||
+            (subName === 'events' && ent.name.endsWith('.event.json')) ||
+            (subName === 'scripts' && ent.name.endsWith('.lua'));
+          if (!isManaged) continue;
+          const rel = `${relPrefix}/${ent.name}`;
+          if (!normalizedKeys.has(rel)) {
+            fs.rmSync(full, { force: true });
+          }
         }
-      }
+      };
+      pruneWalk(subDir, subName);
     }
   }
 
   return { projectPath: absRoot, writtenCount };
 }
 
-export function deleteProjectFromDisk(rawProjectPath: string): { deleted: boolean } {
-  const absPath = path.resolve(rawProjectPath);
+export function deleteProjectFromDisk(
+  rawProjectPath: string,
+  archivedReadOnlyDir?: string
+): { deleted: boolean } {
+  const absPath = assertSafeProjectTargetDir(rawProjectPath, archivedReadOnlyDir);
   if (!fs.existsSync(absPath)) {
     return { deleted: false };
   }
@@ -598,6 +664,99 @@ function isLoopbackRequest(req: IncomingMessage): boolean {
   return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
 }
 
+export function validateBridgeRequestSecurity(
+  req: Pick<IncomingMessage, 'method' | 'headers' | 'socket'>
+): { ok: true } | { ok: false; status: number; error: string } {
+  if (!isLoopbackRequest(req as IncomingMessage)) {
+    return {
+      ok: false,
+      status: 403,
+      error: '仅允许本机回环请求访问本地文件系统桥接',
+    };
+  }
+
+  const method = (req.method || 'GET').toUpperCase();
+  if (method === 'OPTIONS') {
+    return {
+      ok: false,
+      status: 403,
+      error: '禁止跨源预检请求访问本地文件系统桥接',
+    };
+  }
+
+  const reqHost = String(req.headers.host || '').trim().toLowerCase();
+  const secFetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
+  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+    return {
+      ok: false,
+      status: 403,
+      error: `已拦截跨源请求 (Sec-Fetch-Site: ${secFetchSite})`,
+    };
+  }
+
+  const origin = String(req.headers.origin || '').trim();
+  if (origin) {
+    try {
+      const originUrl = new URL(origin);
+      if (
+        (originUrl.protocol !== 'http:' && originUrl.protocol !== 'https:') ||
+        (reqHost && originUrl.host.toLowerCase() !== reqHost)
+      ) {
+        return {
+          ok: false,
+          status: 403,
+          error: `已拦截非同源 Origin 请求: ${origin}`,
+        };
+      }
+    } catch {
+      return {
+        ok: false,
+        status: 403,
+        error: `无效的 Origin 请求头: ${origin}`,
+      };
+    }
+  }
+
+  if (method !== 'GET' && method !== 'HEAD') {
+    const referer = String(req.headers.referer || '').trim();
+    if (referer && reqHost) {
+      try {
+        const refUrl = new URL(referer);
+        if (refUrl.host.toLowerCase() !== reqHost) {
+          return {
+            ok: false,
+            status: 403,
+            error: `已拦截跨源 Referer 写请求: ${referer}`,
+          };
+        }
+      } catch {
+        return {
+          ok: false,
+          status: 403,
+          error: '无效的 Referer 请求头',
+        };
+      }
+    }
+
+    // Require a CORS non-simple header on every mutating POST so browsers cannot send simple CSRF POSTs
+    const contentType = String(req.headers['content-type'] || '').trim().toLowerCase();
+    const hasBridgeHeader = String(req.headers['x-jyx3-bridge'] || '').trim() === '1';
+    const hasAssetHeaders =
+      typeof req.headers['x-jyx3-project-path'] === 'string' &&
+      typeof req.headers['x-jyx3-asset-path'] === 'string';
+    const hasJsonContentType = contentType.startsWith('application/json');
+    if (!hasBridgeHeader && !hasAssetHeaders && !hasJsonContentType) {
+      return {
+        ok: false,
+        status: 403,
+        error: '写请求必须携带同源 JSON Content-Type 或 X-JYX3-Bridge 校验头（防止跨站 CSRF）',
+      };
+    }
+  }
+
+  return { ok: true };
+}
+
 function readRequestBuffer(req: IncomingMessage): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -694,6 +853,7 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
 
 export function createLocalWorkspaceMiddleware(projectRoot: string) {
   const defaultWorkspaceDir = path.resolve(projectRoot, 'local-mods');
+  const archivedJyx2Dir = path.resolve(projectRoot, '..', 'jyx2');
 
   return async (
     req: IncomingMessage,
@@ -706,8 +866,9 @@ export function createLocalWorkspaceMiddleware(projectRoot: string) {
       return;
     }
 
-    if (!isLoopbackRequest(req)) {
-      sendJson(res, 403, { ok: false, error: '仅允许本机回环请求访问本地文件系统桥接' });
+    const secCheck = validateBridgeRequestSecurity(req);
+    if (!secCheck.ok) {
+      sendJson(res, secCheck.status, { ok: false, error: secCheck.error });
       return;
     }
 
@@ -773,6 +934,7 @@ export function createLocalWorkspaceMiddleware(projectRoot: string) {
             sendJson(res, 400, { ok: false, error: '缺少资源目标路径参数' });
             return;
           }
+          assertSafeProjectTargetDir(projectPath, archivedJyx2Dir);
           const rawBuf = await readRequestBuffer(req);
           const result = writeProjectAssetToDisk(projectPath, relPath, rawBuf);
           sendJson(res, 200, { ok: true, ...result });
@@ -786,6 +948,7 @@ export function createLocalWorkspaceMiddleware(projectRoot: string) {
           sendJson(res, 400, { ok: false, error: '缺少 projectPath 或 relPath 参数' });
           return;
         }
+        assertSafeProjectTargetDir(projectPath, archivedJyx2Dir);
         const result = writeProjectAssetToDisk(
           projectPath,
           relPath,
@@ -870,7 +1033,7 @@ export function createLocalWorkspaceMiddleware(projectRoot: string) {
         const files = (body.files ?? {}) as Record<string, string>;
         if (directPath) {
           const projectPath = path.resolve(directPath);
-          const result = writeProjectToDisk(projectPath, files, true);
+          const result = writeProjectToDisk(projectPath, files, true, archivedJyx2Dir);
           sendJson(res, 200, { ok: true, ...result });
           return;
         }
@@ -881,7 +1044,7 @@ export function createLocalWorkspaceMiddleware(projectRoot: string) {
           return;
         }
         const projectPath = path.resolve(parentDir, folderName);
-        const result = writeProjectToDisk(projectPath, files, true);
+        const result = writeProjectToDisk(projectPath, files, true, archivedJyx2Dir);
         sendJson(res, 200, { ok: true, ...result });
         return;
       }
@@ -909,7 +1072,7 @@ export function createLocalWorkspaceMiddleware(projectRoot: string) {
           sendJson(res, 400, { ok: false, error: '缺少 projectPath 参数' });
           return;
         }
-        const result = writeProjectToDisk(projectPath, files, pruneStale);
+        const result = writeProjectToDisk(projectPath, files, pruneStale, archivedJyx2Dir);
         sendJson(res, 200, { ok: true, ...result });
         return;
       }
@@ -920,7 +1083,7 @@ export function createLocalWorkspaceMiddleware(projectRoot: string) {
           sendJson(res, 400, { ok: false, error: '缺少 projectPath 参数' });
           return;
         }
-        const result = deleteProjectFromDisk(projectPath);
+        const result = deleteProjectFromDisk(projectPath, archivedJyx2Dir);
         sendJson(res, 200, { ok: true, ...result });
         return;
       }

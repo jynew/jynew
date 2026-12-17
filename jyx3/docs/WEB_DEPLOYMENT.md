@@ -71,6 +71,20 @@ pnpm exec vite preview --port 1420
 
 ## 4. Optional Cloudflare Pages Auto-Deploy
 
-The workflow includes an optional `deploy-cloudflare-pages` job (root path `/`, zero bandwidth limit) that automatically activates once you configure these repository settings on GitHub:
-- **Repository Variable**: `CF_PAGES_PROJECT` (your Cloudflare Pages project name)
-- **Repository Secrets**: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`
+The workflow includes an optional `deploy-cloudflare-pages` job (root path `/`, zero bandwidth limit) bound to the protected **`cloudflare-pages` Environment** that activates once you configure:
+- **Repository Variable**: `CF_PAGES_PROJECT` (your Cloudflare Pages project name, lowercase alphanumeric + hyphens)
+- **Environment Secrets (`cloudflare-pages`)**: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` (protected with `chenggongchina` as required reviewer)
+
+---
+
+## 5. Deployment Security & Access Control
+
+Official deployment to `jynew/jynew` is restricted strictly to the repository administrator (**`chenggongchina`**) via defense-in-depth:
+1. **GitHub Repository Rulesets**:
+   - `gh-pages` branch Ruleset: blocks force-push, deletion, and non-admin updates.
+   - `jyx3-web-assets` tag Ruleset: blocks non-admin tag creation, update, and deletion.
+2. **GitHub Environment Protection**:
+   - `github-pages` (and `cloudflare-pages`) Environments require `chenggongchina` approval (`Required reviewers`).
+3. **Workflow & Local CLI Guards**:
+   - `.github/workflows/deploy-jyx3-web.yml` enforces an upfront `authorize` job (`github.actor == 'chenggongchina' && github.triggering_actor == 'chenggongchina'`), passes all inputs via validated `env:` variables (zero shell injection), and verifies `jyx3-web-assets.tar.gz` SHA-256 against `jyx3-web-assets.manifest.json` before extraction.
+   - `scripts/deploy-gh-pages.ts` and `scripts/publish-web-assets.ts` verify `gh api user --jq .login == chenggongchina`, repo admin permission, git origin consistency, and clean `jyx3` worktree (`--allow-dirty` override) before building or pushing.

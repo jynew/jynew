@@ -2,6 +2,12 @@ import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  assertValidReleaseTag,
+  assertValidRepoSlug,
+  OFFICIAL_REPO,
+  verifyAuthorizedDeployer,
+} from './deployGuard';
 
 interface PublishOptions {
   tag: string;
@@ -21,8 +27,8 @@ function parseFlag(args: string[], prefix: string): string | undefined {
 
 function parseOptions(args: string[]): PublishOptions {
   return {
-    tag: parseFlag(args, '--tag')?.trim() || 'jyx3-web-assets',
-    repo: parseFlag(args, '--repo')?.trim() || 'jynew/jynew',
+    tag: assertValidReleaseTag(parseFlag(args, '--tag')?.trim() || 'jyx3-web-assets'),
+    repo: assertValidRepoSlug(parseFlag(args, '--repo')?.trim() || OFFICIAL_REPO),
     skipBuild: args.includes('--skip-build'),
     packOnly: args.includes('--pack-only'),
   };
@@ -92,6 +98,11 @@ async function main(): Promise<void> {
 
   console.log(`[JYX3 Assets] Target repo=${opts.repo}, tag=${opts.tag}`);
 
+  if (!opts.packOnly) {
+    const deployer = verifyAuthorizedDeployer(opts.repo);
+    console.log(`[JYX3 Assets] Publisher authorized: ${deployer}`);
+  }
+
   if (!opts.skipBuild) {
     console.log('[JYX3 Assets] Running Plan-A optimized full build (JYX3_BASE_PATH=/)...');
     const pnpmCmd = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
@@ -145,9 +156,6 @@ async function main(): Promise<void> {
     console.log('[JYX3 Assets] --pack-only specified, skipping GitHub Release upload.');
     return;
   }
-
-  // Verify gh CLI authentication
-  runOrThrow('gh', ['auth', 'status']);
 
   const viewRes = spawnSync('gh', ['release', 'view', opts.tag, '--repo', opts.repo], {
     stdio: 'ignore',

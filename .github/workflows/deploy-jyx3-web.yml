@@ -1,11 +1,11 @@
 name: Deploy JYX3 Web
 
 on:
-  # Manual dispatch only for now (add `push: branches: [jyx3]` later if auto-CI is desired)
+  # Manual dispatch only; restricted to authorized maintainer (chenggongchina)
   workflow_dispatch:
     inputs:
       mods:
-        description: 'Built-in MODs to include (sample, roguelike, jyx2)'
+        description: 'Built-in MODs to include (comma-separated: sample,roguelike,jyx2)'
         required: false
         default: 'sample,roguelike,jyx2'
       base_path:
@@ -17,17 +17,36 @@ on:
         required: false
         default: 'jyx3-web-assets'
 
+# Principle of least privilege: top-level token is read-only
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages-jyx3
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
+  authorize:
+    runs-on: ubuntu-latest
+    env:
+      ALLOWED_DEPLOYER: chenggongchina
+      CURRENT_ACTOR: ${{ github.actor }}
+      TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+      CURRENT_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify deployer identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$CURRENT_ACTOR" != "$ALLOWED_DEPLOYER" ] || [ "$TRIGGERING_ACTOR" != "$ALLOWED_DEPLOYER" ]; then
+            echo "::error::Unauthorized deployment actor (actor=${CURRENT_ACTOR}, triggering_actor=${TRIGGERING_ACTOR}). Only '${ALLOWED_DEPLOYER}' is allowed to deploy ${CURRENT_REPO}."
+            exit 1
+          fi
+          echo "Deployer verified: ${CURRENT_ACTOR} on ${CURRENT_REPO}"
+
   build-and-test:
+    needs: authorize
+    if: ${{ github.actor == 'chenggongchina' && github.triggering_actor == 'chenggongchina' }}
     runs-on: ubuntu-latest
     outputs:
       mods: ${{ steps.vars.outputs.mods }}
@@ -37,16 +56,47 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Resolve build parameters
+      - name: Validate & resolve build parameters
         id: vars
         shell: bash
+        env:
+          RAW_MODS: ${{ github.event.inputs.mods }}
+          RAW_BASE_PATH: ${{ github.event.inputs.base_path }}
+          RAW_ASSETS_TAG: ${{ github.event.inputs.assets_tag }}
         run: |
-          MODS="${{ github.event.inputs.mods || 'sample,roguelike,jyx2' }}"
-          BASE_PATH="${{ github.event.inputs.base_path || '/jynew/' }}"
-          ASSETS_TAG="${{ github.event.inputs.assets_tag || 'jyx3-web-assets' }}"
-          echo "mods=${MODS}" >> "$GITHUB_OUTPUT"
-          echo "base_path=${BASE_PATH}" >> "$GITHUB_OUTPUT"
-          echo "assets_tag=${ASSETS_TAG}" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          MODS="${RAW_MODS:-sample,roguelike,jyx2}"
+          BASE_PATH="${RAW_BASE_PATH:-/jynew/}"
+          ASSETS_TAG="${RAW_ASSETS_TAG:-jyx3-web-assets}"
+
+          if [[ ! "$MODS" =~ ^[a-z0-9]+(,[a-z0-9]+)*$ ]]; then
+            echo "::error::Invalid mods input: '${MODS}'"
+            exit 1
+          fi
+          IFS=',' read -ra MOD_LIST <<< "$MODS"
+          for m in "${MOD_LIST[@]}"; do
+            case "$m" in
+              sample|roguelike|jyx2) ;;
+              *)
+                echo "::error::Unsupported MOD key in inputs.mods: '${m}'"
+                exit 1
+                ;;
+            esac
+          done
+
+          if [[ ! "$BASE_PATH" =~ ^/[a-zA-Z0-9._/-]*$ ]] || [[ "$BASE_PATH" == *".."* ]]; then
+            echo "::error::Invalid base_path input: '${BASE_PATH}'"
+            exit 1
+          fi
+
+          if [[ ! "$ASSETS_TAG" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+            echo "::error::Invalid assets_tag input: '${ASSETS_TAG}'"
+            exit 1
+          fi
+
+          printf 'mods=%s\n' "$MODS" >> "$GITHUB_OUTPUT"
+          printf 'base_path=%s\n' "$BASE_PATH" >> "$GITHUB_OUTPUT"
+          printf 'assets_tag=%s\n' "$ASSETS_TAG" >> "$GITHUB_OUTPUT"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -71,7 +121,7 @@ jobs:
           ASSETS_TAG: ${{ steps.vars.outputs.assets_tag }}
         run: |
           set -euo pipefail
-          META_JSON=$(gh release view "$ASSETS_TAG" --repo "$GITHUB_REPOSITORY" --json assets || true)
+          META_JSON=$(gh release view "$ASSETS_TAG" --repo "$GITHUB_REPOSITORY" --json assets,author || true)
           if [ -z "$META_JSON" ]; then
             echo "::error::GitHub Release '${ASSETS_TAG}' not found in ${GITHUB_REPOSITORY}. Run 'cd jyx3 && pnpm run publish:assets' locally first."
             exit 1
@@ -80,13 +130,15 @@ jobs:
             const data = JSON.parse(process.argv[1]);
             const asset = (data.assets || []).find(a => a.name === "jyx3-web-assets.tar.gz");
             if (!asset) process.exit(2);
-            console.log(`${asset.id}-${asset.updatedAt}`);
+            const manifest = (data.assets || []).find(a => a.name === "jyx3-web-assets.manifest.json");
+            if (!manifest) process.exit(3);
+            console.log(`${asset.id}-${asset.updatedAt}-${manifest.id}`);
           ' "$META_JSON" || true)
           if [ -z "$ASSET_KEY" ]; then
-            echo "::error::jyx3-web-assets.tar.gz missing in Release '${ASSETS_TAG}'. Run 'cd jyx3 && pnpm run publish:assets' locally."
+            echo "::error::jyx3-web-assets.tar.gz or jyx3-web-assets.manifest.json missing in Release '${ASSETS_TAG}'."
             exit 1
           fi
-          echo "asset_key=${ASSET_KEY}" >> "$GITHUB_OUTPUT"
+          printf 'asset_key=%s\n' "$ASSET_KEY" >> "$GITHUB_OUTPUT"
 
       - name: Cache Web Assets archive
         id: cache-assets
@@ -95,22 +147,47 @@ jobs:
           path: ~/.cache/jyx3-web-assets
           key: jyx3-web-assets-${{ steps.vars.outputs.assets_tag }}-${{ steps.release.outputs.asset_key }}
 
-      - name: Download Web Assets archive from Release
+      - name: Download Web Assets archive & manifest from Release
         if: steps.cache-assets.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           ASSETS_TAG: ${{ steps.vars.outputs.assets_tag }}
         run: |
+          set -euo pipefail
           mkdir -p "$HOME/.cache/jyx3-web-assets"
           gh release download "$ASSETS_TAG" \
             --repo "$GITHUB_REPOSITORY" \
             --pattern "jyx3-web-assets.tar.gz" \
+            --pattern "jyx3-web-assets.manifest.json" \
             --dir "$HOME/.cache/jyx3-web-assets" \
             --clobber
 
-      - name: Extract Web Assets into jyx3/public
+      - name: Verify archive SHA-256 & safely extract into jyx3/public
+        shell: bash
         run: |
-          tar -xzf "$HOME/.cache/jyx3-web-assets/jyx3-web-assets.tar.gz" -C jyx3/public
+          set -euo pipefail
+          ARCHIVE="$HOME/.cache/jyx3-web-assets/jyx3-web-assets.tar.gz"
+          MANIFEST="$HOME/.cache/jyx3-web-assets/jyx3-web-assets.manifest.json"
+
+          EXPECTED_SHA=$(node -e '
+            const fs = require("node:fs");
+            const m = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            if (!/^[a-f0-9]{64}$/i.test(m.archiveSha256 || "")) process.exit(1);
+            console.log(m.archiveSha256.toLowerCase());
+          ' "$MANIFEST")
+          ACTUAL_SHA=$(sha256sum "$ARCHIVE" | cut -d ' ' -f 1 | tr 'A-F' 'a-f')
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Asset archive SHA-256 mismatch! expected=${EXPECTED_SHA} actual=${ACTUAL_SHA}"
+            exit 1
+          fi
+          echo "Verified archive SHA-256: ${ACTUAL_SHA}"
+
+          # Reject unsafe absolute or traversal paths inside tar archive before extraction
+          if tar -tzf "$ARCHIVE" | grep -Eq '(^/|^\.\./|/\.\./|/\.\.$)'; then
+            echo "::error::Unsafe path detected inside jyx3-web-assets.tar.gz"
+            exit 1
+          fi
+          tar --no-same-owner --no-same-permissions -xzf "$ARCHIVE" -C jyx3/public
 
       - name: Typecheck & Unit Tests
         working-directory: jyx3
@@ -124,9 +201,11 @@ jobs:
         working-directory: jyx3
         env:
           JYX3_BASE_PATH: ${{ steps.vars.outputs.base_path }}
+          JYX3_MODS: ${{ steps.vars.outputs.mods }}
           JYX3_OPTIMIZE: '0'
         run: |
-          pnpm run build:web -- --mods="${{ steps.vars.outputs.mods }}" --no-optimize
+          set -euo pipefail
+          pnpm run build:web -- --mods="$JYX3_MODS" --no-optimize
           rm -rf dist/basis
           test -f dist/index.html
           test -f dist/404.html
@@ -140,7 +219,8 @@ jobs:
           path: jyx3/dist
 
   deploy-github-pages:
-    needs: build-and-test
+    needs: [authorize, build-and-test]
+    if: ${{ github.actor == 'chenggongchina' && github.triggering_actor == 'chenggongchina' }}
     permissions:
       pages: write
       id-token: write
@@ -158,8 +238,10 @@ jobs:
         uses: actions/deploy-pages@v4
 
   deploy-cloudflare-pages:
-    needs: build-and-test
-    if: ${{ vars.CF_PAGES_PROJECT != '' }}
+    needs: [authorize, build-and-test]
+    if: ${{ github.actor == 'chenggongchina' && github.triggering_actor == 'chenggongchina' && vars.CF_PAGES_PROJECT != '' }}
+    environment:
+      name: cloudflare-pages
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -194,22 +276,54 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ASSETS_TAG: ${{ needs.build-and-test.outputs.assets_tag }}
         run: |
+          set -euo pipefail
           mkdir -p "$HOME/.cache/jyx3-web-assets"
-          gh release download "${ASSETS_TAG}" \
+          gh release download "$ASSETS_TAG" \
             --repo "$GITHUB_REPOSITORY" \
             --pattern "jyx3-web-assets.tar.gz" \
+            --pattern "jyx3-web-assets.manifest.json" \
             --dir "$HOME/.cache/jyx3-web-assets" \
             --clobber
 
-      - name: Extract Web Assets & Build root bundle (/)
+      - name: Verify SHA-256, Extract Web Assets & Build root bundle (/)
         working-directory: jyx3
         env:
           JYX3_BASE_PATH: '/'
+          JYX3_MODS: ${{ needs.build-and-test.outputs.mods }}
           JYX3_OPTIMIZE: '0'
         run: |
-          tar -xzf "$HOME/.cache/jyx3-web-assets/jyx3-web-assets.tar.gz" -C public
-          pnpm run build:web -- --mods="${{ needs.build-and-test.outputs.mods }}" --no-optimize
+          set -euo pipefail
+          ARCHIVE="$HOME/.cache/jyx3-web-assets/jyx3-web-assets.tar.gz"
+          MANIFEST="$HOME/.cache/jyx3-web-assets/jyx3-web-assets.manifest.json"
+          EXPECTED_SHA=$(node -e '
+            const fs = require("node:fs");
+            const m = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            if (!/^[a-f0-9]{64}$/i.test(m.archiveSha256 || "")) process.exit(1);
+            console.log(m.archiveSha256.toLowerCase());
+          ' "$MANIFEST")
+          ACTUAL_SHA=$(sha256sum "$ARCHIVE" | cut -d ' ' -f 1 | tr 'A-F' 'a-f')
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Asset archive SHA-256 mismatch!"
+            exit 1
+          fi
+          if tar -tzf "$ARCHIVE" | grep -Eq '(^/|^\.\./|/\.\./|/\.\.$)'; then
+            echo "::error::Unsafe path detected inside jyx3-web-assets.tar.gz"
+            exit 1
+          fi
+          tar --no-same-owner --no-same-permissions -xzf "$ARCHIVE" -C public
+          pnpm run build:web -- --mods="$JYX3_MODS" --no-optimize
           rm -rf dist/basis
+
+      - name: Validate Cloudflare project name
+        shell: bash
+        env:
+          CF_PROJECT: ${{ vars.CF_PAGES_PROJECT }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$CF_PROJECT" =~ ^[a-z0-9-]+$ ]]; then
+            echo "::error::Invalid CF_PAGES_PROJECT variable: '${CF_PROJECT}'"
+            exit 1
+          fi
 
       - name: Publish to Cloudflare Pages
         uses: cloudflare/wrangler-action@v3
