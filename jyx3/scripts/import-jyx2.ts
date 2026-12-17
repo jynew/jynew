@@ -2050,7 +2050,7 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
   const titleMusicId = settingsMap.get('GAME_START_MUSIC_ID') ?? '16';
   const protChar = characters.find((c) => c.id === '0') ?? characters[0];
 
-  const modPkg: ModPackage = {
+  const baseMod: ModPackage = {
     schemaVersion: '1.0.0',
     meta: {
       id: opts.modId,
@@ -2088,7 +2088,7 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
     shops,
     events: [],
     preset: 'classic-wuxia',
-    scripts: Object.fromEntries(
+    scripts: opts.modFolder === 'xiastart_roguelike' ? {} : Object.fromEntries(
       Object.entries(luaScripts).map(([k, luaCode]) => {
         const tsKey = k.includes('/') ? k : `events/${k}`;
         return [tsKey, transpileLuaEventToTs(luaCode, k).code];
@@ -2096,6 +2096,9 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
     ),
   };
 
+  // Validate the actual shipped scripts. The roguelike event loop is authored
+  // in TypeScript and deliberately replaces the archived Lua events.
+  const modPkg = opts.modFolder === 'xiastart_roguelike' ? applyRoguelikeTsScripts(baseMod) : baseMod;
   const report = validateMod(modPkg);
   if (!report.valid) {
     console.error(`[Import ${opts.modFolder}] Validation Errors:`, report.errors.slice(0, 10));
@@ -2149,7 +2152,7 @@ async function main(): Promise<void> {
     'utf-8'
   );
 
-  const roguelikeModBase = await buildJyxModPackage({
+  const roguelikeMod = await buildJyxModPackage({
     modFolder: 'xiastart_roguelike',
     modId: 'xiastart-roguelike',
     modName: '无限肉鸽武侠 DEMO',
@@ -2164,7 +2167,6 @@ async function main(): Promise<void> {
     autoBattleOnly: true,
     battleTimeScale: 2,
   });
-  const roguelikeMod = applyRoguelikeTsScripts(roguelikeModBase);
   fs.writeFileSync(
     path.join(PUBLIC_MODS, 'roguelike.json'),
     JSON.stringify(roguelikeMod),
