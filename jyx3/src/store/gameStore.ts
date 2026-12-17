@@ -275,6 +275,17 @@ function loadSavedViewportMode(): ViewportMode {
   return 'topdown';
 }
 
+function loadSavedBattleSpeed(): 1 | 2 {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('jyx3_battle_speed') : null;
+    if (raw === '2') return 2;
+    if (raw === '1') return 1;
+  } catch {
+    // Ignore storage restriction
+  }
+  return 1;
+}
+
 interface PendingVfxPayload {
   style: string;
   vfxConfig?: SkillVfxConfig;
@@ -1127,7 +1138,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   battleBanner: null,
   battleUi: { mode: 'menu' },
   autoBattle: false,
-  battleSpeed: 1,
+  battleSpeed: loadSavedBattleSpeed(),
   graphicsQuality: loadSavedQuality(),
   viewportMode: loadSavedViewportMode(),
   battleResultSummary: null,
@@ -4211,7 +4222,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   toggleBattleSpeed: () => {
-    set((s) => ({ battleSpeed: s.battleSpeed === 1 ? 2 : 1 }));
+    set((s) => {
+      const next: 1 | 2 = s.battleSpeed === 1 ? 2 : 1;
+      try {
+        if (typeof localStorage !== 'undefined') localStorage.setItem('jyx3_battle_speed', String(next));
+      } catch {
+        // Ignore storage restriction
+      }
+      return { battleSpeed: next };
+    });
   },
 
   performBattleMove: (to) => {

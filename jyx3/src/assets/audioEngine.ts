@@ -95,8 +95,54 @@ const PENTATONIC: Record<BgmTrack, number[]> = {
   boss: [196.0, 220.0, 246.94, 293.66, 329.63, 392.0],
 };
 
-function detectDefaultMuted(): boolean {
-  if (typeof window === 'undefined') return false;
+export const AUDIO_SETTINGS_STORAGE_KEY = 'jyx3_audio_settings_v1';
+const DEFAULT_BGM_VOLUME = 0.45;
+const DEFAULT_SFX_VOLUME = 0.6;
+
+export interface PersistedAudioSettings {
+  muted?: boolean;
+  bgmVolume?: number;
+  sfxVolume?: number;
+}
+
+function clampVolume(vol: number, fallback: number): number {
+  return Number.isFinite(vol) ? Math.max(0, Math.min(1, vol)) : fallback;
+}
+
+export function loadSavedAudioSettings(): PersistedAudioSettings {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    const raw = localStorage.getItem(AUDIO_SETTINGS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const result: PersistedAudioSettings = {};
+    if (typeof parsed.muted === 'boolean') {
+      result.muted = parsed.muted;
+    }
+    if (typeof parsed.bgmVolume === 'number' && Number.isFinite(parsed.bgmVolume)) {
+      result.bgmVolume = clampVolume(parsed.bgmVolume, DEFAULT_BGM_VOLUME);
+    }
+    if (typeof parsed.sfxVolume === 'number' && Number.isFinite(parsed.sfxVolume)) {
+      result.sfxVolume = clampVolume(parsed.sfxVolume, DEFAULT_SFX_VOLUME);
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function saveAudioSettings(settings: Required<PersistedAudioSettings>): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(AUDIO_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore storage quota or private-mode restriction
+  }
+}
+
+function detectForcedMute(): boolean | null {
+  if (typeof window === 'undefined') return null;
   try {
     const params = new URLSearchParams(window.location.search);
     const muteParam = params.get('mute') ?? params.get('muted');
@@ -109,7 +155,10 @@ function detectDefaultMuted(): boolean {
   } catch {
     // ignore URLSearchParams parse issues
   }
-  return typeof navigator !== 'undefined' && navigator.webdriver === true;
+  if (typeof navigator !== 'undefined' && navigator.webdriver === true) {
+    return true;
+  }
+  return null;
 }
 
 class WuxiaAudioEngine {
@@ -117,14 +166,42 @@ class WuxiaAudioEngine {
   private noiseBuffer: AudioBuffer | null = null;
   private bgmAudio: HTMLAudioElement | null = null;
   private previewEl: HTMLAudioElement | null = null;
-  private muted = detectDefaultMuted();
-  private bgmVolume = 0.45;
-  private sfxVolume = 0.6;
+  private savedMuted = false;
+  private muted = false;
+  private bgmVolume = DEFAULT_BGM_VOLUME;
+  private sfxVolume = DEFAULT_SFX_VOLUME;
   private musicPrefix = DEFAULT_MUSIC_PREFIX;
   private currentTrack: string | null = null;
   private currentTrackKey: string | null = null;
   private timer: number | null = null;
   private step = 0;
+
+  constructor() {
+    this.reloadSavedSettings();
+  }
+
+  public reloadSavedSettings(): void {
+    const saved = loadSavedAudioSettings();
+    this.savedMuted = saved.muted ?? false;
+    this.bgmVolume = saved.bgmVolume ?? DEFAULT_BGM_VOLUME;
+    this.sfxVolume = saved.sfxVolume ?? DEFAULT_SFX_VOLUME;
+    const forced = detectForcedMute();
+    this.muted = forced !== null ? forced : this.savedMuted;
+    if (this.bgmAudio) {
+      this.bgmAudio.volume = this.muted ? 0 : this.bgmVolume;
+      if (this.muted) {
+        this.bgmAudio.pause();
+      }
+    }
+  }
+
+  private persistSettings(): void {
+    saveAudioSettings({
+      muted: this.savedMuted,
+      bgmVolume: this.bgmVolume,
+      sfxVolume: this.sfxVolume,
+    });
+  }
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -153,19 +230,29 @@ class WuxiaAudioEngine {
     return this.sfxVolume;
   }
 
-  public setBgmVolume(vol: number): void {
-    this.bgmVolume = Math.max(0, Math.min(1, vol));
+  public setBgmVolume(vol: number, opts?: { persist?: boolean }): void {
+    this.bgmVolume = clampVolume(vol, DEFAULT_BGM_VOLUME);
     if (this.bgmAudio) {
       this.bgmAudio.volume = this.muted ? 0 : this.bgmVolume;
     }
+    if (opts?.persist !== false) {
+      this.persistSettings();
+    }
   }
 
-  public setSfxVolume(vol: number): void {
-    this.sfxVolume = Math.max(0, Math.min(1, vol));
+  public setSfxVolume(vol: number, opts?: { persist?: boolean }): void {
+    this.sfxVolume = clampVolume(vol, DEFAULT_SFX_VOLUME);
+    if (opts?.persist !== false) {
+      this.persistSettings();
+    }
   }
 
-  public setMuted(muted: boolean): void {
+  public setMuted(muted: boolean, opts?: { persist?: boolean }): void {
     this.muted = muted;
+    if (opts?.persist !== false) {
+      this.savedMuted = muted;
+      this.persistSettings();
+    }
     if (this.bgmAudio) {
       this.bgmAudio.volume = muted ? 0 : this.bgmVolume;
       if (muted) {

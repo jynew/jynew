@@ -3,8 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  AUDIO_SETTINGS_STORAGE_KEY,
   audioEngine,
   isBuiltinMusicUrl,
+  loadSavedAudioSettings,
   resolveBuiltinMusicUrl,
   resolveModMusicPrefix,
 } from '../../assets/audioEngine';
@@ -183,5 +185,97 @@ describe('Per-MOD audio bank isolation (JYX2 vs SAMPLE vs Roguelike)', () => {
     // 4. Play track 0 (离开南贤居/胡斐居) -> MUST load authentic JYX2 /assets/jyx2/musics/0.mp3
     audioEngine.playBgm('0');
     expect(audioEngine.getCurrentBgmSrc()).toBe('/assets/jyx2/musics/0.mp3');
+  });
+
+  it('persists audio mute, BGM volume, and SFX volume in localStorage across reloads', () => {
+    const store = new Map<string, string>();
+    const prevStorage = (globalThis as Record<string, unknown>).localStorage;
+    const prevWindow = (globalThis as Record<string, unknown>).window;
+    const prevAudio = (globalThis as Record<string, unknown>).Audio;
+    let playCalls = 0;
+
+    class MockAudio {
+      public loop = false;
+      public volume = 1;
+      public paused = true;
+      public src = '';
+      public onerror: (() => void) | null = null;
+      getAttribute(attr: string) {
+        return attr === 'src' ? this.src : null;
+      }
+      play() {
+        playCalls++;
+        this.paused = false;
+        return Promise.resolve();
+      }
+      pause() {
+        this.paused = true;
+      }
+    }
+
+    (globalThis as Record<string, unknown>).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    };
+    (globalThis as Record<string, unknown>).window = {
+      location: { search: '' },
+      clearInterval: globalThis.clearInterval,
+      setInterval: globalThis.setInterval,
+    };
+    (globalThis as Record<string, unknown>).Audio = MockAudio;
+
+    try {
+      audioEngine.reloadSavedSettings();
+      expect(audioEngine.isMuted()).toBe(false);
+
+      // User mutes audio & tunes volumes
+      audioEngine.setMuted(true);
+      audioEngine.setBgmVolume(0.25);
+      audioEngine.setSfxVolume(0.8);
+
+      expect(JSON.parse(store.get(AUDIO_SETTINGS_STORAGE_KEY)!)).toEqual({
+        muted: true,
+        bgmVolume: 0.25,
+        sfxVolume: 0.8,
+      });
+      expect(loadSavedAudioSettings()).toEqual({
+        muted: true,
+        bgmVolume: 0.25,
+        sfxVolume: 0.8,
+      });
+
+      // Simulate page refresh: reload from localStorage and attempt to start title BGM
+      audioEngine.setMuted(false, { persist: false });
+      audioEngine.setBgmVolume(0.9, { persist: false });
+      audioEngine.setSfxVolume(0.9, { persist: false });
+      audioEngine.reloadSavedSettings();
+
+      expect(audioEngine.isMuted()).toBe(true);
+      expect(audioEngine.getBgmVolume()).toBe(0.25);
+      expect(audioEngine.getSfxVolume()).toBe(0.8);
+
+      playCalls = 0;
+      audioEngine.playBgm('16');
+      audioEngine.resumeIfNeeded();
+      expect(playCalls).toBe(0);
+
+      // URL ?mute=1 forces mute without overwriting a saved unmuted preference
+      audioEngine.setMuted(false);
+      ((globalThis as Record<string, unknown>).window as { location: { search: string } }).location.search = '?mute=1';
+      audioEngine.reloadSavedSettings();
+      expect(audioEngine.isMuted()).toBe(true);
+      audioEngine.setBgmVolume(0.35);
+      expect(loadSavedAudioSettings().muted).toBe(false);
+      expect(loadSavedAudioSettings().bgmVolume).toBe(0.35);
+    } finally {
+      (globalThis as Record<string, unknown>).localStorage = prevStorage;
+      (globalThis as Record<string, unknown>).window = prevWindow;
+      (globalThis as Record<string, unknown>).Audio = prevAudio;
+    }
   });
 });
