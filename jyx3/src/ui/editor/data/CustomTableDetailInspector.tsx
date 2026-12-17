@@ -3,6 +3,8 @@ import { Check, Code2, Copy, Database, Trash2, X } from 'lucide-react';
 import { CUSTOM_FIELD_TYPE_META } from '../../../core/editor/customTables';
 import type { CustomTableDef, CustomTableRow } from '../../../core/schema/modSchema';
 import { useGameStore } from '../../../store/gameStore';
+import { t } from '../../../core/i18n';
+import { useLocale } from '../../common/useI18n';
 
 interface CustomTableDetailInspectorProps {
   table: CustomTableDef;
@@ -23,6 +25,7 @@ export const CustomTableDetailInspector: React.FC<CustomTableDetailInspectorProp
   onDeleteRow,
   onClose,
 }) => {
+  useLocale();
   const pushToast = useGameStore((s) => s.pushToast);
   const [copiedSnippet, setCopiedSnippet] = useState(false);
 
@@ -30,7 +33,7 @@ export const CustomTableDetailInspector: React.FC<CustomTableDetailInspectorProp
     return (
       <div className="flex h-full flex-col items-center justify-center p-6 text-center text-xs text-stone-500">
         <Database className="mb-2 h-7 w-7 opacity-40" />
-        <div>点击左侧表格任意行以查看或精修详情</div>
+        <div>{t('点击左侧表格任意行以查看或精修详情')}</div>
       </div>
     );
   }
@@ -52,7 +55,7 @@ export const CustomTableDetailInspector: React.FC<CustomTableDetailInspectorProp
           <button
             type="button"
             onClick={() => onDeleteRow(row.id)}
-            title="删除此行"
+            title={t('删除此行')}
             className="rounded p-1.5 text-stone-500 hover:bg-rose-950/60 hover:text-rose-300"
           >
             <Trash2 className="h-3.5 w-3.5" />
@@ -61,7 +64,7 @@ export const CustomTableDetailInspector: React.FC<CustomTableDetailInspectorProp
             <button
               type="button"
               onClick={onClose}
-              title="收起详情抽屉"
+              title={t('收起详情抽屉')}
               className="rounded p-1.5 text-stone-400 hover:bg-stone-800 hover:text-white"
             >
               <X className="h-3.5 w-3.5" />
@@ -74,7 +77,7 @@ export const CustomTableDetailInspector: React.FC<CustomTableDetailInspectorProp
         {/* Primary Key ID */}
         <div>
           <label className="mb-1 flex items-center justify-between text-[11px] text-stone-300">
-            <span>行唯一 ID（主键）</span>
+            <span>{t('行唯一 ID（主键）')}</span>
             <code className="font-mono text-[10px] text-amber-300/80">id: string</code>
           </label>
           <input
@@ -102,7 +105,7 @@ export const CustomTableDetailInspector: React.FC<CustomTableDetailInspectorProp
                   {field.required && <span className="ml-0.5 text-rose-400">*</span>}
                 </span>
                 <code className="font-mono text-[10px] text-stone-500">
-                  {field.key}: {CUSTOM_FIELD_TYPE_META[field.type].short}
+                  {field.key}: {t(CUSTOM_FIELD_TYPE_META[field.type].short)}
                 </code>
               </label>
 
@@ -125,7 +128,7 @@ export const CustomTableDetailInspector: React.FC<CustomTableDetailInspectorProp
                     onChange={(e) => onUpdateField(row.id, field.key, e.target.checked)}
                     className="h-4 w-4 accent-amber-500"
                   />
-                  <span>{Boolean(val) ? '已开启 (true)' : '未开启 (false)'}</span>
+                  <span>{Boolean(val) ? t('已开启 (true)') : t('未开启 (false)')}</span>
                 </label>
               ) : field.type === 'enum' ? (
                 <select
@@ -150,7 +153,7 @@ export const CustomTableDetailInspector: React.FC<CustomTableDetailInspectorProp
                   onChange={(e) => onUpdateField(row.id, field.key, e.target.value)}
                   className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
                 >
-                  <option value="">（无关联）</option>
+                  <option value="">{t('（无关联）')}</option>
                   {(refOptionsByTarget[field.refTarget ?? ''] ?? []).map((opt) => (
                     <option key={opt.value} value={opt.value}>
                       {opt.label}
@@ -192,21 +195,21 @@ export const CustomTableDetailInspector: React.FC<CustomTableDetailInspectorProp
         <div className="rounded-xl border border-sky-800/40 bg-sky-950/15 p-3">
           <div className="mb-1.5 flex items-center justify-between text-[10px] text-sky-200">
             <span className="flex items-center gap-1 font-semibold">
-              <Code2 className="h-3 w-3" /> 脚本访问此行
+              <Code2 className="h-3 w-3" /> {t('脚本访问此行')}
             </span>
             <button
               type="button"
               onClick={() => {
                 void navigator.clipboard?.writeText(lookupCode).then(() => {
                   setCopiedSnippet(true);
-                  pushToast('已复制单行查询代码', 'success');
+                  pushToast(t('已复制单行查询代码'), 'success');
                   window.setTimeout(() => setCopiedSnippet(false), 1500);
                 });
               }}
               className="flex items-center gap-1 rounded border border-sky-700/60 bg-sky-950/70 px-1.5 py-0.5 text-[10px] hover:bg-sky-900/60"
             >
               {copiedSnippet ? <Check className="h-2.5 w-2.5 text-emerald-400" /> : <Copy className="h-2.5 w-2.5" />}
-              复制
+              {t('复制')}
             </button>
           </div>
           <code className="block break-all rounded bg-stone-950/90 px-2 py-1.5 font-mono text-[10px] text-stone-200">
@@ -222,6 +225,7 @@ const StringListEditor: React.FC<{
   values: string[];
   onChange: (next: string[]) => void;
 }> = ({ values, onChange }) => {
+  useLocale();
   const [draft, setDraft] = useState('');
 
   const add = () => {
@@ -261,7 +265,7 @@ const StringListEditor: React.FC<{
           }
         }}
         onBlur={add}
-        placeholder="回车添加标签..."
+        placeholder={t('回车添加标签...')}
         className="min-w-[90px] flex-1 bg-transparent text-[11px] text-stone-100 placeholder:text-stone-600 focus:outline-none"
       />
     </div>
@@ -272,6 +276,7 @@ const JsonTextareaEditor: React.FC<{
   value: unknown;
   onCommit: (next: unknown) => void;
 }> = ({ value, onCommit }) => {
+  useLocale();
   const formatted = React.useMemo(() => {
     if (value === undefined || value === null) return '';
     return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
@@ -308,7 +313,7 @@ const JsonTextareaEditor: React.FC<{
           err ? 'border-rose-500 text-rose-200' : 'border-stone-700 text-emerald-200 focus:border-amber-500'
         }`}
       />
-      {err && <div className="text-[10px] text-rose-400">JSON 语法错误: {err}</div>}
+      {err && <div className="text-[10px] text-rose-400">{t('JSON 语法错误:')} {err}</div>}
     </div>
   );
 };

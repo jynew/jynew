@@ -48,6 +48,8 @@ import {
   type InspectableAsset,
 } from './AssetDetailModal';
 import { Model3DThumbnail, ModelPreviewModal } from './AssetPreviewWidgets';
+import { t } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 const CATEGORY_LABELS: Record<ModAssetCategory, string> = {
   prop: '3D 场景模型',
@@ -91,6 +93,7 @@ export const ModelSelectorField: React.FC<{
   onChange,
   onSelectSceneWithMeta,
 }) => {
+  useLocale();
   const { mod, activeProject, registerModelAssets } = useEditorStore();
   const { pushToast } = useGameStore();
   const [importing, setImporting] = useState(false);
@@ -132,13 +135,13 @@ export const ModelSelectorField: React.FC<{
         category
       );
       if (!res.ok || !res.primaryEntry) {
-        pushToast(res.error || '导入模型失败', 'warn');
+        pushToast(res.error || t('导入模型失败'), 'warn');
         return;
       }
       for (const ent of res.entries) invalidateThumbnailCache(ent.path);
       registerModelAssets(res.entries);
       onChange(res.primaryEntry.path);
-      pushToast(`已导入并绑定模型【${res.primaryEntry.name}】`, 'success');
+      pushToast(t('已导入并绑定模型【{name}】', { name: res.primaryEntry.name }), 'success');
     } finally {
       setImporting(false);
       e.target.value = '';
@@ -155,9 +158,9 @@ export const ModelSelectorField: React.FC<{
               type="button"
               onClick={() => setPreviewOpen(true)}
               className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-sky-700/60 bg-sky-950/60 px-1.5 py-0.5 text-[10px] text-sky-200 hover:bg-sky-900/60"
-              title="打开 3D 交互预览窗口"
+              title={t('打开 3D 交互预览窗口')}
             >
-              <Eye className="h-2.5 w-2.5 shrink-0" /> 预览
+              <Eye className="h-2.5 w-2.5 shrink-0" /> {t('预览')}
             </button>
           )}
           <button
@@ -165,10 +168,10 @@ export const ModelSelectorField: React.FC<{
             disabled={importing}
             onClick={() => fileRef.current?.click()}
             className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
-            title="从本地选择 .glb / .gltf(+纹理) / .fbx / .obj 文件导入并自动绑定"
+            title={t('从本地选择 .glb / .gltf(+纹理) / .fbx / .obj 文件导入并自动绑定')}
           >
             <Upload className="h-2.5 w-2.5 shrink-0" />
-            {importing ? '导入中...' : '导入模型'}
+            {importing ? t('导入中...') : t('导入模型')}
           </button>
           {value && (
             <button
@@ -176,7 +179,7 @@ export const ModelSelectorField: React.FC<{
               onClick={() => onChange('')}
               className="shrink-0 whitespace-nowrap rounded border border-stone-700 bg-stone-950 px-1.5 py-0.5 text-[10px] text-stone-400 hover:text-white"
             >
-              清除
+              {t('清除')}
             </button>
           )}
         </div>
@@ -190,7 +193,7 @@ export const ModelSelectorField: React.FC<{
           }}
           className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-[11px] text-stone-200"
         >
-          <option value="">— 选择内置 JYX2 3D 角色模型 ({builtinChars.length}) —</option>
+          <option value="">{t('— 选择内置 JYX2 3D 角色模型 (')}{builtinChars.length}) —</option>
           {builtinChars.map((c) => (
             <option key={c.id} value={c.gltfUrl}>
               {c.name}
@@ -214,7 +217,7 @@ export const ModelSelectorField: React.FC<{
           className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-[11px] text-stone-200"
         >
           <option value="">
-            — 选择内置 JYX2 {builtinKind === 'battleScene' ? '战场' : '场景'} 3D 模型 (
+            {t('— 选择内置 JYX2')} {builtinKind === 'battleScene' ? t('战场') : t('场景')} {t('3D 模型 (')}
             {builtinScenes.length}) —
           </option>
           {builtinScenes.map((s) => (
@@ -233,10 +236,10 @@ export const ModelSelectorField: React.FC<{
           }}
           className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-[11px] text-stone-200"
         >
-          <option value="">— 从已导入 3D 模型库选择 ({assets.length}) —</option>
+          <option value="">{t('— 从已导入 3D 模型库选择 (')}{assets.length}) —</option>
           {assets.map((a) => (
             <option key={a.path} value={a.path}>
-              [{a.format.toUpperCase()}] {a.name} ({CATEGORY_LABELS[a.category]})
+              [{a.format.toUpperCase()}] {a.name} ({t(CATEGORY_LABELS[a.category])})
             </option>
           ))}
         </select>
@@ -244,7 +247,7 @@ export const ModelSelectorField: React.FC<{
 
       <input
         value={value}
-        placeholder={placeholder ?? 'assets/models/...glb 或 /assets/...'}
+        placeholder={placeholder ?? t('assets/models/...glb 或 /assets/...')}
         onChange={(e) => onChange(e.target.value)}
         className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2 py-1.5 text-xs text-stone-100 placeholder:text-stone-600 focus:border-amber-500 focus:outline-none"
       />
@@ -274,6 +277,7 @@ export const ModelAssetLibrary: React.FC<{
   onApplyToSelected?: (assetPath: string, category: ModAssetCategory) => void;
   selectedLabel?: string | null;
 }> = ({ defaultCharacterId, onGetViewportPoint, onApplyToSelected, selectedLabel }) => {
+  useLocale();
   const {
     mod,
     activeProject,
@@ -337,15 +341,13 @@ export const ModelAssetLibrary: React.FC<{
         uploadCollection
       );
       if (!res.ok) {
-        pushToast(res.error || '导入外部模型失败', 'warn');
+        pushToast(res.error || t('导入外部模型失败'), 'warn');
         return;
       }
       for (const ent of res.entries) invalidateThumbnailCache(ent.path);
       registerModelAssets(res.entries);
       pushToast(
-        `已导入 ${res.entries.length} 个 3D 模型到集合「${uploadCollection}」${
-          activeProject?.backend === 'disk-path' ? '（已写入本地工程目录）' : ''
-        }`,
+        t('已导入 {entriesCount} 个 3D 模型到集合「{uploadCollection}」{val}', { entriesCount: res.entries.length, uploadCollection, val: activeProject?.backend === 'disk-path' ? t('（已写入本地工程目录）') : '' }),
         'success'
       );
     } finally {
@@ -360,7 +362,7 @@ export const ModelAssetLibrary: React.FC<{
     const rawName =
       remoteName.trim() ||
       cleanUrl.split(/[/?#]/).filter(Boolean).pop()?.replace(/\.[^.]+$/, '') ||
-      '外部模型';
+      t('外部模型');
     const entry: ModAssetEntry = {
       id: `asset_url_${sanitizeProjectFileStem(rawName)}_${Date.now().toString(36).slice(-4)}`,
       name: rawName,
@@ -373,7 +375,7 @@ export const ModelAssetLibrary: React.FC<{
     registerModelAssets([entry]);
     setRemoteUrl('');
     setRemoteName('');
-    pushToast(`已登记外部模型 URL【${entry.name}】到「${uploadCollection}」`, 'success');
+    pushToast(t('已登记外部模型 URL【{name}】到「{uploadCollection}」', { name: entry.name, uploadCollection }), 'success');
   };
 
   const handleStartBrush = (entry: ModAssetEntry) => {
@@ -382,7 +384,7 @@ export const ModelAssetLibrary: React.FC<{
         const sc = d.scenes.find((s) => s.id === selectedSceneId);
         if (sc) sc.sceneGltfUrl = entry.path;
       });
-      pushToast(`已将【${entry.name}】设为当前场景 3D 底图`, 'success');
+      pushToast(t('已将【{name}】设为当前场景 3D 底图', { name: entry.name }), 'success');
       return;
     }
     if (entry.category === 'character') {
@@ -424,7 +426,7 @@ export const ModelAssetLibrary: React.FC<{
     } else {
       addPropAt('rock', pt, entry.path, entry.name);
     }
-    pushToast(`已在视口中心放置【${entry.name}】`, 'success');
+    pushToast(t('已在视口中心放置【{name}】', { name: entry.name }), 'success');
   };
 
   const handleConfirmDeleteAsset = async (
@@ -438,17 +440,17 @@ export const ModelAssetLibrary: React.FC<{
         deleteDiskFiles,
       });
       if (!res.ok) {
-        pushToast(res.error || '删除模型资源失败', 'warn');
+        pushToast(res.error || t('删除模型资源失败'), 'warn');
         return;
       }
       invalidateThumbnailCache(entry.path);
       removeModelAsset(entry.path, { ignoreOnDisk: !deleteDiskFiles && hasDisk });
       pushToast(
         deleteDiskFiles && hasDisk
-          ? `已删除模型【${entry.name}】及本地磁盘文件`
+          ? t('已删除模型【{name}】及本地磁盘文件', { name: entry.name })
           : hasDisk
-            ? `已从清单移除模型【${entry.name}】（本地磁盘文件已保留）`
-            : `已移除模型【${entry.name}】`,
+            ? t('已从清单移除模型【{name}】（本地磁盘文件已保留）', { name: entry.name })
+            : t('已移除模型【{name}】', { name: entry.name }),
         'info'
       );
       setPendingDeleteAsset(null);
@@ -462,7 +464,7 @@ export const ModelAssetLibrary: React.FC<{
       {/* Import Category & Dropzone */}
       <div className="space-y-2 rounded-xl border border-stone-800 bg-stone-950/75 p-2.5">
         <div className="flex flex-wrap items-center justify-between gap-1">
-          <span className="font-semibold text-amber-200">导入外部 3D 模型</span>
+          <span className="font-semibold text-amber-200">{t('导入外部 3D 模型')}</span>
           <div className="flex items-center gap-1">
             <select
               value={category}
@@ -471,7 +473,7 @@ export const ModelAssetLibrary: React.FC<{
             >
               {MODEL_CATEGORIES.map((k) => (
                 <option key={k} value={k}>
-                  用途：{CATEGORY_LABELS[k]}
+                  {t('用途：')}{t(CATEGORY_LABELS[k])}
                 </option>
               ))}
             </select>
@@ -479,7 +481,7 @@ export const ModelAssetLibrary: React.FC<{
               value={uploadCollection}
               onChange={(e) => setUploadCollection(e.target.value)}
               className="rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 text-[10px] text-amber-200"
-              title="导入归属的资产集合"
+              title={t('导入归属的资产集合')}
             >
               {allCollections.map((c) => (
                 <option key={c} value={c}>
@@ -511,10 +513,10 @@ export const ModelAssetLibrary: React.FC<{
         >
           <FolderUp className="mb-1.5 h-6 w-6 text-amber-400" />
           <div className="font-semibold">
-            {importing ? '正在写入工程资源目录...' : '点击选择或拖拽模型文件到此处'}
+            {importing ? t('正在写入工程资源目录...') : t('点击选择或拖拽模型文件到此处')}
           </div>
           <div className="mt-0.5 text-[10px] text-stone-500">
-            支持 .glb / .gltf(+bin/贴图多选) / .fbx / .obj
+            {t('支持 .glb / .gltf(+bin/贴图多选) / .fbx / .obj')}
           </div>
           <input
             ref={fileInputRef}
@@ -533,19 +535,19 @@ export const ModelAssetLibrary: React.FC<{
         {/* Register External URL */}
         <div className="space-y-1 border-t border-stone-800/80 pt-2">
           <div className="flex items-center gap-1 text-[10px] text-stone-400">
-            <Globe className="h-3 w-3" /> 或添加静态路径 / 远程模型 URL
+            <Globe className="h-3 w-3" /> {t('或添加静态路径 / 远程模型 URL')}
           </div>
           <div className="flex gap-1">
             <input
               value={remoteName}
               onChange={(e) => setRemoteName(e.target.value)}
-              placeholder="名称(可选)"
+              placeholder={t('名称(可选)')}
               className="w-20 rounded border border-stone-800 bg-stone-900 px-1.5 py-1 text-[11px] text-stone-200"
             />
             <input
               value={remoteUrl}
               onChange={(e) => setRemoteUrl(e.target.value)}
-              placeholder="https://... 或 /assets/..."
+              placeholder={t('https://... 或 /assets/...')}
               className="min-w-0 flex-1 rounded border border-stone-800 bg-stone-900 px-1.5 py-1 text-[11px] text-stone-200"
             />
             <button
@@ -562,16 +564,16 @@ export const ModelAssetLibrary: React.FC<{
       {/* Imported Models List */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between text-[11px] font-semibold text-stone-400">
-          <span>工程模型库 ({assets.length})</span>
+          <span>{t('工程模型库 (')}{assets.length})</span>
           <span className="text-[10px] text-stone-500">assets/models/</span>
         </div>
 
         <div className="flex flex-wrap gap-1 text-[10px]">
           {(
             [
-              { id: 'all', label: '全部模型' },
-              { id: 'character', label: '3D 角色' },
-              { id: 'scene_model', label: '3D 场景模型' },
+              { id: 'all', label: t('全部模型') },
+              { id: 'character', label: t('3D 角色') },
+              { id: 'scene_model', label: t('3D 场景模型') },
             ] as const
           ).map((tab) => (
             <button
@@ -600,7 +602,7 @@ export const ModelAssetLibrary: React.FC<{
                   : 'border-stone-800 bg-stone-950 text-stone-400 hover:text-stone-200'
               }`}
             >
-              全部 ({allModelAssets.length})
+              {t('全部 (')}{allModelAssets.length})
             </button>
             {allCollections.map((c) => (
               <button
@@ -621,7 +623,7 @@ export const ModelAssetLibrary: React.FC<{
 
         {assets.length === 0 ? (
           <div className="rounded-xl border border-stone-800/80 bg-stone-950/50 p-4 text-center text-[11px] text-stone-500">
-            暂无导入的外部模型。上方拖入 .glb / .fbx / .gltf / .obj 后即可直接摆放到场景中。
+            {t('暂无导入的外部模型。上方拖入 .glb / .fbx / .gltf / .obj 后即可直接摆放到场景中。')}
           </div>
         ) : (
           <div
@@ -650,7 +652,7 @@ export const ModelAssetLibrary: React.FC<{
                 <button
                   type="button"
                   onClick={() => setInspectAsset(toInspectable())}
-                  title="点击预览并编辑资产"
+                  title={t('点击预览并编辑资产')}
                   className="group relative shrink-0"
                 >
                   <Model3DThumbnail
@@ -680,7 +682,7 @@ export const ModelAssetLibrary: React.FC<{
                     >
                       {col}
                     </span>
-                    <span>{CATEGORY_LABELS[entry.category]}</span>
+                    <span>{t(CATEGORY_LABELS[entry.category])}</span>
                     {entry.sizeBytes ? <span>{formatFileSize(entry.sizeBytes)}</span> : null}
                   </div>
                 </div>
@@ -694,14 +696,14 @@ export const ModelAssetLibrary: React.FC<{
                       onClick={() => handleStartBrush(entry)}
                       className="flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-200 hover:bg-amber-500/25"
                     >
-                      <Paintbrush className="h-2.5 w-2.5" /> 画笔放置
+                      <Paintbrush className="h-2.5 w-2.5" /> {t('画笔放置')}
                     </button>
                     <button
                       type="button"
                       onClick={() => handlePlaceCenter(entry)}
                       className="flex items-center gap-1 rounded border border-emerald-700/60 bg-emerald-950/60 px-1.5 py-0.5 text-[10px] text-emerald-200 hover:bg-emerald-900/60"
                     >
-                      <MapPin className="h-2.5 w-2.5" /> 放中心
+                      <MapPin className="h-2.5 w-2.5" /> {t('放中心')}
                     </button>
                   </>
                 ) : (
@@ -710,33 +712,33 @@ export const ModelAssetLibrary: React.FC<{
                     onClick={() => handleStartBrush(entry)}
                     className="flex items-center gap-1 rounded border border-sky-700/60 bg-sky-950/60 px-1.5 py-0.5 text-[10px] text-sky-200 hover:bg-sky-900/60"
                   >
-                    设为场景底图
+                    {t('设为场景底图')}
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => setInspectAsset(toInspectable())}
                   className="flex items-center gap-1 rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 text-[10px] text-stone-300 hover:border-amber-500 hover:text-amber-200"
-                  title="360° 预览与编辑资产（集合、名称、原地替换文件）"
+                  title={t('360° 预览与编辑资产（集合、名称、原地替换文件）')}
                 >
-                  <Eye className="h-2.5 w-2.5" /> 预览/编辑
+                  <Eye className="h-2.5 w-2.5" /> {t('预览/编辑')}
                 </button>
                 {onApplyToSelected && selectedLabel && entry.category !== 'scene' && (
                   <button
                     type="button"
                     onClick={() => onApplyToSelected(entry.path, entry.category)}
                     className="flex items-center gap-1 rounded border border-sky-700/60 bg-sky-950/60 px-1.5 py-0.5 text-[10px] text-sky-200 hover:bg-sky-900/60"
-                    title={`替换当前选中目标（${selectedLabel}）的模型`}
+                    title={t('替换当前选中目标（{selectedLabel}）的模型', { selectedLabel })}
                   >
-                    <Crosshair className="h-2.5 w-2.5" /> 应用到选中
+                    <Crosshair className="h-2.5 w-2.5" /> {t('应用到选中')}
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => setPendingDeleteAsset(entry)}
-                  aria-label={`删除模型 ${entry.name}`}
+                  aria-label={t('删除模型 {name}', { name: entry.name })}
                   className="ml-auto rounded border border-stone-800 p-1 text-stone-500 hover:border-red-700 hover:text-red-300"
-                  title="删除模型资源"
+                  title={t('删除模型资源')}
                 >
                   <Trash2 className="h-3 w-3" />
                 </button>
@@ -768,16 +770,16 @@ export const ModelAssetLibrary: React.FC<{
 
       {pendingDeleteAsset && (
         <DeleteLocalConfirmModal
-          title="删除模型资源"
+          title={t('删除模型资源')}
           targetName={pendingDeleteAsset.name}
-          targetKindLabel="本地 3D 模型资产"
+          targetKindLabel={t('本地 3D 模型资产')}
           localPath={formatLocalAssetDisplayPath(activeProject, pendingDeleteAsset.path)}
           supportsDeleteLocalFiles={hasLocalDiskFilesForAsset(activeProject)}
-          keepFilesDescription="仅从当前 MOD 资产清单中移除，本地工程目录下的模型文件将保留在磁盘上（请记得保存工程以同步清单）。"
-          deleteFilesWarning="危险操作：将从资产清单移除，并永久删除本地磁盘上的对应模型文件，此操作无法撤销！"
-          nonDiskNotice="该模型资源存储在浏览器本地缓存中，确认后将从当前 MOD 与浏览器缓存中删除。"
-          confirmLabelWhenKeeping="仅从清单移除（保留本地文件）"
-          confirmLabelWhenDeletingFiles="确认并删除本地文件"
+          keepFilesDescription={t('仅从当前 MOD 资产清单中移除，本地工程目录下的模型文件将保留在磁盘上（请记得保存工程以同步清单）。')}
+          deleteFilesWarning={t('危险操作：将从资产清单移除，并永久删除本地磁盘上的对应模型文件，此操作无法撤销！')}
+          nonDiskNotice={t('该模型资源存储在浏览器本地缓存中，确认后将从当前 MOD 与浏览器缓存中删除。')}
+          confirmLabelWhenKeeping={t('仅从清单移除（保留本地文件）')}
+          confirmLabelWhenDeletingFiles={t('确认并删除本地文件')}
           busy={deletingAsset}
           onCancel={() => setPendingDeleteAsset(null)}
           onConfirm={(opts) => handleConfirmDeleteAsset(pendingDeleteAsset, opts)}

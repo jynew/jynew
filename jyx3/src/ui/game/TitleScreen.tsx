@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Trash2, ArrowLeft, ScrollText, Dice5, BookOpen, Feather } from 'lucide-react';
 import { Back, KeyHint } from './controls/Controls';
 import { GameSettings } from './GameSettings';
@@ -26,10 +26,13 @@ import { useGameStore } from '../../store/gameStore';
 import { LocalProjectModal } from '../store/LocalProjectModal';
 import { DeleteLocalConfirmModal } from '../common/DeleteLocalConfirmModal';
 import { CustomModPanelModal } from './CustomModPanelModal';
+import { t, tMod } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 type MenuSubView = 'home' | 'name' | 'stats' | 'load' | 'mods' | 'settings' | 'info';
 
 export const TitleScreen: React.FC = () => {
+  useLocale();
   const {
     activeMod,
     activeModOrigin,
@@ -65,18 +68,29 @@ export const TitleScreen: React.FC = () => {
     activeMod.characters.find((c) => c.id === activeMod.protagonistId) ?? activeMod.characters[0];
   const useJyx2Roller = Boolean(activeMod.jyx2Meta?.useJyx2Roller);
 
-  const [customName, setCustomName] = useState(activeMod.jyx2Meta?.defaultRoleName ?? protDef.name);
+  const rawDefaultName = activeMod.jyx2Meta?.defaultRoleName ?? protDef.name;
+  const localizedDefaultName = tMod(rawDefaultName);
+  const userEditedNameRef = useRef(false);
+  const lastDefaultIdentityRef = useRef(`${protDef.id}:${rawDefaultName}`);
+
+  const [customName, setCustomName] = useState(localizedDefaultName);
   const [rolledRole, setRolledRole] = useState<RoleInstance>(() =>
     rollProtagonistStats(protDef, protDef.name, Math.random, useJyx2Roller, modExtensionRuntime)
   );
 
   useEffect(() => {
-    const defName = activeMod.jyx2Meta?.defaultRoleName ?? protDef.name;
-    setCustomName(defName);
+    const identityKey = `${protDef.id}:${rawDefaultName}`;
+    if (lastDefaultIdentityRef.current !== identityKey) {
+      lastDefaultIdentityRef.current = identityKey;
+      userEditedNameRef.current = false;
+    }
+    if (!userEditedNameRef.current) {
+      setCustomName(localizedDefaultName);
+    }
     setRolledRole(
-      rollProtagonistStats(protDef, defName, Math.random, useJyx2Roller, modExtensionRuntime)
+      rollProtagonistStats(protDef, rawDefaultName, Math.random, useJyx2Roller, modExtensionRuntime)
     );
-  }, [protDef, activeMod.jyx2Meta?.defaultRoleName, useJyx2Roller, modExtensionRuntime]);
+  }, [protDef, rawDefaultName, localizedDefaultName, useJyx2Roller, modExtensionRuntime]);
 
   useEffect(() => {
     audioEngine.setMusicPrefix(resolveModMusicPrefix(activeMod));
@@ -98,9 +112,14 @@ export const TitleScreen: React.FC = () => {
 
   const handleStartGame = () => {
     wakeAudio();
+    const trimmed = customName.trim();
+    const finalName =
+      !trimmed || !userEditedNameRef.current || trimmed === localizedDefaultName
+        ? rawDefaultName
+        : trimmed;
     const finalRole: RoleInstance = {
       ...rolledRole,
-      name: customName.trim() || protDef.name,
+      name: finalName,
     };
     startNewGame(finalRole, false);
   };
@@ -122,15 +141,15 @@ export const TitleScreen: React.FC = () => {
       const parsed = JSON.parse(text) as ModPackage;
       const report = validateMod(parsed);
       if (!report.valid) {
-        pushToast(`MOD 校验失败：${report.errors[0]?.message ?? '格式错误'}`, 'warn');
+        pushToast(t('MOD 校验失败：{message}', { message: report.errors[0]?.message ?? t('格式错误') }), 'warn');
         return;
       }
       await saveCustomMod(parsed);
       // saveCustomMod activates the MOD; do not let it inherit the previous MOD's trusted origin.
       setActiveModOrigin({ sourceKind: 'inline-json' });
-      pushToast(`已导入并激活 MOD【${parsed.meta.name}】`, 'success');
+      pushToast(t('已导入并激活 MOD【{name}】', { name: tMod(parsed.meta.name) }), 'success');
     } catch {
-      pushToast('无法解析 MOD JSON 文件', 'warn');
+      pushToast(t('无法解析 MOD JSON 文件'), 'warn');
     } finally {
       e.target.value = '';
     }
@@ -138,18 +157,18 @@ export const TitleScreen: React.FC = () => {
 
   // Classic 12 attributes matching GameConst.ProItemDic + RandomPropertyComponent (4 columns x 3 rows)
   const jyx2AttrItems: Array<{ label: string; value: number; max: number }> = [
-    { label: '内力', value: rolledRole.maxMp, max: useJyx2Roller ? 40 : 160 },
-    { label: '武力', value: rolledRole.attack, max: useJyx2Roller ? 30 : 40 },
-    { label: '轻功', value: rolledRole.qinggong, max: useJyx2Roller ? 30 : 40 },
-    { label: '防御', value: rolledRole.defence, max: useJyx2Roller ? 30 : 35 },
-    { label: '生命', value: rolledRole.maxHp, max: useJyx2Roller ? 50 : 240 },
-    { label: '医疗', value: rolledRole.heal, max: useJyx2Roller ? 30 : 25 },
-    { label: '使毒', value: rolledRole.usePoison, max: 30 },
-    { label: '解毒', value: rolledRole.dePoison, max: 30 },
-    { label: '拳掌', value: rolledRole.quanzhang, max: useJyx2Roller ? 30 : 35 },
-    { label: '剑术', value: rolledRole.yujian, max: useJyx2Roller ? 30 : 35 },
-    { label: '刀术', value: rolledRole.shuadao, max: 30 },
-    { label: '暗器', value: rolledRole.anqi, max: 30 },
+    { label: t('内力'), value: rolledRole.maxMp, max: useJyx2Roller ? 40 : 160 },
+    { label: t('武力'), value: rolledRole.attack, max: useJyx2Roller ? 30 : 40 },
+    { label: t('轻功'), value: rolledRole.qinggong, max: useJyx2Roller ? 30 : 40 },
+    { label: t('防御'), value: rolledRole.defence, max: useJyx2Roller ? 30 : 35 },
+    { label: t('生命'), value: rolledRole.maxHp, max: useJyx2Roller ? 50 : 240 },
+    { label: t('医疗'), value: rolledRole.heal, max: useJyx2Roller ? 30 : 25 },
+    { label: t('使毒'), value: rolledRole.usePoison, max: 30 },
+    { label: t('解毒'), value: rolledRole.dePoison, max: 30 },
+    { label: t('拳掌'), value: rolledRole.quanzhang, max: useJyx2Roller ? 30 : 35 },
+    { label: t('剑术'), value: rolledRole.yujian, max: useJyx2Roller ? 30 : 35 },
+    { label: t('刀术'), value: rolledRole.shuadao, max: 30 },
+    { label: t('暗器'), value: rolledRole.anqi, max: 30 },
   ];
 
   const resolvedLogoUrl = useResolvedAssetUrl(activeMod.jyx2Meta?.titleLogoUrl);
@@ -197,23 +216,23 @@ export const TitleScreen: React.FC = () => {
       <div className="title-main" data-game-scope="home">
         <div className="title-type">
           {logoUrl ? (
-            <img src={logoUrl} alt={activeMod.meta.name} />
+            <img src={logoUrl} alt={tMod(activeMod.meta.name)} />
           ) : sample ? (
-            <div className="title-calligraphy" role="img" aria-label={activeMod.meta.name} />
+            <div className="title-calligraphy" role="img" aria-label={tMod(activeMod.meta.name)} />
           ) : (
-            <h1>{activeMod.meta.name}</h1>
+            <h1>{tMod(activeMod.meta.name)}</h1>
           )}
           <div className="title-motto">
-            {sample ? '借躯追魂　七日破局' : activeMod.meta.author || activeMod.meta.name}
+            {sample ? t('借躯追魂　七日破局') : tMod(activeMod.meta.author) || tMod(activeMod.meta.name)}
           </div>
         </div>
         <nav className="title-menu" data-scroll="">
           <button data-default onClick={() => setSubView('name')}>
-            重新开始
+            {t('重新开始')}
           </button>
           {extraTitleButtons.map((btn) => (
             <button key={btn.id} onClick={() => void invokeCustomLuaApi(btn.actionApi, [])}>
-              {btn.label}
+              {tMod(btn.label)}
             </button>
           ))}
           <button
@@ -222,15 +241,15 @@ export const TitleScreen: React.FC = () => {
               setSubView('load');
             }}
           >
-            载入游戏
+            {t('载入游戏')}
           </button>
           <button data-command="start" onClick={() => setSubView('settings')}>
-            游戏设置
+            {t('游戏设置')}
           </button>
         </nav>
         <footer>
           <span>
-            {versionBanner?.text || activeMod.meta.name}　·　版本 {activeMod.meta.version}
+            {tMod(versionBanner?.text) || tMod(activeMod.meta.name)}　{t('· 版本')} {activeMod.meta.version}
           </span>
           <GitHubLink />
           <button
@@ -241,15 +260,15 @@ export const TitleScreen: React.FC = () => {
             }}
           >
             <ArrowLeft />
-            返回启动器
+            {t('返回启动器')}
           </button>
           <button data-command="view" onClick={() => setSubView('mods')}>
             <BookOpen />
-            切换作品
+            {t('切换作品')}
           </button>
           <button data-command="info" onClick={() => setSubView('info')}>
             <ScrollText />
-            版本信息
+            {t('版本信息')}
           </button>
         </footer>
       </div>
@@ -257,17 +276,20 @@ export const TitleScreen: React.FC = () => {
         <div className="ink-shade" data-game-scope="name" data-layer="30">
           <section className="ink-paper ink-dialog title-name">
             <div className="ink-row">
-              <h2>侠客留名</h2>
+              <h2>{t('侠客留名')}</h2>
               <Back onClick={back} />
             </div>
             <div className="ink-row">
-              <Portrait id={protDef.portraitId} name={customName || protDef.name} />
+              <Portrait id={protDef.portraitId} name={customName || localizedDefaultName} />
               <input
                 value={customName}
-                maxLength={12}
-                placeholder="请输入姓名"
-                aria-label="姓名"
-                onChange={(e) => setCustomName(e.target.value)}
+                maxLength={20}
+                placeholder={t('请输入姓名')}
+                aria-label={t('姓名')}
+                onChange={(e) => {
+                  userEditedNameRef.current = true;
+                  setCustomName(e.target.value);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                     e.preventDefault();
@@ -275,24 +297,24 @@ export const TitleScreen: React.FC = () => {
                   }
                 }}
               />
-              <small>{customName.length}/12</small>
+              <small>{customName.length}/20</small>
             </div>
             <button data-default className="ink-primary" onClick={rollName}>
-              确定
+              {t('确定')}
               <KeyHint keyName="Enter" action="accept" />
             </button>
           </section>
         </div>
       )}
       {subView === 'stats' && (
-        <Sheet title="初始属性" id="stats" onBack={() => setSubView('name')} seal="身世">
+        <Sheet title={t('初始属性')} id="stats" onBack={() => setSubView('name')} seal={t('身世')}>
           <div className="roll-wrap ink-scroll" data-scroll="">
             <div className="roll-face">
               <Portrait id={protDef.portraitId} name={customName} large />
               <b className="ink-sign">{customName}</b>
             </div>
             <div className="roll-stats">
-              <h3>这样的属性你满意吗？</h3>
+              <h3>{t('这样的属性你满意吗？')}</h3>
               <div className="roll-grid" key={jyx2AttrItems.map((a) => a.value).join('-')}>
                 {jyx2AttrItems.map(({ label, value, max }) => (
                   <div key={label}>
@@ -307,11 +329,11 @@ export const TitleScreen: React.FC = () => {
               <div className="ink-actions">
                 <button className="ink-btn" data-command="alt" data-key="r x" onClick={handleReroll}>
                   <Dice5 size={18} />
-                  重掷
+                  {t('重掷')}
                   <KeyHint keyName="R" action="alt" />
                 </button>
                 <button data-default data-key="z" className="ink-primary" onClick={handleStartGame}>
-                  满意，启程
+                  {t('满意，启程')}
                   <KeyHint keyName="Enter" action="accept" />
                 </button>
               </div>
@@ -322,22 +344,22 @@ export const TitleScreen: React.FC = () => {
       {subView === 'load' && <SaveSheet mode="load" onBack={back} allowDelete />}
       {subView === 'settings' && <GameSettings onBack={back} />}
       {subView === 'info' && (
-        <Sheet id="info" title="版本信息与开源致谢" seal="题记" onBack={back}>
+        <Sheet id="info" title={t('版本信息与开源致谢')} seal={t('题记')} onBack={back}>
           <article className="ink-scroll title-detail" data-scroll="">
-            <h3>{activeMod.meta.name}</h3>
+            <h3>{tMod(activeMod.meta.name)}</h3>
             <p>
-              {activeMod.meta.author}　·　{activeMod.meta.version}
+              {tMod(activeMod.meta.author)}　·　{activeMod.meta.version}
             </p>
-            {versionBanner?.text && <p>{versionBanner.text}</p>}
-            <p>{activeMod.meta.description}</p>
+            {versionBanner?.text && <p>{tMod(versionBanner.text)}</p>}
+            <p>{tMod(activeMod.meta.description)}</p>
             <p>
-              {activeMod.scenes.length} 处场景{'　'}
-              {activeMod.characters.length} 位人物{'　'}
-              {Object.keys(activeMod.scripts ?? {}).length} 段 TypeScript 脚本
+              {activeMod.scenes.length} {t('处场景')}{'　'}
+              {activeMod.characters.length} {t('位人物')}{'　'}
+              {Object.keys(activeMod.scripts ?? {}).length} {t('段 TypeScript 脚本')}
             </p>
             <hr style={{ borderColor: 'rgba(83,61,43,0.2)', margin: '10px 0' }} />
             <p>
-              <strong>开源仓库：</strong>
+              <strong>{t('开源仓库：')}</strong>
               <a
                 href={APP_META.repoUrl}
                 target="_blank"
@@ -348,16 +370,16 @@ export const TitleScreen: React.FC = () => {
               </a>
             </p>
             <p>
-              <strong>引擎发布版本：</strong>
+              <strong>{t('引擎发布版本：')}</strong>
               {getAppReleaseInfo().displayVersion}
               {getAppReleaseInfo().builtAt ? `（${getAppReleaseInfo().builtAt}）` : ''} ·{' '}
-              <strong>联系我们：</strong>
+              <strong>{t('联系我们：')}</strong>
               <a href={APP_META.contactMailto} style={{ textDecoration: 'underline' }}>
                 {APP_META.contactEmail}
               </a>
             </p>
             <p>
-              <strong>引用的第三方开源组件：</strong>
+              <strong>{t('引用的第三方开源组件：')}</strong>
             </p>
             <ul style={{ margin: '4px 0 8px 16px', lineHeight: 1.7 }}>
               {RUNTIME_AND_EDITOR_CREDITS.map((c) => (
@@ -370,41 +392,41 @@ export const TitleScreen: React.FC = () => {
                   >
                     {c.name}
                   </a>{' '}
-                  （{c.license}）— {c.purpose}
+                  ({c.license}) — {t(c.purpose)}
                 </li>
               ))}
             </ul>
             <p style={{ fontSize: '0.88em', opacity: 0.8 }}>
-              构建与工具链开源组件：
+              {t('构建与工具链开源组件：')}
               {TOOLCHAIN_CREDITS.map((c) => `${c.name} (${c.license})`).join(' · ')}
             </p>
           </article>
         </Sheet>
       )}
       {subView === 'mods' && (
-        <Sheet id="mods" title="切换作品" seal="篇章" onBack={back}>
+        <Sheet id="mods" title={t('切换作品')} seal={t('篇章')} onBack={back}>
           <div className="ink-scroll save-list" data-scroll="">
             <div className="ink-actions">
               <label tabIndex={0} className="ink-btn" role="button">
-                导入作品
+                {t('导入作品')}
                 <input type="file" accept=".json" onChange={handleImportMod} hidden />
               </label>
               <button
                 className="ink-btn"
                 onClick={() => downloadJsonFile(activeMod.meta.id + '.jyx3mod.json', activeMod)}
               >
-                导出当前作品
+                {t('导出当前作品')}
               </button>
               <button className="ink-btn" onClick={handleOpenEditor}>
                 <Feather size={17} />
-                {isActiveModEditable ? '打开 侠启Studio' : '克隆到本地编辑'}
+                {isActiveModEditable ? t('打开 侠启Studio') : t('克隆到本地编辑')}
               </button>
             </div>
             {builtinMods.map((bm) => (
               <article className="save-row" key={bm.id}>
                 <div>
-                  <b>{bm.label}</b>
-                  <p>{bm.subtitle}</p>
+                  <b>{t(bm.label)}</b>
+                  <p>{t(bm.subtitle)}</p>
                 </div>
                 <button
                   className="ink-btn"
@@ -414,7 +436,7 @@ export const TitleScreen: React.FC = () => {
                     back();
                   }}
                 >
-                  {activeMod.meta.id === bm.id ? '运行中' : '切换'}
+                  {activeMod.meta.id === bm.id ? t('运行中') : t('切换')}
                 </button>
               </article>
             ))}
@@ -423,8 +445,8 @@ export const TitleScreen: React.FC = () => {
               .map((m) => (
                 <article className="save-row" key={m.meta.id}>
                   <div>
-                    <b>{m.meta.name}</b>
-                    <p>{m.meta.description}</p>
+                    <b>{tMod(m.meta.name)}</b>
+                    <p>{tMod(m.meta.description)}</p>
                   </div>
                   <button
                     className="ink-btn"
@@ -433,11 +455,11 @@ export const TitleScreen: React.FC = () => {
                       back();
                     }}
                   >
-                    {activeMod.meta.id === m.meta.id ? '已启用' : '启用'}
+                    {activeMod.meta.id === m.meta.id ? t('已启用') : t('启用')}
                   </button>
                   <button
                     className="ink-danger"
-                    aria-label={'删除 ' + m.meta.name}
+                    aria-label={t('删除 ') + m.meta.name}
                     onClick={() => setPendingDeleteMod(m)}
                   >
                     <Trash2 size={17} />
@@ -452,25 +474,25 @@ export const TitleScreen: React.FC = () => {
           mode="clone"
           cloneSource={{
             mod: activeMod,
-            sourceName: activeModOrigin?.sourceName || '只读数据源',
+            sourceName: activeModOrigin?.sourceName || t('只读数据源'),
           }}
           onClose={() => setShowCloneModal(false)}
         />
       )}
       {pendingDeleteMod && (
         <DeleteLocalConfirmModal
-          title="删除本地 MOD"
-          targetName={pendingDeleteMod.meta.name}
-          targetKindLabel="浏览器本地 MOD"
+          title={t('删除本地 MOD')}
+          targetName={tMod(pendingDeleteMod.meta.name)}
+          targetKindLabel={t('浏览器本地 MOD')}
           supportsDeleteLocalFiles={false}
-          nonDiskNotice="该模组仅保存在浏览器本地数据库（IndexedDB）中，无本地磁盘文件；删除后无法恢复。"
+          nonDiskNotice={t('该模组仅保存在浏览器本地数据库（IndexedDB）中，无本地磁盘文件；删除后无法恢复。')}
           busy={deletingMod}
           onCancel={() => setPendingDeleteMod(null)}
           onConfirm={async () => {
             setDeletingMod(true);
             try {
               await removeCustomMod(pendingDeleteMod.meta.id);
-              pushToast(`已删除【${pendingDeleteMod.meta.name}】`, 'info');
+              pushToast(t('已删除【{name}】', { name: tMod(pendingDeleteMod.meta.name) }), 'info');
               setPendingDeleteMod(null);
             } finally {
               setDeletingMod(false);

@@ -13,7 +13,10 @@ import { editorLog } from '../../store/editorConsoleStore';
 import { useEditorStore, type EditorTab } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { useEscapeKey } from '../common/useEscapeKey';
+import { LanguageSwitcher } from '../common/LanguageSwitcher';
 import { EditorAboutModal } from './EditorAboutModal';
+import { t } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 interface MenuItemSpec {
   type?: 'item' | 'separator' | 'header';
@@ -95,6 +98,7 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
   onResetCurrentLayout,
   onResetAllLayouts,
 }) => {
+  useLocale();
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
@@ -159,7 +163,7 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
     const preset = SCENE_LAYOUT_PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
     setSceneLayoutPreset(presetId, preset.build());
-    editorLog(`工作区布局已切换为「${preset.label}」`, { level: 'info', source: 'Editor' });
+    editorLog(t('工作区布局已切换为「{label}」', { label: preset.label }), { level: 'info', source: 'Editor' });
     ensureSceneAndRun(() => {
       dispatchEditorCommand({ type: 'scene.applyLayoutPreset', presetId });
     });
@@ -168,11 +172,11 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
   const runSchemaLogCheck = () => {
     focusScenePanel('console');
     if (validation.valid && validation.warnings.length === 0) {
-      editorLog('MOD Schema 校验全部通过（0 错误，0 警告）', {
+      editorLog(t('MOD Schema 校验全部通过（0 错误，0 警告）'), {
         level: 'info',
         source: 'Validation',
       });
-      pushToast('Schema 校验通过', 'success');
+      pushToast(t('Schema 校验通过'), 'success');
       return;
     }
     for (const err of validation.errors) {
@@ -188,7 +192,7 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
       });
     }
     pushToast(
-      `Schema 校验完成：${validation.errors.length} 错误 / ${validation.warnings.length} 警告`,
+      t('Schema 校验完成：{errorsCount} 错误 / {warningsCount} 警告', { errorsCount: validation.errors.length, warningsCount: validation.warnings.length }),
       validation.valid ? 'info' : 'warn'
     );
   };
@@ -196,43 +200,43 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
   const menus: TopMenuSpec[] = [
     {
       id: 'file',
-      label: '文件',
+      label: t('文件'),
       items: [
-        { label: '新建本地 MOD 工程...', onClick: () => onOpenProjectModal('create') },
-        { label: '新建空白工程（空工程草稿）', onClick: onNewBlankProject },
-        { label: '打开 / 管理工程...', onClick: () => onOpenProjectModal('open') },
+        { label: t('新建本地 MOD 工程...'), onClick: () => onOpenProjectModal('create') },
+        { label: t('新建空白工程（空工程草稿）'), onClick: onNewBlankProject },
+        { label: t('打开 / 管理工程...'), onClick: () => onOpenProjectModal('open') },
         {
-          label: '打开本地工程目录',
+          label: t('打开本地工程目录'),
           disabled: !canOpenLocalProjectDir,
           onClick: onOpenLocalProjectDir,
         },
         {
-          label: '删除当前本地工程...',
+          label: t('删除当前本地工程...'),
           danger: true,
           disabled: !canDeleteCurrentProject,
           onClick: onRequestDeleteCurrentProject,
         },
         { type: 'separator' },
         {
-          label: '新建 3D 探索场景',
+          label: t('新建 3D 探索场景'),
           onClick: () => {
             setActiveTab('scene');
             createNewScene();
-            editorLog('已新建 3D 探索场景', { level: 'info', source: 'Scene' });
+            editorLog(t('已新建 3D 探索场景'), { level: 'info', source: 'Scene' });
           },
         },
         {
-          label: '新建 3D 战斗场景',
+          label: t('新建 3D 战斗场景'),
           onClick: () => {
             setActiveTab('scene');
             createNewBattleScene();
-            editorLog('已新建 3D 战斗场景', { level: 'info', source: 'Scene' });
+            editorLog(t('已新建 3D 战斗场景'), { level: 'info', source: 'Scene' });
           },
         },
         { type: 'separator' },
-        { label: '保存工程', shortcut: 'Ctrl+S', onClick: onSave },
+        { label: t('保存工程'), shortcut: 'Ctrl+S', onClick: onSave },
         {
-          label: '从磁盘重载工程',
+          label: t('从磁盘重载工程'),
           disabled: !canReloadFromDisk,
           onClick: onReloadFromDisk,
         },
@@ -240,173 +244,173 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
           ? ([
               { type: 'separator' as const },
               {
-                label: '关闭全部已打开脚本',
+                label: t('关闭全部已打开脚本'),
                 onClick: () => dispatchEditorCommand({ type: 'script.closeAllTabs' }),
               },
             ] as MenuItemSpec[])
           : []),
         { type: 'separator' },
-        { label: '导入 .jyx3mod.json...', onClick: onTriggerImportJson },
-        { label: '导出 .jyx3mod.json', onClick: onExportJson },
+        { label: t('导入 .jyx3mod.json...'), onClick: onTriggerImportJson },
+        { label: t('导出 .jyx3mod.json'), onClick: onExportJson },
         ...(onPublishSteamWorkshop
           ? ([
               { type: 'separator' as const },
               {
-                label: '发布 / 更新到 Steam 创意工坊...',
+                label: t('发布 / 更新到 Steam 创意工坊...'),
                 onClick: onPublishSteamWorkshop,
               },
             ] as MenuItemSpec[])
           : []),
         { type: 'separator' },
-        { type: 'header', label: '项目配置表 (CSV / JSON)' },
+        { type: 'header', label: t('项目配置表 (CSV / JSON)') },
         {
-          label: '导入全部配置表 (.zip / .csv / .json)...',
+          label: t('导入全部配置表 (.zip / .csv / .json)...'),
           onClick: () => onOpenProjectTablesModal('import'),
         },
         {
-          label: '导出全部配置表 (.zip / .json)...',
+          label: t('导出全部配置表 (.zip / .json)...'),
           onClick: () => onOpenProjectTablesModal('export'),
         },
         { type: 'separator' },
-        { label: '退出编辑器', danger: true, onClick: onRequestExit },
+        { label: t('退出编辑器'), danger: true, onClick: onRequestExit },
       ],
     },
     {
       id: 'edit',
-      label: '编辑',
+      label: t('编辑'),
       items: [
         {
-          label: '撤销 (Undo)',
+          label: t('撤销 (Undo)'),
           shortcut: 'Ctrl+Z',
           disabled: history.length === 0,
           onClick: () => {
             if (undo()) {
-              pushToast('已撤销上一步修改', 'info');
-              editorLog('撤销上一步修改 (Ctrl+Z)', { level: 'info', source: 'Editor' });
+              pushToast(t('已撤销上一步修改'), 'info');
+              editorLog(t('撤销上一步修改 (Ctrl+Z)'), { level: 'info', source: 'Editor' });
             }
           },
         },
         {
-          label: '重做 (Redo)',
+          label: t('重做 (Redo)'),
           shortcut: 'Ctrl+Y',
           disabled: future.length === 0,
           onClick: () => {
             if (redo()) {
-              pushToast('已重做修改', 'info');
-              editorLog('重做修改 (Ctrl+Y)', { level: 'info', source: 'Editor' });
+              pushToast(t('已重做修改'), 'info');
+              editorLog(t('重做修改 (Ctrl+Y)'), { level: 'info', source: 'Editor' });
             }
           },
         },
         { type: 'separator' },
         {
-          label: '复制选中对象',
+          label: t('复制选中对象'),
           shortcut: 'Ctrl+D',
           disabled: activeTab !== 'scene' || selectedTargets.length === 0,
           onClick: () => dispatchEditorCommand({ type: 'scene.duplicate' }),
         },
         {
-          label: '删除 / 隐藏选中对象',
+          label: t('删除 / 隐藏选中对象'),
           shortcut: 'Del',
           disabled: activeTab !== 'scene' || selectedTargets.length === 0,
           onClick: () => dispatchEditorCommand({ type: 'scene.delete' }),
         },
         {
-          label: '清空选择',
+          label: t('清空选择'),
           shortcut: 'Esc',
           disabled: activeTab !== 'scene' || selectedTargets.length === 0,
           onClick: clearSelection,
         },
         { type: 'separator' },
-        { label: '实时试玩当前 MOD', onClick: onPlayInEditor },
-        { label: '工程设置 (Project Settings)', onClick: () => setActiveTab('meta') },
+        { label: t('实时试玩当前 MOD'), onClick: onPlayInEditor },
+        { label: t('工程设置 (Project Settings)'), onClick: () => setActiveTab('meta') },
       ],
     },
     {
       id: 'assets',
-      label: '资产',
+      label: t('资产'),
       items: [
-        { label: '打开场景资产面板 (Assets)', onClick: () => focusScenePanel('assets') },
+        { label: t('打开场景资产面板 (Assets)'), onClick: () => focusScenePanel('assets') },
         {
-          label: '导入外部 3D 模型 (.glb/.fbx/.obj)...',
+          label: t('导入外部 3D 模型 (.glb/.fbx/.obj)...'),
           onClick: () =>
             ensureSceneAndRun(() => {
               focusDockPanel('scene', 'assets', SCENE_PANEL_IDS, SCENE_DEFAULT_DOCK_LAYOUT);
               dispatchEditorCommand({ type: 'scene.openImportModels' });
             }),
         },
-        { label: '打开 MOD 资产总览中心', onClick: () => setActiveTab('assets') },
+        { label: t('打开 MOD 资产总览中心'), onClick: () => setActiveTab('assets') },
         { type: 'separator' },
-        { label: '打开 TS 脚本编辑器', onClick: () => setActiveTab('events') },
+        { label: t('打开 TS 脚本编辑器'), onClick: () => setActiveTab('events') },
         {
-          label: '重新校验并热重载 TS 脚本',
+          label: t('重新校验并热重载 TS 脚本'),
           disabled: activeTab !== 'events',
           onClick: () => dispatchEditorCommand({ type: 'script.hotReload' }),
         },
         { type: 'separator' },
-        { label: '执行 Schema 校验并输出到日志', onClick: runSchemaLogCheck },
+        { label: t('执行 Schema 校验并输出到日志'), onClick: runSchemaLogCheck },
       ],
     },
     {
       id: 'gameobject',
-      label: '物体',
+      label: t('物体'),
       items: [
-        { type: 'header', label: '交互实体' },
+        { type: 'header', label: t('交互实体') },
         {
-          label: '新建 NPC 角色',
+          label: t('新建 NPC 角色'),
           onClick: () =>
             ensureSceneAndRun(() => dispatchEditorCommand({ type: 'scene.create', kind: 'npc' })),
         },
         {
-          label: '新建宝箱',
+          label: t('新建宝箱'),
           onClick: () =>
             ensureSceneAndRun(() => dispatchEditorCommand({ type: 'scene.create', kind: 'chest' })),
         },
         {
-          label: '新建场景传送点',
+          label: t('新建场景传送点'),
           onClick: () =>
             ensureSceneAndRun(() =>
               dispatchEditorCommand({ type: 'scene.create', kind: 'portal' })
             ),
         },
         {
-          label: '新建区域触发器',
+          label: t('新建区域触发器'),
           onClick: () =>
             ensureSceneAndRun(() =>
               dispatchEditorCommand({ type: 'scene.create', kind: 'trigger' })
             ),
         },
         { type: 'separator' },
-        { type: 'header', label: '3D 场景摆件' },
+        { type: 'header', label: t('3D 场景摆件') },
         {
-          label: '飞檐凉亭 (Pavilion)',
+          label: t('飞檐凉亭 (Pavilion)'),
           onClick: () =>
             ensureSceneAndRun(() =>
               dispatchEditorCommand({ type: 'scene.create', kind: 'prop', propKind: 'pavilion' })
             ),
         },
         {
-          label: '青瓦民居 (House)',
+          label: t('青瓦民居 (House)'),
           onClick: () =>
             ensureSceneAndRun(() =>
               dispatchEditorCommand({ type: 'scene.create', kind: 'prop', propKind: 'house' })
             ),
         },
         {
-          label: '江湖山门 (Gate)',
+          label: t('江湖山门 (Gate)'),
           onClick: () =>
             ensureSceneAndRun(() =>
               dispatchEditorCommand({ type: 'scene.create', kind: 'prop', propKind: 'gate' })
             ),
         },
         {
-          label: '迎客古松 (Pine)',
+          label: t('迎客古松 (Pine)'),
           onClick: () =>
             ensureSceneAndRun(() =>
               dispatchEditorCommand({ type: 'scene.create', kind: 'prop', propKind: 'pine' })
             ),
         },
         {
-          label: '红灯笼立柱 (Lantern)',
+          label: t('红灯笼立柱 (Lantern)'),
           onClick: () =>
             ensureSceneAndRun(() =>
               dispatchEditorCommand({ type: 'scene.create', kind: 'prop', propKind: 'lantern' })
@@ -414,13 +418,13 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
         },
         { type: 'separator' },
         {
-          label: '聚焦选中物体',
+          label: t('聚焦选中物体'),
           shortcut: 'F',
           disabled: activeTab !== 'scene' || selectedTargets.length === 0,
           onClick: () => dispatchEditorCommand({ type: 'scene.focus' }),
         },
         {
-          label: '选中物体贴合地面',
+          label: t('选中物体贴合地面'),
           disabled: activeTab !== 'scene' || selectedTargets.length === 0,
           onClick: () => dispatchEditorCommand({ type: 'scene.snapToGround' }),
         },
@@ -428,59 +432,59 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
     },
     {
       id: 'tools',
-      label: '工具',
+      label: t('工具'),
       items: [
-        { type: 'header', label: '变换工具' },
+        { type: 'header', label: t('变换工具') },
         {
-          label: '漫游平移 (Hand)',
+          label: t('漫游平移 (Hand)'),
           shortcut: 'Q',
           checked: gizmoMode === 'hand',
           onClick: () => ensureSceneAndRun(() => setGizmoMode('hand')),
         },
         {
-          label: '移动工具 (Move)',
+          label: t('移动工具 (Move)'),
           shortcut: 'W',
           checked: gizmoMode === 'translate',
           onClick: () => ensureSceneAndRun(() => setGizmoMode('translate')),
         },
         {
-          label: '旋转工具 (Rotate)',
+          label: t('旋转工具 (Rotate)'),
           shortcut: 'E',
           checked: gizmoMode === 'rotate',
           onClick: () => ensureSceneAndRun(() => setGizmoMode('rotate')),
         },
         {
-          label: '缩放工具 (Scale)',
+          label: t('缩放工具 (Scale)'),
           shortcut: 'R',
           checked: gizmoMode === 'scale',
           onClick: () => ensureSceneAndRun(() => setGizmoMode('scale')),
         },
         { type: 'separator' },
         {
-          label: `切换坐标系 (当前: ${gizmoSpace === 'world' ? 'Global' : 'Local'})`,
+          label: t('切换坐标系 (当前: {val})', { val: gizmoSpace === 'world' ? 'Global' : 'Local' }),
           shortcut: 'X',
           onClick: () =>
             ensureSceneAndRun(() => setGizmoSpace(gizmoSpace === 'world' ? 'local' : 'world')),
         },
         {
-          label: '切换网格吸附',
+          label: t('切换网格吸附'),
           shortcut: 'V',
           onClick: () =>
             ensureSceneAndRun(() => dispatchEditorCommand({ type: 'scene.toggleGridSnap' })),
         },
         {
-          label: '切换着色 / 线框渲染',
+          label: t('切换着色 / 线框渲染'),
           onClick: () =>
             ensureSceneAndRun(() => dispatchEditorCommand({ type: 'scene.toggleWireframe' })),
         },
         { type: 'separator' },
-        { type: 'header', label: '地编与视角' },
+        { type: 'header', label: t('地编与视角') },
         {
-          label: '打开地形雕琢与地表刷',
+          label: t('打开地形雕琢与地表刷'),
           onClick: () => focusScenePanel('terrain'),
         },
         {
-          label: '显示可行走区与寻路编辑',
+          label: t('显示可行走区与寻路编辑'),
           onClick: () =>
             ensureSceneAndRun(() => {
               setShowWalkableOverlay(true);
@@ -488,12 +492,12 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
             }),
         },
         {
-          label: '重置透视视角 (Persp)',
+          label: t('重置透视视角 (Persp)'),
           onClick: () =>
             ensureSceneAndRun(() => dispatchEditorCommand({ type: 'scene.setView', preset: 'persp' })),
         },
         {
-          label: '俯视对齐视角 (Top)',
+          label: t('俯视对齐视角 (Top)'),
           onClick: () =>
             ensureSceneAndRun(() => dispatchEditorCommand({ type: 'scene.setView', preset: 'top' })),
         },
@@ -501,27 +505,27 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
     },
     {
       id: 'window',
-      label: '窗口',
+      label: t('窗口'),
       items: [
-        { type: 'header', label: '3D 场景视口面板' },
+        { type: 'header', label: t('3D 场景视口面板') },
         ...SCENE_PANELS_MENU.map((p) => ({
-          label: p.label,
+          label: t(p.label),
           onClick: () => focusScenePanel(p.id),
         })),
         { type: 'separator' },
-        { type: 'header', label: '场景布局预设 (Layouts)' },
+        { type: 'header', label: t('场景布局预设 (Layouts)') },
         ...SCENE_LAYOUT_PRESETS.map((preset) => ({
-          label: preset.label,
+          label: t(preset.label),
           checked: sceneLayoutPreset === preset.id,
           onClick: () => applyScenePreset(preset.id),
         })),
         { type: 'separator' },
-        { label: '重置当前工作区布局', onClick: onResetCurrentLayout },
-        { label: '重置全部工作区布局', onClick: onResetAllLayouts },
+        { label: t('重置当前工作区布局'), onClick: onResetCurrentLayout },
+        { label: t('重置全部工作区布局'), onClick: onResetAllLayouts },
         { type: 'separator' },
-        { type: 'header', label: '功能模块切换' },
+        { type: 'header', label: t('功能模块切换') },
         ...MODULE_LABELS.map((m) => ({
-          label: m.label,
+          label: t(m.label),
           checked: activeTab === m.id,
           onClick: () => setActiveTab(m.id),
         })),
@@ -529,21 +533,21 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
     },
     {
       id: 'help',
-      label: '帮助',
+      label: t('帮助'),
       items: [
-        { label: '快捷键与 Unity 视口操作指南', onClick: () => setHelpOpen(true) },
+        { label: t('快捷键与 Unity 视口操作指南'), onClick: () => setHelpOpen(true) },
         {
-          label: '输出当前工程诊断信息到 Console',
+          label: t('输出当前工程诊断信息到 Console'),
           onClick: () => {
             focusScenePanel('console');
             editorLog(
-              `MOD「${mod.meta.name}」(${mod.meta.id}) · 场景 ${mod.scenes.length} · 角色 ${mod.characters.length} · 武学 ${mod.skills.length} · 道具 ${mod.items.length} · 脚本 ${Object.keys(mod.scripts ?? {}).length}`,
+              t('MOD「{name}」({id}) · 场景 {scenesCount} · 角色 {charactersCount} · 武学 {skillsCount} · 道具 {itemsCount} · 脚本 {count}', { name: mod.meta.name, id: mod.meta.id, scenesCount: mod.scenes.length, charactersCount: mod.characters.length, skillsCount: mod.skills.length, itemsCount: mod.items.length, count: Object.keys(mod.scripts ?? {}).length }),
               { level: 'info', source: 'Editor' }
             );
           },
         },
         { type: 'separator' },
-        { label: '关于 侠启Studio（版本与开源致谢）', onClick: () => setAboutOpen(true) },
+        { label: t('关于 侠启Studio（版本与开源致谢）'), onClick: () => setAboutOpen(true) },
       ],
     },
   ];
@@ -557,7 +561,7 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
         {/* Left: Brand Badge + Desktop Menu Items */}
         <div className="flex items-center gap-0.5">
           <span className="mr-1.5 flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-amber-300">
-            侠启Studio
+            {t('侠启Studio')}
           </span>
           {menus.map((menu) => {
             const isOpen = openMenuId === menu.id;
@@ -644,13 +648,13 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
           <button
             type="button"
             onClick={() => onOpenProjectModal('open')}
-            title={`${mod.meta.name} · ${projectBadgeText}（点击切换或管理本地工程）`}
+            title={t('{name} · {projectBadgeText}（点击切换或管理本地工程）', { name: mod.meta.name, projectBadgeText })}
             className="hidden max-w-[420px] items-center gap-1.5 rounded px-2 py-0.5 text-[11px] text-stone-300 transition hover:bg-stone-800/80 hover:text-amber-200 md:flex"
           >
             <FolderOpen className="h-3 w-3 shrink-0 text-amber-400/80" />
             <span className="truncate font-semibold text-stone-100">{mod.meta.name}</span>
             {dirty && (
-              <span className="shrink-0 text-[10px] font-medium text-amber-400" title="存在未保存修改">
+              <span className="shrink-0 text-[10px] font-medium text-amber-400" title={t('存在未保存修改')}>
                 ●
               </span>
             )}
@@ -662,15 +666,17 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
 
           <span className="hidden h-3.5 w-px bg-stone-800 md:inline-block" />
 
+          <LanguageSwitcher variant="studio" compact />
+
           <button
             type="button"
             data-testid="editor-exit-btn"
             onClick={onRequestExit}
-            title="退出 侠启Studio 并返回首页"
+            title={t('退出 侠启Studio 并返回首页')}
             className="flex shrink-0 items-center gap-1 rounded px-2 py-0.5 text-[11px] text-stone-400 transition hover:bg-rose-950/60 hover:text-rose-200"
           >
             <LogOut className="h-3 w-3" />
-            <span>退出</span>
+            <span>{t('退出')}</span>
           </button>
         </div>
       </div>
@@ -690,7 +696,7 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
             <div className="mb-3 flex items-center justify-between border-b border-stone-800 pb-2.5">
               <span className="flex items-center gap-2 text-sm font-bold text-amber-200">
                 <Keyboard className="h-4 w-4 text-amber-400" />
-                侠启Studio · 场景快捷键与操作指南
+                {t('侠启Studio · 场景快捷键与操作指南')}
               </span>
               <button
                 type="button"
@@ -702,54 +708,54 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
             </div>
             <div className="grid grid-cols-2 gap-3 text-[11px]">
               <div className="space-y-1.5 rounded-lg border border-stone-800 bg-stone-950/70 p-3">
-                <div className="font-semibold text-sky-300">视口相机漫游</div>
+                <div className="font-semibold text-sky-300">{t('视口相机漫游')}</div>
                 <div className="flex justify-between">
-                  <span className="text-stone-400">第一人称环视 + 飞行</span>
-                  <span className="font-mono text-stone-200">右键 + WASD / QE</span>
+                  <span className="text-stone-400">{t('第一人称环视 + 飞行')}</span>
+                  <span className="font-mono text-stone-200">{t('右键 + WASD / QE')}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-stone-400">飞行加速 / 调节速度</span>
-                  <span className="font-mono text-stone-200">Shift / 右键+滚轮</span>
+                  <span className="text-stone-400">{t('飞行加速 / 调节速度')}</span>
+                  <span className="font-mono text-stone-200">{t('Shift / 右键+滚轮')}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-stone-400">环绕目标旋转</span>
-                  <span className="font-mono text-stone-200">Alt + 左键拖拽</span>
+                  <span className="text-stone-400">{t('环绕目标旋转')}</span>
+                  <span className="font-mono text-stone-200">{t('Alt + 左键拖拽')}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-stone-400">平移视口</span>
-                  <span className="font-mono text-stone-200">中键 / Q + 左键</span>
+                  <span className="text-stone-400">{t('平移视口')}</span>
+                  <span className="font-mono text-stone-200">{t('中键 / Q + 左键')}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-stone-400">聚焦选中物体</span>
-                  <span className="font-mono text-stone-200">F / 视口双击</span>
+                  <span className="text-stone-400">{t('聚焦选中物体')}</span>
+                  <span className="font-mono text-stone-200">{t('F / 视口双击')}</span>
                 </div>
               </div>
               <div className="space-y-1.5 rounded-lg border border-stone-800 bg-stone-950/70 p-3">
-                <div className="font-semibold text-amber-300">变换与编辑</div>
+                <div className="font-semibold text-amber-300">{t('变换与编辑')}</div>
                 <div className="flex justify-between">
-                  <span className="text-stone-400">漫游 / 移动 / 旋转 / 缩放</span>
+                  <span className="text-stone-400">{t('漫游 / 移动 / 旋转 / 缩放')}</span>
                   <span className="font-mono text-stone-200">Q / W / E / R</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-stone-400">切换 Global / Local</span>
+                  <span className="text-stone-400">{t('切换 Global / Local')}</span>
                   <span className="font-mono text-stone-200">X</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-stone-400">开关网格吸附</span>
+                  <span className="text-stone-400">{t('开关网格吸附')}</span>
                   <span className="font-mono text-stone-200">V</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-stone-400">复制 / 重命名 / 删除</span>
+                  <span className="text-stone-400">{t('复制 / 重命名 / 删除')}</span>
                   <span className="font-mono text-stone-200">Ctrl+D / F2 / Del</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-stone-400">撤销 / 重做 / 保存</span>
+                  <span className="text-stone-400">{t('撤销 / 重做 / 保存')}</span>
                   <span className="font-mono text-stone-200">Ctrl+Z / Y / S</span>
                 </div>
               </div>
             </div>
             <div className="mt-3 rounded-lg border border-stone-800 bg-stone-950/60 px-3 py-2 text-[11px] text-stone-400">
-              提示：支持直接从「资产 Assets」面板拖拽 3D 素材或实体到 3D 视口落点放置；在「属性 Inspector」中按住 X/Y/Z 轴色块左右拖拽可平滑调节数值。
+              {t('提示：支持直接从「资产 Assets」面板拖拽 3D 素材或实体到 3D 视口落点放置；在「属性 Inspector」中按住 X/Y/Z 轴色块左右拖拽可平滑调节数值。')}
             </div>
           </div>
         </div>

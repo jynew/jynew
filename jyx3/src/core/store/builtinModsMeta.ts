@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import type { ModCategory } from './modSourceSchema';
 
 export type BuiltinModKey = 'sample' | 'roguelike' | 'jyx2';
@@ -119,7 +120,10 @@ export function parseSelectedModKeys(
     const resolved = ALIAS_MAP.get(tok.toLowerCase());
     if (!resolved) {
       throw new Error(
-        `未知 MOD 标识 "${tok}"，可选值: ${ALL_BUILTIN_MOD_KEYS.join(', ')}, all`
+        t('未知 MOD 标识 "{tok}"，可选值: {options}', {
+          tok,
+          options: `${ALL_BUILTIN_MOD_KEYS.join(', ')}, all`,
+        })
       );
     }
     if (!seen.has(resolved)) {
@@ -128,4 +132,42 @@ export function parseSelectedModKeys(
     }
   }
   return out;
+}
+
+const BUILTIN_MOD_BY_ID = new Map<string, BuiltinModDescriptor>(
+  Object.values(BUILTIN_MOD_DESCRIPTORS).map((d) => [d.id, d])
+);
+
+/**
+ * Returns localized display metadata for an official built-in MOD entry, or passes
+ * through community / custom MOD fields unchanged.
+ */
+export function localizeModDisplayFields<
+  T extends {
+    id: string;
+    name: string;
+    subtitle?: string;
+    description?: string;
+    author?: string;
+    tags?: string[];
+  },
+>(entry: T): T {
+  const builtin = BUILTIN_MOD_BY_ID.get(entry.id);
+  if (!builtin) return entry;
+  return {
+    ...entry,
+    name: entry.name === builtin.name ? t(builtin.name) : entry.name,
+    subtitle:
+      entry.subtitle === builtin.subtitle
+        ? t(builtin.subtitle)
+        : entry.subtitle
+          ? t(entry.subtitle)
+          : entry.subtitle,
+    description:
+      entry.description === builtin.description
+        ? t(builtin.description)
+        : entry.description,
+    author: entry.author === builtin.author ? t(builtin.author) : entry.author,
+    tags: entry.tags ? entry.tags.map((tag) => t(tag)) : entry.tags,
+  };
 }

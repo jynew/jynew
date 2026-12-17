@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 /**
  * Zero-dependency RFC-1952/PKZIP-compatible ZIP archive builder & reader
  * for exporting and importing project configuration tables (CSVs + manifest).
@@ -172,7 +173,7 @@ export function createZipArchive(entries: ReadonlyArray<ZipEntryInput>, now = ne
 
 async function inflateRawBytes(compressed: Uint8Array): Promise<Uint8Array> {
   if (typeof DecompressionStream === 'undefined') {
-    throw new Error('当前运行环境不支持解压 DEFLATE 压缩的 ZIP 条目，请使用未压缩 ZIP 或直接多选 CSV 文件导入');
+    throw new Error(t('当前运行环境不支持解压 DEFLATE 压缩的 ZIP 条目，请使用未压缩 ZIP 或直接多选 CSV 文件导入'));
   }
   const stream = new DecompressionStream('deflate-raw');
   const writer = stream.writable.getWriter();
@@ -223,7 +224,7 @@ export function isZipBytes(bytes: Uint8Array): boolean {
  */
 export async function readZipArchive(bytes: Uint8Array): Promise<ZipEntryOutput[]> {
   if (bytes.length < 22) {
-    throw new Error('ZIP 文件长度无效或已损坏');
+    throw new Error(t('ZIP 文件长度无效或已损坏'));
   }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
@@ -240,14 +241,14 @@ export async function readZipArchive(bytes: Uint8Array): Promise<ZipEntryOutput[
     }
   }
   if (eocdPos < 0) {
-    throw new Error('未找到合法的 ZIP 中央目录结束标记 (EOCD)');
+    throw new Error(t('未找到合法的 ZIP 中央目录结束标记 (EOCD)'));
   }
 
   const totalEntries = view.getUint16(eocdPos + 10, true);
   const centralSize = view.getUint32(eocdPos + 12, true);
   const centralOffset = view.getUint32(eocdPos + 16, true);
   if (centralOffset + centralSize > bytes.length) {
-    throw new Error('ZIP 中央目录偏移越界，文件可能不完整');
+    throw new Error(t('ZIP 中央目录偏移越界，文件可能不完整'));
   }
 
   const results: ZipEntryOutput[] = [];
@@ -257,7 +258,7 @@ export async function readZipArchive(bytes: Uint8Array): Promise<ZipEntryOutput[
   for (let idx = 0; idx < totalEntries && cursor + 46 <= centralEnd; idx++) {
     const sig = view.getUint32(cursor, true);
     if (sig !== 0x02014b50) {
-      throw new Error(`ZIP 中央目录第 ${idx + 1} 项签名无效`);
+      throw new Error(t('ZIP 中央目录第 {val} 项签名无效', { val: idx + 1 }));
     }
     const flags = view.getUint16(cursor + 8, true);
     const method = view.getUint16(cursor + 10, true);
@@ -288,17 +289,17 @@ export async function readZipArchive(bytes: Uint8Array): Promise<ZipEntryOutput[
     }
 
     if (localHeaderOffset + 30 > bytes.length) {
-      throw new Error(`ZIP 条目「${cleanName}」本地头偏移越界`);
+      throw new Error(t('ZIP 条目「{cleanName}」本地头偏移越界', { cleanName }));
     }
     if (view.getUint32(localHeaderOffset, true) !== 0x04034b50) {
-      throw new Error(`ZIP 条目「${cleanName}」本地头签名无效`);
+      throw new Error(t('ZIP 条目「{cleanName}」本地头签名无效', { cleanName }));
     }
     const localNameLen = view.getUint16(localHeaderOffset + 26, true);
     const localExtraLen = view.getUint16(localHeaderOffset + 28, true);
     const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
     const dataEnd = dataStart + compressedSize;
     if (dataEnd > bytes.length) {
-      throw new Error(`ZIP 条目「${cleanName}」数据长度越界`);
+      throw new Error(t('ZIP 条目「{cleanName}」数据长度越界', { cleanName }));
     }
 
     const compressedSlice = bytes.subarray(dataStart, dataEnd);
@@ -308,7 +309,7 @@ export async function readZipArchive(bytes: Uint8Array): Promise<ZipEntryOutput[
     } else if (method === 8) {
       unpacked = await inflateRawBytes(compressedSlice);
     } else {
-      throw new Error(`ZIP 条目「${cleanName}」使用了暂不支持的压缩方式 (${method})`);
+      throw new Error(t('ZIP 条目「{cleanName}」使用了暂不支持的压缩方式 ({method})', { cleanName, method }));
     }
     results.push({ name: cleanName, data: unpacked });
   }

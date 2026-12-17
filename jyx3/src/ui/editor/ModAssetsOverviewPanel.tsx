@@ -70,6 +70,8 @@ import {
   type InspectableAsset,
 } from './AssetDetailModal';
 import { Model3DThumbnail, VfxPrefabThumbnail } from './AssetPreviewWidgets';
+import { t as tr } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 type TypeFilterKey =
   | 'all'
@@ -146,6 +148,7 @@ function formatBytes(bytes?: number): string {
 }
 
 export const ModAssetsOverviewPanel: React.FC = () => {
+  useLocale();
   const {
     mod,
     activeProject,
@@ -237,7 +240,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
         origin: 'builtin',
         key,
         name: p.name,
-        subtitle: `${p.group} · ${p.emitters.length}发射器`,
+        subtitle: tr('{group} · {emittersCount}发射器', { group: p.group, emittersCount: p.emitters.length }),
         previewKind: 'vfx_prefab',
         url: p.sourcePath,
         vfxPrefabId: p.id,
@@ -265,7 +268,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
         origin: 'builtin',
         key,
         name: pf.name,
-        subtitle: pf.sourceScene ? `来自 ${pf.sourceScene}` : pf.rawName,
+        subtitle: pf.sourceScene ? tr('来自 {sourceScene}', { sourceScene: pf.sourceScene }) : pf.rawName,
         previewKind: 'model',
         modelPreset: isChar ? 'character' : 'prop',
         url: pf.gltfUrl,
@@ -287,7 +290,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
       out.push({
         origin: 'builtin',
         key,
-        name: `立绘 #${hid}`,
+        name: tr('立绘 #{hid}', { hid }),
         subtitle: `${headPrefix}/${hid}.png`,
         previewKind: 'image',
         url: getPortraitUrl(hid, headPrefix),
@@ -306,7 +309,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
       out.push({
         origin: 'builtin',
         key,
-        name: `道具图标 #${iid}`,
+        name: tr('道具图标 #{iid}', { iid }),
         subtitle: `items/${iid}.png`,
         previewKind: 'image',
         url: getItemIconUrl(iid),
@@ -326,7 +329,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
       out.push({
         origin: 'builtin',
         key,
-        name: `原版配乐 #${mid}`,
+        name: tr('原版配乐 #{mid}', { mid }),
         subtitle: resolvedUrl.replace(/^\/assets\/jyx2\//, ''),
         previewKind: 'audio',
         url: resolvedUrl,
@@ -454,12 +457,12 @@ export const ModAssetsOverviewPanel: React.FC = () => {
         targetCol
       );
       if (!res.ok) {
-        pushToast(res.error || '导入资产失败', 'warn');
+        pushToast(res.error || tr('导入资产失败'), 'warn');
         return;
       }
       for (const ent of res.entries) invalidateThumbnailCache(ent.path);
       registerModelAssets(res.entries);
-      pushToast(`已导入 ${res.entries.length} 个资源到集合「${targetCol}」`, 'success');
+      pushToast(tr('已导入 {entriesCount} 个资源到集合「{targetCol}」', { entriesCount: res.entries.length, targetCol }), 'success');
     } finally {
       setImporting(false);
       e.target.value = '';
@@ -474,7 +477,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
     setUploadCollection(clean);
     setNewCollectionInput('');
     setAddingCollection(false);
-    pushToast(`已新建资产集合「${clean}」`, 'success');
+    pushToast(tr('已新建资产集合「{clean}」', { clean }), 'success');
   };
 
   const handleCommitRename = (oldName: string) => {
@@ -483,7 +486,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
       renameAssetCollection(oldName, next);
       if (collectionFilter === oldName) setCollectionFilter(next);
       if (uploadCollection === oldName) setUploadCollection(next);
-      pushToast(`已将资产集合重命名为「${next}」`, 'success');
+      pushToast(tr('已将资产集合重命名为「{next}」', { next }), 'success');
     }
     setRenamingCol(null);
     setRenameInput('');
@@ -493,7 +496,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
     deleteAssetCollection(colName);
     if (collectionFilter === colName) setCollectionFilter('ALL');
     if (uploadCollection === colName) setUploadCollection(DEFAULT_LOCAL_COLLECTION);
-    pushToast(`已删除自定义集合「${colName}」（原资产已归回默认/本地集合）`, 'info');
+    pushToast(tr('已删除自定义集合「{colName}」（原资产已归回默认/本地集合）', { colName }), 'info');
   };
 
   const handleConfirmDeleteLocal = async (
@@ -507,17 +510,17 @@ export const ModAssetsOverviewPanel: React.FC = () => {
         deleteDiskFiles,
       });
       if (!res.ok) {
-        pushToast(res.error || '删除本地资产失败', 'warn');
+        pushToast(res.error || tr('删除本地资产失败'), 'warn');
         return;
       }
       invalidateThumbnailCache(entry.path);
       removeModelAsset(entry.path, { ignoreOnDisk: !deleteDiskFiles && hasDisk });
       pushToast(
         deleteDiskFiles && hasDisk
-          ? `已删除资源【${entry.name}】及本地磁盘文件`
+          ? tr('已删除资源【{name}】及本地磁盘文件', { name: entry.name })
           : hasDisk
-            ? `已从清单移除资源【${entry.name}】（本地磁盘文件已保留）`
-            : `已删除资源【${entry.name}】`,
+            ? tr('已从清单移除资源【{name}】（本地磁盘文件已保留）', { name: entry.name })
+            : tr('已删除资源【{name}】', { name: entry.name }),
         'info'
       );
       setPendingDeleteAsset(null);
@@ -529,7 +532,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
   const handleCopyPath = async (p: string) => {
     try {
       await navigator.clipboard.writeText(p);
-      pushToast(`已复制：${p}`, 'info');
+      pushToast(tr('已复制：{p}', { p }), 'info');
     } catch {
       pushToast(p, 'info');
     }
@@ -542,37 +545,37 @@ export const ModAssetsOverviewPanel: React.FC = () => {
         <div>
           <h3 className="flex items-center gap-2 text-base font-bold text-amber-200">
             <Layers className="h-4 w-4 text-amber-400" />
-            全量资产中心 ({unifiedItems.length})
+            {tr('全量资产中心 (')}{unifiedItems.length})
           </h3>
           <p className="text-[11px] text-stone-400">
-            统一预览、编辑并按「资产集合」（默认集合 / 本地集合 / 自定义集合）管理全部 3D 角色、3D 场景模型、98 套战斗特效、立绘、图标与音频，以及你的本地导入资产。
+            {tr('统一预览、编辑并按「资产集合」（默认集合 / 本地集合 / 自定义集合）管理全部 3D 角色、3D 场景模型、98 套战斗特效、立绘、图标与音频，以及你的本地导入资产。')}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <select
-            aria-label="导入资产用途"
+            aria-label={tr('导入资产用途')}
             value={uploadCategory}
             onChange={(e) => setUploadCategory(e.target.value as ModAssetCategory)}
             className="rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-[11px] text-stone-200"
           >
             {UPLOAD_CATEGORY_OPTIONS.map((opt) => (
               <option key={opt.value} value={opt.value}>
-                {opt.label}
+                {tr(opt.label)}
               </option>
             ))}
           </select>
           <select
-            aria-label="导入目标资产集合"
+            aria-label={tr('导入目标资产集合')}
             value={uploadCollection}
             onChange={(e) => setUploadCollection(e.target.value)}
             className="rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-[11px] text-amber-200"
-            title="导入后自动标注的资产集合"
+            title={tr('导入后自动标注的资产集合')}
           >
             {allCollections
               .filter((c) => c !== DEFAULT_BUILTIN_COLLECTION)
               .map((c) => (
                 <option key={c} value={c}>
-                  导入到：{c}
+                  {tr('导入到：')}{c}
                 </option>
               ))}
           </select>
@@ -583,7 +586,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
             className="flex items-center gap-1 rounded-lg bg-amber-500 px-3 py-1 text-xs font-bold text-stone-950 hover:bg-amber-400 disabled:opacity-50"
           >
             <Upload className="h-3.5 w-3.5" />
-            {importing ? '导入中...' : '导入资产'}
+            {importing ? tr('导入中...') : tr('导入资产')}
           </button>
         </div>
       </div>
@@ -602,7 +605,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
               : 'border-stone-800 bg-stone-950 text-stone-300 hover:border-stone-600'
           }`}
         >
-          全部资产 ({unifiedItems.length})
+          {tr('全部资产 (')}{unifiedItems.length})
         </button>
         <button
           type="button"
@@ -617,7 +620,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
               : 'border-emerald-800/60 bg-emerald-950/40 text-emerald-200 hover:border-emerald-500'
           }`}
         >
-          我的导入资产 ({localCount})
+          {tr('我的导入资产 (')}{localCount})
         </button>
         <button
           type="button"
@@ -631,7 +634,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
               : 'border-sky-800/60 bg-sky-950/40 text-sky-200 hover:border-sky-500'
           }`}
         >
-          内置默认资产 ({builtinCount})
+          {tr('内置默认资产 (')}{builtinCount})
         </button>
       </div>
 
@@ -639,7 +642,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
       <div className="space-y-2 rounded-xl border border-stone-800/90 bg-stone-950/75 p-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-semibold text-stone-400">资产集合：</span>
+            <span className="text-[11px] font-semibold text-stone-400">{tr('资产集合：')}</span>
             <button
               type="button"
               onClick={() => {
@@ -652,7 +655,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
                   : 'border-stone-800 bg-stone-900 text-stone-400 hover:text-stone-200'
               }`}
             >
-              全部集合 ({unifiedItems.length})
+              {tr('全部集合 (')}{unifiedItems.length})
             </button>
             {allCollections.map((col) => {
               const count = countsByCollection.get(col) ?? 0;
@@ -674,7 +677,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
                       type="button"
                       onClick={() => handleCommitRename(col)}
                       className="rounded bg-amber-500 p-0.5 text-stone-950"
-                      title="确认重命名"
+                      title={tr('确认重命名')}
                     >
                       <Check className="h-3 w-3" />
                     </button>
@@ -715,7 +718,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
                           setRenamingCol(col);
                           setRenameInput(col);
                         }}
-                        title={`重命名集合「${col}」`}
+                        title={tr('重命名集合「{col}」', { col })}
                         className="rounded p-0.5 text-stone-400 hover:text-amber-200"
                       >
                         <Edit3 className="h-2.5 w-2.5" />
@@ -723,7 +726,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => handleDeleteCollection(col)}
-                        title={`删除集合「${col}」`}
+                        title={tr('删除集合「{col}」', { col })}
                         className="rounded p-0.5 text-stone-500 hover:text-red-300"
                       >
                         <X className="h-2.5 w-2.5" />
@@ -740,16 +743,16 @@ export const ModAssetsOverviewPanel: React.FC = () => {
             onClick={() => setAddingCollection((v) => !v)}
             className="flex items-center gap-1 rounded-lg border border-emerald-700/60 bg-emerald-950/50 px-2.5 py-1 text-[11px] text-emerald-200 hover:bg-emerald-900/50"
           >
-            <FolderPlus className="h-3.5 w-3.5" /> 新建集合
+            <FolderPlus className="h-3.5 w-3.5" /> {tr('新建集合')}
           </button>
         </div>
 
         {addingCollection && (
           <div className="flex items-center gap-2 pt-1">
             <input
-              aria-label="新建资产集合名称"
+              aria-label={tr('新建资产集合名称')}
               value={newCollectionInput}
-              placeholder="输入新集合名称（如 自制门派、剧情专属、Boss特效）"
+              placeholder={tr('输入新集合名称（如 自制门派、剧情专属、Boss特效）')}
               onChange={(e) => setNewCollectionInput(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') handleCreateCollection();
@@ -761,7 +764,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
               onClick={handleCreateCollection}
               className="rounded-lg bg-amber-500 px-3 py-1 text-xs font-bold text-stone-950 hover:bg-amber-400"
             >
-              确认新建
+              {tr('确认新建')}
             </button>
             <button
               type="button"
@@ -771,7 +774,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
               }}
               className="rounded-lg border border-stone-700 px-2.5 py-1 text-xs text-stone-400 hover:text-white"
             >
-              取消
+              {tr('取消')}
             </button>
           </div>
         )}
@@ -794,20 +797,20 @@ export const ModAssetsOverviewPanel: React.FC = () => {
                   : 'border-stone-800 bg-stone-950 text-stone-400 hover:text-stone-200'
               }`}
             >
-              {tab.label} ({countsByType[tab.key]})
+              {tr(tab.label)} ({countsByType[tab.key]})
             </button>
           ))}
         </div>
         <div className="relative min-w-[200px]">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-stone-500" />
           <input
-            aria-label="搜索资产"
+            aria-label={tr('搜索资产')}
             value={searchQuery}
             onChange={(e) => {
               setSearchQuery(e.target.value);
               setPageLimit(48);
             }}
-            placeholder="搜索名称、特效ID、标签、集合..."
+            placeholder={tr('搜索名称、特效ID、标签、集合...')}
             className="w-full rounded-lg border border-stone-800 bg-stone-950 py-1 pr-2.5 pl-8 text-xs text-stone-100 placeholder:text-stone-600 focus:border-amber-500 focus:outline-none"
           />
         </div>
@@ -816,7 +819,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
       {/* Asset Grid */}
       {visibleItems.length === 0 ? (
         <div className="rounded-xl border border-stone-800 bg-stone-950/60 p-6 text-center text-xs text-stone-500">
-          当前集合与筛选条件下暂无资产。你可以点击「导入资产」添加到本地集合，或点击任意「默认集合」资产将其标注到自定义集合。
+          {tr('当前集合与筛选条件下暂无资产。你可以点击「导入资产」添加到本地集合，或点击任意「默认集合」资产将其标注到自定义集合。')}
         </div>
       ) : (
         <>
@@ -869,7 +872,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
                         }}
                         className="flex items-center gap-1 rounded bg-emerald-950/80 px-2 py-0.5 text-[10px] hover:bg-emerald-900"
                       >
-                        <Volume2 className="h-3 w-3" /> 试听
+                        <Volume2 className="h-3 w-3" /> {tr('试听')}
                       </button>
                     </div>
                   )}
@@ -923,7 +926,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
                       onClick={() => setInspectingAsset(item)}
                       className="flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25"
                     >
-                      <Eye className="h-2.5 w-2.5" /> 预览/编辑
+                      <Eye className="h-2.5 w-2.5" /> {tr('预览/编辑')}
                     </button>
                     <div className="flex items-center gap-1">
                       {item.sizeBytes ? (
@@ -936,7 +939,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
                         onClick={() =>
                           void handleCopyPath(item.vfxPrefabId ?? item.builtinId ?? item.url)
                         }
-                        title="复制路径或标识"
+                        title={tr('复制路径或标识')}
                         className="rounded border border-stone-800 p-1 text-stone-400 hover:border-amber-500 hover:text-amber-200"
                       >
                         <Copy className="h-2.5 w-2.5" />
@@ -945,8 +948,8 @@ export const ModAssetsOverviewPanel: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => setPendingDeleteAsset(item.localEntry!)}
-                          aria-label={`删除本地资产 ${item.localEntry.name}`}
-                          title="删除本地资产"
+                          aria-label={tr('删除本地资产 {name}', { name: item.localEntry.name })}
+                          title={tr('删除本地资产')}
                           className="rounded border border-stone-800 p-1 text-stone-500 hover:border-red-600 hover:text-red-300"
                         >
                           <Trash2 className="h-2.5 w-2.5" />
@@ -966,7 +969,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
                 onClick={() => setPageLimit((n) => n + 48)}
                 className="rounded-lg border border-stone-700 bg-stone-950 px-4 py-1.5 text-xs text-stone-200 hover:border-amber-500 hover:text-amber-200"
               >
-                加载更多资产（已显示 {visibleItems.length} / {filteredItems.length}）
+                {tr('加载更多资产（已显示')} {visibleItems.length} / {filteredItems.length}）
               </button>
             </div>
           )}
@@ -992,16 +995,16 @@ export const ModAssetsOverviewPanel: React.FC = () => {
 
       {pendingDeleteAsset && (
         <DeleteLocalConfirmModal
-          title="删除本地资产"
+          title={tr('删除本地资产')}
           targetName={pendingDeleteAsset.name}
-          targetKindLabel="本地导入资产"
+          targetKindLabel={tr('本地导入资产')}
           localPath={formatLocalAssetDisplayPath(activeProject, pendingDeleteAsset.path)}
           supportsDeleteLocalFiles={hasLocalDiskFilesForAsset(activeProject)}
-          keepFilesDescription="仅从当前 MOD 资产清单中移除，本地工程目录下的原文件将保留在磁盘上（请记得保存工程以同步清单）。"
-          deleteFilesWarning="危险操作：将从资产清单移除，并永久删除本地磁盘上的对应资源文件，此操作无法撤销！"
-          nonDiskNotice="该资产存储在浏览器本地缓存中，确认后将从当前 MOD 与浏览器缓存中删除。"
-          confirmLabelWhenKeeping="仅从清单移除（保留本地文件）"
-          confirmLabelWhenDeletingFiles="确认并删除本地文件"
+          keepFilesDescription={tr('仅从当前 MOD 资产清单中移除，本地工程目录下的原文件将保留在磁盘上（请记得保存工程以同步清单）。')}
+          deleteFilesWarning={tr('危险操作：将从资产清单移除，并永久删除本地磁盘上的对应资源文件，此操作无法撤销！')}
+          nonDiskNotice={tr('该资产存储在浏览器本地缓存中，确认后将从当前 MOD 与浏览器缓存中删除。')}
+          confirmLabelWhenKeeping={tr('仅从清单移除（保留本地文件）')}
+          confirmLabelWhenDeletingFiles={tr('确认并删除本地文件')}
           busy={deletingAsset}
           onCancel={() => setPendingDeleteAsset(null)}
           onConfirm={(opts) => handleConfirmDeleteLocal(pendingDeleteAsset, opts)}
@@ -1012,6 +1015,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
 };
 
 const ResolvedAssetImg: React.FC<{ path: string; alt: string }> = ({ path, alt }) => {
+  useLocale();
   const resolved = useResolvedAssetUrl(path);
   return (
     <img

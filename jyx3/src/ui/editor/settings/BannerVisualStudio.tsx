@@ -34,6 +34,8 @@ import { useGameStore } from '../../../store/gameStore';
 import { useEscapeKey } from '../../common/useEscapeKey';
 import { AudioAssetField, ImageAssetField } from '../AssetPreviewWidgets';
 import { FieldLabel, SettingsCard } from './SettingsWidgets';
+import { t } from '../../../core/i18n';
+import { useLocale } from '../../common/useI18n';
 
 export type BannerPreviewMode = 'full' | 'title' | 'store' | 'split';
 export type BannerFitMode = 'contain' | 'cover';
@@ -117,11 +119,11 @@ const CURATED_BUILTIN_BANNERS: Array<{ id: string; label: string }> = [
 ];
 
 function classifyAssetSource(url: string): string {
-  if (!url) return '未配置';
-  if (/^https?:\/\//i.test(url)) return '外链 URL';
-  if (url.startsWith('assets/')) return '工程本地导入';
-  if (url.startsWith('/assets/')) return '内置素材库';
-  return '自定义路径';
+  if (!url) return t('未配置');
+  if (/^https?:\/\//i.test(url)) return t('外链 URL');
+  if (url.startsWith('assets/')) return t('工程本地导入');
+  if (url.startsWith('/assets/')) return t('内置素材库');
+  return t('自定义路径');
 }
 
 /**
@@ -142,6 +144,7 @@ const FullscreenImageLightbox: React.FC<{
   dims: { w: number; h: number } | null;
   onClose: () => void;
 }> = ({ src, rawPath, title, dims, onClose }) => {
+  useLocale();
   const [actualSize, setActualSize] = useState(false);
   const [checker, setChecker] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -164,7 +167,7 @@ const FullscreenImageLightbox: React.FC<{
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label={`${title} 全屏预览`}
+      aria-label={t('{title} 全屏预览', { title })}
     >
       <div
         className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 bg-stone-950/90 px-4 py-2.5 text-xs"
@@ -182,7 +185,7 @@ const FullscreenImageLightbox: React.FC<{
               type="button"
               onClick={handleCopyPath}
               className="hidden max-w-[320px] items-center gap-1 truncate rounded border border-stone-800 bg-stone-900 px-2 py-0.5 font-mono text-[10px] text-stone-400 hover:border-stone-700 hover:text-stone-200 sm:inline-flex"
-              title="点击复制资源路径"
+              title={t('点击复制资源路径')}
             >
               {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
               <span className="truncate">{rawPath}</span>
@@ -199,7 +202,7 @@ const FullscreenImageLightbox: React.FC<{
                 : 'border-stone-700 bg-stone-900 text-stone-300 hover:text-white'
             }`}
           >
-            {actualSize ? '1:1 原始像素' : '适应屏幕'}
+            {actualSize ? t('1:1 原始像素') : t('适应屏幕')}
           </button>
           <button
             type="button"
@@ -210,13 +213,13 @@ const FullscreenImageLightbox: React.FC<{
                 : 'border-stone-700 bg-stone-900 text-stone-300 hover:text-white'
             }`}
           >
-            {checker ? '透明棋盘格' : '深色背景'}
+            {checker ? t('透明棋盘格') : t('深色背景')}
           </button>
           <button
             type="button"
             onClick={onClose}
             className="rounded-md border border-stone-700 bg-stone-900 p-1.5 text-stone-300 hover:bg-stone-800 hover:text-white"
-            aria-label="关闭全屏预览"
+            aria-label={t('关闭全屏预览')}
           >
             <X className="h-4 w-4" />
           </button>
@@ -248,6 +251,7 @@ const FullscreenImageLightbox: React.FC<{
 export const OverviewBannerHero: React.FC<{
   onOpenBrandingStudio: () => void;
 }> = ({ onOpenBrandingStudio }) => {
+  useLocale();
   const { mod, activeProject, mutateMod, registerModelAssets } = useEditorStore();
   const { pushToast } = useGameStore();
   const jm = mod.jyx2Meta;
@@ -271,7 +275,7 @@ export const OverviewBannerHero: React.FC<{
   const handleImportFiles = async (files: File[]) => {
     const imgFiles = files.filter((f) => /\.(png|jpe?g|webp|svg)$/i.test(f.name));
     if (imgFiles.length === 0) {
-      pushToast('请拖入 PNG / JPG / WebP / SVG 图片文件', 'warn');
+      pushToast(t('请拖入 PNG / JPG / WebP / SVG 图片文件'), 'warn');
       return;
     }
     setUploading(true);
@@ -279,14 +283,14 @@ export const OverviewBannerHero: React.FC<{
       setActiveModAssetContext(activeProject, mod.meta.id);
       const res = await importModAssetFiles(activeProject, mod.meta.id, imgFiles, 'ui');
       if (!res.ok || !res.primaryEntry) {
-        pushToast(res.error || '导入封面图片失败', 'warn');
+        pushToast(res.error || t('导入封面图片失败'), 'warn');
         return;
       }
       registerModelAssets(res.entries);
       mutateMod((d) => {
         ensureJyx2MetaDefaults(d).titleBgUrl = res.primaryEntry!.path;
       });
-      pushToast(`已更新标题封面【${res.primaryEntry.name}】`, 'success');
+      pushToast(t('已更新标题封面【{name}】', { name: res.primaryEntry.name }), 'success');
     } finally {
       setUploading(false);
     }
@@ -328,7 +332,7 @@ export const OverviewBannerHero: React.FC<{
               <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-stone-950/20 via-transparent to-stone-950/60" />
               <img
                 src={bgSrc}
-                alt={`${mod.meta.name} 封面 Banner`}
+                alt={t('{name} 封面 Banner', { name: mod.meta.name })}
                 onLoad={(e) => {
                   const img = e.currentTarget;
                   if (img.naturalWidth > 0 && img.naturalHeight > 0) {
@@ -345,9 +349,9 @@ export const OverviewBannerHero: React.FC<{
               <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-stone-800 bg-stone-900 text-stone-500">
                 <ImageIcon className="h-6 w-6" />
               </div>
-              <div className="text-sm font-semibold text-stone-300">尚未设置封面 Banner 图</div>
+              <div className="text-sm font-semibold text-stone-300">{t('尚未设置封面 Banner 图')}</div>
               <p className="max-w-md text-[11px] text-stone-500">
-                拖入本地图片到此处，或点击下方「更换封面 / 封面工作室」上传或选用内置主视觉。
+                {t('拖入本地图片到此处，或点击下方「更换封面 / 封面工作室」上传或选用内置主视觉。')}
               </p>
             </div>
           )}
@@ -356,7 +360,7 @@ export const OverviewBannerHero: React.FC<{
           <div className="pointer-events-none absolute top-3 right-3 left-3 z-20 flex flex-wrap items-center justify-between gap-2">
             <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
               <span className="rounded-md border border-stone-700/80 bg-stone-950/80 px-2 py-0.5 text-[10px] font-medium text-amber-200 backdrop-blur-md">
-                完整原图预览（零裁切）
+                {t('完整原图预览（零裁切）')}
               </span>
               {dims && ratioInfo && (
                 <span className="rounded-md border border-stone-700/70 bg-stone-950/80 px-2 py-0.5 font-mono text-[10px] text-stone-300 backdrop-blur-md">
@@ -365,7 +369,7 @@ export const OverviewBannerHero: React.FC<{
               )}
               {logoSrc && (
                 <span className="rounded-md border border-emerald-600/50 bg-emerald-950/75 px-2 py-0.5 text-[10px] text-emerald-200 backdrop-blur-md">
-                  已配置独立 Logo
+                  {t('已配置独立 Logo')}
                 </span>
               )}
             </div>
@@ -377,7 +381,7 @@ export const OverviewBannerHero: React.FC<{
                   onClick={() => setLightboxOpen(true)}
                   className="flex items-center gap-1 rounded-lg border border-stone-700/80 bg-stone-950/80 px-2.5 py-1 text-[11px] text-stone-200 backdrop-blur-md transition hover:border-amber-500/60 hover:text-amber-200"
                 >
-                  <ZoomIn className="h-3.5 w-3.5" /> 全屏查看
+                  <ZoomIn className="h-3.5 w-3.5" /> {t('全屏查看')}
                 </button>
               )}
               <button
@@ -386,14 +390,14 @@ export const OverviewBannerHero: React.FC<{
                 onClick={() => fileRef.current?.click()}
                 className="flex items-center gap-1 rounded-lg border border-amber-500/50 bg-stone-950/80 px-2.5 py-1 text-[11px] text-amber-200 backdrop-blur-md transition hover:bg-amber-500/20 disabled:opacity-50"
               >
-                <Upload className="h-3.5 w-3.5" /> {uploading ? '导入中...' : '更换封面'}
+                <Upload className="h-3.5 w-3.5" /> {uploading ? t('导入中...') : t('更换封面')}
               </button>
               <button
                 type="button"
                 onClick={onOpenBrandingStudio}
                 className="flex items-center gap-1 rounded-lg border border-amber-500/60 bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-stone-950 shadow transition hover:bg-amber-400"
               >
-                <SlidersHorizontal className="h-3.5 w-3.5" /> 封面工作室
+                <SlidersHorizontal className="h-3.5 w-3.5" /> {t('封面工作室')}
               </button>
             </div>
           </div>
@@ -402,7 +406,7 @@ export const OverviewBannerHero: React.FC<{
             <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-stone-950/75 backdrop-blur-xs">
               <div className="rounded-xl border-2 border-dashed border-amber-400 bg-stone-900/90 px-6 py-4 text-center">
                 <Upload className="mx-auto mb-1.5 h-6 w-6 text-amber-300" />
-                <div className="text-sm font-bold text-amber-200">松开鼠标导入为封面 Banner</div>
+                <div className="text-sm font-bold text-amber-200">{t('松开鼠标导入为封面 Banner')}</div>
               </div>
             </div>
           )}
@@ -411,13 +415,13 @@ export const OverviewBannerHero: React.FC<{
         {/* Footer Info Strip */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-800/80 bg-stone-900/90 px-4 py-2 text-[11px] text-stone-400">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="shrink-0 text-stone-500">当前封面:</span>
+            <span className="shrink-0 text-stone-500">{t('当前封面:')}</span>
             <code className="truncate rounded bg-stone-950 px-1.5 py-0.5 font-mono text-[10px] text-stone-300">
-              {bgRaw || '（未设置，默认使用水墨底图或主角立绘）'}
+              {bgRaw || t('（未设置，默认使用水墨底图或主角立绘）')}
             </code>
           </div>
           <span className="shrink-0 text-[10px] text-stone-500">
-            支持拖拽图片替换 · 双击大图全屏检查
+            {t('支持拖拽图片替换 · 双击大图全屏检查')}
           </span>
         </div>
 
@@ -438,7 +442,7 @@ export const OverviewBannerHero: React.FC<{
         <FullscreenImageLightbox
           src={bgSrc}
           rawPath={bgRaw}
-          title={`${mod.meta.name} · 封面 Banner`}
+          title={t('{name} · 封面 Banner', { name: mod.meta.name })}
           dims={dims}
           onClose={() => setLightboxOpen(false)}
         />
@@ -451,6 +455,7 @@ export const OverviewBannerHero: React.FC<{
  * Full-featured Banner, Logo & Title Screen Visual Studio for the Branding section.
  */
 export const BannerVisualStudio: React.FC = () => {
+  useLocale();
   const { mod, activeProject, mutateMod, registerModelAssets } = useEditorStore();
   const { pushToast } = useGameStore();
 
@@ -500,7 +505,7 @@ export const BannerVisualStudio: React.FC = () => {
   const handleDropImport = async (target: 'bg' | 'logo', files: File[]) => {
     const imgFiles = files.filter((f) => /\.(png|jpe?g|webp|svg)$/i.test(f.name));
     if (imgFiles.length === 0) {
-      pushToast('请拖入 PNG / JPG / WebP / SVG 图片文件', 'warn');
+      pushToast(t('请拖入 PNG / JPG / WebP / SVG 图片文件'), 'warn');
       return;
     }
     setUploadingTarget(target);
@@ -508,7 +513,7 @@ export const BannerVisualStudio: React.FC = () => {
       setActiveModAssetContext(activeProject, mod.meta.id);
       const res = await importModAssetFiles(activeProject, mod.meta.id, imgFiles, 'ui');
       if (!res.ok || !res.primaryEntry) {
-        pushToast(res.error || '导入图片失败', 'warn');
+        pushToast(res.error || t('导入图片失败'), 'warn');
         return;
       }
       registerModelAssets(res.entries);
@@ -518,7 +523,7 @@ export const BannerVisualStudio: React.FC = () => {
         else meta.titleLogoUrl = res.primaryEntry!.path;
       });
       pushToast(
-        `已导入并应用为${target === 'bg' ? '标题封面 Banner' : '标题 Logo'}【${res.primaryEntry.name}】`,
+        t('已导入并应用为{val}【{name}】', { val: target === 'bg' ? t('标题封面 Banner') : t('标题 Logo'), name: res.primaryEntry.name }),
         'success'
       );
     } finally {
@@ -547,8 +552,8 @@ export const BannerVisualStudio: React.FC = () => {
     <div className="space-y-4">
       {/* Main Interactive Visual Showcase Card */}
       <SettingsCard
-        title="封面 Banner 与多场景实时预览"
-        subtitle="支持完整原图零裁切预览、16:9 标题屏仿真、商城展示卡对照与透明 Logo 检视"
+        title={t('封面 Banner 与多场景实时预览')}
+        subtitle={t('支持完整原图零裁切预览、16:9 标题屏仿真、商城展示卡对照与透明 Logo 检视')}
         icon={<Monitor className="h-4 w-4" />}
         badge={
           bgDims && bgRatio ? (
@@ -564,9 +569,9 @@ export const BannerVisualStudio: React.FC = () => {
                 type="button"
                 onClick={() => setLightboxTarget('bg')}
                 className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-900 px-2 py-1 text-[11px] text-stone-200 transition hover:border-amber-500/60 hover:text-amber-200"
-                title="全屏检查封面原图"
+                title={t('全屏检查封面原图')}
               >
-                <Maximize2 className="h-3.5 w-3.5" /> 全屏
+                <Maximize2 className="h-3.5 w-3.5" /> {t('全屏')}
               </button>
             )}
           </div>
@@ -579,10 +584,10 @@ export const BannerVisualStudio: React.FC = () => {
           <div className="inline-flex flex-wrap items-center rounded-lg border border-stone-800 bg-stone-950 p-0.5">
             {(
               [
-                { id: 'full', label: '完整原图', icon: Expand },
-                { id: 'title', label: '16:9 标题屏', icon: Monitor },
-                { id: 'store', label: '商城卡片', icon: Store },
-                { id: 'split', label: 'Banner / Logo 双览', icon: Columns2 },
+                { id: 'full', label: t('完整原图'), icon: Expand },
+                { id: 'title', label: t('16:9 标题屏'), icon: Monitor },
+                { id: 'store', label: t('商城卡片'), icon: Store },
+                { id: 'split', label: t('Banner / Logo 双览'), icon: Columns2 },
               ] as const
             ).map((tab) => {
               const Icon = tab.icon;
@@ -613,8 +618,8 @@ export const BannerVisualStudio: React.FC = () => {
                 <div className="inline-flex items-center rounded-lg border border-stone-800 bg-stone-950 p-0.5">
                   {(
                     [
-                      ['contain', '完整适配'],
-                      ['cover', '智能铺满'],
+                      ['contain', t('完整适配')],
+                      ['cover', t('智能铺满')],
                     ] as const
                   ).map(([fitId, label]) => (
                     <button
@@ -645,7 +650,7 @@ export const BannerVisualStudio: React.FC = () => {
                             : 'text-stone-400 hover:text-stone-200'
                         }`}
                       >
-                        {FOCAL_LABELS[pt]}
+                        {t(FOCAL_LABELS[pt])}
                       </button>
                     ))}
                   </div>
@@ -654,9 +659,9 @@ export const BannerVisualStudio: React.FC = () => {
                 <div className="inline-flex items-center rounded-lg border border-stone-800 bg-stone-950 p-0.5">
                   {(
                     [
-                      ['auto', '自适应'],
-                      ['compact', '紧凑'],
-                      ['theater', '宽展'],
+                      ['auto', t('自适应')],
+                      ['compact', t('紧凑')],
+                      ['theater', t('宽展')],
                     ] as const
                   ).map(([sz, label]) => (
                     <button
@@ -677,9 +682,9 @@ export const BannerVisualStudio: React.FC = () => {
                 <div className="inline-flex items-center rounded-lg border border-stone-800 bg-stone-950 p-0.5">
                   {(
                     [
-                      ['ambient', '氛围'],
-                      ['dark', '暗底'],
-                      ['checker', '棋盘'],
+                      ['ambient', t('氛围')],
+                      ['dark', t('暗底')],
+                      ['checker', t('棋盘')],
                     ] as const
                   ).map(([bg, label]) => (
                     <button
@@ -707,7 +712,7 @@ export const BannerVisualStudio: React.FC = () => {
                         : 'border-stone-800 bg-stone-950 text-stone-400 hover:text-stone-200'
                     }`}
                   >
-                    <Layers className="h-3 w-3" /> 叠加 Logo
+                    <Layers className="h-3 w-3" /> {t('叠加 Logo')}
                   </button>
                 )}
               </>
@@ -718,8 +723,8 @@ export const BannerVisualStudio: React.FC = () => {
                 <div className="inline-flex items-center rounded-lg border border-stone-800 bg-stone-950 p-0.5">
                   {(
                     [
-                      ['ink', '实机水墨右偏羽化'],
-                      ['fullbleed', '全幅暗调预览'],
+                      ['ink', t('实机水墨右偏羽化')],
+                      ['fullbleed', t('全幅暗调预览')],
                     ] as const
                   ).map(([id, label]) => (
                     <button
@@ -750,7 +755,7 @@ export const BannerVisualStudio: React.FC = () => {
                   ) : (
                     <EyeOff className="h-3 w-3" />
                   )}
-                  {prefs.showTitleOverlay ? '界面叠加：开' : '界面叠加：关'}
+                  {prefs.showTitleOverlay ? t('界面叠加：开') : t('界面叠加：关')}
                 </button>
               </>
             )}
@@ -759,9 +764,9 @@ export const BannerVisualStudio: React.FC = () => {
               <div className="inline-flex items-center rounded-lg border border-stone-800 bg-stone-950 p-0.5">
                 {(
                   [
-                    ['checker', '透明棋盘格'],
-                    ['dark', '深色暗房'],
-                    ['ambient', '氛围背景'],
+                    ['checker', t('透明棋盘格')],
+                    ['dark', t('深色暗房')],
+                    ['ambient', t('氛围背景')],
                   ] as const
                 ).map(([bg, label]) => (
                   <button
@@ -820,7 +825,7 @@ export const BannerVisualStudio: React.FC = () => {
                   )}
                   <img
                     src={bgSrc}
-                    alt="标题封面 Banner 预览"
+                    alt={t('标题封面 Banner 预览')}
                     onLoad={(e) => {
                       const img = e.currentTarget;
                       if (img.naturalWidth > 0 && img.naturalHeight > 0) {
@@ -835,7 +840,7 @@ export const BannerVisualStudio: React.FC = () => {
                     <div className="pointer-events-none absolute inset-x-0 bottom-5 z-20 flex justify-center px-6">
                       <img
                         src={logoSrc}
-                        alt="标题 Logo 叠加"
+                        alt={t('标题 Logo 叠加')}
                         className="max-h-24 max-w-[65%] object-contain drop-shadow-[0_6px_22px_rgba(0,0,0,0.95)]"
                       />
                     </div>
@@ -845,10 +850,10 @@ export const BannerVisualStudio: React.FC = () => {
                 <div className="flex flex-col items-center justify-center gap-2 px-6 py-14 text-center">
                   <ImageIcon className="h-9 w-9 text-stone-600" />
                   <div className="text-xs font-semibold text-stone-300">
-                    {bgRaw && bgErr ? '图片未能加载，请检查路径是否正确' : '未配置标题封面图'}
+                    {bgRaw && bgErr ? t('图片未能加载，请检查路径是否正确') : t('未配置标题封面图')}
                   </div>
                   <p className="text-[11px] text-stone-500">
-                    可直接拖拽 PNG / JPG / WebP 图片至此区域导入，或在下方选择内置图库。
+                    {t('可直接拖拽 PNG / JPG / WebP 图片至此区域导入，或在下方选择内置图库。')}
                   </p>
                 </div>
               )}
@@ -857,7 +862,7 @@ export const BannerVisualStudio: React.FC = () => {
                 <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-stone-950/75 backdrop-blur-xs">
                   <div className="rounded-xl border-2 border-dashed border-amber-400 bg-stone-900/95 px-6 py-4 text-center">
                     <Upload className="mx-auto mb-1 h-6 w-6 text-amber-300" />
-                    <div className="text-sm font-bold text-amber-200">松开鼠标导入为封面 Banner</div>
+                    <div className="text-sm font-bold text-amber-200">{t('松开鼠标导入为封面 Banner')}</div>
                   </div>
                 </div>
               )}
@@ -879,7 +884,7 @@ export const BannerVisualStudio: React.FC = () => {
                   prefs.titleLayout === 'ink' ? (
                     <img
                       src={bgSrc}
-                      alt="标题屏背景"
+                      alt={t('标题屏背景')}
                       onLoad={(e) => {
                         const img = e.currentTarget;
                         if (img.naturalWidth > 0) setBgDims({ w: img.naturalWidth, h: img.naturalHeight });
@@ -894,7 +899,7 @@ export const BannerVisualStudio: React.FC = () => {
                     <>
                       <img
                         src={bgSrc}
-                        alt="标题屏背景"
+                        alt={t('标题屏背景')}
                         onLoad={(e) => {
                           const img = e.currentTarget;
                           if (img.naturalWidth > 0) setBgDims({ w: img.naturalWidth, h: img.naturalHeight });
@@ -929,7 +934,7 @@ export const BannerVisualStudio: React.FC = () => {
                                 : 'text-amber-100 drop-shadow-[0_4px_12px_rgba(0,0,0,0.85)]'
                             }`}
                           >
-                            {mod.meta.name || '未命名 MOD'}
+                            {mod.meta.name || t('未命名 MOD')}
                           </div>
                         )}
                         <div
@@ -938,16 +943,16 @@ export const BannerVisualStudio: React.FC = () => {
                           }`}
                         >
                           <span className="h-px w-6 bg-current opacity-40" />
-                          <span>{mod.meta.author || '江湖行'}</span>
+                          <span>{mod.meta.author || t('江湖行')}</span>
                           <span className="rounded-xs border border-red-700/80 bg-red-800/90 px-1 py-0.5 text-[9px] font-bold tracking-normal text-amber-50">
-                            江湖
+                            {t('江湖')}
                           </span>
                           <span className="h-px w-6 bg-current opacity-40" />
                         </div>
                       </div>
 
                       <div className="ml-[4%] flex w-[40%] flex-col items-center gap-1.5">
-                        {['重新开始', '载入游戏', '游戏设置'].map((btn, idx) => (
+                        {[t('重新开始'), t('载入游戏'), t('游戏设置')].map((btn, idx) => (
                           <div
                             key={btn}
                             className={`w-full max-w-[150px] rounded-md border px-3 py-1 text-center text-[11px] font-semibold tracking-[0.2em] ${
@@ -974,7 +979,7 @@ export const BannerVisualStudio: React.FC = () => {
                       }`}
                     >
                       <span>
-                        {mod.meta.name} · 版本 {mod.meta.version}
+                        {mod.meta.name} {t('· 版本')} {mod.meta.version}
                       </span>
                       <span
                         className={`rounded px-1.5 py-0.5 text-[10px] ${
@@ -983,14 +988,14 @@ export const BannerVisualStudio: React.FC = () => {
                             : 'bg-black/40 text-stone-300'
                         }`}
                       >
-                        标题屏 16:9 实时仿真
+                        {t('标题屏 16:9 实时仿真')}
                       </span>
                     </div>
                   </div>
                 )}
               </div>
               <p className="mt-2 text-center text-[11px] text-stone-500">
-                「实机水墨右偏羽化」精确还原游戏标题屏（右 64% 区域渐隐羽化），可用于检查右侧主体构图是否被左侧菜单遮挡。
+                {t('「实机水墨右偏羽化」精确还原游戏标题屏（右 64% 区域渐隐羽化），可用于检查右侧主体构图是否被左侧菜单遮挡。')}
               </p>
             </div>
           )}
@@ -1038,18 +1043,18 @@ export const BannerVisualStudio: React.FC = () => {
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-base font-bold text-stone-100">
-                        {mod.meta.name || '未命名 MOD'}
+                        {mod.meta.name || t('未命名 MOD')}
                       </span>
                       <span className="rounded bg-stone-800 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
                         v{mod.meta.version}
                       </span>
                     </div>
                     <div className="text-[11px] text-stone-400">
-                      {mod.meta.author || '群侠传创作者'} · {mod.scenes.length} 场景 ·{' '}
-                      {mod.characters.length} 角色
+                      {mod.meta.author || t('群侠传创作者')} · {mod.scenes.length} {t('场景 ·')}{' '}
+                      {mod.characters.length} {t('角色')}
                     </div>
                     <p className="line-clamp-2 text-xs text-stone-300/90">
-                      {mod.meta.description || '暂无作品简介，可在「工程概览与元信息」中补充。'}
+                      {mod.meta.description || t('暂无作品简介，可在「工程概览与元信息」中补充。')}
                     </p>
                     {mod.meta.tags.length > 0 && (
                       <div className="flex flex-wrap gap-1 pt-1">
@@ -1066,10 +1071,10 @@ export const BannerVisualStudio: React.FC = () => {
                   </div>
                   <div className="flex items-center gap-1.5">
                     <span className="rounded-lg border border-stone-700 bg-stone-900 px-3 py-1.5 text-xs text-stone-300">
-                      详情
+                      {t('详情')}
                     </span>
                     <span className="flex items-center gap-1 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-bold text-stone-950">
-                      <Play className="h-3.5 w-3.5 fill-current" /> 进入游戏
+                      <Play className="h-3.5 w-3.5 fill-current" /> {t('进入游戏')}
                     </span>
                   </div>
                 </div>
@@ -1078,7 +1083,7 @@ export const BannerVisualStudio: React.FC = () => {
               {/* Store Sidebar List Item Preview */}
               <div className="flex flex-col justify-between gap-3 rounded-xl border border-stone-800 bg-stone-950/75 p-4">
                 <div className="space-y-3">
-                  <div className="text-[11px] font-semibold text-stone-300">商城侧栏条目效果</div>
+                  <div className="text-[11px] font-semibold text-stone-300">{t('商城侧栏条目效果')}</div>
                   <div className="flex items-center gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-2">
                     <div className="h-11 w-16 shrink-0 overflow-hidden rounded-lg border border-stone-700 bg-stone-950">
                       {bgSrc && !bgErr ? (
@@ -1094,16 +1099,16 @@ export const BannerVisualStudio: React.FC = () => {
                         {mod.meta.name}
                       </div>
                       <div className="truncate text-[10px] text-stone-400">
-                        {mod.meta.author} · 本地工程
+                        {mod.meta.author} {t('· 本地工程')}
                       </div>
                     </div>
                   </div>
                 </div>
 
                 <div className="rounded-lg border border-stone-800 bg-stone-900/70 p-2.5 text-[10px] leading-relaxed text-stone-400">
-                  <div className="mb-1 font-semibold text-stone-300">构图建议</div>
-                  <div>• 推荐封面比例：16:9（如 1920×1080 或 1280×720）</div>
-                  <div>• 如同时设置独立 Logo，商城大卡将优先以 Logo 为居中主体</div>
+                  <div className="mb-1 font-semibold text-stone-300">{t('构图建议')}</div>
+                  <div>{t('• 推荐封面比例：16:9（如 1920×1080 或 1280×720）')}</div>
+                  <div>{t('• 如同时设置独立 Logo，商城大卡将优先以 Logo 为居中主体')}</div>
                 </div>
               </div>
             </div>
@@ -1116,7 +1121,7 @@ export const BannerVisualStudio: React.FC = () => {
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="font-semibold text-stone-200">
-                    标题封面 Banner <code className="text-stone-500">titleBgUrl</code>
+                    {t('标题封面 Banner')} <code className="text-stone-500">titleBgUrl</code>
                   </span>
                   <div className="flex items-center gap-2">
                     {bgDims && bgRatio && (
@@ -1130,7 +1135,7 @@ export const BannerVisualStudio: React.FC = () => {
                         onClick={() => setLightboxTarget('bg')}
                         className="text-amber-300 hover:underline"
                       >
-                        全屏
+                        {t('全屏')}
                       </button>
                     )}
                   </div>
@@ -1169,7 +1174,7 @@ export const BannerVisualStudio: React.FC = () => {
                   ) : (
                     <div className="text-center text-xs text-stone-500">
                       <ImageIcon className="mx-auto mb-1 h-7 w-7 opacity-50" />
-                      拖入 Banner 图片至此
+                      {t('拖入 Banner 图片至此')}
                     </div>
                   )}
                 </div>
@@ -1179,7 +1184,7 @@ export const BannerVisualStudio: React.FC = () => {
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="font-semibold text-stone-200">
-                    标题 Logo 图 <code className="text-stone-500">titleLogoUrl</code>
+                    {t('标题 Logo 图')} <code className="text-stone-500">titleLogoUrl</code>
                   </span>
                   <div className="flex items-center gap-2">
                     {logoDims && logoRatio && (
@@ -1193,7 +1198,7 @@ export const BannerVisualStudio: React.FC = () => {
                         onClick={() => setLightboxTarget('logo')}
                         className="text-amber-300 hover:underline"
                       >
-                        全屏
+                        {t('全屏')}
                       </button>
                     )}
                   </div>
@@ -1232,8 +1237,8 @@ export const BannerVisualStudio: React.FC = () => {
                   ) : (
                     <div className="text-center text-xs text-stone-500">
                       <Sparkles className="mx-auto mb-1 h-7 w-7 opacity-50" />
-                      未配置透明 Logo（留空时自动使用 MOD 名称排版）
-                      <div className="mt-1 text-[10px] text-stone-600">可拖入透明底 PNG / SVG</div>
+                      {t('未配置透明 Logo（留空时自动使用 MOD 名称排版）')}
+                      <div className="mt-1 text-[10px] text-stone-600">{t('可拖入透明底 PNG / SVG')}</div>
                     </div>
                   )}
                 </div>
@@ -1245,11 +1250,11 @@ export const BannerVisualStudio: React.FC = () => {
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-800/80 bg-stone-950/70 px-3 py-2 text-[11px] text-stone-400">
             <div className="flex flex-wrap items-center gap-3">
               <span>
-                来源：<strong className="text-stone-200">{classifyAssetSource(bgRaw)}</strong>
+                {t('来源：')}<strong className="text-stone-200">{classifyAssetSource(bgRaw)}</strong>
               </span>
               {bgDims && bgRatio && (
                 <span>
-                  尺寸：
+                  {t('尺寸：')}
                   <strong className="font-mono text-stone-200">
                     {bgDims.w} × {bgDims.h}
                   </strong>{' '}
@@ -1257,11 +1262,11 @@ export const BannerVisualStudio: React.FC = () => {
                 </span>
               )}
               {uploadingTarget && (
-                <span className="text-amber-300">正在导入并写入工程资产目录...</span>
+                <span className="text-amber-300">{t('正在导入并写入工程资产目录...')}</span>
               )}
             </div>
             <span className="text-[10px] text-stone-500">
-              双击画布可全屏 1:1 检查像素 · 支持直接拖放图片文件导入
+              {t('双击画布可全屏 1:1 检查像素 · 支持直接拖放图片文件导入')}
             </span>
           </div>
         </div>
@@ -1269,18 +1274,18 @@ export const BannerVisualStudio: React.FC = () => {
 
       {/* Asset Configuration & Quick Presets Card */}
       <SettingsCard
-        title="封面图、Logo 与标题配乐配置"
-        subtitle="上传本地图片、挑选内置图库或直接填写资源路径"
+        title={t('封面图、Logo 与标题配乐配置')}
+        subtitle={t('上传本地图片、挑选内置图库或直接填写资源路径')}
         icon={<ImageIcon className="h-4 w-4" />}
       >
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <div className="rounded-xl border border-stone-800/80 bg-stone-950/50 p-3.5">
               <ImageAssetField
-                label="标题背景图 / Banner (titleBgUrl)"
+                label={t('标题背景图 / Banner (titleBgUrl)')}
                 value={bgRaw}
                 category="ui"
-                placeholder="/assets/jyx2/ui/roguelike-bg.png 或 assets/ui/..."
+                placeholder={t('/assets/jyx2/ui/roguelike-bg.png 或 assets/ui/...')}
                 onChange={(v) =>
                   mutateMod((d) => {
                     ensureJyx2MetaDefaults(d).titleBgUrl = v || undefined;
@@ -1291,10 +1296,10 @@ export const BannerVisualStudio: React.FC = () => {
 
             <div className="rounded-xl border border-stone-800/80 bg-stone-950/50 p-3.5">
               <ImageAssetField
-                label="标题 Logo 图 (titleLogoUrl)"
+                label={t('标题 Logo 图 (titleLogoUrl)')}
                 value={logoRaw}
                 category="ui"
-                placeholder="透明底 PNG / SVG（留空则使用标题文字）"
+                placeholder={t('透明底 PNG / SVG（留空则使用标题文字）')}
                 onChange={(v) =>
                   mutateMod((d) => {
                     ensureJyx2MetaDefaults(d).titleLogoUrl = v || undefined;
@@ -1307,8 +1312,8 @@ export const BannerVisualStudio: React.FC = () => {
           {/* Quick Pick Visual Strip for Curated Built-in + Imported UI Images */}
           <div className="space-y-2">
             <FieldLabel
-              label="快速切换封面素材"
-              hint="点击缩略图一键应用为 titleBgUrl（完整缩略预览，不裁切）"
+              label={t('快速切换封面素材')}
+              hint={t('点击缩略图一键应用为 titleBgUrl（完整缩略预览，不裁切）')}
             />
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
               {CURATED_BUILTIN_BANNERS.map((preset) => {
@@ -1331,13 +1336,13 @@ export const BannerVisualStudio: React.FC = () => {
                     <div className="flex aspect-video w-full items-center justify-center bg-stone-950 p-1">
                       <img
                         src={withBasePath(preset.id)}
-                        alt={preset.label}
+                        alt={t(preset.label)}
                         loading="lazy"
                         className="h-full w-full object-contain"
                       />
                     </div>
                     <div className="flex items-center justify-between gap-1 border-t border-stone-800/80 px-2 py-1">
-                      <span className="truncate text-[10px] text-stone-300">{preset.label}</span>
+                      <span className="truncate text-[10px] text-stone-300">{t(preset.label)}</span>
                       {selected && <Check className="h-3 w-3 shrink-0 text-amber-400" />}
                     </div>
                   </button>
@@ -1366,7 +1371,7 @@ export const BannerVisualStudio: React.FC = () => {
                     </div>
                     <div className="flex items-center justify-between gap-1 border-t border-stone-800/80 px-2 py-1">
                       <span className="truncate text-[10px] text-emerald-300">
-                        [本地] {asset.name}
+                        {t('[本地]')} {asset.name}
                       </span>
                       {selected && <Check className="h-3 w-3 shrink-0 text-amber-400" />}
                     </div>
@@ -1379,7 +1384,7 @@ export const BannerVisualStudio: React.FC = () => {
           {/* Title BGM */}
           <div className="rounded-xl border border-stone-800/80 bg-stone-950/50 p-3.5">
             <AudioAssetField
-              label="标题界面背景音乐 (titleMusicId)"
+              label={t('标题界面背景音乐 (titleMusicId)')}
               value={jm?.titleMusicId ?? '16'}
               kind="bgm"
               onChange={(v) =>
@@ -1396,7 +1401,7 @@ export const BannerVisualStudio: React.FC = () => {
         <FullscreenImageLightbox
           src={bgSrc}
           rawPath={bgRaw}
-          title={`${mod.meta.name} · 封面 Banner`}
+          title={t('{name} · 封面 Banner', { name: mod.meta.name })}
           dims={bgDims}
           onClose={() => setLightboxTarget(null)}
         />
@@ -1405,7 +1410,7 @@ export const BannerVisualStudio: React.FC = () => {
         <FullscreenImageLightbox
           src={logoSrc}
           rawPath={logoRaw}
-          title={`${mod.meta.name} · 标题 Logo`}
+          title={t('{name} · 标题 Logo', { name: mod.meta.name })}
           dims={logoDims}
           onClose={() => setLightboxTarget(null)}
         />
@@ -1415,6 +1420,7 @@ export const BannerVisualStudio: React.FC = () => {
 };
 
 const ImportedUiMiniThumb: React.FC<{ path: string; alt: string }> = ({ path, alt }) => {
+  useLocale();
   const src = useModUiImage(path);
   return src ? (
     <img src={src} alt={alt} className="h-full w-full object-contain" />

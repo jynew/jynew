@@ -17,6 +17,8 @@ import { editorLog } from '../../../store/editorConsoleStore';
 import { useEditorStore } from '../../../store/editorStore';
 import { useGameStore } from '../../../store/gameStore';
 import { SettingsCard } from './SettingsWidgets';
+import { t } from '../../../core/i18n';
+import { useLocale } from '../../common/useI18n';
 
 const TAB_LABEL_MAP: Record<string, string> = {
   scene: '3D 场景',
@@ -31,6 +33,7 @@ const TAB_LABEL_MAP: Record<string, string> = {
 };
 
 export const DiagnosticsSection: React.FC = () => {
+  useLocale();
   const { mod, activeProject, lastSavedAt, lastReloadedAt, dirty, validation, setActiveTab } =
     useEditorStore();
   const { pushToast } = useGameStore();
@@ -51,29 +54,29 @@ export const DiagnosticsSection: React.FC = () => {
   const workspaceSummary = useMemo(() => {
     if (!activeProject) {
       return {
-        kind: '临时内存工程',
-        location: '尚未绑定本地目录或浏览器存储，点击顶部「保存工程」可持久化',
+        kind: t('临时内存工程'),
+        location: t('尚未绑定本地目录或浏览器存储，点击顶部「保存工程」可持久化'),
       };
     }
     if (activeProject.backend === 'disk-path') {
       return {
         kind:
           activeProject.format === 'single-file'
-            ? '本地磁盘单文件 (.jyx3mod.json)'
-            : '本地磁盘多文件工程目录',
+            ? t('本地磁盘单文件 (.jyx3mod.json)')
+            : t('本地磁盘多文件工程目录'),
         location: activeProject.projectPath,
       };
     }
     if (activeProject.backend === 'fs-handle') {
       return {
-        kind: '浏览器本地授权目录 (File System Access)',
+        kind: t('浏览器本地授权目录 (File System Access)'),
         location: activeProject.relativePath
           ? `${activeProject.dirName}/${activeProject.relativePath}`
           : activeProject.dirName,
       };
     }
     return {
-      kind: '浏览器本地数据库 (IndexedDB)',
+      kind: t('浏览器本地数据库 (IndexedDB)'),
       location: `IDB · ${activeProject.modId}`,
     };
   }, [activeProject]);
@@ -81,18 +84,18 @@ export const DiagnosticsSection: React.FC = () => {
   const copyText = (key: string, text: string, label: string) => {
     void navigator.clipboard?.writeText(text).then(() => {
       setCopiedKey(key);
-      pushToast(`已复制${label}`, 'success');
+      pushToast(t('已复制{label}', { label }), 'success');
       window.setTimeout(() => setCopiedKey(null), 1600);
     });
   };
 
   const handleDumpToConsole = () => {
     if (allIssues.length === 0) {
-      editorLog(`Schema 校验通过：${mod.meta.name} (${mod.meta.id})，无错误或警告`, {
+      editorLog(t('Schema 校验通过：{name} ({id})，无错误或警告', { name: mod.meta.name, id: mod.meta.id }), {
         level: 'info',
         source: 'Validation',
       });
-      pushToast('已将校验结果输出到日志 Console', 'info');
+      pushToast(t('已将校验结果输出到日志 Console'), 'info');
       return;
     }
     for (const issue of allIssues) {
@@ -101,12 +104,12 @@ export const DiagnosticsSection: React.FC = () => {
         source: 'Validation',
       });
     }
-    pushToast(`已将 ${allIssues.length} 条诊断日志输出到 Console`, 'info');
+    pushToast(t('已将 {allIssuesCount} 条诊断日志输出到 Console', { allIssuesCount: allIssues.length }), 'info');
   };
 
   const handleExportFullJson = () => {
     downloadJsonFile(`${mod.meta.id || 'jyx3-mod'}.jyx3mod.json`, mod);
-    pushToast(`已导出 ${mod.meta.id}.jyx3mod.json`, 'success');
+    pushToast(t('已导出 {id}.jyx3mod.json', { id: mod.meta.id }), 'success');
   };
 
   const handleCopyMetaSnippet = () => {
@@ -123,7 +126,7 @@ export const DiagnosticsSection: React.FC = () => {
       null,
       2
     );
-    copyText('meta', snippet, '工程元信息 JSON');
+    copyText('meta', snippet, t('工程元信息 JSON'));
   };
 
   const handleCopyValidationReport = () => {
@@ -132,24 +135,24 @@ export const DiagnosticsSection: React.FC = () => {
       `Status: ${validation.valid ? 'PASS' : 'FAILED'} (${validation.errors.length} errors, ${validation.warnings.length} warnings)`,
       ...allIssues.map((it) => `[${it.level.toUpperCase()}] ${it.path}: ${it.message}`),
     ];
-    copyText('report', lines.join('\n'), '校验诊断报告');
+    copyText('report', lines.join('\n'), t('校验诊断报告'));
   };
 
   return (
     <div className="space-y-4">
       {/* 1. Schema & Cross-Reference Validation */}
       <SettingsCard
-        title="Schema 与跨表引用实时诊断"
-        subtitle="自动校验 MOD 结构合法性、场景/角色/武学/道具交叉引用与脚本语法静态检查"
+        title={t('Schema 与跨表引用实时诊断')}
+        subtitle={t('自动校验 MOD 结构合法性、场景/角色/武学/道具交叉引用与脚本语法静态检查')}
         icon={<ShieldCheck className="h-4 w-4" />}
         badge={
           validation.valid ? (
             <span className="inline-flex items-center gap-1 rounded-md border border-emerald-600/50 bg-emerald-950/60 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-              <CheckCircle2 className="h-3 w-3" /> 校验通过
+              <CheckCircle2 className="h-3 w-3" /> {t('校验通过')}
             </span>
           ) : (
             <span className="inline-flex items-center gap-1 rounded-md border border-rose-600/60 bg-rose-950/60 px-2 py-0.5 text-[10px] font-semibold text-rose-200">
-              <AlertTriangle className="h-3 w-3" /> {validation.errors.length} 处错误
+              <AlertTriangle className="h-3 w-3" /> {validation.errors.length} {t('处错误')}
             </span>
           )
         }
@@ -160,7 +163,7 @@ export const DiagnosticsSection: React.FC = () => {
               onClick={handleDumpToConsole}
               className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-900 px-2 py-1 text-[11px] text-stone-300 transition hover:border-stone-600 hover:text-white"
             >
-              <Terminal className="h-3 w-3" /> 输出日志
+              <Terminal className="h-3 w-3" /> {t('输出日志')}
             </button>
             <button
               type="button"
@@ -172,7 +175,7 @@ export const DiagnosticsSection: React.FC = () => {
               ) : (
                 <Copy className="h-3 w-3" />
               )}
-              复制报告
+              {t('复制报告')}
             </button>
           </div>
         }
@@ -182,7 +185,7 @@ export const DiagnosticsSection: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <div className="rounded-lg border border-stone-800 bg-stone-950 px-3 py-1.5">
-                <span className="text-stone-400">错误 Errors: </span>
+                <span className="text-stone-400">{t('错误 Errors:')} </span>
                 <span
                   className={`font-mono font-bold ${
                     validation.errors.length > 0 ? 'text-rose-400' : 'text-emerald-400'
@@ -192,7 +195,7 @@ export const DiagnosticsSection: React.FC = () => {
                 </span>
               </div>
               <div className="rounded-lg border border-stone-800 bg-stone-950 px-3 py-1.5">
-                <span className="text-stone-400">警告 Warnings: </span>
+                <span className="text-stone-400">{t('警告 Warnings:')} </span>
                 <span
                   className={`font-mono font-bold ${
                     validation.warnings.length > 0 ? 'text-amber-300' : 'text-stone-300'
@@ -207,9 +210,9 @@ export const DiagnosticsSection: React.FC = () => {
               <div className="inline-flex rounded-lg border border-stone-800 bg-stone-950 p-0.5 text-[11px]">
                 {(
                   [
-                    ['all', `全部 (${allIssues.length})`],
-                    ['error', `错误 (${validation.errors.length})`],
-                    ['warning', `警告 (${validation.warnings.length})`],
+                    ['all', t('全部 ({allIssuesCount})', { allIssuesCount: allIssues.length })],
+                    ['error', t('错误 ({errorsCount})', { errorsCount: validation.errors.length })],
+                    ['warning', t('警告 ({warningsCount})', { warningsCount: validation.warnings.length })],
                   ] as const
                 ).map(([lv, label]) => (
                   <button
@@ -236,11 +239,11 @@ export const DiagnosticsSection: React.FC = () => {
               <div>
                 <div className="font-semibold">
                   {allIssues.length === 0
-                    ? 'MOD 结构与全部跨表引用校验通过，可直接打包导出或试玩。'
-                    : '当前筛选条件下无诊断条目。'}
+                    ? t('MOD 结构与全部跨表引用校验通过，可直接打包导出或试玩。')
+                    : t('当前筛选条件下无诊断条目。')}
                 </div>
                 <div className="mt-0.5 text-[11px] text-emerald-300/70">
-                  Schema 版本 v{mod.schemaVersion} · 已覆盖场景、角色、武学、道具、战斗、商店与脚本引用检查
+                  {t('Schema 版本 v')}{mod.schemaVersion} {t('· 已覆盖场景、角色、武学、道具、战斗、商店与脚本引用检查')}
                 </div>
               </div>
             </div>
@@ -278,7 +281,7 @@ export const DiagnosticsSection: React.FC = () => {
                         onClick={() => setActiveTab(targetTab)}
                         className="flex shrink-0 items-center gap-1 rounded border border-white/15 bg-black/25 px-2 py-1 text-[10px] text-stone-200 hover:bg-black/45"
                       >
-                        前往{TAB_LABEL_MAP[targetTab]} <ExternalLink className="h-2.5 w-2.5" />
+                        {t('前往')} {TAB_LABEL_MAP[targetTab] ? t(TAB_LABEL_MAP[targetTab]) : targetTab} <ExternalLink className="h-2.5 w-2.5" />
                       </button>
                     )}
                   </div>
@@ -291,15 +294,15 @@ export const DiagnosticsSection: React.FC = () => {
 
       {/* 2. Local Workspace & Export Tools */}
       <SettingsCard
-        title="工作区绑定与打包导出"
-        subtitle="查看当前本地工程存储位置，或一键导出标准单文件 .jyx3mod.json 分发包"
+        title={t('工作区绑定与打包导出')}
+        subtitle={t('查看当前本地工程存储位置，或一键导出标准单文件 .jyx3mod.json 分发包')}
         icon={<HardDrive className="h-4 w-4" />}
       >
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <div className="rounded-xl border border-stone-800 bg-stone-950/70 p-3">
               <div className="flex items-center gap-1.5 text-[10px] text-stone-500">
-                <FolderOpen className="h-3 w-3" /> 存储后端
+                <FolderOpen className="h-3 w-3" /> {t('存储后端')}
               </div>
               <div className="mt-1 text-xs font-semibold text-stone-100">
                 {workspaceSummary.kind}
@@ -313,12 +316,12 @@ export const DiagnosticsSection: React.FC = () => {
             </div>
 
             <div className="rounded-xl border border-stone-800 bg-stone-950/70 p-3">
-              <div className="text-[10px] text-stone-500">编辑状态与 Schema</div>
+              <div className="text-[10px] text-stone-500">{t('编辑状态与 Schema')}</div>
               <div className="mt-1 flex items-center gap-2 text-xs font-semibold">
                 <span
                   className={dirty ? 'text-amber-300' : 'text-emerald-300'}
                 >
-                  {dirty ? '有未保存修改' : '与工作区已同步'}
+                  {dirty ? t('有未保存修改') : t('与工作区已同步')}
                 </span>
                 <span className="rounded bg-stone-800 px-1.5 py-0.5 font-mono text-[10px] text-stone-300">
                   Schema {mod.schemaVersion}
@@ -330,11 +333,11 @@ export const DiagnosticsSection: React.FC = () => {
             </div>
 
             <div className="rounded-xl border border-stone-800 bg-stone-950/70 p-3">
-              <div className="text-[10px] text-stone-500">同步时间戳</div>
+              <div className="text-[10px] text-stone-500">{t('同步时间戳')}</div>
               <div className="mt-1 space-y-0.5 text-[11px] text-stone-300">
-                <div>最近保存：{lastSavedAt ? new Date(lastSavedAt).toLocaleString() : '—'}</div>
+                <div>{t('最近保存：')}{lastSavedAt ? new Date(lastSavedAt).toLocaleString() : '—'}</div>
                 <div>
-                  最近重载：{lastReloadedAt ? new Date(lastReloadedAt).toLocaleString() : '—'}
+                  {t('最近重载：')}{lastReloadedAt ? new Date(lastReloadedAt).toLocaleString() : '—'}
                 </div>
               </div>
             </div>
@@ -346,7 +349,7 @@ export const DiagnosticsSection: React.FC = () => {
               onClick={handleExportFullJson}
               className="flex items-center gap-1.5 rounded-lg border border-amber-500/60 bg-amber-500 px-3.5 py-2 text-xs font-bold text-stone-950 shadow-sm transition hover:bg-amber-400"
             >
-              <Download className="h-3.5 w-3.5" /> 导出完整 .jyx3mod.json
+              <Download className="h-3.5 w-3.5" /> {t('导出完整 .jyx3mod.json')}
             </button>
             <button
               type="button"
@@ -358,7 +361,7 @@ export const DiagnosticsSection: React.FC = () => {
               ) : (
                 <Copy className="h-3.5 w-3.5" />
               )}
-              复制元信息 JSON
+              {t('复制元信息 JSON')}
             </button>
           </div>
         </div>

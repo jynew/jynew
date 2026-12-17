@@ -1,4 +1,5 @@
 import type { BattleGridConfig, ModPackage } from '../core/schema/modSchema';
+import { t } from '../core/i18n';
 
 function createDefaultGrid(): BattleGridConfig {
   return {
@@ -30,11 +31,11 @@ export function createBlankMod(id = 'custom-blank-mod'): ModPackage {
     schemaVersion: '1.0.0',
     meta: {
       id,
-      name: '未命名武侠工程',
+      name: t('未命名武侠工程'),
       version: '1.0.0',
       author: 'JYX3 Creator',
-      description: '空白武侠战棋 RPG 工程模板，可在 MOD 编辑器中自由搭建场景、人物、武学与剧情。',
-      tags: ['空白模板'],
+      description: t('空白武侠战棋 RPG 工程模板，可在 MOD 编辑器中自由搭建场景、人物、武学与剧情。'),
+      tags: [t('空白模板')],
     },
     startSceneId: 'scene_start',
     protagonistId: 'protagonist',
@@ -44,7 +45,7 @@ export function createBlankMod(id = 'custom-blank-mod'): ModPackage {
     skills: [
       {
         id: 'basic_fist',
-        name: '基础拳法',
+        name: t('基础拳法'),
         category: 'quanzhang',
         coverType: 'POINT',
         castRange: 1,
@@ -57,17 +58,17 @@ export function createBlankMod(id = 'custom-blank-mod'): ModPackage {
         healPower: 0,
         detoxPower: 0,
         vfxStyle: 'palm',
-        description: '最基础的入门拳脚功夫。',
+        description: t('最基础的入门拳脚功夫。'),
       },
     ],
     items: [
       {
         id: 'jinchuang_pill',
-        name: '金创药',
+        name: t('金创药'),
         iconId: 'pill',
         type: 'consumable',
         price: 30,
-        description: '恢复少量生命值。',
+        description: t('恢复少量生命值。'),
         attack: 0,
         defence: 0,
         qinggong: 0,
@@ -86,8 +87,8 @@ export function createBlankMod(id = 'custom-blank-mod'): ModPackage {
     characters: [
       {
         id: 'protagonist',
-        name: '无名少侠',
-        title: '初入江湖',
+        name: t('无名少侠'),
+        title: t('初入江湖'),
         portraitId: '0',
         modelStyle: 'hero',
         sex: 'male',
@@ -117,12 +118,12 @@ export function createBlankMod(id = 'custom-blank-mod'): ModPackage {
         hpInc: 18,
         skills: [{ skillId: 'basic_fist', level: 1 }],
         items: [],
-        bio: '自定义模组主角。',
+        bio: t('自定义模组主角。'),
       },
       {
         id: 'bandit_1',
-        name: '山贼',
-        title: '绿林草莽',
+        name: t('山贼'),
+        title: t('绿林草莽'),
         portraitId: '1',
         modelStyle: 'bandit',
         sex: 'male',
@@ -152,14 +153,14 @@ export function createBlankMod(id = 'custom-blank-mod'): ModPackage {
         hpInc: 14,
         skills: [{ skillId: 'basic_fist', level: 1 }],
         items: [],
-        bio: '测试敌对角色。',
+        bio: t('测试敌对角色。'),
       },
     ],
     scenes: [
       {
         id: 'scene_start',
-        name: '初始山谷',
-        subtitle: '自定义场景起点',
+        name: t('初始山谷'),
+        subtitle: t('自定义场景起点'),
         isWorldMap: false,
         theme: 'village',
         groundSize: 56,
@@ -178,8 +179,8 @@ export function createBlankMod(id = 'custom-blank-mod'): ModPackage {
     events: [
       {
         id: 'ev_welcome',
-        name: '开场剧情',
-        description: '空白工程默认事件。',
+        name: t('开场剧情'),
+        description: t('空白工程默认事件。'),
         nodes: [
           {
             id: 'start',
@@ -198,21 +199,21 @@ export function createBlankMod(id = 'custom-blank-mod'): ModPackage {
         "import { defineMod } from 'jyx3';",
         '',
         'export default defineMod((sdk) => {',
-        "  sdk.log('MOD 核心扩展已就绪');",
+        t('  sdk.log(\'MOD 核心扩展已就绪\');'),
         '});',
         '',
       ].join('\n'),
       'events/welcome': [
         "import type { StoryContext } from 'jyx3';",
         '',
-        '// 开场示例脚本 (在 NPC / 触发器中绑定为 events/welcome#run)',
+        t('// 开场示例脚本 (在 NPC / 触发器中绑定为 events/welcome#run)'),
         'export async function run(ctx: StoryContext): Promise<void> {',
         "  const visited = ctx.getFlagInt('welcome_done');",
         '  if (visited === 0) {',
-        "    await ctx.talk(0, '初入江湖，前路漫漫，少侠保重！', 'talkname0', 1);",
+        t('    await ctx.talk(0, \'初入江湖，前路漫漫，少侠保重！\', \'talkname0\', 1);'),
         "    ctx.setFlagInt('welcome_done', 1);",
         '  } else {',
-        "    await ctx.talk(0, '少侠可曾准备好闯荡武林？', 'talkname0', 1);",
+        t('    await ctx.talk(0, \'少侠可曾准备好闯荡武林？\', \'talkname0\', 1);'),
         '  }',
         '}',
         '',
@@ -221,7 +222,7 @@ export function createBlankMod(id = 'custom-blank-mod'): ModPackage {
     battles: [
       {
         id: 'battle_demo',
-        name: '初试身手',
+        name: t('初试身手'),
         sceneId: 'scene_start',
         bgmId: '5',
         canRetreat: true,

@@ -2434,6 +2434,15 @@
       "additionalProperties": {
         "type": "string"
       }
+    },
+    "locales": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        }
+      }
     }
   },
   "required": [

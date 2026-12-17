@@ -48,6 +48,8 @@ import {
   Model3DInteractivePreview,
   VfxPrefabPreviewCanvas,
 } from './AssetPreviewWidgets';
+import { t } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 export interface InspectableAsset {
   origin: 'local' | 'builtin';
@@ -114,6 +116,7 @@ export const AssetDetailModal: React.FC<{
   onUseBrush?: (asset: InspectableAsset) => void;
   onPlaceCenter?: (asset: InspectableAsset) => void;
 }> = ({ asset, onClose, onSwitchAsset, onUseBrush, onPlaceCenter }) => {
+  useLocale();
   const {
     mod,
     activeProject,
@@ -201,7 +204,7 @@ export const AssetDetailModal: React.FC<{
     } else {
       setBuiltinAssetCollection(asset.key, clean);
     }
-    pushToast(`已将【${liveLocalEntry?.name ?? asset.name}】标注到集合「${clean}」`, 'success');
+    pushToast(t('已将【{name}】标注到集合「{clean}」', { name: liveLocalEntry?.name ?? asset.name, clean }), 'success');
   };
 
   const handleCreateAndAssignCollection = () => {
@@ -225,7 +228,7 @@ export const AssetDetailModal: React.FC<{
       tags,
       description: descInput,
     });
-    pushToast(`已保存资产【${nameInput.trim() || liveLocalEntry.name}】的编辑`, 'success');
+    pushToast(t('已保存资产【{name}】的编辑', { name: nameInput.trim() || liveLocalEntry.name }), 'success');
   };
 
   const handleReplaceFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -241,7 +244,7 @@ export const AssetDetailModal: React.FC<{
         file
       );
       if (!res.ok) {
-        pushToast(res.error || '替换资源文件失败', 'warn');
+        pushToast(res.error || t('替换资源文件失败'), 'warn');
         return;
       }
       invalidateThumbnailCache(liveLocalEntry.path);
@@ -249,7 +252,7 @@ export const AssetDetailModal: React.FC<{
         updateModAsset(liveLocalEntry.path, { sizeBytes: res.sizeBytes });
       }
       setPreviewVersion((v) => v + 1);
-      pushToast(`已原地替换文件【${liveLocalEntry.path}】，全部引用已同步生效`, 'success');
+      pushToast(t('已原地替换文件【{path}】，全部引用已同步生效', { path: liveLocalEntry.path }), 'success');
     } finally {
       setReplacing(false);
       e.target.value = '';
@@ -270,12 +273,12 @@ export const AssetDetailModal: React.FC<{
         DEFAULT_LOCAL_COLLECTION
       );
       if (!res.ok || !res.entry) {
-        pushToast(res.error || '克隆到本地集合失败', 'warn');
+        pushToast(res.error || t('克隆到本地集合失败'), 'warn');
         return;
       }
       invalidateThumbnailCache(res.entry.path);
       registerModelAssets([res.entry]);
-      pushToast(`已克隆【${asset.name}】到「${DEFAULT_LOCAL_COLLECTION}」：${res.entry.path}`, 'success');
+      pushToast(t('已克隆【{name}】到「{DEFAULT_LOCAL_COLLECTION}」：{path}', { name: asset.name, DEFAULT_LOCAL_COLLECTION, path: res.entry.path }), 'success');
       if (onSwitchAsset) {
         onSwitchAsset({
           origin: 'local',
@@ -303,17 +306,17 @@ export const AssetDetailModal: React.FC<{
         deleteDiskFiles,
       });
       if (!res.ok) {
-        pushToast(res.error || '删除本地资产失败', 'warn');
+        pushToast(res.error || t('删除本地资产失败'), 'warn');
         return;
       }
       invalidateThumbnailCache(liveLocalEntry.path);
       removeModelAsset(liveLocalEntry.path, { ignoreOnDisk: !deleteDiskFiles && hasDisk });
       pushToast(
         deleteDiskFiles && hasDisk
-          ? `已删除资源【${liveLocalEntry.name}】及本地磁盘文件`
+          ? t('已删除资源【{name}】及本地磁盘文件', { name: liveLocalEntry.name })
           : hasDisk
-            ? `已从清单移除资源【${liveLocalEntry.name}】（本地磁盘文件已保留）`
-            : `已删除资源【${liveLocalEntry.name}】`,
+            ? t('已从清单移除资源【{name}】（本地磁盘文件已保留）', { name: liveLocalEntry.name })
+            : t('已删除资源【{name}】', { name: liveLocalEntry.name }),
         'info'
       );
       setConfirmDeleteOpen(false);
@@ -326,7 +329,7 @@ export const AssetDetailModal: React.FC<{
   const handleCopyValue = async (val: string) => {
     try {
       await navigator.clipboard.writeText(val);
-      pushToast(`已复制：${val}`, 'info');
+      pushToast(t('已复制：{val}', { val }), 'info');
     } catch {
       pushToast(val, 'info');
     }
@@ -378,7 +381,7 @@ export const AssetDetailModal: React.FC<{
             type="button"
             onClick={onClose}
             className="rounded-lg border border-stone-700 p-1.5 text-stone-400 hover:border-stone-500 hover:text-white"
-            aria-label="关闭资产详情"
+            aria-label={t('关闭资产详情')}
           >
             <X className="h-4 w-4" />
           </button>
@@ -404,31 +407,31 @@ export const AssetDetailModal: React.FC<{
                 {asset.vfxMeta && (
                   <div className="grid grid-cols-4 gap-2 rounded-xl border border-stone-800 bg-stone-950/80 p-2.5 text-[11px]">
                     <div>
-                      <div className="text-[10px] text-stone-500">资源包</div>
+                      <div className="text-[10px] text-stone-500">{t('资源包')}</div>
                       <div className="font-semibold text-stone-200">{asset.vfxMeta.group}</div>
                     </div>
                     <div>
-                      <div className="text-[10px] text-stone-500">发射器数</div>
+                      <div className="text-[10px] text-stone-500">{t('发射器数')}</div>
                       <div className="font-semibold text-emerald-300">
                         {asset.vfxMeta.emitterCount}
                       </div>
                     </div>
                     <div>
-                      <div className="text-[10px] text-stone-500">基准时长</div>
+                      <div className="text-[10px] text-stone-500">{t('基准时长')}</div>
                       <div className="font-semibold text-stone-200">
                         {asset.vfxMeta.duration}s
                       </div>
                     </div>
                     <div>
-                      <div className="text-[10px] text-stone-500">特性</div>
+                      <div className="text-[10px] text-stone-500">{t('特性')}</div>
                       <div className="font-semibold text-amber-200">
                         {[
-                          asset.vfxMeta.rotateBlock ? '自动朝向' : null,
-                          asset.vfxMeta.hasMeshes ? '3D网格' : null,
-                          asset.vfxMeta.hasFlipbooks ? '序列帧' : null,
+                          asset.vfxMeta.rotateBlock ? t('自动朝向') : null,
+                          asset.vfxMeta.hasMeshes ? t('3D网格') : null,
+                          asset.vfxMeta.hasFlipbooks ? t('序列帧') : null,
                         ]
                           .filter(Boolean)
-                          .join(' / ') || '粒子'}
+                          .join(' / ') || t('粒子')}
                       </div>
                     </div>
                   </div>
@@ -440,7 +443,7 @@ export const AssetDetailModal: React.FC<{
               <div className="overflow-hidden rounded-2xl border border-stone-800 bg-stone-950">
                 <div className="flex items-center justify-between border-b border-stone-800 bg-stone-900/90 px-3 py-1.5 text-[11px]">
                   <span className="text-stone-300">
-                    图片预览 {imgDims ? `(${imgDims.w} × ${imgDims.h} px)` : ''}
+                    {t('图片预览')} {imgDims ? `(${imgDims.w} × ${imgDims.h} px)` : ''}
                   </span>
                   <div className="flex items-center gap-1">
                     {(['fit', '100', '200'] as const).map((z) => (
@@ -454,7 +457,7 @@ export const AssetDetailModal: React.FC<{
                             : 'bg-stone-800 text-stone-300 hover:bg-stone-700'
                         }`}
                       >
-                        {z === 'fit' ? '适应' : `${z}%`}
+                        {z === 'fit' ? t('适应') : `${z}%`}
                       </button>
                     ))}
                   </div>
@@ -521,7 +524,7 @@ export const AssetDetailModal: React.FC<{
                   }
                   className="flex items-center gap-1.5 rounded-lg border border-emerald-700/60 bg-emerald-950/60 px-3 py-1.5 text-xs text-emerald-200 hover:bg-emerald-900/60"
                 >
-                  <Volume2 className="h-3.5 w-3.5" /> 使用引擎试听
+                  <Volume2 className="h-3.5 w-3.5" /> {t('使用引擎试听')}
                 </button>
               </div>
             )}
@@ -538,7 +541,7 @@ export const AssetDetailModal: React.FC<{
                     }}
                     className="rounded-lg bg-amber-500 px-3 py-1.5 font-bold text-stone-950 hover:bg-amber-400"
                   >
-                    使用画笔摆放
+                    {t('使用画笔摆放')}
                   </button>
                 )}
                 {onPlaceCenter && (
@@ -550,7 +553,7 @@ export const AssetDetailModal: React.FC<{
                     }}
                     className="rounded-lg border border-emerald-600/60 bg-emerald-950/70 px-3 py-1.5 text-emerald-200 hover:bg-emerald-900/70"
                   >
-                    直接放到视口中心
+                    {t('直接放到视口中心')}
                   </button>
                 )}
               </div>
@@ -563,19 +566,19 @@ export const AssetDetailModal: React.FC<{
             <div className="space-y-2 rounded-xl border border-stone-800 bg-stone-950/80 p-3">
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-1.5 font-bold text-amber-200">
-                  <Layers className="h-3.5 w-3.5 text-amber-400" /> 资产集合标注
+                  <Layers className="h-3.5 w-3.5 text-amber-400" /> {t('资产集合标注')}
                 </span>
                 <button
                   type="button"
                   onClick={() => setCreatingCollection((v) => !v)}
                   className="flex items-center gap-1 rounded border border-stone-700 bg-stone-900 px-2 py-0.5 text-[10px] text-stone-200 hover:border-amber-500"
                 >
-                  <FolderPlus className="h-3 w-3" /> 新建集合
+                  <FolderPlus className="h-3 w-3" /> {t('新建集合')}
                 </button>
               </div>
 
               <select
-                aria-label="资产所属集合"
+                aria-label={t('资产所属集合')}
                 value={liveCollection}
                 onChange={(e) => handleAssignCollection(e.target.value)}
                 className="w-full rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1.5 text-xs text-stone-100"
@@ -584,10 +587,10 @@ export const AssetDetailModal: React.FC<{
                   <option key={c} value={c}>
                     {c}
                     {c === DEFAULT_BUILTIN_COLLECTION
-                      ? '（内置默认）'
+                      ? t('（内置默认）')
                       : c === DEFAULT_LOCAL_COLLECTION
-                        ? '（本地工程）'
-                        : '（自定义集合）'}
+                        ? t('（本地工程）')
+                        : t('（自定义集合）')}
                   </option>
                 ))}
               </select>
@@ -596,7 +599,7 @@ export const AssetDetailModal: React.FC<{
                 <div className="flex gap-1.5 pt-1">
                   <input
                     value={newCollectionName}
-                    placeholder="输入集合名，如 自制门派 / Boss特效"
+                    placeholder={t('输入集合名，如 自制门派 / Boss特效')}
                     onChange={(e) => setNewCollectionName(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') handleCreateAndAssignCollection();
@@ -608,7 +611,7 @@ export const AssetDetailModal: React.FC<{
                     onClick={handleCreateAndAssignCollection}
                     className="rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-stone-950 hover:bg-amber-400"
                   >
-                    创建并标注
+                    {t('创建并标注')}
                   </button>
                 </div>
               )}
@@ -618,7 +621,7 @@ export const AssetDetailModal: React.FC<{
             {asset.origin === 'local' && liveLocalEntry ? (
               <div className="space-y-2.5 rounded-xl border border-stone-800 bg-stone-950/80 p-3">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-amber-200">编辑本地资产信息</span>
+                  <span className="font-bold text-amber-200">{t('编辑本地资产信息')}</span>
                   {liveLocalEntry.sizeBytes ? (
                     <span className="text-[10px] text-stone-500">
                       {formatBytes(liveLocalEntry.sizeBytes)}
@@ -627,9 +630,9 @@ export const AssetDetailModal: React.FC<{
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] text-stone-400">显示名称</label>
+                  <label className="mb-1 block text-[11px] text-stone-400">{t('显示名称')}</label>
                   <input
-                    aria-label="资产名称"
+                    aria-label={t('资产名称')}
                     value={nameInput}
                     onChange={(e) => setNameInput(e.target.value)}
                     className="w-full rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1.5 text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
@@ -637,43 +640,43 @@ export const AssetDetailModal: React.FC<{
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] text-stone-400">用途分类</label>
+                  <label className="mb-1 block text-[11px] text-stone-400">{t('用途分类')}</label>
                   <select
-                    aria-label="资产用途分类"
+                    aria-label={t('资产用途分类')}
                     value={categoryInput}
                     onChange={(e) => setCategoryInput(e.target.value as ModAssetCategory)}
                     className="w-full rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1.5 text-xs text-stone-100"
                   >
                     {CATEGORY_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
-                        {opt.label}
+                        {t(opt.label)}
                       </option>
                     ))}
                     {categoryInput === 'scene' && (
-                      <option value="scene">3D 场景模型（旧版场景分类）</option>
+                      <option value="scene">{t('3D 场景模型（旧版场景分类）')}</option>
                     )}
                   </select>
                 </div>
 
                 <div>
                   <label className="mb-1 flex items-center gap-1 text-[11px] text-stone-400">
-                    <Tag className="h-3 w-3" /> 标签（逗号分隔）
+                    <Tag className="h-3 w-3" /> {t('标签（逗号分隔）')}
                   </label>
                   <input
-                    aria-label="资产标签"
+                    aria-label={t('资产标签')}
                     value={tagsInput}
-                    placeholder="如 主角, 少林, 金色剑气"
+                    placeholder={t('如 主角, 少林, 金色剑气')}
                     onChange={(e) => setTagsInput(e.target.value)}
                     className="w-full rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1.5 text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] text-stone-400">备注说明</label>
+                  <label className="mb-1 block text-[11px] text-stone-400">{t('备注说明')}</label>
                   <textarea
                     rows={2}
                     value={descInput}
-                    placeholder="记录来源、版权或修改说明..."
+                    placeholder={t('记录来源、版权或修改说明...')}
                     onChange={(e) => setDescInput(e.target.value)}
                     className="w-full rounded-lg border border-stone-700 bg-stone-900 p-2 text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
                   />
@@ -685,17 +688,17 @@ export const AssetDetailModal: React.FC<{
                     onClick={handleSaveLocalMeta}
                     className="flex flex-1 items-center justify-center gap-1 rounded-lg bg-amber-500 px-3 py-1.5 font-bold text-stone-950 hover:bg-amber-400"
                   >
-                    <Check className="h-3.5 w-3.5" /> 保存元数据
+                    <Check className="h-3.5 w-3.5" /> {t('保存元数据')}
                   </button>
                   <button
                     type="button"
                     disabled={replacing}
                     onClick={() => replaceInputRef.current?.click()}
                     className="flex items-center gap-1 rounded-lg border border-sky-700/60 bg-sky-950/60 px-2.5 py-1.5 text-sky-200 hover:bg-sky-900/60 disabled:opacity-50"
-                    title="上传新文件原地覆盖当前路径，所有已引用场景/角色/武功自动生效"
+                    title={t('上传新文件原地覆盖当前路径，所有已引用场景/角色/武功自动生效')}
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
-                    {replacing ? '替换中...' : '原地替换文件'}
+                    {replacing ? t('替换中...') : t('原地替换文件')}
                   </button>
                 </div>
 
@@ -705,14 +708,14 @@ export const AssetDetailModal: React.FC<{
                     onClick={() => void handleCopyValue(liveLocalEntry.path)}
                     className="flex items-center gap-1 text-[11px] text-stone-400 hover:text-amber-200"
                   >
-                    <Copy className="h-3 w-3" /> 复制工程路径
+                    <Copy className="h-3 w-3" /> {t('复制工程路径')}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmDeleteOpen(true)}
                     className="flex items-center gap-1 text-[11px] text-red-400 hover:text-red-300"
                   >
-                    <Trash2 className="h-3 w-3" /> 删除本地资产
+                    <Trash2 className="h-3 w-3" /> {t('删除本地资产')}
                   </button>
                 </div>
 
@@ -727,9 +730,9 @@ export const AssetDetailModal: React.FC<{
             ) : (
               /* Built-in Default Collection Asset Actions */
               <div className="space-y-2.5 rounded-xl border border-stone-800 bg-stone-950/80 p-3">
-                <div className="font-bold text-sky-200">内置默认资源信息</div>
+                <div className="font-bold text-sky-200">{t('内置默认资源信息')}</div>
                 <p className="text-[11px] leading-relaxed text-stone-400">
-                  此资源来自 JYX2 原生内置库（默认归属「{DEFAULT_BUILTIN_COLLECTION}」）。你可以在上方将其重新标注到任意自定义集合；若需修改文件内容，可一键克隆到「{DEFAULT_LOCAL_COLLECTION}」。
+                  {t('此资源来自 JYX2 原生内置库（默认归属「')}{DEFAULT_BUILTIN_COLLECTION}{t('」）。你可以在上方将其重新标注到任意自定义集合；若需修改文件内容，可一键克隆到「')}{DEFAULT_LOCAL_COLLECTION}」。
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -737,7 +740,7 @@ export const AssetDetailModal: React.FC<{
                     onClick={() => void handleCopyValue(asset.vfxPrefabId ?? asset.builtinId ?? asset.url)}
                     className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1.5 text-stone-200 hover:border-amber-500"
                   >
-                    <Copy className="h-3.5 w-3.5" /> 复制标识 / URL
+                    <Copy className="h-3.5 w-3.5" /> {t('复制标识 / URL')}
                   </button>
                   {asset.canCloneToLocal && (
                     <button
@@ -747,7 +750,7 @@ export const AssetDetailModal: React.FC<{
                       className="flex flex-1 items-center justify-center gap-1 rounded-lg bg-amber-500 px-3 py-1.5 font-bold text-stone-950 hover:bg-amber-400 disabled:opacity-50"
                     >
                       <Download className="h-3.5 w-3.5" />
-                      {cloning ? '克隆中...' : `克隆到「${DEFAULT_LOCAL_COLLECTION}」`}
+                      {cloning ? t('克隆中...') : t('克隆到「{DEFAULT_LOCAL_COLLECTION}」', { DEFAULT_LOCAL_COLLECTION })}
                     </button>
                   )}
                 </div>
@@ -758,11 +761,11 @@ export const AssetDetailModal: React.FC<{
             <div className="space-y-1.5 rounded-xl border border-stone-800 bg-stone-950/80 p-3">
               <div className="flex items-center gap-1.5 font-bold text-stone-200">
                 <Link2 className="h-3.5 w-3.5 text-amber-400" />
-                当前 MOD 引用追踪 ({refs.length})
+                {t('当前 MOD 引用追踪 (')}{refs.length})
               </div>
               {refs.length === 0 ? (
                 <div className="text-[11px] text-stone-500">
-                  暂未被当前 MOD 的场景/角色/武功/道具引用。
+                  {t('暂未被当前 MOD 的场景/角色/武功/道具引用。')}
                 </div>
               ) : (
                 <div className="max-h-36 space-y-1 overflow-y-auto pr-1">
@@ -789,16 +792,16 @@ export const AssetDetailModal: React.FC<{
 
       {confirmDeleteOpen && liveLocalEntry && (
         <DeleteLocalConfirmModal
-          title="删除本地资产"
+          title={t('删除本地资产')}
           targetName={liveLocalEntry.name}
-          targetKindLabel="本地导入资产"
+          targetKindLabel={t('本地导入资产')}
           localPath={formatLocalAssetDisplayPath(activeProject, liveLocalEntry.path)}
           supportsDeleteLocalFiles={hasLocalDiskFilesForAsset(activeProject)}
-          keepFilesDescription="仅从当前 MOD 资产清单中移除，本地工程目录下的原文件将保留在磁盘上（请记得保存工程以同步清单）。"
-          deleteFilesWarning="危险操作：将从资产清单移除，并永久删除本地磁盘上的对应资源文件，此操作无法撤销！"
-          nonDiskNotice="该资产存储在浏览器本地缓存中，确认后将从当前 MOD 与浏览器缓存中删除。"
-          confirmLabelWhenKeeping="仅从清单移除（保留本地文件）"
-          confirmLabelWhenDeletingFiles="确认并删除本地文件"
+          keepFilesDescription={t('仅从当前 MOD 资产清单中移除，本地工程目录下的原文件将保留在磁盘上（请记得保存工程以同步清单）。')}
+          deleteFilesWarning={t('危险操作：将从资产清单移除，并永久删除本地磁盘上的对应资源文件，此操作无法撤销！')}
+          nonDiskNotice={t('该资产存储在浏览器本地缓存中，确认后将从当前 MOD 与浏览器缓存中删除。')}
+          confirmLabelWhenKeeping={t('仅从清单移除（保留本地文件）')}
+          confirmLabelWhenDeletingFiles={t('确认并删除本地文件')}
           busy={deletingLocal}
           onCancel={() => setConfirmDeleteOpen(false)}
           onConfirm={(opts) => handleConfirmDeleteLocal(opts)}

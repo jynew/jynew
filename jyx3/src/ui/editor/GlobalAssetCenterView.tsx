@@ -20,9 +20,13 @@ import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { collectEnabledStoreMods, useModStore } from '../../store/modStore';
 import { LocalProjectModal } from '../store/LocalProjectModal';
+import { LanguageSwitcher } from '../common/LanguageSwitcher';
 import { ModAssetsOverviewPanel } from './ModAssetsOverviewPanel';
+import { t } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 export const GlobalAssetCenterView: React.FC = () => {
+  useLocale();
   const {
     mod,
     activeProject,
@@ -85,7 +89,7 @@ export const GlobalAssetCenterView: React.FC = () => {
         binding: loaded.binding,
       });
     } catch (err) {
-      pushToast(`加载本地工程失败: ${(err as Error).message}`, 'warn');
+      pushToast(t('加载本地工程失败: {message}', { message: (err as Error).message }), 'warn');
     } finally {
       setLoadingProject(false);
     }
@@ -120,7 +124,7 @@ export const GlobalAssetCenterView: React.FC = () => {
     try {
       const res = await saveLocalModProject(activeProject, mod);
       if (!res.ok) {
-        pushToast(res.error || '保存工程失败', 'warn');
+        pushToast(res.error || t('保存工程失败'), 'warn');
         return;
       }
       if (activeProject.backend === 'browser-idb') {
@@ -131,7 +135,7 @@ export const GlobalAssetCenterView: React.FC = () => {
       }
       setActiveMod(mod);
       markSaved();
-      pushToast(`已保存本地工程【${mod.meta.name}】的资产变更`, 'success');
+      pushToast(t('已保存本地工程【{name}】的资产变更', { name: mod.meta.name }), 'success');
     } finally {
       setSaving(false);
     }
@@ -147,7 +151,7 @@ export const GlobalAssetCenterView: React.FC = () => {
             onClick={() => setAppMode('store')}
             className="flex items-center gap-1.5 rounded-xl border border-stone-700 bg-stone-900 px-3 py-1.5 text-xs font-medium text-stone-200 hover:border-amber-500"
           >
-            <ArrowLeft className="h-3.5 w-3.5" /> 返回 MOD 商城
+            <ArrowLeft className="h-3.5 w-3.5" /> {t('返回 MOD 商城')}
           </button>
 
           <div className="flex items-center gap-2">
@@ -156,11 +160,11 @@ export const GlobalAssetCenterView: React.FC = () => {
             </div>
             <div>
               <div className="flex items-center gap-2 text-sm font-bold text-amber-200">
-                <span>全量资产中心</span>
-                {dirty && <span className="text-[11px] text-amber-400">● 未保存</span>}
+                <span>{t('全量资产中心')}</span>
+                {dirty && <span className="text-[11px] text-amber-400">{t('● 未保存')}</span>}
               </div>
               <div className="text-[10px] text-stone-400">
-                一站式预览与管理全部内置资产及本地导入资产（3D 角色 / 3D 场景模型 / 战斗特效 / 立绘 / 图标 / 音频）
+                {t('一站式预览与管理全部内置资产及本地导入资产（3D 角色 / 3D 场景模型 / 战斗特效 / 立绘 / 图标 / 音频）')}
               </div>
             </div>
           </div>
@@ -170,32 +174,32 @@ export const GlobalAssetCenterView: React.FC = () => {
           {/* Active Local MOD Project Selector */}
           <div className="flex items-center gap-1.5 rounded-xl border border-stone-700 bg-stone-900 px-2.5 py-1">
             <HardDrive className="h-3.5 w-3.5 text-emerald-400" />
-            <span className="text-[11px] text-stone-400">本地资产工程:</span>
+            <span className="text-[11px] text-stone-400">{t('本地资产工程:')}</span>
             {loadingProject ? (
               <span className="flex items-center gap-1 text-[11px] text-amber-300">
-                <Loader2 className="h-3 w-3 animate-spin" /> 载入中...
+                <Loader2 className="h-3 w-3 animate-spin" /> {t('载入中...')}
               </span>
             ) : localProjects.length > 0 ? (
               <select
-                aria-label="切换本地资产工程"
+                aria-label={t('切换本地资产工程')}
                 value={selectedLocalKey}
                 onChange={(e) => void handleSelectProjectKey(e.target.value)}
                 className="max-w-[220px] bg-transparent text-xs font-medium text-stone-100 focus:outline-none"
               >
                 {!selectedLocalKey && (
                   <option value="" className="bg-stone-900">
-                    {activeProject ? mod.meta.name : '（仅预览内置资产）'}
+                    {activeProject ? mod.meta.name : t('（仅预览内置资产）')}
                   </option>
                 )}
                 {localProjects.map((p) => (
                   <option key={p.key} value={p.key} className="bg-stone-900">
-                    {p.entry.name} ({p.entry.projectPath ? '本地目录' : '浏览器'})
+                    {p.entry.name} ({p.entry.projectPath ? t('本地目录') : t('浏览器')})
                   </option>
                 ))}
               </select>
             ) : (
               <span className="text-[11px] text-stone-300">
-                {activeProject ? mod.meta.name : '暂未创建本地工程（仍可浏览内置资产）'}
+                {activeProject ? mod.meta.name : t('暂未创建本地工程（仍可浏览内置资产）')}
               </span>
             )}
           </div>
@@ -205,7 +209,7 @@ export const GlobalAssetCenterView: React.FC = () => {
             onClick={() => setProjectModalMode('open')}
             className="flex items-center gap-1 rounded-xl border border-stone-700 bg-stone-900 px-2.5 py-1.5 text-stone-200 hover:border-amber-500"
           >
-            <FolderOpen className="h-3.5 w-3.5 text-amber-400" /> 工程管理
+            <FolderOpen className="h-3.5 w-3.5 text-amber-400" /> {t('工程管理')}
           </button>
 
           {activeProject && (
@@ -215,7 +219,7 @@ export const GlobalAssetCenterView: React.FC = () => {
               onClick={() => void handleSave()}
               className="flex items-center gap-1 rounded-xl border border-amber-500/60 bg-amber-500/15 px-3 py-1.5 font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
             >
-              <Save className="h-3.5 w-3.5" /> 保存工程
+              <Save className="h-3.5 w-3.5" /> {t('保存工程')}
             </button>
           )}
 
@@ -231,13 +235,15 @@ export const GlobalAssetCenterView: React.FC = () => {
             }}
             className="flex items-center gap-1 rounded-xl bg-amber-500 px-3 py-1.5 font-bold text-stone-950 hover:bg-amber-400"
           >
-            <Wrench className="h-3.5 w-3.5" /> 打开 侠启Studio
+            <Wrench className="h-3.5 w-3.5" /> {t('打开 侠启Studio')}
           </button>
+
+          <LanguageSwitcher variant="studio" compact />
 
           <button
             type="button"
             onClick={toggleAudio}
-            aria-label={audioMuted ? '取消静音' : '静音'}
+            aria-label={audioMuted ? t('取消静音') : t('静音')}
             className="rounded-xl border border-stone-800 bg-stone-900 p-1.5 text-stone-300 hover:border-stone-600"
           >
             {audioMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}

@@ -1,4 +1,5 @@
 import type { ModPackage, SceneDef } from '../schema/modSchema';
+import { t } from '../i18n';
 
 export interface NormalizeBattleScenesResult {
   changed: boolean;
@@ -123,14 +124,14 @@ export function normalizeBattleScenesInMod(mod: ModPackage): NormalizeBattleScen
           names.length === 1
             ? `（${names[0]}）`
             : names.length > 1
-              ? `（${names[0]} 等）`
+              ? t('（{val} 等）', { val: names[0] })
               : '';
-        const sceneName = `战场·${stem}${labelSuffix}`;
+        const sceneName = t('战场·{stem}{labelSuffix}', { stem, labelSuffix });
 
         const nextScene: SceneDef = {
           id: cand,
           name: sceneName,
-          subtitle: `3D 战斗场景 (${stem})`,
+          subtitle: t('3D 战斗场景 ({stem})', { stem }),
           isWorldMap: false,
           isBattleScene: true,
           sceneGltfUrl: gltf,

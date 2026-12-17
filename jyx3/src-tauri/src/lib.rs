@@ -57,6 +57,42 @@ fn get_platform_info() -> PlatformInfo {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn detect_os_locale() -> Option<String> {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetUserDefaultLocaleName(lp_locale_name: *mut u16, cch_locale_name: i32) -> i32;
+    }
+    let mut buf = [0u16; 85];
+    let len = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
+    if len > 1 {
+        let slice = &buf[..(len as usize - 1)];
+        let name = String::from_utf16_lossy(slice).trim().to_string();
+        if !name.is_empty() {
+            return Some(name);
+        }
+    }
+    None
+}
+
+#[cfg(not(target_os = "windows"))]
+fn detect_os_locale() -> Option<String> {
+    for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Ok(val) = std::env::var(key) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() && trimmed != "C" && trimmed != "POSIX" {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+#[tauri::command]
+fn get_system_locale() -> Option<String> {
+    detect_os_locale()
+}
+
 #[tauri::command]
 fn list_mods(app: AppHandle) -> Result<Vec<String>, String> {
     let dir = ensure_subdir(&app, "mods")?;
@@ -743,6 +779,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_platform_info,
+            get_system_locale,
             list_mods,
             save_mod,
             delete_mod,

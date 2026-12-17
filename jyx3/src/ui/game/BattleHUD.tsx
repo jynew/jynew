@@ -46,16 +46,19 @@ import { BagModal } from './GameModals';
 import { GameSettings } from './GameSettings';
 import type { Tactics } from './useTactics';
 import './battle.css';
+import { t as tr, tMod } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 function Tags({ unit, extra }: { unit: BattleUnit; extra: BattleHudExtraData | null }) {
+  useLocale();
   const custom = extra?.unitBadges?.[unit.unitId];
   const labels = [
-    ...(unit.role.poison > 0 ? ['毒 ' + unit.role.poison] : []),
-    ...(unit.role.hurt > 0 ? ['伤 ' + unit.role.hurt] : []),
+    ...(unit.role.poison > 0 ? [tr('毒 ') + unit.role.poison] : []),
+    ...(unit.role.hurt > 0 ? [tr('伤 ') + unit.role.hurt] : []),
     ...Object.entries(unit.buffs ?? {})
       .filter(([, n]) => n > 0)
-      .map(([k, n]) => k + ' ' + n),
-    ...(custom ? toLuaArray<string>(custom) : []),
+      .map(([k, n]) => tMod(k) + ' ' + n),
+    ...(custom ? toLuaArray<string>(custom).map((s) => tMod(s)) : []),
   ];
   if (!labels.length) return null;
   return (
@@ -74,6 +77,7 @@ function PredictedHit({
   index: number;
   extra: BattleHudExtraData | null;
 }) {
+  useLocale();
   const { unit, hpLoss, mpLoss } = hit;
   const role = unit.role;
   const mp = mpLoss !== undefined;
@@ -82,17 +86,17 @@ function PredictedHit({
   return (
     <div className="forecast-hit">
       <div className="ink-row">
-        <Portrait name={role.name} id={role.portraitId} />
-        <b>{role.name}</b>
-        <i>{'甲乙丙丁戊己庚辛壬癸'[index] ?? index + 1}</i>
+        <Portrait name={tMod(role.name)} id={role.portraitId} />
+        <b>{tMod(role.name)}</b>
+        <i>{tr('甲乙丙丁戊己庚辛壬癸')[index] ?? index + 1}</i>
       </div>
       <div className="ink-row forecast-stat">
-        <span>{mp ? '内力' : '生命'}</span>
+        <span>{mp ? tr('内力') : tr('生命')}</span>
         {val}
         {loss !== undefined ? (
           <>
             <ArrowRight />
-            <strong>约 {Math.max(0, val - loss)}</strong>
+            <strong>{tr('约')} {Math.max(0, val - loss)}</strong>
           </>
         ) : (
           <> / {mp ? role.maxMp : role.maxHp}</>
@@ -101,8 +105,8 @@ function PredictedHit({
       <Meter value={val} total={mp ? role.maxMp : role.maxHp} kind={mp ? 'mp' : 'hp'} delta={loss} />
       {loss !== undefined && (
         <div className="ink-row forecast-loss">
-          {mp ? '预计削减' : '预估伤害'}
-          <b>约 {loss}</b>
+          {mp ? tr('预计削减') : tr('预估伤害')}
+          <b>{tr('约')} {loss}</b>
         </div>
       )}
       <Tags unit={unit} extra={extra} />
@@ -121,6 +125,7 @@ const actionName = {
   animating: '',
 };
 function Aim({ tactics: t, extra }: { tactics: Tactics; extra: BattleHudExtraData | null }) {
+  useLocale();
   const { battleUi: ui, activeMod, modExtensionRuntime: hooks, runtime } = useGameStore();
   const device = useControls((s) => s.device);
   const { unit, options: o, preview: p } = t;
@@ -141,42 +146,45 @@ function Aim({ tactics: t, extra }: { tactics: Tactics; extra: BattleHudExtraDat
           : ui.mode === 'depoison'
             ? getActionRange(role.dePoison, 'depoison', unit, hooks)
             : 0;
-  const title = o.skill?.name || item?.name || actionName[ui.mode];
+  const title =
+    (o.skill?.name ? tMod(o.skill.name) : '') ||
+    (item?.name ? tMod(item.name) : '') ||
+    tr(actionName[ui.mode]);
   const remaining = item ? runtime?.inventory.find((i) => i.itemId === item.id)?.count : undefined;
   const cost = o.skill
-    ? '内力 −' +
+    ? tr('内力 −') +
       Math.min(role.mp, getSkillNeedMp(o.skill, o.level)) +
-      '　体力 −' +
+      tr('　体力 −') +
       getSkillTiliCost(o.skill)
     : move
       ? danger
-        ? '敌方威胁范围内'
-        : '选择移动位置'
-      : '射程 ' + range + ' 格' + (remaining === undefined ? '' : ' · 剩 ' + remaining + ' 件');
+        ? tr('敌方威胁范围内')
+        : tr('选择移动位置')
+      : tr('射程 ') + range + tr(' 格') + (remaining === undefined ? '' : tr(' · 剩 ') + remaining + tr(' 件'));
   const keyboard = device === 'gamepad' || device === 'keyboard';
   const hint =
     device === 'touch'
-      ? '轻触选格，按下方按钮确认'
+      ? tr('轻触选格，按下方按钮确认')
       : keyboard
-        ? '方向选格，确认执行'
+        ? tr('方向选格，确认执行')
         : t.locked
-          ? '再点落点确认，右键取消'
-          : '移至格上预览，点击锁定';
+          ? tr('再点落点确认，右键取消')
+          : tr('移至格上预览，点击锁定');
   return (
     <>
       <div className="battle-guide">
         <span>
           <i className={move ? 'reachable' : 'castable'} />
-          {move ? '可移动' : '可施展'}
+          {move ? tr('可移动') : tr('可施展')}
         </span>
         <span>
           <i className={move ? 'path' : o.support ? 'support' : 'affected'} />
-          {move ? '移动路径' : o.support ? '援护范围' : '作用范围'}
+          {move ? tr('移动路径') : o.support ? tr('援护范围') : tr('作用范围')}
         </span>
         {t.threats && (
           <span>
             <i className="threat" />
-            敌方威胁
+            {tr('敌方威胁')}
           </span>
         )}
       </div>
@@ -191,31 +199,31 @@ function Aim({ tactics: t, extra }: { tactics: Tactics; extra: BattleHudExtraDat
               {title}
             </h3>
             <div className="battle-step">
-              <strong>{count}</strong> / {steps} 格
+              <strong>{count}</strong> / {steps} {tr('格')}
             </div>
             <Meter value={count} total={steps} kind="tl" />
             <b className={danger ? 'at-risk' : ''}>
-              {danger ? '落点处于威胁范围' : count ? '落位后可出招' : '请选择落点'}
+              {danger ? tr('落点处于威胁范围') : count ? tr('落位后可出招') : tr('请选择落点')}
             </b>
             <small>
               {device === 'touch'
-                ? '轻触选格，按下方按钮确认'
+                ? tr('轻触选格，按下方按钮确认')
                 : keyboard
-                  ? '方向选格，确认移动'
-                  : '点击移动，右键取消'}
+                  ? tr('方向选格，确认移动')
+                  : tr('点击移动，右键取消')}
             </small>
           </>
         ) : (
           <>
             <h3 className="ink-row">
-              {o.support ? '援护预判' : ui.mode === 'skill' ? '攻击预判' : '行动预判'}
-              <span>{p.hits.length} 人</span>
+              {o.support ? tr('援护预判') : ui.mode === 'skill' ? tr('攻击预判') : tr('行动预判')}
+              <span>{p.hits.length} {tr('人')}</span>
             </h3>
             <small>
-              {title} · {o.skill ? '范围 ' + p.affected.length + ' 格' : cost}
+              {title} · {o.skill ? tr('范围 ') + p.affected.length + tr(' 格') : cost}
             </small>
             {o.effectLevel !== o.level && (
-              <small className="at-risk">当前内力可发挥 {o.effectLevel} 级威力</small>
+              <small className="at-risk">{tr('当前内力可发挥')} {o.effectLevel} {tr('级威力')}</small>
             )}
             <div data-scroll="" className="forecast-list">
               {p.hits.map((hit, i) => (
@@ -224,18 +232,18 @@ function Aim({ tactics: t, extra }: { tactics: Tactics; extra: BattleHudExtraDat
               {!p.hits.length && (
                 <div className="forecast-empty">
                   {!o.centers.length
-                    ? '射程内没有目标'
+                    ? tr('射程内没有目标')
                     : !p.valid
-                      ? '请选择施展位置'
+                      ? tr('请选择施展位置')
                       : o.skill
-                        ? '未覆盖目标，仍会消耗资源并结束行动'
-                        : '请选择有效目标'}
+                        ? tr('未覆盖目标，仍会消耗资源并结束行动')
+                        : tr('请选择有效目标')}
                 </div>
               )}
             </div>
             <small>
               {p.hits.some((h) => h.hpLoss !== undefined || h.mpLoss !== undefined)
-                ? '实际伤害有浮动'
+                ? tr('实际伤害有浮动')
                 : hint}
             </small>
           </>
@@ -243,16 +251,16 @@ function Aim({ tactics: t, extra }: { tactics: Tactics; extra: BattleHudExtraDat
       </aside>
       <div className="battle-decide">
         <div className="battle-choice">
-          {!move && <SkillArt name={item ? '暗器' : title} category={o.skill?.category} />}
+          {!move && <SkillArt name={item ? tr('暗器') : (o.skill?.name ?? title)} category={o.skill?.category} />}
           <div>
-            <b>{move ? '移动 ' + count + ' 格' : title}</b>
-            {o.skill && <small> {o.level} 级</small>}
+            <b>{move ? tr('移动 ') + count + tr(' 格') : title}</b>
+            {o.skill && <small> {o.level} {tr('级')}</small>}
             <div className={danger && move ? 'at-risk' : ''}>{cost}</div>
           </div>
         </div>
         <button className="tactical-button" onClick={t.cancel}>
           <KeyHint keyName="Esc" action="back" />
-          取消
+          {tr('取消')}
         </button>
         <button
           className="tactical-ok"
@@ -263,12 +271,12 @@ function Aim({ tactics: t, extra }: { tactics: Tactics; extra: BattleHudExtraDat
         >
           <KeyHint keyName="Space / Enter" action="accept" />
           {move
-            ? '移至此处'
+            ? tr('移至此处')
             : o.skill
               ? p.valid && !p.hits.length
-                ? '向空地出招'
-                : '确认出招'
-              : '确认' + actionName[ui.mode]}
+                ? tr('向空地出招')
+                : tr('确认出招')
+              : `${tr('确认')} ${tr(actionName[ui.mode])}`}
         </button>
       </div>
     </>
@@ -276,6 +284,7 @@ function Aim({ tactics: t, extra }: { tactics: Tactics; extra: BattleHudExtraDat
 }
 
 function Summary() {
+  useLocale();
   const summary = useGameStore((s) => s.battleResultSummary);
   const [ready, setReady] = useState(false);
   useEffect(() => {
@@ -294,18 +303,18 @@ function Summary() {
       data-layer="95"
       data-game-scope="result"
       role="dialog"
-      aria-label="战斗结算"
+      aria-label={tr('战斗结算')}
       onClick={(e) => {
         if (e.target === e.currentTarget) resolve();
       }}
     >
       <section className="ink-dialog ink-paper">
         <h2 className="ink-sign">
-          {victory ? '战斗胜利' : summary.outcome === 'retreated' ? '撤离战场' : '战斗失利'}
+          {victory ? tr('战斗胜利') : summary.outcome === 'retreated' ? tr('撤离战场') : tr('战斗失利')}
         </h2>
         <div data-scroll="" className="ink-scroll">
           {summary.lines.map((line, i) => (
-            <div key={i}>{line}</div>
+            <div key={i}>{tMod(line)}</div>
           ))}
         </div>
         <button
@@ -315,7 +324,7 @@ function Summary() {
           disabled={!ready}
           onClick={resolve}
         >
-          确定
+          {tr('确定')}
           <KeyHint keyName="Space / Enter" action="accept" />
         </button>
       </section>
@@ -330,6 +339,7 @@ export function BattleHUD({
   tactics: Tactics;
   onDialogChange: (visible: boolean) => void;
 }) {
+  useLocale();
   const {
     battle,
     battleBanner,
@@ -419,7 +429,7 @@ export function BattleHUD({
   const tip = skills.find((s) => s.def.id === hovered);
   const stats = tip ? getSkillParamsForLevel(tip.def, tip.level) : null;
   const index = skills.findIndex((s) => s.ok);
-  const message = battleBanner || (!autoBattle && u?.team === 'enemy' && turn ? '敌方回合' : '');
+  const message = battleBanner || (!autoBattle && u?.team === 'enemy' && turn ? tr('敌方回合') : '');
   const role = u?.role;
 
   return (
@@ -436,14 +446,14 @@ export function BattleHUD({
           <div className="battle-heading">
             <span className="round-stamp">{battle.round}</span>
             <div>
-              <h2>{battle.battleName}</h2>
+              <h2>{tMod(battle.battleName)}</h2>
               <small>
-                第 {battle.round} 回合 ·{' '}
-                {autoBattle ? '自动战斗' : u?.team === 'enemy' ? '敌方行动' : '我方行动'}
+                {tr('第')} {battle.round} {tr('回合 ·')}{' '}
+                {autoBattle ? tr('自动战斗') : u?.team === 'enemy' ? tr('敌方行动') : tr('我方行动')}
               </small>
             </div>
           </div>
-          <div className="battle-order" aria-label="行动顺序">
+          <div className="battle-order" aria-label={tr('行动顺序')}>
             {battle.turnOrder.map((id) => {
               const o = battle.units.find((v) => v.unitId === id);
               if (!o?.alive) return null;
@@ -453,9 +463,9 @@ export function BattleHUD({
                   key={id}
                   onClick={() => t.focus(id)}
                   className={o.team + (o.hasActed ? ' acted' : '') + (o === u ? ' current' : '')}
-                  title={o.role.name + ' · 轻功 ' + speed + (o.hasActed ? ' · 已行动' : '')}
+                  title={tMod(o.role.name) + tr(' · 轻功 ') + speed + (o.hasActed ? tr(' · 已行动') : '')}
                 >
-                  <Portrait name={o.role.name} id={o.role.portraitId} />
+                  <Portrait name={tMod(o.role.name)} id={o.role.portraitId} />
                   <span>{speed}</span>
                 </button>
               );
@@ -464,16 +474,16 @@ export function BattleHUD({
           <div className="battle-tools">
             <button
               data-key="t"
-              aria-label="敌方范围"
-              title="敌方移动后可用武功的覆盖范围"
+              aria-label={tr('敌方范围')}
+              title={tr('敌方移动后可用武功的覆盖范围')}
               aria-pressed={t.threats}
               onClick={() => t.setThreats((v) => !v)}
             >
               <ScanEye />
-              <span>敌方范围</span>
+              <span>{tr('敌方范围')}</span>
               <KeyHint keyName="T" action="alt" />
             </button>
-            <button data-key="v" onClick={toggleBattleSpeed} aria-label="切换战斗速度">
+            <button data-key="v" onClick={toggleBattleSpeed} aria-label={tr('切换战斗速度')}>
               <FastForward />
               {battleSpeed}×
             </button>
@@ -481,12 +491,12 @@ export function BattleHUD({
               data-key="e"
               data-command="info"
               disabled={autoOnly}
-              title={autoOnly ? '当前模组仅支持自动战斗' : '自动战斗'}
+              title={autoOnly ? tr('当前模组仅支持自动战斗') : tr('自动战斗')}
               aria-pressed={autoBattle}
               onClick={toggleAutoBattle}
             >
               <Swords />
-              自动
+              {tr('自动')}
               <KeyHint keyName="E" action="info" />
             </button>
           </div>
@@ -495,12 +505,12 @@ export function BattleHUD({
           {battle.canRetreat && turn && (
             <button data-key="p" className="tactical-button" onClick={() => setSurrender(true)}>
               <Flag />
-              投降
+              {tr('投降')}
             </button>
           )}
           {badges.map((b, i) => (
             <span key={i} style={{ color: b.color }}>
-              {b.label} {b.value}
+              {tMod(b.label)} {tMod(b.value)}
             </span>
           ))}
         </div>
@@ -513,21 +523,21 @@ export function BattleHUD({
           <div className="battle-guide">
             <span>
               <ShieldAlert />
-              敌方威胁范围
+              {tr('敌方威胁范围')}
             </span>
           </div>
         )}
         <div className="battle-journal">
           <button className="tactical-button" data-key="l" onClick={() => t.setLog(true)}>
             <ScrollText />
-            战报
+            {tr('战报')}
             <KeyHint keyName="L" action="view" />
             <ChevronRight />
           </button>
           <button
             className="tactical-button"
-            title="镜头回正 · Shift + Q / E 旋转 · Shift + WASD 平移"
-            aria-label="镜头回正"
+            title={tr('镜头回正 · Shift + Q / E 旋转 · Shift + WASD 平移')}
+            aria-label={tr('镜头回正')}
             onClick={t.center}
           >
             <Crosshair />
@@ -537,58 +547,58 @@ export function BattleHUD({
             className="tactical-button"
             data-key="o"
             data-command="start"
-            aria-label="游戏设置"
-            title="游戏设置"
+            aria-label={tr('游戏设置')}
+            title={tr('游戏设置')}
             onClick={() => setSettings(true)}
           >
             <Settings />
             <KeyHint keyName="O" action="start" />
           </button>
-          {battle.logs.length > 0 && <span>{battle.logs.at(-1)}</span>}
+          {battle.logs.length > 0 && <span>{tMod(battle.logs.at(-1))}</span>}
         </div>
         {inspect && (
           <aside className="inspect-card tactical-card ink-paper">
             <div className="ink-row">
-              <Portrait id={inspect.role.portraitId} name={inspect.role.name} />
-              <h3>{inspect.role.name}</h3>
-              <button aria-label="关闭详情" onClick={t.cancel}>
+              <Portrait id={inspect.role.portraitId} name={tMod(inspect.role.name)} />
+              <h3>{tMod(inspect.role.name)}</h3>
+              <button aria-label={tr('关闭详情')} onClick={t.cancel}>
                 <X />
               </button>
             </div>
             <div className="ink-row">
               <b>
-                {inspect.team === 'enemy' ? '敌方' : '我方'} · {inspect.role.level} 级
+                {inspect.team === 'enemy' ? tr('敌方') : tr('我方')} · {inspect.role.level} {tr('级')}
               </b>
-              轻功 {getEffectiveStats(inspect.role, items, hooks).qinggong}
+              {tr('轻功')} {getEffectiveStats(inspect.role, items, hooks).qinggong}
             </div>
             <Vitals role={inspect.role} />
             <Tags unit={inspect} extra={extra} />
           </aside>
         )}
         {menu && u && role && (
-          <nav className="battle-actions" aria-label="战斗指令">
+          <nav className="battle-actions" aria-label={tr('战斗指令')}>
             {canMove && (
               <button data-key="m" data-default onClick={() => setBattleMode({ mode: 'move' })}>
                 <Move />
-                移动
+                {tr('移动')}
               </button>
             )}
             {role.usePoison >= 20 && role.tili >= 10 && (
               <button onClick={() => setBattleMode({ mode: 'use_poison' })}>
                 <SkillArt name="用毒" />
-                用毒
+                {tr('用毒')}
               </button>
             )}
             {role.dePoison >= 20 && role.tili >= 10 && (
               <button onClick={() => setBattleMode({ mode: 'depoison' })}>
                 <SkillArt name="解毒" />
-                解毒
+                {tr('解毒')}
               </button>
             )}
             {role.heal >= 20 && role.tili >= 50 && (
               <button onClick={() => setBattleMode({ mode: 'heal' })}>
                 <SkillArt name="医疗" />
-                医疗
+                {tr('医疗')}
               </button>
             )}
             <button
@@ -597,22 +607,22 @@ export function BattleHUD({
               onClick={() => setBag(true)}
             >
               <Backpack />
-              物品
+              {tr('物品')}
             </button>
             {!isLastUnactedRole(battle, u.unitId) && (
               <button onClick={performBattleWait}>
                 <Hourglass />
-                等待
+                {tr('等待')}
               </button>
             )}
             <button onClick={performBattleRest}>
               <Moon />
-              休息
+              {tr('休息')}
             </button>
             {u.hasMoved && (
               <button onClick={t.cancel}>
                 <Undo2 />
-                撤销<span>移动</span>
+                {tr('撤销')}<span>{tr('移动')}</span>
               </button>
             )}
           </nav>
@@ -620,15 +630,15 @@ export function BattleHUD({
         <footer className="battle-dock">
           {role && u && (
             <div className={'battle-actor ' + u.team}>
-              <Portrait name={role.name} id={role.portraitId} />
+              <Portrait name={tMod(role.name)} id={role.portraitId} />
               <div>
                 <div className="actor-title">
-                  <b>{role.name}</b>
-                  <small>{role.level} 级</small>
+                  <b>{tMod(role.name)}</b>
+                  <small>{role.level} {tr('级')}</small>
                   {u.hasMoved && (
                     <span>
                       <Footprints />
-                      已移动
+                      {tr('已移动')}
                     </span>
                   )}
                   <Tags unit={u} extra={extra} />
@@ -653,7 +663,7 @@ export function BattleHUD({
             </div>
           )}
           {menu && (
-            <div className="battle-skills" aria-label="武功">
+            <div className="battle-skills" aria-label={tr('武功')}>
               {skills.map(({ def, level, ok }, i) => (
                 <button
                   key={def.id}
@@ -668,9 +678,9 @@ export function BattleHUD({
                 >
                   <SkillArt name={def.name} category={def.category} />
                   <div>
-                    <b>{def.name}</b>
+                    <b>{tMod(def.name)}</b>
                     <small>
-                      {level} 级 · 内力 {getSkillNeedMp(def, level)}
+                      {level} {tr('级 · 内力')} {getSkillNeedMp(def, level)}
                     </small>
                   </div>
                   {i < 9 && <KeyHint keyName={String(i + 1)} />}
@@ -680,22 +690,22 @@ export function BattleHUD({
           )}
           {tip && stats && (
             <div className="battle-tip">
-              <b>{tip.def.name}</b>　{tip.level} 级　内力 {getSkillNeedMp(tip.def, tip.level)}　体力{' '}
+              <b>{tMod(tip.def.name)}</b>　{tip.level} {tr('级 内力')} {getSkillNeedMp(tip.def, tip.level)}　{tr('体力')}{' '}
               {getSkillTiliCost(tip.def)}
               <span>
-                　射程 {stats.castRange}　范围 {stats.coverSize}　威力 {stats.power}
+                　{tr('射程')} {stats.castRange}　{tr('范围')} {stats.coverSize}　{tr('威力')} {stats.power}
               </span>
               {!tip.ok && (
                 <em>
                   {(role?.mp ?? 0) < tip.def.mpCost
-                    ? '内力不足'
-                    : '体力需达 ' + getSkillMinTiliToUse(tip.def)}
+                    ? tr('内力不足')
+                    : tr('体力需达 ') + getSkillMinTiliToUse(tip.def)}
                 </em>
               )}
             </div>
           )}
           {selecting && <Aim tactics={t} extra={extra} />}
-          {!manual && <div className="battle-playing">{battle.logs.at(-1)}</div>}
+          {!manual && <div className="battle-playing">{tMod(battle.logs.at(-1))}</div>}
         </footer>
       </section>
       {menu && bag && (
@@ -715,16 +725,16 @@ export function BattleHUD({
       )}
       {surrender && (
         <Confirm
-          title="投降"
+          title={tr('投降')}
           risk
           cancel={() => setSurrender(false)}
           confirm={() => {
             setSurrender(false);
             performBattleRetreat();
           }}
-          yes="确定投降"
+          yes={tr('确定投降')}
         >
-          确定投降并放弃本场战斗？
+          {tr('确定投降并放弃本场战斗？')}
         </Confirm>
       )}
       {t.log && (
@@ -733,11 +743,11 @@ export function BattleHUD({
           data-game-scope="battle-log"
           data-layer="85"
           role="dialog"
-          aria-label="战报"
+          aria-label={tr('战报')}
         >
           <section className="ink-dialog ink-paper">
             <div className="ink-row">
-              <h2>战报</h2>
+              <h2>{tr('战报')}</h2>
               <Back onClick={() => t.setLog(false)} primary keys="l" />
             </div>
             <div data-scroll="" className="ink-scroll battle-log">
@@ -745,8 +755,8 @@ export function BattleHUD({
                 ? battle.logs
                     .slice()
                     .reverse()
-                    .map((line, i) => <div key={i}>{line}</div>)
-                : '尚未交手'}
+                    .map((line, i) => <div key={i}>{tMod(line)}</div>)
+                : tr('尚未交手')}
             </div>
           </section>
         </div>

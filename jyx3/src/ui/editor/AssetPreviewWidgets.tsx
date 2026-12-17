@@ -66,6 +66,8 @@ import {
 } from '../../platform/localWorkspace';
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
+import { t } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 const SVG_PORTRAIT_PRESETS = [
   'hero_azure',
@@ -101,7 +103,8 @@ export const Model3DThumbnail: React.FC<{
   preset?: ThumbnailPreset;
   className?: string;
   alt?: string;
-}> = ({ url, modelStyle, preset = 'prop', className = 'h-16 w-16', alt = '3D 预览' }) => {
+}> = ({ url, modelStyle, preset = 'prop', className = 'h-16 w-16', alt = t('3D 预览') }) => {
+  useLocale();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [visible, setVisible] = useState(false);
   const [dataUrl, setDataUrl] = useState<string | null>(() =>
@@ -171,7 +174,7 @@ export const Model3DThumbnail: React.FC<{
       ) : (
         <div className="flex flex-col items-center justify-center gap-0.5 text-[9px] text-stone-500">
           <Box className={`h-4 w-4 ${failed ? 'text-stone-600' : 'animate-pulse text-amber-500/60'}`} />
-          {!failed && <span>渲染中</span>}
+          {!failed && <span>{t('渲染中')}</span>}
         </div>
       )}
     </div>
@@ -183,7 +186,8 @@ export const VfxPrefabThumbnail: React.FC<{
   groupLabel?: string;
   className?: string;
   alt?: string;
-}> = ({ prefabId, groupLabel, className = 'h-24 w-full', alt = '战斗特效预览' }) => {
+}> = ({ prefabId, groupLabel, className = 'h-24 w-full', alt = t('战斗特效预览') }) => {
+  useLocale();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [visible, setVisible] = useState(false);
   const [dataUrl, setDataUrl] = useState<string | null>(() =>
@@ -253,7 +257,7 @@ export const VfxPrefabThumbnail: React.FC<{
             className={`h-5 w-5 ${failed ? 'text-stone-600' : 'animate-pulse text-emerald-400/80'}`}
           />
           <span className="truncate text-[10px] text-stone-400">
-            {failed ? groupLabel || '战斗特效' : '生成预览帧…'}
+            {failed ? groupLabel || t('战斗特效') : t('生成预览帧…')}
           </span>
         </div>
       )}
@@ -272,6 +276,7 @@ export const Model3DInteractivePreview: React.FC<{
   title?: string;
   preset?: ThumbnailPreset;
 }> = ({ url, modelStyle = 'hero', height = 220, title, preset = 'prop' }) => {
+  useLocale();
   const mountRef = useRef<HTMLDivElement | null>(null);
   const mixerRef = useRef<THREE.AnimationMixer | null>(null);
   const actionsRef = useRef<Array<{ name: string; action: THREE.AnimationAction }>>([]);
@@ -454,7 +459,7 @@ export const Model3DInteractivePreview: React.FC<{
         .then(({ root, animations }) => mountObject(root, animations))
         .catch((err) => {
           if (!disposed) {
-            setError((err as Error).message || '加载 3D 模型失败');
+            setError((err as Error).message || t('加载 3D 模型失败'));
             setLoading(false);
           }
         });
@@ -525,13 +530,13 @@ export const Model3DInteractivePreview: React.FC<{
         <div className="flex min-w-0 items-center gap-1.5">
           <Box className="h-3.5 w-3.5 shrink-0 text-amber-400" />
           <span className="truncate font-semibold text-amber-200">
-            {title ?? (url ? '3D 模型实时预览' : `程序化模型 (${modelStyle})`)}
+            {title ?? (url ? t('3D 模型实时预览') : t('程序化模型 ({modelStyle})', { modelStyle }))}
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {stats && (
             <span className="hidden text-[10px] text-stone-400 sm:inline">
-              {stats.size} · {stats.meshes} 网格
+              {stats.size} · {stats.meshes} {t('网格')}
             </span>
           )}
           <button
@@ -542,9 +547,9 @@ export const Model3DInteractivePreview: React.FC<{
                 ? 'border-amber-500/60 bg-amber-500/20 text-amber-200'
                 : 'border-stone-700 bg-stone-950 text-stone-400'
             }`}
-            title="切换自动旋转（也可鼠标左键拖拽旋转、滚轮缩放）"
+            title={t('切换自动旋转（也可鼠标左键拖拽旋转、滚轮缩放）')}
           >
-            <RotateCw className="h-2.5 w-2.5" /> {autoRotate ? '旋转' : '静止'}
+            <RotateCw className="h-2.5 w-2.5" /> {autoRotate ? t('旋转') : t('静止')}
           </button>
         </div>
       </div>
@@ -556,7 +561,7 @@ export const Model3DInteractivePreview: React.FC<{
         />
         {loading && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-stone-950/60 text-xs text-amber-200">
-            正在加载 3D 预览…
+            {t('正在加载 3D 预览…')}
           </div>
         )}
         {error && (
@@ -565,13 +570,13 @@ export const Model3DInteractivePreview: React.FC<{
           </div>
         )}
         <div className="pointer-events-none absolute bottom-1.5 left-2 rounded bg-black/55 px-1.5 py-0.5 text-[10px] text-stone-400">
-          拖拽旋转 · 滚轮缩放
+          {t('拖拽旋转 · 滚轮缩放')}
         </div>
       </div>
 
       {clipNames.length > 0 && (
         <div className="flex items-center gap-2 border-t border-stone-800 bg-stone-900/70 px-2.5 py-1.5 text-[11px]">
-          <span className="shrink-0 text-stone-400">动作预览 ({clipNames.length})</span>
+          <span className="shrink-0 text-stone-400">{t('动作预览 (')}{clipNames.length})</span>
           <select
             value={activeClip}
             onChange={(e) => selectClip(e.target.value)}
@@ -597,6 +602,7 @@ export const ModelPreviewModal: React.FC<{
   onUseBrush?: () => void;
   onPlaceCenter?: () => void;
 }> = ({ title, url, preset = 'prop', onClose, onUseBrush, onPlaceCenter }) => {
+  useLocale();
   useEscapeKey(onClose);
   return (
     <div
@@ -634,7 +640,7 @@ export const ModelPreviewModal: React.FC<{
                 }}
                 className="rounded-lg bg-amber-500 px-3 py-1.5 font-bold text-stone-950 hover:bg-amber-400"
               >
-                使用画笔摆放
+                {t('使用画笔摆放')}
               </button>
             )}
             {onPlaceCenter && (
@@ -646,7 +652,7 @@ export const ModelPreviewModal: React.FC<{
                 }}
                 className="rounded-lg border border-emerald-600/60 bg-emerald-950/70 px-3 py-1.5 text-emerald-200 hover:bg-emerald-900/70"
               >
-                直接放到视口中心
+                {t('直接放到视口中心')}
               </button>
             )}
           </div>
@@ -678,6 +684,7 @@ export const SkillVfxPreviewCanvas: React.FC<{
   skill: SkillDef;
   height?: number;
 }> = ({ skill, height = 250 }) => {
+  useLocale();
   const mountRef = useRef<HTMLDivElement | null>(null);
   const vfxRef = useRef<MartialArtsVfxEngine | null>(null);
   const tilesGroupRef = useRef<THREE.Group | null>(null);
@@ -988,10 +995,10 @@ export const SkillVfxPreviewCanvas: React.FC<{
       <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-stone-800 bg-stone-900 px-3 py-2 text-xs">
         <span className="flex items-center gap-1.5 font-bold text-amber-200">
           <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-          3D 技能特效预览
+          {t('3D 技能特效预览')}
           {hasJyx2Layers ? (
             <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-normal text-emerald-300">
-              1:1 JYX2 原版粒子
+              {t('1:1 JYX2 原版粒子')}
             </span>
           ) : (
             <span className="rounded bg-stone-800 px-1.5 py-0.5 text-[10px] font-normal text-stone-400">
@@ -1010,14 +1017,14 @@ export const SkillVfxPreviewCanvas: React.FC<{
             }`}
           >
             {autoLoop ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-            {autoLoop ? '循环中' : '已暂停'}
+            {autoLoop ? t('循环中') : t('已暂停')}
           </button>
           <button
             type="button"
             onClick={triggerBurst}
             className="flex items-center gap-1 rounded bg-amber-500 px-2.5 py-0.5 text-[11px] font-bold text-stone-950 hover:bg-amber-400"
           >
-            <Play className="h-3 w-3" /> 施放预览
+            <Play className="h-3 w-3" /> {t('施放预览')}
           </button>
         </div>
       </div>
@@ -1039,6 +1046,7 @@ export const VfxPrefabPreviewCanvas: React.FC<{
   scale?: number;
   height?: number;
 }> = ({ prefabId, scale = 1, height = 240 }) => {
+  useLocale();
   const mountRef = useRef<HTMLDivElement | null>(null);
   const vfxRef = useRef<MartialArtsVfxEngine | null>(null);
   const [autoLoop, setAutoLoop] = useState(true);
@@ -1189,7 +1197,7 @@ export const VfxPrefabPreviewCanvas: React.FC<{
       <div className="flex items-center justify-between border-b border-stone-800 bg-stone-900/90 px-3 py-1.5 text-[11px]">
         <span className="flex items-center gap-1.5 font-semibold text-amber-200">
           <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-          战斗特效预制体：{prefabId}
+          {t('战斗特效预制体：')}{prefabId}
         </span>
         <div className="flex items-center gap-1.5">
           <button
@@ -1197,14 +1205,14 @@ export const VfxPrefabPreviewCanvas: React.FC<{
             onClick={() => setAutoLoop((v) => !v)}
             className="rounded border border-stone-700 bg-stone-950 px-2 py-0.5 text-[10px] text-stone-300 hover:border-amber-500"
           >
-            {autoLoop ? '暂停循环' : '开启循环'}
+            {autoLoop ? t('暂停循环') : t('开启循环')}
           </button>
           <button
             type="button"
             onClick={replay}
             className="rounded bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-stone-950 hover:bg-amber-400"
           >
-            重播
+            {t('重播')}
           </button>
         </div>
       </div>
@@ -1224,6 +1232,7 @@ export const Jyx2VfxLayerPicker: React.FC<{
   showDuration?: boolean;
   onChange: (next: SkillVfxLayer | undefined) => void;
 }> = ({ title, subtitle, layer, showDuration = false, onChange }) => {
+  useLocale();
   const [catalog, setCatalog] = useState<Jyx2VfxCatalog | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
 
@@ -1255,7 +1264,7 @@ export const Jyx2VfxLayerPicker: React.FC<{
               onClick={() => setPreviewOpen((v) => !v)}
               className="rounded border border-sky-700/60 bg-sky-950/50 px-2 py-0.5 text-[10px] text-sky-200 hover:bg-sky-900/50"
             >
-              {previewOpen ? '收起单层预览' : '单独预览'}
+              {previewOpen ? t('收起单层预览') : t('单独预览')}
             </button>
           )}
           {layer && (
@@ -1267,7 +1276,7 @@ export const Jyx2VfxLayerPicker: React.FC<{
               }}
               className="rounded border border-stone-700 bg-stone-900 px-2 py-0.5 text-[10px] text-stone-400 hover:text-red-300"
             >
-              清空
+              {t('清空')}
             </button>
           )}
         </div>
@@ -1291,13 +1300,13 @@ export const Jyx2VfxLayerPicker: React.FC<{
         }}
         className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1.5 text-[11px] text-stone-100"
       >
-        <option value="">（未绑定 JYX2 原版粒子预制体）</option>
+        <option value="">{t('（未绑定 JYX2 原版粒子预制体）')}</option>
         {grouped.map(([group, list]) => (
           <optgroup key={group} label={`${group} (${list.length})`}>
             {list.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.name} ({p.emitters.length} 发射器{p.meshes?.length ? ' · 3D模型' : ''}
-                {p.flipbooks?.length ? ' · 序列帧' : ''})
+                {p.name} ({p.emitters.length} {t('发射器')}{p.meshes?.length ? t(' · 3D模型') : ''}
+                {p.flipbooks?.length ? t(' · 序列帧') : ''})
               </option>
             ))}
           </optgroup>
@@ -1307,7 +1316,7 @@ export const Jyx2VfxLayerPicker: React.FC<{
       {layer && (
         <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
           <div>
-            <label className="mb-0.5 block text-[10px] text-stone-500">延迟(s)</label>
+            <label className="mb-0.5 block text-[10px] text-stone-500">{t('延迟(s)')}</label>
             <input
               type="number"
               step={0.05}
@@ -1320,7 +1329,7 @@ export const Jyx2VfxLayerPicker: React.FC<{
             />
           </div>
           <div>
-            <label className="mb-0.5 block text-[10px] text-stone-500">缩放</label>
+            <label className="mb-0.5 block text-[10px] text-stone-500">{t('缩放')}</label>
             <input
               type="number"
               step={0.1}
@@ -1337,7 +1346,7 @@ export const Jyx2VfxLayerPicker: React.FC<{
             />
           </div>
           <div>
-            <label className="mb-0.5 block text-[10px] text-stone-500">偏移 X</label>
+            <label className="mb-0.5 block text-[10px] text-stone-500">{t('偏移 X')}</label>
             <input
               type="number"
               step={0.1}
@@ -1352,7 +1361,7 @@ export const Jyx2VfxLayerPicker: React.FC<{
             />
           </div>
           <div>
-            <label className="mb-0.5 block text-[10px] text-stone-500">偏移 Y</label>
+            <label className="mb-0.5 block text-[10px] text-stone-500">{t('偏移 Y')}</label>
             <input
               type="number"
               step={0.1}
@@ -1367,7 +1376,7 @@ export const Jyx2VfxLayerPicker: React.FC<{
             />
           </div>
           <div>
-            <label className="mb-0.5 block text-[10px] text-stone-500">偏移 Z</label>
+            <label className="mb-0.5 block text-[10px] text-stone-500">{t('偏移 Z')}</label>
             <input
               type="number"
               step={0.1}
@@ -1383,7 +1392,7 @@ export const Jyx2VfxLayerPicker: React.FC<{
           </div>
           {showDuration && (
             <div>
-              <label className="mb-0.5 block text-[10px] text-stone-500">持续(s)</label>
+              <label className="mb-0.5 block text-[10px] text-stone-500">{t('持续(s)')}</label>
               <input
                 type="number"
                 step={0.1}
@@ -1424,10 +1433,11 @@ export const ImageAssetField: React.FC<{
   value,
   category,
   headPrefix = 'head',
-  fallbackName = '侠',
+  fallbackName = t('侠'),
   placeholder,
   onChange,
 }) => {
+  useLocale();
   const { mod, activeProject, registerModelAssets } = useEditorStore();
   const { pushToast } = useGameStore();
   const [importing, setImporting] = useState(false);
@@ -1473,12 +1483,12 @@ export const ImageAssetField: React.FC<{
       setActiveModAssetContext(activeProject, mod.meta.id);
       const res = await importModAssetFiles(activeProject, mod.meta.id, files, category);
       if (!res.ok || !res.primaryEntry) {
-        pushToast(res.error || '导入图片失败', 'warn');
+        pushToast(res.error || t('导入图片失败'), 'warn');
         return;
       }
       registerModelAssets(res.entries);
       onChange(res.primaryEntry.path);
-      pushToast(`已导入图片【${res.primaryEntry.name}】`, 'success');
+      pushToast(t('已导入图片【{name}】', { name: res.primaryEntry.name }), 'success');
     } finally {
       setImporting(false);
       e.target.value = '';
@@ -1494,7 +1504,7 @@ export const ImageAssetField: React.FC<{
         id: imp.path,
         label: imp.name,
         src: resolveImageAssetUrl(imp.path),
-        badge: '已导入',
+        badge: t('已导入'),
       });
     }
 
@@ -1504,14 +1514,14 @@ export const ImageAssetField: React.FC<{
           id: preset,
           label: preset,
           src: getPortraitUrl(preset, fallbackName, headPrefix),
-          badge: '矢量',
+          badge: t('矢量'),
         });
       }
       const heads = headPrefix === 'sample-head' ? builtin?.sampleHeads ?? [] : builtin?.heads ?? [];
       for (const h of heads) {
         list.push({
           id: h,
-          label: `头像 #${h}`,
+          label: t('头像 #{h}', { h }),
           src: withBasePath(`/assets/jyx2/${headPrefix}/${h}.png`),
         });
       }
@@ -1521,13 +1531,13 @@ export const ImageAssetField: React.FC<{
           id: preset,
           label: preset,
           src: getItemIconUrl(preset),
-          badge: '矢量',
+          badge: t('矢量'),
         });
       }
       for (const it of builtin?.items ?? []) {
         list.push({
           id: it,
-          label: `图标 #${it}`,
+          label: t('图标 #{it}', { it }),
           src: withBasePath(`/assets/jyx2/items/${it}.png`),
         });
       }
@@ -1566,14 +1576,14 @@ export const ImageAssetField: React.FC<{
             className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
           >
             <Upload className="h-2.5 w-2.5 shrink-0" />
-            {importing ? '导入中...' : '上传图片'}
+            {importing ? t('导入中...') : t('上传图片')}
           </button>
           <button
             type="button"
             onClick={() => setGalleryOpen(true)}
             className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-sky-700/60 bg-sky-950/60 px-1.5 py-0.5 text-[10px] text-sky-200 hover:bg-sky-900/60"
           >
-            <Grid2X2 className="h-2.5 w-2.5 shrink-0" /> 内置图库
+            <Grid2X2 className="h-2.5 w-2.5 shrink-0" /> {t('内置图库')}
           </button>
           {value && (
             <button
@@ -1581,7 +1591,7 @@ export const ImageAssetField: React.FC<{
               onClick={() => onChange('')}
               className="shrink-0 whitespace-nowrap rounded border border-stone-700 bg-stone-950 px-1.5 py-0.5 text-[10px] text-stone-400 hover:text-white"
             >
-              清除
+              {t('清除')}
             </button>
           )}
         </div>
@@ -1611,7 +1621,7 @@ export const ImageAssetField: React.FC<{
         </div>
         <input
           value={value}
-          placeholder={placeholder ?? '编号、内置路径或上传的 assets/...'}
+          placeholder={placeholder ?? t('编号、内置路径或上传的 assets/...')}
           onChange={(e) => onChange(e.target.value)}
           className="min-w-0 flex-1 rounded-lg border border-stone-700 bg-stone-950 px-2 py-1.5 text-xs text-stone-100 placeholder:text-stone-600 focus:border-amber-500 focus:outline-none"
         />
@@ -1637,7 +1647,7 @@ export const ImageAssetField: React.FC<{
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-3 flex items-center justify-between gap-2">
-              <div className="font-bold text-amber-200">选择图片素材 — {label}</div>
+              <div className="font-bold text-amber-200">{t('选择图片素材 —')} {label}</div>
               <button
                 type="button"
                 onClick={() => setGalleryOpen(false)}
@@ -1651,7 +1661,7 @@ export const ImageAssetField: React.FC<{
               <input
                 value={galleryQuery}
                 onChange={(e) => setGalleryQuery(e.target.value)}
-                placeholder="搜索编号或名称..."
+                placeholder={t('搜索编号或名称...')}
                 className="w-full rounded-lg border border-stone-700 bg-stone-950 py-1.5 pr-3 pl-8 text-xs text-stone-100"
               />
             </div>
@@ -1701,6 +1711,7 @@ export const AudioAssetField: React.FC<{
   placeholder?: string;
   onChange: (nextVal: string) => void;
 }> = ({ label, value, kind, placeholder, onChange }) => {
+  useLocale();
   const { mod, activeProject, registerModelAssets } = useEditorStore();
   const { pushToast } = useGameStore();
   const [importing, setImporting] = useState(false);
@@ -1732,12 +1743,12 @@ export const AudioAssetField: React.FC<{
       setActiveModAssetContext(activeProject, mod.meta.id);
       const res = await importModAssetFiles(activeProject, mod.meta.id, files, 'audio');
       if (!res.ok || !res.primaryEntry) {
-        pushToast(res.error || '导入音频失败', 'warn');
+        pushToast(res.error || t('导入音频失败'), 'warn');
         return;
       }
       registerModelAssets(res.entries);
       onChange(res.primaryEntry.path);
-      pushToast(`已导入音频【${res.primaryEntry.name}】`, 'success');
+      pushToast(t('已导入音频【{name}】', { name: res.primaryEntry.name }), 'success');
     } finally {
       setImporting(false);
       e.target.value = '';
@@ -1768,10 +1779,10 @@ export const AudioAssetField: React.FC<{
             disabled={!value}
             onClick={handleAudition}
             className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-emerald-700/60 bg-emerald-950/60 px-1.5 py-0.5 text-[10px] text-emerald-200 hover:bg-emerald-900/60 disabled:opacity-40"
-            title={audioEngine.isMuted() ? '当前静音状态（试听不会发声）' : '试听音频'}
+            title={audioEngine.isMuted() ? t('当前静音状态（试听不会发声）') : t('试听音频')}
           >
             {playing ? <Square className="h-2.5 w-2.5 shrink-0" /> : <Volume2 className="h-2.5 w-2.5 shrink-0" />}
-            {playing ? '停止' : '试听'}
+            {playing ? t('停止') : t('试听')}
           </button>
           <button
             type="button"
@@ -1780,7 +1791,7 @@ export const AudioAssetField: React.FC<{
             className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
           >
             <Upload className="h-2.5 w-2.5 shrink-0" />
-            {importing ? '导入中...' : '上传音频'}
+            {importing ? t('导入中...') : t('上传音频')}
           </button>
           {value && (
             <button
@@ -1788,7 +1799,7 @@ export const AudioAssetField: React.FC<{
               onClick={() => onChange('')}
               className="shrink-0 whitespace-nowrap rounded border border-stone-700 bg-stone-950 px-1.5 py-0.5 text-[10px] text-stone-400 hover:text-white"
             >
-              清除
+              {t('清除')}
             </button>
           )}
         </div>
@@ -1802,35 +1813,35 @@ export const AudioAssetField: React.FC<{
           }}
           className="w-40 shrink-0 rounded-lg border border-stone-700 bg-stone-950 px-2 py-1.5 text-[11px] text-stone-200"
         >
-          <option value="">— 选择音频 —</option>
+          <option value="">{t('— 选择音频 —')}</option>
           {importedAudio.length > 0 && (
-            <optgroup label="已导入工程音频">
+            <optgroup label={t('已导入工程音频')}>
               {importedAudio.map((a) => (
                 <option key={a.path} value={a.path}>
-                  [自定义] {a.name}.{a.format}
+                  {t('[自定义]')} {a.name}.{a.format}
                 </option>
               ))}
             </optgroup>
           )}
           {kind === 'bgm' ? (
             <>
-              <optgroup label="内置 JYX2 乐曲 (MP3)">
+              <optgroup label={t('内置 JYX2 乐曲 (MP3)')}>
                 {(builtin?.musics ?? []).map((m) => (
                   <option key={m} value={m}>
-                    乐曲 #{m} ({m}.mp3)
+                    {t('乐曲 #')}{m} ({m}.mp3)
                   </option>
                 ))}
               </optgroup>
-              <optgroup label="合成五声配乐">
+              <optgroup label={t('合成五声配乐')}>
                 {SYNTH_BGM_PRESETS.map((p) => (
                   <option key={p.value} value={p.value}>
-                    {p.label}
+                    {t(p.label)}
                   </option>
                 ))}
               </optgroup>
             </>
           ) : (
-            <optgroup label="内置 JYX2 招式音效 (WAV)">
+            <optgroup label={t('内置 JYX2 招式音效 (WAV)')}>
               {(builtin?.sfx ?? []).map((s) => (
                 <option key={s} value={s}>
                   {s}
@@ -1841,7 +1852,7 @@ export const AudioAssetField: React.FC<{
         </select>
         <input
           value={value}
-          placeholder={placeholder ?? (kind === 'bgm' ? '如 16 或 assets/audio/bgm.mp3' : '如 atk01.wav 或 assets/audio/hit.wav')}
+          placeholder={placeholder ?? (kind === 'bgm' ? t('如 16 或 assets/audio/bgm.mp3') : t('如 atk01.wav 或 assets/audio/hit.wav'))}
           onChange={(e) => onChange(e.target.value)}
           className="min-w-0 flex-1 rounded-lg border border-stone-700 bg-stone-950 px-2 py-1.5 text-xs text-stone-100 placeholder:text-stone-600 focus:border-amber-500 focus:outline-none"
         />

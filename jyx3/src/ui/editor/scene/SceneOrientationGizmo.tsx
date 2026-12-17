@@ -1,5 +1,7 @@
 import React from 'react';
 import type { EditorCameraState, EditorCameraViewPreset } from '../../../engine/core/types';
+import { t } from '../../../core/i18n';
+import { useLocale } from '../../common/useI18n';
 
 interface SceneOrientationGizmoProps {
   cameraState: EditorCameraState | null;
@@ -45,6 +47,7 @@ export const SceneOrientationGizmo: React.FC<SceneOrientationGizmoProps> = ({
   cameraState,
   onSelectView,
 }) => {
+  useLocale();
   const right: [number, number, number] = cameraState?.right ?? [0.78, 0, 0.62];
   const up: [number, number, number] = cameraState?.up ?? [-0.36, 0.81, 0.45];
   const forward: [number, number, number] = cameraState?.forward ?? [0.5, -0.58, -0.64];
@@ -75,7 +78,7 @@ export const SceneOrientationGizmo: React.FC<SceneOrientationGizmoProps> = ({
     <div
       data-testid="scene-orientation-gizmo"
       className="pointer-events-auto flex flex-col items-center rounded-xl border border-stone-700/70 bg-stone-950/75 px-1.5 pt-1 pb-1.5 shadow-lg backdrop-blur-sm select-none"
-      title="Unity 视角方位器：点击坐标轴对齐正交视角，点击中心方块回到透视视角"
+      title={t('Unity 视角方位器：点击坐标轴对齐正交视角，点击中心方块回到透视视角')}
     >
       <svg width={84} height={80} viewBox="0 0 84 80" className="overflow-visible">
         {/* Back axes first */}
@@ -184,7 +187,7 @@ export const SceneOrientationGizmo: React.FC<SceneOrientationGizmoProps> = ({
         type="button"
         onClick={() => onSelectView(viewLabel === 'Persp' ? 'top' : 'persp')}
         className="mt-0.5 rounded bg-stone-900/90 px-2 py-0.5 text-[10px] font-semibold text-stone-300 transition hover:bg-stone-800 hover:text-amber-200"
-        title="点击在透视 (Persp) 与俯视 (Top) 之间快速切换"
+        title={t('点击在透视 (Persp) 与俯视 (Top) 之间快速切换')}
       >
         {viewLabel}
       </button>

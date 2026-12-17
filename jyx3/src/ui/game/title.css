@@ -60,12 +60,18 @@
   text-align: center;
 }
 .title-type h1 {
-  font: 900 clamp(28px, 4.9cqw, 105px) / 1.35 var(--song);
+  font: 900 clamp(24px, 3.8cqw, 88px) / 1.24 var(--song);
   text-wrap: balance;
-  letter-spacing: 0.08em;
-  overflow-wrap: anywhere;
-  max-height: 30cqh;
-  overflow: auto;
+  letter-spacing: 0.06em;
+  overflow-wrap: break-word;
+  margin-bottom: clamp(8px, 1.8cqh, 20px);
+}
+html[lang='en'] .title-type h1,
+html[lang='ja'] .title-type h1,
+html[lang='ko'] .title-type h1 {
+  font-size: clamp(22px, 3.2cqw, 64px);
+  line-height: 1.18;
+  letter-spacing: 0.03em;
 }
 .title-type img,
 .title-calligraphy {

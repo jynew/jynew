@@ -30,6 +30,8 @@ import type {
 } from '../../../core/schema/modSchema';
 import { useGameStore } from '../../../store/gameStore';
 import { useEscapeKey } from '../../common/useEscapeKey';
+import { t as tr } from '../../../core/i18n';
+import { useLocale } from '../../common/useI18n';
 
 interface EditableFieldDraft {
   uid: string;
@@ -109,6 +111,7 @@ export const CustomSchemaDesignerModal: React.FC<{
   onSave: (nextTable: CustomTableDef, fieldRenames: Array<{ from: string; to: string }>) => void;
   onClose: () => void;
 }> = ({ mode, initialTable, existingTables, onSave, onClose }) => {
+  useLocale();
   const pushToast = useGameStore((s) => s.pushToast);
   useEscapeKey(onClose);
 
@@ -128,7 +131,7 @@ export const CustomSchemaDesignerModal: React.FC<{
     const list = [...BUILTIN_REF_TARGETS];
     for (const t of existingTables) {
       if (t.id !== initialTable?.id) {
-        list.push({ id: t.id, label: `[自定义] ${t.name} (${t.id})` });
+        list.push({ id: t.id, label: tr('[自定义] {name} ({id})', { name: t.name, id: t.id }) });
       }
     }
     return list;
@@ -170,7 +173,7 @@ export const CustomSchemaDesignerModal: React.FC<{
       });
     return {
       id: tableId.trim() || 'custom_table',
-      name: tableName.trim() || '自定义表',
+      name: tableName.trim() || tr('自定义表'),
       icon,
       description: description.trim() || undefined,
       fields: compiledFields,
@@ -196,7 +199,7 @@ export const CustomSchemaDesignerModal: React.FC<{
       {
         uid: `fld_${fieldUidSeq++}`,
         key,
-        label: `字段 ${n}`,
+        label: tr('字段 {n}', { n }),
         type: 'string',
         required: false,
         defaultValueRaw: '',
@@ -226,18 +229,18 @@ export const CustomSchemaDesignerModal: React.FC<{
     const cleanId = tableId.trim();
     const cleanName = tableName.trim();
     if (!isValidTableId(cleanId)) {
-      setErrorMsg('表 ID 必须以英文字母或下划线开头，且仅包含字母、数字、下划线或连字符。');
+      setErrorMsg(tr('表 ID 必须以英文字母或下划线开头，且仅包含字母、数字、下划线或连字符。'));
       return;
     }
     if (!cleanName) {
-      setErrorMsg('请填写表名称。');
+      setErrorMsg(tr('请填写表名称。'));
       return;
     }
     const conflict = existingTables.some(
       (t) => t.id === cleanId && t.id !== initialTable?.id
     );
     if (conflict) {
-      setErrorMsg(`表 ID "${cleanId}" 已存在，请更换一个唯一标识。`);
+      setErrorMsg(tr('表 ID "{cleanId}" 已存在，请更换一个唯一标识。', { cleanId }));
       return;
     }
 
@@ -249,15 +252,15 @@ export const CustomSchemaDesignerModal: React.FC<{
       const key = f.key.trim();
       const label = f.label.trim();
       if (!isValidFieldKey(key)) {
-        setErrorMsg(`字段键名 "${key || '(空)'}" 不合法（不能为保留主键 id，且需为合法 TS 标识符）。`);
+        setErrorMsg(tr('字段键名 "{val}" 不合法（不能为保留主键 id，且需为合法 TS 标识符）。', { val: key || tr('(空)') }));
         return;
       }
       if (!label) {
-        setErrorMsg(`字段 "${key}" 缺少列标题。`);
+        setErrorMsg(tr('字段 "{key}" 缺少列标题。', { key }));
         return;
       }
       if (seenKeys.has(key)) {
-        setErrorMsg(`存在重复字段键名 "${key}"。`);
+        setErrorMsg(tr('存在重复字段键名 "{key}"。', { key }));
         return;
       }
       seenKeys.add(key);
@@ -333,11 +336,11 @@ export const CustomSchemaDesignerModal: React.FC<{
             </div>
             <div>
               <h2 className="text-sm font-bold text-amber-100">
-                {mode === 'create' ? '新建自定义数据结构 (Custom Data Table)' : `编辑数据结构 · ${initialTable?.name}`}
+                {mode === 'create' ? tr('新建自定义数据结构 (Custom Data Table)') : tr('编辑数据结构 · {name}', { name: initialTable?.name })}
               </h2>
               <p className="text-[11px] text-stone-400">
-                自由定义字段类型、枚举与跨表外键引用，保存后可表格式编辑并在 TS 脚本中通过{' '}
-                <code className="text-amber-300">sdk.data.table(id)</code> 访问
+                {tr('自由定义字段类型、枚举与跨表外键引用，保存后可表格式编辑并在 TS 脚本中通过')}{' '}
+                <code className="text-amber-300">sdk.data.table(id)</code> {tr('访问')}
               </p>
             </div>
           </div>
@@ -355,7 +358,7 @@ export const CustomSchemaDesignerModal: React.FC<{
           {/* Starter Templates (Create mode only) */}
           {mode === 'create' && (
             <div className="space-y-1.5">
-              <div className="text-[11px] font-semibold text-stone-300">快速选用结构模板</div>
+              <div className="text-[11px] font-semibold text-stone-300">{tr('快速选用结构模板')}</div>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                 {CUSTOM_TABLE_TEMPLATES.map((tpl) => (
                   <button
@@ -364,9 +367,9 @@ export const CustomSchemaDesignerModal: React.FC<{
                     onClick={() => applyTemplate(tpl.id)}
                     className="rounded-xl border border-stone-800 bg-stone-950/75 p-2.5 text-left transition hover:border-amber-500/50 hover:bg-stone-900"
                   >
-                    <div className="text-[11px] font-bold text-amber-200">{tpl.label}</div>
+                    <div className="text-[11px] font-bold text-amber-200">{tr(tpl.label)}</div>
                     <div className="mt-0.5 line-clamp-2 text-[10px] text-stone-400">
-                      {tpl.description}
+                      {tr(tpl.description)}
                     </div>
                   </button>
                 ))}
@@ -378,26 +381,26 @@ export const CustomSchemaDesignerModal: React.FC<{
           <div className="grid grid-cols-1 gap-3 rounded-xl border border-stone-800 bg-stone-950/60 p-3.5 sm:grid-cols-12">
             <div className="sm:col-span-3">
               <label className="mb-1 block text-[11px] text-stone-400">
-                表唯一 ID <code className="text-stone-500">(代码访问键)</code>
+                {tr('表唯一 ID')} <code className="text-stone-500">{tr('(代码访问键)')}</code>
               </label>
               <input
                 value={tableId}
                 onChange={(e) => setTableId(e.target.value)}
-                placeholder="如 rogue_relics"
+                placeholder={tr('如 rogue_relics')}
                 className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 font-mono text-xs text-amber-200 focus:border-amber-500 focus:outline-none"
               />
             </div>
             <div className="sm:col-span-4">
-              <label className="mb-1 block text-[11px] text-stone-400">表显示名称</label>
+              <label className="mb-1 block text-[11px] text-stone-400">{tr('表显示名称')}</label>
               <input
                 value={tableName}
                 onChange={(e) => setTableName(e.target.value)}
-                placeholder="如 秘境秘宝图鉴"
+                placeholder={tr('如 秘境秘宝图鉴')}
                 className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
               />
             </div>
             <div className="sm:col-span-5">
-              <label className="mb-1 block text-[11px] text-stone-400">图标</label>
+              <label className="mb-1 block text-[11px] text-stone-400">{tr('图标')}</label>
               <div className="flex flex-wrap gap-1">
                 {ICON_OPTIONS.map((opt) => {
                   const Icon = opt.icon;
@@ -413,18 +416,18 @@ export const CustomSchemaDesignerModal: React.FC<{
                           : 'border-stone-800 bg-stone-950 text-stone-400 hover:text-stone-200'
                       }`}
                     >
-                      <Icon className="h-3 w-3" /> {opt.label}
+                      <Icon className="h-3 w-3" /> {tr(opt.label)}
                     </button>
                   );
                 })}
               </div>
             </div>
             <div className="sm:col-span-12">
-              <label className="mb-1 block text-[11px] text-stone-400">用途说明（可选）</label>
+              <label className="mb-1 block text-[11px] text-stone-400">{tr('用途说明（可选）')}</label>
               <input
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="描述该数据结构的业务含义与脚本使用方式..."
+                placeholder={tr('描述该数据结构的业务含义与脚本使用方式...')}
                 className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
               />
             </div>
@@ -435,10 +438,10 @@ export const CustomSchemaDesignerModal: React.FC<{
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold text-stone-200">
-                  字段结构定义（每行默认自带唯一主键 <code className="text-amber-300">id: string</code>）
+                  {tr('字段结构定义（每行默认自带唯一主键')} <code className="text-amber-300">id: string</code>）
                 </span>
                 <span className="rounded bg-stone-800 px-1.5 py-0.5 font-mono text-[10px] text-stone-400">
-                  {fields.length} 列
+                  {fields.length} {tr('列')}
                 </span>
               </div>
               <button
@@ -446,7 +449,7 @@ export const CustomSchemaDesignerModal: React.FC<{
                 onClick={addField}
                 className="flex items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25"
               >
-                <Plus className="h-3.5 w-3.5" /> 添加字段
+                <Plus className="h-3.5 w-3.5" /> {tr('添加字段')}
               </button>
             </div>
 
@@ -458,7 +461,7 @@ export const CustomSchemaDesignerModal: React.FC<{
                 >
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
                     <div className="sm:col-span-2">
-                      <label className="mb-0.5 block text-[10px] text-stone-500">字段键名 (key)</label>
+                      <label className="mb-0.5 block text-[10px] text-stone-500">{tr('字段键名 (key)')}</label>
                       <input
                         value={f.key}
                         onChange={(e) => updateField(f.uid, { key: e.target.value })}
@@ -467,16 +470,16 @@ export const CustomSchemaDesignerModal: React.FC<{
                       />
                     </div>
                     <div className="sm:col-span-2">
-                      <label className="mb-0.5 block text-[10px] text-stone-500">列标题</label>
+                      <label className="mb-0.5 block text-[10px] text-stone-500">{tr('列标题')}</label>
                       <input
                         value={f.label}
                         onChange={(e) => updateField(f.uid, { label: e.target.value })}
-                        placeholder="灵气消耗"
+                        placeholder={tr('灵气消耗')}
                         className="w-full rounded border border-stone-700 bg-stone-900 px-2 py-1 text-[11px] text-stone-100 focus:border-amber-500 focus:outline-none"
                       />
                     </div>
                     <div className="sm:col-span-3">
-                      <label className="mb-0.5 block text-[10px] text-stone-500">数据类型</label>
+                      <label className="mb-0.5 block text-[10px] text-stone-500">{tr('数据类型')}</label>
                       <select
                         value={f.type}
                         onChange={(e) =>
@@ -486,7 +489,7 @@ export const CustomSchemaDesignerModal: React.FC<{
                       >
                         {(Object.keys(CUSTOM_FIELD_TYPE_META) as CustomFieldType[]).map((t) => (
                           <option key={t} value={t}>
-                            {CUSTOM_FIELD_TYPE_META[t].label}
+                            {tr(CUSTOM_FIELD_TYPE_META[t].label)}
                           </option>
                         ))}
                       </select>
@@ -495,18 +498,18 @@ export const CustomSchemaDesignerModal: React.FC<{
                       {f.type === 'enum' ? (
                         <>
                           <label className="mb-0.5 block text-[10px] text-stone-500">
-                            枚举选项（逗号分隔）
+                            {tr('枚举选项（逗号分隔）')}
                           </label>
                           <input
                             value={f.optionsRaw}
                             onChange={(e) => updateField(f.uid, { optionsRaw: e.target.value })}
-                            placeholder="普通, 稀有, 史诗, 传说"
+                            placeholder={tr('普通, 稀有, 史诗, 传说')}
                             className="w-full rounded border border-stone-700 bg-stone-900 px-2 py-1 text-[11px] text-stone-100"
                           />
                         </>
                       ) : f.type === 'ref' ? (
                         <>
-                          <label className="mb-0.5 block text-[10px] text-stone-500">关联目标表</label>
+                          <label className="mb-0.5 block text-[10px] text-stone-500">{tr('关联目标表')}</label>
                           <select
                             value={f.refTarget}
                             onChange={(e) => updateField(f.uid, { refTarget: e.target.value })}
@@ -521,11 +524,11 @@ export const CustomSchemaDesignerModal: React.FC<{
                         </>
                       ) : (
                         <>
-                          <label className="mb-0.5 block text-[10px] text-stone-500">默认值</label>
+                          <label className="mb-0.5 block text-[10px] text-stone-500">{tr('默认值')}</label>
                           <input
                             value={f.defaultValueRaw}
                             onChange={(e) => updateField(f.uid, { defaultValueRaw: e.target.value })}
-                            placeholder={f.type === 'number' ? '0' : f.type === 'boolean' ? 'false' : '留空'}
+                            placeholder={f.type === 'number' ? '0' : f.type === 'boolean' ? 'false' : tr('留空')}
                             className="w-full rounded border border-stone-700 bg-stone-900 px-2 py-1 text-[11px] text-stone-100"
                           />
                         </>
@@ -539,7 +542,7 @@ export const CustomSchemaDesignerModal: React.FC<{
                           onChange={(e) => updateField(f.uid, { required: e.target.checked })}
                           className="accent-amber-500"
                         />
-                        必填
+                        {tr('必填')}
                       </label>
                       <div className="flex items-center gap-0.5">
                         <button
@@ -547,7 +550,7 @@ export const CustomSchemaDesignerModal: React.FC<{
                           disabled={idx === 0}
                           onClick={() => moveField(idx, -1)}
                           className="rounded p-1 text-stone-400 hover:bg-stone-800 hover:text-white disabled:opacity-30"
-                          title="上移"
+                          title={tr('上移')}
                         >
                           <ArrowUp className="h-3 w-3" />
                         </button>
@@ -556,7 +559,7 @@ export const CustomSchemaDesignerModal: React.FC<{
                           disabled={idx === fields.length - 1}
                           onClick={() => moveField(idx, 1)}
                           className="rounded p-1 text-stone-400 hover:bg-stone-800 hover:text-white disabled:opacity-30"
-                          title="下移"
+                          title={tr('下移')}
                         >
                           <ArrowDown className="h-3 w-3" />
                         </button>
@@ -564,7 +567,7 @@ export const CustomSchemaDesignerModal: React.FC<{
                           type="button"
                           onClick={() => setFields((prev) => prev.filter((x) => x.uid !== f.uid))}
                           className="rounded p-1 text-stone-500 hover:bg-rose-950/60 hover:text-rose-300"
-                          title="删除字段"
+                          title={tr('删除字段')}
                         >
                           <Trash2 className="h-3 w-3" />
                         </button>
@@ -580,21 +583,21 @@ export const CustomSchemaDesignerModal: React.FC<{
           <div className="rounded-xl border border-sky-800/40 bg-sky-950/15 p-3">
             <div className="mb-1.5 flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-[11px] font-semibold text-sky-200">
-                <Code2 className="h-3.5 w-3.5" /> TypeScript 代码访问预览（实时生成）
+                <Code2 className="h-3.5 w-3.5" /> {tr('TypeScript 代码访问预览（实时生成）')}
               </span>
               <button
                 type="button"
                 onClick={() => {
                   void navigator.clipboard?.writeText(tsSnippet).then(() => {
                     setCopiedCode(true);
-                    pushToast('已复制 TypeScript 访问代码', 'success');
+                    pushToast(tr('已复制 TypeScript 访问代码'), 'success');
                     window.setTimeout(() => setCopiedCode(false), 1500);
                   });
                 }}
                 className="flex items-center gap-1 rounded border border-sky-700/60 bg-sky-950/60 px-2 py-0.5 text-[10px] text-sky-200 hover:bg-sky-900/60"
               >
                 {copiedCode ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                复制代码
+                {tr('复制代码')}
               </button>
             </div>
             <pre className="max-h-40 overflow-auto rounded-lg border border-stone-800/90 bg-stone-950/90 p-2.5 font-mono text-[11px] leading-relaxed text-stone-200">
@@ -616,7 +619,7 @@ export const CustomSchemaDesignerModal: React.FC<{
             onClick={onClose}
             className="rounded-lg border border-stone-700 bg-stone-900 px-3.5 py-1.5 text-xs text-stone-300 hover:bg-stone-800"
           >
-            取消
+            {tr('取消')}
           </button>
           <button
             type="button"
@@ -624,7 +627,7 @@ export const CustomSchemaDesignerModal: React.FC<{
             onClick={handleConfirm}
             className="rounded-lg bg-amber-500 px-4 py-1.5 text-xs font-bold text-stone-950 hover:bg-amber-400"
           >
-            {mode === 'create' ? '创建自定义表' : '保存结构变更'}
+            {mode === 'create' ? tr('创建自定义表') : tr('保存结构变更')}
           </button>
         </footer>
       </div>

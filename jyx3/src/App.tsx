@@ -14,6 +14,7 @@ import { GamePlayView } from './ui/game/GamePlayView';
 import { ModScriptTrustModal } from './ui/game/ModScriptTrustModal';
 import { TitleScreen } from './ui/game/TitleScreen';
 import { ModStoreHub } from './ui/store/ModStoreHub';
+import { useT } from './ui/common/useI18n';
 
 const LazyEditorShell = React.lazy(() => import('./ui/editor/EditorShell'));
 
@@ -124,6 +125,7 @@ function ensureAppBooted(): Promise<void> {
 
 export const App: React.FC = () => {
   const { appMode, toasts, routeHydrated } = useGameStore();
+  const t = useT();
   const initialRoute = useMemo(() => getInitialAppRoute(), []);
 
   useEffect(() => {
@@ -137,7 +139,7 @@ export const App: React.FC = () => {
           <StudioLoadingScreen
             visible
             stage="hydrating"
-            detail="正在恢复本地工程与工作区…"
+            detail={t('正在恢复本地工程与工作区…')}
           />
           <ModScriptTrustModal />
         </>
@@ -145,14 +147,14 @@ export const App: React.FC = () => {
     }
     const label =
       initialRoute.mode === 'playing'
-        ? '正在恢复游戏场景…'
+        ? t('正在恢复游戏场景…')
         : initialRoute.mode === 'assets'
-          ? '正在进入资产中心…'
-          : '正在载入 MOD…';
+          ? t('正在进入资产中心…')
+          : t('正在载入 MOD…');
     return (
       <>
         <GameControls />
-        <div className="ink-boot" role="status"><span className="ink-seal">江湖</span>{label}</div>
+        <div className="ink-boot" role="status"><span className="ink-seal">{t('江湖')}</span>{label}</div>
         <ModScriptTrustModal />
       </>
     );

@@ -35,6 +35,7 @@ import {
   generateProjectAgentsMarkdown as buildFullProjectAgentsMarkdown,
   JYX3_GITHUB_REPO_URL,
 } from './modAgentsDocs';
+import { t as tr } from '../i18n';
 
 export { JYX3_GITHUB_REPO_URL };
 
@@ -576,6 +577,15 @@ export function serializeModToProjectFiles(
     files[`events/${stem}.event.json`] = JSON.stringify(ev, null, 2);
   }
 
+  if (mod.locales) {
+    for (const [localeId, dict] of Object.entries(mod.locales)) {
+      const safeLocale = localeId.replace(/[^a-zA-Z0-9_-]/g, '');
+      if (safeLocale && dict && Object.keys(dict).length > 0) {
+        files[`locales/${safeLocale}.json`] = JSON.stringify(dict, null, 2);
+      }
+    }
+  }
+
   files['ai/ai-context.json'] = JSON.stringify(buildAiContextSnapshot(mod), null, 2);
   files['AGENTS.md'] = generateProjectAgentsMarkdown(mod, options?.clonedFrom);
   files['tsconfig.json'] = DEFAULT_MOD_TSCONFIG_JSON;
@@ -603,7 +613,7 @@ function parseJsonSafe<T>(
   } catch (err) {
     return {
       ok: false,
-      error: `解析 ${filePath} 失败: ${(err as Error).message}`,
+      error: tr('解析 {filePath} 失败: {message}', { filePath, message: (err as Error).message }),
     };
   }
 }
@@ -633,7 +643,7 @@ export function deserializeProjectFilesToMod(
       const iss = manifestParsed.error.issues[0];
       return {
         ok: false,
-        error: `mod.manifest.json 校验失败 (${iss?.path.join('.') || 'root'}: ${iss?.message ?? '格式错误'})`,
+        error: tr('mod.manifest.json 校验失败 ({val}: {message})', { val: iss?.path.join('.') || 'root', message: iss?.message ?? tr('格式错误') }),
       };
     }
     const manifest = manifestParsed.data;
@@ -646,7 +656,7 @@ export function deserializeProjectFilesToMod(
       const raw = files[filePath];
       if (!raw) {
         if (required) {
-          return { ok: false, error: `缺少必需的数据文件: ${filePath}` };
+          return { ok: false, error: tr('缺少必需的数据文件: {filePath}', { filePath }) };
         }
         return { ok: true, items: [] };
       }
@@ -657,7 +667,7 @@ export function deserializeProjectFilesToMod(
         const iss = arrRes.error.issues[0];
         return {
           ok: false,
-          error: `${filePath} 校验失败 (${iss?.path.join('.') || 'root'}: ${iss?.message ?? '格式错误'})`,
+          error: tr('{filePath} 校验失败 ({val}: {message})', { filePath, val: iss?.path.join('.') || 'root', message: iss?.message ?? tr('格式错误') }),
         };
       }
       return { ok: true, items: arrRes.data };
@@ -688,7 +698,7 @@ export function deserializeProjectFilesToMod(
         const iss = sRes.error.issues[0];
         return {
           ok: false,
-          error: `${sf} 校验失败 (${iss?.path.join('.') || 'root'}: ${iss?.message ?? '格式错误'})`,
+          error: tr('{sf} 校验失败 ({val}: {message})', { sf, val: iss?.path.join('.') || 'root', message: iss?.message ?? tr('格式错误') }),
         };
       }
       parsedScenes.push(sRes.data);
@@ -717,7 +727,7 @@ export function deserializeProjectFilesToMod(
         const iss = eRes.error.issues[0];
         return {
           ok: false,
-          error: `${ef} 校验失败 (${iss?.path.join('.') || 'root'}: ${iss?.message ?? '格式错误'})`,
+          error: tr('{ef} 校验失败 ({val}: {message})', { ef, val: iss?.path.join('.') || 'root', message: iss?.message ?? tr('格式错误') }),
         };
       }
       parsedEvents.push(eRes.data);
@@ -742,6 +752,26 @@ export function deserializeProjectFilesToMod(
       const stem = sf.slice('scripts/'.length, -'.ts'.length);
       const originalKey = manifest.scriptKeyMap?.[stem] ?? stem;
       scripts[originalKey] = files[sf];
+    }
+
+    const locales: Record<string, Record<string, string>> = {};
+    for (const [filePath, raw] of Object.entries(files)) {
+      const m = filePath.match(/^locales\/([a-zA-Z0-9_-]+)\.json$/);
+      if (!m) continue;
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const dict: Record<string, string> = {};
+          for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+            if (typeof v === 'string') dict[k] = v;
+          }
+          if (Object.keys(dict).length > 0) {
+            locales[m[1]] = dict;
+          }
+        }
+      } catch {
+        // Ignore invalid locale JSON file
+      }
     }
 
     const assembled = {
@@ -775,6 +805,7 @@ export function deserializeProjectFilesToMod(
       Object.keys(manifest.builtinAssetCollections).length > 0
         ? { builtinAssetCollections: manifest.builtinAssetCollections }
         : {}),
+      ...(Object.keys(locales).length > 0 ? { locales } : {}),
     };
 
     const pkgRes = ModPackageSchema.safeParse(assembled);
@@ -782,7 +813,7 @@ export function deserializeProjectFilesToMod(
       const iss = pkgRes.error.issues[0];
       return {
         ok: false,
-        error: `组装 ModPackage 校验失败 (${iss?.path.join('.') || 'root'}: ${iss?.message ?? '格式错误'})`,
+        error: tr('组装 ModPackage 校验失败 ({val}: {message})', { val: iss?.path.join('.') || 'root', message: iss?.message ?? tr('格式错误') }),
       };
     }
 
@@ -819,6 +850,6 @@ export function deserializeProjectFilesToMod(
 
   return {
     ok: false,
-    error: '未找到有效的 mod.manifest.json 或 .jyx3mod.json 工程文件',
+    error: tr('未找到有效的 mod.manifest.json 或 .jyx3mod.json 工程文件'),
   };
 }

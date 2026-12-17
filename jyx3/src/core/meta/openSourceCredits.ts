@@ -1,3 +1,5 @@
+import { t } from '../i18n';
+
 export type OpenSourceCreditCategory = 'runtime' | 'editor' | 'toolchain';
 
 export interface OpenSourceCreditEntry {
@@ -189,3 +191,7 @@ export const RUNTIME_AND_EDITOR_CREDITS = OPEN_SOURCE_CREDITS.filter(
 export const TOOLCHAIN_CREDITS = OPEN_SOURCE_CREDITS.filter(
   (c) => c.category === 'toolchain'
 );
+
+export function getLocalizedCreditPurpose(entry: OpenSourceCreditEntry): string {
+  return t(entry.purpose);
+}

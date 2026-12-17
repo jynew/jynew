@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { t } from '../../../core/i18n';
 import {
   defaultControls,
   readControls,
@@ -31,6 +32,10 @@ export const schemeNames: Record<Scheme, string> = {
   gamepad: '手柄',
   touch: '触屏摇杆',
 };
+
+export function getSchemeName(scheme: Scheme): string {
+  return t(schemeNames[scheme]);
+}
 
 type Controls = {
   prefs: ControlSettings;

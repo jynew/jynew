@@ -14,6 +14,7 @@ import type {
 import type { ModPackage } from '../schema/modSchema';
 import { resolveModEntryScriptKey } from './triggerResolver';
 import { resolveVirtualImportPath, TsModRuntime } from './tsModRuntime';
+import { t } from '../i18n';
 
 export interface TsWorkspaceValidationReport {
   valid: boolean;
@@ -85,7 +86,7 @@ export function validateModTsStatic(mod: ModPackage): ModExtensionDiagnostic[] {
       column: 1,
       severity: 'error',
       code: 'JYX3_MISSING_ENTRY_SCRIPT',
-      message: `配置的入口脚本 "scripts/${entryKey}.ts" 不存在。`,
+      message: t('配置的入口脚本 "scripts/{entryKey}.ts" 不存在。', { entryKey }),
       source: 'jyx3-runtime',
     });
   }
@@ -127,7 +128,7 @@ export function validateModTsStatic(mod: ModPackage): ModExtensionDiagnostic[] {
           column: pos.column,
           severity: 'error',
           code: 'JYX3_MISSING_MODULE',
-          message: `无法解析模块导入 "${spec}"，请确认对应的 scripts/*.ts 文件存在。`,
+          message: t('无法解析模块导入 "{spec}"，请确认对应的 scripts/*.ts 文件存在。', { spec }),
           source: 'jyx3-require',
         });
       }
@@ -148,8 +149,8 @@ export function validateModTsStatic(mod: ModPackage): ModExtensionDiagnostic[] {
           severity: 'error',
           code: 'JYX3_UNKNOWN_HOOK',
           message: suggestion
-            ? `未知核心 Hook "${hookName}"，你是否想写 "${suggestion}"？`
-            : `未知核心 Hook "${hookName}"（官方支持 ${CORE_HOOK_NAMES.length} 个标准 Hook）。`,
+            ? t('未知核心 Hook "{hookName}"，你是否想写 "{suggestion}"？', { hookName, suggestion })
+            : t('未知核心 Hook "{hookName}"（官方支持 {CORE_HOOK_NAMESCount} 个标准 Hook）。', { hookName, CORE_HOOK_NAMESCount: CORE_HOOK_NAMES.length }),
           source: 'jyx3-hook',
         });
       }
@@ -171,7 +172,7 @@ export function validateModTsStatic(mod: ModPackage): ModExtensionDiagnostic[] {
         column: pos.column,
         severity: 'warning',
         code: 'JYX3_SANDBOX_GLOBAL',
-        message: `全局对象 "${sm[1]}" 在 MOD 运行时中被遮蔽。请使用 jyx3.storage / jyx3.ui / jyx3.state 等官方 SDK。`,
+        message: t('全局对象 "{val}" 在 MOD 运行时中被遮蔽。请使用 jyx3.storage / jyx3.ui / jyx3.state 等官方 SDK。', { val: sm[1] }),
         source: 'jyx3-sandbox',
       });
     }

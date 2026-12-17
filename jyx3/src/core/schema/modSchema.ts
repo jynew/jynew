@@ -743,5 +743,7 @@ export const ModPackageSchema = z.object({
   ignoredAssetPaths: z.array(z.string()).optional(),
   assetCollections: z.array(z.string()).optional(),
   builtinAssetCollections: z.record(z.string(), z.string()).optional(),
+  /** Optional per-locale translation dictionaries (`locales['en']['key'] = '...'`) for multi-language MODs. */
+  locales: z.record(z.string(), z.record(z.string(), z.string())).optional(),
 });
 export type ModPackage = z.infer<typeof ModPackageSchema>;

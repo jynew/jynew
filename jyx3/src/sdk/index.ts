@@ -159,6 +159,16 @@ export interface Jyx3ApiRegistrySdk {
   call: <T = unknown>(name: string, ...args: unknown[]) => Promise<T>;
 }
 
+export interface Jyx3I18nSdk {
+  /** Returns the currently active engine locale ID (`'zh-CN' | 'zh-TW' | 'en' | 'ja' | 'ko'`). */
+  getLocale: () => string;
+  /** Translates a key using the active MOD's `locales` dictionary (falling back to engine i18n and `{param}` interpolation). */
+  t: (
+    key: string,
+    params?: Record<string, string | number | boolean | null | undefined>
+  ) => string;
+}
+
 export interface Jyx3ConsoleSdk {
   register: (
     name: string,
@@ -200,6 +210,7 @@ export interface Jyx3Sdk {
   readonly storage: Jyx3StorageSdk;
   readonly ui: Jyx3UiSdk;
   readonly audio: Jyx3AudioSdk;
+  readonly i18n: Jyx3I18nSdk;
   readonly shared: Record<string, unknown>;
   log: (msg: string) => void;
   warn: (msg: string) => void;

@@ -86,6 +86,8 @@ import {
   type SpreadsheetGridActions,
   type SpreadsheetRowDensity,
 } from './SpreadsheetTableEditor';
+import { t as tr } from '../../../core/i18n';
+import { useLocale } from '../../common/useI18n';
 
 type DataViewMode = 'table' | 'split' | 'form';
 
@@ -173,6 +175,7 @@ function downloadCsvFile(filename: string, csvContent: string): void {
 }
 
 export const DataConfigHubPanel: React.FC = () => {
+  const locale = useLocale();
   const {
     mod,
     activeDataTable,
@@ -267,7 +270,7 @@ export const DataConfigHubPanel: React.FC = () => {
     () => [
       {
         key: '_avatar',
-        label: '头像',
+        label: tr('头像'),
         kind: 'avatar',
         widthClass: 'w-12',
         sortable: false,
@@ -294,7 +297,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'name',
-        label: '姓名',
+        label: tr('姓名'),
         schemaKey: 'name',
         kind: 'string',
         widthClass: 'w-32',
@@ -307,7 +310,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'title',
-        label: '称号',
+        label: tr('称号'),
         schemaKey: 'title',
         kind: 'string',
         widthClass: 'w-28',
@@ -320,7 +323,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'level',
-        label: '等级',
+        label: tr('等级'),
         schemaKey: 'level',
         kind: 'number',
         widthClass: 'w-20',
@@ -335,7 +338,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'maxHp',
-        label: '生命',
+        label: tr('生命'),
         schemaKey: 'maxHp',
         kind: 'number',
         widthClass: 'w-24',
@@ -349,7 +352,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'maxMp',
-        label: '内力',
+        label: tr('内力'),
         schemaKey: 'maxMp',
         kind: 'number',
         widthClass: 'w-24',
@@ -363,7 +366,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'attack',
-        label: '攻击',
+        label: tr('攻击'),
         schemaKey: 'attack',
         kind: 'number',
         widthClass: 'w-20',
@@ -377,7 +380,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'defence',
-        label: '防御',
+        label: tr('防御'),
         schemaKey: 'defence',
         kind: 'number',
         widthClass: 'w-20',
@@ -391,7 +394,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'qinggong',
-        label: '轻功',
+        label: tr('轻功'),
         schemaKey: 'qinggong',
         kind: 'number',
         widthClass: 'w-20',
@@ -405,7 +408,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'iq',
-        label: '资质',
+        label: tr('资质'),
         schemaKey: 'iq',
         kind: 'number',
         widthClass: 'w-20',
@@ -420,11 +423,11 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'modelStyle',
-        label: '3D 体型',
+        label: tr('3D 体型'),
         schemaKey: 'modelStyle',
         kind: 'enum',
         widthClass: 'w-32',
-        options: MODEL_STYLE_OPTIONS,
+        options: MODEL_STYLE_OPTIONS.map((o) => ({ value: o.value, label: tr(o.label) })),
         getValue: (c) => c.modelStyle,
         setValue: (c, v) =>
           mutateMod((d) => {
@@ -434,7 +437,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'weaponId',
-        label: '装备武器',
+        label: tr('装备武器'),
         schemaKey: 'weaponId',
         kind: 'ref',
         widthClass: 'w-36',
@@ -449,7 +452,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'armorId',
-        label: '装备防具',
+        label: tr('装备防具'),
         schemaKey: 'armorId',
         kind: 'ref',
         widthClass: 'w-36',
@@ -464,7 +467,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'quanzhang',
-        label: '拳掌',
+        label: tr('拳掌'),
         schemaKey: 'quanzhang',
         kind: 'number',
         widthClass: 'w-20',
@@ -478,7 +481,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'yujian',
-        label: '御剑',
+        label: tr('御剑'),
         schemaKey: 'yujian',
         kind: 'number',
         widthClass: 'w-20',
@@ -492,7 +495,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'shuadao',
-        label: '耍刀',
+        label: tr('耍刀'),
         schemaKey: 'shuadao',
         kind: 'number',
         widthClass: 'w-20',
@@ -506,19 +509,19 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: '_skills',
-        label: '已学武功',
+        label: tr('已学武功'),
         kind: 'summary',
         widthClass: 'w-28',
         sortable: true,
         getValue: (c) => c.skills.length,
         renderCustom: (c) => (
           <span className="inline-flex items-center rounded-md border border-purple-700/40 bg-purple-950/40 px-2 py-0.5 font-mono text-[10px] text-purple-200">
-            {c.skills.length} 门武功
+            {c.skills.length} {tr('门武功')}
           </span>
         ),
       },
     ],
-    [headPrefix, mutateMod, refOptionsByTarget.items]
+    [headPrefix, mutateMod, refOptionsByTarget.items, locale]
   );
 
   const skillColumns = useMemo<SpreadsheetColumn<SkillDef>[]>(
@@ -534,7 +537,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'name',
-        label: '武学名称',
+        label: tr('武学名称'),
         schemaKey: 'name',
         kind: 'string',
         widthClass: 'w-36',
@@ -547,11 +550,11 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'category',
-        label: '类别',
+        label: tr('类别'),
         schemaKey: 'category',
         kind: 'enum',
         widthClass: 'w-24',
-        options: SKILL_CATEGORY_OPTIONS,
+        options: SKILL_CATEGORY_OPTIONS.map((o) => ({ value: o.value, label: tr(o.label) })),
         getValue: (s) => s.category,
         setValue: (s, v) =>
           mutateMod((d) => {
@@ -561,11 +564,11 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'coverType',
-        label: '范围形状',
+        label: tr('范围形状'),
         schemaKey: 'coverType',
         kind: 'enum',
         widthClass: 'w-32',
-        options: SKILL_COVER_OPTIONS,
+        options: SKILL_COVER_OPTIONS.map((o) => ({ value: o.value, label: tr(o.label) })),
         getValue: (s) => s.coverType,
         setValue: (s, v) =>
           mutateMod((d) => {
@@ -575,7 +578,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'castRange',
-        label: '施法距离',
+        label: tr('施法距离'),
         schemaKey: 'castRange',
         kind: 'number',
         widthClass: 'w-20',
@@ -590,7 +593,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'coverSize',
-        label: '溅射半径',
+        label: tr('溅射半径'),
         schemaKey: 'coverSize',
         kind: 'number',
         widthClass: 'w-20',
@@ -605,7 +608,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'basePower',
-        label: '基础威力',
+        label: tr('基础威力'),
         schemaKey: 'basePower',
         kind: 'number',
         widthClass: 'w-24',
@@ -619,7 +622,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'levelBonus',
-        label: '每级成长',
+        label: tr('每级成长'),
         schemaKey: 'levelBonus',
         kind: 'number',
         widthClass: 'w-20',
@@ -633,7 +636,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'mpCost',
-        label: '耗内',
+        label: tr('耗内'),
         schemaKey: 'mpCost',
         kind: 'number',
         widthClass: 'w-20',
@@ -647,7 +650,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'tiliCost',
-        label: '耗体',
+        label: tr('耗体'),
         schemaKey: 'tiliCost',
         kind: 'number',
         widthClass: 'w-20',
@@ -661,11 +664,11 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'vfxStyle',
-        label: '招式特效',
+        label: tr('招式特效'),
         schemaKey: 'vfxStyle',
         kind: 'enum',
         widthClass: 'w-36',
-        options: SKILL_VFX_OPTIONS,
+        options: SKILL_VFX_OPTIONS.map((o) => ({ value: o.value, label: tr(o.label) })),
         getValue: (s) => s.vfxStyle,
         setValue: (s, v) =>
           mutateMod((d) => {
@@ -675,7 +678,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'poisonPower',
-        label: '施毒',
+        label: tr('施毒'),
         schemaKey: 'poisonPower',
         kind: 'number',
         widthClass: 'w-20',
@@ -689,7 +692,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'healPower',
-        label: '疗伤',
+        label: tr('疗伤'),
         schemaKey: 'healPower',
         kind: 'number',
         widthClass: 'w-20',
@@ -703,7 +706,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'description',
-        label: '招式说明',
+        label: tr('招式说明'),
         schemaKey: 'description',
         kind: 'string',
         widthClass: 'min-w-[220px]',
@@ -715,14 +718,14 @@ export const DataConfigHubPanel: React.FC = () => {
           }, true, `skill:${s.id}:desc`),
       },
     ],
-    [mutateMod]
+    [mutateMod, locale]
   );
 
   const itemColumns = useMemo<SpreadsheetColumn<ItemDef>[]>(
     () => [
       {
         key: '_icon',
-        label: '图标',
+        label: tr('图标'),
         kind: 'avatar',
         widthClass: 'w-12',
         sortable: false,
@@ -749,7 +752,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'name',
-        label: '物品名称',
+        label: tr('物品名称'),
         schemaKey: 'name',
         kind: 'string',
         widthClass: 'w-36',
@@ -762,11 +765,11 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'type',
-        label: '类型',
+        label: tr('类型'),
         schemaKey: 'type',
         kind: 'enum',
         widthClass: 'w-28',
-        options: ITEM_TYPE_OPTIONS,
+        options: ITEM_TYPE_OPTIONS.map((o) => ({ value: o.value, label: tr(o.label) })),
         getValue: (it) => it.type,
         setValue: (it, v) =>
           mutateMod((d) => {
@@ -776,7 +779,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'price',
-        label: '价格',
+        label: tr('价格'),
         schemaKey: 'price',
         kind: 'number',
         widthClass: 'w-24',
@@ -790,7 +793,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'consumable',
-        label: '消耗品',
+        label: tr('消耗品'),
         schemaKey: 'consumable',
         kind: 'boolean',
         widthClass: 'w-16',
@@ -803,7 +806,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'attack',
-        label: '加攻',
+        label: tr('加攻'),
         schemaKey: 'attack',
         kind: 'number',
         widthClass: 'w-20',
@@ -816,7 +819,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'defence',
-        label: '加防',
+        label: tr('加防'),
         schemaKey: 'defence',
         kind: 'number',
         widthClass: 'w-20',
@@ -829,7 +832,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'qinggong',
-        label: '加轻',
+        label: tr('加轻'),
         schemaKey: 'qinggong',
         kind: 'number',
         widthClass: 'w-20',
@@ -842,7 +845,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'hpRestore',
-        label: '回血',
+        label: tr('回血'),
         schemaKey: 'hpRestore',
         kind: 'number',
         widthClass: 'w-20',
@@ -855,7 +858,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'mpRestore',
-        label: '回内',
+        label: tr('回内'),
         schemaKey: 'mpRestore',
         kind: 'number',
         widthClass: 'w-20',
@@ -868,7 +871,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'teachesSkillId',
-        label: '传授武功',
+        label: tr('传授武功'),
         schemaKey: 'teachesSkillId',
         kind: 'ref',
         widthClass: 'w-36',
@@ -882,7 +885,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'description',
-        label: '物品说明',
+        label: tr('物品说明'),
         schemaKey: 'description',
         kind: 'string',
         widthClass: 'min-w-[220px]',
@@ -894,7 +897,7 @@ export const DataConfigHubPanel: React.FC = () => {
           }, true, `item:${it.id}:desc`),
       },
     ],
-    [mutateMod, refOptionsByTarget.skills]
+    [mutateMod, refOptionsByTarget.skills, locale]
   );
 
   const battleColumns = useMemo<SpreadsheetColumn<BattleDef>[]>(
@@ -910,7 +913,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'name',
-        label: '战斗名称',
+        label: tr('战斗名称'),
         schemaKey: 'name',
         kind: 'string',
         widthClass: 'w-40',
@@ -923,7 +926,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'sceneId',
-        label: '战场场景',
+        label: tr('战场场景'),
         schemaKey: 'sceneId',
         kind: 'ref',
         widthClass: 'w-44',
@@ -937,7 +940,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'bgmId',
-        label: '战斗 BGM',
+        label: tr('战斗 BGM'),
         schemaKey: 'bgmId',
         kind: 'string',
         widthClass: 'w-28',
@@ -950,7 +953,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'canRetreat',
-        label: '可撤退',
+        label: tr('可撤退'),
         schemaKey: 'canRetreat',
         kind: 'boolean',
         widthClass: 'w-16',
@@ -963,7 +966,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'maxPartySize',
-        label: '上阵上限',
+        label: tr('上阵上限'),
         schemaKey: 'maxPartySize',
         kind: 'number',
         widthClass: 'w-20',
@@ -978,7 +981,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'rewardExp',
-        label: '奖励经验',
+        label: tr('奖励经验'),
         schemaKey: 'rewardExp',
         kind: 'number',
         widthClass: 'w-24',
@@ -992,7 +995,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'rewardSilver',
-        label: '奖励银两',
+        label: tr('奖励银两'),
         schemaKey: 'rewardSilver',
         kind: 'number',
         widthClass: 'w-24',
@@ -1006,14 +1009,14 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: '_enemies',
-        label: '敌方阵容',
+        label: tr('敌方阵容'),
         kind: 'summary',
         widthClass: 'min-w-[180px]',
         getValue: (b) => b.enemies.length,
         renderCustom: (b) => (
           <div className="flex items-center gap-1.5">
             <span className="shrink-0 rounded border border-rose-700/40 bg-rose-950/40 px-1.5 py-0.5 font-mono text-[10px] text-rose-200">
-              {b.enemies.length} 敌
+              {b.enemies.length} {tr('敌')}
             </span>
             <span className="truncate text-[10px] text-stone-400">
               {b.enemies
@@ -1026,7 +1029,7 @@ export const DataConfigHubPanel: React.FC = () => {
         ),
       },
     ],
-    [mutateMod, refOptionsByTarget.scenes, mod.characters]
+    [mutateMod, refOptionsByTarget.scenes, mod.characters, locale]
   );
 
   const shopColumns = useMemo<SpreadsheetColumn<ShopDef>[]>(
@@ -1042,7 +1045,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'name',
-        label: '商店名称',
+        label: tr('商店名称'),
         schemaKey: 'name',
         kind: 'string',
         widthClass: 'w-44',
@@ -1055,7 +1058,7 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: 'keeperName',
-        label: '掌柜姓名',
+        label: tr('掌柜姓名'),
         schemaKey: 'keeperName',
         kind: 'string',
         widthClass: 'w-36',
@@ -1068,21 +1071,21 @@ export const DataConfigHubPanel: React.FC = () => {
       },
       {
         key: '_items',
-        label: '货架商品预览',
+        label: tr('货架商品预览'),
         kind: 'summary',
         widthClass: 'min-w-[260px]',
         getValue: (sh) => sh.items.length,
         renderCustom: (sh) => (
           <div className="flex items-center gap-1.5">
             <span className="shrink-0 rounded border border-orange-700/40 bg-orange-950/40 px-1.5 py-0.5 font-mono text-[10px] text-orange-200">
-              {sh.items.length} 件商品
+              {sh.items.length} {tr('件商品')}
             </span>
             <span className="truncate text-[10px] text-stone-400">
               {sh.items
                 .slice(0, 4)
                 .map((it) => {
                   const def = mod.items.find((m) => m.id === it.itemId);
-                  return `${def?.name ?? it.itemId}(${it.price}两)`;
+                  return tr('{itemId}({price}两)', { itemId: def?.name ?? it.itemId, price: it.price });
                 })
                 .join(' · ')}
               {sh.items.length > 4 ? '…' : ''}
@@ -1091,7 +1094,7 @@ export const DataConfigHubPanel: React.FC = () => {
         ),
       },
     ],
-    [mutateMod, mod.items]
+    [mutateMod, mod.items, locale]
   );
 
   const customColumns = useMemo<SpreadsheetColumn<CustomTableRow>[]>(() => {
@@ -1100,7 +1103,7 @@ export const DataConfigHubPanel: React.FC = () => {
     const cols: SpreadsheetColumn<CustomTableRow>[] = [
       {
         key: 'id',
-        label: '行 ID',
+        label: tr('行 ID'),
         schemaKey: 'id',
         kind: 'id',
         widthClass: 'w-32',
@@ -1149,7 +1152,7 @@ export const DataConfigHubPanel: React.FC = () => {
       });
     }
     return cols;
-  }, [activeCustomTable, mutateMod, refOptionsByTarget, selectedCustomRowId, setSelectedCustomRowId]);
+  }, [activeCustomTable, mutateMod, refOptionsByTarget, selectedCustomRowId, setSelectedCustomRowId, locale]);
 
   // Active table columns + rows + filter pills
   const activeMeta = useMemo(() => {
@@ -1168,7 +1171,7 @@ export const DataConfigHubPanel: React.FC = () => {
       return {
         title: activeCustomTable.name,
         codeId: activeCustomTable.id,
-        subtitle: activeCustomTable.description || `自定义数据结构 · 可在 TS 脚本通过 sdk.data.table('${activeCustomTable.id}') 访问`,
+        subtitle: activeCustomTable.description || tr('自定义数据结构 · 可在 TS 脚本通过 sdk.data.table(\'{id}\') 访问', { id: activeCustomTable.id }),
         totalCount: activeCustomTable.rows.length,
         rows: filteredRows as Array<{ id: string }>,
         columns: customColumns as SpreadsheetColumn<{ id: string }>[],
@@ -1177,7 +1180,7 @@ export const DataConfigHubPanel: React.FC = () => {
             ? selectedCustomRowId
             : activeCustomTable.rows[0]?.id ?? '',
         filterChips: firstEnum
-          ? [{ value: 'all', label: '全部' }, ...(firstEnum.options ?? []).map((o) => ({ value: o, label: o }))]
+          ? [{ value: 'all', label: tr('全部') }, ...(firstEnum.options ?? []).map((o) => ({ value: o, label: o }))]
           : [],
       };
     }
@@ -1190,9 +1193,9 @@ export const DataConfigHubPanel: React.FC = () => {
           `${c.id} ${c.name} ${c.title} ${c.modelStyle}`.toLowerCase().includes(q)
       );
       return {
-        title: '角色库',
+        title: tr('角色库'),
         codeId: 'characters',
-        subtitle: '角色基础属性、兵器系数、3D 模型与初始武学配置',
+        subtitle: tr('角色基础属性、兵器系数、3D 模型与初始武学配置'),
         totalCount: mod.characters.length,
         rows,
         columns: characterColumns as unknown as SpreadsheetColumn<{ id: string }>[],
@@ -1206,16 +1209,16 @@ export const DataConfigHubPanel: React.FC = () => {
         return !q || `${s.id} ${s.name} ${s.category} ${s.description}`.toLowerCase().includes(q);
       });
       return {
-        title: '武学库',
+        title: tr('武学库'),
         codeId: 'skills',
-        subtitle: '武功招式威力、范围形状、消耗与 3D 特效配置',
+        subtitle: tr('武功招式威力、范围形状、消耗与 3D 特效配置'),
         totalCount: mod.skills.length,
         rows,
         columns: skillColumns as unknown as SpreadsheetColumn<{ id: string }>[],
         selectedRowId: selectedSkillId,
         filterChips: [
-          { value: 'all', label: '全部' },
-          ...SKILL_CATEGORY_OPTIONS.map((o) => ({ value: o.value, label: o.label })),
+          { value: 'all', label: tr('全部') },
+          ...SKILL_CATEGORY_OPTIONS.map((o) => ({ value: o.value, label: tr(o.label) })),
         ],
       };
     }
@@ -1225,16 +1228,16 @@ export const DataConfigHubPanel: React.FC = () => {
         return !q || `${it.id} ${it.name} ${it.type} ${it.description}`.toLowerCase().includes(q);
       });
       return {
-        title: '道具秘籍',
+        title: tr('道具秘籍'),
         codeId: 'items',
-        subtitle: '神兵利器、护甲防具、回复丹药与武学秘籍配置',
+        subtitle: tr('神兵利器、护甲防具、回复丹药与武学秘籍配置'),
         totalCount: mod.items.length,
         rows,
         columns: itemColumns as unknown as SpreadsheetColumn<{ id: string }>[],
         selectedRowId: selectedItemId,
         filterChips: [
-          { value: 'all', label: '全部' },
-          ...ITEM_TYPE_OPTIONS.map((o) => ({ value: o.value, label: o.label })),
+          { value: 'all', label: tr('全部') },
+          ...ITEM_TYPE_OPTIONS.map((o) => ({ value: o.value, label: tr(o.label) })),
         ],
       };
     }
@@ -1243,9 +1246,9 @@ export const DataConfigHubPanel: React.FC = () => {
         (b) => !q || `${b.id} ${b.name} ${b.sceneId}`.toLowerCase().includes(q)
       );
       return {
-        title: '战斗配置',
+        title: tr('战斗配置'),
         codeId: 'battles',
-        subtitle: '战棋遭遇战、敌方阵容、战场场景与通关奖励配置',
+        subtitle: tr('战棋遭遇战、敌方阵容、战场场景与通关奖励配置'),
         totalCount: mod.battles.length,
         rows,
         columns: battleColumns as unknown as SpreadsheetColumn<{ id: string }>[],
@@ -1257,9 +1260,9 @@ export const DataConfigHubPanel: React.FC = () => {
       (sh) => !q || `${sh.id} ${sh.name} ${sh.keeperName}`.toLowerCase().includes(q)
     );
     return {
-      title: '商店货架',
+      title: tr('商店货架'),
       codeId: 'shops',
-      subtitle: '城镇商铺、掌柜信息与在售道具定价配置',
+      subtitle: tr('城镇商铺、掌柜信息与在售道具定价配置'),
       totalCount: mod.shops.length,
       rows,
       columns: shopColumns as unknown as SpreadsheetColumn<{ id: string }>[],
@@ -1288,6 +1291,7 @@ export const DataConfigHubPanel: React.FC = () => {
     selectedItemId,
     selectedBattleId,
     selectedShopId,
+    locale,
   ]);
 
   const hiddenCols = useMemo(() => {
@@ -1338,7 +1342,7 @@ export const DataConfigHubPanel: React.FC = () => {
         t?.rows.push(newRow);
       });
       setSelectedCustomRowId(newRow.id);
-      pushToast(`已新增行 ${newRow.id}`, 'success');
+      pushToast(tr('已新增行 {id}', { id: newRow.id }), 'success');
       return;
     }
 
@@ -1348,8 +1352,8 @@ export const DataConfigHubPanel: React.FC = () => {
       mutateMod((d) => {
         d.characters.push({
           id,
-          name: '新侠客',
-          title: '江湖新人',
+          name: tr('新侠客'),
+          title: tr('江湖新人'),
           portraitId: 'hero_azure',
           modelStyle: 'hero',
           sex: 'male',
@@ -1388,7 +1392,7 @@ export const DataConfigHubPanel: React.FC = () => {
       mutateMod((d) => {
         d.skills.push({
           id,
-          name: '新创绝学',
+          name: tr('新创绝学'),
           category: 'yujian',
           coverType: 'POINT',
           castRange: 2,
@@ -1401,7 +1405,7 @@ export const DataConfigHubPanel: React.FC = () => {
           healPower: 0,
           detoxPower: 0,
           vfxStyle: 'slash',
-          description: '招式凌厉，势如破竹。',
+          description: tr('招式凌厉，势如破竹。'),
         });
       });
       setSelectedSkillId(id);
@@ -1410,7 +1414,7 @@ export const DataConfigHubPanel: React.FC = () => {
       mutateMod((d) => {
         d.items.push({
           id,
-          name: '新江湖物品',
+          name: tr('新江湖物品'),
           type: 'consumable',
           iconId: 'pill',
           price: 100,
@@ -1436,7 +1440,7 @@ export const DataConfigHubPanel: React.FC = () => {
       mutateMod((d) => {
         d.battles.push({
           id,
-          name: '新江湖切磋',
+          name: tr('新江湖切磋'),
           sceneId: d.scenes[0]?.id ?? '',
           bgmId: '5',
           canRetreat: true,
@@ -1453,14 +1457,14 @@ export const DataConfigHubPanel: React.FC = () => {
       mutateMod((d) => {
         d.shops.push({
           id,
-          name: '新江湖商铺',
-          keeperName: '掌柜',
+          name: tr('新江湖商铺'),
+          keeperName: tr('掌柜'),
           items: d.items[0] ? [{ itemId: d.items[0].id, price: Math.max(10, d.items[0].price), stock: -1 }] : [],
         });
       });
       setSelectedShopId(id);
     }
-    pushToast('已新增一条数据记录', 'success');
+    pushToast(tr('已新增一条数据记录'), 'success');
   };
 
   const handleDuplicateRow = (rowId: string) => {
@@ -1469,7 +1473,7 @@ export const DataConfigHubPanel: React.FC = () => {
       const src = activeCustomTable.rows.find((r) => r.id === rowId);
       if (!src) return;
       const copy: CustomTableRow = { ...structuredClone(src), id: `${src.id}_copy_${suffix}` };
-      if (typeof copy.name === 'string') copy.name = `${copy.name} (复制)`;
+      if (typeof copy.name === 'string') copy.name = tr('{name} (复制)', { name: copy.name });
       mutateMod((d) => {
         const t = (d.customTables ?? []).find((x) => x.id === activeCustomTable.id);
         t?.rows.push(copy);
@@ -1483,7 +1487,7 @@ export const DataConfigHubPanel: React.FC = () => {
       if (!src) return;
       const id = `${src.id}_${suffix}`;
       mutateMod((d) => {
-        d.characters.push({ ...structuredClone(src), id, name: `${src.name} (复制)` });
+        d.characters.push({ ...structuredClone(src), id, name: tr('{name} (复制)', { name: src.name }) });
       });
       setSelectedCharacterId(id);
     } else if (activeDataTable === 'skills') {
@@ -1491,7 +1495,7 @@ export const DataConfigHubPanel: React.FC = () => {
       if (!src) return;
       const id = `${src.id}_${suffix}`;
       mutateMod((d) => {
-        d.skills.push({ ...structuredClone(src), id, name: `${src.name} (复制)` });
+        d.skills.push({ ...structuredClone(src), id, name: tr('{name} (复制)', { name: src.name }) });
       });
       setSelectedSkillId(id);
     } else if (activeDataTable === 'items') {
@@ -1499,7 +1503,7 @@ export const DataConfigHubPanel: React.FC = () => {
       if (!src) return;
       const id = `${src.id}_${suffix}`;
       mutateMod((d) => {
-        d.items.push({ ...structuredClone(src), id, name: `${src.name} (复制)` });
+        d.items.push({ ...structuredClone(src), id, name: tr('{name} (复制)', { name: src.name }) });
       });
       setSelectedItemId(id);
     } else if (activeDataTable === 'battles') {
@@ -1507,7 +1511,7 @@ export const DataConfigHubPanel: React.FC = () => {
       if (!src) return;
       const id = `${src.id}_${suffix}`;
       mutateMod((d) => {
-        d.battles.push({ ...structuredClone(src), id, name: `${src.name} (复制)` });
+        d.battles.push({ ...structuredClone(src), id, name: tr('{name} (复制)', { name: src.name }) });
       });
       setSelectedBattleId(id);
     } else if (activeDataTable === 'shops') {
@@ -1515,11 +1519,11 @@ export const DataConfigHubPanel: React.FC = () => {
       if (!src) return;
       const id = `${src.id}_${suffix}`;
       mutateMod((d) => {
-        d.shops.push({ ...structuredClone(src), id, name: `${src.name} (复制)` });
+        d.shops.push({ ...structuredClone(src), id, name: tr('{name} (复制)', { name: src.name }) });
       });
       setSelectedShopId(id);
     }
-    pushToast('已复制选中行', 'info');
+    pushToast(tr('已复制选中行'), 'info');
   };
 
   const handleDeleteRowIds = (idsToDelete: string[]) => {
@@ -1531,13 +1535,13 @@ export const DataConfigHubPanel: React.FC = () => {
         if (t) t.rows = t.rows.filter((r) => !delSet.has(r.id));
       });
       setCheckedRowIds(new Set());
-      pushToast(`已删除 ${idsToDelete.length} 行`, 'info');
+      pushToast(tr('已删除 {idsToDeleteCount} 行', { idsToDeleteCount: idsToDelete.length }), 'info');
       return;
     }
 
     if (activeDataTable === 'characters') {
       if (mod.characters.length - delSet.size < 1) {
-        pushToast('角色库至少需保留 1 名角色', 'warn');
+        pushToast(tr('角色库至少需保留 1 名角色'), 'warn');
         return;
       }
       mutateMod((d) => {
@@ -1545,7 +1549,7 @@ export const DataConfigHubPanel: React.FC = () => {
       });
     } else if (activeDataTable === 'skills') {
       if (mod.skills.length - delSet.size < 1) {
-        pushToast('武学库至少需保留 1 门武学', 'warn');
+        pushToast(tr('武学库至少需保留 1 门武学'), 'warn');
         return;
       }
       mutateMod((d) => {
@@ -1565,7 +1569,7 @@ export const DataConfigHubPanel: React.FC = () => {
       });
     }
     setCheckedRowIds(new Set());
-    pushToast(`已删除 ${idsToDelete.length} 条记录`, 'info');
+    pushToast(tr('已删除 {idsToDeleteCount} 条记录', { idsToDeleteCount: idsToDelete.length }), 'info');
   };
 
   const handleBatchUpdateCells = useCallback(
@@ -1627,8 +1631,8 @@ export const DataConfigHubPanel: React.FC = () => {
     const rowCount = activeCustomTable ? activeCustomTable.rows.length : activeMeta.totalCount;
     const filename = `${mod.meta.id}_${activeMeta.codeId}.csv`;
     downloadCsvFile(filename, csv);
-    pushToast(`已导出 ${activeMeta.title} CSV (${rowCount} 行 · 无损完整字段)`, 'success');
-    editorLog(`已导出配置表 CSV：${filename} (${rowCount} 行)`, { level: 'info', source: 'Editor' });
+    pushToast(tr('已导出 {title} CSV ({rowCount} 行 · 无损完整字段)', { title: activeMeta.title, rowCount }), 'success');
+    editorLog(tr('已导出配置表 CSV：{filename} ({rowCount} 行)', { filename, rowCount }), { level: 'info', source: 'Editor' });
   };
 
   const handleApplySingleCsvImport = (
@@ -1642,11 +1646,11 @@ export const DataConfigHubPanel: React.FC = () => {
     if (!outcome) return;
     const res = outcome as ReturnType<typeof applyTableCsvPreviewToMod>;
     if (!res.ok) {
-      pushToast(`导入失败：${res.error}`, 'warn');
+      pushToast(tr('导入失败：{error}', { error: res.error }), 'warn');
       return;
     }
-    const modeLabel = mode === 'replace' ? '覆盖替换' : '按 ID 合并';
-    const msg = `已导入「${activeMeta.title}」(${modeLabel})：新增 ${res.added} 行，更新 ${res.updated} 行，共 ${res.total} 行`;
+    const modeLabel = mode === 'replace' ? tr('覆盖替换') : tr('按 ID 合并');
+    const msg = tr('已导入「{title}」({modeLabel})：新增 {added} 行，更新 {updated} 行，共 {total} 行', { title: activeMeta.title, modeLabel, added: res.added, updated: res.updated, total: res.total });
     pushToast(msg, 'success');
     editorLog(msg, { level: 'info', source: 'Editor' });
     setCsvImportOpen(false);
@@ -1657,7 +1661,7 @@ export const DataConfigHubPanel: React.FC = () => {
     const code = generateCustomTableUsageSnippet(activeCustomTable);
     void navigator.clipboard?.writeText(code).then(() => {
       setCopiedCode(true);
-      pushToast(`已复制「${activeCustomTable.name}」TS SDK 访问代码`, 'success');
+      pushToast(tr('已复制「{name}」TS SDK 访问代码', { name: activeCustomTable.name }), 'success');
       window.setTimeout(() => setCopiedCode(false), 1600);
     });
   };
@@ -1668,7 +1672,7 @@ export const DataConfigHubPanel: React.FC = () => {
       if (d.customTables.length === 0) d.customTables = undefined;
     });
     setActiveDataTable('characters');
-    pushToast(`已删除自定义表「${table.name}」`, 'info');
+    pushToast(tr('已删除自定义表「{name}」', { name: table.name }), 'info');
   };
 
   const builtinCounts: Record<BuiltinDataTableKey, number> = {
@@ -1693,14 +1697,14 @@ export const DataConfigHubPanel: React.FC = () => {
         <div className="border-b border-stone-800/80 px-3.5 py-3">
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-xs font-bold text-amber-200">
-              <Database className="h-3.5 w-3.5 text-amber-400" /> 游戏逻辑配置中心
+              <Database className="h-3.5 w-3.5 text-amber-400" /> {tr('游戏逻辑配置中心')}
             </span>
             <span className="rounded bg-stone-800 px-1.5 py-0.5 font-mono text-[10px] text-stone-400">
-              {BUILTIN_NAV.length + customTables.length} 表
+              {BUILTIN_NAV.length + customTables.length} {tr('表')}
             </span>
           </div>
           <p className="mt-1 text-[10px] text-stone-500">
-            统合内置数值表与玩家自定义数据结构，支持表格批量编辑
+            {tr('统合内置数值表与玩家自定义数据结构，支持表格批量编辑')}
           </p>
         </div>
 
@@ -1708,7 +1712,7 @@ export const DataConfigHubPanel: React.FC = () => {
           {/* Built-in Data Tables */}
           <div className="space-y-1">
             <div className="px-2 text-[10px] font-semibold tracking-wider text-stone-500 uppercase">
-              内置游戏逻辑表
+              {tr('内置游戏逻辑表')}
             </div>
             {BUILTIN_NAV.map((item) => {
               const Icon = item.icon;
@@ -1727,8 +1731,8 @@ export const DataConfigHubPanel: React.FC = () => {
                 >
                   <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-amber-300' : item.accent}`} />
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs font-semibold">{item.label}</div>
-                    <div className="truncate text-[10px] text-stone-500">{item.subtitle}</div>
+                    <div className="truncate text-xs font-semibold">{tr(item.label)}</div>
+                    <div className="truncate text-[10px] text-stone-500">{tr(item.subtitle)}</div>
                   </div>
                   <span className="shrink-0 rounded-md bg-stone-950/80 px-1.5 py-0.5 font-mono text-[10px] text-stone-400">
                     {builtinCounts[item.key]}
@@ -1742,7 +1746,7 @@ export const DataConfigHubPanel: React.FC = () => {
           <div className="space-y-1">
             <div className="flex items-center justify-between px-2">
               <span className="text-[10px] font-semibold tracking-wider text-stone-500 uppercase">
-                自定义数据结构
+                {tr('自定义数据结构')}
               </span>
               <button
                 type="button"
@@ -1750,23 +1754,23 @@ export const DataConfigHubPanel: React.FC = () => {
                 onClick={() => setSchemaModal({ open: true, mode: 'create' })}
                 className="flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 transition hover:bg-amber-500/25"
               >
-                <Plus className="h-3 w-3" /> 新建表
+                <Plus className="h-3 w-3" /> {tr('新建表')}
               </button>
             </div>
 
             {customTables.length === 0 ? (
               <div className="rounded-xl border border-dashed border-stone-800 bg-stone-950/45 p-3 text-center">
-                <div className="text-[11px] font-medium text-stone-400">尚未定义自定义数据表</div>
+                <div className="text-[11px] font-medium text-stone-400">{tr('尚未定义自定义数据表')}</div>
                 <p className="mt-1 text-[10px] leading-relaxed text-stone-500">
-                  可定义秘宝、任务、配方等任意结构，并在脚本中通过{' '}
-                  <code className="text-sky-300">sdk.data.table()</code> 读取
+                  {tr('可定义秘宝、任务、配方等任意结构，并在脚本中通过')}{' '}
+                  <code className="text-sky-300">sdk.data.table()</code> {tr('读取')}
                 </p>
                 <button
                   type="button"
                   onClick={() => setSchemaModal({ open: true, mode: 'create' })}
                   className="mt-2 inline-flex items-center gap-1 rounded-lg border border-amber-500/45 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25"
                 >
-                  <Plus className="h-3 w-3" /> 创建自定义数据结构
+                  <Plus className="h-3 w-3" /> {tr('创建自定义数据结构')}
                 </button>
               </div>
             ) : (
@@ -1806,7 +1810,7 @@ export const DataConfigHubPanel: React.FC = () => {
                         e.stopPropagation();
                         setSchemaModal({ open: true, mode: 'edit', table: ct });
                       }}
-                      title="编辑表结构 (Schema)"
+                      title={tr('编辑表结构 (Schema)')}
                       className="rounded p-1 text-stone-500 opacity-0 transition group-hover:opacity-100 hover:bg-stone-800 hover:text-amber-200"
                     >
                       <Settings2 className="h-3 w-3" />
@@ -1823,7 +1827,7 @@ export const DataConfigHubPanel: React.FC = () => {
           <div className="rounded-xl border border-stone-800/90 bg-stone-950/60 p-2">
             <div className="mb-1.5 flex items-center justify-between px-0.5 text-[10px] font-semibold text-stone-400">
               <span className="flex items-center gap-1">
-                <FolderArchive className="h-3 w-3 text-amber-400" /> 整项目配置表
+                <FolderArchive className="h-3 w-3 text-amber-400" /> {tr('整项目配置表')}
               </span>
               <span className="font-mono text-[9px] text-stone-500">ZIP / CSV / JSON</span>
             </div>
@@ -1836,7 +1840,7 @@ export const DataConfigHubPanel: React.FC = () => {
                 }
                 className="flex items-center justify-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-1.5 text-[10px] font-semibold text-amber-200 transition hover:border-amber-400/60 hover:bg-amber-500/20"
               >
-                <Download className="h-3 w-3" /> 导出全部
+                <Download className="h-3 w-3" /> {tr('导出全部')}
               </button>
               <button
                 type="button"
@@ -1846,7 +1850,7 @@ export const DataConfigHubPanel: React.FC = () => {
                 }
                 className="flex items-center justify-center gap-1 rounded-lg border border-stone-700 bg-stone-900 px-2 py-1.5 text-[10px] font-semibold text-stone-200 transition hover:border-amber-500/50 hover:bg-stone-800 hover:text-amber-200"
               >
-                <Upload className="h-3 w-3" /> 导入全部
+                <Upload className="h-3 w-3" /> {tr('导入全部')}
               </button>
             </div>
           </div>
@@ -1856,7 +1860,7 @@ export const DataConfigHubPanel: React.FC = () => {
             onClick={() => setSchemaModal({ open: true, mode: 'create' })}
             className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-700/50 bg-sky-950/40 px-3 py-1.5 text-[11px] font-semibold text-sky-200 transition hover:border-sky-500/60 hover:bg-sky-900/40"
           >
-            <Plus className="h-3.5 w-3.5" /> 新建自定义数据结构
+            <Plus className="h-3.5 w-3.5" /> {tr('新建自定义数据结构')}
           </button>
         </div>
       </aside>
@@ -1873,7 +1877,7 @@ export const DataConfigHubPanel: React.FC = () => {
                 {activeCustomTable ? `sdk.data.table('${activeCustomTable.id}')` : `sdk.data.${activeMeta.codeId}`}
               </code>
               <span className="rounded-md border border-stone-800 bg-stone-950 px-2 py-0.5 font-mono text-[10px] text-stone-400">
-                {activeMeta.rows.length}/{activeMeta.totalCount} 行
+                {activeMeta.rows.length}/{activeMeta.totalCount} {tr('行')}
               </span>
             </div>
 
@@ -1891,7 +1895,7 @@ export const DataConfigHubPanel: React.FC = () => {
                       : 'text-stone-400 hover:text-stone-100'
                   }`}
                 >
-                  <Table2 className="h-3.5 w-3.5" /> 表格编辑
+                  <Table2 className="h-3.5 w-3.5" /> {tr('表格编辑')}
                 </button>
                 {activeCustomTable ? (
                   <button
@@ -1904,7 +1908,7 @@ export const DataConfigHubPanel: React.FC = () => {
                         : 'text-stone-400 hover:text-stone-100'
                     }`}
                   >
-                    <PanelRight className="h-3.5 w-3.5" /> 表+详情
+                    <PanelRight className="h-3.5 w-3.5" /> {tr('表+详情')}
                   </button>
                 ) : (
                   <button
@@ -1917,7 +1921,7 @@ export const DataConfigHubPanel: React.FC = () => {
                         : 'text-stone-400 hover:text-stone-100'
                     }`}
                   >
-                    <LayoutList className="h-3.5 w-3.5" /> 详情精修
+                    <LayoutList className="h-3.5 w-3.5" /> {tr('详情精修')}
                   </button>
                 )}
               </div>
@@ -1930,7 +1934,7 @@ export const DataConfigHubPanel: React.FC = () => {
                     onClick={() => setSchemaModal({ open: true, mode: 'edit', table: activeCustomTable })}
                     className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-[11px] text-stone-200 hover:border-amber-500/60 hover:text-amber-200"
                   >
-                    <Settings2 className="h-3.5 w-3.5" /> 表结构
+                    <Settings2 className="h-3.5 w-3.5" /> {tr('表结构')}
                   </button>
                   <button
                     type="button"
@@ -1942,12 +1946,12 @@ export const DataConfigHubPanel: React.FC = () => {
                     ) : (
                       <Code2 className="h-3.5 w-3.5" />
                     )}
-                    复制 TS 代码
+                    {tr('复制 TS 代码')}
                   </button>
                   <button
                     type="button"
                     onClick={() => handleDeleteCustomTable(activeCustomTable)}
-                    title="删除此自定义数据表"
+                    title={tr('删除此自定义数据表')}
                     className="rounded-lg border border-stone-800 bg-stone-950 p-1.5 text-stone-500 hover:border-rose-700/60 hover:bg-rose-950/50 hover:text-rose-300"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -1961,28 +1965,28 @@ export const DataConfigHubPanel: React.FC = () => {
                     type="button"
                     data-testid="data-floating-filter-btn"
                     onClick={() => setShowFloatingFilter((v) => !v)}
-                    title="显示 / 隐藏 AG Grid 列级条件筛选行（支持数值大于/小于/文本包含筛选）"
+                    title={tr('显示 / 隐藏 AG Grid 列级条件筛选行（支持数值大于/小于/文本包含筛选）')}
                     className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] transition ${
                       showFloatingFilter
                         ? 'border-amber-500/60 bg-amber-500/20 text-amber-200 font-semibold'
                         : 'border-stone-700 bg-stone-950 text-stone-300 hover:border-stone-600 hover:text-white'
                     }`}
                   >
-                    <Filter className="h-3.5 w-3.5" /> 列筛选
+                    <Filter className="h-3.5 w-3.5" /> {tr('列筛选')}
                   </button>
 
                   <button
                     type="button"
                     data-testid="data-single-click-btn"
                     onClick={() => setSingleClickEdit((v) => !v)}
-                    title="切换单击直接进入编辑模式（关闭时为 Excel 风格：双击或直接键入编辑）"
+                    title={tr('切换单击直接进入编辑模式（关闭时为 Excel 风格：双击或直接键入编辑）')}
                     className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] transition ${
                       singleClickEdit
                         ? 'border-emerald-500/60 bg-emerald-950/50 text-emerald-200 font-semibold'
                         : 'border-stone-700 bg-stone-950 text-stone-300 hover:border-stone-600 hover:text-white'
                     }`}
                   >
-                    <MousePointerClick className="h-3.5 w-3.5" /> 单击直编
+                    <MousePointerClick className="h-3.5 w-3.5" /> {tr('单击直编')}
                   </button>
 
                   {/* Column Visibility & Grid Display Dropdown */}
@@ -1992,18 +1996,18 @@ export const DataConfigHubPanel: React.FC = () => {
                       onClick={() => setColMenuOpen((v) => !v)}
                       className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-[11px] text-stone-300 hover:border-stone-600 hover:text-white"
                     >
-                      <Columns3 className="h-3.5 w-3.5" /> 列与密度
+                      <Columns3 className="h-3.5 w-3.5" /> {tr('列与密度')}
                     </button>
                     {colMenuOpen && (
                       <div className="absolute top-full right-0 z-40 mt-1 max-h-80 w-52 overflow-y-auto rounded-xl border border-stone-700 bg-stone-900 p-2 shadow-2xl">
                         <div className="mb-1.5 flex items-center justify-between px-1">
-                          <span className="text-[10px] font-semibold text-stone-400">行高密度</span>
+                          <span className="text-[10px] font-semibold text-stone-400">{tr('行高密度')}</span>
                           <div className="inline-flex rounded border border-stone-800 bg-stone-950 p-0.5 text-[10px]">
                             {(
                               [
-                                ['compact', '紧凑'],
-                                ['standard', '标准'],
-                                ['comfortable', '舒适'],
+                                ['compact', tr('紧凑')],
+                                ['standard', tr('标准')],
+                                ['comfortable', tr('舒适')],
                               ] as const
                             ).map(([id, label]) => (
                               <button
@@ -2029,10 +2033,10 @@ export const DataConfigHubPanel: React.FC = () => {
                           }}
                           className="mb-1.5 w-full rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-center text-[10px] text-amber-200 hover:bg-stone-800"
                         >
-                          自适应全部列宽
+                          {tr('自适应全部列宽')}
                         </button>
                         <div className="mb-1 border-t border-stone-800 pt-1.5 px-1 text-[10px] font-semibold text-stone-400">
-                          勾选显示的表格列
+                          {tr('勾选显示的表格列')}
                         </div>
                         {activeMeta.columns.map((col) => {
                           const visible = !hiddenCols.has(col.key);
@@ -2060,9 +2064,9 @@ export const DataConfigHubPanel: React.FC = () => {
                     data-testid="data-import-csv-btn"
                     onClick={() => setCsvImportOpen(true)}
                     className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-[11px] text-stone-300 hover:border-amber-500/60 hover:text-amber-200"
-                    title="从 CSV 导入并更新或替换当前配置表（支持 Excel UTF-8 / GBK）"
+                    title={tr('从 CSV 导入并更新或替换当前配置表（支持 Excel UTF-8 / GBK）')}
                   >
-                    <Upload className="h-3.5 w-3.5" /> 导入 CSV
+                    <Upload className="h-3.5 w-3.5" /> {tr('导入 CSV')}
                   </button>
 
                   <button
@@ -2070,9 +2074,9 @@ export const DataConfigHubPanel: React.FC = () => {
                     data-testid="data-export-csv-btn"
                     onClick={handleExportCsv}
                     className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-[11px] text-stone-300 hover:border-stone-600 hover:text-white"
-                    title="导出当前表完整无损 UTF-8 CSV（可直接用 Excel / WPS 打开编辑）"
+                    title={tr('导出当前表完整无损 UTF-8 CSV（可直接用 Excel / WPS 打开编辑）')}
                   >
-                    <Download className="h-3.5 w-3.5" /> 导出 CSV
+                    <Download className="h-3.5 w-3.5" /> {tr('导出 CSV')}
                   </button>
 
                   <button
@@ -2081,7 +2085,7 @@ export const DataConfigHubPanel: React.FC = () => {
                     onClick={handleAddRow}
                     className="flex items-center gap-1 rounded-lg bg-amber-500 px-3 py-1.5 text-[11px] font-bold text-stone-950 transition hover:bg-amber-400"
                   >
-                    <Plus className="h-3.5 w-3.5" /> 新增行
+                    <Plus className="h-3.5 w-3.5" /> {tr('新增行')}
                   </button>
                 </>
               )}
@@ -2097,7 +2101,7 @@ export const DataConfigHubPanel: React.FC = () => {
                   <input
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder={`搜索 ${activeMeta.title}（ID / 名称 / 内容）...`}
+                    placeholder={tr('搜索 {title}（ID / 名称 / 内容）...', { title: activeMeta.title })}
                     className="w-full rounded-lg border border-stone-800 bg-stone-950 py-1 pr-7 pl-8 text-[11px] text-stone-100 placeholder:text-stone-500 focus:border-amber-500 focus:outline-none"
                   />
                   {searchQuery && (
@@ -2134,14 +2138,14 @@ export const DataConfigHubPanel: React.FC = () => {
               <div className="flex items-center gap-2 text-[11px]">
                 {checkedRowIds.size > 0 ? (
                   <>
-                    <span className="text-amber-300">已勾选 {checkedRowIds.size} 行</span>
+                    <span className="text-amber-300">{tr('已勾选')} {checkedRowIds.size} {tr('行')}</span>
                     <button
                       type="button"
                       onClick={() => gridActionsRef.current?.fillDownSelected()}
-                      title="将当前焦点单元格的值批量填充到所有已勾选行的同列（快捷键 Ctrl+Shift+D）"
+                      title={tr('将当前焦点单元格的值批量填充到所有已勾选行的同列（快捷键 Ctrl+Shift+D）')}
                       className="flex items-center gap-1 rounded border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25"
                     >
-                      <ArrowDownToLine className="h-3 w-3" /> 向下填充同列
+                      <ArrowDownToLine className="h-3 w-3" /> {tr('向下填充同列')}
                     </button>
                     <button
                       type="button"
@@ -2151,14 +2155,14 @@ export const DataConfigHubPanel: React.FC = () => {
                       }}
                       className="flex items-center gap-1 rounded border border-stone-700 bg-stone-950 px-2 py-0.5 text-[10px] text-stone-200 hover:bg-stone-800"
                     >
-                      <Copy className="h-3 w-3" /> 复制首项
+                      <Copy className="h-3 w-3" /> {tr('复制首项')}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleDeleteRowIds(Array.from(checkedRowIds))}
                       className="flex items-center gap-1 rounded border border-rose-700/70 bg-rose-950/60 px-2 py-0.5 text-[10px] text-rose-200 hover:bg-rose-900/60"
                     >
-                      <Trash2 className="h-3 w-3" /> 批量删除 ({checkedRowIds.size})
+                      <Trash2 className="h-3 w-3" /> {tr('批量删除 (')}{checkedRowIds.size})
                     </button>
                   </>
                 ) : (
@@ -2289,8 +2293,8 @@ export const DataConfigHubPanel: React.FC = () => {
             setSchemaModal({ open: false });
             pushToast(
               schemaModal.mode === 'create'
-                ? `已创建自定义数据表「${nextTable.name}」(${nextTable.id})`
-                : `已更新表结构「${nextTable.name}」`,
+                ? tr('已创建自定义数据表「{name}」({id})', { name: nextTable.name, id: nextTable.id })
+                : tr('已更新表结构「{name}」', { name: nextTable.name }),
               'success'
             );
           }}

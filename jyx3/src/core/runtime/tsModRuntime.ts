@@ -1,4 +1,5 @@
 import { transform } from 'sucrase';
+import { getLocale, interpolate, t, tMod } from '../i18n';
 import type {
   CoreHookInvoker,
   CustomConsoleCommandMeta,
@@ -301,7 +302,7 @@ export class TsModRuntime implements CoreHookInvoker {
     const entryKey = overrideEntryKey !== undefined ? overrideEntryKey : resolveModEntryScriptKey(this.mod);
     if (!entryKey) return;
     if (typeof this.scripts[entryKey] !== 'string') {
-      this.pushLog('warn', `入口脚本 "scripts/${entryKey}.ts" 不存在，跳过核心扩展启动。`, entryKey);
+      this.pushLog('warn', t('入口脚本 "scripts/{entryKey}.ts" 不存在，跳过核心扩展启动。', { entryKey }), entryKey);
       return;
     }
     try {
@@ -322,7 +323,7 @@ export class TsModRuntime implements CoreHookInvoker {
     } catch (err) {
       this.pushLog(
         'error',
-        `核心入口 scripts/${entryKey}.ts 启动失败: ${err instanceof Error ? err.message : String(err)}`,
+        t('核心入口 scripts/{entryKey}.ts 启动失败: {message}', { entryKey, message: err instanceof Error ? err.message : String(err) }),
         entryKey
       );
     }
@@ -644,6 +645,21 @@ export class TsModRuntime implements CoreHookInvoker {
           }
         },
       },
+      i18n: {
+        getLocale: () => getLocale(),
+        t: (key, params) => {
+          const locale = getLocale();
+          const modLocales = this.adapter.getMod().locales;
+          const modHit =
+            modLocales?.[locale]?.[key] ??
+            (locale !== 'en' ? modLocales?.en?.[key] : undefined) ??
+            modLocales?.['zh-CN']?.[key];
+          if (modHit !== undefined) {
+            return interpolate(modHit, params);
+          }
+          return tMod(key, params);
+        },
+      },
       shared: this.shared,
       log: (msg) => this.pushLog('info', String(msg ?? '')),
       warn: (msg) => this.pushLog('warn', String(msg ?? '')),
@@ -656,7 +672,7 @@ export class TsModRuntime implements CoreHookInvoker {
     if (cached) return cached;
 
     const source = this.scripts[scriptKey];
-    if (typeof source !== 'string') throw new Error(`TS 模块不存在: scripts/${scriptKey}.ts`);
+    if (typeof source !== 'string') throw new Error(t('TS 模块不存在: scripts/{scriptKey}.ts', { scriptKey }));
 
     const transformed = transform(source, {
       transforms: ['typescript', 'imports'],
@@ -694,7 +710,7 @@ export class TsModRuntime implements CoreHookInvoker {
     const localRequire = (specifier: string): unknown => {
       if (specifier === 'jyx3' || specifier === '@jyx3/sdk') return this.sdkModuleExports;
       const targetKey = resolveVirtualImportPath(norm, specifier, this.scripts);
-      if (!targetKey) throw new Error(`模块 "${specifier}" 未找到（引用自 scripts/${norm}.ts）`);
+      if (!targetKey) throw new Error(t('模块 "{specifier}" 未找到（引用自 scripts/{norm}.ts）', { specifier, norm }));
       return this.loadModule(targetKey);
     };
 
@@ -745,7 +761,7 @@ export class TsModRuntime implements CoreHookInvoker {
       } catch (err) {
         this.pushLog(
           'error',
-          `Hook "${hookName}" (${entry.id}) 执行异常，已回退默认逻辑: ${err instanceof Error ? err.message : String(err)}`,
+          t('Hook "{hookName}" ({id}) 执行异常，已回退默认逻辑: {message}', { hookName, id: entry.id, message: err instanceof Error ? err.message : String(err) }),
           entry.scriptKey
         );
         return dispatch(index + 1, currentCtx);
@@ -764,7 +780,7 @@ export class TsModRuntime implements CoreHookInvoker {
       } catch (err) {
         this.pushLog(
           'error',
-          `事件监听 "${hookName}" (${entry.id}) 执行异常: ${err instanceof Error ? err.message : String(err)}`,
+          t('事件监听 "{hookName}" ({id}) 执行异常: {message}', { hookName, id: entry.id, message: err instanceof Error ? err.message : String(err) }),
           entry.scriptKey
         );
       }
@@ -787,7 +803,7 @@ export class TsModRuntime implements CoreHookInvoker {
     const scriptKey = parsed.scriptKey ?? normalizeScriptKey(triggerOrScriptKey);
     const exportName = explicitExportName ?? parsed.exportName;
     if (typeof this.scripts[scriptKey] !== 'string') {
-      throw new Error(`剧情脚本不存在: scripts/${scriptKey}.ts（触发引用: ${triggerOrScriptKey}）`);
+      throw new Error(t('剧情脚本不存在: scripts/{scriptKey}.ts（触发引用: {triggerOrScriptKey}）', { scriptKey, triggerOrScriptKey }));
     }
 
     const modExports = this.loadModule(scriptKey);
@@ -807,7 +823,7 @@ export class TsModRuntime implements CoreHookInvoker {
         const found = Object.entries(modExports).find(([k, v]) => k.toLowerCase() === lower && typeof v === 'function');
         handler = found?.[1] as ((ctx: typeof storyCtx) => unknown) | undefined;
       }
-      if (!handler) throw new Error(`脚本 scripts/${scriptKey}.ts 未导出函数 "${exportName}"`);
+      if (!handler) throw new Error(t('脚本 scripts/{scriptKey}.ts 未导出函数 "{exportName}"', { scriptKey, exportName }));
     } else {
       for (const fallback of ['run', 'default', 'Start', 'start'] as const) {
         if (typeof modExports[fallback] === 'function') {
@@ -822,7 +838,7 @@ export class TsModRuntime implements CoreHookInvoker {
   async callCustomApi(name: string, args: unknown[] = []): Promise<unknown> {
     if (this.disposed) return undefined;
     const entry = this.registeredApis.get(name);
-    if (!entry) throw new Error(`自定义 API "${name}" 未注册`);
+    if (!entry) throw new Error(t('自定义 API "{name}" 未注册', { name }));
     return await entry.fn(...args);
   }
 
@@ -843,9 +859,9 @@ export class TsModRuntime implements CoreHookInvoker {
         if (out && typeof out === 'object') {
           return { handled: out.handled ?? true, message: out.message, closeConsole: out.closeConsole };
         }
-        return { handled: true, message: `已执行指令 ${cmd}` };
+        return { handled: true, message: t('已执行指令 {cmd}', { cmd }) };
       } catch (err) {
-        return { handled: true, message: `指令 ${cmd} 执行出错: ${err instanceof Error ? err.message : String(err)}` };
+        return { handled: true, message: t('指令 {cmd} 执行出错: {message}', { cmd, message: err instanceof Error ? err.message : String(err) }) };
       }
     }
 

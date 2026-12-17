@@ -4,6 +4,8 @@ import { filterSavesForMod, findModSaveSlot, formatSaveSlotTitle } from '../../c
 import { deleteSaveSlot, listSaveSlots } from '../../platform/storage';
 import { useGameStore } from '../../store/gameStore';
 import { Confirm, Sheet } from './Ink';
+import { t, tMod } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 export function SaveSheet({
   mode,
@@ -16,6 +18,7 @@ export function SaveSheet({
   onLoaded?: () => void;
   allowDelete?: boolean;
 }) {
+  useLocale();
   const { saves, activeMod, loadFromSave, saveToSlot, pushToast } = useGameStore();
   const [pending, setPending] = useState<{ slot: string; remove: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -35,23 +38,23 @@ export function SaveSheet({
       } else await saveToSlot(slot);
       setPending(null);
     } catch {
-      pushToast(remove ? '删除存档失败' : '保存失败', 'warn');
+      pushToast(remove ? t('删除存档失败') : t('保存失败'), 'warn');
     } finally {
       setBusy(false);
     }
   };
   return (
     <Sheet
-      title={mode === 'save' ? '保存游戏' : '载入游戏'}
-      seal="前尘"
+      title={mode === 'save' ? t('保存游戏') : t('载入游戏')}
+      seal={t('前尘')}
       id={mode}
       onBack={onBack}
       layer={58}
       className="ink-saves"
     >
       <div className="ink-scroll save-list" data-scroll="">
-        <h3>{activeMod.meta.name}</h3>
-        {mode === 'load' && !list.length && <p>当前作品暂无存档</p>}
+        <h3>{tMod(activeMod.meta.name)}</h3>
+        {mode === 'load' && !list.length && <p>{t('当前作品暂无存档')}</p>}
         {slots.map((slot, i) => {
           const existing = findModSaveSlot(list, modId, slot);
           const title = formatSaveSlotTitle(slot, i);
@@ -59,11 +62,11 @@ export function SaveSheet({
             <article className="save-row" key={slot}>
               <strong>{title}</strong>
               <div>
-                <b>{existing?.label || '空档案'}</b>
+                <b>{existing?.label ? tMod(existing.label) : t('空档案')}</b>
                 <p>
                   {existing
-                    ? existing.sceneName + '　' + new Date(existing.savedAt).toLocaleString()
-                    : '尚无存档'}
+                    ? tMod(existing.sceneName) + '　' + new Date(existing.savedAt).toLocaleString()
+                    : t('尚无存档')}
                 </p>
               </div>
               <div className="ink-actions">
@@ -75,7 +78,7 @@ export function SaveSheet({
                     onClick={() => (existing ? setPending({ slot, remove: false }) : void act(slot))}
                   >
                     <Save size={17} />
-                    保存
+                    {t('保存')}
                   </button>
                 ) : (
                   existing && (
@@ -89,13 +92,13 @@ export function SaveSheet({
                       }}
                     >
                       <BookOpen size={17} />
-                      载入
+                      {t('载入')}
                     </button>
                   )
                 )}
                 {allowDelete && existing && (
                   <button
-                    aria-label={'删除' + title}
+                    aria-label={t('删除') + title}
                     className="ink-danger"
                     disabled={busy}
                     onClick={() => setPending({ slot, remove: true })}
@@ -110,13 +113,13 @@ export function SaveSheet({
       </div>
       {pending && (
         <Confirm
-          title={(pending.remove ? '删除' : '覆盖') + formatSaveSlotTitle(pending.slot) + '？'}
+          title={(pending.remove ? t('删除') : t('覆盖')) + formatSaveSlotTitle(pending.slot) + '？'}
           cancel={() => !busy && setPending(null)}
           risk
-          yes={pending.remove ? '确认删除' : '确认覆盖'}
+          yes={pending.remove ? t('确认删除') : t('确认覆盖')}
           confirm={() => void act(pending.slot, pending.remove)}
         >
-          原来的进度将无法恢复。
+          {t('原来的进度将无法恢复。')}
         </Confirm>
       )}
     </Sheet>

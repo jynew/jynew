@@ -11,11 +11,13 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { audioEngine } from '../../assets/audioEngine';
+import { LOCALE_META, SUPPORTED_LOCALES } from '../../core/i18n';
 import { defaultControls, type Scheme } from '../../core/navigation/controller';
 import { deviceQuality, GRAPHICS_LEVELS, GRAPHICS_PROFILES } from '../../engine/core/graphicsQuality';
 import { useGameStore } from '../../store/gameStore';
+import { useI18n } from '../common/useI18n';
 import { Sheet } from './Ink';
-import { useControls, schemeNames } from './controls/controlStore';
+import { useControls, getSchemeName } from './controls/controlStore';
 
 const qualityLabels = {
   low: ['流畅', '保留场景原色和角色脚影，减少粒子并关闭实时投影。'],
@@ -37,50 +39,51 @@ const sections = [
 ] as const;
 
 function ControlsGuide({ swap }: { swap: boolean }) {
+  const { t } = useI18n();
   const [accept, back] = swap ? ['B', 'A'] : ['A', 'B'];
   const groups = [
     [
-      '通用',
+      t('通用'),
       [
-        ['移动焦点', '方向键 / WASD / Tab', '左摇杆或方向键'],
-        ['确认 / 返回', 'Enter / Esc', accept + ' / ' + back],
-        ['翻页或切换侠客', 'Q / E', 'LB / RB'],
-        ['滚动长内容', 'Page Up / Page Down', '右摇杆上下'],
-        ['首页打开 GitHub', 'G', '选中 GitHub 后按 ' + accept],
+        [t('移动焦点'), t('方向键 / WASD / Tab'), t('左摇杆或方向键')],
+        [t('确认 / 返回'), 'Enter / Esc', `${accept} / ${back}`],
+        [t('翻页或切换侠客'), 'Q / E', 'LB / RB'],
+        [t('滚动长内容'), 'Page Up / Page Down', t('右摇杆上下')],
+        [t('首页打开 GitHub'), 'G', t('选中 GitHub 后按 {key}', { key: accept })],
       ],
     ],
     [
-      '探索',
+      t('探索'),
       [
-        ['行走 / 加速', '方向键或 WASD / Shift', '左摇杆 / 按住 L3'],
-        ['互动 / 交付物品', '空格 / F', accept + ' / X'],
-        ['侠客 / 背包 / 地图', 'C / B / M', 'Y / RB / 视图键'],
-        ['选择界面按钮', 'Tab', 'LB'],
-        ['转动 / 缩放镜头', 'Q、E / −、+', '右摇杆 / LT、RT'],
-        ['打开系统', 'Esc', '菜单键或 ' + back],
+        [t('行走 / 加速'), t('方向键或 WASD / Shift'), t('左摇杆 / 按住 L3')],
+        [t('互动 / 交付物品'), t('空格 / F'), `${accept} / X`],
+        [t('侠客 / 背包 / 地图'), 'C / B / M', t('Y / RB / 视图键')],
+        [t('选择界面按钮'), 'Tab', 'LB'],
+        [t('转动 / 缩放镜头'), t('Q、E / −、+'), t('右摇杆 / LT、RT')],
+        [t('打开系统'), 'Esc', t('菜单键或 {key}', { key: back })],
       ],
     ],
     [
-      '战棋',
+      t('战棋'),
       [
-        ['指令 / 选格', '方向键或 WASD', '左摇杆或方向键'],
-        ['查看上一个或下一个目标', '[  /  ]', 'LB / RB'],
-        ['滚动多人预判', 'Page Up / Page Down', '按住 L3，右摇杆上下'],
-        ['确认 / 取消或撤销移动', 'Enter / Esc', accept + ' / ' + back],
-        ['标记敌方威胁 / 自动战斗', 'T / E', 'X / Y'],
-        ['镜头回正 / 旋转', '空格或 Home / Shift + Q、E', 'R3 / 右摇杆'],
-        ['战报 / 游戏设置', 'L / O', '视图键 / 菜单键'],
-        ['移动 / 物品 / 施展武功', 'M / B / 1 至 9', '选择指令后按 ' + accept],
+        [t('指令 / 选格'), t('方向键或 WASD'), t('左摇杆或方向键')],
+        [t('查看上一个或下一个目标'), '[  /  ]', 'LB / RB'],
+        [t('滚动多人预判'), 'Page Up / Page Down', t('按住 L3，右摇杆上下')],
+        [t('确认 / 取消或撤销移动'), 'Enter / Esc', `${accept} / ${back}`],
+        [t('标记敌方威胁 / 自动战斗'), 'T / E', 'X / Y'],
+        [t('镜头回正 / 旋转'), t('空格或 Home / Shift + Q、E'), t('R3 / 右摇杆')],
+        [t('战报 / 游戏设置'), 'L / O', t('视图键 / 菜单键')],
+        [t('移动 / 物品 / 施展武功'), t('M / B / 1 至 9'), t('选择指令后按 {key}', { key: accept })],
       ],
     ],
   ] as const;
   return (
     <div className="config-guide">
       <p>
-        键鼠可左键选路、右键拖动镜头、滚轮缩放。战棋左键移动，攻击时点格锁定，再点同格或确认出招。右键可取消或撤回移动。
+        {t('键鼠可左键选路、右键拖动镜头、滚轮缩放。战棋左键移动，攻击时点格锁定，再点同格或确认出招。右键可取消或撤回移动。')}
       </p>
       <p>
-        手机请横握。探索时一手拨动摇杆，另一手拖动画面转动镜头。战斗中单指拖地图，双指缩放，点格后按底栏确认。大地图镜头固定。
+        {t('手机请横握。探索时一手拨动摇杆，另一手拖动画面转动镜头。战斗中单指拖地图，双指缩放，点格后按底栏确认。大地图镜头固定。')}
       </p>
       {groups.map(([title, rows]) => (
         <section key={title}>
@@ -88,9 +91,9 @@ function ControlsGuide({ swap }: { swap: boolean }) {
           <table>
             <thead>
               <tr>
-                <th>操作</th>
-                <th>键盘</th>
-                <th>手柄</th>
+                <th>{t('操作')}</th>
+                <th>{t('键盘')}</th>
+                <th>{t('手柄')}</th>
               </tr>
             </thead>
             <tbody>
@@ -106,8 +109,7 @@ function ControlsGuide({ swap }: { swap: boolean }) {
         </section>
       ))}
       <p>
-        战棋按住 Shift 配合 WASD 可平移镜头，按 V
-        切换战斗速度。威胁范围按敌方当前可移动位置和武功计算，不代表敌人一定会攻击。
+        {t('战棋按住 Shift 配合 WASD 可平移镜头，按 V 切换战斗速度。威胁范围按敌方当前可移动位置和武功计算，不代表敌人一定会攻击。')}
       </p>
     </div>
   );
@@ -160,6 +162,7 @@ function Slider({
   );
 }
 export function GameSettings({ onBack }: { onBack: () => void }) {
+  const { preference, detectedSystemLocale, setPreference, t } = useI18n();
   const { prefs, setPrefs, padNames, unavailable, device } = useControls();
   const { audioMuted, toggleAudio, graphicsQuality, setGraphicsQuality, viewportMode, setViewportMode } =
     useGameStore();
@@ -167,7 +170,7 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
   const [sfx, setSfx] = useState(() => Math.round(audioEngine.getSfxVolume() * 100));
   const [section, setSection] = useState(0);
   return (
-    <Sheet title="游戏设置" seal="调校" id="settings" onBack={onBack} className="ink-config" layer={60}>
+    <Sheet title={t('游戏设置')} seal={t('调校')} id="settings" onBack={onBack} className="ink-config" layer={60}>
       <div className="config-tabs ink-tabs">
         {sections.map(([title, Icon], i) => (
           <button
@@ -186,7 +189,7 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
             }}
           >
             <Icon />
-            {title}
+            {t(title)}
           </button>
         ))}
       </div>
@@ -202,60 +205,59 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
                   onClick={() => setPrefs({ scheme: type })}
                 >
                   <Icon />
-                  {schemeNames[type]}
+                  {getSchemeName(type)}
                 </button>
               ))}
             </div>
             <p className="config-help">
-              {help[prefs.scheme]}
-              {prefs.scheme === 'auto' && <span>当前使用{schemeNames[device]}</span>}
+              {t(help[prefs.scheme])}
+              {prefs.scheme === 'auto' && <span>{t('当前使用{device}', { device: getSchemeName(device) })}</span>}
             </p>
             <h3>
-              手柄{' '}
+              {t('手柄')}{' '}
               <small>
                 {padNames.length
-                  ? '已连接 ' + padNames.length + ' 支 · ' + padNames.join('、')
+                  ? t('已连接 {count} 支 · {names}', { count: padNames.length, names: padNames.join('、') })
                   : unavailable
-                    ? '当前环境不提供手柄接口'
-                    : '等待连接 · 接好后按任意手柄键'}
+                    ? t('当前环境不提供手柄接口')
+                    : t('等待连接 · 接好后按任意手柄键')}
               </small>
             </h3>
-            <Row label="确认与返回">
+            <Row label={t('确认与返回')}>
               {[false, true].map((swap) => (
                 <button
                   key={String(swap)}
                   aria-pressed={prefs.swapAB === swap}
                   onClick={() => setPrefs({ swapAB: swap })}
                 >
-                  {swap ? 'B 确认 · A 返回' : 'A 确认 · B 返回'}
+                  {swap ? t('B 确认 · A 返回') : t('A 确认 · B 返回')}
                 </button>
               ))}
             </Row>
             <Slider
-              label="摇杆死区"
+              label={t('摇杆死区')}
               value={Math.round(prefs.deadZone * 100)}
               min={10}
               max={50}
               set={(v) => setPrefs({ deadZone: v / 100 })}
             />
             <p className="config-help">
-              {help.gamepad} 探索时 X 使用物品，Y 查看侠客，RB 打开背包。战斗时 X 查看威胁，Y
-              切换自动战斗。
+              {t(help.gamepad)} {t('探索时 X 使用物品，Y 查看侠客，RB 打开背包。战斗时 X 查看威胁，Y 切换自动战斗。')}
             </p>
-            <h3>虚拟摇杆</h3>
-            <Row label="摇杆位置">
+            <h3>{t('虚拟摇杆')}</h3>
+            <Row label={t('摇杆位置')}>
               {[false, true].map((leftHanded) => (
                 <button
                   key={String(leftHanded)}
                   aria-pressed={prefs.leftHanded === leftHanded}
                   onClick={() => setPrefs({ leftHanded })}
                 >
-                  {leftHanded ? '右侧' : '左侧'}
+                  {leftHanded ? t('右侧') : t('左侧')}
                 </button>
               ))}
             </Row>
             <Slider
-              label="摇杆大小"
+              label={t('摇杆大小')}
               min={75}
               max={135}
               step={5}
@@ -263,21 +265,49 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
               set={(stickSize) => setPrefs({ stickSize })}
             />
             <p className="config-help">
-              手动模式固定界面提示与摇杆布局，仍可用其他设备切回。手柄掉线时可继续使用键鼠或触屏。
+              {t('手动模式固定界面提示与摇杆布局，仍可用其他设备切回。手柄掉线时可继续使用键鼠或触屏。')}
             </p>
             <button
               className="ink-btn"
               onClick={() => setPrefs({ ...defaultControls, reducedMotion: prefs.reducedMotion })}
             >
-              恢复操作默认值
+              {t('恢复操作默认值')}
             </button>
           </>
         ) : section === 2 ? (
           <ControlsGuide swap={prefs.swapAB} />
         ) : (
           <>
-            <h3>场景与界面</h3>
-            <Row label="画面品质">
+            <h3>{t('语言')}</h3>
+            <Row label={t('界面语言')}>
+              <button
+                data-default={preference === 'auto' || undefined}
+                aria-pressed={preference === 'auto'}
+                onClick={() => setPreference('auto')}
+              >
+                {t('跟随系统')}
+              </button>
+              {SUPPORTED_LOCALES.map((locId) => (
+                <button
+                  key={locId}
+                  data-default={preference === locId || undefined}
+                  aria-pressed={preference === locId}
+                  onClick={() => setPreference(locId)}
+                >
+                  {LOCALE_META[locId].nativeName}
+                </button>
+              ))}
+            </Row>
+            <p className="config-help" aria-live="polite">
+              {preference === 'auto'
+                ? t('自动跟随操作系统语言。')
+                : t('已手动指定界面语言，可随时切回跟随系统。')}
+              <span>
+                {t('系统检测 · {lang}', { lang: LOCALE_META[detectedSystemLocale].nativeName })}
+              </span>
+            </p>
+            <h3>{t('场景与界面')}</h3>
+            <Row label={t('画面品质')}>
               {GRAPHICS_LEVELS.map((val) => (
                 <button
                   key={val}
@@ -285,20 +315,23 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
                   aria-pressed={graphicsQuality === val}
                   onClick={() => setGraphicsQuality(val)}
                 >
-                  {qualityLabels[val][0]}
+                  {t(qualityLabels[val][0])}
                 </button>
               ))}
             </Row>
             <p className="config-help" aria-live="polite">
-              最高 {GRAPHICS_PROFILES[graphicsQuality].height}p，{qualityLabels[graphicsQuality][1]}
-              <span>本机建议 · {qualityLabels[deviceQuality()][0]}</span>
+              {t('最高 {height}p，{desc}', {
+                height: GRAPHICS_PROFILES[graphicsQuality].height,
+                desc: t(qualityLabels[graphicsQuality][1]),
+              })}
+              <span>{t('本机建议 · {level}', { level: t(qualityLabels[deviceQuality()][0]) })}</span>
             </p>
-            <Row label="镜头视角">
+            <Row label={t('镜头视角')}>
               {(
                 [
-                  ['topdown', '顶视 · 远'],
-                  ['topdown_close', '顶视 · 近'],
-                  ['follow', '跟随'],
+                  ['topdown', t('顶视 · 远')],
+                  ['topdown_close', t('顶视 · 近')],
+                  ['follow', t('跟随')],
                 ] as const
               ).map(([val, label]) => (
                 <button
@@ -310,30 +343,30 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
                 </button>
               ))}
             </Row>
-            <p className="config-help">大地图使用固定视角。普通场景按 Q / E 旋转镜头。</p>
-            <Row label="界面动效">
+            <p className="config-help">{t('大地图使用固定视角。普通场景按 Q / E 旋转镜头。')}</p>
+            <Row label={t('界面动效')}>
               <button
                 aria-pressed={!prefs.reducedMotion}
                 onClick={() => setPrefs({ reducedMotion: false })}
               >
-                跟随系统
+                {t('跟随系统')}
               </button>
               <button
                 aria-pressed={prefs.reducedMotion}
                 onClick={() => setPrefs({ reducedMotion: true })}
               >
-                减弱
+                {t('减弱')}
               </button>
             </Row>
-            <h3>声音</h3>
-            <Row label="游戏声音">
+            <h3>{t('声音')}</h3>
+            <Row label={t('游戏声音')}>
               <button aria-pressed={!audioMuted} onClick={toggleAudio}>
                 {audioMuted ? <VolumeX /> : <Volume2 />}
-                {audioMuted ? '已静音' : '已开启'}
+                {audioMuted ? t('已静音') : t('已开启')}
               </button>
             </Row>
             <Slider
-              label="背景音乐"
+              label={t('背景音乐')}
               value={music}
               set={(v) => {
                 setMusic(v);
@@ -341,7 +374,7 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
               }}
             />
             <Slider
-              label="动作音效"
+              label={t('动作音效')}
               value={sfx}
               set={(v) => {
                 setSfx(v);

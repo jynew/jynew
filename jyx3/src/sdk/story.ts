@@ -1,4 +1,5 @@
 import type { StoryBridgeHost } from './types';
+import { t } from '../core/i18n';
 
 export interface DynamicBattleEnemySpec {
   characterId: string;
@@ -368,9 +369,9 @@ export function createStoryContext(
         resolved.talkType
       );
     },
-    askBattle: (prompt) => host.askYesNo(prompt ?? '是否与之过招？'),
-    askJoin: (prompt) => host.askYesNo(prompt ?? '是否要求加入？'),
-    askRest: (prompt) => host.askYesNo(prompt ?? '是否休息？'),
+    askBattle: (prompt) => host.askYesNo(prompt ?? t('是否与之过招？')),
+    askJoin: (prompt) => host.askYesNo(prompt ?? t('是否要求加入？')),
+    askRest: (prompt) => host.askYesNo(prompt ?? t('是否休息？')),
     showYesOrNoSelectPanel: (prompt) => host.askYesNo(String(prompt ?? '')),
     showSelectPanel: (roleId, prompt, options) =>
       host.showSelectPanel(Number(roleId) || 0, String(prompt ?? ''), options.map(String)),
@@ -620,7 +621,7 @@ export function createStoryContext(
     checkEventCount: (sc, evIdx, targetEv) => host.checkEventCount(sc, evIdx, targetEv),
 
     getRoleConfig: host.getRoleConfig,
-    getItemName: (itemId) => host.getItemName?.(itemId) ?? `物品${itemId}`,
+    getItemName: (itemId) => host.getItemName?.(itemId) ?? t('物品{itemId}', { itemId }),
     sceneApi,
     callApi: async <T = unknown>(name: string, ...args: unknown[]): Promise<T> => {
       if (!opts?.callCustomApi) {

@@ -29,6 +29,8 @@ import {
 import { useModStore } from '../../store/modStore';
 import { useEscapeKey } from '../common/useEscapeKey';
 import { SteamIcon } from '../game/Ink';
+import { t as tr } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 export interface SteamWorkshopPublishModalProps {
   mod: ModPackage;
@@ -44,6 +46,7 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
   ensureSavedProjectPath,
   onClose,
 }) => {
+  useLocale();
   const syncSteamWorkshopSource = useModStore((s) => s.syncSteamWorkshopSource);
 
   const [steamStatus, setSteamStatus] = useState<SteamWorkshopStatus | null>(null);
@@ -54,13 +57,13 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
   const [description, setDescription] = useState(mod.meta.description || '');
   const [visibility, setVisibility] = useState<SteamPublishVisibility>('public');
   const [tagsText, setTagsText] = useState(() =>
-    Array.from(new Set(['群侠传2.0', ...(mod.meta.tags ?? [])])).join(', ')
+    Array.from(new Set([tr('群侠传2.0'), ...(mod.meta.tags ?? [])])).join(', ')
   );
   const [previewPath, setPreviewPath] = useState(() => {
     const cover = mod.jyx2Meta?.titleBgUrl;
     return cover && isLocalModAssetPath(cover) ? cover : '';
   });
-  const [changeNote, setChangeNote] = useState(`v${mod.meta.version || '1.0.0'} 更新发布`);
+  const [changeNote, setChangeNote] = useState(tr('v{val} 更新发布', { val: mod.meta.version || '1.0.0' }));
 
   const [submitting, setSubmitting] = useState(false);
   const [progress, setProgress] = useState<SteamPublishProgress | null>(null);
@@ -117,11 +120,11 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
   const handlePublish = async () => {
     setLocalError(null);
     if (!title.trim()) {
-      setLocalError('请填写发布到创意工坊的作品标题');
+      setLocalError(tr('请填写发布到创意工坊的作品标题'));
       return;
     }
     if (mode === 'update' && !/^\d+$/.test(existingId.trim())) {
-      setLocalError('更新模式需要填写有效的纯数字 Steam 创意工坊作品 ID');
+      setLocalError(tr('更新模式需要填写有效的纯数字 Steam 创意工坊作品 ID'));
       return;
     }
 
@@ -131,14 +134,14 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
       if (ensureSavedProjectPath) {
         const saved = await ensureSavedProjectPath();
         if (!saved) {
-          setLocalError('发布前未能将工程保存到本地磁盘目录，请先保存本地工程');
+          setLocalError(tr('发布前未能将工程保存到本地磁盘目录，请先保存本地工程'));
           setSubmitting(false);
           return;
         }
         resolvedPath = saved;
       }
       if (!resolvedPath) {
-        setLocalError('当前工程尚未绑定本地磁盘路径，请先保存为本地磁盘工程后再发布');
+        setLocalError(tr('当前工程尚未绑定本地磁盘路径，请先保存为本地磁盘工程后再发布'));
         setSubmitting(false);
         return;
       }
@@ -187,7 +190,7 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
         });
       }, 350);
     } catch (err) {
-      setLocalError((err as Error).message || '发起发布失败');
+      setLocalError((err as Error).message || tr('发起发布失败'));
       setSubmitting(false);
     }
   };
@@ -216,9 +219,9 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
           <div className="flex items-center gap-2.5">
             <SteamIcon className="h-5 w-5 text-sky-300" />
             <div>
-              <h2 className="text-sm font-bold text-amber-200">发布工程到 Steam 创意工坊</h2>
+              <h2 className="text-sm font-bold text-amber-200">{tr('发布工程到 Steam 创意工坊')}</h2>
               <p className="text-[11px] text-stone-400">
-                目标 AppID {steamStatus?.appId ?? JYX3_STEAM_APP_ID} · PC 本地客户端专属功能
+                {tr('目标 AppID')} {steamStatus?.appId ?? JYX3_STEAM_APP_ID} {tr('· PC 本地客户端专属功能')}
               </p>
             </div>
           </div>
@@ -226,7 +229,7 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
             type="button"
             disabled={submitting}
             onClick={onClose}
-            aria-label="关闭发布窗口"
+            aria-label={tr('关闭发布窗口')}
             className="rounded-lg border border-stone-700 bg-stone-900 p-1.5 text-stone-300 hover:border-amber-500 disabled:opacity-40"
           >
             <X className="h-4 w-4" />
@@ -251,10 +254,10 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
                   }`}
                 />
                 {checkingSteam
-                  ? '正在检测本地 Steam 客户端状态…'
+                  ? tr('正在检测本地 Steam 客户端状态…')
                   : steamStatus?.sdkConnected
-                    ? `Steam 客户端已直连${steamStatus.steamId ? ` (SteamID: ${steamStatus.steamId})` : ''}`
-                    : '尚未连接到运行中的 Steam 客户端'}
+                    ? tr('Steam 客户端已直连{val}', { val: steamStatus.steamId ? ` (SteamID: ${steamStatus.steamId})` : '' })
+                    : tr('尚未连接到运行中的 Steam 客户端')}
               </div>
               {steamStatus?.message && !checkingSteam && (
                 <p className="mt-0.5 text-[11px] opacity-85">{steamStatus.message}</p>
@@ -267,7 +270,7 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
               className="flex shrink-0 items-center gap-1 rounded-lg border border-stone-700 bg-stone-900/90 px-2.5 py-1 text-[11px] text-stone-200 hover:border-amber-400 disabled:opacity-50"
             >
               <RefreshCw className={`h-3 w-3 ${checkingSteam ? 'animate-spin' : ''}`} />
-              重连 Steam
+              {tr('重连 Steam')}
             </button>
           </div>
 
@@ -277,10 +280,10 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
               <div>
                 <div className="font-semibold">
-                  当前 MOD 存在 {validation.errors.length} 处 Schema 校验错误
+                  {tr('当前 MOD 存在')} {validation.errors.length} {tr('处 Schema 校验错误')}
                 </div>
                 <div className="mt-0.5 text-[11px] text-rose-300/90">
-                  {validation.errors[0]?.path}: {validation.errors[0]?.message}（建议先修复后再公开）
+                  {validation.errors[0]?.path}: {validation.errors[0]?.message}{tr('（建议先修复后再公开）')}
                 </div>
               </div>
             </div>
@@ -298,9 +301,9 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
                   : 'border-stone-800 bg-stone-900/70 text-stone-400 hover:text-stone-200'
               }`}
             >
-              <div className="font-semibold">发布为新作品</div>
+              <div className="font-semibold">{tr('发布为新作品')}</div>
               <div className="mt-0.5 text-[10px] opacity-75">
-                在 Steam 创意工坊创建全新 PublishedFileID
+                {tr('在 Steam 创意工坊创建全新 PublishedFileID')}
               </div>
             </button>
             <button
@@ -313,9 +316,9 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
                   : 'border-stone-800 bg-stone-900/70 text-stone-400 hover:text-stone-200'
               }`}
             >
-              <div className="font-semibold">更新已有工坊作品</div>
+              <div className="font-semibold">{tr('更新已有工坊作品')}</div>
               <div className="mt-0.5 text-[10px] opacity-75">
-                推送新版本到当前账号已发布的工坊条目
+                {tr('推送新版本到当前账号已发布的工坊条目')}
               </div>
             </button>
           </div>
@@ -323,13 +326,13 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
           {mode === 'update' && (
             <div>
               <label className="mb-1 block font-medium text-stone-300">
-                已有创意工坊作品 ID (PublishedFileID)
+                {tr('已有创意工坊作品 ID (PublishedFileID)')}
               </label>
               <input
                 value={existingId}
                 disabled={submitting}
                 onChange={(e) => setExistingId(e.target.value)}
-                placeholder="例如 3788256066（首次发布后会自动记住）"
+                placeholder={tr('例如 3788256066（首次发布后会自动记住）')}
                 className="w-full rounded-xl border border-stone-700 bg-stone-950 px-3 py-2 font-mono text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
               />
             </div>
@@ -338,17 +341,17 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
           {/* Title & Visibility */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block font-medium text-stone-300">作品标题 *</label>
+              <label className="mb-1 block font-medium text-stone-300">{tr('作品标题 *')}</label>
               <input
                 value={title}
                 disabled={submitting}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="展示在 Steam 创意工坊的名称"
+                placeholder={tr('展示在 Steam 创意工坊的名称')}
                 className="w-full rounded-xl border border-stone-700 bg-stone-950 px-3 py-2 text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
               />
             </div>
             <div>
-              <label className="mb-1 block font-medium text-stone-300">可见性</label>
+              <label className="mb-1 block font-medium text-stone-300">{tr('可见性')}</label>
               <select
                 value={visibility}
                 disabled={submitting}
@@ -357,7 +360,7 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
               >
                 {STEAM_PUBLISH_VISIBILITY_OPTIONS.map((opt) => (
                   <option key={opt.id} value={opt.id}>
-                    {opt.label}
+                    {tr(opt.label)}
                   </option>
                 ))}
               </select>
@@ -366,13 +369,13 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
 
           {/* Description */}
           <div>
-            <label className="mb-1 block font-medium text-stone-300">作品简介</label>
+            <label className="mb-1 block font-medium text-stone-300">{tr('作品简介')}</label>
             <textarea
               rows={4}
               value={description}
               disabled={submitting}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="介绍你的武侠世界观、剧情特色、安装/游玩说明（支持 Steam BBCode）…"
+              placeholder={tr('介绍你的武侠世界观、剧情特色、安装/游玩说明（支持 Steam BBCode）…')}
               className="w-full resize-y rounded-xl border border-stone-700 bg-stone-950 px-3 py-2 text-xs leading-relaxed text-stone-100 focus:border-amber-500 focus:outline-none"
             />
           </div>
@@ -381,25 +384,25 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block font-medium text-stone-300">
-                工坊标签（逗号分隔，自动附加「群侠传2.0」）
+                {tr('工坊标签（逗号分隔，自动附加「群侠传2.0」）')}
               </label>
               <input
                 value={tagsText}
                 disabled={submitting}
                 onChange={(e) => setTagsText(e.target.value)}
-                placeholder="群侠传2.0, 武侠, 剧情, 肉鸽"
+                placeholder={tr('群侠传2.0, 武侠, 剧情, 肉鸽')}
                 className="w-full rounded-xl border border-stone-700 bg-stone-950 px-3 py-2 text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
               />
             </div>
             <div>
               <label className="mb-1 block font-medium text-stone-300">
-                封面预览图路径（可选，PNG/JPG &lt; 1 MB）
+                {tr('封面预览图路径（可选，PNG/JPG &lt; 1 MB）')}
               </label>
               <input
                 value={previewPath}
                 disabled={submitting}
                 onChange={(e) => setPreviewPath(e.target.value)}
-                placeholder="工程相对路径 assets/ui/cover.png 或绝对路径"
+                placeholder={tr('工程相对路径 assets/ui/cover.png 或绝对路径')}
                 className="w-full rounded-xl border border-stone-700 bg-stone-950 px-3 py-2 font-mono text-[11px] text-stone-100 focus:border-amber-500 focus:outline-none"
               />
             </div>
@@ -407,19 +410,19 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
 
           {/* Change Note */}
           <div>
-            <label className="mb-1 block font-medium text-stone-300">本次更新日志 (Change Note)</label>
+            <label className="mb-1 block font-medium text-stone-300">{tr('本次更新日志 (Change Note)')}</label>
             <input
               value={changeNote}
               disabled={submitting}
               onChange={(e) => setChangeNote(e.target.value)}
-              placeholder="例如 v1.0.0 首次发布 / 新增场景与武学"
+              placeholder={tr('例如 v1.0.0 首次发布 / 新增场景与武学')}
               className="w-full rounded-xl border border-stone-700 bg-stone-950 px-3 py-2 text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
             />
           </div>
 
           {projectPath && (
             <div className="rounded-lg border border-stone-800 bg-stone-950/70 px-3 py-2 font-mono text-[11px] text-stone-400">
-              本地工程目录：{projectPath}
+              {tr('本地工程目录：')}{projectPath}
             </div>
           )}
 
@@ -469,7 +472,7 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
               {progress.publishedFileId && (
                 <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
                   <span className="font-mono text-stone-300">
-                    工坊 ID: {progress.publishedFileId}
+                    {tr('工坊 ID:')} {progress.publishedFileId}
                   </span>
                   {progress.workshopUrl && (
                     <button
@@ -478,7 +481,7 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
                       className="inline-flex items-center gap-1 rounded-lg border border-sky-500/50 bg-sky-500/15 px-2.5 py-1 text-sky-200 hover:bg-sky-500/25"
                     >
                       <ExternalLink className="h-3 w-3" />
-                      打开 Steam 作品页
+                      {tr('打开 Steam 作品页')}
                     </button>
                   )}
                   {progress.needsLegalAgreement && progress.legalAgreementUrl && (
@@ -488,7 +491,7 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
                       className="inline-flex items-center gap-1 rounded-lg border border-amber-500/60 bg-amber-500/20 px-2.5 py-1 text-amber-200 hover:bg-amber-500/30"
                     >
                       <ExternalLink className="h-3 w-3" />
-                      同意 Steam 创意工坊协议
+                      {tr('同意 Steam 创意工坊协议')}
                     </button>
                   )}
                 </div>
@@ -500,7 +503,7 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
         {/* Footer */}
         <div className="flex items-center justify-between gap-3 border-t border-stone-800 bg-[#191c27] px-5 py-3">
           <span className="text-[11px] text-stone-400">
-            上传将打包完整的《群侠传，启动！》工程文件与自定义资产，其他 PC 玩家订阅后可直接在首页启动。
+            {tr('上传将打包完整的《群侠传，启动！》工程文件与自定义资产，其他 PC 玩家订阅后可直接在首页启动。')}
           </span>
           <div className="flex shrink-0 items-center gap-2">
             <button
@@ -509,7 +512,7 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
               onClick={onClose}
               className="rounded-xl border border-stone-700 bg-stone-900 px-3.5 py-1.5 text-xs text-stone-200 hover:border-stone-500 disabled:opacity-40"
             >
-              关闭
+              {tr('关闭')}
             </button>
             <button
               type="button"
@@ -522,7 +525,7 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
               ) : (
                 <UploadCloud className="h-3.5 w-3.5" />
               )}
-              {mode === 'update' ? '更新到 Steam 创意工坊' : '发布到 Steam 创意工坊'}
+              {mode === 'update' ? tr('更新到 Steam 创意工坊') : tr('发布到 Steam 创意工坊')}
             </button>
           </div>
         </div>

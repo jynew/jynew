@@ -841,3 +841,123 @@ html[data-game-layout='sideways'] #root {
   --safe-t: env(safe-area-inset-right, 0px);
   --safe-b: env(safe-area-inset-left, 0px);
 }
+
+/* Locale-specific literary serif stacks & typographic spacing */
+:root[lang='zh-TW'] {
+  --song: 'Songti TC', 'PMingLiU', 'Noto Serif CJK TC', 'Microsoft JhengHei', serif;
+}
+:root[lang='ja'] {
+  --song: 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif CJK JP', 'Meiryo', serif;
+}
+:root[lang='ko'] {
+  --song: 'AppleMyungjo', 'Batang', 'Noto Serif KR', 'Malgun Gothic', serif;
+}
+:root[lang='en'] {
+  --song: 'Georgia', 'Palatino Linotype', 'Book Antiqua', 'Times New Roman', serif;
+}
+:root[lang='en'] .ink-paper h2,
+:root[lang='en'] .ink-paper h3,
+:root[lang='en'] .library > .ink-head h1,
+:root[lang='en'] .library-brand-tagline {
+  letter-spacing: 0.02em;
+}
+:root[lang='en'] .library > .ink-head {
+  gap: 0.6em;
+}
+:root[lang='en'] .library > .ink-head h1 {
+  font-size: clamp(18px, 1.55cqw, 26px);
+}
+:root[lang='en'] .library > .ink-head .ink-tools {
+  gap: clamp(6px, 0.85cqw, 16px);
+  font-size: 0.88em;
+}
+:root[lang='en'] .library-brand {
+  flex: 0 1 auto;
+}
+:root[lang='en'] .studio-slide-headline {
+  font-size: clamp(26px, 2.75vw, 42px);
+  line-height: 1.12;
+}
+:root[lang='ko'] .ink-paper h2,
+:root[lang='ko'] .ink-paper h3,
+:root[lang='ko'] .library > .ink-head h1,
+:root[lang='ko'] .library-brand-tagline {
+  letter-spacing: 0.03em;
+}
+:root[lang='en'] .ink-seal {
+  letter-spacing: 0.04em;
+  font-size: 0.72em;
+  padding-inline: 0.35em;
+}
+
+/* Rice-paper Ink Language Switcher */
+.ink-lang-switcher {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.ink-lang-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  white-space: nowrap;
+}
+.ink-lang-trigger .ink-lang-caret {
+  width: 0.9em;
+  height: 0.9em;
+  opacity: 0.7;
+}
+.ink-lang-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 120;
+  min-width: 190px;
+  padding: 5px;
+  border-radius: 8px;
+  border: 1px solid #57452c55;
+  background: #fbf7ee;
+  color: var(--charcoal);
+  box-shadow: 0 12px 30px rgba(24, 18, 12, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ink-lang-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  padding: 6px 9px;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.ink-lang-menu button:hover {
+  background: rgba(136, 86, 34, 0.12);
+}
+.ink-lang-menu button.active {
+  background: rgba(163, 46, 36, 0.11);
+  color: var(--cinnabar);
+  font-weight: 700;
+}
+.ink-lang-option-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ink-lang-option-main small {
+  font-size: 11px;
+  color: var(--muted-ink);
+  font-weight: 500;
+}
+.ink-lang-sep {
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--rule);
+}

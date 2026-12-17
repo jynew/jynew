@@ -12,6 +12,7 @@ import {
 } from '../core/store/steamWorkshop';
 import type { ModCatalogEntry } from '../core/store/modSourceSchema';
 import { isTauriRuntime } from './storage';
+import { t } from '../core/i18n';
 
 const LS_CUSTOM_STEAM_WORKSHOP_DIR_KEY = 'jyx3_custom_steam_workshop_dir_v1';
 
@@ -107,7 +108,7 @@ export async function subscribeSteamWorkshopItem(
       ok: false,
       needsSteamClient: true,
       openUrl: getSteamWorkshopItemUrl(publishedFileId),
-      message: '请使用本地客户端连接 Steam 创意工坊，或在浏览器中订阅',
+      message: t('请使用本地客户端连接 Steam 创意工坊，或在浏览器中订阅'),
     };
   }
   try {
@@ -119,7 +120,7 @@ export async function subscribeSteamWorkshopItem(
       ok: false,
       needsSteamClient: true,
       openUrl: getSteamProtocolWorkshopItemUrl(publishedFileId),
-      message: (err as Error).message || '订阅请求失败',
+      message: (err as Error).message || t('订阅请求失败'),
     };
   }
 }
@@ -132,7 +133,7 @@ export async function unsubscribeSteamWorkshopItem(
       ok: false,
       needsSteamClient: true,
       openUrl: getSteamWorkshopItemUrl(publishedFileId),
-      message: 'Web 模式不支持直接取消 Steam 订阅',
+      message: t('Web 模式不支持直接取消 Steam 订阅'),
     };
   }
   try {
@@ -144,7 +145,7 @@ export async function unsubscribeSteamWorkshopItem(
       ok: false,
       needsSteamClient: true,
       openUrl: getSteamProtocolWorkshopItemUrl(publishedFileId),
-      message: (err as Error).message || '取消订阅失败',
+      message: (err as Error).message || t('取消订阅失败'),
     };
   }
 }
@@ -157,7 +158,7 @@ export async function downloadSteamWorkshopItem(
       ok: false,
       needsSteamClient: true,
       openUrl: getSteamWorkshopItemUrl(publishedFileId),
-      message: 'Web 模式不支持直接触发 Steam 下载',
+      message: t('Web 模式不支持直接触发 Steam 下载'),
     };
   }
   try {
@@ -169,7 +170,7 @@ export async function downloadSteamWorkshopItem(
       ok: false,
       needsSteamClient: true,
       openUrl: getSteamProtocolWorkshopItemUrl(publishedFileId),
-      message: (err as Error).message || '触发下载失败',
+      message: (err as Error).message || t('触发下载失败'),
     };
   }
 }
@@ -191,7 +192,7 @@ export async function startPublishProjectToSteamWorkshop(
   request: SteamPublishRequest
 ): Promise<SteamPublishProgress> {
   if (!isTauriRuntime()) {
-    throw new Error('网页版不支持直接发布到 Steam 创意工坊，请在 PC 本地客户端中操作');
+    throw new Error(t('网页版不支持直接发布到 Steam 创意工坊，请在 PC 本地客户端中操作'));
   }
   return tauriInvoke<SteamPublishProgress>('steam_workshop_start_publish', { request });
 }

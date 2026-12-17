@@ -65,6 +65,8 @@ import { ProjectSettingsPanel } from './ProjectSettingsPanel';
 import { SceneEditorPanel } from './SceneEditorPanel';
 import { SteamWorkshopPublishModal } from './SteamWorkshopPublishModal';
 import type { StudioBootStage } from './StudioLoadingScreen';
+import { t as tr } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 const TABS: Array<{ id: EditorTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'scene', label: '3D 场景', icon: Map },
@@ -81,6 +83,7 @@ export interface EditorShellProps {
 }
 
 export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootReady }) => {
+  useLocale();
   const {
     mod,
     activeProject,
@@ -125,7 +128,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
   bootCallbacksRef.current = { onBootStage, onBootReady };
 
   useEffect(() => {
-    bootCallbacksRef.current.onBootStage?.('engine', '正在初始化 3D 视口与编辑引擎…');
+    bootCallbacksRef.current.onBootStage?.('engine', tr('正在初始化 3D 视口与编辑引擎…'));
     if (activeTab !== 'scene' || mod.scenes.length === 0) {
       let raf2 = 0;
       const raf1 = requestAnimationFrame(() => {
@@ -169,7 +172,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
       if (activeProject) {
         const res = await saveLocalModProject(activeProject, mod);
         if (!res.ok) {
-          pushToast(res.error || '保存失败', 'warn');
+          pushToast(res.error || tr('保存失败'), 'warn');
           return false;
         }
         if (activeProject.backend === 'browser-idb') {
@@ -180,8 +183,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
         }
         setActiveMod(mod);
         markSaved();
-        pushToast(`已保存本地工程【${mod.meta.name}】`, 'success');
-        editorLog(`已保存本地工程【${mod.meta.name}】`, { level: 'info', source: 'Editor' });
+        pushToast(tr('已保存本地工程【{name}】', { name: mod.meta.name }), 'success');
+        editorLog(tr('已保存本地工程【{name}】', { name: mod.meta.name }), { level: 'info', source: 'Editor' });
         return true;
       }
 
@@ -201,7 +204,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
           await useModStore.getState().syncLocalWorkspace(customMods);
           setActiveMod(mod);
           markSaved();
-          pushToast(`已保存为 AI 友好本地工程【${mod.meta.name}】`, 'success');
+          pushToast(tr('已保存为 AI 友好本地工程【{name}】', { name: mod.meta.name }), 'success');
           return true;
         }
       }
@@ -213,10 +216,10 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
         format: 'storage',
       });
       markSaved();
-      pushToast(`已保存 MOD【${mod.meta.name}】`, 'success');
+      pushToast(tr('已保存 MOD【{name}】', { name: mod.meta.name }), 'success');
       return true;
     } catch (err) {
-      pushToast(`保存失败: ${(err as Error).message || String(err)}`, 'warn');
+      pushToast(tr('保存失败: {message}', { message: (err as Error).message || String(err) }), 'warn');
       return false;
     } finally {
       setSaving(false);
@@ -239,14 +242,14 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
     if (!activeProject || activeProject.backend === 'browser-idb') return;
     const res = await reloadLocalModProject(activeProject);
     if (!res.ok || !res.mod) {
-      pushToast(res.error || '重载失败', 'warn');
+      pushToast(res.error || tr('重载失败'), 'warn');
       return;
     }
     applyModReplacement(res.mod, true);
     markReloaded();
     useModStore.getState().invalidateModCache(res.mod.meta.id);
     pushToast(
-      res.error ? res.error : `已从磁盘重载【${res.mod.meta.name}】`,
+      res.error ? res.error : tr('已从磁盘重载【{name}】', { name: res.mod.meta.name }),
       res.error ? 'warn' : 'success'
     );
   };
@@ -254,11 +257,11 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
   const handleOpenLocalProjectDir = async () => {
     const res = await openLocalProjectDirectory(activeProject);
     if (!res.ok) {
-      pushToast(res.error || '无法打开本地工程目录', 'warn');
+      pushToast(res.error || tr('无法打开本地工程目录'), 'warn');
       return;
     }
-    pushToast(`已打开工程目录：${res.path}`, 'info');
-    editorLog(`打开本地工程目录：${res.path}`, { level: 'info', source: 'Editor' });
+    pushToast(tr('已打开工程目录：{path}', { path: res.path }), 'info');
+    editorLog(tr('打开本地工程目录：{path}', { path: res.path }), { level: 'info', source: 'Editor' });
   };
 
   const handleNewBlankProject = () => {
@@ -266,8 +269,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
     setActiveModAssetContext(null, blank.meta.id);
     loadProjectIntoEditor(blank, null);
     setActiveModOrigin({ sourceKind: 'local', writable: true });
-    pushToast('已切换到空白工程草稿（保存时将自动创建本地工程）', 'info');
-    editorLog('已新建空白工程草稿', { level: 'info', source: 'Editor' });
+    pushToast(tr('已切换到空白工程草稿（保存时将自动创建本地工程）'), 'info');
+    editorLog(tr('已新建空白工程草稿'), { level: 'info', source: 'Editor' });
   };
 
   const handleConfirmDeleteCurrentProject = async (deleteDiskFiles: boolean) => {
@@ -277,19 +280,19 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
     try {
       if (activeProject.backend === 'browser-idb') {
         await removeCustomMod(activeProject.modId);
-        pushToast(`已删除浏览器本地工程【${targetName}】`, 'info');
+        pushToast(tr('已删除浏览器本地工程【{targetName}】', { targetName }), 'info');
       } else {
         const res = await deleteLocalProject(activeProject, { deleteDiskFiles });
         if (!res.ok) {
-          pushToast(res.error || '删除失败', 'warn');
+          pushToast(res.error || tr('删除失败'), 'warn');
           return;
         }
         useModStore.getState().invalidateModCache(activeProject.modId);
         await useModStore.getState().syncLocalWorkspace(customMods);
         pushToast(
           deleteDiskFiles
-            ? `已删除【${targetName}】及本地磁盘文件`
-            : `已从列表移除【${targetName}】（本地磁盘文件已保留）`,
+            ? tr('已删除【{targetName}】及本地磁盘文件', { targetName })
+            : tr('已从列表移除【{targetName}】（本地磁盘文件已保留）', { targetName }),
           'info'
         );
       }
@@ -298,7 +301,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
       loadProjectIntoEditor(blank, null);
       setActiveModOrigin({ sourceKind: 'local', writable: true });
       setDeleteProjectOpen(false);
-      editorLog(`已删除本地工程【${targetName}】，已切回空工程`, { level: 'info', source: 'Editor' });
+      editorLog(tr('已删除本地工程【{targetName}】，已切回空工程', { targetName }), { level: 'info', source: 'Editor' });
     } finally {
       setDeletingProject(false);
     }
@@ -344,14 +347,14 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
     if (!outcome) return;
     const res = outcome as ReturnType<typeof applyProjectConfigImportPlan>;
     if (!res.ok && res.appliedTables === 0) {
-      pushToast(res.errors[0] || '批量导入配置表失败', 'warn');
+      pushToast(res.errors[0] || tr('批量导入配置表失败'), 'warn');
       return;
     }
     const createdHint =
       res.createdCustomTables.length > 0
-        ? `，新建自定义表 ${res.createdCustomTables.length} 张`
+        ? tr('，新建自定义表 {createdCustomTablesCount} 张', { createdCustomTablesCount: res.createdCustomTables.length })
         : '';
-    const summary = `已导入 ${res.appliedTables} 张配置表（新增 ${res.totalAdded} 行 / 更新 ${res.totalUpdated} 行${createdHint}）`;
+    const summary = tr('已导入 {appliedTables} 张配置表（新增 {totalAdded} 行 / 更新 {totalUpdated} 行{createdHint}）', { appliedTables: res.appliedTables, totalAdded: res.totalAdded, totalUpdated: res.totalUpdated, createdHint });
     pushToast(summary, res.errors.length > 0 ? 'warn' : 'success');
     editorLog(summary, { level: res.errors.length > 0 ? 'warn' : 'info', source: 'Editor' });
     setTablesModal({ open: false });
@@ -369,15 +372,15 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
       const parsed = JSON.parse(await file.text()) as ModPackage;
       const report = validateMod(parsed);
       if (!report.valid) {
-        pushToast(`导入失败：${report.errors[0]?.message ?? '格式错误'}`, 'warn');
+        pushToast(tr('导入失败：{message}', { message: report.errors[0]?.message ?? tr('格式错误') }), 'warn');
         return;
       }
       loadProjectIntoEditor(parsed, null);
       // Not authored here: its scripts must go through the trust prompt before playing.
       setActiveModOrigin({ sourceKind: 'inline-json', writable: true });
-      pushToast(`已载入 MOD【${parsed.meta.name}】进行编辑`, 'success');
+      pushToast(tr('已载入 MOD【{name}】进行编辑', { name: parsed.meta.name }), 'success');
     } catch {
-      pushToast('JSON 解析失败', 'warn');
+      pushToast(tr('JSON 解析失败'), 'warn');
     } finally {
       e.target.value = '';
     }
@@ -411,13 +414,13 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
       e.preventDefault();
       if (key === 'z' && !e.shiftKey) {
         if (useEditorStore.getState().undo()) {
-          pushToast('已撤销上一步修改 (Ctrl+Z)', 'info');
-          editorLog('撤销上一步修改 (Ctrl+Z)', { level: 'info', source: 'Editor' });
+          pushToast(tr('已撤销上一步修改 (Ctrl+Z)'), 'info');
+          editorLog(tr('撤销上一步修改 (Ctrl+Z)'), { level: 'info', source: 'Editor' });
         }
       } else {
         if (useEditorStore.getState().redo()) {
-          pushToast('已重做修改 (Ctrl+Y)', 'info');
-          editorLog('重做修改 (Ctrl+Y)', { level: 'info', source: 'Editor' });
+          pushToast(tr('已重做修改 (Ctrl+Y)'), 'info');
+          editorLog(tr('重做修改 (Ctrl+Y)'), { level: 'info', source: 'Editor' });
         }
       }
     };
@@ -431,13 +434,14 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
       : activeProject?.backend === 'fs-handle'
         ? activeProject.dirName
         : activeProject?.backend === 'browser-idb'
-          ? '本地工程库'
-          : '空工程（未绑定目录）';
+          ? tr('本地工程库')
+          : tr('空工程（未绑定目录）');
 
   const activeSceneName =
     mod.scenes.find((s) => s.id === selectedSceneId)?.name ?? mod.scenes[0]?.name ?? '';
-  const activePresetLabel =
-    SCENE_LAYOUT_PRESETS.find((p) => p.id === sceneLayoutPreset)?.label ?? '开发默认';
+  const activePresetLabel = tr(
+    SCENE_LAYOUT_PRESETS.find((p) => p.id === sceneLayoutPreset)?.label ?? '开发默认'
+  );
 
   return (
     <div className="flex h-full w-full flex-col bg-stone-950 text-stone-100">
@@ -473,11 +477,11 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
         onRequestExit={() => setExitConfirmOpen(true)}
         onResetCurrentLayout={() => {
           resetWorkspaceLayout(activeTab);
-          pushToast('已恢复当前工作区默认布局', 'info');
+          pushToast(tr('已恢复当前工作区默认布局'), 'info');
         }}
         onResetAllLayouts={() => {
           resetAllLayouts();
-          pushToast('已恢复全部工作区默认布局', 'info');
+          pushToast(tr('已恢复全部工作区默认布局'), 'info');
         }}
       />
 
@@ -492,7 +496,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
             type="button"
             disabled={saving}
             onClick={() => void handleSave()}
-            title="保存当前工程 (Ctrl+S)"
+            title={tr('保存当前工程 (Ctrl+S)')}
             className={`flex items-center gap-1 rounded-md border px-2.5 py-1 font-medium transition disabled:opacity-50 ${
               dirty
                 ? 'border-amber-500/70 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
@@ -500,7 +504,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
             }`}
           >
             <Save className="h-3.5 w-3.5" />
-            <span>{saving ? '保存中' : '保存'}</span>
+            <span>{saving ? tr('保存中') : tr('保存')}</span>
             {dirty && <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />}
           </button>
 
@@ -511,13 +515,13 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
               disabled={history.length === 0}
               onClick={() => {
                 if (undo()) {
-                  pushToast('已撤销上一步修改', 'info');
-                  editorLog('撤销上一步修改', { level: 'info', source: 'Editor' });
+                  pushToast(tr('已撤销上一步修改'), 'info');
+                  editorLog(tr('撤销上一步修改'), { level: 'info', source: 'Editor' });
                 }
               }}
               data-testid="editor-undo-btn"
               className="flex items-center gap-1 border-r border-stone-800 px-2 py-1 text-stone-300 transition hover:bg-stone-800 hover:text-amber-200 disabled:opacity-35"
-              title={`撤销 (Ctrl+Z)${history.length > 0 ? ` · 可撤销 ${history.length} 步` : ''}`}
+              title={tr('撤销 (Ctrl+Z){val}', { val: history.length > 0 ? tr(' · 可撤销 {historyCount} 步', { historyCount: history.length }) : '' })}
             >
               <Undo2 className="h-3.5 w-3.5" />
               {history.length > 0 && (
@@ -531,13 +535,13 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
               disabled={future.length === 0}
               onClick={() => {
                 if (redo()) {
-                  pushToast('已重做修改', 'info');
-                  editorLog('重做修改', { level: 'info', source: 'Editor' });
+                  pushToast(tr('已重做修改'), 'info');
+                  editorLog(tr('重做修改'), { level: 'info', source: 'Editor' });
                 }
               }}
               data-testid="editor-redo-btn"
               className="flex items-center gap-1 px-2 py-1 text-stone-300 transition hover:bg-stone-800 hover:text-amber-200 disabled:opacity-35"
-              title={`重做 (Ctrl+Y / Ctrl+Shift+Z)${future.length > 0 ? ` · 可重做 ${future.length} 步` : ''}`}
+              title={tr('重做 (Ctrl+Y / Ctrl+Shift+Z){val}', { val: future.length > 0 ? tr(' · 可重做 {futureCount} 步', { futureCount: future.length }) : '' })}
             >
               <Redo2 className="h-3.5 w-3.5" />
               {future.length > 0 && (
@@ -556,10 +560,10 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
               type="button"
               onClick={() => void handleReloadFromDisk()}
               className="hidden items-center gap-1 rounded-md border border-stone-700/90 bg-stone-900/90 px-2 py-1 text-stone-300 transition hover:border-emerald-500/60 hover:text-emerald-200 sm:flex"
-              title="从本地磁盘重载外部 AI / 编辑器修改"
+              title={tr('从本地磁盘重载外部 AI / 编辑器修改')}
             >
               <RefreshCw className="h-3.5 w-3.5 text-emerald-400/90" />
-              <span className="hidden lg:inline">重载</span>
+              <span className="hidden lg:inline">{tr('重载')}</span>
             </button>
           )}
 
@@ -568,20 +572,20 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
             data-testid="editor-new-project-btn"
             onClick={() => setProjectModalMode('create')}
             className="hidden items-center gap-1 rounded-md border border-stone-700/90 bg-stone-900/90 px-2 py-1 text-stone-300 transition hover:border-amber-500/60 hover:text-amber-200 md:flex"
-            title="新建本地 MOD 工程"
+            title={tr('新建本地 MOD 工程')}
           >
             <FolderPlus className="h-3.5 w-3.5 text-amber-400/90" />
-            <span className="hidden xl:inline">新建</span>
+            <span className="hidden xl:inline">{tr('新建')}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setProjectModalMode('open')}
             className="hidden items-center gap-1 rounded-md border border-stone-700/90 bg-stone-900/90 px-2 py-1 text-stone-300 transition hover:border-amber-500/60 hover:text-amber-200 md:flex"
-            title="打开、切换或管理本地 MOD 工程"
+            title={tr('打开、切换或管理本地 MOD 工程')}
           >
             <FolderOpen className="h-3.5 w-3.5 text-amber-400/90" />
-            <span className="hidden xl:inline">工程</span>
+            <span className="hidden xl:inline">{tr('工程')}</span>
           </button>
 
           {canOpenLocalProjectDirectory(activeProject) && (
@@ -590,10 +594,10 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
               data-testid="editor-open-local-dir-btn"
               onClick={() => void handleOpenLocalProjectDir()}
               className="hidden items-center gap-1 rounded-md border border-stone-700/90 bg-stone-900/90 px-2 py-1 text-stone-300 transition hover:border-amber-500/60 hover:text-amber-200 lg:flex"
-              title={`在系统文件管理器中打开本地工程目录：${projectBadgeText}`}
+              title={tr('在系统文件管理器中打开本地工程目录：{projectBadgeText}', { projectBadgeText })}
             >
               <FolderSymlink className="h-3.5 w-3.5 text-amber-400/90" />
-              <span className="hidden 2xl:inline">打开目录</span>
+              <span className="hidden 2xl:inline">{tr('打开目录')}</span>
             </button>
           )}
 
@@ -603,10 +607,10 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
               data-testid="editor-steam-publish-btn"
               onClick={() => setSteamPublishOpen(true)}
               className="hidden items-center gap-1 rounded-md border border-sky-700/70 bg-sky-950/50 px-2 py-1 text-sky-200 transition hover:border-sky-400 hover:bg-sky-900/60 lg:flex"
-              title="将当前本地工程直接发布或更新到 Steam 创意工坊"
+              title={tr('将当前本地工程直接发布或更新到 Steam 创意工坊')}
             >
               <UploadCloud className="h-3.5 w-3.5 text-sky-300" />
-              <span className="hidden xl:inline">发布工坊</span>
+              <span className="hidden xl:inline">{tr('发布工坊')}</span>
             </button>
           )}
         </div>
@@ -618,16 +622,16 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
               type="button"
               data-testid="editor-play-btn"
               onClick={handlePlayInEditor}
-              title={`从当前场景「${activeSceneName}」进入实时试玩`}
+              title={tr('从当前场景「{activeSceneName}」进入实时试玩', { activeSceneName })}
               className="flex items-center gap-1.5 rounded-md bg-emerald-500/90 px-3.5 py-1 text-xs font-bold text-stone-950 shadow-sm transition hover:bg-emerald-400"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
-              <span>试玩</span>
+              <span>{tr('试玩')}</span>
             </button>
             {activeSceneName && (
               <span
                 className="hidden max-w-[140px] truncate px-2 text-[10px] text-stone-400 sm:inline"
-                title={`当前调试场景：${activeSceneName}`}
+                title={tr('当前调试场景：{activeSceneName}', { activeSceneName })}
               >
                 {activeSceneName}
               </span>
@@ -642,8 +646,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
             onClick={() => setActiveTab('meta')}
             title={
               validation.valid
-                ? 'MOD Schema 校验通过（点击查看工程设置与诊断详情）'
-                : `存在 ${validation.errors.length} 处 Schema 错误（点击查看详情）`
+                ? tr('MOD Schema 校验通过（点击查看工程设置与诊断详情）')
+                : tr('存在 {errorsCount} 处 Schema 错误（点击查看详情）', { errorsCount: validation.errors.length })
             }
             className={`flex items-center gap-1 rounded-md border px-2 py-1 transition ${
               validation.valid
@@ -657,7 +661,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
               <AlertTriangle className="h-3.5 w-3.5" />
             )}
             <span className="hidden sm:inline">
-              {validation.valid ? 'Schema 通过' : `${validation.errors.length} 处错误`}
+              {validation.valid ? tr('Schema 通过') : tr('{errorsCount} 处错误', { errorsCount: validation.errors.length })}
             </span>
           </button>
 
@@ -670,7 +674,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
                 e.stopPropagation();
                 setLayoutMenuOpen((v) => !v);
               }}
-              title="切换或重置工作区窗口布局"
+              title={tr('切换或重置工作区窗口布局')}
               className="flex items-center gap-1 rounded-md border border-stone-700/90 bg-stone-900/90 px-2 py-1 text-stone-200 transition hover:border-amber-500/70 hover:text-amber-200"
             >
               <LayoutGrid className="h-3.5 w-3.5 text-amber-400/90" />
@@ -684,7 +688,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
                 className="absolute top-full right-0 z-50 mt-1 w-60 rounded-lg border border-stone-700 bg-stone-900/98 py-1 text-[11px] text-stone-200 shadow-2xl backdrop-blur"
               >
                 <div className="px-3 py-1 text-[10px] font-semibold text-stone-500">
-                  场景工作区布局 (Layouts)
+                  {tr('场景工作区布局 (Layouts)')}
                 </div>
                 {SCENE_LAYOUT_PRESETS.map((preset) => (
                   <button
@@ -693,7 +697,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
                     onClick={() => {
                       setSceneLayoutPreset(preset.id, preset.build());
                       setLayoutMenuOpen(false);
-                      editorLog(`工作区布局已切换为「${preset.label}」`, {
+                      editorLog(tr('工作区布局已切换为「{label}」', { label: preset.label }), {
                         level: 'info',
                         source: 'Editor',
                       });
@@ -710,9 +714,9 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
                       )}
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block font-semibold">{preset.label}</span>
+                      <span className="block font-semibold">{tr(preset.label)}</span>
                       <span className="block text-[10px] text-stone-400">
-                        {preset.description}
+                        {tr(preset.description)}
                       </span>
                     </span>
                   </button>
@@ -723,22 +727,22 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
                   onClick={() => {
                     resetWorkspaceLayout(activeTab);
                     setLayoutMenuOpen(false);
-                    pushToast('已恢复当前页签默认窗口布局', 'info');
+                    pushToast(tr('已恢复当前页签默认窗口布局'), 'info');
                   }}
                   className="flex w-full items-center gap-2 px-3 py-1 text-left text-stone-300 hover:bg-stone-800 hover:text-amber-200"
                 >
-                  <RotateCcw className="h-3 w-3 text-stone-400" /> 重置当前工作区布局
+                  <RotateCcw className="h-3 w-3 text-stone-400" /> {tr('重置当前工作区布局')}
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     resetAllLayouts();
                     setLayoutMenuOpen(false);
-                    pushToast('已恢复全部工作区默认窗口布局', 'info');
+                    pushToast(tr('已恢复全部工作区默认窗口布局'), 'info');
                   }}
                   className="flex w-full items-center gap-2 px-3 py-1 text-left text-stone-400 hover:bg-stone-800 hover:text-stone-100"
                 >
-                  <RotateCcw className="h-3 w-3 text-stone-500" /> 重置全部工作区布局
+                  <RotateCcw className="h-3 w-3 text-stone-500" /> {tr('重置全部工作区布局')}
                 </button>
               </div>
             )}
@@ -765,7 +769,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
                 }`}
               >
                 <Icon className="h-4 w-4" />
-                <span>{t.label}</span>
+                <span>{tr(t.label)}</span>
               </button>
             );
           })}
@@ -778,7 +782,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
               onInitialSceneLoading={(sceneName) =>
                 bootCallbacksRef.current.onBootStage?.(
                   'scene',
-                  sceneName ? `正在载入场景「${sceneName}」与资产…` : '正在载入场景与工程资产…'
+                  sceneName ? tr('正在载入场景「{sceneName}」与资产…', { sceneName }) : tr('正在载入场景与工程资产…')
                 )
               }
               onInitialSceneReady={() => {
@@ -812,14 +816,14 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
 
       {deleteProjectOpen && activeProject && (
         <DeleteLocalConfirmModal
-          title="删除当前本地 MOD 工程"
+          title={tr('删除当前本地 MOD 工程')}
           targetName={mod.meta.name}
           targetKindLabel={
             activeProject.backend === 'disk-path'
-              ? '本地磁盘工程'
+              ? tr('本地磁盘工程')
               : activeProject.backend === 'fs-handle'
-                ? '本地授权目录工程'
-                : '浏览器本地工程'
+                ? tr('本地授权目录工程')
+                : tr('浏览器本地工程')
           }
           localPath={
             activeProject.backend === 'disk-path'
@@ -827,11 +831,11 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
               : activeProject.backend === 'fs-handle'
                 ? activeProject.relativePath
                   ? `${activeProject.dirName}/${activeProject.relativePath}`
-                  : `${activeProject.dirName}（本地授权目录）`
+                  : tr('{dirName}（本地授权目录）', { dirName: activeProject.dirName })
                 : undefined
           }
           supportsDeleteLocalFiles={activeProject.backend !== 'browser-idb'}
-          nonDiskNotice="该工程仅保存在浏览器本地数据库（IndexedDB）中，删除后无法恢复。"
+          nonDiskNotice={tr('该工程仅保存在浏览器本地数据库（IndexedDB）中，删除后无法恢复。')}
           busy={deletingProject}
           onCancel={() => setDeleteProjectOpen(false)}
           onConfirm={({ deleteDiskFiles }) =>
@@ -894,10 +898,10 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
                 </div>
                 <div>
                   <h3 id="editor-exit-dialog-title" className="text-sm font-bold text-stone-100">
-                    确认退出 侠启Studio？
+                    {tr('确认退出 侠启Studio？')}
                   </h3>
                   <p className="mt-0.5 text-xs text-stone-400">
-                    退出后将返回《群侠传，启动！》首页
+                    {tr('退出后将返回《群侠传，启动！》首页')}
                   </p>
                 </div>
               </div>
@@ -913,14 +917,14 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
 
             {dirty ? (
               <div className="mt-4 rounded-xl border border-amber-500/40 bg-amber-950/35 px-3.5 py-2.5 text-xs leading-relaxed text-amber-200">
-                当前工程「<span className="font-semibold text-amber-100">{mod.meta.name}</span>
-                」存在<span className="font-bold text-amber-300">未保存的修改</span>
-                ，直接退出将丢失本次未保存内容。建议先保存工程再退出。
+                {tr('当前工程「')}<span className="font-semibold text-amber-100">{mod.meta.name}</span>
+                {tr('」存在')}<span className="font-bold text-amber-300">{tr('未保存的修改')}</span>
+                {tr('，直接退出将丢失本次未保存内容。建议先保存工程再退出。')}
               </div>
             ) : (
               <div className="mt-4 rounded-xl border border-stone-800 bg-stone-950/70 px-3.5 py-2.5 text-xs leading-relaxed text-stone-300">
-                当前工程「<span className="font-semibold text-stone-100">{mod.meta.name}</span>
-                」所有修改均已保存，确认要退出 侠启Studio 吗？
+                {tr('当前工程「')}<span className="font-semibold text-stone-100">{mod.meta.name}</span>
+                {tr('」所有修改均已保存，确认要退出 侠启Studio 吗？')}
               </div>
             )}
 
@@ -932,7 +936,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
                 onClick={() => setExitConfirmOpen(false)}
                 className="rounded-lg border border-stone-700 bg-stone-950 px-3.5 py-2 text-stone-300 hover:bg-stone-800 hover:text-stone-100 disabled:opacity-40"
               >
-                取消
+                {tr('取消')}
               </button>
               {dirty ? (
                 <>
@@ -943,7 +947,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
                     onClick={performExit}
                     className="rounded-lg border border-rose-700/60 bg-rose-950/50 px-3.5 py-2 font-medium text-rose-200 hover:bg-rose-900/60 disabled:opacity-40"
                   >
-                    不保存直接退出
+                    {tr('不保存直接退出')}
                   </button>
                   <button
                     type="button"
@@ -953,7 +957,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
                     className="flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 font-bold text-stone-950 hover:bg-amber-400 disabled:opacity-50"
                   >
                     <Save className="h-3.5 w-3.5" />
-                    {saving ? '正在保存…' : '保存并退出'}
+                    {saving ? tr('正在保存…') : tr('保存并退出')}
                   </button>
                 </>
               ) : (
@@ -963,7 +967,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
                   onClick={performExit}
                   className="flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 font-bold text-stone-950 hover:bg-amber-400"
                 >
-                  <LogOut className="h-3.5 w-3.5" /> 确认退出
+                  <LogOut className="h-3.5 w-3.5" /> {tr('确认退出')}
                 </button>
               )}
             </div>

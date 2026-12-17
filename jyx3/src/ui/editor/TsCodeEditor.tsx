@@ -2,6 +2,7 @@ import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import type * as MonacoNS from 'monaco-editor';
 import type { ModExtensionDiagnostic } from '../../core/extensions/coreHookTypes';
 import { useEditorStore } from '../../store/editorStore';
+import { t } from '../../core/i18n';
 
 export interface TsCodeEditorHandle {
   insertSnippet: (text: string) => void;
@@ -224,7 +225,7 @@ export const TsCodeEditor = React.forwardRef<TsCodeEditorHandle, TsCodeEditorPro
             : d.severity === 'warning'
               ? monaco.MarkerSeverity.Warning
               : monaco.MarkerSeverity.Info,
-        source: '侠启Studio',
+        source: t('侠启Studio'),
       }));
       monaco.editor.setModelMarkers(model, 'jyx3-mod', markers);
     }, [diagnostics, scriptKey]);
@@ -232,7 +233,7 @@ export const TsCodeEditor = React.forwardRef<TsCodeEditorHandle, TsCodeEditorPro
     if (loadErr) {
       return (
         <div className="flex h-full flex-col bg-stone-950 p-4 text-xs text-rose-300">
-          <div className="mb-2 font-semibold">Monaco TypeScript 编辑器加载失败（已切换纯文本模式）：{loadErr}</div>
+          <div className="mb-2 font-semibold">{t('Monaco TypeScript 编辑器加载失败（已切换纯文本模式）：')}{loadErr}</div>
           <textarea
             value={value}
             readOnly={readOnly}
@@ -248,7 +249,7 @@ export const TsCodeEditor = React.forwardRef<TsCodeEditorHandle, TsCodeEditorPro
         {loading && (
           <div className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-[#141210] text-xs text-stone-400">
             <span className="h-4 w-4 animate-spin rounded-full border-2 border-amber-500/30 border-t-amber-400" />
-            正在启动 VS Code (Monaco) TypeScript 语言服务…
+            {t('正在启动 VS Code (Monaco) TypeScript 语言服务…')}
           </div>
         )}
         <div ref={containerRef} className="h-full w-full" />

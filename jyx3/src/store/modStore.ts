@@ -50,6 +50,7 @@ import {
   saveStorePrefs,
 } from '../platform/storage';
 import { withBasePath } from '../platform/basePath';
+import { t as tr } from '../core/i18n';
 
 export const BUILTIN_SOURCE_ID = 'jyx3-builtin';
 export const LOCAL_CUSTOM_SOURCE_ID = 'jyx3-local-custom';
@@ -70,7 +71,7 @@ function getBuildMeta(): {
   return {
     bundledMods: [...DEFAULT_BUILD_MOD_KEYS],
     defaultSourceUrl: withBasePath('/mods/catalog.json'),
-    sourceName: '官方内置数据源',
+    sourceName: tr('官方内置数据源'),
   };
 }
 
@@ -108,7 +109,7 @@ function buildLocalEntries(
     out.push({
       ...w,
       writable: w.writable ?? true,
-      tags: w.tags?.length ? w.tags : ['本地工程', 'AI友好'],
+      tags: w.tags?.length ? w.tags : [tr('本地工程'), tr('AI友好')],
     });
   }
   for (const mod of customMods) {
@@ -120,7 +121,7 @@ function buildLocalEntries(
         projectFormat: 'storage',
         writable: true,
         category: 'community',
-        tags: mod.meta.tags?.length ? mod.meta.tags : ['本地自制', '编辑器工程'],
+        tags: mod.meta.tags?.length ? mod.meta.tags : [tr('本地自制'), tr('编辑器工程')],
       })
     );
   }
@@ -236,9 +237,9 @@ function createBuiltinInitialState(): ModSourceState {
       kind: 'builtin',
       enabled: true,
       url: buildMeta.defaultSourceUrl,
-      description: `随包构建包含: ${buildMeta.bundledMods
+      description: tr('随包构建包含: {val}', { val: buildMeta.bundledMods
         .map((k) => BUILTIN_MOD_DESCRIPTORS[k]?.name ?? k)
-        .join('、')}`,
+        .join('、') }),
       addedAt: '2026-12-16T00:00:00.000Z',
     },
     status: 'idle',
@@ -253,10 +254,10 @@ function createLocalSourceState(
   return {
     config: {
       id: LOCAL_CUSTOM_SOURCE_ID,
-      name: '本地工程工作区',
+      name: tr('本地工程工作区'),
       kind: 'local',
       enabled: true,
-      description: '本地创建的 AI 友好分片 MOD 工程与导入工程',
+      description: tr('本地创建的 AI 友好分片 MOD 工程与导入工程'),
       addedAt: '2026-12-16T00:00:00.000Z',
     },
     status: 'ready',
@@ -270,12 +271,12 @@ function createSteamWorkshopInitialState(): ModSourceState {
   return {
     config: {
       id: STEAM_WORKSHOP_SOURCE_ID,
-      name: 'Steam 创意工坊',
+      name: tr('Steam 创意工坊'),
       kind: 'steam-workshop',
       enabled: true,
       readOnly: true,
       localPath: customDir,
-      description: '连接 Steam 创意工坊（AppID 2098790），自动整合已订阅、本地已安装与热门工坊作品',
+      description: tr('连接 Steam 创意工坊（AppID 2098790），自动整合已订阅、本地已安装与热门工坊作品'),
       addedAt: '2026-12-17T00:00:00.000Z',
     },
     status: 'idle',
@@ -477,7 +478,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
               ? {
                   ...st,
                   status: 'error',
-                  error: `JSON 解析失败: ${(err as Error).message}`,
+                  error: tr('JSON 解析失败: {message}', { message: (err as Error).message }),
                 }
               : st
           ),
@@ -535,7 +536,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
         ),
       }));
     } catch (err) {
-      const msg = (err as Error).message || '拉取失败';
+      const msg = (err as Error).message || tr('拉取失败');
       set((s) => ({
         sources: s.sources.map((st) => {
           if (st.config.id !== sourceId) return st;
@@ -647,7 +648,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
         };
       });
     } catch (err) {
-      const msg = (err as Error).message || '同步 Steam 创意工坊失败';
+      const msg = (err as Error).message || tr('同步 Steam 创意工坊失败');
       set((s) => ({
         sources: s.sources.map((st) =>
           st.config.id === STEAM_WORKSHOP_SOURCE_ID
@@ -732,7 +733,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
 
   previewRemoteSource: async (url) => {
     const cleanUrl = url.trim();
-    if (!cleanUrl) return { ok: false, error: '请输入数据源 URL 地址' };
+    if (!cleanUrl) return { ok: false, error: tr('请输入数据源 URL 地址') };
     try {
       const parsedUrl = new URL(
         cleanUrl,
@@ -740,7 +741,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
       );
       const resp = await fetch(parsedUrl.href, { cache: 'no-cache' });
       if (!resp.ok) {
-        return { ok: false, error: `请求失败: HTTP ${resp.status}` };
+        return { ok: false, error: tr('请求失败: HTTP {status}', { status: resp.status }) };
       }
       const json = (await resp.json()) as unknown;
       const res = parseModSourcePayload(json, parsedUrl.href);
@@ -755,7 +756,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     } catch (err) {
       return {
         ok: false,
-        error: `无法读取远程源（请检查地址及 CORS 设置）: ${(err as Error).message}`,
+        error: tr('无法读取远程源（请检查地址及 CORS 设置）: {message}', { message: (err as Error).message }),
       };
     }
   },
@@ -773,14 +774,14 @@ export const useModStore = create<ModStoreState>((set, get) => ({
         modsPreview: res.catalog.mods,
       };
     } catch (err) {
-      return { ok: false, error: `JSON 语法错误: ${(err as Error).message}` };
+      return { ok: false, error: tr('JSON 语法错误: {message}', { message: (err as Error).message }) };
     }
   },
 
   previewLocalDirSource: async ({ localPath, fsHandleKey, requestPermission }) => {
     const tempCfg: ModSourceConfig = {
       id: 'preview',
-      name: '本地目录',
+      name: tr('本地目录'),
       kind: 'local-dir',
       enabled: true,
       localPath: localPath?.trim() || undefined,
@@ -789,7 +790,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     };
     const scan = await scanLocalDirectorySource(tempCfg, { requestPermission });
     if (!scan.ok) {
-      return { ok: false, error: scan.error || '无法读取本地目录' };
+      return { ok: false, error: scan.error || tr('无法读取本地目录') };
     }
     return {
       ok: true,
@@ -802,14 +803,14 @@ export const useModStore = create<ModStoreState>((set, get) => ({
 
   addRemoteSource: async ({ name, url, description }) => {
     const cleanUrl = url.trim();
-    if (!cleanUrl) return { ok: false, error: '请输入有效 URL' };
+    if (!cleanUrl) return { ok: false, error: tr('请输入有效 URL') };
     const prev = await get().previewRemoteSource(cleanUrl);
     if (!prev.ok) return { ok: false, error: prev.error };
 
     const id = `src_remote_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const cfg: ModSourceConfig = {
       id,
-      name: name?.trim() || prev.sourceName || '远程 MOD 数据源',
+      name: name?.trim() || prev.sourceName || tr('远程 MOD 数据源'),
       kind: 'remote',
       enabled: true,
       url: cleanUrl,
@@ -836,7 +837,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     const id = `src_json_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const cfg: ModSourceConfig = {
       id,
-      name: name?.trim() || prev.sourceName || '自定义 JSON 源',
+      name: name?.trim() || prev.sourceName || tr('自定义 JSON 源'),
       kind: 'inline-json',
       enabled: true,
       rawJson,
@@ -860,7 +861,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
   addLocalDirSource: async ({ name, localPath, fsHandleKey, description }) => {
     const cleanPath = localPath?.trim() || undefined;
     if (!cleanPath && !fsHandleKey) {
-      return { ok: false, error: '请指定本地目录路径或授权本地文件夹' };
+      return { ok: false, error: tr('请指定本地目录路径或授权本地文件夹') };
     }
     if (cleanPath) {
       unhideLocalProjectPath(cleanPath);
@@ -875,7 +876,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     const id = `src_local_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const cfg: ModSourceConfig = {
       id,
-      name: name?.trim() || prev.sourceName || '本地 MOD 目录源',
+      name: name?.trim() || prev.sourceName || tr('本地 MOD 目录源'),
       kind: 'local-dir',
       enabled: true,
       localPath: cleanPath,
@@ -919,7 +920,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
   authorizeAndRefreshLocalDirSource: async (sourceId) => {
     const target = get().sources.find((s) => s.config.id === sourceId);
     if (!target || target.config.kind !== 'local-dir') {
-      return { ok: false, error: '数据源不是本地目录源' };
+      return { ok: false, error: tr('数据源不是本地目录源') };
     }
     let nextConfig: ModSourceConfig = target.config;
     let configChanged = false;
@@ -940,7 +941,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
       // Handle missing/expired in IndexedDB -> open directory picker so user can actually re-bind the folder!
       const picked = await pickLocalSourceDirectory();
       if (!picked.ok || (!picked.handleKey && !picked.localPath)) {
-        return { ok: false, error: picked.error || scan.error || '重新授权已取消' };
+        return { ok: false, error: picked.error || scan.error || tr('重新授权已取消') };
       }
       if (target.config.fsHandleKey && target.config.fsHandleKey !== picked.handleKey) {
         void deleteDirectoryHandle(target.config.fsHandleKey);
@@ -948,17 +949,17 @@ export const useModStore = create<ModStoreState>((set, get) => ({
       nextConfig = picked.localPath
         ? {
             ...target.config,
-            name: target.config.name || picked.name || '本地目录',
+            name: target.config.name || picked.name || tr('本地目录'),
             localPath: picked.localPath,
             fsHandleKey: undefined,
             description: picked.localPath,
           }
         : {
             ...target.config,
-            name: target.config.name || picked.name || '本地目录',
+            name: target.config.name || picked.name || tr('本地目录'),
             localPath: undefined,
             fsHandleKey: picked.handleKey,
-            description: `本地授权目录: ${picked.name || target.config.name}`,
+            description: tr('本地授权目录: {name}', { name: picked.name || target.config.name }),
           };
       configChanged = true;
       scan = await scanLocalDirectorySource(nextConfig, { requestPermission: true });
@@ -1019,12 +1020,12 @@ export const useModStore = create<ModStoreState>((set, get) => ({
 
   updateSourceMeta: async (sourceId, patch) => {
     const target = get().sources.find((s) => s.config.id === sourceId);
-    if (!target) return { ok: false, error: '数据源不存在' };
+    if (!target) return { ok: false, error: tr('数据源不存在') };
 
     let parsedInlineMods: ModCatalogEntry[] | undefined;
     if (patch.rawJson !== undefined && target.config.kind === 'inline-json') {
       const trimmedJson = patch.rawJson.trim();
-      if (!trimmedJson) return { ok: false, error: 'JSON 内容不能为空' };
+      if (!trimmedJson) return { ok: false, error: tr('JSON 内容不能为空') };
       try {
         const parsed = parseModSourcePayload(
           JSON.parse(trimmedJson) as unknown,
@@ -1034,13 +1035,13 @@ export const useModStore = create<ModStoreState>((set, get) => ({
         if (!parsed.ok) return { ok: false, error: parsed.error };
         parsedInlineMods = parsed.catalog.mods;
       } catch {
-        return { ok: false, error: 'JSON 解析失败，请检查语法' };
+        return { ok: false, error: tr('JSON 解析失败，请检查语法') };
       }
     }
 
     if (patch.url !== undefined && target.config.kind === 'remote') {
       const cleanUrl = patch.url.trim();
-      if (!cleanUrl) return { ok: false, error: '请输入有效 URL' };
+      if (!cleanUrl) return { ok: false, error: tr('请输入有效 URL') };
     }
 
     set((s) => {
@@ -1108,7 +1109,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
           ? ((parsed as { sources: unknown[] }).sources)
           : null;
       if (!list) {
-        return { ok: false, added: 0, error: '订阅表 JSON 格式无效，需包含 sources 数组' };
+        return { ok: false, added: 0, error: tr('订阅表 JSON 格式无效，需包含 sources 数组') };
       }
 
       const existingUrls = new Set(
@@ -1129,7 +1130,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
             next.push({
               config: {
                 id,
-                name: rec.name || '导入的远程数据源',
+                name: rec.name || tr('导入的远程数据源'),
                 kind: 'remote',
                 enabled: rec.enabled !== false,
                 url: rec.url,
@@ -1149,7 +1150,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
               next.push({
                 config: {
                   id,
-                  name: rec.name || prev.sourceName || '导入的 JSON 数据源',
+                  name: rec.name || prev.sourceName || tr('导入的 JSON 数据源'),
                   kind: 'inline-json',
                   enabled: rec.enabled !== false,
                   rawJson: rec.rawJson,
@@ -1175,7 +1176,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
             next.push({
               config: {
                 id,
-                name: rec.name || '导入的本地目录源',
+                name: rec.name || tr('导入的本地目录源'),
                 kind: 'local-dir',
                 enabled: rec.enabled !== false,
                 localPath: rec.localPath,
@@ -1197,7 +1198,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
       await Promise.all(toRefresh.map((id) => get().refreshSource(id)));
       return { ok: true, added };
     } catch (err) {
-      return { ok: false, added: 0, error: `解析失败: ${(err as Error).message}` };
+      return { ok: false, added: 0, error: tr('解析失败: {message}', { message: (err as Error).message }) };
     }
   },
 
@@ -1238,11 +1239,11 @@ export const useModStore = create<ModStoreState>((set, get) => ({
       }
       if (item.entry.steamWorkshop?.compatibility === 'legacy-jyx2') {
         throw new Error(
-          `【${item.entry.name}】为初代 Unity 版工坊模组，暂不支持在《群侠传，启动！》中直接运行`
+          tr('【{name}】为初代 Unity 版工坊模组，暂不支持在《群侠传，启动！》中直接运行', { name: item.entry.name })
         );
       }
       throw new Error(
-        `【${item.entry.name}】尚未在本地完成下载安装，请先在 Steam 订阅并等待下载完成`
+        tr('【{name}】尚未在本地完成下载安装，请先在 Steam 订阅并等待下载完成', { name: item.entry.name })
       );
     }
     if (
@@ -1263,16 +1264,16 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     if (cached) return cached;
 
     if (!item.entry.packageUrl) {
-      throw new Error(`MOD【${item.entry.name}】缺少 packageUrl 或内嵌数据包`);
+      throw new Error(tr('MOD【{name}】缺少 packageUrl 或内嵌数据包', { name: item.entry.name }));
     }
     const resp = await fetch(withBasePath(item.entry.packageUrl));
     if (!resp.ok) {
-      throw new Error(`下载 MOD 包失败: HTTP ${resp.status}`);
+      throw new Error(tr('下载 MOD 包失败: HTTP {status}', { status: resp.status }));
     }
     const rawPkg = (await resp.json()) as ModPackage;
     const report = validateMod(rawPkg);
     if (!report.valid) {
-      throw new Error(`MOD 校验失败: ${report.errors[0]?.message ?? '格式无效'}`);
+      throw new Error(tr('MOD 校验失败: {message}', { message: report.errors[0]?.message ?? tr('格式无效') }));
     }
     const rewritten = rewriteModAssetUrls(rawPkg, item.entry.assetBaseUrl);
     resolvedPkgCache.set(cacheKey, rewritten);

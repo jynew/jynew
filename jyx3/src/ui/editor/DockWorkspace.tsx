@@ -20,6 +20,8 @@ import {
   type DockTabsNode,
 } from '../../core/editor/dockLayout';
 import { useDockLayoutStore } from '../../store/dockLayoutStore';
+import { t } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 export interface DockPanelSpec {
   id: string;
@@ -69,6 +71,7 @@ const PanelSlotHost: React.FC<{
   panelId: string;
   getHostElement: (panelId: string) => HTMLDivElement;
 }> = ({ panelId, getHostElement }) => {
+  useLocale();
   const slotRef = useRef<HTMLDivElement | null>(null);
 
   useLayoutEffect(() => {
@@ -93,6 +96,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
   panels,
   defaultLayout,
 }) => {
+  useLocale();
   const storedRaw = useDockLayoutStore((s) => s.layouts[workspaceId]);
   const setLayout = useDockLayoutStore((s) => s.setLayout);
   const updateLayout = useDockLayoutStore((s) => s.updateLayout);
@@ -306,7 +310,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
                       );
                     }
                   }}
-                  title="拖拽此标签可停靠到任意窗口的上/下/左/右或合并为标签页"
+                  title={t('拖拽此标签可停靠到任意窗口的上/下/左/右或合并为标签页')}
                   className={`group flex shrink-0 cursor-grab items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition active:cursor-grabbing ${
                     isActive
                       ? 'border border-amber-500/40 bg-stone-800 font-semibold text-amber-200'
@@ -330,7 +334,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
                   setMaximizedPanelId(null);
                   resetWorkspaceLayout(workspaceId);
                 }}
-                title="恢复当前工作区默认布局"
+                title={t('恢复当前工作区默认布局')}
                 className="rounded p-1 text-stone-500 transition hover:bg-stone-800 hover:text-amber-300"
               >
                 <RotateCcw className="h-3 w-3" />
@@ -341,7 +345,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
               onClick={() =>
                 setMaximizedPanelId((cur) => (cur === activeId ? null : activeId))
               }
-              title={maximizedPanelId === activeId ? '还原窗口大小' : '最大化此窗口'}
+              title={maximizedPanelId === activeId ? t('还原窗口大小') : t('最大化此窗口')}
               className="rounded p-1 text-stone-400 transition hover:bg-stone-800 hover:text-stone-100"
             >
               {maximizedPanelId === activeId ? (
@@ -364,7 +368,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
               style={DROP_ZONE_STYLE[dragState.targetZone]}
             >
               <span className="rounded-md bg-stone-950/90 px-2.5 py-1 text-xs font-bold text-sky-200 shadow">
-                {DROP_ZONE_LABELS[dragState.targetZone]}
+                {t(DROP_ZONE_LABELS[dragState.targetZone])}
               </span>
             </div>
           </div>
@@ -402,7 +406,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
               {activeMaximizedSpec.icon}
               <span>{activeMaximizedSpec.title}</span>
               <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
-                已最大化
+                {t('已最大化')}
               </span>
             </div>
             <button
@@ -410,7 +414,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
               onClick={() => setMaximizedPanelId(null)}
               className="flex items-center gap-1 rounded border border-stone-700 bg-stone-950 px-2 py-0.5 text-[11px] text-stone-200 hover:border-amber-500"
             >
-              <Minimize2 className="h-3 w-3" /> 还原布局
+              <Minimize2 className="h-3 w-3" /> {t('还原布局')}
             </button>
           </div>
           <PanelSlotHost panelId={activeMaximizedSpec.id} getHostElement={getHostElement} />
@@ -432,7 +436,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
           <span>{dragState.panelTitle}</span>
           {dragState.targetZone && (
             <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] text-sky-300">
-              {DROP_ZONE_LABELS[dragState.targetZone]}
+              {t(DROP_ZONE_LABELS[dragState.targetZone])}
             </span>
           )}
         </div>
@@ -452,6 +456,7 @@ const DockSplitContainer: React.FC<{
   ) => void;
   onDoubleClickDivider: (splitId: string, dividerIndex: number) => void;
 }> = ({ node, renderNode, onStartResize, onDoubleClickDivider }) => {
+  useLocale();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const isHoriz = node.direction === 'horizontal';
 
@@ -485,7 +490,7 @@ const DockSplitContainer: React.FC<{
                 data-dock-divider={`${node.id}:${idx}`}
                 onPointerDown={(e) => onStartResize(e, node, idx, containerRef.current)}
                 onDoubleClick={() => onDoubleClickDivider(node.id, idx)}
-                title="拖拽调整窗口大小（双击均分）"
+                title={t('拖拽调整窗口大小（双击均分）')}
                 className={`group relative z-20 shrink-0 select-none bg-stone-800/90 transition-colors hover:bg-amber-400/90 active:bg-amber-400 ${
                   isHoriz
                     ? 'w-[5px] cursor-col-resize'

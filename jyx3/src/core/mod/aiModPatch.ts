@@ -23,6 +23,7 @@ import {
 } from '../schema/modSchema';
 import { buildAiContextSnapshot } from './modProjectFormat';
 import { validateMod, type ModValidationResult } from './validateMod';
+import { t as tr } from '../i18n';
 
 export const AiScenePatchSchema = z.object({
   name: z.string().min(1).optional(),
@@ -238,7 +239,7 @@ export function extractJsonPayload(
 ): { ok: true; data: unknown } | { ok: false; error: string } {
   const trimmed = rawText.trim();
   if (!trimmed) {
-    return { ok: false, error: '输入内容为空' };
+    return { ok: false, error: tr('输入内容为空') };
   }
 
   // 1. Try direct JSON parse first
@@ -268,12 +269,12 @@ export function extractJsonPayload(
     } catch (err) {
       return {
         ok: false,
-        error: `JSON 解析失败: ${(err as Error).message}`,
+        error: tr('JSON 解析失败: {message}', { message: (err as Error).message }),
       };
     }
   }
 
-  return { ok: false, error: '未在内容中找到有效的 JSON 对象' };
+  return { ok: false, error: tr('未在内容中找到有效的 JSON 对象') };
 }
 
 function upsertById<T extends { id: string }>(list: T[], item: T): 'updated' | 'inserted' {
@@ -306,7 +307,7 @@ export function applyAiModPatch(
       const iss = patchRes.error.issues[0];
       return {
         ok: false,
-        error: `AI 补丁格式校验失败 (${iss?.path.join('.') || 'root'}: ${iss?.message ?? '格式错误'})`,
+        error: tr('AI 补丁格式校验失败 ({val}: {message})', { val: iss?.path.join('.') || 'root', message: iss?.message ?? tr('格式错误') }),
       };
     }
     operations = patchRes.data.operations;
@@ -323,7 +324,7 @@ export function applyAiModPatch(
         ok: true,
         mod: nextMod,
         operationsApplied: 1,
-        summary: [`替换整个 MOD 工程为【${nextMod.meta.name}】(${nextMod.scenes.length} 场景)`],
+        summary: [tr('替换整个 MOD 工程为【{name}】({scenesCount} 场景)', { name: nextMod.meta.name, scenesCount: nextMod.scenes.length })],
         validation,
         touchedSceneId: nextMod.scenes[0]?.id,
         touchedEventId: nextMod.events[0]?.id,
@@ -362,7 +363,7 @@ export function applyAiModPatch(
         const iss = !patchAttempt.success ? patchAttempt.error.issues[0] : undefined;
         return {
           ok: false,
-          error: `无法识别的 JSON 结构 (${iss?.path.join('.') || 'root'}: ${iss?.message ?? '需为 AiModPatch / SceneDef / EventGraph / ModPackage'})`,
+          error: tr('无法识别的 JSON 结构 ({val}: {message})', { val: iss?.path.join('.') || 'root', message: iss?.message ?? tr('需为 AiModPatch / SceneDef / EventGraph / ModPackage') }),
         };
       }
     }
@@ -372,7 +373,7 @@ export function applyAiModPatch(
     switch (op.op) {
       case 'updateMeta': {
         draft.meta = { ...draft.meta, ...op.meta };
-        summary.push(`更新 MOD 元信息「${draft.meta.name}」`);
+        summary.push(tr('更新 MOD 元信息「{name}」', { name: draft.meta.name }));
         break;
       }
       case 'updateStartConfig': {
@@ -381,134 +382,134 @@ export function applyAiModPatch(
         if (op.startingSilver !== undefined) draft.startingSilver = op.startingSilver;
         if (op.startingPartyIds !== undefined) draft.startingPartyIds = op.startingPartyIds;
         if (op.startingItems !== undefined) draft.startingItems = op.startingItems;
-        summary.push('更新初始出生场景 / 队伍 / 银两配置');
+        summary.push(tr('更新初始出生场景 / 队伍 / 银两配置'));
         break;
       }
       case 'upsertScene': {
         const action = upsertById(draft.scenes, op.scene);
         touchedSceneId = op.scene.id;
-        summary.push(`${action === 'inserted' ? '新增' : '更新'}场景「${op.scene.name}」(${op.scene.id})`);
+        summary.push(tr('{val}场景「{name}」({id})', { val: action === 'inserted' ? tr('新增') : tr('更新'), name: op.scene.name, id: op.scene.id }));
         break;
       }
       case 'patchScene': {
         const sc = draft.scenes.find((s) => s.id === op.sceneId);
         if (!sc) {
-          return { ok: false, error: `patchScene 失败：找不到场景 "${op.sceneId}"` };
+          return { ok: false, error: tr('patchScene 失败：找不到场景 "{sceneId}"', { sceneId: op.sceneId }) };
         }
         Object.assign(sc, op.patch);
         touchedSceneId = sc.id;
-        summary.push(`调整场景「${sc.name}」(${sc.id}) 属性`);
+        summary.push(tr('调整场景「{name}」({id}) 属性', { name: sc.name, id: sc.id }));
         break;
       }
       case 'deleteScene': {
         if (draft.scenes.length <= 1) {
-          return { ok: false, error: 'deleteScene 失败：至少保留 1 个场景' };
+          return { ok: false, error: tr('deleteScene 失败：至少保留 1 个场景') };
         }
         const before = draft.scenes.length;
         draft.scenes = draft.scenes.filter((s) => s.id !== op.sceneId);
         if (draft.scenes.length === before) {
-          return { ok: false, error: `deleteScene 失败：找不到场景 "${op.sceneId}"` };
+          return { ok: false, error: tr('deleteScene 失败：找不到场景 "{sceneId}"', { sceneId: op.sceneId }) };
         }
         if (draft.startSceneId === op.sceneId) {
           draft.startSceneId = draft.scenes[0].id;
         }
-        summary.push(`删除场景 ${op.sceneId}`);
+        summary.push(tr('删除场景 {sceneId}', { sceneId: op.sceneId }));
         break;
       }
       case 'upsertProp': {
         const sc = draft.scenes.find((s) => s.id === op.sceneId);
-        if (!sc) return { ok: false, error: `upsertProp 失败：找不到场景 "${op.sceneId}"` };
+        if (!sc) return { ok: false, error: tr('upsertProp 失败：找不到场景 "{sceneId}"', { sceneId: op.sceneId }) };
         const action = upsertById(sc.props, op.prop);
         touchedSceneId = sc.id;
         summary.push(
-          `场景[${sc.id}] ${action === 'inserted' ? '放置' : '更新'}摆件「${op.prop.name}」(${op.prop.kind}) @ (${op.prop.position.x}, ${op.prop.position.y}, ${op.prop.position.z})`
+          tr('场景[{id}] {val}摆件「{name}」({kind}) @ ({x}, {y}, {z})', { id: sc.id, val: action === 'inserted' ? tr('放置') : tr('更新'), name: op.prop.name, kind: op.prop.kind, x: op.prop.position.x, y: op.prop.position.y, z: op.prop.position.z })
         );
         break;
       }
       case 'deleteProp': {
         const sc = draft.scenes.find((s) => s.id === op.sceneId);
-        if (!sc) return { ok: false, error: `deleteProp 失败：找不到场景 "${op.sceneId}"` };
+        if (!sc) return { ok: false, error: tr('deleteProp 失败：找不到场景 "{sceneId}"', { sceneId: op.sceneId }) };
         sc.props = sc.props.filter((p) => p.id !== op.propId);
         touchedSceneId = sc.id;
-        summary.push(`场景[${sc.id}] 移除摆件 ${op.propId}`);
+        summary.push(tr('场景[{id}] 移除摆件 {propId}', { id: sc.id, propId: op.propId }));
         break;
       }
       case 'upsertNpc': {
         const sc = draft.scenes.find((s) => s.id === op.sceneId);
-        if (!sc) return { ok: false, error: `upsertNpc 失败：找不到场景 "${op.sceneId}"` };
+        if (!sc) return { ok: false, error: tr('upsertNpc 失败：找不到场景 "{sceneId}"', { sceneId: op.sceneId }) };
         const action = upsertById(sc.npcs, op.npc);
         touchedSceneId = sc.id;
         summary.push(
-          `场景[${sc.id}] ${action === 'inserted' ? '放置' : '更新'} NPC「${op.npc.displayName || op.npc.characterId}」@ (${op.npc.position.x}, ${op.npc.position.y}, ${op.npc.position.z})`
+          tr('场景[{id}] {val} NPC「{characterId}」@ ({x}, {y}, {z})', { id: sc.id, val: action === 'inserted' ? tr('放置') : tr('更新'), characterId: op.npc.displayName || op.npc.characterId, x: op.npc.position.x, y: op.npc.position.y, z: op.npc.position.z })
         );
         break;
       }
       case 'deleteNpc': {
         const sc = draft.scenes.find((s) => s.id === op.sceneId);
-        if (!sc) return { ok: false, error: `deleteNpc 失败：找不到场景 "${op.sceneId}"` };
+        if (!sc) return { ok: false, error: tr('deleteNpc 失败：找不到场景 "{sceneId}"', { sceneId: op.sceneId }) };
         sc.npcs = sc.npcs.filter((n) => n.id !== op.npcId);
         touchedSceneId = sc.id;
-        summary.push(`场景[${sc.id}] 移除 NPC ${op.npcId}`);
+        summary.push(tr('场景[{id}] 移除 NPC {npcId}', { id: sc.id, npcId: op.npcId }));
         break;
       }
       case 'upsertChest': {
         const sc = draft.scenes.find((s) => s.id === op.sceneId);
-        if (!sc) return { ok: false, error: `upsertChest 失败：找不到场景 "${op.sceneId}"` };
+        if (!sc) return { ok: false, error: tr('upsertChest 失败：找不到场景 "{sceneId}"', { sceneId: op.sceneId }) };
         const action = upsertById(sc.chests, op.chest);
         touchedSceneId = sc.id;
         summary.push(
-          `场景[${sc.id}] ${action === 'inserted' ? '放置' : '更新'}宝箱「${op.chest.name}」(${op.chest.position.x}, ${op.chest.position.y}, ${op.chest.position.z})`
+          tr('场景[{id}] {val}宝箱「{name}」({x}, {y}, {z})', { id: sc.id, val: action === 'inserted' ? tr('放置') : tr('更新'), name: op.chest.name, x: op.chest.position.x, y: op.chest.position.y, z: op.chest.position.z })
         );
         break;
       }
       case 'deleteChest': {
         const sc = draft.scenes.find((s) => s.id === op.sceneId);
-        if (!sc) return { ok: false, error: `deleteChest 失败：找不到场景 "${op.sceneId}"` };
+        if (!sc) return { ok: false, error: tr('deleteChest 失败：找不到场景 "{sceneId}"', { sceneId: op.sceneId }) };
         sc.chests = sc.chests.filter((c) => c.id !== op.chestId);
         touchedSceneId = sc.id;
-        summary.push(`场景[${sc.id}] 移除宝箱 ${op.chestId}`);
+        summary.push(tr('场景[{id}] 移除宝箱 {chestId}', { id: sc.id, chestId: op.chestId }));
         break;
       }
       case 'upsertPortal': {
         const sc = draft.scenes.find((s) => s.id === op.sceneId);
-        if (!sc) return { ok: false, error: `upsertPortal 失败：找不到场景 "${op.sceneId}"` };
+        if (!sc) return { ok: false, error: tr('upsertPortal 失败：找不到场景 "{sceneId}"', { sceneId: op.sceneId }) };
         const action = upsertById(sc.portals, op.portal);
         touchedSceneId = sc.id;
         summary.push(
-          `场景[${sc.id}] ${action === 'inserted' ? '放置' : '更新'}传送点「${op.portal.label}」-> ${op.portal.targetSceneId}`
+          tr('场景[{id}] {val}传送点「{label}」-> {targetSceneId}', { id: sc.id, val: action === 'inserted' ? tr('放置') : tr('更新'), label: op.portal.label, targetSceneId: op.portal.targetSceneId })
         );
         break;
       }
       case 'deletePortal': {
         const sc = draft.scenes.find((s) => s.id === op.sceneId);
-        if (!sc) return { ok: false, error: `deletePortal 失败：找不到场景 "${op.sceneId}"` };
+        if (!sc) return { ok: false, error: tr('deletePortal 失败：找不到场景 "{sceneId}"', { sceneId: op.sceneId }) };
         sc.portals = sc.portals.filter((p) => p.id !== op.portalId);
         touchedSceneId = sc.id;
-        summary.push(`场景[${sc.id}] 移除传送点 ${op.portalId}`);
+        summary.push(tr('场景[{id}] 移除传送点 {portalId}', { id: sc.id, portalId: op.portalId }));
         break;
       }
       case 'upsertTrigger': {
         const sc = draft.scenes.find((s) => s.id === op.sceneId);
-        if (!sc) return { ok: false, error: `upsertTrigger 失败：找不到场景 "${op.sceneId}"` };
+        if (!sc) return { ok: false, error: tr('upsertTrigger 失败：找不到场景 "{sceneId}"', { sceneId: op.sceneId }) };
         const action = upsertById(sc.triggers, op.trigger);
         touchedSceneId = sc.id;
         summary.push(
-          `场景[${sc.id}] ${action === 'inserted' ? '放置' : '更新'}触发器「${op.trigger.name}」(${op.trigger.eventId})`
+          tr('场景[{id}] {val}触发器「{name}」({eventId})', { id: sc.id, val: action === 'inserted' ? tr('放置') : tr('更新'), name: op.trigger.name, eventId: op.trigger.eventId })
         );
         break;
       }
       case 'deleteTrigger': {
         const sc = draft.scenes.find((s) => s.id === op.sceneId);
-        if (!sc) return { ok: false, error: `deleteTrigger 失败：找不到场景 "${op.sceneId}"` };
+        if (!sc) return { ok: false, error: tr('deleteTrigger 失败：找不到场景 "{sceneId}"', { sceneId: op.sceneId }) };
         sc.triggers = sc.triggers.filter((t) => t.id !== op.triggerId);
         touchedSceneId = sc.id;
-        summary.push(`场景[${sc.id}] 移除触发器 ${op.triggerId}`);
+        summary.push(tr('场景[{id}] 移除触发器 {triggerId}', { id: sc.id, triggerId: op.triggerId }));
         break;
       }
       case 'setBattleGridCells': {
         const sc = draft.scenes.find((s) => s.id === op.sceneId);
         if (!sc) {
-          return { ok: false, error: `setBattleGridCells 失败：找不到场景 "${op.sceneId}"` };
+          return { ok: false, error: tr('setBattleGridCells 失败：找不到场景 "{sceneId}"', { sceneId: op.sceneId }) };
         }
         if (op.gridConfig) {
           sc.battleGrid = { ...sc.battleGrid, ...op.gridConfig };
@@ -520,80 +521,80 @@ export function applyAiModPatch(
         }
         sc.battleGrid.cells = nextCells;
         touchedSceneId = sc.id;
-        summary.push(`场景[${sc.id}] 更新战棋格网 (${Object.keys(op.cells).length} 格)`);
+        summary.push(tr('场景[{id}] 更新战棋格网 ({count} 格)', { id: sc.id, count: Object.keys(op.cells).length }));
         break;
       }
       case 'upsertCharacter': {
         const action = upsertById(draft.characters, op.character);
-        summary.push(`${action === 'inserted' ? '新增' : '更新'}角色「${op.character.name}」(${op.character.id})`);
+        summary.push(tr('{val}角色「{name}」({id})', { val: action === 'inserted' ? tr('新增') : tr('更新'), name: op.character.name, id: op.character.id }));
         break;
       }
       case 'deleteCharacter': {
         if (draft.characters.length <= 1) {
-          return { ok: false, error: 'deleteCharacter 失败：至少保留 1 名角色' };
+          return { ok: false, error: tr('deleteCharacter 失败：至少保留 1 名角色') };
         }
         draft.characters = draft.characters.filter((c) => c.id !== op.characterId);
-        summary.push(`删除角色 ${op.characterId}`);
+        summary.push(tr('删除角色 {characterId}', { characterId: op.characterId }));
         break;
       }
       case 'upsertSkill': {
         const action = upsertById(draft.skills, op.skill);
-        summary.push(`${action === 'inserted' ? '新增' : '更新'}武学「${op.skill.name}」(${op.skill.id})`);
+        summary.push(tr('{val}武学「{name}」({id})', { val: action === 'inserted' ? tr('新增') : tr('更新'), name: op.skill.name, id: op.skill.id }));
         break;
       }
       case 'deleteSkill': {
         if (draft.skills.length <= 1) {
-          return { ok: false, error: 'deleteSkill 失败：至少保留 1 门武学' };
+          return { ok: false, error: tr('deleteSkill 失败：至少保留 1 门武学') };
         }
         draft.skills = draft.skills.filter((s) => s.id !== op.skillId);
-        summary.push(`删除武学 ${op.skillId}`);
+        summary.push(tr('删除武学 {skillId}', { skillId: op.skillId }));
         break;
       }
       case 'upsertItem': {
         const action = upsertById(draft.items, op.item);
-        summary.push(`${action === 'inserted' ? '新增' : '更新'}物品「${op.item.name}」(${op.item.id})`);
+        summary.push(tr('{val}物品「{name}」({id})', { val: action === 'inserted' ? tr('新增') : tr('更新'), name: op.item.name, id: op.item.id }));
         break;
       }
       case 'deleteItem': {
         draft.items = draft.items.filter((i) => i.id !== op.itemId);
-        summary.push(`删除物品 ${op.itemId}`);
+        summary.push(tr('删除物品 {itemId}', { itemId: op.itemId }));
         break;
       }
       case 'upsertBattle': {
         const action = upsertById(draft.battles, op.battle);
-        summary.push(`${action === 'inserted' ? '新增' : '更新'}战斗「${op.battle.name}」(${op.battle.id})`);
+        summary.push(tr('{val}战斗「{name}」({id})', { val: action === 'inserted' ? tr('新增') : tr('更新'), name: op.battle.name, id: op.battle.id }));
         break;
       }
       case 'deleteBattle': {
         draft.battles = draft.battles.filter((b) => b.id !== op.battleId);
-        summary.push(`删除战斗 ${op.battleId}`);
+        summary.push(tr('删除战斗 {battleId}', { battleId: op.battleId }));
         break;
       }
       case 'upsertShop': {
         const action = upsertById(draft.shops, op.shop);
-        summary.push(`${action === 'inserted' ? '新增' : '更新'}商店「${op.shop.name}」(${op.shop.id})`);
+        summary.push(tr('{val}商店「{name}」({id})', { val: action === 'inserted' ? tr('新增') : tr('更新'), name: op.shop.name, id: op.shop.id }));
         break;
       }
       case 'deleteShop': {
         draft.shops = draft.shops.filter((s) => s.id !== op.shopId);
-        summary.push(`删除商店 ${op.shopId}`);
+        summary.push(tr('删除商店 {shopId}', { shopId: op.shopId }));
         break;
       }
       case 'upsertEvent': {
         const action = upsertById(draft.events, op.event);
         touchedEventId = op.event.id;
-        summary.push(`${action === 'inserted' ? '新增' : '更新'}剧情事件「${op.event.name}」(${op.event.id})`);
+        summary.push(tr('{val}剧情事件「{name}」({id})', { val: action === 'inserted' ? tr('新增') : tr('更新'), name: op.event.name, id: op.event.id }));
         break;
       }
       case 'deleteEvent': {
         draft.events = draft.events.filter((e) => e.id !== op.eventId);
-        summary.push(`删除剧情事件 ${op.eventId}`);
+        summary.push(tr('删除剧情事件 {eventId}', { eventId: op.eventId }));
         break;
       }
       case 'setScript':
       case 'setLuaScript': {
         draft.scripts = { ...(draft.scripts ?? {}), [op.key]: op.code };
-        summary.push(`写入 TS 脚本 ${op.key}`);
+        summary.push(tr('写入 TS 脚本 {key}', { key: op.key }));
         break;
       }
       case 'deleteScript':
@@ -603,7 +604,7 @@ export function applyAiModPatch(
           delete next[op.key];
           draft.scripts = next;
         }
-        summary.push(`删除 TS 脚本 ${op.key}`);
+        summary.push(tr('删除 TS 脚本 {key}', { key: op.key }));
         break;
       }
     }
@@ -639,11 +640,11 @@ export function buildAiPromptPackage(
     : mod.scenes[0];
 
   const systemPrompt = [
-    '你是 JYX3 3D 武侠战棋 RPG 引擎的专业 MOD 策划与关卡工程师。',
-    '请严格输出合法 JSON（不要输出多余解释，可用 ```json ... ``` 包裹），格式必须符合 AiModPatch 协议：',
-    '{ "summary": "简短中文摘要", "operations": [ ... ] }',
+    tr('你是 JYX3 3D 武侠战棋 RPG 引擎的专业 MOD 策划与关卡工程师。'),
+    tr('请严格输出合法 JSON（不要输出多余解释，可用 ```json ... ``` 包裹），格式必须符合 AiModPatch 协议：'),
+    tr('{ "summary": "简短中文摘要", "operations": [ ... ] }'),
     '',
-    '支持的 op 操作类型：',
+    tr('支持的 op 操作类型：'),
     '- updateMeta, updateStartConfig',
     '- upsertScene, patchScene, deleteScene',
     '- upsertProp (sceneId, prop), deleteProp',
@@ -656,30 +657,30 @@ export function buildAiPromptPackage(
     '- upsertBattle, deleteBattle, upsertShop, deleteShop',
     '- upsertEvent, deleteEvent, setScript, deleteScript',
     '',
-    '关键约束：',
-    '1. 所有引用 ID（characterId, itemId, teachesSkillId, battleId, shopId, eventId, targetSceneId）必须在本补丁内新增或已存在于上下文索引中。',
-    '2. EventGraph 必须包含至少 1 个 type="start" 节点，且所有 next / outputs / choices[].nextNodeId 指向同一事件内的有效节点 ID；也可以通过 setScript 编写 TypeScript 脚本（scripts/events/*.ts 或 scripts/index.ts）并用 events/<key>#<fn> 绑定。',
-    '3. 3D 坐标为右手系 Y-up（单位：米，地面通常为 y = 0）；场景主题、摆件 kind、SkillDef.coverType（必须大写）必须使用枚举列表中的合法值。',
-    '4. 完整引擎文档与 TypeScript SDK 类型定义已随工程生成至 AGENTS.md 与 .jyx3/jyx3.d.ts。',
+    tr('关键约束：'),
+    tr('1. 所有引用 ID（characterId, itemId, teachesSkillId, battleId, shopId, eventId, targetSceneId）必须在本补丁内新增或已存在于上下文索引中。'),
+    tr('2. EventGraph 必须包含至少 1 个 type="start" 节点，且所有 next / outputs / choices[].nextNodeId 指向同一事件内的有效节点 ID；也可以通过 setScript 编写 TypeScript 脚本（scripts/events/*.ts 或 scripts/index.ts）并用 events/<key>#<fn> 绑定。'),
+    tr('3. 3D 坐标为右手系 Y-up（单位：米，地面通常为 y = 0）；场景主题、摆件 kind、SkillDef.coverType（必须大写）必须使用枚举列表中的合法值。'),
+    tr('4. 完整引擎文档与 TypeScript SDK 类型定义已随工程生成至 AGENTS.md 与 .jyx3/jyx3.d.ts。'),
   ].join('\n');
 
   const scopeExtra =
     opts.focusScope === 'scene' && focusScene
-      ? `\n当前聚焦场景完整定义 (${focusScene.id}):\n${JSON.stringify(focusScene, null, 2)}`
+      ? tr('\n当前聚焦场景完整定义 ({id}):\n{val}', { id: focusScene.id, val: JSON.stringify(focusScene, null, 2) })
       : opts.focusScope === 'story'
-        ? `\n当前剧情事件列表:\n${JSON.stringify(mod.events, null, 2)}`
+        ? tr('\n当前剧情事件列表:\n{val}', { val: JSON.stringify(mod.events, null, 2) })
         : '';
 
   const patchExample = JSON.stringify(
     {
-      summary: '在当前场景放置秘宝木箱并新增引路 NPC 与对话事件',
+      summary: tr('在当前场景放置秘宝木箱并新增引路 NPC 与对话事件'),
       operations: [
         {
           op: 'upsertEvent',
           event: {
             id: 'ev_ai_guide',
-            name: '侠客指点',
-            description: 'AI 生成对话事件',
+            name: tr('侠客指点'),
+            description: tr('AI 生成对话事件'),
             nodes: [
               {
                 id: 'n_start',
@@ -693,7 +694,7 @@ export function buildAiPromptPackage(
                 id: 'n_talk',
                 type: 'talk',
                 position: { x: 320, y: 140 },
-                data: { speakerId: mod.protagonistId, text: '前方凉亭旁藏着一只木箱，不妨前去一探。' },
+                data: { speakerId: mod.protagonistId, text: tr('前方凉亭旁藏着一只木箱，不妨前去一探。') },
                 outputs: {},
               },
             ],
@@ -704,7 +705,7 @@ export function buildAiPromptPackage(
           sceneId: focusScene?.id ?? mod.startSceneId,
           chest: {
             id: 'chest_ai_1',
-            name: '玄铁秘匣',
+            name: tr('玄铁秘匣'),
             position: { x: 4, y: 0, z: -2 },
             rotY: 0,
             silver: 180,
@@ -718,14 +719,14 @@ export function buildAiPromptPackage(
   );
 
   const userPrompt = [
-    `## 编辑范围: ${opts.focusScope}${focusScene ? ` (当前场景: ${focusScene.name} [${focusScene.id}])` : ''}`,
-    `## 用户需求:\n${opts.userRequest.trim() || '请基于当前场景补充合理的建筑摆件、NPC、宝箱与剧情事件。'}`,
+    tr('## 编辑范围: {focusScope}{val}', { focusScope: opts.focusScope, val: focusScene ? tr(' (当前场景: {name} [{id}])', { name: focusScene.name, id: focusScene.id }) : '' }),
+    tr('## 用户需求:\n{val}', { val: opts.userRequest.trim() || tr('请基于当前场景补充合理的建筑摆件、NPC、宝箱与剧情事件。') }),
     '',
-    '## 当前 MOD 上下文索引 (ai-context.json):',
+    tr('## 当前 MOD 上下文索引 (ai-context.json):'),
     JSON.stringify(ctx, null, 2),
     scopeExtra,
     '',
-    '## AiModPatch JSON 示例:',
+    tr('## AiModPatch JSON 示例:'),
     patchExample,
   ].join('\n');
 

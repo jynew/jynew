@@ -37,6 +37,8 @@ import { decodeTextBytes } from '../../../core/editor/zipArchive';
 import type { CustomTableDef, ModPackage } from '../../../core/schema/modSchema';
 import { downloadBlobFile, downloadJsonFile } from '../../../platform/storage';
 import { useEscapeKey } from '../../common/useEscapeKey';
+import { t as tr } from '../../../core/i18n';
+import { useLocale } from '../../common/useI18n';
 
 // ============================================================================
 // Single-Table CSV Import Modal
@@ -59,6 +61,7 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
   onClose,
   onApply,
 }) => {
+  useLocale();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [mode, setMode] = useState<ConfigImportMode>('merge');
@@ -77,7 +80,7 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
         : parseBuiltinTableCsvImport(tableKey as BuiltinConfigTableKey, csvText, mod, file.name);
       setPreview(parsed);
     } catch (err) {
-      setReadError(`读取 CSV 文件失败：${(err as Error).message}`);
+      setReadError(tr('读取 CSV 文件失败：{message}', { message: (err as Error).message }));
       setPreview(null);
     }
   };
@@ -128,9 +131,9 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
               <FileSpreadsheet className="h-4 w-4" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-stone-100">导入 CSV 到「{tableLabel}」</h3>
+              <h3 className="text-sm font-bold text-stone-100">{tr('导入 CSV 到「')}{tableLabel}」</h3>
               <p className="text-[11px] text-stone-400">
-                支持 Excel / WPS 导出的 UTF-8 与 GBK 编码 CSV；导入后支持 Ctrl+Z 一键撤销
+                {tr('支持 Excel / WPS 导出的 UTF-8 与 GBK 编码 CSV；导入后支持 Ctrl+Z 一键撤销')}
               </p>
             </div>
           </div>
@@ -179,10 +182,10 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
           >
             <Upload className="mb-2 h-6 w-6 text-amber-400/90" />
             <div className="text-xs font-semibold text-stone-200">
-              {preview ? `已载入：${preview.sourceFileName}` : '拖拽 .csv 文件到此，或点击选择文件'}
+              {preview ? tr('已载入：{sourceFileName}', { sourceFileName: preview.sourceFileName }) : tr('拖拽 .csv 文件到此，或点击选择文件')}
             </div>
             <p className="mt-1 text-[11px] text-stone-500">
-              表头支持「中文名 (字段key)」、纯字段 key（如 id / name / attack）或中文列名自动匹配
+              {tr('表头支持「中文名 (字段key)」、纯字段 key（如 id / name / attack）或中文列名自动匹配')}
             </p>
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
               <button
@@ -191,14 +194,14 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
                 className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-[11px] font-bold text-stone-950 hover:bg-amber-400"
               >
                 <Upload className="h-3.5 w-3.5" />
-                {preview ? '重新选择 CSV' : '选择 CSV 文件'}
+                {preview ? tr('重新选择 CSV') : tr('选择 CSV 文件')}
               </button>
               <button
                 type="button"
                 onClick={handleDownloadTemplate}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-stone-700 bg-stone-900 px-3 py-1.5 text-[11px] text-stone-300 hover:border-stone-500 hover:text-white"
               >
-                <Download className="h-3.5 w-3.5" /> 下载当前表 CSV 作为模板
+                <Download className="h-3.5 w-3.5" /> {tr('下载当前表 CSV 作为模板')}
               </button>
             </div>
           </div>
@@ -237,11 +240,11 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-stone-100">按 ID 合并更新（推荐）</span>
+                    <span className="font-bold text-stone-100">{tr('按 ID 合并更新（推荐）')}</span>
                     {mode === 'merge' && <Check className="h-4 w-4 text-amber-400" />}
                   </div>
                   <p className="mt-1 text-[11px] text-stone-400">
-                    已有 ID 仅更新 CSV 包含的列，未导出列完整保留；新 ID 自动新增记录
+                    {tr('已有 ID 仅更新 CSV 包含的列，未导出列完整保留；新 ID 自动新增记录')}
                   </p>
                 </button>
                 <button
@@ -255,11 +258,11 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-stone-100">完全覆盖替换</span>
+                    <span className="font-bold text-stone-100">{tr('完全覆盖替换')}</span>
                     {mode === 'replace' && <Check className="h-4 w-4 text-rose-400" />}
                   </div>
                   <p className="mt-1 text-[11px] text-stone-400">
-                    用此 CSV 替换整张表（原有未出现的 {preview.removedCountInReplace} 行将被移除）
+                    {tr('用此 CSV 替换整张表（原有未出现的')} {preview.removedCountInReplace} {tr('行将被移除）')}
                   </p>
                 </button>
               </div>
@@ -270,13 +273,13 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
                   <div className="font-mono text-base font-bold text-emerald-300">
                     +{preview.addedCount}
                   </div>
-                  <div className="text-[10px] text-stone-400">新增行</div>
+                  <div className="text-[10px] text-stone-400">{tr('新增行')}</div>
                 </div>
                 <div className="rounded-xl border border-stone-800 bg-stone-950/70 p-2.5 text-center">
                   <div className="font-mono text-base font-bold text-amber-300">
                     ~{preview.updatedCount}
                   </div>
-                  <div className="text-[10px] text-stone-400">更新已有行</div>
+                  <div className="text-[10px] text-stone-400">{tr('更新已有行')}</div>
                 </div>
                 <div className="rounded-xl border border-stone-800 bg-stone-950/70 p-2.5 text-center">
                   <div className="font-mono text-base font-bold text-stone-200">
@@ -284,7 +287,7 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
                       ? preview.validRows.length
                       : preview.existingCount + preview.addedCount}
                   </div>
-                  <div className="text-[10px] text-stone-400">导入后总行数</div>
+                  <div className="text-[10px] text-stone-400">{tr('导入后总行数')}</div>
                 </div>
                 <div className="rounded-xl border border-stone-800 bg-stone-950/70 p-2.5 text-center">
                   <div
@@ -294,7 +297,7 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
                   >
                     {preview.skippedCount}
                   </div>
-                  <div className="text-[10px] text-stone-400">校验跳过</div>
+                  <div className="text-[10px] text-stone-400">{tr('校验跳过')}</div>
                 </div>
               </div>
 
@@ -302,7 +305,7 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
                 <div className="flex items-start gap-2 rounded-xl border border-rose-700/60 bg-rose-950/40 p-2.5 text-rose-200">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
                   <span>
-                    「{tableLabel}」至少需保留 {minRowsRequired} 行合法记录，当前 CSV 无有效行，无法执行覆盖替换。
+                    「{tableLabel}{tr('」至少需保留')} {minRowsRequired} {tr('行合法记录，当前 CSV 无有效行，无法执行覆盖替换。')}
                   </span>
                 </div>
               )}
@@ -310,10 +313,10 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
               {/* Column Mapping Summary */}
               <div className="rounded-xl border border-stone-800 bg-stone-950/60 p-3">
                 <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-stone-300">
-                  <span>列映射识别（已匹配 {preview.matchedColumnKeys.length} 列）</span>
+                  <span>{tr('列映射识别（已匹配')} {preview.matchedColumnKeys.length} {tr('列）')}</span>
                   {preview.unmatchedHeaders.length > 0 && (
                     <span className="text-amber-300">
-                      忽略 {preview.unmatchedHeaders.length} 个未识别列
+                      {tr('忽略')} {preview.unmatchedHeaders.length} {tr('个未识别列')}
                     </span>
                   )}
                 </div>
@@ -341,7 +344,7 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
                   ))}
                   {preview.warnings.length > 12 && (
                     <div className="text-stone-400">
-                      … 另有 {preview.warnings.length - 12} 条提示
+                      {tr('… 另有')} {preview.warnings.length - 12} {tr('条提示')}
                     </div>
                   )}
                 </div>
@@ -351,7 +354,7 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
               {preview.validRows.length > 0 && sampleCols.length > 0 && (
                 <div className="overflow-hidden rounded-xl border border-stone-800">
                   <div className="border-b border-stone-800 bg-stone-950 px-3 py-1.5 text-[10px] font-semibold text-stone-400">
-                    解析数据预览（前 {Math.min(5, preview.validRows.length)} 行）
+                    {tr('解析数据预览（前')} {Math.min(5, preview.validRows.length)} {tr('行）')}
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-[11px]">
@@ -405,7 +408,7 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
             onClick={onClose}
             className="rounded-lg border border-stone-700 bg-stone-900 px-3.5 py-1.5 text-xs text-stone-300 hover:bg-stone-800 hover:text-white"
           >
-            取消
+            {tr('取消')}
           </button>
           <button
             type="button"
@@ -417,7 +420,7 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
             className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-1.5 text-xs font-bold text-stone-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <CheckCircle2 className="h-3.5 w-3.5" />
-            确认导入{preview ? ` (${preview.validRows.length} 行)` : ''}
+            {tr('确认导入')}{preview ? tr(' ({validRowsCount} 行)', { validRowsCount: preview.validRows.length }) : ''}
           </button>
         </div>
       </div>
@@ -448,6 +451,7 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
   onExportedToast,
   onApplyPlan,
 }) => {
+  useLocale();
   const [tab, setTab] = useState<'export' | 'import'>(initialTab);
   const [mode, setMode] = useState<ConfigImportMode>('merge');
   const [dragging, setDragging] = useState(false);
@@ -466,7 +470,7 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
     const filename = `${mod.meta.id || 'jyx3'}_tables.zip`;
     downloadBlobFile(filename, new Blob([zipBytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' }));
     onExportedToast(
-      `已导出全部配置表 CSV 压缩包 ${filename}（${stats.totalTables} 张表 · ${stats.totalRows} 行）`
+      tr('已导出全部配置表 CSV 压缩包 {filename}（{totalTables} 张表 · {totalRows} 行）', { filename, totalTables: stats.totalTables, totalRows: stats.totalRows })
     );
   };
 
@@ -475,7 +479,7 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
     const filename = `${mod.meta.id || 'jyx3'}_tables.jyx3tables.json`;
     downloadJsonFile(filename, bundle);
     onExportedToast(
-      `已导出全表 JSON 包 ${filename}（${stats.totalTables} 张表 · ${stats.totalRows} 行）`
+      tr('已导出全表 JSON 包 {filename}（{totalTables} 张表 · {totalRows} 行）', { filename, totalTables: stats.totalTables, totalRows: stats.totalRows })
     );
   };
 
@@ -548,11 +552,11 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
             </div>
             <div>
               <h3 className="text-sm font-bold text-stone-100">
-                整项目配置表导入 / 导出 · {mod.meta.name}
+                {tr('整项目配置表导入 / 导出 ·')} {mod.meta.name}
               </h3>
               <p className="text-[11px] text-stone-400">
-                一键打包导出或批量导入全部内置表与自定义数据结构（{stats.builtinCount} 张内置表 +{' '}
-                {stats.customCount} 张自定义表 · 共 {stats.totalRows} 行）
+                {tr('一键打包导出或批量导入全部内置表与自定义数据结构（')}{stats.builtinCount} {tr('张内置表 +')}{' '}
+                {stats.customCount} {tr('张自定义表 · 共')} {stats.totalRows} {tr('行）')}
               </p>
             </div>
           </div>
@@ -577,7 +581,7 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
                 : 'border-stone-800 bg-stone-900 text-stone-400 hover:text-stone-200'
             }`}
           >
-            <Download className="h-3.5 w-3.5" /> 导出全部配置表
+            <Download className="h-3.5 w-3.5" /> {tr('导出全部配置表')}
           </button>
           <button
             type="button"
@@ -589,7 +593,7 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
                 : 'border-stone-800 bg-stone-900 text-stone-400 hover:text-stone-200'
             }`}
           >
-            <Upload className="h-3.5 w-3.5" /> 导入全部配置表
+            <Upload className="h-3.5 w-3.5" /> {tr('导入全部配置表')}
           </button>
         </div>
 
@@ -604,15 +608,15 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
                     <div className="flex items-center justify-between">
                       <span className="inline-flex items-center gap-1.5 text-sm font-bold text-amber-200">
                         <Archive className="h-4 w-4 text-amber-400" />
-                        CSV 压缩包 (.zip)
+                        {tr('CSV 压缩包 (.zip)')}
                       </span>
                       <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
-                        推荐 · Excel / WPS
+                        {tr('推荐 · Excel / WPS')}
                       </span>
                     </div>
                     <p className="mt-2 leading-relaxed text-[11px] text-stone-300">
-                      将全部内置表与自定义表分别导出为带 UTF-8 BOM 的独立 <code className="text-amber-200">.csv</code>{' '}
-                      文件，附带 <code className="text-amber-200">manifest.json</code> 表结构定义与使用说明。解压后可直接用 Excel / WPS 批量调数值，改完再打包或直接多选 CSV 导回。
+                      {tr('将全部内置表与自定义表分别导出为带 UTF-8 BOM 的独立')} <code className="text-amber-200">.csv</code>{' '}
+                      {tr('文件，附带')} <code className="text-amber-200">manifest.json</code> {tr('表结构定义与使用说明。解压后可直接用 Excel / WPS 批量调数值，改完再打包或直接多选 CSV 导回。')}
                     </p>
                   </div>
                   <button
@@ -621,7 +625,7 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
                     onClick={handleExportZip}
                     className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-bold text-stone-950 transition hover:bg-amber-400"
                   >
-                    <Download className="h-4 w-4" /> 导出全部配置表 (.zip)
+                    <Download className="h-4 w-4" /> {tr('导出全部配置表 (.zip)')}
                   </button>
                 </div>
 
@@ -630,14 +634,14 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
                     <div className="flex items-center justify-between">
                       <span className="inline-flex items-center gap-1.5 text-sm font-bold text-stone-100">
                         <FileJson className="h-4 w-4 text-sky-400" />
-                        全表 JSON 包 (.jyx3tables.json)
+                        {tr('全表 JSON 包 (.jyx3tables.json)')}
                       </span>
                       <span className="rounded bg-stone-800 px-1.5 py-0.5 text-[10px] text-stone-400">
-                        Git / 脚本
+                        {tr('Git / 脚本')}
                       </span>
                     </div>
                     <p className="mt-2 leading-relaxed text-[11px] text-stone-400">
-                      单文件结构化 JSON，完整保存全部 5 张内置表、自定义表 Schema 与嵌套字段，适合跨 MOD 工程迁移数值、版本比对或交给 AI / 脚本批量生成。
+                      {tr('单文件结构化 JSON，完整保存全部 5 张内置表、自定义表 Schema 与嵌套字段，适合跨 MOD 工程迁移数值、版本比对或交给 AI / 脚本批量生成。')}
                     </p>
                   </div>
                   <button
@@ -646,7 +650,7 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
                     onClick={handleExportJson}
                     className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-stone-600 bg-stone-800 px-3.5 py-2 text-xs font-semibold text-stone-100 transition hover:border-sky-500/60 hover:bg-stone-700"
                   >
-                    <Download className="h-4 w-4" /> 导出全表 JSON 包
+                    <Download className="h-4 w-4" /> {tr('导出全表 JSON 包')}
                   </button>
                 </div>
               </div>
@@ -654,9 +658,9 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
               {/* Included Tables Overview */}
               <div className="rounded-xl border border-stone-800 bg-stone-950/60 p-3.5">
                 <div className="mb-2 flex items-center justify-between">
-                  <span className="font-semibold text-stone-200">本次将包含的配置表清单</span>
+                  <span className="font-semibold text-stone-200">{tr('本次将包含的配置表清单')}</span>
                   <span className="font-mono text-[11px] text-stone-400">
-                    共 {stats.totalTables} 张表 · {stats.totalRows} 行记录
+                    {tr('共')} {stats.totalTables} {tr('张表 ·')} {stats.totalRows} {tr('行记录')}
                   </span>
                 </div>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -681,7 +685,7 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
                         </div>
                       </div>
                       <span className="ml-2 shrink-0 rounded bg-stone-950 px-1.5 py-0.5 font-mono text-[10px] text-stone-300">
-                        {t.rows} 行
+                        {t.rows} {tr('行')}
                       </span>
                     </div>
                   ))}
@@ -724,15 +728,15 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
                 <Upload className="mb-2 h-6 w-6 text-amber-400/90" />
                 <div className="text-xs font-semibold text-stone-200">
                   {busy
-                    ? '正在解析配置表文件...'
+                    ? tr('正在解析配置表文件...')
                     : plan
-                      ? `已载入：${plan.sourceSummary}${plan.sourceModName ? `（来源：${plan.sourceModName}）` : ''}`
-                      : '拖拽配置表包到此，或点击选择文件'}
+                      ? tr('已载入：{sourceSummary}{val}', { sourceSummary: plan.sourceSummary, val: plan.sourceModName ? tr('（来源：{sourceModName}）', { sourceModName: plan.sourceModName }) : '' })
+                      : tr('拖拽配置表包到此，或点击选择文件')}
                 </div>
                 <p className="mt-1 text-[11px] text-stone-500">
-                  支持 <code className="text-amber-300">.zip</code> CSV 压缩包、一次性多选多个{' '}
-                  <code className="text-amber-300">.csv</code> 文件、<code className="text-sky-300">.jyx3tables.json</code>{' '}
-                  或从其他 <code className="text-sky-300">.jyx3mod.json</code> 提取全部配置表
+                  {tr('支持')} <code className="text-amber-300">.zip</code> {tr('CSV 压缩包、一次性多选多个')}{' '}
+                  <code className="text-amber-300">.csv</code> {tr('文件、')}<code className="text-sky-300">.jyx3tables.json</code>{' '}
+                  {tr('或从其他')} <code className="text-sky-300">.jyx3mod.json</code> {tr('提取全部配置表')}
                 </p>
                 <button
                   type="button"
@@ -741,7 +745,7 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
                   className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-1.5 text-[11px] font-bold text-stone-950 hover:bg-amber-400 disabled:opacity-50"
                 >
                   <Upload className="h-3.5 w-3.5" />
-                  {plan ? '重新选择文件' : '选择 .zip / .json / 多选 .csv'}
+                  {plan ? tr('重新选择文件') : tr('选择 .zip / .json / 多选 .csv')}
                 </button>
               </div>
 
@@ -781,11 +785,11 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
                           }`}
                         >
                           <div className="flex items-center justify-between">
-                            <span className="font-bold text-stone-100">按 ID 合并更新（推荐）</span>
+                            <span className="font-bold text-stone-100">{tr('按 ID 合并更新（推荐）')}</span>
                             {mode === 'merge' && <Check className="h-4 w-4 text-amber-400" />}
                           </div>
                           <p className="mt-1 text-[11px] text-stone-400">
-                            同 ID 更新对应字段并保留原表其余数据，新 ID 自动追加；未勾选的表保持不变
+                            {tr('同 ID 更新对应字段并保留原表其余数据，新 ID 自动追加；未勾选的表保持不变')}
                           </p>
                         </button>
                         <button
@@ -799,11 +803,11 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
                           }`}
                         >
                           <div className="flex items-center justify-between">
-                            <span className="font-bold text-stone-100">完全覆盖选中表</span>
+                            <span className="font-bold text-stone-100">{tr('完全覆盖选中表')}</span>
                             {mode === 'replace' && <Check className="h-4 w-4 text-rose-400" />}
                           </div>
                           <p className="mt-1 text-[11px] text-stone-400">
-                            用导入的数据完全替换已勾选的每张配置表（导入后仍可用 Ctrl+Z 撤销）
+                            {tr('用导入的数据完全替换已勾选的每张配置表（导入后仍可用 Ctrl+Z 撤销）')}
                           </p>
                         </button>
                       </div>
@@ -812,7 +816,7 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
                       <div className="space-y-2">
                         <div className="flex items-center justify-between">
                           <span className="font-semibold text-stone-200">
-                            识别到 {plan.items.length} 张配置表（已勾选 {selectedValidItems.length} 张）
+                            {tr('识别到')} {plan.items.length} {tr('张配置表（已勾选')} {selectedValidItems.length} {tr('张）')}
                           </span>
                           <div className="flex items-center gap-2 text-[11px]">
                             <button
@@ -828,7 +832,7 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
                               }
                               className="text-amber-300 hover:underline"
                             >
-                              全选有效表
+                              {tr('全选有效表')}
                             </button>
                             <span className="text-stone-700">|</span>
                             <button
@@ -836,7 +840,7 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
                               onClick={() => setSelectedIds(new Set())}
                               className="text-stone-400 hover:text-stone-200 hover:underline"
                             >
-                              全不选
+                              {tr('全不选')}
                             </button>
                           </div>
                         </div>
@@ -878,10 +882,10 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
                                       }`}
                                     >
                                       {item.kind === 'builtin'
-                                        ? '内置表'
+                                        ? tr('内置表')
                                         : item.kind === 'new-custom'
-                                          ? '新建自定义表'
-                                          : '自定义表'}
+                                          ? tr('新建自定义表')
+                                          : tr('自定义表')}
                                     </span>
                                     <span className="truncate font-mono text-[10px] text-stone-500">
                                       {item.sourceName}
@@ -906,10 +910,10 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
                                               | '__new_custom__'
                                           )
                                         }
-                                        title="手动调整此 CSV 导入的目标表"
+                                        title={tr('手动调整此 CSV 导入的目标表')}
                                         className="rounded border border-stone-700 bg-stone-900 px-2 py-0.5 text-[10px] text-stone-200 focus:border-amber-500 focus:outline-none"
                                       >
-                                        <optgroup label="内置配置表">
+                                        <optgroup label={tr('内置配置表')}>
                                           {BUILTIN_TABLE_KEYS.map((k) => (
                                             <option key={k} value={k}>
                                               → {BUILTIN_TABLE_CSV_SPECS[k].label} ({k})
@@ -917,7 +921,7 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
                                           ))}
                                         </optgroup>
                                         {customTables.length > 0 && (
-                                          <optgroup label="已有自定义表">
+                                          <optgroup label={tr('已有自定义表')}>
                                             {customTables.map((ct) => (
                                               <option key={ct.id} value={`custom:${ct.id}`}>
                                                 → {ct.name} ({ct.id})
@@ -925,9 +929,9 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
                                             ))}
                                           </optgroup>
                                         )}
-                                        <optgroup label="新建">
+                                        <optgroup label={tr('新建')}>
                                           <option value="__new_custom__">
-                                            ✨ 作为新建自定义表导入
+                                            {tr('✨ 作为新建自定义表导入')}
                                           </option>
                                         </optgroup>
                                       </select>
@@ -963,7 +967,7 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
                                     ))}
                                     {item.warnings.length > 3 && (
                                       <div className="text-stone-500">
-                                        … 另有 {item.warnings.length - 3} 条提示
+                                        {tr('… 另有')} {item.warnings.length - 3} {tr('条提示')}
                                       </div>
                                     )}
                                   </div>
@@ -985,8 +989,8 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
         <div className="flex items-center justify-between border-t border-stone-800 bg-stone-950/75 px-5 py-3">
           <div className="text-[11px] text-stone-500">
             {tab === 'export'
-              ? '导出内容包含全部 5 张内置表及所有自定义数据结构'
-              : '批量导入为单步原子操作，导入后可随时使用 Ctrl+Z 撤销'}
+              ? tr('导出内容包含全部 5 张内置表及所有自定义数据结构')
+              : tr('批量导入为单步原子操作，导入后可随时使用 Ctrl+Z 撤销')}
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -994,7 +998,7 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
               onClick={onClose}
               className="rounded-lg border border-stone-700 bg-stone-900 px-3.5 py-1.5 text-xs text-stone-300 hover:bg-stone-800 hover:text-white"
             >
-              关闭
+              {tr('关闭')}
             </button>
             {tab === 'import' && (
               <button
@@ -1009,7 +1013,7 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
                 className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-1.5 text-xs font-bold text-stone-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                确认导入 ({selectedValidItems.length} 表 · +{totalSelectedAdded} / ~
+                {tr('确认导入 (')}{selectedValidItems.length} {tr('表 · +')}{totalSelectedAdded} / ~
                 {totalSelectedUpdated})
               </button>
             )}

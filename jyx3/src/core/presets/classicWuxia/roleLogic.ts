@@ -1,6 +1,7 @@
 import { toLuaArray, type CoreHookInvoker } from '../../extensions/coreHookTypes';
 import type { CharacterDef, ItemDef, ModPackage } from '../../schema/modSchema';
 import type { InventoryEntry, RoleInstance } from '../../schema/saveSchema';
+import { t, tMod } from '../../i18n';
 
 function normalizeRoleFromHook(raw: unknown, fallback: RoleInstance): RoleInstance {
   if (!raw || typeof raw !== 'object') return fallback;
@@ -349,7 +350,7 @@ export function applyExpAndLevelUp(
       leveled.qinggong = Math.min(100, leveled.qinggong + 2);
       return {
         role: leveled,
-        logs: [`${leveled.name} 升至 ${leveled.level} 级！（生命+${hpGain} 内力+${mpGain}）`],
+        logs: [t('{name} 升至 {level} 级！（生命+{hpGain} 内力+{mpGain}）', { name: tMod(leveled.name), level: leveled.level, hpGain, mpGain })],
       };
     };
 
@@ -369,7 +370,7 @@ export function applyExpAndLevelUp(
       }
       const stepLogs = toLuaArray<string>(lvOut?.logs).map(String);
       if (stepLogs.length > 0) logs.push(...stepLogs);
-      else logs.push(`${next.name} 升至 ${next.level} 级！`);
+      else logs.push(t('{name} 升至 {level} 级！', { name: tMod(next.name), level: next.level }));
     } else {
       const lvRes = defaultLevelUp(next, needed);
       next = hooks?.hasHook('rpg.limitAttrs') ? limitRoleAttrs(lvRes.role, true, hooks) : lvRes.role;
@@ -432,7 +433,7 @@ export function applyExpAndLevelUp(
             if (targetSk && targetSk.level < 10) {
               targetSk.level += 1;
               logs.push(
-                `${next.name} 研习《${manual.name}》有成，【${skillDef?.name ?? manual.teachesSkillId}】升至 ${targetSk.level} 重！`
+                t('{name} 研习《{name2}》有成，【{teachesSkillId}】升至 {level} 重！', { name: tMod(next.name), name2: tMod(manual.name), teachesSkillId: skillDef?.name ? tMod(skillDef.name) : manual.teachesSkillId, level: targetSk.level })
               );
               if (targetSk.level >= 10) {
                 next.xiulianItemId = undefined;
@@ -447,10 +448,10 @@ export function applyExpAndLevelUp(
             });
             const sName = skillDef?.name ?? manual.teachesSkillId;
             learnedSkillNames.push(sName);
-            logs.push(`${next.name} 习得新武学【${sName}】！`);
+            logs.push(t('{name} 习得新武学【{sName}】！', { name: tMod(next.name), sName: tMod(sName) }));
           }
         } else {
-          logs.push(`${next.name} 修炼《${manual.name}》圆满，功力大增！`);
+          logs.push(t('{name} 修炼《{name2}》圆满，功力大增！', { name: tMod(next.name), name2: tMod(manual.name) }));
           next.xiulianItemId = undefined;
           break;
         }
@@ -476,8 +477,8 @@ export function applyExpAndLevelUp(
               costCount: pick.count,
             });
             updated.expForMakeItem = 0;
-            const craftedName = itemsById.get(pick.itemId)?.name ?? pick.itemId;
-            outLogs.push(`${updated.name} 炼制出【${craftedName}】 × ${outCount}！`);
+            const craftedName = itemsById.get(pick.itemId)?.name;
+            outLogs.push(t('{name} 炼制出【{craftedName}】 × {outCount}！', { name: tMod(updated.name), craftedName: craftedName ? tMod(craftedName) : pick.itemId, outCount }));
           }
         }
         return { role: updated, craftedItems: outCrafted, logs: outLogs };
@@ -539,7 +540,7 @@ export function canUseItem(
   const defaultCheck = (): { ok: boolean; needsCastration?: boolean; reason?: string } => {
     let needsCastration = false;
     if (item.type === 'quest' || item.type === 'hidden_weapon') {
-      return { ok: false, reason: '该物品无法直接装备或修炼' };
+      return { ok: false, reason: t('该物品无法直接装备或修炼') };
     }
     if (item.type === 'consumable') return { ok: true };
 
@@ -551,11 +552,11 @@ export function canUseItem(
         return { ok: true };
       }
       if (item.onlySuitableRoleId && item.onlySuitableRoleId !== role.characterId) {
-        return { ok: false, reason: '此秘籍仅限特定人物修炼' };
+        return { ok: false, reason: t('此秘籍仅限特定人物修炼') };
       }
       if (item.needCastration) {
         if (role.sex === 'female') {
-          return { ok: false, reason: '女性角色无法修炼此神功' };
+          return { ok: false, reason: t('女性角色无法修炼此神功') };
         }
         // Reported only once every other requirement below is met.
         needsCastration = role.sex === 'male';
@@ -568,11 +569,11 @@ export function canUseItem(
       ) {
         return {
           ok: false,
-          reason: `内力属性不合（需${item.needMpType === 'yin' ? '阴' : '阳'}性内力）`,
+          reason: t('内力属性不合（需{val}性内力）', { val: item.needMpType === 'yin' ? t('阴') : t('阳') }),
         };
       }
       if (item.teachesSkillId && role.skills.length >= 10) {
-        return { ok: false, reason: '已学武学已达上限（10种）' };
+        return { ok: false, reason: t('已学武学已达上限（10种）') };
       }
     }
 
@@ -581,7 +582,11 @@ export function canUseItem(
       if (val < item.requiredStat.min) {
         return {
           ok: false,
-          reason: `需要 ${STAT_LABEL_ZH[item.requiredStat.stat] ?? item.requiredStat.stat} ≥ ${item.requiredStat.min}（当前 ${val}）`,
+          reason: t('需要 {stat} ≥ {min}（当前 {val}）', {
+            stat: STAT_LABEL_ZH[item.requiredStat.stat] ? t(STAT_LABEL_ZH[item.requiredStat.stat]) : item.requiredStat.stat,
+            min: item.requiredStat.min,
+            val,
+          }),
         };
       }
     }
@@ -589,12 +594,12 @@ export function canUseItem(
     if (item.conditions) {
       for (const [statKey, need] of Object.entries(item.conditions)) {
         const curVal = Number((role as Record<string, unknown>)[statKey] ?? 0);
-        const label = STAT_LABEL_ZH[statKey] ?? statKey;
+        const label = STAT_LABEL_ZH[statKey] ? t(STAT_LABEL_ZH[statKey]) : statKey;
         if (need > 0 && curVal < need) {
-          return { ok: false, reason: `需要 ${label} ≥ ${need}（当前 ${curVal}）` };
+          return { ok: false, reason: t('需要 {label} ≥ {need}（当前 {curVal}）', { label, need, curVal }) };
         }
         if (need < 0 && curVal > -need) {
-          return { ok: false, reason: `需要 ${label} ≤ ${-need}（当前 ${curVal}）` };
+          return { ok: false, reason: t('需要 {label} ≤ {val}（当前 {curVal}）', { label, val: -need, curVal }) };
         }
       }
     }
@@ -623,7 +628,7 @@ export function canCultivateManual(
   hooks?: CoreHookInvoker | null
 ): { ok: boolean; needsCastration?: boolean; reason?: string } {
   if (item.type !== 'manual') {
-    return { ok: false, reason: '该物品并非武功秘籍' };
+    return { ok: false, reason: t('该物品并非武功秘籍') };
   }
   return canUseItem(role, item, hooks);
 }
@@ -652,7 +657,7 @@ export function useItemOnRole(
             ok: false,
             role,
             consumed: false,
-            message: check.reason ?? '条件不足',
+            message: check.reason ?? t('条件不足'),
           };
         }
       }
@@ -667,8 +672,8 @@ export function useItemOnRole(
         role: { ...role, weaponId: unequipping ? undefined : item.id },
         consumed: false,
         message: unequipping
-          ? `${role.name} 卸下了【${item.name}】`
-          : `${role.name} 装备了武器【${item.name}】`,
+          ? t('{name} 卸下了【{name2}】', { name: tMod(role.name), name2: tMod(item.name) })
+          : t('{name} 装备了武器【{name2}】', { name: tMod(role.name), name2: tMod(item.name) }),
       };
     }
     if (item.type === 'armor') {
@@ -681,8 +686,8 @@ export function useItemOnRole(
         role: { ...role, armorId: unequipping ? undefined : item.id },
         consumed: false,
         message: unequipping
-          ? `${role.name} 卸下了【${item.name}】`
-          : `${role.name} 穿戴了防具【${item.name}】`,
+          ? t('{name} 卸下了【{name2}】', { name: tMod(role.name), name2: tMod(item.name) })
+          : t('{name} 穿戴了防具【{name2}】', { name: tMod(role.name), name2: tMod(item.name) }),
       };
     }
     if (item.type === 'manual') {
@@ -694,7 +699,7 @@ export function useItemOnRole(
             ok: false,
             role,
             consumed: false,
-            message: check.reason ?? '条件不足',
+            message: check.reason ?? t('条件不足'),
           };
         }
       } else {
@@ -709,8 +714,8 @@ export function useItemOnRole(
         },
         consumed: false,
         message: unequipping
-          ? `${role.name} 停止修炼《${item.name}》`
-          : `${role.name} 开始研习《${item.name}》`,
+          ? t('{name} 停止修炼《{name2}》', { name: tMod(role.name), name2: tMod(item.name) })
+          : t('{name} 开始研习《{name2}》', { name: tMod(role.name), name2: tMod(item.name) }),
       };
     }
     if (item.type !== 'consumable') {
@@ -718,7 +723,7 @@ export function useItemOnRole(
         ok: false,
         role,
         consumed: false,
-        message: `【${item.name}】无法直接使用`,
+        message: t('【{name}】无法直接使用', { name: tMod(item.name) }),
       };
     }
 
@@ -746,7 +751,7 @@ export function useItemOnRole(
       ok: true,
       role: next,
       consumed: item.consumable,
-      message: `${role.name} 服用了【${item.name}】`,
+      message: t('{name} 服用了【{name2}】', { name: tMod(role.name), name2: tMod(item.name) }),
     };
   };
 
@@ -767,7 +772,7 @@ export function useItemOnRole(
         ok: Boolean(out.ok),
         role: normalizeRoleFromHook(out.role, role),
         consumed: Boolean(out.consumed),
-        message: typeof out.message === 'string' ? out.message : `${role.name} 使用了【${item.name}】`,
+        message: typeof out.message === 'string' ? out.message : t('{name} 使用了【{name2}】', { name: tMod(role.name), name2: tMod(item.name) }),
         ...(typeof out.afterScript === 'string' && out.afterScript ? { afterScript: out.afterScript } : {}),
       };
     }
@@ -781,10 +786,10 @@ export function healAllyOutOfBattle(
   mod: ModPackage
 ): { ok: boolean; healer: RoleInstance; target: RoleInstance; message: string } {
   if (healer.heal < 20) {
-    return { ok: false, healer, target, message: `${healer.name} 医疗不足 20` };
+    return { ok: false, healer, target, message: t('{name} 医疗不足 20', { name: tMod(healer.name) }) };
   }
   if (healer.tili < 50) {
-    return { ok: false, healer, target, message: `${healer.name} 体力不足（需≥50）` };
+    return { ok: false, healer, target, message: t('{name} 体力不足（需≥50）', { name: tMod(healer.name) }) };
   }
   const itemsById = buildItemMap(mod);
   const eff = getEffectiveStats(target, itemsById);
@@ -802,7 +807,7 @@ export function healAllyOutOfBattle(
     ok: true,
     healer: nextHealer,
     target: nextTarget,
-    message: `${healer.name} 为 ${target.name} 医疗，恢复 ${nextTarget.hp - target.hp} 点生命`,
+    message: t('{name} 为 {name2} 医疗，恢复 {hp} 点生命', { name: tMod(healer.name), name2: tMod(target.name), hp: nextTarget.hp - target.hp }),
   };
 }
 
@@ -811,10 +816,10 @@ export function depoisonAllyOutOfBattle(
   target: RoleInstance
 ): { ok: boolean; healer: RoleInstance; target: RoleInstance; message: string } {
   if (healer.dePoison < 20) {
-    return { ok: false, healer, target, message: `${healer.name} 解毒不足 20` };
+    return { ok: false, healer, target, message: t('{name} 解毒不足 20', { name: tMod(healer.name) }) };
   }
   if (healer.tili < 10) {
-    return { ok: false, healer, target, message: `${healer.name} 体力不足` };
+    return { ok: false, healer, target, message: t('{name} 体力不足', { name: tMod(healer.name) }) };
   }
   const detox = Math.max(15, Math.floor(healer.dePoison * 0.8));
   const nextPoison = Math.max(0, target.poison - detox);
@@ -828,7 +833,7 @@ export function depoisonAllyOutOfBattle(
     ok: true,
     healer: nextHealer,
     target: nextTarget,
-    message: `${healer.name} 为 ${target.name} 运功逼毒，中毒降低 ${target.poison - nextTarget.poison}`,
+    message: t('{name} 为 {name2} 运功逼毒，中毒降低 {poison}', { name: tMod(healer.name), name2: tMod(target.name), poison: target.poison - nextTarget.poison }),
   };
 }
 

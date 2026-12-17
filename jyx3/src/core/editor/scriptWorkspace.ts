@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 /**
  * Pure TypeScript VS Code-style project explorer tree & multi-tab / split-pane
  * workspace state manager for TypeScript MOD scripts (`scripts/*.ts`).
@@ -242,7 +243,7 @@ export function buildScriptSceneTree(
     folders.push({
       type: 'folder',
       id: 'scene:__core__',
-      name: '⚡ MOD 入口 · 规则 / UI / API',
+      name: t('⚡ MOD 入口 · 规则 / UI / API'),
       path: 'scene:__core__',
       count: sorted.length,
       children: sorted.map((k) => ({
@@ -259,7 +260,7 @@ export function buildScriptSceneTree(
     folders.push({
       type: 'folder',
       id: 'scene:__lib__',
-      name: '📦 共享模块 (shared)',
+      name: t('📦 共享模块 (shared)'),
       path: 'scene:__lib__',
       count: sorted.length,
       children: sorted.map((k) => ({
@@ -298,7 +299,7 @@ export function buildScriptSceneTree(
     folders.push({
       type: 'folder',
       id: 'scene:__unreferenced__',
-      name: '公共 / 未绑定场景脚本',
+      name: t('公共 / 未绑定场景脚本'),
       path: 'scene:__unreferenced__',
       count: sorted.length,
       children: sorted.map((k) => ({

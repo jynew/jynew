@@ -1,3 +1,4 @@
+import { setActiveModI18nContext, subscribeI18n, t, tMod } from '../core/i18n';
 import {
   buildRouteBrowserUrl,
   formatAppRouteHash,
@@ -151,28 +152,29 @@ function updateDocumentTitle(route: AppRoute): void {
   if (typeof document === 'undefined') return;
   const gs = useGameStore.getState();
   const es = useEditorStore.getState();
+  const baseTitle = t(APP_BASE_TITLE);
 
   if (route.mode === 'assets') {
-    document.title = `资产中心 · ${APP_BASE_TITLE}`;
+    document.title = `${t('资产中心')} · ${baseTitle}`;
     return;
   }
   if (route.mode === 'editor') {
-    const name = es.mod.meta.name || route.modId;
-    document.title = `编辑 · ${name} · ${APP_BASE_TITLE}`;
+    const name = tMod(es.mod.meta.name) || route.modId;
+    document.title = `${t('编辑')} · ${name} · ${baseTitle}`;
     return;
   }
   if (route.mode === 'title') {
-    const name = gs.activeMod.meta.name || route.modId;
-    document.title = `${name} · ${APP_BASE_TITLE}`;
+    const name = tMod(gs.activeMod.meta.name) || route.modId;
+    document.title = `${name} · ${baseTitle}`;
     return;
   }
   if (route.mode === 'playing') {
-    const name = gs.activeMod.meta.name || route.modId;
+    const name = tMod(gs.activeMod.meta.name) || route.modId;
     const sc = gs.getCurrentScene();
-    document.title = sc ? `${name} - ${sc.name} · ${APP_BASE_TITLE}` : `${name} · ${APP_BASE_TITLE}`;
+    document.title = sc ? `${name} - ${tMod(sc.name)} · ${baseTitle}` : `${name} · ${baseTitle}`;
     return;
   }
-  document.title = APP_BASE_TITLE;
+  document.title = baseTitle;
 }
 
 function findMatchingStoreItem(opts: {
@@ -293,7 +295,7 @@ async function resolvePlayableModForRoute(opts: {
         origin: {
           sourceKind: matched?.sourceKind ?? 'local',
           sourceId: matched?.sourceId ?? opts.sourceId ?? LOCAL_CUSTOM_SOURCE_ID,
-          sourceName: matched?.sourceName ?? '本地工程工作区',
+          sourceName: matched?.sourceName ?? t('本地工程工作区'),
           writable: true,
           binding: diskRes.binding,
         },
@@ -339,7 +341,7 @@ async function resolvePlayableModForRoute(opts: {
       origin: {
         sourceKind: 'local',
         sourceId: LOCAL_CUSTOM_SOURCE_ID,
-        sourceName: '本地工程工作区',
+        sourceName: t('本地工程工作区'),
         writable: true,
         binding,
       },
@@ -371,7 +373,7 @@ async function resolveEditorProjectForRoute(
         origin: {
           sourceKind: matched?.sourceKind ?? 'local',
           sourceId: matched?.sourceId ?? route.sourceId ?? LOCAL_CUSTOM_SOURCE_ID,
-          sourceName: matched?.sourceName ?? '本地工程工作区',
+          sourceName: matched?.sourceName ?? t('本地工程工作区'),
           writable: true,
           binding: diskRes.binding,
         },
@@ -419,7 +421,7 @@ async function resolveEditorProjectForRoute(
       origin: {
         sourceKind: 'local',
         sourceId: LOCAL_CUSTOM_SOURCE_ID,
-        sourceName: '本地工程工作区',
+        sourceName: t('本地工程工作区'),
         writable: true,
         binding,
       },
@@ -435,7 +437,7 @@ async function resolveEditorProjectForRoute(
       origin: {
         sourceKind: 'local',
         sourceId: LOCAL_CUSTOM_SOURCE_ID,
-        sourceName: '本地工程工作区',
+        sourceName: t('本地工程工作区'),
         writable: true,
       },
     };
@@ -513,10 +515,11 @@ export async function applyRouteToStores(route: AppRoute): Promise<void> {
       const resolved = await resolvePlayableModForRoute(route);
       if (!resolved) {
         gs.exitToStore();
-        gs.pushToast(`未找到 MOD「${route.modId}」，已返回 MOD 广场`, 'warn');
+        gs.pushToast(t('未找到 MOD「{modId}」，已返回 MOD 广场', { modId: route.modId }), 'warn');
         return;
       }
       setActiveModAssetContext(resolved.binding ?? null, resolved.mod.meta.id);
+      await setActiveModI18nContext(resolved.mod.meta.id, resolved.mod.locales);
       gs.launchModFromStore(resolved.mod, 'title', resolved.origin);
       useModStore.getState().recordPlayed(resolved.mod.meta.id);
       return;
@@ -537,7 +540,7 @@ export async function applyRouteToStores(route: AppRoute): Promise<void> {
       const resolved = await resolvePlayableModForRoute(route);
       if (!resolved) {
         gs.exitToStore();
-        gs.pushToast(`未找到可游玩的 MOD「${route.modId}」，已返回 MOD 广场`, 'warn');
+        gs.pushToast(t('未找到可游玩的 MOD「{modId}」，已返回 MOD 广场', { modId: route.modId }), 'warn');
         return;
       }
 
@@ -546,6 +549,7 @@ export async function applyRouteToStores(route: AppRoute): Promise<void> {
       }
 
       setActiveModAssetContext(resolved.binding ?? null, resolved.mod.meta.id);
+      await setActiveModI18nContext(resolved.mod.meta.id, resolved.mod.locales);
       useModStore.getState().recordPlayed(resolved.mod.meta.id);
 
       const snapshot = loadLivePlaySession(resolved.mod.meta.id, route.projectPath);
@@ -579,10 +583,11 @@ export async function applyRouteToStores(route: AppRoute): Promise<void> {
       const resolved = await resolveEditorProjectForRoute(route);
       if (!resolved) {
         gs.exitToStore();
-        gs.pushToast(`未找到可编辑的本地工程「${route.modId}」，已返回 MOD 广场`, 'warn');
+        gs.pushToast(t('未找到可编辑的本地工程「{modId}」，已返回 MOD 广场', { modId: route.modId }), 'warn');
         return;
       }
       setActiveModAssetContext(resolved.binding, resolved.mod.meta.id);
+      await setActiveModI18nContext(resolved.mod.meta.id, resolved.mod.locales);
       useEditorStore.getState().loadProjectIntoEditor(resolved.mod, resolved.binding);
       gs.launchModFromStore(resolved.mod, 'editor', resolved.origin);
       applyEditorSubState(route, resolved.mod);
@@ -688,6 +693,9 @@ export function startAppUrlSync(): void {
 
   useGameStore.subscribe(onStoreUpdate);
   useEditorStore.subscribe(onStoreUpdate);
+  subscribeI18n(() => {
+    updateDocumentTitle(deriveAppRouteFromStores());
+  });
 
   const onHistoryChange = () => {
     const gs = useGameStore.getState();

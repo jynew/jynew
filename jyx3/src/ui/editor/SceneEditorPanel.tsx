@@ -76,6 +76,8 @@ import { SceneInspectorPanel } from './scene/SceneInspectorPanel';
 import { SceneTerrainPanel } from './scene/SceneTerrainPanel';
 import { SceneAtmospherePanel } from './scene/SceneAtmospherePanel';
 import { SceneViewportPanel } from './scene/SceneViewportPanel';
+import { t as tr } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 function getToolPreviewColor(tool: EditorPlacementTool | null): number {
   if (!tool) return 0xf59e0b;
@@ -89,14 +91,14 @@ function getToolPreviewColor(tool: EditorPlacementTool | null): number {
 
 function describePlacementTool(tool: EditorPlacementTool): string {
   if (tool.kind === 'prop') {
-    if (tool.name) return `3D 素材：${tool.name}`;
-    return `3D 素材：${tool.propKind}`;
+    if (tool.name) return tr('3D 素材：{name}', { name: tool.name });
+    return tr('3D 素材：{propKind}', { propKind: tool.propKind });
   }
-  if (tool.kind === 'npc') return 'NPC 实体';
-  if (tool.kind === 'chest') return '宝箱';
-  if (tool.kind === 'portal') return '场景传送点';
-  if (tool.kind === 'trigger') return '区域触发器';
-  return '玩家出生点';
+  if (tool.kind === 'npc') return tr('NPC 实体');
+  if (tool.kind === 'chest') return tr('宝箱');
+  if (tool.kind === 'portal') return tr('场景传送点');
+  if (tool.kind === 'trigger') return tr('区域触发器');
+  return tr('玩家出生点');
 }
 
 let lastBootLogAt = 0;
@@ -110,6 +112,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
   onInitialSceneLoading,
   onInitialSceneReady,
 }) => {
+  useLocale();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<SceneRenderer | null>(null);
   const loadStartMsRef = useRef<number>(0);
@@ -337,7 +340,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     if (now - lastBootLogAt > 1500) {
       lastBootLogAt = now;
       editorLog(
-        '场景编辑器已就绪（Unity 工作区：Hierarchy / Scene / Assets / Console / Inspector / Terrain）',
+        tr('场景编辑器已就绪（Unity 工作区：Hierarchy / Scene / Assets / Console / Inspector / Terrain）'),
         { level: 'info', source: 'Editor' }
       );
     }
@@ -392,7 +395,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
       onEditorTransformEnd: () => callbacksRef.current.endTransformDrag(),
       onEditorPlaceAt: (pos, rotY) => {
         callbacksRef.current.placeEntityAt(pos, rotY);
-        editorLog(`已在 (${pos.x}, ${pos.y}, ${pos.z}) 放置实体`, {
+        editorLog(tr('已在 ({x}, {y}, {z}) 放置实体', { x: pos.x, y: pos.y, z: pos.z }), {
           level: 'info',
           source: 'Scene',
         });
@@ -406,8 +409,8 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
         renderer.applyEditorTerrainEdits(updated);
       },
       onEditorModelError: (entityKey, url, msg) => {
-        callbacksRef.current.pushToast(`3D 模型加载失败 (${url}): ${msg}`, 'warn');
-        editorLog(`3D 模型加载失败: ${url}`, {
+        callbacksRef.current.pushToast(tr('3D 模型加载失败 ({url}): {msg}', { url, msg }), 'warn');
+        editorLog(tr('3D 模型加载失败: {url}', { url }), {
           level: 'error',
           source: 'Assets',
           details: `Entity: ${entityKey}\nURL: ${url}\nError: ${msg}`,
@@ -435,11 +438,11 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
           setCameraState(renderer.getEditorCameraState());
           const elapsedMs = Math.max(1, Math.round(performance.now() - loadStartMsRef.current));
           editorLog(
-            `场景「${sceneNameRef.current}」载入完成 (${elapsedMs}ms) · 实景素材 ${templates.length} 种 · 碰撞体 ${navStats.obstacles} 个`,
+            tr('场景「{current}」载入完成 ({elapsedMs}ms) · 实景素材 {templatesCount} 种 · 碰撞体 {obstacles} 个', { current: sceneNameRef.current, elapsedMs, templatesCount: templates.length, obstacles: navStats.obstacles }),
             {
               level: 'info',
               source: 'Scene',
-              details: `地形网格: ${tInfo.hasTerrain ? '支持雕琢与地表刷' : '无独立地形网格'}\n动态碰撞体: ${navStats.obstacles}\n打通原位: ${navStats.openings}\n手绘可行走格: ${navStats.manualCells}`,
+              details: tr('地形网格: {val}\n动态碰撞体: {obstacles}\n打通原位: {openings}\n手绘可行走格: {manualCells}', { val: tInfo.hasTerrain ? tr('支持雕琢与地表刷') : tr('无独立地形网格'), obstacles: navStats.obstacles, openings: navStats.openings, manualCells: navStats.manualCells }),
             }
           );
           notifyInitialReady();
@@ -612,14 +615,14 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     } else {
       duplicateSelectedEntity();
     }
-    editorLog(`已复制 ${targets.length} 个选中对象`, { level: 'info', source: 'Editor' });
+    editorLog(tr('已复制 {targetsCount} 个选中对象', { targetsCount: targets.length }), { level: 'info', source: 'Editor' });
   }, [duplicateSelectedEntity]);
 
   const handleDeleteSelected = useCallback(() => {
     const count = selectedTargetsRef.current.length;
     if (count === 0) return;
     deleteSelectedEntity();
-    editorLog(`已删除/隐藏 ${count} 个选中对象`, { level: 'info', source: 'Editor' });
+    editorLog(tr('已删除/隐藏 {count} 个选中对象', { count }), { level: 'info', source: 'Editor' });
   }, [deleteSelectedEntity]);
 
   const handleNudgeSelected = useCallback(
@@ -789,7 +792,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
         }
       }
     });
-    editorLog(`已将 ${targets.length} 个选中对象贴合地面高度`, {
+    editorLog(tr('已将 {targetsCount} 个选中对象贴合地面高度', { targetsCount: targets.length }), {
       level: 'info',
       source: 'Editor',
     });
@@ -798,14 +801,14 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
   const activateTerrainBrush = (mode: TerrainBrushMode) => {
     const next = terrainBrushMode === mode ? 'off' : mode;
     if (next !== 'off' && !sceneLoading && !terrainInfo.hasTerrain) {
-      const msg = '当前导入场景未检测到独立地形网格（室外地图与自定义场景支持地形雕琢与地表刷）';
+      const msg = tr('当前导入场景未检测到独立地形网格（室外地图与自定义场景支持地形雕琢与地表刷）');
       pushToast(msg, 'warn');
       editorLog(msg, { level: 'warn', source: 'Terrain' });
       return;
     }
     setTerrainBrushMode(next);
     if (next !== 'off') {
-      editorLog(`已启用地形笔刷：${next}`, { level: 'info', source: 'Terrain' });
+      editorLog(tr('已启用地形笔刷：{next}', { next }), { level: 'info', source: 'Terrain' });
     }
   };
 
@@ -837,7 +840,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     } else {
       addPropAt(propKind, pos, undefined, undefined, yaw);
     }
-    editorLog(`已在 (${pos.x}, ${pos.z}) 创建 ${kind}`, {
+    editorLog(tr('已在 ({x}, {z}) 创建 {kind}', { x: pos.x, z: pos.z, kind }), {
       level: 'info',
       source: 'Scene',
     });
@@ -877,7 +880,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
       setSelectedTarget({ kind: 'spawn', id: 'spawnPoint' });
     }
     editorLog(
-      `拖放资源「${payload.name ?? payload.kind}」至 (${pt.x}, ${pt.y}, ${pt.z})`,
+      tr('拖放资源「{kind}」至 ({x}, {y}, {z})', { kind: payload.name ?? payload.kind, x: pt.x, y: pt.y, z: pt.z }),
       {
         level: 'info',
         source: 'Assets',
@@ -894,8 +897,8 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
           ?.props.find((x) => x.id === selectedTarget.id);
         if (p) p.gltfUrl = assetPath;
       });
-      pushToast('已应用外部模型到选中摆件', 'success');
-      editorLog(`已应用外部模型 ${assetPath} 到选中摆件`, { level: 'info', source: 'Assets', target: selectedTarget });
+      pushToast(tr('已应用外部模型到选中摆件'), 'success');
+      editorLog(tr('已应用外部模型 {assetPath} 到选中摆件', { assetPath }), { level: 'info', source: 'Assets', target: selectedTarget });
     } else if (selectedTarget.kind === 'npc') {
       mutateMod((d) => {
         const n = d.scenes
@@ -903,8 +906,8 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
           ?.npcs.find((x) => x.id === selectedTarget.id);
         if (n) n.gltfUrl = assetPath;
       });
-      pushToast('已应用外部模型到选中 NPC', 'success');
-      editorLog(`已应用外部模型 ${assetPath} 到选中 NPC`, { level: 'info', source: 'Assets', target: selectedTarget });
+      pushToast(tr('已应用外部模型到选中 NPC'), 'success');
+      editorLog(tr('已应用外部模型 {assetPath} 到选中 NPC', { assetPath }), { level: 'info', source: 'Assets', target: selectedTarget });
     } else if (selectedTarget.kind === 'chest') {
       mutateMod((d) => {
         const c = d.scenes
@@ -912,8 +915,8 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
           ?.chests.find((x) => x.id === selectedTarget.id);
         if (c) c.gltfUrl = assetPath;
       });
-      pushToast('已应用外部模型到选中宝箱', 'success');
-      editorLog(`已应用外部模型 ${assetPath} 到选中宝箱`, { level: 'info', source: 'Assets', target: selectedTarget });
+      pushToast(tr('已应用外部模型到选中宝箱'), 'success');
+      editorLog(tr('已应用外部模型 {assetPath} 到选中宝箱', { assetPath }), { level: 'info', source: 'Assets', target: selectedTarget });
     }
   };
 
@@ -941,7 +944,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     if (t.kind === 'sceneNode') {
       const nextVis = node.visible === false;
       updateSceneNodeOverride(t.id, { visible: nextVis });
-      editorLog(`${nextVis ? '显示' : '隐藏'}实景节点：${t.id}`, {
+      editorLog(tr('{val}实景节点：{id}', { val: nextVis ? tr('显示') : tr('隐藏'), id: t.id }), {
         level: 'info',
         source: 'Scene',
         target: t,
@@ -963,7 +966,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     const stats = rendererRef.current?.refreshEditorWalkableAndColliders();
     if (stats) {
       setLastNavStats(stats);
-      const msg = `已刷新碰撞与可行走区：障碍 ${stats.obstacles} 个，已打通原位 ${stats.openings} 处，手绘 ${stats.manualCells} 格`;
+      const msg = tr('已刷新碰撞与可行走区：障碍 {obstacles} 个，已打通原位 {openings} 处，手绘 {manualCells} 格', { obstacles: stats.obstacles, openings: stats.openings, manualCells: stats.manualCells });
       pushToast(msg, 'info');
       editorLog(msg, { level: 'info', source: 'NavMesh' });
     }
@@ -974,7 +977,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
       const s = d.scenes.find((x) => x.id === scene.id);
       if (s) s.theme = theme;
     });
-    editorLog(`场景主题已切换为 ${theme}`, { level: 'info', source: 'Scene' });
+    editorLog(tr('场景主题已切换为 {theme}', { theme }), { level: 'info', source: 'Scene' });
   };
 
   const atmospherePanel = (
@@ -1006,7 +1009,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     if (!preset) return;
     setSceneLayoutPreset(presetId, preset.build());
     setLayoutMenuOpen(false);
-    editorLog(`工作区布局已切换为「${preset.label}」`, { level: 'info', source: 'Editor' });
+    editorLog(tr('工作区布局已切换为「{label}」', { label: preset.label }), { level: 'info', source: 'Editor' });
   };
 
   latestCommandHandlersRef.current = {
@@ -1077,7 +1080,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
           panels={[
             {
               id: 'hierarchy',
-              title: '层级 Hierarchy',
+              title: tr('层级 Hierarchy'),
               icon: <ListTree className="h-3.5 w-3.5 text-amber-400" />,
               badge: (
                 <span className="rounded bg-stone-800 px-1 py-0.2 font-mono text-[9px] text-stone-400 tabular-nums">
@@ -1099,25 +1102,25 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                   onSelectSceneId={setSelectedSceneId}
                   onCreateNewScene={() => {
                     createNewScene();
-                    editorLog('已新建 3D 探索场景', { level: 'info', source: 'Scene' });
+                    editorLog(tr('已新建 3D 探索场景'), { level: 'info', source: 'Scene' });
                   }}
                   onCreateNewBattleScene={() => {
                     createNewBattleScene();
-                    editorLog('已新建 3D 战斗场景', { level: 'info', source: 'Scene' });
+                    editorLog(tr('已新建 3D 战斗场景'), { level: 'info', source: 'Scene' });
                   }}
                   onDuplicateScene={(id) => {
                     duplicateScene(id);
-                    editorLog(`已复制场景 ${id}`, { level: 'info', source: 'Scene' });
+                    editorLog(tr('已复制场景 {id}', { id }), { level: 'info', source: 'Scene' });
                   }}
                   onDeleteScene={(id) => {
                     deleteScene(id);
-                    editorLog(`已删除场景 ${id}`, { level: 'warn', source: 'Scene' });
+                    editorLog(tr('已删除场景 {id}', { id }), { level: 'warn', source: 'Scene' });
                   }}
                   onExtractBattleScenes={() => {
                     const count = extractBattleScenesFromBattles();
                     if (count > 0) {
                       setSceneTypeFilter('battle');
-                      const msg = `已从战斗配置提取 ${count} 个 3D 战斗场景，可直接进行 3D 地编`;
+                      const msg = tr('已从战斗配置提取 {count} 个 3D 战斗场景，可直接进行 3D 地编', { count });
                       pushToast(msg, 'success');
                       editorLog(msg, { level: 'info', source: 'Scene' });
                     }
@@ -1131,7 +1134,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                   onDeleteSelected={handleDeleteSelected}
                   onRenameEntity={(t, nextName) => {
                     renameEntity(t, nextName);
-                    editorLog(`已重命名对象为「${nextName}」`, {
+                    editorLog(tr('已重命名对象为「{nextName}」', { nextName }), {
                       level: 'info',
                       source: 'Editor',
                       target: t,
@@ -1141,7 +1144,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                   onToggleVisibility={handleToggleHierarchyVisibility}
                   onResetSceneNodeOverride={(np) => {
                     resetSceneNodeOverride(np);
-                    editorLog(`已恢复实景节点初始状态：${np}`, {
+                    editorLog(tr('已恢复实景节点初始状态：{np}', { np }), {
                       level: 'info',
                       source: 'Scene',
                       target: { kind: 'sceneNode', id: np },
@@ -1169,7 +1172,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
             },
             {
               id: 'viewport',
-              title: '3D 场景 Scene',
+              title: tr('3D 场景 Scene'),
               icon: <Compass className="h-3.5 w-3.5 text-sky-400" />,
               content: (
                 <SceneViewportPanel
@@ -1241,7 +1244,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                   onSetWalkableBrushRadius={setWalkableBrushRadius}
                   onClearWalkableEdits={() => {
                     clearWalkableEdits();
-                    editorLog('已清空手绘可行走区格子', { level: 'info', source: 'NavMesh' });
+                    editorLog(tr('已清空手绘可行走区格子'), { level: 'info', source: 'NavMesh' });
                   }}
                   onExitWalkablePaint={() => setWalkablePaintTool('off')}
                   onSetTerrainBrushRadius={setTerrainBrushRadius}
@@ -1265,7 +1268,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
             },
             {
               id: 'assets',
-              title: '资产 Assets',
+              title: tr('资产 Assets'),
               icon: <FolderKanban className="h-3.5 w-3.5 text-amber-300" />,
               content: (
                 <SceneAssetsPanel
@@ -1295,14 +1298,14 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                       item.name,
                       degToRad(placementYawDeg)
                     );
-                    editorLog(`已在视口中心放置素材「${item.name}」`, {
+                    editorLog(tr('已在视口中心放置素材「{name}」', { name: item.name }), {
                       level: 'info',
                       source: 'Assets',
                     });
                   }}
                   onStampProceduralProp={(kind, label) => {
                     addPropAt(kind, getViewportPoint(), undefined, label, degToRad(placementYawDeg));
-                    editorLog(`已在视口中心放置程序化建筑「${label}」`, {
+                    editorLog(tr('已在视口中心放置程序化建筑「{label}」', { label }), {
                       level: 'info',
                       source: 'Assets',
                     });
@@ -1315,7 +1318,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
             },
             {
               id: 'console',
-              title: '日志 Console',
+              title: tr('日志 Console'),
               icon: <Terminal className="h-3.5 w-3.5 text-sky-400" />,
               badge:
                 consoleCounts.error > 0 || consoleCounts.warn > 0 ? (
@@ -1343,7 +1346,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
             },
             {
               id: 'inspector',
-              title: '属性 Inspector',
+              title: tr('属性 Inspector'),
               icon: <Layers className="h-3.5 w-3.5 text-emerald-400" />,
               content: (
                 <SceneInspectorPanel
@@ -1378,7 +1381,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                   onCreateQuickLuaScriptForNpc={(npcId) => {
                     const createdId = createQuickLuaScriptForNpc(npcId);
                     if (createdId) {
-                      editorLog(`已为 NPC 新建并绑定脚本 ${createdId}`, {
+                      editorLog(tr('已为 NPC 新建并绑定脚本 {createdId}', { createdId }), {
                         level: 'info',
                         source: 'Editor',
                       });
@@ -1387,7 +1390,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                   }}
                   onDetachBakedEntity={(kind, id) => {
                     detachBakedEntity(kind, id);
-                    editorLog(`已脱离实景烘焙网格 (${kind}:${id})`, {
+                    editorLog(tr('已脱离实景烘焙网格 ({kind}:{id})', { kind, id }), {
                       level: 'info',
                       source: 'Scene',
                       target: { kind, id },
@@ -1396,7 +1399,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                   onUpdateSceneNodeOverride={updateSceneNodeOverride}
                   onResetSceneNodeOverride={(np) => {
                     resetSceneNodeOverride(np);
-                    editorLog(`已恢复实景节点初始状态：${np}`, {
+                    editorLog(tr('已恢复实景节点初始状态：{np}', { np }), {
                       level: 'info',
                       source: 'Scene',
                       target: { kind: 'sceneNode', id: np },
@@ -1412,7 +1415,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
             },
             {
               id: 'terrain',
-              title: '地编 Terrain',
+              title: tr('地编 Terrain'),
               icon: <Mountain className="h-3.5 w-3.5 text-amber-400" />,
               badge:
                 terrainBrushMode !== 'off' || walkablePaintTool !== 'off' ? (
@@ -1449,15 +1452,15 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                   onSetTerrainTileRepeat={setTerrainTileRepeat}
                   onClearTerrainHeightEdits={() => {
                     clearTerrainHeightEdits();
-                    editorLog('已还原场景地形高度编辑', { level: 'info', source: 'Terrain' });
+                    editorLog(tr('已还原场景地形高度编辑'), { level: 'info', source: 'Terrain' });
                   }}
                   onClearTerrainPaintEdits={() => {
                     clearTerrainPaintEdits();
-                    editorLog('已清除地表材质涂刷', { level: 'info', source: 'Terrain' });
+                    editorLog(tr('已清除地表材质涂刷'), { level: 'info', source: 'Terrain' });
                   }}
                   onClearAllTerrainEdits={() => {
                     clearAllTerrainEdits();
-                    editorLog('已重置全部地形编辑数据', { level: 'warn', source: 'Terrain' });
+                    editorLog(tr('已重置全部地形编辑数据'), { level: 'warn', source: 'Terrain' });
                   }}
                   onSetShowWalkableOverlay={setShowWalkableOverlay}
                   onSetShowColliders={setShowColliders}
@@ -1467,7 +1470,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                   onRefreshWalkableAndColliders={handleRefreshNavMesh}
                   onClearWalkableEdits={() => {
                     clearWalkableEdits();
-                    editorLog('已清空手绘可行走区格子', { level: 'info', source: 'NavMesh' });
+                    editorLog(tr('已清空手绘可行走区格子'), { level: 'info', source: 'NavMesh' });
                   }}
                   onSetPlacementTool={setPlacementTool}
                   onSetContinuousPlace={setContinuousPlace}
@@ -1530,7 +1533,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
         <button
           type="button"
           onClick={() => focusSceneDockPanel('console')}
-          title="点击打开日志控制台 (Console)"
+          title={tr('点击打开日志控制台 (Console)')}
           className="flex min-w-0 flex-1 items-center gap-1.5 text-left hover:text-stone-100"
         >
           {latestLog?.level === 'error' ? (
@@ -1551,7 +1554,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
             type="button"
             onClick={() => focusSceneDockPanel('console')}
             className="flex items-center gap-1.5 font-mono tabular-nums hover:text-stone-200"
-            title="查看控制台日志统计"
+            title={tr('查看控制台日志统计')}
           >
             <span className={consoleCounts.warn > 0 ? 'text-amber-300' : 'text-stone-500'}>
               ! {consoleCounts.warn}
@@ -1580,13 +1583,15 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                 setLayoutMenuOpen((v) => !v);
               }}
               className="flex items-center gap-1 rounded border border-stone-700 bg-stone-950 px-1.5 py-0.2 text-[10px] text-stone-300 hover:border-amber-500 hover:text-amber-200"
-              title="切换 Unity 工作区布局预设"
+              title={tr('切换 Unity 工作区布局预设')}
             >
               <LayoutGrid className="h-2.5 w-2.5 text-amber-400" />
               <span>
-                布局:{' '}
-                {SCENE_LAYOUT_PRESETS.find((p) => p.id === activeLayoutPreset)?.label ??
-                  'Unity 默认'}
+                {tr('布局:')}{' '}
+                {tr(
+                  SCENE_LAYOUT_PRESETS.find((p) => p.id === activeLayoutPreset)?.label ??
+                    'Unity 默认'
+                )}
               </span>
             </button>
             {layoutMenuOpen && (
@@ -1595,7 +1600,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                 className="absolute right-0 bottom-full z-50 mb-1 w-60 rounded-lg border border-stone-700 bg-stone-900 p-1 shadow-2xl"
               >
                 <div className="px-2 py-1 text-[10px] font-semibold text-stone-500">
-                  Unity 工作区布局预设
+                  {tr('Unity 工作区布局预设')}
                 </div>
                 {SCENE_LAYOUT_PRESETS.map((preset) => (
                   <button
@@ -1609,8 +1614,8 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                         : 'text-stone-200 hover:bg-stone-800'
                     }`}
                   >
-                    <span className="text-[11px] font-semibold">{preset.label}</span>
-                    <span className="text-[10px] text-stone-400">{preset.description}</span>
+                    <span className="text-[11px] font-semibold">{tr(preset.label)}</span>
+                    <span className="text-[10px] text-stone-400">{tr(preset.description)}</span>
                   </button>
                 ))}
               </div>
@@ -1626,7 +1631,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
             key: `builtin:prefab:${previewPrefab.id}`,
             name: previewPrefab.name,
             subtitle: previewPrefab.sourceScene
-              ? `来自 ${previewPrefab.sourceScene}`
+              ? tr('来自 {sourceScene}', { sourceScene: previewPrefab.sourceScene })
               : previewPrefab.rawName,
             previewKind: 'model',
             modelPreset: previewPrefab.category === 'character' ? 'character' : 'prop',

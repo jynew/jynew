@@ -29,6 +29,8 @@ import {
 } from './AssetPreviewWidgets';
 import { DockWorkspace } from './DockWorkspace';
 import { ModelSelectorField } from './ModelAssetLibrary';
+import { t as tr } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 const MODEL_STYLES: ModelStyle[] = [
   'hero',
@@ -81,6 +83,7 @@ const REQUIRED_STATS = [
 // ============================================================================
 
 export const CharactersEditor: React.FC = () => {
+  useLocale();
   const { mod, selectedCharacterId, setSelectedCharacterId, mutateMod } =
     useEditorStore();
   const ch =
@@ -94,8 +97,8 @@ export const CharactersEditor: React.FC = () => {
     mutateMod((d) => {
       d.characters.push({
         id,
-        name: '新侠客',
-        title: '江湖新人',
+        name: tr('新侠客'),
+        title: tr('江湖新人'),
         portraitId: 'hero_azure',
         modelStyle: 'hero',
         sex: 'male',
@@ -125,7 +128,7 @@ export const CharactersEditor: React.FC = () => {
         hpInc: 18,
         skills: [{ skillId: d.skills[0]?.id ?? 'basic_fist', level: 1 }],
         items: [],
-        bio: '新创建的江湖角色。',
+        bio: tr('新创建的江湖角色。'),
       });
     });
     setSelectedCharacterId(id);
@@ -136,7 +139,7 @@ export const CharactersEditor: React.FC = () => {
     mutateMod((d) => {
       const clone = JSON.parse(JSON.stringify(ch));
       clone.id = id;
-      clone.name = `${ch.name} 副本`;
+      clone.name = tr('{name} 副本', { name: ch.name });
       d.characters.push(clone);
     });
     setSelectedCharacterId(id);
@@ -157,15 +160,15 @@ export const CharactersEditor: React.FC = () => {
   return (
     <DataDockSplit
       workspaceId="characters"
-      listTitle={`角色列表 (${mod.characters.length})`}
-      detailTitle={`角色属性 · ${ch.name}`}
+      listTitle={tr('角色列表 ({charactersCount})', { charactersCount: mod.characters.length })}
+      detailTitle={tr('角色属性 · {name}', { name: ch.name })}
       list={
         <ListSidebar
-          title={`角色列表 (${mod.characters.length})`}
+          title={tr('角色列表 ({charactersCount})', { charactersCount: mod.characters.length })}
           onAdd={addChar}
           items={mod.characters.map((c) => ({
             id: c.id,
-            label: `${c.name}${c.id === mod.protagonistId ? ' [主角]' : ''}`,
+            label: `${c.name}${c.id === mod.protagonistId ? tr(' [主角]') : ''}`,
             sub: `Lv.${c.level} · ${c.title}`,
             thumbSrc: getPortraitUrl(c.portraitId, c.name, headPrefix),
             thumbFallback: getFallbackPortraitUrl(c.portraitId, c.name),
@@ -184,7 +187,7 @@ export const CharactersEditor: React.FC = () => {
                 {ch.name} <span className="text-xs font-normal text-stone-500">({ch.id})</span>
               </h2>
               <p className="text-[11px] text-stone-400">
-                可实时预览与替换 3D 角色模型、导入自定义立绘头像、编辑全部武学与属性。
+                {tr('可实时预览与替换 3D 角色模型、导入自定义立绘头像、编辑全部武学与属性。')}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -193,7 +196,7 @@ export const CharactersEditor: React.FC = () => {
                 onClick={duplicateChar}
                 className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1.5 text-stone-200 hover:border-amber-500"
               >
-                <Copy className="h-3.5 w-3.5" /> 复制角色
+                <Copy className="h-3.5 w-3.5" /> {tr('复制角色')}
               </button>
               <button
                 type="button"
@@ -201,12 +204,12 @@ export const CharactersEditor: React.FC = () => {
                 onClick={deleteChar}
                 title={
                   ch.id === mod.protagonistId
-                    ? '主角不能直接删除（可先在元信息页更换主角）'
-                    : '删除当前角色'
+                    ? tr('主角不能直接删除（可先在元信息页更换主角）')
+                    : tr('删除当前角色')
                 }
                 className="flex items-center gap-1 rounded-lg border border-red-900/60 bg-red-950/50 px-2.5 py-1.5 text-red-300 hover:bg-red-900/60 disabled:opacity-40"
               >
-                <Trash2 className="h-3.5 w-3.5" /> 删除
+                <Trash2 className="h-3.5 w-3.5" /> {tr('删除')}
               </button>
             </div>
           </div>
@@ -219,14 +222,14 @@ export const CharactersEditor: React.FC = () => {
                 modelStyle={ch.modelStyle}
                 preset="character"
                 height={260}
-                title={`角色 3D 模型预览 — ${ch.name}`}
+                title={tr('角色 3D 模型预览 — {name}', { name: ch.name })}
               />
             </div>
 
             <div className="space-y-3 lg:col-span-7">
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <LabeledInput
-                  label="姓名"
+                  label={tr('姓名')}
                   value={ch.name}
                   onChange={(v) =>
                     mutateMod((d) => {
@@ -236,7 +239,7 @@ export const CharactersEditor: React.FC = () => {
                   }
                 />
                 <LabeledInput
-                  label="称号"
+                  label={tr('称号')}
                   value={ch.title}
                   onChange={(v) =>
                     mutateMod((d) => {
@@ -246,7 +249,7 @@ export const CharactersEditor: React.FC = () => {
                   }
                 />
                 <div>
-                  <label className="mb-1 block text-stone-400">性别</label>
+                  <label className="mb-1 block text-stone-400">{tr('性别')}</label>
                   <select
                     value={ch.sex}
                     onChange={(e) =>
@@ -257,12 +260,12 @@ export const CharactersEditor: React.FC = () => {
                     }
                     className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1.5"
                   >
-                    <option value="male">男 (male)</option>
-                    <option value="female">女 (female)</option>
+                    <option value="male">{tr('男 (male)')}</option>
+                    <option value="female">{tr('女 (female)')}</option>
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-stone-400">内力性质</label>
+                  <label className="mb-1 block text-stone-400">{tr('内力性质')}</label>
                   <select
                     value={ch.mpType}
                     onChange={(e) =>
@@ -273,15 +276,15 @@ export const CharactersEditor: React.FC = () => {
                     }
                     className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1.5"
                   >
-                    <option value="harmony">调和 (harmony)</option>
-                    <option value="yin">阴性 (yin)</option>
-                    <option value="yang">阳性 (yang)</option>
+                    <option value="harmony">{tr('调和 (harmony)')}</option>
+                    <option value="yin">{tr('阴性 (yin)')}</option>
+                    <option value="yang">{tr('阳性 (yang)')}</option>
                   </select>
                 </div>
               </div>
 
               <ImageAssetField
-                label="角色立绘 / 头像 (支持上传图片或选择内置头像)"
+                label={tr('角色立绘 / 头像 (支持上传图片或选择内置头像)')}
                 category="portrait"
                 headPrefix={headPrefix}
                 fallbackName={ch.name}
@@ -297,7 +300,7 @@ export const CharactersEditor: React.FC = () => {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
                   <label className="mb-1 block text-[11px] text-stone-400">
-                    程序化外观回退 (modelStyle)
+                    {tr('程序化外观回退 (modelStyle)')}
                   </label>
                   <select
                     value={ch.modelStyle}
@@ -318,11 +321,11 @@ export const CharactersEditor: React.FC = () => {
                 </div>
                 <div className="sm:col-span-2">
                   <ModelSelectorField
-                    label="3D 角色模型 (内置115角色 / 导入 .glb/.gltf/.fbx/.obj)"
+                    label={tr('3D 角色模型 (内置115角色 / 导入 .glb/.gltf/.fbx/.obj)')}
                     value={ch.gltfUrl ?? ''}
                     category="character"
                     builtinKind="character"
-                    placeholder="留空则使用左侧程序化武侠人物"
+                    placeholder={tr('留空则使用左侧程序化武侠人物')}
                     onChange={(url) =>
                       mutateMod((d) => {
                         const x = d.characters.find((c) => c.id === ch.id);
@@ -338,7 +341,7 @@ export const CharactersEditor: React.FC = () => {
           {/* Full Attribute Grid */}
           <div className="space-y-3 rounded-2xl border border-stone-800 bg-stone-900 p-4">
             <div className="flex items-center justify-between">
-              <span className="font-bold text-amber-200">全部角色属性与资质</span>
+              <span className="font-bold text-amber-200">{tr('全部角色属性与资质')}</span>
               <label className="flex cursor-pointer items-center gap-1.5 text-stone-200">
                 <input
                   type="checkbox"
@@ -351,34 +354,34 @@ export const CharactersEditor: React.FC = () => {
                   }
                   className="accent-amber-400"
                 />
-                左右互搏 (双连击)
+                {tr('左右互搏 (双连击)')}
               </label>
             </div>
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 md:grid-cols-6">
               {(
                 [
-                  ['level', '初始等级'],
-                  ['exp', '初始经验'],
-                  ['maxHp', '最大生命'],
-                  ['maxMp', '最大内力'],
-                  ['hpInc', '升级生命+'],
-                  ['attack', '攻击力'],
-                  ['defence', '防御力'],
-                  ['qinggong', '轻功'],
-                  ['iq', '悟性'],
-                  ['pinde', '品德'],
-                  ['shengwang', '声望'],
-                  ['wuxuechangshi', '武学常识'],
-                  ['quanzhang', '拳掌'],
-                  ['yujian', '御剑'],
-                  ['shuadao', '耍刀'],
-                  ['qimen', '奇门/特技'],
-                  ['anqi', '暗器'],
-                  ['heal', '医疗'],
-                  ['usePoison', '用毒'],
-                  ['dePoison', '解毒'],
-                  ['antiPoison', '抗毒'],
-                  ['attackPoison', '攻击带毒'],
+                  ['level', tr('初始等级')],
+                  ['exp', tr('初始经验')],
+                  ['maxHp', tr('最大生命')],
+                  ['maxMp', tr('最大内力')],
+                  ['hpInc', tr('升级生命+')],
+                  ['attack', tr('攻击力')],
+                  ['defence', tr('防御力')],
+                  ['qinggong', tr('轻功')],
+                  ['iq', tr('悟性')],
+                  ['pinde', tr('品德')],
+                  ['shengwang', tr('声望')],
+                  ['wuxuechangshi', tr('武学常识')],
+                  ['quanzhang', tr('拳掌')],
+                  ['yujian', tr('御剑')],
+                  ['shuadao', tr('耍刀')],
+                  ['qimen', tr('奇门/特技')],
+                  ['anqi', tr('暗器')],
+                  ['heal', tr('医疗')],
+                  ['usePoison', tr('用毒')],
+                  ['dePoison', tr('解毒')],
+                  ['antiPoison', tr('抗毒')],
+                  ['attackPoison', tr('攻击带毒')],
                 ] as const
               ).map(([field, label]) => (
                 <LabeledNumber
@@ -397,7 +400,7 @@ export const CharactersEditor: React.FC = () => {
 
             <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-3">
               <LabeledInput
-                label="离队触发事件 (leaveEventId，可选)"
+                label={tr('离队触发事件 (leaveEventId，可选)')}
                 value={ch.leaveEventId ?? ''}
                 onChange={(v) =>
                   mutateMod((d) => {
@@ -407,7 +410,7 @@ export const CharactersEditor: React.FC = () => {
                 }
               />
               <div className="sm:col-span-2">
-                <label className="mb-1 block text-stone-400">人物简介 (bio)</label>
+                <label className="mb-1 block text-stone-400">{tr('人物简介 (bio)')}</label>
                 <input
                   value={ch.bio}
                   onChange={(e) =>
@@ -425,10 +428,10 @@ export const CharactersEditor: React.FC = () => {
           {/* Equipment, Inventory & Skills */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <div className="space-y-3 rounded-2xl border border-stone-800 bg-stone-900 p-4">
-              <div className="font-bold text-amber-200">装备与携带物品</div>
+              <div className="font-bold text-amber-200">{tr('装备与携带物品')}</div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-stone-400">装备武器</label>
+                  <label className="mb-1 block text-stone-400">{tr('装备武器')}</label>
                   <select
                     value={ch.weaponId ?? ''}
                     onChange={(e) =>
@@ -439,7 +442,7 @@ export const CharactersEditor: React.FC = () => {
                     }
                     className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1.5"
                   >
-                    <option value="">（无）</option>
+                    <option value="">{tr('（无）')}</option>
                     {mod.items.map((it) => (
                       <option key={it.id} value={it.id}>
                         {it.name} ({it.type})
@@ -448,7 +451,7 @@ export const CharactersEditor: React.FC = () => {
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-stone-400">装备防具</label>
+                  <label className="mb-1 block text-stone-400">{tr('装备防具')}</label>
                   <select
                     value={ch.armorId ?? ''}
                     onChange={(e) =>
@@ -459,7 +462,7 @@ export const CharactersEditor: React.FC = () => {
                     }
                     className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1.5"
                   >
-                    <option value="">（无）</option>
+                    <option value="">{tr('（无）')}</option>
                     {mod.items.map((it) => (
                       <option key={it.id} value={it.id}>
                         {it.name} ({it.type})
@@ -470,7 +473,7 @@ export const CharactersEditor: React.FC = () => {
               </div>
 
               <div className="flex items-center justify-between pt-1">
-                <span className="font-semibold text-stone-300">随身携带道具</span>
+                <span className="font-semibold text-stone-300">{tr('随身携带道具')}</span>
                 <button
                   type="button"
                   onClick={() =>
@@ -481,7 +484,7 @@ export const CharactersEditor: React.FC = () => {
                   }
                   className="rounded bg-amber-500/20 px-2 py-0.5 text-amber-300"
                 >
-                  + 添加道具
+                  {tr('+ 添加道具')}
                 </button>
               </div>
               <div className="space-y-1.5">
@@ -531,14 +534,14 @@ export const CharactersEditor: React.FC = () => {
                   </div>
                 ))}
                 {ch.items.length === 0 && (
-                  <div className="text-[11px] text-stone-500">暂无随身携带物品。</div>
+                  <div className="text-[11px] text-stone-500">{tr('暂无随身携带物品。')}</div>
                 )}
               </div>
             </div>
 
             <div className="space-y-3 rounded-2xl border border-stone-800 bg-stone-900 p-4">
               <div className="flex items-center justify-between">
-                <span className="font-bold text-amber-200">初始武学配置 ({ch.skills.length})</span>
+                <span className="font-bold text-amber-200">{tr('初始武学配置 (')}{ch.skills.length})</span>
                 <button
                   type="button"
                   onClick={() =>
@@ -550,7 +553,7 @@ export const CharactersEditor: React.FC = () => {
                   }
                   className="rounded bg-amber-500/20 px-2 py-0.5 text-amber-300"
                 >
-                  + 添加武学
+                  {tr('+ 添加武学')}
                 </button>
               </div>
               <div className="space-y-1.5">
@@ -615,6 +618,7 @@ export const CharactersEditor: React.FC = () => {
 // ============================================================================
 
 export const SkillsEditor: React.FC = () => {
+  useLocale();
   const { mod, selectedSkillId, setSelectedSkillId, mutateMod } = useEditorStore();
   const skill = mod.skills.find((s) => s.id === selectedSkillId) ?? mod.skills[0];
   if (!skill) return null;
@@ -640,7 +644,7 @@ export const SkillsEditor: React.FC = () => {
     mutateMod((d) => {
       d.skills.push({
         id,
-        name: '新创绝学',
+        name: tr('新创绝学'),
         category: 'yujian',
         coverType: 'CROSS',
         castRange: 3,
@@ -653,7 +657,7 @@ export const SkillsEditor: React.FC = () => {
         healPower: 0,
         detoxPower: 0,
         vfxStyle: 'slash',
-        description: '自创武学招式。',
+        description: tr('自创武学招式。'),
       });
     });
     setSelectedSkillId(id);
@@ -664,7 +668,7 @@ export const SkillsEditor: React.FC = () => {
     mutateMod((d) => {
       const clone = JSON.parse(JSON.stringify(skill));
       clone.id = id;
-      clone.name = `${skill.name} 改`;
+      clone.name = tr('{name} 改', { name: skill.name });
       d.skills.push(clone);
     });
     setSelectedSkillId(id);
@@ -728,9 +732,9 @@ export const SkillsEditor: React.FC = () => {
       if (updatedCount > 0) {
         useGameStore
           .getState()
-          .pushToast(`已为 ${updatedCount} 门武功补全原版 JYX2 1:1 战斗特效（记得保存工程）`, 'success');
+          .pushToast(tr('已为 {updatedCount} 门武功补全原版 JYX2 1:1 战斗特效（记得保存工程）', { updatedCount }), 'success');
       } else {
-        useGameStore.getState().pushToast('未找到可自动补全的同名武学特效配置', 'info');
+        useGameStore.getState().pushToast(tr('未找到可自动补全的同名武学特效配置'), 'info');
       }
     } finally {
       setSyncingVfx(false);
@@ -754,16 +758,16 @@ export const SkillsEditor: React.FC = () => {
   return (
     <DataDockSplit
       workspaceId="skills"
-      listTitle={`武功列表 (${mod.skills.length})`}
-      detailTitle={`武学编辑 · ${skill.name}`}
+      listTitle={tr('武功列表 ({skillsCount})', { skillsCount: mod.skills.length })}
+      detailTitle={tr('武学编辑 · {name}', { name: skill.name })}
       list={
         <ListSidebar
-          title={`武功列表 (${mod.skills.length})`}
+          title={tr('武功列表 ({skillsCount})', { skillsCount: mod.skills.length })}
           onAdd={addSkill}
           items={mod.skills.map((s) => ({
             id: s.id,
             label: s.name,
-            sub: `${s.coverType} · ${s.vfxStyle} · 威力 ${s.basePower}`,
+            sub: tr('{coverType} · {vfxStyle} · 威力 {basePower}', { coverType: s.coverType, vfxStyle: s.vfxStyle, basePower: s.basePower }),
           }))}
           selectedId={skill.id}
           onSelect={setSelectedSkillId}
@@ -779,7 +783,7 @@ export const SkillsEditor: React.FC = () => {
                 {skill.name} <span className="text-xs font-normal text-stone-500">({skill.id})</span>
               </h2>
               <p className="text-[11px] text-stone-400">
-                支持实时 3D 特效预览、自定义特效配色/粒子/贴图/3D特效模型、招式音效上传与 10 级成长表编辑。
+                {tr('支持实时 3D 特效预览、自定义特效配色/粒子/贴图/3D特效模型、招式音效上传与 10 级成长表编辑。')}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -788,7 +792,7 @@ export const SkillsEditor: React.FC = () => {
                 onClick={duplicateSkill}
                 className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1.5 text-stone-200 hover:border-amber-500"
               >
-                <Copy className="h-3.5 w-3.5" /> 复制武功
+                <Copy className="h-3.5 w-3.5" /> {tr('复制武功')}
               </button>
               <button
                 type="button"
@@ -796,7 +800,7 @@ export const SkillsEditor: React.FC = () => {
                 onClick={deleteSkill}
                 className="flex items-center gap-1 rounded-lg border border-red-900/60 bg-red-950/50 px-2.5 py-1.5 text-red-300 hover:bg-red-900/60 disabled:opacity-40"
               >
-                <Trash2 className="h-3.5 w-3.5" /> 删除
+                <Trash2 className="h-3.5 w-3.5" /> {tr('删除')}
               </button>
             </div>
           </div>
@@ -805,10 +809,10 @@ export const SkillsEditor: React.FC = () => {
             {/* Left Column: Combat Stats + VFX Config + Audio */}
             <div className="space-y-4 lg:col-span-7">
               <div className="space-y-3 rounded-2xl border border-stone-800 bg-stone-900 p-4">
-                <div className="font-bold text-amber-200">基础与战斗参数</div>
+                <div className="font-bold text-amber-200">{tr('基础与战斗参数')}</div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <LabeledInput
-                    label="武功名称"
+                    label={tr('武功名称')}
                     value={skill.name}
                     onChange={(v) =>
                       mutateMod((d) => {
@@ -818,7 +822,7 @@ export const SkillsEditor: React.FC = () => {
                     }
                   />
                   <div>
-                    <label className="mb-1 block text-stone-400">覆盖形状 (CoverType)</label>
+                    <label className="mb-1 block text-stone-400">{tr('覆盖形状 (CoverType)')}</label>
                     <select
                       value={skill.coverType}
                       onChange={(e) =>
@@ -839,7 +843,7 @@ export const SkillsEditor: React.FC = () => {
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1 block text-stone-400">武学系别</label>
+                    <label className="mb-1 block text-stone-400">{tr('武学系别')}</label>
                     <select
                       value={skill.category}
                       onChange={(e) =>
@@ -872,7 +876,7 @@ export const SkillsEditor: React.FC = () => {
 
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                   <LabeledNumber
-                    label="施展距离"
+                    label={tr('施展距离')}
                     value={skill.castRange}
                     onChange={(v) =>
                       mutateMod((d) => {
@@ -882,7 +886,7 @@ export const SkillsEditor: React.FC = () => {
                     }
                   />
                   <LabeledNumber
-                    label="覆盖半径"
+                    label={tr('覆盖半径')}
                     value={skill.coverSize}
                     onChange={(v) =>
                       mutateMod((d) => {
@@ -892,7 +896,7 @@ export const SkillsEditor: React.FC = () => {
                     }
                   />
                   <LabeledNumber
-                    label="基础威力"
+                    label={tr('基础威力')}
                     value={skill.basePower}
                     onChange={(v) =>
                       mutateMod((d) => {
@@ -902,7 +906,7 @@ export const SkillsEditor: React.FC = () => {
                     }
                   />
                   <LabeledNumber
-                    label="每级加成"
+                    label={tr('每级加成')}
                     value={skill.levelBonus}
                     onChange={(v) =>
                       mutateMod((d) => {
@@ -912,7 +916,7 @@ export const SkillsEditor: React.FC = () => {
                     }
                   />
                   <LabeledNumber
-                    label="耗内力 (mp)"
+                    label={tr('耗内力 (mp)')}
                     value={skill.mpCost}
                     onChange={(v) =>
                       mutateMod((d) => {
@@ -922,7 +926,7 @@ export const SkillsEditor: React.FC = () => {
                     }
                   />
                   <LabeledNumber
-                    label="耗体力 (tili)"
+                    label={tr('耗体力 (tili)')}
                     value={skill.tiliCost}
                     onChange={(v) =>
                       mutateMod((d) => {
@@ -932,7 +936,7 @@ export const SkillsEditor: React.FC = () => {
                     }
                   />
                   <LabeledNumber
-                    label="带毒威力"
+                    label={tr('带毒威力')}
                     value={skill.poisonPower}
                     onChange={(v) =>
                       mutateMod((d) => {
@@ -942,7 +946,7 @@ export const SkillsEditor: React.FC = () => {
                     }
                   />
                   <LabeledNumber
-                    label="疗伤值"
+                    label={tr('疗伤值')}
                     value={skill.healPower}
                     onChange={(v) =>
                       mutateMod((d) => {
@@ -955,7 +959,7 @@ export const SkillsEditor: React.FC = () => {
 
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                   <LabeledNumber
-                    label="解毒值"
+                    label={tr('解毒值')}
                     value={skill.detoxPower}
                     onChange={(v) =>
                       mutateMod((d) => {
@@ -965,7 +969,7 @@ export const SkillsEditor: React.FC = () => {
                     }
                   />
                   <LabeledNumber
-                    label="伤害类型 (0血/1内)"
+                    label={tr('伤害类型 (0血/1内)')}
                     value={skill.damageType ?? 0}
                     onChange={(v) =>
                       mutateMod((d) => {
@@ -975,7 +979,7 @@ export const SkillsEditor: React.FC = () => {
                     }
                   />
                   <LabeledNumber
-                    label="受击延迟 (秒)"
+                    label={tr('受击延迟 (秒)')}
                     step={0.05}
                     value={skill.behitDelay ?? 0.25}
                     onChange={(v) =>
@@ -986,7 +990,7 @@ export const SkillsEditor: React.FC = () => {
                     }
                   />
                   <LabeledNumber
-                    label="招式总时长 (秒)"
+                    label={tr('招式总时长 (秒)')}
                     step={0.05}
                     value={skill.duration ?? 0.85}
                     onChange={(v) =>
@@ -999,7 +1003,7 @@ export const SkillsEditor: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-stone-400">招式描述</label>
+                  <label className="mb-1 block text-stone-400">{tr('招式描述')}</label>
                   <textarea
                     rows={2}
                     value={skill.description}
@@ -1019,11 +1023,11 @@ export const SkillsEditor: React.FC = () => {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 font-bold text-emerald-300">
                     <Sparkles className="h-4 w-4 text-emerald-400" />
-                    JYX2 原版三层粒子特效 (1:1 还原)
+                    {tr('JYX2 原版三层粒子特效 (1:1 还原)')}
                   </span>
                   <div className="flex items-center gap-2">
                     <span className="text-[10px] text-stone-400">
-                      本 MOD 已绑定 {boundJyx2VfxCount}/{mod.skills.length}
+                      {tr('本 MOD 已绑定')} {boundJyx2VfxCount}/{mod.skills.length}
                     </span>
                     {boundJyx2VfxCount < mod.skills.length && (
                       <button
@@ -1032,7 +1036,7 @@ export const SkillsEditor: React.FC = () => {
                         onClick={() => void syncBuiltinJyx2Vfx()}
                         className="rounded-lg border border-emerald-500/60 bg-emerald-500/20 px-2 py-0.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50"
                       >
-                        {syncingVfx ? '同步中...' : '一键补全原版 1:1 特效'}
+                        {syncingVfx ? tr('同步中...') : tr('一键补全原版 1:1 特效')}
                       </button>
                     )}
                   </div>
@@ -1040,7 +1044,7 @@ export const SkillsEditor: React.FC = () => {
                 {boundJyx2VfxCount === 0 && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/50 bg-amber-950/40 px-3 py-2 text-[11px] text-amber-200">
                     <span>
-                      当前工程是旧版克隆，武学尚未绑定 JYX2 原版三层粒子（预览会回退为基础几何模板）。点击右侧按钮可一键补全全部匹配武学的 1:1 特效。
+                      {tr('当前工程是旧版克隆，武学尚未绑定 JYX2 原版三层粒子（预览会回退为基础几何模板）。点击右侧按钮可一键补全全部匹配武学的 1:1 特效。')}
                     </span>
                     <button
                       type="button"
@@ -1048,13 +1052,13 @@ export const SkillsEditor: React.FC = () => {
                       onClick={() => void syncBuiltinJyx2Vfx()}
                       className="shrink-0 rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-stone-950 hover:bg-amber-400 disabled:opacity-50"
                     >
-                      {syncingVfx ? '同步中...' : '立即补全原版特效'}
+                      {syncingVfx ? tr('同步中...') : tr('立即补全原版特效')}
                     </button>
                   </div>
                 )}
                 <Jyx2VfxLayerPicker
-                  title="施法者特效 (castVfx)"
-                  subtitle="partilePrefab · 施法者位置触发（如蓄力光环、降龙金龙）"
+                  title={tr('施法者特效 (castVfx)')}
+                  subtitle={tr('partilePrefab · 施法者位置触发（如蓄力光环、降龙金龙）')}
                   layer={skill.castVfx}
                   onChange={(next) =>
                     mutateMod((d) => {
@@ -1064,8 +1068,8 @@ export const SkillsEditor: React.FC = () => {
                   }
                 />
                 <Jyx2VfxLayerPicker
-                  title="格子命中特效 (blockVfx)"
-                  subtitle="blockPartilePrefab · 在每个受击格上播放（支持自动朝向目标）"
+                  title={tr('格子命中特效 (blockVfx)')}
+                  subtitle={tr('blockPartilePrefab · 在每个受击格上播放（支持自动朝向目标）')}
                   layer={skill.blockVfx}
                   onChange={(next) =>
                     mutateMod((d) => {
@@ -1075,8 +1079,8 @@ export const SkillsEditor: React.FC = () => {
                   }
                 />
                 <Jyx2VfxLayerPicker
-                  title="格子叠加特效 (blockVfxAdd)"
-                  subtitle="blockPartilePrefabAdd · 额外叠加爆发粒子（如飞叶、雷电、爆燃）"
+                  title={tr('格子叠加特效 (blockVfxAdd)')}
+                  subtitle={tr('blockPartilePrefabAdd · 额外叠加爆发粒子（如飞叶、雷电、爆燃）')}
                   layer={skill.blockVfxAdd}
                   showDuration
                   onChange={(next) =>
@@ -1092,7 +1096,7 @@ export const SkillsEditor: React.FC = () => {
               <div className="space-y-3 rounded-2xl border border-stone-800 bg-stone-900 p-4">
                 <div className="flex items-center justify-between">
                   <span className="flex items-center gap-1.5 font-bold text-amber-200">
-                    <Sparkles className="h-4 w-4 text-amber-400" /> 技能特效与残影编辑 (VFX)
+                    <Sparkles className="h-4 w-4 text-amber-400" /> {tr('技能特效与残影编辑 (VFX)')}
                   </span>
                   {skill.vfxConfig && (
                     <button
@@ -1105,14 +1109,14 @@ export const SkillsEditor: React.FC = () => {
                       }
                       className="flex items-center gap-1 rounded border border-stone-700 px-2 py-0.5 text-[10px] text-stone-300 hover:border-amber-500"
                     >
-                      <RotateCcw className="h-3 w-3" /> 恢复默认特效
+                      <RotateCcw className="h-3 w-3" /> {tr('恢复默认特效')}
                     </button>
                   )}
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1 block text-stone-400">基础特效模板 (vfxStyle)</label>
+                    <label className="mb-1 block text-stone-400">{tr('基础特效模板 (vfxStyle)')}</label>
                     <select
                       value={skill.vfxStyle}
                       onChange={(e) =>
@@ -1125,7 +1129,7 @@ export const SkillsEditor: React.FC = () => {
                     >
                       {VFX_STYLE_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>
-                          {opt.label}
+                          {tr(opt.label)}
                         </option>
                       ))}
                     </select>
@@ -1143,11 +1147,11 @@ export const SkillsEditor: React.FC = () => {
                         }
                         className="accent-sky-400"
                       />
-                      开启出招残影
+                      {tr('开启出招残影')}
                     </label>
                     {skill.isGhostShadowOn && (
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[11px] text-stone-400">残影色</span>
+                        <span className="text-[11px] text-stone-400">{tr('残影色')}</span>
                         <input
                           type="color"
                           value={skill.ghostShadowColor || '#38bdf8'}
@@ -1166,7 +1170,7 @@ export const SkillsEditor: React.FC = () => {
 
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
                   <div>
-                    <label className="mb-1 block text-[11px] text-stone-400">主光效色</label>
+                    <label className="mb-1 block text-[11px] text-stone-400">{tr('主光效色')}</label>
                     <div className="flex items-center gap-1">
                       <input
                         type="color"
@@ -1181,7 +1185,7 @@ export const SkillsEditor: React.FC = () => {
                     </div>
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] text-stone-400">辅光效色</label>
+                    <label className="mb-1 block text-[11px] text-stone-400">{tr('辅光效色')}</label>
                     <div className="flex items-center gap-1">
                       <input
                         type="color"
@@ -1196,7 +1200,7 @@ export const SkillsEditor: React.FC = () => {
                     </div>
                   </div>
                   <LabeledNumber
-                    label="特效缩放"
+                    label={tr('特效缩放')}
                     step={0.1}
                     value={skill.vfxConfig?.scale ?? 1}
                     onChange={(v) =>
@@ -1206,7 +1210,7 @@ export const SkillsEditor: React.FC = () => {
                     }
                   />
                   <LabeledNumber
-                    label="播放倍率"
+                    label={tr('播放倍率')}
                     step={0.1}
                     value={skill.vfxConfig?.speed ?? 1}
                     onChange={(v) =>
@@ -1216,7 +1220,7 @@ export const SkillsEditor: React.FC = () => {
                     }
                   />
                   <LabeledNumber
-                    label="粒子数量"
+                    label={tr('粒子数量')}
                     value={skill.vfxConfig?.particleCount ?? 12}
                     onChange={(v) =>
                       patchVfxConfig((c) => {
@@ -1227,10 +1231,10 @@ export const SkillsEditor: React.FC = () => {
                 </div>
 
                 <ImageAssetField
-                  label="自定义特效粒子/光环贴图 (上传 .png/.webp 或选内置特效贴图)"
+                  label={tr('自定义特效粒子/光环贴图 (上传 .png/.webp 或选内置特效贴图)')}
                   category="vfx"
                   value={skill.vfxConfig?.textureUrl ?? ''}
-                  placeholder="可选，叠加到命中点的发光贴图"
+                  placeholder={tr('可选，叠加到命中点的发光贴图')}
                   onChange={(url) =>
                     patchVfxConfig((c) => {
                       c.textureUrl = url || undefined;
@@ -1239,10 +1243,10 @@ export const SkillsEditor: React.FC = () => {
                 />
 
                 <ModelSelectorField
-                  label="自定义 3D 特效模型 (导入 .glb/.gltf/.fbx/.obj，可选)"
+                  label={tr('自定义 3D 特效模型 (导入 .glb/.gltf/.fbx/.obj，可选)')}
                   category="vfx"
                   value={skill.vfxConfig?.modelUrl ?? ''}
-                  placeholder="可选，释放招式时在目标处旋转爆发的 3D 特效网格"
+                  placeholder={tr('可选，释放招式时在目标处旋转爆发的 3D 特效网格')}
                   onChange={(url) =>
                     patchVfxConfig((c) => {
                       c.modelUrl = url || undefined;
@@ -1253,9 +1257,9 @@ export const SkillsEditor: React.FC = () => {
 
               {/* Audio Panel */}
               <div className="space-y-3 rounded-2xl border border-stone-800 bg-stone-900 p-4">
-                <div className="font-bold text-amber-200">招式音效与兵器动作</div>
+                <div className="font-bold text-amber-200">{tr('招式音效与兵器动作')}</div>
                 <AudioAssetField
-                  label="主音效 (audio)"
+                  label={tr('主音效 (audio)')}
                   kind="sfx"
                   value={skill.audio ?? ''}
                   onChange={(val) =>
@@ -1266,7 +1270,7 @@ export const SkillsEditor: React.FC = () => {
                   }
                 />
                 <AudioAssetField
-                  label="二段音效 (audio2，可选)"
+                  label={tr('二段音效 (audio2，可选)')}
                   kind="sfx"
                   value={skill.audio2 ?? ''}
                   onChange={(val) =>
@@ -1278,7 +1282,7 @@ export const SkillsEditor: React.FC = () => {
                 />
                 <div className="grid grid-cols-3 gap-2.5">
                   <LabeledNumber
-                    label="主音效延迟(s)"
+                    label={tr('主音效延迟(s)')}
                     step={0.05}
                     value={skill.audioDelay ?? 0}
                     onChange={(v) =>
@@ -1289,7 +1293,7 @@ export const SkillsEditor: React.FC = () => {
                     }
                   />
                   <LabeledNumber
-                    label="二段延迟(s)"
+                    label={tr('二段延迟(s)')}
                     step={0.05}
                     value={skill.audioDelay2 ?? 0}
                     onChange={(v) =>
@@ -1300,7 +1304,7 @@ export const SkillsEditor: React.FC = () => {
                     }
                   />
                   <LabeledNumber
-                    label="兵器姿态码"
+                    label={tr('兵器姿态码')}
                     value={skill.weaponCode ?? 0}
                     onChange={(v) =>
                       mutateMod((d) => {
@@ -1319,7 +1323,7 @@ export const SkillsEditor: React.FC = () => {
 
               <div className="rounded-2xl border border-stone-800 bg-stone-900 p-4">
                 <div className="mb-2 font-bold text-amber-200">
-                  战棋范围预览（蓝=施法者 · 橙=命中覆盖）
+                  {tr('战棋范围预览（蓝=施法者 · 橙=命中覆盖）')}
                 </div>
                 <div className="mx-auto grid w-fit grid-cols-9 gap-1 rounded-xl bg-stone-950 p-3">
                   {Array.from({ length: 81 }).map((_, idx) => {
@@ -1341,7 +1345,7 @@ export const SkillsEditor: React.FC = () => {
                                 : 'bg-stone-900'
                         }`}
                       >
-                        {isCaster ? '侠' : isTarget ? '靶' : ''}
+                        {isCaster ? tr('侠') : isTarget ? tr('靶') : ''}
                       </div>
                     );
                   })}
@@ -1352,7 +1356,7 @@ export const SkillsEditor: React.FC = () => {
               <div className="space-y-2 rounded-2xl border border-stone-800 bg-stone-900 p-4">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-amber-200">
-                    1–10 级逐级成长表 ({skill.levels?.length ?? 0})
+                    {tr('1–10 级逐级成长表 (')}{skill.levels?.length ?? 0})
                   </span>
                   {skill.levels && skill.levels.length > 0 ? (
                     <button
@@ -1365,7 +1369,7 @@ export const SkillsEditor: React.FC = () => {
                       }
                       className="rounded border border-stone-700 px-2 py-0.5 text-[10px] text-stone-400 hover:text-red-300"
                     >
-                      清空（改用公式）
+                      {tr('清空（改用公式）')}
                     </button>
                   ) : (
                     <button
@@ -1385,7 +1389,7 @@ export const SkillsEditor: React.FC = () => {
                       }
                       className="rounded bg-amber-500/20 px-2 py-0.5 text-[10px] text-amber-300"
                     >
-                      + 生成 10 级成长表
+                      {tr('+ 生成 10 级成长表')}
                     </button>
                   )}
                 </div>
@@ -1393,11 +1397,11 @@ export const SkillsEditor: React.FC = () => {
                 {skill.levels && skill.levels.length > 0 ? (
                   <div className="max-h-56 overflow-y-auto rounded-lg border border-stone-800 bg-stone-950 p-2">
                     <div className="mb-1 grid grid-cols-5 gap-1 text-center text-[10px] text-stone-500">
-                      <span>级</span>
-                      <span>威力</span>
-                      <span>射程</span>
-                      <span>范围</span>
-                      <span>内伤/杀内</span>
+                      <span>{tr('级')}</span>
+                      <span>{tr('威力')}</span>
+                      <span>{tr('射程')}</span>
+                      <span>{tr('范围')}</span>
+                      <span>{tr('内伤/杀内')}</span>
                     </div>
                     <div className="space-y-1">
                       {skill.levels.map((lv, idx) => (
@@ -1459,7 +1463,7 @@ export const SkillsEditor: React.FC = () => {
                   </div>
                 ) : (
                   <p className="text-[11px] text-stone-500">
-                    当前按公式计算：基础威力 + (等级 - 1) × 每级加成。
+                    {tr('当前按公式计算：基础威力 + (等级 - 1) × 每级加成。')}
                   </p>
                 )}
               </div>
@@ -1477,6 +1481,7 @@ export const SkillsEditor: React.FC = () => {
 // ============================================================================
 
 export const ItemsEditor: React.FC = () => {
+  useLocale();
   const { mod, selectedItemId, setSelectedItemId, mutateMod } = useEditorStore();
   const item = mod.items.find((i) => i.id === selectedItemId) ?? mod.items[0];
 
@@ -1485,11 +1490,11 @@ export const ItemsEditor: React.FC = () => {
     mutateMod((d) => {
       d.items.push({
         id,
-        name: '新宝物',
+        name: tr('新宝物'),
         iconId: 'pill',
         type: 'consumable',
         price: 100,
-        description: '自定义道具。',
+        description: tr('自定义道具。'),
         attack: 0,
         defence: 0,
         qinggong: 0,
@@ -1516,7 +1521,7 @@ export const ItemsEditor: React.FC = () => {
           onClick={addItem}
           className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-stone-950"
         >
-          + 创建第一个物品
+          {tr('+ 创建第一个物品')}
         </button>
       </div>
     );
@@ -1527,7 +1532,7 @@ export const ItemsEditor: React.FC = () => {
     mutateMod((d) => {
       const clone = JSON.parse(JSON.stringify(item));
       clone.id = id;
-      clone.name = `${item.name} 副本`;
+      clone.name = tr('{name} 副本', { name: item.name });
       d.items.push(clone);
     });
     setSelectedItemId(id);
@@ -1545,16 +1550,16 @@ export const ItemsEditor: React.FC = () => {
   return (
     <DataDockSplit
       workspaceId="items"
-      listTitle={`物品列表 (${mod.items.length})`}
-      detailTitle={`道具属性 · ${item.name}`}
+      listTitle={tr('物品列表 ({itemsCount})', { itemsCount: mod.items.length })}
+      detailTitle={tr('道具属性 · {name}', { name: item.name })}
       list={
         <ListSidebar
-          title={`物品列表 (${mod.items.length})`}
+          title={tr('物品列表 ({itemsCount})', { itemsCount: mod.items.length })}
           onAdd={addItem}
           items={mod.items.map((i) => ({
             id: i.id,
             label: i.name,
-            sub: `${i.type} · ${i.price}两`,
+            sub: tr('{type} · {price}两', { type: i.type, price: i.price }),
             thumbSrc: getItemIconUrl(i.iconId),
             thumbFallback: getFallbackItemIconUrl(i.iconId),
           }))}
@@ -1572,7 +1577,7 @@ export const ItemsEditor: React.FC = () => {
                 {item.name} <span className="text-xs font-normal text-stone-500">({item.id})</span>
               </h2>
               <p className="text-[11px] text-stone-400">
-                支持自定义道具图标上传、内置 200+ 图标库选择，及装备、丹药、秘籍与炼药属性全量编辑。
+                {tr('支持自定义道具图标上传、内置 200+ 图标库选择，及装备、丹药、秘籍与炼药属性全量编辑。')}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -1581,14 +1586,14 @@ export const ItemsEditor: React.FC = () => {
                 onClick={duplicateItem}
                 className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1.5 text-stone-200 hover:border-amber-500"
               >
-                <Copy className="h-3.5 w-3.5" /> 复制物品
+                <Copy className="h-3.5 w-3.5" /> {tr('复制物品')}
               </button>
               <button
                 type="button"
                 onClick={deleteItem}
                 className="flex items-center gap-1 rounded-lg border border-red-900/60 bg-red-950/50 px-2.5 py-1.5 text-red-300 hover:bg-red-900/60"
               >
-                <Trash2 className="h-3.5 w-3.5" /> 删除
+                <Trash2 className="h-3.5 w-3.5" /> {tr('删除')}
               </button>
             </div>
           </div>
@@ -1596,7 +1601,7 @@ export const ItemsEditor: React.FC = () => {
           {/* Icon + Basic */}
           <div className="space-y-4 rounded-2xl border border-stone-800 bg-stone-900 p-4">
             <ImageAssetField
-              label="道具图标 (iconId · 支持上传 .png/.jpg/.webp/.svg 或内置图标库)"
+              label={tr('道具图标 (iconId · 支持上传 .png/.jpg/.webp/.svg 或内置图标库)')}
               category="icon"
               value={item.iconId}
               onChange={(val) =>
@@ -1609,7 +1614,7 @@ export const ItemsEditor: React.FC = () => {
 
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <LabeledInput
-                label="物品名称"
+                label={tr('物品名称')}
                 value={item.name}
                 onChange={(v) =>
                   mutateMod((d) => {
@@ -1619,7 +1624,7 @@ export const ItemsEditor: React.FC = () => {
                 }
               />
               <div>
-                <label className="mb-1 block text-stone-400">类别</label>
+                <label className="mb-1 block text-stone-400">{tr('类别')}</label>
                 <select
                   value={item.type}
                   onChange={(e) =>
@@ -1632,13 +1637,13 @@ export const ItemsEditor: React.FC = () => {
                 >
                   {(Object.keys(ITEM_TYPE_LABELS) as ItemType[]).map((t) => (
                     <option key={t} value={t}>
-                      {ITEM_TYPE_LABELS[t]}
+                      {tr(ITEM_TYPE_LABELS[t])}
                     </option>
                   ))}
                 </select>
               </div>
               <LabeledNumber
-                label="价格（两）"
+                label={tr('价格（两）')}
                 value={item.price}
                 onChange={(v) =>
                   mutateMod((d) => {
@@ -1660,13 +1665,13 @@ export const ItemsEditor: React.FC = () => {
                     }
                     className="accent-amber-400"
                   />
-                  使用后消耗
+                  {tr('使用后消耗')}
                 </label>
               </div>
             </div>
 
             <div>
-              <label className="mb-1 block text-stone-400">物品说明</label>
+              <label className="mb-1 block text-stone-400">{tr('物品说明')}</label>
               <textarea
                 rows={2}
                 value={item.description}
@@ -1683,22 +1688,22 @@ export const ItemsEditor: React.FC = () => {
 
           {/* Combat & Restore Stats */}
           <div className="space-y-3 rounded-2xl border border-stone-800 bg-stone-900 p-4">
-            <div className="font-bold text-amber-200">装备加成与丹药恢复</div>
+            <div className="font-bold text-amber-200">{tr('装备加成与丹药恢复')}</div>
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 md:grid-cols-6">
               {(
                 [
-                  ['attack', '攻击+'],
-                  ['defence', '防御+'],
-                  ['qinggong', '轻功+'],
-                  ['maxHp', '生命上限+'],
-                  ['maxMp', '内力上限+'],
-                  ['poisonAttack', '带毒+'],
-                  ['hpRestore', '回血'],
-                  ['mpRestore', '回内力'],
-                  ['tiliRestore', '回体力'],
-                  ['hurtRestore', '疗伤(内伤)'],
-                  ['poisonRestore', '解毒'],
-                  ['expNeeded', '修炼经验'],
+                  ['attack', tr('攻击+')],
+                  ['defence', tr('防御+')],
+                  ['qinggong', tr('轻功+')],
+                  ['maxHp', tr('生命上限+')],
+                  ['maxMp', tr('内力上限+')],
+                  ['poisonAttack', tr('带毒+')],
+                  ['hpRestore', tr('回血')],
+                  ['mpRestore', tr('回内力')],
+                  ['tiliRestore', tr('回体力')],
+                  ['hurtRestore', tr('疗伤(内伤)')],
+                  ['poisonRestore', tr('解毒')],
+                  ['expNeeded', tr('修炼经验')],
                 ] as const
               ).map(([field, label]) => (
                 <LabeledNumber
@@ -1718,10 +1723,10 @@ export const ItemsEditor: React.FC = () => {
 
           {/* Manual / Martial Gains / Conditions */}
           <div className="space-y-3 rounded-2xl border border-stone-800 bg-stone-900 p-4">
-            <div className="font-bold text-amber-200">秘籍修炼、资质成长与修炼条件</div>
+            <div className="font-bold text-amber-200">{tr('秘籍修炼、资质成长与修炼条件')}</div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
-                <label className="mb-1 block text-stone-400">修炼习得武学</label>
+                <label className="mb-1 block text-stone-400">{tr('修炼习得武学')}</label>
                 <select
                   value={item.teachesSkillId ?? ''}
                   onChange={(e) =>
@@ -1732,7 +1737,7 @@ export const ItemsEditor: React.FC = () => {
                   }
                   className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1.5"
                 >
-                  <option value="">（无 / 仅提升属性）</option>
+                  <option value="">{tr('（无 / 仅提升属性）')}</option>
                   {mod.skills.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name}
@@ -1741,7 +1746,7 @@ export const ItemsEditor: React.FC = () => {
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-stone-400">限定修炼角色（可选）</label>
+                <label className="mb-1 block text-stone-400">{tr('限定修炼角色（可选）')}</label>
                 <select
                   value={item.onlySuitableRoleId ?? ''}
                   onChange={(e) =>
@@ -1752,7 +1757,7 @@ export const ItemsEditor: React.FC = () => {
                   }
                   className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1.5"
                 >
-                  <option value="">（不限角色）</option>
+                  <option value="">{tr('（不限角色）')}</option>
                   {mod.characters.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name} ({c.id})
@@ -1761,7 +1766,7 @@ export const ItemsEditor: React.FC = () => {
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-stone-400">内力属性要求</label>
+                <label className="mb-1 block text-stone-400">{tr('内力属性要求')}</label>
                 <select
                   value={item.needMpType ?? ''}
                   onChange={(e) =>
@@ -1774,10 +1779,10 @@ export const ItemsEditor: React.FC = () => {
                   }
                   className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1.5"
                 >
-                  <option value="">（不限内力性质）</option>
-                  <option value="harmony">调和 (harmony)</option>
-                  <option value="yin">阴性 (yin)</option>
-                  <option value="yang">阳性 (yang)</option>
+                  <option value="">{tr('（不限内力性质）')}</option>
+                  <option value="harmony">{tr('调和 (harmony)')}</option>
+                  <option value="yin">{tr('阴性 (yin)')}</option>
+                  <option value="yang">{tr('阳性 (yang)')}</option>
                 </select>
               </div>
             </div>
@@ -1795,7 +1800,7 @@ export const ItemsEditor: React.FC = () => {
                   }
                   className="accent-amber-400"
                 />
-                习得左右互搏
+                {tr('习得左右互搏')}
               </label>
               <label className="flex cursor-pointer items-center gap-1.5 text-stone-200">
                 <input
@@ -1809,10 +1814,10 @@ export const ItemsEditor: React.FC = () => {
                   }
                   className="accent-amber-400"
                 />
-                需自宫（辟邪/葵花）
+                {tr('需自宫（辟邪/葵花）')}
               </label>
               <div className="flex items-center gap-1.5">
-                <span className="text-stone-400">前置属性要求:</span>
+                <span className="text-stone-400">{tr('前置属性要求:')}</span>
                 <select
                   value={item.requiredStat?.stat ?? ''}
                   onChange={(e) =>
@@ -1829,7 +1834,7 @@ export const ItemsEditor: React.FC = () => {
                   }
                   className="rounded border border-stone-700 bg-stone-950 px-2 py-1 text-[11px]"
                 >
-                  <option value="">无</option>
+                  <option value="">{tr('无')}</option>
                   {REQUIRED_STATS.map((st) => (
                     <option key={st} value={st}>
                       {st}
@@ -1857,17 +1862,17 @@ export const ItemsEditor: React.FC = () => {
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-6">
               {(
                 [
-                  ['quanzhangGain', '拳掌+'],
-                  ['yujianGain', '御剑+'],
-                  ['shuadaoGain', '耍刀+'],
-                  ['qimenGain', '奇门+'],
-                  ['anqiGain', '暗器+'],
-                  ['healGain', '医疗+'],
-                  ['usePoisonGain', '用毒+'],
-                  ['dePoisonGain', '解毒+'],
-                  ['antiPoisonGain', '抗毒+'],
-                  ['wuxueGain', '武学常识+'],
-                  ['pindeGain', '品德+'],
+                  ['quanzhangGain', tr('拳掌+')],
+                  ['yujianGain', tr('御剑+')],
+                  ['shuadaoGain', tr('耍刀+')],
+                  ['qimenGain', tr('奇门+')],
+                  ['anqiGain', tr('暗器+')],
+                  ['healGain', tr('医疗+')],
+                  ['usePoisonGain', tr('用毒+')],
+                  ['dePoisonGain', tr('解毒+')],
+                  ['antiPoisonGain', tr('抗毒+')],
+                  ['wuxueGain', tr('武学常识+')],
+                  ['pindeGain', tr('品德+')],
                 ] as const
               ).map(([field, label]) => (
                 <LabeledNumber
@@ -1888,7 +1893,7 @@ export const ItemsEditor: React.FC = () => {
           {/* Crafting / Make Items */}
           <div className="space-y-2.5 rounded-2xl border border-stone-800 bg-stone-900 p-4">
             <div className="flex items-center justify-between">
-              <span className="font-bold text-amber-200">炼药 / 制作产出 (makeItems，可选)</span>
+              <span className="font-bold text-amber-200">{tr('炼药 / 制作产出 (makeItems，可选)')}</span>
               <button
                 type="button"
                 onClick={() =>
@@ -1900,12 +1905,12 @@ export const ItemsEditor: React.FC = () => {
                 }
                 className="rounded bg-amber-500/20 px-2 py-0.5 text-amber-300"
               >
-                + 添加产出
+                {tr('+ 添加产出')}
               </button>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="mb-1 block text-stone-400">所需材料道具</label>
+                <label className="mb-1 block text-stone-400">{tr('所需材料道具')}</label>
                 <select
                   value={item.needMaterialId ?? ''}
                   onChange={(e) =>
@@ -1916,7 +1921,7 @@ export const ItemsEditor: React.FC = () => {
                   }
                   className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1.5"
                 >
-                  <option value="">（无）</option>
+                  <option value="">{tr('（无）')}</option>
                   {mod.items.map((x) => (
                     <option key={x.id} value={x.id}>
                       {x.name}
@@ -1925,7 +1930,7 @@ export const ItemsEditor: React.FC = () => {
                 </select>
               </div>
               <LabeledNumber
-                label="炼制所需经验"
+                label={tr('炼制所需经验')}
                 value={item.expForMakeItem ?? 0}
                 onChange={(v) =>
                   mutateMod((d) => {
@@ -1998,6 +2003,7 @@ export const ItemsEditor: React.FC = () => {
 export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
   kind,
 }) => {
+  useLocale();
   const {
     mod,
     selectedBattleId,
@@ -2014,7 +2020,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
       mutateMod((d) => {
         d.battles.push({
           id,
-          name: '新江湖切磋',
+          name: tr('新江湖切磋'),
           sceneId: d.scenes[0]?.id ?? '',
           bgmId: '5',
           canRetreat: true,
@@ -2035,7 +2041,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
             onClick={addBattle}
             className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-stone-950"
           >
-            + 创建第一场战斗
+            {tr('+ 创建第一场战斗')}
           </button>
         </div>
       );
@@ -2053,16 +2059,16 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
     return (
       <DataDockSplit
         workspaceId="battles"
-        listTitle={`战斗配置 (${mod.battles.length})`}
-        detailTitle={`战斗详情 · ${battle.name}`}
+        listTitle={tr('战斗配置 ({battlesCount})', { battlesCount: mod.battles.length })}
+        detailTitle={tr('战斗详情 · {name}', { name: battle.name })}
         list={
           <ListSidebar
-            title={`战斗配置 (${mod.battles.length})`}
+            title={tr('战斗配置 ({battlesCount})', { battlesCount: mod.battles.length })}
             onAdd={addBattle}
             items={mod.battles.map((b) => ({
               id: b.id,
               label: b.name,
-              sub: `${b.enemies.length} 敌 · 经验 ${b.rewardExp}`,
+              sub: tr('{enemiesCount} 敌 · 经验 {rewardExp}', { enemiesCount: b.enemies.length, rewardExp: b.rewardExp }),
             }))}
             selectedId={battle.id}
             onSelect={setSelectedBattleId}
@@ -2086,7 +2092,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
                   }}
                   className="rounded border border-sky-500/50 bg-sky-500/15 px-2.5 py-1 text-sky-200 hover:bg-sky-500/25"
                 >
-                  在「战场编辑」中编辑棋盘 →
+                  {tr('在「战场编辑」中编辑棋盘 →')}
                 </button>
                 <button
                   type="button"
@@ -2100,21 +2106,21 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
                   }}
                   className="rounded border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-amber-200 hover:bg-amber-500/25"
                 >
-                  在「3D 场景」中编辑模型 →
+                  {tr('在「3D 场景」中编辑模型 →')}
                 </button>
                 <button
                   type="button"
                   onClick={deleteBattle}
                   className="flex items-center gap-1 rounded border border-red-900/60 bg-red-950/50 px-2 py-1 text-red-300 hover:bg-red-900/60"
                 >
-                  <Trash2 className="h-3.5 w-3.5" /> 删除战斗
+                  <Trash2 className="h-3.5 w-3.5" /> {tr('删除战斗')}
                 </button>
               </div>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <LabeledInput
-                label="战斗名称"
+                label={tr('战斗名称')}
                 value={battle.name}
                 onChange={(v) =>
                   mutateMod((d) => {
@@ -2124,7 +2130,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
                 }
               />
               <div>
-                <label className="mb-1 block text-stone-400">关联 3D 场景（战斗场景 / 探索场景）</label>
+                <label className="mb-1 block text-stone-400">{tr('关联 3D 场景（战斗场景 / 探索场景）')}</label>
                 <select
                   value={battle.sceneId}
                   onChange={(e) => {
@@ -2144,17 +2150,17 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
                   className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1.5"
                 >
                   {mod.scenes.some((s) => s.isBattleScene) && (
-                    <optgroup label="3D 战斗场景">
+                    <optgroup label={tr('3D 战斗场景')}>
                       {mod.scenes
                         .filter((s) => s.isBattleScene)
                         .map((s) => (
                           <option key={s.id} value={s.id}>
-                            [战斗场景] {s.name} ({s.id})
+                            {tr('[战斗场景]')} {s.name} ({s.id})
                           </option>
                         ))}
                     </optgroup>
                   )}
-                  <optgroup label="探索 / 其他场景">
+                  <optgroup label={tr('探索 / 其他场景')}>
                     {mod.scenes
                       .filter((s) => !s.isBattleScene)
                       .map((s) => (
@@ -2168,11 +2174,11 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
             </div>
 
             <ModelSelectorField
-              label="独立战场 3D 场景模型 (battleSceneGltfUrl，可选)"
+              label={tr('独立战场 3D 场景模型 (battleSceneGltfUrl，可选)')}
               value={battle.battleSceneGltfUrl ?? ''}
               category="scene"
               builtinKind="battleScene"
-              placeholder="留空则沿用所属场景"
+              placeholder={tr('留空则沿用所属场景')}
               onChange={(url) =>
                 mutateMod((d) => {
                   const b = d.battles.find((x) => x.id === battle.id);
@@ -2191,7 +2197,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
             />
 
             <LabeledInput
-              label="战场 Meta JSON (battleSceneMetaUrl，可选)"
+              label={tr('战场 Meta JSON (battleSceneMetaUrl，可选)')}
               value={battle.battleSceneMetaUrl ?? ''}
               onChange={(v) =>
                 mutateMod((d) => {
@@ -2202,7 +2208,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
             />
 
             <AudioAssetField
-              label="战斗背景音乐 (bgmId)"
+              label={tr('战斗背景音乐 (bgmId)')}
               kind="bgm"
               value={battle.bgmId}
               onChange={(val) =>
@@ -2215,7 +2221,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
 
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <LabeledNumber
-                label="奖励经验"
+                label={tr('奖励经验')}
                 value={battle.rewardExp}
                 onChange={(v) =>
                   mutateMod((d) => {
@@ -2225,7 +2231,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
                 }
               />
               <LabeledNumber
-                label="奖励银两"
+                label={tr('奖励银两')}
                 value={battle.rewardSilver}
                 onChange={(v) =>
                   mutateMod((d) => {
@@ -2235,7 +2241,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
                 }
               />
               <LabeledNumber
-                label="最大上阵人数"
+                label={tr('最大上阵人数')}
                 value={battle.maxPartySize}
                 onChange={(v) =>
                   mutateMod((d) => {
@@ -2257,7 +2263,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
                     }
                     className="accent-amber-400"
                   />
-                  允许撤退
+                  {tr('允许撤退')}
                 </label>
               </div>
             </div>
@@ -2265,7 +2271,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
             {/* Enemies */}
             <div className="space-y-2 border-t border-stone-800 pt-3">
               <div className="flex items-center justify-between">
-                <span className="font-bold text-amber-200">敌方阵容 ({battle.enemies.length})</span>
+                <span className="font-bold text-amber-200">{tr('敌方阵容 (')}{battle.enemies.length})</span>
                 <button
                   type="button"
                   onClick={() =>
@@ -2277,7 +2283,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
                   }
                   className="rounded bg-amber-500/20 px-2 py-1 text-amber-300"
                 >
-                  + 添加敌人
+                  {tr('+ 添加敌人')}
                 </button>
               </div>
               {battle.enemies.map((en, idx) => (
@@ -2300,7 +2306,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
                   </select>
                   <input
                     type="number"
-                    placeholder="等级覆盖"
+                    placeholder={tr('等级覆盖')}
                     value={en.levelOverride ?? ''}
                     onChange={(e) =>
                       mutateMod((d) => {
@@ -2313,7 +2319,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
                       })
                     }
                     className="w-20 rounded border border-stone-700 bg-stone-950 px-2 py-1.5 text-center"
-                    title="等级覆盖（留空使用角色默认等级）"
+                    title={tr('等级覆盖（留空使用角色默认等级）')}
                   />
                   <button
                     type="button"
@@ -2334,7 +2340,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
             {/* Reward Items */}
             <div className="space-y-2 border-t border-stone-800 pt-3">
               <div className="flex items-center justify-between">
-                <span className="font-bold text-amber-200">战利品道具</span>
+                <span className="font-bold text-amber-200">{tr('战利品道具')}</span>
                 <button
                   type="button"
                   onClick={() =>
@@ -2346,7 +2352,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
                   }
                   className="rounded bg-amber-500/20 px-2 py-1 text-amber-300"
                 >
-                  + 添加战利品
+                  {tr('+ 添加战利品')}
                 </button>
               </div>
               {battle.rewardItems.map((ri, idx) => (
@@ -2409,8 +2415,8 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
     mutateMod((d) => {
       d.shops.push({
         id,
-        name: '新商铺',
-        keeperName: '掌柜',
+        name: tr('新商铺'),
+        keeperName: tr('掌柜'),
         items: d.items[0]
           ? [{ itemId: d.items[0].id, price: d.items[0].price || 50, stock: -1 }]
           : [],
@@ -2426,7 +2432,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
           onClick={addShop}
           className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-stone-950"
         >
-          + 创建第一个商店
+          {tr('+ 创建第一个商店')}
         </button>
       </div>
     );
@@ -2444,16 +2450,16 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
   return (
     <DataDockSplit
       workspaceId="shops"
-      listTitle={`商店列表 (${mod.shops.length})`}
-      detailTitle={`商店货架 · ${shop.name}`}
+      listTitle={tr('商店列表 ({shopsCount})', { shopsCount: mod.shops.length })}
+      detailTitle={tr('商店货架 · {name}', { name: shop.name })}
       list={
         <ListSidebar
-          title={`商店列表 (${mod.shops.length})`}
+          title={tr('商店列表 ({shopsCount})', { shopsCount: mod.shops.length })}
           onAdd={addShop}
           items={mod.shops.map((s) => ({
             id: s.id,
             label: s.name,
-            sub: `${s.keeperName} · ${s.items.length} 商品`,
+            sub: tr('{keeperName} · {itemsCount} 商品', { keeperName: s.keeperName, itemsCount: s.items.length }),
           }))}
           selectedId={shop.id}
           onSelect={setSelectedShopId}
@@ -2471,13 +2477,13 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
               onClick={deleteShop}
               className="flex items-center gap-1 rounded border border-red-900/60 bg-red-950/50 px-2 py-1 text-red-300 hover:bg-red-900/60"
             >
-              <Trash2 className="h-3.5 w-3.5" /> 删除商店
+              <Trash2 className="h-3.5 w-3.5" /> {tr('删除商店')}
             </button>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <LabeledInput
-              label="商店名称"
+              label={tr('商店名称')}
               value={shop.name}
               onChange={(v) =>
                 mutateMod((d) => {
@@ -2487,7 +2493,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
               }
             />
             <LabeledInput
-              label="掌柜名称"
+              label={tr('掌柜名称')}
               value={shop.keeperName}
               onChange={(v) =>
                 mutateMod((d) => {
@@ -2497,7 +2503,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
               }
             />
             <LabeledInput
-              label="关联触发事件 ID（可选）"
+              label={tr('关联触发事件 ID（可选）')}
               value={shop.triggerEventId ?? ''}
               onChange={(v) =>
                 mutateMod((d) => {
@@ -2509,7 +2515,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
           </div>
 
           <div className="flex items-center justify-between border-t border-stone-800 pt-3">
-            <span className="font-bold text-amber-200">上架商品（库存 -1 为无限）</span>
+            <span className="font-bold text-amber-200">{tr('上架商品（库存 -1 为无限）')}</span>
             <button
               type="button"
               onClick={() =>
@@ -2521,7 +2527,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
               }
               className="rounded bg-amber-500/20 px-2 py-1 text-amber-300"
             >
-              + 添加商品
+              {tr('+ 添加商品')}
             </button>
           </div>
           <div className="space-y-2">
@@ -2564,7 +2570,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
                         if (s?.items[idx]) s.items[idx].price = Math.max(0, Number(e.target.value) || 0);
                       })
                     }
-                    title="售价（两）"
+                    title={tr('售价（两）')}
                     className="w-20 rounded border border-stone-700 bg-stone-950 px-2 py-1.5 text-center"
                   />
                   <input
@@ -2577,7 +2583,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
                         if (s?.items[idx]) s.items[idx].stock = Math.max(-1, Number(e.target.value));
                       })
                     }
-                    title="库存（-1为无限）"
+                    title={tr('库存（-1为无限）')}
                     className="w-16 rounded border border-stone-700 bg-stone-950 px-2 py-1.5 text-center"
                   />
                   <button
@@ -2614,6 +2620,7 @@ const DataDockSplit: React.FC<{
   list: React.ReactNode;
   detail: React.ReactNode;
 }> = ({ workspaceId, listTitle, detailTitle, list, detail }) => {
+  useLocale();
   const defaultLayout = useMemo(
     () =>
       createSplitNode(
@@ -2653,6 +2660,7 @@ const ListSidebar: React.FC<{
   onSelect: (id: string) => void;
   onAdd: () => void;
 }> = ({ title, items, selectedId, onSelect, onAdd }) => {
+  useLocale();
   const [query, setQuery] = useState('');
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -2670,7 +2678,7 @@ const ListSidebar: React.FC<{
             onClick={onAdd}
             className="flex items-center gap-1 rounded bg-amber-500/20 px-2 py-0.5 text-[11px] text-amber-300 hover:bg-amber-500/30"
           >
-            <Plus className="h-3 w-3" /> 新增
+            <Plus className="h-3 w-3" /> {tr('新增')}
           </button>
         </div>
         <div className="relative">
@@ -2679,7 +2687,7 @@ const ListSidebar: React.FC<{
             data-native-undo="true"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索名称或 ID..."
+            placeholder={tr('搜索名称或 ID...')}
             className="w-full rounded-lg border border-stone-800 bg-stone-950 py-1 pr-2 pl-6 text-[11px] text-stone-200 placeholder:text-stone-600 focus:border-amber-500 focus:outline-none"
           />
         </div>
@@ -2724,7 +2732,7 @@ const LabeledInput: React.FC<{
   label: string;
   value: string;
   onChange: (v: string) => void;
-}> = ({ label, value, onChange }) => (
+}> = ({ label, value, onChange }) => { useLocale(); return (
   <div>
     <label className="mb-1 block text-stone-400">{label}</label>
     <input
@@ -2733,14 +2741,14 @@ const LabeledInput: React.FC<{
       className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1.5 text-stone-100"
     />
   </div>
-);
+); };
 
 const LabeledNumber: React.FC<{
   label: string;
   value: number;
   step?: number;
   onChange: (v: number) => void;
-}> = ({ label, value, step, onChange }) => (
+}> = ({ label, value, step, onChange }) => { useLocale(); return (
   <div>
     <label className="mb-1 block text-stone-400">{label}</label>
     <input
@@ -2751,4 +2759,4 @@ const LabeledNumber: React.FC<{
       className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1.5 text-stone-100"
     />
   </div>
-);
+); };

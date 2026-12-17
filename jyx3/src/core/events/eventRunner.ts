@@ -1,4 +1,5 @@
 import type { EventGraph, EventNode } from '../schema/modSchema';
+import { t } from '../i18n';
 
 export interface EventRuntimeBridge {
   talk: (speakerId: string, speakerName: string | undefined, text: string) => Promise<void>;
@@ -71,7 +72,7 @@ export async function runEventGraph(
       completed: false,
       stepsExecuted: 0,
       visitedNodeIds: [],
-      abortReason: '事件图为空',
+      abortReason: t('事件图为空'),
     };
   }
 
@@ -100,7 +101,7 @@ export async function runEventGraph(
         break;
       }
       case 'choice': {
-        const prompt = asString(data.prompt, '请选择：');
+        const prompt = asString(data.prompt, t('请选择：'));
         const choices = current.choices ?? [];
         if (choices.length === 0) {
           nextId = pickNextNodeId(current, 'next');
@@ -118,7 +119,7 @@ export async function runEventGraph(
         break;
       }
       case 'askYesNo': {
-        const yes = await bridge.askYesNo(asString(data.prompt, '是否确认？'));
+        const yes = await bridge.askYesNo(asString(data.prompt, t('是否确认？')));
         nextId = pickNextNodeId(current, yes ? 'yes' : 'no');
         break;
       }
@@ -256,8 +257,8 @@ export async function runEventGraph(
               ? 'neutral'
               : 'good';
         await bridge.endGame(
-          asString(data.title, '江湖终章'),
-          asString(data.summary, '一段江湖传奇就此落幕。'),
+          asString(data.title, t('江湖终章')),
+          asString(data.summary, t('一段江湖传奇就此落幕。')),
           endingKind
         );
         nextId = undefined;
@@ -273,7 +274,7 @@ export async function runEventGraph(
       completed: false,
       stepsExecuted: steps,
       visitedNodeIds,
-      abortReason: '事件节点执行步数超过上限（可能存在死循环连线）',
+      abortReason: t('事件节点执行步数超过上限（可能存在死循环连线）'),
     };
   }
 

@@ -41,6 +41,8 @@ import {
   serializeDraggedAsset,
   type DraggedEditorAssetPayload,
 } from './EditorFieldWidgets';
+import { t } from '../../../core/i18n';
+import { useLocale } from '../../common/useI18n';
 
 export type AssetsFolderKey =
   | 'scene_prefabs'
@@ -123,6 +125,7 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
   onAssetDragStart,
   onAssetDragEnd,
 }) => {
+  useLocale();
   const [query, setQuery] = useState('');
   const [catFilter, setCatFilter] = useState<'all' | ScenePrefabCategory>('all');
   const [collectionFilter, setCollectionFilter] = useState<string>('ALL');
@@ -157,7 +160,7 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
       ? [
           {
             key: 'scene_prefabs' as const,
-            label: '当前场景素材',
+            label: t('当前场景素材'),
             count: scenePrefabs.length,
             tone: 'text-amber-300',
           },
@@ -165,31 +168,31 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
       : []),
     {
       key: 'builtin_prefabs',
-      label: '内置 3D 素材库',
+      label: t('内置 3D 素材库'),
       count: builtinPrefabs.length,
       tone: 'text-sky-300',
     },
     {
       key: 'interactive_prefabs',
-      label: '交互实体预制体',
+      label: t('交互实体预制体'),
       count: 5,
       tone: 'text-emerald-300',
     },
     {
       key: 'procedural_props',
-      label: '程序化武侠建筑',
+      label: t('程序化武侠建筑'),
       count: PROCEDURAL_PROPS.length,
       tone: 'text-orange-300',
     },
     {
       key: 'local_models',
-      label: '本地导入模型',
+      label: t('本地导入模型'),
       count: localModelsCount,
       tone: 'text-purple-300',
     },
     {
       key: 'scenes',
-      label: '场景文件 (Scenes)',
+      label: t('场景文件 (Scenes)'),
       count: mod.scenes.length,
       tone: 'text-stone-300',
     },
@@ -219,13 +222,13 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
         <div className="flex flex-wrap items-center gap-1 border-b border-stone-800/70 bg-stone-950/50 px-2.5 py-1 text-[10px]">
           {(
             [
-              ['all', '全部分类'],
-              ['arch', SCENE_PREFAB_CATEGORY_LABELS.arch],
-              ['furniture', SCENE_PREFAB_CATEGORY_LABELS.furniture],
-              ['nature', SCENE_PREFAB_CATEGORY_LABELS.nature],
-              ['decor', SCENE_PREFAB_CATEGORY_LABELS.decor],
+              ['all', t('全部分类')],
+              ['arch', t(SCENE_PREFAB_CATEGORY_LABELS.arch)],
+              ['furniture', t(SCENE_PREFAB_CATEGORY_LABELS.furniture)],
+              ['nature', t(SCENE_PREFAB_CATEGORY_LABELS.nature)],
+              ['decor', t(SCENE_PREFAB_CATEGORY_LABELS.decor)],
               ...(isBuiltin
-                ? ([['character', SCENE_PREFAB_CATEGORY_LABELS.character]] as const)
+                ? ([['character', t(SCENE_PREFAB_CATEGORY_LABELS.character)]] as const)
                 : []),
             ] as const
           ).map(([catKey, catLbl]) => (
@@ -252,7 +255,7 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
                 : 'border-stone-800 bg-stone-900 text-stone-400 hover:text-stone-200'
             }`}
           >
-            全部集合
+            {t('全部集合')}
           </button>
           {allCols.map((c) => (
             <button
@@ -274,8 +277,8 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
           {shown.length === 0 ? (
             <div className="flex h-full items-center justify-center rounded-lg border border-stone-800/80 bg-stone-950/60 p-4 text-[11px] text-stone-500">
               {sourceList.length === 0
-                ? '正在加载 3D 素材列表…'
-                : '无匹配素材，请更换关键词或分类'}
+                ? t('正在加载 3D 素材列表…')
+                : t('无匹配素材，请更换关键词或分类')}
             </div>
           ) : tileSize <= 64 ? (
             /* Compact Unity List View when slider is pulled all the way left */
@@ -306,7 +309,7 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
                       <Box className="h-3.5 w-3.5 shrink-0 text-amber-400/80" />
                       <span className="truncate">{item.name}</span>
                       <span className="shrink-0 text-[10px] text-stone-500">
-                        {SCENE_PREFAB_CATEGORY_LABELS[item.category]}
+                        {t(SCENE_PREFAB_CATEGORY_LABELS[item.category])}
                       </span>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
@@ -317,7 +320,7 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
                           onPreviewPrefab(item);
                         }}
                         className="rounded p-0.5 text-stone-400 hover:bg-stone-700 hover:text-sky-300"
-                        title="3D 预览"
+                        title={t('3D 预览')}
                       >
                         <Eye className="h-3 w-3" />
                       </button>
@@ -328,7 +331,7 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
                           onStampPrefab(item);
                         }}
                         className="rounded p-0.5 text-amber-300 hover:bg-amber-500 hover:text-stone-950"
-                        title="直接放置到视口中心"
+                        title={t('直接放置到视口中心')}
                       >
                         <Plus className="h-3 w-3" />
                       </button>
@@ -376,7 +379,7 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => onSetPlacementTool(active ? null : payload)}
-                      title={`拖拽到 3D 视口直接放置，或点击启用画笔：${item.name}`}
+                      title={t('拖拽到 3D 视口直接放置，或点击启用画笔：{name}', { name: item.name })}
                       className="flex flex-1 flex-col text-left"
                     >
                       <div style={{ height: thumbHeight }} className="w-full overflow-hidden">
@@ -396,7 +399,7 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
                           {item.name}
                         </div>
                         <div className="flex items-center justify-between text-[9px] text-stone-500">
-                          <span>{SCENE_PREFAB_CATEGORY_LABELS[item.category]}</span>
+                          <span>{t(SCENE_PREFAB_CATEGORY_LABELS[item.category])}</span>
                           {item.count > 1 && <span>×{item.count}</span>}
                         </div>
                       </div>
@@ -405,7 +408,7 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
                     <div className="absolute top-1 right-1 flex items-center gap-0.5">
                       <button
                         type="button"
-                        title={`3D 旋转预览「${item.name}」`}
+                        title={t('3D 旋转预览「{name}」', { name: item.name })}
                         onClick={(e) => {
                           e.stopPropagation();
                           onPreviewPrefab(item);
@@ -416,7 +419,7 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
                       </button>
                       <button
                         type="button"
-                        title={`放到视口中心「${item.name}」`}
+                        title={t('放到视口中心「{name}」', { name: item.name })}
                         onClick={(e) => {
                           e.stopPropagation();
                           onStampPrefab(item);
@@ -431,7 +434,7 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
               })}
               {filtered.length > shown.length && (
                 <div className="col-span-full pt-1 text-center text-[10px] text-stone-500">
-                  还有 {filtered.length - shown.length} 个素材，请输入关键词筛选
+                  {t('还有')} {filtered.length - shown.length} {t('个素材，请输入关键词筛选')}
                 </div>
               )}
             </div>
@@ -454,10 +457,10 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
           <span className="font-semibold text-stone-400">Assets</span>
           <span className="text-stone-600">/</span>
           <span className="font-semibold text-amber-200">
-            {activeFolderMeta?.label ?? '资产库'}
+            {activeFolderMeta?.label ?? t('资产库')}
           </span>
           <span className="hidden text-[10px] text-stone-500 sm:inline">
-            · 支持直接拖拽到 3D 视口放置
+            {t('· 支持直接拖拽到 3D 视口放置')}
           </span>
         </div>
 
@@ -469,7 +472,7 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
               onChange={(e) => onSetContinuousPlace(e.target.checked)}
               className="accent-amber-400"
             />
-            连续放置
+            {t('连续放置')}
           </label>
 
           <div className="relative">
@@ -477,7 +480,7 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索素材/模型/场景..."
+              placeholder={t('搜索素材/模型/场景...')}
               className="w-40 rounded border border-stone-700 bg-stone-950 py-0.5 pr-5 pl-6 text-[11px] text-stone-200 placeholder:text-stone-600 focus:border-amber-500 focus:outline-none"
             />
             {query && (
@@ -492,8 +495,8 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
           </div>
 
           {/* Unity Icon Size Slider */}
-          <div className="flex items-center gap-1 text-[10px] text-stone-500" title="调整资产缩略图大小（最左切换紧凑列表视图）">
-            <span>列表</span>
+          <div className="flex items-center gap-1 text-[10px] text-stone-500" title={t('调整资产缩略图大小（最左切换紧凑列表视图）')}>
+            <span>{t('列表')}</span>
             <input
               type="range"
               min={56}
@@ -503,7 +506,7 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
               onChange={(e) => setTileSize(Number(e.target.value))}
               className="w-16 accent-amber-400"
             />
-            <span>大图</span>
+            <span>{t('大图')}</span>
           </div>
         </div>
       </div>
@@ -552,7 +555,7 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
               onClick={() => onSetActiveFolder('local_models')}
               className="flex w-full items-center justify-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 py-1.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25"
             >
-              <Upload className="h-3 w-3" /> 导入外部 3D 模型
+              <Upload className="h-3 w-3" /> {t('导入外部 3D 模型')}
             </button>
           </div>
         </aside>
@@ -574,64 +577,64 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
                   [
                     {
                       id: 'npc',
-                      title: 'NPC 交互角色',
-                      desc: '可绑定对话/剧情/切磋脚本',
+                      title: t('NPC 交互角色'),
+                      desc: t('可绑定对话/剧情/切磋脚本'),
                       icon: UserPlus,
                       tone: 'border-sky-700/60 bg-sky-950/40 text-sky-200',
                       payload: {
                         kind: 'npc',
                         characterId: defaultCharacterId,
                         entityKind: defaultNpcKind,
-                        name: 'NPC 实体',
+                        name: t('NPC 实体'),
                       } as DraggedEditorAssetPayload,
                       onStamp: () => onStampInteractive('npc'),
                     },
                     {
                       id: 'chest',
-                      title: '江湖宝箱',
-                      desc: `默认银两 ${defaultChestSilver} 两 · 支持物品与上锁`,
+                      title: t('江湖宝箱'),
+                      desc: t('默认银两 {defaultChestSilver} 两 · 支持物品与上锁', { defaultChestSilver }),
                       icon: Package,
                       tone: 'border-amber-700/60 bg-amber-950/40 text-amber-200',
                       payload: {
                         kind: 'chest',
                         silver: defaultChestSilver,
-                        name: '宝箱',
+                        name: t('宝箱'),
                       } as DraggedEditorAssetPayload,
                       onStamp: () => onStampInteractive('chest'),
                     },
                     {
                       id: 'portal',
-                      title: '场景传送点',
-                      desc: '玩家踏入后切换至目标场景',
+                      title: t('场景传送点'),
+                      desc: t('玩家踏入后切换至目标场景'),
                       icon: Compass,
                       tone: 'border-cyan-700/60 bg-cyan-950/40 text-cyan-200',
                       payload: {
                         kind: 'portal',
                         targetSceneId: defaultPortalTargetId,
-                        name: '传送点',
+                        name: t('传送点'),
                       } as DraggedEditorAssetPayload,
                       onStamp: () => onStampInteractive('portal'),
                     },
                     {
                       id: 'trigger',
-                      title: '区域事件触发器',
-                      desc: '进入范围自动触发剧情脚本',
+                      title: t('区域事件触发器'),
+                      desc: t('进入范围自动触发剧情脚本'),
                       icon: Zap,
                       tone: 'border-purple-700/60 bg-purple-950/40 text-purple-200',
                       payload: {
                         kind: 'trigger',
                         eventId: defaultTriggerEventId,
-                        name: '区域触发器',
+                        name: t('区域触发器'),
                       } as DraggedEditorAssetPayload,
                       onStamp: () => onStampInteractive('trigger'),
                     },
                     {
                       id: 'spawn',
-                      title: '玩家出生点',
-                      desc: '设置主角进入场景的落点与朝向',
+                      title: t('玩家出生点'),
+                      desc: t('设置主角进入场景的落点与朝向'),
                       icon: MapPin,
                       tone: 'border-emerald-700/60 bg-emerald-950/40 text-emerald-200',
-                      payload: { kind: 'spawn', name: '玩家出生点' } as DraggedEditorAssetPayload,
+                      payload: { kind: 'spawn', name: t('玩家出生点') } as DraggedEditorAssetPayload,
                       onStamp: undefined,
                     },
                   ] as const
@@ -662,7 +665,7 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
                               e.stopPropagation();
                               card.onStamp?.();
                             }}
-                            title="立即在视口中心放置"
+                            title={t('立即在视口中心放置')}
                             className="rounded bg-black/50 p-1 text-stone-200 hover:bg-amber-500 hover:text-stone-950"
                           >
                             <Plus className="h-3 w-3" />
@@ -718,15 +721,15 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
                       }`}
                     >
                       <Sparkles className={`h-5 w-5 ${p.tone}`} />
-                      <div className="mt-1.5 text-[11px] font-semibold">{p.label}</div>
-                      <div className="text-[9px] text-stone-500">{p.category} · 程序化</div>
+                      <div className="mt-1.5 text-[11px] font-semibold">{t(p.label)}</div>
+                      <div className="text-[9px] text-stone-500">{t(p.category)} {t('· 程序化')}</div>
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          onStampProceduralProp(p.kind, p.label);
+                          onStampProceduralProp(p.kind, t(p.label));
                         }}
-                        title={`在视口中心放置「${p.label}」`}
+                        title={t('在视口中心放置「{label}」', { label: t(p.label) })}
                         className="absolute top-1 right-1 rounded bg-black/60 p-1 text-amber-300 opacity-0 transition group-hover:opacity-100 hover:bg-amber-500 hover:text-stone-950"
                       >
                         <Plus className="h-2.5 w-2.5" />
@@ -790,7 +793,7 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
                             }`}
                           />
                           <span className="rounded bg-stone-950/90 px-1.5 py-0.5 text-[9px] text-stone-400">
-                            {s.isBattleScene ? '战斗' : s.isWorldMap ? '大地图' : '探索'}
+                            {s.isBattleScene ? t('战斗') : s.isWorldMap ? t('大地图') : t('探索')}
                           </span>
                         </div>
                         <div className="mt-1.5 w-full truncate text-[11px] font-bold">
@@ -801,9 +804,9 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
                         </div>
                         <div className="mt-1 flex items-center gap-2 text-[9px] text-stone-500">
                           <span>NPC {s.npcs.length}</span>
-                          <span>摆件 {s.props.length}</span>
+                          <span>{t('摆件')} {s.props.length}</span>
                           {s.id === mod.startSceneId && (
-                            <span className="text-emerald-400">★ 初始</span>
+                            <span className="text-emerald-400">{t('★ 初始')}</span>
                           )}
                         </div>
                       </button>
