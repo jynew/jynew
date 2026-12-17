@@ -51,9 +51,9 @@ export const BUILTIN_MOD_DESCRIPTORS: Record<BuiltinModKey, BuiltinModDescriptor
     slug: 'roguelike',
     aliases: ['roguelike', 'rougelike', 'xiastart_roguelike', 'xiastart-roguelike', '肉鸽'],
     name: '无限肉鸽武侠 DEMO',
-    subtitle: '无名谷爬塔挑战 · 自动战斗 Build 构筑',
+    subtitle: '无名谷爬塔挑战 · 秘境气运阁扩展样例',
     description:
-      '原版 Roguelike 武侠模组：困于无名山谷，向南贤开启逐层战斗挑战，击败随机强敌后在北丑处抽取神兵、秘笈与江湖队友，体验纯自动战棋 Build 构筑与无 S/L 挑战。',
+      '原版 Roguelike 武侠模组：困于无名山谷，向南贤开启逐层战斗挑战，击败随机强敌后在北丑处抽取神兵、秘笈与江湖队友；内置「秘境气运阁」自定义 UI 面板、6 大肉鸽秘宝与核心扩展脚本样例。',
     author: '知大虾',
     version: '1.0.0',
     category: 'roguelike',

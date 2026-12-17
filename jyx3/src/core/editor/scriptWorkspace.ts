@@ -171,12 +171,28 @@ export function buildScriptFolderTree(
  */
 export function buildScriptSceneTree(
   scriptKeys: string[],
-  refsByKey: Record<string, ScriptSceneRef[]>
+  refsByKey: Record<string, ScriptSceneRef[]>,
+  opts?: { coreScriptKeys?: Set<string> }
 ): ScriptFolderNode[] {
+  const coreKeys: string[] = [];
+  const libKeys: string[] = [];
   const sceneGroups = new Map<string, { sceneName: string; keys: Set<string> }>();
   const unreferenced: string[] = [];
 
   for (const key of scriptKeys) {
+    const norm = key.replace(/\\/g, '/').replace(/^\/+/, '');
+    const isCore =
+      opts?.coreScriptKeys?.has(key) ||
+      (norm.startsWith('core/') && !norm.startsWith('core/lib/'));
+    const isLib = !isCore && (norm.startsWith('lib/') || norm.startsWith('core/lib/'));
+    if (isCore) {
+      coreKeys.push(key);
+      continue;
+    }
+    if (isLib) {
+      libKeys.push(key);
+      continue;
+    }
     const refs = refsByKey[key];
     if (!refs || refs.length === 0) {
       unreferenced.push(key);
@@ -196,6 +212,40 @@ export function buildScriptSceneTree(
   }
 
   const folders: ScriptFolderNode[] = [];
+  if (coreKeys.length > 0) {
+    const sorted = sortLuaScriptKeys(coreKeys);
+    folders.push({
+      type: 'folder',
+      id: 'scene:__core__',
+      name: '⚡ 核心扩展脚本 (启动加载)',
+      path: 'scene:__core__',
+      count: sorted.length,
+      children: sorted.map((k) => ({
+        type: 'file',
+        id: `scene:__core__:file:${k}`,
+        name: getScriptBasename(k),
+        scriptKey: k,
+        path: `scripts/${k}.lua`,
+      })),
+    });
+  }
+  if (libKeys.length > 0) {
+    const sorted = sortLuaScriptKeys(libKeys);
+    folders.push({
+      type: 'folder',
+      id: 'scene:__lib__',
+      name: '📦 公共模块 (require)',
+      path: 'scene:__lib__',
+      count: sorted.length,
+      children: sorted.map((k) => ({
+        type: 'file',
+        id: `scene:__lib__:file:${k}`,
+        name: getScriptBasename(k),
+        scriptKey: k,
+        path: `scripts/${k}.lua`,
+      })),
+    });
+  }
   const sortedScenes = Array.from(sceneGroups.entries()).sort((a, b) =>
     a[1].sceneName.localeCompare(b[1].sceneName, 'zh-Hans-CN', { numeric: true })
   );

@@ -1,5 +1,23 @@
+import { toLuaArray, type CoreHookInvoker } from '../extensions/coreHookTypes';
 import type { CharacterDef, ItemDef, ModPackage } from '../schema/modSchema';
 import type { InventoryEntry, RoleInstance } from '../schema/saveSchema';
+
+function normalizeRoleFromHook(raw: unknown, fallback: RoleInstance): RoleInstance {
+  if (!raw || typeof raw !== 'object') return fallback;
+  const r = raw as Partial<RoleInstance>;
+  return {
+    ...fallback,
+    ...r,
+    skills:
+      r.skills !== undefined
+        ? toLuaArray<RoleInstance['skills'][number]>(r.skills).map((s) => ({
+            skillId: String(s.skillId),
+            level: Number(s.level) || 1,
+            exp: Number(s.exp) || 0,
+          }))
+        : fallback.skills,
+  };
+}
 
 export interface EffectiveStats {
   attack: number;
@@ -16,11 +34,76 @@ export const JYX2_LEVEL_UP_EXP = [
   21400, 24700, 28150, 31750, 35500, 39400, 43450, 47650, 52000, 60000,
 ];
 
-export function expNeededForLevel(level: number): number {
-  if (level >= 1 && level <= JYX2_LEVEL_UP_EXP.length) {
-    return JYX2_LEVEL_UP_EXP[level - 1];
+export function expNeededForLevel(
+  level: number,
+  role?: RoleInstance,
+  hooks?: CoreHookInvoker | null
+): number {
+  const defaultCalc = (lv: number) => {
+    if (lv >= 1 && lv <= JYX2_LEVEL_UP_EXP.length) {
+      return JYX2_LEVEL_UP_EXP[lv - 1];
+    }
+    return 100 * lv + (lv - 1) * 40;
+  };
+  if (hooks?.hasHook('rpg.getLevelUpExp')) {
+    const out = hooks.invokeHookSync(
+      'rpg.getLevelUpExp',
+      { level, role },
+      (ctx) => defaultCalc(Number(ctx.level) || level)
+    );
+    const num = Number(out);
+    if (Number.isFinite(num) && num >= 0) return Math.floor(num);
   }
-  return 100 * level + (level - 1) * 40;
+  return defaultCalc(level);
+}
+
+export function limitRoleAttrs(
+  role: RoleInstance,
+  inParty = true,
+  hooks?: CoreHookInvoker | null
+): RoleInstance {
+  const defaultLimit = (r: RoleInstance): RoleInstance => {
+    const next: RoleInstance = {
+      ...r,
+      skills: r.skills.map((s) => ({ ...s })),
+    };
+    next.maxHp = Math.max(1, Math.min(999, Math.trunc(next.maxHp)));
+    next.maxMp = Math.max(0, Math.min(999, Math.trunc(next.maxMp)));
+    next.hp = Math.max(0, Math.min(next.maxHp, Math.trunc(next.hp)));
+    next.mp = Math.max(0, Math.min(next.maxMp, Math.trunc(next.mp)));
+    next.tili = Math.max(0, Math.min(100, Math.trunc(next.tili)));
+    next.hurt = Math.max(0, Math.min(100, Math.trunc(next.hurt)));
+    next.poison = Math.max(0, Math.min(100, Math.trunc(next.poison)));
+    if (inParty) {
+      next.attack = Math.max(1, Math.min(100, Math.trunc(next.attack)));
+      next.defence = Math.max(0, Math.min(100, Math.trunc(next.defence)));
+      next.qinggong = Math.max(1, Math.min(100, Math.trunc(next.qinggong)));
+      next.iq = Math.max(1, Math.min(100, Math.trunc(next.iq)));
+      next.heal = Math.max(0, Math.min(100, Math.trunc(next.heal)));
+      next.usePoison = Math.max(0, Math.min(100, Math.trunc(next.usePoison)));
+      next.dePoison = Math.max(0, Math.min(100, Math.trunc(next.dePoison)));
+      next.antiPoison = Math.max(0, Math.min(100, Math.trunc(next.antiPoison)));
+      next.quanzhang = Math.max(0, Math.min(100, Math.trunc(next.quanzhang)));
+      next.yujian = Math.max(0, Math.min(100, Math.trunc(next.yujian)));
+      next.shuadao = Math.max(0, Math.min(100, Math.trunc(next.shuadao)));
+      next.qimen = Math.max(0, Math.min(100, Math.trunc(next.qimen)));
+      next.anqi = Math.max(0, Math.min(100, Math.trunc(next.anqi)));
+      next.wuxuechangshi = Math.max(0, Math.min(100, Math.trunc(next.wuxuechangshi)));
+      next.pinde = Math.max(0, Math.min(100, Math.trunc(next.pinde)));
+      next.shengwang = Math.max(0, Math.min(999, Math.trunc(next.shengwang)));
+      next.attackPoison = Math.max(0, Math.min(100, Math.trunc(next.attackPoison)));
+    }
+    return next;
+  };
+  if (hooks?.hasHook('rpg.limitAttrs')) {
+    const out = hooks.invokeHookSync(
+      'rpg.limitAttrs',
+      { role, inParty },
+      (ctx) => defaultLimit(normalizeRoleFromHook(ctx.role, role))
+    );
+    return normalizeRoleFromHook(out, role);
+  }
+  return defaultLimit(role);
 }
 
 export function createRoleInstance(def: CharacterDef): RoleInstance {
@@ -116,42 +199,56 @@ export function rollProtagonistStats(
   def: CharacterDef,
   customName?: string,
   rng: () => number = Math.random,
-  useJyx2Bounds = false
+  useJyx2Bounds = false,
+  hooks?: CoreHookInvoker | null
 ): RoleInstance {
-  if (useJyx2Bounds) {
-    return rollJyx2ProtagonistStats(def, customName, rng);
+  const defaultRoll = (): RoleInstance => {
+    if (useJyx2Bounds) {
+      return rollJyx2ProtagonistStats(def, customName, rng);
+    }
+    const roll = (min: number, max: number) =>
+      Math.floor(rng() * (max - min + 1)) + min;
+    const role = createRoleInstance(def);
+    if (customName && customName.trim()) {
+      role.name = customName.trim();
+    }
+    role.maxHp = roll(Math.max(120, def.maxHp - 30), def.maxHp + 45);
+    role.hp = role.maxHp;
+    role.maxMp = roll(Math.max(80, def.maxMp - 25), def.maxMp + 40);
+    role.mp = role.maxMp;
+    role.attack = roll(Math.max(18, def.attack - 5), def.attack + 8);
+    role.defence = roll(Math.max(12, def.defence - 4), def.defence + 6);
+    role.qinggong = roll(Math.max(20, def.qinggong - 5), def.qinggong + 8);
+    role.iq = roll(35, 95);
+    role.quanzhang = roll(15, 35);
+    role.yujian = roll(15, 35);
+    role.shuadao = roll(12, 30);
+    role.qimen = roll(10, 28);
+    role.anqi = roll(10, 28);
+    role.heal = roll(5, 25);
+    role.zuoyouhubo = role.iq <= 45;
+    return role;
+  };
+  const rolled = defaultRoll();
+  if (hooks?.hasHook('rpg.onRollProtagonist')) {
+    const out = hooks.invokeHookSync(
+      'rpg.onRollProtagonist',
+      { role: rolled, charDef: def, customName, useJyx2Bounds },
+      (ctx) => normalizeRoleFromHook(ctx.role, rolled)
+    );
+    return normalizeRoleFromHook(out, rolled);
   }
-  const roll = (min: number, max: number) =>
-    Math.floor(rng() * (max - min + 1)) + min;
-  const role = createRoleInstance(def);
-  if (customName && customName.trim()) {
-    role.name = customName.trim();
-  }
-  role.maxHp = roll(Math.max(120, def.maxHp - 30), def.maxHp + 45);
-  role.hp = role.maxHp;
-  role.maxMp = roll(Math.max(80, def.maxMp - 25), def.maxMp + 40);
-  role.mp = role.maxMp;
-  role.attack = roll(Math.max(18, def.attack - 5), def.attack + 8);
-  role.defence = roll(Math.max(12, def.defence - 4), def.defence + 6);
-  role.qinggong = roll(Math.max(20, def.qinggong - 5), def.qinggong + 8);
-  role.iq = roll(35, 95);
-  role.quanzhang = roll(15, 35);
-  role.yujian = roll(15, 35);
-  role.shuadao = roll(12, 30);
-  role.qimen = roll(10, 28);
-  role.anqi = roll(10, 28);
-  role.heal = roll(5, 25);
-  role.zuoyouhubo = role.iq <= 45;
-  return role;
+  return rolled;
 }
 
 export function getEffectiveStats(
   role: RoleInstance,
-  itemsById: Map<string, ItemDef>
+  itemsById: Map<string, ItemDef>,
+  hooks?: CoreHookInvoker | null
 ): EffectiveStats {
   const weapon = role.weaponId ? itemsById.get(role.weaponId) : undefined;
   const armor = role.armorId ? itemsById.get(role.armorId) : undefined;
-  return {
+  const defaultEff = (): EffectiveStats => ({
     attack: role.attack + (weapon?.attack ?? 0) + (armor?.attack ?? 0),
     defence: role.defence + (weapon?.defence ?? 0) + (armor?.defence ?? 0),
     qinggong: role.qinggong + (weapon?.qinggong ?? 0) + (armor?.qinggong ?? 0),
@@ -161,7 +258,27 @@ export function getEffectiveStats(
       role.attackPoison +
       (weapon?.poisonAttack ?? 0) +
       (armor?.poisonAttack ?? 0),
-  };
+  });
+  if (hooks?.hasHook('rpg.getEffectiveStats')) {
+    const out = hooks.invokeHookSync(
+      'rpg.getEffectiveStats',
+      { role, weapon: weapon ?? null, armor: armor ?? null },
+      () => defaultEff()
+    );
+    if (out && typeof out === 'object') {
+      const fb = defaultEff();
+      const o = out as Partial<EffectiveStats>;
+      return {
+        attack: typeof o.attack === 'number' ? o.attack : fb.attack,
+        defence: typeof o.defence === 'number' ? o.defence : fb.defence,
+        qinggong: typeof o.qinggong === 'number' ? o.qinggong : fb.qinggong,
+        maxHp: typeof o.maxHp === 'number' ? o.maxHp : fb.maxHp,
+        maxMp: typeof o.maxMp === 'number' ? o.maxMp : fb.maxMp,
+        attackPoison: typeof o.attackPoison === 'number' ? o.attackPoison : fb.attackPoison,
+      };
+    }
+  }
+  return defaultEff();
 }
 
 export function buildItemMap(mod: ModPackage): Map<string, ItemDef> {
@@ -180,9 +297,10 @@ export function applyExpAndLevelUp(
   role: RoleInstance,
   expGain: number,
   mod: ModPackage,
-  inventory: InventoryEntry[] = []
+  inventory: InventoryEntry[] = [],
+  hooks?: CoreHookInvoker | null
 ): LevelUpResult {
-  const next: RoleInstance = {
+  let next: RoleInstance = {
     ...role,
     expForMakeItem: role.expForMakeItem ?? 0,
     skills: role.skills.map((s) => ({ ...s })),
@@ -195,20 +313,69 @@ export function applyExpAndLevelUp(
   let levelsGained = 0;
 
   next.exp += Math.max(0, expGain);
-  while (next.exp >= expNeededForLevel(next.level) && next.level < 30) {
-    next.exp -= expNeededForLevel(next.level);
-    next.level += 1;
+  const maxIterations = 120;
+  let guard = 0;
+  while (guard++ < maxIterations) {
+    const maxLevel = hooks?.hasHook('rpg.getMaxLevel')
+      ? Math.max(1, Math.floor(Number(hooks.invokeHookSync('rpg.getMaxLevel', { role: next }, () => 30)) || 30))
+      : 30;
+    const needed = expNeededForLevel(next.level, next, hooks);
+    const canUp = hooks?.hasHook('rpg.canLevelUp')
+      ? Boolean(
+          hooks.invokeHookSync(
+            'rpg.canLevelUp',
+            { role: next, maxLevel, expNeeded: needed },
+            (c) => Number((c.role as RoleInstance).level) < Number(c.maxLevel) && Number((c.role as RoleInstance).exp) >= Number(c.expNeeded)
+          )
+        )
+      : next.level < maxLevel && next.exp >= needed;
+    if (!canUp) break;
+
+    const defaultLevelUp = (cur: RoleInstance, expNeed: number) => {
+      const leveled: RoleInstance = {
+        ...cur,
+        skills: cur.skills.map((s) => ({ ...s })),
+      };
+      leveled.exp = Math.max(0, leveled.exp - expNeed);
+      leveled.level += 1;
+      const hpGain = leveled.hpInc + Math.floor(leveled.level * 0.5);
+      const mpGain = Math.max(6, Math.floor(leveled.iq * 0.14) + 5);
+      leveled.maxHp = Math.min(999, leveled.maxHp + hpGain);
+      leveled.maxMp = Math.min(999, leveled.maxMp + mpGain);
+      leveled.hp = leveled.maxHp;
+      leveled.mp = leveled.maxMp;
+      leveled.attack = Math.min(100, leveled.attack + 2);
+      leveled.defence = Math.min(100, leveled.defence + 2);
+      leveled.qinggong = Math.min(100, leveled.qinggong + 2);
+      return {
+        role: leveled,
+        logs: [`${leveled.name} 升至 ${leveled.level} 级！（生命+${hpGain} 内力+${mpGain}）`],
+      };
+    };
+
+    if (hooks?.hasHook('rpg.onLevelUp')) {
+      const lvOut = hooks.invokeHookSync(
+        'rpg.onLevelUp',
+        { role: next, expNeeded: needed },
+        (ctx) => defaultLevelUp(normalizeRoleFromHook(ctx.role, next), Number(ctx.expNeeded) || needed)
+      ) as { role?: RoleInstance; logs?: unknown } | null;
+      const prevLevel = next.level;
+      next = normalizeRoleFromHook(lvOut?.role, next);
+      if (next.level <= prevLevel) {
+        next.level = prevLevel + 1;
+      }
+      if (hooks.hasHook('rpg.limitAttrs')) {
+        next = limitRoleAttrs(next, true, hooks);
+      }
+      const stepLogs = toLuaArray<string>(lvOut?.logs).map(String);
+      if (stepLogs.length > 0) logs.push(...stepLogs);
+      else logs.push(`${next.name} 升至 ${next.level} 级！`);
+    } else {
+      const lvRes = defaultLevelUp(next, needed);
+      next = hooks?.hasHook('rpg.limitAttrs') ? limitRoleAttrs(lvRes.role, true, hooks) : lvRes.role;
+      logs.push(...lvRes.logs);
+    }
     levelsGained += 1;
-    const hpGain = next.hpInc + Math.floor(next.level * 0.5);
-    const mpGain = Math.max(6, Math.floor(next.iq * 0.14) + 5);
-    next.maxHp = Math.min(999, next.maxHp + hpGain);
-    next.maxMp = Math.min(999, next.maxMp + mpGain);
-    next.hp = next.maxHp;
-    next.mp = next.maxMp;
-    next.attack = Math.min(100, next.attack + 2);
-    next.defence = Math.min(100, next.defence + 2);
-    next.qinggong = Math.min(100, next.qinggong + 2);
-    logs.push(`${next.name} 升至 ${next.level} 级！（生命+${hpGain} 内力+${mpGain}）`);
   }
 
   // Advance cultivation manual if equipped (1:1 jyx2 while loop + LianZhiItem crafting)
@@ -231,7 +398,6 @@ export function applyExpAndLevelUp(
           break;
         }
         const curLv = existingSkill ? existingSkill.level : 0;
-        // Scale exp need conservatively so both sampleMod & JYX2 progress reliably
         const stepNeed = Math.max(
           baseNeed,
           Math.round(baseNeed * (manual.expNeeded >= 50 ? 1 + curLv * 0.5 : iqFactor * (1 + curLv * 0.5)))
@@ -239,34 +405,36 @@ export function applyExpAndLevelUp(
         if (next.expForItem < stepNeed) break;
 
         next.expForItem -= stepNeed;
-        next.maxHp = Math.min(999, next.maxHp + manual.maxHp);
-        next.maxMp = Math.min(999, next.maxMp + manual.maxMp);
-        next.attack = Math.min(100, next.attack + manual.attack);
-        next.defence = Math.min(100, next.defence + manual.defence);
-        next.qinggong = Math.min(100, next.qinggong + manual.qinggong);
-        next.heal = Math.min(100, next.heal + (manual.healGain ?? 0));
-        next.usePoison = Math.min(100, next.usePoison + (manual.usePoisonGain ?? 0));
-        next.dePoison = Math.min(100, next.dePoison + (manual.dePoisonGain ?? 0));
-        next.antiPoison = Math.min(100, next.antiPoison + (manual.antiPoisonGain ?? 0));
-        next.quanzhang = Math.min(100, next.quanzhang + (manual.quanzhangGain ?? 0));
-        next.yujian = Math.min(100, next.yujian + (manual.yujianGain ?? 0));
-        next.shuadao = Math.min(100, next.shuadao + (manual.shuadaoGain ?? 0));
-        next.qimen = Math.min(100, next.qimen + (manual.qimenGain ?? 0));
-        next.anqi = Math.min(100, next.anqi + (manual.anqiGain ?? 0));
-        next.wuxuechangshi = Math.min(100, next.wuxuechangshi + (manual.wuxueGain ?? 0));
+        next.maxHp += manual.maxHp;
+        next.maxMp += manual.maxMp;
+        next.attack += manual.attack;
+        next.defence += manual.defence;
+        next.qinggong += manual.qinggong;
+        next.heal += manual.healGain ?? 0;
+        next.usePoison += manual.usePoisonGain ?? 0;
+        next.dePoison += manual.dePoisonGain ?? 0;
+        next.antiPoison += manual.antiPoisonGain ?? 0;
+        next.quanzhang += manual.quanzhangGain ?? 0;
+        next.yujian += manual.yujianGain ?? 0;
+        next.shuadao += manual.shuadaoGain ?? 0;
+        next.qimen += manual.qimenGain ?? 0;
+        next.anqi += manual.anqiGain ?? 0;
+        next.wuxuechangshi += manual.wuxueGain ?? 0;
         if (manual.grantsZuoyouhubo) next.zuoyouhubo = true;
-        next.hp = Math.min(next.maxHp, next.hp + manual.maxHp);
-        next.mp = Math.min(next.maxMp, next.mp + manual.maxMp);
+        next.hp += manual.maxHp;
+        next.mp += manual.maxMp;
+        next = limitRoleAttrs(next, true, hooks);
 
         if (manual.teachesSkillId) {
           const skillDef = skillsById.get(manual.teachesSkillId);
           if (existingSkill) {
-            if (existingSkill.level < 10) {
-              existingSkill.level += 1;
+            const targetSk = next.skills.find((s) => s.skillId === manual.teachesSkillId);
+            if (targetSk && targetSk.level < 10) {
+              targetSk.level += 1;
               logs.push(
-                `${next.name} 研习《${manual.name}》有成，【${skillDef?.name ?? manual.teachesSkillId}】升至 ${existingSkill.level} 重！`
+                `${next.name} 研习《${manual.name}》有成，【${skillDef?.name ?? manual.teachesSkillId}】升至 ${targetSk.level} 重！`
               );
-              if (existingSkill.level >= 10) {
+              if (targetSk.level >= 10) {
                 next.xiulianItemId = undefined;
                 break;
               }
@@ -289,28 +457,62 @@ export function applyExpAndLevelUp(
       }
 
       // LianZhiItem (alchemy / crafting from manual)
-      if (manual.makeItems?.length && manual.needMaterialId && manual.expForMakeItem) {
-        const makeNeed = iqFactor * manual.expForMakeItem;
-        const costEntry = inventory.find((e) => e.itemId === manual.needMaterialId);
-        if (
-          next.expForMakeItem >= makeNeed &&
-          costEntry &&
-          costEntry.count >= manual.makeItems.length
-        ) {
-          const pick =
-            manual.makeItems[Math.floor(Math.random() * manual.makeItems.length)];
-          const hasOut = inventory.some((e) => e.itemId === pick.itemId && e.count > 0);
-          const outCount = hasOut ? 1 : 1 + Math.floor(Math.random() * 3);
-          craftedItems.push({
-            itemId: pick.itemId,
-            count: outCount,
-            costItemId: manual.needMaterialId,
-            costCount: pick.count,
-          });
-          next.expForMakeItem = 0;
-          const craftedName = itemsById.get(pick.itemId)?.name ?? pick.itemId;
-          logs.push(`${next.name} 炼制出【${craftedName}】 × ${outCount}！`);
+      const defaultCraft = (curRole: RoleInstance) => {
+        const outCrafted: Array<{ itemId: string; count: number; costItemId?: string; costCount?: number }> = [];
+        const outLogs: string[] = [];
+        const updated: RoleInstance = { ...curRole, skills: curRole.skills.map((s) => ({ ...s })) };
+        if (manual.makeItems?.length && manual.needMaterialId && manual.expForMakeItem) {
+          const makeNeed = iqFactor * manual.expForMakeItem;
+          const costEntry = inventory.find((e) => e.itemId === manual.needMaterialId);
+          if (
+            updated.expForMakeItem >= makeNeed &&
+            costEntry &&
+            costEntry.count >= manual.makeItems.length
+          ) {
+            const pick =
+              manual.makeItems[Math.floor(Math.random() * manual.makeItems.length)];
+            const hasOut = inventory.some((e) => e.itemId === pick.itemId && e.count > 0);
+            const outCount = hasOut ? 1 : 1 + Math.floor(Math.random() * 3);
+            outCrafted.push({
+              itemId: pick.itemId,
+              count: outCount,
+              costItemId: manual.needMaterialId,
+              costCount: pick.count,
+            });
+            updated.expForMakeItem = 0;
+            const craftedName = itemsById.get(pick.itemId)?.name ?? pick.itemId;
+            outLogs.push(`${updated.name} 炼制出【${craftedName}】 × ${outCount}！`);
+          }
         }
+        return { role: updated, craftedItems: outCrafted, logs: outLogs };
+      };
+
+      if (hooks?.hasHook('rpg.onCraftItem')) {
+        const cOut = hooks.invokeHookSync(
+          'rpg.onCraftItem',
+          { role: next, manual, inventory },
+          (ctx) => defaultCraft(normalizeRoleFromHook(ctx.role, next))
+        ) as { role?: RoleInstance; craftedItems?: unknown; logs?: unknown } | null;
+        next = normalizeRoleFromHook(cOut?.role, next);
+        const itemsArr = toLuaArray<{ itemId: string; count: number; costItemId?: string; costCount?: number }>(
+          cOut?.craftedItems
+        );
+        for (const ci of itemsArr) {
+          if (ci && ci.itemId && Number(ci.count) > 0) {
+            craftedItems.push({
+              itemId: String(ci.itemId),
+              count: Math.trunc(Number(ci.count)),
+              costItemId: ci.costItemId ? String(ci.costItemId) : undefined,
+              costCount: ci.costCount ? Math.trunc(Number(ci.costCount)) : undefined,
+            });
+          }
+        }
+        logs.push(...toLuaArray<string>(cOut?.logs).map(String));
+      } else {
+        const cRes = defaultCraft(next);
+        next = cRes.role;
+        craftedItems.push(...cRes.craftedItems);
+        logs.push(...cRes.logs);
       }
     }
   }
@@ -335,184 +537,246 @@ const STAT_LABEL_ZH: Record<string, string> = {
 
 export function canUseItem(
   role: RoleInstance,
-  item: ItemDef
+  item: ItemDef,
+  hooks?: CoreHookInvoker | null
 ): { ok: boolean; needsCastration?: boolean; reason?: string } {
-  if (item.type === 'quest' || item.type === 'hidden_weapon') {
-    return { ok: false, reason: '该物品无法直接装备或修炼' };
-  }
-  if (item.type === 'consumable') return { ok: true };
+  const defaultCheck = (): { ok: boolean; needsCastration?: boolean; reason?: string } => {
+    if (item.type === 'quest' || item.type === 'hidden_weapon') {
+      return { ok: false, reason: '该物品无法直接装备或修炼' };
+    }
+    if (item.type === 'consumable') return { ok: true };
 
-  if (item.type === 'manual') {
-    // Already learned this martial art -> allow continuing to equip for upgrades
-    if (
-      item.teachesSkillId &&
-      role.skills.some((s) => s.skillId === item.teachesSkillId)
-    ) {
-      return { ok: true };
-    }
-    if (item.onlySuitableRoleId && item.onlySuitableRoleId !== role.characterId) {
-      return { ok: false, reason: '此秘籍仅限特定人物修炼' };
-    }
-    if (item.needCastration) {
-      if (role.sex === 'female') {
-        return { ok: false, reason: '女性角色无法修炼此神功' };
+    if (item.type === 'manual') {
+      if (
+        item.teachesSkillId &&
+        role.skills.some((s) => s.skillId === item.teachesSkillId)
+      ) {
+        return { ok: true };
       }
-      if (role.sex === 'male') {
-        return { ok: true, needsCastration: true };
+      if (item.onlySuitableRoleId && item.onlySuitableRoleId !== role.characterId) {
+        return { ok: false, reason: '此秘籍仅限特定人物修炼' };
+      }
+      if (item.needCastration) {
+        if (role.sex === 'female') {
+          return { ok: false, reason: '女性角色无法修炼此神功' };
+        }
+        if (role.sex === 'male') {
+          return { ok: true, needsCastration: true };
+        }
+      }
+      if (
+        item.needMpType &&
+        item.needMpType !== 'harmony' &&
+        role.mpType !== 'harmony' &&
+        role.mpType !== item.needMpType
+      ) {
+        return {
+          ok: false,
+          reason: `内力属性不合（需${item.needMpType === 'yin' ? '阴' : '阳'}性内力）`,
+        };
+      }
+      if (item.teachesSkillId && role.skills.length >= 10) {
+        return { ok: false, reason: '已学武学已达上限（10种）' };
       }
     }
-    if (
-      item.needMpType &&
-      item.needMpType !== 'harmony' &&
-      role.mpType !== 'harmony' &&
-      role.mpType !== item.needMpType
-    ) {
+
+    if (item.requiredStat) {
+      const val = role[item.requiredStat.stat];
+      if (val < item.requiredStat.min) {
+        return {
+          ok: false,
+          reason: `需要 ${STAT_LABEL_ZH[item.requiredStat.stat] ?? item.requiredStat.stat} ≥ ${item.requiredStat.min}（当前 ${val}）`,
+        };
+      }
+    }
+
+    if (item.conditions) {
+      for (const [statKey, need] of Object.entries(item.conditions)) {
+        const curVal = Number((role as Record<string, unknown>)[statKey] ?? 0);
+        const label = STAT_LABEL_ZH[statKey] ?? statKey;
+        if (need > 0 && curVal < need) {
+          return { ok: false, reason: `需要 ${label} ≥ ${need}（当前 ${curVal}）` };
+        }
+        if (need < 0 && curVal > -need) {
+          return { ok: false, reason: `需要 ${label} ≤ ${-need}（当前 ${curVal}）` };
+        }
+      }
+    }
+
+    return { ok: true };
+  };
+
+  if (hooks?.hasHook('rpg.canUseItem')) {
+    const out = hooks.invokeHookSync('rpg.canUseItem', { role, item }, () => defaultCheck());
+    if (typeof out === 'boolean') return { ok: out };
+    if (out && typeof out === 'object') {
+      const o = out as { ok?: boolean; needsCastration?: boolean; reason?: string };
       return {
-        ok: false,
-        reason: `内力属性不合（需${item.needMpType === 'yin' ? '阴' : '阳'}性内力）`,
+        ok: Boolean(o.ok),
+        ...(o.needsCastration ? { needsCastration: true } : {}),
+        ...(o.reason ? { reason: String(o.reason) } : {}),
       };
     }
-    if (item.teachesSkillId && role.skills.length >= 10) {
-      return { ok: false, reason: '已学武学已达上限（10种）' };
-    }
   }
-
-  if (item.requiredStat) {
-    const val = role[item.requiredStat.stat];
-    if (val < item.requiredStat.min) {
-      return {
-        ok: false,
-        reason: `需要 ${STAT_LABEL_ZH[item.requiredStat.stat] ?? item.requiredStat.stat} ≥ ${item.requiredStat.min}（当前 ${val}）`,
-      };
-    }
-  }
-
-  if (item.conditions) {
-    for (const [statKey, need] of Object.entries(item.conditions)) {
-      const curVal = Number((role as Record<string, unknown>)[statKey] ?? 0);
-      const label = STAT_LABEL_ZH[statKey] ?? statKey;
-      if (need > 0 && curVal < need) {
-        return { ok: false, reason: `需要 ${label} ≥ ${need}（当前 ${curVal}）` };
-      }
-      if (need < 0 && curVal > -need) {
-        return { ok: false, reason: `需要 ${label} ≤ ${-need}（当前 ${curVal}）` };
-      }
-    }
-  }
-
-  return { ok: true };
+  return defaultCheck();
 }
 
 export function canCultivateManual(
   role: RoleInstance,
-  item: ItemDef
+  item: ItemDef,
+  hooks?: CoreHookInvoker | null
 ): { ok: boolean; needsCastration?: boolean; reason?: string } {
   if (item.type !== 'manual') {
     return { ok: false, reason: '该物品并非武功秘籍' };
   }
-  return canUseItem(role, item);
+  return canUseItem(role, item, hooks);
 }
 
 export function useItemOnRole(
   role: RoleInstance,
   item: ItemDef,
-  mod: ModPackage
-): { ok: boolean; role: RoleInstance; consumed: boolean; message: string } {
-  if (item.type === 'weapon' || item.type === 'armor') {
-    const isEquip =
-      item.type === 'weapon' ? role.weaponId !== item.id : role.armorId !== item.id;
-    if (isEquip) {
-      const check = canUseItem(role, item);
-      if (!check.ok) {
-        return {
-          ok: false,
-          role,
-          consumed: false,
-          message: check.reason ?? '条件不足',
-        };
+  mod: ModPackage,
+  hooks?: CoreHookInvoker | null,
+  inBattle = false
+): { ok: boolean; role: RoleInstance; consumed: boolean; message: string; afterScript?: string } {
+  const defaultUse = (): {
+    ok: boolean;
+    role: RoleInstance;
+    consumed: boolean;
+    message: string;
+    afterScript?: string;
+  } => {
+    if (item.type === 'weapon' || item.type === 'armor') {
+      const isEquip =
+        item.type === 'weapon' ? role.weaponId !== item.id : role.armorId !== item.id;
+      if (isEquip) {
+        const check = canUseItem(role, item, hooks);
+        if (!check.ok) {
+          return {
+            ok: false,
+            role,
+            consumed: false,
+            message: check.reason ?? '条件不足',
+          };
+        }
       }
     }
-  }
-  if (item.type === 'weapon') {
-    return {
-      ok: true,
-      role: { ...role, weaponId: role.weaponId === item.id ? undefined : item.id },
-      consumed: false,
-      message:
-        role.weaponId === item.id
+    if (item.type === 'weapon') {
+      const unequipping = role.weaponId === item.id;
+      if (unequipping) {
+        hooks?.emitHookSync('rpg.onUnequipItem', { role, item });
+      }
+      return {
+        ok: true,
+        role: { ...role, weaponId: unequipping ? undefined : item.id },
+        consumed: false,
+        message: unequipping
           ? `${role.name} 卸下了【${item.name}】`
           : `${role.name} 装备了武器【${item.name}】`,
-    };
-  }
-  if (item.type === 'armor') {
-    return {
-      ok: true,
-      role: { ...role, armorId: role.armorId === item.id ? undefined : item.id },
-      consumed: false,
-      message:
-        role.armorId === item.id
+      };
+    }
+    if (item.type === 'armor') {
+      const unequipping = role.armorId === item.id;
+      if (unequipping) {
+        hooks?.emitHookSync('rpg.onUnequipItem', { role, item });
+      }
+      return {
+        ok: true,
+        role: { ...role, armorId: unequipping ? undefined : item.id },
+        consumed: false,
+        message: unequipping
           ? `${role.name} 卸下了【${item.name}】`
           : `${role.name} 穿戴了防具【${item.name}】`,
-    };
-  }
-  if (item.type === 'manual') {
-    const check = canCultivateManual(role, item);
-    if (!check.ok) {
+      };
+    }
+    if (item.type === 'manual') {
+      const unequipping = role.xiulianItemId === item.id;
+      if (!unequipping) {
+        const check = canCultivateManual(role, item, hooks);
+        if (!check.ok) {
+          return {
+            ok: false,
+            role,
+            consumed: false,
+            message: check.reason ?? '条件不足',
+          };
+        }
+      } else {
+        hooks?.emitHookSync('rpg.onUnequipItem', { role, item });
+      }
+      return {
+        ok: true,
+        role: {
+          ...role,
+          xiulianItemId: unequipping ? undefined : item.id,
+          expForItem: 0,
+        },
+        consumed: false,
+        message: unequipping
+          ? `${role.name} 停止修炼《${item.name}》`
+          : `${role.name} 开始研习《${item.name}》`,
+      };
+    }
+    if (item.type !== 'consumable') {
       return {
         ok: false,
         role,
         consumed: false,
-        message: check.reason ?? '条件不足',
+        message: `【${item.name}】无法直接使用`,
       };
     }
+
+    const itemsById = buildItemMap(mod);
+    const eff = getEffectiveStats(role, itemsById, hooks);
+    let next: RoleInstance = { ...role, skills: role.skills.map((s) => ({ ...s })) };
+    next.maxHp += item.maxHp;
+    next.maxMp += item.maxMp;
+    next.attack += item.attack;
+    next.defence += item.defence;
+    next.qinggong += item.qinggong;
+    next.antiPoison += item.antiPoisonGain ?? 0;
+    next.pinde += item.pindeGain ?? 0;
+
+    const capHp = eff.maxHp + item.maxHp;
+    const capMp = eff.maxMp + item.maxMp;
+    next.hurt = Math.max(0, next.hurt - item.hurtRestore);
+    next.poison = Math.max(0, next.poison - item.poisonRestore);
+    next.hp = Math.min(capHp, next.hp + item.hpRestore);
+    next.mp = Math.min(capMp, next.mp + item.mpRestore);
+    next.tili = Math.min(100, next.tili + item.tiliRestore);
+    next = limitRoleAttrs(next, true, hooks);
+
     return {
       ok: true,
-      role: {
-        ...role,
-        xiulianItemId: role.xiulianItemId === item.id ? undefined : item.id,
-        expForItem: 0,
-      },
-      consumed: false,
-      message:
-        role.xiulianItemId === item.id
-          ? `${role.name} 停止修炼《${item.name}》`
-          : `${role.name} 开始研习《${item.name}》`,
+      role: next,
+      consumed: item.consumable,
+      message: `${role.name} 服用了【${item.name}】`,
     };
-  }
-  if (item.type !== 'consumable') {
-    return {
-      ok: false,
-      role,
-      consumed: false,
-      message: `【${item.name}】无法直接使用`,
-    };
-  }
-
-  const itemsById = buildItemMap(mod);
-  const eff = getEffectiveStats(role, itemsById);
-  const next: RoleInstance = { ...role };
-  next.maxHp = Math.min(999, next.maxHp + item.maxHp);
-  next.maxMp = Math.min(999, next.maxMp + item.maxMp);
-  next.attack = Math.min(100, next.attack + item.attack);
-  next.defence = Math.min(100, next.defence + item.defence);
-  next.qinggong = Math.min(100, next.qinggong + item.qinggong);
-  next.antiPoison = Math.min(100, next.antiPoison + (item.antiPoisonGain ?? 0));
-  next.pinde = Math.min(100, Math.max(0, next.pinde + (item.pindeGain ?? 0)));
-
-  const capHp = eff.maxHp + item.maxHp;
-  const capMp = eff.maxMp + item.maxMp;
-  next.hurt = Math.max(0, next.hurt - item.hurtRestore);
-  next.poison = Math.max(0, next.poison - item.poisonRestore);
-  next.hp = Math.min(capHp, next.hp + item.hpRestore);
-  next.mp = Math.min(capMp, next.mp + item.mpRestore);
-  next.tili = Math.min(100, next.tili + item.tiliRestore);
-
-  return {
-    ok: true,
-    role: next,
-    consumed: item.consumable,
-    message: `${role.name} 服用了【${item.name}】`,
   };
+
+  if (hooks?.hasHook('rpg.onUseItem')) {
+    const out = hooks.invokeHookSync(
+      'rpg.onUseItem',
+      { role, item, inBattle },
+      () => defaultUse()
+    ) as {
+      ok?: boolean;
+      role?: RoleInstance;
+      consumed?: boolean;
+      message?: string;
+      afterScript?: string;
+    } | null;
+    if (out && typeof out === 'object') {
+      return {
+        ok: Boolean(out.ok),
+        role: normalizeRoleFromHook(out.role, role),
+        consumed: Boolean(out.consumed),
+        message: typeof out.message === 'string' ? out.message : `${role.name} 使用了【${item.name}】`,
+        ...(typeof out.afterScript === 'string' && out.afterScript ? { afterScript: out.afterScript } : {}),
+      };
+    }
+  }
+  return defaultUse();
 }
 
 export function healAllyOutOfBattle(
@@ -606,28 +870,43 @@ export function removeInventoryItem(
 export function restParty(
   party: RoleInstance[],
   mod: ModPackage,
-  mode: 'rest' | 'restFight' | 'restTeam' = 'rest'
+  mode: 'rest' | 'restFight' | 'restTeam' = 'rest',
+  hooks?: CoreHookInvoker | null
 ): RoleInstance[] {
-  const itemsById = buildItemMap(mod);
-  return party.map((role) => {
-    const eff = getEffectiveStats(role, itemsById);
-    const blocked =
-      mode === 'rest'
-        ? role.hurt >= 33 || role.poison > 0
-        : mode === 'restFight'
-          ? role.hurt >= 50 || role.poison > 0
-          : false;
-    if (blocked) {
+  const defaultRest = (curParty: RoleInstance[]): RoleInstance[] => {
+    const itemsById = buildItemMap(mod);
+    return curParty.map((role) => {
+      const eff = getEffectiveStats(role, itemsById, hooks);
+      const blocked =
+        mode === 'rest'
+          ? role.hurt >= 33 || role.poison > 0
+          : mode === 'restFight'
+            ? role.hurt >= 50 || role.poison > 0
+            : false;
+      if (blocked) {
+        return {
+          ...role,
+          tili: Math.min(100, role.tili + 20),
+        };
+      }
       return {
         ...role,
-        tili: Math.min(100, role.tili + 20),
+        hp: eff.maxHp,
+        mp: eff.maxMp,
+        tili: 100,
       };
+    });
+  };
+  if (hooks?.hasHook('rpg.onRestParty')) {
+    const out = hooks.invokeHookSync(
+      'rpg.onRestParty',
+      { party, mode },
+      (ctx) => defaultRest(toLuaArray<RoleInstance>(ctx.party).map((r, i) => normalizeRoleFromHook(r, party[i] ?? r)))
+    );
+    const arr = toLuaArray<RoleInstance>(out);
+    if (arr.length > 0) {
+      return arr.map((r, i) => normalizeRoleFromHook(r, party[i] ?? r));
     }
-    return {
-      ...role,
-      hp: eff.maxHp,
-      mp: eff.maxMp,
-      tili: 100,
-    };
-  });
+  }
+  return defaultRest(party);
 }

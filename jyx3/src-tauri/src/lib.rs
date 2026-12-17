@@ -191,27 +191,39 @@ fn read_mod_project_dir(project_path: String) -> Result<HashMap<String, String>,
         }
     }
 
-    for (sub, ext) in [
-        ("data", ".json"),
-        ("scenes", ".scene.json"),
-        ("events", ".event.json"),
-        ("scripts", ".lua"),
-    ] {
-        let sub_dir = root.join(sub);
-        if sub_dir.exists() && sub_dir.is_dir() {
-            if let Ok(entries) = fs::read_dir(&sub_dir) {
-                for ent in entries.flatten() {
-                    let p = ent.path();
-                    if p.is_file() {
-                        let fname = ent.file_name().to_string_lossy().to_string();
-                        if fname.ends_with(ext) {
-                            if let Ok(content) = fs::read_to_string(&p) {
-                                files.insert(format!("{sub}/{fname}"), content);
-                            }
-                        }
+    fn collect_subdir_files(
+        dir: &PathBuf,
+        rel_prefix: &str,
+        ext: &str,
+        recursive: bool,
+        out: &mut HashMap<String, String>,
+    ) {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for ent in entries.flatten() {
+                let p = ent.path();
+                let fname = ent.file_name().to_string_lossy().to_string();
+                if p.is_dir() {
+                    if recursive {
+                        collect_subdir_files(&p, &format!("{rel_prefix}/{fname}"), ext, true, out);
+                    }
+                } else if p.is_file() && fname.ends_with(ext) {
+                    if let Ok(content) = fs::read_to_string(&p) {
+                        out.insert(format!("{rel_prefix}/{fname}"), content);
                     }
                 }
             }
+        }
+    }
+
+    for (sub, ext, recursive) in [
+        ("data", ".json", false),
+        ("scenes", ".scene.json", false),
+        ("events", ".event.json", false),
+        ("scripts", ".lua", true),
+    ] {
+        let sub_dir = root.join(sub);
+        if sub_dir.exists() && sub_dir.is_dir() {
+            collect_subdir_files(&sub_dir, sub, ext, recursive, &mut files);
         }
     }
 
@@ -262,27 +274,39 @@ fn write_mod_project_dir(
     }
 
     if prune_stale {
-        for (sub, ext) in [
-            ("scenes", ".scene.json"),
-            ("events", ".event.json"),
-            ("scripts", ".lua"),
-        ] {
-            let sub_dir = root.join(sub);
-            if sub_dir.exists() && sub_dir.is_dir() {
-                if let Ok(entries) = fs::read_dir(&sub_dir) {
-                    for ent in entries.flatten() {
-                        let p = ent.path();
-                        if p.is_file() {
-                            let fname = ent.file_name().to_string_lossy().to_string();
-                            if fname.ends_with(ext) {
-                                let rel = format!("{sub}/{fname}");
-                                if !written_keys.contains(&rel) {
-                                    let _ = fs::remove_file(&p);
-                                }
-                            }
+        fn prune_subdir_files(
+            dir: &PathBuf,
+            rel_prefix: &str,
+            ext: &str,
+            recursive: bool,
+            written: &HashSet<String>,
+        ) {
+            if let Ok(entries) = fs::read_dir(dir) {
+                for ent in entries.flatten() {
+                    let p = ent.path();
+                    let fname = ent.file_name().to_string_lossy().to_string();
+                    if p.is_dir() {
+                        if recursive {
+                            prune_subdir_files(&p, &format!("{rel_prefix}/{fname}"), ext, true, written);
+                        }
+                    } else if p.is_file() && fname.ends_with(ext) {
+                        let rel = format!("{rel_prefix}/{fname}");
+                        if !written.contains(&rel) {
+                            let _ = fs::remove_file(&p);
                         }
                     }
                 }
+            }
+        }
+
+        for (sub, ext, recursive) in [
+            ("scenes", ".scene.json", false),
+            ("events", ".event.json", false),
+            ("scripts", ".lua", true),
+        ] {
+            let sub_dir = root.join(sub);
+            if sub_dir.exists() && sub_dir.is_dir() {
+                prune_subdir_files(&sub_dir, sub, ext, recursive, &written_keys);
             }
         }
     }

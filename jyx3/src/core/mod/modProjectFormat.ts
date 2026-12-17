@@ -59,6 +59,7 @@ export const ModManifestSchema = z.object({
   sceneOrder: z.array(z.string()).default([]),
   eventOrder: z.array(z.string()).default([]),
   luaKeyMap: z.record(z.string(), z.string()).optional(),
+  coreScripts: z.array(z.string()).optional(),
   assets: z.array(ModAssetEntrySchema).optional(),
   ignoredAssetPaths: z.array(z.string()).optional(),
   assetCollections: z.array(z.string()).optional(),
@@ -118,6 +119,7 @@ export interface AiModContextSnapshot {
   shops: Array<{ id: string; name: string; keeperName: string; itemCount: number }>;
   events: Array<{ id: string; name: string; nodeCount: number }>;
   luaScriptKeys: string[];
+  coreScriptKeys: string[];
   assetCollections: string[];
   assets: Array<{ id: string; name: string; path: string; category: string; format: string; collection?: string }>;
 }
@@ -419,6 +421,7 @@ export function buildAiContextSnapshot(mod: ModPackage): AiModContextSnapshot {
       nodeCount: ev.nodes.length,
     })),
     luaScriptKeys: Object.keys(mod.luaScripts ?? {}),
+    coreScriptKeys: mod.coreScripts ?? [],
     assetCollections: mod.assetCollections ?? [],
     assets: (mod.assets ?? []).map((a) => ({
       id: a.id,
@@ -467,6 +470,7 @@ export function serializeModToProjectFiles(
     sceneOrder: mod.scenes.map((s) => s.id),
     eventOrder: mod.events.map((e) => e.id),
     ...(Object.keys(luaKeyMap).length > 0 ? { luaKeyMap } : {}),
+    ...(mod.coreScripts && mod.coreScripts.length > 0 ? { coreScripts: mod.coreScripts } : {}),
     ...(mod.assets && mod.assets.length > 0 ? { assets: mod.assets } : {}),
     ...(mod.ignoredAssetPaths && mod.ignoredAssetPaths.length > 0
       ? { ignoredAssetPaths: mod.ignoredAssetPaths }
@@ -687,6 +691,9 @@ export function deserializeProjectFilesToMod(
       shops: shopsRes.items,
       events: parsedEvents,
       ...(Object.keys(luaScripts).length > 0 ? { luaScripts } : {}),
+      ...(manifest.coreScripts && manifest.coreScripts.length > 0
+        ? { coreScripts: manifest.coreScripts }
+        : {}),
       ...(manifest.assets && manifest.assets.length > 0 ? { assets: manifest.assets } : {}),
       ...(manifest.ignoredAssetPaths && manifest.ignoredAssetPaths.length > 0
         ? { ignoredAssetPaths: manifest.ignoredAssetPaths }

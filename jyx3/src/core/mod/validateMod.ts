@@ -1,3 +1,4 @@
+import { validateModLuaStatic } from '../extensions/luaValidator';
 import { ModPackageSchema, type ModPackage } from '../schema/modSchema';
 
 export interface ValidationIssue {
@@ -299,6 +300,21 @@ export function validateMod(rawMod: unknown): ModValidationResult {
           });
         }
       }
+    }
+  }
+
+  // Static validation for Lua scripts & MOD Core Extensions (hooks, custom APIs, require, sandbox)
+  const { diagnostics: luaDiags } = validateModLuaStatic(mod);
+  for (const d of luaDiags) {
+    const issue: ValidationIssue = {
+      level: d.severity === 'error' ? 'error' : 'warning',
+      path: `luaScripts.${d.scriptKey}:${d.line}`,
+      message: `[${d.code}] ${d.message}`,
+    };
+    if (d.severity === 'error') {
+      errors.push(issue);
+    } else if (d.severity === 'warning') {
+      warnings.push(issue);
     }
   }
 

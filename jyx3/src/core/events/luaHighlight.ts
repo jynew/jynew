@@ -217,6 +217,7 @@ export const JYX_LUA_API_GLOBALS = new Set<string>([
   'GetCurrentEventID',
   'GetImbalancedRandomInt',
   // Namespaces
+  'jyx3',
   'scene_api',
   'Jyx2',
   'CS',

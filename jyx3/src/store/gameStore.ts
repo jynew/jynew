@@ -28,6 +28,11 @@ import {
   type Jyx2LuaBridgeHost,
 } from '../core/events/luaEventRunner';
 import {
+  ModExtensionRuntime,
+  resolveBootCoreScriptKeys,
+  type ModExtensionHostAdapter,
+} from '../core/extensions';
+import {
   addInventoryItem,
   applyExpAndLevelUp,
   canUseItem,
@@ -187,6 +192,7 @@ export interface GameRuntimeState {
   startDateIso: string;
   questLog: string[];
   startedAtMs: number;
+  modData?: Record<string, unknown>;
 }
 
 export interface ToastMessage {
@@ -336,8 +342,27 @@ interface GameStoreState {
   toasts: ToastMessage[];
   audioMuted: boolean;
   routeHydrated: boolean;
+  modExtensionRuntime: ModExtensionRuntime | null;
+  activeCustomPanel: {
+    panelId: string;
+    params?: Record<string, unknown>;
+    activeTabId?: string;
+    version: number;
+  } | null;
 
   initPersistence: () => Promise<void>;
+  openCustomPanel: (panelId: string, params?: Record<string, unknown>) => void;
+  closeCustomPanel: (panelId?: string) => void;
+  setCustomPanelTab: (tabId: string) => void;
+  refreshCustomPanel: () => void;
+  invokeCustomLuaApi: (apiName: string, args?: unknown[]) => Promise<unknown>;
+  _createLuaBridgeHost: (ctx?: {
+    eventIndex?: number;
+    useItemId?: string;
+    ensureInputBlocked?: () => void;
+    onTimelinePlayed?: () => void;
+    onPlayerAnimSwitched?: () => void;
+  }) => Jyx2LuaBridgeHost;
   setRouteHydrated: (hydrated: boolean) => void;
   restoreRuntimeSession: (
     mod: ModPackage,
@@ -442,6 +467,402 @@ let preBattleBgm: string | null = null;
 let nextCutsceneCmdId = 1;
 const cutsceneCmdResolvers = new Map<number, () => void>();
 const loadedBuiltinCache = new Map<string, ModPackage>();
+
+let modExtensionBootSeq = 0;
+let modExtensionBootPromise: Promise<ModExtensionRuntime | null> | null = null;
+let modExtensionSourceMod: ModPackage | null = null;
+const modStorageMemFallback = new Map<string, Record<string, unknown>>();
+
+function getModStorageKey(modId: string): string {
+  const safe = (modId || 'default').replace(/[^A-Za-z0-9_-]/g, '_');
+  return `jyx3_mod_storage__${safe}`;
+}
+
+function readModStorageObj(modId: string): Record<string, unknown> {
+  const key = getModStorageKey(modId);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return parsed as Record<string, unknown>;
+        }
+      }
+      return {};
+    }
+  } catch {
+    // fallback to in-memory map
+  }
+  return { ...(modStorageMemFallback.get(key) ?? {}) };
+}
+
+function writeModStorageObj(modId: string, obj: Record<string, unknown>): void {
+  const key = getModStorageKey(modId);
+  modStorageMemFallback.set(key, { ...obj });
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(key, JSON.stringify(obj));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function disposeModExtensionRuntime(
+  get: () => GameStoreState,
+  set: (partial: Partial<GameStoreState>) => void
+): void {
+  modExtensionBootSeq++;
+  modExtensionBootPromise = null;
+  modExtensionSourceMod = null;
+  const cur = get().modExtensionRuntime;
+  if (cur) {
+    cur.dispose();
+    set({ modExtensionRuntime: null });
+  }
+}
+
+function createModExtensionHostAdapter(
+  get: () => GameStoreState,
+  set: (
+    partial:
+      | Partial<GameStoreState>
+      | ((state: GameStoreState) => Partial<GameStoreState> | GameStoreState)
+  ) => void
+): ModExtensionHostAdapter {
+  const getModId = () => get().activeMod.meta.id;
+  return {
+    getMod: () => get().activeMod,
+    getSceneId: () => get().runtime?.sceneId ?? get().activeMod.startSceneId,
+    getSilver: () => get().runtime?.silver ?? 0,
+    setSilver: (amount) => {
+      set((s) =>
+        s.runtime ? { runtime: { ...s.runtime, silver: Math.max(0, Math.round(amount)) } } : s
+      );
+    },
+    getParty: () => get().runtime?.party ?? [],
+    getRole: (roleId) => {
+      const sid = String(roleId);
+      const rt = get().runtime;
+      if (!rt) return undefined;
+      return rt.party.find((r) => r.characterId === sid) ?? rt.allRoles[sid];
+    },
+    updateRole: (roleId, patch) => {
+      const sid = String(roleId);
+      let updated = false;
+      set((s) => {
+        if (!s.runtime) return s;
+        let inParty = false;
+        const party = s.runtime.party.map((r) => {
+          if (r.characterId !== sid) return r;
+          inParty = true;
+          updated = true;
+          return { ...r, ...patch, characterId: r.characterId };
+        });
+        const nextAll = { ...s.runtime.allRoles };
+        if (inParty) {
+          const p = party.find((r) => r.characterId === sid);
+          if (p) nextAll[sid] = { ...p };
+        } else if (nextAll[sid]) {
+          updated = true;
+          nextAll[sid] = { ...nextAll[sid], ...patch, characterId: sid };
+        }
+        return updated ? { runtime: { ...s.runtime, party, allRoles: nextAll } } : s;
+      });
+      return updated;
+    },
+    getInventory: () => get().runtime?.inventory ?? [],
+    getItemCount: (itemId) => {
+      const sid = String(itemId);
+      return get().runtime?.inventory.find((i) => i.itemId === sid)?.count ?? 0;
+    },
+    addItem: (itemId, count, showHint = true) => {
+      const sid = String(itemId);
+      const moneyItemId = get().activeMod.jyx2Meta?.moneyItemId ?? '174';
+      const itemDef = get().activeMod.items.find((i) => i.id === sid);
+      set((s) => {
+        if (!s.runtime) return s;
+        let nextSilver = s.runtime.silver;
+        let nextInv = s.runtime.inventory;
+        if (sid === moneyItemId) {
+          nextSilver = Math.max(0, nextSilver + count);
+        }
+        if (count > 0) {
+          nextInv = addInventoryItem(nextInv, sid, count);
+        } else if (count < 0) {
+          nextInv = removeInventoryItem(nextInv, sid, Math.abs(count)).inventory;
+        }
+        return { runtime: { ...s.runtime, silver: nextSilver, inventory: nextInv } };
+      });
+      if (showHint && count > 0) {
+        get().pushToast(`获得【${itemDef?.name ?? `物品${sid}`}】 × ${count}`, 'success');
+      } else if (showHint && count < 0) {
+        get().pushToast(`失去【${itemDef?.name ?? `物品${sid}`}】 × ${Math.abs(count)}`, 'info');
+      }
+    },
+    getFlag: (k) => String(get().runtime?.flags[k] ?? ''),
+    setFlag: (k, v) => {
+      set((s) =>
+        s.runtime ? { runtime: { ...s.runtime, flags: { ...s.runtime.flags, [k]: v } } } : s
+      );
+    },
+    getFlagInt: (k) => Number(get().runtime?.flags[k] ?? 0) || 0,
+    setFlagInt: (k, v) => {
+      set((s) =>
+        s.runtime
+          ? { runtime: { ...s.runtime, flags: { ...s.runtime.flags, [k]: Math.trunc(v) } } }
+          : s
+      );
+    },
+    getModData: (k) => get().runtime?.modData?.[k],
+    setModData: (k, v) => {
+      set((s) => {
+        if (!s.runtime) return s;
+        const nextData = { ...(s.runtime.modData ?? {}) };
+        if (v === undefined || v === null) {
+          delete nextData[k];
+        } else {
+          nextData[k] = v;
+        }
+        return { runtime: { ...s.runtime, modData: nextData } };
+      });
+    },
+    appendLog: (text) => {
+      if (!text) return;
+      set((s) =>
+        s.runtime
+          ? { runtime: { ...s.runtime, questLog: [...s.runtime.questLog, text].slice(-120) } }
+          : s
+      );
+    },
+    getLogs: () => get().runtime?.questLog ?? [],
+    toast: (msg, tone = 'info') => get().pushToast(msg, tone),
+    autoSave: () => {
+      void get().saveToSlot('autosave', '自动存档');
+    },
+    teleport: (sceneId) => {
+      get().teleportToScene(sceneId, true);
+    },
+
+    // Live battle runtime helpers (fallback when called outside synchronous battle hooks)
+    isInBattle: () => Boolean(get().battle && get().battle?.status === 'ongoing'),
+    getBattleUnits: () => get().battle?.units ?? [],
+    getBattleUnit: (uid) => get().battle?.units.find((u) => u.unitId === uid),
+    getBattleUnitByRole: (rid) => get().battle?.units.find((u) => u.role.characterId === String(rid)),
+    getUnitBuff: (uid, bid) =>
+      get().battle?.units.find((u) => u.unitId === uid)?.buffs?.[bid] ?? 0,
+    getUnitBuffs: (uid) => ({
+      ...(get().battle?.units.find((u) => u.unitId === uid)?.buffs ?? {}),
+    }),
+    setUnitBuff: (uid, bid, stacks) => {
+      let result = 0;
+      set((s) => {
+        if (!s.battle) return s;
+        const units = s.battle.units.map((u) => {
+          if (u.unitId !== uid) return u;
+          const buffs = { ...(u.buffs ?? {}) };
+          if (stacks <= 0) {
+            delete buffs[bid];
+            result = 0;
+          } else {
+            buffs[bid] = stacks;
+            result = stacks;
+          }
+          return { ...u, buffs: Object.keys(buffs).length > 0 ? buffs : undefined };
+        });
+        return { battle: { ...s.battle, units } };
+      });
+      return result;
+    },
+    addUnitBuff: (uid, bid, delta) => {
+      let result = 0;
+      set((s) => {
+        if (!s.battle) return s;
+        const units = s.battle.units.map((u) => {
+          if (u.unitId !== uid) return u;
+          const buffs = { ...(u.buffs ?? {}) };
+          const next = (buffs[bid] ?? 0) + delta;
+          if (next <= 0) {
+            delete buffs[bid];
+            result = 0;
+          } else {
+            buffs[bid] = next;
+            result = next;
+          }
+          return { ...u, buffs: Object.keys(buffs).length > 0 ? buffs : undefined };
+        });
+        return { battle: { ...s.battle, units } };
+      });
+      return result;
+    },
+    removeUnitBuff: (uid, bid) => {
+      set((s) => {
+        if (!s.battle) return s;
+        const units = s.battle.units.map((u) => {
+          if (u.unitId !== uid || !u.buffs) return u;
+          const buffs = { ...u.buffs };
+          delete buffs[bid];
+          return { ...u, buffs: Object.keys(buffs).length > 0 ? buffs : undefined };
+        });
+        return { battle: { ...s.battle, units } };
+      });
+    },
+    clearUnitBuffs: (uid, prefix) => {
+      set((s) => {
+        if (!s.battle) return s;
+        const units = s.battle.units.map((u) => {
+          if (u.unitId !== uid || !u.buffs) return u;
+          if (!prefix) return { ...u, buffs: undefined };
+          const buffs: Record<string, number> = {};
+          for (const [k, v] of Object.entries(u.buffs)) {
+            if (!k.startsWith(prefix)) buffs[k] = v;
+          }
+          return { ...u, buffs: Object.keys(buffs).length > 0 ? buffs : undefined };
+        });
+        return { battle: { ...s.battle, units } };
+      });
+    },
+    getUnitTag: (uid, key) =>
+      get().battle?.units.find((u) => u.unitId === uid)?.tags?.[key],
+    setUnitTag: (uid, key, val) => {
+      set((s) => {
+        if (!s.battle) return s;
+        const units = s.battle.units.map((u) => {
+          if (u.unitId !== uid) return u;
+          const tags = { ...(u.tags ?? {}) };
+          if (val === undefined || val === null) delete tags[key];
+          else tags[key] = val;
+          return { ...u, tags: Object.keys(tags).length > 0 ? tags : undefined };
+        });
+        return { battle: { ...s.battle, units } };
+      });
+    },
+    queueExtraTurn: (uid) => {
+      const b = get().battle;
+      if (!b || !b.units.some((u) => u.unitId === uid && u.alive)) return false;
+      set({ battle: { ...b, extraTurnQueue: [...(b.extraTurnQueue ?? []), uid] } });
+      return true;
+    },
+    addBattlePopup: (col, row, text, tone = 'info') => {
+      set((s) =>
+        s.battle
+          ? {
+              battle: {
+                ...s.battle,
+                lastPopups: [
+                  ...s.battle.lastPopups,
+                  { id: `mod_p_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`, col, row, text, tone },
+                ],
+              },
+            }
+          : s
+      );
+    },
+    addBattleLog: (text) => {
+      set((s) =>
+        s.battle ? { battle: { ...s.battle, logs: [...s.battle.logs, text].slice(-40) } } : s
+      );
+    },
+
+    // Cross-save MOD persistent storage
+    storageGet: (key) => readModStorageObj(getModId())[key],
+    storageSet: (key, value) => {
+      const obj = readModStorageObj(getModId());
+      obj[key] = value;
+      writeModStorageObj(getModId(), obj);
+    },
+    storageRemove: (key) => {
+      const obj = readModStorageObj(getModId());
+      delete obj[key];
+      writeModStorageObj(getModId(), obj);
+    },
+    storageKeys: () => Object.keys(readModStorageObj(getModId())),
+    storageClear: () => {
+      writeModStorageObj(getModId(), {});
+    },
+
+    // Declarative custom MOD UI panels
+    openCustomPanel: (panelId, params) => {
+      get().openCustomPanel(panelId, params);
+    },
+    closeCustomPanel: (panelId) => {
+      get().closeCustomPanel(panelId);
+    },
+    refreshCustomPanel: () => {
+      get().refreshCustomPanel();
+    },
+    getOpenCustomPanelId: () => get().activeCustomPanel?.panelId ?? null,
+  };
+}
+
+async function ensureModExtensionRuntime(
+  get: () => GameStoreState,
+  set: (
+    partial:
+      | Partial<GameStoreState>
+      | ((state: GameStoreState) => Partial<GameStoreState> | GameStoreState)
+  ) => void,
+  opts?: { force?: boolean; onlyIfCoreScripts?: boolean; onReady?: (rt: ModExtensionRuntime) => void }
+): Promise<ModExtensionRuntime | null> {
+  const mod = get().activeMod;
+  const hasCore = resolveBootCoreScriptKeys(mod.luaScripts, mod.coreScripts).length > 0;
+  if (opts?.onlyIfCoreScripts && !hasCore) {
+    if (opts.force) {
+      disposeModExtensionRuntime(get, set);
+    }
+    return null;
+  }
+
+  if (!opts?.force) {
+    const existing = get().modExtensionRuntime;
+    if (existing && !existing.isDisposed() && modExtensionSourceMod === mod) {
+      opts?.onReady?.(existing);
+      return existing;
+    }
+    if (modExtensionBootPromise && modExtensionSourceMod === mod) {
+      const rt = await modExtensionBootPromise;
+      if (rt && !rt.isDisposed()) opts?.onReady?.(rt);
+      return rt;
+    }
+  }
+
+  const prev = get().modExtensionRuntime;
+  if (prev) {
+    prev.dispose();
+    set({ modExtensionRuntime: null });
+  }
+  const seq = ++modExtensionBootSeq;
+  modExtensionSourceMod = mod;
+
+  const bootPromise = (async () => {
+    try {
+      const rt = await ModExtensionRuntime.create(mod, createModExtensionHostAdapter(get, set));
+      if (seq !== modExtensionBootSeq) {
+        rt.dispose();
+        return null;
+      }
+      set({ modExtensionRuntime: rt });
+      const errs = rt.getLoadErrors();
+      if (errs.length > 0) {
+        get().pushToast(
+          `核心扩展加载存在 ${errs.length} 个错误（可在“脚本”编辑器查看）: ${errs[0].message}`,
+          'warn'
+        );
+      }
+      opts?.onReady?.(rt);
+      return rt;
+    } catch (err) {
+      if (seq === modExtensionBootSeq) {
+        get().pushToast(`初始化 MOD 扩展运行时失败: ${(err as Error).message}`, 'warn');
+      }
+      return null;
+    }
+  })();
+
+  modExtensionBootPromise = bootPromise;
+  return bootPromise;
+}
 
 function getBattleTurnKey(battle: BattleState): string {
   return `${battle.sessionId ?? 0}:${battle.turnSeq ?? 1}:${battle.turnOrder[0] ?? ''}`;
@@ -646,6 +1067,58 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   toasts: [],
   audioMuted: audioEngine.isMuted(),
   routeHydrated: false,
+  modExtensionRuntime: null,
+  activeCustomPanel: null,
+
+  openCustomPanel: (panelId, params) => {
+    const initialTab =
+      typeof params?.tab === 'string' && params.tab.trim() ? params.tab.trim() : undefined;
+    set((s) => ({
+      activeCustomPanel: {
+        panelId,
+        params,
+        activeTabId:
+          initialTab ??
+          (s.activeCustomPanel?.panelId === panelId ? s.activeCustomPanel.activeTabId : undefined),
+        version: (s.activeCustomPanel?.version ?? 0) + 1,
+      },
+    }));
+  },
+
+  closeCustomPanel: (panelId) => {
+    set((s) => {
+      if (!s.activeCustomPanel) return s;
+      if (panelId && s.activeCustomPanel.panelId !== panelId) return s;
+      return { activeCustomPanel: null };
+    });
+  },
+
+  setCustomPanelTab: (tabId) => {
+    set((s) =>
+      s.activeCustomPanel
+        ? {
+            activeCustomPanel: {
+              ...s.activeCustomPanel,
+              activeTabId: tabId,
+              version: s.activeCustomPanel.version + 1,
+            },
+          }
+        : s
+    );
+  },
+
+  refreshCustomPanel: () => {
+    set((s) =>
+      s.activeCustomPanel
+        ? {
+            activeCustomPanel: {
+              ...s.activeCustomPanel,
+              version: s.activeCustomPanel.version + 1,
+            },
+          }
+        : s
+    );
+  },
 
   initPersistence: async () => {
     try {
@@ -684,6 +1157,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       battleResultSummary: null,
       dialogue: null,
       activeShopId: null,
+      activeCustomPanel: null,
       ending: null,
       gameOver: false,
       screenRedFlash: false,
@@ -700,9 +1174,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       runtime: {
         ...runtime,
         sceneId: scene?.id ?? runtime.sceneId,
+        modData: runtime.modData ?? {},
         startedAtMs: Date.now() - playtimeMs,
       },
     }));
+    void ensureModExtensionRuntime(get, set, {
+      force: true,
+      onlyIfCoreScripts: true,
+      onReady: (rt) => {
+        rt.emitHookSync('game.onLoad', { runtime: get().runtime });
+      },
+    });
   },
 
   selectBuiltinMod: async (modId) => {
@@ -717,6 +1199,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       set({ activeMod: cloneMod(cached), activeModOrigin: builtinOrigin });
       audioEngine.setMusicPrefix(resolveModMusicPrefix(cached));
       audioEngine.playBgm(cached.jyx2Meta?.titleMusicId ?? '16');
+      if (get().appMode === 'title' || get().appMode === 'playing') {
+        void ensureModExtensionRuntime(get, set, { force: true, onlyIfCoreScripts: true });
+      }
       return;
     }
     const entry = get().builtinMods.find((m) => m.id === modId);
@@ -730,6 +1215,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       set({ activeMod: cloneMod(pkg), activeModOrigin: builtinOrigin, loadingMod: false });
       audioEngine.setMusicPrefix(resolveModMusicPrefix(pkg));
       audioEngine.playBgm(pkg.jyx2Meta?.titleMusicId ?? '16');
+      if (get().appMode === 'title' || get().appMode === 'playing') {
+        void ensureModExtensionRuntime(get, set, { force: true, onlyIfCoreScripts: true });
+      }
     } catch {
       set({ loadingMod: false });
     }
@@ -739,6 +1227,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const cloned = cloneMod(mod);
     audioEngine.setMusicPrefix(resolveModMusicPrefix(cloned));
     set({ activeMod: cloned });
+    if (get().appMode === 'title' || get().appMode === 'playing') {
+      void ensureModExtensionRuntime(get, set, { force: true, onlyIfCoreScripts: true });
+    }
   },
 
   setActiveModOrigin: (origin) => {
@@ -772,6 +1263,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       battleResultSummary: null,
       dialogue: null,
       activeShopId: null,
+      activeCustomPanel: null,
       ending: null,
       gameOver: false,
       screenRedFlash: false,
@@ -786,6 +1278,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       screenDark: false,
       screenVignette: false,
     }));
+    if (target === 'title') {
+      void ensureModExtensionRuntime(get, set, { force: true, onlyIfCoreScripts: true });
+    } else {
+      disposeModExtensionRuntime(get, set);
+    }
   },
 
   exitToStore: () => {
@@ -797,6 +1294,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     cutsceneWaitResolver?.();
     cutsceneWaitResolver = null;
     audioEngine.stopBgm();
+    disposeModExtensionRuntime(get, set);
     set({
       appMode: 'store',
       returnToEditorAfterTest: false,
@@ -806,6 +1304,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       battleResultSummary: null,
       dialogue: null,
       activeShopId: null,
+      activeCustomPanel: null,
       ending: null,
       gameOver: false,
       screenRedFlash: false,
@@ -927,6 +1426,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const raw = rawCmd.trim();
     if (!raw) return false;
     const { pushToast, activeMod, teleportToScene, runEventById } = get();
+    const extRt = await ensureModExtensionRuntime(get, set, { onlyIfCoreScripts: true });
+    if (extRt) {
+      const bridgeHost = get()._createLuaBridgeHost({});
+      const extRes = await extRt.runConsoleCommand(raw, bridgeHost);
+      if (extRes.handled) {
+        if (extRes.message) pushToast(extRes.message, 'info');
+        return Boolean(extRes.closeConsole);
+      }
+    }
     if (raw === 'openall') {
       set((s) =>
         s.runtime
@@ -985,6 +1493,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   startNewGame: (protagonistRole, fromEditor = false, startSceneOverride) => {
+    const prevRuntime = get().runtime;
     clearBattleTimers();
     activeBattleSessionId++;
     battlePromiseResolver = null;
@@ -1019,6 +1528,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       battleResultSummary: null,
       dialogue: null,
       activeShopId: null,
+      activeCustomPanel: null,
       ending: null,
       gameOver: false,
       screenRedFlash: false,
@@ -1055,6 +1565,18 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         startDateIso: new Date().toISOString(),
         questLog: [`踏入【${mod.meta.name}】江湖`],
         startedAtMs: Date.now(),
+        modData: {},
+      },
+    });
+
+    void ensureModExtensionRuntime(get, set, {
+      force: Boolean(prevRuntime) || fromEditor,
+      onlyIfCoreScripts: true,
+      onReady: (rt) => {
+        rt.emitHookSync('game.onNewGame', {
+          runtime: get().runtime,
+          protagonist: get().runtime?.party[0] ?? null,
+        });
       },
     });
 
@@ -1086,6 +1608,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       battleResultSummary: null,
       dialogue: null,
       activeShopId: null,
+      activeCustomPanel: null,
       ending: null,
       gameOver: false,
       screenRedFlash: false,
@@ -1100,6 +1623,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       screenDark: false,
       screenVignette: false,
     });
+    void ensureModExtensionRuntime(get, set, { force: true, onlyIfCoreScripts: true });
   },
 
   returnToEditor: () => {
@@ -1109,6 +1633,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     battleVisualReadyResolver = null;
     pendingVisualReadyBattleKey = null;
     audioEngine.stopBgm();
+    disposeModExtensionRuntime(get, set);
     set({
       appMode: 'editor',
       returnToEditorAfterTest: false,
@@ -1117,6 +1642,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       battleResultSummary: null,
       dialogue: null,
       activeShopId: null,
+      activeCustomPanel: null,
       ending: null,
       isEventRunning: false,
       isEventBlockingInput: false,
@@ -1134,11 +1660,26 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   teleportToScene: (sceneId, force = false) => {
-    const { activeMod, runtime, pushToast } = get();
+    const { activeMod, runtime, pushToast, modExtensionRuntime: hooks } = get();
     if (!runtime) return;
     const prevScene = activeMod.scenes.find((s) => s.id === runtime.sceneId);
     const prevSceneId = runtime.sceneId;
-    const nextScene = activeMod.scenes.find((s) => s.id === sceneId);
+    let resolvedTargetId = sceneId;
+    if (hooks?.hasHook('game.onBeforeTeleport')) {
+      const res = hooks.invokeHookSync(
+        'game.onBeforeTeleport',
+        { fromSceneId: prevSceneId, toSceneId: sceneId, isDebug: force },
+        () => ({ allow: true, targetSceneId: sceneId })
+      ) as { allow?: boolean; reason?: string; targetSceneId?: string } | null;
+      if (res && res.allow === false) {
+        if (res.reason) pushToast(res.reason, 'warn');
+        return;
+      }
+      if (res?.targetSceneId) {
+        resolvedTargetId = String(res.targetSceneId);
+      }
+    }
+    const nextScene = activeMod.scenes.find((s) => s.id === resolvedTargetId);
     if (!nextScene) return;
     const worldScene = activeMod.scenes.find((s) => s.isWorldMap);
 
@@ -1192,6 +1733,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         playerPos: spawn,
         lastWorldPos: nextLastWorldPos,
       },
+    });
+    hooks?.emitHookSync('game.onAfterTeleport', {
+      fromSceneId: prevSceneId,
+      toSceneId: nextScene.id,
+      fromWorldMap: Boolean(prevScene?.isWorldMap),
+      toWorldMap: Boolean(nextScene.isWorldMap),
     });
     pushToast(`到达【${nextScene.name}】`, 'info');
   },
@@ -1332,7 +1879,21 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         state.pushToast('前方道路尚未打通。', 'warn');
         return;
       }
-      const nextScene = state.activeMod.scenes.find((s) => s.id === portal.targetSceneId);
+      const hooks = state.modExtensionRuntime;
+      let targetSceneId = portal.targetSceneId;
+      if (hooks?.hasHook('game.onBeforeTeleport')) {
+        const tpRes = hooks.invokeHookSync(
+          'game.onBeforeTeleport',
+          { fromSceneId: scene.id, toSceneId: portal.targetSceneId, isDebug: false },
+          () => ({ allow: true, targetSceneId: portal.targetSceneId })
+        ) as { allow?: boolean; reason?: string; targetSceneId?: string } | null;
+        if (tpRes && tpRes.allow === false) {
+          if (tpRes.reason) state.pushToast(tpRes.reason, 'warn');
+          return;
+        }
+        if (tpRes?.targetSceneId) targetSceneId = String(tpRes.targetSceneId);
+      }
+      const nextScene = state.activeMod.scenes.find((s) => s.id === targetSceneId);
       if (!nextScene) return;
       if (!checkPortalCanEnter(nextScene, portal.enterCondition, state.runtime, state.pushToast)) {
         return;
@@ -1388,6 +1949,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             }
           : s
       );
+      hooks?.emitHookSync('game.onAfterTeleport', {
+        fromSceneId: scene.id,
+        toSceneId: nextScene.id,
+        fromWorldMap: Boolean(scene.isWorldMap),
+        toWorldMap: Boolean(nextScene.isWorldMap),
+      });
       state.pushToast(`进入【${nextScene.name}】`, 'info');
     }
   },
@@ -1455,43 +2022,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     });
   },
 
-  runEventById: async (eventId, ctx = {}) => {
+  _createLuaBridgeHost: (ctx = {}) => {
     const state = get();
-    if (state.isEventRunning) return;
-
-    const defer = ctx.deferInputBlock !== false;
-    const ensureInputBlocked = () => {
-      if (!get().isEventBlockingInput) {
-        set({ isEventBlockingInput: true });
-      }
-    };
-
-    // 1. Handle real jyx2 Lua script events (`lua:<scriptKey>` or `lua:<scriptKey>:<fnName>`)
-    if (eventId.startsWith('lua:')) {
-      const rawRef = eventId.slice(4);
-      let luaCode = state.activeMod.luaScripts?.[rawRef];
-      if (!luaCode) {
-        const sepIdx = rawRef.search(/[:.]/);
-        if (sepIdx > 0) {
-          const scriptKey = rawRef.slice(0, sepIdx);
-          const fnName = rawRef.slice(sepIdx + 1).replace(/[^A-Za-z0-9_]/g, '');
-          const baseCode = state.activeMod.luaScripts?.[scriptKey];
-          if (baseCode) {
-            luaCode = fnName ? `${baseCode}\nif type(${fnName}) == "function" then ${fnName}() end` : baseCode;
-          }
+    const ensureInputBlocked =
+      ctx.ensureInputBlocked ??
+      (() => {
+        if (!get().isEventBlockingInput) {
+          set({ isEventBlockingInput: true });
         }
-      }
-      if (!luaCode) return;
-
-      let timelinePlayed = false;
-      let playerAnimSwitched = false;
-      set(
-        defer
-          ? { isEventRunning: true }
-          : { isEventRunning: true, isEventBlockingInput: true }
-      );
-      const sceneIdNow = state.runtime?.sceneId ?? state.activeMod.startSceneId;
-      const moneyItemId = state.activeMod.jyx2Meta?.moneyItemId ?? '174';
+      });
+    const sceneIdNow = state.runtime?.sceneId ?? state.activeMod.startSceneId;
+    const moneyItemId = state.activeMod.jyx2Meta?.moneyItemId ?? '174';
 
       const findPartyOrDef = (roleId: number) => {
         const sid = String(roleId);
@@ -1534,7 +2075,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       let lastSpeakerMeta: { speakerId: string; speakerName: string; portraitId: string } | null = null;
       const runSubLua = async (subKey: string) => {
         const subCode = get().activeMod.luaScripts?.[subKey];
-        if (subCode) {
+        if (!subCode) return;
+        const extRt = get().modExtensionRuntime;
+        if (extRt && !extRt.isDisposed()) {
+          await extRt.runEventScript(subCode, luaHost, { scriptName: subKey });
+        } else {
           await runJyx2LuaScript(subCode, luaHost);
         }
       };
@@ -1884,7 +2429,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         },
         playTimeline: (name, _playMode, _isMovePlayer, tagRole, speed) => {
           ensureInputBlocked();
-          timelinePlayed = true;
+          ctx.onTimelinePlayed?.();
           set((s) => ({
             isTimelineActive: true,
             cutsceneQueue: [
@@ -1912,7 +2457,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         },
         switchRoleAnimation: (rolePath, animPath, scene) => {
           if (!rolePath || rolePath === 'PLAYER') {
-            playerAnimSwitched = true;
+            ctx.onPlayerAnimSwitched?.();
           }
           set((s) => ({
             cutsceneQueue: [
@@ -2054,22 +2599,37 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           });
         },
         rest: () => {
-          const { activeMod, runtime } = get();
+          const { activeMod, runtime, modExtensionRuntime } = get();
           if (!runtime) return;
           audioEngine.playSfx('heal');
-          set({ runtime: { ...runtime, party: restParty(runtime.party, activeMod, 'rest') } });
+          set({
+            runtime: {
+              ...runtime,
+              party: restParty(runtime.party, activeMod, 'rest', modExtensionRuntime),
+            },
+          });
         },
         restFight: () => {
-          const { activeMod, runtime } = get();
+          const { activeMod, runtime, modExtensionRuntime } = get();
           if (!runtime) return;
           audioEngine.playSfx('heal');
-          set({ runtime: { ...runtime, party: restParty(runtime.party, activeMod, 'restFight') } });
+          set({
+            runtime: {
+              ...runtime,
+              party: restParty(runtime.party, activeMod, 'restFight', modExtensionRuntime),
+            },
+          });
         },
         restTeam: () => {
-          const { activeMod, runtime } = get();
+          const { activeMod, runtime, modExtensionRuntime } = get();
           if (!runtime) return;
           audioEngine.playSfx('heal');
-          set({ runtime: { ...runtime, party: restParty(runtime.party, activeMod, 'restTeam') } });
+          set({
+            runtime: {
+              ...runtime,
+              party: restParty(runtime.party, activeMod, 'restTeam', modExtensionRuntime),
+            },
+          });
         },
         zeroAllMp: () => {
           set((s) =>
@@ -2142,17 +2702,21 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         getRoleLevel: (rid) => findPartyOrDef(rid)?.level ?? 1,
         addLevelReturnUper: (rid, delta) => {
           let actual = 0;
+          const hooks = get().modExtensionRuntime;
           mutatePartyRole(rid, (r) => {
             const prev = r.level;
-            r.level = Math.max(1, Math.min(30, r.level + delta));
+            const maxLv = hooks?.hasHook('rpg.getMaxLevel')
+              ? Math.max(1, Math.floor(Number(hooks.invokeHookSync('rpg.getMaxLevel', { role: r }, () => 30)) || 30))
+              : 30;
+            r.level = Math.max(1, Math.min(maxLv, r.level + delta));
             actual = r.level - prev;
           });
           return actual;
         },
         addExp: (rid, v, showHint) => {
-          const mod = get().activeMod;
+          const { activeMod: mod, modExtensionRuntime } = get();
           mutatePartyRole(rid, (r) => {
-            const res = applyExpAndLevelUp(r, v, mod);
+            const res = applyExpAndLevelUp(r, v, mod, undefined, modExtensionRuntime);
             Object.assign(r, res.role);
             if (showHint && res.logs[0]) get().pushToast(res.logs[0], 'success');
           });
@@ -2371,20 +2935,35 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           });
         },
         roleUseItem: (rid, itemId) => {
-          const item = get().activeMod.items.find((i) => i.id === String(itemId));
+          const { activeMod, modExtensionRuntime } = get();
+          const item = activeMod.items.find((i) => i.id === String(itemId));
           if (!item) return;
           mutatePartyRole(rid, (r) => {
-            const res = useItemOnRole(r, item, get().activeMod);
+            const res = useItemOnRole(r, item, activeMod, modExtensionRuntime);
             Object.assign(r, res.role);
           });
         },
         roleUnequipItem: (rid, itemId) => {
           const sidItem = String(itemId);
           const sidRole = String(rid);
+          const { activeMod, modExtensionRuntime } = get();
+          const item = activeMod.items.find((i) => i.id === sidItem);
+          let slot: 'weapon' | 'armor' | 'manual' | null = null;
+          let targetRole: RoleInstance | undefined;
           mutatePartyRole(rid, (r) => {
-            if (r.weaponId === sidItem) r.weaponId = undefined;
-            if (r.armorId === sidItem) r.armorId = undefined;
-            if (r.xiulianItemId === sidItem) r.xiulianItemId = undefined;
+            if (r.weaponId === sidItem) {
+              r.weaponId = undefined;
+              slot = 'weapon';
+            }
+            if (r.armorId === sidItem) {
+              r.armorId = undefined;
+              slot = 'armor';
+            }
+            if (r.xiulianItemId === sidItem) {
+              r.xiulianItemId = undefined;
+              slot = 'manual';
+            }
+            targetRole = { ...r };
           });
           set((s) => {
             if (!s.runtime) return s;
@@ -2394,6 +2973,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             }
             return { runtime: { ...s.runtime, itemOwners: nextOwners } };
           });
+          if (slot && item && targetRole) {
+            modExtensionRuntime?.emitHookSync('rpg.onUnequipItem', {
+              role: targetRole,
+              item,
+              slot,
+            });
+          }
         },
         setFlag: (k, v) =>
           set((s) =>
@@ -2762,9 +3348,122 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           set({ gameOver: true });
         },
       };
+      return luaHost;
+  },
+
+  invokeCustomLuaApi: async (apiName, args = []) => {
+    const extRt = await ensureModExtensionRuntime(get, set);
+    if (!extRt || !extRt.hasCustomApi(apiName)) {
+      get().pushToast(`未找到自定义 Lua API：${apiName}`, 'warn');
+      return undefined;
+    }
+    const wasRunning = get().isEventRunning;
+    let timelinePlayed = false;
+    let playerAnimSwitched = false;
+    const ensureInputBlocked = () => {
+      if (!get().isEventBlockingInput) {
+        set({ isEventBlockingInput: true });
+      }
+    };
+    const luaHost = get()._createLuaBridgeHost({
+      ensureInputBlocked,
+      onTimelinePlayed: () => {
+        timelinePlayed = true;
+      },
+      onPlayerAnimSwitched: () => {
+        playerAnimSwitched = true;
+      },
+    });
+    if (!wasRunning) set({ isEventRunning: true });
+    try {
+      const res = await extRt.callCustomApi(apiName, args, luaHost);
+      if (get().activeCustomPanel) {
+        get().refreshCustomPanel();
+      }
+      return res;
+    } catch (err) {
+      get().pushToast(`自定义 API【${apiName}】异常: ${(err as Error).message}`, 'warn');
+      return undefined;
+    } finally {
+      if (!wasRunning) {
+        cutsceneWaitResolver?.();
+        cutsceneWaitResolver = null;
+        set((s) => ({
+          isEventRunning: false,
+          isEventBlockingInput: false,
+          isTimelineActive: false,
+          cutsceneWaitActive: false,
+          cutsceneQueue:
+            timelinePlayed || playerAnimSwitched
+              ? [...s.cutsceneQueue, { id: nextCutsceneCmdId++, type: 'stop_timeline' }]
+              : s.cutsceneQueue,
+          dialogue: null,
+          screenDark: false,
+        }));
+      }
+    }
+  },
+
+  runEventById: async (eventId, ctx = {}) => {
+    const state = get();
+    if (state.isEventRunning) return;
+
+    const defer = ctx.deferInputBlock !== false;
+    const ensureInputBlocked = () => {
+      if (!get().isEventBlockingInput) {
+        set({ isEventBlockingInput: true });
+      }
+    };
+
+    // 1. Handle real jyx2/jyx3 Lua script events (`lua:<scriptKey>` or `lua:<scriptKey>:<fnName>`)
+    if (eventId.startsWith('lua:')) {
+      const rawRef = eventId.slice(4);
+      let scriptKey = rawRef;
+      let invokeFnName: string | undefined;
+      let luaCode = state.activeMod.luaScripts?.[rawRef];
+      if (!luaCode) {
+        const sepIdx = rawRef.search(/[:.]/);
+        if (sepIdx > 0) {
+          scriptKey = rawRef.slice(0, sepIdx);
+          invokeFnName = rawRef.slice(sepIdx + 1).replace(/[^A-Za-z0-9_]/g, '') || undefined;
+          luaCode = state.activeMod.luaScripts?.[scriptKey];
+        }
+      }
+      if (!luaCode) return;
+
+      let timelinePlayed = false;
+      let playerAnimSwitched = false;
+      set(
+        defer
+          ? { isEventRunning: true }
+          : { isEventRunning: true, isEventBlockingInput: true }
+      );
+
+      const luaHost = get()._createLuaBridgeHost({
+        eventIndex: ctx.eventIndex,
+        useItemId: ctx.useItemId,
+        ensureInputBlocked,
+        onTimelinePlayed: () => {
+          timelinePlayed = true;
+        },
+        onPlayerAnimSwitched: () => {
+          playerAnimSwitched = true;
+        },
+      });
 
       try {
-        await runJyx2LuaScript(luaCode, luaHost);
+        const extRt = await ensureModExtensionRuntime(get, set);
+        if (extRt && !extRt.isDisposed()) {
+          await extRt.runEventScript(luaCode, luaHost, {
+            scriptName: scriptKey,
+            invokeFnName,
+          });
+        } else {
+          const fallbackCode = invokeFnName
+            ? `${luaCode}\nif type(${invokeFnName}) == "function" then ${invokeFnName}() end`
+            : luaCode;
+          await runJyx2LuaScript(fallbackCode, luaHost);
+        }
       } catch (err) {
         get().pushToast(`剧情脚本异常: ${(err as Error).message}`, 'warn');
       } finally {
@@ -2942,10 +3641,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       },
       getFlag: (key) => get().runtime?.flags[key],
       rest: async () => {
-        const { activeMod, runtime } = get();
+        const { activeMod, runtime, modExtensionRuntime } = get();
         if (!runtime) return;
         audioEngine.playSfx('heal');
-        set({ runtime: { ...runtime, party: restParty(runtime.party, activeMod) } });
+        set({
+          runtime: {
+            ...runtime,
+            party: restParty(runtime.party, activeMod, 'rest', modExtensionRuntime),
+          },
+        });
       },
       openShop: async (shopId) => {
         ensureInputBlocked();
@@ -3007,7 +3711,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   useOrEquipInventoryItem: (itemId, roleIndex, skipChecks = false) => {
-    const { activeMod, runtime, pushToast } = get();
+    const { activeMod, runtime, pushToast, modExtensionRuntime: hooks } = get();
     if (!runtime) return;
     const item = activeMod.items.find((i) => i.id === itemId);
     const role = runtime.party[roleIndex];
@@ -3035,14 +3739,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }
 
     if (!skipChecks && item.needCastration && role.sex === 'male') {
-      const elig = canUseItem(role, item);
+      const elig = canUseItem(role, item, hooks);
       if (elig.ok && elig.needsCastration) {
         set({ pendingCastration: { itemId, roleIndex } });
         return;
       }
     }
 
-    const res = useItemOnRole(role, item, activeMod);
+    const res = useItemOnRole(role, item, activeMod, hooks);
     if (!res.ok) {
       pushToast(res.message, 'warn');
       return;
@@ -3090,6 +3794,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       },
     });
     pushToast(res.message, 'success');
+    if (res.afterScript) {
+      const scriptRef = res.afterScript.trim();
+      if (scriptRef.startsWith('api:')) {
+        void get().invokeCustomLuaApi(scriptRef.slice(4), [role.characterId, itemId]);
+      } else if (scriptRef) {
+        void get().runEventById(
+          scriptRef.startsWith('lua:') ? scriptRef : `lua:${scriptRef}`,
+          { useItemId: itemId }
+        );
+      }
+    }
   },
 
   healPartyMemberOutOfBattle: (healerIdx, targetIdx) => {
@@ -3197,15 +3912,37 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   saveToSlot: async (slotId, label) => {
-    const { activeMod, runtime, pushToast } = get();
+    const { activeMod, runtime, pushToast, modExtensionRuntime: hooks } = get();
     if (!runtime) return;
     const scene = get().getCurrentScene();
     const lv = runtime.party[0]?.level ?? 1;
     const defaultLabel = `${lv}级 · ${scene?.name ?? '江湖'} · 队伍:${runtime.party.length}人`;
+    const resolvedLabel =
+      label ||
+      (hooks?.hasHook('game.formatSaveSummary')
+        ? String(
+            hooks.invokeHookSync(
+              'game.formatSaveSummary',
+              {
+                save: {
+                  slotId,
+                  sceneId: runtime.sceneId,
+                  sceneName: scene?.name ?? runtime.sceneId,
+                  silver: runtime.silver,
+                  party: runtime.party,
+                  flags: runtime.flags,
+                  modData: runtime.modData,
+                },
+                defaultSummary: defaultLabel,
+              },
+              () => defaultLabel
+            ) || defaultLabel
+          )
+        : defaultLabel);
     const save: GameSaveData = {
       version: '1.0.0',
       slotId,
-      label: label || defaultLabel,
+      label: resolvedLabel,
       modId: activeMod.meta.id,
       modName: activeMod.meta.name,
       savedAt: new Date().toISOString(),
@@ -3234,7 +3971,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       worldBoat: runtime.worldBoat,
       startDateIso: runtime.startDateIso,
       questLog: runtime.questLog,
+      modData: runtime.modData,
     };
+    hooks?.emitHookSync('game.onSave', { slotId, save });
     await saveGameSlot(save);
     const saves = await listSaveSlots();
     set({ saves });
@@ -3266,6 +4005,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       battleResultSummary: null,
       dialogue: null,
       activeShopId: null,
+      activeCustomPanel: null,
       ending: null,
       gameOver: false,
       screenRedFlash: false,
@@ -3300,6 +4040,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         startDateIso: save.startDateIso ?? save.savedAt,
         questLog: save.questLog,
         startedAtMs: Date.now() - save.playtimeSec * 1000,
+        modData: save.modData ?? {},
+      },
+    });
+    void ensureModExtensionRuntime(get, set, {
+      force: true,
+      onlyIfCoreScripts: true,
+      onReady: (rt) => {
+        rt.emitHookSync('game.onLoad', { save, runtime: get().runtime });
       },
     });
     pushToast(`已读取存档：${save.label}`, 'success');
@@ -3390,13 +4138,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   performBattleMove: (to) => {
-    const { battle, activeMod, battleUi, battleSpeed, pushToast } = get();
+    const { battle, activeMod, battleUi, battleSpeed, pushToast, modExtensionRuntime: hooks } = get();
     if (!battle || battle.status !== 'ongoing' || battleUi.mode !== 'move') return;
     const active = getActiveUnit(battle);
     if (!active || active.team !== 'player' || active.hasMoved || active.hasActed) return;
     // Ignore clicking caster's own cell or occupied cells (1:1 BattleActionUIPanel.cs:180)
     if (to.col === active.col && to.row === active.row) return;
-    const res = executeMove(battle, active.unitId, to, activeMod);
+    const res = executeMove(battle, active.unitId, to, activeMod, hooks);
     if (!res.ok) {
       pushToast(res.reason ?? '无法移动', 'warn');
       return;
@@ -3457,11 +4205,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   performBattleSkill: (skillId, targetPos) => {
-    const { battle, activeMod, battleUi, pushToast } = get();
+    const { battle, activeMod, battleUi, pushToast, modExtensionRuntime: hooks } = get();
     if (!battle || battle.status !== 'ongoing' || battleUi.mode === 'animating') return;
     const active = getActiveUnit(battle);
     if (!active || active.team !== 'player' || active.hasActed) return;
-    const res = executeSkill(battle, active.unitId, skillId, targetPos, activeMod);
+    const res = executeSkill(battle, active.unitId, skillId, targetPos, activeMod, Math.random, false, hooks);
     if (!res.ok) {
       pushToast(res.reason ?? '无法施招', 'warn');
       return;
@@ -3519,7 +4267,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           extraCast.targetPos,
           activeMod,
           Math.random,
-          true
+          true,
+          get().modExtensionRuntime
         );
         if (r2.ok) {
           playSkillAudio(skillDef, r2.castVfx?.style ?? 'slash', t2.speedFactor);
@@ -3563,7 +4312,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   performBattleItem: (itemId, targetPos) => {
-    const { battle, runtime, activeMod, battleUi, battleSpeed, pushToast } = get();
+    const { battle, runtime, activeMod, battleUi, battleSpeed, pushToast, modExtensionRuntime: hooks } = get();
     if (!battle || battle.status !== 'ongoing' || !runtime || battleUi.mode === 'animating') return;
     const active = getActiveUnit(battle);
     if (!active || active.team !== 'player' || active.hasActed) return;
@@ -3573,7 +4322,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       itemId,
       targetPos,
       runtime.inventory,
-      activeMod
+      activeMod,
+      Math.random,
+      hooks
     );
     if (!result.ok) {
       pushToast(result.reason ?? '无法使用物品', 'warn');
@@ -3634,11 +4385,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   performBattleUsePoison: (targetPos) => {
-    const { battle, battleUi, battleSpeed, pushToast } = get();
+    const { battle, battleUi, battleSpeed, pushToast, modExtensionRuntime: hooks } = get();
     if (!battle || battle.status !== 'ongoing' || battleUi.mode === 'animating') return;
     const active = getActiveUnit(battle);
     if (!active || active.team !== 'player' || active.hasActed) return;
-    const res = executeUsePoison(battle, active.unitId, targetPos);
+    const res = executeUsePoison(battle, active.unitId, targetPos, hooks);
     if (!res.ok) {
       pushToast(res.reason ?? '无法用毒', 'warn');
       return;
@@ -3672,11 +4423,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   performBattleHeal: (targetPos) => {
-    const { battle, activeMod, battleUi, battleSpeed, pushToast } = get();
+    const { battle, activeMod, battleUi, battleSpeed, pushToast, modExtensionRuntime: hooks } = get();
     if (!battle || battle.status !== 'ongoing' || battleUi.mode === 'animating') return;
     const active = getActiveUnit(battle);
     if (!active || active.team !== 'player' || active.hasActed) return;
-    const res = executeHealAction(battle, active.unitId, targetPos, activeMod);
+    const res = executeHealAction(battle, active.unitId, targetPos, activeMod, Math.random, hooks);
     if (!res.ok) {
       pushToast(res.reason ?? '无法医疗', 'warn');
       return;
@@ -3710,11 +4461,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   performBattleDepoison: (targetPos) => {
-    const { battle, battleUi, battleSpeed, pushToast } = get();
+    const { battle, battleUi, battleSpeed, pushToast, modExtensionRuntime: hooks } = get();
     if (!battle || battle.status !== 'ongoing' || battleUi.mode === 'animating') return;
     const active = getActiveUnit(battle);
     if (!active || active.team !== 'player' || active.hasActed) return;
-    const res = executeDepoisonAction(battle, active.unitId, targetPos);
+    const res = executeDepoisonAction(battle, active.unitId, targetPos, Math.random, hooks);
     if (!res.ok) {
       pushToast(res.reason ?? '无法解毒', 'warn');
       return;
@@ -3766,11 +4517,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   performBattleRest: () => {
-    const { battle, activeMod, battleUi, battleSpeed } = get();
+    const { battle, activeMod, battleUi, battleSpeed, modExtensionRuntime: hooks } = get();
     if (!battle || battle.status !== 'ongoing' || battleUi.mode === 'animating') return;
     const active = getActiveUnit(battle);
     if (!active || active.team !== 'player' || active.hasActed) return;
-    const res = executeRest(battle, active.unitId, activeMod);
+    const res = executeRest(battle, active.unitId, activeMod, Math.random, hooks);
     if (res.ok) {
       audioEngine.playSfx('heal');
       const speedFactor = battleSpeed === 2 ? 0.55 : 1.0;
@@ -3785,11 +4536,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   performBattleEndTurn: () => {
-    const { battle, activeMod } = get();
+    const { battle, activeMod, modExtensionRuntime: hooks } = get();
     if (!battle || battle.status !== 'ongoing') return;
     const active = getActiveUnit(battle);
     if (!active || active.hasActed) return;
-    const next = advanceTurn(battle, activeMod);
+    const next = advanceTurn(battle, activeMod, hooks);
     const sessionId = next.sessionId ?? activeBattleSessionId;
     set({
       battle: next,
@@ -3888,7 +4639,8 @@ async function initBattleSession(
   const battleMeta = effectiveBattleMetaUrl
     ? await fetchSceneMeta(effectiveBattleMetaUrl).catch(() => null)
     : null;
-  const bState = createBattleState(battleDef, selectedParty, activeMod, battleMeta);
+  const hooks = get().modExtensionRuntime;
+  const bState = createBattleState(battleDef, selectedParty, activeMod, battleMeta, hooks);
   const sessionId = bState.sessionId ?? ++activeBattleSessionId;
   activeBattleSessionId = sessionId;
   const battleSessionKey = `${bState.battleId}:${sessionId}`;
@@ -3975,12 +4727,16 @@ function beginActiveTurn(
   if (!active) return;
 
   const speedFactor = get().battleSpeed === 2 ? 0.55 : 1.0;
-  const ph = applyStartOfTurnPoisonHurt(battle);
+  const ph = applyStartOfTurnPoisonHurt(battle, get().modExtensionRuntime);
   const proceed = () => {
     const latest = get().battle;
     if (!latest || (latest.sessionId ?? activeBattleSessionId) !== sessionId) return;
     if (latest.status !== 'ongoing') {
       checkBattleResolution(get, set, 120);
+      return;
+    }
+    if (ph.skipTurn) {
+      schedulePostActionAdvance(get, set, Math.round(350 * speedFactor));
       return;
     }
     const curActive = getActiveUnit(latest);
@@ -3998,7 +4754,7 @@ function beginActiveTurn(
     }
   };
 
-  if (ph.triggered) {
+  if (ph.triggered || ph.skipTurn) {
     set({ battle: ph.state, battleUi: { mode: 'animating' }, battlePopupDelayMs: 0 });
     scheduleBattleTimeout(sessionId, Math.round(300 * speedFactor), proceed);
   } else {
@@ -4069,7 +4825,7 @@ function schedulePostActionAdvance(
     }
     scheduledAdvanceTurnKey = null;
     aiTurnInFlightKey = null;
-    const next = advanceTurn(latest, activeMod);
+    const next = advanceTurn(latest, activeMod, get().modExtensionRuntime);
     set({
       battle: next,
       lastMovePath: null,
@@ -4099,12 +4855,13 @@ function runAITurnForUnit(
   if (aiTurnInFlightKey === turnKey || scheduledAdvanceTurnKey === turnKey) return;
   aiTurnInFlightKey = turnKey;
 
-  const decision = computeBestAIAction(battle, unit.unitId, activeMod);
+  const hooks = get().modExtensionRuntime;
+  const decision = computeBestAIAction(battle, unit.unitId, activeMod, hooks);
   let cur = battle;
   let movedSteps = 0;
 
   if (decision.moveTo && !unit.hasMoved) {
-    const moveRes = executeMove(cur, unit.unitId, decision.moveTo, activeMod);
+    const moveRes = executeMove(cur, unit.unitId, decision.moveTo, activeMod, hooks);
     if (moveRes.ok) {
       cur = moveRes.state;
       movedSteps = Math.max(1, (moveRes.path?.length ?? 2) - 1);
@@ -4135,7 +4892,7 @@ function runAITurnForUnit(
     const speedFactor = speedNow === 2 ? 0.55 : 1.0;
 
     if (decision.actionKind === 'heal' && decision.targetPos) {
-      const healRes = executeHealAction(after, unit.unitId, decision.targetPos, activeMod);
+      const healRes = executeHealAction(after, unit.unitId, decision.targetPos, activeMod, Math.random, hooks);
       if (healRes.ok) {
         after = healRes.state;
         acted = true;
@@ -4165,7 +4922,7 @@ function runAITurnForUnit(
         return;
       }
     } else if (decision.actionKind === 'depoison' && decision.targetPos) {
-      const depRes = executeDepoisonAction(after, unit.unitId, decision.targetPos);
+      const depRes = executeDepoisonAction(after, unit.unitId, decision.targetPos, Math.random, hooks);
       if (depRes.ok) {
         after = depRes.state;
         acted = true;
@@ -4195,7 +4952,7 @@ function runAITurnForUnit(
         return;
       }
     } else if (decision.actionKind === 'use_poison' && decision.targetPos) {
-      const psnRes = executeUsePoison(after, unit.unitId, decision.targetPos);
+      const psnRes = executeUsePoison(after, unit.unitId, decision.targetPos, hooks);
       if (psnRes.ok) {
         after = psnRes.state;
         acted = true;
@@ -4232,7 +4989,10 @@ function runAITurnForUnit(
         unit.unitId,
         decision.skillId,
         decision.targetPos,
-        activeMod
+        activeMod,
+        Math.random,
+        false,
+        hooks
       );
       if (skillRes.ok) {
         after = skillRes.state;
@@ -4281,7 +5041,8 @@ function runAITurnForUnit(
               extraCast.targetPos,
               activeMod,
               Math.random,
-              true
+              true,
+              get().modExtensionRuntime
             );
             if (r2.ok) {
               playSkillAudio(skillDef, r2.castVfx?.style ?? 'slash', t2.speedFactor);
@@ -4325,7 +5086,7 @@ function runAITurnForUnit(
     }
 
     if (!acted) {
-      const restRes = executeRest(after, unit.unitId, activeMod);
+      const restRes = executeRest(after, unit.unitId, activeMod, Math.random, hooks);
       if (restRes.ok) after = restRes.state;
       set({ battle: after, battlePopupDelayMs: 0 });
     }
@@ -4371,7 +5132,8 @@ function checkBattleResolution(
   if (!battle || battle.status === 'ongoing' || !runtime) return;
   const sessionId = battle.sessionId ?? activeBattleSessionId;
 
-  const battleDef = activeMod.battles.find((b) => b.id === battle.battleId);
+  const battleDef =
+    get().activeBattleDef ?? activeMod.battles.find((b) => b.id === battle.battleId);
   let summaryLines: string[] = [];
 
   if (battle.status === 'victory') {
@@ -4399,19 +5161,23 @@ function checkBattleResolution(
         syncedParty,
         runtime.inventory,
         activeMod,
-        unitExpBonus
+        unitExpBonus,
+        get().modExtensionRuntime,
+        battle
       );
       summaryLines = rewards.logs;
+      const latestRuntime = get().runtime ?? runtime;
       set({
         runtime: {
-          ...runtime,
+          ...latestRuntime,
           party: rewards.party,
           inventory: rewards.inventory,
-          silver: runtime.silver + rewards.silverGain,
+          silver: latestRuntime.silver + rewards.silverGain,
         },
       });
     } else {
-      set({ runtime: { ...runtime, party: syncedParty } });
+      const latestRuntime = get().runtime ?? runtime;
+      set({ runtime: { ...latestRuntime, party: syncedParty } });
     }
   } else if (battle.status === 'defeat') {
     audioEngine.playSfx('defeat');

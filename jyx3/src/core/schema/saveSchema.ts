@@ -111,5 +111,6 @@ export const GameSaveDataSchema = z.object({
     })
     .optional(),
   startDateIso: z.string().optional(),
+  modData: z.record(z.string(), z.unknown()).optional(),
 });
 export type GameSaveData = z.infer<typeof GameSaveDataSchema>;

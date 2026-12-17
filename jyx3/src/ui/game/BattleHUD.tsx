@@ -15,9 +15,15 @@ import {
   getSkillParamsForLevel,
   getSkillTiliCost,
   getUnitAt,
+  getUsableBattleSkills,
   isLastUnactedRole,
   type GridCoord,
 } from '../../core/battle/battleEngine';
+import {
+  toLuaArray,
+  type BattleHudExtraBadge,
+  type BattleHudExtraData,
+} from '../../core/extensions/coreHookTypes';
 import { buildItemMap, getEffectiveStats } from '../../core/rpg/roleLogic';
 import type { SkillCategory } from '../../core/schema/modSchema';
 import { useGameStore } from '../../store/gameStore';
@@ -67,6 +73,7 @@ export const BattleHUD: React.FC<{
     battleResultSummary,
     activeMod,
     runtime,
+    modExtensionRuntime,
     setBattleMode,
     toggleAutoBattle,
     toggleBattleSpeed,
@@ -161,15 +168,16 @@ export const BattleHUD: React.FC<{
           selectedSkillDef,
           selectedLearned?.level ?? 1,
           activeMod,
-          { units: battle.units, targetCenterPos: hoverCell ?? undefined }
+          { units: battle.units, targetCenterPos: hoverCell ?? undefined },
+          modExtensionRuntime
         )
       : null;
 
   const canMove = Boolean(
     active &&
       !active.hasMoved &&
-      getMovePoints(active, activeMod) > 0 &&
-      getReachableCells(battle, active.unitId, activeMod).length > 0
+      getMovePoints(active, activeMod, modExtensionRuntime) > 0 &&
+      getReachableCells(battle, active.unitId, activeMod, modExtensionRuntime).length > 0
   );
   const canUsePoison = Boolean(active && active.role.usePoison >= 20 && active.role.tili >= 10);
   const canDepoison = Boolean(active && active.role.dePoison >= 20 && active.role.tili >= 10);
@@ -180,14 +188,36 @@ export const BattleHUD: React.FC<{
   const canCancelInMenu = Boolean(active && active.hasMoved);
   const isAutoOnly = Boolean(activeMod.jyx2Meta?.autoBattleOnly);
 
-  // 1:1 RoleInstance.GetHPColor1 / GetHPColor2 / GetMPColor
-  const hpColor = active
-    ? active.role.hurt > 20
-      ? '#F8413E'
-      : active.role.hurt > 0
-        ? '#FD726F'
-        : '#FFFFFF'
-    : '#FFFFFF';
+  const hudExtra: BattleHudExtraData | null = modExtensionRuntime?.hasHook('ui.getBattleHudExtra')
+    ? (modExtensionRuntime.invokeHookSync(
+        'ui.getBattleHudExtra',
+        { battle, activeUnit: active ?? null },
+        () => null
+      ) as BattleHudExtraData | null)
+    : null;
+  const extraBadges = hudExtra?.badges ? toLuaArray<BattleHudExtraBadge>(hudExtra.badges) : [];
+  const activeCustomTags = active && hudExtra?.unitBadges?.[active.unitId]
+    ? toLuaArray<string>(hudExtra.unitBadges[active.unitId])
+    : [];
+  const activeBuffEntries = active?.buffs ? Object.entries(active.buffs).filter(([, v]) => v > 0) : [];
+  const targetBuffEntries = targetPreview?.buffs
+    ? Object.entries(targetPreview.buffs).filter(([, v]) => v > 0)
+    : [];
+  const targetCustomTags =
+    targetPreview && hudExtra?.unitBadges?.[targetPreview.unitId]
+      ? toLuaArray<string>(hudExtra.unitBadges[targetPreview.unitId])
+      : [];
+
+  // 1:1 RoleInstance.GetHPColor1 / GetHPColor2 / GetMPColor (with MOD override support)
+  const hpColor =
+    hudExtra?.hpColor ||
+    (active
+      ? active.role.hurt > 20
+        ? '#F8413E'
+        : active.role.hurt > 0
+          ? '#FD726F'
+          : '#FFFFFF'
+      : '#FFFFFF');
   const maxHpColor = active && active.role.poison > 0 ? '#4ADE80' : '#FFFFFF';
   const mpColor =
     active?.role.mpType === 'yin'
@@ -196,19 +226,21 @@ export const BattleHUD: React.FC<{
         ? '#FFA700'
         : '#FFFFFF';
 
+  const usableSkills = active ? getUsableBattleSkills(active, activeMod, modExtensionRuntime) : [];
+
   const blockNoticeLabel =
     battleUi.mode === 'move'
       ? '请选择移动位置 · 左键确认 · 右键/ESC取消'
       : battleUi.mode === 'skill' && selectedSkillDef
         ? `请选择【${selectedSkillDef.name}】施展目标 · 左键确认 · 右键/ESC取消`
         : battleUi.mode === 'item' && battleUi.selectedItemId
-          ? `请选择暗器【${activeMod.items.find((i) => i.id === battleUi.selectedItemId)?.name ?? '暗器'}】目标（${getActionRange(active?.role.anqi ?? 0)}格） · 左键投掷 · 右键/ESC取消`
+          ? `请选择暗器【${activeMod.items.find((i) => i.id === battleUi.selectedItemId)?.name ?? '暗器'}】目标（${getActionRange(active?.role.anqi ?? 0, 'anqi', active, modExtensionRuntime)}格） · 左键投掷 · 右键/ESC取消`
           : battleUi.mode === 'use_poison'
-            ? `请选择用毒目标（${getActionRange(active?.role.usePoison ?? 0)}格内敌方） · 左键确认 · 右键/ESC取消`
+            ? `请选择用毒目标（${getActionRange(active?.role.usePoison ?? 0, 'use_poison', active, modExtensionRuntime)}格内敌方） · 左键确认 · 右键/ESC取消`
             : battleUi.mode === 'heal'
-              ? `请选择医疗目标（${getActionRange(active?.role.heal ?? 0)}格内我方） · 左键确认 · 右键/ESC取消`
+              ? `请选择医疗目标（${getActionRange(active?.role.heal ?? 0, 'heal', active, modExtensionRuntime)}格内我方） · 左键确认 · 右键/ESC取消`
               : battleUi.mode === 'depoison'
-                ? `请选择解毒目标（${getActionRange(active?.role.dePoison ?? 0)}格内我方） · 左键确认 · 右键/ESC取消`
+                ? `请选择解毒目标（${getActionRange(active?.role.dePoison ?? 0, 'depoison', active, modExtensionRuntime)}格内我方） · 左键确认 · 右键/ESC取消`
                 : null;
 
   return (
@@ -236,6 +268,15 @@ export const BattleHUD: React.FC<{
           <div className="jyx2-frame-sm jyx2-font px-3 py-1 text-sm text-white">
             {battle.battleName} · 第 {battle.round} 回合
           </div>
+          {extraBadges.map((b, i) => (
+            <div
+              key={`${b.label}_${i}`}
+              className="jyx2-frame-sm jyx2-font px-2.5 py-1 text-xs"
+              style={{ color: b.color || '#FFDB00' }}
+            >
+              {b.label}：{b.value}
+            </div>
+          ))}
         </div>
 
         {/* Turn Order Strip (1:1 rotating BattleFieldModel.Roles queue: index 0 is current actor at 1.2x scale) */}
@@ -244,7 +285,7 @@ export const BattleHUD: React.FC<{
             const u = battle.units.find((x) => x.unitId === uid);
             if (!u || !u.alive) return null;
             const isCur = idx === 0;
-            const effQg = getEffectiveStats(u.role, itemsById).qinggong;
+            const effQg = getEffectiveStats(u.role, itemsById, modExtensionRuntime).qinggong;
             return (
               <button
                 key={uid}
@@ -346,14 +387,36 @@ export const BattleHUD: React.FC<{
                     {active.role.mp}/{active.role.maxMp}
                   </span>
                 </div>
-                {(active.role.hurt > 0 || active.role.poison > 0) && (
-                  <div className="flex gap-2 pt-0.5 text-xs">
-                    {active.role.hurt > 0 && (
-                      <span className="text-amber-300">内伤{active.role.hurt}</span>
+                {(active.role.hurt > 0 || active.role.poison > 0 || hudExtra?.activeHurtText) && (
+                  <div className="flex flex-wrap gap-2 pt-0.5 text-xs">
+                    {(active.role.hurt > 0 || hudExtra?.activeHurtText) && (
+                      <span className="text-amber-300">
+                        {hudExtra?.activeHurtText || `内伤${active.role.hurt}`}
+                      </span>
                     )}
                     {active.role.poison > 0 && (
                       <span className="text-emerald-300">中毒{active.role.poison}</span>
                     )}
+                  </div>
+                )}
+                {(activeBuffEntries.length > 0 || activeCustomTags.length > 0) && (
+                  <div className="flex flex-wrap gap-1 pt-1">
+                    {activeBuffEntries.map(([bid, stacks]) => (
+                      <span
+                        key={bid}
+                        className="rounded border border-amber-400/40 bg-amber-950/70 px-1.5 py-0.5 text-[10px] text-amber-200"
+                      >
+                        {bid}{stacks > 1 ? `×${stacks}` : ''}
+                      </span>
+                    ))}
+                    {activeCustomTags.map((tag, idx) => (
+                      <span
+                        key={`tag_${idx}`}
+                        className="rounded border border-sky-400/40 bg-sky-950/70 px-1.5 py-0.5 text-[10px] text-sky-200"
+                      >
+                        {tag}
+                      </span>
+                    ))}
                   </div>
                 )}
               </div>
@@ -384,6 +447,26 @@ export const BattleHUD: React.FC<{
                   <span className="ml-2 text-emerald-300">毒{targetPreview.role.poison}</span>
                 )}
               </div>
+              {(targetBuffEntries.length > 0 || targetCustomTags.length > 0) && (
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {targetBuffEntries.map(([bid, stacks]) => (
+                    <span
+                      key={bid}
+                      className="rounded bg-amber-900/75 px-1 py-0.5 text-[10px] text-amber-200"
+                    >
+                      {bid}{stacks > 1 ? `×${stacks}` : ''}
+                    </span>
+                  ))}
+                  {targetCustomTags.map((tag, idx) => (
+                    <span
+                      key={`tt_${idx}`}
+                      className="rounded bg-sky-900/75 px-1 py-0.5 text-[10px] text-sky-200"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              )}
               {previewEstDamage !== null && (
                 <div className="text-sm font-bold text-amber-300">
                   预估伤害 ~{previewEstDamage}
@@ -551,7 +634,7 @@ export const BattleHUD: React.FC<{
             }}
             className="pointer-events-auto flex min-h-[76px] w-full items-center gap-3 overflow-x-auto bg-black/50 px-4 py-2"
           >
-            {active.role.skills.map((sk) => {
+            {usableSkills.map((sk) => {
               const def = activeMod.skills.find((s) => s.id === sk.skillId);
               if (!def) return null;
               const minTili = getSkillMinTiliToUse(def);

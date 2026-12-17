@@ -244,6 +244,25 @@ if TryBattleWithConfig(cfg) then
   CS.LevelMaster.Instance:OnManuelSave()
 end
 \`\`\`
+
+### 4.11 MOD Core Extensions & Custom Global Lua APIs (\`scripts/core/*.lua\`, \`jyx3.*\`)
+
+JYX3 supports sandboxed, dynamic **Core Extensions** that can override or extend core RPG formulas, tactical battle rules, Lua bridge commands, game lifecycle events, console commands, and data-driven UI panels — and can register brand-new **global Lua APIs** callable from any story script.
+
+- **Auto-boot Convention**: Any script under \`scripts/core/*.lua\` (excluding \`scripts/core/lib/*\`) or listed in \`mod.coreScripts\` (in \`mod.manifest.json\`) automatically boots inside the MOD's persistent Lua 5.4 sandbox VM when the MOD loads.
+- **Shared Modules**: Place reusable helper modules under \`scripts/lib/*.lua\` or \`scripts/core/lib/*.lua\` and import them with \`require("lib/my_helper")\`.
+- **No xLua \`util.hotfix_ex\`**: JYX3 replaces fragile C# reflection hotfixes with 49 official, typed hooks (\`rpg.*\`, \`battle.*\`, \`bridge.*\`, \`game.*\`, \`console.*\`, \`ui.*\`) and the \`jyx3.*\` SDK:
+  - \`jyx3.hook(hookName, function(ctx, next) ... end, { priority = 0, id = "..." })\` — chainable override hook (call \`next(ctx)\` to invoke lower-priority hooks or the engine default).
+  - \`jyx3.on(eventName, function(ctx) ... end)\` — event observer.
+  - \`jyx3.api.register(apiName, fn, { signature, params, detail, doc })\` — exposes a new global Lua function (sync or coroutine-yielding async calling \`Talk\`, \`TryBattle\`, etc.) to ALL story scripts AND live Monaco IntelliSense!
+  - \`jyx3.console.register(cmdName, handler, { usage, description })\` — adds custom debug console commands.
+  - \`jyx3.ui.*\` — open/close/refresh declarative custom Wuxia UI modals (\`openPanel(panelId, params?)\`, \`closePanel()\`, \`refreshPanel()\`, \`getOpenPanelId()\`) rendered via the \`ui.renderCustomPanel\` hook.
+  - \`jyx3.state.*\` — read/write runtime state (\`getParty\`, \`getRole\`, \`updateRole\`, \`getSilver\`, \`setSilver\`, \`getItemCount\`, \`addItem\`, \`getFlag\`, \`setFlag\`, \`getFlagInt\`, \`setFlagInt\`, \`getModData\`, \`setModData\`, \`appendLog\`, \`toast\`, \`autoSave\`, \`teleport\`).
+  - \`jyx3.battle.*\` — live combat SDK (\`isActive\`, \`getUnits\`, \`getUnit\`, \`getUnitByRole\`, \`getBuff\`, \`setBuff\`, \`addBuff\`, \`removeBuff\`, \`clearBuffs\`, \`getBuffs\`, \`getTag\`, \`setTag\`, \`queueExtraTurn\`, \`spawnUnit\`, \`addPopup\`, \`addLog\`).
+  - \`jyx3.data.*\` — lazy read-only MOD config lookup (\`characters\`, \`skills\`, \`items\`, \`scenes\`, \`battles\`, \`meta\`, \`listIds\`).
+  - \`jyx3.storage.*\` — cross-save persistent storage isolated per \`modId\` (ideal for NG+ / 多周目 & global unlocks).
+  - \`jyx3.shared\` — shared in-memory Lua table across core & story scripts for the current session.
+- **Validation**: Edit and validate core scripts directly in the **"脚本" (VS Code / Monaco)** tab inside JYX3 MOD Editor — click **「校验 & 试运行」** to run real-time Lua 5.4 syntax, hook name, sandbox security, and dry-run boot checks.
 `;
 }
 

@@ -8,6 +8,13 @@ import {
   getJyx2UiUrl,
   getPortraitUrl,
 } from '../../assets/jyx2Assets';
+import {
+  toLuaArray,
+  type RolePanelExtraAction,
+  type RolePanelExtraData,
+  type RolePanelExtraTab,
+  type ShopConfigExtension,
+} from '../../core/extensions/coreHookTypes';
 import { buildItemMap, expNeededForLevel, getEffectiveStats } from '../../core/rpg/roleLogic';
 import {
   filterSavesForMod,
@@ -459,12 +466,15 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const {
     runtime,
     activeMod,
+    modExtensionRuntime,
     pushToast,
     healPartyMemberOutOfBattle,
     depoisonPartyMemberOutOfBattle,
     leavePartyMember,
+    invokeCustomLuaApi,
   } = useGameStore();
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const [activeExtraTabId, setActiveExtraTabId] = useState<string | null>(null);
   const [rolePickerMode, setRolePickerMode] = useState<'none' | 'heal' | 'depoison'>('none');
   const [equipPickKind, setEquipPickKind] = useState<'weapon' | 'armor' | 'manual' | null>(null);
   const [confirmLeaveIdx, setConfirmLeaveIdx] = useState<number | null>(null);
@@ -510,7 +520,22 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   if (!role) return null;
   const headPrefix = activeMod.jyx2Meta?.assetHeadPrefix ?? 'head';
   const itemsById = buildItemMap(activeMod);
-  const eff = getEffectiveStats(role, itemsById);
+  const eff = getEffectiveStats(role, itemsById, modExtensionRuntime);
+  const rolePanelExtra: RolePanelExtraData | null = modExtensionRuntime?.hasHook('ui.getRolePanelExtra')
+    ? (modExtensionRuntime.invokeHookSync(
+        'ui.getRolePanelExtra',
+        { role, runtime },
+        () => null
+      ) as RolePanelExtraData | null)
+    : null;
+  const extraLines = rolePanelExtra?.extraLines ? toLuaArray<string>(rolePanelExtra.extraLines) : [];
+  const extraTabs = rolePanelExtra?.tabs ? toLuaArray<RolePanelExtraTab>(rolePanelExtra.tabs) : [];
+  const extraActions = rolePanelExtra?.actions
+    ? toLuaArray<RolePanelExtraAction>(rolePanelExtra.actions)
+    : [];
+  const activeExtraTab = activeExtraTabId
+    ? extraTabs.find((t) => t.id === activeExtraTabId) ?? null
+    : null;
   const weapon = role.weaponId ? itemsById.get(role.weaponId) : undefined;
   const armor = role.armorId ? itemsById.get(role.armorId) : undefined;
   const manual = role.xiulianItemId ? itemsById.get(role.xiulianItemId) : undefined;
@@ -606,7 +631,7 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             {/* Col 2: InfoText (Classic 1:1 Attribute List) */}
             <div className="jyx2-font flex-1 space-y-1 text-lg leading-relaxed text-[#f0f0f0]">
               <div>
-                等级 {role.level}　经验 {role.exp}/{expNeededForLevel(role.level)}
+                等级 {role.level}　经验 {role.exp}/{expNeededForLevel(role.level, role, modExtensionRuntime)}
               </div>
               <div>体力 {role.tili}/100</div>
               <div>
@@ -653,29 +678,87 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 <div>武学 {role.wuxuechangshi}</div>
                 <div>互搏 {role.zuoyouhubo ? '是' : '否'}</div>
               </div>
+              {extraLines.length > 0 && (
+                <div className="mt-2 space-y-0.5 border-t border-white/15 pt-1.5 text-base text-amber-200">
+                  {extraLines.map((line, i) => (
+                    <div key={i}>{renderRichWuxiaText(String(line))}</div>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {/* Col 3: SkillText + ALL 6 Original Action Buttons */}
+            {/* Col 3: SkillText + Optional MOD Extra Tabs + Action Buttons */}
             <div className="flex shrink-0 flex-col justify-between gap-3 md:w-64">
               <div>
-                <div className="jyx2-font mb-2 border-b border-white/15 pb-1 text-xl text-[#FF9610]">
-                  已习武功（{role.skills.length}）
-                </div>
-                <div className="jyx2-font max-h-52 space-y-1.5 overflow-y-auto text-lg text-white">
-                  {role.skills.map((sk) => {
-                    const def = activeMod.skills.find((s) => s.id === sk.skillId);
-                    if (!def) return null;
-                    return (
-                      <div key={sk.skillId} className="flex items-center justify-between pr-2">
-                        <span>{def.name}</span>
-                        <span className="text-[#FF9610]">{sk.level}级</span>
-                      </div>
-                    );
-                  })}
-                </div>
+                {extraTabs.length > 0 ? (
+                  <div className="mb-2 flex flex-wrap gap-1 border-b border-white/15 pb-1.5">
+                    <button
+                      onClick={() => setActiveExtraTabId(null)}
+                      className={`jyx2-font px-2 py-0.5 text-sm ${
+                        !activeExtraTab ? 'jyx2-frame-active text-[#FFDB00]' : 'jyx2-btn text-stone-200'
+                      }`}
+                    >
+                      武功({role.skills.length}
+                      {rolePanelExtra?.maxSkillCount ? `/${rolePanelExtra.maxSkillCount}` : ''})
+                    </button>
+                    {extraTabs.map((t) => (
+                      <button
+                        key={t.id}
+                        onClick={() => setActiveExtraTabId(t.id)}
+                        className={`jyx2-font px-2 py-0.5 text-sm ${
+                          activeExtraTab?.id === t.id
+                            ? 'jyx2-frame-active text-[#FFDB00]'
+                            : 'jyx2-btn text-stone-200'
+                        }`}
+                      >
+                        {t.title}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="jyx2-font mb-2 border-b border-white/15 pb-1 text-xl text-[#FF9610]">
+                    已习武功（{role.skills.length}
+                    {rolePanelExtra?.maxSkillCount ? `/${rolePanelExtra.maxSkillCount}` : ''}）
+                  </div>
+                )}
+                {activeExtraTab ? (
+                  <div className="jyx2-font max-h-52 space-y-1.5 overflow-y-auto text-sm leading-relaxed text-amber-100">
+                    {toLuaArray<string>(activeExtraTab.lines).map((ln, i) => (
+                      <div key={i}>{renderRichWuxiaText(String(ln))}</div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="jyx2-font max-h-52 space-y-1.5 overflow-y-auto text-lg text-white">
+                    {role.skills.map((sk) => {
+                      const def = activeMod.skills.find((s) => s.id === sk.skillId);
+                      if (!def) return null;
+                      const note = rolePanelExtra?.skillNotes?.[sk.skillId];
+                      return (
+                        <div key={sk.skillId} className="flex items-center justify-between pr-2">
+                          <span className="truncate">
+                            {def.name}
+                            {note && <span className="ml-1 text-xs text-sky-300">{note}</span>}
+                          </span>
+                          <span className="text-[#FF9610]">{sk.level}级</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-col gap-1.5">
+                {extraActions.map((act) => (
+                  <button
+                    key={act.id}
+                    disabled={act.disabled}
+                    onClick={() => void invokeCustomLuaApi(act.actionApi, [role.characterId])}
+                    className={`jyx2-btn py-1 text-center text-lg ${act.disabled ? 'opacity-45' : ''}`}
+                    style={{ color: '#FFDB00' }}
+                  >
+                    {act.label}
+                  </button>
+                ))}
                 <button
                   onClick={() => {
                     if (selectedIdx === 0 || role.characterId === activeMod.protagonistId) {
@@ -838,7 +921,8 @@ export const BagModal: React.FC<{
   equipSelect?: BagEquipSelectProps;
   battleItemSelect?: BagBattleItemSelectProps;
 }> = ({ onClose, onSelectForEvent, equipSelect, battleItemSelect }) => {
-  const { runtime, activeMod, pushToast, useOrEquipInventoryItem } = useGameStore();
+  const { runtime, activeMod, modExtensionRuntime, pushToast, useOrEquipInventoryItem } =
+    useGameStore();
   const [tab, setTab] = useState<BagTab>('all');
   const [selectedItemId, setSelectedItemId] = useState<string | null>(
     equipSelect?.currentItemId ?? null
@@ -930,6 +1014,22 @@ export const BagModal: React.FC<{
   const activeEntry =
     filtered.find((e) => e.itemId === selectedItemId) ?? filtered[0] ?? null;
   const activeItem = activeEntry ? itemsById.get(activeEntry.itemId) : undefined;
+  const activeItemDesc = activeItem
+    ? modExtensionRuntime?.hasHook('ui.getItemDescription')
+      ? String(
+          modExtensionRuntime.invokeHookSync(
+            'ui.getItemDescription',
+            { item: activeItem, defaultText: activeItem.description || '江湖器物' },
+            () => activeItem.description || '江湖器物'
+          ) || activeItem.description || '江湖器物'
+        )
+      : activeItem.description || '江湖器物'
+    : '';
+  const getItemColor = (item: (typeof activeMod.items)[number]): string | undefined => {
+    if (!modExtensionRuntime?.hasHook('ui.getItemNameColor')) return undefined;
+    const c = modExtensionRuntime.invokeHookSync('ui.getItemNameColor', { item }, () => null);
+    return typeof c === 'string' && c ? c : undefined;
+  };
   const isUnequipSelected = Boolean(
     equipSelect && activeItem && equipSelect.currentItemId === activeItem.id
   );
@@ -1002,12 +1102,17 @@ export const BagModal: React.FC<{
           <div className="jyx2-frame jyx2-font flex shrink-0 flex-col gap-2 overflow-y-auto p-4 md:w-72">
             {activeItem ? (
               <>
-                <div className="text-2xl text-[#FFDB00]">{activeItem.name}</div>
+                <div
+                  className="text-2xl text-[#FFDB00]"
+                  style={getItemColor(activeItem) ? { color: getItemColor(activeItem) } : undefined}
+                >
+                  {activeItem.name}
+                </div>
                 {activeOwnerName && (
                   <div className="text-sm text-[#65FF12]">使用人：{activeOwnerName}</div>
                 )}
-                <div className="text-base leading-relaxed text-white">
-                  {activeItem.description || '江湖器物'}
+                <div className="whitespace-pre-line text-base leading-relaxed text-white">
+                  {renderRichWuxiaText(activeItemDesc)}
                 </div>
                 <div className="mt-2 space-y-1 text-base text-[#FF9610]">
                   {activeItem.hpRestore > 0 && <div>生命恢复：+{activeItem.hpRestore}</div>}
@@ -1088,7 +1193,10 @@ export const BagModal: React.FC<{
                         alt={item.name}
                         className="h-10 w-10 object-contain"
                       />
-                      <span className="jyx2-font mt-1 line-clamp-1 text-xs text-white">
+                      <span
+                        className="jyx2-font mt-1 line-clamp-1 text-xs text-white"
+                        style={getItemColor(item) ? { color: getItemColor(item) } : undefined}
+                      >
                         {item.name}
                       </span>
                       <span className="jyx2-font absolute top-1 right-1.5 text-xs text-[#FFDB00]">
@@ -1147,7 +1255,15 @@ export const BagModal: React.FC<{
  * 1:1 ShopUIPanel.prefab
  * ========================================================================== */
 export const ShopModal: React.FC = () => {
-  const { activeShopId, activeMod, runtime, buyShopItem, closeShop } = useGameStore();
+  const {
+    activeShopId,
+    activeMod,
+    runtime,
+    modExtensionRuntime,
+    buyShopItem,
+    closeShop,
+    invokeCustomLuaApi,
+  } = useGameStore();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [qtyMap, setQtyMap] = useState<Record<string, number>>({});
   const shopActionRef = useRef<{
@@ -1188,9 +1304,30 @@ export const ShopModal: React.FC = () => {
   if (!shop) return null;
   const itemsById = buildItemMap(activeMod);
 
-  const selectedEntry = shop.items.find((i) => i.itemId === selectedId) ?? shop.items[0];
+  const shopExt: ShopConfigExtension | null = modExtensionRuntime?.hasHook('ui.getShopConfig')
+    ? (modExtensionRuntime.invokeHookSync(
+        'ui.getShopConfig',
+        { shopId: shop.id, shop, runtime },
+        () => null
+      ) as ShopConfigExtension | null)
+    : null;
+  const effectiveShopItems =
+    shopExt?.items && toLuaArray<{ itemId: string; price: number; stock: number }>(shopExt.items).length > 0
+      ? toLuaArray<{ itemId: string; price: number; stock: number }>(shopExt.items).map((e) => ({
+          itemId: String(e.itemId),
+          price: Math.max(0, Number(e.price) || 0),
+          stock: typeof e.stock === 'number' ? e.stock : -1,
+        }))
+      : shop.items;
+  const currencyLabel = shopExt?.currencyLabel || '银两';
+  const currencyAmount =
+    typeof shopExt?.currencyAmount === 'number' ? shopExt.currencyAmount : runtime.silver;
+  const shopTitle = shopExt?.title || shop.name;
+
+  const selectedEntry =
+    effectiveShopItems.find((i) => i.itemId === selectedId) ?? effectiveShopItems[0];
   const selectedItem = selectedEntry ? itemsById.get(selectedEntry.itemId) : undefined;
-  const getRemainingStock = (entry: (typeof shop.items)[number]) => {
+  const getRemainingStock = (entry: (typeof effectiveShopItems)[number]) => {
     if (entry.stock < 0) return Infinity;
     const bought = runtime.shopBoughtCounts[`${shop.id}:${entry.itemId}`] ?? 0;
     return Math.max(0, entry.stock - bought);
@@ -1201,19 +1338,26 @@ export const ShopModal: React.FC = () => {
     ? Math.max(1, Math.min(rawQty, Math.max(1, selectedRemaining)))
     : rawQty;
   const totalCost = selectedEntry ? selectedEntry.price * qty : 0;
-  const canAfford = Boolean(selectedEntry && selectedRemaining > 0 && runtime.silver >= totalCost);
+  const canAfford = Boolean(selectedEntry && selectedRemaining > 0 && currencyAmount >= totalCost);
 
   const handleBuySelected = () => {
     if (!selectedEntry || !canAfford) return;
+    if (shopExt?.customBuyApi) {
+      void invokeCustomLuaApi(shopExt.customBuyApi, [shop.id, selectedEntry.itemId, qty, totalCost]);
+      return;
+    }
     buyShopItem(shop.id, selectedEntry.itemId, qty);
   };
 
   shopActionRef.current = {
     move: (delta) => {
-      if (shop.items.length === 0) return;
-      const curIdx = selectedEntry ? shop.items.findIndex((i) => i.itemId === selectedEntry.itemId) : 0;
-      const nextIdx = (Math.max(0, curIdx) + delta + shop.items.length) % shop.items.length;
-      setSelectedId(shop.items[nextIdx].itemId);
+      if (effectiveShopItems.length === 0) return;
+      const curIdx = selectedEntry
+        ? effectiveShopItems.findIndex((i) => i.itemId === selectedEntry.itemId)
+        : 0;
+      const nextIdx =
+        (Math.max(0, curIdx) + delta + effectiveShopItems.length) % effectiveShopItems.length;
+      setSelectedId(effectiveShopItems[nextIdx].itemId);
     },
     adjustQty: (delta) => {
       if (!selectedEntry || selectedRemaining <= 0) return;
@@ -1230,8 +1374,10 @@ export const ShopModal: React.FC = () => {
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/84 p-3 md:p-6">
       <div className="flex h-full max-h-[82vh] w-full max-w-6xl flex-col gap-3">
         <div className="flex items-center justify-between">
-          <div className="jyx2-font text-2xl text-[#FF9610]">{shop.name}</div>
-          <div className="jyx2-font text-2xl text-white">持有银两：{runtime.silver}</div>
+          <div className="jyx2-font text-2xl text-[#FF9610]">{shopTitle}</div>
+          <div className="jyx2-font text-2xl text-white">
+            持有{currencyLabel}：{currencyAmount}
+          </div>
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row">
@@ -1239,7 +1385,7 @@ export const ShopModal: React.FC = () => {
             {selectedItem ? (
               <>
                 <div className="text-2xl text-[#FFDB00]">{selectedItem.name}</div>
-                <p className="mt-2 text-base leading-relaxed text-white">
+                <p className="mt-2 whitespace-pre-line text-base leading-relaxed text-white">
                   {selectedItem.description}
                 </p>
                 {selectedEntry && (
@@ -1248,7 +1394,7 @@ export const ShopModal: React.FC = () => {
                       canAfford ? 'text-[#FFDB00]' : 'text-red-400'
                     }`}
                   >
-                    总价：{totalCost} 两
+                    总价：{totalCost} {currencyLabel}
                     {selectedRemaining <= 0 && '（已售罄）'}
                   </div>
                 )}
@@ -1257,7 +1403,7 @@ export const ShopModal: React.FC = () => {
           </div>
 
           <div className="jyx2-frame grid flex-1 grid-cols-1 content-start gap-2.5 overflow-y-auto p-4 sm:grid-cols-2">
-            {shop.items.map((entry) => {
+            {effectiveShopItems.map((entry) => {
               const item = itemsById.get(entry.itemId);
               if (!item) return null;
               const isSel = selectedEntry?.itemId === entry.itemId;

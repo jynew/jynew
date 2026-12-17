@@ -655,6 +655,7 @@ export const ModPackageSchema = z.object({
   shops: z.array(ShopDefSchema).default([]),
   events: z.array(EventGraphSchema).default([]),
   luaScripts: z.record(z.string(), z.string()).optional(),
+  coreScripts: z.array(z.string()).optional(),
   assets: z.array(ModAssetEntrySchema).optional(),
   ignoredAssetPaths: z.array(z.string()).optional(),
   assetCollections: z.array(z.string()).optional(),

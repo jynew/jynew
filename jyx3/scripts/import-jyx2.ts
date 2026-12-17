@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { LuaFactory } from 'wasmoon';
 import { validateMod } from '../src/core/mod/validateMod';
+import { applyRoguelikeShowcaseExtensions } from '../src/data/roguelikeShowcaseScripts';
 import type {
   BattleDef,
   BattleGridConfig,
@@ -2148,12 +2149,12 @@ async function main(): Promise<void> {
     'utf-8'
   );
 
-  const roguelikeMod = await buildJyxModPackage({
+  const roguelikeModBase = await buildJyxModPackage({
     modFolder: 'xiastart_roguelike',
     modId: 'xiastart-roguelike',
     modName: '无限肉鸽武侠 DEMO',
     modAuthor: '知大虾',
-    modDesc: '在无名山谷逐层挑战随机武林强敌，赢取神兵、秘笈与江湖队友，纯自动战斗 Build 构筑与无 S/L 挑战！',
+    modDesc: '在无名山谷逐层挑战随机武林强敌，赢取神兵、秘笈与江湖队友，纯自动战斗 Build 构筑与无 S/L 挑战！内置「秘境气运阁」自定义 UI 面板与核心扩展样例。',
     tags: ['roguelike', 'wuxia', 'auto-battle'],
     assetHeadPrefix: 'head',
     assetMusicPrefix: 'roguelike-musics',
@@ -2163,6 +2164,7 @@ async function main(): Promise<void> {
     autoBattleOnly: true,
     battleTimeScale: 2,
   });
+  const roguelikeMod = applyRoguelikeShowcaseExtensions(roguelikeModBase);
   fs.writeFileSync(
     path.join(PUBLIC_MODS, 'roguelike.json'),
     JSON.stringify(roguelikeMod),

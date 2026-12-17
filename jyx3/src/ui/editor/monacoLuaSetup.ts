@@ -1,9 +1,17 @@
 import * as monaco from 'monaco-editor';
 import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker';
 import { JYX_LUA_API_GLOBALS, LUA_KEYWORDS } from '../../core/events/luaHighlight';
+import { CORE_HOOK_MAP, CORE_HOOK_SPECS } from '../../core/extensions/coreHookRegistry';
+import {
+  getDynamicModLuaApi,
+  getDynamicModLuaApis,
+  hasDynamicModLuaApi,
+  setDynamicModLuaApis,
+} from './monacoDynamicApiRegistry';
 
 export const JYX_LUA_LANG_ID = 'jyx-lua';
 export const JYX_VSCODE_THEME_ID = 'jyx-vscode-dark';
+export { getDynamicModLuaApis, setDynamicModLuaApis };
 
 interface JyxApiDoc {
   signature: string;
@@ -269,6 +277,224 @@ const JYX_API_DOCS: Record<string, JyxApiDoc> = {
     snippet: 'scene_api.SetActive("${1:Level/Dynamic/Obj}", ${2:true})',
     isNamespace: true,
   },
+  jyx3: {
+    signature: 'jyx3',
+    params: [],
+    detail: 'JYX3 MOD 核心扩展与自定义 Lua API SDK',
+    doc: '沙盒化核心扩展命名空间：\n- `jyx3.hook(name, fn, opts)`：覆写/拦截 RPG、战棋、剧情桥接、生命周期、UI 逻辑\n- `jyx3.on(event, fn, opts)`：监听游戏与战斗事件\n- `jyx3.api.register(name, fn, meta)`：向剧情脚本注册新的全局 Lua API（支持异步协程）\n- `jyx3.state.*` / `jyx3.battle.*` / `jyx3.data.*` / `jyx3.storage.*` / `jyx3.console.*`',
+    snippet: 'jyx3.',
+    isNamespace: true,
+  },
+};
+
+interface MemberDoc {
+  label: string;
+  snippet: string;
+  detail: string;
+  doc?: string;
+  kind?: 'method' | 'property' | 'module';
+}
+
+const JYX3_SDK_MEMBERS: Record<string, MemberDoc[]> = {
+  jyx3: [
+    {
+      label: 'hook',
+      snippet: 'hook("${1:rpg.getMovePoints}", function(ctx, next)\n\tlocal base = next(ctx)\n\treturn base\nend)',
+      detail: '覆写或拦截核心逻辑 Hook (hookName, handler, opts?)',
+      doc: '注册高优先级可链式组合的核心钩子；调用 `next(ctx)` 执行默认或下一层逻辑。',
+    },
+    {
+      label: 'on',
+      snippet: 'on("${1:battle.onUnitDeath}", function(ctx)\n\t$0\nend)',
+      detail: '订阅核心事件 (eventName, handler, opts?)',
+    },
+    {
+      label: 'unhook',
+      snippet: 'unhook("${1:hookName}", "${2:id}")',
+      detail: '按 ID 注销已注册的 Hook',
+    },
+    {
+      label: 'off',
+      snippet: 'off("${1:eventName}", "${2:id}")',
+      detail: '按 ID 注销事件监听器',
+    },
+    {
+      label: 'api',
+      snippet: 'api.',
+      detail: '自定义全局 Lua API 注册表 (jyx3.api.register)',
+      kind: 'module',
+    },
+    {
+      label: 'battle',
+      snippet: 'battle.',
+      detail: '战棋运行时 SDK（Buff / 标签 / 强制再动 / 召唤 / 飘字）',
+      kind: 'module',
+    },
+    {
+      label: 'state',
+      snippet: 'state.',
+      detail: '存档运行时状态 SDK（队伍 / 背包 / 银两 / Flag / modData）',
+      kind: 'module',
+    },
+    {
+      label: 'data',
+      snippet: 'data.',
+      detail: '只读 MOD 配置表（characters / skills / items / scenes / battles）',
+      kind: 'module',
+    },
+    {
+      label: 'storage',
+      snippet: 'storage.',
+      detail: '跨存档持久化存储（适用于多周目 / 全局成就解锁）',
+      kind: 'module',
+    },
+    {
+      label: 'ui',
+      snippet: 'ui.',
+      detail: '声明式自定义 UI 面板控制 (openPanel / closePanel / refreshPanel)',
+      kind: 'module',
+    },
+    {
+      label: 'console',
+      snippet: 'console.',
+      detail: '注册自定义调试控制台指令',
+      kind: 'module',
+    },
+    {
+      label: 'shared',
+      snippet: 'shared',
+      detail: '跨核心脚本与剧情脚本共享的内存表',
+      kind: 'property',
+    },
+    {
+      label: 'log',
+      snippet: 'log("${1:info}")',
+      detail: '写入 MOD 扩展日志（在脚本编辑器沙盒输出面板可见）',
+    },
+    {
+      label: 'warn',
+      snippet: 'warn("${1:warning}")',
+      detail: '写入 MOD 扩展警告日志',
+    },
+  ],
+  'jyx3.api': [
+    {
+      label: 'register',
+      snippet:
+        'register("${1:MyCustomApi}", function(${2:arg1})\n\t$0\nend, {\n\tsignature = "${1:MyCustomApi}(${2:arg1})",\n\tdetail = "${3:自定义接口说明}",\n})',
+      detail: '注册新的全局 Lua API（剧情脚本可直接调用，支持 Talk/TryBattle 等异步协程）',
+    },
+    {
+      label: 'unregister',
+      snippet: 'unregister("${1:MyCustomApi}")',
+      detail: '注销自定义 Lua API',
+    },
+    {
+      label: 'has',
+      snippet: 'has("${1:MyCustomApi}")',
+      detail: '检查自定义 API 是否已注册 -> boolean',
+    },
+    {
+      label: 'list',
+      snippet: 'list()',
+      detail: '返回所有已注册自定义 API 名称列表 -> string[]',
+    },
+  ],
+  'jyx3.console': [
+    {
+      label: 'register',
+      snippet:
+        'register("${1:mycmd}", function(args, raw)\n\treturn { handled = true, message = "执行成功" }\nend, { usage = "${1:mycmd} [arg]", description = "${2:自定义指令}" })',
+      detail: '注册自定义控制台指令 (cmdName, handler, meta?)',
+    },
+    {
+      label: 'unregister',
+      snippet: 'unregister("${1:mycmd}")',
+      detail: '注销控制台指令',
+    },
+  ],
+  'jyx3.state': [
+    { label: 'getSceneId', snippet: 'getSceneId()', detail: '获取当前场景 ID -> string' },
+    { label: 'getSilver', snippet: 'getSilver()', detail: '获取当前银两 -> number' },
+    { label: 'setSilver', snippet: 'setSilver(${1:1000})', detail: '设置银两数量' },
+    { label: 'getParty', snippet: 'getParty()', detail: '获取当前队伍角色列表 -> RoleInstance[]' },
+    { label: 'getRole', snippet: 'getRole("${1:0}")', detail: '按 characterId 获取角色实例' },
+    { label: 'updateRole', snippet: 'updateRole("${1:0}", { ${2:attack = 100} })', detail: '局部更新角色属性并同步存档' },
+    { label: 'getInventory', snippet: 'getInventory()', detail: '获取背包物品列表' },
+    { label: 'getItemCount', snippet: 'getItemCount("${1:1}")', detail: '获取指定物品持有数量 -> number' },
+    { label: 'addItem', snippet: 'addItem("${1:1}", ${2:1}, ${3:true})', detail: '增减背包物品' },
+    { label: 'getFlag', snippet: 'getFlag("${1:key}")', detail: '读取字符串 Flag' },
+    { label: 'setFlag', snippet: 'setFlag("${1:key}", "${2:val}")', detail: '写入字符串 Flag' },
+    { label: 'getFlagInt', snippet: 'getFlagInt("${1:key}")', detail: '读取整数 Flag' },
+    { label: 'setFlagInt', snippet: 'setFlagInt("${1:key}", ${2:1})', detail: '写入整数 Flag' },
+    { label: 'getModData', snippet: 'getModData("${1:key}")', detail: '读取随存档持久化的自定义结构数据' },
+    { label: 'setModData', snippet: 'setModData("${1:key}", ${2:value})', detail: '写入随存档持久化的自定义结构数据' },
+    { label: 'appendLog', snippet: 'appendLog("${1:江湖历练记录}")', detail: '追加一条江湖日志' },
+    { label: 'getLogs', snippet: 'getLogs()', detail: '读取江湖日志列表' },
+    { label: 'toast', snippet: 'toast("${1:提示信息}", "${2:info}")', detail: '顶部弹出轻量提示 (info | success | warn)' },
+    { label: 'autoSave', snippet: 'autoSave()', detail: '触发自动存档' },
+    { label: 'teleport', snippet: 'teleport("${1:0}")', detail: '传送至指定场景 ID' },
+  ],
+  'jyx3.battle': [
+    { label: 'isActive', snippet: 'isActive()', detail: '当前是否处于战斗中 -> boolean' },
+    { label: 'getUnits', snippet: 'getUnits()', detail: '获取战场全部单位列表 -> BattleUnit[]' },
+    { label: 'getUnit', snippet: 'getUnit("${1:unitId}")', detail: '按 unitId 获取单位' },
+    { label: 'getUnitByRole', snippet: 'getUnitByRole("${1:0}")', detail: '按 characterId 获取单位' },
+    { label: 'getBuff', snippet: 'getBuff(${1:unit.unitId}, "${2:duanjin}")', detail: '获取单位 Buff 层数 -> number' },
+    { label: 'getBuffs', snippet: 'getBuffs(${1:unit.unitId})', detail: '获取单位全部 Buff 表 -> Record<string, number>' },
+    { label: 'setBuff', snippet: 'setBuff(${1:unit.unitId}, "${2:duanjin}", ${3:2})', detail: '设置单位 Buff 层数（<=0 移除）' },
+    { label: 'addBuff', snippet: 'addBuff(${1:unit.unitId}, "${2:stack}", ${3:1})', detail: '增减单位 Buff 层数' },
+    { label: 'removeBuff', snippet: 'removeBuff(${1:unit.unitId}, "${2:duanjin}")', detail: '移除指定 Buff' },
+    { label: 'clearBuffs', snippet: 'clearBuffs(${1:unit.unitId}, "${2:prefix_}")', detail: '清空全部或指定前缀 Buff' },
+    { label: 'getTag', snippet: 'getTag(${1:unit.unitId}, "${2:key}")', detail: '读取单位自定义战斗标签' },
+    { label: 'setTag', snippet: 'setTag(${1:unit.unitId}, "${2:key}", ${3:true})', detail: '设置单位自定义战斗标签' },
+    { label: 'queueExtraTurn', snippet: 'queueExtraTurn(${1:unit.unitId})', detail: '排队一次强制再动（行动后自动恢复原行动序）' },
+    {
+      label: 'spawnUnit',
+      snippet: 'spawnUnit({ characterId = "${1:1}", team = "${2:player}", hpRatio = ${3:1.0} })',
+      detail: '在战场动态召唤新单位（如分身/援军）',
+    },
+    { label: 'addPopup', snippet: 'addPopup(${1:unit.col}, ${2:unit.row}, "${3:暴击!}", "${4:damage}")', detail: '在指定格位生成战斗飘字' },
+    { label: 'addLog', snippet: 'addLog("${1:战报文本}")', detail: '追加战斗日志' },
+  ],
+  'jyx3.data': [
+    { label: 'meta', snippet: 'meta', detail: '当前 MOD 元数据 (id / name / version / author)', kind: 'property' },
+    { label: 'characters', snippet: 'characters["${1:0}"]', detail: '按 ID 懒加载角色静态配置', kind: 'property' },
+    { label: 'skills', snippet: 'skills["${1:1}"]', detail: '按 ID 懒加载武功静态配置', kind: 'property' },
+    { label: 'items', snippet: 'items["${1:1}"]', detail: '按 ID 懒加载物品静态配置', kind: 'property' },
+    { label: 'scenes', snippet: 'scenes["${1:0}"]', detail: '按 ID 懒加载场景静态配置', kind: 'property' },
+    { label: 'battles', snippet: 'battles["${1:0}"]', detail: '按 ID 懒加载战斗静态配置', kind: 'property' },
+    { label: 'listIds', snippet: 'listIds("${1:items}")', detail: '列出配置表所有 ID (characters|skills|items|scenes|battles)' },
+  ],
+  'jyx3.storage': [
+    { label: 'get', snippet: 'get("${1:ng_plus_round}")', detail: '读取跨存档持久化数据' },
+    { label: 'set', snippet: 'set("${1:ng_plus_round}", ${2:2})', detail: '写入跨存档持久化数据（按 MOD ID 隔离）' },
+    { label: 'remove', snippet: 'remove("${1:key}")', detail: '删除持久化键' },
+    { label: 'keys', snippet: 'keys()', detail: '列出当前 MOD 所有持久化键' },
+    { label: 'clear', snippet: 'clear()', detail: '清空当前 MOD 持久化存储' },
+  ],
+  'jyx3.ui': [
+    {
+      label: 'openPanel',
+      snippet: 'openPanel("${1:my_panel}", { tab = "${2:main}" })',
+      detail: '打开 MOD 声明式自定义 UI 面板（触发 ui.renderCustomPanel）',
+    },
+    {
+      label: 'closePanel',
+      snippet: 'closePanel(${1:})',
+      detail: '关闭当前（或指定 ID 的）自定义 UI 面板',
+    },
+    {
+      label: 'refreshPanel',
+      snippet: 'refreshPanel()',
+      detail: '强制重新渲染当前打开的自定义 UI 面板',
+    },
+    {
+      label: 'getOpenPanelId',
+      snippet: 'getOpenPanelId()',
+      detail: '获取当前打开的自定义 UI 面板 ID（未打开返回 nil）',
+    },
+  ],
 };
 
 let initialized = false;
@@ -500,9 +726,9 @@ export function ensureMonacoLuaConfigured(): typeof monaco {
     },
   });
 
-  // VS Code IntelliSense Completion Provider (JYX APIs + snippets + Lua keywords)
+  // VS Code IntelliSense Completion Provider (JYX APIs + jyx3 SDK + Hook names + MOD Custom APIs + Lua keywords)
   monaco.languages.registerCompletionItemProvider(JYX_LUA_LANG_ID, {
-    triggerCharacters: ['.', ':'],
+    triggerCharacters: ['.', ':', '"', "'"],
     provideCompletionItems(model, position) {
       const word = model.getWordUntilPosition(position);
       const range: monaco.IRange = {
@@ -519,7 +745,69 @@ export function ensureMonacoLuaConfigured(): typeof monaco {
         endColumn: position.column,
       });
 
-      // Member completions after `scene_api.`
+      // 1. Hook name string completion inside `jyx3.hook("..."` / `jyx3.on("..."` / `jyx3.unhook("..."` / `jyx3.off("..."`
+      const hookStrMatch = /\bjyx3\.(?:hook|on|unhook|off)\s*\(\s*(["'])([A-Za-z0-9_.]*)$/.exec(
+        linePrefix
+      );
+      if (hookStrMatch) {
+        const typedHook = hookStrMatch[2];
+        const hookRange: monaco.IRange = {
+          startLineNumber: position.lineNumber,
+          endLineNumber: position.lineNumber,
+          startColumn: position.column - typedHook.length,
+          endColumn: position.column,
+        };
+        return {
+          suggestions: CORE_HOOK_SPECS.map((spec) => ({
+            label: spec.name,
+            kind: monaco.languages.CompletionItemKind.Event,
+            insertText: spec.name,
+            detail: `[${spec.category}] ${spec.description}`,
+            documentation: {
+              value: [
+                `\`\`\`lua\n${spec.signature}\n\`\`\``,
+                `**ctx**: ${spec.ctxDescription}`,
+                `**返回**: ${spec.returnDescription}`,
+                spec.jyx2Equivalent ? `**原版对应**: \`${spec.jyx2Equivalent}\`` : '',
+                `\`\`\`lua\n${spec.example}\n\`\`\``,
+              ]
+                .filter(Boolean)
+                .join('\n\n'),
+            },
+            sortText: `0_${spec.name}`,
+            range: hookRange,
+          })),
+        };
+      }
+
+      // 2. Member completions after `jyx3.` or `jyx3.<subNs>.`
+      const jyx3NsMatch = /\b(jyx3(?:\.(?:api|console|state|battle|data|storage|ui))?)\.\w*$/.exec(
+        linePrefix
+      );
+      if (jyx3NsMatch) {
+        const nsKey = jyx3NsMatch[1];
+        const members = JYX3_SDK_MEMBERS[nsKey];
+        if (members) {
+          return {
+            suggestions: members.map((m) => ({
+              label: m.label,
+              kind:
+                m.kind === 'module'
+                  ? monaco.languages.CompletionItemKind.Module
+                  : m.kind === 'property'
+                    ? monaco.languages.CompletionItemKind.Property
+                    : monaco.languages.CompletionItemKind.Method,
+              insertText: m.snippet,
+              insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+              detail: m.detail,
+              documentation: m.doc ? { value: m.doc } : undefined,
+              range,
+            })),
+          };
+        }
+      }
+
+      // 3. Member completions after `scene_api.`
       if (/\bscene_api\.\w*$/.test(linePrefix)) {
         const sceneApiMethods: Array<{ label: string; snippet: string; detail: string }> = [
           {
@@ -552,6 +840,32 @@ export function ensureMonacoLuaConfigured(): typeof monaco {
 
       const suggestions: monaco.languages.CompletionItem[] = [];
 
+      // 4. Dynamic MOD Custom Lua APIs registered via `jyx3.api.register(...)`
+      for (const api of getDynamicModLuaApis()) {
+        const paramsList = api.params ?? [];
+        const fallbackSnippet =
+          api.snippet ||
+          `${api.name}(${paramsList.map((p, i) => `\${${i + 1}:${p.split(':')[0].trim()}}`).join(', ')})`;
+        suggestions.push({
+          label: api.name,
+          kind: monaco.languages.CompletionItemKind.Function,
+          insertText: fallbackSnippet,
+          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+          detail: `[MOD 自定义 API] ${api.detail || (api.scriptKey ? `定义于 scripts/${api.scriptKey}.lua` : '')}`,
+          documentation: {
+            value: [
+              `\`\`\`lua\n${api.signature || `${api.name}(${paramsList.join(', ')})`}\n\`\`\``,
+              api.doc || '由当前 MOD 核心扩展脚本通过 `jyx3.api.register(...)` 动态注册。',
+              api.scriptKey ? `来源：\`scripts/${api.scriptKey}.lua\`` : '',
+            ]
+              .filter(Boolean)
+              .join('\n\n'),
+          },
+          sortText: `00_${api.name}`,
+          range,
+        });
+      }
+
       for (const [name, info] of Object.entries(JYX_API_DOCS)) {
         suggestions.push({
           label: name,
@@ -568,11 +882,11 @@ export function ensureMonacoLuaConfigured(): typeof monaco {
       }
 
       for (const name of JYX_LUA_API_GLOBALS) {
-        if (name in JYX_API_DOCS) continue;
+        if (name in JYX_API_DOCS || hasDynamicModLuaApi(name)) continue;
         suggestions.push({
           label: name,
           kind:
-            name === 'CS' || name === 'Jyx2'
+            name === 'CS' || name === 'Jyx2' || name === 'jyx3'
               ? monaco.languages.CompletionItemKind.Module
               : monaco.languages.CompletionItemKind.Function,
           insertText: name,
@@ -597,11 +911,72 @@ export function ensureMonacoLuaConfigured(): typeof monaco {
     },
   });
 
-  // VS Code Hover Documentation Provider
+  // VS Code Hover Documentation Provider (Built-in JYX APIs + MOD Custom APIs + Hook Strings)
   monaco.languages.registerHoverProvider(JYX_LUA_LANG_ID, {
     provideHover(model, position) {
+      // Check if hovering over a known core hook string literal like "battle.calcSkillDamage"
+      const lineText = model.getLineContent(position.lineNumber);
+      const col0 = position.column - 1;
+      const hookStrRe = /["']([a-z]+\.[A-Za-z0-9_]+)["']/g;
+      let hm: RegExpExecArray | null;
+      while ((hm = hookStrRe.exec(lineText)) !== null) {
+        const start = hm.index;
+        const end = start + hm[0].length;
+        if (col0 >= start && col0 <= end) {
+          const spec = CORE_HOOK_MAP.get(hm[1]);
+          if (spec) {
+            return {
+              range: new monaco.Range(
+                position.lineNumber,
+                start + 1,
+                position.lineNumber,
+                end + 1
+              ),
+              contents: [
+                { value: `**Core Hook \`${spec.name}\`** (${spec.category} · ${spec.kind})` },
+                { value: `\`\`\`lua\n${spec.signature}\n\`\`\`` },
+                { value: `${spec.description}\n\n- **ctx**: ${spec.ctxDescription}\n- **返回**: ${spec.returnDescription}` },
+                ...(spec.jyx2Equivalent
+                  ? [{ value: `原版 JYX2 Hotfix 对应：\`${spec.jyx2Equivalent}\`` }]
+                  : []),
+              ],
+            };
+          }
+        }
+      }
+
       const word = model.getWordAtPosition(position);
       if (!word) return null;
+
+      // Custom MOD API hover
+      const customApi = getDynamicModLuaApi(word.word);
+      if (customApi) {
+        return {
+          range: new monaco.Range(
+            position.lineNumber,
+            word.startColumn,
+            position.lineNumber,
+            word.endColumn
+          ),
+          contents: [
+            { value: `**${customApi.name}** *(MOD 自定义 Lua API)*` },
+            {
+              value: `\`\`\`lua\n${customApi.signature || `${customApi.name}(${(customApi.params ?? []).join(', ')})`}\n\`\`\``,
+            },
+            {
+              value:
+                [
+                  customApi.detail,
+                  customApi.doc,
+                  customApi.scriptKey ? `定义位置：\`scripts/${customApi.scriptKey}.lua\`` : '',
+                ]
+                  .filter(Boolean)
+                  .join('\n\n') || '通过 `jyx3.api.register(...)` 注册的自定义全局接口。',
+            },
+          ],
+        };
+      }
+
       const info = JYX_API_DOCS[word.word];
       if (!info) return null;
       return {
@@ -620,7 +995,7 @@ export function ensureMonacoLuaConfigured(): typeof monaco {
     },
   });
 
-  // VS Code Signature Help Provider
+  // VS Code Signature Help Provider (Built-in + MOD Custom APIs)
   monaco.languages.registerSignatureHelpProvider(JYX_LUA_LANG_ID, {
     signatureHelpTriggerCharacters: ['(', ','],
     provideSignatureHelp(model, position) {
@@ -633,6 +1008,28 @@ export function ensureMonacoLuaConfigured(): typeof monaco {
       const callMatch = /([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]*)$/.exec(textBefore);
       if (!callMatch) return null;
       const fnName = callMatch[1];
+
+      const customApi = getDynamicModLuaApi(fnName);
+      if (customApi) {
+        const params = customApi.params ?? [];
+        const commaCount = (callMatch[2].match(/,/g) ?? []).length;
+        const activeParam = params.length > 0 ? Math.min(commaCount, params.length - 1) : 0;
+        return {
+          value: {
+            activeSignature: 0,
+            activeParameter: activeParam,
+            signatures: [
+              {
+                label: customApi.signature || `${customApi.name}(${params.join(', ')})`,
+                documentation: { value: customApi.doc || customApi.detail || 'MOD 自定义 Lua API' },
+                parameters: params.map((p) => ({ label: p })),
+              },
+            ],
+          },
+          dispose() {},
+        };
+      }
+
       const info = JYX_API_DOCS[fnName];
       if (!info || info.params.length === 0) return null;
       const commaCount = (callMatch[2].match(/,/g) ?? []).length;

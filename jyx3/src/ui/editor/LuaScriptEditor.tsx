@@ -1,6 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  AlertTriangle,
+  Blocks,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
@@ -15,13 +19,17 @@ import {
   FolderPlus,
   Link2,
   Map as MapIcon,
+  Package,
   Pencil,
+  Play,
   Plus,
   Search,
   Sparkles,
+  Terminal,
   Trash2,
   WrapText,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   createSplitNode,
@@ -51,6 +59,14 @@ import {
   type ScriptWorkspaceState,
 } from '../../core/editor/scriptWorkspace';
 import { sortLuaScriptKeys } from '../../core/events/luaHighlight';
+import {
+  classifyLuaScriptRole,
+  extractModCustomApisStatic,
+  resolveBootCoreScriptKeys,
+  validateModLuaWorkspace,
+  type LuaWorkspaceValidationReport,
+  type ModExtensionDiagnostic,
+} from '../../core/extensions';
 import type { ModPackage } from '../../core/schema/modSchema';
 import { useEditorStore } from '../../store/editorStore';
 import { DockWorkspace } from './DockWorkspace';
@@ -61,6 +77,7 @@ import {
   pruneUnusedLuaModels,
   type LuaCodeEditorHandle,
 } from './LuaCodeEditor';
+import { setDynamicModLuaApis } from './monacoDynamicApiRegistry';
 
 const SCRIPT_DEFAULT_DOCK_LAYOUT: DockNode = createSplitNode(
   'script_root_split',
@@ -139,11 +156,165 @@ const LUA_SNIPPETS: LuaSnippet[] = [
   },
 ];
 
+const CORE_LUA_SNIPPETS: LuaSnippet[] = [
+  {
+    id: 'core_hook',
+    label: '覆写 Hook',
+    code: [
+      'jyx3.hook("rpg.getMovePoints", function(ctx, next)',
+      '  local base = next(ctx)',
+      '  if ctx.unit and ctx.unit.buffs and (ctx.unit.buffs["duanjin"] or 0) > 0 then',
+      '    return 1',
+      '  end',
+      '  return base',
+      'end, { priority = 10 })',
+      '',
+    ].join('\n'),
+  },
+  {
+    id: 'core_api',
+    label: '注册新 Lua API',
+    code: [
+      'jyx3.api.register("GrantWuxiaGift", function(roleId, itemId, count)',
+      '  Talk(roleId or 0, "特赠少侠一份江湖厚礼！", "talkname0", 1)',
+      '  AddItem(itemId or 1, count or 1)',
+      '  return true',
+      'end, {',
+      '  signature = "GrantWuxiaGift(roleId, itemId, count) -> boolean",',
+      '  params = { "roleId: number", "itemId: number", "count: number" },',
+      '  detail = "自定义剧情 API：对话并赠礼",',
+      '})',
+      '',
+    ].join('\n'),
+  },
+  {
+    id: 'core_damage',
+    label: '自定义伤害',
+    code: [
+      'jyx3.hook("battle.calcSkillDamage", function(ctx, next)',
+      '  local res = next(ctx)',
+      '  if math.random() < 0.2 then',
+      '    res.damage = math.floor((res.damage or 0) * 1.5)',
+      '    res.popupText = "暴击 -" .. tostring(res.damage)',
+      '    res.popupTone = "hurt"',
+      '  end',
+      '  return res',
+      'end)',
+      '',
+    ].join('\n'),
+  },
+  {
+    id: 'core_turn',
+    label: '回合 Buff/再动',
+    code: [
+      'jyx3.hook("battle.onTurnEnd", function(ctx, next)',
+      '  local unit = ctx.unit',
+      '  if unit and jyx3.battle.getBuff(unit.unitId, "extra_turn") > 0 then',
+      '    jyx3.battle.removeBuff(unit.unitId, "extra_turn")',
+      '    return { state = ctx.state, extraTurnUnitId = unit.unitId }',
+      '  end',
+      '  return next(ctx)',
+      'end)',
+      '',
+    ].join('\n'),
+  },
+  {
+    id: 'core_bridge',
+    label: '拦截 Bridge',
+    code: [
+      'jyx3.hook("bridge.addItem", function(ctx, next)',
+      '  local item = jyx3.data.items[tostring(ctx.itemId)]',
+      '  if item and ctx.count > 0 then',
+      '    jyx3.state.appendLog("获得【" .. item.name .. "】×" .. tostring(ctx.count))',
+      '  end',
+      '  return next(ctx)',
+      'end)',
+      '',
+    ].join('\n'),
+  },
+  {
+    id: 'core_ui',
+    label: '新建 UI 面板',
+    code: [
+      'jyx3.api.register("OpenMyPanel", function()',
+      '  jyx3.ui.openPanel("my_custom_panel")',
+      'end, { detail = "打开自定义 UI 面板" })',
+      '',
+      'jyx3.hook("ui.renderCustomPanel", function(ctx, next)',
+      '  if ctx.panelId == "my_custom_panel" then',
+      '    return {',
+      '      id = "my_custom_panel",',
+      '      title = "江湖秘阁",',
+      '      subtitle = "由 Lua 声明式驱动的全新 UI 面板",',
+      '      widgets = {',
+      '        { kind = "banner", title = "武道气运", subtitle = "在此展示自定义状态与交互按钮", tone = "gold" },',
+      '        { kind = "stats", columns = 3, items = { { label = "持有银两", value = tostring(jyx3.state.getSilver()) } } },',
+      '      },',
+      '    }',
+      '  end',
+      '  return next(ctx)',
+      'end)',
+      '',
+    ].join('\n'),
+  },
+  {
+    id: 'core_console',
+    label: '控制台指令',
+    code: [
+      'jyx3.console.register("gift", function(args)',
+      '  jyx3.state.addItem(args[1] or "1", tonumber(args[2]) or 1, true)',
+      '  return { handled = true, message = "已发放测试道具" }',
+      'end, { usage = "gift <itemId> [count]", description = "测试发放道具" })',
+      '',
+    ].join('\n'),
+  },
+];
+
 const DEFAULT_NEW_SCRIPT_TEMPLATE = (key: string) =>
   [
     `-- Lua 脚本: scripts/${key}.lua (绑定键: lua:${key})`,
     'Talk(0, "少侠安好，这是一段新的 Lua 剧情脚本。", "talkname0", 1)',
     'do return end',
+    '',
+  ].join('\n');
+
+const CORE_EXTENSION_TEMPLATE = (key: string) =>
+  [
+    `-- JYX3 MOD 核心扩展脚本: scripts/${key}.lua`,
+    '-- 位于 scripts/core/ 下（或加入 mod.coreScripts）的脚本会在 MOD 启动时自动加载于安全 Lua 5.4 沙盒中。',
+    '-- 提示：在 jyx3.hook("...") 内按 Ctrl+Space 可补全全部 49 个官方核心 Hook！',
+    '',
+    '-- 示例 1：动态修改核心规则（可调用 next(ctx) 串联默认逻辑）',
+    'jyx3.hook("rpg.getMovePoints", function(ctx, next)',
+    '  local base = next(ctx)',
+    '  return base',
+    'end, { priority = 0 })',
+    '',
+    '-- 示例 2：注册新的全局 Lua API（所有剧情脚本可直接调用，并自动获得编辑器补全）',
+    'jyx3.api.register("ModGreeting", function(roleId, msg)',
+    '  Talk(roleId or 0, msg or "欢迎来到自定义江湖！", "talkname0", 1)',
+    '  return true',
+    'end, {',
+    '  signature = "ModGreeting(roleId, msg) -> boolean",',
+    '  params = { "roleId: number", "msg: string" },',
+    '  detail = "示例自定义全局 Lua API",',
+    '})',
+    '',
+  ].join('\n');
+
+const LIB_MODULE_TEMPLATE = (key: string) =>
+  [
+    `-- JYX3 公共 Lua 模块: scripts/${key}.lua`,
+    `-- 其他脚本可通过 require("${key}") 加载本模块`,
+    'local M = {}',
+    '',
+    'function M.clamp(val, minVal, maxVal)',
+    '  if val < minVal then return minVal end',
+    '  if val > maxVal then return maxVal end',
+    '  return val',
+    'end',
+    '',
+    'return M',
     '',
   ].join('\n');
 
@@ -202,7 +373,78 @@ export const LuaScriptEditor: React.FC = () => {
     [mod.luaScripts]
   );
   const keySet = useMemo(() => new Set(luaKeys), [luaKeys]);
+  const bootCoreKeys = useMemo(
+    () => resolveBootCoreScriptKeys(mod.luaScripts, mod.coreScripts),
+    [mod.luaScripts, mod.coreScripts]
+  );
+  const bootCoreKeySet = useMemo(() => new Set(bootCoreKeys), [bootCoreKeys]);
   const refMap = useMemo(() => collectScriptReferences(mod), [mod]);
+
+  // Live Lua 5.4 syntax + static + sandbox dry-run validation state
+  const [validationReport, setValidationReport] = useState<LuaWorkspaceValidationReport | null>(null);
+  const [validating, setValidating] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<'problems' | 'extensions' | 'output'>('problems');
+  const validationSeqRef = useRef(0);
+  const latestModRef = useRef(mod);
+  latestModRef.current = mod;
+
+  // Keep Monaco custom Lua API IntelliSense synced instantaneously on static edits
+  useEffect(() => {
+    const staticApis = extractModCustomApisStatic(mod.luaScripts, mod.coreScripts);
+    if (!validationReport || validationReport.customApis.length === 0) {
+      setDynamicModLuaApis(staticApis);
+    } else {
+      const merged = new Map(staticApis.map((a) => [a.name, a]));
+      for (const a of validationReport.customApis) {
+        merged.set(a.name, { ...merged.get(a.name), ...a });
+      }
+      setDynamicModLuaApis(Array.from(merged.values()));
+    }
+  }, [mod.luaScripts, mod.coreScripts, validationReport]);
+
+  const runValidation = useCallback(async (openDrawerOnTrigger = false) => {
+    const seq = ++validationSeqRef.current;
+    setValidating(true);
+    try {
+      const report = await validateModLuaWorkspace(latestModRef.current, { dryRunCore: true });
+      if (seq !== validationSeqRef.current) return;
+      setValidationReport(report);
+      setDynamicModLuaApis(report.customApis);
+      if (openDrawerOnTrigger) {
+        setDrawerOpen(true);
+        setDrawerTab(report.diagnostics.length > 0 ? 'problems' : 'extensions');
+      }
+    } finally {
+      if (seq === validationSeqRef.current) {
+        setValidating(false);
+      }
+    }
+  }, []);
+
+  // Debounced live validation whenever scripts or coreScripts change
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void runValidation(false);
+    }, 420);
+    return () => window.clearTimeout(timer);
+  }, [mod.meta.id, mod.luaScripts, mod.coreScripts, runValidation]);
+
+  const diagSummaryByKey = useMemo(() => {
+    const map = new Map<string, { errors: number; warnings: number; items: ModExtensionDiagnostic[] }>();
+    if (!validationReport) return map;
+    for (const d of validationReport.diagnostics) {
+      let entry = map.get(d.scriptKey);
+      if (!entry) {
+        entry = { errors: 0, warnings: 0, items: [] };
+        map.set(d.scriptKey, entry);
+      }
+      entry.items.push(d);
+      if (d.severity === 'error') entry.errors += 1;
+      else if (d.severity === 'warning') entry.warnings += 1;
+    }
+    return map;
+  }, [validationReport]);
 
   // Multi-tab + split-pane workspace state
   const [workspace, setWorkspace] = useState<ScriptWorkspaceState>(() =>
@@ -346,10 +588,10 @@ export const LuaScriptEditor: React.FC = () => {
 
   const explorerTree = useMemo(() => {
     if (explorerMode === 'scene') {
-      return buildScriptSceneTree(filteredKeys, refMap);
+      return buildScriptSceneTree(filteredKeys, refMap, { coreScriptKeys: bootCoreKeySet });
     }
     return buildScriptFolderTree(filteredKeys, searchQuery.trim() ? [] : extraFolders);
-  }, [explorerMode, filteredKeys, refMap, searchQuery, extraFolders]);
+  }, [explorerMode, filteredKeys, refMap, bootCoreKeySet, searchQuery, extraFolders]);
 
   const allFolderIds = useMemo(() => collectAllFolderIds(explorerTree), [explorerTree]);
   const isSearching = searchQuery.trim().length > 0;
@@ -402,9 +644,44 @@ export const LuaScriptEditor: React.FC = () => {
     setWorkspace((prev) => closeScriptTab(prev, pane, key));
   };
 
+  const jumpToDiagnostic = (diag: ModExtensionDiagnostic) => {
+    if (!keySet.has(diag.scriptKey)) return;
+    setWorkspace((prev) => openScriptInWorkspace(prev, diag.scriptKey));
+    setSelectedLuaScriptKey(diag.scriptKey);
+    window.setTimeout(() => {
+      getFocusedEditorHandle()?.revealPosition(diag.line, diag.column);
+    }, 60);
+  };
+
+  const toggleExplicitCoreScript = (key: string) => {
+    const norm = key.replace(/\\/g, '/').replace(/^\/+/, '');
+    const isAutoCore = norm.startsWith('core/') && !norm.startsWith('core/lib/');
+    if (isAutoCore) return; // core/ scripts always auto-boot
+    mutateMod((d) => {
+      const list = [...(d.coreScripts ?? [])];
+      const idx = list.indexOf(key);
+      if (idx >= 0) {
+        list.splice(idx, 1);
+      } else {
+        list.push(key);
+      }
+      d.coreScripts = list.length > 0 ? list : undefined;
+    });
+  };
+
   const openCreateFileForm = (folderPrefix = '') => {
     setCreatingFolder(false);
-    setNewKeyInput(suggestNextScriptKey(keySet, folderPrefix));
+    if (folderPrefix === 'core') {
+      let idx = 1;
+      let cand = 'core/rules';
+      while (keySet.has(cand)) {
+        idx++;
+        cand = `core/rules_${idx}`;
+      }
+      setNewKeyInput(cand);
+    } else {
+      setNewKeyInput(suggestNextScriptKey(keySet, folderPrefix));
+    }
     setCreateError('');
     setCreatingFile(true);
     setRootExpanded(true);
@@ -429,10 +706,17 @@ export const LuaScriptEditor: React.FC = () => {
       setCreateError(`脚本 "${raw}.lua" 已存在`);
       return;
     }
+    const role = classifyLuaScriptRole(raw);
+    const template =
+      role === 'core'
+        ? CORE_EXTENSION_TEMPLATE(raw)
+        : role === 'lib'
+          ? LIB_MODULE_TEMPLATE(raw)
+          : DEFAULT_NEW_SCRIPT_TEMPLATE(raw);
     mutateMod((d) => {
       d.luaScripts = {
         ...(d.luaScripts ?? {}),
-        [raw]: DEFAULT_NEW_SCRIPT_TEMPLATE(raw),
+        [raw]: template,
       };
     });
     const parentDir = getScriptDirname(raw);
@@ -538,6 +822,9 @@ export const LuaScriptEditor: React.FC = () => {
         nextScripts[k === oldKey ? nextKey : k] = v;
       }
       d.luaScripts = nextScripts;
+      if (d.coreScripts && d.coreScripts.length > 0) {
+        d.coreScripts = d.coreScripts.map((k) => (k === oldKey ? nextKey : k));
+      }
       for (const sc of d.scenes) {
         for (const npc of sc.npcs) {
           npc.eventId = rewriteRef(npc.eventId);
@@ -562,8 +849,13 @@ export const LuaScriptEditor: React.FC = () => {
 
   const handleDeleteScript = (key: string) => {
     mutateMod((d) => {
-      if (!d.luaScripts) return;
-      delete d.luaScripts[key];
+      if (d.luaScripts) {
+        delete d.luaScripts[key];
+      }
+      if (d.coreScripts) {
+        const nextCore = d.coreScripts.filter((k) => k !== key);
+        d.coreScripts = nextCore.length > 0 ? nextCore : undefined;
+      }
     });
     disposeLuaModel(mod.meta.id, key);
     setWorkspace((prev) => {
@@ -618,6 +910,20 @@ export const LuaScriptEditor: React.FC = () => {
   );
   const focusedRefs = focusedActiveKey ? (refMap[focusedActiveKey] ?? []) : [];
   const focusedCursor = cursorByPane[workspace.focusedPane];
+  const focusedRole = focusedActiveKey
+    ? classifyLuaScriptRole(focusedActiveKey, mod.coreScripts)
+    : 'event';
+  const activeSnippets = focusedRole === 'core' || focusedRole === 'lib' ? CORE_LUA_SNIPPETS : LUA_SNIPPETS;
+  const totalErrors = useMemo(
+    () => (validationReport?.diagnostics ?? []).filter((d) => d.severity === 'error').length,
+    [validationReport]
+  );
+  const totalWarnings = useMemo(
+    () => (validationReport?.diagnostics ?? []).filter((d) => d.severity === 'warning').length,
+    [validationReport]
+  );
+  const registeredHookCount = validationReport?.hooks.length ?? 0;
+  const registeredApiCount = validationReport?.customApis.length ?? 0;
 
   // Recursive VS Code Explorer Tree Node renderer
   const renderTreeNodes = (nodes: ScriptTreeNode[], depth: number): React.ReactNode =>
@@ -691,6 +997,8 @@ export const LuaScriptEditor: React.FC = () => {
       const isFocusedActive = node.scriptKey === focusedActiveKey;
       const isOpenTab = openKeySet.has(node.scriptKey);
       const refs = refMap[node.scriptKey] ?? [];
+      const role = classifyLuaScriptRole(node.scriptKey, mod.coreScripts);
+      const fileDiags = diagSummaryByKey.get(node.scriptKey);
       return (
         <div
           key={node.id}
@@ -705,7 +1013,7 @@ export const LuaScriptEditor: React.FC = () => {
               handleOpenFile(node.scriptKey);
             }
           }}
-          title={`${node.path}（点击在新标签页打开，双击或点右侧图标向右分屏）`}
+          title={`${node.path}${role === 'core' ? ' [核心扩展·启动自动加载]' : role === 'lib' ? ' [公共模块·require]' : ''}（点击打开，双击分屏）`}
           style={{ paddingLeft: `${padLeft + 14}px` }}
           className={`group flex h-[25px] cursor-pointer items-center justify-between pr-2 text-[12px] select-none transition-colors ${
             isFocusedActive
@@ -714,16 +1022,32 @@ export const LuaScriptEditor: React.FC = () => {
           }`}
         >
           <div className="flex min-w-0 items-center gap-1.5">
-            <FileCode2
-              className={`h-3.5 w-3.5 shrink-0 ${
-                isFocusedActive
-                  ? 'text-amber-300'
-                  : isOpenTab
-                    ? 'text-sky-400'
-                    : 'text-sky-400/65'
+            {role === 'core' ? (
+              <Zap className="h-3.5 w-3.5 shrink-0 text-fuchsia-400" />
+            ) : role === 'lib' ? (
+              <Package className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+            ) : (
+              <FileCode2
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  isFocusedActive
+                    ? 'text-amber-300'
+                    : isOpenTab
+                      ? 'text-sky-400'
+                      : 'text-sky-400/65'
+                }`}
+              />
+            )}
+            <span
+              className={`truncate font-mono text-[12px] ${
+                fileDiags && fileDiags.errors > 0
+                  ? 'text-rose-300'
+                  : fileDiags && fileDiags.warnings > 0
+                    ? 'text-amber-200'
+                    : ''
               }`}
-            />
-            <span className="truncate font-mono text-[12px]">{node.name}</span>
+            >
+              {node.name}
+            </span>
             {isOpenTab && !isFocusedActive && (
               <span
                 title="已在编辑器标签页中打开"
@@ -733,7 +1057,28 @@ export const LuaScriptEditor: React.FC = () => {
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
-            {refs.length > 0 && (
+            {fileDiags && fileDiags.errors > 0 && (
+              <span
+                title={`${fileDiags.errors} 个错误`}
+                className="rounded bg-rose-950/90 px-1 text-[10px] font-semibold text-rose-300 group-hover:hidden"
+              >
+                {fileDiags.errors}错
+              </span>
+            )}
+            {(!fileDiags || fileDiags.errors === 0) && fileDiags && fileDiags.warnings > 0 && (
+              <span
+                title={`${fileDiags.warnings} 个警告`}
+                className="rounded bg-amber-950/90 px-1 text-[10px] text-amber-300 group-hover:hidden"
+              >
+                {fileDiags.warnings}警
+              </span>
+            )}
+            {role === 'core' && (!fileDiags || fileDiags.errors === 0) && (
+              <span className="rounded bg-fuchsia-950/80 px-1 text-[10px] text-fuchsia-300 group-hover:hidden">
+                核心
+              </span>
+            )}
+            {refs.length > 0 && role === 'event' && (
               <span
                 title={refs.map((r) => `${r.sceneName}: ${r.label}`).join('\n')}
                 className="rounded bg-emerald-950/80 px-1 text-[10px] text-emerald-300/90 group-hover:hidden"
@@ -784,9 +1129,18 @@ export const LuaScriptEditor: React.FC = () => {
         <div className="flex items-center gap-0.5">
           <button
             type="button"
+            data-testid="explorer-new-core"
+            onClick={() => openCreateFileForm('core')}
+            title="新建核心扩展 / 自定义 Lua API 脚本 (scripts/core/)"
+            className="flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-fuchsia-300 hover:bg-fuchsia-950/70 hover:text-fuchsia-200"
+          >
+            <Zap className="h-3 w-3" /> 核心扩展
+          </button>
+          <button
+            type="button"
             data-testid="explorer-new-file"
             onClick={() => openCreateFileForm('')}
-            title="新建 Lua 脚本文件"
+            title="新建 Lua 剧情脚本文件"
             className="rounded p-1 text-stone-400 hover:bg-stone-800 hover:text-amber-300"
           >
             <FilePlus2 className="h-3.5 w-3.5" />
@@ -1084,7 +1438,9 @@ export const LuaScriptEditor: React.FC = () => {
               const isTabActive = k === activeKey;
               const base = getScriptBasename(k);
               const dir = getScriptDirname(k);
-              return (
+                const tabRole = classifyLuaScriptRole(k, mod.coreScripts);
+                const tabDiags = diagSummaryByKey.get(k);
+                return (
                 <div
                   key={`${paneId}-tab-${k}`}
                   role="tab"
@@ -1097,7 +1453,7 @@ export const LuaScriptEditor: React.FC = () => {
                       handleCloseTab(paneId, k);
                     }
                   }}
-                  title={`scripts/${k}.lua（绑定: lua:${k} · 中键关闭）`}
+                  title={`scripts/${k}.lua（${tabRole === 'core' ? '核心扩展·启动自动加载' : `绑定: lua:${k}`} · 中键关闭）`}
                   className={`group flex h-8 shrink-0 cursor-pointer items-center gap-1.5 border-r border-b border-stone-800/80 px-2.5 text-xs select-none transition-colors ${
                     isTabActive
                       ? `border-t-2 border-b-[#1e1e1e] ${
@@ -1106,12 +1462,33 @@ export const LuaScriptEditor: React.FC = () => {
                       : 'border-t-2 border-t-transparent bg-[#2d2d2d]/65 text-stone-400 hover:bg-[#2a2d2e] hover:text-stone-200'
                   }`}
                 >
-                  <FileCode2
-                    className={`h-3.5 w-3.5 shrink-0 ${
-                      isTabActive ? 'text-amber-300' : 'text-sky-400/75'
+                  {tabRole === 'core' ? (
+                    <Zap className="h-3.5 w-3.5 shrink-0 text-fuchsia-400" />
+                  ) : tabRole === 'lib' ? (
+                    <Package className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+                  ) : (
+                    <FileCode2
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        isTabActive ? 'text-amber-300' : 'text-sky-400/75'
+                      }`}
+                    />
+                  )}
+                  <span
+                    className={`max-w-[160px] truncate font-mono text-[12px] ${
+                      tabDiags && tabDiags.errors > 0
+                        ? 'text-rose-300'
+                        : tabDiags && tabDiags.warnings > 0
+                          ? 'text-amber-200'
+                          : ''
                     }`}
-                  />
-                  <span className="max-w-[160px] truncate font-mono text-[12px]">{base}</span>
+                  >
+                    {base}
+                  </span>
+                  {tabDiags && tabDiags.errors > 0 && (
+                    <span className="rounded-full bg-rose-600/80 px-1 text-[9px] font-bold text-white">
+                      {tabDiags.errors}
+                    </span>
+                  )}
                   {(duplicateBasenames.has(base) || dir) && dir && (
                     <span className="max-w-[90px] truncate text-[10px] text-stone-500">{dir}</span>
                   )}
@@ -1271,6 +1648,34 @@ export const LuaScriptEditor: React.FC = () => {
                         </>
                       )}
                     </button>
+                    {(() => {
+                      const norm = activeKey.replace(/\\/g, '/').replace(/^\/+/, '');
+                      const isAutoCore = norm.startsWith('core/') && !norm.startsWith('core/lib/');
+                      const isCore = bootCoreKeySet.has(activeKey);
+                      return (
+                        <button
+                          type="button"
+                          data-testid="toggle-core-script-btn"
+                          disabled={isAutoCore}
+                          onClick={() => toggleExplicitCoreScript(activeKey)}
+                          title={
+                            isAutoCore
+                              ? 'scripts/core/ 目录下的脚本在 MOD 启动时自动加载'
+                              : isCore
+                                ? '已加入 mod.coreScripts（点击取消启动自动加载）'
+                                : '加入 mod.coreScripts，使本脚本作为核心扩展在 MOD 启动时自动加载'
+                          }
+                          className={`flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] transition ${
+                            isCore
+                              ? 'border-fuchsia-500/60 bg-fuchsia-950/70 text-fuchsia-200'
+                              : 'border-stone-800 bg-stone-900/90 text-stone-400 hover:border-fuchsia-500/50 hover:text-fuchsia-300'
+                          } ${isAutoCore ? 'cursor-default' : ''}`}
+                        >
+                          <Zap className="h-2.5 w-2.5" />
+                          {isAutoCore ? '核心扩展(自动启动)' : isCore ? '核心启动:开' : '设为核心启动'}
+                        </button>
+                      );
+                    })()}
                   </>
                 )}
               </div>
@@ -1313,6 +1718,7 @@ export const LuaScriptEditor: React.FC = () => {
               namespace={mod.meta.id}
               scriptKey={activeKey}
               value={code}
+              diagnostics={diagSummaryByKey.get(activeKey)?.items}
               minimap={showMinimap}
               wordWrap={wordWrap}
               onFocus={() => {
@@ -1401,19 +1807,247 @@ export const LuaScriptEditor: React.FC = () => {
         )}
       </div>
 
+      {/* Collapsible VS Code Bottom Drawer: Problems | Registered Extensions | Sandbox Output */}
+      {drawerOpen && (
+        <div
+          data-testid="lua-diagnostics-drawer"
+          className="flex h-48 shrink-0 flex-col border-t border-stone-700/90 bg-[#181818] text-xs text-stone-200"
+        >
+          <div className="flex items-center justify-between border-b border-stone-800 bg-[#1f1f1f] px-3 py-1">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                data-testid="drawer-tab-problems"
+                onClick={() => setDrawerTab('problems')}
+                className={`flex items-center gap-1 border-b-2 pb-0.5 text-[11px] font-medium transition ${
+                  drawerTab === 'problems'
+                    ? 'border-amber-400 text-stone-100'
+                    : 'border-transparent text-stone-400 hover:text-stone-200'
+                }`}
+              >
+                <AlertCircle className="h-3 w-3 text-rose-400" />
+                问题 ({validationReport?.diagnostics.length ?? 0})
+              </button>
+              <button
+                type="button"
+                data-testid="drawer-tab-extensions"
+                onClick={() => setDrawerTab('extensions')}
+                className={`flex items-center gap-1 border-b-2 pb-0.5 text-[11px] font-medium transition ${
+                  drawerTab === 'extensions'
+                    ? 'border-fuchsia-400 text-stone-100'
+                    : 'border-transparent text-stone-400 hover:text-stone-200'
+                }`}
+              >
+                <Blocks className="h-3 w-3 text-fuchsia-400" />
+                已注册扩展 ({registeredHookCount} Hook · {registeredApiCount} API)
+              </button>
+              <button
+                type="button"
+                data-testid="drawer-tab-output"
+                onClick={() => setDrawerTab('output')}
+                className={`flex items-center gap-1 border-b-2 pb-0.5 text-[11px] font-medium transition ${
+                  drawerTab === 'output'
+                    ? 'border-sky-400 text-stone-100'
+                    : 'border-transparent text-stone-400 hover:text-stone-200'
+                }`}
+              >
+                <Terminal className="h-3 w-3 text-sky-400" />
+                沙盒日志 ({validationReport?.logs.length ?? 0})
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void runValidation(false)}
+                disabled={validating}
+                className="flex items-center gap-1 rounded border border-stone-700 bg-stone-900 px-2 py-0.5 text-[10px] text-emerald-300 hover:border-emerald-500/60 disabled:opacity-50"
+              >
+                <Play className="h-2.5 w-2.5" /> {validating ? '校验中…' : '重新校验'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(false)}
+                title="收起面板"
+                className="rounded p-0.5 text-stone-400 hover:bg-stone-800 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto px-3 py-1.5 font-mono text-[11px]">
+            {drawerTab === 'problems' &&
+              (!validationReport || validationReport.diagnostics.length === 0 ? (
+                <div className="flex h-full items-center justify-center gap-1.5 font-sans text-emerald-400">
+                  <CheckCircle2 className="h-4 w-4" />
+                  所有 Lua 5.4 脚本语法、Hook 名称、沙盒安全与核心扩展试运行均已通过校验！
+                </div>
+              ) : (
+                <div className="space-y-0.5">
+                  {validationReport.diagnostics.map((d, idx) => (
+                    <button
+                      key={`${d.scriptKey}_${d.line}_${d.code}_${idx}`}
+                      type="button"
+                      onClick={() => jumpToDiagnostic(d)}
+                      className="flex w-full items-start gap-2 rounded px-2 py-1 text-left hover:bg-[#2a2d2e]"
+                    >
+                      {d.severity === 'error' ? (
+                        <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                      ) : (
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                      )}
+                      <span className="min-w-0 flex-1 font-sans text-stone-200">{d.message}</span>
+                      <span className="shrink-0 text-[10px] text-stone-500">[{d.code}]</span>
+                      <span className="shrink-0 text-sky-300">
+                        scripts/{d.scriptKey}.lua:{d.line}:{d.column}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ))}
+
+            {drawerTab === 'extensions' && (
+              <div className="grid grid-cols-1 gap-3 font-sans md:grid-cols-3">
+                <div>
+                  <div className="mb-1 text-[11px] font-bold text-fuchsia-300">
+                    已注册核心 Hooks ({validationReport?.hooks.length ?? 0})
+                  </div>
+                  {(validationReport?.hooks ?? []).length === 0 ? (
+                    <div className="text-stone-500">暂无核心 Hook（在 scripts/core/ 中调用 jyx3.hook）</div>
+                  ) : (
+                    <div className="space-y-1">
+                      {validationReport?.hooks.map((h) => (
+                        <div
+                          key={`${h.hookName}_${h.id}`}
+                          className="flex items-center justify-between rounded bg-stone-900/90 px-2 py-1"
+                        >
+                          <span className="font-mono text-amber-200">{h.hookName}</span>
+                          <span className="text-[10px] text-stone-500">
+                            p={h.priority} {h.scriptKey ? `· ${h.scriptKey}.lua` : ''}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <div className="mb-1 text-[11px] font-bold text-sky-300">
+                    自定义全局 Lua APIs ({validationReport?.customApis.length ?? 0})
+                  </div>
+                  {(validationReport?.customApis ?? []).length === 0 ? (
+                    <div className="text-stone-500">暂无自定义 API（调用 jyx3.api.register）</div>
+                  ) : (
+                    <div className="space-y-1">
+                      {validationReport?.customApis.map((api) => (
+                        <div
+                          key={api.name}
+                          className="flex items-center justify-between gap-2 rounded bg-stone-900/90 px-2 py-1"
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate font-mono text-emerald-300">
+                              {api.signature || `${api.name}()`}
+                            </div>
+                            {api.detail && (
+                              <div className="truncate text-[10px] text-stone-400">{api.detail}</div>
+                            )}
+                          </div>
+                          {focusedActiveKey && (
+                            <button
+                              type="button"
+                              title="插入调用到当前光标位置"
+                              onClick={() =>
+                                getFocusedEditorHandle()?.insertSnippet(`${api.name}()\n`)
+                              }
+                              className="shrink-0 rounded border border-stone-700 px-1.5 py-0.5 text-[10px] text-sky-300 hover:border-sky-500"
+                            >
+                              插入
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <div className="mb-1 text-[11px] font-bold text-amber-300">
+                    启动加载脚本 ({validationReport?.bootScriptKeys.length ?? 0}) & 控制台指令 ({validationReport?.consoleCommands.length ?? 0})
+                  </div>
+                  <div className="space-y-1">
+                    {(validationReport?.bootScriptKeys ?? []).map((k, idx) => (
+                      <div key={k} className="rounded bg-stone-900/90 px-2 py-0.5 font-mono text-fuchsia-200">
+                        {idx + 1}. scripts/{k}.lua
+                      </div>
+                    ))}
+                    {(validationReport?.consoleCommands ?? []).map((cmd) => (
+                      <div key={cmd.name} className="rounded bg-stone-900/90 px-2 py-0.5 text-amber-200">
+                        <code>/{cmd.name}</code>{' '}
+                        <span className="text-[10px] text-stone-400">{cmd.description || cmd.usage}</span>
+                      </div>
+                    ))}
+                    {(validationReport?.bootScriptKeys.length ?? 0) === 0 &&
+                      (validationReport?.consoleCommands.length ?? 0) === 0 && (
+                        <div className="text-stone-500">点击左侧「⚡核心扩展」快速创建</div>
+                      )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {drawerTab === 'output' &&
+              (!validationReport || validationReport.logs.length === 0 ? (
+                <div className="flex h-full items-center justify-center font-sans text-stone-500">
+                  沙盒试运行无日志输出（可在核心脚本中调用 jyx3.log(...) 调试）
+                </div>
+              ) : (
+                <div className="space-y-0.5">
+                  {validationReport.logs.map((entry, idx) => (
+                    <div
+                      key={`${entry.timestamp}_${idx}`}
+                      className={
+                        entry.level === 'error'
+                          ? 'text-rose-300'
+                          : entry.level === 'warn'
+                            ? 'text-amber-300'
+                            : 'text-stone-300'
+                      }
+                    >
+                      [{entry.level.toUpperCase()}] {entry.scriptKey ? `[${entry.scriptKey}] ` : ''}
+                      {entry.message}
+                    </div>
+                  ))}
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
+
       {/* Slim Snippet & VS Code Quick Tools Bar (sits cleanly below code, keeping file tabs at the very top) */}
       <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-stone-800 bg-[#202020] px-3 py-1">
         <div className="flex flex-wrap items-center gap-1">
           <span className="flex items-center gap-1 text-[11px] text-stone-500">
-            <Sparkles className="h-3 w-3 text-amber-400/80" /> 插入模板:
+            {focusedRole === 'core' || focusedRole === 'lib' ? (
+              <>
+                <Zap className="h-3 w-3 text-fuchsia-400" /> 核心扩展模板:
+              </>
+            ) : (
+              <>
+                <Sparkles className="h-3 w-3 text-amber-400/80" /> 插入模板:
+              </>
+            )}
           </span>
-          {LUA_SNIPPETS.map((snip) => (
+          {activeSnippets.map((snip) => (
             <button
               key={snip.id}
               type="button"
               disabled={!focusedActiveKey}
               onClick={() => getFocusedEditorHandle()?.insertSnippet(snip.code)}
-              className="rounded border border-stone-800 bg-stone-950/80 px-2 py-0.5 text-[11px] text-stone-300 transition hover:border-amber-500/50 hover:bg-amber-500/10 hover:text-amber-200 disabled:opacity-40"
+              className={`rounded border border-stone-800 bg-stone-950/80 px-2 py-0.5 text-[11px] text-stone-300 transition disabled:opacity-40 ${
+                focusedRole === 'core' || focusedRole === 'lib'
+                  ? 'hover:border-fuchsia-500/60 hover:bg-fuchsia-500/10 hover:text-fuchsia-200'
+                  : 'hover:border-amber-500/50 hover:bg-amber-500/10 hover:text-amber-200'
+              }`}
             >
               + {snip.label}
             </button>
@@ -1421,6 +2055,16 @@ export const LuaScriptEditor: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="validate-lua-workspace-btn"
+            onClick={() => void runValidation(true)}
+            disabled={validating}
+            title="使用 Lua 5.4 编译全部脚本并在沙盒中试运行核心扩展，校验 Hook 与自定义 API"
+            className="flex items-center gap-1 rounded border border-emerald-600/60 bg-emerald-950/60 px-2 py-0.5 text-[11px] font-medium text-emerald-200 transition hover:bg-emerald-900/70 disabled:opacity-50"
+          >
+            <Play className="h-3 w-3" /> {validating ? '校验中…' : '校验 & 试运行'}
+          </button>
           <button
             type="button"
             disabled={!focusedActiveKey}
@@ -1468,7 +2112,41 @@ export const LuaScriptEditor: React.FC = () => {
 
       {/* Bottom VS Code Status Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-800 bg-[#181818] px-3 py-1 text-[11px] text-stone-400">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="status-problems-toggle"
+            onClick={() => setDrawerOpen((v) => !v)}
+            title="展开/收起问题与扩展面板"
+            className={`flex items-center gap-1.5 rounded px-1.5 py-0.5 font-medium transition ${
+              totalErrors > 0
+                ? 'bg-rose-950/80 text-rose-300 hover:bg-rose-900/80'
+                : totalWarnings > 0
+                  ? 'bg-amber-950/80 text-amber-300 hover:bg-amber-900/80'
+                  : 'bg-emerald-950/60 text-emerald-300 hover:bg-emerald-900/60'
+            }`}
+          >
+            {totalErrors > 0 ? (
+              <AlertCircle className="h-3 w-3" />
+            ) : totalWarnings > 0 ? (
+              <AlertTriangle className="h-3 w-3" />
+            ) : (
+              <CheckCircle2 className="h-3 w-3" />
+            )}
+            <span>
+              {validating
+                ? '校验中…'
+                : totalErrors > 0 || totalWarnings > 0
+                  ? `${totalErrors} 错 · ${totalWarnings} 警`
+                  : '校验通过'}
+            </span>
+            {(registeredHookCount > 0 || registeredApiCount > 0) && (
+              <span className="text-[10px] text-fuchsia-300">
+                · {registeredHookCount}H / {registeredApiCount}API
+              </span>
+            )}
+          </button>
+
           <span className="flex items-center gap-1 text-stone-500">
             <Link2 className="h-3 w-3" /> 引用:
           </span>

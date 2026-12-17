@@ -8,6 +8,10 @@ import {
   getPortraitUrl,
   resolveImageAssetUrl,
 } from '../../assets/jyx2Assets';
+import {
+  toLuaArray,
+  type VersionBannerExtension,
+} from '../../core/extensions/coreHookTypes';
 import { validateMod } from '../../core/mod/validateMod';
 import { filterSavesForMod, formatSaveSlotTitle } from '../../core/save/saveIsolation';
 import { rollProtagonistStats } from '../../core/rpg/roleLogic';
@@ -23,6 +27,7 @@ import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { LocalProjectModal } from '../store/LocalProjectModal';
 import { DeleteLocalConfirmModal } from '../common/DeleteLocalConfirmModal';
+import { CustomModPanelModal } from './CustomModPanelModal';
 
 type MenuSubView = 'home' | 'name' | 'stats' | 'load' | 'mods' | 'settings' | 'info';
 
@@ -37,6 +42,7 @@ export const TitleScreen: React.FC = () => {
     audioMuted,
     graphicsQuality,
     viewportMode,
+    modExtensionRuntime,
     selectBuiltinMod,
     setActiveMod,
     saveCustomMod,
@@ -50,6 +56,7 @@ export const TitleScreen: React.FC = () => {
     setViewportMode,
     pushToast,
     initPersistence,
+    invokeCustomLuaApi,
   } = useGameStore();
 
   const loadProjectIntoEditor = useEditorStore((s) => s.loadProjectIntoEditor);
@@ -75,14 +82,16 @@ export const TitleScreen: React.FC = () => {
     activeMod.jyx2Meta?.defaultRoleName ?? protDef.name
   );
   const [rolledRole, setRolledRole] = useState<RoleInstance>(() =>
-    rollProtagonistStats(protDef, protDef.name, Math.random, useJyx2Roller)
+    rollProtagonistStats(protDef, protDef.name, Math.random, useJyx2Roller, modExtensionRuntime)
   );
 
   useEffect(() => {
     const defName = activeMod.jyx2Meta?.defaultRoleName ?? protDef.name;
     setCustomName(defName);
-    setRolledRole(rollProtagonistStats(protDef, defName, Math.random, useJyx2Roller));
-  }, [protDef, activeMod.jyx2Meta?.defaultRoleName, useJyx2Roller]);
+    setRolledRole(
+      rollProtagonistStats(protDef, defName, Math.random, useJyx2Roller, modExtensionRuntime)
+    );
+  }, [protDef, activeMod.jyx2Meta?.defaultRoleName, useJyx2Roller, modExtensionRuntime]);
 
   useEffect(() => {
     audioEngine.setMusicPrefix(resolveModMusicPrefix(activeMod));
@@ -97,7 +106,9 @@ export const TitleScreen: React.FC = () => {
   const handleReroll = () => {
     wakeAudio();
     audioEngine.playSfx('click');
-    setRolledRole(rollProtagonistStats(protDef, customName, Math.random, useJyx2Roller));
+    setRolledRole(
+      rollProtagonistStats(protDef, customName, Math.random, useJyx2Roller, modExtensionRuntime)
+    );
   };
 
   const handleStartGame = () => {
@@ -200,6 +211,17 @@ export const TitleScreen: React.FC = () => {
     ? resolvedBgUrl || resolveImageAssetUrl(activeMod.jyx2Meta?.titleBgUrl)
     : undefined;
 
+  const versionBanner: VersionBannerExtension | null = modExtensionRuntime?.hasHook('ui.getVersionBanner')
+    ? (modExtensionRuntime.invokeHookSync(
+        'ui.getVersionBanner',
+        { mod: activeMod.meta },
+        () => null
+      ) as VersionBannerExtension | null)
+    : null;
+  const extraTitleButtons = versionBanner?.extraButtons
+    ? toLuaArray<{ id: string; label: string; actionApi: string }>(versionBanner.extraButtons)
+    : [];
+
   return (
     <div
       onClick={wakeAudio}
@@ -259,6 +281,11 @@ export const TitleScreen: React.FC = () => {
             更新日志
           </button>
         </div>
+        {versionBanner?.text && (
+          <div className="jyx2-frame-sm jyx2-font px-3 py-1 text-sm text-[#FFDB00]">
+            {versionBanner.text}
+          </div>
+        )}
       </header>
 
       {/* Center Stage matching GameMainMenu.prefab */}
@@ -303,6 +330,13 @@ export const TitleScreen: React.FC = () => {
                     setSubView('name');
                   },
                 },
+                ...extraTitleButtons.map((btn) => ({
+                  label: btn.label,
+                  onClick: () => {
+                    wakeAudio();
+                    void invokeCustomLuaApi(btn.actionApi, []);
+                  },
+                })),
                 {
                   label: '载入游戏',
                   onClick: () => {
@@ -359,7 +393,7 @@ export const TitleScreen: React.FC = () => {
                     const name = customName.trim() || protDef.name;
                     setCustomName(name);
                     setRolledRole(
-                      rollProtagonistStats(protDef, name, Math.random, useJyx2Roller)
+                      rollProtagonistStats(protDef, name, Math.random, useJyx2Roller, modExtensionRuntime)
                     );
                     setSubView('stats');
                   }
@@ -778,6 +812,7 @@ export const TitleScreen: React.FC = () => {
           }}
         />
       )}
+      <CustomModPanelModal />
     </div>
   );
 };

@@ -10,6 +10,11 @@ import {
   getSkillParamsForLevel,
   type GridCoord,
 } from '../../core/battle/battleEngine';
+import {
+  toLuaArray,
+  type MainHudExtraButton,
+  type MainHudExtraData,
+} from '../../core/extensions/coreHookTypes';
 import { expNeededForLevel } from '../../core/rpg/roleLogic';
 import {
   SceneRenderer,
@@ -19,6 +24,7 @@ import { setActiveModAssetContext } from '../../platform/localWorkspace';
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { BattleHUD } from './BattleHUD';
+import { CustomModPanelModal } from './CustomModPanelModal';
 import {
   BagModal,
   BattleSelectRoleModal,
@@ -79,8 +85,10 @@ export const GamePlayView: React.FC = () => {
     screenVignette,
     screenRedFlash,
     returnToEditorAfterTest,
+    modExtensionRuntime,
     toasts,
     pushToast,
+    invokeCustomLuaApi,
     updatePlayerPos,
     setWorldBoatState,
     ackCutsceneCommands,
@@ -659,7 +667,7 @@ export const GamePlayView: React.FC = () => {
       if (battleUi.mode === 'move' && !active.hasMoved) {
         reachable = [
           { col: active.col, row: active.row },
-          ...getReachableCells(battle, active.unitId, activeMod),
+          ...getReachableCells(battle, active.unitId, activeMod, modExtensionRuntime),
         ];
       } else if (battleUi.mode === 'skill' && battleUi.selectedSkillId) {
         const skill = activeMod.skills.find((s) => s.id === battleUi.selectedSkillId);
@@ -677,7 +685,8 @@ export const GamePlayView: React.FC = () => {
               hoverCell,
               skill,
               battle.grid,
-              lv
+              lv,
+              modExtensionRuntime
             );
           } else if (skill.coverType === 'CROSS' && params.castRange === 0) {
             affected = getAffectedCells(
@@ -685,7 +694,8 @@ export const GamePlayView: React.FC = () => {
               { col: active.col, row: active.row },
               skill,
               battle.grid,
-              lv
+              lv,
+              modExtensionRuntime
             );
           }
         }
@@ -700,7 +710,8 @@ export const GamePlayView: React.FC = () => {
           active.unitId,
           battleUi.mode,
           battleUi.selectedItemId,
-          activeMod
+          activeMod,
+          modExtensionRuntime
         );
         if (hoverCell && castable.some((c) => c.col === hoverCell.col && c.row === hoverCell.row)) {
           affected = [hoverCell];
@@ -718,7 +729,7 @@ export const GamePlayView: React.FC = () => {
         effectiveShadowOnly
       );
     }
-  }, [battle, activeBattleDef, battleUi, autoBattle, hoverCell, activeMod]);
+  }, [battle, activeBattleDef, battleUi, autoBattle, hoverCell, activeMod, modExtensionRuntime]);
 
   useEffect(() => {
     const renderer = rendererRef.current;
@@ -874,7 +885,17 @@ export const GamePlayView: React.FC = () => {
 
   if (!runtime || !currentScene) return null;
   const lead = runtime.party[0];
-  const expNeed = lead ? expNeededForLevel(lead.level) : 100;
+  const expNeed = lead ? expNeededForLevel(lead.level, lead, modExtensionRuntime) : 100;
+  const mainHudExtra: MainHudExtraData | null = modExtensionRuntime?.hasHook('ui.getMainHudExtra')
+    ? (modExtensionRuntime.invokeHookSync(
+        'ui.getMainHudExtra',
+        { runtime, scene: currentScene },
+        () => null
+      ) as MainHudExtraData | null)
+    : null;
+  const extraQuickBtns = mainHudExtra?.quickButtons
+    ? toLuaArray<MainHudExtraButton>(mainHudExtra.quickButtons)
+    : [];
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-black select-none">
@@ -1016,11 +1037,33 @@ export const GamePlayView: React.FC = () => {
                     ? `${lead.name}居`
                     : currentScene.name}
                 </span>
+                {mainHudExtra?.difficultyBadge && (
+                  <span className="rounded border border-amber-400/50 bg-amber-950/75 px-2 py-0.5 text-sm text-[#FFDB00]">
+                    {mainHudExtra.difficultyBadge}
+                  </span>
+                )}
+                {mainHudExtra?.statusText && (
+                  <span className="text-base text-amber-200">{mainHudExtra.statusText}</span>
+                )}
               </div>
             )}
 
-            {/* Image-right: 侠客 / 背包 / 系统 ONLY */}
+            {/* Image-right: 侠客 / 背包 / 系统 (+ MOD custom quick buttons) */}
             <div className="pointer-events-auto flex items-start">
+              {extraQuickBtns.map((btn) => (
+                <button
+                  key={btn.id}
+                  onClick={() => {
+                    if (!dialogue && !isEventBlockingInput) {
+                      void invokeCustomLuaApi(btn.actionApi, []);
+                    }
+                  }}
+                  className="jyx2-btn mr-2 px-3 py-1 text-base"
+                  style={{ color: '#FFDB00' }}
+                >
+                  {btn.label}
+                </button>
+              ))}
               {returnToEditorAfterTest && (
                 <button
                   onClick={returnToEditor}
@@ -1221,6 +1264,7 @@ export const GamePlayView: React.FC = () => {
       {/* Modals */}
       <DialogueModal />
       <ShopModal />
+      <CustomModPanelModal />
       <EndingModal />
       <GameOverModal />
       <BattleSelectRoleModal />

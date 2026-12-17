@@ -6,10 +6,12 @@ import {
   useState,
 } from 'react';
 import type * as MonacoNS from 'monaco-editor';
+import type { ModExtensionDiagnostic } from '../../core/extensions/coreHookTypes';
 
 export interface LuaCodeEditorHandle {
   insertSnippet: (snippet: string) => void;
   focus: () => void;
+  revealPosition: (line: number, column?: number) => void;
   openSearch: () => void;
   openCommandPalette: () => void;
   undo: () => boolean;
@@ -23,6 +25,7 @@ interface LuaCodeEditorProps {
   scriptKey?: string;
   value: string;
   onChange: (next: string) => void;
+  diagnostics?: ModExtensionDiagnostic[];
   placeholder?: string;
   readOnly?: boolean;
   minimap?: boolean;
@@ -101,6 +104,7 @@ export const LuaCodeEditor = forwardRef<LuaCodeEditorHandle, LuaCodeEditorProps>
       scriptKey = 'default',
       value,
       onChange,
+      diagnostics,
       placeholder,
       readOnly = false,
       minimap = true,
@@ -182,7 +186,7 @@ export const LuaCodeEditor = forwardRef<LuaCodeEditorHandle, LuaCodeEditorProps>
           bracketPairColorization: { enabled: true },
           guides: { indentation: true, bracketPairs: true },
           stickyScroll: { enabled: true },
-          quickSuggestions: { other: true, comments: false, strings: false },
+          quickSuggestions: { other: true, comments: false, strings: true },
           suggestOnTriggerCharacters: true,
           parameterHints: { enabled: true },
           hover: { enabled: 'on', delay: 220 },
@@ -296,6 +300,41 @@ export const LuaCodeEditor = forwardRef<LuaCodeEditorHandle, LuaCodeEditorProps>
       }
     }, [value]);
 
+    // Sync validation diagnostics into Monaco squiggly markers
+    useEffect(() => {
+      const editor = editorRef.current;
+      const monaco = monacoRef.current;
+      const model = editor?.getModel();
+      if (!editor || !monaco || !model || model.isDisposed()) return;
+      const lineCount = Math.max(1, model.getLineCount());
+      const markers: MonacoNS.editor.IMarkerData[] = (diagnostics ?? []).map((d) => {
+        const startLine = Math.max(1, Math.min(lineCount, d.line || 1));
+        const maxCol = Math.max(1, model.getLineMaxColumn(startLine));
+        const startCol = Math.max(1, Math.min(maxCol, d.column || 1));
+        const endLine = d.endLine ? Math.max(startLine, Math.min(lineCount, d.endLine)) : startLine;
+        const endMaxCol = Math.max(1, model.getLineMaxColumn(endLine));
+        const endCol = d.endColumn
+          ? Math.max(startCol + 1, Math.min(endMaxCol, d.endColumn))
+          : Math.max(startCol + 1, endMaxCol);
+        return {
+          startLineNumber: startLine,
+          startColumn: startCol,
+          endLineNumber: endLine,
+          endColumn: endCol,
+          message: d.message,
+          code: d.code,
+          source: d.source,
+          severity:
+            d.severity === 'error'
+              ? monaco.MarkerSeverity.Error
+              : d.severity === 'warning'
+                ? monaco.MarkerSeverity.Warning
+                : monaco.MarkerSeverity.Info,
+        };
+      });
+      monaco.editor.setModelMarkers(model, 'jyx3-lua-validator', markers);
+    }, [diagnostics, targetModelId, loading]);
+
     // Sync runtime editor options (readOnly, minimap, wordWrap)
     useEffect(() => {
       const editor = editorRef.current;
@@ -312,6 +351,16 @@ export const LuaCodeEditor = forwardRef<LuaCodeEditorHandle, LuaCodeEditorProps>
       () => ({
         focus: () => {
           editorRef.current?.focus();
+        },
+        revealPosition: (line: number, column = 1) => {
+          const ed = editorRef.current;
+          const model = ed?.getModel();
+          if (!ed || !model || model.isDisposed()) return;
+          const safeLine = Math.max(1, Math.min(model.getLineCount(), line));
+          const safeCol = Math.max(1, Math.min(model.getLineMaxColumn(safeLine), column));
+          ed.revealPositionInCenter({ lineNumber: safeLine, column: safeCol });
+          ed.setPosition({ lineNumber: safeLine, column: safeCol });
+          ed.focus();
         },
         openSearch: () => {
           const ed = editorRef.current;
