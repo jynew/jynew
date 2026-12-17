@@ -1,8 +1,8 @@
 [English](./README.md) · [简体中文](./README.zh-CN.md) · [繁體中文](./README.zh-TW.md) · **日本語** · [한국어](./README.ko.md)
 
-# JYX3 · 次世代 Web / Three.js 3D武侠RPGエンジン＆侠啓STUDIO
+# 『群侠伝、起動！』 · Web / Three.js 3D武侠RPGエンジン＆XiaStart STUDIO
 
-**JYX3** は `jynew` プロジェクトの**唯一のアクティブワークスペース**であり、**Three.js + React 19 + TypeScript 5 + Tauri v2 (Rust)** で構築された次世代 Webファースト 3D武侠戦棋 RPG エンジン兼 WYSIWYG MOD 制作スタジオです。凍結アーカイブ済みの `jyx2` の全体験をブラウザおよび軽量ネイティブクライアントで 1:1 再現します。
+**`jyx3/`** は `jynew` プロジェクトの**唯一のアクティブワークスペース**であり、**Three.js + React 19 + TypeScript 5 + Tauri v2 (Rust)** で構築された Webファースト 3D武侠戦棋 RPG エンジン兼 WYSIWYG MOD 制作スタジオです。凍結アーカイブ済みの `jyx2` の全体験をブラウザおよび軽量ネイティブクライアントで 1:1 再現します。
 
 ## 主な特徴
 
@@ -13,7 +13,7 @@
 - **フル多言語（i18n）アーキテクチャ**
   - 外部依存ゼロの純コア多言語エンジン（`src/core/i18n/`）で **簡体字中国語・繁体字中国語・English・日本語・韓国語** を完全対応。
   - OS / ブラウザ / Tauri ローカル言語の自動検出初期化、ロケール別コード分割、リロードなしの即時切替、MODごとの `locales/` と `sdk.i18n` を提供。
-- **MODストア＆ドッキング式 WYSIWYG ワークベンチ（侠啓STUDIO）**
+- **MODストア＆ドッキング式 WYSIWYG ワークベンチ（XiaStart STUDIO）**
   - 内蔵・リモート・Steamワークショップ・ローカル複数ファイルプロジェクトに対応。全モジュール Undo/Redo、Zod リアルタイム検証、ワンクリック **▶ テストプレイ** を実現。
 
 ## クイックスタート
@@ -45,7 +45,7 @@ pnpm run optimize:dist       # Plan-A Web 圧縮（Meshopt + WebP + FFmpeg）
 | 分類 | コンポーネント | ライセンス | 用途 |
 | :--- | :--- | :--- | :--- |
 | ランタイム/3D | **[Three.js](https://threejs.org/)** (`three`) | MIT | 3Dシーン描画、シェーダー、ボーンアニメ、VFX＆ギズモ |
-| ランタイム/UI | **[React](https://react.dev/)** (`react`, `react-dom`) | MIT | ゲームUI、MODストア＆侠啓STUDIO UIフレームワーク |
+| ランタイム/UI | **[React](https://react.dev/)** (`react`, `react-dom`) | MIT | ゲームUI、MODストア＆XiaStart STUDIO UIフレームワーク |
 | テーブル編集 | **[AG Grid Community](https://www.ag-grid.com/)** (`ag-grid-community`, `ag-grid-react`) | MIT | 設定テーブル用編集可能スプレッドシートエンジン |
 | スクリプトIDE | **[Monaco Editor](https://github.com/microsoft/monaco-editor)** (`monaco-editor`) | MIT | 内蔵 TypeScript スクリプトIDE＆言語サービス |
 | スクリプト実行 | **[Sucrase](https://github.com/alangpierce/sucrase)** (`sucrase`) | MIT | ブラウザ内軽量 TypeScript MODスクリプト即時トランスパイラ |

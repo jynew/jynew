@@ -2,14 +2,14 @@
 
 [English](./README.md) · [简体中文](./README.zh-CN.md) · [繁體中文](./README.zh-TW.md) · [日本語](./README.ja.md) · **한국어**
 
-# 《군협전, 기동!》 · JYX3
+# 《군협전, 기동!》
 
-**웹 우선 오픈소스 3D 무협 전술 RPG 엔진 · MOD 스토어 · 공식 제작 스위트 「협계 STUDIO」**  
-*Next-Generation Web-First 3D Wuxia Tactical RPG Engine, MOD Store & Xiaqi STUDIO*
+**웹 우선 오픈소스 3D 무협 전술 RPG 엔진 · MOD 스토어 · 공식 제작 스위트 「XiaStart STUDIO」**  
+*Web-First 3D Wuxia Tactical RPG Engine, MOD Store & XiaStart STUDIO*
 
 <br/>
 
-[![온라인 체험](https://img.shields.io/badge/%F0%9F%8C%90_%EC%A7%80%EA%B8%88_%EC%98%A8%EB%9D%BC%EC%9D%B8_%ED%94%8C%EB%A0%88%EC%9D%B4-JYX3_Web_%EB%AC%B4%EC%84%A4%EC%B9%98_%EC%B2%B4%ED%97%98-f59e0b?style=for-the-badge)](https://jynew.github.io/jynew/)
+[![온라인 체험](https://img.shields.io/badge/%F0%9F%8C%90_%EC%A7%80%EA%B8%88_%EC%98%A8%EB%9D%BC%EC%9D%B8_%ED%94%8C%EB%A0%88%EC%9D%B4-Web_%EB%AC%B4%EC%84%A4%EC%B9%98_%EC%B2%B4%ED%97%98-f59e0b?style=for-the-badge)](https://jynew.github.io/jynew/)
 [![활성 워크스페이스](https://img.shields.io/badge/%F0%9F%9A%80_%ED%99%9C%EC%84%B1_%ED%94%84%EB%A1%9C%EC%A0%9D%ED%8A%B8-jyx3%2F-16a34a?style=for-the-badge)](./jyx3/README.ko.md)
 [![레거시 아카이브](https://img.shields.io/badge/%F0%9F%93%9C_%EA%B5%AC%EB%B2%84%EC%A0%84_%EC%95%84%EC%B9%B4%EC%9D%B4%EB%B8%8C-jyx2%2F_(Unity_%EB%8F%99%EA%B2%B0)-64748b?style=for-the-badge)](./jyx2/README.md)
 
@@ -21,15 +21,15 @@
 
 <br/>
 
-[공식 내장 MOD](#공식-내장-3대-mod) · [협계 STUDIO](#협계-studio) · [기술 아키텍처](#기술-아키텍처) · [빠른 시작](#빠른-시작) · [레거시 버전](#레거시-버전-jyx2) · [문서 안내](#문서-안내) · [오픈소스 감사](#서드파티-오픈소스-구성요소-및-감사)
+[공식 내장 MOD](#공식-내장-3대-mod) · [XiaStart STUDIO](#xiastart-studio) · [기술 아키텍처](#기술-아키텍처) · [빠른 시작](#빠른-시작) · [레거시 버전](#레거시-버전-jyx2) · [문서 안내](#문서-안내) · [오픈소스 감사](#서드파티-오픈소스-구성요소-및-감사)
 
 </div>
 
 ---
 
-**《군협전, 기동!》 · JYX3 (`jynew`)** 는 고전 DOS 무협 게임 《김용군협전》에 경의를 표하며 커뮤니티가 자발적으로 개발하는 무료 오픈소스 **3D 무협 전술 RPG 엔진 및 MOD 제작 플랫폼**입니다.
+**《군협전, 기동!》 (`jynew`)** 는 고전 DOS 무협 게임 《김용군협전》에 경의를 표하며 커뮤니티가 자발적으로 개발하는 무료 오픈소스 **3D 무협 전술 RPG 엔진 및 MOD 제작 플랫폼**입니다.
 
-**Three.js + React 19 + TypeScript 5 + Tauri v2 (Rust)** 기반으로 전면 재구축되어, 기존 Unity 완결판(`jyx2`)의 모든 3D 실경, 협객, 무공, 스토리를 웹 브라우저와 경량 네이티브 앱에서 1:1 재현합니다. 공식 WYSIWYG 제작 도구 **「협계 STUDIO」** 를 내장했으며, **간체 중국어 · 번체 중국어 · English · 일본어 · 한국어** 전면 다국어 지원(OS 언어 자동 감지 및 초기화)을 제공합니다.
+**Three.js + React 19 + TypeScript 5 + Tauri v2 (Rust)** 기반으로 전면 재구축되어, 기존 Unity 완결판(`jyx2`)의 모든 3D 실경, 협객, 무공, 스토리를 웹 브라우저와 경량 네이티브 앱에서 1:1 재현합니다. 공식 WYSIWYG 제작 도구 **「XiaStart STUDIO」** 를 내장했으며, **간체 중국어 · 번체 중국어 · English · 일본어 · 한국어** 전면 다국어 지원(OS 언어 자동 감지 및 초기화)을 제공합니다.
 
 > [!TIP]
 > **무설치 온라인 플레이**: 클라이언트나 Unity 설치 없이 **[https://jynew.github.io/jynew/](https://jynew.github.io/jynew/)** 에 접속해 모든 내장 3D 무협 MOD를 즉시 즐길 수 있습니다.
@@ -118,13 +118,13 @@
 
 ---
 
-## 협계 STUDIO
+## XiaStart STUDIO
 
-**협계 STUDIO** 는 JYX3에 내장된 공식 WYSIWYG 3D 무협 제작 스위트입니다. 홈 화면의 **「제작 도구」** 또는 로컬 프로젝트 열기를 통해 즉시 실행할 수 있으며, Unity나 유료 플러그인 없이 전 모듈 Undo/Redo, Zod Schema 실시간 진단, 원클릭 **▶ 테스트 플레이**를 지원합니다.
+**XiaStart STUDIO** 는 《군협전, 기동!》에 내장된 공식 WYSIWYG 3D 무협 제작 스위트입니다. 홈 화면의 **「제작 도구」** 또는 로컬 프로젝트 열기를 통해 즉시 실행할 수 있으며, Unity나 유료 플러그인 없이 전 모듈 Undo/Redo, Zod Schema 실시간 진단, 원클릭 **▶ 테스트 플레이**를 지원합니다.
 
 <p align="center">
-  <img src="./docs/images/jyx3/studio-showcase.webp" alt="협계 STUDIO 공식 3D 무협 제작 스위트 개요" width="100%" /><br/>
-  <sub><b>협계 STUDIO</b> · 공식 3D 무협 MOD 제작 워크벤치</sub>
+  <img src="./docs/images/jyx3/studio-showcase.webp" alt="XiaStart STUDIO 공식 3D 무협 제작 스위트 개요" width="100%" /><br/>
+  <sub><b>XiaStart STUDIO</b> · 공식 3D 무협 MOD 제작 워크벤치</sub>
 </p>
 
 ### 6대 핵심 기능
@@ -143,31 +143,31 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/images/jyx3/studio-3d-scene.webp" alt="협계 STUDIO 3D 씬 편집기" width="100%" /><br/>
+      <img src="./docs/images/jyx3/studio-3d-scene.webp" alt="XiaStart STUDIO 3D 씬 편집기" width="100%" /><br/>
       <sub><b>3D 씬 워크벤치</b><br/>도킹 패널, 실경 피킹 및 실시간 조명 후처리</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/images/jyx3/studio-battlefield.webp" alt="협계 STUDIO 3D 전술 전장 편집기" width="100%" /><br/>
+      <img src="./docs/images/jyx3/studio-battlefield.webp" alt="XiaStart STUDIO 3D 전술 전장 편집기" width="100%" /><br/>
       <sub><b>3D 전술 전장 편집기</b><br/>실경 그리드 브러시, 원판 그리드 불러오기 및 자동 6v6 배치</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/images/jyx3/studio-ts-ide.webp" alt="협계 STUDIO Monaco TypeScript 5 스크립트 IDE" width="100%" /><br/>
+      <img src="./docs/images/jyx3/studio-ts-ide.webp" alt="XiaStart STUDIO Monaco TypeScript 5 스크립트 IDE" width="100%" /><br/>
       <sub><b>Monaco TypeScript 5 스크립트 IDE</b><br/><code>defineMod</code> SDK, 50종 훅 및 샌드박스 실행 검증</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/images/jyx3/studio-data-grid.webp" alt="협계 STUDIO 게임 로직 설정 허브 (AG Grid)" width="100%" /><br/>
+      <img src="./docs/images/jyx3/studio-data-grid.webp" alt="XiaStart STUDIO 게임 로직 설정 허브 (AG Grid)" width="100%" /><br/>
       <sub><b>게임 로직 설정 허브 (AG Grid)</b><br/>내장 + 사용자 정의 테이블, Excel 연동 및 CSV/ZIP 동기화</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/images/jyx3/studio-asset-center.webp" alt="협계 STUDIO 통합 에셋 센터" width="100%" /><br/>
+      <img src="./docs/images/jyx3/studio-asset-center.webp" alt="XiaStart STUDIO 통합 에셋 센터" width="100%" /><br/>
       <sub><b>통합 에셋 센터 (933+)</b><br/>3D 모델 / 98종 전투 VFX / 초상화 / 오디오 일괄 미리보기 및 가져오기</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/images/jyx3/studio-project-settings.webp" alt="협계 STUDIO 프로젝트 설정 및 커버 스튜디오" width="100%" /><br/>
+      <img src="./docs/images/jyx3/studio-project-settings.webp" alt="XiaStart STUDIO 프로젝트 설정 및 커버 스튜디오" width="100%" /><br/>
       <sub><b>프로젝트 설정 및 커버 스튜디오</b><br/>MOD 메타데이터, 16:9 커버 미리보기 및 Schema 실시간 진단</sub>
     </td>
   </tr>
@@ -180,7 +180,7 @@
 ```mermaid
 flowchart LR
   Sources["MOD 데이터 소스<br/>내장 · Steam · 원격 · 로컬"] --> Store["Zustand 상태 계층<br/>mod / game / editor"]
-  Store --> UI["React 19 + Tailwind v4<br/>스토어 · 플레이 · 협계 STUDIO"]
+  Store --> UI["React 19 + Tailwind v4<br/>스토어 · 플레이 · XiaStart STUDIO"]
   Store --> Core["src/core 헤드리스 코어<br/>Zod · 전술 · TS5 SDK · i18n"]
   Store --> Engine["src/engine 3D 엔진<br/>Three.js · 지형 · VFX"]
   Store --> Platform["src/platform 크로스 플랫폼<br/>Web · Tauri v2 (Rust)"]
@@ -239,7 +239,7 @@ pnpm run tauri:build           # Windows / macOS / Linux 네이티브 설치 파
 ## 레거시 버전 (jyx2)
 
 > [!NOTE]
-> JYX3 이전에 **Unity 2022.3 LTS**로 완성된 초대 버전 **`jyx2`** 는 현재 **공식 완결 및 읽기 전용 아카이브로 동결**되어 JYX3의 1:1 게임플레이 대조 및 오프라인 리소스 추출 원본 역할을 수행합니다.
+> 《군협전, 기동!》 이전에 **Unity 2022.3 LTS**로 완성된 초대 버전 **`jyx2`** 는 현재 **공식 완결 및 읽기 전용 아카이브로 동결**되어 《군협전, 기동!》의 1:1 게임플레이 대조 및 오프라인 리소스 추출 원본 역할을 수행합니다.
 
 | 아카이브 항목 | 설명 |
 | :--- | :--- |
@@ -255,24 +255,24 @@ pnpm run tauri:build           # Windows / macOS / Linux 네이티브 설치 파
 | 레벨 | 문서 | 용도 |
 | :--- | :--- | :--- |
 | **Level 0** | [`AGENTS.md`](./AGENTS.md) | 저장소 경계, `jyx2/` 읽기 전용 규칙 및 AI 작업 라우팅 |
-| **Level 1** | [`jyx3/README.ko.md`](./jyx3/README.ko.md) · [`jyx3/AGENTS.md`](./jyx3/AGENTS.md) · [`ARCHITECTURE.md`](./jyx3/docs/ARCHITECTURE.md) | JYX3 시작 가이드, 계층 아키텍처 및 확장 레시피 |
+| **Level 1** | [`jyx3/README.ko.md`](./jyx3/README.ko.md) · [`jyx3/AGENTS.md`](./jyx3/AGENTS.md) · [`ARCHITECTURE.md`](./jyx3/docs/ARCHITECTURE.md) | 《군협전, 기동!》 시작 가이드, 계층 아키텍처 및 확장 레시피 |
 | **Level 2** | [`CORE_AND_EVENTS.md`](./jyx3/docs/CORE_AND_EVENTS.md) · [`MOD_SCHEMA.md`](./jyx3/docs/MOD_SCHEMA.md) | RPG/전술 코어, 스크립트 이벤트, 세이브 격리 및 MOD Schema |
 | **Level 2** | [`ENGINE_3D.md`](./jyx3/docs/ENGINE_3D.md) · [`ASSET_PIPELINE.md`](./jyx3/docs/ASSET_PIPELINE.md) | Three.js 셰이더/지형/VFX 및 오프라인 리소스 압축 파이프라인 |
-| **Level 2** | [`EDITOR_AND_MOD_WORKFLOW.md`](./jyx3/docs/EDITOR_AND_MOD_WORKFLOW.md) · [`TESTING_AND_INVARIANTS.md`](./jyx3/docs/TESTING_AND_INVARIANTS.md) | MOD 스토어, 협계 STUDIO, 로컬 프로젝트 및 테스트 규범 |
+| **Level 2** | [`EDITOR_AND_MOD_WORKFLOW.md`](./jyx3/docs/EDITOR_AND_MOD_WORKFLOW.md) · [`TESTING_AND_INVARIANTS.md`](./jyx3/docs/TESTING_AND_INVARIANTS.md) | MOD 스토어, XiaStart STUDIO, 로컬 프로젝트 및 테스트 규범 |
 | **Level 2** | [`CROSS_PLATFORM.md`](./jyx3/docs/CROSS_PLATFORM.md) · [`WEB_DEPLOYMENT.md`](./jyx3/docs/WEB_DEPLOYMENT.md) | 정적 웹 배포 및 PC / Android / iOS (Tauri v2) 패키징 |
 
 ---
 
 ## 서드파티 오픈소스 구성요소 및 감사
 
-JYX3 (`jynew`)는 아래의 훌륭한 오픈소스 프로젝트들을 기반으로 구축되었습니다. 모든 원작자와 기여자분들께 깊이 감사드립니다. 전체 크레딧은 [`openSourceCredits.ts`](./jyx3/src/core/meta/openSourceCredits.ts)에서 통합 관리되며 앱 내 **「도움말 → 에디터 정보」** 및 타이틀 화면 **「버전 정보」**에 함께 표시됩니다.
+《군협전, 기동!》 (`jynew`)는 아래의 훌륭한 오픈소스 프로젝트들을 기반으로 구축되었습니다. 모든 원작자와 기여자분들께 깊이 감사드립니다. 전체 크레딧은 [`openSourceCredits.ts`](./jyx3/src/core/meta/openSourceCredits.ts)에서 통합 관리되며 앱 내 **「도움말 → 에디터 정보」** 및 타이틀 화면 **「버전 정보」**에 함께 표시됩니다.
 
 ### 코어 런타임 및 에디터
 
 | 구성요소 | 패키지 | 라이선스 | 용도 |
 | :--- | :--- | :--- | :--- |
 | **[Three.js](https://threejs.org/)** | `three` | MIT | 3D 씬 렌더링, 셰이더, 스켈레탈 애니메이션, 파티클 VFX 및 기즈모 |
-| **[React](https://react.dev/)** | `react` / `react-dom` | MIT | 게임 실기 UI, MOD 스토어 및 협계 STUDIO 인터페이스 프레임워크 |
+| **[React](https://react.dev/)** | `react` / `react-dom` | MIT | 게임 실기 UI, MOD 스토어 및 XiaStart STUDIO 인터페이스 프레임워크 |
 | **[AG Grid Community](https://www.ag-grid.com/)** | `ag-grid-community` / `ag-grid-react` | MIT | 게임 로직 설정 허브용 편집 가능 스프레드시트 엔진 |
 | **[Monaco Editor](https://github.com/microsoft/monaco-editor)** | `monaco-editor` | MIT | 내장 VS Code급 TypeScript 스크립트 IDE 및 자동 완성 |
 | **[Sucrase](https://github.com/alangpierce/sucrase)** | `sucrase` | MIT | 브라우저 경량 TypeScript MOD 스크립트 즉시 트랜스파일 런타임 |

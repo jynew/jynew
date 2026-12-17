@@ -2,14 +2,14 @@
 
 [English](./README.md) · **简体中文** · [繁體中文](./README.zh-TW.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md)
 
-# 《群侠传，启动！》 · JYX3
+# 《群侠传，启动！》
 
 **Web 优先的开源 3D 武侠战棋 RPG 引擎、MOD 应用商城与「侠启STUDIO」创作套件**  
-*Next-Generation Web-First 3D Wuxia Tactical RPG Engine, MOD Store & Xiaqi STUDIO*
+*Web-First 3D Wuxia Tactical RPG Engine, MOD Store & XiaStart STUDIO*
 
 <br/>
 
-[![在线试玩](https://img.shields.io/badge/%F0%9F%8C%90_%E7%AB%8B%E5%8D%B3%E5%9C%A8%E7%BA%BF%E8%AF%95%E7%8E%A9-JYX3_Web_%E9%9B%B6%E5%AE%89%E8%A3%85%E4%BD%93%E9%AA%8C-f59e0b?style=for-the-badge)](https://jynew.github.io/jynew/)
+[![在线试玩](https://img.shields.io/badge/%F0%9F%8C%90_%E7%AB%8B%E5%8D%B3%E5%9C%A8%E7%BA%BF%E8%AF%95%E7%8E%A9-Web_%E9%9B%B6%E5%AE%89%E8%A3%85%E4%BD%93%E9%AA%8C-f59e0b?style=for-the-badge)](https://jynew.github.io/jynew/)
 [![活跃工程](https://img.shields.io/badge/%F0%9F%9A%80_%E6%B4%BB%E8%B7%83%E5%B7%A5%E7%A8%8B-jyx3%2F-16a34a?style=for-the-badge)](./jyx3/README.zh-CN.md)
 [![历史归档](https://img.shields.io/badge/%F0%9F%93%9C_%E5%8E%86%E5%8F%B2%E7%89%88%E6%9C%AC-jyx2%2F_(Unity_%E5%B0%81%E5%AD%98)-64748b?style=for-the-badge)](./jyx2/README.md)
 
@@ -27,7 +27,7 @@
 
 ---
 
-**《群侠传，启动！》· JYX3（`jynew`）** 是一款开源、纯粹用爱发电的 **3D 武侠战棋 RPG 引擎与 MOD 创作平台**，致敬经典 DOS 游戏《金庸群侠传》。
+**《群侠传，启动！》（`jynew`）** 是一款开源、纯粹用爱发电的 **3D 武侠战棋 RPG 引擎与 MOD 创作平台**，致敬经典 DOS 游戏《金庸群侠传》。
 
 项目基于 **Three.js + React 19 + TypeScript 5 + Tauri v2 (Rust)** 全面重构，在浏览器与跨端轻应用中 1:1 复刻了初代 Unity 完结版（`jyx2`）的全部 3D 实景、角色武学与剧情，内置官方所见即所得创作套件 **「侠启STUDIO」**，并全量支持**简体中文、繁體中文、English、日本語、한국어**多语言（支持根据操作系统语言自动初始化切换），面向全球玩家、MOD 作者与 AI 协作开发打造现代武侠生态。
 
@@ -120,7 +120,7 @@
 
 ## 侠启STUDIO
 
-**侠启STUDIO** 是内置于 JYX3 的官方所见即所得（WYSIWYG）3D 武侠创作套件——在首页点击 **「制作工具」** 或打开任意本地工程即可启动。零 Unity 与商业插件依赖，支持全模块 Undo/Redo、Zod Schema 实时校验与一键 **▶ 试玩** 往返调试。
+**侠启STUDIO** 是内置于《群侠传，启动！》的官方所见即所得（WYSIWYG）3D 武侠创作套件——在首页点击 **「制作工具」** 或打开任意本地工程即可启动。零 Unity 与商业插件依赖，支持全模块 Undo/Redo、Zod Schema 实时校验与一键 **▶ 试玩** 往返调试。
 
 <p align="center">
   <img src="./docs/images/jyx3/studio-showcase.webp" alt="侠启STUDIO 官方 3D 武侠创作套件总览" width="100%" /><br/>
@@ -192,10 +192,10 @@ flowchart LR
 - **跨端轻量化分发**：支持 GitHub Pages / Cloudflare Pages 静态 Web 部署（Plan-A 压缩）与 Tauri v2 原生轻端（Win / macOS / Linux / Android / iOS）。
 
 <details>
-<summary><b>展开查看：初代 <code>jyx2</code>（Unity 封存版）vs 新一代 <code>jyx3</code> 演进对比</b></summary>
+<summary><b>展开查看：初代 <code>jyx2</code>（Unity 封存版）vs <code>jyx3</code> 演进对比</b></summary>
 <br/>
 
-| 维度 | 初代 `jyx2`（历史封存版） | 新一代 `jyx3`（当前唯一活跃版本） |
+| 维度 | 初代 `jyx2`（历史封存版） | `jyx3`（当前唯一活跃版本） |
 | :--- | :--- | :--- |
 | **底层技术栈** | Unity 2022.3 LTS (C# / UGUI / xLua) | **Three.js + React 19 + TypeScript 5 + Monaco / AG Grid + Tauri v2** |
 | **游玩方式** | 下载安装原生客户端（Steam / TapTap / App Store） | **浏览器零安装即点即玩** + **PC / 移动轻量原生壳** |
@@ -269,8 +269,8 @@ jynew/
 │   ├── schemas/                #   自动导出的 JSON Schema (mod.schema.json)
 │   ├── src-tauri/              #   Rust + Tauri v2 多端轻端壳与本地工程 IPC
 │   ├── local-mods/             #   本地多文件 AI 友好 MOD 工作区（git-ignored）
-│   ├── docs/                   #   JYX3 专题技术文档
-│   └── AGENTS.md               #   Level 1：JYX3 工作空间 AI 开发者指南
+│   ├── docs/                   #   专题技术文档
+│   └── AGENTS.md               #   Level 1：工作空间 AI 开发者指南
 ├── jyx2/                       # [历史封存只读] 初代 Unity 2022.3 LTS 完结版（对照参考与离线提取源）
 ├── docs/
 │   ├── JYX2_ARCHIVE.md         #   jyx2 封存说明与 1:1 只读对照索引
@@ -288,7 +288,7 @@ jynew/
 ## 历史版本 (jyx2)
 
 > [!NOTE]
-> 在 JYX3 诞生之前，基于 **Unity 2022.3 LTS** 的初代版本 **`jyx2`** 凝聚了社区数年心血，现已**正式完结并封存为只读归档**，作为项目的历史基石持续为 JYX3 提供 1:1 玩法对照与离线资产提取源。
+> 在《群侠传，启动！》诞生之前，基于 **Unity 2022.3 LTS** 的初代版本 **`jyx2`** 凝聚了社区数年心血，现已**正式完结并封存为只读归档**，作为项目的历史基石持续为《群侠传，启动！》提供 1:1 玩法对照与离线资产提取源。
 
 | 历史入口 | 说明 |
 | :--- | :--- |
@@ -306,7 +306,7 @@ jynew/
 | 层级 | 文档 | 适用场景 |
 | :--- | :--- | :--- |
 | **Level 0** | [`AGENTS.md`](./AGENTS.md) | 仓库边界、`jyx2/` 只读封存规则与 AI 任务路由 |
-| **Level 1** | [`jyx3/README.zh-CN.md`](./jyx3/README.zh-CN.md) · [`jyx3/AGENTS.md`](./jyx3/AGENTS.md) · [`ARCHITECTURE.md`](./jyx3/docs/ARCHITECTURE.md) | JYX3 上手指南、模块分层与扩展配方 |
+| **Level 1** | [`jyx3/README.zh-CN.md`](./jyx3/README.zh-CN.md) · [`jyx3/AGENTS.md`](./jyx3/AGENTS.md) · [`ARCHITECTURE.md`](./jyx3/docs/ARCHITECTURE.md) | 《群侠传，启动！》上手指南、模块分层与扩展配方 |
 | **Level 2** | [`CORE_AND_EVENTS.md`](./jyx3/docs/CORE_AND_EVENTS.md) · [`MOD_SCHEMA.md`](./jyx3/docs/MOD_SCHEMA.md) | RPG / 战棋核心、脚本事件、存档隔离与 MOD Schema |
 | **Level 2** | [`ENGINE_3D.md`](./jyx3/docs/ENGINE_3D.md) · [`ASSET_PIPELINE.md`](./jyx3/docs/ASSET_PIPELINE.md) | Three.js 材质/地形/VFX 与离线资产提取压缩管线 |
 | **Level 2** | [`EDITOR_AND_MOD_WORKFLOW.md`](./jyx3/docs/EDITOR_AND_MOD_WORKFLOW.md) · [`TESTING_AND_INVARIANTS.md`](./jyx3/docs/TESTING_AND_INVARIANTS.md) | MOD 商城、侠启STUDIO、本地工程与自动化测试规范 |
@@ -316,7 +316,7 @@ jynew/
 
 ## 第三方开源组件与致谢
 
-JYX3（`jynew开源`）基于以下优秀开源项目构建，衷心感谢各位原作者与社区贡献者。全部署名由 [`openSourceCredits.ts`](./jyx3/src/core/meta/openSourceCredits.ts) 统一维护，并同步展示于编辑器 **「帮助 → 编辑器信息」** 与游戏标题屏 **「版本信息」**。
+《群侠传，启动！》（`jynew开源`）基于以下优秀开源项目构建，衷心感谢各位原作者与社区贡献者。全部署名由 [`openSourceCredits.ts`](./jyx3/src/core/meta/openSourceCredits.ts) 统一维护，并同步展示于编辑器 **「帮助 → 编辑器信息」** 与游戏标题屏 **「版本信息」**。
 
 ### 核心运行时与编辑器
 

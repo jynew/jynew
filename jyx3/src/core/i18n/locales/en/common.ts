@@ -2,7 +2,7 @@ import type { TranslationCatalog } from '../../types';
 
 const messages: TranslationCatalog = {
   "（新窗口打开）": "(opens in new window)",
-  "《群侠传，启动！》": "Heroes of Jin Yong: Launch!",
+  "《群侠传，启动！》": "Wuxia GO!",
   "3D 场景渲染、着色器材质、骨骼动画、粒子特效、战棋舞台与场景 Gizmo 引擎": "3D scene rendering, shader materials, skeletal animation, particle VFX, tactical battle stage, and scene gizmo engine",
   "本地工程工作区": "Local Project Workspace",
   "本地工作区": "Local Workspace",
@@ -19,7 +19,7 @@ const messages: TranslationCatalog = {
   "道具": "Item",
   "跟随系统": "Follow System",
   "关闭确认弹窗": "Close confirmation dialog",
-  "江湖": "RPG",
+  "江湖": "Jianghu",
   "角色": "Character",
   "仅从当前列表中移除，本地磁盘上的原文件与目录将保持完好，后续可随时重新导入或打开。": "Only removes this entry from the list. Original files and folders on your local disk stay intact and can be re-imported or reopened anytime.",
   "仅从列表移除（保留本地文件）": "Remove from List Only (Keep Local Files)",
@@ -45,7 +45,7 @@ const messages: TranslationCatalog = {
   "未找到可游玩的 MOD「{modId}」，已返回 MOD 广场": "Playable MOD \"{modId}\" not found; returned to MOD Store",
   "无头核心领域逻辑与 3D 引擎自动化单元测试框架": "Automated unit testing framework for headless core domain logic and the 3D engine",
   "武学": "Martial Arts",
-  "侠启STUDIO": "Xiaqi STUDIO",
+  "侠启STUDIO": "XiaStart STUDIO",
   "选择语言": "Select Language",
   "已勾选：确认后将永久删除上述本地路径对应的文件/目录。": "Checked: Confirming will permanently delete the files/folders at the local path above.",
   "游戏逻辑配置中心开源可编辑电子表格引擎（列筛选、排序、虚拟滚动、表格直编）": "Open-source editable data grid engine for the Game Logic Config Hub (column filtering, sorting, virtual scrolling, inline editing)",
@@ -67,7 +67,7 @@ const messages: TranslationCatalog = {
   "MOD 数据结构 Schema 定义、跨表校验与 JSON Schema 导出": "MOD data schema definitions, cross-table validation, and JSON Schema export",
   "PC 本地端 Steam 创意工坊元数据查询与目录同步 HTTPS 客户端": "HTTPS client for PC Steam Workshop metadata queries and directory synchronization",
   "Steam 创意工坊": "Steam Workshop",
-  "Steam 商店页面（《群侠传，启动！》）": "Steam Store Page (Heroes of Jin Yong: Launch!)",
+  "Steam 商店页面（《群侠传，启动！》）": "Steam Store Page (Wuxia GO!)",
   "Windows / macOS / Linux / Android / iOS 原生轻端壳与本地工程 IPC": "Lightweight native desktop/mobile shell (Windows / macOS / Linux / Android / iOS) and local project IPC",
 };
 
