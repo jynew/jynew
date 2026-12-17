@@ -6,8 +6,10 @@ import {
   isAudioAssetFormat,
   isImageAssetFormat,
   isModelAssetFormat,
+  isProjectDirContent,
   MANAGED_PRUNE_PREFIXES,
   mergeDiscoveredModelAssets,
+  PROJECT_DIR_NOT_EMPTY,
   sanitizeAssetFileName,
   sanitizeProjectFileStem,
   serializeModToProjectFiles,
@@ -54,6 +56,7 @@ import {
   listModAssetKeys,
   listModSources,
   listRecentLocalProjectPaths,
+  listStoredMods,
   removeHiddenLocalProjectPath,
   removeRecentLocalProjectPath,
   saveDirectoryHandle,
@@ -557,7 +560,7 @@ export async function writeFilesToDirHandle(
     const writable = await fh.createWritable();
     await writable.write(content);
     await writable.close();
-    writtenKeys.add(norm);
+    writtenKeys.add(norm.toLowerCase());
   }
 
   if (pruneStale) {
@@ -580,7 +583,8 @@ export async function writeFilesToDirHandle(
           (subName === 'events' && entry.name.endsWith('.event.json')) ||
           (subName === 'scripts' && entry.name.endsWith('.ts'));
         if (!isManaged) continue;
-        if (!writtenKeys.has(`${relPrefix}/${entry.name}`)) {
+        // Case-insensitive: a rewritten file keeps its old casing on Windows/macOS.
+        if (!writtenKeys.has(`${relPrefix}/${entry.name}`.toLowerCase())) {
           toDelete.push(entry.name);
         }
       }
@@ -933,6 +937,11 @@ async function scanDiskDirTauri(dirPath: string): Promise<{
   }
 }
 
+/** Tauri rejects with a plain string, the dev bridge with an Error. */
+function isProjectDirNotEmptyError(err: unknown): boolean {
+  return (err instanceof Error ? err.message : String(err)).includes(PROJECT_DIR_NOT_EMPTY);
+}
+
 export async function createLocalModProject(
   mod: ModPackage,
   opts: {
@@ -942,6 +951,8 @@ export async function createLocalModProject(
     folderName?: string;
     dirHandle?: FileSystemDirectoryHandle;
     clonedFrom?: ModCloneOrigin;
+    /** When the target already has content: refuse (default), or use a numbered sibling folder. */
+    onConflict?: 'fail' | 'rename';
   }
 ): Promise<{
   ok: boolean;
@@ -969,39 +980,38 @@ export async function createLocalModProject(
         return { ok: false, error: '未指定本地目录路径' };
       }
 
-      if (cap.runtimeKind === 'vite-dev') {
-        const res = await fetchFsBridge<{ ok: boolean; projectPath: string }>(
-          '/create-project',
-          'POST',
-          directPath
-            ? { projectPath: directPath, files }
-            : { parentDir, folderName, files }
-        );
-        recordRecentLocalProject(res.projectPath);
-        return {
-          ok: true,
-          mod: normalizedMod,
-          binding: {
-            backend: 'disk-path',
-            projectPath: res.projectPath,
-            modId: normalizedMod.meta.id,
-            format: 'directory',
-            clonedFrom: opts.clonedFrom,
-          },
-        };
-      }
+      // Backends refuse non-empty targets atomically; they never overwrite or prune on create.
+      const createAt = async (folder: string): Promise<string> => {
+        if (cap.runtimeKind === 'vite-dev') {
+          const res = await fetchFsBridge<{ ok: boolean; projectPath: string }>(
+            '/create-project',
+            'POST',
+            directPath ? { projectPath: directPath, files } : { parentDir, folderName: folder, files }
+          );
+          return res.projectPath;
+        }
+        const sep = (directPath || parentDir!).includes('\\') ? '\\' : '/';
+        const target =
+          directPath ||
+          (parentDir!.endsWith(sep) ? `${parentDir!}${folder}` : `${parentDir!}${sep}${folder}`);
+        await tauriInvoke<void>('write_mod_project_dir', {
+          projectPath: target,
+          files,
+          pruneStale: false,
+          mustBeEmpty: true,
+        });
+        return target;
+      };
 
-      const sep = (directPath || parentDir!).includes('\\') ? '\\' : '/';
-      const projectPath =
-        directPath ||
-        (parentDir!.endsWith(sep)
-          ? `${parentDir!}${folderName}`
-          : `${parentDir!}${sep}${folderName}`);
-      await tauriInvoke<void>('write_mod_project_dir', {
-        projectPath,
-        files,
-        pruneStale: true,
-      });
+      const maxAttempts = opts.onConflict === 'rename' && !directPath ? 100 : 1;
+      let projectPath = '';
+      for (let attempt = 1; !projectPath; attempt++) {
+        try {
+          projectPath = await createAt(attempt === 1 ? folderName : `${folderName}_${attempt}`);
+        } catch (err) {
+          if (!isProjectDirNotEmptyError(err) || attempt >= maxAttempts) throw err;
+        }
+      }
       recordRecentLocalProject(projectPath);
       return {
         ok: true,
@@ -1030,7 +1040,10 @@ export async function createLocalModProject(
           return { ok: false, error: '未获得该本地文件夹的写入权限' };
         }
       }
-      await writeFilesToDirHandle(dirHandle, files, true);
+      for await (const entry of (dirHandle as FsHandleExt).values()) {
+        if (isProjectDirContent(entry.name)) throw new Error(PROJECT_DIR_NOT_EMPTY);
+      }
+      await writeFilesToDirHandle(dirHandle, files, false);
       const handleKey = `proj_${normalizedMod.meta.id}_${Date.now().toString(36)}`;
       await saveDirectoryHandle(handleKey, dirHandle);
       return {
@@ -1048,6 +1061,12 @@ export async function createLocalModProject(
     }
 
     // browser-idb fallback (or explicit browser library target)
+    if ((await listStoredMods()).some((m) => m.meta.id === normalizedMod.meta.id)) {
+      return {
+        ok: false,
+        error: `浏览器工程库中已存在 ID 为【${normalizedMod.meta.id}】的工程，请更换工程 ID`,
+      };
+    }
     await saveStoredMod(normalizedMod);
     await saveLocalProjectMeta({
       modId: normalizedMod.meta.id,
@@ -1065,6 +1084,12 @@ export async function createLocalModProject(
       },
     };
   } catch (err) {
+    if (isProjectDirNotEmptyError(err)) {
+      return {
+        ok: false,
+        error: '目标文件夹已有内容，为避免覆盖已取消创建。请更换工程 ID、路径或选择空文件夹',
+      };
+    }
     return {
       ok: false,
       error: (err as Error).message || '创建本地工程失败',

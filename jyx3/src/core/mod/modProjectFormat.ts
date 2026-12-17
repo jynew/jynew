@@ -304,19 +304,30 @@ export function mergeDiscoveredModelAssets(
   }
   return out;
 }
+/** Error code raised by every disk backend when a new project would land in a non-empty directory. */
+export const PROJECT_DIR_NOT_EMPTY = 'PROJECT_DIR_NOT_EMPTY';
+
+const IGNORED_PROJECT_DIR_ENTRIES = new Set(['.git', '.ds_store', 'desktop.ini', 'thumbs.db']);
+
+/** Whether a directory entry counts as existing content (VCS/OS metadata does not). */
+export function isProjectDirContent(entryName: string): boolean {
+  return !IGNORED_PROJECT_DIR_ENTRIES.has(entryName.toLowerCase());
+}
+
+/** `used` holds lowercased stems: Windows/macOS file names are case-insensitive. */
 function allocateUniqueStem(raw: string, used: Set<string>): string {
   const base = sanitizeProjectFileStem(raw);
-  if (!used.has(base)) {
-    used.add(base);
+  const lower = base.toLowerCase();
+  if (!used.has(lower)) {
+    used.add(lower);
     return base;
   }
   let idx = 2;
-  while (used.has(`${base}_${idx}`)) {
+  while (used.has(`${lower}_${idx}`)) {
     idx++;
   }
-  const unique = `${base}_${idx}`;
-  used.add(unique);
-  return unique;
+  used.add(`${lower}_${idx}`);
+  return `${base}_${idx}`;
 }
 
 /**

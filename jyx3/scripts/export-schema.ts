@@ -1,74 +1,43 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ZodTypeAny } from 'zod';
+import { z } from 'zod';
 import { ModPackageSchema } from '../src/core/schema/modSchema';
 
 type JsonSchema = Record<string, unknown>;
 
-function zodToJsonSchema(schema: ZodTypeAny): JsonSchema {
-  const def = schema._def as Record<string, unknown>;
-  const typeName = def.typeName as string;
-
-  switch (typeName) {
-    case 'ZodString':
-      return { type: 'string' };
-    case 'ZodNumber': {
-      const checks = (def.checks as Array<{ kind: string; value?: number }>) ?? [];
-      const isInt = checks.some((c) => c.kind === 'int');
-      return { type: isInt ? 'integer' : 'number' };
-    }
-    case 'ZodBoolean':
-      return { type: 'boolean' };
-    case 'ZodLiteral':
-      return { const: def.value };
-    case 'ZodEnum':
-      return { type: 'string', enum: def.values as string[] };
-    case 'ZodUnknown':
-    case 'ZodAny':
-      return {};
-    case 'ZodOptional':
-    case 'ZodNullable':
-      return zodToJsonSchema(def.innerType as ZodTypeAny);
-    case 'ZodDefault':
-      return {
-        ...zodToJsonSchema(def.innerType as ZodTypeAny),
-        default: typeof def.defaultValue === 'function' ? (def.defaultValue as () => unknown)() : undefined,
-      };
-    case 'ZodArray':
-      return {
-        type: 'array',
-        items: zodToJsonSchema(def.type as ZodTypeAny),
-      };
-    case 'ZodRecord':
-      return {
-        type: 'object',
-        additionalProperties: zodToJsonSchema(def.valueType as ZodTypeAny),
-      };
-    case 'ZodUnion':
-      return {
-        anyOf: (def.options as ZodTypeAny[]).map(zodToJsonSchema),
-      };
-    case 'ZodObject': {
-      const shapeFn = def.shape as () => Record<string, ZodTypeAny>;
-      const shape = shapeFn();
-      const properties: Record<string, JsonSchema> = {};
-      const required: string[] = [];
-      for (const [key, fieldSchema] of Object.entries(shape)) {
-        properties[key] = zodToJsonSchema(fieldSchema);
-        const fType = (fieldSchema._def as Record<string, unknown>).typeName;
-        if (fType !== 'ZodOptional' && fType !== 'ZodDefault') {
-          required.push(key);
-        }
-      }
-      return {
-        type: 'object',
-        properties,
-        ...(required.length > 0 ? { required } : {}),
-      };
-    }
-    default:
-      return {};
+function zodToJsonSchema(schema: z.core.$ZodType): JsonSchema {
+  if (schema instanceof z.ZodString) return { type: 'string' };
+  if (schema instanceof z.ZodNumber) return { type: schema.isInt ? 'integer' : 'number' };
+  if (schema instanceof z.ZodBoolean) return { type: 'boolean' };
+  if (schema instanceof z.ZodLiteral) return { const: schema.value };
+  if (schema instanceof z.ZodEnum) return { type: 'string', enum: schema.options };
+  if (schema instanceof z.ZodUnknown || schema instanceof z.ZodAny) return {};
+  if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable) {
+    return zodToJsonSchema(schema.def.innerType);
   }
+  if (schema instanceof z.ZodDefault) {
+    return { ...zodToJsonSchema(schema.def.innerType), default: schema.def.defaultValue };
+  }
+  if (schema instanceof z.ZodArray) {
+    return { type: 'array', items: zodToJsonSchema(schema.def.element) };
+  }
+  if (schema instanceof z.ZodRecord) {
+    return { type: 'object', additionalProperties: zodToJsonSchema(schema.def.valueType) };
+  }
+  if (schema instanceof z.ZodUnion) {
+    return { anyOf: schema.def.options.map(zodToJsonSchema) };
+  }
+  if (schema instanceof z.ZodObject) {
+    const properties: Record<string, JsonSchema> = {};
+    const required: string[] = [];
+    for (const [key, field] of Object.entries(schema.def.shape)) {
+      properties[key] = zodToJsonSchema(field);
+      if (!(field instanceof z.ZodOptional) && !(field instanceof z.ZodDefault)) required.push(key);
+    }
+    return { type: 'object', properties, ...(required.length > 0 ? { required } : {}) };
+  }
+  // Fail loudly: an unhandled type would otherwise export as "anything goes".
+  throw new Error(`Unsupported Zod type in ModPackageSchema: ${schema._zod.def.type}`);
 }
 
 const outSchema: JsonSchema = {

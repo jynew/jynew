@@ -362,6 +362,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
         target: caps.hasDiskBridge ? 'workspace-disk' : 'browser-idb',
         parentDir: caps.defaultWorkspaceDir,
         folderName: sanitizeModId(parsed.meta.id),
+        onConflict: 'rename',
       });
       if (!res.ok || !res.binding || !res.mod) {
         pushToast(res.error || '导入失败', 'warn');

@@ -39,6 +39,7 @@ export const TitleScreen: React.FC = () => {
     modExtensionRuntime,
     selectBuiltinMod,
     setActiveMod,
+    setActiveModOrigin,
     saveCustomMod,
     removeCustomMod,
     startNewGame,
@@ -125,6 +126,8 @@ export const TitleScreen: React.FC = () => {
         return;
       }
       await saveCustomMod(parsed);
+      // saveCustomMod activates the MOD; do not let it inherit the previous MOD's trusted origin.
+      setActiveModOrigin({ sourceKind: 'inline-json' });
       pushToast(`已导入并激活 MOD【${parsed.meta.name}】`, 'success');
     } catch {
       pushToast('无法解析 MOD JSON 文件', 'warn');
@@ -426,7 +429,7 @@ export const TitleScreen: React.FC = () => {
                   <button
                     className="ink-btn"
                     onClick={() => {
-                      setActiveMod(m);
+                      setActiveMod(m, { sourceKind: 'local', writable: true });
                       back();
                     }}
                   >

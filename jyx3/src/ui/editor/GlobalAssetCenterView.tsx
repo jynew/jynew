@@ -77,7 +77,13 @@ export const GlobalAssetCenterView: React.FC = () => {
       const loaded = await readModPackageFromLocalEntry(item.entry);
       setActiveModAssetContext(loaded.binding, loaded.mod.meta.id);
       loadProjectIntoEditor(loaded.mod, loaded.binding);
-      setActiveMod(loaded.mod);
+      setActiveMod(loaded.mod, {
+        sourceKind: item.sourceKind,
+        sourceId: item.sourceId,
+        sourceName: item.sourceName,
+        writable: true,
+        binding: loaded.binding,
+      });
     } catch (err) {
       pushToast(`加载本地工程失败: ${(err as Error).message}`, 'warn');
     } finally {

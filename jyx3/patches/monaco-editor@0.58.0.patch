@@ -1,0 +1,13 @@
+diff --git a/esm/vs/base/browser/domSanitize.js b/esm/vs/base/browser/domSanitize.js
+index 5eab66263a90102fe3e04461d93c19bd6e01aa11..80fbb1afc7902040e881a2c63d5c7e05e8622a0b 100644
+--- a/esm/vs/base/browser/domSanitize.js
++++ b/esm/vs/base/browser/domSanitize.js
+@@ -1,7 +1,7 @@
+ import { Schemas } from '../common/network.js';
+ import { reset } from './dom.js';
+ import { createTrustedTypesPolicy } from './trustedTypes.js';
+-import purify_default from './dompurify/dompurify.js';
++import purify_default from 'dompurify';
+ 
+ /*---------------------------------------------------------------------------------------------
+  *  Copyright (c) Microsoft Corporation. All rights reserved.

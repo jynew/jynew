@@ -3273,7 +3273,9 @@ export function applyBattleVictoryRewards(
       logs.push(...res.logs);
       for (const ci of res.craftedItems) {
         if (ci.costItemId && ci.costCount) {
-          nextInventory = removeInventoryItem(nextInventory, ci.costItemId, ci.costCount).inventory;
+          const paid = removeInventoryItem(nextInventory, ci.costItemId, ci.costCount);
+          if (!paid.ok) continue;
+          nextInventory = paid.inventory;
         }
         nextInventory = addInventoryItem(nextInventory, ci.itemId, ci.count);
         const craftedDef = mod.items.find((i) => i.id === ci.itemId);

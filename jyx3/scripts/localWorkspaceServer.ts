@@ -7,7 +7,9 @@ import {
   deserializeProjectFilesToMod,
   inferAssetFormatFromPath,
   inferModelFormatFromPath,
+  isProjectDirContent,
   MANAGED_PRUNE_PREFIXES,
+  PROJECT_DIR_NOT_EMPTY,
 } from '../src/core/mod/modProjectFormat';
 import { ModPackageSchema } from '../src/core/schema/modSchema';
 import {
@@ -278,6 +280,22 @@ export function assertSafeProjectTargetDir(
   return absRoot;
 }
 
+/** Creates a project in a new or empty directory; never overwrites existing files. */
+export function createProjectOnDisk(
+  rawProjectPath: string,
+  files: Record<string, string>,
+  archivedReadOnlyDir?: string
+): { projectPath: string; writtenCount: number } {
+  const absRoot = assertSafeProjectTargetDir(rawProjectPath, archivedReadOnlyDir);
+  if (
+    fs.existsSync(absRoot) &&
+    (!fs.statSync(absRoot).isDirectory() || fs.readdirSync(absRoot).some(isProjectDirContent))
+  ) {
+    throw new Error(`${PROJECT_DIR_NOT_EMPTY}: ${absRoot}`);
+  }
+  return writeProjectToDisk(absRoot, files, false, archivedReadOnlyDir);
+}
+
 export function writeProjectToDisk(
   rawProjectPath: string,
   files: Record<string, string>,
@@ -287,6 +305,9 @@ export function writeProjectToDisk(
   const absRoot = assertSafeProjectTargetDir(rawProjectPath, archivedReadOnlyDir);
   fs.mkdirSync(absRoot, { recursive: true });
 
+  // On case-insensitive systems a rewritten file keeps its old casing on disk.
+  const foldCase = process.platform === 'win32' || process.platform === 'darwin';
+  const pruneKey = (key: string) => (foldCase ? key.toLowerCase() : key);
   const normalizedKeys = new Set<string>();
   let writtenCount = 0;
 
@@ -295,7 +316,7 @@ export function writeProjectToDisk(
     const absFile = resolveInsideRoot(absRoot, normKey);
     fs.mkdirSync(path.dirname(absFile), { recursive: true });
     fs.writeFileSync(absFile, content, 'utf-8');
-    normalizedKeys.add(normKey);
+    normalizedKeys.add(pruneKey(normKey));
     writtenCount++;
   }
 
@@ -318,7 +339,7 @@ export function writeProjectToDisk(
             (subName === 'scripts' && ent.name.endsWith('.ts'));
           if (!isManaged) continue;
           const rel = `${relPrefix}/${ent.name}`;
-          if (!normalizedKeys.has(rel)) {
+          if (!normalizedKeys.has(pruneKey(rel))) {
             fs.rmSync(full, { force: true });
           }
         }
@@ -1077,7 +1098,7 @@ export function createLocalWorkspaceMiddleware(projectRoot: string) {
         const files = (body.files ?? {}) as Record<string, string>;
         if (directPath) {
           const projectPath = path.resolve(directPath);
-          const result = writeProjectToDisk(projectPath, files, true, archivedJyx2Dir);
+          const result = createProjectOnDisk(projectPath, files, archivedJyx2Dir);
           sendJson(res, 200, { ok: true, ...result });
           return;
         }
@@ -1088,7 +1109,7 @@ export function createLocalWorkspaceMiddleware(projectRoot: string) {
           return;
         }
         const projectPath = path.resolve(parentDir, folderName);
-        const result = writeProjectToDisk(projectPath, files, true, archivedJyx2Dir);
+        const result = createProjectOnDisk(projectPath, files, archivedJyx2Dir);
         sendJson(res, 200, { ok: true, ...result });
         return;
       }
