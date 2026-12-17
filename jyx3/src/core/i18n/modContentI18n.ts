@@ -52,6 +52,18 @@ const pendingModLoads = new Map<string, Promise<TranslationCatalog>>();
 
 let activeModId: string | null = null;
 let activeModInlineLocales: Record<string, Record<string, string>> | undefined = undefined;
+/** Names whose "{name}居" home labels should be localized even without a catalog entry (e.g. the player's custom name). */
+const knownResidenceOwners = new Set<string>();
+
+/**
+ * Registers the current player's name so its "{name}居" home label is localized
+ * through the `{name}居` template even when the name itself has no translation.
+ */
+export function setModI18nPlayerName(name: string | null | undefined): void {
+  knownResidenceOwners.clear();
+  const trimmed = (name ?? '').trim();
+  if (trimmed) knownResidenceOwners.add(trimmed);
+}
 
 /**
  * Resolves which built-in localization content packs apply to a MOD ID
@@ -212,12 +224,24 @@ function matchDynamicModPattern(locale: LocaleId, raw: string): string | undefin
     return tModForLocale(locale, '无名谷试炼 · 战境 {n}', { n: m[1] });
   }
 
+  m = /^(\d+)级 · (.+) · 队伍:(\d+)人$/.exec(raw);
+  if (m) {
+    return tModForLocale(locale, '{lv}级 · {val} · 队伍:{partyCount}人', {
+      lv: m[1],
+      val: tModForLocale(locale, m[2]),
+      partyCount: m[3],
+    });
+  }
+
   if (raw.length >= 2 && raw.endsWith('居')) {
+    // Only treat "X居" as "X's residence" when X is a known owner: a translated name or the
+    // current player's (possibly custom) name. Ordinary words such as 邻居 / 故居 stay untouched.
     const prefix = raw.slice(0, -1);
-    const localizedOwner = lookupTrimmedModKey(locale, prefix) ?? prefix;
-    const tpl = lookupRawModKey(locale, '{name}居');
+    const translatedOwner = lookupTrimmedModKey(locale, prefix);
+    const isKnownOwner = translatedOwner !== undefined || knownResidenceOwners.has(prefix.trim());
+    const tpl = isKnownOwner ? lookupRawModKey(locale, '{name}居') : undefined;
     if (tpl !== undefined) {
-      return interpolate(tpl, { name: localizedOwner });
+      return interpolate(tpl, { name: translatedOwner ?? prefix });
     }
   }
 

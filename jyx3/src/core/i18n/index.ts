@@ -51,6 +51,7 @@ export {
   getRegisteredModCatalog,
   preloadAllModLocales,
   setActiveModI18nContext,
+  setModI18nPlayerName,
   tMod,
   tModForLocale,
   type ModContentPackId,

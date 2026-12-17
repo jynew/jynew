@@ -19,6 +19,7 @@ import {
   setDetectedSystemLocale,
   setLocalePreference,
   setLocaleSync,
+  setModI18nPlayerName,
   subscribeI18n,
   SUPPORTED_LOCALES,
   t,
@@ -35,6 +36,9 @@ import { formatSaveSlotTitle } from '../save/saveIsolation';
 import { BUILTIN_MOD_DESCRIPTORS, localizeModDisplayFields } from '../store/builtinModsMeta';
 import { formatSteamCount } from '../store/steamWorkshop';
 import { createBlankMod } from '../../data/blankMod';
+import { registerBeforeLocaleChangeHook } from '../i18n/engine';
+import { createClonedModPackage } from '../store/modSourceSchema';
+import { TEST_MOD } from './fixtures/testModFixture';
 
 function extractPlaceholders(str: string): string[] {
   const out = new Set<string>();
@@ -361,5 +365,80 @@ describe('JYX3 Multi-Language (i18n) System', () => {
       expect(tModForLocale('en', '请问你是胡斐胡大哥吗？')).not.toMatch(/[\u4e00-\u9fff]/);
       expect(tModForLocale('ko', '请问你是胡斐胡大哥吗？')).not.toMatch(/[\u4e00-\u9fff]/);
     });
+  });
+});
+
+describe('i18n review regressions (PR 1526)', () => {
+  beforeAll(async () => {
+    await preloadAllLocales();
+    await preloadAllModLocales();
+  });
+
+  afterEach(() => {
+    setLocaleSync('zh-CN', 'auto');
+    setModI18nPlayerName(null);
+  });
+
+  it('parses POSIX locales that carry both an encoding and a modifier', () => {
+    expect(normalizeLocaleTag('zh_TW.UTF-8@stroke')).toBe('zh-TW');
+    expect(normalizeLocaleTag('zh_HK.UTF-8@radical')).toBe('zh-TW');
+    expect(normalizeLocaleTag('ja_JP.eucJP@euro')).toBe('ja');
+    expect(normalizeLocaleTag('ko_KR.UTF-8')).toBe('ko');
+  });
+
+  it('lets the latest locale switch win when an earlier one resolves later', async () => {
+    let releaseJa: () => void = () => {};
+    const jaGate = new Promise<void>((resolve) => {
+      releaseJa = resolve;
+    });
+    const unregister = registerBeforeLocaleChangeHook((locale) =>
+      locale === 'ja' ? jaGate : Promise.resolve()
+    );
+    try {
+      const slow = setLocalePreference('ja');
+      await setLocalePreference('en');
+      expect(getLocale()).toBe('en');
+      releaseJa();
+      await slow;
+      expect(getLocale()).toBe('en');
+      expect(getLocalePreference()).toBe('en');
+    } finally {
+      unregister();
+    }
+  });
+
+  it('does not stack the local-clone tag when cloning a clone in another language', () => {
+    setLocaleSync('en');
+    const first = createClonedModPackage(TEST_MOD, { newId: 'clone-a', newName: 'A' });
+    const second = createClonedModPackage(first, { newId: 'clone-b', newName: 'B' });
+    const cloneTag = tForLocale('en', '本地克隆');
+    expect(second.meta.tags?.filter((tag) => tag === cloneTag)).toHaveLength(1);
+
+    setLocaleSync('ja');
+    const third = createClonedModPackage(second, { newId: 'clone-c', newName: 'C' });
+    const variants = new Set(SUPPORTED_LOCALES.map((loc) => tForLocale(loc, '本地克隆')));
+    expect(third.meta.tags?.filter((tag) => variants.has(tag))).toHaveLength(1);
+  });
+
+  it('only applies the {name}居 template to known owners', async () => {
+    await setActiveModI18nContext('jyx2-remake');
+    expect(tModForLocale('en', '小虾米居')).toContain('Xiao Xiaomi');
+    expect(tModForLocale('en', '邻居')).toBe('邻居');
+
+    setModI18nPlayerName('阿飞');
+    expect(tModForLocale('en', '阿飞居')).toBe(
+      tModForLocale('en', '{name}居', { name: '阿飞' })
+    );
+    expect(tModForLocale('en', '阿飞居')).not.toBe('阿飞居');
+  });
+
+  it('localizes canonical save labels at display time', async () => {
+    await setActiveModI18nContext('jyx2-remake');
+    expect(tModForLocale('en', '自动存档')).toBe(tForLocale('en', '自动存档'));
+    const label = tModForLocale('en', '5级 · 江湖 · 队伍:3人');
+    expect(label).toContain('5');
+    expect(label).toContain('3');
+    expect(label).not.toMatch(/[\u4e00-\u9fff]/);
+    expect(tModForLocale('zh-CN', '5级 · 江湖 · 队伍:3人')).toBe('5级 · 江湖 · 队伍:3人');
   });
 });

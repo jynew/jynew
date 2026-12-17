@@ -73,9 +73,20 @@ function applyLocaleToDocument(locale: LocaleId): void {
  * Updates the user's persisted language preference (`'auto'` or explicit `LocaleId`).
  */
 export async function changeAppLocalePreference(nextPref: LocalePreference): Promise<LocaleId> {
-  sessionQueryOverride = null;
-  writeSavedLocalePreference(nextPref);
-  const active = await setLocalePreference(nextPref);
+  let active: LocaleId;
+  try {
+    active = await setLocalePreference(nextPref);
+  } catch (err) {
+    // Keep the previous language (and its saved preference) when the bundle fails to load,
+    // e.g. offline or a stale chunk after a redeploy.
+    console.warn(`[i18n] Failed to switch locale to "${nextPref}":`, err);
+    return getLocale();
+  }
+  // Only persist once the switch has actually been applied (a newer switch may have won).
+  if (getLocalePreference() === nextPref) {
+    sessionQueryOverride = null;
+    writeSavedLocalePreference(nextPref);
+  }
   applyLocaleToDocument(active);
   return active;
 }

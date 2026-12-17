@@ -70,4 +70,21 @@ describe('paginateDialogueText (fixed-height dialogue box splitting)', () => {
     // No mid-word splits across pages
     expect(pages.join(' ').replace(/\s+/g, ' ')).toBe(enText);
   });
+
+  it('does not treat abbreviations, initials or dotted identifiers as sentence ends', () => {
+    const enText =
+      'Go and ask Mr. Wang near the inn about it. Then check jyx3.storage and J. R. notes before you continue onward.';
+    const pages = paginateDialogueText(enText, {
+      maxColsPerLine: 26,
+      maxLines: 2,
+      maxVisualChars: 48,
+    });
+    for (const page of pages) {
+      expect(page.endsWith('Mr.')).toBe(false);
+      expect(page.endsWith('jyx3.')).toBe(false);
+      expect(page.endsWith(' J.') || page.endsWith(' R.')).toBe(false);
+    }
+    expect(pages.join(' ').replace(/\s+/g, ' ')).toBe(enText);
+  });
 });
+

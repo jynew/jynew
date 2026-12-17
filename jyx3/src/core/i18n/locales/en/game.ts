@@ -713,7 +713,6 @@ const messages: TranslationCatalog = {
   "B 确认 · A 返回": "B Confirm · A Back",
   "LB 上一页": "LB Prev",
   "M / B / 1 至 9": "M / B / 1–9",
-  "NPC/华山弟子": "NPC / Huashan Disciple",
   "R3 / 右摇杆": "R3 / Right Stick",
   "tp 28 或 event lua:91": "tp 28 or event lua:91",
   "Y / RB / 视图键": "Y / RB / View",

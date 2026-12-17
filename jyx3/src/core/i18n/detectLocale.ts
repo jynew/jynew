@@ -19,8 +19,9 @@ export function normalizeLocaleTag(raw: string | null | undefined): LocaleId | n
   // Strip POSIX encoding/modifier suffixes (e.g. ".UTF-8", "@euro") and normalize separators.
   const cleaned = raw
     .trim()
-    .replace(/\.[a-z0-9_-]+$/i, '')
+    // POSIX order is lang_REGION.encoding@modifier: drop the modifier first, then the encoding.
     .replace(/@[a-z0-9_-]+$/i, '')
+    .replace(/\.[a-z0-9_-]+$/i, '')
     .replace(/_/g, '-')
     .toLowerCase();
   if (!cleaned || cleaned === 'c' || cleaned === 'posix') return null;

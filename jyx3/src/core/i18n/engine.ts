@@ -19,6 +19,8 @@ let preference: LocalePreference = 'auto';
 let detectedSystemLocale: LocaleId = 'zh-CN';
 let activeLocale: LocaleId = 'zh-CN';
 let snapshotVersion = 0;
+/** Incremented on every locale switch request so a slower, older request cannot win. */
+let localeRequestSeq = 0;
 
 const catalogs: Partial<Record<LocaleId, TranslationCatalog>> = {};
 const loaders: Partial<Record<LocaleId, LocaleLoader>> = {};
@@ -134,11 +136,14 @@ export async function preloadAllLocales(): Promise<void> {
  * Loads the target locale catalog BEFORE emitting React updates so UI never flashes.
  */
 export async function setLocalePreference(nextPref: LocalePreference): Promise<LocaleId> {
+  const requestId = ++localeRequestSeq;
   const targetLocale: LocaleId = nextPref === 'auto' ? detectedSystemLocale : nextPref;
   await Promise.all([
     ensureLocaleLoaded(targetLocale),
     ...[...beforeLocaleChangeHooks].map((hook) => hook(targetLocale)),
   ]);
+  // A newer switch started while this one was loading: let the latest request win.
+  if (requestId !== localeRequestSeq) return activeLocale;
   const changed = preference !== nextPref || activeLocale !== targetLocale;
   preference = nextPref;
   activeLocale = targetLocale;
@@ -155,10 +160,19 @@ export async function setLocalePreference(nextPref: LocalePreference): Promise<L
 export async function setDetectedSystemLocale(nextSystemLocale: LocaleId): Promise<LocaleId> {
   const willActivate = preference === 'auto';
   if (willActivate) {
+    const requestId = ++localeRequestSeq;
     await Promise.all([
       ensureLocaleLoaded(nextSystemLocale),
       ...[...beforeLocaleChangeHooks].map((hook) => hook(nextSystemLocale)),
     ]);
+    if (requestId !== localeRequestSeq) {
+      // Superseded by a newer switch; still record the OS locale without activating it.
+      if (detectedSystemLocale !== nextSystemLocale) {
+        detectedSystemLocale = nextSystemLocale;
+        emitChange();
+      }
+      return activeLocale;
+    }
   }
   const changed =
     detectedSystemLocale !== nextSystemLocale ||
@@ -175,6 +189,7 @@ export async function setDetectedSystemLocale(nextSystemLocale: LocaleId): Promi
  * or `registerLocaleCatalog()`).
  */
 export function setLocaleSync(nextLocale: LocaleId, nextPref: LocalePreference = nextLocale): void {
+  localeRequestSeq += 1;
   preference = nextPref;
   if (nextPref === 'auto') {
     detectedSystemLocale = nextLocale;

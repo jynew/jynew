@@ -713,7 +713,6 @@ const messages: TranslationCatalog = {
   "B 确认 · A 返回": "B 決定 ・ A 戻る",
   "LB 上一页": "LB 前ページ",
   "M / B / 1 至 9": "M / B / 1〜9",
-  "NPC/华山弟子": "NPC/華山弟子",
   "R3 / 右摇杆": "R3 / 右スティック",
   "tp 28 或 event lua:91": "tp 28 または event lua:91",
   "Y / RB / 视图键": "Y / RB / ビューボタン",

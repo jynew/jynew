@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { ModPackageSchema, type ModPackage } from '../schema/modSchema';
-import { t as tr } from '../i18n';
+import { SUPPORTED_LOCALES, t as tr, tForLocale } from '../i18n';
+
+const LOCAL_CLONE_TAG = '本地克隆';
 
 export const ModCategorySchema = z.enum([
   'wuxia',
@@ -370,9 +372,15 @@ export function createClonedModPackage(
     : sourceMod;
   const cloned = JSON.parse(JSON.stringify(base)) as ModPackage;
   const baseTags = opts.tags ?? cloned.meta.tags ?? [];
-  const tags = baseTags.includes('本地克隆')
+  // The clone tag is stored in whatever language was active when the clone was made, so
+  // recognize the canonical key and every loaded translation of it to avoid stacking duplicates.
+  const cloneTagVariants = new Set<string>([
+    LOCAL_CLONE_TAG,
+    ...SUPPORTED_LOCALES.map((loc) => tForLocale(loc, LOCAL_CLONE_TAG)),
+  ]);
+  const tags = baseTags.some((tag) => cloneTagVariants.has(tag))
     ? [...baseTags]
-    : [...baseTags, tr('本地克隆')];
+    : [...baseTags, tr(LOCAL_CLONE_TAG)];
   cloned.meta = {
     ...cloned.meta,
     id: sanitizeModId(opts.newId),

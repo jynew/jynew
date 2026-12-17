@@ -756,7 +756,7 @@ function createModExtensionHostAdapter(
     getLogs: () => get().runtime?.questLog ?? [],
     toast: (msg, tone = 'info') => get().pushToast(msg, tone),
     autoSave: () => {
-      void get().saveToSlot('autosave', tr('自动存档'));
+      void get().saveToSlot('autosave', '自动存档');
     },
     teleport: (sceneId) => {
       get().teleportToScene(sceneId, true);
@@ -2473,7 +2473,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           return it?.name ?? tr('物品{itemId}', { itemId });
         },
         autoSave: () => {
-          void get().saveToSlot('autosave', tr('自动存档'));
+          void get().saveToSlot('autosave', '自动存档');
         },
         darkScene: async () => {
           ensureInputBlocked();
@@ -3496,7 +3496,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             0
           );
           await luaHost.darkScene();
-          luaHost.replaceSceneObject('', tr('NPC/华山弟子'), '');
+          luaHost.replaceSceneObject('', 'NPC/华山弟子', '');
           luaHost.replaceSceneObject('', 'NPC/battleNPC', '');
           await luaHost.lightScene();
           await luaHost.talk(
@@ -4089,7 +4089,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (!runtime) return;
     const scene = get().getCurrentScene();
     const lv = runtime.party[0]?.level ?? 1;
-    const defaultLabel = tr('{lv}级 · {val} · 队伍:{partyCount}人', { lv, val: scene?.name ?? tr('江湖'), partyCount: runtime.party.length });
+    // Stored in canonical (zh-CN) form; SaveSheet localizes it at display time via tMod,
+    // so the label follows later language switches.
+    const defaultLabel = `${lv}级 · ${scene?.name ?? '江湖'} · 队伍:${runtime.party.length}人`;
     const resolvedLabel =
       label ||
       (hooks?.hasHook('game.formatSaveSummary')
@@ -4151,7 +4153,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     await saveGameSlot(save);
     const saves = await listSaveSlots();
     set({ saves });
-    pushToast(tr('已保存至【{label}】', { label: save.label }), 'success');
+    pushToast(tr('已保存至【{label}】', { label: tMod(save.label) }), 'success');
   },
 
   loadFromSave: (save) => {
@@ -4230,7 +4232,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         rt.emitHookSync('game.onLoad', { save, runtime: get().runtime });
       },
     });
-    pushToast(tr('已读取存档：{label}', { label: save.label }), 'success');
+    pushToast(tr('已读取存档：{label}', { label: tMod(save.label) }), 'success');
   },
 
   // ===== BATTLE ACTIONS =====

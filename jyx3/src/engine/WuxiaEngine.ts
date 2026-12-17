@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { t } from '../core/i18n';
+import { setModI18nPlayerName, t } from '../core/i18n';
 import { canvasFraction, gameDelta, viewportTurn } from './core/gameViewport';
 import type { BattleState, GridCoord } from '../core/battle/battleEngine';
 import {
@@ -716,6 +716,7 @@ export class WuxiaEngine {
 
   public setPlayerName(name: string): void {
     const next = (name || '小虾米').trim() || '小虾米';
+    setModI18nPlayerName(next);
     if (this.playerName === next) return;
     this.playerName = next;
     for (const entry of this.bigMapLabelSprites) {

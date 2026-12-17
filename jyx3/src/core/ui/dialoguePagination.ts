@@ -25,6 +25,35 @@ const CLOSE_COLOR_RE = /^<\/color>/i;
 const STRONG_PUNCT = new Set(['。', '！', '？', '!', '?', '…', '.']);
 const SOFT_PUNCT = new Set(['，', '；', '、', ',', ';', '：', ':']);
 
+/** Common English abbreviations whose trailing period does not end a sentence. */
+const NON_TERMINAL_ABBREVIATIONS = new Set([
+  'mr', 'mrs', 'ms', 'dr', 'st', 'jr', 'sr', 'prof', 'gen', 'capt', 'lt', 'col', 'sgt',
+  'vs', 'etc', 'e.g', 'i.e', 'vol', 'approx',
+]);
+
+/**
+ * True when a '.' token is not a sentence end: part of an ellipsis, a decimal number,
+ * a dotted identifier ("jyx3.storage"), an initial ("J. R."), or a known abbreviation ("Mr.").
+ */
+function isNonTerminalPeriod(tokens: readonly TextToken[], i: number, cursor: number): boolean {
+  const prevChar = i > cursor && tokens[i - 1].kind === 'char' ? tokens[i - 1].raw : '';
+  const nextChar = i + 1 < tokens.length && tokens[i + 1].kind === 'char' ? tokens[i + 1].raw : '';
+  if (prevChar === '.' || nextChar === '.') return true;
+  if (/[0-9]/.test(prevChar) && /[0-9]/.test(nextChar)) return true;
+  // Glued to the next word (no space): a dotted identifier, URL or "e.g".
+  if (/[A-Za-z0-9_]/.test(nextChar)) return true;
+
+  let word = '';
+  for (let j = i - 1; j >= cursor; j--) {
+    const prev = tokens[j];
+    if (prev.kind !== 'char' || !/[A-Za-z.]/.test(prev.raw)) break;
+    word = prev.raw + word;
+  }
+  if (!word) return false;
+  if (/^[A-Z]$/.test(word)) return true;
+  return NON_TERMINAL_ABBREVIATIONS.has(word.toLowerCase());
+}
+
 function charVisualWidth(ch: string): number {
   const code = ch.charCodeAt(0);
   // ASCII & half-width characters occupy roughly ~0.58 of a CJK full-width glyph
@@ -181,15 +210,7 @@ export function paginateDialogueText(
 
       if (visualChars >= maxVisualChars * 0.38) {
         if (STRONG_PUNCT.has(tok.raw)) {
-          // Avoid splitting inside ellipsis ("...") or decimal numbers ("1.5")
-          const prevChar = i > cursor && tokens[i - 1].kind === 'char' ? tokens[i - 1].raw : '';
-          const nextChar =
-            i + 1 < tokens.length && tokens[i + 1].kind === 'char' ? tokens[i + 1].raw : '';
-          const isDecimalOrEllipsis =
-            tok.raw === '.' &&
-            ((prevChar === '.' || nextChar === '.') ||
-              (/[0-9]/.test(prevChar) && /[0-9]/.test(nextChar)));
-          if (!isDecimalOrEllipsis) {
+          if (!(tok.raw === '.' && isNonTerminalPeriod(tokens, i, cursor))) {
             // Include trailing closing quote/bracket if immediately following sentence punctuation
             let after = i + 1;
             if (
