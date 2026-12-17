@@ -6,7 +6,7 @@
 
 | Directory | Status | Role |
 | :--- | :--- | :--- |
-| **`jyx3/`** | **ACTIVE (Sole Workspace)** | Next-generation Three.js + React 19 + TypeScript + Lua 5.4 (wasmoon) + Tauri v2 engine, WYSIWYG MOD Studio, CLI tools, tests, and local MOD workspaces (`jyx3/local-mods/`). |
+| **`jyx3/`** | **ACTIVE (Sole Workspace)** | Three.js + React 19 + TypeScript + Lua 5.4 (wasmoon) + Tauri v2 engine, WYSIWYG MOD Studio, CLI tools, tests, and local MOD workspaces (`jyx3/local-mods/`). |
 | **`jyx2/`** | **ARCHIVED / READ-ONLY (封存只读)** | Completed legacy Unity 2022 project. Kept strictly as a frozen 1:1 gameplay/UI reference and offline asset extraction source for `jyx3/scripts/`. |
 | **`docs/`** | **Repo-level Reference** | Repository-level archive reference ([`docs/JYX2_ARCHIVE.md`](docs/JYX2_ARCHIVE.md)). All JYX3 technical docs live under [`jyx3/docs/`](jyx3/docs/). |
 | **`COMMUNITY_LICENSE_FOR_JYX2/`** | **Legal (Do Not Alter)** | Community asset license overriding MIT for project assets. |
@@ -51,6 +51,7 @@ Follow **Level 0 → Level 1 → Level 2** to avoid overloading context:
 | MOD Store Hub, Dockable WYSIWYG Editor, local MOD workspaces (`local-mods/`), AI MOD patch/docs | [`jyx3/docs/EDITOR_AND_MOD_WORKFLOW.md`](jyx3/docs/EDITOR_AND_MOD_WORKFLOW.md) |
 | `.jyx3mod.json` / multi-file MOD format, Zod schemas, `schemas/mod.schema.json` | [`jyx3/docs/MOD_SCHEMA.md`](jyx3/docs/MOD_SCHEMA.md) |
 | Offline extraction from read-only `jyx2/`, `public/` asset layout, audio/head banks, Web bundle & Plan-A compression | [`jyx3/docs/ASSET_PIPELINE.md`](jyx3/docs/ASSET_PIPELINE.md) |
+| Translations, i18n catalogs, brand names & game-term glossary (Wuxia, Jianghu, XiaStart STUDIO…) | [`jyx3/docs/I18N_GLOSSARY.md`](jyx3/docs/I18N_GLOSSARY.md) |
 | Running tests, 35-suite Vitest map, headless browser verification, critical invariants & pitfalls | [`jyx3/docs/TESTING_AND_INVARIANTS.md`](jyx3/docs/TESTING_AND_INVARIANTS.md) |
 | Web / Tauri v2 native desktop & mobile (Win/macOS/Linux/Android/iOS) builds & Rust IPC | [`jyx3/docs/CROSS_PLATFORM.md`](jyx3/docs/CROSS_PLATFORM.md) |
 | Looking up original Unity C# scripts, Lua events, prefabs, or scenes for 1:1 parity (read-only!) | [`docs/JYX2_ARCHIVE.md`](docs/JYX2_ARCHIVE.md) |

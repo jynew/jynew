@@ -2,14 +2,14 @@
 
 [English](./README.md) · [简体中文](./README.zh-CN.md) · [繁體中文](./README.zh-TW.md) · **日本語** · [한국어](./README.ko.md)
 
-# 『群侠伝、起動！』 · JYX3
+# 『群侠伝、起動！』
 
-**Webファーストのオープンソース 3D武侠タクティクスRPGエンジン・MODストア・公式制作スイート「侠啓STUDIO」**  
-*Next-Generation Web-First 3D Wuxia Tactical RPG Engine, MOD Store & Xiaqi STUDIO*
+**Webファーストのオープンソース 3D武侠タクティクスRPGエンジン・MODストア・公式制作スイート「XiaStart STUDIO」**  
+*Web-First 3D Wuxia Tactical RPG Engine, MOD Store & XiaStart STUDIO*
 
 <br/>
 
-[![オンライン体験](https://img.shields.io/badge/%F0%9F%8C%90_%E4%BB%8A%E3%81%99%E3%81%90%E3%82%AA%E3%83%B3%E3%83%A9%E3%82%A4%E3%83%B3%E3%83%97%E3%83%AC%E3%82%A4-JYX3_Web_%E3%82%A4%E3%83%B3%E3%82%B9%E3%83%88%E3%83%BC%E3%83%AB%E4%B8%8D%E8%A6%81-f59e0b?style=for-the-badge)](https://jynew.github.io/jynew/)
+[![オンライン体験](https://img.shields.io/badge/%F0%9F%8C%90_%E4%BB%8A%E3%81%99%E3%81%90%E3%82%AA%E3%83%B3%E3%83%A9%E3%82%A4%E3%83%B3%E3%83%97%E3%83%AC%E3%82%A4-Web_%E3%82%A4%E3%83%B3%E3%82%B9%E3%83%88%E3%83%BC%E3%83%AB%E4%B8%8D%E8%A6%81-f59e0b?style=for-the-badge)](https://jynew.github.io/jynew/)
 [![開発中ワークスペース](https://img.shields.io/badge/%F0%9F%9A%80_%E3%82%A2%E3%82%AF%E3%83%86%E3%82%A3%E3%83%96-jyx3%2F-16a34a?style=for-the-badge)](./jyx3/README.ja.md)
 [![アーカイブ版](https://img.shields.io/badge/%F0%9F%93%9C_%E3%82%A2%E3%83%BC%E3%82%AB%E3%82%A4%E3%83%96-jyx2%2F_(Unity_%E5%87%8D%E7%B5%90)-64748b?style=for-the-badge)](./jyx2/README.md)
 
@@ -21,15 +21,15 @@
 
 <br/>
 
-[公式内蔵MOD](#公式内蔵3大mod) · [侠啓STUDIO](#侠啓studio) · [技術アーキテクチャ](#技術アーキテクチャ) · [クイックスタート](#クイックスタート) · [旧版アーカイブ](#旧版アーカイブ-jyx2) · [ドキュメント](#ドキュメント一覧) · [オープンソース謝辞](#サードパーティオープンソース謝辞)
+[公式内蔵MOD](#公式内蔵3大mod) · [XiaStart STUDIO](#xiastart-studio) · [技術アーキテクチャ](#技術アーキテクチャ) · [クイックスタート](#クイックスタート) · [旧版アーカイブ](#旧版アーカイブ-jyx2) · [ドキュメント](#ドキュメント一覧) · [オープンソース謝辞](#サードパーティオープンソース謝辞)
 
 </div>
 
 ---
 
-**『群侠伝、起動！』· JYX3（`jynew`）** は、名作DOSゲーム『金庸群侠伝』への敬意を込めてコミュニティ主導で開発されている、無料・オープンソースの **3D武侠戦棋（タクティクス）RPGエンジン兼MOD制作プラットフォーム** です。
+**『群侠伝、起動！』（`jynew`）** は、名作DOSゲーム『金庸群侠伝』への敬意を込めてコミュニティ主導で開発されている、無料・オープンソースの **3D武侠戦棋（タクティクス）RPGエンジン兼MOD制作プラットフォーム** です。
 
-**Three.js + React 19 + TypeScript 5 + Tauri v2 (Rust)** により全面刷新され、Unity完結版（`jyx2`）の全3Dシーン・キャラクター・武功・ストーリーをブラウザや軽量ネイティブアプリ上で 1:1 再現。WYSIWYG公式制作スイート **「侠啓STUDIO」** を内蔵し、**簡体字中国語・繁体字中国語・English・日本語・韓国語** の全画面多言語対応（OS言語による自動初期化切替）を備えています。
+**Three.js + React 19 + TypeScript 5 + Tauri v2 (Rust)** により全面刷新され、Unity完結版（`jyx2`）の全3Dシーン・キャラクター・武功・ストーリーをブラウザや軽量ネイティブアプリ上で 1:1 再現。WYSIWYG公式制作スイート **「XiaStart STUDIO」** を内蔵し、**簡体字中国語・繁体字中国語・English・日本語・韓国語** の全画面多言語対応（OS言語による自動初期化切替）を備えています。
 
 > [!TIP]
 > **インストール不要のオンライン体験**：クライアントやUnityのダウンロード不要で、**[https://jynew.github.io/jynew/](https://jynew.github.io/jynew/)** を開くだけですべての内蔵3D武侠MODをプレイできます。
@@ -118,13 +118,13 @@
 
 ---
 
-## 侠啓STUDIO
+## XiaStart STUDIO
 
-**侠啓STUDIO** は JYX3 に内蔵された公式 WYSIWYG 3D武侠制作スイートです。トップ画面の **「制作ツール」** またはローカルプロジェクトから即座に起動可能。Unityや商用プラグイン不要で、全モジュール Undo/Redo、Zod Schema リアルタイム検証、ワンクリック **▶ テストプレイ** に対応します。
+**XiaStart STUDIO** は『群侠伝、起動！』に内蔵された公式 WYSIWYG 3D武侠制作スイートです。トップ画面の **「制作ツール」** またはローカルプロジェクトから即座に起動可能。Unityや商用プラグイン不要で、全モジュール Undo/Redo、Zod Schema リアルタイム検証、ワンクリック **▶ テストプレイ** に対応します。
 
 <p align="center">
-  <img src="./docs/images/jyx3/studio-showcase.webp" alt="侠啓STUDIO 公式3D武侠制作スイート概要" width="100%" /><br/>
-  <sub><b>侠啓STUDIO</b> · 公式 3D武侠 MOD 制作ワークベンチ</sub>
+  <img src="./docs/images/jyx3/studio-showcase.webp" alt="XiaStart STUDIO 公式3D武侠制作スイート概要" width="100%" /><br/>
+  <sub><b>XiaStart STUDIO</b> · 公式 3D武侠 MOD 制作ワークベンチ</sub>
 </p>
 
 ### 6大コア機能
@@ -143,31 +143,31 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/images/jyx3/studio-3d-scene.webp" alt="侠啓STUDIO 3Dシーンエディタ" width="100%" /><br/>
+      <img src="./docs/images/jyx3/studio-3d-scene.webp" alt="XiaStart STUDIO 3Dシーンエディタ" width="100%" /><br/>
       <sub><b>3Dシーンワークベンチ</b><br/>ドッキングパネル、3Dピッキング＆リアルタイムライティング</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/images/jyx3/studio-battlefield.webp" alt="侠啓STUDIO 3D戦棋バトル盤エディタ" width="100%" /><br/>
+      <img src="./docs/images/jyx3/studio-battlefield.webp" alt="XiaStart STUDIO 3D戦棋バトル盤エディタ" width="100%" /><br/>
       <sub><b>3D戦棋バトル盤エディタ</b><br/>実景グリッド描画、旧盤面インポート＆自動6v6配置</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/images/jyx3/studio-ts-ide.webp" alt="侠啓STUDIO Monaco TypeScript 5 スクリプトIDE" width="100%" /><br/>
+      <img src="./docs/images/jyx3/studio-ts-ide.webp" alt="XiaStart STUDIO Monaco TypeScript 5 スクリプトIDE" width="100%" /><br/>
       <sub><b>Monaco TypeScript 5 スクリプトIDE</b><br/><code>defineMod</code> SDK、50種フック＆サンドボックス試運転検証</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/images/jyx3/studio-data-grid.webp" alt="侠啓STUDIO ゲームロジック設定ハブ（AG Grid）" width="100%" /><br/>
+      <img src="./docs/images/jyx3/studio-data-grid.webp" alt="XiaStart STUDIO ゲームロジック設定ハブ（AG Grid）" width="100%" /><br/>
       <sub><b>ゲームロジック設定ハブ（AG Grid）</b><br/>内蔵＋カスタムテーブル、Excel連携＆CSV/ZIP同期</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/images/jyx3/studio-asset-center.webp" alt="侠啓STUDIO 全量アセットセンター" width="100%" /><br/>
+      <img src="./docs/images/jyx3/studio-asset-center.webp" alt="XiaStart STUDIO 全量アセットセンター" width="100%" /><br/>
       <sub><b>全量アセットセンター（933+）</b><br/>3Dモデル / 98種戦闘VFX / 立ち絵 / 音源の統合プレビュー＆インポート</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/images/jyx3/studio-project-settings.webp" alt="侠啓STUDIO プロジェクト設定＆カバー制作" width="100%" /><br/>
+      <img src="./docs/images/jyx3/studio-project-settings.webp" alt="XiaStart STUDIO プロジェクト設定＆カバー制作" width="100%" /><br/>
       <sub><b>プロジェクト設定＆カバー制作スタジオ</b><br/>MODメタデータ、16:9カバープレビュー＆Schemaリアルタイム診断</sub>
     </td>
   </tr>
@@ -180,7 +180,7 @@
 ```mermaid
 flowchart LR
   Sources["MODデータソース<br/>内蔵 · Steam · リモート · ローカル"] --> Store["Zustand 状態管理<br/>mod / game / editor"]
-  Store --> UI["React 19 + Tailwind v4<br/>ストア · プレイ · 侠啓STUDIO"]
+  Store --> UI["React 19 + Tailwind v4<br/>ストア · プレイ · XiaStart STUDIO"]
   Store --> Core["src/core ヘッドレスコア<br/>Zod · 戦棋 · TS5 SDK · i18n"]
   Store --> Engine["src/engine 3Dエンジン<br/>Three.js · 地形 · VFX"]
   Store --> Platform["src/platform クロスプラットフォーム<br/>Web · Tauri v2 (Rust)"]
@@ -239,7 +239,7 @@ pnpm run tauri:build           # Windows / macOS / Linux ネイティブパッ�
 ## 旧版アーカイブ (jyx2)
 
 > [!NOTE]
-> JYX3以前に **Unity 2022.3 LTS** で制作された初代 **`jyx2`** は**正式完結・読み取り専用アーカイブとして凍結**されており、JYX3の 1:1 仕様参照およびオフライン素材抽出元として保存されています。
+>『群侠伝、起動！』以前に **Unity 2022.3 LTS** で制作された初代 **`jyx2`** は**正式完結・読み取り専用アーカイブとして凍結**されており、『群侠伝、起動！』の 1:1 仕様参照およびオフライン素材抽出元として保存されています。
 
 | リソース | 内容 |
 | :--- | :--- |
@@ -255,24 +255,24 @@ pnpm run tauri:build           # Windows / macOS / Linux ネイティブパッ�
 | レベル | ドキュメント | 用途 |
 | :--- | :--- | :--- |
 | **Level 0** | [`AGENTS.md`](./AGENTS.md) | リポジトリ境界・`jyx2/` 読み取り専用ルール・タスク案内 |
-| **Level 1** | [`jyx3/README.ja.md`](./jyx3/README.ja.md) · [`jyx3/AGENTS.md`](./jyx3/AGENTS.md) · [`ARCHITECTURE.md`](./jyx3/docs/ARCHITECTURE.md) | JYX3 導入ガイド・アーキテクチャ構成・拡張レシピ |
+| **Level 1** | [`jyx3/README.ja.md`](./jyx3/README.ja.md) · [`jyx3/AGENTS.md`](./jyx3/AGENTS.md) · [`ARCHITECTURE.md`](./jyx3/docs/ARCHITECTURE.md) | 『群侠伝、起動！』導入ガイド・アーキテクチャ構成・拡張レシピ |
 | **Level 2** | [`CORE_AND_EVENTS.md`](./jyx3/docs/CORE_AND_EVENTS.md) · [`MOD_SCHEMA.md`](./jyx3/docs/MOD_SCHEMA.md) | RPG/戦棋コア・イベントスクリプト・セーブ分離・MOD Schema |
 | **Level 2** | [`ENGINE_3D.md`](./jyx3/docs/ENGINE_3D.md) · [`ASSET_PIPELINE.md`](./jyx3/docs/ASSET_PIPELINE.md) | Three.js シェーダー/地形/VFX・オフライン素材圧縮パイプライン |
-| **Level 2** | [`EDITOR_AND_MOD_WORKFLOW.md`](./jyx3/docs/EDITOR_AND_MOD_WORKFLOW.md) · [`TESTING_AND_INVARIANTS.md`](./jyx3/docs/TESTING_AND_INVARIANTS.md) | MODストア・侠啓STUDIO・ローカルプロジェクト・テスト規約 |
+| **Level 2** | [`EDITOR_AND_MOD_WORKFLOW.md`](./jyx3/docs/EDITOR_AND_MOD_WORKFLOW.md) · [`TESTING_AND_INVARIANTS.md`](./jyx3/docs/TESTING_AND_INVARIANTS.md) | MODストア・XiaStart STUDIO・ローカルプロジェクト・テスト規約 |
 | **Level 2** | [`CROSS_PLATFORM.md`](./jyx3/docs/CROSS_PLATFORM.md) · [`WEB_DEPLOYMENT.md`](./jyx3/docs/WEB_DEPLOYMENT.md) | Web静的配信および PC / Android / iOS (Tauri v2) ビルド |
 
 ---
 
 ## サードパーティオープンソース謝辞
 
-JYX3（`jynew`）は以下の優れたオープンソースプロジェクトにより構築されています。作者およびコントリビューターの皆様に深く感謝いたします。全クレジットは [`openSourceCredits.ts`](./jyx3/src/core/meta/openSourceCredits.ts) で一元管理され、アプリ内の **「ヘルプ → エディタ情報」** およびタイトル画面 **「バージョン情報」** にも表示されます。
+『群侠伝、起動！』（`jynew`）は以下の優れたオープンソースプロジェクトにより構築されています。作者およびコントリビューターの皆様に深く感謝いたします。全クレジットは [`openSourceCredits.ts`](./jyx3/src/core/meta/openSourceCredits.ts) で一元管理され、アプリ内の **「ヘルプ → エディタ情報」** およびタイトル画面 **「バージョン情報」** にも表示されます。
 
 ### コアランタイム＆エディタ
 
 | コンポーネント | パッケージ | ライセンス | 用途 |
 | :--- | :--- | :--- | :--- |
 | **[Three.js](https://threejs.org/)** | `three` | MIT | 3Dシーン描画、シェーダー、ボーンアニメ、パーティクルVFX＆ギズモ |
-| **[React](https://react.dev/)** | `react` / `react-dom` | MIT | ゲームUI、MODストア＆侠啓STUDIO UIフレームワーク |
+| **[React](https://react.dev/)** | `react` / `react-dom` | MIT | ゲームUI、MODストア＆XiaStart STUDIO UIフレームワーク |
 | **[AG Grid Community](https://www.ag-grid.com/)** | `ag-grid-community` / `ag-grid-react` | MIT | ゲームロジック設定ハブの編集可能スプレッドシートエンジン |
 | **[Monaco Editor](https://github.com/microsoft/monaco-editor)** | `monaco-editor` | MIT | 内蔵 VS Code 同等 TypeScript スクリプトIDE＆補完 |
 | **[Sucrase](https://github.com/alangpierce/sucrase)** | `sucrase` | MIT | ブラウザ内軽量 TypeScript MODスクリプト即時トランスパイラ |

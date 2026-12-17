@@ -1,6 +1,6 @@
 # 社区贡献指南（Contributing Guide）
 
-欢迎为《群侠传，启动！》新一代工程 **JYX3** 贡献代码、MOD 范例与文档！
+欢迎为《群侠传，启动！》工程 **JYX3** 贡献代码、MOD 范例与文档！
 
 > [!IMPORTANT]
 > **`jyx2/` 已封存只读（Archived / Read-Only）**

@@ -2,14 +2,14 @@
 
 **English** · [简体中文](./README.zh-CN.md) · [繁體中文](./README.zh-TW.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md)
 
-# Heroes of Jin Yong: Launch! · JYX3
+# Wuxia GO!
 
-**Web-First Open-Source 3D Wuxia Tactical RPG Engine, MOD Store & Xiaqi STUDIO Creation Suite**  
-*《群侠传，启动！》 · Next-Generation 3D Wuxia RPG Platform*
+**Web-First Open-Source 3D Wuxia Tactical RPG Engine, MOD Store & XiaStart STUDIO Creation Suite**  
+*《群侠传，启动！》 · Open-Source 3D Wuxia RPG Platform*
 
 <br/>
 
-[![Play Online](https://img.shields.io/badge/%F0%9F%8C%90_Play_Online-JYX3_Zero--Install_Web-f59e0b?style=for-the-badge)](https://jynew.github.io/jynew/)
+[![Play Online](https://img.shields.io/badge/%F0%9F%8C%90_Play_Online-Zero--Install_Web-f59e0b?style=for-the-badge)](https://jynew.github.io/jynew/)
 [![Active Workspace](https://img.shields.io/badge/%F0%9F%9A%80_Active_Workspace-jyx3%2F-16a34a?style=for-the-badge)](./jyx3/README.md)
 [![Archived Legacy](https://img.shields.io/badge/%F0%9F%93%9C_Legacy_Archive-jyx2%2F_(Unity_Frozen)-64748b?style=for-the-badge)](./jyx2/README.md)
 
@@ -21,15 +21,15 @@
 
 <br/>
 
-[Official Built-in MODs](#official-built-in-mods) · [Xiaqi STUDIO](#xiaqi-studio) · [Architecture](#architecture) · [Quick Start](#quick-start) · [Legacy Archive (jyx2)](#legacy-archive-jyx2) · [Documentation](#documentation) · [Open-Source Credits](#open-source-components--acknowledgments)
+[Official Built-in MODs](#official-built-in-mods) · [XiaStart STUDIO](#xiastart-studio) · [Architecture](#architecture) · [Quick Start](#quick-start) · [Legacy Archive (jyx2)](#legacy-archive-jyx2) · [Documentation](#documentation) · [Open-Source Credits](#open-source-components--acknowledgments)
 
 </div>
 
 ---
 
-**Heroes of Jin Yong: Launch! · JYX3 (`jynew`)** is a free, open-source, community-driven **3D Wuxia Tactical RPG engine and MOD authoring platform**, paying tribute to the classic DOS martial arts RPG *Heroes of Jin Yong* (*金庸群侠传*).
+**Wuxia GO! (`jynew`)** is a free, open-source, community-driven **3D Wuxia Tactical RPG engine and MOD authoring platform**, paying tribute to the classic DOS martial arts RPG *Heroes of Jin Yong* (*金庸群侠传*).
 
-Completely rebuilt from the ground up with **Three.js + React 19 + TypeScript 5 + Tauri v2 (Rust)**, JYX3 recreates 1:1 every 3D scene, character, martial art, and storyline from the archived Unity edition (`jyx2`) in browsers and lightweight native apps. It ships with the built-in WYSIWYG authoring suite **Xiaqi STUDIO** and full **multi-language support** (Simplified Chinese, Traditional Chinese, English, Japanese, and Korean with automatic OS locale detection), empowering players, MOD creators, and AI-assisted workflows alike.
+Completely rebuilt from the ground up with **Three.js + React 19 + TypeScript 5 + Tauri v2 (Rust)**, Wuxia GO! recreates 1:1 every 3D scene, character, martial art, and storyline from the archived Unity edition (`jyx2`) in browsers and lightweight native apps. It ships with the built-in WYSIWYG authoring suite **XiaStart STUDIO** and full **multi-language support** (Simplified Chinese, Traditional Chinese, English, Japanese, and Korean with automatic OS locale detection), empowering players, MOD creators, and AI-assisted workflows alike.
 
 > [!TIP]
 > **Zero-Install Online Demo**: No client download or Unity installation required — open **[https://jynew.github.io/jynew/](https://jynew.github.io/jynew/)** in your browser to play all built-in 3D Wuxia MODs immediately.
@@ -96,7 +96,7 @@ Official original mystery Wuxia sample campaign (3–4 hours): play as **Mo Chua
 
 ### 3. *Endless Wuxia Roguelike DEMO* `xiastart-roguelike`
 
-An auto-battler tactical tower-climbing Roguelike MOD set in Nameless Valley: **26 battle arenas**, a **320-hero pool**, and **98 martial arts**. Showcases JYX3's pure TypeScript MOD SDK via **Beichou's 3-Pick-1 Card Draft** and the cross-run **Fortune Pavilion** ink-wash achievement gallery.
+An auto-battler tactical tower-climbing Roguelike MOD set in Nameless Valley: **26 battle arenas**, a **320-hero pool**, and **98 martial arts**. Showcases Wuxia GO!'s pure TypeScript MOD SDK via **Beichou's 3-Pick-1 Card Draft** and the cross-run **Fortune Pavilion** ink-wash achievement gallery.
 
 <p align="center">
   <img src="./jyx3/assets/banners/roguelike-banner.png" alt="Endless Wuxia Roguelike DEMO Official Banner" width="100%" /><br/>
@@ -118,13 +118,13 @@ An auto-battler tactical tower-climbing Roguelike MOD set in Nameless Valley: **
 
 ---
 
-## Xiaqi STUDIO
+## XiaStart STUDIO
 
-**Xiaqi STUDIO** is JYX3's built-in WYSIWYG 3D Wuxia creation suite — click **Creation Tools** on the homepage or open any local project to launch it. Zero Unity or paid plugin dependencies, full-module Undo/Redo, live Zod schema diagnostics, and one-click **▶ Playtest** round-tripping.
+**XiaStart STUDIO** is Wuxia GO!'s built-in WYSIWYG 3D Wuxia creation suite — click **Creation Tools** on the homepage or open any local project to launch it. Zero Unity or paid plugin dependencies, full-module Undo/Redo, live Zod schema diagnostics, and one-click **▶ Playtest** round-tripping.
 
 <p align="center">
-  <img src="./docs/images/jyx3/studio-showcase.webp" alt="Xiaqi STUDIO 3D Wuxia Authoring Workbench Overview" width="100%" /><br/>
-  <sub><b>Xiaqi STUDIO</b> · Official 3D Wuxia MOD Authoring Workbench</sub>
+  <img src="./docs/images/jyx3/studio-showcase.webp" alt="XiaStart STUDIO 3D Wuxia Authoring Workbench Overview" width="100%" /><br/>
+  <sub><b>XiaStart STUDIO</b> · Official 3D Wuxia MOD Authoring Workbench</sub>
 </p>
 
 ### Six Core Capabilities
@@ -143,31 +143,31 @@ An auto-battler tactical tower-climbing Roguelike MOD set in Nameless Valley: **
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/images/jyx3/studio-3d-scene.webp" alt="Xiaqi STUDIO 3D Scene Editor" width="100%" /><br/>
+      <img src="./docs/images/jyx3/studio-3d-scene.webp" alt="XiaStart STUDIO 3D Scene Editor" width="100%" /><br/>
       <sub><b>3D Scene Workbench</b><br/>Dockable panels, raycast selection & live lighting post-processing</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/images/jyx3/studio-battlefield.webp" alt="Xiaqi STUDIO 3D Tactical Battlefield Editor" width="100%" /><br/>
+      <img src="./docs/images/jyx3/studio-battlefield.webp" alt="XiaStart STUDIO 3D Tactical Battlefield Editor" width="100%" /><br/>
       <sub><b>3D Tactical Battlefield Editor</b><br/>Stage grid painting, legacy grid import & one-click 6v6 setup</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/images/jyx3/studio-ts-ide.webp" alt="Xiaqi STUDIO Monaco TypeScript 5 Script IDE" width="100%" /><br/>
+      <img src="./docs/images/jyx3/studio-ts-ide.webp" alt="XiaStart STUDIO Monaco TypeScript 5 Script IDE" width="100%" /><br/>
       <sub><b>Monaco TypeScript 5 Script IDE</b><br/><code>defineMod</code> SDK, 50 typed hooks & sandbox dry-run verification</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/images/jyx3/studio-data-grid.webp" alt="Xiaqi STUDIO Game Logic Config Hub (AG Grid)" width="100%" /><br/>
+      <img src="./docs/images/jyx3/studio-data-grid.webp" alt="XiaStart STUDIO Game Logic Config Hub (AG Grid)" width="100%" /><br/>
       <sub><b>Game Logic Config Hub (AG Grid)</b><br/>Built-in + custom data tables, Excel interop & CSV/ZIP sync</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/images/jyx3/studio-asset-center.webp" alt="Xiaqi STUDIO Full Asset Center" width="100%" /><br/>
+      <img src="./docs/images/jyx3/studio-asset-center.webp" alt="XiaStart STUDIO Full Asset Center" width="100%" /><br/>
       <sub><b>Full Asset Center (933+)</b><br/>Unified preview & import for 3D models, 98 battle VFX, portraits & audio</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/images/jyx3/studio-project-settings.webp" alt="Xiaqi STUDIO Project Settings & Banner Studio" width="100%" /><br/>
+      <img src="./docs/images/jyx3/studio-project-settings.webp" alt="XiaStart STUDIO Project Settings & Banner Studio" width="100%" /><br/>
       <sub><b>Project Settings & Banner Studio</b><br/>MOD metadata, 16:9 cover visual studio & live schema diagnostics</sub>
     </td>
   </tr>
@@ -180,7 +180,7 @@ An auto-battler tactical tower-climbing Roguelike MOD set in Nameless Valley: **
 ```mermaid
 flowchart LR
   Sources["MOD Sources<br/>Built-in · Steam · Remote · Local"] --> Store["Zustand State Layer<br/>mod / game / editor"]
-  Store --> UI["React 19 + Tailwind v4<br/>Store · Gameplay · Xiaqi STUDIO"]
+  Store --> UI["React 19 + Tailwind v4<br/>Store · Gameplay · XiaStart STUDIO"]
   Store --> Core["src/core Headless Domain<br/>Zod · Tactics · TS5 SDK · i18n"]
   Store --> Engine["src/engine 3D Engine<br/>Three.js · Terrain · VFX"]
   Store --> Platform["src/platform Cross-Platform<br/>Web · Tauri v2 (Rust)"]
@@ -192,14 +192,14 @@ flowchart LR
 - **Lightweight Cross-Platform Delivery**: Static Web deployment (GitHub Pages / Cloudflare Pages with Plan-A compression) plus Tauri v2 native shells (Windows / macOS / Linux / Android / iOS).
 
 <details>
-<summary><b>Compare: Archived Legacy <code>jyx2</code> (Unity) vs. Next-Gen <code>jyx3</code></b></summary>
+<summary><b>Compare: Archived Legacy <code>jyx2</code> (Unity) vs. <code>jyx3</code></b></summary>
 <br/>
 
-| Dimension | Legacy `jyx2` (Archived) | Next-Gen `jyx3` (Sole Active Workspace) |
+| Dimension | Legacy `jyx2` (Archived) | `jyx3` (Sole Active Workspace) |
 | :--- | :--- | :--- |
 | **Tech Stack** | Unity 2022.3 LTS (C# / UGUI / xLua) | **Three.js + React 19 + TypeScript 5 + Monaco / AG Grid + Tauri v2** |
 | **Play Experience** | Native client download (Steam / TapTap / App Store) | **Zero-install instant Web play** + **lightweight PC / Mobile native shells** |
-| **MOD Authoring** | Unity Editor + commercial plugins (Odin Inspector, etc.) | **Built-in Xiaqi STUDIO 3D workbench** (zero commercial plugin dependencies) |
+| **MOD Authoring** | Unity Editor + commercial plugins (Odin Inspector, etc.) | **Built-in XiaStart STUDIO 3D workbench** (zero commercial plugin dependencies) |
 | **Scripting & Extensions** | xLua + ScriptableObject | **TypeScript 5 layered SDK (50 typed hooks / declarative UI / i18n) + Lua migration** |
 | **Assets & Bundle Size** | Full AssetBundle redistribution | **Offline 1:1 extraction + Plan-A compression (Meshopt + WebP + FFmpeg)** |
 | **AI Collaboration & QA** | Unity scene YAML / tight engine coupling | **Headless core + Zod Schema + 64+ unit suites + auto-generated `AGENTS.md`** |
@@ -263,14 +263,14 @@ See [`CROSS_PLATFORM.md`](./jyx3/docs/CROSS_PLATFORM.md) and [`WEB_DEPLOYMENT.md
 
 ```text
 jynew/
-├── jyx3/                       # [Sole Active Workspace] Engine, MOD Store, Xiaqi STUDIO & Tauri v2
+├── jyx3/                       # [Sole Active Workspace] Engine, MOD Store, XiaStart STUDIO & Tauri v2
 │   ├── src/                    #   core (headless + i18n) / engine (Three.js) / store / platform / ui / assets
 │   ├── scripts/                #   Offline asset extraction, MOD validation, AI CLI & Plan-A compression
 │   ├── schemas/                #   Auto-exported JSON Schema (mod.schema.json)
 │   ├── src-tauri/              #   Rust + Tauri v2 cross-platform shell & local project IPC
 │   ├── local-mods/             #   Local multi-file AI-friendly MOD workspaces (git-ignored)
-│   ├── docs/                   #   JYX3 technical deep-dive guides
-│   └── AGENTS.md               #   Level 1: JYX3 workspace AI developer guide
+│   ├── docs/                   #   technical deep-dive guides
+│   └── AGENTS.md               #   Level 1: workspace AI developer guide
 ├── jyx2/                       # [Frozen Read-Only Archive] Legacy Unity 2022.3 LTS completed edition
 ├── docs/
 │   ├── JYX2_ARCHIVE.md         #   jyx2 archive reference & 1:1 read-only parity index
@@ -288,7 +288,7 @@ jynew/
 ## Legacy Archive (jyx2)
 
 > [!NOTE]
-> Before JYX3, the **Unity 2022.3 LTS** edition **`jyx2`** represented years of community effort. It is now **officially completed and frozen as a read-only archive**, serving as the 1:1 gameplay parity reference and offline asset source for JYX3.
+> Before Wuxia GO!, the **Unity 2022.3 LTS** edition **`jyx2`** represented years of community effort. It is now **officially completed and frozen as a read-only archive**, serving as the 1:1 gameplay parity reference and offline asset source for Wuxia GO!.
 
 | Archive Resource | Description |
 | :--- | :--- |
@@ -306,24 +306,24 @@ The repository follows a **Level 0 → Level 1 → Level 2** progressive documen
 | Level | Documents | When to Read |
 | :--- | :--- | :--- |
 | **Level 0** | [`AGENTS.md`](./AGENTS.md) | Repo boundaries, `jyx2/` read-only rules & task routing |
-| **Level 1** | [`jyx3/README.md`](./jyx3/README.md) · [`jyx3/AGENTS.md`](./jyx3/AGENTS.md) · [`ARCHITECTURE.md`](./jyx3/docs/ARCHITECTURE.md) | JYX3 onboarding, architecture layers & extension recipes |
+| **Level 1** | [`jyx3/README.md`](./jyx3/README.md) · [`jyx3/AGENTS.md`](./jyx3/AGENTS.md) · [`ARCHITECTURE.md`](./jyx3/docs/ARCHITECTURE.md) | Wuxia GO! onboarding, architecture layers & extension recipes |
 | **Level 2** | [`CORE_AND_EVENTS.md`](./jyx3/docs/CORE_AND_EVENTS.md) · [`MOD_SCHEMA.md`](./jyx3/docs/MOD_SCHEMA.md) | RPG / tactical core, script events, save isolation & MOD Schema |
 | **Level 2** | [`ENGINE_3D.md`](./jyx3/docs/ENGINE_3D.md) · [`ASSET_PIPELINE.md`](./jyx3/docs/ASSET_PIPELINE.md) | Three.js shaders/terrain/VFX & offline extraction/compression pipeline |
-| **Level 2** | [`EDITOR_AND_MOD_WORKFLOW.md`](./jyx3/docs/EDITOR_AND_MOD_WORKFLOW.md) · [`TESTING_AND_INVARIANTS.md`](./jyx3/docs/TESTING_AND_INVARIANTS.md) | MOD Store, Xiaqi STUDIO, local workspaces & testing invariants |
+| **Level 2** | [`EDITOR_AND_MOD_WORKFLOW.md`](./jyx3/docs/EDITOR_AND_MOD_WORKFLOW.md) · [`TESTING_AND_INVARIANTS.md`](./jyx3/docs/TESTING_AND_INVARIANTS.md) | MOD Store, XiaStart STUDIO, local workspaces & testing invariants |
 | **Level 2** | [`CROSS_PLATFORM.md`](./jyx3/docs/CROSS_PLATFORM.md) · [`WEB_DEPLOYMENT.md`](./jyx3/docs/WEB_DEPLOYMENT.md) | Static Web deployment & PC / Android / iOS (Tauri v2) packaging |
 
 ---
 
 ## Open-Source Components & Acknowledgments
 
-JYX3 (`jynew`) is built upon the following outstanding open-source projects — our heartfelt thanks to every author and contributor. All attributions are centrally maintained in [`openSourceCredits.ts`](./jyx3/src/core/meta/openSourceCredits.ts) and displayed in-app under **Help → About Studio** and the Title Screen **Version Info** sheet.
+Wuxia GO! (`jynew`) is built upon the following outstanding open-source projects — our heartfelt thanks to every author and contributor. All attributions are centrally maintained in [`openSourceCredits.ts`](./jyx3/src/core/meta/openSourceCredits.ts) and displayed in-app under **Help → About Studio** and the Title Screen **Version Info** sheet.
 
 ### Core Runtime & Editor
 
 | Component | Package(s) | License | Purpose |
 | :--- | :--- | :--- | :--- |
 | **[Three.js](https://threejs.org/)** | `three` | MIT | 3D scene rendering, shaders, skeletal animation, VFX particles & Gizmos |
-| **[React](https://react.dev/)** | `react` / `react-dom` | MIT | Live game UI, MOD Store & Xiaqi STUDIO workbench UI framework |
+| **[React](https://react.dev/)** | `react` / `react-dom` | MIT | Live game UI, MOD Store & XiaStart STUDIO workbench UI framework |
 | **[AG Grid Community](https://www.ag-grid.com/)** | `ag-grid-community` / `ag-grid-react` | MIT | Editable spreadsheet engine for the Game Logic Config Hub |
 | **[Monaco Editor](https://github.com/microsoft/monaco-editor)** | `monaco-editor` | MIT | Embedded VS Code-grade TypeScript script IDE & IntelliSense |
 | **[Sucrase](https://github.com/alangpierce/sucrase)** | `sucrase` | MIT | Lightweight in-browser TypeScript MOD script transpiler & runtime |

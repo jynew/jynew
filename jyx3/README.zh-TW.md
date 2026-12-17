@@ -1,8 +1,8 @@
 [English](./README.md) · [简体中文](./README.zh-CN.md) · **繁體中文** · [日本語](./README.ja.md) · [한국어](./README.ko.md)
 
-# JYX3 · 新一代 Web / Three.js 完整復刻版《金庸群俠傳 3D 重製版》
+# 《群俠傳，啟動！》 · Web / Three.js 完整復刻版《金庸群俠傳 3D 重製版》
 
-**JYX3** 是 `jynew` 專案的**唯一活躍工作空間**與下一代 Web-First 3D 武俠戰棋 RPG 引擎 / 所見即所得 MOD 工坊，在瀏覽器與 Rust 輕量端（Tauri v2）中 **1:1 復刻已封存的 `jyx2`（金庸群俠傳 3D 復刻版 & 渡城殘魂傳 & 無限肉鴿武俠）** 的全部體驗，同時面向人類開發者與 AI Agent 深度最佳化。
+**`jyx3/`** 是 `jynew` 專案的**唯一活躍工作空間**與 Web-First 3D 武俠戰棋 RPG 引擎 / 所見即所得 MOD 工坊，在瀏覽器與 Rust 輕量端（Tauri v2）中 **1:1 復刻已封存的 `jyx2`（金庸群俠傳 3D 復刻版 & 渡城殘魂傳 & 無限肉鴿武俠）** 的全部體驗，同時面向人類開發者與 AI Agent 深度最佳化。
 
 ## 核心特性
 

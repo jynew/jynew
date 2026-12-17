@@ -189,7 +189,7 @@ const messages: TranslationCatalog = {
   "凡品": "凡品",
   "反弹-{reflectDamage}": "反射-{reflectDamage}",
   "返回": "戻る",
-  "返回 侠启Studio": "侠啓STUDIO へ戻る",
+  "返回 侠启Studio": "XiaStart STUDIO へ戻る",
   "返回标题": "タイトルへ戻る",
   "返回启动器": "ランチャーへ戻る",
   "返回行走": "探索へ戻る",

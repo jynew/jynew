@@ -44,6 +44,7 @@ pnpm run build          # vite build production bundle (+ catalog generation & a
 | MOD Store Hub, Dockable IDE editor, local MOD workspaces, AI MOD authoring | [`docs/EDITOR_AND_MOD_WORKFLOW.md`](docs/EDITOR_AND_MOD_WORKFLOW.md) |
 | `.jyx3mod.json` & multi-file project Zod schema reference | [`docs/MOD_SCHEMA.md`](docs/MOD_SCHEMA.md) |
 | Read-only `jyx2/` offline extraction, `public/` layout, audio banks & Web compression | [`docs/ASSET_PIPELINE.md`](docs/ASSET_PIPELINE.md) |
+| i18n glossary: brand names, game terms & banned wording for all locales | [`docs/I18N_GLOSSARY.md`](docs/I18N_GLOSSARY.md) |
 | Vitest suite inventory, muted headless browser rules & critical invariants | [`docs/TESTING_AND_INVARIANTS.md`](docs/TESTING_AND_INVARIANTS.md) |
 | Web / Tauri v2 (PC, Android, iOS) packaging & Rust IPC bridge | [`docs/CROSS_PLATFORM.md`](docs/CROSS_PLATFORM.md) |
 | Archived `jyx2/` Unity 1:1 read-only reference map | [`../docs/JYX2_ARCHIVE.md`](../docs/JYX2_ARCHIVE.md) |

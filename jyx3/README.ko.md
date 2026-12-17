@@ -1,8 +1,8 @@
 [English](./README.md) · [简体中文](./README.zh-CN.md) · [繁體中文](./README.zh-TW.md) · [日本語](./README.ja.md) · **한국어**
 
-# JYX3 · 차세대 Web / Three.js 3D 무협 RPG 엔진 및 협계 STUDIO
+# 《군협전, 기동!》 · Web / Three.js 3D 무협 RPG 엔진 및 XiaStart STUDIO
 
-**JYX3** 는 `jynew` 프로젝트의 **유일한 활성 워크스페이스**로, **Three.js + React 19 + TypeScript 5 + Tauri v2 (Rust)** 기반의 차세대 웹 우선 3D 무협 전술 RPG 엔진 및 WYSIWYG MOD 제작 스위트입니다. 동결 아카이브된 `jyx2` 의 모든 경험을 브라우저와 경량 네이티브 앱에서 1:1 재현합니다.
+**`jyx3/`** 는 `jynew` 프로젝트의 **유일한 활성 워크스페이스**로, **Three.js + React 19 + TypeScript 5 + Tauri v2 (Rust)** 기반의 웹 우선 3D 무협 전술 RPG 엔진 및 WYSIWYG MOD 제작 스위트입니다. 동결 아카이브된 `jyx2` 의 모든 경험을 브라우저와 경량 네이티브 앱에서 1:1 재현합니다.
 
 ## 핵심 특징
 
@@ -13,7 +13,7 @@
 - **전면 다국어(i18n) 아키텍처**
   - 외부 의존성 없는 순수 코어 다국어 엔진(`src/core/i18n/`)으로 **간체 중국어 · 번체 중국어 · English · 일본어 · 한국어** 완벽 지원.
   - 시작 시 OS / 브라우저 / Tauri 시스템 언어 자동 감지 초기화, 언어별 동적 청크 분할, 새로고침 없는 즉시 전환, MOD별 `locales/` 및 `sdk.i18n` 제공.
-- **MOD 스토어 및 도킹형 WYSIWYG 제작 도구(협계 STUDIO)**
+- **MOD 스토어 및 도킹형 WYSIWYG 제작 도구(XiaStart STUDIO)**
   - 내장 · 원격 · Steam 창작마당 · 로컬 다중 파일 프로젝트 지원, 전 모듈 Undo/Redo, Zod 실시간 진단 및 원클릭 **▶ 테스트 플레이**.
 
 ## 빠른 시작
@@ -45,7 +45,7 @@ pnpm run optimize:dist       # Plan-A 웹 압축 (Meshopt + WebP + FFmpeg)
 | 분류 | 구성요소 | 라이선스 | 용도 |
 | :--- | :--- | :--- | :--- |
 | 런타임/3D | **[Three.js](https://threejs.org/)** (`three`) | MIT | 3D 씬 렌더링, 셰이더, 스켈레탈 애니메이션, VFX 및 기즈모 |
-| 런타임/UI | **[React](https://react.dev/)** (`react`, `react-dom`) | MIT | 게임 UI, MOD 스토어 및 협계 STUDIO UI 프레임워크 |
+| 런타임/UI | **[React](https://react.dev/)** (`react`, `react-dom`) | MIT | 게임 UI, MOD 스토어 및 XiaStart STUDIO UI 프레임워크 |
 | 테이블 편집 | **[AG Grid Community](https://www.ag-grid.com/)** (`ag-grid-community`, `ag-grid-react`) | MIT | 게임 설정 테이블용 편집 가능 스프레드시트 엔진 |
 | 스크립트 IDE | **[Monaco Editor](https://github.com/microsoft/monaco-editor)** (`monaco-editor`) | MIT | 내장 TypeScript 스크립트 IDE 및 언어 서비스 |
 | 스크립트 실행 | **[Sucrase](https://github.com/alangpierce/sucrase)** (`sucrase`) | MIT | 브라우저 경량 TypeScript MOD 스크립트 즉시 트랜스파일 |

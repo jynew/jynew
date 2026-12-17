@@ -361,7 +361,7 @@ describe('JYX3 Multi-Language (i18n) System', () => {
       await setActiveModI18nContext('jyx2-remake');
       expect(tModForLocale('en', '胡斐')).toBe('Hu Fei');
       expect(tModForLocale('en', '小虾米居')).not.toMatch(/[\u4e00-\u9fff]/);
-      expect(tModForLocale('en', '小虾米居')).toContain('Xiao Xiaomi');
+      expect(tModForLocale('en', '小虾米居')).toContain('Xiao Xiami');
       expect(tModForLocale('en', '请问你是胡斐胡大哥吗？')).not.toMatch(/[\u4e00-\u9fff]/);
       expect(tModForLocale('ko', '请问你是胡斐胡大哥吗？')).not.toMatch(/[\u4e00-\u9fff]/);
     });
@@ -422,7 +422,7 @@ describe('i18n review regressions (PR 1526)', () => {
 
   it('only applies the {name}居 template to known owners', async () => {
     await setActiveModI18nContext('jyx2-remake');
-    expect(tModForLocale('en', '小虾米居')).toContain('Xiao Xiaomi');
+    expect(tModForLocale('en', '小虾米居')).toContain('Xiao Xiami');
     expect(tModForLocale('en', '邻居')).toBe('邻居');
 
     setModI18nPlayerName('阿飞');
@@ -440,5 +440,108 @@ describe('i18n review regressions (PR 1526)', () => {
     expect(label).toContain('3');
     expect(label).not.toMatch(/[\u4e00-\u9fff]/);
     expect(tModForLocale('zh-CN', '5级 · 江湖 · 队伍:3人')).toBe('5级 · 江湖 · 队伍:3人');
+  });
+});
+
+/**
+ * Enforces the canonical renderings in docs/I18N_GLOSSARY.md across every engine and
+ * built-in MOD catalog, plus the banned wording in user-facing docs.
+ */
+describe('glossary consistency (docs/I18N_GLOSSARY.md)', () => {
+  const PACKS: ModContentPackId[] = ['shared', 'roguelike', 'sample', 'jyx2'];
+  type Rule = { term: string; locales: LocaleId[]; expected: RegExp; maxKeyLength?: number; except?: string[] };
+  const GLOSSARY_RULES: Rule[] = [
+    { term: '侠启', locales: ['en', 'ja', 'ko'], expected: /XiaStart/ },
+    { term: '群侠传，启动', locales: ['en'], expected: /Wuxia GO!/ },
+    { term: '武侠', locales: ['en'], expected: /Wuxia/ },
+    { term: '小虾米', locales: ['en'], expected: /Xiao Xiami/ },
+    // UI labels & proper nouns only; long entries are free-form narrative.
+    { term: '江湖', locales: ['en'], expected: /Jianghu/, maxKeyLength: 16, except: ['继续江湖', '笑傲江湖', '《笑傲江湖》！'] },
+    { term: '武林盟主', locales: ['en'], expected: /Wulin Alliance Leader/, maxKeyLength: 16 },
+    { term: '轻功', locales: ['en'], expected: /Agility/i, maxKeyLength: 16 },
+    { term: '银两', locales: ['en'], expected: /silver/i, maxKeyLength: 16 },
+  ];
+  const BANNED: Partial<Record<LocaleId, RegExp>> = {
+    en: /Xiaqi|XiaQi|\bXQ\b|Xiao Xiaomi|Xiaoxiami|\blightness\b|\btaels?\b|lightness[ -]skill|Legend of Jin Yong Heroes|Heroes' Chronicles|Jin Yong: Launch|Martial Alliance|Grand Chief of the Martial World/i,
+    ja: /侠啓|Xiaqi/,
+    ko: /협계|Xiaqi/,
+  };
+
+  function allEntries(locale: LocaleId): [string, string][] {
+    const out: [string, string][] = Object.entries(getRegisteredCatalog(locale) ?? {});
+    for (const pack of PACKS) out.push(...Object.entries(getRegisteredModCatalog(pack, locale) ?? {}));
+    return out;
+  }
+
+  beforeAll(async () => {
+    await preloadAllLocales();
+    await preloadAllModLocales();
+  });
+
+  it('renders glossary terms consistently in every catalog', () => {
+    const violations: string[] = [];
+    for (const rule of GLOSSARY_RULES) {
+      for (const locale of rule.locales) {
+        for (const [key, value] of allEntries(locale)) {
+          if (!key.includes(rule.term)) continue;
+          if (rule.maxKeyLength !== undefined && key.length > rule.maxKeyLength) continue;
+          if (rule.except?.includes(key)) continue;
+          if (!rule.expected.test(value)) violations.push(`[${locale}] ${key} -> ${value}`);
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it('contains no banned legacy renderings', () => {
+    const violations: string[] = [];
+    for (const [locale, pattern] of Object.entries(BANNED) as [LocaleId, RegExp][]) {
+      for (const [key, value] of allEntries(locale)) {
+        if (pattern.test(value)) violations.push(`[${locale}] ${key} -> ${value.slice(0, 80)}`);
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it('keeps "next-generation" wording and legacy brand spellings out of user-facing docs', () => {
+    const repoRoot = path.resolve(process.cwd(), '..');
+    const docs = [
+      ...['README.md', 'README.zh-CN.md', 'README.zh-TW.md', 'README.ja.md', 'README.ko.md', 'AGENTS.md', 'CONTRIBUTING.md'].map(
+        (f) => path.join(repoRoot, f)
+      ),
+      ...['README.md', 'README.zh-CN.md', 'README.zh-TW.md', 'README.ja.md', 'README.ko.md', 'AGENTS.md', 'package.json'].map(
+        (f) => path.join(repoRoot, 'jyx3', f)
+      ),
+      ...fs
+        .readdirSync(path.join(repoRoot, 'jyx3', 'docs'))
+        .filter((f) => f.endsWith('.md') && f !== 'I18N_GLOSSARY.md')
+        .map((f) => path.join(repoRoot, 'jyx3', 'docs', f)),
+    ];
+    const banned = /下一代|新一代|次世代|차세대|next[- ]gen|Jin Yong: Launch|Xiaqi|XiaQi|侠啓|협계 STUDIO|Xiao Xiaomi/i;
+    const violations: string[] = [];
+    for (const file of docs) {
+      if (!fs.existsSync(file)) continue;
+      fs.readFileSync(file, 'utf8')
+        .split('\n')
+        .forEach((line, idx) => {
+          if (banned.test(line)) violations.push(`${path.relative(repoRoot, file)}:${idx + 1}`);
+        });
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it('presents the product by its brand name only (no "JYX3") in READMEs', () => {
+    const repoRoot = path.resolve(process.cwd(), '..');
+    const readmes = ['README.md', 'README.zh-CN.md', 'README.zh-TW.md', 'README.ja.md', 'README.ko.md'].flatMap((f) => [
+      path.join(repoRoot, f),
+      path.join(repoRoot, 'jyx3', f),
+    ]);
+    const violations = readmes.flatMap((file) =>
+      fs
+        .readFileSync(file, 'utf8')
+        .split('\n')
+        .flatMap((line, idx) => (/JYX3/.test(line) ? [`${path.relative(repoRoot, file)}:${idx + 1}`] : []))
+    );
+    expect(violations).toEqual([]);
   });
 });

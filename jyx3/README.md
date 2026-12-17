@@ -1,8 +1,8 @@
 **English** · [简体中文](./README.zh-CN.md) · [繁體中文](./README.zh-TW.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md)
 
-# JYX3 · Next-Generation Web / Three.js 3D Wuxia RPG Engine & Xiaqi STUDIO
+# Wuxia GO! · Web / Three.js 3D Wuxia RPG Engine & XiaStart STUDIO
 
-**JYX3** is the **sole active workspace** of `jynew` — a Web-first 3D Wuxia Tactical RPG engine and WYSIWYG MOD workbench built with **Three.js + React 19 + TypeScript 5 + Tauri v2 (Rust)**. It delivers a 1:1 recreation of the archived `jyx2` experience (*Heroes of Jin Yong 3D Remake*, *Echoes of Ducheng*, and *Endless Wuxia Roguelike DEMO*) in browsers and lightweight native clients, engineered for both human developers and AI agents.
+**`jyx3/`** is the **sole active workspace** of `jynew` — a Web-first 3D Wuxia Tactical RPG engine and WYSIWYG MOD workbench built with **Three.js + React 19 + TypeScript 5 + Tauri v2 (Rust)**. It delivers a 1:1 recreation of the archived `jyx2` experience (*Heroes of Jin Yong 3D Remake*, *Echoes of Ducheng*, and *Endless Wuxia Roguelike DEMO*) in browsers and lightweight native clients, engineered for both human developers and AI agents.
 
 ## Core Highlights
 
@@ -13,7 +13,7 @@
 - **Full Multi-Language (i18n) Architecture**
   - Zero-dependency headless core i18n engine (`src/core/i18n/`) covering **Simplified Chinese (`zh-CN`), Traditional Chinese (`zh-TW`), English (`en`), Japanese (`ja`), and Korean (`ko`)**.
   - Automatic OS / browser / Tauri native locale detection on startup, per-locale code splitting, instant live switching without reload, and optional per-MOD `locales/` directories + `sdk.i18n`.
-- **MOD Store Hub & Dockable WYSIWYG Workbench (Xiaqi STUDIO)**
+- **MOD Store Hub & Dockable WYSIWYG Workbench (XiaStart STUDIO)**
   - Supports built-in sources, remote HTTP(S) `catalog.json` feeds, PC Steam Workshop integration, one-click cloning of read-only MODs into multi-file local workspaces (`local-mods/`), a dockable multi-panel IDE (3D scene / terrain sculpting / walkable brush / battlefield grid / asset center / Monaco TS5 IDE / AG Grid Config Hub), full Undo/Redo, and one-click **▶ Playtest**.
 - **AI-Native Architecture & Lightweight Cross-Platform Builds (Tauri v2)**
   - Pure headless core (`src/core/`) with zero rendering/DOM coupling, Zod validation, auto-exported [`schemas/mod.schema.json`](schemas/mod.schema.json), 64+ Vitest suites, and auto-generated per-MOD `AGENTS.md` + `ai/ai-context.json`.
@@ -51,7 +51,7 @@ pnpm run generate:catalog -- --mods=jyx2,roguelike --base-url=https://cdn.exampl
 ## Progressive Documentation Index
 
 - **Level 0 (Repository Entry)**: [`../AGENTS.md`](../AGENTS.md)
-- **Level 1 (JYX3 Overview)**: [`AGENTS.md`](AGENTS.md) · [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- **Level 1 (Engine Overview)**: [`AGENTS.md`](AGENTS.md) · [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - **Level 2 (Deep Guides)**:
   - [`docs/CORE_AND_EVENTS.md`](docs/CORE_AND_EVENTS.md) — Pure RPG core, tactical engine, EventGraph, save isolation & routing
   - [`docs/ENGINE_3D.md`](docs/ENGINE_3D.md) — Modular Three.js 3D engine, shaders, terrain, weapons, VFX & editor gizmos
@@ -63,12 +63,12 @@ pnpm run generate:catalog -- --mods=jyx2,roguelike --base-url=https://cdn.exampl
 
 ## Open-Source Components & Acknowledgments
 
-Maintained by **`jynew`**, JYX3 is built and powered by the following third-party open-source projects (also displayed in Studio **Help → About Studio** and Title Screen **Version Info**, centrally managed in [`src/core/meta/openSourceCredits.ts`](src/core/meta/openSourceCredits.ts) and verified by automated unit tests):
+Maintained by **`jynew`**, Wuxia GO! is built and powered by the following third-party open-source projects (also displayed in Studio **Help → About Studio** and Title Screen **Version Info**, centrally managed in [`src/core/meta/openSourceCredits.ts`](src/core/meta/openSourceCredits.ts) and verified by automated unit tests):
 
 | Category | Component | License | Purpose |
 | :--- | :--- | :--- | :--- |
 | Runtime / 3D | **[Three.js](https://threejs.org/)** (`three`) | MIT | 3D scene rendering, shaders, skeletal animation, VFX particles & Gizmos |
-| Runtime / UI | **[React](https://react.dev/)** (`react`, `react-dom`) | MIT | Game UI, MOD Store & Xiaqi STUDIO workbench UI framework |
+| Runtime / UI | **[React](https://react.dev/)** (`react`, `react-dom`) | MIT | Game UI, MOD Store & XiaStart STUDIO workbench UI framework |
 | Editor Grid | **[AG Grid Community](https://www.ag-grid.com/)** (`ag-grid-community`, `ag-grid-react`) | MIT | Open-source editable spreadsheet engine for game config tables |
 | Script IDE | **[Monaco Editor](https://github.com/microsoft/monaco-editor)** (`monaco-editor`) | MIT | Embedded VS Code-grade TypeScript script IDE & language services |
 | Script Runtime | **[Sucrase](https://github.com/alangpierce/sucrase)** (`sucrase`) | MIT | In-browser lightweight TypeScript MOD script transpiler & runtime |

@@ -1,8 +1,8 @@
 [English](./README.md) · **简体中文** · [繁體中文](./README.zh-TW.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md)
 
-# JYX3 · 新一代 Web / Three.js 完整复刻版《金庸群侠传 3D 重制版》
+# 《群侠传，启动！》 · Web / Three.js 完整复刻版《金庸群侠传 3D 重制版》
 
-**JYX3** 是 `jynew` 项目的**唯一活跃工作空间**与下一代 Web-First 3D 武侠战棋 RPG 引擎 / 所见即所得 MOD 工坊，在浏览器与 Rust 轻端（Tauri v2）中 **1:1 复刻已封存的 `jyx2`（金庸群侠传 3D 重制版 & 渡城残魂传 & 无限肉鸽武侠）** 的全部体验，同时面向人类开发者与 AI Agent 深度优化。
+**`jyx3/`** 是 `jynew` 项目的**唯一活跃工作空间**与 Web-First 3D 武侠战棋 RPG 引擎 / 所见即所得 MOD 工坊，在浏览器与 Rust 轻端（Tauri v2）中 **1:1 复刻已封存的 `jyx2`（金庸群侠传 3D 重制版 & 渡城残魂传 & 无限肉鸽武侠）** 的全部体验，同时面向人类开发者与 AI Agent 深度优化。
 
 ## 核心特性
 
@@ -51,7 +51,7 @@ pnpm run generate:catalog -- --mods=jyx2,roguelike --base-url=https://cdn.exampl
 ## 渐进式文档索引
 
 - **Level 0（仓库总入口）**：[`../AGENTS.md`](../AGENTS.md)
-- **Level 1（JYX3 概览）**：[`AGENTS.md`](AGENTS.md) · [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- **Level 1（引擎概览）**：[`AGENTS.md`](AGENTS.md) · [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - **Level 2（专题深入）**：
   - [`docs/CORE_AND_EVENTS.md`](docs/CORE_AND_EVENTS.md) — 纯核心 RPG、战棋引擎、EventGraph、存档隔离与路由
   - [`docs/ENGINE_3D.md`](docs/ENGINE_3D.md) — 模块化 Three.js 3D 引擎、材质、地形、角色武器、VFX 与编辑器控制器
