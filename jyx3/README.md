@@ -1,41 +1,56 @@
 # JYX3 · 新一代 Web / Three.js 完整复刻版《金庸群侠传 3D 重制版》
 
-**JYX3** 是 `jynew` 项目的下一代 Web-First 3D 武侠战棋 RPG 引擎与所见即所得 MOD 工坊，在浏览器与 Rust 轻端（Tauri v2）中 **1:1 复刻 `jyx2`（金庸群侠传 3D 重制版 & 渡城残魂传）** 的全部体验，同时保持核心引擎彻底面向 AI 开发优化。
+**JYX3** 是 `jynew` 项目的**唯一活跃工作空间**与下一代 Web-First 3D 武侠战棋 RPG 引擎 / 所见即所得 MOD 工坊，在浏览器与 Rust 轻端（Tauri v2）中 **1:1 复刻已封存的 `jyx2`（金庸群侠传 3D 重制版 & 渡城残魂传 & 无限肉鸽武侠）** 的全部体验，同时面向人类开发者与 AI Agent 深度优化。
 
 ## 核心特性
 
-- **1:1 复刻 `jyx2` 全部 3D 实景、角色动画、光照渲染与剧情内容**
-  - **Unity 实景 1:1 导出管线（`pnpm run export:jyx2-3d`）**：通过 Unity 2022.3 LTS 无头批处理将原版 `146` 个 Unity 场景（85 个 JYX2 主线场景、战场及 21 个样例场景）、`116` 套带骨骼与动画的角色 `.glb` 模型、6 面天空盒及原版 NavMesh 1:1 导出至 Web端，零手工重建模。
-  - **1:1 还原 Unity 光照、Shader 与多图层地形**：在 [jyx2Materials.ts](src/engine/jyx2Materials.ts) 与 [SceneRenderer.ts](src/engine/SceneRenderer.ts) 中复现原版 `StaticBakeObj`（Lambert + 自发光贴图）、`Character/SceneSuf`（Half-Lambert + Toon）、`Grass`（Unlit 无投影）、`Leaf/BillboardTree`、水波与 `ExitLight` 加法光晕，并实现 GPU 多图层地形 Splatting（原版 `splat0/1` 权重 + 平铺石板/草地纹理）。
-  - **原版 UI 与视听完整还原**：一键同步 `jyx2` 真人立绘（124 + 76 张）、道具图标（203 张）、Remix MP3 背景音乐（25 首）、音效、战棋格网贴图（`block_{blue,red,green}`）、技能图标集、`隶书` 书法字体与 `image-kuangjy` 九宫格古风界面；1:1 按 `Assets/Prefabs/Jyx2UI/*.prefab` 重构主菜单、随机属性、江湖 HUD、交互按钮、侠客、6 标签背包、商店、系统存档与战斗面板。
-  - **内置 Lua 5.4 WASM 虚拟机（`wasmoon`）**：通过协程 `:await()` 桥接直接运行原版 1,020+ 段 `ka*.lua` 与 249 段 `SAMPLE/*.lua` 剧情脚本（支持 `StoryIdNameFixes` 对话姓名/头像修正、`TryBattle`、`WeiShop`、`ModifyEvent` 等）。
-- **所见即所得（WYSIWYG）MOD 编辑器**
-  - 支持 3D 场景实体 Gizmo 拖拽、战棋格网绘制、可视化剧情节点图 / JSON DSL / 原版 Lua 脚本编辑器、320 角色与 98 武学范围预览，以及一键 **▶ 实时试玩** 与 `.jyx3mod.json` 导入导出。
-- **AI 原生架构 + Rust 轻端多端发布（Tauri v2）**
-  - 核心逻辑与渲染彻底解耦，提供 [AI 开发者指南](AGENTS.md)、Zod 强类型校验、[JSON Schema](schemas/mod.schema.json) 与 Vitest 自动化测试；浏览器直接游玩，也可通过 `src-tauri/` 打包 PC（Windows / macOS / Linux）、Android、iOS 原生版本。
+- **1:1 复刻 `jyx2` 全部 3D 实景、角色动画、武器挂点、武学特效与剧情内容**
+  - **离线实景与资源提取管线**：从只读归档 [`../jyx2/`](../docs/JYX2_ARCHIVE.md) 离线提取 `146+` 个 Unity 3D 场景与 NavMesh（`export:jyx2-3d`）、`98` 套粒子/网格 3D 武学特效（`export:vfx`）、角色武器挂点与 FBX 模型（`export:weapons`）以及立绘、道具图标、分 MOD 独立 MP3 音库、UI 与原版脚本（`import:jyx2`）。
+  - **模块化 Three.js 3D 引擎（`src/engine/`）**：由 [`WuxiaEngine.ts`](src/engine/WuxiaEngine.ts) 编排，覆盖 [`NativeMaterialSystem.ts`](src/engine/pipeline/NativeMaterialSystem.ts)（15 种 JYX2 着色模式）、[`NativeTerrainSystem.ts`](src/engine/pipeline/NativeTerrainSystem.ts)（8 层 GPU 地形 Splatting 与可雕刻地形）、[`WeaponMountManager.ts`](src/engine/character/WeaponMountManager.ts)、[`Jyx2VfxPlayer.ts`](src/engine/battle/Jyx2VfxPlayer.ts) 与自适应 DRS 渲染。
+  - **内置 Lua 5.4 WASM 虚拟机（`wasmoon`）**：通过协程 `:await()` 桥接直接运行原版 1,020+ 段 `ka*.lua` 与 249 段 `SAMPLE/*.lua` 剧情脚本，同时支持 21 种节点的可视化 `EventGraph` 剧情图。
+- **MOD 应用商城 & 停靠式所见即所得（WYSIWYG）MOD 工坊**
+  - 支持内置数据源、远程 HTTP(S) `catalog.json` 订阅、在线只读 MOD 一键克隆为本地多文件工作区（`local-mods/`）、可自由停靠分屏的 10 标签 IDE（3D 场景/地形雕刻/可行走区绘制/战场格网/资产中心/Monaco Lua 编辑器/角色武学道具战斗商店全数据编辑）、全模块 Undo/Redo 与一键 **▶ 实时试玩**。
+- **AI 原生架构 + 渐进式文档 + 多端轻端（Tauri v2）**
+  - 纯核心逻辑（`src/core/`）与渲染彻底解耦，提供 Zod 强类型校验、自动导出 [`schemas/mod.schema.json`](schemas/mod.schema.json)、35 组 Vitest 单元测试与本地 MOD 自动生成独立 `AGENTS.md` + `ai/ai-context.json`。
+  - 支持按需裁剪内置 MOD、Plan-A Web 资产压缩（`optimize:dist`），并可通过 `src-tauri/` 打包 Windows / macOS / Linux / Android / iOS 原生轻端。
 
 ## 快速开始
 
 ```bash
 cd jyx3
 pnpm install
-pnpm run export:jyx2-3d   # 若需重新导出实景 .glb/.meta.json（需要本机安装 Unity 2022.3）
-pnpm run import:jyx2      # 从 ../jyx2 同步立绘、音效、UI 与 Lua 配置脚本（jyx2/sample/roguelike）到 public/
-pnpm dev                  # 启动开发服务器，访问 http://localhost:1420（默认进入 MOD 商城主页）
+# 若首次拉取且需要完整内置 MOD 资产（从只读 ../jyx2 离线提取到 public/）：
+# pnpm run export:jyx2-3d    # 需要本机安装 Unity 2022.3（重新导出 3D 场景时使用）
+# pnpm run export:vfx        # 提取 3D 战斗特效
+# pnpm run export:weapons    # 提取武器挂点与模型
+pnpm run import:jyx2         # 同步立绘、分 MOD 音库、UI、Lua 脚本并生成 public/mods/*.json
+pnpm dev                     # 启动开发服务器，访问 http://localhost:1420
 ```
 
-## MOD 应用商城入口 & 打包数据源选择
-
-Web 端默认入口为 **JYX3 江湖工坊 · MOD 商城**（支持 `?mod=sample` / `?mod=roguelike` / `?mod=jyx2` 直达单个 MOD）：
-- **多数据源订阅与过滤**：玩家可在前端商城中添加多个远程 HTTP(S) `catalog.json` / `.jyx3mod.json` URL 数据源、粘贴 JSON 清单或导入本地文件，支持按分类、关键词、数据源、标签、收藏与本地存档联合过滤。
-- **打包时选择内置 MOD 数据源**（`pnpm build` 默认仅包含 `sample` 渡城残魂传并自动裁剪未选 MOD 的重资产以控制体积）：
+## 常用构建与校验命令
 
 ```bash
-pnpm run build                                   # 默认打包：仅含 渡城残魂传 (sample)
-pnpm run build:roguelike                         # 打包：渡城残魂传 + 无限肉鸽武侠 DEMO
-pnpm run build:all                               # 全量打包：sample + roguelike + 金庸群侠传3D (jyx2)
-pnpm run build:web -- --mods=sample,roguelike    # 任意组合（支持 --interactive 交互勾选）
+pnpm run typecheck                                # TypeScript 严格检查
+pnpm test                                         # 运行 35 组 Vitest 单元测试
+pnpm run validate:mod                             # 校验默认或指定 MOD / 本地工程目录
+pnpm run export:schema                            # 重新导出 schemas/mod.schema.json
+pnpm run build                                    # 默认打包（仅含 sample 渡城残魂传）
+pnpm run build:roguelike                          # 打包：sample + roguelike
+pnpm run build:all                                # 全量打包：sample + roguelike + jyx2
+pnpm run build:web -- --mods=sample,roguelike     # 自定义组合（支持 --interactive）
+pnpm run optimize:dist                            # Plan-A Web 打包压缩（Meshopt + WebP + FFmpeg）
 pnpm run generate:catalog -- --mods=jyx2,roguelike --base-url=https://cdn.example.com/jyx3/
 ```
 
-更多文档请参阅 [AI 开发者指南](AGENTS.md)、[架构说明](docs/ARCHITECTURE.md) 与 [多端打包指南](docs/CROSS_PLATFORM.md)。
+## 渐进式文档索引
+
+- **Level 0（仓库总入口）**：[`../AGENTS.md`](../AGENTS.md)
+- **Level 1（JYX3 概览）**：[`AGENTS.md`](AGENTS.md) · [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- **Level 2（专题深入）**：
+  - [`docs/CORE_AND_EVENTS.md`](docs/CORE_AND_EVENTS.md) — 纯核心 RPG、战棋引擎、EventGraph、Lua 5.4、存档隔离与路由
+  - [`docs/ENGINE_3D.md`](docs/ENGINE_3D.md) — 模块化 Three.js 3D 引擎、材质、地形、角色武器、VFX 与编辑器控制器
+  - [`docs/EDITOR_AND_MOD_WORKFLOW.md`](docs/EDITOR_AND_MOD_WORKFLOW.md) — MOD 商城、停靠式 IDE 编辑器与本地 MOD 工作区
+  - [`docs/MOD_SCHEMA.md`](docs/MOD_SCHEMA.md) — `.jyx3mod.json` 与多文件工程目录 Schema 规范
+  - [`docs/ASSET_PIPELINE.md`](docs/ASSET_PIPELINE.md) — `jyx2/` 只读离线提取、资产组织、音库隔离与 Web 压缩管线
+  - [`docs/TESTING_AND_INVARIANTS.md`](docs/TESTING_AND_INVARIANTS.md) — 测试清单、无头浏览器验证静音规范与关键架构不变量
+  - [`docs/CROSS_PLATFORM.md`](docs/CROSS_PLATFORM.md) — Web / PC / Android / iOS（Tauri v2）打包与 Rust IPC

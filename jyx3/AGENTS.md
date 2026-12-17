@@ -1,59 +1,89 @@
-# JYX3 AI Agent Developer Guide (`AGENTS.md`)
+# JYX3 AI Agent Developer Guide (`jyx3/AGENTS.md`)
 
-This repository (`jyx3/`) is engineered from the ground up to be **AI-native**, modular, strongly typed, and self-validating so coding agents can safely extend gameplay systems, author MODs, and refactor UI or 3D rendering without breaking core invariants.
+> **Level 1 Workspace Guide** — Parent entry point: [`../AGENTS.md`](../AGENTS.md).  
+> `jyx3/` is the **sole active workspace** of `jynew`. `../jyx2/` is archived & strictly read-only.
 
-## 1. Architecture Map
+## 1. Architecture Layers & Import Boundaries
 
 | Layer | Directory | Imports Allowed | Purpose |
 | :--- | :--- | :--- | :--- |
-| **Core Schema & Logic** | `src/core/` | TypeScript stdlib + `zod` ONLY | Pure headless RPG rules, tactical battle engine, event graph interpreter, MOD validator. **Never import `react` or `three` here.** |
-| **Procedural Assets** | `src/assets/` | Browser DOM/SVG/WebAudio | Procedural SVG portraits/icons (`portraitGenerator.ts`), pentatonic Web Audio synth (`audioEngine.ts`). |
-| **Sample Content** | `src/data/` | `src/core/schema` | Built-in original MOD `SAMPLE_MOD` (*Azure Cloud Chronicles*). |
-| **Three.js 3D Engine** | `src/engine/` | `three`, `src/core/battle`, `src/core/schema` | Procedural 3D character rigs/props (`proceduralModels.ts`), `SceneRenderer.ts` (Explore, Battle, Editor modes). |
-| **Platform Adapter** | `src/platform/` | `@tauri-apps/api` (guarded) | `storage.ts` transparently switches between Tauri v2 Rust IPC and browser `localStorage`. |
-| **State Stores** | `src/store/` | `zustand`, `src/core`, `src/platform` | `gameStore.ts` (runtime play & event bridge), `editorStore.ts` (WYSIWYG editing + Undo/Redo). |
-| **UI Layer** | `src/ui/` | React, Tailwind, Lucide, Stores | `ui/game/` (RPG HUD, BattleHUD, Modals) & `ui/editor/` (3D Scene, Event Node Graph, Data Editors). |
-| **Rust Lightweight Shell** | `src-tauri/` | Rust + Tauri v2 | Cross-platform desktop (Win/macOS/Linux) & mobile (Android/iOS) native shell + file persistence IPC. |
+| **Pure Core Domain** | `src/core/` | TypeScript stdlib + `zod` (+ `wasmoon` in `events/luaEventRunner.ts` only) | Headless schemas (`schema/`), RPG stats (`rpg/`), tactical battle & weapon types (`battle/`), EventGraph + Lua 5.4 VM (`events/`), MOD validator/project format/AI patch/doc gen (`mod/`), save isolation (`save/`), URL routes (`navigation/`), store filters (`store/`), editor pure logic (`editor/`), VFX types (`vfx/`). **NEVER import `react`, `three`, or DOM globals here.** |
+| **Runtime Assets & Audio** | `src/assets/` | Browser DOM/SVG/WebAudio, `src/core`, `src/platform` | Per-MOD MP3/SFX + pentatonic WebAudio engine (`audioEngine.ts`), asset URL resolver (`assetResolver.ts`), SVG procedural portraits/icons (`portraitGenerator.ts`), JYX2 asset helpers (`jyx2Assets.ts`, `builtinCatalog.ts`). |
+| **Built-In Template** | `src/data/` | `src/core/schema` | Minimal starter MOD factory (`blankMod.ts`). Built-in playable MOD JSONs (`sample.json`, `roguelike.json`, `jyx2.json`) are generated into git-ignored `public/mods/`. |
+| **Three.js 3D Engine** | `src/engine/` | `three`, `src/core`, `src/assets` | Facade `WuxiaEngine.ts` (aliased as `SceneRenderer.ts`) orchestrating `core/` (`EngineCore`, `AssetCache`, `PostProcessingPipeline`), `pipeline/` (`NativeSceneComposer`, `NativeMaterialSystem`, `NativeTerrainSystem`, `NativeWaterSystem`, `EnvironmentRig`, `WuxiaPrefabs`), `character/` (`CharacterController`, `CharacterAnimator`, `NavMeshPathfinder`, `WeaponMountManager`), `battle/` (`BattleStageRenderer`, `Jyx2VfxPlayer`, `MartialArtsVfxEngine`), `camera/` (`CameraRig`), `editor/` (`SceneEditorController`, `AssetThumbnailRenderer`). |
+| **Platform & Routing** | `src/platform/` | `@tauri-apps/api` (guarded), `src/core`, `src/store` | `storage.ts` (Tauri IPC / IndexedDB / `localStorage`), `localWorkspace.ts` (Tauri / Vite `/__jyx3_fs__` / File System Access / IDB local MOD projects), `urlRouter.ts` (hash route ↔ Zustand sync + `sessionStorage` live-play recovery). |
+| **State Stores** | `src/store/` | `zustand`, `src/core`, `src/assets`, `src/platform`, engine types/cache | `gameStore.ts` (runtime RPG/battle/event/cutscene state), `editorStore.ts` (10-tab WYSIWYG editing + Undo/Redo + brushes), `modStore.ts` (Store Hub sources & local workspaces), `dockLayoutStore.ts` (dockable IDE split/tab tree). |
+| **React UI Layer** | `src/ui/` | React 19, Tailwind v4, Lucide, Monaco, Stores, Engine | `ui/store/` (MOD Store Hub & source/project modals), `ui/game/` (TitleScreen, GamePlayView, BattleHUD, GameModals), `ui/editor/` (DockWorkspace, EditorShell, 3D/Battlefield/Script/Asset/Data panels), `ui/common/`. |
+| **Rust Native Shell** | `src-tauri/` | Rust + Tauri v2 | Cross-platform PC (Win/macOS/Linux) & mobile (Android/iOS) shell exposing 18 local storage & MOD workspace IPC commands. |
+| **CLI & Asset Scripts** | `scripts/` | Node.js, `tsx`, `src/core`, `sharp`, `meshoptimizer`, `ffmpeg-static` | Offline read-only extraction from `../jyx2` (`export:jyx2-3d`, `export:vfx`, `export:weapons`, `import:jyx2`), prefab/catalog generators, `mod:project` CLI, schema export, MOD validation, Vite dev workspace middleware, and Plan-A Web compression. |
+
+---
 
 ## 2. Mandatory Verification Commands
 
-Always run these from `d:\jynew\jyx3` after any code or MOD change:
+Run all commands from `d:\jynew\jyx3`:
 
 ```bash
 pnpm run typecheck      # tsc --noEmit (must pass with 0 errors)
-pnpm test               # vitest run (headless unit tests for RPG, battle, events, schema)
-pnpm run validate:mod   # validates SAMPLE_MOD or a target .jyx3mod.json file
-pnpm run export:schema  # regenerates schemas/mod.schema.json from Zod schemas
-pnpm run build          # vite build production bundle
+pnpm test               # vitest run (35 headless suites across src/core & src/engine)
+pnpm run validate:mod   # validates public/mods/sample.json or a target .jyx3mod.json / project dir
+pnpm run export:schema  # regenerates schemas/mod.schema.json whenever modSchema.ts changes
+pnpm run build          # vite build production bundle (+ catalog generation & asset pruning)
 ```
 
-## 3. Common AI Agent Extension Recipes
+---
 
-### Add a New Event Node Type
-1. Add the enum literal to `EventNodeTypeSchema` in `src/core/schema/modSchema.ts`.
-2. Handle the case in `runEventGraph()` inside `src/core/events/eventRunner.ts` (and add a method to `EventRuntimeBridge` if needed).
-3. Implement the runtime handler in `src/store/gameStore.ts` (`runEventById`).
-4. Add UI metadata + property form in `src/ui/editor/EventGraphEditor.tsx` (`NODE_TYPES`).
-5. Add a unit test in `src/core/__tests__/eventRunner.test.ts`.
+## 3. Progressive Layer 2 Docs (Read Only What Your Task Needs)
 
-### Add a New 3D Prop Kind
-1. Add the literal to `PropKindSchema` in `src/core/schema/modSchema.ts`.
-2. Implement the procedural mesh builder in `createPropMesh()` inside `src/engine/proceduralModels.ts`.
-3. Register its Chinese label in `PROP_CATALOG` inside `src/ui/editor/SceneEditorPanel.tsx`.
+| Domain | Document |
+| :--- | :--- |
+| Full architecture, directory tree, routing & store data flow | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) |
+| Core RPG, battle engine, EventGraph, Lua 5.4 VM, save isolation, routes | [`docs/CORE_AND_EVENTS.md`](docs/CORE_AND_EVENTS.md) |
+| Modular Three.js 3D engine, shaders, terrain, weapons, VFX, editor gizmos | [`docs/ENGINE_3D.md`](docs/ENGINE_3D.md) |
+| MOD Store Hub, Dockable IDE editor, local MOD workspaces, AI MOD authoring | [`docs/EDITOR_AND_MOD_WORKFLOW.md`](docs/EDITOR_AND_MOD_WORKFLOW.md) |
+| `.jyx3mod.json` & multi-file project Zod schema reference | [`docs/MOD_SCHEMA.md`](docs/MOD_SCHEMA.md) |
+| Read-only `jyx2/` offline extraction, `public/` layout, audio banks & Web compression | [`docs/ASSET_PIPELINE.md`](docs/ASSET_PIPELINE.md) |
+| Vitest suite inventory, muted headless browser rules & critical invariants | [`docs/TESTING_AND_INVARIANTS.md`](docs/TESTING_AND_INVARIANTS.md) |
+| Web / Tauri v2 (PC, Android, iOS) packaging & Rust IPC bridge | [`docs/CROSS_PLATFORM.md`](docs/CROSS_PLATFORM.md) |
+| Archived `jyx2/` Unity 1:1 read-only reference map | [`../docs/JYX2_ARCHIVE.md`](../docs/JYX2_ARCHIVE.md) |
 
-### Author or Modify a MOD Programmatically
-1. Generate JSON conforming to `schemas/mod.schema.json` (exported via `pnpm run export:schema`).
-2. Validate it via `pnpm run validate:mod path/to/your.jyx3mod.json`.
-3. Import directly in the JYX3 Title Screen or Editor (`导入 .jyx3mod.json`).
+---
 
-## 4. Critical Invariants
-- **Zero `jyx2/` coupling**: Do not import files or assets from `../jyx2`.
-- **Three.js `TransformControls`**: In Three.js `0.174+`, attach `transformControls.getHelper()` to the scene (not `transformControls` directly).
-- **React 19 StrictMode**: Keep `SceneRenderer.dispose()` comprehensive (cancel RAF, remove listeners, dispose WebGLRenderer/controls, remove canvas DOM node).
-- **Tauri Guards**: Never call `@tauri-apps/api` without `isTauriRuntime()` so pure browser execution always works.
+## 4. Common AI Agent Extension Recipes
 
-### Automated Self-Testing Audio Policy (Mandatory)
-- **Audio must stay muted by default during all AI/automated self-tests**:
-  - Always pass `--mute-audio` when launching Edge/Chromium via Playwright or Puppeteer.
-  - Navigate with `?mute=1` (and keep `navigator.webdriver` auto-muting active in `src/assets/audioEngine.ts`).
-  - Do not unmute audio during automated verification unless the user explicitly asks to test sound.
+### Add a New EventGraph Node Type
+1. Add the enum literal to `EventNodeTypeSchema` in `src/core/schema/modSchema.ts` and regenerate `schemas/mod.schema.json` via `pnpm run export:schema`.
+2. Handle execution in `runEventGraph()` in `src/core/events/eventRunner.ts` (extend `EventRuntimeBridge` if needed).
+3. Implement the runtime bridge handler in `src/store/gameStore.ts`.
+4. Update visual/data authoring UI in `src/ui/editor/LuaScriptEditor.tsx` and document the node in `src/core/mod/modAgentsDocs.ts`.
+5. Add unit tests in `src/core/__tests__/eventRunner.test.ts`.
+
+### Add a New JYX2-Compatible Lua API Function
+1. Add the host callback signature to `Jyx2LuaBridgeHost` and register the Lua binding inside `src/core/events/luaEventRunner.ts` (wrap async calls with coroutine `:await()` handling if blocking).
+2. Implement the host callback in `src/store/gameStore.ts`.
+3. Update Monaco Lua completion/docs if applicable (`src/ui/editor/monacoLuaSetup.ts` and `src/core/mod/modAgentsDocs.ts`).
+4. Add coverage in `src/core/__tests__/luaEventRunner.test.ts`.
+
+### Add a New Procedural 3D Prop Kind
+1. Add the enum literal to `PropKindSchema` in `src/core/schema/modSchema.ts` and run `pnpm run export:schema`.
+2. Implement the procedural mesh builder in `createPropMesh()` inside `src/engine/pipeline/WuxiaPrefabs.ts`.
+3. Register its label/metadata in `src/ui/editor/SceneEditorPanel.tsx` / `src/ui/editor/ModelAssetLibrary.tsx`.
+
+### Author, Validate, or Patch a Local MOD Project Programmatically
+1. Initialize or unpack a directory workspace under `local-mods/`:
+   `pnpm run mod:project init local-mods/my-mod "我的武侠MOD"` or `pnpm run mod:project unpack public/mods/sample.json local-mods/my-mod`
+2. Inspect generated `local-mods/my-mod/AGENTS.md` and `ai/ai-context.json`, or run `pnpm run mod:project context local-mods/my-mod`.
+3. Apply validated incremental changes via `pnpm run mod:project apply-patch local-mods/my-mod patch.json` or direct JSON/Lua edits, then run `pnpm run validate:mod local-mods/my-mod`.
+
+---
+
+## 5. Non-Negotiable Invariants (Summary)
+
+- **Zero `jyx2/` writes & zero runtime coupling**: Never modify `../jyx2/` and never import `../jyx2` inside `src/`.
+- **Audio muted during automated tests**: Always pass `--mute-audio` and `?mute=1` (keep `navigator.webdriver` auto-muting in `src/assets/audioEngine.ts`).
+- **React 19 StrictMode**: Keep `WuxiaEngine.dispose()` complete (cancel RAF, remove listeners, dispose renderer/post/controls/scene, remove canvas DOM node).
+- **Three.js 0.174 `TransformControls`**: Always add `transformControls.getHelper()` to the scene, never `transformControls` directly.
+- **Tauri Runtime Guards**: Never call `@tauri-apps/api` without checking `isTauriRuntime()` so pure browser mode always works.
+- **Per-MOD Isolation**: Keep saves scoped via `makeScopedSaveStorageKey(modId, slotId)` (`src/core/save/saveIsolation.ts`) and BGM banks scoped via `resolveModMusicPrefix(mod)` (`src/assets/audioEngine.ts`).
+
+For the full list of invariants and common pitfalls, see [`docs/TESTING_AND_INVARIANTS.md`](docs/TESTING_AND_INVARIANTS.md).

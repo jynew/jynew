@@ -1,0 +1,25 @@
+#!/bin/sh
+# Guard against accidental commits inside the archived read-only jyx2/ directory.
+# Enable locally via: git config core.hooksPath .githooks
+# Maintainer emergency override: ALLOW_JYX2_ARCHIVE_EDIT=1 git commit ...
+
+if [ "${ALLOW_JYX2_ARCHIVE_EDIT:-0}" = "1" ]; then
+  exit 0
+fi
+
+blocked=$(git diff --cached --name-only -- jyx2/)
+if [ -n "$blocked" ]; then
+  echo "==================================================================" >&2
+  echo "[BLOCKED] jyx2/ is ARCHIVED / READ-ONLY (已封存只读), commits blocked!" >&2
+  echo "All active development and workspaces live exclusively under jyx3/." >&2
+  echo "" >&2
+  echo "Staged files under jyx2/:" >&2
+  printf '%s\n' "$blocked" | sed 's/^/  - /' >&2
+  echo "" >&2
+  echo "Unstage them with: git reset HEAD -- jyx2/" >&2
+  echo "Emergency maintainer override: ALLOW_JYX2_ARCHIVE_EDIT=1" >&2
+  echo "==================================================================" >&2
+  exit 1
+fi
+
+exit 0

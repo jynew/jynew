@@ -1,0 +1,28 @@
+{
+  "folders": [
+    {
+      "name": "JYX3 (Active Workspace)",
+      "path": "jyx3"
+    }
+  ],
+  "settings": {
+    "files.watcherExclude": {
+      "**/node_modules/**": true,
+      "**/dist/**": true,
+      "**/.cache/**": true,
+      "**/public/assets/**": true,
+      "**/src-tauri/target/**": true
+    },
+    "search.exclude": {
+      "node_modules/**": true,
+      "dist/**": true,
+      ".cache/**": true,
+      "public/assets/**": true,
+      "public/mods/**": true,
+      "src-tauri/target/**": true
+    },
+    "rust-analyzer.linkedProjects": [
+      "src-tauri/Cargo.toml"
+    ]
+  }
+}

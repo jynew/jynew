@@ -1,0 +1,87 @@
+# JYX3 MOD Store, WYSIWYG Editor & Local Workspace (`jyx3/docs/EDITOR_AND_MOD_WORKFLOW.md`)
+
+> **Level 2 Topic Guide** — Load when working on the MOD Store Hub, Dockable MOD Studio IDE, local disk/browser MOD workspaces, AI MOD authoring/patching, or URL routing (`src/ui/`, `src/store/`, `src/platform/`, `scripts/localWorkspaceServer.ts`, `scripts/mod-project.ts`).
+
+## 1. End-to-End User & Creator Flow
+
+1. **MOD Store Hub (`src/ui/store/ModStoreHub.tsx` + `src/store/modStore.ts`)**:
+   - Default landing route (`/`). Aggregates three source kinds:
+     1. **Builtin Source (`jyx3-builtin`)**: Served from `/mods/catalog.json` (generated live by Vite dev middleware or written into `dist/mods/catalog.json` at build time).
+     2. **Remote HTTP(S) Sources**: User-subscribed `catalog.json` or standalone `.jyx3mod.json` URLs (`SourceManagerModal.tsx`).
+     3. **Local Custom Workspaces (`jyx3-local-custom`)**: Writable directory projects in `jyx3/local-mods/`, arbitrary local directories (Tauri or Vite dev), Browser File System Access handles, or IndexedDB packages.
+   - **Clone-Only Online Policy**: Builtin and remote online MODs are read-only in the store. Clicking Edit clones them into a writable local workspace (recording `clonedFrom` provenance in `.jyx3-project.json` and `AGENTS.md`).
+2. **Global Asset Center (`src/ui/editor/GlobalAssetCenterView.tsx`)**:
+   - Accessible at `#/assets` (and embedded per-MOD as `ModAssetsOverviewPanel.tsx`). Lets creators browse, filter, preview thumbnails (`AssetThumbnailRenderer.ts`), inspect details (`AssetDetailModal.tsx`), and organize built-in & custom 3D scenes, sub-node prefabs, characters, VFX, audio, portraits, icons, and UI assets into collections.
+3. **Dockable WYSIWYG MOD Studio (`src/ui/editor/EditorShell.tsx` + `DockWorkspace.tsx`)**:
+   - Accessible at `#/editor/<modId>?tab=<tab>`.
+   - **10 Editor Tabs** (`EditorTab` in `src/store/editorStore.ts`):
+     - `scene` (`SceneEditorPanel.tsx`): 3D scene viewport with TransformControls gizmo, marquee multi-select, placement tool (props, sub-node prefabs, NPCs, chests, portals, triggers, spawn), `sceneNodeOverrides` editing, walkable area brush, and terrain height/splat sculpting brush.
+     - `battlefield` (`BattlefieldEditorPanel.tsx`): Tactical battle grid editor (`walkable` / `blocked` / `player_spawn` / `enemy_spawn`) for both scene grids and dedicated battle arenas.
+     - `assets` (`ModAssetsOverviewPanel.tsx` + `ModelAssetLibrary.tsx`): Per-MOD asset inventory, usage audit (`assetUsage.ts`), uploads into `assets/`, and collections.
+     - `events` (`LuaScriptEditor.tsx` + `LuaCodeEditor.tsx` + `monacoLuaSetup.ts`): Unified EventGraph + Monaco-powered Lua 5.4 script workspace with JYX2 API autocomplete/snippets.
+     - `characters` / `skills` / `items` / `battles` / `shops` (`DataEditorsPanel.tsx`): Full typed editors with live previews (`AssetPreviewWidgets.tsx`) and 3D VFX selection.
+     - `meta`: Project metadata, starting party/items/silver, `jyx2Meta` asset banks, validation diagnostics, `.jyx3mod.json` import/export.
+   - **Dockable Layout (`dockLayoutStore.ts` + `src/core/editor/dockLayout.ts`)**: Drag-and-drop split/tab layout with maximize/restore and layout reset.
+   - **Full-Module Undo/Redo**: `editorStore.ts` maintains history/future snapshots across every tab (`undoRedoAllModules.test.ts`).
+   - **Live Play-in-Editor Round-Trip**: One-click **▶ 实时试玩** transitions into `#/play/<modId>?test=1` with live `ModPackage` and returns cleanly to the editor without losing draft state.
+
+---
+
+## 2. Local MOD Workspace Backends (`src/platform/localWorkspace.ts`)
+
+JYX3 supports seamless local directory editing across all environments:
+
+| Runtime | Backend | How Files & Binary `assets/` Are Accessed |
+| :--- | :--- | :--- |
+| **Tauri v2 Native App** | `disk-path` (Rust IPC) | `src-tauri/src/lib.rs` commands (`get_default_projects_dir`, `read_mod_project_dir`, `write_mod_project_dir`, `delete_mod_project_dir`, `read/write/list/delete_mod_project_asset`). |
+| **Web Dev (`pnpm dev`)** | `disk-path` (Vite Middleware) | `scripts/localWorkspaceServer.ts` mounted at `/__jyx3_fs__` in `vite.config.ts`; defaults to `jyx3/local-mods/` (git-ignored) with strict path-traversal guards (`isSafeRelativePath`, `resolveInsideRoot`). |
+| **Static Web (Chromium/Edge)** | `fs-handle` | Browser File System Access API (`showDirectoryPicker`), persisted handles in IndexedDB (`jyx3_workspace_db_v1`). |
+| **Static Web (Fallback)** | `browser-idb` | IndexedDB stores (`custom_mods`, `project_meta`, `mod_assets`) in `src/platform/storage.ts`. |
+
+---
+
+## 3. Multi-File AI-Friendly MOD Directory Layout
+
+Managed by `src/core/mod/modProjectFormat.ts` and `src/core/mod/modAgentsDocs.ts`:
+
+```text
+local-mods/<mod-slug>/
+├── .jyx3-project.json          # Project marker (formatVersion, modId, modName, updatedAt, clonedFrom)
+├── AGENTS.md                   # Auto-generated standalone AI authoring guide for THIS MOD
+├── mod.manifest.json           # meta, jyx2Meta, start config, sceneOrder, eventOrder, luaKeyMap, assets
+├── ai/
+│   └── ai-context.json         # Compact entity/scene/enum snapshot for AI agents
+├── data/
+│   ├── characters.json
+│   ├── skills.json
+│   ├── items.json
+│   ├── battles.json
+│   └── shops.json
+├── scenes/
+│   └── <sceneId>.scene.json    # One file per scene (auto-discovered on reload)
+├── events/
+│   └── <eventId>.event.json    # One file per EventGraph (auto-discovered on reload)
+├── scripts/
+│   └── <key>.lua               # UTF-8 Lua 5.4 scripts (auto-discovered on reload)
+└── assets/                     # Custom binary assets (models/, portraits/, icons/, audio/, vfx/, ui/)
+```
+
+- **Managed Prune Prefixes**: `scenes/`, `events/`, and `scripts/` are pruned cleanly on full save (`MANAGED_PRUNE_PREFIXES`) so deleted items do not leave stale files, while custom files under `assets/` are preserved.
+- **Safe Deletion**: Deleting a local project requires explicit name confirmation (`DeleteLocalConfirmModal.tsx`, tested by `localDeleteConfirmation.test.ts`), and Rust `delete_mod_project_dir` refuses to delete any directory missing `.jyx3-project.json` or `mod.manifest.json`.
+
+---
+
+## 4. `mod:project` CLI & AI Patch Workflow (`scripts/mod-project.ts`)
+
+Run from `d:\jynew\jyx3`:
+
+```bash
+pnpm run mod:project init local-mods/my-mod "我的武侠MOD"
+pnpm run mod:project unpack public/mods/sample.json local-mods/sample-work
+pnpm run mod:project pack local-mods/sample-work dist/sample.jyx3mod.json
+pnpm run mod:project context local-mods/sample-work
+pnpm run mod:project validate local-mods/sample-work
+pnpm run mod:project apply-patch local-mods/sample-work patch.json
+```
+
+`apply-patch` validates and applies typed operations defined in `src/core/mod/aiModPatch.ts` (`updateMeta`, `updateStartConfig`, `upsertScene`, `patchScene`, `deleteScene`, `upsertProp`, `deleteProp`, `upsertNpc`, etc.) and immediately runs `validateMod` before writing back to disk.
