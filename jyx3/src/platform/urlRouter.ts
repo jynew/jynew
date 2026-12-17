@@ -427,8 +427,8 @@ async function resolveEditorProjectForRoute(
   }
 
   // 4. Blank in-memory editor template
-  if (route.modId === 'custom-blank-mod') {
-    const blank = createBlankMod();
+  if (/^custom-blank-mod(-[a-z0-9]+)?$/.test(route.modId)) {
+    const blank = createBlankMod(route.modId);
     return {
       mod: blank,
       binding: null,

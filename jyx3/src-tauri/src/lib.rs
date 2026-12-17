@@ -254,13 +254,45 @@ fn read_mod_project_dir(project_path: String) -> Result<HashMap<String, String>,
     Ok(files)
 }
 
+/// On case-insensitive systems a rewritten file keeps its old casing on disk.
+fn prune_key(key: &str) -> String {
+    if cfg!(any(windows, target_os = "macos")) {
+        key.to_lowercase()
+    } else {
+        key.to_string()
+    }
+}
+
+/// True when the path is a file, or a directory holding anything besides VCS/OS metadata.
+/// Keep the ignore list in sync with `isProjectDirContent` in `modProjectFormat.ts`.
+fn has_project_dir_content(root: &PathBuf) -> Result<bool, String> {
+    if !root.exists() {
+        return Ok(false);
+    }
+    if !root.is_dir() {
+        return Ok(true);
+    }
+    for ent in fs::read_dir(root).map_err(|e| e.to_string())? {
+        let name = ent.map_err(|e| e.to_string())?.file_name();
+        let lower = name.to_string_lossy().to_lowercase();
+        if ![".git", ".ds_store", "desktop.ini", "thumbs.db"].contains(&lower.as_str()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 #[tauri::command]
 fn write_mod_project_dir(
     project_path: String,
     files: HashMap<String, String>,
     prune_stale: bool,
+    must_be_empty: Option<bool>,
 ) -> Result<(), String> {
     let root = PathBuf::from(&project_path);
+    if must_be_empty.unwrap_or(false) && has_project_dir_content(&root)? {
+        return Err(format!("PROJECT_DIR_NOT_EMPTY: {project_path}"));
+    }
     fs::create_dir_all(&root).map_err(|e| e.to_string())?;
 
     let mut written_keys: HashSet<String> = HashSet::new();
@@ -275,7 +307,7 @@ fn write_mod_project_dir(
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         fs::write(&target, content).map_err(|e| e.to_string())?;
-        written_keys.insert(trimmed);
+        written_keys.insert(prune_key(&trimmed));
     }
 
     if prune_stale {
@@ -296,7 +328,7 @@ fn write_mod_project_dir(
                         }
                     } else if p.is_file() && fname.ends_with(ext) {
                         let rel = format!("{rel_prefix}/{fname}");
-                        if !written.contains(&rel) {
+                        if !written.contains(&prune_key(&rel)) {
                             let _ = fs::remove_file(&p);
                         }
                     }
@@ -748,4 +780,31 @@ pub fn run() {
             steam_workshop::global_steam_manager().shutdown();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn creating_a_project_never_touches_a_directory_with_content() {
+        let root = std::env::temp_dir().join(format!("jyx3-create-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let create = |dir: &PathBuf| {
+            let files = HashMap::from([("scripts/index.ts".to_string(), "new".to_string())]);
+            write_mod_project_dir(dir.to_string_lossy().to_string(), files, false, Some(true))
+        };
+
+        let repo = root.join("repo");
+        fs::create_dir_all(repo.join("scripts")).unwrap();
+        fs::write(repo.join("scripts/index.ts"), "mine").unwrap();
+        assert!(create(&repo).unwrap_err().starts_with("PROJECT_DIR_NOT_EMPTY"));
+        assert_eq!(fs::read_to_string(repo.join("scripts/index.ts")).unwrap(), "mine");
+
+        let git_only = root.join("git-only");
+        fs::create_dir_all(git_only.join(".git")).unwrap();
+        assert!(create(&git_only).is_ok());
+        assert!(create(&root.join("missing")).is_ok());
+        let _ = fs::remove_dir_all(&root);
+    }
 }

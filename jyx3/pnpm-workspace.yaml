@@ -6,3 +6,12 @@ allowBuilds:
   '@tailwindcss/oxide': true
   ffmpeg-static: true
   sharp: true
+
+# monaco-editor pins a vulnerable dompurify (GHSA-hrxw-jjj6-2g2j, GHSA-qm7q-q8h9-jg8q) and also bundles
+# its own copy; the patch below makes it import the package overridden here.
+# Drop both once monaco-editor itself ships >= 3.5.0.
+overrides:
+  dompurify: ^3.5.0
+
+patchedDependencies:
+  monaco-editor@0.58.0: patches/monaco-editor@0.58.0.patch

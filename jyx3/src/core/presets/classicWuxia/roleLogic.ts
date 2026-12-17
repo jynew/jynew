@@ -464,13 +464,9 @@ export function applyExpAndLevelUp(
         if (manual.makeItems?.length && manual.needMaterialId && manual.expForMakeItem) {
           const makeNeed = iqFactor * manual.expForMakeItem;
           const costEntry = inventory.find((e) => e.itemId === manual.needMaterialId);
-          if (
-            updated.expForMakeItem >= makeNeed &&
-            costEntry &&
-            costEntry.count >= manual.makeItems.length
-          ) {
-            const pick =
-              manual.makeItems[Math.floor(Math.random() * manual.makeItems.length)];
+          const pick = manual.makeItems[Math.floor(Math.random() * manual.makeItems.length)];
+          // `pick.count` is the amount of material this product costs.
+          if (updated.expForMakeItem >= makeNeed && costEntry && costEntry.count >= pick.count) {
             const hasOut = inventory.some((e) => e.itemId === pick.itemId && e.count > 0);
             const outCount = hasOut ? 1 : 1 + Math.floor(Math.random() * 3);
             outCrafted.push({
@@ -541,6 +537,7 @@ export function canUseItem(
   hooks?: CoreHookInvoker | null
 ): { ok: boolean; needsCastration?: boolean; reason?: string } {
   const defaultCheck = (): { ok: boolean; needsCastration?: boolean; reason?: string } => {
+    let needsCastration = false;
     if (item.type === 'quest' || item.type === 'hidden_weapon') {
       return { ok: false, reason: '该物品无法直接装备或修炼' };
     }
@@ -560,9 +557,8 @@ export function canUseItem(
         if (role.sex === 'female') {
           return { ok: false, reason: '女性角色无法修炼此神功' };
         }
-        if (role.sex === 'male') {
-          return { ok: true, needsCastration: true };
-        }
+        // Reported only once every other requirement below is met.
+        needsCastration = role.sex === 'male';
       }
       if (
         item.needMpType &&
@@ -603,7 +599,7 @@ export function canUseItem(
       }
     }
 
-    return { ok: true };
+    return needsCastration ? { ok: true, needsCastration: true } : { ok: true };
   };
 
   if (hooks?.hasHook('rpg.canUseItem')) {

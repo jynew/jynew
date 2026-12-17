@@ -175,11 +175,12 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
               pollTimerRef.current = null;
             }
             setSubmitting(false);
+            // Also after a failed upload: the item already exists, so a retry must update it.
+            if (cur.publishedFileId) {
+              setMode('update');
+              setExistingId(cur.publishedFileId);
+            }
             if (cur.phase === 'done') {
-              if (cur.publishedFileId) {
-                setMode('update');
-                setExistingId(cur.publishedFileId);
-              }
               void syncSteamWorkshopSource({ page: 1, append: false });
             }
           }

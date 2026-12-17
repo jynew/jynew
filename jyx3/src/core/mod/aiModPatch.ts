@@ -39,10 +39,23 @@ export const AiScenePatchSchema = z.object({
   battleGrid: BattleGridConfigSchema.optional(),
 });
 
+/**
+ * Zod 4 applies `.default()` even inside `.partial()`, which would reset every field the patch
+ * does not mention. Unwrap the defaults so that only the given fields come through.
+ */
+const ModMetaPatchSchema = z.object(
+  Object.fromEntries(
+    Object.entries(ModMetaSchema.shape).map(([key, field]) => [
+      key,
+      z.optional(field instanceof z.ZodDefault ? field.unwrap() : field),
+    ])
+  )
+) as unknown as z.ZodType<Partial<ModPackage['meta']>>;
+
 export const AiModOperationSchema = z.discriminatedUnion('op', [
   z.object({
     op: z.literal('updateMeta'),
-    meta: ModMetaSchema.partial(),
+    meta: ModMetaPatchSchema,
   }),
   z.object({
     op: z.literal('updateStartConfig'),

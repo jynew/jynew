@@ -150,8 +150,7 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
     try {
       const pkg = await resolveModPackage(item);
       recordPlayed(entry.id);
-      useGameStore.getState().setActiveMod(pkg);
-      useGameStore.getState().setActiveModOrigin({
+      useGameStore.getState().setActiveMod(pkg, {
         sourceKind: item.sourceKind,
         sourceId: item.sourceId,
         sourceName: item.sourceName,

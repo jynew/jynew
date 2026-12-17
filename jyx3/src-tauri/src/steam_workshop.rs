@@ -2451,6 +2451,21 @@ fn execute_publish_job(job_id: String, req: SteamPublishRequest) {
             if code != STEAM_ERESULT_OK || new_id == 0 {
                 return Err(format!("创建创意工坊条目失败: {}", format_steam_eresult(code)));
             }
+            // Persist the id right away: if the upload below fails, a retry must update this
+            // item instead of creating a duplicate one.
+            write_project_publish_meta(
+                &req.project_path,
+                &SteamPublishMeta {
+                    published_file_id: new_id.to_string(),
+                    app_id,
+                    title: Some(req.title.trim().to_string()),
+                    visibility: req.visibility.clone(),
+                    tags: Some(req.tags.clone()),
+                    preview_image_path: req.preview_image_path.clone(),
+                    last_published_at: None,
+                },
+            )
+            .unwrap_or_else(|err| eprintln!("[steam] failed to persist workshop id {new_id}: {err}"));
             new_id
         };
 

@@ -32,7 +32,7 @@ import type { ConfigImportMode } from '../../core/editor/configTableCsv';
 import { SCENE_LAYOUT_PRESETS } from '../../core/editor/sceneLayouts';
 import { validateMod } from '../../core/mod/validateMod';
 import type { ModPackage } from '../../core/schema/modSchema';
-import { createBlankMod } from '../../data/blankMod';
+import { createBlankDraftMod } from '../../data/blankMod';
 import {
   canOpenLocalProjectDirectory,
   createLocalModProject,
@@ -101,7 +101,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
     loadProjectIntoEditor,
   } = useEditorStore();
 
-  const { customMods, saveCustomMod, removeCustomMod, setActiveMod, startNewGame, exitToStore, pushToast } =
+  const { customMods, saveCustomMod, removeCustomMod, setActiveMod, setActiveModOrigin, startNewGame, exitToStore, pushToast } =
     useGameStore();
   const resetWorkspaceLayout = useDockLayoutStore((s) => s.resetWorkspaceLayout);
   const resetAllLayouts = useDockLayoutStore((s) => s.resetAllLayouts);
@@ -191,6 +191,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
           target: 'workspace-disk',
           parentDir: caps.defaultWorkspaceDir,
           folderName: mod.meta.id,
+          onConflict: 'rename',
         });
         if (created.ok && created.binding) {
           await migrateStagedAssetsToBinding(mod.meta.id, created.binding);
@@ -261,9 +262,10 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
   };
 
   const handleNewBlankProject = () => {
-    const blank = createBlankMod();
+    const blank = createBlankDraftMod();
     setActiveModAssetContext(null, blank.meta.id);
     loadProjectIntoEditor(blank, null);
+    setActiveModOrigin({ sourceKind: 'local', writable: true });
     pushToast('已切换到空白工程草稿（保存时将自动创建本地工程）', 'info');
     editorLog('已新建空白工程草稿', { level: 'info', source: 'Editor' });
   };
@@ -291,9 +293,10 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
           'info'
         );
       }
-      const blank = createBlankMod();
+      const blank = createBlankDraftMod();
       setActiveModAssetContext(null, blank.meta.id);
       loadProjectIntoEditor(blank, null);
+      setActiveModOrigin({ sourceKind: 'local', writable: true });
       setDeleteProjectOpen(false);
       editorLog(`已删除本地工程【${targetName}】，已切回空工程`, { level: 'info', source: 'Editor' });
     } finally {
@@ -370,6 +373,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
         return;
       }
       loadProjectIntoEditor(parsed, null);
+      // Not authored here: its scripts must go through the trust prompt before playing.
+      setActiveModOrigin({ sourceKind: 'inline-json', writable: true });
       pushToast(`已载入 MOD【${parsed.meta.name}】进行编辑`, 'success');
     } catch {
       pushToast('JSON 解析失败', 'warn');

@@ -16,15 +16,20 @@ function createDefaultGrid(): BattleGridConfig {
   };
 }
 
+/** Each blank draft needs its own id, or saving a second one would replace the first. */
+export function createBlankDraftMod(): ModPackage {
+  return createBlankMod(`custom-blank-mod-${Date.now().toString(36)}`);
+}
+
 /**
  * Returns a minimal schema-valid blank MOD template for the WYSIWYG editor
  * and pre-load placeholder state (without bundling any sample story data).
  */
-export function createBlankMod(): ModPackage {
+export function createBlankMod(id = 'custom-blank-mod'): ModPackage {
   return {
     schemaVersion: '1.0.0',
     meta: {
-      id: 'custom-blank-mod',
+      id,
       name: '未命名武侠工程',
       version: '1.0.0',
       author: 'JYX3 Creator',
