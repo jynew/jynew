@@ -587,17 +587,9 @@ outgoingLight = mix( outgoingLight, uHitFlashColor * 1.25, uHitFlash );
 
 export const patchStylizedWuxiaPBR = patchStylizedWuxiaLambert;
 
-let cachedLightbeamDetailTex: THREE.Texture | null = null;
 function getLightbeamDetailTexture(): THREE.Texture | null {
   if (typeof document === 'undefined') return null;
-  if (!cachedLightbeamDetailTex) {
-    cachedLightbeamDetailTex = loadCachedTexture('/assets/jyx2-vfx/Lightbeam_Cloud_Alpha.png');
-    cachedLightbeamDetailTex.wrapS = THREE.RepeatWrapping;
-    cachedLightbeamDetailTex.wrapT = THREE.RepeatWrapping;
-    cachedLightbeamDetailTex.colorSpace = THREE.SRGBColorSpace;
-    cachedLightbeamDetailTex.needsUpdate = true;
-  }
-  return cachedLightbeamDetailTex;
+  return loadCachedTexture('/assets/jyx2-vfx/Lightbeam_Cloud_Alpha.png', { repeat: true });
 }
 
 /**
@@ -1427,7 +1419,7 @@ export function applyNativeWuxiaMaterials(
           dissolveRatio: ud.dissolveRatio !== undefined ? Number(ud.dissolveRatio) : undefined,
           onUniforms: (refs) => options.onShaderCreated?.(cm, refs),
         });
-        if (portrait) addCharacterInk(mesh.geometry, cm, portrait);
+        if (portrait) mesh.geometry = addCharacterInk(mesh.geometry, cm, portrait);
         replacement = cm;
       } else {
         const isCutout = alphaTest > 0.01;

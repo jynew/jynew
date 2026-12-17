@@ -2,6 +2,7 @@ import type * as THREE from 'three';
 import type { GridCoord } from '../../core/battle/battleEngine';
 import type { TerrainBrushMode } from '../../core/editor/terrainBrush';
 import type {
+  SceneAtmosphere,
   SceneTheme,
   SkillCategory,
   SkillVfxConfig,
@@ -36,15 +37,11 @@ export interface ScreenLabelItem {
   poison?: number;
 }
 
-export interface SceneAtmosphereOverrides {
+export type SceneAtmosphereOverrides = SceneAtmosphere & {
   theme?: SceneTheme;
-  sunElevation?: number;
-  sunAzimuth?: number;
-  exposure?: number;
-  bloomStrength?: number;
-  fogDensity?: number;
-  windStrength?: number;
-}
+  ambientColor?: string;
+  fogColor?: string;
+};
 
 export interface BattleGridOverlayState {
   /** Movement path, enemy attack union and support tint, all supplied by the current preview. */

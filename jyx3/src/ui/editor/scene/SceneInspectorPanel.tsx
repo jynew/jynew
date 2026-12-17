@@ -16,7 +16,6 @@ import {
   Package,
   RotateCcw,
   Sparkles,
-  Sun,
   Trash2,
   Unlink,
   Unlock,
@@ -25,7 +24,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { getFallbackPortraitUrl, getPortraitUrl } from '../../../assets/jyx2Assets';
-import type { ModPackage, SceneDef, SceneNodeOverride, SceneTheme } from '../../../core/schema/modSchema';
+import type { ModPackage, SceneDef, SceneNodeOverride } from '../../../core/schema/modSchema';
 import type { SelectedEditorTarget } from '../../../engine/core/types';
 import { editorTargetKey } from '../../../store/editorStore';
 import { AudioAssetField } from '../AssetPreviewWidgets';
@@ -38,18 +37,6 @@ import {
   radToDeg,
   Vec3Fields,
 } from './EditorFieldWidgets';
-import type { AtmosphereState } from './SceneTerrainPanel';
-
-const THEMES: SceneTheme[] = [
-  'village',
-  'bamboo',
-  'manor',
-  'world',
-  'altar',
-  'snow',
-  'night_inn',
-];
-
 interface SceneInspectorPanelProps {
   mod: ModPackage;
   scene: SceneDef;
@@ -57,7 +44,7 @@ interface SceneInspectorPanelProps {
   selectedTarget: SelectedEditorTarget | null;
   selectedTargets: SelectedEditorTarget[];
   locked: boolean;
-  atmo: AtmosphereState;
+  atmospherePanel: React.ReactNode;
   sceneNodeLiveTransform: {
     position: { x: number; y: number; z: number };
     rotation: { x: number; y: number; z: number };
@@ -79,8 +66,6 @@ interface SceneInspectorPanelProps {
   onDetachBakedEntity: (kind: 'npc' | 'chest', id: string) => void;
   onUpdateSceneNodeOverride: (nodePath: string, patch: Partial<SceneNodeOverride>) => void;
   onResetSceneNodeOverride: (nodePath: string) => void;
-  onChangeSceneTheme: (theme: SceneTheme) => void;
-  onChangeAtmo: (next: AtmosphereState) => void;
   onOpenTerrainPanel: () => void;
   onOpenBattlefieldEditor: () => void;
 }
@@ -92,7 +77,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
   selectedTarget,
   selectedTargets,
   locked,
-  atmo,
+  atmospherePanel,
   sceneNodeLiveTransform,
   onToggleLock,
   onSelectTarget,
@@ -109,8 +94,6 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
   onDetachBakedEntity,
   onUpdateSceneNodeOverride,
   onResetSceneNodeOverride,
-  onChangeSceneTheme,
-  onChangeAtmo,
   onOpenTerrainPanel,
   onOpenBattlefieldEditor,
 }) => {
@@ -1635,76 +1618,6 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                   <option value="battle">3D 战斗场景（供战场编辑与战斗调用）</option>
                 </select>
               </Field>
-            </ComponentSection>
-
-            <ComponentSection
-              title="Lighting & Atmosphere (环境光照)"
-              icon={<Sun className="h-3.5 w-3.5 text-amber-300" />}
-            >
-              <Field label="场景主题（天空盒 / 山水 / 打光）">
-                <select
-                  value={scene.theme}
-                  onChange={(e) => onChangeSceneTheme(e.target.value as SceneTheme)}
-                  className="inp"
-                >
-                  {THEMES.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label={`太阳高度角 (${atmo.sunElevation}°)`}>
-                <input
-                  type="range"
-                  min={4}
-                  max={75}
-                  value={atmo.sunElevation}
-                  onChange={(e) =>
-                    onChangeAtmo({ ...atmo, sunElevation: Number(e.target.value) })
-                  }
-                  className="w-full accent-amber-400"
-                />
-              </Field>
-              <Field label={`泛光 Bloom (${atmo.bloomStrength.toFixed(2)})`}>
-                <input
-                  type="range"
-                  min={0}
-                  max={0.8}
-                  step={0.02}
-                  value={atmo.bloomStrength}
-                  onChange={(e) =>
-                    onChangeAtmo({ ...atmo, bloomStrength: Number(e.target.value) })
-                  }
-                  className="w-full accent-amber-400"
-                />
-              </Field>
-              <Field label={`曝光 Exposure (${atmo.exposure.toFixed(2)})`}>
-                <input
-                  type="range"
-                  min={0.65}
-                  max={1.5}
-                  step={0.02}
-                  value={atmo.exposure}
-                  onChange={(e) =>
-                    onChangeAtmo({ ...atmo, exposure: Number(e.target.value) })
-                  }
-                  className="w-full accent-amber-400"
-                />
-              </Field>
-              <Field label={`雾效浓度 (${atmo.fogDensity.toFixed(4)})`}>
-                <input
-                  type="range"
-                  min={0}
-                  max={0.012}
-                  step={0.0004}
-                  value={atmo.fogDensity}
-                  onChange={(e) =>
-                    onChangeAtmo({ ...atmo, fogDensity: Number(e.target.value) })
-                  }
-                  className="w-full accent-amber-400"
-                />
-              </Field>
               <div className="grid grid-cols-3 gap-2">
                 <Field label="地面边长(m)">
                   <input
@@ -1747,6 +1660,10 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                 </Field>
               </div>
             </ComponentSection>
+
+            <div data-scene-lighting tabIndex={-1} className="scroll-mt-2 outline-none">
+              {atmospherePanel}
+            </div>
 
             <ComponentSection
               title="Audio (背景音乐)"

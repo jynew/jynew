@@ -430,6 +430,35 @@ export const BattleGridConfigSchema = z.object({
 });
 export type BattleGridConfig = z.infer<typeof BattleGridConfigSchema>;
 
+/** Missing fields inherit the lighting of this specific scene, including its exported lights. */
+export const AtmosphereParticleSchema = z.enum(['none', 'motes', 'blossom', 'snow', 'firefly', 'embers', 'dust']);
+const tint = z.string().regex(/^#[0-9a-f]{6}$/i);
+export const SceneAtmosphereSchema = z.object({
+  sunElevation: z.number().min(4).max(88),
+  sunAzimuth: z.number().min(0).max(360),
+  sunIntensity: z.number().min(0).max(3),
+  sunColor: tint,
+  shadowStrength: z.number().min(0).max(1),
+  exposure: z.number().min(0.5).max(2),
+  contrast: z.number().min(0.7).max(1.35),
+  saturation: z.number().min(0).max(1.8),
+  tint,
+  shadowTint: tint,
+  vignette: z.number().min(0).max(0.65),
+  sharpness: z.number().min(0).max(1),
+  bloomStrength: z.number().min(0).max(1.5),
+  ambientOcclusion: z.number().min(0).max(2),
+  occlusionRadius: z.number().min(0.2).max(3),
+  lightShafts: z.number().min(0).max(2),
+  cloudShadows: z.number().min(0).max(1),
+  aerialPerspective: z.number().min(0).max(0.6),
+  fogDensity: z.number().min(0).max(0.05),
+  windStrength: z.number().min(0).max(3),
+  particleMode: AtmosphereParticleSchema,
+  particleDensity: z.number().min(0).max(2),
+}).partial();
+export type SceneAtmosphere = z.infer<typeof SceneAtmosphereSchema>;
+
 export const SceneDefSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -443,6 +472,7 @@ export const SceneDefSchema = z.object({
   noNavAgent: z.boolean().optional(),
   shadowOnlyNodePaths: z.array(z.string()).optional(),
   theme: SceneThemeSchema.default('village'),
+  atmosphere: SceneAtmosphereSchema.optional(),
   groundSize: z.number().min(20).max(320).default(64),
   bgmId: z.string().default('0'),
   outMusicId: z.string().optional(),

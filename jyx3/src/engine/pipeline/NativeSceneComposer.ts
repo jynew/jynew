@@ -12,6 +12,7 @@ import { indexGlbNodePaths, matchesGlbPath } from '../core/glbNodeIndex';
 import type { GraphicsQuality, Jyx2SceneMeta } from '../core/types';
 import { GRAPHICS_PROFILES } from '../core/graphicsQuality';
 import { getTerrainTexture } from '../wuxiaTextures';
+import { locateFixtures, type SceneFixtures } from './Lanterns';
 import { THEME_PRESETS } from './EnvironmentRig';
 import {
   applyNativeWuxiaMaterials,
@@ -40,6 +41,7 @@ import { createPropMesh } from './WuxiaPrefabs';
 export interface ComposedSceneHandle {
   root: THREE.Group;
   glbRoot: THREE.Object3D | null;
+  fixtures?: SceneFixtures;
   terrainMesh: THREE.Mesh | null;
   sceneMixer: THREE.AnimationMixer | null;
   nodeByPath: Map<string, THREE.Object3D>;
@@ -429,6 +431,7 @@ export async function composeNativeScene(
   const waterSystem = new NativeWaterSystem();
   const matAnims = createMaterialAnimationContext();
   let glbRoot: THREE.Object3D | null = null;
+  let fixtures: SceneFixtures | undefined;
   let terrainMesh: THREE.Mesh | null = null;
   let sceneMixer: THREE.AnimationMixer | null = null;
   let meta: Jyx2SceneMeta | null = null;
@@ -496,6 +499,8 @@ export async function composeNativeScene(
     }
 
     root.add(glbRoot);
+    const entry = /kezhan/i.test(meta?.sceneName ?? '') ? new THREE.Vector3().copy(sceneDef.spawnPoint) : undefined;
+    if (!sceneDef.isWorldMap) fixtures = locateFixtures(glbRoot, entry);
 
     const protectedPaths: string[] = [];
     for (const npc of sceneDef.npcs) {
@@ -615,6 +620,7 @@ export async function composeNativeScene(
   return {
     root,
     glbRoot,
+    fixtures,
     terrainMesh,
     sceneMixer,
     nodeByPath,

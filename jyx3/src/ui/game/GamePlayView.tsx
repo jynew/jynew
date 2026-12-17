@@ -604,7 +604,9 @@ export const GamePlayView: React.FC = () => {
         battleDef?.battleSceneGltfUrl ?? fallbackSceneGltf,
         effectiveBattleMetaUrl,
         battleSessionKey,
-        effectiveShadowOnly
+        effectiveShadowOnly,
+        linkedBattleScene?.isBattleScene || !battleDef?.battleSceneGltfUrl ||
+          battleDef.battleSceneGltfUrl === fallbackSceneGltf ? linkedBattleScene : undefined
       );
     }
   }, [battle, activeBattleDef, activeMod]);

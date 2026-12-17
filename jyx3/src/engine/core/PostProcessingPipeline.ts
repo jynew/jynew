@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
+import type { SceneAtmosphere } from '../../core/schema/modSchema';
+import { ambientPass, resolveAmbient } from './AmbientPass';
 import type { EngineCore } from './EngineCore';
 import { GRAPHICS_PROFILES } from './graphicsQuality';
 import type { GraphicsQuality } from './types';
@@ -29,19 +31,40 @@ const extractLight = /* glsl */ `
   }
 `;
 
+// A second lobe spreads small lanterns and emissive effects over a wider area.
+const diffuseLight = /* glsl */ `
+  varying vec2 vUv;
+  uniform sampler2D tLight;
+  uniform vec2 uPixel;
+  void main() {
+    vec2 d = uPixel * 4.;
+    vec3 light = texture2D(tLight, vUv).rgb * 3.;
+    for (int i = 0; i < 10; ++i) {
+      float fi = float(i) + .5;
+      vec2 axis = vec2(cos(fi * 2.4), sin(fi * 2.4));
+      light += texture2D(tLight, vUv + d * axis * sqrt(fi) * 1.68).rgb;
+    }
+    gl_FragColor = vec4(light / 13., 1.);
+  }
+`;
+
 const gradeScene = /* glsl */ `
   varying vec2 vUv;
   uniform sampler2D tScene;
   uniform vec2 uPixel;
   uniform float uExposure, uContrast, uSaturation, uVignette;
   uniform vec3 uTint, uShadowTint;
-  #if CONTACT_SAMPLES > 0
+  uniform float uSharpness;
+  #if AO_SAMPLES > 0
     uniform sampler2D tDepth;
     uniform vec3 uCamera;
     float eyeDepth(vec2 p) {
       float z = texture2D(tDepth, p).x;
       return uCamera.x * uCamera.y / mix(uCamera.y, uCamera.x, z);
     }
+    ${resolveAmbient}
+  #endif
+  #if CONTACT_SAMPLES > 0
     // Opposing samples cancel the slope of a flat surface. Limit both range
     // and projected radius to avoid dark halos around foreground silhouettes.
     float crease(float z, vec2 d, float radius) {
@@ -67,7 +90,7 @@ const gradeScene = /* glsl */ `
     }
   #endif
   #ifdef BLOOM
-    uniform sampler2D tLight;
+    uniform sampler2D tLight, tHalo;
     uniform float uBloom;
     vec3 glow() {
       vec2 d = uPixel * 4.;
@@ -76,13 +99,24 @@ const gradeScene = /* glsl */ `
       v += texture2D(tLight, vUv - d * vec2(1.5, 0.45)).rgb;
       v += texture2D(tLight, vUv + d * vec2(0.45, -1.5)).rgb;
       v += texture2D(tLight, vUv - d * vec2(0.45, -1.5)).rgb;
-      return v * (uBloom / 6.);
+      return (v * .12 + texture2D(tHalo, vUv).rgb * .56) * uBloom;
     }
   #endif
   void main() {
-    vec3 c = max(texture2D(tScene, vUv).rgb, vec3(0.));
+    vec4 surface = texture2D(tScene, vUv);
+    vec3 c = max(surface.rgb, vec3(0.));
+    #if AO_SAMPLES > 0
+      vec3 across = texture2D(tScene, vUv + vec2(uPixel.x, 0.)).rgb
+                  + texture2D(tScene, vUv - vec2(uPixel.x, 0.)).rgb;
+      vec3 along = texture2D(tScene, vUv + vec2(0., uPixel.y)).rgb
+                 + texture2D(tScene, vUv - vec2(0., uPixel.y)).rgb;
+      // Limit edge contrast to local albedo so outlines and white snow do not ring.
+      vec3 bound = min(c * .22, vec3(.055));
+      c += uSharpness * clamp(c - .25 * (across + along), -bound, bound);
+      c = illuminate(c, eyeDepth(vUv), surface.a);
+    #endif
     #if CONTACT_SAMPLES > 0
-      c *= contact();
+      if (uOcclusion > 0.) c *= mix(1., contact(), min(1., uOcclusion) * .72 * surface.a);
     #endif
     #ifdef BLOOM
       if (uBloom > 0.) c += glow();
@@ -107,6 +141,10 @@ const gradeScene = /* glsl */ `
 export class PostProcessingPipeline {
   private sceneTarget!: THREE.WebGLRenderTarget;
   private lightTarget: THREE.WebGLRenderTarget | null = null;
+  private haloTarget: THREE.WebGLRenderTarget | null = null;
+  private ambientTarget: THREE.WebGLRenderTarget | null = null;
+  private sun?: THREE.DirectionalLight;
+  private shaftLength = 0;
   private readonly quad = new FullScreenQuad();
   private readonly grade = new THREE.ShaderMaterial({
     vertexShader, fragmentShader: gradeScene, depthTest: false, depthWrite: false,
@@ -115,16 +153,33 @@ export class PostProcessingPipeline {
       uPixel: { value: new THREE.Vector2() }, uCamera: { value: new THREE.Vector3() },
       uExposure: { value: 1 }, uContrast: { value: 1 }, uSaturation: { value: 1 },
       uTint: { value: new THREE.Color() }, uShadowTint: { value: new THREE.Color() },
-      uVignette: { value: 0 }, uBloom: { value: 0 },
+      uVignette: { value: 0 }, uBloom: { value: 0 }, uSharpness: { value: 0 },
+      tHalo: { value: null }, tAmbient: { value: null }, uAmbientPixel: { value: new THREE.Vector2() },
+      uShafts: { value: 0 }, uClouds: { value: 0 }, uOcclusion: { value: 1 },
+      uSunlight: { value: new THREE.Color() }, uAirTint: { value: new THREE.Color() },
+      uFocusDepth: { value: 20 }, uAir: { value: 0 },
     },
   });
   private readonly extract = new THREE.ShaderMaterial({
     vertexShader, fragmentShader: extractLight, depthTest: false, depthWrite: false,
     uniforms: { tScene: this.grade.uniforms.tScene, uPixel: this.grade.uniforms.uPixel },
   });
+  private readonly diffuse = new THREE.ShaderMaterial({
+    vertexShader, fragmentShader: diffuseLight, depthTest: false, depthWrite: false,
+    uniforms: { tLight: this.grade.uniforms.tLight, uPixel: this.grade.uniforms.uPixel },
+  });
+  private readonly ambient = new THREE.ShaderMaterial({
+    vertexShader, fragmentShader: ambientPass, depthTest: false, depthWrite: false,
+    uniforms: {
+      tDepth: this.grade.uniforms.tDepth, uPixel: this.grade.uniforms.uPixel, uCamera: this.grade.uniforms.uCamera,
+      tSun: { value: null }, tCloud: { value: null }, uRadius: { value: 1 },
+      uViewToSun: { value: new THREE.Matrix4() }, uMapWidth: { value: 40 },
+      uMapOrigin: { value: new THREE.Vector2() }, uCloudDrift: { value: new THREE.Vector2() },
+      uShaftLength: { value: 0 },
+    },
+  });
   private quality?: GraphicsQuality;
-  private customBloomStrength?: number;
-  private defaultBloomStrength = 0.14;
+  private bloomStrength = 0.14;
   private readonly unsubResize: () => void;
 
   constructor(private readonly core: EngineCore, quality: GraphicsQuality = core.getQuality()) {
@@ -151,21 +206,29 @@ export class PostProcessingPipeline {
       const color = supported(hdr ? gl.RGBA16F : gl.RGBA8);
       samples = color.find(n => n <= samples && depth.includes(n)) ?? 0;
     }
-    const depthTexture = profile.contactSamples
+    const depthTexture = profile.occlusionSamples
       ? new THREE.DepthTexture(1, 1, THREE.UnsignedIntType) : null;
     // Recreate attachments when switching formats/sample counts even at fixed size.
-    this.sceneTarget?.dispose();
-    this.lightTarget?.dispose();
+    this.releaseTargets();
     this.sceneTarget = new THREE.WebGLRenderTarget(1, 1, {
       type, samples,
       depthTexture, resolveDepthBuffer: !!depthTexture,
     });
+    this.sceneTarget.texture.userData.sceneLighting = true;
     this.lightTarget = hdr ? new THREE.WebGLRenderTarget(1, 1, { type, depthBuffer: false }) : null;
-    this.grade.defines = { CONTACT_SAMPLES: profile.contactSamples, ...(hdr ? { BLOOM: 1 } : {}) };
+    this.haloTarget = hdr ? new THREE.WebGLRenderTarget(1, 1, { type, depthBuffer: false }) : null;
+    this.ambientTarget = depthTexture ? new THREE.WebGLRenderTarget(1, 1, {
+      depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
+    }) : null;
+    this.ambient.defines = { AO_SAMPLES: profile.occlusionSamples, SHAFT_STEPS: profile.shaftSteps };
+    this.ambient.needsUpdate = true;
+    this.grade.defines = { ...this.ambient.defines, CONTACT_SAMPLES: profile.contactSamples, ...(hdr ? { BLOOM: 1 } : {}) };
     this.grade.needsUpdate = true;
     this.grade.uniforms.tScene.value = this.sceneTarget.texture;
     this.grade.uniforms.tDepth.value = depthTexture;
     this.grade.uniforms.tLight.value = this.lightTarget?.texture ?? null;
+    this.grade.uniforms.tHalo.value = this.haloTarget?.texture ?? null;
+    this.grade.uniforms.tAmbient.value = this.ambientTarget?.texture ?? null;
     this.resize();
   }
 
@@ -173,27 +236,32 @@ export class PostProcessingPipeline {
     return this.sceneTarget.samples;
   }
 
-  public setDefaultBloomStrength(strength: number): void {
-    this.defaultBloomStrength = THREE.MathUtils.clamp(strength, 0, 0.6);
-  }
-
-  public setBloomStrength(strength: number | undefined): void {
-    this.customBloomStrength = strength === undefined ? undefined : THREE.MathUtils.clamp(strength, 0, 1.5);
-  }
-
-  public setColorGrade(opts: {
-    tint?: string;
-    shadowTint?: string;
-    contrast?: number;
-    saturation?: number;
-    vignette?: number;
-  }): void {
+  public setAtmosphere(
+    settings: Required<SceneAtmosphere>, sun: THREE.DirectionalLight,
+    cloudTile: THREE.Texture, airTint: THREE.Color, shaftLength: number
+  ): void {
+    this.sun = sun;
+    this.shaftLength = shaftLength;
+    this.bloomStrength = settings.bloomStrength;
     const u = this.grade.uniforms;
-    if (opts.tint) u.uTint.value.set(opts.tint);
-    if (opts.shadowTint) u.uShadowTint.value.set(opts.shadowTint);
-    if (opts.contrast !== undefined) u.uContrast.value = opts.contrast;
-    if (opts.saturation !== undefined) u.uSaturation.value = opts.saturation;
-    if (opts.vignette !== undefined) u.uVignette.value = opts.vignette;
+    u.uTint.value.set(settings.tint);
+    u.uShadowTint.value.set(settings.shadowTint);
+    u.uContrast.value = settings.contrast;
+    u.uSaturation.value = settings.saturation;
+    u.uVignette.value = settings.vignette;
+    u.uClouds.value = settings.cloudShadows;
+    u.uSunlight.value.copy(sun.color);
+    u.uShafts.value = settings.lightShafts * Math.min(1.25, sun.intensity / 1.35);
+    u.uSharpness.value = settings.sharpness;
+    u.uAir.value = settings.aerialPerspective;
+    u.uAirTint.value.copy(airTint);
+    u.uOcclusion.value = settings.ambientOcclusion;
+    this.ambient.uniforms.uRadius.value = settings.occlusionRadius;
+    this.ambient.uniforms.tCloud.value = cloudTile;
+  }
+
+  public setWindTime(t: number): void {
+    this.ambient.uniforms.uCloudDrift.value.set(t * .0018, t * .00083);
   }
 
   private resize(): void {
@@ -202,6 +270,12 @@ export class PostProcessingPipeline {
     const h = Math.max(1, height);
     this.sceneTarget.setSize(w, h);
     this.lightTarget?.setSize(Math.ceil(w / 4), Math.ceil(h / 4));
+    this.haloTarget?.setSize(Math.ceil(w / 8), Math.ceil(h / 8));
+    if (this.ambientTarget) {
+      const downsample = this.quality === 'medium' ? 3 : 2;
+      this.ambientTarget.setSize(Math.ceil(w / downsample), Math.ceil(h / downsample));
+      this.grade.uniforms.uAmbientPixel.value.set(1 / this.ambientTarget.width, 1 / this.ambientTarget.height);
+    }
     this.grade.uniforms.uPixel.value.set(1 / w, 1 / h);
   }
 
@@ -209,14 +283,37 @@ export class PostProcessingPipeline {
     const { renderer, scene, camera } = this.core;
     renderer.setRenderTarget(this.sceneTarget);
     renderer.render(scene, camera);
-    const strength = this.customBloomStrength ?? this.defaultBloomStrength;
-    if (this.lightTarget && strength > 0) {
+    const u = this.grade.uniforms;
+    u.uCamera.value.set(camera.near, camera.far, this.sceneTarget.height * camera.projectionMatrix.elements[5] * 0.5);
+    if (this.ambientTarget) {
+      const a = this.ambient.uniforms;
+      const sun = this.sun;
+      const shadow = sun?.castShadow && renderer.shadowMap.enabled ? sun.shadow : null;
+      if (shadow?.map) {
+        a.tSun.value = shadow.map.texture;
+        a.uViewToSun.value.multiplyMatrices(shadow.matrix, camera.matrixWorld);
+        a.uMapOrigin.value.set(shadow.matrix.elements[12], shadow.matrix.elements[13]);
+        a.uMapWidth.value = shadow.camera.right - shadow.camera.left;
+      }
+      if (sun) {
+        const axis = camera.matrixWorldInverse.elements;
+        const p = sun.target.position;
+        u.uFocusDepth.value = Math.max(1, -(axis[2] * p.x + axis[6] * p.y + axis[10] * p.z + axis[14]));
+      }
+      a.uShaftLength.value = shadow?.map && (u.uShafts.value || u.uClouds.value) ? this.shaftLength : 0;
+      renderer.setRenderTarget(this.ambientTarget);
+      this.quad.material = this.ambient;
+      this.quad.render(renderer);
+    }
+    const strength = this.bloomStrength;
+    if (this.lightTarget && this.haloTarget && strength > 0) {
       renderer.setRenderTarget(this.lightTarget);
       this.quad.material = this.extract;
       this.quad.render(renderer);
+      renderer.setRenderTarget(this.haloTarget);
+      this.quad.material = this.diffuse;
+      this.quad.render(renderer);
     }
-    const u = this.grade.uniforms;
-    u.uCamera.value.set(camera.near, camera.far, this.sceneTarget.height * camera.projectionMatrix.elements[5] * 0.5);
     u.uExposure.value = this.core.getExposure();
     u.uBloom.value = strength;
     renderer.setRenderTarget(null);
@@ -224,10 +321,19 @@ export class PostProcessingPipeline {
     this.quad.render(renderer);
   }
 
+  private releaseTargets(): void {
+    this.sceneTarget?.dispose();
+    this.lightTarget?.dispose();
+    this.haloTarget?.dispose();
+    this.ambientTarget?.dispose();
+    this.ambient.uniforms.tSun.value = null;
+  }
+
   public dispose(): void {
     this.unsubResize();
-    this.sceneTarget.dispose();
-    this.lightTarget?.dispose();
+    this.releaseTargets();
+    this.ambient.dispose();
+    this.diffuse.dispose();
     this.extract.dispose();
     this.grade.dispose();
     this.quad.dispose();

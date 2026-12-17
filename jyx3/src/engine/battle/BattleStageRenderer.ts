@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { locateFixtures, type SceneFixtures } from '../pipeline/Lanterns';
 import { drawTacticalTiles, makeTileBatch, tacticalMaterial } from './TacticalTiles';
 import {
   gridKey,
@@ -288,6 +289,7 @@ export class BattleStageRenderer {
   private loadedSceneUrl: string | null = null;
   private loadedSessionKey: string | null = null;
   private loadedMeta: Jyx2SceneMeta | null = null;
+  private fixtures?: SceneFixtures;
   private builtGridSig: string | null = null;
   private battleSpeed: 1 | 2 = 1;
   private loadSeq = 0;
@@ -404,6 +406,21 @@ export class BattleStageRenderer {
     this.isLoadingAssets = false;
   }
 
+  private arenaCenter(meta: Jyx2SceneMeta | null): THREE.Vector3 {
+    const grid = this.state?.grid;
+    const active = grid?.worldCells ? Object.values(grid.worldCells) : [];
+    const cells = active.length ? active : meta?.battleCells;
+    const center = new THREE.Vector3();
+    if (cells?.length) {
+      for (const point of cells) center.add(point);
+      return center.divideScalar(cells.length);
+    }
+    return grid ? center.set(
+      grid.originX + grid.cols * grid.cellSize / 2, 0,
+      grid.originZ + grid.rows * grid.cellSize / 2
+    ) : center;
+  }
+
   public async setBattleSceneAssets(
     gltfUrl: string | undefined,
     metaUrl: string | undefined,
@@ -412,7 +429,7 @@ export class BattleStageRenderer {
       battleId?: string;
       shadowOnlyNodePaths?: string[];
       onLoading?: (loading: boolean, key?: string, name?: string) => void;
-      onConfigureLighting?: (meta: Jyx2SceneMeta | null, center: THREE.Vector3) => void;
+      onConfigureLighting?: (meta: Jyx2SceneMeta | null, center: THREE.Vector3, fixtures?: SceneFixtures) => void;
     } = {}
   ): Promise<void> {
     const reqKey =
@@ -429,7 +446,7 @@ export class BattleStageRenderer {
       this.loadedSessionKey = reqKey;
       this.loadedMeta = null;
       this.clearBackdrop();
-      opts.onConfigureLighting?.(null, new THREE.Vector3());
+      opts.onConfigureLighting?.(null, this.arenaCenter(null));
       opts.onLoading?.(false, reqKey ?? undefined, reqName);
       return;
     }
@@ -473,6 +490,7 @@ export class BattleStageRenderer {
         }
         this.refreshTileColors();
         this.cameraRig.updateBattleFraming(this.loadedMeta?.camera);
+        opts.onConfigureLighting?.(this.loadedMeta, this.arenaCenter(this.loadedMeta), this.fixtures);
         await waitAnimationFrames(2);
       } finally {
         if (this.loadSeq === seq) {
@@ -585,39 +603,13 @@ export class BattleStageRenderer {
       const protectedNodes = collectProtectedNodes(bRoot, nodesByPath, [], gltf.animations);
       if (terrainMesh) protectedNodes.add(terrainMesh);
       this.backdropGroup.add(bRoot);
+      this.fixtures = locateFixtures(bRoot);
       if (terrainMesh) addTerrainBorder(bRoot, terrainMesh, this.backdropGroup);
       else finishCaveCutaway(bRoot);
       addLandscapeDetails(bRoot, this.backdropGroup, protectedNodes, terrainMesh, this.backdropMatAnims);
       optimizeStaticSceneBatches(bRoot, protectedNodes, this.backdropGroup, 24);
       this.backdropGroup.updateMatrixWorld(true);
       applySceneQuality(this.backdropGroup, this.quality, this.maxAnisotropy, this.samples);
-
-      // Compute arena center from the active battle grid first (handles multi-Battlebox scenes)
-      const arenaCenter = new THREE.Vector3();
-      const activeCells = this.state?.grid.worldCells
-        ? Object.values(this.state.grid.worldCells)
-        : [];
-      if (activeCells.length > 0) {
-        for (const c of activeCells) {
-          arenaCenter.x += c.x;
-          arenaCenter.y += c.y;
-          arenaCenter.z += c.z;
-        }
-        arenaCenter.divideScalar(activeCells.length);
-      } else if (meta && meta.battleCells.length > 0) {
-        for (const c of meta.battleCells) {
-          arenaCenter.x += c.x;
-          arenaCenter.y += c.y;
-          arenaCenter.z += c.z;
-        }
-        arenaCenter.divideScalar(meta.battleCells.length);
-      } else if (this.state) {
-        arenaCenter.set(
-          this.state.grid.originX + (this.state.grid.cols * this.state.grid.cellSize) / 2,
-          0,
-          this.state.grid.originZ + (this.state.grid.rows * this.state.grid.cellSize) / 2
-        );
-      }
 
       // Snap tiles and units onto loaded battle GLB floor heights (clamped against roof rays)
       for (const mesh of this.tiles.values()) {
@@ -638,7 +630,7 @@ export class BattleStageRenderer {
       }
 
       this.cameraRig.updateBattleFraming(meta?.camera);
-      opts.onConfigureLighting?.(meta, arenaCenter);
+      opts.onConfigureLighting?.(meta, this.arenaCenter(meta), this.fixtures);
 
       if (this.pendingUnitLoads.size > 0) {
         await Promise.race([
@@ -1230,7 +1222,7 @@ export class BattleStageRenderer {
     return out;
   }
 
-  public update(dt: number, elapsed: number, sunDir?: THREE.Vector3, sky?: THREE.Color): void {
+  public update(dt: number, elapsed: number, sunDir?: THREE.Vector3, sky?: THREE.Color, wind = .35): void {
     if (this.tileBatch?.visible && this.tileBatch.material instanceof THREE.ShaderMaterial) {
       this.tileBatch.material.uniforms.inkTime.value = this.overlay.reducedMotion ? -1 : elapsed;
     }
@@ -1463,7 +1455,7 @@ export class BattleStageRenderer {
     }
 
     this.vfx.update(dt, this.cameraRig.camera);
-    this.backdropMatAnims.update(elapsed, 0.35, activeEntry?.rig.group.position);
+    this.backdropMatAnims.update(elapsed, wind, activeEntry?.rig.group.position);
   }
 
   private sampleFloor(x: number, refY: number, z: number): number | null {

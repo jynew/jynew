@@ -79,6 +79,8 @@ Every scene lives in its own file: \`scenes/<stem>.scene.json\` (order controlle
 2. **Procedural Theme Scene Mode (Fast prototyping without GLB)**:
    - Omit \`sceneGltfUrl\`, set \`theme\` (\`village\` | \`bamboo\` | \`manor\` | \`world\` | \`altar\` | \`snow\` | \`night_inn\`) and \`groundSize\` (\`20..320\`, default \`64\`), then compose the layout using \`props[]\`, \`npcs[]\`, \`chests[]\`, \`portals[]\`, \`triggers[]\`.
 
+Optional scene lighting works in both modes. Add only edited fields to \`atmosphere\`, e.g. \`{"atmosphere":{"exposure":1.1,"ambientOcclusion":0.9,"particleMode":"blossom","particleDensity":0.6}}\`. Omitted fields follow the theme and imported lighting. Keep explicit zero values when disabling bloom, fog or particles. Preview in the scene editor under Environment → 光照与后处理.
+
 ### 3.3 Editing Baked Scene Meshes (\`sceneNodeOverrides\`)
 In real 3D GLB scenes, you can move, rotate, scale, or hide any baked mesh/wall/prop without modifying the \`.glb\` binary:
 \`\`\`json

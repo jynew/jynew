@@ -12,7 +12,6 @@ import {
   RotateCw,
   ShieldAlert,
   Sparkles,
-  Sun,
   UserPlus,
   Zap,
   MapPin,
@@ -21,26 +20,9 @@ import {
   TERRAIN_LAYERS,
   type TerrainBrushMode,
 } from '../../../core/editor/terrainBrush';
-import type { ModPackage, SceneDef, SceneTheme } from '../../../core/schema/modSchema';
+import type { ModPackage, SceneDef } from '../../../core/schema/modSchema';
 import type { EditorPlacementTool } from '../../../store/editorStore';
-import { ComponentSection, Field } from './EditorFieldWidgets';
-
-const THEMES: SceneTheme[] = [
-  'village',
-  'bamboo',
-  'manor',
-  'world',
-  'altar',
-  'snow',
-  'night_inn',
-];
-
-export interface AtmosphereState {
-  sunElevation: number;
-  exposure: number;
-  bloomStrength: number;
-  fogDensity: number;
-}
+import { ComponentSection } from './EditorFieldWidgets';
 
 interface SceneTerrainPanelProps {
   mod: ModPackage;
@@ -62,7 +44,7 @@ interface SceneTerrainPanelProps {
   brushChestSilver: number;
   brushPortalTargetId: string;
   brushTriggerEventId: string;
-  atmo: AtmosphereState;
+  atmospherePanel: React.ReactNode;
   lastNavStats: { obstacles: number; openings: number; manualCells: number } | null;
 
   onActivateTerrainBrush: (mode: TerrainBrushMode) => void;
@@ -97,8 +79,6 @@ interface SceneTerrainPanelProps {
   onStampTrigger: () => void;
   onPlaceAtCenter: () => void;
 
-  onChangeSceneTheme: (theme: SceneTheme) => void;
-  onChangeAtmo: (next: AtmosphereState) => void;
   onOpenBattlefieldEditor: () => void;
 }
 
@@ -124,7 +104,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
   brushChestSilver,
   brushPortalTargetId,
   brushTriggerEventId,
-  atmo,
+  atmospherePanel,
   lastNavStats,
   onActivateTerrainBrush,
   onSetTerrainBrushMode,
@@ -155,8 +135,6 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
   onStampPortal,
   onStampTrigger,
   onPlaceAtCenter,
-  onChangeSceneTheme,
-  onChangeAtmo,
   onOpenBattlefieldEditor,
 }) => {
   const [subTab, setSubTab] = useState<TerrainSubTab>('sculpt');
@@ -879,75 +857,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
               )}
             </ComponentSection>
 
-            <ComponentSection
-              title="光照与实时氛围预览 (Lighting)"
-              icon={<Sun className="h-3.5 w-3.5 text-amber-300" />}
-            >
-              <Field label="场景主题">
-                <select
-                  value={scene.theme}
-                  onChange={(e) => onChangeSceneTheme(e.target.value as SceneTheme)}
-                  className="inp"
-                >
-                  {THEMES.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label={`太阳高度角 (${atmo.sunElevation}°)`}>
-                <input
-                  type="range"
-                  min={4}
-                  max={75}
-                  value={atmo.sunElevation}
-                  onChange={(e) =>
-                    onChangeAtmo({ ...atmo, sunElevation: Number(e.target.value) })
-                  }
-                  className="w-full accent-amber-400"
-                />
-              </Field>
-              <Field label={`泛光 Bloom (${atmo.bloomStrength.toFixed(2)})`}>
-                <input
-                  type="range"
-                  min={0}
-                  max={0.8}
-                  step={0.02}
-                  value={atmo.bloomStrength}
-                  onChange={(e) =>
-                    onChangeAtmo({ ...atmo, bloomStrength: Number(e.target.value) })
-                  }
-                  className="w-full accent-amber-400"
-                />
-              </Field>
-              <Field label={`曝光 Exposure (${atmo.exposure.toFixed(2)})`}>
-                <input
-                  type="range"
-                  min={0.65}
-                  max={1.5}
-                  step={0.02}
-                  value={atmo.exposure}
-                  onChange={(e) =>
-                    onChangeAtmo({ ...atmo, exposure: Number(e.target.value) })
-                  }
-                  className="w-full accent-amber-400"
-                />
-              </Field>
-              <Field label={`雾效浓度 (${atmo.fogDensity.toFixed(4)})`}>
-                <input
-                  type="range"
-                  min={0}
-                  max={0.012}
-                  step={0.0004}
-                  value={atmo.fogDensity}
-                  onChange={(e) =>
-                    onChangeAtmo({ ...atmo, fogDensity: Number(e.target.value) })
-                  }
-                  className="w-full accent-amber-400"
-                />
-              </Field>
-            </ComponentSection>
+            {atmospherePanel}
           </>
         )}
       </div>

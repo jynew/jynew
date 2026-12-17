@@ -170,7 +170,6 @@ export class CharacterController {
   private fallbackRig: CharacterRig | null = null;
   private gltfHandle: AnimatedCharacterHandle | null = null;
   public get modelHandle() { return this.gltfHandle; }
-  private pointLight: THREE.PointLight | null = null;
   private navMesh: NavMeshPathfinder | null = null;
   private areaMask = NAV_AREA_NORMAL;
 
@@ -367,11 +366,6 @@ export class CharacterController {
   private getTerrainDelta(x: number, z: number): number {
     if (!this.terrainEdits) return 0;
     return sampleTerrainHeightDelta(this.terrainEdits, x, z);
-  }
-
-  public attachPointLight(light: THREE.PointLight | null): void {
-    this.pointLight = light;
-    this.syncTransform();
   }
 
   public setVisible(visible: boolean): void {
@@ -724,13 +718,6 @@ export class CharacterController {
       this.gltfHandle.group.position.copy(this.pos);
       this.gltfHandle.group.rotation.y = this.rotY;
       this.gltfHandle.group.scale.setScalar(this.scale);
-    }
-    if (this.pointLight) {
-      this.pointLight.position.set(
-        this.pos.x + Math.sin(this.rotY) * 0.37,
-        this.pos.y + 1.38,
-        this.pos.z + Math.cos(this.rotY) * 0.37
-      );
     }
   }
 

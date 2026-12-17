@@ -378,6 +378,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
       previewSceneDef.sceneGltfUrl ?? '',
       previewSceneDef.sceneMetaUrl ?? '',
       previewSceneDef.theme,
+      JSON.stringify(previewSceneDef.atmosphere),
       previewSceneDef.groundSize,
       previewSceneDef.ambientColor,
       previewSceneDef.fogColor,

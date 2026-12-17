@@ -12,6 +12,7 @@ import {
 import type { SceneGlbHierarchyNode, SceneGlbNodeKind } from '../core/editor/sceneHierarchy';
 import type {
   BattleGridConfig,
+  SceneAtmosphere,
   SceneDef,
   TerrainBounds,
   TerrainEditConfig,
@@ -290,11 +291,35 @@ export class WuxiaEngine {
     this.cameraRig.setViewportMode(mode, this.player.pos, this.player.rotY);
   }
 
+  private configureSceneLighting(scene: SceneDef, composed?: ComposedSceneHandle): void {
+    const meta = composed?.meta;
+    this.env.applySceneAtmosphere(scene.theme, {
+      overrides: this.atmosphereFor(scene),
+      isWorldMap: scene.isWorldMap,
+      hasPointLight: scene.hasPointLight,
+      sceneMeta: meta,
+      fixtures: composed?.fixtures,
+      isEnclosedCave: Boolean(meta && !scene.isWorldMap && !meta.skybox?.baseUrl && !meta.terrainSplat),
+      center: meta && scene.isWorldMap ? new THREE.Vector3(-240, 0, 240) :
+        meta ? this.player.pos.clone() : new THREE.Vector3().copy(scene.spawnPoint),
+    });
+  }
+
+  public getSceneAtmosphereDefaults(): Required<SceneAtmosphere> | undefined {
+    return this.env.getDefaults();
+  }
+
+  private atmosphereFor(scene: SceneDef | null | undefined): SceneAtmosphereOverrides {
+    if (!scene) return {};
+    const { theme, ambientColor, fogColor, atmosphere } = scene;
+    return { theme, ambientColor, fogColor, ...atmosphere };
+  }
+
   public setAtmosphereOverrides(overrides: SceneAtmosphereOverrides): void {
-    const c = this.currentSceneDef?.isWorldMap
-      ? new THREE.Vector3(-240, 0, 240)
-      : this.player.pos.clone();
-    this.env.setOverrides(overrides, c);
+    const scene = this.currentSceneDef;
+    this.env.setOverrides({
+      theme: scene?.theme, ambientColor: scene?.ambientColor, fogColor: scene?.fogColor, ...overrides,
+    });
   }
 
   public setCharacterCatalog(
@@ -1305,12 +1330,7 @@ export class WuxiaEngine {
     this.clearWorld();
     this.currentSceneDef = sceneDef;
 
-    if (!hasRealGlb) {
-      this.env.applySceneAtmosphere(sceneDef.theme, {
-        isWorldMap: sceneDef.isWorldMap,
-        center: new THREE.Vector3(sceneDef.spawnPoint.x, sceneDef.spawnPoint.y, sceneDef.spawnPoint.z),
-      });
-    }
+    if (!hasRealGlb) this.configureSceneLighting(sceneDef);
 
     const size = sceneDef.groundSize || 64;
     const gridHelper = new THREE.GridHelper(size, Math.floor(size / 2), 0x78716c, 0x44403c);
@@ -1346,15 +1366,8 @@ export class WuxiaEngine {
         this.composedScene = composed;
         this.worldGroup.add(composed.root);
 
+        if (hasRealGlb) this.configureSceneLighting(this.currentSceneDef ?? sceneDef, composed);
         if (composed.meta) {
-          this.env.applySceneAtmosphere(sceneDef.theme, {
-            isWorldMap: sceneDef.isWorldMap,
-            sceneMeta: composed.meta,
-            isEnclosedCave: !sceneDef.isWorldMap && !composed.meta.skybox?.baseUrl && !composed.meta.terrainSplat,
-            center: sceneDef.isWorldMap
-              ? new THREE.Vector3(-240, 0, 240)
-              : this.player.pos.clone(),
-          });
           if (typeof composed.meta.playerScale === 'number' && composed.meta.playerScale > 0.1) {
             this.player.scale = composed.meta.playerScale;
           }
@@ -1378,22 +1391,6 @@ export class WuxiaEngine {
               playerRotY: this.player.rotY,
             });
           }
-        } else if (hasRealGlb) {
-          this.env.applySceneAtmosphere(sceneDef.theme, {
-            isWorldMap: sceneDef.isWorldMap,
-            center: new THREE.Vector3(sceneDef.spawnPoint.x, sceneDef.spawnPoint.y, sceneDef.spawnPoint.z),
-          });
-        }
-
-        // Only attach a subtle warm lantern point light when scene requires PointLight or uses cave/night lighting
-        if (
-          sceneDef.hasPointLight ||
-          sceneDef.theme === 'night_inn' ||
-          sceneDef.theme === 'altar'
-        ) {
-          const ppl = new THREE.PointLight(0xffc794, 1.35, 5.5, 1.5);
-          this.worldGroup.add(ppl);
-          this.player.attachPointLight(ppl);
         }
 
         this.cameraRig.setFollowOccluderRoot(composed.glbRoot ?? composed.terrainMesh);
@@ -1498,10 +1495,7 @@ export class WuxiaEngine {
       } catch (err) {
         console.warn(`[WuxiaEngine] Scene compose failed for ${sceneDef.id}:`, err);
         if (hasRealGlb && !this.disposed && this.loadSeq === mySeq) {
-          this.env.applySceneAtmosphere(sceneDef.theme, {
-            isWorldMap: sceneDef.isWorldMap,
-            center: new THREE.Vector3(sceneDef.spawnPoint.x, sceneDef.spawnPoint.y, sceneDef.spawnPoint.z),
-          });
+          this.configureSceneLighting(this.currentSceneDef ?? sceneDef);
         }
       } finally {
         if (!this.disposed && this.loadSeq === mySeq) {
@@ -1918,7 +1912,6 @@ export class WuxiaEngine {
     this.cameraRig.setFollowOccluderRoot(null);
     this.editor.clearSelectionVisual();
     this.editor.alignmentGrid = null;
-    this.player.attachPointLight(null);
     this.player.setFloorTarget(null);
     this.player.setAreaMask(NAV_AREA_NORMAL);
     this.entityObjects.clear();
@@ -1964,7 +1957,8 @@ export class WuxiaEngine {
     gltfUrl?: string,
     metaUrl?: string,
     battleSessionKey?: string,
-    shadowOnlyNodePaths?: string[]
+    shadowOnlyNodePaths?: string[],
+    lightingScene?: SceneDef
   ): Promise<void> {
     return this.battleStage.setBattleSceneAssets(gltfUrl, metaUrl, {
       battleSessionKey,
@@ -1976,19 +1970,15 @@ export class WuxiaEngine {
           this.callbacks.onSceneLoading?.(loading, name);
         }
       },
-      onConfigureLighting: (meta, center) => {
-        if (meta) {
-          const isEnclosedCave =
-            Boolean(meta.isBattle) &&
-            !meta.skybox?.baseUrl &&
-            !meta.terrainSplat;
-          this.env.applySceneAtmosphere(this.currentSceneDef?.theme ?? 'village', {
-            sceneMeta: meta,
-            center,
-            isEnclosedCave,
-          });
-          this.env.followFocusPoint(center);
-        }
+      onConfigureLighting: (meta, center, fixtures) => {
+        this.env.applySceneAtmosphere(lightingScene?.theme ?? 'village', {
+          sceneMeta: meta,
+          center,
+          fixtures,
+          overrides: this.atmosphereFor(lightingScene),
+          hasPointLight: lightingScene?.hasPointLight,
+          isEnclosedCave: Boolean(meta && !meta.skybox?.baseUrl && !meta.terrainSplat),
+        });
       },
     });
   }
@@ -2322,7 +2312,13 @@ export class WuxiaEngine {
     this.entitySyncSeq++;
     const syncSeq = this.entitySyncSeq;
     const loadSeq = this.loadSeq;
+    const previous = this.currentSceneDef;
     this.currentSceneDef = sceneDef;
+    if (previous?.theme !== sceneDef.theme || previous?.ambientColor !== sceneDef.ambientColor ||
+        previous?.fogColor !== sceneDef.fogColor ||
+        JSON.stringify(previous?.atmosphere) !== JSON.stringify(sceneDef.atmosphere)) {
+      this.env.setOverrides(this.atmosphereFor(sceneDef));
+    }
     const hasRealGlb = Boolean(sceneDef.sceneGltfUrl);
 
     const desiredKeys = new Set<string>();
@@ -4068,7 +4064,7 @@ export class WuxiaEngine {
             this.cameraRig.panBattle(axes.x * dt * 16, axes.z * dt * 16);
           }
         }
-        this.battleStage.update(dt, elapsed, this.env.getSunDirection(), this.env.getSkyColor());
+        this.battleStage.update(dt, elapsed, this.env.getSunDirection(), this.env.getSkyColor(), this.env.getWindStrength());
         this.cameraRig.updateBattle(dt);
         this.env.followFocusPoint(this.cameraRig.battleViewCenter);
       } else if (this.mode === 'editor') {
@@ -4091,6 +4087,7 @@ export class WuxiaEngine {
             });
           }
         }
+        this.env.followFocusPoint(this.cameraRig.orbitControls.target);
         this.editor.updateSelectionBox();
         this.emitEditorCameraState(false);
       }

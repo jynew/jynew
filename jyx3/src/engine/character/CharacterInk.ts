@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { expressions, inkProfiles, type Expression, type InkProfile } from './inkProfiles';
+import { clothLayout, fitCostume } from './Costume';
 import { shadeCloth } from './CharacterOcclusion';
 
 function paintPortrait(c: CanvasRenderingContext2D, expression: Expression) {
@@ -101,8 +102,9 @@ export function characterInkProfile(mesh: THREE.Mesh, source: THREE.Material) {
  */
 export function addCharacterInk(
   geometry: THREE.BufferGeometry, mat: THREE.MeshLambertMaterial, profile: InkProfile
-): void {
-  if (!mat.aoMap && !mat.vertexColors) mat.vertexColors = shadeCloth(geometry, profile);
+): THREE.BufferGeometry {
+  const shaded = !mat.aoMap && !mat.vertexColors && shadeCloth(geometry, profile);
+  if (shaded) mat.vertexColors = true;
   const [expression, x, y, z, dx, dy] = profile;
   const tile = expressions.indexOf(expression);
   const compile = mat.onBeforeCompile;
@@ -115,21 +117,86 @@ export function addCharacterInk(
     shader.uniforms.uPortrait = { value: portrait };
     shader.uniforms.uInkOrigin = { value: new THREE.Vector3(x, y, z) };
     shader.uniforms.uInkLayout = { value: new THREE.Vector4(1 / dx, 1 / dy, tile % 4, Math.floor(tile / 4)) };
-    const vary = 'varying vec3 vInk; uniform vec4 uInkLayout;\n';
+    shader.uniforms.uCut = { value: clothLayout(mat.name) };
+    const vary = 'varying vec4 vInk; uniform vec4 uInkLayout; uniform vec2 uCut;\n';
     shader.vertexShader = vary + 'uniform vec3 uInkOrigin;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>', /* glsl */ `#include <begin_vertex>
       vec3 paper = (uInkLayout.x < 0.0 ? vec3(position.x, position.z, -position.y) : position) - uInkOrigin;
-      vInk = paper * vec3(abs(uInkLayout.x), uInkLayout.y, abs(uInkLayout.x));`);
+      vInk = vec4(paper * vec3(abs(uInkLayout.x), uInkLayout.y, abs(uInkLayout.x)), step(uv.x, -15.));`);
     shader.fragmentShader = vary + 'uniform sampler2D uPortrait;\n' + shader.fragmentShader.replace(
       '#include <map_fragment>', /* glsl */ `#include <map_fragment>
+      vec3 pigment = diffuseColor.rgb / max(diffuse, vec3(.001));
+      vec2 ratios = pigment.gb / max(pigment.rg, vec2(.01));
+      float complexion = smoothstep(.13, .23, pigment.r)
+        * smoothstep(.2, .31, ratios.x) * (1. - smoothstep(.74, .88, ratios.x))
+        * smoothstep(.19, .32, ratios.y) * (1. - smoothstep(.80, .95, ratios.y));
       // Soften pure RGB dyes to cinnabar, jade and indigo. Preserve skin and neutral fabrics.
       vec3 dye = max(vec3(0.), diffuseColor.rgb - 3.2 * max(diffuseColor.gbr, diffuseColor.brg));
       diffuseColor.rgb += dye.r * vec3(-.18,.035,.026) + dye.g * vec3(.027,-.32,.20) + dye.b * vec3(.04,.15,-.43);
+      // Work in bind pose. Fade each stitch before it becomes a subpixel
+      // pattern. No view-dependent shine, no new texture or specular lobe.
+      vec3 cloth = vInk.xyz * 36.667;
+      cloth.y *= -abs(uInkLayout.x) / uInkLayout.y;
+      float down = cloth.y;
+      float across = cloth.x + .23 * cloth.z;
+      float footprint = max(1., max(fwidth(down), fwidth(across)));
+      // A few broad cool brush strokes in the dark hair, fixed to the mesh.
+      float hair = (1. - smoothstep(.006, .029, dot(pigment, vec3(.27,.62,.11))))
+        * (1. - smoothstep(75., 168., down));
+      float lock = cos(.123 * (cloth.x + .31 * down) + .054 * cloth.z);
+      diffuseColor.rgb += vec3(.007,.011,.018) * hair * (.76 + .24 * lock);
+      float torso = smoothstep(148., 225., down) * (1. - smoothstep(1420., 1600., down));
+      float head = (1. - smoothstep(93., 140., abs(cloth.x))) *
+        (1. - smoothstep(175., 260., down)) * smoothstep(-85., -42., down);
+      float arm = smoothstep(170., 245., abs(cloth.x)) * (1. - smoothstep(670., 850., down));
+      float flesh = complexion * max(head, arm * .86);
+      float fabric = torso * (1. - smoothstep(380., 550., abs(cloth.x))) * (1. - flesh);
+      float weave = sin(.43 * across + .21 * down) * sin(.51 * down - .22 * across);
+      float pleat = sin(.062 * across + sin(.019 * down)) + .55 * sin(.112 * across - .011 * down);
+      diffuseColor.rgb *= 1. + fabric * (.059 * weave * (1. - smoothstep(3., 8., footprint))
+                         + .053 * pleat * (1. - smoothstep(14., 36., footprint)));
+      if (uCut.x > 0.) {
+        float aa = min(14., .54 * footprint);
+        float hem = uCut.y - down;
+        float band = abs(down - uCut.x);
+        float width = 1. - smoothstep(198., 249., abs(cloth.x));
+        float stitch = 1. - smoothstep(1.6, 3.5 + aa, abs(band - 15.));
+        float leaf = abs(fract(across / 48.) - .5) * 38. + abs(hem - 24.);
+        float braid = 1. - smoothstep(1., 3. + aa, min(abs(leaf - 9.), abs(hem - 9.)));
+        float edge = width * stitch * .57 + (uCut.y > 0. ? braid * .43 : 0.);
+        float thread = edge * (1. - smoothstep(8., 28., footprint));
+        vec3 trim = mix(vec3(.72,.40,.115), vec3(.29,.62,.58), smoothstep(.38,.74,diffuseColor.b));
+        diffuseColor.rgb = mix(diffuseColor.rgb, trim, thread);
+      }
+      // Neutralize baked grey or orange casts before the toon light steps.
+      float neutral = smoothstep(.25, .62, ratios.x);
+      vec3 skin = mix(vec3(.79,.43,.27), vec3(.88,.56,.38), neutral);
+      diffuseColor.rgb = mix(diffuseColor.rgb, skin, (.34 + .12 * neutral) * flesh);
       vec2 localUv = vec2(0.5, 42./128.) + vInk.xy * vec2(22./128., -42./128.);
       vec4 ink = texture2D(uPortrait, (localUv + uInkLayout.zw) / 4.);
       float inside = max(abs(localUv.x - .5), abs(localUv.y - .5));
       float cover = (1. - smoothstep(.37, .495, inside)) * smoothstep(0., .35, vInk.z)
         * smoothstep(.02, .11, diffuseColor.r);
-      diffuseColor.rgb = mix(diffuseColor.rgb, ink.rgb * diffuse, ink.a * cover);`);
+      diffuseColor.rgb = mix(diffuseColor.rgb, ink.rgb * diffuse, ink.a * cover);
+      if (vInk.w > .5) diffuseColor = vec4(1.); // Fitting pigment comes from vertex colour.`);
+    // A small, warm diffuse bounce keeps the ink readable under eaves.
+    shader.fragmentShader = shader.fragmentShader.replace('#include <aomap_fragment>', /* glsl */ `
+      #include <aomap_fragment>
+      vec3 bounce = diffuseColor.rgb * vec3(.51, .42, .38);
+      reflectedLight.indirectDiffuse += flesh * max(vec3(0.), bounce -
+        reflectedLight.directDiffuse - reflectedLight.indirectDiffuse);
+    `);
+    // The scene target is opaque. Its spare alpha carries the amount of contact
+    // shading a painted surface can accept. Standalone transparent previews
+    // keep their original alpha.
+    if (renderer.getRenderTarget()?.texture.userData.sceneLighting) {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', /* glsl */ `
+        #include <opaque_fragment>
+        #ifdef OPAQUE
+          gl_FragColor.a = mix(.70, .15, flesh);
+        #endif
+      `);
+    }
   };
+  return shaded ? fitCostume(geometry, mat.name, profile) : geometry;
 }

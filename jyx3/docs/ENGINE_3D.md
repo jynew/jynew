@@ -8,7 +8,7 @@
 
 | Subsystem | Files | Responsibility |
 | :--- | :--- | :--- |
-| **Core & Caching** | `core/EngineCore.ts`, `core/AssetCache.ts`, `core/glbNodeIndex.ts`, `core/PostProcessingPipeline.ts`, `core/types.ts` | `WebGLRenderer`, `PerspectiveCamera`, PMREM IBL, **1920×1080 max render buffer cap** (`capPixelRatioToMaxResolution`) + adaptive **Dynamic Resolution Scaling (DRS)** (`0.76..1.0`); cached `GLTFLoader` (with `MeshoptDecoder`), `FBXLoader`, `OBJLoader`, `TGALoader`, `CubeTextureLoader` + active MOD asset URL resolver; Unity node-path indexer (`#node=<encodedPath>`); a single scene target with optional multisampled depth, quarter-width bloom and a combined colour-grade / contact-shadow pass. |
+| **Core & Caching** | `core/EngineCore.ts`, `core/AssetCache.ts`, `core/glbNodeIndex.ts`, `core/PostProcessingPipeline.ts`, `core/types.ts` | `WebGLRenderer`, `PerspectiveCamera`, PMREM IBL, **1920×1080 max render buffer cap** (`capPixelRatioToMaxResolution`) + adaptive **Dynamic Resolution Scaling (DRS)** (`0.76..1.0`); cached `GLTFLoader` (with `MeshoptDecoder`), `FBXLoader`, `OBJLoader`, `TGALoader`, `CubeTextureLoader` + active MOD asset URL resolver; Unity node-path indexer (`#node=<encodedPath>`); a single scene target with optional multisampled depth, reduced-resolution AO and sunlight, dual-scale bloom and a combined colour-grade / contact-shadow pass. |
 | **Scene Pipeline** | `pipeline/NativeSceneComposer.ts`, `pipeline/NativeMaterialSystem.ts`, `pipeline/NativeTerrainSystem.ts`, `pipeline/NativeWaterSystem.ts`, `pipeline/EnvironmentRig.ts`, `pipeline/WuxiaPrefabs.ts` | Loads real Unity-exported `.glb` + `.meta.json` or procedural theme scenes (`village`, `bamboo`, `manor`, `world`, `altar`, `snow`, `night_inn`); static batching; applies 15 `Jyx2ShaderKind` material profiles (`lightbeam`, `mktoon`, `additive`, `ghost`, `grass`, `leaf`, `billboard`, `water`, `character`, `bigmap_items`, `bigmap`, `scenesuf`, `static`, `terrain`, `standard`); 8-layer GPU terrain splatting + real-time editable terrain height/paint overlay + seamless terrain skirt; animated water + horizon ocean; lighting/skybox/fog (`EnvironmentRig`); procedural meshes (`WuxiaPrefabs`: characters, props, chests, beds, portals, steles, spawn/trigger markers). |
 | **Characters & Nav** | `character/CharacterController.ts`, `character/CharacterAnimator.ts`, `character/Jyx2MotionBank.ts`, `character/StoryMotion.ts`, `character/NavMeshPathfinder.ts`, `character/WeaponMountManager.ts` | Player movement, camera-relative input, walkable surface raycast snapping (`isWalkableSurfaceMesh` excluding foliage/water/proxies/outlines), world-map boat transitions; GLB/FBX skeletal animation playback + contact shadows + hit-flash uniforms; NavMesh triangle/area pathing (`NAV_AREA_NORMAL`, `NAV_AREA_WATER`, `NAV_AREA_SECRET`) with dynamic obstacle carving (`VacatedNavOpening`); bone-mounted JYX2 FBX weapons (`weapon-catalog.json` + Unity Euler→glTF quaternion alignment + root transform stripping). |
 | **Tactical Battle** | `battle/BattleStageRenderer.ts`, `battle/BattleMotion.ts`, `battle/BladeTrail.ts`, `battle/Jyx2VfxPlayer.ts`, `battle/MartialArtsVfxEngine.ts` | Renders dedicated battle arena GLB or scene battle grid, `block_{blue,red,green}` tile overlays, unit rigs/weapons, timed hit reactions & ghost-shadow trails; authentic 3D particle/flipbook/mesh VFX (`vfx-catalog.json`) with procedural `MartialArtsVfxEngine` fallback. |
@@ -51,14 +51,17 @@
 
 在「游戏设置 → 画面与声音」切换四档。配置见 `src/engine/core/graphicsQuality.ts`，设备建议只在首次选择时生效。偏好存在 `jyx3_graphics_quality`，独立于存档。探索和战斗共用设置，切档时保留当前地图、相机和动作进度。
 
-| 档位 | 3D 画布上限 | 阳光阴影边长 | 各向异性上限 | 接触阴影采样 | 局部点光源 | 粒子比例 |
-| --- | --- | --- | --- | --- | --- | --- |
-| 流畅 | 1280×720 | 关闭 | 1 | 0 | 2 | 25% |
-| 均衡 | 1600×900 | 1024 | 4 | 0 | 4 | 50% |
-| 高清 | 1920×1080 | 2048 | 8 | 6 | 6 | 75% |
-| 极致 | 1920×1080 | 4096 | 16 | 12 | 10 | 100% |
+| 档位 | 3D 画布上限 | 阳光阴影边长 | 各向异性上限 | AO / 接触阴影采样 | 光束步数 | 局部点光源 | 环境粒子比例 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 流畅 | 1280×720 | 关闭 | 1 | 0 / 0 | 0 | 2 | 25% |
+| 均衡 | 1600×900 | 1024 | 4 | 8 / 0 | 0 | 4 | 50% |
+| 高清 | 1920×1080 | 2048 | 8 | 12 / 6 | 10 | 6 | 75% |
+| 极致 | 1920×1080 | 4096 | 16 | 20 / 12 | 18 | 10 | 100% |
 
 - 画布上限还受设备像素比、显卡最大纹理尺寸和动态分辨率影响。UI 独立绘制。高清、极致在支持的设备上使用至多 4 倍 MSAA 与半浮点辉光，颜色和深度格式必须同时支持所选采样数。
+- `EnvironmentRig` 从场景主题、导入灯光和地貌推断默认值。探索、战场和编辑器共用 [场景参数](MOD_SCHEMA.md#场景光照与后处理)。切图和复用战场模型都要替换整份覆盖值。仅调整参数时无需重建天空、点光源或模型。
+- `AmbientPass` 在均衡档以 1/3 边长、高清和极致以 1/2 边长计算屏幕空间 AO。光束和云影共享太阳投影与地表笔触噪声。合成时按深度加权，兼顾人物勾线和枝叶的细边。高清与极致档的泛光分别采集 1/4 和 1/8 边长的亮部，强度为零时跳过两次绘制。
+- `AtmosphereParticles` 复用同一个缓冲区，由 GPU 围绕玩家或相机焦点绘制粒子。客栈地板范围内抑制室外飘雪和萤火。`Lanterns` 从静态合批前的桌面和壁灯位置生成灯具，重复光源合并，靠近焦点的灯优先照明。
 - 角色沿用原本的 Lambert 卡通材质及导出的 `steps`、`toonEffect`、描边色与线宽。人物勾线在四档画质和交互高亮结束后都保留。只保留基于底色的原始 0.14 边缘提亮，不叠加彩色轮廓光、环境反射或镜面高光。模型自带的 AO 贴图只影响间接漫反射。
 - `CharacterInk` 在模型静止姿态的局部坐标上给原先空白的眼窝和嘴角补少量底色笔触。运行时按需绘制一张 512² 的共用图集，五官随骨骼运动，仍由角色原色阶着色。只对 `inkProfiles` 里标记的原版蒙皮生效，材质名、顶点数和三个位置样本必须同时匹配。面具、特殊造型和未知 MOD 都沿用原贴图。极饱和的蓝、红、绿布料向靛青、朱砂、青绿轻调。
 - `CharacterOcclusion` 在首次载入匹配的身体网格时从 24 个方向估算局部遮蔽，写入每个顶点 3 字节的颜色。衣领、腰带和袖口受影响，眼睛附近减弱。已有 AO 图或顶点色的模型保留其原有数据。以上处理不增加模型绘制次数，也不用为每个角色分发额外贴图。
@@ -68,6 +71,15 @@
 - `protectActorView` 以相机至主角或当前回合角色为视线，仅对前景像素做渐隐。低处缩小范围，避免桌椅缺角。原始阴影几何保持完整。编辑器、地板和人物无需此处理。
 - `ModelBuilder` 按可动部件合并顶点色模型。内置人物、房屋、树木及家具复用有限种默认几何体，自定义染色几何体由场景释放。角色与宝箱上分别保留独立的关节及箱盖转轴。灯笼、篝火与地图灯光共用局部灯光预算。
 - 场景切换时使用 `disposeObjectSubtree` 释放实例、骨骼纹理、独占几何体和材质。复用原贴图的材质替换要在替换前登记贴图所有者，最后一个场景实例退出后再释放。
+
+### 使用 Sculta 制作小型模型
+
+[Sculta](https://github.com/wrong-nebula/sculta) 用于开发阶段建模。可以单独编辑 [腰扣](../scripts/sculta/clasp.sculta)、[花扣](../scripts/sculta/flower.sculta)、[玉佩](../scripts/sculta/jade.sculta) 和 [纸灯](../scripts/sculta/lantern.sculta)。在 `jyx3/` 执行 `node scripts/sculta/export.mjs` 可生成四个独立的 GLB 并更新游戏网格。脚本通过 pnpm 调用固定版本的 `sculta-3d@0.4.7`，首次使用需要联网。原始 GLB 留在 `.cache/sculta/` 便于预览，游戏只使用 [jadeMeshes.ts](../src/engine/pipeline/jadeMeshes.ts) 中以毫米存储的顶点、索引和线性色。请同时提交模型源文件和生成文件。玩家、普通构建和测试均无需安装 Sculta。
+
+- 在 MOD 场景编辑器选择「资产 → 导入外部 3D 模型」，导入 `.cache/sculta/lantern.glb` 后即可选择「放中心」或「画笔放置」。作为普通道具导入时只包含模型和底色，内置客栈的灯光和灯晕由场景渲染器生成。
+- Sculta 源模型使用毫米和 Z 向上，导出的 GLB 使用米和 Y 向上。部件名的首段对应挂件种类，后一段对应配色。相同材质内的位置按毫米焊接。保留穿孔和体积，修改后用 `pnpm exec vitest run src/engine/__tests__/costume.test.ts` 检查几何拓扑和蒙皮。
+- `Costume.ts` 记录 21 套服装的腰带、侧挂和衣缘位置。仅对匹配 `inkProfiles` 的原版模型使用标定值。挂饰复用最近衣料顶点的骨骼和权重，随身体及其描边一起绘制。布纹和衣缘使用绑定姿态的局部坐标，动作播放时保持在衣料上。
+- 桌灯使用同一套模型数据。每间客栈合并所有灯体，再统一绘制灯晕。
 
 ## 5. JYX2 动作与演出
 

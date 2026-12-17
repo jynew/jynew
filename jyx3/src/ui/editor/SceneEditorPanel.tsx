@@ -30,11 +30,13 @@ import type { TerrainBrushMode } from '../../core/editor/terrainBrush';
 import type {
   ModAssetCategory,
   PropKind,
+  SceneAtmosphere,
   SceneTheme,
   TerrainBounds,
 } from '../../core/schema/modSchema';
 import {
   SceneRenderer,
+  type GraphicsQuality,
   type EditorCameraState,
   type EditorCameraViewPreset,
   type EditorMarqueeRect,
@@ -70,10 +72,8 @@ import {
 } from './scene/SceneAssetsPanel';
 import { SceneHierarchyPanel } from './scene/SceneHierarchyPanel';
 import { SceneInspectorPanel } from './scene/SceneInspectorPanel';
-import {
-  SceneTerrainPanel,
-  type AtmosphereState,
-} from './scene/SceneTerrainPanel';
+import { SceneTerrainPanel } from './scene/SceneTerrainPanel';
+import { SceneAtmospherePanel } from './scene/SceneAtmospherePanel';
 import { SceneViewportPanel } from './scene/SceneViewportPanel';
 
 function getToolPreviewColor(tool: EditorPlacementTool | null): number {
@@ -149,12 +149,8 @@ export const SceneEditorPanel: React.FC = () => {
   const [brushPortalTargetId, setBrushPortalTargetId] = useState('');
   const [brushTriggerEventId, setBrushTriggerEventId] = useState('');
 
-  const [atmo, setAtmo] = useState<AtmosphereState>({
-    sunElevation: 38,
-    exposure: 1.0,
-    bloomStrength: 0.0,
-    fogDensity: 0.0,
-  });
+  const [atmosphereDefaults, setAtmosphereDefaults] = useState<Required<SceneAtmosphere>>();
+  const [previewQuality, setPreviewQuality] = useState<GraphicsQuality>('extreme');
 
   const {
     mod,
@@ -400,6 +396,7 @@ export const SceneEditorPanel: React.FC = () => {
       onScreenLabels: (items) => setScreenLabels(items),
       onSceneLoading: (loading) => {
         setSceneLoading(loading);
+        setAtmosphereDefaults(loading ? undefined : renderer.getSceneAtmosphereDefaults());
         if (!loading) {
           const templates = renderer.getCurrentSceneAssetTemplates();
           const tree = renderer.getSceneHierarchyTree();
@@ -459,9 +456,11 @@ export const SceneEditorPanel: React.FC = () => {
       setHasWater(false);
       setInspectorLocked(false);
       renderer.loadScene(scene, protDef?.modelStyle ?? 'hero', protDef?.gltfUrl);
+      if (!scene.sceneGltfUrl) setAtmosphereDefaults(renderer.getSceneAtmosphereDefaults());
       renderer.setMode('editor');
     } else if (!renderer.isEditorDragging()) {
       renderer.syncEditorEntities(scene);
+      setAtmosphereDefaults(renderer.getSceneAtmosphereDefaults());
       if (scene.sceneGltfUrl) {
         setGlbTree(renderer.getSceneHierarchyTree());
       }
@@ -939,14 +938,32 @@ export const SceneEditorPanel: React.FC = () => {
       const s = d.scenes.find((x) => x.id === scene.id);
       if (s) s.theme = theme;
     });
-    rendererRef.current?.setAtmosphereOverrides({ theme });
     editorLog(`场景主题已切换为 ${theme}`, { level: 'info', source: 'Scene' });
   };
 
-  const handleChangeAtmo = (next: AtmosphereState) => {
-    setAtmo(next);
-    rendererRef.current?.setAtmosphereOverrides(next);
-  };
+  const atmospherePanel = (
+    <SceneAtmospherePanel
+      key={scene.id}
+      scene={scene}
+      defaults={atmosphereDefaults}
+      quality={previewQuality}
+      onQuality={(level) => {
+        setPreviewQuality(level);
+        rendererRef.current?.setGraphicsQuality(level);
+      }}
+      onTheme={handleChangeSceneTheme}
+      onPreview={(patch) => rendererRef.current?.setAtmosphereOverrides(patch)}
+      onCommit={(patch, field) => {
+        rendererRef.current?.setAtmosphereOverrides(patch);
+        mutateMod((d) => {
+          const target = d.scenes.find((s) => s.id === scene.id);
+          if (!target) return;
+          if (Object.keys(patch).length > 0) target.atmosphere = patch;
+          else delete target.atmosphere;
+        }, true, `lighting:${scene.id}:${field}`);
+      }}
+    />
+  );
 
   const handleApplyLayoutPreset = (presetId: SceneLayoutPresetId) => {
     const preset = SCENE_LAYOUT_PRESETS.find((p) => p.id === presetId);
@@ -1097,8 +1114,14 @@ export const SceneEditorPanel: React.FC = () => {
                   onQuickCreate={(kind, pk) => handleCreateAtPoint(kind, getViewportPoint(), pk)}
                   onSystemAction={(act) => {
                     if (act === 'scene' || act === 'lighting') {
+                      setInspectorLocked(false);
                       clearSelection();
                       focusSceneDockPanel('inspector');
+                      if (act === 'lighting') requestAnimationFrame(() => {
+                        const panel = document.querySelector<HTMLElement>('[data-scene-lighting]');
+                        panel?.focus({ preventScroll: true });
+                        panel?.scrollIntoView({ block: 'start' });
+                      });
                     } else if (act === 'terrain' || act === 'navmesh') {
                       focusSceneDockPanel('terrain');
                     } else if (act === 'camera') {
@@ -1294,7 +1317,7 @@ export const SceneEditorPanel: React.FC = () => {
                   selectedTarget={inspectedTarget}
                   selectedTargets={inspectedTargets}
                   locked={inspectorLocked}
-                  atmo={atmo}
+                  atmospherePanel={atmospherePanel}
                   sceneNodeLiveTransform={inspectedSceneNodeLiveTransform}
                   onToggleLock={() => {
                     setInspectorLocked((prev) => {
@@ -1343,8 +1366,6 @@ export const SceneEditorPanel: React.FC = () => {
                       target: { kind: 'sceneNode', id: np },
                     });
                   }}
-                  onChangeSceneTheme={handleChangeSceneTheme}
-                  onChangeAtmo={handleChangeAtmo}
                   onOpenTerrainPanel={() => focusSceneDockPanel('terrain')}
                   onOpenBattlefieldEditor={() => {
                     setBattlefieldTargetMode('scene');
@@ -1382,7 +1403,7 @@ export const SceneEditorPanel: React.FC = () => {
                   brushChestSilver={brushChestSilver}
                   brushPortalTargetId={resolvedBrushPortalTarget}
                   brushTriggerEventId={resolvedBrushTriggerEvent}
-                  atmo={atmo}
+                  atmospherePanel={atmospherePanel}
                   lastNavStats={lastNavStats}
                   onActivateTerrainBrush={activateTerrainBrush}
                   onSetTerrainBrushMode={setTerrainBrushMode}
@@ -1453,8 +1474,6 @@ export const SceneEditorPanel: React.FC = () => {
                   onStampPortal={() => handleCreateAtPoint('portal', getViewportPoint())}
                   onStampTrigger={() => handleCreateAtPoint('trigger', getViewportPoint())}
                   onPlaceAtCenter={placeAtViewportCenter}
-                  onChangeSceneTheme={handleChangeSceneTheme}
-                  onChangeAtmo={handleChangeAtmo}
                   onOpenBattlefieldEditor={() => {
                     setBattlefieldTargetMode('scene');
                     setActiveTab('battlefield');

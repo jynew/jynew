@@ -30,6 +30,8 @@ describe('visual settings', () => {
     })).toEqual([720, 900, 1080, 1080]);
     expect(GRAPHICS_LEVELS.map(q => GRAPHICS_PROFILES[q].shadowSize)).toEqual([0, 1024, 2048, 4096]);
     expect(GRAPHICS_LEVELS.map(q => GRAPHICS_PROFILES[q].contactSamples)).toEqual([0, 0, 6, 12]);
+    expect(GRAPHICS_LEVELS.map(q => GRAPHICS_PROFILES[q].occlusionSamples)).toEqual([0, 8, 12, 20]);
+    expect(GRAPHICS_LEVELS.map(q => GRAPHICS_PROFILES[q].shaftSteps)).toEqual([0, 0, 10, 18]);
   });
 
   it('retains ink, authored toon steps and diffuse occlusion at every quality level', () => {

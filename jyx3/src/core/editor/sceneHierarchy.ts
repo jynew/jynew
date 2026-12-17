@@ -115,7 +115,7 @@ export function buildSceneHierarchyTree(input: BuildSceneHierarchyInput): SceneH
     },
     {
       id: 'sys:lighting',
-      label: 'Directional Light & Sky',
+      label: '光照与后处理',
       subtitle: `主题: ${scene.theme}`,
       kind: 'system-lighting',
       systemAction: 'lighting',

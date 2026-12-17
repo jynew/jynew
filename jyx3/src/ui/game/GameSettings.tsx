@@ -19,9 +19,9 @@ import { useControls, schemeNames } from './controls/controlStore';
 
 const qualityLabels = {
   low: ['流畅', '保留场景原色和角色脚影，减少粒子并关闭实时投影。'],
-  medium: ['均衡', '开启实时投影，适量增加草木细节和环境光源。'],
-  high: ['高清', '细化树影和接触阴影，开启抗锯齿与柔光。'],
-  extreme: ['极致', '精细投影与接触阴影，显示全部草木和环境粒子。'],
+  medium: ['均衡', '开启实时投影、环境光遮蔽和清晰度增强。'],
+  high: ['高清', '开启抗锯齿、泛光、穿林光束和流动云影。'],
+  extreme: ['极致', '细化投影、光束和环境光遮蔽，显示全部草木与粒子。'],
 } as const;
 const schemes = [
   ['auto', Radio],

@@ -32,6 +32,35 @@
 
 ---
 
+### 场景光照与后处理
+
+在 MOD 场景编辑器的「层级 → Environment → 光照与后处理」中修改当前地图。按住「对照」临时查看场景默认效果，松手恢复。滑杆拖动期间实时预览，放开后记录一次修改。预览画质只影响编辑器。
+
+`SceneDef.atmosphere` 是可选对象，只保存修改过的字段。单文件 MOD 的 `scenes[]` 与目录工程的 `scenes/*.scene.json` 使用相同格式。下面的片段让庭院保留原有光向，减弱泛光并飘落少量花瓣。
+
+```json
+{
+  "atmosphere": {
+    "exposure": 1.12,
+    "shadowTint": "#c8e2ff",
+    "bloomStrength": 0.1,
+    "ambientOcclusion": 1.1,
+    "particleMode": "blossom",
+    "particleDensity": 0.55
+  }
+}
+```
+
+| 分类 | 字段及取值范围 |
+| --- | --- |
+| 主光 | `sunElevation` 4–88°，`sunAzimuth` 0–360°，`sunIntensity` 0–3，`sunColor` 为 #RRGGBB，`shadowStrength` 0–1 |
+| 调色 | `exposure` 0.5–2，`contrast` 0.7–1.35，`saturation` 0–1.8，`tint` 与 `shadowTint` 为 #RRGGBB，`vignette` 0–0.65 |
+| 后处理 | `sharpness` 0–1，`bloomStrength` 0–1.5，`ambientOcclusion` 0–2，`occlusionRadius` 0.2–3 米 |
+| 空气和天气 | `lightShafts` 0–2，`cloudShadows` 0–1，`aerialPerspective` 0–0.6，`fogDensity` 0–0.05，`windStrength` 0–3 |
+| 环境粒子 | `particleMode` 取 `none`、`motes`、`blossom`、`snow`、`firefly`、`embers` 或 `dust`，`particleDensity` 0–2 |
+
+删除某项会恢复主题和场景元数据推导的默认值。显式的零会保留，例如 `fogDensity: 0` 关闭场景雾，删除该字段会恢复导入的原始雾。空气透视独立于场景雾。原有的 `theme`、`ambientColor` 和 `fogColor` 仍在场景顶层。独立战斗场景使用自身设置。均衡档开始启用 AO、清晰度和空气透视，高清及以上启用光束、云影和支持设备上的泛光。
+
 ## 3. Portable Single File vs Multi-File Directory Workspace
 
 `src/core/mod/modProjectFormat.ts` converts losslessly between:
