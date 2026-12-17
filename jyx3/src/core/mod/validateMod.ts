@@ -1,5 +1,6 @@
 import { parseEventTriggerRef, validateModTsStatic } from '../runtime';
 import { ModPackageSchema, type ModPackage } from '../schema/modSchema';
+import { t } from '../i18n';
 
 export interface ValidationIssue {
   level: 'error' | 'warning';
@@ -54,14 +55,14 @@ export function validateMod(rawMod: unknown): ModValidationResult {
     errors.push({
       level: 'error',
       path: 'startSceneId',
-      message: `初始场景 "${mod.startSceneId}" 不存在`,
+      message: t('初始场景 "{startSceneId}" 不存在', { startSceneId: mod.startSceneId }),
     });
   }
   if (!charIds.has(mod.protagonistId)) {
     errors.push({
       level: 'error',
       path: 'protagonistId',
-      message: `主角角色 "${mod.protagonistId}" 不存在`,
+      message: t('主角角色 "{protagonistId}" 不存在', { protagonistId: mod.protagonistId }),
     });
   }
   for (const pid of mod.startingPartyIds) {
@@ -69,7 +70,7 @@ export function validateMod(rawMod: unknown): ModValidationResult {
       errors.push({
         level: 'error',
         path: 'startingPartyIds',
-        message: `初始队友 "${pid}" 不存在`,
+        message: t('初始队友 "{pid}" 不存在', { pid }),
       });
     }
   }
@@ -78,7 +79,7 @@ export function validateMod(rawMod: unknown): ModValidationResult {
       errors.push({
         level: 'error',
         path: 'startingItems',
-        message: `初始道具 "${entry.itemId}" 不存在`,
+        message: t('初始道具 "{itemId}" 不存在', { itemId: entry.itemId }),
       });
     }
   }
@@ -89,7 +90,7 @@ export function validateMod(rawMod: unknown): ModValidationResult {
         errors.push({
           level: 'error',
           path: `characters.${ch.id}.skills`,
-          message: `角色 "${ch.name}" 引用了不存在的武功 "${s.skillId}"`,
+          message: t('角色 "{name}" 引用了不存在的武功 "{skillId}"', { name: ch.name, skillId: s.skillId }),
         });
       }
     }
@@ -97,14 +98,14 @@ export function validateMod(rawMod: unknown): ModValidationResult {
       errors.push({
         level: 'error',
         path: `characters.${ch.id}.weaponId`,
-        message: `角色 "${ch.name}" 引用了不存在的武器 "${ch.weaponId}"`,
+        message: t('角色 "{name}" 引用了不存在的武器 "{weaponId}"', { name: ch.name, weaponId: ch.weaponId }),
       });
     }
     if (ch.armorId && !itemIds.has(ch.armorId)) {
       errors.push({
         level: 'error',
         path: `characters.${ch.id}.armorId`,
-        message: `角色 "${ch.name}" 引用了不存在的防具 "${ch.armorId}"`,
+        message: t('角色 "{name}" 引用了不存在的防具 "{armorId}"', { name: ch.name, armorId: ch.armorId }),
       });
     }
   }
@@ -114,7 +115,7 @@ export function validateMod(rawMod: unknown): ModValidationResult {
       errors.push({
         level: 'error',
         path: `items.${item.id}.teachesSkillId`,
-        message: `秘籍 "${item.name}" 关联了不存在的武功 "${item.teachesSkillId}"`,
+        message: t('秘籍 "{name}" 关联了不存在的武功 "{teachesSkillId}"', { name: item.name, teachesSkillId: item.teachesSkillId }),
       });
     }
   }
@@ -125,14 +126,14 @@ export function validateMod(rawMod: unknown): ModValidationResult {
         errors.push({
           level: 'error',
           path: `scenes.${scene.id}.npcs.${npc.id}`,
-          message: `NPC 引用了不存在的角色 "${npc.characterId}"`,
+          message: t('NPC 引用了不存在的角色 "{characterId}"', { characterId: npc.characterId }),
         });
       }
       if (npc.eventId && !hasEventRef(npc.eventId)) {
         errors.push({
           level: 'error',
           path: `scenes.${scene.id}.npcs.${npc.id}`,
-          message: `NPC 绑定了不存在的事件 "${npc.eventId}"`,
+          message: t('NPC 绑定了不存在的事件 "{eventId}"', { eventId: npc.eventId }),
         });
       }
     }
@@ -142,7 +143,7 @@ export function validateMod(rawMod: unknown): ModValidationResult {
           errors.push({
             level: 'error',
             path: `scenes.${scene.id}.chests.${chest.id}`,
-            message: `宝箱引用了不存在的物品 "${item.itemId}"`,
+            message: t('宝箱引用了不存在的物品 "{itemId}"', { itemId: item.itemId }),
           });
         }
       }
@@ -150,7 +151,7 @@ export function validateMod(rawMod: unknown): ModValidationResult {
         errors.push({
           level: 'error',
           path: `scenes.${scene.id}.chests.${chest.id}`,
-          message: `宝箱绑定了不存在的事件 "${chest.eventId}"`,
+          message: t('宝箱绑定了不存在的事件 "{eventId}"', { eventId: chest.eventId }),
         });
       }
     }
@@ -159,7 +160,7 @@ export function validateMod(rawMod: unknown): ModValidationResult {
         errors.push({
           level: 'error',
           path: `scenes.${scene.id}.portals.${portal.id}`,
-          message: `传送点 "${portal.label}" 指向不存在的场景 "${portal.targetSceneId}"`,
+          message: t('传送点 "{label}" 指向不存在的场景 "{targetSceneId}"', { label: portal.label, targetSceneId: portal.targetSceneId }),
         });
       }
     }
@@ -168,7 +169,7 @@ export function validateMod(rawMod: unknown): ModValidationResult {
         errors.push({
           level: 'error',
           path: `scenes.${scene.id}.triggers.${trig.id}`,
-          message: `触发器 "${trig.name}" 绑定了不存在的事件 "${trig.eventId}"`,
+          message: t('触发器 "{name}" 绑定了不存在的事件 "{eventId}"', { name: trig.name, eventId: trig.eventId }),
         });
       }
     }
@@ -179,7 +180,7 @@ export function validateMod(rawMod: unknown): ModValidationResult {
       errors.push({
         level: 'error',
         path: `battles.${battle.id}.sceneId`,
-        message: `战斗 "${battle.name}" 引用了不存在的场景 "${battle.sceneId}"`,
+        message: t('战斗 "{name}" 引用了不存在的场景 "{sceneId}"', { name: battle.name, sceneId: battle.sceneId }),
       });
     }
     for (const enemy of battle.enemies) {
@@ -187,7 +188,7 @@ export function validateMod(rawMod: unknown): ModValidationResult {
         errors.push({
           level: 'error',
           path: `battles.${battle.id}.enemies`,
-          message: `战斗 "${battle.name}" 引用了不存在的敌人 "${enemy.characterId}"`,
+          message: t('战斗 "{name}" 引用了不存在的敌人 "{characterId}"', { name: battle.name, characterId: enemy.characterId }),
         });
       }
     }
@@ -196,7 +197,7 @@ export function validateMod(rawMod: unknown): ModValidationResult {
         errors.push({
           level: 'error',
           path: `battles.${battle.id}.rewardItems`,
-          message: `战斗 "${battle.name}" 掉落了不存在的物品 "${drop.itemId}"`,
+          message: t('战斗 "{name}" 掉落了不存在的物品 "{itemId}"', { name: battle.name, itemId: drop.itemId }),
         });
       }
     }
@@ -208,7 +209,7 @@ export function validateMod(rawMod: unknown): ModValidationResult {
         errors.push({
           level: 'error',
           path: `shops.${shop.id}.items`,
-          message: `商店 "${shop.name}" 出售不存在的物品 "${entry.itemId}"`,
+          message: t('商店 "{name}" 出售不存在的物品 "{itemId}"', { name: shop.name, itemId: entry.itemId }),
         });
       }
     }
@@ -220,7 +221,7 @@ export function validateMod(rawMod: unknown): ModValidationResult {
       warnings.push({
         level: 'warning',
         path: `events.${ev.id}`,
-        message: `事件 "${ev.name}" 缺少 start 入口节点`,
+        message: t('事件 "{name}" 缺少 start 入口节点', { name: ev.name }),
       });
     }
     for (const node of ev.nodes) {
@@ -228,7 +229,7 @@ export function validateMod(rawMod: unknown): ModValidationResult {
         errors.push({
           level: 'error',
           path: `events.${ev.id}.${node.id}.next`,
-          message: `节点 "${node.id}" 的 next 指向不存在的节点 "${node.next}"`,
+          message: t('节点 "{id}" 的 next 指向不存在的节点 "{next}"', { id: node.id, next: node.next }),
         });
       }
       for (const [port, targetId] of Object.entries(node.outputs ?? {})) {
@@ -236,7 +237,7 @@ export function validateMod(rawMod: unknown): ModValidationResult {
           errors.push({
             level: 'error',
             path: `events.${ev.id}.${node.id}.outputs.${port}`,
-            message: `节点 "${node.id}" 的端口 ${port} 指向不存在的节点 "${targetId}"`,
+            message: t('节点 "{id}" 的端口 {port} 指向不存在的节点 "{targetId}"', { id: node.id, port, targetId }),
           });
         }
       }
@@ -245,7 +246,7 @@ export function validateMod(rawMod: unknown): ModValidationResult {
           errors.push({
             level: 'error',
             path: `events.${ev.id}.${node.id}.choices`,
-            message: `选项 "${choice.label}" 指向不存在的节点 "${choice.nextNodeId}"`,
+            message: t('选项 "{label}" 指向不存在的节点 "{nextNodeId}"', { label: choice.label, nextNodeId: choice.nextNodeId }),
           });
         }
       }
@@ -255,7 +256,7 @@ export function validateMod(rawMod: unknown): ModValidationResult {
           errors.push({
             level: 'error',
             path: `events.${ev.id}.${node.id}`,
-            message: `战斗节点引用了不存在的战斗 "${bId}"`,
+            message: t('战斗节点引用了不存在的战斗 "{bId}"', { bId }),
           });
         }
       } else if (node.type === 'openShop') {
@@ -264,7 +265,7 @@ export function validateMod(rawMod: unknown): ModValidationResult {
           errors.push({
             level: 'error',
             path: `events.${ev.id}.${node.id}`,
-            message: `商店节点引用了不存在的商店 "${sId}"`,
+            message: t('商店节点引用了不存在的商店 "{sId}"', { sId }),
           });
         }
       } else if (node.type === 'teleport') {
@@ -273,7 +274,7 @@ export function validateMod(rawMod: unknown): ModValidationResult {
           errors.push({
             level: 'error',
             path: `events.${ev.id}.${node.id}`,
-            message: `传送节点引用了不存在的场景 "${scId}"`,
+            message: t('传送节点引用了不存在的场景 "{scId}"', { scId }),
           });
         }
       } else if (
@@ -286,7 +287,7 @@ export function validateMod(rawMod: unknown): ModValidationResult {
           errors.push({
             level: 'error',
             path: `events.${ev.id}.${node.id}`,
-            message: `物品节点引用了不存在的物品 "${itId}"`,
+            message: t('物品节点引用了不存在的物品 "{itId}"', { itId }),
           });
         }
       } else if (
@@ -299,7 +300,7 @@ export function validateMod(rawMod: unknown): ModValidationResult {
           errors.push({
             level: 'error',
             path: `events.${ev.id}.${node.id}`,
-            message: `队伍节点引用了不存在的角色 "${cId}"`,
+            message: t('队伍节点引用了不存在的角色 "{cId}"', { cId }),
           });
         }
       }
@@ -315,7 +316,7 @@ export function validateMod(rawMod: unknown): ModValidationResult {
       errors.push({
         level: 'error',
         path: `customTables.${tbl.id}`,
-        message: `自定义数据表 ID "${tbl.id}" 重复`,
+        message: t('自定义数据表 ID "{id}" 重复', { id: tbl.id }),
       });
     }
     customTableIds.add(tbl.id);
@@ -340,14 +341,14 @@ export function validateMod(rawMod: unknown): ModValidationResult {
         errors.push({
           level: 'error',
           path: `customTables.${tbl.id}.fields.${f.key}`,
-          message: `自定义表 "${tbl.name}" 不能将保留主键 "id" 定义为普通字段`,
+          message: t('自定义表 "{name}" 不能将保留主键 "id" 定义为普通字段', { name: tbl.name }),
         });
       }
       if (fieldKeys.has(f.key)) {
         errors.push({
           level: 'error',
           path: `customTables.${tbl.id}.fields.${f.key}`,
-          message: `自定义表 "${tbl.name}" 包含重复字段 key "${f.key}"`,
+          message: t('自定义表 "{name}" 包含重复字段 key "{key}"', { name: tbl.name, key: f.key }),
         });
       }
       fieldKeys.add(f.key);
@@ -359,7 +360,7 @@ export function validateMod(rawMod: unknown): ModValidationResult {
         errors.push({
           level: 'error',
           path: `customTables.${tbl.id}.rows.${row.id}`,
-          message: `自定义表 "${tbl.name}" 包含重复行 ID "${row.id}"`,
+          message: t('自定义表 "{name}" 包含重复行 ID "{id}"', { name: tbl.name, id: row.id }),
         });
       }
       rowIds.add(row.id);
@@ -371,7 +372,7 @@ export function validateMod(rawMod: unknown): ModValidationResult {
           errors.push({
             level: 'error',
             path: `customTables.${tbl.id}.rows.${row.id}.${f.key}`,
-            message: `自定义表 "${tbl.name}" 行 "${row.id}" 缺少必填字段 "${f.label}" (${f.key})`,
+            message: t('自定义表 "{name}" 行 "{id}" 缺少必填字段 "{label}" ({key})', { name: tbl.name, id: row.id, label: f.label, key: f.key }),
           });
           continue;
         }
@@ -381,13 +382,13 @@ export function validateMod(rawMod: unknown): ModValidationResult {
           warnings.push({
             level: 'warning',
             path: `customTables.${tbl.id}.rows.${row.id}.${f.key}`,
-            message: `自定义表 "${tbl.name}" 行 "${row.id}" 字段 "${f.label}" 应为数值类型`,
+            message: t('自定义表 "{name}" 行 "{id}" 字段 "{label}" 应为数值类型', { name: tbl.name, id: row.id, label: f.label }),
           });
         } else if (f.type === 'boolean' && typeof val !== 'boolean') {
           warnings.push({
             level: 'warning',
             path: `customTables.${tbl.id}.rows.${row.id}.${f.key}`,
-            message: `自定义表 "${tbl.name}" 行 "${row.id}" 字段 "${f.label}" 应为布尔类型`,
+            message: t('自定义表 "{name}" 行 "{id}" 字段 "{label}" 应为布尔类型', { name: tbl.name, id: row.id, label: f.label }),
           });
         } else if (
           f.type === 'enum' &&
@@ -398,7 +399,7 @@ export function validateMod(rawMod: unknown): ModValidationResult {
           warnings.push({
             level: 'warning',
             path: `customTables.${tbl.id}.rows.${row.id}.${f.key}`,
-            message: `自定义表 "${tbl.name}" 行 "${row.id}" 字段 "${f.label}" 的值 "${String(val)}" 不在枚举选项中`,
+            message: t('自定义表 "{name}" 行 "{id}" 字段 "{label}" 的值 "{val}" 不在枚举选项中', { name: tbl.name, id: row.id, label: f.label, val: String(val) }),
           });
         } else if (f.type === 'ref' && f.refTarget) {
           const targetSet = refTargetIdSet(f.refTarget);
@@ -407,13 +408,13 @@ export function validateMod(rawMod: unknown): ModValidationResult {
             warnings.push({
               level: 'warning',
               path: `customTables.${tbl.id}.fields.${f.key}`,
-              message: `自定义表 "${tbl.name}" 字段 "${f.label}" 引用了未知目标表 "${f.refTarget}"`,
+              message: t('自定义表 "{name}" 字段 "{label}" 引用了未知目标表 "{refTarget}"', { name: tbl.name, label: f.label, refTarget: f.refTarget }),
             });
           } else if (!targetSet.has(refVal)) {
             errors.push({
               level: 'error',
               path: `customTables.${tbl.id}.rows.${row.id}.${f.key}`,
-              message: `自定义表 "${tbl.name}" 行 "${row.id}" 的 "${f.label}" 引用了不存在的 ${f.refTarget} ID "${refVal}"`,
+              message: t('自定义表 "{name}" 行 "{id}" 的 "{label}" 引用了不存在的 {refTarget} ID "{refVal}"', { name: tbl.name, id: row.id, label: f.label, refTarget: f.refTarget, refVal }),
             });
           }
         }

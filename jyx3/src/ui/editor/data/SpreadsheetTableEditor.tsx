@@ -1,6 +1,8 @@
 import React, { Suspense } from 'react';
 import { Loader2 } from 'lucide-react';
 import type { SpreadsheetCoerceKind } from '../../../core/editor/spreadsheetClipboard';
+import { t } from '../../../core/i18n';
+import { useLocale } from '../../common/useI18n';
 
 export type SpreadsheetCellKind = SpreadsheetCoerceKind;
 export type SpreadsheetRowDensity = 'compact' | 'standard' | 'comfortable';
@@ -69,12 +71,13 @@ const LazyAgGridSpreadsheet = React.lazy(() => import('./AgGridSpreadsheet')) as
 export function SpreadsheetTableEditor<Row extends { id: string }>(
   props: SpreadsheetTableEditorProps<Row>
 ) {
+  useLocale();
   return (
     <Suspense
       fallback={
         <div className="flex h-full min-h-0 flex-1 flex-col items-center justify-center gap-2 bg-stone-950 text-xs text-stone-400">
           <Loader2 className="h-5 w-5 animate-spin text-amber-400" />
-          <span>正在加载 AG Grid 开源表格引擎…</span>
+          <span>{t('正在加载 AG Grid 开源表格引擎…')}</span>
         </div>
       }
     >

@@ -25,6 +25,7 @@ import {
   readZipArchive,
   type ZipEntryInput,
 } from './zipArchive';
+import { t as tr } from '../i18n';
 
 export const PROJECT_TABLES_BUNDLE_FORMAT = 'jyx3-config-tables' as const;
 export const PROJECT_TABLES_BUNDLE_VERSION = '1.0.0' as const;
@@ -219,24 +220,24 @@ export function exportAllConfigTablesToZip(mod: ModPackage): Uint8Array {
   };
 
   const readmeLines = [
-    `《群侠传，启动！》工程配置表导出包 — ${mod.meta.name} (${mod.meta.id} v${mod.meta.version})`,
-    `导出时间：${manifest.exportedAt}`,
+    tr('《群侠传，启动！》工程配置表导出包 — {name} ({id} v{version})', { name: mod.meta.name, id: mod.meta.id, version: mod.meta.version }),
+    tr('导出时间：{exportedAt}', { exportedAt: manifest.exportedAt }),
     ``,
-    `包含文件：`,
-    `  - characters.csv      角色库 (${mod.characters.length} 行)`,
-    `  - skills.csv          武学库 (${mod.skills.length} 行)`,
-    `  - items.csv           道具秘籍 (${mod.items.length} 行)`,
-    `  - battles.csv         战斗配置 (${mod.battles.length} 行)`,
-    `  - shops.csv           商店货架 (${mod.shops.length} 行)`,
+    tr('包含文件：'),
+    tr('  - characters.csv      角色库 ({charactersCount} 行)', { charactersCount: mod.characters.length }),
+    tr('  - skills.csv          武学库 ({skillsCount} 行)', { skillsCount: mod.skills.length }),
+    tr('  - items.csv           道具秘籍 ({itemsCount} 行)', { itemsCount: mod.items.length }),
+    tr('  - battles.csv         战斗配置 ({battlesCount} 行)', { battlesCount: mod.battles.length }),
+    tr('  - shops.csv           商店货架 ({shopsCount} 行)', { shopsCount: mod.shops.length }),
     ...customTables.map(
-      (ct) => `  - custom/${ct.id}.csv  自定义表「${ct.name}」(${ct.rows.length} 行)`
+      (ct) => tr('  - custom/{id}.csv  自定义表「{name}」({rowsCount} 行)', { id: ct.id, name: ct.name, rowsCount: ct.rows.length })
     ),
-    `  - manifest.json       表结构清单（保留自定义表字段类型与元数据）`,
+    tr('  - manifest.json       表结构清单（保留自定义表字段类型与元数据）'),
     ``,
-    `使用说明：`,
-    `  1. 解压后可直接用 Excel / WPS / LibreOffice 编辑任意 CSV 文件（已内置 UTF-8 BOM）。`,
-    `  2. 请保留第一行表头与每行主键 ID 列；合并导入模式下仅保留需修改的列也会自动保留原表其他字段。`,
-    `  3. 编辑完成后，可将整个文件夹重新打包为 .zip，或直接在 侠启Studio「文件 → 导入全部配置表」中多选修改后的 .csv 文件导入。`,
+    tr('使用说明：'),
+    tr('  1. 解压后可直接用 Excel / WPS / LibreOffice 编辑任意 CSV 文件（已内置 UTF-8 BOM）。'),
+    tr('  2. 请保留第一行表头与每行主键 ID 列；合并导入模式下仅保留需修改的列也会自动保留原表其他字段。'),
+    tr('  3. 编辑完成后，可将整个文件夹重新打包为 .zip，或直接在 侠启Studio「文件 → 导入全部配置表」中多选修改后的 .csv 文件导入。'),
   ];
 
   zipEntries.unshift(
@@ -496,7 +497,7 @@ function buildCsvImportItem(
     removedCountInReplace: 0,
     skippedCount: 0,
     warnings: [
-      `未匹配到现有表，导入后将自动新建自定义数据表「${inferred.table.name}」(${inferred.table.id})`,
+      tr('未匹配到现有表，导入后将自动新建自定义数据表「{name}」({id})', { name: inferred.table.name, id: inferred.table.id }),
       ...inferred.warnings,
     ],
     errors: inferred.errors,
@@ -597,7 +598,7 @@ function parseJsonConfigBundle(
       sourceSummary: sourceName,
       items: [],
       globalWarnings,
-      globalErrors: [`JSON 解析失败：${(err as Error).message}`],
+      globalErrors: [tr('JSON 解析失败：{message}', { message: (err as Error).message })],
     };
   }
 
@@ -614,7 +615,7 @@ function parseJsonConfigBundle(
         : undefined;
 
   if (!isBundle && !Array.isArray(tablesObj.characters) && !Array.isArray(tablesObj.skills) && rawCustomTables.length === 0) {
-    globalErrors.push('JSON 文件中未检测到有效的配置表数据（需为 .jyx3tables.json 或 .jyx3mod.json 格式）');
+    globalErrors.push(tr('JSON 文件中未检测到有效的配置表数据（需为 .jyx3tables.json 或 .jyx3mod.json 格式）'));
     return {
       sourceKind: 'json',
       sourceSummary: sourceName,
@@ -644,7 +645,7 @@ function parseJsonConfigBundle(
         validRows.push(check.data as unknown as Record<string, unknown> & { id: string });
       } else {
         skipped += 1;
-        warnings.push(`第 ${idx + 1} 条记录校验失败：${check.error}`);
+        warnings.push(tr('第 {val} 条记录校验失败：{error}', { val: idx + 1, error: check.error }));
       }
     });
 
@@ -678,7 +679,7 @@ function parseJsonConfigBundle(
     const parsedCt = CustomTableDefSchema.safeParse(rawCustomTables[idx]);
     if (!parsedCt.success) {
       globalWarnings.push(
-        `自定义表 #${idx + 1} 校验失败已跳过：${parsedCt.error.issues[0]?.message ?? '格式无效'}`
+        tr('自定义表 #{val} 校验失败已跳过：{message}', { val: idx + 1, message: parsedCt.error.issues[0]?.message ?? tr('格式无效') })
       );
       continue;
     }
@@ -705,7 +706,7 @@ function parseJsonConfigBundle(
       existingCount: existing?.rows.length ?? 0,
       removedCountInReplace: Math.max(0, (existing?.rows.length ?? 0) - updated),
       skippedCount: 0,
-      warnings: existing ? [] : [`将新建自定义数据表「${ct.name}」(${ct.id})`],
+      warnings: existing ? [] : [tr('将新建自定义数据表「{name}」({id})', { name: ct.name, id: ct.id })],
       errors: [],
       customTableSchema: ct,
       jsonRows: ct.rows as Array<Record<string, unknown> & { id: string }>,
@@ -733,10 +734,10 @@ export async function parseProjectConfigImportFiles(
   if (files.length === 0) {
     return {
       sourceKind: 'csv-batch',
-      sourceSummary: '未选择文件',
+      sourceSummary: tr('未选择文件'),
       items: [],
       globalWarnings: [],
-      globalErrors: ['请选择 .zip 配置表包、.json 配置包或一个或多个 .csv 文件'],
+      globalErrors: [tr('请选择 .zip 配置表包、.json 配置包或一个或多个 .csv 文件')],
     };
   }
 
@@ -763,7 +764,7 @@ export async function parseProjectConfigImportFiles(
             manifest = parsed;
           }
         } catch {
-          globalWarnings.push('压缩包内的 manifest.json 解析失败，将按文件名自动匹配配置表');
+          globalWarnings.push(tr('压缩包内的 manifest.json 解析失败，将按文件名自动匹配配置表'));
         }
       }
 
@@ -778,7 +779,7 @@ export async function parseProjectConfigImportFiles(
             currentMod
           );
         }
-        globalErrors.push('ZIP 压缩包内未找到任何 .csv 配置表文件');
+        globalErrors.push(tr('ZIP 压缩包内未找到任何 .csv 配置表文件'));
         return {
           sourceKind: 'zip',
           sourceSummary: zipFile.name,
@@ -803,7 +804,7 @@ export async function parseProjectConfigImportFiles(
 
       return {
         sourceKind: 'zip',
-        sourceSummary: `${zipFile.name} (${csvEntries.length} 个 CSV 文件)`,
+        sourceSummary: tr('{name} ({csvEntriesCount} 个 CSV 文件)', { name: zipFile.name, csvEntriesCount: csvEntries.length }),
         sourceModName: manifest?.modName,
         items,
         globalWarnings,
@@ -815,7 +816,7 @@ export async function parseProjectConfigImportFiles(
         sourceSummary: zipFile.name,
         items: [],
         globalWarnings,
-        globalErrors: [`读取 ZIP 压缩包失败：${(err as Error).message}`],
+        globalErrors: [tr('读取 ZIP 压缩包失败：{message}', { message: (err as Error).message })],
       };
     }
   }
@@ -838,13 +839,13 @@ export async function parseProjectConfigImportFiles(
         manifest = parsed;
       }
     } catch {
-      globalWarnings.push('manifest.json 解析失败，将按文件名自动匹配 CSV');
+      globalWarnings.push(tr('manifest.json 解析失败，将按文件名自动匹配 CSV'));
     }
   }
 
   const csvFiles = files.filter((f) => f.name.toLowerCase().endsWith('.csv'));
   if (csvFiles.length === 0) {
-    globalErrors.push('未检测到可导入的 .csv、.zip 或 .json 配置表文件');
+    globalErrors.push(tr('未检测到可导入的 .csv、.zip 或 .json 配置表文件'));
     return {
       sourceKind: 'csv-batch',
       sourceSummary: files.map((f) => f.name).join(', '),
@@ -868,7 +869,7 @@ export async function parseProjectConfigImportFiles(
 
   return {
     sourceKind: 'csv-batch',
-    sourceSummary: `${csvFiles.length} 个 CSV 文件`,
+    sourceSummary: tr('{csvFilesCount} 个 CSV 文件', { csvFilesCount: csvFiles.length }),
     sourceModName: manifest?.modName,
     items,
     globalWarnings,
@@ -904,7 +905,7 @@ export function applyProjectConfigImportPlan(
       totalUpdated: 0,
       createdCustomTables,
       warnings,
-      errors: errors.length > 0 ? errors : ['没有可导入的有效配置表'],
+      errors: errors.length > 0 ? errors : [tr('没有可导入的有效配置表')],
     };
   }
 
@@ -924,7 +925,7 @@ export function applyProjectConfigImportPlan(
       }
       const res = applyTableCsvPreviewToMod(draft, item.csvPreview, mode);
       if (!res.ok) {
-        errors.push(`「${item.tableLabel}」导入失败：${res.error}`);
+        errors.push(tr('「{tableLabel}」导入失败：{error}', { tableLabel: item.tableLabel, error: res.error }));
         continue;
       }
       appliedTables += 1;
@@ -972,7 +973,7 @@ export function applyProjectConfigImportPlan(
         const spec = BUILTIN_TABLE_CSV_SPECS[key];
         if (mode === 'replace') {
           if (item.jsonRows.length < spec.minRows) {
-            errors.push(`「${spec.label}」至少需保留 ${spec.minRows} 行记录，已跳过覆盖`);
+            errors.push(tr('「{label}」至少需保留 {minRows} 行记录，已跳过覆盖', { label: spec.label, minRows: spec.minRows }));
             continue;
           }
           (draft as unknown as Record<string, unknown>)[key] = structuredClone(item.jsonRows);

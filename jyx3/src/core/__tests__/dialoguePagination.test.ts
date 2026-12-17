@@ -55,4 +55,19 @@ describe('paginateDialogueText (fixed-height dialogue box splitting)', () => {
       expect(opens).toBe(closes);
     }
   });
+
+  it('splits English dialogue at sentence and word boundaries without cutting words in half', () => {
+    const enText =
+      'Welcome to Nameless Valley, young hero. Everyone trapped here must prove their mettle in tactical trials before earning a chance to escape.';
+    const pages = paginateDialogueText(enText, {
+      maxColsPerLine: 26,
+      maxLines: 2,
+      maxVisualChars: 48,
+    });
+    expect(pages.length).toBeGreaterThanOrEqual(2);
+    expect(pages[0].endsWith('.')).toBe(true);
+    expect(pages.every((p) => !p.startsWith(' ') && !p.endsWith(' '))).toBe(true);
+    // No mid-word splits across pages
+    expect(pages.join(' ').replace(/\s+/g, ' ')).toBe(enText);
+  });
 });

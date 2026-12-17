@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { PropKind } from '../../../core/schema/modSchema';
+import { t } from '../../../core/i18n';
+import { useLocale } from '../../common/useI18n';
 
 export const ASSET_DRAG_MIME = 'application/x-jyx3-editor-asset';
 
@@ -62,6 +64,7 @@ export const ComponentSection: React.FC<{
   accent = 'stone',
   children,
 }) => {
+  useLocale();
   const [open, setOpen] = useState(defaultOpen);
   const borderCls =
     accent === 'amber'
@@ -103,11 +106,11 @@ export const EventSelect: React.FC<{
   events: Array<{ id: string; name: string }>;
   luaKeys: string[];
   onChange: (val: string) => void;
-}> = ({ value, emptyLabel, events, luaKeys, onChange }) => (
+}> = ({ value, emptyLabel, events, luaKeys, onChange }) => { useLocale(); return (
   <select value={value} onChange={(e) => onChange(e.target.value)} className="inp">
     <option value="">{emptyLabel}</option>
     {luaKeys.length > 0 && (
-      <optgroup label="TypeScript 脚本 (scripts/*.ts)">
+      <optgroup label={t('TypeScript 脚本 (scripts/*.ts)')}>
         {luaKeys.slice(0, 200).map((k) => (
           <option key={`${k}#run`} value={`${k}#run`}>
             [TS] {k}#run
@@ -116,26 +119,26 @@ export const EventSelect: React.FC<{
       </optgroup>
     )}
     {events.length > 0 && (
-      <optgroup label="兼容旧版事件">
+      <optgroup label={t('兼容旧版事件')}>
         {events.map((ev) => (
           <option key={ev.id} value={ev.id}>
-            [事件] {ev.name} ({ev.id})
+            {t('[事件]')} {ev.name} ({ev.id})
           </option>
         ))}
       </optgroup>
     )}
   </select>
-);
+); };
 
 export const Field: React.FC<{ label: string; children: React.ReactNode }> = ({
   label,
   children,
-}) => (
+}) => { useLocale(); return (
   <div>
     <label className="mb-1 block text-[11px] text-stone-400">{label}</label>
     {children}
   </div>
-);
+); };
 
 export const NumericInput: React.FC<{
   value: number;
@@ -143,6 +146,7 @@ export const NumericInput: React.FC<{
   className?: string;
   onCommit: (next: number) => void;
 }> = ({ value, step = 0.25, className = 'inp text-center', onCommit }) => {
+  useLocale();
   const [text, setText] = useState(String(value));
   const [focused, setFocused] = useState(false);
 
@@ -199,6 +203,7 @@ export const Vec3Fields: React.FC<{
   uniformLock?: boolean;
   onChange: (v: { x: number; y: number; z: number }) => void;
 }> = ({ label, val, step = 0.25, hideLabel = false, uniformLock = false, onChange }) => {
+  useLocale();
   const commitAxis = (axis: 'x' | 'y' | 'z', nextVal: number) => {
     const rounded = Number(nextVal.toFixed(step < 1 ? 2 : 0));
     if (uniformLock && Math.abs(val[axis]) > 1e-4) {
@@ -263,7 +268,7 @@ export const Vec3Fields: React.FC<{
           >
             <span
               onPointerDown={(e) => startScrub(e, axis)}
-              title={`按住左右拖拽微调 ${AXIS_STYLE[axis].label}（Shift 加速 / Alt 精细）`}
+              title={t('按住左右拖拽微调 {label}（Shift 加速 / Alt 精细）', { label: AXIS_STYLE[axis].label })}
               className={`flex h-full w-4 shrink-0 cursor-ew-resize items-center justify-center border-r text-[9px] font-bold select-none ${AXIS_STYLE[axis].cls}`}
             >
               {AXIS_STYLE[axis].label}

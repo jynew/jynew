@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ModPackageSchema, type ModPackage } from '../schema/modSchema';
+import { t as tr } from '../i18n';
 
 export const ModCategorySchema = z.enum([
   'wuxia',
@@ -225,10 +226,10 @@ export function buildEntryFromModPackage(
     name: overrides?.name ?? mod.meta.name,
     subtitle:
       overrides?.subtitle ??
-      `${stats.scenes} 场景 · ${stats.characters} 人物 · ${stats.skills} 武学`,
+      tr('{scenes} 场景 · {characters} 人物 · {skills} 武学', { scenes: stats.scenes, characters: stats.characters, skills: stats.skills }),
     description: overrides?.description ?? mod.meta.description ?? '',
     version: overrides?.version ?? mod.meta.version ?? '1.0.0',
-    author: overrides?.author ?? mod.meta.author ?? '社区作者',
+    author: overrides?.author ?? mod.meta.author ?? tr('社区作者'),
     category: overrides?.category ?? inferModCategory(mod.meta.id, tags),
     tags,
     coverUrl: overrides?.coverUrl ?? mod.jyx2Meta?.titleBgUrl,
@@ -298,49 +299,49 @@ export function getModSourceOriginBadge(sourceKind: ModSourceKind): ModSourceOri
       return {
         origin: 'local',
         tone: 'builtin',
-        originLabel: '内置',
-        detailLabel: '官方',
-        label: '内置 · 官方',
+        originLabel: tr('内置'),
+        detailLabel: tr('官方'),
+        label: tr('内置 · 官方'),
       };
     case 'local':
       return {
         origin: 'local',
         tone: 'local',
-        originLabel: '本地',
-        detailLabel: '工程',
-        label: '本地 · 工程',
+        originLabel: tr('本地'),
+        detailLabel: tr('工程'),
+        label: tr('本地 · 工程'),
       };
     case 'local-dir':
       return {
         origin: 'local',
         tone: 'local',
-        originLabel: '本地',
-        detailLabel: '目录',
-        label: '本地 · 目录',
+        originLabel: tr('本地'),
+        detailLabel: tr('目录'),
+        label: tr('本地 · 目录'),
       };
     case 'inline-json':
       return {
         origin: 'local',
         tone: 'local',
-        originLabel: '本地',
+        originLabel: tr('本地'),
         detailLabel: 'JSON',
-        label: '本地 · JSON',
+        label: tr('本地 · JSON'),
       };
     case 'remote':
       return {
         origin: 'remote',
         tone: 'remote',
-        originLabel: '远端',
-        detailLabel: '网络',
-        label: '远端 · 网络',
+        originLabel: tr('远端'),
+        detailLabel: tr('网络'),
+        label: tr('远端 · 网络'),
       };
     case 'steam-workshop':
       return {
         origin: 'remote',
         tone: 'remote',
-        originLabel: '远端',
+        originLabel: tr('远端'),
         detailLabel: 'Steam',
-        label: '远端 · Steam',
+        label: tr('远端 · Steam'),
       };
   }
 }
@@ -371,12 +372,12 @@ export function createClonedModPackage(
   const baseTags = opts.tags ?? cloned.meta.tags ?? [];
   const tags = baseTags.includes('本地克隆')
     ? [...baseTags]
-    : [...baseTags, '本地克隆'];
+    : [...baseTags, tr('本地克隆')];
   cloned.meta = {
     ...cloned.meta,
     id: sanitizeModId(opts.newId),
-    name: opts.newName.trim() || `${cloned.meta.name}（本地克隆）`,
-    author: opts.newAuthor?.trim() || cloned.meta.author || '群侠传创作者',
+    name: opts.newName.trim() || tr('{name}（本地克隆）', { name: cloned.meta.name }),
+    author: opts.newAuthor?.trim() || cloned.meta.author || tr('群侠传创作者'),
     tags,
   };
   return cloned;
@@ -410,7 +411,7 @@ export function rewriteModAssetUrls(
           moneyItemId: '174',
           worldMapSceneId: '1000',
           titleMusicId: '16',
-          defaultRoleName: '小虾米',
+          defaultRoleName: tr('小虾米'),
           useJyx2Roller: true,
           assetBaseUrl: base,
         },
@@ -448,10 +449,10 @@ export type ParseModSourceResult =
 export function parseModSourcePayload(
   raw: unknown,
   sourceUrl?: string,
-  fallbackName = '自定义数据源'
+  fallbackName = tr('自定义数据源')
 ): ParseModSourceResult {
   if (raw === null || typeof raw !== 'object') {
-    return { ok: false, error: 'JSON 根节点必须是对象或 MOD 列表数组' };
+    return { ok: false, error: tr('JSON 根节点必须是对象或 MOD 列表数组') };
   }
 
   const normalizeEntry = (entry: ModCatalogEntry): ModCatalogEntry => {
@@ -472,7 +473,7 @@ export function parseModSourcePayload(
       const issue = listRes.error.issues[0];
       return {
         ok: false,
-        error: `MOD 条目数组校验失败: ${issue?.path.join('.') || 'root'} - ${issue?.message ?? '格式错误'}`,
+        error: tr('MOD 条目数组校验失败: {val} - {message}', { val: issue?.path.join('.') || 'root', message: issue?.message ?? tr('格式错误') }),
       };
     }
     return {
@@ -480,7 +481,7 @@ export function parseModSourcePayload(
       catalog: {
         schemaVersion: '1.0.0',
         sourceName: fallbackName,
-        description: sourceUrl ? `来自 ${sourceUrl}` : '',
+        description: sourceUrl ? tr('来自 {sourceUrl}', { sourceUrl }) : '',
         mods: listRes.data.map(normalizeEntry),
       },
     };
@@ -511,8 +512,8 @@ export function parseModSourcePayload(
       singleModPackage: pkg,
       catalog: {
         schemaVersion: '1.0.0',
-        sourceName: fallbackName || `${pkg.meta.name} 直连源`,
-        description: pkg.meta.description || '单个 MOD 直连数据源',
+        sourceName: fallbackName || tr('{name} 直连源', { name: pkg.meta.name }),
+        description: pkg.meta.description || tr('单个 MOD 直连数据源'),
         mods: [entry],
       },
     };
@@ -521,7 +522,7 @@ export function parseModSourcePayload(
   const firstIssue = catalogRes.error.issues[0] ?? singleRes.error.issues[0];
   return {
     ok: false,
-    error: `数据源格式不符合 ModSourceCatalog 或 ModPackage 协议 (${firstIssue?.path.join('.') || 'root'}: ${firstIssue?.message ?? '校验失败'})`,
+    error: tr('数据源格式不符合 ModSourceCatalog 或 ModPackage 协议 ({val}: {message})', { val: firstIssue?.path.join('.') || 'root', message: firstIssue?.message ?? tr('校验失败') }),
   };
 }
 

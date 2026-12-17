@@ -437,8 +437,15 @@ export function evaluateAchievements(sdk: Jyx3Sdk, opts?: { silent?: boolean }):
     if (!opts?.silent) {
       playModCue(sdk, ROGUE_SFX.achievementUnlock);
       for (const ach of newlyUnlocked) {
-        sdk.state.appendLog(\`【江湖成就】达成成就「\${ach.name}」——\${ach.subtitle}\`);
-        sdk.state.toast(\`达成江湖成就：【\${ach.name}】！\`, 'success');
+        const achName = sdk.i18n.t(ach.name);
+        const achSub = sdk.i18n.t(ach.subtitle);
+        sdk.state.appendLog(
+          sdk.i18n.t('【江湖成就】达成成就「{name}」——{subtitle}', {
+            name: achName,
+            subtitle: achSub,
+          })
+        );
+        sdk.state.toast(sdk.i18n.t('达成江湖成就：【{name}】！', { name: achName }), 'success');
       }
     }
   }
@@ -635,7 +642,7 @@ export function registerFortuneApis(sdk: Jyx3Sdk) {
     const idx = Math.trunc(Number(choiceIdx));
     const session = sdk.shared.beichouRewardDraft as BeichouRewardDraftSession | null | undefined;
     if (idx === 2 && session && !session.canPickMate) {
-      sdk.state.toast('偶数层暂不可选择队友，请从神兵与秘笈中择一', 'warn');
+      sdk.state.toast(sdk.i18n.t('偶数层暂不可选择队友，请从神兵与秘笈中择一'), 'warn');
       return false;
     }
     const validChoice = idx === 0 || idx === 1 || idx === 2 ? idx : 3;
@@ -689,10 +696,14 @@ export function registerFortuneApis(sdk: Jyx3Sdk) {
         const book = 39 + Math.floor(Math.random() * 57);
         const mate = 1 + Math.floor(Math.random() * 71);
         void openBeichouRewardDraft(item, book, mate, lv);
-        return { handled: true, closeConsole: true, message: \`已开启第 \${lv} 层怪人三选一预览\` };
+        return {
+          handled: true,
+          closeConsole: true,
+          message: sdk.i18n.t('已开启第 {lv} 层怪人三选一预览', { lv }),
+        };
       }
       openFortunePavilion(args[0]);
-      return { handled: true, closeConsole: true, message: '已打开「无名谷 · 气运阁」' };
+      return { handled: true, closeConsole: true, message: sdk.i18n.t('已打开「无名谷 · 气运阁」') };
     },
     { usage: 'fortune [achievements|stats | reward [层数]]', description: '打开气运阁（成就与统计）或预览怪人三选一' }
   );
@@ -786,7 +797,12 @@ export function registerRogueRules(sdk: Jyx3Sdk) {
     if (unlocked.length > 0) {
       res.logs = [
         ...(res.logs ?? []),
-        ...unlocked.map((a) => \`【江湖成就】达成「\${a.name}」（\${a.subtitle}）\`),
+        ...unlocked.map((a) =>
+          sdk.i18n.t('【江湖成就】达成「{name}」（{subtitle}）', {
+            name: sdk.i18n.t(a.name),
+            subtitle: sdk.i18n.t(a.subtitle),
+          })
+        ),
       ];
     }
     return res;
@@ -858,58 +874,68 @@ function gradeMateRarity(mate?: CharacterDef): CustomPanelRarity {
   return 'rare';
 }
 
-function formatWeaponStats(item?: ItemDef): { highlight: string; tags: string[] } {
-  if (!item) return { highlight: '江湖名器 · 收入行囊', tags: ['神兵利器'] };
+function formatWeaponStats(sdk: Jyx3Sdk, item?: ItemDef): { highlight: string; tags: string[] } {
+  const tr = sdk.i18n.t;
+  if (!item) return { highlight: tr('江湖名器 · 收入行囊'), tags: [tr('神兵利器')] };
   const parts: string[] = [];
-  if (item.attack) parts.push(\`攻击 \${item.attack > 0 ? '+' : ''}\${item.attack}\`);
-  if (item.defence) parts.push(\`防御 \${item.defence > 0 ? '+' : ''}\${item.defence}\`);
-  if (item.qinggong) parts.push(\`轻功 \${item.qinggong > 0 ? '+' : ''}\${item.qinggong}\`);
-  if (item.maxHp) parts.push(\`生命 +\${item.maxHp}\`);
-  if (item.maxMp) parts.push(\`内力 +\${item.maxMp}\`);
+  if (item.attack) parts.push(tr('攻击 {val}', { val: \`\${item.attack > 0 ? '+' : ''}\${item.attack}\` }));
+  if (item.defence) parts.push(tr('防御 {val}', { val: \`\${item.defence > 0 ? '+' : ''}\${item.defence}\` }));
+  if (item.qinggong) parts.push(tr('轻功 {val}', { val: \`\${item.qinggong > 0 ? '+' : ''}\${item.qinggong}\` }));
+  if (item.maxHp) parts.push(tr('生命 +{val}', { val: item.maxHp }));
+  if (item.maxMp) parts.push(tr('内力 +{val}', { val: item.maxMp }));
   if (item.type === 'hidden_weapon') {
     const reqAnqi = item.conditions?.anqi;
     return {
-      highlight: reqAnqi ? \`暗器需求 \${reqAnqi} · 远程破敌\` : '江湖暗器 · 远程破敌',
-      tags: reqAnqi ? [\`暗器 \${reqAnqi}\`, '远程暗器'] : ['远程暗器'],
+      highlight: reqAnqi
+        ? tr('暗器需求 {reqAnqi} · 远程破敌', { reqAnqi })
+        : tr('江湖暗器 · 远程破敌'),
+      tags: reqAnqi ? [tr('暗器 {reqAnqi}', { reqAnqi }), tr('远程暗器')] : [tr('远程暗器')],
     };
   }
-  const typeTag = item.type === 'armor' ? '护体宝甲' : '神兵利器';
+  const typeTag = item.type === 'armor' ? tr('护体宝甲') : tr('神兵利器');
   return {
-    highlight: parts.length > 0 ? parts.slice(0, 3).join(' · ') : \`\${typeTag} · 即刻佩戴\`,
+    highlight:
+      parts.length > 0 ? parts.slice(0, 3).join(' · ') : tr('{typeTag} · 即刻佩戴', { typeTag }),
     tags: parts.length > 0 ? parts.slice(0, 3) : [typeTag],
   };
 }
 
-function formatBookDetails(book?: ItemDef, skill?: SkillDef): { subtitle: string; highlight: string; tags: string[] } {
+function formatBookDetails(sdk: Jyx3Sdk, book?: ItemDef, skill?: SkillDef): { subtitle: string; highlight: string; tags: string[] } {
+  const tr = sdk.i18n.t;
   if (!book) {
-    return { subtitle: '失传武学秘笈', highlight: '武学秘笈 · 即刻研习', tags: ['武学秘笈'] };
+    return { subtitle: tr('失传武学秘笈'), highlight: tr('武学秘笈 · 即刻研习'), tags: [tr('武学秘笈')] };
   }
   const statParts: string[] = [];
-  if (book.attack) statParts.push(\`攻击+\${book.attack}\`);
-  if (book.defence) statParts.push(\`防御+\${book.defence}\`);
-  if (book.qinggong) statParts.push(\`轻功+\${book.qinggong}\`);
-  if (book.maxHp) statParts.push(\`生命+\${book.maxHp}\`);
-  if (book.maxMp) statParts.push(\`内力+\${book.maxMp}\`);
-  if (book.grantsZuoyouhubo) statParts.push('左右互搏');
+  if (book.attack) statParts.push(tr('攻击+{val}', { val: book.attack }));
+  if (book.defence) statParts.push(tr('防御+{val}', { val: book.defence }));
+  if (book.qinggong) statParts.push(tr('轻功+{val}', { val: book.qinggong }));
+  if (book.maxHp) statParts.push(tr('生命+{val}', { val: book.maxHp }));
+  if (book.maxMp) statParts.push(tr('内力+{val}', { val: book.maxMp }));
+  if (book.grantsZuoyouhubo) statParts.push(tr('左右互搏'));
 
   if (skill) {
-    const cat = SKILL_CAT_CN[skill.category] ?? '武学';
-    const powerPart = skill.basePower > 0 ? \`基础威力 \${skill.basePower}\` : \`\${cat}心法\`;
+    const cat = tr(SKILL_CAT_CN[skill.category] ?? '武学');
+    const skillName = tr(skill.name);
+    const powerPart =
+      skill.basePower > 0
+        ? tr('基础威力 {power}', { power: skill.basePower })
+        : tr('{cat}心法', { cat });
     return {
-      subtitle: \`可习得\${cat}绝学：\${skill.name}\`,
-      highlight: \`\${skill.name} · \${powerPart}\`,
-      tags: [cat, ...(statParts.length > 0 ? [statParts[0]] : ['武学秘笈'])],
+      subtitle: tr('可习得{cat}绝学：{name}', { cat, name: skillName }),
+      highlight: \`\${skillName} · \${powerPart}\`,
+      tags: [cat, ...(statParts.length > 0 ? [statParts[0]] : [tr('武学秘笈')])],
     };
   }
   return {
-    subtitle: '江湖绝学残卷',
-    highlight: statParts.length > 0 ? statParts.slice(0, 3).join(' · ') : '研习精进 · 内外兼修',
-    tags: statParts.length > 0 ? statParts.slice(0, 3) : ['武学秘笈'],
+    subtitle: tr('江湖绝学残卷'),
+    highlight: statParts.length > 0 ? statParts.slice(0, 3).join(' · ') : tr('研习精进 · 内外兼修'),
+    tags: statParts.length > 0 ? statParts.slice(0, 3) : [tr('武学秘笈')],
   };
 }
 
 export function registerBeichouRewardDraftUi(sdk: Jyx3Sdk) {
   sdk.ui.panel('roguelike_reward_draft', () => {
+    const tr = sdk.i18n.t;
     const session = sdk.shared.beichouRewardDraft as BeichouRewardDraftSession | null | undefined;
     if (!session) return undefined;
 
@@ -922,34 +948,39 @@ export function registerBeichouRewardDraftUi(sdk: Jyx3Sdk) {
 
     // 1. 神兵 / 宝甲 / 暗器卡
     const weaponRarity = gradeWeaponRarity(weapon);
-    const weaponInfo = formatWeaponStats(weapon);
+    const weaponInfo = formatWeaponStats(sdk, weapon);
     const isArmor = weapon?.type === 'armor';
     const isHidden = weapon?.type === 'hidden_weapon';
-    const weaponCat = isArmor ? '宝甲' : isHidden ? '暗器' : '神兵';
+    const weaponCat = tr(isArmor ? '宝甲' : isHidden ? '暗器' : '神兵');
     const weaponCard: CustomPanelDraftCard = {
       id: \`reward_weapon_\${session.rndItem}\`,
-      title: weapon?.name ?? \`神兵 #\${session.rndItem}\`,
-      subtitle: isArmor
-        ? '传世宝甲 · 护体金刚'
-        : isHidden
-          ? '江湖暗器 · 见血封喉'
-          : '传世神兵 · 锋芒出匣',
+      title: weapon?.name ? tr(weapon.name) : tr('神兵 #{id}', { id: session.rndItem }),
+      subtitle: tr(
+        isArmor
+          ? '传世宝甲 · 护体金刚'
+          : isHidden
+            ? '江湖暗器 · 见血封喉'
+            : '传世神兵 · 锋芒出匣'
+      ),
       category: weaponCat,
       rarity: weaponRarity,
-      rarityLabel: RARITY_CN[weaponRarity],
+      rarityLabel: tr(RARITY_CN[weaponRarity]),
       itemIconId: weapon?.iconId ?? String(session.rndItem),
-      glyph: isArmor ? '甲' : isHidden ? '针' : '兵',
+      glyph: tr(isArmor ? '甲' : isHidden ? '针' : '兵'),
       highlight: weaponInfo.highlight,
-      description:
-        weapon?.description || '自无名谷秘藏唤出的江湖名器，择定后立即收入囊中。',
-      flavor: isArmor
-        ? '铁衣护忠魂，百战不穿心'
-        : isHidden
-          ? '百步穿杨，暗箭难防'
-          : '宝剑赠烈士，锋芒惊鬼神',
+      description: weapon?.description
+        ? tr(weapon.description)
+        : tr('自无名谷秘藏唤出的江湖名器，择定后立即收入囊中。'),
+      flavor: tr(
+        isArmor
+          ? '铁衣护忠魂，百战不穿心'
+          : isHidden
+            ? '百步穿杨，暗箭难防'
+            : '宝剑赠烈士，锋芒惊鬼神'
+      ),
       tags: weaponInfo.tags,
       cardBackTitle: weaponCat,
-      cardBackSubtitle:
+      cardBackSubtitle: tr(
         weaponRarity === 'legendary' || weaponRarity === 'mythic'
           ? isArmor
             ? '✦ 金丝流光 · 护体神甲 ✦'
@@ -958,10 +989,11 @@ export function registerBeichouRewardDraftUi(sdk: Jyx3Sdk) {
             ? '玄甲深藏 · 静待启匣'
             : isHidden
               ? '寒芒潜藏 · 静待启匣'
-              : '玄铁藏锋 · 静待启匣',
+              : '玄铁藏锋 · 静待启匣'
+      ),
       action: {
         id: 'pick_beichou_weapon',
-        label: \`✦ 择此\${weaponCat}\`,
+        label: tr('✦ 择此{weaponCat}', { weaponCat }),
         actionApi: 'PickBeichouReward',
         actionArgs: [0],
         tone: 'gold',
@@ -972,28 +1004,32 @@ export function registerBeichouRewardDraftUi(sdk: Jyx3Sdk) {
 
     // 2. 秘笈卡
     const bookRarity = gradeBookRarity(book, bookSkill);
-    const bookInfo = formatBookDetails(book, bookSkill);
+    const bookInfo = formatBookDetails(sdk, book, bookSkill);
+    const bookDescRaw = book?.description || bookSkill?.description;
     const bookCard: CustomPanelDraftCard = {
       id: \`reward_book_\${session.rndBook}\`,
-      title: book?.name ?? \`秘笈 #\${session.rndBook}\`,
+      title: book?.name ? tr(book.name) : tr('秘笈 #{id}', { id: session.rndBook }),
       subtitle: bookInfo.subtitle,
-      category: '秘笈',
+      category: tr('秘笈'),
       rarity: bookRarity,
-      rarityLabel: RARITY_CN[bookRarity],
+      rarityLabel: tr(RARITY_CN[bookRarity]),
       itemIconId: book?.iconId ?? String(session.rndBook),
-      glyph: '卷',
+      glyph: tr('卷'),
       highlight: bookInfo.highlight,
-      description:
-        book?.description ||
-        bookSkill?.description ||
-        '珍藏武林孤本秘笈，择定后即刻收入行囊以供研习。',
-      flavor: '得此残卷，足破天下万法',
+      description: bookDescRaw
+        ? tr(bookDescRaw)
+        : tr('珍藏武林孤本秘笈，择定后即刻收入行囊以供研习。'),
+      flavor: tr('得此残卷，足破天下万法'),
       tags: bookInfo.tags,
-      cardBackTitle: '秘笈',
-      cardBackSubtitle: bookRarity === 'legendary' || bookRarity === 'mythic' ? '✦ 墨韵生辉 · 镇派绝学 ✦' : '古卷深藏 · 静待展阅',
+      cardBackTitle: tr('秘笈'),
+      cardBackSubtitle: tr(
+        bookRarity === 'legendary' || bookRarity === 'mythic'
+          ? '✦ 墨韵生辉 · 镇派绝学 ✦'
+          : '古卷深藏 · 静待展阅'
+      ),
       action: {
         id: 'pick_beichou_book',
-        label: '✦ 择此秘笈',
+        label: tr('✦ 择此秘笈'),
         actionApi: 'PickBeichouReward',
         actionArgs: [1],
         tone: 'gold',
@@ -1007,41 +1043,57 @@ export function registerBeichouRewardDraftUi(sdk: Jyx3Sdk) {
     const mateSkillNames = (mate?.skills ?? [])
       .map((s) => sdk.data.skills[s.skillId]?.name)
       .filter((n): n is string => Boolean(n))
-      .slice(0, 3);
+      .slice(0, 3)
+      .map((n) => tr(n));
     const mateCard: CustomPanelDraftCard = {
       id: \`reward_mate_\${session.rndTeamMate}\`,
-      title: mate?.name ?? \`侠客 #\${session.rndTeamMate}\`,
+      title: mate?.name ? tr(mate.name) : tr('侠客 #{id}', { id: session.rndTeamMate }),
       subtitle: session.canPickMate
-        ? \`\${mate?.title || '江湖豪侠'} · Lv.\${mate?.level ?? 1}\`
-        : '偶数层暂不可选队友',
-      category: '队友',
+        ? tr('{title} · Lv.{level}', {
+            title: mate?.title ? tr(mate.title) : tr('江湖豪侠'),
+            level: mate?.level ?? 1,
+          })
+        : tr('偶数层暂不可选队友'),
+      category: tr('队友'),
       rarity: mateRarity,
-      rarityLabel: session.canPickMate ? RARITY_CN[mateRarity] : '暂不可选',
+      rarityLabel: session.canPickMate ? tr(RARITY_CN[mateRarity]) : tr('暂不可选'),
       portraitId: mate?.portraitId ?? String(session.rndTeamMate),
-      glyph: '侠',
+      glyph: tr('侠'),
       highlight: mate
-        ? \`生命 \${mate.maxHp} · 攻击 \${mate.attack} · 防御 \${mate.defence}\`
-        : '江湖奇侠 · 并肩破阵',
+        ? tr('生命 {maxHp} · 攻击 {attack} · 防御 {defence}', {
+            maxHp: mate.maxHp,
+            attack: mate.attack,
+            defence: mate.defence,
+          })
+        : tr('江湖奇侠 · 并肩破阵'),
       description: session.canPickMate
         ? mateSkillNames.length > 0
-          ? \`精通武学：<color=#FFD166>\${mateSkillNames.join('、')}</color>。择定后即刻加入战阵，与你共闯无名山谷。\`
-          : mate?.bio || '身怀绝技的江湖奇侠，择定后即刻并肩作战！'
-        : '怪人立约：仅<color=#FFD166>奇数层</color>可招募江湖队友入队，本层请自神兵或秘笈中择一。',
-      flavor: session.canPickMate ? '海内存知己，仗剑共破无名谷' : '机缘未至，下层奇数劫再逢英豪',
+          ? tr('精通武学：<color=#FFD166>{skills}</color>。择定后即刻加入战阵，与你共闯无名山谷。', {
+              skills: mateSkillNames.join(sdk.i18n.getLocale() === 'en' ? ', ' : '、'),
+            })
+          : mate?.bio
+            ? tr(mate.bio)
+            : tr('身怀绝技的江湖奇侠，择定后即刻并肩作战！')
+        : tr('怪人立约：仅<color=#FFD166>奇数层</color>可招募江湖队友入队，本层请自神兵或秘笈中择一。'),
+      flavor: tr(
+        session.canPickMate ? '海内存知己，仗剑共破无名谷' : '机缘未至，下层奇数劫再逢英豪'
+      ),
       tags: session.canPickMate
-        ? [...mateSkillNames.slice(0, 2), \`轻功\${mate?.qinggong ?? 30}\`]
-        : ['偶数层封印', '奇数层解锁'],
-      cardBackTitle: session.canPickMate ? '豪侠' : '封印',
-      cardBackSubtitle: !session.canPickMate
-        ? '偶数层暂不可选队友'
-        : mateRarity === 'legendary' || mateRarity === 'mythic'
-          ? '✦ 名震江湖 · 宗师来投 ✦'
-          : '奇侠待召 · 静待启封',
+        ? [...mateSkillNames.slice(0, 2), tr('轻功{val}', { val: mate?.qinggong ?? 30 })]
+        : [tr('偶数层封印'), tr('奇数层解锁')],
+      cardBackTitle: tr(session.canPickMate ? '豪侠' : '封印'),
+      cardBackSubtitle: tr(
+        !session.canPickMate
+          ? '偶数层暂不可选队友'
+          : mateRarity === 'legendary' || mateRarity === 'mythic'
+            ? '✦ 名震江湖 · 宗师来投 ✦'
+            : '奇侠待召 · 静待启封'
+      ),
       disabled: !session.canPickMate,
-      disabledReason: '暂不可选队友',
+      disabledReason: tr('暂不可选队友'),
       action: {
         id: 'pick_beichou_mate',
-        label: session.canPickMate ? '✦ 邀其入队' : '暂不可选队友',
+        label: tr(session.canPickMate ? '✦ 邀其入队' : '暂不可选队友'),
         actionApi: 'PickBeichouReward',
         actionArgs: [2],
         tone: 'gold',
@@ -1053,39 +1105,43 @@ export function registerBeichouRewardDraftUi(sdk: Jyx3Sdk) {
 
     return {
       id: 'roguelike_reward_draft',
-      title: \`怪人赏赐 · 第 \${session.level} 层三选一\`,
-      subtitle: session.canPickMate
-        ? '「噫唏嘘！汝欲神兵、秘笈，还是队友？择定后将自动存档，不容反悔。」'
-        : '「噫唏嘘！汝欲神兵，还是秘笈？偶数层暂不可选队友，择定后自动存档。」',
+      title: tr('怪人赏赐 · 第 {level} 层三选一', { level: session.level }),
+      subtitle: tr(
+        session.canPickMate
+          ? '「噫唏嘘！汝欲神兵、秘笈，还是队友？择定后将自动存档，不容反悔。」'
+          : '「噫唏嘘！汝欲神兵，还是秘笈？偶数层暂不可选队友，择定后自动存档。」'
+      ),
       theme: 'ritual',
-      seal: '赏赐',
+      seal: tr('赏赐'),
       size: 'xl',
       onCloseApi: 'CancelBeichouReward',
       headerBadges: [
-        { label: '已破层数', value: \`第 \${session.level} 层\`, color: '#F5C451' },
-        { label: '当前队伍', value: \`\${party.length}/6 人\`, color: '#7DD3FC' },
-        { label: '江湖成就', value: \`\${ach.unlockedCount}/\${ach.totalCount}\`, color: '#6EE7B7' },
+        { label: tr('已破层数'), value: tr('第 {level} 层', { level: session.level }), color: '#F5C451' },
+        { label: tr('当前队伍'), value: tr('{count}/6 人', { count: party.length }), color: '#7DD3FC' },
+        { label: tr('江湖成就'), value: \`\${ach.unlockedCount}/\${ach.totalCount}\`, color: '#6EE7B7' },
       ],
       widgets: [
         {
           kind: 'cardDraft',
           draftId: session.draftId,
-          prompt: session.canPickMate
-            ? '神兵 · 秘笈 · 豪侠 —— 轻点翻牌揭晓，三者择一'
-            : '神兵 · 秘笈 —— 轻点翻牌揭晓（偶数层队友封印）',
-          hint: '择定后立即落印并自动存档，无法反悔；亦可点击右下角「再想想」稍后再择。',
+          prompt: tr(
+            session.canPickMate
+              ? '神兵 · 秘笈 · 豪侠 —— 轻点翻牌揭晓，三者择一'
+              : '神兵 · 秘笈 —— 轻点翻牌揭晓（偶数层队友封印）'
+          ),
+          hint: tr('择定后立即落印并自动存档，无法反悔；亦可点击右下角「再想想」稍后再择。'),
           revealMode: 'flip',
-          revealAllLabel: '一键全揭',
-          cardBackTitle: '天命',
+          revealAllLabel: tr('一键全揭'),
+          cardBackTitle: tr('天命'),
           sfx: DRAFT_SFX_CONFIG,
           cards: [weaponCard, bookCard, mateCard],
         },
       ],
-      footerHint: '提示：点击「再想想」或关闭窗口不会丢失本层奖励，随时可再找怪人领取。',
+      footerHint: tr('提示：点击「再想想」或关闭窗口不会丢失本层奖励，随时可再找怪人领取。'),
       footerActions: [
         {
           id: 'beichou_think_again',
-          label: '再想想',
+          label: tr('再想想'),
           actionApi: 'CancelBeichouReward',
           tone: 'secondary',
           closeAfter: true,
@@ -1108,6 +1164,7 @@ import { ROGUE_SFX } from '../shared/rogueAudio';
 export function registerFortuneUi(sdk: Jyx3Sdk) {
   // 1. 宣纸水墨画卷 2 标签页自定义面板「无名谷 · 气运阁」（纯成就与数据统计展示样例）
   sdk.ui.panel('roguelike_hub', () => {
+    const tr = sdk.i18n.t;
     const inGame = sdk.state.getParty().length > 0;
     const rec = getRecords();
     const run = getRunStats();
@@ -1118,207 +1175,290 @@ export function registerFortuneUi(sdk: Jyx3Sdk) {
 
     const achievementCards: CustomPanelCardItem[] = ach.entries.map(({ def, current, unlocked, unlockInfo }) => {
       const shown = Math.min(current, def.target);
+      const unitLabel = tr(def.unit);
+      const catLabel = tr(def.category);
+      const rarityLabel = tr(def.rarity);
       return {
         id: def.id,
-        title: def.name,
-        subtitle: \`[\${def.category}] \${def.subtitle}\`,
-        description: def.description,
-        glyph: def.glyph,
+        title: tr(def.name),
+        subtitle: \`[\${catLabel}] \${tr(def.subtitle)}\`,
+        description: tr(def.description),
+        glyph: tr(def.glyph),
         rarity: mapRarityKey(def.rarity),
-        rarityLabel: def.rarity,
-        badge: unlocked ? '已达成' : \`\${shown}/\${def.target}\${def.unit}\`,
+        rarityLabel,
+        badge: unlocked ? tr('已达成') : \`\${shown}/\${def.target}\${unitLabel}\`,
         active: unlocked,
         locked: !unlocked,
-        tags: [def.category, def.rarity, unlocked ? '已铭刻' : '进行中'],
+        tags: [catLabel, rarityLabel, tr(unlocked ? '已铭刻' : '进行中')],
         meta: unlocked
           ? unlockInfo
-            ? \`第 \${unlockInfo.floor} 层达成 · \${unlockInfo.unlockedAt}\`
-            : '已铭刻于英雄录'
-          : \`当前进度：\${shown} / \${def.target} \${def.unit}\`,
+            ? tr('第 {floor} 层达成 · {date}', { floor: unlockInfo.floor, date: unlockInfo.unlockedAt })
+            : tr('已铭刻于英雄录')
+          : tr('当前进度：{shown} / {target} {unit}', { shown, target: def.target, unit: unitLabel }),
       };
     });
 
     const runListItems: CustomPanelListItem[] = [
       {
         id: 'run_floor',
-        label: '当前试炼进度',
-        badge: \`第 \${curFloor} 层\`,
-        description: \`本局已破 \${clearedFloors} 层，队伍当前同行 \${sdk.state.getParty().length} / 6 人。\`,
-        value: \`已破 \${clearedFloors} 层\`,
+        label: tr('当前试炼进度'),
+        badge: tr('第 {floor} 层', { floor: curFloor }),
+        description: tr('本局已破 {cleared} 层，队伍当前同行 {partyCount} / 6 人。', {
+          cleared: clearedFloors,
+          partyCount: sdk.state.getParty().length,
+        }),
+        value: tr('已破 {cleared} 层', { cleared: clearedFloors }),
       },
       {
         id: 'run_combat',
-        label: '本局战功统计',
-        description: \`胜场 \${run.wins} 场（无伤 \${run.perfectWins} 场） · 击倒强敌 \${run.kills} 人。\`,
-        value: \`\${run.kills} 斩敌\`,
+        label: tr('本局战功统计'),
+        description: tr('胜场 {wins} 场（无伤 {perfectWins} 场） · 击倒强敌 {kills} 人。', {
+          wins: run.wins,
+          perfectWins: run.perfectWins,
+          kills: run.kills,
+        }),
+        value: tr('{kills} 斩敌', { kills: run.kills }),
       },
       {
         id: 'run_damage',
-        label: '本局攻防输出',
-        description: \`累计造成伤害 \${run.damageDealt} 点 · 承受伤害 \${run.damageTaken} 点。\`,
-        value: \`最高单击 \${run.maxSingleHit}\`,
+        label: tr('本局攻防输出'),
+        description: tr('累计造成伤害 {dealt} 点 · 承受伤害 {taken} 点。', {
+          dealt: run.damageDealt,
+          taken: run.damageTaken,
+        }),
+        value: tr('最高单击 {max}', { max: run.maxSingleHit }),
       },
       {
         id: 'run_rewards',
-        label: '本局怪人赏赐择取',
-        description: \`神兵/宝甲 \${run.weaponsPicked} 件 · 武学秘笈 \${run.booksPicked} 本 · 江湖队友 \${run.matesRecruited} 位。\`,
-        value: \`共 \${run.weaponsPicked + run.booksPicked + run.matesRecruited} 次\`,
+        label: tr('本局怪人赏赐择取'),
+        description: tr('神兵/宝甲 {weapons} 件 · 武学秘笈 {books} 本 · 江湖队友 {mates} 位。', {
+          weapons: run.weaponsPicked,
+          books: run.booksPicked,
+          mates: run.matesRecruited,
+        }),
+        value: tr('共 {total} 次', { total: run.weaponsPicked + run.booksPicked + run.matesRecruited }),
       },
     ];
 
     const lifetimeListItems: CustomPanelListItem[] = [
       {
         id: 'life_runs',
-        label: '累计踏入无名山谷',
-        description: '每一次重整旗鼓，皆铭于青史（跨存档永久留存）。',
-        value: \`\${rec.runsStarted} 次\`,
+        label: tr('累计踏入无名山谷'),
+        description: tr('每一次重整旗鼓，皆铭于青史（跨存档永久留存）。'),
+        value: tr('{runs} 次', { runs: rec.runsStarted }),
       },
       {
         id: 'life_damage',
-        label: '历代累计攻防伤害',
-        description: \`历代累计造成伤害 \${rec.totalDamageDealt} 点 · 累计承受伤害 \${rec.totalDamageTaken} 点。\`,
-        value: \`最高单击 \${rec.maxSingleHit}\`,
+        label: tr('历代累计攻防伤害'),
+        description: tr('历代累计造成伤害 {dealt} 点 · 累计承受伤害 {taken} 点。', {
+          dealt: rec.totalDamageDealt,
+          taken: rec.totalDamageTaken,
+        }),
+        value: tr('最高单击 {max}', { max: rec.maxSingleHit }),
       },
       {
         id: 'life_rewards',
-        label: '历代怪人赏赐偏好',
-        description: \`择取神兵/宝甲 \${rec.weaponsPicked} 件 · 武学秘笈 \${rec.booksPicked} 本 · 邀约队友 \${rec.matesRecruited} 位。\`,
-        value: \`共 \${rec.weaponsPicked + rec.booksPicked + rec.matesRecruited} 次\`,
+        label: tr('历代怪人赏赐偏好'),
+        description: tr('择取神兵/宝甲 {weapons} 件 · 武学秘笈 {books} 本 · 邀约队友 {mates} 位。', {
+          weapons: rec.weaponsPicked,
+          books: rec.booksPicked,
+          mates: rec.matesRecruited,
+        }),
+        value: tr('共 {total} 次', { total: rec.weaponsPicked + rec.booksPicked + rec.matesRecruited }),
       },
     ];
 
     return {
       id: 'roguelike_hub',
-      title: '无名谷 · 气运阁',
-      subtitle: '记无名山谷历代闯关战绩、江湖成就与攻防统计，见证每一次破境成名。',
+      title: tr('无名谷 · 气运阁'),
+      subtitle: tr('记无名山谷历代闯关战绩、江湖成就与攻防统计，见证每一次破境成名。'),
       theme: 'ink',
-      seal: '气运',
+      seal: tr('气运'),
       size: 'xl',
       openSfx: ROGUE_SFX.hover,
       activeTabId: 'achievements',
       headerBadges: [
-        { label: '江湖成就', value: \`\${ach.unlockedCount}/\${ach.totalCount}\`, color: '#2A7A5B' },
-        { label: '历史最高', value: \`第 \${rec.bestFloor} 层\`, color: '#A66A1F' },
+        { label: tr('江湖成就'), value: \`\${ach.unlockedCount}/\${ach.totalCount}\`, color: '#2A7A5B' },
+        { label: tr('历史最高'), value: tr('第 {floor} 层', { floor: rec.bestFloor }), color: '#A66A1F' },
       ],
       tabs: [
         {
           id: 'achievements',
-          title: '江湖成就',
+          title: tr('江湖成就'),
           badge: \`\${ach.unlockedCount}/\${ach.totalCount}\`,
           widgets: [
             {
               kind: 'banner',
               title: inGame
-                ? \`第 \${curFloor} 层试炼 · 江湖成就录\`
-                : '无名山谷 · 跨周目江湖成就录',
-              subtitle:
-                '成就名录由 MOD 自定义数据表（rogue_achievements）动态驱动，达成后自动跨存档永久留存。',
-              badge: \`已达成 \${pct}%\`,
+                ? tr('第 {floor} 层试炼 · 江湖成就录', { floor: curFloor })
+                : tr('无名山谷 · 跨周目江湖成就录'),
+              subtitle: tr(
+                '成就名录由 MOD 自定义数据表（rogue_achievements）动态驱动，达成后自动跨存档永久留存。'
+              ),
+              badge: tr('已达成 {pct}%', { pct }),
               tone: 'crimson',
             },
             {
               kind: 'progress',
-              label: '江湖成就达成度',
+              label: tr('江湖成就达成度'),
               value: ach.unlockedCount,
               max: ach.totalCount,
-              hint: \`已达成 \${ach.unlockedCount} / \${ach.totalCount} 项（\${pct}%）\`,
+              hint: tr('已达成 {unlocked} / {total} 项（{pct}%）', {
+                unlocked: ach.unlockedCount,
+                total: ach.totalCount,
+                pct,
+              }),
             },
-            { kind: 'divider', label: '成就名录' },
+            { kind: 'divider', label: tr('成就名录') },
             { kind: 'cards', columns: 3, items: achievementCards },
           ],
         },
         {
           id: 'stats',
-          title: '数据统计',
-          badge: \`最高\${rec.bestFloor}层\`,
+          title: tr('数据统计'),
+          badge: tr('最高{floor}层', { floor: rec.bestFloor }),
           widgets: [
             {
               kind: 'banner',
-              title: '无名谷 · 历代与本局数据统计',
-              subtitle:
-                '实时汇总本局试炼与跨存档历代闯关数据，纯观测记录，不干预战棋数值平衡。',
-              badge: inGame ? \`当前第 \${curFloor} 层\` : '青史总览',
+              title: tr('无名谷 · 历代与本局数据统计'),
+              subtitle: tr('实时汇总本局试炼与跨存档历代闯关数据，纯观测记录，不干预战棋数值平衡。'),
+              badge: inGame ? tr('当前第 {floor} 层', { floor: curFloor }) : tr('青史总览'),
               tone: 'jade',
             },
             {
               kind: 'stats',
               columns: 4,
               items: [
-                { label: '历史最高层', value: \`第 \${rec.bestFloor} 层\`, sub: '闯谷巅峰纪录', color: '#A66A1F' },
-                { label: '累计胜场', value: \`\${rec.totalWins} 场\`, sub: \`无伤破阵 \${rec.perfectWins} 场\`, color: '#2A7A5B' },
-                { label: '累计斩敌', value: \`\${rec.totalKills} 人\`, sub: \`踏谷 \${rec.runsStarted} 次\`, color: '#C45B24' },
-                { label: '最高单击', value: String(rec.maxSingleHit), sub: \`总输出 \${rec.totalDamageDealt}\`, color: '#B83328' },
+                {
+                  label: tr('历史最高层'),
+                  value: tr('第 {floor} 层', { floor: rec.bestFloor }),
+                  sub: tr('闯谷巅峰纪录'),
+                  color: '#A66A1F',
+                },
+                {
+                  label: tr('累计胜场'),
+                  value: tr('{wins} 场', { wins: rec.totalWins }),
+                  sub: tr('无伤破阵 {perfectWins} 场', { perfectWins: rec.perfectWins }),
+                  color: '#2A7A5B',
+                },
+                {
+                  label: tr('累计斩敌'),
+                  value: tr('{kills} 人', { kills: rec.totalKills }),
+                  sub: tr('踏谷 {runs} 次', { runs: rec.runsStarted }),
+                  color: '#C45B24',
+                },
+                {
+                  label: tr('最高单击'),
+                  value: String(rec.maxSingleHit),
+                  sub: tr('总输出 {total}', { total: rec.totalDamageDealt }),
+                  color: '#B83328',
+                },
               ],
             },
             ...(inGame
               ? [
-                  { kind: 'divider' as const, label: '本局实时数据' },
+                  { kind: 'divider' as const, label: tr('本局实时数据') },
                   { kind: 'list' as const, items: runListItems },
                 ]
               : []),
-            { kind: 'divider', label: '历代总览统计' },
+            { kind: 'divider', label: tr('历代总览统计') },
             { kind: 'list', items: lifetimeListItems },
           ],
         },
       ],
-      footerHint:
-        '气运阁由纯 MOD 脚本与自定义数据表（rogue_achievements）构建，仅用于展示成就与数据统计。',
+      footerHint: tr(
+        '气运阁由纯 MOD 脚本与自定义数据表（rogue_achievements）构建，仅用于展示成就与数据统计。'
+      ),
       footerActions: [],
     };
   }, { id: 'rogue_custom_panel' });
 
   // 2. 探索主 HUD / 战棋 HUD / 侠客面板 / 标题界面扩展（仅展示进度与统计入口）
   sdk.hook('ui.getMainHudExtra', () => {
+    const tr = sdk.i18n.t;
     const rec = getRecords();
     const run = getRunStats();
     const ach = getAchievementSummary(rec);
     return {
-      difficultyBadge: \`第\${sdk.state.getFlagInt('Level') + 1}层 · 最高\${rec.bestFloor}层\`,
-      statusText: \`成就：\${ach.unlockedCount}/\${ach.totalCount} · 斩敌：\${run.kills}\`,
-      quickButtons: [{ id: 'open_fortune_hub', label: '✦ 气运阁', actionApi: 'OpenFortunePavilion' }],
+      difficultyBadge: tr('第{floor}层 · 最高{best}层', {
+        floor: sdk.state.getFlagInt('Level') + 1,
+        best: rec.bestFloor,
+      }),
+      statusText: tr('成就：{unlocked}/{total} · 斩敌：{kills}', {
+        unlocked: ach.unlockedCount,
+        total: ach.totalCount,
+        kills: run.kills,
+      }),
+      quickButtons: [{ id: 'open_fortune_hub', label: tr('✦ 气运阁'), actionApi: 'OpenFortunePavilion' }],
     };
   }, { id: 'rogue_main_hud' });
 
   sdk.hook('ui.getBattleHudExtra', () => {
+    const tr = sdk.i18n.t;
     const rec = getRecords();
     const run = getRunStats();
     const ach = getAchievementSummary(rec);
     return {
       badges: [
-        { label: '层数', value: \`第\${sdk.state.getFlagInt('Level') + 1}层\`, color: '#F5C451' },
-        { label: '斩敌', value: \`\${run.kills}人\`, color: '#FF7875' },
-        { label: '成就', value: \`\${ach.unlockedCount}/\${ach.totalCount}\`, color: '#6EE7B7' },
+        { label: tr('层数'), value: tr('第{floor}层', { floor: sdk.state.getFlagInt('Level') + 1 }), color: '#F5C451' },
+        { label: tr('斩敌'), value: tr('{kills}人', { kills: run.kills }), color: '#FF7875' },
+        { label: tr('成就'), value: \`\${ach.unlockedCount}/\${ach.totalCount}\`, color: '#6EE7B7' },
       ],
     };
   }, { id: 'rogue_battle_hud' });
 
   sdk.hook('ui.getRolePanelExtra', () => {
+    const tr = sdk.i18n.t;
     const rec = getRecords();
     const run = getRunStats();
     const ach = getAchievementSummary(rec);
-    const unlockedNames = ach.entries.filter((e) => e.unlocked).map((e) => e.def.name);
+    const unlockedNames = ach.entries.filter((e) => e.unlocked).map((e) => tr(e.def.name));
     const lines = [
-      \`历史最高层：<color=#A66A1F>第 \${rec.bestFloor} 层</color> · 累计胜场：<color=#2A7A5B>\${rec.totalWins} 场</color>\`,
-      \`本局战绩：斩敌 <color=#C45B24>\${run.kills} 人</color> · 最高单击 <color=#B83328>\${run.maxSingleHit}</color>\`,
-      \`本局赏赐：神兵 \${run.weaponsPicked} · 秘笈 \${run.booksPicked} · 队友 \${run.matesRecruited}\`,
-      \`已达成江湖成就（\${ach.unlockedCount}/\${ach.totalCount}）：\`,
+      tr('历史最高层：<color=#A66A1F>第 {best} 层</color> · 累计胜场：<color=#2A7A5B>{wins} 场</color>', {
+        best: rec.bestFloor,
+        wins: rec.totalWins,
+      }),
+      tr('本局战绩：斩敌 <color=#C45B24>{kills} 人</color> · 最高单击 <color=#B83328>{max}</color>', {
+        kills: run.kills,
+        max: run.maxSingleHit,
+      }),
+      tr('本局赏赐：神兵 {weapons} · 秘笈 {books} · 队友 {mates}', {
+        weapons: run.weaponsPicked,
+        books: run.booksPicked,
+        mates: run.matesRecruited,
+      }),
+      tr('已达成江湖成就（{unlocked}/{total}）：', {
+        unlocked: ach.unlockedCount,
+        total: ach.totalCount,
+      }),
       ...(unlockedNames.length === 0
-        ? ['• 尚未达成成就，开启无名谷试炼即可解锁。']
+        ? [tr('• 尚未达成成就，开启无名谷试炼即可解锁。')]
         : unlockedNames.map((n) => \`• <color=#2A7A5B>\${n}</color>\`)),
     ];
     return {
-      extraLines: [\`江湖成就：<color=#2A7A5B>\${ach.unlockedCount}/\${ach.totalCount}</color> · 最高 <color=#A66A1F>第 \${rec.bestFloor} 层</color>\`],
-      tabs: [{ id: 'rogue_stats', title: '无名谷战绩', lines }],
-      actions: [{ id: 'open_hub_from_role', label: '✦ 打开气运阁', actionApi: 'OpenFortunePavilion' }],
+      extraLines: [
+        tr('江湖成就：<color=#2A7A5B>{unlocked}/{total}</color> · 最高 <color=#A66A1F>第 {best} 层</color>', {
+          unlocked: ach.unlockedCount,
+          total: ach.totalCount,
+          best: rec.bestFloor,
+        }),
+      ],
+      tabs: [{ id: 'rogue_stats', title: tr('无名谷战绩'), lines }],
+      actions: [{ id: 'open_hub_from_role', label: tr('✦ 打开气运阁'), actionApi: 'OpenFortunePavilion' }],
     };
   }, { id: 'rogue_role_panel' });
 
   sdk.hook('ui.getVersionBanner', () => {
+    const tr = sdk.i18n.t;
     const rec = getRecords();
     const ach = getAchievementSummary(rec);
     return {
-      text: \`无名谷无限武侠 · 成就 \${ach.unlockedCount}/\${ach.totalCount}（最高第 \${rec.bestFloor} 层）\`,
-      extraButtons: [{ id: 'title_fortune_records', label: '气运阁', actionApi: 'OpenFortunePavilion' }],
+      text: tr('无名谷无限武侠 · 成就 {unlocked}/{total}（最高第 {best} 层）', {
+        unlocked: ach.unlockedCount,
+        total: ach.totalCount,
+        best: rec.bestFloor,
+      }),
+      extraButtons: [{ id: 'title_fortune_records', label: tr('气运阁'), actionApi: 'OpenFortunePavilion' }],
     };
   }, { id: 'rogue_title_banner' });
 }
@@ -1344,7 +1484,7 @@ export default defineMod((sdk) => {
     resetRunStats();
     updateRecords((r) => { r.runsStarted += 1; });
     evaluateAchievements(sdk);
-    sdk.state.appendLog('踏入无名山谷，已于「气运阁」开启本局战绩与江湖成就记录。');
+    sdk.state.appendLog(sdk.i18n.t('踏入无名山谷，已于「气运阁」开启本局战绩与江湖成就记录。'));
   });
 
   registerFortuneApis(sdk);
@@ -1361,7 +1501,7 @@ export async function run(ctx: StoryContext) {
 }
 `,
 
-  'events/wumingshangu': `import type { DynamicBattleEnemySpec, StoryContext } from 'jyx3';
+  'events/wumingshangu': `import { jyx3, type DynamicBattleEnemySpec, type StoryContext } from 'jyx3';
 
 export async function Start(ctx: StoryContext) {
   await ctx.sceneApi.callOnce('FirstTimeAccessScene', async () => {
@@ -1465,7 +1605,13 @@ export async function TalkNanXian(ctx: StoryContext) {
     ctx.sceneApi.setInt('Nanxian', 1);
   } else if (flag === 1) {
     const level = ctx.sceneApi.getInt('Level') + 1;
-    await ctx.talk(roleId, \`当前是第 <color=red>\${level}</color> 层，你准备好了吗？\\n记住：每次挑战胜利将<color=red>自动存档</color>，不容反悔。\`);
+    await ctx.talk(
+      roleId,
+      jyx3.i18n.t(
+        '当前是第 <color=red>{level}</color> 层，你准备好了吗？\\n记住：每次挑战胜利将<color=red>自动存档</color>，不容反悔。',
+        { level }
+      )
+    );
     if (await ctx.showYesOrNoSelectPanel('开始下一场挑战？')) await NextBattle(ctx);
   } else if (flag === 2) {
     await ctx.talk(roleId, '先去找怪人领奖励吧!');

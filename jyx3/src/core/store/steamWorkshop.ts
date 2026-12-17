@@ -1,3 +1,4 @@
+import { formatCompactCount, t } from '../i18n';
 import {
   inferModCategory,
   type ModCatalogEntry,
@@ -161,11 +162,7 @@ export const STEAM_PUBLISH_VISIBILITY_OPTIONS: ReadonlyArray<{
 ];
 
 export function formatSteamCount(count?: number): string {
-  if (!count || count <= 0) return '0';
-  if (count >= 10000) {
-    return `${(count / 10000).toFixed(count >= 100000 ? 0 : 1)}万`;
-  }
-  return count.toLocaleString('zh-CN');
+  return formatCompactCount(count);
 }
 
 export function stripSteamBbCode(raw: string): string {
@@ -210,29 +207,29 @@ export function getWorkshopItemStatusBadge(meta: SteamWorkshopItemMeta): {
   if (meta.downloading) {
     const pct = getWorkshopDownloadPercent(meta);
     return {
-      label: pct !== null && pct > 0 ? `下载中 ${pct}%` : '下载中',
+      label: pct !== null && pct > 0 ? t('下载中 {pct}%', { pct }) : t('下载中'),
       tone: 'downloading',
     };
   }
   if (meta.downloadPending) {
-    return { label: '等待下载', tone: 'downloading' };
+    return { label: t('等待下载'), tone: 'downloading' };
   }
   if (meta.installed) {
     if (meta.compatibility === 'jyx3-directory' || meta.compatibility === 'jyx3-single-file') {
       return {
-        label: meta.needsUpdate ? '已安装 · 待更新' : '已安装 · 可游玩',
+        label: meta.needsUpdate ? t('已安装 · 待更新') : t('已安装 · 可游玩'),
         tone: 'ready',
       };
     }
     if (meta.compatibility === 'legacy-jyx2') {
-      return { label: '已安装 · 初代旧版', tone: 'legacy' };
+      return { label: t('已安装 · 初代旧版'), tone: 'legacy' };
     }
-    return { label: '已安装 · 暂不兼容', tone: 'warning' };
+    return { label: t('已安装 · 暂不兼容'), tone: 'warning' };
   }
   if (meta.subscribed) {
-    return { label: '已订阅 · 待下载', tone: 'downloading' };
+    return { label: t('已订阅 · 待下载'), tone: 'downloading' };
   }
-  return { label: '创意工坊', tone: 'browse' };
+  return { label: t('创意工坊'), tone: 'browse' };
 }
 
 export function buildCatalogEntryFromWorkshopItem(
@@ -241,10 +238,10 @@ export function buildCatalogEntryFromWorkshopItem(
   const cleanId = raw.publishedFileId.replace(/[^0-9]/g, '') || raw.publishedFileId;
   const workshopUrl = getSteamWorkshopItemUrl(cleanId);
   const displayName =
-    raw.jyx3ModName?.trim() || raw.title?.trim() || `Steam 工坊作品 #${cleanId}`;
+    raw.jyx3ModName?.trim() || raw.title?.trim() || t('Steam 工坊作品 #{cleanId}', { cleanId });
   const cleanDesc = stripSteamBbCode(raw.jyx3ModDescription || raw.description || '');
   const author =
-    raw.jyx3ModAuthor?.trim() || raw.author?.trim() || 'Steam 创意工坊作者';
+    raw.jyx3ModAuthor?.trim() || raw.author?.trim() || t('Steam 创意工坊作者');
 
   const statusMeta: SteamWorkshopItemMeta = {
     publishedFileId: cleanId,
@@ -268,7 +265,7 @@ export function buildCatalogEntryFromWorkshopItem(
   const badge = getWorkshopItemStatusBadge(statusMeta);
   const subtitleParts: string[] = [badge.label];
   if (raw.subscriptions && raw.subscriptions > 0) {
-    subtitleParts.push(`${formatSteamCount(raw.subscriptions)} 订阅`);
+    subtitleParts.push(t('{val} 订阅', { val: formatSteamCount(raw.subscriptions) }));
   }
   if (raw.fileSizeBytes && raw.fileSizeBytes > 0) {
     const mb = raw.fileSizeBytes / (1024 * 1024);
@@ -277,11 +274,11 @@ export function buildCatalogEntryFromWorkshopItem(
 
   const tags = Array.from(
     new Set([
-      'Steam创意工坊',
-      ...(raw.installed ? ['已安装'] : raw.subscribed ? ['已订阅'] : []),
-      ...(raw.compatibility === 'legacy-jyx2' ? ['初代旧版'] : []),
+      t('Steam创意工坊'),
+      ...(raw.installed ? [t('已安装')] : raw.subscribed ? [t('已订阅')] : []),
+      ...(raw.compatibility === 'legacy-jyx2' ? [t('初代旧版')] : []),
       ...(raw.compatibility === 'jyx3-directory' || raw.compatibility === 'jyx3-single-file'
-        ? ['2.0兼容']
+        ? [t('2.0兼容')]
         : []),
       ...raw.tags.filter((t) => t && t.trim().length > 0),
     ])
@@ -297,7 +294,7 @@ export function buildCatalogEntryFromWorkshopItem(
     slug: `workshop-${cleanId}`,
     name: displayName,
     subtitle: subtitleParts.join(' · '),
-    description: cleanDesc || `来自 Steam 创意工坊（ID: ${cleanId}）`,
+    description: cleanDesc || t('来自 Steam 创意工坊（ID: {cleanId}）', { cleanId }),
     version: raw.jyx3ModVersion?.trim() || 'Workshop',
     author,
     category: inferModCategory(`${raw.jyx3ModId ?? ''} ${displayName}`, tags),

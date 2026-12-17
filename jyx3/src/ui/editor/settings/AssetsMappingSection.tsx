@@ -17,6 +17,8 @@ import { getFallbackPortraitUrl, getPortraitUrl } from '../../../assets/jyx2Asse
 import { ensureJyx2MetaDefaults } from '../../../core/editor/projectSettingsSearch';
 import { useEditorStore } from '../../../store/editorStore';
 import { FieldLabel, SettingsCard } from './SettingsWidgets';
+import { t } from '../../../core/i18n';
+import { useLocale } from '../../common/useI18n';
 
 const HEAD_BANK_PRESETS = [
   { value: 'head', label: '标准金庸头像库 (head)', desc: '覆盖完整原版 200+ 角色头像' },
@@ -50,6 +52,7 @@ function formatBytes(bytes: number): string {
 }
 
 export const AssetsMappingSection: React.FC = () => {
+  useLocale();
   const { mod, mutateMod, setActiveTab } = useEditorStore();
   const jm = mod.jyx2Meta;
   const headPrefix = jm?.assetHeadPrefix || 'head';
@@ -67,9 +70,9 @@ export const AssetsMappingSection: React.FC = () => {
       .slice(0, 6);
     if (ids.length > 0) return ids;
     return [
-      { id: '0', name: '示例 0' },
-      { id: '1', name: '示例 1' },
-      { id: '2', name: '示例 2' },
+      { id: '0', name: t('示例 0') },
+      { id: '1', name: t('示例 1') },
+      { id: '2', name: t('示例 2') },
     ];
   }, [mod.characters]);
 
@@ -132,8 +135,8 @@ export const AssetsMappingSection: React.FC = () => {
       {/* 1. Portrait & Music Bank Prefixes */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <SettingsCard
-          title="角色头像图集库"
-          subtitle="决定数字编号头像（如 portraitId = '0'）从哪个图集目录读取"
+          title={t('角色头像图集库')}
+          subtitle={t('决定数字编号头像（如 portraitId = \'0\'）从哪个图集目录读取')}
           icon={<ImageIcon className="h-4 w-4" />}
         >
           <div className="space-y-3">
@@ -155,15 +158,15 @@ export const AssetsMappingSection: React.FC = () => {
                         : 'border-stone-800 bg-stone-950/60 hover:border-stone-700'
                     }`}
                   >
-                    <div className="text-xs font-semibold text-stone-100">{p.label}</div>
-                    <div className="mt-0.5 text-[10px] text-stone-400">{p.desc}</div>
+                    <div className="text-xs font-semibold text-stone-100">{t(p.label)}</div>
+                    <div className="mt-0.5 text-[10px] text-stone-400">{t(p.desc)}</div>
                   </button>
                 );
               })}
             </div>
 
             <div>
-              <FieldLabel label="自定义图集目录前缀" schemaKey="jyx2Meta.assetHeadPrefix" />
+              <FieldLabel label={t('自定义图集目录前缀')} schemaKey="jyx2Meta.assetHeadPrefix" />
               <input
                 value={headPrefix}
                 onChange={(e) =>
@@ -171,7 +174,7 @@ export const AssetsMappingSection: React.FC = () => {
                     ensureJyx2MetaDefaults(d).assetHeadPrefix = e.target.value || 'head';
                   })
                 }
-                placeholder="head 或 sample-head"
+                placeholder={t('head 或 sample-head')}
                 className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 font-mono text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
               />
             </div>
@@ -179,7 +182,7 @@ export const AssetsMappingSection: React.FC = () => {
             {/* Live mini sample preview strip */}
             <div className="rounded-xl border border-stone-800/80 bg-stone-950/60 p-2.5">
               <div className="mb-2 text-[10px] text-stone-400">
-                实时图集采样预览（基于当前 MOD 前 {samplePreviewIds.length} 名角色）
+                {t('实时图集采样预览（基于当前 MOD 前')} {samplePreviewIds.length} {t('名角色）')}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {samplePreviewIds.map((item, i) => (
@@ -209,8 +212,8 @@ export const AssetsMappingSection: React.FC = () => {
         </SettingsCard>
 
         <SettingsCard
-          title="背景音乐库与外链基址"
-          subtitle="控制数字乐曲编号加载路径，以及可选的远程 CDN 资源镜像地址"
+          title={t('背景音乐库与外链基址')}
+          subtitle={t('控制数字乐曲编号加载路径，以及可选的远程 CDN 资源镜像地址')}
           icon={<Music className="h-4 w-4" />}
         >
           <div className="space-y-3">
@@ -228,8 +231,8 @@ export const AssetsMappingSection: React.FC = () => {
                         : 'border-stone-800 bg-stone-950/60 hover:border-stone-700'
                     }`}
                   >
-                    <div className="text-xs font-semibold text-stone-100">{p.label}</div>
-                    <div className="mt-0.5 text-[10px] text-stone-400">{p.desc}</div>
+                    <div className="text-xs font-semibold text-stone-100">{t(p.label)}</div>
+                    <div className="mt-0.5 text-[10px] text-stone-400">{t(p.desc)}</div>
                   </button>
                 );
               })}
@@ -237,23 +240,23 @@ export const AssetsMappingSection: React.FC = () => {
 
             <div>
               <FieldLabel
-                label="背景音乐目录前缀"
+                label={t('背景音乐目录前缀')}
                 schemaKey="jyx2Meta.assetMusicPrefix"
-                hint="切换后即时同步音频引擎"
+                hint={t('切换后即时同步音频引擎')}
               />
               <input
                 value={musicPrefix}
                 onChange={(e) => applyMusicPrefix(e.target.value)}
-                placeholder="留空默认 musics，或填写 roguelike-musics"
+                placeholder={t('留空默认 musics，或填写 roguelike-musics')}
                 className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 font-mono text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
               />
             </div>
 
             <div className="pt-1">
               <FieldLabel
-                label="外部资源根地址（可选 CDN）"
+                label={t('外部资源根地址（可选 CDN）')}
                 schemaKey="jyx2Meta.assetBaseUrl"
-                hint="留空则优先读取本地与内置资源"
+                hint={t('留空则优先读取本地与内置资源')}
               />
               <div className="relative">
                 <Globe className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-stone-500" />
@@ -275,12 +278,12 @@ export const AssetsMappingSection: React.FC = () => {
 
       {/* 2. Story ID Name Fixes */}
       <SettingsCard
-        title="剧情人物 ID 改名映射"
-        subtitle="兼容旧版剧情对话/脚本中按角色数字 ID 引用的人名覆写表"
+        title={t('剧情人物 ID 改名映射')}
+        subtitle={t('兼容旧版剧情对话/脚本中按角色数字 ID 引用的人名覆写表')}
         icon={<Tags className="h-4 w-4" />}
         badge={
           <span className="rounded-md border border-stone-700 bg-stone-900 px-2 py-0.5 font-mono text-[10px] text-amber-200">
-            {totalFixCount} 条映射
+            {totalFixCount} {t('条映射')}
           </span>
         }
         action={
@@ -291,11 +294,11 @@ export const AssetsMappingSection: React.FC = () => {
           >
             {nameFixOpen ? (
               <>
-                <ChevronDown className="h-3.5 w-3.5" /> 收起列表
+                <ChevronDown className="h-3.5 w-3.5" /> {t('收起列表')}
               </>
             ) : (
               <>
-                <ChevronRight className="h-3.5 w-3.5" /> 展开管理 ({totalFixCount})
+                <ChevronRight className="h-3.5 w-3.5" /> {t('展开管理 (')}{totalFixCount})
               </>
             )}
           </button>
@@ -307,7 +310,7 @@ export const AssetsMappingSection: React.FC = () => {
             <input
               value={newFixId}
               onChange={(e) => setNewFixId(e.target.value)}
-              placeholder="角色 ID（如 100）"
+              placeholder={t('角色 ID（如 100）')}
               className="w-36 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 font-mono text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
             />
             <input
@@ -316,7 +319,7 @@ export const AssetsMappingSection: React.FC = () => {
               onKeyDown={(e) => {
                 if (e.key === 'Enter') handleAddNameFix();
               }}
-              placeholder="显示名称（如 莫穿林）"
+              placeholder={t('显示名称（如 莫穿林）')}
               className="min-w-[160px] flex-1 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
             />
             <button
@@ -325,7 +328,7 @@ export const AssetsMappingSection: React.FC = () => {
               onClick={handleAddNameFix}
               className="flex items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-200 transition hover:bg-amber-500/25 disabled:opacity-40"
             >
-              <Plus className="h-3.5 w-3.5" /> 添加 / 覆盖
+              <Plus className="h-3.5 w-3.5" /> {t('添加 / 覆盖')}
             </button>
           </div>
 
@@ -337,7 +340,7 @@ export const AssetsMappingSection: React.FC = () => {
                   <input
                     value={nameFixQuery}
                     onChange={(e) => setNameFixQuery(e.target.value)}
-                    placeholder="按 ID 或人物名称筛选映射..."
+                    placeholder={t('按 ID 或人物名称筛选映射...')}
                     className="w-full rounded-lg border border-stone-700 bg-stone-950 py-1.5 pr-3 pl-8 text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
                   />
                 </div>
@@ -345,7 +348,7 @@ export const AssetsMappingSection: React.FC = () => {
 
               {storyFixEntries.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-stone-800 py-5 text-center text-xs text-stone-500">
-                  {totalFixCount === 0 ? '暂无剧情人物改名映射' : '没有匹配的映射条目'}
+                  {totalFixCount === 0 ? t('暂无剧情人物改名映射') : t('没有匹配的映射条目')}
                 </div>
               ) : (
                 <div className="grid max-h-72 grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
@@ -380,7 +383,7 @@ export const AssetsMappingSection: React.FC = () => {
                             }
                           })
                         }
-                        aria-label={`删除映射 ${id}`}
+                        aria-label={t('删除映射 {id}', { id })}
                         className="text-stone-500 hover:text-rose-400"
                       >
                         <Trash2 className="h-3 w-3" />
@@ -396,12 +399,12 @@ export const AssetsMappingSection: React.FC = () => {
 
       {/* 3. Imported Assets Summary */}
       <SettingsCard
-        title="工程本地资产清单概览"
-        subtitle="已导入到本 MOD 工程中的自定义 3D 模型、贴图、头像与音频统计"
+        title={t('工程本地资产清单概览')}
+        subtitle={t('已导入到本 MOD 工程中的自定义 3D 模型、贴图、头像与音频统计')}
         icon={<Layers className="h-4 w-4" />}
         badge={
           <span className="rounded-md border border-stone-700 bg-stone-900 px-2 py-0.5 font-mono text-[10px] text-stone-300">
-            {assetBreakdown.totalCount} 项 · {formatBytes(assetBreakdown.totalBytes)}
+            {assetBreakdown.totalCount} {t('项 ·')} {formatBytes(assetBreakdown.totalBytes)}
           </span>
         }
         action={
@@ -410,13 +413,13 @@ export const AssetsMappingSection: React.FC = () => {
             onClick={() => setActiveTab('assets')}
             className="flex items-center gap-1 rounded-lg border border-amber-500/45 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-200 transition hover:bg-amber-500/25"
           >
-            打开资产中心 <ExternalLink className="h-3 w-3" />
+            {t('打开资产中心')} <ExternalLink className="h-3 w-3" />
           </button>
         }
       >
         {assetBreakdown.totalCount === 0 ? (
           <div className="rounded-xl border border-dashed border-stone-800 bg-stone-950/40 px-4 py-5 text-center text-xs text-stone-500">
-            当前 MOD 全部使用内置素材库，尚未导入自定义外部资产。可前往「资产中心」或在封面工作室直接拖入图片。
+            {t('当前 MOD 全部使用内置素材库，尚未导入自定义外部资产。可前往「资产中心」或在封面工作室直接拖入图片。')}
           </div>
         ) : (
           <div className="flex flex-wrap gap-2">
@@ -425,7 +428,7 @@ export const AssetsMappingSection: React.FC = () => {
                 key={cat}
                 className="flex items-center gap-2 rounded-lg border border-stone-800 bg-stone-950/80 px-3 py-1.5 text-xs"
               >
-                <span className="text-stone-400">{ASSET_CATEGORY_LABELS[cat] ?? cat}</span>
+                <span className="text-stone-400">{ASSET_CATEGORY_LABELS[cat] ? t(ASSET_CATEGORY_LABELS[cat]) : cat}</span>
                 <span className="font-mono font-bold text-amber-300">{count}</span>
               </div>
             ))}

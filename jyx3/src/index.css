@@ -19,6 +19,22 @@
   --jyx2-white: #f7f5f0;
 }
 
+:root[lang='zh-TW'] {
+  --app-font-sans: 'Microsoft JhengHei', '微軟正黑體', 'PingFang TC', 'Heiti TC', 'Noto Sans TC', sans-serif;
+}
+
+:root[lang='ja'] {
+  --app-font-sans: 'Yu Gothic UI', 'Hiragino Kaku Gothic ProN', 'Yu Gothic', 'Meiryo', 'Noto Sans JP', sans-serif;
+}
+
+:root[lang='ko'] {
+  --app-font-sans: 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+}
+
+:root[lang='en'] {
+  --app-font-sans: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'Inter', 'Helvetica Neue', 'Noto Sans', sans-serif;
+}
+
 html,
 body,
 #root {

@@ -37,6 +37,8 @@ import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { collectEnabledStoreMods, useModStore } from '../../store/modStore';
 import { useEscapeKey } from '../common/useEscapeKey';
+import { t } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 export interface CloneSourcePayload {
   item?: ResolvedStoreModItem;
@@ -57,6 +59,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
   onClose,
   onOpenedInEditor,
 }) => {
+  useLocale();
   const { customMods, saves, saveCustomMod, launchModFromStore, pushToast } = useGameStore();
   const { sources, prefs, resolveModPackage, syncLocalWorkspace } = useModStore();
   const { loadProjectIntoEditor } = useEditorStore();
@@ -92,7 +95,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
         version: cloneSource.mod.meta.version,
         author: cloneSource.mod.meta.author,
         sourceId: 'active-mod',
-        sourceName: cloneSource.sourceName || '只读数据源',
+        sourceName: cloneSource.sourceName || t('只读数据源'),
         sourceKind: 'builtin' as const,
       };
     }
@@ -102,15 +105,15 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
   const [templateKind, setTemplateKind] = useState<'starter' | 'blank'>('starter');
   const [projName, setProjName] = useState(() =>
     initialMode === 'clone' && sourceMeta
-      ? `${sourceMeta.name}（本地魔改）`
-      : '江湖新传'
+      ? t('{name}（本地魔改）', { name: sourceMeta.name })
+      : t('江湖新传')
   );
   const [projId, setProjId] = useState(() =>
     initialMode === 'clone' && sourceMeta
       ? `${sanitizeModId(sourceMeta.id)}-local`
       : `wuxia-${Date.now().toString(36)}`
   );
-  const [projAuthor, setProjAuthor] = useState('群侠传创作者');
+  const [projAuthor, setProjAuthor] = useState(t('群侠传创作者'));
   const [projDesc, setProjDesc] = useState('');
   const [dirPathInput, setDirPathInput] = useState('');
   const [dirPathTouched, setDirPathTouched] = useState(false);
@@ -152,7 +155,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
   const enterEditorWithBinding = async (
     mod: ModPackage,
     binding: NonNullable<Awaited<ReturnType<typeof createLocalModProject>>['binding']>,
-    sourceName = '本地工程工作区'
+    sourceName = t('本地工程工作区')
   ) => {
     if (binding.backend === 'browser-idb') {
       await saveCustomMod(mod);
@@ -191,7 +194,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
     setBusy(true);
     try {
       const cleanId = sanitizeModId(projId || projName);
-      const cleanName = projName.trim() || '未命名本地 MOD';
+      const cleanName = projName.trim() || t('未命名本地 MOD');
 
       const buildCreateOpts = (clonedFrom?: ModCloneOrigin) => {
         if (pickedDirHandle) {
@@ -230,7 +233,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
           ? await resolveModPackage(cloneSource.item)
           : cloneSource.mod;
         if (!basePkg) {
-          pushToast('无法获取要克隆的源 MOD 数据包', 'warn');
+          pushToast(t('无法获取要克隆的源 MOD 数据包'), 'warn');
           return;
         }
         const clonedPkg = createClonedModPackage(basePkg, {
@@ -253,10 +256,10 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
 
         const res = await createLocalModProject(clonedPkg, buildCreateOpts(clonedFrom));
         if (!res.ok || !res.binding || !res.mod) {
-          pushToast(res.error || '克隆创建失败', 'warn');
+          pushToast(res.error || t('克隆创建失败'), 'warn');
           return;
         }
-        pushToast(`已克隆【${sourceMeta?.name ?? cleanName}】到本地工程`, 'success');
+        pushToast(t('已克隆【{val}】到本地工程', { val: sourceMeta?.name ?? cleanName }), 'success');
         await enterEditorWithBinding(res.mod, res.binding);
         return;
       }
@@ -274,21 +277,21 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
               const b = createBlankMod();
               b.meta.id = cleanId;
               b.meta.name = cleanName;
-              b.meta.author = projAuthor.trim() || '群侠传创作者';
+              b.meta.author = projAuthor.trim() || t('群侠传创作者');
               if (projDesc.trim()) b.meta.description = projDesc.trim();
-              b.meta.tags = ['本地工程', '空白模板'];
+              b.meta.tags = [t('本地工程'), t('空白模板')];
               return b;
             })();
 
       const res = await createLocalModProject(pkg, buildCreateOpts());
       if (!res.ok || !res.binding || !res.mod) {
-        pushToast(res.error || '创建工程失败', 'warn');
+        pushToast(res.error || t('创建工程失败'), 'warn');
         return;
       }
-      pushToast(`已创建 AI 友好本地工程【${cleanName}】`, 'success');
+      pushToast(t('已创建 AI 友好本地工程【{cleanName}】', { cleanName }), 'success');
       await enterEditorWithBinding(res.mod, res.binding);
     } catch (err) {
-      pushToast(`操作失败: ${(err as Error).message}`, 'warn');
+      pushToast(t('操作失败: {message}', { message: (err as Error).message }), 'warn');
     } finally {
       setBusy(false);
     }
@@ -309,7 +312,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
       onOpenedInEditor?.();
       onClose();
     } catch (err) {
-      pushToast(`打开工程失败: ${(err as Error).message}`, 'warn');
+      pushToast(t('打开工程失败: {message}', { message: (err as Error).message }), 'warn');
     } finally {
       setBusy(false);
     }
@@ -325,7 +328,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
         }
         return;
       }
-      pushToast(`已加载本地目录工程【${res.mod.meta.name}】`, 'success');
+      pushToast(t('已加载本地目录工程【{name}】', { name: res.mod.meta.name }), 'success');
       await enterEditorWithBinding(res.mod, res.binding);
     } finally {
       setBusy(false);
@@ -337,10 +340,10 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
     try {
       const res = await openLocalProjectFromPath(openPathInput);
       if (!res.ok || !res.mod || !res.binding) {
-        pushToast(res.error || '打开失败', 'warn');
+        pushToast(res.error || t('打开失败'), 'warn');
         return;
       }
-      pushToast(`已加载工程【${res.mod.meta.name}】`, 'success');
+      pushToast(t('已加载工程【{name}】', { name: res.mod.meta.name }), 'success');
       await enterEditorWithBinding(res.mod, res.binding);
     } finally {
       setBusy(false);
@@ -355,7 +358,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
       const parsed = JSON.parse(await file.text()) as ModPackage;
       const rep = validateMod(parsed);
       if (!rep.valid) {
-        pushToast(`MOD 校验失败：${rep.errors[0]?.message ?? '格式错误'}`, 'warn');
+        pushToast(t('MOD 校验失败：{message}', { message: rep.errors[0]?.message ?? t('格式错误') }), 'warn');
         return;
       }
       const res = await createLocalModProject(parsed, {
@@ -365,13 +368,13 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
         onConflict: 'rename',
       });
       if (!res.ok || !res.binding || !res.mod) {
-        pushToast(res.error || '导入失败', 'warn');
+        pushToast(res.error || t('导入失败'), 'warn');
         return;
       }
-      pushToast(`已导入并拆分为本地工程【${parsed.meta.name}】`, 'success');
+      pushToast(t('已导入并拆分为本地工程【{name}】', { name: parsed.meta.name }), 'success');
       await enterEditorWithBinding(res.mod, res.binding);
     } catch {
-      pushToast('JSON 解析失败', 'warn');
+      pushToast(t('JSON 解析失败'), 'warn');
     } finally {
       setBusy(false);
       e.target.value = '';
@@ -404,10 +407,10 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
             )}
             <h2 className="jyx2-font text-lg font-bold text-amber-300">
               {tab === 'clone'
-                ? '克隆只读 MOD 到本地工程'
+                ? t('克隆只读 MOD 到本地工程')
                 : tab === 'create'
-                  ? '新建本地 MOD 工程'
-                  : '加载本地 MOD 工程'}
+                  ? t('新建本地 MOD 工程')
+                  : t('加载本地 MOD 工程')}
             </h2>
           </div>
 
@@ -422,7 +425,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
                       : 'text-stone-400 hover:text-white'
                   }`}
                 >
-                  打开本地工程 ({editableLocalItems.length})
+                  {t('打开本地工程 (')}{editableLocalItems.length})
                 </button>
                 <button
                   data-command="next" onClick={() => setTab('create')}
@@ -432,13 +435,13 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
                       : 'text-stone-400 hover:text-white'
                   }`}
                 >
-                  <Plus className="h-3 w-3" /> 新建工程
+                  <Plus className="h-3 w-3" /> {t('新建工程')}
                 </button>
               </div>
             )}
             <button
               data-command="back" data-default onClick={onClose}
-              aria-label="关闭工程管理"
+              aria-label={t('关闭工程管理')}
               className="rounded-lg border border-stone-700 bg-stone-900 p-1.5 text-stone-300 hover:border-amber-500"
             >
               <X className="h-4 w-4" />
@@ -457,11 +460,11 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
                     onClick={() => void handlePickFolder()}
                     className="flex items-center justify-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 py-2.5 font-medium text-amber-200 hover:bg-amber-500/25"
                   >
-                    <FolderOpen className="h-4 w-4" /> 打开本地工程文件夹...
+                    <FolderOpen className="h-4 w-4" /> {t('打开本地工程文件夹...')}
                   </button>
                 )}
                 <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-stone-700 bg-stone-900 py-2.5 font-medium text-stone-200 hover:border-amber-500">
-                  <FileUp className="h-4 w-4" /> 导入 .jyx3mod.json 为本地工程
+                  <FileUp className="h-4 w-4" /> {t('导入 .jyx3mod.json 为本地工程')}
                   <input
                     type="file"
                     accept=".json"
@@ -475,7 +478,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
                     <input
                       value={openPathInput}
                       onChange={(e) => setOpenPathInput(e.target.value)}
-                      placeholder={`输入本地工程目录或 .jyx3mod.json 路径（默认工作区: ${caps.defaultWorkspaceDir ?? 'local-mods'}）`}
+                      placeholder={t('输入本地工程目录或 .jyx3mod.json 路径（默认工作区: {val}）', { val: caps.defaultWorkspaceDir ?? 'local-mods' })}
                       className="flex-1 rounded-xl border border-stone-700 bg-stone-900 px-3 py-2 font-mono text-[11px] text-stone-100 placeholder:text-stone-500"
                     />
                     <button
@@ -483,7 +486,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
                       onClick={() => void handleOpenByPath()}
                       className="rounded-xl bg-amber-500 px-3.5 py-2 font-bold text-stone-950 hover:bg-amber-400 disabled:opacity-50"
                     >
-                      打开路径
+                      {t('打开路径')}
                     </button>
                   </div>
                 )}
@@ -492,18 +495,18 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
               {/* Editable Local Projects List */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-stone-400">
-                  <span>可编辑本地 MOD 工程 ({editableLocalItems.length})</span>
+                  <span>{t('可编辑本地 MOD 工程 (')}{editableLocalItems.length})</span>
                   <button
                     onClick={() => setTab('create')}
                     className="text-amber-300 hover:underline"
                   >
-                    + 新建一个工程
+                    {t('+ 新建一个工程')}
                   </button>
                 </div>
 
                 {editableLocalItems.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-stone-800 bg-stone-950/60 py-10 text-center text-stone-400">
-                    暂无本地可编辑 MOD 工程。你可以点击上方「新建工程」，或从在线/内置数据源克隆一个 MOD 到本地。
+                    {t('暂无本地可编辑 MOD 工程。你可以点击上方「新建工程」，或从在线/内置数据源克隆一个 MOD 到本地。')}
                   </div>
                 ) : (
                   editableLocalItems.map((item) => (
@@ -518,17 +521,17 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
                           </span>
                           <span className="rounded bg-emerald-950 px-1.5 py-0.5 text-[10px] text-emerald-300">
                             {item.entry.projectFormat === 'directory'
-                              ? 'AI 拆分目录'
+                              ? t('AI 拆分目录')
                               : item.entry.projectFormat === 'single-file'
-                                ? '本地单文件'
-                                : '本地工程库'}
+                                ? t('本地单文件')
+                                : t('本地工程库')}
                           </span>
                           <span className="text-[11px] text-stone-400">{item.sourceName}</span>
                         </div>
                         <div className="mt-0.5 truncate font-mono text-[10px] text-stone-500">
                           {item.entry.projectPath || item.entry.id}
                           {item.entry.clonedFrom
-                            ? ` · 克隆自 ${item.entry.clonedFrom.originalName}`
+                            ? t(' · 克隆自 {originalName}', { originalName: item.entry.clonedFrom.originalName })
                             : ''}
                         </div>
                       </div>
@@ -540,15 +543,15 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
                             onClick={async () => {
                               const res = await openDiskPathInExplorer(item.entry.projectPath!);
                               if (res.ok) {
-                                pushToast(`已打开目录：${res.path}`, 'info');
+                                pushToast(t('已打开目录：{path}', { path: res.path }), 'info');
                               } else {
-                                pushToast(res.error || '打开目录失败', 'warn');
+                                pushToast(res.error || t('打开目录失败'), 'warn');
                               }
                             }}
-                            title={`打开本地目录：${item.entry.projectPath}`}
+                            title={t('打开本地目录：{projectPath}', { projectPath: item.entry.projectPath })}
                             className="flex items-center gap-1 rounded-xl border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-stone-200 transition hover:border-amber-500/60 hover:text-amber-200 disabled:opacity-50"
                           >
-                            <FolderSymlink className="h-3.5 w-3.5" /> 打开目录
+                            <FolderSymlink className="h-3.5 w-3.5" /> {t('打开目录')}
                           </button>
                         )}
                         <button
@@ -556,7 +559,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
                           onClick={() => void handleOpenItem(item)}
                           className="flex items-center gap-1 rounded-xl bg-amber-500 px-3.5 py-1.5 font-bold text-stone-950 hover:bg-amber-400 disabled:opacity-50"
                         >
-                          <Wrench className="h-3.5 w-3.5" /> 进入编辑
+                          <Wrench className="h-3.5 w-3.5" /> {t('进入编辑')}
                         </button>
                       </div>
                     </div>
@@ -569,10 +572,10 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
               {tab === 'clone' && sourceMeta && (
                 <div className="rounded-xl border border-amber-500/40 bg-amber-950/25 p-3 text-amber-200">
                   <div className="font-bold">
-                    来源 MOD：{sourceMeta.name} ({sourceMeta.id}) · {sourceMeta.sourceName}
+                    {t('来源 MOD：')}{sourceMeta.name} ({sourceMeta.id}) · {sourceMeta.sourceName}
                   </div>
                   <p className="mt-1 text-[11px] text-amber-100/80">
-                    在线/内置数据源为只读状态，不能直接修改。将在本地创建一个独立的 AI 友好工程副本（自动拆分 scene/event/data 文件并保留原资源引用）。
+                    {t('在线/内置数据源为只读状态，不能直接修改。将在本地创建一个独立的 AI 友好工程副本（自动拆分 scene/event/data 文件并保留原资源引用）。')}
                   </p>
                 </div>
               )}
@@ -588,10 +591,10 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
                     }`}
                   >
                     <div className="flex items-center gap-1.5 font-bold text-amber-200">
-                      <Sparkles className="h-3.5 w-3.5" /> 武侠起手模板 (推荐)
+                      <Sparkles className="h-3.5 w-3.5" /> {t('武侠起手模板 (推荐)')}
                     </div>
                     <div className="mt-1 text-[11px] text-stone-400">
-                      预置青云村落场景、凉亭、引路老丈 NPC、分支剧情与宝箱，开箱可试玩。
+                      {t('预置青云村落场景、凉亭、引路老丈 NPC、分支剧情与宝箱，开箱可试玩。')}
                     </div>
                   </button>
                   <button
@@ -602,9 +605,9 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
                         : 'border-stone-800 bg-stone-900'
                     }`}
                   >
-                    <div className="font-bold text-stone-200">极简空白模板</div>
+                    <div className="font-bold text-stone-200">{t('极简空白模板')}</div>
                     <div className="mt-1 text-[11px] text-stone-400">
-                      仅保留主角、山贼与空山谷，适合从零搭建或交由 AI 全量生成。
+                      {t('仅保留主角、山贼与空山谷，适合从零搭建或交由 AI 全量生成。')}
                     </div>
                   </button>
                 </div>
@@ -612,7 +615,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-stone-400">MOD 名称</label>
+                  <label className="mb-1 block text-stone-400">{t('MOD 名称')}</label>
                   <input
                     value={projName}
                     onChange={(e) => setProjName(e.target.value)}
@@ -620,7 +623,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-stone-400">工程 ID / 目录名 (英文数字连字符)</label>
+                  <label className="mb-1 block text-stone-400">{t('工程 ID / 目录名 (英文数字连字符)')}</label>
                   <input
                     value={projId}
                     onChange={(e) => setProjId(e.target.value)}
@@ -628,7 +631,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-stone-400">作者</label>
+                  <label className="mb-1 block text-stone-400">{t('作者')}</label>
                   <input
                     value={projAuthor}
                     onChange={(e) => setProjAuthor(e.target.value)}
@@ -637,11 +640,11 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
                 </div>
                 {tab === 'create' && (
                   <div>
-                    <label className="mb-1 block text-stone-400">简介（可选）</label>
+                    <label className="mb-1 block text-stone-400">{t('简介（可选）')}</label>
                     <input
                       value={projDesc}
                       onChange={(e) => setProjDesc(e.target.value)}
-                      placeholder="一句话介绍你的江湖模组..."
+                      placeholder={t('一句话介绍你的江湖模组...')}
                       className="w-full rounded-xl border border-stone-700 bg-stone-900 px-3 py-2 text-stone-100"
                     />
                   </div>
@@ -650,7 +653,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
 
               {/* Single Local Directory Selection */}
               <div className="space-y-2 rounded-xl border border-stone-800 bg-stone-950/70 p-3.5">
-                <div className="font-semibold text-stone-300">本地工程目录</div>
+                <div className="font-semibold text-stone-300">{t('本地工程目录')}</div>
 
                 {caps.hasDiskBridge ? (
                   <>
@@ -664,13 +667,13 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
                             onClick={() => void handlePickTargetDir()}
                             className="text-amber-300 hover:underline"
                           >
-                            重新选择
+                            {t('重新选择')}
                           </button>
                           <button
                             onClick={() => setPickedDirHandle(null)}
                             className="text-stone-400 hover:text-white"
                           >
-                            改用路径
+                            {t('改用路径')}
                           </button>
                         </div>
                       </div>
@@ -682,7 +685,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
                             setDirPathTouched(true);
                             setDirPathInput(e.target.value);
                           }}
-                          placeholder="输入本地目录路径（不存在将自动创建）"
+                          placeholder={t('输入本地目录路径（不存在将自动创建）')}
                           className="min-w-0 flex-1 rounded-xl border border-stone-700 bg-stone-900 px-3 py-2 font-mono text-[11px] text-stone-100 placeholder:text-stone-500 focus:border-amber-500 focus:outline-none"
                         />
                         {caps.hasDirectoryPicker && (
@@ -691,13 +694,13 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
                             onClick={() => void handlePickTargetDir()}
                             className="flex shrink-0 items-center gap-1 rounded-xl border border-stone-700 bg-stone-900 px-3 py-2 text-stone-200 hover:border-amber-500"
                           >
-                            <FolderOpen className="h-3.5 w-3.5 text-amber-400" /> 选择目录
+                            <FolderOpen className="h-3.5 w-3.5 text-amber-400" /> {t('选择目录')}
                           </button>
                         )}
                       </div>
                     )}
                     <p className="text-[11px] text-stone-400">
-                      目录不存在时将自动创建，并生成 AI 友好拆分文件（AGENTS.md / scenes / events / data）。
+                      {t('目录不存在时将自动创建，并生成 AI 友好拆分文件（AGENTS.md / scenes / events / data）。')}
                     </p>
                   </>
                 ) : caps.hasDirectoryPicker ? (
@@ -706,23 +709,23 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
                       <span className="truncate font-mono text-[11px] text-stone-200">
                         {pickedDirHandle
                           ? `📁 ${pickedDirHandle.name}`
-                          : '尚未选择目录（点击右侧选择，或提交时弹出选择框）'}
+                          : t('尚未选择目录（点击右侧选择，或提交时弹出选择框）')}
                       </span>
                       <button
                         type="button"
                         onClick={() => void handlePickTargetDir()}
                         className="flex shrink-0 items-center gap-1 rounded-lg bg-amber-500/20 px-2.5 py-1 text-amber-200 hover:bg-amber-500/30"
                       >
-                        <FolderOpen className="h-3.5 w-3.5" /> 选择本地目录
+                        <FolderOpen className="h-3.5 w-3.5" /> {t('选择本地目录')}
                       </button>
                     </div>
                     <p className="text-[11px] text-stone-400">
-                      将直接写入所选本地文件夹，并生成 AI 友好拆分文件（AGENTS.md / scenes / events / data）。
+                      {t('将直接写入所选本地文件夹，并生成 AI 友好拆分文件（AGENTS.md / scenes / events / data）。')}
                     </p>
                   </>
                 ) : (
                   <p className="text-[11px] text-stone-400">
-                    当前浏览器不支持直接访问本地磁盘，将自动保存至浏览器本地存储。
+                    {t('当前浏览器不支持直接访问本地磁盘，将自动保存至浏览器本地存储。')}
                   </p>
                 )}
               </div>
@@ -732,7 +735,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
                   onClick={onClose}
                   className="rounded-xl border border-stone-700 bg-stone-900 px-4 py-2 text-stone-300"
                 >
-                  取消
+                  {t('取消')}
                 </button>
                 <button
                   disabled={busy || !projName.trim()}
@@ -740,7 +743,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
                   className="flex items-center gap-1.5 rounded-xl bg-amber-500 px-5 py-2 font-bold text-stone-950 hover:bg-amber-400 disabled:opacity-50"
                 >
                   {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  {tab === 'clone' ? '克隆到本地并打开 侠启Studio' : '创建并进入 侠启Studio'}
+                  {tab === 'clone' ? t('克隆到本地并打开 侠启Studio') : t('创建并进入 侠启Studio')}
                 </button>
               </div>
             </div>

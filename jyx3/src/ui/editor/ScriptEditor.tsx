@@ -50,6 +50,8 @@ import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { useEscapeKey } from '../common/useEscapeKey';
 import { TsCodeEditor, type TsCodeEditorHandle } from './TsCodeEditor';
+import { t } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 const TS_SNIPPETS: Array<{ label: string; code: string }> = [
   {
@@ -107,65 +109,19 @@ export const register${stem.replace(/[^a-zA-Z0-9]/g, '') || 'Custom'} = defineRu
     folder: 'ui',
     baseName: 'customPanel',
     label: '自定义 UI 面板 (ui/)',
-    template: (stem) => `import { defineCustomPanel } from 'jyx3';
-
-export const register${stem.replace(/[^a-zA-Z0-9]/g, '') || 'Panel'} = defineCustomPanel('${stem}', (_ctx, sdk) => ({
-  id: '${stem}',
-  title: '自定义武侠面板',
-  subtitle: '由 scripts/ui/${stem}.ts 动态渲染',
-  size: 'lg',
-  tabs: [
-    {
-      id: 'main',
-      title: '概览',
-      widgets: [
-        {
-          kind: 'banner',
-          title: '欢迎来到自定义面板',
-          subtitle: '可在编辑器中实时修改并热重载预览。',
-          tone: 'gold',
-        },
-        {
-          kind: 'stats',
-          columns: 2,
-          items: [
-            { label: '队伍人数', value: String(sdk.state.getParty().length), color: '#38BDF8' },
-            { label: '银两', value: String(sdk.state.getSilver()), color: '#FFDB00' },
-          ],
-        },
-      ],
-    },
-  ],
-}));
-`,
+    template: (stem) => t('import { defineCustomPanel } from \'jyx3\';\n\nexport const register{val} = defineCustomPanel(\'{stem}\', (_ctx, sdk) => ({\n  id: \'{stem2}\',\n  title: \'自定义武侠面板\',\n  subtitle: \'由 scripts/ui/{stem3}.ts 动态渲染\',\n  size: \'lg\',\n  tabs: [\n    {\n      id: \'main\',\n      title: \'概览\',\n      widgets: [\n        {\n          kind: \'banner\',\n          title: \'欢迎来到自定义面板\',\n          subtitle: \'可在编辑器中实时修改并热重载预览。\',\n          tone: \'gold\',\n        },\n        {\n          kind: \'stats\',\n          columns: 2,\n          items: [\n            { label: \'队伍人数\', value: String(sdk.state.getParty().length), color: \'#38BDF8\' },\n            { label: \'银两\', value: String(sdk.state.getSilver()), color: \'#FFDB00\' },\n          ],\n        },\n      ],\n    },\n  ],\n}));\n', { val: stem.replace(/[^a-zA-Z0-9]/g, '') || 'Panel', stem, stem2: stem, stem3: stem }),
   },
   api: {
     folder: 'apis',
     baseName: 'customApi',
     label: '自定义 API (apis/)',
-    template: (stem) => `import { defineRules, type Jyx3Sdk } from 'jyx3';
-
-export const register${stem.replace(/[^a-zA-Z0-9]/g, '') || 'Api'} = defineRules((sdk: Jyx3Sdk) => {
-  sdk.api.register('${stem}', () => {
-    sdk.state.toast('自定义 TS API 已触发！', 'success');
-    return true;
-  }, {
-    signature: '${stem}() -> boolean',
-    detail: '自定义 MOD API',
-  });
-});
-`,
+    template: (stem) => t('import { defineRules, type Jyx3Sdk } from \'jyx3\';\n\nexport const register{val} = defineRules((sdk: Jyx3Sdk) => {\n  sdk.api.register(\'{stem}\', () => {\n    sdk.state.toast(\'自定义 TS API 已触发！\', \'success\');\n    return true;\n  }, {\n    signature: \'{stem2}() -> boolean\',\n    detail: \'自定义 MOD API\',\n  });\n});\n', { val: stem.replace(/[^a-zA-Z0-9]/g, '') || 'Api', stem, stem2: stem }),
   },
   event: {
     folder: 'events',
     baseName: 'new_event',
     label: '剧情事件 (events/)',
-    template: () => `import type { StoryContext } from 'jyx3';
-
-export async function run(ctx: StoryContext): Promise<void> {
-  await ctx.talk(0, '这是一段新的 TypeScript 剧情事件。');
-}
-`,
+    template: () => t('import type { StoryContext } from \'jyx3\';\n\nexport async function run(ctx: StoryContext): Promise<void> {\n  await ctx.talk(0, \'这是一段新的 TypeScript 剧情事件。\');\n}\n'),
   },
   shared: {
     folder: 'shared',
@@ -179,6 +135,7 @@ export async function run(ctx: StoryContext): Promise<void> {
 };
 
 export const ScriptEditor: React.FC = () => {
+  useLocale();
   const {
     mod,
     selectedLuaScriptKey,
@@ -267,14 +224,14 @@ export const ScriptEditor: React.FC = () => {
     for (const sc of mod.scenes) {
       for (const npc of sc.npcs) {
         addRef(npc.eventId, sc.id, sc.name, `NPC「${npc.displayName || npc.characterId}」`);
-        addRef(npc.useItemEventId, sc.id, sc.name, `NPC 物品「${npc.displayName || npc.characterId}」`);
-        addRef(npc.enterEventId, sc.id, sc.name, `NPC 进入「${npc.displayName || npc.characterId}」`);
+        addRef(npc.useItemEventId, sc.id, sc.name, t('NPC 物品「{characterId}」', { characterId: npc.displayName || npc.characterId }));
+        addRef(npc.enterEventId, sc.id, sc.name, t('NPC 进入「{characterId}」', { characterId: npc.displayName || npc.characterId }));
       }
       for (const ch of sc.chests) {
-        addRef(ch.eventId, sc.id, sc.name, `宝箱「${ch.name}」`);
+        addRef(ch.eventId, sc.id, sc.name, t('宝箱「{name}」', { name: ch.name }));
       }
       for (const tr of sc.triggers) {
-        addRef(tr.eventId, sc.id, sc.name, `触发器「${tr.name}」`);
+        addRef(tr.eventId, sc.id, sc.name, t('触发器「{name}」', { name: tr.name }));
       }
     }
     return map;
@@ -338,9 +295,9 @@ export const ScriptEditor: React.FC = () => {
     void runValidation();
     if (modExtensionRuntime && !modExtensionRuntime.isDisposed()) {
       modExtensionRuntime.reloadScripts(scripts, entryKey);
-      pushToast('已重新编译并热重载 MOD TypeScript 脚本', 'success');
+      pushToast(t('已重新编译并热重载 MOD TypeScript 脚本'), 'success');
     } else {
-      pushToast('脚本已校验', 'info');
+      pushToast(t('脚本已校验'), 'info');
     }
   }, [runValidation, modExtensionRuntime, scripts, entryKey, pushToast]);
 
@@ -404,7 +361,7 @@ export const ScriptEditor: React.FC = () => {
       draft.scripts = { ...(draft.scripts ?? {}), [newKey]: code };
       if (!draft.scripts['index'] && kind !== 'event') {
         draft.entryScript = 'index';
-        draft.scripts['index'] = `import { defineMod } from 'jyx3';\n\nexport default defineMod((sdk) => {\n  sdk.log('MOD 入口已启动');\n});\n`;
+        draft.scripts['index'] = t('import { defineMod } from \'jyx3\';\n\nexport default defineMod((sdk) => {\n  sdk.log(\'MOD 入口已启动\');\n});\n');
       }
     });
     setExpandedFolders((prev) => new Set([...prev, `folder:${tpl.folder}`]));
@@ -507,22 +464,22 @@ export const ScriptEditor: React.FC = () => {
           <span className="truncate">{node.name}</span>
           {isEntry && (
             <span className="ml-auto rounded bg-fuchsia-500/25 px-1 text-[10px] text-fuchsia-200">
-              入口
+              {t('入口')}
             </span>
           )}
           {!isEntry && isCoreModule && (
             <span className="ml-auto rounded bg-violet-500/20 px-1 text-[10px] text-violet-200">
-              核心
+              {t('核心')}
             </span>
           )}
           {fileErrCount > 0 && (
             <span className="ml-1 rounded bg-rose-600/30 px-1 text-[10px] text-rose-200">
-              {fileErrCount}错
+              {fileErrCount}{t('错')}
             </span>
           )}
           {!isCoreModule && refsCount > 0 && fileErrCount === 0 && (
             <span className="ml-auto rounded bg-emerald-600/20 px-1 text-[10px] text-emerald-300">
-              {refsCount}引
+              {refsCount}{t('引')}
             </span>
           )}
         </button>
@@ -586,7 +543,7 @@ export const ScriptEditor: React.FC = () => {
                       e.stopPropagation();
                       handleCloseTab(pane, tabKey);
                     }}
-                    title="关闭此文件"
+                    title={t('关闭此文件')}
                     className="rounded p-0.5 text-stone-500 hover:bg-stone-800 hover:text-stone-200"
                   >
                     <X className="h-3 w-3" />
@@ -602,7 +559,7 @@ export const ScriptEditor: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setWorkspace((prev) => openScriptSplitRight(prev, paneActiveKey))}
-                  title="向右分屏对照编辑"
+                  title={t('向右分屏对照编辑')}
                   className="rounded p-1 text-stone-400 hover:bg-stone-800 hover:text-stone-100"
                 >
                   <Columns2 className="h-3.5 w-3.5" />
@@ -618,13 +575,13 @@ export const ScriptEditor: React.FC = () => {
                 }
                 title={
                   workspace.secondaryTabs.length > 0
-                    ? '关闭当前分栏全部已打开文件'
-                    : `全部关闭 (${tabs.length} 个已打开文件)`
+                    ? t('关闭当前分栏全部已打开文件')
+                    : t('全部关闭 ({tabsCount} 个已打开文件)', { tabsCount: tabs.length })
                 }
                 className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[11px] text-stone-400 transition hover:bg-stone-800 hover:text-rose-300"
               >
                 <XCircle className="h-3.5 w-3.5" />
-                <span>全部关闭</span>
+                <span>{t('全部关闭')}</span>
               </button>
             </div>
           )}
@@ -639,7 +596,7 @@ export const ScriptEditor: React.FC = () => {
               </span>
               {paneActiveKey === entryKey && (
                 <span className="rounded border border-fuchsia-500/40 bg-fuchsia-500/15 px-1.5 py-0.5 text-[10px] text-fuchsia-200">
-                  ⚡ MOD 入口 (自动启动)
+                  {t('⚡ MOD 入口 (自动启动)')}
                 </span>
               )}
               {paneActiveKey.startsWith('events/') && (
@@ -652,10 +609,10 @@ export const ScriptEditor: React.FC = () => {
               type="button"
               onClick={() => handleDeleteScript(paneActiveKey)}
               className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-stone-500 hover:bg-rose-950/60 hover:text-rose-300"
-              title="删除此脚本"
+              title={t('删除此脚本')}
             >
               <Trash2 className="h-3 w-3" />
-              删除
+              {t('删除')}
             </button>
           </div>
         )}
@@ -678,7 +635,7 @@ export const ScriptEditor: React.FC = () => {
           ) : (
             <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-stone-500">
               <Code2 className="h-8 w-8 text-stone-700" />
-              <span>从左侧资源管理器选择或新建 TypeScript 脚本开始编辑</span>
+              <span>{t('从左侧资源管理器选择或新建 TypeScript 脚本开始编辑')}</span>
             </div>
           )}
         </div>
@@ -691,7 +648,7 @@ export const ScriptEditor: React.FC = () => {
       {/* Left Explorer */}
       <aside className="flex w-64 shrink-0 flex-col border-r border-stone-800 bg-stone-950/95">
         <div className="flex items-center justify-between border-b border-stone-800 px-3 py-2">
-          <span className="text-xs font-semibold tracking-wide text-stone-200">TS 脚本资源管理器</span>
+          <span className="text-xs font-semibold tracking-wide text-stone-200">{t('TS 脚本资源管理器')}</span>
           <div className="relative">
             <button
               type="button"
@@ -699,7 +656,7 @@ export const ScriptEditor: React.FC = () => {
               className="inline-flex items-center gap-1 rounded-md border border-fuchsia-500/40 bg-fuchsia-500/15 px-2 py-1 text-[11px] font-medium text-fuchsia-200 hover:bg-fuchsia-500/25"
             >
               <Plus className="h-3 w-3" />
-              新建模块
+              {t('新建模块')}
             </button>
             {newMenuOpen && (
               <div className="absolute right-0 top-8 z-30 w-44 rounded-lg border border-stone-700 bg-stone-900 p-1 shadow-xl">
@@ -732,7 +689,7 @@ export const ScriptEditor: React.FC = () => {
                 : 'text-stone-400 hover:text-stone-200'
             }`}
           >
-            目录树 ({scriptKeys.length})
+            {t('目录树 (')}{scriptKeys.length})
           </button>
           <button
             type="button"
@@ -743,7 +700,7 @@ export const ScriptEditor: React.FC = () => {
                 : 'text-stone-400 hover:text-stone-200'
             }`}
           >
-            按场景分组
+            {t('按场景分组')}
           </button>
         </div>
 
@@ -755,7 +712,7 @@ export const ScriptEditor: React.FC = () => {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="过滤文件名或代码内容..."
+              placeholder={t('过滤文件名或代码内容...')}
               className="w-full bg-transparent text-xs text-stone-200 placeholder:text-stone-500 focus:outline-none"
             />
           </div>
@@ -766,7 +723,7 @@ export const ScriptEditor: React.FC = () => {
           {treeNodes.length > 0 ? (
             renderTree(treeNodes)
           ) : (
-            <div className="px-3 py-6 text-center text-xs text-stone-500">无匹配脚本</div>
+            <div className="px-3 py-6 text-center text-xs text-stone-500">{t('无匹配脚本')}</div>
           )}
         </div>
       </aside>
@@ -793,7 +750,7 @@ export const ScriptEditor: React.FC = () => {
                   }`}
                 >
                   <AlertCircle className="h-3.5 w-3.5" />
-                  问题 ({errorCount + warnCount})
+                  {t('问题 (')}{errorCount + warnCount})
                 </button>
                 <button
                   type="button"
@@ -805,7 +762,7 @@ export const ScriptEditor: React.FC = () => {
                   }`}
                 >
                   <Zap className="h-3.5 w-3.5" />
-                  已注册扩展 ({hookCount} Hook · {apiCount} API)
+                  {t('已注册扩展 (')}{hookCount} Hook · {apiCount} API)
                 </button>
                 <button
                   type="button"
@@ -817,7 +774,7 @@ export const ScriptEditor: React.FC = () => {
                   }`}
                 >
                   <Terminal className="h-3.5 w-3.5" />
-                  沙盒日志 ({validationReport?.logs.length ?? 0})
+                  {t('沙盒日志 (')}{validationReport?.logs.length ?? 0})
                 </button>
               </div>
               <div className="flex items-center gap-2">
@@ -827,7 +784,7 @@ export const ScriptEditor: React.FC = () => {
                   className="inline-flex items-center gap-1 rounded border border-stone-700 bg-stone-900 px-2 py-0.5 text-[11px] text-stone-300 hover:border-amber-500/60 hover:text-amber-200"
                 >
                   <Play className="h-3 w-3" />
-                  重新校验 & 热重载
+                  {t('重新校验 & 热重载')}
                 </button>
                 <button
                   type="button"
@@ -872,7 +829,7 @@ export const ScriptEditor: React.FC = () => {
                   ) : (
                     <div className="flex items-center gap-2 text-emerald-300">
                       <CheckCircle2 className="h-4 w-4" />
-                      全部 TypeScript 脚本静态语法、模块导入、Hook 名称与试运行均通过（0 错误）
+                      {t('全部 TypeScript 脚本静态语法、模块导入、Hook 名称与试运行均通过（0 错误）')}
                     </div>
                   )}
                 </div>
@@ -882,7 +839,7 @@ export const ScriptEditor: React.FC = () => {
                 <div className="grid grid-cols-3 gap-3">
                   <div>
                     <div className="mb-1.5 font-semibold text-amber-300">
-                      已注册核心 Hooks ({hookCount})
+                      {t('已注册核心 Hooks (')}{hookCount})
                     </div>
                     <div className="space-y-1">
                       {(validationReport?.hooks ?? []).map((h) => (
@@ -896,12 +853,12 @@ export const ScriptEditor: React.FC = () => {
                           </span>
                         </div>
                       ))}
-                      {hookCount === 0 && <div className="text-stone-500">暂无已注册 Hook</div>}
+                      {hookCount === 0 && <div className="text-stone-500">{t('暂无已注册 Hook')}</div>}
                     </div>
                   </div>
                   <div>
                     <div className="mb-1.5 font-semibold text-sky-300">
-                      自定义 APIs ({apiCount})
+                      {t('自定义 APIs (')}{apiCount})
                     </div>
                     <div className="space-y-1">
                       {(validationReport?.customApis ?? []).map((api) => (
@@ -922,24 +879,24 @@ export const ScriptEditor: React.FC = () => {
                             onClick={() => handleInsertIntoFocused(`await ctx.callApi('${api.name}');\n`)}
                             className="shrink-0 rounded border border-stone-700 bg-stone-800 px-1.5 py-0.5 text-[10px] text-stone-200 hover:border-sky-400"
                           >
-                            插入
+                            {t('插入')}
                           </button>
                         </div>
                       ))}
-                      {apiCount === 0 && <div className="text-stone-500">暂无自定义 API</div>}
+                      {apiCount === 0 && <div className="text-stone-500">{t('暂无自定义 API')}</div>}
                     </div>
                   </div>
                   <div>
                     <div className="mb-1.5 font-semibold text-fuchsia-300">
-                      入口脚本 & 控制台指令 ({validationReport?.consoleCommands.length ?? 0})
+                      {t('入口脚本 & 控制台指令 (')}{validationReport?.consoleCommands.length ?? 0})
                     </div>
                     <div className="space-y-1">
                       {entryKey ? (
                         <div className="rounded bg-stone-900/80 px-2 py-1 font-mono text-fuchsia-200">
-                          入口：scripts/{entryKey}.ts
+                          {t('入口：scripts/')}{entryKey}.ts
                         </div>
                       ) : (
-                        <div className="text-stone-500">未配置入口脚本（纯事件模式）</div>
+                        <div className="text-stone-500">{t('未配置入口脚本（纯事件模式）')}</div>
                       )}
                       {(validationReport?.consoleCommands ?? []).map((c) => (
                         <div key={c.name} className="rounded bg-stone-900/80 px-2 py-1">
@@ -969,7 +926,7 @@ export const ScriptEditor: React.FC = () => {
                     </div>
                   ))}
                   {(validationReport?.logs.length ?? 0) === 0 && (
-                    <div className="text-stone-500">暂无日志输出</div>
+                    <div className="text-stone-500">{t('暂无日志输出')}</div>
                   )}
                 </div>
               )}
@@ -981,7 +938,7 @@ export const ScriptEditor: React.FC = () => {
         <div className="flex flex-wrap items-center gap-1.5 border-t border-stone-800 bg-stone-950 px-3 py-1.5 text-[11px]">
           <span className="inline-flex items-center gap-1 font-medium text-fuchsia-300">
             <Zap className="h-3 w-3" />
-            TS 快捷模板:
+            {t('TS 快捷模板:')}
           </span>
           {TS_SNIPPETS.map((s) => (
             <button
@@ -1003,14 +960,14 @@ export const ScriptEditor: React.FC = () => {
               className="inline-flex items-center gap-1 rounded border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-0.5 font-medium text-emerald-200 hover:bg-emerald-500/25"
             >
               <Play className="h-3 w-3" />
-              {validating ? '校验中...' : '校验 & 试运行'}
+              {validating ? t('校验中...') : t('校验 & 试运行')}
             </button>
             <button
               type="button"
               onClick={() => primaryEditorRef.current?.openFind()}
               className="rounded border border-stone-800 bg-stone-900 px-2 py-0.5 text-stone-300 hover:text-stone-100"
             >
-              查找
+              {t('查找')}
             </button>
             <button
               type="button"
@@ -1021,7 +978,7 @@ export const ScriptEditor: React.FC = () => {
                   : 'border-stone-800 bg-stone-900 text-stone-400'
               }`}
             >
-              缩略图
+              {t('缩略图')}
             </button>
             <button
               type="button"
@@ -1033,7 +990,7 @@ export const ScriptEditor: React.FC = () => {
               }`}
             >
               <WrapText className="h-3 w-3" />
-              换行
+              {t('换行')}
             </button>
           </div>
         </div>
@@ -1048,30 +1005,30 @@ export const ScriptEditor: React.FC = () => {
             {errorCount === 0 ? (
               <span className="inline-flex items-center gap-1 text-emerald-400">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                校验通过 · {hookCount}H / {apiCount}API
+                {t('校验通过 ·')} {hookCount}H / {apiCount}API
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 text-rose-400">
                 <AlertCircle className="h-3.5 w-3.5" />
-                {errorCount} 错 · {warnCount} 警
+                {errorCount} {t('错 ·')} {warnCount} {t('警')}
               </span>
             )}
           </button>
           <div className="flex items-center gap-3 font-mono text-[10px]">
-            <span>已打开 {workspace.primaryTabs.length + workspace.secondaryTabs.length} 个文件</span>
+            <span>{t('已打开')} {workspace.primaryTabs.length + workspace.secondaryTabs.length} {t('个文件')}</span>
             {workspace.primaryTabs.length + workspace.secondaryTabs.length > 0 && (
               <button
                 type="button"
                 onClick={() => handleCloseAllTabs()}
                 className="font-sans text-[10px] text-stone-400 hover:text-rose-300"
-                title="关闭所有分栏中已打开的脚本文件"
+                title={t('关闭所有分栏中已打开的脚本文件')}
               >
-                全部关闭
+                {t('全部关闭')}
               </button>
             )}
             <span className="text-sky-300">VS Code (Monaco) · TypeScript 5</span>
             <span>
-              行 {cursorPos.line}, 列 {cursorPos.col}
+              {t('行')} {cursorPos.line}{t(', 列')} {cursorPos.col}
             </span>
           </div>
         </div>
@@ -1095,7 +1052,7 @@ export const ScriptEditor: React.FC = () => {
             }}
             className="flex w-full items-center px-3 py-1 text-left hover:bg-stone-800"
           >
-            关闭当前标签
+            {t('关闭当前标签')}
           </button>
           <button
             type="button"
@@ -1105,7 +1062,7 @@ export const ScriptEditor: React.FC = () => {
             }}
             className="flex w-full items-center px-3 py-1 text-left hover:bg-stone-800"
           >
-            关闭其他标签
+            {t('关闭其他标签')}
           </button>
           {workspace.secondaryTabs.length > 0 && (
             <button
@@ -1116,7 +1073,7 @@ export const ScriptEditor: React.FC = () => {
               }}
               className="flex w-full items-center px-3 py-1 text-left hover:bg-stone-800"
             >
-              关闭当前分栏全部
+              {t('关闭当前分栏全部')}
             </button>
           )}
           <div className="my-1 border-t border-stone-800" />
@@ -1128,7 +1085,7 @@ export const ScriptEditor: React.FC = () => {
             }}
             className="flex w-full items-center px-3 py-1 text-left text-rose-300 hover:bg-rose-950/60"
           >
-            全部关闭（所有文件）
+            {t('全部关闭（所有文件）')}
           </button>
           {tabContextMenu.pane === 'primary' && (
             <>
@@ -1141,7 +1098,7 @@ export const ScriptEditor: React.FC = () => {
                 }}
                 className="flex w-full items-center px-3 py-1 text-left hover:bg-stone-800"
               >
-                向右分屏打开
+                {t('向右分屏打开')}
               </button>
             </>
           )}

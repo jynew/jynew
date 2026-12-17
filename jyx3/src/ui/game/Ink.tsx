@@ -13,10 +13,13 @@ import {
 import { useResolvedAssetUrl } from '../../assets/assetResolver';
 import { useGameStore } from '../../store/gameStore';
 import { Back } from './controls/Controls';
+import { t } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 export const sampleId = 'jyx2-sample-ducheng';
 
 export function SteamIcon(props: React.SVGProps<SVGSVGElement>) {
+  useLocale();
   return (
     <svg
       viewBox="0 0 24 24"
@@ -43,13 +46,14 @@ export function SteamLink({
   ref,
   href = JYX3_STEAM_STORE_URL,
   label = 'Steam',
-  title = 'Steam 商店页面（《群侠传，启动！》）',
+  title = t('Steam 商店页面（《群侠传，启动！》）'),
 }: {
   ref?: React.Ref<HTMLAnchorElement>;
   href?: string;
   label?: string;
   title?: string;
 }) {
+  useLocale();
   return (
     <a
       ref={ref}
@@ -58,7 +62,7 @@ export function SteamLink({
       target="_blank"
       rel="noopener noreferrer"
       title={title}
-      aria-label={`${title}（新窗口打开）`}
+      aria-label={t('{title}（新窗口打开）', { title })}
       onClick={(e) => handleExternalAnchorClick(e, href)}
     >
       <SteamIcon />
@@ -69,6 +73,7 @@ export function SteamLink({
 }
 
 export function GitHubLink({ ref }: { ref?: React.Ref<HTMLAnchorElement> }) {
+  useLocale();
   return (
     <a
       ref={ref}
@@ -77,8 +82,8 @@ export function GitHubLink({ ref }: { ref?: React.Ref<HTMLAnchorElement> }) {
       target="_blank"
       rel="noopener noreferrer"
       data-key="g"
-      title="GitHub 开源仓库（G）"
-      aria-label="GitHub 开源仓库（新窗口打开）"
+      title={t('GitHub 开源仓库（G）')}
+      aria-label={t('GitHub 开源仓库（新窗口打开）')}
       onClick={(e) => handleExternalAnchorClick(e, JYX3_GITHUB_REPO_URL)}
     >
       <Github aria-hidden="true" />
@@ -99,6 +104,7 @@ export function Portrait({
   large?: boolean;
   onMissing?: () => void;
 }) {
+  useLocale();
   const prefix = useGameStore((s) => s.activeMod.jyx2Meta?.assetHeadPrefix ?? 'head');
   const resolved = useResolvedAssetUrl(typeof id === 'string' && id.includes('/') ? id : undefined);
   return (
@@ -194,6 +200,7 @@ const atlases: Record<string, string[]> = {
   ],
 };
 export function ItemArt({ item }: { item: { name: string; iconId?: string | number } }) {
+  useLocale();
   const sample = useGameStore((s) => s.activeMod.meta.id === sampleId);
   const custom = typeof item.iconId === 'string' && item.iconId.includes('/');
   const url = useResolvedAssetUrl(custom ? String(item.iconId) : undefined);
@@ -269,6 +276,7 @@ const artBySchool: Record<string, number> = {
   qimen: 18,
 };
 export function SkillArt({ name, category }: { name: string; category?: string }) {
+  useLocale();
   const i = Object.hasOwn(artByName, name) ? artByName[name] : (artBySchool[category ?? ''] ?? 0);
   const n = i < 4 ? 2 : 4;
   const cell = i < 4 ? i : i - 4;
@@ -294,6 +302,7 @@ export function Meter({
   kind?: string;
   delta?: number;
 }) {
+  useLocale();
   const pct = (n: number) => Math.max(0, Math.min(100, (n * 100) / Math.max(1, total)));
   return (
     <span className={'ink-meter ' + kind} aria-hidden="true">
@@ -310,13 +319,14 @@ export function Vitals({
 }: {
   role: { hp: number; maxHp: number; mp: number; maxMp: number; tili: number };
 }) {
+  useLocale();
   return (
     <div className="ink-vitals">
       {(
         [
-          ['生命', role.hp, role.maxHp, 'hp'],
-          ['内力', role.mp, role.maxMp, 'mp'],
-          ['体力', role.tili, 100, 'tl'],
+          [t('生命'), role.hp, role.maxHp, 'hp'],
+          [t('内力'), role.mp, role.maxMp, 'mp'],
+          [t('体力'), role.tili, 100, 'tl'],
         ] as const
       ).map(([name, value, total, kind]) => (
         <div key={kind}>
@@ -330,7 +340,8 @@ export function Vitals({
     </div>
   );
 }
-export function Purse({ amount, label = '两' }: { amount: number; label?: string }) {
+export function Purse({ amount, label = t('两') }: { amount: number; label?: string }) {
+  useLocale();
   return (
     <span className="ink-purse">
       <Coins size={19} />
@@ -348,7 +359,7 @@ export function Sheet({
   keys,
   className = '',
   layer = 20,
-  seal = '江湖',
+  seal = t('江湖'),
 }: {
   id: string;
   title: string;
@@ -360,6 +371,7 @@ export function Sheet({
   layer?: number;
   seal?: string;
 }) {
+  useLocale();
   return (
     <section
       data-game-scope={id}
@@ -387,8 +399,8 @@ export function Confirm({
   children,
   cancel,
   confirm,
-  yes = '确定',
-  no = '取消',
+  yes = t('确定'),
+  no = t('取消'),
   risk = false,
 }: {
   title: string;
@@ -399,6 +411,7 @@ export function Confirm({
   no?: string;
   risk?: boolean;
 }) {
+  useLocale();
   return (
     <div
       className="ink-shade"

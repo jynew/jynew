@@ -18,6 +18,7 @@ import type {
   SkillDef,
 } from '../../schema/modSchema';
 import type { InventoryEntry, RoleInstance } from '../../schema/saveSchema';
+import { t, tMod } from '../../i18n';
 
 export interface GridCoord {
   col: number;
@@ -1032,7 +1033,7 @@ export function createBattleState(
     turnOrder,
     activeUnitIndex: 0,
     status: evaluateBattleStatus(units),
-    logs: [`【${battleDef.name}】开战！`],
+    logs: [t('【{name}】开战！', { name: tMod(battleDef.name) })],
     lastPopups: [],
   };
 
@@ -1397,18 +1398,18 @@ export function executeMove(
   hooks?: CoreHookInvoker | null
 ): ActionResult {
   if (state.status !== 'ongoing') {
-    return { state, ok: false, reason: '战斗已结束' };
+    return { state, ok: false, reason: t('战斗已结束') };
   }
   const active = getActiveUnit(state);
   if (!active || active.unitId !== unitId) {
-    return { state, ok: false, reason: '当前并非该角色回合' };
+    return { state, ok: false, reason: t('当前并非该角色回合') };
   }
   if (active.hasMoved) {
-    return { state, ok: false, reason: '本回合已移动' };
+    return { state, ok: false, reason: t('本回合已移动') };
   }
   const reachable = getReachableCells(state, unitId, mod, hooks);
   if (!reachable.some((c) => c.col === to.col && c.row === to.row)) {
-    return { state, ok: false, reason: '目标格子超出移动范围' };
+    return { state, ok: false, reason: t('目标格子超出移动范围') };
   }
 
   const path = findPath(state, unitId, { col: active.col, row: active.row }, to);
@@ -1460,14 +1461,14 @@ export function executeMove(
 
 export function revertMove(state: BattleState, unitId: string): ActionResult {
   if (state.status !== 'ongoing') {
-    return { state, ok: false, reason: '战斗已结束' };
+    return { state, ok: false, reason: t('战斗已结束') };
   }
   const active = getActiveUnit(state);
   if (!active || active.unitId !== unitId) {
-    return { state, ok: false, reason: '当前并非该角色回合' };
+    return { state, ok: false, reason: t('当前并非该角色回合') };
   }
   if (!active.hasMoved || active.hasActed || !active.turnStartPos) {
-    return { state, ok: false, reason: '当前无法撤回移动' };
+    return { state, ok: false, reason: t('当前无法撤回移动') };
   }
   const origin = active.turnStartPos;
   const units = state.units.map((u) =>
@@ -1541,7 +1542,7 @@ export function deferTurnWait(
       turnOrder: nextOrder,
       activeUnitIndex: 0,
       turnSeq: (state.turnSeq ?? 1) + 1,
-      logs: [...state.logs, `${active.role.name} 暂且观望（等待延后行动）。`].slice(-40),
+      logs: [...state.logs, t('{name} 暂且观望（等待延后行动）。', { name: tMod(active.role.name) })].slice(-40),
       lastPopups: [],
     },
   };
@@ -1700,14 +1701,14 @@ export function executeSkill(
   hooks?: CoreHookInvoker | null
 ): ActionResult {
   if (state.status !== 'ongoing') {
-    return { state, ok: false, reason: '战斗已结束' };
+    return { state, ok: false, reason: t('战斗已结束') };
   }
   const active = getActiveUnit(state);
   if (!active || active.unitId !== unitId) {
-    return { state, ok: false, reason: '当前并非该角色回合' };
+    return { state, ok: false, reason: t('当前并非该角色回合') };
   }
   if (active.hasActed && !isExtraCast) {
-    return { state, ok: false, reason: '本回合已行动' };
+    return { state, ok: false, reason: t('本回合已行动') };
   }
 
   let skillId = rawSkillId;
@@ -1721,7 +1722,7 @@ export function executeSkill(
     ) as { cancel?: boolean; reason?: string; skillId?: string; targetPos?: GridCoord } | null;
     if (pre && typeof pre === 'object') {
       if (pre.cancel) {
-        return { state, ok: false, reason: pre.reason ? String(pre.reason) : '无法施展该武功' };
+        return { state, ok: false, reason: pre.reason ? String(pre.reason) : t('无法施展该武功') };
       }
       if (typeof pre.skillId === 'string' && pre.skillId && pre.skillId !== skillId) {
         skillId = pre.skillId;
@@ -1735,27 +1736,27 @@ export function executeSkill(
 
   const skill = mod.skills.find((s) => s.id === skillId);
   if (!skill) {
-    return { state, ok: false, reason: '未找到武功配置' };
+    return { state, ok: false, reason: t('未找到武功配置') };
   }
   const learned =
     active.role.skills.find((s) => s.skillId === skillId) ??
     (swappedByHook ? { skillId, level: 10, exp: 0 } : undefined);
   if (!learned) {
-    return { state, ok: false, reason: '尚未习得该武功' };
+    return { state, ok: false, reason: t('尚未习得该武功') };
   }
   const minTili = getSkillMinTiliToUse(skill);
   const tiliCost = getSkillTiliCost(skill);
   if (!isExtraCast && !swappedByHook && active.role.mp < skill.mpCost) {
-    return { state, ok: false, reason: '内力不足' };
+    return { state, ok: false, reason: t('内力不足') };
   }
   if (!isExtraCast && active.role.tili < minTili) {
-    return { state, ok: false, reason: '体力不足' };
+    return { state, ok: false, reason: t('体力不足') };
   }
 
   if (!swappedByHook) {
     const castable = getCastableTargets(active, skill, state.grid, learned.level);
     if (!castable.some((c) => c.col === targetPos.col && c.row === targetPos.row)) {
-      return { state, ok: false, reason: '目标不在施展范围内' };
+      return { state, ok: false, reason: t('目标不在施展范围内') };
     }
   }
 
@@ -1838,7 +1839,7 @@ export function executeSkill(
   const killedUnitIds = new Set<string>();
 
   if (isExtraCast) {
-    logs.push(`${caster.role.name} 发动左右互搏，再出一招【${skill.name}】！`);
+    logs.push(t('{name} 发动左右互搏，再出一招【{name2}】！', { name: tMod(caster.role.name), name2: tMod(skill.name) }));
   }
 
   const isDrainMp = skill.damageType === 1;
@@ -1889,11 +1890,11 @@ export function executeSkill(
         id: `p_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`,
         col: target.col,
         row: target.row,
-        text: `医疗+${realHeal > 0 ? realHeal : healAmt}`,
+        text: t('医疗+{val}', { val: realHeal > 0 ? realHeal : healAmt }),
         tone: 'heal',
       });
       logs.push(
-        `${caster.role.name} 以【${skill.name}】为 ${target.role.name} 疗伤，恢复 ${realHeal} 生命！`
+        t('{name} 以【{name2}】为 {name3} 疗伤，恢复 {realHeal} 生命！', { name: tMod(caster.role.name), name2: tMod(skill.name), name3: tMod(target.role.name), realHeal })
       );
     } else if (isDrainMp) {
       if (target.team === caster.team) continue;
@@ -1905,7 +1906,7 @@ export function executeSkill(
           id: `mpd_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`,
           col: target.col,
           row: target.row,
-          text: `内力-${drained}`,
+          text: t('内力-{drained}', { drained }),
           tone: 'mp',
         });
       }
@@ -1923,14 +1924,14 @@ export function executeSkill(
             id: `mpa_${Date.now()}_${caster.unitId}_${isExtraCast ? 1 : 0}`,
             col: caster.col,
             row: caster.row,
-            text: `内力+${deltaMp}`,
+            text: t('内力+{deltaMp}', { deltaMp }),
             tone: 'mp',
           });
         }
       }
       hitUnitIds.add(target.unitId);
       logs.push(
-        `${caster.role.name} 施展【${skill.name}】，吸取 ${target.role.name} ${drained} 点内力！`
+        t('{name} 施展【{name2}】，吸取 {name3} {drained} 点内力！', { name: tMod(caster.role.name), name2: tMod(skill.name), name3: tMod(target.role.name), drained })
       );
     } else {
       if (target.team === caster.team) continue;
@@ -2011,12 +2012,12 @@ export function executeSkill(
           if (dObj.dodged) {
             damage = 0;
             dodgedOrImmune = true;
-            popupText = dObj.popupText || '闪避';
+            popupText = dObj.popupText || t('闪避');
             popupTone = dObj.popupTone || 'info';
           } else if (dObj.immune) {
             damage = 0;
             dodgedOrImmune = true;
-            popupText = dObj.popupText || '免疫';
+            popupText = dObj.popupText || t('免疫');
             popupTone = dObj.popupTone || 'info';
           } else {
             if (typeof dObj.damage === 'number' && Number.isFinite(dObj.damage)) {
@@ -2062,16 +2063,16 @@ export function executeSkill(
             id: `pp_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`,
             col: target.col,
             row: target.row,
-            text: `中毒+${poisonInflicted}`,
+            text: t('中毒+{poisonInflicted}', { poisonInflicted }),
             tone: 'poison',
           });
         }
         logs.push(
-          `${caster.role.name} 施展【${skill.name}】，对 ${target.role.name} 造成 ${damage} 点伤害！`
+          t('{name} 施展【{name2}】，对 {name3} 造成 {damage} 点伤害！', { name: tMod(caster.role.name), name2: tMod(skill.name), name3: tMod(target.role.name), damage })
         );
         hitUnitIds.add(target.unitId);
       } else {
-        logs.push(`${target.role.name} ${popupText}了 ${caster.role.name} 的【${skill.name}】！`);
+        logs.push(t('{name} {popupText}了 {name2} 的【{name3}】！', { name: tMod(target.role.name), popupText, name2: tMod(caster.role.name), name3: tMod(skill.name) }));
       }
 
       popups.push({
@@ -2088,7 +2089,7 @@ export function executeSkill(
           id: `ref_${Date.now()}_${caster.unitId}`,
           col: caster.col,
           row: caster.row,
-          text: `反弹-${reflectDamage}`,
+          text: t('反弹-{reflectDamage}', { reflectDamage }),
           tone: 'hurt',
         });
       }
@@ -2098,7 +2099,7 @@ export function executeSkill(
           id: `ls_${Date.now()}_${caster.unitId}`,
           col: caster.col,
           row: caster.row,
-          text: `吸血+${lifestealHp}`,
+          text: t('吸血+{lifestealHp}', { lifestealHp }),
           tone: 'heal',
         });
       }
@@ -2108,7 +2109,7 @@ export function executeSkill(
         target.alive = false;
         caster.expGot = (caster.expGot ?? 0) + target.role.level * 10;
         killedUnitIds.add(target.unitId);
-        logs.push(`${target.role.name} 力竭倒地！`);
+        logs.push(t('{name} 力竭倒地！', { name: tMod(target.role.name) }));
         runWithBattle(hooks, workingState, () => {
           hooks?.emitHookSync('battle.onUnitDeath', {
             state: workingState,
@@ -2164,12 +2165,12 @@ export function executeSkill(
     if (casterSkill.exp >= 100) {
       casterSkill.exp = 0;
       casterSkill.level += 1;
-      logs.push(`${caster.role.name} 的【${skill.name}】精进至第 ${casterSkill.level} 重！`);
+      logs.push(t('{name} 的【{name2}】精进至第 {level} 重！', { name: tMod(caster.role.name), name2: tMod(skill.name), level: casterSkill.level }));
     }
   }
 
   if (popups.length === 0) {
-    logs.push(`${caster.role.name} 挥出【${skill.name}】，但并未命中任何目标。`);
+    logs.push(t('{name} 挥出【{name2}】，但并未命中任何目标。', { name: tMod(caster.role.name), name2: tMod(skill.name) }));
   }
 
   const nextStatus = evaluateBattleStatus(units);
@@ -2230,20 +2231,20 @@ export function executeUsePoison(
 ): ActionResult {
   const active = getActiveUnit(state);
   if (!active || active.unitId !== unitId || active.hasActed) {
-    return { state, ok: false, reason: '当前无法用毒' };
+    return { state, ok: false, reason: t('当前无法用毒') };
   }
   if (active.role.usePoison < 20 || active.role.tili < 10) {
-    return { state, ok: false, reason: '用毒修为或体力不足' };
+    return { state, ok: false, reason: t('用毒修为或体力不足') };
   }
   const range = getActionRange(active.role.usePoison, 'use_poison', active, hooks);
   if (manhattan({ col: active.col, row: active.row }, targetPos) > range) {
-    return { state, ok: false, reason: `目标超出用毒距离（${range}格）` };
+    return { state, ok: false, reason: t('目标超出用毒距离（{range}格）', { range }) };
   }
   const units = state.units.map(cloneUnit);
   const caster = units.find((u) => u.unitId === unitId)!;
   const target = getUnitAt(units, targetPos);
   if (!target || target.team === caster.team) {
-    return { state, ok: false, reason: '请选择敌方目标' };
+    return { state, ok: false, reason: t('请选择敌方目标') };
   }
   const inflict = Math.max(0, Math.floor((caster.role.usePoison - target.role.antiPoison) / 4));
   target.role.poison = Math.min(100, target.role.poison + inflict);
@@ -2256,12 +2257,12 @@ export function executeUsePoison(
   return {
     ok: true,
     hitUnitIds: [target.unitId],
-    castVfx: { style: 'poison_mist', skillName: '施毒', from: { col: caster.col, row: caster.row }, to: targetPos, cells: [targetPos] },
+    castVfx: { style: 'poison_mist', skillName: t('施毒'), from: { col: caster.col, row: caster.row }, to: targetPos, cells: [targetPos] },
     state: {
       ...state,
       units,
-      logs: [...state.logs, `${caster.role.name} 对 ${target.role.name} 施放剧毒（+${inflict}）！`].slice(-40),
-      lastPopups: [{ id: `psn_${Date.now()}`, col: target.col, row: target.row, text: `中毒+${inflict}`, tone: 'poison' }],
+      logs: [...state.logs, t('{name} 对 {name2} 施放剧毒（+{inflict}）！', { name: tMod(caster.role.name), name2: tMod(target.role.name), inflict })].slice(-40),
+      lastPopups: [{ id: `psn_${Date.now()}`, col: target.col, row: target.row, text: t('中毒+{inflict}', { inflict }), tone: 'poison' }],
     },
   };
 }
@@ -2276,24 +2277,24 @@ export function executeHealAction(
 ): ActionResult {
   const active = getActiveUnit(state);
   if (!active || active.unitId !== unitId || active.hasActed) {
-    return { state, ok: false, reason: '当前无法医疗' };
+    return { state, ok: false, reason: t('当前无法医疗') };
   }
   if (active.role.heal < 20 || active.role.tili < 50) {
-    return { state, ok: false, reason: '医术或体力不足' };
+    return { state, ok: false, reason: t('医术或体力不足') };
   }
   const range = getActionRange(active.role.heal, 'heal', active, hooks);
   if (manhattan({ col: active.col, row: active.row }, targetPos) > range) {
-    return { state, ok: false, reason: `目标超出医疗距离（${range}格）` };
+    return { state, ok: false, reason: t('目标超出医疗距离（{range}格）', { range }) };
   }
   const units = state.units.map(cloneUnit);
   const caster = units.find((u) => u.unitId === unitId)!;
   const target = getUnitAt(units, targetPos);
   if (!target || target.team !== caster.team) {
-    return { state, ok: false, reason: '请选择我方目标' };
+    return { state, ok: false, reason: t('请选择我方目标') };
   }
 
   let realHeal = 0;
-  let popupText = '伤重难医';
+  let popupText = t('伤重难医');
   let tone: CombatPopup['tone'] = 'info';
   if (target.role.hurt <= caster.role.heal + 20) {
     const a = Math.max(1, Math.ceil(target.role.hurt / 25));
@@ -2304,7 +2305,7 @@ export function executeHealAction(
     realHeal = target.role.hp - beforeHp;
     target.role.hurt = Math.max(0, target.role.hurt - addHp);
     caster.expGot = (caster.expGot ?? 0) + 1;
-    popupText = `医疗+${realHeal}`;
+    popupText = t('医疗+{realHeal}', { realHeal });
     tone = 'heal';
   }
   caster.role.tili = Math.max(0, caster.role.tili - 4);
@@ -2314,11 +2315,11 @@ export function executeHealAction(
   }
   return {
     ok: true,
-    castVfx: { style: 'golden_heal', skillName: '医疗', from: { col: caster.col, row: caster.row }, to: targetPos, cells: [targetPos] },
+    castVfx: { style: 'golden_heal', skillName: t('医疗'), from: { col: caster.col, row: caster.row }, to: targetPos, cells: [targetPos] },
     state: {
       ...state,
       units,
-      logs: [...state.logs, `${caster.role.name} 为 ${target.role.name} 施针疗伤（+${realHeal}HP）！`].slice(-40),
+      logs: [...state.logs, t('{name} 为 {name2} 施针疗伤（+{realHeal}HP）！', { name: tMod(caster.role.name), name2: tMod(target.role.name), realHeal })].slice(-40),
       lastPopups: [{ id: `hl_${Date.now()}`, col: target.col, row: target.row, text: popupText, tone }],
     },
   };
@@ -2333,24 +2334,24 @@ export function executeDepoisonAction(
 ): ActionResult {
   const active = getActiveUnit(state);
   if (!active || active.unitId !== unitId || active.hasActed) {
-    return { state, ok: false, reason: '当前无法解毒' };
+    return { state, ok: false, reason: t('当前无法解毒') };
   }
   if (active.role.dePoison < 20 || active.role.tili < 10) {
-    return { state, ok: false, reason: '解毒修为或体力不足' };
+    return { state, ok: false, reason: t('解毒修为或体力不足') };
   }
   const range = getActionRange(active.role.dePoison, 'depoison', active, hooks);
   if (manhattan({ col: active.col, row: active.row }, targetPos) > range) {
-    return { state, ok: false, reason: `目标超出解毒距离（${range}格）` };
+    return { state, ok: false, reason: t('目标超出解毒距离（{range}格）', { range }) };
   }
   const units = state.units.map(cloneUnit);
   const caster = units.find((u) => u.unitId === unitId)!;
   const target = getUnitAt(units, targetPos);
   if (!target || target.team !== caster.team) {
-    return { state, ok: false, reason: '请选择我方目标' };
+    return { state, ok: false, reason: t('请选择我方目标') };
   }
 
   let detox = 0;
-  let popupText = '毒深难解';
+  let popupText = t('毒深难解');
   let tone: CombatPopup['tone'] = 'info';
   if (target.role.poison <= caster.role.dePoison + 20) {
     const raw =
@@ -2360,7 +2361,7 @@ export function executeDepoisonAction(
     detox = Math.max(0, Math.min(target.role.poison, raw));
     target.role.poison = Math.max(0, target.role.poison - detox);
     caster.expGot = (caster.expGot ?? 0) + 1;
-    popupText = `中毒-${detox}`;
+    popupText = t('中毒-{detox}', { detox });
     tone = 'poison';
   }
   caster.role.tili = Math.max(0, caster.role.tili - 2);
@@ -2370,11 +2371,11 @@ export function executeDepoisonAction(
   }
   return {
     ok: true,
-    castVfx: { style: 'golden_heal', skillName: '解毒', from: { col: caster.col, row: caster.row }, to: targetPos, cells: [targetPos] },
+    castVfx: { style: 'golden_heal', skillName: t('解毒'), from: { col: caster.col, row: caster.row }, to: targetPos, cells: [targetPos] },
     state: {
       ...state,
       units,
-      logs: [...state.logs, `${caster.role.name} 为 ${target.role.name} 逼出毒素（-${detox}）！`].slice(-40),
+      logs: [...state.logs, t('{name} 为 {name2} 逼出毒素（-{detox}）！', { name: tMod(caster.role.name), name2: tMod(target.role.name), detox })].slice(-40),
       lastPopups: [{ id: `detox_${Date.now()}`, col: target.col, row: target.row, text: popupText, tone }],
     },
   };
@@ -2393,14 +2394,14 @@ export function executeItemInBattle(
   const active = getActiveUnit(state);
   if (!active || active.unitId !== unitId || active.hasActed) {
     return {
-      result: { state, ok: false, reason: '当前无法使用物品' },
+      result: { state, ok: false, reason: t('当前无法使用物品') },
       inventory,
     };
   }
   const item = buildItemMap(mod).get(itemId);
   if (!item) {
     return {
-      result: { state, ok: false, reason: '物品不存在' },
+      result: { state, ok: false, reason: t('物品不存在') },
       inventory,
     };
   }
@@ -2410,7 +2411,7 @@ export function executeItemInBattle(
   const target = getUnitAt(units, targetPos);
   if (!target) {
     return {
-      result: { state, ok: false, reason: '该位置没有目标' },
+      result: { state, ok: false, reason: t('该位置没有目标') },
       inventory,
     };
   }
@@ -2455,7 +2456,7 @@ export function executeItemInBattle(
         id: `item_${Date.now()}_hp`,
         col: target.col,
         row: target.row,
-        text: `生命+${hpDelta}`,
+        text: t('生命+{hpDelta}', { hpDelta }),
         tone: 'heal',
       });
     }
@@ -2464,7 +2465,7 @@ export function executeItemInBattle(
         id: `item_${Date.now()}_mp`,
         col: target.col,
         row: target.row,
-        text: `内力+${mpDelta}`,
+        text: t('内力+{mpDelta}', { mpDelta }),
         tone: 'mp',
       });
     }
@@ -2473,16 +2474,16 @@ export function executeItemInBattle(
         id: `item_${Date.now()}_tili`,
         col: target.col,
         row: target.row,
-        text: `体力+${tiliDelta}`,
+        text: t('体力+{tiliDelta}', { tiliDelta }),
         tone: 'hurt',
       });
     }
-    logs.push(`${caster.role.name} 使用了【${item.name}】`);
+    logs.push(t('{name} 使用了【{name2}】', { name: tMod(caster.role.name), name2: tMod(item.name) }));
   } else if (item.type === 'hidden_weapon' && target.team !== caster.team) {
     const anqiRange = getActionRange(caster.role.anqi, 'anqi', caster, hooks);
     if (manhattan({ col: caster.col, row: caster.row }, targetPos) > anqiRange) {
       return {
-        result: { state, ok: false, reason: `目标超出暗器射程（${anqiRange}格）` },
+        result: { state, ok: false, reason: t('目标超出暗器射程（{anqiRange}格）', { anqiRange }) },
         inventory,
       };
     }
@@ -2520,14 +2521,14 @@ export function executeItemInBattle(
         id: `item_${Date.now()}_psn`,
         col: target.col,
         row: target.row,
-        text: `中毒+${poisonAdd}`,
+        text: t('中毒+{poisonAdd}', { poisonAdd }),
         tone: 'poison',
       });
     }
-    logs.push(`${caster.role.name} 掷出暗器【${item.name}】，击中 ${target.role.name} 造成 ${dmg} 伤害！`);
+    logs.push(t('{name} 掷出暗器【{name2}】，击中 {name3} 造成 {dmg} 伤害！', { name: tMod(caster.role.name), name2: tMod(item.name), name3: tMod(target.role.name), dmg }));
   } else {
     return {
-      result: { state, ok: false, reason: '该物品不可用于此目标' },
+      result: { state, ok: false, reason: t('该物品不可用于此目标') },
       inventory,
     };
   }
@@ -2537,7 +2538,7 @@ export function executeItemInBattle(
     const removed = removeInventoryItem(inventory, itemId, 1);
     if (!removed.ok) {
       return {
-        result: { state, ok: false, reason: '物品数量不足' },
+        result: { state, ok: false, reason: t('物品数量不足') },
         inventory,
       };
     }
@@ -2583,14 +2584,14 @@ export function executeRest(
   hooks?: CoreHookInvoker | null
 ): ActionResult {
   if (state.status !== 'ongoing') {
-    return { state, ok: false, reason: '战斗已结束' };
+    return { state, ok: false, reason: t('战斗已结束') };
   }
   const active = getActiveUnit(state);
   if (!active || active.unitId !== unitId) {
-    return { state, ok: false, reason: '当前并非该角色回合' };
+    return { state, ok: false, reason: t('当前并非该角色回合') };
   }
   if (active.hasActed) {
-    return { state, ok: false, reason: '本回合已行动' };
+    return { state, ok: false, reason: t('本回合已行动') };
   }
 
   const defaultRest = (): ActionResult => {
@@ -2625,12 +2626,12 @@ export function executeRest(
       const parts: string[] = [];
       if (hpGain > 0) parts.push(`+${hpGain}HP`);
       if (mpGain > 0) parts.push(`+${mpGain}MP`);
-      if (tiliGain > 0) parts.push(`+${tiliGain}体力`);
+      if (tiliGain > 0) parts.push(t('+{tiliGain}体力', { tiliGain }));
       popups.push({
         id: `rest_${Date.now()}`,
         col: unit.col,
         row: unit.row,
-        text: `调息 ${parts.join(' ')}`,
+        text: t('调息 {val}', { val: parts.join(' ') }),
         tone: 'heal',
       });
     } else {
@@ -2638,7 +2639,7 @@ export function executeRest(
         id: `rest_${Date.now()}`,
         col: unit.col,
         row: unit.row,
-        text: tiliGain > 0 ? `体力+${tiliGain}` : '休息',
+        text: tiliGain > 0 ? t('体力+{tiliGain}', { tiliGain }) : t('休息'),
         tone: 'info',
       });
     }
@@ -2648,7 +2649,7 @@ export function executeRest(
       state: {
         ...state,
         units,
-        logs: [...state.logs, `${unit.role.name} 原地休息，略作调息。`].slice(-40),
+        logs: [...state.logs, t('{name} 原地休息，略作调息。', { name: tMod(unit.role.name) })].slice(-40),
         lastPopups: popups,
       },
     };
@@ -2728,7 +2729,7 @@ export function applyStartOfTurnPoisonHurt(
         text: `-${hurtEffectRst}`,
         tone: 'hurt',
       });
-      logs.push(`${target.role.name} 内伤发作，损失 ${hurtEffectRst} 点生命！`);
+      logs.push(t('{name} 内伤发作，损失 {hurtEffectRst} 点生命！', { name: tMod(target.role.name), hurtEffectRst }));
     }
     if (poisonEffectRst > 0) {
       popups.push({
@@ -2738,7 +2739,7 @@ export function applyStartOfTurnPoisonHurt(
         text: `-${poisonEffectRst}`,
         tone: 'poison',
       });
-      logs.push(`${target.role.name} 剧毒攻心，损失 ${poisonEffectRst} 点生命！`);
+      logs.push(t('{name} 剧毒攻心，损失 {poisonEffectRst} 点生命！', { name: tMod(target.role.name), poisonEffectRst }));
     }
 
     const triggered = hurtEffectRst > 0 || poisonEffectRst > 0;
@@ -2845,7 +2846,7 @@ export function retreatBattle(state: BattleState): BattleState {
   return {
     ...state,
     status: 'retreated',
-    logs: [...state.logs, '全队撤离了战场！'].slice(-40),
+    logs: [...state.logs, t('全队撤离了战场！')].slice(-40),
   };
 }
 
@@ -2967,7 +2968,7 @@ export function advanceTurn(
       id: `ext_${Date.now()}_${cand.unitId}`,
       col: cand.col,
       row: cand.row,
-      text: '额外回合',
+      text: t('额外回合'),
       tone: 'info',
     });
     return {
@@ -3022,7 +3023,7 @@ export function advanceTurn(
       }
     }
     nextOrder = buildTurnOrder(units, mod, nextRound, hooks);
-    logs.push(`—— 第 ${nextRound} 回合 ——`);
+    logs.push(t('—— 第 {nextRound} 回合 ——', { nextRound }));
   } else {
     if (!nextFront.isWaiting) {
       nextFront.hasMoved = false;
@@ -3269,7 +3270,7 @@ export function applyBattleVictoryRewards(
     const nextParty = party.map((member) => {
       const totalExp = battleDef.rewardExp + (unitExpBonus?.[member.characterId] ?? 0);
       const res = applyExpAndLevelUp(member, totalExp, mod, nextInventory, hooks);
-      logs.push(`${member.name} 获得经验 +${totalExp}`);
+      logs.push(t('{name} 获得经验 +{totalExp}', { name: tMod(member.name), totalExp }));
       logs.push(...res.logs);
       for (const ci of res.craftedItems) {
         if (ci.costItemId && ci.costCount) {
@@ -3279,7 +3280,7 @@ export function applyBattleVictoryRewards(
         }
         nextInventory = addInventoryItem(nextInventory, ci.itemId, ci.count);
         const craftedDef = mod.items.find((i) => i.id === ci.itemId);
-        logs.push(`${member.name} 炼制出【${craftedDef?.name ?? ci.itemId}】 × ${ci.count}`);
+        logs.push(t('{name} 炼制出【{itemId}】 × {count}', { name: tMod(member.name), itemId: craftedDef?.name ? tMod(craftedDef.name) : ci.itemId, count: ci.count }));
       }
       return res.role;
     });
@@ -3287,10 +3288,10 @@ export function applyBattleVictoryRewards(
     for (const drop of battleDef.rewardItems) {
       nextInventory = addInventoryItem(nextInventory, drop.itemId, drop.count);
       const item = mod.items.find((i) => i.id === drop.itemId);
-      logs.push(`获得战利品：【${item?.name ?? drop.itemId}】 × ${drop.count}`);
+      logs.push(t('获得战利品：【{itemId}】 × {count}', { itemId: item?.name ? tMod(item.name) : drop.itemId, count: drop.count }));
     }
     if (battleDef.rewardSilver > 0) {
-      logs.push(`获得银两：${battleDef.rewardSilver} 两`);
+      logs.push(t('获得银两：{rewardSilver} 两', { rewardSilver: battleDef.rewardSilver }));
     }
 
     return {

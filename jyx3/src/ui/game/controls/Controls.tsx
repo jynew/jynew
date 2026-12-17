@@ -5,6 +5,8 @@ import { neutral, stick, type Command, type Point } from '../../../core/navigati
 import { attachKeyboard } from './navigation';
 import { useControls } from './controlStore';
 import { startControls } from './runtime';
+import { t } from '../../../core/i18n';
+import { useLocale } from '../../common/useI18n';
 
 const padName: Partial<Record<Command, string>> = {
   accept: 'A',
@@ -18,16 +20,17 @@ const padName: Partial<Record<Command, string>> = {
   center: 'R3',
 };
 export function KeyHint({ keyName, action }: { keyName: string; action?: Command }) {
+  useLocale();
   const device = useControls((s) => s.device);
   const swap = useControls((s) => s.prefs.swapAB);
   if (device === 'touch') return null;
   const binding = action === 'accept' && swap ? 'back' : action === 'back' && swap ? 'accept' : action;
-  const label = device === 'gamepad' ? binding && padName[binding] : keyName;
+  const label = device === 'gamepad' ? binding && (padName[binding] ? t(padName[binding]!) : undefined) : keyName;
   return label ? <kbd className="ink-key">{label}</kbd> : null;
 }
 export function Back({
   onClick,
-  label = '返回',
+  label = t('返回'),
   keys,
   primary = false,
 }: {
@@ -36,6 +39,7 @@ export function Back({
   keys?: string;
   primary?: boolean;
 }) {
+  useLocale();
   return (
     <button
       className="ink-back"
@@ -58,6 +62,7 @@ const layouts = [
   'abcdefghijklmnopqrstuvwxyz0123456789-_/.:',
 ];
 function PadKeyboard({ field, close }: { field: Input; close: () => void }) {
+  useLocale();
   const [value, setValue] = useState(field.value);
   const [page, setPage] = useState(0);
   const append = (ch: string) =>
@@ -76,21 +81,21 @@ function PadKeyboard({ field, close }: { field: Input; close: () => void }) {
       className="ink-shade"
       role="dialog"
       aria-modal="true"
-      aria-label="手柄输入"
+      aria-label={t('手柄输入')}
     >
       <section className="ink-paper ink-dialog ink-letters">
         <div className="ink-row">
-          <b>{field.placeholder || '输入文字'}</b>
-          <Back onClick={close} label="取消" />
+          <b>{field.placeholder || t('输入文字')}</b>
+          <Back onClick={close} label={t('取消')} />
         </div>
         <output>{value || '　'}</output>
         <div className="ink-row">
           <button className="ink-btn" data-command="prev" onClick={() => setPage((page + 2) % 3)}>
-            LB　上一页
+            {t('LB 上一页')}
           </button>
-          {['姓名', '大写', '小写'][page]}
+          {[t('姓名'), t('大写'), t('小写')][page]}
           <button className="ink-btn" data-command="next" onClick={() => setPage((page + 1) % 3)}>
-            下一页　RB
+            {t('下一页 RB')}
           </button>
         </div>
         <div className="ink-char-grid" data-scroll="">
@@ -112,17 +117,17 @@ function PadKeyboard({ field, close }: { field: Input; close: () => void }) {
             onClick={() => setValue((v) => Array.from(v).slice(0, -1).join(''))}
           >
             <Delete size={17} />
-            退格 X
+            {t('退格 X')}
           </button>
           <button className="ink-btn" onClick={() => setValue('')}>
-            清空
+            {t('清空')}
           </button>
           <button className="ink-btn" onClick={() => append(' ')}>
-            空格
+            {t('空格')}
           </button>
           <button className="ink-primary" data-command="start info" onClick={done}>
             <Check size={17} />
-            完成 Y
+            {t('完成 Y')}
           </button>
         </footer>
       </section>
@@ -131,6 +136,7 @@ function PadKeyboard({ field, close }: { field: Input; close: () => void }) {
 }
 
 export function GameControls() {
+  useLocale();
   const [field, setField] = useState<Input | null>(null);
   useLayoutEffect(() => {
     const resetViewport = bindGameViewport();
@@ -147,6 +153,7 @@ export function GameControls() {
 
 /** Pointer capture isolates each thumb from camera gestures, even when it leaves the ring. */
 export function Thumbstick({ move }: { move: (v: Point) => void }) {
+  useLocale();
   const scale = useControls((s) => s.prefs.stickSize);
   const pointer = useRef<number | null>(null);
   const knob = useRef<HTMLSpanElement>(null);
@@ -192,7 +199,7 @@ export function Thumbstick({ move }: { move: (v: Point) => void }) {
   return (
     <div
       className="ink-stick"
-      aria-label="移动摇杆"
+      aria-label={t('移动摇杆')}
       role="group"
       style={{ width: 'calc(clamp(102px, 29vmin, 164px) * ' + scale / 100 + ')' }}
       onPointerDown={(e) => {

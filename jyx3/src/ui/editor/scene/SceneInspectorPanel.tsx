@@ -37,6 +37,8 @@ import {
   radToDeg,
   Vec3Fields,
 } from './EditorFieldWidgets';
+import { t as tr } from '../../../core/i18n';
+import { useLocale } from '../../common/useI18n';
 interface SceneInspectorPanelProps {
   mod: ModPackage;
   scene: SceneDef;
@@ -97,6 +99,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
   onOpenTerrainPanel,
   onOpenBattlefieldEditor,
 }) => {
+  useLocale();
   const [uniformPropScale, setUniformPropScale] = useState(false);
   const [customNudge, setCustomNudge] = useState({ x: 0, y: 0, z: 0 });
 
@@ -136,7 +139,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
   const describeTarget = (t: SelectedEditorTarget): { tag: string; label: string } => {
     if (t.kind === 'prop') {
       const p = scene.props.find((x) => x.id === t.id);
-      return { tag: '摆件', label: p?.name ?? t.id };
+      return { tag: tr('摆件'), label: p?.name ?? t.id };
     }
     if (t.kind === 'npc') {
       const n = scene.npcs.find((x) => x.id === t.id);
@@ -145,21 +148,21 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
     }
     if (t.kind === 'chest') {
       const c = scene.chests.find((x) => x.id === t.id);
-      return { tag: '宝箱', label: c?.name ?? t.id };
+      return { tag: tr('宝箱'), label: c?.name ?? t.id };
     }
     if (t.kind === 'portal') {
       const p = scene.portals.find((x) => x.id === t.id);
-      return { tag: '传送', label: p?.label ?? t.id };
+      return { tag: tr('传送'), label: p?.label ?? t.id };
     }
     if (t.kind === 'trigger') {
-      const tr = scene.triggers.find((x) => x.id === t.id);
-      return { tag: '触发', label: tr?.name ?? t.id };
+      const trig = scene.triggers.find((x) => x.id === t.id);
+      return { tag: tr('触发'), label: trig?.name ?? t.id };
     }
     if (t.kind === 'spawn') {
-      return { tag: '出生点', label: '玩家出生点' };
+      return { tag: tr('出生点'), label: tr('玩家出生点') };
     }
     const seg = t.id.split('/').pop() || t.id;
-    return { tag: '实景', label: seg };
+    return { tag: tr('实景'), label: seg };
   };
 
   const terrainHeightCount = Object.keys(scene.terrainEdits?.heightDeltas ?? {}).length;
@@ -177,7 +180,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
           {isMultiSelected ? (
             <>
               <BoxSelect className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-              <span className="truncate text-sky-200">已多选 {selectedTargets.length} 个对象</span>
+              <span className="truncate text-sky-200">{tr('已多选')} {selectedTargets.length} {tr('个对象')}</span>
             </>
           ) : selectedTarget ? (
             <>
@@ -192,7 +195,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
           ) : (
             <>
               <Globe className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-              <span className="truncate text-amber-200">场景设置 · {scene.name}</span>
+              <span className="truncate text-amber-200">{tr('场景设置 ·')} {scene.name}</span>
             </>
           )}
         </div>
@@ -201,7 +204,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
           <button
             type="button"
             onClick={onToggleLock}
-            title={locked ? '已锁定检视器（点击解锁以跟随选中项）' : '锁定检视器（Unity Inspector Lock）'}
+            title={locked ? tr('已锁定检视器（点击解锁以跟随选中项）') : tr('锁定检视器（Unity Inspector Lock）')}
             className={`rounded border p-1 transition ${
               locked
                 ? 'border-amber-400 bg-amber-500/20 text-amber-300'
@@ -216,7 +219,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                 <button
                   type="button"
                   onClick={onSnapToGround}
-                  title="贴合地面"
+                  title={tr('贴合地面')}
                   className="rounded border border-stone-700 bg-stone-950 p-1 text-stone-300 hover:border-amber-500"
                 >
                   <ArrowDownToLine className="h-3 w-3" />
@@ -225,7 +228,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
               <button
                 type="button"
                 onClick={onFocusSelection}
-                title="聚焦 (F)"
+                title={tr('聚焦 (F)')}
                 className="rounded border border-stone-700 bg-stone-950 p-1 text-stone-300 hover:border-amber-500"
               >
                 <Crosshair className="h-3 w-3" />
@@ -235,7 +238,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                   <button
                     type="button"
                     onClick={onDuplicateSelected}
-                    title="复制 (Ctrl+D)"
+                    title={tr('复制 (Ctrl+D)')}
                     className="rounded border border-stone-700 bg-stone-950 p-1 text-stone-300 hover:border-amber-500"
                   >
                     <Copy className="h-3 w-3" />
@@ -243,7 +246,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                   <button
                     type="button"
                     onClick={onDeleteSelected}
-                    title={selectedTarget.kind === 'sceneNode' ? '隐藏该实景物体' : '删除实体 (Del)'}
+                    title={selectedTarget.kind === 'sceneNode' ? tr('隐藏该实景物体') : tr('删除实体 (Del)')}
                     className="rounded border border-rose-800/70 bg-rose-950/60 p-1 text-rose-300 hover:bg-rose-900"
                   >
                     <Trash2 className="h-3 w-3" />
@@ -260,13 +263,13 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
         {isMultiSelected ? (
           <>
             <div className="flex items-center justify-between rounded-lg border border-sky-700/40 bg-sky-950/30 px-2.5 py-2 text-[11px] text-sky-200">
-              <span>可在 3D 视口拖拽群体坐标轴同步移动 / 旋转 / 缩放</span>
+              <span>{tr('可在 3D 视口拖拽群体坐标轴同步移动 / 旋转 / 缩放')}</span>
               <button
                 type="button"
                 onClick={onClearSelection}
                 className="shrink-0 rounded border border-stone-700 bg-stone-950 px-2 py-0.5 text-[10px] text-stone-300 hover:border-amber-500"
               >
-                清空
+                {tr('清空')}
               </button>
             </div>
 
@@ -276,14 +279,14 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                 onClick={onSnapToGround}
                 className="flex items-center justify-center gap-1 rounded-lg border border-stone-700 bg-stone-950 py-1.5 text-stone-200 hover:border-amber-500"
               >
-                <ArrowDownToLine className="h-3.5 w-3.5" /> 批量贴地
+                <ArrowDownToLine className="h-3.5 w-3.5" /> {tr('批量贴地')}
               </button>
               <button
                 type="button"
                 onClick={onFocusSelection}
                 className="flex items-center justify-center gap-1 rounded-lg border border-stone-700 bg-stone-950 py-1.5 text-stone-200 hover:border-amber-500"
               >
-                <Crosshair className="h-3.5 w-3.5" /> 聚焦群体 (F)
+                <Crosshair className="h-3.5 w-3.5" /> {tr('聚焦群体 (F)')}
               </button>
               {selectedTargets.some((t) => t.kind !== 'spawn') && (
                 <>
@@ -292,20 +295,20 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                     onClick={onDuplicateSelected}
                     className="flex items-center justify-center gap-1 rounded-lg border border-amber-600/50 bg-amber-950/40 py-1.5 text-amber-200 hover:bg-amber-900/50"
                   >
-                    <Copy className="h-3.5 w-3.5" /> 批量复制
+                    <Copy className="h-3.5 w-3.5" /> {tr('批量复制')}
                   </button>
                   <button
                     type="button"
                     onClick={onDeleteSelected}
                     className="flex items-center justify-center gap-1 rounded-lg bg-rose-950/70 py-1.5 text-rose-200 hover:bg-rose-900"
                   >
-                    <Trash2 className="h-3.5 w-3.5" /> 删除 / 隐藏
+                    <Trash2 className="h-3.5 w-3.5" /> {tr('删除 / 隐藏')}
                   </button>
                 </>
               )}
             </div>
 
-            <ComponentSection title="群体世界坐标位移 (Batch Transform)" accent="amber">
+            <ComponentSection title={tr('群体世界坐标位移 (Batch Transform)')} accent="amber">
               <div className="grid grid-cols-3 gap-1 text-[11px]">
                 {(
                   [
@@ -328,7 +331,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                 ))}
               </div>
               <Vec3Fields
-                label="自定义位移 ΔX / ΔY / ΔZ"
+                label={tr('自定义位移 ΔX / ΔY / ΔZ')}
                 val={customNudge}
                 step={0.5}
                 onChange={setCustomNudge}
@@ -338,11 +341,11 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                 onClick={() => onNudgeSelected(customNudge)}
                 className="w-full rounded-lg border border-amber-500/50 bg-amber-500/20 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/30"
               >
-                应用位移 ({customNudge.x}, {customNudge.y}, {customNudge.z})
+                {tr('应用位移 (')}{customNudge.x}, {customNudge.y}, {customNudge.z})
               </button>
             </ComponentSection>
 
-            <ComponentSection title={`选中对象清单 (${selectedTargets.length})`}>
+            <ComponentSection title={tr('选中对象清单 ({selectedTargetsCount})', { selectedTargetsCount: selectedTargets.length })}>
               <div className="max-h-60 space-y-1 overflow-y-auto">
                 {selectedTargets.map((t) => {
                   const key = editorTargetKey(t);
@@ -365,7 +368,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                       </button>
                       <button
                         type="button"
-                        title="移出多选"
+                        title={tr('移出多选')}
                         onClick={() => onToggleSelectedTarget(t)}
                         className="rounded p-0.5 text-stone-500 hover:bg-stone-700 hover:text-stone-100"
                       >
@@ -400,7 +403,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                         })
                       }
                       className="rounded border border-stone-700 bg-stone-950 p-0.5 text-stone-400 hover:text-amber-200"
-                      title="重置旋转与缩放"
+                      title={tr('重置旋转与缩放')}
                     >
                       <RotateCcw className="h-3 w-3" />
                     </button>
@@ -419,7 +422,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                     }
                   />
                   <Vec3Fields
-                    label="Rotation (度)"
+                    label={tr('Rotation (度)')}
                     val={{
                       x: radToDeg(selectedProp.rotation.x),
                       y: radToDeg(selectedProp.rotation.y),
@@ -453,22 +456,22 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                               ? 'border-amber-500/60 bg-amber-500/20 text-amber-200'
                               : 'border-stone-700 bg-stone-950 text-stone-400'
                           }`}
-                          title="锁定等比缩放"
+                          title={tr('锁定等比缩放')}
                         >
                           {uniformPropScale ? (
                             <Lock className="h-2.5 w-2.5" />
                           ) : (
                             <Unlock className="h-2.5 w-2.5" />
                           )}
-                          等比
+                          {tr('等比')}
                         </button>
                         <button
                           type="button"
                           onClick={onNormalizeSelectedPropScale}
                           className="rounded border border-sky-700/50 bg-sky-950/50 px-1.5 py-0.5 text-[10px] text-sky-200 hover:bg-sky-900/50"
-                          title="按外包围盒自动缩放到约 2m 标准尺寸"
+                          title={tr('按外包围盒自动缩放到约 2m 标准尺寸')}
                         >
-                          适配2m
+                          {tr('适配2m')}
                         </button>
                       </div>
                     </div>
@@ -490,8 +493,8 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                   </div>
                 </ComponentSection>
 
-                <ComponentSection title="Mesh & Material (摆件模型)" icon={<Layers className="h-3.5 w-3.5 text-sky-400" />}>
-                  <Field label="名称">
+                <ComponentSection title={tr('Mesh & Material (摆件模型)')} icon={<Layers className="h-3.5 w-3.5 text-sky-400" />}>
+                  <Field label={tr('名称')}>
                     <input
                       value={selectedProp.name}
                       onChange={(e) =>
@@ -506,10 +509,10 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                     />
                   </Field>
                   <ModelSelectorField
-                    label="3D 素材模型 (内置#node / 本地导入 / URL)"
+                    label={tr('3D 素材模型 (内置#node / 本地导入 / URL)')}
                     value={selectedProp.gltfUrl ?? ''}
                     category="prop"
-                    placeholder="/assets/... 或 assets/models/...glb"
+                    placeholder={tr('/assets/... 或 assets/models/...glb')}
                     onChange={(url) =>
                       onMutateMod((d) => {
                         const p = d.scenes
@@ -519,7 +522,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                       })
                     }
                   />
-                  <Field label="染色 Tint（可选）">
+                  <Field label={tr('染色 Tint（可选）')}>
                     <div className="flex items-center gap-2">
                       <input
                         type="color"
@@ -536,7 +539,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                       />
                       <input
                         value={selectedProp.colorTint ?? ''}
-                        placeholder="无"
+                        placeholder={tr('无')}
                         onChange={(e) =>
                           onMutateMod((d) => {
                             const p = d.scenes
@@ -560,7 +563,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                           }
                           className="text-stone-400 hover:text-white"
                         >
-                          清除
+                          {tr('清除')}
                         </button>
                       )}
                     </div>
@@ -574,19 +577,19 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
               <>
                 {(selectedNpc.embeddedInScene || selectedNpc.targetNodePaths?.length) && (
                   <div className="space-y-1.5 rounded-lg border border-sky-700/40 bg-sky-950/30 p-2 text-[11px] text-sky-200">
-                    <div>当前 NPC 关联实景 GLB 内置网格，移动或缩放将同步作用于场景模型。</div>
+                    <div>{tr('当前 NPC 关联实景 GLB 内置网格，移动或缩放将同步作用于场景模型。')}</div>
                     <button
                       type="button"
                       onClick={() => onDetachBakedEntity('npc', selectedNpc.id)}
                       className="flex w-full items-center justify-center gap-1 rounded border border-sky-500/40 bg-sky-500/15 py-1 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25"
                     >
-                      <Unlink className="h-3 w-3" /> 脱离烘焙网格（转为可替换独立实体）
+                      <Unlink className="h-3 w-3" /> {tr('脱离烘焙网格（转为可替换独立实体）')}
                     </button>
                   </div>
                 )}
 
                 <ComponentSection
-                  title="NPC Identity (角色身份)"
+                  title={tr('NPC Identity (角色身份)')}
                   icon={<User className="h-3.5 w-3.5 text-sky-400" />}
                   accent="sky"
                 >
@@ -618,7 +621,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                     </div>
                   )}
 
-                  <Field label="绑定角色">
+                  <Field label={tr('绑定角色')}>
                     <select
                       value={selectedNpc.characterId}
                       onChange={(e) =>
@@ -639,10 +642,10 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                     </select>
                   </Field>
                   <div className="grid grid-cols-2 gap-2">
-                    <Field label="覆盖显示名">
+                    <Field label={tr('覆盖显示名')}>
                       <input
                         value={selectedNpc.displayName ?? ''}
-                        placeholder="默认角色名"
+                        placeholder={tr('默认角色名')}
                         onChange={(e) =>
                           onMutateMod((d) => {
                             const n = d.scenes
@@ -654,7 +657,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                         className="inp"
                       />
                     </Field>
-                    <Field label="实体外观类型">
+                    <Field label={tr('实体外观类型')}>
                       <select
                         value={selectedNpc.entityKind ?? 'npc'}
                         onChange={(e) =>
@@ -667,18 +670,18 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                         }
                         className="inp"
                       >
-                        <option value="npc">江湖人物 (npc)</option>
-                        <option value="bed">客栈床榻 (bed)</option>
-                        <option value="object">碑石器物 (object)</option>
+                        <option value="npc">{tr('江湖人物 (npc)')}</option>
+                        <option value="bed">{tr('客栈床榻 (bed)')}</option>
+                        <option value="object">{tr('碑石器物 (object)')}</option>
                       </select>
                     </Field>
                   </div>
                   <ModelSelectorField
-                    label="NPC 模型覆盖 (gltfUrl，可选)"
+                    label={tr('NPC 模型覆盖 (gltfUrl，可选)')}
                     value={selectedNpc.gltfUrl ?? ''}
                     category="character"
                     builtinKind="character"
-                    placeholder="留空则使用角色库模型或场景内置网格"
+                    placeholder={tr('留空则使用角色库模型或场景内置网格')}
                     onChange={(url) =>
                       onMutateMod((d) => {
                         const n = d.scenes
@@ -702,7 +705,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                       }
                       className="accent-amber-400"
                     />
-                    默认隐藏（需剧情脚本开启显示）
+                    {tr('默认隐藏（需剧情脚本开启显示）')}
                   </label>
                 </ComponentSection>
 
@@ -744,7 +747,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                     }
                   />
                   <div className="grid grid-cols-2 gap-2">
-                    <Field label={`朝向 (${radToDeg(selectedNpc.rotY)}°)`}>
+                    <Field label={tr('朝向 ({val}°)', { val: radToDeg(selectedNpc.rotY) })}>
                       <input
                         type="range"
                         min={-180}
@@ -766,7 +769,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                         className="w-full accent-amber-400"
                       />
                     </Field>
-                    <Field label="交互半径 (m)">
+                    <Field label={tr('交互半径 (m)')}>
                       <input
                         type="number"
                         step="0.2"
@@ -793,14 +796,14 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                 </ComponentSection>
 
                 <ComponentSection
-                  title="Interaction Scripts (交互事件)"
+                  title={tr('Interaction Scripts (交互事件)')}
                   icon={<Sparkles className="h-3.5 w-3.5 text-amber-300" />}
                 >
-                  <Field label="交互触发脚本 (eventId)">
+                  <Field label={tr('交互触发脚本 (eventId)')}>
                     <div className="space-y-1.5">
                       <EventSelect
                         value={selectedNpc.eventId ?? ''}
-                        emptyLabel="（默认简介对话）"
+                        emptyLabel={tr('（默认简介对话）')}
                         events={mod.events}
                         luaKeys={luaScriptKeys}
                         onChange={(val) =>
@@ -817,14 +820,14 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                         onClick={() => onCreateQuickLuaScriptForNpc(selectedNpc.id)}
                         className="flex w-full items-center justify-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 py-1 text-[11px] text-amber-200 hover:bg-amber-500/25"
                       >
-                        <Sparkles className="h-3 w-3" /> 一键新建并绑定脚本
+                        <Sparkles className="h-3 w-3" /> {tr('一键新建并绑定脚本')}
                       </button>
                     </div>
                   </Field>
-                  <Field label="使用物品触发事件 (useItemEventId)">
+                  <Field label={tr('使用物品触发事件 (useItemEventId)')}>
                     <EventSelect
                       value={selectedNpc.useItemEventId ?? ''}
-                      emptyLabel="（无）"
+                      emptyLabel={tr('（无）')}
                       events={mod.events}
                       luaKeys={luaScriptKeys}
                       onChange={(val) =>
@@ -837,10 +840,10 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                       }
                     />
                   </Field>
-                  <Field label="靠近自动触发事件 (enterEventId)">
+                  <Field label={tr('靠近自动触发事件 (enterEventId)')}>
                     <EventSelect
                       value={selectedNpc.enterEventId ?? ''}
-                      emptyLabel="（无）"
+                      emptyLabel={tr('（无）')}
                       events={mod.events}
                       luaKeys={luaScriptKeys}
                       onChange={(val) =>
@@ -862,13 +865,13 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
               <>
                 {(selectedChest.embeddedInScene || selectedChest.targetNodePaths?.length) && (
                   <div className="space-y-1.5 rounded-lg border border-amber-700/40 bg-amber-950/30 p-2 text-[11px] text-amber-200">
-                    <div>当前宝箱关联实景 GLB 内置网格，移动/旋转/缩放将同步作用于场景模型。</div>
+                    <div>{tr('当前宝箱关联实景 GLB 内置网格，移动/旋转/缩放将同步作用于场景模型。')}</div>
                     <button
                       type="button"
                       onClick={() => onDetachBakedEntity('chest', selectedChest.id)}
                       className="flex w-full items-center justify-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25"
                     >
-                      <Unlink className="h-3 w-3" /> 脱离烘焙网格（转为独立宝箱模型）
+                      <Unlink className="h-3 w-3" /> {tr('脱离烘焙网格（转为独立宝箱模型）')}
                     </button>
                   </div>
                 )}
@@ -910,7 +913,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                       })
                     }
                   />
-                  <Field label={`朝向 (${radToDeg(selectedChest.rotY)}°)`}>
+                  <Field label={tr('朝向 ({val}°)', { val: radToDeg(selectedChest.rotY) })}>
                     <input
                       type="range"
                       min={-180}
@@ -935,11 +938,11 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                 </ComponentSection>
 
                 <ComponentSection
-                  title="Chest & Loot (宝箱与奖励)"
+                  title={tr('Chest & Loot (宝箱与奖励)')}
                   icon={<Package className="h-3.5 w-3.5 text-amber-400" />}
                   accent="amber"
                 >
-                  <Field label="宝箱名称">
+                  <Field label={tr('宝箱名称')}>
                     <input
                       value={selectedChest.name}
                       onChange={(e) =>
@@ -954,10 +957,10 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                     />
                   </Field>
                   <ModelSelectorField
-                    label="自定义宝箱模型 (gltfUrl，可选)"
+                    label={tr('自定义宝箱模型 (gltfUrl，可选)')}
                     value={selectedChest.gltfUrl ?? ''}
                     category="chest"
-                    placeholder="留空使用默认宝箱/内置网格"
+                    placeholder={tr('留空使用默认宝箱/内置网格')}
                     onChange={(url) =>
                       onMutateMod((d) => {
                         const c = d.scenes
@@ -967,7 +970,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                       })
                     }
                   />
-                  <Field label="内含银两">
+                  <Field label={tr('内含银两')}>
                     <input
                       type="number"
                       min={0}
@@ -987,7 +990,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                   <div className="space-y-1.5 rounded-lg border border-stone-800 bg-stone-900/70 p-2">
                     <div className="flex items-center justify-between">
                       <span className="font-semibold text-amber-200">
-                        内含物品 ({selectedChest.items.length})
+                        {tr('内含物品 (')}{selectedChest.items.length})
                       </span>
                       <button
                         type="button"
@@ -1003,11 +1006,11 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                         }
                         className="rounded bg-amber-500/20 px-2 py-0.5 text-[10px] text-amber-300 hover:bg-amber-500/30"
                       >
-                        + 添加物品
+                        {tr('+ 添加物品')}
                       </button>
                     </div>
                     {selectedChest.items.length === 0 ? (
-                      <div className="text-[10px] text-stone-500">暂无物品</div>
+                      <div className="text-[10px] text-stone-500">{tr('暂无物品')}</div>
                     ) : (
                       selectedChest.items.map((entry, idx) => (
                         <div key={`${entry.itemId}_${idx}`} className="flex items-center gap-1">
@@ -1065,7 +1068,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
-                    <Field label="开启后表现">
+                    <Field label={tr('开启后表现')}>
                       <select
                         value={selectedChest.displayType ?? 'setOpened'}
                         onChange={(e) =>
@@ -1078,14 +1081,14 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                         }
                         className="inp"
                       >
-                        <option value="setOpened">保持开盖</option>
-                        <option value="hide">开启后消失</option>
+                        <option value="setOpened">{tr('保持开盖')}</option>
+                        <option value="hide">{tr('开启后消失')}</option>
                       </select>
                     </Field>
-                    <Field label="解锁 Flag">
+                    <Field label={tr('解锁 Flag')}>
                       <input
                         value={selectedChest.requiredFlag ?? ''}
-                        placeholder="可选"
+                        placeholder={tr('可选')}
                         onChange={(e) =>
                           onMutateMod((d) => {
                             const c = d.scenes
@@ -1113,12 +1116,12 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                       }
                       className="accent-amber-400"
                     />
-                    上锁宝箱
+                    {tr('上锁宝箱')}
                   </label>
-                  <Field label="自定义交互事件">
+                  <Field label={tr('自定义交互事件')}>
                     <EventSelect
                       value={selectedChest.eventId ?? ''}
-                      emptyLabel="（默认直接开箱领奖）"
+                      emptyLabel={tr('（默认直接开箱领奖）')}
                       events={mod.events}
                       luaKeys={luaScriptKeys}
                       onChange={(val) =>
@@ -1131,10 +1134,10 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                       }
                     />
                   </Field>
-                  <Field label="使用钥匙物品事件">
+                  <Field label={tr('使用钥匙物品事件')}>
                     <EventSelect
                       value={selectedChest.useItemEventId ?? ''}
-                      emptyLabel="（无）"
+                      emptyLabel={tr('（无）')}
                       events={mod.events}
                       luaKeys={luaScriptKeys}
                       onChange={(val) =>
@@ -1168,8 +1171,8 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                     }
                   />
                 </ComponentSection>
-                <ComponentSection title="Portal Target (传送配置)" icon={<Compass className="h-3.5 w-3.5 text-cyan-400" />}>
-                  <Field label="传送点标题">
+                <ComponentSection title={tr('Portal Target (传送配置)')} icon={<Compass className="h-3.5 w-3.5 text-cyan-400" />}>
+                  <Field label={tr('传送点标题')}>
                     <input
                       value={selectedPortal.label}
                       onChange={(e) =>
@@ -1183,7 +1186,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                       className="inp"
                     />
                   </Field>
-                  <Field label="目标场景">
+                  <Field label={tr('目标场景')}>
                     <select
                       value={selectedPortal.targetSceneId}
                       onChange={(e) =>
@@ -1204,7 +1207,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                     </select>
                   </Field>
                   <div className="grid grid-cols-2 gap-2">
-                    <Field label="触发半径 (m)">
+                    <Field label={tr('触发半径 (m)')}>
                       <input
                         type="number"
                         step="0.2"
@@ -1224,7 +1227,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                         className="inp"
                       />
                     </Field>
-                    <Field label="通行 Flag（可选）">
+                    <Field label={tr('通行 Flag（可选）')}>
                       <input
                         value={selectedPortal.requiredFlag ?? ''}
                         onChange={(e) =>
@@ -1253,7 +1256,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                       }
                       className="accent-amber-400"
                     />
-                    默认隐藏传送点
+                    {tr('默认隐藏传送点')}
                   </label>
                   <div className="space-y-2 rounded-lg border border-stone-800 bg-stone-900/75 p-2">
                     <label className="flex items-center gap-2 font-semibold text-stone-200">
@@ -1278,11 +1281,11 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                         }
                         className="accent-amber-400"
                       />
-                      指定目标落点坐标
+                      {tr('指定目标落点坐标')}
                     </label>
                     {selectedPortal.targetSpawn && (
                       <Vec3Fields
-                        label="目标落点"
+                        label={tr('目标落点')}
                         val={selectedPortal.targetSpawn}
                         onChange={(v) =>
                           onMutateMod((d) => {
@@ -1319,11 +1322,11 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                   />
                 </ComponentSection>
                 <ComponentSection
-                  title="Trigger Volume (区域触发器)"
+                  title={tr('Trigger Volume (区域触发器)')}
                   icon={<Zap className="h-3.5 w-3.5 text-purple-400" />}
                   accent="purple"
                 >
-                  <Field label="触发器名称">
+                  <Field label={tr('触发器名称')}>
                     <input
                       value={selectedTrigger.name}
                       onChange={(e) =>
@@ -1337,10 +1340,10 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                       className="inp"
                     />
                   </Field>
-                  <Field label="触发事件">
+                  <Field label={tr('触发事件')}>
                     <EventSelect
                       value={selectedTrigger.eventId}
-                      emptyLabel="（请选择事件）"
+                      emptyLabel={tr('（请选择事件）')}
                       events={mod.events}
                       luaKeys={luaScriptKeys}
                       onChange={(val) =>
@@ -1353,7 +1356,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                       }
                     />
                   </Field>
-                  <Field label="触发半径 (m)">
+                  <Field label={tr('触发半径 (m)')}>
                     <input
                       type="number"
                       step="0.2"
@@ -1387,7 +1390,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                       }
                       className="accent-amber-400"
                     />
-                    仅触发一次 (once)
+                    {tr('仅触发一次 (once)')}
                   </label>
                   <label className="flex items-center gap-2 text-stone-300">
                     <input
@@ -1403,7 +1406,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                       }
                       className="accent-amber-400"
                     />
-                    走入自动触发 (autoTrigger)
+                    {tr('走入自动触发 (autoTrigger)')}
                   </label>
                 </ComponentSection>
               </>
@@ -1413,12 +1416,12 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
             {selectedSceneNodePath && (
               <>
                 <div className="space-y-1.5 rounded-lg border border-sky-700/40 bg-sky-950/30 p-2.5 text-[11px] text-sky-200">
-                  <div className="font-semibold">实景物体节点 (GLB Node)</div>
+                  <div className="font-semibold">{tr('实景物体节点 (GLB Node)')}</div>
                   <div className="break-all font-mono text-[10px] text-sky-300">
                     {selectedSceneNodePath}
                   </div>
                   <div className="text-[10px] text-emerald-300/90">
-                    移动、旋转、缩放或隐藏墙体/障碍物时，碰撞盒与可行走范围实时同步更新。
+                    {tr('移动、旋转、缩放或隐藏墙体/障碍物时，碰撞盒与可行走范围实时同步更新。')}
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {selectedSceneNodePath.includes('/') && (
@@ -1430,7 +1433,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                         }}
                         className="rounded border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] text-sky-200 hover:bg-sky-500/25"
                       >
-                        选中父级节点
+                        {tr('选中父级节点')}
                       </button>
                     )}
                     <button
@@ -1438,7 +1441,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                       onClick={onDuplicateSelected}
                       className="flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] text-amber-200 hover:bg-amber-500/25"
                     >
-                      <Copy className="h-2.5 w-2.5" /> 复制为独立摆件
+                      <Copy className="h-2.5 w-2.5" /> {tr('复制为独立摆件')}
                     </button>
                   </div>
                 </div>
@@ -1468,7 +1471,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                         }
                       />
                       <Vec3Fields
-                        label="Rotation (度)"
+                        label={tr('Rotation (度)')}
                         step={5}
                         val={{ x: radToDeg(rot.x), y: radToDeg(rot.y), z: radToDeg(rot.z) }}
                         onChange={(v) =>
@@ -1496,14 +1499,14 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                           }
                           className="accent-sky-400"
                         />
-                        Active / 在场景中显示此节点
+                        {tr('Active / 在场景中显示此节点')}
                       </label>
                       <button
                         type="button"
                         onClick={() => onResetSceneNodeOverride(selectedSceneNodePath)}
                         className="flex w-full items-center justify-center gap-1 rounded-lg border border-stone-700 bg-stone-900 py-1.5 text-[11px] text-stone-300 hover:border-amber-500 hover:text-amber-200"
                       >
-                        <RotateCcw className="h-3 w-3" /> 恢复场景原位与初始显隐
+                        <RotateCcw className="h-3 w-3" /> {tr('恢复场景原位与初始显隐')}
                       </button>
                     </ComponentSection>
                   );
@@ -1519,7 +1522,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                 accent="emerald"
               >
                 <div className="rounded border border-emerald-700/40 bg-emerald-950/30 p-2 text-[11px] text-emerald-200">
-                  玩家进入该场景时的默认落点与朝向，可在 3D 视口中直接拖拽绿色出生点信标。
+                  {tr('玩家进入该场景时的默认落点与朝向，可在 3D 视口中直接拖拽绿色出生点信标。')}
                 </div>
                 <Vec3Fields
                   label="Position"
@@ -1531,7 +1534,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                     })
                   }
                 />
-                <Field label={`初始朝向 (${radToDeg(scene.spawnPoint.rotY)}°)`}>
+                <Field label={tr('初始朝向 ({val}°)', { val: radToDeg(scene.spawnPoint.rotY) })}>
                   <input
                     type="range"
                     min={-180}
@@ -1553,7 +1556,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
           /* === SCENE GLOBAL SETTINGS === */
           <>
             <ComponentSection
-              title="Scene Info (场景信息)"
+              title={tr('Scene Info (场景信息)')}
               icon={<Globe className="h-3.5 w-3.5 text-amber-400" />}
               rightSlot={
                 mod.startSceneId !== scene.id ? (
@@ -1566,16 +1569,16 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                     }
                     className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300 hover:bg-amber-500/30"
                   >
-                    设为初始
+                    {tr('设为初始')}
                   </button>
                 ) : (
                   <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300">
-                    初始场景
+                    {tr('初始场景')}
                   </span>
                 )
               }
             >
-              <Field label="场景名称">
+              <Field label={tr('场景名称')}>
                 <input
                   value={scene.name}
                   onChange={(e) =>
@@ -1587,7 +1590,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                   className="inp"
                 />
               </Field>
-              <Field label="副标题">
+              <Field label={tr('副标题')}>
                 <input
                   value={scene.subtitle}
                   onChange={(e) =>
@@ -1599,7 +1602,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                   className="inp"
                 />
               </Field>
-              <Field label="场景用途分类">
+              <Field label={tr('场景用途分类')}>
                 <select
                   value={scene.isBattleScene ? 'battle' : scene.isWorldMap ? 'world' : 'explore'}
                   onChange={(e) => {
@@ -1613,13 +1616,13 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                   }}
                   className="inp"
                 >
-                  <option value="explore">探索场景（自由漫游 / 城镇 / 迷宫）</option>
-                  <option value="world">江湖大地图（锁定俯视视角）</option>
-                  <option value="battle">3D 战斗场景（供战场编辑与战斗调用）</option>
+                  <option value="explore">{tr('探索场景（自由漫游 / 城镇 / 迷宫）')}</option>
+                  <option value="world">{tr('江湖大地图（锁定俯视视角）')}</option>
+                  <option value="battle">{tr('3D 战斗场景（供战场编辑与战斗调用）')}</option>
                 </select>
               </Field>
               <div className="grid grid-cols-3 gap-2">
-                <Field label="地面边长(m)">
+                <Field label={tr('地面边长(m)')}>
                   <input
                     type="number"
                     value={scene.groundSize}
@@ -1632,7 +1635,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                     className="inp"
                   />
                 </Field>
-                <Field label="环境光颜色">
+                <Field label={tr('环境光颜色')}>
                   <input
                     type="color"
                     value={scene.ambientColor || '#b7c9d8'}
@@ -1645,7 +1648,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                     className="h-7 w-full rounded border border-stone-700 bg-stone-950"
                   />
                 </Field>
-                <Field label="雾效颜色">
+                <Field label={tr('雾效颜色')}>
                   <input
                     type="color"
                     value={scene.fogColor || '#1a232e'}
@@ -1666,12 +1669,12 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
             </div>
 
             <ComponentSection
-              title="Audio (背景音乐)"
+              title={tr('Audio (背景音乐)')}
               icon={<Music className="h-3.5 w-3.5 text-sky-400" />}
               defaultOpen={false}
             >
               <AudioAssetField
-                label="进入场景背景音乐 (bgmId)"
+                label={tr('进入场景背景音乐 (bgmId)')}
                 kind="bgm"
                 value={scene.bgmId}
                 onChange={(val) =>
@@ -1682,7 +1685,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                 }
               />
               <AudioAssetField
-                label="离开场景背景音乐 (outMusicId，可选)"
+                label={tr('离开场景背景音乐 (outMusicId，可选)')}
                 kind="bgm"
                 value={scene.outMusicId ?? ''}
                 onChange={(val) =>
@@ -1695,20 +1698,20 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
             </ComponentSection>
 
             <ComponentSection
-              title="3D Scene Base Model (实景底图)"
+              title={tr('3D Scene Base Model (实景底图)')}
               icon={<Layers className="h-3.5 w-3.5 text-emerald-400" />}
               defaultOpen={false}
             >
               <ModelSelectorField
                 label={
                   scene.isBattleScene
-                    ? '3D 战斗场景模型（内置/导入 .glb/.gltf/.fbx/.obj）'
-                    : '实景 3D 模型（内置/导入 .glb/.gltf/.fbx/.obj）'
+                    ? tr('3D 战斗场景模型（内置/导入 .glb/.gltf/.fbx/.obj）')
+                    : tr('实景 3D 模型（内置/导入 .glb/.gltf/.fbx/.obj）')
                 }
                 value={scene.sceneGltfUrl ?? ''}
                 category="scene"
                 builtinKind={scene.isBattleScene ? 'battleScene' : 'scene'}
-                placeholder="留空则使用程序化武侠地形"
+                placeholder={tr('留空则使用程序化武侠地形')}
                 onChange={(url) =>
                   onMutateMod((d) => {
                     const s = d.scenes.find((x) => x.id === scene.id);
@@ -1725,7 +1728,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                   })
                 }
               />
-              <Field label="实景 Meta JSON URL（可选）">
+              <Field label={tr('实景 Meta JSON URL（可选）')}>
                 <input
                   value={scene.sceneMetaUrl ?? ''}
                   placeholder="/assets/jyx2-3d/scenes/.../meta.json"
@@ -1750,9 +1753,9 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                 <span className="flex items-center gap-2 font-semibold text-amber-200">
                   <Mountain className="h-4 w-4 text-amber-400" />
                   <span>
-                    打开地编工具面板
+                    {tr('打开地编工具面板')}
                     <span className="block text-[10px] font-normal text-stone-400">
-                      地形 {terrainHeightCount} 点 · 地表 {terrainSplatCount} 点 · 寻路 {walkableCellsCount} 格
+                      {tr('地形')} {terrainHeightCount} {tr('点 · 地表')} {terrainSplatCount} {tr('点 · 寻路')} {walkableCellsCount} {tr('格')}
                     </span>
                   </span>
                 </span>
@@ -1767,9 +1770,9 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                 <span className="flex items-center gap-2 font-semibold text-sky-200">
                   <Grid3X3 className="h-4 w-4 text-sky-400" />
                   <span>
-                    前往「战场编辑」模块
+                    {tr('前往「战场编辑」模块')}
                     <span className="block text-[10px] font-normal text-stone-400">
-                      配置战棋棋盘、障碍格与敌我出生点
+                      {tr('配置战棋棋盘、障碍格与敌我出生点')}
                     </span>
                   </span>
                 </span>

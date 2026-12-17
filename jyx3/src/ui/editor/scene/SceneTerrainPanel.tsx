@@ -23,6 +23,8 @@ import {
 import type { ModPackage, SceneDef } from '../../../core/schema/modSchema';
 import type { EditorPlacementTool } from '../../../store/editorStore';
 import { ComponentSection } from './EditorFieldWidgets';
+import { t } from '../../../core/i18n';
+import { useLocale } from '../../common/useI18n';
 
 interface SceneTerrainPanelProps {
   mod: ModPackage;
@@ -137,6 +139,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
   onPlaceAtCenter,
   onOpenBattlefieldEditor,
 }) => {
+  useLocale();
   const [subTab, setSubTab] = useState<TerrainSubTab>('sculpt');
 
   const terrainHeightCount = Object.keys(scene.terrainEdits?.heightDeltas ?? {}).length;
@@ -154,10 +157,10 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
       <div className="grid grid-cols-4 gap-1 border-b border-stone-800 bg-stone-950/80 p-1.5 select-none">
         {(
           [
-            ['sculpt', '地形雕琢', Mountain, terrainBrushMode === 'raise' || terrainBrushMode === 'lower' || terrainBrushMode === 'flatten' || terrainBrushMode === 'smooth'],
-            ['paint', '地表涂刷', Paintbrush, terrainBrushMode === 'paint' || terrainBrushMode === 'blend' || terrainBrushMode === 'erase'],
-            ['navmesh', '寻路碰撞', Footprints, walkablePaintTool !== 'off'],
-            ['brush', '实体/氛围', Sparkles, Boolean(placementTool)],
+            ['sculpt', t('地形雕琢'), Mountain, terrainBrushMode === 'raise' || terrainBrushMode === 'lower' || terrainBrushMode === 'flatten' || terrainBrushMode === 'smooth'],
+            ['paint', t('地表涂刷'), Paintbrush, terrainBrushMode === 'paint' || terrainBrushMode === 'blend' || terrainBrushMode === 'erase'],
+            ['navmesh', t('寻路碰撞'), Footprints, walkablePaintTool !== 'off'],
+            ['brush', t('实体/氛围'), Sparkles, Boolean(placementTool)],
           ] as const
         ).map(([id, label, Icon, isToolLive]) => (
           <button
@@ -186,17 +189,17 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
           <>
             {!hasTerrain && (
               <div className="rounded-lg border border-amber-700/50 bg-amber-950/35 px-2.5 py-2 text-[11px] leading-relaxed text-amber-200">
-                当前导入的 GLB 场景未检测到独立可编辑地形网格（室外大地图与新建程序化场景支持地形雕琢与地表刷）。
+                {t('当前导入的 GLB 场景未检测到独立可编辑地形网格（室外大地图与新建程序化场景支持地形雕琢与地表刷）。')}
               </div>
             )}
 
             <ComponentSection
-              title="高度雕琢笔刷 (Sculpt)"
+              title={t('高度雕琢笔刷 (Sculpt)')}
               icon={<Mountain className="h-3.5 w-3.5 text-amber-400" />}
               accent="amber"
               rightSlot={
                 <span className="font-mono text-[10px] text-stone-400">
-                  已改 {terrainHeightCount} 点
+                  {t('已改')} {terrainHeightCount} {t('点')}
                 </span>
               }
             >
@@ -206,12 +209,12 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
               >
                 {(
                   [
-                    ['off', '关闭笔刷', 'bg-stone-700 text-stone-100'],
-                    ['raise', '抬高', 'bg-amber-500 text-stone-950'],
-                    ['lower', '压低', 'bg-sky-500 text-stone-950'],
-                    ['flatten', '抹平', 'bg-cyan-500 text-stone-950'],
-                    ['smooth', '平滑', 'bg-indigo-400 text-stone-950'],
-                    ['erase', '擦除恢复', 'bg-rose-500 text-white'],
+                    ['off', t('关闭笔刷'), 'bg-stone-700 text-stone-100'],
+                    ['raise', t('抬高'), 'bg-amber-500 text-stone-950'],
+                    ['lower', t('压低'), 'bg-sky-500 text-stone-950'],
+                    ['flatten', t('抹平'), 'bg-cyan-500 text-stone-950'],
+                    ['smooth', t('平滑'), 'bg-indigo-400 text-stone-950'],
+                    ['erase', t('擦除恢复'), 'bg-rose-500 text-white'],
                   ] as const
                 ).map(([mode, lbl, activeCls]) => (
                   <button
@@ -237,7 +240,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
               <div className="space-y-2 pt-1 text-[11px]">
                 <div>
                   <div className="mb-1 flex items-center justify-between text-stone-300">
-                    <span>笔刷半径（快捷键 [ / ]）</span>
+                    <span>{t('笔刷半径（快捷键 [ / ]）')}</span>
                     <span className="font-mono text-amber-300">
                       {terrainBrushRadius.toFixed(1)} m
                     </span>
@@ -254,7 +257,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                 </div>
                 <div>
                   <div className="mb-1 flex items-center justify-between text-stone-300">
-                    <span>笔刷强度</span>
+                    <span>{t('笔刷强度')}</span>
                     <span className="font-mono text-emerald-300">
                       {Math.round(terrainBrushStrength * 100)}%
                     </span>
@@ -278,7 +281,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                   onClick={onClearTerrainHeightEdits}
                   className="rounded-lg border border-stone-700 bg-stone-900 py-1.5 text-stone-300 hover:border-amber-500 disabled:opacity-40"
                 >
-                  还原地形高度
+                  {t('还原地形高度')}
                 </button>
                 <button
                   type="button"
@@ -286,7 +289,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                   onClick={onClearAllTerrainEdits}
                   className="rounded-lg border border-rose-800/60 bg-rose-950/35 py-1.5 text-rose-300 hover:bg-rose-900/50 disabled:opacity-40"
                 >
-                  重置全部地形
+                  {t('重置全部地形')}
                 </button>
               </div>
             </ComponentSection>
@@ -298,27 +301,27 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
           <>
             {!hasTerrain && (
               <div className="rounded-lg border border-amber-700/50 bg-amber-950/35 px-2.5 py-2 text-[11px] leading-relaxed text-amber-200">
-                当前场景未检测到可涂刷地形网格。
+                {t('当前场景未检测到可涂刷地形网格。')}
               </div>
             )}
 
             <ComponentSection
-              title="地表材质刷 (Paint Texture)"
+              title={t('地表材质刷 (Paint Texture)')}
               icon={<Paintbrush className="h-3.5 w-3.5 text-emerald-400" />}
               accent="emerald"
               rightSlot={
                 <span className="font-mono text-[10px] text-stone-400">
-                  已涂 {terrainSplatCount} 点
+                  {t('已涂')} {terrainSplatCount} {t('点')}
                 </span>
               }
             >
               <div className="grid grid-cols-4 gap-1 text-[11px]">
                 {(
                   [
-                    ['off', '关闭', 'bg-stone-700 text-stone-100'],
-                    ['paint', '涂刷', 'bg-emerald-500 text-stone-950'],
-                    ['blend', '混合', 'bg-purple-400 text-stone-950'],
-                    ['erase', '擦除', 'bg-rose-500 text-white'],
+                    ['off', t('关闭'), 'bg-stone-700 text-stone-100'],
+                    ['paint', t('涂刷'), 'bg-emerald-500 text-stone-950'],
+                    ['blend', t('混合'), 'bg-purple-400 text-stone-950'],
+                    ['erase', t('擦除'), 'bg-rose-500 text-white'],
                   ] as const
                 ).map(([mode, lbl, activeCls]) => (
                   <button
@@ -342,7 +345,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                <div className="text-[11px] font-medium text-stone-400">选择地表材质层</div>
+                <div className="text-[11px] font-medium text-stone-400">{t('选择地表材质层')}</div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {TERRAIN_LAYERS.map((layer) => {
                     const active = terrainBrushLayer === layer.id;
@@ -373,7 +376,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                               active ? 'text-emerald-200' : 'text-stone-200'
                             }`}
                           >
-                            {layer.label}
+                            {t(layer.label)}
                           </div>
                           <div className="truncate text-[9px] text-stone-500">{layer.desc}</div>
                         </div>
@@ -386,7 +389,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
               <div className="space-y-2 pt-1 text-[11px]">
                 <div>
                   <div className="mb-1 flex justify-between text-stone-300">
-                    <span>笔刷半径</span>
+                    <span>{t('笔刷半径')}</span>
                     <span className="font-mono text-amber-300">
                       {terrainBrushRadius.toFixed(1)} m
                     </span>
@@ -403,7 +406,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                 </div>
                 <div>
                   <div className="mb-1 flex justify-between text-stone-300">
-                    <span>涂刷强度</span>
+                    <span>{t('涂刷强度')}</span>
                     <span className="font-mono text-emerald-300">
                       {Math.round(terrainBrushStrength * 100)}%
                     </span>
@@ -420,7 +423,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                 </div>
                 <div>
                   <div className="mb-1 flex justify-between text-stone-300">
-                    <span>贴图平铺密度</span>
+                    <span>{t('贴图平铺密度')}</span>
                     <span className="font-mono text-sky-300">{terrainTileRepeat}×</span>
                   </div>
                   <input
@@ -441,7 +444,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                 onClick={onClearTerrainPaintEdits}
                 className="w-full rounded-lg border border-stone-700 bg-stone-900 py-1.5 text-[11px] text-stone-300 hover:border-emerald-500 disabled:opacity-40"
               >
-                清除地表涂刷
+                {t('清除地表涂刷')}
               </button>
             </ComponentSection>
           </>
@@ -451,12 +454,12 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
         {subTab === 'navmesh' && (
           <>
             <ComponentSection
-              title="可行走区与碰撞体 (Navigation)"
+              title={t('可行走区与碰撞体 (Navigation)')}
               icon={<Footprints className="h-3.5 w-3.5 text-emerald-400" />}
               accent="emerald"
               rightSlot={
                 <span className="font-mono text-[10px] text-stone-400">
-                  手绘 {walkableCellsCount} 格
+                  {t('手绘')} {walkableCellsCount} {t('格')}
                 </span>
               }
             >
@@ -471,7 +474,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                   }`}
                 >
                   <Footprints className="h-3.5 w-3.5" />
-                  {showWalkableOverlay ? '隐藏可行走区' : '显示可行走区'}
+                  {showWalkableOverlay ? t('隐藏可行走区') : t('显示可行走区')}
                 </button>
                 <button
                   type="button"
@@ -483,7 +486,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                   }`}
                 >
                   <ShieldAlert className="h-3.5 w-3.5" />
-                  {showColliders ? '隐藏碰撞盒' : '显示碰撞盒'}
+                  {showColliders ? t('隐藏碰撞盒') : t('显示碰撞盒')}
                 </button>
               </div>
 
@@ -494,18 +497,18 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                   onChange={(e) => onSetWalkableAutoObstacles(e.target.checked)}
                   className="accent-emerald-400"
                 />
-                移动墙体/摆件时自动重算碰撞与寻路
+                {t('移动墙体/摆件时自动重算碰撞与寻路')}
               </label>
 
               <div className="space-y-1.5">
-                <div className="text-[11px] font-medium text-stone-400">手绘可行走区画笔</div>
+                <div className="text-[11px] font-medium text-stone-400">{t('手绘可行走区画笔')}</div>
                 <div className="grid grid-cols-4 gap-1 text-[11px]">
                   {(
                     [
-                      ['off', '关闭', 'bg-stone-700 text-stone-100'],
-                      ['walkable', '涂可走', 'bg-cyan-500 text-stone-950'],
-                      ['blocked', '涂阻挡', 'bg-rose-500 text-white'],
-                      ['erase', '擦除', 'bg-amber-400 text-stone-950'],
+                      ['off', t('关闭'), 'bg-stone-700 text-stone-100'],
+                      ['walkable', t('涂可走'), 'bg-cyan-500 text-stone-950'],
+                      ['blocked', t('涂阻挡'), 'bg-rose-500 text-white'],
+                      ['erase', t('擦除'), 'bg-amber-400 text-stone-950'],
                     ] as const
                   ).map(([m, lbl, activeCls]) => (
                     <button
@@ -526,7 +529,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
 
               <div>
                 <div className="mb-1 flex items-center justify-between text-[11px] text-stone-300">
-                  <span>笔刷半径</span>
+                  <span>{t('笔刷半径')}</span>
                   <span className="font-mono text-emerald-300">
                     {walkableBrushRadius.toFixed(1)} m
                   </span>
@@ -564,19 +567,19 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                     <div className="font-mono text-sm font-bold text-orange-300">
                       {lastNavStats.obstacles}
                     </div>
-                    <div className="text-stone-500">障碍碰撞</div>
+                    <div className="text-stone-500">{t('障碍碰撞')}</div>
                   </div>
                   <div>
                     <div className="font-mono text-sm font-bold text-emerald-300">
                       {lastNavStats.openings}
                     </div>
-                    <div className="text-stone-500">已打通原位</div>
+                    <div className="text-stone-500">{t('已打通原位')}</div>
                   </div>
                   <div>
                     <div className="font-mono text-sm font-bold text-cyan-300">
                       {lastNavStats.manualCells}
                     </div>
-                    <div className="text-stone-500">手绘格数</div>
+                    <div className="text-stone-500">{t('手绘格数')}</div>
                   </div>
                 </div>
               )}
@@ -587,7 +590,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                   onClick={onRefreshWalkableAndColliders}
                   className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-emerald-700/60 bg-emerald-950/50 py-1.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-900/50"
                 >
-                  <RefreshCw className="h-3.5 w-3.5" /> 重新烘焙碰撞/寻路
+                  <RefreshCw className="h-3.5 w-3.5" /> {t('重新烘焙碰撞/寻路')}
                 </button>
                 <button
                   type="button"
@@ -595,25 +598,25 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                   onClick={onClearWalkableEdits}
                   className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1.5 text-[11px] text-stone-300 hover:border-rose-500 disabled:opacity-40"
                 >
-                  <Eraser className="h-3 w-3" /> 清空
+                  <Eraser className="h-3 w-3" /> {t('清空')}
                 </button>
               </div>
             </ComponentSection>
 
             <ComponentSection
-              title="战棋棋盘编辑入口"
+              title={t('战棋棋盘编辑入口')}
               icon={<Grid3X3 className="h-3.5 w-3.5 text-sky-400" />}
               accent="sky"
             >
               <p className="text-[11px] leading-relaxed text-stone-400">
-                配置战斗棋盘格子、障碍格与敌我出生点请前往独立的「战场编辑」模块。
+                {t('配置战斗棋盘格子、障碍格与敌我出生点请前往独立的「战场编辑」模块。')}
               </p>
               <button
                 type="button"
                 onClick={onOpenBattlefieldEditor}
                 className="w-full rounded-lg border border-sky-500/50 bg-sky-500/15 py-1.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25"
               >
-                打开「战场编辑」配置棋盘 →
+                {t('打开「战场编辑」配置棋盘 →')}
               </button>
             </ComponentSection>
           </>
@@ -623,7 +626,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
         {subTab === 'brush' && (
           <>
             <ComponentSection
-              title="交互实体快捷画笔"
+              title={t('交互实体快捷画笔')}
               icon={<Sparkles className="h-3.5 w-3.5 text-amber-400" />}
               accent="amber"
               rightSlot={
@@ -634,13 +637,13 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                     onChange={(e) => onSetContinuousPlace(e.target.checked)}
                     className="accent-amber-400"
                   />
-                  连续放置
+                  {t('连续放置')}
                 </label>
               }
             >
               {/* Placement rotation angle */}
               <div className="flex items-center justify-between gap-2 rounded-lg border border-stone-800 bg-stone-900/80 px-2 py-1.5 text-[11px]">
-                <span className="text-stone-400">摆放朝向</span>
+                <span className="text-stone-400">{t('摆放朝向')}</span>
                 <div className="flex items-center gap-1">
                   <span className="font-mono font-semibold text-amber-300">{placementYawDeg}°</span>
                   <button
@@ -654,9 +657,9 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                     type="button"
                     onClick={() => onSetPlacementYawDeg(Math.floor(Math.random() * 8) * 45)}
                     className="rounded border border-stone-700 bg-stone-950 px-1.5 py-0.5 text-[10px] text-stone-300 hover:border-amber-500"
-                    title="随机旋转朝向（适合自然摆放树木岩石）"
+                    title={t('随机旋转朝向（适合自然摆放树木岩石）')}
                   >
-                    随机
+                    {t('随机')}
                   </button>
                 </div>
               </div>
@@ -682,8 +685,8 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                   className="rounded border border-stone-800 bg-stone-900 px-1 py-1 text-stone-300"
                 >
                   <option value="npc">NPC</option>
-                  <option value="bed">床榻</option>
-                  <option value="object">碑石</option>
+                  <option value="bed">{t('床榻')}</option>
+                  <option value="object">{t('碑石')}</option>
                 </select>
                 <button
                   type="button"
@@ -704,11 +707,11 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                       : 'border-sky-700/60 bg-sky-950/60 text-sky-200 hover:bg-sky-900/60'
                   }`}
                 >
-                  <UserPlus className="h-3 w-3" /> 摆NPC
+                  <UserPlus className="h-3 w-3" /> {t('摆NPC')}
                 </button>
                 <button
                   type="button"
-                  title="立即在视口中心生成 NPC"
+                  title={t('立即在视口中心生成 NPC')}
                   onClick={onStampNpc}
                   className="rounded border border-sky-800 bg-stone-900 p-1 text-sky-300 hover:bg-sky-900/50"
                 >
@@ -722,7 +725,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                   type="number"
                   value={brushChestSilver}
                   onChange={(e) => onSetBrushChestSilver(Number(e.target.value) || 0)}
-                  title="宝箱默认银两"
+                  title={t('宝箱默认银两')}
                   className="w-12 rounded border border-stone-800 bg-stone-900 px-1 py-1 text-center text-stone-200"
                 />
                 <button
@@ -740,11 +743,11 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                       : 'border-amber-700/60 bg-amber-950/60 text-amber-200 hover:bg-amber-900/60'
                   }`}
                 >
-                  <Package className="h-3 w-3" /> 放宝箱
+                  <Package className="h-3 w-3" /> {t('放宝箱')}
                 </button>
                 <button
                   type="button"
-                  title="立即在视口中心放置宝箱"
+                  title={t('立即在视口中心放置宝箱')}
                   onClick={onStampChest}
                   className="rounded border border-amber-800 bg-stone-900 p-1 text-amber-300 hover:bg-amber-900/50"
                 >
@@ -761,7 +764,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                       : 'border-emerald-700/60 bg-emerald-950/60 text-emerald-200 hover:bg-emerald-900/60'
                   }`}
                 >
-                  <MapPin className="h-3 w-3" /> 出生点
+                  <MapPin className="h-3 w-3" /> {t('出生点')}
                 </button>
               </div>
 
@@ -793,11 +796,11 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                       : 'border-cyan-700/60 bg-cyan-950/60 text-cyan-200 hover:bg-cyan-900/60'
                   }`}
                 >
-                  <Compass className="h-3 w-3" /> 传送点
+                  <Compass className="h-3 w-3" /> {t('传送点')}
                 </button>
                 <button
                   type="button"
-                  title="立即在视口中心放置传送点"
+                  title={t('立即在视口中心放置传送点')}
                   onClick={onStampPortal}
                   className="rounded border border-cyan-800 bg-stone-900 p-1 text-cyan-300 hover:bg-cyan-900/50"
                 >
@@ -812,7 +815,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                   onChange={(e) => onSetBrushTriggerEventId(e.target.value)}
                   className="min-w-0 flex-1 rounded border border-stone-800 bg-stone-900 px-1.5 py-1 text-stone-200"
                 >
-                  <option value="">（自动新建事件）</option>
+                  <option value="">{t('（自动新建事件）')}</option>
                   {mod.events.map((ev) => (
                     <option key={ev.id} value={ev.id}>
                       {ev.name}
@@ -834,11 +837,11 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                       : 'border-purple-700/60 bg-purple-950/60 text-purple-200 hover:bg-purple-900/60'
                   }`}
                 >
-                  <Zap className="h-3 w-3" /> 触发器
+                  <Zap className="h-3 w-3" /> {t('触发器')}
                 </button>
                 <button
                   type="button"
-                  title="立即在视口中心放置触发器"
+                  title={t('立即在视口中心放置触发器')}
                   onClick={onStampTrigger}
                   className="rounded border border-purple-800 bg-stone-900 p-1 text-purple-300 hover:bg-purple-900/50"
                 >
@@ -852,7 +855,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                   onClick={onPlaceAtCenter}
                   className="w-full rounded-lg border border-amber-500/40 bg-amber-500/15 py-1.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25"
                 >
-                  把当前画笔放到视口中心
+                  {t('把当前画笔放到视口中心')}
                 </button>
               )}
             </ComponentSection>

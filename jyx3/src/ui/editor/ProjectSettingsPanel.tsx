@@ -45,6 +45,8 @@ import {
 import { DiagnosticsSection } from './settings/DiagnosticsSection';
 import { GameplayRulesSection } from './settings/GameplayRulesSection';
 import { ChipTagInput, FieldLabel, SettingsCard } from './settings/SettingsWidgets';
+import { t } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 type SettingsLayoutMode = 'section' | 'all';
 
@@ -90,6 +92,7 @@ const SECTION_ICONS: Record<
 };
 
 export const ProjectSettingsPanel: React.FC = () => {
+  useLocale();
   const { mod, activeProject, dirty, validation, mutateMod, setActiveTab } = useEditorStore();
   const { pushToast } = useGameStore();
 
@@ -134,11 +137,11 @@ export const ProjectSettingsPanel: React.FC = () => {
       ),
       branding: mod.jyx2Meta?.titleBgUrl ? (
         <span className="rounded bg-emerald-950/70 px-1.5 py-0.5 text-[9px] text-emerald-300">
-          已设封面
+          {t('已设封面')}
         </span>
       ) : (
         <span className="rounded bg-stone-800 px-1.5 py-0.5 text-[9px] text-stone-500">
-          未配置
+          {t('未配置')}
         </span>
       ),
       gameplay: (
@@ -154,14 +157,14 @@ export const ProjectSettingsPanel: React.FC = () => {
       diagnostics: validation.valid ? (
         validation.warnings.length > 0 ? (
           <span className="rounded bg-amber-950/70 px-1.5 py-0.5 font-mono text-[9px] text-amber-300">
-            {validation.warnings.length} 警
+            {validation.warnings.length} {t('警')}
           </span>
         ) : (
           <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
         )
       ) : (
         <span className="rounded bg-rose-950/80 px-1.5 py-0.5 font-mono text-[9px] font-bold text-rose-300">
-          {validation.errors.length} 错
+          {validation.errors.length} {t('错')}
         </span>
       ),
     }),
@@ -190,15 +193,15 @@ export const ProjectSettingsPanel: React.FC = () => {
     icon: React.ComponentType<{ className?: string }>;
     accent: string;
   }> = [
-    { label: '探索场景', value: exploreSceneCount, tab: 'scene', icon: Map, accent: 'text-sky-300' },
-    { label: '战斗场景', value: battleSceneCount, tab: 'battlefield', icon: Grid3X3, accent: 'text-indigo-300' },
-    { label: '角色库', value: mod.characters.length, tab: 'characters', icon: Users, accent: 'text-amber-300' },
-    { label: '武学库', value: mod.skills.length, tab: 'skills', icon: Wand2, accent: 'text-purple-300' },
-    { label: '道具秘籍', value: mod.items.length, tab: 'items', icon: Backpack, accent: 'text-emerald-300' },
-    { label: '战斗配置', value: mod.battles.length, tab: 'battles', icon: Swords, accent: 'text-rose-300' },
-    { label: '商店货架', value: mod.shops.length, tab: 'shops', icon: Store, accent: 'text-orange-300' },
-    { label: '脚本文件', value: scriptCount, tab: 'events', icon: FileCode2, accent: 'text-cyan-300' },
-    { label: '本地资产', value: assetCount, tab: 'assets', icon: Layers, accent: 'text-teal-300' },
+    { label: t('探索场景'), value: exploreSceneCount, tab: 'scene', icon: Map, accent: 'text-sky-300' },
+    { label: t('战斗场景'), value: battleSceneCount, tab: 'battlefield', icon: Grid3X3, accent: 'text-indigo-300' },
+    { label: t('角色库'), value: mod.characters.length, tab: 'characters', icon: Users, accent: 'text-amber-300' },
+    { label: t('武学库'), value: mod.skills.length, tab: 'skills', icon: Wand2, accent: 'text-purple-300' },
+    { label: t('道具秘籍'), value: mod.items.length, tab: 'items', icon: Backpack, accent: 'text-emerald-300' },
+    { label: t('战斗配置'), value: mod.battles.length, tab: 'battles', icon: Swords, accent: 'text-rose-300' },
+    { label: t('商店货架'), value: mod.shops.length, tab: 'shops', icon: Store, accent: 'text-orange-300' },
+    { label: t('脚本文件'), value: scriptCount, tab: 'events', icon: FileCode2, accent: 'text-cyan-300' },
+    { label: t('本地资产'), value: assetCount, tab: 'assets', icon: Layers, accent: 'text-teal-300' },
   ];
 
   const renderOverviewSection = () => (
@@ -208,14 +211,14 @@ export const ProjectSettingsPanel: React.FC = () => {
 
       {/* Core Identity Metadata */}
       <SettingsCard
-        title="MOD 基本信息与发布元数据"
-        subtitle="展示在 MOD 商城卡片、游戏标题屏与本地工程列表中的核心身份信息"
+        title={t('MOD 基本信息与发布元数据')}
+        subtitle={t('展示在 MOD 商城卡片、游戏标题屏与本地工程列表中的核心身份信息')}
         icon={<FileText className="h-4 w-4" />}
       >
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
             <div>
-              <FieldLabel label="MOD 名称" schemaKey="meta.name" />
+              <FieldLabel label={t('MOD 名称')} schemaKey="meta.name" />
               <input
                 value={mod.meta.name}
                 onChange={(e) =>
@@ -223,16 +226,16 @@ export const ProjectSettingsPanel: React.FC = () => {
                     d.meta.name = e.target.value;
                   })
                 }
-                placeholder="输入 MOD 作品名称"
+                placeholder={t('输入 MOD 作品名称')}
                 className="w-full rounded-lg border border-stone-700 bg-stone-950 px-3 py-2 text-xs font-medium text-stone-100 focus:border-amber-500 focus:outline-none"
               />
             </div>
 
             <div>
               <FieldLabel
-                label="MOD 唯一标识"
+                label={t('MOD 唯一标识')}
                 schemaKey="meta.id"
-                hint="建议小写字母、数字与连字符"
+                hint={t('建议小写字母、数字与连字符')}
               />
               <input
                 value={mod.meta.id}
@@ -248,7 +251,7 @@ export const ProjectSettingsPanel: React.FC = () => {
 
             <div>
               <FieldLabel
-                label="版本号"
+                label={t('版本号')}
                 schemaKey="meta.version"
                 right={
                   <div className="flex items-center gap-1">
@@ -267,7 +270,7 @@ export const ProjectSettingsPanel: React.FC = () => {
                           })
                         }
                         className="rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 font-mono text-[10px] text-amber-300 transition hover:border-amber-500/50 hover:bg-amber-500/15"
-                        title={`递增 ${part} 版本号`}
+                        title={t('递增 {part} 版本号', { part })}
                       >
                         {label}
                       </button>
@@ -288,7 +291,7 @@ export const ProjectSettingsPanel: React.FC = () => {
             </div>
 
             <div>
-              <FieldLabel label="作者 / 工作室" schemaKey="meta.author" />
+              <FieldLabel label={t('作者 / 工作室')} schemaKey="meta.author" />
               <input
                 value={mod.meta.author}
                 onChange={(e) =>
@@ -296,7 +299,7 @@ export const ProjectSettingsPanel: React.FC = () => {
                     d.meta.author = e.target.value;
                   })
                 }
-                placeholder="群侠传创作者"
+                placeholder={t('群侠传创作者')}
                 className="w-full rounded-lg border border-stone-700 bg-stone-950 px-3 py-2 text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
               />
             </div>
@@ -304,9 +307,9 @@ export const ProjectSettingsPanel: React.FC = () => {
 
           <div>
             <FieldLabel
-              label="作品简介"
+              label={t('作品简介')}
               schemaKey="meta.description"
-              hint={`${mod.meta.description.length} 字`}
+              hint={t('{descriptionCount} 字', { descriptionCount: mod.meta.description.length })}
             />
             <textarea
               rows={3}
@@ -316,16 +319,16 @@ export const ProjectSettingsPanel: React.FC = () => {
                   d.meta.description = e.target.value;
                 })
               }
-              placeholder="简述世界观、玩法亮点与特色系统，将展示在商城详情页与卡片摘要中..."
+              placeholder={t('简述世界观、玩法亮点与特色系统，将展示在商城详情页与卡片摘要中...')}
               className="w-full resize-y rounded-lg border border-stone-700 bg-stone-950 px-3 py-2 text-xs leading-relaxed text-stone-100 placeholder:text-stone-600 focus:border-amber-500 focus:outline-none"
             />
           </div>
 
           <div>
             <FieldLabel
-              label="分类标签"
+              label={t('分类标签')}
               schemaKey="meta.tags"
-              hint="回车或逗号添加，点击下方快捷推荐可一键切换"
+              hint={t('回车或逗号添加，点击下方快捷推荐可一键切换')}
             />
             <ChipTagInput
               tags={mod.meta.tags}
@@ -341,8 +344,8 @@ export const ProjectSettingsPanel: React.FC = () => {
 
       {/* Clickable MOD Content Overview Dashboard */}
       <SettingsCard
-        title="工程内容规模总览"
-        subtitle="点击任意模块卡片可快速跳转至对应编辑器工作区"
+        title={t('工程内容规模总览')}
+        subtitle={t('点击任意模块卡片可快速跳转至对应编辑器工作区')}
         icon={<LayoutGrid className="h-4 w-4" />}
       >
         <div className="grid grid-cols-3 gap-2 sm:grid-cols-5 lg:grid-cols-9">
@@ -398,7 +401,7 @@ export const ProjectSettingsPanel: React.FC = () => {
             <button
               type="button"
               onClick={() => selectSection('branding')}
-              title="点击进入封面与标题屏设置"
+              title={t('点击进入封面与标题屏设置')}
               className="flex h-11 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-stone-700/90 bg-stone-950 transition hover:border-amber-500/60"
             >
               {bgSrc ? (
@@ -415,13 +418,13 @@ export const ProjectSettingsPanel: React.FC = () => {
             </button>
             <div className="min-w-0 flex-1">
               <div className="truncate text-xs font-bold text-stone-100" title={mod.meta.name}>
-                {mod.meta.name || '未命名 MOD'}
+                {mod.meta.name || t('未命名 MOD')}
               </div>
               <div className="mt-0.5 flex items-center gap-1.5 text-[10px]">
                 <span className="font-mono text-stone-400">v{mod.meta.version}</span>
                 <span className="text-stone-700">·</span>
                 <span className={dirty ? 'text-amber-300' : 'text-emerald-400'}>
-                  {dirty ? '未保存' : '已同步'}
+                  {dirty ? t('未保存') : t('已同步')}
                 </span>
               </div>
             </div>
@@ -443,11 +446,11 @@ export const ProjectSettingsPanel: React.FC = () => {
               ) : (
                 <AlertTriangle className="h-3.5 w-3.5" />
               )}
-              {validation.valid ? 'Schema 校验通过' : `${validation.errors.length} 处校验错误`}
+              {validation.valid ? t('Schema 校验通过') : t('{errorsCount} 处校验错误', { errorsCount: validation.errors.length })}
             </span>
             {validation.warnings.length > 0 && (
               <span className="font-mono text-[10px] text-amber-300">
-                {validation.warnings.length} 警
+                {validation.warnings.length} {t('警')}
               </span>
             )}
           </button>
@@ -460,15 +463,15 @@ export const ProjectSettingsPanel: React.FC = () => {
             <input
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜索设置项、banner、字段..."
-              aria-label="搜索工程设置项"
+              placeholder={t('搜索设置项、banner、字段...')}
+              aria-label={t('搜索工程设置项')}
               className="w-full rounded-lg border border-stone-800 bg-stone-950 py-1.5 pr-7 pl-8 text-[11px] text-stone-100 placeholder:text-stone-500 focus:border-amber-500 focus:outline-none"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                aria-label="清空搜索"
+                aria-label={t('清空搜索')}
                 className="absolute top-1/2 right-2 -translate-y-1/2 text-stone-500 hover:text-stone-200"
               >
                 <X className="h-3.5 w-3.5" />
@@ -477,17 +480,17 @@ export const ProjectSettingsPanel: React.FC = () => {
           </div>
           {isSearching && (
             <div className="mt-1.5 text-[10px] text-stone-400">
-              匹配到 <strong className="text-amber-300">{searchResult.matchingSections.length}</strong>{' '}
-              个分类 / <strong className="text-amber-300">{searchResult.matchingEntries.length}</strong>{' '}
-              个设置项
+              {t('匹配到')} <strong className="text-amber-300">{searchResult.matchingSections.length}</strong>{' '}
+              {t('个分类 /')} <strong className="text-amber-300">{searchResult.matchingEntries.length}</strong>{' '}
+              {t('个设置项')}
             </div>
           )}
         </div>
 
         {/* Section List */}
-        <nav className="flex-1 space-y-1 overflow-y-auto p-2.5" aria-label="工程设置分类">
+        <nav className="flex-1 space-y-1 overflow-y-auto p-2.5" aria-label={t('工程设置分类')}>
           <div className="mb-1 flex items-center justify-between px-2 text-[10px] font-semibold tracking-wider text-stone-500 uppercase">
-            <span>配置分类</span>
+            <span>{t('配置分类')}</span>
             <span className="font-mono text-[9px] text-stone-600">
               {PROJECT_SETTINGS_SECTIONS.length}
             </span>
@@ -518,7 +521,7 @@ export const ProjectSettingsPanel: React.FC = () => {
                   }`}
                 />
                 <span className="min-w-0 flex-1 truncate text-xs font-medium">
-                  {sec.shortLabel}
+                  {t(sec.shortLabel)}
                 </span>
                 <span className="shrink-0">{sectionBadges[sec.id]}</span>
               </button>
@@ -535,7 +538,7 @@ export const ProjectSettingsPanel: React.FC = () => {
               onClick={() => dispatchEditorCommand({ type: 'project.publishSteamWorkshop' })}
               className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-500/45 bg-sky-500/15 px-3 py-1.5 text-[11px] font-semibold text-sky-200 transition hover:border-sky-400 hover:bg-sky-500/25"
             >
-              <UploadCloud className="h-3.5 w-3.5" /> 发布到 Steam 创意工坊
+              <UploadCloud className="h-3.5 w-3.5" /> {t('发布到 Steam 创意工坊')}
             </button>
           )}
           {canOpenLocalProjectDirectory(activeProject) && (
@@ -544,7 +547,7 @@ export const ProjectSettingsPanel: React.FC = () => {
               onClick={() => dispatchEditorCommand({ type: 'project.openLocalDir' })}
               className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-[11px] font-medium text-amber-200 transition hover:border-amber-400/60 hover:bg-amber-500/20"
             >
-              <FolderSymlink className="h-3.5 w-3.5" /> 打开本地工程目录
+              <FolderSymlink className="h-3.5 w-3.5" /> {t('打开本地工程目录')}
             </button>
           )}
           <button
@@ -554,17 +557,17 @@ export const ProjectSettingsPanel: React.FC = () => {
             }
             className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-stone-700 bg-stone-900 px-3 py-1.5 text-[11px] font-medium text-stone-200 transition hover:border-amber-500/50 hover:bg-stone-800 hover:text-amber-200"
           >
-            <FolderArchive className="h-3.5 w-3.5" /> 导出 / 导入全部配置表
+            <FolderArchive className="h-3.5 w-3.5" /> {t('导出 / 导入全部配置表')}
           </button>
           <button
             type="button"
             onClick={() => {
               downloadJsonFile(`${mod.meta.id || 'jyx3-mod'}.jyx3mod.json`, mod);
-              pushToast(`已导出 ${mod.meta.id}.jyx3mod.json`, 'success');
+              pushToast(t('已导出 {id}.jyx3mod.json', { id: mod.meta.id }), 'success');
             }}
             className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-stone-700 bg-stone-900 px-3 py-1.5 text-[11px] font-medium text-stone-200 transition hover:border-amber-500/50 hover:bg-stone-800 hover:text-amber-200"
           >
-            <Download className="h-3.5 w-3.5" /> 导出 .jyx3mod.json
+            <Download className="h-3.5 w-3.5" /> {t('导出 .jyx3mod.json')}
           </button>
         </div>
       </aside>
@@ -577,9 +580,9 @@ export const ProjectSettingsPanel: React.FC = () => {
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-bold text-stone-100">
                 {isSearching
-                  ? `搜索工程设置：“${searchQuery.trim()}”`
+                  ? t('搜索工程设置：“{val}”', { val: searchQuery.trim() })
                   : uiPrefs.layoutMode === 'all'
-                    ? '全部工程设置（全览模式）'
+                    ? t('全部工程设置（全览模式）')
                     : activeSectionMeta.label}
               </h2>
               {!isSearching && uiPrefs.layoutMode === 'section' && (
@@ -590,9 +593,9 @@ export const ProjectSettingsPanel: React.FC = () => {
             </div>
             <p className="mt-0.5 text-[11px] text-stone-400">
               {isSearching
-                ? `正在跨分类展示与关键词匹配的设置面板`
+                ? t('正在跨分类展示与关键词匹配的设置面板')
                 : uiPrefs.layoutMode === 'all'
-                  ? '单页连续浏览全部 5 个工程配置分组，也可随时切换回分类聚焦模式'
+                  ? t('单页连续浏览全部 5 个工程配置分组，也可随时切换回分类聚焦模式')
                   : activeSectionMeta.description}
             </p>
           </div>
@@ -608,7 +611,7 @@ export const ProjectSettingsPanel: React.FC = () => {
                     : 'text-stone-400 hover:text-stone-100'
                 }`}
               >
-                分类聚焦
+                {t('分类聚焦')}
               </button>
               <button
                 type="button"
@@ -619,7 +622,7 @@ export const ProjectSettingsPanel: React.FC = () => {
                     : 'text-stone-400 hover:text-stone-100'
                 }`}
               >
-                全部展开
+                {t('全部展开')}
               </button>
             </div>
           </div>
@@ -631,7 +634,7 @@ export const ProjectSettingsPanel: React.FC = () => {
             {/* Matching Setting Chips when Searching */}
             {isSearching && searchResult.matchingEntries.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-950/15 px-3.5 py-2.5">
-                <span className="mr-1 text-[11px] font-medium text-amber-200">命中设置项:</span>
+                <span className="mr-1 text-[11px] font-medium text-amber-200">{t('命中设置项:')}</span>
                 {searchResult.matchingEntries.map((entry) => (
                   <button
                     key={entry.id}
@@ -651,16 +654,16 @@ export const ProjectSettingsPanel: React.FC = () => {
             {sectionsToRender.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-stone-800 bg-stone-900/40 px-6 py-14 text-center">
                 <Search className="mx-auto mb-2 h-8 w-8 text-stone-600" />
-                <div className="text-sm font-semibold text-stone-300">未找到匹配的工程设置项</div>
+                <div className="text-sm font-semibold text-stone-300">{t('未找到匹配的工程设置项')}</div>
                 <p className="mt-1 text-xs text-stone-500">
-                  试试搜索 “banner”、“音乐”、“摇点”、“自动战斗”、“storyId” 或 “schema”。
+                  {t('试试搜索 “banner”、“音乐”、“摇点”、“自动战斗”、“storyId” 或 “schema”。')}
                 </p>
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
                   className="mt-3 rounded-lg border border-stone-700 bg-stone-900 px-3 py-1.5 text-xs text-stone-200 hover:bg-stone-800"
                 >
-                  清空搜索词
+                  {t('清空搜索词')}
                 </button>
               </div>
             ) : (
@@ -674,15 +677,15 @@ export const ProjectSettingsPanel: React.FC = () => {
                       <div className="flex items-center justify-between border-b border-stone-800/90 pb-2">
                         <div className="flex items-center gap-2">
                           <Icon className="h-4 w-4 text-amber-400" />
-                          <h3 className="text-sm font-bold text-amber-200">{secMeta.label}</h3>
-                          <span className="text-[11px] text-stone-500">{secMeta.description}</span>
+                          <h3 className="text-sm font-bold text-amber-200">{t(secMeta.label)}</h3>
+                          <span className="text-[11px] text-stone-500">{t(secMeta.description)}</span>
                         </div>
                         <button
                           type="button"
                           onClick={() => selectSection(secId)}
                           className="text-[11px] text-amber-300/80 hover:text-amber-200 hover:underline"
                         >
-                          仅看此分类
+                          {t('仅看此分类')}
                         </button>
                       </div>
                     )}

@@ -53,6 +53,8 @@ import { type SourcePreviewResult, useModStore } from '../../store/modStore';
 import { DeleteLocalConfirmModal } from '../common/DeleteLocalConfirmModal';
 import { useEscapeKey } from '../common/useEscapeKey';
 import { SteamIcon } from '../game/Ink';
+import { t } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 interface SourceManagerModalProps {
   initialTab?: 'list' | 'add';
@@ -79,6 +81,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
   initialTab = 'list',
   onClose,
 }) => {
+  useLocale();
   const { customMods, saveCustomMod, pushToast } = useGameStore();
   const {
     sources,
@@ -212,10 +215,10 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
       const res = await updateSourceMeta(editingSource.config.id, patch);
       if (!res.ok) {
         setEditPreview({ ok: false, error: res.error });
-        pushToast(res.error || '更新失败', 'warn');
+        pushToast(res.error || t('更新失败'), 'warn');
         return;
       }
-      pushToast(`已更新数据源【${editName.trim() || editingSource.config.name}】`, 'success');
+      pushToast(t('已更新数据源【{name}】', { name: editName.trim() || editingSource.config.name }), 'success');
       setEditPreview(null);
       setRightMode('add');
       setEditingSourceId(null);
@@ -265,10 +268,10 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
       });
       if (!res.ok) {
         setRemotePreview({ ok: false, error: res.error });
-        pushToast(res.error || '添加失败', 'warn');
+        pushToast(res.error || t('添加失败'), 'warn');
         return;
       }
-      pushToast('已添加远程数据源（只读，可克隆到本地编辑）', 'success');
+      pushToast(t('已添加远程数据源（只读，可克隆到本地编辑）'), 'success');
       setRemoteName('');
       setRemoteUrl('');
       setRemoteDesc('');
@@ -335,10 +338,10 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
       });
       if (!res.ok) {
         setLocalPreview({ ok: false, error: res.error });
-        pushToast(res.error || '添加本地目录源失败', 'warn');
+        pushToast(res.error || t('添加本地目录源失败'), 'warn');
         return;
       }
-      pushToast('已添加本地目录数据源', 'success');
+      pushToast(t('已添加本地目录数据源'), 'success');
       setLocalName('');
       setLocalPath('');
       setLocalHandleKey(undefined);
@@ -356,10 +359,10 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
     const res = addInlineJsonSource({ name: jsonName, rawJson: jsonText });
     if (!res.ok) {
       setJsonPreview({ ok: false, error: res.error });
-      pushToast(res.error || '添加失败', 'warn');
+      pushToast(res.error || t('添加失败'), 'warn');
       return;
     }
-    pushToast('已添加 JSON 数据源', 'success');
+    pushToast(t('已添加 JSON 数据源'), 'success');
     setJsonName('');
     setJsonText('');
     setJsonPreview(null);
@@ -376,7 +379,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
       if (modCheck.valid) {
         const modPkg = raw as ModPackage;
         await saveCustomMod(modPkg);
-        pushToast(`已导入【${modPkg.meta.name}】到本地工程工作区`, 'success');
+        pushToast(t('已导入【{name}】到本地工程工作区', { name: modPkg.meta.name }), 'success');
         return;
       }
 
@@ -387,14 +390,14 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
           rawJson: text,
         });
         if (added.ok) {
-          pushToast(`已导入数据源【${catCheck.catalog.sourceName}】`, 'success');
+          pushToast(t('已导入数据源【{sourceName}】', { sourceName: catCheck.catalog.sourceName }), 'success');
           return;
         }
       }
 
-      pushToast('不支持的 JSON 格式', 'warn');
+      pushToast(t('不支持的 JSON 格式'), 'warn');
     } catch {
-      pushToast('JSON 解析失败', 'warn');
+      pushToast(t('JSON 解析失败'), 'warn');
     } finally {
       e.target.value = '';
     }
@@ -405,8 +408,8 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
     if (!file) return;
     try {
       const res = await importSourcesJson(await file.text());
-      if (!res.ok) pushToast(res.error || '导入失败', 'warn');
-      else pushToast(`已导入 ${res.added} 个数据源`, 'success');
+      if (!res.ok) pushToast(res.error || t('导入失败'), 'warn');
+      else pushToast(t('已导入 {added} 个数据源', { added: res.added }), 'success');
     } finally {
       e.target.value = '';
     }
@@ -437,6 +440,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
         config.localPath ?? '',
         config.description ?? '',
         KIND_LABELS[config.kind],
+        t(KIND_LABELS[config.kind]),
       ]
         .join(' ')
         .toLowerCase();
@@ -459,7 +463,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="数据源设置"
+      aria-label={t('数据源设置')}
       data-game-scope="sources"
       data-layer="50"
       onClick={onClose}
@@ -477,21 +481,21 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
             </span>
             <div>
               <h2 className="smm-title jyx2-font text-base font-bold text-amber-200 sm:text-lg">
-                数据源设置
+                {t('数据源设置')}
               </h2>
               <p className="text-[11px] text-stone-400">
-                统一管理内置、本地目录、远程 URL、JSON 清单与 Steam 创意工坊数据源
+                {t('统一管理内置、本地目录、远程 URL、JSON 清单与 Steam 创意工坊数据源')}
               </p>
             </div>
             <div className="ml-1 hidden items-center gap-1.5 text-[11px] md:flex">
               <span className="rounded-full border border-stone-700 bg-stone-900 px-2.5 py-0.5 text-stone-300">
-                数据源 {sources.length + (isSteamRuntime || hasRealSteamSource ? 0 : 1)}
+                {t('数据源')} {sources.length + (isSteamRuntime || hasRealSteamSource ? 0 : 1)}
               </span>
               <span className="rounded-full border border-emerald-700/50 bg-emerald-950/40 px-2.5 py-0.5 text-emerald-300">
-                已启用 {totalEnabledCount}
+                {t('已启用')} {totalEnabledCount}
               </span>
               <span className="rounded-full border border-amber-700/40 bg-amber-950/35 px-2.5 py-0.5 text-amber-200">
-                作品 {totalModsCount}
+                {t('作品')} {totalModsCount}
               </span>
             </div>
           </div>
@@ -504,14 +508,14 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
               }
               className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1.5 text-stone-200 hover:border-stone-500"
             >
-              <Download className="h-3.5 w-3.5" /> 导出配置
+              <Download className="h-3.5 w-3.5" /> {t('导出配置')}
             </button>
             <label
               tabIndex={0}
               role="button"
               className="flex cursor-pointer items-center gap-1 rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1.5 text-stone-200 hover:border-stone-500"
             >
-              <Upload className="h-3.5 w-3.5" /> 导入配置
+              <Upload className="h-3.5 w-3.5" /> {t('导入配置')}
               <input
                 type="file"
                 accept=".json"
@@ -526,14 +530,14 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
               className="flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncingAll ? 'animate-spin' : ''}`} />
-              全部同步
+              {t('全部同步')}
             </button>
             <button
               type="button"
               data-command="back"
               data-default
               onClick={onClose}
-              aria-label="关闭数据源设置"
+              aria-label={t('关闭数据源设置')}
               className="rounded-lg border border-stone-700 bg-stone-900 p-1.5 text-stone-300 hover:border-amber-500 hover:text-white"
             >
               <X className="h-4 w-4" />
@@ -551,13 +555,13 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                 <input
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="搜索数据源名称、URL、路径…"
+                  placeholder={t('搜索数据源名称、URL、路径…')}
                   className="smm-search-input w-full rounded-lg border border-stone-700 bg-stone-900 py-1.5 pr-7 pl-8 text-xs text-stone-100 placeholder:text-stone-500 focus:border-amber-500 focus:outline-none"
                 />
                 {searchQuery && (
                   <button
                     type="button"
-                    aria-label="清空搜索"
+                    aria-label={t('清空搜索')}
                     onClick={() => setSearchQuery('')}
                     className="smm-inline-btn absolute top-1/2 right-2 -translate-y-1/2 text-stone-500 hover:text-stone-200"
                   >
@@ -568,9 +572,9 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
               <div className="flex items-center gap-1 text-[11px]">
                 {(
                   [
-                    ['all', '全部'],
-                    ['local', '内置/本地'],
-                    ['remote', '远程/JSON'],
+                    ['all', t('全部')],
+                    ['local', t('内置/本地')],
+                    ['remote', t('远程/JSON')],
                     ['steam', 'Steam'],
                   ] as const
                 ).map(([id, label]) => (
@@ -602,18 +606,18 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="inline-flex items-center gap-1.5 whitespace-nowrap jyx2-font text-sm font-bold text-stone-100">
                           <SteamIcon className="h-4 w-4 shrink-0 text-sky-300" />
-                          Steam 创意工坊
+                          {t('Steam 创意工坊')}
                         </span>
                         <span className="rounded bg-stone-900 px-1.5 py-0.5 text-[10px] text-stone-300">
-                          Steam 平台
+                          {t('Steam 平台')}
                         </span>
                         <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/45 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
                           <Lock className="h-2.5 w-2.5" />
-                          不可用 · 需要 Steam 版本
+                          {t('不可用 · 需要 Steam 版本')}
                         </span>
                       </div>
                       <p className="mt-1.5 text-xs leading-relaxed text-stone-400">
-                        当前为网页版，无法直连本地 Steam 客户端与工坊订阅目录。请使用 Steam PC 桌面版直连订阅，或直接点击下方链接在浏览器中查看 Steam 创意工坊。
+                        {t('当前为网页版，无法直连本地 Steam 客户端与工坊订阅目录。请使用 Steam PC 桌面版直连订阅，或直接点击下方链接在浏览器中查看 Steam 创意工坊。')}
                       </p>
                       <div className="mt-2 flex items-center gap-1.5 font-mono text-[11px] text-sky-300/90">
                         <a
@@ -626,9 +630,9 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                         </a>
                         <button
                           type="button"
-                          onClick={() => copyText(JYX3_STEAM_WORKSHOP_URL, '已复制 Steam 创意工坊链接')}
+                          onClick={() => copyText(JYX3_STEAM_WORKSHOP_URL, t('已复制 Steam 创意工坊链接'))}
                           className="smm-inline-btn shrink-0 text-stone-400 hover:text-amber-300"
-                          title="复制链接"
+                          title={t('复制链接')}
                         >
                           <ClipboardCopy className="h-3 w-3" />
                         </button>
@@ -641,7 +645,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                           className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/50 bg-sky-500/15 px-3 py-1 text-xs font-semibold text-sky-200 transition hover:border-sky-400 hover:bg-sky-500/25"
                         >
                           <ExternalLink className="h-3.5 w-3.5" />
-                          前往 Steam 创意工坊
+                          {t('前往 Steam 创意工坊')}
                         </a>
                         <a
                           href={JYX3_STEAM_STORE_URL}
@@ -650,17 +654,17 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                           className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-200 transition hover:border-amber-400 hover:bg-amber-500/20"
                         >
                           <ExternalLink className="h-3.5 w-3.5" />
-                          获取 Steam 版本
+                          {t('获取 Steam 版本')}
                         </a>
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center">
                       <span
                         className="inline-flex items-center gap-1 rounded-lg border border-stone-700/80 bg-stone-900/90 px-2.5 py-1 text-[11px] font-medium text-stone-400"
-                        title="网页版不可用，需要 Steam PC 桌面版"
+                        title={t('网页版不可用，需要 Steam PC 桌面版')}
                       >
                         <Lock className="h-3 w-3 text-amber-400/80" />
-                        不可用
+                        {t('不可用')}
                       </span>
                     </div>
                   </div>
@@ -689,10 +693,10 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                             {config.name}
                           </span>
                           <span className="rounded bg-stone-900 px-1.5 py-0.5 text-[10px] text-stone-300">
-                            {KIND_LABELS[config.kind]}
+                            {t(KIND_LABELS[config.kind])}
                           </span>
                           <span className="text-[11px] font-medium text-amber-300">
-                            {st.mods.length} 部作品
+                            {st.mods.length} {t('部作品')}
                           </span>
                           {st.status === 'loading' && (
                             <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-300" />
@@ -705,7 +709,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                           )}
                           {isBeingEdited && (
                             <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
-                              正在编辑
+                              {t('正在编辑')}
                             </span>
                           )}
                         </div>
@@ -722,10 +726,10 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                             <button
                               type="button"
                               onClick={() =>
-                                copyText((config.url || config.localPath)!, '已复制路径/URL')
+                                copyText((config.url || config.localPath)!, t('已复制路径/URL'))
                               }
                               className="smm-inline-btn shrink-0 hover:text-amber-300"
-                              title="复制路径/URL"
+                              title={t('复制路径/URL')}
                             >
                               <ClipboardCopy className="h-3 w-3" />
                             </button>
@@ -747,7 +751,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                                 }
                               >
                                 {steamStatus?.message ||
-                                  'PC 本地版专属数据源：自动读取 Steam 创意工坊与本地订阅目录'}
+                                  t('PC 本地版专属数据源：自动读取 Steam 创意工坊与本地订阅目录')}
                               </span>
                               <div className="flex items-center gap-1.5">
                                 <button
@@ -759,8 +763,8 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                                       const res = await reconnectSteamWorkshop();
                                       pushToast(
                                         res?.sdkConnected
-                                          ? '已直连本地 Steam 客户端并刷新创意工坊'
-                                          : '未检测到 Steam 会话，已刷新在线与本地工坊目录',
+                                          ? t('已直连本地 Steam 客户端并刷新创意工坊')
+                                          : t('未检测到 Steam 会话，已刷新在线与本地工坊目录'),
                                         res?.sdkConnected ? 'success' : 'info'
                                       );
                                     } finally {
@@ -769,7 +773,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                                   }}
                                   className="rounded-md border border-stone-700 bg-stone-900 px-2 py-0.5 text-[11px] text-stone-200 hover:border-amber-400 disabled:opacity-50"
                                 >
-                                  {reconnectingSteam ? '连接中…' : '重连 Steam'}
+                                  {reconnectingSteam ? t('连接中…') : t('重连 Steam')}
                                 </button>
                                 <button
                                   type="button"
@@ -783,7 +787,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                                   }
                                   className="inline-flex items-center gap-1 rounded-md border border-sky-700/60 bg-sky-950/50 px-2 py-0.5 text-[11px] text-sky-200 hover:border-sky-400"
                                 >
-                                  <ExternalLink className="h-3 w-3" /> 打开工坊
+                                  <ExternalLink className="h-3 w-3" /> {t('打开工坊')}
                                 </button>
                               </div>
                             </div>
@@ -791,7 +795,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                               <input
                                 value={customSteamDir}
                                 onChange={(e) => setCustomSteamDir(e.target.value)}
-                                placeholder="自定义本地 Steam 工坊目录（留空则自动探测 Steam 库）"
+                                placeholder={t('自定义本地 Steam 工坊目录（留空则自动探测 Steam 库）')}
                                 className="min-w-0 flex-1 rounded-md border border-stone-700 bg-stone-900 px-2 py-1 font-mono text-[11px] text-stone-100 placeholder:text-stone-500 focus:border-amber-500 focus:outline-none"
                               />
                               <button
@@ -800,14 +804,14 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                                   await setSteamCustomWorkshopDir(customSteamDir);
                                   pushToast(
                                     customSteamDir.trim()
-                                      ? '已更新 Steam 创意工坊自定义目录并重新扫描'
-                                      : '已恢复自动探测 Steam 库目录',
+                                      ? t('已更新 Steam 创意工坊自定义目录并重新扫描')
+                                      : t('已恢复自动探测 Steam 库目录'),
                                     'success'
                                   );
                                 }}
                                 className="shrink-0 rounded-md border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] text-amber-200 hover:bg-amber-500/25"
                               >
-                                应用目录
+                                {t('应用目录')}
                               </button>
                             </div>
                           </div>
@@ -822,14 +826,14 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                             onClick={async () => {
                               const res = await authorizeAndRefreshLocalDirSource(config.id);
                               if (res.ok) {
-                                pushToast(`已重新授权并刷新【${config.name}】`, 'success');
+                                pushToast(t('已重新授权并刷新【{name}】', { name: config.name }), 'success');
                               } else if (res.error && !res.error.includes('取消')) {
                                 pushToast(res.error, 'warn');
                               }
                             }}
                             className="flex items-center gap-1 rounded-lg border border-amber-500/60 bg-amber-500/20 px-2.5 py-1 text-xs text-amber-200 hover:bg-amber-500/30"
                           >
-                            <ShieldCheck className="h-3.5 w-3.5" /> 授权
+                            <ShieldCheck className="h-3.5 w-3.5" /> {t('授权')}
                           </button>
                         )}
                         <button
@@ -841,14 +845,14 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                               : 'border-stone-700 bg-stone-900 text-stone-400'
                           }`}
                         >
-                          {config.enabled ? '启用' : '停用'}
+                          {config.enabled ? t('启用') : t('停用')}
                         </button>
                         {config.kind !== 'local' && (
                           <button
                             type="button"
                             onClick={() => void refreshSource(config.id)}
-                            aria-label={`刷新 ${config.name}`}
-                            title="刷新此数据源"
+                            aria-label={t('刷新 {name}', { name: config.name })}
+                            title={t('刷新此数据源')}
                             className="rounded-lg border border-stone-700 bg-stone-900 p-1.5 text-stone-300 hover:border-amber-500 hover:text-amber-200"
                           >
                             <RefreshCw
@@ -862,8 +866,8 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                           <button
                             type="button"
                             onClick={() => startEditSource(st)}
-                            aria-label={`编辑 ${config.name}`}
-                            title="编辑此数据源"
+                            aria-label={t('编辑 {name}', { name: config.name })}
+                            title={t('编辑此数据源')}
                             className={`rounded-lg border p-1.5 transition ${
                               isBeingEdited
                                 ? 'border-amber-400 bg-amber-500/20 text-amber-200'
@@ -877,8 +881,8 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                           <button
                             type="button"
                             onClick={() => setPendingRemoveSource(st)}
-                            aria-label={`移除 ${config.name}`}
-                            title="移除此数据源"
+                            aria-label={t('移除 {name}', { name: config.name })}
+                            title={t('移除此数据源')}
                             className="rounded-lg border border-stone-700 bg-stone-900 p-1.5 text-stone-400 hover:border-red-500/60 hover:text-red-300"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -893,8 +897,8 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
               {filteredSources.length === 0 && !showWebSteamCard && (
                 <div className="rounded-xl border border-dashed border-stone-800 py-12 text-center text-xs text-stone-500">
                   {cleanQuery
-                    ? `没有匹配「${searchQuery.trim()}」的数据源`
-                    : '当前分类暂无数据源，可在右侧新增数据源'}
+                    ? t('没有匹配「{val}」的数据源', { val: searchQuery.trim() })
+                    : t('当前分类暂无数据源，可在右侧新增数据源')}
                 </div>
               )}
             </div>
@@ -907,12 +911,12 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                 {rightMode === 'edit' && editingSource ? (
                   <>
                     <Pencil className="h-3.5 w-3.5 text-amber-400" />
-                    <span>编辑数据源 · {KIND_LABELS[editingSource.config.kind]}</span>
+                    <span>{t('编辑数据源 ·')} {t(KIND_LABELS[editingSource.config.kind])}</span>
                   </>
                 ) : (
                   <>
                     <Plus className="h-3.5 w-3.5 text-amber-400" />
-                    <span>新增数据源 / 添加 MOD</span>
+                    <span>{t('新增数据源 / 添加 MOD')}</span>
                   </>
                 )}
               </div>
@@ -926,7 +930,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                   }}
                   className="rounded-md border border-stone-700 bg-stone-900 px-2 py-0.5 text-[11px] text-stone-300 hover:border-amber-500 hover:text-amber-200"
                 >
-                  返回新增
+                  {t('返回新增')}
                 </button>
               )}
             </div>
@@ -936,12 +940,12 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                 <div className="space-y-3.5 text-xs">
                   <div className="space-y-1.5">
                     <label className="block text-[11px] font-medium text-stone-400">
-                      数据源名称
+                      {t('数据源名称')}
                     </label>
                     <input
                       value={editName}
                       onChange={(e) => setEditName(e.target.value)}
-                      placeholder="输入显示名称"
+                      placeholder={t('输入显示名称')}
                       className="w-full rounded-xl border border-stone-700 bg-stone-900 px-3 py-2 text-sm text-white placeholder:text-stone-500 focus:border-amber-500 focus:outline-none"
                     />
                   </div>
@@ -949,7 +953,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                   {editingSource.config.kind === 'remote' && (
                     <div className="space-y-1.5">
                       <label className="block text-[11px] font-medium text-stone-400">
-                        远程 URL（catalog.json 或 .jyx3mod.json）
+                        {t('远程 URL（catalog.json 或 .jyx3mod.json）')}
                       </label>
                       <input
                         value={editUrl}
@@ -963,7 +967,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                   {editingSource.config.kind === 'local-dir' && caps.hasDiskBridge && (
                     <div className="space-y-1.5">
                       <label className="block text-[11px] font-medium text-stone-400">
-                        本地磁盘目录路径
+                        {t('本地磁盘目录路径')}
                       </label>
                       <input
                         value={editLocalPath}
@@ -977,7 +981,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                   {editingSource.config.kind === 'inline-json' && (
                     <div className="space-y-1.5">
                       <label className="block text-[11px] font-medium text-stone-400">
-                        JSON 清单内容
+                        {t('JSON 清单内容')}
                       </label>
                       <textarea
                         value={editRawJson}
@@ -990,12 +994,12 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
 
                   <div className="space-y-1.5">
                     <label className="block text-[11px] font-medium text-stone-400">
-                      备注说明（可选）
+                      {t('备注说明（可选）')}
                     </label>
                     <input
                       value={editDesc}
                       onChange={(e) => setEditDesc(e.target.value)}
-                      placeholder="例如：群友分享的武侠 MOD 合集源"
+                      placeholder={t('例如：群友分享的武侠 MOD 合集源')}
                       className="w-full rounded-xl border border-stone-700 bg-stone-900 px-3 py-2 text-xs text-white placeholder:text-stone-500 focus:border-amber-500 focus:outline-none"
                     />
                   </div>
@@ -1008,7 +1012,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                       className="flex items-center gap-1.5 rounded-xl border border-stone-700 bg-stone-900 px-3.5 py-1.5 text-xs text-stone-200 hover:border-amber-500 disabled:opacity-50"
                     >
                       {editBusy && <Loader2 className="h-3 w-3 animate-spin" />}
-                      校验预览
+                      {t('校验预览')}
                     </button>
                     <button
                       type="button"
@@ -1017,7 +1021,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                       className="flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-1.5 text-xs font-bold text-stone-950 hover:bg-amber-400 disabled:opacity-50"
                     >
                       <Check className="h-3.5 w-3.5" />
-                      保存修改
+                      {t('保存修改')}
                     </button>
                   </div>
 
@@ -1030,7 +1034,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                       }`}
                     >
                       {editPreview.ok
-                        ? `✓ ${editPreview.sourceName}（${editPreview.modsCount} 部作品）`
+                        ? t('✓ {sourceName}（{modsCount} 部作品）', { sourceName: editPreview.sourceName, modsCount: editPreview.modsCount })
                         : `✗ ${editPreview.error}`}
                     </div>
                   )}
@@ -1040,10 +1044,10 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                   <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-2">
                     {(
                       [
-                        { id: 'remote', label: '远程 URL', icon: Globe },
-                        { id: 'local-dir', label: '本地目录源', icon: FolderOpen },
-                        { id: 'json', label: 'JSON 清单', icon: FileJson },
-                        { id: 'file', label: '导入 MOD / 文件', icon: Upload },
+                        { id: 'remote', label: t('远程 URL'), icon: Globe },
+                        { id: 'local-dir', label: t('本地目录源'), icon: FolderOpen },
+                        { id: 'json', label: t('JSON 清单'), icon: FileJson },
+                        { id: 'file', label: t('导入 MOD / 文件'), icon: Upload },
                       ] as const
                     ).map(({ id, label, icon: Icon }) => (
                       <button
@@ -1067,20 +1071,20 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                       <input
                         value={remoteName}
                         onChange={(e) => setRemoteName(e.target.value)}
-                        placeholder="数据源名称（可选）"
+                        placeholder={t('数据源名称（可选）')}
                         className="w-full rounded-xl border border-stone-700 bg-stone-900 px-3 py-2 text-sm text-white placeholder:text-stone-500 focus:border-amber-500 focus:outline-none"
                       />
                       <input
                         ref={remoteUrlInputRef}
                         value={remoteUrl}
                         onChange={(e) => setRemoteUrl(e.target.value)}
-                        placeholder="URL（catalog.json 或 .jyx3mod.json）"
+                        placeholder={t('URL（catalog.json 或 .jyx3mod.json）')}
                         className="w-full rounded-xl border border-stone-700 bg-stone-900 px-3 py-2 font-mono text-xs text-white placeholder:text-stone-500 focus:border-amber-500 focus:outline-none"
                       />
                       <input
                         value={remoteDesc}
                         onChange={(e) => setRemoteDesc(e.target.value)}
-                        placeholder="备注说明（可选）"
+                        placeholder={t('备注说明（可选）')}
                         className="w-full rounded-xl border border-stone-700 bg-stone-900 px-3 py-2 text-xs text-white placeholder:text-stone-500 focus:border-amber-500 focus:outline-none"
                       />
                       <div className="flex flex-wrap items-center gap-2">
@@ -1091,7 +1095,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                           className="flex items-center gap-1.5 rounded-xl border border-stone-700 bg-stone-900 px-3.5 py-1.5 text-xs text-stone-200 hover:border-amber-500 disabled:opacity-50"
                         >
                           {remoteLoading && <Loader2 className="h-3 w-3 animate-spin" />}
-                          预览
+                          {t('预览')}
                         </button>
                         <button
                           type="button"
@@ -1099,14 +1103,14 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                           onClick={() => void handleAddRemote()}
                           className="rounded-xl bg-amber-500 px-4 py-1.5 text-xs font-bold text-stone-950 hover:bg-amber-400 disabled:opacity-50"
                         >
-                          添加数据源
+                          {t('添加数据源')}
                         </button>
                         <button
                           type="button"
                           onClick={() => setShowTemplate((v) => !v)}
                           className="smm-inline-btn ml-auto text-xs text-amber-300/90 hover:underline"
                         >
-                          {showTemplate ? '收起模板' : '格式模板'}
+                          {showTemplate ? t('收起模板') : t('格式模板')}
                         </button>
                       </div>
 
@@ -1119,7 +1123,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                           }`}
                         >
                           {remotePreview.ok
-                            ? `✓ ${remotePreview.sourceName}（${remotePreview.modsCount} 个 MOD）`
+                            ? t('✓ {sourceName}（{modsCount} 个 MOD）', { sourceName: remotePreview.sourceName, modsCount: remotePreview.modsCount })
                             : `✗ ${remotePreview.error}`}
                         </div>
                       )}
@@ -1127,13 +1131,13 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                       {showTemplate && (
                         <div className="space-y-2 rounded-xl border border-stone-800 bg-black/60 p-3">
                           <div className="flex items-center justify-between text-xs text-stone-400">
-                            <span>catalog.json 示例</span>
+                            <span>{t('catalog.json 示例')}</span>
                             <button
                               type="button"
-                              onClick={() => copyText(MOD_SOURCE_TEMPLATE_JSON, '已复制模板')}
+                              onClick={() => copyText(MOD_SOURCE_TEMPLATE_JSON, t('已复制模板'))}
                               className="smm-inline-btn text-amber-300 hover:underline"
                             >
-                              复制
+                              {t('复制')}
                             </button>
                           </div>
                           <pre className="max-h-44 overflow-auto font-mono text-[11px] text-stone-300">
@@ -1147,14 +1151,14 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                   {addMode === 'local-dir' && (
                     <div className="space-y-3 rounded-xl border border-stone-800 bg-stone-950/70 p-4 text-xs">
                       <p className="text-[11px] leading-relaxed text-stone-400">
-                        挂载包含多个本地 MOD 工程子目录（含 <code className="text-amber-300">mod.manifest.json</code>）、
-                        <code className="text-amber-300">.jyx3mod.json</code> 或本地{' '}
-                        <code className="text-amber-300">catalog.json</code> 的磁盘目录，支持直接读取、编辑与热重载。
+                        {t('挂载包含多个本地 MOD 工程子目录（含')} <code className="text-amber-300">mod.manifest.json</code>）、
+                        <code className="text-amber-300">.jyx3mod.json</code> {t('或本地')}{' '}
+                        <code className="text-amber-300">catalog.json</code> {t('的磁盘目录，支持直接读取、编辑与热重载。')}
                       </p>
                       <input
                         value={localName}
                         onChange={(e) => setLocalName(e.target.value)}
-                        placeholder="数据源显示名称（可选）"
+                        placeholder={t('数据源显示名称（可选）')}
                         className="w-full rounded-xl border border-stone-700 bg-stone-900 px-3 py-2 text-sm text-white placeholder:text-stone-500 focus:border-amber-500 focus:outline-none"
                       />
 
@@ -1166,10 +1170,10 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                             onClick={() => void handlePickLocalDir()}
                             className="flex items-center gap-1.5 rounded-xl border border-amber-500/50 bg-amber-500/15 px-3.5 py-2 font-medium text-amber-200 hover:bg-amber-500/25"
                           >
-                            <FolderOpen className="h-4 w-4" /> 选择本地文件夹...
+                            <FolderOpen className="h-4 w-4" /> {t('选择本地文件夹...')}
                           </button>
                           {localHandleKey && (
-                            <span className="text-emerald-300">✓ 已授权浏览器文件夹句柄</span>
+                            <span className="text-emerald-300">{t('✓ 已授权浏览器文件夹句柄')}</span>
                           )}
                         </div>
                       )}
@@ -1178,7 +1182,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                         <div className="space-y-1.5">
                           <div className="flex items-center gap-2">
                             <HardDrive className="h-3.5 w-3.5 text-stone-400" />
-                            <span className="text-stone-300">或填写本地磁盘目录路径：</span>
+                            <span className="text-stone-300">{t('或填写本地磁盘目录路径：')}</span>
                             {caps.defaultWorkspaceDir && (
                               <button
                                 type="button"
@@ -1188,7 +1192,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                                 }}
                                 className="smm-inline-btn ml-auto text-amber-300 hover:underline"
                               >
-                                填入默认工作区
+                                {t('填入默认工作区')}
                               </button>
                             )}
                           </div>
@@ -1212,7 +1216,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                           className="flex items-center gap-1.5 rounded-xl border border-stone-700 bg-stone-900 px-3.5 py-1.5 text-xs text-stone-200 hover:border-amber-500 disabled:opacity-50"
                         >
                           {localLoading && <Loader2 className="h-3 w-3 animate-spin" />}
-                          扫描预览
+                          {t('扫描预览')}
                         </button>
                         <button
                           type="button"
@@ -1220,7 +1224,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                           onClick={() => void handleAddLocalDir()}
                           className="rounded-xl bg-amber-500 px-4 py-1.5 text-xs font-bold text-stone-950 hover:bg-amber-400 disabled:opacity-50"
                         >
-                          添加本地目录源
+                          {t('添加本地目录源')}
                         </button>
                       </div>
 
@@ -1233,7 +1237,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                           }`}
                         >
                           {localPreview.ok
-                            ? `✓ ${localPreview.sourceName}（扫描到 ${localPreview.modsCount} 个 MOD）`
+                            ? t('✓ {sourceName}（扫描到 {modsCount} 个 MOD）', { sourceName: localPreview.sourceName, modsCount: localPreview.modsCount })
                             : `✗ ${localPreview.error}`}
                         </div>
                       )}
@@ -1245,14 +1249,14 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                       <input
                         value={jsonName}
                         onChange={(e) => setJsonName(e.target.value)}
-                        placeholder="数据源名称（可选）"
+                        placeholder={t('数据源名称（可选）')}
                         className="w-full rounded-xl border border-stone-700 bg-stone-900 px-3 py-1.5 text-sm text-white placeholder:text-stone-500 focus:border-amber-500 focus:outline-none"
                       />
                       <textarea
                         value={jsonText}
                         onChange={(e) => setJsonText(e.target.value)}
                         rows={7}
-                        placeholder="粘贴 catalog.json 或 .jyx3mod.json..."
+                        placeholder={t('粘贴 catalog.json 或 .jyx3mod.json...')}
                         className="w-full rounded-xl border border-stone-700 bg-stone-900 p-3 font-mono text-xs text-stone-100 placeholder:text-stone-500 focus:border-amber-500 focus:outline-none"
                       />
                       <div className="flex items-center gap-2">
@@ -1262,7 +1266,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                           onClick={handlePreviewJson}
                           className="rounded-xl border border-stone-700 bg-stone-900 px-3.5 py-1.5 text-xs text-stone-200 hover:border-amber-500 disabled:opacity-50"
                         >
-                          预览
+                          {t('预览')}
                         </button>
                         <button
                           type="button"
@@ -1270,7 +1274,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                           onClick={handleAddJson}
                           className="rounded-xl bg-amber-500 px-4 py-1.5 text-xs font-bold text-stone-950 hover:bg-amber-400 disabled:opacity-50"
                         >
-                          添加 JSON 源
+                          {t('添加 JSON 源')}
                         </button>
                       </div>
 
@@ -1283,7 +1287,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                           }`}
                         >
                           {jsonPreview.ok
-                            ? `✓ ${jsonPreview.sourceName}（${jsonPreview.modsCount} 个 MOD）`
+                            ? t('✓ {sourceName}（{modsCount} 个 MOD）', { sourceName: jsonPreview.sourceName, modsCount: jsonPreview.modsCount })
                             : `✗ ${jsonPreview.error}`}
                         </div>
                       )}
@@ -1294,10 +1298,10 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                     <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-stone-700 bg-stone-950/60 px-6 py-10 text-center">
                       <Upload className="h-7 w-7 text-amber-400" />
                       <p className="mt-2.5 text-xs font-medium text-stone-200">
-                        导入本地 MOD 单包或数据源清单
+                        {t('导入本地 MOD 单包或数据源清单')}
                       </p>
                       <p className="mt-1 text-[11px] text-stone-400">
-                        支持 <code>.jyx3mod.json</code>（自动加入本地工程）或{' '}
+                        {t('支持')} <code>.jyx3mod.json</code>{t('（自动加入本地工程）或')}{' '}
                         <code>catalog.json</code>
                       </p>
                       <label
@@ -1305,7 +1309,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                         role="button"
                         className="mt-4 cursor-pointer rounded-xl bg-amber-500 px-5 py-2 text-xs font-bold text-stone-950 hover:bg-amber-400"
                       >
-                        选择本地 JSON 文件
+                        {t('选择本地 JSON 文件')}
                         <input
                           type="file"
                           accept=".json"
@@ -1340,24 +1344,24 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
 
         return (
           <DeleteLocalConfirmModal
-            title={cfg.kind === 'local-dir' ? '移除本地目录数据源' : '移除数据源'}
+            title={cfg.kind === 'local-dir' ? t('移除本地目录数据源') : t('移除数据源')}
             targetName={cfg.name}
-            targetKindLabel={KIND_LABELS[cfg.kind]}
+            targetKindLabel={t(KIND_LABELS[cfg.kind])}
             localPath={
               cfg.localPath ||
-              (cfg.fsHandleKey ? `${cfg.name}（本地授权目录）` : cfg.url)
+              (cfg.fsHandleKey ? t('{name}（本地授权目录）', { name: cfg.name }) : cfg.url)
             }
             supportsDeleteLocalFiles={supportsDeleteDisk}
-            keepFilesDescription="仅从数据源列表取消挂载，本地磁盘上的目录与 MOD 文件保持完好。"
-            deleteFilesWarning="危险操作：将移除该数据源，并永久删除本地磁盘上该 MOD 工程目录中的文件，此操作无法撤销！"
+            keepFilesDescription={t('仅从数据源列表取消挂载，本地磁盘上的目录与 MOD 文件保持完好。')}
+            deleteFilesWarning={t('危险操作：将移除该数据源，并永久删除本地磁盘上该 MOD 工程目录中的文件，此操作无法撤销！')}
             nonDiskNotice={
               cfg.kind === 'local-dir'
-                ? '移除本地目录数据源仅取消挂载，不会删除本地磁盘上的任何文件。如需删除单个 MOD 工程文件，请在 MOD 卡片上操作。'
-                : '仅从数据源列表中移除该订阅配置，不影响已克隆到本地的 MOD 工程。'
+                ? t('移除本地目录数据源仅取消挂载，不会删除本地磁盘上的任何文件。如需删除单个 MOD 工程文件，请在 MOD 卡片上操作。')
+                : t('仅从数据源列表中移除该订阅配置，不影响已克隆到本地的 MOD 工程。')
             }
-            confirmLabelWhenKeeping="仅移除数据源（保留本地文件）"
-            confirmLabelWhenDeletingFiles="确认并删除本地文件"
-            confirmLabelWhenNonDisk="确认移除数据源"
+            confirmLabelWhenKeeping={t('仅移除数据源（保留本地文件）')}
+            confirmLabelWhenDeletingFiles={t('确认并删除本地文件')}
+            confirmLabelWhenNonDisk={t('确认移除数据源')}
             busy={removingSource}
             onCancel={() => setPendingRemoveSource(null)}
             onConfirm={async ({ deleteDiskFiles }) => {
@@ -1388,7 +1392,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                         { deleteDiskFiles: true }
                       );
                   if (!res.ok) {
-                    pushToast(res.error || '删除本地文件失败', 'warn');
+                    pushToast(res.error || t('删除本地文件失败'), 'warn');
                     return;
                   }
                   if (
@@ -1408,8 +1412,8 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                 await syncLocalWorkspace(customMods);
                 pushToast(
                   deleteDiskFiles && supportsDeleteDisk
-                    ? `已移除数据源【${cfg.name}】并删除本地文件`
-                    : `已移除数据源【${cfg.name}】（本地文件已保留）`,
+                    ? t('已移除数据源【{name}】并删除本地文件', { name: cfg.name })
+                    : t('已移除数据源【{name}】（本地文件已保留）', { name: cfg.name }),
                   'info'
                 );
                 setPendingRemoveSource(null);

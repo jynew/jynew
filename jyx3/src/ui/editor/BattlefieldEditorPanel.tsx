@@ -27,6 +27,8 @@ import { setActiveModAssetContext } from '../../platform/localWorkspace';
 import { useEditorStore, type GridPaintTool } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { DockWorkspace } from './DockWorkspace';
+import { t } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 const BATTLEFIELD_DEFAULT_DOCK_LAYOUT: DockNode = createSplitNode(
   'bf_root_split',
@@ -114,6 +116,7 @@ function makeDefault6v6Spawns(grid: BattleGridConfig): BattleGridConfig['cells']
 }
 
 export const BattlefieldEditorPanel: React.FC = () => {
+  useLocale();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<SceneRenderer | null>(null);
   const lastLoadedVisualKeyRef = useRef<string | null>(null);
@@ -347,7 +350,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
       onEditorTransformEnd: () => dragCallbacksRef.current.endTransformDrag(),
       onEditorPaintCell: (coord) => paintCellAtRef.current(coord.col, coord.row),
       onEditorModelError: (_entityKey, url, msg) =>
-        dragCallbacksRef.current.pushToast(`3D 战场模型加载失败 (${url}): ${msg}`, 'warn'),
+        dragCallbacksRef.current.pushToast(t('3D 战场模型加载失败 ({url}): {msg}', { url, msg }), 'warn'),
       onSceneLoading: (loading) => {
         setSceneLoading(loading);
         if (!loading) {
@@ -443,7 +446,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
         ? buildGridFromBattleMeta(meta, effectiveMode === 'battle' ? activeBattle?.id : undefined)
         : null;
       if (!parsed) {
-        pushToast('当前 Meta 文件中未找到原版战棋格网数据 (battleBoxes)', 'warn');
+        pushToast(t('当前 Meta 文件中未找到原版战棋格网数据 (battleBoxes)'), 'warn');
         return;
       }
       if (effectiveMode === 'battle' && activeBattle) {
@@ -460,7 +463,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
           }
         });
       }
-      pushToast(`已从原版 Meta 导入 ${parsed.cols}×${parsed.rows} 战棋格网`, 'success');
+      pushToast(t('已从原版 Meta 导入 {cols}×{rows} 战棋格网', { cols: parsed.cols, rows: parsed.rows }), 'success');
       requestAnimationFrame(() => rendererRef.current?.focusEditorOnBattleGrid());
     } finally {
       setMetaImporting(false);
@@ -474,7 +477,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
     mutateMod((d) => {
       d.battles.push({
         id,
-        name: `新战场对决 ${d.battles.length + 1}`,
+        name: t('新战场对决 {val}', { val: d.battles.length + 1 }),
         sceneId: defaultSceneId,
         bgmId: '5',
         canRetreat: true,
@@ -495,7 +498,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
       if (targetSceneId) {
         setSelectedSceneId(targetSceneId);
         setActiveTab('scene');
-        pushToast('已在「3D 场景」中打开该战斗场景，可直接编辑模型与灯光', 'info');
+        pushToast(t('已在「3D 场景」中打开该战斗场景，可直接编辑模型与灯光'), 'info');
       }
     } else if (activeScene) {
       setSelectedSceneId(activeScene.id);
@@ -549,11 +552,11 @@ export const BattlefieldEditorPanel: React.FC = () => {
 
   const BRUSH_OPTIONS: Array<{ val: GridPaintTool; label: string; hotkey: string; tone: string }> =
     [
-      { val: 'off', label: '浏览视角', hotkey: '1', tone: 'bg-stone-200 text-stone-950' },
-      { val: 'walkable', label: '可走格', hotkey: '2', tone: 'bg-sky-500 text-stone-950' },
-      { val: 'blocked', label: '障碍格', hotkey: '3', tone: 'bg-red-500 text-white' },
-      { val: 'player_spawn', label: '我方出生', hotkey: '4', tone: 'bg-emerald-500 text-stone-950' },
-      { val: 'enemy_spawn', label: '敌方出生', hotkey: '5', tone: 'bg-orange-500 text-stone-950' },
+      { val: 'off', label: t('浏览视角'), hotkey: '1', tone: 'bg-stone-200 text-stone-950' },
+      { val: 'walkable', label: t('可走格'), hotkey: '2', tone: 'bg-sky-500 text-stone-950' },
+      { val: 'blocked', label: t('障碍格'), hotkey: '3', tone: 'bg-red-500 text-white' },
+      { val: 'player_spawn', label: t('我方出生'), hotkey: '4', tone: 'bg-emerald-500 text-stone-950' },
+      { val: 'enemy_spawn', label: t('敌方出生'), hotkey: '5', tone: 'bg-orange-500 text-stone-950' },
     ];
 
   const listPanel = (
@@ -561,7 +564,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
         <div className="border-b border-stone-800 p-3 space-y-2">
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-xs font-bold text-sky-300">
-              <Grid3X3 className="h-4 w-4" /> 战场编辑
+              <Grid3X3 className="h-4 w-4" /> {t('战场编辑')}
             </span>
             {effectiveMode === 'battle' ? (
               <button
@@ -569,7 +572,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
                 onClick={handleCreateBattle}
                 className="flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25"
               >
-                <Plus className="h-3 w-3" /> 新建战斗
+                <Plus className="h-3 w-3" /> {t('新建战斗')}
               </button>
             ) : (
               <button
@@ -580,7 +583,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
                 }}
                 className="flex items-center gap-1 rounded-md border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25"
               >
-                <Plus className="h-3 w-3" /> 新建战斗场景
+                <Plus className="h-3 w-3" /> {t('新建战斗场景')}
               </button>
             )}
           </div>
@@ -596,7 +599,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
                   : 'text-stone-400 hover:text-stone-100'
               }`}
             >
-              <Swords className="h-3.5 w-3.5" /> 战斗 ({mod.battles.length})
+              <Swords className="h-3.5 w-3.5" /> {t('战斗 (')}{mod.battles.length})
             </button>
             <button
               type="button"
@@ -616,7 +619,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
                   : 'text-stone-400 hover:text-stone-100'
               }`}
             >
-              <Map className="h-3.5 w-3.5" /> 场景棋盘 ({mod.scenes.length})
+              <Map className="h-3.5 w-3.5" /> {t('场景棋盘 (')}{mod.scenes.length})
             </button>
           </div>
 
@@ -624,9 +627,9 @@ export const BattlefieldEditorPanel: React.FC = () => {
             <div className="grid grid-cols-3 gap-1 rounded-lg bg-stone-950/70 p-0.5 text-[10px]">
               {(
                 [
-                  ['all', `全部 ${mod.scenes.length}`],
-                  ['battle', `战斗 ${battleScenesList.length}`],
-                  ['explore', `探索 ${otherScenesList.length}`],
+                  ['all', t('全部 {scenesCount}', { scenesCount: mod.scenes.length })],
+                  ['battle', t('战斗 {battleScenesListCount}', { battleScenesListCount: battleScenesList.length })],
+                  ['explore', t('探索 {otherScenesListCount}', { otherScenesListCount: otherScenesList.length })],
                 ] as const
               ).map(([val, lbl]) => (
                 <button
@@ -652,7 +655,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={
-                effectiveMode === 'battle' ? '搜索战斗名称或 ID...' : '搜索 3D 场景名称...'
+                effectiveMode === 'battle' ? t('搜索战斗名称或 ID...') : t('搜索 3D 场景名称...')
               }
               className="w-full rounded-md border border-stone-800 bg-stone-950 py-1.5 pl-8 pr-7 text-xs text-stone-200 placeholder:text-stone-600 outline-none focus:border-sky-500/60"
             />
@@ -671,7 +674,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
         <div className="flex-1 overflow-y-auto p-1.5 space-y-1">
           {effectiveMode === 'battle' ? (
             filteredBattles.length === 0 ? (
-              <div className="px-3 py-8 text-center text-xs text-stone-500">未找到匹配的战斗</div>
+              <div className="px-3 py-8 text-center text-xs text-stone-500">{t('未找到匹配的战斗')}</div>
             ) : (
               filteredBattles.map((b) => {
                 const sc = mod.scenes.find((s) => s.id === b.sceneId);
@@ -694,28 +697,28 @@ export const BattlefieldEditorPanel: React.FC = () => {
                       <span className="truncate text-xs font-semibold">{b.name}</span>
                       {b.battleGrid ? (
                         <span className="shrink-0 rounded border border-amber-500/40 bg-amber-950/70 px-1.5 py-0.5 text-[10px] text-amber-300">
-                          专属棋盘
+                          {t('专属棋盘')}
                         </span>
                       ) : b.battleSceneMetaUrl || sc?.sceneMetaUrl ? (
                         <span className="shrink-0 rounded border border-emerald-500/35 bg-emerald-950/60 px-1.5 py-0.5 text-[10px] text-emerald-300">
-                          原版格网
+                          {t('原版格网')}
                         </span>
                       ) : (
                         <span className="shrink-0 rounded bg-stone-800 px-1.5 py-0.5 text-[10px] text-stone-400">
-                          场景棋盘
+                          {t('场景棋盘')}
                         </span>
                       )}
                     </div>
                     <div className="mt-1 flex items-center justify-between text-[10px] text-stone-500">
-                      <span className="truncate">底图: {arenaLabel}</span>
-                      <span className="shrink-0">{b.enemies.length} 敌</span>
+                      <span className="truncate">{t('底图:')} {arenaLabel}</span>
+                      <span className="shrink-0">{b.enemies.length} {t('敌')}</span>
                     </div>
                   </button>
                 );
               })
             )
           ) : sortedScenes.length === 0 ? (
-            <div className="px-3 py-8 text-center text-xs text-stone-500">未找到匹配的场景</div>
+            <div className="px-3 py-8 text-center text-xs text-stone-500">{t('未找到匹配的场景')}</div>
           ) : (
             sortedScenes.map((s) => {
               const selected = s.id === activeScene?.id;
@@ -735,24 +738,24 @@ export const BattlefieldEditorPanel: React.FC = () => {
                     <span className="truncate text-xs font-semibold">{s.name}</span>
                     {s.isBattleScene ? (
                       <span className="shrink-0 rounded border border-rose-500/40 bg-rose-950/70 px-1.5 py-0.5 text-[10px] text-rose-300">
-                        战斗场景
+                        {t('战斗场景')}
                       </span>
                     ) : s.isWorldMap ? (
                       <span className="shrink-0 rounded bg-stone-800 px-1.5 py-0.5 text-[10px] text-sky-300">
-                        大地图
+                        {t('大地图')}
                       </span>
                     ) : (
                       <span className="shrink-0 rounded bg-stone-800 px-1.5 py-0.5 text-[10px] text-stone-400">
-                        探索场景
+                        {t('探索场景')}
                       </span>
                     )}
                   </div>
                   <div className="mt-1 flex items-center justify-between text-[10px] text-stone-500">
                     <span>
-                      {s.battleGrid.cols}×{s.battleGrid.rows} 格
+                      {s.battleGrid.cols}×{s.battleGrid.rows} {t('格')}
                     </span>
                     <span>
-                      我{stats.playerSpawns} / 敌{stats.enemySpawns} / 障{stats.blocked}
+                      {t('我')}{stats.playerSpawns} {t('/ 敌')}{stats.enemySpawns} {t('/ 障')}{stats.blocked}
                     </span>
                   </div>
                 </button>
@@ -769,7 +772,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
           <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-stone-950/60 backdrop-blur-[2px]">
             <div className="flex items-center gap-2 rounded-xl border border-stone-700 bg-stone-900/95 px-4 py-2 text-xs text-sky-200 shadow-lg">
               <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-sky-400/30 border-t-sky-400" />
-              正在加载 3D 战场场景…
+              {t('正在加载 3D 战场场景…')}
             </div>
           </div>
         )}
@@ -781,14 +784,14 @@ export const BattlefieldEditorPanel: React.FC = () => {
             data-battlefield-brush-bar="true"
           >
             <span className="flex items-center gap-1 px-2 text-sky-300 font-semibold">
-              <Grid3X3 className="h-3.5 w-3.5" /> 战场格刷:
+              <Grid3X3 className="h-3.5 w-3.5" /> {t('战场格刷:')}
             </span>
             {BRUSH_OPTIONS.map((opt) => (
               <button
                 key={opt.val}
                 type="button"
                 onClick={() => setPaintTool(opt.val)}
-                title={`快捷键 ${opt.hotkey}`}
+                title={t('快捷键 {hotkey}', { hotkey: opt.hotkey })}
                 className={`rounded-lg px-2.5 py-1 transition ${
                   paintTool === opt.val
                     ? `${opt.tone} font-bold shadow-sm`
@@ -804,18 +807,18 @@ export const BattlefieldEditorPanel: React.FC = () => {
             <button
               type="button"
               onClick={() => rendererRef.current?.focusEditorOnBattleGrid()}
-              title="将 3D 镜头对准战场棋盘 (快捷键 F)"
+              title={t('将 3D 镜头对准战场棋盘 (快捷键 F)')}
               className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-stone-200 hover:bg-stone-800 hover:text-sky-300"
             >
-              <Crosshair className="h-3.5 w-3.5" /> 聚焦棋盘 (F)
+              <Crosshair className="h-3.5 w-3.5" /> {t('聚焦棋盘 (F)')}
             </button>
             <button
               type="button"
               onClick={handleOpenArenaInSceneEditor}
-              title="跳转到「3D 场景」编辑该战场的 3D 模型、摆件与灯光"
+              title={t('跳转到「3D 场景」编辑该战场的 3D 模型、摆件与灯光')}
               className="flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-amber-200 hover:bg-amber-500/25"
             >
-              <Map className="h-3.5 w-3.5" /> 编辑 3D 场景
+              <Map className="h-3.5 w-3.5" /> {t('编辑 3D 场景')}
             </button>
           </div>
         </div>
@@ -827,18 +830,18 @@ export const BattlefieldEditorPanel: React.FC = () => {
               {effectiveGrid.cols}×{effectiveGrid.rows}
             </span>
             <span className="text-stone-500">·</span>
-            <span className="text-sky-300">可走 {gridStats.walkable}</span>
-            <span className="text-red-400">障碍 {gridStats.blocked}</span>
-            <span className="text-emerald-400">我方出生 {gridStats.playerSpawns}</span>
-            <span className="text-orange-400">敌方出生 {gridStats.enemySpawns}</span>
+            <span className="text-sky-300">{t('可走')} {gridStats.walkable}</span>
+            <span className="text-red-400">{t('障碍')} {gridStats.blocked}</span>
+            <span className="text-emerald-400">{t('我方出生')} {gridStats.playerSpawns}</span>
+            <span className="text-orange-400">{t('敌方出生')} {gridStats.enemySpawns}</span>
             {(gridStats.playerSpawns === 0 || gridStats.enemySpawns === 0) && (
               <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300">
-                提示: 建议至少绘制 1 处我方与敌方出生点
+                {t('提示: 建议至少绘制 1 处我方与敌方出生点')}
               </span>
             )}
           </div>
           <div className="hidden rounded-xl border border-stone-800 bg-stone-900/85 px-3 py-1.5 text-[11px] text-stone-400 backdrop-blur lg:block">
-            左键点击/拖拽涂刷格子 · 右键+WSAD 飞行 · 中键平移 · 滚轮缩放 · 1~5 切笔刷
+            {t('左键点击/拖拽涂刷格子 · 右键+WSAD 飞行 · 中键平移 · 滚轮缩放 · 1~5 切笔刷')}
           </div>
         </div>
 
@@ -852,8 +855,8 @@ export const BattlefieldEditorPanel: React.FC = () => {
           <div className="flex items-center justify-between gap-2">
             <span className="truncate font-bold text-sky-200">
               {effectiveMode === 'battle'
-                ? activeBattle?.name || '未选择战斗'
-                : activeScene?.name || '未选择场景'}
+                ? activeBattle?.name || t('未选择战斗')
+                : activeScene?.name || t('未选择场景')}
             </span>
             <span className="shrink-0 rounded bg-stone-800 px-1.5 py-0.5 font-mono text-[10px] text-stone-400">
               {effectiveMode === 'battle' ? activeBattle?.id : activeScene?.id}
@@ -861,8 +864,8 @@ export const BattlefieldEditorPanel: React.FC = () => {
           </div>
           <div className="mt-1 text-[11px] text-stone-400">
             {effectiveMode === 'battle'
-              ? '战棋战场格网、障碍与布阵编辑'
-              : '3D 场景默认战棋棋盘配置'}
+              ? t('战棋战场格网、障碍与布阵编辑')
+              : t('3D 场景默认战棋棋盘配置')}
           </div>
         </div>
 
@@ -870,14 +873,14 @@ export const BattlefieldEditorPanel: React.FC = () => {
         <div className="space-y-2.5 rounded-xl border border-stone-800 bg-stone-950/75 p-3">
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1 font-semibold text-amber-200">
-              <Layers className="h-3.5 w-3.5 text-amber-400" /> 关联 3D 战斗场景
+              <Layers className="h-3.5 w-3.5 text-amber-400" /> {t('关联 3D 战斗场景')}
             </span>
             <button
               type="button"
               onClick={handleOpenArenaInSceneEditor}
               className="flex items-center gap-1 text-[11px] text-amber-300 hover:underline"
             >
-              3D 地编 <ExternalLink className="h-3 w-3" />
+              {t('3D 地编')} <ExternalLink className="h-3 w-3" />
             </button>
           </div>
 
@@ -885,10 +888,10 @@ export const BattlefieldEditorPanel: React.FC = () => {
             <>
               <div>
                 <div className="mb-1 flex items-center justify-between">
-                  <label className="text-[11px] text-stone-400">绑定 3D 场景 (sceneId)</label>
+                  <label className="text-[11px] text-stone-400">{t('绑定 3D 场景 (sceneId)')}</label>
                   {activeScene?.isBattleScene && (
                     <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300">
-                      已关联 3D 战斗场景
+                      {t('已关联 3D 战斗场景')}
                     </span>
                   )}
                 </div>
@@ -912,15 +915,15 @@ export const BattlefieldEditorPanel: React.FC = () => {
                   className="w-full rounded-lg border border-stone-700 bg-stone-900 px-2 py-1.5 text-xs text-stone-100"
                 >
                   {battleScenesList.length > 0 && (
-                    <optgroup label={`3D 战斗场景 (${battleScenesList.length})`}>
+                    <optgroup label={t('3D 战斗场景 ({battleScenesListCount})', { battleScenesListCount: battleScenesList.length })}>
                       {battleScenesList.map((s) => (
                         <option key={s.id} value={s.id}>
-                          [战斗] {s.name} ({s.id})
+                          {t('[战斗]')} {s.name} ({s.id})
                         </option>
                       ))}
                     </optgroup>
                   )}
-                  <optgroup label={`探索 / 其他 3D 场景 (${otherScenesList.length})`}>
+                  <optgroup label={t('探索 / 其他 3D 场景 ({otherScenesListCount})', { otherScenesListCount: otherScenesList.length })}>
                     {otherScenesList.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.name} ({s.id})
@@ -930,21 +933,21 @@ export const BattlefieldEditorPanel: React.FC = () => {
                 </select>
                 {activeScene?.isBattleScene && (
                   <div className="mt-1 text-[10px] text-stone-500">
-                    共 {mod.battles.filter((b) => b.sceneId === activeScene.id).length} 场战斗关联此 3D 战斗场景
+                    {t('共')} {mod.battles.filter((b) => b.sceneId === activeScene.id).length} {t('场战斗关联此 3D 战斗场景')}
                   </div>
                 )}
               </div>
               {activeBattle.battleSceneGltfUrl && (
                 <div className="rounded-lg border border-amber-600/40 bg-amber-950/30 p-2 text-[11px] text-amber-200 space-y-1.5">
                   <div className="truncate font-mono text-[10px] text-amber-300/90">
-                    独立底图: {activeBattle.battleSceneGltfUrl.split('/').pop()}
+                    {t('独立底图:')} {activeBattle.battleSceneGltfUrl.split('/').pop()}
                   </div>
                   <button
                     type="button"
                     onClick={handleOpenArenaInSceneEditor}
                     className="w-full rounded bg-amber-500/20 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/30"
                   >
-                    提取为 3D 战斗场景并进入地编 →
+                    {t('提取为 3D 战斗场景并进入地编 →')}
                   </button>
                 </div>
               )}
@@ -952,7 +955,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
           ) : activeScene ? (
             <div className="flex items-center justify-between text-[11px]">
               <span className="text-stone-400">
-                当前为 {activeScene.isBattleScene ? '3D 战斗场景' : '普通 3D 场景'}
+                {t('当前为')} {activeScene.isBattleScene ? t('3D 战斗场景') : t('普通 3D 场景')}
               </span>
               {!activeScene.isBattleScene && (
                 <button
@@ -965,7 +968,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
                   }
                   className="rounded border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[10px] text-rose-200 hover:bg-rose-500/25"
                 >
-                  标记为战斗场景
+                  {t('标记为战斗场景')}
                 </button>
               )}
             </div>
@@ -974,7 +977,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
           {/* Grid Source Status & Actions */}
           <div className="border-t border-stone-800/80 pt-2 space-y-1.5">
             <div className="flex items-center justify-between text-[11px]">
-              <span className="text-stone-400">当前棋盘来源</span>
+              <span className="text-stone-400">{t('当前棋盘来源')}</span>
               <span
                 className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                   gridSourceKind === 'battle-custom'
@@ -985,12 +988,12 @@ export const BattlefieldEditorPanel: React.FC = () => {
                 }`}
               >
                 {gridSourceKind === 'battle-custom'
-                  ? '本战专属棋盘'
+                  ? t('本战专属棋盘')
                   : gridSourceKind === 'meta-preview'
-                    ? '原版 Meta 预览（涂刷即编辑）'
+                    ? t('原版 Meta 预览（涂刷即编辑）')
                     : gridSourceKind === 'scene-custom'
-                      ? '战斗场景棋盘'
-                      : '场景共享棋盘'}
+                      ? t('战斗场景棋盘')
+                      : t('场景共享棋盘')}
               </span>
             </div>
 
@@ -1003,7 +1006,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
                   className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-emerald-600/50 bg-emerald-950/40 px-2 py-1 text-[11px] text-emerald-200 hover:bg-emerald-900/50 disabled:opacity-50"
                 >
                   <Download className="h-3 w-3" />
-                  {metaImporting ? '导入中...' : '从 Meta 导入原版格网'}
+                  {metaImporting ? t('导入中...') : t('从 Meta 导入原版格网')}
                 </button>
               )}
 
@@ -1018,7 +1021,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
                   }
                   className="flex-1 rounded-lg border border-amber-600/50 bg-amber-950/40 px-2 py-1 text-[11px] text-amber-200 hover:bg-amber-900/50"
                 >
-                  创建本战专属棋盘
+                  {t('创建本战专属棋盘')}
                 </button>
               )}
 
@@ -1034,11 +1037,11 @@ export const BattlefieldEditorPanel: React.FC = () => {
                           sc.battleGrid = cloneGrid(activeBattle.battleGrid);
                         }
                       });
-                      pushToast(`已同步棋盘至场景「${activeScene.name}」`, 'success');
+                      pushToast(t('已同步棋盘至场景「{name}」', { name: activeScene.name }), 'success');
                     }}
                     className="flex-1 rounded-lg border border-sky-700/50 bg-sky-950/40 px-2 py-1 text-[11px] text-sky-200 hover:bg-sky-900/50"
                   >
-                    同步至场景
+                    {t('同步至场景')}
                   </button>
                   <button
                     type="button"
@@ -1049,9 +1052,9 @@ export const BattlefieldEditorPanel: React.FC = () => {
                       })
                     }
                     className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-900 px-2 py-1 text-[11px] text-stone-300 hover:border-red-500 hover:text-red-200"
-                    title="移除本战专属覆盖，恢复使用关联场景棋盘"
+                    title={t('移除本战专属覆盖，恢复使用关联场景棋盘')}
                   >
-                    <RotateCcw className="h-3 w-3" /> 恢复继承
+                    <RotateCcw className="h-3 w-3" /> {t('恢复继承')}
                   </button>
                 </>
               )}
@@ -1061,10 +1064,10 @@ export const BattlefieldEditorPanel: React.FC = () => {
 
         {/* Grid Geometry & Spatial Parameters */}
         <div className="space-y-2.5 rounded-xl border border-stone-800 bg-stone-950/75 p-3">
-          <div className="font-semibold text-sky-300">棋盘尺寸与空间对齐</div>
+          <div className="font-semibold text-sky-300">{t('棋盘尺寸与空间对齐')}</div>
           <div className="grid grid-cols-3 gap-1.5">
             <div>
-              <label className="mb-1 block text-[11px] text-stone-400">列 (cols)</label>
+              <label className="mb-1 block text-[11px] text-stone-400">{t('列 (cols)')}</label>
               <input
                 type="number"
                 min={6}
@@ -1081,7 +1084,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] text-stone-400">行 (rows)</label>
+              <label className="mb-1 block text-[11px] text-stone-400">{t('行 (rows)')}</label>
               <input
                 type="number"
                 min={6}
@@ -1098,7 +1101,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] text-stone-400">格宽 (m)</label>
+              <label className="mb-1 block text-[11px] text-stone-400">{t('格宽 (m)')}</label>
               <input
                 type="number"
                 step="0.1"
@@ -1119,7 +1122,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
 
           <div className="grid grid-cols-2 gap-1.5">
             <div>
-              <label className="mb-1 block text-[11px] text-stone-400">原点 X</label>
+              <label className="mb-1 block text-[11px] text-stone-400">{t('原点 X')}</label>
               <input
                 type="number"
                 step="0.5"
@@ -1135,7 +1138,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] text-stone-400">原点 Z</label>
+              <label className="mb-1 block text-[11px] text-stone-400">{t('原点 Z')}</label>
               <input
                 type="number"
                 step="0.5"
@@ -1171,7 +1174,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
               }}
               className="rounded-lg border border-sky-700/50 bg-sky-950/50 py-1.5 text-[11px] text-sky-200 hover:bg-sky-900/50"
             >
-              以视口中心居中
+              {t('以视口中心居中')}
             </button>
             <button
               type="button"
@@ -1181,11 +1184,11 @@ export const BattlefieldEditorPanel: React.FC = () => {
                   delete g.playerSpawnOrder;
                   delete g.enemySpawnOrder;
                 });
-                pushToast('已自动生成左右 6v6 敌我出生点', 'info');
+                pushToast(t('已自动生成左右 6v6 敌我出生点'), 'info');
               }}
               className="flex items-center justify-center gap-1 rounded-lg border border-emerald-700/50 bg-emerald-950/40 py-1.5 text-[11px] text-emerald-200 hover:bg-emerald-900/50"
             >
-              <Sparkles className="h-3 w-3" /> 自动 6v6 布阵
+              <Sparkles className="h-3 w-3" /> {t('自动 6v6 布阵')}
             </button>
           </div>
 
@@ -1211,7 +1214,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
             }}
             className="flex w-full items-center justify-center gap-1 rounded-lg border border-stone-700 bg-stone-900 py-1.5 text-[11px] text-stone-300 hover:border-red-500 hover:text-red-300"
           >
-            <Trash2 className="h-3 w-3" /> 清空全部障碍与出生点
+            <Trash2 className="h-3 w-3" /> {t('清空全部障碍与出生点')}
           </button>
         </div>
 
@@ -1220,10 +1223,10 @@ export const BattlefieldEditorPanel: React.FC = () => {
           <div className="space-y-2 rounded-xl border border-stone-800 bg-stone-950/75 p-3">
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1 font-semibold text-amber-200">
-                <Swords className="h-3.5 w-3.5 text-amber-400" /> 参战阵容摘要
+                <Swords className="h-3.5 w-3.5 text-amber-400" /> {t('参战阵容摘要')}
               </span>
               <span className="text-[10px] text-stone-400">
-                最多上阵 {activeBattle.maxPartySize} 人 · {activeBattle.canRetreat ? '可撤退' : '不可撤退'}
+                {t('最多上阵')} {activeBattle.maxPartySize} {t('人 ·')} {activeBattle.canRetreat ? t('可撤退') : t('不可撤退')}
               </span>
             </div>
             <div className="flex flex-wrap gap-1">
@@ -1253,26 +1256,26 @@ export const BattlefieldEditorPanel: React.FC = () => {
               }}
               className="w-full rounded-lg border border-amber-500/40 bg-amber-500/15 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25"
             >
-              前往「战斗配置」编辑敌方与奖励 →
+              {t('前往「战斗配置」编辑敌方与奖励 →')}
             </button>
           </div>
         )}
 
         {/* Color Legend */}
         <div className="rounded-xl border border-stone-800/80 bg-stone-950/60 p-2.5 text-[11px] text-stone-400 space-y-1.5">
-          <div className="font-semibold text-stone-300">格网图例</div>
+          <div className="font-semibold text-stone-300">{t('格网图例')}</div>
           <div className="grid grid-cols-2 gap-1.5">
             <span className="flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-sm bg-sky-400/70" /> 可行走格
+              <span className="h-2.5 w-2.5 rounded-sm bg-sky-400/70" /> {t('可行走格')}
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-sm bg-red-500/80" /> 不可通行障碍
+              <span className="h-2.5 w-2.5 rounded-sm bg-red-500/80" /> {t('不可通行障碍')}
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500/85" /> 我方出生位
+              <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500/85" /> {t('我方出生位')}
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-sm bg-orange-500/85" /> 敌方出生位
+              <span className="h-2.5 w-2.5 rounded-sm bg-orange-500/85" /> {t('敌方出生位')}
             </span>
           </div>
         </div>
@@ -1290,19 +1293,19 @@ export const BattlefieldEditorPanel: React.FC = () => {
         panels={[
           {
             id: 'list',
-            title: '战场与场景列表',
+            title: t('战场与场景列表'),
             icon: <Swords className="h-3.5 w-3.5 text-amber-400" />,
             content: listPanel,
           },
           {
             id: 'viewport',
-            title: '3D 战场视窗',
+            title: t('3D 战场视窗'),
             icon: <Grid3X3 className="h-3.5 w-3.5 text-sky-400" />,
             content: viewportPanel,
           },
           {
             id: 'inspector',
-            title: '战场棋盘参数',
+            title: t('战场棋盘参数'),
             icon: <Layers className="h-3.5 w-3.5 text-emerald-400" />,
             content: inspectorPanel,
           },

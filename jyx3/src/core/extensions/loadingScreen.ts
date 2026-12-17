@@ -1,3 +1,4 @@
+import { t, tMod } from '../i18n';
 import type { ModPackage } from '../schema/modSchema';
 import { BUILTIN_MOD_DESCRIPTORS } from '../store/builtinModsMeta';
 import {
@@ -125,24 +126,30 @@ export function resolveLoadingScreenState(params: {
   const seal =
     custom?.seal !== undefined ? custom.seal.trim() || undefined : undefined;
 
+  const modName = tMod(mod.meta.name);
+  const modAuthor = mod.meta.author ? tMod(mod.meta.author) : undefined;
+  const locSceneName = sceneName ? tMod(sceneName) : undefined;
+  const locBattleName = battleName ? tMod(battleName) : undefined;
+
   const defaultTitle =
     kind === 'battle'
-      ? battleName || sceneName || mod.meta.name
+      ? locBattleName || locSceneName || modName
       : kind === 'scene'
-        ? sceneName || mod.meta.name
-        : mod.meta.name;
-  const title = custom?.title !== undefined ? custom.title : defaultTitle;
+        ? locSceneName || modName
+        : modName;
+  const title = custom?.title !== undefined ? tMod(custom.title) : defaultTitle;
 
   const defaultSubtitle =
     kind === 'battle'
-      ? sceneName && sceneName !== defaultTitle
-        ? `${mod.meta.name} · ${sceneName}`
-        : mod.meta.name
-      : kind === 'scene' && sceneName && sceneName !== mod.meta.name
-        ? mod.meta.name
-        : mod.meta.author || undefined;
-  const subtitle =
+      ? locSceneName && locSceneName !== defaultTitle
+        ? `${modName} · ${locSceneName}`
+        : modName
+      : kind === 'scene' && locSceneName && locSceneName !== modName
+        ? modName
+        : modAuthor || undefined;
+  const rawSubtitle =
     custom?.subtitle !== undefined ? custom.subtitle.trim() || undefined : defaultSubtitle;
+  const subtitle = rawSubtitle ? tMod(rawSubtitle) : undefined;
 
   let tip: string | undefined;
   if (custom?.tip !== undefined) {
@@ -166,9 +173,9 @@ export function resolveLoadingScreenState(params: {
     logoUrl,
     title,
     subtitle,
-    seal,
-    tip,
-    loadingText: custom?.loadingText?.trim() || '载入中…',
+    seal: seal ? tMod(seal) : undefined,
+    tip: tip ? tMod(tip) : undefined,
+    loadingText: custom?.loadingText?.trim() ? tMod(custom.loadingText.trim()) : t('载入中…'),
     theme,
     accentColor: custom?.accentColor?.trim() || '#f2cf87',
     hideProgressBar: Boolean(custom?.hideProgressBar),

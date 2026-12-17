@@ -19,6 +19,8 @@ import {
 import { useGameStore } from '../../store/gameStore';
 import { ItemArt, Portrait } from './Ink';
 import './customPanel.css';
+import { t as tr, tMod } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 const RARITY_LABELS: Record<CustomPanelRarity, string> = {
   common: '凡品',
@@ -61,7 +63,8 @@ function adaptColorForTheme(color: string | undefined, theme: CustomPanelTheme):
 }
 
 function renderPanelRichText(raw: string, theme: CustomPanelTheme): React.ReactNode {
-  const parts = String(raw ?? '').split(/(<color=[^>]+>.*?<\/color>)/gi);
+  const localized = tMod(raw);
+  const parts = String(localized ?? '').split(/(<color=[^>]+>.*?<\/color>)/gi);
   return parts.map((part, idx) => {
     const m = /^<color=([^>]+)>(.*?)<\/color>$/i.exec(part);
     if (m) {
@@ -88,7 +91,7 @@ function normalizeRarity(raw?: string): CustomPanelRarity {
   return 'common';
 }
 
-const CornerFret: React.FC<{ pos: 'tl' | 'tr' | 'bl' | 'br' }> = ({ pos }) => (
+const CornerFret: React.FC<{ pos: 'tl' | 'tr' | 'bl' | 'br' }> = ({ pos }) => { useLocale(); return (
   <svg
     className={`cp-corner cp-corner--${pos}`}
     viewBox="0 0 24 24"
@@ -102,9 +105,9 @@ const CornerFret: React.FC<{ pos: 'tl' | 'tr' | 'bl' | 'br' }> = ({ pos }) => (
       strokeLinecap="square"
     />
   </svg>
-);
+); };
 
-const CelestialAltarBackdrop: React.FC = () => (
+const CelestialAltarBackdrop: React.FC = () => { useLocale(); return (
   <div className="cp-ritual-bg" aria-hidden="true">
     <div className="cp-ritual-glow" />
     <svg className="cp-ritual-ring" viewBox="0 0 400 400" fill="none">
@@ -144,7 +147,7 @@ const CelestialAltarBackdrop: React.FC = () => (
       ))}
     </div>
   </div>
-);
+); };
 
 const CardArtVisual: React.FC<{
   artUrl?: string;
@@ -154,17 +157,19 @@ const CardArtVisual: React.FC<{
   name: string;
   draft?: boolean;
 }> = ({ artUrl, itemIconId, portraitId, glyph, name, draft = false }) => {
+  useLocale();
   const resolvedArt = useResolvedAssetUrl(artUrl);
+  const displayName = tMod(name);
   if (resolvedArt) {
-    return <img src={resolvedArt} alt={name} draggable={false} />;
+    return <img src={resolvedArt} alt={displayName} draggable={false} />;
   }
   if (portraitId !== undefined && portraitId !== '') {
-    return <Portrait id={portraitId} name={name} />;
+    return <Portrait id={portraitId} name={displayName} />;
   }
   if (itemIconId !== undefined && itemIconId !== '') {
     return <ItemArt item={{ name, iconId: itemIconId }} />;
   }
-  const char = (glyph || name || '运').trim().slice(0, 1);
+  const char = (tMod(glyph) || displayName || tr('运')).trim().slice(0, 1);
   return <span className={draft ? 'cp-draft-glyph' : undefined}>{char}</span>;
 };
 
@@ -175,6 +180,7 @@ interface CardDraftStageProps {
 }
 
 const CardDraftStage: React.FC<CardDraftStageProps> = ({ widget, theme, onTriggerAction }) => {
+  useLocale();
   const cards = toLuaArray<CustomPanelDraftCard>(widget.cards);
   const sfx: CustomPanelDraftSfx | undefined = widget.sfx;
   const revealMode = widget.revealMode ?? 'flip';
@@ -329,7 +335,7 @@ const CardDraftStage: React.FC<CardDraftStageProps> = ({ widget, theme, onTrigge
       <div className="cp-draft-grid">
         {cards.map((card, idx) => {
           const rarity = normalizeRarity(card.rarity);
-          const rarityText = card.rarityLabel || RARITY_LABELS[rarity];
+          const rarityText = card.rarityLabel ? tMod(card.rarityLabel) : tr(RARITY_LABELS[rarity]);
           const isFlipped = revealedIds.has(card.id);
           const isChosen = chosenId === card.id;
           const isDimmed = Boolean(chosenId && !isChosen);
@@ -387,14 +393,14 @@ const CardDraftStage: React.FC<CardDraftStageProps> = ({ widget, theme, onTrigge
                     <div className="cp-draft-back-halo" />
                     <div className="cp-draft-back-ring">
                       <span className="cp-draft-back-title">
-                        {card.cardBackTitle || widget.cardBackTitle || '天命'}
+                        {tMod(card.cardBackTitle) || tMod(widget.cardBackTitle) || tr('天命')}
                       </span>
                     </div>
                     <div className="cp-draft-back-sub">
-                      {card.cardBackSubtitle || (isHighRarity ? '✦ 瑞气盈门 · 似有奇缘 ✦' : '气运潜藏 · 静待启封')}
+                      {tMod(card.cardBackSubtitle) || (isHighRarity ? tr('✦ 瑞气盈门 · 似有奇缘 ✦') : tr('气运潜藏 · 静待启封'))}
                     </div>
                     <div className="cp-draft-back-tap">
-                      {card.disabled ? '查看详情' : '点击揭签'}
+                      {card.disabled ? tr('查看详情') : tr('点击揭签')}
                     </div>
                   </div>
 
@@ -402,12 +408,12 @@ const CardDraftStage: React.FC<CardDraftStageProps> = ({ widget, theme, onTrigge
                   <div className="cp-draft-face cp-draft-front">
                     <div className="cp-draft-sheen" />
                     {burstKey && <div key={`foil_${burstKey}`} className="cp-draft-foil-sweep" />}
-                    {isChosen && <div className="cp-draft-chosen-stamp">天命已定</div>}
+                    {isChosen && <div className="cp-draft-chosen-stamp">{tr('天命已定')}</div>}
 
                     <div className="cp-draft-top-bar">
                       <span className="cp-draft-rarity-pill">{rarityText}</span>
                       {(card.category || card.badge) && (
-                        <span className="cp-draft-category">{card.category || card.badge}</span>
+                        <span className="cp-draft-category">{tMod(card.category || card.badge)}</span>
                       )}
                     </div>
 
@@ -426,8 +432,8 @@ const CardDraftStage: React.FC<CardDraftStageProps> = ({ widget, theme, onTrigge
                     </div>
 
                     <div className="cp-draft-titles">
-                      <div className="cp-draft-title">{card.title}</div>
-                      {card.subtitle && <div className="cp-draft-sub">{card.subtitle}</div>}
+                      <div className="cp-draft-title">{tMod(card.title)}</div>
+                      {card.subtitle && <div className="cp-draft-sub">{tMod(card.subtitle)}</div>}
                     </div>
 
                     {card.highlight && (
@@ -446,13 +452,13 @@ const CardDraftStage: React.FC<CardDraftStageProps> = ({ widget, theme, onTrigge
                       <div className="cp-draft-tags">
                         {tags.map((t, ti) => (
                           <span key={`${card.id}_dtag_${ti}`} className="cp-tag">
-                            {t}
+                            {tMod(t)}
                           </span>
                         ))}
                       </div>
                     )}
 
-                    {card.flavor && <div className="cp-draft-flavor">「{card.flavor}」</div>}
+                    {card.flavor && <div className="cp-draft-flavor">「{tMod(card.flavor)}」</div>}
 
                     <button
                       type="button"
@@ -470,10 +476,10 @@ const CardDraftStage: React.FC<CardDraftStageProps> = ({ widget, theme, onTrigge
                       }}
                     >
                       {isChosen
-                        ? '已择此天命'
+                        ? tr('已择此天命')
                         : card.disabled && card.disabledReason
-                          ? card.disabledReason
-                          : card.action.label}
+                          ? tMod(card.disabledReason)
+                          : tMod(card.action.label)}
                     </button>
                   </div>
                 </div>
@@ -492,7 +498,7 @@ const CardDraftStage: React.FC<CardDraftStageProps> = ({ widget, theme, onTrigge
             onClick={handleRevealAll}
           >
             <Sparkles size={15} />
-            {(widget.revealAllLabel || '一键全揭').replace(/^[✦✧✨]\s*/, '')}
+            {(tMod(widget.revealAllLabel) || tr('一键全揭')).replace(/^[✦✧✨]\s*/, '')}
           </button>
         </div>
       )}
@@ -505,6 +511,7 @@ const CardDraftStage: React.FC<CardDraftStageProps> = ({ widget, theme, onTrigge
  * and provides a `ui.renderCustomPanel` hook. Zero raw HTML/JS execution — styled in JYX3 Ink-Wash & Ritual Wuxia themes.
  */
 export const CustomModPanelModal: React.FC = () => {
+  useLocale();
   const {
     activeCustomPanel,
     modExtensionRuntime,
@@ -553,15 +560,15 @@ export const CustomModPanelModal: React.FC = () => {
     return (
       <div className="ink-shade" role="alertdialog" data-layer="75" data-game-scope="custom-error">
         <section className="ink-dialog ink-paper">
-          <h2>面板暂不可用</h2>
-          <p>无法显示此作品的面板「{activeCustomPanel.panelId}」。</p>
+          <h2>{tr('面板暂不可用')}</h2>
+          <p>{tr('无法显示此作品的面板「{id}」。', { id: activeCustomPanel.panelId })}</p>
           <button
             className="ink-primary"
             data-default
             data-command="back"
             onClick={() => closeCustomPanel(activeCustomPanel.panelId)}
           >
-            返回
+            {tr('返回')}
           </button>
         </section>
       </div>
@@ -625,7 +632,7 @@ export const CustomModPanelModal: React.FC = () => {
         onClick={() => void triggerAction(act)}
         className={`cp-btn cp-btn--${tone} ${compact ? 'cp-btn--compact' : ''}`}
       >
-        {act.label}
+        {tMod(act.label)}
       </button>
     );
   };
@@ -650,7 +657,7 @@ export const CustomModPanelModal: React.FC = () => {
           </div>
           {(w.badge || w.action) && (
             <div className="cp-banner-side">
-              {w.badge && <span className="cp-banner-badge">{w.badge}</span>}
+              {w.badge && <span className="cp-banner-badge">{tMod(w.badge)}</span>}
               {w.action && renderActionBtn(w.action, true)}
             </div>
           )}
@@ -667,14 +674,14 @@ export const CustomModPanelModal: React.FC = () => {
         <div key={`w_stats_${idx}`} className={`cp-stats cp-stats--${cols}`}>
           {items.map((st, i) => (
             <div key={`${st.label}_${i}`} className="cp-stat-cell">
-              <div className="cp-stat-label">{st.label}</div>
+              <div className="cp-stat-label">{tMod(st.label)}</div>
               <div
                 className="cp-stat-value"
                 style={{ color: adaptColorForTheme(st.color, theme) }}
               >
-                {st.value}
+                {tMod(st.value)}
               </div>
-              {st.sub && <div className="cp-stat-sub">{st.sub}</div>}
+              {st.sub && <div className="cp-stat-sub">{tMod(st.sub)}</div>}
             </div>
           ))}
         </div>
@@ -692,8 +699,8 @@ export const CustomModPanelModal: React.FC = () => {
       return (
         <div key={`w_prog_${idx}`} className="cp-progress">
           <div className="cp-progress-top">
-            <span className="cp-progress-label">{w.label}</span>
-            <span className="cp-progress-hint">{w.hint || `${val} / ${max} (${pct}%)`}</span>
+            <span className="cp-progress-label">{tMod(w.label)}</span>
+            <span className="cp-progress-hint">{tMod(w.hint) || `${val} / ${max} (${pct}%)`}</span>
           </div>
           <div className="cp-progress-track">
             <div className="cp-progress-fill" style={{ width: `${pct}%`, background: fillBg }} />
@@ -758,7 +765,7 @@ export const CustomModPanelModal: React.FC = () => {
                     )}
                     <div className="cp-card-head-info">
                       <div className="cp-card-title-row">
-                        <div className="cp-card-title">{card.title}</div>
+                        <div className="cp-card-title">{tMod(card.title)}</div>
                         {card.badge && (
                           <span
                             className="cp-card-badge"
@@ -768,16 +775,16 @@ export const CustomModPanelModal: React.FC = () => {
                                 : undefined
                             }
                           >
-                            {card.badge}
+                            {tMod(card.badge)}
                           </span>
                         )}
                       </div>
-                      {card.subtitle && <div className="cp-card-subtitle">{card.subtitle}</div>}
+                      {card.subtitle && <div className="cp-card-subtitle">{tMod(card.subtitle)}</div>}
                     </div>
                   </div>
 
                   {hasPips && (
-                    <div className="cp-card-pips" aria-label={`当前等级 ${card.level}/${card.maxLevel}`}>
+                    <div className="cp-card-pips" aria-label={tr('当前等级 {level}/{maxLevel}', { level: card.level, maxLevel: card.maxLevel })}>
                       {Array.from({ length: card.maxLevel! }, (_, pi) => (
                         <span
                           key={pi}
@@ -795,7 +802,7 @@ export const CustomModPanelModal: React.FC = () => {
                     <div className="cp-card-tags">
                       {tags.map((t, ti) => (
                         <span key={`${card.id}_tag_${ti}`} className="cp-tag">
-                          {t}
+                          {tMod(t)}
                         </span>
                       ))}
                     </div>
@@ -837,7 +844,7 @@ export const CustomModPanelModal: React.FC = () => {
               <div className="cp-list-main">
                 <div className="cp-list-label-row">
                   <span className="cp-list-label">{renderPanelRichText(item.label, theme)}</span>
-                  {item.badge && <span className="cp-list-badge">{item.badge}</span>}
+                  {item.badge && <span className="cp-list-badge">{tMod(item.badge)}</span>}
                 </div>
                 {item.description && (
                   <div className="cp-list-desc">{renderPanelRichText(item.description, theme)}</div>
@@ -870,7 +877,7 @@ export const CustomModPanelModal: React.FC = () => {
       return (
         <div key={`w_div_${idx}`} className="cp-divider">
           <div className="cp-divider-line" />
-          {w.label && <span className="cp-divider-label">◇ {w.label} ◇</span>}
+          {w.label && <span className="cp-divider-label">◇ {tMod(w.label)} ◇</span>}
           <div className="cp-divider-line" />
         </div>
       );
@@ -884,7 +891,7 @@ export const CustomModPanelModal: React.FC = () => {
       data-testid={`custom-mod-panel-${spec.id}`}
       data-game-scope="custom-panel"
       data-layer="75"
-      aria-label={spec.title}
+      aria-label={tMod(spec.title)}
       role="dialog"
       aria-modal="true"
       onClick={handleDismiss}
@@ -903,9 +910,9 @@ export const CustomModPanelModal: React.FC = () => {
         {/* Header */}
         <header className="cp-head">
           <div className="cp-head-title-group">
-            <span className="ink-seal">{spec.seal || '秘阁'}</span>
+            <span className="ink-seal">{tMod(spec.seal) || tr('秘阁')}</span>
             <div className="cp-head-text">
-              <h2>{spec.title}</h2>
+              <h2>{tMod(spec.title)}</h2>
               {spec.subtitle && (
                 <p className="cp-head-sub">{renderPanelRichText(spec.subtitle, theme)}</p>
               )}
@@ -923,8 +930,8 @@ export const CustomModPanelModal: React.FC = () => {
                 }
               >
                 <span className="cp-plaque-dot" aria-hidden="true" />
-                <span className="cp-plaque-label">{b.label}</span>
-                <span className="cp-plaque-val">{b.value}</span>
+                <span className="cp-plaque-label">{tMod(b.label)}</span>
+                <span className="cp-plaque-val">{tMod(b.value)}</span>
               </div>
             ))}
             {closable && (
@@ -935,7 +942,7 @@ export const CustomModPanelModal: React.FC = () => {
                 onClick={handleDismiss}
                 className="cp-close-btn"
               >
-                <X size={16} /> 关闭
+                <X size={16} /> {tr('关闭')}
               </button>
             )}
           </div>
@@ -943,7 +950,7 @@ export const CustomModPanelModal: React.FC = () => {
 
         {/* Optional Tabs Bar */}
         {tabs.length > 0 && (
-          <nav className="cp-tabs" aria-label={`${spec.title} 分类`}>
+          <nav className="cp-tabs" aria-label={tr('{title} 分类', { title: tMod(spec.title) })}>
             {tabs.map((tab, index) => {
               const isSel = tab.id === resolvedTabId;
               return (
@@ -965,8 +972,8 @@ export const CustomModPanelModal: React.FC = () => {
                   }}
                   className="cp-tab-btn"
                 >
-                  <span>{tab.title}</span>
-                  {tab.badge && <span className="cp-tab-badge">{tab.badge}</span>}
+                  <span>{tMod(tab.title)}</span>
+                  {tab.badge && <span className="cp-tab-badge">{tMod(tab.badge)}</span>}
                 </button>
               );
             })}

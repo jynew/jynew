@@ -1,3 +1,4 @@
+import { getLocale, t } from '../i18n';
 import type { GameSaveData } from '../schema/saveSchema';
 
 function fnv1aHex(input: string): string {
@@ -73,13 +74,17 @@ export function findModSaveSlot(
 }
 
 export function formatSaveSlotTitle(slotId: string, fallbackIndex?: number): string {
-  if (slotId === 'autosave') return '自动档';
+  if (slotId === 'autosave') return t('自动档');
   const slotNumMatch = /(\d+)$/.exec(slotId);
   const slotNum = slotNumMatch
     ? Number(slotNumMatch[1])
     : fallbackIndex !== undefined
       ? fallbackIndex + 1
       : 1;
-  const cnNum = ['零', '一', '二', '三', '四', '五'][slotNum] ?? String(slotNum);
-  return `存档${cnNum}`;
+  const locale = getLocale();
+  if (locale === 'zh-CN' || locale === 'zh-TW') {
+    const cnNum = ['零', '一', '二', '三', '四', '五'][slotNum] ?? String(slotNum);
+    return t('存档{num}', { num: cnNum });
+  }
+  return t('存档 {num}', { num: slotNum });
 }

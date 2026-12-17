@@ -46,6 +46,8 @@ import {
   type DraggedEditorAssetPayload,
 } from './EditorFieldWidgets';
 import { SceneOrientationGizmo } from './SceneOrientationGizmo';
+import { t as tr } from '../../../core/i18n';
+import { useLocale } from '../../common/useI18n';
 
 interface SceneViewportPanelProps {
   containerRef: React.RefObject<HTMLDivElement | null>;
@@ -203,6 +205,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
   onCloseContextMenu,
   onCreateAtWorldPos,
 }) => {
+  useLocale();
   const [openMenu, setOpenMenu] = useState<'none' | 'overlays' | 'camera' | 'snap'>('none');
   const [dropPreviewPos, setDropPreviewPos] = useState<{
     x: number;
@@ -259,10 +262,10 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
           <div className="flex items-center rounded-md border border-stone-700/80 bg-stone-950 p-0.5">
             {(
               [
-                ['hand', Hand, '漫游平移 (Q)'],
-                ['translate', Move, '移动工具 (W)'],
-                ['rotate', RotateCw, '旋转工具 (E)'],
-                ['scale', Maximize2, '缩放工具 (R)'],
+                ['hand', Hand, tr('漫游平移 (Q)')],
+                ['translate', Move, tr('移动工具 (W)')],
+                ['rotate', RotateCw, tr('旋转工具 (E)')],
+                ['scale', Maximize2, tr('缩放工具 (R)')],
               ] as const
             ).map(([mode, Icon, title]) => (
               <button
@@ -280,12 +283,12 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                 <Icon className="h-3.5 w-3.5" />
                 <span className="hidden xl:inline">
                   {mode === 'hand'
-                    ? '漫游'
+                    ? tr('漫游')
                     : mode === 'translate'
-                      ? '移动'
+                      ? tr('移动')
                       : mode === 'rotate'
-                        ? '旋转'
-                        : '缩放'}
+                        ? tr('旋转')
+                        : tr('缩放')}
                 </span>
               </button>
             ))}
@@ -296,7 +299,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
             type="button"
             data-testid="gizmo-space-toggle"
             onClick={() => onSetGizmoSpace(gizmoSpace === 'world' ? 'local' : 'world')}
-            title="切换坐标系：世界坐标 Global / 局部坐标 Local（快捷键 X）"
+            title={tr('切换坐标系：世界坐标 Global / 局部坐标 Local（快捷键 X）')}
             className="flex items-center gap-1 rounded-md border border-stone-700 bg-stone-950 px-2 py-1 text-[11px] text-stone-200 hover:border-amber-500"
           >
             <Globe className="h-3 w-3 text-sky-400" />
@@ -308,7 +311,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
             <button
               type="button"
               onClick={onToggleGridSnap}
-              title={`网格吸附（快捷键 V）· 平移 ${gridSnapStep}m / 旋转 15°`}
+              title={tr('网格吸附（快捷键 V）· 平移 {gridSnapStep}m / 旋转 15°', { gridSnapStep })}
               className={`flex items-center gap-1 rounded-l-md border px-2 py-1 transition ${
                 gridSnap
                   ? 'border-emerald-400 bg-emerald-500/20 font-semibold text-emerald-200'
@@ -324,7 +327,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                 e.stopPropagation();
                 setOpenMenu((m) => (m === 'snap' ? 'none' : 'snap'));
               }}
-              title="设置吸附步长"
+              title={tr('设置吸附步长')}
               className="rounded-r-md border border-l-0 border-stone-700 bg-stone-950 px-1 py-1 text-stone-400 hover:text-stone-100"
             >
               ▾
@@ -334,7 +337,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                 onPointerDown={(e) => e.stopPropagation()}
                 className="absolute top-full left-0 z-50 mt-1 w-32 rounded-lg border border-stone-700 bg-stone-900 p-1 shadow-2xl"
               >
-                <div className="px-2 py-0.5 text-[10px] text-stone-500">平移吸附步长</div>
+                <div className="px-2 py-0.5 text-[10px] text-stone-500">{tr('平移吸附步长')}</div>
                 {[0.25, 0.5, 1.0, 2.0].map((step) => (
                   <button
                     key={step}
@@ -369,7 +372,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
               <button
                 type="button"
                 onClick={onSnapToGround}
-                title="贴合地面"
+                title={tr('贴合地面')}
                 className="flex items-center gap-1 rounded px-1.5 py-1 text-stone-300 hover:bg-stone-800 hover:text-amber-200"
               >
                 <ArrowDownToLine className="h-3.5 w-3.5" />
@@ -377,7 +380,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
               <button
                 type="button"
                 onClick={onFocusSelection}
-                title="聚焦选中对象 (F)"
+                title={tr('聚焦选中对象 (F)')}
                 className="flex items-center gap-1 rounded px-1.5 py-1 text-stone-300 hover:bg-stone-800 hover:text-amber-200"
               >
                 <Crosshair className="h-3.5 w-3.5" />
@@ -387,7 +390,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                   <button
                     type="button"
                     onClick={onDuplicateSelected}
-                    title="复制 (Ctrl+D)"
+                    title={tr('复制 (Ctrl+D)')}
                     className="flex items-center gap-1 rounded px-1.5 py-1 text-stone-300 hover:bg-stone-800 hover:text-amber-200"
                   >
                     <Copy className="h-3.5 w-3.5" />
@@ -395,7 +398,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                   <button
                     type="button"
                     onClick={onDeleteSelected}
-                    title="删除 / 隐藏 (Del)"
+                    title={tr('删除 / 隐藏 (Del)')}
                     className="flex items-center gap-1 rounded px-1.5 py-1 text-rose-300 hover:bg-rose-950/70"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -414,14 +417,14 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
             onClick={() =>
               onSetShadingMode(shadingMode === 'shaded' ? 'wireframe' : 'shaded')
             }
-            title="切换着色渲染 / 线框模式 (Shaded / Wireframe)"
+            title={tr('切换着色渲染 / 线框模式 (Shaded / Wireframe)')}
             className={`rounded-md border px-2 py-1 text-[11px] transition ${
               shadingMode === 'wireframe'
                 ? 'border-sky-400 bg-sky-500/20 font-semibold text-sky-200'
                 : 'border-stone-700 bg-stone-950 text-stone-300 hover:border-stone-500'
             }`}
           >
-            {shadingMode === 'wireframe' ? '线框' : '着色'}
+            {shadingMode === 'wireframe' ? tr('线框') : tr('着色')}
           </button>
 
           {/* Scene Node Picking Quick Toggle */}
@@ -429,14 +432,14 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
             <button
               type="button"
               onClick={onToggleAllowSceneNodes}
-              title="允许直接在 3D 视口中拾取与编辑 GLB 实景墙体/桌椅/树木原件"
+              title={tr('允许直接在 3D 视口中拾取与编辑 GLB 实景墙体/桌椅/树木原件')}
               className={`flex items-center gap-1 rounded-md border px-2 py-1 transition ${
                 allowSceneNodes
                   ? 'border-sky-500/60 bg-sky-500/20 font-semibold text-sky-200'
                   : 'border-stone-700 bg-stone-950 text-stone-400 hover:text-stone-200'
               }`}
             >
-              <Layers className="h-3 w-3" /> 实景拾取
+              <Layers className="h-3 w-3" /> {tr('实景拾取')}
             </button>
           )}
 
@@ -453,7 +456,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                   ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
                   : 'border-stone-700 bg-stone-950 text-stone-300 hover:border-stone-500'
               }`}
-              title="视口辅助显示开关（网格 / 实体标签 / 可行走区 / 碰撞盒）"
+              title={tr('视口辅助显示开关（网格 / 实体标签 / 可行走区 / 碰撞盒）')}
             >
               <Eye className="h-3 w-3" /> Gizmos ▾
             </button>
@@ -462,10 +465,10 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                 onPointerDown={(e) => e.stopPropagation()}
                 className="absolute top-full right-0 z-50 mt-1 w-48 space-y-1 rounded-lg border border-stone-700 bg-stone-900 p-2 text-[11px] shadow-2xl"
               >
-                <div className="text-[10px] font-semibold text-stone-500">视口辅助叠加层</div>
+                <div className="text-[10px] font-semibold text-stone-500">{tr('视口辅助叠加层')}</div>
                 <label className="flex cursor-pointer items-center justify-between rounded px-1.5 py-1 hover:bg-stone-800">
                   <span className="flex items-center gap-1.5">
-                    <Grid3X3 className="h-3.5 w-3.5 text-stone-400" /> 参考网格 (Grid)
+                    <Grid3X3 className="h-3.5 w-3.5 text-stone-400" /> {tr('参考网格 (Grid)')}
                   </span>
                   <input
                     type="checkbox"
@@ -476,7 +479,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                 </label>
                 <label className="flex cursor-pointer items-center justify-between rounded px-1.5 py-1 hover:bg-stone-800">
                   <span className="flex items-center gap-1.5">
-                    <Eye className="h-3.5 w-3.5 text-sky-400" /> 实体名称浮标
+                    <Eye className="h-3.5 w-3.5 text-sky-400" /> {tr('实体名称浮标')}
                   </span>
                   <input
                     type="checkbox"
@@ -487,7 +490,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                 </label>
                 <label className="flex cursor-pointer items-center justify-between rounded px-1.5 py-1 hover:bg-stone-800">
                   <span className="flex items-center gap-1.5">
-                    <Footprints className="h-3.5 w-3.5 text-emerald-400" /> 可行走区 (NavMesh)
+                    <Footprints className="h-3.5 w-3.5 text-emerald-400" /> {tr('可行走区 (NavMesh)')}
                   </span>
                   <input
                     type="checkbox"
@@ -498,7 +501,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                 </label>
                 <label className="flex cursor-pointer items-center justify-between rounded px-1.5 py-1 hover:bg-stone-800">
                   <span className="flex items-center gap-1.5">
-                    <ShieldAlert className="h-3.5 w-3.5 text-orange-400" /> 障碍碰撞盒
+                    <ShieldAlert className="h-3.5 w-3.5 text-orange-400" /> {tr('障碍碰撞盒')}
                   </span>
                   <input
                     type="checkbox"
@@ -524,7 +527,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                   ? 'border-sky-500/60 bg-sky-500/20 text-sky-200'
                   : 'border-stone-700 bg-stone-950 text-stone-300 hover:border-stone-500'
               }`}
-              title="场景相机设置（视场角 FOV / 漫游飞行速度 / 视角重置）"
+              title={tr('场景相机设置（视场角 FOV / 漫游飞行速度 / 视角重置）')}
             >
               <Camera className="h-3 w-3" /> ▾
             </button>
@@ -546,12 +549,12 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                     }}
                     className="flex items-center gap-0.5 text-amber-300 hover:text-amber-200"
                   >
-                    <RotateCcw className="h-2.5 w-2.5" /> 重置
+                    <RotateCcw className="h-2.5 w-2.5" /> {tr('重置')}
                   </button>
                 </div>
                 <div>
                   <div className="mb-1 flex justify-between text-stone-300">
-                    <span>视场角 (FOV)</span>
+                    <span>{tr('视场角 (FOV)')}</span>
                     <span className="font-mono text-amber-300">
                       {Math.round(cameraState?.fov ?? 50)}°
                     </span>
@@ -568,7 +571,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                 </div>
                 <div>
                   <div className="mb-1 flex justify-between text-stone-300">
-                    <span>漫游飞行速度</span>
+                    <span>{tr('漫游飞行速度')}</span>
                     <span className="font-mono text-sky-300">
                       {Math.round(cameraState?.flySpeed ?? 14)} m/s
                     </span>
@@ -586,12 +589,12 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                 <div className="grid grid-cols-3 gap-1 pt-0.5 text-[10px]">
                   {(
                     [
-                      ['persp', '透视'],
-                      ['top', '顶视'],
-                      ['front', '前视'],
-                      ['right', '右视'],
-                      ['left', '左视'],
-                      ['back', '后视'],
+                      ['persp', tr('透视')],
+                      ['top', tr('顶视')],
+                      ['front', tr('前视')],
+                      ['right', tr('右视')],
+                      ['left', tr('左视')],
+                      ['back', tr('后视')],
                     ] as Array<[EditorCameraViewPreset, string]>
                   ).map(([preset, lbl]) => (
                     <button
@@ -612,14 +615,14 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
           <button
             type="button"
             onClick={onOpenTerrainPanel}
-            title="打开地编工具面板（地形雕琢 / 地表刷 / 寻路碰撞）"
+            title={tr('打开地编工具面板（地形雕琢 / 地表刷 / 寻路碰撞）')}
             className={`flex items-center gap-1 rounded-md border px-2 py-1 transition ${
               terrainBrushMode !== 'off' || walkablePaintTool !== 'off'
                 ? 'border-amber-400 bg-amber-500 font-bold text-stone-950'
                 : 'border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
             }`}
           >
-            <Mountain className="h-3 w-3" /> 地编
+            <Mountain className="h-3 w-3" /> {tr('地编')}
           </button>
         </div>
       </div>
@@ -630,7 +633,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
         {sceneLoading && (
           <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center">
             <div className="rounded-lg border border-amber-500/50 bg-stone-950/90 px-4 py-1 text-xs text-amber-200 shadow-lg backdrop-blur">
-              正在载入 1:1 实景模型 ({scene.unitySceneName ?? scene.name})…
+              {tr('正在载入 1:1 实景模型 (')}{scene.unitySceneName ?? scene.name})…
             </div>
           </div>
         )}
@@ -646,7 +649,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
         {/* Live Drag-and-Drop Coordinate Pill */}
         {dropPreviewPos && (
           <div className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 rounded-full border border-amber-400/80 bg-stone-950/90 px-3.5 py-1 text-[11px] font-semibold text-amber-200 shadow-xl backdrop-blur">
-            松开鼠标即可放置到 ({dropPreviewPos.x}, {dropPreviewPos.y}, {dropPreviewPos.z})
+            {tr('松开鼠标即可放置到 (')}{dropPreviewPos.x}, {dropPreviewPos.y}, {dropPreviewPos.z})
           </div>
         )}
 
@@ -707,15 +710,15 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
           <div className="pointer-events-auto absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-full border border-emerald-400/80 bg-stone-950/95 px-4 py-1.5 text-xs text-stone-100 shadow-xl backdrop-blur">
             <span className="flex items-center gap-1.5 font-bold text-emerald-300">
               <Footprints className="h-3.5 w-3.5" />
-              可行走区编辑：
+              {tr('可行走区编辑：')}
               {walkablePaintTool === 'walkable'
-                ? '涂抹可行走 (青)'
+                ? tr('涂抹可行走 (青)')
                 : walkablePaintTool === 'blocked'
-                  ? '涂抹阻挡 (红)'
-                  : '橡皮擦'}
+                  ? tr('涂抹阻挡 (红)')
+                  : tr('橡皮擦')}
             </span>
             <span className="text-[11px] text-stone-400">
-              左键拖拽涂抹 · 已手绘 {walkableCellsCount} 格
+              {tr('左键拖拽涂抹 · 已手绘')} {walkableCellsCount} {tr('格')}
             </span>
             <div className="flex items-center gap-1">
               {[1.0, 2.0, 3.5].map((r) => (
@@ -739,7 +742,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                 onClick={onClearWalkableEdits}
                 className="flex items-center gap-1 rounded-full bg-rose-950/80 px-2 py-0.5 text-[11px] text-rose-200 hover:bg-rose-900"
               >
-                <Eraser className="h-3 w-3" /> 清空
+                <Eraser className="h-3 w-3" /> {tr('清空')}
               </button>
             )}
             <button
@@ -747,7 +750,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
               onClick={onExitWalkablePaint}
               className="rounded-full bg-stone-800 px-2.5 py-0.5 text-[11px] text-stone-200 hover:bg-stone-700"
             >
-              Esc 退出
+              {tr('Esc 退出')}
             </button>
           </div>
         )}
@@ -761,26 +764,26 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
             <div className="flex flex-wrap items-center justify-center gap-2.5">
               <span className="flex items-center gap-1.5 font-bold text-amber-300">
                 <Mountain className="h-3.5 w-3.5" />
-                地形：
+                {tr('地形：')}
                 {terrainBrushMode === 'raise'
-                  ? '抬高'
+                  ? tr('抬高')
                   : terrainBrushMode === 'lower'
-                    ? '压低'
+                    ? tr('压低')
                     : terrainBrushMode === 'flatten'
-                      ? '抹平'
+                      ? tr('抹平')
                       : terrainBrushMode === 'smooth'
-                        ? '平滑'
+                        ? tr('平滑')
                         : terrainBrushMode === 'paint'
-                          ? `地表刷 (${TERRAIN_LAYERS.find((l) => l.id === terrainBrushLayer)?.label ?? terrainBrushLayer})`
+                          ? tr('地表刷 ({val})', { val: tr(TERRAIN_LAYERS.find((l) => l.id === terrainBrushLayer)?.label ?? terrainBrushLayer) })
                           : terrainBrushMode === 'blend'
-                            ? '混合过渡'
-                            : '擦除恢复'}
+                            ? tr('混合过渡')
+                            : tr('擦除恢复')}
               </span>
               <span className="text-[11px] text-stone-400">
-                高度 {terrainHeightCount} · 地表 {terrainSplatCount}
+                {tr('高度')} {terrainHeightCount} {tr('· 地表')} {terrainSplatCount}
               </span>
               <label className="flex items-center gap-1 text-[11px] text-stone-300">
-                半径 {terrainBrushRadius.toFixed(1)}m
+                {tr('半径')} {terrainBrushRadius.toFixed(1)}m
                 <input
                   type="range"
                   min={1}
@@ -792,7 +795,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                 />
               </label>
               <label className="flex items-center gap-1 text-[11px] text-stone-300">
-                强度 {Math.round(terrainBrushStrength * 100)}%
+                {tr('强度')} {Math.round(terrainBrushStrength * 100)}%
                 <input
                   type="range"
                   min={0.1}
@@ -808,7 +811,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                 onClick={() => onSetTerrainBrushMode('off')}
                 className="rounded-full bg-stone-800 px-2.5 py-0.5 text-[11px] text-stone-200 hover:bg-stone-700"
               >
-                Esc 退出
+                {tr('Esc 退出')}
               </button>
             </div>
             {(terrainBrushMode === 'paint' || terrainBrushMode === 'blend') && (
@@ -828,7 +831,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                       className="inline-block h-2 w-2 rounded-full border border-white/30"
                       style={{ backgroundColor: layer.swatch }}
                     />
-                    {layer.label}
+                    {tr(layer.label)}
                   </button>
                 ))}
               </div>
@@ -840,12 +843,12 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
         {placementTool && placementLabel && (
           <div className="pointer-events-auto absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-full border border-amber-400 bg-amber-500/95 px-4 py-1.5 text-xs font-bold text-stone-950 shadow-xl">
             <span>
-              摆放【{placementLabel}】{continuousPlace ? '（连续）' : ''} · 朝向 {placementYawDeg}°
+              {tr('摆放【')}{placementLabel}】{continuousPlace ? tr('（连续）') : ''} {tr('· 朝向')} {placementYawDeg}°
             </span>
             <button
               type="button"
               onClick={onRotatePlacement45}
-              title="旋转预览朝向（快捷键 Q / E 或 [ / ]）"
+              title={tr('旋转预览朝向（快捷键 Q / E 或 [ / ]）')}
               className="flex items-center gap-1 rounded-full bg-stone-950/20 px-2 py-0.5 text-[11px] hover:bg-stone-950/35"
             >
               <RotateCw className="h-3 w-3" /> +45°
@@ -855,14 +858,14 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
               onClick={onPlaceAtCenter}
               className="rounded-full bg-stone-950/20 px-2 py-0.5 text-[11px] hover:bg-stone-950/35"
             >
-              放视口中心
+              {tr('放视口中心')}
             </button>
             <button
               type="button"
               onClick={onCancelPlacement}
               className="rounded-full bg-stone-950/25 px-2 py-0.5 text-[11px] hover:bg-stone-950/40"
             >
-              Esc 退出
+              {tr('Esc 退出')}
             </button>
           </div>
         )}
@@ -880,7 +883,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
             {viewportContextMenu.worldPos && (
               <>
                 <div className="border-b border-stone-800 px-2.5 py-1 font-mono text-[10px] text-stone-400">
-                  在此处创建 ({viewportContextMenu.worldPos.x}, {viewportContextMenu.worldPos.z})
+                  {tr('在此处创建 (')}{viewportContextMenu.worldPos.x}, {viewportContextMenu.worldPos.z})
                 </div>
                 <button
                   type="button"
@@ -890,7 +893,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                   }}
                   className="flex w-full items-center gap-2 px-2.5 py-1 hover:bg-stone-800"
                 >
-                  <User className="h-3.5 w-3.5 text-sky-400" /> 在此处放置 NPC
+                  <User className="h-3.5 w-3.5 text-sky-400" /> {tr('在此处放置 NPC')}
                 </button>
                 <button
                   type="button"
@@ -900,7 +903,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                   }}
                   className="flex w-full items-center gap-2 px-2.5 py-1 hover:bg-stone-800"
                 >
-                  <Package className="h-3.5 w-3.5 text-amber-400" /> 在此处放置宝箱
+                  <Package className="h-3.5 w-3.5 text-amber-400" /> {tr('在此处放置宝箱')}
                 </button>
                 <button
                   type="button"
@@ -910,7 +913,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                   }}
                   className="flex w-full items-center gap-2 px-2.5 py-1 hover:bg-stone-800"
                 >
-                  <Compass className="h-3.5 w-3.5 text-cyan-400" /> 在此处放置传送点
+                  <Compass className="h-3.5 w-3.5 text-cyan-400" /> {tr('在此处放置传送点')}
                 </button>
                 <button
                   type="button"
@@ -920,7 +923,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                   }}
                   className="flex w-full items-center gap-2 px-2.5 py-1 hover:bg-stone-800"
                 >
-                  <Zap className="h-3.5 w-3.5 text-purple-400" /> 在此处放置触发器
+                  <Zap className="h-3.5 w-3.5 text-purple-400" /> {tr('在此处放置触发器')}
                 </button>
                 <button
                   type="button"
@@ -930,7 +933,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                   }}
                   className="flex w-full items-center gap-2 px-2.5 py-1 hover:bg-stone-800"
                 >
-                  <Box className="h-3.5 w-3.5 text-orange-300" /> 在此处放置 3D 凉亭
+                  <Box className="h-3.5 w-3.5 text-orange-300" /> {tr('在此处放置 3D 凉亭')}
                 </button>
                 <div className="my-1 border-t border-stone-800" />
               </>
@@ -947,7 +950,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                   className="flex w-full items-center justify-between px-2.5 py-1 hover:bg-stone-800"
                 >
                   <span className="flex items-center gap-1.5">
-                    <Crosshair className="h-3 w-3 text-sky-400" /> 聚焦选中项
+                    <Crosshair className="h-3 w-3 text-sky-400" /> {tr('聚焦选中项')}
                   </span>
                   <span className="font-mono text-[10px] text-stone-500">F</span>
                 </button>
@@ -959,7 +962,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                   }}
                   className="flex w-full items-center gap-1.5 px-2.5 py-1 hover:bg-stone-800"
                 >
-                  <ArrowDownToLine className="h-3 w-3 text-emerald-400" /> 贴合地面
+                  <ArrowDownToLine className="h-3 w-3 text-emerald-400" /> {tr('贴合地面')}
                 </button>
                 {selectedTargets.some((t) => t.kind !== 'spawn') && (
                   <>
@@ -972,7 +975,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                       className="flex w-full items-center justify-between px-2.5 py-1 hover:bg-stone-800"
                     >
                       <span className="flex items-center gap-1.5">
-                        <Copy className="h-3 w-3" /> 复制
+                        <Copy className="h-3 w-3" /> {tr('复制')}
                       </span>
                       <span className="font-mono text-[10px] text-stone-500">Ctrl+D</span>
                     </button>
@@ -985,7 +988,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                       className="flex w-full items-center justify-between px-2.5 py-1 text-rose-300 hover:bg-rose-950/60"
                     >
                       <span className="flex items-center gap-1.5">
-                        <Trash2 className="h-3 w-3" /> 删除 / 隐藏
+                        <Trash2 className="h-3 w-3" /> {tr('删除 / 隐藏')}
                       </span>
                       <span className="font-mono text-[10px] text-rose-400/70">Del</span>
                     </button>
@@ -1003,7 +1006,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
               }}
               className="flex w-full items-center gap-1.5 px-2.5 py-1 hover:bg-stone-800"
             >
-              <RotateCcw className="h-3 w-3 text-stone-400" /> 重置默认透视视角
+              <RotateCcw className="h-3 w-3 text-stone-400" /> {tr('重置默认透视视角')}
             </button>
           </div>
         )}

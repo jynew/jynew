@@ -42,6 +42,8 @@ import {
   TeamModal,
 } from './GameModals';
 import type { BoatPromptInfo } from '../../engine/core/types';
+import { t as tr, tMod } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 interface FloatingPopup {
   id: string;
@@ -53,7 +55,7 @@ interface FloatingPopup {
 
 type EventItemTarget = { kind: 'npc' | 'chest' | 'portal'; id: string };
 
-const WuxiaScrollMapIcon: React.FC = () => (
+const WuxiaScrollMapIcon: React.FC = () => { useLocale(); return (
   <svg
     viewBox="0 0 20 20"
     fill="none"
@@ -68,9 +70,9 @@ const WuxiaScrollMapIcon: React.FC = () => (
     <path d="M4.6 5.6h10.8M4.6 14.4h10.8" />
     <path d="M6.4 12.2l2.3-3.4 2.1 2.4 1.3-1.7 1.6 2.7" />
   </svg>
-);
+); };
 
-const WuxiaSwordIcon: React.FC = () => (
+const WuxiaSwordIcon: React.FC = () => { useLocale(); return (
   <svg
     viewBox="0 0 20 20"
     fill="none"
@@ -86,9 +88,9 @@ const WuxiaSwordIcon: React.FC = () => (
     <path d="M6.5 13.5l-2.1 2.1" />
     <circle cx="3.5" cy="16.5" r="1.15" />
   </svg>
-);
+); };
 
-const WuxiaPouchIcon: React.FC = () => (
+const WuxiaPouchIcon: React.FC = () => { useLocale(); return (
   <svg
     viewBox="0 0 20 20"
     fill="none"
@@ -103,9 +105,9 @@ const WuxiaPouchIcon: React.FC = () => (
     <path d="M7.2 6.8C4.8 8.3 3.9 11.1 4.5 13.9c.5 2 2.4 3 5.5 3s5-1 5.5-3c.6-2.8-.3-5.6-2.7-7.1" />
     <path d="M10 9.6l1.7 1.7-1.7 1.7-1.7-1.7z" />
   </svg>
-);
+); };
 
-const WuxiaSealMenuIcon: React.FC = () => (
+const WuxiaSealMenuIcon: React.FC = () => { useLocale(); return (
   <svg
     viewBox="0 0 20 20"
     fill="none"
@@ -119,9 +121,10 @@ const WuxiaSealMenuIcon: React.FC = () => (
     <path d="M10 6.4l3.6 3.6-3.6 3.6L6.4 10 10 6.4z" />
     <path d="M10 2.8v2.2M10 15v2.2M2.8 10h2.2M15 10h2.2" />
   </svg>
-);
+); };
 
 export const GamePlayView: React.FC = () => {
+  useLocale();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<SceneRenderer | null>(null);
   const tactics = useTactics(rendererRef);
@@ -369,7 +372,7 @@ export const GamePlayView: React.FC = () => {
     const wasOnBoat = renderer.isOnBoat();
     const ok = renderer.toggleBoat();
     if (wasOnBoat && !ok) {
-      pushToast('此处不能靠岸！', 'warn');
+      pushToast(tr('此处不能靠岸！'), 'warn');
     }
   };
 
@@ -411,11 +414,11 @@ export const GamePlayView: React.FC = () => {
     if (!battle) setBattleDialog(false);
   }, [!!battle]);
 
-  const leadNameForScene = runtime?.party[0]?.name || '小虾米';
+  const leadNameForScene = runtime?.party[0]?.name ? tMod(runtime.party[0].name) : tr('小虾米');
   const resolvedSceneTitle = currentScene
     ? currentScene.id === '70' || currentScene.name === '小虾米居'
-      ? `${leadNameForScene}居`
-      : currentScene.name
+      ? tr('{leadNameForScene}居', { leadNameForScene })
+      : tMod(currentScene.name)
     : '';
 
   useEffect(() => {
@@ -611,7 +614,7 @@ export const GamePlayView: React.FC = () => {
     const protCharDef = activeMod.characters.find((c) => c.id === runtime?.party[0]?.characterId);
     renderer.loadScene(currentScene, protStyle, protCharDef?.gltfUrl);
     if (runtime) {
-      renderer.setPlayerName(runtime.party[0]?.name ?? '小虾米');
+      renderer.setPlayerName(runtime.party[0]?.name || '小虾米');
       renderer.setPlayerPosition(runtime.playerPos);
       renderer.setRuntimeFlags({
         openedChests: runtime.openedChests,
@@ -630,7 +633,7 @@ export const GamePlayView: React.FC = () => {
 
   useEffect(() => {
     if (!rendererRef.current || !runtime) return;
-    rendererRef.current.setPlayerName(runtime.party[0]?.name ?? '小虾米');
+    rendererRef.current.setPlayerName(runtime.party[0]?.name ?? tr('小虾米'));
     rendererRef.current.setRuntimeFlags({
       openedChests: runtime.openedChests,
       openedChestIds: runtime.openedChestIds,
@@ -819,7 +822,7 @@ export const GamePlayView: React.FC = () => {
             id: calloutId,
             x: sc.x,
             y: sc.y - 30,
-            text: `【${skillName}】`,
+            text: `【${tMod(skillName)}】`,
             tone: 'skill',
           };
           setPopups((prev) => [...prev, callout]);
@@ -957,18 +960,18 @@ export const GamePlayView: React.FC = () => {
                   }
                 >
                   {hit && (
-                    <strong className="hit-stamp">{'甲乙丙丁戊己庚辛壬癸'[index] ?? index + 1}</strong>
+                    <strong className="hit-stamp">{tr('甲乙丙丁戊己庚辛壬癸')[index] ?? index + 1}</strong>
                   )}
-                  {(lbl.active || lbl.hovered || lbl.team === 'player') && <b>{lbl.title}</b>}
+                  {(lbl.active || lbl.hovered || lbl.team === 'player') && <b>{tMod(lbl.title)}</b>}
                   <span>
                     <em style={{ width: health + '%' }} />
                     <i style={{ width: health + '%' }} />
                     {loss > 0 && <u style={{ left: health - loss + '%', width: loss + '%' }} />}
                   </span>
-                  {(lbl.poison ?? 0) > 0 && <small>毒</small>}
+                  {(lbl.poison ?? 0) > 0 && <small>{tr('毒')}</small>}
                 </div>
               ) : (
-                <div className="world-label">{lbl.title}</div>
+                <div className="world-label">{tMod(lbl.title)}</div>
               )}
             </div>
           );
@@ -996,7 +999,7 @@ export const GamePlayView: React.FC = () => {
                         : 'text-2xl text-[#fff8e2]'
             }`}
           >
-            {p.text}
+            {tMod(p.text)}
           </div>
         ))}
       </div>
@@ -1010,7 +1013,7 @@ export const GamePlayView: React.FC = () => {
         >
           <div className="world-scene-banner-inner">
             <span className="world-scene-ornament" aria-hidden="true" />
-            <h1 className="world-scene-title">{sceneBanner.title}</h1>
+            <h1 className="world-scene-title">{tMod(sceneBanner.title)}</h1>
             <span className="world-scene-ornament is-right" aria-hidden="true" />
           </div>
           <span className="world-scene-rule" aria-hidden="true" />
@@ -1027,53 +1030,53 @@ export const GamePlayView: React.FC = () => {
           <div className="world-head">
             {lead && (
               <div className="world-hero">
-                <Portrait name={lead.name} id={lead.portraitId} />
+                <Portrait name={tMod(lead.name)} id={lead.portraitId} />
                 <div>
-                  <b>{lead.name}</b> <small>{lead.level} 级</small>
+                  <b>{tMod(lead.name)}</b> <small>{lead.level} {tr('级')}</small>
                   <Meter value={lead.exp} total={expNeed} kind="exp" />
                   <small>
-                    经验　{lead.exp} / {expNeed}
+                    {tr('经验')}　{lead.exp} / {expNeed}
                   </small>
                 </div>
               </div>
             )}
-            <nav className="world-nav" aria-label="江湖菜单">
+            <nav className="world-nav" aria-label={tr('江湖菜单')}>
               {currentScene.isWorldMap && (
                 <button data-key="m" onClick={() => setModal('map')}>
                   <WuxiaScrollMapIcon />
-                  <span className="world-nav-label">地图</span>
+                  <span className="world-nav-label">{tr('地图')}</span>
                   <KeyHint keyName="M" action="view" />
                 </button>
               )}
               <button data-default data-key="c" onClick={() => setModal('team')}>
                 <WuxiaSwordIcon />
-                <span className="world-nav-label">侠客</span>
+                <span className="world-nav-label">{tr('侠客')}</span>
                 <KeyHint keyName="C" action="info" />
               </button>
               <button data-key="b" onClick={() => setModal('bag')}>
                 <WuxiaPouchIcon />
-                <span className="world-nav-label">背包</span>
+                <span className="world-nav-label">{tr('背包')}</span>
                 <KeyHint keyName="B" action="next" />
               </button>
               <button onClick={() => setModal('system')}>
                 <WuxiaSealMenuIcon />
-                <span className="world-nav-label">系统</span>
+                <span className="world-nav-label">{tr('系统')}</span>
                 <KeyHint keyName="Esc" action="start" />
               </button>
             </nav>
           </div>
           <aside className="world-more">
-            {mainHudExtra?.difficultyBadge && <span>{mainHudExtra.difficultyBadge}</span>}
-            {mainHudExtra?.statusText && <span>{mainHudExtra.statusText}</span>}
+            {mainHudExtra?.difficultyBadge && <span>{tMod(mainHudExtra.difficultyBadge)}</span>}
+            {mainHudExtra?.statusText && <span>{tMod(mainHudExtra.statusText)}</span>}
             {extraQuickBtns.map((btn) => (
               <button key={btn.id} onClick={() => void invokeCustomLuaApi(btn.actionApi, [])}>
-                {btn.label}
+                {tMod(btn.label)}
               </button>
             ))}
             {returnToEditorAfterTest && (
               <button onClick={returnToEditor}>
                 <Hammer size={16} />
-                返回 侠启Studio
+                {tr('返回 侠启Studio')}
               </button>
             )}
           </aside>
@@ -1083,12 +1086,12 @@ export const GamePlayView: React.FC = () => {
               <div className="world-compass">
                 <Compass size={22} />
                 <span>
-                  {runtime.worldBoat?.onBoat ? '船' : '人'} ({Math.floor(runtime.playerPos.z)},{' '}
+                  {runtime.worldBoat?.onBoat ? tr('船') : tr('人')} ({Math.floor(runtime.playerPos.z)},{' '}
                   {Math.floor(runtime.playerPos.x)})
                 </span>
                 {runtime.worldBoat && !runtime.worldBoat.onBoat && (
                   <span>
-                    船 ({Math.round(runtime.worldBoat.z)}, {Math.round(runtime.worldBoat.x)})
+                    {tr('船 (')}{Math.round(runtime.worldBoat.z)}, {Math.round(runtime.worldBoat.x)})
                   </span>
                 )}
               </div>
@@ -1106,7 +1109,7 @@ export const GamePlayView: React.FC = () => {
               {boatPrompt && (boatPrompt.mode === 'disembark' || !nearTarget) && (
                 <button onClick={handleToggleBoat}>
                   <Ship size={22} />
-                  {boatPrompt.label}
+                  {tMod(boatPrompt.label)}
                   <KeyHint keyName="Space" action="accept" />
                 </button>
               )}
@@ -1129,9 +1132,9 @@ export const GamePlayView: React.FC = () => {
                     {nearTarget.kind === 'portal'
                       ? ''
                       : nearTarget.kind === 'chest'
-                        ? '查看 · '
-                        : '对话 · '}
-                    {nearTarget.label}
+                        ? tr('查看 · ')
+                        : tr('对话 · ')}
+                    {tMod(nearTarget.label)}
                   </span>
                   <KeyHint keyName="Space" action="accept" />
                 </button>
@@ -1142,7 +1145,7 @@ export const GamePlayView: React.FC = () => {
                   onClick={() => setModal({ kind: nearTarget.kind, id: nearTarget.id })}
                 >
                   <Backpack />
-                  使用物品
+                  {tr('使用物品')}
                   <KeyHint keyName={nearTarget.hasInteractive === false ? 'Space' : 'F'} action="alt" />
                 </button>
               )}
@@ -1150,8 +1153,8 @@ export const GamePlayView: React.FC = () => {
           )}
           {browse && (
             <div className="world-browse">
-              选择操作　
-              <KeyHint keyName="Esc" action="back" /> 返回行走
+              {tr('选择操作')}　
+              <KeyHint keyName="Esc" action="back" /> {tr('返回行走')}
             </div>
           )}
         </section>
@@ -1168,7 +1171,7 @@ export const GamePlayView: React.FC = () => {
         >
           <button data-command="back" data-default>
             <ChevronsRight size={18} />
-            继续
+            {tr('继续')}
             <KeyHint keyName="Space" action="accept" />
           </button>
         </div>
@@ -1207,22 +1210,28 @@ export const GamePlayView: React.FC = () => {
         <div className="world-map" data-game-scope="map" data-layer="48">
           <div>
             <header className="ink-row">
-              <h2>江湖地点索引</h2>
+              <h2>{tr('江湖地点索引')}</h2>
               <Back keys="m" onClick={() => setModal('none')} />
             </header>
             <input
-              aria-label="搜索地名"
+              aria-label={tr('搜索地名')}
               type="search"
               value={mapQuery}
               onChange={(e) => setMapQuery(e.target.value)}
-              placeholder="搜索地名…"
+              placeholder={tr('搜索地名…')}
             />
             <div data-scroll="" className="map-links ink-scroll">
-              {!currentScene.portals.some((p) => p.label.includes(mapQuery.trim())) && (
-                <p>没有符合条件的地点</p>
+              {!currentScene.portals.some((p) => {
+                const q = mapQuery.trim().toLowerCase();
+                return !q || p.label.toLowerCase().includes(q) || tMod(p.label).toLowerCase().includes(q);
+              }) && (
+                <p>{tr('没有符合条件的地点')}</p>
               )}
               {currentScene.portals
-                .filter((p) => !mapQuery.trim() || p.label.includes(mapQuery.trim()))
+                .filter((p) => {
+                  const q = mapQuery.trim().toLowerCase();
+                  return !q || p.label.toLowerCase().includes(q) || tMod(p.label).toLowerCase().includes(q);
+                })
                 .map((p) => {
                   const isLocked =
                     !runtime.flags.openall &&
@@ -1239,11 +1248,11 @@ export const GamePlayView: React.FC = () => {
                       className="map-link"
                     >
                       <div>
-                        <b>{p.label}</b>
+                        <b>{tMod(p.label)}</b>
                         {isLocked && (
                           <small>
                             <LockKeyhole size={13} />
-                            未解锁
+                            {tr('未解锁')}
                           </small>
                         )}
                       </div>

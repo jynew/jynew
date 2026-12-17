@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { FolderOpen } from 'lucide-react';
 import pkg from '../../../package.json';
 import './studioLoading.css';
+import { t } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 export type StudioBootStage = 'hydrating' | 'launching' | 'engine' | 'scene' | 'ready';
 
@@ -57,6 +59,7 @@ export const StudioLoadingScreen: React.FC<StudioLoadingScreenProps> = ({
   detail,
   projectName,
 }) => {
+  useLocale();
   const [prevVisible, setPrevVisible] = useState(visible);
   const [phase, setPhase] = useState<'hidden' | 'visible' | 'exiting'>(
     visible ? 'visible' : 'hidden'
@@ -108,14 +111,14 @@ export const StudioLoadingScreen: React.FC<StudioLoadingScreenProps> = ({
   const effectiveStage: StudioBootStage = isExiting ? 'ready' : stage;
   const meta = STAGE_META[effectiveStage];
   const progressPct = isExiting || effectiveStage === 'ready' ? 100 : Math.round(displayProgress);
-  const statusText = isExiting ? STAGE_META.ready.label : detail || meta.label;
+  const statusText = isExiting ? t(STAGE_META.ready.label) : detail || t(meta.label);
   const appVersion = pkg.version || '0.1.0';
 
   return (
     <div
       role="status"
       aria-live="polite"
-      aria-label="正在启动 侠启STUDIO"
+      aria-label={t('正在启动 侠启STUDIO')}
       data-testid="studio-loading-screen"
       data-studio-loading-phase={phase}
       data-studio-boot-stage={effectiveStage}
@@ -131,22 +134,22 @@ export const StudioLoadingScreen: React.FC<StudioLoadingScreenProps> = ({
       <div className="studio-loading-card">
         <div className="studio-loading-brand">
           <div className="studio-loading-seal" aria-hidden="true">
-            <span>侠</span>
-            <span>启</span>
+            <span>{t('侠')}</span>
+            <span>{t('启')}</span>
           </div>
           <div className="studio-loading-titles">
             <div className="studio-loading-title-row">
-              <h1 className="studio-loading-wordmark">侠启 STUDIO!</h1>
+              <h1 className="studio-loading-wordmark">{t('侠启 STUDIO!')}</h1>
               <span className="studio-loading-ver">v{appVersion}</span>
             </div>
-            <div className="studio-loading-sub">官方 3D 武侠 MOD 创作引擎工作台</div>
+            <div className="studio-loading-sub">{t('官方 3D 武侠 MOD 创作引擎工作台')}</div>
           </div>
         </div>
 
         <div className="studio-loading-project-pill">
           <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
-          <span>当前工程：</span>
-          <strong>{projectName || '空工程草稿'}</strong>
+          <span>{t('当前工程：')}</span>
+          <strong>{projectName || t('空工程草稿')}</strong>
         </div>
 
         <div className="studio-loading-progress-area">
@@ -172,7 +175,7 @@ export const StudioLoadingScreen: React.FC<StudioLoadingScreenProps> = ({
                   className={`studio-loading-step ${done ? 'is-done' : active ? 'is-active' : ''}`}
                 >
                   <i />
-                  {stepLabel}
+                  {t(stepLabel)}
                 </span>
               );
             })}
@@ -185,9 +188,9 @@ export const StudioLoadingScreen: React.FC<StudioLoadingScreenProps> = ({
         <span>·</span>
         <span>TypeScript 5 SDK</span>
         <span>·</span>
-        <span>AI 友好分片工程</span>
+        <span>{t('AI 友好分片工程')}</span>
         <span>·</span>
-        <span>Dockable 多屏布局</span>
+        <span>{t('Dockable 多屏布局')}</span>
       </div>
     </div>
   );

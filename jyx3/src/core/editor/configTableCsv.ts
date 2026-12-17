@@ -24,6 +24,7 @@ import {
   coerceSpreadsheetValue,
   type SpreadsheetCoerceKind,
 } from './spreadsheetClipboard';
+import { t as tr } from '../i18n';
 
 export type BuiltinConfigTableKey = 'characters' | 'skills' | 'items' | 'battles' | 'shops';
 export type ConfigImportMode = 'merge' | 'replace';
@@ -212,7 +213,7 @@ export const BUILTIN_TABLE_CSV_SPECS: {
     createDefaultRow: (id, mod) => ({
       id,
       name: id,
-      title: '江湖侠士',
+      title: tr('江湖侠士'),
       portraitId: '0',
       modelStyle: 'hero',
       sex: 'male',
@@ -419,7 +420,7 @@ export const BUILTIN_TABLE_CSV_SPECS: {
     createDefaultRow: (id) => ({
       id,
       name: id,
-      keeperName: '掌柜',
+      keeperName: tr('掌柜'),
       items: [],
     }),
   },
@@ -536,7 +537,7 @@ export function resolveHeaderColumnKey(
     trimmed === EXTRA_JSON_COL_KEY ||
     trimmed.toLowerCase() === '_extrajson'
   ) {
-    return { key: EXTRA_JSON_COL_KEY, label: '扩展字段', kind: 'json' };
+    return { key: EXTRA_JSON_COL_KEY, label: tr('扩展字段'), kind: 'json' };
   }
 
   if (extractedKey) {
@@ -595,7 +596,7 @@ function buildRowsWithOptionalExtraJson(
   const exportCols: Array<{ key: string; label: string; kind?: CsvColumnSpec['kind'] }> =
     columns.map((c) => ({ key: c.key, label: c.label, kind: c.kind }));
   if (hasExtra) {
-    exportCols.push({ key: EXTRA_JSON_COL_KEY, label: '扩展字段', kind: 'json' });
+    exportCols.push({ key: EXTRA_JSON_COL_KEY, label: tr('扩展字段'), kind: 'json' });
   }
   return { exportCols, exportRows };
 }
@@ -619,7 +620,7 @@ export function exportBuiltinTableToCsv(
  */
 export function getCustomTableCsvColumns(table: CustomTableDef): CsvColumnSpec[] {
   const cols: CsvColumnSpec[] = [
-    { key: 'id', label: '行 ID', kind: 'id', aliases: ['id', '行id', '编号'] },
+    { key: 'id', label: tr('行 ID'), kind: 'id', aliases: ['id', tr('行id'), tr('编号')] },
   ];
   for (const field of table.fields) {
     cols.push({
@@ -709,7 +710,7 @@ export function parseBuiltinTableCsvImport<K extends BuiltinConfigTableKey>(
   const errors: string[] = [];
 
   if (matrix.length === 0) {
-    errors.push('CSV 文件为空，未检测到表头和数据行');
+    errors.push(tr('CSV 文件为空，未检测到表头和数据行'));
     return {
       tableKey,
       tableId: tableKey,
@@ -750,7 +751,7 @@ export function parseBuiltinTableCsvImport<K extends BuiltinConfigTableKey>(
       return;
     }
     if (seenKeys.has(resolved.key)) {
-      warnings.push(`检测到重复列「${rawHeader}」(${resolved.key})，已以后出现列为准`);
+      warnings.push(tr('检测到重复列「{rawHeader}」({key})，已以后出现列为准', { rawHeader, key: resolved.key }));
     }
     seenKeys.add(resolved.key);
     columnMappings.push({
@@ -764,10 +765,10 @@ export function parseBuiltinTableCsvImport<K extends BuiltinConfigTableKey>(
 
   const idCol = matchedCols.find((m) => m.spec.key === 'id');
   if (!idCol) {
-    errors.push('CSV 表头缺少必需的主键列「ID (id)」');
+    errors.push(tr('CSV 表头缺少必需的主键列「ID (id)」'));
   }
   if (unmatchedHeaders.length > 0) {
-    warnings.push(`以下未识别列将被忽略：${unmatchedHeaders.join('、')}`);
+    warnings.push(tr('以下未识别列将被忽略：{val}', { val: unmatchedHeaders.join('、') }));
   }
 
   const dataRows = matrix.slice(1);
@@ -785,11 +786,11 @@ export function parseBuiltinTableCsvImport<K extends BuiltinConfigTableKey>(
       const rawId = (cells[idCol.idx] ?? '').trim();
       if (!rawId) {
         skippedCount += 1;
-        warnings.push(`第 ${lineNum} 行缺少 ID，已跳过`);
+        warnings.push(tr('第 {lineNum} 行缺少 ID，已跳过', { lineNum }));
         continue;
       }
       if (seenImportIds.has(rawId)) {
-        warnings.push(`第 ${lineNum} 行存在重复 ID「${rawId}」，将覆盖前一行`);
+        warnings.push(tr('第 {lineNum} 行存在重复 ID「{rawId}」，将覆盖前一行', { lineNum, rawId }));
       }
 
       const existing = existingById.get(rawId);
@@ -812,7 +813,7 @@ export function parseBuiltinTableCsvImport<K extends BuiltinConfigTableKey>(
               Object.assign(base, parsedExtras);
             }
           } catch {
-            warnings.push(`第 ${lineNum} 行 (${rawId}) 的 _extraJson 解析失败，已忽略扩展字段`);
+            warnings.push(tr('第 {lineNum} 行 ({rawId}) 的 _extraJson 解析失败，已忽略扩展字段', { lineNum, rawId }));
           }
         }
       }
@@ -841,7 +842,7 @@ export function parseBuiltinTableCsvImport<K extends BuiltinConfigTableKey>(
           colSpec.key === 'enemies' &&
           (!Array.isArray(coerced) || coerced.length === 0)
         ) {
-          warnings.push(`第 ${lineNum} 行 (${rawId}) 敌方阵容为空，已保留默认敌人配置`);
+          warnings.push(tr('第 {lineNum} 行 ({rawId}) 敌方阵容为空，已保留默认敌人配置', { lineNum, rawId }));
           continue;
         }
 
@@ -857,7 +858,7 @@ export function parseBuiltinTableCsvImport<K extends BuiltinConfigTableKey>(
       const validated = spec.validateRow(base);
       if (!validated.ok) {
         skippedCount += 1;
-        warnings.push(`第 ${lineNum} 行 (${rawId}) 校验未通过：${validated.error}`);
+        warnings.push(tr('第 {lineNum} 行 ({rawId}) 校验未通过：{error}', { lineNum, rawId, error: validated.error }));
         continue;
       }
 
@@ -919,7 +920,7 @@ export function parseCustomTableCsvImport(
   const errors: string[] = [];
 
   if (matrix.length === 0) {
-    errors.push('CSV 文件为空，未检测到表头和数据行');
+    errors.push(tr('CSV 文件为空，未检测到表头和数据行'));
     return {
       tableKey: `custom:${table.id}`,
       tableId: table.id,
@@ -971,10 +972,10 @@ export function parseCustomTableCsvImport(
 
   const idCol = matchedCols.find((m) => m.spec.key === 'id');
   if (!idCol) {
-    errors.push('CSV 表头缺少必需的主键列「行 ID (id)」');
+    errors.push(tr('CSV 表头缺少必需的主键列「行 ID (id)」'));
   }
   if (unmatchedHeaders.length > 0) {
-    warnings.push(`以下未定义字段列将被忽略：${unmatchedHeaders.join('、')}`);
+    warnings.push(tr('以下未定义字段列将被忽略：{val}', { val: unmatchedHeaders.join('、') }));
   }
 
   const dataRows = matrix.slice(1);
@@ -992,7 +993,7 @@ export function parseCustomTableCsvImport(
       const rawId = (cells[idCol.idx] ?? '').trim();
       if (!rawId) {
         skippedCount += 1;
-        warnings.push(`第 ${lineNum} 行缺少行 ID，已跳过`);
+        warnings.push(tr('第 {lineNum} 行缺少行 ID，已跳过', { lineNum }));
         continue;
       }
 
@@ -1021,7 +1022,7 @@ export function parseCustomTableCsvImport(
               Object.assign(base, parsedExtras);
             }
           } catch {
-            warnings.push(`第 ${lineNum} 行 (${rawId}) 的 _extraJson 解析失败，已忽略`);
+            warnings.push(tr('第 {lineNum} 行 ({rawId}) 的 _extraJson 解析失败，已忽略', { lineNum, rawId }));
           }
         }
       }
@@ -1040,7 +1041,7 @@ export function parseCustomTableCsvImport(
       }
 
       if (seenImportIds.has(rawId)) {
-        warnings.push(`第 ${lineNum} 行存在重复 ID「${rawId}」，将覆盖前一行`);
+        warnings.push(tr('第 {lineNum} 行存在重复 ID「{rawId}」，将覆盖前一行', { lineNum, rawId }));
         const prevIdx = validRows.findIndex((x) => x.id === rawId);
         if (prevIdx >= 0) validRows.splice(prevIdx, 1);
       }
@@ -1097,7 +1098,7 @@ export function applyTableCsvPreviewToMod(
     const tid = preview.tableKey.slice('custom:'.length);
     const tbl = (draft.customTables ?? []).find((t) => t.id === tid);
     if (!tbl) {
-      return { ok: false, error: `未找到自定义表「${tid}」` };
+      return { ok: false, error: tr('未找到自定义表「{tid}」', { tid }) };
     }
     const incoming = preview.validRows as CustomTableRow[];
     if (mode === 'replace') {
@@ -1137,7 +1138,7 @@ export function applyTableCsvPreviewToMod(
   if (mode === 'replace' && preview.validRows.length < spec.minRows) {
     return {
       ok: false,
-      error: `「${spec.label}」至少需保留 ${spec.minRows} 行记录，无法用空表覆盖`,
+      error: tr('「{label}」至少需保留 {minRows} 行记录，无法用空表覆盖', { label: spec.label, minRows: spec.minRows }),
     };
   }
 
@@ -1238,7 +1239,7 @@ export function inferCustomTableFromCsv(
 
   const matrix = parseCsvText(csvText);
   if (matrix.length === 0) {
-    errors.push(`文件「${fileName}」为空`);
+    errors.push(tr('文件「{fileName}」为空', { fileName }));
     return {
       table: { id: tableId, name: baseName, icon: 'database', fields: [], rows: [] },
       warnings,
@@ -1283,7 +1284,7 @@ export function inferCustomTableFromCsv(
   });
 
   if (idColIdx < 0) {
-    warnings.push(`未检测到 ID 列，已自动按行号生成行 ID（${tableId}_1, ...）`);
+    warnings.push(tr('未检测到 ID 列，已自动按行号生成行 ID（{tableId}_1, ...）', { tableId }));
   }
 
   const fields: CustomFieldDef[] = colDefs.map((cd) => {
@@ -1325,7 +1326,7 @@ export function inferCustomTableFromCsv(
       id: tableId,
       name: baseName,
       icon: 'database',
-      description: `从 CSV 文件「${fileName}」导入生成的自定义数据表`,
+      description: tr('从 CSV 文件「{fileName}」导入生成的自定义数据表', { fileName }),
       fields,
       rows,
     },

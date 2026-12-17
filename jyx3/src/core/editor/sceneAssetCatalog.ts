@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 export type ScenePrefabCategory = 'arch' | 'furniture' | 'nature' | 'decor' | 'character';
 
 export interface ScenePrefabTemplate {
@@ -170,10 +171,10 @@ export function formatJyx2AssetLabel(rawNodeName: string, folderHint = ''): stri
   const base = extractAssetBaseName(rawNodeName) || rawNodeName;
   const f = folderHint.toLowerCase();
   if (base.toLowerCase().startsWith('cube') && f.startsWith('ground')) {
-    return `石板地面 (${base})`;
+    return t('石板地面 ({base})', { base });
   }
   if (base.toLowerCase().startsWith('cube') && f.startsWith('wall')) {
-    return `砖石墙段 (${base})`;
+    return t('砖石墙段 ({base})', { base });
   }
   for (const [re, cn] of KEYWORD_LABELS) {
     if (re.test(base)) {

@@ -3,6 +3,7 @@
  * and range selection utilities. Zero React/Three/DOM dependencies.
  */
 import type { ModPackage, SceneDef } from '../schema/modSchema';
+import { t as tr } from '../i18n';
 
 export type HierarchyTargetKind =
   | 'prop'
@@ -108,15 +109,15 @@ export function buildSceneHierarchyTree(input: BuildSceneHierarchyInput): SceneH
     {
       id: 'sys:camera',
       label: 'Main Camera',
-      subtitle: scene.isWorldMap ? '大地图俯视' : '场景漫游视角',
+      subtitle: scene.isWorldMap ? tr('大地图俯视') : tr('场景漫游视角'),
       kind: 'system-camera',
       systemAction: 'camera',
       children: [],
     },
     {
       id: 'sys:lighting',
-      label: '光照与后处理',
-      subtitle: `主题: ${scene.theme}`,
+      label: tr('光照与后处理'),
+      subtitle: tr('主题: {theme}', { theme: scene.theme }),
       kind: 'system-lighting',
       systemAction: 'lighting',
       children: [],
@@ -130,7 +131,7 @@ export function buildSceneHierarchyTree(input: BuildSceneHierarchyInput): SceneH
       id: 'sys:terrain',
       label: 'Terrain',
       subtitle:
-        hCount > 0 || sCount > 0 ? `高度 ${hCount} / 涂刷 ${sCount}` : `${scene.groundSize}m`,
+        hCount > 0 || sCount > 0 ? tr('高度 {hCount} / 涂刷 {sCount}', { hCount, sCount }) : `${scene.groundSize}m`,
       kind: 'system-terrain',
       overridden: hCount > 0 || sCount > 0,
       systemAction: 'terrain',
@@ -141,7 +142,7 @@ export function buildSceneHierarchyTree(input: BuildSceneHierarchyInput): SceneH
   systemChildren.push({
     id: 'sys:navmesh',
     label: 'NavMesh & Walkable',
-    subtitle: walkableCellsCount > 0 ? `手绘 ${walkableCellsCount} 格` : '自动碰撞',
+    subtitle: walkableCellsCount > 0 ? tr('手绘 {walkableCellsCount} 格', { walkableCellsCount }) : tr('自动碰撞'),
     kind: 'system-navmesh',
     overridden: walkableCellsCount > 0,
     systemAction: 'navmesh',
@@ -152,7 +153,7 @@ export function buildSceneHierarchyTree(input: BuildSceneHierarchyInput): SceneH
     systemChildren.push({
       id: 'sys:water',
       label: 'Water Surface',
-      subtitle: '实时水面',
+      subtitle: tr('实时水面'),
       kind: 'system-water',
       systemAction: 'scene',
       children: [],
@@ -162,7 +163,7 @@ export function buildSceneHierarchyTree(input: BuildSceneHierarchyInput): SceneH
   const envFolder: SceneHierarchyNode = {
     id: 'folder:environment',
     label: 'Environment',
-    subtitle: '环境与系统',
+    subtitle: tr('环境与系统'),
     kind: 'folder',
     count: systemChildren.length,
     children: systemChildren,
@@ -193,7 +194,7 @@ export function buildSceneHierarchyTree(input: BuildSceneHierarchyInput): SceneH
     label: c.name,
     subtitle:
       c.items.length > 0 || c.silver > 0
-        ? `${c.silver > 0 ? `${c.silver}两` : ''}${c.silver > 0 && c.items.length > 0 ? ' · ' : ''}${c.items.length > 0 ? `${c.items.length}件物品` : ''}`
+        ? `${c.silver > 0 ? tr('{silver}两', { silver: c.silver }) : ''}${c.silver > 0 && c.items.length > 0 ? ' · ' : ''}${c.items.length > 0 ? tr('{itemsCount}件物品', { itemsCount: c.items.length }) : ''}`
         : c.id,
     kind: 'chest',
     target: { kind: 'chest', id: c.id },
@@ -201,7 +202,7 @@ export function buildSceneHierarchyTree(input: BuildSceneHierarchyInput): SceneH
     baked: Boolean(c.embeddedInScene),
     hasCustomModel: Boolean(c.gltfUrl),
     renameable: true,
-    badge: c.isLocked ? '锁' : undefined,
+    badge: c.isLocked ? tr('锁') : undefined,
     children: [],
   }));
 
@@ -225,14 +226,14 @@ export function buildSceneHierarchyTree(input: BuildSceneHierarchyInput): SceneH
     target: { kind: 'trigger', id: t.id },
     visible: true,
     renameable: true,
-    badge: t.autoTrigger ? '自动' : undefined,
+    badge: t.autoTrigger ? tr('自动') : undefined,
     children: [],
   }));
 
   const entitiesFolder: SceneHierarchyNode = {
     id: 'folder:entities',
     label: 'Gameplay Entities',
-    subtitle: '交互实体',
+    subtitle: tr('交互实体'),
     kind: 'folder',
     count: 1 + npcNodes.length + chestNodes.length + portalNodes.length + triggerNodes.length,
     children: [
@@ -292,7 +293,7 @@ export function buildSceneHierarchyTree(input: BuildSceneHierarchyInput): SceneH
   const propsFolder: SceneHierarchyNode = {
     id: 'folder:props',
     label: 'Placed Props',
-    subtitle: '摆放物体',
+    subtitle: tr('摆放物体'),
     kind: 'folder',
     count: propNodes.length,
     children: propNodes,
@@ -325,7 +326,7 @@ export function buildSceneHierarchyTree(input: BuildSceneHierarchyInput): SceneH
     rootChildren.push({
       id: 'folder:sceneGlb',
       label: scene.unitySceneName || 'Scene 3D Hierarchy',
-      subtitle: '实景 3D 层级',
+      subtitle: tr('实景 3D 层级'),
       kind: 'folder',
       count: totalGlbMeshes,
       children: convertedGlb,
@@ -345,7 +346,7 @@ export function buildSceneHierarchyTree(input: BuildSceneHierarchyInput): SceneH
     rootChildren.push({
       id: 'folder:sceneGlb',
       label: 'Scene Node Overrides',
-      subtitle: '已覆盖节点',
+      subtitle: tr('已覆盖节点'),
       kind: 'folder',
       count: overrideNodes.length,
       children: overrideNodes,

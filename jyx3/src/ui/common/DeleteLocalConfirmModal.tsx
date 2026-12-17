@@ -1,6 +1,8 @@
 import React, { useId, useState } from 'react';
 import { AlertTriangle, FolderOpen, Loader2, ShieldCheck, Trash2, X } from 'lucide-react';
 import { useEscapeKey } from './useEscapeKey';
+import { t } from '../../core/i18n';
+import { useLocale } from './useI18n';
 
 export interface DeleteLocalConfirmModalProps {
   title: string;
@@ -26,17 +28,18 @@ export const DeleteLocalConfirmModal: React.FC<DeleteLocalConfirmModalProps> = (
   targetKindLabel,
   localPath,
   supportsDeleteLocalFiles,
-  deleteFilesCheckboxLabel = '同时一并删除本地磁盘文件（不可恢复）',
-  keepFilesDescription = '仅从当前列表中移除，本地磁盘上的原文件与目录将保持完好，后续可随时重新导入或打开。',
-  deleteFilesWarning = '危险操作：将从列表移除，并永久删除本地磁盘上的对应文件/目录，此操作无法撤销！',
-  nonDiskNotice = '此项目仅保存在浏览器本地或应用配置中，确认后将立即移除。',
-  confirmLabelWhenKeeping = '仅从列表移除（保留本地文件）',
-  confirmLabelWhenDeletingFiles = '确认并删除本地文件',
-  confirmLabelWhenNonDisk = '确认删除',
+  deleteFilesCheckboxLabel = t('同时一并删除本地磁盘文件（不可恢复）'),
+  keepFilesDescription = t('仅从当前列表中移除，本地磁盘上的原文件与目录将保持完好，后续可随时重新导入或打开。'),
+  deleteFilesWarning = t('危险操作：将从列表移除，并永久删除本地磁盘上的对应文件/目录，此操作无法撤销！'),
+  nonDiskNotice = t('此项目仅保存在浏览器本地或应用配置中，确认后将立即移除。'),
+  confirmLabelWhenKeeping = t('仅从列表移除（保留本地文件）'),
+  confirmLabelWhenDeletingFiles = t('确认并删除本地文件'),
+  confirmLabelWhenNonDisk = t('确认删除'),
   busy = false,
   onCancel,
   onConfirm,
 }) => {
+  useLocale();
   const [deleteDiskFiles, setDeleteDiskFiles] = useState(false);
   const checkboxId = useId();
 
@@ -85,7 +88,7 @@ export const DeleteLocalConfirmModal: React.FC<DeleteLocalConfirmModalProps> = (
             type="button"
             disabled={busy}
             onClick={onCancel}
-            aria-label="关闭确认弹窗"
+            aria-label={t('关闭确认弹窗')}
             className="rounded-lg border border-stone-700 bg-stone-900 p-1 text-stone-400 hover:border-stone-500 hover:text-stone-200 disabled:opacity-50"
           >
             <X className="h-4 w-4" />
@@ -136,8 +139,8 @@ export const DeleteLocalConfirmModal: React.FC<DeleteLocalConfirmModalProps> = (
                   <span className="block font-semibold">{deleteFilesCheckboxLabel}</span>
                   <span className="mt-0.5 block text-[11px] text-stone-400">
                     {deleteDiskFiles
-                      ? '已勾选：确认后将永久删除上述本地路径对应的文件/目录。'
-                      : '未勾选（推荐）：不会删除本地磁盘文件，仅从界面列表移除。'}
+                      ? t('已勾选：确认后将永久删除上述本地路径对应的文件/目录。')
+                      : t('未勾选（推荐）：不会删除本地磁盘文件，仅从界面列表移除。')}
                   </span>
                 </span>
               </label>
@@ -172,7 +175,7 @@ export const DeleteLocalConfirmModal: React.FC<DeleteLocalConfirmModalProps> = (
             data-testid="delete-local-cancel-btn"
             className="rounded-xl border border-stone-700 bg-stone-900 px-3.5 py-2 text-xs font-medium text-stone-300 hover:border-stone-500 hover:text-white disabled:opacity-50"
           >
-            取消
+            {t('取消')}
           </button>
           <button
             type="button"

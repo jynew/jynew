@@ -36,6 +36,7 @@ import type {
   SelectedEditorTarget,
 } from '../engine/core/types';
 import type { LocalProjectBinding } from '../platform/localWorkspace';
+import { t as tr } from '../core/i18n';
 
 export type EditorTab =
   | 'scene'
@@ -897,7 +898,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
           if (t.kind === 'sceneNode') {
             if (!scene.sceneGltfUrl) continue;
             const nodePath = t.id;
-            const rawSeg = (nodePath.split('/').pop() || '物体').replace(/#\d+$/, '');
+            const rawSeg = (nodePath.split('/').pop() || tr('物体')).replace(/#\d+$/, '');
             const pos = isSinglePos
               ? (sceneNodeWorldPos as { x: number; y: number; z: number })
               : ((sceneNodeWorldPos as Record<string, { x: number; y: number; z: number }> | undefined)?.[
@@ -910,7 +911,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
             const newId = makeEntityId('prop');
             scene.props.push({
               id: newId,
-              name: `${rawSeg} (复制)`,
+              name: tr('{rawSeg} (复制)', { rawSeg }),
               kind: 'rock',
               gltfUrl: `${scene.sceneGltfUrl}#node=${encodeURIComponent(nodePath)}`,
               position: {
@@ -929,7 +930,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
             scene.props.push({
               ...deepClone(src),
               id: newId,
-              name: `${src.name} 副本`,
+              name: tr('{name} 副本', { name: src.name }),
               position: offset(src.position),
             });
             created.push({ kind: 'prop', id: newId });
@@ -952,7 +953,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
             scene.chests.push({
               ...deepClone(src),
               id: newId,
-              name: `${src.name} 副本`,
+              name: tr('{name} 副本', { name: src.name }),
               position: offset(src.position),
               embeddedInScene: false,
               targetNodePaths: undefined,
@@ -966,7 +967,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
             scene.portals.push({
               ...deepClone(src),
               id: newId,
-              label: `${src.label} 副本`,
+              label: tr('{label} 副本', { label: src.label }),
               position: offset(src.position),
               targetNodePaths: undefined,
             });
@@ -978,7 +979,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
             scene.triggers.push({
               ...deepClone(src),
               id: newId,
-              name: `${src.name} 副本`,
+              name: tr('{name} 副本', { name: src.name }),
               position: offset(src.position),
             });
             created.push({ kind: 'trigger', id: newId });
@@ -1283,8 +1284,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       get().mutateMod((draft) => {
         const scene: SceneDef = {
           id,
-          name: `新场景 ${draft.scenes.length + 1}`,
-          subtitle: '自定义3D江湖场景',
+          name: tr('新场景 {val}', { val: draft.scenes.length + 1 }),
+          subtitle: tr('自定义3D江湖场景'),
           isWorldMap: false,
           theme: 'village',
           groundSize: 64,
@@ -1326,8 +1327,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         cells['9,5'] = 'enemy_spawn';
         const scene: SceneDef = {
           id,
-          name: `战斗场景 ${battleCount + 1}`,
-          subtitle: '3D 战棋战斗场景',
+          name: tr('战斗场景 {val}', { val: battleCount + 1 }),
+          subtitle: tr('3D 战棋战斗场景'),
           isWorldMap: false,
           isBattleScene: true,
           theme: 'altar',
@@ -1403,8 +1404,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         const baseScene = draft.scenes.find((s) => s.id === b.sceneId) ?? draft.scenes[0];
         const nextScene: SceneDef = {
           id: nextId,
-          name: arenaUrl ? `战场·${stem}` : `战场·${b.name}`,
-          subtitle: `由战斗「${b.name}」提取的 3D 战斗场景`,
+          name: arenaUrl ? tr('战场·{stem}', { stem }) : tr('战场·{name}', { name: b.name }),
+          subtitle: tr('由战斗「{name}」提取的 3D 战斗场景', { name: b.name }),
           isWorldMap: false,
           isBattleScene: true,
           sceneGltfUrl: arenaUrl || baseScene?.sceneGltfUrl,
@@ -1468,7 +1469,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       get().mutateMod((draft) => {
         const clone = deepClone(src);
         clone.id = id;
-        clone.name = `${src.name} 副本`;
+        clone.name = tr('{name} 副本', { name: src.name });
         draft.scenes.push(clone);
       });
       set({ selectedSceneId: id, selectedTarget: null, selectedTargets: [] });
@@ -1597,7 +1598,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         if (!scene) return;
         scene.chests.push({
           id,
-          name: opts?.name?.trim() || '秘宝木箱',
+          name: opts?.name?.trim() || tr('秘宝木箱'),
           position: pos,
           rotY: Number((opts?.rotY ?? 0).toFixed(3)),
           ...(opts?.gltfUrl ? { gltfUrl: opts.gltfUrl } : {}),
@@ -1618,7 +1619,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         if (!scene || !dest) return;
         scene.portals.push({
           id,
-          label: `前往 ${dest.name}`,
+          label: tr('前往 {name}', { name: dest.name }),
           position: pos,
           radius: 2.5,
           targetSceneId: dest.id,
@@ -1641,7 +1642,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
             createdEventId = makeEntityId('ev');
             draft.events.push({
               id: createdEventId,
-              name: '区域触发剧情',
+              name: tr('区域触发剧情'),
               description: '',
               nodes: [
                 {
@@ -1656,7 +1657,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
                   id: 'n_msg',
                   type: 'showMessage',
                   position: { x: 320, y: 140 },
-                  data: { message: '踏入了未知之地……' },
+                  data: { message: tr('踏入了未知之地……') },
                   outputs: {},
                 },
               ],
@@ -1665,7 +1666,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         }
         scene.triggers.push({
           id,
-          name: '区域触发器',
+          name: tr('区域触发器'),
           position: pos,
           radius: 3.2,
           eventId: createdEventId,
@@ -1683,7 +1684,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       if (!scene || !npc) return null;
 
       const ch = get().mod.characters.find((c) => c.id === npc.characterId);
-      const npcName = npc.displayName || ch?.name || '江湖人士';
+      const npcName = npc.displayName || ch?.name || tr('江湖人士');
       const evId = makeEntityId('ev_npc');
 
       get().mutateMod((draft) => {
@@ -1692,8 +1693,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         if (!targetNpc) return;
         draft.events.push({
           id: evId,
-          name: `${npcName} 对话剧情`,
-          description: `由场景 ${scene.name} 的 ${npcName} 触发`,
+          name: tr('{npcName} 对话剧情', { npcName }),
+          description: tr('由场景 {name} 的 {npcName} 触发', { name: scene.name, npcName }),
           nodes: [
             {
               id: 'n_start',
@@ -1709,7 +1710,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
               position: { x: 340, y: 140 },
               data: {
                 speakerId: npc.characterId,
-                text: `少侠安好，此处乃${scene.name}，有何需要老朽效劳的？`,
+                text: tr('少侠安好，此处乃{name}，有何需要老朽效劳的？', { name: scene.name }),
               },
               outputs: {},
             },
@@ -1728,7 +1729,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       if (!scene || !npc) return null;
 
       const ch = get().mod.characters.find((c) => c.id === npc.characterId);
-      const npcName = npc.displayName || ch?.name || '江湖人士';
+      const npcName = npc.displayName || ch?.name || tr('江湖人士');
       const existing = new Set(Object.keys(get().mod.scripts ?? {}));
       const baseSlug = `events/npc_${npc.characterId.replace(/[^a-zA-Z0-9_-]/g, '') || 'talk'}`;
       let scriptKey = baseSlug;
@@ -1742,9 +1743,9 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       const code = [
         "import type { StoryContext } from 'jyx3';",
         '',
-        `// 场景「${safeSceneName}」NPC「${safeSpeakerName}」交互脚本`,
+        tr('// 场景「{safeSceneName}」NPC「{safeSpeakerName}」交互脚本', { safeSceneName, safeSpeakerName }),
         'export async function run(ctx: StoryContext): Promise<void> {',
-        `  await ctx.talk(0, '少侠安好，此处乃${safeSceneName}，有何需要${safeSpeakerName}效劳的？', 'talkname0', 1);`,
+        tr('  await ctx.talk(0, \'少侠安好，此处乃{safeSceneName}，有何需要{safeSpeakerName}效劳的？\', \'talkname0\', 1);', { safeSceneName, safeSpeakerName }),
         '}',
         '',
       ].join('\n');

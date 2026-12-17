@@ -17,11 +17,14 @@ import { KeyHint } from './controls/Controls';
 import { GameSettings } from './GameSettings';
 import { SaveSheet } from './SaveSheet';
 import './overlays.css';
+import { t, tMod } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 export { TeamModal, BagModal, ShopModal, SelectRolePickerModal } from './Inventory';
 export type { BagEquipSelectProps, BagBattleItemSelectProps } from './Inventory';
 
 export const DialogueModal: React.FC = () => {
+  useLocale();
   const { dialogue, activeMod } = useGameStore();
 
   const [pageIdx, setPageIdx] = useState(0);
@@ -76,12 +79,13 @@ export const DialogueModal: React.FC = () => {
     return () => ro.disconnect();
   }, [Boolean(dialogue), showPortrait, Boolean(speaker?.speakerName)]);
 
+  const localizedDialogueText =
+    dialogue && (dialogue.kind === 'talk' || dialogue.kind === 'message')
+      ? tMod(dialogue.text)
+      : '';
   const pages = useMemo(
-    () =>
-      dialogue && (dialogue.kind === 'talk' || dialogue.kind === 'message')
-        ? paginateDialogueText(dialogue.text, pageBudget)
-        : [''],
-    [dialogue, pageBudget]
+    () => (localizedDialogueText ? paginateDialogueText(localizedDialogueText, pageBudget) : ['']),
+    [localizedDialogueText, pageBudget]
   );
   const clampedPageIdx = Math.min(pageIdx, Math.max(0, pages.length - 1));
   const activePageText = pages[clampedPageIdx] ?? '';
@@ -106,8 +110,11 @@ export const DialogueModal: React.FC = () => {
       ? dialogue.side === 'right'
       : speaker && (speaker.speakerId === activeMod.protagonistId || speaker.speakerId === '0');
   const words =
-    dialogue.kind === 'yesno' || dialogue.kind === 'choice' ? dialogue.prompt : activePageText;
-  const choices = dialogue.kind === 'choice' ? dialogue.options : ['是', '否'];
+    dialogue.kind === 'yesno' || dialogue.kind === 'choice'
+      ? tMod(dialogue.prompt)
+      : activePageText;
+  const choices =
+    dialogue.kind === 'choice' ? dialogue.options.map((opt) => tMod(opt)) : [t('是'), t('否')];
   return (
     <div
       className={
@@ -144,12 +151,12 @@ export const DialogueModal: React.FC = () => {
         {showPortrait && speaker?.portraitId != null && (
           <Portrait
             large
-            name={speaker.speakerName || ''}
+            name={tMod(speaker.speakerName || '')}
             id={speaker.portraitId}
             onMissing={() => setPortraitMissing(true)}
           />
         )}
-        {speaker?.speakerName && <h3>{speaker.speakerName}</h3>}
+        {speaker?.speakerName && <h3>{tMod(speaker.speakerName)}</h3>}
         <div
           ref={passage}
           className="talk-words"
@@ -167,7 +174,7 @@ export const DialogueModal: React.FC = () => {
               </span>
             )}
             <KeyHint keyName="Space" action="accept" />
-            继续
+            {t('继续')}
             <ChevronDown size={18} />
           </button>
         )}
@@ -180,6 +187,7 @@ export const SystemModal: React.FC<{
   onClose: () => void;
   initialView?: 'menu' | 'console';
 }> = ({ onClose, initialView = 'menu' }) => {
+  useLocale();
   const { exitToTitle, runDebugCommand } = useGameStore();
   const [view, setView] = useState<'menu' | 'save' | 'load' | 'settings' | 'console'>(initialView);
   const [confirmExit, setConfirmExit] = useState(false);
@@ -196,23 +204,23 @@ export const SystemModal: React.FC<{
       <div className="ink-shade" data-game-scope="console" data-layer="55">
         <div className="ink-paper ink-dialog">
           <div className="ink-row">
-            <h2>控制台</h2>
+            <h2>{t('控制台')}</h2>
             <button data-command="back" data-key="`" className="ink-btn" onClick={menu}>
-              返回
+              {t('返回')}
             </button>
           </div>
           <input
             value={cmdInput}
-            placeholder="tp 28 或 event lua:91"
+            placeholder={t('tp 28 或 event lua:91')}
             data-default
-            aria-label="控制台命令"
+            aria-label={t('控制台命令')}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.nativeEvent.isComposing) void handleExecConsole();
             }}
             onChange={(e) => setCmdInput(e.target.value)}
           />
           <button className="ink-primary" data-command="start" onClick={() => void handleExecConsole()}>
-            执行
+            {t('执行')}
           </button>
         </div>
       </div>
@@ -220,44 +228,44 @@ export const SystemModal: React.FC<{
   return (
     <div className="ink-shade" data-game-scope="system" data-layer="55">
       <nav className="ink-paper ink-dialog system-menu">
-        <h2>系统</h2>
+        <h2>{t('系统')}</h2>
         <button data-default onClick={() => setView('save')}>
           <Save />
-          保存游戏
+          {t('保存游戏')}
         </button>
         <button onClick={() => setView('load')}>
           <BookOpen />
-          载入游戏
+          {t('载入游戏')}
         </button>
         <button onClick={() => setView('settings')}>
           <Settings2 />
-          游戏设置
+          {t('游戏设置')}
         </button>
         <button onClick={() => setConfirmExit(true)}>
           <LogOut />
-          回到主菜单
+          {t('回到主菜单')}
         </button>
         <button data-command="back start" onClick={onClose}>
           <ChevronLeft />
-          返回游戏
+          {t('返回游戏')}
         </button>
         <button className="system-console" data-key="`" onClick={() => setView('console')}>
-          控制台
+          {t('控制台')}
           <KeyHint keyName="`" />
         </button>
       </nav>
       {confirmExit && (
         <Confirm
-          title="回到主菜单？"
+          title={t('回到主菜单？')}
           risk
-          yes="离开游戏"
+          yes={t('离开游戏')}
           confirm={() => {
             setConfirmExit(false);
             exitToTitle();
           }}
           cancel={() => setConfirmExit(false)}
         >
-          未保存的进度将会丢失。
+          {t('未保存的进度将会丢失。')}
         </Confirm>
       )}
     </div>
@@ -265,6 +273,7 @@ export const SystemModal: React.FC<{
 };
 
 export const EndingModal: React.FC = () => {
+  useLocale();
   const { ending, runtime, exitToTitle } = useGameStore();
   const [creditsDone, setCreditsDone] = useState(false);
   const [fastForward, setFastForward] = useState(false);
@@ -294,26 +303,26 @@ export const EndingModal: React.FC = () => {
       }}
     >
       <div className="ending-prose" data-scroll="">
-        <span className="ink-seal">终章</span>
-        <h2>{ending.title}</h2>
-        <p>{ending.summary}</p>
+        <span className="ink-seal">{t('终章')}</span>
+        <h2>{tMod(ending.title)}</h2>
+        <p>{tMod(ending.summary)}</p>
         {lead && (
           <p>
-            {lead.name} · {lead.level} 级　声望 {lead.shengwang}　道德 {lead.pinde}　同行{' '}
-            {runtime?.party.length ?? 1} 人
+            {tMod(lead.name)} · {lead.level} {t('级 声望')} {lead.shengwang}　{t('道德')} {lead.pinde}　{t('同行')}{' '}
+            {runtime?.party.length ?? 1} {t('人')}
           </p>
         )}
-        <small>飞雪连天射白鹿　笑书神侠倚碧鸳</small>
+        <small>{t('飞雪连天射白鹿 笑书神侠倚碧鸳')}</small>
       </div>
       {!creditsDone && !fastForward ? (
         <button className="ink-btn" data-default>
-          加速显示
+          {t('加速显示')}
           <KeyHint keyName="Space" action="accept" />
         </button>
       ) : (
         <div className="ink-actions">
           <button className="ink-primary" data-default onClick={() => ending.resolve()}>
-            继续江湖
+            {t('继续江湖')}
           </button>
           <button
             className="ink-btn"
@@ -322,7 +331,7 @@ export const EndingModal: React.FC = () => {
               exitToTitle();
             }}
           >
-            回到主菜单
+            {t('回到主菜单')}
           </button>
         </div>
       )}
@@ -331,6 +340,7 @@ export const EndingModal: React.FC = () => {
 };
 
 export const GameOverModal: React.FC = () => {
+  useLocale();
   const { gameOver, exitToTitle } = useGameStore();
   const [loads, setLoads] = useState(false);
   if (!gameOver) return null;
@@ -339,16 +349,16 @@ export const GameOverModal: React.FC = () => {
   return (
     <section className="ink-end ink-defeat" data-game-scope="over" data-layer="70">
       <div className="ending-prose">
-        <span className="ink-seal">败北</span>
-        <h2>侠客陨落</h2>
-        <p>胜败乃兵家常事，请大侠重新来过！</p>
+        <span className="ink-seal">{t('败北')}</span>
+        <h2>{t('侠客陨落')}</h2>
+        <p>{t('胜败乃兵家常事，请大侠重新来过！')}</p>
       </div>
       <div className="ink-actions">
         <button data-default className="ink-primary" onClick={() => setLoads(true)}>
-          读取存档
+          {t('读取存档')}
         </button>
         <button className="ink-btn" onClick={exitToTitle}>
-          返回标题
+          {t('返回标题')}
         </button>
       </div>
     </section>
@@ -356,6 +366,7 @@ export const GameOverModal: React.FC = () => {
 };
 
 export const BattleSelectRoleModal: React.FC = () => {
+  useLocale();
   const { pendingBattleSelect, runtime, resolveBattlePartySelect } = useGameStore();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
@@ -401,13 +412,13 @@ export const BattleSelectRoleModal: React.FC = () => {
   return (
     <section data-game-scope="deploy" data-layer="60" className="ink-sheet ink-paper ink-deploy">
       <header className="ink-head">
-        <span className="ink-seal">出阵</span>
-        <h2>选择出战人员</h2>
+        <span className="ink-seal">{t('出阵')}</span>
+        <h2>{t('选择出战人员')}</h2>
         <div className="ink-tools">
-          已选 {selectedIds.length} / {pendingBattleSelect.maxSize} 人
+          {t('已选')} {selectedIds.length} / {pendingBattleSelect.maxSize} {t('人')}
         </div>
       </header>
-      <h3>{pendingBattleSelect.battleDef.name}</h3>
+      <h3>{tMod(pendingBattleSelect.battleDef.name)}</h3>
       <div className="deploy-cards ink-scroll" data-scroll="">
         {runtime.party.map((member) => {
           const req = reqSet.has(member.characterId);
@@ -421,12 +432,12 @@ export const BattleSelectRoleModal: React.FC = () => {
             >
               <em>
                 {req ? <LockKeyhole size={14} /> : checked ? <Check size={16} /> : null}
-                {req ? '必选' : checked ? '已出战' : '待命'}
+                {req ? t('必选') : checked ? t('已出战') : t('待命')}
               </em>
-              <Portrait large name={member.name} id={member.portraitId} />
+              <Portrait large name={tMod(member.name)} id={member.portraitId} />
               <div className="ink-row">
-                <b>{member.name}</b>
-                <small>{member.level} 级</small>
+                <b>{tMod(member.name)}</b>
+                <small>{member.level} {t('级')}</small>
               </div>
               <Vitals role={member} />
             </button>
@@ -436,13 +447,13 @@ export const BattleSelectRoleModal: React.FC = () => {
       <footer className="ink-actions">
         {canSelectAll && (
           <button className="ink-btn" data-command="alt" onClick={handleSelectAll}>
-            全选
+            {t('全选')}
             <KeyHint keyName="" action="alt" />
           </button>
         )}
         {canCancel && (
           <button className="ink-btn" data-command="back" onClick={() => resolveBattlePartySelect(null)}>
-            取消
+            {t('取消')}
             <KeyHint keyName="Esc" action="back" />
           </button>
         )}
@@ -453,7 +464,7 @@ export const BattleSelectRoleModal: React.FC = () => {
           disabled={!selectedIds.length}
           onClick={() => resolveBattlePartySelect(selectedIds)}
         >
-          确认出战
+          {t('确认出战')}
           <KeyHint keyName="Enter" action="accept" />
         </button>
       </footer>
@@ -462,6 +473,7 @@ export const BattleSelectRoleModal: React.FC = () => {
 };
 
 export const OwnerTransferConfirmModal: React.FC = () => {
+  useLocale();
   const {
     pendingOwnerTransfer: pending,
     runtime,
@@ -474,28 +486,29 @@ export const OwnerTransferConfirmModal: React.FC = () => {
   const next = runtime.party[pending.roleIndex];
   return (
     <Confirm
-      title="转交物品？"
+      title={t('转交物品？')}
       confirm={confirmOwnerTransfer}
       cancel={cancelOwnerTransfer}
-      yes="确认转交"
+      yes={t('确认转交')}
     >
-      {item?.name || '该物品'}由{pending.currentOwnerName}持有，卸下后将交给{next?.name || '该角色'}。
+      {tMod(item?.name) || t('该物品')}{t('由')}{tMod(pending.currentOwnerName)}{t('持有，卸下后将交给')}{tMod(next?.name) || t('该角色')}。
     </Confirm>
   );
 };
 export const CastrationConfirmModal: React.FC = () => {
+  useLocale();
   const { pendingCastration, activeMod, confirmCastrateAndUse, cancelCastration } = useGameStore();
   if (!pendingCastration) return null;
   const item = activeMod.items.find((i) => i.id === pendingCastration.itemId);
   return (
     <Confirm
-      title="挥刀自宫？"
+      title={t('挥刀自宫？')}
       confirm={confirmCastrateAndUse}
       cancel={cancelCastration}
-      yes="挥刀自宫"
+      yes={t('挥刀自宫')}
       risk
     >
-      欲练【{item?.name ?? '此神功'}】，必先自宫。此决定无法挽回。
+      {t('欲练【')}{item?.name ? tMod(item.name) : t('此神功')}{t('】，必先自宫。此决定无法挽回。')}
     </Confirm>
   );
 };

@@ -22,7 +22,7 @@ interface TextToken {
 const OPEN_COLOR_RE = /^<color=[^>]+>/i;
 const CLOSE_COLOR_RE = /^<\/color>/i;
 
-const STRONG_PUNCT = new Set(['。', '！', '？', '!', '?', '…']);
+const STRONG_PUNCT = new Set(['。', '！', '？', '!', '?', '…', '.']);
 const SOFT_PUNCT = new Set(['，', '；', '、', ',', ';', '：', ':']);
 
 function charVisualWidth(ch: string): number {
@@ -118,8 +118,13 @@ export function paginateDialogueText(
   let colorStack: string[] = [];
 
   while (cursor < tokens.length) {
-    // Skip leading blank newlines on subsequent pages (preserve tags!)
-    while (cursor < tokens.length && tokens[cursor].kind === 'newline' && pages.length > 0) {
+    // Skip leading blank newlines and leading spaces on subsequent pages (preserve tags!)
+    while (
+      cursor < tokens.length &&
+      pages.length > 0 &&
+      (tokens[cursor].kind === 'newline' ||
+        (tokens[cursor].kind === 'char' && tokens[cursor].raw === ' '))
+    ) {
       cursor++;
     }
     if (cursor >= tokens.length) break;
@@ -130,6 +135,7 @@ export function paginateDialogueText(
     let hardEnd = cursor;
     let lastStrongBreak = -1;
     let lastSoftBreak = -1;
+    let lastSpaceBreak = -1;
     let lastNewlineBreak = -1;
     let overflowed = false;
 
@@ -175,18 +181,30 @@ export function paginateDialogueText(
 
       if (visualChars >= maxVisualChars * 0.38) {
         if (STRONG_PUNCT.has(tok.raw)) {
-          // Include trailing closing quote/bracket if immediately following sentence punctuation
-          let after = i + 1;
-          if (
-            after < tokens.length &&
-            tokens[after].kind === 'char' &&
-            '”」』》）】"'.includes(tokens[after].raw)
-          ) {
-            after += 1;
+          // Avoid splitting inside ellipsis ("...") or decimal numbers ("1.5")
+          const prevChar = i > cursor && tokens[i - 1].kind === 'char' ? tokens[i - 1].raw : '';
+          const nextChar =
+            i + 1 < tokens.length && tokens[i + 1].kind === 'char' ? tokens[i + 1].raw : '';
+          const isDecimalOrEllipsis =
+            tok.raw === '.' &&
+            ((prevChar === '.' || nextChar === '.') ||
+              (/[0-9]/.test(prevChar) && /[0-9]/.test(nextChar)));
+          if (!isDecimalOrEllipsis) {
+            // Include trailing closing quote/bracket if immediately following sentence punctuation
+            let after = i + 1;
+            if (
+              after < tokens.length &&
+              tokens[after].kind === 'char' &&
+              '”」』》）】"\''.includes(tokens[after].raw)
+            ) {
+              after += 1;
+            }
+            lastStrongBreak = Math.min(after, tokens.length);
           }
-          lastStrongBreak = Math.min(after, tokens.length);
         } else if (SOFT_PUNCT.has(tok.raw)) {
           lastSoftBreak = i + 1;
+        } else if (tok.raw === ' ') {
+          lastSpaceBreak = i + 1;
         }
       }
     }
@@ -199,6 +217,8 @@ export function paginateDialogueText(
         splitAt = lastNewlineBreak;
       } else if (lastSoftBreak > cursor) {
         splitAt = lastSoftBreak;
+      } else if (lastSpaceBreak > cursor) {
+        splitAt = lastSpaceBreak;
       }
     }
 
@@ -208,7 +228,7 @@ export function paginateDialogueText(
     }
 
     const { text, endColorStack } = renderTokenSlice(tokens, cursor, splitAt, colorStack);
-    const trimmed = text.replace(/\n+$/, '');
+    const trimmed = text.replace(/[\n ]+$/, '');
     if (trimmed.length > 0 || pages.length === 0) {
       pages.push(trimmed);
     }

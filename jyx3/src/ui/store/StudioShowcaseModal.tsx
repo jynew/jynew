@@ -14,6 +14,8 @@ import studioShotAssets from '../../assets/ink/studio-shot-5-assets.webp';
 import { useEscapeKey } from '../common/useEscapeKey';
 import { Back } from '../game/controls/Controls';
 import './studioShowcase.css';
+import { t } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 export interface StudioShowcaseModalProps {
   activeProjectName?: string | null;
@@ -102,6 +104,7 @@ export const StudioShowcaseModal: React.FC<StudioShowcaseModalProps> = ({
   onClose,
   onLaunchStudio,
 }) => {
+  useLocale();
   const [activeIndex, setActiveIndex] = useState(0);
   const [paused, setPaused] = useState(false);
 
@@ -147,7 +150,7 @@ export const StudioShowcaseModal: React.FC<StudioShowcaseModalProps> = ({
       <section
         role="dialog"
         aria-modal="true"
-        aria-label="制作工具"
+        aria-label={t('制作工具')}
         className="studio-showcase-modal"
         onClick={(e) => e.stopPropagation()}
       >
@@ -158,7 +161,7 @@ export const StudioShowcaseModal: React.FC<StudioShowcaseModalProps> = ({
           onMouseEnter={() => setPaused(true)}
           onMouseLeave={() => setPaused(false)}
           aria-roledescription="carousel"
-          aria-label="侠启 STUDIO 功能轮播图"
+          aria-label={t('侠启 STUDIO 功能轮播图')}
         >
           <div className="studio-poster-grid" aria-hidden="true" />
           <div className="studio-poster-frame" aria-hidden="true" />
@@ -170,21 +173,21 @@ export const StudioShowcaseModal: React.FC<StudioShowcaseModalProps> = ({
           <header className="studio-poster-head">
             <div className="studio-brand-lockup">
               <span className="studio-seal" aria-hidden="true">
-                侠启
+                {t('侠启')}
               </span>
               <div className="studio-brand-copy">
                 <strong>
-                  侠启 <span>STUDIO！</span>
+                  {t('侠启STUDIO')}
                 </strong>
-                <small>官方 3D 武侠创作套件</small>
+                <small>{t('官方 3D 武侠创作套件')}</small>
               </div>
             </div>
 
             <div className="studio-head-controls">
               {activeProjectName && (
-                <span className="studio-active-project" title={`当前已载入工程：${activeProjectName}`}>
+                <span className="studio-active-project" title={t('当前已载入工程：{activeProjectName}', { activeProjectName })}>
                   <i aria-hidden="true" />
-                  已载入：{activeProjectName}
+                  {t('已载入：')}{activeProjectName}
                 </span>
               )}
               <Back onClick={onClose} />
@@ -198,11 +201,11 @@ export const StudioShowcaseModal: React.FC<StudioShowcaseModalProps> = ({
                 {activeSlide.num} / 0{STUDIO_POSTER_SLIDES.length}
               </span>
               <h2 className="studio-slide-headline">
-                <span>{activeSlide.headlineTop}</span>
-                <span>{activeSlide.headlineBottom}</span>
+                <span>{t(activeSlide.headlineTop)}</span>
+                <span>{t(activeSlide.headlineBottom)}</span>
               </h2>
               <div className="studio-accent-bar" aria-hidden="true" />
-              <p className="studio-slide-subtitle">{activeSlide.subtitle}</p>
+              <p className="studio-slide-subtitle">{t(activeSlide.subtitle)}</p>
             </div>
 
             <div className="studio-shot-carousel">
@@ -211,7 +214,7 @@ export const StudioShowcaseModal: React.FC<StudioShowcaseModalProps> = ({
                   <img
                     key={slide.id}
                     src={slide.image}
-                    alt={`${slide.headlineTop} ${slide.headlineBottom}`}
+                    alt={`${t(slide.headlineTop)} ${t(slide.headlineBottom)}`}
                     draggable={false}
                     className={`studio-shot-img ${idx === activeIndex ? 'is-active' : ''}`}
                     aria-hidden={idx !== activeIndex}
@@ -222,7 +225,7 @@ export const StudioShowcaseModal: React.FC<StudioShowcaseModalProps> = ({
               <button
                 type="button"
                 className="studio-carousel-nav is-prev"
-                aria-label="上一张"
+                aria-label={t('上一张')}
                 onClick={() => stepSlide(-1)}
               >
                 <ChevronLeft className="studio-icon-lg" />
@@ -231,7 +234,7 @@ export const StudioShowcaseModal: React.FC<StudioShowcaseModalProps> = ({
               <button
                 type="button"
                 className="studio-carousel-nav is-next"
-                aria-label="下一张"
+                aria-label={t('下一张')}
                 onClick={() => stepSlide(1)}
               >
                 <ChevronRight className="studio-icon-lg" />
@@ -241,7 +244,7 @@ export const StudioShowcaseModal: React.FC<StudioShowcaseModalProps> = ({
         </div>
 
         {/* 5-Slide Switcher Bar */}
-        <div className="studio-carousel-dots" role="tablist" aria-label="切换展示画面">
+        <div className="studio-carousel-dots" role="tablist" aria-label={t('切换展示画面')}>
           {STUDIO_POSTER_SLIDES.map((slide, idx) => {
             const isActive = idx === activeIndex;
             return (
@@ -254,7 +257,7 @@ export const StudioShowcaseModal: React.FC<StudioShowcaseModalProps> = ({
                 onClick={() => setActiveIndex(idx)}
               >
                 <em>{slide.num}</em>
-                <span>{slide.tabLabel}</span>
+                <span>{t(slide.tabLabel)}</span>
                 {isActive && !paused && (
                   <i
                     key={`${slide.id}-${activeIndex}`}
@@ -268,7 +271,7 @@ export const StudioShowcaseModal: React.FC<StudioShowcaseModalProps> = ({
         </div>
 
         {/* Single Hero Launch CTA */}
-        <footer className="studio-action-bar" aria-label="启动侠启STUDIO">
+        <footer className="studio-action-bar" aria-label={t('启动侠启STUDIO')}>
           <button
             type="button"
             className="studio-cta-launch"
@@ -277,7 +280,7 @@ export const StudioShowcaseModal: React.FC<StudioShowcaseModalProps> = ({
           >
             <Wand2 className="studio-icon-md" />
             <span>
-              {activeProjectName ? '继续进入 侠启STUDIO！' : '立即启动 侠启STUDIO！'}
+              {activeProjectName ? t('继续进入 侠启STUDIO！') : t('立即启动 侠启STUDIO！')}
             </span>
             <ArrowRight className="studio-cta-arrow" />
           </button>

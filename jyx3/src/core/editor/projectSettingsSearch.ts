@@ -1,4 +1,5 @@
 import type { Jyx2ModMeta, ModPackage } from '../schema/modSchema';
+import { t as tr } from '../i18n';
 
 export type ProjectSettingsSectionId =
   | 'overview'
@@ -209,9 +210,9 @@ export interface AspectRatioInfo {
 export function formatAspectRatioInfo(width: number, height: number): AspectRatioInfo {
   if (width <= 0 || height <= 0) {
     return {
-      ratioText: '未知',
+      ratioText: tr('未知'),
       orientation: 'landscape',
-      orientationLabel: '未知比例',
+      orientationLabel: tr('未知比例'),
       aspect: 1,
     };
   }
@@ -245,12 +246,12 @@ export function formatAspectRatioInfo(width: number, height: number): AspectRati
     Math.abs(aspect - 1) < 0.06 ? 'square' : aspect > 1 ? 'landscape' : 'portrait';
   const orientationLabel =
     orientation === 'square'
-      ? '方形构图'
+      ? tr('方形构图')
       : orientation === 'landscape'
         ? aspect >= 2.0
-          ? '超宽横幅'
-          : '横向宽屏'
-        : '竖版构图';
+          ? tr('超宽横幅')
+          : tr('横向宽屏')
+        : tr('竖版构图');
 
   return { ratioText, orientation, orientationLabel, aspect };
 }
@@ -283,7 +284,7 @@ export function ensureJyx2MetaDefaults(mod: ModPackage): Jyx2ModMeta {
       moneyItemId: '174',
       worldMapSceneId: mod.scenes[0]?.id ?? '1000',
       titleMusicId: '16',
-      defaultRoleName: '小虾米',
+      defaultRoleName: tr('小虾米'),
       useJyx2Roller: true,
     };
   }

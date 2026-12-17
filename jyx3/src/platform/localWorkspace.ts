@@ -66,6 +66,7 @@ import {
   saveModSources,
   saveStoredMod,
 } from './storage';
+import { t } from '../core/i18n';
 
 export interface FsHandleExt extends FileSystemDirectoryHandle {
   values(): AsyncIterableIterator<FileSystemHandle>;
@@ -616,19 +617,19 @@ export function createStarterWuxiaMod(opts: {
 
   base.meta = {
     id,
-    name: opts.name.trim() || '新建江湖模组',
+    name: opts.name.trim() || t('新建江湖模组'),
     version: '1.0.0',
     author: opts.author.trim() || 'JYX3 Creator',
     description:
       opts.description?.trim() ||
-      '包含初始村落场景、引路侠客 NPC、秘宝木箱与分支剧情的武侠 RPG 起手工程。',
-    tags: ['本地工程', '武侠'],
+      t('包含初始村落场景、引路侠客 NPC、秘宝木箱与分支剧情的武侠 RPG 起手工程。'),
+    tags: [t('本地工程'), t('武侠')],
   };
 
   base.characters.push({
     id: 'npc_elder_guide',
-    name: '青云老丈',
-    title: '村口隐士',
+    name: t('青云老丈'),
+    title: t('村口隐士'),
     portraitId: 'elder_sage',
     modelStyle: 'elder',
     sex: 'male',
@@ -658,14 +659,14 @@ export function createStarterWuxiaMod(opts: {
     hpInc: 20,
     skills: [{ skillId: 'basic_fist', level: 3 }],
     items: [],
-    bio: '隐居山谷多年的老侠客，最喜提携初入江湖的少年。',
+    bio: t('隐居山谷多年的老侠客，最喜提携初入江湖的少年。'),
   });
 
   base.events = [
     {
       id: 'ev_welcome',
-      name: '山谷奇遇·开场指点',
-      description: '与青云老丈交谈并可选择切磋或直接获赠盘缠。',
+      name: t('山谷奇遇·开场指点'),
+      description: t('与青云老丈交谈并可选择切磋或直接获赠盘缠。'),
       nodes: [
         {
           id: 'n_start',
@@ -681,7 +682,7 @@ export function createStarterWuxiaMod(opts: {
           position: { x: 290, y: 140 },
           data: {
             speakerId: 'npc_elder_guide',
-            text: '少侠初临此谷，凉亭东侧尚有一口木箱，若能切磋一二，老夫另有丹药相赠。',
+            text: t('少侠初临此谷，凉亭东侧尚有一口木箱，若能切磋一二，老夫另有丹药相赠。'),
           },
           next: 'n_ask',
           outputs: {},
@@ -690,7 +691,7 @@ export function createStarterWuxiaMod(opts: {
           id: 'n_ask',
           type: 'askYesNo',
           position: { x: 530, y: 140 },
-          data: { prompt: '是否与青云老丈切磋武艺？' },
+          data: { prompt: t('是否与青云老丈切磋武艺？') },
           outputs: { yes: 'n_battle', no: 'n_gift' },
         },
         {
@@ -712,7 +713,7 @@ export function createStarterWuxiaMod(opts: {
           id: 'n_msg_ok',
           type: 'showMessage',
           position: { x: 1270, y: 140 },
-          data: { message: '获得青云老丈相赠的金创药 × 2！' },
+          data: { message: t('获得青云老丈相赠的金创药 × 2！') },
           outputs: {},
         },
         {
@@ -721,7 +722,7 @@ export function createStarterWuxiaMod(opts: {
           position: { x: 1030, y: 270 },
           data: {
             speakerId: 'npc_elder_guide',
-            text: '无妨，多加修习拳脚，日后再来讨教。',
+            text: t('无妨，多加修习拳脚，日后再来讨教。'),
           },
           outputs: {},
         },
@@ -729,14 +730,14 @@ export function createStarterWuxiaMod(opts: {
     },
   ];
 
-  startScene.name = '青云村口';
-  startScene.subtitle = '初入江湖 · 可直接使用内置 3D 资产或导入外部模型进行搭建';
+  startScene.name = t('青云村口');
+  startScene.subtitle = t('初入江湖 · 可直接使用内置 3D 资产或导入外部模型进行搭建');
   startScene.props = [];
   startScene.npcs = [
     {
       id: 'npc_guide_1',
       characterId: 'npc_elder_guide',
-      displayName: '青云老丈',
+      displayName: t('青云老丈'),
       position: { x: -1.8, y: 0, z: 1.2 },
       rotY: 0.4,
       interactRadius: 2.8,
@@ -747,7 +748,7 @@ export function createStarterWuxiaMod(opts: {
   startScene.chests = [
     {
       id: 'chest_starter_1',
-      name: '山谷木箱',
+      name: t('山谷木箱'),
       position: { x: 4.5, y: 0, z: -1.5 },
       rotY: -0.4,
       silver: 150,
@@ -767,19 +768,19 @@ export async function pickWritableDirectoryHandle(): Promise<{
   try {
     const picker = (window as WindowWithPicker).showDirectoryPicker;
     if (!picker) {
-      return { ok: false, error: '当前浏览器不支持文件夹选择 API' };
+      return { ok: false, error: t('当前浏览器不支持文件夹选择 API') };
     }
     const dirHandle = await picker({ mode: 'readwrite' });
     const granted = await ensureDirHandlePermission(dirHandle, 'readwrite', true);
     if (!granted) {
-      return { ok: false, error: '未获得该本地文件夹的读写权限' };
+      return { ok: false, error: t('未获得该本地文件夹的读写权限') };
     }
     return { ok: true, handle: dirHandle, name: dirHandle.name };
   } catch (err) {
     if ((err as Error).name === 'AbortError') {
-      return { ok: false, error: '已取消选择目录' };
+      return { ok: false, error: t('已取消选择目录') };
     }
-    return { ok: false, error: (err as Error).message || '选择目录失败' };
+    return { ok: false, error: (err as Error).message || t('选择目录失败') };
   }
 }
 
@@ -831,7 +832,7 @@ export async function listDefaultWorkspaceProjects(): Promise<ModCatalogEntry[]>
           projectFormat: opened.binding.format,
           writable: true,
           clonedFrom: opened.binding.clonedFrom,
-          tags: opened.mod.meta.tags?.length ? opened.mod.meta.tags : ['本地工程', 'AI友好'],
+          tags: opened.mod.meta.tags?.length ? opened.mod.meta.tags : [t('本地工程'), t('AI友好')],
         })
       );
     }
@@ -851,8 +852,8 @@ async function scanDiskDirTauri(dirPath: string): Promise<{
     const entries = await tauriInvoke<TauriDirEntry[]>('list_dir_entries', { dirPath });
     const mods: ModCatalogEntry[] = [];
     const seen = new Set<string>();
-    let sourceName = dirPath.split(/[\\/]/).filter(Boolean).pop() || '本地目录';
-    let description = `本地目录 ${dirPath}`;
+    let sourceName = dirPath.split(/[\\/]/).filter(Boolean).pop() || t('本地目录');
+    let description = t('本地目录 {dirPath}', { dirPath });
 
     const hasRootManifest = entries.some((e) => !e.is_dir && e.name === 'mod.manifest.json');
     if (hasRootManifest) {
@@ -971,13 +972,13 @@ export async function createLocalModProject(
       if (!cap.hasDiskBridge) {
         return {
           ok: false,
-          error: '当前运行环境不支持直接路径写入，请选择「本地文件夹」或使用桌面/开发模式',
+          error: t('当前运行环境不支持直接路径写入，请选择「本地文件夹」或使用桌面/开发模式'),
         };
       }
       const directPath = opts.projectPath?.trim();
       const parentDir = opts.parentDir?.trim() || cap.defaultWorkspaceDir;
       if (!directPath && !parentDir) {
-        return { ok: false, error: '未指定本地目录路径' };
+        return { ok: false, error: t('未指定本地目录路径') };
       }
 
       // Backends refuse non-empty targets atomically; they never overwrite or prune on create.
@@ -1031,13 +1032,13 @@ export async function createLocalModProject(
       if (!dirHandle) {
         const picked = await pickWritableDirectoryHandle();
         if (!picked.ok || !picked.handle) {
-          return { ok: false, error: picked.error || '未选择本地目录' };
+          return { ok: false, error: picked.error || t('未选择本地目录') };
         }
         dirHandle = picked.handle;
       } else {
         const granted = await ensureDirHandlePermission(dirHandle, 'readwrite', true);
         if (!granted) {
-          return { ok: false, error: '未获得该本地文件夹的写入权限' };
+          return { ok: false, error: t('未获得该本地文件夹的写入权限') };
         }
       }
       for await (const entry of (dirHandle as FsHandleExt).values()) {
@@ -1092,7 +1093,7 @@ export async function createLocalModProject(
     }
     return {
       ok: false,
-      error: (err as Error).message || '创建本地工程失败',
+      error: (err as Error).message || t('创建本地工程失败'),
     };
   }
 }
@@ -1115,11 +1116,11 @@ export async function saveLocalModProject(
     if (binding.backend === 'fs-handle') {
       const rootHandle = await getDirectoryHandle(binding.handleKey);
       if (!rootHandle) {
-        return { ok: false, error: '找不到已授权的本地文件夹句柄，请重新打开工程目录' };
+        return { ok: false, error: t('找不到已授权的本地文件夹句柄，请重新打开工程目录') };
       }
       const granted = await ensureDirHandlePermission(rootHandle, 'readwrite', true);
       if (!granted) {
-        return { ok: false, error: '文件夹读写权限已被收回，请重新授权' };
+        return { ok: false, error: t('文件夹读写权限已被收回，请重新授权') };
       }
       const targetHandle = binding.relativePath
         ? await getSubDirHandle(rootHandle, binding.relativePath, true)
@@ -1132,7 +1133,7 @@ export async function saveLocalModProject(
     // disk-path
     const cap = await detectLocalWorkspaceCapabilities();
     if (!cap.hasDiskBridge) {
-      return { ok: false, error: '当前运行环境无磁盘桥接服务' };
+      return { ok: false, error: t('当前运行环境无磁盘桥接服务') };
     }
 
     const files =
@@ -1184,7 +1185,7 @@ export async function saveLocalModProject(
     }
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: (err as Error).message || '保存失败' };
+    return { ok: false, error: (err as Error).message || t('保存失败') };
   }
 }
 
@@ -1196,17 +1197,17 @@ export async function reloadLocalModProject(binding: LocalProjectBinding): Promi
 }> {
   try {
     if (binding.backend === 'browser-idb') {
-      return { ok: false, error: '浏览器内存工程无需从磁盘重载' };
+      return { ok: false, error: t('浏览器内存工程无需从磁盘重载') };
     }
 
     if (binding.backend === 'fs-handle') {
       const rootHandle = await getDirectoryHandle(binding.handleKey);
       if (!rootHandle) {
-        return { ok: false, error: '找不到文件夹句柄，请重新打开本地文件夹' };
+        return { ok: false, error: t('找不到文件夹句柄，请重新打开本地文件夹') };
       }
       const granted = await ensureDirHandlePermission(rootHandle, 'read', true);
       if (!granted) {
-        return { ok: false, error: '未获得读取该本地文件夹的权限' };
+        return { ok: false, error: t('未获得读取该本地文件夹的权限') };
       }
       const targetHandle = binding.relativePath
         ? await getSubDirHandle(rootHandle, binding.relativePath, false)
@@ -1228,7 +1229,7 @@ export async function reloadLocalModProject(binding: LocalProjectBinding): Promi
     // disk-path
     const cap = await detectLocalWorkspaceCapabilities();
     if (!cap.hasDiskBridge) {
-      return { ok: false, error: '当前运行环境无磁盘桥接服务' };
+      return { ok: false, error: t('当前运行环境无磁盘桥接服务') };
     }
     const files =
       cap.runtimeKind === 'vite-dev'
@@ -1264,12 +1265,12 @@ export async function reloadLocalModProject(binding: LocalProjectBinding): Promi
         ok: true,
         mod: modWithAssets,
         marker: res.marker,
-        error: `已重载但存在校验错误: ${report.errors[0]?.message ?? ''}`,
+        error: t('已重载但存在校验错误: {message}', { message: report.errors[0]?.message ?? '' }),
       };
     }
     return { ok: true, mod: modWithAssets, marker: res.marker };
   } catch (err) {
-    return { ok: false, error: (err as Error).message || '读取磁盘工程失败' };
+    return { ok: false, error: (err as Error).message || t('读取磁盘工程失败') };
   }
 }
 
@@ -1282,12 +1283,12 @@ export async function openLocalProjectFromPicker(): Promise<{
   try {
     const picker = (window as WindowWithPicker).showDirectoryPicker;
     if (!picker) {
-      return { ok: false, error: '当前浏览器不支持选择本地目录（请使用 Chrome/Edge 或桌面端）' };
+      return { ok: false, error: t('当前浏览器不支持选择本地目录（请使用 Chrome/Edge 或桌面端）') };
     }
     const dirHandle = await picker({ mode: 'readwrite' });
     const granted = await ensureDirHandlePermission(dirHandle, 'readwrite', true);
     if (!granted) {
-      return { ok: false, error: '未获得该本地文件夹的读写权限' };
+      return { ok: false, error: t('未获得该本地文件夹的读写权限') };
     }
     const files = await readFilesFromDirHandle(dirHandle);
     const res = deserializeProjectFilesToMod(files);
@@ -1318,9 +1319,9 @@ export async function openLocalProjectFromPicker(): Promise<{
     };
   } catch (err) {
     if ((err as Error).name === 'AbortError') {
-      return { ok: false, error: '已取消选择目录' };
+      return { ok: false, error: t('已取消选择目录') };
     }
-    return { ok: false, error: (err as Error).message || '打开目录失败' };
+    return { ok: false, error: (err as Error).message || t('打开目录失败') };
   }
 }
 
@@ -1334,10 +1335,10 @@ export async function openLocalProjectFromPath(
   error?: string;
 }> {
   const clean = projectPath.trim();
-  if (!clean) return { ok: false, error: '请输入工程目录或 .jyx3mod.json 路径' };
+  if (!clean) return { ok: false, error: t('请输入工程目录或 .jyx3mod.json 路径') };
   const cap = await detectLocalWorkspaceCapabilities();
   if (!cap.hasDiskBridge) {
-    return { ok: false, error: '当前运行环境不支持按磁盘路径打开，请使用文件夹选择或导入 JSON' };
+    return { ok: false, error: t('当前运行环境不支持按磁盘路径打开，请使用文件夹选择或导入 JSON') };
   }
   try {
     let files: Record<string, string>;
@@ -1355,7 +1356,7 @@ export async function openLocalProjectFromPath(
         discoveredAssets?: Array<{ path: string; sizeBytes: number }>;
       }>('/read-project', 'POST', { projectPath: clean, optional: Boolean(opts.optional) });
       if (!res.ok || !res.files || !res.projectPath) {
-        return { ok: false, error: res.error || `路径不存在: ${clean}` };
+        return { ok: false, error: res.error || t('路径不存在: {clean}', { clean }) };
       }
       files = res.files;
       format = res.format ?? 'directory';
@@ -1399,7 +1400,7 @@ export async function openLocalProjectFromPath(
       },
     };
   } catch (err) {
-    return { ok: false, error: (err as Error).message || '读取本地工程失败' };
+    return { ok: false, error: (err as Error).message || t('读取本地工程失败') };
   }
 }
 
@@ -1466,12 +1467,12 @@ export async function pickLocalSourceDirectory(): Promise<{
   try {
     const picker = (window as WindowWithPicker).showDirectoryPicker;
     if (!picker) {
-      return { ok: false, error: '当前浏览器不支持文件夹选择 API' };
+      return { ok: false, error: t('当前浏览器不支持文件夹选择 API') };
     }
     const dirHandle = await picker({ mode: 'readwrite' });
     const granted = await ensureDirHandlePermission(dirHandle, 'readwrite', true);
     if (!granted) {
-      return { ok: false, error: '未获得目录访问权限' };
+      return { ok: false, error: t('未获得目录访问权限') };
     }
     const childHints = await listImmediateChildNames(dirHandle);
     const resolvedDiskPath = await tryResolveDiskPathByName(dirHandle.name, childHints);
@@ -1483,9 +1484,9 @@ export async function pickLocalSourceDirectory(): Promise<{
     return { ok: true, handleKey, name: dirHandle.name };
   } catch (err) {
     if ((err as Error).name === 'AbortError') {
-      return { ok: false, error: '已取消选择目录' };
+      return { ok: false, error: t('已取消选择目录') };
     }
-    return { ok: false, error: (err as Error).message || '选择本地目录失败' };
+    return { ok: false, error: (err as Error).message || t('选择本地目录失败') };
   }
 }
 
@@ -1511,7 +1512,7 @@ export async function scanLocalDirectorySource(
         ok: false,
         status: 'error',
         mods: [],
-        error: '当前运行环境不支持扫描本地磁盘路径，请改用文件夹授权或导入 JSON',
+        error: t('当前运行环境不支持扫描本地磁盘路径，请改用文件夹授权或导入 JSON'),
       };
     }
     if (cap.runtimeKind === 'vite-dev') {
@@ -1524,7 +1525,7 @@ export async function scanLocalDirectorySource(
           error?: string;
         }>('/scan-source', 'POST', { dirPath: config.localPath });
         if (!res.ok) {
-          return { ok: false, status: 'error', mods: [], error: res.error || '扫描失败' };
+          return { ok: false, status: 'error', mods: [], error: res.error || t('扫描失败') };
         }
         return {
           ok: true,
@@ -1578,7 +1579,7 @@ export async function scanLocalDirectorySource(
         status: 'needs-permission',
         handleMissing: true,
         mods: [],
-        error: '本地目录句柄未找到或已失效，请点击“授权并刷新”重新选择该文件夹',
+        error: t('本地目录句柄未找到或已失效，请点击“授权并刷新”重新选择该文件夹'),
       };
     }
     const granted = await ensureDirHandlePermission(
@@ -1605,14 +1606,14 @@ export async function scanLocalDirectorySource(
         ok: false,
         status: 'needs-permission',
         mods: [],
-        error: '需要重新点击授权以访问该本地文件夹',
+        error: t('需要重新点击授权以访问该本地文件夹'),
       };
     }
 
     const mods: ModCatalogEntry[] = [];
     const seen = new Set<string>();
     let sourceName = rootHandle.name || config.name;
-    let description = `本地授权目录: ${rootHandle.name}`;
+    let description = t('本地授权目录: {name}', { name: rootHandle.name });
 
     // 1. Root itself is a split MOD project
     const rootManifest = await tryGetFileText(rootHandle, 'mod.manifest.json');
@@ -1719,7 +1720,7 @@ export async function scanLocalDirectorySource(
     ok: false,
     status: 'error',
     mods: [],
-    error: '本地目录源缺少 localPath 或 fsHandleKey',
+    error: t('本地目录源缺少 localPath 或 fsHandleKey'),
   };
 }
 
@@ -1730,7 +1731,7 @@ export async function readModPackageFromLocalEntry(entry: ModCatalogEntry): Prom
   if (entry.projectPath) {
     const res = await openLocalProjectFromPath(entry.projectPath);
     if (!res.ok || !res.mod || !res.binding) {
-      throw new Error(res.error || `无法读取本地工程: ${entry.projectPath}`);
+      throw new Error(res.error || t('无法读取本地工程: {projectPath}', { projectPath: entry.projectPath }));
     }
     return { mod: res.mod, binding: res.binding };
   }
@@ -1738,11 +1739,11 @@ export async function readModPackageFromLocalEntry(entry: ModCatalogEntry): Prom
   if (entry.fsHandleKey) {
     const rootHandle = await getDirectoryHandle(entry.fsHandleKey);
     if (!rootHandle) {
-      throw new Error('找不到本地目录句柄，请重新授权该数据源');
+      throw new Error(t('找不到本地目录句柄，请重新授权该数据源'));
     }
     const granted = await ensureDirHandlePermission(rootHandle, 'readwrite', true);
     if (!granted) {
-      throw new Error('未获得该本地目录的读写权限');
+      throw new Error(t('未获得该本地目录的读写权限'));
     }
     const targetHandle = entry.fsRelativePath
       ? await getSubDirHandle(rootHandle, entry.fsRelativePath, false)
@@ -1795,7 +1796,7 @@ export async function readModPackageFromLocalEntry(entry: ModCatalogEntry): Prom
     };
   }
 
-  throw new Error(`本地 MOD【${entry.name}】缺少可读工程路径或数据包`);
+  throw new Error(t('本地 MOD【{name}】缺少可读工程路径或数据包', { name: entry.name }));
 }
 
 export async function deleteLocalProject(
@@ -1823,7 +1824,7 @@ export async function deleteLocalProject(
 
       const cap = await detectLocalWorkspaceCapabilities();
       if (!cap.hasDiskBridge) {
-        return { ok: false, error: '当前运行环境无磁盘桥接服务，无法删除本地文件' };
+        return { ok: false, error: t('当前运行环境无磁盘桥接服务，无法删除本地文件') };
       }
       if (cap.runtimeKind === 'vite-dev') {
         await fetchFsBridge('/delete-project', 'POST', { projectPath: binding.projectPath });
@@ -1854,11 +1855,11 @@ export async function deleteLocalProject(
 
       const rootHandle = await getDirectoryHandle(binding.handleKey);
       if (!rootHandle) {
-        return { ok: false, error: '找不到授权文件夹句柄，无法删除本地磁盘文件' };
+        return { ok: false, error: t('找不到授权文件夹句柄，无法删除本地磁盘文件') };
       }
       const granted = await ensureDirHandlePermission(rootHandle, 'readwrite', true);
       if (!granted) {
-        return { ok: false, error: '未获得该本地文件夹的写入/删除权限' };
+        return { ok: false, error: t('未获得该本地文件夹的写入/删除权限') };
       }
 
       if (binding.relativePath) {
@@ -1869,13 +1870,13 @@ export async function deleteLocalProject(
         if (!hasMarker) {
           return {
             ok: false,
-            error: '安全保护：仅允许删除包含 .jyx3-project.json 或 mod.manifest.json 的 MOD 工程目录',
+            error: t('安全保护：仅允许删除包含 .jyx3-project.json 或 mod.manifest.json 的 MOD 工程目录'),
           };
         }
         const parts = binding.relativePath.replace(/\\/g, '/').split('/').filter(Boolean);
         const leaf = parts.pop();
         if (!leaf) {
-          return { ok: false, error: '无效的子目录路径' };
+          return { ok: false, error: t('无效的子目录路径') };
         }
         const parentHandle =
           parts.length > 0 ? await getSubDirHandle(rootHandle, parts.join('/'), false) : rootHandle;
@@ -1893,7 +1894,7 @@ export async function deleteLocalProject(
       if (!hasRootMarker) {
         return {
           ok: false,
-          error: '安全保护：仅允许删除包含 .jyx3-project.json 或 mod.manifest.json 的 MOD 工程文件',
+          error: t('安全保护：仅允许删除包含 .jyx3-project.json 或 mod.manifest.json 的 MOD 工程文件'),
         };
       }
       const managedEntries = [
@@ -1923,9 +1924,9 @@ export async function deleteLocalProject(
       return { ok: true, deletedDiskFiles: true };
     }
 
-    return { ok: false, error: '不支持的本地工程类型' };
+    return { ok: false, error: t('不支持的本地工程类型') };
   } catch (err) {
-    return { ok: false, error: (err as Error).message || '删除本地工程失败' };
+    return { ok: false, error: (err as Error).message || t('删除本地工程失败') };
   }
 }
 
@@ -2103,7 +2104,7 @@ async function writeBinaryToDirHandle(
   const norm = relPath.replace(/\\/g, '/').replace(/^\.\//, '');
   const parts = norm.split('/').filter(Boolean);
   const fileName = parts.pop();
-  if (!fileName) throw new Error('无效的资源文件路径');
+  if (!fileName) throw new Error(t('无效的资源文件路径'));
   const dir = parts.length > 0 ? await getSubDirHandle(rootHandle, parts.join('/'), true) : rootHandle;
   const fh = await dir.getFileHandle(fileName, { create: true });
   const writable = await fh.createWritable();
@@ -2120,7 +2121,7 @@ async function writeBinaryAssetToTarget(
 ): Promise<void> {
   const norm = relPath.replace(/\\/g, '/').replace(/^\.\//, '');
   if (!norm.startsWith('assets/')) {
-    throw new Error(`资源路径必须位于 assets/ 下: ${relPath}`);
+    throw new Error(t('资源路径必须位于 assets/ 下: {relPath}', { relPath }));
   }
 
   if (binding?.backend === 'disk-path' && binding.format === 'directory') {
@@ -2137,7 +2138,7 @@ async function writeBinaryAssetToTarget(
       });
       const json = (await resp.json()) as { ok?: boolean; error?: string };
       if (!resp.ok || !json.ok) {
-        throw new Error(json.error || `写入本地资源失败 (HTTP ${resp.status})`);
+        throw new Error(json.error || t('写入本地资源失败 (HTTP {status})', { status: resp.status }));
       }
       return;
     }
@@ -2153,9 +2154,9 @@ async function writeBinaryAssetToTarget(
 
   if (binding?.backend === 'fs-handle') {
     const rootHandle = await getDirectoryHandle(binding.handleKey);
-    if (!rootHandle) throw new Error('找不到本地文件夹句柄，请重新打开工程目录');
+    if (!rootHandle) throw new Error(t('找不到本地文件夹句柄，请重新打开工程目录'));
     const granted = await ensureDirHandlePermission(rootHandle, 'readwrite', true);
-    if (!granted) throw new Error('未获得文件夹写入权限');
+    if (!granted) throw new Error(t('未获得文件夹写入权限'));
     const targetHandle = binding.relativePath
       ? await getSubDirHandle(rootHandle, binding.relativePath, true)
       : rootHandle;
@@ -2166,7 +2167,7 @@ async function writeBinaryAssetToTarget(
   // Fallback for unbound editor sessions or browser-idb / single-file bindings
   const ok = await saveModAssetBlob(modId || binding?.modId || 'default', norm, buffer, mimeType);
   if (!ok) {
-    throw new Error('保存本地模型资源到 IndexedDB 失败');
+    throw new Error(t('保存本地模型资源到 IndexedDB 失败'));
   }
 }
 
@@ -2333,7 +2334,7 @@ export async function importExternalModelFiles(
   error?: string;
 }> {
   if (!files || files.length === 0) {
-    return { ok: false, entries: [], error: '未选择任何模型文件' };
+    return { ok: false, entries: [], error: t('未选择任何模型文件') };
   }
 
   const modelFiles = files.filter((f) => inferModelFormatFromPath(f.name) !== null);
@@ -2343,7 +2344,7 @@ export async function importExternalModelFiles(
     return {
       ok: false,
       entries: [],
-      error: '请选择支持的 3D 模型文件（.glb / .gltf / .fbx / .obj）',
+      error: t('请选择支持的 3D 模型文件（.glb / .gltf / .fbx / .obj）'),
     };
   }
 
@@ -2406,7 +2407,7 @@ export async function importExternalModelFiles(
     return {
       ok: false,
       entries: [],
-      error: (err as Error).message || '导入外部模型失败',
+      error: (err as Error).message || t('导入外部模型失败'),
     };
   }
 }
@@ -2424,7 +2425,7 @@ export async function importModAssetFiles(
   error?: string;
 }> {
   if (!files || files.length === 0) {
-    return { ok: false, entries: [], error: '未选择任何资源文件' };
+    return { ok: false, entries: [], error: t('未选择任何资源文件') };
   }
   if (category === 'prop' || category === 'character' || category === 'scene' || category === 'chest') {
     return importExternalModelFiles(binding, modId, files, category, collection);
@@ -2458,7 +2459,7 @@ export async function importModAssetFiles(
         : category === 'vfx'
           ? '.png / .jpg / .webp / .svg / .glb / .gltf / .fbx / .obj'
           : '.png / .jpg / .webp / .svg';
-    return { ok: false, entries: [], error: `请选择支持的资源文件（${hint}）` };
+    return { ok: false, entries: [], error: t('请选择支持的资源文件（{hint}）', { hint }) };
   }
 
   try {
@@ -2499,7 +2500,7 @@ export async function importModAssetFiles(
     return {
       ok: false,
       entries: [],
-      error: (err as Error).message || '导入资源失败',
+      error: (err as Error).message || t('导入资源失败'),
     };
   }
 }
@@ -2522,7 +2523,7 @@ export async function replaceLocalProjectAssetFile(
     notifyRuntimeAssetContextChanged();
     return { ok: true, sizeBytes: file.size };
   } catch (err) {
-    return { ok: false, error: (err as Error).message || '替换资源文件失败' };
+    return { ok: false, error: (err as Error).message || t('替换资源文件失败') };
   }
 }
 
@@ -2538,7 +2539,7 @@ export async function cloneBuiltinAssetToLocal(
     const cleanUrl = sourceUrl.split('#')[0];
     const res = await fetch(cleanUrl);
     if (!res.ok) {
-      return { ok: false, error: `下载内置资源失败 (${res.status})` };
+      return { ok: false, error: t('下载内置资源失败 ({status})', { status: res.status }) };
     }
     const blob = await res.blob();
     const rawExt = cleanUrl.split('?')[0].split('.').pop()?.toLowerCase() || 'png';
@@ -2546,11 +2547,11 @@ export async function cloneBuiltinAssetToLocal(
     const file = new File([blob], fileName, { type: blob.type || guessAssetMimeType(fileName) });
     const imported = await importModAssetFiles(binding, modId, [file], category, collection);
     if (!imported.ok || !imported.primaryEntry) {
-      return { ok: false, error: imported.error || '克隆到本地集合失败' };
+      return { ok: false, error: imported.error || t('克隆到本地集合失败') };
     }
     return { ok: true, entry: imported.primaryEntry };
   } catch (err) {
-    return { ok: false, error: (err as Error).message || '克隆内置资源失败' };
+    return { ok: false, error: (err as Error).message || t('克隆内置资源失败') };
   }
 }
 
@@ -2628,7 +2629,7 @@ export async function deleteLocalProjectAsset(
         });
         return { ok: true, deletedDiskFiles: true };
       }
-      return { ok: false, deletedDiskFiles: false, error: '当前运行环境无磁盘桥接服务' };
+      return { ok: false, deletedDiskFiles: false, error: t('当前运行环境无磁盘桥接服务') };
     }
 
     if (binding?.backend === 'fs-handle') {
@@ -2638,11 +2639,11 @@ export async function deleteLocalProjectAsset(
       await deleteModAssetBlob(modId || binding.modId || 'default', norm);
       const rootHandle = await getDirectoryHandle(binding.handleKey);
       if (!rootHandle) {
-        return { ok: false, deletedDiskFiles: false, error: '找不到本地目录句柄' };
+        return { ok: false, deletedDiskFiles: false, error: t('找不到本地目录句柄') };
       }
       const granted = await ensureDirHandlePermission(rootHandle, 'readwrite', true);
       if (!granted) {
-        return { ok: false, deletedDiskFiles: false, error: '未获得该本地文件夹的写入/删除权限' };
+        return { ok: false, deletedDiskFiles: false, error: t('未获得该本地文件夹的写入/删除权限') };
       }
       const targetHandle = binding.relativePath
         ? await getSubDirHandle(rootHandle, binding.relativePath, false)
@@ -2663,7 +2664,7 @@ export async function deleteLocalProjectAsset(
     return {
       ok: false,
       deletedDiskFiles: false,
-      error: (err as Error).message || '删除本地资产文件失败',
+      error: (err as Error).message || t('删除本地资产文件失败'),
     };
   }
 }
@@ -2698,7 +2699,7 @@ export async function openDiskPathInExplorer(
 ): Promise<{ ok: boolean; path?: string; error?: string }> {
   const clean = projectPath.trim();
   if (!clean) {
-    return { ok: false, error: '工程目录路径为空' };
+    return { ok: false, error: t('工程目录路径为空') };
   }
   try {
     const caps = await detectLocalWorkspaceCapabilities();
@@ -2715,15 +2716,15 @@ export async function openDiskPathInExplorer(
         { projectPath: clean }
       );
       if (!res.ok) {
-        return { ok: false, error: res.error || '打开本地目录失败' };
+        return { ok: false, error: res.error || t('打开本地目录失败') };
       }
       return { ok: true, path: res.openedDir ?? clean };
     }
-    return { ok: false, error: '纯浏览器环境不支持直接拉起系统文件管理器，请使用桌面端或本地开发环境' };
+    return { ok: false, error: t('纯浏览器环境不支持直接拉起系统文件管理器，请使用桌面端或本地开发环境') };
   } catch (err) {
     return {
       ok: false,
-      error: (err as Error).message || '打开本地工程目录失败',
+      error: (err as Error).message || t('打开本地工程目录失败'),
     };
   }
 }
@@ -2732,7 +2733,7 @@ export async function openLocalProjectDirectory(
   binding: LocalProjectBinding | null
 ): Promise<{ ok: boolean; path?: string; error?: string }> {
   if (!binding) {
-    return { ok: false, error: '当前工程尚未绑定本地磁盘目录，请先保存为本地工程' };
+    return { ok: false, error: t('当前工程尚未绑定本地磁盘目录，请先保存为本地工程') };
   }
   if (binding.backend === 'disk-path') {
     return openDiskPathInExplorer(binding.projectPath);
@@ -2740,11 +2741,11 @@ export async function openLocalProjectDirectory(
   if (binding.backend === 'fs-handle') {
     return {
       ok: false,
-      error: `当前工程「${binding.dirName}」使用浏览器目录句柄，受限于浏览器沙箱无法直接打开系统资源管理器`,
+      error: t('当前工程「{dirName}」使用浏览器目录句柄，受限于浏览器沙箱无法直接打开系统资源管理器', { dirName: binding.dirName }),
     };
   }
   return {
     ok: false,
-    error: '当前工程保存在浏览器本地数据库（IndexedDB）中，无本地磁盘目录',
+    error: t('当前工程保存在浏览器本地数据库（IndexedDB）中，无本地磁盘目录'),
   };
 }

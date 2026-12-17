@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { t } from '../core/i18n';
 import { canvasFraction, gameDelta, viewportTurn } from './core/gameViewport';
 import type { BattleState, GridCoord } from '../core/battle/battleEngine';
 import {
@@ -1572,7 +1573,7 @@ export class WuxiaEngine {
           this.callbacks.onEditorModelError?.(
             `prop:${prop.id}`,
             prop.gltfUrl!,
-            (err as Error)?.message || '模型加载失败'
+            (err as Error)?.message || t('模型加载失败')
           );
         },
       }).then((obj) => {
@@ -1672,7 +1673,7 @@ export class WuxiaEngine {
             this.callbacks.onEditorModelError?.(
               `npc:${npc.id}`,
               customUrl,
-              (err as Error)?.message || '角色模型加载失败'
+              (err as Error)?.message || t('角色模型加载失败')
             );
             disposeObjectSubtree(obj);
             obj.clear();
@@ -1719,7 +1720,7 @@ export class WuxiaEngine {
           this.callbacks.onEditorModelError?.(
             `chest:${chest.id}`,
             chest.gltfUrl!,
-            (err as Error)?.message || '宝箱模型加载失败'
+            (err as Error)?.message || t('宝箱模型加载失败')
           );
         },
       }).then((loaded) => {
@@ -4377,14 +4378,14 @@ export class WuxiaEngine {
         const bp = new THREE.Vector3();
         this.boatNode.getWorldPosition(bp);
         if (Math.hypot(bp.x - this.player.pos.x, bp.z - this.player.pos.z) <= 3.5) {
-          nextPrompt = { mode: 'board', label: '上船' };
+          nextPrompt = { mode: 'board', label: t('上船') };
         }
       } else {
         const nav = this.player.getNavMesh();
         const shore = nav?.samplePosition(this.player.pos, 2.5, NAV_AREA_NORMAL);
         const minShoreY = (this.boatInitialTransform?.y ?? 4.85) + 0.08;
         if (shore && shore.y >= Math.max(4.95, minShoreY)) {
-          nextPrompt = { mode: 'disembark', label: '上岸' };
+          nextPrompt = { mode: 'disembark', label: t('上岸') };
         }
       }
       const key = nextPrompt ? `${nextPrompt.mode}:${nextPrompt.label}` : '';
@@ -4676,7 +4677,7 @@ export class WuxiaEngine {
             id: 'spawn:spawnPoint',
             x: sc.x,
             y: sc.y,
-            title: '出生点',
+            title: t('出生点'),
             kind: 'spawn',
           });
         }

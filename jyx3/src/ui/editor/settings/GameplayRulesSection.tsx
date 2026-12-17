@@ -29,6 +29,8 @@ import {
   SettingsCard,
   SettingsToggleRow,
 } from './SettingsWidgets';
+import { t } from '../../../core/i18n';
+import { useLocale } from '../../common/useI18n';
 
 const CharacterMiniPortrait: React.FC<{
   portraitId: string;
@@ -36,6 +38,7 @@ const CharacterMiniPortrait: React.FC<{
   headPrefix: string;
   sizeClass?: string;
 }> = ({ portraitId, name, headPrefix, sizeClass = 'h-10 w-10' }) => {
+  useLocale();
   const asyncUrl = useResolvedAssetUrl(portraitId);
   const src =
     asyncUrl && asyncUrl !== portraitId
@@ -54,6 +57,7 @@ const CharacterMiniPortrait: React.FC<{
 };
 
 const ItemMiniIcon: React.FC<{ iconId: string; name: string }> = ({ iconId, name }) => {
+  useLocale();
   const asyncUrl = useResolvedAssetUrl(iconId);
   const src = asyncUrl && asyncUrl !== iconId ? asyncUrl : getItemIconUrl(iconId);
   return (
@@ -72,6 +76,7 @@ const SILVER_PRESETS = [0, 200, 500, 1000, 5000] as const;
 const SPEED_PRESETS = [0.75, 1, 1.5, 2, 3, 4] as const;
 
 export const GameplayRulesSection: React.FC = () => {
+  useLocale();
   const { mod, mutateMod, setActiveTab, setSelectedSceneId, setSelectedLuaScriptKey } =
     useEditorStore();
   const [partyCandidateId, setPartyCandidateId] = useState('');
@@ -112,8 +117,8 @@ export const GameplayRulesSection: React.FC = () => {
     <div className="space-y-4">
       {/* 1. Gameplay Preset & Entry Script */}
       <SettingsCard
-        title="玩法规则预设与脚本入口"
-        subtitle="控制 MOD 默认继承的底层规则集，以及 TypeScript / Lua 扩展入口脚本"
+        title={t('玩法规则预设与脚本入口')}
+        subtitle={t('控制 MOD 默认继承的底层规则集，以及 TypeScript / Lua 扩展入口脚本')}
         icon={<FileCode2 className="h-4 w-4" />}
         action={
           <button
@@ -126,25 +131,25 @@ export const GameplayRulesSection: React.FC = () => {
             }}
             className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1 text-[11px] text-stone-300 transition hover:border-amber-500/60 hover:text-amber-200"
           >
-            前往脚本编辑器 <ExternalLink className="h-3 w-3" />
+            {t('前往脚本编辑器')} <ExternalLink className="h-3 w-3" />
           </button>
         }
       >
         <div className="space-y-4">
           <div>
-            <FieldLabel label="玩法预设框架" schemaKey="preset" />
+            <FieldLabel label={t('玩法预设框架')} schemaKey="preset" />
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               {(
                 [
                   {
                     id: 'classic-wuxia' as const,
-                    title: '经典武侠规则 (classic-wuxia)',
-                    desc: '继承完整的《群侠传，启动！》武侠数值体系、战棋招式计算、内力轻功与修炼规则（推荐默认）。',
+                    title: t('经典武侠规则 (classic-wuxia)'),
+                    desc: t('继承完整的《群侠传，启动！》武侠数值体系、战棋招式计算、内力轻功与修炼规则（推荐默认）。'),
                   },
                   {
                     id: 'blank' as const,
-                    title: '空白沙盒框架 (blank)',
-                    desc: '最小化内置规则干扰，适合通过 TypeScript SDK 完全自定义战斗、肉鸽或全新玩法。',
+                    title: t('空白沙盒框架 (blank)'),
+                    desc: t('最小化内置规则干扰，适合通过 TypeScript SDK 完全自定义战斗、肉鸽或全新玩法。'),
                   },
                 ] as const
               ).map((opt) => {
@@ -190,9 +195,9 @@ export const GameplayRulesSection: React.FC = () => {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <FieldLabel
-                label="入口脚本键"
+                label={t('入口脚本键')}
                 schemaKey="entryScript"
-                hint="默认自动加载 scripts/index.ts"
+                hint={t('默认自动加载 scripts/index.ts')}
               />
               <div className="flex gap-1.5">
                 <select
@@ -204,7 +209,7 @@ export const GameplayRulesSection: React.FC = () => {
                   }
                   className="min-w-0 flex-1 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
                 >
-                  <option value="">默认自动（index，如存在）</option>
+                  <option value="">{t('默认自动（index，如存在）')}</option>
                   {scriptKeys.map((k) => (
                     <option key={k} value={k}>
                       scripts/{k}.ts
@@ -215,11 +220,11 @@ export const GameplayRulesSection: React.FC = () => {
             </div>
             <div className="flex items-end">
               <div className="w-full rounded-lg border border-stone-800 bg-stone-950/70 px-3 py-2 text-[11px] text-stone-400">
-                当前工程共包含{' '}
-                <strong className="font-mono text-amber-300">{scriptKeys.length}</strong> 个脚本文件
+                {t('当前工程共包含')}{' '}
+                <strong className="font-mono text-amber-300">{scriptKeys.length}</strong> {t('个脚本文件')}
                 {scriptKeys.includes('index') && (
                   <span className="ml-1.5 rounded bg-emerald-950/70 px-1.5 py-0.5 text-[10px] text-emerald-300">
-                    已检测到 index 入口
+                    {t('已检测到 index 入口')}
                   </span>
                 )}
               </div>
@@ -230,15 +235,15 @@ export const GameplayRulesSection: React.FC = () => {
 
       {/* 2. Spawn Point & Protagonist */}
       <SettingsCard
-        title="开局出生点、主角与货币配置"
-        subtitle="设定新游戏开局落点场景、大地图返回点、默认主角与初始银两"
+        title={t('开局出生点、主角与货币配置')}
+        subtitle={t('设定新游戏开局落点场景、大地图返回点、默认主角与初始银两')}
         icon={<Compass className="h-4 w-4" />}
       >
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div>
               <FieldLabel
-                label="开局出生场景"
+                label={t('开局出生场景')}
                 schemaKey="startSceneId"
                 right={
                   <button
@@ -249,7 +254,7 @@ export const GameplayRulesSection: React.FC = () => {
                     }}
                     className="text-[10px] text-amber-300 hover:underline"
                   >
-                    在 3D 场景中打开 →
+                    {t('在 3D 场景中打开 →')}
                   </button>
                 }
               />
@@ -264,7 +269,7 @@ export const GameplayRulesSection: React.FC = () => {
               >
                 {mod.scenes.map((s) => (
                   <option key={s.id} value={s.id}>
-                    [{s.isBattleScene ? '战斗' : '探索'}] {s.name} ({s.id})
+                    [{s.isBattleScene ? t('战斗') : t('探索')}] {s.name} ({s.id})
                   </option>
                 ))}
               </select>
@@ -272,9 +277,9 @@ export const GameplayRulesSection: React.FC = () => {
 
             <div>
               <FieldLabel
-                label="大地图场景"
+                label={t('大地图场景')}
                 schemaKey="jyx2Meta.worldMapSceneId"
-                hint="离开普通场景时返回的大地图"
+                hint={t('离开普通场景时返回的大地图')}
               />
               <select
                 value={jm?.worldMapSceneId ?? ''}
@@ -285,15 +290,15 @@ export const GameplayRulesSection: React.FC = () => {
                 }
                 className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-2 text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
               >
-                <option value="">（未绑定大地图）</option>
+                <option value="">{t('（未绑定大地图）')}</option>
                 {mod.scenes.map((s) => (
                   <option key={s.id} value={s.id}>
-                    [{s.isBattleScene ? '战斗' : '探索'}] {s.name} ({s.id})
+                    [{s.isBattleScene ? t('战斗') : t('探索')}] {s.name} ({s.id})
                   </option>
                 ))}
                 {jm?.worldMapSceneId && !mod.scenes.some((s) => s.id === jm.worldMapSceneId) && (
                   <option value={jm.worldMapSceneId}>
-                    [外部/自定义 ID] {jm.worldMapSceneId}
+                    {t('[外部/自定义 ID]')} {jm.worldMapSceneId}
                   </option>
                 )}
               </select>
@@ -304,7 +309,7 @@ export const GameplayRulesSection: React.FC = () => {
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
             <div className="rounded-xl border border-stone-800 bg-stone-950/60 p-3">
               <FieldLabel
-                label="开局主角"
+                label={t('开局主角')}
                 schemaKey="protagonistId"
                 right={
                   <button
@@ -312,7 +317,7 @@ export const GameplayRulesSection: React.FC = () => {
                     onClick={() => setActiveTab('characters')}
                     className="text-[10px] text-amber-300 hover:underline"
                   >
-                    编辑角色数值 →
+                    {t('编辑角色数值 →')}
                   </button>
                 }
               />
@@ -349,9 +354,9 @@ export const GameplayRulesSection: React.FC = () => {
                     <div className="flex flex-wrap gap-2 text-[10px] text-stone-400">
                       <span>HP {protagonist.maxHp}</span>
                       <span>MP {protagonist.maxMp}</span>
-                      <span>攻 {protagonist.attack}</span>
-                      <span>防 {protagonist.defence}</span>
-                      <span>轻 {protagonist.qinggong}</span>
+                      <span>{t('攻')} {protagonist.attack}</span>
+                      <span>{t('防')} {protagonist.defence}</span>
+                      <span>{t('轻')} {protagonist.qinggong}</span>
                     </div>
                   )}
                 </div>
@@ -360,22 +365,22 @@ export const GameplayRulesSection: React.FC = () => {
 
             <div className="space-y-3 rounded-xl border border-stone-800 bg-stone-950/60 p-3">
               <div>
-                <FieldLabel label="开局默认主角姓名" schemaKey="jyx2Meta.defaultRoleName" />
+                <FieldLabel label={t('开局默认主角姓名')} schemaKey="jyx2Meta.defaultRoleName" />
                 <input
-                  value={jm?.defaultRoleName ?? protagonist?.name ?? '小虾米'}
+                  value={jm?.defaultRoleName ?? protagonist?.name ?? t('小虾米')}
                   onChange={(e) =>
                     mutateMod((d) => {
                       ensureJyx2MetaDefaults(d).defaultRoleName = e.target.value;
                     })
                   }
-                  placeholder="小虾米"
+                  placeholder={t('小虾米')}
                   className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
                 />
               </div>
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <div>
-                  <FieldLabel label="初始银两" schemaKey="startingSilver" />
+                  <FieldLabel label={t('初始银两')} schemaKey="startingSilver" />
                   <input
                     type="number"
                     min={0}
@@ -410,7 +415,7 @@ export const GameplayRulesSection: React.FC = () => {
                 </div>
 
                 <div>
-                  <FieldLabel label="银两道具 ID" schemaKey="jyx2Meta.moneyItemId" />
+                  <FieldLabel label={t('银两道具 ID')} schemaKey="jyx2Meta.moneyItemId" />
                   <select
                     value={jm?.moneyItemId ?? '174'}
                     onChange={(e) =>
@@ -422,7 +427,7 @@ export const GameplayRulesSection: React.FC = () => {
                   >
                     {!mod.items.some((i) => i.id === (jm?.moneyItemId ?? '174')) && (
                       <option value={jm?.moneyItemId ?? '174'}>
-                        ID #{jm?.moneyItemId ?? '174'}（自定义）
+                        ID #{jm?.moneyItemId ?? '174'}{t('（自定义）')}
                       </option>
                     )}
                     {mod.items.map((it) => (
@@ -441,19 +446,19 @@ export const GameplayRulesSection: React.FC = () => {
       {/* 3. Starting Party & Starting Items */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <SettingsCard
-          title="初始队友阵容"
-          subtitle="主角之外，新开局自动入队的江湖同伴"
+          title={t('初始队友阵容')}
+          subtitle={t('主角之外，新开局自动入队的江湖同伴')}
           icon={<Users className="h-4 w-4" />}
           badge={
             <span className="rounded-md border border-stone-700 bg-stone-900 px-1.5 py-0.5 font-mono text-[10px] text-stone-300">
-              {mod.startingPartyIds.length} 人
+              {mod.startingPartyIds.length} {t('人')}
             </span>
           }
         >
           <div className="space-y-3">
             {mod.startingPartyIds.length === 0 ? (
               <div className="rounded-xl border border-dashed border-stone-800 bg-stone-950/40 px-4 py-6 text-center text-xs text-stone-500">
-                当前为单人开局（无初始队友）
+                {t('当前为单人开局（无初始队友）')}
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -478,10 +483,10 @@ export const GameplayRulesSection: React.FC = () => {
                       )}
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-xs font-semibold text-stone-100">
-                          {ch?.name ?? `未知角色 (${pid})`}
+                          {ch?.name ?? t('未知角色 ({pid})', { pid })}
                         </div>
                         <div className="truncate text-[10px] text-stone-500">
-                          {ch ? `Lv.${ch.level} · HP ${ch.maxHp}` : '角色 ID 不存在'}
+                          {ch ? `Lv.${ch.level} · HP ${ch.maxHp}` : t('角色 ID 不存在')}
                         </div>
                       </div>
                       <button
@@ -491,7 +496,7 @@ export const GameplayRulesSection: React.FC = () => {
                             d.startingPartyIds.splice(idx, 1);
                           })
                         }
-                        aria-label={`移除队友 ${ch?.name ?? pid}`}
+                        aria-label={t('移除队友 {val}', { val: ch?.name ?? pid })}
                         className="rounded-md p-1 text-stone-500 transition hover:bg-rose-950/60 hover:text-rose-300"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -510,7 +515,7 @@ export const GameplayRulesSection: React.FC = () => {
                 className="min-w-0 flex-1 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-xs text-stone-100 disabled:opacity-50"
               >
                 {availablePartyCandidates.length === 0 ? (
-                  <option value="">无可添加的其余角色</option>
+                  <option value="">{t('无可添加的其余角色')}</option>
                 ) : (
                   availablePartyCandidates.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -525,19 +530,19 @@ export const GameplayRulesSection: React.FC = () => {
                 onClick={handleAddPartyMember}
                 className="flex shrink-0 items-center gap-1 rounded-lg border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-200 transition hover:bg-amber-500/25 disabled:opacity-40"
               >
-                <Plus className="h-3.5 w-3.5" /> 添加队友
+                <Plus className="h-3.5 w-3.5" /> {t('添加队友')}
               </button>
             </div>
           </div>
         </SettingsCard>
 
         <SettingsCard
-          title="初始背包道具"
-          subtitle="新开局自动放入玩家背包的装备、药品或秘籍"
+          title={t('初始背包道具')}
+          subtitle={t('新开局自动放入玩家背包的装备、药品或秘籍')}
           icon={<Backpack className="h-4 w-4" />}
           badge={
             <span className="rounded-md border border-stone-700 bg-stone-900 px-1.5 py-0.5 font-mono text-[10px] text-stone-300">
-              {mod.startingItems.length} 项
+              {mod.startingItems.length} {t('项')}
             </span>
           }
           action={
@@ -552,14 +557,14 @@ export const GameplayRulesSection: React.FC = () => {
               }
               className="flex items-center gap-1 rounded-lg border border-amber-500/45 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-200 transition hover:bg-amber-500/25 disabled:opacity-40"
             >
-              <Plus className="h-3.5 w-3.5" /> 添加道具
+              <Plus className="h-3.5 w-3.5" /> {t('添加道具')}
             </button>
           }
         >
           <div className="space-y-2">
             {mod.startingItems.length === 0 ? (
               <div className="rounded-xl border border-dashed border-stone-800 bg-stone-950/40 px-4 py-6 text-center text-xs text-stone-500">
-                暂无初始道具，点击右上角「添加道具」配置开局行囊
+                {t('暂无初始道具，点击右上角「添加道具」配置开局行囊')}
               </div>
             ) : (
               mod.startingItems.map((entry, idx) => {
@@ -586,7 +591,7 @@ export const GameplayRulesSection: React.FC = () => {
                       className="min-w-0 flex-1 rounded-lg border border-stone-700 bg-stone-950 px-2 py-1.5 text-xs text-stone-100"
                     >
                       {!itemDef && (
-                        <option value={entry.itemId}>未知道具 ({entry.itemId})</option>
+                        <option value={entry.itemId}>{t('未知道具 (')}{entry.itemId})</option>
                       )}
                       {mod.items.map((it) => (
                         <option key={it.id} value={it.id}>
@@ -610,7 +615,7 @@ export const GameplayRulesSection: React.FC = () => {
                           d.startingItems.splice(idx, 1);
                         })
                       }
-                      aria-label="移除初始道具"
+                      aria-label={t('移除初始道具')}
                       className="rounded-md p-1 text-stone-500 transition hover:bg-rose-950/60 hover:text-rose-300"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -625,16 +630,16 @@ export const GameplayRulesSection: React.FC = () => {
 
       {/* 4. Combat & Creation Switches */}
       <SettingsCard
-        title="建角流程与战斗节奏"
-        subtitle="控制开局属性摇点流程、AI 全自动战斗模式与战棋动画全局时间倍率"
+        title={t('建角流程与战斗节奏')}
+        subtitle={t('控制开局属性摇点流程、AI 全自动战斗模式与战棋动画全局时间倍率')}
         icon={<Swords className="h-4 w-4" />}
       >
         <div className="space-y-3">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <SettingsToggleRow
-              label="启用开局随机属性摇点"
+              label={t('启用开局随机属性摇点')}
               schemaKey="jyx2Meta.useJyx2Roller"
-              description="开启后，玩家在标题屏新建存档时可多次随机重摇主角资质、攻防与兵器系数。"
+              description={t('开启后，玩家在标题屏新建存档时可多次随机重摇主角资质、攻防与兵器系数。')}
               checked={jm?.useJyx2Roller ?? true}
               onChange={(checked) =>
                 mutateMod((d) => {
@@ -643,9 +648,9 @@ export const GameplayRulesSection: React.FC = () => {
               }
             />
             <SettingsToggleRow
-              label="全自动战斗模式"
+              label={t('全自动战斗模式')}
               schemaKey="jyx2Meta.autoBattleOnly"
-              description="开启后，战棋战斗由 AI 自动托管执行，适合肉鸽构筑或自动演武类玩法。"
+              description={t('开启后，战棋战斗由 AI 自动托管执行，适合肉鸽构筑或自动演武类玩法。')}
               checked={jm?.autoBattleOnly ?? false}
               accent="emerald"
               onChange={(checked) =>
@@ -660,7 +665,7 @@ export const GameplayRulesSection: React.FC = () => {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Gauge className="h-4 w-4 text-amber-400" />
-                <span className="text-xs font-semibold text-stone-100">战斗动画时间倍率</span>
+                <span className="text-xs font-semibold text-stone-100">{t('战斗动画时间倍率')}</span>
                 <code className="rounded bg-stone-900 px-1.5 py-0.5 font-mono text-[10px] text-stone-500">
                   jyx2Meta.battleTimeScale
                 </code>
@@ -670,7 +675,7 @@ export const GameplayRulesSection: React.FC = () => {
                   {battleTimeScale.toFixed(2).replace(/\.00$/, '')}×
                   {!hasExplicitBattleSpeed && (
                     <span className="ml-1 font-sans text-[10px] font-normal text-amber-300/70">
-                      (默认)
+                      {t('(默认)')}
                     </span>
                   )}
                 </span>
@@ -683,9 +688,9 @@ export const GameplayRulesSection: React.FC = () => {
                       })
                     }
                     className="flex items-center gap-1 rounded border border-stone-700 bg-stone-900 px-2 py-0.5 text-[10px] text-stone-400 hover:text-white"
-                    title="重置为未指定默认倍率"
+                    title={t('重置为未指定默认倍率')}
                   >
-                    <RotateCcw className="h-2.5 w-2.5" /> 重置
+                    <RotateCcw className="h-2.5 w-2.5" /> {t('重置')}
                   </button>
                 )}
               </div>

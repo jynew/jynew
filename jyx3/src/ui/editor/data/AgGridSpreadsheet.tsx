@@ -22,11 +22,13 @@ import {
   parseTsvClipboard,
 } from '../../../core/editor/spreadsheetClipboard';
 import { useGameStore } from '../../../store/gameStore';
+import { useI18n } from '../../common/useI18n';
 import type {
   SpreadsheetBatchUpdate,
   SpreadsheetColumn,
   SpreadsheetTableEditorProps,
 } from './SpreadsheetTableEditor';
+import { t as tr } from '../../../core/i18n';
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 
@@ -52,7 +54,7 @@ const JYX3_DARK_GRID_THEME = themeQuartz.withPart(colorSchemeDark).withParams({
   cellHorizontalPaddingScale: 0.8,
 });
 
-const ZH_LOCALE_TEXT: Record<string, string> = {
+const AG_GRID_LOCALE_KEYS: Record<string, string> = {
   noRowsToShow: '暂无符合条件的数据行，点击右上角「+ 新增行」快速添加',
   filterOoo: '筛选...',
   equals: '等于',
@@ -134,7 +136,15 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
   canDeleteRow,
   onRegisterGridActions,
 }: SpreadsheetTableEditorProps<Row>) {
+  const { locale, t } = useI18n();
   const pushToast = useGameStore((s) => s.pushToast);
+  const agLocaleText = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(AG_GRID_LOCALE_KEYS)) {
+      out[k] = t(v);
+    }
+    return out;
+  }, [t]);
   const gridApiRef = useRef<GridApi<Row> | null>(null);
   const syncingSelectionRef = useRef(false);
   const [focusedInfo, setFocusedInfo] = useState<{
@@ -178,13 +188,13 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
     if (!api) return;
     const focused = api.getFocusedCell();
     if (!focused) {
-      pushToast('请先单击一个参考单元格，再执行「向下填充」', 'warn');
+      pushToast(tr('请先单击一个参考单元格，再执行「向下填充」'), 'warn');
       return;
     }
     const colKey = focused.column.getColId();
     const colSpec = columnsByKey.get(colKey);
     if (!colSpec || !colSpec.setValue || colSpec.kind === 'id') {
-      pushToast('当前列不支持批量填充（主键 ID 或只读列不可填充）', 'warn');
+      pushToast(tr('当前列不支持批量填充（主键 ID 或只读列不可填充）'), 'warn');
       return;
     }
     const sourceNode = api.getDisplayedRowAtIndex(focused.rowIndex);
@@ -201,7 +211,7 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
           })();
 
     if (targetRows.length === 0) {
-      pushToast('请先勾选目标行，或确保下方存在数据行', 'warn');
+      pushToast(tr('请先勾选目标行，或确保下方存在数据行'), 'warn');
       return;
     }
 
@@ -223,7 +233,7 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
         if (target) colSpec.setValue(target, u.value);
       }
     }
-    pushToast(`已将「${colSpec.label}」向下填充至 ${updates.length} 行`, 'success');
+    pushToast(tr('已将「{label}」向下填充至 {updatesCount} 行', { label: colSpec.label, updatesCount: updates.length }), 'success');
   }, [columnsByKey, pushToast]);
 
   useEffect(() => {
@@ -361,7 +371,7 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
         def.cellEditorParams = { values };
         def.valueFormatter = (p) => {
           const raw = String(p.value ?? '');
-          if (!raw) return col.kind === 'ref' ? '（无）' : '';
+          if (!raw) return col.kind === 'ref' ? tr('（无）') : '';
           return optionMap.get(raw) ?? raw;
         };
       } else if (col.kind === 'stringList') {
@@ -415,7 +425,7 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
     // Sticky right row actions column
     defs.push({
       colId: '__actions__',
-      headerName: '操作',
+      headerName: tr('操作'),
       pinned: 'right',
       width: 96,
       maxWidth: 104,
@@ -439,7 +449,7 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
                 e.stopPropagation();
                 callbacksRef.current.onInspectRow(rowData.id);
               }}
-              title="展开详情精修"
+              title={tr('展开详情精修')}
               className="rounded p-1 text-stone-400 transition hover:bg-amber-500/20 hover:text-amber-200"
             >
               <PanelRightOpen className="h-3.5 w-3.5" />
@@ -450,7 +460,7 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
                 e.stopPropagation();
                 callbacksRef.current.onDuplicateRow(rowData.id);
               }}
-              title="复制此行"
+              title={tr('复制此行')}
               className="rounded p-1 text-stone-400 transition hover:bg-stone-800 hover:text-stone-100"
             >
               <Copy className="h-3.5 w-3.5" />
@@ -462,7 +472,7 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
                 e.stopPropagation();
                 callbacksRef.current.onDeleteRow(rowData.id);
               }}
-              title={allowDelete ? '删除此行' : '至少需保留 1 条记录'}
+              title={allowDelete ? tr('删除此行') : tr('至少需保留 1 条记录')}
               className="rounded p-1 text-stone-500 transition hover:bg-rose-950/60 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-25"
             >
               <Trash2 className="h-3.5 w-3.5" />
@@ -605,7 +615,7 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
       const tsv = formatTsvClipboard(matrix);
       e.clipboardData.setData('text/plain', tsv);
       e.preventDefault();
-      pushToast(`已复制 ${matrix.length} 行数据（可直接粘贴至 Excel / WPS）`, 'info');
+      pushToast(tr('已复制 {matrixCount} 行数据（可直接粘贴至 Excel / WPS）', { matrixCount: matrix.length }), 'info');
       return;
     }
 
@@ -618,7 +628,7 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
     const val = spec.getValue(node.data);
     e.clipboardData.setData('text/plain', formatTsvClipboard([[val]]));
     e.preventDefault();
-    pushToast(`已复制单元格「${spec.label}」`, 'info');
+    pushToast(tr('已复制单元格「{label}」', { label: spec.label }), 'info');
   };
 
   // Excel / WPS TSV Multi-Cell Paste handler on grid container
@@ -669,7 +679,7 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
         if (spec?.setValue && row) spec.setValue(row, u.value);
       }
     }
-    pushToast(`已从剪贴板批量粘贴 ${updates.length} 个单元格（支持 Ctrl+Z 撤销）`, 'success');
+    pushToast(tr('已从剪贴板批量粘贴 {updatesCount} 个单元格（支持 Ctrl+Z 撤销）', { updatesCount: updates.length }), 'success');
   };
 
   return (
@@ -681,7 +691,7 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
     >
       <div className="min-h-0 flex-1">
         <AgGridReact<Row>
-          key={tableId}
+          key={`${tableId}:${locale}`}
           theme={JYX3_DARK_GRID_THEME}
           rowData={rows}
           columnDefs={colDefs}
@@ -700,7 +710,7 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
           undoRedoCellEditing={true}
           undoRedoCellEditingLimit={40}
           animateRows={false}
-          localeText={ZH_LOCALE_TEXT}
+          localeText={agLocaleText}
           getRowClass={(p) => (p.data?.id === selectedRowId ? 'ring-1 ring-inset ring-amber-500/40' : '')}
           onGridReady={handleGridReady}
           onGridPreDestroyed={() => {
@@ -721,23 +731,23 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
             AG Grid Community (MIT)
           </span>
           <span className="font-mono">
-            显示 <strong className="text-stone-200">{displayedCount}</strong> / {rows.length} 行
+            {tr('显示')} <strong className="text-stone-200">{displayedCount}</strong> / {rows.length} {tr('行')}
           </span>
           {focusedInfo && (
             <span className="hidden text-stone-500 sm:inline">
-              · 焦点：第 {focusedInfo.rowIndex + 1} 行 ·{' '}
+              {tr('· 焦点：第')} {focusedInfo.rowIndex + 1} {tr('行 ·')}{' '}
               <span className="text-stone-300">{focusedInfo.colLabel}</span>
             </span>
           )}
         </div>
         <div className="hidden items-center gap-2 text-stone-500 lg:flex">
-          <span>双击或直接键入编辑</span>
+          <span>{tr('双击或直接键入编辑')}</span>
           <span>·</span>
-          <span>Enter 纵向换行</span>
+          <span>{tr('Enter 纵向换行')}</span>
           <span>·</span>
-          <span>Ctrl+C / Ctrl+V 互通 Excel</span>
+          <span>{tr('Ctrl+C / Ctrl+V 互通 Excel')}</span>
           <span>·</span>
-          <span>拖拽表头调宽/换序</span>
+          <span>{tr('拖拽表头调宽/换序')}</span>
         </div>
       </footer>
     </div>

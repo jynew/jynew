@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { Minus, Plus, X } from 'lucide-react';
 import { mergeModTags } from '../../../core/editor/projectSettingsSearch';
+import { t as tr } from '../../../core/i18n';
+import { useLocale } from '../../common/useI18n';
 
 export const SettingsCard: React.FC<{
   title: string;
@@ -20,7 +22,7 @@ export const SettingsCard: React.FC<{
   children,
   className = '',
   bodyClassName = 'p-4 sm:p-5',
-}) => (
+}) => { useLocale(); return (
   <section
     className={`overflow-hidden rounded-xl border border-stone-800/90 bg-stone-900/75 shadow-sm backdrop-blur-xs ${className}`}
   >
@@ -43,14 +45,14 @@ export const SettingsCard: React.FC<{
     </header>
     <div className={bodyClassName}>{children}</div>
   </section>
-);
+); };
 
 export const FieldLabel: React.FC<{
   label: string;
   schemaKey?: string;
   hint?: string;
   right?: React.ReactNode;
-}> = ({ label, schemaKey, hint, right }) => (
+}> = ({ label, schemaKey, hint, right }) => { useLocale(); return (
   <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
       <span className="text-[11px] font-medium text-stone-300">{label}</span>
@@ -63,7 +65,7 @@ export const FieldLabel: React.FC<{
     {right}
     {hint && !right && <span className="text-[10px] text-stone-500">{hint}</span>}
   </div>
-);
+); };
 
 export const SettingsToggleRow: React.FC<{
   label: string;
@@ -73,6 +75,7 @@ export const SettingsToggleRow: React.FC<{
   onChange: (checked: boolean) => void;
   accent?: 'amber' | 'emerald';
 }> = ({ label, schemaKey, description, checked, onChange, accent = 'amber' }) => {
+  useLocale();
   const activeBg = accent === 'emerald' ? 'bg-emerald-500' : 'bg-amber-500';
   return (
     <div
@@ -137,6 +140,7 @@ export const ChipTagInput: React.FC<{
   tags: string[];
   onChange: (next: string[]) => void;
 }> = ({ tags, onChange }) => {
+  useLocale();
   const [draft, setDraft] = useState('');
 
   const commitDraft = () => {
@@ -170,7 +174,7 @@ export const ChipTagInput: React.FC<{
             <button
               type="button"
               onClick={() => removeTag(tag)}
-              aria-label={`移除标签 ${tag}`}
+              aria-label={tr('移除标签 {tag}', { tag })}
               className="rounded-sm text-amber-300/70 transition hover:bg-amber-500/20 hover:text-white"
             >
               <X className="h-3 w-3" />
@@ -189,12 +193,12 @@ export const ChipTagInput: React.FC<{
             }
           }}
           onBlur={commitDraft}
-          placeholder={tags.length === 0 ? '输入标签按回车添加（如 武侠、肉鸽）...' : '添加标签...'}
+          placeholder={tags.length === 0 ? tr('输入标签按回车添加（如 武侠、肉鸽）...') : tr('添加标签...')}
           className="min-w-[140px] flex-1 bg-transparent py-0.5 text-xs text-stone-100 placeholder:text-stone-600 focus:outline-none"
         />
       </div>
       <div className="flex flex-wrap items-center gap-1">
-        <span className="mr-1 text-[10px] text-stone-500">常用推荐:</span>
+        <span className="mr-1 text-[10px] text-stone-500">{tr('常用推荐:')}</span>
         {RECOMMENDED_MOD_TAGS.map((preset) => {
           const active = tags.some((t) => t.toLowerCase() === preset.toLowerCase());
           return (
@@ -209,7 +213,7 @@ export const ChipTagInput: React.FC<{
               }`}
             >
               {active ? '✓ ' : '+ '}
-              {preset}
+              {tr(preset)}
             </button>
           );
         })}
@@ -223,13 +227,13 @@ export const QuantityStepper: React.FC<{
   min?: number;
   max?: number;
   onChange: (next: number) => void;
-}> = ({ value, min = 1, max = 9999, onChange }) => (
+}> = ({ value, min = 1, max = 9999, onChange }) => { useLocale(); return (
   <div className="inline-flex items-center overflow-hidden rounded-lg border border-stone-700 bg-stone-950">
     <button
       type="button"
       onClick={() => onChange(Math.max(min, value - 1))}
       className="flex h-7 w-7 items-center justify-center text-stone-400 transition hover:bg-stone-800 hover:text-white"
-      aria-label="减少数量"
+      aria-label={tr('减少数量')}
     >
       <Minus className="h-3 w-3" />
     </button>
@@ -248,9 +252,9 @@ export const QuantityStepper: React.FC<{
       type="button"
       onClick={() => onChange(Math.min(max, value + 1))}
       className="flex h-7 w-7 items-center justify-center text-stone-400 transition hover:bg-stone-800 hover:text-white"
-      aria-label="增加数量"
+      aria-label={tr('增加数量')}
     >
       <Plus className="h-3 w-3" />
     </button>
   </div>
-);
+); };

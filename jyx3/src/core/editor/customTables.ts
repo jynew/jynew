@@ -4,6 +4,7 @@ import type {
   CustomTableDef,
   CustomTableRow,
 } from '../schema/modSchema';
+import { t } from '../i18n';
 
 export const CUSTOM_FIELD_TYPE_META: Record<
   CustomFieldType,
@@ -298,9 +299,9 @@ export function generateCustomTableUsageSnippet(table: CustomTableDef): string {
     ``,
     generateCustomTableTsInterface(table),
     ``,
-    `// 读取自定义表「${table.name}」全部行`,
+    t('// 读取自定义表「{name}」全部行', { name: table.name }),
     `const allRows = jyx3.data.table<${ifaceName}>(${JSON.stringify(table.id)}).all();`,
-    `// 按 ID 精确查询单行`,
+    t('// 按 ID 精确查询单行'),
     `const row = jyx3.data.table<${ifaceName}>(${JSON.stringify(table.id)}).get(${JSON.stringify(firstId)});`,
   ].join('\n');
 }

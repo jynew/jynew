@@ -10,6 +10,8 @@ import type { ModPackage } from '../../core/schema/modSchema';
 import { Portrait, sampleId } from './Ink';
 import './title.css';
 import './loadingScreen.css';
+import { t, tMod } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 export interface GameLoadingScreenProps {
   visible: boolean;
@@ -51,6 +53,7 @@ export const GameLoadingScreen: React.FC<GameLoadingScreenProps> = ({
   hooks,
   transitionKey,
 }) => {
+  useLocale();
   const liveState = useMemo(
     () =>
       resolveLoadingScreenState({
@@ -151,11 +154,19 @@ export const GameLoadingScreen: React.FC<GameLoadingScreenProps> = ({
     bgSrc,
     logoSrc,
     modId,
-    modName,
-    modAuthor,
+    modName: rawModName,
+    modAuthor: rawModAuthor,
     protagonistPortraitId,
-    protagonistName,
+    protagonistName: rawProtagonistName,
   } = activeDisplay;
+  const modName = tMod(rawModName);
+  const modAuthor = rawModAuthor ? tMod(rawModAuthor) : undefined;
+  const protagonistName = rawProtagonistName ? tMod(rawProtagonistName) : undefined;
+  const titleText = tMod(state.title);
+  const subtitleText = state.subtitle ? tMod(state.subtitle) : undefined;
+  const sealText = state.seal ? tMod(state.seal) : undefined;
+  const tipText = state.tip ? tMod(state.tip) : undefined;
+  const loadingStatusText = tMod(state.loadingText);
 
   const [bgFailed, setBgFailed] = useState(false);
   const [logoFailed, setLogoFailed] = useState(false);
@@ -176,7 +187,7 @@ export const GameLoadingScreen: React.FC<GameLoadingScreenProps> = ({
   const isContain = state.backgroundFit !== 'cover';
   const useTitleArt = !state.hasCustomBackground && state.theme === 'poster';
   const isSample = modId === sampleId;
-  const showDestinationTitle = Boolean(state.title && state.title !== modName);
+  const showDestinationTitle = Boolean(titleText && titleText !== modName);
 
   return (
     <div
@@ -242,24 +253,24 @@ export const GameLoadingScreen: React.FC<GameLoadingScreenProps> = ({
                   <h1>{modName}</h1>
                 )}
                 <div className="title-motto">
-                  {isSample ? '借躯追魂　七日破局' : modAuthor || modName}
+                  {isSample ? t('借躯追魂　七日破局') : modAuthor || modName}
                 </div>
               </div>
 
               {/* Non-interactive ink-on-rice-paper loading indicator occupying the quiet lower-left space */}
               <div className="game-loading-title-cue">
-                {(showDestinationTitle || state.seal) && (
+                {(showDestinationTitle || sealText) && (
                   <div className="game-loading-title-dest">
-                    {state.seal && <span className="ink-seal game-loading-seal">{state.seal}</span>}
+                    {sealText && <span className="ink-seal game-loading-seal">{sealText}</span>}
                     {showDestinationTitle && (
-                      <span className="game-loading-title-scene">{state.title}</span>
+                      <span className="game-loading-title-scene">{titleText}</span>
                     )}
                   </div>
                 )}
-                {state.tip && <p className="game-loading-title-tip">{state.tip}</p>}
+                {tipText && <p className="game-loading-title-tip">{tipText}</p>}
                 <div className="game-loading-title-status">
                   <span className="game-loading-dot" aria-hidden="true" />
-                  <span>{state.loadingText}</span>
+                  <span>{loadingStatusText}</span>
                 </div>
               </div>
             </div>
@@ -332,7 +343,7 @@ export const GameLoadingScreen: React.FC<GameLoadingScreenProps> = ({
 
           <div className="game-loading-content">
             <div className="game-loading-meta">
-              {state.seal && <span className="ink-seal game-loading-seal">{state.seal}</span>}
+              {sealText && <span className="ink-seal game-loading-seal">{sealText}</span>}
               <div className="game-loading-copy">
                 {showLogo && state.theme !== 'minimal' && (
                   <img
@@ -344,16 +355,16 @@ export const GameLoadingScreen: React.FC<GameLoadingScreenProps> = ({
                   />
                 )}
                 <div className="game-loading-title-row">
-                  {state.title && <h2 className="game-loading-title">{state.title}</h2>}
-                  {state.subtitle && <span className="game-loading-subtitle">{state.subtitle}</span>}
+                  {titleText && <h2 className="game-loading-title">{titleText}</h2>}
+                  {subtitleText && <span className="game-loading-subtitle">{subtitleText}</span>}
                 </div>
-                {state.tip && <p className="game-loading-tip">{state.tip}</p>}
+                {tipText && <p className="game-loading-tip">{tipText}</p>}
               </div>
             </div>
 
             <div className="game-loading-status">
               <span className="game-loading-dot" aria-hidden="true" />
-              <span>{state.loadingText}</span>
+              <span>{loadingStatusText}</span>
             </div>
           </div>
 

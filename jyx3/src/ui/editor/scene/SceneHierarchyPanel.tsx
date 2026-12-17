@@ -47,6 +47,8 @@ import {
 import { useEscapeKey } from '../../common/useEscapeKey';
 import type { ModPackage, PropKind, SceneDef } from '../../../core/schema/modSchema';
 import type { SelectedEditorTarget } from '../../../engine/core/types';
+import { t } from '../../../core/i18n';
+import { useLocale } from '../../common/useI18n';
 
 interface SceneHierarchyPanelProps {
   mod: ModPackage;
@@ -164,6 +166,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
   onQuickCreate,
   onSystemAction,
 }) => {
+  useLocale();
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<HierarchyTypeFilter>('all');
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set(DEFAULT_EXPANDED));
@@ -366,7 +369,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
       <div className="space-y-1.5 border-b border-stone-800 bg-stone-950/60 p-2">
         <div className="flex items-center justify-between gap-1">
           <span className="text-[11px] font-semibold text-stone-400">
-            场景 ({mod.scenes.length})
+            {t('场景 (')}{mod.scenes.length})
           </span>
           <div className="flex items-center gap-1">
             <button
@@ -375,10 +378,10 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
                 onSetSceneTypeFilter('all');
                 onCreateNewScene();
               }}
-              title="新建 3D 探索场景"
+              title={t('新建 3D 探索场景')}
               className="flex items-center gap-0.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-300 hover:bg-amber-500/30"
             >
-              <Plus className="h-3 w-3" /> 探索
+              <Plus className="h-3 w-3" /> {t('探索')}
             </button>
             <button
               type="button"
@@ -386,15 +389,15 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
                 onSetSceneTypeFilter('all');
                 onCreateNewBattleScene();
               }}
-              title="新建 3D 战斗场景"
+              title={t('新建 3D 战斗场景')}
               className="flex items-center gap-0.5 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-medium text-rose-300 hover:bg-rose-500/30"
             >
-              <Plus className="h-3 w-3" /> 战斗
+              <Plus className="h-3 w-3" /> {t('战斗')}
             </button>
             <button
               type="button"
               onClick={() => onDuplicateScene(scene.id)}
-              title="复制当前场景"
+              title={t('复制当前场景')}
               className="rounded border border-stone-700 bg-stone-950 p-1 text-stone-300 hover:border-amber-500"
             >
               <Copy className="h-3 w-3" />
@@ -403,7 +406,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
               type="button"
               disabled={mod.scenes.length <= 1}
               onClick={() => onDeleteScene(scene.id)}
-              title="删除当前场景"
+              title={t('删除当前场景')}
               className="rounded border border-stone-700 bg-stone-950 p-1 text-stone-400 hover:border-rose-500 hover:text-rose-300 disabled:opacity-35"
             >
               <Trash2 className="h-3 w-3" />
@@ -414,9 +417,9 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
         <div className="grid grid-cols-3 gap-0.5 rounded-md bg-stone-950 p-0.5 text-[10px]">
           {(
             [
-              ['all', `全部 ${mod.scenes.length}`],
-              ['explore', `探索 ${exploreScenesCount}`],
-              ['battle', `战斗 ${battleScenesCount}`],
+              ['all', t('全部 {scenesCount}', { scenesCount: mod.scenes.length })],
+              ['explore', t('探索 {exploreScenesCount}', { exploreScenesCount })],
+              ['battle', t('战斗 {battleScenesCount}', { battleScenesCount })],
             ] as const
           ).map(([val, lbl]) => (
             <button
@@ -454,12 +457,12 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
           className="w-full rounded-md border border-stone-700 bg-stone-950 px-2 py-1 text-[11px] text-stone-100 focus:border-amber-500 focus:outline-none"
         >
           {filteredScenes.length === 0 ? (
-            <option value={scene.id}>（当前分类暂无场景）</option>
+            <option value={scene.id}>{t('（当前分类暂无场景）')}</option>
           ) : (
             filteredScenes.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.isBattleScene ? '[战斗] ' : s.isWorldMap ? '[大地图] ' : ''}
-                {s.name} ({s.id}){s.id === mod.startSceneId ? ' [初始]' : ''}
+                {s.isBattleScene ? t('[战斗] ') : s.isWorldMap ? t('[大地图] ') : ''}
+                {s.name} ({s.id}){s.id === mod.startSceneId ? t(' [初始]') : ''}
               </option>
             ))
           )}
@@ -471,7 +474,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
             onClick={onExtractBattleScenes}
             className="w-full rounded border border-rose-500/40 bg-rose-950/35 px-2 py-1 text-[10px] text-rose-200 hover:bg-rose-900/45"
           >
-            提取战斗 3D 场景入库 ({extractableArenaCount})
+            {t('提取战斗 3D 场景入库 (')}{extractableArenaCount})
           </button>
         )}
       </div>
@@ -488,7 +491,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
                 e.stopPropagation();
                 setCreateMenuOpen((v) => !v);
               }}
-              title="在场景中新建实体或 3D 物体"
+              title={t('在场景中新建实体或 3D 物体')}
               className="flex items-center gap-0.5 rounded border border-stone-700 bg-stone-950 px-1.5 py-1 text-[11px] text-amber-300 hover:border-amber-500"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -501,7 +504,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
                 className="absolute top-full left-0 z-50 mt-1 w-44 rounded-lg border border-stone-700 bg-stone-900 py-1 text-[11px] shadow-2xl"
               >
                 <div className="px-2.5 py-0.5 text-[10px] font-semibold text-stone-500">
-                  交互实体
+                  {t('交互实体')}
                 </div>
                 <button
                   type="button"
@@ -511,7 +514,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
                   }}
                   className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-sky-200 hover:bg-stone-800"
                 >
-                  <User className="h-3.5 w-3.5 text-sky-400" /> 新建 NPC 角色
+                  <User className="h-3.5 w-3.5 text-sky-400" /> {t('新建 NPC 角色')}
                 </button>
                 <button
                   type="button"
@@ -521,7 +524,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
                   }}
                   className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-amber-200 hover:bg-stone-800"
                 >
-                  <Package className="h-3.5 w-3.5 text-amber-400" /> 新建宝箱
+                  <Package className="h-3.5 w-3.5 text-amber-400" /> {t('新建宝箱')}
                 </button>
                 <button
                   type="button"
@@ -531,7 +534,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
                   }}
                   className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-cyan-200 hover:bg-stone-800"
                 >
-                  <Compass className="h-3.5 w-3.5 text-cyan-400" /> 新建传送点
+                  <Compass className="h-3.5 w-3.5 text-cyan-400" /> {t('新建传送点')}
                 </button>
                 <button
                   type="button"
@@ -541,20 +544,20 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
                   }}
                   className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-purple-200 hover:bg-stone-800"
                 >
-                  <Zap className="h-3.5 w-3.5 text-purple-400" /> 新建区域触发器
+                  <Zap className="h-3.5 w-3.5 text-purple-400" /> {t('新建区域触发器')}
                 </button>
                 <div className="my-1 border-t border-stone-800" />
                 <div className="px-2.5 py-0.5 text-[10px] font-semibold text-stone-500">
-                  3D 摆件物体
+                  {t('3D 摆件物体')}
                 </div>
                 {(
                   [
-                    ['pavilion', '武侠凉亭'],
-                    ['house', '古风民居'],
-                    ['gate', '山门牌坊'],
-                    ['lantern', '红灯笼'],
-                    ['pine', '古松'],
-                    ['rock', '太湖石'],
+                    ['pavilion', t('武侠凉亭')],
+                    ['house', t('古风民居')],
+                    ['gate', t('山门牌坊')],
+                    ['lantern', t('红灯笼')],
+                    ['pine', t('古松')],
+                    ['rock', t('太湖石')],
                   ] as Array<[PropKind, string]>
                 ).map(([pk, lbl]) => (
                   <button
@@ -579,7 +582,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索 Hierarchy (支持 t:npc / t:mesh)"
+              placeholder={t('搜索 Hierarchy (支持 t:npc / t:mesh)')}
               className="w-full rounded border border-stone-800 bg-stone-950 py-1 pr-5 pl-6 text-[11px] text-stone-200 placeholder:text-stone-600 focus:border-amber-500 focus:outline-none"
             />
             {query && (
@@ -596,7 +599,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
           <button
             type="button"
             onClick={expandAllFolders}
-            title="展开所有层级节点"
+            title={t('展开所有层级节点')}
             className="rounded border border-stone-800 bg-stone-950 p-1 text-stone-400 hover:border-stone-600 hover:text-stone-200"
           >
             <ChevronsUpDown className="h-3.5 w-3.5" />
@@ -604,7 +607,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
           <button
             type="button"
             onClick={collapseAllFolders}
-            title="全部折叠"
+            title={t('全部折叠')}
             className="rounded border border-stone-800 bg-stone-950 p-1 text-stone-400 hover:border-stone-600 hover:text-stone-200"
           >
             <ChevronsDownUp className="h-3.5 w-3.5" />
@@ -615,14 +618,14 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
         <div className="flex flex-wrap gap-1 text-[10px]">
           {(
             [
-              ['all', '全部'],
+              ['all', t('全部')],
               ['npc', `NPC(${scene.npcs.length})`],
-              ['chest', `箱(${scene.chests.length})`],
-              ['portal', `传(${scene.portals.length})`],
-              ['trigger', `触(${scene.triggers.length})`],
-              ['prop', `摆(${scene.props.length})`],
-              ...(glbTree.length > 0 ? ([['sceneNode', '实景']] as const) : []),
-              ...(overrideCount > 0 ? ([['overridden', `已改(${overrideCount})`]] as const) : []),
+              ['chest', t('箱({chestsCount})', { chestsCount: scene.chests.length })],
+              ['portal', t('传({portalsCount})', { portalsCount: scene.portals.length })],
+              ['trigger', t('触({triggersCount})', { triggersCount: scene.triggers.length })],
+              ['prop', t('摆({propsCount})', { propsCount: scene.props.length })],
+              ...(glbTree.length > 0 ? ([['sceneNode', t('实景')]] as const) : []),
+              ...(overrideCount > 0 ? ([['overridden', t('已改({overrideCount})', { overrideCount })]] as const) : []),
             ] as Array<[HierarchyTypeFilter, string]>
           ).map(([k, lbl]) => (
             <button
@@ -640,7 +643,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
           ))}
           {isFiltered && (
             <span className="ml-auto self-center text-[10px] text-sky-300">
-              {matchCount} 命中
+              {matchCount} {t('命中')}
             </span>
           )}
         </div>
@@ -690,7 +693,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
               {/* Blue Prefab/Node Override Bar (Unity style) */}
               {node.overridden && (
                 <span
-                  title="存在场景覆盖修改"
+                  title={t('存在场景覆盖修改')}
                   className="absolute top-0.5 bottom-0.5 left-0 w-[3px] rounded-r bg-sky-400"
                 />
               )}
@@ -753,13 +756,13 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
 
               {/* Subtle metadata tags */}
               {node.hasCustomModel && (
-                <span className="shrink-0 text-[9px] text-amber-300" title="绑定外部 3D 模型">
+                <span className="shrink-0 text-[9px] text-amber-300" title={t('绑定外部 3D 模型')}>
                   ★
                 </span>
               )}
               {node.baked && (
                 <span className="shrink-0 rounded bg-sky-950/90 px-1 text-[9px] text-sky-300">
-                  烘焙
+                  {t('烘焙')}
                 </span>
               )}
               {node.badge && (
@@ -781,7 +784,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
                     e.stopPropagation();
                     onToggleVisibility(node);
                   }}
-                  title={isHidden ? '显示此物体' : '隐藏此物体'}
+                  title={isHidden ? t('显示此物体') : t('隐藏此物体')}
                   className={`shrink-0 rounded p-0.5 transition ${
                     isHidden
                       ? 'text-rose-400 opacity-100 hover:bg-stone-700'
@@ -797,7 +800,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
 
         {truncated && (
           <div className="px-3 py-2 text-center text-[10px] text-stone-500">
-            已显示前 1200 个节点，请使用搜索框过滤定位更多节点
+            {t('已显示前 1200 个节点，请使用搜索框过滤定位更多节点')}
           </div>
         )}
       </div>
@@ -826,7 +829,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
                 className="flex w-full items-center justify-between px-2.5 py-1 hover:bg-stone-800"
               >
                 <span className="flex items-center gap-1.5">
-                  <Crosshair className="h-3 w-3 text-sky-400" /> 聚焦视口
+                  <Crosshair className="h-3 w-3 text-sky-400" /> {t('聚焦视口')}
                 </span>
                 <span className="font-mono text-[10px] text-stone-500">F</span>
               </button>
@@ -839,7 +842,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
                   }}
                   className="flex w-full items-center gap-1.5 px-2.5 py-1 hover:bg-stone-800"
                 >
-                  <ArrowDownToLine className="h-3 w-3 text-emerald-400" /> 贴合地面
+                  <ArrowDownToLine className="h-3 w-3 text-emerald-400" /> {t('贴合地面')}
                 </button>
               )}
               {contextMenu.node.renameable && (
@@ -854,7 +857,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
                   className="flex w-full items-center justify-between px-2.5 py-1 hover:bg-stone-800"
                 >
                   <span className="flex items-center gap-1.5">
-                    <Pencil className="h-3 w-3 text-amber-300" /> 重命名
+                    <Pencil className="h-3 w-3 text-amber-300" /> {t('重命名')}
                   </span>
                   <span className="font-mono text-[10px] text-stone-500">F2</span>
                 </button>
@@ -869,7 +872,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
                   className="flex w-full items-center justify-between px-2.5 py-1 hover:bg-stone-800"
                 >
                   <span className="flex items-center gap-1.5">
-                    <Copy className="h-3 w-3 text-stone-300" /> 复制
+                    <Copy className="h-3 w-3 text-stone-300" /> {t('复制')}
                   </span>
                   <span className="font-mono text-[10px] text-stone-500">Ctrl+D</span>
                 </button>
@@ -885,11 +888,11 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
                 >
                   {contextMenu.node.visible === false ? (
                     <>
-                      <Eye className="h-3 w-3 text-emerald-300" /> 显示物体
+                      <Eye className="h-3 w-3 text-emerald-300" /> {t('显示物体')}
                     </>
                   ) : (
                     <>
-                      <EyeOff className="h-3 w-3 text-stone-400" /> 隐藏物体
+                      <EyeOff className="h-3 w-3 text-stone-400" /> {t('隐藏物体')}
                     </>
                   )}
                 </button>
@@ -905,7 +908,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
                   }}
                   className="flex w-full items-center gap-1.5 px-2.5 py-1 text-amber-200 hover:bg-stone-800"
                 >
-                  <RotateCcw className="h-3 w-3" /> 恢复原位与初始显隐
+                  <RotateCcw className="h-3 w-3" /> {t('恢复原位与初始显隐')}
                 </button>
               )}
               {contextMenu.node.target.kind !== 'spawn' && (
@@ -921,7 +924,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
                   >
                     <span className="flex items-center gap-1.5">
                       <Trash2 className="h-3 w-3" />
-                      {contextMenu.node.target.kind === 'sceneNode' ? '隐藏实景节点' : '删除'}
+                      {contextMenu.node.target.kind === 'sceneNode' ? t('隐藏实景节点') : t('删除')}
                     </span>
                     <span className="font-mono text-[10px] text-rose-400/70">Del</span>
                   </button>
@@ -931,7 +934,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
           ) : (
             <>
               <div className="px-2.5 py-0.5 text-[10px] font-semibold text-stone-500">
-                在当前场景新建
+                {t('在当前场景新建')}
               </div>
               <button
                 type="button"
@@ -941,7 +944,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
                 }}
                 className="flex w-full items-center gap-2 px-2.5 py-1 hover:bg-stone-800"
               >
-                <User className="h-3.5 w-3.5 text-sky-400" /> 新建 NPC
+                <User className="h-3.5 w-3.5 text-sky-400" /> {t('新建 NPC')}
               </button>
               <button
                 type="button"
@@ -951,7 +954,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
                 }}
                 className="flex w-full items-center gap-2 px-2.5 py-1 hover:bg-stone-800"
               >
-                <Package className="h-3.5 w-3.5 text-amber-400" /> 新建宝箱
+                <Package className="h-3.5 w-3.5 text-amber-400" /> {t('新建宝箱')}
               </button>
               <button
                 type="button"
@@ -961,7 +964,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
                 }}
                 className="flex w-full items-center gap-2 px-2.5 py-1 hover:bg-stone-800"
               >
-                <Compass className="h-3.5 w-3.5 text-cyan-400" /> 新建传送点
+                <Compass className="h-3.5 w-3.5 text-cyan-400" /> {t('新建传送点')}
               </button>
               <button
                 type="button"
@@ -971,7 +974,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
                 }}
                 className="flex w-full items-center gap-2 px-2.5 py-1 hover:bg-stone-800"
               >
-                <Zap className="h-3.5 w-3.5 text-purple-400" /> 新建区域触发器
+                <Zap className="h-3.5 w-3.5 text-purple-400" /> {t('新建区域触发器')}
               </button>
               <button
                 type="button"
@@ -981,7 +984,7 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
                 }}
                 className="flex w-full items-center gap-2 px-2.5 py-1 hover:bg-stone-800"
               >
-                <Box className="h-3.5 w-3.5 text-orange-300" /> 新建 3D 凉亭摆件
+                <Box className="h-3.5 w-3.5 text-orange-300" /> {t('新建 3D 凉亭摆件')}
               </button>
             </>
           )}

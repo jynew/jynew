@@ -254,6 +254,7 @@ export interface BattleResultSummary {
 
 import type { GraphicsQuality, ViewportMode } from '../engine/core/types';
 import { deviceQuality } from '../engine/core/graphicsQuality';
+import { setActiveModI18nContext, t as tr, tMod } from '../core/i18n';
 
 function loadSavedQuality(): GraphicsQuality {
   try {
@@ -712,9 +713,9 @@ function createModExtensionHostAdapter(
         return { runtime: { ...s.runtime, silver: nextSilver, inventory: nextInv } };
       });
       if (showHint && count > 0) {
-        get().pushToast(`获得【${itemDef?.name ?? `物品${sid}`}】 × ${count}`, 'success');
+        get().pushToast(tr('获得【{val}】 × {count}', { val: itemDef?.name ? tMod(itemDef.name) : tr('物品{sid}', { sid }), count }), 'success');
       } else if (showHint && count < 0) {
-        get().pushToast(`失去【${itemDef?.name ?? `物品${sid}`}】 × ${Math.abs(count)}`, 'info');
+        get().pushToast(tr('失去【{val}】 × {num}', { val: itemDef?.name ? tMod(itemDef.name) : tr('物品{sid}', { sid }), num: Math.abs(count) }), 'info');
       }
     },
     getFlag: (k) => String(get().runtime?.flags[k] ?? ''),
@@ -755,7 +756,7 @@ function createModExtensionHostAdapter(
     getLogs: () => get().runtime?.questLog ?? [],
     toast: (msg, tone = 'info') => get().pushToast(msg, tone),
     autoSave: () => {
-      void get().saveToSlot('autosave', '自动存档');
+      void get().saveToSlot('autosave', tr('自动存档'));
     },
     teleport: (sceneId) => {
       get().teleportToScene(sceneId, true);
@@ -976,7 +977,7 @@ async function ensureModExtensionRuntime(
       });
     });
     if (!trusted) {
-      get().pushToast(`已阻止未信任外部 MOD「${mod.meta.name}」的脚本执行`, 'info');
+      get().pushToast(tr('已阻止未信任外部 MOD「{name}」的脚本执行', { name: mod.meta.name }), 'info');
       return null;
     }
     rememberModScriptsTrusted(mod);
@@ -1001,7 +1002,7 @@ async function ensureModExtensionRuntime(
       const errs = rt.getLoadErrors();
       if (errs.length > 0) {
         get().pushToast(
-          `核心扩展加载存在 ${errs.length} 个错误（可在“脚本”编辑器查看）: ${errs[0].message}`,
+          tr('核心扩展加载存在 {errsCount} 个错误（可在“脚本”编辑器查看）: {message}', { errsCount: errs.length, message: errs[0].message }),
           'warn'
         );
       }
@@ -1009,7 +1010,7 @@ async function ensureModExtensionRuntime(
       return rt;
     } catch (err) {
       if (seq === modExtensionBootSeq) {
-        get().pushToast(`初始化 MOD TypeScript 运行时失败: ${(err as Error).message}`, 'warn');
+        get().pushToast(tr('初始化 MOD TypeScript 运行时失败: {message}', { message: (err as Error).message }), 'warn');
       }
       return null;
     }
@@ -1102,13 +1103,13 @@ function checkPortalCanEnter(
     !runtime.flags.openall &&
     runtime.flags[`SceneEntraceCondition_${nextScene.id}`] !== 0
   ) {
-    pushToast('尚不知此地去向，可往各客栈向店小二打听江湖风声。', 'warn');
+    pushToast(tr('尚不知此地去向，可往各客栈向店小二打听江湖风声。'), 'warn');
     return false;
   }
   if (enterCondition === 2 && !runtime.flags.openall && runtime.flags[`SceneEntraceCondition_${nextScene.id}`] !== 0) {
     const hasQinggong = runtime.party.some((r) => r.qinggong >= 75);
     if (!hasQinggong) {
-      pushToast('山崖陡峭，需要队中有人轻功 ≥ 75 方可攀登！', 'warn');
+      pushToast(tr('山崖陡峭，需要队中有人轻功 ≥ 75 方可攀登！'), 'warn');
       return false;
     }
   }
@@ -1167,20 +1168,20 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   builtinMods: [
     {
       id: 'jyx2-sample-ducheng',
-      label: '渡城残魂传 (样例MOD)',
-      subtitle: '21场景 · 61角色 · 249段原版剧情',
+      label: tr('渡城残魂传 (样例MOD)'),
+      subtitle: tr('21场景 · 61角色 · 249段原版剧情'),
       url: withBasePath('/mods/sample.json'),
     },
     {
       id: 'xiastart-roguelike',
-      label: '无限肉鸽武侠 DEMO',
-      subtitle: '无名山谷爬塔 · 自动战斗 Build 构筑',
+      label: tr('无限肉鸽武侠 DEMO'),
+      subtitle: tr('无名山谷爬塔 · 自动战斗 Build 构筑'),
       url: withBasePath('/mods/roguelike.json'),
     },
     {
       id: 'jyx2-remake',
-      label: '金庸群侠传3D复刻版',
-      subtitle: '原作：河洛工作室 · 85场景 · 320角色 · 1020原版剧情 · 14本天书主线',
+      label: tr('金庸群侠传3D复刻版'),
+      subtitle: tr('原作：河洛工作室 · 85场景 · 320角色 · 1020原版剧情 · 14本天书主线'),
       url: withBasePath('/mods/jyx2.json'),
     },
   ],
@@ -1288,6 +1289,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       const [customMods, saves] = await Promise.all([listStoredMods(), listSaveSlots()]);
       set({ customMods, saves });
       await useModStore.getState().initSources(customMods);
+      await setActiveModI18nContext(get().activeMod.meta.id, get().activeMod.locales);
     } catch {
       // keep store resilient
     } finally {
@@ -1305,6 +1307,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     battleVisualReadyResolver = null;
     pendingVisualReadyBattleKey = null;
     const cloned = cloneMod(mod);
+    void setActiveModI18nContext(cloned.meta.id, cloned.locales);
     const scene = cloned.scenes.find((s) => s.id === runtime.sceneId) ?? cloned.scenes[0];
     applySceneEntryBgm(cloned, scene);
     const playtimeMs = Math.max(0, (opts?.playtimeSec ?? 0) * 1000);
@@ -1353,11 +1356,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const builtinOrigin: ActiveModOrigin = {
       sourceKind: 'builtin',
       sourceId: 'jyx3-builtin',
-      sourceName: '官方内置数据源',
+      sourceName: tr('官方内置数据源'),
       writable: false,
     };
     const cached = loadedBuiltinCache.get(modId);
     if (cached) {
+      await setActiveModI18nContext(cached.meta.id, cached.locales);
       set({ activeMod: cloneMod(cached), activeModOrigin: builtinOrigin });
       audioEngine.setMusicPrefix(resolveModMusicPrefix(cached));
       audioEngine.playBgm(cached.jyx2Meta?.titleMusicId ?? '16');
@@ -1374,6 +1378,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const pkg = (await resp.json()) as ModPackage;
       loadedBuiltinCache.set(modId, pkg);
+      await setActiveModI18nContext(pkg.meta.id, pkg.locales);
       set({ activeMod: cloneMod(pkg), activeModOrigin: builtinOrigin, loadingMod: false });
       audioEngine.setMusicPrefix(resolveModMusicPrefix(pkg));
       audioEngine.playBgm(pkg.jyx2Meta?.titleMusicId ?? '16');
@@ -1387,6 +1392,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   setActiveMod: (mod, origin) => {
     const cloned = cloneMod(mod);
+    void setActiveModI18nContext(cloned.meta.id, cloned.locales);
     audioEngine.setMusicPrefix(resolveModMusicPrefix(cloned));
     set(origin !== undefined ? { activeMod: cloned, activeModOrigin: origin } : { activeMod: cloned });
     if (get().appMode === 'title' || get().appMode === 'playing') {
@@ -1406,6 +1412,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     battleVisualReadyResolver = null;
     pendingVisualReadyBattleKey = null;
     const cloned = cloneMod(mod);
+    void setActiveModI18nContext(cloned.meta.id, cloned.locales);
     audioEngine.setMusicPrefix(resolveModMusicPrefix(cloned));
     if (target === 'title') {
       audioEngine.playBgm(cloned.jyx2Meta?.titleMusicId ?? '16');
@@ -1591,7 +1598,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           ? { runtime: { ...s.runtime, flags: { ...s.runtime.flags, openall: true } } }
           : s
       );
-      pushToast('大地图已解锁全部地点', 'success');
+      pushToast(tr('大地图已解锁全部地点'), 'success');
       return false;
     }
     const tpMatch = /^tp\s+(\S+)$/i.exec(raw);
@@ -1603,7 +1610,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         teleportToScene(target.id, true);
         return true;
       }
-      pushToast(`未找到场景：${tpMatch[1]}`, 'warn');
+      pushToast(tr('未找到场景：{val}', { val: tpMatch[1] }), 'warn');
       return false;
     }
     const evMatch = /^event\s+(\S+)$/i.exec(raw);
@@ -1614,7 +1621,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const btlMatch = /^battle\s+(\S+)$/i.exec(raw);
     if (btlMatch) {
       if (get().battle) {
-        pushToast('当前已在战斗中', 'warn');
+        pushToast(tr('当前已在战斗中'), 'warn');
         return false;
       }
       const targetBattle = get().activeMod.battles.find(
@@ -1627,10 +1634,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         });
         return true;
       }
-      pushToast(`未找到战斗：${btlMatch[1]}`, 'warn');
+      pushToast(tr('未找到战斗：{val}', { val: btlMatch[1] }), 'warn');
       return false;
     }
-    pushToast('支持指令：tp 28 | event lua:1 | battle 0 | openall', 'info');
+    pushToast(tr('支持指令：tp 28 | event lua:1 | battle 0 | openall'), 'info');
     return false;
   },
 
@@ -1714,7 +1721,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         itemOwners: {},
         leaveMusicOverride: {},
         startDateIso: new Date().toISOString(),
-        questLog: [`踏入【${mod.meta.name}】江湖`],
+        questLog: [tr('踏入【{name}】江湖', { name: tMod(mod.meta.name) })],
         startedAtMs: Date.now(),
         modData: {},
       },
@@ -1897,7 +1904,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       fromWorldMap: Boolean(prevScene?.isWorldMap),
       toWorldMap: Boolean(nextScene.isWorldMap),
     });
-    pushToast(`到达【${nextScene.name}】`, 'info');
+    pushToast(tr('到达【{name}】', { name: tMod(nextScene.name) }), 'info');
   },
 
   interactWithTarget: async (target, useItemId) => {
@@ -1930,9 +1937,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             dialogue: {
               kind: 'talk',
               speakerId: npc.characterId,
-              speakerName: npc.displayName ?? ch?.name ?? '江湖人士',
+              speakerName: npc.displayName ?? ch?.name ?? tr('江湖人士'),
               portraitId: ch?.portraitId ?? '0',
-              text: ch?.bio || '幸会，少侠！',
+              text: ch?.bio || tr('幸会，少侠！'),
               side: 'left',
               resolve,
             },
@@ -1967,11 +1974,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         state.runtime.openedChests.includes(chest.id) ||
         (chest.chestId && state.runtime.openedChestIds.includes(chest.chestId))
       ) {
-        state.pushToast('此箱已空。', 'info');
+        state.pushToast(tr('此箱已空。'), 'info');
         return;
       }
       if (chest.requiredFlag && !state.runtime.flags[chest.requiredFlag]) {
-        state.pushToast('宝箱封印未解，尚无法开启！', 'warn');
+        state.pushToast(tr('宝箱封印未解，尚无法开启！'), 'warn');
         return;
       }
       const isChestLockedNow = effUseItem
@@ -1979,7 +1986,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         : Boolean(chest.isLocked);
       if (isChestLockedNow || effInter === '-1' || effInter === 'lua:-1') {
         if (!chest.items.length && chest.silver === 0) {
-          state.pushToast('此箱已上锁，或许需要特定钥匙开启。', 'warn');
+          state.pushToast(tr('此箱已上锁，或许需要特定钥匙开启。'), 'warn');
           return;
         }
       }
@@ -1990,9 +1997,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       for (const entry of chest.items) {
         inv = addInventoryItem(inv, entry.itemId, entry.count);
         const item = state.activeMod.items.find((i) => i.id === entry.itemId);
-        rewardLines.push(`【${item?.name ?? entry.itemId}】 × ${entry.count}`);
+        rewardLines.push(`【${item?.name ? tMod(item.name) : entry.itemId}】 × ${entry.count}`);
       }
-      if (chest.silver > 0) rewardLines.push(`银两 ${chest.silver} 两`);
+      if (chest.silver > 0) rewardLines.push(tr('银两 {silver} 两', { silver: chest.silver }));
 
       set((s) =>
         s.runtime
@@ -2023,7 +2030,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       );
 
       state.pushToast(
-        `开启【${chest.name}】，获得：${rewardLines.join('、') || '空空如也'}`,
+        tr('开启【{name}】，获得：{val}', { name: tMod(chest.name), val: rewardLines.join('、') || tr('空空如也') }),
         'success'
       );
       return;
@@ -2033,7 +2040,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       const portal = scene.portals.find((p) => p.id === target.id);
       if (!portal) return;
       if (portal.requiredFlag && !state.runtime.flags[portal.requiredFlag]) {
-        state.pushToast('前方道路尚未打通。', 'warn');
+        state.pushToast(tr('前方道路尚未打通。'), 'warn');
         return;
       }
       const hooks = state.modExtensionRuntime;
@@ -2112,7 +2119,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         fromWorldMap: Boolean(scene.isWorldMap),
         toWorldMap: Boolean(nextScene.isWorldMap),
       });
-      state.pushToast(`进入【${nextScene.name}】`, 'info');
+      state.pushToast(tr('进入【{name}】', { name: tMod(nextScene.name) }), 'info');
     }
   },
 
@@ -2276,8 +2283,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           const storyFixName = mod.jyx2Meta?.storyIdNameFixes?.[sid];
           const name =
             sid === mod.protagonistId
-              ? rt?.party[0]?.name || ch?.name || '小虾米'
-              : storyFixName || ch?.name || `角色${sid}`;
+              ? rt?.party[0]?.name || ch?.name || tr('小虾米')
+              : storyFixName || ch?.name || tr('角色{sid}', { sid });
           const portraitId = storyFixName ? sid : ch?.portraitId ?? sid;
           lastSpeakerMeta = { speakerId: sid, speakerName: name, portraitId };
           await new Promise<void>((resolve) => {
@@ -2328,14 +2335,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           const ch = mod.characters.find((c) => c.id === sid);
           const spName =
             sid === mod.protagonistId
-              ? rt?.party[0]?.name || ch?.name || '小虾米'
+              ? rt?.party[0]?.name || ch?.name || tr('小虾米')
               : mod.jyx2Meta?.storyIdNameFixes?.[sid] || ch?.name || lastSpeakerMeta?.speakerName;
           const idx = await new Promise<number>((resolve) => {
             set({
               dialogue: {
                 kind: 'choice',
-                prompt: prompt || '请选择：',
-                options: options.length > 0 ? options : ['确定'],
+                prompt: prompt || tr('请选择：'),
+                options: options.length > 0 ? options : [tr('确定')],
                 speakerId: sid,
                 speakerName: spName,
                 portraitId: ch?.portraitId ?? lastSpeakerMeta?.portraitId,
@@ -2356,11 +2363,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         showToast: (msg) => get().pushToast(msg, 'info'),
         showEthics: async () => {
           const pinde = get().runtime?.party[0]?.pinde ?? 50;
-          await luaHost.showMessage(`你的道德指数为：${pinde}`);
+          await luaHost.showMessage(tr('你的道德指数为：{pinde}', { pinde }));
         },
         showRepute: async () => {
           const sw = get().runtime?.party[0]?.shengwang ?? 0;
-          await luaHost.showMessage(`你的声望指数为：${sw}`);
+          await luaHost.showMessage(tr('你的声望指数为：{sw}', { sw }));
         },
         weiShop: async () => {
           ensureInputBlocked();
@@ -2419,7 +2426,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             .filter((e) => e.characterId);
           const dynBattle: BattleDef = {
             id: '9999',
-            name: arenaDef?.name ?? matchedBattleScene?.name ?? '随机江湖试炼',
+            name: arenaDef?.name ?? matchedBattleScene?.name ?? tr('随机江湖试炼'),
             sceneId:
               matchedBattleScene?.id ??
               (arenaLinkedScene?.isBattleScene ? arenaLinkedScene.id : runtime.sceneId),
@@ -2463,10 +2470,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         },
         getItemName: (itemId) => {
           const it = get().activeMod.items.find((i) => i.id === String(itemId));
-          return it?.name ?? `物品${itemId}`;
+          return it?.name ?? tr('物品{itemId}', { itemId });
         },
         autoSave: () => {
-          void get().saveToSlot('autosave', '自动存档');
+          void get().saveToSlot('autosave', tr('自动存档'));
         },
         darkScene: async () => {
           ensureInputBlocked();
@@ -2497,7 +2504,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
                 }
               : s
           );
-          if (sc) get().pushToast(`大地图开启新地点：【${sc.name}】`, 'success');
+          if (sc) get().pushToast(tr('大地图开启新地点：【{name}】', { name: tMod(sc.name) }), 'success');
         },
         showEndScene: async () => {
           ensureInputBlocked();
@@ -2505,9 +2512,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           await new Promise<void>((resolve) => {
             set({
               ending: {
-                title: '十四天书归位 · 功德圆满',
+                title: tr('十四天书归位 · 功德圆满'),
                 summary:
-                  '你集齐十四部天书，击败江湖群雄登上武林至高殿堂，一段传奇终于落幕！',
+                  tr('你集齐十四部天书，击败江湖群雄登上武林至高殿堂，一段传奇终于落幕！'),
                 endingKind: 'good',
                 resolve,
               },
@@ -2651,9 +2658,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           });
           if (showHint && count > 0) {
             audioEngine.playSfx('chest');
-            get().pushToast(`获得【${itemDef?.name ?? `物品${sid}`}】 × ${count}`, 'success');
+            get().pushToast(tr('获得【{val}】 × {count}', { val: itemDef?.name ? tMod(itemDef.name) : tr('物品{sid}', { sid }), count }), 'success');
           } else if (showHint && count < 0) {
-            get().pushToast(`失去【${itemDef?.name ?? `物品${sid}`}】 × ${Math.abs(count)}`, 'info');
+            get().pushToast(tr('失去【{val}】 × {num}', { val: itemDef?.name ? tMod(itemDef.name) : tr('物品{sid}', { sid }), num: Math.abs(count) }), 'info');
           }
         },
         haveItem: (itemId) => {
@@ -2714,7 +2721,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           });
           if (showHint) {
             audioEngine.playSfx('levelup');
-            get().pushToast(`【${def.name}】加入了队伍！`, 'success');
+            get().pushToast(tr('【{name}】加入了队伍！', { name: tMod(def.name) }), 'success');
           }
         },
         leave: (roleId, showHint) => {
@@ -2734,7 +2741,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               },
             };
           });
-          if (showHint && ch) get().pushToast(`【${ch.name}】离开了队伍`, 'info');
+          if (showHint && ch) get().pushToast(tr('【{name}】离开了队伍', { name: tMod(ch.name) }), 'info');
         },
         inTeam: (roleId) =>
           Boolean(get().runtime?.party.some((p) => p.characterId === String(roleId))),
@@ -2813,13 +2820,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           mutatePartyRole(0, (r) => {
             r.pinde = Math.max(0, Math.min(100, r.pinde + v));
           });
-          if (v !== 0) get().pushToast(`道德${v >= 0 ? '增加' : '减少'} ${Math.abs(v)}`, 'info');
+          if (v !== 0) get().pushToast(tr('道德{val} {num}', { val: v >= 0 ? tr('增加') : tr('减少'), num: Math.abs(v) }), 'info');
         },
         addRepute: (v) => {
           mutatePartyRole(0, (r) => {
             r.shengwang = Math.max(0, Math.min(999, r.shengwang + v));
           });
-          if (v !== 0) get().pushToast(`声望${v >= 0 ? '增加' : '减少'} ${Math.abs(v)}`, 'info');
+          if (v !== 0) get().pushToast(tr('声望{val} {num}', { val: v >= 0 ? tr('增加') : tr('减少'), num: Math.abs(v) }), 'info');
         },
         judgeEthics: (rid, low, high) => {
           const v = findPartyOrDef(rid)?.pinde ?? 50;
@@ -2886,102 +2893,102 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           });
         },
         addHp: (rid, v, showHint = true) => {
-          const name = findPartyOrDef(rid)?.name ?? '角色';
+          const name = (() => { const n = findPartyOrDef(rid)?.name; return n ? tMod(n) : tr('角色'); })();
           mutatePartyRole(rid, (r) => {
             r.maxHp = Math.min(999, Math.max(1, r.maxHp + v));
             r.hp = Math.min(r.maxHp, Math.max(1, r.hp + v));
           });
           if (showHint && v !== 0) {
-            get().pushToast(`${name} 生命上限${v >= 0 ? '+' : ''}${v}`, v >= 0 ? 'success' : 'warn');
+            get().pushToast(tr('{name} 生命上限{val}{v}', { name, val: v >= 0 ? '+' : '', v }), v >= 0 ? 'success' : 'warn');
           }
         },
         addMp: (rid, v, showHint = true) => {
-          const name = findPartyOrDef(rid)?.name ?? '角色';
+          const name = (() => { const n = findPartyOrDef(rid)?.name; return n ? tMod(n) : tr('角色'); })();
           mutatePartyRole(rid, (r) => {
             r.maxMp = Math.min(999, Math.max(0, r.maxMp + v));
             r.mp = Math.min(r.maxMp, Math.max(0, r.mp + v));
           });
           if (showHint && v !== 0) {
-            get().pushToast(`${name} 内力上限${v >= 0 ? '+' : ''}${v}`, v >= 0 ? 'success' : 'warn');
+            get().pushToast(tr('{name} 内力上限{val}{v}', { name, val: v >= 0 ? '+' : '', v }), v >= 0 ? 'success' : 'warn');
           }
         },
         addAttack: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.attack = Math.min(100, Math.max(1, r.attack + v));
           });
-          if (v !== 0) get().pushToast(`攻击力 ${v >= 0 ? '+' : ''}${v}`, 'success');
+          if (v !== 0) get().pushToast(tr('攻击力 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
         addDefence: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.defence = Math.min(100, Math.max(0, r.defence + v));
           });
-          if (v !== 0) get().pushToast(`防御力 ${v >= 0 ? '+' : ''}${v}`, 'success');
+          if (v !== 0) get().pushToast(tr('防御力 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
         addSpeed: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.qinggong = Math.min(100, Math.max(1, r.qinggong + v));
           });
-          if (v !== 0) get().pushToast(`轻功 ${v >= 0 ? '+' : ''}${v}`, 'success');
+          if (v !== 0) get().pushToast(tr('轻功 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
         addHeal: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.heal = Math.min(100, Math.max(0, r.heal + v));
           });
-          if (v !== 0) get().pushToast(`医疗 ${v >= 0 ? '+' : ''}${v}`, 'success');
+          if (v !== 0) get().pushToast(tr('医疗 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
         addQuanzhang: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.quanzhang = Math.min(100, Math.max(0, r.quanzhang + v));
           });
-          if (v !== 0) get().pushToast(`拳掌 ${v >= 0 ? '+' : ''}${v}`, 'success');
+          if (v !== 0) get().pushToast(tr('拳掌 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
         addYujian: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.yujian = Math.min(100, Math.max(0, r.yujian + v));
           });
-          if (v !== 0) get().pushToast(`御剑 ${v >= 0 ? '+' : ''}${v}`, 'success');
+          if (v !== 0) get().pushToast(tr('御剑 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
         addShuadao: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.shuadao = Math.min(100, Math.max(0, r.shuadao + v));
           });
-          if (v !== 0) get().pushToast(`耍刀 ${v >= 0 ? '+' : ''}${v}`, 'success');
+          if (v !== 0) get().pushToast(tr('耍刀 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
         addAnqi: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.anqi = Math.min(100, Math.max(0, r.anqi + v));
           });
-          if (v !== 0) get().pushToast(`暗器 ${v >= 0 ? '+' : ''}${v}`, 'success');
+          if (v !== 0) get().pushToast(tr('暗器 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
         addQimen: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.qimen = Math.min(100, Math.max(0, r.qimen + v));
           });
-          if (v !== 0) get().pushToast(`特殊兵器 ${v >= 0 ? '+' : ''}${v}`, 'success');
+          if (v !== 0) get().pushToast(tr('特殊兵器 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
         addWuchang: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.wuxuechangshi = Math.min(100, Math.max(0, r.wuxuechangshi + v));
           });
-          if (v !== 0) get().pushToast(`武学常识 ${v >= 0 ? '+' : ''}${v}`, 'success');
+          if (v !== 0) get().pushToast(tr('武学常识 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
         addAptitude: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.iq = Math.min(100, Math.max(1, r.iq + v));
           });
-          if (v !== 0) get().pushToast(`资质 ${v >= 0 ? '+' : ''}${v}`, 'success');
+          if (v !== 0) get().pushToast(tr('资质 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
         addAttackPoison: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.attackPoison = Math.min(100, Math.max(0, r.attackPoison + v));
           });
-          if (v !== 0) get().pushToast(`带毒 ${v >= 0 ? '+' : ''}${v}`, 'success');
+          if (v !== 0) get().pushToast(tr('带毒 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
         addAntiPoison: (rid, v) => {
           mutatePartyRole(rid, (r) => {
             r.antiPoison = Math.min(100, Math.max(0, r.antiPoison + v));
           });
-          if (v !== 0) get().pushToast(`抗毒 ${v >= 0 ? '+' : ''}${v}`, 'success');
+          if (v !== 0) get().pushToast(tr('抗毒 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
         addAttr: (rid, attr, v, disp) => {
           const ATTR_MAP: Record<string, string> = {
@@ -3011,7 +3018,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             Tili: 'tili',
           };
           const mapped = ATTR_MAP[attr] ?? attr;
-          const roleName = findPartyOrDef(rid)?.name ?? '侠客';
+          const roleName = (() => { const n = findPartyOrDef(rid)?.name; return n ? tMod(n) : tr('侠客'); })();
           mutatePartyRole(rid, (r) => {
             const rec = r as unknown as Record<string, unknown>;
             if (typeof rec[mapped] === 'number') {
@@ -3020,7 +3027,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           });
           if (disp) {
             get().pushToast(
-              `${roleName}${disp}${v >= 0 ? '增加' : '减少'}${Math.abs(v)}`,
+              `${roleName}${tMod(disp)}${v >= 0 ? tr('增加') : tr('减少')}${Math.abs(v)}`,
               v >= 0 ? 'success' : 'warn'
             );
           }
@@ -3029,7 +3036,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           const mid = String(magicId);
           const skDef = get().activeMod.skills.find((s) => s.id === mid);
           const inTeam = get().runtime?.party.some((p) => p.characterId === String(rid));
-          const roleName = findPartyOrDef(rid)?.name ?? '侠客';
+          const roleName = (() => { const n = findPartyOrDef(rid)?.name; return n ? tMod(n) : tr('侠客'); })();
           mutatePartyRole(rid, (r) => {
             const existing = r.skills.find((s) => s.skillId === mid);
             if (existing) {
@@ -3039,7 +3046,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             }
           });
           if (noDisplay !== 0 && inTeam && skDef) {
-            get().pushToast(`${roleName}习得武学【${skDef.name}】！`, 'success');
+            get().pushToast(tr('{roleName}习得武学【{name}】！', { roleName, name: tMod(skDef.name) }), 'success');
           }
         },
         setOneMagic: (rid, idx, magicId, level) => {
@@ -3378,7 +3385,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               ? { runtime: { ...s.runtime, flags: { ...s.runtime.flags, openall: true } } }
               : s
           );
-          get().pushToast('天下场景已全数开启！', 'success');
+          get().pushToast(tr('天下场景已全数开启！'), 'success');
         },
         judge14BooksPlaced: () => {
           const rt = get().runtime;
@@ -3401,44 +3408,44 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             await runSubScript(`lua:${key}`);
             return;
           }
-          const yes = await luaHost.askYesNo('软体之星木桩：休息可恢复全部体力与气血，是否休息？');
+          const yes = await luaHost.askYesNo(tr('软体之星木桩：休息可恢复全部体力与气血，是否休息？'));
           if (yes) {
             luaHost.rest();
-            await luaHost.showMessage('在小虾米居安稳歇息了一晚，精神饱满！');
+            await luaHost.showMessage(tr('在小虾米居安稳歇息了一晚，精神饱满！'));
           }
         },
         fightForTop: async () => {
           const heads: Array<[number, string]> = [
-            [8, '唐文亮来领教阁下的高招。'],
-            [21, '贫尼定闲愿领教阁下高招。'],
-            [23, '贫道天门领教阁下高招。'],
-            [31, '小兄弟，我们再来玩玩。'],
-            [32, '小兄弟，秃笔翁陪你玩玩。'],
-            [43, '白某愿领教阁下高招。'],
-            [7, '何太冲来领教阁下的高招。'],
-            [11, '杨逍技痒，和少侠玩玩。'],
-            [14, '韦一笑技痒，和少侠玩玩。'],
-            [20, '莫某再次领教阁下高招。'],
-            [33, '小兄弟，黑白子向你讨教。'],
-            [34, '小兄弟，黄钟公向你讨教。'],
-            [10, '范某技痒，和少侠玩玩。'],
-            [12, '老朽技痒，和少侠玩玩。'],
-            [19, '岳某不才，向少侠挑战。'],
-            [22, '左冷禅愿领教阁下高招。'],
-            [56, '黄蓉愿领教阁下高招。'],
-            [68, '丘处机领教阁下高招。'],
-            [13, '谢某技痒，和少侠玩玩。'],
-            [55, '郭靖愿领教阁下高招。'],
-            [62, '老夫领教少侠高招！'],
-            [67, '裘千仞来领教阁下的高招。'],
-            [70, '阿弥陀佛，贫僧愿向少侠挑战。'],
-            [71, '洪某拜教！'],
-            [26, '任某来领教阁下的高招。'],
-            [57, '少侠的确武功高强，我黄老邪来领教领教。'],
-            [60, '让我老毒物来会会你。'],
-            [64, '哇！你又学了这么多新奇的功夫。来，来，老顽童陪你玩玩。'],
-            [3, '苗某向少侠讨教。'],
-            [69, '不错不错，七公我来领教领教。'],
+            [8, tr('唐文亮来领教阁下的高招。')],
+            [21, tr('贫尼定闲愿领教阁下高招。')],
+            [23, tr('贫道天门领教阁下高招。')],
+            [31, tr('小兄弟，我们再来玩玩。')],
+            [32, tr('小兄弟，秃笔翁陪你玩玩。')],
+            [43, tr('白某愿领教阁下高招。')],
+            [7, tr('何太冲来领教阁下的高招。')],
+            [11, tr('杨逍技痒，和少侠玩玩。')],
+            [14, tr('韦一笑技痒，和少侠玩玩。')],
+            [20, tr('莫某再次领教阁下高招。')],
+            [33, tr('小兄弟，黑白子向你讨教。')],
+            [34, tr('小兄弟，黄钟公向你讨教。')],
+            [10, tr('范某技痒，和少侠玩玩。')],
+            [12, tr('老朽技痒，和少侠玩玩。')],
+            [19, tr('岳某不才，向少侠挑战。')],
+            [22, tr('左冷禅愿领教阁下高招。')],
+            [56, tr('黄蓉愿领教阁下高招。')],
+            [68, tr('丘处机领教阁下高招。')],
+            [13, tr('谢某技痒，和少侠玩玩。')],
+            [55, tr('郭靖愿领教阁下高招。')],
+            [62, tr('老夫领教少侠高招！')],
+            [67, tr('裘千仞来领教阁下的高招。')],
+            [70, tr('阿弥陀佛，贫僧愿向少侠挑战。')],
+            [71, tr('洪某拜教！')],
+            [26, tr('任某来领教阁下的高招。')],
+            [57, tr('少侠的确武功高强，我黄老邪来领教领教。')],
+            [60, tr('让我老毒物来会会你。')],
+            [64, tr('哇！你又学了这么多新奇的功夫。来，来，老顽童陪你玩玩。')],
+            [3, tr('苗某向少侠讨教。')],
+            [69, tr('不错不错，七公我来领教领教。')],
           ];
           for (let round = 0; round < 5; round++) {
             const picked: number[] = [];
@@ -3458,43 +3465,43 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               }
             }
             if (round !== 4) {
-              await luaHost.talk(70, '少侠已连战三场，可先休息再战。', 'talkname0', 0);
+              await luaHost.talk(70, tr('少侠已连战三场，可先休息再战。'), 'talkname0', 0);
               luaHost.restFight?.();
               await luaHost.darkScene();
               await luaHost.lightScene();
             }
           }
-          await luaHost.talk(0, '接下来换谁？', 'talkname0', 1);
+          await luaHost.talk(0, tr('接下来换谁？'), 'talkname0', 1);
           await luaHost.talk(0, '…………', 'talkname0', 1);
-          await luaHost.talk(0, '没有人了吗？', 'talkname0', 1);
+          await luaHost.talk(0, tr('没有人了吗？'), 'talkname0', 1);
           await luaHost.talk(
             70,
-            '如果还没有人要出来向这位少侠挑战，那么这武功天下第一之名，武林盟主之位，就由这位少侠夺得。',
+            tr('如果还没有人要出来向这位少侠挑战，那么这武功天下第一之名，武林盟主之位，就由这位少侠夺得。'),
             'talkname0',
             0
           );
           await luaHost.talk(70, '………………', 'talkname0', 0);
           await luaHost.talk(
             70,
-            '好，恭喜少侠，这武林盟主之位就由少侠获得，而这把“武林神杖”也由你保管。',
+            tr('好，恭喜少侠，这武林盟主之位就由少侠获得，而这把“武林神杖”也由你保管。'),
             'talkname0',
             0
           );
-          await luaHost.talk(12, '恭喜少侠！', 'talkname0', 0);
-          await luaHost.talk(64, '小兄弟，恭喜你！', 'talkname0', 0);
+          await luaHost.talk(12, tr('恭喜少侠！'), 'talkname0', 0);
+          await luaHost.talk(64, tr('小兄弟，恭喜你！'), 'talkname0', 0);
           await luaHost.talk(
             19,
-            '好，今年的武林大会到此已圆满结束，希望明年各位武林同道能再到我华山一游。',
+            tr('好，今年的武林大会到此已圆满结束，希望明年各位武林同道能再到我华山一游。'),
             'talkname0',
             0
           );
           await luaHost.darkScene();
-          luaHost.replaceSceneObject('', 'NPC/华山弟子', '');
+          luaHost.replaceSceneObject('', tr('NPC/华山弟子'), '');
           luaHost.replaceSceneObject('', 'NPC/battleNPC', '');
           await luaHost.lightScene();
           await luaHost.talk(
             0,
-            '历经千辛万苦，我终于打败群雄，得到这武林盟主之位及神杖。但是“圣堂”在哪呢？为什么没人告诉我，难道大家都不知道。这会儿又有的找了。',
+            tr('历经千辛万苦，我终于打败群雄，得到这武林盟主之位及神杖。但是“圣堂”在哪呢？为什么没人告诉我，难道大家都不知道。这会儿又有的找了。'),
             'talkname0',
             1
           );
@@ -3521,7 +3528,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const extRt = await ensureModExtensionRuntime(get, set);
     if (epoch !== storySessionEpoch) return undefined;
     if (!extRt || !extRt.hasCustomApi(apiName)) {
-      get().pushToast(`未找到自定义 API：${apiName}`, 'warn');
+      get().pushToast(tr('未找到自定义 API：{apiName}', { apiName }), 'warn');
       return undefined;
     }
     const wasRunning = get().isEventRunning;
@@ -3534,7 +3541,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return res;
     } catch (err) {
       if (epoch !== storySessionEpoch) return undefined;
-      get().pushToast(`自定义 API【${apiName}】异常: ${(err as Error).message}`, 'warn');
+      get().pushToast(tr('自定义 API【{apiName}】异常: {message}', { apiName, message: (err as Error).message }), 'warn');
       return undefined;
     } finally {
       if (!wasRunning && epoch === storySessionEpoch) {
@@ -3606,7 +3613,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         }
       } catch (err) {
         if (epoch === storySessionEpoch) {
-          get().pushToast(`剧情脚本异常: ${(err as Error).message}`, 'warn');
+          get().pushToast(tr('剧情脚本异常: {message}', { message: (err as Error).message }), 'warn');
         }
       } finally {
         // After a session change these belong to the new session's scripts.
@@ -3650,7 +3657,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           speakerName ||
           (speakerId === mod.protagonistId ? rt?.party[0]?.name : undefined) ||
           ch?.name ||
-          '江湖人';
+          tr('江湖人');
         const portraitId = ch?.portraitId ?? '0';
         await new Promise<void>((resolve) => {
           set({
@@ -3883,7 +3890,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     ) {
       const ownerInParty = runtime.party.find((p) => p.characterId === currentOwnerId);
       const ownerDef = activeMod.characters.find((c) => c.id === currentOwnerId);
-      const currentOwnerName = ownerInParty?.name ?? ownerDef?.name ?? `角色${currentOwnerId}`;
+      const currentOwnerName = ownerInParty?.name ?? ownerDef?.name ?? tr('角色{currentOwnerId}', { currentOwnerId });
       set({
         pendingOwnerTransfer: {
           itemId,
@@ -3911,7 +3918,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       audioEngine.playClip('nancanjiao.wav');
       set({ screenRedFlash: true });
       setTimeout(() => set({ screenRedFlash: false }), 2000);
-      pushToast(`${role.name} 挥剑自宫，习得绝世奇功！`, 'warn');
+      pushToast(tr('{val} 挥剑自宫，习得绝世奇功！', { val: role.name ? tMod(role.name) : tr('主角') }), 'warn');
     }
 
     let nextInv = runtime.inventory;
@@ -4028,7 +4035,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         party: runtime.party.filter((_, idx) => idx !== roleIdx),
       },
     });
-    pushToast(`${member.name} 已离队`, 'info');
+    pushToast(tr('{name} 已离队', { name: tMod(member.name) }), 'info');
   },
 
   buyShopItem: (shopId, itemId, qty = 1) => {
@@ -4044,13 +4051,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const remainingStock = entry.stock >= 0 ? Math.max(0, entry.stock - boughtSoFar) : Infinity;
     const actualQty = Number.isFinite(remainingStock) ? Math.min(qty, remainingStock) : qty;
     if (actualQty <= 0) {
-      pushToast(`【${item.name}】已售罄！`, 'warn');
+      pushToast(tr('【{name}】已售罄！', { name: tMod(item.name) }), 'warn');
       return;
     }
 
     const totalCost = entry.price * actualQty;
     if (runtime.silver < totalCost) {
-      pushToast('银两不足！', 'warn');
+      pushToast(tr('银两不足！'), 'warn');
       return;
     }
     audioEngine.playSfx('chest');
@@ -4066,7 +4073,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       },
     });
     pushToast(
-      `购入【${item.name}】 × ${actualQty}（-${totalCost}两）`,
+      tr('购入【{name}】 × {actualQty}（-{totalCost}两）', { name: tMod(item.name), actualQty, totalCost }),
       'success'
     );
   },
@@ -4082,7 +4089,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (!runtime) return;
     const scene = get().getCurrentScene();
     const lv = runtime.party[0]?.level ?? 1;
-    const defaultLabel = `${lv}级 · ${scene?.name ?? '江湖'} · 队伍:${runtime.party.length}人`;
+    const defaultLabel = tr('{lv}级 · {val} · 队伍:{partyCount}人', { lv, val: scene?.name ?? tr('江湖'), partyCount: runtime.party.length });
     const resolvedLabel =
       label ||
       (hooks?.hasHook('game.formatSaveSummary')
@@ -4144,14 +4151,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     await saveGameSlot(save);
     const saves = await listSaveSlots();
     set({ saves });
-    pushToast(`已保存至【${save.label}】`, 'success');
+    pushToast(tr('已保存至【{label}】', { label: save.label }), 'success');
   },
 
   loadFromSave: (save) => {
     const { activeMod, pushToast } = get();
     if (activeMod.meta.id !== save.modId) {
       pushToast(
-        `存档已按 MOD 隔离：该存档属于【${save.modName || save.modId}】，无法在【${activeMod.meta.name}】中载入`,
+        tr('存档已按 MOD 隔离：该存档属于【{modId}】，无法在【{name}】中载入', { modId: save.modName ? tMod(save.modName) : save.modId, name: tMod(activeMod.meta.name) }),
         'warn'
       );
       return;
@@ -4223,7 +4230,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         rt.emitHookSync('game.onLoad', { save, runtime: get().runtime });
       },
     });
-    pushToast(`已读取存档：${save.label}`, 'success');
+    pushToast(tr('已读取存档：{label}', { label: save.label }), 'success');
   },
 
   // ===== BATTLE ACTIONS =====
@@ -4328,7 +4335,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (to.col === active.col && to.row === active.row) return;
     const res = executeMove(battle, active.unitId, to, activeMod, hooks);
     if (!res.ok) {
-      pushToast(res.reason ?? '无法移动', 'warn');
+      pushToast(res.reason ?? tr('无法移动'), 'warn');
       return;
     }
     audioEngine.playSfx('click');
@@ -4393,7 +4400,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (!active || active.team !== 'player' || active.hasActed) return;
     const res = executeSkill(battle, active.unitId, skillId, targetPos, activeMod, Math.random, false, hooks);
     if (!res.ok) {
-      pushToast(res.reason ?? '无法施招', 'warn');
+      pushToast(res.reason ?? tr('无法施招'), 'warn');
       return;
     }
     const skillDef = activeMod.skills.find((s) => s.id === (res.castVfx?.skillId ?? skillId));
@@ -4467,7 +4474,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
                   castVfx: skillDef?.castVfx,
                   blockVfx: skillDef?.blockVfx,
                   blockVfxAdd: skillDef?.blockVfxAdd,
-                  skillName: `${skillDef?.name ?? '连击'}·左右互搏`,
+                  skillName: tr('{val}·左右互搏', { val: skillDef?.name ? tMod(skillDef.name) : tr('连击') }),
                   category: skillDef?.category,
                   weaponCode: skillDef?.weaponCode,
                   fromCell: r2.castVfx.from,
@@ -4511,7 +4518,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       hooks
     );
     if (!result.ok) {
-      pushToast(result.reason ?? '无法使用物品', 'warn');
+      pushToast(result.reason ?? tr('无法使用物品'), 'warn');
       return;
     }
     const itemDef = activeMod.items.find((i) => i.id === itemId);
@@ -4575,7 +4582,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (!active || active.team !== 'player' || active.hasActed) return;
     const res = executeUsePoison(battle, active.unitId, targetPos, hooks);
     if (!res.ok) {
-      pushToast(res.reason ?? '无法用毒', 'warn');
+      pushToast(res.reason ?? tr('无法用毒'), 'warn');
       return;
     }
     audioEngine.playSfx('poison');
@@ -4590,7 +4597,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       pendingVfx: res.castVfx
         ? {
             style: res.castVfx.style,
-            skillName: res.castVfx.skillName ?? '施毒',
+            skillName: res.castVfx.skillName ?? tr('施毒'),
             category: 'poison',
             weaponCode: 0,
             fromCell: res.castVfx.from,
@@ -4613,7 +4620,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (!active || active.team !== 'player' || active.hasActed) return;
     const res = executeHealAction(battle, active.unitId, targetPos, activeMod, Math.random, hooks);
     if (!res.ok) {
-      pushToast(res.reason ?? '无法医疗', 'warn');
+      pushToast(res.reason ?? tr('无法医疗'), 'warn');
       return;
     }
     audioEngine.playSfx('heal');
@@ -4628,7 +4635,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       pendingVfx: res.castVfx
         ? {
             style: res.castVfx.style,
-            skillName: res.castVfx.skillName ?? '医疗',
+            skillName: res.castVfx.skillName ?? tr('医疗'),
             category: 'heal',
             weaponCode: 0,
             fromCell: res.castVfx.from,
@@ -4651,7 +4658,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (!active || active.team !== 'player' || active.hasActed) return;
     const res = executeDepoisonAction(battle, active.unitId, targetPos, Math.random, hooks);
     if (!res.ok) {
-      pushToast(res.reason ?? '无法解毒', 'warn');
+      pushToast(res.reason ?? tr('无法解毒'), 'warn');
       return;
     }
     audioEngine.playSfx('heal');
@@ -4666,7 +4673,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       pendingVfx: res.castVfx
         ? {
             style: res.castVfx.style,
-            skillName: res.castVfx.skillName ?? '解毒',
+            skillName: res.castVfx.skillName ?? tr('解毒'),
             category: 'heal',
             weaponCode: 0,
             fromCell: res.castVfx.from,
@@ -4881,7 +4888,7 @@ async function initBattleSession(
   if (get().battle?.sessionId !== sessionId) {
     return 'retreated';
   }
-  set({ battleBanner: '战斗开始' });
+  set({ battleBanner: tr('战斗开始') });
   scheduleBattleTimeout(sessionId, 1450, () => {
     if (get().battle?.sessionId === sessionId) {
       set({ battleBanner: null });
@@ -5097,7 +5104,7 @@ function runAITurnForUnit(
           pendingVfx: healRes.castVfx
             ? {
                 style: healRes.castVfx.style,
-                skillName: '医疗',
+                skillName: tr('医疗'),
                 category: 'heal',
                 weaponCode: 0,
                 fromCell: healRes.castVfx.from,
@@ -5127,7 +5134,7 @@ function runAITurnForUnit(
           pendingVfx: depRes.castVfx
             ? {
                 style: depRes.castVfx.style,
-                skillName: '解毒',
+                skillName: tr('解毒'),
                 category: 'heal',
                 weaponCode: 0,
                 fromCell: depRes.castVfx.from,
@@ -5157,7 +5164,7 @@ function runAITurnForUnit(
           pendingVfx: psnRes.castVfx
             ? {
                 style: psnRes.castVfx.style,
-                skillName: '施毒',
+                skillName: tr('施毒'),
                 category: 'poison',
                 weaponCode: 0,
                 fromCell: psnRes.castVfx.from,
@@ -5250,7 +5257,7 @@ function runAITurnForUnit(
                       castVfx: skillDef?.castVfx,
                       blockVfx: skillDef?.blockVfx,
                       blockVfxAdd: skillDef?.blockVfxAdd,
-                      skillName: `${skillDef?.name ?? '连击'}·左右互搏`,
+                      skillName: tr('{val}·左右互搏', { val: skillDef?.name ? tMod(skillDef.name) : tr('连击') }),
                       category: skillDef?.category,
                       weaponCode: skillDef?.weaponCode,
                       fromCell: r2.castVfx.from,
@@ -5375,14 +5382,14 @@ function checkBattleResolution(
     }
   } else if (battle.status === 'defeat') {
     audioEngine.playSfx('defeat');
-    summaryLines = ['胜败乃兵家常事，幸得脱险保住性命。'];
+    summaryLines = [tr('胜败乃兵家常事，幸得脱险保住性命。')];
     const revived = runtime.party.map((p) => ({
       ...p,
       hp: 1,
     }));
     set({ runtime: { ...runtime, party: revived } });
   } else {
-    summaryLines = ['全队撤离战场。'];
+    summaryLines = [tr('全队撤离战场。')];
   }
 
   const outcome = battle.status;
@@ -5393,7 +5400,7 @@ function checkBattleResolution(
       battleResultSummary: {
         battleName: battle.battleName,
         outcome,
-        lines: summaryLines.length > 0 ? summaryLines : ['战斗结束'],
+        lines: summaryLines.length > 0 ? summaryLines : [tr('战斗结束')],
         resolve: () => {
           clearBattleTimers();
           activeBattleSessionId++;

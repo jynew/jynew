@@ -1,4 +1,5 @@
 import pkg from '../../../package.json';
+import { t } from '../i18n';
 import { JYX3_GITHUB_REPO_URL, JYX3_GITHUB_TREE_URL } from '../mod/modAgentsDocs';
 
 /**
@@ -21,6 +22,17 @@ export const APP_META = {
   licenseUrl: `${JYX3_GITHUB_REPO_URL}/blob/main/LICENSE`,
   communityLicenseUrl: `${JYX3_GITHUB_REPO_URL}/blob/main/COMMUNITY_LICENSE_FOR_JYX2/README.md`,
 } as const;
+
+export function getLocalizedAppMeta() {
+  return {
+    ...APP_META,
+    productName: t(APP_META.productName),
+    studioName: t(APP_META.studioName),
+    copyrightOwner: t(APP_META.copyrightOwner),
+    copyrightNotice: t(APP_META.copyrightNotice),
+    communitySlogan: t(APP_META.communitySlogan),
+  };
+}
 
 export interface AppReleaseInfo {
   version: string;

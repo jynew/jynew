@@ -35,6 +35,8 @@ import {
   type ShopConfigExtension,
 } from '../../core/extensions/coreHookTypes';
 import { buildItemMap, expNeededForLevel, getEffectiveStats } from '../../core/rpg/roleLogic';
+import { t as tr, tMod } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
 
 type Item = ModPackage['items'][number];
 export const SelectRolePickerModal: React.FC<{
@@ -44,6 +46,7 @@ export const SelectRolePickerModal: React.FC<{
   onConfirm: (roleIndex: number) => void;
   onCancel: () => void;
 }> = ({ title, item, isDefaultSelect = true, onConfirm, onCancel }) => {
+  useLocale();
   const { runtime, activeMod, modExtensionRuntime } = useGameStore();
   const [selectedIdx, setSelectedIdx] = useState<number | null>(() =>
     isDefaultSelect && (runtime?.party.length ?? 0) > 0 ? 0 : null
@@ -54,7 +57,7 @@ export const SelectRolePickerModal: React.FC<{
   return (
     <div className="ink-shade" data-game-scope="picker" data-layer="78">
       <section className="ink-dialog ink-paper select-role">
-        <h2>{title}</h2>
+        <h2>{tMod(title)}</h2>
         <div className="picker-grid ink-scroll" data-scroll="">
           {runtime.party.map((member, i) => {
             const eff = getEffectiveStats(member, itemsById, modExtensionRuntime);
@@ -79,26 +82,26 @@ export const SelectRolePickerModal: React.FC<{
                   else setSelectedIdx(i);
                 }}
               >
-                <Portrait id={member.portraitId} name={member.name} />
+                <Portrait id={member.portraitId} name={tMod(member.name)} />
                 <div>
                   <b>
-                    {member.name}　<small>{member.level} 级</small>
+                    {tMod(member.name)}　<small>{member.level} {tr('级')}</small>
                   </b>
                   <Vitals role={{ ...member, maxHp: eff.maxHp, maxMp: eff.maxMp }} />
                   {(member.hurt > 0 || member.poison > 0) && (
                     <small>
-                      内伤 {member.hurt}　中毒 {member.poison}
+                      {tr('内伤')} {member.hurt}　{tr('中毒')} {member.poison}
                     </small>
                   )}
                   {status && (
                     <p>
                       {equipped
-                        ? '已持有 · 可卸下'
+                        ? tr('已持有 · 可卸下')
                         : status.ok
                           ? status.needsCastration
-                            ? '需自宫'
-                            : '条件满足'
-                          : status.reason || '条件不足'}
+                            ? tr('需自宫')
+                            : tr('条件满足')
+                          : tMod(status.reason) || tr('条件不足')}
                     </p>
                   )}
                 </div>
@@ -108,7 +111,7 @@ export const SelectRolePickerModal: React.FC<{
         </div>
         <footer className="ink-actions">
           <button className="ink-btn" data-command="back" onClick={onCancel}>
-            取消
+            {tr('取消')}
           </button>
           <button
             data-command="start"
@@ -116,7 +119,7 @@ export const SelectRolePickerModal: React.FC<{
             className="ink-primary"
             onClick={() => selectedIdx !== null && onConfirm(selectedIdx)}
           >
-            确认
+            {tr('确认')}
             <KeyHint keyName="Enter" action="accept" />
           </button>
         </footer>
@@ -126,6 +129,7 @@ export const SelectRolePickerModal: React.FC<{
 };
 
 export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  useLocale();
   const {
     runtime,
     activeMod,
@@ -184,29 +188,29 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 
   const required = expNeededForLevel(role.level, role, modExtensionRuntime);
   const attrs = [
-    ['攻击', eff.attack],
-    ['防御', eff.defence],
-    ['轻功', eff.qinggong],
-    ['资质', role.iq],
-    ['拳掌', role.quanzhang],
-    ['御剑', role.yujian],
-    ['耍刀', role.shuadao],
-    ['特殊', role.qimen],
-    ['暗器', role.anqi],
-    ['医疗', role.heal],
-    ['用毒', role.usePoison],
-    ['解毒', role.dePoison],
-    ['抗毒', role.antiPoison],
-    ['中毒', role.poison],
-    ['品德', role.pinde],
-    ['声望', role.shengwang],
-    ['武学', role.wuxuechangshi],
-    ['互搏', role.zuoyouhubo ? '是' : '否'],
+    [tr('攻击'), eff.attack],
+    [tr('防御'), eff.defence],
+    [tr('轻功'), eff.qinggong],
+    [tr('资质'), role.iq],
+    [tr('拳掌'), role.quanzhang],
+    [tr('御剑'), role.yujian],
+    [tr('耍刀'), role.shuadao],
+    [tr('特殊'), role.qimen],
+    [tr('暗器'), role.anqi],
+    [tr('医疗'), role.heal],
+    [tr('用毒'), role.usePoison],
+    [tr('解毒'), role.dePoison],
+    [tr('抗毒'), role.antiPoison],
+    [tr('中毒'), role.poison],
+    [tr('品德'), role.pinde],
+    [tr('声望'), role.shengwang],
+    [tr('武学'), role.wuxuechangshi],
+    [tr('互搏'), role.zuoyouhubo ? tr('是') : tr('否')],
   ];
   return (
     <Sheet
       id="team"
-      title="侠客"
+      title={tr('侠客')}
       className="ink-team"
       onBack={onClose}
       keys="c"
@@ -215,7 +219,7 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
       <div className="team-layout">
         <div className="team-members">
           <h3>
-            同行 {partyLen} 人{' '}
+            {tr('同行')} {partyLen} {tr('人')}{' '}
             <span>
               <KeyHint keyName="Q" action="prev" /> <KeyHint keyName="E" action="next" />
             </span>
@@ -234,11 +238,11 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     if (document.documentElement.dataset.nav === 'keys' && i !== selectedIdx) select(i);
                   }}
                 >
-                  <Portrait id={member.portraitId} name={member.name} />
+                  <Portrait id={member.portraitId} name={tMod(member.name)} />
                   <div>
                     <div className="ink-row">
-                      <b>{member.name}</b>
-                      <small>{member.level} 级</small>
+                      <b>{tMod(member.name)}</b>
+                      <small>{member.level} {tr('级')}</small>
                     </div>
                     <div className="team-bars">
                       <Meter value={member.hp} total={max.maxHp} />
@@ -253,25 +257,25 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
         </div>
         <div className="team-gear">
           <div className="team-face" key={role.characterId}>
-            <Portrait large id={role.portraitId} name={role.name} />
+            <Portrait large id={role.portraitId} name={tMod(role.name)} />
             <div className="ink-sign">
-              <span className="ink-seal">{selectedIdx === 0 ? '主角' : '同伴'}</span>
-              {role.name}
+              <span className="ink-seal">{selectedIdx === 0 ? tr('主角') : tr('同伴')}</span>
+              {tMod(role.name)}
             </div>
           </div>
           <div className="team-slots ink-scroll">
             {(
               [
-                ['weapon', Sword, '武器', weapon],
-                ['armor', Shield, '防具', armor],
-                ['manual', BookOpen, '修炼', manual],
+                ['weapon', Sword, tr('武器'), weapon],
+                ['armor', Shield, tr('防具'), armor],
+                ['manual', BookOpen, tr('修炼'), manual],
               ] as const
             ).map(([kind, Icon, label, item]) => (
-              <button key={kind} aria-label={'选择' + label} onClick={() => setEquipPickKind(kind)}>
+              <button key={kind} aria-label={tr('选择') + label} onClick={() => setEquipPickKind(kind)}>
                 <Icon size={20} />
                 <span>{label}</span>
                 <strong>
-                  {item?.name || '未选择'}
+                  {item?.name ? tMod(item.name) : tr('未选择')}
                   {kind === 'manual' && manual && (
                     <small>
                       {' '}
@@ -288,20 +292,20 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           <div className="ink-scroll" data-scroll="detail" key={role.characterId}>
             <div className="ink-row">
               <h3>
-                {role.name} · {role.level} 级
+                {tMod(role.name)} · {role.level} {tr('级')}
               </h3>
               <span className="team-mp">
-                {role.mpType === 'yin' ? '阴性' : role.mpType === 'yang' ? '阳性' : '调和'}内力
+                {role.mpType === 'yin' ? tr('阴性') : role.mpType === 'yang' ? tr('阳性') : tr('调和')}{tr('内力')}
               </span>
             </div>
             <div className="team-exp">
-              经验
+              {tr('经验')}
               <Meter kind="exp" value={role.exp} total={required} />
               {role.exp} / {required}
             </div>
             <Vitals role={{ ...role, maxHp: eff.maxHp, maxMp: eff.maxMp }} />
-            {role.hurt > 0 && <p className="ink-warning">内伤 {role.hurt}</p>}
-            <h3>人物属性</h3>
+            {role.hurt > 0 && <p className="ink-warning">{tr('内伤')} {role.hurt}</p>}
+            <h3>{tr('人物属性')}</h3>
             <div className="team-attrs">
               {attrs.map(([key, value]) => (
                 <div key={key}>
@@ -310,11 +314,11 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               ))}
             </div>
             {extraLines.map((line, i) => (
-              <p key={i}>{renderRichWuxiaText(String(line))}</p>
+              <p key={i}>{renderRichWuxiaText(tMod(String(line)))}</p>
             ))}
             <div className="ink-tabs">
               <button aria-pressed={!activeExtraTab} onClick={() => setActiveExtraTabId(null)}>
-                已习武功 {role.skills.length}
+                {tr('已习武功')} {role.skills.length}
                 {rolePanelExtra?.maxSkillCount ? '/' + rolePanelExtra.maxSkillCount : ''}
               </button>
               {extraTabs.map((t) => (
@@ -323,13 +327,13 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                   onClick={() => setActiveExtraTabId(t.id)}
                   aria-pressed={activeExtraTab?.id === t.id}
                 >
-                  {t.title}
+                  {tMod(t.title)}
                 </button>
               ))}
             </div>
             {activeExtraTab ? (
               toLuaArray<string>(activeExtraTab.lines).map((ln, i) => (
-                <p key={i}>{renderRichWuxiaText(String(ln))}</p>
+                <p key={i}>{renderRichWuxiaText(tMod(String(ln)))}</p>
               ))
             ) : (
               <div className="learned-arts">
@@ -340,10 +344,10 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     <div key={sk.skillId}>
                       <SkillArt name={def.name} category={def.category} />
                       <span>
-                        {def.name}
-                        <small>{rolePanelExtra?.skillNotes?.[sk.skillId]}</small>
+                        {tMod(def.name)}
+                        <small>{tMod(rolePanelExtra?.skillNotes?.[sk.skillId])}</small>
                       </span>
-                      <small>{sk.level} 级</small>
+                      <small>{sk.level} {tr('级')}</small>
                     </div>
                   );
                 })}
@@ -356,7 +360,7 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 disabled={act.disabled}
                 onClick={() => void invokeCustomLuaApi(act.actionApi, [role.characterId])}
               >
-                {act.label}
+                {tMod(act.label)}
               </button>
             ))}
           </div>
@@ -365,30 +369,30 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               className="ink-danger"
               onClick={() => {
                 if (selectedIdx === 0 || role.characterId === activeMod.protagonistId)
-                  pushToast('主角不能离开队伍', 'warn');
+                  pushToast(tr('主角不能离开队伍'), 'warn');
                 else setConfirmLeaveIdx(selectedIdx);
               }}
             >
               <UserMinus size={16} />
-              离队
+              {tr('离队')}
             </button>
             <button
               className="ink-btn"
               disabled={!canHeal}
-              title="医疗至少 20，体力至少 50"
+              title={tr('医疗至少 20，体力至少 50')}
               onClick={() => setRolePickerMode('heal')}
             >
               <HeartPulse size={16} />
-              医疗
+              {tr('医疗')}
             </button>
             <button
               className="ink-btn"
               disabled={!canDepoison}
-              title="解毒至少 20，体力至少 10"
+              title={tr('解毒至少 20，体力至少 10')}
               onClick={() => setRolePickerMode('depoison')}
             >
               <Leaf size={16} />
-              解毒
+              {tr('解毒')}
             </button>
           </footer>
         </div>
@@ -396,7 +400,7 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 
       {rolePickerMode !== 'none' && (
         <SelectRolePickerModal
-          title={rolePickerMode === 'heal' ? '选择需要医疗的人' : '选择需要解毒的人'}
+          title={rolePickerMode === 'heal' ? tr('选择需要医疗的人') : tr('选择需要解毒的人')}
           isDefaultSelect={false}
           onConfirm={(targetIdx) => {
             if (rolePickerMode === 'heal') {
@@ -428,9 +432,9 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 
       {confirmLeaveIdx !== null && (
         <Confirm
-          title="离开队伍？"
+          title={tr('离开队伍？')}
           risk
-          yes="确认离队"
+          yes={tr('确认离队')}
           cancel={() => setConfirmLeaveIdx(null)}
           confirm={() => {
             setConfirmLeaveIdx(null);
@@ -439,7 +443,7 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             void leavePartyMember(confirmLeaveIdx);
           }}
         >
-          确定让{runtime.party[confirmLeaveIdx]?.name}离开队伍？
+          {tr('确定让')}{tMod(runtime.party[confirmLeaveIdx]?.name)}{tr('离开队伍？')}
         </Confirm>
       )}
     </Sheet>
@@ -481,6 +485,7 @@ export const BagModal: React.FC<{
   equipSelect?: BagEquipSelectProps;
   battleItemSelect?: BagBattleItemSelectProps;
 }> = ({ onClose, onSelectForEvent, equipSelect, battleItemSelect }) => {
+  useLocale();
   const { runtime, activeMod, modExtensionRuntime, pushToast, useOrEquipInventoryItem } = useGameStore();
   const [tab, setTab] = useState<BagTab>('all');
   const [selectedItemId, setSelectedItemId] = useState<string | null>(
@@ -490,19 +495,19 @@ export const BagModal: React.FC<{
 
   const visibleTabs: Array<readonly [BagTab, string]> = battleItemSelect
     ? [
-        ['all', '全部'],
-        ['consumable', '消耗品'],
-        ['hidden', '暗器'],
+        ['all', tr('全部')],
+        ['consumable', tr('消耗品')],
+        ['hidden', tr('暗器')],
       ]
     : equipSelect
       ? []
       : [
-          ['all', '全部'],
-          ['quest', '道具'],
-          ['consumable', '消耗品'],
-          ['equip', '装备'],
-          ['manual', '经书'],
-          ['hidden', '暗器'],
+          ['all', tr('全部')],
+          ['quest', tr('道具')],
+          ['consumable', tr('消耗品')],
+          ['equip', tr('装备')],
+          ['manual', tr('经书')],
+          ['hidden', tr('暗器')],
         ];
 
   useEffect(() => {
@@ -555,13 +560,13 @@ export const BagModal: React.FC<{
       ? String(
           modExtensionRuntime.invokeHookSync(
             'ui.getItemDescription',
-            { item: activeItem, defaultText: activeItem.description || '江湖器物' },
-            () => activeItem.description || '江湖器物'
+            { item: activeItem, defaultText: activeItem.description || tr('江湖器物') },
+            () => activeItem.description || tr('江湖器物')
           ) ||
             activeItem.description ||
-            '江湖器物'
+            tr('江湖器物')
         )
-      : activeItem.description || '江湖器物'
+      : activeItem.description || tr('江湖器物')
     : '';
   const getItemColor = (item: (typeof activeMod.items)[number]): string | undefined => {
     if (!modExtensionRuntime?.hasHook('ui.getItemNameColor')) return undefined;
@@ -573,9 +578,12 @@ export const BagModal: React.FC<{
   );
   const activeOwnerId = activeItem ? runtime.itemOwners[activeItem.id] : undefined;
   const activeOwnerName = activeOwnerId
-    ? (runtime.party.find((p) => p.characterId === activeOwnerId)?.name ??
-      activeMod.characters.find((c) => c.id === activeOwnerId)?.name ??
-      `角色${activeOwnerId}`)
+    ? (() => {
+        const rawOwnerName =
+          runtime.party.find((p) => p.characterId === activeOwnerId)?.name ??
+          activeMod.characters.find((c) => c.id === activeOwnerId)?.name;
+        return rawOwnerName ? tMod(rawOwnerName) : tr('角色{activeOwnerId}', { activeOwnerId });
+      })()
     : null;
 
   const handleUseSelected = () => {
@@ -599,7 +607,7 @@ export const BagModal: React.FC<{
     }
     // 1:1 MainUIPanel.OnUseItem: quest & anqi cannot be used directly in bag
     if (activeItem.type === 'quest' || activeItem.type === 'hidden_weapon') {
-      pushToast('此道具不能在此使用', 'warn');
+      pushToast(tr('此道具不能在此使用'), 'warn');
       return;
     }
     setPickingItemForRole(activeItem.id);
@@ -608,29 +616,29 @@ export const BagModal: React.FC<{
   const pickingItemDef = pickingItemForRole ? itemsById.get(pickingItemForRole) : undefined;
 
   const heading = equipSelect
-    ? '选择' + { manual: '修炼', weapon: '武器', armor: '防具' }[equipSelect.kind]
+    ? tr('选择') + { manual: tr('修炼'), weapon: tr('武器'), armor: tr('防具') }[equipSelect.kind]
     : battleItemSelect
-      ? '战斗物品'
+      ? tr('战斗物品')
       : onSelectForEvent
-        ? '选择剧情物品'
-        : '背包';
+        ? tr('选择剧情物品')
+        : tr('背包');
   const label = isUnequipSelected
-    ? '卸下'
+    ? tr('卸下')
     : onSelectForEvent
-      ? '交付'
+      ? tr('交付')
       : battleItemSelect && activeItem?.type === 'hidden_weapon'
-        ? '选择目标'
+        ? tr('选择目标')
         : equipSelect?.kind === 'manual'
-          ? '修炼'
+          ? tr('修炼')
           : equipSelect
-            ? '装备'
-            : '使用';
+            ? tr('装备')
+            : tr('使用');
   return (
     <Sheet
       id="bag"
       title={heading}
       onBack={onClose}
-      seal="行囊"
+      seal={tr('行囊')}
       className="ink-bag"
       keys="b"
       layer={45}
@@ -656,12 +664,12 @@ export const BagModal: React.FC<{
           )}
           {equipRole && (
             <div className="ink-row">
-              <h3>{equipRole.name}</h3>
-              <span>选择已装备的物品可卸下</span>
+              <h3>{tMod(equipRole.name)}</h3>
+              <span>{tr('选择已装备的物品可卸下')}</span>
             </div>
           )}
           <div className="item-grid ink-scroll" key={tab} data-scroll="">
-            {!filtered.length && <p>此处空空</p>}
+            {!filtered.length && <p>{tr('此处空空')}</p>}
             {filtered.map((entry) => {
               const item = itemsById.get(entry.itemId)!;
               const selected = activeItem?.id === item.id;
@@ -678,10 +686,10 @@ export const BagModal: React.FC<{
                     else setSelectedItemId(item.id);
                   }}
                 >
-                  {runtime.itemOwners[item.id] && <span className="ink-seal">持有</span>}
+                  {runtime.itemOwners[item.id] && <span className="ink-seal">{tr('持有')}</span>}
                   <small>×{entry.count}</small>
                   <ItemArt item={item} />
-                  <span style={{ color: getItemColor(item) }}>{item.name}</span>
+                  <span style={{ color: getItemColor(item) }}>{tMod(item.name)}</span>
                 </button>
               );
             })}
@@ -694,10 +702,10 @@ export const BagModal: React.FC<{
                 <ItemArt item={activeItem} />
               </div>
               <h3 style={{ color: getItemColor(activeItem) }}>
-                {activeItem.name} <small>×{activeEntry?.count}</small>
+                {tMod(activeItem.name)} <small>×{activeEntry?.count}</small>
               </h3>
-              {activeOwnerName && <p className="ink-warning">持有人　{activeOwnerName}</p>}
-              <p>{renderRichWuxiaText(activeItemDesc)}</p>
+              {activeOwnerName && <p className="ink-warning">{tr('持有人')}　{activeOwnerName}</p>}
+              <p>{renderRichWuxiaText(tMod(activeItemDesc))}</p>
               <ItemEffects item={activeItem} />
             </div>
             <button className="ink-primary" data-command="start" onClick={handleUseSelected}>
@@ -709,7 +717,7 @@ export const BagModal: React.FC<{
       </div>
       {pickingItemForRole && (
         <SelectRolePickerModal
-          title={`选择使用【${pickingItemDef?.name ?? '物品'}】的角色`}
+          title={tr('选择使用【{val}】的角色', { val: pickingItemDef?.name ? tMod(pickingItemDef.name) : tr('物品') })}
           item={pickingItemDef}
           isDefaultSelect
           onConfirm={(pickedIdx) => {
@@ -725,30 +733,31 @@ export const BagModal: React.FC<{
 };
 
 function ItemEffects({ item }: { item: Item }) {
+  useLocale();
   const mod = useGameStore((s) => s.activeMod);
   const stats = [
-    ['生命', item.hpRestore],
-    ['内力', item.mpRestore],
-    ['体力', item.tiliRestore],
-    ['内伤', -item.hurtRestore],
-    ['中毒', -item.poisonRestore],
-    ['生命上限', item.maxHp],
-    ['内力上限', item.maxMp],
-    ['攻击', item.attack],
-    ['防御', item.defence],
-    ['轻功', item.qinggong],
-    ['攻击带毒', item.poisonAttack],
-    ['医疗', item.healGain],
-    ['用毒', item.usePoisonGain],
-    ['解毒', item.dePoisonGain],
-    ['抗毒', item.antiPoisonGain],
-    ['拳掌', item.quanzhangGain],
-    ['御剑', item.yujianGain],
-    ['耍刀', item.shuadaoGain],
-    ['特殊', item.qimenGain],
-    ['暗器', item.anqiGain],
-    ['武学', item.wuxueGain],
-    ['品德', item.pindeGain],
+    [tr('生命'), item.hpRestore],
+    [tr('内力'), item.mpRestore],
+    [tr('体力'), item.tiliRestore],
+    [tr('内伤'), -item.hurtRestore],
+    [tr('中毒'), -item.poisonRestore],
+    [tr('生命上限'), item.maxHp],
+    [tr('内力上限'), item.maxMp],
+    [tr('攻击'), item.attack],
+    [tr('防御'), item.defence],
+    [tr('轻功'), item.qinggong],
+    [tr('攻击带毒'), item.poisonAttack],
+    [tr('医疗'), item.healGain],
+    [tr('用毒'), item.usePoisonGain],
+    [tr('解毒'), item.dePoisonGain],
+    [tr('抗毒'), item.antiPoisonGain],
+    [tr('拳掌'), item.quanzhangGain],
+    [tr('御剑'), item.yujianGain],
+    [tr('耍刀'), item.shuadaoGain],
+    [tr('特殊'), item.qimenGain],
+    [tr('暗器'), item.anqiGain],
+    [tr('武学'), item.wuxueGain],
+    [tr('品德'), item.pindeGain],
   ] as const;
   return (
     <div className="item-effects">
@@ -764,26 +773,29 @@ function ItemEffects({ item }: { item: Item }) {
           </span>
         ))}
       {item.teachesSkillId && (
-        <span>习得 {mod.skills.find((s) => s.id === item.teachesSkillId)?.name}</span>
+        <span>{tr('习得')} {tMod(mod.skills.find((s) => s.id === item.teachesSkillId)?.name)}</span>
       )}
       {item.type === 'manual' && item.needMpType !== 'harmony' && (
-        <span>需{item.needMpType === 'yin' ? '阴' : '阳'}性内力</span>
+        <span>{tr('需')}{item.needMpType === 'yin' ? tr('阴') : tr('阳')}{tr('性内力')}</span>
       )}
-      {item.needCastration && <span className="ink-warning">需自宫方可习练</span>}
+      {item.needCastration && <span className="ink-warning">{tr('需自宫方可习练')}</span>}
       {Object.entries(item.conditions ?? {}).map(([key, n]) => (
         <span key={key}>
-          需 {COND_STAT_LABELS[key] ?? key} {n >= 0 ? '≥ ' + n : '≤ ' + -n}
+          {tr('需')} {COND_STAT_LABELS[key] ? tr(COND_STAT_LABELS[key]) : key} {n >= 0 ? '≥ ' + n : '≤ ' + -n}
         </span>
       ))}
       {!!item.makeItems?.length && (
         <span>
-          可炼制{' '}
+          {tr('可炼制')}{' '}
           {item.makeItems
             .map(
-              (mk) => (mod.items.find((it) => it.id === mk.itemId)?.name ?? mk.itemId) + '×' + mk.count
+              (mk) => {
+                const mkName = mod.items.find((it) => it.id === mk.itemId)?.name;
+                return (mkName ? tMod(mkName) : mk.itemId) + '×' + mk.count;
+              }
             )
             .join('、')}
-          {item.expForMakeItem ? '（需经验 ' + item.expForMakeItem + '）' : ''}
+          {item.expForMakeItem ? tr('（需经验 ') + item.expForMakeItem + '）' : ''}
         </span>
       )}
     </div>
@@ -791,6 +803,7 @@ function ItemEffects({ item }: { item: Item }) {
 }
 
 export const ShopModal: React.FC = () => {
+  useLocale();
   const {
     activeShopId,
     activeMod,
@@ -828,10 +841,10 @@ export const ShopModal: React.FC = () => {
           stock: typeof e.stock === 'number' ? e.stock : -1,
         }))
       : shop.items;
-  const currencyLabel = shopExt?.currencyLabel || '银两';
+  const currencyLabel = tMod(shopExt?.currencyLabel) || tr('银两');
   const currencyAmount =
     typeof shopExt?.currencyAmount === 'number' ? shopExt.currencyAmount : runtime.silver;
-  const shopTitle = shopExt?.title || shop.name;
+  const shopTitle = tMod(shopExt?.title) || tMod(shop.name);
 
   const selectedEntry = effectiveShopItems.find((i) => i.itemId === selectedId) ?? effectiveShopItems[0];
   const selectedItem = selectedEntry ? itemsById.get(selectedEntry.itemId) : undefined;
@@ -869,15 +882,15 @@ export const ShopModal: React.FC = () => {
       onBack={closeShop}
       className="ink-shop"
       layer={48}
-      seal="市集"
+      seal={tr('市集')}
       tools={<Purse amount={currencyAmount} label={currencyLabel} />}
     >
       <div className="inventory-layout">
         <section className="item-collection">
           <div className="shop-columns">
-            <span>在售物品</span>
-            <span>库存</span>
-            <span>单价</span>
+            <span>{tr('在售物品')}</span>
+            <span>{tr('库存')}</span>
+            <span>{tr('单价')}</span>
           </div>
           <div className="ink-scroll shop-list" data-scroll="">
             {effectiveShopItems.map((entry) => {
@@ -901,14 +914,14 @@ export const ShopModal: React.FC = () => {
                 >
                   <span>
                     <ItemArt item={item} />
-                    {item.name}
+                    {tMod(item.name)}
                   </span>
-                  <span>{Number.isFinite(remain) ? remain : '不限'}</span>
+                  <span>{Number.isFinite(remain) ? remain : tr('不限')}</span>
                   <span>{entry.price.toLocaleString()}</span>
                 </button>
               );
             })}
-            {!effectiveShopItems.length && <p>暂无货物</p>}
+            {!effectiveShopItems.length && <p>{tr('暂无货物')}</p>}
           </div>
         </section>
         {selectedItem && (
@@ -917,15 +930,15 @@ export const ShopModal: React.FC = () => {
               <div className="item-hero">
                 <ItemArt item={selectedItem} />
               </div>
-              <h3>{selectedItem.name}</h3>
-              <p>{renderRichWuxiaText(selectedItem.description || '')}</p>
+              <h3>{tMod(selectedItem.name)}</h3>
+              <p>{renderRichWuxiaText(tMod(selectedItem.description || ''))}</p>
               <ItemEffects item={selectedItem} />
             </div>
             <div className="shop-total">
               <div className="ink-row">
-                <span>数量</span>
+                <span>{tr('数量')}</span>
                 <button
-                  aria-label="减少数量"
+                  aria-label={tr('减少数量')}
                   disabled={qty <= 1 || selectedRemaining <= 0}
                   className="ink-btn"
                   data-command="prev left"
@@ -935,7 +948,7 @@ export const ShopModal: React.FC = () => {
                 </button>
                 <b>{qty}</b>
                 <button
-                  aria-label="增加数量"
+                  aria-label={tr('增加数量')}
                   disabled={qty >= max || selectedRemaining <= 0}
                   className="ink-btn"
                   data-command="next right"
@@ -945,7 +958,7 @@ export const ShopModal: React.FC = () => {
                 </button>
               </div>
               <div className="ink-row">
-                <span>合计</span>
+                <span>{tr('合计')}</span>
                 <Purse amount={totalCost} label={currencyLabel} />
               </div>
             </div>
@@ -955,7 +968,7 @@ export const ShopModal: React.FC = () => {
               disabled={!canAfford}
               data-command="start"
             >
-              {selectedRemaining <= 0 ? '售罄' : canAfford ? '购买' : currencyLabel + '不足'}
+              {selectedRemaining <= 0 ? tr('售罄') : canAfford ? tr('购买') : currencyLabel + tr('不足')}
               <KeyHint keyName="Enter" action="accept" />
             </button>
           </aside>

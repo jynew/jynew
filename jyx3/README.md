@@ -1,74 +1,80 @@
-# JYX3 · 新一代 Web / Three.js 完整复刻版《金庸群侠传 3D 重制版》
+**English** · [简体中文](./README.zh-CN.md) · [繁體中文](./README.zh-TW.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md)
 
-**JYX3** 是 `jynew` 项目的**唯一活跃工作空间**与下一代 Web-First 3D 武侠战棋 RPG 引擎 / 所见即所得 MOD 工坊，在浏览器与 Rust 轻端（Tauri v2）中 **1:1 复刻已封存的 `jyx2`（金庸群侠传 3D 重制版 & 渡城残魂传 & 无限肉鸽武侠）** 的全部体验，同时面向人类开发者与 AI Agent 深度优化。
+# JYX3 · Next-Generation Web / Three.js 3D Wuxia RPG Engine & Xiaqi STUDIO
 
-## 核心特性
+**JYX3** is the **sole active workspace** of `jynew` — a Web-first 3D Wuxia Tactical RPG engine and WYSIWYG MOD workbench built with **Three.js + React 19 + TypeScript 5 + Tauri v2 (Rust)**. It delivers a 1:1 recreation of the archived `jyx2` experience (*Heroes of Jin Yong 3D Remake*, *Echoes of Ducheng*, and *Endless Wuxia Roguelike DEMO*) in browsers and lightweight native clients, engineered for both human developers and AI agents.
 
-- **1:1 复刻 `jyx2` 全部 3D 实景、角色动画、武器挂点、武学特效与剧情内容**
-  - **离线实景与资源提取管线**：从只读归档 [`../jyx2/`](../docs/JYX2_ARCHIVE.md) 离线提取 `146+` 个 Unity 3D 场景与 NavMesh（`export:jyx2-3d`）、`98` 套粒子/网格 3D 武学特效（`export:vfx`）、角色武器挂点与 FBX 模型（`export:weapons`）以及立绘、道具图标、分 MOD 独立 MP3 音库、UI 与原版脚本（`import:jyx2`）。
-  - **模块化 Three.js 3D 引擎（`src/engine/`）**：由 [`WuxiaEngine.ts`](src/engine/WuxiaEngine.ts) 编排，覆盖 [`NativeMaterialSystem.ts`](src/engine/pipeline/NativeMaterialSystem.ts)（15 种 JYX2 着色模式）、[`NativeTerrainSystem.ts`](src/engine/pipeline/NativeTerrainSystem.ts)（8 层 GPU 地形 Splatting 与可雕刻地形）、[`WeaponMountManager.ts`](src/engine/character/WeaponMountManager.ts)、[`Jyx2VfxPlayer.ts`](src/engine/battle/Jyx2VfxPlayer.ts) 与自适应 DRS 渲染。
-  - **内置 Lua 5.4 WASM 虚拟机（`wasmoon`）**：通过协程 `:await()` 桥接直接运行原版 1,020+ 段 `ka*.lua` 与 249 段 `SAMPLE/*.lua` 剧情脚本，同时支持 21 种节点的可视化 `EventGraph` 剧情图。
-- **MOD 应用商城 & 停靠式所见即所得（WYSIWYG）MOD 工坊**
-  - 支持内置数据源、远程 HTTP(S) `catalog.json` 订阅、在线只读 MOD 一键克隆为本地多文件工作区（`local-mods/`）、可自由停靠分屏的 10 标签 IDE（3D 场景/地形雕刻/可行走区绘制/战场格网/资产中心/Monaco Lua 编辑器/角色武学道具战斗商店全数据编辑）、全模块 Undo/Redo 与一键 **▶ 实时试玩**。
-- **AI 原生架构 + 渐进式文档 + 多端轻端（Tauri v2）**
-  - 纯核心逻辑（`src/core/`）与渲染彻底解耦，提供 Zod 强类型校验、自动导出 [`schemas/mod.schema.json`](schemas/mod.schema.json)、35 组 Vitest 单元测试与本地 MOD 自动生成独立 `AGENTS.md` + `ai/ai-context.json`。
-  - 支持按需裁剪内置 MOD、Plan-A Web 资产压缩（`optimize:dist`），并可通过 `src-tauri/` 打包 Windows / macOS / Linux / Android / iOS 原生轻端。
+## Core Highlights
 
-## 快速开始
+- **1:1 Recreation of `jyx2` 3D Scenes, Animations, Weapon Mounts, Martial VFX & Storylines**
+  - **Offline Extraction Pipeline**: Reads strictly from archived read-only [`../jyx2/`](../docs/JYX2_ARCHIVE.md) to extract `146+` Unity 3D scenes & NavMeshes (`export:jyx2-3d`), `98` particle/mesh 3D martial VFX (`export:vfx`), character weapon mounts & FBX models (`export:weapons`), plus portraits, item icons, per-MOD MP3 soundtracks, UI, and scripts (`import:jyx2`).
+  - **Modular Three.js 3D Engine (`src/engine/`)**: Orchestrated by [`WuxiaEngine.ts`](src/engine/WuxiaEngine.ts), featuring [`NativeMaterialSystem.ts`](src/engine/pipeline/NativeMaterialSystem.ts) (15 JYX2 shader modes), [`NativeTerrainSystem.ts`](src/engine/pipeline/NativeTerrainSystem.ts) (8-layer GPU terrain splatting & sculpting), [`WeaponMountManager.ts`](src/engine/character/WeaponMountManager.ts), [`Jyx2VfxPlayer.ts`](src/engine/battle/Jyx2VfxPlayer.ts), and adaptive DRS rendering.
+  - **TypeScript 5 Layered MOD SDK + EventGraph**: Clean `defineMod` TypeScript SDK with 50 strongly-typed hooks, declarative custom UI panels, `sdk.i18n`, plus 21-node visual `EventGraph` and offline JYX2 Lua migration.
+- **Full Multi-Language (i18n) Architecture**
+  - Zero-dependency headless core i18n engine (`src/core/i18n/`) covering **Simplified Chinese (`zh-CN`), Traditional Chinese (`zh-TW`), English (`en`), Japanese (`ja`), and Korean (`ko`)**.
+  - Automatic OS / browser / Tauri native locale detection on startup, per-locale code splitting, instant live switching without reload, and optional per-MOD `locales/` directories + `sdk.i18n`.
+- **MOD Store Hub & Dockable WYSIWYG Workbench (Xiaqi STUDIO)**
+  - Supports built-in sources, remote HTTP(S) `catalog.json` feeds, PC Steam Workshop integration, one-click cloning of read-only MODs into multi-file local workspaces (`local-mods/`), a dockable multi-panel IDE (3D scene / terrain sculpting / walkable brush / battlefield grid / asset center / Monaco TS5 IDE / AG Grid Config Hub), full Undo/Redo, and one-click **▶ Playtest**.
+- **AI-Native Architecture & Lightweight Cross-Platform Builds (Tauri v2)**
+  - Pure headless core (`src/core/`) with zero rendering/DOM coupling, Zod validation, auto-exported [`schemas/mod.schema.json`](schemas/mod.schema.json), 64+ Vitest suites, and auto-generated per-MOD `AGENTS.md` + `ai/ai-context.json`.
+  - Supports selective built-in MOD bundling, Plan-A Web compression (`optimize:dist`), and native Windows / macOS / Linux / Android / iOS builds via `src-tauri/`.
+
+## Quick Start
 
 ```bash
 cd jyx3
 pnpm install
-# 若首次拉取且需要完整内置 MOD 资产（从只读 ../jyx2 离线提取到 public/）：
-# pnpm run export:jyx2-3d    # 需要本机安装 Unity 2022.3（重新导出 3D 场景时使用）
-# pnpm run export:vfx        # 提取 3D 战斗特效
-# pnpm run export:weapons    # 提取武器挂点与模型
-pnpm run import:jyx2         # 同步立绘、分 MOD 音库、UI、Lua 脚本并生成 public/mods/*.json
-pnpm dev                     # 启动开发服务器，访问 http://localhost:1420
+# For a full built-in MOD asset sync from read-only ../jyx2/ into public/:
+# pnpm run export:jyx2-3d    # Requires local Unity 2022.3 (only when re-exporting 3D stages)
+# pnpm run export:vfx        # Extract 3D battle VFX
+# pnpm run export:weapons    # Extract weapon mounts & models
+pnpm run import:jyx2         # Sync portraits, per-MOD audio, UI & generate public/mods/*.json
+pnpm dev                     # Start dev server at http://localhost:1420
 ```
 
-## 常用构建与校验命令
+## Common Build & Verification Commands
 
 ```bash
-pnpm run typecheck                                # TypeScript 严格检查
-pnpm test                                         # 运行 35 组 Vitest 单元测试
-pnpm run validate:mod                             # 校验默认或指定 MOD / 本地工程目录
-pnpm run export:schema                            # 重新导出 schemas/mod.schema.json
-pnpm run build                                    # 默认打包（仅含 sample 渡城残魂传）
-pnpm run build:roguelike                          # 打包：sample + roguelike
-pnpm run build:all                                # 全量打包：sample + roguelike + jyx2
-pnpm run build:web -- --mods=sample,roguelike     # 自定义组合（支持 --interactive）
-pnpm run optimize:dist                            # Plan-A Web 打包压缩（Meshopt + WebP + FFmpeg）
+pnpm run typecheck                                # Strict TypeScript type-checking
+pnpm test                                         # Run all Vitest unit suites
+pnpm run validate:mod                             # Validate default or target MOD / project dir
+pnpm run export:schema                            # Re-export schemas/mod.schema.json
+pnpm run generate:sdk-dts                         # Regenerate src/sdk/generatedSdkDts.ts
+pnpm run build                                    # Default Web build (sample campaign)
+pnpm run build:roguelike                          # Web build: sample + roguelike
+pnpm run build:all                                # Full build: sample + roguelike + jyx2
+pnpm run build:web -- --mods=sample,roguelike     # Custom MOD selection (supports --interactive)
+pnpm run optimize:dist                            # Plan-A Web compression (Meshopt + WebP + FFmpeg)
 pnpm run generate:catalog -- --mods=jyx2,roguelike --base-url=https://cdn.example.com/jyx3/
 ```
 
-## 渐进式文档索引
+## Progressive Documentation Index
 
-- **Level 0（仓库总入口）**：[`../AGENTS.md`](../AGENTS.md)
-- **Level 1（JYX3 概览）**：[`AGENTS.md`](AGENTS.md) · [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
-- **Level 2（专题深入）**：
-  - [`docs/CORE_AND_EVENTS.md`](docs/CORE_AND_EVENTS.md) — 纯核心 RPG、战棋引擎、EventGraph、Lua 5.4、存档隔离与路由
-  - [`docs/ENGINE_3D.md`](docs/ENGINE_3D.md) — 模块化 Three.js 3D 引擎、材质、地形、角色武器、VFX 与编辑器控制器
-  - [`docs/EDITOR_AND_MOD_WORKFLOW.md`](docs/EDITOR_AND_MOD_WORKFLOW.md) — MOD 商城、停靠式 IDE 编辑器与本地 MOD 工作区
-  - [`docs/MOD_SCHEMA.md`](docs/MOD_SCHEMA.md) — `.jyx3mod.json` 与多文件工程目录 Schema 规范
-  - [`docs/ASSET_PIPELINE.md`](docs/ASSET_PIPELINE.md) — `jyx2/` 只读离线提取、资产组织、音库隔离与 Web 压缩管线
-  - [`docs/TESTING_AND_INVARIANTS.md`](docs/TESTING_AND_INVARIANTS.md) — 测试清单、无头浏览器验证静音规范与关键架构不变量
-  - [`docs/CROSS_PLATFORM.md`](docs/CROSS_PLATFORM.md) — Web / PC / Android / iOS（Tauri v2）打包与 Rust IPC
+- **Level 0 (Repository Entry)**: [`../AGENTS.md`](../AGENTS.md)
+- **Level 1 (JYX3 Overview)**: [`AGENTS.md`](AGENTS.md) · [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- **Level 2 (Deep Guides)**:
+  - [`docs/CORE_AND_EVENTS.md`](docs/CORE_AND_EVENTS.md) — Pure RPG core, tactical engine, EventGraph, save isolation & routing
+  - [`docs/ENGINE_3D.md`](docs/ENGINE_3D.md) — Modular Three.js 3D engine, shaders, terrain, weapons, VFX & editor gizmos
+  - [`docs/EDITOR_AND_MOD_WORKFLOW.md`](docs/EDITOR_AND_MOD_WORKFLOW.md) — MOD Store, dockable IDE & local MOD workspaces
+  - [`docs/MOD_SCHEMA.md`](docs/MOD_SCHEMA.md) — `.jyx3mod.json` & multi-file project schema reference
+  - [`docs/ASSET_PIPELINE.md`](docs/ASSET_PIPELINE.md) — Read-only `jyx2/` offline extraction, audio isolation & Web compression
+  - [`docs/TESTING_AND_INVARIANTS.md`](docs/TESTING_AND_INVARIANTS.md) — Test map, muted browser verification & critical invariants
+  - [`docs/CROSS_PLATFORM.md`](docs/CROSS_PLATFORM.md) — Web / PC / Android / iOS (Tauri v2) packaging & Rust IPC
 
-## 第三方开源组件与致谢
+## Open-Source Components & Acknowledgments
 
-本工程由 **`jynew开源`** 维护，构建与运行依赖于以下第三方开源组件（同步展示于编辑器 **「帮助 → 编辑器信息」** 与标题屏 **「版本信息」**，由 [`src/core/meta/openSourceCredits.ts`](src/core/meta/openSourceCredits.ts) 统一管理并受单元测试校验）：
+Maintained by **`jynew`**, JYX3 is built and powered by the following third-party open-source projects (also displayed in Studio **Help → About Studio** and Title Screen **Version Info**, centrally managed in [`src/core/meta/openSourceCredits.ts`](src/core/meta/openSourceCredits.ts) and verified by automated unit tests):
 
-| 分类 | 组件 | 协议 | 用途 |
+| Category | Component | License | Purpose |
 | :--- | :--- | :--- | :--- |
-| 运行时/引擎 | **[Three.js](https://threejs.org/)** (`three`) | MIT | 3D 场景渲染、着色器材质、骨骼动画、粒子特效与 Gizmo |
-| 运行时/UI | **[React](https://react.dev/)** (`react`, `react-dom`) | MIT | 游戏界面、MOD 商城与创作工坊 UI 框架 |
-| 编辑器表格 | **[AG Grid Community](https://www.ag-grid.com/)** (`ag-grid-community`, `ag-grid-react`) | MIT | 配置表开源可编辑电子表格系统（直编、列筛选、排序、虚拟滚动） |
-| 脚本 IDE | **[Monaco Editor](https://github.com/microsoft/monaco-editor)** (`monaco-editor`) | MIT | 内置 VS Code 同款 TypeScript 脚本编辑器与语言服务 |
-| 脚本运行时 | **[Sucrase](https://github.com/alangpierce/sucrase)** (`sucrase`) | MIT | 浏览器端 TypeScript MOD 脚本即时转译与执行 |
-| 状态管理 | **[Zustand](https://github.com/pmndrs/zustand)** (`zustand`) | MIT | 游戏、编辑器、停靠布局与 MOD 商城状态管理 |
-| 数据校验 | **[Zod](https://zod.dev/)** (`zod`) | MIT | MOD Schema 定义、跨表引用校验与 JSON Schema 导出 |
-| 图标库 | **[Lucide Icons](https://lucide.dev/)** (`lucide-react`) | ISC | 编辑器与界面矢量图标库 |
-| 跨端轻端 | **[Tauri v2 & Serde](https://v2.tauri.app/)** (`@tauri-apps/api`, `tauri`, `tauri-plugin-opener`, `serde`, `serde_json`) | Apache-2.0 OR MIT | 桌面与移动端原生壳及本地工作区 IPC |
-| 本地网络 | **[reqwest](https://github.com/seanmonstar/reqwest)** (`reqwest`) | Apache-2.0 OR MIT | PC 本地端 Steam 创意工坊元数据查询与目录同步 HTTPS 客户端 |
-| 工具链 | **[TypeScript](https://www.typescriptlang.org/)** (`Apache-2.0`) · **[Vite](https://vite.dev/)** (`MIT`) · **[Tailwind CSS](https://tailwindcss.com/)** (`MIT`) · **[Vitest](https://vitest.dev/)** (`MIT`) · **[tsx](https://tsx.hirok.io/)** (`MIT`) · **[Wasmoon](https://github.com/ceifa/wasmoon)** (`MIT`) · **[meshoptimizer](https://github.com/zeux/meshoptimizer)** (`MIT`) · **[sharp](https://sharp.pixelplumbing.com/)** (`Apache-2.0`) · **[ffmpeg-static](https://github.com/eugeneware/ffmpeg-static)** (`GPL-3.0-or-later`，仅离线构建转码使用) | 见左 | 类型检查、打包构建、样式、测试与离线资产压缩转码管线 |
+| Runtime / 3D | **[Three.js](https://threejs.org/)** (`three`) | MIT | 3D scene rendering, shaders, skeletal animation, VFX particles & Gizmos |
+| Runtime / UI | **[React](https://react.dev/)** (`react`, `react-dom`) | MIT | Game UI, MOD Store & Xiaqi STUDIO workbench UI framework |
+| Editor Grid | **[AG Grid Community](https://www.ag-grid.com/)** (`ag-grid-community`, `ag-grid-react`) | MIT | Open-source editable spreadsheet engine for game config tables |
+| Script IDE | **[Monaco Editor](https://github.com/microsoft/monaco-editor)** (`monaco-editor`) | MIT | Embedded VS Code-grade TypeScript script IDE & language services |
+| Script Runtime | **[Sucrase](https://github.com/alangpierce/sucrase)** (`sucrase`) | MIT | In-browser lightweight TypeScript MOD script transpiler & runtime |
+| State | **[Zustand](https://github.com/pmndrs/zustand)** (`zustand`) | MIT | Runtime gameplay, editor Undo/Redo, dock layout & store state management |
+| Validation | **[Zod](https://zod.dev/)** (`zod`) | MIT | MOD Schema definitions, cross-table validation & JSON Schema export |
+| Icons | **[Lucide Icons](https://lucide.dev/)** (`lucide-react`) | ISC | Vector icon library for toolbars & interface controls |
+| Cross-Platform | **[Tauri v2 & Serde](https://v2.tauri.app/)** (`@tauri-apps/api`, `tauri`, `tauri-plugin-opener`, `serde`, `serde_json`) | Apache-2.0 OR MIT | Desktop & mobile native shell and local workspace IPC |
+| Desktop HTTP | **[reqwest](https://github.com/seanmonstar/reqwest)** (`reqwest`) | Apache-2.0 OR MIT | Desktop Steam Workshop metadata query & catalog sync HTTPS client |
+| Toolchain | **[TypeScript](https://www.typescriptlang.org/)** (`Apache-2.0`) · **[Vite](https://vite.dev/)** (`MIT`) · **[Tailwind CSS](https://tailwindcss.com/)** (`MIT`) · **[Vitest](https://vitest.dev/)** (`MIT`) · **[tsx](https://tsx.hirok.io/)** (`MIT`) · **[Wasmoon](https://github.com/ceifa/wasmoon)** (`MIT`) · **[meshoptimizer](https://github.com/zeux/meshoptimizer)** (`MIT`) · **[sharp](https://sharp.pixelplumbing.com/)** (`Apache-2.0`) · **[ffmpeg-static](https://github.com/eugeneware/ffmpeg-static)** (`GPL-3.0-or-later`, build-time offline transcoding only) | See left | Type-checking, bundling, CSS, testing & offline asset compression/transcoding |
