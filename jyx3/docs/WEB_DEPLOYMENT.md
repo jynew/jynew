@@ -39,7 +39,14 @@ GitHub Actions (.github/workflows/deploy-jyx3-web.yml)
    - Pushing to `jyx3` does **not** automatically trigger CI.
 
 3. **On-Demand Deployment & Updates**:
-   - Trigger deployment manually via `gh workflow run deploy-jyx3-web.yml --ref jyx3` or GitHub Actions → **Deploy JYX3 Web → Run workflow**; the workflow automatically enables GitHub Pages (`actions/configure-pages@v5` with `enablement: true`), typechecks, tests, builds, and publishes `https://jynew.github.io/jynew/` in ~1–2 minutes (reusing the cached asset pack).
+   - **Direct `gh-pages` deployment (works immediately while `jyx3` is a non-default branch)**:
+     ```powershell
+     cd jyx3
+     pnpm run deploy:pages
+     ```
+     This builds the `/jynew/` Plan-A bundle, pushes a single orphan commit to `gh-pages`, and enables GitHub Pages at `https://jynew.github.io/jynew/` without triggering CI.
+   - **GitHub Actions manual workflow** (once `.github/workflows/deploy-jyx3-web.yml` is on the repository's default branch):
+     Trigger deployment via `gh workflow run deploy-jyx3-web.yml --ref jyx3` or GitHub Actions → **Deploy JYX3 Web → Run workflow**.
    - Only re-run `pnpm run publish:assets` when 3D scenes, textures, audio, or built-in MOD JSONs change.
 
 ---
