@@ -578,6 +578,7 @@ export type ModMeta = z.infer<typeof ModMetaSchema>;
 
 export const Jyx2ModMetaSchema = z.object({
   assetHeadPrefix: z.string().default('head'),
+  assetMusicPrefix: z.string().optional(),
   titleLogoUrl: z.string().optional(),
   titleBgUrl: z.string().optional(),
   moneyItemId: z.string().default('174'),

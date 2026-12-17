@@ -51,6 +51,9 @@
           "type": "string",
           "default": "head"
         },
+        "assetMusicPrefix": {
+          "type": "string"
+        },
         "titleLogoUrl": {
           "type": "string"
         },
@@ -895,6 +898,9 @@
             "type": "boolean",
             "default": false
           },
+          "isBattleScene": {
+            "type": "boolean"
+          },
           "hasPointLight": {
             "type": "boolean"
           },
@@ -1621,6 +1627,59 @@
               }
             }
           },
+          "terrainEdits": {
+            "type": "object",
+            "properties": {
+              "gridSize": {
+                "type": "integer",
+                "default": 64
+              },
+              "bounds": {
+                "type": "object",
+                "properties": {
+                  "minX": {
+                    "type": "number"
+                  },
+                  "maxX": {
+                    "type": "number"
+                  },
+                  "minZ": {
+                    "type": "number"
+                  },
+                  "maxZ": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "minX",
+                  "maxX",
+                  "minZ",
+                  "maxZ"
+                ]
+              },
+              "heightDeltas": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "default": {}
+              },
+              "splatWeights": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "number"
+                  }
+                },
+                "default": {}
+              },
+              "tileRepeat": {
+                "type": "number",
+                "default": 10
+              }
+            }
+          },
           "battleGrid": {
             "type": "object",
             "properties": {
@@ -1759,6 +1818,105 @@
             "type": "array",
             "items": {
               "type": "string"
+            }
+          },
+          "battleGrid": {
+            "type": "object",
+            "properties": {
+              "cols": {
+                "type": "integer",
+                "default": 12
+              },
+              "rows": {
+                "type": "integer",
+                "default": 10
+              },
+              "cellSize": {
+                "type": "number",
+                "default": 2.2
+              },
+              "originX": {
+                "type": "number",
+                "default": -12
+              },
+              "originZ": {
+                "type": "number",
+                "default": -10
+              },
+              "cells": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "enum": [
+                    "walkable",
+                    "blocked",
+                    "player_spawn",
+                    "enemy_spawn"
+                  ]
+                },
+                "default": {}
+              },
+              "worldCells": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                }
+              },
+              "isRealBattlebox": {
+                "type": "boolean"
+              },
+              "playerSpawnOrder": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "col": {
+                      "type": "integer"
+                    },
+                    "row": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "col",
+                    "row"
+                  ]
+                }
+              },
+              "enemySpawnOrder": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "col": {
+                      "type": "integer"
+                    },
+                    "row": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "col",
+                    "row"
+                  ]
+                }
+              }
             }
           },
           "bgmId": {

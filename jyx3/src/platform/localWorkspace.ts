@@ -226,8 +226,10 @@ export async function loadPersistedWorkspaceState(): Promise<{
   const localSources = listModSources();
   const mergedSources: ModSourceConfig[] = [];
   const seenSourceKeys = new Set<string>();
+  const seenSourceIds = new Set<string>();
   const pushSrc = (cfg: ModSourceConfig) => {
     if (!cfg || !cfg.id || !cfg.kind) return;
+    if (seenSourceIds.has(cfg.id)) return;
     const key =
       cfg.kind === 'local-dir' && cfg.localPath
         ? `local-dir:${cfg.localPath.toLowerCase()}`
@@ -237,6 +239,7 @@ export async function loadPersistedWorkspaceState(): Promise<{
             ? `fs:${cfg.fsHandleKey}`
             : `id:${cfg.id}`;
     if (seenSourceKeys.has(key)) return;
+    seenSourceIds.add(cfg.id);
     seenSourceKeys.add(key);
     mergedSources.push(cfg);
   };
@@ -1349,9 +1352,63 @@ export async function openLocalProjectFromPath(
   }
 }
 
+async function tryResolveDiskPathByName(
+  dirName: string,
+  childHints?: string[]
+): Promise<string | null> {
+  const clean = dirName.trim();
+  if (!clean) return null;
+  try {
+    const cap = await detectLocalWorkspaceCapabilities();
+    if (!cap.hasDiskBridge || cap.runtimeKind !== 'vite-dev') return null;
+    const res = await fetchFsBridge<{
+      ok: boolean;
+      dirPath?: string;
+    }>('/resolve-dir-by-name', 'POST', {
+      dirName: clean,
+      ...(childHints !== undefined ? { childHints } : {}),
+    });
+    return res.ok && res.dirPath ? res.dirPath : null;
+  } catch {
+    return null;
+  }
+}
+
+function extractLocalDirCandidateNames(config: ModSourceConfig): string[] {
+  const out: string[] = [];
+  const push = (v?: string) => {
+    const clean = v?.trim();
+    if (!clean) return;
+    if (!out.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+      out.push(clean);
+    }
+  };
+  const descMatch = /本地授权目录[:：]\s*(.+)$/.exec(config.description ?? '');
+  if (descMatch?.[1]) {
+    push(descMatch[1]);
+  }
+  push(config.name);
+  return out;
+}
+
+async function listImmediateChildNames(dirHandle: FileSystemDirectoryHandle): Promise<string[]> {
+  const names: string[] = [];
+  try {
+    const h = dirHandle as FsHandleExt;
+    for await (const ent of h.values()) {
+      names.push(ent.name);
+      if (names.length >= 60) break;
+    }
+  } catch {
+    // ignore
+  }
+  return names;
+}
+
 export async function pickLocalSourceDirectory(): Promise<{
   ok: boolean;
   handleKey?: string;
+  localPath?: string;
   name?: string;
   error?: string;
 }> {
@@ -1364,6 +1421,11 @@ export async function pickLocalSourceDirectory(): Promise<{
     const granted = await ensureDirHandlePermission(dirHandle, 'readwrite', true);
     if (!granted) {
       return { ok: false, error: '未获得目录访问权限' };
+    }
+    const childHints = await listImmediateChildNames(dirHandle);
+    const resolvedDiskPath = await tryResolveDiskPathByName(dirHandle.name, childHints);
+    if (resolvedDiskPath) {
+      return { ok: true, localPath: resolvedDiskPath, name: dirHandle.name };
     }
     const handleKey = `src_dir_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     await saveDirectoryHandle(handleKey, dirHandle);
@@ -1385,6 +1447,8 @@ export async function scanLocalDirectorySource(
   sourceName?: string;
   description?: string;
   mods: ModCatalogEntry[];
+  resolvedLocalPath?: string;
+  handleMissing?: boolean;
   error?: string;
 }> {
   const hiddenKeys = new Set(listHiddenLocalProjectPaths().map(normalizeProjectPathKey));
@@ -1442,11 +1506,28 @@ export async function scanLocalDirectorySource(
   if (config.fsHandleKey) {
     const rootHandle = await getDirectoryHandle(config.fsHandleKey);
     if (!rootHandle) {
+      // Auto-recover missing browser IndexedDB handle via local disk bridge when the folder exists on disk
+      for (const candidateName of extractLocalDirCandidateNames(config)) {
+        const diskPath = await tryResolveDiskPathByName(candidateName);
+        if (diskPath) {
+          const diskScan = await scanLocalDirectorySource(
+            { ...config, localPath: diskPath, fsHandleKey: undefined },
+            opts
+          );
+          if (diskScan.ok) {
+            return {
+              ...diskScan,
+              resolvedLocalPath: diskPath,
+            };
+          }
+        }
+      }
       return {
         ok: false,
         status: 'needs-permission',
+        handleMissing: true,
         mods: [],
-        error: '本地目录句柄未找到或已失效，请重新授权文件夹',
+        error: '本地目录句柄未找到或已失效，请点击“授权并刷新”重新选择该文件夹',
       };
     }
     const granted = await ensureDirHandlePermission(
@@ -1455,6 +1536,20 @@ export async function scanLocalDirectorySource(
       Boolean(opts?.requestPermission)
     );
     if (!granted) {
+      // Even when browser permission expired across reload, recover seamlessly via disk bridge if available
+      const diskPath = await tryResolveDiskPathByName(rootHandle.name);
+      if (diskPath) {
+        const diskScan = await scanLocalDirectorySource(
+          { ...config, localPath: diskPath, fsHandleKey: undefined },
+          opts
+        );
+        if (diskScan.ok) {
+          return {
+            ...diskScan,
+            resolvedLocalPath: diskPath,
+          };
+        }
+      }
       return {
         ok: false,
         status: 'needs-permission',
@@ -1768,7 +1863,12 @@ export async function deleteLocalProject(
           // ignore missing optional entries
         }
       }
-      await deleteDirectoryHandle(binding.handleKey);
+      const stillReferencedBySource = listModSources().some(
+        (src) => src.kind === 'local-dir' && src.fsHandleKey === binding.handleKey
+      );
+      if (!stillReferencedBySource) {
+        await deleteDirectoryHandle(binding.handleKey);
+      }
       return { ok: true, deletedDiskFiles: true };
     }
 

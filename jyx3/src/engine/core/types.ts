@@ -62,6 +62,7 @@ export interface BattleVfxRequest {
   blockVfxAdd?: SkillVfxLayer;
   skillName?: string;
   category?: SkillCategory;
+  weaponCode?: number;
   fromCell?: GridCoord;
   cells: GridCoord[];
   attackerUnitId?: string;
@@ -77,6 +78,8 @@ export interface CharacterCatalogEntry {
   name: string;
   modelStyle: string;
   gltfUrl?: string;
+  defaultWeaponCode?: number;
+  defaultSkillCategory?: SkillCategory;
 }
 
 export interface BoatPromptInfo {
@@ -357,6 +360,13 @@ export interface AnimatedCharacterHandle {
   mixer: THREE.AnimationMixer | null;
   actions: Partial<Record<CharacterClipKey, THREE.AnimationAction>>;
   currentAnim: string;
+  modelUrl?: string;
+  mountWeapon?: (
+    weaponCode?: number | null,
+    opts?: { roleName?: string; modelUrl?: string; category?: SkillCategory }
+  ) => Promise<void>;
+  unmountWeapon?: () => void;
+  getMountedWeaponCode?: () => number;
   setTimeScale: (scale: number) => void;
   triggerHitFlash: (colorHex?: number, duration?: number) => void;
   play: (

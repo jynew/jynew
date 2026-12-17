@@ -1,0 +1,179 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  audioEngine,
+  isBuiltinMusicUrl,
+  resolveBuiltinMusicUrl,
+  resolveModMusicPrefix,
+} from '../../assets/audioEngine';
+
+function fileMd5Prefix(filePath: string): string {
+  const buf = fs.readFileSync(filePath);
+  return crypto.createHash('md5').update(buf).digest('hex').slice(0, 8);
+}
+
+describe('Per-MOD audio bank isolation (JYX2 vs SAMPLE vs Roguelike)', () => {
+  const originalWindow = globalThis.window;
+  const originalAudio = globalThis.Audio;
+
+  afterEach(() => {
+    audioEngine.stopBgm();
+    audioEngine.setMusicPrefix('musics');
+    if (originalWindow === undefined) {
+      delete (globalThis as Record<string, unknown>).window;
+    } else {
+      globalThis.window = originalWindow;
+    }
+    if (originalAudio === undefined) {
+      delete (globalThis as Record<string, unknown>).Audio;
+    } else {
+      globalThis.Audio = originalAudio;
+    }
+  });
+
+  it('keeps JYX2, SAMPLE (渡城残魂传), and Roguelike MP3 banks physically isolated on disk', () => {
+    const publicAssets = path.resolve(process.cwd(), 'public', 'assets', 'jyx2');
+    const jyx2Track0 = path.join(publicAssets, 'musics', '0.mp3');
+    const jyx2Track16 = path.join(publicAssets, 'musics', '16.mp3');
+    const jyx2Track22 = path.join(publicAssets, 'musics', '22.mp3');
+    const sampleTrack0 = path.join(publicAssets, 'sample-musics', '0.mp3');
+    const sampleTrack19 = path.join(publicAssets, 'sample-musics', '19.mp3');
+    const sampleTrack22 = path.join(publicAssets, 'sample-musics', '22.mp3');
+    const rogueTrack0 = path.join(publicAssets, 'roguelike-musics', '0.mp3');
+    const rogueTrack22 = path.join(publicAssets, 'roguelike-musics', '22.mp3');
+
+    for (const p of [
+      jyx2Track0,
+      jyx2Track16,
+      jyx2Track22,
+      sampleTrack0,
+      sampleTrack19,
+      sampleTrack22,
+      rogueTrack0,
+      rogueTrack22,
+    ]) {
+      expect(fs.existsSync(p), `expected audio file to exist: ${p}`).toBe(true);
+    }
+
+    // Authentic JYX2 tracks (must NOT be overwritten by SAMPLE / Roguelike tracks)
+    expect(fileMd5Prefix(jyx2Track0)).toBe('9e363e1b');
+    expect(fileMd5Prefix(jyx2Track16)).toBe('db34a391');
+    expect(fileMd5Prefix(jyx2Track22)).toBe('9f4be2f1');
+
+    // Authentic SAMPLE (渡城残魂传) tracks
+    expect(fileMd5Prefix(sampleTrack0)).toBe('84bf5167');
+    expect(fileMd5Prefix(sampleTrack19)).toBe('a5527a18');
+    expect(fileMd5Prefix(sampleTrack22)).toBe('7e73cd1e');
+
+    // Authentic Roguelike tracks
+    expect(fileMd5Prefix(rogueTrack0)).toBe('84bf5167');
+    expect(fileMd5Prefix(rogueTrack22)).toBe('7e73cd1e');
+
+    // Built-in MOD JSONs declare isolated music banks & title tracks
+    const publicMods = path.resolve(process.cwd(), 'public', 'mods');
+    const jyx2Mod = JSON.parse(fs.readFileSync(path.join(publicMods, 'jyx2.json'), 'utf8'));
+    const sampleMod = JSON.parse(fs.readFileSync(path.join(publicMods, 'sample.json'), 'utf8'));
+    const rogueMod = JSON.parse(fs.readFileSync(path.join(publicMods, 'roguelike.json'), 'utf8'));
+
+    expect(jyx2Mod.jyx2Meta.assetMusicPrefix).toBe('musics');
+    expect(jyx2Mod.jyx2Meta.titleMusicId).toBe('16');
+    expect(sampleMod.jyx2Meta.assetMusicPrefix).toBe('sample-musics');
+    expect(sampleMod.jyx2Meta.titleMusicId).toBe('19');
+    expect(rogueMod.jyx2Meta.assetMusicPrefix).toBe('roguelike-musics');
+    expect(rogueMod.jyx2Meta.titleMusicId).toBe('0');
+  });
+
+  it('resolves music prefixes and URLs accurately including fallback for missing bank tracks', () => {
+    expect(resolveModMusicPrefix({ meta: { id: 'jyx2-remake' }, jyx2Meta: { assetHeadPrefix: 'head' } })).toBe(
+      'musics'
+    );
+    expect(
+      resolveModMusicPrefix({
+        meta: { id: 'jyx2-sample-ducheng' },
+        jyx2Meta: { assetHeadPrefix: 'sample-head', assetMusicPrefix: 'sample-musics' },
+      })
+    ).toBe('sample-musics');
+    // Legacy local clone without explicit assetMusicPrefix still auto-infers sample-musics
+    expect(
+      resolveModMusicPrefix({
+        meta: { id: 'jyx2-sample-ducheng-local' },
+        jyx2Meta: { assetHeadPrefix: 'sample-head' },
+      })
+    ).toBe('sample-musics');
+    expect(
+      resolveModMusicPrefix({
+        meta: { id: 'xiastart-roguelike' },
+        jyx2Meta: { assetHeadPrefix: 'head' },
+      })
+    ).toBe('roguelike-musics');
+
+    expect(resolveBuiltinMusicUrl('16', 'musics')).toBe('/assets/jyx2/musics/16.mp3');
+    expect(resolveBuiltinMusicUrl('19', 'sample-musics')).toBe('/assets/jyx2/sample-musics/19.mp3');
+    // SAMPLE does not have 20.mp3 -> gracefully resolves to base JYX2 bank
+    expect(resolveBuiltinMusicUrl('20', 'sample-musics')).toBe('/assets/jyx2/musics/20.mp3');
+    // Roguelike overrides only 0 & 22 -> other IDs resolve to base JYX2 bank
+    expect(resolveBuiltinMusicUrl('0', 'roguelike-musics')).toBe('/assets/jyx2/roguelike-musics/0.mp3');
+    expect(resolveBuiltinMusicUrl('22', 'roguelike-musics')).toBe('/assets/jyx2/roguelike-musics/22.mp3');
+    expect(resolveBuiltinMusicUrl('5', 'roguelike-musics')).toBe('/assets/jyx2/musics/5.mp3');
+
+    expect(isBuiltinMusicUrl('/assets/jyx2/musics/16.mp3')).toBe(true);
+    expect(isBuiltinMusicUrl('/assets/jyx2/sample-musics/19.mp3')).toBe(true);
+    expect(isBuiltinMusicUrl('/assets/jyx2/roguelike-musics/0.mp3')).toBe(true);
+    expect(isBuiltinMusicUrl('/assets/jyx2/sfx/e01.wav')).toBe(false);
+  });
+
+  it('switches audio src cleanly when moving between MODs that share numeric track IDs', () => {
+    class MockAudio {
+      private _src = '';
+      public loop = false;
+      public volume = 1;
+      public paused = true;
+      public onerror: (() => void) | null = null;
+      get src() {
+        return this._src;
+      }
+      set src(val: string) {
+        this._src = val;
+      }
+      getAttribute(attr: string) {
+        return attr === 'src' ? this._src : null;
+      }
+      play() {
+        this.paused = false;
+        return Promise.resolve();
+      }
+      pause() {
+        this.paused = true;
+      }
+    }
+
+    (globalThis as Record<string, unknown>).window = {
+      clearInterval: globalThis.clearInterval,
+      setInterval: globalThis.setInterval,
+    };
+    (globalThis as Record<string, unknown>).Audio = MockAudio;
+
+    audioEngine.setMuted(true);
+
+    // 1. Play track 19 in 渡城残魂传
+    audioEngine.setMusicPrefix('sample-musics');
+    audioEngine.playBgm('19');
+    expect(audioEngine.getCurrentBgm()).toBe('19');
+    expect(audioEngine.getCurrentBgmSrc()).toBe('/assets/jyx2/sample-musics/19.mp3');
+
+    // 2. Switch to 金庸群侠传: prefix switch invalidates stale numeric track from previous MOD
+    audioEngine.setMusicPrefix('musics');
+    expect(audioEngine.getCurrentBgm()).toBeNull();
+
+    // 3. Play track 19 (大地图) in 金庸群侠传 -> MUST load /assets/jyx2/musics/19.mp3, not stay on sample-musics
+    audioEngine.playBgm('19');
+    expect(audioEngine.getCurrentBgm()).toBe('19');
+    expect(audioEngine.getCurrentBgmSrc()).toBe('/assets/jyx2/musics/19.mp3');
+
+    // 4. Play track 0 (离开南贤居/胡斐居) -> MUST load authentic JYX2 /assets/jyx2/musics/0.mp3
+    audioEngine.playBgm('0');
+    expect(audioEngine.getCurrentBgmSrc()).toBe('/assets/jyx2/musics/0.mp3');
+  });
+});

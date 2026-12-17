@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Copy, Plus, RotateCcw, Search, Sparkles, Trash2 } from 'lucide-react';
+import { audioEngine, resolveModMusicPrefix } from '../../assets/audioEngine';
 import {
   getFallbackItemIconUrl,
   getFallbackPortraitUrl,
@@ -2315,7 +2316,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' | 'meta
               }
             />
 
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
               <div>
                 <label className="mb-1 block text-stone-400">头像图集目录</label>
                 <select
@@ -2330,6 +2331,24 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' | 'meta
                   <option value="head">head (经典全人物)</option>
                   <option value="sample-head">sample-head (示例包)</option>
                   <option value="roguelike-head">roguelike-head</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-stone-400">背景音乐目录</label>
+                <select
+                  value={resolveModMusicPrefix(mod)}
+                  onChange={(e) => {
+                    const nextPrefix = e.target.value;
+                    audioEngine.setMusicPrefix(nextPrefix);
+                    mutateMod((d) => {
+                      ensureJyx2Meta(d).assetMusicPrefix = nextPrefix;
+                    });
+                  }}
+                  className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1.5"
+                >
+                  <option value="musics">musics (经典金庸原声)</option>
+                  <option value="sample-musics">sample-musics (渡城残魂传)</option>
+                  <option value="roguelike-musics">roguelike-musics (肉鸽)</option>
                 </select>
               </div>
               <LabeledInput

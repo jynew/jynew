@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { audioEngine } from '../assets/audioEngine';
+import { audioEngine, resolveModMusicPrefix } from '../assets/audioEngine';
 import { fetchSceneMeta } from '../engine/core/AssetCache';
 import {
   advanceTurn,
@@ -271,6 +271,7 @@ interface PendingVfxPayload {
   blockVfxAdd?: SkillVfxLayer;
   skillName?: string;
   category?: SkillCategory;
+  weaponCode?: number;
   fromCell?: GridCoord;
   cells: GridCoord[];
   attackerUnitId?: string;
@@ -483,6 +484,20 @@ function computeSkillTiming(
   };
 }
 
+function resolveFallbackBgm(mod: ModPackage, scene?: SceneDef | null): string {
+  if (scene?.bgmId && scene.bgmId !== '-1') return scene.bgmId;
+  return mod.jyx2Meta?.titleMusicId ?? '16';
+}
+
+function applySceneEntryBgm(mod: ModPackage, scene?: SceneDef | null): void {
+  audioEngine.setMusicPrefix(resolveModMusicPrefix(mod));
+  if (scene?.bgmId && scene.bgmId !== '-1') {
+    audioEngine.playBgm(scene.bgmId);
+  } else if (!scene?.bgmId || !audioEngine.getCurrentBgm()) {
+    audioEngine.playBgm(mod.jyx2Meta?.titleMusicId ?? '16');
+  }
+}
+
 function applyTransitionBgm(
   prevScene: SceneDef | undefined,
   nextScene: SceneDef,
@@ -655,11 +670,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     cutsceneWaitResolver = null;
     const cloned = cloneMod(mod);
     const scene = cloned.scenes.find((s) => s.id === runtime.sceneId) ?? cloned.scenes[0];
-    if (scene?.bgmId && scene.bgmId !== '-1') {
-      audioEngine.playBgm(scene.bgmId);
-    } else if (!scene?.bgmId) {
-      audioEngine.playBgm('19');
-    }
+    applySceneEntryBgm(cloned, scene);
     const playtimeMs = Math.max(0, (opts?.playtimeSec ?? 0) * 1000);
     set((s) => ({
       activeMod: cloned,
@@ -703,7 +714,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const cached = loadedBuiltinCache.get(modId);
     if (cached) {
       set({ activeMod: cloneMod(cached), activeModOrigin: builtinOrigin });
-      audioEngine.playBgm(cached.jyx2Meta?.titleMusicId ?? 'title');
+      audioEngine.setMusicPrefix(resolveModMusicPrefix(cached));
+      audioEngine.playBgm(cached.jyx2Meta?.titleMusicId ?? '16');
       return;
     }
     const entry = get().builtinMods.find((m) => m.id === modId);
@@ -715,14 +727,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       const pkg = (await resp.json()) as ModPackage;
       loadedBuiltinCache.set(modId, pkg);
       set({ activeMod: cloneMod(pkg), activeModOrigin: builtinOrigin, loadingMod: false });
-      audioEngine.playBgm(pkg.jyx2Meta?.titleMusicId ?? 'title');
+      audioEngine.setMusicPrefix(resolveModMusicPrefix(pkg));
+      audioEngine.playBgm(pkg.jyx2Meta?.titleMusicId ?? '16');
     } catch {
       set({ loadingMod: false });
     }
   },
 
   setActiveMod: (mod) => {
-    set({ activeMod: cloneMod(mod) });
+    const cloned = cloneMod(mod);
+    audioEngine.setMusicPrefix(resolveModMusicPrefix(cloned));
+    set({ activeMod: cloned });
   },
 
   setActiveModOrigin: (origin) => {
@@ -738,8 +753,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     cutsceneWaitResolver?.();
     cutsceneWaitResolver = null;
     const cloned = cloneMod(mod);
+    audioEngine.setMusicPrefix(resolveModMusicPrefix(cloned));
     if (target === 'title') {
-      audioEngine.playBgm(cloned.jyx2Meta?.titleMusicId ?? 'title');
+      audioEngine.playBgm(cloned.jyx2Meta?.titleMusicId ?? '16');
     } else {
       audioEngine.stopBgm();
     }
@@ -948,7 +964,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       if (targetBattle && get().runtime) {
         void initBattleSession(targetBattle, get, set).then(() => {
           const curScene = get().getCurrentScene();
-          audioEngine.playBgm(curScene?.bgmId ?? '19');
+          audioEngine.playBgm(resolveFallbackBgm(get().activeMod, curScene));
         });
         return true;
       }
@@ -993,11 +1009,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const scene = mod.scenes.find((s) => s.id === startSceneId) ?? mod.scenes[0];
     const spawn = scene?.spawnPoint ?? { x: 0, y: 0, z: 8, rotY: 0 };
 
-    if (scene?.bgmId && scene.bgmId !== '-1') {
-      audioEngine.playBgm(scene.bgmId);
-    } else if (!scene?.bgmId) {
-      audioEngine.playBgm('19');
-    }
+    applySceneEntryBgm(mod, scene);
 
     set({
       appMode: 'playing',
@@ -1063,7 +1075,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     cutsceneWaitResolver?.();
     cutsceneWaitResolver = null;
     const mod = get().activeMod;
-    audioEngine.playBgm(mod.jyx2Meta?.titleMusicId ?? 'title');
+    audioEngine.setMusicPrefix(resolveModMusicPrefix(mod));
+    audioEngine.playBgm(mod.jyx2Meta?.titleMusicId ?? '16');
     set({
       appMode: 'title',
       returnToEditorAfterTest: false,
@@ -1667,8 +1680,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           preBattleBgm = audioEngine.getCurrentBgm();
           const outcome = await initBattleSession(bDef, get, set);
           const curScene = get().getCurrentScene();
-          const fallbackBgm =
-            curScene?.bgmId && curScene.bgmId !== '-1' ? curScene.bgmId : '19';
+          const fallbackBgm = resolveFallbackBgm(get().activeMod, curScene);
           audioEngine.playBgm(preBattleBgm ?? fallbackBgm);
           preBattleBgm = null;
           return outcome === 'victory';
@@ -1730,8 +1742,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           preBattleBgm = audioEngine.getCurrentBgm();
           const outcome = await initBattleSession(dynBattle, get, set);
           const curScene = get().getCurrentScene();
-          const fallbackBgm =
-            curScene?.bgmId && curScene.bgmId !== '-1' ? curScene.bgmId : '0';
+          const fallbackBgm = resolveFallbackBgm(get().activeMod, curScene);
           audioEngine.playBgm(preBattleBgm ?? fallbackBgm);
           preBattleBgm = null;
           return outcome === 'victory';
@@ -2847,7 +2858,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         if (!battleDef || !runtime) return 'defeat';
         const outcome = await initBattleSession(battleDef, get, set);
         const scene = get().getCurrentScene();
-        audioEngine.playBgm(scene?.bgmId ?? '19');
+        audioEngine.playBgm(resolveFallbackBgm(get().activeMod, scene));
         return outcome;
       },
       addItem: (itemId, count) => {
@@ -3230,27 +3241,22 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   loadFromSave: (save) => {
+    const { activeMod, pushToast } = get();
+    if (activeMod.meta.id !== save.modId) {
+      pushToast(
+        `存档已按 MOD 隔离：该存档属于【${save.modName || save.modId}】，无法在【${activeMod.meta.name}】中载入`,
+        'warn'
+      );
+      return;
+    }
     clearBattleTimers();
     activeBattleSessionId++;
     battlePromiseResolver = null;
     battleVisualReadyResolver = null;
     pendingVisualReadyBattleKey = null;
-    const { activeMod, customMods, pushToast, selectBuiltinMod } = get();
-    if (activeMod.meta.id !== save.modId) {
-      void selectBuiltinMod(save.modId);
-    }
-    const targetMod =
-      activeMod.meta.id === save.modId
-        ? activeMod
-        : loadedBuiltinCache.get(save.modId) ??
-          customMods.find((m) => m.meta.id === save.modId) ??
-          activeMod;
+    const targetMod = activeMod;
     const scene = targetMod.scenes.find((s) => s.id === save.sceneId) ?? targetMod.scenes[0];
-    if (scene?.bgmId && scene.bgmId !== '-1') {
-      audioEngine.playBgm(scene.bgmId);
-    } else if (!scene?.bgmId) {
-      audioEngine.playBgm('19');
-    }
+    applySceneEntryBgm(targetMod, scene);
     set({
       appMode: 'playing',
       activeMod: cloneMod(targetMod),
@@ -3481,6 +3487,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             blockVfxAdd: skillDef?.blockVfxAdd,
             skillName: res.castVfx.skillName ?? skillDef?.name,
             category: skillDef?.category,
+            weaponCode: skillDef?.weaponCode,
             fromCell: res.castVfx.from,
             cells: res.castVfx.cells,
             attackerUnitId: active.unitId,
@@ -3528,6 +3535,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
                   blockVfxAdd: skillDef?.blockVfxAdd,
                   skillName: `${skillDef?.name ?? '连击'}·左右互搏`,
                   category: skillDef?.category,
+                  weaponCode: skillDef?.weaponCode,
                   fromCell: r2.castVfx.from,
                   cells: r2.castVfx.cells,
                   attackerUnitId: active.unitId,
@@ -3590,6 +3598,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               style: 'anqi',
               skillName: itemDef?.name,
               category: 'anqi',
+              weaponCode: 0,
               fromCell: { col: active.col, row: active.row },
               cells: [targetPos],
               attackerUnitId: active.unitId,
@@ -3600,6 +3609,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             },
           }
         : {
+            battleStanceCue: {
+              unitId: active.unitId,
+              weaponCode: 0,
+              key: Date.now(),
+            },
             battleUnitClipCue: {
               unitId: active.unitId,
               clip: 'use_item',
@@ -3642,6 +3656,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             style: res.castVfx.style,
             skillName: res.castVfx.skillName ?? '施毒',
             category: 'poison',
+            weaponCode: 0,
             fromCell: res.castVfx.from,
             cells: res.castVfx.cells,
             attackerUnitId: active.unitId,
@@ -3679,6 +3694,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             style: res.castVfx.style,
             skillName: res.castVfx.skillName ?? '医疗',
             category: 'heal',
+            weaponCode: 0,
             fromCell: res.castVfx.from,
             cells: res.castVfx.cells,
             attackerUnitId: active.unitId,
@@ -3716,6 +3732,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             style: res.castVfx.style,
             skillName: res.castVfx.skillName ?? '解毒',
             category: 'heal',
+            weaponCode: 0,
             fromCell: res.castVfx.from,
             cells: res.castVfx.cells,
             attackerUnitId: active.unitId,
@@ -4132,6 +4149,7 @@ function runAITurnForUnit(
                 style: healRes.castVfx.style,
                 skillName: '医疗',
                 category: 'heal',
+                weaponCode: 0,
                 fromCell: healRes.castVfx.from,
                 cells: healRes.castVfx.cells,
                 attackerUnitId: unit.unitId,
@@ -4161,6 +4179,7 @@ function runAITurnForUnit(
                 style: depRes.castVfx.style,
                 skillName: '解毒',
                 category: 'heal',
+                weaponCode: 0,
                 fromCell: depRes.castVfx.from,
                 cells: depRes.castVfx.cells,
                 attackerUnitId: unit.unitId,
@@ -4190,6 +4209,7 @@ function runAITurnForUnit(
                 style: psnRes.castVfx.style,
                 skillName: '施毒',
                 category: 'poison',
+                weaponCode: 0,
                 fromCell: psnRes.castVfx.from,
                 cells: psnRes.castVfx.cells,
                 attackerUnitId: unit.unitId,
@@ -4230,6 +4250,7 @@ function runAITurnForUnit(
                 blockVfxAdd: skillDef?.blockVfxAdd,
                 skillName: skillRes.castVfx.skillName ?? skillDef?.name,
                 category: skillDef?.category,
+                weaponCode: skillDef?.weaponCode,
                 fromCell: skillRes.castVfx.from,
                 cells: skillRes.castVfx.cells,
                 attackerUnitId: unit.unitId,
@@ -4275,6 +4296,7 @@ function runAITurnForUnit(
                       blockVfxAdd: skillDef?.blockVfxAdd,
                       skillName: `${skillDef?.name ?? '连击'}·左右互搏`,
                       category: skillDef?.category,
+                      weaponCode: skillDef?.weaponCode,
                       fromCell: r2.castVfx.from,
                       cells: r2.castVfx.cells,
                       attackerUnitId: unit.unitId,
@@ -4417,8 +4439,7 @@ function checkBattleResolution(
           battleVisualReadyResolver = null;
           pendingVisualReadyBattleKey = null;
           const curScene = get().getCurrentScene();
-          const fallbackBgm =
-            curScene?.bgmId && curScene.bgmId !== '-1' ? curScene.bgmId : '19';
+          const fallbackBgm = resolveFallbackBgm(get().activeMod, curScene);
           audioEngine.playBgm(preBattleBgm ?? fallbackBgm);
           preBattleBgm = null;
           set({

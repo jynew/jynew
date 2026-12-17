@@ -460,7 +460,7 @@ function formatDataSchemasAndAssetsSection(ctx: AiModContextSnapshot): string {
   return `## 6. Data File Schemas (\`data/*.json\` & \`mod.manifest.json\`)
 
 ### 6.1 \`mod.manifest.json\`
-Controls \`meta\` (\`id\`, \`name\`, \`version\`, \`author\`, \`description\`, \`tags\`), \`startSceneId\`, \`protagonistId\`, \`startingPartyIds\`, \`startingSilver\`, \`startingItems\`, \`sceneOrder\`, \`eventOrder\`, optional \`jyx2Meta\` (\`assetHeadPrefix\`, \`moneyItemId\`, \`worldMapSceneId\`, \`titleMusicId\`, \`defaultRoleName\`, \`useJyx2Roller\`, \`assetBaseUrl\`), \`luaKeyMap\`, \`assets[]\`, \`assetCollections[]\`, \`builtinAssetCollections\`, and \`ignoredAssetPaths[]\`.
+Controls \`meta\` (\`id\`, \`name\`, \`version\`, \`author\`, \`description\`, \`tags\`), \`startSceneId\`, \`protagonistId\`, \`startingPartyIds\`, \`startingSilver\`, \`startingItems\`, \`sceneOrder\`, \`eventOrder\`, optional \`jyx2Meta\` (\`assetHeadPrefix\`, \`assetMusicPrefix\`, \`moneyItemId\`, \`worldMapSceneId\`, \`titleMusicId\`, \`defaultRoleName\`, \`useJyx2Roller\`, \`assetBaseUrl\`), \`luaKeyMap\`, \`assets[]\`, \`assetCollections[]\`, \`builtinAssetCollections\`, and \`ignoredAssetPaths[]\`.
 
 ### 6.2 \`data/characters.json\` (\`CharacterDef[]\`, min 1)
 Key fields:
@@ -522,7 +522,7 @@ Every JYX3 host bundles the full JYX2 asset library under \`/assets/\`:
 - **Portraits, Icons & Audio**:
   - Portraits: numeric \`"0"\`..\`"122"\` -> \`/assets/jyx2/head/<id>.png\` (or \`head_sample\` when \`jyx2Meta.assetHeadPrefix\` is \`"head_sample"\`).
   - Item Icons: numeric \`"0"\`..\`"199"\` -> \`/assets/jyx2/items/<id>.png\`.
-  - BGM: numeric \`"0"\`..\`"23"\` -> \`/assets/jyx2/musics/<id>.mp3\` (or semantic fallback names \`title\`, \`world\`, \`village\`, \`bamboo\`, \`manor\`, \`altar\`, \`battle\`, \`boss\`).
+  - BGM: numeric \`"0"\`..\`"23"\` -> \`/assets/jyx2/<assetMusicPrefix>/<id>.mp3\` (\`musics\` default, \`sample-musics\`, \`roguelike-musics\`, with fallback to \`musics/<id>.mp3\`; or semantic fallback names \`title\`, \`world\`, \`village\`, \`bamboo\`, \`manor\`, \`altar\`, \`battle\`, \`boss\`).
   - SFX: numeric \`0..200\` via Lua \`PlayWave(id)\`, or semantic \`click\` | \`slash\` | \`palm\` | \`heal\` | \`poison\` | \`chest\` | \`levelup\` | \`victory\` | \`defeat\`.
 
 ### 7.3 Valid Enum Quick Reference

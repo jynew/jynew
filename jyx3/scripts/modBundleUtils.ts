@@ -129,18 +129,20 @@ export function pruneDistForSelectedMods(
     }
   }
 
-  // 2. Sample-exclusive portraits & 3D scenes
+  // 2. Sample-exclusive portraits, musics & 3D scenes
   if (!keptSet.has('sample')) {
     removedDirs += removeDirIfExists(path.join(distDir, 'assets', 'jyx2-3d', 'scenes', 'sample'));
     removedDirs += removeDirIfExists(path.join(distDir, 'assets', 'jyx2', 'sample-head'));
+    removedDirs += removeDirIfExists(path.join(distDir, 'assets', 'jyx2', 'sample-musics'));
   }
 
-  // 3. Roguelike-exclusive scenes, portraits & cover banner
+  // 3. Roguelike-exclusive scenes, portraits, musics & cover banner
   if (!keptSet.has('roguelike')) {
     removedDirs += removeDirIfExists(
       path.join(distDir, 'assets', 'jyx2-3d', 'scenes', 'xiastart_roguelike')
     );
     removedDirs += removeDirIfExists(path.join(distDir, 'assets', 'jyx2', 'roguelike-head'));
+    removedDirs += removeDirIfExists(path.join(distDir, 'assets', 'jyx2', 'roguelike-musics'));
     removedFiles += removeFileIfExists(path.join(distDir, 'assets', 'jyx2', 'ui', 'roguelike-bg.png'));
   }
 

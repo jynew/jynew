@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { audioEngine, resolveModMusicPrefix } from '../assets/audioEngine';
 import {
   applyTerrainBrushStroke,
   createDefaultTerrainEdits,
@@ -411,6 +412,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
     loadProjectIntoEditor: (mod, binding) => {
       const cloned = deepClone(mod);
       normalizeBattleScenesInMod(cloned);
+      audioEngine.setMusicPrefix(resolveModMusicPrefix(cloned));
       lastCoalesceKey = null;
       lastCoalesceAt = 0;
       set({

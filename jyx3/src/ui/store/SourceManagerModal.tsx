@@ -139,19 +139,25 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
     setLocalLoading(true);
     try {
       const picked = await pickLocalSourceDirectory();
-      if (!picked.ok || !picked.handleKey) {
+      if (!picked.ok || (!picked.handleKey && !picked.localPath)) {
         if (picked.error && !picked.error.includes('取消')) {
           pushToast(picked.error, 'warn');
         }
         return;
       }
-      setLocalHandleKey(picked.handleKey);
-      setLocalPath('');
+      if (picked.localPath) {
+        setLocalPath(picked.localPath);
+        setLocalHandleKey(undefined);
+      } else {
+        setLocalHandleKey(picked.handleKey);
+        setLocalPath('');
+      }
       if (!localName.trim() && picked.name) {
         setLocalName(picked.name);
       }
       setLocalPreview(
         await previewLocalDirSource({
+          localPath: picked.localPath,
           fsHandleKey: picked.handleKey,
           requestPermission: true,
         })
@@ -405,7 +411,14 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                         <div className="flex items-center gap-1.5">
                           {st.status === 'needs-permission' && config.kind === 'local-dir' && (
                             <button
-                              onClick={() => void authorizeAndRefreshLocalDirSource(config.id)}
+                              onClick={async () => {
+                                const res = await authorizeAndRefreshLocalDirSource(config.id);
+                                if (res.ok) {
+                                  pushToast(`已重新授权并刷新【${config.name}】`, 'success');
+                                } else if (res.error && !res.error.includes('取消')) {
+                                  pushToast(res.error, 'warn');
+                                }
+                              }}
                               className="flex items-center gap-1 rounded-lg border border-amber-500/60 bg-amber-500/20 px-2.5 py-1 text-xs text-amber-200 hover:bg-amber-500/30"
                             >
                               <ShieldCheck className="h-3.5 w-3.5" /> 授权并刷新

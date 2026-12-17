@@ -1,5 +1,9 @@
 import type { ModPackage } from '../core/schema/modSchema';
 import type { GameSaveData } from '../core/schema/saveSchema';
+import {
+  makeScopedSaveStorageKey,
+  normalizeScopedSavesRecord,
+} from '../core/save/saveIsolation';
 import type {
   ModCloneOrigin,
   ModSourceConfig,
@@ -347,43 +351,74 @@ export async function deleteModAssetBlobsByModId(modId: string): Promise<void> {
   }
 }
 
-export async function listSaveSlots(): Promise<GameSaveData[]> {
+export async function listSaveSlots(modId?: string): Promise<GameSaveData[]> {
   if (isTauriRuntime()) {
     const rawList = await tauriInvoke<string[]>('list_saves');
-    const out: GameSaveData[] = [];
+    const dedup = new Map<string, GameSaveData>();
     for (const raw of rawList) {
       try {
-        out.push(JSON.parse(raw) as GameSaveData);
+        const parsed = JSON.parse(raw) as GameSaveData;
+        if (!parsed?.modId || !parsed?.slotId) continue;
+        const key = makeScopedSaveStorageKey(parsed.modId, parsed.slotId);
+        const prev = dedup.get(key);
+        if (!prev || (parsed.savedAt ?? '') >= (prev.savedAt ?? '')) {
+          dedup.set(key, parsed);
+        }
       } catch {
         // ignore corrupted save
       }
     }
-    return out.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+    const all = Array.from(dedup.values()).sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+    return modId ? all.filter((sv) => sv.modId === modId) : all;
   }
-  const map = readLocalRecord<GameSaveData>(LS_SAVES_KEY);
-  return Object.values(map).sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+  const rawMap = readLocalRecord<GameSaveData>(LS_SAVES_KEY);
+  const { map, migrated } = normalizeScopedSavesRecord(rawMap);
+  if (migrated) {
+    writeLocalRecord(LS_SAVES_KEY, map);
+  }
+  const all = Object.values(map).sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+  return modId ? all.filter((sv) => sv.modId === modId) : all;
 }
 
 export async function saveGameSlot(save: GameSaveData): Promise<void> {
+  const storageKey = makeScopedSaveStorageKey(save.modId, save.slotId);
   if (isTauriRuntime()) {
     await tauriInvoke<void>('save_game_slot', {
-      slotId: save.slotId,
+      slotId: storageKey,
       payload: JSON.stringify(save, null, 2),
     });
     return;
   }
-  const map = readLocalRecord<GameSaveData>(LS_SAVES_KEY);
-  map[save.slotId] = save;
+  const rawMap = readLocalRecord<GameSaveData>(LS_SAVES_KEY);
+  const { map } = normalizeScopedSavesRecord(rawMap);
+  map[storageKey] = save;
   writeLocalRecord(LS_SAVES_KEY, map);
 }
 
-export async function deleteSaveSlot(slotId: string): Promise<void> {
+export async function deleteSaveSlot(slotId: string, modId?: string): Promise<void> {
   if (isTauriRuntime()) {
-    await tauriInvoke<void>('delete_save_slot', { slotId });
+    if (modId) {
+      await tauriInvoke<void>('delete_save_slot', {
+        slotId: makeScopedSaveStorageKey(modId, slotId),
+      });
+    }
+    // Clean up legacy unscoped file if present and either no modId filter or matching legacy file
+    if (!modId) {
+      await tauriInvoke<void>('delete_save_slot', { slotId });
+    }
     return;
   }
-  const map = readLocalRecord<GameSaveData>(LS_SAVES_KEY);
-  delete map[slotId];
+  const rawMap = readLocalRecord<GameSaveData>(LS_SAVES_KEY);
+  const { map } = normalizeScopedSavesRecord(rawMap);
+  if (modId) {
+    delete map[makeScopedSaveStorageKey(modId, slotId)];
+  } else {
+    for (const [k, sv] of Object.entries(map)) {
+      if (k === slotId || sv.slotId === slotId) {
+        delete map[k];
+      }
+    }
+  }
   writeLocalRecord(LS_SAVES_KEY, map);
 }
 

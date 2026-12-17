@@ -1,0 +1,420 @@
+import * as THREE from 'three';
+import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
+import {
+  resolveEffectiveWeaponCode,
+  resolveWeaponMountFromCatalog,
+  type Jyx2WeaponCatalog,
+  type Jyx2WeaponMeshDef,
+  type Jyx2WeaponMountSpec,
+} from '../../core/battle/jyx2WeaponTypes';
+import type { SkillCategory } from '../../core/schema/modSchema';
+import { loadCachedTexture } from '../core/AssetCache';
+import { applyNativeWuxiaMaterials } from '../pipeline/NativeMaterialSystem';
+
+const WEAPON_CATALOG_URL = '/assets/jyx2-3d/weapons/weapon-catalog.json';
+const TINY_TRANSPARENT_GIF =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+let catalogPromise: Promise<Jyx2WeaponCatalog | null> | null = null;
+let cachedCatalog: Jyx2WeaponCatalog | null = null;
+const weaponTemplateCache = new Map<string, Promise<THREE.Group>>();
+
+// Dedicated FBXLoader whose LoadingManager suppresses broken FBX-embedded local texture paths;
+// authentic JYX2 textures from `/assets/jyx2-3d/weapons/textures/` are applied explicitly afterward.
+const weaponLoadingManager = new THREE.LoadingManager();
+weaponLoadingManager.setURLModifier((url) => {
+  if (/\.(png|jpe?g|tga|bmp|psd|tif|tiff)$/i.test(url.split(/[?#]/)[0])) {
+    return TINY_TRANSPARENT_GIF;
+  }
+  return url;
+});
+const weaponFbxLoader = new FBXLoader(weaponLoadingManager);
+
+export function loadJyx2WeaponCatalog(): Promise<Jyx2WeaponCatalog | null> {
+  if (cachedCatalog) return Promise.resolve(cachedCatalog);
+  if (!catalogPromise) {
+    if (typeof fetch === 'undefined') return Promise.resolve(null);
+    catalogPromise = fetch(WEAPON_CATALOG_URL)
+      .then((res) => {
+        if (!res.ok) return null;
+        return res.json() as Promise<Jyx2WeaponCatalog>;
+      })
+      .then((cat) => {
+        cachedCatalog = cat;
+        return cat;
+      })
+      .catch(() => {
+        catalogPromise = null;
+        return null;
+      });
+  }
+  return catalogPromise;
+}
+
+export function getCachedJyx2WeaponCatalog(): Jyx2WeaponCatalog | null {
+  return cachedCatalog;
+}
+
+/**
+ * Strips the Unity-overwritten FBX root child transform so the raw geometry pivot
+ * sits cleanly at `(0, 0, 0)` (matching `BattleRole.DOMountWeapon` in JYX2).
+ */
+export function normalizeWeaponFbxRoot(rawGroup: THREE.Group, stripRootTransform: boolean): THREE.Group {
+  rawGroup.position.set(0, 0, 0);
+  rawGroup.rotation.set(0, 0, 0);
+  rawGroup.quaternion.identity();
+  rawGroup.scale.set(1, 1, 1);
+
+  if (stripRootTransform && rawGroup.children.length === 1) {
+    const child = rawGroup.children[0];
+    child.position.set(0, 0, 0);
+    child.rotation.set(0, 0, 0);
+    child.quaternion.identity();
+    child.scale.set(1, 1, 1);
+  }
+  return rawGroup;
+}
+
+function buildWeaponMaterial(def: Jyx2WeaponMeshDef): THREE.MeshStandardMaterial {
+  const map = def.textureUrl ? loadCachedTexture(def.textureUrl) : null;
+  if (map) {
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.flipY = true;
+    map.needsUpdate = true;
+  }
+  const baseColor = def.colorHex ? new THREE.Color(def.colorHex) : new THREE.Color(0xd8dde6);
+  // Brighten slightly so cel-shaded steel blades read clearly against dark scenes
+  baseColor.lerp(new THREE.Color(0xffffff), 0.22);
+  return new THREE.MeshStandardMaterial({
+    color: baseColor,
+    map: map ?? undefined,
+    metalness: 0.32,
+    roughness: 0.42,
+    side: THREE.DoubleSide,
+  });
+}
+
+async function loadWeaponTemplate(def: Jyx2WeaponMeshDef): Promise<THREE.Group> {
+  const key = `${def.id}::${def.fbxUrl}::${def.textureUrl ?? ''}`;
+  let cached = weaponTemplateCache.get(key);
+  if (!cached) {
+    cached = weaponFbxLoader
+      .loadAsync(def.fbxUrl)
+      .then((group) => {
+        normalizeWeaponFbxRoot(group, def.stripRootTransform);
+        const sharedMat = buildWeaponMaterial(def);
+        group.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            const mesh = obj as THREE.Mesh;
+            mesh.material = sharedMat;
+            mesh.castShadow = true;
+            mesh.receiveShadow = false;
+            mesh.frustumCulled = false;
+          }
+        });
+        // Apply native JYX2 cel-shaded lighting (disable inverted-hull outline on thin blades to prevent scale artifacts)
+        applyNativeWuxiaMaterials(group, {
+          defaultShader: 'character',
+          enableOutlines: false,
+          maxAnisotropy: 8,
+        });
+        group.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            const mesh = obj as THREE.Mesh;
+            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            for (const m of mats) {
+              if (m) m.side = THREE.DoubleSide;
+            }
+          }
+        });
+        return group;
+      })
+      .catch((err) => {
+        weaponTemplateCache.delete(key);
+        throw err;
+      });
+    weaponTemplateCache.set(key, cached);
+  }
+  return cached;
+}
+
+/**
+ * Preloads the weapon catalog and common weapon meshes (Sword/Knife/Cudgel + any extra weaponIds)
+ * so the very first skill selection or attack renders with zero async delay.
+ */
+export async function preloadBattleWeapons(extraWeaponIds: Iterable<string> = []): Promise<void> {
+  const catalog = await loadJyx2WeaponCatalog();
+  if (!catalog) return;
+  const ids = new Set<string>(Object.values(catalog.defaults));
+  for (const id of extraWeaponIds) {
+    if (id && catalog.weapons[id]) ids.add(id);
+  }
+  await Promise.allSettled(
+    Array.from(ids).map((id) => {
+      const def = catalog.weapons[id];
+      return def ? loadWeaponTemplate(def) : Promise.resolve();
+    })
+  );
+}
+
+const PREFERRED_RIGHT_HAND_BONES = [
+  'QuickRigCharacter_RightHand',
+  'QuickRigCharacter1_RightHand',
+  'mixamorig:RightHand',
+  'RightHand',
+  'Bip001 R Hand',
+  'CC_Base_R_Hand',
+];
+
+const FINGER_RE = /(index|middle|ring|pinky|thumb|finger)/i;
+
+/**
+ * Finds the exact JYX2 bind bone on a character rig, with clean case-insensitive
+ * and humanoid RightHand fallbacks for custom or variant skeletons.
+ */
+export function findCharacterBindBone(
+  modelRoot: THREE.Object3D,
+  preferredBoneName?: string
+): THREE.Object3D | null {
+  const byExact = new Map<string, THREE.Object3D>();
+  const byLower = new Map<string, THREE.Object3D>();
+  const allNodes: THREE.Object3D[] = [];
+
+  modelRoot.traverse((obj) => {
+    if (!obj.name) return;
+    allNodes.push(obj);
+    if (!byExact.has(obj.name)) byExact.set(obj.name, obj);
+    const low = obj.name.toLowerCase();
+    if (!byLower.has(low)) byLower.set(low, obj);
+  });
+
+  if (preferredBoneName) {
+    const exact = byExact.get(preferredBoneName);
+    if (exact) return exact;
+    const low = byLower.get(preferredBoneName.toLowerCase());
+    if (low) return low;
+
+    // Handle QuickRigCharacter_RightHand <-> QuickRigCharacter1_RightHand or prefix variants
+    const suffix = preferredBoneName.split(/[_:]/).pop()?.toLowerCase();
+    if (suffix && (suffix === 'righthand' || suffix === 'lefthand')) {
+      const wantLeft = suffix === 'lefthand';
+      const match = allNodes.find((n) => {
+        const l = n.name.toLowerCase();
+        if (FINGER_RE.test(l)) return false;
+        return wantLeft
+          ? /(?:left|l)[_:\s-]?hand$/i.test(n.name)
+          : /(?:right|r)[_:\s-]?hand$/i.test(n.name);
+      });
+      if (match) return match;
+    }
+  }
+
+  for (const name of PREFERRED_RIGHT_HAND_BONES) {
+    const found = byExact.get(name) ?? byLower.get(name.toLowerCase());
+    if (found) return found;
+  }
+
+  return (
+    allNodes.find(
+      (n) => !FINGER_RE.test(n.name) && /(?:right|r)[_:\s-]?hand$/i.test(n.name)
+    ) ?? null
+  );
+}
+
+/**
+ * Synthesizes a calibrated mount transform for characters not listed in `weapon-catalog.json`
+ * (e.g., custom MOD characters or JYX2 unarmed bosses taught weapon skills), compensating
+ * automatically for `0.01`-scaled QuickRig skeletons vs `1.0`-scaled Mixamo/QuickRig skeletons.
+ */
+function buildAutoRightHandMountSpec(
+  bone: THREE.Object3D,
+  weaponCode: number,
+  catalog: Jyx2WeaponCatalog
+): Jyx2WeaponMountSpec | null {
+  const defaultWeaponId = catalog.defaults[String(weaponCode)] ?? catalog.defaults['1'];
+  if (!defaultWeaponId || !catalog.weapons[defaultWeaponId]) return null;
+
+  bone.updateWorldMatrix(true, false);
+  const wPos = new THREE.Vector3();
+  const wQuat = new THREE.Quaternion();
+  const wScale = new THREE.Vector3();
+  bone.matrixWorld.decompose(wPos, wQuat, wScale);
+  const avgScale = (Math.abs(wScale.x) + Math.abs(wScale.y) + Math.abs(wScale.z)) / 3;
+  const invScale = avgScale > 1e-4 ? 1 / avgScale : 1;
+
+  const isMixamo = bone.name.toLowerCase().includes('mixamorig');
+  // Reference calibrated grips from 小虾米 (mixamorig) and 乔峰 (QuickRig)
+  const refRole = isMixamo ? catalog.byRoleName['小虾米'] : catalog.byRoleName['乔峰'];
+  const refMount = refRole?.[String(weaponCode)] ?? refRole?.['1'];
+  if (refMount) {
+    return {
+      weaponCode,
+      bindBone: bone.name,
+      weaponId: defaultWeaponId,
+      position: [
+        refMount.position[0] * invScale,
+        refMount.position[1] * invScale,
+        refMount.position[2] * invScale,
+      ],
+      quaternion: [...refMount.quaternion] as [number, number, number, number],
+      scale: [
+        refMount.scale[0] * invScale,
+        refMount.scale[1] * invScale,
+        refMount.scale[2] * invScale,
+      ],
+    };
+  }
+
+  return {
+    weaponCode,
+    bindBone: bone.name,
+    weaponId: defaultWeaponId,
+    position: [0, 0.04 * invScale, 0],
+    quaternion: [0, 0, 0, 1],
+    scale: [invScale, invScale, invScale],
+  };
+}
+
+export interface WeaponMountRequestOptions {
+  roleName?: string;
+  modelUrl?: string;
+  category?: SkillCategory;
+}
+
+export interface CharacterWeaponController {
+  mountWeapon: (
+    weaponCode?: number | null,
+    opts?: WeaponMountRequestOptions
+  ) => Promise<void>;
+  unmountWeapon: () => void;
+  getCurrentWeaponCode: () => number;
+  getCurrentWeaponObject: () => THREE.Object3D | null;
+}
+
+/**
+ * Per-character weapon mount controller matching JYX2's `BattleRole.DOMountWeapon` /
+ * `UnMountCurrentWeapon` with cached per-weapon instances and async race protection.
+ */
+export function createCharacterWeaponController(
+  modelRoot: THREE.Object3D,
+  defaultModelUrl?: string
+): CharacterWeaponController {
+  const cachedInstances = new Map<string, THREE.Object3D>();
+  let currentWeaponObj: THREE.Object3D | null = null;
+  let currentWeaponCode = 0;
+  let mountSeq = 0;
+
+  const hideCurrent = () => {
+    if (currentWeaponObj) {
+      currentWeaponObj.visible = false;
+      currentWeaponObj = null;
+    }
+    currentWeaponCode = 0;
+  };
+
+  return {
+    unmountWeapon() {
+      mountSeq++;
+      hideCurrent();
+    },
+
+    getCurrentWeaponCode() {
+      return currentWeaponCode;
+    },
+
+    getCurrentWeaponObject() {
+      return currentWeaponObj;
+    },
+
+    async mountWeapon(weaponCode, opts = {}) {
+      const effectiveCode = resolveEffectiveWeaponCode(weaponCode, opts.category);
+      const seq = ++mountSeq;
+
+      if (effectiveCode <= 0) {
+        hideCurrent();
+        return;
+      }
+
+      const catalog = cachedCatalog ?? (await loadJyx2WeaponCatalog());
+      if (seq !== mountSeq || !catalog) return;
+
+      const modelUrl = opts.modelUrl ?? defaultModelUrl;
+      let spec = resolveWeaponMountFromCatalog(catalog, effectiveCode, {
+        roleName: opts.roleName,
+        modelUrl,
+      });
+
+      let bindBone = spec ? findCharacterBindBone(modelRoot, spec.bindBone) : null;
+      if (!spec || !bindBone) {
+        bindBone = findCharacterBindBone(modelRoot);
+        if (!bindBone) {
+          // Non-humanoid creature (bear/wolf/spider/etc.) — no hand bone to mount a weapon
+          hideCurrent();
+          return;
+        }
+        spec = buildAutoRightHandMountSpec(bindBone, effectiveCode, catalog);
+        if (!spec) {
+          hideCurrent();
+          return;
+        }
+      }
+
+      const weaponDef = catalog.weapons[spec.weaponId];
+      if (!weaponDef) {
+        hideCurrent();
+        return;
+      }
+
+      const cacheKey = `${spec.weaponCode}:${spec.weaponId}:${bindBone.name}`;
+      const existing = cachedInstances.get(cacheKey);
+      if (existing) {
+        if (currentWeaponObj && currentWeaponObj !== existing) {
+          currentWeaponObj.visible = false;
+        }
+        existing.position.set(spec.position[0], spec.position[1], spec.position[2]);
+        existing.quaternion.set(
+          spec.quaternion[0],
+          spec.quaternion[1],
+          spec.quaternion[2],
+          spec.quaternion[3]
+        );
+        existing.scale.set(spec.scale[0], spec.scale[1], spec.scale[2]);
+        existing.visible = true;
+        currentWeaponObj = existing;
+        currentWeaponCode = effectiveCode;
+        return;
+      }
+
+      try {
+        const template = await loadWeaponTemplate(weaponDef);
+        if (seq !== mountSeq) return;
+
+        const instance = template.clone(true);
+        instance.name = `__jyx3_weapon_${spec.weaponCode}_${spec.weaponId}`;
+        instance.userData.jyx3WeaponMount = true;
+        instance.userData.weaponCode = spec.weaponCode;
+        instance.userData.weaponId = spec.weaponId;
+        instance.position.set(spec.position[0], spec.position[1], spec.position[2]);
+        instance.quaternion.set(
+          spec.quaternion[0],
+          spec.quaternion[1],
+          spec.quaternion[2],
+          spec.quaternion[3]
+        );
+        instance.scale.set(spec.scale[0], spec.scale[1], spec.scale[2]);
+        instance.visible = true;
+
+        bindBone.add(instance);
+        cachedInstances.set(cacheKey, instance);
+
+        if (currentWeaponObj && currentWeaponObj !== instance) {
+          currentWeaponObj.visible = false;
+        }
+        currentWeaponObj = instance;
+        currentWeaponCode = effectiveCode;
+      } catch (err) {
+        console.warn(`[WeaponMount] Failed to load weapon ${weaponDef.id}:`, err);
+      }
+    },
+  };
+}

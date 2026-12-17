@@ -5,6 +5,7 @@ import {
   applyNativeWuxiaMaterials,
   type NativeShaderUniformRef,
 } from '../pipeline/NativeMaterialSystem';
+import { createCharacterWeaponController } from './WeaponMountManager';
 
 function createSoftContactShadowTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -152,6 +153,7 @@ export async function loadNativeCharacter(
 
   let flashTimer = 0;
   let flashDur = 0.25;
+  const weaponController = createCharacterWeaponController(cloned, modelUrl);
 
   const handle: AnimatedCharacterHandle = {
     group: wrapper,
@@ -161,6 +163,19 @@ export async function loadNativeCharacter(
     mixer,
     actions,
     currentAnim: actions.idle ? 'idle' : '',
+    modelUrl,
+    mountWeapon(weaponCode, weaponOpts) {
+      return weaponController.mountWeapon(weaponCode, {
+        ...weaponOpts,
+        modelUrl: weaponOpts?.modelUrl ?? modelUrl,
+      });
+    },
+    unmountWeapon() {
+      weaponController.unmountWeapon();
+    },
+    getMountedWeaponCode() {
+      return weaponController.getCurrentWeaponCode();
+    },
     setTimeScale(scale: number) {
       if (mixer) mixer.timeScale = scale;
     },

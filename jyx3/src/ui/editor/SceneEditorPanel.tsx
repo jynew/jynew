@@ -1307,7 +1307,11 @@ export const SceneEditorPanel: React.FC = () => {
                           : '无匹配素材，请尝试更换分类或关键词'}
                       </div>
                     ) : (
-                      <div className="grid grid-cols-2 gap-1.5">
+                      <div
+                        data-testid="scene-prefab-grid"
+                        className="grid gap-1.5"
+                        style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(112px, 1fr))' }}
+                      >
                         {shownPrefabs.map((item) => {
                           const active =
                             placementTool?.kind === 'prop' &&
@@ -1403,7 +1407,7 @@ export const SceneEditorPanel: React.FC = () => {
                           );
                         })}
                         {filteredPrefabs.length > shownPrefabs.length && (
-                          <div className="col-span-2 pt-1 text-center text-[10px] text-stone-500">
+                          <div className="col-span-full pt-1 text-center text-[10px] text-stone-500">
                             还有 {filteredPrefabs.length - shownPrefabs.length} 个素材，请输入关键词过滤显示
                           </div>
                         )}

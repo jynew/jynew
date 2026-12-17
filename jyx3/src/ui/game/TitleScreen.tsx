@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Trash2, Volume2, VolumeX } from 'lucide-react';
 import { useResolvedAssetUrl } from '../../assets/assetResolver';
-import { audioEngine } from '../../assets/audioEngine';
+import { audioEngine, resolveModMusicPrefix } from '../../assets/audioEngine';
 import {
   getFallbackPortraitUrl,
   getJyx2UiUrl,
@@ -9,6 +9,7 @@ import {
   resolveImageAssetUrl,
 } from '../../assets/jyx2Assets';
 import { validateMod } from '../../core/mod/validateMod';
+import { filterSavesForMod, formatSaveSlotTitle } from '../../core/save/saveIsolation';
 import { rollProtagonistStats } from '../../core/rpg/roleLogic';
 import type { ModPackage } from '../../core/schema/modSchema';
 import type { RoleInstance } from '../../core/schema/saveSchema';
@@ -83,7 +84,12 @@ export const TitleScreen: React.FC = () => {
     setRolledRole(rollProtagonistStats(protDef, defName, Math.random, useJyx2Roller));
   }, [protDef, activeMod.jyx2Meta?.defaultRoleName, useJyx2Roller]);
 
+  useEffect(() => {
+    audioEngine.setMusicPrefix(resolveModMusicPrefix(activeMod));
+  }, [activeMod]);
+
   const wakeAudio = () => {
+    audioEngine.setMusicPrefix(resolveModMusicPrefix(activeMod));
     audioEngine.resumeIfNeeded();
     audioEngine.playBgm(activeMod.jyx2Meta?.titleMusicId ?? '16');
   };
@@ -153,11 +159,13 @@ export const TitleScreen: React.FC = () => {
     }
   };
 
-  const handleDeleteSave = async (slotId: string) => {
-    await deleteSaveSlot(slotId);
+  const handleDeleteSave = async (slotId: string, modId: string) => {
+    await deleteSaveSlot(slotId, modId);
     const updated = await listSaveSlots();
     useGameStore.setState({ saves: updated });
   };
+
+  const currentModSaves = filterSavesForMod(saves, activeMod.meta.id);
 
   // Classic 12 attributes matching GameConst.ProItemDic + RandomPropertyComponent (4 columns x 3 rows)
   const jyx2AttrItems: Array<{ label: string; value: number; max: number }> = [
@@ -433,7 +441,10 @@ export const TitleScreen: React.FC = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4">
           <div className="jyx2-frame w-full max-w-xl p-5">
             <div className="flex items-center justify-between border-b border-white/15 pb-3">
-              <h2 className="jyx2-font text-2xl text-white">选择存档位</h2>
+              <h2 className="jyx2-font text-2xl text-white">
+                选择存档位
+                <span className="ml-2 text-sm text-[#FF9610]">（{activeMod.meta.name}）</span>
+              </h2>
               <button
                 onClick={() => setSubView('home')}
                 className="jyx2-btn px-4 py-1 text-base"
@@ -442,30 +453,28 @@ export const TitleScreen: React.FC = () => {
               </button>
             </div>
             <div className="mt-4 max-h-80 space-y-2.5 overflow-y-auto pr-1">
-              {saves.length === 0 ? (
+              {currentModSaves.length === 0 ? (
                 <div className="jyx2-font py-10 text-center text-lg text-stone-400">
-                  存档为空
+                  当前 MOD 暂无存档
                 </div>
               ) : (
-                saves.map((sv) => {
-                  const slotNumMatch = /(\d+)$/.exec(sv.slotId);
-                  const slotNum = slotNumMatch ? Number(slotNumMatch[1]) : 1;
-                  const cnNum = ['零', '一', '二', '三', '四', '五'][slotNum] ?? String(slotNum);
+                currentModSaves.map((sv) => {
+                  const slotTitle = formatSaveSlotTitle(sv.slotId);
                   return (
                   <div
-                    key={sv.slotId}
+                    key={`${sv.modId}::${sv.slotId}`}
                     className="jyx2-frame-sm flex items-center justify-between gap-4 px-4 py-2.5"
                   >
                     <div className="flex items-center gap-5">
                       <span className="jyx2-font text-2xl text-[#FF9610]">
-                        存档{cnNum}
+                        {slotTitle}
                       </span>
                       <div>
                         <div className="jyx2-font text-lg text-white">
                           {sv.label}
                         </div>
                         <div className="text-xs text-[#C8C8C8]">
-                          {sv.sceneName} · {sv.modName} · {new Date(sv.savedAt).toLocaleString()}
+                          {sv.sceneName} · {new Date(sv.savedAt).toLocaleString()}
                         </div>
                       </div>
                     </div>
@@ -477,7 +486,7 @@ export const TitleScreen: React.FC = () => {
                         载入
                       </button>
                       <button
-                        onClick={() => void handleDeleteSave(sv.slotId)}
+                        onClick={() => void handleDeleteSave(sv.slotId, sv.modId)}
                         className="jyx2-btn p-1.5 text-stone-300"
                         title="删除存档"
                       >

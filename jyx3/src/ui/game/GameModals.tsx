@@ -9,6 +9,11 @@ import {
   getPortraitUrl,
 } from '../../assets/jyx2Assets';
 import { buildItemMap, expNeededForLevel, getEffectiveStats } from '../../core/rpg/roleLogic';
+import {
+  filterSavesForMod,
+  findModSaveSlot,
+  formatSaveSlotTitle,
+} from '../../core/save/saveIsolation';
 import { useGameStore } from '../../store/gameStore';
 
 function renderRichWuxiaText(raw: string): React.ReactNode {
@@ -1350,6 +1355,7 @@ export const SystemModal: React.FC<{
   initialView?: 'menu' | 'console';
 }> = ({ onClose, initialView = 'menu' }) => {
   const {
+    activeMod,
     saves,
     audioMuted,
     graphicsQuality,
@@ -1367,7 +1373,12 @@ export const SystemModal: React.FC<{
   const [bgmVol, setBgmVol] = useState(() => Math.round(audioEngine.getBgmVolume() * 100));
   const [sfxVol, setSfxVol] = useState(() => Math.round(audioEngine.getSfxVolume() * 100));
   const [cmdInput, setCmdInput] = useState('');
-  const slots = ['slot_1', 'slot_2', 'slot_3'];
+  const modSaves = filterSavesForMod(saves, activeMod.meta.id);
+  const hasAutoSave = Boolean(findModSaveSlot(modSaves, activeMod.meta.id, 'autosave'));
+  const slots =
+    view === 'load' && hasAutoSave
+      ? ['slot_1', 'slot_2', 'slot_3', 'autosave']
+      : ['slot_1', 'slot_2', 'slot_3'];
 
   useEffect(() => {
     if (view === 'menu' && !confirmExit) return;
@@ -1455,15 +1466,15 @@ export const SystemModal: React.FC<{
           </div>
           <div className="mt-4 space-y-2.5">
             {slots.map((slotId, idx) => {
-              const existing = saves.find((s) => s.slotId === slotId);
+              const existing = findModSaveSlot(modSaves, activeMod.meta.id, slotId);
               return (
                 <div
-                  key={slotId}
+                  key={`${activeMod.meta.id}::${slotId}`}
                   className="jyx2-frame-sm flex items-center justify-between gap-4 px-4 py-2.5"
                 >
                   <div className="flex items-center gap-5">
                     <span className="jyx2-font text-2xl text-[#FF9610]">
-                      存档{['一', '二', '三'][idx] ?? idx + 1}
+                      {formatSaveSlotTitle(slotId, idx)}
                     </span>
                     <div>
                       <div className="jyx2-font text-lg text-white">
@@ -1723,9 +1734,10 @@ export const EndingModal: React.FC = () => {
 };
 
 export const GameOverModal: React.FC = () => {
-  const { gameOver, saves, loadFromSave, exitToTitle } = useGameStore();
+  const { activeMod, gameOver, saves, loadFromSave, exitToTitle } = useGameStore();
   const [showLoads, setShowLoads] = useState(false);
   if (!gameOver) return null;
+  const modSaves = filterSavesForMod(saves, activeMod.meta.id);
 
   return (
     <div className="fixed inset-0 z-[70] flex flex-col items-center justify-center bg-black/95 p-4">
@@ -1745,16 +1757,16 @@ export const GameOverModal: React.FC = () => {
 
         {showLoads && (
           <div className="mt-4 max-h-48 w-full space-y-2 overflow-y-auto text-left">
-            {saves.length === 0 ? (
-              <div className="jyx2-font py-4 text-center text-stone-400">尚无可用存档</div>
+            {modSaves.length === 0 ? (
+              <div className="jyx2-font py-4 text-center text-stone-400">当前 MOD 尚无可用存档</div>
             ) : (
-              saves.map((sv) => (
+              modSaves.map((sv) => (
                 <div
-                  key={sv.slotId}
+                  key={`${sv.modId}::${sv.slotId}`}
                   className="jyx2-frame-sm flex items-center justify-between px-3 py-2"
                 >
                   <div className="jyx2-font text-sm text-white">
-                    {sv.label} · {sv.sceneName}
+                    {formatSaveSlotTitle(sv.slotId)} · {sv.label} · {sv.sceneName}
                   </div>
                   <button
                     onClick={() => {

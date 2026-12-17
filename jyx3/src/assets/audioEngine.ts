@@ -1,5 +1,72 @@
-// Hybrid Real MP3/SFX Audio Engine (jyx2 remixed OST) + Custom MOD Audio + Web Audio Pentatonic Fallback
+// Hybrid Real MP3/SFX Audio Engine (per-MOD jyx2 OST banks) + Custom MOD Audio + Web Audio Pentatonic Fallback
 import { isLocalModAssetPath, resolveModAssetUrlAsync, resolveModAssetUrlSync } from './assetResolver';
+
+const DEFAULT_MUSIC_PREFIX = 'musics';
+
+/**
+ * Known track IDs inside MOD-specific music banks so missing IDs resolve cleanly to
+ * the base `/assets/jyx2/musics/<id>.mp3` without triggering HTTP 404 errors.
+ */
+const BUILTIN_MUSIC_BANK_TRACKS: Record<string, ReadonlySet<string>> = {
+  'sample-musics': new Set([
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+    '10', '11', '12', '13', '14', '15', '16', '17', '18', '19',
+    '21', '22', '23',
+  ]),
+  'roguelike-musics': new Set(['0', '22']),
+};
+
+export interface ModMusicMetaLike {
+  meta?: { id?: string | null } | null;
+  jyx2Meta?: {
+    assetMusicPrefix?: string | null;
+    assetHeadPrefix?: string | null;
+  } | null;
+}
+
+export function normalizeMusicPrefix(prefix?: string | null): string {
+  const cleaned = String(prefix ?? '')
+    .trim()
+    .replace(/^\/+|\/+$/g, '');
+  if (!cleaned || /[^a-zA-Z0-9_-]/.test(cleaned)) {
+    return DEFAULT_MUSIC_PREFIX;
+  }
+  return cleaned;
+}
+
+export function resolveModMusicPrefix(mod?: ModMusicMetaLike | null): string {
+  const explicit = mod?.jyx2Meta?.assetMusicPrefix?.trim();
+  if (explicit) {
+    return normalizeMusicPrefix(explicit);
+  }
+  const headPrefix = mod?.jyx2Meta?.assetHeadPrefix?.trim();
+  const modId = (mod?.meta?.id ?? '').trim().toLowerCase();
+  if (headPrefix === 'sample-head' || modId.startsWith('jyx2-sample')) {
+    return 'sample-musics';
+  }
+  if (headPrefix === 'roguelike-head' || modId.startsWith('xiastart-roguelike')) {
+    return 'roguelike-musics';
+  }
+  return DEFAULT_MUSIC_PREFIX;
+}
+
+export function resolveBuiltinMusicUrl(
+  trackId: string,
+  musicPrefix: string = DEFAULT_MUSIC_PREFIX
+): string {
+  const id = String(trackId ?? '').trim();
+  const prefix = normalizeMusicPrefix(musicPrefix);
+  const knownSet = BUILTIN_MUSIC_BANK_TRACKS[prefix];
+  if (prefix !== DEFAULT_MUSIC_PREFIX && (!knownSet || knownSet.has(id))) {
+    return `/assets/jyx2/${prefix}/${id}.mp3`;
+  }
+  return `/assets/jyx2/${DEFAULT_MUSIC_PREFIX}/${id}.mp3`;
+}
+
+export function isBuiltinMusicUrl(url: string | undefined | null): boolean {
+  if (!url) return false;
+  return /\/(?:[a-z0-9_-]+-)?musics\//i.test(url);
+}
 
 function isDirectAudioSource(raw: string): boolean {
   if (!raw) return false;
@@ -46,7 +113,9 @@ class WuxiaAudioEngine {
   private muted = detectDefaultMuted();
   private bgmVolume = 0.45;
   private sfxVolume = 0.6;
+  private musicPrefix = DEFAULT_MUSIC_PREFIX;
   private currentTrack: string | null = null;
+  private currentTrackKey: string | null = null;
   private timer: number | null = null;
   private step = 0;
 
@@ -111,10 +180,36 @@ class WuxiaAudioEngine {
     return this.muted;
   }
 
+  public getMusicPrefix(): string {
+    return this.musicPrefix;
+  }
+
+  public setMusicPrefix(prefix?: string | null): void {
+    const next = normalizeMusicPrefix(prefix);
+    if (next === this.musicPrefix) return;
+    this.musicPrefix = next;
+    // Invalidate any numeric track from the previous MOD's music bank so switching MODs never leaks OSTs.
+    if (this.currentTrack && /^\d+$/.test(this.currentTrack)) {
+      this.currentTrack = null;
+      this.currentTrackKey = null;
+      if (this.bgmAudio) {
+        this.bgmAudio.pause();
+      }
+    }
+  }
+
+  public getCurrentBgmSrc(): string | null {
+    return this.bgmAudio?.getAttribute('src') ?? this.currentTrackKey;
+  }
+
   public playBgm(track: string): void {
     const id = String(track ?? '').trim();
     if (!id || id === '-1') return;
-    if (this.currentTrack === id && (this.bgmAudio || this.timer !== null)) {
+    const isNumeric = /^\d+$/.test(id);
+    const resolvedNumericSrc = isNumeric ? resolveBuiltinMusicUrl(id, this.musicPrefix) : null;
+    const trackKey = resolvedNumericSrc ?? id;
+
+    if (this.currentTrackKey === trackKey && (this.bgmAudio || this.timer !== null)) {
       if (this.bgmAudio && this.bgmAudio.paused && !this.muted) {
         void this.bgmAudio.play().catch(() => {});
       }
@@ -122,21 +217,37 @@ class WuxiaAudioEngine {
     }
 
     this.currentTrack = id;
+    this.currentTrackKey = trackKey;
     this.stopBgmTimer();
 
     if (typeof window === 'undefined') return;
 
-    // Numeric track ID -> play real jyx2 remixed MP3!
-    if (/^\d+$/.test(id)) {
-      const src = `/assets/jyx2/musics/${id}.mp3`;
+    // Numeric track ID -> play active MOD's isolated MP3 bank (with graceful base-bank fallback)!
+    if (resolvedNumericSrc) {
       if (!this.bgmAudio) {
         this.bgmAudio = new Audio();
         this.bgmAudio.loop = true;
       }
-      this.bgmAudio.src = src;
-      this.bgmAudio.volume = this.muted ? 0 : this.bgmVolume;
+      const fallbackSrc = `/assets/jyx2/${DEFAULT_MUSIC_PREFIX}/${id}.mp3`;
+      const audioEl = this.bgmAudio;
+      if (resolvedNumericSrc !== fallbackSrc) {
+        audioEl.onerror = () => {
+          audioEl.onerror = null;
+          if (this.currentTrack === id && audioEl.getAttribute('src') === resolvedNumericSrc) {
+            this.currentTrackKey = fallbackSrc;
+            audioEl.src = fallbackSrc;
+            if (!this.muted) {
+              void audioEl.play().catch(() => {});
+            }
+          }
+        };
+      } else {
+        audioEl.onerror = null;
+      }
+      audioEl.src = resolvedNumericSrc;
+      audioEl.volume = this.muted ? 0 : this.bgmVolume;
       if (!this.muted) {
-        void this.bgmAudio.play().catch(() => {
+        void audioEl.play().catch(() => {
           // Will start automatically once user interacts
         });
       }
@@ -151,6 +262,7 @@ class WuxiaAudioEngine {
           this.bgmAudio = new Audio();
           this.bgmAudio.loop = true;
         }
+        this.bgmAudio.onerror = null;
         this.bgmAudio.src = src;
         this.bgmAudio.volume = this.muted ? 0 : this.bgmVolume;
         if (!this.muted) {
@@ -193,8 +305,10 @@ class WuxiaAudioEngine {
 
   public stopBgm(): void {
     this.currentTrack = null;
+    this.currentTrackKey = null;
     this.stopBgmTimer();
     if (this.bgmAudio) {
+      this.bgmAudio.onerror = null;
       this.bgmAudio.pause();
     }
   }
@@ -302,17 +416,30 @@ class WuxiaAudioEngine {
     }
   }
 
-  public previewAudio(source: string | undefined, kind: 'bgm' | 'sfx' = 'sfx'): void {
+  public previewAudio(
+    source: string | undefined,
+    kind: 'bgm' | 'sfx' = 'sfx',
+    musicPrefix?: string | null
+  ): void {
     this.stopPreview();
     if (!source || this.muted || typeof window === 'undefined') return;
     const raw = source.trim();
     if (!raw || raw === '-1') return;
 
-    const launch = (url: string) => {
+    const launch = (url: string, fallbackUrl?: string) => {
       if (this.muted || !url) return;
       const el = new Audio(url);
       el.volume = kind === 'bgm' ? this.bgmVolume : this.sfxVolume;
       this.previewEl = el;
+      if (fallbackUrl && fallbackUrl !== url) {
+        el.onerror = () => {
+          el.onerror = null;
+          if (this.previewEl === el) {
+            el.src = fallbackUrl;
+            void el.play().catch(() => {});
+          }
+        };
+      }
       el.addEventListener('ended', () => {
         if (this.previewEl === el) this.previewEl = null;
       });
@@ -322,7 +449,7 @@ class WuxiaAudioEngine {
     if (isLocalModAssetPath(raw)) {
       const syncUrl = resolveModAssetUrlSync(raw);
       if (syncUrl && !isLocalModAssetPath(syncUrl)) launch(syncUrl);
-      else void resolveModAssetUrlAsync(raw).then(launch);
+      else void resolveModAssetUrlAsync(raw).then((u) => launch(u));
       return;
     }
     if (/^(https?:|blob:|data:|\/)/i.test(raw)) {
@@ -331,7 +458,10 @@ class WuxiaAudioEngine {
     }
     if (kind === 'bgm') {
       if (/^\d+$/.test(raw)) {
-        launch(`/assets/jyx2/musics/${raw}.mp3`);
+        const prefix = musicPrefix ? normalizeMusicPrefix(musicPrefix) : this.musicPrefix;
+        const primaryUrl = resolveBuiltinMusicUrl(raw, prefix);
+        const fallbackUrl = `/assets/jyx2/${DEFAULT_MUSIC_PREFIX}/${raw}.mp3`;
+        launch(primaryUrl, fallbackUrl);
       } else {
         this.playSfx('click');
       }

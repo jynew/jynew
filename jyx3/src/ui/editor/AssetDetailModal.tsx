@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { useResolvedAssetUrl } from '../../assets/assetResolver';
-import { audioEngine } from '../../assets/audioEngine';
+import { audioEngine, isBuiltinMusicUrl, resolveModMusicPrefix } from '../../assets/audioEngine';
 import { resolveImageAssetUrl } from '../../assets/jyx2Assets';
 import {
   findAssetReferences,
@@ -508,7 +508,8 @@ export const AssetDetailModal: React.FC<{
                   onClick={() =>
                     audioEngine.previewAudio(
                       asset.builtinId ?? asset.url,
-                      asset.url.includes('/musics/') ? 'bgm' : 'sfx'
+                      isBuiltinMusicUrl(asset.url) ? 'bgm' : 'sfx',
+                      resolveModMusicPrefix(mod)
                     )
                   }
                   className="flex items-center gap-1.5 rounded-lg border border-emerald-700/60 bg-emerald-950/60 px-3 py-1.5 text-xs text-emerald-200 hover:bg-emerald-900/60"

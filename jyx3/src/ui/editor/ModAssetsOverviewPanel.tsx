@@ -18,7 +18,12 @@ import {
   X,
 } from 'lucide-react';
 import { useResolvedAssetUrl } from '../../assets/assetResolver';
-import { audioEngine } from '../../assets/audioEngine';
+import {
+  audioEngine,
+  isBuiltinMusicUrl,
+  resolveBuiltinMusicUrl,
+  resolveModMusicPrefix,
+} from '../../assets/audioEngine';
 import {
   loadBuiltinAssetCatalog,
   type BuiltinCatalogPayload,
@@ -180,6 +185,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
 
   const allCollections = useMemo(() => getAllAssetCollections(mod), [mod]);
   const headPrefix = mod.jyx2Meta?.assetHeadPrefix ?? 'head';
+  const musicPrefix = resolveModMusicPrefix(mod);
 
   // Assemble unified list of BOTH local project assets (本地集合 / custom) and built-in JYX2 assets (默认集合 / custom-retagged)
   const unifiedItems = useMemo<UnifiedAssetCardItem[]>(() => {
@@ -315,13 +321,14 @@ export const ModAssetsOverviewPanel: React.FC = () => {
     // 6. Built-in BGM & SFX
     for (const mid of builtinCatalog?.builtinAssets.musics ?? []) {
       const key = `builtin:bgm:${mid}`;
+      const resolvedUrl = resolveBuiltinMusicUrl(mid, musicPrefix);
       out.push({
         origin: 'builtin',
         key,
         name: `原版配乐 #${mid}`,
-        subtitle: `musics/${mid}.mp3`,
+        subtitle: resolvedUrl.replace(/^\/assets\/jyx2\//, ''),
         previewKind: 'audio',
-        url: `/assets/jyx2/musics/${mid}.mp3`,
+        url: resolvedUrl,
         builtinId: mid,
         category: 'audio',
         format: 'mp3',
@@ -371,7 +378,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
     }
 
     return out;
-  }, [mod, builtinCatalog, vfxCatalog, headPrefix]);
+  }, [mod, builtinCatalog, vfxCatalog, headPrefix, musicPrefix]);
 
   const countsByCollection = useMemo(() => {
     const map = new Map<string, number>();
@@ -812,7 +819,10 @@ export const ModAssetsOverviewPanel: React.FC = () => {
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+          <div
+            className="grid gap-2.5"
+            style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(156px, 1fr))' }}
+          >
             {visibleItems.map((item) => (
               <div
                 key={item.key}
@@ -852,7 +862,8 @@ export const ModAssetsOverviewPanel: React.FC = () => {
                           e.stopPropagation();
                           audioEngine.previewAudio(
                             item.builtinId ?? item.url,
-                            item.url.includes('/musics/') ? 'bgm' : 'sfx'
+                            isBuiltinMusicUrl(item.url) ? 'bgm' : 'sfx',
+                            musicPrefix
                           );
                         }}
                         className="flex items-center gap-1 rounded bg-emerald-950/80 px-2 py-0.5 text-[10px] hover:bg-emerald-900"

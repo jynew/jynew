@@ -534,13 +534,19 @@ export const GamePlayView: React.FC = () => {
     if (currentScene.sceneGltfUrl) {
       setReadySceneKey(null);
     }
+    const skillById = new Map(activeMod.skills.map((s) => [s.id, s]));
     renderer.setCharacterCatalog(
-      activeMod.characters.map((c) => ({
-        id: c.id,
-        name: c.name,
-        modelStyle: c.modelStyle,
-        gltfUrl: c.gltfUrl,
-      }))
+      activeMod.characters.map((c) => {
+        const firstSkill = c.skills[0] ? skillById.get(c.skills[0].skillId) : undefined;
+        return {
+          id: c.id,
+          name: c.name,
+          modelStyle: c.modelStyle,
+          gltfUrl: c.gltfUrl,
+          defaultWeaponCode: firstSkill?.weaponCode,
+          defaultSkillCategory: firstSkill?.category,
+        };
+      })
     );
     const protStyle = runtime?.party[0]?.modelStyle ?? 'hero';
     const protCharDef = activeMod.characters.find((c) => c.id === runtime?.party[0]?.characterId);
@@ -792,6 +798,7 @@ export const GamePlayView: React.FC = () => {
         blockVfx: pendingVfx.blockVfx,
         blockVfxAdd: pendingVfx.blockVfxAdd,
         category: pendingVfx.category,
+        weaponCode: pendingVfx.weaponCode,
         fromCell: pendingVfx.fromCell,
         cells: pendingVfx.cells,
         attackerUnitId: pendingVfx.attackerUnitId,

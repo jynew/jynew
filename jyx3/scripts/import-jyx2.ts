@@ -252,6 +252,10 @@ function syncJyx2Media(): void {
   );
   const itemCount = copyDirSync(path.join(bs, 'Items'), path.join(PUBLIC_ASSETS, 'items'));
   const musicCount = copyDirSync(path.join(bs, 'Musics'), path.join(PUBLIC_ASSETS, 'musics'));
+  const sampleMusicCount = copyDirSync(
+    path.join(JYX2_ROOT, 'Assets', 'Mods', 'SAMPLE', 'BuildSource', 'Musics'),
+    path.join(PUBLIC_ASSETS, 'sample-musics')
+  );
   const soundCount = copyDirSync(path.join(bs, 'sound'), path.join(PUBLIC_ASSETS, 'sfx'));
   const sfxCount = copyDirSync(path.join(bs, 'SoundEffect'), path.join(PUBLIC_ASSETS, 'sfx'));
   const uiCount = copyDirSync(path.join(bs, 'UI'), path.join(PUBLIC_ASSETS, 'ui'));
@@ -301,9 +305,9 @@ function syncJyx2Media(): void {
     path.join(rogueDir, 'BuildSource', 'head'),
     path.join(PUBLIC_ASSETS, 'roguelike-head')
   );
-  copyDirSync(
+  const rogueMusicCount = copyDirSync(
     path.join(rogueDir, 'BuildSource', 'Musics'),
-    path.join(PUBLIC_ASSETS, 'musics')
+    path.join(PUBLIC_ASSETS, 'roguelike-musics')
   );
 
   const wasmSrc = path.join(JYX3_ROOT, 'node_modules', 'wasmoon', 'dist', 'glue.wasm');
@@ -314,7 +318,7 @@ function syncJyx2Media(): void {
   }
 
   console.log(
-    `[Sync Media] head=${headCount}, sampleHead=${sampleHeadCount}, items=${itemCount}, musics=${musicCount}, sfx=${soundCount + sfxCount}, ui=${uiCount}`
+    `[Sync Media] head=${headCount}, sampleHead=${sampleHeadCount}, items=${itemCount}, musics=${musicCount}, sampleMusics=${sampleMusicCount}, roguelikeMusics=${rogueMusicCount}, sfx=${soundCount + sfxCount}, ui=${uiCount}`
   );
 }
 
@@ -1053,6 +1057,7 @@ interface BuildModOptions {
   modDesc: string;
   tags?: string[];
   assetHeadPrefix: string;
+  assetMusicPrefix: string;
   titleLogoUrl?: string;
   titleBgUrl: string;
   defaultRoleName: string;
@@ -2043,6 +2048,7 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
     },
     jyx2Meta: {
       assetHeadPrefix: opts.assetHeadPrefix,
+      assetMusicPrefix: opts.assetMusicPrefix,
       titleLogoUrl: opts.titleLogoUrl,
       titleBgUrl: opts.titleBgUrl,
       moneyItemId: moneyId,
@@ -2092,6 +2098,7 @@ async function main(): Promise<void> {
     modAuthor: 'jynew 开源社区',
     modDesc: '1:1 完整还原《金庸群侠传3D重制版》原版剧情、角色立绘、音乐音效、84个经典江湖场景、战棋战斗与 14 本天书主线。',
     assetHeadPrefix: 'head',
+    assetMusicPrefix: 'musics',
     titleLogoUrl: '/assets/jyx2/ui/Login/imagelogo.png',
     titleBgUrl: '/assets/jyx2/ui/sample-bg.png',
     defaultRoleName: '小虾米',
@@ -2111,6 +2118,7 @@ async function main(): Promise<void> {
     modDesc: '《群侠传，启动！》官方原版样例 MOD，扮演借尸还魂的小乞丐莫穿林，七日之内查明死亡真相。',
     tags: ['jyx2', 'wuxia', 'official-default'],
     assetHeadPrefix: 'sample-head',
+    assetMusicPrefix: 'sample-musics',
     titleBgUrl: '/assets/jyx2/ui/sample-bg.png',
     defaultRoleName: '莫穿林',
     useJyx2Roller: false,
@@ -2129,6 +2137,7 @@ async function main(): Promise<void> {
     modDesc: '在无名山谷逐层挑战随机武林强敌，赢取神兵、秘笈与江湖队友，纯自动战斗 Build 构筑与无 S/L 挑战！',
     tags: ['roguelike', 'wuxia', 'auto-battle'],
     assetHeadPrefix: 'head',
+    assetMusicPrefix: 'roguelike-musics',
     titleBgUrl: '/assets/jyx2/ui/roguelike-bg.png',
     defaultRoleName: '陶六一',
     useJyx2Roller: false,

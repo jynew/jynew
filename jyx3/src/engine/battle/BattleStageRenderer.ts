@@ -27,6 +27,12 @@ import type {
 import type { SkillCategory, SkillVfxConfig } from '../../core/schema/modSchema';
 import { loadNativeCharacter } from '../character/CharacterAnimator';
 import {
+  getCachedJyx2WeaponCatalog,
+  loadJyx2WeaponCatalog,
+  preloadBattleWeapons,
+} from '../character/WeaponMountManager';
+import { resolveEffectiveWeaponCode } from '../../core/battle/jyx2WeaponTypes';
+import {
   applyNativeWuxiaMaterials,
   createGhostDepthMaterial,
   createGhostShadowMaterial,
@@ -178,6 +184,8 @@ interface BattleUnitEntry {
   col: number;
   row: number;
   name: string;
+  roleName: string;
+  modelUrl?: string;
   hpPct: number;
   displayedHpPct: number;
   mpPct: number;
@@ -190,6 +198,8 @@ interface BattleUnitEntry {
   pendingHits: PendingHitReaction[];
   hasPendingGltf: boolean;
   stanceGroup?: 'blade' | 'unarmed';
+  desiredWeaponCode?: number;
+  desiredWeaponCategory?: SkillCategory;
 }
 
 let cachedBlockTextures: {
@@ -783,6 +793,29 @@ export class BattleStageRenderer {
             state.grid.originZ + (state.grid.rows * state.grid.cellSize) / 2
           );
       this.cameraRig.configureBattle(focusCenter, this.loadedMeta?.camera);
+
+      // Preload weapon catalog + common/participant weapon meshes in parallel with battle characters
+      const weaponPreloadPromise = (async () => {
+        const cat = getCachedJyx2WeaponCatalog() ?? (await loadJyx2WeaponCatalog());
+        const extraIds = new Set<string>();
+        if (cat) {
+          for (const u of state.units) {
+            const cInfo = charCatalog.get(u.role.characterId);
+            const rName = cInfo?.name ?? u.role.name;
+            const mKey = cInfo?.gltfUrl?.split(/[?#]/)[0].split('/').pop()?.toLowerCase() ?? '';
+            const roleMounts = cat.byRoleName[rName];
+            const modelMounts = mKey ? cat.byModel[mKey] : undefined;
+            for (const m of Object.values(roleMounts ?? {})) extraIds.add(m.weaponId);
+            for (const m of Object.values(modelMounts ?? {})) extraIds.add(m.weaponId);
+          }
+        }
+        await preloadBattleWeapons(extraIds);
+      })()
+        .catch(() => {})
+        .finally(() => {
+          this.pendingUnitLoads.delete(weaponPreloadPromise);
+        });
+      this.pendingUnitLoads.add(weaponPreloadPromise);
     }
 
     const activeUnitId = state.turnOrder[state.activeUnitIndex];
@@ -793,7 +826,13 @@ export class BattleStageRenderer {
       let entry = this.units.get(unit.unitId);
       if (!entry) {
         const ringColor = unit.team === 'player' ? 0x38bdf8 : 0xef4444;
-        const charGltf = charCatalog.get(unit.role.characterId)?.gltfUrl;
+        const catalogEntry = charCatalog.get(unit.role.characterId);
+        const charGltf = catalogEntry?.gltfUrl;
+        const canonicalRoleName = catalogEntry?.name ?? unit.role.name;
+        const initialWeaponCode = resolveEffectiveWeaponCode(
+          catalogEntry?.defaultWeaponCode,
+          catalogEntry?.defaultSkillCategory
+        );
         const rig = createCharacterRig(unit.role.modelStyle as never, ringColor);
         rig.group.position.set(worldPos.x, groundY, worldPos.z);
         rig.group.rotation.y = unit.facingRotY;
@@ -809,6 +848,8 @@ export class BattleStageRenderer {
           col: unit.col,
           row: unit.row,
           name: unit.role.name,
+          roleName: canonicalRoleName,
+          modelUrl: charGltf,
           hpPct: unit.role.hp / Math.max(1, unit.role.maxHp),
           displayedHpPct: unit.role.hp / Math.max(1, unit.role.maxHp),
           mpPct: unit.role.mp / Math.max(1, unit.role.maxMp),
@@ -820,6 +861,9 @@ export class BattleStageRenderer {
           deathTimer: 0,
           pendingHits: [],
           hasPendingGltf: Boolean(charGltf),
+          stanceGroup: initialWeaponCode > 0 ? 'blade' : 'unarmed',
+          desiredWeaponCode: initialWeaponCode,
+          desiredWeaponCategory: catalogEntry?.defaultSkillCategory,
         };
         this.units.set(unit.unitId, entry);
 
@@ -827,7 +871,7 @@ export class BattleStageRenderer {
           const targetEntry = entry;
           const bId = state.battleId;
           const loadPromise = loadNativeCharacter(charGltf, ringColor)
-            .then((handle) => {
+            .then(async (handle) => {
               if (this.state?.battleId !== bId) return;
               targetEntry.rig.group.clear();
               targetEntry.rig.group.add(handle.group);
@@ -840,6 +884,14 @@ export class BattleStageRenderer {
               handle.play(targetEntry.alive ? 'battle_idle' : 'die', !targetEntry.alive, undefined, {
                 clampWhenFinished: true,
               });
+              // 1:1 RoleInstance.SwitchAnimationToSkill(Wugongs[0]) on battle start
+              if (targetEntry.alive && (targetEntry.desiredWeaponCode ?? 0) > 0) {
+                await handle.mountWeapon?.(targetEntry.desiredWeaponCode, {
+                  roleName: targetEntry.roleName,
+                  modelUrl: targetEntry.modelUrl,
+                  category: targetEntry.desiredWeaponCategory,
+                });
+              }
             })
             .catch(() => {
               targetEntry.hasPendingGltf = false;
@@ -933,13 +985,19 @@ export class BattleStageRenderer {
     weaponCode?: number
   ): void {
     const entry = this.units.get(unitId);
-    if (!entry || !entry.alive || !entry.gltf) return;
-    const isBlade =
-      category === 'yujian' ||
-      category === 'shuadao' ||
-      weaponCode === 1 ||
-      weaponCode === 2;
-    const nextGroup: 'blade' | 'unarmed' = isBlade ? 'blade' : 'unarmed';
+    if (!entry || !entry.alive) return;
+    const effectiveCode = resolveEffectiveWeaponCode(weaponCode, category);
+    entry.desiredWeaponCode = effectiveCode;
+    entry.desiredWeaponCategory = category;
+
+    if (!entry.gltf) return;
+    void entry.gltf.mountWeapon?.(effectiveCode, {
+      roleName: entry.roleName,
+      modelUrl: entry.modelUrl,
+      category,
+    });
+
+    const nextGroup: 'blade' | 'unarmed' = effectiveCode > 0 ? 'blade' : 'unarmed';
     if (nextGroup === 'blade' && entry.stanceGroup !== 'blade') {
       entry.stanceGroup = 'blade';
       entry.gltf.play('pull_sword', true, () => {
@@ -1045,8 +1103,20 @@ export class BattleStageRenderer {
         );
         attacker.baseRotY = attacker.rig.group.rotation.y;
       }
+
+      // 1:1 BattleLoop.CastOnce -> SwitchAnimationToSkill: mount exact weapon for this skill
+      const effectiveWeaponCode = resolveEffectiveWeaponCode(req.weaponCode, req.category);
+      attacker.desiredWeaponCode = effectiveWeaponCode;
+      attacker.desiredWeaponCategory = req.category;
+      attacker.stanceGroup = effectiveWeaponCode > 0 ? 'blade' : 'unarmed';
+      void attacker.gltf?.mountWeapon?.(effectiveWeaponCode, {
+        roleName: attacker.roleName,
+        modelUrl: attacker.modelUrl,
+        category: req.category,
+      });
+
       const clip =
-        req.category === 'yujian' || req.category === 'shuadao' || req.style === 'slash' || req.style === 'sword_rain'
+        effectiveWeaponCode > 0
           ? 'sword_attack'
           : req.category === 'anqi' || req.style === 'anqi'
             ? 'anqi'
@@ -1362,11 +1432,10 @@ export class BattleStageRenderer {
         const geos: THREE.BufferGeometry[] = [];
         const baseAlpha = Math.max(0.42, 0.85 - (em.spawnedCount - 1) * 0.12);
 
-        sourceRoot.traverse((child) => {
+        sourceRoot.traverseVisible((child) => {
           const m = child as THREE.Mesh;
           if (
             !m.isMesh ||
-            !m.visible ||
             !m.geometry ||
             m.userData?.isJyx2Outline ||
             m.userData?.isJyx2GhostDepth ||

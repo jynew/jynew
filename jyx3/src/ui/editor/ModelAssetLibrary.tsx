@@ -624,7 +624,11 @@ export const ModelAssetLibrary: React.FC<{
             暂无导入的外部模型。上方拖入 .glb / .fbx / .gltf / .obj 后即可直接摆放到场景中。
           </div>
         ) : (
-          assets.map((entry) => {
+          <div
+            className="grid gap-1.5"
+            style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))' }}
+          >
+          {assets.map((entry) => {
             const col = getLocalAssetCollection(entry.collection);
             const toInspectable = (): InspectableAsset => ({
               origin: 'local',
@@ -739,7 +743,8 @@ export const ModelAssetLibrary: React.FC<{
               </div>
             </div>
             );
-          })
+          })}
+          </div>
         )}
       </div>
 

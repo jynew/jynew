@@ -19,6 +19,7 @@ import {
 import {
   listDefaultWorkspaceProjects,
   loadPersistedWorkspaceState,
+  pickLocalSourceDirectory,
   readModPackageFromLocalEntry,
   savePersistedWorkspaceState,
   scanLocalDirectorySource,
@@ -316,19 +317,35 @@ export const useModStore = create<ModStoreState>((set, get) => ({
         ),
       }));
       const scan = await scanLocalDirectorySource(config, { requestPermission: false });
-      set((s) => ({
-        sources: s.sources.map((st) =>
+      const upgradedDiskPath = scan.resolvedLocalPath;
+      if (upgradedDiskPath && config.fsHandleKey) {
+        void deleteDirectoryHandle(config.fsHandleKey);
+      }
+      set((s) => {
+        const next = s.sources.map((st) =>
           st.config.id === sourceId
             ? {
                 ...st,
+                config: upgradedDiskPath
+                  ? {
+                      ...st.config,
+                      localPath: upgradedDiskPath,
+                      fsHandleKey: undefined,
+                      description: scan.description || upgradedDiskPath,
+                    }
+                  : st.config,
                 status: scan.status,
                 error: scan.error,
                 lastSyncedAt: new Date().toISOString(),
                 mods: scan.mods,
               }
             : st
-        ),
-      }));
+        );
+        if (upgradedDiskPath) {
+          persistUserSources(next);
+        }
+        return { sources: next };
+      });
       return;
     }
 
@@ -644,20 +661,67 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     if (!target || target.config.kind !== 'local-dir') {
       return { ok: false, error: '数据源不是本地目录源' };
     }
-    const scan = await scanLocalDirectorySource(target.config, { requestPermission: true });
-    set((s) => ({
-      sources: s.sources.map((st) =>
+    let nextConfig: ModSourceConfig = target.config;
+    let configChanged = false;
+    let scan = await scanLocalDirectorySource(target.config, { requestPermission: true });
+
+    if (scan.resolvedLocalPath) {
+      if (target.config.fsHandleKey) {
+        void deleteDirectoryHandle(target.config.fsHandleKey);
+      }
+      nextConfig = {
+        ...target.config,
+        localPath: scan.resolvedLocalPath,
+        fsHandleKey: undefined,
+        description: scan.description || scan.resolvedLocalPath,
+      };
+      configChanged = true;
+    } else if (!scan.ok && (scan.handleMissing || scan.status === 'needs-permission')) {
+      // Handle missing/expired in IndexedDB -> open directory picker so user can actually re-bind the folder!
+      const picked = await pickLocalSourceDirectory();
+      if (!picked.ok || (!picked.handleKey && !picked.localPath)) {
+        return { ok: false, error: picked.error || scan.error || '重新授权已取消' };
+      }
+      if (target.config.fsHandleKey && target.config.fsHandleKey !== picked.handleKey) {
+        void deleteDirectoryHandle(target.config.fsHandleKey);
+      }
+      nextConfig = picked.localPath
+        ? {
+            ...target.config,
+            name: target.config.name || picked.name || '本地目录',
+            localPath: picked.localPath,
+            fsHandleKey: undefined,
+            description: picked.localPath,
+          }
+        : {
+            ...target.config,
+            name: target.config.name || picked.name || '本地目录',
+            localPath: undefined,
+            fsHandleKey: picked.handleKey,
+            description: `本地授权目录: ${picked.name || target.config.name}`,
+          };
+      configChanged = true;
+      scan = await scanLocalDirectorySource(nextConfig, { requestPermission: true });
+    }
+
+    set((s) => {
+      const next = s.sources.map((st) =>
         st.config.id === sourceId
           ? {
               ...st,
+              config: nextConfig,
               status: scan.status,
               error: scan.error,
               lastSyncedAt: new Date().toISOString(),
               mods: scan.mods,
             }
           : st
-      ),
-    }));
+      );
+      if (configChanged) {
+        persistUserSources(next);
+      }
+      return { sources: next };
+    });
     return scan.ok ? { ok: true } : { ok: false, error: scan.error };
   },
 

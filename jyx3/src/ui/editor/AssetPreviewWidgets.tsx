@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { useResolvedAssetUrl } from '../../assets/assetResolver';
-import { audioEngine } from '../../assets/audioEngine';
+import { audioEngine, resolveModMusicPrefix } from '../../assets/audioEngine';
 import {
   loadBuiltinAssetCatalog,
   type BuiltinAssetsManifest,
@@ -1740,7 +1740,7 @@ export const AudioAssetField: React.FC<{
       return;
     }
     if (!value) return;
-    audioEngine.previewAudio(value, kind);
+    audioEngine.previewAudio(value, kind, resolveModMusicPrefix(mod));
     setPlaying(true);
     window.setTimeout(() => setPlaying(false), kind === 'bgm' ? 5000 : 1800);
   };

@@ -452,6 +452,139 @@ export function scanLocalSourceDirectory(rawDirPath: string): ScanLocalSourceRes
   };
 }
 
+function directoryHasModMarkers(dirPath: string): boolean {
+  try {
+    if (fs.existsSync(path.join(dirPath, 'mod.manifest.json'))) return true;
+    if (fs.existsSync(path.join(dirPath, 'catalog.json'))) return true;
+    for (const ent of fs.readdirSync(dirPath, { withFileTypes: true })) {
+      if (ent.isDirectory() && fs.existsSync(path.join(dirPath, ent.name, 'mod.manifest.json'))) {
+        return true;
+      }
+      if (ent.isFile() && ent.name.endsWith('.jyx3mod.json')) {
+        return true;
+      }
+    }
+  } catch {
+    // ignore permission errors
+  }
+  return false;
+}
+
+function directoryMatchesChildHints(dirPath: string, childHints: readonly string[]): boolean {
+  try {
+    const actual = new Set(fs.readdirSync(dirPath).map((n) => n.toLowerCase()));
+    if (childHints.length === 0) {
+      return actual.size === 0;
+    }
+    const normHints = childHints.map((h) => h.trim().toLowerCase()).filter(Boolean);
+    if (normHints.length === 0) return actual.size === 0;
+    return normHints.every((h) => actual.has(h));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Safely resolves a single folder name (from an expired browser FileSystemDirectoryHandle)
+ * against high-probability local roots without doing a slow full-disk scan.
+ */
+export function resolveLocalDirectoryByName(
+  rawDirName: string,
+  projectRoot: string,
+  opts: { recentProjectPaths?: string[]; childHints?: string[] } = {}
+): { ok: boolean; dirPath?: string; candidates: string[]; error?: string } {
+  const dirName = rawDirName.trim();
+  if (
+    !dirName ||
+    dirName === '.' ||
+    dirName === '..' ||
+    /[\\/:*?"<>|\0]/.test(dirName)
+  ) {
+    return { ok: false, candidates: [], error: '目录名不合法' };
+  }
+
+  const defaultWorkspaceDir = path.resolve(projectRoot, 'local-mods');
+  const workspaceParent = path.dirname(path.resolve(projectRoot));
+  const projectDriveRoot = path.parse(path.resolve(projectRoot)).root;
+  const homeDir = os.homedir();
+
+  const searchParents: string[] = [
+    defaultWorkspaceDir,
+    path.resolve(projectRoot),
+    workspaceParent,
+    projectDriveRoot,
+    homeDir,
+    path.join(homeDir, 'Desktop'),
+    path.join(homeDir, 'Documents'),
+    path.join(homeDir, 'Downloads'),
+  ];
+
+  for (const rp of opts.recentProjectPaths ?? []) {
+    const clean = rp?.trim();
+    if (!clean) continue;
+    const parent = path.dirname(path.resolve(clean));
+    searchParents.push(parent, path.dirname(parent));
+  }
+
+  if (process.platform === 'win32') {
+    for (const letter of ['C', 'D', 'E', 'F']) {
+      searchParents.push(`${letter}:\\`);
+    }
+  }
+
+  const seenParents = new Set<string>();
+  const matches: string[] = [];
+  const seenMatches = new Set<string>();
+
+  for (const parent of searchParents) {
+    if (!parent) continue;
+    const parentKey = parent.toLowerCase();
+    if (seenParents.has(parentKey)) continue;
+    seenParents.add(parentKey);
+
+    const candidate = path.resolve(parent, dirName);
+    const candKey = candidate.toLowerCase();
+    if (seenMatches.has(candKey)) continue;
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
+        seenMatches.add(candKey);
+        matches.push(candidate);
+      }
+    } catch {
+      // ignore inaccessible drives/folders
+    }
+  }
+
+  if (matches.length === 0) {
+    return { ok: false, candidates: [], error: `未在常见本地目录中找到文件夹 "${dirName}"` };
+  }
+
+  if (Array.isArray(opts.childHints)) {
+    const hinted = matches.filter((m) => directoryMatchesChildHints(m, opts.childHints!));
+    if (hinted.length === 1) {
+      return { ok: true, dirPath: hinted[0], candidates: hinted };
+    }
+    if (hinted.length > 1) {
+      const withMod = hinted.filter(directoryHasModMarkers);
+      if (withMod.length === 1) {
+        return { ok: true, dirPath: withMod[0], candidates: withMod };
+      }
+      return { ok: true, dirPath: hinted[0], candidates: hinted };
+    }
+    return { ok: false, candidates: matches, error: `找到同名目录但内容不匹配` };
+  }
+
+  if (matches.length === 1) {
+    return { ok: true, dirPath: matches[0], candidates: matches };
+  }
+
+  const withMods = matches.filter(directoryHasModMarkers);
+  if (withMods.length === 1) {
+    return { ok: true, dirPath: withMods[0], candidates: withMods };
+  }
+  return { ok: true, dirPath: (withMods[0] ?? matches[0]), candidates: matches };
+}
+
 function isLoopbackRequest(req: IncomingMessage): boolean {
   const remote = req.socket?.remoteAddress || '';
   const isLocalAddr =
@@ -711,6 +844,24 @@ export function createLocalWorkspaceMiddleware(projectRoot: string) {
           return;
         }
         sendJson(res, 200, scanLocalSourceDirectory(dirPath));
+        return;
+      }
+
+      if (rawUrl === '/__jyx3_fs__/resolve-dir-by-name') {
+        const dirName = String(body.dirName ?? '').trim();
+        if (!dirName) {
+          sendJson(res, 400, { ok: false, error: '缺少 dirName 参数' });
+          return;
+        }
+        const persisted = readWorkspaceStateFromDisk();
+        const childHints = Array.isArray(body.childHints)
+          ? (body.childHints as unknown[]).filter((x): x is string => typeof x === 'string')
+          : undefined;
+        const resolved = resolveLocalDirectoryByName(dirName, projectRoot, {
+          recentProjectPaths: persisted.recentProjectPaths,
+          childHints,
+        });
+        sendJson(res, 200, resolved);
         return;
       }
 

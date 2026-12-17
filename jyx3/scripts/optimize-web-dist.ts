@@ -1099,8 +1099,10 @@ async function optimizeAudio(
     kind: 'music-mp3' | 'sfx-mp3' | 'sfx-wav';
   }
   const tasks: AudioTask[] = [];
-  for (const f of walkFiles(path.join(distDir, 'assets', 'jyx2', 'musics'))) {
-    if (f.toLowerCase().endsWith('.mp3')) tasks.push({ filePath: f, kind: 'music-mp3' });
+  for (const musicBank of ['musics', 'sample-musics', 'roguelike-musics']) {
+    for (const f of walkFiles(path.join(distDir, 'assets', 'jyx2', musicBank))) {
+      if (f.toLowerCase().endsWith('.mp3')) tasks.push({ filePath: f, kind: 'music-mp3' });
+    }
   }
   for (const f of walkFiles(path.join(distDir, 'assets', 'jyx2', 'sfx'))) {
     const low = f.toLowerCase();
