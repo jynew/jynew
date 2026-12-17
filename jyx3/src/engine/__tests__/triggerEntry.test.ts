@@ -3,6 +3,48 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { TEST_MOD } from '../../core/__tests__/fixtures/testModFixture';
 import { useGameStore } from '../../store/gameStore';
 import { CharacterController } from '../character/CharacterController';
+import { createCharacterMotion } from '../character/CharacterMotion';
+import type { AnimatedCharacterHandle } from '../core/types';
+import type { CharacterRig } from '../pipeline/WuxiaPrefabs';
+
+function createTestHandle(...clipNames: string[]): AnimatedCharacterHandle {
+  const group = new THREE.Group();
+  const modelRoot = new THREE.Group();
+  group.add(modelRoot);
+  const clips = clipNames.map(
+    (name, idx) =>
+      new THREE.AnimationClip(name, 1, [
+        new THREE.NumberKeyframeTrack('.position[x]', [0, 1], [idx + 1, idx + 1]),
+      ])
+  );
+  const motion = createCharacterMotion(modelRoot, clips);
+  return {
+    group,
+    modelRoot,
+    ringMesh: new THREE.Mesh(),
+    contactShadow: new THREE.Mesh(),
+    mixer: motion.mixer,
+    actions: motion.actions,
+    get currentAnim() {
+      return motion.currentAnim;
+    },
+    setTimeScale() {},
+    triggerHitFlash() {},
+    play(name, once, cb, opts) {
+      motion.play(name, once, cb, opts);
+    },
+    setLocomotion(sprinting) {
+      motion.play(sprinting ? 'run' : 'walk');
+    },
+    update(dt) {
+      motion.update(dt);
+    },
+  };
+}
+
+function attachControllerRig(ctrl: CharacterController, handle: AnimatedCharacterHandle): void {
+  (ctrl as unknown as { gltfHandle: AnimatedCharacterHandle | null }).gltfHandle = handle;
+}
 
 describe('First-Entry Trigger & Held-Key Preservation', () => {
   beforeEach(() => {
@@ -99,5 +141,75 @@ describe('First-Entry Trigger & Held-Key Preservation', () => {
     await runPromise;
     expect(useGameStore.getState().isEventRunning).toBe(false);
     expect(useGameStore.getState().isEventBlockingInput).toBe(false);
+  });
+
+  it('transitions running or walking player to idle on stopMovement(true) when no cutscene anim is active', () => {
+    const worldGroup = new THREE.Group();
+    const ctrl = new CharacterController(worldGroup);
+    const handle = createTestHandle('Idle', 'Walk', 'Run');
+    attachControllerRig(ctrl, handle);
+
+    ctrl.navigateTo(new THREE.Vector3(0, 0, 10), true);
+    handle.play('run');
+    expect(handle.currentAnim).toBe('run');
+
+    ctrl.stopMovement(true);
+    expect(handle.currentAnim).toBe('idle');
+
+    handle.play('walk');
+    expect(handle.currentAnim).toBe('walk');
+
+    ctrl.stopMovement(true);
+    expect(handle.currentAnim).toBe('idle');
+  });
+
+  it('preserves active cutscene animation across stopMovement(true)', () => {
+    const worldGroup = new THREE.Group();
+    const ctrl = new CharacterController(worldGroup);
+    const handle = createTestHandle('Idle', 'Laying');
+    attachControllerRig(ctrl, handle);
+
+    ctrl.playCutsceneAnim('laying', true);
+    expect(handle.currentAnim).toBe('laying');
+
+    ctrl.stopMovement(true);
+    expect(handle.currentAnim).toBe('laying');
+  });
+
+  it('preserves scripted auto-walk across stopMovement(true)', () => {
+    const worldGroup = new THREE.Group();
+    const ctrl = new CharacterController(worldGroup);
+    const handle = createTestHandle('Idle', 'Walk', 'Run');
+    attachControllerRig(ctrl, handle);
+
+    ctrl.navigateToWithCallback(new THREE.Vector3(10, 0, 10), () => {}, 0.5, true);
+    handle.play('walk');
+
+    ctrl.stopMovement(true);
+    expect(ctrl.hasScriptedAutoWalk()).toBe(true);
+    expect(handle.currentAnim).toBe('walk');
+  });
+
+  it('resets lingering locomotion to idle in gltfHandleUpdateOnly and relaxes fallbackRig pose', () => {
+    const worldGroup = new THREE.Group();
+    const ctrl = new CharacterController(worldGroup);
+    const handle = createTestHandle('Idle', 'Run');
+    attachControllerRig(ctrl, handle);
+
+    handle.play('run');
+    ctrl.gltfHandleUpdateOnly(0.1, 1.0);
+    expect(handle.currentAnim).toBe('idle');
+
+    // Also verify procedural fallbackRig relaxes toward idle pose during blocked updates
+    const rigCtrl = new CharacterController(worldGroup);
+    void rigCtrl.initPlayer(TEST_MOD.scenes[0], 'hero', undefined, {
+      visible: true,
+      isCancelled: () => false,
+    });
+    const fallbackRig = (rigCtrl as unknown as { fallbackRig: CharacterRig | null }).fallbackRig!;
+    expect(fallbackRig).toBeTruthy();
+    fallbackRig.leftLeg.rotation.x = 0.55;
+    rigCtrl.gltfHandleUpdateOnly(0.2, 1.0);
+    expect(Math.abs(fallbackRig.leftLeg.rotation.x)).toBeLessThan(0.1);
   });
 });

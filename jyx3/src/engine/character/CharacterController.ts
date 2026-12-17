@@ -443,7 +443,9 @@ export class CharacterController {
     this.onArriveCallback = undefined;
     this.arriveThreshold = 0.28;
     if (this.destRing) this.destRing.visible = false;
-    if (!preserveCutscene && !this.cutsceneAnim) {
+    if (!this.cutsceneAnim) {
+      this.bigMapIdleTimer = 0;
+      this.playingBigMapIdle = false;
       this.gltfHandle?.play('idle');
     }
   }
@@ -669,7 +671,7 @@ export class CharacterController {
     return true;
   }
 
-  public gltfHandleUpdateOnly(dt: number): void {
+  public gltfHandleUpdateOnly(dt: number, elapsed = 0): void {
     const isProne = this.cutsceneAnim === 'laying' || this.cutsceneAnim === 'faint';
     const angleDiff = Math.atan2(
       Math.sin(this.targetRotY - this.rotY),
@@ -689,7 +691,16 @@ export class CharacterController {
         this.playCutsceneStepNow(next);
       }
     }
+    if (!this.cutsceneAnim && !this.playingBigMapIdle && this.gltfHandle) {
+      const anim = this.gltfHandle.currentAnim;
+      if (anim === 'run' || anim === 'walk') {
+        this.gltfHandle.play('idle');
+      }
+    }
     this.gltfHandle?.update(dt);
+    if (this.fallbackRig && !this.gltfHandle) {
+      poseFigure(this.fallbackRig, elapsed, dt, 0);
+    }
   }
 
   public setFacingImmediate(rotY: number): void {
