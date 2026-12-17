@@ -530,7 +530,7 @@ describe('glossary consistency (docs/I18N_GLOSSARY.md)', () => {
     expect(violations).toEqual([]);
   });
 
-  it('presents the product by its brand name only (no "JYX3") in READMEs', () => {
+  it('presents the product by its brand name only (no "JYX3", no "Web-First") in READMEs', () => {
     const repoRoot = path.resolve(process.cwd(), '..');
     const readmes = ['README.md', 'README.zh-CN.md', 'README.zh-TW.md', 'README.ja.md', 'README.ko.md'].flatMap((f) => [
       path.join(repoRoot, f),
@@ -540,7 +540,7 @@ describe('glossary consistency (docs/I18N_GLOSSARY.md)', () => {
       fs
         .readFileSync(file, 'utf8')
         .split('\n')
-        .flatMap((line, idx) => (/JYX3/.test(line) ? [`${path.relative(repoRoot, file)}:${idx + 1}`] : []))
+        .flatMap((line, idx) => (/JYX3/.test(line) || /web[- ]?first|web ?优先|web ?優先|webファースト|웹 우선/i.test(line) ? [`${path.relative(repoRoot, file)}:${idx + 1}`] : []))
     );
     expect(violations).toEqual([]);
   });

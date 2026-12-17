@@ -4,8 +4,8 @@
 
 # 《群俠傳，啟動！》
 
-**Web 優先的開源 3D 武俠戰棋 RPG 引擎、MOD 應用商城與「俠啟STUDIO」創作套件**  
-*Web-First 3D Wuxia Tactical RPG Engine, MOD Store & XiaStart STUDIO*
+**開源武俠 RPG 內容平台 · 內建「俠啟STUDIO」編輯器**  
+*Open-Source Wuxia RPG Content Platform with the XiaStart STUDIO Editor*
 
 <br/>
 
@@ -27,7 +27,7 @@
 
 ---
 
-**《群俠傳，啟動！》（`jynew`）** 是一款開源、純粹用愛發電的 **3D 武俠戰棋 RPG 引擎與 MOD 創作平台**，致敬經典 DOS 遊戲《金庸群俠傳》。
+**《群俠傳，啟動！》（`jynew`）** 是一款開源、純粹用愛發電的 **武俠 RPG 內容平台（附編輯器）**，致敬經典 DOS 遊戲《金庸群俠傳》。
 
 專案基於 **Three.js + React 19 + TypeScript 5 + Tauri v2 (Rust)** 全面重構，在瀏覽器與跨平台輕應用中 1:1 復刻初代 Unity 完結版（`jyx2`）的全部 3D 實景、角色武學與劇情，內建官方所見即所得創作套件 **「俠啟STUDIO」**，並完整支援 **简体中文、繁體中文、English、日本語、한국어** 多語系介面（依作業系統語言自動初始化切換），為全球玩家、MOD 作者與 AI 協作開發打造現代武俠生態。
 

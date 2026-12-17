@@ -1,8 +1,8 @@
 [English](./README.md) · [简体中文](./README.zh-CN.md) · [繁體中文](./README.zh-TW.md) · **日本語** · [한국어](./README.ko.md)
 
-# 『群侠伝、起動！』 · Web / Three.js 3D武侠RPGエンジン＆XiaStart STUDIO
+# 『群侠伝、起動！』 · 武侠RPGコンテンツプラットフォーム＆XiaStart STUDIO エディタ
 
-**`jyx3/`** は `jynew` プロジェクトの**唯一のアクティブワークスペース**であり、**Three.js + React 19 + TypeScript 5 + Tauri v2 (Rust)** で構築された Webファースト 3D武侠戦棋 RPG エンジン兼 WYSIWYG MOD 制作スタジオです。凍結アーカイブ済みの `jyx2` の全体験をブラウザおよび軽量ネイティブクライアントで 1:1 再現します。
+**`jyx3/`** は `jynew` プロジェクトの**唯一のアクティブワークスペース**であり、**Three.js + React 19 + TypeScript 5 + Tauri v2 (Rust)** で構築された、WYSIWYG エディタ内蔵の武侠RPGコンテンツプラットフォームです。凍結アーカイブ済みの `jyx2` の全体験をブラウザおよび軽量ネイティブクライアントで 1:1 再現します。
 
 ## 主な特徴
 

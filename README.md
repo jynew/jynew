@@ -4,8 +4,8 @@
 
 # Wuxia GO!
 
-**Web-First Open-Source 3D Wuxia Tactical RPG Engine, MOD Store & XiaStart STUDIO Creation Suite**  
-*《群侠传，启动！》 · Open-Source 3D Wuxia RPG Platform*
+**Open-Source Wuxia RPG Content Platform — with the Built-in XiaStart STUDIO Editor**  
+*《群侠传，启动！》 · Play, Create & Share Wuxia RPG Content*
 
 <br/>
 
@@ -27,7 +27,7 @@
 
 ---
 
-**Wuxia GO! (`jynew`)** is a free, open-source, community-driven **3D Wuxia Tactical RPG engine and MOD authoring platform**, paying tribute to the classic DOS martial arts RPG *Heroes of Jin Yong* (*金庸群侠传*).
+**Wuxia GO! (`jynew`)** is a free, open-source, community-driven **Wuxia RPG content platform with a built-in editor**, paying tribute to the classic DOS martial arts RPG *Heroes of Jin Yong* (*金庸群侠传*).
 
 Completely rebuilt from the ground up with **Three.js + React 19 + TypeScript 5 + Tauri v2 (Rust)**, Wuxia GO! recreates 1:1 every 3D scene, character, martial art, and storyline from the archived Unity edition (`jyx2`) in browsers and lightweight native apps. It ships with the built-in WYSIWYG authoring suite **XiaStart STUDIO** and full **multi-language support** (Simplified Chinese, Traditional Chinese, English, Japanese, and Korean with automatic OS locale detection), empowering players, MOD creators, and AI-assisted workflows alike.
 

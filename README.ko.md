@@ -4,8 +4,8 @@
 
 # 《군협전, 기동!》
 
-**웹 우선 오픈소스 3D 무협 전술 RPG 엔진 · MOD 스토어 · 공식 제작 스위트 「XiaStart STUDIO」**  
-*Web-First 3D Wuxia Tactical RPG Engine, MOD Store & XiaStart STUDIO*
+**오픈소스 무협 RPG 콘텐츠 플랫폼 · 「XiaStart STUDIO」 편집기 내장**  
+*Open-Source Wuxia RPG Content Platform with the XiaStart STUDIO Editor*
 
 <br/>
 
@@ -27,7 +27,7 @@
 
 ---
 
-**《군협전, 기동!》 (`jynew`)** 는 고전 DOS 무협 게임 《김용군협전》에 경의를 표하며 커뮤니티가 자발적으로 개발하는 무료 오픈소스 **3D 무협 전술 RPG 엔진 및 MOD 제작 플랫폼**입니다.
+**《군협전, 기동!》 (`jynew`)** 는 고전 DOS 무협 게임 《김용군협전》에 경의를 표하며 커뮤니티가 자발적으로 개발하는 무료 오픈소스 **편집기를 내장한 무협 RPG 콘텐츠 플랫폼**입니다.
 
 **Three.js + React 19 + TypeScript 5 + Tauri v2 (Rust)** 기반으로 전면 재구축되어, 기존 Unity 완결판(`jyx2`)의 모든 3D 실경, 협객, 무공, 스토리를 웹 브라우저와 경량 네이티브 앱에서 1:1 재현합니다. 공식 WYSIWYG 제작 도구 **「XiaStart STUDIO」** 를 내장했으며, **간체 중국어 · 번체 중국어 · English · 일본어 · 한국어** 전면 다국어 지원(OS 언어 자동 감지 및 초기화)을 제공합니다.
 
