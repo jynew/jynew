@@ -30,6 +30,8 @@
     "migrate:lua-mod": "tsx scripts/migrate-lua-mod.ts",
     "import:jyx2": "tsx scripts/import-jyx2.ts",
     "export:jyx2-3d": "tsx scripts/export-jyx2-3d.ts",
+    "export:motion": "tsx scripts/export-jyx2-motion.ts",
+    "verify:motion": "tsx scripts/verify-jyx2-motion.ts",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
@@ -40,6 +42,8 @@
   },
   "dependencies": {
     "@tauri-apps/api": "^2.2.0",
+    "ag-grid-community": "^37.0.0",
+    "ag-grid-react": "^37.0.0",
     "lucide-react": "^0.475.0",
     "monaco-editor": "^0.58.0",
     "react": "^19.0.0",

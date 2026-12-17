@@ -25,6 +25,7 @@ export interface DockPanelSpec {
   id: string;
   title: string;
   icon?: React.ReactNode;
+  badge?: React.ReactNode;
   content: React.ReactNode;
 }
 
@@ -94,6 +95,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
 }) => {
   const storedRaw = useDockLayoutStore((s) => s.layouts[workspaceId]);
   const setLayout = useDockLayoutStore((s) => s.setLayout);
+  const updateLayout = useDockLayoutStore((s) => s.updateLayout);
   const resetWorkspaceLayout = useDockLayoutStore((s) => s.resetWorkspaceLayout);
 
   const panelIds = useMemo(() => panels.map((p) => p.id), [panels]);
@@ -299,7 +301,9 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
                   onPointerDown={(e) => startTabDrag(e, pid, spec.title, leaf.id)}
                   onClick={() => {
                     if (!isActive) {
-                      setLayout(workspaceId, setActiveDockTab(layoutRef.current, leaf.id, pid));
+                      updateLayout(workspaceId, panelIds, defaultLayout, (cur) =>
+                        setActiveDockTab(cur, leaf.id, pid)
+                      );
                     }
                   }}
                   title="拖拽此标签可停靠到任意窗口的上/下/左/右或合并为标签页"
@@ -312,6 +316,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
                   <GripVertical className="h-3 w-3 shrink-0 text-stone-500 group-hover:text-amber-400" />
                   {spec.icon && <span className="shrink-0">{spec.icon}</span>}
                   <span className="max-w-[160px] truncate">{spec.title}</span>
+                  {spec.badge && <span className="ml-0.5 shrink-0">{spec.badge}</span>}
                 </div>
               );
             })}

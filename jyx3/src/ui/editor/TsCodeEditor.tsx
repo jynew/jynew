@@ -1,6 +1,7 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import type * as MonacoNS from 'monaco-editor';
 import type { ModExtensionDiagnostic } from '../../core/extensions/coreHookTypes';
+import { useEditorStore } from '../../store/editorStore';
 
 export interface TsCodeEditorHandle {
   insertSnippet: (text: string) => void;
@@ -48,6 +49,7 @@ export const TsCodeEditor = React.forwardRef<TsCodeEditorHandle, TsCodeEditorPro
     const ignoreNextChangeRef = useRef(false);
     const [loading, setLoading] = useState(true);
     const [loadErr, setLoadErr] = useState<string | null>(null);
+    const customTables = useEditorStore((s) => s.mod.customTables);
 
     onChangeRef.current = onChange;
     onSaveRef.current = onSave;
@@ -92,6 +94,7 @@ export const TsCodeEditor = React.forwardRef<TsCodeEditorHandle, TsCodeEditorPro
           const monaco = setupMod.ensureMonacoTypeScriptConfigured();
           monacoRef.current = monaco;
           setupMod.syncModScriptsToMonaco(allScripts, scriptKey);
+          setupMod.syncCustomTablesDtsToMonaco(useEditorStore.getState().mod.customTables);
 
           const uri = setupMod.getScriptModelUri(scriptKey);
           let model = monaco.editor.getModel(uri);
@@ -184,6 +187,14 @@ export const TsCodeEditor = React.forwardRef<TsCodeEditorHandle, TsCodeEditorPro
         }
       });
     }, [scriptKey, value, allScripts]);
+
+    // Sync custom data table definitions into Monaco IntelliSense
+    useEffect(() => {
+      if (!monacoRef.current) return;
+      void import('./monacoTsSetup').then((setupMod) => {
+        setupMod.syncCustomTablesDtsToMonaco(customTables);
+      });
+    }, [customTables]);
 
     // Sync editor options
     useEffect(() => {

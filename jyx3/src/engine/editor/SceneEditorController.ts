@@ -11,6 +11,8 @@ import type { NavMeshPathfinder } from '../character/NavMeshPathfinder';
 import { disposeObjectSubtree, loadNativeModelAsset } from '../core/AssetCache';
 import type {
   EditorBatchTransformItem,
+  EditorGizmoMode,
+  EditorGizmoSpace,
   EditorMarqueeRect,
   EditorPlacementGhostSpec,
   EditorTerrainBrushMode,
@@ -176,8 +178,11 @@ export class SceneEditorController {
   private isEditorActive = false;
   private paintActive = false;
   private showBattleGrid = false;
+  private showAlignmentGrid = true;
   private placeActive = false;
+  private handToolActive = false;
   private gridSnap = false;
+  private gridSnapStep = 0.5;
   private gizmoDragging = false;
   private gizmoInteracted = false;
   private battleCellTiles: THREE.Mesh[] = [];
@@ -468,9 +473,14 @@ export class SceneEditorController {
     return this.placeActive;
   }
 
+  public isHandToolActive(): boolean {
+    return this.handToolActive;
+  }
+
   private syncGizmoAvailability(): void {
     const allow =
       this.isEditorActive &&
+      !this.handToolActive &&
       !this.placeActive &&
       !this.paintActive &&
       this.walkablePaintMode === 'off' &&
@@ -496,7 +506,9 @@ export class SceneEditorController {
     if (!isEditor || this.terrainBrushMode === 'off') {
       this.terrainBrushGroup.visible = false;
     }
-    if (this.alignmentGrid) this.alignmentGrid.visible = isEditor && !this.showBattleGrid;
+    if (this.alignmentGrid) {
+      this.alignmentGrid.visible = isEditor && this.showAlignmentGrid && !this.showBattleGrid;
+    }
     for (const box of this.selectionBoxes) box.visible = isEditor;
     if (!isEditor) {
       this.gizmoDragging = false;
@@ -839,15 +851,39 @@ export class SceneEditorController {
     }
   }
 
-  public setGizmoMode(mode: 'translate' | 'rotate' | 'scale'): void {
+  public setGizmoMode(mode: EditorGizmoMode): void {
+    if (mode === 'hand') {
+      this.handToolActive = true;
+      this.syncGizmoAvailability();
+      return;
+    }
+    this.handToolActive = false;
     this.transformControls.setMode(mode);
+    this.syncGizmoAvailability();
   }
 
-  public setGridSnap(enabled: boolean): void {
+  public setGizmoSpace(space: EditorGizmoSpace): void {
+    this.transformControls.setSpace(space);
+  }
+
+  public setGridSnap(
+    enabled: boolean,
+    translateStep = 0.5,
+    rotateDegStep = 15,
+    scaleStep = 0.1
+  ): void {
     this.gridSnap = enabled;
-    this.transformControls.setTranslationSnap(enabled ? 0.5 : null);
-    this.transformControls.setRotationSnap(enabled ? THREE.MathUtils.degToRad(15) : null);
-    this.transformControls.setScaleSnap(enabled ? 0.1 : null);
+    this.gridSnapStep = Math.max(0.05, translateStep);
+    this.transformControls.setTranslationSnap(enabled ? this.gridSnapStep : null);
+    this.transformControls.setRotationSnap(enabled ? THREE.MathUtils.degToRad(rotateDegStep) : null);
+    this.transformControls.setScaleSnap(enabled ? scaleStep : null);
+  }
+
+  public setAlignmentGridVisible(visible: boolean, isEditor: boolean): void {
+    this.showAlignmentGrid = visible;
+    if (this.alignmentGrid) {
+      this.alignmentGrid.visible = isEditor && visible && !this.showBattleGrid;
+    }
   }
 
   public isGridSnap(): boolean {
@@ -866,7 +902,7 @@ export class SceneEditorController {
     this.showBattleGrid = visible;
     this.editorGridGroup.visible = isEditor && (visible || this.paintActive);
     if (this.alignmentGrid) {
-      this.alignmentGrid.visible = isEditor && !visible;
+      this.alignmentGrid.visible = isEditor && this.showAlignmentGrid && !visible;
     }
   }
 
@@ -1012,13 +1048,18 @@ export class SceneEditorController {
   }
 
   private snapPlacementPoint(raw: THREE.Vector3): { x: number; y: number; z: number } {
-    const x = this.gridSnap ? Math.round(raw.x * 2) / 2 : Number(raw.x.toFixed(2));
+    const step = this.gridSnapStep || 0.5;
+    const x = this.gridSnap
+      ? Number((Math.round(raw.x / step) * step).toFixed(2))
+      : Number(raw.x.toFixed(2));
     const y = Number(raw.y.toFixed(2));
-    const z = this.gridSnap ? Math.round(raw.z * 2) / 2 : Number(raw.z.toFixed(2));
+    const z = this.gridSnap
+      ? Number((Math.round(raw.z / step) * step).toFixed(2))
+      : Number(raw.z.toFixed(2));
     return { x, y, z };
   }
 
-  private raycastPlacementPoint(
+  public raycastPlacementPoint(
     raycaster: THREE.Raycaster,
     pickableFloor: THREE.Object3D | null,
     groundPlane: THREE.Plane

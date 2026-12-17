@@ -12,6 +12,7 @@ import {
 } from '../../../scripts/deployGuard';
 import {
   assertSafeProjectTargetDir,
+  openLocalProjectDirInExplorer,
   validateBridgeRequestSecurity,
 } from '../../../scripts/localWorkspaceServer';
 
@@ -178,5 +179,10 @@ describe('localWorkspaceServer CSRF & target path guards', () => {
     ).toThrow();
     const safeModDir = path.resolve(os.tmpdir(), 'fake-repo', 'jyx3', 'local-mods', 'my-mod');
     expect(assertSafeProjectTargetDir(safeModDir, fakeJyx2)).toBe(safeModDir);
+    // Opening non-existent or unsafe paths throws before spawning OS explorer
+    expect(() =>
+      openLocalProjectDirInExplorer(path.join(os.tmpdir(), 'definitely-missing-jyx3-dir-999999'))
+    ).toThrow();
+    expect(() => openLocalProjectDirInExplorer(os.homedir(), fakeJyx2)).toThrow();
   });
 });

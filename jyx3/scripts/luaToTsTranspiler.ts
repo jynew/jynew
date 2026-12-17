@@ -59,7 +59,7 @@ const FN_MAP: Record<string, FnMapping> = {
   SetRoleFace: { method: 'setRoleFace', isAsync: false },
   jyx2_CameraFollow: { method: 'cameraFollow', isAsync: false },
   jyx2_CameraFollowPlayer: { method: 'cameraFollowPlayer', isAsync: false },
-  jyx2_PlayTimeline: { method: 'playTimeline', isAsync: false },
+  jyx2_PlayTimeline: { method: 'playTimeline', isAsync: true },
   jyx2_PlayTimelineSimple: { method: 'playTimelineSimple', isAsync: false },
   jyx2_SetTimelineSpeed: { method: 'setTimelineSpeed', isAsync: false },
   jyx2_StopTimeline: { method: 'stopTimeline', isAsync: false },

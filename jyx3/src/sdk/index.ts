@@ -8,10 +8,13 @@ import type {
   CustomApiMeta,
   CustomConsoleCommandMeta,
   CustomPanelSpec,
+  CustomTableDef,
+  CustomTableRow,
   ItemDef,
   ModPackage,
   RoleInstance,
   SceneDef,
+  ShopDef,
   SkillDef,
 } from './types';
 
@@ -75,6 +78,18 @@ export interface Jyx3BattleSdk {
   addLog: (text: string) => void;
 }
 
+export interface Jyx3CustomTableAccessor<T extends CustomTableRow = CustomTableRow> {
+  readonly id: string;
+  readonly name: string;
+  readonly exists: boolean;
+  all: () => ReadonlyArray<T>;
+  get: (rowId: string) => T | undefined;
+  ids: () => string[];
+  find: (predicate: (row: T) => boolean) => T | undefined;
+  filter: (predicate: (row: T) => boolean) => T[];
+  schema: () => CustomTableDef | undefined;
+}
+
 export interface Jyx3DataSdk {
   readonly meta: ModPackage['meta'];
   readonly characters: Readonly<Record<string, CharacterDef | undefined>>;
@@ -82,7 +97,16 @@ export interface Jyx3DataSdk {
   readonly items: Readonly<Record<string, ItemDef | undefined>>;
   readonly scenes: Readonly<Record<string, SceneDef | undefined>>;
   readonly battles: Readonly<Record<string, BattleDef | undefined>>;
-  listIds: (kind: 'characters' | 'skills' | 'items' | 'scenes' | 'battles') => string[];
+  readonly shops: Readonly<Record<string, ShopDef | undefined>>;
+  /** Dictionary access to user-defined custom data tables: `sdk.data.tables['tableId']?.['rowId']`. */
+  readonly tables: Readonly<
+    Record<string, Readonly<Record<string, CustomTableRow | undefined>> | undefined>
+  >;
+  /** Typed helper accessor for a user-defined custom table: `sdk.data.table<MyRow>('tableId').all()`. */
+  table: <T extends CustomTableRow = CustomTableRow>(tableId: string) => Jyx3CustomTableAccessor<T>;
+  /** Lists all user-defined custom table IDs in the active MOD. */
+  listTables: () => string[];
+  listIds: (kind: 'characters' | 'skills' | 'items' | 'scenes' | 'battles' | 'shops') => string[];
 }
 
 export interface Jyx3StorageSdk {

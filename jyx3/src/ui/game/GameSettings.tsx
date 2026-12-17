@@ -12,16 +12,16 @@ import {
 } from 'lucide-react';
 import { audioEngine } from '../../assets/audioEngine';
 import { defaultControls, type Scheme } from '../../core/navigation/controller';
-import { deviceQuality, GRAPHICS_LEVELS } from '../../engine/core/graphicsQuality';
+import { deviceQuality, GRAPHICS_LEVELS, GRAPHICS_PROFILES } from '../../engine/core/graphicsQuality';
 import { useGameStore } from '../../store/gameStore';
 import { Sheet } from './Ink';
 import { useControls, schemeNames } from './controls/controlStore';
 
 const qualityLabels = {
-  low: ['流畅', '关闭实时投影，降低渲染开销。'],
-  medium: ['均衡', '开启实时投影，平衡画面细节与流畅度。'],
-  high: ['高清', '提升投影与纹理清晰度。'],
-  extreme: ['极致', '使用最高精度投影与纹理过滤。'],
+  low: ['流畅', '保留场景原色和角色脚影，减少粒子并关闭实时投影。'],
+  medium: ['均衡', '开启实时投影，适量增加草木细节和环境光源。'],
+  high: ['高清', '细化树影和接触阴影，开启抗锯齿与柔光。'],
+  extreme: ['极致', '精细投影与接触阴影，显示全部草木和环境粒子。'],
 } as const;
 const schemes = [
   ['auto', Radio],
@@ -290,7 +290,7 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
               ))}
             </Row>
             <p className="config-help" aria-live="polite">
-              {qualityLabels[graphicsQuality][1]}
+              最高 {GRAPHICS_PROFILES[graphicsQuality].height}p，{qualityLabels[graphicsQuality][1]}
               <span>本机建议 · {qualityLabels[deviceQuality()][0]}</span>
             </p>
             <Row label="镜头视角">

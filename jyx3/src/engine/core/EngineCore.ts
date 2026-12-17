@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GRAPHICS_PROFILES } from './graphicsQuality';
 import type { FrameRateMode, GraphicsQuality } from './types';
 
 export function detectMobileBrowser(): boolean {
@@ -18,20 +19,14 @@ export function computeBasePixelRatio(
   frameRateMode: FrameRateMode
 ): number {
   const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-  if (!isMobile) {
-    if (quality === 'low') return Math.min(dpr, 1.0);
-    if (quality === 'medium') return Math.min(dpr, 1.25);
-    if (quality === 'high') return Math.min(dpr, 1.5);
-    return Math.min(dpr, 2.0);
-  }
+  const profile = GRAPHICS_PROFILES[quality];
+  if (!isMobile) return Math.min(dpr, profile.pixelRatio);
   if (frameRateMode === 'high_refresh') {
     if (quality === 'low') return Math.min(dpr, 0.88);
     if (quality === 'medium') return Math.min(dpr, 1.0);
     return Math.min(dpr, 1.18);
   }
-  if (quality === 'low') return Math.min(dpr, 1.0);
-  if (quality === 'medium') return Math.min(dpr, 1.25);
-  return Math.min(dpr, 1.5);
+  return Math.min(dpr, profile.mobileRatio);
 }
 
 export const DRS_MIN_SCALE = 0.76;
@@ -113,16 +108,16 @@ export class EngineCore {
     const h = Math.max(1, container.clientHeight);
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      // The scene target owns MSAA. The canvas receives one full-screen triangle.
+      antialias: false,
       powerPreference: 'high-performance',
     });
     this.renderer.setPixelRatio(this.computeEffectivePixelRatio(w, h));
     this.renderer.setSize(w, h);
-    this.renderer.toneMapping =
-      quality === 'low' ? THREE.NeutralToneMapping : THREE.NoToneMapping;
+    this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.toneMappingExposure = this.exposure;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.shadowMap.enabled = quality !== 'low';
+    this.renderer.shadowMap.enabled = GRAPHICS_PROFILES[quality].shadowSize > 0;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
 
@@ -153,6 +148,10 @@ export class EngineCore {
   public setFrameRateMode(mode: FrameRateMode): void {
     if (this.frameRateMode === mode) return;
     this.frameRateMode = mode;
+    this.resetFrameBudget();
+  }
+
+  private resetFrameBudget(): void {
     this.drsScale = 1.0;
     this.frameTimeWindow = [];
     this.frameWindowSum = 0;
@@ -164,20 +163,16 @@ export class EngineCore {
   public setDrsEnabled(enabled: boolean): void {
     if (this.drsEnabled === enabled) return;
     this.drsEnabled = enabled;
-    if (!enabled) {
-      this.drsScale = 1.0;
-      this.applyPixelRatioAndResize();
-    }
+    this.resetFrameBudget();
   }
 
   private computeEffectivePixelRatio(cssWidth?: number, cssHeight?: number): number {
     const w = Math.max(1, cssWidth ?? this.container.clientWidth);
     const h = Math.max(1, cssHeight ?? this.container.clientHeight);
     const base = computeBasePixelRatio(this.quality, this.mobileFlag, this.frameRateMode);
-    const cappedBase = capPixelRatioToMaxResolution(w, h, base);
-    if (!this.drsEnabled || this.quality === 'low') return cappedBase;
-    const scaled = Math.max(0.25, cappedBase * this.drsScale);
-    return capPixelRatioToMaxResolution(w, h, Math.min(cappedBase, scaled));
+    const { width, height } = GRAPHICS_PROFILES[this.quality];
+    const cappedBase = capPixelRatioToMaxResolution(w, h, base, width, height);
+    return this.drsEnabled ? cappedBase * this.drsScale : cappedBase;
   }
 
   private applyPixelRatioAndResize(): void {
@@ -185,20 +180,15 @@ export class EngineCore {
   }
 
   public getMaxAnisotropy(): number {
-    const hw = this.renderer.capabilities.getMaxAnisotropy();
-    if (this.quality === 'extreme') return Math.min(16, hw);
-    if (this.quality === 'high') return Math.min(8, hw);
-    if (this.quality === 'medium') return Math.min(4, hw);
-    return 1;
+    return Math.max(1, Math.min(GRAPHICS_PROFILES[this.quality].anisotropy,
+      this.renderer.capabilities.getMaxAnisotropy()));
   }
 
   public setQuality(quality: GraphicsQuality): void {
+    if (quality === this.quality) return;
     this.quality = quality;
-    this.drsScale = 1.0;
-    this.renderer.toneMapping =
-      quality === 'low' ? THREE.NeutralToneMapping : THREE.NoToneMapping;
-    this.renderer.shadowMap.enabled = quality !== 'low';
-    this.applyPixelRatioAndResize();
+    this.renderer.shadowMap.enabled = GRAPHICS_PROFILES[quality].shadowSize > 0;
+    this.resetFrameBudget();
   }
 
   public recordFrameTime(frameMs: number): void {
@@ -210,7 +200,7 @@ export class EngineCore {
     }
     this.avgFrameMs = this.frameWindowSum / this.frameTimeWindow.length;
 
-    if (!this.drsEnabled || this.quality === 'low' || this.frameTimeWindow.length < 24) {
+    if (!this.drsEnabled || this.frameTimeWindow.length < 24) {
       return;
     }
     if (this.cooldownFrames > 0) {
@@ -218,8 +208,10 @@ export class EngineCore {
       return;
     }
 
-    const budget = this.frameRateMode === 'high_refresh' ? 9.2 : 13.8;
-    if (this.avgFrameMs > budget) {
+    // RAF intervals include VSync. A stable 60 Hz display delivers 16.67 ms even
+    // when a frame takes only 3 ms to draw. Only react to sustained missed frames.
+    const interval = this.frameRateMode === 'high_refresh' ? 1000 / 90 : 1000 / 60;
+    if (this.avgFrameMs > interval * 1.14) {
       const next = computeNextDrsScale(this.drsScale, this.avgFrameMs, this.frameRateMode);
       this.lowLoadStreak = 0;
       if (next !== this.drsScale) {
@@ -227,10 +219,10 @@ export class EngineCore {
         this.cooldownFrames = 45;
         this.applyPixelRatioAndResize();
       }
-    } else if (this.avgFrameMs < budget * 0.72 && this.drsScale < DRS_MAX_SCALE) {
+    } else if (this.avgFrameMs < interval * 1.04 && this.drsScale < DRS_MAX_SCALE) {
       this.lowLoadStreak++;
       if (this.lowLoadStreak >= 90) {
-        const next = computeNextDrsScale(this.drsScale, this.avgFrameMs, this.frameRateMode);
+        const next = Math.min(DRS_MAX_SCALE, Number((this.drsScale + 0.03).toFixed(3)));
         this.lowLoadStreak = 0;
         if (next !== this.drsScale) {
           this.drsScale = next;

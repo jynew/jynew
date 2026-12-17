@@ -27,6 +27,11 @@
    pnpm run typecheck && pnpm test && pnpm run build
    ```
    (Also run `pnpm run export:schema` if `modSchema.ts` changed, and `pnpm run validate:mod` if MOD data changed.)
+5. **Open-Source Component Attribution Rule (Mandatory / 第三方开源组件署名规范)**:
+   - Every third-party open-source library or tool referenced in `jyx3/package.json` or `jyx3/src-tauri/Cargo.toml` **MUST** be explicitly credited (name, package name, SPDX license, official URL, and purpose) in **BOTH**:
+     1. **In-app "About" dialogs** via the single source of truth [`jyx3/src/core/meta/openSourceCredits.ts`](jyx3/src/core/meta/openSourceCredits.ts) (automatically rendered in Editor `帮助 → 编辑器信息` [`EditorAboutModal.tsx`](jyx3/src/ui/editor/EditorAboutModal.tsx) and Game Title Screen `版本信息` [`TitleScreen.tsx`](jyx3/src/ui/game/TitleScreen.tsx));
+     2. **Open-source project homepages**: root [`README.md`](README.md) and [`jyx3/README.md`](jyx3/README.md) (`## 第三方开源组件与致谢`).
+   - This rule is enforced automatically by [`jyx3/src/core/__tests__/openSourceCredits.test.ts`](jyx3/src/core/__tests__/openSourceCredits.test.ts) — whenever adding, replacing, or removing an open-source dependency, update all three files before running `pnpm test`.
 
 ---
 

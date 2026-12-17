@@ -747,10 +747,131 @@ describe('JYX3 Pure TypeScript MOD Runtime, Core Extensions & Custom UI Panels',
       expect(rewards.logs.some((l) => l.includes('秘境灵气'))).toBe(true);
       expect((storage.rogue_records as { totalWins: number }).totalWins).toBe(1);
       expect((storage.rogue_records as { bestFloor: number }).bestFloor).toBeGreaterThanOrEqual(3);
+
+      // Verify customTables live reactivity: adding a new 7th relic row in mod.customTables
+      // immediately surfaces in the Fortune Pavilion panel and unlocks/equips in-game!
+      const relicTable = mod.customTables?.find((t) => t.id === 'rogue_relics');
+      expect(relicTable).toBeDefined();
+      expect(relicTable?.rows.length).toBe(6);
+      relicTable?.rows.push({
+        id: 'xuantie_heavy',
+        name: '玄铁重剑意',
+        subtitle: '自定义新增秘宝',
+        rarity: '传说',
+        cost: 15,
+        buffId: '玄铁',
+        effectType: 'attack_pct',
+        effectValue: 35,
+        secondaryValue: 0,
+        tags: ['增伤+35%'],
+        description: '测试自定义数据结构新增行实时生效。',
+      });
+
+      expect(await rt.callCustomApi('ToggleRoguelikeRelic', ['xuantie_heavy'])).toBe(true);
+      const specCustom = rt.invokeHookSync(
+        'ui.renderCustomPanel',
+        { panelId: 'roguelike_hub', activeTabId: 'relics', params: {} },
+        () => undefined
+      ) as CustomPanelSpec | undefined;
+      const relicCardsWidget = (specCustom?.tabs?.[1]?.widgets as CustomPanelWidget[]).find(
+        (w) => w.kind === 'cards'
+      );
+      expect(relicCardsWidget && 'items' in relicCardsWidget ? relicCardsWidget.items.length : 0).toBe(7);
+      expect(
+        relicCardsWidget && 'items' in relicCardsWidget
+          ? relicCardsWidget.items.some((it) => it.id === 'xuantie_heavy' && it.active)
+          : false
+      ).toBe(true);
     } finally {
       rt.dispose();
     }
   }, 15_000);
+
+  it('supports abstract customTables roundtrip, cross-table ref validation, and sdk.data.table() runtime access', async () => {
+    const mod = buildTestMod({
+      index: `
+import { defineMod } from 'jyx3';
+
+export default defineMod((sdk) => {
+  sdk.api.register('ReadCustomSummary', () => {
+    const tableIds = sdk.data.listTables();
+    const quests = sdk.data.table('sect_quests');
+    const first = quests.get('q_sword');
+    const proxyHit = sdk.data.tables['sect_quests']?.['q_sword'];
+    return {
+      tableIds,
+      exists: quests.exists,
+      count: quests.all().length,
+      title: first?.title,
+      rewardSilver: proxyHit?.rewardSilver,
+    };
+  });
+});
+`,
+    });
+
+    mod.customTables = [
+      {
+        id: 'sect_quests',
+        name: '门派奇遇表',
+        icon: 'scroll',
+        fields: [
+          { key: 'title', label: '任务名', type: 'string', required: true },
+          { key: 'rewardItemId', label: '奖励道具', type: 'ref', refTarget: 'items' },
+          { key: 'rewardSilver', label: '银两', type: 'number', defaultValue: 100 },
+        ],
+        rows: [
+          {
+            id: 'q_sword',
+            title: '寻剑问心',
+            rewardItemId: mod.items[0].id,
+            rewardSilver: 350,
+          },
+        ],
+      },
+    ];
+
+    expect(validateMod(mod).valid).toBe(true);
+    expect(typecheckModScriptsStrict(mod)).toEqual([]);
+
+    // Multi-file serialization roundtrip
+    const files = serializeModToProjectFiles(mod);
+    expect(files['data/custom-tables.json']).toContain('sect_quests');
+    expect(files['.jyx3/jyx3.d.ts']).toContain('"sect_quests"');
+    const restored = deserializeProjectFilesToMod(files);
+    expect(restored.ok).toBe(true);
+    if (restored.ok) {
+      expect(restored.mod.customTables).toEqual(mod.customTables);
+    }
+
+    // Runtime SDK access
+    const rt = await TsModRuntime.create(mod);
+    try {
+      const summary = (await rt.callCustomApi('ReadCustomSummary', [])) as {
+        tableIds: string[];
+        exists: boolean;
+        count: number;
+        title: string;
+        rewardSilver: number;
+      };
+      expect(summary).toEqual({
+        tableIds: ['sect_quests'],
+        exists: true,
+        count: 1,
+        title: '寻剑问心',
+        rewardSilver: 350,
+      });
+    } finally {
+      rt.dispose();
+    }
+
+    // Cross-table foreign key validation catches nonexistent item ref
+    const broken = structuredClone(mod);
+    broken.customTables![0].rows[0].rewardItemId = 'nonexistent_item_999';
+    const brokenVal = validateMod(broken);
+    expect(brokenVal.valid).toBe(false);
+    expect(brokenVal.errors.some((e) => e.path.includes('customTables.sect_quests'))).toBe(true);
+  });
 
   it(
     'strictly typechecks ALL 3 builtin official MODs (sample, roguelike, jyx2) with zero TS errors',

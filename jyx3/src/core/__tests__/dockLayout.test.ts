@@ -7,11 +7,13 @@ import {
   dockPanelToGroup,
   equalizeDockDivider,
   findTabsGroupContainingPanel,
+  focusDockPanel,
   resizeDockSplit,
   sanitizeDockTree,
   setActiveDockTab,
   type DockNode,
 } from '../editor/dockLayout';
+import { SCENE_LAYOUT_PRESETS, SCENE_PANEL_IDS } from '../editor/sceneLayouts';
 
 function makeDefault3Col(): DockNode {
   return createSplitNode(
@@ -122,5 +124,27 @@ describe('Dockable & Resizable MOD Editor Layout Engine', () => {
     expect(computeDropZoneFromPoint(200, 15, 400, 300)).toBe('top');
     expect(computeDropZoneFromPoint(200, 285, 400, 300)).toBe('bottom');
     expect(computeDropZoneFromPoint(200, 150, 400, 300)).toBe('center');
+  });
+
+  it('builds valid Unity Scene Editor layout presets and focuses panels across tab groups', () => {
+    for (const preset of SCENE_LAYOUT_PRESETS) {
+      const tree = preset.build();
+      expect(collectDockPanelIds(tree).sort()).toEqual([...SCENE_PANEL_IDS].sort());
+    }
+
+    // Default development layout has Assets and Console side-by-side (separate groups)
+    const unityDefault = SCENE_LAYOUT_PRESETS[0].build();
+    const assetsGrp = findTabsGroupContainingPanel(unityDefault, 'assets');
+    const consoleGrp = findTabsGroupContainingPanel(unityDefault, 'console');
+    expect(assetsGrp?.id).not.toBe(consoleGrp?.id);
+
+    // Tabbed layout has Assets and Console in same group, focusing Console switches active tab
+    const unityTabbed = SCENE_LAYOUT_PRESETS.find((p) => p.id === 'unity_tabbed')!.build();
+    const consoleGrpBefore = findTabsGroupContainingPanel(unityTabbed, 'console');
+    expect(consoleGrpBefore?.activePanelId).toBe('assets');
+
+    const focused = focusDockPanel(unityTabbed, 'console');
+    const consoleGrpAfter = findTabsGroupContainingPanel(focused, 'console');
+    expect(consoleGrpAfter?.activePanelId).toBe('console');
   });
 });

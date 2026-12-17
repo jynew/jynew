@@ -86,5 +86,6 @@ pnpm run build          # vite build production bundle (+ catalog generation & a
 - **Three.js 0.174 `TransformControls`**: Always add `transformControls.getHelper()` to the scene, never `transformControls` directly.
 - **Tauri Runtime Guards**: Never call `@tauri-apps/api` without checking `isTauriRuntime()` so pure browser mode always works.
 - **Per-MOD Isolation**: Keep saves scoped via `makeScopedSaveStorageKey(modId, slotId)` (`src/core/save/saveIsolation.ts`) and BGM banks scoped via `resolveModMusicPrefix(mod)` (`src/assets/audioEngine.ts`).
+- **Open-Source Attribution Mandatory**: Any third-party open-source package added to `package.json` or `src-tauri/Cargo.toml` MUST be listed in `src/core/meta/openSourceCredits.ts` (shown in `EditorAboutModal.tsx` & `TitleScreen.tsx` About dialogs) AND credited in both `../README.md` and `README.md` (`## 第三方开源组件与致谢`), enforced by `src/core/__tests__/openSourceCredits.test.ts`.
 
 For the full list of invariants and common pitfalls, see [`docs/TESTING_AND_INVARIANTS.md`](docs/TESTING_AND_INVARIANTS.md).

@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  Backpack,
+  Check,
   CheckCircle2,
-  Download,
+  ChevronDown,
+  Database,
   FileCode2,
   FolderOpen,
+  FolderSymlink,
   Grid3X3,
-  HardDrive,
   Layers,
   LayoutGrid,
   LogOut,
@@ -15,41 +16,45 @@ import {
   Play,
   Redo2,
   RefreshCw,
+  RotateCcw,
   Save,
   Settings,
-  Store,
-  Swords,
   Undo2,
-  Upload,
-  Users,
-  Wand2,
   X,
 } from 'lucide-react';
+import {
+  applyProjectConfigImportPlan,
+  type ProjectConfigImportPlan,
+} from '../../core/editor/configTableBundle';
+import type { ConfigImportMode } from '../../core/editor/configTableCsv';
+import { SCENE_LAYOUT_PRESETS } from '../../core/editor/sceneLayouts';
 import { validateMod } from '../../core/mod/validateMod';
 import type { ModPackage } from '../../core/schema/modSchema';
 import {
+  canOpenLocalProjectDirectory,
   createLocalModProject,
   detectLocalWorkspaceCapabilities,
   migrateStagedAssetsToBinding,
+  openLocalProjectDirectory,
   reloadLocalModProject,
   saveLocalModProject,
   setActiveModAssetContext,
 } from '../../platform/localWorkspace';
 import { downloadJsonFile } from '../../platform/storage';
 import { useDockLayoutStore } from '../../store/dockLayoutStore';
-import { useEditorStore, type EditorTab } from '../../store/editorStore';
+import { subscribeEditorCommands } from '../../store/editorCommandBus';
+import { editorLog } from '../../store/editorConsoleStore';
+import { isDataConfigTab, useEditorStore, type EditorTab } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { useModStore } from '../../store/modStore';
 import { LocalProjectModal } from '../store/LocalProjectModal';
 import { BattlefieldEditorPanel } from './BattlefieldEditorPanel';
-import {
-  BattlesAndShopsEditor,
-  CharactersEditor,
-  ItemsEditor,
-  SkillsEditor,
-} from './DataEditorsPanel';
+import { DataConfigHubPanel } from './data/DataConfigHubPanel';
+import { ProjectTablesBundleModal } from './data/TableImportExportModals';
 import { ScriptEditor } from './ScriptEditor';
 import { ModAssetsOverviewPanel } from './ModAssetsOverviewPanel';
+import { EditorMenuBar } from './EditorMenuBar';
+import { ProjectSettingsPanel } from './ProjectSettingsPanel';
 import { SceneEditorPanel } from './SceneEditorPanel';
 
 const TABS: Array<{ id: EditorTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
@@ -57,11 +62,7 @@ const TABS: Array<{ id: EditorTab; label: string; icon: React.ComponentType<{ cl
   { id: 'battlefield', label: '战场编辑', icon: Grid3X3 },
   { id: 'assets', label: '资产中心', icon: Layers },
   { id: 'events', label: '脚本', icon: FileCode2 },
-  { id: 'characters', label: '角色库', icon: Users },
-  { id: 'skills', label: '武学库', icon: Wand2 },
-  { id: 'items', label: '道具秘籍', icon: Backpack },
-  { id: 'battles', label: '战斗配置', icon: Swords },
-  { id: 'shops', label: '商店货架', icon: Store },
+  { id: 'data', label: '数据配置', icon: Database },
   { id: 'meta', label: '工程设置', icon: Settings },
 ];
 
@@ -78,6 +79,7 @@ export const EditorShell: React.FC = () => {
     setActiveTab,
     setActiveProjectBinding,
     applyModReplacement,
+    mutateMod,
     undo,
     redo,
     markSaved,
@@ -89,11 +91,31 @@ export const EditorShell: React.FC = () => {
     useGameStore();
   const resetWorkspaceLayout = useDockLayoutStore((s) => s.resetWorkspaceLayout);
   const resetAllLayouts = useDockLayoutStore((s) => s.resetAllLayouts);
-  const storedDockLayouts = useDockLayoutStore((s) => s.layouts);
+  const sceneLayoutPreset = useDockLayoutStore((s) => s.sceneLayoutPreset);
+  const setSceneLayoutPreset = useDockLayoutStore((s) => s.setSceneLayoutPreset);
 
   const [projectModalMode, setProjectModalMode] = useState<'closed' | 'open' | 'create'>('closed');
+  const [tablesModal, setTablesModal] = useState<
+    { open: false } | { open: true; initialTab: 'export' | 'import' }
+  >({ open: false });
   const [saving, setSaving] = useState(false);
   const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
+  const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
+  const importJsonInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!layoutMenuOpen) return;
+    const close = () => setLayoutMenuOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [layoutMenuOpen]);
 
   useEffect(() => {
     setActiveModAssetContext(activeProject, mod.meta.id);
@@ -128,6 +150,7 @@ export const EditorShell: React.FC = () => {
         setActiveMod(mod);
         markSaved();
         pushToast(`已保存本地工程【${mod.meta.name}】`, 'success');
+        editorLog(`已保存本地工程【${mod.meta.name}】`, { level: 'info', source: 'Editor' });
         return true;
       }
 
@@ -196,6 +219,54 @@ export const EditorShell: React.FC = () => {
     );
   };
 
+  const handleOpenLocalProjectDir = async () => {
+    const res = await openLocalProjectDirectory(activeProject);
+    if (!res.ok) {
+      pushToast(res.error || '无法打开本地工程目录', 'warn');
+      return;
+    }
+    pushToast(`已打开工程目录：${res.path}`, 'info');
+    editorLog(`打开本地工程目录：${res.path}`, { level: 'info', source: 'Editor' });
+  };
+
+  const handleOpenLocalProjectDirRef = useRef(handleOpenLocalProjectDir);
+  handleOpenLocalProjectDirRef.current = handleOpenLocalProjectDir;
+
+  useEffect(() => {
+    return subscribeEditorCommands((cmd) => {
+      if (cmd.type === 'project.openTablesBundle') {
+        setTablesModal({ open: true, initialTab: cmd.initialTab });
+      } else if (cmd.type === 'project.openLocalDir') {
+        void handleOpenLocalProjectDirRef.current();
+      }
+    });
+  }, []);
+
+  const handleApplyProjectTablesPlan = (
+    plan: ProjectConfigImportPlan,
+    mode: ConfigImportMode,
+    selectedItemIds: Set<string>
+  ) => {
+    let outcome: ReturnType<typeof applyProjectConfigImportPlan> | null = null;
+    mutateMod((draft) => {
+      outcome = applyProjectConfigImportPlan(draft, plan, mode, selectedItemIds);
+    });
+    if (!outcome) return;
+    const res = outcome as ReturnType<typeof applyProjectConfigImportPlan>;
+    if (!res.ok && res.appliedTables === 0) {
+      pushToast(res.errors[0] || '批量导入配置表失败', 'warn');
+      return;
+    }
+    const createdHint =
+      res.createdCustomTables.length > 0
+        ? `，新建自定义表 ${res.createdCustomTables.length} 张`
+        : '';
+    const summary = `已导入 ${res.appliedTables} 张配置表（新增 ${res.totalAdded} 行 / 更新 ${res.totalUpdated} 行${createdHint}）`;
+    pushToast(summary, res.errors.length > 0 ? 'warn' : 'success');
+    editorLog(summary, { level: res.errors.length > 0 ? 'warn' : 'info', source: 'Editor' });
+    setTablesModal({ open: false });
+  };
+
   const handlePlayInEditor = () => {
     setActiveMod(mod);
     startNewGame(undefined, true, selectedSceneId || mod.startSceneId);
@@ -249,10 +320,12 @@ export const EditorShell: React.FC = () => {
       if (key === 'z' && !e.shiftKey) {
         if (useEditorStore.getState().undo()) {
           pushToast('已撤销上一步修改 (Ctrl+Z)', 'info');
+          editorLog('撤销上一步修改 (Ctrl+Z)', { level: 'info', source: 'Editor' });
         }
       } else {
         if (useEditorStore.getState().redo()) {
           pushToast('已重做修改 (Ctrl+Y)', 'info');
+          editorLog('重做修改 (Ctrl+Y)', { level: 'info', source: 'Editor' });
         }
       }
     };
@@ -262,51 +335,198 @@ export const EditorShell: React.FC = () => {
 
   const projectBadgeText =
     activeProject?.backend === 'disk-path'
-      ? `本地目录: ${activeProject.projectPath}`
+      ? activeProject.projectPath
       : activeProject?.backend === 'fs-handle'
-        ? `授权目录: ${activeProject.dirName}`
+        ? activeProject.dirName
         : activeProject?.backend === 'browser-idb'
           ? '本地工程库'
-          : '未绑定工程目录';
+          : '未绑定目录';
+
+  const activeSceneName =
+    mod.scenes.find((s) => s.id === selectedSceneId)?.name ?? mod.scenes[0]?.name ?? '';
+  const activePresetLabel =
+    SCENE_LAYOUT_PRESETS.find((p) => p.id === sceneLayoutPreset)?.label ?? '开发默认';
 
   return (
     <div className="flex h-full w-full flex-col bg-stone-950 text-stone-100">
-      {/* Top Toolbar */}
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 bg-stone-900 px-4 py-2.5">
-        <div className="flex flex-wrap items-center gap-2.5">
+      <input
+        ref={importJsonInputRef}
+        type="file"
+        accept=".json"
+        onChange={handleImport}
+        className="hidden"
+      />
+
+      {/* Row 1: Classic Unity Desktop Menu Bar */}
+      <EditorMenuBar
+        projectBadgeText={projectBadgeText}
+        onOpenProjectModal={setProjectModalMode}
+        onSave={() => void handleSave()}
+        onReloadFromDisk={() => void handleReloadFromDisk()}
+        canReloadFromDisk={
+          activeProject?.backend === 'disk-path' || activeProject?.backend === 'fs-handle'
+        }
+        onOpenLocalProjectDir={() => void handleOpenLocalProjectDir()}
+        canOpenLocalProjectDir={canOpenLocalProjectDirectory(activeProject)}
+        onOpenProjectTablesModal={(initialTab) => setTablesModal({ open: true, initialTab })}
+        onTriggerImportJson={() => importJsonInputRef.current?.click()}
+        onExportJson={() => downloadJsonFile(`${mod.meta.id}.jyx3mod.json`, mod)}
+        onPlayInEditor={handlePlayInEditor}
+        onRequestExit={() => setExitConfirmOpen(true)}
+        onResetCurrentLayout={() => {
+          resetWorkspaceLayout(activeTab);
+          pushToast('已恢复当前工作区默认布局', 'info');
+        }}
+        onResetAllLayouts={() => {
+          resetAllLayouts();
+          pushToast('已恢复全部工作区默认布局', 'info');
+        }}
+      />
+
+      {/* Row 2: Unity 3-Zone Symmetric Main Toolbar (Left: File/History | Center: Play | Right: Status/Layout) */}
+      <header
+        data-testid="editor-main-toolbar"
+        className="grid h-9 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b border-stone-800 bg-[#1a1714] px-2.5 text-[11px] select-none"
+      >
+        {/* Left Zone: High-frequency Save, Undo/Redo, Disk Reload, Project Switch */}
+        <div className="flex min-w-0 items-center gap-1.5">
           <button
             type="button"
-            data-testid="editor-exit-btn"
-            onClick={() => setExitConfirmOpen(true)}
-            className="flex items-center gap-1.5 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-xs text-stone-200 hover:border-amber-500 hover:text-amber-200"
+            disabled={saving}
+            onClick={() => void handleSave()}
+            title="保存当前工程 (Ctrl+S)"
+            className={`flex items-center gap-1 rounded-md border px-2.5 py-1 font-medium transition disabled:opacity-50 ${
+              dirty
+                ? 'border-amber-500/70 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                : 'border-stone-700/90 bg-stone-900/90 text-stone-300 hover:border-stone-500 hover:text-stone-100'
+            }`}
           >
-            <LogOut className="h-3.5 w-3.5" /> 退出
+            <Save className="h-3.5 w-3.5" />
+            <span>{saving ? '保存中' : '保存'}</span>
+            {dirty && <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />}
           </button>
+
+          {/* Segmented Undo / Redo */}
+          <div className="flex items-center overflow-hidden rounded-md border border-stone-700/90 bg-stone-900/90">
+            <button
+              type="button"
+              disabled={history.length === 0}
+              onClick={() => {
+                if (undo()) {
+                  pushToast('已撤销上一步修改', 'info');
+                  editorLog('撤销上一步修改', { level: 'info', source: 'Editor' });
+                }
+              }}
+              data-testid="editor-undo-btn"
+              className="flex items-center gap-1 border-r border-stone-800 px-2 py-1 text-stone-300 transition hover:bg-stone-800 hover:text-amber-200 disabled:opacity-35"
+              title={`撤销 (Ctrl+Z)${history.length > 0 ? ` · 可撤销 ${history.length} 步` : ''}`}
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+              {history.length > 0 && (
+                <span className="font-mono text-[10px] text-amber-300 tabular-nums">
+                  {history.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              disabled={future.length === 0}
+              onClick={() => {
+                if (redo()) {
+                  pushToast('已重做修改', 'info');
+                  editorLog('重做修改', { level: 'info', source: 'Editor' });
+                }
+              }}
+              data-testid="editor-redo-btn"
+              className="flex items-center gap-1 px-2 py-1 text-stone-300 transition hover:bg-stone-800 hover:text-amber-200 disabled:opacity-35"
+              title={`重做 (Ctrl+Y / Ctrl+Shift+Z)${future.length > 0 ? ` · 可重做 ${future.length} 步` : ''}`}
+            >
+              <Redo2 className="h-3.5 w-3.5" />
+              {future.length > 0 && (
+                <span className="font-mono text-[10px] text-sky-300 tabular-nums">
+                  {future.length}
+                </span>
+              )}
+            </button>
+          </div>
+
+          <span className="mx-0.5 hidden h-4 w-px bg-stone-800 sm:inline-block" />
+
+          {(activeProject?.backend === 'disk-path' ||
+            activeProject?.backend === 'fs-handle') && (
+            <button
+              type="button"
+              onClick={() => void handleReloadFromDisk()}
+              className="hidden items-center gap-1 rounded-md border border-stone-700/90 bg-stone-900/90 px-2 py-1 text-stone-300 transition hover:border-emerald-500/60 hover:text-emerald-200 sm:flex"
+              title="从本地磁盘重载外部 AI / 编辑器修改"
+            >
+              <RefreshCw className="h-3.5 w-3.5 text-emerald-400/90" />
+              <span className="hidden lg:inline">重载</span>
+            </button>
+          )}
+
           <button
+            type="button"
             onClick={() => setProjectModalMode('open')}
-            className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-xs text-stone-200 hover:border-amber-500"
+            className="hidden items-center gap-1 rounded-md border border-stone-700/90 bg-stone-900/90 px-2 py-1 text-stone-300 transition hover:border-amber-500/60 hover:text-amber-200 md:flex"
+            title="切换、新建或管理本地 MOD 工程"
           >
-            <FolderOpen className="h-3.5 w-3.5 text-amber-400" /> 工程管理
+            <FolderOpen className="h-3.5 w-3.5 text-amber-400/90" />
+            <span className="hidden xl:inline">工程</span>
           </button>
-          <div>
-            <div className="flex items-center gap-2 text-sm font-bold text-amber-200">
-              <span>{mod.meta.name}</span>
-              {dirty && <span className="text-[11px] text-amber-400">● 未保存</span>}
-            </div>
-            <div className="flex items-center gap-1.5 text-[10px] text-stone-400">
-              <HardDrive className="h-2.5 w-2.5" />
-              <span className="max-w-[260px] truncate">{projectBadgeText}</span>
-            </div>
+
+          {canOpenLocalProjectDirectory(activeProject) && (
+            <button
+              type="button"
+              data-testid="editor-open-local-dir-btn"
+              onClick={() => void handleOpenLocalProjectDir()}
+              className="hidden items-center gap-1 rounded-md border border-stone-700/90 bg-stone-900/90 px-2 py-1 text-stone-300 transition hover:border-amber-500/60 hover:text-amber-200 lg:flex"
+              title={`在系统文件管理器中打开本地工程目录：${projectBadgeText}`}
+            >
+              <FolderSymlink className="h-3.5 w-3.5 text-amber-400/90" />
+              <span className="hidden 2xl:inline">打开目录</span>
+            </button>
+          )}
+        </div>
+
+        {/* Center Zone: Iconic Unity Centered Play Transport Control */}
+        <div className="flex items-center justify-center">
+          <div className="flex items-center overflow-hidden rounded-lg border border-stone-700/90 bg-stone-950/90 p-0.5 shadow-inner">
+            <button
+              type="button"
+              data-testid="editor-play-btn"
+              onClick={handlePlayInEditor}
+              title={`从当前场景「${activeSceneName}」进入实时试玩`}
+              className="flex items-center gap-1.5 rounded-md bg-emerald-500/90 px-3.5 py-1 text-xs font-bold text-stone-950 shadow-sm transition hover:bg-emerald-400"
+            >
+              <Play className="h-3.5 w-3.5 fill-current" />
+              <span>试玩</span>
+            </button>
+            {activeSceneName && (
+              <span
+                className="hidden max-w-[140px] truncate px-2 text-[10px] text-stone-400 sm:inline"
+                title={`当前调试场景：${activeSceneName}`}
+              >
+                {activeSceneName}
+              </span>
+            )}
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        {/* Right Zone: Validation Status + Unity Layout Preset Dropdown */}
+        <div className="flex items-center justify-end gap-1.5">
           <button
+            type="button"
             onClick={() => setActiveTab('meta')}
-            className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 ${
+            title={
               validation.valid
-                ? 'border-emerald-700/50 bg-emerald-950/50 text-emerald-300'
-                : 'border-red-700/60 bg-red-950/60 text-red-300'
+                ? 'MOD Schema 校验通过（点击查看工程设置与诊断详情）'
+                : `存在 ${validation.errors.length} 处 Schema 错误（点击查看详情）`
+            }
+            className={`flex items-center gap-1 rounded-md border px-2 py-1 transition ${
+              validation.valid
+                ? 'border-emerald-700/50 bg-emerald-950/40 text-emerald-300 hover:bg-emerald-900/40'
+                : 'border-rose-700/70 bg-rose-950/60 text-rose-200 hover:bg-rose-900/60'
             }`}
           >
             {validation.valid ? (
@@ -314,95 +534,93 @@ export const EditorShell: React.FC = () => {
             ) : (
               <AlertTriangle className="h-3.5 w-3.5" />
             )}
-            {validation.valid ? 'Schema 通过' : `${validation.errors.length} 处错误`}
+            <span className="hidden sm:inline">
+              {validation.valid ? 'Schema 通过' : `${validation.errors.length} 处错误`}
+            </span>
           </button>
 
-          <button
-            type="button"
-            disabled={history.length === 0}
-            onClick={() => {
-              if (undo()) pushToast('已撤销上一步修改', 'info');
-            }}
-            data-testid="editor-undo-btn"
-            className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-950 px-2 py-1.5 text-stone-300 hover:border-amber-500 hover:text-amber-200 disabled:opacity-35"
-            title={`撤销 (Ctrl+Z)${history.length > 0 ? ` · 可撤销 ${history.length} 步` : ''}`}
-          >
-            <Undo2 className="h-3.5 w-3.5" />
-            {history.length > 0 && (
-              <span className="font-mono text-[10px] text-amber-300 tabular-nums">
-                {history.length}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            disabled={future.length === 0}
-            onClick={() => {
-              if (redo()) pushToast('已重做修改', 'info');
-            }}
-            data-testid="editor-redo-btn"
-            className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-950 px-2 py-1.5 text-stone-300 hover:border-amber-500 hover:text-amber-200 disabled:opacity-35"
-            title={`重做 (Ctrl+Y / Ctrl+Shift+Z)${future.length > 0 ? ` · 可重做 ${future.length} 步` : ''}`}
-          >
-            <Redo2 className="h-3.5 w-3.5" />
-            {future.length > 0 && (
-              <span className="font-mono text-[10px] text-sky-300 tabular-nums">
-                {future.length}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={(e) => {
-              if (e.shiftKey || !(activeTab in storedDockLayouts)) {
-                resetAllLayouts();
-                pushToast('已恢复全部工作区默认窗口布局', 'info');
-              } else {
-                resetWorkspaceLayout(activeTab);
-                pushToast('已恢复当前页签默认窗口布局（按住 Shift 点击可重置全部）', 'info');
-              }
-            }}
-            className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-stone-300 hover:border-amber-500 hover:text-amber-200"
-            title="恢复当前页签默认窗口布局（按住 Shift 点击重置全部工作区布局）"
-          >
-            <LayoutGrid className="h-3.5 w-3.5" /> 重置布局
-          </button>
-
-          {(activeProject?.backend === 'disk-path' ||
-            activeProject?.backend === 'fs-handle') && (
+          {/* Unity Top-Right Layout Switcher Dropdown */}
+          <div className="relative">
             <button
-              onClick={() => void handleReloadFromDisk()}
-              className="flex items-center gap-1 rounded-lg border border-emerald-700/60 bg-emerald-950/50 px-2.5 py-1.5 text-emerald-200 hover:bg-emerald-900/50"
-              title="读取外部 AI Agent 或编辑器在磁盘上的最新修改"
+              type="button"
+              data-testid="toolbar-layout-btn"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                setLayoutMenuOpen((v) => !v);
+              }}
+              title="切换或重置工作区窗口布局"
+              className="flex items-center gap-1 rounded-md border border-stone-700/90 bg-stone-900/90 px-2 py-1 text-stone-200 transition hover:border-amber-500/70 hover:text-amber-200"
             >
-              <RefreshCw className="h-3.5 w-3.5" /> 从磁盘重载
+              <LayoutGrid className="h-3.5 w-3.5 text-amber-400/90" />
+              <span className="hidden sm:inline">{activePresetLabel}</span>
+              <ChevronDown className="h-3 w-3 text-stone-400" />
             </button>
-          )}
 
-          <label className="flex cursor-pointer items-center gap-1 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-stone-200 hover:border-sky-500">
-            <Upload className="h-3.5 w-3.5" /> 导入
-            <input type="file" accept=".json" onChange={handleImport} className="hidden" />
-          </label>
-          <button
-            onClick={() => downloadJsonFile(`${mod.meta.id}.jyx3mod.json`, mod)}
-            className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-stone-200 hover:border-amber-500"
-          >
-            <Download className="h-3.5 w-3.5" /> 导出 JSON
-          </button>
-          <button
-            disabled={saving}
-            onClick={() => void handleSave()}
-            className="flex items-center gap-1 rounded-lg border border-amber-500/60 bg-amber-500/15 px-3 py-1.5 font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
-          >
-            <Save className="h-3.5 w-3.5" /> 保存工程
-          </button>
-          <button
-            onClick={handlePlayInEditor}
-            className="flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 font-bold text-stone-950 shadow hover:bg-emerald-400"
-          >
-            <Play className="h-3.5 w-3.5 fill-current" /> 实时试玩
-          </button>
+            {layoutMenuOpen && (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                className="absolute top-full right-0 z-50 mt-1 w-60 rounded-lg border border-stone-700 bg-stone-900/98 py-1 text-[11px] text-stone-200 shadow-2xl backdrop-blur"
+              >
+                <div className="px-3 py-1 text-[10px] font-semibold text-stone-500">
+                  场景工作区布局 (Layouts)
+                </div>
+                {SCENE_LAYOUT_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      setSceneLayoutPreset(preset.id, preset.build());
+                      setLayoutMenuOpen(false);
+                      editorLog(`工作区布局已切换为「${preset.label}」`, {
+                        level: 'info',
+                        source: 'Editor',
+                      });
+                    }}
+                    className={`flex w-full items-start gap-2 px-3 py-1.5 text-left transition ${
+                      sceneLayoutPreset === preset.id
+                        ? 'bg-amber-500/15 text-amber-200'
+                        : 'hover:bg-stone-800'
+                    }`}
+                  >
+                    <span className="mt-0.5 flex h-3 w-3 shrink-0 items-center justify-center">
+                      {sceneLayoutPreset === preset.id && (
+                        <Check className="h-3 w-3 text-amber-400" />
+                      )}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-semibold">{preset.label}</span>
+                      <span className="block text-[10px] text-stone-400">
+                        {preset.description}
+                      </span>
+                    </span>
+                  </button>
+                ))}
+                <div className="my-1 border-t border-stone-800" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetWorkspaceLayout(activeTab);
+                    setLayoutMenuOpen(false);
+                    pushToast('已恢复当前页签默认窗口布局', 'info');
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-1 text-left text-stone-300 hover:bg-stone-800 hover:text-amber-200"
+                >
+                  <RotateCcw className="h-3 w-3 text-stone-400" /> 重置当前工作区布局
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetAllLayouts();
+                    setLayoutMenuOpen(false);
+                    pushToast('已恢复全部工作区默认窗口布局', 'info');
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-1 text-left text-stone-400 hover:bg-stone-800 hover:text-stone-100"
+                >
+                  <RotateCcw className="h-3 w-3 text-stone-500" /> 重置全部工作区布局
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
@@ -412,10 +630,11 @@ export const EditorShell: React.FC = () => {
         <nav className="flex w-20 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-stone-800 bg-stone-900/80 py-2.5">
           {TABS.map((t) => {
             const Icon = t.icon;
-            const active = activeTab === t.id;
+            const active = t.id === 'data' ? isDataConfigTab(activeTab) : activeTab === t.id;
             return (
               <button
                 key={t.id}
+                data-testid={`editor-rail-${t.id}`}
                 onClick={() => setActiveTab(t.id)}
                 className={`flex w-16 flex-col items-center gap-1 rounded-xl py-2 text-[11px] transition ${
                   active
@@ -442,12 +661,8 @@ export const EditorShell: React.FC = () => {
             </div>
           )}
           {activeTab === 'events' && <ScriptEditor />}
-          {activeTab === 'characters' && <CharactersEditor />}
-          {activeTab === 'skills' && <SkillsEditor />}
-          {activeTab === 'items' && <ItemsEditor />}
-          {(activeTab === 'battles' || activeTab === 'shops' || activeTab === 'meta') && (
-            <BattlesAndShopsEditor kind={activeTab} />
-          )}
+          {isDataConfigTab(activeTab) && <DataConfigHubPanel />}
+          {activeTab === 'meta' && <ProjectSettingsPanel />}
         </main>
       </div>
 
@@ -455,6 +670,19 @@ export const EditorShell: React.FC = () => {
         <LocalProjectModal
           mode={projectModalMode}
           onClose={() => setProjectModalMode('closed')}
+        />
+      )}
+
+      {tablesModal.open && (
+        <ProjectTablesBundleModal
+          initialTab={tablesModal.initialTab}
+          mod={mod}
+          onClose={() => setTablesModal({ open: false })}
+          onExportedToast={(msg) => {
+            pushToast(msg, 'success');
+            editorLog(msg, { level: 'info', source: 'Editor' });
+          }}
+          onApplyPlan={handleApplyProjectTablesPlan}
         />
       )}
 

@@ -1,6 +1,7 @@
 import path from 'node:path';
 import ts from 'typescript';
 import type { ModExtensionDiagnostic } from '../src/core/extensions/coreHookTypes';
+import { generateCustomTablesDtsAugmentation } from '../src/core/editor/customTables';
 import type { ModPackage } from '../src/core/schema/modSchema';
 import { JYX3_SDK_DTS } from '../src/sdk/generatedSdkDts';
 
@@ -10,7 +11,9 @@ import { JYX3_SDK_DTS } from '../src/sdk/generatedSdkDts';
  *
  * Node/CLI/Vitest only — NEVER imported by browser runtime code.
  */
-export function typecheckModScriptsStrict(mod: Pick<ModPackage, 'scripts'>): ModExtensionDiagnostic[] {
+export function typecheckModScriptsStrict(
+  mod: Pick<ModPackage, 'scripts' | 'customTables'>
+): ModExtensionDiagnostic[] {
   const scripts = mod.scripts ?? {};
   const scriptKeys = Object.keys(scripts);
   if (scriptKeys.length === 0) return [];
@@ -36,7 +39,8 @@ export function typecheckModScriptsStrict(mod: Pick<ModPackage, 'scripts'>): Mod
   };
 
   const dtsPath = `${root}/.jyx3/jyx3.d.ts`;
-  registerFile(dtsPath, JYX3_SDK_DTS, true);
+  const customDts = generateCustomTablesDtsAugmentation(mod.customTables);
+  registerFile(dtsPath, customDts ? `${JYX3_SDK_DTS}\n${customDts}\n` : JYX3_SDK_DTS, true);
   for (const key of scriptKeys) {
     registerFile(`${root}/scripts/${key}.ts`, scripts[key] ?? '', true);
   }

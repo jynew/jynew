@@ -16,7 +16,7 @@
 ![Stars](https://img.shields.io/github/stars/jynew/jynew?style=social)
 ![Forks](https://img.shields.io/github/forks/jynew/jynew?style=social)
 
-[🌐 在线试玩](https://jynew.github.io/jynew/) · [✨ JYX3 核心亮点](#jyx3-核心亮点) · [🎮 内置三大模组](#内置三大官方模组开箱即玩) · [🛠️ MOD 创作工坊](#所见即所得wysiwygmod-创作工坊) · [⚙️ 技术架构](#技术架构与-ai-原生工作流) · [🚀 快速开始](#快速开始所有活跃开发均在-jyx3-下执行) · [📜 历史版本 (JYX2)](#历史介绍初代-unity-完结版-jyx2) · [📚 文档导航](#渐进式文档导航)
+[🌐 在线试玩](https://jynew.github.io/jynew/) · [✨ JYX3 核心亮点](#jyx3-核心亮点) · [🎮 内置三大模组](#内置三大官方模组开箱即玩) · [🛠️ MOD 创作工坊](#所见即所得wysiwygmod-创作工坊) · [⚙️ 技术架构](#技术架构与-ai-原生工作流) · [🚀 快速开始](#快速开始所有活跃开发均在-jyx3-下执行) · [🙏 开源组件致谢](#第三方开源组件与致谢) · [📜 历史版本 (JYX2)](#历史介绍初代-unity-完结版-jyx2) · [📚 文档导航](#渐进式文档导航)
 
 <br/>
 
@@ -265,6 +265,40 @@ jynew/
 | **Level 2** | [`jyx3/docs/TESTING_AND_INVARIANTS.md`](./jyx3/docs/TESTING_AND_INVARIANTS.md) | 35 组 Vitest 测试清单、无头浏览器静音验证规范与架构不变量 |
 | **Level 2** | [`jyx3/docs/CROSS_PLATFORM.md`](./jyx3/docs/CROSS_PLATFORM.md) · [`jyx3/docs/WEB_DEPLOYMENT.md`](./jyx3/docs/WEB_DEPLOYMENT.md) | Web / GitHub Pages / Cloudflare Pages 部署与 PC / Android / iOS（Tauri v2）打包 |
 | **历史归档** | [`jyx2/README.md`](./jyx2/README.md) · [`docs/JYX2_ARCHIVE.md`](./docs/JYX2_ARCHIVE.md) | 初代 Unity 完结版完整历史 README 与 1:1 对照只读索引 |
+
+---
+
+## 第三方开源组件与致谢
+
+JYX3（`jynew开源`）基于以下优秀开源项目构建，衷心感谢各位原作者与开源社区的贡献。全部引用组件均同步列明于编辑器 **「帮助 → 编辑器信息 → 第三方开源组件致谢」** 与游戏标题屏 **「版本信息」** 中（由 [`jyx3/src/core/meta/openSourceCredits.ts`](./jyx3/src/core/meta/openSourceCredits.ts) 统一维护并受单元测试自动校验）：
+
+### 核心运行时与编辑器组件
+
+| 组件 | 包名 | 开源协议 | 用途 |
+| :--- | :--- | :--- | :--- |
+| **[Three.js](https://threejs.org/)** | `three` | MIT | 3D 场景渲染、着色器材质、骨骼动画、粒子特效、战棋舞台与场景 Gizmo 引擎 |
+| **[React](https://react.dev/)** | `react` / `react-dom` | MIT | 游戏实机 UI、MOD 应用商城与停靠式创作工坊前端界面框架 |
+| **[AG Grid Community](https://www.ag-grid.com/)** | `ag-grid-community` / `ag-grid-react` | MIT | 游戏逻辑配置中心开源可编辑电子表格引擎（列筛选、排序、虚拟滚动、表格直编） |
+| **[Monaco Editor](https://github.com/microsoft/monaco-editor)** | `monaco-editor` | MIT | 内置 VS Code 同款 TypeScript 脚本 IDE、语法高亮与 SDK 智能补全 |
+| **[Sucrase](https://github.com/alangpierce/sucrase)** | `sucrase` | MIT | 浏览器端轻量化 TypeScript MOD 脚本即时转译与执行运行时 |
+| **[Zustand](https://github.com/pmndrs/zustand)** | `zustand` | MIT | 游戏运行时、编辑器撤销重做、停靠布局与 MOD 商城状态管理 |
+| **[Zod](https://zod.dev/)** | `zod` | MIT | MOD 数据结构 Schema 定义、跨表校验与 JSON Schema 导出 |
+| **[Lucide Icons](https://lucide.dev/)** | `lucide-react` | ISC | 编辑器工具栏、菜单栏、数据配置与界面矢量图标库 |
+| **[Tauri v2 & Serde](https://v2.tauri.app/)** | `@tauri-apps/api` / `tauri` / `tauri-plugin-opener` / `serde` / `serde_json` | Apache-2.0 OR MIT | Windows / macOS / Linux / Android / iOS 原生轻端壳与本地工程 IPC |
+
+### 构建、测试与离线资产工具链
+
+| 组件 | 包名 | 开源协议 | 用途 |
+| :--- | :--- | :--- | :--- |
+| **[TypeScript](https://www.typescriptlang.org/)** | `typescript` | Apache-2.0 | 全工程静态类型检查、SDK 类型定义生成与 MOD 脚本严格编译校验 |
+| **[Vite](https://vite.dev/)** | `vite` / `@vitejs/plugin-react` | MIT | 本地开发服务器、HMR 热更新、本地工程中间件与生产分包构建 |
+| **[Tailwind CSS](https://tailwindcss.com/)** | `tailwindcss` / `@tailwindcss/vite` | MIT | 编辑器与界面原子化 CSS 样式系统 |
+| **[Vitest](https://vitest.dev/)** | `vitest` | MIT | 无头核心领域逻辑与 3D 引擎自动化单元测试框架 |
+| **[tsx](https://tsx.hirok.io/)** | `tsx` | MIT | 离线 CLI 工具、MOD 校验与资产提取管线 TypeScript 执行器 |
+| **[Wasmoon](https://github.com/ceifa/wasmoon)** | `wasmoon` | MIT | Lua 5.4 WASM 虚拟机（旧版 JYX2 Lua 剧情离线迁移与兼容对照） |
+| **[meshoptimizer](https://github.com/zeux/meshoptimizer)** | `meshoptimizer` | MIT | 离线 Web 发布 Plan-A 3D GLB 模型网格压缩优化 |
+| **[sharp](https://sharp.pixelplumbing.com/)** | `sharp` | Apache-2.0 | 离线纹理、立绘与封面图片 WebP 压缩转换 |
+| **[ffmpeg-static](https://github.com/eugeneware/ffmpeg-static)** | `ffmpeg-static` | GPL-3.0-or-later | 离线构建期 BGM/SFX 音频转码（仅开发构建脚本使用，不打入运行时产物） |
 
 ---
 

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import type { ViewportMode } from '../core/types';
+import type { EditorCameraState, EditorCameraViewPreset, ViewportMode } from '../core/types';
 
 /**
  * 1:1 port of JYX2 CameraGroup / CM vcam1 / GameViewPortManager / CameraHelper:
@@ -51,6 +51,7 @@ export class CameraRig {
   private editorPitch = -0.62;
   private editorDistance = 28;
   private editorFlySpeed = 14;
+  private editorViewLabel = 'Persp';
 
   constructor(camera: THREE.PerspectiveCamera, domElement: HTMLElement) {
     this.camera = camera;
@@ -225,8 +226,9 @@ export class CameraRig {
   }
 
   public editorLookDrag(dx: number, dy: number): void {
+    this.editorViewLabel = 'Persp';
     this.editorYaw -= dx * 0.0042;
-    this.editorPitch = THREE.MathUtils.clamp(this.editorPitch - dy * 0.0042, -1.48, 1.48);
+    this.editorPitch = THREE.MathUtils.clamp(this.editorPitch - dy * 0.0042, -1.55, 1.55);
     const dir = this.getEditorForwardDir();
     this.editorTarget.copy(this.camera.position).addScaledVector(dir, this.editorDistance);
     this.camera.lookAt(this.editorTarget);
@@ -263,8 +265,9 @@ export class CameraRig {
   }
 
   public editorOrbitDrag(dx: number, dy: number): void {
+    this.editorViewLabel = 'Persp';
     this.editorYaw -= dx * 0.0048;
-    this.editorPitch = THREE.MathUtils.clamp(this.editorPitch - dy * 0.0048, -1.48, 1.48);
+    this.editorPitch = THREE.MathUtils.clamp(this.editorPitch - dy * 0.0048, -1.55, 1.55);
     this.syncEditorFromOrbitTarget();
   }
 
@@ -292,6 +295,64 @@ export class CameraRig {
 
   public getEditorTarget(): THREE.Vector3 {
     return this.editorTarget.clone();
+  }
+
+  public setEditorCameraView(preset: EditorCameraViewPreset): void {
+    if (preset === 'top') {
+      this.editorYaw = 0;
+      this.editorPitch = -1.55;
+      this.editorViewLabel = 'Top';
+    } else if (preset === 'bottom') {
+      this.editorYaw = 0;
+      this.editorPitch = 1.55;
+      this.editorViewLabel = 'Bottom';
+    } else if (preset === 'front') {
+      this.editorYaw = Math.PI;
+      this.editorPitch = 0;
+      this.editorViewLabel = 'Front';
+    } else if (preset === 'back') {
+      this.editorYaw = 0;
+      this.editorPitch = 0;
+      this.editorViewLabel = 'Back';
+    } else if (preset === 'right') {
+      this.editorYaw = -Math.PI / 2;
+      this.editorPitch = 0;
+      this.editorViewLabel = 'Right';
+    } else if (preset === 'left') {
+      this.editorYaw = Math.PI / 2;
+      this.editorPitch = 0;
+      this.editorViewLabel = 'Left';
+    } else {
+      this.editorYaw = Math.atan2(16, -20);
+      this.editorPitch = -0.62;
+      this.editorViewLabel = 'Persp';
+    }
+    this.syncEditorFromOrbitTarget();
+  }
+
+  public setEditorFov(fov: number): void {
+    this.camera.fov = THREE.MathUtils.clamp(fov, 25, 90);
+    this.camera.updateProjectionMatrix();
+  }
+
+  public setEditorFlySpeed(speed: number): void {
+    this.editorFlySpeed = THREE.MathUtils.clamp(speed, 2, 80);
+  }
+
+  public getEditorCameraState(): EditorCameraState {
+    this.camera.updateMatrixWorld();
+    const e = this.camera.matrixWorld.elements;
+    return {
+      yaw: this.editorYaw,
+      pitch: this.editorPitch,
+      distance: this.editorDistance,
+      fov: this.camera.fov,
+      flySpeed: this.editorFlySpeed,
+      viewLabel: this.editorViewLabel,
+      right: [e[0], e[1], e[2]],
+      up: [e[4], e[5], e[6]],
+      forward: [-e[8], -e[9], -e[10]],
+    };
   }
 
   public snapExplore(targetPos: THREE.Vector3, _playerRotY = 0): void {

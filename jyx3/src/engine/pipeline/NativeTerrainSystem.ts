@@ -4,27 +4,55 @@ import {
   sampleTerrainHeightDelta,
 } from '../../core/editor/terrainBrush';
 import type { TerrainBounds, TerrainEditConfig } from '../../core/schema/modSchema';
-import { loadCachedTexture } from '../core/AssetCache';
+import { loadCachedTexture, retainSceneTextures } from '../core/AssetCache';
 import type { GraphicsQuality, Jyx2TerrainSplatMeta } from '../core/types';
+import { terrainGrid } from './TerrainGrid';
 import { getTerrainPaintAtlasTexture } from '../wuxiaTextures';
 import {
   patchStylizedWuxiaLambert,
   type NativeShaderUniformRef,
 } from './NativeMaterialSystem';
 
-/**
- * Upgrades any Unity splat Terrain mesh to MeshStandardMaterial with
- * multi-layer splat blending, procedural close-range micro-detail, PBR IBL & shadows.
- */
+// A number of authored dirt paths stop just before the gate. Only continue
+// them when the existing control map paints dirt at the exit marker. Paving,
+// rock, water, custom terrain and routes without that layer are untouched.
+function gatePath(root: THREE.Object3D, terrain: THREE.Mesh, layers: Jyx2TerrainSplatMeta['layers']) {
+  const path = layers.findIndex(l => l?.url.includes('Tex_Ground_29-Edit_'));
+  const grass = layers.findIndex(l => l?.url.includes('Tex_Ground_15_'));
+  if (path < 0 || grass < 0 || path > 3 || grass > 3) return;
+  const exit = root.getObjectByName('ExitLight');
+  const uv = terrain.geometry.getAttribute('uv');
+  const grid = exit && uv && terrainGrid(terrain);
+  if (!exit || !grid) return;
+  const p = exit.getWorldPosition(new THREE.Vector3());
+  const y = grid.sample(p.x, p.z);
+  if (y === null || Math.abs(y - p.y) > 0.55) return;
+  const axis = new THREE.Vector3().setFromMatrixColumn(exit.matrixWorld, 1).normalize();
+  if (Math.abs(axis.y) > 0.3) return;
+  const last = grid.side - 1;
+  const s = (p.x - grid.x0) / (last * grid.dx), t = (p.z - grid.z0) / (last * grid.dz);
+  const uvAt = (i: number) => new THREE.Vector2(uv.getX(i), uv.getY(i));
+  const a = uvAt(0);
+  const center = a.clone().lerp(uvAt(last), s)
+    .addScaledVector(uvAt(last * grid.side).sub(a), t);
+  return {
+    uv: center, axis: new THREE.Vector4(p.x, p.z, axis.x, axis.z),
+    grass: 'rgba'[grass], layer: 'rgba'[path], index: path, y,
+  };
+}
+
+/** Blend up to eight native tile layers with a world-space painted finish. */
 export function upgradeTerrainMaterial(
   terrainMesh: THREE.Mesh,
   splat: Jyx2TerrainSplatMeta,
-  isWorldMap = false
+  isWorldMap = false,
+  scene?: THREE.Object3D,
 ): void {
   if (!splat.splatUrls?.length || !splat.layers?.length) return;
   const fallbackTile = splat.layers.find((l) => l && l.url)?.url;
   if (!fallbackTile) return;
 
+  const gate = !isWorldMap && scene ? gatePath(scene, terrainMesh, splat.layers) : undefined;
   const splat0 = loadCachedTexture(splat.splatUrls[0], { isControlMap: true });
   const splat1 = loadCachedTexture(splat.splatUrls[1] ?? splat.splatUrls[0], {
     isControlMap: true,
@@ -45,6 +73,7 @@ export function upgradeTerrainMaterial(
     }
   }
 
+  retainSceneTextures(terrainMesh, [splat0, splat1, ...layerMaps]);
   const prevMat = terrainMesh.material as THREE.MeshStandardMaterial;
   const map = prevMat?.map ?? layerMaps[0];
   const mat = new THREE.MeshLambertMaterial({
@@ -53,13 +82,17 @@ export function upgradeTerrainMaterial(
     side: THREE.FrontSide,
   });
 
+  mat.userData.terrainTiles = layerMaps;
   patchStylizedWuxiaLambert(mat, {
+    surface: 'terrain',
+    worldScale: isWorldMap,
     mode: 'lambert',
     wrap: isWorldMap ? 0.22 : 0.1,
     brightness: 1.0,
   });
   const baseCompile = mat.onBeforeCompile;
-  mat.customProgramCacheKey = () => `jyx3:v3:terrain_splat_${count}`;
+  mat.customProgramCacheKey = () =>
+    `jyx3:v5:terrain_splat_${count}_${isWorldMap}:${gate ? gate.grass + gate.layer : '-'}`;
   mat.onBeforeCompile = (shader, renderer) => {
     baseCompile(shader, renderer);
     shader.uniforms.uSplat0 = { value: splat0 };
@@ -74,6 +107,10 @@ export function upgradeTerrainMaterial(
     shader.uniforms.uLayer7 = { value: layerMaps[7] };
     shader.uniforms.uRepeats = { value: layerRepeats };
     shader.uniforms.uLayerCount = { value: count };
+    if (gate) {
+      shader.uniforms.uGate = { value: gate.axis };
+      shader.uniforms.uOrigin = { value: new THREE.Vector3(gate.uv.x, gate.uv.y, gate.y) };
+    }
 
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -91,6 +128,8 @@ uniform sampler2D uLayer5;
 uniform sampler2D uLayer6;
 uniform sampler2D uLayer7;
 uniform vec2 uRepeats[8];
+uniform vec4 uGate;
+uniform vec3 uOrigin;
 uniform float uLayerCount;
 `
       )
@@ -114,6 +153,21 @@ uniform float uLayerCount;
     if ( uLayerCount > 7.5 ) splatRgb += texture2D( uLayer7, vMapUv * uRepeats[7] ).rgb * w1.a;
   }
   vec3 finalRgb = wSum > 0.01 ? ( splatRgb / wSum ) : texture2D( map, vMapUv ).rgb;
+  ${gate ? `
+    vec2 fromGate = vJyxPaintPos.xz - uGate.xy;
+    float along = dot(fromGate, uGate.zw);
+    float across = dot(fromGate, vec2(uGate.w, -uGate.z));
+    if (abs(across) < 4. && abs(along) < 12.) {
+      float path = texture2D(uSplat0, uOrigin.xy).${gate.layer};
+      vec2 brush = texture2D(uBrush, vJyxPaintPos.xz * 0.099).rg - 0.5;
+      float edge = abs(across + 0.21 * sin(0.51 * along)) + dot(brush, vec2(1.15, 0.54));
+      float wear = (1. - smoothstep(1.28, 2.51, edge))
+        * (1. - smoothstep(6., 11.7, abs(along) + 1.63 * brush.x))
+        * (1. - smoothstep(0.22, 0.64, abs(vJyxPaintPos.y - uOrigin.z)))
+        * smoothstep(0.13, 0.63, path) * w0.${gate.grass};
+      vec3 dirt = texture2D(uLayer${gate.index}, vMapUv * uRepeats[${gate.index}]).rgb;
+      finalRgb = mix(finalRgb, dirt, wear * 0.96);
+    }` : ''}
   diffuseColor.rgb *= finalRgb;
 #endif
 `
@@ -126,7 +180,7 @@ uniform float uLayerCount;
       );
   };
 
-  prevMat?.dispose();
+  if (!prevMat?.userData?._sharedCachedMaterial) prevMat?.dispose();
   terrainMesh.material = mat;
   terrainMesh.castShadow = false;
   terrainMesh.receiveShadow = true;
@@ -449,6 +503,7 @@ export function attachEditableTerrainOverlay(terrainMesh: THREE.Mesh): void {
   terrainMesh.updateMatrixWorld(true);
   // Clone geometry so live vertex sculpting never mutates shared cached buffers
   terrainMesh.geometry = terrainMesh.geometry.clone();
+  delete terrainMesh.geometry.userData._sharedCachedAsset;
   const posAttr = terrainMesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
   if (!posAttr || posAttr.count === 0) return;
 

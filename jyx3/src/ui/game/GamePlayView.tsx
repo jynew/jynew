@@ -456,7 +456,11 @@ export const GamePlayView: React.FC = () => {
       if (cmd.type === 'face' && cmd.dir !== undefined) {
         renderer.setPlayerFacing(cmd.dir);
       } else if (cmd.type === 'timeline' && cmd.name) {
-        renderer.playCutsceneTimeline(cmd.name, cmd.tagRole, cmd.speed);
+        renderer.playCutsceneTimeline(cmd.name, cmd.tagRole, cmd.speed, {
+          movePlayer: cmd.isMovePlayer,
+          simple: cmd.simple,
+          cmdId: cmd.waitForEnd ? cmd.id : undefined,
+        });
       } else if (cmd.type === 'stop_timeline') {
         renderer.stopCutsceneTimeline(cmd.name);
       } else if (cmd.type === 'move' && cmd.targetName) {
@@ -501,7 +505,9 @@ export const GamePlayView: React.FC = () => {
           defaultWeaponCode: firstSkill?.weaponCode,
           defaultSkillCategory: firstSkill?.category,
         };
-      })
+      }),
+      activeMod.meta.id,
+      activeMod.skills
     );
     const protStyle = runtime?.party[0]?.modelStyle ?? 'hero';
     const protCharDef = activeMod.characters.find((c) => c.id === runtime?.party[0]?.characterId);
@@ -517,6 +523,7 @@ export const GamePlayView: React.FC = () => {
         eventOverrides: runtime.eventOverrides,
         fixObjectFlags: runtime.fixObjectFlags,
         sceneObjectStates: runtime.sceneObjectStates,
+        sceneRoleAnimations: runtime.sceneRoleAnimations ?? {},
         worldBoat: runtime.worldBoat ?? null,
       });
     }
@@ -534,6 +541,7 @@ export const GamePlayView: React.FC = () => {
       eventOverrides: runtime.eventOverrides,
       fixObjectFlags: runtime.fixObjectFlags,
       sceneObjectStates: runtime.sceneObjectStates,
+      sceneRoleAnimations: runtime.sceneRoleAnimations ?? {},
     });
   }, [
     runtime?.openedChests,
@@ -543,6 +551,7 @@ export const GamePlayView: React.FC = () => {
     runtime?.eventOverrides,
     runtime?.fixObjectFlags,
     runtime?.sceneObjectStates,
+    runtime?.sceneRoleAnimations,
     runtime?.party,
   ]);
 
@@ -573,6 +582,7 @@ export const GamePlayView: React.FC = () => {
             eventOverrides: runtime.eventOverrides,
             fixObjectFlags: runtime.fixObjectFlags,
             sceneObjectStates: runtime.sceneObjectStates,
+            sceneRoleAnimations: runtime.sceneRoleAnimations ?? {},
             worldBoat: runtime.worldBoat ?? null,
           });
         }
@@ -627,7 +637,8 @@ export const GamePlayView: React.FC = () => {
       renderer.switchBattleUnitSkillStance(
         battleStanceCue.unitId,
         battleStanceCue.category,
-        battleStanceCue.weaponCode
+        battleStanceCue.weaponCode,
+        battleStanceCue.skillId
       );
     }
   }, [battleStanceCue, battle]);
@@ -679,6 +690,7 @@ export const GamePlayView: React.FC = () => {
       popupDelay = pendingVfx.behitDelayMs ?? pendingVfx.impactDelayMs ?? battlePopupDelayMs;
       renderer.playSkillVfx({
         style: pendingVfx.style,
+        skillId: pendingVfx.skillId,
         skillName: pendingVfx.skillName,
         vfxConfig: pendingVfx.vfxConfig,
         castVfx: pendingVfx.castVfx,

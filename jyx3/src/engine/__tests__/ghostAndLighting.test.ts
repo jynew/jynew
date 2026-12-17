@@ -78,7 +78,7 @@ describe('GhostShadow shader and lighting parity', () => {
     expect(((staticMesh.material as unknown as THREE.ShaderMaterial).uniforms.uRimIntensity).value).toBe(0.1);
   });
 
-  it('converts grass materials to unlit MeshBasicMaterial with wind uniforms and keeps emissiveIntensity at 1.0', () => {
+  it('lets painted grass receive sunlight and shadows, keeps wind uniforms and preserves rock emission', () => {
     const root = new THREE.Group();
 
     const grassMat = new THREE.MeshStandardMaterial({
@@ -105,12 +105,14 @@ describe('GhostShadow shader and lighting parity', () => {
       },
     });
 
-    const convertedGrass = grassMesh.material as unknown as THREE.MeshBasicMaterial;
-    expect(convertedGrass.isMeshBasicMaterial).toBe(true);
+    const convertedGrass = grassMesh.material as unknown as THREE.MeshLambertMaterial;
+    expect(convertedGrass.isMeshLambertMaterial).toBe(true);
+    expect(grassMesh.receiveShadow).toBe(true);
+    expect(grassMesh.castShadow).toBe(false);
     expect(convertedGrass.userData?.jyx2Converted).toBe('grass');
     expect(capturedWindRefs).toBeUndefined();
     // onBeforeCompile triggers uniform creation on compile; verify cache key and compile hook
-    expect(convertedGrass.customProgramCacheKey()).toContain('grass_unlit_wind');
+    expect(convertedGrass.customProgramCacheKey()).toContain('painted_blades');
     const mockShader = {
       uniforms: {} as Record<string, { value: unknown }>,
       vertexShader: '#include <common>\n#include <project_vertex>',

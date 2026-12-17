@@ -10,6 +10,7 @@ import {
 } from '../core/AssetCache';
 import { indexGlbNodePaths, matchesGlbPath } from '../core/glbNodeIndex';
 import type { GraphicsQuality, Jyx2SceneMeta } from '../core/types';
+import { GRAPHICS_PROFILES } from '../core/graphicsQuality';
 import { getTerrainTexture } from '../wuxiaTextures';
 import { THEME_PRESETS } from './EnvironmentRig';
 import {
@@ -27,8 +28,13 @@ import {
 import {
   buildOceanExtensionGroup,
   createNativeWaterMaterial,
+  findOceanSurface,
   NativeWaterSystem,
 } from './NativeWaterSystem';
+import { addLandscapeDetails } from './LandscapeDetails';
+import { finishCaveCutaway } from './CaveCutaway';
+import { addTerrainBorder } from './TerrainBorder';
+import { attachShoreline } from './Shoreline';
 import { createPropMesh } from './WuxiaPrefabs';
 
 export interface ComposedSceneHandle {
@@ -65,7 +71,16 @@ function hasHiddenDefaultAncestor(obj: THREE.Object3D, stopAt?: THREE.Object3D |
   return false;
 }
 
-function batchBillboardTrees(glbRoot: THREE.Object3D, batchParent: THREE.Group): void {
+/** Keep repeated trees in small world-space cells so camera and shadow frusta
+ * can reject distant groves without drawing the entire map. */
+function spatialKey(mesh: THREE.Mesh, size: number): string {
+  const e = mesh.matrixWorld.elements;
+  return `${Math.floor(e[12] / size)},${Math.floor(e[14] / size)}`;
+}
+
+function batchBillboardTrees(
+  glbRoot: THREE.Object3D, protectedNodes: Set<THREE.Object3D>, batchParent: THREE.Group
+): void {
   glbRoot.updateMatrixWorld(true);
   const buckets = new Map<string, { geom: THREE.BufferGeometry; mat: THREE.Material; meshes: THREE.Mesh[] }>();
 
@@ -73,6 +88,7 @@ function batchBillboardTrees(glbRoot: THREE.Object3D, batchParent: THREE.Group):
     const mesh = obj as THREE.Mesh;
     if (
       !mesh.isMesh ||
+      protectedNodes.has(mesh) ||
       !isVisibleInHierarchy(mesh, glbRoot) ||
       mesh.userData?.isJyx2Outline ||
       mesh.userData?.isJyx2GhostDepth ||
@@ -86,7 +102,7 @@ function batchBillboardTrees(glbRoot: THREE.Object3D, batchParent: THREE.Group):
     const posAttr = mesh.geometry.getAttribute('position');
     if (!posAttr || posAttr.count > 8) return;
 
-    const key = `${mesh.geometry.uuid}:${mat.uuid}`;
+    const key = `${spatialKey(mesh, 48)}:${mesh.geometry.uuid}:${mat.uuid}`;
     let bucket = buckets.get(key);
     if (!bucket) {
       bucket = { geom: mesh.geometry, mat, meshes: [] };
@@ -102,12 +118,11 @@ function batchBillboardTrees(glbRoot: THREE.Object3D, batchParent: THREE.Group):
   let batchIdx = 0;
 
   for (const bucket of buckets.values()) {
-    if (bucket.meshes.length < 8) continue;
+    if (bucket.meshes.length < 3) continue;
     const inst = new THREE.InstancedMesh(bucket.geom, bucket.mat, bucket.meshes.length);
     inst.name = `BatchedBillboardTrees_${batchIdx++}`;
     inst.castShadow = false;
     inst.receiveShadow = false;
-    inst.frustumCulled = false;
 
     for (let i = 0; i < bucket.meshes.length; i++) {
       const src = bucket.meshes[i];
@@ -115,6 +130,8 @@ function batchBillboardTrees(glbRoot: THREE.Object3D, batchParent: THREE.Group):
       src.visible = false;
     }
     inst.instanceMatrix.needsUpdate = true;
+    inst.computeBoundingSphere();
+    if (inst.boundingSphere) inst.boundingSphere.radius += 1; // billboard rotation and wind
     batchGroup.add(inst);
   }
 
@@ -234,12 +251,12 @@ export function optimizeStaticSceneBatches(
     if (protectedSet.has(obj)) return;
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh || !isVisibleInHierarchy(mesh, glbRoot) || !mesh.geometry || Array.isArray(mesh.material)) return;
-    if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) return;
+    if ((mesh as THREE.SkinnedMesh).isSkinnedMesh || (mesh as THREE.InstancedMesh).isInstancedMesh) return;
+    if (mesh.matrixWorld.determinant() <= 0) return;
     if (
       mesh.userData?.isJyx2Outline ||
       mesh.userData?.isJyx2GhostDepth ||
       mesh.userData?.isJyx2Ghost ||
-      mesh.userData?._jyx2OutlineMesh ||
       mesh.userData?.isNativeWater ||
       mesh.userData?.isJyx2Lightbeam ||
       mesh.userData?.isShadowsOnly
@@ -280,7 +297,12 @@ export function optimizeStaticSceneBatches(
   // Pass 1: InstancedMesh for repeated identical geometry + material
   const instBuckets = new Map<string, { geom: THREE.BufferGeometry; mat: THREE.Material; meshes: THREE.Mesh[] }>();
   for (const m of candidates) {
-    const key = `${m.geometry.uuid}:${(m.material as THREE.Material).uuid}:${m.castShadow ? 1 : 0}:${m.receiveShadow ? 1 : 0}`;
+    const outline = m.userData._jyx2OutlineMesh as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> | undefined;
+    // Dense props in separate rooms (braziers, statues, etc.) need individual culling.
+    const vertices = m.geometry.index?.count ?? m.geometry.getAttribute('position').count;
+    if (outline && (!outline.visible || protectedSet.has(outline) || vertices > 1800)) continue;
+    const ink = outline ? `${outline.material.color.getHex()}:${outline.material.userData._baseOutlineNDC}` : '';
+    const key = `${spatialKey(m, chunkSize)}:${m.geometry.uuid}:${(m.material as THREE.Material).uuid}:${m.castShadow ? 1 : 0}:${m.receiveShadow ? 1 : 0}:${ink}`;
     let b = instBuckets.get(key);
     if (!b) {
       b = { geom: m.geometry, mat: m.material as THREE.Material, meshes: [] };
@@ -295,6 +317,17 @@ export function optimizeStaticSceneBatches(
     inst.name = `StaticInst_${batchedDrawGroups++}`;
     inst.castShadow = b.meshes[0].castShadow;
     inst.receiveShadow = b.meshes[0].receiveShadow;
+    const inkSource = b.meshes[0].userData._jyx2OutlineMesh as THREE.Mesh | undefined;
+    if (inkSource) {
+      // The original renderers and their outlines stay available to the editor.
+      // Both passes share the exact same instance transforms and frustum bounds.
+      const ink = new THREE.InstancedMesh(b.geom, inkSource.material, b.meshes.length);
+      ink.instanceMatrix = inst.instanceMatrix;
+      ink.userData.isJyx2Outline = true;
+      ink.name = inst.name + '_Outline';
+      batchGroup.add(ink);
+      for (const mesh of b.meshes) mesh.userData._jyx2OutlineMesh.visible = false;
+    }
     for (let i = 0; i < b.meshes.length; i++) {
       inst.setMatrixAt(i, b.meshes[i].matrixWorld);
       b.meshes[i].visible = false;
@@ -310,7 +343,7 @@ export function optimizeStaticSceneBatches(
   const wp = new THREE.Vector3();
   const mergeBuckets = new Map<string, THREE.Mesh[]>();
   for (const m of candidates) {
-    if (handled.has(m)) continue;
+    if (handled.has(m) || m.userData._jyx2OutlineMesh) continue;
     // Never bake world transforms into wind-swaying meshes: merging collapses each mesh's
     // local pivot to world (0,0,0), causing roots at high terrain elevations to float/drift.
     if ((m.material as THREE.Material).userData?.jyx2WindSway) continue;
@@ -407,7 +440,10 @@ export async function composeNativeScene(
       loadSceneGlb(sceneDef.sceneGltfUrl),
       sceneDef.sceneMetaUrl ? fetchSceneMeta(sceneDef.sceneMetaUrl) : Promise.resolve(null),
     ]);
-    if (opts.isCancelled()) return null;
+    if (opts.isCancelled()) {
+      disposeObjectSubtree(gltf.scene);
+      return null;
+    }
 
     meta = loadedMeta;
     glbRoot = gltf.scene;
@@ -433,11 +469,11 @@ export async function composeNativeScene(
 
     applyNativeWuxiaMaterials(glbRoot, {
       defaultShader: 'static',
+      viewTarget: opts.isEditor ? undefined : matAnims.viewTarget,
       terrainSplat: meta?.terrainSplat,
       waterSystem,
       isWorldMap: sceneDef.isWorldMap,
-      enableOutlines: quality !== 'low',
-      maxAnisotropy: opts.maxAnisotropy ?? (quality === 'extreme' ? 16 : quality === 'high' ? 8 : quality === 'medium' ? 4 : 1),
+      maxAnisotropy: opts.maxAnisotropy ?? GRAPHICS_PROFILES[quality].anisotropy,
       onShaderCreated: (_mat, refs) => {
         if (refs.uTime && refs.uWindStrength) {
           matAnims.windMaterials.push({
@@ -454,14 +490,11 @@ export async function composeNativeScene(
     });
 
     if (terrainMesh && meta?.terrainSplat) {
-      upgradeTerrainMaterial(terrainMesh, meta.terrainSplat, sceneDef.isWorldMap);
+      upgradeTerrainMaterial(terrainMesh, meta.terrainSplat, sceneDef.isWorldMap,
+        opts.isEditor || hasAnyTerrainEdits(sceneDef.terrainEdits) ? undefined : glbRoot);
     }
 
     root.add(glbRoot);
-
-    if (sceneDef.isWorldMap) {
-      batchBillboardTrees(glbRoot, root);
-    }
 
     const protectedPaths: string[] = [];
     for (const npc of sceneDef.npcs) {
@@ -489,29 +522,24 @@ export async function composeNativeScene(
       for (const dm of meta.dynamicMarkers) protectedPaths.push(dm.path);
     }
     if (!opts.isEditor) {
+      if (!terrainMesh) finishCaveCutaway(glbRoot);
       const protectedSet = collectProtectedNodes(glbRoot, nodesByPath, protectedPaths, gltf.animations);
       if (terrainMesh) protectedSet.add(terrainMesh);
-      optimizeStaticSceneBatches(glbRoot, protectedSet, root, sceneDef.isWorldMap ? 64 : 36);
+      if (sceneDef.isWorldMap) {
+        batchBillboardTrees(glbRoot, protectedSet, root);
+      } else {
+        const originalTerrain = hasAnyTerrainEdits(sceneDef.terrainEdits) ? null : terrainMesh;
+        if (originalTerrain) addTerrainBorder(glbRoot, originalTerrain, root);
+        addLandscapeDetails(glbRoot, root, protectedSet, originalTerrain, matAnims);
+      }
+      optimizeStaticSceneBatches(glbRoot, protectedSet, root, sceneDef.isWorldMap ? 22 : 24);
     }
 
     if (terrainMesh && sceneDef.isWorldMap) {
-      // Reuse the exact GLB ocean ShaderMaterial and Y height so inner ocean & outer horizon have ZERO seam
-      let sharedOceanMat: THREE.ShaderMaterial | null = null;
-      let oceanY = 4.95;
-      glbRoot.traverse((obj) => {
-        const m = obj as THREE.Mesh;
-        if (!m.isMesh || sharedOceanMat) return;
-        const mats = Array.isArray(m.material) ? m.material : [m.material];
-        const found = mats.find(
-          (mt) => mt && (mt.userData?.jyx2Converted === 'water' || (mt.name || '').toLowerCase().includes('water'))
-        );
-        if (found && found instanceof THREE.ShaderMaterial) {
-          sharedOceanMat = found;
-          const wp = new THREE.Vector3();
-          m.getWorldPosition(wp);
-          if (Math.abs(wp.y) > 0.1) oceanY = wp.y;
-        }
-      });
+      const ocean = findOceanSurface(glbRoot, terrainMesh);
+      const oceanY = ocean?.level ?? 4.95;
+      const bounds = ocean?.bounds ?? new THREE.Box3().setFromObject(terrainMesh);
+      let sharedOceanMat = ocean?.material;
       if (!sharedOceanMat) {
         sharedOceanMat = createNativeWaterMaterial({
           name: 'NativeBigMapOceanHorizon',
@@ -519,7 +547,11 @@ export async function composeNativeScene(
         });
         waterSystem.register(sharedOceanMat);
       }
-      root.add(buildOceanExtensionGroup(oceanY, sharedOceanMat));
+      if (ocean && meta?.terrainSplat && !opts.isEditor && !hasAnyTerrainEdits(sceneDef.terrainEdits)) {
+        attachShoreline(terrainMesh, sharedOceanMat, oceanY);
+      }
+      root.add(buildOceanExtensionGroup(oceanY, sharedOceanMat,
+        bounds.min.x, bounds.max.x, bounds.min.z, bounds.max.z));
     }
 
     // Play embedded animated NPCs with staggered phases
@@ -539,7 +571,7 @@ export async function composeNativeScene(
     const groundMat = new THREE.MeshLambertMaterial({
       map: getTerrainTexture(sceneDef.theme),
     });
-    patchStylizedWuxiaLambert(groundMat, { mode: 'lambert', wrap: 0.1, brightness: 0.96 });
+    patchStylizedWuxiaLambert(groundMat, { mode: 'lambert', surface: 'terrain', worldScale: sceneDef.isWorldMap, wrap: 0.1, brightness: 0.96 });
     terrainMesh = new THREE.Mesh(groundGeo, groundMat);
     terrainMesh.name = 'CustomSceneTerrain';
     terrainMesh.rotation.x = -Math.PI / 2;
@@ -607,12 +639,13 @@ export async function buildScenePropObject(
   kind: Parameters<typeof createPropMesh>[0],
   colorTint?: string,
   gltfUrl?: string,
-  opts?: { onError?: (err: unknown) => void }
+  opts?: { onError?: (err: unknown) => void; viewTarget?: THREE.Vector3 }
 ): Promise<THREE.Object3D> {
   if (gltfUrl) {
     try {
       const asset = await loadNativeModelAsset(gltfUrl);
       applyNativeWuxiaMaterials(asset.root, {
+        viewTarget: opts?.viewTarget,
         defaultShader: 'static',
         enableOutlines: false,
       });
@@ -638,5 +671,5 @@ export async function buildScenePropObject(
       // Fallback to WuxiaPrefab below
     }
   }
-  return createPropMesh(kind, colorTint);
+  return createPropMesh(kind, colorTint, opts?.viewTarget);
 }

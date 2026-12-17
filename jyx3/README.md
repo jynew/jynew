@@ -54,3 +54,20 @@ pnpm run generate:catalog -- --mods=jyx2,roguelike --base-url=https://cdn.exampl
   - [`docs/ASSET_PIPELINE.md`](docs/ASSET_PIPELINE.md) — `jyx2/` 只读离线提取、资产组织、音库隔离与 Web 压缩管线
   - [`docs/TESTING_AND_INVARIANTS.md`](docs/TESTING_AND_INVARIANTS.md) — 测试清单、无头浏览器验证静音规范与关键架构不变量
   - [`docs/CROSS_PLATFORM.md`](docs/CROSS_PLATFORM.md) — Web / PC / Android / iOS（Tauri v2）打包与 Rust IPC
+
+## 第三方开源组件与致谢
+
+本工程由 **`jynew开源`** 维护，构建与运行依赖于以下第三方开源组件（同步展示于编辑器 **「帮助 → 编辑器信息」** 与标题屏 **「版本信息」**，由 [`src/core/meta/openSourceCredits.ts`](src/core/meta/openSourceCredits.ts) 统一管理并受单元测试校验）：
+
+| 分类 | 组件 | 协议 | 用途 |
+| :--- | :--- | :--- | :--- |
+| 运行时/引擎 | **[Three.js](https://threejs.org/)** (`three`) | MIT | 3D 场景渲染、着色器材质、骨骼动画、粒子特效与 Gizmo |
+| 运行时/UI | **[React](https://react.dev/)** (`react`, `react-dom`) | MIT | 游戏界面、MOD 商城与创作工坊 UI 框架 |
+| 编辑器表格 | **[AG Grid Community](https://www.ag-grid.com/)** (`ag-grid-community`, `ag-grid-react`) | MIT | 配置表开源可编辑电子表格系统（直编、列筛选、排序、虚拟滚动） |
+| 脚本 IDE | **[Monaco Editor](https://github.com/microsoft/monaco-editor)** (`monaco-editor`) | MIT | 内置 VS Code 同款 TypeScript 脚本编辑器与语言服务 |
+| 脚本运行时 | **[Sucrase](https://github.com/alangpierce/sucrase)** (`sucrase`) | MIT | 浏览器端 TypeScript MOD 脚本即时转译与执行 |
+| 状态管理 | **[Zustand](https://github.com/pmndrs/zustand)** (`zustand`) | MIT | 游戏、编辑器、停靠布局与 MOD 商城状态管理 |
+| 数据校验 | **[Zod](https://zod.dev/)** (`zod`) | MIT | MOD Schema 定义、跨表引用校验与 JSON Schema 导出 |
+| 图标库 | **[Lucide Icons](https://lucide.dev/)** (`lucide-react`) | ISC | 编辑器与界面矢量图标库 |
+| 跨端轻端 | **[Tauri v2 & Serde](https://v2.tauri.app/)** (`@tauri-apps/api`, `tauri`, `tauri-plugin-opener`, `serde`, `serde_json`) | Apache-2.0 OR MIT | 桌面与移动端原生壳及本地工作区 IPC |
+| 工具链 | **[TypeScript](https://www.typescriptlang.org/)** (`Apache-2.0`) · **[Vite](https://vite.dev/)** (`MIT`) · **[Tailwind CSS](https://tailwindcss.com/)** (`MIT`) · **[Vitest](https://vitest.dev/)** (`MIT`) · **[tsx](https://tsx.hirok.io/)** (`MIT`) · **[Wasmoon](https://github.com/ceifa/wasmoon)** (`MIT`) · **[meshoptimizer](https://github.com/zeux/meshoptimizer)** (`MIT`) · **[sharp](https://sharp.pixelplumbing.com/)** (`Apache-2.0`) · **[ffmpeg-static](https://github.com/eugeneware/ffmpeg-static)** (`GPL-3.0-or-later`，仅离线构建转码使用) | 见左 | 类型检查、打包构建、样式、测试与离线资产压缩转码管线 |

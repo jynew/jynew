@@ -306,6 +306,121 @@ export function validateMod(rawMod: unknown): ModValidationResult {
     }
   }
 
+  // Custom abstract data tables validation (unique IDs, field types, cross-table foreign keys)
+  const customTables = mod.customTables ?? [];
+  const customTableIds = new Set<string>();
+  const customTableRowIdMap = new Map<string, Set<string>>();
+  for (const tbl of customTables) {
+    if (customTableIds.has(tbl.id)) {
+      errors.push({
+        level: 'error',
+        path: `customTables.${tbl.id}`,
+        message: `自定义数据表 ID "${tbl.id}" 重复`,
+      });
+    }
+    customTableIds.add(tbl.id);
+    customTableRowIdMap.set(tbl.id, new Set(tbl.rows.map((r) => r.id)));
+  }
+
+  const refTargetIdSet = (target?: string): Set<string> | null => {
+    if (!target) return null;
+    if (target === 'characters') return charIds;
+    if (target === 'skills') return skillIds;
+    if (target === 'items') return itemIds;
+    if (target === 'scenes') return sceneIds;
+    if (target === 'battles') return battleIds;
+    if (target === 'shops') return shopIds;
+    return customTableRowIdMap.get(target) ?? null;
+  };
+
+  for (const tbl of customTables) {
+    const fieldKeys = new Set<string>();
+    for (const f of tbl.fields) {
+      if (f.key === 'id') {
+        errors.push({
+          level: 'error',
+          path: `customTables.${tbl.id}.fields.${f.key}`,
+          message: `自定义表 "${tbl.name}" 不能将保留主键 "id" 定义为普通字段`,
+        });
+      }
+      if (fieldKeys.has(f.key)) {
+        errors.push({
+          level: 'error',
+          path: `customTables.${tbl.id}.fields.${f.key}`,
+          message: `自定义表 "${tbl.name}" 包含重复字段 key "${f.key}"`,
+        });
+      }
+      fieldKeys.add(f.key);
+    }
+
+    const rowIds = new Set<string>();
+    for (const row of tbl.rows) {
+      if (rowIds.has(row.id)) {
+        errors.push({
+          level: 'error',
+          path: `customTables.${tbl.id}.rows.${row.id}`,
+          message: `自定义表 "${tbl.name}" 包含重复行 ID "${row.id}"`,
+        });
+      }
+      rowIds.add(row.id);
+
+      for (const f of tbl.fields) {
+        const val = row[f.key];
+        const isEmpty = val === undefined || val === null || val === '';
+        if (f.required && isEmpty) {
+          errors.push({
+            level: 'error',
+            path: `customTables.${tbl.id}.rows.${row.id}.${f.key}`,
+            message: `自定义表 "${tbl.name}" 行 "${row.id}" 缺少必填字段 "${f.label}" (${f.key})`,
+          });
+          continue;
+        }
+        if (isEmpty) continue;
+
+        if (f.type === 'number' && (typeof val !== 'number' || !Number.isFinite(val))) {
+          warnings.push({
+            level: 'warning',
+            path: `customTables.${tbl.id}.rows.${row.id}.${f.key}`,
+            message: `自定义表 "${tbl.name}" 行 "${row.id}" 字段 "${f.label}" 应为数值类型`,
+          });
+        } else if (f.type === 'boolean' && typeof val !== 'boolean') {
+          warnings.push({
+            level: 'warning',
+            path: `customTables.${tbl.id}.rows.${row.id}.${f.key}`,
+            message: `自定义表 "${tbl.name}" 行 "${row.id}" 字段 "${f.label}" 应为布尔类型`,
+          });
+        } else if (
+          f.type === 'enum' &&
+          f.options &&
+          f.options.length > 0 &&
+          !f.options.includes(String(val))
+        ) {
+          warnings.push({
+            level: 'warning',
+            path: `customTables.${tbl.id}.rows.${row.id}.${f.key}`,
+            message: `自定义表 "${tbl.name}" 行 "${row.id}" 字段 "${f.label}" 的值 "${String(val)}" 不在枚举选项中`,
+          });
+        } else if (f.type === 'ref' && f.refTarget) {
+          const targetSet = refTargetIdSet(f.refTarget);
+          const refVal = String(val);
+          if (!targetSet) {
+            warnings.push({
+              level: 'warning',
+              path: `customTables.${tbl.id}.fields.${f.key}`,
+              message: `自定义表 "${tbl.name}" 字段 "${f.label}" 引用了未知目标表 "${f.refTarget}"`,
+            });
+          } else if (!targetSet.has(refVal)) {
+            errors.push({
+              level: 'error',
+              path: `customTables.${tbl.id}.rows.${row.id}.${f.key}`,
+              message: `自定义表 "${tbl.name}" 行 "${row.id}" 的 "${f.label}" 引用了不存在的 ${f.refTarget} ID "${refVal}"`,
+            });
+          }
+        }
+      }
+    }
+  }
+
   // Static + syntax validation for TypeScript MOD scripts (sucrase syntax, imports, hooks, sandbox)
   const tsDiags = validateModTsStatic(mod);
   for (const d of tsDiags) {

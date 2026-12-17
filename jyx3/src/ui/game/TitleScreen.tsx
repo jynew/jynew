@@ -10,6 +10,11 @@ import { audioEngine, resolveModMusicPrefix } from '../../assets/audioEngine';
 import { resolveImageAssetUrl } from '../../assets/jyx2Assets';
 import { toLuaArray, type VersionBannerExtension } from '../../core/extensions/coreHookTypes';
 import { validateMod } from '../../core/mod/validateMod';
+import {
+  RUNTIME_AND_EDITOR_CREDITS,
+  TOOLCHAIN_CREDITS,
+} from '../../core/meta/openSourceCredits';
+import { JYX3_GITHUB_REPO_URL } from '../../core/mod/modAgentsDocs';
 import { rollProtagonistStats } from '../../core/rpg/roleLogic';
 import type { ModPackage } from '../../core/schema/modSchema';
 import type { RoleInstance } from '../../core/schema/saveSchema';
@@ -320,7 +325,7 @@ export const TitleScreen: React.FC = () => {
       {subView === 'load' && <SaveSheet mode="load" onBack={back} allowDelete />}
       {subView === 'settings' && <GameSettings onBack={back} />}
       {subView === 'info' && (
-        <Sheet id="info" title="版本信息" seal="题记" onBack={back}>
+        <Sheet id="info" title="版本信息与开源致谢" seal="题记" onBack={back}>
           <article className="ink-scroll title-detail" data-scroll="">
             <h3>{activeMod.meta.name}</h3>
             <p>
@@ -329,10 +334,44 @@ export const TitleScreen: React.FC = () => {
             {versionBanner?.text && <p>{versionBanner.text}</p>}
             <p>{activeMod.meta.description}</p>
             <p>
-              {activeMod.scenes.length} 处场景　{activeMod.characters.length} 位人物　
+              {activeMod.scenes.length} 处场景{'　'}
+              {activeMod.characters.length} 位人物{'　'}
               {Object.keys(activeMod.scripts ?? {}).length} 段 TypeScript 脚本
             </p>
-            <p>JYX3　·　Three.js　React　TypeScript　Tauri</p>
+            <hr style={{ borderColor: 'rgba(83,61,43,0.2)', margin: '10px 0' }} />
+            <p>
+              <strong>引擎版权方：</strong>jynew 开源项目（jynew开源） ·{' '}
+              <a
+                href={JYX3_GITHUB_REPO_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ textDecoration: 'underline' }}
+              >
+                github.com/jynew/jynew
+              </a>
+            </p>
+            <p>
+              <strong>引用的第三方开源组件：</strong>
+            </p>
+            <ul style={{ margin: '4px 0 8px 16px', lineHeight: 1.7 }}>
+              {RUNTIME_AND_EDITOR_CREDITS.map((c) => (
+                <li key={c.name}>
+                  <a
+                    href={c.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ textDecoration: 'underline', fontWeight: 600 }}
+                  >
+                    {c.name}
+                  </a>{' '}
+                  （{c.license}）— {c.purpose}
+                </li>
+              ))}
+            </ul>
+            <p style={{ fontSize: '0.88em', opacity: 0.8 }}>
+              构建与工具链开源组件：
+              {TOOLCHAIN_CREDITS.map((c) => `${c.name} (${c.license})`).join(' · ')}
+            </p>
           </article>
         </Sheet>
       )}

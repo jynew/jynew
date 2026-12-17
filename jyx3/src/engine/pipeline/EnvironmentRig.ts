@@ -3,6 +3,7 @@ import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import type { SceneTheme } from '../../core/schema/modSchema';
 import { loadSkyboxCubemap } from '../core/AssetCache';
 import type { EngineCore } from '../core/EngineCore';
+import { GRAPHICS_PROFILES } from '../core/graphicsQuality';
 import type { PostProcessingPipeline } from '../core/PostProcessingPipeline';
 import type { GraphicsQuality, Jyx2SceneMeta, SceneAtmosphereOverrides } from '../core/types';
 
@@ -209,13 +210,6 @@ export const THEME_PRESETS: Record<SceneTheme, ThemeAtmospherePreset> = {
   },
 };
 
-function shadowResForQuality(q: GraphicsQuality): number {
-  if (q === 'extreme') return 4096;
-  if (q === 'high') return 2048;
-  if (q === 'medium') return 1024;
-  return 512;
-}
-
 let sharedParticleTex: THREE.CanvasTexture | null = null;
 function getSoftParticleTexture(): THREE.CanvasTexture {
   if (sharedParticleTex) return sharedParticleTex;
@@ -309,12 +303,17 @@ export class EnvironmentRig {
   private fillLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
   private pointLightsGroup = new THREE.Group();
+  private propLights: THREE.PointLight[] = [];
+  private lantern?: THREE.PointLight;
+  private lightFocus = new THREE.Vector3(Infinity, Infinity, Infinity);
   private horizonGroup = new THREE.Group();
   private particles: THREE.Points | null = null;
   private particleVelocities: Float32Array | null = null;
 
   private sunDir = new THREE.Vector3(0.45, 0.75, 0.45).normalize();
   private sunOffset = new THREE.Vector3(24, 38, 22);
+  private fillOffset = new THREE.Vector3(-28, 22, -24);
+  private skyColor = new THREE.Color();
   private shadowHalfExtent = 24;
   private currentTheme: SceneTheme = 'village';
   private activePreset: ThemeAtmospherePreset = THEME_PRESETS.village;
@@ -374,12 +373,8 @@ export class EnvironmentRig {
     this.hemiLight = new THREE.HemisphereLight('#363A42', '#0C0B09', 1.25);
     this.root.add(this.hemiLight);
 
-    const initQ = core.getQuality();
-    const initShadowRes = shadowResForQuality(initQ);
-
     this.sunLight = new THREE.DirectionalLight('#FFEBC9', 1.3);
-    this.sunLight.castShadow = initQ !== 'low';
-    this.sunLight.shadow.mapSize.set(initShadowRes, initShadowRes);
+    this.setQuality(core.getQuality());
     this.sunLight.shadow.bias = -0.00025;
     this.sunLight.shadow.normalBias = 0.024;
     this.sunLight.shadow.radius = 1.5;
@@ -397,7 +392,7 @@ export class EnvironmentRig {
   }
 
   private configureShadowFrustum(isWorldMap: boolean): void {
-    const d = isWorldMap ? 44 : 24;
+    const d = isWorldMap ? 34 : 20;
     this.shadowHalfExtent = d;
     this.sunLight.shadow.camera.near = 2;
     this.sunLight.shadow.camera.far = isWorldMap ? 165 : 120;
@@ -415,7 +410,7 @@ export class EnvironmentRig {
   }
 
   public getSkyColor(): THREE.Color {
-    return new THREE.Color(this.activePreset.skyColor);
+    return this.skyColor;
   }
 
   public getWindStrength(): number {
@@ -440,6 +435,7 @@ export class EnvironmentRig {
     this.currentTheme = resolvedTheme;
     const preset = { ...THEME_PRESETS[resolvedTheme] };
     this.activePreset = preset;
+    this.skyColor.set(preset.skyColor);
     if (opts.overrides) this.overrides = { ...this.overrides, ...opts.overrides };
 
     this.configureShadowFrustum(Boolean(opts.isWorldMap));
@@ -468,6 +464,13 @@ export class EnvironmentRig {
       if (uVec.lengthSq() > 0.001) {
         uVec.normalize().negate();
         if (!preset.isNight && uVec.y < 0.22) uVec.y = 0.28;
+        // A modest diagonal rake lets the canopy shadow cross the path instead
+        // of hiding underneath the tree. Keep night, interiors and explicit MOD
+        // overrides in the authored direction.
+        if (!preset.isNight && !opts.isWorldMap && !opts.isEnclosedCave) {
+          uVec.applyAxisAngle(this.worldUp, 0.33);
+          uVec.y = Math.max(0.33, uVec.y * 0.84);
+        }
         this.sunDir.copy(uVec.normalize());
       }
       this.sunLight.color.set(unityPrimary.color || preset.sunColor);
@@ -490,22 +493,25 @@ export class EnvironmentRig {
       );
       if (sVec.lengthSq() > 0.001) {
         sVec.normalize().negate().multiplyScalar(42);
-        this.fillLight.position.copy(sVec);
+        this.fillOffset.copy(sVec);
       }
       this.fillLight.color.set(unitySecondary.color || '#DAE5FF');
       this.fillLight.intensity = THREE.MathUtils.clamp(unitySecondary.intensity, 0.15, 0.85);
-    } else if (meta) {
-      this.fillLight.position.set(-28, 22, -24);
-      this.fillLight.color.set('#DAE5FF');
-      this.fillLight.intensity = 0;
     } else {
-      this.fillLight.position.set(-28, 22, -24);
-      this.fillLight.color.set(preset.skyColor);
-      this.fillLight.intensity = preset.isNight ? 0.14 : 0.22;
+      this.fillOffset.copy(this.sunDir).multiplyScalar(-36);
+      this.fillOffset.y = 15;
+      this.fillLight.color.set(opts.isEnclosedCave ? '#9dd3ff' : '#a9d9f3');
+      this.fillLight.intensity = opts.isEnclosedCave ? 0.34 : preset.isNight ? 0.1 : 0.19;
     }
 
+    // Retain the authored direction. Balance the warm key with cool skylight so
+    // painted vegetation, plaster and skin retain distinct hues in the shade.
+    if (!preset.isNight && !opts.isEnclosedCave) {
+      this.sunLight.color.lerp(new THREE.Color('#ffedc1'), 0.44);
+      this.sunLight.intensity = Math.min(1.85, this.sunLight.intensity * 1.09);
+    }
     this.sunOffset.copy(this.sunDir).multiplyScalar(56);
-    this.sunLight.position.copy(this.sunOffset);
+    this.followFocusPoint(opts.center ?? new THREE.Vector3());
 
     // Unity Linear-space ambient decoding (Flat AmbientMode=3 applies skyColor uniformly; Trilight=1 uses sky/equator/ground)
     if (opts.isEnclosedCave) {
@@ -543,12 +549,20 @@ export class EnvironmentRig {
       this.hemiLight.intensity = preset.hemiIntensity;
     }
 
+    if (opts.isEnclosedCave) {
+      this.hemiLight.color.lerp(new THREE.Color('#91b6cb'), 0.6);
+      this.hemiLight.groundColor.lerp(new THREE.Color('#9b7866'), 0.42);
+    } else if (!preset.isNight && meta?.ambient) {
+      this.hemiLight.color.lerp(new THREE.Color('#9dc9dc'), 0.42);
+      this.hemiLight.groundColor.lerp(new THREE.Color('#bea786'), 0.24);
+    }
+
     if (meta?.skybox?.baseUrl) {
       this.core.scene.background = loadSkyboxCubemap(meta.skybox.baseUrl);
       this.sky.visible = false;
     } else if (opts.isEnclosedCave) {
       this.sky.visible = false;
-      this.core.scene.background = new THREE.Color('#0c0e14');
+      this.core.scene.background = new THREE.Color('#0b1723');
     } else {
       this.sky.visible = true;
       const skyUniforms = this.sky.material.uniforms;
@@ -594,31 +608,20 @@ export class EnvironmentRig {
       this.core.scene.fog = null;
     }
 
-    this.core.setExposure(
-      this.overrides.exposure ?? (meta ? 1.0 : preset.isNight ? 0.96 : 1.0)
-    );
+    this.core.setExposure(this.overrides.exposure ??
+      (opts.isEnclosedCave ? 1.35 : preset.isNight ? 1.05 : meta ? 1.19 : 1.03));
     this.post.setDefaultBloomStrength(preset.isNight ? 0.22 : 0.12);
     this.post.setBloomStrength(this.overrides.bloomStrength);
-    if (meta) {
-      this.post.setColorGrade({
-        tint: '#ffffff',
-        shadowTint: '#ffffff',
-        contrast: 1.0,
-        saturation: 1.02,
-        vignette: preset.isNight ? 0.10 : 0.0,
-      });
-    } else {
-      this.post.setColorGrade({
-        tint: preset.gradeTint,
-        shadowTint: preset.gradeShadow,
-        contrast: 1.02,
-        saturation: 1.04,
-        vignette: preset.isNight ? 0.14 : 0.03,
-      });
-    }
+    this.post.setColorGrade({
+      tint: opts.isEnclosedCave ? '#fff2e2' : preset.gradeTint,
+      shadowTint: opts.isEnclosedCave ? '#c4e0f8' : preset.isNight ? '#c3d4ee' : '#d3edff',
+      contrast: preset.isNight || opts.isEnclosedCave ? 0.985 : 1.018,
+      saturation: preset.isNight ? 1.02 : 1.06,
+      vignette: preset.isNight || opts.isEnclosedCave ? 0.20 : 0.115,
+    });
     this.windStrength = this.overrides.windStrength ?? 1.0;
 
-    this.rebuildPointLights(meta);
+    this.rebuildPointLights(meta, Boolean(opts.isEnclosedCave), opts.center);
 
     const center = opts.center ?? new THREE.Vector3(opts.isWorldMap ? -240 : 0, 0, opts.isWorldMap ? 240 : 0);
     if (!meta) {
@@ -627,7 +630,7 @@ export class EnvironmentRig {
       this.clearHorizon();
     }
 
-    this.rebuildParticles(center, opts.isWorldMap ? 90 : 28, preset);
+    this.rebuildParticles(center, opts.isWorldMap ? 42 : 21, preset);
   }
 
   public setOverrides(overrides: SceneAtmosphereOverrides, center?: THREE.Vector3): void {
@@ -664,28 +667,72 @@ export class EnvironmentRig {
     this.sunLight.position.copy(this.snappedFocus).add(this.sunOffset);
     this.sunLight.target.updateMatrixWorld();
 
+    if (this.lantern) {
+      this.lantern.position.copy(pos);
+      this.lantern.position.y += 2.45;
+      this.lantern.position.z += 0.35;
+    }
+    if (pos.distanceToSquared(this.lightFocus) > 1) this.selectLocalLights(pos);
+    if (this.particles) (this.particles.userData.center as THREE.Vector3).copy(pos);
     this.fillLight.target.position.copy(pos);
+    this.fillLight.position.copy(pos).add(this.fillOffset);
     this.fillLight.target.updateMatrixWorld();
   }
 
-  public setShadowQuality(shadowRes: number, enabled: boolean): void {
-    this.sunLight.castShadow = enabled;
+  public setQuality(quality: GraphicsQuality): void {
+    const profile = GRAPHICS_PROFILES[quality];
+    const shadowRes = Math.max(512, Math.min(profile.shadowSize, this.core.renderer.capabilities.maxTextureSize));
+    this.sunLight.castShadow = profile.shadowSize > 0;
     if (this.sunLight.shadow.mapSize.x !== shadowRes) {
       this.sunLight.shadow.mapSize.set(shadowRes, shadowRes);
       this.sunLight.shadow.map?.dispose();
       this.sunLight.shadow.map = null;
     }
+    this.selectLocalLights(this.sunLight.target.position, quality);
+    const geo = this.particles?.geometry;
+    if (geo) geo.setDrawRange(0, Math.round(geo.getAttribute('position').count * profile.particles));
   }
 
-  private rebuildPointLights(meta?: Jyx2SceneMeta | null): void {
-    while (this.pointLightsGroup.children.length > 0) {
-      this.pointLightsGroup.remove(this.pointLightsGroup.children[0]);
+  public setPropLights(lights: THREE.PointLight[]): void {
+    if (!lights.length && !this.propLights.length) return;
+    this.propLights = lights;
+    this.selectLocalLights(this.sunLight.target.position);
+  }
+
+  private selectLocalLights(pos: THREE.Vector3, quality = this.core.getQuality()): void {
+    this.lightFocus.copy(pos);
+    const lights = this.propLights.length
+      ? this.pointLightsGroup.children.concat(this.propLights)
+      : this.pointLightsGroup.children;
+    const budget = GRAPHICS_PROFILES[quality].pointLights;
+    if (lights.length > budget) {
+      // Use the lights near the player even in a long dungeon. A small bias
+      // toward visible lights avoids alternating at the exact midpoint.
+      const point = new THREE.Vector3();
+      for (const light of lights) {
+        const p = light.parent === this.pointLightsGroup ? light.position : light.getWorldPosition(point);
+        light.userData.distanceScore = light === this.lantern ? -1 :
+          p.distanceToSquared(pos) * (light.visible ? 0.94 : 1);
+      }
+      lights.sort((a, b) => a.userData.distanceScore - b.userData.distanceScore);
     }
-    if (!meta?.lights) return;
-    let added = 0;
-    for (const l of meta.lights) {
-      if (l.type !== 'point' || added >= 10) continue;
-      added++;
+    lights.forEach((light, i) => { light.visible = i < budget; });
+  }
+
+  private rebuildPointLights(meta: Jyx2SceneMeta | null | undefined, cave: boolean, center?: THREE.Vector3): void {
+    this.pointLightsGroup.clear();
+    this.lantern = undefined;
+    const focus = center ?? this.sunLight.target.position;
+    if (cave) {
+      const lantern = new THREE.PointLight('#ffbf76', 1.65, 5.8, 1.45);
+      lantern.position.copy(focus);
+      lantern.position.y += 2.45;
+      lantern.position.z += 0.35;
+      this.lantern = lantern;
+      this.pointLightsGroup.add(lantern);
+    }
+    for (const l of meta?.lights ?? []) {
+      if (l.type !== 'point') continue;
       const pl = new THREE.PointLight(
         l.color || '#ffae66',
         Math.min(4.2, l.intensity * 1.15),
@@ -695,6 +742,7 @@ export class EnvironmentRig {
       pl.position.set(l.position.x, l.position.y, l.position.z);
       this.pointLightsGroup.add(pl);
     }
+    this.selectLocalLights(focus);
   }
 
   private clearHorizon(): void {
@@ -745,12 +793,12 @@ export class EnvironmentRig {
       (this.particles.material as THREE.Material).dispose();
       this.particles = null;
     }
-    if (preset.particleMode === 'motes') {
+    // Authored trees emit the matching petals in LandscapeDetails.
+    if (preset.particleMode === 'motes' || preset.particleMode === 'blossom') {
       this.particleVelocities = null;
       return;
     }
-    const baseCount = preset.particleMode === 'blossom' ? 48 : preset.particleCount;
-    const count = this.core.getQuality() === 'low' ? Math.floor(baseCount * 0.4) : baseCount;
+    const count = preset.particleCount;
     const positions = new Float32Array(count * 3);
     const velocities = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
@@ -768,11 +816,12 @@ export class EnvironmentRig {
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setDrawRange(0, Math.round(count * GRAPHICS_PROFILES[this.core.getQuality()].particles));
     const mat = new THREE.PointsMaterial({
       color: preset.particleColor,
       map: getSoftParticleTexture(),
       alphaTest: 0.02,
-      size: preset.particleMode === 'snow' ? 0.28 : preset.particleMode === 'firefly' ? 0.24 : 0.22,
+      size: preset.particleMode === 'snow' ? 0.21 : preset.particleMode === 'firefly' ? 0.115 : 0.13,
       transparent: true,
       opacity: preset.isNight ? 0.82 : 0.55,
       blending:
@@ -783,6 +832,7 @@ export class EnvironmentRig {
     });
     this.particles = new THREE.Points(geo, mat);
     this.particles.userData = { center: center.clone(), span };
+    this.particles.frustumCulled = false;
     this.particleVelocities = velocities;
     this.root.add(this.particles);
   }
@@ -801,6 +851,11 @@ export class EnvironmentRig {
       arr[ix + 1] += vel[ix + 1] * dt;
       arr[ix + 2] += (vel[ix + 2] + Math.cos(elapsed * 0.7 + i) * 0.14) * dt;
 
+      for (let k = 0; k <= 2; k += 2) {
+        const base = k === 0 ? center.x : center.z;
+        const d = arr[ix + k] - base;
+        if (Math.abs(d) > span) arr[ix + k] -= 2 * span * Math.round(d / (2 * span));
+      }
       if (isUp && arr[ix + 1] > center.y + 15) {
         arr[ix + 1] = center.y + 0.3;
       } else if (!isUp && arr[ix + 1] < center.y + 0.1) {
@@ -814,6 +869,10 @@ export class EnvironmentRig {
 
   public dispose(): void {
     this.core.scene.remove(this.root);
+    this.sunLight.dispose();
+    this.clearHorizon();
+    this.particles?.geometry.dispose();
+    if (this.particles) (this.particles.material as THREE.Material).dispose();
     this.sky.geometry.dispose();
     this.sky.material.dispose();
     this.iblDome.geometry.dispose();

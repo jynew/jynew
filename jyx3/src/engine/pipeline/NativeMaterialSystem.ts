@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { loadCachedTexture } from '../core/AssetCache';
-import type { Jyx2TerrainSplatMeta } from '../core/types';
+import type { GraphicsQuality, Jyx2TerrainSplatMeta } from '../core/types';
+import { GRAPHICS_PROFILES } from '../core/graphicsQuality';
+import { getBrushTile, paintedGrass, paintedGround, paintedLeaves } from './PaintedSurfaces';
 import { createNativeWaterMaterial, NativeWaterSystem } from './NativeWaterSystem';
 
 export type Jyx2ShaderKind =
@@ -37,11 +39,13 @@ export interface NativeMaterialOptions {
   waterSystem?: NativeWaterSystem;
   isWorldMap?: boolean;
   enableOutlines?: boolean;
+  viewTarget?: THREE.Vector3;
   maxAnisotropy?: number;
   onShaderCreated?: (mat: THREE.Material, refs: NativeShaderUniformRef) => void;
 }
 
 export interface MaterialAnimationContext {
+  viewTarget: THREE.Vector3;
   windMaterials: Array<{ uTime: { value: number }; uWindStrength: { value: number } }>;
   timeMaterials: Array<{ uTime: { value: number } }>;
   dissolveMaterials: Array<{ uPlayerPos: { value: THREE.Vector3 } }>;
@@ -50,19 +54,24 @@ export interface MaterialAnimationContext {
 }
 
 export function createMaterialAnimationContext(): MaterialAnimationContext {
+  const viewTarget = new THREE.Vector3(0, -999, 0);
   const windMaterials: MaterialAnimationContext['windMaterials'] = [];
   const timeMaterials: MaterialAnimationContext['timeMaterials'] = [];
   const dissolveMaterials: MaterialAnimationContext['dissolveMaterials'] = [];
   return {
+    viewTarget,
     windMaterials,
     timeMaterials,
     dissolveMaterials,
     clear() {
+      viewTarget.y = -999;
       windMaterials.length = 0;
       timeMaterials.length = 0;
       dissolveMaterials.length = 0;
     },
     update(elapsed: number, windStrength: number, playerPos?: THREE.Vector3) {
+      if (playerPos) viewTarget.copy(playerPos);
+      else viewTarget.y = -999;
       for (const w of windMaterials) {
         w.uTime.value = elapsed;
         w.uWindStrength.value = windStrength;
@@ -86,6 +95,8 @@ export interface StylizedWuxiaOpts {
   windSway?: boolean;
   cylindricalBillboard?: boolean;
   normalLift?: number;
+  surface?: 'terrain' | 'canopy' | 'architecture' | 'character';
+  worldScale?: boolean;
   lightThreshold?: number;
   lightSmoothness?: number;
   shadowIntensity?: number;
@@ -98,6 +109,75 @@ export interface StylizedWuxiaOpts {
   dissolveWorkDistance?: number;
   dissolveRatio?: number;
   onUniforms?: (refs: NativeShaderUniformRef) => void;
+}
+
+/**
+ * Clear only the cone between the eye and the active actor. Compute the
+ * perpendicular offset in the vertex stage. The varying is affine in world
+ * space, including for instanced cards and the displaced wind vertices.
+ * The depth pass still casts the full tree shadow.
+ */
+export function protectActorView(mat: THREE.Material, target: THREE.Vector3): void {
+  const baseCompile = mat.onBeforeCompile;
+  const key = mat.customProgramCacheKey();
+  mat.customProgramCacheKey = () => key + ':view';
+  mat.onBeforeCompile = (shader, renderer) => {
+    baseCompile.call(mat, shader, renderer);
+    shader.uniforms.uActorTarget = { value: target };
+    shader.vertexShader = 'uniform vec3 uActorTarget; varying vec4 vSight; varying float vHeight;\n' +
+      shader.vertexShader.replace('#include <logdepthbuf_vertex>', /* glsl */ `
+        #include <logdepthbuf_vertex>
+        vec3 sight = uActorTarget + vec3(0., 0.95, 0.) - cameraPosition;
+        float t = dot(mvPosition.xyz, mat3(viewMatrix) * sight) / max(0.01, dot(sight, sight));
+        vec3 eye = mvPosition.xyz * mat3(viewMatrix);
+        vSight = vec4(eye - sight * t, t);
+        vHeight = eye.y + cameraPosition.y - uActorTarget.y;
+      `);
+    shader.fragmentShader = 'varying vec4 vSight; varying float vHeight;\n' + shader.fragmentShader.replace(
+      '#include <clipping_planes_fragment>', /* glsl */ `
+      #include <clipping_planes_fragment>
+      if (vHeight > 0.15 && vSight.w > 0. && vSight.w < 0.989) {
+        // Perspective compensation and a feathered, depth-writing edge.
+        float d = length(vSight.xyz) / max(0.45, vSight.w);
+        float keep = smoothstep(1.06, 2.75, d);
+        float threshold = fract(52.982 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711, 0.00584))));
+        if (keep <= threshold) discard;
+      }
+    `);
+  };
+}
+
+const bladePattern = /^(?:grass|flower|bush|reed)/i;
+
+function applyWindVertex(source: string): string {
+  return source
+    .replace(
+      '#include <common>',
+      /* glsl */ `
+#include <common>
+uniform float uTime;
+uniform float uWindStrength;
+`
+    )
+    .replace(
+      '#include <project_vertex>',
+      /* glsl */ `
+#ifdef USE_INSTANCING
+  mat4 jyxWindModel = modelMatrix * instanceMatrix;
+#else
+  mat4 jyxWindModel = modelMatrix;
+#endif
+vec4 jyxWindW = jyxWindModel * vec4( transformed, 1.0 );
+vec3 jyxWindOrigin = ( jyxWindModel * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
+float jyxWindH = max( 0.0, jyxWindW.y - jyxWindOrigin.y );
+float jyxPhase = uTime * 1.7 + jyxWindW.x * 0.42 + jyxWindW.z * 0.37;
+float jyxAmp = clamp( jyxWindH * 0.055, 0.0, 0.12 ) * uWindStrength;
+jyxWindW.x += sin( jyxPhase ) * jyxAmp;
+jyxWindW.z += cos( jyxPhase * 0.85 ) * jyxAmp * 0.7;
+vec4 mvPosition = viewMatrix * jyxWindW;
+gl_Position = projectionMatrix * mvPosition;
+`
+    );
 }
 
 const MKTOON_DIR_LOOP_TARGET = `#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )
@@ -173,6 +253,7 @@ export function patchStylizedWuxiaLambert(
   const brightness = opts.brightness ?? (mode === 'mktoon' ? 0.75 : 0.94);
   const windSway = Boolean(opts.windSway);
   const cylindricalBillboard = Boolean(opts.cylindricalBillboard);
+  const surface = opts.surface ?? (cylindricalBillboard ? 'canopy' : undefined);
   const normalLift = THREE.MathUtils.clamp(opts.normalLift ?? 0, 0, 0.98);
   const lightThreshold = opts.lightThreshold ?? 0.3;
   const lightSmoothness = opts.lightSmoothness ?? 0.029;
@@ -187,7 +268,7 @@ export function patchStylizedWuxiaLambert(
   const dissolveRatio = THREE.MathUtils.clamp(opts.dissolveRatio ?? 0.65, 0.05, 0.95);
 
   mat.customProgramCacheKey = () =>
-    `jyx3:v5:${mode}:${cylindricalBillboard ? 'billboard' : 'mesh'}:${windSway ? 'wind' : 'still'}:${normalLift > 0.01 ? 'foliage' : 'solid'}:${dissolve ? 'dissolve' : 'opaque'}`;
+    `jyx3:v7:${surface}:${opts.worldScale ? 1 : 0}:${mode}:${cylindricalBillboard ? 'billboard' : 'mesh'}:${windSway ? 'wind' : 'still'}:${normalLift > 0.01 ? 'foliage' : 'solid'}:${dissolve ? 'dissolve' : 'opaque'}`;
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = { value: 0 };
@@ -270,34 +351,7 @@ gl_Position = projectionMatrix * mvPosition;
 `
         );
     } else if (windSway) {
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <common>',
-          /* glsl */ `
-#include <common>
-uniform float uTime;
-uniform float uWindStrength;
-`
-        )
-        .replace(
-          '#include <project_vertex>',
-          /* glsl */ `
-#ifdef USE_INSTANCING
-  mat4 jyxWindModel = modelMatrix * instanceMatrix;
-#else
-  mat4 jyxWindModel = modelMatrix;
-#endif
-vec4 jyxWindW = jyxWindModel * vec4( transformed, 1.0 );
-vec3 jyxWindOrigin = ( jyxWindModel * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
-float jyxWindH = max( 0.0, jyxWindW.y - jyxWindOrigin.y );
-float jyxPhase = uTime * 1.7 + jyxWindW.x * 0.42 + jyxWindW.z * 0.37;
-float jyxAmp = clamp( jyxWindH * 0.055, 0.0, 0.12 ) * uWindStrength;
-jyxWindW.x += sin( jyxPhase ) * jyxAmp;
-jyxWindW.z += cos( jyxPhase * 0.85 ) * jyxAmp * 0.7;
-vec4 mvPosition = viewMatrix * jyxWindW;
-gl_Position = projectionMatrix * mvPosition;
-`
-        );
+      shader.vertexShader = applyWindVertex(shader.vertexShader);
     } else if (dissolve) {
       shader.vertexShader = shader.vertexShader
         .replace(
@@ -318,6 +372,40 @@ varying vec3 vJyxDissolveWorldPos;
 #endif
 `
         );
+    }
+
+    if (surface && surface !== 'character') {
+      shader.uniforms.uBrush = { value: getBrushTile() };
+      const canopy = surface === 'canopy';
+      const varying = `varying vec3 vJyxPaintPos; ${canopy ? 'varying float vJyxHeight;' : ''}`;
+      shader.vertexShader = `${varying}\n` + shader.vertexShader.replace(
+        '#include <logdepthbuf_vertex>',
+        /* glsl */ `
+#include <logdepthbuf_vertex>
+vJyxPaintPos = mvPosition.xyz * mat3(viewMatrix) + cameraPosition;
+${canopy ? `
+  #ifdef USE_INSTANCING
+    float rootY = (modelMatrix * instanceMatrix)[3].y;
+  #else
+    float rootY = modelMatrix[3].y;
+  #endif
+  vJyxHeight = clamp((vJyxPaintPos.y - rootY) * ${opts.worldScale ? '0.21' : '0.145'} - 0.57, -0.48, 0.46);
+` : ''}
+`
+      );
+      const pigment = canopy ? paintedLeaves : surface === 'terrain'
+        ? `diffuseColor.rgb = paintGround(diffuseColor.rgb, vJyxPaintPos.xz * ${opts.worldScale ? '0.50' : '1.0'});`
+        : /* glsl */ `
+  vec3 stone = diffuseColor.rgb;
+  // Cool coloured tiles and lift dark carved wood without bleaching the plaster.
+  vec2 grain = texture2D(uBrush, (vJyxPaintPos.xz + vJyxPaintPos.y * vec2(0.74, -0.5)) * 0.24).rg;
+  float moss = smoothstep(0.012, 0.062, stone.g - max(stone.r, stone.b));
+  stone = mix(stone, vec3(0.45, 0.86, 0.96) * stone.g, moss);
+  diffuseColor.rgb = (stone * 1.12 + 0.105 * sqrt(max(stone, vec3(0.))))
+      * (0.89 + grain.r * 0.14 + grain.g * 0.08);
+`;
+      shader.fragmentShader = `${varying}\nuniform sampler2D uBrush;\n${surface === 'terrain' ? paintedGround : ''}\n`
+        + shader.fragmentShader.replace('#include <alphatest_fragment>', '#include <alphatest_fragment>\n' + pigment);
     }
 
     let lambertPars = THREE.ShaderChunk.lights_lambert_pars_fragment
@@ -464,12 +552,28 @@ vec3 outgoingLight = ( reflectedLight.directDiffuse + reflectedLight.indirectDif
 if ( uRimStrength > 0.001 ) {
   float jyxRim = pow( clamp( 1.0 - max( 0.0, dot( geometryNormal, geometryViewDir ) ), 0.0, 1.0 ), 3.2 );
   outgoingLight += diffuseColor.rgb * jyxRim * uRimStrength;
+  ${surface === 'character' ? `
+    // A gold sun-side edge keeps dark hair and sleeves readable at tactical scale.
+    #if NUM_DIR_LIGHTS > 0
+      float edge = smoothstep(-0.15, 0.52, dot(geometryNormal, directionalLights[0].direction));
+      outgoingLight += jyxRim * mix(vec3(0.035, 0.067, 0.09), vec3(0.46, 0.32, 0.15), edge);
+    #endif
+  ` : ''}
 }
 outgoingLight = mix( outgoingLight, vec3( 0.85, 0.22, 0.16 ) + outgoingLight * 0.35, uHighlight * 0.65 );
 outgoingLight = mix( outgoingLight, uHitFlashColor * 1.25, uHitFlash );
 `
     );
 
+    // Center alpha-to-coverage on the original cutout threshold. Offsetting
+    // the whole transition above it erases narrow grass at a distance.
+    if (mat.alphaToCoverage) {
+      frag = frag.replace('#include <alphatest_fragment>', /* glsl */ `
+        float fw = max(0.002, min(fwidth(diffuseColor.a), 0.55)) * 0.48;
+        diffuseColor.a = smoothstep(alphaTest - fw, alphaTest + fw, diffuseColor.a);
+        if (diffuseColor.a <= 0.) discard;
+      `);
+    }
     shader.fragmentShader = frag;
   };
 }
@@ -548,6 +652,8 @@ function createLightbeamMaterial(
     vertexShader: /* glsl */ `
       uniform float uWidth;
       uniform float uTweak;
+      uniform float uTopFaceOnly;
+      varying vec2 vGateUv;
       uniform vec2 uDetailScale;
       uniform vec2 uDetailAnim;
       uniform float uTime;
@@ -558,6 +664,7 @@ function createLightbeamMaterial(
       varying float vWorldNormalY;
       void main() {
         vec3 jyxN = normalize( normal );
+        vGateUv = uv;
         vWorldNormalY = normalize( mat3( modelMatrix ) * jyxN ).y;
         vec3 jyxRefUp = abs( jyxN.y ) < 0.99 ? vec3( 0.0, 1.0, 0.0 ) : vec3( 1.0, 0.0, 0.0 );
         vec3 jyxT = normalize( cross( jyxRefUp, jyxN ) );
@@ -577,6 +684,11 @@ function createLightbeamMaterial(
         vFalloffUV2 = vec2( jyxFx, jyxFy );
         vDetailUv = vec2( uv.x * uDetailScale.x, uv.y * uDetailScale.y ) + uDetailAnim * ( uTime * 0.05 );
         vec4 mvPos = modelViewMatrix * vec4( position, 1.0 );
+        if (uTopFaceOnly > 0.5) {
+          vec4 gate = modelMatrix * vec4(position, 1.0);
+          gate.y = mix(modelMatrix[3].y, gate.y, 0.16);
+          mvPos = viewMatrix * gate;
+        }
         vEyeDepth = max( 0.0, -mvPos.z );
         gl_Position = projectionMatrix * mvPos;
       }
@@ -590,13 +702,29 @@ function createLightbeamMaterial(
       uniform float uAlpha;
       uniform float uDetailContrast;
       uniform float uTopFaceOnly;
+      uniform float uTime;
+      varying vec2 vGateUv;
       varying vec2 vFalloffUV1;
       varying vec2 vFalloffUV2;
       varying vec2 vDetailUv;
       varying float vEyeDepth;
       varying float vWorldNormalY;
       void main() {
-        if ( uTopFaceOnly > 0.5 && vWorldNormalY < 0.45 ) discard;
+        if ( uTopFaceOnly > 0.5 ) {
+          if (vWorldNormalY < 0.45) discard;
+          // Open-ended threshold with a small gold lozenge at either end. Leave
+          // the centre quiet so shoes and their contact shadows remain visible.
+          vec2 p = abs(vGateUv - 0.5);
+          float tip = abs(p.x - 0.36) + p.y * 0.86;
+          float seal = 1. - smoothstep(0.004, 0.012, abs(tip - 0.038));
+          float line = (1. - smoothstep(0.002, 0.013, p.y)) * (1. - smoothstep(0.30, 0.32, p.x));
+          float pulse = 0.5 + 0.5 * sin(uTime * 2.2 - p.x * 14.);
+          float halo = (1. - smoothstep(0., 0.145, p.y)) * (1. - smoothstep(0.25, 0.45, p.x));
+          float alpha = seal * 0.74 + (line * 0.37 + halo * (0.055 + 0.085 * pulse)) * smoothstep(0.08, 0.27, p.x);
+          if (alpha < 0.004) discard;
+          gl_FragColor = vec4(mix(vec3(0.85, 0.52, 0.11), vec3(1.5, 1.12, 0.46), seal + line), alpha);
+          return;
+        }
         float falloff1 = uHasMap > 0.5 ? texture2D( uMap, vFalloffUV1 ).r : 1.0;
         float falloff2 = uHasMap > 0.5 ? texture2D( uMap, vFalloffUV2 ).g : 1.0;
         vec4 col = vec4( uColor, clamp( uAlpha * falloff1 * falloff2, 0.0, 1.0 ) );
@@ -604,9 +732,6 @@ function createLightbeamMaterial(
           vec4 det = texture2D( uDetailMap, vDetailUv );
           det = mix( vec4( 1.0 ), det, uDetailContrast );
           col *= det;
-        }
-        if ( uTopFaceOnly > 0.5 ) {
-          col.a *= smoothstep( 0.45, 0.72, vWorldNormalY );
         }
         col.a *= clamp( vEyeDepth * 0.2, 0.0, 1.0 );
         if ( col.a < 0.004 ) discard;
@@ -655,6 +780,10 @@ uniform float uOutlineNDC;
 #include <project_vertex>
 #ifdef USE_SKINNING
   vec3 jyxOutViewN = normalize( normalMatrix * objectNormal + vec3( 0.0, 0.0, 0.0001 ) );
+#elif defined(USE_INSTANCING)
+  mat3 basis = mat3(instanceMatrix);
+  vec3 n = normal / max(vec3(0.00001), vec3(dot(basis[0],basis[0]), dot(basis[1],basis[1]), dot(basis[2],basis[2])));
+  vec3 jyxOutViewN = normalize(normalMatrix * basis * n + vec3(0., 0., 0.0001));
 #else
   vec3 jyxOutViewN = normalize( normalMatrix * normal + vec3( 0.0, 0.0, 0.0001 ) );
 #endif
@@ -846,37 +975,50 @@ function isMaterialTransparent(mat: THREE.Material | THREE.Material[]): boolean 
 }
 
 function applyTextureAnisotropy(tex: THREE.Texture | null | undefined, aniso: number): void {
-  if (!tex || !tex.image) return;
+  if (!tex || tex.anisotropy === aniso) return;
   tex.anisotropy = aniso;
-  tex.needsUpdate = true;
+  if (tex.image) tex.needsUpdate = true;
 }
 
 /**
- * Updates anisotropic filtering across all loaded textures in a scene subtree when quality changes.
+ * Keep node visibility under gameplay control. A quality change can turn off
+ * an outline material without revealing hidden NPCs, chests or their siblings.
  */
-export function updateSceneTexturesAnisotropy(root: THREE.Object3D, aniso: number): void {
-  const seen = new Set<THREE.Texture>();
+export function applySceneQuality(
+  root: THREE.Object3D, quality: GraphicsQuality, aniso = GRAPHICS_PROFILES[quality].anisotropy
+): void {
+  const seen = new Set<THREE.Material>();
   root.traverse((obj) => {
     const m = obj as THREE.Mesh;
     if (!m.isMesh || !m.material) return;
+    if (m instanceof THREE.InstancedMesh && m.userData.isLandscapeDetail) {
+      m.count = Math.round(m.instanceMatrix.count * GRAPHICS_PROFILES[quality].detail);
+      m.visible = m.count > 0;
+    }
     const mats = Array.isArray(m.material) ? m.material : [m.material];
     for (const mat of mats) {
-      const anyMat = mat as THREE.MeshLambertMaterial;
-      for (const tex of [anyMat.map, anyMat.emissiveMap]) {
-        if (tex && tex.image && !seen.has(tex)) {
-          seen.add(tex);
-          tex.anisotropy = aniso;
-          tex.needsUpdate = true;
+      if (!mat || seen.has(mat)) continue;
+      seen.add(mat);
+      if (m.userData.isJyx2Outline && !m.userData.isTempHighlightOutline && !mat.userData.interacting) {
+        mat.visible = quality !== 'low';
+      }
+      if (mat.alphaTest > 0 && ['grass', 'leaf', 'billboard'].includes(mat.userData.jyx2Converted)) {
+        const coverage = GRAPHICS_PROFILES[quality].samples > 0;
+        if (mat.alphaToCoverage !== coverage) {
+          mat.alphaToCoverage = coverage;
+          mat.needsUpdate = true;
         }
+      }
+      const anyMat = mat as THREE.MeshLambertMaterial;
+      applyTextureAnisotropy(anyMat.map, aniso);
+      applyTextureAnisotropy(anyMat.emissiveMap, aniso);
+      for (const tile of mat.userData.terrainTiles ?? []) {
+        applyTextureAnisotropy(tile, aniso);
       }
       const uniforms = (mat as THREE.ShaderMaterial).uniforms;
       if (uniforms) {
-        for (const u of Object.values(uniforms)) {
-          if (u?.value instanceof THREE.Texture && u.value.image && !seen.has(u.value)) {
-            seen.add(u.value);
-            u.value.anisotropy = aniso;
-            u.value.needsUpdate = true;
-          }
+        for (const u of [uniforms.uMap, uniforms.uDetailMap]) {
+          if (u?.value instanceof THREE.Texture) applyTextureAnisotropy(u.value, aniso);
         }
       }
     }
@@ -946,7 +1088,7 @@ export function applyNativeWuxiaMaterials(
       mesh.receiveShadow = false;
       mesh.material = shadowOnlyMat;
       for (const rawMat of srcList) {
-        if (rawMat && !disposedSrc.has(rawMat)) {
+        if (rawMat && !disposedSrc.has(rawMat) && !rawMat.userData?._sharedCachedMaterial) {
           disposedSrc.add(rawMat);
           rawMat.dispose();
         }
@@ -978,7 +1120,7 @@ export function applyNativeWuxiaMaterials(
         kind === 'water'
       ) {
         meshCastShadow = false;
-        meshReceiveShadow = false;
+        meshReceiveShadow = kind === 'grass' && bladePattern.test(rawMat.name.trim()) && shouldEnableGrassWindSway(rawMat);
         if (kind === 'lightbeam') {
           mesh.renderOrder = 6;
           mesh.userData.isJyx2Lightbeam = true;
@@ -1002,6 +1144,8 @@ export function applyNativeWuxiaMaterials(
       const rawOw = Number(ud.outlineWidth ?? 0);
       if (
         enableOutlines &&
+        // Ink on the many thin twigs produces a black net at the game camera distance.
+        !/^(tree_|bamboo_|bush_)/i.test(rawMat.name) &&
         !bestOutline &&
         (kind === 'character' ||
           kind === 'bigmap_items' ||
@@ -1037,6 +1181,9 @@ export function applyNativeWuxiaMaterials(
 
       const color = std.color ? std.color.clone() : new THREE.Color(0xffffff);
       const emissive = std.emissive ? std.emissive.clone() : new THREE.Color(0x000000);
+      // The bamboo partitions and cave floors are baked for a darker key.
+      if (std.name === 'Wall_23') color.multiply(new THREE.Color(0.64, 0.54, 0.54));
+      if (/^\d+_shandong$/i.test(std.name)) color.multiplyScalar(1.32);
       const side = std.side ?? THREE.FrontSide;
       const opacity = std.opacity ?? 1;
       const transparent = Boolean(std.transparent);
@@ -1045,7 +1192,11 @@ export function applyNativeWuxiaMaterials(
 
       let replacement: THREE.Material;
 
-      if (kind === 'lightbeam') {
+      const caveCeiling = std.name === 'xxx5' && !map && color.r + color.g + color.b < 0.002;
+      if (caveCeiling) {
+        // The void above a cutaway cave meets the background at the map edge.
+        replacement = new THREE.MeshBasicMaterial({ name: std.name, color: '#0b1723', side });
+      } else if (kind === 'lightbeam') {
         let lbRefs: NativeShaderUniformRef | undefined;
         replacement = createLightbeamMaterial(
           std,
@@ -1091,60 +1242,50 @@ export function applyNativeWuxiaMaterials(
           color,
           side: THREE.FrontSide,
         });
-        patchStylizedWuxiaLambert(tm, { mode: 'lambert', wrap: 0.08, brightness: 1.0 });
+        patchStylizedWuxiaLambert(tm, { mode: 'lambert', wrap: 0.08, surface: 'terrain', worldScale: options.isWorldMap });
         replacement = tm;
       } else if (kind === 'grass') {
         const enableGrassWind = shouldEnableGrassWindSway(rawMat);
-        const gm = new THREE.MeshBasicMaterial({
-          name: std.name,
-          map,
-          color,
-          side: THREE.DoubleSide,
-          transparent: false,
-          alphaTest: Math.max(0.36, alphaTest || 0.44),
-          vertexColors,
-          fog: true,
-        });
-        if (enableGrassWind) {
-          gm.customProgramCacheKey = () => 'jyx3:v6:grass_unlit_wind';
-          gm.onBeforeCompile = (shader) => {
-            shader.uniforms.uTime = { value: 0 };
-            shader.uniforms.uWindStrength = { value: 1.0 };
-            options.onShaderCreated?.(gm, {
-              uTime: shader.uniforms.uTime,
-              uWindStrength: shader.uniforms.uWindStrength,
-            });
-            shader.vertexShader = shader.vertexShader
-              .replace(
-                '#include <common>',
-                /* glsl */ `
-#include <common>
-uniform float uTime;
-uniform float uWindStrength;
-`
-              )
-              .replace(
-                '#include <project_vertex>',
-                /* glsl */ `
-#ifdef USE_INSTANCING
-  mat4 jyxWindModel = modelMatrix * instanceMatrix;
-#else
-  mat4 jyxWindModel = modelMatrix;
-#endif
-vec4 jyxWindW = jyxWindModel * vec4( transformed, 1.0 );
-vec3 jyxWindOrigin = ( jyxWindModel * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
-float jyxWindH = max( 0.0, jyxWindW.y - jyxWindOrigin.y );
-float jyxPhase = uTime * 1.7 + jyxWindW.x * 0.42 + jyxWindW.z * 0.37;
-float jyxAmp = clamp( jyxWindH * 0.05, 0.0, 0.10 ) * uWindStrength;
-jyxWindW.x += sin( jyxPhase ) * jyxAmp;
-jyxWindW.z += cos( jyxPhase * 0.85 ) * jyxAmp * 0.7;
-vec4 mvPosition = viewMatrix * jyxWindW;
-gl_Position = projectionMatrix * mvPosition;
-`
-              );
+        const blade = bladePattern.test(std.name.trim());
+        const params = {
+          name: std.name, map, color, vertexColors,
+          side: THREE.DoubleSide, transparent: false, fog: true,
+          alphaTest: blade && enableGrassWind ? 0.38 : Math.max(0.32, alphaTest || 0.38),
+        };
+        if (enableGrassWind && blade) {
+          const gm = new THREE.MeshLambertMaterial(params);
+          patchStylizedWuxiaLambert(gm, {
+            brightness: 1.07, wrap: 0.35, normalLift: 0.91, windSway: true,
+            onUniforms: (refs) => options.onShaderCreated?.(gm, refs),
+          });
+          const baseCompile = gm.onBeforeCompile;
+          gm.customProgramCacheKey = () => 'jyx3:painted_blades:1';
+          gm.onBeforeCompile = (shader, renderer) => {
+            baseCompile.call(gm, shader, renderer);
+            shader.vertexShader = 'varying float vBladeTip;\n' + shader.vertexShader.replace(
+              '#include <begin_vertex>', '#include <begin_vertex>\nvBladeTip = clamp(1.0 - uv.y, 0., 1.);'
+            );
+            shader.fragmentShader = 'varying float vBladeTip;\n' + shader.fragmentShader.replace(
+              '#include <color_fragment>', '#include <color_fragment>\n' + paintedGrass
+            );
           };
+          replacement = gm;
+        } else {
+          // Background cards, furniture and lanterns already include baked light.
+          const gm = new THREE.MeshBasicMaterial(params);
+          if (enableGrassWind) {
+            gm.customProgramCacheKey = () => 'jyx3:v8:grass_unlit_wind';
+            gm.onBeforeCompile = (shader) => {
+              shader.uniforms.uTime = { value: 0 };
+              shader.uniforms.uWindStrength = { value: 1 };
+              options.onShaderCreated?.(gm, {
+                uTime: shader.uniforms.uTime, uWindStrength: shader.uniforms.uWindStrength,
+              });
+              shader.vertexShader = applyWindVertex(shader.vertexShader);
+            };
+          }
+          replacement = gm;
         }
-        replacement = gm;
       } else if (kind === 'billboard') {
         const bm = new THREE.MeshLambertMaterial({
           name: std.name,
@@ -1182,14 +1323,16 @@ gl_Position = projectionMatrix * mvPosition;
           emissiveIntensity: hasBrightEmission(emissive) ? 1.15 : 1.0,
           side: THREE.DoubleSide,
           transparent: false,
-          alphaTest: Math.max(0.36, alphaTest || 0.44),
+          alphaTest: isFoliageLeaf ? (std.name === 'Tree_09_2' ? 0.59 : 0.32) : Math.max(0.36, alphaTest || 0.44),
           vertexColors,
         });
         patchStylizedWuxiaLambert(lm, {
           mode: 'lambert',
           wrap: isFoliageLeaf ? 0.3 : 0.1,
           brightness: 1.0,
-          normalLift: isFoliageLeaf ? 0.55 : 0,
+          normalLift: isFoliageLeaf ? 0.61 : 0,
+          surface: isFoliageLeaf ? 'canopy' : 'architecture',
+          worldScale: options.isWorldMap,
           windSway: false,
           dissolve: Boolean(ud.jyx2Dissolve),
           dissolveWorkDistance: ud.dissolveWorkDist !== undefined ? Number(ud.dissolveWorkDist) : undefined,
@@ -1214,12 +1357,13 @@ gl_Position = projectionMatrix * mvPosition;
         });
         patchStylizedWuxiaLambert(mkm, {
           mode: 'mktoon',
+          surface: 'architecture',
           lightThreshold: ud.lightThreshold !== undefined ? Number(ud.lightThreshold) : 0.3,
           lightSmoothness: ud.lightSmoothness !== undefined ? Number(ud.lightSmoothness) : 0.029,
           shadowIntensity: ud.shadowIntensity !== undefined ? Number(ud.shadowIntensity) : 0.8,
           shadowColor: ud.shadowColor ? String(ud.shadowColor) : '#00124D',
           highlightColor: ud.highlightColor ? String(ud.highlightColor) : '#FFFFFF',
-          brightness: 0.82,
+          brightness: 0.99,
           dissolve: Boolean(ud.jyx2Dissolve),
           dissolveWorkDistance: ud.dissolveWorkDist !== undefined ? Number(ud.dissolveWorkDist) : undefined,
           dissolveRatio: ud.dissolveRatio !== undefined ? Number(ud.dissolveRatio) : undefined,
@@ -1243,10 +1387,11 @@ gl_Position = projectionMatrix * mvPosition;
         });
         patchStylizedWuxiaLambert(cm, {
           mode: 'cartoon',
+          surface: kind === 'character' ? 'character' : 'architecture',
           steps: ud.steps !== undefined ? Number(ud.steps) : 3,
           toonEffect: ud.toonEffect !== undefined ? Number(ud.toonEffect) : 0.5,
           brightness: 1.0,
-          rimStrength: kind === 'character' ? 0.14 : 0.04,
+          rimStrength: kind === 'character' ? 0.22 : 0.04,
           dissolve: Boolean(ud.jyx2Dissolve),
           dissolveWorkDistance: ud.dissolveWorkDist !== undefined ? Number(ud.dissolveWorkDist) : undefined,
           dissolveRatio: ud.dissolveRatio !== undefined ? Number(ud.dissolveRatio) : undefined,
@@ -1269,6 +1414,7 @@ gl_Position = projectionMatrix * mvPosition;
           vertexColors,
         });
         patchStylizedWuxiaLambert(pm, {
+          surface: 'architecture',
           mode: 'lambert',
           wrap: 0.1,
           brightness: 1.0,
@@ -1287,6 +1433,11 @@ gl_Position = projectionMatrix * mvPosition;
         jyx2Converted: kind,
         jyx2WindSway: hasWindSway,
       };
+      delete replacement.userData._sharedCachedMaterial;
+      if (options.viewTarget && !(mesh as THREE.SkinnedMesh).isSkinnedMesh &&
+          ['grass', 'leaf', 'billboard', 'mktoon', 'static', 'bigmap_items', 'scenesuf'].includes(kind)) {
+        protectActorView(replacement, options.viewTarget);
+      }
       targetCache.set(rawMat, replacement);
       if (!disposedSrc.has(rawMat) && !rawMat.userData?._sharedCachedMaterial) {
         disposedSrc.add(rawMat);
@@ -1342,6 +1493,7 @@ gl_Position = projectionMatrix * mvPosition;
     const skinned = t.mesh as THREE.SkinnedMesh;
     const isSkinned = Boolean(skinned.isSkinnedMesh && skinned.skeleton);
     const mat = createOutlineMaterial(t.color, t.width);
+    if (options.viewTarget && !isSkinned) protectActorView(mat, options.viewTarget);
     const outObj = isSkinned
       ? new THREE.SkinnedMesh(t.mesh.geometry, mat)
       : new THREE.Mesh(t.mesh.geometry, mat);

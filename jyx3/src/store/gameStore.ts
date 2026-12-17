@@ -88,6 +88,9 @@ export interface CutsceneCommand {
   name?: string;
   tagRole?: string;
   speed?: number;
+  isMovePlayer?: boolean;
+  waitForEnd?: boolean;
+  simple?: { hidePlayer: boolean; hideUI: boolean };
   targetName?: string;
   parentPath?: string;
   targetObj?: string;
@@ -184,6 +187,7 @@ export interface GameRuntimeState {
   eventPics: Record<string, number>;
   fixObjectFlags: Record<string, string>;
   sceneObjectStates: Record<string, boolean>;
+  sceneRoleAnimations?: Record<string, string>;
   shopBoughtCounts: Record<string, number>;
   itemOwners: Record<string, string>;
   leaveMusicOverride: Record<string, string>;
@@ -216,6 +220,7 @@ export interface BattleUiMode {
 
 export interface BattleStanceCue {
   unitId: string;
+  skillId?: string;
   category?: SkillCategory;
   weaponCode?: number;
   key: number;
@@ -277,6 +282,7 @@ interface PendingVfxPayload {
   blockVfx?: SkillVfxLayer;
   blockVfxAdd?: SkillVfxLayer;
   skillName?: string;
+  skillId?: string;
   category?: SkillCategory;
   weaponCode?: number;
   fromCell?: GridCoord;
@@ -962,8 +968,8 @@ function computeSkillTiming(
   skillNameDelayMs: number;
 } {
   const speedFactor = battleSpeed === 2 ? 0.55 : 1.0;
-  const behitSec = Math.max(0.22, Math.min(1.85, skillDef?.behitDelay ?? 0.45));
-  const durSec = Math.max(behitSec + 0.5, Math.min(3.2, skillDef?.duration ?? behitSec + 0.65));
+  const behitSec = skillDef?.behitDelay ?? 0.45;
+  const durSec = Math.max(behitSec, skillDef?.animationDelay ?? 0, skillDef?.duration || behitSec + 0.65);
   return {
     speedFactor,
     behitDelayMs: Math.round(behitSec * 1000 * speedFactor),
@@ -2451,7 +2457,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         playWave: (id) => audioEngine.playWave(id),
         waitSeconds: async (sec) => {
           ensureInputBlocked();
-          const ms = Math.round(Math.min(4.2, Math.max(0.15, sec)) * 1000);
+          const ms = Math.round(Math.max(0, sec) * 1000);
           set({ cutsceneWaitActive: true });
           await new Promise<void>((resolve) => {
             let done = false;
@@ -2495,15 +2501,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           ensureInputBlocked();
           await enqueueAsyncCmd({ type: 'walk_from_to', fromName, toName }, 4500);
         },
-        playTimeline: (name, _playMode, _isMovePlayer, tagRole, speed) => {
+        playTimeline: (name, playMode, isMovePlayer, tagRole, speed, simple) => {
           ensureInputBlocked();
           ctx.onTimelinePlayed?.();
+          const command = { type: 'timeline' as const, name, isMovePlayer, tagRole, speed, simple };
+          set({ isTimelineActive: !simple || simple.hideUI });
+          if (playMode === 1) return enqueueAsyncCmd({ ...command, waitForEnd: true }, 120_000);
           set((s) => ({
-            isTimelineActive: true,
-            cutsceneQueue: [
-              ...s.cutsceneQueue,
-              { id: nextCutsceneCmdId++, type: 'timeline', name, tagRole, speed },
-            ],
+            cutsceneQueue: [...s.cutsceneQueue, { id: nextCutsceneCmdId++, ...command }],
           }));
         },
         stopTimeline: (name) => {
@@ -2526,6 +2531,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         switchRoleAnimation: (rolePath, animPath, scene) => {
           if (!rolePath || rolePath === 'PLAYER') {
             ctx.onPlayerAnimSwitched?.();
+          } else {
+            const rt = get().runtime;
+            if (!rt) return;
+            const target = scene || rt.sceneId;
+            set({ runtime: {
+              ...rt,
+              sceneRoleAnimations: { ...rt.sceneRoleAnimations, [target + ':' + rolePath]: animPath },
+            } });
+            if (target !== rt.sceneId) return;
           }
           set((s) => ({
             cutsceneQueue: [
@@ -4008,6 +4022,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       eventPics: runtime.eventPics,
       fixObjectFlags: runtime.fixObjectFlags,
       sceneObjectStates: runtime.sceneObjectStates,
+      sceneRoleAnimations: runtime.sceneRoleAnimations,
       shopBoughtCounts: runtime.shopBoughtCounts,
       itemOwners: runtime.itemOwners,
       leaveMusicOverride: runtime.leaveMusicOverride,
@@ -4076,6 +4091,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         eventPics: save.eventPics ?? {},
         fixObjectFlags: save.fixObjectFlags ?? {},
         sceneObjectStates: save.sceneObjectStates ?? {},
+        sceneRoleAnimations: save.sceneRoleAnimations ?? {},
         shopBoughtCounts: save.shopBoughtCounts ?? {},
         itemOwners: save.itemOwners ?? {},
         leaveMusicOverride: save.leaveMusicOverride ?? {},
@@ -4108,6 +4124,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           battleUi,
           battleStanceCue: {
             unitId: active.unitId,
+            skillId: skillDef.id,
             category: skillDef.category,
             weaponCode: skillDef.weaponCode,
             key: Date.now(),
@@ -4257,7 +4274,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       pushToast(res.reason ?? '无法施招', 'warn');
       return;
     }
-    const skillDef = activeMod.skills.find((s) => s.id === skillId);
+    const skillDef = activeMod.skills.find((s) => s.id === (res.castVfx?.skillId ?? skillId));
     const { speedFactor, behitDelayMs, durationMs, skillNameDelayMs } = computeSkillTiming(
       skillDef,
       get().battleSpeed
@@ -4273,6 +4290,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       pendingVfx: res.castVfx
         ? {
             style: res.castVfx.style,
+            skillId: skillDef?.id,
             vfxConfig: skillDef?.vfxConfig,
             castVfx: skillDef?.castVfx,
             blockVfx: skillDef?.blockVfx,
@@ -4322,6 +4340,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             pendingVfx: r2.castVfx
               ? {
                   style: r2.castVfx.style,
+                  skillId: skillDef?.id,
                   vfxConfig: skillDef?.vfxConfig,
                   castVfx: skillDef?.castVfx,
                   blockVfx: skillDef?.blockVfx,
@@ -5025,8 +5044,6 @@ function runAITurnForUnit(
         return;
       }
     } else if (decision.skillId && decision.targetPos) {
-      const skillDef = activeMod.skills.find((s) => s.id === decision.skillId);
-      const timing = computeSkillTiming(skillDef, speedNow);
       const skillRes = executeSkill(
         after,
         unit.unitId,
@@ -5038,6 +5055,8 @@ function runAITurnForUnit(
         hooks
       );
       if (skillRes.ok) {
+        const skillDef = activeMod.skills.find((s) => s.id === (skillRes.castVfx?.skillId ?? decision.skillId));
+        const timing = computeSkillTiming(skillDef, speedNow);
         after = skillRes.state;
         acted = true;
         hadKill = (skillRes.killedUnitIds?.length ?? 0) > 0;
@@ -5048,6 +5067,7 @@ function runAITurnForUnit(
           pendingVfx: skillRes.castVfx
             ? {
                 style: skillRes.castVfx.style,
+                skillId: skillDef?.id,
                 vfxConfig: skillDef?.vfxConfig,
                 castVfx: skillDef?.castVfx,
                 blockVfx: skillDef?.blockVfx,
@@ -5095,6 +5115,7 @@ function runAITurnForUnit(
                 pendingVfx: r2.castVfx
                   ? {
                       style: r2.castVfx.style,
+                      skillId: skillDef?.id,
                       vfxConfig: skillDef?.vfxConfig,
                       castVfx: skillDef?.castVfx,
                       blockVfx: skillDef?.blockVfx,

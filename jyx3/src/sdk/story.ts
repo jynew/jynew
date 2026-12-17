@@ -110,12 +110,12 @@ export interface StoryContext {
     isMovePlayer?: boolean,
     tagRole?: string,
     speed?: number
-  ) => void;
+  ) => void | Promise<void>;
   playTimelineSimple: (
     name: string,
-    isMovePlayer?: boolean,
-    tagRole?: string,
-    _unused?: unknown
+    hidePlayer?: boolean,
+    hideGameObject?: string,
+    hideUI?: boolean
   ) => void;
   setTimelineSpeed: (speed: number) => void;
   stopTimeline: (name: string) => void;
@@ -424,7 +424,7 @@ export function createStoryContext(
     playMusic: (id) => host.playMusic(Number(id) || 0),
     changeMMapMusic: (id) => (host.changeMMapMusic ?? host.playMusic)(Number(id) || 0),
     playWave: (id) => host.playWave(Number(id) || 0),
-    wait: (sec) => host.waitSeconds(Number(sec) || 0),
+    wait: (sec) => host.waitSeconds((Number(sec) || 0) / timelineSpeed),
     walkFromTo: async (fromName, toName) => {
       if (host.walkFromTo) await host.walkFromTo(String(fromName), String(toName));
     },
@@ -439,10 +439,10 @@ export function createStoryContext(
         String(tagRole),
         speed ?? timelineSpeed
       ),
-    playTimelineSimple: (name, _hidePlayer = false, tagRole = '') =>
-      host.playTimeline?.(String(name), 0, false, String(tagRole), timelineSpeed),
+    playTimelineSimple: (name, hidePlayer = false, hideGameObject = '', hideUI = false) =>
+      host.playTimeline?.(String(name), 0, false, String(hideGameObject), 1, { hidePlayer, hideUI }),
     setTimelineSpeed: (speed) => {
-      timelineSpeed = Number(speed) || 1;
+      timelineSpeed = Number.isFinite(speed) && speed > 0 ? speed : 1;
     },
     stopTimeline: (name) => host.stopTimeline?.(String(name)),
     movePlayer: (targetName, parentPath, targetObj) =>

@@ -39,6 +39,10 @@ const ZOD_EXPANDED_TYPES = [
   'ShopDef',
   'SceneDef',
   'BattleGridConfig',
+  'CustomFieldType',
+  'CustomFieldDef',
+  'CustomTableRow',
+  'CustomTableDef',
 ] as const;
 
 const BATTLE_INTERFACE_NAMES = new Set(['GridCoord', 'CombatPopup', 'BattleUnit', 'BattleState']);
@@ -133,6 +137,10 @@ function generateSdkDts(): string {
     ShopDef: 'src/core/schema/modSchema.ts',
     SceneDef: 'src/core/schema/modSchema.ts',
     BattleGridConfig: 'src/core/schema/modSchema.ts',
+    CustomFieldType: 'src/core/schema/modSchema.ts',
+    CustomFieldDef: 'src/core/schema/modSchema.ts',
+    CustomTableRow: 'src/core/schema/modSchema.ts',
+    CustomTableDef: 'src/core/schema/modSchema.ts',
   };
 
   for (const typeName of ZOD_EXPANDED_TYPES) {

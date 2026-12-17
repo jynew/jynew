@@ -4,6 +4,7 @@ import {
   FileUp,
   FolderOpen,
   FolderPlus,
+  FolderSymlink,
   Loader2,
   Plus,
   Sparkles,
@@ -24,6 +25,7 @@ import {
   createLocalModProject,
   createStarterWuxiaMod,
   detectLocalWorkspaceCapabilities,
+  openDiskPathInExplorer,
   openLocalProjectFromPath,
   openLocalProjectFromPicker,
   pickWritableDirectoryHandle,
@@ -512,13 +514,33 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
                             : ''}
                         </div>
                       </div>
-                      <button
-                        disabled={busy}
-                        onClick={() => void handleOpenItem(item)}
-                        className="flex items-center gap-1 rounded-xl bg-amber-500 px-3.5 py-1.5 font-bold text-stone-950 hover:bg-amber-400 disabled:opacity-50"
-                      >
-                        <Wrench className="h-3.5 w-3.5" /> 进入编辑
-                      </button>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {caps.hasDiskBridge && item.entry.projectPath && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={async () => {
+                              const res = await openDiskPathInExplorer(item.entry.projectPath!);
+                              if (res.ok) {
+                                pushToast(`已打开目录：${res.path}`, 'info');
+                              } else {
+                                pushToast(res.error || '打开目录失败', 'warn');
+                              }
+                            }}
+                            title={`打开本地目录：${item.entry.projectPath}`}
+                            className="flex items-center gap-1 rounded-xl border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-stone-200 transition hover:border-amber-500/60 hover:text-amber-200 disabled:opacity-50"
+                          >
+                            <FolderSymlink className="h-3.5 w-3.5" /> 打开目录
+                          </button>
+                        )}
+                        <button
+                          disabled={busy}
+                          onClick={() => void handleOpenItem(item)}
+                          className="flex items-center gap-1 rounded-xl bg-amber-500 px-3.5 py-1.5 font-bold text-stone-950 hover:bg-amber-400 disabled:opacity-50"
+                        >
+                          <Wrench className="h-3.5 w-3.5" /> 进入编辑
+                        </button>
+                      </div>
                     </div>
                   ))
                 )}

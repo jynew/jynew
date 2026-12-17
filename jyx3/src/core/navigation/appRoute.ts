@@ -15,6 +15,7 @@ export const VALID_EDITOR_TABS = [
   'battlefield',
   'assets',
   'events',
+  'data',
   'characters',
   'skills',
   'items',

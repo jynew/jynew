@@ -29,6 +29,10 @@ import type {
 import type {
   BattleDef,
   CharacterDef,
+  CustomFieldDef,
+  CustomFieldType,
+  CustomTableDef,
+  CustomTableRow,
   ItemDef,
   ModPackage,
   SceneDef,
@@ -49,6 +53,8 @@ export type {
   CoreHookInvoker,
   CoreHookSpec,
   CustomConsoleCommandMeta,
+  CustomFieldDef,
+  CustomFieldType,
   CustomLuaApiMeta as CustomApiMeta,
   CustomPanelAction,
   CustomPanelCardItem,
@@ -56,6 +62,8 @@ export type {
   CustomPanelSpec,
   CustomPanelTab,
   CustomPanelWidget,
+  CustomTableDef,
+  CustomTableRow,
   DamageHookResult,
   GridCoord,
   InventoryEntry,
@@ -210,8 +218,9 @@ export interface StoryBridgeHost {
     playMode: number,
     isMovePlayer: boolean,
     tagRole: string,
-    speed?: number
-  ) => void;
+    speed?: number,
+    simple?: { hidePlayer: boolean; hideUI: boolean }
+  ) => void | Promise<void>;
   stopTimeline?: (name: string) => void;
   movePlayer?: (targetName: string, parentPath?: string, targetObj?: string) => void;
   switchRoleAnimation?: (rolePath: string, animPath: string, scene?: string) => void;

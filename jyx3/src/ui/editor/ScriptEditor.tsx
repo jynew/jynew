@@ -17,19 +17,24 @@ import {
   Trash2,
   WrapText,
   X,
+  XCircle,
   Zap,
 } from 'lucide-react';
 import {
   buildScriptFolderTree,
   buildScriptSceneTree,
+  closeAllScriptTabs,
+  closeOtherScriptTabs,
   closeScriptTab,
   collectAllFolderIds,
   createInitialScriptWorkspace,
+  getActiveScriptKey,
   getScriptBasename,
   openScriptInWorkspace,
   openScriptSplitRight,
   sortScriptKeys,
   syncWorkspaceWithAvailableKeys,
+  type ScriptPaneId,
   type ScriptSceneRef,
   type ScriptTreeNode,
   type ScriptWorkspaceState,
@@ -40,6 +45,7 @@ import {
   validateModTsWorkspace,
   type TsWorkspaceValidationReport,
 } from '../../core/runtime';
+import { subscribeEditorCommands } from '../../store/editorCommandBus';
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { TsCodeEditor, type TsCodeEditorHandle } from './TsCodeEditor';
@@ -68,6 +74,10 @@ const TS_SNIPPETS: Array<{ label: string; code: string }> = [
   {
     label: '+ 控制台指令',
     code: `\nsdk.console.register('hello', (args) => {\n  return \`你好，参数：\${args.join(' ')}\`;\n}, { usage: 'hello [text]', description: '示例自定义控制台指令' });\n`,
+  },
+  {
+    label: '+ 读取自定义表',
+    code: `\n// 读取在「数据配置」中定义的自定义数据表\nconst rows = sdk.data.table('rogue_relics').all();\nconst first = sdk.data.table('rogue_relics').get('jianxin');\nsdk.log(\`自定义表行数：\${rows.length}，首项：\${String(first?.name ?? '')}\`);\n`,
   },
   {
     label: '+ 剧情对话',
@@ -194,19 +204,33 @@ export const ScriptEditor: React.FC = () => {
   const [validationReport, setValidationReport] = useState<TsWorkspaceValidationReport | null>(null);
   const [validating, setValidating] = useState(false);
   const [newMenuOpen, setNewMenuOpen] = useState(false);
+  const [tabContextMenu, setTabContextMenu] = useState<{
+    x: number;
+    y: number;
+    pane: ScriptPaneId;
+    tabKey: string;
+  } | null>(null);
 
   const primaryEditorRef = useRef<TsCodeEditorHandle | null>(null);
   const secondaryEditorRef = useRef<TsCodeEditorHandle | null>(null);
+  const workspaceRef = useRef<ScriptWorkspaceState>(workspace);
+  workspaceRef.current = workspace;
+  const lastModIdRef = useRef<string>(mod.meta.id);
+  const lastSyncedSelectedKeyRef = useRef<string>(selectedLuaScriptKey);
 
-  // Keep workspace synced when switching MODs or deleting/adding scripts
+  // Keep workspace synced when switching MODs or deleting/adding scripts.
+  // Only fall back to auto-opening a script when switching MODs (never undo user's Close All).
   useEffect(() => {
-    setWorkspace((prev) =>
-      syncWorkspaceWithAvailableKeys(prev, scriptKeys, selectedLuaScriptKey || scriptKeys[0] || null)
-    );
-  }, [scriptKeys, selectedLuaScriptKey]);
+    const modChanged = lastModIdRef.current !== mod.meta.id;
+    lastModIdRef.current = mod.meta.id;
+    const fallback = modChanged ? selectedLuaScriptKey || scriptKeys[0] || null : null;
+    setWorkspace((prev) => syncWorkspaceWithAvailableKeys(prev, scriptKeys, fallback));
+  }, [mod.meta.id, scriptKeys, selectedLuaScriptKey]);
 
-  // Sync store selection -> open tab
+  // Sync external store selection (e.g. Scene Inspector jumping to a newly bound script) -> open tab
   useEffect(() => {
+    if (selectedLuaScriptKey === lastSyncedSelectedKeyRef.current) return;
+    lastSyncedSelectedKeyRef.current = selectedLuaScriptKey;
     if (selectedLuaScriptKey && typeof scripts[selectedLuaScriptKey] === 'string') {
       setWorkspace((prev) => {
         if (prev.primaryActive === selectedLuaScriptKey || prev.secondaryActive === selectedLuaScriptKey) {
@@ -216,6 +240,20 @@ export const ScriptEditor: React.FC = () => {
       });
     }
   }, [selectedLuaScriptKey, scripts]);
+
+  useEffect(() => {
+    if (!tabContextMenu) return;
+    const close = () => setTabContextMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [tabContextMenu]);
 
   // Build scene reference index for "按场景分组"
   const refsByKey = useMemo(() => {
@@ -307,6 +345,52 @@ export const ScriptEditor: React.FC = () => {
       pushToast('脚本已校验', 'info');
     }
   }, [runValidation, modExtensionRuntime, scripts, entryKey, pushToast]);
+
+  const handleCloseTab = useCallback(
+    (pane: ScriptPaneId, tabKey: string) => {
+      const next = closeScriptTab(workspaceRef.current, pane, tabKey);
+      const nextKey = getActiveScriptKey(next) ?? '';
+      lastSyncedSelectedKeyRef.current = nextKey;
+      setWorkspace(next);
+      setSelectedLuaScriptKey(nextKey);
+    },
+    [setSelectedLuaScriptKey]
+  );
+
+  const handleCloseOtherTabs = useCallback(
+    (pane: ScriptPaneId, keepKey: string) => {
+      const next = closeOtherScriptTabs(workspaceRef.current, pane, keepKey);
+      const nextKey = getActiveScriptKey(next) ?? '';
+      lastSyncedSelectedKeyRef.current = nextKey;
+      setWorkspace(next);
+      setSelectedLuaScriptKey(nextKey);
+    },
+    [setSelectedLuaScriptKey]
+  );
+
+  const handleCloseAllTabs = useCallback(
+    (pane?: ScriptPaneId) => {
+      const next = closeAllScriptTabs(workspaceRef.current, pane);
+      const nextKey = getActiveScriptKey(next) ?? '';
+      lastSyncedSelectedKeyRef.current = nextKey;
+      setWorkspace(next);
+      setSelectedLuaScriptKey(nextKey);
+    },
+    [setSelectedLuaScriptKey]
+  );
+
+  const handleHotReloadRef = useRef(handleHotReload);
+  handleHotReloadRef.current = handleHotReload;
+
+  useEffect(() => {
+    return subscribeEditorCommands((cmd) => {
+      if (cmd.type === 'script.closeAllTabs') {
+        handleCloseAllTabs();
+      } else if (cmd.type === 'script.hotReload') {
+        handleHotReloadRef.current();
+      }
+    });
+  }, [handleCloseAllTabs]);
 
   const handleCreateScript = (kind: keyof typeof NEW_SCRIPT_TEMPLATES) => {
     setNewMenuOpen(false);
@@ -472,48 +556,79 @@ export const ScriptEditor: React.FC = () => {
         }}
       >
         {/* Tabs bar */}
-        <div className="flex h-9 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-stone-800 bg-stone-950 px-1.5">
-          {tabs.map((tabKey) => {
-            const selected = tabKey === paneActiveKey;
-            return (
-              <div
-                key={tabKey}
-                className={`group flex items-center gap-1.5 rounded-t border-t-2 px-2.5 py-1 text-xs cursor-pointer ${
-                  selected
-                    ? isFocused
-                      ? 'border-amber-400 bg-[#141210] text-amber-200'
-                      : 'border-stone-600 bg-[#141210] text-stone-200'
-                    : 'border-transparent text-stone-400 hover:bg-stone-900 hover:text-stone-200'
-                }`}
-                onClick={() => {
-                  setWorkspace((prev) => openScriptInWorkspace(prev, tabKey, pane));
-                  setSelectedLuaScriptKey(tabKey);
-                }}
-              >
-                <Code2 className="h-3.5 w-3.5 text-sky-400" />
-                <span className="max-w-[160px] truncate">{getScriptBasename(tabKey)}</span>
+        <div className="flex h-9 shrink-0 items-center border-b border-stone-800 bg-stone-950 px-1.5">
+          <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
+            {tabs.map((tabKey) => {
+              const selected = tabKey === paneActiveKey;
+              return (
+                <div
+                  key={tabKey}
+                  className={`group flex shrink-0 items-center gap-1.5 rounded-t border-t-2 px-2.5 py-1 text-xs cursor-pointer ${
+                    selected
+                      ? isFocused
+                        ? 'border-amber-400 bg-[#141210] text-amber-200'
+                        : 'border-stone-600 bg-[#141210] text-stone-200'
+                      : 'border-transparent text-stone-400 hover:bg-stone-900 hover:text-stone-200'
+                  }`}
+                  onClick={() => {
+                    setWorkspace((prev) => openScriptInWorkspace(prev, tabKey, pane));
+                    lastSyncedSelectedKeyRef.current = tabKey;
+                    setSelectedLuaScriptKey(tabKey);
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setTabContextMenu({ x: e.clientX, y: e.clientY, pane, tabKey });
+                  }}
+                >
+                  <Code2 className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                  <span className="max-w-[160px] truncate">{getScriptBasename(tabKey)}</span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleCloseTab(pane, tabKey);
+                    }}
+                    title="关闭此文件"
+                    className="rounded p-0.5 text-stone-500 hover:bg-stone-800 hover:text-stone-200"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          {tabs.length > 0 && (
+            <div className="ml-1 flex shrink-0 items-center gap-1 border-l border-stone-800/90 pl-1.5">
+              {pane === 'primary' && paneActiveKey && workspace.secondaryTabs.length === 0 && (
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setWorkspace((prev) => closeScriptTab(prev, pane, tabKey));
-                  }}
-                  className="rounded p-0.5 text-stone-500 hover:bg-stone-800 hover:text-stone-200"
+                  onClick={() => setWorkspace((prev) => openScriptSplitRight(prev, paneActiveKey))}
+                  title="向右分屏对照编辑"
+                  className="rounded p-1 text-stone-400 hover:bg-stone-800 hover:text-stone-100"
                 >
-                  <X className="h-3 w-3" />
+                  <Columns2 className="h-3.5 w-3.5" />
                 </button>
-              </div>
-            );
-          })}
-          {pane === 'primary' && paneActiveKey && workspace.secondaryTabs.length === 0 && (
-            <button
-              type="button"
-              onClick={() => setWorkspace((prev) => openScriptSplitRight(prev, paneActiveKey))}
-              title="向右分屏对照编辑"
-              className="ml-auto rounded p-1 text-stone-400 hover:bg-stone-800 hover:text-stone-100"
-            >
-              <Columns2 className="h-3.5 w-3.5" />
-            </button>
+              )}
+              <button
+                type="button"
+                data-testid={pane === 'primary' ? 'script-close-all-btn' : 'script-close-secondary-all-btn'}
+                onClick={() =>
+                  handleCloseAllTabs(
+                    workspace.secondaryTabs.length > 0 ? pane : undefined
+                  )
+                }
+                title={
+                  workspace.secondaryTabs.length > 0
+                    ? '关闭当前分栏全部已打开文件'
+                    : `全部关闭 (${tabs.length} 个已打开文件)`
+                }
+                className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[11px] text-stone-400 transition hover:bg-stone-800 hover:text-rose-300"
+              >
+                <XCircle className="h-3.5 w-3.5" />
+                <span>全部关闭</span>
+              </button>
+            </div>
           )}
         </div>
 
@@ -946,6 +1061,16 @@ export const ScriptEditor: React.FC = () => {
           </button>
           <div className="flex items-center gap-3 font-mono text-[10px]">
             <span>已打开 {workspace.primaryTabs.length + workspace.secondaryTabs.length} 个文件</span>
+            {workspace.primaryTabs.length + workspace.secondaryTabs.length > 0 && (
+              <button
+                type="button"
+                onClick={() => handleCloseAllTabs()}
+                className="font-sans text-[10px] text-stone-400 hover:text-rose-300"
+                title="关闭所有分栏中已打开的脚本文件"
+              >
+                全部关闭
+              </button>
+            )}
             <span className="text-sky-300">VS Code (Monaco) · TypeScript 5</span>
             <span>
               行 {cursorPos.line}, 列 {cursorPos.col}
@@ -953,6 +1078,77 @@ export const ScriptEditor: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* VS Code-style Tab Context Menu */}
+      {tabContextMenu && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            left: Math.min(tabContextMenu.x, window.innerWidth - 190),
+            top: Math.min(tabContextMenu.y, window.innerHeight - 200),
+          }}
+          className="fixed z-[110] w-44 rounded-lg border border-stone-700 bg-stone-900/98 py-1 text-[11px] text-stone-200 shadow-2xl backdrop-blur"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              handleCloseTab(tabContextMenu.pane, tabContextMenu.tabKey);
+              setTabContextMenu(null);
+            }}
+            className="flex w-full items-center px-3 py-1 text-left hover:bg-stone-800"
+          >
+            关闭当前标签
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              handleCloseOtherTabs(tabContextMenu.pane, tabContextMenu.tabKey);
+              setTabContextMenu(null);
+            }}
+            className="flex w-full items-center px-3 py-1 text-left hover:bg-stone-800"
+          >
+            关闭其他标签
+          </button>
+          {workspace.secondaryTabs.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                handleCloseAllTabs(tabContextMenu.pane);
+                setTabContextMenu(null);
+              }}
+              className="flex w-full items-center px-3 py-1 text-left hover:bg-stone-800"
+            >
+              关闭当前分栏全部
+            </button>
+          )}
+          <div className="my-1 border-t border-stone-800" />
+          <button
+            type="button"
+            onClick={() => {
+              handleCloseAllTabs();
+              setTabContextMenu(null);
+            }}
+            className="flex w-full items-center px-3 py-1 text-left text-rose-300 hover:bg-rose-950/60"
+          >
+            全部关闭（所有文件）
+          </button>
+          {tabContextMenu.pane === 'primary' && (
+            <>
+              <div className="my-1 border-t border-stone-800" />
+              <button
+                type="button"
+                onClick={() => {
+                  setWorkspace((prev) => openScriptSplitRight(prev, tabContextMenu.tabKey));
+                  setTabContextMenu(null);
+                }}
+                className="flex w-full items-center px-3 py-1 text-left hover:bg-stone-800"
+              >
+                向右分屏打开
+              </button>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 };

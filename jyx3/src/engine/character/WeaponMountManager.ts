@@ -8,7 +8,7 @@ import {
   type Jyx2WeaponMountSpec,
 } from '../../core/battle/jyx2WeaponTypes';
 import type { SkillCategory } from '../../core/schema/modSchema';
-import { loadCachedTexture } from '../core/AssetCache';
+import { loadCachedTexture, markSharedModelSubtree } from '../core/AssetCache';
 import { applyNativeWuxiaMaterials } from '../pipeline/NativeMaterialSystem';
 import { withBasePath } from '../../platform/basePath';
 
@@ -128,6 +128,7 @@ async function loadWeaponTemplate(def: Jyx2WeaponMeshDef): Promise<THREE.Group> 
             }
           }
         });
+        markSharedModelSubtree(group);
         return group;
       })
       .catch((err) => {

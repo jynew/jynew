@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getBrushTile } from './PaintedSurfaces';
 
 export interface NativeWaterOptions {
   name?: string;
@@ -11,24 +12,25 @@ export interface NativeWaterOptions {
 }
 
 /**
- * 1:1 StylizedWater/Desktop + BigMap Ocean shader:
- * - Authentic deep cobalt BigMap sea (#092094 -> #1a54d6) or jade mountain streams
- * - Dual-octave scrolling normal perturbation (HasWaterNormal = 1)
- * - Fresnel sky reflection, sun specular glint, shoreline/wave crest foam, & smooth horizon fog blend
+ * Ink-blue depths, jade shoals and fine wind streaks anchored in world space.
  */
 export function createNativeWaterMaterial(opts: NativeWaterOptions = {}): THREE.ShaderMaterial {
   const deepCol =
     opts.deepColor instanceof THREE.Color
       ? opts.deepColor.clone()
-      : new THREE.Color(opts.deepColor || (opts.isWorldMap ? '#092094' : '#145562'));
+      : new THREE.Color(opts.deepColor || (opts.isWorldMap ? '#125069' : '#154d56'));
   if (opts.isWorldMap) {
-    // Anchor BigMap ocean to the exact vibrant cobalt blue seen in 1000_daditu_unity.png
-    deepCol.lerp(new THREE.Color('#0a249c'), 0.45);
+    deepCol.lerp(new THREE.Color('#104969'), 0.97);
   }
   const shallowCol =
     opts.shallowColor instanceof THREE.Color
       ? opts.shallowColor.clone()
-      : new THREE.Color(opts.shallowColor || (opts.isWorldMap ? '#1e58d8' : '#3ea4ad'));
+      : new THREE.Color(opts.shallowColor || (opts.isWorldMap ? '#68cbba' : '#72bdae'));
+  if (opts.isWorldMap) shallowCol.lerp(new THREE.Color('#69c8b3'), 0.95);
+  else {
+    deepCol.lerp(new THREE.Color('#104862'), 0.68);
+    shallowCol.lerp(new THREE.Color('#5ec8b0'), 0.68);
+  }
   const skyCol =
     opts.skyColor instanceof THREE.Color
       ? opts.skyColor.clone()
@@ -54,11 +56,16 @@ export function createNativeWaterMaterial(opts: NativeWaterOptions = {}): THREE.
       uShallowColor: { value: shallowCol },
       uSkyColor: { value: skyCol },
       uFogColor: { value: new THREE.Color('#8bc1eb') },
-      uFogNear: { value: opts.isWorldMap ? 165 : 10000 },
-      uFogFar: { value: opts.isWorldMap ? 480 : 20000 },
+      uFogNear: { value: opts.isWorldMap ? 165 : 44 },
+      uFogFar: { value: opts.isWorldMap ? 480 : 165 },
       uOpacity: { value: opts.opacity ?? (opts.isWorldMap ? 0.97 : 0.86) },
       uWaveScale: { value: opts.isWorldMap ? 0.16 : 0.46 },
       uMap: { value: opts.map ?? null },
+      uBrush: { value: getBrushTile() },
+      uShore: { value: null },
+      uHasShore: { value: 0 },
+      uShoreRunout: { value: 0 },
+      uShoreUv: { value: new THREE.Vector4() },
       uHasMap: { value: opts.map ? 1.0 : 0.0 },
     },
     vertexShader: /* glsl */ `
@@ -86,7 +93,9 @@ export function createNativeWaterMaterial(opts: NativeWaterOptions = {}): THREE.
       uniform float uFogFar;
       uniform float uOpacity;
       uniform float uWaveScale;
-      uniform sampler2D uMap;
+      uniform sampler2D uMap, uShore, uBrush;
+      uniform vec4 uShoreUv;
+      uniform float uHasShore, uShoreRunout;
       uniform float uHasMap;
 
       varying vec3 vWorldPos;
@@ -112,17 +121,36 @@ export function createNativeWaterMaterial(opts: NativeWaterOptions = {}): THREE.
         vec3 V = normalize(cameraPosition - vWorldPos);
 
         float fresnel = pow(max(0.0001, 1.0 - max(0.0, dot(N, V))), 3.6);
-        vec3 col = mix(uDeepColor, uShallowColor, clamp(0.14 + wave * 0.44, 0.0, 0.68));
-        col = mix(col, uSkyColor * 0.82, clamp(fresnel * 0.28, 0.0, 0.3));
+        vec2 uv = vWorldPos.xz * uShoreUv.xy + uShoreUv.zw;
+        vec3 paint = texture2D(uBrush, p * vec2(0.33, 0.82) + vec2(0.01, -0.017) * uTime).rgb;
+        float bank = 0.;
+        if (uHasShore > 0.5) {
+          vec2 edge = clamp(uv, 0., 1.);
+          bank = texture2D(uShore, edge).r;
+          if (uShoreRunout > 0.) {
+            vec2 delta = abs((uv - edge) / uShoreUv.xy);
+            float d = max(delta.x, delta.y);
+            float waves = sin(vWorldPos.x * 0.34 + vWorldPos.z * 0.18) + sin(vWorldPos.z * 0.61 - vWorldPos.x * 0.25);
+            bank *= 1. - smoothstep(-1.65, 1.1, d * (1. - 0.26 * waves) - uShoreRunout);
+          } else if (any(notEqual(uv, edge))) bank = 0.;
+        }
+        float ripple = (wave - 0.5) * 0.09 + (paint.g - 0.5) * 0.055;
+        float shallows = smoothstep(0.01, 0.63, bank + ripple);
+        float band = smoothstep(0.37, 0.43, wave) + smoothstep(0.66, 0.71, wave);
+        float blend = 0.10 + band * 0.045 + wave * 0.1 + paint.r * 0.09 + shallows * 0.61;
+        vec3 col = mix(uDeepColor, uShallowColor, min(blend, 1.));
+        col = mix(col, uSkyColor * 0.82, fresnel * 0.46);
+        float surf = bank + ripple + 0.027 * cos(uTime * 1.6 + p.x * 2.0);
+        float lip = 1. - smoothstep(0.012, 0.047, abs(surf - 0.44));
+        float echo = 1. - smoothstep(0.004, 0.021, abs(surf - 0.26));
+        col = mix(col, vec3(0.78, 0.98, 0.9), (lip * 0.68 + echo * 0.22) * smoothstep(0.4, 0.72, paint.r));
 
         // Subtle high-threshold sun sparkle
         vec3 H = normalize(uSunDir + V);
-        float spec = pow(max(0.0001, dot(N, H)), 128.0);
-        col += uSunColor * (spec * 0.42);
-
-        // Delicate wave-crest sparkle
-        float foam = smoothstep(0.86, 0.98, wave);
-        col = mix(col, vec3(0.88, 0.95, 1.0), foam * 0.14);
+        float spec = pow(max(0.0001, dot(N, H)), 116.0);
+        float glint = smoothstep(0.62, 0.80, paint.g) * smoothstep(0.55, 0.76, wave);
+        float fleck = smoothstep(0.71, 0.82, paint.b) * smoothstep(0.44, 0.65, wave);
+        col += uSunColor * (spec * (0.06 + paint.g * 0.15) + glint * 0.29 + fleck * 0.48);
 
         // Smooth distance fog into sky horizon
         float fogT = smoothstep(uFogNear, uFogFar, vViewDist);
@@ -134,8 +162,30 @@ export function createNativeWaterMaterial(opts: NativeWaterOptions = {}): THREE.
   });
 }
 
+/** The first water node can be an elevated mountain lake, even on a world map. */
+export function findOceanSurface(root: THREE.Object3D, terrain: THREE.Mesh) {
+  root.updateWorldMatrix(true, true);
+  const land = new THREE.Box3().setFromObject(terrain);
+  const span = land.getSize(new THREE.Vector3());
+  let bestArea = span.x * span.z * 0.5;
+  let result: { material: THREE.ShaderMaterial; bounds: THREE.Box3; level: number } | undefined;
+  root.traverseVisible((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const materials: THREE.Material[] = Array.isArray(obj.material) ? obj.material : [obj.material];
+    const material = materials.find(m => m.userData.jyx2Converted === 'water');
+    if (!(material instanceof THREE.ShaderMaterial)) return;
+    const bounds = new THREE.Box3().setFromObject(obj);
+    const size = bounds.getSize(new THREE.Vector3());
+    const area = size.x * size.z;
+    if (area <= bestArea || size.y > Math.min(size.x, size.z) * 0.1) return;
+    bestArea = area;
+    result = { material, bounds, level: (bounds.min.y + bounds.max.y) * 0.5 };
+  });
+  return result;
+}
+
 /**
- * Builds 4 outer water extension quads around BigMap bounds [-480..0, 0..480]
+ * Builds 4 outer water extension quads around the exported water bounds
  * so the ocean reaches the distant horizon with zero seams.
  */
 export function buildOceanExtensionGroup(

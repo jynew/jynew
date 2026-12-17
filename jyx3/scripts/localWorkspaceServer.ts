@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import os from 'node:os';
@@ -853,6 +854,47 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   res.end(JSON.stringify(payload));
 }
 
+export function openLocalProjectDirInExplorer(
+  rawProjectPath: string,
+  archivedReadOnlyDir?: string
+): { openedDir: string } {
+  const absPath = path.resolve(rawProjectPath);
+  if (!fs.existsSync(absPath)) {
+    throw new Error(`工程目录不存在: ${absPath}`);
+  }
+  const stat = fs.statSync(absPath);
+  const targetDir = stat.isFile() ? path.dirname(absPath) : absPath;
+  if (!fs.existsSync(targetDir) || !fs.statSync(targetDir).isDirectory()) {
+    throw new Error(`目标不是有效目录: ${targetDir}`);
+  }
+  assertSafeProjectTargetDir(targetDir, archivedReadOnlyDir);
+
+  if (process.platform === 'win32') {
+    const child = spawn('explorer.exe', [targetDir], {
+      detached: true,
+      stdio: 'ignore',
+      shell: false,
+    });
+    child.unref();
+  } else if (process.platform === 'darwin') {
+    const child = spawn('open', [targetDir], {
+      detached: true,
+      stdio: 'ignore',
+      shell: false,
+    });
+    child.unref();
+  } else {
+    const child = spawn('xdg-open', [targetDir], {
+      detached: true,
+      stdio: 'ignore',
+      shell: false,
+    });
+    child.unref();
+  }
+
+  return { openedDir: targetDir };
+}
+
 export function createLocalWorkspaceMiddleware(projectRoot: string) {
   const defaultWorkspaceDir = path.resolve(projectRoot, 'local-mods');
   const archivedJyx2Dir = path.resolve(projectRoot, '..', 'jyx2');
@@ -1075,6 +1117,17 @@ export function createLocalWorkspaceMiddleware(projectRoot: string) {
           return;
         }
         const result = writeProjectToDisk(projectPath, files, pruneStale, archivedJyx2Dir);
+        sendJson(res, 200, { ok: true, ...result });
+        return;
+      }
+
+      if (rawUrl === '/__jyx3_fs__/open-in-explorer') {
+        const projectPath = String(body.projectPath ?? '').trim();
+        if (!projectPath) {
+          sendJson(res, 400, { ok: false, error: '缺少 projectPath 参数' });
+          return;
+        }
+        const result = openLocalProjectDirInExplorer(projectPath, archivedJyx2Dir);
         sendJson(res, 200, { ok: true, ...result });
         return;
       }

@@ -1,37 +1,216 @@
-import type { ModPackage } from '../core/schema/modSchema';
+import type { CustomTableDef, ModPackage } from '../core/schema/modSchema';
+
+/**
+ * Abstract user-defined custom data tables showcased in `xiastart-roguelike` (无限肉鸽武侠 DEMO).
+ * Editable in the Editor's unified「数据配置 → 自定义数据结构」spreadsheet view and read dynamically
+ * at runtime via `jyx3.data.table('rogue_relics')` / `jyx3.data.table('rogue_blessings')`.
+ */
+export const ROGUELIKE_CUSTOM_TABLES: CustomTableDef[] = [
+  {
+    id: 'rogue_relics',
+    name: '秘境秘宝图鉴',
+    icon: 'sparkles',
+    description: '无限肉鸽被动秘宝数据表：在表格中调整灵气消耗、效果数值或新增秘宝行后，局内气运阁与自动战棋立即生效。',
+    fields: [
+      { key: 'name', label: '秘宝名称', type: 'string', required: true, defaultValue: '新秘宝' },
+      { key: 'subtitle', label: '定位副标题', type: 'string', defaultValue: '肉鸽构筑秘宝' },
+      { key: 'rarity', label: '品质', type: 'enum', options: ['稀有', '史诗', '传说'], defaultValue: '史诗' },
+      { key: 'cost', label: '灵气消耗', type: 'number', required: true, defaultValue: 60 },
+      { key: 'buffId', label: '战斗Buff名', type: 'string', required: true, defaultValue: '秘宝' },
+      {
+        key: 'effectType',
+        label: '效果类型',
+        type: 'enum',
+        options: ['crit', 'lifesteal', 'reflect', 'move', 'regen', 'extra_turn', 'attack_pct'],
+        defaultValue: 'attack_pct',
+      },
+      { key: 'effectValue', label: '主数值', type: 'number', defaultValue: 20, description: '暴击%/吸血%/反伤%/移速格/回血%/再动/增伤%' },
+      { key: 'secondaryValue', label: '副数值', type: 'number', defaultValue: 0, description: '暴击倍率或回合回内%' },
+      { key: 'tags', label: '词条标签', type: 'stringList', defaultValue: ['构筑'] },
+      { key: 'description', label: '效果说明', type: 'string', defaultValue: '' },
+    ],
+    rows: [
+      {
+        id: 'jianxin',
+        name: '剑心通明',
+        subtitle: '暴击流核心秘宝',
+        rarity: '传说',
+        cost: 60,
+        buffId: '剑心',
+        effectType: 'crit',
+        effectValue: 22,
+        secondaryValue: 1.65,
+        tags: ['暴击+22%', '会心倍伤'],
+        description: '全队暴击率额外提升 <color=#FF7875>+22%</color>，触发暴击时伤害提升至 <color=#FFDB00>1.65倍</color>。',
+      },
+      {
+        id: 'xixue',
+        name: '嗜血战意',
+        subtitle: '续航反打秘宝',
+        rarity: '史诗',
+        cost: 70,
+        buffId: '嗜血',
+        effectType: 'lifesteal',
+        effectValue: 22,
+        secondaryValue: 0,
+        tags: ['吸血22%', '高额回复'],
+        description: '每次招式命中敌人时，将造成伤害的 <color=#4ADE80>22%</color> 转化为自身生命回复。',
+      },
+      {
+        id: 'jinzhong',
+        name: '金钟反震',
+        subtitle: '护体反伤秘宝',
+        rarity: '史诗',
+        cost: 65,
+        buffId: '金钟',
+        effectType: 'reflect',
+        effectValue: 25,
+        secondaryValue: 0,
+        tags: ['反伤25%', '前排克星'],
+        description: '受到敌方招式攻击时，将 <color=#FB923C>25%</color> 的伤害以真气震荡反弹给攻击者。',
+      },
+      {
+        id: 'shenxing',
+        name: '神行无影',
+        subtitle: '轻功机动秘宝',
+        rarity: '稀有',
+        cost: 55,
+        buffId: '神行',
+        effectType: 'move',
+        effectValue: 2,
+        secondaryValue: 0,
+        tags: ['移动+2', '先手走位'],
+        description: '全队战棋移动距离永久 <color=#38BDF8>+2 格</color>，更容易抢占有利地形与集火位。',
+      },
+      {
+        id: 'bumie',
+        name: '不灭剑体',
+        subtitle: '回合回气秘宝',
+        rarity: '史诗',
+        cost: 80,
+        buffId: '不灭',
+        effectType: 'regen',
+        effectValue: 8,
+        secondaryValue: 6,
+        tags: ['回合回血8%', '回合回内6%'],
+        description: '我方每次行动结束时，自动调息回复 <color=#4ADE80>8% 生命</color> 与 <color=#60A5FA>6% 内力</color>。',
+      },
+      {
+        id: 'guhong',
+        name: '孤鸿连斩',
+        subtitle: '击杀再动秘宝',
+        rarity: '传说',
+        cost: 95,
+        buffId: '孤鸿',
+        effectType: 'extra_turn',
+        effectValue: 1,
+        secondaryValue: 0,
+        tags: ['击杀再动', '不乱行动序'],
+        description: '在战棋中击倒任意敌人后，本回合结束自动获得一次 <color=#E879F9>强制额外回合</color>（不打乱其他角色行动序）。',
+      },
+    ],
+  },
+  {
+    id: 'rogue_blessings',
+    name: '气运祈福配置',
+    icon: 'flame',
+    description: '气运阁成长祈福参数表：直接调整首级灵气消耗、递增量、上限与属性加成数值。',
+    fields: [
+      { key: 'name', label: '祈福名称', type: 'string', required: true, defaultValue: '新祈福' },
+      { key: 'subtitle', label: '副标题', type: 'string', defaultValue: '' },
+      { key: 'baseCost', label: '首级消耗', type: 'number', required: true, defaultValue: 40 },
+      { key: 'stepCost', label: '每级递增', type: 'number', required: true, defaultValue: 25 },
+      { key: 'maxLevel', label: '等级上限', type: 'number', required: true, defaultValue: 5 },
+      { key: 'bonusValue', label: '主加成值', type: 'number', defaultValue: 10 },
+      { key: 'secondaryBonus', label: '副加成值', type: 'number', defaultValue: 0 },
+      { key: 'description', label: '说明', type: 'string', defaultValue: '' },
+    ],
+    rows: [
+      {
+        id: 'crit',
+        name: '剑意祈福',
+        subtitle: '永久提升本局暴击率',
+        baseCost: 40,
+        stepCost: 25,
+        maxLevel: 5,
+        bonusValue: 8,
+        secondaryBonus: 0,
+        description: '每级提升全队 <color=#FF7875>+8%</color> 暴击率（最高 5 级，共 +40%）。',
+      },
+      {
+        id: 'vitality',
+        name: '气海祈福',
+        subtitle: '立即提升全队生命与内力上限',
+        baseCost: 45,
+        stepCost: 30,
+        maxLevel: 5,
+        bonusValue: 150,
+        secondaryBonus: 120,
+        description: '每级立即为当前全队成员增加 <color=#4ADE80>+150 生命上限</color> 与 <color=#60A5FA>+120 内力上限</color> 并回满。',
+      },
+      {
+        id: 'might',
+        name: '战意祈福',
+        subtitle: '立即强化全队攻击与防御',
+        baseCost: 50,
+        stepCost: 30,
+        maxLevel: 5,
+        bonusValue: 12,
+        secondaryBonus: 10,
+        description: '每级立即为当前全队成员增加 <color=#FB923C>+12 攻击</color> 与 <color=#38BDF8>+10 防御</color>。',
+      },
+    ],
+  },
+];
 
 /**
  * Flagship TypeScript MOD Showcase for `xiastart-roguelike` (无限肉鸽武侠 DEMO).
- * Concise, idiomatic TypeScript with 100% gameplay & UI parity:
+ * Concise, idiomatic TypeScript with 100% gameplay & UI parity + live Custom Data Tables:
+ * - `data/custom-tables.json`       — User-editable `rogue_relics` & `rogue_blessings` tables
  * - `scripts/index.ts`              — MOD entry point
- * - `scripts/shared/rogueData.ts`   — Relics, blessings, save-scoped & cross-save state
+ * - `scripts/shared/rogueData.ts`   — Reads custom tables via `jyx3.data.table(...)` + save/storage state
  * - `scripts/apis/fortune.ts`       — 5 custom APIs + `/fortune` console command
- * - `scripts/rules/rogueRules.ts`   — RPG & tactical battle hooks
+ * - `scripts/rules/rogueRules.ts`   — RPG & tactical battle hooks driven by custom table values
  * - `scripts/ui/fortunePavilion.ts` — 3-tab「无名谷 · 秘境气运阁」panel & HUD hooks
  * - `scripts/events/init.ts`        — Opening intro
  * - `scripts/events/wumingshangu.ts`— 无名山谷 Nanxian / Beichou endless loop
  */
 
 export const ROGUELIKE_TS_SCRIPTS: Record<string, string> = {
-  'shared/rogueData': `import { jyx3 } from 'jyx3';
+  'shared/rogueData': `import { jyx3, type CustomTableRow } from 'jyx3';
+
+export type RelicEffectType =
+  | 'crit'
+  | 'lifesteal'
+  | 'reflect'
+  | 'move'
+  | 'regen'
+  | 'extra_turn'
+  | 'attack_pct';
 
 export interface RelicDef {
   id: string;
   name: string;
   subtitle: string;
+  rarity: string;
   cost: number;
   buffId: string;
+  effectType: RelicEffectType;
+  effectValue: number;
+  secondaryValue: number;
   tags: string[];
   description: string;
 }
 
 export interface BlessingDef {
-  id: 'crit' | 'vitality' | 'might';
+  id: string;
   name: string;
   subtitle: string;
   baseCost: number;
   stepCost: number;
   maxLevel: number;
+  bonusValue: number;
+  secondaryBonus: number;
   description: string;
 }
 
@@ -55,34 +234,86 @@ export interface RogueRecords {
 export const MAX_EQUIPPED_RELICS = 3;
 export const STARTER_LINGQI = 120;
 
-export const RELICS: RelicDef[] = [
-  { id: 'jianxin', name: '剑心通明', subtitle: '暴击流核心秘宝', cost: 60, buffId: '剑心', tags: ['暴击+22%', '会心倍伤'],
+const DEFAULT_RELICS: RelicDef[] = [
+  { id: 'jianxin', name: '剑心通明', subtitle: '暴击流核心秘宝', rarity: '传说', cost: 60, buffId: '剑心', effectType: 'crit', effectValue: 22, secondaryValue: 1.65, tags: ['暴击+22%', '会心倍伤'],
     description: '全队暴击率额外提升 <color=#FF7875>+22%</color>，触发暴击时伤害提升至 <color=#FFDB00>1.65倍</color>。' },
-  { id: 'xixue', name: '嗜血战意', subtitle: '续航反打秘宝', cost: 70, buffId: '嗜血', tags: ['吸血22%', '高额回复'],
+  { id: 'xixue', name: '嗜血战意', subtitle: '续航反打秘宝', rarity: '史诗', cost: 70, buffId: '嗜血', effectType: 'lifesteal', effectValue: 22, secondaryValue: 0, tags: ['吸血22%', '高额回复'],
     description: '每次招式命中敌人时，将造成伤害的 <color=#4ADE80>22%</color> 转化为自身生命回复。' },
-  { id: 'jinzhong', name: '金钟反震', subtitle: '护体反伤秘宝', cost: 65, buffId: '金钟', tags: ['反伤25%', '前排克星'],
+  { id: 'jinzhong', name: '金钟反震', subtitle: '护体反伤秘宝', rarity: '史诗', cost: 65, buffId: '金钟', effectType: 'reflect', effectValue: 25, secondaryValue: 0, tags: ['反伤25%', '前排克星'],
     description: '受到敌方招式攻击时，将 <color=#FB923C>25%</color> 的伤害以真气震荡反弹给攻击者。' },
-  { id: 'shenxing', name: '神行无影', subtitle: '轻功机动秘宝', cost: 55, buffId: '神行', tags: ['移动+2', '先手走位'],
+  { id: 'shenxing', name: '神行无影', subtitle: '轻功机动秘宝', rarity: '稀有', cost: 55, buffId: '神行', effectType: 'move', effectValue: 2, secondaryValue: 0, tags: ['移动+2', '先手走位'],
     description: '全队战棋移动距离永久 <color=#38BDF8>+2 格</color>，更容易抢占有利地形与集火位。' },
-  { id: 'bumie', name: '不灭剑体', subtitle: '回合回气秘宝', cost: 80, buffId: '不灭', tags: ['回合回血8%', '回合回内6%'],
+  { id: 'bumie', name: '不灭剑体', subtitle: '回合回气秘宝', rarity: '史诗', cost: 80, buffId: '不灭', effectType: 'regen', effectValue: 8, secondaryValue: 6, tags: ['回合回血8%', '回合回内6%'],
     description: '我方每次行动结束时，自动调息回复 <color=#4ADE80>8% 生命</color> 与 <color=#60A5FA>6% 内力</color>。' },
-  { id: 'guhong', name: '孤鸿连斩', subtitle: '击杀再动秘宝', cost: 95, buffId: '孤鸿', tags: ['击杀再动', '不乱行动序'],
+  { id: 'guhong', name: '孤鸿连斩', subtitle: '击杀再动秘宝', rarity: '传说', cost: 95, buffId: '孤鸿', effectType: 'extra_turn', effectValue: 1, secondaryValue: 0, tags: ['击杀再动', '不乱行动序'],
     description: '在战棋中击倒任意敌人后，本回合结束自动获得一次 <color=#E879F9>强制额外回合</color>（不打乱其他角色行动序）。' },
 ];
 
-export const BLESSINGS: BlessingDef[] = [
-  { id: 'crit', name: '剑意祈福', subtitle: '永久提升本局暴击率', baseCost: 40, stepCost: 25, maxLevel: 5,
+const DEFAULT_BLESSINGS: BlessingDef[] = [
+  { id: 'crit', name: '剑意祈福', subtitle: '永久提升本局暴击率', baseCost: 40, stepCost: 25, maxLevel: 5, bonusValue: 8, secondaryBonus: 0,
     description: '每级提升全队 <color=#FF7875>+8%</color> 暴击率（最高 5 级，共 +40%）。' },
-  { id: 'vitality', name: '气海祈福', subtitle: '立即提升全队生命与内力上限', baseCost: 45, stepCost: 30, maxLevel: 5,
+  { id: 'vitality', name: '气海祈福', subtitle: '立即提升全队生命与内力上限', baseCost: 45, stepCost: 30, maxLevel: 5, bonusValue: 150, secondaryBonus: 120,
     description: '每级立即为当前全队成员增加 <color=#4ADE80>+150 生命上限</color> 与 <color=#60A5FA>+120 内力上限</color> 并回满。' },
-  { id: 'might', name: '战意祈福', subtitle: '立即强化全队攻击与防御', baseCost: 50, stepCost: 30, maxLevel: 5,
+  { id: 'might', name: '战意祈福', subtitle: '立即强化全队攻击与防御', baseCost: 50, stepCost: 30, maxLevel: 5, bonusValue: 12, secondaryBonus: 10,
     description: '每级立即为当前全队成员增加 <color=#FB923C>+12 攻击</color> 与 <color=#38BDF8>+10 防御</color>。' },
 ];
 
+function normalizeRelicRow(row: CustomTableRow): RelicDef {
+  const tags = Array.isArray(row.tags)
+    ? row.tags.map(String)
+    : typeof row.tags === 'string'
+      ? row.tags.split(/[,，]+/).map((s) => s.trim()).filter(Boolean)
+      : [];
+  const effectType = String(row.effectType ?? 'attack_pct') as RelicEffectType;
+  return {
+    id: String(row.id),
+    name: String(row.name ?? row.id),
+    subtitle: String(row.subtitle ?? ''),
+    rarity: String(row.rarity ?? '史诗'),
+    cost: Math.max(0, Number(row.cost ?? 60) || 0),
+    buffId: String(row.buffId ?? row.name ?? row.id),
+    effectType,
+    effectValue: Number(row.effectValue ?? 0) || 0,
+    secondaryValue: Number(row.secondaryValue ?? 0) || 0,
+    tags,
+    description: String(row.description ?? ''),
+  };
+}
+
+function normalizeBlessingRow(row: CustomTableRow): BlessingDef {
+  return {
+    id: String(row.id),
+    name: String(row.name ?? row.id),
+    subtitle: String(row.subtitle ?? ''),
+    baseCost: Math.max(0, Number(row.baseCost ?? 40) || 0),
+    stepCost: Math.max(0, Number(row.stepCost ?? 25) || 0),
+    maxLevel: Math.max(1, Number(row.maxLevel ?? 5) || 1),
+    bonusValue: Number(row.bonusValue ?? 0) || 0,
+    secondaryBonus: Number(row.secondaryBonus ?? 0) || 0,
+    description: String(row.description ?? ''),
+  };
+}
+
+/** 动态读取玩家在「数据配置 → 自定义数据结构 → rogue_relics」中编辑的秘宝表。 */
+export function getRelics(): RelicDef[] {
+  const customRows = jyx3.data.table('rogue_relics').all();
+  return customRows.length > 0 ? customRows.map(normalizeRelicRow) : DEFAULT_RELICS;
+}
+
+/** 动态读取玩家在「数据配置 → 自定义数据结构 → rogue_blessings」中编辑的祈福表。 */
+export function getBlessings(): BlessingDef[] {
+  const customRows = jyx3.data.table('rogue_blessings').all();
+  return customRows.length > 0 ? customRows.map(normalizeBlessingRow) : DEFAULT_BLESSINGS;
+}
+
 export const getBlessingCost = (def: BlessingDef, curLv: number) => def.baseCost + curLv * def.stepCost;
 export const hasRelic = (st: RogueBuildState, id: string) => st.equippedRelics.includes(id);
-export const getEquippedRelics = (st: RogueBuildState) =>
-  st.equippedRelics.map((id) => RELICS.find((r) => r.id === id)).filter((r): r is RelicDef => Boolean(r));
+export const getEquippedRelics = (st: RogueBuildState): RelicDef[] => {
+  const relics = getRelics();
+  return st.equippedRelics
+    .map((id) => relics.find((r) => r.id === id))
+    .filter((r): r is RelicDef => Boolean(r));
+};
 
 export function getBuildState(): RogueBuildState {
   const raw = jyx3.state.getModData<Partial<RogueBuildState>>('rogue_build');
@@ -123,27 +354,70 @@ export function updateRecords(mutate: (rec: RogueRecords) => void): RogueRecords
 }
 
 export function getBuildSummary(st: RogueBuildState) {
+  const blessings = getBlessings();
+  const equipped = getEquippedRelics(st);
+  const critBlessing = blessings.find((b) => b.id === 'crit');
   const critLv = st.blessings.crit ?? 0;
+  const critPerLv = critBlessing ? critBlessing.bonusValue : 8;
+
+  let relicCritPct = 0;
+  let critMult = 1.45;
+  let lifestealPct = 0;
+  let reflectPct = 0;
+  let moveBonus = 0;
+  let regenHpPct = 0;
+  let regenMpPct = 0;
+  let attackBonusPct = 0;
+  let hasExtraTurn = false;
+
+  for (const r of equipped) {
+    if (r.effectType === 'crit') {
+      relicCritPct += r.effectValue;
+      if (r.secondaryValue > critMult) critMult = r.secondaryValue;
+    } else if (r.effectType === 'lifesteal') {
+      lifestealPct += r.effectValue;
+    } else if (r.effectType === 'reflect') {
+      reflectPct += r.effectValue;
+    } else if (r.effectType === 'move') {
+      moveBonus += Math.round(r.effectValue);
+    } else if (r.effectType === 'regen') {
+      regenHpPct += r.effectValue;
+      regenMpPct += r.secondaryValue;
+    } else if (r.effectType === 'attack_pct') {
+      attackBonusPct += r.effectValue;
+    } else if (r.effectType === 'extra_turn' && r.effectValue > 0) {
+      hasExtraTurn = true;
+    }
+  }
+
+  const totalBlessLv = blessings.reduce((sum, b) => sum + (st.blessings[b.id] ?? 0), 0);
+  const maxBlessLv = blessings.reduce((sum, b) => sum + b.maxLevel, 0);
+
   return {
-    critPct: Math.min(95, 10 + critLv * 8 + (hasRelic(st, 'jianxin') ? 22 : 0)),
-    critMult: hasRelic(st, 'jianxin') ? 1.65 : 1.45,
-    lifestealPct: hasRelic(st, 'xixue') ? 22 : 0,
-    reflectPct: hasRelic(st, 'jinzhong') ? 25 : 0,
-    moveBonus: hasRelic(st, 'shenxing') ? 2 : 0,
-    equippedCount: st.equippedRelics.length,
-    totalBlessLv: critLv + (st.blessings.vitality ?? 0) + (st.blessings.might ?? 0),
+    critPct: Math.min(95, 10 + critLv * critPerLv + relicCritPct),
+    critMult,
+    lifestealPct,
+    reflectPct,
+    moveBonus,
+    regenHpPct,
+    regenMpPct,
+    attackBonusPct,
+    hasExtraTurn,
+    equippedCount: equipped.length,
+    totalBlessLv,
+    maxBlessLv: Math.max(1, maxBlessLv),
   };
 }
 `,
 
   'apis/fortune': `import type { Jyx3Sdk } from 'jyx3';
 import {
-  BLESSINGS,
   getBlessingCost,
+  getBlessings,
   getBuildState,
   getRecords,
+  getRelics,
   MAX_EQUIPPED_RELICS,
-  RELICS,
   updateBuild,
 } from '../shared/rogueData';
 
@@ -167,7 +441,7 @@ export function registerFortuneApis(sdk: Jyx3Sdk) {
   const prayRoguelikeBlessing = (kind: string) => {
     const party = sdk.state.getParty();
     if (party.length === 0) return sdk.state.toast('请先进入游戏后再进行气运祈福', 'warn'), false;
-    const def = BLESSINGS.find((b) => b.id === kind);
+    const def = getBlessings().find((b) => b.id === kind);
     if (!def) return sdk.state.toast(\`未知祈福类型：\${kind}\`, 'warn'), false;
 
     const st = getBuildState();
@@ -182,16 +456,20 @@ export function registerFortuneApis(sdk: Jyx3Sdk) {
     });
 
     if (def.id === 'vitality') {
+      const hpAdd = def.bonusValue || 150;
+      const mpAdd = def.secondaryBonus || 120;
       for (const m of party) {
-        const maxHp = Math.min(9999, (m.maxHp || 100) + 150);
-        const maxMp = Math.min(9999, (m.maxMp || 100) + 120);
+        const maxHp = Math.min(9999, (m.maxHp || 100) + hpAdd);
+        const maxMp = Math.min(9999, (m.maxMp || 100) + mpAdd);
         sdk.state.updateRole(m.characterId, { maxHp, hp: maxHp, maxMp, mp: maxMp });
       }
     } else if (def.id === 'might') {
+      const atkAdd = def.bonusValue || 12;
+      const defAdd = def.secondaryBonus || 10;
       for (const m of party) {
         sdk.state.updateRole(m.characterId, {
-          attack: Math.min(9999, (m.attack || 30) + 12),
-          defence: Math.min(9999, (m.defence || 20) + 10),
+          attack: Math.min(9999, (m.attack || 30) + atkAdd),
+          defence: Math.min(9999, (m.defence || 20) + defAdd),
         });
       }
     }
@@ -204,7 +482,7 @@ export function registerFortuneApis(sdk: Jyx3Sdk) {
 
   const toggleRoguelikeRelic = (relicId: string) => {
     if (sdk.state.getParty().length === 0) return sdk.state.toast('请先进入游戏后再配置秘宝', 'warn'), false;
-    const relic = RELICS.find((r) => r.id === relicId);
+    const relic = getRelics().find((r) => r.id === relicId);
     if (!relic) return sdk.state.toast(\`未知秘宝：\${relicId}\`, 'warn'), false;
 
     const st = getBuildState();
@@ -275,16 +553,17 @@ import {
   getBuildState,
   getBuildSummary,
   getEquippedRelics,
-  hasRelic,
   updateBuild,
   updateRecords,
 } from '../shared/rogueData';
 
 export function registerRogueRules(sdk: Jyx3Sdk) {
-  // 1. 神行无影：我方移动力 +2
+  // 1. 轻功机动类秘宝（由自定义表 rogue_relics 的 effectType='move' 动态驱动）
   sdk.hook('rpg.getMovePoints', (ctx, next) => {
     const base = next(ctx);
-    return ctx.unit?.team === 'player' && hasRelic(getBuildState(), 'shenxing') ? base + 2 : base;
+    if (ctx.unit?.team !== 'player') return base;
+    const bonus = getBuildSummary(getBuildState()).moveBonus;
+    return base + bonus;
   }, { id: 'rogue_move_bonus', priority: 10 });
 
   // 2. 突破经典 999 属性上限，支持肉鸽高层成长至 9999
@@ -317,13 +596,16 @@ export function registerRogueRules(sdk: Jyx3Sdk) {
     return next(ctx);
   }, { id: 'rogue_battle_init', priority: 10 });
 
-  // 4. 伤害核心：暴击 + 剑心通明 + 嗜血战意 + 金钟反震
+  // 4. 伤害核心：增伤 + 暴击 + 吸血 + 反伤（全由自定义表 rogue_relics 实时驱动）
   sdk.hook('battle.calcSkillDamage', (ctx, next) => {
     const res = next(ctx);
     if (!res || res.dodged || res.immune || (res.damage || 0) <= 0) return res;
     const summary = getBuildSummary(getBuildState());
 
     if (ctx.caster?.team === 'player') {
+      if (summary.attackBonusPct > 0) {
+        res.damage = Math.max(1, Math.floor((res.damage * (100 + summary.attackBonusPct)) / 100));
+      }
       if (Math.floor(Math.random() * 100) + 1 <= summary.critPct) {
         res.damage = Math.max(1, Math.floor(res.damage * summary.critMult));
         res.popupText = \`会心 -\${res.damage}\`;
@@ -340,33 +622,35 @@ export function registerRogueRules(sdk: Jyx3Sdk) {
     return res;
   }, { id: 'rogue_battle_damage', priority: 10 });
 
-  // 5. 击杀敌方：灵气 +15，装备「孤鸿连斩」时标记强制再动
+  // 5. 击杀敌方：灵气 +15，装备「extra_turn」类型秘宝时标记强制再动
   sdk.hook('battle.onUnitDeath', (ctx, next) => {
     if (ctx.unit?.team === 'enemy') {
       const st = updateBuild((s) => { s.lingqi += 15; });
       updateRecords((r) => { r.totalKills += 1; });
       if (ctx.killer?.team === 'player') {
         sdk.battle.addPopup(ctx.unit.col, ctx.unit.row, '灵气 +15', 'info');
-        if (hasRelic(st, 'guhong')) sdk.battle.setTag(ctx.killer.unitId, 'guhong_extra_turn', true);
+        if (getBuildSummary(st).hasExtraTurn) {
+          sdk.battle.setTag(ctx.killer.unitId, 'guhong_extra_turn', true);
+        }
       }
     }
     return next(ctx);
   }, { id: 'rogue_on_kill', priority: 10 });
 
-  // 6. 回合结束：「不灭剑体」回血回内 + 「孤鸿连斩」触发额外回合
+  // 6. 回合结束：「regen」类秘宝回血回内 + 「extra_turn」类秘宝触发额外回合
   sdk.hook('battle.onTurnEnd', (ctx, next) => {
     const res = next(ctx);
     if (!ctx.unit || ctx.unit.team !== 'player' || !ctx.unit.alive) return res;
-    const st = getBuildState();
+    const summary = getBuildSummary(getBuildState());
 
-    if (hasRelic(st, 'bumie')) {
+    if (summary.regenHpPct > 0 || summary.regenMpPct > 0) {
       const target = (res.state?.units ?? ctx.state.units).find((u) => u.unitId === ctx.unit.unitId && u.alive);
       if (target) {
-        const hpGain = Math.max(1, Math.floor(target.role.maxHp * 0.08));
-        const mpGain = Math.max(1, Math.floor(target.role.maxMp * 0.06));
+        const hpGain = summary.regenHpPct > 0 ? Math.max(1, Math.floor((target.role.maxHp * summary.regenHpPct) / 100)) : 0;
+        const mpGain = summary.regenMpPct > 0 ? Math.max(1, Math.floor((target.role.maxMp * summary.regenMpPct) / 100)) : 0;
         target.role.hp = Math.min(target.role.maxHp, target.role.hp + hpGain);
         target.role.mp = Math.min(target.role.maxMp, target.role.mp + mpGain);
-        sdk.battle.addPopup(target.col, target.row, \`不灭 +\${hpGain}\`, 'heal');
+        if (hpGain > 0) sdk.battle.addPopup(target.col, target.row, \`不灭 +\${hpGain}\`, 'heal');
       }
     }
     if (sdk.battle.getTag(ctx.unit.unitId, 'guhong_extra_turn')) {
@@ -402,15 +686,15 @@ export function registerRogueRules(sdk: Jyx3Sdk) {
 
   'ui/fortunePavilion': `import type { CustomPanelCardItem, Jyx3Sdk } from 'jyx3';
 import {
-  BLESSINGS,
   getBlessingCost,
+  getBlessings,
   getBuildState,
   getBuildSummary,
   getEquippedRelics,
   getRecords,
+  getRelics,
   hasRelic,
   MAX_EQUIPPED_RELICS,
-  RELICS,
 } from '../shared/rogueData';
 
 export function registerFortuneUi(sdk: Jyx3Sdk) {
@@ -422,8 +706,10 @@ export function registerFortuneUi(sdk: Jyx3Sdk) {
     const rec = getRecords();
     const curFloor = sdk.state.getFlagInt('Level') + 1;
     const bonusLingqi = 80 + rec.bestFloor * 15;
+    const blessings = getBlessings();
+    const relics = getRelics();
 
-    const blessingCards: CustomPanelCardItem[] = BLESSINGS.map((def) => {
+    const blessingCards: CustomPanelCardItem[] = blessings.map((def) => {
       const lv = st.blessings[def.id] ?? 0;
       const maxed = lv >= def.maxLevel;
       const cost = getBlessingCost(def, lv);
@@ -447,7 +733,7 @@ export function registerFortuneUi(sdk: Jyx3Sdk) {
       };
     });
 
-    const relicCards: CustomPanelCardItem[] = RELICS.map((r) => {
+    const relicCards: CustomPanelCardItem[] = relics.map((r) => {
       const unlocked = Boolean(st.unlockedRelics[r.id]);
       const equipped = hasRelic(st, r.id);
       const slotsFull = summary.equippedCount >= MAX_EQUIPPED_RELICS;
@@ -461,7 +747,7 @@ export function registerFortuneUi(sdk: Jyx3Sdk) {
       return {
         id: r.id,
         title: r.name,
-        subtitle: r.subtitle,
+        subtitle: \`[\${r.rarity}] \${r.subtitle}\`,
         description: r.description,
         badge: equipped ? '已装备' : unlocked ? '已解锁' : \`\${r.cost} 灵气\`,
         badgeColor: equipped ? '#4ADE80' : undefined,
@@ -476,7 +762,7 @@ export function registerFortuneUi(sdk: Jyx3Sdk) {
     return {
       id: 'roguelike_hub',
       title: '无名谷 · 秘境气运阁',
-      subtitle: 'JYX3 TypeScript 核心扩展与自定义 UI 面板样例（可在编辑器「脚本」中实时编辑与类型校验）',
+      subtitle: '秘宝与祈福数据已接入自定义数据结构（数据配置 → rogue_relics / rogue_blessings），表格修改即时生效',
       size: 'xl',
       activeTabId: inGame ? 'blessings' : 'records',
       headerBadges: [
@@ -490,15 +776,15 @@ export function registerFortuneUi(sdk: Jyx3Sdk) {
           badge: \`Lv.\${summary.totalBlessLv}\`,
           widgets: [
             { kind: 'banner', title: '无名山谷 · 武道气运加护',
-              subtitle: "本面板由 scripts/ui/fortunePavilion.ts 通过 sdk.ui.panel('roguelike_hub') 声明式动态构建，点击按钮调用自定义 TS API 并实时刷新。",
+              subtitle: "本面板由 scripts/ui/fortunePavilion.ts 读取自定义数据表 jyx3.data.table('rogue_blessings') 动态构建，可在编辑器表格中直接调整消耗与成长数值。",
               badge: inGame ? \`第 \${curFloor} 层试炼\` : '标题预览模式', tone: 'gold' },
             { kind: 'stats', columns: 4, items: [
               { label: '秘境灵气', value: String(st.lingqi), sub: '击杀+15 / 过关+50起', color: '#38BDF8' },
               { label: '暴击率', value: \`\${summary.critPct}%\`, sub: \`倍伤 \${summary.critMult}x\`, color: '#FF7875' },
-              { label: '吸血 / 反伤', value: \`\${summary.lifestealPct}% / \${summary.reflectPct}%\`, sub: '由秘宝提供', color: '#4ADE80' },
+              { label: '吸血 / 反伤', value: \`\${summary.lifestealPct}% / \${summary.reflectPct}%\`, sub: '由秘宝表驱动', color: '#4ADE80' },
               { label: '秘宝槽位', value: \`\${summary.equippedCount} / \${MAX_EQUIPPED_RELICS}\`, sub: \`移动+\${summary.moveBonus}\`, color: '#E879F9' },
             ] },
-            { kind: 'progress', label: '本局气运修为进度', value: summary.totalBlessLv, max: 15, hint: \`总祈福等级 \${summary.totalBlessLv} / 15\`, color: '#F59E0B' },
+            { kind: 'progress', label: '本局气运修为进度', value: summary.totalBlessLv, max: summary.maxBlessLv, hint: \`总祈福等级 \${summary.totalBlessLv} / \${summary.maxBlessLv}\`, color: '#F59E0B' },
             { kind: 'divider', label: '气运祈福强化' },
             { kind: 'cards', columns: 3, items: blessingCards },
           ],
@@ -508,8 +794,8 @@ export function registerFortuneUi(sdk: Jyx3Sdk) {
           title: '秘宝构筑',
           badge: \`\${summary.equippedCount}/\${MAX_EQUIPPED_RELICS}\`,
           widgets: [
-            { kind: 'banner', title: \`肉鸽秘宝图鉴（最多同时装备 \${MAX_EQUIPPED_RELICS} 件）\`,
-              subtitle: '解锁并装备秘宝后，进入自动战棋将自动注入对应战斗 Buff，实时改写移动力、暴击、吸血、反伤、回合回血与击杀再动逻辑。',
+            { kind: 'banner', title: \`肉鸽秘宝图鉴（共 \${relics.length} 件 · 最多同时装备 \${MAX_EQUIPPED_RELICS} 件）\`,
+              subtitle: "秘宝条目与数值全部来自自定义数据表 jyx3.data.table('rogue_relics')，在编辑器中修改数值或新增行后立即生效。",
               badge: \`已装备 \${summary.equippedCount}/\${MAX_EQUIPPED_RELICS}\`, tone: 'violet' },
             { kind: 'cards', columns: 3, items: relicCards },
           ],
@@ -599,11 +885,13 @@ export function registerFortuneUi(sdk: Jyx3Sdk) {
   index: `import { defineMod } from 'jyx3';
 import { registerFortuneApis } from './apis/fortune';
 import { registerRogueRules } from './rules/rogueRules';
-import { STARTER_LINGQI, updateBuild, updateRecords } from './shared/rogueData';
+import { getBlessings, getRelics, STARTER_LINGQI, updateBuild, updateRecords } from './shared/rogueData';
 import { registerFortuneUi } from './ui/fortunePavilion';
 
 export default defineMod((sdk) => {
-  sdk.log('[无限肉鸽核心扩展] 已加载：秘境气运阁 & 6 大肉鸽秘宝 (TypeScript)');
+  const relicCount = getRelics().length;
+  const blessingCount = getBlessings().length;
+  sdk.log(\`[无限肉鸽核心扩展] 已加载：秘境气运阁（自定义表 rogue_relics \${relicCount} 件 / rogue_blessings \${blessingCount} 项）\`);
 
   sdk.on('game.onNewGame', () => {
     const st = updateBuild((s) => { s.lingqi = STARTER_LINGQI; });
@@ -793,6 +1081,7 @@ export function applyRoguelikeTsScripts(mod: ModPackage): ModPackage {
     preset: 'classic-wuxia' as const,
     entryScript: 'index',
     scripts: { ...ROGUELIKE_TS_SCRIPTS },
+    customTables: structuredClone(ROGUELIKE_CUSTOM_TABLES),
   } as ModPackage & { luaScripts?: unknown; coreScripts?: unknown };
   delete next.luaScripts;
   delete next.coreScripts;

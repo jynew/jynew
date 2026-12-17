@@ -9,7 +9,7 @@ import type {
 } from '../extensions/coreHookTypes';
 import type { BattleState, BattleUnit } from '../presets/classicWuxia/battleEngine';
 import { createRoleInstance } from '../presets/classicWuxia/roleLogic';
-import type { ModPackage } from '../schema/modSchema';
+import type { CustomTableDef, CustomTableRow, ModPackage } from '../schema/modSchema';
 import {
   createStoryContext,
   defineCustomPanel,
@@ -563,6 +563,55 @@ export class TsModRuntime implements CoreHookInvoker {
         items: makeLazyDataProxy(() => this.adapter.getMod().items),
         scenes: makeLazyDataProxy(() => this.adapter.getMod().scenes),
         battles: makeLazyDataProxy(() => this.adapter.getMod().battles),
+        shops: makeLazyDataProxy(() => this.adapter.getMod().shops),
+        tables: new Proxy(
+          {} as Record<string, Readonly<Record<string, CustomTableRow | undefined>> | undefined>,
+          {
+            get: (_target, prop) => {
+              if (typeof prop !== 'string') return undefined;
+              const exists = (this.adapter.getMod().customTables ?? []).some((t) => t.id === prop);
+              if (!exists) return undefined;
+              return makeLazyDataProxy(
+                () =>
+                  (this.adapter.getMod().customTables ?? []).find((t) => t.id === prop)?.rows ?? []
+              );
+            },
+            ownKeys: () => (this.adapter.getMod().customTables ?? []).map((t) => t.id),
+            getOwnPropertyDescriptor: (_target, prop) => {
+              if (typeof prop !== 'string') return undefined;
+              const exists = (this.adapter.getMod().customTables ?? []).some((t) => t.id === prop);
+              if (!exists) return undefined;
+              return {
+                enumerable: true,
+                configurable: true,
+                value: makeLazyDataProxy(
+                  () =>
+                    (this.adapter.getMod().customTables ?? []).find((t) => t.id === prop)?.rows ?? []
+                ),
+              };
+            },
+          }
+        ),
+        table: <T extends CustomTableRow = CustomTableRow>(tableId: string) => {
+          const id = String(tableId);
+          const findTable = (): CustomTableDef | undefined =>
+            (this.adapter.getMod().customTables ?? []).find((t) => t.id === id);
+          return {
+            get id() { return id; },
+            get name() { return findTable()?.name ?? id; },
+            get exists() { return Boolean(findTable()); },
+            all: () => ((findTable()?.rows ?? []) as unknown as ReadonlyArray<T>),
+            get: (rowId: string) =>
+              (findTable()?.rows ?? []).find((r) => r.id === String(rowId)) as T | undefined,
+            ids: () => (findTable()?.rows ?? []).map((r) => r.id),
+            find: (predicate: (row: T) => boolean) =>
+              ((findTable()?.rows ?? []) as unknown as T[]).find(predicate),
+            filter: (predicate: (row: T) => boolean) =>
+              ((findTable()?.rows ?? []) as unknown as T[]).filter(predicate),
+            schema: () => findTable(),
+          };
+        },
+        listTables: () => (this.adapter.getMod().customTables ?? []).map((t) => t.id),
         listIds: (kind) => (this.adapter.getMod()[kind] ?? []).map((x) => x.id),
       },
       storage: {

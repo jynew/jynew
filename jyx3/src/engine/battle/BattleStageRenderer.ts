@@ -24,7 +24,7 @@ import type {
   Jyx2SceneMeta,
   ScreenLabelItem,
 } from '../core/types';
-import type { SkillCategory, SkillVfxConfig } from '../../core/schema/modSchema';
+import type { SkillCategory, SkillDef, SkillVfxConfig } from '../../core/schema/modSchema';
 import { loadNativeCharacter } from '../character/CharacterAnimator';
 import {
   getCachedJyx2WeaponCatalog,
@@ -34,21 +34,29 @@ import {
 import { resolveEffectiveWeaponCode } from '../../core/battle/jyx2WeaponTypes';
 import {
   applyNativeWuxiaMaterials,
+  applySceneQuality,
   createGhostDepthMaterial,
   createGhostShadowMaterial,
   createMaterialAnimationContext,
 } from '../pipeline/NativeMaterialSystem';
+import { NativeWaterSystem } from '../pipeline/NativeWaterSystem';
+import { GRAPHICS_PROFILES } from '../core/graphicsQuality';
 import { upgradeTerrainMaterial } from '../pipeline/NativeTerrainSystem';
-import { markShadowOnlySubtrees } from '../pipeline/NativeSceneComposer';
-import { createCharacterRig, type CharacterRig } from '../pipeline/WuxiaPrefabs';
+import { finishCaveCutaway } from '../pipeline/CaveCutaway';
+import { addTerrainBorder } from '../pipeline/TerrainBorder';
+import { addLandscapeDetails } from '../pipeline/LandscapeDetails';
+import { collectProtectedNodes, markShadowOnlySubtrees, optimizeStaticSceneBatches } from '../pipeline/NativeSceneComposer';
+import { createCharacterRig, poseFigure, type CharacterRig } from '../pipeline/WuxiaPrefabs';
 import { audioEngine } from '../../assets/audioEngine';
 import type { CameraRig } from '../camera/CameraRig';
+import { advanceBattlePath, BattleMotion } from './BattleMotion';
 import { MartialArtsVfxEngine } from './MartialArtsVfxEngine';
 
 interface PendingHitReaction {
   timer: number;
   flashColor: number;
   playHitAnim: boolean;
+  heading: number;
   isFatal?: boolean;
 }
 
@@ -179,7 +187,7 @@ interface BattleUnitEntry {
   targetPos: THREE.Vector3;
   moveQueue: THREE.Vector3[];
   baseRotY: number;
-  lungeTimer: number;
+  motion: BattleMotion;
   team: 'player' | 'enemy';
   col: number;
   row: number;
@@ -197,7 +205,9 @@ interface BattleUnitEntry {
   deathTimer: number;
   pendingHits: PendingHitReaction[];
   hasPendingGltf: boolean;
-  stanceGroup?: 'blade' | 'unarmed';
+  skillId?: string;
+  sampledAttack?: boolean;
+  pendingAttack?: { timer: number; clip: CharacterClipKey; trail?: number; impact: number; color?: string };
   desiredWeaponCode?: number;
   desiredWeaponCategory?: SkillCategory;
 }
@@ -264,6 +274,8 @@ export class BattleStageRenderer {
   private focusRing: THREE.Mesh | null = null;
   private lastActiveKey: string | null = null;
   private state: BattleState | null = null;
+  private modId = '';
+  private skills = new Map<string, SkillDef>();
   private overlay: BattleGridOverlayState = {
     reachable: [],
     castable: [],
@@ -285,6 +297,8 @@ export class BattleStageRenderer {
   private unitPickHit = new THREE.Vector3();
   private cameraRig: CameraRig;
   private quality: GraphicsQuality = 'extreme';
+  private maxAnisotropy = GRAPHICS_PROFILES.extreme.anisotropy;
+  private readonly water = new NativeWaterSystem();
 
   constructor(cameraRig: CameraRig) {
     this.cameraRig = cameraRig;
@@ -295,14 +309,22 @@ export class BattleStageRenderer {
     this.vfx = new MartialArtsVfxEngine(this.battleGroup);
   }
 
-  public setQuality(q: GraphicsQuality): void {
+  public setQuality(q: GraphicsQuality, aniso = GRAPHICS_PROFILES[q].anisotropy): void {
     this.quality = q;
+    this.vfx.setParticleDensity(GRAPHICS_PROFILES[q].particles);
+    this.maxAnisotropy = aniso;
+    applySceneQuality(this.battleGroup, q, aniso);
+  }
+
+  public setSkillCatalog(modId: string, skills: readonly SkillDef[]): void {
+    this.modId = modId;
+    this.skills = new Map(skills.map(skill => [skill.id, skill]));
   }
 
   public setBattleSpeed(speed: 1 | 2): void {
     this.battleSpeed = speed;
     for (const entry of this.units.values()) {
-      entry.gltf?.setTimeScale(speed === 2 ? 1.75 : 1.0);
+      entry.gltf?.setTimeScale(speed === 2 ? 1 / 0.55 : 1.0);
     }
   }
 
@@ -465,7 +487,10 @@ export class BattleStageRenderer {
         loadSceneGlb(gltfUrl),
         metaUrl ? fetchSceneMeta(metaUrl) : Promise.resolve(null),
       ]);
-      if (this.loadSeq !== seq) return;
+      if (this.loadSeq !== seq) {
+        disposeObjectSubtree(gltf.scene);
+        return;
+      }
 
       this.loadedMeta = meta;
       const bRoot = gltf.scene;
@@ -509,19 +534,12 @@ export class BattleStageRenderer {
 
       markShadowOnlySubtrees(bRoot, nodesByPath, opts.shadowOnlyNodePaths);
 
-      const aniso =
-        this.quality === 'extreme'
-          ? 16
-          : this.quality === 'high'
-            ? 8
-            : this.quality === 'medium'
-              ? 4
-              : 1;
       applyNativeWuxiaMaterials(bRoot, {
         defaultShader: 'static',
+        viewTarget: this.backdropMatAnims.viewTarget,
         terrainSplat: meta?.terrainSplat,
-        maxAnisotropy: aniso,
-        enableOutlines: this.quality !== 'low',
+        maxAnisotropy: this.maxAnisotropy,
+        waterSystem: this.water,
         onShaderCreated: (_mat, refs) => {
           if (refs.uTime && refs.uWindStrength) {
             this.backdropMatAnims.windMaterials.push({
@@ -557,7 +575,15 @@ export class BattleStageRenderer {
         bRoot.position.set(gcx - ax, -ay, gcz - az);
       }
 
+      const protectedNodes = collectProtectedNodes(bRoot, nodesByPath, [], gltf.animations);
+      if (terrainMesh) protectedNodes.add(terrainMesh);
       this.backdropGroup.add(bRoot);
+      if (terrainMesh) addTerrainBorder(bRoot, terrainMesh, this.backdropGroup);
+      else finishCaveCutaway(bRoot);
+      addLandscapeDetails(bRoot, this.backdropGroup, protectedNodes, terrainMesh, this.backdropMatAnims);
+      optimizeStaticSceneBatches(bRoot, protectedNodes, this.backdropGroup, 24);
+      this.backdropGroup.updateMatrixWorld(true);
+      applySceneQuality(this.backdropGroup, this.quality, this.maxAnisotropy);
 
       // Compute arena center from the active battle grid first (handles multi-Battlebox scenes)
       const arenaCenter = new THREE.Vector3();
@@ -751,9 +777,11 @@ export class BattleStageRenderer {
         const catalogEntry = charCatalog.get(unit.role.characterId);
         const charGltf = catalogEntry?.gltfUrl;
         const canonicalRoleName = catalogEntry?.name ?? unit.role.name;
+        const skillId = unit.role.skills[0]?.skillId;
+        const first = skillId === undefined ? undefined : this.skills.get(skillId);
+        const category = first?.category ?? catalogEntry?.defaultSkillCategory;
         const initialWeaponCode = resolveEffectiveWeaponCode(
-          catalogEntry?.defaultWeaponCode,
-          catalogEntry?.defaultSkillCategory
+          first ? first.weaponCode : catalogEntry?.defaultWeaponCode, category
         );
         const rig = createCharacterRig(unit.role.modelStyle as never, ringColor);
         rig.group.position.set(worldPos.x, groundY, worldPos.z);
@@ -765,7 +793,7 @@ export class BattleStageRenderer {
           targetPos: new THREE.Vector3(worldPos.x, groundY, worldPos.z),
           moveQueue: [],
           baseRotY: unit.facingRotY,
-          lungeTimer: 0,
+          motion: new BattleMotion(rig.group),
           team: unit.team,
           col: unit.col,
           row: unit.row,
@@ -783,27 +811,35 @@ export class BattleStageRenderer {
           deathTimer: 0,
           pendingHits: [],
           hasPendingGltf: Boolean(charGltf),
-          stanceGroup: initialWeaponCode > 0 ? 'blade' : 'unarmed',
+          skillId,
           desiredWeaponCode: initialWeaponCode,
-          desiredWeaponCategory: catalogEntry?.defaultSkillCategory,
+          desiredWeaponCategory: category,
         };
         this.units.set(unit.unitId, entry);
 
         if (charGltf) {
           const targetEntry = entry;
           const bId = state.battleId;
-          const loadPromise = loadNativeCharacter(charGltf, ringColor)
+          const loadPromise = loadNativeCharacter(charGltf, ringColor, { maxAnisotropy: this.maxAnisotropy })
             .then(async (handle) => {
-              if (this.state?.battleId !== bId) return;
-              targetEntry.rig.group.clear();
-              targetEntry.rig.group.add(handle.group);
+              if (this.state?.battleId !== bId || this.units.get(unit.unitId) !== targetEntry) {
+                disposeObjectSubtree(handle.group);
+                return;
+              }
+              const visual = targetEntry.motion.visual;
+              disposeObjectSubtree(visual);
+              visual.clear();
+              visual.add(handle.group);
               handle.ringMesh.visible = false;
               targetEntry.rig.ringMesh = handle.ringMesh;
               targetEntry.gltf = handle;
               targetEntry.hasPendingGltf = false;
               targetEntry.rig.group.visible = targetEntry.alive || targetEntry.deathTimer > 0;
-              handle.setTimeScale(this.battleSpeed === 2 ? 1.75 : 1.0);
+              handle.setTimeScale(this.battleSpeed === 2 ? 1 / 0.55 : 1.0);
+              applySceneQuality(handle.group, this.quality, this.maxAnisotropy);
+              this.bindSkillMotion(targetEntry);
               handle.play(targetEntry.alive ? 'battle_idle' : 'die', !targetEntry.alive, undefined, {
+                fadeDuration: 0,
                 clampWhenFinished: true,
               });
               // 1:1 RoleInstance.SwitchAnimationToSkill(Wugongs[0]) on battle start
@@ -831,7 +867,7 @@ export class BattleStageRenderer {
         entry.targetPos.set(worldPos.x, groundY, worldPos.z);
         entry.baseRotY = unit.facingRotY;
         if (entry.moveQueue.length === 0) {
-          entry.rig.group.rotation.y = unit.facingRotY;
+          entry.motion.face(unit.facingRotY);
         }
         entry.col = unit.col;
         entry.row = unit.row;
@@ -888,7 +924,7 @@ export class BattleStageRenderer {
     const fy = this.sampleFloor(wp.x, wp.y, wp.z);
     const finalY = fy !== null && Math.abs(fy - wp.y) <= 0.75 ? fy : wp.y;
     entry.moveQueue = [];
-    entry.lungeTimer = 0;
+    entry.motion.reset();
     entry.col = coord.col;
     entry.row = coord.row;
     entry.targetPos.set(wp.x, finalY, wp.z);
@@ -901,35 +937,44 @@ export class BattleStageRenderer {
     this.cameraRig.setBattleFocusTarget(entry.targetPos, true);
   }
 
+  private bindSkillMotion(entry: BattleUnitEntry): void {
+    const skill = entry.skillId !== undefined ? this.skills.get(entry.skillId) : undefined;
+    entry.sampledAttack = entry.gltf?.equipBattleSkill?.(this.modId, entry.skillId, skill?.name);
+  }
+
   public switchUnitSkillStance(
     unitId: string,
     category?: SkillCategory,
-    weaponCode?: number
+    weaponCode?: number,
+    skillId?: string
   ): void {
     const entry = this.units.get(unitId);
-    if (!entry || !entry.alive) return;
+    if (!entry || !entry.alive || skillId === undefined) return;
     const effectiveCode = resolveEffectiveWeaponCode(weaponCode, category);
+    const changed = entry.skillId !== skillId;
+    entry.skillId = skillId;
     entry.desiredWeaponCode = effectiveCode;
     entry.desiredWeaponCategory = category;
-
     if (!entry.gltf) return;
+    if (changed) this.bindSkillMotion(entry);
     void entry.gltf.mountWeapon?.(effectiveCode, {
       roleName: entry.roleName,
       modelUrl: entry.modelUrl,
       category,
     });
+    if (changed && entry.moveQueue.length === 0) entry.gltf.play('battle_idle');
+  }
 
-    const nextGroup: 'blade' | 'unarmed' = effectiveCode > 0 ? 'blade' : 'unarmed';
-    if (nextGroup === 'blade' && entry.stanceGroup !== 'blade') {
-      entry.stanceGroup = 'blade';
-      entry.gltf.play('pull_sword', true, () => {
-        if (entry.alive) entry.gltf?.play('battle_idle');
-      });
-    } else {
-      entry.stanceGroup = nextGroup;
-      if (entry.moveQueue.length === 0) {
-        entry.gltf.play('battle_idle');
-      }
+  private startAttack(entry: BattleUnitEntry) {
+    const pending = entry.pendingAttack;
+    if (!pending || entry.hasPendingGltf) return;
+    entry.pendingAttack = undefined;
+    const clip = entry.sampledAttack && pending.clip === 'sword_attack' ? 'attack' : pending.clip;
+    entry.gltf?.play(clip, true, () => {
+      if (entry.alive) entry.gltf?.play('battle_idle');
+    }, { forceRestart: true });
+    if (pending.trail) {
+      this.vfx.traceBlade(entry.motion.visual, pending.trail, pending.impact, this.battleSpeed === 2, pending.color);
     }
   }
 
@@ -945,6 +990,7 @@ export class BattleStageRenderer {
     if (!this.state || path.length < 2) return;
     const entry = this.units.get(unitId);
     if (!entry) return;
+    entry.gltf?.play('run');
     entry.moveQueue = path.slice(1).map((c) => {
       const wp = gridToWorld(this.state!.grid, c);
       const fy = this.sampleFloor(wp.x, wp.y, wp.z);
@@ -995,41 +1041,46 @@ export class BattleStageRenderer {
     }
 
     const baseDelay = this.battleSpeed === 2 ? 0.14 : 0.25;
-    const impactDelay = req.behitDelayMs !== undefined ? Math.max(0.06, req.behitDelayMs / 1000) : baseDelay;
+    const impactDelay = req.behitDelayMs !== undefined ? Math.max(0, req.behitDelayMs / 1000) : baseDelay;
     const totalDur = req.durationMs !== undefined ? Math.max(impactDelay + 0.3, req.durationMs / 1000) : impactDelay + 0.5;
 
+    const isHarmful = req.style !== 'golden_heal' && req.style !== 'heal';
     // Attacker choreography (face target + weapon-matched attack anim)
     const activeId = req.attackerUnitId ?? this.state.turnOrder[this.state.activeUnitIndex];
     const attacker = activeId ? this.units.get(activeId) : undefined;
     if (attacker) {
+      const skill = req.skillId ? this.skills.get(req.skillId) : undefined;
+      const weapon = resolveEffectiveWeaponCode(req.weaponCode ?? skill?.weaponCode, req.category ?? skill?.category);
+      if (req.skillId !== undefined) {
+        this.switchUnitSkillStance(activeId, req.category ?? skill?.category, weapon, req.skillId);
+      }
+      const sampled = req.skillId !== undefined && attacker.sampledAttack;
       if (center && center.distanceToSquared(attacker.rig.group.position) > 0.01) {
-        attacker.rig.group.rotation.y = Math.atan2(
-          center.x - attacker.rig.group.position.x,
-          center.z - attacker.rig.group.position.z
-        );
-        attacker.baseRotY = attacker.rig.group.rotation.y;
+        const offsetX = center.x - attacker.rig.group.position.x;
+        const offsetZ = center.z - attacker.rig.group.position.z;
+        const distance = Math.hypot(offsetX, offsetZ);
+        if (distance > 0.05) {
+          attacker.baseRotY = Math.atan2(offsetX, offsetZ);
+          attacker.motion.face(attacker.baseRotY);
+          if (isHarmful && !sampled) {
+            const cellSize = this.state.grid.cellSize;
+            const ranged = distance > cellSize * 1.7 || req.category === 'anqi' || req.style === 'anqi';
+            attacker.motion.attack(impactDelay, cellSize, ranged, this.battleSpeed === 2);
+          }
+        }
       }
 
-      // 1:1 BattleLoop.CastOnce -> SwitchAnimationToSkill: mount exact weapon for this skill
-      const effectiveWeaponCode = resolveEffectiveWeaponCode(req.weaponCode, req.category);
-      attacker.desiredWeaponCode = effectiveWeaponCode;
-      attacker.desiredWeaponCategory = req.category;
-      attacker.stanceGroup = effectiveWeaponCode > 0 ? 'blade' : 'unarmed';
-      void attacker.gltf?.mountWeapon?.(effectiveWeaponCode, {
-        roleName: attacker.roleName,
-        modelUrl: attacker.modelUrl,
-        category: req.category,
-      });
-
-      const clip =
-        effectiveWeaponCode > 0
-          ? 'sword_attack'
-          : req.category === 'anqi' || req.style === 'anqi'
-            ? 'anqi'
-            : req.style === 'golden_heal' || req.style === 'heal'
-              ? 'use_item'
-              : 'attack';
-      attacker.gltf?.play(clip, true, () => attacker.gltf?.play('battle_idle'));
+      // SkillCastHelper schedules the pose and the hit independently. Never
+      // stretch a clip to fit the first impact of a multi-hit skill.
+      const delay = (skill?.animationDelay ?? 0) * (this.battleSpeed === 2 ? 0.55 : 1);
+      const clip = sampled ? 'attack' : !isHarmful ? 'use_item'
+        : req.category === 'anqi' || req.style === 'anqi' ? 'anqi'
+          : weapon > 0 ? 'sword_attack' : 'attack';
+      attacker.pendingAttack = {
+        timer: delay, clip, trail: isHarmful ? weapon : 0,
+        impact: Math.max(0.06, impactDelay - delay), color: req.vfxConfig?.primaryColor,
+      };
+      if (delay <= 0) this.startAttack(attacker);
 
       // GhostShadow translucent afterimage clones matching jyx2 Jyx2SkillDisplayAsset.IsGhostShadowOn
       if (req.isGhostShadowOn) {
@@ -1049,15 +1100,15 @@ export class BattleStageRenderer {
           interval: 0.16,
           nextSpawnAt: 0.08,
           spawnedCount: 0,
-          maxCount: 4,
+          maxCount: Math.round(4 * GRAPHICS_PROFILES[this.quality].particles),
           ghostLife,
         });
       }
     }
 
     // Schedule delayed target hit-flash + BeHit reaction aligned with behitDelayMs
-    const isHarmful = req.style !== 'golden_heal' && req.style !== 'heal';
     if (isHarmful) {
+      const origin = fromWorld ?? attacker?.rig.group.position;
       for (const u of this.state.units) {
         if (req.cells.some((c) => c.col === u.col && c.row === u.row)) {
           const targetEntry = this.units.get(u.unitId);
@@ -1070,6 +1121,9 @@ export class BattleStageRenderer {
             }
             targetEntry.pendingHits.push({
               timer: impactDelay,
+              heading: origin
+                ? Math.atan2(targetEntry.targetPos.x - origin.x, targetEntry.targetPos.z - origin.z)
+                : targetEntry.baseRotY + Math.PI,
               flashColor: req.style === 'poison_mist' ? 0xc084fc : 0xfff0c0,
               playHitAnim: u.alive,
               isFatal: !u.alive && targetEntry.pendingDeath,
@@ -1169,10 +1223,11 @@ export class BattleStageRenderer {
     return out;
   }
 
-  public update(dt: number, elapsed: number): void {
+  public update(dt: number, elapsed: number, sunDir?: THREE.Vector3, sky?: THREE.Color): void {
     if (this.tileBatch?.visible && this.tileBatch.material instanceof THREE.ShaderMaterial) {
       this.tileBatch.material.uniforms.inkTime.value = this.overlay.reducedMotion ? -1 : elapsed;
     }
+    if (sunDir) this.water.update(elapsed, sunDir, sky);
     // Trigger delayed skill VFX synchronized with behitDelay
     for (let i = this.pendingVfxSpawns.length - 1; i >= 0; i--) {
       const sp = this.pendingVfxSpawns[i];
@@ -1191,13 +1246,20 @@ export class BattleStageRenderer {
       if (!entry.rig.group.visible) continue;
       if (entry.active && entry.alive) activeEntry = entry;
 
+      if (entry.pendingAttack && entry.alive && (entry.pendingAttack.timer -= dt) <= 0) {
+        this.startAttack(entry);
+      }
+
       // Advance delayed hit-flash, BeHit SFX & deferred death/HP-drop timers
       let playedImpactSfx = false;
       for (let i = entry.pendingHits.length - 1; i >= 0; i--) {
         const hit = entry.pendingHits[i];
         hit.timer -= dt;
-        if (hit.timer <= 0) {
-          entry.gltf?.triggerHitFlash(hit.flashColor, 0.28);
+        if (hit.timer <= 1e-6) {
+          if (!entry.gltf?.actions.hit?.getClip().name.startsWith('jyx2:')) {
+            entry.motion.stagger(hit.heading, cellSz, this.battleSpeed === 2);
+          }
+          entry.gltf?.triggerHitFlash(hit.flashColor, this.battleSpeed === 2 ? 0.13 : 0.21);
           entry.displayedHpPct = entry.hpPct;
           if (!playedImpactSfx) {
             playedImpactSfx = true;
@@ -1221,6 +1283,12 @@ export class BattleStageRenderer {
         }
       }
 
+      entry.motion.update(dt);
+      if (!entry.gltf && !entry.hasPendingGltf) {
+        const travel = entry.moveQueue.length > 0 || entry.rig.group.position.distanceToSquared(entry.targetPos) > 0.0036;
+        poseFigure(entry.rig, elapsed, dt, travel ? 14 : 0, true, entry.motion.strike, entry.motion.hit);
+      }
+
       if (entry.pendingHits.length === 0 && !entry.pendingDeath) {
         entry.displayedHpPct = THREE.MathUtils.lerp(
           entry.displayedHpPct,
@@ -1232,6 +1300,10 @@ export class BattleStageRenderer {
       // Let dying units complete BeHit -> ShowDeath collapse animation before hiding
       if (!entry.alive) {
         if (entry.pendingDeath && entry.pendingHits.length === 0) {
+          if (entry.gltf?.currentAnim === 'hit') {
+            entry.gltf.update(dt);
+            continue;
+          }
           entry.poisonDeathDelay -= dt;
           if (entry.poisonDeathDelay <= 0) {
             entry.pendingDeath = false;
@@ -1249,60 +1321,27 @@ export class BattleStageRenderer {
 
       entry.gltf?.update(dt);
 
-      if (entry.moveQueue.length > 0 && entry.lungeTimer <= 0) {
-        const nextWp = entry.moveQueue[0];
-        const dx = nextWp.x - entry.rig.group.position.x;
-        const dz = nextWp.z - entry.rig.group.position.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist > 0.05) {
-          const step = Math.min(dist, dt * moveSpeed);
-          entry.rig.group.position.x += (dx / dist) * step;
-          entry.rig.group.position.z += (dz / dist) * step;
-          entry.rig.group.position.y = THREE.MathUtils.lerp(
-            entry.rig.group.position.y,
-            nextWp.y,
-            Math.min(1, dt * 16)
-          );
-          entry.rig.group.rotation.y = Math.atan2(dx, dz);
-          if (entry.active) {
-            this.cameraRig.followBattleUnit(entry.rig.group.position);
-          }
-          if (entry.gltf) {
-            entry.gltf.play('run');
-          } else {
-            const swing = Math.sin(elapsed * 14) * 0.55;
-            entry.rig.leftLeg.rotation.x = swing;
-            entry.rig.rightLeg.rotation.x = -swing;
-          }
+      if (entry.moveQueue.length > 0) {
+        const pos = entry.rig.group.position;
+        const heading = advanceBattlePath(pos, entry.moveQueue, dt * moveSpeed);
+        if (entry.active) this.cameraRig.followBattleUnit(pos);
+        if (entry.moveQueue.length === 0) {
+          entry.motion.face(entry.baseRotY);
+          entry.gltf?.play('battle_idle');
         } else {
-          entry.rig.group.position.copy(nextWp);
-          entry.moveQueue.shift();
-          if (entry.moveQueue.length === 0) {
-            entry.rig.group.rotation.y = entry.baseRotY;
-            entry.gltf?.play('battle_idle');
-          }
+          if (heading !== undefined) entry.motion.face(heading);
+          entry.gltf?.play('run');
         }
         continue;
       }
 
-      const desired = entry.targetPos.clone();
+      const desired = entry.targetPos;
       const dist = entry.rig.group.position.distanceTo(desired);
       if (dist > 0.06) {
         entry.rig.group.position.lerp(desired, Math.min(1, dt * moveSpeed * 1.4));
-        if (entry.gltf) {
-          entry.gltf.play('run');
-        } else {
-          const swing = Math.sin(elapsed * 13) * 0.55;
-          entry.rig.leftLeg.rotation.x = swing;
-          entry.rig.rightLeg.rotation.x = -swing;
-        }
-      } else {
-        if (entry.gltf && (entry.gltf.currentAnim === 'walk' || entry.gltf.currentAnim === 'run')) {
-          entry.gltf.play('battle_idle');
-        } else {
-          entry.rig.leftLeg.rotation.x *= 0.8;
-          entry.rig.rightLeg.rotation.x *= 0.8;
-        }
+        entry.gltf?.play('run');
+      } else if (entry.gltf && (entry.gltf.currentAnim === 'walk' || entry.gltf.currentAnim === 'run')) {
+        entry.gltf.play('battle_idle');
       }
     }
 
@@ -1334,7 +1373,7 @@ export class BattleStageRenderer {
         em.spawnedCount++;
         em.nextSpawnAt += em.interval;
         const sourceRoot = em.attacker.gltf?.modelRoot ?? em.attacker.rig.group;
-        sourceRoot.updateMatrixWorld(true);
+        sourceRoot.updateWorldMatrix(true, true);
         const cloneRoot = new THREE.Group();
         const ghostMats: THREE.ShaderMaterial[] = [];
         const depthMats: THREE.MeshBasicMaterial[] = [];
@@ -1417,7 +1456,7 @@ export class BattleStageRenderer {
     }
 
     this.vfx.update(dt, this.cameraRig.camera);
-    this.backdropMatAnims.update(elapsed, 0.35);
+    this.backdropMatAnims.update(elapsed, 0.35, activeEntry?.rig.group.position);
   }
 
   private sampleFloor(x: number, refY: number, z: number): number | null {
@@ -1447,6 +1486,7 @@ export class BattleStageRenderer {
 
   private clearBackdrop(): void {
     this.backdropMatAnims.clear();
+    this.water.clear();
     while (this.backdropGroup.children.length > 0) {
       const c = this.backdropGroup.children[0];
       this.backdropGroup.remove(c);

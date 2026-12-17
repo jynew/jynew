@@ -203,6 +203,15 @@ export function setActiveDockTab(
 }
 
 /**
+ * Finds the tab group containing `panelId` and activates it (returns original tree if already active or missing).
+ */
+export function focusDockPanel(root: DockNode, panelId: string): DockNode {
+  const grp = findTabsGroupContainingPanel(root, panelId);
+  if (!grp || grp.activePanelId === panelId) return root;
+  return setActiveDockTab(root, grp.id, panelId);
+}
+
+/**
  * Resizes the boundary between `children[dividerIndex]` and `children[dividerIndex + 1]`
  * inside split `splitId` by `deltaFraction` (positive grows left/top, shrinks right/bottom).
  */

@@ -638,6 +638,53 @@ export const ModAssetEntrySchema = z.object({
 });
 export type ModAssetEntry = z.infer<typeof ModAssetEntrySchema>;
 
+export const CustomFieldTypeSchema = z.enum([
+  'string',
+  'number',
+  'boolean',
+  'enum',
+  'ref',
+  'stringList',
+  'json',
+]);
+export type CustomFieldType = z.infer<typeof CustomFieldTypeSchema>;
+
+export const CustomFieldDefSchema = z.object({
+  key: z
+    .string()
+    .min(1)
+    .regex(/^[a-zA-Z_][a-zA-Z0-9_]*$/, '字段 key 必须为合法标识符（字母/下划线开头）'),
+  label: z.string().min(1),
+  type: CustomFieldTypeSchema.default('string'),
+  required: z.boolean().optional(),
+  defaultValue: z.unknown().optional(),
+  options: z.array(z.string()).optional(),
+  /** Target table for `ref` fields: builtin (`characters`/`skills`/`items`/`scenes`/`battles`/`shops`) or another custom table ID. */
+  refTarget: z.string().optional(),
+  description: z.string().optional(),
+});
+export type CustomFieldDef = z.infer<typeof CustomFieldDefSchema>;
+
+export const CustomTableRowSchema = z
+  .object({
+    id: z.string().min(1),
+  })
+  .catchall(z.unknown());
+export type CustomTableRow = z.infer<typeof CustomTableRowSchema>;
+
+export const CustomTableDefSchema = z.object({
+  id: z
+    .string()
+    .min(1)
+    .regex(/^[a-zA-Z_][a-zA-Z0-9_-]*$/, '自定义表 ID 必须以字母或下划线开头'),
+  name: z.string().min(1),
+  description: z.string().optional(),
+  icon: z.string().optional(),
+  fields: z.array(CustomFieldDefSchema).default([]),
+  rows: z.array(CustomTableRowSchema).default([]),
+});
+export type CustomTableDef = z.infer<typeof CustomTableDefSchema>;
+
 export const ModPackageSchema = z.object({
   schemaVersion: z.literal('1.0.0').default('1.0.0'),
   meta: ModMetaSchema,
@@ -654,6 +701,8 @@ export const ModPackageSchema = z.object({
   battles: z.array(BattleDefSchema).default([]),
   shops: z.array(ShopDefSchema).default([]),
   events: z.array(EventGraphSchema).default([]),
+  /** User-defined abstract data tables editable as spreadsheets and accessible in TS scripts via `sdk.data.table(id)` / `sdk.data.tables[id]`. */
+  customTables: z.array(CustomTableDefSchema).optional(),
   /** Gameplay rule preset inherited by this MOD (defaults to classic-wuxia). */
   preset: z.enum(['classic-wuxia', 'blank']).optional(),
   /** Unified TypeScript MOD scripts (`scripts/<key>.ts`), e.g. `index`, `rules/battle`, `ui/panel`, `events/0`. */

@@ -2,11 +2,15 @@ import * as monaco from 'monaco-editor';
 import editorWorker from 'monaco-editor/editor/editor.worker?worker';
 import tsWorker from 'monaco-editor/language/typescript/ts.worker?worker';
 import { JYX3_SDK_DTS } from '../../sdk/generatedSdkDts';
+import { generateCustomTablesDtsAugmentation } from '../../core/editor/customTables';
+import type { CustomTableDef } from '../../core/schema/modSchema';
 
 export type MonacoModule = typeof monaco;
 
 let initialized = false;
 let sdkLibDisposable: monaco.IDisposable | null = null;
+let customTablesLibDisposable: monaco.IDisposable | null = null;
+let lastCustomTablesDts = '';
 const syncedScriptUris = new Map<string, string>();
 
 /**
@@ -134,5 +138,24 @@ export function syncModScriptsToMonaco(
     if (!currentKeys.has(oldUri)) {
       syncedScriptUris.delete(oldUri);
     }
+  }
+}
+
+/**
+ * Syncs per-MOD custom data table TypeScript definitions into Monaco so
+ * `sdk.data.table(...)` gets live IntelliSense whenever table schemas change.
+ */
+export function syncCustomTablesDtsToMonaco(tables: readonly CustomTableDef[] | undefined): void {
+  ensureMonacoTypeScriptConfigured();
+  const dts = generateCustomTablesDtsAugmentation(tables);
+  if (dts === lastCustomTablesDts) return;
+  lastCustomTablesDts = dts;
+  customTablesLibDisposable?.dispose();
+  customTablesLibDisposable = null;
+  if (dts) {
+    customTablesLibDisposable = monaco.typescript.typescriptDefaults.addExtraLib(
+      dts,
+      'file:///node_modules/jyx3/custom-tables.d.ts'
+    );
   }
 }

@@ -691,7 +691,8 @@ class RuntimeShurikenEmitter {
     scaleMul: number,
     overrideHex?: string,
     particleCountMul = 1,
-    multiTileDensity = 1
+    multiTileDensity = 1,
+    private readonly particleDensity = 1
   ) {
     this.data = data;
     // Cap giant ambient flash sprites (e.g. EffectsPackage Point2=28m) & soften additive stacking on multi-tile AoE
@@ -726,7 +727,7 @@ class RuntimeShurikenEmitter {
 
     this.maxCount = Math.max(
       4,
-      Math.min(180, Math.round(data.maxParticles * Math.max(0.25, Math.min(2, particleCountMul))))
+      Math.round(Math.min(180, data.maxParticles * Math.max(0.25, Math.min(2, particleCountMul))) * particleDensity)
     );
     this.particles = [];
     for (let i = 0; i < this.maxCount; i++) {
@@ -980,7 +981,9 @@ class RuntimeShurikenEmitter {
         while (this.burstFired[bIdx] < b.cycles) {
           const triggerAt = b.time + this.burstFired[bIdx] * b.interval;
           if (activeTime >= triggerAt) {
-            const cnt = Math.round(randRange([b.minCount, b.maxCount]));
+            // Preserve single-hit marks and small authored bursts at every tier.
+            const amount = Math.round(randRange([b.minCount, b.maxCount]));
+            const cnt = amount <= 3 ? amount : Math.max(2, Math.round(amount * this.particleDensity));
             for (let k = 0; k < cnt; k++) this.spawnOne();
             this.burstFired[bIdx]++;
           } else {
@@ -990,7 +993,7 @@ class RuntimeShurikenEmitter {
       }
       // Rate over time (non-looping per JYX2 SkillCastHelper.cs:212!)
       if (d.rateOverTime > 0 && activeTime <= Math.min(d.duration, 2.5)) {
-        this.emitAccum += d.rateOverTime * step;
+        this.emitAccum += d.rateOverTime * step * (d.rateOverTime < 6 ? 1 : this.particleDensity);
         const toEmit = Math.floor(this.emitAccum);
         if (toEmit > 0) {
           this.emitAccum -= toEmit;
@@ -1256,7 +1259,8 @@ export class Jyx2VfxInstance {
   constructor(
     prefab: Jyx2VfxPrefabDef,
     worldPos: THREE.Vector3,
-    opts: SpawnJyx2PrefabOptions = {}
+    opts: SpawnJyx2PrefabOptions = {},
+    particleDensity = 1
   ) {
     this.root = new THREE.Group();
     this.root.name = `Jyx2Vfx:${prefab.id}`;
@@ -1318,7 +1322,8 @@ export class Jyx2VfxInstance {
         scaleMul,
         overrideHex,
         countMul,
-        tileDensity
+        tileDensity,
+        particleDensity
       );
       this.emitters.push(runtime);
       this.root.add(runtime.group);
@@ -1634,6 +1639,7 @@ export class Jyx2VfxRuntime {
   private readonly hostGroup: THREE.Group;
   private readonly instances: Jyx2VfxInstance[] = [];
   private spawnGen = 0;
+  public particleDensity = 1;
 
   constructor(hostGroup: THREE.Group) {
     this.hostGroup = hostGroup;
@@ -1646,7 +1652,7 @@ export class Jyx2VfxRuntime {
   ): boolean {
     const cached = getCachedJyx2VfxPrefab(prefabId);
     if (cached) {
-      const inst = new Jyx2VfxInstance(cached, worldPos, opts);
+      const inst = new Jyx2VfxInstance(cached, worldPos, opts, this.particleDensity);
       this.hostGroup.add(inst.root);
       this.instances.push(inst);
       return true;
@@ -1657,7 +1663,7 @@ export class Jyx2VfxRuntime {
       if (gen !== this.spawnGen) return;
       const def = getCachedJyx2VfxPrefab(prefabId);
       if (!def) return;
-      const inst = new Jyx2VfxInstance(def, posCopy, opts);
+      const inst = new Jyx2VfxInstance(def, posCopy, opts, this.particleDensity);
       this.hostGroup.add(inst.root);
       this.instances.push(inst);
     });

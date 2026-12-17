@@ -66,6 +66,7 @@ export interface BattleVfxRequest {
   blockVfx?: SkillVfxLayer;
   blockVfxAdd?: SkillVfxLayer;
   skillName?: string;
+  skillId?: string;
   category?: SkillCategory;
   weaponCode?: number;
   fromCell?: GridCoord;
@@ -133,6 +134,30 @@ export interface EditorMarqueeRect {
 
 export type EditorWalkablePaintMode = 'off' | 'walkable' | 'blocked' | 'erase';
 export type EditorTerrainBrushMode = TerrainBrushMode;
+export type EditorGizmoMode = 'hand' | 'translate' | 'rotate' | 'scale';
+export type EditorGizmoSpace = 'world' | 'local';
+export type EditorShadingMode = 'shaded' | 'wireframe';
+export type EditorCameraViewPreset =
+  | 'persp'
+  | 'top'
+  | 'bottom'
+  | 'front'
+  | 'back'
+  | 'left'
+  | 'right';
+
+export interface EditorCameraState {
+  yaw: number;
+  pitch: number;
+  distance: number;
+  fov: number;
+  flySpeed: number;
+  viewLabel: string;
+  /** Camera basis vectors in world space for the 3D Orientation Gizmo. */
+  right: [number, number, number];
+  up: [number, number, number];
+  forward: [number, number, number];
+}
 
 export interface EditorBatchTransformItem {
   target: SelectedEditorTarget;
@@ -175,6 +200,12 @@ export interface WuxiaEngineCallbacks {
   onEditorPaintWalkable?: (pos: { x: number; y: number; z: number }) => void;
   onEditorPaintTerrain?: (pos: { x: number; y: number; z: number }, phase: 'start' | 'move') => void;
   onEditorModelError?: (entityKey: string, url: string, message: string) => void;
+  onEditorContextMenu?: (info: {
+    clientX: number;
+    clientY: number;
+    worldPos: { x: number; y: number; z: number } | null;
+  }) => void;
+  onEditorCameraChange?: (state: EditorCameraState) => void;
   onScreenLabels?: (labels: ScreenLabelItem[]) => void;
   onSceneLoading?: (loading: boolean, sceneName?: string) => void;
   onBattleLoading?: (loading: boolean, battleSessionKey?: string, battleName?: string) => void;
@@ -347,7 +378,8 @@ export type CharacterClipKey =
   | 'faint'
   | 'drink'
   | 'search'
-  | 'pull_sword';
+  | 'pull_sword'
+  | 'story';
 
 export interface PlayClipOptions {
   timeScale?: number;
@@ -355,6 +387,7 @@ export interface PlayClipOptions {
   fadeDuration?: number;
   forceRestart?: boolean;
   clampWhenFinished?: boolean;
+  endHold?: number;
 }
 
 export interface AnimatedCharacterHandle {
@@ -365,6 +398,9 @@ export interface AnimatedCharacterHandle {
   mixer: THREE.AnimationMixer | null;
   actions: Partial<Record<CharacterClipKey, THREE.AnimationAction>>;
   currentAnim: string;
+  equipBattleSkill?: (modId: string, id?: string, name?: string) => boolean;
+  bindStoryController?: (path: string) => { loop: boolean; duration: number } | undefined;
+  setLocomotion?: (sprinting: boolean, speedRatio: number, turnAmount: number) => void;
   modelUrl?: string;
   mountWeapon?: (
     weaponCode?: number | null,

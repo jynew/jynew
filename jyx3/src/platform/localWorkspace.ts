@@ -2663,3 +2663,63 @@ export async function migrateStagedAssetsToBinding(
   clearAssetBlobUrlCache();
   invalidateModelAssetCache();
 }
+
+export function canOpenLocalProjectDirectory(binding: LocalProjectBinding | null): boolean {
+  return binding?.backend === 'disk-path' && Boolean(binding.projectPath?.trim());
+}
+
+export async function openDiskPathInExplorer(
+  projectPath: string
+): Promise<{ ok: boolean; path?: string; error?: string }> {
+  const clean = projectPath.trim();
+  if (!clean) {
+    return { ok: false, error: '工程目录路径为空' };
+  }
+  try {
+    const caps = await detectLocalWorkspaceCapabilities();
+    if (caps.runtimeKind === 'tauri') {
+      const openedDir = await tauriInvoke<string>('open_project_dir_in_explorer', {
+        projectPath: clean,
+      });
+      return { ok: true, path: openedDir };
+    }
+    if (caps.runtimeKind === 'vite-dev') {
+      const res = await fetchFsBridge<{ ok: boolean; openedDir?: string; error?: string }>(
+        '/open-in-explorer',
+        'POST',
+        { projectPath: clean }
+      );
+      if (!res.ok) {
+        return { ok: false, error: res.error || '打开本地目录失败' };
+      }
+      return { ok: true, path: res.openedDir ?? clean };
+    }
+    return { ok: false, error: '纯浏览器环境不支持直接拉起系统文件管理器，请使用桌面端或本地开发环境' };
+  } catch (err) {
+    return {
+      ok: false,
+      error: (err as Error).message || '打开本地工程目录失败',
+    };
+  }
+}
+
+export async function openLocalProjectDirectory(
+  binding: LocalProjectBinding | null
+): Promise<{ ok: boolean; path?: string; error?: string }> {
+  if (!binding) {
+    return { ok: false, error: '当前工程尚未绑定本地磁盘目录，请先保存为本地工程' };
+  }
+  if (binding.backend === 'disk-path') {
+    return openDiskPathInExplorer(binding.projectPath);
+  }
+  if (binding.backend === 'fs-handle') {
+    return {
+      ok: false,
+      error: `当前工程「${binding.dirName}」使用浏览器目录句柄，受限于浏览器沙箱无法直接打开系统资源管理器`,
+    };
+  }
+  return {
+    ok: false,
+    error: '当前工程保存在浏览器本地数据库（IndexedDB）中，无本地磁盘目录',
+  };
+}

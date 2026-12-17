@@ -91,6 +91,7 @@ export interface ActionResult {
   castVfx?: {
     style: SkillDef['vfxStyle'] | string;
     skillName?: string;
+    skillId?: string;
     from: GridCoord;
     to: GridCoord;
     cells: GridCoord[];
@@ -2201,6 +2202,7 @@ export function executeSkill(
     castVfx: {
       style: skill.vfxStyle,
       skillName: skill.name,
+      skillId: skill.id,
       from: { col: caster.col, row: caster.row },
       to: targetPos,
       cells: affectedCells,

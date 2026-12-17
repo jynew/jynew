@@ -3,6 +3,7 @@ import {
   BattleDefSchema,
   CharacterDefSchema,
   CharacterItemEntrySchema,
+  CustomTableDefSchema,
   DEFAULT_LOCAL_COLLECTION,
   EventGraphSchema,
   EventNodeTypeSchema,
@@ -29,6 +30,7 @@ import {
 } from '../schema/modSchema';
 import { ModCloneOriginSchema, type ModCloneOrigin } from '../store/modSourceSchema';
 import { DEFAULT_MOD_TSCONFIG_JSON, JYX3_SDK_DTS } from '../../sdk/generatedSdkDts';
+import { generateCustomTablesDtsAugmentation } from '../editor/customTables';
 import {
   generateProjectAgentsMarkdown as buildFullProjectAgentsMarkdown,
   JYX3_GITHUB_REPO_URL,
@@ -119,6 +121,13 @@ export interface AiModContextSnapshot {
   items: Array<{ id: string; name: string; type: string; price: number; teachesSkillId?: string }>;
   battles: Array<{ id: string; name: string; sceneId: string; enemies: string[] }>;
   shops: Array<{ id: string; name: string; keeperName: string; itemCount: number }>;
+  customTables?: Array<{
+    id: string;
+    name: string;
+    description?: string;
+    fields: Array<{ key: string; label: string; type: string; refTarget?: string }>;
+    rowCount: number;
+  }>;
   events: Array<{ id: string; name: string; nodeCount: number }>;
   scriptKeys: string[];
   entryScriptKey?: string;
@@ -442,6 +451,22 @@ export function buildAiContextSnapshot(mod: ModPackage): AiModContextSnapshot {
       keeperName: sh.keeperName,
       itemCount: sh.items.length,
     })),
+    ...(mod.customTables && mod.customTables.length > 0
+      ? {
+          customTables: mod.customTables.map((t) => ({
+            id: t.id,
+            name: t.name,
+            description: t.description,
+            fields: t.fields.map((f) => ({
+              key: f.key,
+              label: f.label,
+              type: f.type,
+              ...(f.refTarget ? { refTarget: f.refTarget } : {}),
+            })),
+            rowCount: t.rows.length,
+          })),
+        }
+      : {}),
     events: mod.events.map((ev) => ({
       id: ev.id,
       name: ev.name,
@@ -526,6 +551,7 @@ export function serializeModToProjectFiles(
   files['data/items.json'] = JSON.stringify(mod.items, null, 2);
   files['data/battles.json'] = JSON.stringify(mod.battles, null, 2);
   files['data/shops.json'] = JSON.stringify(mod.shops, null, 2);
+  files['data/custom-tables.json'] = JSON.stringify(mod.customTables ?? [], null, 2);
 
   const usedSceneStems = new Set<string>();
   for (const scene of mod.scenes) {
@@ -542,7 +568,8 @@ export function serializeModToProjectFiles(
   files['ai/ai-context.json'] = JSON.stringify(buildAiContextSnapshot(mod), null, 2);
   files['AGENTS.md'] = generateProjectAgentsMarkdown(mod, options?.clonedFrom);
   files['tsconfig.json'] = DEFAULT_MOD_TSCONFIG_JSON;
-  files['.jyx3/jyx3.d.ts'] = JYX3_SDK_DTS;
+  const customDts = generateCustomTablesDtsAugmentation(mod.customTables);
+  files['.jyx3/jyx3.d.ts'] = customDts ? `${JYX3_SDK_DTS}\n${customDts}\n` : JYX3_SDK_DTS;
 
   return files;
 }
@@ -635,6 +662,8 @@ export function deserializeProjectFilesToMod(
     if (!battlesRes.ok) return battlesRes;
     const shopsRes = parseDataArray('data/shops.json', ShopDefSchema, false);
     if (!shopsRes.ok) return shopsRes;
+    const customTablesRes = parseDataArray('data/custom-tables.json', CustomTableDefSchema, false);
+    if (!customTablesRes.ok) return customTablesRes;
 
     const sceneFiles = Object.keys(files)
       .filter((k) => k.startsWith('scenes/') && k.endsWith('.scene.json'))
@@ -719,6 +748,7 @@ export function deserializeProjectFilesToMod(
       scenes: parsedScenes,
       battles: battlesRes.items,
       shops: shopsRes.items,
+      ...(customTablesRes.items.length > 0 ? { customTables: customTablesRes.items } : {}),
       events: parsedEvents,
       ...(manifest.preset ? { preset: manifest.preset } : {}),
       ...(manifest.entryScript ? { entryScript: manifest.entryScript } : {}),

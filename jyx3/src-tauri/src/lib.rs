@@ -462,6 +462,46 @@ fn delete_mod_project_dir(project_path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn open_project_dir_in_explorer(project_path: String) -> Result<String, String> {
+    let raw = PathBuf::from(&project_path);
+    if !raw.exists() {
+        return Err(format!("Project path does not exist: {}", raw.display()));
+    }
+    let dir = if raw.is_file() {
+        raw.parent()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| format!("Unable to resolve parent directory: {}", raw.display()))?
+    } else {
+        raw
+    };
+    if !dir.is_dir() {
+        return Err(format!("Target is not a directory: {}", dir.display()));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open Finder: {e}"))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open file manager: {e}"))?;
+    }
+    Ok(dir.to_string_lossy().to_string())
+}
+
+#[tauri::command]
 fn read_workspace_state(app: AppHandle) -> Result<String, String> {
     let base = app
         .path()
@@ -506,6 +546,7 @@ pub fn run() {
             read_mod_project_asset,
             list_mod_project_assets,
             delete_mod_project_asset,
+            open_project_dir_in_explorer,
             read_workspace_state,
             write_workspace_state
         ])

@@ -90,6 +90,57 @@ const prefabSourceSceneCache = new Map<
 const modelCache = new Map<string, Promise<{ root: THREE.Object3D; animations: THREE.AnimationClip[] }>>();
 const skyboxCache = new Map<string, THREE.CubeTexture>();
 const texCache = new Map<string, THREE.Texture>();
+// Scene GLBs are parsed per load. Track their textures before shader conversion
+// drops maps or moves them to uniforms. Cached actors and weapons own their maps separately.
+const sceneTextures = new WeakMap<THREE.Object3D, Set<THREE.Texture>>();
+const textureOwners = new WeakMap<THREE.Texture, number>();
+const textureKeys = new WeakMap<THREE.Texture, string>();
+
+export function retainSceneTextures(owner: THREE.Object3D, textures: Iterable<THREE.Texture>): void {
+  const retained = sceneTextures.get(owner) ?? new Set<THREE.Texture>();
+  for (const tex of textures) {
+    if (retained.has(tex)) continue;
+    retained.add(tex);
+    textureOwners.set(tex, (textureOwners.get(tex) ?? 0) + 1);
+  }
+  sceneTextures.set(owner, retained);
+}
+
+function releaseSceneTextures(owner: THREE.Object3D): void {
+  const textures = sceneTextures.get(owner);
+  if (!textures) return;
+  sceneTextures.delete(owner);
+  for (const tex of textures) {
+    const count = (textureOwners.get(tex) ?? 1) - 1;
+    if (count > 0) {
+      textureOwners.set(tex, count);
+      continue;
+    }
+    textureOwners.delete(tex);
+    const key = textureKeys.get(tex);
+    if (key && texCache.get(key) === tex) texCache.delete(key);
+    tex.dispose();
+  }
+}
+
+function registerSceneAssets(gltf: GLTF): GLTF {
+  const materials = new Set<THREE.Material>();
+  const textures = new Set<THREE.Texture>();
+  gltf.scene.traverse((obj) => {
+    const mat = (obj as THREE.Mesh).material;
+    if (!mat) return;
+    if (Array.isArray(mat)) mat.forEach((m) => materials.add(m));
+    else materials.add(mat);
+  });
+  for (const mat of materials) {
+    for (const field of Object.values(mat)) {
+      if (field?.isTexture) textures.add(field);
+    }
+  }
+  retainSceneTextures(gltf.scene, textures);
+  return gltf;
+}
+
 const pendingTextures = new Set<Promise<void>>();
 
 function trackTexturePromise(p: Promise<void>): void {
@@ -193,16 +244,14 @@ export async function loadSceneGlb(gltfUrl: string): Promise<GLTF> {
     };
   }
   if (fmt === 'gltf') {
-    return gltfLoader.loadAsync(resolved);
+    return registerSceneAssets(await gltfLoader.loadAsync(resolved));
   }
   const buf = await fetchGlbBuffer(resolved);
   const basePath = THREE.LoaderUtils.extractUrlBase(resolved);
-  return new Promise<GLTF>((resolve, reject) => {
-    gltfLoader.parse(buf, basePath, resolve, reject);
-  });
+  return registerSceneAssets(await gltfLoader.parseAsync(buf, basePath));
 }
 
-function markSharedModelSubtree(root: THREE.Object3D): void {
+export function markSharedModelSubtree(root: THREE.Object3D): void {
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (mesh.geometry) {
@@ -439,25 +488,23 @@ export function loadCachedTexture(
     tex.anisotropy = 16;
   }
   texCache.set(key, tex);
+  textureKeys.set(tex, key);
   return tex;
 }
 
 export function disposeObjectSubtree(root: THREE.Object3D): void {
+  const resources = new Set<THREE.BufferGeometry | THREE.Material | THREE.Skeleton>();
   root.traverse((obj) => {
-    const m = obj as THREE.Mesh;
-    if (m.geometry && !m.geometry.userData?._sharedCachedAsset) {
-      m.geometry.dispose();
-    }
-    if (m.material) {
-      if (Array.isArray(m.material)) {
-        m.material.forEach((mt) => {
-          if (mt && !mt.userData?._sharedCachedMaterial) {
-            mt.dispose();
-          }
-        });
-      } else if (!m.material.userData?._sharedCachedMaterial) {
-        m.material.dispose();
-      }
+    releaseSceneTextures(obj);
+    const mesh = obj as THREE.Mesh;
+    if (mesh instanceof THREE.InstancedMesh) mesh.dispose();
+    if (mesh instanceof THREE.SkinnedMesh && mesh.skeleton) resources.add(mesh.skeleton);
+    if (mesh.geometry && !mesh.geometry.userData?._sharedCachedAsset) resources.add(mesh.geometry);
+    if (!mesh.material) return;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const mat of mats) {
+      if (mat && !mat.userData?._sharedCachedMaterial) resources.add(mat);
     }
   });
+  for (const resource of resources) resource.dispose();
 }

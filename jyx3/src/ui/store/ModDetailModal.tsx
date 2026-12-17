@@ -1,10 +1,20 @@
 import React, { useMemo, useState } from 'react';
-import { CopyPlus, Download, HardDriveDownload, Play, Star, Wrench, X } from 'lucide-react';
+import {
+  CopyPlus,
+  Download,
+  FolderOpen,
+  HardDriveDownload,
+  Play,
+  Star,
+  Wrench,
+  X,
+} from 'lucide-react';
 import {
   canEditStoreMod,
   MOD_CATEGORY_LABELS,
   type ResolvedStoreModItem,
 } from '../../core/store/modSourceSchema';
+import { openDiskPathInExplorer } from '../../platform/localWorkspace';
 import { downloadJsonFile } from '../../platform/storage';
 import { useGameStore } from '../../store/gameStore';
 import { useModStore } from '../../store/modStore';
@@ -156,6 +166,20 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
             <Download />
             导出
           </button>
+          {entry.projectPath && (
+            <button
+              className="ink-back"
+              title={`打开本地目录：${entry.projectPath}`}
+              onClick={async () => {
+                const res = await openDiskPathInExplorer(entry.projectPath!);
+                if (res.ok) pushToast(`已打开工程目录：${res.path}`, 'info');
+                else pushToast(res.error || '无法打开本地目录', 'warn');
+              }}
+            >
+              <FolderOpen />
+              打开目录
+            </button>
+          )}
           {editable ? (
             <button className="ink-btn" onClick={() => onLaunch(item, 'editor')}>
               <Wrench />

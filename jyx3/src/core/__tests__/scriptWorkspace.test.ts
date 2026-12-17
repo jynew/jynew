@@ -95,6 +95,13 @@ describe('VS Code Project Explorer Tree & Multi-Tab / Split-Pane Lua Workspace',
     ws = closeAllScriptTabs(ws);
     expect(ws.primaryTabs).toEqual([]);
     expect(ws.primaryActive).toBeNull();
+    expect(ws.secondaryTabs).toEqual([]);
+    expect(ws.secondaryActive).toBeNull();
+
+    // Syncing with null fallback preserves user's Close All empty state
+    ws = syncWorkspaceWithAvailableKeys(ws, ['2', '0'], null);
+    expect(ws.primaryTabs).toEqual([]);
+    expect(ws.primaryActive).toBeNull();
   });
 
   it('roundtrips subdirectory TypeScript script paths cleanly in multi-file MOD projects', () => {

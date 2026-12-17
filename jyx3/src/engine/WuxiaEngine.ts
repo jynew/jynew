@@ -9,6 +9,7 @@ import {
   type SceneObjectSummary,
   type ScenePrefabTemplate,
 } from '../core/editor/sceneAssetCatalog';
+import type { SceneGlbHierarchyNode, SceneGlbNodeKind } from '../core/editor/sceneHierarchy';
 import type {
   BattleGridConfig,
   SceneDef,
@@ -18,6 +19,7 @@ import type {
 import { BattleStageRenderer } from './battle/BattleStageRenderer';
 import { CameraRig } from './camera/CameraRig';
 import { loadNativeCharacter } from './character/CharacterAnimator';
+import { StoryMotion, type TimelineOptions } from './character/StoryMotion';
 import { CharacterController } from './character/CharacterController';
 import {
   NavMeshPathfinder,
@@ -44,8 +46,13 @@ import type {
   CharacterClipKey,
   ChestClipCatalog,
   ChestClipData,
+  EditorCameraState,
+  EditorCameraViewPreset,
   EditorEntityKind,
+  EditorGizmoMode,
+  EditorGizmoSpace,
   EditorPlacementGhostSpec,
+  EditorShadingMode,
   EditorTerrainBrushMode,
   EditorWalkablePaintMode,
   EngineMode,
@@ -62,7 +69,7 @@ import { SceneEditorController } from './editor/SceneEditorController';
 import { EnvironmentRig } from './pipeline/EnvironmentRig';
 import {
   createOutlineMaterial,
-  updateSceneTexturesAnisotropy,
+  applySceneQuality,
 } from './pipeline/NativeMaterialSystem';
 import {
   buildScenePropObject,
@@ -76,6 +83,8 @@ import {
 import {
   createBedMesh,
   createCharacterRig,
+  poseFigure,
+  type CharacterRig,
   createChestMesh,
   createPortalMesh,
   createPropMesh,
@@ -140,6 +149,7 @@ export class WuxiaEngine {
   }> = [];
   private lastEmittedLabelCount = -1;
   private npcHandles: AnimatedCharacterHandle[] = [];
+  private figures = new Map<THREE.Object3D, CharacterRig>();
   private npcHandlesById = new Map<string, AnimatedCharacterHandle>();
 
   private openedChests = new Set<string>();
@@ -176,17 +186,9 @@ export class WuxiaEngine {
   private highlightedRestore: Array<() => void> = [];
   private highlightedOutlineTargets: Array<{ mat: THREE.MeshBasicMaterial; baseNdc: number }> = [];
 
-  private activeCutscene: {
-    lookAround?: { baseRotY: number; timer: number };
-    dollAnim?: {
-      node: THREE.Object3D;
-      kind: 'jump' | 'wave';
-      baseY: number;
-      baseRotZ: number;
-      timer: number;
-      duration: number;
-    };
-  } = {};
+  private readonly story: StoryMotion;
+  private roleAnimations: Record<string, string> = {};
+  private fallbackTimeline?: string;
   private rotateKeys = new Set<string>();
 
   private raycaster = new THREE.Raycaster();
@@ -200,8 +202,12 @@ export class WuxiaEngine {
   private editorMmbDown = false;
   private editorAltLmbDown = false;
   private editorAltRmbDown = false;
+  private editorHandPanDown = false;
   private editorFlyUsed = false;
   private editorFlyKeys = new Set<string>();
+  private editorShadingMode: EditorShadingMode = 'shaded';
+  private origWireframeMap = new WeakMap<THREE.Material, boolean>();
+  private lastEditorCamSig = '';
   private activeEditorNavPointerId: number | null = null;
   private activeRmbPointerId: number | null = null;
   private lmbDownTime = 0;
@@ -230,8 +236,17 @@ export class WuxiaEngine {
     this.core.scene.add(this.worldGroup);
 
     this.player = new CharacterController(this.worldGroup);
+    this.story = new StoryMotion({
+      world: this.worldGroup,
+      player: this.player,
+      find: path => this.findSceneNodesByPath(path)[0],
+      handle: path => this.findRoleHandle(path),
+      prepare: group => applySceneQuality(group, this.core.getQuality(), this.core.getMaxAnisotropy()),
+      focus: point => this.cameraRig.setCutsceneFocus(point),
+      complete: id => this.callbacks.onCutsceneDone?.(id),
+    });
     this.battleStage = new BattleStageRenderer(this.cameraRig);
-    this.battleStage.setQuality(initialQuality);
+    this.battleStage.setQuality(initialQuality, this.core.getMaxAnisotropy());
     this.core.scene.add(this.battleStage.battleGroup);
 
     const editorCallbacks: WuxiaEngineCallbacks = {
@@ -257,19 +272,13 @@ export class WuxiaEngine {
   }
 
   public setGraphicsQuality(quality: GraphicsQuality): void {
+    if (quality === this.core.getQuality()) return;
     this.core.setQuality(quality);
     this.post.setQuality(quality);
-    this.battleStage.setQuality(quality);
-    const shadowRes =
-      quality === 'extreme'
-        ? 4096
-        : quality === 'high'
-          ? 2048
-          : quality === 'medium'
-            ? 1024
-            : 512;
-    this.env.setShadowQuality(shadowRes, quality !== 'low');
-    updateSceneTexturesAnisotropy(this.worldGroup, this.core.getMaxAnisotropy());
+    this.env.setQuality(quality);
+    const aniso = this.core.getMaxAnisotropy();
+    this.battleStage.setQuality(quality, aniso);
+    applySceneQuality(this.worldGroup, quality, aniso);
   }
 
   public setViewportMode(mode: ViewportMode): void {
@@ -283,7 +292,12 @@ export class WuxiaEngine {
     this.env.setOverrides(overrides, c);
   }
 
-  public setCharacterCatalog(chars: CharacterCatalogEntry[]): void {
+  public setCharacterCatalog(
+    chars: CharacterCatalogEntry[],
+    modId = '',
+    skills: readonly import('../core/schema/modSchema').SkillDef[] = []
+  ): void {
+    this.battleStage.setSkillCatalog(modId, skills);
     this.characterCatalog.clear();
     for (const c of chars) this.characterCatalog.set(c.id, c);
   }
@@ -337,161 +351,25 @@ export class WuxiaEngine {
     this.player.setFacingImmediate(targetRot);
   }
 
-  public playCutsceneTimeline(name: string, tagRole?: string, speed = 1): void {
-    const tlSpeed = Math.max(0.5, Math.min(4, speed || 1));
-
-    // Handle targeted scene prop/NPC timelines (e.g., Doll_1 jump/wave) independently without canceling player animations
-    if (tagRole && tagRole !== 'PLAYER' && this.composedScene) {
-      if (this.activeCutscene.dollAnim) {
-        this.activeCutscene.dollAnim.node.position.y = this.activeCutscene.dollAnim.baseY;
-        this.activeCutscene.dollAnim.node.rotation.z = this.activeCutscene.dollAnim.baseRotZ;
-        this.activeCutscene.dollAnim = undefined;
+  public playCutsceneTimeline(name: string, tagRole = '', speed = 1, options: TimelineOptions = {}): void {
+    this.story.play(name, tagRole, speed, options, () => {
+      // Custom MODs without the optional bank can still use embedded clips.
+      const clip = mapJyx2AnimToClip(name);
+      if (tagRole && tagRole !== 'PLAYER') {
+        this.findRoleHandle(tagRole)?.play(clip, true, undefined, { timeScale: speed });
+      } else if (!options.simple) {
+        this.fallbackTimeline = name;
+        this.player.playCutsceneAnim(clip, true, { timeScale: speed });
       }
-      const clean = tagRole.replace(/^Level\//, '');
-      const node =
-        this.composedScene.nodeByPath.get(tagRole) ??
-        this.composedScene.nodeByPath.get(`Level/${clean}`);
-      if (node) {
-        this.activeCutscene.dollAnim = {
-          node,
-          kind: name.includes('打招呼') ? 'wave' : 'jump',
-          baseY: node.position.y,
-          baseRotZ: node.rotation.z,
-          timer: 0,
-          duration: name.includes('打招呼') ? 2.4 : 1.5,
-        };
-      }
-      if (name.includes('软体娃娃')) {
-        return;
-      }
-      const npcHandle = this.npcHandlesById.get(tagRole) ?? this.npcHandlesById.get(clean);
-      if (npcHandle) {
-        const clip = mapJyx2AnimToClip(name);
-        npcHandle.play(clip, false, undefined, { timeScale: tlSpeed });
-        return;
-      }
-    }
-
-    this.activeCutscene.lookAround = undefined;
-
-    if (name.includes('醒来')) {
-      this.player.playCutsceneSequence([
-        {
-          clip: 'laying',
-          loopOnce: true,
-          clampWhenFinished: true,
-          timeScale: Math.min(1.5, Math.max(0.85, tlSpeed * 0.4)),
-          fadeDuration: 0.01,
-        },
-      ]);
-    } else if (name.includes('站起') || name.includes('苏醒')) {
-      this.player.playCutsceneSequence([
-        {
-          clip: 'stand_up',
-          loopOnce: true,
-          timeScale: Math.min(1.6, Math.max(1.25, tlSpeed * 0.45)),
-          maxDuration: 3.1,
-          fadeDuration: 0.2,
-          clampWhenFinished: true,
-        },
-        {
-          clip: 'look_around_idle',
-          loopOnce: false,
-          timeScale: 1.0,
-          fadeDuration: 0.35,
-        },
-      ]);
-    } else if (name.includes('迷惑')) {
-      this.player.playCutsceneSequence([
-        {
-          clip: 'maze_look',
-          loopOnce: false,
-          timeScale: Math.min(1.8, Math.max(1.2, tlSpeed * 0.5)),
-          fadeDuration: 0.22,
-        },
-      ]);
-    } else if (name.includes('四处观察') || name.includes('Around')) {
-      this.player.playCutsceneSequence([
-        {
-          clip: 'look_around',
-          loopOnce: false,
-          timeScale: Math.min(1.6, Math.max(1.1, tlSpeed * 0.45)),
-          fadeDuration: 0.22,
-        },
-      ]);
-    } else if (name.includes('转身')) {
-      const doll =
-        this.composedScene?.nodeByPath.get('Level/Bake/Static/Others/Doll_1') ??
-        this.composedScene?.nodeByPath.get('Bake/Static/Others/Doll_1');
-      const dollWorldPos = doll ? new THREE.Vector3() : null;
-      if (doll && dollWorldPos) {
-        doll.getWorldPosition(dollWorldPos);
-      }
-      this.player.playCutsceneSequence([
-        {
-          clip: 'turn_around',
-          loopOnce: true,
-          timeScale: 1.15,
-          maxDuration: 1.05,
-          fadeDuration: 0.14,
-          clampWhenFinished: true,
-        },
-        {
-          clip: 'idle',
-          loopOnce: false,
-          fadeDuration: 0.02,
-          onEnter: () => {
-            if (dollWorldPos) {
-              this.player.lookAtPoint(dollWorldPos, false);
-            } else {
-              this.player.setFacingImmediate(Math.PI / 2);
-            }
-          },
-        },
-      ]);
-    } else if (name.includes('晕倒') || name.includes('自戕') || name.includes('悲酥清风')) {
-      this.player.playCutsceneSequence([
-        {
-          clip: 'faint',
-          loopOnce: true,
-          clampWhenFinished: true,
-          fadeDuration: 0.16,
-        },
-      ]);
-    } else if (name.includes('喝酒')) {
-      this.player.playCutsceneSequence([
-        { clip: 'drink', loopOnce: true },
-        { clip: 'idle', loopOnce: false },
-      ]);
-    } else if (name.includes('挖坟')) {
-      this.player.playCutsceneSequence([{ clip: 'search', loopOnce: false }]);
-    } else if (name.includes('拔金蛇剑')) {
-      this.player.playCutsceneSequence([
-        { clip: 'pull_sword', loopOnce: true },
-        { clip: 'idle', loopOnce: false },
-      ]);
-    } else if (name.includes('演练')) {
-      this.player.playCutsceneSequence([
-        { clip: 'sword_attack', loopOnce: true },
-        { clip: 'idle', loopOnce: false },
-      ]);
-    } else if (name.includes('降龙十八掌') || name.includes('鳄鱼')) {
-      this.player.playCutsceneSequence([
-        { clip: 'attack', loopOnce: true },
-        { clip: 'idle', loopOnce: false },
-      ]);
-    } else {
-      this.player.playCutsceneAnim('bigmap_idle1');
-    }
+    });
   }
 
-  public stopCutsceneTimeline(_name?: string): void {
-    if (this.activeCutscene.dollAnim) {
-      this.activeCutscene.dollAnim.node.position.y = this.activeCutscene.dollAnim.baseY;
-      this.activeCutscene.dollAnim.node.rotation.z = this.activeCutscene.dollAnim.baseRotZ;
+  public stopCutsceneTimeline(name?: string): void {
+    this.story.stop(name);
+    if (!name || this.fallbackTimeline === name) {
+      this.player.clearCutsceneAnim();
+      this.fallbackTimeline = undefined;
     }
-    this.activeCutscene = {};
-    this.player.clearCutsceneAnim();
   }
 
   public movePlayerToNamedNode(targetName: string, parentPath?: string, targetObj?: string): void {
@@ -597,15 +475,30 @@ export class WuxiaEngine {
     this.player.navigateToWithCallback(new THREE.Vector3(toPt.x, toPt.y, toPt.z), finish, 0.5, true);
   }
 
+  private findRoleHandle(path: string) {
+    const clean = path.replace(/^Level\//, '');
+    return this.npcHandlesById.get(clean) ?? this.npcHandlesById.get(clean.replace(/^NPC\//, ''));
+  }
+
+  private restoreRoleAnimations() {
+    if (!this.currentSceneDef || !this.composedScene || this.mode === 'editor') return;
+    const prefix = this.currentSceneDef.id + ':';
+    for (const [key, controller] of Object.entries(this.roleAnimations)) {
+      if (key.startsWith(prefix)) this.switchRoleAnimation(key.slice(prefix.length), controller);
+    }
+  }
+
   public switchRoleAnimation(rolePath: string, animPath: string): void {
-    const clip = mapJyx2AnimToClip(animPath);
     if (!rolePath || rolePath === 'PLAYER') {
-      this.player.playCutsceneAnim(clip, clip === 'die' || clip === 'laying' || clip === 'faint');
+      const take = this.player.modelHandle?.bindStoryController?.(animPath);
+      if (take) this.player.playCutsceneAnim('story', !take.loop);
+      else {
+        const clip = mapJyx2AnimToClip(animPath);
+        this.player.playCutsceneAnim(clip, clip === 'die' || clip === 'laying' || clip === 'faint');
+      }
       return;
     }
-    const clean = rolePath.replace(/^Level\//, '');
-    const h = this.npcHandlesById.get(rolePath) ?? this.npcHandlesById.get(clean);
-    h?.play(clip, false);
+    this.story.setController(rolePath, animPath);
   }
 
   public setCameraFollowTarget(targetPath?: string): void {
@@ -809,6 +702,7 @@ export class WuxiaEngine {
     >;
     fixObjectFlags?: Record<string, string>;
     sceneObjectStates?: Record<string, boolean>;
+    sceneRoleAnimations?: Record<string, string>;
     worldBoat?: EngineWorldBoatState | null;
   }): void {
     this.openedChests = new Set(opts.openedChests);
@@ -825,6 +719,10 @@ export class WuxiaEngine {
     }
     if (opts.sceneObjectStates) {
       this.sceneObjectStates = opts.sceneObjectStates;
+    }
+    if (opts.sceneRoleAnimations) {
+      this.roleAnimations = opts.sceneRoleAnimations;
+      this.restoreRoleAnimations();
     }
     if (opts.worldBoat !== undefined) {
       this.savedWorldBoat = opts.worldBoat;
@@ -1194,7 +1092,14 @@ export class WuxiaEngine {
 
   private applyVisibilityFlags(): void {
     const isEditor = this.mode === 'editor';
+    const propLights: THREE.PointLight[] = [];
     for (const [key, entry] of this.entityObjects.entries()) {
+      if (entry.kind === 'prop' && this.mode !== 'battle' && entry.obj.visible) {
+        // Lanterns and fires are direct children of the generated model.
+        for (const child of entry.obj.children[0]?.children ?? []) {
+          if (child instanceof THREE.PointLight) propLights.push(child);
+        }
+      }
       if (entry.kind === 'npc') {
         const npcDef = this.currentSceneDef?.npcs.find((n) => n.id === entry.id);
         const ov =
@@ -1280,6 +1185,8 @@ export class WuxiaEngine {
         }
       }
     }
+
+    this.env.setPropLights(propLights);
 
     // Apply FixWithGameRuntime transforms (e.g. 圣堂开门 moving twin doors on "1", restoring on "0")
     if (this.composedScene?.meta?.fixObjects?.length) {
@@ -1410,6 +1317,7 @@ export class WuxiaEngine {
     const playerReady = this.player.initPlayer(sceneDef, protagonistStyle, protagonistGltfUrl, {
       visible: this.mode === 'explore',
       isCancelled: () => this.disposed || this.loadSeq !== mySeq,
+      onModelReady: group => applySceneQuality(group, this.core.getQuality(), this.core.getMaxAnisotropy()),
     });
     if (savedPos) {
       this.player.setPosition({
@@ -1437,6 +1345,7 @@ export class WuxiaEngine {
           this.env.applySceneAtmosphere(sceneDef.theme, {
             isWorldMap: sceneDef.isWorldMap,
             sceneMeta: composed.meta,
+            isEnclosedCave: !sceneDef.isWorldMap && !composed.meta.skybox?.baseUrl && !composed.meta.terrainSplat,
             center: sceneDef.isWorldMap
               ? new THREE.Vector3(-240, 0, 240)
               : this.player.pos.clone(),
@@ -1550,10 +1459,14 @@ export class WuxiaEngine {
           }
         }
 
+        applySceneQuality(this.worldGroup, this.core.getQuality(), this.core.getMaxAnisotropy());
         this.applyBakedEntityTransforms(sceneDef);
         this.applySceneNodeOverrides(sceneDef);
         this.applyVisibilityFlags();
         this.rebuildDynamicNavCollisions(sceneDef);
+        if (this.mode === 'editor' && this.editorShadingMode === 'wireframe') {
+          this.setEditorWireframeMode('wireframe');
+        }
         if (this.mode === 'editor' && this.editorSelectedTargets.length > 0) {
           this.editor.setSelectionTargets(
             this.editorSelectedTargets,
@@ -1572,6 +1485,7 @@ export class WuxiaEngine {
           await waitForPendingTextures(3500);
           if (this.disposed || this.loadSeq !== mySeq) return;
           if (this.mode === 'explore') {
+            this.restoreRoleAnimations();
             this.checkEnterTriggers(true);
           }
           await waitAnimationFrames(2);
@@ -1595,6 +1509,7 @@ export class WuxiaEngine {
       this.cameraRig.configureEditor(
         new THREE.Vector3(sceneDef.spawnPoint.x, sceneDef.spawnPoint.y + 1, sceneDef.spawnPoint.z)
       );
+      this.emitEditorCameraState(true);
     } else {
       this.cameraRig.configureExplore({
         isWorldMap: sceneDef.isWorldMap,
@@ -1626,9 +1541,12 @@ export class WuxiaEngine {
     holder.position.set(prop.position.x, prop.position.y, prop.position.z);
     holder.rotation.set(prop.rotation.x, prop.rotation.y, prop.rotation.z);
     holder.scale.set(prop.scale.x, prop.scale.y, prop.scale.z);
+    // Props start loading before composeNativeScene has finished.
+    const viewTarget = this.mode === 'editor' ? undefined : this.player.pos;
     if (prop.gltfUrl) {
       holder.add(this.createLoadingPlaceholderBox(0xfbbf24));
       const p = buildScenePropObject(prop.kind, prop.colorTint, prop.gltfUrl, {
+        viewTarget,
         onError: (err) => {
           this.callbacks.onEditorModelError?.(
             `prop:${prop.id}`,
@@ -1637,7 +1555,11 @@ export class WuxiaEngine {
           );
         },
       }).then((obj) => {
-        if (this.disposed || this.loadSeq !== seq || this.entitySyncSeq !== syncSeq) return;
+        if (this.disposed || this.loadSeq !== seq || this.entitySyncSeq !== syncSeq) {
+          disposeObjectSubtree(obj);
+          return;
+        }
+        disposeObjectSubtree(holder);
         holder.clear();
         holder.add(obj);
         this.tagEntitySubtree('prop', prop.id, holder);
@@ -1656,7 +1578,7 @@ export class WuxiaEngine {
       });
       pending?.push(p);
     } else {
-      holder.add(createPropMesh(prop.kind, prop.colorTint));
+      holder.add(createPropMesh(prop.kind, prop.colorTint, viewTarget));
     }
     return { obj: holder, sig };
   }
@@ -1690,12 +1612,22 @@ export class WuxiaEngine {
       obj = createSteleMesh();
     } else {
       obj = new THREE.Group();
+      const useFigure = () => {
+        const rig = createCharacterRig((info?.modelStyle as never) ?? 'hero', 0x38bdf8);
+        obj.add(rig.group);
+        this.figures.set(obj, rig);
+      };
       if (customUrl) {
         obj.add(this.createLoadingPlaceholderBox(0x38bdf8));
         const p = loadNativeCharacter(customUrl, 0x38bdf8)
           .then((handle) => {
-            if (this.disposed || this.loadSeq !== seq || this.entitySyncSeq !== syncSeq) return;
+            if (this.disposed || this.loadSeq !== seq || this.entitySyncSeq !== syncSeq) {
+              disposeObjectSubtree(handle.group);
+              return;
+            }
+            disposeObjectSubtree(obj);
             obj.clear();
+            applySceneQuality(handle.group, this.core.getQuality(), this.core.getMaxAnisotropy());
             obj.add(handle.group);
             this.tagEntitySubtree('npc', npc.id, obj);
             this.npcHandles.push(handle);
@@ -1721,13 +1653,14 @@ export class WuxiaEngine {
               customUrl,
               (err as Error)?.message || '角色模型加载失败'
             );
+            disposeObjectSubtree(obj);
             obj.clear();
-            obj.add(createCharacterRig((info?.modelStyle as never) ?? 'hero', 0x38bdf8).group);
+            useFigure();
             this.tagEntitySubtree('npc', npc.id, obj);
           });
         pending?.push(p);
       } else {
-        obj.add(createCharacterRig((info?.modelStyle as never) ?? 'hero', 0x38bdf8).group);
+        useFigure();
       }
     }
     obj.position.set(npc.position.x, npc.position.y, npc.position.z);
@@ -1769,7 +1702,11 @@ export class WuxiaEngine {
           );
         },
       }).then((loaded) => {
-        if (this.disposed || this.loadSeq !== seq || this.entitySyncSeq !== syncSeq) return;
+        if (this.disposed || this.loadSeq !== seq || this.entitySyncSeq !== syncSeq) {
+          disposeObjectSubtree(loaded);
+          return;
+        }
+        disposeObjectSubtree(holder);
         holder.clear();
         holder.add(loaded);
         this.tagEntitySubtree('chest', chest.id, holder);
@@ -1968,7 +1905,9 @@ export class WuxiaEngine {
   }
 
   private clearWorld(): void {
-    this.stopCutsceneTimeline();
+    this.story.clear();
+    this.player.clearCutsceneAnim();
+    this.fallbackTimeline = undefined;
     this.clearTargetHighlight();
     this.cameraRig.setCutsceneFocus(null);
     this.cameraRig.setFollowOccluderRoot(null);
@@ -2000,8 +1939,11 @@ export class WuxiaEngine {
     this.insideTriggerIds.clear();
     this.npcHandles = [];
     this.npcHandlesById.clear();
+    this.figures.clear();
+    this.env.setPropLights([]);
 
     if (this.composedScene) {
+      this.composedScene.root.removeFromParent();
       this.composedScene.dispose();
       this.composedScene = null;
     }
@@ -2086,9 +2028,10 @@ export class WuxiaEngine {
   public switchBattleUnitSkillStance(
     unitId: string,
     category?: import('../core/schema/modSchema').SkillCategory,
-    weaponCode?: number
+    weaponCode?: number,
+    skillId?: string
   ): void {
-    this.battleStage.switchUnitSkillStance(unitId, category, weaponCode);
+    this.battleStage.switchUnitSkillStance(unitId, category, weaponCode, skillId);
   }
 
   public playBattleUnitClip(unitId: string, clip: CharacterClipKey): void {
@@ -2786,12 +2729,219 @@ export class WuxiaEngine {
     return out;
   }
 
-  public setGizmoMode(mode: 'translate' | 'rotate' | 'scale'): void {
-    this.editor.setGizmoMode(mode);
+  public getSceneHierarchyTree(): SceneGlbHierarchyNode[] {
+    if (!this.composedScene?.glbRoot) return [];
+    const glbRoot = this.composedScene.glbRoot;
+    const overrides = this.currentSceneDef?.sceneNodeOverrides ?? {};
+
+    const classifyNodeKind = (node: THREE.Object3D): SceneGlbNodeKind => {
+      const lower = (node.name || '').toLowerCase();
+      if (node.userData?.isNativeWater || /water|river|lake|pond/.test(lower)) return 'water';
+      if (lower === 'terrain' || lower.includes('terrainmesh')) return 'terrain';
+      if ((node as THREE.Light).isLight || /light/.test(lower)) return 'light';
+      if ((node as THREE.Mesh).isMesh) return 'mesh';
+      return 'group';
+    };
+
+    const buildNode = (node: THREE.Object3D, parentFolder: string, depth: number): SceneGlbHierarchyNode | null => {
+      if (
+        node.userData?.isJyx2Outline ||
+        node.userData?.isJyx2GhostDepth ||
+        node.userData?.isJyx2Lightbeam ||
+        node.userData?.isShadowsOnly
+      ) {
+        return null;
+      }
+      const rawName = node.name || node.type || 'Node';
+      const nodePath = (node.userData?._jyx3NodePath as string | undefined) ?? '';
+      const hasOwnMesh = Boolean((node as THREE.Mesh).isMesh);
+      const children: SceneGlbHierarchyNode[] = [];
+      let meshCount = hasOwnMesh ? 1 : 0;
+
+      if (depth < 14) {
+        for (const ch of node.children) {
+          const built = buildNode(ch, rawName, depth + 1);
+          if (built) {
+            children.push(built);
+            meshCount += built.meshCount;
+          }
+        }
+      }
+
+      // Prune empty non-mesh helper nodes with no path and no children
+      if (!nodePath && children.length === 0 && !hasOwnMesh) return null;
+      if (!hasOwnMesh && children.length === 0 && isStructuralFolderName(rawName)) return null;
+
+      const isFolder = !hasOwnMesh && (children.length > 0 || isStructuralFolderName(rawName));
+      const displayName = isFolder
+        ? rawName
+        : formatJyx2AssetLabel(rawName, parentFolder);
+      const entRef = node.userData?.jyx3EntityRef as
+        | { kind: 'npc' | 'chest' | 'portal'; id: string }
+        | undefined;
+
+      return {
+        nodePath: nodePath || rawName,
+        name: rawName,
+        displayName,
+        nodeKind: classifyNodeKind(node),
+        visible: node.visible,
+        overridden: Boolean(nodePath && overrides[nodePath]),
+        meshCount,
+        entityRef: entRef,
+        children,
+      };
+    };
+
+    const roots: SceneGlbHierarchyNode[] = [];
+    for (const ch of glbRoot.children) {
+      const built = buildNode(ch, '', 0);
+      if (built) roots.push(built);
+    }
+    return roots;
   }
 
-  public setGridSnap(enabled: boolean): void {
-    this.editor.setGridSnap(enabled);
+  public hasSceneWater(): boolean {
+    if (!this.composedScene) return false;
+    let found = false;
+    this.composedScene.root.traverse((obj) => {
+      if (!found && obj.userData?.isNativeWater) found = true;
+    });
+    return found;
+  }
+
+  public setGizmoMode(mode: EditorGizmoMode): void {
+    this.editor.setGizmoMode(mode);
+    const dom = this.core.renderer.domElement;
+    if (this.mode === 'editor') {
+      dom.style.cursor = mode === 'hand' ? 'grab' : '';
+    }
+  }
+
+  public setGizmoSpace(space: EditorGizmoSpace): void {
+    this.editor.setGizmoSpace(space);
+  }
+
+  public setGridSnap(
+    enabled: boolean,
+    translateStep = 0.5,
+    rotateDegStep = 15,
+    scaleStep = 0.1
+  ): void {
+    this.editor.setGridSnap(enabled, translateStep, rotateDegStep, scaleStep);
+  }
+
+  public setEditorGridVisible(visible: boolean): void {
+    this.editor.setAlignmentGridVisible(visible, this.mode === 'editor');
+  }
+
+  public setEditorWireframeMode(mode: EditorShadingMode): void {
+    this.editorShadingMode = mode;
+    const applyRoot = (root: THREE.Object3D | null | undefined) => {
+      if (!root) return;
+      root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh || !mesh.material) return;
+        if (
+          mesh.userData?.isJyx2Outline ||
+          mesh.userData?.isJyx2GhostDepth ||
+          mesh.userData?.isJyx2Lightbeam
+        ) {
+          return;
+        }
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          const matWithWire = m as THREE.Material & { wireframe?: boolean };
+          if (typeof matWithWire.wireframe !== 'boolean') continue;
+          if (!this.origWireframeMap.has(m)) {
+            this.origWireframeMap.set(m, matWithWire.wireframe);
+          }
+          matWithWire.wireframe =
+            mode === 'wireframe' ? true : (this.origWireframeMap.get(m) ?? false);
+        }
+      });
+    };
+    applyRoot(this.composedScene?.root);
+    applyRoot(this.worldGroup);
+  }
+
+  public setEditorCameraView(preset: EditorCameraViewPreset): void {
+    this.cameraRig.setEditorCameraView(preset);
+    this.emitEditorCameraState(true);
+  }
+
+  public setEditorCameraFov(fov: number): void {
+    this.cameraRig.setEditorFov(fov);
+    this.emitEditorCameraState(true);
+  }
+
+  public setEditorFlySpeed(speed: number): void {
+    this.cameraRig.setEditorFlySpeed(speed);
+    this.emitEditorCameraState(true);
+  }
+
+  public getEditorCameraState(): EditorCameraState {
+    return this.cameraRig.getEditorCameraState();
+  }
+
+  private emitEditorCameraState(force = false): void {
+    if (this.mode !== 'editor' || !this.callbacks.onEditorCameraChange) return;
+    const st = this.cameraRig.getEditorCameraState();
+    const sig = `${st.yaw.toFixed(3)}|${st.pitch.toFixed(3)}|${st.fov.toFixed(1)}|${st.flySpeed.toFixed(1)}|${st.viewLabel}`;
+    if (!force && sig === this.lastEditorCamSig) return;
+    this.lastEditorCamSig = sig;
+    this.callbacks.onEditorCameraChange(st);
+  }
+
+  public raycastEditorClientPoint(
+    clientX: number,
+    clientY: number
+  ): { x: number; y: number; z: number } | null {
+    const dom = this.core.renderer.domElement;
+    const rect = dom.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    this.raycaster.setFromCamera(ndc, this.core.camera);
+    return this.editor.raycastPlacementPoint(
+      this.raycaster,
+      this.composedScene?.glbRoot ?? this.composedScene?.terrainMesh ?? null,
+      this.groundPlane
+    );
+  }
+
+  public updateEditorDropHover(
+    clientX: number,
+    clientY: number
+  ): { x: number; y: number; z: number } | null {
+    const dom = this.core.renderer.domElement;
+    const rect = dom.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    this.raycaster.setFromCamera(ndc, this.core.camera);
+    const pt = this.editor.raycastPlacementPoint(
+      this.raycaster,
+      this.composedScene?.glbRoot ?? this.composedScene?.terrainMesh ?? null,
+      this.groundPlane
+    );
+    if (pt) {
+      this.editor.setPlaceActive(true);
+      this.editor.updatePlacementHover(
+        this.raycaster,
+        this.composedScene?.glbRoot ?? this.composedScene?.terrainMesh ?? null,
+        this.groundPlane
+      );
+    }
+    return pt;
+  }
+
+  public clearEditorDropHover(restorePlaceActive = false): void {
+    this.editor.setPlaceActive(restorePlaceActive);
   }
 
   public focusSelection(): void {
@@ -2978,7 +3128,8 @@ export class WuxiaEngine {
       this.editorRmbDown ||
       this.editorMmbDown ||
       this.editorAltLmbDown ||
-      this.editorAltRmbDown
+      this.editorAltRmbDown ||
+      this.editorHandPanDown
     );
   }
 
@@ -3009,6 +3160,7 @@ export class WuxiaEngine {
     window.addEventListener('keyup', this.onKeyUp);
     dom.addEventListener('wheel', this.onWheel, { passive: false });
     dom.addEventListener('pointerdown', this.onPointerDown);
+    dom.addEventListener('dblclick', this.onDoubleClick);
     dom.addEventListener('contextmenu', this.onContextMenu);
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
@@ -3044,6 +3196,7 @@ export class WuxiaEngine {
     this.editorMmbDown = false;
     this.editorAltLmbDown = false;
     this.editorAltRmbDown = false;
+    this.editorHandPanDown = false;
     this.editorFlyUsed = false;
     this.editorWalkablePainting = false;
     this.editorTerrainPainting = false;
@@ -3116,6 +3269,24 @@ export class WuxiaEngine {
     }
   };
 
+  private onDoubleClick = (e: MouseEvent) => {
+    if (
+      this.mode !== 'editor' ||
+      this.inputBlocked ||
+      e.target !== this.core.renderer.domElement ||
+      this.editor.isPlaceActive() ||
+      this.editor.isTerrainBrushActive() ||
+      this.editor.isWalkablePaintActive() ||
+      this.editor.isPaintActive() ||
+      this.editor.isHandToolActive()
+    ) {
+      return;
+    }
+    if (this.editorSelectedTargets.length > 0) {
+      this.focusSelection();
+    }
+  };
+
   private readonly touchPoints = new Map<number, { x: number; y: number; startX: number; startY: number }>();
   private touchDrag = false;
   private pinchPixels = 0;
@@ -3168,6 +3339,24 @@ export class WuxiaEngine {
       }
       if (e.button === 0 && e.altKey && !this.editor.isGizmoActive()) {
         this.editorAltLmbDown = true;
+        this.activeEditorNavPointerId = e.pointerId;
+        try {
+          dom.setPointerCapture?.(e.pointerId);
+        } catch {
+          // ignore
+        }
+        dom.style.cursor = 'grabbing';
+        return;
+      }
+      if (
+        e.button === 0 &&
+        this.editor.isHandToolActive() &&
+        !this.editor.isPlaceActive() &&
+        !this.editor.isWalkablePaintActive() &&
+        !this.editor.isTerrainBrushActive() &&
+        !this.editor.isPaintActive()
+      ) {
+        this.editorHandPanDown = true;
         this.activeEditorNavPointerId = e.pointerId;
         try {
           dom.setPointerCapture?.(e.pointerId);
@@ -3308,7 +3497,7 @@ export class WuxiaEngine {
         this.cameraRig.editorZoom(dy * 4);
         return;
       }
-      if (this.editorMmbDown) {
+      if (this.editorMmbDown || this.editorHandPanDown) {
         this.cameraRig.editorPanDrag(dx, dy);
         return;
       }
@@ -3459,20 +3648,34 @@ export class WuxiaEngine {
         this.editorAltRmbDown = false;
         this.editorRmbDrag = 0;
         this.editorFlyUsed = false;
-        dom.style.cursor = '';
-        if (!this.inputBlocked && wasEditorClick && this.editor.isPlaceActive()) {
-          this.callbacks.onEditorCancelPlace?.();
+        dom.style.cursor = this.editor.isHandToolActive() ? 'grab' : '';
+        if (!this.inputBlocked && wasEditorClick) {
+          if (this.editor.isPlaceActive()) {
+            this.callbacks.onEditorCancelPlace?.();
+          } else {
+            const worldPos = this.raycastEditorClientPoint(e.clientX, e.clientY);
+            this.callbacks.onEditorContextMenu?.({
+              clientX: e.clientX,
+              clientY: e.clientY,
+              worldPos,
+            });
+          }
         }
         return;
       }
       if (e.button === 1 && this.editorMmbDown) {
         this.editorMmbDown = false;
-        dom.style.cursor = '';
+        dom.style.cursor = this.editor.isHandToolActive() ? 'grab' : '';
         return;
       }
       if (e.button === 0 && this.editorAltLmbDown) {
         this.editorAltLmbDown = false;
-        dom.style.cursor = '';
+        dom.style.cursor = this.editor.isHandToolActive() ? 'grab' : '';
+        return;
+      }
+      if (e.button === 0 && this.editorHandPanDown) {
+        this.editorHandPanDown = false;
+        dom.style.cursor = 'grab';
         return;
       }
     }
@@ -3723,8 +3926,8 @@ export class WuxiaEngine {
       for (const p of this.portalsList) {
         if (p.obj.children[0]) p.obj.children[0].rotation.z = elapsed * 0.9;
       }
-      if (this.composedScene) {
-        if (this.composedScene.sceneMixer && this.mode !== 'battle') {
+      if (this.composedScene && this.mode !== 'battle') {
+        if (this.composedScene.sceneMixer) {
           this.composedScene.sceneMixer.update(dt);
         }
         this.composedScene.waterSystem.update(
@@ -3754,6 +3957,10 @@ export class WuxiaEngine {
         this.activeChestAnims = remaining;
       }
       for (const h of this.npcHandles) h.update(dt);
+      for (const [obj, rig] of this.figures) {
+        if (!obj.parent) this.figures.delete(obj);
+        else if (obj.visible) poseFigure(rig, elapsed + obj.id, dt, 0);
+      }
 
       if (this.mode === 'explore' && this.currentSceneDef) {
         // Keyboard Q/E smooth horizontal scene camera rotation (regular scenes only, never BigMap)
@@ -3815,32 +4022,9 @@ export class WuxiaEngine {
           }
         }
         if (this.inputBlocked) {
-          if (this.activeCutscene.lookAround) {
-            this.activeCutscene.lookAround.timer += dt;
-            const sway = Math.sin(this.activeCutscene.lookAround.timer * 3.1) * 0.65;
-            this.player.setTargetRotY(this.activeCutscene.lookAround.baseRotY + sway);
-          }
-          if (!isScriptedWalking) {
-            this.player.gltfHandleUpdateOnly(dt);
-          }
+          if (!isScriptedWalking) this.player.gltfHandleUpdateOnly(dt);
         }
-        if (this.activeCutscene.dollAnim) {
-          const d = this.activeCutscene.dollAnim;
-          d.timer += dt;
-          if (d.timer < d.duration) {
-            if (d.kind === 'jump') {
-              const hop = Math.abs(Math.sin(d.timer * Math.PI * 3.0)) * 0.32;
-              d.node.position.y = d.baseY + hop;
-            } else {
-              d.node.position.y = d.baseY + Math.abs(Math.sin(d.timer * Math.PI * 2.0)) * 0.1;
-              d.node.rotation.z = d.baseRotZ + Math.sin(d.timer * Math.PI * 4.5) * 0.16;
-            }
-          } else {
-            d.node.position.y = d.baseY;
-            d.node.rotation.z = d.baseRotZ;
-            this.activeCutscene.dollAnim = undefined;
-          }
-        }
+        this.story.update(dt, this.core.camera);
         this.cameraRig.updateExplore(dt, this.player.pos, this.player.rotY);
         this.env.followFocusPoint(this.player.pos);
         if (res.moved) {
@@ -3879,7 +4063,7 @@ export class WuxiaEngine {
             this.cameraRig.panBattle(axes.x * dt * 16, axes.z * dt * 16);
           }
         }
-        this.battleStage.update(dt, elapsed);
+        this.battleStage.update(dt, elapsed, this.env.getSunDirection(), this.env.getSkyColor());
         this.cameraRig.updateBattle(dt);
       } else if (this.mode === 'editor') {
         if (this.editorRmbDown && !this.inputBlocked) {
@@ -3902,6 +4086,7 @@ export class WuxiaEngine {
           }
         }
         this.editor.updateSelectionBox();
+        this.emitEditorCameraState(false);
       }
 
       this.post.render();
@@ -4012,6 +4197,8 @@ export class WuxiaEngine {
           const hlNdc = Math.max(prevNdc * 2.6, 0.0048);
 
           existingOutline.visible = true;
+          outMat.userData.interacting = true;
+          outMat.visible = true;
           outMat.color.setHex(0xff2418);
           outMat.toneMapped = false;
           outMat.userData._targetOutlineNDC = hlNdc;
@@ -4021,6 +4208,8 @@ export class WuxiaEngine {
           this.highlightedOutlineTargets.push({ mat: outMat, baseNdc: hlNdc });
           this.highlightedRestore.push(() => {
             existingOutline.visible = mesh.visible ? prevVisible : false;
+            outMat.userData.interacting = false;
+            outMat.visible = this.core.getQuality() !== 'low';
             outMat.color.copy(prevColor);
             outMat.toneMapped = prevTone;
             outMat.userData._targetOutlineNDC = prevNdc;
@@ -4461,6 +4650,7 @@ export class WuxiaEngine {
     window.removeEventListener('keyup', this.onKeyUp);
     dom.removeEventListener('wheel', this.onWheel);
     dom.removeEventListener('pointerdown', this.onPointerDown);
+    dom.removeEventListener('dblclick', this.onDoubleClick);
     dom.removeEventListener('contextmenu', this.onContextMenu);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
@@ -4536,6 +4726,10 @@ function mapJyx2AnimToClip(name: string): CharacterClipKey {
   if (name.includes('晕') || name.includes('倒') || name.includes('faint')) return 'faint';
   if (name.includes('躺') || name.includes('醒来')) return 'laying';
   if (name.includes('站起') || name.includes('苏醒')) return 'stand_up';
+  if (name.includes('四处观察')) return 'look_around';
+  if (name.includes('迷惑')) return 'maze_look';
+  if (name.includes('转身')) return 'turn_around';
+  if (name.includes('拔')) return 'pull_sword';
   if (name.includes('剑')) return 'sword_attack';
   if (name.includes('攻') || name.includes('打') || name.includes('掌')) return 'attack';
   if (name.includes('走') || name.includes('walk')) return 'walk';

@@ -42,6 +42,7 @@ export type EditorTab =
   | 'battlefield'
   | 'assets'
   | 'events'
+  | 'data'
   | 'characters'
   | 'skills'
   | 'items'
@@ -49,9 +50,27 @@ export type EditorTab =
   | 'shops'
   | 'meta';
 
+export type BuiltinDataTableKey = 'characters' | 'skills' | 'items' | 'battles' | 'shops';
+export type DataConfigTableKey = BuiltinDataTableKey | `custom:${string}`;
+
+export function isBuiltinDataTab(tab: EditorTab): tab is BuiltinDataTableKey {
+  return (
+    tab === 'characters' ||
+    tab === 'skills' ||
+    tab === 'items' ||
+    tab === 'battles' ||
+    tab === 'shops'
+  );
+}
+
+export function isDataConfigTab(tab: EditorTab): boolean {
+  return tab === 'data' || isBuiltinDataTab(tab);
+}
+
 export type BattlefieldTargetMode = 'battle' | 'scene';
 
-export type GizmoMode = 'translate' | 'rotate' | 'scale';
+export type GizmoMode = 'hand' | 'translate' | 'rotate' | 'scale';
+export type GizmoSpace = 'world' | 'local';
 export type GridPaintTool = 'off' | GridCellType;
 export type WalkablePaintTool = EditorWalkablePaintMode;
 
@@ -102,6 +121,7 @@ interface EditorStoreState {
   selectedTarget: SelectedEditorTarget | null;
   selectedTargets: SelectedEditorTarget[];
   gizmoMode: GizmoMode;
+  gizmoSpace: GizmoSpace;
   paintTool: GridPaintTool;
   walkablePaintTool: WalkablePaintTool;
   walkableBrushRadius: number;
@@ -125,6 +145,8 @@ interface EditorStoreState {
   selectedItemId: string;
   selectedBattleId: string;
   selectedShopId: string;
+  activeDataTable: DataConfigTableKey;
+  selectedCustomRowId: string;
   battlefieldTargetMode: BattlefieldTargetMode;
 
   loadModIntoEditor: (mod: ModPackage) => void;
@@ -154,6 +176,7 @@ interface EditorStoreState {
   addSelectedTargets: (targets: SelectedEditorTarget[]) => void;
   clearSelection: () => void;
   setGizmoMode: (mode: GizmoMode) => void;
+  setGizmoSpace: (space: GizmoSpace) => void;
   setPaintTool: (tool: GridPaintTool) => void;
   setWalkablePaintTool: (tool: WalkablePaintTool) => void;
   setWalkableBrushRadius: (radius: number) => void;
@@ -177,6 +200,8 @@ interface EditorStoreState {
   setSelectedItemId: (id: string) => void;
   setSelectedBattleId: (id: string) => void;
   setSelectedShopId: (id: string) => void;
+  setActiveDataTable: (tableKey: DataConfigTableKey) => void;
+  setSelectedCustomRowId: (rowId: string) => void;
   setBattlefieldTargetMode: (mode: BattlefieldTargetMode) => void;
 
   beginTransformDrag: () => void;
@@ -208,6 +233,7 @@ interface EditorStoreState {
     sceneNodeWorldPos?: { x: number; y: number; z: number } | Record<string, { x: number; y: number; z: number }>
   ) => void;
   deleteSelectedEntity: () => void;
+  renameEntity: (target: SelectedEditorTarget, nextName: string) => void;
   paintWalkableAt: (
     pos: { x: number; y: number; z: number },
     overrideMode?: 'walkable' | 'blocked' | 'erase',
@@ -384,10 +410,13 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
     validation: validateMod(initMod),
 
     activeTab: 'scene',
+    activeDataTable: 'characters',
+    selectedCustomRowId: '',
     ...initialIds(initMod),
     selectedTarget: null,
     selectedTargets: [],
     gizmoMode: 'translate',
+    gizmoSpace: 'world',
     paintTool: 'off',
     walkablePaintTool: 'off',
     walkableBrushRadius: 1.2,
@@ -557,7 +586,24 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
     markSaved: () => set({ dirty: false, lastSavedAt: new Date().toISOString() }),
     markReloaded: () => set({ dirty: false, lastReloadedAt: new Date().toISOString() }),
 
-    setActiveTab: (activeTab) => set({ activeTab }),
+    setActiveTab: (activeTab) =>
+      set((s) => ({
+        activeTab,
+        activeDataTable: isBuiltinDataTab(activeTab) ? activeTab : s.activeDataTable,
+      })),
+    setActiveDataTable: (activeDataTable) =>
+      set((s) => {
+        if (activeDataTable.startsWith('custom:')) {
+          const tableId = activeDataTable.slice('custom:'.length);
+          const tbl = (s.mod.customTables ?? []).find((t) => t.id === tableId);
+          return {
+            activeDataTable,
+            selectedCustomRowId: tbl?.rows[0]?.id ?? '',
+          };
+        }
+        return { activeDataTable };
+      }),
+    setSelectedCustomRowId: (selectedCustomRowId) => set({ selectedCustomRowId }),
     setSelectedSceneId: (selectedSceneId) =>
       set({
         selectedSceneId,
@@ -598,6 +644,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
     },
     clearSelection: () => set({ selectedTarget: null, selectedTargets: [] }),
     setGizmoMode: (gizmoMode) => set({ gizmoMode }),
+    setGizmoSpace: (gizmoSpace) => set({ gizmoSpace }),
     setPaintTool: (paintTool) =>
       set({
         paintTool,
@@ -998,6 +1045,32 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         }
       });
       set({ selectedTarget: null, selectedTargets: [] });
+    },
+
+    renameEntity: (target, nextName) => {
+      const clean = nextName.trim();
+      if (!clean) return;
+      const { selectedSceneId, mutateMod } = get();
+      mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === selectedSceneId);
+        if (!scene) return;
+        if (target.kind === 'prop') {
+          const item = scene.props.find((p) => p.id === target.id);
+          if (item) item.name = clean;
+        } else if (target.kind === 'npc') {
+          const item = scene.npcs.find((n) => n.id === target.id);
+          if (item) item.displayName = clean;
+        } else if (target.kind === 'chest') {
+          const item = scene.chests.find((c) => c.id === target.id);
+          if (item) item.name = clean;
+        } else if (target.kind === 'portal') {
+          const item = scene.portals.find((p) => p.id === target.id);
+          if (item) item.label = clean;
+        } else if (target.kind === 'trigger') {
+          const item = scene.triggers.find((tr) => tr.id === target.id);
+          if (item) item.name = clean;
+        }
+      });
     },
 
     paintWalkableAt: (pos, overrideMode, overrideRadius) => {

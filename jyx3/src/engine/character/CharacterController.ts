@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { sampleTerrainHeightDelta } from '../../core/editor/terrainBrush';
 import type { SceneDef, TerrainEditConfig } from '../../core/schema/modSchema';
 import type { AnimatedCharacterHandle, CharacterClipKey } from '../core/types';
-import { createCharacterRig, type CharacterRig } from '../pipeline/WuxiaPrefabs';
+import { disposeObjectSubtree } from '../core/AssetCache';
+import { createCharacterRig, poseFigure, type CharacterRig } from '../pipeline/WuxiaPrefabs';
 import { isFoliageLeafMaterial } from '../pipeline/NativeMaterialSystem';
 import { loadNativeCharacter } from './CharacterAnimator';
 import { NAV_AREA_NORMAL, NavMeshPathfinder } from './NavMeshPathfinder';
@@ -46,6 +47,7 @@ export function isWalkableSurfaceMesh(
   if (!mesh.isMesh || (mesh as THREE.SkinnedMesh).isSkinnedMesh) return false;
   if (!mesh.geometry?.getAttribute('position')) return false;
   if (
+    mesh.userData?.isLandscapeDetail ||
     mesh.userData?.isJyx2Outline ||
     mesh.userData?.isJyx2GhostDepth ||
     mesh.userData?.isJyx2Ghost ||
@@ -167,6 +169,7 @@ export class CharacterController {
 
   private fallbackRig: CharacterRig | null = null;
   private gltfHandle: AnimatedCharacterHandle | null = null;
+  public get modelHandle() { return this.gltfHandle; }
   private pointLight: THREE.PointLight | null = null;
   private navMesh: NavMeshPathfinder | null = null;
   private areaMask = NAV_AREA_NORMAL;
@@ -202,7 +205,7 @@ export class CharacterController {
     sceneDef: SceneDef,
     style: string,
     gltfUrl: string | undefined,
-    opts: { visible: boolean; isCancelled: () => boolean }
+    opts: { visible: boolean; isCancelled: () => boolean; onModelReady?: (group: THREE.Group) => void }
   ): Promise<void> {
     this.waypoints = [];
     this.isScriptedAutoWalk = false;
@@ -224,12 +227,17 @@ export class CharacterController {
     this.scale = sceneDef.isWorldMap ? 0.7 : 1.0;
     this.baseSpeed = sceneDef.isWorldMap ? 12.0 : 7.8;
 
-    this.fallbackRig = createCharacterRig(style as never, 0xf59e0b);
-    this.fallbackRig.group.position.copy(this.pos);
-    this.fallbackRig.group.rotation.y = this.rotY;
-    this.fallbackRig.group.visible = opts.visible && !gltfUrl;
-    this.worldGroup.add(this.fallbackRig.group);
+    this.fallbackRig = null;
     this.gltfHandle = null;
+    const useFigure = () => {
+      const rig = createCharacterRig(style as never, 0xf59e0b);
+      rig.group.position.copy(this.pos);
+      rig.group.rotation.y = this.rotY;
+      rig.group.visible = opts.visible;
+      this.worldGroup.add(rig.group);
+      this.fallbackRig = rig;
+    };
+    if (!gltfUrl) useFigure();
 
     // 1:1 JYX2 NavgationPointer decal (decal.pointer.mat green ground ripple)
     this.destRing = new THREE.Mesh(
@@ -251,14 +259,17 @@ export class CharacterController {
     if (gltfUrl) {
       return loadNativeCharacter(gltfUrl, 0xf59e0b)
         .then((handle) => {
-          if (opts.isCancelled()) return;
+          if (opts.isCancelled()) {
+            disposeObjectSubtree(handle.group);
+            return;
+          }
+          opts.onModelReady?.(handle.group);
           this.gltfHandle = handle;
           handle.group.position.copy(this.pos);
           handle.group.rotation.y = this.rotY;
           handle.group.scale.setScalar(this.scale);
           handle.group.visible = opts.visible;
           this.worldGroup.add(handle.group);
-          if (this.fallbackRig) this.fallbackRig.group.visible = false;
           if (this.currentCutsceneStep) {
             this.playCutsceneStepNow(this.currentCutsceneStep);
           } else if (this.cutsceneAnim) {
@@ -271,7 +282,7 @@ export class CharacterController {
           }
         })
         .catch(() => {
-          if (this.fallbackRig) this.fallbackRig.group.visible = opts.visible;
+          if (!opts.isCancelled() && !this.gltfHandle) useFigure();
         });
     }
     return Promise.resolve();
@@ -671,7 +682,7 @@ export class CharacterController {
       Math.cos(this.targetRotY - this.rotY)
     );
     if (!isProne && Math.abs(angleDiff) > 0.005) {
-      this.rotY += angleDiff * Math.min(1, dt * 6.5);
+      this.rotY += angleDiff * (1 - Math.exp(-7 * dt));
       this.syncTransform();
     }
     if (this.currentCutsceneStep?.maxDuration) {
@@ -741,6 +752,7 @@ export class CharacterController {
 
     const sprinting = !ignoreManualInput && (this.keysPressed.has('shift') || this.analogSprint);
     const speed = this.baseSpeed * (sprinting ? 1.42 : 1.0);
+    const startX = this.pos.x, startZ = this.pos.z;
     let moving = false;
 
     if (Math.abs(moveX) > 0.05 || Math.abs(moveZ) > 0.05) {
@@ -807,7 +819,7 @@ export class CharacterController {
       Math.sin(this.targetRotY - this.rotY),
       Math.cos(this.targetRotY - this.rotY)
     );
-    this.rotY += angleDiff * Math.min(1, dt * 15);
+    this.rotY += angleDiff * (1 - Math.exp(-17 * dt));
 
     // Clamp only procedural custom scenes without exported geometry
     if (!sceneDef.sceneGltfUrl) {
@@ -831,39 +843,34 @@ export class CharacterController {
       }
     }
 
+    const travel = Math.hypot(this.pos.x - startX, this.pos.z - startZ);
+    moving = moving && travel > 0.00001;
     if (moving) {
       this.bigMapIdleTimer = 0;
       this.playingBigMapIdle = false;
-      this.gltfHandle?.play(sprinting ? 'run' : 'walk');
-      if (this.fallbackRig) {
-        const swing = Math.sin(elapsed * (sprinting ? 14 : 11)) * 0.6;
-        this.fallbackRig.leftLeg.rotation.x = swing;
-        this.fallbackRig.rightLeg.rotation.x = -swing;
-        this.fallbackRig.leftArm.rotation.x = -swing * 0.7;
-        this.fallbackRig.rightArm.rotation.x = swing * 0.7;
-      }
+      const pace = travel / Math.max(0.0001, dt * speed);
+      this.gltfHandle?.setLocomotion?.(sprinting, pace, angleDiff);
+      if (this.fallbackRig) poseFigure(this.fallbackRig, elapsed, dt, sprinting ? 14 : 11);
     } else {
       if (sceneDef.isWorldMap && !this.cutsceneAnim && !this.playingBigMapIdle && this.gltfHandle) {
         this.bigMapIdleTimer += dt;
-        if (this.bigMapIdleTimer > 6.5) {
+        if (this.bigMapIdleTimer > 7) {
           this.bigMapIdleTimer = 0;
-          this.playingBigMapIdle = true;
-          const variant = Math.random() < 0.5 ? 'bigmap_idle1' : 'bigmap_idle2';
-          this.gltfHandle.play(variant, true, () => {
-            this.playingBigMapIdle = false;
-            if (!this.cutsceneAnim) this.gltfHandle?.play('idle');
-          });
+          const { bigmap_idle1, bigmap_idle2 } = this.gltfHandle.actions;
+          if (bigmap_idle1 || bigmap_idle2) {
+            this.playingBigMapIdle = true;
+            const useFirst = bigmap_idle1 && (!bigmap_idle2 || Math.random() < 0.5);
+            this.gltfHandle.play(useFirst ? 'bigmap_idle1' : 'bigmap_idle2', true, () => {
+              this.playingBigMapIdle = false;
+              if (!this.cutsceneAnim) this.gltfHandle?.play('idle');
+            });
+          }
         }
       }
       if (!this.cutsceneAnim && !this.playingBigMapIdle) {
         this.gltfHandle?.play('idle');
       }
-      if (this.fallbackRig) {
-        this.fallbackRig.leftLeg.rotation.x *= 0.85;
-        this.fallbackRig.rightLeg.rotation.x *= 0.85;
-        this.fallbackRig.leftArm.rotation.x *= 0.85;
-        this.fallbackRig.rightArm.rotation.x *= 0.85;
-      }
+      if (this.fallbackRig) poseFigure(this.fallbackRig, elapsed, dt, 0);
     }
 
     this.gltfHandle?.update(dt);

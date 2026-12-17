@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { bladeTrail } from './BladeTrail';
 import type { SkillVfxConfig, SkillVfxLayer } from '../../core/schema/modSchema';
 import {
   disposeObjectSubtree,
@@ -104,6 +105,17 @@ export class MartialArtsVfxEngine {
     this.hostGroup = hostGroup;
     this.jyx2Vfx = new Jyx2VfxRuntime(hostGroup);
     preloadJyx2VfxCatalog();
+  }
+
+  public setParticleDensity(value: number): void {
+    this.jyx2Vfx.particleDensity = THREE.MathUtils.clamp(value, 0.25, 1);
+  }
+
+  public traceBlade(actor: THREE.Object3D, code: number, impact: number, fast: boolean, color?: string) {
+    if (this.jyx2Vfx.particleDensity < 0.5 || (code !== 1 && code !== 2)) return;
+    const tint = new THREE.Color(this.parseColorHex(color, code === 2 ? 0xffab52 : 0x67d9bd));
+    const trail = bladeTrail(actor, code, impact, fast, tint);
+    this.addEffect(trail.mesh, trail.duration, trail.update);
   }
 
   public spawnPrefab(
@@ -761,6 +773,7 @@ export class MartialArtsVfxEngine {
     s = 1.0,
     speedMult = 1
   ): void {
+    count = Math.max(3, Math.round(count * this.jyx2Vfx.particleDensity));
     const positions = new Float32Array(count * 3);
     const velocities: number[] = [];
     for (let i = 0; i < count; i++) {

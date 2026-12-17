@@ -96,6 +96,7 @@ export const GameSaveDataSchema = z.object({
   eventPics: z.record(z.string(), z.number().int()).default({}),
   fixObjectFlags: z.record(z.string(), z.string()).default({}),
   sceneObjectStates: z.record(z.string(), z.boolean()).default({}),
+  sceneRoleAnimations: z.record(z.string(), z.string()).optional(),
   shopBoughtCounts: z.record(z.string(), z.number().int()).default({}),
   itemOwners: z.record(z.string(), z.string()).default({}),
   openedChestIds: z.array(z.string()).default([]),
