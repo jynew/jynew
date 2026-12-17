@@ -334,8 +334,7 @@ export const TitleScreen: React.FC = () => {
             </p>
             <hr style={{ borderColor: 'rgba(83,61,43,0.2)', margin: '10px 0' }} />
             <p>
-              <strong>版权所属：</strong>
-              {APP_META.copyrightOwner} ·{' '}
+              <strong>开源仓库：</strong>
               <a
                 href={APP_META.repoUrl}
                 target="_blank"

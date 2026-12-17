@@ -56,7 +56,6 @@ export const EditorAboutModal: React.FC<EditorAboutModalProps> = ({ onClose }) =
     ).join(', ');
     const text = [
       `${APP_META.studioName}（${APP_META.productName}）${release.displayVersion}${release.builtAt ? ` · ${release.builtAt}` : ''}`,
-      `版权所属：${APP_META.copyrightOwner}（${APP_META.communitySlogan}）`,
       `联系我们：${APP_META.contactEmail}`,
       `开源仓库：${APP_META.repoUrl}`,
       `协议说明：jynew 开源协议 & 金群社区素材协议 (COMMUNITY_LICENSE_FOR_JYX2)`,
@@ -133,7 +132,7 @@ export const EditorAboutModal: React.FC<EditorAboutModalProps> = ({ onClose }) =
                   : 'border-stone-800 bg-stone-950/60 text-stone-400 hover:text-stone-200'
               }`}
             >
-              <Scale className="h-3.5 w-3.5" /> 版权与环境信息
+              <Scale className="h-3.5 w-3.5" /> 版本与开源信息
             </button>
             <button
               type="button"
@@ -155,24 +154,18 @@ export const EditorAboutModal: React.FC<EditorAboutModalProps> = ({ onClose }) =
         <div className="flex-1 space-y-3.5 overflow-y-auto p-5">
           {activeTab === 'overview' ? (
             <>
-              {/* Copyright & Open-Source Ownership Card */}
+              {/* Release & Open-Source Info Card */}
               <div className="rounded-xl border border-amber-500/35 bg-amber-950/20 p-3.5">
-                <div className="flex items-center gap-2 text-xs font-bold text-amber-200">
-                  <Scale className="h-4 w-4 text-amber-400" />
-                  <span>版权所属与开源归属</span>
+                <div className="flex items-center justify-between gap-2 text-xs font-bold text-amber-200">
+                  <span className="flex items-center gap-2">
+                    <Scale className="h-4 w-4 text-amber-400" />
+                    <span>发布版本与开源协议</span>
+                  </span>
+                  <span className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-200/90">
+                    {APP_META.communitySlogan}
+                  </span>
                 </div>
                 <div className="mt-2 space-y-1.5 text-[11px] leading-relaxed text-stone-200">
-                  <div className="flex flex-wrap items-baseline gap-1.5">
-                    <span className="text-stone-400">版权所属：</span>
-                    <strong className="text-amber-100">{APP_META.copyrightOwner}</strong>
-                    <span className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-200/90">
-                      {APP_META.communitySlogan}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-baseline gap-1.5">
-                    <span className="text-stone-400">版权声明：</span>
-                    <span>{APP_META.copyrightNotice}</span>
-                  </div>
                   <div className="flex flex-wrap items-baseline gap-1.5">
                     <span className="text-stone-400">发布版本：</span>
                     <span className="inline-flex items-center gap-1.5 font-mono text-stone-100">

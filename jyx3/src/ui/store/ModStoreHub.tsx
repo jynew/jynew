@@ -1095,12 +1095,8 @@ export const ModStoreHub: React.FC = () => {
           </section>
         )}
       </main>
-      <footer className="library-footer" data-testid="store-footer" aria-label="版权与联系信息">
+      <footer className="library-footer" data-testid="store-footer" aria-label="版本与联系信息">
         <div className="library-footer-left">
-          <span className="library-footer-copy">
-            版权所属：<strong>{APP_META.copyrightOwner}</strong>
-          </span>
-          <i aria-hidden="true">·</i>
           <span
             className="library-footer-ver"
             title={

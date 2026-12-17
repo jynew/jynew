@@ -543,7 +543,7 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
           },
         },
         { type: 'separator' },
-        { label: '关于 侠启Studio（版权与开源致谢）', onClick: () => setAboutOpen(true) },
+        { label: '关于 侠启Studio（版本与开源致谢）', onClick: () => setAboutOpen(true) },
       ],
     },
   ];
