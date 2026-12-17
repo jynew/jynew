@@ -17,7 +17,7 @@ import type {
   TerrainEditConfig,
 } from '../core/schema/modSchema';
 import { BattleStageRenderer } from './battle/BattleStageRenderer';
-import { CameraRig } from './camera/CameraRig';
+import { CameraRig, FOLLOW_ORBIT_YAW_SENSITIVITY } from './camera/CameraRig';
 import { loadNativeCharacter } from './character/CharacterAnimator';
 import { StoryMotion, type TimelineOptions } from './character/StoryMotion';
 import { CharacterController } from './character/CharacterController';
@@ -1274,10 +1274,10 @@ export class WuxiaEngine {
   public adjustCamera(x: number, y: number, zoom: number, dt: number): void {
     if (this.inputBlocked || (this.mode !== 'explore' && this.mode !== 'battle')) return;
     if (x || y) {
-      const dx = x * dt * 290;
-      this.cameraRig.orbitDrag(this.mode, dx, y * dt * 225);
+      const dx = x * dt * 520;
+      this.cameraRig.orbitDrag(this.mode, dx, y * dt * 360);
       if (this.mode === 'explore' && this.cameraRig.isFollowMode() && this.cameraRig.canRotateExplore()) {
-        this.player.rotateFacingBy(-dx * 0.0065);
+        this.player.rotateFacingBy(-dx * FOLLOW_ORBIT_YAW_SENSITIVITY);
       }
     }
     this.zoomRemainder = zoom ? this.zoomRemainder + zoom * dt * 8 : 0;
@@ -3473,7 +3473,7 @@ export class WuxiaEngine {
           this.cameraRig.panBattle(-dx * scale, -dy * scale);
         } else if (this.cameraRig.canRotateExplore()) {
           this.cameraRig.orbitDrag('explore', dx, dy);
-          if (this.cameraRig.isFollowMode()) this.player.rotateFacingBy(-dx * 0.0065);
+          if (this.cameraRig.isFollowMode()) this.player.rotateFacingBy(-dx * FOLLOW_ORBIT_YAW_SENSITIVITY);
         }
       }
       point.x = e.clientX;
@@ -3603,7 +3603,7 @@ export class WuxiaEngine {
       if (this.isRmbDown && this.cameraRig.canRotateExplore()) {
         this.cameraRig.orbitDrag('explore', dx, dy, true);
         if (this.cameraRig.isFollowMode()) {
-          this.player.rotateFacingBy(-dx * 0.0065);
+          this.player.rotateFacingBy(-dx * FOLLOW_ORBIT_YAW_SENSITIVITY);
         }
       }
       return;
@@ -3971,15 +3971,15 @@ export class WuxiaEngine {
         // Keyboard Q/E smooth horizontal scene camera rotation (regular scenes only, never BigMap)
         if (!this.inputBlocked && this.cameraRig.canRotateExplore()) {
           if (this.rotateKeys.has('q')) {
-            this.cameraRig.orbitDrag('explore', -280 * dt, 0, true);
+            this.cameraRig.orbitDrag('explore', -500 * dt, 0, true);
             if (this.cameraRig.isFollowMode()) {
-              this.player.rotateFacingBy(280 * dt * 0.0065);
+              this.player.rotateFacingBy(500 * dt * FOLLOW_ORBIT_YAW_SENSITIVITY);
             }
           }
           if (this.rotateKeys.has('e')) {
-            this.cameraRig.orbitDrag('explore', 280 * dt, 0, true);
+            this.cameraRig.orbitDrag('explore', 500 * dt, 0, true);
             if (this.cameraRig.isFollowMode()) {
-              this.player.rotateFacingBy(-280 * dt * 0.0065);
+              this.player.rotateFacingBy(-500 * dt * FOLLOW_ORBIT_YAW_SENSITIVITY);
             }
           }
         }
@@ -4058,10 +4058,10 @@ export class WuxiaEngine {
       } else if (this.mode === 'battle') {
         if (!this.inputBlocked) {
           if (this.rotateKeys.has('q')) {
-            this.cameraRig.orbitDrag('battle', -dt * 320, 0);
+            this.cameraRig.orbitDrag('battle', -dt * 520, 0);
           }
           if (this.rotateKeys.has('e')) {
-            this.cameraRig.orbitDrag('battle', dt * 320, 0);
+            this.cameraRig.orbitDrag('battle', dt * 520, 0);
           }
           const axes = this.player.getMoveAxes();
           if (Math.abs(axes.x) > 0.05 || Math.abs(axes.z) > 0.05) {

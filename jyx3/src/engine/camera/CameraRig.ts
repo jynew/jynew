@@ -2,6 +2,12 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { EditorCameraState, EditorCameraViewPreset, ViewportMode } from '../core/types';
 
+/** In-game right-click / touch camera orbit sensitivity (radians per pixel). */
+export const EXPLORE_ORBIT_YAW_SENSITIVITY = 0.0036;
+export const FOLLOW_ORBIT_YAW_SENSITIVITY = 0.0034;
+export const BATTLE_ORBIT_YAW_SENSITIVITY = 0.0034;
+export const BATTLE_ORBIT_PITCH_SENSITIVITY = 0.0024;
+
 /**
  * 1:1 port of JYX2 CameraGroup / CM vcam1 / GameViewPortManager / CameraHelper:
  * - BigMap (1000_daditu): Strictly locked WorldSpace Topdown Transposer (zero rotate/pan/zoom).
@@ -431,18 +437,21 @@ export class CameraRig {
       // BigMap is NEVER rotatable; regular scenes support instant, crisp horizontal rotation
       if (this.isWorldMap) return;
       if (this.viewportMode === 'follow') {
-        this.followYawOffset -= dx * 0.0065;
+        this.followYawOffset -= dx * FOLLOW_ORBIT_YAW_SENSITIVITY;
         this.applyExploreFromAnchor();
       } else {
-        this.targetSceneYaw -= dx * 0.0075;
+        this.targetSceneYaw -= dx * EXPLORE_ORBIT_YAW_SENSITIVITY;
         if (immediate) {
           this.smoothSceneYaw = this.targetSceneYaw;
         }
         this.applyExploreFromAnchor();
       }
     } else if (mode === 'battle') {
-      this.battleYaw -= dx * 0.0065;
-      this.battlePitch = Math.max(0.42, Math.min(1.18, this.battlePitch + dy * 0.004));
+      this.battleYaw -= dx * BATTLE_ORBIT_YAW_SENSITIVITY;
+      this.battlePitch = Math.max(
+        0.42,
+        Math.min(1.18, this.battlePitch + dy * BATTLE_ORBIT_PITCH_SENSITIVITY)
+      );
       this.applyBattleTransform();
     }
   }

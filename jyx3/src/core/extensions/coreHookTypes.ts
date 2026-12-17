@@ -319,6 +319,9 @@ export interface CustomPanelSpec {
   footerHint?: string;
   /** Optional MOD audio cue played once when this panel opens. */
   openSfx?: string | CustomPanelAudioCue;
+  /** Optional custom API invoked if the player dismisses the panel via close button, Esc, or backdrop. */
+  onCloseApi?: string;
+  onCloseArgs?: unknown[];
   headerBadges?: Array<{ label: string; value: string; color?: string }>;
   tabs?: CustomPanelTab[];
   activeTabId?: string;

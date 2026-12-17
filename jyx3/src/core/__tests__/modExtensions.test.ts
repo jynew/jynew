@@ -604,7 +604,7 @@ describe('JYX3 Pure TypeScript MOD Runtime, Core Extensions & Custom UI Panels',
     }
   });
 
-  it('powers the xiastart-roguelike TS Fortune Pavilion custom UI panel, 6 relics, blessings, and battle hooks cleanly', async () => {
+  it('powers the xiastart-roguelike TS Fortune Pavilion (achievements & stats showcase) and Beichou 3-pick-1 draft cleanly', async () => {
     const roguelikePath = path.resolve(process.cwd(), 'public/mods/roguelike.json');
     const mod: ModPackage = fs.existsSync(roguelikePath)
       ? (JSON.parse(fs.readFileSync(roguelikePath, 'utf8')) as ModPackage)
@@ -616,14 +616,13 @@ describe('JYX3 Pure TypeScript MOD Runtime, Core Extensions & Custom UI Panels',
     const tsReport = await validateModTsWorkspace(mod, { dryRunEntry: true });
     expect(tsReport.valid).toBe(true);
     expect(tsReport.bootScriptKeys).toEqual(['index']);
-    expect(tsReport.hooks.length).toBeGreaterThanOrEqual(13);
+    expect(tsReport.hooks.length).toBeGreaterThanOrEqual(12);
     const apiNames = new Set(tsReport.customApis.map((a) => a.name));
     for (const expectedApi of [
       'OpenFortunePavilion',
-      'AddRoguelikeLingqi',
-      'PrayRoguelikeBlessing',
-      'ToggleRoguelikeRelic',
-      'ClaimRoguelikeMilestone',
+      'OpenBeichouRewardDraft',
+      'PickBeichouReward',
+      'CancelBeichouReward',
     ]) {
       expect(apiNames.has(expectedApi)).toBe(true);
     }
@@ -642,7 +641,6 @@ describe('JYX3 Pure TypeScript MOD Runtime, Core Extensions & Custom UI Panels',
     let silver = 1000;
     let openPanelId: string | null = null;
     let openPanelParams: Record<string, unknown> | undefined;
-    let panelRefreshCount = 0;
     const playedClips: string[] = [];
 
     const rt = await TsModRuntime.create(mod, {
@@ -681,9 +679,7 @@ describe('JYX3 Pure TypeScript MOD Runtime, Core Extensions & Custom UI Panels',
       closeCustomPanel: () => {
         openPanelId = null;
       },
-      refreshCustomPanel: () => {
-        panelRefreshCount += 1;
-      },
+      refreshCustomPanel: () => {},
       getOpenCustomPanelId: () => openPanelId,
       playAudioClip: (clipPath) => {
         playedClips.push(clipPath);
@@ -691,48 +687,41 @@ describe('JYX3 Pure TypeScript MOD Runtime, Core Extensions & Custom UI Panels',
     });
 
     try {
+      // Starting a new game records run count and unlocks the first achievement ('first_step')
       rt.emitHookSync('game.onNewGame', {});
       expect((storage.rogue_records as { runsStarted: number }).runsStarted).toBe(1);
+      expect(playedClips.some((p) => p.includes('assets/audio/achievement_unlock.wav'))).toBe(true);
 
-      expect(await rt.callCustomApi('OpenFortunePavilion', ['relics'])).toBe(true);
+      expect(await rt.callCustomApi('OpenFortunePavilion', ['stats'])).toBe(true);
       expect(openPanelId).toBe('roguelike_hub');
-      expect(openPanelParams?.tab).toBe('relics');
+      expect(openPanelParams?.tab).toBe('stats');
 
       const specBefore = rt.invokeHookSync(
         'ui.renderCustomPanel',
-        { panelId: 'roguelike_hub', activeTabId: 'relics', params: openPanelParams ?? {} },
+        { panelId: 'roguelike_hub', activeTabId: 'achievements', params: {} },
         () => undefined
       ) as CustomPanelSpec | undefined;
-      expect(specBefore?.title).toBe('无名谷 · 秘境气运阁');
+      expect(specBefore?.title).toBe('无名谷 · 气运阁');
+      expect(specBefore?.theme).toBe('ink');
+      expect(specBefore?.seal).toBe('气运');
       expect((specBefore?.tabs as CustomPanelTab[]).map((t) => t.id)).toEqual([
-        'blessings',
-        'relics',
-        'records',
+        'achievements',
+        'stats',
       ]);
-      expect(specBefore?.headerBadges?.[0]?.value).toBe('120');
+      expect(specBefore?.headerBadges?.[0]?.value).toBe('1/9');
+      expect(specBefore?.footerActions ?? []).toEqual([]);
 
-      expect(await rt.callCustomApi('ToggleRoguelikeRelic', ['jianxin'])).toBe(true);
-      expect(await rt.callCustomApi('PrayRoguelikeBlessing', ['crit'])).toBe(true);
-      expect(panelRefreshCount).toBeGreaterThanOrEqual(2);
+      // Verify stats tab renders summary stats & run telemetry
+      const statsWidgets = (specBefore?.tabs?.[1]?.widgets ?? []) as CustomPanelWidget[];
+      expect(statsWidgets.some((w) => w.kind === 'stats')).toBe(true);
+      expect(statsWidgets.some((w) => w.kind === 'list')).toBe(true);
 
-      const specAfter = rt.invokeHookSync(
-        'ui.renderCustomPanel',
-        { panelId: 'roguelike_hub', activeTabId: 'blessings', params: {} },
-        () => undefined
-      ) as CustomPanelSpec | undefined;
-      expect(specAfter?.headerBadges?.[0]?.value).toBe('20');
-      expect(specAfter?.headerBadges?.[1]?.value).toBe('1/3');
-      expect(
-        (specAfter?.tabs?.[0]?.widgets as CustomPanelWidget[]).some((w) => w.kind === 'stats')
-      ).toBe(true);
-
-      expect(await rt.callCustomApi('ClaimRoguelikeMilestone', [])).toBe(true);
-      expect(silver).toBe(1500);
-
-      const cmdRes = await rt.runConsoleCommand('fortune lingqi 50');
+      // Console command opens Fortune Pavilion cleanly
+      const cmdRes = await rt.runConsoleCommand('fortune stats');
       expect(cmdRes.handled).toBe(true);
-      expect(cmdRes.message).toContain('灵气');
+      expect(openPanelId).toBe('roguelike_hub');
 
+      // Battle hooks are pure observers (no buffs injected into combat units) and unlock floor_3 + perfect_win
       const battleDef = mod.battles[0] ?? {
         id: 'test_arena',
         name: '无名试炼',
@@ -745,96 +734,86 @@ describe('JYX3 Pure TypeScript MOD Runtime, Core Extensions & Custom UI Panels',
         rewardItems: [],
       };
       const bState = createBattleState(battleDef, [hero], mod, null, rt);
-      expect(bState.units.find((u) => u.team === 'player')!.buffs?.['剑心']).toBe(1);
+      expect(Object.keys(bState.units.find((u) => u.team === 'player')!.buffs ?? {})).toEqual([]);
 
       const rewards = applyBattleVictoryRewards(battleDef, [hero], [], mod, undefined, rt, bState);
-      expect(rewards.logs.some((l) => l.includes('秘境灵气'))).toBe(true);
+      expect(rewards.logs.some((l) => l.includes('江湖成就'))).toBe(true);
       expect((storage.rogue_records as { totalWins: number }).totalWins).toBe(1);
+      expect((storage.rogue_records as { perfectWins: number }).perfectWins).toBe(1);
       expect((storage.rogue_records as { bestFloor: number }).bestFloor).toBeGreaterThanOrEqual(3);
 
-      // Verify customTables live reactivity: adding a new 7th relic row in mod.customTables
-      // immediately surfaces in the Fortune Pavilion panel and unlocks/equips in-game!
-      const relicTable = mod.customTables?.find((t) => t.id === 'rogue_relics');
-      expect(relicTable).toBeDefined();
-      expect(relicTable?.rows.length).toBe(6);
-      relicTable?.rows.push({
-        id: 'xuantie_heavy',
-        name: '玄铁重剑意',
-        subtitle: '自定义新增秘宝',
-        rarity: '传说',
-        cost: 15,
-        buffId: '玄铁',
-        effectType: 'attack_pct',
-        effectValue: 35,
-        secondaryValue: 0,
-        tags: ['增伤+35%'],
-        description: '测试自定义数据结构新增行实时生效。',
+      // Verify customTables live reactivity: adding a new 10th achievement row in mod.customTables
+      // immediately surfaces in the Fortune Pavilion panel and evaluates against stored records!
+      const achTable = mod.customTables?.find((t) => t.id === 'rogue_achievements');
+      expect(achTable).toBeDefined();
+      expect(achTable?.rows.length).toBe(9);
+      achTable?.rows.push({
+        id: 'custom_win_1',
+        name: '首战告捷',
+        subtitle: '自定义新增成就',
+        category: '战功',
+        rarity: '稀有',
+        glyph: '胜',
+        metric: 'totalWins',
+        target: 1,
+        unit: '场',
+        description: '测试自定义成就表新增行实时生效。',
       });
 
-      expect(await rt.callCustomApi('ToggleRoguelikeRelic', ['xuantie_heavy'])).toBe(true);
       const specCustom = rt.invokeHookSync(
         'ui.renderCustomPanel',
-        { panelId: 'roguelike_hub', activeTabId: 'relics', params: {} },
+        { panelId: 'roguelike_hub', activeTabId: 'achievements', params: {} },
         () => undefined
       ) as CustomPanelSpec | undefined;
-      const relicCardsWidget = (specCustom?.tabs?.[1]?.widgets as CustomPanelWidget[]).find(
+      const achCardsWidget = (specCustom?.tabs?.[0]?.widgets as CustomPanelWidget[]).find(
         (w) => w.kind === 'cards'
       );
-      expect(relicCardsWidget && 'items' in relicCardsWidget ? relicCardsWidget.items.length : 0).toBe(7);
+      expect(achCardsWidget && 'items' in achCardsWidget ? achCardsWidget.items.length : 0).toBe(10);
       expect(
-        relicCardsWidget && 'items' in relicCardsWidget
-          ? relicCardsWidget.items.some((it) => it.id === 'xuantie_heavy' && it.active)
+        achCardsWidget && 'items' in achCardsWidget
+          ? achCardsWidget.items.some((it) => it.id === 'custom_win_1' && it.active)
           : false
       ).toBe(true);
 
-      // Verify upgraded Ink-Wash theme + MOD-owned 3-pick-1 Gacha & Audio integration
-      expect(specBefore?.theme).toBe('ink');
-      expect(specBefore?.seal).toBe('气运');
-      expect(playedClips.some((p) => p.includes('assets/audio/relic_equip.wav'))).toBe(true);
-      expect(playedClips.some((p) => p.includes('assets/audio/blessing_pray.wav'))).toBe(true);
-
-      expect(await rt.callCustomApi('OpenFortuneGacha', [])).toBe(true);
-      expect(openPanelId).toBe('roguelike_gacha');
-      const gachaSpec = rt.invokeHookSync(
+      // Odd floor (level 1): all 3 cards (神兵 / 秘笈 / 队友) selectable & choice increments reward stats
+      const oddDraftPromise = rt.callCustomApi('OpenBeichouRewardDraft', [100, 45, 36, 1]);
+      expect(openPanelId).toBe('roguelike_reward_draft');
+      const oddSpec = rt.invokeHookSync(
         'ui.renderCustomPanel',
-        { panelId: 'roguelike_gacha', params: {} },
+        { panelId: 'roguelike_reward_draft', params: {} },
         () => undefined
       ) as CustomPanelSpec | undefined;
-      expect(gachaSpec?.theme).toBe('ritual');
-      expect(gachaSpec?.seal).toBe('天命');
-      const draftWidget = (gachaSpec?.widgets ?? []).find((w) => w.kind === 'cardDraft');
-      expect(draftWidget && draftWidget.kind === 'cardDraft' ? draftWidget.cards.length : 0).toBe(3);
+      expect(oddSpec?.theme).toBe('ritual');
+      expect(oddSpec?.seal).toBe('赏赐');
+      expect(oddSpec?.onCloseApi).toBe('CancelBeichouReward');
+      const oddDraft = (oddSpec?.widgets ?? []).find((w) => w.kind === 'cardDraft');
+      expect(oddDraft && oddDraft.kind === 'cardDraft' ? oddDraft.cards.length : 0).toBe(3);
       expect(
-        draftWidget && draftWidget.kind === 'cardDraft' && typeof draftWidget.sfx?.flip === 'object'
-          ? draftWidget.sfx.flip.clip
+        oddDraft && oddDraft.kind === 'cardDraft' ? oddDraft.cards[2].disabled : true
+      ).toBe(false);
+      expect(
+        oddDraft && oddDraft.kind === 'cardDraft' && typeof oddDraft.sfx?.flip === 'object'
+          ? oddDraft.sfx.flip.clip
           : ''
       ).toBe('assets/audio/gacha_flip.wav');
+      expect(await rt.callCustomApi('PickBeichouReward', [1])).toBe(true);
+      expect(await oddDraftPromise).toBe(1);
+      expect((storage.rogue_records as { booksPicked: number }).booksPicked).toBe(1);
 
-      const firstCardId =
-        draftWidget && draftWidget.kind === 'cardDraft' ? draftWidget.cards[0].id : '';
-      expect(await rt.callCustomApi('RerollFortuneCards', [])).toBe(true);
-      expect(playedClips.some((p) => p.includes('assets/audio/gacha_reroll.wav'))).toBe(true);
-
-      const gachaSpecAfterReroll = rt.invokeHookSync(
+      // Even floor (level 2): teammate card disabled & CancelBeichouReward resolves to 3 ("再想想")
+      const evenDraftPromise = rt.callCustomApi('OpenBeichouRewardDraft', [100, 45, 36, 2]);
+      const evenSpec = rt.invokeHookSync(
         'ui.renderCustomPanel',
-        { panelId: 'roguelike_gacha', params: {} },
+        { panelId: 'roguelike_reward_draft', params: {} },
         () => undefined
       ) as CustomPanelSpec | undefined;
-      const rerolledDraft = (gachaSpecAfterReroll?.widgets ?? []).find(
-        (w) => w.kind === 'cardDraft'
-      );
+      const evenDraft = (evenSpec?.widgets ?? []).find((w) => w.kind === 'cardDraft');
       expect(
-        rerolledDraft && rerolledDraft.kind === 'cardDraft' ? rerolledDraft.draftId : ''
-      ).not.toBe(draftWidget && draftWidget.kind === 'cardDraft' ? draftWidget.draftId : '');
-      const pickCardId =
-        rerolledDraft && rerolledDraft.kind === 'cardDraft'
-          ? rerolledDraft.cards[0].id
-          : firstCardId;
-      expect(await rt.callCustomApi('PickFortuneCard', [pickCardId])).toBe(true);
-      expect(playedClips.some((p) => p.includes('assets/audio/gacha_select.wav'))).toBe(true);
-
-      const gachaCmdRes = await rt.runConsoleCommand('gacha');
-      expect(gachaCmdRes.handled).toBe(true);
+        evenDraft && evenDraft.kind === 'cardDraft' ? evenDraft.cards[2].disabled : false
+      ).toBe(true);
+      expect(await rt.callCustomApi('PickBeichouReward', [2])).toBe(false);
+      expect(await rt.callCustomApi('CancelBeichouReward', [])).toBe(true);
+      expect(await evenDraftPromise).toBe(3);
     } finally {
       rt.dispose();
     }

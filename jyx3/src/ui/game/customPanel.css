@@ -1373,7 +1373,7 @@
   --rarity-bg-top: #261e15;
   --rarity-bg-bot: #15110d;
   position: relative;
-  min-height: 416px;
+  min-height: 386px;
   perspective: 1200px;
   animation: cp-card-deal 0.56s cubic-bezier(0.2, 1.15, 0.34, 1) both;
   animation-delay: calc(var(--deal-idx, 0) * 135ms);
@@ -1426,11 +1426,24 @@
   pointer-events: none;
 }
 
+.cp-draft-slot--disabled .cp-draft-front,
+.cp-draft-slot--disabled .cp-draft-back {
+  filter: saturate(0.32) brightness(0.78);
+}
+
+.cp-draft-slot--disabled .cp-draft-cta {
+  background: #252019;
+  color: #c2b49f;
+  border-color: #7c6d5866;
+  box-shadow: none;
+  opacity: 0.86;
+}
+
 .cp-draft-tilt {
   position: relative;
   width: 100%;
   height: 100%;
-  min-height: 416px;
+  min-height: 386px;
   transform-style: preserve-3d;
   transform: rotateX(var(--rx)) rotateY(var(--ry));
   transition: transform 0.16s ease-out;
@@ -1444,8 +1457,9 @@
   position: relative;
   width: 100%;
   height: 100%;
-  min-height: 416px;
+  min-height: 386px;
   transform-style: preserve-3d;
+  will-change: transform;
   transition: transform 0.74s cubic-bezier(0.22, 1.16, 0.36, 1);
   cursor: pointer;
 }
@@ -1467,6 +1481,7 @@
 
 /* ---------- Card Back (Face-Down Mysterious Talisman) ---------- */
 .cp-draft-back {
+  transform: translateZ(1px);
   background:
     radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--rarity-main) 14%, #2d2219), #15110e 72%),
     repeating-linear-gradient(
@@ -1577,7 +1592,7 @@
 
 /* ---------- Card Front (Revealed Ornate Fate Card) ---------- */
 .cp-draft-front {
-  transform: rotateY(180deg);
+  transform: rotateY(180deg) translateZ(1px);
   background: linear-gradient(170deg, var(--rarity-bg-top), var(--rarity-bg-bot) 68%, #100d0b);
   border: 1.5px solid color-mix(in srgb, var(--rarity-main) 78%, #f2d598);
   box-shadow:
@@ -1586,9 +1601,9 @@
     inset 0 1px 0 #fff1cc3d,
     inset 0 0 0 5px #110d0ab3,
     inset 0 0 0 6px color-mix(in srgb, var(--rarity-main) 34%, transparent);
-  padding: 16px 16px 14px;
+  padding: 14px 15px 13px;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
 }
 
 .cp-draft-slot--legendary .cp-draft-front,
@@ -1748,60 +1763,69 @@
 .cp-draft-art-stage {
   position: relative;
   z-index: 2;
-  height: 116px;
+  height: 114px;
   display: grid;
   place-items: center;
-  margin: 2px 0;
+  margin: 0;
 }
 
 .cp-draft-art-aura {
   position: absolute;
-  width: 112px;
-  height: 112px;
+  width: 118px;
+  height: 118px;
   border-radius: 50%;
   background: radial-gradient(circle, var(--rarity-glow), transparent 70%);
-  opacity: 0.65;
+  opacity: 0.68;
 }
 
 .cp-draft-art-ring {
   position: relative;
-  width: 84px;
-  height: 84px;
+  width: 96px;
+  height: 96px;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  border: 1.5px solid color-mix(in srgb, var(--rarity-main) 72%, #fff0cc);
-  background: radial-gradient(circle at 38% 32%, #31251b, #15100c);
+  border: 1.5px solid color-mix(in srgb, var(--rarity-main) 76%, #fff0cc);
+  background: radial-gradient(circle at 38% 32%, #35281c, #15100c);
   box-shadow:
     0 8px 24px #0000007a,
-    0 0 24px color-mix(in srgb, var(--rarity-glow) 55%, transparent);
+    0 0 26px color-mix(in srgb, var(--rarity-glow) 55%, transparent);
 }
 
 .cp-draft-art-ring::before {
   content: '';
   position: absolute;
-  inset: -8px;
+  inset: -7px;
   border-radius: 50%;
-  border: 1px dashed color-mix(in srgb, var(--rarity-main) 42%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--rarity-main) 44%, transparent);
   animation: cp-ring-spin 26s linear infinite;
 }
 
 .cp-draft-glyph {
   font-family: var(--song);
   font-weight: 700;
-  font-size: 42px;
+  font-size: 44px;
   line-height: 1;
   color: color-mix(in srgb, var(--rarity-main) 68%, #fff6df);
   text-shadow: 0 0 16px var(--rarity-glow);
 }
 
 .cp-draft-art-ring img,
-.cp-draft-art-ring .ink-object,
-.cp-draft-art-ring .ink-avatar {
-  width: 66px;
-  height: 66px;
+.cp-draft-art-ring .ink-object {
+  width: 84px;
+  height: 84px;
   border-radius: 50%;
-  object-fit: contain;
+  object-fit: cover;
+  filter: drop-shadow(0 4px 10px #00000088);
+}
+
+.cp-draft-art-ring .ink-avatar {
+  width: 86px;
+  height: 86px;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: top center;
+  box-shadow: none;
 }
 
 .cp-draft-titles {

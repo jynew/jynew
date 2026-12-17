@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { CameraRig } from '../camera/CameraRig';
+import {
+  BATTLE_ORBIT_PITCH_SENSITIVITY,
+  BATTLE_ORBIT_YAW_SENSITIVITY,
+  CameraRig,
+  EXPLORE_ORBIT_YAW_SENSITIVITY,
+} from '../camera/CameraRig';
 
 function createStubDomElement(): HTMLElement {
   return {
@@ -141,7 +146,7 @@ describe('CameraRig 1:1 JYX2 behavior', () => {
     const exploreYaw0 = rig.yaw;
 
     rig.orbitDrag('explore', 100, 0);
-    expect(rig.yaw).toBeCloseTo(exploreYaw0 - 0.75, 4);
+    expect(rig.yaw).toBeCloseTo(exploreYaw0 - 100 * EXPLORE_ORBIT_YAW_SENSITIVITY, 4);
     expect(cam.position.distanceTo(explorePos0)).toBeGreaterThan(1.0);
 
     rig.configureBattle(new THREE.Vector3(0, 0, 0));
@@ -150,8 +155,8 @@ describe('CameraRig 1:1 JYX2 behavior', () => {
     const battlePitch0 = rig.elevation;
 
     rig.orbitDrag('battle', 100, 50);
-    expect(rig.yaw).toBeCloseTo(battleYaw0 - 0.65, 4);
-    expect(rig.elevation).toBeCloseTo(battlePitch0 + 0.2, 4);
+    expect(rig.yaw).toBeCloseTo(battleYaw0 - 100 * BATTLE_ORBIT_YAW_SENSITIVITY, 4);
+    expect(rig.elevation).toBeCloseTo(battlePitch0 + 50 * BATTLE_ORBIT_PITCH_SENSITIVITY, 4);
     expect(cam.position.distanceTo(battlePos0)).toBeGreaterThan(1.0);
   });
 

@@ -349,7 +349,9 @@ const CardDraftStage: React.FC<CardDraftStageProps> = ({ widget, theme, onTrigge
               style={{ '--deal-idx': idx } as React.CSSProperties}
               className={`cp-draft-slot cp-draft-slot--${rarity} ${
                 isChosen ? 'cp-draft-slot--chosen' : ''
-              } ${isDimmed ? 'cp-draft-slot--dimmed' : ''}`}
+              } ${isDimmed ? 'cp-draft-slot--dimmed' : ''} ${
+                card.disabled ? 'cp-draft-slot--disabled' : ''
+              }`}
             >
               {burstKey && (
                 <div key={burstKey} className="cp-draft-burst" aria-hidden="true">
@@ -391,7 +393,9 @@ const CardDraftStage: React.FC<CardDraftStageProps> = ({ widget, theme, onTrigge
                     <div className="cp-draft-back-sub">
                       {card.cardBackSubtitle || (isHighRarity ? '✦ 瑞气盈门 · 似有奇缘 ✦' : '气运潜藏 · 静待启封')}
                     </div>
-                    <div className="cp-draft-back-tap">点击揭签</div>
+                    <div className="cp-draft-back-tap">
+                      {card.disabled ? '查看详情' : '点击揭签'}
+                    </div>
                   </div>
 
                   {/* Face-Up Revealed Card Front */}
@@ -584,6 +588,17 @@ export const CustomModPanelModal: React.FC = () => {
     : [];
   const closable = spec.closable !== false;
   const sizeKey = spec.size ?? 'lg';
+
+  const handleDismiss = () => {
+    if (!closable) return;
+    const panelId = activeCustomPanel.panelId;
+    const onCloseApi = spec.onCloseApi;
+    const onCloseArgs = spec.onCloseArgs ? toLuaArray<unknown>(spec.onCloseArgs) : [panelId];
+    closeCustomPanel(panelId);
+    if (onCloseApi) {
+      void invokeCustomLuaApi(onCloseApi, onCloseArgs);
+    }
+  };
 
   const triggerAction = async (act: CustomPanelAction) => {
     if (act.disabled || !act.actionApi) return;
@@ -872,7 +887,7 @@ export const CustomModPanelModal: React.FC = () => {
       aria-label={spec.title}
       role="dialog"
       aria-modal="true"
-      onClick={() => closable && closeCustomPanel(activeCustomPanel.panelId)}
+      onClick={handleDismiss}
       className={`ink-cp-backdrop ${theme === 'ritual' ? 'ink-cp-backdrop--ritual' : ''}`}
     >
       <div
@@ -917,7 +932,7 @@ export const CustomModPanelModal: React.FC = () => {
                 type="button"
                 data-testid="custom-panel-close-btn"
                 data-command="back"
-                onClick={() => closeCustomPanel(activeCustomPanel.panelId)}
+                onClick={handleDismiss}
                 className="cp-close-btn"
               >
                 <X size={16} /> 关闭

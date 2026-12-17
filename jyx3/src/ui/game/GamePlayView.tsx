@@ -125,12 +125,8 @@ export const GamePlayView: React.FC = () => {
     'none' | 'team' | 'bag' | 'system' | 'console' | 'map' | EventItemTarget
   >('none');
   const [mapQuery, setMapQuery] = useState('');
-  const [sceneLoading, setSceneLoading] = useState<{ loading: boolean; name?: string }>({
-    loading: false,
-  });
-  const [battleLoading, setBattleLoading] = useState<{ loading: boolean; name?: string }>({
-    loading: false,
-  });
+  const [sceneLoading, setSceneLoading] = useState(false);
+  const [battleLoading, setBattleLoading] = useState(false);
   const [readySceneKey, setReadySceneKey] = useState<string | null>(null);
   const [readyBattleKey, setReadyBattleKey] = useState<string | null>(null);
   const activeSceneKeyRef = useRef<string | null>(null);
@@ -229,14 +225,14 @@ export const GamePlayView: React.FC = () => {
         onBattleCellClick: (coord, source) => callbacksRef.current.tactics.click(coord, source),
         onBattleRightClick: () => callbacksRef.current.tactics.cancel(),
         onScreenLabels: (next) => setLabels(next),
-        onSceneLoading: (loading, sceneName) => {
-          setSceneLoading({ loading, name: sceneName });
+        onSceneLoading: (loading) => {
+          setSceneLoading(loading);
           if (!loading && activeSceneKeyRef.current && !activeBattleKeyRef.current) {
             setReadySceneKey(activeSceneKeyRef.current);
           }
         },
-        onBattleLoading: (loading, battleSessionKey, battleName) => {
-          setBattleLoading({ loading, name: battleName });
+        onBattleLoading: (loading, battleSessionKey) => {
+          setBattleLoading(loading);
           if (!loading && battleSessionKey) {
             setReadyBattleKey(battleSessionKey);
             callbacksRef.current.notifyBattleVisualReady(battleSessionKey);
@@ -298,11 +294,8 @@ export const GamePlayView: React.FC = () => {
     !battle && currentScene?.sceneGltfUrl && currentSceneKey && readySceneKey !== currentSceneKey
   );
   const showLoadingCurtain = battle
-    ? battleLoading.loading || needsBattleCurtain
-    : sceneLoading.loading || needsSceneCurtain;
-  const loadingText = battle
-    ? battleLoading.name || battle.battleName
-    : sceneLoading.name || currentScene?.name;
+    ? battleLoading || needsBattleCurtain
+    : sceneLoading || needsSceneCurtain;
 
   const handleToggleBoat = () => {
     const renderer = rendererRef.current;
@@ -560,7 +553,7 @@ export const GamePlayView: React.FC = () => {
     if (!renderer) return;
     if (!battle) {
       setReadyBattleKey(null);
-      setBattleLoading({ loading: false });
+      setBattleLoading(false);
       lastLoadedBattleKeyRef.current = null;
       renderer.setMode('explore');
       renderer.syncBattle(null);
@@ -804,7 +797,7 @@ export const GamePlayView: React.FC = () => {
       >
         <div className="curtain-word">
           <span className="ink-seal">江湖</span>
-          {loadingText ? `载入【${loadingText}】…` : '载入中…'}
+          载入中…
         </div>
       </div>
 
