@@ -5,7 +5,7 @@
 ## 1. Strict Boundary with Archived `../jyx2/`
 
 - **Runtime code (`jyx3/src/`) NEVER imports from `../jyx2/`**.
-- **Only offline Node/TSX CLI scripts in `jyx3/scripts/`** read from the archived `../jyx2/` folder and emit web-ready outputs into git-ignored `jyx3/public/assets/` and `jyx3/public/mods/`.
+- **Only offline Node/TSX CLI scripts in `jyx3/scripts/`** read from the archived `../jyx2/` folder and emit web-ready outputs into `jyx3/public/assets/` and `jyx3/public/mods/`. The shared motion bank ships in Git.
 - **Special note on `export:jyx2-3d`**: `scripts/export-jyx2-3d.ts` launches local Unity `2022.3.62f3c1` in batchmode against `../jyx2` and copies `tools/unity-exporter/Jyx3GltfSceneExporter.cs` transiently into `../jyx2/Assets/Editor/_Jyx3TempExport`, deleting it in a `finally` block so `jyx2/` remains clean in git. All other scripts (`import:jyx2`, `export:vfx`, `export:weapons`) are purely read-only on `../jyx2/Assets`.
 
 ---
@@ -32,7 +32,7 @@ Run all commands from `d:\jynew\jyx3`:
 
 Per `jyx3/.gitignore`:
 - **Committed to git**: `public/basis/` (`basis_transcoder.js`, `basis_transcoder.wasm`), `public/wasm/glue.wasm` (wasmoon Lua 5.4 runtime), `public/assets/jyx2-vfx/Lightbeam_Cloud_Alpha.png`.
-- **Git-ignored (generated locally by scripts)**: `public/assets/jyx2/`, `public/assets/jyx2-3d/`, `public/mods/`, `local-mods/`, `.cache/`, `.unity-export.log`, `dist/`.
+- **Git-ignored (generated locally by scripts)**: `public/assets/jyx2/`, `public/assets/jyx2-3d/` (except `motion.bin`), `public/mods/`, `local-mods/`, `.cache/`, `.unity-export.log`, `dist/`.
 
 ---
 
@@ -70,9 +70,9 @@ pnpm run build:web -- --mods=sample,roguelike # Custom subset (supports --intera
 
 ## 6. JYX2 角色动作包
 
-`public/assets/jyx2-3d/motion.bin` 是生成物，和场景、人物 GLB 一样由 Git 忽略。需要在打包机上保留这份文件，或在已有 `public/assets/jyx2-3d/models/*.glb` 的工作区重新生成。常规 Web 和 Tauri 构建不需要安装 Unity、Python，也不会自行补导动作包。分路径部署时以应用的 base 为前缀请求该文件。它是内部采用 gzip 的二进制数据，服务器应原样发送，不要给未额外压缩的文件设置 HTTP `Content-Encoding: gzip`。
+`public/assets/jyx2-3d/motion.bin` 随 Git 分发。拉取代码即可获得动作包，场景和人物 GLB 仍须单独准备。常规 Web 和 Tauri 构建直接使用这份文件，无需安装 Unity 或 Python。若旧资源包覆盖了本文件，请在确认无本地修改后运行 `git restore --source=HEAD -- public/assets/jyx2-3d/motion.bin`。分路径部署时以应用的 base 为前缀请求该文件。它是内部采用 gzip 的二进制数据，服务器应原样发送，不要给未额外压缩的文件设置 HTTP `Content-Encoding: gzip`。
 
-在 `jyx3/` 下运行以下命令。完整采样需要 Unity 2022.3（本次验证版本 2022.3.62f3c1）、Timeline 1.7.7 及带 NumPy 的 Python 3。环境变量 `UNITY_EXE` 和 `PYTHON` 可指定可执行文件路径。
+只在更新动作数据时，才需要在已有 `public/assets/jyx2-3d/models/*.glb` 的工作区中从 `jyx3/` 运行以下命令，并在校验通过后提交更新的 `motion.bin`。完整采样需要 Unity 2022.3（本次验证版本 2022.3.62f3c1）、Timeline 1.7.7 及带 NumPy 的 Python 3。环境变量 `UNITY_EXE` 和 `PYTHON` 可指定可执行文件路径。
 
 ```powershell
 pnpm run export:motion

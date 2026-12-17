@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
@@ -37,6 +38,17 @@ function fixture() {
 }
 
 describe('JYX2 motion playback', () => {
+  it('ships decodable movement, combat and story tracks without a local Unity export', () => {
+    const bank = new Jyx2MotionBank(readFileSync('public/assets/jyx2-3d/motion.bin'));
+    const sword = bank.display('jyx2-sample-ducheng', '1')!;
+    const story = bank.index.timelines['[Timeline]ka460_金蛇山洞_拔金蛇剑'][0];
+    for (const id of [bank.index.defaults.walk, sword.idle, sword.attack, bank.index.defaults.hurt]) {
+      expect(bank.clip('Zhujue', id)?.tracks.length).toBeGreaterThan(0);
+    }
+    expect(bank.clip(story.model, story.id)?.tracks.length).toBeGreaterThan(0);
+    expect(bank.index.battleTransforms?.Chengkun).toHaveLength(7);
+  });
+
   it('restores authored battle size and facing only on the visual model', () => {
     const bank = fixture();
     const unit = new THREE.Group(), spider = new THREE.Group();
