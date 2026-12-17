@@ -13,7 +13,7 @@
 [![Active Workspace](https://img.shields.io/badge/%F0%9F%9A%80_Active_Workspace-jyx3%2F-16a34a?style=for-the-badge)](./jyx3/README.md)
 [![Archived Legacy](https://img.shields.io/badge/%F0%9F%93%9C_Legacy_Archive-jyx2%2F_(Unity_Frozen)-64748b?style=for-the-badge)](./jyx2/README.md)
 
-[![License](https://img.shields.io/badge/license-MIT_%2B_Community_Asset_License-blue)](./LICENSE)
+[![License](https://img.shields.io/badge/license-Project_License_%2B_Community_Asset_License-blue)](./LICENSE)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](./CONTRIBUTING.md)
 ![Last Commit](https://img.shields.io/github/last-commit/jynew/jynew)
 ![Stars](https://img.shields.io/github/stars/jynew/jynew?style=social)
@@ -277,8 +277,8 @@ jynew/
 │   └── images/jyx3/            #   Homepage live screenshots
 ├── AGENTS.md                   # Level 0: Repository AI boundaries & progressive doc map
 ├── jyx3.code-workspace         # Focused IDE workspace config for jyx3/
-├── LICENSE                     # MIT Open-Source License
-└── COMMUNITY_LICENSE_FOR_JYX2/ # Community Asset License (overrides MIT for project assets)
+├── LICENSE                     # Project License (authorization required)
+└── COMMUNITY_LICENSE_FOR_JYX2/ # Supplementary Community Asset License
 ```
 
 </details>
@@ -354,5 +354,5 @@ Wuxia GO! (`jynew`) is built upon the following outstanding open-source projects
 > [!IMPORTANT]
 > **Community Pledge**: Apart from voluntary enthusiast donations, this project generates zero commercial revenue through any channel. All source code, assets, and builds are strictly for non-commercial learning and community exchange. Using project art/assets outside this project and its MODs without permission (even non-commercially) is strictly prohibited; violators are listed on the [Hall of Shame](https://github.com/jynew/jynew/wiki/%E8%80%BB%E8%BE%B1%E6%A6%9C).
 
-- **Licenses**: Source code is released under the [MIT License](./LICENSE). Project assets are governed by the [Community Asset License for JYX2](./COMMUNITY_LICENSE_FOR_JYX2) (which supersedes MIT for assets).
+- **Licenses**: The code and resources of this project are governed by the [project license](./LICENSE): they may not be used without this project's public authorization, and any unauthorized commercial use is strictly prohibited. Some directories and assets are additionally covered by the [Community Asset License for JYX2](./COMMUNITY_LICENSE_FOR_JYX2).
 - **Community & Links**: [Contributing Guide](./CONTRIBUTING.md) · [Asset Authorization List](https://github.com/jynew/jynew/wiki/%E9%A1%B9%E7%9B%AE%E7%B4%A0%E6%9D%90%E6%8E%88%E6%9D%83%E4%BD%BF%E7%94%A8%E5%88%97%E8%A1%A8) · [Donate](https://github.com/jynew/jynew/wiki/%E6%8D%90%E5%8A%A9%E9%A1%B9%E7%9B%AE) · [Art Source `jynew_art`](https://github.com/jynew/jynew_art) · [Player Forum](https://tiexuedanxin.net/forum-38290-1.html) · [Contact Us](mailto:jy_remastered@163.com)

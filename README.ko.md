@@ -13,7 +13,7 @@
 [![활성 워크스페이스](https://img.shields.io/badge/%F0%9F%9A%80_%ED%99%9C%EC%84%B1_%ED%94%84%EB%A1%9C%EC%A0%9D%ED%8A%B8-jyx3%2F-16a34a?style=for-the-badge)](./jyx3/README.ko.md)
 [![레거시 아카이브](https://img.shields.io/badge/%F0%9F%93%9C_%EA%B5%AC%EB%B2%84%EC%A0%84_%EC%95%84%EC%B9%B4%EC%9D%B4%EB%B8%8C-jyx2%2F_(Unity_%EB%8F%99%EA%B2%B0)-64748b?style=for-the-badge)](./jyx2/README.md)
 
-[![License](https://img.shields.io/badge/license-MIT_%2B_%EC%BB%A4%EB%AE%A4%EB%8B%88%ED%8B%B0_%EC%97%90%EC%85%8B_%EB%9D%BC%EC%9D%B4%EC%84%A0%EC%8A%A4-blue)](./LICENSE)
+[![License](https://img.shields.io/badge/license-%ED%94%84%EB%A1%9C%EC%A0%9D%ED%8A%B8_%EB%9D%BC%EC%9D%B4%EC%84%A0%EC%8A%A4_%2B_%EC%BB%A4%EB%AE%A4%EB%8B%88%ED%8B%B0_%EC%97%90%EC%85%8B_%EB%9D%BC%EC%9D%B4%EC%84%A0%EC%8A%A4-blue)](./LICENSE)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](./CONTRIBUTING.md)
 ![Last Commit](https://img.shields.io/github/last-commit/jynew/jynew)
 ![Stars](https://img.shields.io/github/stars/jynew/jynew?style=social)
@@ -303,5 +303,5 @@ pnpm run tauri:build           # Windows / macOS / Linux 네이티브 설치 파
 > [!IMPORTANT]
 > **커뮤니티 서약**: 본 프로젝트는 애호가들의 자발적 후원 외에는 어떠한 경로로도 수익을 창출하지 않습니다. 모든 코드, 리소스 및 빌드는 학습과 교류 목적에 한하며 상업적 사용을 엄격히 금지합니다. 허가 없이 본 프로젝트 및 MOD 외부에서 리소스를 사용하는 행위(비상업적 포함)는 금지되며 위반 시 [불명예 목록](https://github.com/jynew/jynew/wiki/%E8%80%BB%E8%BE%B1%E6%A6%9C)에 등재됩니다.
 
-- **라이선스**: 소스 코드는 [MIT 라이선스](./LICENSE)를 따르며, 프로젝트 에셋은 [김용군협전 3D 리메이크 커뮤니티 에셋 라이선스](./COMMUNITY_LICENSE_FOR_JYX2)의 적용을 받습니다(에셋 조항에서 MIT보다 우선함).
+- **라이선스**: 이 프로젝트의 코드와 리소스는 [프로젝트 라이선스](./LICENSE)를 따릅니다. 본 프로젝트의 공개 성명에 의한 허가 없이는 사용할 수 없으며, 허가받지 않은 상업적 이용은 엄격히 금지됩니다. 일부 디렉터리와 에셋에는 [김용군협전 3D 리메이크 커뮤니티 에셋 라이선스](./COMMUNITY_LICENSE_FOR_JYX2)가 추가로 적용됩니다.
 - **커뮤니티 및 문의**: [기여 가이드](./CONTRIBUTING.md) · [에셋 사용 허가 목록](https://github.com/jynew/jynew/wiki/%E9%A1%B9%E7%9B%AE%E7%B4%A0%E6%9D%90%E6%8E%88%E6%9D%83%E4%BD%BF%E7%94%A8%E5%88%97%E8%A1%A8) · [후원하기](https://github.com/jynew/jynew/wiki/%E6%8D%90%E5%8A%A9%E9%A1%B9%E7%9B%AE) · [아트 원본 `jynew_art`](https://github.com/jynew/jynew_art) · [플레이어 포럼](https://tiexuedanxin.net/forum-38290-1.html) · [문의 메일](mailto:jy_remastered@163.com)

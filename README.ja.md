@@ -13,7 +13,7 @@
 [![開発中ワークスペース](https://img.shields.io/badge/%F0%9F%9A%80_%E3%82%A2%E3%82%AF%E3%83%86%E3%82%A3%E3%83%96-jyx3%2F-16a34a?style=for-the-badge)](./jyx3/README.ja.md)
 [![アーカイブ版](https://img.shields.io/badge/%F0%9F%93%9C_%E3%82%A2%E3%83%BC%E3%82%AB%E3%82%A4%E3%83%96-jyx2%2F_(Unity_%E5%87%8D%E7%B5%90)-64748b?style=for-the-badge)](./jyx2/README.md)
 
-[![License](https://img.shields.io/badge/license-MIT_%2B_%E3%82%B3%E3%83%9F%E3%83%A5%E3%83%8B%E3%83%86%E3%82%A3%E7%B4%A0%E6%9D%90%E3%83%A9%E3%82%A4%E3%82%BB%E3%83%B3%E3%82%B9-blue)](./LICENSE)
+[![License](https://img.shields.io/badge/license-%E3%83%97%E3%83%AD%E3%82%B8%E3%82%A7%E3%82%AF%E3%83%88%E3%83%A9%E3%82%A4%E3%82%BB%E3%83%B3%E3%82%B9_%2B_%E3%82%B3%E3%83%9F%E3%83%A5%E3%83%8B%E3%83%86%E3%82%A3%E7%B4%A0%E6%9D%90%E3%83%A9%E3%82%A4%E3%82%BB%E3%83%B3%E3%82%B9-blue)](./LICENSE)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](./CONTRIBUTING.md)
 ![Last Commit](https://img.shields.io/github/last-commit/jynew/jynew)
 ![Stars](https://img.shields.io/github/stars/jynew/jynew?style=social)
@@ -303,5 +303,5 @@ pnpm run tauri:build           # Windows / macOS / Linux ネイティブパッ�
 > [!IMPORTANT]
 > **コミュニティ宣言**：本プロジェクトは有志の任意寄付を除き、いかなる経路でも商業収益を得ません。すべてのコード・素材・ビルドは学習および非商用交流専用です。許可なく本プロジェクトおよびそのMOD以外で素材を使用すること（非商用を含む）は固く禁じられています（違反者は [恥辱リスト](https://github.com/jynew/jynew/wiki/%E8%80%BB%E8%BE%B1%E6%A6%9C) に記録されます）。
 
-- **ライセンス**：ソースコードは [MIT License](./LICENSE)、プロジェクト素材は [金庸群侠伝3Dリメイク コミュニティ素材ライセンス](./COMMUNITY_LICENSE_FOR_JYX2)（素材条項において MIT に優先）に従います。
+- **ライセンス**：本プロジェクトのコードおよびリソースは[プロジェクトライセンス](./LICENSE)に従います。本プロジェクトの公開声明による許可なく使用することはできず、無許可の商用利用は固く禁じられています。一部のディレクトリと素材には [金庸群侠伝3Dリメイク コミュニティ素材ライセンス](./COMMUNITY_LICENSE_FOR_JYX2) が追加で適用されます。
 - **コミュニティ**：[コントリビュートガイド](./CONTRIBUTING.md) · [素材利用許諾一覧](https://github.com/jynew/jynew/wiki/%E9%A1%B9%E7%9B%AE%E7%B4%A0%E6%9D%90%E6%8E%88%E6%9D%83%E4%BD%BF%E7%94%A8%E5%88%97%E8%A1%A8) · [プロジェクト支援](https://github.com/jynew/jynew/wiki/%E6%8D%90%E5%8A%A9%E9%A1%B9%E7%9B%AE) · [アートソース `jynew_art`](https://github.com/jynew/jynew_art) · [フォーラム](https://tiexuedanxin.net/forum-38290-1.html) · [お問い合わせ](mailto:jy_remastered@163.com)
