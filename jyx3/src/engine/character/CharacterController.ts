@@ -428,7 +428,7 @@ export class CharacterController {
 
   public stopMovement(preserveCutscene = false, clearKeys = false): void {
     if (clearKeys) this.keysPressed.clear();
-    this.virtualInput = { x: 0, y: 0 };
+    this.setVirtualInput(0, 0);
     if (preserveCutscene && this.isScriptedAutoWalk) {
       return;
     }
@@ -494,8 +494,11 @@ export class CharacterController {
     this.syncTransform();
   }
 
-  public setVirtualInput(x: number, y: number): void {
+  private analogSprint = false;
+
+  public setVirtualInput(x: number, y: number, sprint = false): void {
     this.virtualInput = { x, y };
+    this.analogSprint = sprint;
   }
 
   public onKeyChange(key: string, down: boolean): void {
@@ -505,6 +508,7 @@ export class CharacterController {
 
   public clearInputs(): void {
     this.keysPressed.clear();
+    this.setVirtualInput(0, 0);
   }
 
   public getMoveAxes(): { x: number; z: number } {
@@ -735,7 +739,7 @@ export class CharacterController {
       if (this.keysPressed.has('d') || this.keysPressed.has('arrowright')) moveX += 1;
     }
 
-    const sprinting = !ignoreManualInput && this.keysPressed.has('shift');
+    const sprinting = !ignoreManualInput && (this.keysPressed.has('shift') || this.analogSprint);
     const speed = this.baseSpeed * (sprinting ? 1.42 : 1.0);
     let moving = false;
 
@@ -754,9 +758,9 @@ export class CharacterController {
       const sin = Math.sin(cameraYaw);
       const wx = nx * cos + nz * sin;
       const wz = -nx * sin + nz * cos;
-      this.tryMoveXZ(this.pos.x + wx * speed * dt, this.pos.z + wz * speed * dt, dt);
+      const step = Math.min(1, len) * speed * dt;
+      moving = this.tryMoveXZ(this.pos.x + wx * step, this.pos.z + wz * step, dt);
       this.targetRotY = Math.atan2(wx, wz);
-      moving = true;
     } else if (this.waypoints.length > 0) {
       const wp = this.waypoints[0];
       const isFinal = this.waypoints.length === 1;

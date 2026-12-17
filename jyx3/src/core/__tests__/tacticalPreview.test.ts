@@ -1,0 +1,184 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  createBattleState,
+  executeMove,
+  executeSkill,
+  getActiveUnit,
+  getAffectedCells,
+  getReachableCells,
+  type GridCoord,
+} from '../battle/battleEngine';
+import {
+  cellKey,
+  enemyReach,
+  previewAt,
+  sameCell,
+  stepCursor,
+  targetOptions,
+  type Selection,
+} from '../battle/tacticalPreview';
+import { createRoleInstance } from '../rpg/roleLogic';
+import { TEST_MOD } from './fixtures/testModFixture';
+
+const pos = (col: number, row: number) => ({ col, row });
+function encounter() {
+  const mod = structuredClone(TEST_MOD);
+  const hero = createRoleInstance(mod.characters.find((c) => c.id === mod.protagonistId)!);
+  const state = createBattleState(mod.battles.find((b) => b.id === 'battle_village_spar')!, [hero], mod);
+  state.grid = { ...state.grid, cols: 11, rows: 9, cells: {} };
+  const unit = getActiveUnit(state)!;
+  const foe = state.units.find((u) => u.team === 'enemy')!;
+  Object.assign(unit, pos(2, 4));
+  Object.assign(unit.role, {
+    mp: 130,
+    tili: 98,
+    qinggong: 80,
+    heal: 75,
+    usePoison: 80,
+    dePoison: 70,
+    skills: mod.skills.map((s) => ({ skillId: s.id, level: 1, exp: 0 })),
+  });
+  Object.assign(foe, pos(5, 3));
+  const foe2 = { ...structuredClone(foe), unitId: 'second', ...pos(5, 5) };
+  const ally = { ...structuredClone(unit), unitId: 'friend', ...pos(6, 4) };
+  state.units = [unit, foe, foe2, ally];
+  state.turnOrder = state.units.map((u) => u.unitId);
+  function query(ui: Selection, point?: GridCoord) {
+    const opts = targetOptions(state, unit, ui, mod);
+    return { opts, preview: previewAt(state, unit, ui, opts, point ?? opts.preferred, mod) };
+  }
+  return { mod, state, unit, foe, foe2, ally, query };
+}
+
+describe('tactical UI reads the battle engine without spending a turn', () => {
+  it('displays the same walkable area and route used to execute a move', () => {
+    const { mod, state, unit, ally, query } = encounter();
+    state.grid.cells['3,4'] = 'blocked';
+    const target = pos(4, 4);
+    const { opts, preview } = query({ mode: 'move' }, target);
+    expect(opts.centers.slice(1)).toEqual(getReachableCells(state, unit.unitId, mod));
+    expect(opts.keys.has(cellKey(ally))).toBe(false);
+    expect(query({ mode: 'move' }).preview.canCommit).toBe(false);
+    expect(query({ mode: 'move' }, pos(3, 4)).preview.valid).toBeNull();
+    expect(preview.canCommit).toBe(true);
+    expect(preview.path.length).toBe(5);
+    expect(preview.path[0]).toEqual(pos(2, 4));
+    expect(preview.path.at(-1)).toEqual(target);
+    expect(preview.path.map(cellKey)).not.toContain('3,4');
+    const result = executeMove(state, unit.unitId, target, mod);
+    expect(result.ok).toBe(true);
+    expect(getActiveUnit(result.state)?.hasMoved).toBe(true);
+    expect(unit.hasMoved).toBe(false);
+  });
+
+  it('aims at empty ground, forecasts two opponents, preserves ally HP, and uses no random draws', () => {
+    const { state, unit, mod, foe, foe2, ally, query } = encounter();
+    const initial = structuredClone(state);
+    const target = pos(5, 4);
+    const ui = { mode: 'skill', selectedSkillId: 'qingyun_rhombus' } as const;
+    const random = vi.spyOn(Math, 'random');
+    try {
+      const { preview } = query(ui, target);
+      expect(preview.affected).toHaveLength(13);
+      expect(preview.hits.map((h) => h.unit.unitId)).toEqual([foe.unitId, foe2.unitId]);
+      expect(preview.hits.every((h) => h.hpLoss! > 0)).toBe(true);
+      expect(query(ui).preview.hits).toHaveLength(2);
+      expect(random).not.toHaveBeenCalled();
+    } finally {
+      random.mockRestore();
+    }
+    expect(state).toEqual(initial);
+    const result = executeSkill(state, unit.unitId, ui.selectedSkillId, target, mod, () => 0.5);
+    expect(result.ok).toBe(true);
+    for (const enemy of [foe, foe2]) {
+      expect(result.state.units.find((u) => u.unitId === enemy.unitId)!.role.hp).toBeLessThan(
+        enemy.role.hp
+      );
+    }
+    expect(result.state.units.find((u) => u.unitId === ally.unitId)!.role.hp).toBe(ally.role.hp);
+  });
+
+  it('uses the effective level for coverage and energy drain while retaining the learned cast range', () => {
+    const { state, mod, unit, foe, query } = encounter();
+    const skill = mod.skills.find((s) => s.id === 'qingyun_rhombus')!;
+    const learned = unit.role.skills.find((s) => s.skillId === skill.id)!;
+    learned.level = 5;
+    unit.role.mp = skill.mpCost + 1;
+    skill.damageType = 1;
+    skill.levels = [1, 2, 3, 4, 5].map((n) => ({
+      castRange: n + 1,
+      coverSize: n + 1,
+      power: 12,
+      addMp: 0,
+      killMp: n * 5,
+    }));
+    foe.role.mp = 58;
+    const target = pos(5, 4);
+    const { opts, preview } = query({ mode: 'skill', selectedSkillId: skill.id }, target);
+    expect(opts.effectLevel).toBe(1);
+    expect(preview.canCommit).toBe(true);
+    expect(preview.affected).toEqual(getAffectedCells(unit, target, skill, state.grid, 1));
+    expect(preview.hits[0].mpLoss).toBe(5);
+    expect(preview.hits[0].hpLoss).toBeUndefined();
+    const actual = executeSkill(state, unit.unitId, skill.id, target, mod, () => 0.5);
+    expect(actual.ok).toBe(true);
+    expect(actual.state.units[1].role.mp).toBe(53);
+  });
+
+  it('distinguishes directional casts, friendly support, invalid clicks and single-target actions', () => {
+    const { unit, foe, ally, query } = encounter();
+    Object.assign(foe, pos(5, 4));
+    Object.assign(ally, pos(3, 4));
+    const line = query({ mode: 'skill', selectedSkillId: 'qingyun_sword' });
+    expect(line.opts.preferred).toEqual(pos(3, 4));
+    expect(line.preview.hits.map((h) => h.unit)).toEqual([foe]);
+    expect(query({ mode: 'skill', selectedSkillId: 'qingyun_sword' }, pos(4, 4)).preview.canCommit).toBe(
+      false
+    );
+    const heal = query({ mode: 'skill', selectedSkillId: 'spring_heal' }, pos(3, 4));
+    expect(heal.opts.support).toBe(true);
+    expect(heal.preview.hits.every((h) => h.unit.team === unit.team && h.hpLoss === undefined)).toBe(
+      true
+    );
+    expect(query({ mode: 'heal' }, ally).preview.canCommit).toBe(true);
+    expect(query({ mode: 'depoison' }, foe).preview.canCommit).toBe(false);
+    expect(query({ mode: 'use_poison' }, unit).preview.canCommit).toBe(false);
+    expect(query({ mode: 'use_poison' }, foe).preview.canCommit).toBe(true);
+    expect(query({ mode: 'skill', selectedSkillId: 'missing' }).preview.canCommit).toBe(false);
+  });
+
+  it('unions enemy reach after possible movement, excluding blocked tiles, allies and unavailable attacks', () => {
+    const { state, mod, foe, foe2 } = encounter();
+    foe2.alive = false;
+    foe.role.skills = [{ skillId: 'basic_fist', level: 1, exp: 0 }];
+    Object.assign(foe.role, { tili: 100, qinggong: 32, hurt: 0 });
+    state.grid.cells['5,2'] = 'blocked';
+    const cells = enemyReach(state, mod).map(cellKey);
+    expect(cells).toContain('8,3');
+    expect(cells).not.toContain('10,3');
+    expect(cells).not.toContain('5,2');
+    expect(new Set(cells).size).toBe(cells.length);
+    foe.role.skills = [{ skillId: 'spring_heal', level: 1, exp: 0 }];
+    expect(enemyReach(state, mod)).toEqual([]);
+    foe.role.skills = [{ skillId: 'qingyun_sword', level: 1, exp: 0 }];
+    foe.role.mp = 0;
+    expect(enemyReach(state, mod)).toEqual([]);
+  });
+
+  it('interprets the same direction relative to mirrored and rotated board projections', () => {
+    const origin = pos(4, 4);
+    const cells = [origin, pos(5, 4), pos(3, 4), pos(4, 3), pos(4, 5)];
+    expect(stepCursor(cells, origin, 'right', (p) => ({ x: -p.col * 40, y: p.row * 23 }))).toEqual(
+      pos(3, 4)
+    );
+    expect(stepCursor(cells, origin, 'right', (p) => ({ x: p.row * 40, y: -p.col * 23 }))).toEqual(
+      pos(4, 5)
+    );
+    expect(
+      sameCell(
+        stepCursor(cells, origin, 'up', () => null),
+        origin
+      )
+    ).toBe(true);
+  });
+});

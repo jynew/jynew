@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { canvasFraction, gameDelta, viewportTurn } from './core/gameViewport';
 import type { BattleState, GridCoord } from '../core/battle/battleEngine';
 import {
   classifyJyx2AssetName,
@@ -321,6 +322,8 @@ export class WuxiaEngine {
     this.inputBlocked = blocked;
     if (blocked) {
       this.releasePointerState();
+      this.rotateKeys.clear();
+      this.player.clearInputs();
       this.player.stopMovement(true);
     } else {
       this.nearCooldown = 0.2;
@@ -1348,8 +1351,28 @@ export class WuxiaEngine {
     }
   }
 
-  public setVirtualInput(x: number, y: number): void {
-    this.player.setVirtualInput(x, y);
+  public setVirtualInput(x: number, y: number, sprint = false): void {
+    if (this.inputBlocked && (x || y)) return;
+    this.player.setVirtualInput(x, y, sprint);
+  }
+
+  private zoomRemainder = 0;
+
+  /** CameraRig.zoom advances one notch per call. Accumulate analog input independently of FPS. */
+  public adjustCamera(x: number, y: number, zoom: number, dt: number): void {
+    if (this.inputBlocked || (this.mode !== 'explore' && this.mode !== 'battle')) return;
+    if (x || y) {
+      const dx = x * dt * 290;
+      this.cameraRig.orbitDrag(this.mode, dx, y * dt * 225);
+      if (this.mode === 'explore' && this.cameraRig.isFollowMode() && this.cameraRig.canRotateExplore()) {
+        this.player.rotateFacingBy(-dx * 0.0065);
+      }
+    }
+    this.zoomRemainder = zoom ? this.zoomRemainder + zoom * dt * 8 : 0;
+    if (Math.abs(this.zoomRemainder) >= 1) {
+      this.cameraRig.zoom(this.mode, this.zoomRemainder);
+      this.zoomRemainder -= Math.sign(this.zoomRemainder);
+    }
   }
 
   public loadScene(
@@ -2041,6 +2064,11 @@ export class WuxiaEngine {
 
   public updateBattleOverlay(overlay: BattleGridOverlayState): void {
     this.battleStage.updateOverlay(overlay);
+  }
+
+  public tileScreenPoint(coord: GridCoord, keepInView = false) {
+    return this.battleStage.tileScreenPoint(coord, this.core.container.clientWidth,
+      this.core.container.clientHeight, keepInView);
   }
 
   public playSkillVfx(req: BattleVfxRequest | string, cells?: GridCoord[]): void {
@@ -2986,9 +3014,12 @@ export class WuxiaEngine {
     window.addEventListener('pointerup', this.onPointerUp);
     window.addEventListener('pointercancel', this.onPointerCancel);
     window.addEventListener('blur', this.onWindowBlur);
+    window.addEventListener(viewportTurn, this.onWindowBlur);
   }
 
   private releasePointerState(): void {
+    this.touchPoints.clear();
+    this.touchDrag = false;
     const dom = this.core.renderer.domElement;
     if (this.activeRmbPointerId !== null) {
       try {
@@ -3024,7 +3055,8 @@ export class WuxiaEngine {
     dom.style.cursor = '';
   }
 
-  private onPointerCancel = () => {
+  private onPointerCancel = (e: PointerEvent) => {
+    if (e.pointerType === 'touch' && this.mode !== 'editor' && !this.touchPoints.has(e.pointerId)) return;
     this.releasePointerState();
   };
 
@@ -3039,7 +3071,11 @@ export class WuxiaEngine {
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     const k = e.key.toLowerCase();
-    // Keep held WASD/Arrow keys synchronized even across momentary input blocks; tick() gates movement updates.
+    if (this.mode !== 'editor' && (this.inputBlocked || e.defaultPrevented)) return;
+    if (this.mode !== 'editor' && (k === '+' || k === '=' || k === '-')) {
+      this.cameraRig.zoom(this.mode === 'battle' ? 'battle' : 'explore', k === '-' ? 1 : -1);
+      return;
+    }
     this.player.onKeyChange(k, true);
     this.editorFlyKeys.add(k);
     if (this.inputBlocked) return;
@@ -3080,11 +3116,26 @@ export class WuxiaEngine {
     }
   };
 
+  private readonly touchPoints = new Map<number, { x: number; y: number; startX: number; startY: number }>();
+  private touchDrag = false;
+  private pinchPixels = 0;
+
   private onPointerDown = (e: PointerEvent) => {
     this.lastPointerPos = { x: e.clientX, y: e.clientY };
     if (this.inputBlocked) return;
 
     const dom = this.core.renderer.domElement;
+    if (e.pointerType === 'touch' && this.mode !== 'editor') {
+      this.touchPoints.set(e.pointerId, { x:e.clientX, y:e.clientY, startX:e.clientX, startY:e.clientY });
+      if (this.touchPoints.size === 1) {
+        this.touchDrag = false;
+        this.pinchPixels = 0;
+      } else {
+        this.touchDrag = true;
+      }
+      dom.setPointerCapture?.(e.pointerId);
+      return;
+    }
     if (this.mode === 'editor' && e.target === dom) {
       if (e.button === 2) {
         if (e.altKey) {
@@ -3207,8 +3258,35 @@ export class WuxiaEngine {
   };
 
   private onPointerMove = (e: PointerEvent) => {
-    const dx = e.clientX - this.lastPointerPos.x;
-    const dy = e.clientY - this.lastPointerPos.y;
+    if (e.pointerType === 'touch' && this.mode !== 'editor') {
+      // Only contacts that began on this canvas can pan or pinch. The HUD owns its own contacts.
+      const point = this.touchPoints.get(e.pointerId);
+      if (!point || this.inputBlocked) return;
+      const {x:dx,y:dy} = gameDelta(e.clientX - point.x,e.clientY - point.y);
+      if (Math.hypot(e.clientX - point.startX, e.clientY - point.startY) > 8) this.touchDrag = true;
+      if (this.touchDrag && (this.mode === 'battle' || this.mode === 'explore')) {
+        const other = Array.from(this.touchPoints.values()).find(p => p !== point);
+        if (other) {
+          this.pinchPixels += Math.hypot(point.x - other.x, point.y - other.y) -
+            Math.hypot(e.clientX - other.x, e.clientY - other.y);
+          if (Math.abs(this.pinchPixels) >= 18) {
+            this.cameraRig.zoom(this.mode, this.pinchPixels);
+            this.pinchPixels %= 18;
+          }
+          if (this.mode === 'battle') this.cameraRig.orbitDrag('battle', dx / 2, dy / 2);
+        } else if (this.mode === 'battle') {
+          const scale = 15 / Math.max(this.core.renderer.domElement.clientHeight, 1);
+          this.cameraRig.panBattle(-dx * scale, -dy * scale);
+        } else if (this.cameraRig.canRotateExplore()) {
+          this.cameraRig.orbitDrag('explore', dx, dy);
+          if (this.cameraRig.isFollowMode()) this.player.rotateFacingBy(-dx * 0.0065);
+        }
+      }
+      point.x = e.clientX;
+      point.y = e.clientY;
+      return;
+    }
+    const {x:dx,y:dy} = gameDelta(e.clientX - this.lastPointerPos.x,e.clientY - this.lastPointerPos.y);
     const stepDist = Math.hypot(dx, dy);
     if (this.isRmbDown) this.rmbDragDistance += stepDist;
     if (this.editorRmbDown) this.editorRmbDrag += stepDist;
@@ -3355,6 +3433,16 @@ export class WuxiaEngine {
 
   private onPointerUp = (e: PointerEvent) => {
     const dom = this.core.renderer.domElement;
+    if (e.pointerType === 'touch' && this.mode !== 'editor') {
+      const point = this.touchPoints.get(e.pointerId);
+      this.touchPoints.delete(e.pointerId);
+      if (!point || this.touchDrag || this.inputBlocked || e.target !== dom ||
+        Math.hypot(e.clientX-point.startX, e.clientY-point.startY) > 8) return;
+      // Route only a clean single tap through the existing world/battle hit tests.
+      this.isLmbDown = true;
+      this.lmbDragDistance = 0;
+      this.lmbDownTime = performance.now();
+    }
 
     if (this.mode === 'editor') {
       if (this.activeEditorNavPointerId !== null && (e.button === 2 || e.button === 1 || e.button === 0)) {
@@ -3508,7 +3596,7 @@ export class WuxiaEngine {
       if (lmbDrag > 24) return;
       const picked = this.battleStage.pickBattleCell(this.raycaster, false);
       if (picked) {
-        this.callbacks.onBattleCellClick?.(picked);
+        this.callbacks.onBattleCellClick?.(picked, e.pointerType);
       }
       return;
     }
@@ -3615,8 +3703,9 @@ export class WuxiaEngine {
 
   private updatePointerNDC(e: PointerEvent): void {
     const rect = this.core.renderer.domElement.getBoundingClientRect();
-    this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    const { x, y } = canvasFraction(rect, e.clientX, e.clientY);
+    this.pointer.x = x * 2 - 1;
+    this.pointer.y = 1 - y * 2;
   }
 
   private startLoop(): void {
@@ -4377,6 +4466,7 @@ export class WuxiaEngine {
     window.removeEventListener('pointerup', this.onPointerUp);
     window.removeEventListener('pointercancel', this.onPointerCancel);
     window.removeEventListener('blur', this.onWindowBlur);
+    window.removeEventListener(viewportTurn, this.onWindowBlur);
 
     this.clearWorld();
     this.battleStage.syncBattle(null, undefined, this.characterCatalog);

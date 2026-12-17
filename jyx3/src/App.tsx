@@ -7,6 +7,8 @@ import {
 import { useGameStore } from './store/gameStore';
 import { EditorShell } from './ui/editor/EditorShell';
 import { GlobalAssetCenterView } from './ui/editor/GlobalAssetCenterView';
+import { GameControls } from './ui/game/controls/Controls';
+import './ui/game/ink.css';
 import { GamePlayView } from './ui/game/GamePlayView';
 import { ModScriptTrustModal } from './ui/game/ModScriptTrustModal';
 import { TitleScreen } from './ui/game/TitleScreen';
@@ -48,15 +50,20 @@ export const App: React.FC = () => {
             ? '正在进入资产中心…'
             : '正在载入 MOD…';
     return (
-      <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-stone-950 text-stone-200 select-none">
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-amber-500/30 border-t-amber-400" />
-        <div className="text-sm tracking-wide text-stone-300">{label}</div>
-      </div>
+      <>
+        <GameControls />
+        <div className="ink-boot" role="status"><span className="ink-seal">江湖</span>{label}</div>
+        <ModScriptTrustModal />
+      </>
     );
   }
 
   const toastOverlay =
-    (appMode === 'store' || appMode === 'title' || appMode === 'editor' || appMode === 'assets') &&
+    appMode === 'store' || appMode === 'title' ? (
+      <div className="ink-toasts" role="status">
+        {toasts.map(t=><div className={t.tone} key={t.id}>{t.text}</div>)}
+      </div>
+    ) : (appMode === 'editor' || appMode === 'assets') &&
     toasts.length > 0 ? (
       <div className="pointer-events-none fixed right-4 bottom-4 z-[80] flex max-w-sm flex-col gap-2">
         {toasts.map((t) => (
@@ -79,6 +86,7 @@ export const App: React.FC = () => {
   if (appMode === 'playing') {
     return (
       <>
+        <GameControls />
         <GamePlayView />
         <ModScriptTrustModal />
       </>
@@ -105,6 +113,7 @@ export const App: React.FC = () => {
   if (appMode === 'title') {
     return (
       <>
+        <GameControls />
         <TitleScreen />
         {toastOverlay}
         <ModScriptTrustModal />
@@ -113,6 +122,7 @@ export const App: React.FC = () => {
   }
   return (
     <>
+      <GameControls />
       <ModStoreHub />
       {toastOverlay}
       <ModScriptTrustModal />

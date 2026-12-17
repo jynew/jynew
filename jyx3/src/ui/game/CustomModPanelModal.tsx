@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { Sparkles, X } from 'lucide-react';
 import {
   toLuaArray,
@@ -34,19 +34,17 @@ const SIZE_CLASSES: Record<NonNullable<CustomPanelSpec['size']>, string> = {
 };
 
 const BANNER_TONES: Record<string, string> = {
-  gold: 'border-amber-400/50 bg-gradient-to-r from-amber-950/80 via-stone-900/90 to-amber-950/60 text-amber-100',
-  crimson:
-    'border-rose-500/50 bg-gradient-to-r from-rose-950/80 via-stone-900/90 to-rose-950/60 text-rose-100',
-  jade: 'border-emerald-400/50 bg-gradient-to-r from-emerald-950/80 via-stone-900/90 to-emerald-950/60 text-emerald-100',
-  violet:
-    'border-fuchsia-400/50 bg-gradient-to-r from-fuchsia-950/80 via-stone-900/90 to-indigo-950/70 text-fuchsia-100',
+  gold: 'border-[#ac8955]/60 bg-[#cfa853]/10 text-[#ffe8bc]',
+  crimson: 'border-[#ba5147]/60 bg-[#ba5147]/15 text-[#ffcdc7]',
+  jade: 'border-[#879ab9]/60 bg-[#879ab9]/10 text-[#dfebff]',
+  violet: 'border-[#ae91c3]/60 bg-[#ae91c3]/10 text-[#e9ddfb]',
 };
 
 const ACTION_TONES: Record<string, string> = {
-  gold: 'border-amber-400/70 bg-amber-500/20 text-[#FFDB00] hover:bg-amber-500/35',
-  primary: 'border-sky-400/70 bg-sky-500/20 text-sky-200 hover:bg-sky-500/35',
-  danger: 'border-rose-500/70 bg-rose-600/25 text-rose-200 hover:bg-rose-600/40',
-  secondary: 'border-stone-600/80 bg-stone-800/80 text-stone-200 hover:bg-stone-700/90',
+  gold:'border-[#d4af71]/60 bg-[#ac7132]/15 text-[#f1d6a7] hover:bg-[#ac7132]/30',
+  primary:'border-stone-100/70 bg-[#fcf8e9] text-stone-900 hover:bg-white',
+  danger:'border-rose-400/70 bg-rose-600/25 text-rose-200 hover:bg-rose-600/40',
+  secondary:'border-stone-500/80 bg-stone-800 text-stone-200 hover:bg-stone-700',
 };
 
 /**
@@ -65,24 +63,8 @@ export const CustomModPanelModal: React.FC = () => {
     invokeCustomLuaApi,
   } = useGameStore();
 
-  useEffect(() => {
-    if (!activeCustomPanel) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        closeCustomPanel();
-      }
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [activeCustomPanel, closeCustomPanel]);
-
-  if (!activeCustomPanel || !modExtensionRuntime?.hasHook('ui.renderCustomPanel')) {
-    return null;
-  }
-
-  const spec = modExtensionRuntime.invokeHookSync(
+  if(!activeCustomPanel)return null;
+  const spec = modExtensionRuntime?.hasHook('ui.renderCustomPanel') && modExtensionRuntime.invokeHookSync(
     'ui.renderCustomPanel',
     {
       panelId: activeCustomPanel.panelId,
@@ -95,7 +77,13 @@ export const CustomModPanelModal: React.FC = () => {
   ) as CustomPanelSpec | undefined;
 
   if (!spec || typeof spec !== 'object' || !spec.title) {
-    return null;
+    return <div className="ink-shade" role="alertdialog" data-layer="75" data-game-scope="custom-error">
+      <section className="ink-dialog ink-paper">
+        <h2>面板暂不可用</h2>
+        <p>无法显示此作品的面板「{activeCustomPanel.panelId}」。</p>
+        <button className="ink-primary" data-default data-command="back" onClick={()=>closeCustomPanel(activeCustomPanel.panelId)}>返回</button>
+      </section>
+    </div>;
   }
 
   const tabs = spec.tabs ? toLuaArray<CustomPanelTab>(spec.tabs) : [];
@@ -197,7 +185,7 @@ export const CustomModPanelModal: React.FC = () => {
               <div className="text-xs text-stone-400">{st.label}</div>
               <div
                 className="jyx2-font mt-0.5 text-xl font-bold tracking-wide"
-                style={{ color: st.color || '#FFDB00' }}
+                style={{ color: st.color || '#ecd1a5' }}
               >
                 {st.value}
               </div>
@@ -282,7 +270,7 @@ export const CustomModPanelModal: React.FC = () => {
                     {card.badge && (
                       <span
                         className="shrink-0 rounded border border-white/15 bg-black/60 px-2 py-0.5 text-[11px] font-medium"
-                        style={{ color: card.badgeColor || (card.active ? '#4ADE80' : '#FFDB00') }}
+                        style={{ color: card.badgeColor || (card.active ? '#f4e6be' : '#eec789') }}
                       >
                         {card.badge}
                       </span>
@@ -396,29 +384,27 @@ export const CustomModPanelModal: React.FC = () => {
   return (
     <div
       data-testid={`custom-mod-panel-${spec.id}`}
+      data-game-scope="custom-panel" data-layer="75" aria-label={spec.title} role="dialog" aria-modal="true"
       onClick={() => closable && closeCustomPanel(activeCustomPanel.panelId)}
-      className="fixed inset-0 z-[55] flex items-center justify-center bg-black/82 p-3 backdrop-blur-[2px] md:p-6"
+      className="fixed inset-0 z-[75] flex items-center justify-center bg-black/82 p-3 backdrop-blur-[2px] md:p-6"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`jyx2-frame flex max-h-[86vh] w-full flex-col overflow-hidden ${sizeClass}`}
+        className={`ink-custom-panel flex max-h-[86vh] w-full flex-col overflow-hidden ${sizeClass}`}
       >
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/15 bg-black/45 px-5 py-3.5">
+        <div className="custom-head flex flex-wrap items-center justify-between gap-3 border-b border-white/15 bg-black/45 px-5 py-3.5">
           <div>
-            <h2 className="jyx2-font text-2xl tracking-widest text-[#FFDB00] md:text-3xl">
+            <h2 className="jyx2-font text-2xl tracking-widest text-[#f6e6c8] md:text-3xl">
               {spec.title}
             </h2>
-            {spec.subtitle && (
-              <div className="mt-0.5 text-xs text-stone-300">{renderRichText(spec.subtitle)}</div>
-            )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {headerBadges.map((b, i) => (
               <div
                 key={`${b.label}_${i}`}
-                className="jyx2-frame-sm jyx2-font px-3 py-1 text-sm"
-                style={{ color: b.color || '#FFDB00' }}
+                className="border border-white/20 jyx2-font px-3 py-1 text-sm"
+                style={{ color: b.color || '#efca95' }}
               >
                 {b.label}：{b.value}
               </div>
@@ -426,9 +412,9 @@ export const CustomModPanelModal: React.FC = () => {
             {closable && (
               <button
                 type="button"
-                data-testid="custom-panel-close-btn"
+                data-testid="custom-panel-close-btn" data-command="back"
                 onClick={() => closeCustomPanel(activeCustomPanel.panelId)}
-                className="jyx2-btn flex items-center gap-1 px-3 py-1 text-base"
+                className="border border-white/30 flex items-center gap-1 px-3 py-1 text-base"
               >
                 <X className="h-4 w-4" /> 关闭
               </button>
@@ -438,17 +424,25 @@ export const CustomModPanelModal: React.FC = () => {
 
         {/* Optional Tabs Bar */}
         {tabs.length > 0 && (
-          <div className="flex flex-wrap gap-2 border-b border-white/15 bg-black/30 px-5 py-2.5">
-            {tabs.map((tab) => {
+          <div className="custom-tabs flex gap-2 border-b border-white/15 bg-black/30 px-5 py-2.5">
+            {tabs.map((tab,index) => {
               const isSel = tab.id === resolvedTabId;
               return (
                 <button
                   key={tab.id}
                   type="button"
+                  aria-pressed={isSel}
+                  data-command={[
+                    tabs[(index+1)%tabs.length]===activeTab?'prev':'',
+                    tabs[(index+tabs.length-1)%tabs.length]===activeTab?'next':'',
+                  ].join(' ')}
                   data-testid={`custom-panel-tab-${tab.id}`}
-                  onClick={() => setCustomPanelTab(tab.id)}
+                  onClick={e => {
+                    if(e.detail===0)e.currentTarget.focus({preventScroll:true});
+                    setCustomPanelTab(tab.id);
+                  }}
                   className={`jyx2-font flex items-center gap-1.5 px-4 py-1 text-lg tracking-wider transition ${
-                    isSel ? 'jyx2-frame-active text-[#FFDB00]' : 'jyx2-btn text-stone-200'
+                    isSel ? 'bg-[#faf5e7] text-stone-900' : 'border border-white/20 text-stone-200'
                   }`}
                 >
                   <span>{tab.title}</span>
@@ -464,7 +458,8 @@ export const CustomModPanelModal: React.FC = () => {
         )}
 
         {/* Body Widgets */}
-        <div className="flex-1 space-y-3.5 overflow-y-auto px-5 py-4">
+        <div data-scroll="" key={resolvedTabId} className="flex-1 space-y-3.5 overflow-y-auto px-5 py-4">
+          {spec.subtitle && <div className="text-sm text-stone-300">{renderRichText(spec.subtitle)}</div>}
           {widgets.map((w, idx) => renderWidget(w, idx))}
         </div>
 

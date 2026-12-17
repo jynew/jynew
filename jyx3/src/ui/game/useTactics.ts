@@ -1,0 +1,278 @@
+import { useEffect, useMemo, useState, type RefObject } from 'react';
+import { getActiveUnit, getUnitAt, type GridCoord } from '../../core/battle/battleEngine';
+import {
+  cellKey,
+  enemyReach,
+  previewAt,
+  sameCell,
+  stepCursor,
+  targetOptions,
+} from '../../core/battle/tacticalPreview';
+import { directions, type Direction } from '../../core/navigation/controller';
+import type { BattleGridOverlayState } from '../../engine/core/types';
+import type { SceneRenderer } from '../../engine/SceneRenderer';
+import { useGameStore } from '../../store/gameStore';
+import { useCommands } from './controls/navigation';
+import { useControls } from './controls/controlStore';
+
+export type Tactics = ReturnType<typeof useTactics>;
+
+export function useTactics(renderer: RefObject<SceneRenderer | null>) {
+  const reduced = useControls((s) => s.prefs.reducedMotion);
+  const [systemReduced, setSystemReduced] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => setSystemReduced(query.matches);
+    sync();
+    query.addEventListener('change', sync);
+    return () => query.removeEventListener('change', sync);
+  }, []);
+  const {
+    battle,
+    battleUi,
+    activeMod,
+    autoBattle,
+    modExtensionRuntime: hooks,
+    battleResultSummary,
+  } = useGameStore();
+  const unit = battle && getActiveUnit(battle);
+  const manual = !!(
+    battle &&
+    unit &&
+    unit.team === 'player' &&
+    !unit.hasActed &&
+    battle.status === 'ongoing' &&
+    !autoBattle &&
+    !battleResultSummary &&
+    battleUi.mode !== 'animating'
+  );
+  const selecting = manual && battleUi.mode !== 'menu';
+  const [threats, setThreats] = useState(false);
+  const [cursor, setCursor] = useState<{
+    scope: typeof battleUi;
+    cell: GridCoord | null;
+    pin: boolean;
+  } | null>(null);
+  const [inspect, setInspect] = useState<string | null>(null);
+  const [log, setLog] = useState(false);
+  const options = useMemo(
+    () => (battle && unit && selecting ? targetOptions(battle, unit, battleUi, activeMod, hooks) : null),
+    [battle, unit, selecting, battleUi, activeMod, hooks]
+  );
+  const aim = options ? (cursor?.scope === battleUi ? cursor.cell : options.preferred) : null;
+  const locked = !!(aim && cursor?.scope === battleUi && cursor.pin);
+  const preview = useMemo(
+    () =>
+      battle && unit && options
+        ? previewAt(battle, unit, battleUi, options, aim, activeMod, hooks)
+        : null,
+    [battle, unit, battleUi, options, aim, activeMod, hooks]
+  );
+  const danger = useMemo(
+    () => (battle && threats && battle.status === 'ongoing' ? enemyReach(battle, activeMod, hooks) : []),
+    [battle, threats, activeMod, hooks]
+  );
+  const overlay = useMemo<BattleGridOverlayState>(
+    () => ({
+      reachable: options && battleUi.mode === 'move' ? options.centers : [],
+      castable: options && battleUi.mode !== 'move' ? options.centers : [],
+      inaccessible: options?.skill?.coverType === 'LINE' ? [options.origin] : [],
+      affected: preview?.affected ?? [],
+      hoverCell: preview?.valid ?? null,
+      support: options?.support,
+      route: preview?.path,
+      danger,
+      reducedMotion: reduced || systemReduced,
+    }),
+    [options, preview, battleUi, danger, reduced, systemReduced]
+  );
+
+  useEffect(() => {
+    setThreats(false);
+    setLog(false);
+    setInspect(null);
+    setCursor(null);
+  }, [battle?.battleId, battle?.sessionId]);
+  useEffect(() => {
+    setInspect(null);
+  }, [battleUi, unit?.unitId]);
+  useEffect(() => {
+    if (!options?.preferred) return;
+    renderer.current?.tileScreenPoint(options.preferred, true);
+  }, [options, renderer]);
+
+  const setAim = (cell: GridCoord | null, pin: boolean, reveal = false) => {
+    if (cell && reveal) renderer.current?.tileScreenPoint(cell, true);
+    if (cursor?.scope === battleUi && sameCell(cursor.cell, cell) && cursor.pin === pin) return;
+    setCursor({ scope: battleUi, cell, pin });
+  };
+  const focus = (id: string) => {
+    renderer.current?.focusBattleUnit(id);
+    if (!selecting) setInspect((i) => (i === id ? null : id));
+  };
+  const cancel = () => {
+    if (log) {
+      setLog(false);
+      return;
+    }
+    if (inspect) {
+      setInspect(null);
+      return;
+    }
+    if (!manual || !unit) return;
+    const st = useGameStore.getState();
+    if (st.battle !== battle || st.battleUi !== battleUi) return;
+    if (selecting) st.setBattleMode({ mode: 'menu' });
+    else if (unit.hasMoved) st.performBattleUndoMove();
+  };
+  const confirm = (at?: GridCoord) => {
+    const coord = at ?? preview?.valid;
+    if (!manual || !coord || !options?.keys.has(cellKey(coord)) || !battle) return;
+    const st = useGameStore.getState();
+    if (
+      st.battle !== battle ||
+      st.battleUi !== battleUi ||
+      st.autoBattle ||
+      st.activeCustomPanel ||
+      st.battleResultSummary
+    )
+      return;
+    if (battleUi.mode === 'move') {
+      if (!sameCell(coord, options.origin)) st.performBattleMove(coord);
+      return;
+    }
+    if (!preview?.canCommit || !sameCell(preview.valid, coord)) return;
+    switch (battleUi.mode) {
+      case 'skill':
+        if (battleUi.selectedSkillId) st.performBattleSkill(battleUi.selectedSkillId, coord);
+        break;
+      case 'item':
+        if (battleUi.selectedItemId) st.performBattleItem(battleUi.selectedItemId, coord);
+        break;
+      case 'heal':
+        st.performBattleHeal(coord);
+        break;
+      case 'depoison':
+        st.performBattleDepoison(coord);
+        break;
+      case 'use_poison':
+        st.performBattleUsePoison(coord);
+        break;
+    }
+  };
+  const hover = (coord: GridCoord | null) => {
+    if (!options || locked) return;
+    setAim(coord && options.keys.has(cellKey(coord)) ? coord : null, false);
+  };
+  const click = (coord: GridCoord, pointerType: string) => {
+    if (!battle) return;
+    if (!selecting) {
+      const target = getUnitAt(battle.units, coord);
+      if (target && battleUi.mode === 'menu') focus(target.unitId);
+      else setInspect(null);
+      return;
+    }
+    if (!options?.keys.has(cellKey(coord))) {
+      setAim(null, false);
+      return;
+    }
+    const touch = pointerType === 'touch' || pointerType === 'pen';
+    if (!touch && (battleUi.mode === 'move' || (locked && sameCell(aim, coord)))) confirm(coord);
+    else setAim(coord, true, touch);
+  };
+  const center = () => renderer.current?.recenterBattleCamera();
+  const step = (dir: Direction) => {
+    if (!options || !options.centers.length) return;
+    const at = aim || options.preferred;
+    if (!at) return;
+    const next = stepCursor(
+      options.centers,
+      at,
+      dir,
+      (c) => renderer.current?.tileScreenPoint(c) ?? null
+    );
+    setAim(next, false, true);
+  };
+  const cycle = (sign: number) => {
+    if (!battle) return;
+    if (options) {
+      const targets = options.centers.filter((c) => {
+        const target = getUnitAt(battle.units, c);
+        return target && (target.team === unit?.team) === options.support;
+      });
+      const choices = targets.length ? targets : options.centers;
+      if (!choices.length) return;
+      const i = choices.findIndex((c) => sameCell(c, aim));
+      setAim(
+        choices[
+          i < 0 ? (sign > 0 ? 0 : choices.length - 1) : (i + choices.length + sign) % choices.length
+        ],
+        false,
+        true
+      );
+    } else {
+      const ids = battle.turnOrder.filter((id) => battle.units.some((u) => u.unitId === id && u.alive));
+      if (ids.length)
+        focus(ids[(ids.indexOf(inspect || unit?.unitId || '') + ids.length + sign) % ids.length]);
+    }
+  };
+  useCommands('tactical', (cmd, _source, key) => {
+    if (!battle) return false;
+    if (cmd === 'back') {
+      cancel();
+      return true;
+    }
+    if (cmd === 'center' || key === ' ') {
+      center();
+      return true;
+    }
+    if (cmd === 'alt') {
+      setThreats((s) => !s);
+      return true;
+    }
+    if (cmd === 'view') {
+      setLog((s) => !s);
+      return true;
+    }
+    if (cmd === 'accept' && selecting) {
+      confirm();
+      return true;
+    }
+    if (selecting && cmd in directions) {
+      step(cmd as Direction);
+      return true;
+    }
+    if (cmd === 'prev' || cmd === 'next') {
+      cycle(cmd === 'prev' ? -1 : 1);
+      return true;
+    }
+    if (cmd === 'cycle' && selecting) {
+      cycle(1);
+      return true;
+    }
+    return false;
+  });
+
+  return {
+    unit,
+    manual,
+    selecting,
+    options,
+    preview,
+    overlay,
+    locked,
+    threats,
+    setThreats,
+    log,
+    setLog,
+    inspect,
+    focus,
+    cancel,
+    confirm,
+    click,
+    hover,
+    center,
+    step,
+    cycle,
+  };
+}

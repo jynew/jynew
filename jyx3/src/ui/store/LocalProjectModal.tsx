@@ -371,7 +371,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4 backdrop-blur-sm">
+    <div role="dialog" data-game-scope="project" data-layer="50" className="library-admin fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4 backdrop-blur-sm">
       <div className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-amber-500/35 bg-[#12141b] shadow-2xl">
         <div className="flex items-center justify-between border-b border-stone-800 bg-[#171a23] px-5 py-3.5">
           <div className="flex items-center gap-2">
@@ -395,7 +395,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
             {tab !== 'clone' && (
               <div className="flex rounded-lg border border-stone-700 bg-stone-900 p-0.5 text-xs">
                 <button
-                  onClick={() => setTab('open')}
+                  data-command="prev" onClick={() => setTab('open')}
                   className={`rounded-md px-2.5 py-1 ${
                     tab === 'open'
                       ? 'bg-amber-500/25 font-medium text-amber-200'
@@ -405,7 +405,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
                   打开本地工程 ({editableLocalItems.length})
                 </button>
                 <button
-                  onClick={() => setTab('create')}
+                  data-command="next" onClick={() => setTab('create')}
                   className={`flex items-center gap-1 rounded-md px-2.5 py-1 ${
                     tab === 'create'
                       ? 'bg-amber-500/25 font-medium text-amber-200'
@@ -417,7 +417,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
               </div>
             )}
             <button
-              onClick={onClose}
+              data-command="back" data-default onClick={onClose}
               aria-label="关闭工程管理"
               className="rounded-lg border border-stone-700 bg-stone-900 p-1.5 text-stone-300 hover:border-amber-500"
             >
@@ -426,7 +426,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 text-xs">
+        <div data-scroll="" className="flex-1 overflow-y-auto p-5 text-xs">
           {tab === 'open' ? (
             <div className="space-y-4">
               {/* Direct Local Folder / Path / JSON Import */}

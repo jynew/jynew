@@ -1,0 +1,231 @@
+/* 战棋层。深墨表示移动，纸白表示可选落点，朱砂斜纹只表示出招覆盖。 */
+.combat:before{background:linear-gradient(160deg,#0d0a0521,#0c090410)}
+.arena-shade{background:linear-gradient(180deg,#0e0e0de6 0%,#17161291 9%,transparent 20%,transparent 76%,#15140f84 86%,#12110f 100%),radial-gradient(ellipse at center,transparent 40%,#170e0733 76%,#15100772)}
+.playfield:before{background:linear-gradient(160deg,#14100b23,transparent),url(art/bare.jpg) center/100% 100%}
+.cells{--t:#1818169e;--l:#fffcf285;--r:#fffdf3;--under:#1a1714f0}
+.cells .tone{stroke-width:1.28px}
+.reachable .ridge{stroke-width:2.7px}
+.castable{--t:#efeee56e;--l:#2424209f;--r:#fffef7;--under:#262420}
+.support{--t:#ece9e495;--l:#1c1c19b3;--r:#fffcf0;--under:#11110e}
+.strike{--t:#b33426bc;--l:#ffdfd0ab;--r:#ffe6d5;--under:#86251b}
+.strike .ridge{stroke-width:2.55px}
+.saving{--t:#fffcf6cb;--l:#161512bd;--r:#1d1b17;--under:#f8f0d6}
+.danger{--t:#c629270e;--l:#ffb1a92f;--r:#ff846e;--under:#4f0c09e0}
+.danger .ridge{stroke-dasharray:9 6;stroke-width:3px}
+.overlap{--t:url(#warning);--l:none;--r:none;--under:none}
+.blocked{fill:#191713be;stroke:#f4eee3;stroke-width:2}
+.path-bg,.path-fg{stroke:#151414ed;stroke-linejoin:round;stroke-width:13}
+.path-fg{stroke:#fff;stroke-width:6.8;stroke-dasharray:600;animation:tracePath .14s var(--ease)}
+@keyframes tracePath{from{stroke-dashoffset:550}to{stroke-dashoffset:0}}
+.tile-gold{stroke:#fff;fill:#fffef23b;stroke-width:4;filter:drop-shadow(0 1px 2px #0c0b0ac7)}
+.tile-gold.thin{stroke:#191917;stroke-width:1.8;fill:none}
+.reticle{stroke:#fff;stroke-width:3;filter:drop-shadow(0 1px 2px #100d08)}
+.man{--side:#fffdf5}
+.man.foe{--side:#ff7b6e}
+.man .hp-pin{background:#171615f2;border:1px solid #e0d9c934}
+.man .meter i{background:var(--side)}
+.man .flag>span{background:linear-gradient(90deg,transparent,#171613ec 12%,#151411f0 87%,transparent)}
+.man.foe .flag>span,.targetrow .hrow strong{border:1px solid #f5e2ce;color:#fff;box-shadow:0 0 0 1px #8e2b1c;background:#a72d22}
+.targetrow .hrow strong:empty{display:none}
+.man .feet{border-color:var(--side);box-shadow:inset 0 0 5px #14120cbf,0 0 0 1px #181611da}
+.actor .feet,.focus .feet,.targeted .feet{border:3px solid #fffdf5;box-shadow:0 0 0 3px #201c14f0,0 0 12px 4px #fffaf499,inset 0 0 12px #fff8d7}
+.targeted.foe .feet{border-color:#ffede9;box-shadow:0 0 0 4px #9f241acc,0 0 13px #ff5643;background:#a626187d}
+.targeted:not(.foe) .aim-knot{background:#241f1c;color:#fff}
+.foe .feet{background:#b32e2060}
+.order{--tone:#e7e4da}
+.order.current{--tone:#fffcf5}
+.order.enemy{--tone:#ff8173}
+.order.current:before{box-shadow:0 0 0 3px #24231fd9,0 0 17px #fffefa7d}
+.order.enemy:before{border-style:dashed}
+.order.current>span:last-child{border-color:white}
+.round>span{border:none;background:#201f1dbb;box-shadow:none;position:relative;isolation:isolate}
+.round>span:before{position:absolute;content:'';inset:-10px;filter:invert(1);background:var(--brush) left bottom/200% 200% no-repeat;z-index:-1;opacity:.77}
+.combat-tools button,.giveup,.log button{border-color:#ffffff45;background:#12110ee3;min-height:45px}
+.combat-tools .lit{background:var(--vermilion);color:#fffaf1}
+.key-legend i{background:#1c1b19;border:1.5px solid white}
+.key-legend i.cast{background:#cfcbbf}
+.key-legend i.route{height:4px;background:white;position:relative}
+.key-legend i.route:after{content:'';position:absolute;right:-3px;top:-3px;border:5px solid transparent;border-left:7px solid #fff;border-right:none}
+.key-legend i.zone{background:repeating-linear-gradient(120deg,#a42c22 0 4px,#ffd1b7 4px 6px);border-color:#fff4e2}
+.key-legend i.aid{background:#f2ede6;outline:1px solid #fff;box-shadow:inset 0 0 0 2px #131310}
+.key-legend i.threat{background:none;border:2px dashed #ff8172}
+.command{width:202px;height:59px;gap:17px;padding:0 19px 0 30px;clip-path:none;white-space:nowrap;background:linear-gradient(90deg,#161512ec,#191918ed);border-color:#ebe8db68}
+.command:hover,.command:first-child,.command:focus-visible{color:#171614!important;background:linear-gradient(90deg,#f1eee6,#f7f4ec);box-shadow:inset 4px 0 0 #b33125}
+.command:first-child .icon,.command:hover .icon{color:var(--vermilion)}
+.commands:has(.command:hover) .command:first-child:not(:hover){background:#191817ee;box-shadow:none}
+.battlefoot,.phone-foot{background:linear-gradient(104deg,#0f0f0ffb,#181715f9 52%,#131211fa),var(--leaf) 0 75%/100% auto;border-color:#e6dfcb93}
+.battlefoot:after{background:#efeade50}
+.leadtext .hrow small{color:#e6e1d7}
+.art{background:#ffffff06;border-color:#e8e4d635}
+.art:hover,.art:focus-visible{background:#efebe0;color:#171614!important;box-shadow:none}
+.art:hover .art-copy small,.art:focus-visible .art-copy small{color:#393731}
+.art-copy small{color:#d7d2cc}
+.turn-note .cta,.phone-foot .cta{background:#f4f2ea;border:1px solid #fff;color:#191916}
+.turn-note .cta:before,.phone-foot .cta:before{border-color:#423c33aa}
+.turn-note .cta:hover,.phone-foot .cta:hover{background:#fff;color:#891e14}
+.turn-note .cta:not(:disabled):after{background:linear-gradient(90deg,transparent,#9c908c44,transparent)}
+/* 预估始终显示约数。印记与棋子头顶的甲乙逐项对应。 */
+.battlepaper,.phone-forecast{
+ background:linear-gradient(164deg,#fffcf7f2,#f7f4ede6 72%,#f3efe6c9),var(--leaf) center/cover;
+ border:1px solid #2b2926;box-shadow:0 13px 29px #0a070442,inset 0 0 0 5px #f9f6ed,inset 0 0 0 6px #5f5a504f;
+ animation:paperShow .19s var(--ease)
+}
+@keyframes paperShow{from{translate:7px 0}to{translate:none}}
+.battlepaper:before,.battlepaper:after{background:#2d2b26;box-shadow:0 0 0 2px #f7f3e8,0 0 0 3px #2e2d28}
+.battlepaper .stepnum,.battlepaper .num-hit,.battlepaper .targetvalue{color:#36332e}
+.battlepaper .num-hit{font-weight:600;font-size:21px}
+.battlepaper .targetvalue i{color:#68645b}
+.prediction .targetrow{border-color:#231f1538}
+.prediction .targetrow .avatar{background:#bbb5ac;border:1px solid white;box-shadow:0 0 0 1px #26231f}
+.battlepaper .targetrow .meter.hp>i,.phone-forecast .meter>i{background:#292621}
+.battlepaper .hitval b{color:#aa2d24}
+.battlepaper .meter>em,.phone-forecast .meter>em{background:repeating-linear-gradient(120deg,#b1382e 0 4px,#fdc5af 4px 7px)}
+.prediction .small{margin-top:17px}
+.man.struck .figure{animation:hit .25s var(--ease)}
+.man.struck:after{content:'';position:absolute;pointer-events:none;width:110px;height:110px;bottom:0;left:-55px;background:#922312;mask:var(--brush) right bottom/200% 200%;animation:splash .35s ease-out both}
+@keyframes splash{0%{scale:.4;opacity:.8}75%{scale:1.22;opacity:.6}100%{scale:1.38;opacity:0}}
+.calm .man.struck:after{display:none}
+.phone-forecast h3{color:#171612}
+.phone-forecast .line b{color:#a12821}
+.phone-forecast small{color:#3e3b33}
+.phone-foot .btn{color:#f9f5eb}
+.phone .dpad{background:radial-gradient(#10100e66,#090907bb);border-color:#fffcf277}
+.phone .dpad button{color:#fffdf6;background:#1c1b1adc;border-color:#fffcf282}
+.phone .dpad button:active{background:#982c21}
+
+.centers{position:absolute;inset:0;width:100%;height:100%;z-index:4;pointer-events:none;overflow:visible}
+.centers polygon{pointer-events:fill;cursor:pointer;fill:transparent;stroke:none;touch-action:manipulation}
+.wash .rename input:focus-visible,.land .rename input:focus-visible{outline:none}
+.land .rename:focus-within{border-color:#29231f;box-shadow:0 1px 0 #29231f}
+.land .rename:focus-within:before{content:'';width:8px;height:8px;background:var(--vermilion);rotate:45deg}
+.home .mainnav button{pointer-events:auto}
+.order.current:before,.man .flag,.combat .key-legend,.combat .round{pointer-events:none}
+
+.treasure{background:url(art/bg-chest.jpg) center/cover}
+.chestActions{position:absolute;right:46px;bottom:48px}
+.treasure .interact{min-width:289px}
+.treasure .interact kbd{margin-left:auto}
+.interact.upper{bottom:143px}
+.spoils{position:absolute;right:58px;bottom:74px;width:386px;display:grid;gap:0;padding:28px 34px 17px;background:#161514ed;color:#fffaf0;border-top:1px solid #f1ede6b3;box-shadow:0 8px 34px #07070747;animation:open .24s var(--ease)}
+.spoils h3{font:600 28px var(--song);letter-spacing:4px;display:flex;align-items:center;gap:15px;margin-bottom:19px}
+.spoils .line{font:600 21px var(--song);border-bottom:1px solid #fffbf533;padding:16px 5px;animation:stand .21s var(--ease) both}
+.spoils strong{font:500 19px var(--sans)}
+.spoils .back{margin-top:12px;justify-self:end}
+.coordBox{position:absolute;left:44px;bottom:43px;display:flex;align-items:center;gap:17px;min-width:290px;background:linear-gradient(90deg,transparent,#141310ec 28%,#11110fd9 77%,transparent)}
+.coordBox b,.coordBox small{display:block}
+.coordBox b{font:22px var(--sans);letter-spacing:2px}
+.coordBox small{font:17px var(--song);letter-spacing:3px;margin-bottom:6px}
+.coordBox .compass{width:83px;aspect-ratio:1;display:grid;place-items:center;background:#161514ee;border-radius:50%;position:relative;isolation:isolate}
+.compass:before{content:'';position:absolute;inset:-8px;z-index:-1;background:var(--brush) left bottom/200% 200%;filter:invert(1);opacity:.89}
+.compass:after{content:'';height:12px;width:12px;background:#c73828;rotate:45deg;position:absolute;inset:auto;top:1px}
+.cinema{cursor:pointer}
+.cinema .wideTop,.cinema .wideFoot{background:#10100f;position:absolute;inset:0 0 auto;height:86px}
+.cinema .wideFoot{inset:auto 0 0;display:flex;align-items:center;justify-content:center}
+.cinema .back{font-size:21px;background:none;color:#fffdf5}
+.cinema .back svg{animation:breathe 1.6s ease-in-out infinite}
+
+body{grid-template-columns:minmax(0,1fr)}
+#review,#reviewfoot,#review nav,#sheets,#viewer,.reviewline{min-width:0}
+#sheets{padding:1px;scrollbar-width:none}
+#sheets::-webkit-scrollbar,#review nav::-webkit-scrollbar{display:none}
+#sheets button{flex:none}
+#review nav{scrollbar-width:none}
+#review nav button{flex:none}
+#unexpand:not(:hover,:focus-visible){opacity:.2}
+.preview #unexpand{top:7px;right:12px;font-size:12px;border:0;border-radius:3px;padding:5px 9px}
+#unexpand:not(:hover,:focus-visible){opacity:0}
+@media(max-width:765px){
+ #review{grid-template-columns:minmax(0,1fr) auto}
+ #review nav{justify-content:safe space-between;width:100%}
+ #review strong{gap:7px;font-size:16px;letter-spacing:1px}
+ #review strong i{font-size:17px;line-height:24px;width:24px}
+ #tools #compare{padding:5px 7px}
+ .reviewline{width:100%;justify-content:center}
+ #sheets button{padding:8px 10px}
+ #note{width:100%;text-align:left;padding-inline:5px}
+}
+@media(max-width:475px){
+ #review{padding-inline:11px}
+ #review nav{gap:15px}
+ #review nav button{font-size:13px}
+ #review strong i{display:none}
+ #tools{gap:7px;font-size:12px}
+ #reviewfoot{padding-inline:8px}
+}
+@media(max-height:570px) and (orientation:landscape){
+ #review{display:flex;padding:0 12px;gap:10px}
+ #review nav{height:100%;gap:15px;justify-content:center}
+ #review strong{letter-spacing:1px;font-size:15px}
+ #review strong i{display:none}
+ #tools{font-size:12px;gap:9px}
+ #review nav button{font-size:12px}
+ #reviewfoot{padding:3px 8px}
+}
+@media(max-height:570px) and (orientation:landscape) and (max-width:700px){
+ #review strong{display:none}
+ #review nav{justify-content:safe space-between}
+}
+.mobile-stage .centers polygon,.mobile-stage #hitgrid polygon{pointer-events:fill}
+.mobile-stage .centers,.mobile-stage .playfield{pointer-events:none}
+.mobile-stage .pick-unit{pointer-events:none}
+#mobileInfo{pointer-events:none}
+#mobileInfo button{pointer-events:auto}
+.mobile-stage{top:-61px;left:-108px;scale:.57}
+.phone-forecast{top:61px}
+.phone-foot .btn,.phone-foot .cta{min-height:48px}
+.combat .bust{pointer-events:none}
+
+.combat.showThreats .playfield{scale:.86;translate:33px 30px!important;transform-origin:0 0}
+.mobile-stage:before{content:'';position:absolute;inset:-130px -230px -460px;z-index:-1;background:url(art/bare.jpg) center/cover}
+.mobile-stage{isolation:isolate;background:none}
+.meter .lostHp{background:#fff9ed;transform-origin:left;animation:lose .31s ease-in .09s both}
+@keyframes lose{to{scale:0 1}}
+.calm .meter .lostHp{display:none}
+.chestKey{fill:none;filter:drop-shadow(0 4px 3px #24221a29)}
+.phone .handsetCast{font-size:16px}
+@media(pointer:coarse){
+ .preview #unexpand:not(:hover,:focus-visible){top:45%;right:0;padding:8px;opacity:.55;font-size:11px;writing-mode:vertical-rl}
+}
+
+.review-demo{margin-left:16px;color:#f2ebdb;border-bottom:1px solid #f1ece46b;padding:2px 0}
+.customExample{width:719px;text-align:left;padding:33px 46px}
+.customExample h2{text-align:center;margin-bottom:7px}
+.customExample .popbody{font-size:18px;margin-top:12px}
+.customExample .specHeader{text-align:center;font-size:16px;color:var(--quiet)}
+.customExample .tabrow{justify-content:flex-start}
+.customExample .tab{font-size:21px}
+.specTitle{background:#fff1;padding:16px 22px;margin:18px 0}
+.specTitle>div{display:flex;justify-content:space-between;align-items:center}
+.specTitle strong{font:600 23px var(--song)}
+.specTitle p{font-size:17px;margin-top:12px;color:var(--quiet)}
+.specTitle .meter{margin-top:12px}
+.specStats,.specCards{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:9px 0}
+.specStats{font-size:17px;line-height:1.7;padding:0 15px 17px}
+.specStats b{display:block;font-size:23px}
+.specCards>div{border:1px solid var(--string);padding:13px 18px;display:flex;align-items:center;flex:1;gap:18px;font-size:17px}
+.specCards b,.specRows b{font:600 22px var(--song)}
+.specCards{padding-top:21px}
+.specRows>div{border-bottom:1px solid var(--string);padding:15px 8px;font-size:19px}
+.customExample .popfoot{justify-content:flex-end;margin-top:14px}
+
+/* 彩色人物与功能色。战棋敌我以形状和颜色双重标识。 */
+.order{--tone:#adc3ed}
+.order.current{--tone:#ffdf9c}
+.order.enemy{--tone:#ff8d7e}
+.order.current:before{border-color:#efc478;box-shadow:0 0 0 2px #1d1a14c7,0 0 11px #f9ce8475}
+.order.current>span:last-child{border-color:#ffd889}
+.man{--side:#b3ccfc}
+.man.foe{--side:#ff7b6e}
+.actor .feet{border-color:#ffe7ad;box-shadow:0 0 0 3px #31251eeb,0 0 11px 3px #fdd4909e,inset 0 0 12px #efc67ba8}
+.man.actor .flag>span{color:#ffdda7}
+.combat .round>span{color:#ffe1a7}
+.battlepaper .num-hit,.battlepaper .stepnum strong,.battlepaper .cap{color:#805122}
+.battlepaper .targetrow .meter.hp>i,.phone-forecast .meter>i{background:linear-gradient(90deg,#803328,#cb6452)}
+.combat .art:hover .art-copy small,.combat .art:focus-visible .art-copy small{color:#573820}
+.combat .art:hover{border-color:#f5c47f}
+.command:hover,.command:first-child,.command:focus-visible{background:linear-gradient(95deg,#f7ead3,#fcf6ea);box-shadow:inset 4px 0 #b53828}
+.turn-note .cta,.phone-foot .cta{background:linear-gradient(105deg,#e9c891,#fff1d1 60%,#f3d6a7);border:1px solid #ead3ac}
+.battlefoot .leadtext .vitals .vital>span:not(.meter){color:#ebe7df}
+.preview .battlefoot .leadtext .vital b{color:#fffdfa}
+.battlefoot .leadtext small{color:#a6c3ff}
+.combat .phone-foot small{color:#f1d4a8}

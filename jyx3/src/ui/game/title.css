@@ -1,0 +1,341 @@
+.ink-title,
+.ink-loading {
+  width: 100%;
+  height: 100%;
+  isolation: isolate;
+  background: var(--ferry) center/cover;
+  overflow: hidden;
+  position: relative;
+}
+.ink-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1em;
+  letter-spacing: 0.2em;
+}
+.title-company,
+.title-solo,
+.title-cover {
+  position: absolute;
+  right: 1.8%;
+  width: 52%;
+  top: 4%;
+  height: 89%;
+  object-fit: contain;
+  pointer-events: none;
+}
+.title-company {
+  /* The landscape sits behind opaque faces. Fit the feathered hem to the art, not the viewport. */
+  background: url('../../assets/ink/company-color.webp') center/contain no-repeat;
+  mask: url('../../assets/ink/company-edge.svg') center/contain no-repeat;
+}
+.title-solo img {
+  width: 100%;
+  height: 100%;
+  mask-image: linear-gradient(#000 76%, transparent 100%);
+}
+.title-cover {
+  right: 0;
+  height: 100%;
+  width: 64%;
+  top: 0;
+  object-fit: cover;
+  mask-image: linear-gradient(90deg, transparent, #000 26%);
+}
+.title-main {
+  position: absolute;
+  inset: max(8px, var(--safe-t)) max(12px, var(--safe-r)) max(8px, var(--safe-b))
+    max(12px, var(--safe-l));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: clamp(10px, 4cqh, 55px);
+  padding-bottom: 5cqh;
+}
+.title-type {
+  width: 48%;
+  padding-left: 4%;
+  text-align: center;
+}
+.title-type h1 {
+  font: 900 clamp(28px, 4.9cqw, 105px) / 1.35 var(--song);
+  text-wrap: balance;
+  letter-spacing: 0.08em;
+  overflow-wrap: anywhere;
+  max-height: 30cqh;
+  overflow: auto;
+}
+.title-type img,
+.title-calligraphy {
+  width: 100%;
+  height: clamp(68px, 24cqh, 350px);
+  object-fit: contain;
+  margin: auto;
+}
+.title-calligraphy {
+  background: url('../../assets/ink/title.webp') no-repeat center/contain;
+  filter: brightness(0.045);
+  mix-blend-mode: multiply;
+}
+.title-motto {
+  font: 600 clamp(12px, 1.28cqw, 26px) var(--song);
+  letter-spacing: 0.28em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1em;
+  color: #533d2b;
+  max-height: 10cqh;
+  position: relative;
+}
+.title-motto::before,
+.title-motto::after {
+  content: '';
+  height: 1px;
+  width: 12%;
+  background: linear-gradient(90deg, transparent, #574632);
+}
+.title-motto::after {
+  rotate: 180deg;
+}
+.title-motto .ink-seal {
+  position: absolute;
+  right: 7%;
+  bottom: 125%;
+}
+.title-menu {
+  margin-left: 4%;
+  width: 44%;
+  max-height: 40cqh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: auto;
+  padding: 4px 0;
+  scrollbar-width: thin;
+  gap: 3px;
+}
+.title-menu button {
+  position: relative;
+  min-height: clamp(45px, 8.25cqh, 108px);
+  width: min(88%, 14em);
+  font: 700 clamp(19px, 2cqw, 43px) / 1.3 var(--song);
+  letter-spacing: 0.32em;
+  flex: none;
+  padding: 0 1.3em;
+  overflow-wrap: anywhere;
+}
+.title-menu button::before {
+  content: '';
+  position: absolute;
+  inset: -8% 0 -12%;
+  background: var(--brush) top center/100% 208% no-repeat;
+  opacity: 0;
+  z-index: -1;
+  transition: opacity 0.16s;
+}
+.title-menu button::after {
+  content: '';
+  position: absolute;
+  width: 0.39em;
+  aspect-ratio: 1;
+  rotate: 45deg;
+  top: 43%;
+  right: 18%;
+  background: #c43726;
+  opacity: 0;
+}
+.title-menu button:hover,
+.title-menu button:focus,
+.title-menu:not(:has(button:is(:hover, :focus))) button:first-child {
+  color: #fff2da;
+}
+.title-menu button:is(:hover, :focus)::before,
+.title-menu button:is(:hover, :focus)::after,
+.title-menu:not(:has(button:is(:hover, :focus))) button:first-child::before,
+.title-menu:not(:has(button:is(:hover, :focus))) button:first-child::after {
+  opacity: 1;
+}
+.title-main footer {
+  position: absolute;
+  bottom: 0;
+  inset-inline: 1.2%;
+  display: flex;
+  align-items: center;
+  font-size: clamp(12px, 1.05cqw, 22px);
+  gap: 0.4em;
+  color: #403629;
+}
+.title-main footer span {
+  margin-right: auto;
+  max-width: 45%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.title-main footer button {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+  gap: 0.35em;
+  background: #f9f6efbc;
+  padding: 0.55em 0.75em;
+  min-height: 40px;
+}
+.title-main footer button:hover {
+  color: var(--cinnabar);
+}
+.title-main footer .ink-github {
+  background: #f9f6efbc;
+  padding-inline: 0.7em;
+}
+.title-main footer svg {
+  width: 1.1em;
+}
+.title-name input {
+  flex: 1;
+  text-align: center;
+}
+.title-name .ink-primary {
+  align-self: center;
+}
+.roll-wrap {
+  margin: auto;
+  width: min(100%, 1180px);
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  gap: 6%;
+  align-items: center;
+}
+.roll-face {
+  position: relative;
+  align-self: center;
+  isolation: isolate;
+}
+.roll-face::before {
+  content: '';
+  position: absolute;
+  inset: -3%;
+  background: var(--brush) left bottom/200% 200% no-repeat;
+  opacity: 0.62;
+  z-index: -1;
+}
+.roll-face img {
+  width: 100%;
+  aspect-ratio: 1;
+}
+.roll-face b {
+  position: absolute;
+  bottom: 6%;
+  left: 50%;
+  translate: -50%;
+  max-width: 105%;
+  width: max-content;
+  overflow-wrap: anywhere;
+}
+.roll-stats {
+  padding: 10px 12px;
+  display: grid;
+  gap: clamp(22px, 5cqh, 70px);
+}
+.roll-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: clamp(16px, 4cqh, 56px) 5%;
+  animation: ink-enter 0.22s both;
+}
+.roll-grid b {
+  font: 700 1.45em var(--song);
+}
+.roll-grid .ink-meter {
+  margin-top: 0.48em;
+  height: 3px;
+}
+.title-detail,
+.save-list {
+  width: min(100%, 960px);
+  margin-inline: auto;
+  padding: clamp(8px, 2cqw, 40px);
+}
+.title-detail p,
+.save-list h3 {
+  margin-block: 1.4em;
+  white-space: pre-wrap;
+}
+.save-row {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  padding: 1.4em 0.6em;
+  border-bottom: 1px solid var(--rule);
+}
+.save-row strong {
+  font: 700 1.32em var(--song);
+  color: var(--gold);
+  white-space: nowrap;
+}
+.save-row > div:first-of-type {
+  flex: 1;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.save-row p {
+  font-size: 0.88em;
+  color: var(--muted-ink);
+  margin-top: 0.2em;
+}
+.save-row:hover,
+.save-row:focus-within {
+  background: #fffbed9c;
+}
+@container game (max-height: 550px) {
+  .title-main {
+    gap: 8px;
+    padding-bottom: 6cqh;
+  }
+  .title-menu {
+    max-height: 45cqh;
+  }
+  .title-menu button {
+    min-height: clamp(37px, 11.8cqh, 54px);
+    font-size: 18px;
+  }
+  .title-type img,
+  .title-calligraphy {
+    height: 23cqh;
+  }
+  .title-motto .ink-seal {
+    font-size: 9px;
+  }
+  .roll-grid {
+    gap: 13px 4%;
+  }
+  .roll-stats {
+    gap: 16px;
+  }
+  .roll-face img {
+    max-height: 59cqh;
+  }
+  .save-list h3 {
+    margin: 4px 0;
+  }
+  .save-row {
+    padding: 0.7em;
+  }
+}
+@container game (max-width: 750px) {
+  .title-main footer span {
+    max-width: 40%;
+  }
+  .title-main footer {
+    gap: 3px;
+  }
+  .title-main footer button {
+    padding-inline: 0.5em;
+  }
+  .title-main footer .ink-github {
+    padding-inline: 0.45em;
+  }
+}

@@ -318,7 +318,7 @@ fn is_safe_asset_rel_path(rel: &str) -> bool {
     if !is_safe_rel_path(rel) {
         return false;
     }
-    let norm = rel.replace('\\', '/');
+    let norm = rel.replace('\\', "/");
     let trimmed = norm.trim_start_matches("./");
     trimmed.starts_with("assets/")
 }
@@ -390,7 +390,7 @@ fn write_mod_project_asset(
     rel_path: String,
     data: Vec<u8>,
 ) -> Result<u64, String> {
-    let norm = rel_path.replace('\\', '/');
+    let norm = rel_path.replace('\\', "/");
     let trimmed = norm.trim_start_matches("./").to_string();
     if !is_safe_asset_rel_path(&trimmed) {
         return Err(format!("Unsafe asset path: {trimmed}"));
@@ -408,7 +408,7 @@ fn write_mod_project_asset(
 
 #[tauri::command]
 fn read_mod_project_asset(project_path: String, rel_path: String) -> Result<Vec<u8>, String> {
-    let norm = rel_path.replace('\\', '/');
+    let norm = rel_path.replace('\\', "/");
     let trimmed = norm.trim_start_matches("./").to_string();
     if !is_safe_asset_rel_path(&trimmed) {
         return Err(format!("Unsafe asset path: {trimmed}"));
@@ -429,7 +429,7 @@ fn list_mod_project_assets(project_path: String) -> Result<Vec<AssetFileInfo>, S
 
 #[tauri::command]
 fn delete_mod_project_asset(project_path: String, rel_path: String) -> Result<(), String> {
-    let norm = rel_path.replace('\\', '/');
+    let norm = rel_path.replace('\\', "/");
     let trimmed = norm.trim_start_matches("./").to_string();
     if !is_safe_asset_rel_path(&trimmed) {
         return Err(format!("Unsafe asset path: {trimmed}"));
@@ -488,6 +488,7 @@ fn write_workspace_state(app: AppHandle, payload: String) -> Result<(), String> 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             get_platform_info,
             list_mods,

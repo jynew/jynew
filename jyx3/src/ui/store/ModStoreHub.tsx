@@ -8,7 +8,10 @@ import {
   Play,
   Plus,
   Search,
-  Sparkles,
+  Settings,
+  SlidersHorizontal,
+  BookOpen,
+  ChevronRight,
   Star,
   Trash2,
   Volume2,
@@ -29,12 +32,8 @@ import {
   DEFAULT_MOD_STORE_FILTER,
   filterAndSortStoreMods,
   type ModStoreFilterState,
-  type ModStoreSortBy,
 } from '../../core/store/modStoreFilter';
-import {
-  deleteLocalProject,
-  readModPackageFromLocalEntry,
-} from '../../platform/localWorkspace';
+import { deleteLocalProject, readModPackageFromLocalEntry } from '../../platform/localWorkspace';
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { collectEnabledStoreMods, useModStore } from '../../store/modStore';
@@ -42,6 +41,11 @@ import { LocalProjectModal, type CloneSourcePayload } from './LocalProjectModal'
 import { ModDetailModal } from './ModDetailModal';
 import { SourceManagerModal } from './SourceManagerModal';
 import { DeleteLocalConfirmModal } from '../common/DeleteLocalConfirmModal';
+import { GitHubLink, sampleId } from '../game/Ink';
+import { KeyHint, Back } from '../game/controls/Controls';
+import { useCommands } from '../game/controls/navigation';
+import { GameSettings } from '../game/GameSettings';
+import './library.css';
 
 const SHORT_CATEGORY_LABELS: Record<ModCategory, string> = {
   wuxia: '武侠',
@@ -108,9 +112,7 @@ const ModBannerVisual: React.FC<{ item: ResolvedStoreModItem }> = ({ item }) => 
 
   return (
     <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-gradient-to-br from-[#1b1510] via-[#101218] to-[#0a0b0e] p-4 text-center">
-      <div className="jyx2-font-lishu text-2xl tracking-[0.2em] text-amber-300/90">
-        {entry.name}
-      </div>
+      <div className="jyx2-font-lishu text-2xl tracking-[0.2em] text-amber-300/90">{entry.name}</div>
     </div>
   );
 };
@@ -154,29 +156,6 @@ export const ModStoreHub: React.FC = () => {
   const [deletingLocal, setDeletingLocal] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const inInput =
-        target?.tagName === 'INPUT' ||
-        target?.tagName === 'TEXTAREA' ||
-        target?.tagName === 'SELECT';
-      if (
-        e.key === '/' &&
-        !inInput &&
-        sourceModalMode === 'closed' &&
-        !projectModalState.open &&
-        !detailItem &&
-        !pendingDeleteItem
-      ) {
-        e.preventDefault();
-        searchInputRef.current?.focus();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [sourceModalMode, projectModalState.open, detailItem, pendingDeleteItem]);
-
   const saveCountsByModId = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const sv of saves) {
@@ -191,10 +170,7 @@ export const ModStoreHub: React.FC = () => {
   );
 
   const facets = useMemo(() => collectStoreFacets(allItems), [allItems]);
-  const visibleItems = useMemo(
-    () => filterAndSortStoreMods(allItems, filter),
-    [allItems, filter]
-  );
+  const visibleItems = useMemo(() => filterAndSortStoreMods(allItems, filter), [allItems, filter]);
 
   const isFiltered =
     Boolean(filter.query.trim()) ||
@@ -216,10 +192,7 @@ export const ModStoreHub: React.FC = () => {
     });
   };
 
-  const handleLaunch = async (
-    item: ResolvedStoreModItem,
-    target: 'title' | 'editor' = 'title'
-  ) => {
+  const handleLaunch = async (item: ResolvedStoreModItem, target: 'title' | 'editor' = 'title') => {
     if (launchingKey) return;
 
     if (target === 'editor' && !canEditStoreMod(item)) {
@@ -428,357 +401,405 @@ export const ModStoreHub: React.FC = () => {
 
   const resetFilters = () => setFilter(DEFAULT_MOD_STORE_FILTER);
 
-  return (
-    <div className="flex h-full w-full flex-col overflow-hidden bg-[#0a0b0e] text-stone-100 select-none">
-      {/* Compact Header */}
-      <header className="z-20 border-b border-stone-800/80 bg-[#0d0e13]/95 px-4 py-3 backdrop-blur-md md:px-6">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-amber-500/40 bg-amber-500/15">
-              <Sparkles className="h-4 w-4 text-amber-400" />
-            </div>
-            <h1 className="jyx2-font text-lg font-bold tracking-wider text-amber-300 md:text-xl">
-              《群侠传！启动》开源武侠社区
-            </h1>
-          </div>
+  const [open, setOpen] = useState<'filters' | 'studio' | 'settings' | null>(null);
+  const [currentKey, setCurrentKey] = useState('');
+  const current = visibleItems.find((i) => i.key === currentKey) ?? visibleItems[0];
+  const entry = current?.entry;
+  const selectedRef = useRef<HTMLButtonElement>(null);
+  const launchRef = useRef<HTMLButtonElement>(null);
+  const githubRef = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    selectedRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [current?.key]);
+  useCommands('store', (cmd, _device, key) => {
+    if (key === '/') {
+      searchInputRef.current?.focus();
+      return true;
+    }
+    if (cmd === 'back') {
+      if (isFiltered) resetFilters();
+      searchInputRef.current?.blur();
+      requestAnimationFrame(() => launchRef.current?.focus({ preventScroll: true }));
+      return true;
+    }
+    const launchFocused =
+      launchRef.current &&
+      (document.activeElement === launchRef.current || document.activeElement === document.body);
+    // Up/down cycles works. Bridge the right edge of the launch button to the header.
+    if (launchFocused && cmd === 'right') {
+      githubRef.current?.focus({ preventScroll: true });
+      return true;
+    }
+    if (
+      current &&
+      (cmd === 'prev' || cmd === 'next' || (launchFocused && (cmd === 'up' || cmd === 'down')))
+    ) {
+      const d = cmd === 'prev' || cmd === 'up' ? -1 : 1;
+      setCurrentKey(
+        visibleItems[(visibleItems.indexOf(current) + visibleItems.length + d) % visibleItems.length].key
+      );
+      if (!launchFocused) launchRef.current?.focus({ preventScroll: true });
+      return true;
+    }
+    return false;
+  });
 
-          <div className="relative order-3 w-full md:order-2 md:max-w-sm md:flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-stone-500" />
+  return (
+    <div data-game-scope="store" className="ink-paper library">
+      <header className="ink-head">
+        <span className="ink-seal">开源</span>
+        <h1>群侠传！启动</h1>
+        <span>武侠社区</span>
+        <div className="ink-tools">
+          <GitHubLink ref={githubRef} />
+          <button data-command="view" className="ink-back" onClick={() => setOpen('studio')}>
+            <Wrench />
+            制作工具{hasSourceError && <i title="数据源异常或需要授权" />}
+          </button>
+          <button
+            data-command="start"
+            data-key="o"
+            className="ink-back"
+            onClick={() => setOpen('settings')}
+          >
+            <Settings />
+            游戏设置
+            <KeyHint keyName="O" action="start" />
+          </button>
+          <button
+            onClick={toggleAudio}
+            className="ink-back"
+            aria-label={audioMuted ? '取消静音' : '静音'}
+          >
+            {audioMuted ? <VolumeX /> : <Volume2 />}
+          </button>
+        </div>
+      </header>
+      <main>
+        <aside>
+          <div className="ink-row">
+            <h3>
+              作品{' '}
+              <small>
+                {visibleItems.length} / {allItems.length}
+              </small>
+            </h3>
+            <button
+              className="ink-back"
+              data-command="info"
+              data-key="f"
+              aria-pressed={isFiltered}
+              onClick={() => setOpen('filters')}
+            >
+              <SlidersHorizontal />
+              筛选
+              <KeyHint keyName="F" action="info" />
+            </button>
+          </div>
+          <label className="library-search">
+            <Search />
             <input
               ref={searchInputRef}
               value={filter.query}
+              placeholder="搜索 MOD"
+              aria-label="搜索 MOD"
               onChange={(e) => setFilter((f) => ({ ...f, query: e.target.value }))}
-              placeholder="搜索 MOD..."
-              className="w-full rounded-xl border border-stone-800 bg-stone-900/90 py-1.5 pr-8 pl-9 text-sm text-stone-100 placeholder:text-stone-500 focus:border-amber-500/70 focus:outline-none"
-            />
-            {filter.query && (
-              <button
-                onClick={() => setFilter((f) => ({ ...f, query: '' }))}
-                aria-label="清空搜索"
-                className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-0.5 text-stone-400 hover:text-white"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-
-          <div className="order-2 flex items-center gap-2 md:order-3">
-            <button
-              onClick={() => setAppMode('assets')}
-              className="flex items-center gap-1.5 rounded-xl border border-sky-500/50 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/25"
-            >
-              <Layers className="h-3.5 w-3.5" />
-              <span>资产中心</span>
-            </button>
-
-            <button
-              onClick={() => setSourceModalMode('list')}
-              className="relative flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/25"
-            >
-              <Database className="h-3.5 w-3.5" />
-              <span>数据源 ({activeSourceCount})</span>
-              {hasSourceError && (
-                <span className="h-2 w-2 rounded-full bg-red-400" title="数据源同步异常或需授权" />
-              )}
-            </button>
-
-            <button
-              onClick={() => setProjectModalState({ open: true, mode: 'create' })}
-              className="flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25"
-            >
-              <FolderPlus className="h-3.5 w-3.5" />
-              <span>新建工程</span>
-            </button>
-
-            <label className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-stone-800 bg-stone-900 px-3 py-1.5 text-xs text-stone-200 hover:border-stone-600">
-              <FileUp className="h-3.5 w-3.5" />
-              <span>导入</span>
-              <input
-                type="file"
-                accept=".json"
-                onChange={handleImportLocalMod}
-                className="hidden"
-              />
-            </label>
-
-            <button
-              onClick={() => {
-                if (activeProject) {
-                  setAppMode('editor');
-                } else {
-                  setProjectModalState({ open: true, mode: 'open' });
-                }
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) launchRef.current?.focus();
               }}
-              className="flex items-center gap-1.5 rounded-xl border border-stone-800 bg-stone-900 px-3 py-1.5 text-xs text-stone-200 hover:border-stone-600"
-            >
-              <Wrench className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">编辑器</span>
-            </button>
-
+            />
+            {filter.query ? (
+              <button aria-label="清空搜索" onClick={() => setFilter((f) => ({ ...f, query: '' }))}>
+                <X />
+              </button>
+            ) : (
+              <KeyHint keyName="/" />
+            )}
+          </label>
+          <nav className="ink-scroll" aria-label="选择作品" data-scroll="">
+            {visibleItems.map((it) => (
+              <button
+                key={it.key}
+                ref={it === current ? selectedRef : undefined}
+                title={it.entry.name}
+                aria-pressed={current === it}
+                onClick={() => setCurrentKey(it.key)}
+                onFocus={() => {
+                  if (document.documentElement.dataset.nav === 'keys') setCurrentKey(it.key);
+                }}
+              >
+                <span>
+                  <ModBannerVisual item={it} />
+                </span>
+                <div>
+                  <b>{it.entry.name}</b>
+                  <small>
+                    {it.entry.author} · {it.sourceName}
+                  </small>
+                </div>
+                {it.isFavorite ? <Star className="favorite" /> : <ChevronRight />}
+              </button>
+            ))}
+          </nav>
+          <div className="library-status">
             <button
-              onClick={toggleAudio}
-              aria-label={audioMuted ? '取消静音' : '静音'}
-              className="rounded-xl border border-stone-800 bg-stone-900 p-1.5 text-stone-300 hover:border-stone-600"
+              aria-pressed={filter.favoritesOnly}
+              onClick={() => setFilter((f) => ({ ...f, favoritesOnly: !f.favoritesOnly }))}
             >
-              {audioMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+              <Star />
+              收藏
             </button>
+            <button
+              aria-pressed={filter.withSavesOnly}
+              onClick={() => setFilter((f) => ({ ...f, withSavesOnly: !f.withSavesOnly }))}
+            >
+              <BookOpen />
+              有存档
+            </button>
+            {isFiltered && <button onClick={resetFilters}>重置</button>}
           </div>
-        </div>
-      </header>
-
-      {/* Main Content */}
-      <main className="flex-1 overflow-y-auto px-4 py-5 md:px-6">
-        <div className="mx-auto max-w-7xl space-y-5">
-          {/* Compact Single-Zone Filter Bar */}
-          <section className="space-y-2.5 rounded-2xl border border-stone-800/80 bg-[#12141b] p-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {ALL_CATEGORIES.map((cat) => {
-                  const count =
-                    cat.id === 'all'
-                      ? facets.totalCount
-                      : facets.categories.find((c) => c.category === cat.id)?.count ?? 0;
-                  const active = filter.category === cat.id;
-                  return (
-                    <button
-                      key={cat.id}
-                      onClick={() => setFilter((f) => ({ ...f, category: cat.id }))}
-                      className={`rounded-lg border px-2.5 py-1 text-xs transition ${
-                        active
-                          ? 'border-amber-500/70 bg-amber-500/20 font-medium text-amber-200'
-                          : 'border-stone-800 bg-stone-900/70 text-stone-300 hover:border-stone-600'
-                      }`}
-                    >
-                      {cat.label}
-                      {count > 0 && <span className="ml-1 opacity-70">{count}</span>}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() =>
-                    setFilter((f) => ({ ...f, favoritesOnly: !f.favoritesOnly }))
-                  }
-                  className={`flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs transition ${
-                    filter.favoritesOnly
-                      ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                      : 'border-stone-800 bg-stone-900/70 text-stone-300 hover:border-stone-600'
-                  }`}
-                >
-                  <Star
-                    className={`h-3 w-3 ${
-                      filter.favoritesOnly ? 'fill-amber-400 text-amber-400' : ''
-                    }`}
-                  />
-                  收藏
-                </button>
-
-                <select
-                  aria-label="排序方式"
-                  value={filter.sortBy}
-                  onChange={(e) =>
-                    setFilter((f) => ({ ...f, sortBy: e.target.value as ModStoreSortBy }))
-                  }
-                  className="rounded-lg border border-stone-800 bg-stone-900 px-2.5 py-1 text-xs text-stone-200 focus:border-amber-500 focus:outline-none"
-                >
-                  <option value="featured">推荐</option>
-                  <option value="recent">最近</option>
-                  <option value="scenes">规模</option>
-                  <option value="name">名称</option>
-                </select>
-
-                {isFiltered && (
-                  <button
-                    onClick={resetFilters}
-                    className="text-xs text-amber-300 hover:underline"
-                  >
-                    重置
-                  </button>
+        </aside>
+        {entry && current ? (
+          <section className="library-spread">
+            <div className="library-cover" key={current.key}>
+              <button aria-label={'查看 ' + entry.name + ' 详情'} onClick={() => setDetailItem(current)}>
+                {entry.id === sampleId && current.sourceKind === 'builtin' ? (
+                  <>
+                    <div className="title-company" />
+                    <div className="title-calligraphy" />
+                  </>
+                ) : (
+                  <ModBannerVisual item={current} />
                 )}
+              </button>
+              <button
+                className="library-star"
+                aria-label={current.isFavorite ? '取消收藏' : '加入收藏'}
+                aria-pressed={current.isFavorite}
+                onClick={() => toggleFavorite(entry.id)}
+              >
+                <Star />
+              </button>
+            </div>
+            <div className="library-caption">
+              <div className="library-meta">
+                <h2>{entry.name}</h2>
+                <small>
+                  {SHORT_CATEGORY_LABELS[entry.category]} · {entry.author} · {current.sourceName}
+                  {current.saveCount > 0 ? ' · ' + current.saveCount + ' 存档' : ''}
+                </small>
+                <p>{entry.subtitle || entry.description}</p>
+              </div>
+              <div className="ink-actions">
+                <button
+                  data-command="alt"
+                  data-key="i"
+                  className="ink-back"
+                  onClick={() => setDetailItem(current)}
+                >
+                  详情
+                  <KeyHint keyName="I" action="alt" />
+                </button>
+                <button
+                  ref={launchRef}
+                  data-default
+                  className="ink-primary"
+                  disabled={!!launchingKey}
+                  onClick={() => void handleLaunch(current, 'title')}
+                >
+                  {launchingKey ? <Loader2 className="animate-spin" /> : <Play />}进入游戏
+                  <KeyHint keyName="Enter" action="accept" />
+                </button>
               </div>
             </div>
-
-            <div className="flex flex-wrap items-center gap-1.5 border-t border-stone-800/70 pt-2.5">
-              <span className="text-xs text-stone-500">数据源：</span>
-              <button
-                onClick={() => setFilter((f) => ({ ...f, sourceIds: [] }))}
-                className={`rounded-lg border px-2.5 py-1 text-xs transition ${
-                  filter.sourceIds.length === 0
-                    ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
-                    : 'border-stone-800 bg-stone-900 text-stone-400 hover:text-stone-200'
-                }`}
-              >
-                全部
+          </section>
+        ) : (
+          <section className="library-empty">
+            <h3>{isFiltered ? '没有符合条件的作品' : '尚未载入作品'}</h3>
+            {isFiltered ? (
+              <button className="ink-btn" data-default onClick={resetFilters}>
+                清除筛选
               </button>
-              {sources
-                .filter((s) => s.config.enabled)
-                .map((src) => {
-                  const selected = filter.sourceIds.includes(src.config.id);
-                  return (
+            ) : (
+              <button className="ink-btn" data-default onClick={() => setSourceModalMode('add')}>
+                添加数据源
+              </button>
+            )}
+          </section>
+        )}
+      </main>
+      {open === 'settings' && <GameSettings onBack={() => setOpen(null)} />}
+      {open === 'filters' && (
+        <div className="ink-shade" data-game-scope="filters" data-layer="25">
+          <section className="ink-paper ink-dialog library-filters" role="dialog" aria-label="筛选作品">
+            <div className="ink-row">
+              <h2>筛选作品</h2>
+              <Back keys="f" onClick={() => setOpen(null)} />
+            </div>
+            <div className="ink-scroll" data-scroll="">
+              <h3>分类</h3>
+              <div>
+                {ALL_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat.id}
+                    className="ink-btn"
+                    aria-pressed={filter.category === cat.id}
+                    onClick={() => setFilter((f) => ({ ...f, category: cat.id }))}
+                  >
+                    {cat.label}
+                    <small>
+                      {cat.id === 'all'
+                        ? facets.totalCount
+                        : (facets.categories.find((c) => c.category === cat.id)?.count ?? 0)}
+                    </small>
+                  </button>
+                ))}
+              </div>
+              <h3>排序方式</h3>
+              <div>
+                {(
+                  [
+                    ['featured', '推荐'],
+                    ['recent', '最近'],
+                    ['scenes', '规模'],
+                    ['name', '名称'],
+                  ] as const
+                ).map(([id, name]) => (
+                  <button
+                    className="ink-btn"
+                    key={id}
+                    aria-pressed={filter.sortBy === id}
+                    onClick={() => setFilter((f) => ({ ...f, sortBy: id }))}
+                  >
+                    {name}
+                  </button>
+                ))}
+              </div>
+              <h3>数据源</h3>
+              <div>
+                <button
+                  className="ink-btn"
+                  aria-pressed={!filter.sourceIds.length}
+                  onClick={() => setFilter((f) => ({ ...f, sourceIds: [] }))}
+                >
+                  全部
+                </button>
+                {sources
+                  .filter((s) => s.config.enabled)
+                  .map((s) => (
                     <button
-                      key={src.config.id}
-                      onClick={() => toggleSourceChip(src.config.id)}
-                      className={`rounded-lg border px-2.5 py-1 text-xs transition ${
-                        selected
-                          ? 'border-amber-400 bg-amber-500/20 text-amber-100'
-                          : 'border-stone-800 bg-stone-900/90 text-stone-300 hover:border-stone-600'
-                      }`}
+                      className="ink-btn"
+                      key={s.config.id}
+                      aria-pressed={filter.sourceIds.includes(s.config.id)}
+                      onClick={() => toggleSourceChip(s.config.id)}
                     >
-                      {src.config.name}
-                      <span className="ml-1 text-[11px] text-stone-400">({src.mods.length})</span>
+                      {s.config.name}
+                      <small>{s.mods.length}</small>
                     </button>
-                  );
-                })}
+                  ))}
+                <button
+                  className="ink-back"
+                  onClick={() => {
+                    setOpen(null);
+                    setSourceModalMode('add');
+                  }}
+                >
+                  <Plus />
+                  添加数据源
+                </button>
+              </div>
+            </div>
+            <div className="ink-actions">
+              <button className="ink-btn" onClick={resetFilters}>
+                重置
+              </button>
               <button
-                onClick={() => setSourceModalMode('add')}
-                className="flex items-center gap-1 rounded-lg border border-dashed border-amber-500/50 px-2.5 py-1 text-xs text-amber-300 hover:bg-amber-500/10"
+                className="ink-primary"
+                data-command="start"
+                data-default
+                onClick={() => setOpen(null)}
               >
-                <Plus className="h-3 w-3" /> 添加数据源
+                查看 {visibleItems.length} 部作品
               </button>
             </div>
           </section>
-
-          {/* Clean MOD Grid */}
-          {visibleItems.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-stone-800 bg-[#111319] py-14 text-center">
-              <p className="text-sm text-stone-300">没有匹配的 MOD</p>
-              <div className="mt-3 flex gap-2.5">
-                {isFiltered && (
-                  <button
-                    onClick={resetFilters}
-                    className="rounded-xl border border-stone-700 bg-stone-900 px-3.5 py-1.5 text-xs text-stone-200"
-                  >
-                    显示全部
-                  </button>
-                )}
-                <button
-                  onClick={() => setProjectModalState({ open: true, mode: 'create' })}
-                  className="rounded-xl bg-emerald-500/20 px-3.5 py-1.5 text-xs text-emerald-200"
-                >
-                  + 新建本地工程
-                </button>
-                <button
-                  onClick={() => setSourceModalMode('add')}
-                  className="rounded-xl bg-amber-500/20 px-3.5 py-1.5 text-xs text-amber-200"
-                >
-                  + 添加数据源
-                </button>
-              </div>
-            </div>
-          ) : (
-            <section className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {visibleItems.map((item) => {
-                const { entry } = item;
-                const isLaunching = launchingKey === item.key;
-                const editable = canEditStoreMod(item);
-
-                return (
-                  <article
-                    key={item.key}
-                    className="group flex flex-col overflow-hidden rounded-2xl border border-stone-800/90 bg-[#12141b] shadow-lg transition hover:-translate-y-0.5 hover:border-amber-500/45"
-                  >
-                    <div
-                      onClick={() => setDetailItem(item)}
-                      className="relative aspect-video w-full cursor-pointer overflow-hidden border-b border-stone-800/70"
-                    >
-                      <ModBannerVisual item={item} />
-
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleFavorite(entry.id);
-                        }}
-                        aria-label={item.isFavorite ? `取消收藏 ${entry.name}` : `收藏 ${entry.name}`}
-                        className="absolute top-2.5 right-2.5 z-10 rounded-lg bg-black/60 p-1.5 text-stone-300 backdrop-blur-sm transition hover:bg-black hover:text-amber-300"
-                      >
-                        <Star
-                          className={`h-3.5 w-3.5 ${
-                            item.isFavorite ? 'fill-amber-400 text-amber-400' : ''
-                          }`}
-                        />
-                      </button>
-
-                      <div className="absolute right-2.5 bottom-2.5 left-2.5 z-10 flex items-center justify-between text-[11px]">
-                        <div className="flex items-center gap-1">
-                          <span className="rounded bg-black/70 px-2 py-0.5 text-stone-200 backdrop-blur-sm">
-                            {SHORT_CATEGORY_LABELS[entry.category]}
-                          </span>
-                          <span
-                            className={`rounded px-1.5 py-0.5 backdrop-blur-sm ${
-                              editable
-                                ? 'bg-emerald-950/85 text-emerald-300'
-                                : 'bg-stone-900/85 text-stone-400'
-                            }`}
-                          >
-                            {editable ? '本地工程' : '只读'}
-                          </span>
-                        </div>
-                        {item.saveCount > 0 && (
-                          <span className="rounded bg-emerald-950/85 px-2 py-0.5 text-emerald-300">
-                            {item.saveCount} 存档
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex flex-1 flex-col justify-between gap-3 p-4">
-                      <div>
-                        <h3
-                          onClick={() => setDetailItem(item)}
-                          className="jyx2-font cursor-pointer truncate text-lg font-bold text-white transition group-hover:text-amber-300"
-                        >
-                          {entry.name}
-                        </h3>
-                        <p className="mt-0.5 truncate text-xs text-stone-400">
-                          {entry.author} · {item.sourceName}
-                        </p>
-                      </div>
-
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          disabled={Boolean(launchingKey)}
-                          onClick={() => void handleLaunch(item, 'title')}
-                          className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-xs font-bold text-stone-950 transition hover:bg-amber-400 disabled:opacity-60"
-                        >
-                          {isLaunching ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <Play className="h-3.5 w-3.5 fill-current" />
-                          )}
-                          进入游戏
-                        </button>
-                        {editable && (
-                          <button
-                            disabled={Boolean(launchingKey)}
-                            onClick={() => void handleLaunch(item, 'editor')}
-                            aria-label={`编辑 ${entry.name}`}
-                            title="打开本地工程编辑器"
-                            className="rounded-xl border border-sky-700/60 bg-sky-950/50 p-2 text-sky-300 hover:border-sky-400"
-                          >
-                            <Wrench className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                        {(item.sourceKind === 'local' || item.sourceKind === 'local-dir') && (
-                          <button
-                            onClick={() => setPendingDeleteItem(item)}
-                            aria-label={`删除 ${entry.name}`}
-                            title="移除或删除本地工程"
-                            className="rounded-xl border border-stone-700 bg-stone-900 p-2 text-stone-400 hover:border-red-500/60 hover:text-red-300"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </section>
-          )}
         </div>
-      </main>
+      )}
+      {open === 'studio' && (
+        <div className="ink-shade" data-game-scope="studio-tools" data-layer="25">
+          <section role="dialog" aria-label="制作工具" className="ink-dialog ink-paper">
+            <div className="ink-row">
+              <h2>制作工具</h2>
+              <Back onClick={() => setOpen(null)} primary />
+            </div>
+            <div className="ink-scroll library-tools" data-scroll="">
+              <button className="ink-btn" onClick={() => setAppMode('assets')}>
+                <Layers />
+                资产中心
+              </button>
+              <button
+                className="ink-btn"
+                onClick={() => {
+                  setOpen(null);
+                  setSourceModalMode('list');
+                }}
+              >
+                <Database />
+                数据源 ({activeSourceCount}){hasSourceError && ' · 异常'}
+              </button>
+              <button
+                className="ink-btn"
+                onClick={() => {
+                  setOpen(null);
+                  setProjectModalState({ open: true, mode: 'create' });
+                }}
+              >
+                <FolderPlus />
+                新建工程
+              </button>
+              <label tabIndex={0} role="button" className="ink-btn">
+                <FileUp />
+                导入 MOD
+                <input type="file" accept=".json" onChange={handleImportLocalMod} className="hidden" />
+              </label>
+              <button
+                className="ink-btn"
+                onClick={() => {
+                  setOpen(null);
+                  if (activeProject) setAppMode('editor');
+                  else setProjectModalState({ open: true, mode: 'open' });
+                }}
+              >
+                <Wrench />
+                编辑器
+              </button>
+              {current && canEditStoreMod(current) && (
+                <button
+                  className="ink-btn"
+                  onClick={() => {
+                    setOpen(null);
+                    void handleLaunch(current, 'editor');
+                  }}
+                >
+                  编辑当前作品
+                </button>
+              )}
+              {current && (current.sourceKind === 'local' || current.sourceKind === 'local-dir') && (
+                <button
+                  className="ink-danger"
+                  onClick={() => {
+                    setOpen(null);
+                    setPendingDeleteItem(current);
+                  }}
+                >
+                  <Trash2 />
+                  删除当前工程
+                </button>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
 
       {sourceModalMode !== 'closed' && (
         <SourceManagerModal

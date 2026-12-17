@@ -47,6 +47,11 @@ export interface SceneAtmosphereOverrides {
 }
 
 export interface BattleGridOverlayState {
+  /** Movement path, enemy attack union and support tint, all supplied by the current preview. */
+  route?: GridCoord[];
+  danger?: GridCoord[];
+  reducedMotion?: boolean;
+  support?: boolean;
   reachable: GridCoord[];
   castable: GridCoord[];
   inaccessible?: GridCoord[];
@@ -150,7 +155,7 @@ export interface WuxiaEngineCallbacks {
   onInteractClick?: (target: { kind: 'npc' | 'chest' | 'portal'; id: string }) => void;
   onTriggerEnter?: (triggerId: string) => boolean | void;
   onBattleCellHover?: (coord: GridCoord | null) => void;
-  onBattleCellClick?: (coord: GridCoord) => void;
+  onBattleCellClick?: (coord: GridCoord, pointerType: string) => void;
   onBattleRightClick?: () => void;
   onEditorSelect?: (target: SelectedEditorTarget | null, opts?: { additive?: boolean }) => void;
   onEditorSelectMany?: (targets: SelectedEditorTarget[], opts?: { additive?: boolean }) => void;

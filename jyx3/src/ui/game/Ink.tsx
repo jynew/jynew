@@ -1,0 +1,385 @@
+import React, { type ReactNode } from 'react';
+import { ArrowUpRight, Coins, Github } from 'lucide-react';
+import { JYX3_GITHUB_REPO_URL } from '../../core/mod/modAgentsDocs';
+import { EquipmentArt, hasEquipmentArt } from './EquipmentArt';
+import {
+  getPortraitUrl,
+  getFallbackPortraitUrl,
+  getItemIconUrl,
+  getFallbackItemIconUrl,
+} from '../../assets/jyx2Assets';
+import { useResolvedAssetUrl } from '../../assets/assetResolver';
+import { useGameStore } from '../../store/gameStore';
+import { Back } from './controls/Controls';
+
+export const sampleId = 'jyx2-sample-ducheng';
+
+export function GitHubLink({ ref }: { ref?: React.Ref<HTMLAnchorElement> }) {
+  return (
+    <a
+      ref={ref}
+      className="ink-github"
+      href={JYX3_GITHUB_REPO_URL}
+      target="_blank"
+      rel="noopener noreferrer"
+      data-key="g"
+      title="GitHub 开源仓库（G）"
+      aria-label="GitHub 开源仓库（新窗口打开）"
+    >
+      <Github aria-hidden="true" />
+      GitHub
+      <ArrowUpRight aria-hidden="true" />
+    </a>
+  );
+}
+
+export function Portrait({
+  id,
+  name,
+  large = false,
+}: {
+  id?: string | number;
+  name: string;
+  large?: boolean;
+}) {
+  const prefix = useGameStore((s) => s.activeMod.jyx2Meta?.assetHeadPrefix ?? 'head');
+  const resolved = useResolvedAssetUrl(typeof id === 'string' && id.includes('/') ? id : undefined);
+  return (
+    <img
+      className={large ? 'ink-figure' : 'ink-avatar'}
+      src={resolved || getPortraitUrl(id, name, prefix)}
+      alt={name}
+      draggable={false}
+      onError={(e) => {
+        if (!e.currentTarget.src.startsWith('data:'))
+          e.currentTarget.src = getFallbackPortraitUrl(id, name);
+      }}
+    />
+  );
+}
+const illustrated = [
+  '金疮药',
+  '青竹解毒丸',
+  '玉石榴酒',
+  '培元固本丸',
+  '扫叶剑法',
+  '桥风剑法',
+  '罗汉拳',
+  '紫罂毒术',
+  '烛影剑',
+  '胜马靴',
+  '青铜盔甲',
+  '碧玉头盔',
+  '铜钥匙',
+  '玉镯子',
+  '雪梨',
+  '比武招亲帖',
+];
+const atlases: Record<string, string[]> = {
+  items: illustrated,
+  manuals: [
+    '醉灯剑法',
+    '护花功',
+    '不灭心法',
+    '驱魔神掌',
+    '伏虎拳',
+    '卷山狂刀',
+    '摩柯观音泪',
+    '落红剑法',
+    '紫粟秘籍',
+    '蓝翔步',
+    '牛角拳',
+    '隔山打牛掌',
+    '渡城药鉴',
+    '震狼一击',
+    '无名指法',
+    '惊鹭刀法',
+  ],
+  medicine: [
+    '渡劫续命丹',
+    '青梅止血丹',
+    '生生不息丸',
+    '奇香解毒丸',
+    '馒头',
+    '青竹补血膏',
+    '千彩花',
+    '药材',
+    '熊胆固气丸',
+    '十年陈酿罗大饼',
+    '罗大饼',
+    '蛇胆解毒丸',
+    '玉石榴酒',
+    '紫粟花',
+    '金角牛肉',
+    '紫罂散酒杯',
+  ],
+  relics: [
+    '铁钥匙',
+    '万烛书苑小钥匙',
+    '钟鸣阁小钥匙',
+    '骨骸坛子',
+    '寿眉袈裟',
+    '月光护甲',
+    '将军甲',
+    '狼皮护甲',
+    '熊皮护甲',
+    '无际甲',
+    '十字形针头',
+    '银两',
+    '铜钥匙',
+    '烛影剑',
+    '雪梨',
+    '金疮药',
+  ],
+};
+export function ItemArt({ item }: { item: { name: string; iconId?: string | number } }) {
+  const sample = useGameStore((s) => s.activeMod.meta.id === sampleId);
+  const custom = typeof item.iconId === 'string' && item.iconId.includes('/');
+  const url = useResolvedAssetUrl(custom ? String(item.iconId) : undefined);
+  if (sample && !custom) {
+    for (const [name, labels] of Object.entries(atlases)) {
+      const i = labels.indexOf(item.name);
+      if (i >= 0)
+        return (
+          <span
+            className={'ink-object ink-illustrated print-' + name}
+            aria-hidden="true"
+            style={{
+              backgroundPosition: ((i % 4) * 100) / 3 + '% ' + (Math.floor(i / 4) * 100) / 3 + '%',
+            }}
+          />
+        );
+    }
+    if (hasEquipmentArt(item.name)) return <EquipmentArt name={item.name} />;
+  }
+  return (
+    <img
+      className="ink-object"
+      alt=""
+      draggable={false}
+      src={url || getItemIconUrl(item.iconId)}
+      onError={(e) => {
+        if (!e.currentTarget.src.startsWith('data:'))
+          e.currentTarget.src = getFallbackItemIconUrl(item.iconId);
+      }}
+    />
+  );
+}
+// Four brush-painted attacks followed by the 4 × 4 medallion atlas.
+const artByName: Record<string, number> = {
+  普通攻击: 0,
+  扫叶剑法: 1,
+  桥风剑法: 2,
+  罗汉拳: 3,
+  护花功: 4,
+  摩柯观音泪: 4,
+  青竹医术: 5,
+  医疗: 5,
+  毒蛇: 6,
+  紫罂毒术: 6,
+  用毒: 6,
+  解毒: 7,
+  天星满月弓: 8,
+  暗器: 8,
+  惊鹭刀法: 9,
+  翔云双飞剑: 9,
+  卷山狂刀: 10,
+  破军枪法: 11,
+  伏虎拳: 12,
+  黑熊: 12,
+  震狼一击: 13,
+  野狼: 13,
+  疾风烈焰掌: 14,
+  落红剑法: 15,
+  驱魔神掌: 16,
+  醉灯剑法: 17,
+  无名指法: 18,
+  隔山打牛掌: 19,
+  牛角拳: 0,
+};
+const artBySchool: Record<string, number> = {
+  quanzhang: 0,
+  yujian: 2,
+  shuadao: 10,
+  heal: 5,
+  poison: 6,
+  anqi: 8,
+  neigong: 16,
+  qimen: 18,
+};
+export function SkillArt({ name, category }: { name: string; category?: string }) {
+  const i = Object.hasOwn(artByName, name) ? artByName[name] : (artBySchool[category ?? ''] ?? 0);
+  const n = i < 4 ? 2 : 4;
+  const cell = i < 4 ? i : i - 4;
+  return (
+    <span
+      className={'ink-art' + (i < 4 ? '' : ' medallion')}
+      aria-hidden="true"
+      style={{
+        backgroundPosition:
+          ((cell % n) * 100) / (n - 1) + '% ' + (Math.floor(cell / n) * 100) / (n - 1) + '%',
+      }}
+    />
+  );
+}
+export function Meter({
+  value,
+  total,
+  kind = 'hp',
+  delta = 0,
+}: {
+  value: number;
+  total: number;
+  kind?: string;
+  delta?: number;
+}) {
+  const pct = (n: number) => Math.max(0, Math.min(100, (n * 100) / Math.max(1, total)));
+  return (
+    <span className={'ink-meter ' + kind} aria-hidden="true">
+      <i className="ink-trail" style={{ width: pct(value) + '%' }} />
+      <i style={{ width: pct(value) + '%' }} />
+      {!!delta && (
+        <em style={{ left: pct(value - delta) + '%', width: pct(value) - pct(value - delta) + '%' }} />
+      )}
+    </span>
+  );
+}
+export function Vitals({
+  role,
+}: {
+  role: { hp: number; maxHp: number; mp: number; maxMp: number; tili: number };
+}) {
+  return (
+    <div className="ink-vitals">
+      {(
+        [
+          ['生命', role.hp, role.maxHp, 'hp'],
+          ['内力', role.mp, role.maxMp, 'mp'],
+          ['体力', role.tili, 100, 'tl'],
+        ] as const
+      ).map(([name, value, total, kind]) => (
+        <div key={kind}>
+          <span>{name}</span>
+          <Meter {...{ value, total, kind }} />
+          <span>
+            {value} / {total}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+export function Purse({ amount, label = '两' }: { amount: number; label?: string }) {
+  return (
+    <span className="ink-purse">
+      <Coins size={19} />
+      {amount.toLocaleString()} <small>{label}</small>
+    </span>
+  );
+}
+
+export function Sheet({
+  id,
+  title,
+  children,
+  onBack,
+  tools,
+  keys,
+  className = '',
+  layer = 20,
+  seal = '江湖',
+}: {
+  id: string;
+  title: string;
+  children: ReactNode;
+  onBack: () => void;
+  tools?: ReactNode;
+  keys?: string;
+  className?: string;
+  layer?: number;
+  seal?: string;
+}) {
+  return (
+    <section
+      data-game-scope={id}
+      data-layer={layer}
+      className={'ink-sheet ink-paper ' + className}
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      style={{ zIndex: layer }}
+    >
+      <header className="ink-head">
+        <span className="ink-seal">{seal}</span>
+        <h2>{title}</h2>
+        <div className="ink-tools">
+          {tools}
+          <Back onClick={onBack} keys={keys} />
+        </div>
+      </header>
+      {children}
+    </section>
+  );
+}
+export function Confirm({
+  title,
+  children,
+  cancel,
+  confirm,
+  yes = '确定',
+  no = '取消',
+  risk = false,
+}: {
+  title: string;
+  children: ReactNode;
+  cancel: () => void;
+  confirm: () => void;
+  yes?: string;
+  no?: string;
+  risk?: boolean;
+}) {
+  return (
+    <div
+      className="ink-shade"
+      data-game-scope="confirm"
+      data-layer="90"
+      role="alertdialog"
+      aria-modal="true"
+      aria-label={title}
+    >
+      <section className="ink-dialog ink-paper">
+        <h2>{title}</h2>
+        <div className="ink-message" data-scroll="">
+          {children}
+        </div>
+        <div className="ink-actions">
+          <button data-command="back" data-default className="ink-btn" onClick={cancel}>
+            {no}
+          </button>
+          <button className={risk ? 'ink-danger' : 'ink-primary'} onClick={confirm}>
+            {yes}
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+export function renderRichWuxiaText(raw: string): React.ReactNode {
+  const parts = raw.split(/(<color=[^>]+>.*?<\/color>)/gis);
+  return parts.map((part, idx) => {
+    const m = /^<color=([^>]+)>(.*?)<\/color>$/is.exec(part);
+    if (m) {
+      return (
+        <span
+          key={idx}
+          style={{ color: `color-mix(in srgb, ${m[1]} 41%, currentColor)` }}
+          className="font-bold"
+        >
+          {m[2]}
+        </span>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}

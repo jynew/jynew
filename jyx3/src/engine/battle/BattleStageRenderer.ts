@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { drawTacticalTiles, makeTileBatch, tacticalMaterial } from './TacticalTiles';
 import {
   gridKey,
   gridToWorld,
@@ -9,7 +10,6 @@ import {
 import {
   disposeObjectSubtree,
   fetchSceneMeta,
-  loadCachedTexture,
   loadSceneGlb,
   waitAnimationFrames,
   waitForPendingTextures,
@@ -203,7 +203,6 @@ interface BattleUnitEntry {
 }
 
 let cachedBlockTextures: {
-  green: THREE.Texture;
   roleTag: THREE.CanvasTexture;
 } | null = null;
 
@@ -246,86 +245,7 @@ function createBattleRoleTagTexture(): THREE.CanvasTexture {
 }
 
 function getBlockTextures() {
-  if (!cachedBlockTextures) {
-    cachedBlockTextures = {
-      green: loadCachedTexture('/assets/jyx2/ui/Jyx2UI/block_green.png'),
-      roleTag: createBattleRoleTagTexture(),
-    };
-  }
-  return cachedBlockTextures;
-}
-
-/**
- * 1:1 Jyx2 BattleBlock shader using real rounded-square block_green.png texture
- * across both base layer (MoveZone green / AttackZone red) and overlaid RangeBlocks (blue).
- * uBaseState: 0 = hidden, 1 = MoveZone (green), 2 = AttackZone (red), 3 = Inaccessible (gray)
- * uRangeActive: 0 or 1 = RangeBlocks AOE preview (blue composited on top)
- * uHovered: 0 or 1 = Hover highlight tint (magenta, matching BattleboxHelper.TrySelectNewBlock)
- */
-function createTacticalTileMaterial(): THREE.ShaderMaterial {
-  const tex = getBlockTextures();
-  return new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-    side: THREE.DoubleSide,
-    uniforms: {
-      uTexMask: { value: tex.green },
-      uBaseState: { value: 0.0 },
-      uRangeActive: { value: 0.0 },
-      uHovered: { value: 0.0 },
-    },
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform sampler2D uTexMask;
-      uniform float uBaseState;
-      uniform float uRangeActive;
-      uniform float uHovered;
-      varying vec2 vUv;
-      void main() {
-        if (uBaseState < 0.5 && uRangeActive < 0.5) discard;
-        vec4 mask = texture2D(uTexMask, vUv);
-        if (mask.a < 0.04) discard;
-
-        vec4 base = vec4(0.0);
-        if (uBaseState > 0.5 && uBaseState < 1.5) {
-          // MoveZone: translucent soft green rounded square
-          base = vec4(mask.rgb, 0.46 * mask.a);
-        } else if (uBaseState >= 1.5 && uBaseState < 2.5) {
-          // AttackZone: translucent red rounded square
-          base = vec4(0.95, 0.14, 0.12, 0.44 * mask.a);
-        } else if (uBaseState >= 2.5) {
-          // Inaccessible (e.g. LINE center tile)
-          base = vec4(0.42, 0.42, 0.42, 0.34 * mask.a);
-        }
-
-        if (uHovered > 0.5 && uBaseState > 0.5 && uBaseState < 2.5) {
-          base.rgb = mix(base.rgb, vec3(0.92, 0.24, 0.92), 0.52);
-          base.a = min(0.75, base.a + 0.10 * mask.a);
-        }
-
-        vec4 outCol = base;
-        if (uRangeActive > 0.5) {
-          // Overlay Range layer (_rangeLayerBlocks): translucent blue rounded square on top
-          vec4 rangeCol = vec4(0.12, 0.44, 1.0, 0.52 * mask.a);
-          float outA = rangeCol.a + base.a * (1.0 - rangeCol.a);
-          vec3 outRgb = (rangeCol.rgb * rangeCol.a + base.rgb * base.a * (1.0 - rangeCol.a)) / max(outA, 0.001);
-          outCol = vec4(outRgb, outA);
-        }
-
-        if (outCol.a < 0.03) discard;
-        gl_FragColor = outCol;
-      }
-    `,
-  });
+  return cachedBlockTextures ??= { roleTag: createBattleRoleTagTexture() };
 }
 
 export class BattleStageRenderer {
@@ -334,7 +254,9 @@ export class BattleStageRenderer {
   private readonly vfx: MartialArtsVfxEngine;
   private readonly backdropMatAnims = createMaterialAnimationContext();
 
+  // Pick proxies cover the whole board, even while the overlay is hidden.
   private tiles = new Map<string, THREE.Mesh>();
+  private tileBatch: THREE.InstancedMesh | null = null;
   private units = new Map<string, BattleUnitEntry>();
   private ghostShadows: GhostShadowClone[] = [];
   private ghostEmitters: GhostShadowEmitter[] = [];
@@ -758,15 +680,12 @@ export class BattleStageRenderer {
       this.focusRing.visible = false;
       this.battleGroup.add(this.focusRing);
 
-      const tileGeo = new THREE.PlaneGeometry(
-        state.grid.cellSize * 0.94,
-        state.grid.cellSize * 0.94
-      );
+      const tileGeo = new THREE.PlaneGeometry(state.grid.cellSize, state.grid.cellSize);
+      const mat = tacticalMaterial();
       for (let r = 0; r < state.grid.rows; r++) {
         for (let c = 0; c < state.grid.cols; c++) {
           const coord = { col: c, row: r };
           if (isCellBlocked(state.grid, coord)) continue;
-          const mat = createTacticalTileMaterial();
           const mesh = new THREE.Mesh(tileGeo, mat);
           mesh.rotation.x = -Math.PI / 2;
           mesh.renderOrder = 4;
@@ -774,11 +693,14 @@ export class BattleStageRenderer {
           const fy = this.sampleFloor(pos.x, pos.y, pos.z);
           const finalY = fy !== null && Math.abs(fy - pos.y) <= 0.75 ? fy : pos.y;
           mesh.position.set(pos.x, finalY + 0.055, pos.z);
+          // Pick proxies are deliberately not children of the draw scene.
+          mesh.updateMatrixWorld();
           mesh.userData = { battleCell: coord, baseY: finalY + 0.055 };
-          this.battleGroup.add(mesh);
           this.tiles.set(gridKey(c, r), mesh);
         }
       }
+      this.tileBatch = makeTileBatch(tileGeo, mat, this.tiles.size);
+      this.battleGroup.add(this.tileBatch);
 
       const activeId = state.turnOrder[state.activeUnitIndex];
       const firstUnit = state.units.find((u) => u.unitId === activeId) ?? state.units[0];
@@ -1037,34 +959,18 @@ export class BattleStageRenderer {
   }
 
   private refreshTileColors(): void {
-    const reachSet = new Set(this.overlay.reachable.map((c) => gridKey(c.col, c.row)));
-    const castSet = new Set(this.overlay.castable.map((c) => gridKey(c.col, c.row)));
-    const inaccSet = new Set((this.overlay.inaccessible ?? []).map((c) => gridKey(c.col, c.row)));
-    const affSet = new Set(this.overlay.affected.map((c) => gridKey(c.col, c.row)));
-    const hoverK = this.overlay.hoverCell
-      ? gridKey(this.overlay.hoverCell.col, this.overlay.hoverCell.row)
-      : null;
+    if (this.tileBatch) drawTacticalTiles(this.tileBatch, this.tiles, this.overlay);
+  }
 
-    for (const [k, mesh] of this.tiles.entries()) {
-      const mat = mesh.material as THREE.ShaderMaterial;
-      if (!mat.uniforms?.uBaseState) continue;
-      const baseY = (mesh.userData.baseY as number | undefined) ?? mesh.position.y;
-      const baseState = inaccSet.has(k)
-        ? 3.0
-        : castSet.has(k)
-          ? 2.0
-          : reachSet.has(k)
-            ? 1.0
-            : 0.0;
-      const rangeActive = affSet.has(k) ? 1.0 : 0.0;
-      const hovered = k === hoverK && (baseState === 1.0 || baseState === 2.0) ? 1.0 : 0.0;
-
-      mat.uniforms.uBaseState.value = baseState;
-      mat.uniforms.uRangeActive.value = rangeActive;
-      mat.uniforms.uHovered.value = hovered;
-      mesh.renderOrder = rangeActive > 0.5 ? 5 : 4;
-      mesh.position.y = baseY + (rangeActive > 0.5 ? 0.006 : 0.0);
+  /** Aim at the actual floor, not the floating numbers above a unit's head. */
+  public tileScreenPoint(coord: GridCoord, width: number, height: number, keepInView = false) {
+    const tile = this.tiles.get(gridKey(coord.col, coord.row));
+    if (!tile) return null;
+    const p = tile.position.clone().project(this.cameraRig.camera);
+    if (keepInView && (p.x < -.73 || p.x > .45 || p.y < -.55 || p.y > .5 || p.z > 1)) {
+      this.cameraRig.recenterBattle(tile.position);
     }
+    return { x: (p.x + 1) * width / 2, y: (1 - p.y) * height / 2 };
   }
 
   public playSkillVfx(req: BattleVfxRequest): void {
@@ -1264,6 +1170,9 @@ export class BattleStageRenderer {
   }
 
   public update(dt: number, elapsed: number): void {
+    if (this.tileBatch?.visible && this.tileBatch.material instanceof THREE.ShaderMaterial) {
+      this.tileBatch.material.uniforms.inkTime.value = this.overlay.reducedMotion ? -1 : elapsed;
+    }
     // Trigger delayed skill VFX synchronized with behitDelay
     for (let i = this.pendingVfxSpawns.length - 1; i >= 0; i--) {
       const sp = this.pendingVfxSpawns[i];
@@ -1546,6 +1455,7 @@ export class BattleStageRenderer {
   }
 
   private clearForeground(): void {
+    this.tileBatch = null;
     this.ghostEmitters = [];
     for (const gs of this.ghostShadows) {
       for (const gm of gs.materials) gm.dispose();

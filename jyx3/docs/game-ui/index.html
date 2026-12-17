@@ -1,0 +1,51 @@
+<!doctype html><html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>纸上江湖 · JYX3 游戏界面设计</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="scenes.css">
+  <link rel="stylesheet" href="panels.css">
+  <link rel="stylesheet" href="battle.css">
+  <link rel="stylesheet" href="access.css">
+  <link rel="stylesheet" href="ink.css">
+  <link rel="stylesheet" href="ink-combat.css">
+</head>
+<body>
+  <header id="review">
+    <strong><i>侠</i>纸上江湖 <span>JYX3 &nbsp; 游戏界面设计</span></strong>
+    <nav id="chapters" aria-label="设计分组"></nav>
+    <div id="tools">
+      <button id="compare" aria-pressed="false" title="显示同类场景的现版截图">对照现版</button>
+      <button id="calm" aria-pressed="false">减弱动效</button>
+      <button id="expand" title="隐藏外框（V）">全屏</button>
+    </div>
+  </header>
+  <main id="viewer">
+    <div id="frame">
+      <div id="canvas">
+        <div id="view"></div>
+        <div id="toasts" role="status" aria-live="polite"></div>
+        <div id="over"></div>
+        <div id="before" hidden><img alt="现版界面截图"><span>现版截图 · 对照中</span></div>
+      </div>
+    </div>
+  </main>
+  <footer id="reviewfoot">
+    <div class="reviewline">
+      <button id="prev" aria-label="上一稿">‹</button>
+      <nav id="sheets" aria-label="当前分组中的画面"></nav>
+      <button id="next" aria-label="下一稿">›</button>
+      <div id="count"></div>
+    </div>
+    <p id="note"></p>
+  </footer>
+  <button id="unexpand" hidden>退出全屏 &nbsp; V</button>
+  <script src="position.js"></script>
+  <script src="review.js"></script>
+  <script src="scenes.js"></script>
+  <script src="panels.js"></script>
+  <script src="battle.js"></script>
+  <script>startReview()</script>
+</body>
+</html>

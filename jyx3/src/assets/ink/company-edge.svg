@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="660" height="660" viewBox="0 0 660 660">
+  <defs>
+    <filter id="edge" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="8"/>
+    </filter>
+    <linearGradient id="hem" x2="0" y2="1">
+      <stop offset="0.76" stop-color="white"/>
+      <stop offset="0.86" stop-color="white" stop-opacity=".72"/>
+      <stop offset="0.97" stop-color="white" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="sides">
+      <stop stop-color="white" stop-opacity="0"/>
+      <stop offset=".045" stop-color="white"/>
+      <stop offset=".955" stop-color="white"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </linearGradient>
+    <mask id="crop"><rect width="660" height="660" fill="url(#sides)"/></mask>
+  </defs>
+  <path mask="url(#crop)" fill="url(#hem)" filter="url(#edge)" d="M226 105Q239 69 251 36Q271-17 344-14Q426-12 430 76L416 192Q447 178 456 144Q444 61 484 39Q504-17 553 19Q603 62 592 149L639 199Q681 239 659 291L608 355Q606 396 654 408L679 514Q617 568 598 616L392 671L49 641L-17 547Q-12 500 38 465L66 444L111 405L97 390L43 431L69 358L95 346Q39 303 39 249Q44 176 144 119Q179 110 226 129Z"/>
+</svg>

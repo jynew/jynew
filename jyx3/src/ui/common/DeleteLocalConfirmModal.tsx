@@ -41,7 +41,7 @@ export const DeleteLocalConfirmModal: React.FC<DeleteLocalConfirmModalProps> = (
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !busy) {
+      if (e.key === 'Escape' && !busy && !e.defaultPrevented) {
         e.preventDefault();
         e.stopPropagation();
         onCancel();
@@ -55,7 +55,7 @@ export const DeleteLocalConfirmModal: React.FC<DeleteLocalConfirmModalProps> = (
 
   return (
     <div
-      role="dialog"
+      role="dialog" data-game-scope="delete-project" data-layer="70"
       aria-modal="true"
       aria-label={title}
       data-testid="delete-local-confirm-modal"
@@ -100,7 +100,7 @@ export const DeleteLocalConfirmModal: React.FC<DeleteLocalConfirmModalProps> = (
         </div>
 
         {/* Body */}
-        <div className="space-y-3.5 px-5 py-4 text-xs text-stone-300">
+        <div data-scroll="" className="space-y-3.5 px-5 py-4 text-xs text-stone-300">
           {/* Target Info */}
           <div className="rounded-xl border border-stone-800 bg-stone-950/80 p-3">
             <div className="flex flex-wrap items-center gap-2">
@@ -175,7 +175,7 @@ export const DeleteLocalConfirmModal: React.FC<DeleteLocalConfirmModalProps> = (
           <button
             type="button"
             disabled={busy}
-            onClick={onCancel}
+            data-command="back" data-default onClick={onCancel}
             data-testid="delete-local-cancel-btn"
             className="rounded-xl border border-stone-700 bg-stone-900 px-3.5 py-2 text-xs font-medium text-stone-300 hover:border-stone-500 hover:text-white disabled:opacity-50"
           >
