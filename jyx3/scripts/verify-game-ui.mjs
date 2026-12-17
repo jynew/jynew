@@ -13,9 +13,13 @@ import { createServer } from 'vite';
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
 const github = 'https://github.com/jynew/jynew';
+const steamStore = 'https://store.steampowered.com/app/2098790/';
 const capabilities = JSON.parse(await readFile('src-tauri/capabilities/default.json', 'utf8'));
 assert.deepEqual(capabilities.permissions.find((p) => p.identifier === 'opener:allow-open-url')?.allow, [
-  { url: github },
+  { url: 'https://github.com/jynew/*' },
+  { url: 'https://store.steampowered.com/*' },
+  { url: 'https://steamcommunity.com/*' },
+  { url: 'steam://*' },
 ]);
 const title = '#/title/jyx2-sample-ducheng';
 const errors = [];
@@ -177,12 +181,14 @@ async function desktop(browser, url) {
     url
   );
   await visit('');
-  await page.locator('.library-caption .ink-primary').waitFor();
+  await page.locator('.library-grid .library-card-actions .ink-primary').first().waitFor();
+  assert.equal(await page.locator('.ink-steam').getAttribute('href'), steamStore);
   await page.setViewportSize({ width: 568, height: 320 });
   await checkPortraitLayers(page, '.library-cover');
   await page.setViewportSize({ width: 1366, height: 768 });
   await press(15);
   await device('gamepad');
+  await page.locator('.ink-github').focus();
   assert.equal(await page.locator('.ink-github').evaluate((el) => document.activeElement === el), true);
   await external(() => press(0));
   await visit(title);

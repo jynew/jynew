@@ -224,7 +224,7 @@ export const TsCodeEditor = React.forwardRef<TsCodeEditorHandle, TsCodeEditorPro
             : d.severity === 'warning'
               ? monaco.MarkerSeverity.Warning
               : monaco.MarkerSeverity.Info,
-        source: 'JYX3',
+        source: '侠启Studio',
       }));
       monaco.editor.setModelMarkers(model, 'jyx3-mod', markers);
     }, [diagnostics, scriptKey]);

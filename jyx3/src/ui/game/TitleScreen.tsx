@@ -391,7 +391,7 @@ export const TitleScreen: React.FC = () => {
               </button>
               <button className="ink-btn" onClick={handleOpenEditor}>
                 <Feather size={17} />
-                {isActiveModEditable ? '进入编辑器' : '克隆到本地编辑'}
+                {isActiveModEditable ? '打开 侠启Studio' : '克隆到本地编辑'}
               </button>
             </div>
             {builtinMods.map((bm) => (

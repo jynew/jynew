@@ -99,7 +99,7 @@ async function main(): Promise<void> {
   const sourceName =
     parseCliFlag(args, '--source-name') ??
     process.env.JYX3_SOURCE_NAME ??
-    `JYX3 官方数据源 (${selected.map((k) => BUILTIN_MOD_DESCRIPTORS[k].name).join(' + ')})`;
+    `官方内置数据源 (${selected.map((k) => BUILTIN_MOD_DESCRIPTORS[k].name).join(' + ')})`;
 
   console.log(`[JYX3 Build] 选定内置 MOD: ${selected.join(', ')}`);
   console.log(`[JYX3 Build] 数据源名称: ${sourceName}`);

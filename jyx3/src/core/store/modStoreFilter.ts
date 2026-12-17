@@ -94,23 +94,28 @@ export function filterAndSortStoreMods(
       const ub = b.entry.updatedAt ?? '';
       if (ua !== ub) return ub.localeCompare(ua);
     } else {
-      // 'featured': favorites/recent/featured -> builtin/local priority -> scene count
+      // 'featured': favorites/recent/featured -> builtin/local/installed-workshop priority -> scene count
       const fa = a.entry.featured ? 1 : 0;
       const fb = b.entry.featured ? 1 : 0;
       if (fa !== fb) return fb - fa;
-      const ka =
-        a.sourceKind === 'builtin'
-          ? 2
-          : a.sourceKind === 'local' || a.sourceKind === 'local-dir'
-            ? 1
-            : 0;
-      const kb =
-        b.sourceKind === 'builtin'
-          ? 2
-          : b.sourceKind === 'local' || b.sourceKind === 'local-dir'
-            ? 1
-            : 0;
+      const rankKind = (item: ResolvedStoreModItem): number => {
+        if (item.sourceKind === 'builtin') return 4;
+        if (item.sourceKind === 'local' || item.sourceKind === 'local-dir') return 3;
+        if (item.sourceKind === 'steam-workshop') {
+          if (item.entry.steamWorkshop?.installed) return 2;
+          if (item.entry.steamWorkshop?.subscribed) return 1;
+          return 0;
+        }
+        return 0;
+      };
+      const ka = rankKind(a);
+      const kb = rankKind(b);
       if (ka !== kb) return kb - ka;
+      if (a.sourceKind === 'steam-workshop' && b.sourceKind === 'steam-workshop') {
+        const subA = a.entry.steamWorkshop?.subscriptions ?? 0;
+        const subB = b.entry.steamWorkshop?.subscriptions ?? 0;
+        if (subA !== subB) return subB - subA;
+      }
       if (a.saveCount !== b.saveCount) return b.saveCount - a.saveCount;
     }
     return a.entry.name.localeCompare(b.entry.name, 'zh-CN');

@@ -20,6 +20,7 @@ import {
   Save,
   Settings,
   Undo2,
+  UploadCloud,
   X,
 } from 'lucide-react';
 import {
@@ -41,6 +42,7 @@ import {
   setActiveModAssetContext,
 } from '../../platform/localWorkspace';
 import { downloadJsonFile } from '../../platform/storage';
+import { isSteamWorkshopRuntimeAvailable } from '../../platform/steamWorkshop';
 import { useDockLayoutStore } from '../../store/dockLayoutStore';
 import { subscribeEditorCommands } from '../../store/editorCommandBus';
 import { editorLog } from '../../store/editorConsoleStore';
@@ -56,6 +58,7 @@ import { ModAssetsOverviewPanel } from './ModAssetsOverviewPanel';
 import { EditorMenuBar } from './EditorMenuBar';
 import { ProjectSettingsPanel } from './ProjectSettingsPanel';
 import { SceneEditorPanel } from './SceneEditorPanel';
+import { SteamWorkshopPublishModal } from './SteamWorkshopPublishModal';
 
 const TABS: Array<{ id: EditorTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'scene', label: '3D 场景', icon: Map },
@@ -100,8 +103,10 @@ export const EditorShell: React.FC = () => {
   >({ open: false });
   const [saving, setSaving] = useState(false);
   const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
+  const [steamPublishOpen, setSteamPublishOpen] = useState(false);
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
   const importJsonInputRef = useRef<HTMLInputElement | null>(null);
+  const canPublishSteamWorkshop = isSteamWorkshopRuntimeAvailable();
 
   useEffect(() => {
     if (!layoutMenuOpen) return;
@@ -238,9 +243,24 @@ export const EditorShell: React.FC = () => {
         setTablesModal({ open: true, initialTab: cmd.initialTab });
       } else if (cmd.type === 'project.openLocalDir') {
         void handleOpenLocalProjectDirRef.current();
+      } else if (cmd.type === 'project.publishSteamWorkshop' && isSteamWorkshopRuntimeAvailable()) {
+        setSteamPublishOpen(true);
       }
     });
   }, []);
+
+  const ensureDiskProjectPathForPublish = async (): Promise<string | null> => {
+    if (activeProject?.backend === 'disk-path' && !dirty) {
+      return activeProject.projectPath;
+    }
+    const ok = await handleSave();
+    if (!ok) return null;
+    const updated = useEditorStore.getState().activeProject;
+    if (updated?.backend === 'disk-path') {
+      return updated.projectPath;
+    }
+    return null;
+  };
 
   const handleApplyProjectTablesPlan = (
     plan: ProjectConfigImportPlan,
@@ -371,6 +391,9 @@ export const EditorShell: React.FC = () => {
         onOpenProjectTablesModal={(initialTab) => setTablesModal({ open: true, initialTab })}
         onTriggerImportJson={() => importJsonInputRef.current?.click()}
         onExportJson={() => downloadJsonFile(`${mod.meta.id}.jyx3mod.json`, mod)}
+        onPublishSteamWorkshop={
+          canPublishSteamWorkshop ? () => setSteamPublishOpen(true) : undefined
+        }
         onPlayInEditor={handlePlayInEditor}
         onRequestExit={() => setExitConfirmOpen(true)}
         onResetCurrentLayout={() => {
@@ -485,6 +508,19 @@ export const EditorShell: React.FC = () => {
             >
               <FolderSymlink className="h-3.5 w-3.5 text-amber-400/90" />
               <span className="hidden 2xl:inline">打开目录</span>
+            </button>
+          )}
+
+          {canPublishSteamWorkshop && (
+            <button
+              type="button"
+              data-testid="editor-steam-publish-btn"
+              onClick={() => setSteamPublishOpen(true)}
+              className="hidden items-center gap-1 rounded-md border border-sky-700/70 bg-sky-950/50 px-2 py-1 text-sky-200 transition hover:border-sky-400 hover:bg-sky-900/60 lg:flex"
+              title="将当前本地工程直接发布或更新到 Steam 创意工坊"
+            >
+              <UploadCloud className="h-3.5 w-3.5 text-sky-300" />
+              <span className="hidden xl:inline">发布工坊</span>
             </button>
           )}
         </div>
@@ -686,6 +722,15 @@ export const EditorShell: React.FC = () => {
         />
       )}
 
+      {steamPublishOpen && canPublishSteamWorkshop && (
+        <SteamWorkshopPublishModal
+          mod={mod}
+          projectPath={activeProject?.backend === 'disk-path' ? activeProject.projectPath : undefined}
+          ensureSavedProjectPath={ensureDiskProjectPathForPublish}
+          onClose={() => setSteamPublishOpen(false)}
+        />
+      )}
+
       {exitConfirmOpen && (
         <div
           data-testid="editor-exit-confirm-modal"
@@ -718,10 +763,10 @@ export const EditorShell: React.FC = () => {
                 </div>
                 <div>
                   <h3 id="editor-exit-dialog-title" className="text-sm font-bold text-stone-100">
-                    确认退出 MOD 编辑器？
+                    确认退出 侠启Studio？
                   </h3>
                   <p className="mt-0.5 text-xs text-stone-400">
-                    退出后将返回 MOD 商城主页
+                    退出后将返回《群侠传，启动！ 2.0》首页
                   </p>
                 </div>
               </div>
@@ -744,7 +789,7 @@ export const EditorShell: React.FC = () => {
             ) : (
               <div className="mt-4 rounded-xl border border-stone-800 bg-stone-950/70 px-3.5 py-2.5 text-xs leading-relaxed text-stone-300">
                 当前工程「<span className="font-semibold text-stone-100">{mod.meta.name}</span>
-                」所有修改均已保存，确认要退出编辑器吗？
+                」所有修改均已保存，确认要退出 侠启Studio 吗？
               </div>
             )}
 

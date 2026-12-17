@@ -7,7 +7,12 @@
     "core:default",
     {
       "identifier": "opener:allow-open-url",
-      "allow": [{ "url": "https://github.com/jynew/jynew" }]
+      "allow": [
+        { "url": "https://github.com/jynew/*" },
+        { "url": "https://store.steampowered.com/*" },
+        { "url": "https://steamcommunity.com/*" },
+        { "url": "steam://*" }
+      ]
     }
   ]
 }

@@ -52,7 +52,7 @@ export const EditorAboutModal: React.FC<EditorAboutModalProps> = ({ onClose }) =
       (c) => `${c.name} (${c.license})`
     ).join(', ');
     const text = [
-      `JYX3 MOD Studio v${appVersion}`,
+      `侠启Studio（群侠传，启动！ 2.0）v${appVersion}`,
       `版权方：jynew 开源项目（jynew开源）`,
       `开源仓库：${JYX3_GITHUB_REPO_URL}`,
       `协议说明：jynew 开源协议 & 金群社区素材协议 (COMMUNITY_LICENSE_FOR_JYX2)`,
@@ -85,20 +85,20 @@ export const EditorAboutModal: React.FC<EditorAboutModalProps> = ({ onClose }) =
         <div className="relative shrink-0 border-b border-stone-800 bg-gradient-to-br from-amber-500/12 via-stone-900 to-stone-950 px-5 py-4">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-amber-500/40 bg-amber-500/15 font-mono text-sm font-black tracking-wider text-amber-300 shadow-inner">
-                JYX3
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-amber-500/40 bg-amber-500/15 font-serif text-sm font-black tracking-wider text-amber-300 shadow-inner">
+                侠启
               </div>
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 id="editor-about-title" className="text-sm font-bold text-stone-100">
-                    JYX3 MOD Studio · 编辑器信息
+                    侠启Studio · 编辑器信息
                   </h2>
                   <span className="rounded-md border border-amber-500/35 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-200">
                     v{appVersion}
                   </span>
                 </div>
                 <p className="mt-0.5 text-[11px] text-stone-400">
-                  新一代 3D 武侠 RPG 引擎与所见即所得 MOD 创作工作室
+                  《群侠传，启动！ 2.0》官方所见即所得 3D 武侠 MOD 创作工作室
                 </p>
               </div>
             </div>
@@ -265,9 +265,8 @@ export const EditorAboutModal: React.FC<EditorAboutModalProps> = ({ onClose }) =
           ) : (
             <div className="space-y-4">
               <p className="text-[11px] leading-relaxed text-stone-400">
-                JYX3 衷心感谢以下优秀开源项目与社区贡献者。下列全部组件均按其各自开源协议使用并清晰署名（同步载于仓库首页{' '}
-                <code className="text-stone-300">README.md</code> 与{' '}
-                <code className="text-stone-300">jyx3/README.md</code>）：
+                《群侠传，启动！ 2.0》与 侠启Studio 衷心感谢以下优秀开源项目与社区贡献者。下列全部组件均按其各自开源协议使用并清晰署名（同步载于仓库首页{' '}
+                <code className="text-stone-300">README.md</code>）：
               </p>
 
               {/* Group 1: Runtime & Editor */}
@@ -365,7 +364,7 @@ export const EditorAboutModal: React.FC<EditorAboutModalProps> = ({ onClose }) =
               className="flex items-center gap-1.5 rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1.5 text-[11px] text-sky-300 transition hover:border-sky-600/60 hover:bg-sky-950/40"
             >
               <Sparkles className="h-3.5 w-3.5" />
-              查看 JYX3 源码
+              查看开源源码
               <ExternalLink className="h-3 w-3" />
             </a>
           </div>

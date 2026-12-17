@@ -80,6 +80,14 @@ export const OPEN_SOURCE_CREDITS: readonly OpenSourceCreditEntry[] = [
     category: 'runtime',
     purpose: 'Windows / macOS / Linux / Android / iOS 原生轻端壳与本地工程 IPC',
   },
+  {
+    name: 'reqwest',
+    packages: ['reqwest'],
+    license: 'Apache-2.0 OR MIT',
+    url: 'https://github.com/seanmonstar/reqwest',
+    category: 'runtime',
+    purpose: 'PC 本地端 Steam 创意工坊元数据查询与目录同步 HTTPS 客户端',
+  },
 
   // ---- Editor Specialized Engines ----
   {

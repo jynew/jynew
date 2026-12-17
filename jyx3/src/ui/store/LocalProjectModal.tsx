@@ -105,7 +105,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
       ? `${sanitizeModId(sourceMeta.id)}-local`
       : `wuxia-${Date.now().toString(36)}`
   );
-  const [projAuthor, setProjAuthor] = useState('JYX3 Creator');
+  const [projAuthor, setProjAuthor] = useState('群侠传创作者');
   const [projDesc, setProjDesc] = useState('');
   const [dirPathInput, setDirPathInput] = useState('');
   const [dirPathTouched, setDirPathTouched] = useState(false);
@@ -269,7 +269,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
               const b = createBlankMod();
               b.meta.id = cleanId;
               b.meta.name = cleanName;
-              b.meta.author = projAuthor.trim() || 'JYX3 Creator';
+              b.meta.author = projAuthor.trim() || '群侠传创作者';
               if (projDesc.trim()) b.meta.description = projDesc.trim();
               b.meta.tags = ['本地工程', '空白模板'];
               return b;
@@ -722,7 +722,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
                   className="flex items-center gap-1.5 rounded-xl bg-amber-500 px-5 py-2 font-bold text-stone-950 hover:bg-amber-400 disabled:opacity-50"
                 >
                   {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  {tab === 'clone' ? '克隆到本地并打开编辑器' : '创建并进入编辑器'}
+                  {tab === 'clone' ? '克隆到本地并打开 侠启Studio' : '创建并进入 侠启Studio'}
                 </button>
               </div>
             </div>

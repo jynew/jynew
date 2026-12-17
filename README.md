@@ -285,6 +285,7 @@ JYX3（`jynew开源`）基于以下优秀开源项目构建，衷心感谢各位
 | **[Zod](https://zod.dev/)** | `zod` | MIT | MOD 数据结构 Schema 定义、跨表校验与 JSON Schema 导出 |
 | **[Lucide Icons](https://lucide.dev/)** | `lucide-react` | ISC | 编辑器工具栏、菜单栏、数据配置与界面矢量图标库 |
 | **[Tauri v2 & Serde](https://v2.tauri.app/)** | `@tauri-apps/api` / `tauri` / `tauri-plugin-opener` / `serde` / `serde_json` | Apache-2.0 OR MIT | Windows / macOS / Linux / Android / iOS 原生轻端壳与本地工程 IPC |
+| **[reqwest](https://github.com/seanmonstar/reqwest)** | `reqwest` | Apache-2.0 OR MIT | PC 本地端 Steam 创意工坊元数据查询与目录同步 HTTPS 客户端 |
 
 ### 构建、测试与离线资产工具链
 

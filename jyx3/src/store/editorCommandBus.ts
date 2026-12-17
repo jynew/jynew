@@ -20,7 +20,8 @@ export type EditorCommand =
   | { type: 'script.closeAllTabs' }
   | { type: 'script.hotReload' }
   | { type: 'project.openTablesBundle'; initialTab: 'export' | 'import' }
-  | { type: 'project.openLocalDir' };
+  | { type: 'project.openLocalDir' }
+  | { type: 'project.publishSteamWorkshop' };
 
 type Listener = (cmd: EditorCommand) => void;
 

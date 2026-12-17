@@ -36,13 +36,16 @@ cargo install tauri-cli --version "^2.0.0"
 
 ---
 
-## 3. Desktop (Windows / macOS / Linux)
+## 3. Desktop (Windows / macOS / Linux) & Local Steam Workshop Bundle
 
 ```bash
 cd jyx3
 pnpm run tauri:dev     # Launches Vite (1420) + native desktop window
 pnpm run tauri:build   # Outputs .msi/.exe (Win), .dmg/.app (macOS), .deb/.AppImage (Linux)
+pnpm run build:local   # Builds portable completely-local PC bundle with ALL 3 official MODs + Steam Workshop (AppID 2098790) -> release/JYX3-Local-Steam/
 ```
+
+The standalone local PC package (`release/JYX3-Local-Steam/`) contains `JYX3.exe`, `steam_api64.dll`, `steam_appid.txt` (`2098790`), and the Plan-A optimized `www/` offline bundle served natively by `DiskDirAssets` at `http://tauri.localhost/`. In PC runtime (`isTauriRuntime()`), Steam Workshop is enabled as a first-class MOD data source integrated directly into the homepage, and local MOD projects can be published/updated straight to Steam Workshop from the Editor or project detail modal (both features are intentionally disabled in Web builds).
 
 ---
 
@@ -74,13 +77,14 @@ pnpm run tauri:ios:build
 
 All native calls are wrapped in `src/platform/storage.ts` and `src/platform/localWorkspace.ts` and **MUST be guarded by `isTauriRuntime()`** so pure browser mode falls back cleanly to Vite `/__jyx3_fs__`, File System Access API, IndexedDB (`jyx3_workspace_db_v1`), and `localStorage`.
 
-Registered Tauri v2 commands (18 total):
+Registered Tauri v2 commands (28 total):
 
 | Category | Rust Commands | Storage Location / Behavior |
 | :--- | :--- | :--- |
 | **Environment** | `get_platform_info` | Returns `{ os, arch }`. |
 | **Single-File MODs** | `list_mods`, `save_mod`, `delete_mod` | `app_data_dir()/mods/<sanitized_id>.jyx3mod.json` |
 | **MOD-Scoped Saves** | `list_saves`, `save_game_slot`, `delete_save_slot` | `app_data_dir()/saves/<modId>__<slotId>.save.json` (key generated via `makeScopedSaveStorageKey`) |
-| **Local MOD Workspaces** | `get_default_projects_dir`, `list_dir_entries`, `read_mod_project_dir`, `write_mod_project_dir`, `delete_mod_project_dir` | Multi-file projects under `app_data_dir()/projects` or user-selected path; deletion refuses any directory lacking `.jyx3-project.json` or `mod.manifest.json`. |
+| **Local MOD Workspaces** | `get_default_projects_dir`, `list_dir_entries`, `read_mod_project_dir`, `write_mod_project_dir`, `delete_mod_project_dir`, `open_project_dir_in_explorer` | Multi-file projects under `app_data_dir()/projects` or user-selected path; deletion refuses any directory lacking `.jyx3-project.json` or `mod.manifest.json`. |
 | **Project Binary Assets** | `write_mod_project_asset`, `read_mod_project_asset`, `list_mod_project_assets`, `delete_mod_project_asset` | Strictly sandboxed to safe relative paths (`is_safe_rel_path`). |
 | **Workspace State** | `read_workspace_state`, `write_workspace_state` | `app_data_dir()/workspace-state.json` |
+| **Steam Workshop (PC-only)** | `steam_workshop_status`, `steam_workshop_reconnect`, `steam_workshop_sync`, `steam_workshop_subscribe`, `steam_workshop_unsubscribe`, `steam_workshop_download`, `steam_workshop_read_project_meta`, `steam_workshop_start_publish`, `steam_workshop_publish_progress`, `steam_open_url` | Dynamic Steamworks Flat C API (`steam_api64.dll`) + Steam `libraryfolders.vdf` / `appworkshop_2098790.acf` offline discovery + Steam Web API metadata hydration + direct UGC CreateItem/SubmitItemUpdate publishing. |

@@ -1,6 +1,8 @@
 import React, { type ReactNode } from 'react';
 import { ArrowUpRight, Coins, Github } from 'lucide-react';
 import { JYX3_GITHUB_REPO_URL } from '../../core/mod/modAgentsDocs';
+import { JYX3_STEAM_STORE_URL } from '../../core/store/steamWorkshop';
+import { isTauriRuntime } from '../../platform/storage';
 import { EquipmentArt, hasEquipmentArt } from './EquipmentArt';
 import {
   getPortraitUrl,
@@ -14,6 +16,58 @@ import { Back } from './controls/Controls';
 
 export const sampleId = 'jyx2-sample-ducheng';
 
+export function SteamIcon(props: React.SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M11.979 0C5.678 0 .511 4.86.022 11.037l6.432 2.658a3.387 3.387 0 0 1 1.912-.59c.064 0 .127.003.19.008l2.861-4.142V8.91a4.528 4.528 0 0 1 4.524-4.524 4.528 4.528 0 0 1 4.524 4.524 4.528 4.528 0 0 1-4.524 4.524h-.105l-4.076 2.911c0 .052.004.105.004.159 0 1.875-1.515 3.396-3.39 3.396-1.635 0-3.016-1.173-3.331-2.727L.436 15.27C1.862 20.307 6.486 24 11.979 24c6.627 0 11.999-5.373 11.999-12S18.605 0 11.979 0zM7.54 18.21l-1.473-.61c.262.543.714.999 1.314 1.25 1.297.539 2.793-.076 3.332-1.375.263-.63.264-1.319.005-1.949s-.75-1.121-1.377-1.383c-.624-.26-1.29-.249-1.878-.03l1.523.63c.956.4 1.409 1.5 1.009 2.455-.397.957-1.497 1.41-2.454 1.012H7.54zm11.415-9.303a3.015 3.015 0 0 0-3.015-3.015 3.015 3.015 0 0 0-3.015 3.015 3.015 3.015 0 0 0 3.015 3.015 3.015 3.015 0 0 0 3.015-3.015zm-5.273-.005c0-1.252 1.013-2.266 2.265-2.266 1.249 0 2.266 1.014 2.266 2.266 0 1.251-1.017 2.265-2.266 2.265-1.253 0-2.265-1.014-2.265-2.265z" />
+    </svg>
+  );
+}
+
+function handleExternalAnchorClick(e: React.MouseEvent<HTMLAnchorElement>, url: string) {
+  if (!isTauriRuntime()) return;
+  e.preventDefault();
+  void import('@tauri-apps/api/core')
+    .then(({ invoke }) => invoke('steam_open_url', { url, preferOverlay: false }))
+    .catch(() => {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    });
+}
+
+export function SteamLink({
+  ref,
+  href = JYX3_STEAM_STORE_URL,
+  label = 'Steam',
+  title = 'Steam 商店页面（《群侠传，启动！ 2.0》）',
+}: {
+  ref?: React.Ref<HTMLAnchorElement>;
+  href?: string;
+  label?: string;
+  title?: string;
+}) {
+  return (
+    <a
+      ref={ref}
+      className="ink-steam"
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={title}
+      aria-label={`${title}（新窗口打开）`}
+      onClick={(e) => handleExternalAnchorClick(e, href)}
+    >
+      <SteamIcon />
+      {label}
+      <ArrowUpRight aria-hidden="true" />
+    </a>
+  );
+}
+
 export function GitHubLink({ ref }: { ref?: React.Ref<HTMLAnchorElement> }) {
   return (
     <a
@@ -25,6 +79,7 @@ export function GitHubLink({ ref }: { ref?: React.Ref<HTMLAnchorElement> }) {
       data-key="g"
       title="GitHub 开源仓库（G）"
       aria-label="GitHub 开源仓库（新窗口打开）"
+      onClick={(e) => handleExternalAnchorClick(e, JYX3_GITHUB_REPO_URL)}
     >
       <Github aria-hidden="true" />
       GitHub

@@ -1050,7 +1050,7 @@ export const BannerVisualStudio: React.FC = () => {
                       </span>
                     </div>
                     <div className="text-[11px] text-stone-400">
-                      {mod.meta.author || 'JYX3 Creator'} · {mod.scenes.length} 场景 ·{' '}
+                      {mod.meta.author || '群侠传创作者'} · {mod.scenes.length} 场景 ·{' '}
                       {mod.characters.length} 角色
                     </div>
                     <p className="line-clamp-2 text-xs text-stone-300/90">

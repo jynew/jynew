@@ -225,7 +225,7 @@ export const GlobalAssetCenterView: React.FC = () => {
             }}
             className="flex items-center gap-1 rounded-xl bg-amber-500 px-3 py-1.5 font-bold text-stone-950 hover:bg-amber-400"
           >
-            <Wrench className="h-3.5 w-3.5" /> 打开编辑器
+            <Wrench className="h-3.5 w-3.5" /> 打开 侠启Studio
           </button>
 
           <button

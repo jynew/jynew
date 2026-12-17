@@ -19,6 +19,7 @@ import {
   Sparkles,
   Store,
   Swords,
+  UploadCloud,
   Users,
   Wand2,
   X,
@@ -31,6 +32,7 @@ import {
 } from '../../core/editor/projectSettingsSearch';
 import { canOpenLocalProjectDirectory } from '../../platform/localWorkspace';
 import { downloadJsonFile } from '../../platform/storage';
+import { isSteamWorkshopRuntimeAvailable } from '../../platform/steamWorkshop';
 import { dispatchEditorCommand } from '../../store/editorCommandBus';
 import { useEditorStore, type EditorTab } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
@@ -294,7 +296,7 @@ export const ProjectSettingsPanel: React.FC = () => {
                     d.meta.author = e.target.value;
                   })
                 }
-                placeholder="JYX3 Creator"
+                placeholder="群侠传创作者"
                 className="w-full rounded-lg border border-stone-700 bg-stone-950 px-3 py-2 text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
               />
             </div>
@@ -526,6 +528,16 @@ export const ProjectSettingsPanel: React.FC = () => {
 
         {/* Bottom Quick Actions */}
         <div className="space-y-1.5 border-t border-stone-800/80 p-3">
+          {isSteamWorkshopRuntimeAvailable() && (
+            <button
+              type="button"
+              data-testid="settings-steam-publish-btn"
+              onClick={() => dispatchEditorCommand({ type: 'project.publishSteamWorkshop' })}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-500/45 bg-sky-500/15 px-3 py-1.5 text-[11px] font-semibold text-sky-200 transition hover:border-sky-400 hover:bg-sky-500/25"
+            >
+              <UploadCloud className="h-3.5 w-3.5" /> 发布到 Steam 创意工坊
+            </button>
+          )}
           {canOpenLocalProjectDirectory(activeProject) && (
             <button
               type="button"

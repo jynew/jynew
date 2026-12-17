@@ -34,8 +34,39 @@ export const ModSourceKindSchema = z.enum([
   'inline-json',
   'local',
   'local-dir',
+  'steam-workshop',
 ]);
 export type ModSourceKind = z.infer<typeof ModSourceKindSchema>;
+
+export const SteamWorkshopCompatibilitySchema = z.enum([
+  'jyx3-directory',
+  'jyx3-single-file',
+  'jyx3-catalog',
+  'legacy-jyx2',
+  'not-installed',
+  'unknown',
+]);
+export type SteamWorkshopCompatibility = z.infer<typeof SteamWorkshopCompatibilitySchema>;
+
+export const SteamWorkshopItemMetaSchema = z.object({
+  publishedFileId: z.string().min(1),
+  appId: z.number().int().default(2098790),
+  subscribed: z.boolean().default(false),
+  installed: z.boolean().default(false),
+  downloading: z.boolean().default(false),
+  downloadPending: z.boolean().default(false),
+  needsUpdate: z.boolean().default(false),
+  downloadBytes: z.number().int().min(0).optional(),
+  downloadTotalBytes: z.number().int().min(0).optional(),
+  installDir: z.string().optional(),
+  workshopUrl: z.string(),
+  subscriptions: z.number().int().min(0).optional(),
+  favorited: z.number().int().min(0).optional(),
+  views: z.number().int().min(0).optional(),
+  compatibility: SteamWorkshopCompatibilitySchema.default('not-installed'),
+  sourceOrigin: z.enum(['subscribed', 'disk', 'browse']).default('browse'),
+});
+export type SteamWorkshopItemMeta = z.infer<typeof SteamWorkshopItemMetaSchema>;
 
 export const ModCloneOriginSchema = z.object({
   sourceId: z.string(),
@@ -73,6 +104,7 @@ export const ModCatalogEntrySchema = z.object({
   fsRelativePath: z.string().optional(),
   writable: z.boolean().optional(),
   clonedFrom: ModCloneOriginSchema.optional(),
+  steamWorkshop: SteamWorkshopItemMetaSchema.optional(),
 });
 export type ModCatalogEntry = z.infer<typeof ModCatalogEntrySchema>;
 
@@ -214,6 +246,7 @@ export function buildEntryFromModPackage(
     fsRelativePath: overrides?.fsRelativePath,
     writable: overrides?.writable,
     clonedFrom: overrides?.clonedFrom,
+    steamWorkshop: overrides?.steamWorkshop,
   };
 }
 
@@ -235,6 +268,70 @@ export function canEditStoreMod(
   item: Pick<ResolvedStoreModItem, 'sourceKind' | 'entry'>
 ): boolean {
   return isModSourceEditable(item.sourceKind, item.entry.writable);
+}
+
+export type ModSourceOrigin = 'local' | 'remote';
+export type ModSourceOriginTone = 'builtin' | 'local' | 'remote';
+
+export interface ModSourceOriginBadge {
+  origin: ModSourceOrigin;
+  tone: ModSourceOriginTone;
+  originLabel: string;
+  detailLabel: string;
+  label: string;
+}
+
+export function getModSourceOriginBadge(sourceKind: ModSourceKind): ModSourceOriginBadge {
+  switch (sourceKind) {
+    case 'builtin':
+      return {
+        origin: 'local',
+        tone: 'builtin',
+        originLabel: '内置',
+        detailLabel: '官方',
+        label: '内置 · 官方',
+      };
+    case 'local':
+      return {
+        origin: 'local',
+        tone: 'local',
+        originLabel: '本地',
+        detailLabel: '工程',
+        label: '本地 · 工程',
+      };
+    case 'local-dir':
+      return {
+        origin: 'local',
+        tone: 'local',
+        originLabel: '本地',
+        detailLabel: '目录',
+        label: '本地 · 目录',
+      };
+    case 'inline-json':
+      return {
+        origin: 'local',
+        tone: 'local',
+        originLabel: '本地',
+        detailLabel: 'JSON',
+        label: '本地 · JSON',
+      };
+    case 'remote':
+      return {
+        origin: 'remote',
+        tone: 'remote',
+        originLabel: '远端',
+        detailLabel: '网络',
+        label: '远端 · 网络',
+      };
+    case 'steam-workshop':
+      return {
+        origin: 'remote',
+        tone: 'remote',
+        originLabel: '远端',
+        detailLabel: 'Steam',
+        label: '远端 · Steam',
+      };
+  }
 }
 
 export function sanitizeModId(raw: string): string {
@@ -268,7 +365,7 @@ export function createClonedModPackage(
     ...cloned.meta,
     id: sanitizeModId(opts.newId),
     name: opts.newName.trim() || `${cloned.meta.name}（本地克隆）`,
-    author: opts.newAuthor?.trim() || cloned.meta.author || 'JYX3 Creator',
+    author: opts.newAuthor?.trim() || cloned.meta.author || '群侠传创作者',
     tags,
   };
   return cloned;

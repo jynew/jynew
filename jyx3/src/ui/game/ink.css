@@ -126,7 +126,8 @@ html[data-nav='keys'] [data-game-scope] :is(button, input, select, textarea, a, 
   gap: clamp(9px, 1.9cqw, 36px);
   white-space: nowrap;
 }
-.ink-github {
+.ink-github,
+.ink-steam {
   display: inline-flex;
   align-items: center;
   gap: 0.34em;
@@ -137,20 +138,24 @@ html[data-nav='keys'] [data-game-scope] :is(button, input, select, textarea, a, 
   font-weight: 600;
   text-decoration: none;
 }
-.ink-github svg {
+.ink-github svg,
+.ink-steam svg {
   width: 1.13em;
   height: 1.13em;
 }
-.ink-github svg:last-child {
+.ink-github svg:last-child,
+.ink-steam svg:last-child {
   color: var(--gold);
   scale: 0.84;
   transition: translate 0.14s;
 }
-.ink-github:is(:hover, :focus-visible) {
+.ink-github:is(:hover, :focus-visible),
+.ink-steam:is(:hover, :focus-visible) {
   color: var(--cinnabar);
   background: #ebddc986;
 }
-.ink-github:is(:hover, :focus-visible) svg:last-child {
+.ink-github:is(:hover, :focus-visible) svg:last-child,
+.ink-steam:is(:hover, :focus-visible) svg:last-child {
   translate: 2px -2px;
 }
 .ink-seal {

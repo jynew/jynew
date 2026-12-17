@@ -17,6 +17,13 @@ import {
   type ResolvedStoreModItem,
 } from '../core/store/modSourceSchema';
 import {
+  isPlayableWorkshopEntry,
+  STEAM_WORKSHOP_SOURCE_ID,
+  type SteamWorkshopActionResult,
+  type SteamWorkshopSort,
+  type SteamWorkshopStatus,
+} from '../core/store/steamWorkshop';
+import {
   listDefaultWorkspaceProjects,
   loadPersistedWorkspaceState,
   pickLocalSourceDirectory,
@@ -25,6 +32,16 @@ import {
   scanLocalDirectorySource,
   unhideLocalProjectPath,
 } from '../platform/localWorkspace';
+import {
+  downloadSteamWorkshopItem,
+  getSavedCustomSteamWorkshopDir,
+  isSteamWorkshopRuntimeAvailable,
+  reconnectSteamWorkshop as reconnectSteamPlatform,
+  saveCustomSteamWorkshopDir,
+  subscribeSteamWorkshopItem,
+  syncSteamWorkshop,
+  unsubscribeSteamWorkshopItem,
+} from '../platform/steamWorkshop';
 import {
   deleteDirectoryHandle,
   listModSources,
@@ -36,6 +53,7 @@ import { withBasePath } from '../platform/basePath';
 
 export const BUILTIN_SOURCE_ID = 'jyx3-builtin';
 export const LOCAL_CUSTOM_SOURCE_ID = 'jyx3-local-custom';
+export { STEAM_WORKSHOP_SOURCE_ID };
 
 function getBuildMeta(): {
   bundledMods: BuiltinModKey[];
@@ -52,7 +70,7 @@ function getBuildMeta(): {
   return {
     bundledMods: [...DEFAULT_BUILD_MOD_KEYS],
     defaultSourceUrl: withBasePath('/mods/catalog.json'),
-    sourceName: 'JYX3 官方内置数据源',
+    sourceName: '官方内置数据源',
   };
 }
 
@@ -126,11 +144,35 @@ export interface ModStoreState {
   syncingAll: boolean;
   launchingKey: string | null;
 
+  steamStatus: SteamWorkshopStatus | null;
+  steamSort: SteamWorkshopSort;
+  steamSearch: string;
+  steamPage: number;
+  steamHasMore: boolean;
+  steamOnlineAvailable: boolean;
+  steamBusyItemId: string | null;
+
   initSources: (customMods: ModPackage[]) => Promise<void>;
   syncLocalSource: (customMods: ModPackage[], workspaceEntries?: ModCatalogEntry[]) => void;
   syncLocalWorkspace: (customMods: ModPackage[], refreshLocalDirs?: boolean) => Promise<void>;
   refreshSource: (sourceId: string) => Promise<void>;
   refreshAllSources: (customMods?: ModPackage[]) => Promise<void>;
+
+  syncSteamWorkshopSource: (opts?: {
+    sort?: SteamWorkshopSort;
+    page?: number;
+    append?: boolean;
+    search?: string;
+    customWorkshopDir?: string;
+  }) => Promise<void>;
+  reconnectSteamWorkshop: () => Promise<SteamWorkshopStatus | null>;
+  setSteamSort: (sort: SteamWorkshopSort) => Promise<void>;
+  setSteamSearch: (search: string) => Promise<void>;
+  setSteamCustomWorkshopDir: (dir?: string) => Promise<void>;
+  loadMoreSteamWorkshop: () => Promise<void>;
+  subscribeSteamItem: (publishedFileId: string) => Promise<SteamWorkshopActionResult>;
+  unsubscribeSteamItem: (publishedFileId: string) => Promise<SteamWorkshopActionResult>;
+  downloadSteamItem: (publishedFileId: string) => Promise<SteamWorkshopActionResult>;
 
   previewRemoteSource: (url: string) => Promise<SourcePreviewResult>;
   previewJsonSource: (rawJson: string) => SourcePreviewResult;
@@ -217,6 +259,24 @@ function createLocalSourceState(
   };
 }
 
+function createSteamWorkshopInitialState(): ModSourceState {
+  const customDir = getSavedCustomSteamWorkshopDir();
+  return {
+    config: {
+      id: STEAM_WORKSHOP_SOURCE_ID,
+      name: 'Steam 创意工坊',
+      kind: 'steam-workshop',
+      enabled: true,
+      readOnly: true,
+      localPath: customDir,
+      description: '连接 Steam 创意工坊（AppID 2098790），自动整合已订阅、本地已安装与热门工坊作品',
+      addedAt: '2026-12-17T00:00:00.000Z',
+    },
+    status: 'idle',
+    mods: [],
+  };
+}
+
 function persistUserSources(sources: ModSourceState[]): void {
   const userConfigs = sources
     .map((s) => s.config)
@@ -228,10 +288,24 @@ function persistUserSources(sources: ModSourceState[]): void {
 }
 
 export const useModStore = create<ModStoreState>((set, get) => ({
-  sources: [createBuiltinInitialState(), createLocalSourceState([])],
+  sources: isSteamWorkshopRuntimeAvailable()
+    ? [
+        createBuiltinInitialState(),
+        createSteamWorkshopInitialState(),
+        createLocalSourceState([]),
+      ]
+    : [createBuiltinInitialState(), createLocalSourceState([])],
   prefs: loadStorePrefs(),
   syncingAll: false,
   launchingKey: null,
+
+  steamStatus: null,
+  steamSort: 'trend',
+  steamSearch: '',
+  steamPage: 1,
+  steamHasMore: false,
+  steamOnlineAvailable: false,
+  steamBusyItemId: null,
 
   initSources: async (customMods) => {
     const persisted = await loadPersistedWorkspaceState();
@@ -260,9 +334,14 @@ export const useModStore = create<ModStoreState>((set, get) => ({
       };
     });
 
+    const steamSource = isSteamWorkshopRuntimeAvailable()
+      ? [createSteamWorkshopInitialState()]
+      : [];
+
     set({
       sources: [
         createBuiltinInitialState(),
+        ...steamSource,
         ...userStates,
         createLocalSourceState(customMods),
       ],
@@ -308,6 +387,11 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     const { config } = target;
 
     if (config.kind === 'local') {
+      return;
+    }
+
+    if (config.kind === 'steam-workshop') {
+      await get().syncSteamWorkshopSource();
       return;
     }
 
@@ -468,6 +552,162 @@ export const useModStore = create<ModStoreState>((set, get) => ({
       await Promise.all(targets.map((t) => get().refreshSource(t.config.id)));
     } finally {
       set({ syncingAll: false });
+    }
+  },
+
+  syncSteamWorkshopSource: async (opts) => {
+    if (!isSteamWorkshopRuntimeAvailable()) return;
+    const state = get();
+    const sort = opts?.sort ?? state.steamSort;
+    const page = opts?.page ?? (opts?.append ? state.steamPage + 1 : 1);
+    const search = opts?.search !== undefined ? opts.search : state.steamSearch;
+    const customWorkshopDir =
+      opts?.customWorkshopDir !== undefined
+        ? opts.customWorkshopDir
+        : getSavedCustomSteamWorkshopDir();
+
+    set((s) => ({
+      steamSort: sort,
+      steamSearch: search,
+      sources: s.sources.map((st) =>
+        st.config.id === STEAM_WORKSHOP_SOURCE_ID
+          ? { ...st, status: 'loading', error: undefined }
+          : st
+      ),
+    }));
+
+    try {
+      const synced = await syncSteamWorkshop({
+        sort,
+        page,
+        search,
+        includeBrowse: true,
+        customWorkshopDir,
+      });
+      if (!synced) return;
+      const { response, entries } = synced;
+
+      set((s) => {
+        const existingSource = s.sources.find((st) => st.config.id === STEAM_WORKSHOP_SOURCE_ID);
+        let mergedEntries = entries;
+        if (opts?.append && existingSource) {
+          const byFileId = new Map<string, ModCatalogEntry>();
+          for (const prev of existingSource.mods) {
+            const key = prev.steamWorkshop?.publishedFileId ?? prev.id;
+            byFileId.set(key, prev);
+          }
+          for (const nextEntry of entries) {
+            const key = nextEntry.steamWorkshop?.publishedFileId ?? nextEntry.id;
+            byFileId.set(key, nextEntry);
+          }
+          mergedEntries = Array.from(byFileId.values());
+        }
+
+        const hasError = !response.onlineAvailable && mergedEntries.length === 0 && Boolean(response.onlineError);
+        return {
+          steamStatus: response.status,
+          steamPage: response.page,
+          steamHasMore: response.hasMore,
+          steamOnlineAvailable: response.onlineAvailable,
+          sources: s.sources.map((st) =>
+            st.config.id === STEAM_WORKSHOP_SOURCE_ID
+              ? {
+                  ...st,
+                  config: {
+                    ...st.config,
+                    localPath: response.status.customWorkshopDir ?? response.status.workshopDirs[0],
+                    description: response.status.message,
+                  },
+                  status: hasError ? 'error' : 'ready',
+                  error: response.onlineError,
+                  lastSyncedAt: new Date().toISOString(),
+                  mods: mergedEntries,
+                }
+              : st
+          ),
+        };
+      });
+    } catch (err) {
+      const msg = (err as Error).message || '同步 Steam 创意工坊失败';
+      set((s) => ({
+        sources: s.sources.map((st) =>
+          st.config.id === STEAM_WORKSHOP_SOURCE_ID
+            ? { ...st, status: 'error', error: msg }
+            : st
+        ),
+      }));
+    }
+  },
+
+  reconnectSteamWorkshop: async () => {
+    if (!isSteamWorkshopRuntimeAvailable()) return null;
+    const status = await reconnectSteamPlatform();
+    if (status) {
+      set({ steamStatus: status });
+      await get().syncSteamWorkshopSource({ page: 1, append: false });
+    }
+    return status;
+  },
+
+  setSteamSort: async (sort) => {
+    await get().syncSteamWorkshopSource({ sort, page: 1, append: false });
+  },
+
+  setSteamSearch: async (search) => {
+    await get().syncSteamWorkshopSource({ search, page: 1, append: false });
+  },
+
+  setSteamCustomWorkshopDir: async (dir) => {
+    saveCustomSteamWorkshopDir(dir);
+    await get().syncSteamWorkshopSource({
+      customWorkshopDir: dir?.trim() || undefined,
+      page: 1,
+      append: false,
+    });
+  },
+
+  loadMoreSteamWorkshop: async () => {
+    const st = get();
+    if (!st.steamHasMore) return;
+    await st.syncSteamWorkshopSource({ page: st.steamPage + 1, append: true });
+  },
+
+  subscribeSteamItem: async (publishedFileId) => {
+    set({ steamBusyItemId: publishedFileId });
+    try {
+      const res = await subscribeSteamWorkshopItem(publishedFileId);
+      if (res.ok) {
+        await get().syncSteamWorkshopSource({ page: 1, append: false });
+      }
+      return res;
+    } finally {
+      set({ steamBusyItemId: null });
+    }
+  },
+
+  unsubscribeSteamItem: async (publishedFileId) => {
+    set({ steamBusyItemId: publishedFileId });
+    try {
+      const res = await unsubscribeSteamWorkshopItem(publishedFileId);
+      if (res.ok) {
+        await get().syncSteamWorkshopSource({ page: 1, append: false });
+      }
+      return res;
+    } finally {
+      set({ steamBusyItemId: null });
+    }
+  },
+
+  downloadSteamItem: async (publishedFileId) => {
+    set({ steamBusyItemId: publishedFileId });
+    try {
+      const res = await downloadSteamWorkshopItem(publishedFileId);
+      if (res.ok) {
+        await get().syncSteamWorkshopSource({ page: 1, append: false });
+      }
+      return res;
+    } finally {
+      set({ steamBusyItemId: null });
     }
   },
 
@@ -744,7 +984,8 @@ export const useModStore = create<ModStoreState>((set, get) => ({
       if (
         !target ||
         target.config.kind === 'builtin' ||
-        target.config.kind === 'local'
+        target.config.kind === 'local' ||
+        target.config.kind === 'steam-workshop'
       ) {
         return s;
       }
@@ -932,6 +1173,22 @@ export const useModStore = create<ModStoreState>((set, get) => ({
 
   resolveModPackage: async (item) => {
     const cacheKey = `${item.sourceId}::${item.entry.id}`;
+    if (item.sourceKind === 'steam-workshop') {
+      if (item.entry.projectPath && isPlayableWorkshopEntry(item.entry)) {
+        const loaded = await readModPackageFromLocalEntry(item.entry);
+        const rw = rewriteModAssetUrls(loaded.mod, item.entry.assetBaseUrl);
+        resolvedPkgCache.set(cacheKey, rw);
+        return rw;
+      }
+      if (item.entry.steamWorkshop?.compatibility === 'legacy-jyx2') {
+        throw new Error(
+          `【${item.entry.name}】为初代 Unity 版工坊模组，暂不支持在《群侠传，启动！ 2.0》中直接运行`
+        );
+      }
+      throw new Error(
+        `【${item.entry.name}】尚未在本地完成下载安装，请先在 Steam 订阅并等待下载完成`
+      );
+    }
     if (
       (item.sourceKind === 'local' || item.sourceKind === 'local-dir') &&
       (item.entry.projectPath || item.entry.fsHandleKey)

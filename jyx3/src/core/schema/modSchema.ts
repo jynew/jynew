@@ -570,7 +570,7 @@ export const ModMetaSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   version: z.string().default('1.0.0'),
-  author: z.string().default('JYX3 Creator'),
+  author: z.string().default('群侠传创作者'),
   description: z.string().default(''),
   tags: z.array(z.string()).default(['wuxia', 'rpg']),
 });

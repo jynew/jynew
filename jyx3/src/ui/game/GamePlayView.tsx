@@ -958,7 +958,7 @@ export const GamePlayView: React.FC = () => {
             {returnToEditorAfterTest && (
               <button onClick={returnToEditor}>
                 <Hammer size={16} />
-                返回编辑器
+                返回 侠启Studio
               </button>
             )}
           </aside>

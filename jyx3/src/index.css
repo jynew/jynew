@@ -1,4 +1,9 @@
 @import "tailwindcss";
+@source not "../release";
+@source not "../dist";
+@source not "../src-tauri";
+@source not "../public";
+@source not "../local-mods";
 
 @theme {
   --font-sans: 'Microsoft YaHei', '微软雅黑', 'SimHei', '黑体', 'PingFang SC', 'Heiti SC', 'Noto Sans SC', sans-serif;

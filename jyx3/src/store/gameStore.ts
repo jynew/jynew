@@ -1288,7 +1288,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const builtinOrigin: ActiveModOrigin = {
       sourceKind: 'builtin',
       sourceId: 'jyx3-builtin',
-      sourceName: 'JYX3 官方内置数据源',
+      sourceName: '官方内置数据源',
       writable: false,
     };
     const cached = loadedBuiltinCache.get(modId);

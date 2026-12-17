@@ -41,6 +41,7 @@ interface EditorMenuBarProps {
   onOpenProjectTablesModal: (tab: 'export' | 'import') => void;
   onTriggerImportJson: () => void;
   onExportJson: () => void;
+  onPublishSteamWorkshop?: () => void;
   onPlayInEditor: () => void;
   onRequestExit: () => void;
   onResetCurrentLayout: () => void;
@@ -81,6 +82,7 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
   onOpenProjectTablesModal,
   onTriggerImportJson,
   onExportJson,
+  onPublishSteamWorkshop,
   onPlayInEditor,
   onRequestExit,
   onResetCurrentLayout,
@@ -243,6 +245,15 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
         { type: 'separator' },
         { label: '导入 .jyx3mod.json...', onClick: onTriggerImportJson },
         { label: '导出 .jyx3mod.json', onClick: onExportJson },
+        ...(onPublishSteamWorkshop
+          ? ([
+              { type: 'separator' as const },
+              {
+                label: '发布 / 更新到 Steam 创意工坊...',
+                onClick: onPublishSteamWorkshop,
+              },
+            ] as MenuItemSpec[])
+          : []),
         { type: 'separator' },
         { type: 'header', label: '项目配置表 (CSV / JSON)' },
         {
@@ -529,7 +540,7 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
           },
         },
         { type: 'separator' },
-        { label: '编辑器信息（关于 JYX3 / jynew开源）', onClick: () => setAboutOpen(true) },
+        { label: '关于 侠启Studio（版权与开源致谢）', onClick: () => setAboutOpen(true) },
       ],
     },
   ];
@@ -542,8 +553,8 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
       >
         {/* Left: Brand Badge + Desktop Menu Items */}
         <div className="flex items-center gap-0.5">
-          <span className="mr-1.5 flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-wider text-amber-300">
-            JYX3
+          <span className="mr-1.5 flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-amber-300">
+            侠启Studio
           </span>
           {menus.map((menu) => {
             const isOpen = openMenuId === menu.id;
@@ -652,7 +663,7 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
             type="button"
             data-testid="editor-exit-btn"
             onClick={onRequestExit}
-            title="退出编辑器并返回 MOD 商城"
+            title="退出 侠启Studio 并返回首页"
             className="flex shrink-0 items-center gap-1 rounded px-2 py-0.5 text-[11px] text-stone-400 transition hover:bg-rose-950/60 hover:text-rose-200"
           >
             <LogOut className="h-3 w-3" />
@@ -674,7 +685,7 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
             <div className="mb-3 flex items-center justify-between border-b border-stone-800 pb-2.5">
               <span className="flex items-center gap-2 text-sm font-bold text-amber-200">
                 <Keyboard className="h-4 w-4 text-amber-400" />
-                JYX3 场景编辑器 · Unity 快捷键与操作指南
+                侠启Studio · 场景快捷键与操作指南
               </span>
               <button
                 type="button"

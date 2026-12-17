@@ -1,17 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Database,
+  Download,
+  ExternalLink,
   FileUp,
+  FolderOpen,
   FolderPlus,
+  Globe,
+  HardDrive,
   Layers,
   Loader2,
   Play,
   Plus,
+  RefreshCw,
   Search,
   Settings,
   SlidersHorizontal,
   BookOpen,
-  ChevronRight,
   Star,
   Trash2,
   Volume2,
@@ -24,6 +29,7 @@ import { validateMod } from '../../core/mod/validateMod';
 import type { ModPackage } from '../../core/schema/modSchema';
 import {
   canEditStoreMod,
+  getModSourceOriginBadge,
   type ModCategory,
   type ResolvedStoreModItem,
 } from '../../core/store/modSourceSchema';
@@ -33,7 +39,23 @@ import {
   filterAndSortStoreMods,
   type ModStoreFilterState,
 } from '../../core/store/modStoreFilter';
-import { deleteLocalProject, readModPackageFromLocalEntry } from '../../platform/localWorkspace';
+import {
+  formatSteamCount,
+  getSteamProtocolWorkshopItemUrl,
+  getSteamProtocolWorkshopUrl,
+  getWorkshopDownloadPercent,
+  getWorkshopItemStatusBadge,
+  isPlayableWorkshopEntry,
+  JYX3_STEAM_WORKSHOP_URL,
+  STEAM_WORKSHOP_SORT_OPTIONS,
+  STEAM_WORKSHOP_SOURCE_ID,
+} from '../../core/store/steamWorkshop';
+import {
+  deleteLocalProject,
+  readModPackageFromLocalEntry,
+  setActiveModAssetContext,
+} from '../../platform/localWorkspace';
+import { openSteamExternalUrl } from '../../platform/steamWorkshop';
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { collectEnabledStoreMods, useModStore } from '../../store/modStore';
@@ -41,7 +63,8 @@ import { LocalProjectModal, type CloneSourcePayload } from './LocalProjectModal'
 import { ModDetailModal } from './ModDetailModal';
 import { SourceManagerModal } from './SourceManagerModal';
 import { DeleteLocalConfirmModal } from '../common/DeleteLocalConfirmModal';
-import { GitHubLink, sampleId } from '../game/Ink';
+import { GitHubLink, SteamIcon, SteamLink, sampleId } from '../game/Ink';
+import { isTauriRuntime } from '../../platform/storage';
 import { KeyHint, Back } from '../game/controls/Controls';
 import { useCommands } from '../game/controls/navigation';
 import { GameSettings } from '../game/GameSettings';
@@ -89,7 +112,7 @@ const ModBannerVisual: React.FC<{ item: ResolvedStoreModItem }> = ({ item }) => 
           src={resolveImageAssetUrl(entry.logoUrl)}
           alt={entry.name}
           onError={() => setImgFailed(true)}
-          className="relative z-10 max-h-24 w-4/5 object-contain drop-shadow-[0_6px_18px_rgba(0,0,0,0.95)]"
+          className="relative z-10 max-h-[62%] w-4/5 object-contain drop-shadow-[0_6px_18px_rgba(0,0,0,0.95)]"
         />
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/25" />
       </div>
@@ -103,16 +126,16 @@ const ModBannerVisual: React.FC<{ item: ResolvedStoreModItem }> = ({ item }) => 
           src={resolveImageAssetUrl(entry.coverUrl)}
           alt={entry.name}
           onError={() => setImgFailed(true)}
-          className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+          className="library-card-cover-img h-full w-full object-cover"
         />
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#12141b] via-black/15 to-transparent" />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#12141b]/80 via-black/10 to-transparent" />
       </div>
     );
   }
 
   return (
-    <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-gradient-to-br from-[#1b1510] via-[#101218] to-[#0a0b0e] p-4 text-center">
-      <div className="jyx2-font-lishu text-2xl tracking-[0.2em] text-amber-300/90">{entry.name}</div>
+    <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-gradient-to-br from-[#1b1510] via-[#101218] to-[#0a0b0e] p-3 text-center">
+      <div className="jyx2-font-lishu text-lg tracking-[0.16em] text-amber-300/90 line-clamp-2">{entry.name}</div>
     </div>
   );
 };
@@ -135,6 +158,10 @@ export const ModStoreHub: React.FC = () => {
     sources,
     prefs,
     launchingKey,
+    steamStatus,
+    steamSort,
+    steamHasMore,
+    steamBusyItemId,
     toggleFavorite,
     recordPlayed,
     resolveModPackage,
@@ -142,9 +169,17 @@ export const ModStoreHub: React.FC = () => {
     refreshSource,
     removeSource,
     setLaunchingKey,
+    syncSteamWorkshopSource,
+    reconnectSteamWorkshop,
+    setSteamSort,
+    setSteamSearch,
+    loadMoreSteamWorkshop,
+    subscribeSteamItem,
   } = useModStore();
 
   const [filter, setFilter] = useState<ModStoreFilterState>(DEFAULT_MOD_STORE_FILTER);
+  const [scopeTab, setScopeTab] = useState<'all' | 'local' | 'workshop'>('all');
+  const [workshopSubscribedOnly, setWorkshopSubscribedOnly] = useState(false);
   const [sourceModalMode, setSourceModalMode] = useState<'closed' | 'list' | 'add'>('closed');
   const [projectModalState, setProjectModalState] = useState<{
     open: boolean;
@@ -169,15 +204,44 @@ export const ModStoreHub: React.FC = () => {
     [sources, prefs, saveCountsByModId]
   );
 
+  const steamWorkshopSource = useMemo(
+    () => sources.find((s) => s.config.id === STEAM_WORKSHOP_SOURCE_ID),
+    [sources]
+  );
+  const workshopItems = useMemo(
+    () => allItems.filter((it) => it.sourceKind === 'steam-workshop'),
+    [allItems]
+  );
+  const nonWorkshopItems = useMemo(
+    () => allItems.filter((it) => it.sourceKind !== 'steam-workshop'),
+    [allItems]
+  );
+
+  const scopedItems = useMemo(() => {
+    if (scopeTab === 'workshop') {
+      return workshopSubscribedOnly
+        ? workshopItems.filter((it) => Boolean(it.entry.steamWorkshop?.subscribed || it.entry.steamWorkshop?.installed))
+        : workshopItems;
+    }
+    if (scopeTab === 'local') {
+      return nonWorkshopItems;
+    }
+    return allItems;
+  }, [scopeTab, workshopSubscribedOnly, workshopItems, nonWorkshopItems, allItems]);
+
   const facets = useMemo(() => collectStoreFacets(allItems), [allItems]);
-  const visibleItems = useMemo(() => filterAndSortStoreMods(allItems, filter), [allItems, filter]);
+  const visibleItems = useMemo(
+    () => filterAndSortStoreMods(scopedItems, filter),
+    [scopedItems, filter]
+  );
 
   const isFiltered =
     Boolean(filter.query.trim()) ||
     filter.category !== 'all' ||
     filter.sourceIds.length > 0 ||
     filter.favoritesOnly ||
-    filter.withSavesOnly;
+    filter.withSavesOnly ||
+    (scopeTab === 'workshop' && workshopSubscribedOnly);
 
   const activeSourceCount = sources.filter((s) => s.config.enabled).length;
   const hasSourceError = sources.some(
@@ -245,6 +309,7 @@ export const ModStoreHub: React.FC = () => {
                   clonedFrom: item.entry.clonedFrom,
                 }
               : undefined;
+        setActiveModAssetContext(localBinding ?? null, pkg.meta.id);
         launchModFromStore(pkg, 'title', {
           sourceKind: item.sourceKind,
           sourceId: item.sourceId,
@@ -399,18 +464,40 @@ export const ModStoreHub: React.FC = () => {
     }));
   };
 
-  const resetFilters = () => setFilter(DEFAULT_MOD_STORE_FILTER);
+  const resetFilters = () => {
+    setFilter(DEFAULT_MOD_STORE_FILTER);
+    setWorkshopSubscribedOnly(false);
+  };
+
+  const handleWorkshopSubscribeQuick = async (item: ResolvedStoreModItem) => {
+    const ws = item.entry.steamWorkshop;
+    if (!ws) return;
+    const res = await subscribeSteamItem(ws.publishedFileId);
+    if (res.ok) {
+      pushToast(res.message || '已向 Steam 发起订阅与下载', 'success');
+    } else if (res.openUrl) {
+      pushToast(res.message || '正在打开 Steam 创意工坊页面', 'info');
+      void openSteamExternalUrl(res.openUrl, false);
+    } else {
+      pushToast(res.message || '订阅失败', 'warn');
+    }
+  };
+
+  const handleOpenWorkshopHome = () => {
+    void openSteamExternalUrl(
+      steamStatus?.sdkConnected ? JYX3_STEAM_WORKSHOP_URL : getSteamProtocolWorkshopUrl(),
+      Boolean(steamStatus?.sdkConnected)
+    );
+  };
 
   const [open, setOpen] = useState<'filters' | 'studio' | 'settings' | null>(null);
   const [currentKey, setCurrentKey] = useState('');
   const current = visibleItems.find((i) => i.key === currentKey) ?? visibleItems[0];
-  const entry = current?.entry;
-  const selectedRef = useRef<HTMLButtonElement>(null);
+  const workshopLoading = steamWorkshopSource?.status === 'loading';
+  const cardActionRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const launchRef = useRef<HTMLButtonElement>(null);
-  const githubRef = useRef<HTMLAnchorElement>(null);
-  useEffect(() => {
-    selectedRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [current?.key]);
+  const isDesktopRuntime = isTauriRuntime();
+
   useCommands('store', (cmd, _device, key) => {
     if (key === '/') {
       searchInputRef.current?.focus();
@@ -422,36 +509,54 @@ export const ModStoreHub: React.FC = () => {
       requestAnimationFrame(() => launchRef.current?.focus({ preventScroll: true }));
       return true;
     }
-    const launchFocused =
-      launchRef.current &&
-      (document.activeElement === launchRef.current || document.activeElement === document.body);
-    // Up/down cycles works. Bridge the right edge of the launch button to the header.
-    if (launchFocused && cmd === 'right') {
-      githubRef.current?.focus({ preventScroll: true });
-      return true;
-    }
-    if (
-      current &&
-      (cmd === 'prev' || cmd === 'next' || (launchFocused && (cmd === 'up' || cmd === 'down')))
-    ) {
-      const d = cmd === 'prev' || cmd === 'up' ? -1 : 1;
-      setCurrentKey(
-        visibleItems[(visibleItems.indexOf(current) + visibleItems.length + d) % visibleItems.length].key
-      );
-      if (!launchFocused) launchRef.current?.focus({ preventScroll: true });
+    if (current && (cmd === 'prev' || cmd === 'next')) {
+      const d = cmd === 'prev' ? -1 : 1;
+      const nextItem =
+        visibleItems[(visibleItems.indexOf(current) + visibleItems.length + d) % visibleItems.length];
+      setCurrentKey(nextItem.key);
+      requestAnimationFrame(() => {
+        const targetBtn = cardActionRefs.current.get(nextItem.key);
+        targetBtn?.focus({ preventScroll: true });
+        targetBtn?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      });
       return true;
     }
     return false;
   });
 
+  const activeCategoryLabel =
+    filter.category !== 'all' ? SHORT_CATEGORY_LABELS[filter.category] : null;
+
   return (
     <div data-game-scope="store" className="ink-paper library">
       <header className="ink-head">
         <span className="ink-seal">开源</span>
-        <h1>群侠传！启动</h1>
+        <h1>群侠传，启动！ 2.0</h1>
         <span>武侠社区</span>
         <div className="ink-tools">
-          <GitHubLink ref={githubRef} />
+          <GitHubLink />
+          {!isDesktopRuntime ? (
+            <SteamLink />
+          ) : (
+            <button
+              type="button"
+              data-testid="header-steam-workshop-btn"
+              className="ink-back library-steam-header-btn"
+              aria-pressed={scopeTab === 'workshop'}
+              title={
+                steamStatus?.message ||
+                'Steam 创意工坊数据源（点击切换至创意工坊视图）'
+              }
+              onClick={() => setScopeTab((prev) => (prev === 'workshop' ? 'all' : 'workshop'))}
+            >
+              <SteamIcon />
+              创意工坊
+              <span
+                className={`library-steam-dot ${steamStatus?.sdkConnected ? 'online' : ''}`}
+                aria-hidden="true"
+              />
+            </button>
+          )}
           <button data-command="view" className="ink-back" onClick={() => setOpen('studio')}>
             <Wrench />
             制作工具{hasSourceError && <i title="数据源异常或需要授权" />}
@@ -475,153 +580,436 @@ export const ModStoreHub: React.FC = () => {
           </button>
         </div>
       </header>
-      <main>
-        <aside>
-          <div className="ink-row">
-            <h3>
-              作品{' '}
-              <small>
-                {visibleItems.length} / {allItems.length}
-              </small>
-            </h3>
-            <button
-              className="ink-back"
-              data-command="info"
-              data-key="f"
-              aria-pressed={isFiltered}
-              onClick={() => setOpen('filters')}
-            >
-              <SlidersHorizontal />
-              筛选
-              <KeyHint keyName="F" action="info" />
-            </button>
-          </div>
-          <label className="library-search">
-            <Search />
-            <input
-              ref={searchInputRef}
-              value={filter.query}
-              placeholder="搜索 MOD"
-              aria-label="搜索 MOD"
-              onChange={(e) => setFilter((f) => ({ ...f, query: e.target.value }))}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing) launchRef.current?.focus();
-              }}
-            />
-            {filter.query ? (
-              <button aria-label="清空搜索" onClick={() => setFilter((f) => ({ ...f, query: '' }))}>
-                <X />
-              </button>
-            ) : (
-              <KeyHint keyName="/" />
+      <main className="library-main">
+        <div className="library-toolbar">
+          <div className="library-toolbar-left">
+            {isDesktopRuntime && steamWorkshopSource?.config.enabled && (
+              <div className="library-scope-tabs" role="tablist" aria-label="作品范围">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={scopeTab === 'all'}
+                  onClick={() => setScopeTab('all')}
+                >
+                  全部 <small>{allItems.length}</small>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={scopeTab === 'local'}
+                  onClick={() => setScopeTab('local')}
+                >
+                  内置/本地 <small>{nonWorkshopItems.length}</small>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="scope-tab-workshop"
+                  aria-selected={scopeTab === 'workshop'}
+                  onClick={() => setScopeTab('workshop')}
+                >
+                  <SteamIcon />
+                  创意工坊 <small>{workshopItems.length}</small>
+                </button>
+              </div>
             )}
-          </label>
-          <nav className="ink-scroll" aria-label="选择作品" data-scroll="">
-            {visibleItems.map((it) => (
+            <div className="library-quick-filters">
               <button
-                key={it.key}
-                ref={it === current ? selectedRef : undefined}
-                title={it.entry.name}
-                aria-pressed={current === it}
-                onClick={() => setCurrentKey(it.key)}
-                onFocus={() => {
-                  if (document.documentElement.dataset.nav === 'keys') setCurrentKey(it.key);
-                }}
-              >
-                <span>
-                  <ModBannerVisual item={it} />
-                </span>
-                <div>
-                  <b>{it.entry.name}</b>
-                  <small>
-                    {it.entry.author} · {it.sourceName}
-                  </small>
-                </div>
-                {it.isFavorite ? <Star className="favorite" /> : <ChevronRight />}
-              </button>
-            ))}
-          </nav>
-          <div className="library-status">
-            <button
-              aria-pressed={filter.favoritesOnly}
-              onClick={() => setFilter((f) => ({ ...f, favoritesOnly: !f.favoritesOnly }))}
-            >
-              <Star />
-              收藏
-            </button>
-            <button
-              aria-pressed={filter.withSavesOnly}
-              onClick={() => setFilter((f) => ({ ...f, withSavesOnly: !f.withSavesOnly }))}
-            >
-              <BookOpen />
-              有存档
-            </button>
-            {isFiltered && <button onClick={resetFilters}>重置</button>}
-          </div>
-        </aside>
-        {entry && current ? (
-          <section className="library-spread">
-            <div className="library-cover" key={current.key}>
-              <button aria-label={'查看 ' + entry.name + ' 详情'} onClick={() => setDetailItem(current)}>
-                {entry.id === sampleId && current.sourceKind === 'builtin' ? (
-                  <>
-                    <div className="title-company" />
-                    <div className="title-calligraphy" />
-                  </>
-                ) : (
-                  <ModBannerVisual item={current} />
-                )}
-              </button>
-              <button
-                className="library-star"
-                aria-label={current.isFavorite ? '取消收藏' : '加入收藏'}
-                aria-pressed={current.isFavorite}
-                onClick={() => toggleFavorite(entry.id)}
+                type="button"
+                className="library-chip"
+                aria-pressed={filter.favoritesOnly}
+                onClick={() => setFilter((f) => ({ ...f, favoritesOnly: !f.favoritesOnly }))}
               >
                 <Star />
+                收藏
+              </button>
+              <button
+                type="button"
+                className="library-chip"
+                aria-pressed={filter.withSavesOnly}
+                onClick={() => setFilter((f) => ({ ...f, withSavesOnly: !f.withSavesOnly }))}
+              >
+                <BookOpen />
+                有存档
+              </button>
+              <button
+                type="button"
+                className="library-chip"
+                data-command="info"
+                data-key="f"
+                aria-pressed={isFiltered}
+                onClick={() => setOpen('filters')}
+              >
+                <SlidersHorizontal />
+                {activeCategoryLabel ? `筛选 · ${activeCategoryLabel}` : '筛选'}
+                <KeyHint keyName="F" action="info" />
+              </button>
+              {isFiltered && (
+                <button type="button" className="library-chip library-chip-reset" onClick={resetFilters}>
+                  重置
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="library-toolbar-right">
+            <span className="library-count" aria-live="polite">
+              {visibleItems.length} / {allItems.length} 部作品
+            </span>
+            <label className="library-search">
+              <Search />
+              <input
+                ref={searchInputRef}
+                value={filter.query}
+                placeholder={scopeTab === 'workshop' ? '搜索 Steam 创意工坊' : '搜索 MOD'}
+                aria-label="搜索 MOD"
+                onChange={(e) => setFilter((f) => ({ ...f, query: e.target.value }))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    if (isDesktopRuntime && scopeTab === 'workshop') {
+                      void setSteamSearch(filter.query);
+                    }
+                    launchRef.current?.focus();
+                  }
+                }}
+              />
+              {filter.query ? (
+                <button
+                  type="button"
+                  aria-label="清空搜索"
+                  onClick={() => {
+                    setFilter((f) => ({ ...f, query: '' }));
+                    if (isDesktopRuntime && scopeTab === 'workshop') {
+                      void setSteamSearch('');
+                    }
+                  }}
+                >
+                  <X />
+                </button>
+              ) : (
+                <KeyHint keyName="/" />
+              )}
+            </label>
+          </div>
+        </div>
+
+        {isDesktopRuntime && scopeTab === 'workshop' && (
+          <div className="library-steam-bar" data-testid="steam-workshop-bar">
+            <div className="library-steam-bar-left">
+              <span className="library-steam-state" title={steamStatus?.message}>
+                <span
+                  className={`library-steam-dot ${steamStatus?.sdkConnected ? 'online' : ''}`}
+                  aria-hidden="true"
+                />
+                {steamStatus?.sdkConnected
+                  ? `Steam 已直连 · 订阅 ${steamStatus.subscribedCount}`
+                  : '未连接 Steam 客户端'}
+              </span>
+              <div className="library-steam-bar-actions">
+                {!steamStatus?.sdkConnected && (
+                  <button
+                    type="button"
+                    disabled={workshopLoading}
+                    onClick={async () => {
+                      const st = await reconnectSteamWorkshop();
+                      pushToast(
+                        st?.sdkConnected
+                          ? '已直连 Steam 客户端'
+                          : '未检测到运行中的 Steam，已刷新工坊目录',
+                        st?.sdkConnected ? 'success' : 'info'
+                      );
+                    }}
+                  >
+                    重连
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={workshopLoading}
+                  title="同步 Steam 创意工坊"
+                  onClick={() => void syncSteamWorkshopSource({ page: 1, append: false })}
+                >
+                  <RefreshCw className={workshopLoading ? 'animate-spin' : ''} />
+                  同步
+                </button>
+                <button
+                  type="button"
+                  title="在 Steam 中打开创意工坊主页"
+                  onClick={handleOpenWorkshopHome}
+                >
+                  <ExternalLink />
+                  工坊
+                </button>
+              </div>
+            </div>
+            <div className="library-steam-chips">
+              {STEAM_WORKSHOP_SORT_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={steamSort === opt.id}
+                  disabled={workshopLoading}
+                  onClick={() => void setSteamSort(opt.id)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                aria-pressed={workshopSubscribedOnly}
+                onClick={() => setWorkshopSubscribedOnly((v) => !v)}
+              >
+                仅已订阅
               </button>
             </div>
-            <div className="library-caption">
-              <div className="library-meta">
-                <h2>{entry.name}</h2>
-                <small>
-                  {SHORT_CATEGORY_LABELS[entry.category]} · {entry.author} · {current.sourceName}
-                  {current.saveCount > 0 ? ' · ' + current.saveCount + ' 存档' : ''}
-                </small>
-                <p>{entry.subtitle || entry.description}</p>
-              </div>
-              <div className="ink-actions">
-                <button
-                  data-command="alt"
-                  data-key="i"
-                  className="ink-back"
-                  onClick={() => setDetailItem(current)}
+          </div>
+        )}
+
+        {visibleItems.length > 0 ? (
+          <section
+            className="library-grid ink-scroll"
+            data-scroll=""
+            data-testid="mod-grid"
+            aria-label="作品列表"
+          >
+            {visibleItems.map((it, idx) => {
+              const itemEntry = it.entry;
+              const ws = itemEntry.steamWorkshop;
+              const playable = isPlayableWorkshopEntry(itemEntry);
+              const wsBadge = ws ? getWorkshopItemStatusBadge(ws) : null;
+              const wsPct = getWorkshopDownloadPercent(ws);
+              const wsBusy = Boolean(ws && steamBusyItemId === ws.publishedFileId);
+              const isCurrent = current === it;
+              const isSampleCover = itemEntry.id === sampleId && it.sourceKind === 'builtin';
+              const isLaunchingThis = launchingKey === it.key;
+              const originBadge = getModSourceOriginBadge(it.sourceKind);
+
+              const bindPrimaryRef = (el: HTMLButtonElement | null) => {
+                if (el) cardActionRefs.current.set(it.key, el);
+                else cardActionRefs.current.delete(it.key);
+                if (idx === 0) launchRef.current = el;
+              };
+
+              return (
+                <article
+                  key={it.key}
+                  className="library-card"
+                  data-origin={originBadge.tone}
+                  data-selected={isCurrent ? 'true' : undefined}
+                  onClick={() => setCurrentKey(it.key)}
                 >
-                  详情
-                  <KeyHint keyName="I" action="alt" />
-                </button>
+                  <div
+                    className={
+                      isSampleCover ? 'library-card-cover library-cover' : 'library-card-cover'
+                    }
+                  >
+                    <button
+                      type="button"
+                      className="library-card-cover-btn"
+                      aria-label={'查看 ' + itemEntry.name + ' 详情'}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setCurrentKey(it.key);
+                        setDetailItem(it);
+                      }}
+                      onFocus={() => setCurrentKey(it.key)}
+                    >
+                      {isSampleCover ? (
+                        <>
+                          <div className="title-company" />
+                          <div className="title-calligraphy" />
+                        </>
+                      ) : (
+                        <ModBannerVisual item={it} />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      className="library-star"
+                      aria-label={it.isFavorite ? '取消收藏' : '加入收藏'}
+                      aria-pressed={it.isFavorite}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setCurrentKey(it.key);
+                        toggleFavorite(itemEntry.id);
+                      }}
+                    >
+                      <Star />
+                    </button>
+                    {wsBadge && (
+                      <span className={`library-cover-badge tone-${wsBadge.tone}`}>
+                        <SteamIcon />
+                        {wsBadge.label}
+                      </span>
+                    )}
+                    <span
+                      className={`library-origin-badge origin-${originBadge.tone}`}
+                      data-testid="mod-origin-badge"
+                      title={`数据来源：${originBadge.label}（${it.sourceName}）`}
+                    >
+                      {it.sourceKind === 'steam-workshop' ? (
+                        <SteamIcon />
+                      ) : it.sourceKind === 'remote' ? (
+                        <Globe aria-hidden="true" />
+                      ) : it.sourceKind === 'builtin' ? (
+                        <Layers aria-hidden="true" />
+                      ) : it.sourceKind === 'local-dir' ? (
+                        <FolderOpen aria-hidden="true" />
+                      ) : (
+                        <HardDrive aria-hidden="true" />
+                      )}
+                      <b>{originBadge.originLabel}</b>
+                      <i aria-hidden="true">·</i>
+                      <span>{originBadge.detailLabel}</span>
+                    </span>
+                    {it.saveCount > 0 && (
+                      <span className="library-save-pill">
+                        <BookOpen aria-hidden="true" />
+                        {it.saveCount} 存档
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="library-card-body">
+                    <div className="library-card-head">
+                      <h3 title={itemEntry.name}>{itemEntry.name}</h3>
+                      <span className="library-card-cat">
+                        {SHORT_CATEGORY_LABELS[itemEntry.category]}
+                      </span>
+                    </div>
+                    <small
+                      className="library-card-meta"
+                      title={`${itemEntry.author} · ${it.sourceName}`}
+                    >
+                      {ws?.subscriptions ? `${formatSteamCount(ws.subscriptions)} 订阅 · ` : ''}
+                      {itemEntry.author} · {it.sourceName}
+                    </small>
+                    <p className="library-card-desc">
+                      {itemEntry.subtitle || itemEntry.description}
+                    </p>
+                  </div>
+
+                  <div className="library-card-actions">
+                    <button
+                      type="button"
+                      data-command={isCurrent ? 'alt' : undefined}
+                      data-key={isCurrent ? 'i' : undefined}
+                      className="ink-back library-card-detail-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setCurrentKey(it.key);
+                        setDetailItem(it);
+                      }}
+                      onFocus={() => setCurrentKey(it.key)}
+                    >
+                      详情
+                    </button>
+                    {playable ? (
+                      <button
+                        ref={bindPrimaryRef}
+                        type="button"
+                        data-default={idx === 0 ? '' : undefined}
+                        className="ink-primary"
+                        disabled={!!launchingKey}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setCurrentKey(it.key);
+                          void handleLaunch(it, 'title');
+                        }}
+                        onFocus={() => setCurrentKey(it.key)}
+                      >
+                        {isLaunchingThis ? <Loader2 className="animate-spin" /> : <Play />}
+                        进入游戏
+                      </button>
+                    ) : ws && (ws.downloading || ws.downloadPending) ? (
+                      <button
+                        ref={bindPrimaryRef}
+                        type="button"
+                        data-default={idx === 0 ? '' : undefined}
+                        className="ink-primary"
+                        disabled={workshopLoading}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setCurrentKey(it.key);
+                          void syncSteamWorkshopSource({ page: 1, append: false });
+                        }}
+                        onFocus={() => setCurrentKey(it.key)}
+                      >
+                        <Loader2 className="animate-spin" />
+                        {wsPct !== null && wsPct > 0 ? `下载中 ${wsPct}%` : '刷新进度'}
+                      </button>
+                    ) : ws && !ws.installed ? (
+                      <button
+                        ref={bindPrimaryRef}
+                        type="button"
+                        data-default={idx === 0 ? '' : undefined}
+                        className="ink-primary"
+                        disabled={wsBusy}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setCurrentKey(it.key);
+                          void handleWorkshopSubscribeQuick(it);
+                        }}
+                        onFocus={() => setCurrentKey(it.key)}
+                      >
+                        {wsBusy ? <Loader2 className="animate-spin" /> : <Download />}
+                        {steamStatus?.sdkConnected ? '订阅下载' : 'Steam 订阅'}
+                      </button>
+                    ) : ws ? (
+                      <button
+                        ref={bindPrimaryRef}
+                        type="button"
+                        data-default={idx === 0 ? '' : undefined}
+                        className="ink-primary"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setCurrentKey(it.key);
+                          void openSteamExternalUrl(
+                            steamStatus?.sdkConnected
+                              ? ws.workshopUrl
+                              : getSteamProtocolWorkshopItemUrl(ws.publishedFileId),
+                            Boolean(steamStatus?.sdkConnected)
+                          );
+                        }}
+                        onFocus={() => setCurrentKey(it.key)}
+                      >
+                        <ExternalLink />
+                        Steam 查看
+                      </button>
+                    ) : null}
+                  </div>
+                </article>
+              );
+            })}
+
+            {isDesktopRuntime && scopeTab === 'workshop' && steamHasMore && !workshopSubscribedOnly && (
+              <div className="library-grid-more">
                 <button
-                  ref={launchRef}
-                  data-default
-                  className="ink-primary"
-                  disabled={!!launchingKey}
-                  onClick={() => void handleLaunch(current, 'title')}
+                  type="button"
+                  className="ink-btn library-ws-loadmore"
+                  disabled={workshopLoading}
+                  onClick={() => void loadMoreSteamWorkshop()}
                 >
-                  {launchingKey ? <Loader2 className="animate-spin" /> : <Play />}进入游戏
-                  <KeyHint keyName="Enter" action="accept" />
+                  {workshopLoading ? <Loader2 className="animate-spin" /> : <Plus />}
+                  加载更多 Steam 创意工坊作品
                 </button>
               </div>
-            </div>
+            )}
           </section>
         ) : (
           <section className="library-empty">
             <h3>{isFiltered ? '没有符合条件的作品' : '尚未载入作品'}</h3>
             {isFiltered ? (
-              <button className="ink-btn" data-default onClick={resetFilters}>
+              <button type="button" className="ink-btn" data-default onClick={resetFilters}>
                 清除筛选
               </button>
             ) : (
-              <button className="ink-btn" data-default onClick={() => setSourceModalMode('add')}>
+              <button
+                type="button"
+                className="ink-btn"
+                data-default
+                onClick={() => setSourceModalMode('add')}
+              >
                 添加数据源
               </button>
             )}
@@ -771,7 +1159,7 @@ export const ModStoreHub: React.FC = () => {
                 }}
               >
                 <Wrench />
-                编辑器
+                侠启Studio
               </button>
               {current && canEditStoreMod(current) && (
                 <button

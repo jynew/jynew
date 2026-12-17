@@ -43,7 +43,7 @@ function resolveSelectedModsForCommand(command: 'serve' | 'build'): BuiltinModKe
 function jyx3ModCatalogPlugin(appBasePath: string): Plugin {
   let activeCommand: 'serve' | 'build' = 'serve';
   let selectedMods: BuiltinModKey[] = [...DEFAULT_BUILD_MOD_KEYS];
-  let sourceName = process.env.JYX3_SOURCE_NAME?.trim() || 'JYX3 官方内置数据源';
+  let sourceName = process.env.JYX3_SOURCE_NAME?.trim() || '官方内置数据源';
 
   return {
     name: 'jyx3-mod-catalog',
@@ -52,7 +52,7 @@ function jyx3ModCatalogPlugin(appBasePath: string): Plugin {
       selectedMods = resolveSelectedModsForCommand(env.command);
       sourceName =
         process.env.JYX3_SOURCE_NAME?.trim() ||
-        (env.command === 'build' ? 'JYX3 打包内置数据源' : 'JYX3 官方内置数据源');
+        (env.command === 'build' ? '打包内置数据源' : '官方内置数据源');
       return {
         define: {
           __JYX3_BUILD_CONFIG__: JSON.stringify({
@@ -152,6 +152,7 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
+    entries: ['index.html'],
     include: ['sucrase'],
   },
   clearScreen: false,
@@ -159,6 +160,26 @@ export default defineConfig({
     host: process.env.JYX3_DEV_HOST || '127.0.0.1',
     port: 1420,
     strictPort: false,
+    watch: {
+      ignored: [
+        '**/release/**',
+        '**/dist/**',
+        '**/dist-ssr/**',
+        '**/src-tauri/target/**',
+        '**/src-tauri/gen/**',
+        '**/src-tauri/local-shell-dist/**',
+        '**/public/assets/**',
+        '**/public/mods/**',
+        '**/local-mods/**',
+      ],
+      usePolling: false,
+      interval: 1500,
+      binaryInterval: 5000,
+      awaitWriteFinish: {
+        stabilityThreshold: 500,
+        pollInterval: 250,
+      },
+    },
   },
   preview: {
     host: process.env.JYX3_DEV_HOST || '127.0.0.1',

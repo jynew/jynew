@@ -5,6 +5,7 @@ import {
   ClipboardCopy,
   Database,
   Download,
+  ExternalLink,
   FileJson,
   FolderOpen,
   Globe,
@@ -26,12 +27,20 @@ import {
   type ModSourceState,
 } from '../../core/store/modSourceSchema';
 import {
+  getSteamProtocolWorkshopUrl,
+  JYX3_STEAM_WORKSHOP_URL,
+} from '../../core/store/steamWorkshop';
+import {
   deleteLocalProject,
   detectLocalWorkspaceCapabilities,
   pickLocalSourceDirectory,
   type LocalWorkspaceCapabilities,
 } from '../../platform/localWorkspace';
 import { downloadJsonFile } from '../../platform/storage';
+import {
+  getSavedCustomSteamWorkshopDir,
+  openSteamExternalUrl,
+} from '../../platform/steamWorkshop';
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { type SourcePreviewResult, useModStore } from '../../store/modStore';
@@ -50,6 +59,7 @@ const KIND_LABELS: Record<ModSourceKind, string> = {
   'inline-json': 'JSON',
   local: '本地工程',
   'local-dir': '本地目录',
+  'steam-workshop': 'Steam 创意工坊',
 };
 
 export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
@@ -60,8 +70,11 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
   const {
     sources,
     syncingAll,
+    steamStatus,
     refreshSource,
     refreshAllSources,
+    reconnectSteamWorkshop,
+    setSteamCustomWorkshopDir,
     previewRemoteSource,
     previewJsonSource,
     previewLocalDirSource,
@@ -102,6 +115,8 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
   const [jsonName, setJsonName] = useState('');
   const [jsonText, setJsonText] = useState('');
   const [jsonPreview, setJsonPreview] = useState<SourcePreviewResult | null>(null);
+  const [customSteamDir, setCustomSteamDir] = useState(() => getSavedCustomSteamWorkshopDir() ?? '');
+  const [reconnectingSteam, setReconnectingSteam] = useState(false);
 
   useEffect(() => {
     void detectLocalWorkspaceCapabilities().then(setCaps);
@@ -405,6 +420,79 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                           )}
                           {st.error && (
                             <div className="mt-1.5 text-xs text-amber-300">{st.error}</div>
+                          )}
+                          {config.kind === 'steam-workshop' && (
+                            <div className="mt-2 space-y-2 rounded-lg border border-stone-800 bg-stone-950/70 p-2.5 text-[11px]">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span
+                                  className={
+                                    steamStatus?.sdkConnected
+                                      ? 'text-emerald-300'
+                                      : 'text-amber-200/90'
+                                  }
+                                >
+                                  {steamStatus?.message ||
+                                    'PC 本地版专属数据源：自动读取 Steam 创意工坊与本地订阅目录'}
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    disabled={reconnectingSteam}
+                                    onClick={async () => {
+                                      setReconnectingSteam(true);
+                                      try {
+                                        const res = await reconnectSteamWorkshop();
+                                        pushToast(
+                                          res?.sdkConnected
+                                            ? '已直连本地 Steam 客户端并刷新创意工坊'
+                                            : '未检测到 Steam 会话，已刷新在线与本地工坊目录',
+                                          res?.sdkConnected ? 'success' : 'info'
+                                        );
+                                      } finally {
+                                        setReconnectingSteam(false);
+                                      }
+                                    }}
+                                    className="rounded-md border border-stone-700 bg-stone-900 px-2 py-0.5 text-[11px] text-stone-200 hover:border-amber-400 disabled:opacity-50"
+                                  >
+                                    {reconnectingSteam ? '连接中…' : '重连 Steam'}
+                                  </button>
+                                  <button
+                                    onClick={() =>
+                                      void openSteamExternalUrl(
+                                        steamStatus?.sdkConnected
+                                          ? JYX3_STEAM_WORKSHOP_URL
+                                          : getSteamProtocolWorkshopUrl(),
+                                        Boolean(steamStatus?.sdkConnected)
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-md border border-sky-700/60 bg-sky-950/50 px-2 py-0.5 text-[11px] text-sky-200 hover:border-sky-400"
+                                  >
+                                    <ExternalLink className="h-3 w-3" /> 打开工坊
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  value={customSteamDir}
+                                  onChange={(e) => setCustomSteamDir(e.target.value)}
+                                  placeholder="自定义本地 Steam 工坊目录（留空则自动探测 Steam 库）"
+                                  className="min-w-0 flex-1 rounded-md border border-stone-700 bg-stone-900 px-2 py-1 font-mono text-[11px] text-stone-100 placeholder:text-stone-500 focus:border-amber-500 focus:outline-none"
+                                />
+                                <button
+                                  onClick={async () => {
+                                    await setSteamCustomWorkshopDir(customSteamDir);
+                                    pushToast(
+                                      customSteamDir.trim()
+                                        ? '已更新 Steam 创意工坊自定义目录并重新扫描'
+                                        : '已恢复自动探测 Steam 库目录',
+                                      'success'
+                                    );
+                                  }}
+                                  className="shrink-0 rounded-md border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] text-amber-200 hover:bg-amber-500/25"
+                                >
+                                  应用目录
+                                </button>
+                              </div>
+                            </div>
                           )}
                         </div>
 

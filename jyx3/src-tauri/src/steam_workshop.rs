@@ -1,0 +1,2845 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::ffi::{c_char, c_void, CStr, CString};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex, OnceLock,
+};
+use std::time::Duration;
+
+pub const DEFAULT_STEAM_APP_ID: u32 = 2098790;
+
+// Steamworks EItemState bitflags
+const ITEM_STATE_SUBSCRIBED: u32 = 1;
+const ITEM_STATE_INSTALLED: u32 = 4;
+const ITEM_STATE_NEEDS_UPDATE: u32 = 8;
+const ITEM_STATE_DOWNLOADING: u32 = 16;
+const ITEM_STATE_DOWNLOAD_PENDING: u32 = 32;
+
+// Steamworks UGC Callback IDs (verified against Facepunch.Steamworks Win64 ABI)
+const CALLBACK_ID_CREATE_ITEM_RESULT: i32 = 3403;
+const CALLBACK_ID_SUBMIT_ITEM_UPDATE_RESULT: i32 = 3404;
+
+// EResult::k_EResultOK
+const STEAM_ERESULT_OK: i32 = 1;
+
+// EWorkshopFileType::k_EWorkshopFileTypeCommunity
+const WORKSHOP_FILE_TYPE_COMMUNITY: i32 = 0;
+
+#[cfg(target_os = "windows")]
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+struct CreateItemResultC {
+    result: i32,
+    published_file_id: u64,
+    user_needs_to_accept_legal: bool,
+}
+
+#[cfg(not(target_os = "windows"))]
+#[repr(C, packed(4))]
+#[derive(Debug, Clone, Copy, Default)]
+struct CreateItemResultC {
+    result: i32,
+    published_file_id: u64,
+    user_needs_to_accept_legal: bool,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+struct SubmitItemUpdateResultC {
+    result: i32,
+    user_needs_to_accept_legal: bool,
+    published_file_id: u64,
+}
+
+#[repr(C)]
+struct SteamParamStringArrayC {
+    strings: *const *const c_char,
+    num_strings: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteamPublishMeta {
+    pub published_file_id: String,
+    pub app_id: u32,
+    pub title: Option<String>,
+    pub visibility: Option<String>,
+    pub tags: Option<Vec<String>>,
+    pub preview_image_path: Option<String>,
+    pub last_published_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteamPublishRequest {
+    pub project_path: String,
+    pub title: String,
+    pub description: String,
+    pub visibility: Option<String>,
+    pub tags: Vec<String>,
+    pub change_note: Option<String>,
+    pub preview_image_path: Option<String>,
+    pub existing_published_file_id: Option<String>,
+    pub mod_id: Option<String>,
+    pub mod_version: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteamPublishProgress {
+    pub job_id: String,
+    pub phase: String,
+    pub status_label: String,
+    pub bytes_processed: u64,
+    pub bytes_total: u64,
+    pub published_file_id: Option<String>,
+    pub workshop_url: Option<String>,
+    pub needs_legal_agreement: bool,
+    pub legal_agreement_url: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteamWorkshopStatus {
+    pub app_id: u32,
+    pub sdk_available: bool,
+    pub sdk_connected: bool,
+    pub steam_running: bool,
+    pub steam_id: Option<String>,
+    pub steam_path: Option<String>,
+    pub workshop_dirs: Vec<String>,
+    pub subscribed_count: usize,
+    pub installed_count: usize,
+    pub custom_workshop_dir: Option<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteamWorkshopItemPayload {
+    pub published_file_id: String,
+    pub app_id: u32,
+    pub title: String,
+    pub description: String,
+    pub author: String,
+    pub preview_url: Option<String>,
+    pub tags: Vec<String>,
+    pub file_size_bytes: Option<u64>,
+    pub time_created: Option<u64>,
+    pub time_updated: Option<u64>,
+    pub subscriptions: Option<u64>,
+    pub favorited: Option<u64>,
+    pub views: Option<u64>,
+    pub subscribed: bool,
+    pub installed: bool,
+    pub downloading: bool,
+    pub download_pending: bool,
+    pub needs_update: bool,
+    pub download_bytes: Option<u64>,
+    pub download_total_bytes: Option<u64>,
+    pub install_dir: Option<String>,
+    pub project_path: Option<String>,
+    pub project_format: Option<String>,
+    pub jyx3_mod_id: Option<String>,
+    pub jyx3_mod_name: Option<String>,
+    pub jyx3_mod_version: Option<String>,
+    pub jyx3_mod_author: Option<String>,
+    pub jyx3_mod_description: Option<String>,
+    pub compatibility: String,
+    pub source_origin: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteamWorkshopSyncResponse {
+    pub status: SteamWorkshopStatus,
+    pub items: Vec<SteamWorkshopItemPayload>,
+    pub page: u32,
+    pub has_more: bool,
+    pub online_available: bool,
+    pub online_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteamWorkshopActionResult {
+    pub ok: bool,
+    pub needs_steam_client: Option<bool>,
+    pub open_url: Option<String>,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SteamWorkshopSyncOptions {
+    pub sort: Option<String>,
+    pub page: Option<u32>,
+    pub search: Option<String>,
+    pub include_browse: Option<bool>,
+    pub custom_workshop_dir: Option<String>,
+}
+
+// ---------- Dynamic Steamworks C Flat API loader ----------
+
+type FnSteamApiInit = unsafe extern "C" fn() -> bool;
+type FnSteamApiShutdown = unsafe extern "C" fn();
+type FnSteamApiRunCallbacks = unsafe extern "C" fn();
+type FnSteamApiIsSteamRunning = unsafe extern "C" fn() -> bool;
+type FnSteamInterfaceGetter = unsafe extern "C" fn() -> *mut c_void;
+type FnSteamUserGetSteamId = unsafe extern "C" fn(*mut c_void) -> u64;
+type FnUgcGetNumSubscribedItems = unsafe extern "C" fn(*mut c_void) -> u32;
+type FnUgcGetSubscribedItems = unsafe extern "C" fn(*mut c_void, *mut u64, u32) -> u32;
+type FnUgcGetItemState = unsafe extern "C" fn(*mut c_void, u64) -> u32;
+type FnUgcGetItemInstallInfo =
+    unsafe extern "C" fn(*mut c_void, u64, *mut u64, *mut u8, u32, *mut u32) -> bool;
+type FnUgcGetItemDownloadInfo =
+    unsafe extern "C" fn(*mut c_void, u64, *mut u64, *mut u64) -> bool;
+type FnUgcSubscribeItem = unsafe extern "C" fn(*mut c_void, u64) -> u64;
+type FnUgcUnsubscribeItem = unsafe extern "C" fn(*mut c_void, u64) -> u64;
+type FnUgcDownloadItem = unsafe extern "C" fn(*mut c_void, u64, bool) -> bool;
+type FnUgcCreateItem = unsafe extern "C" fn(*mut c_void, u32, i32) -> u64;
+type FnUgcStartItemUpdate = unsafe extern "C" fn(*mut c_void, u32, u64) -> u64;
+type FnUgcSetItemStr = unsafe extern "C" fn(*mut c_void, u64, *const c_char) -> bool;
+type FnUgcSetItemVisibility = unsafe extern "C" fn(*mut c_void, u64, i32) -> bool;
+type FnUgcSetItemTags =
+    unsafe extern "C" fn(*mut c_void, u64, *const SteamParamStringArrayC) -> bool;
+type FnUgcSubmitItemUpdate = unsafe extern "C" fn(*mut c_void, u64, *const c_char) -> u64;
+type FnUgcGetItemUpdateProgress =
+    unsafe extern "C" fn(*mut c_void, u64, *mut u64, *mut u64) -> i32;
+type FnUtilsIsApiCallCompleted = unsafe extern "C" fn(*mut c_void, u64, *mut bool) -> bool;
+type FnUtilsGetApiCallResult =
+    unsafe extern "C" fn(*mut c_void, u64, *mut c_void, i32, i32, *mut bool) -> bool;
+type FnFriendsActivateOverlayWebPage = unsafe extern "C" fn(*mut c_void, *const c_char, i32);
+
+struct SteamFlatApi {
+    _lib_handle: usize,
+    init: FnSteamApiInit,
+    shutdown: FnSteamApiShutdown,
+    run_callbacks: FnSteamApiRunCallbacks,
+    is_steam_running: Option<FnSteamApiIsSteamRunning>,
+    steam_ugc: Option<FnSteamInterfaceGetter>,
+    steam_friends: Option<FnSteamInterfaceGetter>,
+    steam_user: Option<FnSteamInterfaceGetter>,
+    steam_utils: Option<FnSteamInterfaceGetter>,
+    user_get_steam_id: Option<FnSteamUserGetSteamId>,
+    ugc_get_num_subscribed: Option<FnUgcGetNumSubscribedItems>,
+    ugc_get_subscribed: Option<FnUgcGetSubscribedItems>,
+    ugc_get_item_state: Option<FnUgcGetItemState>,
+    ugc_get_item_install_info: Option<FnUgcGetItemInstallInfo>,
+    ugc_get_item_download_info: Option<FnUgcGetItemDownloadInfo>,
+    ugc_subscribe_item: Option<FnUgcSubscribeItem>,
+    ugc_unsubscribe_item: Option<FnUgcUnsubscribeItem>,
+    ugc_download_item: Option<FnUgcDownloadItem>,
+    ugc_create_item: Option<FnUgcCreateItem>,
+    ugc_start_item_update: Option<FnUgcStartItemUpdate>,
+    ugc_set_item_title: Option<FnUgcSetItemStr>,
+    ugc_set_item_description: Option<FnUgcSetItemStr>,
+    ugc_set_item_visibility: Option<FnUgcSetItemVisibility>,
+    ugc_set_item_tags: Option<FnUgcSetItemTags>,
+    ugc_set_item_content: Option<FnUgcSetItemStr>,
+    ugc_set_item_preview: Option<FnUgcSetItemStr>,
+    ugc_set_item_metadata: Option<FnUgcSetItemStr>,
+    ugc_submit_item_update: Option<FnUgcSubmitItemUpdate>,
+    ugc_get_item_update_progress: Option<FnUgcGetItemUpdateProgress>,
+    utils_is_api_call_completed: Option<FnUtilsIsApiCallCompleted>,
+    utils_get_api_call_result: Option<FnUtilsGetApiCallResult>,
+    friends_open_web_page: Option<FnFriendsActivateOverlayWebPage>,
+}
+
+// Safety: all access is synchronized behind a Mutex in SteamSdkManager.
+unsafe impl Send for SteamFlatApi {}
+
+#[cfg(target_os = "windows")]
+mod dynlib {
+    use std::ffi::{c_char, c_void};
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LoadLibraryW(lp_lib_file_name: *const u16) -> *mut c_void;
+        fn GetProcAddress(h_module: *mut c_void, lp_proc_name: *const c_char) -> *mut c_void;
+        fn FreeLibrary(h_lib_module: *mut c_void) -> i32;
+    }
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegGetValueW(
+            hkey: isize,
+            lp_sub_key: *const u16,
+            lp_value: *const u16,
+            dw_flags: u32,
+            pdw_type: *mut u32,
+            pv_data: *mut c_void,
+            pcb_data: *mut u32,
+        ) -> i32;
+    }
+
+    const HKEY_CURRENT_USER: isize = -2147483647; // 0x80000001u32 as isize
+    const RRF_RT_REG_SZ: u32 = 0x00000002;
+
+    pub fn load_library(path: &Path) -> Option<usize> {
+        let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+        wide.push(0);
+        let h = unsafe { LoadLibraryW(wide.as_ptr()) };
+        if h.is_null() {
+            None
+        } else {
+            Some(h as usize)
+        }
+    }
+
+    pub fn get_symbol(handle: usize, name: &str) -> Option<*mut c_void> {
+        let c_name = std::ffi::CString::new(name).ok()?;
+        let ptr = unsafe { GetProcAddress(handle as *mut c_void, c_name.as_ptr()) };
+        if ptr.is_null() {
+            None
+        } else {
+            Some(ptr)
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn free_library(handle: usize) {
+        if handle != 0 {
+            unsafe {
+                FreeLibrary(handle as *mut c_void);
+            }
+        }
+    }
+
+    pub fn read_hkcu_steam_path() -> Option<String> {
+        let sub_key: Vec<u16> = "Software\\Valve\\Steam\0".encode_utf16().collect();
+        let value_name: Vec<u16> = "SteamPath\0".encode_utf16().collect();
+        let mut buf: Vec<u16> = vec![0u16; 1024];
+        let mut byte_len: u32 = (buf.len() * 2) as u32;
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                sub_key.as_ptr(),
+                value_name.as_ptr(),
+                RRF_RT_REG_SZ,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr() as *mut c_void,
+                &mut byte_len,
+            )
+        };
+        if status != 0 || byte_len == 0 {
+            return None;
+        }
+        let u16_len = (byte_len as usize) / 2;
+        let trimmed = buf
+            .into_iter()
+            .take(u16_len)
+            .take_while(|&c| c != 0)
+            .collect::<Vec<u16>>();
+        let s = String::from_utf16_lossy(&trimmed).trim().to_string();
+        if s.is_empty() {
+            None
+        } else {
+            Some(s)
+        }
+    }
+}
+
+#[cfg(unix)]
+mod dynlib {
+    use std::ffi::{c_char, c_int, c_void, CString};
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
+
+    const RTLD_NOW: c_int = 2;
+
+    extern "C" {
+        fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+        #[allow(dead_code)]
+        fn dlclose(handle: *mut c_void) -> c_int;
+    }
+
+    pub fn load_library(path: &Path) -> Option<usize> {
+        let c_path = CString::new(path.as_os_str().as_bytes()).ok()?;
+        let h = unsafe { dlopen(c_path.as_ptr(), RTLD_NOW) };
+        if h.is_null() {
+            None
+        } else {
+            Some(h as usize)
+        }
+    }
+
+    pub fn get_symbol(handle: usize, name: &str) -> Option<*mut c_void> {
+        let c_name = CString::new(name).ok()?;
+        let ptr = unsafe { dlsym(handle as *mut c_void, c_name.as_ptr()) };
+        if ptr.is_null() {
+            None
+        } else {
+            Some(ptr)
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn free_library(handle: usize) {
+        if handle != 0 {
+            unsafe {
+                dlclose(handle as *mut c_void);
+            }
+        }
+    }
+
+    pub fn read_hkcu_steam_path() -> Option<String> {
+        None
+    }
+}
+
+#[cfg(not(any(target_os = "windows", unix)))]
+mod dynlib {
+    use std::ffi::c_void;
+    use std::path::Path;
+    pub fn load_library(_path: &Path) -> Option<usize> {
+        None
+    }
+    pub fn get_symbol(_handle: usize, _name: &str) -> Option<*mut c_void> {
+        None
+    }
+    pub fn read_hkcu_steam_path() -> Option<String> {
+        None
+    }
+}
+
+unsafe fn transmute_sym<T>(handle: usize, names: &[&str]) -> Option<T> {
+    for name in names {
+        if let Some(ptr) = dynlib::get_symbol(handle, name) {
+            return Some(std::mem::transmute_copy::<*mut c_void, T>(&ptr));
+        }
+    }
+    None
+}
+
+impl SteamFlatApi {
+    fn load() -> Option<Self> {
+        let lib_names: &[&str] = if cfg!(target_os = "windows") {
+            &["steam_api64.dll", "steam_api.dll"]
+        } else if cfg!(target_os = "macos") {
+            &["libsteam_api.dylib", "libsteam_api.bundle"]
+        } else {
+            &["libsteam_api.so"]
+        };
+
+        let mut candidate_dirs: Vec<PathBuf> = Vec::new();
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(parent) = exe.parent() {
+                candidate_dirs.push(parent.to_path_buf());
+                candidate_dirs.push(parent.join("resources"));
+            }
+        }
+        if let Ok(cwd) = std::env::current_dir() {
+            candidate_dirs.push(cwd);
+        }
+
+        let mut loaded_handle: Option<usize> = None;
+        'outer: for dir in candidate_dirs {
+            for name in lib_names {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    if let Some(h) = dynlib::load_library(&candidate) {
+                        loaded_handle = Some(h);
+                        break 'outer;
+                    }
+                }
+            }
+        }
+
+        let handle = loaded_handle?;
+        unsafe {
+            let init = transmute_sym::<FnSteamApiInit>(handle, &["SteamAPI_Init"])?;
+            let shutdown = transmute_sym::<FnSteamApiShutdown>(handle, &["SteamAPI_Shutdown"])?;
+            let run_callbacks =
+                transmute_sym::<FnSteamApiRunCallbacks>(handle, &["SteamAPI_RunCallbacks"])?;
+            let is_steam_running = transmute_sym::<FnSteamApiIsSteamRunning>(
+                handle,
+                &["SteamAPI_IsSteamRunning"],
+            );
+            let steam_ugc = transmute_sym::<FnSteamInterfaceGetter>(
+                handle,
+                &[
+                    "SteamAPI_SteamUGC_v021",
+                    "SteamAPI_SteamUGC_v020",
+                    "SteamAPI_SteamUGC_v018",
+                    "SteamAPI_SteamUGC_v017",
+                    "SteamAPI_SteamUGC_v016",
+                    "SteamAPI_SteamUGC_v015",
+                    "SteamAPI_SteamUGC_v014",
+                ],
+            );
+            let steam_friends = transmute_sym::<FnSteamInterfaceGetter>(
+                handle,
+                &["SteamAPI_SteamFriends_v018", "SteamAPI_SteamFriends_v017"],
+            );
+            let steam_user = transmute_sym::<FnSteamInterfaceGetter>(
+                handle,
+                &[
+                    "SteamAPI_SteamUser_v023",
+                    "SteamAPI_SteamUser_v021",
+                    "SteamAPI_SteamUser_v020",
+                ],
+            );
+            let steam_utils = transmute_sym::<FnSteamInterfaceGetter>(
+                handle,
+                &["SteamAPI_SteamUtils_v010", "SteamAPI_SteamUtils_v009"],
+            );
+            let user_get_steam_id = transmute_sym::<FnSteamUserGetSteamId>(
+                handle,
+                &["SteamAPI_ISteamUser_GetSteamID"],
+            );
+            let ugc_get_num_subscribed = transmute_sym::<FnUgcGetNumSubscribedItems>(
+                handle,
+                &["SteamAPI_ISteamUGC_GetNumSubscribedItems"],
+            );
+            let ugc_get_subscribed = transmute_sym::<FnUgcGetSubscribedItems>(
+                handle,
+                &["SteamAPI_ISteamUGC_GetSubscribedItems"],
+            );
+            let ugc_get_item_state = transmute_sym::<FnUgcGetItemState>(
+                handle,
+                &["SteamAPI_ISteamUGC_GetItemState"],
+            );
+            let ugc_get_item_install_info = transmute_sym::<FnUgcGetItemInstallInfo>(
+                handle,
+                &["SteamAPI_ISteamUGC_GetItemInstallInfo"],
+            );
+            let ugc_get_item_download_info = transmute_sym::<FnUgcGetItemDownloadInfo>(
+                handle,
+                &["SteamAPI_ISteamUGC_GetItemDownloadInfo"],
+            );
+            let ugc_subscribe_item = transmute_sym::<FnUgcSubscribeItem>(
+                handle,
+                &["SteamAPI_ISteamUGC_SubscribeItem"],
+            );
+            let ugc_unsubscribe_item = transmute_sym::<FnUgcUnsubscribeItem>(
+                handle,
+                &["SteamAPI_ISteamUGC_UnsubscribeItem"],
+            );
+            let ugc_download_item = transmute_sym::<FnUgcDownloadItem>(
+                handle,
+                &["SteamAPI_ISteamUGC_DownloadItem"],
+            );
+            let ugc_create_item = transmute_sym::<FnUgcCreateItem>(
+                handle,
+                &["SteamAPI_ISteamUGC_CreateItem"],
+            );
+            let ugc_start_item_update = transmute_sym::<FnUgcStartItemUpdate>(
+                handle,
+                &["SteamAPI_ISteamUGC_StartItemUpdate"],
+            );
+            let ugc_set_item_title = transmute_sym::<FnUgcSetItemStr>(
+                handle,
+                &["SteamAPI_ISteamUGC_SetItemTitle"],
+            );
+            let ugc_set_item_description = transmute_sym::<FnUgcSetItemStr>(
+                handle,
+                &["SteamAPI_ISteamUGC_SetItemDescription"],
+            );
+            let ugc_set_item_visibility = transmute_sym::<FnUgcSetItemVisibility>(
+                handle,
+                &["SteamAPI_ISteamUGC_SetItemVisibility"],
+            );
+            let ugc_set_item_tags = transmute_sym::<FnUgcSetItemTags>(
+                handle,
+                &["SteamAPI_ISteamUGC_SetItemTags"],
+            );
+            let ugc_set_item_content = transmute_sym::<FnUgcSetItemStr>(
+                handle,
+                &["SteamAPI_ISteamUGC_SetItemContent"],
+            );
+            let ugc_set_item_preview = transmute_sym::<FnUgcSetItemStr>(
+                handle,
+                &["SteamAPI_ISteamUGC_SetItemPreview"],
+            );
+            let ugc_set_item_metadata = transmute_sym::<FnUgcSetItemStr>(
+                handle,
+                &["SteamAPI_ISteamUGC_SetItemMetadata"],
+            );
+            let ugc_submit_item_update = transmute_sym::<FnUgcSubmitItemUpdate>(
+                handle,
+                &["SteamAPI_ISteamUGC_SubmitItemUpdate"],
+            );
+            let ugc_get_item_update_progress = transmute_sym::<FnUgcGetItemUpdateProgress>(
+                handle,
+                &["SteamAPI_ISteamUGC_GetItemUpdateProgress"],
+            );
+            let utils_is_api_call_completed = transmute_sym::<FnUtilsIsApiCallCompleted>(
+                handle,
+                &["SteamAPI_ISteamUtils_IsAPICallCompleted"],
+            );
+            let utils_get_api_call_result = transmute_sym::<FnUtilsGetApiCallResult>(
+                handle,
+                &["SteamAPI_ISteamUtils_GetAPICallResult"],
+            );
+            let friends_open_web_page = transmute_sym::<FnFriendsActivateOverlayWebPage>(
+                handle,
+                &["SteamAPI_ISteamFriends_ActivateGameOverlayToWebPage"],
+            );
+
+            Some(Self {
+                _lib_handle: handle,
+                init,
+                shutdown,
+                run_callbacks,
+                is_steam_running,
+                steam_ugc,
+                steam_friends,
+                steam_user,
+                steam_utils,
+                user_get_steam_id,
+                ugc_get_num_subscribed,
+                ugc_get_subscribed,
+                ugc_get_item_state,
+                ugc_get_item_install_info,
+                ugc_get_item_download_info,
+                ugc_subscribe_item,
+                ugc_unsubscribe_item,
+                ugc_download_item,
+                ugc_create_item,
+                ugc_start_item_update,
+                ugc_set_item_title,
+                ugc_set_item_description,
+                ugc_set_item_visibility,
+                ugc_set_item_tags,
+                ugc_set_item_content,
+                ugc_set_item_preview,
+                ugc_set_item_metadata,
+                ugc_submit_item_update,
+                ugc_get_item_update_progress,
+                utils_is_api_call_completed,
+                utils_get_api_call_result,
+                friends_open_web_page,
+            })
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct SdkWorkshopItemInfo {
+    file_id: u64,
+    subscribed: bool,
+    installed: bool,
+    downloading: bool,
+    download_pending: bool,
+    needs_update: bool,
+    install_dir: Option<String>,
+    size_on_disk: Option<u64>,
+    timestamp: Option<u64>,
+    download_bytes: Option<u64>,
+    download_total_bytes: Option<u64>,
+}
+
+struct SteamSdkInner {
+    app_id: u32,
+    api: Option<SteamFlatApi>,
+    connected: bool,
+    attempted_init: bool,
+    pump_started: bool,
+}
+
+pub struct SteamSdkManager {
+    inner: Arc<Mutex<SteamSdkInner>>,
+    stop_flag: Arc<AtomicBool>,
+}
+
+static STEAM_MANAGER: OnceLock<SteamSdkManager> = OnceLock::new();
+
+pub fn global_steam_manager() -> &'static SteamSdkManager {
+    STEAM_MANAGER.get_or_init(SteamSdkManager::new)
+}
+
+fn resolve_steam_app_id() -> u32 {
+    if let Ok(env_id) = std::env::var("JYX3_STEAM_APP_ID") {
+        if let Ok(parsed) = env_id.trim().parse::<u32>() {
+            if parsed > 0 {
+                return parsed;
+            }
+        }
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            candidates.push(parent.join("steam_appid.txt"));
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("steam_appid.txt"));
+    }
+    for path in candidates {
+        if let Ok(content) = fs::read_to_string(&path) {
+            if let Ok(parsed) = content.trim().parse::<u32>() {
+                if parsed > 0 {
+                    return parsed;
+                }
+            }
+        }
+    }
+    DEFAULT_STEAM_APP_ID
+}
+
+impl SteamSdkManager {
+    fn new() -> Self {
+        let app_id = resolve_steam_app_id();
+        let api = SteamFlatApi::load();
+        Self {
+            inner: Arc::new(Mutex::new(SteamSdkInner {
+                app_id,
+                api,
+                connected: false,
+                attempted_init: false,
+                pump_started: false,
+            })),
+            stop_flag: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    pub fn app_id(&self) -> u32 {
+        self.inner
+            .lock()
+            .map(|g| g.app_id)
+            .unwrap_or(DEFAULT_STEAM_APP_ID)
+    }
+
+    pub fn ensure_initialized(&self, force_retry: bool) -> bool {
+        let mut guard = match self.inner.lock() {
+            Ok(g) => g,
+            Err(_) => return false,
+        };
+        if guard.connected {
+            if let Some(api) = guard.api.as_ref() {
+                unsafe {
+                    (api.run_callbacks)();
+                }
+            }
+            return true;
+        }
+        if guard.attempted_init && !force_retry {
+            return false;
+        }
+        guard.attempted_init = true;
+
+        if guard.api.is_none() {
+            guard.api = SteamFlatApi::load();
+        }
+        let app_id = guard.app_id;
+        let Some(api) = guard.api.as_ref() else {
+            return false;
+        };
+
+        // Ensure Steamworks knows our AppID even when launched directly outside Steam
+        let app_id_str = app_id.to_string();
+        std::env::set_var("SteamAppId", &app_id_str);
+        std::env::set_var("SteamGameId", &app_id_str);
+
+        // Avoid blocking if Steam is clearly not running
+        if let Some(is_running) = api.is_steam_running {
+            if !unsafe { is_running() } {
+                return false;
+            }
+        }
+
+        let ok = unsafe { (api.init)() };
+        if ok {
+            guard.connected = true;
+            if !guard.pump_started {
+                guard.pump_started = true;
+                let inner_clone = Arc::clone(&self.inner);
+                let stop_clone = Arc::clone(&self.stop_flag);
+                std::thread::spawn(move || {
+                    while !stop_clone.load(Ordering::Relaxed) {
+                        std::thread::sleep(Duration::from_millis(250));
+                        if let Ok(g) = inner_clone.lock() {
+                            if g.connected {
+                                if let Some(api) = g.api.as_ref() {
+                                    unsafe {
+                                        (api.run_callbacks)();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+        }
+        ok
+    }
+
+    pub fn shutdown(&self) {
+        self.stop_flag.store(true, Ordering::Relaxed);
+        if let Ok(mut guard) = self.inner.lock() {
+            if guard.connected {
+                if let Some(api) = guard.api.as_ref() {
+                    unsafe {
+                        (api.shutdown)();
+                    }
+                }
+                guard.connected = false;
+            }
+        }
+    }
+
+    fn sdk_snapshot(&self) -> (bool, bool, bool, Option<String>) {
+        let guard = match self.inner.lock() {
+            Ok(g) => g,
+            Err(_) => return (false, false, false, None),
+        };
+        let sdk_available = guard.api.is_some();
+        let steam_running = guard
+            .api
+            .as_ref()
+            .and_then(|api| api.is_steam_running.map(|f| unsafe { f() }))
+            .unwrap_or(false);
+        let sdk_connected = guard.connected;
+        let steam_id = if sdk_connected {
+            guard.api.as_ref().and_then(|api| {
+                let user_ptr = api.steam_user.map(|f| unsafe { f() })?;
+                if user_ptr.is_null() {
+                    return None;
+                }
+                let getter = api.user_get_steam_id?;
+                let id = unsafe { getter(user_ptr) };
+                if id == 0 {
+                    None
+                } else {
+                    Some(id.to_string())
+                }
+            })
+        } else {
+            None
+        };
+        (sdk_available, sdk_connected, steam_running, steam_id)
+    }
+
+    fn query_subscribed_items(&self) -> Vec<SdkWorkshopItemInfo> {
+        let guard = match self.inner.lock() {
+            Ok(g) => g,
+            Err(_) => return Vec::new(),
+        };
+        if !guard.connected {
+            return Vec::new();
+        }
+        let Some(api) = guard.api.as_ref() else {
+            return Vec::new();
+        };
+        unsafe {
+            (api.run_callbacks)();
+        }
+        let Some(ugc_getter) = api.steam_ugc else {
+            return Vec::new();
+        };
+        let ugc_ptr = unsafe { ugc_getter() };
+        if ugc_ptr.is_null() {
+            return Vec::new();
+        }
+        let (Some(get_num), Some(get_list)) = (api.ugc_get_num_subscribed, api.ugc_get_subscribed)
+        else {
+            return Vec::new();
+        };
+        let count = unsafe { get_num(ugc_ptr) };
+        if count == 0 {
+            return Vec::new();
+        }
+        let mut ids = vec![0u64; count as usize];
+        let actual = unsafe { get_list(ugc_ptr, ids.as_mut_ptr(), count) } as usize;
+        ids.truncate(actual);
+
+        let mut out = Vec::with_capacity(ids.len());
+        for file_id in ids {
+            if file_id == 0 {
+                continue;
+            }
+            let state = api
+                .ugc_get_item_state
+                .map(|f| unsafe { f(ugc_ptr, file_id) })
+                .unwrap_or(ITEM_STATE_SUBSCRIBED);
+            let subscribed = (state & ITEM_STATE_SUBSCRIBED) != 0 || true;
+            let installed = (state & ITEM_STATE_INSTALLED) != 0;
+            let needs_update = (state & ITEM_STATE_NEEDS_UPDATE) != 0;
+            let downloading = (state & ITEM_STATE_DOWNLOADING) != 0;
+            let download_pending = (state & ITEM_STATE_DOWNLOAD_PENDING) != 0;
+
+            let mut install_dir: Option<String> = None;
+            let mut size_on_disk: Option<u64> = None;
+            let mut timestamp: Option<u64> = None;
+            if installed {
+                if let Some(get_install) = api.ugc_get_item_install_info {
+                    let mut size: u64 = 0;
+                    let mut ts: u32 = 0;
+                    let mut path_buf = vec![0u8; 4096];
+                    let ok = unsafe {
+                        get_install(
+                            ugc_ptr,
+                            file_id,
+                            &mut size,
+                            path_buf.as_mut_ptr(),
+                            path_buf.len() as u32,
+                            &mut ts,
+                        )
+                    };
+                    if ok {
+                        if let Ok(cstr) = CStr::from_bytes_until_nul(&path_buf) {
+                            let s = cstr.to_string_lossy().trim().to_string();
+                            if !s.is_empty() {
+                                install_dir = Some(s);
+                            }
+                        }
+                        if size > 0 {
+                            size_on_disk = Some(size);
+                        }
+                        if ts > 0 {
+                            timestamp = Some(ts as u64);
+                        }
+                    }
+                }
+            }
+
+            let mut download_bytes: Option<u64> = None;
+            let mut download_total_bytes: Option<u64> = None;
+            if downloading || download_pending {
+                if let Some(get_dl) = api.ugc_get_item_download_info {
+                    let mut dl: u64 = 0;
+                    let mut total: u64 = 0;
+                    if unsafe { get_dl(ugc_ptr, file_id, &mut dl, &mut total) } {
+                        download_bytes = Some(dl);
+                        download_total_bytes = Some(total);
+                    }
+                }
+            }
+
+            out.push(SdkWorkshopItemInfo {
+                file_id,
+                subscribed,
+                installed,
+                downloading,
+                download_pending,
+                needs_update,
+                install_dir,
+                size_on_disk,
+                timestamp,
+                download_bytes,
+                download_total_bytes,
+            });
+        }
+        out
+    }
+
+    pub fn subscribe_item(&self, file_id: u64) -> SteamWorkshopActionResult {
+        self.ensure_initialized(false);
+        let guard = match self.inner.lock() {
+            Ok(g) => g,
+            Err(_) => {
+                return SteamWorkshopActionResult {
+                    ok: false,
+                    needs_steam_client: Some(true),
+                    open_url: Some(format!("steam://url/CommunityFilePage/{file_id}")),
+                    message: Some("无法访问 Steamworks 状态".to_string()),
+                }
+            }
+        };
+        if !guard.connected {
+            return SteamWorkshopActionResult {
+                ok: false,
+                needs_steam_client: Some(true),
+                open_url: Some(format!("steam://url/CommunityFilePage/{file_id}")),
+                message: Some("未连接到本地 Steam 客户端，将打开 Steam 页面进行订阅".to_string()),
+            };
+        }
+        let Some(api) = guard.api.as_ref() else {
+            return SteamWorkshopActionResult {
+                ok: false,
+                needs_steam_client: Some(true),
+                open_url: Some(format!("steam://url/CommunityFilePage/{file_id}")),
+                message: Some("缺少 steam_api64.dll".to_string()),
+            };
+        };
+        let ugc_ptr = api.steam_ugc.map(|f| unsafe { f() }).unwrap_or(std::ptr::null_mut());
+        if ugc_ptr.is_null() {
+            return SteamWorkshopActionResult {
+                ok: false,
+                needs_steam_client: Some(true),
+                open_url: Some(format!("steam://url/CommunityFilePage/{file_id}")),
+                message: Some("Steam UGC 接口不可用".to_string()),
+            };
+        }
+        if let Some(sub_fn) = api.ugc_subscribe_item {
+            unsafe {
+                sub_fn(ugc_ptr, file_id);
+                if let Some(dl_fn) = api.ugc_download_item {
+                    dl_fn(ugc_ptr, file_id, true);
+                }
+                (api.run_callbacks)();
+            }
+            return SteamWorkshopActionResult {
+                ok: true,
+                needs_steam_client: Some(false),
+                open_url: None,
+                message: Some("已向 Steam 发起订阅与下载请求".to_string()),
+            };
+        }
+        SteamWorkshopActionResult {
+            ok: false,
+            needs_steam_client: Some(true),
+            open_url: Some(format!("steam://url/CommunityFilePage/{file_id}")),
+            message: Some("当前 Steamworks 库不支持直接订阅".to_string()),
+        }
+    }
+
+    pub fn unsubscribe_item(&self, file_id: u64) -> SteamWorkshopActionResult {
+        self.ensure_initialized(false);
+        let guard = match self.inner.lock() {
+            Ok(g) => g,
+            Err(_) => {
+                return SteamWorkshopActionResult {
+                    ok: false,
+                    needs_steam_client: Some(true),
+                    open_url: None,
+                    message: Some("无法访问 Steamworks 状态".to_string()),
+                }
+            }
+        };
+        if !guard.connected {
+            return SteamWorkshopActionResult {
+                ok: false,
+                needs_steam_client: Some(true),
+                open_url: Some(format!("steam://url/CommunityFilePage/{file_id}")),
+                message: Some("未连接到本地 Steam 客户端".to_string()),
+            };
+        }
+        if let Some(api) = guard.api.as_ref() {
+            let ugc_ptr = api.steam_ugc.map(|f| unsafe { f() }).unwrap_or(std::ptr::null_mut());
+            if !ugc_ptr.is_null() {
+                if let Some(unsub_fn) = api.ugc_unsubscribe_item {
+                    unsafe {
+                        unsub_fn(ugc_ptr, file_id);
+                        (api.run_callbacks)();
+                    }
+                    return SteamWorkshopActionResult {
+                        ok: true,
+                        needs_steam_client: Some(false),
+                        open_url: None,
+                        message: Some("已向 Steam 发起取消订阅请求".to_string()),
+                    };
+                }
+            }
+        }
+        SteamWorkshopActionResult {
+            ok: false,
+            needs_steam_client: Some(true),
+            open_url: Some(format!("steam://url/CommunityFilePage/{file_id}")),
+            message: Some("无法执行取消订阅".to_string()),
+        }
+    }
+
+    pub fn download_item(&self, file_id: u64) -> SteamWorkshopActionResult {
+        self.ensure_initialized(false);
+        let guard = match self.inner.lock() {
+            Ok(g) => g,
+            Err(_) => {
+                return SteamWorkshopActionResult {
+                    ok: false,
+                    needs_steam_client: Some(true),
+                    open_url: None,
+                    message: Some("无法访问 Steamworks 状态".to_string()),
+                }
+            }
+        };
+        if !guard.connected {
+            return SteamWorkshopActionResult {
+                ok: false,
+                needs_steam_client: Some(true),
+                open_url: Some(format!("steam://url/CommunityFilePage/{file_id}")),
+                message: Some("未连接到本地 Steam 客户端".to_string()),
+            };
+        }
+        if let Some(api) = guard.api.as_ref() {
+            let ugc_ptr = api.steam_ugc.map(|f| unsafe { f() }).unwrap_or(std::ptr::null_mut());
+            if !ugc_ptr.is_null() {
+                if let Some(dl_fn) = api.ugc_download_item {
+                    let ok = unsafe { dl_fn(ugc_ptr, file_id, true) };
+                    unsafe {
+                        (api.run_callbacks)();
+                    }
+                    return SteamWorkshopActionResult {
+                        ok,
+                        needs_steam_client: Some(false),
+                        open_url: None,
+                        message: Some(if ok {
+                            "已触发 Steam 高优先级下载".to_string()
+                        } else {
+                            "触发下载失败，请检查 Steam 下载队列".to_string()
+                        }),
+                    };
+                }
+            }
+        }
+        SteamWorkshopActionResult {
+            ok: false,
+            needs_steam_client: Some(true),
+            open_url: Some(format!("steam://url/CommunityFilePage/{file_id}")),
+            message: Some("无法触发下载".to_string()),
+        }
+    }
+
+    pub fn try_open_in_overlay(&self, url: &str) -> bool {
+        let guard = match self.inner.lock() {
+            Ok(g) => g,
+            Err(_) => return false,
+        };
+        if !guard.connected {
+            return false;
+        }
+        let Some(api) = guard.api.as_ref() else {
+            return false;
+        };
+        let (Some(get_friends), Some(open_web)) = (api.steam_friends, api.friends_open_web_page)
+        else {
+            return false;
+        };
+        let friends_ptr = unsafe { get_friends() };
+        if friends_ptr.is_null() {
+            return false;
+        }
+        let Ok(c_url) = CString::new(url) else {
+            return false;
+        };
+        unsafe {
+            open_web(friends_ptr, c_url.as_ptr(), 0);
+            (api.run_callbacks)();
+        }
+        true
+    }
+}
+
+// ---------- Local Steam Library & VDF / ACF discovery ----------
+
+pub fn parse_library_folders_vdf(content: &str) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for line in content.lines() {
+        let tokens = extract_vdf_quoted_tokens(line);
+        if tokens.len() >= 2 && tokens[0].eq_ignore_ascii_case("path") {
+            let unescaped = tokens[1].replace("\\\\", "\\");
+            let norm = unescaped.trim().to_string();
+            if !norm.is_empty() {
+                let key = norm.to_ascii_lowercase();
+                if seen.insert(key) {
+                    out.push(PathBuf::from(norm));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct AcfWorkshopItemMeta {
+    #[allow(dead_code)]
+    pub file_id: String,
+    pub size: Option<u64>,
+    pub time_updated: Option<u64>,
+    pub installed: bool,
+}
+
+pub fn parse_appworkshop_acf(content: &str) -> HashMap<String, AcfWorkshopItemMeta> {
+    let mut items: HashMap<String, AcfWorkshopItemMeta> = HashMap::new();
+    let mut section = String::new();
+    let mut current_id: Option<String> = None;
+    let mut depth: i32 = 0;
+
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line == "{" {
+            depth += 1;
+            continue;
+        }
+        if line == "}" {
+            depth -= 1;
+            if depth <= 2 {
+                current_id = None;
+            }
+            if depth <= 1 {
+                section.clear();
+            }
+            continue;
+        }
+        let tokens = extract_vdf_quoted_tokens(line);
+        if tokens.is_empty() {
+            continue;
+        }
+        if depth == 1 && tokens.len() == 1 {
+            section = tokens[0].clone();
+            continue;
+        }
+        if depth == 2 && tokens.len() == 1 && tokens[0].chars().all(|c| c.is_ascii_digit()) {
+            let id = tokens[0].clone();
+            let entry = items.entry(id.clone()).or_insert_with(|| AcfWorkshopItemMeta {
+                file_id: id.clone(),
+                ..Default::default()
+            });
+            if section.eq_ignore_ascii_case("WorkshopItemsInstalled") {
+                entry.installed = true;
+            }
+            current_id = Some(id);
+            continue;
+        }
+        if depth == 3 && tokens.len() >= 2 {
+            if let Some(id) = current_id.as_ref() {
+                if let Some(entry) = items.get_mut(id) {
+                    if tokens[0].eq_ignore_ascii_case("size") {
+                        if let Ok(v) = tokens[1].parse::<u64>() {
+                            entry.size = Some(v);
+                        }
+                    } else if tokens[0].eq_ignore_ascii_case("timeupdated") {
+                        if let Ok(v) = tokens[1].parse::<u64>() {
+                            entry.time_updated = Some(v);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    items
+}
+
+fn extract_vdf_quoted_tokens(line: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '"' {
+            let mut val = String::new();
+            while let Some(ch) = chars.next() {
+                if ch == '\\' {
+                    if let Some(next) = chars.next() {
+                        val.push('\\');
+                        val.push(next);
+                    }
+                } else if ch == '"' {
+                    break;
+                } else {
+                    val.push(ch);
+                }
+            }
+            tokens.push(val);
+        }
+    }
+    tokens
+}
+
+fn detect_steam_root_path() -> Option<PathBuf> {
+    if let Ok(env_path) = std::env::var("STEAM_PATH") {
+        let p = PathBuf::from(env_path.trim());
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    if let Some(reg_path) = dynlib::read_hkcu_steam_path() {
+        let p = PathBuf::from(&reg_path);
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+
+    let candidates: Vec<PathBuf> = if cfg!(target_os = "windows") {
+        vec![
+            PathBuf::from(r"C:\Program Files (x86)\Steam"),
+            PathBuf::from(r"C:\Program Files\Steam"),
+            PathBuf::from(r"D:\Steam"),
+            PathBuf::from(r"E:\Steam"),
+        ]
+    } else if cfg!(target_os = "macos") {
+        std::env::var("HOME")
+            .ok()
+            .map(|h| vec![PathBuf::from(h).join("Library/Application Support/Steam")])
+            .unwrap_or_default()
+    } else {
+        std::env::var("HOME")
+            .ok()
+            .map(|h| {
+                let home = PathBuf::from(h);
+                vec![
+                    home.join(".local/share/Steam"),
+                    home.join(".steam/steam"),
+                    home.join(".steam/root"),
+                ]
+            })
+            .unwrap_or_default()
+    };
+
+    candidates.into_iter().find(|p| p.is_dir())
+}
+
+fn discover_steam_workshop_dirs(
+    app_id: u32,
+    custom_dir: Option<&str>,
+) -> (Option<PathBuf>, Vec<PathBuf>, HashMap<String, AcfWorkshopItemMeta>) {
+    let steam_root = detect_steam_root_path();
+    let mut library_roots: Vec<PathBuf> = Vec::new();
+    let mut seen_libs: HashSet<String> = HashSet::new();
+
+    let mut push_lib = |p: PathBuf| {
+        let key = p.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+        if p.is_dir() && seen_libs.insert(key) {
+            library_roots.push(p);
+        }
+    };
+
+    if let Some(root) = steam_root.clone() {
+        let vdf = root.join("steamapps").join("libraryfolders.vdf");
+        if let Ok(content) = fs::read_to_string(&vdf) {
+            for lib in parse_library_folders_vdf(&content) {
+                push_lib(lib);
+            }
+        }
+        push_lib(root);
+    }
+
+    let mut workshop_dirs: Vec<PathBuf> = Vec::new();
+    let mut seen_ws: HashSet<String> = HashSet::new();
+    let mut acf_map: HashMap<String, AcfWorkshopItemMeta> = HashMap::new();
+
+    let mut push_ws_dir = |p: PathBuf| {
+        let key = p.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+        if p.is_dir() && seen_ws.insert(key) {
+            workshop_dirs.push(p);
+        }
+    };
+
+    if let Some(custom) = custom_dir.map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        push_ws_dir(PathBuf::from(custom));
+    }
+    if let Ok(env_ws) = std::env::var("JYX3_STEAM_WORKSHOP_DIR") {
+        let trimmed = env_ws.trim();
+        if !trimmed.is_empty() {
+            push_ws_dir(PathBuf::from(trimmed));
+        }
+    }
+
+    for lib in &library_roots {
+        let workshop_base = lib.join("steamapps").join("workshop");
+        let acf_path = workshop_base.join(format!("appworkshop_{app_id}.acf"));
+        if let Ok(acf_content) = fs::read_to_string(&acf_path) {
+            for (k, v) in parse_appworkshop_acf(&acf_content) {
+                acf_map.entry(k).or_insert(v);
+            }
+        }
+        let content_dir = workshop_base.join("content").join(app_id.to_string());
+        if content_dir.is_dir() {
+            push_ws_dir(content_dir);
+        }
+    }
+
+    (steam_root, workshop_dirs, acf_map)
+}
+
+// ---------- Installed Workshop directory inspector ----------
+
+#[derive(Debug, Clone, Default)]
+pub struct InspectedWorkshopDir {
+    pub compatibility: String,
+    pub project_path: Option<String>,
+    pub project_format: Option<String>,
+    pub mod_id: Option<String>,
+    pub mod_name: Option<String>,
+    pub mod_version: Option<String>,
+    pub mod_author: Option<String>,
+    pub mod_description: Option<String>,
+}
+
+fn read_manifest_meta(manifest_path: &Path) -> Option<(Option<String>, Option<String>, Option<String>, Option<String>, Option<String>)> {
+    let raw = fs::read_to_string(manifest_path).ok()?;
+    let json: Value = serde_json::from_str(&raw).ok()?;
+    let meta = json.get("meta").unwrap_or(&json);
+    let get_str = |k: &str| {
+        meta.get(k)
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    Some((
+        get_str("id"),
+        get_str("name"),
+        get_str("version"),
+        get_str("author"),
+        get_str("description"),
+    ))
+}
+
+fn read_single_file_mod_meta(json_path: &Path) -> Option<(Option<String>, Option<String>, Option<String>, Option<String>, Option<String>)> {
+    let raw = fs::read_to_string(json_path).ok()?;
+    let json: Value = serde_json::from_str(&raw).ok()?;
+    let meta = json.get("meta")?;
+    let scenes = json.get("scenes")?;
+    if !meta.is_object() || !scenes.is_array() {
+        return None;
+    }
+    let get_str = |k: &str| {
+        meta.get(k)
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    Some((
+        get_str("id"),
+        get_str("name"),
+        get_str("version"),
+        get_str("author"),
+        get_str("description"),
+    ))
+}
+
+fn extract_xml_tag(xml: &str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let start = xml.find(&open)? + open.len();
+    let end = xml[start..].find(&close)? + start;
+    let val = xml[start..end].trim().to_string();
+    if val.is_empty() {
+        None
+    } else {
+        Some(val)
+    }
+}
+
+pub fn inspect_workshop_install_dir(dir: &Path) -> InspectedWorkshopDir {
+    if !dir.exists() || !dir.is_dir() {
+        return InspectedWorkshopDir {
+            compatibility: "not-installed".to_string(),
+            ..Default::default()
+        };
+    }
+
+    // 1. Root is a JYX3 multi-file directory project
+    let root_manifest = dir.join("mod.manifest.json");
+    if root_manifest.is_file() {
+        let (mod_id, mod_name, mod_version, mod_author, mod_description) =
+            read_manifest_meta(&root_manifest).unwrap_or_default();
+        return InspectedWorkshopDir {
+            compatibility: "jyx3-directory".to_string(),
+            project_path: Some(dir.to_string_lossy().to_string()),
+            project_format: Some("directory".to_string()),
+            mod_id,
+            mod_name,
+            mod_version,
+            mod_author,
+            mod_description,
+        };
+    }
+
+    // 2. Immediate subdirectory contains mod.manifest.json
+    if let Ok(entries) = fs::read_dir(dir) {
+        let mut sub_dirs: Vec<PathBuf> = Vec::new();
+        let mut json_files: Vec<PathBuf> = Vec::new();
+        let mut xml_files: Vec<PathBuf> = Vec::new();
+        let mut has_legacy_ab = false;
+
+        for ent in entries.flatten() {
+            let p = ent.path();
+            let fname = ent.file_name().to_string_lossy().to_string();
+            let lower = fname.to_ascii_lowercase();
+            if p.is_dir() {
+                sub_dirs.push(p);
+            } else if p.is_file() {
+                if lower.ends_with(".json")
+                    && lower != "catalog.json"
+                    && lower != ".jyx3-project.json"
+                    && lower != "package.json"
+                {
+                    json_files.push(p);
+                } else if lower.ends_with(".xml") {
+                    xml_files.push(p);
+                } else if lower.ends_with("_mod") || lower.ends_with("_maps") {
+                    has_legacy_ab = true;
+                }
+            }
+        }
+
+        for sub in &sub_dirs {
+            let sub_manifest = sub.join("mod.manifest.json");
+            if sub_manifest.is_file() {
+                let (mod_id, mod_name, mod_version, mod_author, mod_description) =
+                    read_manifest_meta(&sub_manifest).unwrap_or_default();
+                return InspectedWorkshopDir {
+                    compatibility: "jyx3-directory".to_string(),
+                    project_path: Some(sub.to_string_lossy().to_string()),
+                    project_format: Some("directory".to_string()),
+                    mod_id,
+                    mod_name,
+                    mod_version,
+                    mod_author,
+                    mod_description,
+                };
+            }
+        }
+
+        // 3. Immediate single-file *.jyx3mod.json / ModPackage .json
+        json_files.sort_by(|a, b| {
+            let a_pref = a.to_string_lossy().to_ascii_lowercase().ends_with(".jyx3mod.json");
+            let b_pref = b.to_string_lossy().to_ascii_lowercase().ends_with(".jyx3mod.json");
+            b_pref.cmp(&a_pref).then_with(|| a.cmp(b))
+        });
+        for jf in &json_files {
+            if let Some((mod_id, mod_name, mod_version, mod_author, mod_description)) =
+                read_single_file_mod_meta(jf)
+            {
+                return InspectedWorkshopDir {
+                    compatibility: "jyx3-single-file".to_string(),
+                    project_path: Some(jf.to_string_lossy().to_string()),
+                    project_format: Some("single-file".to_string()),
+                    mod_id,
+                    mod_name,
+                    mod_version,
+                    mod_author,
+                    mod_description,
+                };
+            }
+        }
+
+        // 4. catalog.json
+        if dir.join("catalog.json").is_file() {
+            return InspectedWorkshopDir {
+                compatibility: "jyx3-catalog".to_string(),
+                project_path: Some(dir.to_string_lossy().to_string()),
+                project_format: Some("directory".to_string()),
+                ..Default::default()
+            };
+        }
+
+        // 5. Legacy JYX2 Unity AssetBundle / XML workshop item
+        if !xml_files.is_empty() || has_legacy_ab {
+            let mut mod_id = None;
+            let mut mod_name = None;
+            let mut mod_version = None;
+            let mut mod_author = None;
+            let mut mod_description = None;
+            for xf in xml_files {
+                if let Ok(xml) = fs::read_to_string(&xf) {
+                    mod_name = mod_name.or_else(|| extract_xml_tag(&xml, "Name"));
+                    mod_id = mod_id.or_else(|| extract_xml_tag(&xml, "Id"));
+                    mod_version = mod_version.or_else(|| extract_xml_tag(&xml, "Version"));
+                    mod_author = mod_author.or_else(|| extract_xml_tag(&xml, "Author"));
+                    mod_description = mod_description.or_else(|| extract_xml_tag(&xml, "Desc"));
+                    if mod_name.is_some() {
+                        break;
+                    }
+                }
+            }
+            return InspectedWorkshopDir {
+                compatibility: "legacy-jyx2".to_string(),
+                project_path: None,
+                project_format: None,
+                mod_id,
+                mod_name,
+                mod_version,
+                mod_author,
+                mod_description,
+            };
+        }
+    }
+
+    InspectedWorkshopDir {
+        compatibility: "unknown".to_string(),
+        ..Default::default()
+    }
+}
+
+// ---------- Steam Web API (Browse + GetPublishedFileDetails) ----------
+
+#[derive(Debug, Clone, Default)]
+struct WebPublishedFileDetail {
+    #[allow(dead_code)]
+    published_file_id: String,
+    title: String,
+    description: String,
+    preview_url: Option<String>,
+    file_size_bytes: Option<u64>,
+    time_created: Option<u64>,
+    time_updated: Option<u64>,
+    subscriptions: Option<u64>,
+    favorited: Option<u64>,
+    views: Option<u64>,
+    tags: Vec<String>,
+    creator_id: Option<String>,
+}
+
+pub fn extract_workshop_ids_from_html(html: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    let mut seen = HashSet::new();
+    let marker = "sharedfiles/filedetails/?id=";
+    let mut cursor = 0usize;
+    while let Some(rel) = html[cursor..].find(marker) {
+        let start = cursor + rel + marker.len();
+        let digits: String = html[start..]
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        if digits.len() >= 6 && seen.insert(digits.clone()) {
+            ids.push(digits);
+        }
+        cursor = start;
+    }
+    ids
+}
+
+fn percent_encode_query(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for b in input.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+fn build_http_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(12))
+        .user_agent("JYX3-Desktop/0.1 (SteamWorkshopClient)")
+        .build()
+        .map_err(|e| format!("无法创建 HTTP 客户端: {e}"))
+}
+
+async fn fetch_browse_workshop_ids(
+    client: &reqwest::Client,
+    app_id: u32,
+    sort: &str,
+    page: u32,
+    search: Option<&str>,
+) -> Result<(Vec<String>, bool), String> {
+    let browse_sort = match sort {
+        "subscribers" => "totaluniquesubscribers",
+        "recent" => "mostrecent",
+        "toprated" => "toprated",
+        _ => "trend",
+    };
+    let page_num = page.max(1);
+    let mut url = format!(
+        "https://steamcommunity.com/workshop/browse/?appid={app_id}&browsesort={browse_sort}&section=readytouseitems&actualsort={browse_sort}&p={page_num}&numperpage=18"
+    );
+    if let Some(q) = search.map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        url.push_str("&searchtext=");
+        url.push_str(&percent_encode_query(q));
+    }
+
+    let resp = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("连接 Steam 创意工坊失败: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Steam 创意工坊返回 HTTP {}", resp.status().as_u16()));
+    }
+    let html = resp
+        .text()
+        .await
+        .map_err(|e| format!("读取 Steam 创意工坊响应失败: {e}"))?;
+    let ids = extract_workshop_ids_from_html(&html);
+    let has_more = ids.len() >= 12 || html.contains(&format!("p={}", page_num + 1));
+    Ok((ids, has_more))
+}
+
+async fn fetch_published_file_details(
+    client: &reqwest::Client,
+    ids: &[String],
+) -> Result<HashMap<String, WebPublishedFileDetail>, String> {
+    let mut result = HashMap::new();
+    if ids.is_empty() {
+        return Ok(result);
+    }
+
+    for chunk in ids.chunks(40) {
+        let mut body = format!("itemcount={}", chunk.len());
+        for (idx, id) in chunk.iter().enumerate() {
+            body.push_str(&format!("&publishedfileids[{idx}]={id}"));
+        }
+
+        let resp = client
+            .post("https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/")
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(body)
+            .send()
+            .await
+            .map_err(|e| format!("请求 Steam Web API 失败: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("Steam Web API 返回 HTTP {}", resp.status().as_u16()));
+        }
+        let json: Value = resp
+            .json()
+            .await
+            .map_err(|e| format!("解析 Steam Web API 响应失败: {e}"))?;
+        let Some(details) = json
+            .get("response")
+            .and_then(|r| r.get("publishedfiledetails"))
+            .and_then(|d| d.as_array())
+        else {
+            continue;
+        };
+
+        for item in details {
+            let Some(file_id) = item
+                .get("publishedfileid")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+            else {
+                continue;
+            };
+            let api_result = item.get("result").and_then(|v| v.as_i64()).unwrap_or(1);
+            if api_result != 1 {
+                continue;
+            }
+            let title = item
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let description = item
+                .get("description")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let preview_url = item
+                .get("preview_url")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let parse_u64 = |field: &str| -> Option<u64> {
+                item.get(field).and_then(|v| {
+                    v.as_u64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok()))
+                })
+            };
+            let tags = item
+                .get("tags")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|t| t.get("tag").and_then(|s| s.as_str()))
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let creator_id = item
+                .get("creator")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+
+            result.insert(
+                file_id.clone(),
+                WebPublishedFileDetail {
+                    published_file_id: file_id,
+                    title,
+                    description,
+                    preview_url,
+                    file_size_bytes: parse_u64("file_size"),
+                    time_created: parse_u64("time_created"),
+                    time_updated: parse_u64("time_updated"),
+                    subscriptions: parse_u64("subscriptions"),
+                    favorited: parse_u64("favorited"),
+                    views: parse_u64("views"),
+                    tags,
+                    creator_id,
+                },
+            );
+        }
+    }
+    Ok(result)
+}
+
+// ---------- URL allowlist guard ----------
+
+pub fn is_allowed_external_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    trimmed.starts_with("https://store.steampowered.com/")
+        || trimmed.starts_with("https://steamcommunity.com/")
+        || trimmed.starts_with("https://github.com/jynew/")
+        || trimmed == "https://github.com/jynew"
+        || trimmed.starts_with("steam://store/")
+        || trimmed.starts_with("steam://url/SteamWorkshopPage/")
+        || trimmed.starts_with("steam://url/CommunityFilePage/")
+}
+
+// ---------- High-level public operations ----------
+
+pub fn get_status(custom_workshop_dir: Option<&str>) -> SteamWorkshopStatus {
+    let mgr = global_steam_manager();
+    mgr.ensure_initialized(false);
+    let app_id = mgr.app_id();
+    let (sdk_available, sdk_connected, steam_running, steam_id) = mgr.sdk_snapshot();
+    let sdk_items = mgr.query_subscribed_items();
+    let (steam_root, workshop_dirs, acf_map) = discover_steam_workshop_dirs(app_id, custom_workshop_dir);
+
+    let mut installed_ids: HashSet<String> = HashSet::new();
+    for item in &sdk_items {
+        if item.installed {
+            installed_ids.insert(item.file_id.to_string());
+        }
+    }
+    for dir in &workshop_dirs {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for ent in entries.flatten() {
+                if ent.path().is_dir() {
+                    let name = ent.file_name().to_string_lossy().to_string();
+                    if name.chars().all(|c| c.is_ascii_digit()) && !name.is_empty() {
+                        installed_ids.insert(name);
+                    }
+                }
+            }
+        }
+    }
+
+    let subscribed_count = if sdk_connected {
+        sdk_items.len()
+    } else {
+        acf_map.len().max(installed_ids.len())
+    };
+    let installed_count = installed_ids.len();
+
+    let message = if sdk_connected {
+        format!(
+            "已直连 Steam 客户端（AppID {app_id}），已订阅 {subscribed_count} 项，本地已安装 {installed_count} 项"
+        )
+    } else if !sdk_available {
+        format!(
+            "离线/目录模式（未找到 steam_api64.dll）：已发现 {installed_count} 项本地工坊内容，并可在线浏览 Steam 创意工坊"
+        )
+    } else if steam_running {
+        format!(
+            "检测到 Steam 正在运行但尚未建立游戏会话（请确认账号库含 AppID {app_id} 或点击重连）；当前已整合在线创意工坊与本地目录"
+        )
+    } else {
+        "未检测到运行中的 Steam 客户端；已自动整合并可浏览 Steam 创意工坊与本地工坊目录，启动 Steam 后可一键直连订阅下载".to_string()
+    };
+
+    SteamWorkshopStatus {
+        app_id,
+        sdk_available,
+        sdk_connected,
+        steam_running,
+        steam_id,
+        steam_path: steam_root.map(|p| p.to_string_lossy().to_string()),
+        workshop_dirs: workshop_dirs
+            .into_iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect(),
+        subscribed_count,
+        installed_count,
+        custom_workshop_dir: custom_workshop_dir
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        message,
+    }
+}
+
+pub fn reconnect(custom_workshop_dir: Option<&str>) -> SteamWorkshopStatus {
+    let mgr = global_steam_manager();
+    mgr.ensure_initialized(true);
+    get_status(custom_workshop_dir)
+}
+
+pub async fn sync_workshop(opts: SteamWorkshopSyncOptions) -> SteamWorkshopSyncResponse {
+    let mgr = global_steam_manager();
+    mgr.ensure_initialized(false);
+    let app_id = mgr.app_id();
+    let page = opts.page.unwrap_or(1).max(1);
+    let sort = opts.sort.as_deref().unwrap_or("trend");
+    let include_browse = opts.include_browse.unwrap_or(true);
+    let custom_dir = opts.custom_workshop_dir.as_deref();
+
+    // 1. Collect Steamworks SDK subscribed items
+    let sdk_items = mgr.query_subscribed_items();
+    let mut sdk_map: HashMap<String, SdkWorkshopItemInfo> = HashMap::new();
+    for item in sdk_items {
+        sdk_map.insert(item.file_id.to_string(), item);
+    }
+
+    // 2. Collect local disk Steam workshop directories + ACF manifest
+    let (_steam_root, workshop_dirs, acf_map) = discover_steam_workshop_dirs(app_id, custom_dir);
+    let mut disk_dirs: HashMap<String, PathBuf> = HashMap::new();
+    for dir in &workshop_dirs {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for ent in entries.flatten() {
+                let p = ent.path();
+                if p.is_dir() {
+                    let name = ent.file_name().to_string_lossy().to_string();
+                    if name.chars().all(|c| c.is_ascii_digit()) && !name.is_empty() {
+                        disk_dirs.entry(name).or_insert(p);
+                    }
+                }
+            }
+        }
+    }
+    for (id, info) in &sdk_map {
+        if let Some(dir) = info.install_dir.as_ref() {
+            let p = PathBuf::from(dir);
+            if p.is_dir() {
+                disk_dirs.insert(id.clone(), p);
+            }
+        }
+    }
+
+    // 3. Online Steam Workshop browse + GetPublishedFileDetails hydration
+    let mut browse_ids: Vec<String> = Vec::new();
+    let mut has_more = false;
+    let mut online_available = false;
+    let mut online_error: Option<String> = None;
+    let mut web_details: HashMap<String, WebPublishedFileDetail> = HashMap::new();
+
+    match build_http_client() {
+        Ok(client) => {
+            if include_browse {
+                match fetch_browse_workshop_ids(
+                    &client,
+                    app_id,
+                    sort,
+                    page,
+                    opts.search.as_deref(),
+                )
+                .await
+                {
+                    Ok((ids, more)) => {
+                        browse_ids = ids;
+                        has_more = more;
+                        online_available = true;
+                    }
+                    Err(err) => {
+                        online_error = Some(err);
+                    }
+                }
+            }
+
+            let mut all_ids_to_hydrate: Vec<String> = Vec::new();
+            let mut seen_hydrate: HashSet<String> = HashSet::new();
+            for id in sdk_map
+                .keys()
+                .chain(disk_dirs.keys())
+                .chain(acf_map.keys())
+                .chain(browse_ids.iter())
+            {
+                if seen_hydrate.insert(id.clone()) {
+                    all_ids_to_hydrate.push(id.clone());
+                }
+            }
+
+            if !all_ids_to_hydrate.is_empty() {
+                match fetch_published_file_details(&client, &all_ids_to_hydrate).await {
+                    Ok(details) => {
+                        if !details.is_empty() {
+                            online_available = true;
+                        }
+                        web_details = details;
+                    }
+                    Err(err) => {
+                        if online_error.is_none() {
+                            online_error = Some(err);
+                        }
+                    }
+                }
+            }
+        }
+        Err(err) => {
+            online_error = Some(err);
+        }
+    }
+
+    // 4. Assemble unified ordered item list: subscribed/local first, then browsed items
+    let mut ordered_ids: Vec<String> = Vec::new();
+    let mut seen_out: HashSet<String> = HashSet::new();
+    for id in sdk_map.keys() {
+        if seen_out.insert(id.clone()) {
+            ordered_ids.push(id.clone());
+        }
+    }
+    for id in disk_dirs.keys() {
+        if seen_out.insert(id.clone()) {
+            ordered_ids.push(id.clone());
+        }
+    }
+    for id in &browse_ids {
+        if seen_out.insert(id.clone()) {
+            ordered_ids.push(id.clone());
+        }
+    }
+
+    let mut items: Vec<SteamWorkshopItemPayload> = Vec::with_capacity(ordered_ids.len());
+    for id in ordered_ids {
+        let sdk = sdk_map.get(&id);
+        let acf = acf_map.get(&id);
+        let disk_path = disk_dirs.get(&id);
+        let web = web_details.get(&id);
+
+        let installed = sdk.map(|s| s.installed).unwrap_or(false) || disk_path.is_some();
+        let subscribed =
+            sdk.map(|s| s.subscribed).unwrap_or(false) || acf.is_some() || disk_path.is_some();
+        let downloading = sdk.map(|s| s.downloading).unwrap_or(false);
+        let download_pending = sdk.map(|s| s.download_pending).unwrap_or(false);
+        let needs_update = sdk.map(|s| s.needs_update).unwrap_or(false);
+
+        let inspected = if let Some(p) = disk_path {
+            inspect_workshop_install_dir(p)
+        } else {
+            InspectedWorkshopDir {
+                compatibility: "not-installed".to_string(),
+                ..Default::default()
+            }
+        };
+
+        let title = web
+            .map(|w| w.title.clone())
+            .filter(|s| !s.is_empty())
+            .or_else(|| inspected.mod_name.clone())
+            .unwrap_or_else(|| format!("Steam 创意工坊 #{id}"));
+        let description = web
+            .map(|w| w.description.clone())
+            .filter(|s| !s.is_empty())
+            .or_else(|| inspected.mod_description.clone())
+            .unwrap_or_default();
+        let author = inspected
+            .mod_author
+            .clone()
+            .or_else(|| {
+                web.and_then(|w| w.creator_id.as_ref())
+                    .map(|cid| format!("Steam 用户 {cid}"))
+            })
+            .unwrap_or_else(|| "Steam 创意工坊作者".to_string());
+
+        let source_origin = if sdk.is_some() {
+            "subscribed"
+        } else if disk_path.is_some() {
+            "disk"
+        } else {
+            "browse"
+        };
+
+        items.push(SteamWorkshopItemPayload {
+            published_file_id: id.clone(),
+            app_id,
+            title,
+            description,
+            author,
+            preview_url: web.and_then(|w| w.preview_url.clone()),
+            tags: web.map(|w| w.tags.clone()).unwrap_or_default(),
+            file_size_bytes: web
+                .and_then(|w| w.file_size_bytes)
+                .or_else(|| sdk.and_then(|s| s.size_on_disk))
+                .or_else(|| acf.and_then(|a| a.size)),
+            time_created: web.and_then(|w| w.time_created),
+            time_updated: web
+                .and_then(|w| w.time_updated)
+                .or_else(|| sdk.and_then(|s| s.timestamp))
+                .or_else(|| acf.and_then(|a| a.time_updated)),
+            subscriptions: web.and_then(|w| w.subscriptions),
+            favorited: web.and_then(|w| w.favorited),
+            views: web.and_then(|w| w.views),
+            subscribed,
+            installed,
+            downloading,
+            download_pending,
+            needs_update,
+            download_bytes: sdk.and_then(|s| s.download_bytes),
+            download_total_bytes: sdk.and_then(|s| s.download_total_bytes),
+            install_dir: disk_path.map(|p| p.to_string_lossy().to_string()),
+            project_path: inspected.project_path,
+            project_format: inspected.project_format,
+            jyx3_mod_id: inspected.mod_id,
+            jyx3_mod_name: inspected.mod_name,
+            jyx3_mod_version: inspected.mod_version,
+            jyx3_mod_author: inspected.mod_author,
+            jyx3_mod_description: inspected.mod_description,
+            compatibility: inspected.compatibility,
+            source_origin: source_origin.to_string(),
+        });
+    }
+
+    let status = get_status(custom_dir);
+    SteamWorkshopSyncResponse {
+        status,
+        items,
+        page,
+        has_more,
+        online_available,
+        online_error,
+    }
+}
+
+// ---------- Steam Workshop Direct Publishing (PC-only) ----------
+
+const PROJECT_STEAM_META_FILE: &str = ".jyx3-steam-workshop.json";
+const STEAM_WORKSHOP_LEGAL_URL: &str =
+    "https://steamcommunity.com/sharedfiles/workshoplegalagreement";
+
+static PUBLISH_JOBS: OnceLock<Mutex<HashMap<String, SteamPublishProgress>>> = OnceLock::new();
+
+fn publish_jobs() -> &'static Mutex<HashMap<String, SteamPublishProgress>> {
+    PUBLISH_JOBS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn update_publish_job(job_id: &str, mut f: impl FnMut(&mut SteamPublishProgress)) {
+    if let Ok(mut map) = publish_jobs().lock() {
+        if let Some(job) = map.get_mut(job_id) {
+            f(job);
+        }
+    }
+}
+
+pub fn get_publish_progress(job_id: &str) -> Option<SteamPublishProgress> {
+    publish_jobs()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(job_id).cloned())
+}
+
+fn resolve_project_meta_file(project_path: &Path) -> PathBuf {
+    if project_path.is_file() {
+        let stem = project_path
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "mod".to_string());
+        project_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(format!(".{stem}.steam-workshop.json"))
+    } else {
+        project_path.join(PROJECT_STEAM_META_FILE)
+    }
+}
+
+pub fn read_project_publish_meta(project_path: &str) -> Option<SteamPublishMeta> {
+    let root = PathBuf::from(project_path.trim());
+    if !root.exists() {
+        return None;
+    }
+    let meta_path = resolve_project_meta_file(&root);
+    let raw = fs::read_to_string(&meta_path).ok()?;
+    serde_json::from_str::<SteamPublishMeta>(&raw).ok()
+}
+
+pub fn write_project_publish_meta(
+    project_path: &str,
+    meta: &SteamPublishMeta,
+) -> Result<(), String> {
+    let root = PathBuf::from(project_path.trim());
+    if !root.exists() {
+        return Err(format!("工程路径不存在: {}", root.display()));
+    }
+    let meta_path = resolve_project_meta_file(&root);
+    let json = serde_json::to_string_pretty(meta).map_err(|e| e.to_string())?;
+    fs::write(&meta_path, json).map_err(|e| format!("写入 Steam 发布元数据失败: {e}"))
+}
+
+fn parse_visibility(raw: Option<&str>) -> i32 {
+    match raw.unwrap_or("public").trim().to_ascii_lowercase().as_str() {
+        "friends" | "friendsonly" | "friends_only" => 1,
+        "private" | "hidden" => 2,
+        "unlisted" => 3,
+        _ => 0, // Public
+    }
+}
+
+fn format_steam_eresult(code: i32) -> String {
+    match code {
+        1 => "成功".to_string(),
+        2 => "Steam 通用失败 (k_EResultFail)".to_string(),
+        3 => "未连接到 Steam 服务器 (NoConnection)".to_string(),
+        8 => "参数无效 (InvalidParam)".to_string(),
+        9 => "找不到指定工坊条目 (FileNotFound)".to_string(),
+        15 => "无权限修改该工坊条目，请确认该作品属于当前 Steam 账号 (AccessDenied)".to_string(),
+        16 => "请求超时 (Timeout)".to_string(),
+        20 => "Steam 创意工坊服务暂不可用 (ServiceUnavailable)".to_string(),
+        24 => "当前 Steam 账号受限或未同意 Steam 创意工坊协议 (InsufficientPrivilege)".to_string(),
+        25 => "已达到数量或大小上限 (LimitExceeded)".to_string(),
+        44 => "预览图或内容大小超出限制 (FileTooLarge)".to_string(),
+        _ => format!("Steam 错误码 {code}"),
+    }
+}
+
+fn copy_clean_project_dir_for_workshop(src: &Path, dst: &Path) -> Result<usize, String> {
+    fs::create_dir_all(dst).map_err(|e| format!("无法创建临时打包目录: {e}"))?;
+    let mut copied = 0usize;
+
+    if src.is_file() {
+        let name = src
+            .file_name()
+            .ok_or_else(|| "无效的单文件 MOD 路径".to_string())?;
+        fs::copy(src, dst.join(name)).map_err(|e| format!("复制 MOD 文件失败: {e}"))?;
+        return Ok(1);
+    }
+
+    fn walk_copy(src_dir: &Path, dst_dir: &Path, count: &mut usize) -> Result<(), String> {
+        fs::create_dir_all(dst_dir).map_err(|e| e.to_string())?;
+        for ent in fs::read_dir(src_dir).map_err(|e| e.to_string())? {
+            let ent = ent.map_err(|e| e.to_string())?;
+            let fname = ent.file_name().to_string_lossy().to_string();
+            let lower = fname.to_ascii_lowercase();
+            if fname == ".git"
+                || fname == "node_modules"
+                || fname == PROJECT_STEAM_META_FILE
+                || lower == ".ds_store"
+                || lower == "thumbs.db"
+                || lower.ends_with(".steam-workshop.json")
+            {
+                continue;
+            }
+            let src_path = ent.path();
+            let dst_path = dst_dir.join(&fname);
+            if src_path.is_dir() {
+                walk_copy(&src_path, &dst_path, count)?;
+            } else if src_path.is_file() {
+                fs::copy(&src_path, &dst_path).map_err(|e| {
+                    format!("复制文件 {} 失败: {e}", src_path.display())
+                })?;
+                *count += 1;
+            }
+        }
+        Ok(())
+    }
+
+    walk_copy(src, dst, &mut copied)?;
+    if copied == 0 {
+        return Err("工程目录为空，无法发布到 Steam 创意工坊".to_string());
+    }
+    Ok(copied)
+}
+
+fn resolve_preview_file(project_root: &Path, raw_preview: Option<&str>) -> Result<Option<PathBuf>, String> {
+    let Some(raw) = raw_preview.map(|s| s.trim()).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let p = PathBuf::from(raw);
+    let candidate = if p.is_absolute() {
+        p
+    } else if project_root.is_dir() {
+        project_root.join(raw)
+    } else {
+        project_root
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(raw)
+    };
+    if !candidate.is_file() {
+        return Err(format!("预览图文件不存在: {}", candidate.display()));
+    }
+    let meta = fs::metadata(&candidate).map_err(|e| format!("读取预览图失败: {e}"))?;
+    if meta.len() > 1024 * 1024 {
+        return Err(format!(
+            "Steam 创意工坊要求预览图不超过 1 MB（当前 {:.2} MB）",
+            (meta.len() as f64) / (1024.0 * 1024.0)
+        ));
+    }
+    Ok(Some(candidate))
+}
+
+fn wait_for_steam_api_call<T: Copy + Default>(
+    mgr: &SteamSdkManager,
+    api_call: u64,
+    callback_id: i32,
+    update_handle: Option<u64>,
+    job_id: &str,
+    timeout_secs: u64,
+) -> Result<T, String> {
+    if api_call == 0 {
+        return Err("SteamAPI 返回了无效的异步调用句柄 (0)".to_string());
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(timeout_secs);
+    loop {
+        if std::time::Instant::now() > deadline {
+            return Err("等待 Steam 创意工坊响应超时，请检查网络连接与 Steam 客户端状态".to_string());
+        }
+        let poll_outcome: Result<Option<T>, String> = {
+            let guard = mgr
+                .inner
+                .lock()
+                .map_err(|_| "无法锁定 Steamworks 状态".to_string())?;
+            if !guard.connected {
+                return Err("Steam 客户端连接已断开".to_string());
+            }
+            let api = guard
+                .api
+                .as_ref()
+                .ok_or_else(|| "Steamworks 动态库不可用".to_string())?;
+            unsafe {
+                (api.run_callbacks)();
+            }
+
+            // Report upload progress if tracking SubmitItemUpdate
+            if let (Some(h), Some(ugc_get), Some(prog_fn)) = (
+                update_handle,
+                api.steam_ugc,
+                api.ugc_get_item_update_progress,
+            ) {
+                let ugc_ptr = unsafe { ugc_get() };
+                if !ugc_ptr.is_null() {
+                    let mut processed: u64 = 0;
+                    let mut total: u64 = 0;
+                    let status_code = unsafe { prog_fn(ugc_ptr, h, &mut processed, &mut total) };
+                    let (phase, label) = match status_code {
+                        1 => ("staging", "正在准备工坊配置…"),
+                        2 => ("staging", "正在打包工程内容…"),
+                        3 => ("uploading", "正在上传工程内容至 Steam…"),
+                        4 => ("uploading", "正在上传预览封面图…"),
+                        5 => ("committing", "正在提交发布变更…"),
+                        _ => ("uploading", "正在同步至 Steam 创意工坊…"),
+                    };
+                    update_publish_job(job_id, |j| {
+                        j.phase = phase.to_string();
+                        j.status_label = label.to_string();
+                        if total > 0 {
+                            j.bytes_processed = processed;
+                            j.bytes_total = total;
+                        }
+                    });
+                }
+            }
+
+            let utils_get = api
+                .steam_utils
+                .ok_or_else(|| "steam_api64.dll 缺少 SteamUtils 接口".to_string())?;
+            let is_completed_fn = api
+                .utils_is_api_call_completed
+                .ok_or_else(|| "steam_api64.dll 缺少 IsAPICallCompleted".to_string())?;
+            let get_result_fn = api
+                .utils_get_api_call_result
+                .ok_or_else(|| "steam_api64.dll 缺少 GetAPICallResult".to_string())?;
+
+            let utils_ptr = unsafe { utils_get() };
+            if utils_ptr.is_null() {
+                return Err("无法获取 ISteamUtils 实例".to_string());
+            }
+
+            let mut failed = false;
+            let done = unsafe { is_completed_fn(utils_ptr, api_call, &mut failed) };
+            if done {
+                let mut payload = T::default();
+                let mut res_failed = false;
+                let ok = unsafe {
+                    get_result_fn(
+                        utils_ptr,
+                        api_call,
+                        &mut payload as *mut T as *mut c_void,
+                        std::mem::size_of::<T>() as i32,
+                        callback_id,
+                        &mut res_failed,
+                    )
+                };
+                if !ok || failed || res_failed {
+                    Err("Steam 异步调用返回失败，请检查 Steam 登录状态与网络".to_string())
+                } else {
+                    Ok(Some(payload))
+                }
+            } else {
+                Ok(None)
+            }
+        };
+
+        match poll_outcome? {
+            Some(val) => return Ok(val),
+            None => std::thread::sleep(Duration::from_millis(120)),
+        }
+    }
+}
+
+fn execute_publish_job(job_id: String, req: SteamPublishRequest) {
+    let fail = |msg: String| {
+        update_publish_job(&job_id, |j| {
+            j.phase = "error".to_string();
+            j.status_label = "发布失败".to_string();
+            j.error = Some(msg.clone());
+        });
+    };
+
+    let mgr = global_steam_manager();
+    if !mgr.ensure_initialized(true) {
+        fail("未连接到本地 Steam 客户端。请先启动并登录 Steam 客户端后重试发布。".to_string());
+        return;
+    }
+    let app_id = mgr.app_id();
+
+    let project_root = PathBuf::from(req.project_path.trim());
+    if !project_root.exists() {
+        fail(format!("本地工程路径不存在: {}", project_root.display()));
+        return;
+    }
+
+    let preview_file = match resolve_preview_file(&project_root, req.preview_image_path.as_deref()) {
+        Ok(f) => f,
+        Err(err) => {
+            fail(err);
+            return;
+        }
+    };
+
+    update_publish_job(&job_id, |j| {
+        j.phase = "staging".to_string();
+        j.status_label = "正在整理本地工程文件…".to_string();
+    });
+
+    let staging_dir = std::env::temp_dir().join(format!("jyx3-steam-stage-{job_id}"));
+    let _ = fs::remove_dir_all(&staging_dir);
+    if let Err(err) = copy_clean_project_dir_for_workshop(&project_root, &staging_dir) {
+        let _ = fs::remove_dir_all(&staging_dir);
+        fail(err);
+        return;
+    }
+
+    let result = (|| -> Result<(u64, bool), String> {
+        let existing_id = req
+            .existing_published_file_id
+            .as_deref()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(|s| {
+                s.parse::<u64>()
+                    .map_err(|_| format!("无效的已有创意工坊 ID: {s}"))
+            })
+            .transpose()?;
+
+        let mut needs_legal = false;
+        let published_file_id: u64 = if let Some(id) = existing_id {
+            id
+        } else {
+            update_publish_job(&job_id, |j| {
+                j.phase = "creating".to_string();
+                j.status_label = "正在 Steam 创意工坊创建新作品条目…".to_string();
+            });
+            let create_call = {
+                let guard = mgr
+                    .inner
+                    .lock()
+                    .map_err(|_| "无法锁定 Steamworks 状态".to_string())?;
+                let api = guard
+                    .api
+                    .as_ref()
+                    .ok_or_else(|| "Steamworks 动态库不可用".to_string())?;
+                let ugc_ptr = api
+                    .steam_ugc
+                    .map(|f| unsafe { f() })
+                    .unwrap_or(std::ptr::null_mut());
+                if ugc_ptr.is_null() {
+                    return Err("ISteamUGC 接口不可用".to_string());
+                }
+                let create_fn = api
+                    .ugc_create_item
+                    .ok_or_else(|| "当前 steam_api64.dll 不支持 CreateItem".to_string())?;
+                unsafe { create_fn(ugc_ptr, app_id, WORKSHOP_FILE_TYPE_COMMUNITY) }
+            };
+            let created: CreateItemResultC = wait_for_steam_api_call(
+                mgr,
+                create_call,
+                CALLBACK_ID_CREATE_ITEM_RESULT,
+                None,
+                &job_id,
+                60,
+            )?;
+            let code = created.result;
+            let new_id = created.published_file_id;
+            needs_legal = created.user_needs_to_accept_legal;
+            if code != STEAM_ERESULT_OK || new_id == 0 {
+                return Err(format!("创建创意工坊条目失败: {}", format_steam_eresult(code)));
+            }
+            new_id
+        };
+
+        update_publish_job(&job_id, |j| {
+            j.published_file_id = Some(published_file_id.to_string());
+            j.workshop_url = Some(format!(
+                "https://steamcommunity.com/sharedfiles/filedetails/?id={published_file_id}"
+            ));
+            j.phase = "uploading".to_string();
+            j.status_label = "正在配置并提交工坊内容上传…".to_string();
+        });
+
+        let (update_handle, submit_call) = {
+            let guard = mgr
+                .inner
+                .lock()
+                .map_err(|_| "无法锁定 Steamworks 状态".to_string())?;
+            let api = guard
+                .api
+                .as_ref()
+                .ok_or_else(|| "Steamworks 动态库不可用".to_string())?;
+            let ugc_ptr = api
+                .steam_ugc
+                .map(|f| unsafe { f() })
+                .unwrap_or(std::ptr::null_mut());
+            if ugc_ptr.is_null() {
+                return Err("ISteamUGC 接口不可用".to_string());
+            }
+            let start_fn = api
+                .ugc_start_item_update
+                .ok_or_else(|| "缺少 StartItemUpdate".to_string())?;
+            let submit_fn = api
+                .ugc_submit_item_update
+                .ok_or_else(|| "缺少 SubmitItemUpdate".to_string())?;
+
+            let handle = unsafe { start_fn(ugc_ptr, app_id, published_file_id) };
+            if handle == 0 {
+                return Err("StartItemUpdate 返回了无效句柄".to_string());
+            }
+
+            let title_c = CString::new(req.title.trim())
+                .map_err(|_| "作品标题包含非法空字符".to_string())?;
+            if let Some(f) = api.ugc_set_item_title {
+                unsafe {
+                    f(ugc_ptr, handle, title_c.as_ptr());
+                }
+            }
+
+            let desc_c = CString::new(req.description.trim())
+                .map_err(|_| "作品简介包含非法空字符".to_string())?;
+            if let Some(f) = api.ugc_set_item_description {
+                unsafe {
+                    f(ugc_ptr, handle, desc_c.as_ptr());
+                }
+            }
+
+            if let Some(f) = api.ugc_set_item_visibility {
+                unsafe {
+                    f(ugc_ptr, handle, parse_visibility(req.visibility.as_deref()));
+                }
+            }
+
+            let mut cleaned_tags: Vec<String> = Vec::new();
+            let mut seen_tags: HashSet<String> = HashSet::new();
+            for t in std::iter::once("群侠传2.0".to_string()).chain(req.tags.iter().cloned()) {
+                let trimmed = t.trim().to_string();
+                if !trimmed.is_empty() && seen_tags.insert(trimmed.to_ascii_lowercase()) {
+                    cleaned_tags.push(trimmed);
+                }
+            }
+            if let Some(f) = api.ugc_set_item_tags {
+                let c_tags: Vec<CString> = cleaned_tags
+                    .iter()
+                    .filter_map(|t| CString::new(t.as_str()).ok())
+                    .collect();
+                let ptrs: Vec<*const c_char> = c_tags.iter().map(|s| s.as_ptr()).collect();
+                let arr = SteamParamStringArrayC {
+                    strings: ptrs.as_ptr(),
+                    num_strings: ptrs.len() as i32,
+                };
+                unsafe {
+                    f(ugc_ptr, handle, &arr);
+                }
+            }
+
+            if let Some(f) = api.ugc_set_item_metadata {
+                let meta_json = serde_json::json!({
+                    "engine": "jyx3",
+                    "modId": req.mod_id,
+                    "version": req.mod_version,
+                })
+                .to_string();
+                if let Ok(meta_c) = CString::new(meta_json) {
+                    unsafe {
+                        f(ugc_ptr, handle, meta_c.as_ptr());
+                    }
+                }
+            }
+
+            let content_str = staging_dir.to_string_lossy().to_string();
+            let content_c =
+                CString::new(content_str).map_err(|_| "临时打包目录路径包含非法字符".to_string())?;
+            let set_content_fn = api
+                .ugc_set_item_content
+                .ok_or_else(|| "缺少 SetItemContent".to_string())?;
+            if !unsafe { set_content_fn(ugc_ptr, handle, content_c.as_ptr()) } {
+                return Err("SetItemContent 设置工程目录失败".to_string());
+            }
+
+            if let (Some(prev_path), Some(set_prev_fn)) = (preview_file.as_ref(), api.ugc_set_item_preview) {
+                let prev_str = prev_path.to_string_lossy().to_string();
+                if let Ok(prev_c) = CString::new(prev_str) {
+                    unsafe {
+                        set_prev_fn(ugc_ptr, handle, prev_c.as_ptr());
+                    }
+                }
+            }
+
+            let note_str = req
+                .change_note
+                .as_deref()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Published from 侠启Studio");
+            let note_c = CString::new(note_str)
+                .unwrap_or_else(|_| CString::new("Published from 侠启Studio").unwrap());
+            let call = unsafe { submit_fn(ugc_ptr, handle, note_c.as_ptr()) };
+            (handle, call)
+        };
+
+        let submitted: SubmitItemUpdateResultC = wait_for_steam_api_call(
+            mgr,
+            submit_call,
+            CALLBACK_ID_SUBMIT_ITEM_UPDATE_RESULT,
+            Some(update_handle),
+            &job_id,
+            300,
+        )?;
+        let code = submitted.result;
+        needs_legal = needs_legal || submitted.user_needs_to_accept_legal;
+        if code != STEAM_ERESULT_OK {
+            return Err(format!("上传至 Steam 创意工坊失败: {}", format_steam_eresult(code)));
+        }
+
+        let final_id = if submitted.published_file_id != 0 {
+            submitted.published_file_id
+        } else {
+            published_file_id
+        };
+        Ok((final_id, needs_legal))
+    })();
+
+    let _ = fs::remove_dir_all(&staging_dir);
+
+    match result {
+        Ok((final_id, needs_legal)) => {
+            let final_id_str = final_id.to_string();
+            let now_secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let _ = write_project_publish_meta(
+                &req.project_path,
+                &SteamPublishMeta {
+                    published_file_id: final_id_str.clone(),
+                    app_id,
+                    title: Some(req.title.trim().to_string()),
+                    visibility: req.visibility.clone(),
+                    tags: Some(req.tags.clone()),
+                    preview_image_path: req.preview_image_path.clone(),
+                    last_published_at: Some(now_secs.to_string()),
+                },
+            );
+            update_publish_job(&job_id, |j| {
+                j.phase = "done".to_string();
+                j.status_label = if needs_legal {
+                    "已上传成功（需在 Steam 同意创意工坊协议后公开）".to_string()
+                } else {
+                    "已成功发布到 Steam 创意工坊！".to_string()
+                };
+                j.published_file_id = Some(final_id_str.clone());
+                j.workshop_url = Some(format!(
+                    "https://steamcommunity.com/sharedfiles/filedetails/?id={final_id_str}"
+                ));
+                j.needs_legal_agreement = needs_legal;
+                j.legal_agreement_url = if needs_legal {
+                    Some(STEAM_WORKSHOP_LEGAL_URL.to_string())
+                } else {
+                    None
+                };
+                if j.bytes_total > 0 {
+                    j.bytes_processed = j.bytes_total;
+                }
+            });
+        }
+        Err(err) => fail(err),
+    }
+}
+
+pub fn start_publish_project(req: SteamPublishRequest) -> Result<SteamPublishProgress, String> {
+    if req.title.trim().is_empty() {
+        return Err("作品标题不能为空".to_string());
+    }
+    let root = PathBuf::from(req.project_path.trim());
+    if !root.exists() {
+        return Err(format!("本地工程路径不存在: {}", root.display()));
+    }
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let job_id = format!("ws_pub_{nonce}_{}", std::process::id());
+    let initial = SteamPublishProgress {
+        job_id: job_id.clone(),
+        phase: "staging".to_string(),
+        status_label: "正在启动 Steam 创意工坊发布流程…".to_string(),
+        bytes_processed: 0,
+        bytes_total: 0,
+        published_file_id: req
+            .existing_published_file_id
+            .as_deref()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        workshop_url: None,
+        needs_legal_agreement: false,
+        legal_agreement_url: None,
+        error: None,
+    };
+    if let Ok(mut map) = publish_jobs().lock() {
+        map.insert(job_id.clone(), initial.clone());
+    }
+    std::thread::spawn(move || {
+        execute_publish_job(job_id, req);
+    });
+    Ok(initial)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verifies_win64_steam_ugc_struct_layouts() {
+        #[cfg(target_os = "windows")]
+        {
+            assert_eq!(std::mem::size_of::<CreateItemResultC>(), 24);
+            assert_eq!(std::mem::size_of::<SubmitItemUpdateResultC>(), 16);
+        }
+        assert_eq!(std::mem::size_of::<SteamParamStringArrayC>(), 16);
+    }
+
+    #[test]
+    fn stages_clean_project_dir_and_persists_publish_meta() {
+        let base = std::env::temp_dir().join(format!("jyx3-stage-test-{}", std::process::id()));
+        let src = base.join("proj");
+        let dst = base.join("staged");
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(src.join(".git")).unwrap();
+        fs::create_dir_all(src.join("scripts")).unwrap();
+        fs::write(src.join("mod.manifest.json"), "{}").unwrap();
+        fs::write(src.join("scripts").join("index.ts"), "export default {}").unwrap();
+        fs::write(src.join(".git").join("HEAD"), "ref: refs/heads/main").unwrap();
+
+        let meta = SteamPublishMeta {
+            published_file_id: "3788256066".to_string(),
+            app_id: DEFAULT_STEAM_APP_ID,
+            title: Some("测试工坊作品".to_string()),
+            visibility: Some("public".to_string()),
+            tags: Some(vec!["群侠传2.0".to_string(), "武侠".to_string()]),
+            preview_image_path: None,
+            last_published_at: Some("1760000000".to_string()),
+        };
+        write_project_publish_meta(src.to_str().unwrap(), &meta).unwrap();
+        let loaded = read_project_publish_meta(src.to_str().unwrap()).unwrap();
+        assert_eq!(loaded.published_file_id, "3788256066");
+
+        let count = copy_clean_project_dir_for_workshop(&src, &dst).unwrap();
+        assert_eq!(count, 2);
+        assert!(dst.join("mod.manifest.json").is_file());
+        assert!(dst.join("scripts").join("index.ts").is_file());
+        assert!(!dst.join(".git").exists());
+        assert!(!dst.join(PROJECT_STEAM_META_FILE).exists());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn parses_library_folders_vdf() {
+        let sample = r#"
+"libraryfolders"
+{
+	"0"
+	{
+		"path"		"C:\\Program Files (x86)\\Steam"
+	}
+	"1"
+	{
+		"path"		"D:\\SteamLibrary"
+	}
+}
+"#;
+        let libs = parse_library_folders_vdf(sample);
+        assert_eq!(libs.len(), 2);
+        assert_eq!(libs[0], PathBuf::from(r"C:\Program Files (x86)\Steam"));
+        assert_eq!(libs[1], PathBuf::from(r"D:\SteamLibrary"));
+    }
+
+    #[test]
+    fn parses_appworkshop_acf() {
+        let sample = r#"
+"AppWorkshop"
+{
+	"appid"		"2098790"
+	"WorkshopItemsInstalled"
+	{
+		"2962729276"
+		{
+			"size"		"467663070"
+			"timeupdated"		"1710000000"
+		}
+	}
+	"WorkshopItemDetails"
+	{
+		"2865781508"
+		{
+			"timeupdated"		"1700000000"
+		}
+	}
+}
+"#;
+        let parsed = parse_appworkshop_acf(sample);
+        assert_eq!(parsed.len(), 2);
+        let a = parsed.get("2962729276").unwrap();
+        assert!(a.installed);
+        assert_eq!(a.size, Some(467663070));
+        assert_eq!(a.time_updated, Some(1710000000));
+        let b = parsed.get("2865781508").unwrap();
+        assert!(!b.installed);
+        assert_eq!(b.time_updated, Some(1700000000));
+    }
+
+    #[test]
+    fn extracts_unique_workshop_ids_from_html() {
+        let html = r#"
+<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=2962729276&searchtext=">A</a>
+<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=2865781508">B</a>
+<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=2962729276">A dup</a>
+"#;
+        let ids = extract_workshop_ids_from_html(html);
+        assert_eq!(ids, vec!["2962729276".to_string(), "2865781508".to_string()]);
+    }
+
+    #[test]
+    fn enforces_steam_external_url_allowlist() {
+        assert!(is_allowed_external_url("https://store.steampowered.com/app/2098790/"));
+        assert!(is_allowed_external_url("https://steamcommunity.com/app/2098790/workshop/"));
+        assert!(is_allowed_external_url("steam://url/CommunityFilePage/2962729276"));
+        assert!(is_allowed_external_url("https://github.com/jynew/jynew"));
+        assert!(!is_allowed_external_url("file:///C:/Windows/System32/calc.exe"));
+        assert!(!is_allowed_external_url("https://evil.example.com/"));
+    }
+
+    #[test]
+    fn inspects_jyx3_and_legacy_jyx2_workshop_dirs() {
+        let base = std::env::temp_dir().join(format!("jyx3-ws-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let jyx3_dir = base.join("11111111");
+        fs::create_dir_all(&jyx3_dir).unwrap();
+        fs::write(
+            jyx3_dir.join("mod.manifest.json"),
+            r#"{"meta":{"id":"ws-mod","name":"工坊侠影","version":"1.2.0","author":"大侠","description":"测试"}}"#,
+        )
+        .unwrap();
+        let res1 = inspect_workshop_install_dir(&jyx3_dir);
+        assert_eq!(res1.compatibility, "jyx3-directory");
+        assert_eq!(res1.mod_id.as_deref(), Some("ws-mod"));
+        assert_eq!(res1.mod_name.as_deref(), Some("工坊侠影"));
+
+        let legacy_dir = base.join("22222222");
+        fs::create_dir_all(&legacy_dir).unwrap();
+        fs::write(
+            legacy_dir.join("demo.xml"),
+            "<GameModInfo><Id>demo</Id><Name>旧版武侠</Name><Author>原作者</Author></GameModInfo>",
+        )
+        .unwrap();
+        let res2 = inspect_workshop_install_dir(&legacy_dir);
+        assert_eq!(res2.compatibility, "legacy-jyx2");
+        assert_eq!(res2.mod_name.as_deref(), Some("旧版武侠"));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+}

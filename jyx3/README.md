@@ -70,4 +70,5 @@ pnpm run generate:catalog -- --mods=jyx2,roguelike --base-url=https://cdn.exampl
 | 数据校验 | **[Zod](https://zod.dev/)** (`zod`) | MIT | MOD Schema 定义、跨表引用校验与 JSON Schema 导出 |
 | 图标库 | **[Lucide Icons](https://lucide.dev/)** (`lucide-react`) | ISC | 编辑器与界面矢量图标库 |
 | 跨端轻端 | **[Tauri v2 & Serde](https://v2.tauri.app/)** (`@tauri-apps/api`, `tauri`, `tauri-plugin-opener`, `serde`, `serde_json`) | Apache-2.0 OR MIT | 桌面与移动端原生壳及本地工作区 IPC |
+| 本地网络 | **[reqwest](https://github.com/seanmonstar/reqwest)** (`reqwest`) | Apache-2.0 OR MIT | PC 本地端 Steam 创意工坊元数据查询与目录同步 HTTPS 客户端 |
 | 工具链 | **[TypeScript](https://www.typescriptlang.org/)** (`Apache-2.0`) · **[Vite](https://vite.dev/)** (`MIT`) · **[Tailwind CSS](https://tailwindcss.com/)** (`MIT`) · **[Vitest](https://vitest.dev/)** (`MIT`) · **[tsx](https://tsx.hirok.io/)** (`MIT`) · **[Wasmoon](https://github.com/ceifa/wasmoon)** (`MIT`) · **[meshoptimizer](https://github.com/zeux/meshoptimizer)** (`MIT`) · **[sharp](https://sharp.pixelplumbing.com/)** (`Apache-2.0`) · **[ffmpeg-static](https://github.com/eugeneware/ffmpeg-static)** (`GPL-3.0-or-later`，仅离线构建转码使用) | 见左 | 类型检查、打包构建、样式、测试与离线资产压缩转码管线 |

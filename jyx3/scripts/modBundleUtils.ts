@@ -81,7 +81,7 @@ export function buildModCatalog(opts: BuildCatalogOptions): ModSourceCatalog {
   return {
     schemaVersion: '1.0.0',
     sourceId: opts.sourceId ?? 'jyx3-builtin',
-    sourceName: opts.sourceName ?? 'JYX3 官方内置数据源',
+    sourceName: opts.sourceName ?? '官方内置数据源',
     description:
       opts.sourceDesc ??
       `随包内置 ${entries.map((e) => e.name).join(' / ') || '示例 MOD'}`,

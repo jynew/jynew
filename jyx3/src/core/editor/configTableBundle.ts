@@ -219,7 +219,7 @@ export function exportAllConfigTablesToZip(mod: ModPackage): Uint8Array {
   };
 
   const readmeLines = [
-    `JYX3 工程配置表导出包 — ${mod.meta.name} (${mod.meta.id} v${mod.meta.version})`,
+    `《群侠传，启动！ 2.0》工程配置表导出包 — ${mod.meta.name} (${mod.meta.id} v${mod.meta.version})`,
     `导出时间：${manifest.exportedAt}`,
     ``,
     `包含文件：`,
@@ -236,7 +236,7 @@ export function exportAllConfigTablesToZip(mod: ModPackage): Uint8Array {
     `使用说明：`,
     `  1. 解压后可直接用 Excel / WPS / LibreOffice 编辑任意 CSV 文件（已内置 UTF-8 BOM）。`,
     `  2. 请保留第一行表头与每行主键 ID 列；合并导入模式下仅保留需修改的列也会自动保留原表其他字段。`,
-    `  3. 编辑完成后，可将整个文件夹重新打包为 .zip，或直接在 JYX3 编辑器「文件 → 导入全部配置表」中多选修改后的 .csv 文件导入。`,
+    `  3. 编辑完成后，可将整个文件夹重新打包为 .zip，或直接在 侠启Studio「文件 → 导入全部配置表」中多选修改后的 .csv 文件导入。`,
   ];
 
   zipEntries.unshift(

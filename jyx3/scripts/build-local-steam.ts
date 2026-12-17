@@ -1,0 +1,276 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  BUILTIN_MOD_DESCRIPTORS,
+  parseSelectedModKeys,
+  type BuiltinModKey,
+} from '../src/core/store/builtinModsMeta';
+import { JYX3_STEAM_APP_ID } from '../src/core/store/steamWorkshop';
+
+function parseFlag(args: string[], prefix: string): string | undefined {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === prefix && i + 1 < args.length) return args[i + 1];
+    if (arg.startsWith(`${prefix}=`)) return arg.slice(prefix.length + 1);
+  }
+  return undefined;
+}
+
+function runOrThrow(
+  cmd: string,
+  args: string[],
+  opts: { cwd?: string; env?: NodeJS.ProcessEnv; shell?: boolean } = {}
+): void {
+  const res = spawnSync(cmd, args, {
+    cwd: opts.cwd ?? process.cwd(),
+    env: opts.env ?? process.env,
+    stdio: 'inherit',
+    shell: opts.shell ?? false,
+  });
+  if (res.error) throw res.error;
+  if (res.status !== 0) {
+    throw new Error(`命令执行失败 (${res.status}): ${cmd} ${args.join(' ')}`);
+  }
+}
+
+function resolveCargoBin(): string {
+  const ext = process.platform === 'win32' ? '.exe' : '';
+  const homeCargo = path.join(os.homedir(), '.cargo', 'bin', `cargo${ext}`);
+  if (fs.existsSync(homeCargo)) return homeCargo;
+  return `cargo${ext}`;
+}
+
+function resolveSteamRedistributable(repoRoot: string): { src: string; destName: string } | null {
+  const base = path.join(
+    repoRoot,
+    'jyx2',
+    'Assets',
+    'Plugins',
+    'Facepunch.Steamworks.2.3.2',
+    'redistributable_bin'
+  );
+  if (process.platform === 'win32') {
+    const src = path.join(base, 'win64', 'steam_api64.dll');
+    return fs.existsSync(src) ? { src, destName: 'steam_api64.dll' } : null;
+  }
+  if (process.platform === 'darwin') {
+    const src = path.join(base, 'osx', 'libsteam_api.bundle');
+    return fs.existsSync(src) ? { src, destName: 'libsteam_api.bundle' } : null;
+  }
+  const src = path.join(base, 'linux64', 'libsteam_api.so');
+  return fs.existsSync(src) ? { src, destName: 'libsteam_api.so' } : null;
+}
+
+function measureDir(rootDir: string): { files: number; totalBytes: number } {
+  let files = 0;
+  let totalBytes = 0;
+  const walk = (dir: string) => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) {
+        walk(full);
+      } else if (ent.isFile()) {
+        files++;
+        totalBytes += fs.statSync(full).size;
+      }
+    }
+  };
+  walk(rootDir);
+  return { files, totalBytes };
+}
+
+function distNeedsRebuildForRootBase(distDir: string): boolean {
+  const indexFile = path.join(distDir, 'index.html');
+  const catalogFile = path.join(distDir, 'mods', 'catalog.json');
+  if (!fs.existsSync(indexFile) || !fs.existsSync(catalogFile)) return true;
+  const html = fs.readFileSync(indexFile, 'utf8');
+  if (html.includes('/jynew/assets/')) return true;
+  const catalog = fs.readFileSync(catalogFile, 'utf8');
+  if (catalog.includes('"/jynew/')) return true;
+  return false;
+}
+
+async function main(): Promise<void> {
+  const args = process.argv.slice(2);
+  const jyx3Root = process.cwd();
+  const repoRoot = path.resolve(jyx3Root, '..');
+  const distDir = path.join(jyx3Root, 'dist');
+  const skipWeb = args.includes('--skip-web');
+  const noOptimize = args.includes('--no-optimize');
+  const makeZip = args.includes('--zip');
+
+  const modsFlag = parseFlag(args, '--mods') ?? process.env.JYX3_MODS ?? 'sample,roguelike,jyx2';
+  const selectedMods: BuiltinModKey[] = parseSelectedModKeys(modsFlag, [
+    'sample',
+    'roguelike',
+    'jyx2',
+  ]);
+  const appIdRaw = parseFlag(args, '--app-id') ?? String(JYX3_STEAM_APP_ID);
+  const appId = Number.parseInt(appIdRaw, 10);
+  if (!Number.isInteger(appId) || appId <= 0) {
+    throw new Error(`无效的 Steam AppID: ${appIdRaw}`);
+  }
+
+  const outRel = parseFlag(args, '--out') ?? path.join('release', 'JYX3-Local-Steam');
+  const outDir = path.resolve(jyx3Root, outRel);
+
+  const sourceName = `本地内置数据源 (${selectedMods
+    .map((k) => BUILTIN_MOD_DESCRIPTORS[k].name)
+    .join(' + ')})`;
+
+  console.log('============================================================');
+  console.log(`[JYX3 Local Steam Bundle] 内置 MOD: ${selectedMods.join(', ')}`);
+  console.log(`[JYX3 Local Steam Bundle] Steam AppID: ${appId}`);
+  console.log(`[JYX3 Local Steam Bundle] 输出目录: ${outDir}`);
+  console.log('============================================================');
+
+  // 1. Build completely self-contained offline frontend at root basePath `/`
+  const shouldBuildWeb = !skipWeb || distNeedsRebuildForRootBase(distDir);
+  if (shouldBuildWeb) {
+    const webArgs = ['run', 'build:web', '--', `--mods=${selectedMods.join(',')}`];
+    if (noOptimize) {
+      webArgs.push('--no-optimize');
+    }
+    console.log('\n[1/4] 正在构建完全离线前端与内置 MOD 资源包 (JYX3_BASE_PATH=/)...');
+    if (process.platform === 'win32') {
+      runOrThrow('cmd.exe', ['/d', '/s', '/c', 'pnpm', ...webArgs], {
+        cwd: jyx3Root,
+        env: {
+          ...process.env,
+          JYX3_BASE_PATH: '/',
+          JYX3_MODS: selectedMods.join(','),
+          JYX3_SOURCE_NAME: sourceName,
+        },
+      });
+    } else {
+      runOrThrow('pnpm', webArgs, {
+        cwd: jyx3Root,
+        env: {
+          ...process.env,
+          JYX3_BASE_PATH: '/',
+          JYX3_MODS: selectedMods.join(','),
+          JYX3_SOURCE_NAME: sourceName,
+        },
+      });
+    }
+  } else {
+    console.log('\n[1/4] 复用已有根目录 dist/ 资源包 (--skip-web)...');
+  }
+
+  if (distNeedsRebuildForRootBase(distDir)) {
+    throw new Error('dist/ 校验失败：缺少 index.html/catalog.json 或包含非根路径 /jynew/ 前缀');
+  }
+
+  // 2. Compile Tauri v2 release binary with `local-bundle` feature (reads sibling www/ natively)
+  console.log('\n[2/4] 正在编译 Tauri v2 本地原生可执行程序 (release + local-bundle)...');
+  const cargoBin = resolveCargoBin();
+  const cargoDir = path.dirname(cargoBin);
+  const envWithCargo: NodeJS.ProcessEnv = {
+    ...process.env,
+    PATH: cargoDir && cargoDir !== '.' ? `${cargoDir}${path.delimiter}${process.env.PATH ?? ''}` : process.env.PATH,
+    TAURI_CONFIG: JSON.stringify({
+      build: {
+        frontendDist: './local-shell-dist',
+      },
+    }),
+  };
+  runOrThrow(
+    cargoBin,
+    [
+      'build',
+      '--release',
+      '--manifest-path',
+      path.join(jyx3Root, 'src-tauri', 'Cargo.toml'),
+      '--features',
+      'local-bundle',
+    ],
+    { cwd: jyx3Root, env: envWithCargo }
+  );
+
+  const exeName = process.platform === 'win32' ? 'jyx3.exe' : 'jyx3';
+  const builtExe = path.join(jyx3Root, 'src-tauri', 'target', 'release', exeName);
+  if (!fs.existsSync(builtExe)) {
+    throw new Error(`未找到编译产物: ${builtExe}`);
+  }
+
+  // 3. Assemble standalone portable package directory
+  console.log('\n[3/4] 正在组装完全本地包与 Steamworks 运行环境...');
+  fs.rmSync(outDir, { recursive: true, force: true });
+  fs.mkdirSync(outDir, { recursive: true });
+
+  const finalExeName = process.platform === 'win32' ? '群侠传，启动！ 2.0.exe' : '群侠传，启动！ 2.0';
+  fs.copyFileSync(builtExe, path.join(outDir, finalExeName));
+
+  // Copy Steamworks redistributable DLL/SO (read-only extraction from ../jyx2)
+  const steamLib = resolveSteamRedistributable(repoRoot);
+  if (steamLib) {
+    fs.copyFileSync(steamLib.src, path.join(outDir, steamLib.destName));
+    console.log(`  ✓ 已打包 Steamworks 运行库: ${steamLib.destName}`);
+  } else {
+    console.warn('  ! 未找到 steam_api64.dll，将以离线目录 + 在线浏览模式运行');
+  }
+
+  // Write steam_appid.txt so standalone double-click connects to AppID 2098790
+  fs.writeFileSync(path.join(outDir, 'steam_appid.txt'), `${appId}\n`, 'utf8');
+  console.log(`  ✓ 已写入 steam_appid.txt (${appId})`);
+
+  // Copy complete offline frontend & all built-in MODs into www/
+  const targetWwwDir = path.join(outDir, 'www');
+  fs.cpSync(distDir, targetWwwDir, { recursive: true });
+  console.log(`  ✓ 已复制完整离线前端与内置 MOD 资源 -> www/`);
+
+  // Write Chinese usage README right inside the local bundle
+  const localReadme = `《群侠传，启动！ 2.0》· 完全本地 PC 版（Steam 创意工坊集成版）
+================================================================
+
+1. 直接启动（完全本地，无需安装、无需联网即可游玩全部内置模组）
+   - 双击本目录中的 ${finalExeName} 即可启动。
+   - 请保持 ${finalExeName}、${steamLib?.destName ?? 'steam_api64.dll'}、steam_appid.txt 与 www/ 文件夹在同一目录下。
+   - 本包已随包完整内置：
+     ${selectedMods.map((k) => `· ${BUILTIN_MOD_DESCRIPTORS[k].name} (${BUILTIN_MOD_DESCRIPTORS[k].subtitle})`).join('\n     ')}
+
+2. 连接 Steam 创意工坊（AppID ${appId}）
+   - 在本地启动并登录 Steam 客户端后，打开 ${finalExeName} 即可自动直连 Steam 创意工坊：
+     · 首页默认将「内置作品 / 本地工程 / Steam 创意工坊」整合在同一网格视图中展示，也可点击顶部「创意工坊」或工具栏「创意工坊」页签单独浏览、排序与搜索。
+     · 支持一键订阅并下载、查看实时下载进度、取消订阅，已安装的 2.0 工坊 MOD 可直接在首页点击「进入游戏」游玩或「克隆到本地修改」。
+     · 即使未启动 Steam 客户端，仍可离线自动识别本地 Steam 库中的已下载工坊目录（steamapps/workshop/content/${appId}），也可在「制作工具 → 数据源管理」中自定义工坊目录。
+
+3. 本地工程直接发布到 Steam 创意工坊（PC 本地版专属）
+   - 在「侠启Studio → 文件 → 发布 / 更新到 Steam 创意工坊」或「工程设置 → 发布到 Steam 创意工坊」中，可将你的本地 MOD 工程一键打包上传到 Steam 创意工坊（支持新建作品与更新已有作品，自动记住 PublishedFileID）。
+   - 也可以在首页打开任意本地工程的「详情」点击「发布到 Steam 工坊」。
+
+4. 存档与本地工程目录
+   - 存档与本地工程自动保存在系统应用数据目录（Windows: %APPDATA%\\org.jynew.jyx3\\），升级或移动本地包不会丢失存档。
+`;
+  fs.writeFileSync(path.join(outDir, 'README-LOCAL.txt'), localReadme, 'utf8');
+
+  const stats = measureDir(outDir);
+  console.log(
+    `\n[4/4] 完全本地包构建完成！共 ${stats.files} 个文件，总大小 ${(stats.totalBytes / (1024 * 1024)).toFixed(2)} MB`
+  );
+  console.log(`      启动文件: ${path.join(outDir, finalExeName)}`);
+
+  if (makeZip) {
+    const zipPath = `${outDir}.zip`;
+    fs.rmSync(zipPath, { force: true });
+    console.log(`\n[Zip] 正在压缩归档 -> ${zipPath} ...`);
+    if (process.platform === 'win32') {
+      runOrThrow('powershell', [
+        '-NoProfile',
+        '-Command',
+        `Compress-Archive -Path '${outDir}\\*' -DestinationPath '${zipPath}' -Force`,
+      ]);
+    } else {
+      runOrThrow('zip', ['-r', zipPath, '.'], { cwd: outDir });
+    }
+    const zipSizeMb = (fs.statSync(zipPath).size / (1024 * 1024)).toFixed(2);
+    console.log(`      ZIP 归档完成: ${zipPath} (${zipSizeMb} MB)`);
+  }
+}
+
+main().catch((err) => {
+  console.error('[JYX3 Local Steam Bundle] 失败:', err instanceof Error ? err.message : err);
+  process.exit(1);
+});

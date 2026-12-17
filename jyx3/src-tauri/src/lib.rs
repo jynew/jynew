@@ -1,8 +1,13 @@
+mod steam_workshop;
+
 use serde::Serialize;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Assets, Manager, RunEvent, Runtime};
+use tauri_plugin_opener::OpenerExt;
+use tauri::utils::assets::{AssetKey, AssetsIter, CspHash};
 
 #[derive(Serialize)]
 struct PlatformInfo {
@@ -525,10 +530,185 @@ fn write_workspace_state(app: AppHandle, payload: String) -> Result<(), String> 
     fs::write(file, payload).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn steam_workshop_status(
+    custom_workshop_dir: Option<String>,
+) -> steam_workshop::SteamWorkshopStatus {
+    steam_workshop::get_status(custom_workshop_dir.as_deref())
+}
+
+#[tauri::command]
+fn steam_workshop_reconnect(
+    custom_workshop_dir: Option<String>,
+) -> steam_workshop::SteamWorkshopStatus {
+    steam_workshop::reconnect(custom_workshop_dir.as_deref())
+}
+
+#[tauri::command]
+async fn steam_workshop_sync(
+    options: Option<steam_workshop::SteamWorkshopSyncOptions>,
+) -> steam_workshop::SteamWorkshopSyncResponse {
+    steam_workshop::sync_workshop(options.unwrap_or_default()).await
+}
+
+#[tauri::command]
+fn steam_workshop_subscribe(
+    published_file_id: String,
+) -> Result<steam_workshop::SteamWorkshopActionResult, String> {
+    let id = published_file_id
+        .trim()
+        .parse::<u64>()
+        .map_err(|_| format!("无效的 Steam 创意工坊 ID: {published_file_id}"))?;
+    Ok(steam_workshop::global_steam_manager().subscribe_item(id))
+}
+
+#[tauri::command]
+fn steam_workshop_unsubscribe(
+    published_file_id: String,
+) -> Result<steam_workshop::SteamWorkshopActionResult, String> {
+    let id = published_file_id
+        .trim()
+        .parse::<u64>()
+        .map_err(|_| format!("无效的 Steam 创意工坊 ID: {published_file_id}"))?;
+    Ok(steam_workshop::global_steam_manager().unsubscribe_item(id))
+}
+
+#[tauri::command]
+fn steam_workshop_download(
+    published_file_id: String,
+) -> Result<steam_workshop::SteamWorkshopActionResult, String> {
+    let id = published_file_id
+        .trim()
+        .parse::<u64>()
+        .map_err(|_| format!("无效的 Steam 创意工坊 ID: {published_file_id}"))?;
+    Ok(steam_workshop::global_steam_manager().download_item(id))
+}
+
+#[tauri::command]
+fn steam_workshop_read_project_meta(
+    project_path: String,
+) -> Option<steam_workshop::SteamPublishMeta> {
+    steam_workshop::read_project_publish_meta(&project_path)
+}
+
+#[tauri::command]
+fn steam_workshop_start_publish(
+    request: steam_workshop::SteamPublishRequest,
+) -> Result<steam_workshop::SteamPublishProgress, String> {
+    steam_workshop::start_publish_project(request)
+}
+
+#[tauri::command]
+fn steam_workshop_publish_progress(
+    job_id: String,
+) -> Option<steam_workshop::SteamPublishProgress> {
+    steam_workshop::get_publish_progress(&job_id)
+}
+
+#[tauri::command]
+fn steam_open_url(app: AppHandle, url: String, prefer_overlay: Option<bool>) -> Result<bool, String> {
+    let trimmed = url.trim();
+    if !steam_workshop::is_allowed_external_url(trimmed) {
+        return Err(format!("拒绝打开未授权外部链接: {trimmed}"));
+    }
+    if prefer_overlay.unwrap_or(false) && trimmed.starts_with("https://") {
+        let mgr = steam_workshop::global_steam_manager();
+        mgr.ensure_initialized(false);
+        if mgr.try_open_in_overlay(trimmed) {
+            return Ok(true);
+        }
+    }
+    app.opener()
+        .open_url(trimmed, None::<&str>)
+        .map_err(|e| format!("无法打开链接 {trimmed}: {e}"))?;
+    Ok(true)
+}
+
+struct DiskDirAssets<R: Runtime> {
+    root_dir: PathBuf,
+    fallback: Box<dyn Assets<R>>,
+}
+
+impl<R: Runtime> DiskDirAssets<R> {
+    fn new(root_dir: PathBuf, fallback: Box<dyn Assets<R>>) -> Self {
+        Self { root_dir, fallback }
+    }
+}
+
+impl<R: Runtime> Assets<R> for DiskDirAssets<R> {
+    fn get(&self, key: &AssetKey) -> Option<Cow<'_, [u8]>> {
+        let rel = key.as_ref().trim_start_matches('/');
+        if rel.is_empty() {
+            let idx = self.root_dir.join("index.html");
+            return fs::read(&idx)
+                .ok()
+                .map(Cow::Owned)
+                .or_else(|| self.fallback.get(key));
+        }
+        if !is_safe_rel_path(rel) {
+            return None;
+        }
+        let target = self.root_dir.join(rel);
+        if target.is_file() {
+            return fs::read(&target).ok().map(Cow::Owned);
+        }
+        if rel == "index.html" {
+            return self.fallback.get(key);
+        }
+        None
+    }
+
+    fn iter(&self) -> Box<AssetsIter<'_>> {
+        Box::new(std::iter::empty())
+    }
+
+    fn csp_hashes(&self, html_path: &AssetKey) -> Box<dyn Iterator<Item = CspHash<'_>> + '_> {
+        self.fallback.csp_hashes(html_path)
+    }
+}
+
+fn find_external_www_dir() -> Option<PathBuf> {
+    if let Ok(env_dir) = std::env::var("JYX3_WWW_DIR") {
+        let p = PathBuf::from(env_dir.trim());
+        if p.join("index.html").is_file() {
+            return Some(p);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            for candidate in [parent.join("www"), parent.join("dist")] {
+                if candidate.join("index.html").is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    None
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let mut context = tauri::generate_context!();
+
+    if let Some(www_dir) = find_external_www_dir() {
+        let dummy_root = www_dir.clone();
+        let placeholder: Box<dyn Assets<_>> =
+            Box::new(tauri::utils::assets::EmbeddedAssets::new(
+                tauri::utils::assets::phf::Map::new(),
+                &[],
+                tauri::utils::assets::phf::Map::new(),
+            ));
+        let prev = context.set_assets(placeholder);
+        context.set_assets(Box::new(DiskDirAssets::new(dummy_root, prev)));
+    }
+
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .setup(|_| {
+            // Try initializing Steamworks lazily without blocking if Steam is not running
+            let _ = steam_workshop::global_steam_manager().ensure_initialized(false);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_platform_info,
             list_mods,
@@ -548,8 +728,24 @@ pub fn run() {
             delete_mod_project_asset,
             open_project_dir_in_explorer,
             read_workspace_state,
-            write_workspace_state
+            write_workspace_state,
+            steam_workshop_status,
+            steam_workshop_reconnect,
+            steam_workshop_sync,
+            steam_workshop_subscribe,
+            steam_workshop_unsubscribe,
+            steam_workshop_download,
+            steam_workshop_read_project_meta,
+            steam_workshop_start_publish,
+            steam_workshop_publish_progress,
+            steam_open_url
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running JYX3 tauri application");
+        .build(context)
+        .expect("error while building JYX3 tauri application");
+
+    app.run(|_app_handle, event| {
+        if let RunEvent::Exit = event {
+            steam_workshop::global_steam_manager().shutdown();
+        }
+    });
 }
