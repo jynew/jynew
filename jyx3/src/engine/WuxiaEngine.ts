@@ -4088,7 +4088,7 @@ export class WuxiaEngine {
           }
         }
         if (this.inputBlocked) {
-          if (!isScriptedWalking) this.player.gltfHandleUpdateOnly(dt);
+          if (!isScriptedWalking) this.player.gltfHandleUpdateOnly(dt, elapsed);
         }
         this.story.update(dt, this.core.camera);
         this.cameraRig.updateExplore(dt, this.player.pos, this.player.rotY);
