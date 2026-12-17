@@ -139,7 +139,7 @@ export const GameplayRulesSection: React.FC = () => {
                   {
                     id: 'classic-wuxia' as const,
                     title: '经典武侠规则 (classic-wuxia)',
-                    desc: '继承完整的《群侠传，启动！ 2.0》武侠数值体系、战棋招式计算、内力轻功与修炼规则（推荐默认）。',
+                    desc: '继承完整的《群侠传，启动！》武侠数值体系、战棋招式计算、内力轻功与修炼规则（推荐默认）。',
                   },
                   {
                     id: 'blank' as const,

@@ -6,6 +6,8 @@ declare const __JYX3_BUILD_CONFIG__: {
   defaultSourceUrl: string;
   sourceName: string;
   mode: 'serve' | 'build';
+  gitCommit?: string;
+  builtAt?: string;
 };
 
 declare module 'three/examples/jsm/libs/meshopt_decoder.module.js' {

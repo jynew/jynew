@@ -892,7 +892,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
                     确认退出 侠启Studio？
                   </h3>
                   <p className="mt-0.5 text-xs text-stone-400">
-                    退出后将返回《群侠传，启动！ 2.0》首页
+                    退出后将返回《群侠传，启动！》首页
                   </p>
                 </div>
               </div>

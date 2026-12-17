@@ -43,7 +43,7 @@ export function SteamLink({
   ref,
   href = JYX3_STEAM_STORE_URL,
   label = 'Steam',
-  title = 'Steam 商店页面（《群侠传，启动！ 2.0》）',
+  title = 'Steam 商店页面（《群侠传，启动！》）',
 }: {
   ref?: React.Ref<HTMLAnchorElement>;
   href?: string;

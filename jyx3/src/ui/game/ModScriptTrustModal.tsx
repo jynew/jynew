@@ -52,7 +52,7 @@ export const ModScriptTrustModal: React.FC = () => {
             （指纹 <code className="rounded bg-stone-950 px-1.5 py-0.5 text-[11px] text-sky-300">{pendingScriptTrust.scriptHash}</code>）。
           </p>
           <p>
-            《群侠传，启动！ 2.0》使用本地 TypeScript 运行时执行 MOD 规则与自定义界面脚本，仅遮蔽常见宿主全局对象。请仅在确认来源可靠时允许执行；若脚本内容后续发生变化，系统会再次提示确认。
+            《群侠传，启动！》使用本地 TypeScript 运行时执行 MOD 规则与自定义界面脚本，仅遮蔽常见宿主全局对象。请仅在确认来源可靠时允许执行；若脚本内容后续发生变化，系统会再次提示确认。
           </p>
         </div>
 

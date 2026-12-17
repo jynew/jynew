@@ -9,6 +9,7 @@ import {
   Layers,
   Loader2,
   Lock,
+  Mail,
   Play,
   Plus,
   RefreshCw,
@@ -23,6 +24,8 @@ import {
   X,
 } from 'lucide-react';
 import { getJyx2UiUrl, resolveImageAssetUrl } from '../../assets/jyx2Assets';
+import openSourceSealImg from '../../assets/ink/open-source-seal.webp';
+import { APP_META, getAppReleaseInfo } from '../../core/meta/appMeta';
 import {
   canEditStoreMod,
   getModSourceOriginBadge,
@@ -513,17 +516,21 @@ export const ModStoreHub: React.FC = () => {
 
   const activeCategoryLabel =
     filter.category !== 'all' ? SHORT_CATEGORY_LABELS[filter.category] : null;
+  const releaseInfo = useMemo(() => getAppReleaseInfo(), []);
 
   return (
     <div data-game-scope="store" className="ink-paper library">
       <header className="ink-head">
-        <span className="ink-seal">开源</span>
+        <img
+          src={openSourceSealImg}
+          alt="开源"
+          title="开源项目"
+          draggable={false}
+          className="library-open-seal"
+        />
         <div className="library-brand">
-          <div className="library-brand-row">
-            <h1>群侠传，启动！ 2.0</h1>
-            <span className="library-brand-tag">武侠社区</span>
-          </div>
-          <p className="library-brand-tagline">开源+自由社区，一切均免费</p>
+          <h1>《群侠传，启动！》</h1>
+          <p className="library-brand-tagline">自由社区，一切均免费</p>
         </div>
         <div className="ink-tools">
           <GitHubLink />
@@ -1088,6 +1095,46 @@ export const ModStoreHub: React.FC = () => {
           </section>
         )}
       </main>
+      <footer className="library-footer" data-testid="store-footer" aria-label="版权与联系信息">
+        <div className="library-footer-left">
+          <span className="library-footer-copy">
+            版权所属：<strong>{APP_META.copyrightOwner}</strong>
+          </span>
+          <i aria-hidden="true">·</i>
+          <span
+            className="library-footer-ver"
+            title={
+              releaseInfo.builtAt
+                ? `发布版本 ${releaseInfo.displayVersion} · 构建日期 ${releaseInfo.builtAt}`
+                : `发布版本 ${releaseInfo.displayVersion}`
+            }
+          >
+            发布版本：{releaseInfo.displayVersion}
+            {releaseInfo.builtAt ? ` (${releaseInfo.builtAt})` : ''}
+          </span>
+          <i aria-hidden="true">·</i>
+          <a href={APP_META.licenseUrl} target="_blank" rel="noopener noreferrer">
+            开源协议
+          </a>
+          <a href={APP_META.communityLicenseUrl} target="_blank" rel="noopener noreferrer">
+            社区素材协议
+          </a>
+        </div>
+        <div className="library-footer-right">
+          <a
+            href={APP_META.contactMailto}
+            className="library-footer-contact"
+            title={`发送邮件联系我们：${APP_META.contactEmail}`}
+          >
+            <Mail aria-hidden="true" />
+            <span>联系我们：{APP_META.contactEmail}</span>
+          </a>
+          <i aria-hidden="true">·</i>
+          <a href={APP_META.issuesUrl} target="_blank" rel="noopener noreferrer">
+            问题反馈
+          </a>
+        </div>
+      </footer>
       {open === 'settings' && <GameSettings onBack={() => setOpen(null)} />}
       {open === 'filters' && (
         <div className="ink-shade" data-game-scope="filters" data-layer="25">

@@ -5,18 +5,19 @@ import {
   ExternalLink,
   HeartHandshake,
   Info,
+  Mail,
   Scale,
   ShieldAlert,
   Sparkles,
+  Tag,
   X,
 } from 'lucide-react';
-import pkg from '../../../package.json';
+import { APP_META, getAppReleaseInfo } from '../../core/meta/appMeta';
 import {
   OPEN_SOURCE_CREDITS,
   RUNTIME_AND_EDITOR_CREDITS,
   TOOLCHAIN_CREDITS,
 } from '../../core/meta/openSourceCredits';
-import { JYX3_GITHUB_REPO_URL, JYX3_GITHUB_TREE_URL } from '../../core/mod/modAgentsDocs';
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { useEscapeKey } from '../common/useEscapeKey';
@@ -25,13 +26,11 @@ interface EditorAboutModalProps {
   onClose: () => void;
 }
 
-const LICENSE_URL = `${JYX3_GITHUB_REPO_URL}/blob/main/LICENSE`;
-const COMMUNITY_LICENSE_URL = `${JYX3_GITHUB_REPO_URL}/blob/main/COMMUNITY_LICENSE_FOR_JYX2/README.md`;
-
 export const EditorAboutModal: React.FC<EditorAboutModalProps> = ({ onClose }) => {
   const mod = useEditorStore((s) => s.mod);
   const pushToast = useGameStore((s) => s.pushToast);
   const [copied, setCopied] = useState(false);
+  const [copiedEmail, setCopiedEmail] = useState(false);
   const [activeTab, setActiveTab] = useState<'overview' | 'credits'>('overview');
 
   useEscapeKey(onClose);
@@ -40,16 +39,26 @@ export const EditorAboutModal: React.FC<EditorAboutModalProps> = ({ onClose }) =
     typeof window !== 'undefined' &&
     ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
   const runtimeLabel = isTauri ? 'Tauri v2 原生桌面端' : 'Web 浏览器端';
-  const appVersion = pkg.version || '0.1.0';
+  const release = getAppReleaseInfo();
+  const appVersion = release.version;
+
+  const handleCopyEmail = () => {
+    void navigator.clipboard?.writeText(APP_META.contactEmail).then(() => {
+      setCopiedEmail(true);
+      pushToast(`已复制联系邮箱 ${APP_META.contactEmail}`, 'success');
+      window.setTimeout(() => setCopiedEmail(false), 1600);
+    });
+  };
 
   const handleCopyInfo = () => {
     const creditSummary = RUNTIME_AND_EDITOR_CREDITS.map(
       (c) => `${c.name} (${c.license})`
     ).join(', ');
     const text = [
-      `侠启Studio（群侠传，启动！ 2.0）v${appVersion}`,
-      `版权方：jynew 开源项目（jynew开源）`,
-      `开源仓库：${JYX3_GITHUB_REPO_URL}`,
+      `${APP_META.studioName}（${APP_META.productName}）${release.displayVersion}${release.builtAt ? ` · ${release.builtAt}` : ''}`,
+      `版权所属：${APP_META.copyrightOwner}（${APP_META.communitySlogan}）`,
+      `联系我们：${APP_META.contactEmail}`,
+      `开源仓库：${APP_META.repoUrl}`,
       `协议说明：jynew 开源协议 & 金群社区素材协议 (COMMUNITY_LICENSE_FOR_JYX2)`,
       `引用开源组件：${creditSummary}`,
       `运行环境：${runtimeLabel}`,
@@ -89,11 +98,16 @@ export const EditorAboutModal: React.FC<EditorAboutModalProps> = ({ onClose }) =
                     侠启Studio · 编辑器信息
                   </h2>
                   <span className="rounded-md border border-amber-500/35 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-200">
-                    v{appVersion}
+                    {release.displayVersion}
                   </span>
+                  {release.builtAt && (
+                    <span className="rounded-md border border-stone-700/80 bg-stone-900/80 px-1.5 py-0.5 font-mono text-[10px] text-stone-400">
+                      {release.builtAt}
+                    </span>
+                  )}
                 </div>
                 <p className="mt-0.5 text-[11px] text-stone-400">
-                  《群侠传，启动！ 2.0》官方所见即所得 3D 武侠 MOD 创作工作室
+                  《群侠传，启动！》官方所见即所得 3D 武侠 MOD 创作工作室
                 </p>
               </div>
             </div>
@@ -145,20 +159,36 @@ export const EditorAboutModal: React.FC<EditorAboutModalProps> = ({ onClose }) =
               <div className="rounded-xl border border-amber-500/35 bg-amber-950/20 p-3.5">
                 <div className="flex items-center gap-2 text-xs font-bold text-amber-200">
                   <Scale className="h-4 w-4 text-amber-400" />
-                  <span>版权声明与开源归属</span>
+                  <span>版权所属与开源归属</span>
                 </div>
                 <div className="mt-2 space-y-1.5 text-[11px] leading-relaxed text-stone-200">
                   <div className="flex flex-wrap items-baseline gap-1.5">
-                    <span className="text-stone-400">版权方：</span>
-                    <strong className="text-amber-100">jynew 开源项目（jynew开源）</strong>
+                    <span className="text-stone-400">版权所属：</span>
+                    <strong className="text-amber-100">{APP_META.copyrightOwner}</strong>
+                    <span className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-200/90">
+                      {APP_META.communitySlogan}
+                    </span>
                   </div>
                   <div className="flex flex-wrap items-baseline gap-1.5">
                     <span className="text-stone-400">版权声明：</span>
-                    <span>Copyright © jynew开源 · 金庸群侠传 3D 重制版开源社区</span>
+                    <span>{APP_META.copyrightNotice}</span>
+                  </div>
+                  <div className="flex flex-wrap items-baseline gap-1.5">
+                    <span className="text-stone-400">发布版本：</span>
+                    <span className="inline-flex items-center gap-1.5 font-mono text-stone-100">
+                      <Tag className="h-3 w-3 text-amber-400" />
+                      v{appVersion}
+                      {release.gitCommit && (
+                        <span className="text-stone-400">({release.gitCommit})</span>
+                      )}
+                      {release.builtAt && (
+                        <span className="text-stone-400">· 构建日期 {release.builtAt}</span>
+                      )}
+                    </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1">
                     <a
-                      href={JYX3_GITHUB_REPO_URL}
+                      href={APP_META.repoUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 font-mono text-[11px] text-sky-300 underline-offset-2 hover:text-sky-200 hover:underline"
@@ -166,7 +196,7 @@ export const EditorAboutModal: React.FC<EditorAboutModalProps> = ({ onClose }) =
                       github.com/jynew/jynew <ExternalLink className="h-3 w-3" />
                     </a>
                     <a
-                      href={LICENSE_URL}
+                      href={APP_META.licenseUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-[11px] text-stone-300 underline-offset-2 hover:text-amber-200 hover:underline"
@@ -174,7 +204,7 @@ export const EditorAboutModal: React.FC<EditorAboutModalProps> = ({ onClose }) =
                       项目 LICENSE <ExternalLink className="h-3 w-3" />
                     </a>
                     <a
-                      href={COMMUNITY_LICENSE_URL}
+                      href={APP_META.communityLicenseUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-[11px] text-stone-300 underline-offset-2 hover:text-amber-200 hover:underline"
@@ -182,6 +212,48 @@ export const EditorAboutModal: React.FC<EditorAboutModalProps> = ({ onClose }) =
                       金群社区素材协议 <ExternalLink className="h-3 w-3" />
                     </a>
                   </div>
+                </div>
+              </div>
+
+              {/* Contact Us Card */}
+              <div
+                data-testid="about-contact-card"
+                className="rounded-xl border border-sky-500/30 bg-sky-950/15 p-3.5"
+              >
+                <div className="flex items-center gap-2 text-xs font-bold text-sky-200">
+                  <Mail className="h-4 w-4 text-sky-400" />
+                  <span>联系我们</span>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-300">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-stone-400">官方邮箱：</span>
+                    <a
+                      href={APP_META.contactMailto}
+                      className="font-mono font-semibold text-sky-300 underline-offset-2 hover:text-sky-200 hover:underline"
+                    >
+                      {APP_META.contactEmail}
+                    </a>
+                    <button
+                      type="button"
+                      onClick={handleCopyEmail}
+                      className="inline-flex items-center gap-1 rounded-md border border-stone-700 bg-stone-900 px-2 py-0.5 text-[10px] text-stone-300 transition hover:border-sky-500/60 hover:text-sky-200"
+                    >
+                      {copiedEmail ? (
+                        <Check className="h-3 w-3 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                      {copiedEmail ? '已复制' : '复制邮箱'}
+                    </button>
+                  </div>
+                  <a
+                    href={APP_META.issuesUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] text-stone-300 underline-offset-2 hover:text-amber-200 hover:underline"
+                  >
+                    社区反馈 / Issues <ExternalLink className="h-3 w-3" />
+                  </a>
                 </div>
               </div>
 
@@ -260,7 +332,7 @@ export const EditorAboutModal: React.FC<EditorAboutModalProps> = ({ onClose }) =
           ) : (
             <div className="space-y-4">
               <p className="text-[11px] leading-relaxed text-stone-400">
-                《群侠传，启动！ 2.0》与 侠启Studio 衷心感谢以下优秀开源项目与社区贡献者。下列全部组件均按其各自开源协议使用并清晰署名（同步载于仓库首页{' '}
+                《群侠传，启动！》与 侠启Studio 衷心感谢以下优秀开源项目与社区贡献者。下列全部组件均按其各自开源协议使用并清晰署名（同步载于仓库首页{' '}
                 <code className="text-stone-300">README.md</code>）：
               </p>
 
@@ -353,7 +425,7 @@ export const EditorAboutModal: React.FC<EditorAboutModalProps> = ({ onClose }) =
               复制编辑器信息
             </button>
             <a
-              href={JYX3_GITHUB_TREE_URL}
+              href={APP_META.treeUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="flex items-center gap-1.5 rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1.5 text-[11px] text-sky-300 transition hover:border-sky-600/60 hover:bg-sky-950/40"

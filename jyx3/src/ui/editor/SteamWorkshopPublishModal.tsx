@@ -499,7 +499,7 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
         {/* Footer */}
         <div className="flex items-center justify-between gap-3 border-t border-stone-800 bg-[#191c27] px-5 py-3">
           <span className="text-[11px] text-stone-400">
-            上传将打包完整的《群侠传，启动！ 2.0》工程文件与自定义资产，其他 PC 玩家订阅后可直接在首页启动。
+            上传将打包完整的《群侠传，启动！》工程文件与自定义资产，其他 PC 玩家订阅后可直接在首页启动。
           </span>
           <div className="flex shrink-0 items-center gap-2">
             <button

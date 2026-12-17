@@ -1238,7 +1238,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
       }
       if (item.entry.steamWorkshop?.compatibility === 'legacy-jyx2') {
         throw new Error(
-          `【${item.entry.name}】为初代 Unity 版工坊模组，暂不支持在《群侠传，启动！ 2.0》中直接运行`
+          `【${item.entry.name}】为初代 Unity 版工坊模组，暂不支持在《群侠传，启动！》中直接运行`
         );
       }
       throw new Error(

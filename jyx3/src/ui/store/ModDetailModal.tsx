@@ -210,7 +210,7 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
               </p>
               {ws.compatibility === 'legacy-jyx2' && (
                 <p className="detail-workshop-warn">
-                  此作品为初代 Unity 版格式，暂不支持在《群侠传，启动！ 2.0》中直接启动；你仍可打开目录或前往 Steam 工坊查看详情。
+                  此作品为初代 Unity 版格式，暂不支持在《群侠传，启动！》中直接启动；你仍可打开目录或前往 Steam 工坊查看详情。
                 </p>
               )}
               {!ws.installed && (

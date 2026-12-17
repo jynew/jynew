@@ -25,7 +25,7 @@ import {
 import { collectEnabledStoreMods, LOCAL_CUSTOM_SOURCE_ID, useModStore } from '../store/modStore';
 
 const LIVE_PLAY_SESSION_KEY = 'jyx3_live_play_session_v1';
-const APP_BASE_TITLE = '《群侠传！启动》开源武侠社区';
+const APP_BASE_TITLE = '《群侠传，启动！》';
 
 export interface LivePlaySessionSnapshot {
   version: 1;

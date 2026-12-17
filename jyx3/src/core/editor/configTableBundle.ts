@@ -219,7 +219,7 @@ export function exportAllConfigTablesToZip(mod: ModPackage): Uint8Array {
   };
 
   const readmeLines = [
-    `《群侠传，启动！ 2.0》工程配置表导出包 — ${mod.meta.name} (${mod.meta.id} v${mod.meta.version})`,
+    `《群侠传，启动！》工程配置表导出包 — ${mod.meta.name} (${mod.meta.id} v${mod.meta.version})`,
     `导出时间：${manifest.exportedAt}`,
     ``,
     `包含文件：`,

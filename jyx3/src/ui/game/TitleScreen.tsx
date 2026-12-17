@@ -11,11 +11,11 @@ import { audioEngine, resolveModMusicPrefix } from '../../assets/audioEngine';
 import { resolveImageAssetUrl } from '../../assets/jyx2Assets';
 import { toLuaArray, type VersionBannerExtension } from '../../core/extensions/coreHookTypes';
 import { validateMod } from '../../core/mod/validateMod';
+import { APP_META, getAppReleaseInfo } from '../../core/meta/appMeta';
 import {
   RUNTIME_AND_EDITOR_CREDITS,
   TOOLCHAIN_CREDITS,
 } from '../../core/meta/openSourceCredits';
-import { JYX3_GITHUB_REPO_URL } from '../../core/mod/modAgentsDocs';
 import { rollProtagonistStats } from '../../core/rpg/roleLogic';
 import type { ModPackage } from '../../core/schema/modSchema';
 import type { RoleInstance } from '../../core/schema/saveSchema';
@@ -334,14 +334,24 @@ export const TitleScreen: React.FC = () => {
             </p>
             <hr style={{ borderColor: 'rgba(83,61,43,0.2)', margin: '10px 0' }} />
             <p>
-              <strong>引擎版权方：</strong>jynew 开源项目（jynew开源） ·{' '}
+              <strong>版权所属：</strong>
+              {APP_META.copyrightOwner} ·{' '}
               <a
-                href={JYX3_GITHUB_REPO_URL}
+                href={APP_META.repoUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 style={{ textDecoration: 'underline' }}
               >
                 github.com/jynew/jynew
+              </a>
+            </p>
+            <p>
+              <strong>引擎发布版本：</strong>
+              {getAppReleaseInfo().displayVersion}
+              {getAppReleaseInfo().builtAt ? `（${getAppReleaseInfo().builtAt}）` : ''} ·{' '}
+              <strong>联系我们：</strong>
+              <a href={APP_META.contactMailto} style={{ textDecoration: 'underline' }}>
+                {APP_META.contactEmail}
               </a>
             </p>
             <p>

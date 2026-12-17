@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,6 +42,19 @@ function resolveSelectedModsForCommand(command: 'serve' | 'build'): BuiltinModKe
   return available.length > 0 ? available : [...DEFAULT_BUILD_MOD_KEYS];
 }
 
+function resolveBuildGitCommit(cwd: string): string | undefined {
+  try {
+    const out = execSync('git rev-parse --short HEAD', {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    return out || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function jyx3ModCatalogPlugin(appBasePath: string): Plugin {
   let activeCommand: 'serve' | 'build' = 'serve';
   let selectedMods: BuiltinModKey[] = [...DEFAULT_BUILD_MOD_KEYS];
@@ -54,6 +68,8 @@ function jyx3ModCatalogPlugin(appBasePath: string): Plugin {
       sourceName =
         process.env.JYX3_SOURCE_NAME?.trim() ||
         (env.command === 'build' ? '打包内置数据源' : '官方内置数据源');
+      const gitCommit = resolveBuildGitCommit(__dirname);
+      const builtAt = new Date().toISOString().slice(0, 10);
       return {
         define: {
           __JYX3_BUILD_CONFIG__: JSON.stringify({
@@ -62,6 +78,8 @@ function jyx3ModCatalogPlugin(appBasePath: string): Plugin {
             defaultSourceUrl: `${appBasePath}mods/catalog.json`,
             sourceName,
             mode: env.command,
+            gitCommit,
+            builtAt,
           }),
         },
       };
