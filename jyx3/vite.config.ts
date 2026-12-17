@@ -15,6 +15,7 @@ import {
   pruneDistForSelectedMods,
 } from './scripts/modBundleUtils';
 import { createLocalWorkspaceMiddleware } from './scripts/localWorkspaceServer';
+import { prepareWorldTerrains } from './scripts/worldTerrain';
 import { normalizeBasePath } from './src/platform/basePath';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -57,6 +58,7 @@ function jyx3ModCatalogPlugin(appBasePath: string): Plugin {
         define: {
           __JYX3_BUILD_CONFIG__: JSON.stringify({
             bundledMods: selectedMods,
+            worldTerrains: prepareWorldTerrains(PUBLIC_DIR, selectedMods),
             defaultSourceUrl: `${appBasePath}mods/catalog.json`,
             sourceName,
             mode: env.command,

@@ -92,6 +92,91 @@ export function createMaterialAnimationContext(): MaterialAnimationContext {
   };
 }
 
+const _occRaycaster = new THREE.Raycaster();
+const _occTarget = new THREE.Vector3();
+const _occDir = new THREE.Vector3();
+const ACTOR_OCCLUSION_HEIGHTS = [1.05, 1.55, 0.65] as const;
+
+function isObjectChainVisible(obj: THREE.Object3D): boolean {
+  let cur: THREE.Object3D | null = obj;
+  while (cur) {
+    if (!cur.visible) return false;
+    cur = cur.parent;
+  }
+  return true;
+}
+
+function canBlockActor(mesh: THREE.Object3D): mesh is THREE.Mesh {
+  if (!(mesh instanceof THREE.Mesh)) return false;
+  const ud = mesh.userData;
+  if (ud?.isWorldRelief) return true;
+  if (
+    ud?.isJyx2Lightbeam ||
+    ud?.isJyx2Outline ||
+    ud?.isJyx2GhostDepth ||
+    ud?.isShadowsOnly ||
+    ud?.isJyx2Sky ||
+    ud?.isTerrainBorder
+  ) {
+    return false;
+  }
+  const lowerName = (mesh.name || '').toLowerCase();
+  if (lowerName === 'terrain' || lowerName.includes('terrainmesh')) return false;
+
+  const rawMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+  if (rawMat) {
+    const kind = rawMat.userData?.jyx2Converted;
+    if (kind === 'terrain' || kind === 'water' || kind === 'grass') return false;
+    if (rawMat.transparent && rawMat.opacity < 0.5) return false;
+  }
+  return true;
+}
+
+/**
+ * Returns true only when visible opaque scene geometry actually lies on the
+ * camera-to-actor sightline between cameraPos and the actor's body capsule.
+ * Walls behind or beside the actor do NOT count as occlusion.
+ */
+export function checkActorOccludedFromCamera(
+  cameraPos: THREE.Vector3,
+  actorPos: THREE.Vector3,
+  occluderRoots: THREE.Object3D | THREE.Object3D[] | null | undefined,
+  raycaster: THREE.Raycaster = _occRaycaster
+): boolean {
+  if (!occluderRoots || actorPos.y <= -500) return false;
+  const roots = Array.isArray(occluderRoots) ? occluderRoots : [occluderRoots];
+  // Three's recursive raycaster includes invisible nodes. World maps retain
+  // thousands of hidden source meshes under their visible batches. Filter
+  // once per check, before casting any of the three rays, and honour toggles.
+  const blockers: THREE.Mesh[] = [];
+  for (const root of roots) {
+    if (!isObjectChainVisible(root)) continue;
+    root.traverseVisible(obj => {
+      if (canBlockActor(obj)) blockers.push(obj);
+    });
+  }
+  if (!blockers.length) return false;
+  const hits: THREE.Intersection[] = [];
+
+  for (const hOffset of ACTOR_OCCLUSION_HEIGHTS) {
+    _occTarget.set(actorPos.x, actorPos.y + hOffset, actorPos.z);
+    _occDir.subVectors(_occTarget, cameraPos);
+    const dist = _occDir.length();
+    if (dist < 0.65) continue;
+    _occDir.divideScalar(dist);
+
+    raycaster.set(cameraPos, _occDir);
+    raycaster.near = 0.25;
+    raycaster.far = dist - 0.3;
+
+    hits.length = 0;
+    raycaster.intersectObjects(blockers, false, hits);
+    // Floor/shin-height hits never obscure the character.
+    for (const hit of hits) if (hit.point.y > actorPos.y + 0.3) return true;
+  }
+  return false;
+}
+
 export interface StylizedWuxiaOpts {
   mode?: StylizedShadingMode;
   wrap?: number;

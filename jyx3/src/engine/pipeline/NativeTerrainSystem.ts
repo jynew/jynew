@@ -42,12 +42,25 @@ function gatePath(root: THREE.Object3D, terrain: THREE.Mesh, layers: Jyx2Terrain
   };
 }
 
+// The main world's road is one horizontal transparent sprite at Y=5.02.
+// Its UVs cover the same 480 m square as the terrain, with both axes reversed.
+// Read the original ink mask on the ground so it follows the slopes and
+// receives the same light, grit, shadows and depth as the surrounding grass.
+function worldRoad(scene: THREE.Object3D, protectedSet?: Set<THREE.Object3D>) {
+  const road = scene.getObjectByName('道路');
+  if (!(road instanceof THREE.Mesh) || road.material.name !== 'Sprite_road' ||
+      !road.visible || !road.material.map || protectedSet?.has(road)) return;
+  road.visible = false;
+  return road.material.map as THREE.Texture;
+}
+
 /** Blend up to eight native tile layers with a world-space painted finish. */
 export function upgradeTerrainMaterial(
   terrainMesh: THREE.Mesh,
   splat: Jyx2TerrainSplatMeta,
   isWorldMap = false,
   scene?: THREE.Object3D,
+  protectedSet?: Set<THREE.Object3D>,
 ): void {
   if (!splat.splatUrls?.length || !splat.layers?.length) return;
   const fallbackTile = splat.layers.find((l) => l && l.url)?.url;
@@ -60,6 +73,10 @@ export function upgradeTerrainMaterial(
   const controls = splat.splatUrls.slice(0, 2).map(url => loadCachedTexture(url, { isControlMap: true }));
   const count = Math.min(controls.length * 4, splat.layers.length);
   const layers = splat.layers.slice(0, count);
+  const road = isWorldMap && scene && layers[3]?.url.includes('SGT_Mud_2_') ?
+    worldRoad(scene, protectedSet) : undefined;
+  const sandPath = isWorldMap && !!scene && layers[0]?.url.includes('Tex_Ground_09_') &&
+    layers[1]?.url.includes('SGT_Sand_3_');
   const layerMaps = layers.map(l => loadCachedTexture(l?.url || fallbackTile, { repeat: true }));
   const layerRepeats = layers.map(l => new THREE.Vector2(l?.repeatX || 12, l?.repeatY || 12));
   // Specialise for the actual layers. An unused alpha channel can be opaque
@@ -87,11 +104,12 @@ export function upgradeTerrainMaterial(
   });
   const baseCompile = mat.onBeforeCompile;
   mat.customProgramCacheKey = () =>
-    `jyx3:v6:terrain_splat_${count}_${isWorldMap}_${meadow}:${gate ? gate.grass + gate.layer : '-'}`;
+    `jyx3:v7:terrain_splat_${count}_${isWorldMap}_${meadow}:${gate ? gate.grass + gate.layer : '-'}:${road ? 'road' : sandPath ? 'sand' : '-'}`;
   mat.onBeforeCompile = (shader, renderer) => {
     baseCompile(shader, renderer);
     shader.uniforms.uSplat0 = { value: controls[0] };
     if (count > 4) shader.uniforms.uSplat1 = { value: controls[1] };
+    if (road) shader.uniforms.uRoad = { value: road };
     layerMaps.forEach((value, i) => { shader.uniforms[`uLayer${i}`] = { value }; });
     shader.uniforms.uRepeats = { value: layerRepeats };
     if (gate) {
@@ -105,6 +123,7 @@ export function upgradeTerrainMaterial(
         /* glsl */ `
 #include <map_pars_fragment>
 uniform sampler2D uSplat0;
+${road ? 'uniform sampler2D uRoad;' : ''}
 ${count > 4 ? 'uniform sampler2D uSplat1;' : ''}
 ${layers.map((_, i) => `uniform sampler2D uLayer${i};`).join('\n')}
 uniform vec2 uRepeats[${count}];
@@ -125,10 +144,23 @@ uniform vec3 uOrigin;
   w0 = mix(w0, textureLod(uSplat0, blendUv, 1.68), .59);` : ''}
   ${count > 4 ? `
   vec4 w1 = mix(texture2D(uSplat1, vMapUv), textureLod(uSplat1, blendUv, 1.68), .59);` : ''}
+  ${sandPath ? `
+  // The sample world paints thin trails directly into its sand channel.
+  float worn = w0.r * smoothstep(.012, .36, w0.g) * .62;
+  w0.rg += vec2(-worn, worn);` : ''}
   float wSum = ${weights.join(' + ')};
   vec3 splatRgb = ${samples.join('\n      + ')};
   ${meadow ? 'jyxGrassCover = wSum > .001 ? w0.r / wSum : -1.;' : ''}
   vec3 finalRgb = mix(texture2D(map, vMapUv).rgb, splatRgb / max(.001, wSum), smoothstep(.001, .08, wSum));
+  ${road ? `
+    vec2 roadUv = 1. - vMapUv + margin * .94 / vec2(textureSize(uRoad, 0));
+    float trail = texture2D(uRoad, roadUv).a;
+    float shoulder = textureLod(uRoad, roadUv, 1.12).a;
+    float coverage = smoothstep(.012, .45, mix(trail, shoulder, .46));
+    vec3 earth = texture2D(uLayer3, vMapUv * uRepeats[3]).rgb;
+    vec3 dirt = earth * vec3(1.4, 1.66, 1.5) + vec3(.077, .049, .024);
+    finalRgb = mix(finalRgb, dirt, .96 * coverage);
+    if (w0.r > .98 && coverage > 0.) jyxGrassCover = 1. - coverage;` : ''}
   ${gate ? `
     vec2 fromGate = vJyxPaintPos.xz - uGate.xy;
     float along = dot(fromGate, uGate.zw);

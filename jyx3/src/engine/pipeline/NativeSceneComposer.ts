@@ -36,12 +36,15 @@ import { addLandscapeDetails } from './LandscapeDetails';
 import { finishCaveCutaway } from './CaveCutaway';
 import { addTerrainBorder } from './TerrainBorder';
 import { attachShoreline } from './Shoreline';
+import { detailedWorldTerrain, loadWorldTerrain } from './WorldTerrain';
+import { addWorldLandmarks, worldPlaces } from './WorldLandmarks';
 import { createPropMesh } from './WuxiaPrefabs';
 
 export interface ComposedSceneHandle {
   root: THREE.Group;
   glbRoot: THREE.Object3D | null;
   fixtures?: SceneFixtures;
+  worldLabelHeights?: Map<string, number>;
   terrainMesh: THREE.Mesh | null;
   sceneMixer: THREE.AnimationMixer | null;
   nodeByPath: Map<string, THREE.Object3D>;
@@ -432,6 +435,7 @@ export async function composeNativeScene(
   const matAnims = createMaterialAnimationContext();
   let glbRoot: THREE.Object3D | null = null;
   let fixtures: SceneFixtures | undefined;
+  let worldLabelHeights: Map<string, number> | undefined;
   let terrainMesh: THREE.Mesh | null = null;
   let sceneMixer: THREE.AnimationMixer | null = null;
   let meta: Jyx2SceneMeta | null = null;
@@ -439,9 +443,11 @@ export async function composeNativeScene(
   const preset = THEME_PRESETS[sceneDef.theme] ?? THEME_PRESETS.village;
 
   if (sceneDef.sceneGltfUrl) {
-    const [gltf, loadedMeta] = await Promise.all([
+    const naturalWorld = sceneDef.isWorldMap && !opts.isEditor && !hasAnyTerrainEdits(sceneDef.terrainEdits);
+    const [gltf, loadedMeta, heights] = await Promise.all([
       loadSceneGlb(sceneDef.sceneGltfUrl),
       sceneDef.sceneMetaUrl ? fetchSceneMeta(sceneDef.sceneMetaUrl) : Promise.resolve(null),
+      naturalWorld ? loadWorldTerrain(sceneDef.sceneGltfUrl) : null,
     ]);
     if (opts.isCancelled()) {
       disposeObjectSubtree(gltf.scene);
@@ -493,11 +499,6 @@ export async function composeNativeScene(
       },
     });
 
-    if (terrainMesh && meta?.terrainSplat) {
-      upgradeTerrainMaterial(terrainMesh, meta.terrainSplat, sceneDef.isWorldMap,
-        opts.isEditor || hasAnyTerrainEdits(sceneDef.terrainEdits) ? undefined : glbRoot);
-    }
-
     root.add(glbRoot);
     const entry = /kezhan/i.test(meta?.sceneName ?? '') ? new THREE.Vector3().copy(sceneDef.spawnPoint) : undefined;
     if (!sceneDef.isWorldMap) fixtures = locateFixtures(glbRoot, entry);
@@ -527,20 +528,15 @@ export async function composeNativeScene(
     if (meta?.dynamicMarkers) {
       for (const dm of meta.dynamicMarkers) protectedPaths.push(dm.path);
     }
-    if (!opts.isEditor) {
-      if (!terrainMesh) finishCaveCutaway(glbRoot);
-      const protectedSet = collectProtectedNodes(glbRoot, nodesByPath, protectedPaths, gltf.animations);
-      if (terrainMesh) protectedSet.add(terrainMesh);
-      if (sceneDef.isWorldMap) {
-        batchBillboardTrees(glbRoot, protectedSet, root);
-      } else {
-        const originalTerrain = hasAnyTerrainEdits(sceneDef.terrainEdits) ? null : terrainMesh;
-        if (originalTerrain) addTerrainBorder(glbRoot, originalTerrain, root);
-        addLandscapeDetails(glbRoot, root, protectedSet, originalTerrain, matAnims);
-      }
-      optimizeStaticSceneBatches(glbRoot, protectedSet, root, sceneDef.isWorldMap ? 22 : 24);
+    const protectedSet = opts.isEditor ? new Set<THREE.Object3D>()
+      : collectProtectedNodes(glbRoot, nodesByPath, protectedPaths, gltf.animations);
+    const useOriginalTerrain = !opts.isEditor && !hasAnyTerrainEdits(sceneDef.terrainEdits) &&
+      !!terrainMesh && !protectedSet.has(terrainMesh);
+    const places = naturalWorld && useOriginalTerrain && meta ? worldPlaces(glbRoot, meta) : null;
+    if (terrainMesh && meta?.terrainSplat) {
+      upgradeTerrainMaterial(terrainMesh, meta.terrainSplat, sceneDef.isWorldMap,
+        useOriginalTerrain && (!sceneDef.isWorldMap || places) ? glbRoot : undefined, protectedSet);
     }
-
     if (terrainMesh && sceneDef.isWorldMap) {
       const ocean = findOceanSurface(glbRoot, terrainMesh);
       const oceanY = ocean?.level ?? 4.95;
@@ -553,11 +549,31 @@ export async function composeNativeScene(
         });
         waterSystem.register(sharedOceanMat);
       }
-      if (ocean && meta?.terrainSplat && !opts.isEditor && !hasAnyTerrainEdits(sceneDef.terrainEdits)) {
-        attachShoreline(terrainMesh, sharedOceanMat, oceanY);
+      if (useOriginalTerrain) {
+        const detailed = places && meta
+          ? detailedWorldTerrain(terrainMesh, heights, places, protectedSet, meta.portals) : null;
+        // Accurate coastlines already meet the water. The coarse shoreline
+        // mask still colours the water but must not cut through small islands.
+        if (ocean && meta?.terrainSplat) attachShoreline(terrainMesh, sharedOceanMat, oceanY, !detailed);
+        if (places && meta) {
+          worldLabelHeights = addWorldLandmarks(sceneDef, meta, places, root, terrainMesh, protectedSet, detailed);
+        }
       }
       root.add(buildOceanExtensionGroup(oceanY, sharedOceanMat,
         bounds.min.x, bounds.max.x, bounds.min.z, bounds.max.z));
+    }
+
+    if (!opts.isEditor) {
+      if (!terrainMesh) finishCaveCutaway(glbRoot);
+      if (terrainMesh) protectedSet.add(terrainMesh);
+      if (sceneDef.isWorldMap) {
+        batchBillboardTrees(glbRoot, protectedSet, root);
+      } else {
+        const originalTerrain = hasAnyTerrainEdits(sceneDef.terrainEdits) ? null : terrainMesh;
+        if (originalTerrain) addTerrainBorder(glbRoot, originalTerrain, root);
+        addLandscapeDetails(glbRoot, root, protectedSet, originalTerrain, matAnims);
+      }
+      optimizeStaticSceneBatches(glbRoot, protectedSet, root, sceneDef.isWorldMap ? 22 : 24);
     }
 
     // Play embedded animated NPCs with staggered phases
@@ -621,6 +637,7 @@ export async function composeNativeScene(
     root,
     glbRoot,
     fixtures,
+    worldLabelHeights,
     terrainMesh,
     sceneMixer,
     nodeByPath,

@@ -2,6 +2,7 @@
 
 declare const __JYX3_BUILD_CONFIG__: {
   bundledMods: Array<'sample' | 'roguelike' | 'jyx2'>;
+  worldTerrains?: Record<string, string>;
   defaultSourceUrl: string;
   sourceName: string;
   mode: 'serve' | 'build';
