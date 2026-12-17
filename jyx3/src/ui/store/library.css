@@ -747,7 +747,8 @@
   min-width: 7.4em;
   padding-inline: 1.25em;
 }
-.library-detail [aria-pressed='true'] {
+.library-detail [aria-pressed='true'],
+.library-detail .detail-danger-action {
   color: var(--cinnabar);
 }
 .detail-tags,

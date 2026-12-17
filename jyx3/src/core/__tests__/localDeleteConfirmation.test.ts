@@ -26,6 +26,7 @@ import {
   mergeDiscoveredModelAssets,
   serializeModToProjectFiles,
 } from '../mod/modProjectFormat';
+import { canDeleteStoreMod } from '../store/modSourceSchema';
 
 function installMemoryLocalStorage() {
   const store = new Map<string, string>();
@@ -303,5 +304,14 @@ describe('safe two-mode local deletion (keep files vs delete disk files)', () =>
         'assets/portraits/hero.png'
       )
     ).toBe('jynew_mod/assets/portraits/hero.png');
+  });
+
+  it('allows local project deletion only for local and local-dir store sources', () => {
+    expect(canDeleteStoreMod({ sourceKind: 'local' })).toBe(true);
+    expect(canDeleteStoreMod({ sourceKind: 'local-dir' })).toBe(true);
+    expect(canDeleteStoreMod({ sourceKind: 'builtin' })).toBe(false);
+    expect(canDeleteStoreMod({ sourceKind: 'remote' })).toBe(false);
+    expect(canDeleteStoreMod({ sourceKind: 'inline-json' })).toBe(false);
+    expect(canDeleteStoreMod({ sourceKind: 'steam-workshop' })).toBe(false);
   });
 });

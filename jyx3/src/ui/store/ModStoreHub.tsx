@@ -435,6 +435,7 @@ export const ModStoreHub: React.FC = () => {
         pushToast(`已删除浏览器本地工程【${entry.name}】`, 'info');
       }
       setPendingDeleteItem(null);
+      setDetailItem((prev) => (prev?.key === item.key ? null : prev));
     } finally {
       setDeletingLocal(false);
     }
@@ -1219,6 +1220,9 @@ export const ModStoreHub: React.FC = () => {
           onCloneToLocal={(it) => {
             setDetailItem(null);
             openCloneModal(it);
+          }}
+          onDeleteLocal={(it) => {
+            setPendingDeleteItem(it);
           }}
         />
       )}

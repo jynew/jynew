@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  canDeleteStoreMod,
   canEditStoreMod,
   MOD_CATEGORY_LABELS,
   type ResolvedStoreModItem,
@@ -42,6 +43,7 @@ interface ModDetailModalProps {
   onClose: () => void;
   onLaunch: (item: ResolvedStoreModItem, target: 'title' | 'editor') => void;
   onCloneToLocal: (item: ResolvedStoreModItem) => void;
+  onDeleteLocal?: (item: ResolvedStoreModItem) => void;
 }
 
 function formatBytes(bytes?: number): string {
@@ -55,6 +57,7 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
   onClose,
   onLaunch,
   onCloneToLocal,
+  onDeleteLocal,
 }) => {
   const { saves, loadFromSave, pushToast } = useGameStore();
   const {
@@ -75,6 +78,7 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
   const isFavorite = prefs.favorites.includes(item.entry.id);
   const { entry } = item;
   const editable = canEditStoreMod(item);
+  const deletable = canDeleteStoreMod(item);
   const ws = entry.steamWorkshop;
   const playable = isPlayableWorkshopEntry(entry);
   const wsBadge = ws ? getWorkshopItemStatusBadge(ws) : null;
@@ -291,6 +295,18 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
             >
               <FolderOpen />
               打开目录
+            </button>
+          )}
+          {deletable && onDeleteLocal && (
+            <button
+              type="button"
+              className="ink-back detail-danger-action"
+              data-testid="detail-delete-local-btn"
+              title="删除此本地工程（可选择仅从列表移除或同时删除本地磁盘文件）"
+              onClick={() => onDeleteLocal(item)}
+            >
+              <Trash2 />
+              删除
             </button>
           )}
           {ws && (

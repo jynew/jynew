@@ -270,6 +270,17 @@ export function canEditStoreMod(
   return isModSourceEditable(item.sourceKind, item.entry.writable);
 }
 
+/**
+ * Only local workspace projects (`local`) and local directory projects (`local-dir`)
+ * can be deleted/removed as local projects. Builtin, remote, inline-json, and
+ * Steam Workshop entries cannot be deleted via local project deletion.
+ */
+export function canDeleteStoreMod(
+  item: Pick<ResolvedStoreModItem, 'sourceKind'>
+): boolean {
+  return item.sourceKind === 'local' || item.sourceKind === 'local-dir';
+}
+
 export type ModSourceOrigin = 'local' | 'remote';
 export type ModSourceOriginTone = 'builtin' | 'local' | 'remote';
 
