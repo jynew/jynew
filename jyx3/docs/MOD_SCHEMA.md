@@ -29,6 +29,7 @@
 | `events[]` | Structured visual/JSON `EventGraph` definitions (21 `EventNodeType`s) |
 | `luaScripts?` | Map of `<scriptKey> -> Lua 5.4 source string` (triggered via `"lua:<key>"` or `"lua:<key>:<fn>"`) |
 | `assets?` / `assetCollections?` / `builtinAssetCollections?` / `ignoredAssetPaths?` | MOD-local asset registry and Asset Center collection grouping |
+| `bundledAssets?` | Distribution only: `"assets/..." -> "data:<mime>;base64,..."`. Written by the editor's **导出与分享** dialog and `mod:project pack --bundle-assets` so one file carries its custom assets. Importers (`saveCustomMod`, LocalProjectModal, `mod:project unpack`) move the files into the MOD's asset storage and drop the field; the runtime never reads it. Logic in `src/core/mod/modBundle.ts` + `src/platform/modPortableExport.ts`. |
 
 ---
 
@@ -80,4 +81,5 @@ pnpm run validate:mod                                # Validate public/mods/samp
 pnpm run validate:mod path/to/custom.jyx3mod.json    # Validate a portable single-file MOD
 pnpm run validate:mod local-mods/my-mod              # Validate an unpacked multi-file MOD workspace
 pnpm run mod:project pack local-mods/my-mod out.jyx3mod.json
+pnpm run mod:project pack local-mods/my-mod out.jyx3mod.json --bundle-assets   # embed referenced assets/ files
 ```

@@ -251,7 +251,7 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
           : []),
         { type: 'separator' },
         { label: t('导入 .jyx3mod.json...'), onClick: onTriggerImportJson },
-        { label: t('导出 .jyx3mod.json'), onClick: onExportJson },
+        { label: t('导出与分享 (.jyx3mod.json)...'), onClick: onExportJson },
         ...(onPublishSteamWorkshop
           ? ([
               { type: 'separator' as const },
@@ -535,6 +535,10 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
       id: 'help',
       label: t('帮助'),
       items: [
+        {
+          label: t('MOD 开发者手册'),
+          onClick: () => dispatchEditorCommand({ type: 'project.openHandbook' }),
+        },
         { label: t('快捷键与 Unity 视口操作指南'), onClick: () => setHelpOpen(true) },
         {
           label: t('输出当前工程诊断信息到 Console'),

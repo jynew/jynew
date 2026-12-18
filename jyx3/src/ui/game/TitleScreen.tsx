@@ -20,7 +20,7 @@ import { rollProtagonistStats } from '../../core/rpg/roleLogic';
 import type { ModPackage } from '../../core/schema/modSchema';
 import type { RoleInstance } from '../../core/schema/saveSchema';
 import { isModSourceEditable } from '../../core/store/modSourceSchema';
-import { downloadJsonFile } from '../../platform/storage';
+import { downloadPortableMod } from '../../platform/modPortableExport';
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { LocalProjectModal } from '../store/LocalProjectModal';
@@ -413,7 +413,19 @@ export const TitleScreen: React.FC = () => {
               </label>
               <button
                 className="ink-btn"
-                onClick={() => downloadJsonFile(activeMod.meta.id + '.jyx3mod.json', activeMod)}
+                onClick={() => {
+                  // Same self-contained file as the editor's "export & share" (custom assets embedded).
+                  void downloadPortableMod(activeMod, activeModOrigin?.binding ?? null)
+                    .then((res) =>
+                      pushToast(
+                        res.missing.length > 0
+                          ? t('已导出 {fileName}，但有 {count} 个资源文件找不到', { fileName: res.fileName, count: res.missing.length })
+                          : t('已导出 {fileName}', { fileName: res.fileName }),
+                        res.missing.length > 0 ? 'warn' : 'success'
+                      )
+                    )
+                    .catch(() => pushToast(t('导出失败'), 'warn'));
+                }}
               >
                 {t('导出当前作品')}
               </button>

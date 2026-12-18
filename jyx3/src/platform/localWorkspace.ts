@@ -2223,6 +2223,73 @@ async function readBinaryAssetRaw(
   return null;
 }
 
+/**
+ * Raw bytes of one MOD-local `assets/...` file from whichever backend holds it (disk project,
+ * authorized folder, Vite dev bridge or IndexedDB). Returns null when the file cannot be found.
+ */
+export async function readLocalProjectAssetBytes(
+  binding: LocalProjectBinding | null,
+  modId: string,
+  relPath: string
+): Promise<{ buffer: ArrayBuffer; mimeType: string } | null> {
+  const norm = relPath.replace(/\\/g, '/').replace(/^\.\//, '');
+  if (binding?.backend === 'disk-path' && binding.format === 'directory') {
+    const cap = await detectLocalWorkspaceCapabilities();
+    if (cap.hasDiskBridge && cap.runtimeKind === 'vite-dev') {
+      const url = resolveLocalProjectAssetUrlSync(binding, modId, norm);
+      try {
+        const resp = await fetch(url);
+        if (resp.ok) {
+          return {
+            buffer: await resp.arrayBuffer(),
+            mimeType: resp.headers.get('content-type')?.split(';')[0] || guessAssetMimeType(norm),
+          };
+        }
+      } catch {
+        // fall through to IDB staging
+      }
+    }
+  }
+  const raw = await readBinaryAssetRaw(binding, modId, norm);
+  if (raw) return raw;
+  if (!binding) {
+    // Remote / downloaded MODs opened without a local project.
+    const remote = resolveRemoteModAsset(modId, norm);
+    if (remote) {
+      try {
+        const resp = await fetch(remote);
+        if (resp.ok) return { buffer: await resp.arrayBuffer(), mimeType: guessAssetMimeType(norm) };
+      } catch {
+        // missing
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Stores files unpacked from a bundled `.jyx3mod.json` in the MOD's browser asset storage, where
+ * the runtime resolver finds them for MODs without a disk project. Disk / folder projects created
+ * afterwards move them over with `migrateStagedAssetsToBinding`.
+ */
+export async function stageBundledModAssets(
+  modId: string,
+  files: Array<{ path: string; bytes: Uint8Array; mimeType: string }>
+): Promise<number> {
+  let saved = 0;
+  for (const file of files) {
+    const copy = file.bytes.slice().buffer as ArrayBuffer;
+    if (await saveModAssetBlob(modId, file.path, copy, file.mimeType || guessAssetMimeType(file.path))) {
+      saved++;
+    }
+  }
+  if (saved > 0) {
+    clearAssetBlobUrlCache();
+    invalidateModelAssetCache();
+  }
+  return saved;
+}
+
 async function rewriteGltfRelativeUrisToBlob(
   gltfText: string,
   gltfRelPath: string,

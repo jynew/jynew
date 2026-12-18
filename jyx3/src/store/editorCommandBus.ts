@@ -21,7 +21,11 @@ export type EditorCommand =
   | { type: 'script.hotReload' }
   | { type: 'project.openTablesBundle'; initialTab: 'export' | 'import' }
   | { type: 'project.openLocalDir' }
-  | { type: 'project.publishSteamWorkshop' };
+  | { type: 'project.publishSteamWorkshop' }
+  /** Opens the "export & share" dialog (self-contained `.jyx3mod.json`). */
+  | { type: 'project.openShareDialog' }
+  /** Opens the bundled MOD developer handbook, optionally at a heading anchor. */
+  | { type: 'project.openHandbook'; anchor?: string };
 
 type Listener = (cmd: EditorCommand) => void;
 

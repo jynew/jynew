@@ -43,6 +43,7 @@ pnpm run build          # vite build production bundle (+ catalog generation & a
 | Modular Three.js 3D engine, shaders, terrain, weapons, VFX, editor gizmos | [`docs/ENGINE_3D.md`](docs/ENGINE_3D.md) |
 | MOD Store Hub, Dockable IDE editor, local MOD workspaces, AI MOD authoring | [`docs/EDITOR_AND_MOD_WORKFLOW.md`](docs/EDITOR_AND_MOD_WORKFLOW.md) |
 | `.jyx3mod.json` & multi-file project Zod schema reference | [`docs/MOD_SCHEMA.md`](docs/MOD_SCHEMA.md) |
+| Beginner-facing MOD creator handbook (Chinese, shipped in-app and in the PC package) | [`handbook/mod-developer-handbook.zh-CN.md`](handbook/mod-developer-handbook.zh-CN.md) |
 | Engine-level MOD permission (`jyx3.engine`, overrides, consent, platform policy, native path guard) | [`docs/ENGINE_MOD_PERMISSION_DESIGN.md`](docs/ENGINE_MOD_PERMISSION_DESIGN.md) |
 | Read-only `jyx2/` offline extraction, `public/` layout, audio banks & Web compression | [`docs/ASSET_PIPELINE.md`](docs/ASSET_PIPELINE.md) |
 | i18n glossary: brand names, game terms & banned wording for all locales | [`docs/I18N_GLOSSARY.md`](docs/I18N_GLOSSARY.md) |
@@ -82,6 +83,7 @@ pnpm run build          # vite build production bundle (+ catalog generation & a
 
 ## 5. Non-Negotiable Invariants (Summary)
 
+- **Multilingual by default**: Every new feature's user-facing text goes through `t()` / `tr()` with entries in all 4 target locale catalogs (`en`, `ja`, `ko`, `zh-TW`), identical keys and placeholders, terminology from [`docs/I18N_GLOSSARY.md`](docs/I18N_GLOSSARY.md); enforced by `src/core/__tests__/i18n.test.ts`.
 - **Zero `jyx2/` writes & zero runtime coupling**: Never modify `../jyx2/` and never import `../jyx2` inside `src/`.
 - **Audio muted during automated tests**: Always pass `--mute-audio` and `?mute=1` (keep `navigator.webdriver` auto-muting in `src/assets/audioEngine.ts`).
 - **React 19 StrictMode**: Keep `WuxiaEngine.dispose()` complete (cancel RAF, remove listeners, dispose renderer/post/controls/scene, remove canvas DOM node).

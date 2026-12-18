@@ -1,6 +1,7 @@
 import { parseEventTriggerRef, validateModTsStatic } from '../runtime';
 import { ENGINE_API_VERSION, satisfiesEngineApi } from '../runtime/engineOverrides';
 import { ModPackageSchema, type ModPackage } from '../schema/modSchema';
+import { normalizeModAssetPath } from '../store/modAssetPlan';
 import { t } from '../i18n';
 
 export interface ValidationIssue {
@@ -51,6 +52,22 @@ export function validateMod(rawMod: unknown): ModValidationResult {
     }
     return false;
   };
+
+  for (const [assetPath, dataUrl] of Object.entries(mod.bundledAssets ?? {})) {
+    if (!normalizeModAssetPath(assetPath)) {
+      errors.push({
+        level: 'error',
+        path: `bundledAssets.${assetPath}`,
+        message: t('内嵌资源路径必须位于 assets/ 下，且不能包含 ..'),
+      });
+    } else if (!/^data:[^,]*;base64,/i.test(dataUrl)) {
+      errors.push({
+        level: 'error',
+        path: `bundledAssets.${assetPath}`,
+        message: t('内嵌资源内容必须是 base64 data: URL'),
+      });
+    }
+  }
 
   if (mod.meta.permissions?.includes('engine')) {
     if (!mod.meta.engineApi?.trim()) {

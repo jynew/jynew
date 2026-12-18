@@ -752,5 +752,11 @@ export const ModPackageSchema = z.object({
   builtinAssetCollections: z.record(z.string(), z.string()).optional(),
   /** Optional per-locale translation dictionaries (`locales['en']['key'] = '...'`) for multi-language MODs. */
   locales: z.record(z.string(), z.record(z.string(), z.string())).optional(),
+  /**
+   * Distribution-only: custom files from the MOD's `assets/` folder embedded as base64 `data:` URLs
+   * (`"assets/portraits/hero.png" -> "data:image/png;base64,..."`), so one `.jyx3mod.json` carries
+   * everything. Importers unpack these into the MOD's asset storage and remove the field.
+   */
+  bundledAssets: z.record(z.string(), z.string()).optional(),
 });
 export type ModPackage = z.infer<typeof ModPackageSchema>;

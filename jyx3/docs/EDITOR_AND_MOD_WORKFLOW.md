@@ -71,14 +71,20 @@ local-mods/<mod-slug>/
 
 ---
 
-## 4. `mod:project` CLI & AI Patch Workflow (`scripts/mod-project.ts`)
+## 4. Export & Share, and the Creator Handbook
+
+- **Export & Share dialog** (`src/ui/editor/ShareModDialog.tsx`), opened by `dispatchEditorCommand({ type: 'project.openShareDialog' })` from File menu, Project Settings sidebar and Diagnostics card. It blocks export while validation has errors (backup override), embeds every referenced `assets/...` file (`collectModAssetPaths` + `.gltf` sidecars) into `bundledAssets` via `downloadPortableMod()`, lists missing files, and explains how the receiver imports the file. The title screen's export uses the same builder.
+- **Import side**: `gameStore.saveCustomMod` and `LocalProjectModal` call `unpackBundledModAssets()` (IDB staging, then `migrateStagedAssetsToBinding` for new disk/folder projects). Remote catalog packages are not unpacked: online sources should host `assets/` next to the package (`assetBaseUrl`).
+- **Creator handbook**: `handbook/mod-developer-handbook.zh-CN.md` (beginner-facing, Chinese). Shown in-app by `src/ui/common/HandbookModal.tsx` (lazy `?raw` import, `MiniMarkdown` renderer, Help menu → MOD 开发者手册, `project.openHandbook` command with optional heading anchor) and copied as `MOD开发者手册.md` into the PC local package by `scripts/build-local-steam.ts`. Keep its menu / button names in sync when renaming editor UI.
+
+## 5. `mod:project` CLI & AI Patch Workflow (`scripts/mod-project.ts`)
 
 Run from `d:\jynew\jyx3`:
 
 ```bash
 pnpm run mod:project init local-mods/my-mod "我的武侠MOD"
 pnpm run mod:project unpack public/mods/sample.json local-mods/sample-work
-pnpm run mod:project pack local-mods/sample-work dist/sample.jyx3mod.json
+pnpm run mod:project pack local-mods/sample-work dist/sample.jyx3mod.json [--bundle-assets]
 pnpm run mod:project context local-mods/sample-work
 pnpm run mod:project validate local-mods/sample-work
 pnpm run mod:project apply-patch local-mods/sample-work patch.json

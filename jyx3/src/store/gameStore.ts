@@ -61,6 +61,7 @@ import {
 } from '../platform/storage';
 import type { ModSourceKind } from '../core/store/modSourceSchema';
 import type { LocalProjectBinding } from '../platform/localWorkspace';
+import { unpackBundledModAssets } from '../platform/modPortableExport';
 import { useModStore } from './modStore';
 
 export type AppMode = 'store' | 'title' | 'playing' | 'editor' | 'assets';
@@ -1597,7 +1598,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     });
   },
 
-  saveCustomMod: async (mod) => {
+  saveCustomMod: async (incoming) => {
+    // Shared single-file MODs may carry their custom assets inline: move them into the MOD's
+    // asset storage instead of keeping megabytes of base64 in the package record.
+    const { mod } = await unpackBundledModAssets(incoming);
     await saveStoredMod(mod);
     const customMods = await listStoredMods();
     await useModStore.getState().syncLocalWorkspace(customMods);

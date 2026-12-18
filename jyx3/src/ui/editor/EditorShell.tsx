@@ -44,7 +44,6 @@ import {
   saveLocalModProject,
   setActiveModAssetContext,
 } from '../../platform/localWorkspace';
-import { downloadJsonFile } from '../../platform/storage';
 import { isSteamWorkshopRuntimeAvailable } from '../../platform/steamWorkshop';
 import { useDockLayoutStore } from '../../store/dockLayoutStore';
 import { subscribeEditorCommands } from '../../store/editorCommandBus';
@@ -58,6 +57,8 @@ import { LocalProjectModal } from '../store/LocalProjectModal';
 import { BattlefieldEditorPanel } from './BattlefieldEditorPanel';
 import { DataConfigHubPanel } from './data/DataConfigHubPanel';
 import { ProjectTablesBundleModal } from './data/TableImportExportModals';
+import { ShareModDialog } from './ShareModDialog';
+import { HandbookModal } from '../common/HandbookModal';
 import { ScriptEditor } from './ScriptEditor';
 import { ModAssetsOverviewPanel } from './ModAssetsOverviewPanel';
 import { EditorMenuBar } from './EditorMenuBar';
@@ -120,6 +121,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
   const [deleteProjectOpen, setDeleteProjectOpen] = useState(false);
   const [deletingProject, setDeletingProject] = useState(false);
   const [steamPublishOpen, setSteamPublishOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [handbook, setHandbook] = useState<{ open: boolean; anchor?: string }>({ open: false });
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
   const importJsonInputRef = useRef<HTMLInputElement | null>(null);
   const canPublishSteamWorkshop = isSteamWorkshopRuntimeAvailable();
@@ -318,6 +321,10 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
         void handleOpenLocalProjectDirRef.current();
       } else if (cmd.type === 'project.publishSteamWorkshop' && isSteamWorkshopRuntimeAvailable()) {
         setSteamPublishOpen(true);
+      } else if (cmd.type === 'project.openShareDialog') {
+        setShareOpen(true);
+      } else if (cmd.type === 'project.openHandbook') {
+        setHandbook({ open: true, anchor: cmd.anchor });
       }
     });
   }, []);
@@ -469,7 +476,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
         canDeleteCurrentProject={Boolean(activeProject)}
         onOpenProjectTablesModal={(initialTab) => setTablesModal({ open: true, initialTab })}
         onTriggerImportJson={() => importJsonInputRef.current?.click()}
-        onExportJson={() => downloadJsonFile(`${mod.meta.id}.jyx3mod.json`, mod)}
+        onExportJson={() => setShareOpen(true)}
         onPublishSteamWorkshop={
           canPublishSteamWorkshop ? () => setSteamPublishOpen(true) : undefined
         }
@@ -842,6 +849,21 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
             void handleConfirmDeleteCurrentProject(deleteDiskFiles)
           }
         />
+      )}
+
+      {shareOpen && (
+        <ShareModDialog
+          onClose={() => setShareOpen(false)}
+          onOpenHandbook={(anchor) => setHandbook({ open: true, anchor })}
+          onOpenDiagnostics={() => {
+            setShareOpen(false);
+            setActiveTab('meta');
+          }}
+        />
+      )}
+
+      {handbook.open && (
+        <HandbookModal anchor={handbook.anchor} onClose={() => setHandbook({ open: false })} />
       )}
 
       {tablesModal.open && (

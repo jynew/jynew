@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Backpack,
+  BookOpen,
   CheckCircle2,
   Compass,
   Download,
@@ -33,11 +34,9 @@ import {
 } from '../../core/editor/projectSettingsSearch';
 import { canOpenLocalProjectDirectory } from '../../platform/localWorkspace';
 import { ENGINE_API_VERSION } from '../../core/runtime/engineOverrides';
-import { downloadJsonFile } from '../../platform/storage';
 import { isSteamWorkshopRuntimeAvailable } from '../../platform/steamWorkshop';
 import { dispatchEditorCommand } from '../../store/editorCommandBus';
 import { useEditorStore, type EditorTab } from '../../store/editorStore';
-import { useGameStore } from '../../store/gameStore';
 import { AssetsMappingSection } from './settings/AssetsMappingSection';
 import {
   BannerVisualStudio,
@@ -96,7 +95,6 @@ const SECTION_ICONS: Record<
 export const ProjectSettingsPanel: React.FC = () => {
   useLocale();
   const { mod, activeProject, dirty, validation, mutateMod, setActiveTab } = useEditorStore();
-  const { pushToast } = useGameStore();
 
   const [uiPrefs, setUiPrefs] = useState<SettingsUiPrefs>(() => loadUiPrefs());
   const [searchQuery, setSearchQuery] = useState('');
@@ -617,13 +615,18 @@ export const ProjectSettingsPanel: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => {
-              downloadJsonFile(`${mod.meta.id || 'jyx3-mod'}.jyx3mod.json`, mod);
-              pushToast(t('已导出 {id}.jyx3mod.json', { id: mod.meta.id }), 'success');
-            }}
-            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-stone-700 bg-stone-900 px-3 py-1.5 text-[11px] font-medium text-stone-200 transition hover:border-amber-500/50 hover:bg-stone-800 hover:text-amber-200"
+            data-testid="settings-share-btn"
+            onClick={() => dispatchEditorCommand({ type: 'project.openShareDialog' })}
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/50 bg-amber-500/15 px-3 py-1.5 text-[11px] font-semibold text-amber-100 transition hover:border-amber-400 hover:bg-amber-500/25"
           >
-            <Download className="h-3.5 w-3.5" /> {t('导出 .jyx3mod.json')}
+            <Download className="h-3.5 w-3.5" /> {t('导出与分享')}
+          </button>
+          <button
+            type="button"
+            onClick={() => dispatchEditorCommand({ type: 'project.openHandbook' })}
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-stone-700 bg-stone-900 px-3 py-1.5 text-[11px] font-medium text-stone-300 transition hover:border-stone-500 hover:text-stone-100"
+          >
+            <BookOpen className="h-3.5 w-3.5" /> {t('MOD 开发者手册')}
           </button>
         </div>
       </aside>

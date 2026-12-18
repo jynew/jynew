@@ -25,6 +25,7 @@ import {
   createLocalModProject,
   createStarterWuxiaMod,
   detectLocalWorkspaceCapabilities,
+  migrateStagedAssetsToBinding,
   openDiskPathInExplorer,
   openLocalProjectFromPath,
   openLocalProjectFromPicker,
@@ -33,6 +34,7 @@ import {
   recordRecentLocalProject,
   type LocalWorkspaceCapabilities,
 } from '../../platform/localWorkspace';
+import { unpackBundledModAssets } from '../../platform/modPortableExport';
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { collectEnabledStoreMods, useModStore } from '../../store/modStore';
@@ -355,12 +357,14 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
     if (!file) return;
     setBusy(true);
     try {
-      const parsed = JSON.parse(await file.text()) as ModPackage;
-      const rep = validateMod(parsed);
+      const raw = JSON.parse(await file.text()) as ModPackage;
+      const rep = validateMod(raw);
       if (!rep.valid) {
         pushToast(t('MOD 校验失败：{message}', { message: rep.errors[0]?.message ?? t('格式错误') }), 'warn');
         return;
       }
+      // Embedded custom assets go to staging first, then into the new project folder.
+      const { mod: parsed, assetCount } = await unpackBundledModAssets(raw);
       const res = await createLocalModProject(parsed, {
         target: caps.hasDiskBridge ? 'workspace-disk' : 'browser-idb',
         parentDir: caps.defaultWorkspaceDir,
@@ -371,6 +375,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
         pushToast(res.error || t('导入失败'), 'warn');
         return;
       }
+      if (assetCount > 0) await migrateStagedAssetsToBinding(parsed.meta.id, res.binding);
       pushToast(t('已导入并拆分为本地工程【{name}】', { name: parsed.meta.name }), 'success');
       await enterEditorWithBinding(res.mod, res.binding);
     } catch {

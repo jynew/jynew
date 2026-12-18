@@ -240,11 +240,19 @@ async function main(): Promise<void> {
 3. 本地工程直接发布到 Steam 创意工坊（PC 本地版专属）
    - 在「侠启Studio → 文件 → 发布 / 更新到 Steam 创意工坊」或「工程设置 → 发布到 Steam 创意工坊」中，可将你的本地 MOD 工程一键打包上传到 Steam 创意工坊（支持新建作品与更新已有作品，自动记住 PublishedFileID）。
    - 也可以在首页打开任意本地工程的「详情」点击「发布到 Steam 工坊」。
+   - 第一次做 MOD？请阅读本目录下的「MOD开发者手册.md」，或在侠启Studio 菜单「帮助 → MOD 开发者手册」中打开。
 
 4. 存档与本地工程目录
    - 存档与本地工程自动保存在系统应用数据目录（Windows: %APPDATA%\\org.jynew.jyx3\\），升级或移动本地包不会丢失存档。
 `;
   fs.writeFileSync(path.join(outDir, 'README-LOCAL.txt'), localReadme, 'utf8');
+
+  // Ship the MOD developer handbook next to the game (also readable in-app: Help → MOD 开发者手册)
+  fs.copyFileSync(
+    path.join(jyx3Root, 'handbook', 'mod-developer-handbook.zh-CN.md'),
+    path.join(outDir, 'MOD开发者手册.md')
+  );
+  console.log('  ✓ 已附带 MOD开发者手册.md');
 
   const stats = measureDir(outDir);
   console.log(

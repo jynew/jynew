@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   Check,
   CheckCircle2,
   Copy,
@@ -12,7 +13,8 @@ import {
   Terminal,
 } from 'lucide-react';
 import { inferEditorTabFromValidationPath } from '../../../core/editor/projectSettingsSearch';
-import { downloadJsonFile } from '../../../platform/storage';
+import { collectModAssetPaths } from '../../../core/mod/modBundle';
+import { dispatchEditorCommand } from '../../../store/editorCommandBus';
 import { editorLog } from '../../../store/editorConsoleStore';
 import { useEditorStore } from '../../../store/editorStore';
 import { useGameStore } from '../../../store/gameStore';
@@ -39,6 +41,8 @@ export const DiagnosticsSection: React.FC = () => {
   const { pushToast } = useGameStore();
   const [filterLevel, setFilterLevel] = useState<'all' | 'error' | 'warning'>('all');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const assetCount = useMemo(() => collectModAssetPaths(mod).length, [mod]);
 
   const allIssues = useMemo(
     () => [...validation.errors, ...validation.warnings],
@@ -105,11 +109,6 @@ export const DiagnosticsSection: React.FC = () => {
       });
     }
     pushToast(t('已将 {allIssuesCount} 条诊断日志输出到 Console', { allIssuesCount: allIssues.length }), 'info');
-  };
-
-  const handleExportFullJson = () => {
-    downloadJsonFile(`${mod.meta.id || 'jyx3-mod'}.jyx3mod.json`, mod);
-    pushToast(t('已导出 {id}.jyx3mod.json', { id: mod.meta.id }), 'success');
   };
 
   const handleCopyMetaSnippet = () => {
@@ -294,8 +293,8 @@ export const DiagnosticsSection: React.FC = () => {
 
       {/* 2. Local Workspace & Export Tools */}
       <SettingsCard
-        title={t('工作区绑定与打包导出')}
-        subtitle={t('查看当前本地工程存储位置，或一键导出标准单文件 .jyx3mod.json 分发包')}
+        title={t('工作区绑定与导出')}
+        subtitle={t('查看工程存在哪里；导出一个包含全部内容的 .jyx3mod.json 发给别人玩')}
         icon={<HardDrive className="h-4 w-4" />}
       >
         <div className="space-y-4">
@@ -343,13 +342,35 @@ export const DiagnosticsSection: React.FC = () => {
             </div>
           </div>
 
+          <div className="rounded-xl border border-stone-800 bg-stone-950/50 px-3.5 py-2.5 text-[11px] leading-relaxed text-stone-400">
+            <div className="font-semibold text-stone-200">{t('.jyx3mod.json 是什么？')}</div>
+            <div className="mt-0.5">
+              {t('它是 MOD 的安装包，不能双击运行。别人在游戏首页「数据源设置 → 添加数据源 → 导入 MOD / 文件」选中它即可游玩。')}
+              {assetCount > 0 &&
+                ' ' + t('你用到的 {count} 个自定义资源会一起打包进去。', { count: assetCount })}
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={handleExportFullJson}
+              data-testid="diagnostics-share-btn"
+              onClick={() => dispatchEditorCommand({ type: 'project.openShareDialog' })}
               className="flex items-center gap-1.5 rounded-lg border border-amber-500/60 bg-amber-500 px-3.5 py-2 text-xs font-bold text-stone-950 shadow-sm transition hover:bg-amber-400"
             >
-              <Download className="h-3.5 w-3.5" /> {t('导出完整 .jyx3mod.json')}
+              <Download className="h-3.5 w-3.5" /> {t('导出与分享')}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                dispatchEditorCommand({
+                  type: 'project.openHandbook',
+                  anchor: '10-导出与分享做好的-mod-怎么给别人玩',
+                })
+              }
+              className="flex items-center gap-1.5 rounded-lg border border-stone-700 bg-stone-900 px-3.5 py-2 text-xs font-medium text-stone-200 transition hover:border-stone-600 hover:bg-stone-800"
+            >
+              <BookOpen className="h-3.5 w-3.5" /> {t('分享说明')}
             </button>
             <button
               type="button"
@@ -361,7 +382,7 @@ export const DiagnosticsSection: React.FC = () => {
               ) : (
                 <Copy className="h-3.5 w-3.5" />
               )}
-              {t('复制元信息 JSON')}
+              {t('复制元信息（反馈问题时用）')}
             </button>
           </div>
         </div>
