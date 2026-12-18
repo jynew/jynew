@@ -8,8 +8,14 @@ import {
   getSteamWorkshopItemUrl,
   getWorkshopDownloadPercent,
   getWorkshopItemStatusBadge,
+  getWorkshopRatingPercent,
+  getWorkshopStatusTags,
+  inferWorkshopRemoteCompat,
+  isLikelyLegacyWorkshopItem,
   isPlayableWorkshopEntry,
+  isWorkshopEntryInLibrary,
   JYX3_STEAM_APP_ID,
+  JYX3_WORKSHOP_COMPAT_TAG,
   JYX3_STEAM_STORE_URL,
   JYX3_STEAM_WORKSHOP_URL,
   STEAM_WORKSHOP_SOURCE_ID,
@@ -20,6 +26,7 @@ import {
   canEditStoreMod,
   getModSourceOriginBadge,
   isModSourceEditable,
+  type ModSourceState,
   type ResolvedStoreModItem,
 } from '../store/modSourceSchema';
 import {
@@ -28,6 +35,7 @@ import {
   filterAndSortStoreMods,
 } from '../store/modStoreFilter';
 import { isSteamWorkshopRuntimeAvailable } from '../../platform/steamWorkshop';
+import { collectEnabledStoreMods } from '../../store/modStore';
 
 function makePayload(overrides: Partial<SteamWorkshopItemPayload> = {}): SteamWorkshopItemPayload {
   return {
@@ -144,13 +152,86 @@ describe('Steam Workshop core domain, Web isolation & homepage integration', () 
     });
     expect(isPlayableWorkshopEntry(downloadingEntry)).toBe(false);
 
-    // 4. Browsed unsubscribed item
+    // 4. Browsed unsubscribed items: the 群侠传2.0 tag separates JYX3 uploads from legacy ones
     const browseEntry = buildCatalogEntryFromWorkshopItem(makePayload());
     expect(isPlayableWorkshopEntry(browseEntry)).toBe(false);
     expect(getWorkshopItemStatusBadge(browseEntry.steamWorkshop!)).toEqual({
-      label: '创意工坊',
+      label: '疑似初代旧版',
+      tone: 'legacy',
+    });
+    const taggedEntry = buildCatalogEntryFromWorkshopItem(
+      makePayload({ tags: [JYX3_WORKSHOP_COMPAT_TAG, '武侠'] })
+    );
+    expect(getWorkshopItemStatusBadge(taggedEntry.steamWorkshop!)).toEqual({
+      label: '2.0兼容',
       tone: 'browse',
     });
+    expect(taggedEntry.tags).toContain('2.0兼容');
+    expect(taggedEntry.tags).not.toContain(JYX3_WORKSHOP_COMPAT_TAG);
+  });
+
+  it('flags likely legacy JYX2 uploads before download and reads Steam vote data', () => {
+    expect(inferWorkshopRemoteCompat([' 群侠传2.0 ', '武侠'])).toBe('jyx3-tagged');
+    expect(inferWorkshopRemoteCompat(['武侠'])).toBe('untagged');
+
+    const untagged = buildCatalogEntryFromWorkshopItem(makePayload()).steamWorkshop!;
+    expect(isLikelyLegacyWorkshopItem(untagged)).toBe(true);
+    // Once installed, the folder inspection is authoritative.
+    const installedJyx3 = buildCatalogEntryFromWorkshopItem(
+      makePayload({ subscribed: true, installed: true, compatibility: 'jyx3-directory', projectPath: 'D:\\ws\\1' })
+    ).steamWorkshop!;
+    expect(isLikelyLegacyWorkshopItem(installedJyx3)).toBe(false);
+
+    const voted = buildCatalogEntryFromWorkshopItem(
+      makePayload({ votesUp: 90, votesDown: 10, voteScore: 0.88 })
+    ).steamWorkshop!;
+    expect(getWorkshopRatingPercent(voted)).toBe(90);
+    expect(getWorkshopRatingPercent(buildCatalogEntryFromWorkshopItem(makePayload()).steamWorkshop)).toBeNull();
+    expect(getWorkshopStatusTags().has('2.0兼容')).toBe(true);
+  });
+
+  it('puts only subscribed, fully downloaded JYX3 Workshop MODs on the "全部" shelf', () => {
+    const ready = buildCatalogEntryFromWorkshopItem(
+      makePayload({
+        publishedFileId: '1',
+        subscribed: true,
+        installed: true,
+        compatibility: 'jyx3-directory',
+        projectPath: 'D:\\ws\\1',
+        jyx3ModId: 'ws-ready',
+      })
+    );
+    const downloading = buildCatalogEntryFromWorkshopItem(
+      makePayload({ publishedFileId: '2', subscribed: true, installed: true, downloading: true, compatibility: 'jyx3-directory', projectPath: 'D:\\ws\\2' })
+    );
+    const legacy = buildCatalogEntryFromWorkshopItem(
+      makePayload({ publishedFileId: '3', subscribed: true, installed: true, compatibility: 'legacy-jyx2' })
+    );
+    const browsed = buildCatalogEntryFromWorkshopItem(makePayload({ publishedFileId: '4', tags: [JYX3_WORKSHOP_COMPAT_TAG] }));
+    const leftover = buildCatalogEntryFromWorkshopItem(
+      makePayload({ publishedFileId: '5', subscribed: false, installed: true, compatibility: 'jyx3-directory', projectPath: 'D:\\ws\\5' })
+    );
+
+    expect(isWorkshopEntryInLibrary(ready)).toBe(true);
+    expect(ready.featured).toBe(true);
+    for (const entry of [downloading, legacy, browsed, leftover]) {
+      expect(isWorkshopEntryInLibrary(entry)).toBe(false);
+    }
+
+    const source: ModSourceState = {
+      config: {
+        id: STEAM_WORKSHOP_SOURCE_ID,
+        name: 'Steam 创意工坊',
+        kind: 'steam-workshop',
+        enabled: true,
+        readOnly: true,
+        addedAt: '2026-12-17T00:00:00.000Z',
+      },
+      status: 'ready',
+      mods: [ready, downloading, legacy, browsed, leftover],
+    };
+    const shelf = collectEnabledStoreMods([source], { favorites: [], recentPlayed: {} }, {});
+    expect(shelf.map((it) => it.entry.id)).toEqual(['ws-ready']);
   });
 
   it('enforces read-only clone-before-edit policy and integrates steam-workshop source in store filters/sorting', () => {

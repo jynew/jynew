@@ -16,6 +16,7 @@ import { ModInstallStatus } from './ui/store/ModInstallStatus';
 import { ModEnginePermissionModal } from './ui/game/ModEnginePermissionModal';
 import { TitleScreen } from './ui/game/TitleScreen';
 import { ModStoreHub } from './ui/store/ModStoreHub';
+import { SteamWorkshopPage } from './ui/store/SteamWorkshopPage';
 import { useT } from './ui/common/useI18n';
 
 const LazyEditorShell = React.lazy(() => import('./ui/editor/EditorShell'));
@@ -154,6 +155,8 @@ export const App: React.FC = () => {
         ? t('正在恢复游戏场景…')
         : initialRoute.mode === 'assets'
           ? t('正在进入资产中心…')
+          : initialRoute.mode === 'workshop'
+            ? t('正在打开 Steam 创意工坊…')
           : t('正在载入 MOD…');
     return (
       <>
@@ -167,7 +170,7 @@ export const App: React.FC = () => {
   }
 
   const toastOverlay =
-    appMode === 'store' || appMode === 'title' ? (
+    appMode === 'store' || appMode === 'title' || appMode === 'workshop' ? (
       <div className="ink-toasts" role="status">
         {toasts.map(t=><div className={t.tone} key={t.id}>{t.text}</div>)}
       </div>
@@ -217,6 +220,18 @@ export const App: React.FC = () => {
     return (
       <>
         <GlobalAssetCenterView />
+        {toastOverlay}
+        <ModScriptTrustModal />
+        <ModEnginePermissionModal />
+        <ModInstallStatus />
+      </>
+    );
+  }
+  if (appMode === 'workshop') {
+    return (
+      <>
+        <GameControls />
+        <SteamWorkshopPage />
         {toastOverlay}
         <ModScriptTrustModal />
         <ModEnginePermissionModal />

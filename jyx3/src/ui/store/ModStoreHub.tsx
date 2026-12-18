@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Database,
-  Download,
   ExternalLink,
   FolderOpen,
   Globe,
@@ -12,7 +11,6 @@ import {
   Mail,
   Play,
   Plus,
-  RefreshCw,
   Search,
   Settings,
   ShieldAlert,
@@ -27,10 +25,8 @@ import {
 import { getJyx2UiUrl, resolveImageAssetUrl } from '../../assets/jyx2Assets';
 import openSourceSealImg from '../../assets/ink/open-source-seal.webp';
 import { APP_META, getAppReleaseInfo } from '../../core/meta/appMeta';
-import { setActiveModI18nContext } from '../../core/i18n';
 import { localizeModDisplayFields } from '../../core/store/builtinModsMeta';
 import {
-  canEditStoreMod,
   getModSourceOriginBadge,
   type ModCategory,
   type ResolvedStoreModItem,
@@ -45,20 +41,12 @@ import {
 import {
   formatSteamCount,
   getSteamProtocolWorkshopItemUrl,
-  getSteamProtocolWorkshopUrl,
-  getWorkshopDownloadPercent,
   getWorkshopItemStatusBadge,
   isPlayableWorkshopEntry,
   JYX3_STEAM_STORE_URL,
   JYX3_STEAM_WORKSHOP_URL,
-  STEAM_WORKSHOP_SORT_OPTIONS,
-  STEAM_WORKSHOP_SOURCE_ID,
 } from '../../core/store/steamWorkshop';
-import {
-  deleteLocalProject,
-  readModPackageFromLocalEntry,
-  setActiveModAssetContext,
-} from '../../platform/localWorkspace';
+import { deleteLocalProject } from '../../platform/localWorkspace';
 import { openSteamExternalUrl } from '../../platform/steamWorkshop';
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
@@ -74,6 +62,7 @@ import { isTauriRuntime } from '../../platform/storage';
 import { KeyHint, Back } from '../game/controls/Controls';
 import { useCommands } from '../game/controls/navigation';
 import { GameSettings } from '../game/GameSettings';
+import { useStoreModLaunch } from './useStoreModLaunch';
 import './library.css';
 import { t } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
@@ -161,43 +150,25 @@ export const ModStoreHub: React.FC = () => {
     audioMuted,
     toggleAudio,
     removeCustomMod,
-    launchModFromStore,
     setAppMode,
     pushToast,
   } = useGameStore();
-  const {
-    mod: editorMod,
-    activeProject,
-    loadProjectIntoEditor,
-    setActiveProjectBinding,
-  } = useEditorStore();
+  const { mod: editorMod, activeProject, setActiveProjectBinding } = useEditorStore();
 
   const {
     sources,
     prefs,
-    launchingKey,
     steamStatus,
-    steamSort,
-    steamHasMore,
-    steamBusyItemId,
     toggleFavorite,
-    recordPlayed,
-    resolveModPackage,
     syncLocalWorkspace,
     refreshSource,
     removeSource,
-    setLaunchingKey,
-    syncSteamWorkshopSource,
-    reconnectSteamWorkshop,
-    setSteamSort,
-    setSteamSearch,
-    loadMoreSteamWorkshop,
-    subscribeSteamItem,
   } = useModStore();
 
   const [filter, setFilter] = useState<ModStoreFilterState>(DEFAULT_MOD_STORE_FILTER);
+  // 'workshop' is only used by the web build, to explain why the Workshop is unavailable there;
+  // the desktop build opens the standalone Workshop page instead.
   const [scopeTab, setScopeTab] = useState<'all' | 'local' | 'workshop'>('all');
-  const [workshopSubscribedOnly, setWorkshopSubscribedOnly] = useState(false);
   const [sourceModalMode, setSourceModalMode] = useState<'closed' | 'list' | 'add'>('closed');
   const [projectModalState, setProjectModalState] = useState<{
     open: boolean;
@@ -222,10 +193,7 @@ export const ModStoreHub: React.FC = () => {
     [sources, prefs, saveCountsByModId]
   );
 
-  const steamWorkshopSource = useMemo(
-    () => sources.find((s) => s.config.id === STEAM_WORKSHOP_SOURCE_ID),
-    [sources]
-  );
+  // Only subscribed, fully downloaded Workshop MODs reach this list (see collectEnabledStoreMods).
   const workshopItems = useMemo(
     () => allItems.filter((it) => it.sourceKind === 'steam-workshop'),
     [allItems]
@@ -235,17 +203,10 @@ export const ModStoreHub: React.FC = () => {
     [allItems]
   );
 
-  const scopedItems = useMemo(() => {
-    if (scopeTab === 'workshop') {
-      return workshopSubscribedOnly
-        ? workshopItems.filter((it) => Boolean(it.entry.steamWorkshop?.subscribed || it.entry.steamWorkshop?.installed))
-        : workshopItems;
-    }
-    if (scopeTab === 'local') {
-      return nonWorkshopItems;
-    }
-    return allItems;
-  }, [scopeTab, workshopSubscribedOnly, workshopItems, nonWorkshopItems, allItems]);
+  const scopedItems = useMemo(
+    () => (scopeTab === 'local' ? nonWorkshopItems : allItems),
+    [scopeTab, nonWorkshopItems, allItems]
+  );
 
   const facets = useMemo(() => collectStoreFacets(allItems), [allItems]);
   const visibleItems = useMemo(
@@ -258,8 +219,7 @@ export const ModStoreHub: React.FC = () => {
     filter.category !== 'all' ||
     filter.sourceIds.length > 0 ||
     filter.favoritesOnly ||
-    filter.withSavesOnly ||
-    (scopeTab === 'workshop' && workshopSubscribedOnly);
+    filter.withSavesOnly;
 
   const hasSourceError = sources.some(
     (s) => s.config.enabled && (s.status === 'error' || s.status === 'needs-permission')
@@ -273,75 +233,7 @@ export const ModStoreHub: React.FC = () => {
     });
   };
 
-  const handleLaunch = async (item: ResolvedStoreModItem, target: 'title' | 'editor' = 'title') => {
-    if (launchingKey) return;
-
-    if (target === 'editor' && !canEditStoreMod(item)) {
-      openCloneModal(item);
-      return;
-    }
-
-    setLaunchingKey(item.key);
-    try {
-      if (target === 'editor') {
-        const loaded = await readModPackageFromLocalEntry(item.entry);
-        recordPlayed(item.entry.id);
-        loadProjectIntoEditor(loaded.mod, loaded.binding);
-        launchModFromStore(loaded.mod, 'editor', {
-          sourceKind: item.sourceKind,
-          sourceId: item.sourceId,
-          sourceName: item.sourceName,
-          writable: true,
-          binding: loaded.binding,
-        });
-      } else {
-        const pkg = await resolveModPackage(item, { forPlay: true });
-        recordPlayed(item.entry.id);
-        const localBinding = item.entry.projectPath
-          ? {
-              backend: 'disk-path' as const,
-              projectPath: item.entry.projectPath,
-              modId: pkg.meta.id,
-              format:
-                item.entry.projectFormat === 'single-file'
-                  ? ('single-file' as const)
-                  : ('directory' as const),
-              clonedFrom: item.entry.clonedFrom,
-            }
-          : item.entry.fsHandleKey
-            ? {
-                backend: 'fs-handle' as const,
-                handleKey: item.entry.fsHandleKey,
-                dirName: item.sourceName,
-                relativePath: item.entry.fsRelativePath || undefined,
-                modId: pkg.meta.id,
-                format: 'directory' as const,
-                clonedFrom: item.entry.clonedFrom,
-              }
-            : item.sourceKind === 'local'
-              ? {
-                  backend: 'browser-idb' as const,
-                  modId: pkg.meta.id,
-                  format: 'storage' as const,
-                  clonedFrom: item.entry.clonedFrom,
-                }
-              : undefined;
-        setActiveModAssetContext(localBinding ?? null, pkg.meta.id);
-        await setActiveModI18nContext(pkg.meta.id, pkg.locales);
-        launchModFromStore(pkg, 'title', {
-          sourceKind: item.sourceKind,
-          sourceId: item.sourceId,
-          sourceName: item.sourceName,
-          writable: item.entry.writable,
-          binding: localBinding,
-        });
-      }
-    } catch (err) {
-      pushToast(t('载入失败: {message}', { message: (err as Error).message }), 'warn');
-    } finally {
-      setLaunchingKey(null);
-    }
-  };
+  const { launch: handleLaunch, launchingKey } = useStoreModLaunch(openCloneModal);
 
   const handleConfirmDeleteLocalItem = async (
     item: ResolvedStoreModItem,
@@ -466,34 +358,13 @@ export const ModStoreHub: React.FC = () => {
 
   const resetFilters = () => {
     setFilter(DEFAULT_MOD_STORE_FILTER);
-    setWorkshopSubscribedOnly(false);
   };
 
-  const handleWorkshopSubscribeQuick = async (item: ResolvedStoreModItem) => {
-    const ws = item.entry.steamWorkshop;
-    if (!ws) return;
-    const res = await subscribeSteamItem(ws.publishedFileId);
-    if (res.ok) {
-      pushToast(res.message || t('已向 Steam 发起订阅与下载'), 'success');
-    } else if (res.openUrl) {
-      pushToast(res.message || t('正在打开 Steam 创意工坊页面'), 'info');
-      void openSteamExternalUrl(res.openUrl, false);
-    } else {
-      pushToast(res.message || t('订阅失败'), 'warn');
-    }
-  };
-
-  const handleOpenWorkshopHome = () => {
-    void openSteamExternalUrl(
-      steamStatus?.sdkConnected ? JYX3_STEAM_WORKSHOP_URL : getSteamProtocolWorkshopUrl(),
-      Boolean(steamStatus?.sdkConnected)
-    );
-  };
+  const openWorkshopPage = () => setAppMode('workshop');
 
   const [open, setOpen] = useState<'filters' | 'studio' | 'settings' | null>(null);
   const [currentKey, setCurrentKey] = useState('');
   const current = visibleItems.find((i) => i.key === currentKey) ?? visibleItems[0];
-  const workshopLoading = steamWorkshopSource?.status === 'loading';
   const cardActionRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const launchRef = useRef<HTMLButtonElement>(null);
   const isDesktopRuntime = isTauriRuntime();
@@ -551,12 +422,8 @@ export const ModStoreHub: React.FC = () => {
               type="button"
               data-testid="header-steam-workshop-btn"
               className="ink-back library-steam-header-btn"
-              aria-pressed={scopeTab === 'workshop'}
-              title={
-                steamStatus?.message ||
-                t('Steam 创意工坊数据源（点击切换至创意工坊视图）')
-              }
-              onClick={() => setScopeTab((prev) => (prev === 'workshop' ? 'all' : 'workshop'))}
+              title={t('打开 Steam 创意工坊：浏览、搜索并订阅社区 MOD')}
+              onClick={openWorkshopPage}
             >
               <SteamIcon />
               {t('创意工坊')}
@@ -602,7 +469,7 @@ export const ModStoreHub: React.FC = () => {
       <main className="library-main">
         <div className="library-toolbar">
           <div className="library-toolbar-left">
-            {(!isDesktopRuntime || steamWorkshopSource?.config.enabled) && (
+            {
               <div className="library-scope-tabs" role="tablist" aria-label={t('作品范围')}>
                 <button
                   type="button"
@@ -628,15 +495,15 @@ export const ModStoreHub: React.FC = () => {
                   aria-selected={scopeTab === 'workshop'}
                   title={
                     isDesktopRuntime
-                      ? t('查看 Steam 创意工坊作品')
+                      ? t('打开 Steam 创意工坊页面（已下载 {count} 部）', { count: workshopItems.length })
                       : t('网页版不可用，需要 Steam 版本；点击查看并跳转 Steam 创意工坊')
                   }
-                  onClick={() => setScopeTab('workshop')}
+                  onClick={() => (isDesktopRuntime ? openWorkshopPage() : setScopeTab('workshop'))}
                 >
                   <SteamIcon />
                   {isDesktopRuntime ? (
                     <>
-                      {t('创意工坊')} <small>{workshopItems.length}</small>
+                      {t('创意工坊')} <ExternalLink aria-hidden="true" />
                     </>
                   ) : (
                     <>
@@ -646,7 +513,7 @@ export const ModStoreHub: React.FC = () => {
                   )}
                 </button>
               </div>
-            )}
+            }
             <div className="library-quick-filters">
               <button
                 type="button"
@@ -695,14 +562,11 @@ export const ModStoreHub: React.FC = () => {
               <input
                 ref={searchInputRef}
                 value={filter.query}
-                placeholder={scopeTab === 'workshop' ? t('搜索 Steam 创意工坊') : t('搜索 MOD')}
+                placeholder={t('搜索 MOD')}
                 aria-label={t('搜索 MOD')}
                 onChange={(e) => setFilter((f) => ({ ...f, query: e.target.value }))}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                    if (isDesktopRuntime && scopeTab === 'workshop') {
-                      void setSteamSearch(filter.query);
-                    }
                     launchRef.current?.focus();
                   }
                 }}
@@ -711,12 +575,7 @@ export const ModStoreHub: React.FC = () => {
                 <button
                   type="button"
                   aria-label={t('清空搜索')}
-                  onClick={() => {
-                    setFilter((f) => ({ ...f, query: '' }));
-                    if (isDesktopRuntime && scopeTab === 'workshop') {
-                      void setSteamSearch('');
-                    }
-                  }}
+                  onClick={() => setFilter((f) => ({ ...f, query: '' }))}
                 >
                   <X />
                 </button>
@@ -726,78 +585,6 @@ export const ModStoreHub: React.FC = () => {
             </label>
           </div>
         </div>
-
-        {isDesktopRuntime && scopeTab === 'workshop' && (
-          <div className="library-steam-bar" data-testid="steam-workshop-bar">
-            <div className="library-steam-bar-left">
-              <span className="library-steam-state" title={steamStatus?.message}>
-                <span
-                  className={`library-steam-dot ${steamStatus?.sdkConnected ? 'online' : ''}`}
-                  aria-hidden="true"
-                />
-                {steamStatus?.sdkConnected
-                  ? t('Steam 已直连 · 订阅 {subscribedCount}', { subscribedCount: steamStatus.subscribedCount })
-                  : t('未连接 Steam 客户端')}
-              </span>
-              <div className="library-steam-bar-actions">
-                {!steamStatus?.sdkConnected && (
-                  <button
-                    type="button"
-                    disabled={workshopLoading}
-                    onClick={async () => {
-                      const st = await reconnectSteamWorkshop();
-                      pushToast(
-                        st?.sdkConnected
-                          ? t('已直连 Steam 客户端')
-                          : t('未检测到运行中的 Steam，已刷新工坊目录'),
-                        st?.sdkConnected ? 'success' : 'info'
-                      );
-                    }}
-                  >
-                    {t('重连')}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled={workshopLoading}
-                  title={t('同步 Steam 创意工坊')}
-                  onClick={() => void syncSteamWorkshopSource({ page: 1, append: false })}
-                >
-                  <RefreshCw className={workshopLoading ? 'animate-spin' : ''} />
-                  {t('同步')}
-                </button>
-                <button
-                  type="button"
-                  title={t('在 Steam 中打开创意工坊主页')}
-                  onClick={handleOpenWorkshopHome}
-                >
-                  <ExternalLink />
-                  {t('工坊')}
-                </button>
-              </div>
-            </div>
-            <div className="library-steam-chips">
-              {STEAM_WORKSHOP_SORT_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  aria-pressed={steamSort === opt.id}
-                  disabled={workshopLoading}
-                  onClick={() => void setSteamSort(opt.id)}
-                >
-                  {t(opt.label)}
-                </button>
-              ))}
-              <button
-                type="button"
-                aria-pressed={workshopSubscribedOnly}
-                onClick={() => setWorkshopSubscribedOnly((v) => !v)}
-              >
-                {t('仅已订阅')}
-              </button>
-            </div>
-          </div>
-        )}
 
         {!isDesktopRuntime && scopeTab === 'workshop' ? (
           <section
@@ -867,8 +654,6 @@ export const ModStoreHub: React.FC = () => {
               const ws = itemEntry.steamWorkshop;
               const playable = isPlayableWorkshopEntry(itemEntry);
               const wsBadge = ws ? getWorkshopItemStatusBadge(ws) : null;
-              const wsPct = getWorkshopDownloadPercent(ws);
-              const wsBusy = Boolean(ws && steamBusyItemId === ws.publishedFileId);
               const isCurrent = current === it;
               const isSampleCover = itemEntry.id === sampleId && it.sourceKind === 'builtin';
               const isLaunchingThis = launchingKey === it.key;
@@ -1024,40 +809,6 @@ export const ModStoreHub: React.FC = () => {
                         {isLaunchingThis ? <Loader2 className="animate-spin" /> : <Play />}
                         {t('进入游戏')}
                       </button>
-                    ) : ws && (ws.downloading || ws.downloadPending) ? (
-                      <button
-                        ref={bindPrimaryRef}
-                        type="button"
-                        data-default={idx === 0 ? '' : undefined}
-                        className="ink-primary"
-                        disabled={workshopLoading}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setCurrentKey(it.key);
-                          void syncSteamWorkshopSource({ page: 1, append: false });
-                        }}
-                        onFocus={() => setCurrentKey(it.key)}
-                      >
-                        <Loader2 className="animate-spin" />
-                        {wsPct !== null && wsPct > 0 ? t('下载中 {wsPct}%', { wsPct }) : t('刷新进度')}
-                      </button>
-                    ) : ws && !ws.installed ? (
-                      <button
-                        ref={bindPrimaryRef}
-                        type="button"
-                        data-default={idx === 0 ? '' : undefined}
-                        className="ink-primary"
-                        disabled={wsBusy}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setCurrentKey(it.key);
-                          void handleWorkshopSubscribeQuick(it);
-                        }}
-                        onFocus={() => setCurrentKey(it.key)}
-                      >
-                        {wsBusy ? <Loader2 className="animate-spin" /> : <Download />}
-                        {steamStatus?.sdkConnected ? t('订阅下载') : t('Steam 订阅')}
-                      </button>
                     ) : ws ? (
                       <button
                         ref={bindPrimaryRef}
@@ -1085,19 +836,6 @@ export const ModStoreHub: React.FC = () => {
               );
             })}
 
-            {isDesktopRuntime && scopeTab === 'workshop' && steamHasMore && !workshopSubscribedOnly && (
-              <div className="library-grid-more">
-                <button
-                  type="button"
-                  className="ink-btn library-ws-loadmore"
-                  disabled={workshopLoading}
-                  onClick={() => void loadMoreSteamWorkshop()}
-                >
-                  {workshopLoading ? <Loader2 className="animate-spin" /> : <Plus />}
-                  {t('加载更多 Steam 创意工坊作品')}
-                </button>
-              </div>
-            )}
           </section>
         ) : (
           <section className="library-empty">

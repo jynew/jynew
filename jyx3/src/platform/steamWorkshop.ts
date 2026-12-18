@@ -6,6 +6,9 @@ import {
   type SteamPublishProgress,
   type SteamPublishRequest,
   type SteamWorkshopActionResult,
+  type SteamWorkshopItemState,
+  type SteamWorkshopQueryOptions,
+  type SteamWorkshopQueryResponse,
   type SteamWorkshopSort,
   type SteamWorkshopStatus,
   type SteamWorkshopSyncResponse,
@@ -92,12 +95,76 @@ export async function syncSteamWorkshop(
       sort: params.sort ?? 'trend',
       page: params.page ?? 1,
       search: params.search?.trim() || null,
-      includeBrowse: params.includeBrowse ?? true,
+      includeBrowse: params.includeBrowse ?? false,
       customWorkshopDir: params.customWorkshopDir ?? getSavedCustomSteamWorkshopDir() ?? null,
     },
   });
   const entries = (response.items ?? []).map((item) => buildCatalogEntryFromWorkshopItem(item));
   return { response, entries };
+}
+
+/**
+ * One page of the Workshop through the native `ISteamUGC` query (or the community browse page
+ * when Steam is not running), merged with local subscription / install state.
+ */
+export async function queryWorkshop(
+  options: SteamWorkshopQueryOptions
+): Promise<{ response: SteamWorkshopQueryResponse; entries: ModCatalogEntry[] } | null> {
+  if (!isTauriRuntime()) return null;
+  const response = await tauriInvoke<SteamWorkshopQueryResponse>('steam_workshop_query', {
+    options: {
+      ...options,
+      search: options.search?.trim() || undefined,
+      customWorkshopDir: options.customWorkshopDir ?? getSavedCustomSteamWorkshopDir() ?? undefined,
+    },
+  });
+  const entries = (response.items ?? []).map((item) => buildCatalogEntryFromWorkshopItem(item));
+  return { response, entries };
+}
+
+/** Download / install state of the given items, for progress polling. Empty without Steam. */
+export async function getWorkshopItemStates(
+  publishedFileIds: string[]
+): Promise<SteamWorkshopItemState[]> {
+  if (!isTauriRuntime() || publishedFileIds.length === 0) return [];
+  try {
+    return await tauriInvoke<SteamWorkshopItemState[]>('steam_workshop_item_states', {
+      publishedFileIds,
+    });
+  } catch {
+    return [];
+  }
+}
+
+async function invokeWorkshopAction(
+  cmd: string,
+  args: Record<string, unknown>,
+  publishedFileId: string
+): Promise<SteamWorkshopActionResult> {
+  if (!isTauriRuntime()) {
+    return { ok: false, needsSteamClient: true, openUrl: getSteamWorkshopItemUrl(publishedFileId) };
+  }
+  try {
+    return await tauriInvoke<SteamWorkshopActionResult>(cmd, args);
+  } catch {
+    return { ok: false, needsSteamClient: true, openUrl: getSteamProtocolWorkshopItemUrl(publishedFileId) };
+  }
+}
+
+/** Thumbs up / down on a Workshop item. */
+export function voteWorkshopItem(
+  publishedFileId: string,
+  voteUp: boolean
+): Promise<SteamWorkshopActionResult> {
+  return invokeWorkshopAction('steam_workshop_vote', { publishedFileId, voteUp }, publishedFileId);
+}
+
+/** Adds or removes a Workshop item from the player's Steam favorites. */
+export function favoriteWorkshopItem(
+  publishedFileId: string,
+  favorite: boolean
+): Promise<SteamWorkshopActionResult> {
+  return invokeWorkshopAction('steam_workshop_favorite', { publishedFileId, favorite }, publishedFileId);
 }
 
 export async function subscribeSteamWorkshopItem(

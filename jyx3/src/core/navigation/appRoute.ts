@@ -5,6 +5,7 @@
  * Canonical URL shapes (preserving query params like `?mute=1` in location.search):
  * - MOD 广场:     `/` (empty hash)
  * - 资产中心:     `#/assets`
+ * - 创意工坊:     `#/workshop` (PC only; browsing the public Steam Workshop)
  * - MOD 主菜单:   `#/title/<modId>[?src=...&path=...]`
  * - 游戏游玩:     `#/play/<modId>[?scene=<sceneId>&src=...&path=...&test=1]`
  * - MOD 编辑器:   `#/editor/<modId>[?tab=<tab>&scene=<sceneId>&script=<key>&src=...&path=...]`
@@ -33,6 +34,7 @@ export type RouteProjectBackend = 'disk-path' | 'fs-handle' | 'browser-idb';
 export type AppRoute =
   | { mode: 'store' }
   | { mode: 'assets' }
+  | { mode: 'workshop' }
   | {
       mode: 'title';
       modId: string;
@@ -107,6 +109,10 @@ export function parseAppRoute(rawHash: string, rawSearch = ''): AppRoute {
       return { mode: 'assets' };
     }
 
+    if (head === 'workshop') {
+      return { mode: 'workshop' };
+    }
+
     if (head === 'title' && rawId) {
       return {
         mode: 'title',
@@ -172,6 +178,9 @@ export function formatAppRouteHash(route: AppRoute): string {
   }
   if (route.mode === 'assets') {
     return '#/assets';
+  }
+  if (route.mode === 'workshop') {
+    return '#/workshop';
   }
   if (route.mode === 'title') {
     const params = new URLSearchParams();

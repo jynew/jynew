@@ -11,6 +11,7 @@ import type { ModPackage } from '../core/schema/modSchema';
 import { BUILTIN_MOD_DESCRIPTORS, parseSelectedModKeys } from '../core/store/builtinModsMeta';
 import type { ResolvedStoreModItem } from '../core/store/modSourceSchema';
 import { createBlankMod } from '../data/blankMod';
+import { isTauriRuntime } from './storage';
 import {
   openLocalProjectFromPath,
   readModPackageFromLocalEntry,
@@ -97,6 +98,10 @@ export function deriveAppRouteFromStores(): AppRoute {
     return { mode: 'assets' };
   }
 
+  if (gs.appMode === 'workshop') {
+    return { mode: 'workshop' };
+  }
+
   if (gs.appMode === 'editor') {
     const binding = es.activeProject ?? gs.activeModOrigin?.binding ?? null;
     return {
@@ -156,6 +161,10 @@ function updateDocumentTitle(route: AppRoute): void {
 
   if (route.mode === 'assets') {
     document.title = `${t('资产中心')} · ${baseTitle}`;
+    return;
+  }
+  if (route.mode === 'workshop') {
+    document.title = `${t('Steam 创意工坊')} · ${baseTitle}`;
     return;
   }
   if (route.mode === 'editor') {
@@ -496,6 +505,16 @@ export async function applyRouteToStores(route: AppRoute): Promise<void> {
       return;
     }
 
+    if (route.mode === 'workshop') {
+      // The Workshop needs the desktop Steam bridge; the web build stays on the hub.
+      if (isTauriRuntime()) {
+        gs.setAppMode('workshop');
+      } else if (gs.appMode !== 'store') {
+        gs.exitToStore();
+      }
+      return;
+    }
+
     if (route.mode === 'title') {
       // Fast-path if already loaded on this exact MOD
       const sameMod =
@@ -685,7 +704,12 @@ export function startAppUrlSync(): void {
         clearTimeout(playSnapshotTimer);
         playSnapshotTimer = null;
       }
-      if (gs.appMode === 'store' || gs.appMode === 'title' || gs.appMode === 'editor') {
+      if (
+        gs.appMode === 'store' ||
+        gs.appMode === 'workshop' ||
+        gs.appMode === 'title' ||
+        gs.appMode === 'editor'
+      ) {
         clearLivePlaySession();
       }
     }

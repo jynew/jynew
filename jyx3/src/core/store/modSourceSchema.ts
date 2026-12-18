@@ -67,6 +67,15 @@ export const SteamWorkshopItemMetaSchema = z.object({
   favorited: z.number().int().min(0).optional(),
   views: z.number().int().min(0).optional(),
   compatibility: SteamWorkshopCompatibilitySchema.default('not-installed'),
+  /**
+   * Compatibility guessed before download from Workshop tags: every JYX3 publish carries
+   * the `群侠传2.0` tag, so an untagged item is most likely a legacy JYX2 (Unity) upload.
+   */
+  remoteCompat: z.enum(['jyx3-tagged', 'untagged']).optional(),
+  votesUp: z.number().int().min(0).optional(),
+  votesDown: z.number().int().min(0).optional(),
+  /** Steam's weighted 0..1 vote score. */
+  voteScore: z.number().min(0).max(1).optional(),
   sourceOrigin: z.enum(['subscribed', 'disk', 'browse']).default('browse'),
 });
 export type SteamWorkshopItemMeta = z.infer<typeof SteamWorkshopItemMetaSchema>;

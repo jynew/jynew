@@ -64,7 +64,7 @@ import type { LocalProjectBinding } from '../platform/localWorkspace';
 import { unpackBundledModAssets } from '../platform/modPortableExport';
 import { useModStore } from './modStore';
 
-export type AppMode = 'store' | 'title' | 'playing' | 'editor' | 'assets';
+export type AppMode = 'store' | 'title' | 'playing' | 'editor' | 'assets' | 'workshop';
 
 export type EnginePermissionChoice = 'grant' | 'standard' | 'deny';
 

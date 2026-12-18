@@ -10,6 +10,14 @@ use std::sync::{
 };
 use std::time::Duration;
 
+#[path = "steam_ugc_query.rs"]
+mod ugc_query;
+
+pub use ugc_query::{
+    favorite_item, item_states, query_workshop, vote_item, SteamWorkshopItemState,
+    SteamWorkshopQueryOptions, SteamWorkshopQueryResponse,
+};
+
 pub const DEFAULT_STEAM_APP_ID: u32 = 2098790;
 
 // Steamworks EItemState bitflags
@@ -135,6 +143,11 @@ pub struct SteamWorkshopItemPayload {
     pub subscriptions: Option<u64>,
     pub favorited: Option<u64>,
     pub views: Option<u64>,
+    pub votes_up: Option<u64>,
+    pub votes_down: Option<u64>,
+    /// Steam's 0..1 weighted vote score (SDK queries only).
+    pub vote_score: Option<f32>,
+    pub owner_steam_id: Option<String>,
     pub subscribed: bool,
     pub installed: bool,
     pub downloading: bool,
@@ -249,6 +262,7 @@ struct SteamFlatApi {
     utils_is_api_call_completed: Option<FnUtilsIsApiCallCompleted>,
     utils_get_api_call_result: Option<FnUtilsGetApiCallResult>,
     friends_open_web_page: Option<FnFriendsActivateOverlayWebPage>,
+    ugc_query: Option<ugc_query::UgcQueryApi>,
 }
 
 // Safety: all access is synchronized behind a Mutex in SteamSdkManager.
@@ -584,6 +598,7 @@ impl SteamFlatApi {
                 handle,
                 &["SteamAPI_ISteamFriends_ActivateGameOverlayToWebPage"],
             );
+            let ugc_query = ugc_query::UgcQueryApi::load(handle);
 
             Some(Self {
                 _lib_handle: handle,
@@ -618,6 +633,7 @@ impl SteamFlatApi {
                 utils_is_api_call_completed,
                 utils_get_api_call_result,
                 friends_open_web_page,
+                ugc_query,
             })
         }
     }
@@ -700,6 +716,10 @@ impl SteamSdkManager {
             })),
             stop_flag: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    pub fn is_connected(&self) -> bool {
+        self.inner.lock().map(|g| g.connected).unwrap_or(false)
     }
 
     pub fn app_id(&self) -> u32 {
@@ -1568,6 +1588,10 @@ struct WebPublishedFileDetail {
     views: Option<u64>,
     tags: Vec<String>,
     creator_id: Option<String>,
+    author_name: Option<String>,
+    votes_up: Option<u64>,
+    votes_down: Option<u64>,
+    vote_score: Option<f32>,
 }
 
 pub fn extract_workshop_ids_from_html(html: &str) -> Vec<String> {
@@ -1611,26 +1635,40 @@ fn build_http_client() -> Result<reqwest::Client, String> {
         .map_err(|e| format!("无法创建 HTTP 客户端: {e}"))
 }
 
+/// Items per page of the Steam community browse page used by the offline (no SDK) fallback.
+const WEB_BROWSE_PER_PAGE: u32 = 30;
+
 async fn fetch_browse_workshop_ids(
     client: &reqwest::Client,
     app_id: u32,
     sort: &str,
     page: u32,
     search: Option<&str>,
+    required_tags: &[String],
+    trend_days: Option<u32>,
 ) -> Result<(Vec<String>, bool), String> {
     let browse_sort = match sort {
         "subscribers" => "totaluniquesubscribers",
         "recent" => "mostrecent",
         "toprated" => "toprated",
+        "relevance" => "textsearch",
         _ => "trend",
     };
     let page_num = page.max(1);
     let mut url = format!(
-        "https://steamcommunity.com/workshop/browse/?appid={app_id}&browsesort={browse_sort}&section=readytouseitems&actualsort={browse_sort}&p={page_num}&numperpage=18"
+        "https://steamcommunity.com/workshop/browse/?appid={app_id}&browsesort={browse_sort}&section=readytouseitems&actualsort={browse_sort}&p={page_num}&numperpage={WEB_BROWSE_PER_PAGE}"
     );
+    if browse_sort == "trend" {
+        let days = trend_days.filter(|d| *d > 0).unwrap_or(7);
+        url.push_str(&format!("&days={days}"));
+    }
     if let Some(q) = search.map(|s| s.trim()).filter(|s| !s.is_empty()) {
         url.push_str("&searchtext=");
         url.push_str(&percent_encode_query(q));
+    }
+    for tag in required_tags.iter().map(|t| t.trim()).filter(|t| !t.is_empty()) {
+        url.push_str("&requiredtags%5B%5D=");
+        url.push_str(&percent_encode_query(tag));
     }
 
     let resp = client
@@ -1646,12 +1684,30 @@ async fn fetch_browse_workshop_ids(
         .await
         .map_err(|e| format!("读取 Steam 创意工坊响应失败: {e}"))?;
     let ids = extract_workshop_ids_from_html(&html);
-    let has_more = ids.len() >= 12 || html.contains(&format!("p={}", page_num + 1));
+    let has_more = web_browse_has_next_page(&html, page_num, ids.len());
     Ok((ids, has_more))
+}
+
+/// A full page means there may be more; otherwise trust only an explicit `p=<next>` paging link.
+fn web_browse_has_next_page(html: &str, page: u32, found: usize) -> bool {
+    if found as u32 >= WEB_BROWSE_PER_PAGE {
+        return true;
+    }
+    let next = page + 1;
+    ["&p=", "?p=", "&amp;p="].iter().any(|prefix| {
+        let needle = format!("{prefix}{next}");
+        html.match_indices(&needle).any(|(idx, _)| {
+            !html[idx + needle.len()..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_digit())
+        })
+    })
 }
 
 async fn fetch_published_file_details(
     client: &reqwest::Client,
+    app_id: u32,
     ids: &[String],
 ) -> Result<HashMap<String, WebPublishedFileDetail>, String> {
     let mut result = HashMap::new();
@@ -1697,6 +1753,13 @@ async fn fetch_published_file_details(
             };
             let api_result = item.get("result").and_then(|v| v.as_i64()).unwrap_or(1);
             if api_result != 1 {
+                continue;
+            }
+            let consumer_app = item.get("consumer_app_id").and_then(|v| {
+                v.as_u64()
+                    .or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok()))
+            });
+            if consumer_app.is_some_and(|c| c != app_id as u64) {
                 continue;
             }
             let title = item
@@ -1754,6 +1817,7 @@ async fn fetch_published_file_details(
                     views: parse_u64("views"),
                     tags,
                     creator_id,
+                    ..Default::default()
                 },
             );
         }
@@ -1857,23 +1921,26 @@ pub fn reconnect(custom_workshop_dir: Option<&str>) -> SteamWorkshopStatus {
     get_status(custom_workshop_dir)
 }
 
-pub async fn sync_workshop(opts: SteamWorkshopSyncOptions) -> SteamWorkshopSyncResponse {
-    let mgr = global_steam_manager();
-    mgr.ensure_initialized(false);
-    let app_id = mgr.app_id();
-    let page = opts.page.unwrap_or(1).max(1);
-    let sort = opts.sort.as_deref().unwrap_or("trend");
-    let include_browse = opts.include_browse.unwrap_or(true);
-    let custom_dir = opts.custom_workshop_dir.as_deref();
+/// What this machine knows about Workshop items without asking the network:
+/// SDK subscription state, the Steam library `.acf` manifest, and installed content folders.
+struct LocalWorkshopState {
+    sdk_map: HashMap<String, SdkWorkshopItemInfo>,
+    acf_map: HashMap<String, AcfWorkshopItemMeta>,
+    disk_dirs: HashMap<String, PathBuf>,
+    /// A live SDK session makes `sdk_map` authoritative for subscription state.
+    sdk_live: bool,
+}
 
-    // 1. Collect Steamworks SDK subscribed items
-    let sdk_items = mgr.query_subscribed_items();
+fn collect_local_workshop_state(
+    mgr: &SteamSdkManager,
+    app_id: u32,
+    custom_dir: Option<&str>,
+) -> LocalWorkshopState {
     let mut sdk_map: HashMap<String, SdkWorkshopItemInfo> = HashMap::new();
-    for item in sdk_items {
+    for item in mgr.query_subscribed_items() {
         sdk_map.insert(item.file_id.to_string(), item);
     }
 
-    // 2. Collect local disk Steam workshop directories + ACF manifest
     let (_steam_root, workshop_dirs, acf_map) = discover_steam_workshop_dirs(app_id, custom_dir);
     let mut disk_dirs: HashMap<String, PathBuf> = HashMap::new();
     for dir in &workshop_dirs {
@@ -1897,8 +1964,130 @@ pub async fn sync_workshop(opts: SteamWorkshopSyncOptions) -> SteamWorkshopSyncR
             }
         }
     }
+    LocalWorkshopState {
+        sdk_map,
+        acf_map,
+        disk_dirs,
+        sdk_live: mgr.is_connected(),
+    }
+}
 
-    // 3. Online Steam Workshop browse + GetPublishedFileDetails hydration
+/// Merges remote metadata (Web API or SDK query) with the local install state of one item.
+/// Unknown titles and authors are left empty so the UI can show a translated fallback.
+fn assemble_item_payload(
+    id: &str,
+    app_id: u32,
+    local: &LocalWorkshopState,
+    web: Option<&WebPublishedFileDetail>,
+) -> SteamWorkshopItemPayload {
+    let sdk = local.sdk_map.get(id);
+    let acf = local.acf_map.get(id);
+    let disk_path = local.disk_dirs.get(id);
+
+    // With a live SDK session its state is authoritative; disk/acf only fill in offline.
+    let sdk_live = local.sdk_live;
+    let installed = match sdk {
+        Some(s) => s.installed || disk_path.is_some(),
+        None => disk_path.is_some() && !sdk_live,
+    };
+    let subscribed = match sdk {
+        Some(s) => s.subscribed,
+        None => !sdk_live && (acf.is_some() || disk_path.is_some()),
+    };
+    let downloading = sdk.map(|s| s.downloading).unwrap_or(false);
+    let download_pending = sdk.map(|s| s.download_pending).unwrap_or(false);
+    let needs_update = sdk.map(|s| s.needs_update).unwrap_or(false);
+
+    let inspected = match disk_path {
+        Some(p) if installed => inspect_workshop_install_dir(p),
+        _ => InspectedWorkshopDir {
+            compatibility: "not-installed".to_string(),
+            ..Default::default()
+        },
+    };
+
+    let title = web
+        .map(|w| w.title.clone())
+        .filter(|s| !s.is_empty())
+        .or_else(|| inspected.mod_name.clone())
+        .unwrap_or_default();
+    let description = web
+        .map(|w| w.description.clone())
+        .filter(|s| !s.is_empty())
+        .or_else(|| inspected.mod_description.clone())
+        .unwrap_or_default();
+    let author = inspected
+        .mod_author
+        .clone()
+        .or_else(|| web.and_then(|w| w.author_name.clone()))
+        .unwrap_or_default();
+
+    let source_origin = if sdk.is_some() {
+        "subscribed"
+    } else if installed {
+        "disk"
+    } else {
+        "browse"
+    };
+
+    SteamWorkshopItemPayload {
+        published_file_id: id.to_string(),
+        app_id,
+        title,
+        description,
+        author,
+        preview_url: web.and_then(|w| w.preview_url.clone()),
+        tags: web.map(|w| w.tags.clone()).unwrap_or_default(),
+        file_size_bytes: web
+            .and_then(|w| w.file_size_bytes)
+            .or_else(|| sdk.and_then(|s| s.size_on_disk))
+            .or_else(|| acf.and_then(|a| a.size)),
+        time_created: web.and_then(|w| w.time_created),
+        time_updated: web
+            .and_then(|w| w.time_updated)
+            .or_else(|| sdk.and_then(|s| s.timestamp))
+            .or_else(|| acf.and_then(|a| a.time_updated)),
+        subscriptions: web.and_then(|w| w.subscriptions),
+        favorited: web.and_then(|w| w.favorited),
+        views: web.and_then(|w| w.views),
+        votes_up: web.and_then(|w| w.votes_up),
+        votes_down: web.and_then(|w| w.votes_down),
+        vote_score: web.and_then(|w| w.vote_score),
+        owner_steam_id: web.and_then(|w| w.creator_id.clone()),
+        subscribed,
+        installed,
+        downloading,
+        download_pending,
+        needs_update,
+        download_bytes: sdk.and_then(|s| s.download_bytes),
+        download_total_bytes: sdk.and_then(|s| s.download_total_bytes),
+        install_dir: disk_path.map(|p| p.to_string_lossy().to_string()),
+        project_path: inspected.project_path,
+        project_format: inspected.project_format,
+        jyx3_mod_id: inspected.mod_id,
+        jyx3_mod_name: inspected.mod_name,
+        jyx3_mod_version: inspected.mod_version,
+        jyx3_mod_author: inspected.mod_author,
+        jyx3_mod_description: inspected.mod_description,
+        compatibility: inspected.compatibility,
+        source_origin: source_origin.to_string(),
+    }
+}
+
+/// The player's Workshop library: subscribed items and installed content folders, enriched with
+/// Web API metadata. `include_browse` additionally appends one page of the public browse list
+/// (legacy behaviour; the Workshop page uses `query_workshop` instead).
+pub async fn sync_workshop(opts: SteamWorkshopSyncOptions) -> SteamWorkshopSyncResponse {
+    let mgr = global_steam_manager();
+    mgr.ensure_initialized(false);
+    let app_id = mgr.app_id();
+    let page = opts.page.unwrap_or(1).max(1);
+    let sort = opts.sort.as_deref().unwrap_or("trend");
+    let include_browse = opts.include_browse.unwrap_or(false);
+    let custom_dir = opts.custom_workshop_dir.as_deref();
+
+    let local = collect_local_workshop_state(mgr, app_id, custom_dir);
+
     let mut browse_ids: Vec<String> = Vec::new();
     let mut has_more = false;
     let mut online_available = false;
@@ -1914,6 +2103,8 @@ pub async fn sync_workshop(opts: SteamWorkshopSyncOptions) -> SteamWorkshopSyncR
                     sort,
                     page,
                     opts.search.as_deref(),
+                    &[],
+                    None,
                 )
                 .await
                 {
@@ -1930,10 +2121,11 @@ pub async fn sync_workshop(opts: SteamWorkshopSyncOptions) -> SteamWorkshopSyncR
 
             let mut all_ids_to_hydrate: Vec<String> = Vec::new();
             let mut seen_hydrate: HashSet<String> = HashSet::new();
-            for id in sdk_map
+            for id in local
+                .sdk_map
                 .keys()
-                .chain(disk_dirs.keys())
-                .chain(acf_map.keys())
+                .chain(local.disk_dirs.keys())
+                .chain(local.acf_map.keys())
                 .chain(browse_ids.iter())
             {
                 if seen_hydrate.insert(id.clone()) {
@@ -1942,7 +2134,7 @@ pub async fn sync_workshop(opts: SteamWorkshopSyncOptions) -> SteamWorkshopSyncR
             }
 
             if !all_ids_to_hydrate.is_empty() {
-                match fetch_published_file_details(&client, &all_ids_to_hydrate).await {
+                match fetch_published_file_details(&client, app_id, &all_ids_to_hydrate).await {
                     Ok(details) => {
                         if !details.is_empty() {
                             online_available = true;
@@ -1962,114 +2154,21 @@ pub async fn sync_workshop(opts: SteamWorkshopSyncOptions) -> SteamWorkshopSyncR
         }
     }
 
-    // 4. Assemble unified ordered item list: subscribed/local first, then browsed items
+    // Subscribed/local first, then browsed items
     let mut ordered_ids: Vec<String> = Vec::new();
     let mut seen_out: HashSet<String> = HashSet::new();
-    for id in sdk_map.keys() {
-        if seen_out.insert(id.clone()) {
-            ordered_ids.push(id.clone());
-        }
-    }
-    for id in disk_dirs.keys() {
-        if seen_out.insert(id.clone()) {
-            ordered_ids.push(id.clone());
-        }
-    }
-    for id in &browse_ids {
+    let mut local_ids: Vec<&String> = local.sdk_map.keys().chain(local.disk_dirs.keys()).collect();
+    local_ids.sort();
+    for id in local_ids.into_iter().chain(browse_ids.iter()) {
         if seen_out.insert(id.clone()) {
             ordered_ids.push(id.clone());
         }
     }
 
-    let mut items: Vec<SteamWorkshopItemPayload> = Vec::with_capacity(ordered_ids.len());
-    for id in ordered_ids {
-        let sdk = sdk_map.get(&id);
-        let acf = acf_map.get(&id);
-        let disk_path = disk_dirs.get(&id);
-        let web = web_details.get(&id);
-
-        let installed = sdk.map(|s| s.installed).unwrap_or(false) || disk_path.is_some();
-        let subscribed =
-            sdk.map(|s| s.subscribed).unwrap_or(false) || acf.is_some() || disk_path.is_some();
-        let downloading = sdk.map(|s| s.downloading).unwrap_or(false);
-        let download_pending = sdk.map(|s| s.download_pending).unwrap_or(false);
-        let needs_update = sdk.map(|s| s.needs_update).unwrap_or(false);
-
-        let inspected = if let Some(p) = disk_path {
-            inspect_workshop_install_dir(p)
-        } else {
-            InspectedWorkshopDir {
-                compatibility: "not-installed".to_string(),
-                ..Default::default()
-            }
-        };
-
-        let title = web
-            .map(|w| w.title.clone())
-            .filter(|s| !s.is_empty())
-            .or_else(|| inspected.mod_name.clone())
-            .unwrap_or_else(|| format!("Steam 创意工坊 #{id}"));
-        let description = web
-            .map(|w| w.description.clone())
-            .filter(|s| !s.is_empty())
-            .or_else(|| inspected.mod_description.clone())
-            .unwrap_or_default();
-        let author = inspected
-            .mod_author
-            .clone()
-            .or_else(|| {
-                web.and_then(|w| w.creator_id.as_ref())
-                    .map(|cid| format!("Steam 用户 {cid}"))
-            })
-            .unwrap_or_else(|| "Steam 创意工坊作者".to_string());
-
-        let source_origin = if sdk.is_some() {
-            "subscribed"
-        } else if disk_path.is_some() {
-            "disk"
-        } else {
-            "browse"
-        };
-
-        items.push(SteamWorkshopItemPayload {
-            published_file_id: id.clone(),
-            app_id,
-            title,
-            description,
-            author,
-            preview_url: web.and_then(|w| w.preview_url.clone()),
-            tags: web.map(|w| w.tags.clone()).unwrap_or_default(),
-            file_size_bytes: web
-                .and_then(|w| w.file_size_bytes)
-                .or_else(|| sdk.and_then(|s| s.size_on_disk))
-                .or_else(|| acf.and_then(|a| a.size)),
-            time_created: web.and_then(|w| w.time_created),
-            time_updated: web
-                .and_then(|w| w.time_updated)
-                .or_else(|| sdk.and_then(|s| s.timestamp))
-                .or_else(|| acf.and_then(|a| a.time_updated)),
-            subscriptions: web.and_then(|w| w.subscriptions),
-            favorited: web.and_then(|w| w.favorited),
-            views: web.and_then(|w| w.views),
-            subscribed,
-            installed,
-            downloading,
-            download_pending,
-            needs_update,
-            download_bytes: sdk.and_then(|s| s.download_bytes),
-            download_total_bytes: sdk.and_then(|s| s.download_total_bytes),
-            install_dir: disk_path.map(|p| p.to_string_lossy().to_string()),
-            project_path: inspected.project_path,
-            project_format: inspected.project_format,
-            jyx3_mod_id: inspected.mod_id,
-            jyx3_mod_name: inspected.mod_name,
-            jyx3_mod_version: inspected.mod_version,
-            jyx3_mod_author: inspected.mod_author,
-            jyx3_mod_description: inspected.mod_description,
-            compatibility: inspected.compatibility,
-            source_origin: source_origin.to_string(),
-        });
-    }
+    let items: Vec<SteamWorkshopItemPayload> = ordered_ids
+        .iter()
+        .map(|id| assemble_item_payload(id, app_id, &local, web_details.get(id)))
+        .collect();
 
     let status = get_status(custom_dir);
     SteamWorkshopSyncResponse {
@@ -2821,6 +2920,16 @@ mod tests {
 "#;
         let ids = extract_workshop_ids_from_html(html);
         assert_eq!(ids, vec!["2962729276".to_string(), "2865781508".to_string()]);
+    }
+
+    #[test]
+    fn detects_next_browse_page_without_false_positives() {
+        assert!(web_browse_has_next_page("", 1, WEB_BROWSE_PER_PAGE as usize));
+        assert!(web_browse_has_next_page("<a href=\"?appid=1&p=2\">2</a>", 1, 3));
+        assert!(web_browse_has_next_page("<a href=\"?appid=1&amp;p=2\">2</a>", 1, 3));
+        // `p=20` is not page 2, and app ids are not paging links.
+        assert!(!web_browse_has_next_page("<a href=\"?appid=1&p=20\">20</a>", 1, 3));
+        assert!(!web_browse_has_next_page("appid=2098790", 1, 3));
     }
 
     #[test]

@@ -34,6 +34,16 @@ export const ModInstallStatus: React.FC = () => {
     }
   }, [notice]);
 
+  const workshopReady = useModStore((s) => s.workshopReadyNotice);
+  const shownWorkshopReady = useRef(0);
+  useEffect(() => {
+    if (!workshopReady || workshopReady.id === shownWorkshopReady.current) return;
+    shownWorkshopReady.current = workshopReady.id;
+    useGameStore
+      .getState()
+      .pushToast(t('【{name}】已下载完成，已加入「全部」作品', { name: workshopReady.name }), 'success');
+  }, [workshopReady]);
+
   if (!progress) return null;
   const pct = progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
   const label =

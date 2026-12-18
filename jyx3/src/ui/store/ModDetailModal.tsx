@@ -9,6 +9,8 @@ import {
   Play,
   RefreshCw,
   Star,
+  ThumbsDown,
+  ThumbsUp,
   Trash2,
   UploadCloud,
   Wrench,
@@ -27,8 +29,12 @@ import {
   getSteamProtocolWorkshopItemUrl,
   getWorkshopDownloadPercent,
   getWorkshopItemStatusBadge,
+  getWorkshopRatingPercent,
+  isLikelyLegacyWorkshopItem,
   isPlayableWorkshopEntry,
+  JYX3_WORKSHOP_COMPAT_TAG,
 } from '../../core/store/steamWorkshop';
+import { useWorkshopStore } from '../../store/workshopStore';
 import { openDiskPathInExplorer } from '../../platform/localWorkspace';
 import { getEngineTrust, revokeEngineTrust } from '../../platform/engineModTrust';
 import { formatByteSize } from './ModInstallStatus';
@@ -124,16 +130,28 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
     }
   };
 
+  // Subscribing to a probable legacy JYX2 item needs a second, explicit click.
+  const [confirmLegacySubscribe, setConfirmLegacySubscribe] = useState(false);
+  const likelyLegacy = Boolean(ws && isLikelyLegacyWorkshopItem(ws));
+  const ratingPct = getWorkshopRatingPercent(ws);
+  const voteWorkshop = useWorkshopStore((s) => s.vote);
+  const favoriteWorkshop = useWorkshopStore((s) => s.favorite);
+
   const handleWorkshopSubscribe = async () => {
     if (!ws) return;
+    if (likelyLegacy && !ws.subscribed && !confirmLegacySubscribe) {
+      setConfirmLegacySubscribe(true);
+      return;
+    }
+    setConfirmLegacySubscribe(false);
     const res = await subscribeSteamItem(ws.publishedFileId);
     if (res.ok) {
-      pushToast(res.message || t('已向 Steam 发起订阅并开始下载'), 'success');
+      pushToast(t('已向 Steam 发起订阅并开始下载，完成后会出现在「全部」作品中'), 'success');
     } else if (res.openUrl) {
-      pushToast(res.message || t('正在打开 Steam 创意工坊页面进行订阅'), 'info');
+      pushToast(t('正在打开 Steam 创意工坊页面进行订阅'), 'info');
       void openSteamExternalUrl(res.openUrl, false);
     } else {
-      pushToast(res.message || t('订阅失败'), 'warn');
+      pushToast(t('订阅失败'), 'warn');
     }
   };
 
@@ -141,18 +159,33 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
     if (!ws) return;
     const res = await unsubscribeSteamItem(ws.publishedFileId);
     if (res.ok) {
-      pushToast(res.message || t('已取消订阅'), 'info');
+      pushToast(t('已取消订阅'), 'info');
     } else if (res.openUrl) {
       void openSteamExternalUrl(res.openUrl, false);
     } else {
-      pushToast(res.message || t('取消订阅失败'), 'warn');
+      pushToast(t('取消订阅失败'), 'warn');
     }
   };
 
   const handleWorkshopDownload = async () => {
     if (!ws) return;
     const res = await downloadSteamItem(ws.publishedFileId);
-    pushToast(res.message || (res.ok ? t('已触发下载') : t('下载请求失败')), res.ok ? 'success' : 'warn');
+    pushToast(res.ok ? t('已触发下载') : t('下载请求失败'), res.ok ? 'success' : 'warn');
+  };
+
+  const handleWorkshopVote = async (up: boolean) => {
+    if (!ws) return;
+    const ok = await voteWorkshop(ws.publishedFileId, up);
+    pushToast(
+      ok ? (up ? t('已给出好评') : t('已给出差评')) : t('需要启动并登录 Steam 客户端'),
+      ok ? 'success' : 'warn'
+    );
+  };
+
+  const handleWorkshopFavorite = async () => {
+    if (!ws) return;
+    const ok = await favoriteWorkshop(ws.publishedFileId, true);
+    pushToast(ok ? t('已加入 Steam 收藏') : t('需要启动并登录 Steam 客户端'), ok ? 'success' : 'warn');
   };
 
   const matchingSaves = useMemo(() => saves.filter((sv) => sv.modId === entry.id), [saves, entry.id]);
@@ -199,7 +232,8 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
         <div className="ink-row">
           <div>
             <small>
-              {t(MOD_CATEGORY_LABELS[entry.category])} · {t(item.sourceName)} · v{entry.version}
+              {t(MOD_CATEGORY_LABELS[entry.category])} · {t(item.sourceName)}
+              {/^\d/.test(entry.version) ? ` · v${entry.version}` : ''}
             </small>
             <h2>{entry.name}</h2>
             <small>
@@ -230,13 +264,40 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
                 {ws.subscriptions ? t(' · 订阅数 {val}', { val: formatSteamCount(ws.subscriptions) }) : ''}
                 {ws.favorited ? t(' · 收藏 {val}', { val: formatSteamCount(ws.favorited) }) : ''}
                 {ws.views ? t(' · 浏览 {val}', { val: formatSteamCount(ws.views) }) : ''}
+                {ratingPct !== null ? t(' · 好评 {pct}%', { pct: ratingPct }) : ''}
               </p>
               {ws.compatibility === 'legacy-jyx2' && (
                 <p className="detail-workshop-warn">
                   {t('此作品为初代 Unity 版格式，暂不支持在《群侠传，启动！》中直接启动；你仍可打开目录或前往 Steam 工坊查看详情。')}
                 </p>
               )}
-              {!ws.installed && (
+              {ws.compatibility !== 'legacy-jyx2' && likelyLegacy && (
+                <p className="detail-workshop-warn" data-testid="workshop-legacy-suspect">
+                  {t('此作品没有「{tag}」标签，很可能是初代 Unity 版 MOD，下载后无法在本作中游玩。', { tag: JYX3_WORKSHOP_COMPAT_TAG })}
+                </p>
+              )}
+              {confirmLegacySubscribe && (
+                <p className="detail-workshop-warn" role="alert">
+                  {t('确定仍要订阅吗？再次点击「仍要订阅」继续。')}
+                </p>
+              )}
+              {steamStatus?.sdkConnected && (
+                <div className="ink-row detail-workshop-social">
+                  <button type="button" className="ink-back" onClick={() => void handleWorkshopVote(true)}>
+                    <ThumbsUp />
+                    {t('好评')}
+                  </button>
+                  <button type="button" className="ink-back" onClick={() => void handleWorkshopVote(false)}>
+                    <ThumbsDown />
+                    {t('差评')}
+                  </button>
+                  <button type="button" className="ink-back" onClick={() => void handleWorkshopFavorite()}>
+                    <Star />
+                    {t('加入 Steam 收藏')}
+                  </button>
+                </div>
+              )}
+              {!ws.installed && !likelyLegacy && (
                 <p>
                   {steamStatus?.sdkConnected
                     ? t('Steam 客户端已连接，点击下方「订阅并下载」即可自动拉取到本地，下载完成后可直接游玩。')
@@ -457,7 +518,7 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
             <button
               className="ink-primary"
               data-default
-              onClick={() => void syncSteamWorkshopSource({ page: 1, append: false })}
+              onClick={() => void syncSteamWorkshopSource()}
             >
               <Loader2 className="animate-spin" />
               {wsPct !== null && wsPct > 0 ? t('下载中 {wsPct}%', { wsPct }) : t('刷新下载状态')}
@@ -470,7 +531,11 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
               onClick={() => void handleWorkshopSubscribe()}
             >
               {wsBusy ? <Loader2 className="animate-spin" /> : <Download />}
-              {steamStatus?.sdkConnected ? t('订阅并下载') : t('在 Steam 订阅')}
+              {confirmLegacySubscribe
+                ? t('仍要订阅')
+                : steamStatus?.sdkConnected
+                  ? t('订阅并下载')
+                  : t('在 Steam 订阅')}
             </button>
           ) : ws ? (
             <button

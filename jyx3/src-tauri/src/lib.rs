@@ -663,6 +663,49 @@ async fn steam_workshop_sync(
 }
 
 #[tauri::command]
+async fn steam_workshop_query(
+    options: Option<steam_workshop::SteamWorkshopQueryOptions>,
+) -> steam_workshop::SteamWorkshopQueryResponse {
+    steam_workshop::query_workshop(options.unwrap_or_default()).await
+}
+
+fn parse_workshop_id(raw: &str) -> Result<u64, String> {
+    raw.trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|id| *id != 0)
+        .ok_or_else(|| format!("invalid Steam Workshop id: {raw}"))
+}
+
+#[tauri::command]
+fn steam_workshop_vote(
+    published_file_id: String,
+    vote_up: bool,
+) -> Result<steam_workshop::SteamWorkshopActionResult, String> {
+    Ok(steam_workshop::vote_item(parse_workshop_id(&published_file_id)?, vote_up))
+}
+
+#[tauri::command]
+fn steam_workshop_favorite(
+    published_file_id: String,
+    favorite: bool,
+) -> Result<steam_workshop::SteamWorkshopActionResult, String> {
+    Ok(steam_workshop::favorite_item(parse_workshop_id(&published_file_id)?, favorite))
+}
+
+#[tauri::command]
+fn steam_workshop_item_states(
+    published_file_ids: Vec<String>,
+) -> Vec<steam_workshop::SteamWorkshopItemState> {
+    let ids: Vec<u64> = published_file_ids
+        .iter()
+        .filter_map(|raw| parse_workshop_id(raw).ok())
+        .take(200)
+        .collect();
+    steam_workshop::item_states(&ids)
+}
+
+#[tauri::command]
 fn steam_workshop_subscribe(
     published_file_id: String,
 ) -> Result<steam_workshop::SteamWorkshopActionResult, String> {
@@ -862,6 +905,10 @@ pub fn run() {
             steam_workshop_status,
             steam_workshop_reconnect,
             steam_workshop_sync,
+            steam_workshop_query,
+            steam_workshop_vote,
+            steam_workshop_favorite,
+            steam_workshop_item_states,
             steam_workshop_subscribe,
             steam_workshop_unsubscribe,
             steam_workshop_download,

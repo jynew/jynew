@@ -184,7 +184,7 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
               setExistingId(cur.publishedFileId);
             }
             if (cur.phase === 'done') {
-              void syncSteamWorkshopSource({ page: 1, append: false });
+              void syncSteamWorkshopSource();
             }
           }
         });

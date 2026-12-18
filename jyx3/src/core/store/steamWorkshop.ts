@@ -11,17 +11,110 @@ export const JYX3_STEAM_STORE_URL = `https://store.steampowered.com/app/${JYX3_S
 export const JYX3_STEAM_WORKSHOP_URL = `https://steamcommunity.com/app/${JYX3_STEAM_APP_ID}/workshop/`;
 export const STEAM_WORKSHOP_SOURCE_ID = 'jyx3-steam-workshop';
 
-export type SteamWorkshopSort = 'trend' | 'subscribers' | 'recent' | 'toprated';
+/**
+ * Tag every JYX3 Workshop publish carries (added by the publisher, see `steam_workshop.rs`).
+ * Its absence on a not-yet-downloaded item marks a probable legacy JYX2 (Unity) upload,
+ * since both generations share AppID 2098790.
+ */
+export const JYX3_WORKSHOP_COMPAT_TAG = '群侠传2.0';
+
+/** Sorts of the public browse list. Friends / followed feeds need a signed-in Steam client. */
+export type SteamWorkshopSort =
+  | 'trend'
+  | 'toprated'
+  | 'recent'
+  | 'subscribers'
+  | 'relevance'
+  | 'friends-favorited'
+  | 'friends-created'
+  | 'followed';
 
 export const STEAM_WORKSHOP_SORT_OPTIONS: ReadonlyArray<{
   id: SteamWorkshopSort;
   label: string;
+  needsClient?: boolean;
 }> = [
   { id: 'trend', label: '近期热门' },
-  { id: 'subscribers', label: '订阅最多' },
-  { id: 'recent', label: '最新发布' },
   { id: 'toprated', label: '最高评分' },
+  { id: 'recent', label: '最新发布' },
+  { id: 'subscribers', label: '订阅最多' },
+  { id: 'relevance', label: '最相关' },
+  { id: 'friends-favorited', label: '好友收藏', needsClient: true },
+  { id: 'friends-created', label: '好友作品', needsClient: true },
+  { id: 'followed', label: '关注的作者', needsClient: true },
 ];
+
+/** Steam's trend windows (`SetRankedByTrendDays`). */
+export const STEAM_WORKSHOP_TREND_DAYS: ReadonlyArray<{ days: number; label: string }> = [
+  { days: 1, label: '今天' },
+  { days: 7, label: '本周' },
+  { days: 30, label: '本月' },
+  { days: 90, label: '近三个月' },
+  { days: 365, label: '今年' },
+];
+
+/** The signed-in player's own lists (`CreateQueryUserUGCRequest`). */
+export type SteamWorkshopUserList = 'subscribed' | 'favorited' | 'published' | 'voted';
+
+export interface SteamWorkshopQueryOptions {
+  kind?: 'browse' | 'user';
+  sort?: SteamWorkshopSort;
+  trendDays?: number;
+  page?: number;
+  search?: string;
+  requiredTags?: string[];
+  excludedTags?: string[];
+  matchAnyTag?: boolean;
+  userList?: SteamWorkshopUserList;
+  locale?: string;
+  customWorkshopDir?: string;
+}
+
+export type SteamWorkshopQueryErrorCode =
+  | 'needs-steam-client'
+  | 'sdk-unsupported'
+  | 'query-failed'
+  | 'network';
+
+export interface SteamWorkshopQueryResponse {
+  items: SteamWorkshopItemPayload[];
+  page: number;
+  perPage: number;
+  totalResults?: number | null;
+  totalPages?: number | null;
+  hasMore: boolean;
+  backend: 'sdk' | 'web' | 'none';
+  sdkConnected: boolean;
+  errorCode?: SteamWorkshopQueryErrorCode | null;
+  errorDetail?: string | null;
+}
+
+export interface SteamWorkshopItemState {
+  publishedFileId: string;
+  subscribed: boolean;
+  installed: boolean;
+  downloading: boolean;
+  downloadPending: boolean;
+  needsUpdate: boolean;
+  downloadBytes?: number | null;
+  downloadTotalBytes?: number | null;
+}
+
+/** Translated message for a query error code (the Rust side never sends display text). */
+export function describeWorkshopQueryError(code?: SteamWorkshopQueryErrorCode | null): string {
+  switch (code) {
+    case 'needs-steam-client':
+      return t('需要启动并登录 Steam 客户端才能查看此列表');
+    case 'sdk-unsupported':
+      return t('当前 Steam 运行库不支持此查询');
+    case 'network':
+      return t('无法连接 Steam 创意工坊，请检查网络');
+    case 'query-failed':
+      return t('Steam 创意工坊查询失败，请稍后重试');
+    default:
+      return '';
+  }
+}
 
 export function getSteamWorkshopItemUrl(publishedFileId: string): string {
   const clean = publishedFileId.replace(/[^0-9]/g, '');
@@ -69,6 +162,10 @@ export interface SteamWorkshopItemPayload {
   subscriptions?: number;
   favorited?: number;
   views?: number;
+  votesUp?: number | null;
+  votesDown?: number | null;
+  voteScore?: number | null;
+  ownerSteamId?: string | null;
   subscribed: boolean;
   installed: boolean;
   downloading: boolean;
@@ -177,17 +274,60 @@ export function stripSteamBbCode(raw: string): string {
     .trim();
 }
 
+function isJyx3Compatibility(compat?: SteamWorkshopCompatibility): boolean {
+  return compat === 'jyx3-directory' || compat === 'jyx3-single-file';
+}
+
 export function isPlayableWorkshopEntry(
   entry: Pick<ModCatalogEntry, 'projectPath' | 'packageUrl' | 'inlinePackage' | 'steamWorkshop'>
 ): boolean {
   if (!entry.steamWorkshop) return true;
   if (entry.inlinePackage || entry.packageUrl) return true;
   return Boolean(
-    entry.steamWorkshop.installed &&
-      entry.projectPath &&
-      (entry.steamWorkshop.compatibility === 'jyx3-directory' ||
-        entry.steamWorkshop.compatibility === 'jyx3-single-file')
+    entry.steamWorkshop.installed && entry.projectPath && isJyx3Compatibility(entry.steamWorkshop.compatibility)
   );
+}
+
+/**
+ * Whether a Workshop item belongs in the "全部" shelf: subscribed, fully downloaded and in a
+ * playable JYX3 format. Everything else (browse results, downloads in flight, legacy JYX2
+ * items) stays on the standalone Workshop page.
+ */
+export function isWorkshopEntryInLibrary(
+  entry: Pick<ModCatalogEntry, 'projectPath' | 'packageUrl' | 'inlinePackage' | 'steamWorkshop'>
+): boolean {
+  const ws = entry.steamWorkshop;
+  if (!ws) return true;
+  return (
+    ws.subscribed &&
+    ws.installed &&
+    !ws.downloading &&
+    !ws.downloadPending &&
+    isPlayableWorkshopEntry(entry)
+  );
+}
+
+/** Pre-download compatibility guess from Workshop tags. */
+export function inferWorkshopRemoteCompat(tags: readonly string[]): 'jyx3-tagged' | 'untagged' {
+  const wanted = JYX3_WORKSHOP_COMPAT_TAG.toLowerCase();
+  return tags.some((tag) => tag.trim().toLowerCase() === wanted) ? 'jyx3-tagged' : 'untagged';
+}
+
+/** Probably a legacy JYX2 item: known legacy once installed, untagged before that. */
+export function isLikelyLegacyWorkshopItem(meta: SteamWorkshopItemMeta): boolean {
+  if (meta.compatibility === 'legacy-jyx2') return true;
+  if (meta.installed) return false;
+  return meta.remoteCompat === 'untagged';
+}
+
+/** Positive share of votes as a whole percentage, or null without enough votes. */
+export function getWorkshopRatingPercent(meta?: SteamWorkshopItemMeta): number | null {
+  if (!meta) return null;
+  const up = meta.votesUp ?? 0;
+  const down = meta.votesDown ?? 0;
+  if (up + down >= 3) return Math.round((up / (up + down)) * 100);
+  if (meta.voteScore !== undefined && up + down > 0) return Math.round(meta.voteScore * 100);
+  return null;
 }
 
 export function getWorkshopDownloadPercent(meta?: SteamWorkshopItemMeta): number | null {
@@ -215,7 +355,7 @@ export function getWorkshopItemStatusBadge(meta: SteamWorkshopItemMeta): {
     return { label: t('等待下载'), tone: 'downloading' };
   }
   if (meta.installed) {
-    if (meta.compatibility === 'jyx3-directory' || meta.compatibility === 'jyx3-single-file') {
+    if (isJyx3Compatibility(meta.compatibility)) {
       return {
         label: meta.needsUpdate ? t('已安装 · 待更新') : t('已安装 · 可游玩'),
         tone: 'ready',
@@ -229,7 +369,18 @@ export function getWorkshopItemStatusBadge(meta: SteamWorkshopItemMeta): {
   if (meta.subscribed) {
     return { label: t('已订阅 · 待下载'), tone: 'downloading' };
   }
+  if (meta.remoteCompat === 'untagged') {
+    return { label: t('疑似初代旧版'), tone: 'legacy' };
+  }
+  if (meta.remoteCompat === 'jyx3-tagged') {
+    return { label: t('2.0兼容'), tone: 'browse' };
+  }
   return { label: t('创意工坊'), tone: 'browse' };
+}
+
+/** Status tags `buildCatalogEntryFromWorkshopItem` adds for display; they are not Workshop tags. */
+export function getWorkshopStatusTags(): Set<string> {
+  return new Set([t('Steam创意工坊'), t('已安装'), t('已订阅'), t('初代旧版'), t('2.0兼容')]);
 }
 
 export function buildCatalogEntryFromWorkshopItem(
@@ -259,6 +410,13 @@ export function buildCatalogEntryFromWorkshopItem(
     favorited: raw.favorited,
     views: raw.views,
     compatibility: raw.compatibility,
+    remoteCompat: inferWorkshopRemoteCompat(raw.tags),
+    votesUp: raw.votesUp ?? undefined,
+    votesDown: raw.votesDown ?? undefined,
+    voteScore:
+      typeof raw.voteScore === 'number' && Number.isFinite(raw.voteScore)
+        ? Math.max(0, Math.min(1, raw.voteScore))
+        : undefined,
     sourceOrigin: raw.sourceOrigin,
   };
 
@@ -272,15 +430,21 @@ export function buildCatalogEntryFromWorkshopItem(
     subtitleParts.push(mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.round(raw.fileSizeBytes / 1024)} KB`);
   }
 
+  const compatTags = raw.installed
+    ? isJyx3Compatibility(raw.compatibility)
+      ? [t('2.0兼容')]
+      : raw.compatibility === 'legacy-jyx2'
+        ? [t('初代旧版')]
+        : []
+    : statusMeta.remoteCompat === 'jyx3-tagged'
+      ? [t('2.0兼容')]
+      : [];
   const tags = Array.from(
     new Set([
       t('Steam创意工坊'),
       ...(raw.installed ? [t('已安装')] : raw.subscribed ? [t('已订阅')] : []),
-      ...(raw.compatibility === 'legacy-jyx2' ? [t('初代旧版')] : []),
-      ...(raw.compatibility === 'jyx3-directory' || raw.compatibility === 'jyx3-single-file'
-        ? [t('2.0兼容')]
-        : []),
-      ...raw.tags.filter((t) => t && t.trim().length > 0),
+      ...compatTags,
+      ...raw.tags.filter((tag) => tag && tag.trim().length > 0 && tag !== JYX3_WORKSHOP_COMPAT_TAG),
     ])
   );
 
@@ -302,7 +466,7 @@ export function buildCatalogEntryFromWorkshopItem(
     coverUrl: raw.previewUrl?.trim() || undefined,
     packageSizeBytes: raw.fileSizeBytes,
     updatedAt,
-    featured: raw.installed && isPlayableWorkshopEntry({ projectPath: raw.projectPath, steamWorkshop: statusMeta }),
+    featured: isWorkshopEntryInLibrary({ projectPath: raw.projectPath, steamWorkshop: statusMeta }),
     projectPath: raw.projectPath,
     projectFormat: raw.projectFormat,
     writable: false,

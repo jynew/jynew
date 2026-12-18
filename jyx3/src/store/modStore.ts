@@ -18,9 +18,10 @@ import {
 } from '../core/store/modSourceSchema';
 import {
   isPlayableWorkshopEntry,
+  isWorkshopEntryInLibrary,
   STEAM_WORKSHOP_SOURCE_ID,
   type SteamWorkshopActionResult,
-  type SteamWorkshopSort,
+  type SteamWorkshopItemState,
   type SteamWorkshopStatus,
 } from '../core/store/steamWorkshop';
 import {
@@ -35,6 +36,7 @@ import {
 import {
   downloadSteamWorkshopItem,
   getSavedCustomSteamWorkshopDir,
+  getWorkshopItemStates,
   isSteamWorkshopRuntimeAvailable,
   reconnectSteamWorkshop as reconnectSteamPlatform,
   saveCustomSteamWorkshopDir,
@@ -216,12 +218,10 @@ export interface ModStoreState {
   launchingKey: string | null;
 
   steamStatus: SteamWorkshopStatus | null;
-  steamSort: SteamWorkshopSort;
-  steamSearch: string;
-  steamPage: number;
-  steamHasMore: boolean;
   steamOnlineAvailable: boolean;
   steamBusyItemId: string | null;
+  /** Bumped when a watched Workshop download finishes and the MOD joins the "全部" shelf. */
+  workshopReadyNotice: { name: string; id: number } | null;
 
   initSources: (customMods: ModPackage[]) => Promise<void>;
   syncLocalSource: (customMods: ModPackage[], workspaceEntries?: ModCatalogEntry[]) => void;
@@ -229,18 +229,15 @@ export interface ModStoreState {
   refreshSource: (sourceId: string) => Promise<void>;
   refreshAllSources: (customMods?: ModPackage[]) => Promise<void>;
 
-  syncSteamWorkshopSource: (opts?: {
-    sort?: SteamWorkshopSort;
-    page?: number;
-    append?: boolean;
-    search?: string;
-    customWorkshopDir?: string;
-  }) => Promise<void>;
+  /**
+   * Refreshes the player's Workshop library (subscribed and installed items only). Browsing the
+   * public Workshop lives on the standalone Workshop page (`workshopStore`).
+   */
+  syncSteamWorkshopSource: (opts?: { customWorkshopDir?: string }) => Promise<void>;
   reconnectSteamWorkshop: () => Promise<SteamWorkshopStatus | null>;
-  setSteamSort: (sort: SteamWorkshopSort) => Promise<void>;
-  setSteamSearch: (search: string) => Promise<void>;
   setSteamCustomWorkshopDir: (dir?: string) => Promise<void>;
-  loadMoreSteamWorkshop: () => Promise<void>;
+  /** Polls download progress of these items until they finish (or the watch times out). */
+  watchWorkshopDownloads: (publishedFileIds: string[]) => void;
   subscribeSteamItem: (publishedFileId: string) => Promise<SteamWorkshopActionResult>;
   unsubscribeSteamItem: (publishedFileId: string) => Promise<SteamWorkshopActionResult>;
   downloadSteamItem: (publishedFileId: string) => Promise<SteamWorkshopActionResult>;
@@ -381,6 +378,125 @@ function persistUserSources(sources: ModSourceState[]): void {
   void savePersistedWorkspaceState({ userSources: userConfigs });
 }
 
+const WORKSHOP_WATCH_INTERVAL_MS = 2000;
+/** Keep polling this long after the last subscribe / download request, even with no progress. */
+const WORKSHOP_WATCH_IDLE_MS = 60_000;
+const workshopWatch: {
+  ids: Set<string>;
+  deadline: number;
+  timer: ReturnType<typeof setTimeout> | null;
+  ticking: boolean;
+  lastFullSync: number;
+} = { ids: new Set(), deadline: 0, timer: null, ticking: false, lastFullSync: 0 };
+let workshopReadySeq = 0;
+
+type ModStoreSet = (
+  partial: Partial<ModStoreState> | ((s: ModStoreState) => Partial<ModStoreState>)
+) => void;
+
+function patchWorkshopLibraryStates(
+  sources: ModSourceState[],
+  states: Map<string, SteamWorkshopItemState>
+): ModSourceState[] {
+  return sources.map((st) => {
+    if (st.config.id !== STEAM_WORKSHOP_SOURCE_ID) return st;
+    let changed = false;
+    const mods = st.mods.map((entry) => {
+      const ws = entry.steamWorkshop;
+      const next = ws ? states.get(ws.publishedFileId) : undefined;
+      if (!ws || !next) return entry;
+      changed = true;
+      return {
+        ...entry,
+        steamWorkshop: {
+          ...ws,
+          subscribed: next.subscribed,
+          downloading: next.downloading,
+          downloadPending: next.downloadPending,
+          needsUpdate: next.needsUpdate,
+          downloadBytes: next.downloadBytes ?? undefined,
+          downloadTotalBytes: next.downloadTotalBytes ?? undefined,
+        },
+      };
+    });
+    return changed ? { ...st, mods } : st;
+  });
+}
+
+function scheduleWorkshopWatchTick(get: () => ModStoreState, set: ModStoreSet): void {
+  workshopWatch.timer = setTimeout(async () => {
+    workshopWatch.timer = null;
+    const ids = [...workshopWatch.ids];
+    if (ids.length === 0) return;
+    workshopWatch.ticking = true;
+    try {
+      await runWorkshopWatchTick(ids, get, set);
+    } finally {
+      workshopWatch.ticking = false;
+    }
+  }, WORKSHOP_WATCH_INTERVAL_MS);
+}
+
+/**
+ * One poll of watched Workshop downloads: patch progress in place, and run a full library sync
+ * (which re-inspects the install folder) when an item finishes or newly shows up.
+ */
+async function runWorkshopWatchTick(
+  ids: string[],
+  get: () => ModStoreState,
+  set: ModStoreSet
+): Promise<void> {
+  const states = await getWorkshopItemStates(ids);
+  if (states.length === 0) {
+    // No live Steam session: nothing to poll.
+    workshopWatch.ids.clear();
+    return;
+  }
+  const library = get().sources.find((st) => st.config.id === STEAM_WORKSHOP_SOURCE_ID)?.mods ?? [];
+  const byId = new Map(library.map((m) => [m.steamWorkshop?.publishedFileId ?? '', m]));
+  const stateMap = new Map(states.map((st) => [st.publishedFileId, st]));
+
+  const finished: string[] = [];
+  const settled: string[] = [];
+  let needsFullSync = false;
+  for (const st of states) {
+    const known = byId.get(st.publishedFileId)?.steamWorkshop;
+    const done = st.installed && !st.downloading && !st.downloadPending;
+    if (!known && st.subscribed) needsFullSync = true;
+    if (done && (!known || !known.installed || known.downloading || known.downloadPending)) {
+      finished.push(st.publishedFileId);
+      needsFullSync = true;
+    }
+    if (done || !st.subscribed) settled.push(st.publishedFileId);
+  }
+
+  set((s) => ({ sources: patchWorkshopLibraryStates(s.sources, stateMap) }));
+
+  // A throttled full sync keeps the settled items watched so the next tick picks them up.
+  const runFullSync = needsFullSync && Date.now() - workshopWatch.lastFullSync > 3000;
+  if (!needsFullSync || runFullSync) {
+    for (const id of settled) workshopWatch.ids.delete(id);
+  }
+  if (runFullSync) {
+    workshopWatch.lastFullSync = Date.now();
+    await get().syncSteamWorkshopSource();
+    const refreshed = get().sources.find((st) => st.config.id === STEAM_WORKSHOP_SOURCE_ID)?.mods ?? [];
+    for (const id of finished) {
+      const entry = refreshed.find((m) => m.steamWorkshop?.publishedFileId === id);
+      if (entry && isWorkshopEntryInLibrary(entry)) {
+        set({ workshopReadyNotice: { name: entry.name, id: ++workshopReadySeq } });
+      }
+    }
+  }
+
+  const busy = states.some((st) => st.downloading || st.downloadPending);
+  if (workshopWatch.ids.size > 0 && (busy || Date.now() < workshopWatch.deadline)) {
+    scheduleWorkshopWatchTick(get, set);
+  } else {
+    workshopWatch.ids.clear();
+  }
+}
+
 export const useModStore = create<ModStoreState>((set, get) => ({
   sources: isSteamWorkshopRuntimeAvailable()
     ? [
@@ -394,12 +510,9 @@ export const useModStore = create<ModStoreState>((set, get) => ({
   launchingKey: null,
 
   steamStatus: null,
-  steamSort: 'trend',
-  steamSearch: '',
-  steamPage: 1,
-  steamHasMore: false,
   steamOnlineAvailable: false,
   steamBusyItemId: null,
+  workshopReadyNotice: null,
 
   loadMode: readModLoadMode(),
   setLoadMode: (mode) => {
@@ -709,18 +822,12 @@ export const useModStore = create<ModStoreState>((set, get) => ({
 
   syncSteamWorkshopSource: async (opts) => {
     if (!isSteamWorkshopRuntimeAvailable()) return;
-    const state = get();
-    const sort = opts?.sort ?? state.steamSort;
-    const page = opts?.page ?? (opts?.append ? state.steamPage + 1 : 1);
-    const search = opts?.search !== undefined ? opts.search : state.steamSearch;
     const customWorkshopDir =
       opts?.customWorkshopDir !== undefined
         ? opts.customWorkshopDir
         : getSavedCustomSteamWorkshopDir();
 
     set((s) => ({
-      steamSort: sort,
-      steamSearch: search,
       sources: s.sources.map((st) =>
         st.config.id === STEAM_WORKSHOP_SOURCE_ID
           ? { ...st, status: 'loading', error: undefined }
@@ -729,56 +836,34 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     }));
 
     try {
-      const synced = await syncSteamWorkshop({
-        sort,
-        page,
-        search,
-        includeBrowse: true,
-        customWorkshopDir,
-      });
+      const synced = await syncSteamWorkshop({ includeBrowse: false, customWorkshopDir });
       if (!synced) return;
       const { response, entries } = synced;
-
-      set((s) => {
-        const existingSource = s.sources.find((st) => st.config.id === STEAM_WORKSHOP_SOURCE_ID);
-        let mergedEntries = entries;
-        if (opts?.append && existingSource) {
-          const byFileId = new Map<string, ModCatalogEntry>();
-          for (const prev of existingSource.mods) {
-            const key = prev.steamWorkshop?.publishedFileId ?? prev.id;
-            byFileId.set(key, prev);
-          }
-          for (const nextEntry of entries) {
-            const key = nextEntry.steamWorkshop?.publishedFileId ?? nextEntry.id;
-            byFileId.set(key, nextEntry);
-          }
-          mergedEntries = Array.from(byFileId.values());
-        }
-
-        const hasError = !response.onlineAvailable && mergedEntries.length === 0 && Boolean(response.onlineError);
-        return {
-          steamStatus: response.status,
-          steamPage: response.page,
-          steamHasMore: response.hasMore,
-          steamOnlineAvailable: response.onlineAvailable,
-          sources: s.sources.map((st) =>
-            st.config.id === STEAM_WORKSHOP_SOURCE_ID
-              ? {
-                  ...st,
-                  config: {
-                    ...st.config,
-                    localPath: response.status.customWorkshopDir ?? response.status.workshopDirs[0],
-                    description: response.status.message,
-                  },
-                  status: hasError ? 'error' : 'ready',
-                  error: response.onlineError,
-                  lastSyncedAt: new Date().toISOString(),
-                  mods: mergedEntries,
-                }
-              : st
-          ),
-        };
-      });
+      set((s) => ({
+        steamStatus: response.status,
+        steamOnlineAvailable: response.onlineAvailable,
+        sources: s.sources.map((st) =>
+          st.config.id === STEAM_WORKSHOP_SOURCE_ID
+            ? {
+                ...st,
+                config: {
+                  ...st.config,
+                  localPath: response.status.customWorkshopDir ?? response.status.workshopDirs[0],
+                },
+                status: 'ready',
+                // Offline is fine for the library: titles fall back to on-disk manifests.
+                error: undefined,
+                lastSyncedAt: new Date().toISOString(),
+                mods: entries,
+              }
+            : st
+        ),
+      }));
+      const inFlight = entries
+        .map((e) => e.steamWorkshop)
+        .filter((ws) => ws && ws.subscribed && (ws.downloading || ws.downloadPending))
+        .map((ws) => ws!.publishedFileId);
+      if (inFlight.length > 0) get().watchWorkshopDownloads(inFlight);
     } catch (err) {
       const msg = (err as Error).message || tr('同步 Steam 创意工坊失败');
       set((s) => ({
@@ -796,32 +881,22 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     const status = await reconnectSteamPlatform();
     if (status) {
       set({ steamStatus: status });
-      await get().syncSteamWorkshopSource({ page: 1, append: false });
+      await get().syncSteamWorkshopSource();
     }
     return status;
   },
 
-  setSteamSort: async (sort) => {
-    await get().syncSteamWorkshopSource({ sort, page: 1, append: false });
-  },
-
-  setSteamSearch: async (search) => {
-    await get().syncSteamWorkshopSource({ search, page: 1, append: false });
-  },
-
   setSteamCustomWorkshopDir: async (dir) => {
     saveCustomSteamWorkshopDir(dir);
-    await get().syncSteamWorkshopSource({
-      customWorkshopDir: dir?.trim() || undefined,
-      page: 1,
-      append: false,
-    });
+    await get().syncSteamWorkshopSource({ customWorkshopDir: dir?.trim() || undefined });
   },
 
-  loadMoreSteamWorkshop: async () => {
-    const st = get();
-    if (!st.steamHasMore) return;
-    await st.syncSteamWorkshopSource({ page: st.steamPage + 1, append: true });
+  watchWorkshopDownloads: (publishedFileIds) => {
+    if (!isSteamWorkshopRuntimeAvailable()) return;
+    for (const id of publishedFileIds) workshopWatch.ids.add(id);
+    workshopWatch.deadline = Math.max(workshopWatch.deadline, Date.now() + WORKSHOP_WATCH_IDLE_MS);
+    // A running tick reschedules itself when it is done.
+    if (workshopWatch.timer === null && !workshopWatch.ticking) scheduleWorkshopWatchTick(get, set);
   },
 
   subscribeSteamItem: async (publishedFileId) => {
@@ -829,7 +904,8 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     try {
       const res = await subscribeSteamWorkshopItem(publishedFileId);
       if (res.ok) {
-        await get().syncSteamWorkshopSource({ page: 1, append: false });
+        get().watchWorkshopDownloads([publishedFileId]);
+        await get().syncSteamWorkshopSource();
       }
       return res;
     } finally {
@@ -842,7 +918,18 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     try {
       const res = await unsubscribeSteamWorkshopItem(publishedFileId);
       if (res.ok) {
-        await get().syncSteamWorkshopSource({ page: 1, append: false });
+        workshopWatch.ids.delete(publishedFileId);
+        // Steam applies the unsubscribe asynchronously; drop it from the library right away.
+        set((s) => ({
+          sources: s.sources.map((st) =>
+            st.config.id === STEAM_WORKSHOP_SOURCE_ID
+              ? {
+                  ...st,
+                  mods: st.mods.filter((m) => m.steamWorkshop?.publishedFileId !== publishedFileId),
+                }
+              : st
+          ),
+        }));
       }
       return res;
     } finally {
@@ -855,7 +942,8 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     try {
       const res = await downloadSteamWorkshopItem(publishedFileId);
       if (res.ok) {
-        await get().syncSteamWorkshopSource({ page: 1, append: false });
+        get().watchWorkshopDownloads([publishedFileId]);
+        await get().syncSteamWorkshopSource();
       }
       return res;
     } finally {
@@ -1556,6 +1644,8 @@ export function collectEnabledStoreMods(
   for (const src of sources) {
     if (!src.config.enabled) continue;
     for (const entry of src.mods) {
+      // Workshop items reach the shelf only once subscribed and fully downloaded.
+      if (src.config.kind === 'steam-workshop' && !isWorkshopEntryInLibrary(entry)) continue;
       const baseKey = entry.projectPath
         ? `${src.config.id}::${entry.id}::${entry.projectPath}`
         : `${src.config.id}::${entry.id}`;

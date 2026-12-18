@@ -7,6 +7,7 @@ import editor from './editor';
 import enginePermission from './enginePermission';
 import modDownload from './modDownload';
 import modShare from './modShare';
+import workshop from './workshop';
 
 const catalog: TranslationCatalog = {
   ...common,
@@ -17,6 +18,7 @@ const catalog: TranslationCatalog = {
   ...enginePermission,
   ...modDownload,
   ...modShare,
+  ...workshop,
 };
 
 export default catalog;

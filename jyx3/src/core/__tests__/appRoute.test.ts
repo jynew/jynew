@@ -12,6 +12,7 @@ describe('App URL Routing (parseAppRoute / formatAppRouteHash / buildRouteBrowse
     const routes: AppRoute[] = [
       { mode: 'store' },
       { mode: 'assets' },
+      { mode: 'workshop' },
       { mode: 'title', modId: 'jyx2-sample-ducheng' },
       {
         mode: 'title',
