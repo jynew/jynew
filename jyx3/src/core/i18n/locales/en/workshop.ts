@@ -121,6 +121,8 @@ const messages: TranslationCatalog = {
   "已取消 Steam 收藏": "Removed from Steam favorites",
   "保持不变": "Keep unchanged",
   "更多": "More",
+  "Steam 客户端已离线，请在 Steam 中重新登录后重试": "The Steam client is offline. Sign in to Steam again, then retry.",
+  "Steam 没有响应，请稍后重试": "Steam did not respond. Please try again later.",
 };
 
 export default messages;

@@ -27,6 +27,7 @@ import {
   type ResolvedStoreModItem,
 } from '../../core/store/modSourceSchema';
 import {
+  describeWorkshopActionFailure,
   formatSteamCount,
   getSteamProtocolWorkshopItemUrl,
   getWorkshopDownloadPercent,
@@ -163,8 +164,11 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
     }
     setConfirmLegacySubscribe(false);
     const res = await subscribeSteamItem(ws.publishedFileId);
+    const failure = res.ok ? null : describeWorkshopActionFailure(res);
     if (res.ok) {
       pushToast(t('已向 Steam 发起订阅并开始下载，完成后会出现在「全部」作品中'), 'success');
+    } else if (failure) {
+      pushToast(failure, 'warn');
     } else if (res.openUrl) {
       pushToast(t('正在打开 Steam 创意工坊页面进行订阅'), 'info');
       void openSteamExternalUrl(res.openUrl, false);
@@ -176,8 +180,11 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
   const handleWorkshopUnsubscribe = async () => {
     if (!ws) return;
     const res = await unsubscribeSteamItem(ws.publishedFileId);
+    const failure = res.ok ? null : describeWorkshopActionFailure(res);
     if (res.ok) {
       pushToast(t('已取消订阅'), 'info');
+    } else if (failure) {
+      pushToast(failure, 'warn');
     } else if (res.openUrl) {
       void openSteamExternalUrl(res.openUrl, false);
     } else {

@@ -81,6 +81,7 @@ export type SteamWorkshopQueryErrorCode =
   | 'needs-steam-client'
   | 'sdk-unsupported'
   | 'query-failed'
+  | 'steam-offline'
   | 'network';
 
 export interface SteamWorkshopQueryResponse {
@@ -118,6 +119,8 @@ export function describeWorkshopQueryError(code?: SteamWorkshopQueryErrorCode | 
       return t('无法连接 Steam 创意工坊，请检查网络');
     case 'query-failed':
       return t('Steam 创意工坊查询失败，请稍后重试');
+    case 'steam-offline':
+      return t('Steam 客户端已离线，请在 Steam 中重新登录后重试');
     default:
       return '';
   }
@@ -210,6 +213,23 @@ export interface SteamWorkshopActionResult {
   needsSteamClient?: boolean;
   openUrl?: string;
   message?: string;
+  /** Why the action failed (set by the native side). */
+  code?: 'needs-steam-client' | 'steam-offline' | 'timeout' | 'failed';
+}
+
+/**
+ * Text for a failed subscribe / unsubscribe that Steam itself answered, or `null` when the
+ * caller should fall back to its own handling (for example opening the Steam page).
+ */
+export function describeWorkshopActionFailure(res: SteamWorkshopActionResult): string | null {
+  switch (res.code) {
+    case 'steam-offline':
+      return t('Steam 客户端已离线，请在 Steam 中重新登录后重试');
+    case 'timeout':
+      return t('Steam 没有响应，请稍后重试');
+    default:
+      return null;
+  }
 }
 
 export type SteamPublishVisibility = 'public' | 'friends' | 'private' | 'unlisted';

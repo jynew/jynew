@@ -26,6 +26,7 @@ import {
 import { t } from '../../core/i18n';
 import type { ModCatalogEntry, ResolvedStoreModItem } from '../../core/store/modSourceSchema';
 import {
+  describeWorkshopActionFailure,
   describeWorkshopQueryError,
   formatSteamCount,
   getSteamProtocolWorkshopItemUrl,
@@ -548,8 +549,11 @@ export const SteamWorkshopPage: React.FC = () => {
     const id = item.entry.steamWorkshop?.publishedFileId;
     if (!id) return;
     const res = await subscribe(id);
+    const failure = res.ok ? null : describeWorkshopActionFailure(res);
     if (res.ok) {
       pushToast(t('已向 Steam 发起订阅并开始下载，完成后会出现在「全部」作品中'), 'success');
+    } else if (failure) {
+      pushToast(failure, 'warn');
     } else if (res.openUrl) {
       pushToast(t('正在打开 Steam 创意工坊页面进行订阅'), 'info');
       void openSteamExternalUrl(res.openUrl, false);
@@ -582,8 +586,11 @@ export const SteamWorkshopPage: React.FC = () => {
     const id = item.entry.steamWorkshop?.publishedFileId;
     if (!id) return;
     const res = await unsubscribe(id);
+    const failure = res.ok ? null : describeWorkshopActionFailure(res);
     if (res.ok) {
       pushToast(t('已取消订阅'), 'info');
+    } else if (failure) {
+      pushToast(failure, 'warn');
     } else if (res.openUrl) {
       void openSteamExternalUrl(res.openUrl, false);
     } else {
@@ -660,7 +667,7 @@ export const SteamWorkshopPage: React.FC = () => {
       return (
         <div className="workshop-empty" role="alert" title={list.errorDetail}>
           <p>{describeWorkshopQueryError(list.errorCode)}</p>
-          {list.errorCode === 'needs-steam-client' && (
+          {(list.errorCode === 'needs-steam-client' || list.errorCode === 'steam-offline') && (
             <button type="button" className="ink-btn" onClick={() => void handleReconnect()}>
               <RefreshCw />
               {t('重连 Steam')}

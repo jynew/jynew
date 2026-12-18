@@ -121,6 +121,8 @@ const messages: TranslationCatalog = {
   "已取消 Steam 收藏": "已取消 Steam 收藏",
   "保持不变": "保持不變",
   "更多": "更多",
+  "Steam 客户端已离线，请在 Steam 中重新登录后重试": "Steam 用戶端已離線，請在 Steam 中重新登入後重試",
+  "Steam 没有响应，请稍后重试": "Steam 沒有回應，請稍後重試",
 };
 
 export default messages;

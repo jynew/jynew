@@ -121,6 +121,8 @@ const messages: TranslationCatalog = {
   "已取消 Steam 收藏": "Steam 즐겨찾기에서 제거했습니다",
   "保持不变": "변경 안 함",
   "更多": "더 보기",
+  "Steam 客户端已离线，请在 Steam 中重新登录后重试": "Steam 클라이언트가 오프라인입니다. Steam에 다시 로그인한 뒤 다시 시도하세요",
+  "Steam 没有响应，请稍后重试": "Steam이 응답하지 않습니다. 잠시 후 다시 시도하세요",
 };
 
 export default messages;

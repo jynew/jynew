@@ -40,6 +40,11 @@ const ITEM_STATE_DOWNLOAD_PENDING: u32 = 32;
 const CALLBACK_ID_CREATE_ITEM_RESULT: i32 = 3403;
 const CALLBACK_ID_SUBMIT_ITEM_UPDATE_RESULT: i32 = 3404;
 const CALLBACK_ID_DELETE_ITEM_RESULT: i32 = 3417;
+const CALLBACK_ID_REMOTE_STORAGE_SUBSCRIBE_RESULT: i32 = 1313;
+const CALLBACK_ID_REMOTE_STORAGE_UNSUBSCRIBE_RESULT: i32 = 1315;
+/// k_EResultNoConnection: the Steam client is not signed in to the Steam servers.
+pub(crate) const STEAM_ERESULT_NO_CONNECTION: i32 = 3;
+const SUBSCRIPTION_TIMEOUT_SECS: u64 = 20;
 
 // EResult::k_EResultOK
 const STEAM_ERESULT_OK: i32 = 1;
@@ -85,6 +90,23 @@ struct DeleteItemResultC {
 #[repr(C, packed(4))]
 #[derive(Debug, Clone, Copy, Default)]
 struct DeleteItemResultC {
+    result: i32,
+    published_file_id: u64,
+}
+
+/// RemoteStorageSubscribePublishedFileResult_t / RemoteStorageUnsubscribePublishedFileResult_t.
+#[cfg(target_os = "windows")]
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+struct SubscriptionResultC {
+    result: i32,
+    published_file_id: u64,
+}
+
+#[cfg(not(target_os = "windows"))]
+#[repr(C, packed(4))]
+#[derive(Debug, Clone, Copy, Default)]
+struct SubscriptionResultC {
     result: i32,
     published_file_id: u64,
 }
@@ -229,6 +251,10 @@ pub struct SteamWorkshopActionResult {
     pub needs_steam_client: Option<bool>,
     pub open_url: Option<String>,
     pub message: Option<String>,
+    /// Why an action failed, for the UI to translate: `steam-offline` (the Steam client is
+    /// not signed in to the Steam servers), `timeout` or `failed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -1036,109 +1062,93 @@ impl SteamSdkManager {
     }
 
     pub fn subscribe_item(&self, file_id: u64) -> SteamWorkshopActionResult {
-        self.ensure_initialized(false);
-        let guard = match self.inner.lock() {
-            Ok(g) => g,
-            Err(_) => {
-                return SteamWorkshopActionResult {
-                    ok: false,
-                    needs_steam_client: Some(true),
-                    open_url: Some(format!("steam://url/CommunityFilePage/{file_id}")),
-                    message: Some("无法访问 Steamworks 状态".to_string()),
-                }
-            }
-        };
-        if !guard.connected {
-            return SteamWorkshopActionResult {
-                ok: false,
-                needs_steam_client: Some(true),
-                open_url: Some(format!("steam://url/CommunityFilePage/{file_id}")),
-                message: Some("未连接到本地 Steam 客户端，将打开 Steam 页面进行订阅".to_string()),
-            };
-        }
-        let Some(api) = guard.api.as_ref() else {
-            return SteamWorkshopActionResult {
-                ok: false,
-                needs_steam_client: Some(true),
-                open_url: Some(format!("steam://url/CommunityFilePage/{file_id}")),
-                message: Some("缺少 steam_api64.dll".to_string()),
-            };
-        };
-        let ugc_ptr = api.steam_ugc.map(|f| unsafe { f() }).unwrap_or(std::ptr::null_mut());
-        if ugc_ptr.is_null() {
-            return SteamWorkshopActionResult {
-                ok: false,
-                needs_steam_client: Some(true),
-                open_url: Some(format!("steam://url/CommunityFilePage/{file_id}")),
-                message: Some("Steam UGC 接口不可用".to_string()),
-            };
-        }
-        if let Some(sub_fn) = api.ugc_subscribe_item {
-            unsafe {
-                sub_fn(ugc_ptr, file_id);
-                if let Some(dl_fn) = api.ugc_download_item {
-                    dl_fn(ugc_ptr, file_id, true);
-                }
-                (api.run_callbacks)();
-            }
-            return SteamWorkshopActionResult {
-                ok: true,
-                needs_steam_client: Some(false),
-                open_url: None,
-                message: Some("已向 Steam 发起订阅与下载请求".to_string()),
-            };
-        }
-        SteamWorkshopActionResult {
-            ok: false,
-            needs_steam_client: Some(true),
-            open_url: Some(format!("steam://url/CommunityFilePage/{file_id}")),
-            message: Some("当前 Steamworks 库不支持直接订阅".to_string()),
-        }
+        self.change_subscription(file_id, true)
     }
 
     pub fn unsubscribe_item(&self, file_id: u64) -> SteamWorkshopActionResult {
-        self.ensure_initialized(false);
-        let guard = match self.inner.lock() {
-            Ok(g) => g,
-            Err(_) => {
-                return SteamWorkshopActionResult {
-                    ok: false,
-                    needs_steam_client: Some(true),
-                    open_url: None,
-                    message: Some("无法访问 Steamworks 状态".to_string()),
-                }
-            }
-        };
-        if !guard.connected {
-            return SteamWorkshopActionResult {
-                ok: false,
-                needs_steam_client: Some(true),
-                open_url: Some(format!("steam://url/CommunityFilePage/{file_id}")),
-                message: Some("未连接到本地 Steam 客户端".to_string()),
-            };
-        }
-        if let Some(api) = guard.api.as_ref() {
-            let ugc_ptr = api.steam_ugc.map(|f| unsafe { f() }).unwrap_or(std::ptr::null_mut());
-            if !ugc_ptr.is_null() {
-                if let Some(unsub_fn) = api.ugc_unsubscribe_item {
-                    unsafe {
-                        unsub_fn(ugc_ptr, file_id);
-                        (api.run_callbacks)();
-                    }
-                    return SteamWorkshopActionResult {
-                        ok: true,
-                        needs_steam_client: Some(false),
-                        open_url: None,
-                        message: Some("已向 Steam 发起取消订阅请求".to_string()),
-                    };
-                }
-            }
-        }
-        SteamWorkshopActionResult {
+        self.change_subscription(file_id, false)
+    }
+
+    /// Subscribes or unsubscribes and waits for Steam's answer. The request alone says
+    /// nothing: when the Steam client is signed out (for example after the same account
+    /// signed in elsewhere) it fails with k_EResultNoConnection, and reporting success
+    /// would leave the item subscribed while the UI says otherwise. Blocks for up to
+    /// SUBSCRIPTION_TIMEOUT_SECS: call it off the main thread.
+    fn change_subscription(&self, file_id: u64, subscribe: bool) -> SteamWorkshopActionResult {
+        let page_url = Some(format!("steam://url/CommunityFilePage/{file_id}"));
+        let failure = |code: &str, message: String, needs_client: bool| SteamWorkshopActionResult {
             ok: false,
-            needs_steam_client: Some(true),
-            open_url: Some(format!("steam://url/CommunityFilePage/{file_id}")),
-            message: Some("无法执行取消订阅".to_string()),
+            needs_steam_client: Some(needs_client),
+            open_url: if needs_client { page_url.clone() } else { None },
+            message: Some(message),
+            code: Some(code.to_string()),
+        };
+        self.ensure_initialized(false);
+        let api_call = {
+            let guard = match self.inner.lock() {
+                Ok(g) => g,
+                Err(_) => return failure("failed", "无法访问 Steamworks 状态".to_string(), true),
+            };
+            if !guard.connected {
+                return failure("needs-steam-client", "未连接到本地 Steam 客户端".to_string(), true);
+            }
+            let Some(api) = guard.api.as_ref() else {
+                return failure("needs-steam-client", "缺少 steam_api64.dll".to_string(), true);
+            };
+            let ugc_ptr = api.steam_ugc.map(|f| unsafe { f() }).unwrap_or(std::ptr::null_mut());
+            if ugc_ptr.is_null() {
+                return failure("needs-steam-client", "Steam UGC 接口不可用".to_string(), true);
+            }
+            let call = if subscribe {
+                api.ugc_subscribe_item.map(|f| unsafe { f(ugc_ptr, file_id) })
+            } else {
+                api.ugc_unsubscribe_item.map(|f| unsafe { f(ugc_ptr, file_id) })
+            };
+            let Some(call) = call else {
+                return failure("failed", "当前 Steamworks 库不支持订阅操作".to_string(), true);
+            };
+            unsafe {
+                (api.run_callbacks)();
+            }
+            call
+        };
+        let callback_id = if subscribe {
+            CALLBACK_ID_REMOTE_STORAGE_SUBSCRIBE_RESULT
+        } else {
+            CALLBACK_ID_REMOTE_STORAGE_UNSUBSCRIBE_RESULT
+        };
+        let outcome: Result<SubscriptionResultC, String> =
+            wait_for_steam_api_call(self, api_call, callback_id, None, "", SUBSCRIPTION_TIMEOUT_SECS);
+        match outcome {
+            Ok(res) if res.result == STEAM_ERESULT_OK => {
+                if subscribe {
+                    if let Ok(guard) = self.inner.lock() {
+                        if let Some(api) = guard.api.as_ref() {
+                            let ugc_ptr =
+                                api.steam_ugc.map(|f| unsafe { f() }).unwrap_or(std::ptr::null_mut());
+                            if let (false, Some(dl_fn)) = (ugc_ptr.is_null(), api.ugc_download_item) {
+                                unsafe {
+                                    dl_fn(ugc_ptr, file_id, true);
+                                }
+                            }
+                        }
+                    }
+                }
+                SteamWorkshopActionResult {
+                    ok: true,
+                    needs_steam_client: Some(false),
+                    open_url: None,
+                    message: None,
+                    code: None,
+                }
+            }
+            Ok(res) if res.result == STEAM_ERESULT_NO_CONNECTION => failure(
+                "steam-offline",
+                "Steam 客户端未连接到 Steam 服务器".to_string(),
+                false,
+            ),
+            Ok(res) => failure("failed", format_steam_eresult(res.result), false),
+            Err(err) => failure("timeout", err, false),
         }
     }
 
@@ -1152,6 +1162,7 @@ impl SteamSdkManager {
                     needs_steam_client: Some(true),
                     open_url: None,
                     message: Some("无法访问 Steamworks 状态".to_string()),
+                    code: None,
                 }
             }
         };
@@ -1161,6 +1172,7 @@ impl SteamSdkManager {
                 needs_steam_client: Some(true),
                 open_url: Some(format!("steam://url/CommunityFilePage/{file_id}")),
                 message: Some("未连接到本地 Steam 客户端".to_string()),
+                code: None,
             };
         }
         if let Some(api) = guard.api.as_ref() {
@@ -1180,6 +1192,7 @@ impl SteamSdkManager {
                         } else {
                             "触发下载失败，请检查 Steam 下载队列".to_string()
                         }),
+                        code: if ok { None } else { Some("failed".to_string()) },
                     };
                 }
             }
@@ -1189,6 +1202,7 @@ impl SteamSdkManager {
             needs_steam_client: Some(true),
             open_url: Some(format!("steam://url/CommunityFilePage/{file_id}")),
             message: Some("无法触发下载".to_string()),
+            code: None,
         }
     }
 
@@ -3253,6 +3267,7 @@ pub fn delete_workshop_item(published_file_id: u64) -> Result<SteamWorkshopActio
                 "https://steamcommunity.com/sharedfiles/filedetails/?id={published_file_id}"
             )),
             message: Some("未连接到运行中的 Steam 客户端".to_string()),
+            code: None,
         });
     }
     let api_call = {
@@ -3292,12 +3307,21 @@ pub fn delete_workshop_item(published_file_id: u64) -> Result<SteamWorkshopActio
         needs_steam_client: Some(false),
         open_url: None,
         message: Some("已从 Steam 创意工坊永久删除该作品".to_string()),
+        code: None,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn subscription_result_matches_steam_layout() {
+        // EResult (4) + padding (4) + PublishedFileId_t (8), Steam's 8-byte callback packing.
+        assert_eq!(std::mem::size_of::<SubscriptionResultC>(), 16);
+        assert_eq!(std::mem::offset_of!(SubscriptionResultC, published_file_id), 8);
+    }
 
     #[test]
     fn relative_preview_paths_cannot_leave_the_project() {

@@ -256,6 +256,8 @@ pub struct SteamWorkshopItemState {
 #[derive(Debug)]
 enum QueryError {
     NeedsClient,
+    /// The Steam client runs but is not signed in to the Steam servers.
+    Offline,
     Unsupported,
     Failed(String),
 }
@@ -264,6 +266,7 @@ impl QueryError {
     fn code(&self) -> &'static str {
         match self {
             QueryError::NeedsClient => "needs-steam-client",
+            QueryError::Offline => "steam-offline",
             QueryError::Unsupported => "sdk-unsupported",
             QueryError::Failed(_) => "query-failed",
         }
@@ -511,6 +514,10 @@ fn sdk_query(
             return Err(QueryError::Failed(err));
         }
     };
+    if completed.result == crate::steam_workshop::STEAM_ERESULT_NO_CONNECTION {
+        release(query_handle);
+        return Err(QueryError::Offline);
+    }
     if completed.result != STEAM_ERESULT_OK {
         release(query_handle);
         return Err(QueryError::Failed(format!(
@@ -799,6 +806,7 @@ fn with_ugc<R>(
         needs_steam_client: Some(true),
         open_url: Some(format!("steam://url/CommunityFilePage/{file_id}")),
         message: None,
+        code: Some("needs-steam-client".to_string()),
     };
     let guard = mgr.inner.lock().map_err(|_| needs_client())?;
     if !guard.connected {
@@ -824,6 +832,7 @@ fn action_ok() -> SteamWorkshopActionResult {
         needs_steam_client: Some(false),
         open_url: None,
         message: None,
+        code: None,
     }
 }
 

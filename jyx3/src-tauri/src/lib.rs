@@ -708,25 +708,31 @@ fn steam_workshop_item_states(
 }
 
 #[tauri::command]
-fn steam_workshop_subscribe(
+async fn steam_workshop_subscribe(
     published_file_id: String,
 ) -> Result<steam_workshop::SteamWorkshopActionResult, String> {
     let id = published_file_id
         .trim()
         .parse::<u64>()
         .map_err(|_| format!("无效的 Steam 创意工坊 ID: {published_file_id}"))?;
-    Ok(steam_workshop::global_steam_manager().subscribe_item(id))
+    // Waits for Steam's answer: keep it off the main thread.
+    tauri::async_runtime::spawn_blocking(move || steam_workshop::global_steam_manager().subscribe_item(id))
+        .await
+        .map_err(|e| format!("订阅任务异常: {e}"))
 }
 
 #[tauri::command]
-fn steam_workshop_unsubscribe(
+async fn steam_workshop_unsubscribe(
     published_file_id: String,
 ) -> Result<steam_workshop::SteamWorkshopActionResult, String> {
     let id = published_file_id
         .trim()
         .parse::<u64>()
         .map_err(|_| format!("无效的 Steam 创意工坊 ID: {published_file_id}"))?;
-    Ok(steam_workshop::global_steam_manager().unsubscribe_item(id))
+    // Waits for Steam's answer: keep it off the main thread.
+    tauri::async_runtime::spawn_blocking(move || steam_workshop::global_steam_manager().unsubscribe_item(id))
+        .await
+        .map_err(|e| format!("订阅任务异常: {e}"))
 }
 
 #[tauri::command]

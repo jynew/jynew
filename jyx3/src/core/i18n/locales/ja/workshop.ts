@@ -121,6 +121,8 @@ const messages: TranslationCatalog = {
   "已取消 Steam 收藏": "Steam のお気に入りから削除しました",
   "保持不变": "変更しない",
   "更多": "その他",
+  "Steam 客户端已离线，请在 Steam 中重新登录后重试": "Steam クライアントがオフラインです。Steam に再ログインしてから再試行してください",
+  "Steam 没有响应，请稍后重试": "Steam から応答がありません。しばらくしてから再試行してください",
 };
 
 export default messages;
