@@ -87,6 +87,10 @@ Hanyu Pinyin in `en` (胡斐 = Hu Fei, 乔峰 = Qiao Feng).
   public authorization; no unauthorized commercial use), plus the supplementary
   `COMMUNITY_LICENSE_FOR_JYX2/` terms for some directories and assets. Only
   third-party components (React, Three.js, AG Grid …) may be listed as MIT.
+- For the same reason, do not call the project itself "open-source" (开源 /
+  開源 / オープンソース / 오픈소스): say "free" or "community-driven" instead,
+  and label the root `LICENSE` as the "Project License" (项目授权协议).
+  "Open-source" stays correct for third-party components and their credits.
 - Keep scene object paths, file paths, script keys and IDs untranslated
   (e.g. `NPC/华山弟子` passed to `replaceSceneObject`). Only display text goes
   through `t()` / `tMod()`.

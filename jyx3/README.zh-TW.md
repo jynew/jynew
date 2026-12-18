@@ -43,7 +43,7 @@ pnpm run optimize:dist                            # Plan-A Web 打包壓縮（Me
 
 ## 第三方開源元件與致謝
 
-本專案由 **`jynew開源`** 維護，建置與執行依賴以下第三方開源元件（同步展示於編輯器 **「說明 → 編輯器資訊」** 與標題畫面 **「版本資訊」**，由 [`src/core/meta/openSourceCredits.ts`](src/core/meta/openSourceCredits.ts) 統一管理）：
+本專案由 **`jynew`** 維護，建置與執行依賴以下第三方開源元件（同步展示於編輯器 **「說明 → 編輯器資訊」** 與標題畫面 **「版本資訊」**，由 [`src/core/meta/openSourceCredits.ts`](src/core/meta/openSourceCredits.ts) 統一管理）：
 
 | 分類 | 元件 | 授權 | 用途 |
 | :--- | :--- | :--- | :--- |
