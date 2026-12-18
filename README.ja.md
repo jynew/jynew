@@ -4,8 +4,7 @@
 
 # 『群侠伝、起動！』
 
-**武侠RPGコンテンツプラットフォーム・エディタ「XiaStart STUDIO」内蔵**  
-*Wuxia RPG Content Platform with the XiaStart STUDIO Editor*
+**武侠RPGコンテンツプラットフォーム・エディタ「XiaStart STUDIO」内蔵**
 
 <br/>
 

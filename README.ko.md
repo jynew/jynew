@@ -4,8 +4,7 @@
 
 # 《군협전, 기동!》
 
-**무협 RPG 콘텐츠 플랫폼 · 「XiaStart STUDIO」 편집기 내장**  
-*Wuxia RPG Content Platform with the XiaStart STUDIO Editor*
+**무협 RPG 콘텐츠 플랫폼 · 「XiaStart STUDIO」 편집기 내장**
 
 <br/>
 

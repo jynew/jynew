@@ -4,8 +4,7 @@
 
 # 《群侠传，启动！》
 
-**武侠 RPG 内容平台 · 内置「侠启STUDIO」编辑器**  
-*Wuxia RPG Content Platform with the XiaStart STUDIO Editor*
+**武侠 RPG 内容平台 · 内置「侠启STUDIO」编辑器**
 
 <br/>
 

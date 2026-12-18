@@ -4,8 +4,7 @@
 
 # 《群俠傳，啟動！》
 
-**武俠 RPG 內容平台 · 內建「俠啟STUDIO」編輯器**  
-*Wuxia RPG Content Platform with the XiaStart STUDIO Editor*
+**武俠 RPG 內容平台 · 內建「俠啟STUDIO」編輯器**
 
 <br/>
 

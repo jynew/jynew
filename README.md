@@ -4,8 +4,7 @@
 
 # Wuxia GO!
 
-**Wuxia RPG Content Platform — with the Built-in XiaStart STUDIO Editor**  
-*《群侠传，启动！》 · Play, Create & Share Wuxia RPG Content*
+**Wuxia RPG Content Platform — with the Built-in XiaStart STUDIO Editor**
 
 <br/>
 
