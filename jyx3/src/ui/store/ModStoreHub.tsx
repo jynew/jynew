@@ -1122,7 +1122,7 @@ export const ModStoreHub: React.FC = () => {
           </span>
           <i aria-hidden="true">·</i>
           <a href={APP_META.licenseUrl} target="_blank" rel="noopener noreferrer">
-            {t('开源协议')}
+            {t('项目授权协议')}
           </a>
           <a href={APP_META.communityLicenseUrl} target="_blank" rel="noopener noreferrer">
             {t('社区素材协议')}
