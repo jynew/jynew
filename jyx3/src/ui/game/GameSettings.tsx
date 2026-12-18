@@ -180,6 +180,8 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
   const [music, setMusic] = useState(() => Math.round(audioEngine.getBgmVolume() * 100));
   const [sfx, setSfx] = useState(() => Math.round(audioEngine.getSfxVolume() * 100));
   const [section, setSection] = useState(0);
+  // Virtual-stick options only matter when touch input is (or may be) in use.
+  const showStickOptions = prefs.scheme === 'touch' || (prefs.scheme === 'auto' && device === 'touch');
   return (
     <Sheet title={t('游戏设置')} seal={t('调校')} id="settings" onBack={onBack} className="ink-config" layer={60}>
       <div className="config-tabs ink-tabs">
@@ -234,6 +236,8 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
                     : t('等待连接 · 接好后按任意手柄键')}
               </small>
             </h3>
+            {padNames.length > 0 && (
+            <>
             <Row label={t('确认与返回')}>
               {[false, true].map((swap) => (
                 <button
@@ -252,9 +256,10 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
               max={50}
               set={(v) => setPrefs({ deadZone: v / 100 })}
             />
-            <p className="config-help">
-              {t(help.gamepad)} {t('探索时 X 使用物品，Y 查看侠客，RB 打开背包。战斗时 X 查看威胁，Y 切换自动战斗。')}
-            </p>
+            </>
+            )}
+            {showStickOptions && (
+            <>
             <h3>{t('虚拟摇杆')}</h3>
             <Row label={t('摇杆位置')}>
               {[false, true].map((leftHanded) => (
@@ -275,9 +280,8 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
               value={prefs.stickSize}
               set={(stickSize) => setPrefs({ stickSize })}
             />
-            <p className="config-help">
-              {t('手动模式固定界面提示与摇杆布局，仍可用其他设备切回。手柄掉线时可继续使用键鼠或触屏。')}
-            </p>
+            </>
+            )}
             <button
               className="ink-btn"
               onClick={() => setPrefs({ ...defaultControls, reducedMotion: prefs.reducedMotion })}
@@ -294,6 +298,7 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
               <button
                 data-default={preference === 'auto' || undefined}
                 aria-pressed={preference === 'auto'}
+                title={t('系统检测 · {lang}', { lang: LOCALE_META[detectedSystemLocale].nativeName })}
                 onClick={() => setPreference('auto')}
               >
                 {t('跟随系统')}
@@ -309,14 +314,6 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
                 </button>
               ))}
             </Row>
-            <p className="config-help" aria-live="polite">
-              {preference === 'auto'
-                ? t('自动跟随操作系统语言。')
-                : t('已手动指定界面语言，可随时切回跟随系统。')}
-              <span>
-                {t('系统检测 · {lang}', { lang: LOCALE_META[detectedSystemLocale].nativeName })}
-              </span>
-            </p>
             <h3>{t('场景与界面')}</h3>
             <Row label={t('画面品质')}>
               {GRAPHICS_LEVELS.map((val) => (

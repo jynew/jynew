@@ -5,7 +5,6 @@ import {
   FolderOpen,
   Globe,
   HardDrive,
-  Layers,
   Loader2,
   Lock,
   Mail,
@@ -554,9 +553,11 @@ export const ModStoreHub: React.FC = () => {
           </div>
 
           <div className="library-toolbar-right">
-            <span className="library-count" aria-live="polite">
-              {visibleItems.length} / {allItems.length} {t('部作品')}
-            </span>
+            {isFiltered && (
+              <span className="library-count" aria-live="polite">
+                {visibleItems.length} / {allItems.length} {t('部作品')}
+              </span>
+            )}
             <label className="library-search">
               <Search />
               <input
@@ -681,6 +682,8 @@ export const ModStoreHub: React.FC = () => {
                     <button
                       type="button"
                       className="library-card-cover-btn"
+                      data-command={isCurrent ? 'alt' : undefined}
+                      data-key={isCurrent ? 'i' : undefined}
                       aria-label={t('查看 ') + itemEntry.name + t(' 详情')}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -727,6 +730,7 @@ export const ModStoreHub: React.FC = () => {
                         {t('引擎权限')}
                       </span>
                     )}
+                    {it.sourceKind !== 'builtin' && (
                     <span
                       className={`library-origin-badge origin-${originBadge.tone}`}
                       data-testid="mod-origin-badge"
@@ -736,8 +740,6 @@ export const ModStoreHub: React.FC = () => {
                         <SteamIcon />
                       ) : it.sourceKind === 'remote' ? (
                         <Globe aria-hidden="true" />
-                      ) : it.sourceKind === 'builtin' ? (
-                        <Layers aria-hidden="true" />
                       ) : it.sourceKind === 'local-dir' ? (
                         <FolderOpen aria-hidden="true" />
                       ) : (
@@ -747,6 +749,7 @@ export const ModStoreHub: React.FC = () => {
                       <i aria-hidden="true">·</i>
                       <span>{originBadge.detailLabel}</span>
                     </span>
+                    )}
                     {it.saveCount > 0 && (
                       <span className="library-save-pill">
                         <BookOpen aria-hidden="true" />
@@ -767,7 +770,7 @@ export const ModStoreHub: React.FC = () => {
                       title={`${itemEntry.author} · ${t(it.sourceName)}`}
                     >
                       {ws?.subscriptions ? t('{val} 订阅 · ', { val: formatSteamCount(ws.subscriptions) }) : ''}
-                      {itemEntry.author} · {t(it.sourceName)}
+                      {itemEntry.author}
                     </small>
                     <p className="library-card-desc">
                       {itemEntry.stats &&
@@ -778,20 +781,6 @@ export const ModStoreHub: React.FC = () => {
                   </div>
 
                   <div className="library-card-actions">
-                    <button
-                      type="button"
-                      data-command={isCurrent ? 'alt' : undefined}
-                      data-key={isCurrent ? 'i' : undefined}
-                      className="ink-back library-card-detail-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setCurrentKey(it.key);
-                        setDetailItem(it);
-                      }}
-                      onFocus={() => setCurrentKey(it.key)}
-                    >
-                      {t('详情')}
-                    </button>
                     {playable ? (
                       <button
                         ref={bindPrimaryRef}
@@ -885,7 +874,7 @@ export const ModStoreHub: React.FC = () => {
             title={t('发送邮件联系我们：{contactEmail}', { contactEmail: APP_META.contactEmail })}
           >
             <Mail aria-hidden="true" />
-            <span>{t('联系我们：')}{APP_META.contactEmail}</span>
+            <span>{t('联系我们')}</span>
           </a>
           <i aria-hidden="true">·</i>
           <a href={APP_META.issuesUrl} target="_blank" rel="noopener noreferrer">

@@ -562,6 +562,14 @@ const messages: TranslationCatalog = {
   "URL（catalog.json 或 .jyx3mod.json）": "URL（catalog.json または .jyx3mod.json）",
   "Web 模式不支持直接触发 Steam 下载": "Web モードでは Steam ダウンロードの直接開始に対応していません",
   "Web 模式不支持直接取消 Steam 订阅": "Web モードでは Steam サブスクライブの直接解除に対応していません",
+  "Steam 设置": "Steam 設定",
+  "{count} 个数据源 · {mods} 部作品": "データソース {count} 件 · {mods} 作品",
+  "启用 {name}": "{name} を有効化",
+  "导入文件": "ファイルをインポート",
+  "挂载一个包含 MOD 工程或 catalog.json 的文件夹，支持直接编辑与热重载": "MOD プロジェクトまたは catalog.json を含むフォルダーをマウントし、直接編集とホットリロードができます",
+  "支持 .jyx3mod.json 单包或 catalog.json 清单": ".jyx3mod.json 単体パッケージまたは catalog.json マニフェストに対応",
+  "更多操作": "その他の操作",
+  "编辑数据源": "データソースを編集",
 };
 
 export default messages;

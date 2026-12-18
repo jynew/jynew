@@ -6,6 +6,7 @@ import {
   FolderOpen,
   HardDriveDownload,
   Loader2,
+  MoreHorizontal,
   Play,
   RefreshCw,
   Star,
@@ -48,6 +49,7 @@ import { useGameStore } from '../../store/gameStore';
 import { useModStore } from '../../store/modStore';
 import { useEscapeKey } from '../common/useEscapeKey';
 import { SteamWorkshopPublishModal } from '../editor/SteamWorkshopPublishModal';
+import { SteamIcon } from '../game/Ink';
 import type { ModPackage } from '../../core/schema/modSchema';
 import { t } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
@@ -119,6 +121,10 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
   const wsBusy = Boolean(ws && steamBusyItemId === ws.publishedFileId);
   const canPublishLocalToSteam = Boolean(
     isSteamWorkshopRuntimeAvailable() && editable && entry.projectPath
+  );
+  const [moreOpen, setMoreOpen] = useState(false);
+  const hasMoreActions = Boolean(
+    playable || entry.projectPath || ws?.installDir || (deletable && onDeleteLocal) || ws || canPublishLocalToSteam
   );
 
   const handleOpenPublishModal = async () => {
@@ -231,18 +237,11 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
       <section className="ink-dialog ink-paper library-detail">
         <div className="ink-row">
           <div>
-            <small>
-              {t(MOD_CATEGORY_LABELS[entry.category])} · {t(item.sourceName)}
-              {/^\d/.test(entry.version) ? ` · v${entry.version}` : ''}
-            </small>
             <h2>{entry.name}</h2>
-            <small>
-              {entry.author} · {formatBytes(entry.packageSizeBytes)} ·{' '}
-              {ws
-                ? wsBadge?.label
-                : editable
-                  ? t('本地可编辑工程')
-                  : t('只读来源，克隆后可编辑')}
+            <small title={`${t(item.sourceName)} · ${formatBytes(entry.packageSizeBytes)}`}>
+              {entry.author} · {t(MOD_CATEGORY_LABELS[entry.category])}
+              {/^\d/.test(entry.version) ? ` · v${entry.version}` : ''}
+              {ws && wsBadge ? ` · ${wsBadge.label}` : ''}
             </small>
           </div>
           <button data-command="back" aria-label={t('关闭详情')} onClick={onClose} className="ink-back">
@@ -254,13 +253,8 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
           <p>{entry.description || entry.subtitle || t('暂无说明')}</p>
           {ws && (
             <div className="detail-workshop-box">
-              <div className="ink-row">
-                <b>{t('Steam 创意工坊信息')}</b>
-                <small>ID: {ws.publishedFileId}</small>
-              </div>
-              <p>
-                {t('状态：')}{wsBadge?.label}
-                {wsPct !== null ? `（${wsPct}%）` : ''}
+              <p title={`ID: ${ws.publishedFileId}`}>
+                <SteamIcon aria-hidden="true" /> {wsPct !== null ? `${wsPct}%` : ''}
                 {ws.subscriptions ? t(' · 订阅数 {val}', { val: formatSteamCount(ws.subscriptions) }) : ''}
                 {ws.favorited ? t(' · 收藏 {val}', { val: formatSteamCount(ws.favorited) }) : ''}
                 {ws.views ? t(' · 浏览 {val}', { val: formatSteamCount(ws.views) }) : ''}
@@ -296,13 +290,6 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
                     {t('加入 Steam 收藏')}
                   </button>
                 </div>
-              )}
-              {!ws.installed && !likelyLegacy && (
-                <p>
-                  {steamStatus?.sdkConnected
-                    ? t('Steam 客户端已连接，点击下方「订阅并下载」即可自动拉取到本地，下载完成后可直接游玩。')
-                    : t('未检测到已连接的 Steam 客户端：点击「在 Steam 订阅」将在 Steam 中打开此作品页，订阅下载完成后点击刷新即可识别。')}
-                </p>
               )}
             </div>
           )}
@@ -422,65 +409,89 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
             <Star />
             {isFavorite ? t('已收藏') : t('收藏')}
           </button>
-          {playable && (
-            <button className="ink-back" disabled={exporting} onClick={() => void handleExportJson()}>
-              <Download />
-              {t('导出')}
-            </button>
-          )}
-          {(entry.projectPath || ws?.installDir) && (
-            <button
-              className="ink-back"
-              title={t('打开本地目录：{installDir}', { installDir: entry.projectPath || ws?.installDir })}
-              onClick={async () => {
-                const targetDir = entry.projectPath || ws?.installDir;
-                if (!targetDir) return;
-                const res = await openDiskPathInExplorer(targetDir);
-                if (res.ok) pushToast(t('已打开工程目录：{path}', { path: res.path }), 'info');
-                else pushToast(res.error || t('无法打开本地目录'), 'warn');
-              }}
-            >
-              <FolderOpen />
-              {t('打开目录')}
-            </button>
-          )}
-          {deletable && onDeleteLocal && (
-            <button
-              type="button"
-              className="ink-back detail-danger-action"
-              data-testid="detail-delete-local-btn"
-              title={t('删除此本地工程（可选择仅从列表移除或同时删除本地磁盘文件）')}
-              onClick={() => onDeleteLocal(item)}
-            >
-              <Trash2 />
-              {t('删除')}
-            </button>
-          )}
-          {ws && (
-            <button
-              className="ink-back"
-              onClick={() =>
-                void openSteamExternalUrl(
-                  steamStatus?.sdkConnected
-                    ? ws.workshopUrl
-                    : getSteamProtocolWorkshopItemUrl(ws.publishedFileId),
-                  Boolean(steamStatus?.sdkConnected)
-                )
-              }
-            >
-              <ExternalLink />
-              {t('Steam 工坊页')}
-            </button>
-          )}
-          {ws && ws.subscribed && steamStatus?.sdkConnected && (
-            <button
-              className="ink-back"
-              disabled={wsBusy}
-              onClick={() => void handleWorkshopUnsubscribe()}
-            >
-              <Trash2 />
-              {t('取消订阅')}
-            </button>
+          {hasMoreActions && (
+            <div className="detail-more">
+              <button
+                type="button"
+                className="ink-back"
+                aria-haspopup="menu"
+                aria-expanded={moreOpen}
+                onClick={() => setMoreOpen((v) => !v)}
+              >
+                <MoreHorizontal />
+                {t('更多')}
+              </button>
+              {moreOpen && (
+                <div className="detail-more-menu" role="menu" onClick={() => setMoreOpen(false)}>
+              {playable && (
+                <button className="ink-back" role="menuitem" disabled={exporting} onClick={() => void handleExportJson()}>
+                  <Download />
+                  {t('导出')}
+                </button>
+              )}
+              {(entry.projectPath || ws?.installDir) && (
+                <button
+                  className="ink-back" role="menuitem"
+                  title={t('打开本地目录：{installDir}', { installDir: entry.projectPath || ws?.installDir })}
+                  onClick={async () => {
+                    const targetDir = entry.projectPath || ws?.installDir;
+                    if (!targetDir) return;
+                    const res = await openDiskPathInExplorer(targetDir);
+                    if (res.ok) pushToast(t('已打开工程目录：{path}', { path: res.path }), 'info');
+                    else pushToast(res.error || t('无法打开本地目录'), 'warn');
+                  }}
+                >
+                  <FolderOpen />
+                  {t('打开目录')}
+                </button>
+              )}
+              {deletable && onDeleteLocal && (
+                <button
+                  type="button"
+                  className="ink-back detail-danger-action"
+                  data-testid="detail-delete-local-btn"
+                  title={t('删除此本地工程（可选择仅从列表移除或同时删除本地磁盘文件）')}
+                  onClick={() => onDeleteLocal(item)}
+                >
+                  <Trash2 />
+                  {t('删除')}
+                </button>
+              )}
+              {ws && (
+                <button
+                  className="ink-back" role="menuitem"
+                  onClick={() =>
+                    void openSteamExternalUrl(
+                      steamStatus?.sdkConnected
+                        ? ws.workshopUrl
+                        : getSteamProtocolWorkshopItemUrl(ws.publishedFileId),
+                      Boolean(steamStatus?.sdkConnected)
+                    )
+                  }
+                >
+                  <ExternalLink />
+                  {t('Steam 工坊页')}
+                </button>
+              )}
+              {ws && ws.subscribed && steamStatus?.sdkConnected && (
+                <button
+                  className="ink-back" role="menuitem"
+                  disabled={wsBusy}
+                  onClick={() => void handleWorkshopUnsubscribe()}
+                >
+                  <Trash2 />
+                  {t('取消订阅')}
+                </button>
+              )}
+              {canPublishLocalToSteam && (
+                <button className="ink-back" role="menuitem" onClick={() => void handleOpenPublishModal()}>
+                  <UploadCloud />
+                  {t('发布到 Steam 工坊')}
+                </button>
+              )}
+                </div>
+              )}
+            </div>
           )}
           {ws && ws.subscribed && (!ws.installed || ws.needsUpdate) && steamStatus?.sdkConnected && (
             <button
@@ -490,12 +501,6 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
             >
               <RefreshCw className={wsBusy ? 'animate-spin' : ''} />
               {ws.needsUpdate ? t('更新下载') : t('立即下载')}
-            </button>
-          )}
-          {canPublishLocalToSteam && (
-            <button className="ink-btn" onClick={() => void handleOpenPublishModal()}>
-              <UploadCloud />
-              {t('发布到 Steam 工坊')}
             </button>
           )}
           {editable ? (

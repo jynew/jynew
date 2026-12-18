@@ -421,7 +421,7 @@
 .library-card-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 0.4em;
   padding: 0.34em 0.64em 0.42em;
   border-top: 1px solid #3b2b1b1c;
@@ -1091,4 +1091,32 @@
   justify-content: flex-start;
   gap: 0.5em;
   margin-top: 0.5em;
+}
+/* Detail footer overflow: rare actions live behind 更多. */
+.detail-more {
+  position: relative;
+}
+.detail-more-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 5;
+  display: grid;
+  min-width: 12em;
+  padding: 0.3em;
+  gap: 0.15em;
+  background: #fbf6ea;
+  border: 1px solid #46332055;
+  box-shadow: 0 8px 24px #1d140a33;
+}
+.detail-more-menu .ink-back {
+  justify-content: flex-start;
+  width: 100%;
+  white-space: nowrap;
+}
+.detail-workshop-box > p svg {
+  display: inline;
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.12em;
 }

@@ -562,6 +562,14 @@ const messages: TranslationCatalog = {
   "URL（catalog.json 或 .jyx3mod.json）": "URL（catalog.json 或 .jyx3mod.json）",
   "Web 模式不支持直接触发 Steam 下载": "Web 模式不支援直接觸發 Steam 下載",
   "Web 模式不支持直接取消 Steam 订阅": "Web 模式不支援直接取消 Steam 訂閱",
+  "Steam 设置": "Steam 設定",
+  "{count} 个数据源 · {mods} 部作品": "{count} 個資料來源 · {mods} 部作品",
+  "启用 {name}": "啟用 {name}",
+  "导入文件": "匯入檔案",
+  "挂载一个包含 MOD 工程或 catalog.json 的文件夹，支持直接编辑与热重载": "掛載包含 MOD 專案或 catalog.json 的資料夾，支援直接編輯與熱重載",
+  "支持 .jyx3mod.json 单包或 catalog.json 清单": "支援 .jyx3mod.json 單包或 catalog.json 清單",
+  "更多操作": "更多操作",
+  "编辑数据源": "編輯資料來源",
 };
 
 export default messages;
