@@ -1,3 +1,5 @@
+#[cfg(target_os = "android")]
+mod android_immersive;
 mod steam_workshop;
 
 use serde::Serialize;
@@ -813,6 +815,16 @@ pub fn run() {
         .expect("error while building JYX3 tauri application");
 
     app.run(|_app_handle, event| {
+        #[cfg(target_os = "android")]
+        match &event {
+            RunEvent::Ready
+            | RunEvent::Resumed
+            | RunEvent::WindowEvent {
+                event: tauri::WindowEvent::Focused(true),
+                ..
+            } => android_immersive::apply(_app_handle),
+            _ => {}
+        }
         if let RunEvent::Exit = event {
             steam_workshop::global_steam_manager().shutdown();
         }

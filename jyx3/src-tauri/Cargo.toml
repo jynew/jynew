@@ -24,3 +24,7 @@ tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+# Same major as tauri/wry: used for native immersive fullscreen (src/android_immersive.rs).
+jni = "0.21"
