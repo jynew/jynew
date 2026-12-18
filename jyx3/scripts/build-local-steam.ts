@@ -171,6 +171,9 @@ async function main(): Promise<void> {
   // The Steam package never ships the JYX2 remake: it is not part of the Steam release.
   const modsFlag = parseFlag(args, '--mods') ?? process.env.JYX3_MODS ?? 'sample,roguelike';
   const selectedMods: BuiltinModKey[] = parseSelectedModKeys(modsFlag, ['sample', 'roguelike']);
+  if (selectedMods.includes('jyx2')) {
+    throw new Error('Steam 包不得包含金庸群侠传复刻版 (jyx2)，请只使用 --mods=sample,roguelike');
+  }
   const appIdRaw = parseFlag(args, '--app-id') ?? String(JYX3_STEAM_APP_ID);
   const appId = Number.parseInt(appIdRaw, 10);
   if (!Number.isInteger(appId) || appId <= 0) {

@@ -84,6 +84,7 @@ pnpm run build          # vite build production bundle (+ catalog generation & a
 ## 5. Non-Negotiable Invariants (Summary)
 
 - **Multilingual by default**: Every new feature's user-facing text goes through `t()` / `tr()` with entries in all 4 target locale catalogs (`en`, `ja`, `ko`, `zh-TW`), identical keys and placeholders, terminology from [`docs/I18N_GLOSSARY.md`](docs/I18N_GLOSSARY.md); enforced by `src/core/__tests__/i18n.test.ts`.
+- **No JYX2 remake in the Steam package**: `pnpm run build:local` (Steam AppID 2098790 / depot 2098791) ships only the `sample` and `roguelike` built-in MODs, never `jyx2` (金庸群侠传复刻版); `scripts/build-local-steam.ts` refuses it.
 - **Zero `jyx2/` writes & zero runtime coupling**: Never modify `../jyx2/` and never import `../jyx2` inside `src/`.
 - **Audio muted during automated tests**: Always pass `--mute-audio` and `?mute=1` (keep `navigator.webdriver` auto-muting in `src/assets/audioEngine.ts`).
 - **React 19 StrictMode**: Keep `WuxiaEngine.dispose()` complete (cancel RAF, remove listeners, dispose renderer/post/controls/scene, remove canvas DOM node).
