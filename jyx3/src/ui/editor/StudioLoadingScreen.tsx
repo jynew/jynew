@@ -112,7 +112,7 @@ export const StudioLoadingScreen: React.FC<StudioLoadingScreenProps> = ({
   const meta = STAGE_META[effectiveStage];
   const progressPct = isExiting || effectiveStage === 'ready' ? 100 : Math.round(displayProgress);
   const statusText = isExiting ? t(STAGE_META.ready.label) : detail || t(meta.label);
-  const appVersion = pkg.version || '0.1.0';
+  const appVersion = pkg.version || '2.0.0';
 
   return (
     <div

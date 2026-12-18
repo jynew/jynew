@@ -172,6 +172,9 @@ describe('Steam Workshop core domain, Web isolation & homepage integration', () 
   });
 
   it('flags likely legacy JYX2 uploads before download and reads Steam vote data', () => {
+    expect(JYX3_WORKSHOP_COMPAT_TAG).toBe('V2.0');
+    expect(inferWorkshopRemoteCompat(['V2.0', 'wuxia'])).toBe('jyx3-tagged');
+    expect(inferWorkshopRemoteCompat(['v2.0'])).toBe('jyx3-tagged');
     expect(inferWorkshopRemoteCompat(['jyx3', 'wuxia'])).toBe('jyx3-tagged');
     expect(inferWorkshopRemoteCompat([' 群侠传2.0 ', '武侠'])).toBe('jyx3-tagged');
     expect(inferWorkshopRemoteCompat(['jyx2', 'wuxia'], true)).toBe('jyx3-tagged');

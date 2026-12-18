@@ -19,6 +19,15 @@ pub use ugc_query::{
 };
 
 pub const DEFAULT_STEAM_APP_ID: u32 = 2098790;
+/// Workshop tag every 2.0 item carries (same value as `JYX3_WORKSHOP_COMPAT_TAG` in
+/// `src/core/store/steamWorkshop.ts`). Must be ASCII: Steam drops non-ASCII tags.
+pub const WORKSHOP_COMPAT_TAG: &str = "V2.0";
+
+/// The tag used before `V2.0`. It is never written again, so saving an item's tags
+/// replaces it.
+fn is_retired_compat_tag(tag: &str) -> bool {
+    tag.trim().eq_ignore_ascii_case("jyx3")
+}
 
 // Steamworks EItemState bitflags
 const ITEM_STATE_SUBSCRIBED: u32 = 1;
@@ -264,6 +273,7 @@ type FnUtilsIsApiCallCompleted = unsafe extern "C" fn(*mut c_void, u64, *mut boo
 type FnUtilsGetApiCallResult =
     unsafe extern "C" fn(*mut c_void, u64, *mut c_void, i32, i32, *mut bool) -> bool;
 type FnFriendsActivateOverlayWebPage = unsafe extern "C" fn(*mut c_void, *const c_char, i32);
+type FnUtilsIsOverlayEnabled = unsafe extern "C" fn(*mut c_void) -> bool;
 
 struct SteamFlatApi {
     _lib_handle: usize,
@@ -298,6 +308,7 @@ struct SteamFlatApi {
     ugc_get_item_update_progress: Option<FnUgcGetItemUpdateProgress>,
     utils_is_api_call_completed: Option<FnUtilsIsApiCallCompleted>,
     utils_get_api_call_result: Option<FnUtilsGetApiCallResult>,
+    utils_is_overlay_enabled: Option<FnUtilsIsOverlayEnabled>,
     friends_open_web_page: Option<FnFriendsActivateOverlayWebPage>,
     ugc_query: Option<ugc_query::UgcQueryApi>,
 }
@@ -488,8 +499,13 @@ impl SteamFlatApi {
                 candidate_dirs.push(parent.join("resources"));
             }
         }
-        if let Ok(cwd) = std::env::current_dir() {
-            candidate_dirs.push(cwd);
+        // Release builds load the library only from the app's own folder: the working
+        // directory is whatever folder the game was started from, and a DLL planted there
+        // would run inside the game.
+        if cfg!(debug_assertions) {
+            if let Ok(cwd) = std::env::current_dir() {
+                candidate_dirs.push(cwd);
+            }
         }
 
         let mut loaded_handle: Option<usize> = None;
@@ -639,6 +655,10 @@ impl SteamFlatApi {
                 handle,
                 &["SteamAPI_ISteamFriends_ActivateGameOverlayToWebPage"],
             );
+            let utils_is_overlay_enabled = transmute_sym::<FnUtilsIsOverlayEnabled>(
+                handle,
+                &["SteamAPI_ISteamUtils_IsOverlayEnabled"],
+            );
             let ugc_query = ugc_query::UgcQueryApi::load(handle);
 
             Some(Self {
@@ -674,6 +694,7 @@ impl SteamFlatApi {
                 ugc_get_item_update_progress,
                 utils_is_api_call_completed,
                 utils_get_api_call_result,
+                utils_is_overlay_enabled,
                 friends_open_web_page,
                 ugc_query,
             })
@@ -729,8 +750,10 @@ fn resolve_steam_app_id() -> u32 {
             candidates.push(parent.join("steam_appid.txt"));
         }
     }
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("steam_appid.txt"));
+    if cfg!(debug_assertions) {
+        if let Ok(cwd) = std::env::current_dir() {
+            candidates.push(cwd.join("steam_appid.txt"));
+        }
     }
     for path in candidates {
         if let Ok(content) = fs::read_to_string(&path) {
@@ -777,12 +800,30 @@ impl SteamSdkManager {
             Err(_) => return false,
         };
         if guard.connected {
-            if let Some(api) = guard.api.as_ref() {
-                unsafe {
-                    (api.run_callbacks)();
+            // A reconnect after the Steam client quit or restarted: the old session is dead,
+            // so close it and start over instead of reporting "connected" forever.
+            let steam_gone = force_retry
+                && guard
+                    .api
+                    .as_ref()
+                    .and_then(|api| api.is_steam_running)
+                    .map(|is_running| !unsafe { is_running() })
+                    .unwrap_or(false);
+            if steam_gone {
+                if let Some(api) = guard.api.as_ref() {
+                    unsafe {
+                        (api.shutdown)();
+                    }
                 }
+                guard.connected = false;
+            } else {
+                if let Some(api) = guard.api.as_ref() {
+                    unsafe {
+                        (api.run_callbacks)();
+                    }
+                }
+                return true;
             }
-            return true;
         }
         if guard.attempted_init && !force_retry {
             return false;
@@ -1166,6 +1207,18 @@ impl SteamSdkManager {
         else {
             return false;
         };
+        // ActivateGameOverlayToWebPage reports nothing back. When the overlay is not drawn
+        // over this window (a WebView window, or a start outside Steam) the call does
+        // nothing, so the caller must open the system browser instead.
+        let (Some(get_utils), Some(is_overlay_enabled)) =
+            (api.steam_utils, api.utils_is_overlay_enabled)
+        else {
+            return false;
+        };
+        let utils_ptr = unsafe { get_utils() };
+        if utils_ptr.is_null() || !unsafe { is_overlay_enabled(utils_ptr) } {
+            return false;
+        }
         let friends_ptr = unsafe { get_friends() };
         if friends_ptr.is_null() {
             return false;
@@ -2424,14 +2477,34 @@ fn resolve_preview_file(project_root: &Path, raw_preview: Option<&str>) -> Resul
     };
     let p = PathBuf::from(raw);
     let candidate = if p.is_absolute() {
+        // Absolute paths were checked by the path guard in the IPC command.
         p
-    } else if project_root.is_dir() {
-        project_root.join(raw)
     } else {
-        project_root
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .join(raw)
+        // A relative path must stay inside the project. `..`, a rooted path (`\Users\x`)
+        // and a drive-relative path (`C:x`) are all "not absolute" on Windows, and joining
+        // them would leave the folder the user agreed to publish.
+        let base = if project_root.is_dir() {
+            project_root.to_path_buf()
+        } else {
+            project_root
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .to_path_buf()
+        };
+        let stays_inside = p.components().all(|c| {
+            matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir)
+        });
+        if !stays_inside {
+            return Err(format!("预览图相对路径必须位于工程目录内: {raw}"));
+        }
+        let joined = base.join(&p);
+        // Symlinks inside the project must not lead outside it either.
+        if let (Ok(real), Ok(real_base)) = (fs::canonicalize(&joined), fs::canonicalize(&base)) {
+            if !real.starts_with(&real_base) {
+                return Err(format!("预览图相对路径必须位于工程目录内: {raw}"));
+            }
+        }
+        joined
     };
     if !candidate.is_file() {
         return Err(format!("预览图文件不存在: {}", candidate.display()));
@@ -2464,7 +2537,9 @@ fn wait_for_steam_api_call<T: Copy + Default>(
         start + Duration::from_secs(timeout_secs)
     };
     let mut inactivity_deadline = start + Duration::from_secs(timeout_secs);
-    let mut last_processed: u64 = 0;
+    // Byte counts restart in every upload stage, so any change of stage or of the count
+    // is progress; comparing against the highest count seen would time out long uploads.
+    let mut last_progress: (i32, u64) = (-1, 0);
     loop {
         let now = std::time::Instant::now();
         if now > max_total_deadline || now > inactivity_deadline {
@@ -2498,8 +2573,8 @@ fn wait_for_steam_api_call<T: Copy + Default>(
                     let mut processed: u64 = 0;
                     let mut total: u64 = 0;
                     let status_code = unsafe { prog_fn(ugc_ptr, h, &mut processed, &mut total) };
-                    if processed > last_processed {
-                        last_processed = processed;
+                    if (status_code, processed) != last_progress {
+                        last_progress = (status_code, processed);
                         progress_advanced = true;
                     }
                     let (phase, label) = match status_code {
@@ -2749,9 +2824,12 @@ fn execute_publish_job(job_id: String, req: SteamPublishRequest) {
 
             let mut cleaned_tags: Vec<String> = Vec::new();
             let mut seen_tags: HashSet<String> = HashSet::new();
-            for t in std::iter::once("jyx3".to_string()).chain(req.tags.iter().cloned()) {
+            for t in std::iter::once(WORKSHOP_COMPAT_TAG.to_string()).chain(req.tags.iter().cloned()) {
                 let trimmed = t.trim().to_string();
-                if !trimmed.is_empty() && seen_tags.insert(trimmed.to_ascii_lowercase()) {
+                if !trimmed.is_empty()
+                    && !is_retired_compat_tag(&trimmed)
+                    && seen_tags.insert(trimmed.to_ascii_lowercase())
+                {
                     cleaned_tags.push(trimmed);
                 }
             }
@@ -3028,13 +3106,16 @@ fn execute_update_job(job_id: String, req: SteamUpdateItemRequest, published_fil
                 let mut cleaned_tags: Vec<String> = Vec::new();
                 let mut seen_tags: HashSet<String> = HashSet::new();
                 let compat_iter = if req.ensure_compat_tag.unwrap_or(true) {
-                    Some("jyx3".to_string())
+                    Some(WORKSHOP_COMPAT_TAG.to_string())
                 } else {
                     None
                 };
                 for t in compat_iter.into_iter().chain(tags.iter().cloned()) {
                     let trimmed = t.trim().to_string();
-                    if !trimmed.is_empty() && seen_tags.insert(trimmed.to_ascii_lowercase()) {
+                    if !trimmed.is_empty()
+                        && !is_retired_compat_tag(&trimmed)
+                        && seen_tags.insert(trimmed.to_ascii_lowercase())
+                    {
                         cleaned_tags.push(trimmed);
                     }
                 }
@@ -3217,6 +3298,27 @@ pub fn delete_workshop_item(published_file_id: u64) -> Result<SteamWorkshopActio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relative_preview_paths_cannot_leave_the_project() {
+        let root = std::env::temp_dir().join(format!("jyx3-preview-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let proj = root.join("proj");
+        fs::create_dir_all(proj.join("assets")).unwrap();
+        fs::write(proj.join("assets/cover.png"), b"png").unwrap();
+        fs::write(root.join("secret.png"), b"secret").unwrap();
+
+        assert!(resolve_preview_file(&proj, Some("assets/cover.png")).unwrap().is_some());
+        assert!(resolve_preview_file(&proj, Some("./assets/cover.png")).unwrap().is_some());
+        assert!(resolve_preview_file(&proj, Some("../secret.png")).is_err());
+        assert!(resolve_preview_file(&proj, Some("assets/../../secret.png")).is_err());
+        if cfg!(windows) {
+            assert!(resolve_preview_file(&proj, Some("/Windows/win.ini")).is_err());
+            assert!(resolve_preview_file(&proj, Some("C:secret.png")).is_err());
+        }
+        assert!(resolve_preview_file(&proj, None).unwrap().is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn verifies_win64_steam_ugc_struct_layouts() {

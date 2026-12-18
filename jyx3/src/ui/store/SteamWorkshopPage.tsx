@@ -457,7 +457,14 @@ export const SteamWorkshopPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [libraryEntries, ws.shelves, ws.browse.entries, ws.user.entries, libraryReady, prefs, saveCounts]);
   const detailItem = detailKey ? allKnownItems.get(detailKey) ?? null : null;
-  const manageItem = manageKey ? allKnownItems.get(manageKey) ?? null : null;
+  // The author's own list comes from Steam with the item's visibility; library entries
+  // (Web API) do not have it, so prefer the former for the manage dialog.
+  const manageItem = useMemo(() => {
+    if (!manageKey) return null;
+    const own = ws.user.entries.map(toItem).find((item) => item.key === manageKey);
+    return own ?? allKnownItems.get(manageKey) ?? null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [manageKey, ws.user.entries, allKnownItems]);
 
   const localPublishCandidates = useMemo(() => {
     const out: ModCatalogEntry[] = [];

@@ -238,8 +238,10 @@ export const useWorkshopStore = create<WorkshopStoreState>((set, get) => ({
 
   loadUserList: async (list, page = 1) => {
     set({ userList: list });
+    // One slot for every user list: they all write `user`, so a slow answer for the
+    // list the player just left must not replace the list now shown.
     await runListQuery(
-      `user:${list}`,
+      'user',
       { kind: 'user', userList: list, page: Math.max(1, page) },
       (p, sdkConnected) =>
         set((s) => ({

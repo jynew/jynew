@@ -10,7 +10,7 @@ import { JYX3_GITHUB_REPO_URL, JYX3_GITHUB_TREE_URL } from '../mod/modAgentsDocs
 export const APP_META = {
   productName: '《群侠传，启动！》',
   studioName: '侠启STUDIO',
-  version: pkg.version || '0.1.0',
+  version: pkg.version || '2.0.0',
   copyrightOwner: 'jynew 开源项目（jynew开源）',
   copyrightNotice: 'Copyright © jynew开源 · 金庸群侠传 3D 重制版开源社区',
   communitySlogan: '自由社区，一切均免费',
@@ -39,7 +39,7 @@ export interface AppReleaseInfo {
   gitCommit?: string;
   builtAt?: string;
   mode: 'build' | 'serve';
-  /** Formatted release tag, e.g. `v0.1.0 (f7bf480)` or `v0.1.0`. */
+  /** Formatted release tag, e.g. `v2.0.0 (f7bf480)` or `v2.0.0`. */
   displayVersion: string;
 }
 

@@ -117,6 +117,10 @@ const messages: TranslationCatalog = {
   "发布本地工程": "로컬 프로젝트 게시",
   "选择要发布的本地工程": "게시할 로컬 프로젝트 선택",
   "管理作品": "항목 관리",
+  "好评 {pct}%": "추천 {pct}%",
+  "已取消 Steam 收藏": "Steam 즐겨찾기에서 제거했습니다",
+  "保持不变": "변경 안 함",
+  "更多": "더 보기",
 };
 
 export default messages;

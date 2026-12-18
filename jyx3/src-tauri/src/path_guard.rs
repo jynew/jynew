@@ -24,6 +24,8 @@ use std::time::{Duration, Instant};
 const AUTHORIZED_ROOTS_FILE: &str = "authorized-roots.json";
 const MAX_PROMPTS_PER_WINDOW: usize = 3;
 const PROMPT_WINDOW: Duration = Duration::from_secs(60);
+/// How long a dynamic read-only root discovery (Steam library scan) is reused.
+const READ_ONLY_RESOLVER_TTL: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
@@ -210,7 +212,11 @@ impl Lang {
 
 #[derive(Default, Serialize, Deserialize)]
 struct PersistedRoots {
+    /// Folders approved for reading.
     roots: Vec<String>,
+    /// Folders approved for reading and writing (always a subset of `roots`).
+    #[serde(default, rename = "writeRoots")]
+    write_roots: Vec<String>,
 }
 
 pub type ReadOnlyRootsResolver = Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>;
@@ -221,12 +227,16 @@ pub struct PathGuard {
     install_dir: Option<PathBuf>,
     read_only_roots: Vec<PathBuf>,
     read_only_resolver: Option<ReadOnlyRootsResolver>,
+    resolver_cache: Mutex<Option<(Instant, Vec<PathBuf>)>>,
     state: Mutex<GuardState>,
 }
 
 #[derive(Default)]
 struct GuardState {
+    /// Approved for reading.
     roots: Vec<PathBuf>,
+    /// Approved for reading and writing. An approval shown as "read" never grants writes.
+    write_roots: Vec<PathBuf>,
     denied_this_session: HashSet<PathBuf>,
     recent_prompts: Vec<Instant>,
 }
@@ -270,11 +280,13 @@ impl PathGuard {
             install_dir,
             read_only_roots,
             read_only_resolver,
+            resolver_cache: Mutex::new(None),
             state: Mutex::new(GuardState::default()),
         };
-        let loaded = guard.load_persisted();
+        let (loaded, loaded_write) = guard.load_persisted();
         if let Ok(mut st) = guard.state.lock() {
             st.roots = loaded;
+            st.write_roots = loaded_write;
         }
         guard
     }
@@ -283,40 +295,74 @@ impl PathGuard {
         if self.read_only_roots.iter().any(|r| is_within(target, r)) {
             return true;
         }
-        if let Some(resolver) = &self.read_only_resolver {
-            for root in (resolver)() {
-                if root.is_dir() && is_within(target, &canonical_or_self(&root)) {
-                    return true;
+        self.dynamic_read_only_roots()
+            .iter()
+            .any(|root| is_within(target, root))
+    }
+
+    /// Canonical dynamic read-only roots. The resolver scans the registry and Steam library
+    /// files, so its result is reused briefly: asset requests arrive hundreds at a time.
+    fn dynamic_read_only_roots(&self) -> Vec<PathBuf> {
+        let Some(resolver) = &self.read_only_resolver else {
+            return Vec::new();
+        };
+        if let Ok(cache) = self.resolver_cache.lock() {
+            if let Some((at, roots)) = cache.as_ref() {
+                // An empty result is never reused: the first Workshop download creates the
+                // content folder, and it must be readable at once.
+                if !roots.is_empty() && at.elapsed() < READ_ONLY_RESOLVER_TTL {
+                    return roots.clone();
                 }
             }
         }
-        false
+        let roots: Vec<PathBuf> = (resolver)()
+            .into_iter()
+            .filter(|root| root.is_dir())
+            .map(|root| canonical_or_self(&root))
+            .collect();
+        if let Ok(mut cache) = self.resolver_cache.lock() {
+            *cache = Some((Instant::now(), roots.clone()));
+        }
+        roots
     }
 
     fn store_file(&self) -> PathBuf {
         self.app_data_dir.join(AUTHORIZED_ROOTS_FILE)
     }
 
-    fn load_persisted(&self) -> Vec<PathBuf> {
+    /// Returns `(read roots, write roots)`. Files written before write approvals were
+    /// tracked list every folder as read-only, so a write there asks once more.
+    fn load_persisted(&self) -> (Vec<PathBuf>, Vec<PathBuf>) {
         let raw = match fs::read_to_string(self.store_file()) {
             Ok(r) => r,
-            Err(_) => return Vec::new(),
+            Err(_) => return (Vec::new(), Vec::new()),
         };
         let parsed: PersistedRoots = serde_json::from_str(&raw).unwrap_or_default();
-        parsed
-            .roots
-            .into_iter()
-            .map(PathBuf::from)
-            .filter(|p| p.is_dir())
-            .map(|p| canonical_or_self(&p))
-            // Re-check on load: a hand-edited or stale file must not widen access.
-            .filter(|p| self.forbidden_reason(p).is_none())
-            .collect()
+        let clean = |list: Vec<String>| -> Vec<PathBuf> {
+            list.into_iter()
+                .map(PathBuf::from)
+                .filter(|p| p.is_dir())
+                .map(|p| canonical_or_self(&p))
+                // Re-check on load: a hand-edited or stale file must not widen access.
+                .filter(|p| self.forbidden_reason(p).is_none())
+                .collect()
+        };
+        let write_roots = clean(parsed.write_roots);
+        let mut roots = clean(parsed.roots);
+        for w in &write_roots {
+            if !roots.contains(w) {
+                roots.push(w.clone());
+            }
+        }
+        (roots, write_roots)
     }
 
-    fn persist(&self, roots: &[PathBuf]) {
+    fn persist(&self, roots: &[PathBuf], write_roots: &[PathBuf]) {
+        let to_strings =
+            |list: &[PathBuf]| list.iter().map(|p| p.to_string_lossy().to_string()).collect();
         let data = PersistedRoots {
-            roots: roots.iter().map(|p| p.to_string_lossy().to_string()).collect(),
+            roots: to_strings(roots),
+            write_roots: to_strings(write_roots),
         };
         if let Ok(json) = serde_json::to_string_pretty(&data) {
             let _ = fs::write(self.store_file(), json);
@@ -326,7 +372,7 @@ impl PathGuard {
     /// Returns the canonical form of `raw` once it is inside an authorized root, asking the
     /// user through a native dialog when it is not yet covered.
     pub fn check(&self, raw: &str, access: Access, purpose: Purpose) -> Result<PathBuf, String> {
-        let target = resolve_target(raw)?;
+        let target = self.resolve(raw)?;
 
         if is_within(&target, &self.projects_dir) {
             return Ok(target);
@@ -340,7 +386,8 @@ impl PathGuard {
 
         {
             let st = self.state.lock().map_err(|_| "PATH_GUARD_POISONED".to_string())?;
-            if st.roots.iter().any(|r| is_within(&target, r)) {
+            let granted = if access == Access::Write { &st.write_roots } else { &st.roots };
+            if granted.iter().any(|r| is_within(&target, r)) {
                 return Ok(target);
             }
         }
@@ -380,18 +427,26 @@ impl PathGuard {
             st.denied_this_session.insert(candidate.clone());
             return Err(format!("PATH_NOT_AUTHORIZED: {}", candidate.display()));
         }
+        let mut changed = false;
         if !st.roots.iter().any(|r| r == &candidate) {
-            st.roots.push(candidate);
-            let snapshot = st.roots.clone();
+            st.roots.push(candidate.clone());
+            changed = true;
+        }
+        if access == Access::Write && !st.write_roots.iter().any(|r| r == &candidate) {
+            st.write_roots.push(candidate);
+            changed = true;
+        }
+        if changed {
+            let (roots, write_roots) = (st.roots.clone(), st.write_roots.clone());
             drop(st);
-            self.persist(&snapshot);
+            self.persist(&roots, &write_roots);
         }
         Ok(target)
     }
 
     /// Non-prompting read-only check for URI scheme protocol handlers.
     pub fn check_authorized_read(&self, raw: &str) -> Result<PathBuf, String> {
-        let target = resolve_target(raw)?;
+        let target = self.resolve(raw)?;
         if is_within(&target, &self.projects_dir) {
             return Ok(target);
         }
@@ -406,6 +461,28 @@ impl PathGuard {
             return Ok(target);
         }
         Err(format!("PATH_NOT_AUTHORIZED: {}", target.display()))
+    }
+
+    /// `resolve_target` for webview-supplied paths. Network and device paths are refused
+    /// before the filesystem is touched: merely resolving `\\host\share` makes Windows
+    /// authenticate to that host. A network path is accepted only in the canonical form of
+    /// a folder the user already approved (for example through a mapped drive letter).
+    fn resolve(&self, raw: &str) -> Result<PathBuf, String> {
+        if is_network_or_device_path(raw.trim()) {
+            let lexical = PathBuf::from(raw.trim());
+            let known = self
+                .state
+                .lock()
+                .map(|st| st.roots.iter().any(|r| is_within(&lexical, r)))
+                .unwrap_or(false);
+            if !known {
+                return Err(format!(
+                    "PATH_FORBIDDEN: {} (network or device path)",
+                    raw.trim()
+                ));
+            }
+        }
+        resolve_target(raw)
     }
 
     /// Asks natively, every time, before a folder is uploaded to the Steam Workshop.
@@ -474,6 +551,26 @@ impl PathGuard {
             .lock()
             .map(|st| st.roots.iter().any(|r| r == p))
             .unwrap_or(false)
+    }
+}
+
+/// UNC (`\\host\share`, `\\?\UNC\...`) and device (`\\.\...`) paths on Windows.
+fn is_network_or_device_path(raw: &str) -> bool {
+    #[cfg(windows)]
+    {
+        use std::path::Prefix;
+        match Path::new(raw).components().next() {
+            Some(Component::Prefix(prefix)) => !matches!(
+                prefix.kind(),
+                Prefix::Disk(_) | Prefix::VerbatimDisk(_)
+            ),
+            _ => false,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = raw;
+        false
     }
 }
 
@@ -740,11 +837,55 @@ mod tests {
         let bad = data.clone();
         let file = PersistedRoots {
             roots: vec![ok_root.to_string_lossy().to_string(), bad.to_string_lossy().to_string()],
+            ..Default::default()
         };
         fs::write(data.join(AUTHORIZED_ROOTS_FILE), serde_json::to_string(&file).unwrap()).unwrap();
         let guard = PathGuard::new(data, vec![]);
         assert!(guard.is_authorized_root(&ok_root));
         assert!(!guard.is_authorized_root(&canonical_or_self(&bad)));
+    }
+
+    #[test]
+    fn read_approval_does_not_grant_write() {
+        let data = tmp("rw_data");
+        let read_root = tmp("rw_read");
+        let write_root = tmp("rw_write");
+        let file = PersistedRoots {
+            roots: vec![read_root.to_string_lossy().to_string()],
+            write_roots: vec![write_root.to_string_lossy().to_string()],
+        };
+        fs::write(data.join(AUTHORIZED_ROOTS_FILE), serde_json::to_string(&file).unwrap()).unwrap();
+        let guard = PathGuard::new(data, vec![]);
+
+        let granted = |st: &GuardState, write: bool, p: &Path| {
+            let list = if write { &st.write_roots } else { &st.roots };
+            list.iter().any(|r| is_within(p, r))
+        };
+        let st = guard.state.lock().unwrap();
+        assert!(granted(&st, false, &read_root.join("a.png")));
+        assert!(!granted(&st, true, &read_root.join("a.png")));
+        assert!(granted(&st, false, &write_root.join("mod")));
+        assert!(granted(&st, true, &write_root.join("mod")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn network_and_device_paths_are_refused_before_touching_the_filesystem() {
+        let data = tmp("unc_data");
+        let guard = PathGuard::new(data, vec![]);
+        for raw in [
+            r"\\192.0.2.1\share\mod",
+            r"\\?\UNC\192.0.2.1\share\mod",
+            r"\\.\pipe\x",
+            "//192.0.2.1/share/mod",
+        ] {
+            let err = guard.check_authorized_read(raw).unwrap_err();
+            assert!(err.starts_with("PATH_FORBIDDEN"), "{raw}: {err}");
+            let err = guard.check(raw, Access::Read, Purpose::ReadProject).unwrap_err();
+            assert!(err.starts_with("PATH_FORBIDDEN"), "{raw}: {err}");
+        }
+        assert!(!is_network_or_device_path(r"C:\mods\x"));
+        assert!(!is_network_or_device_path(r"\\?\C:\mods\x"));
     }
 
     #[test]
@@ -777,6 +918,7 @@ mod tests {
         let persisted = tmp("auth_read_persisted");
         let file = PersistedRoots {
             roots: vec![persisted.to_string_lossy().to_string()],
+            ..Default::default()
         };
         fs::write(data.join(AUTHORIZED_ROOTS_FILE), serde_json::to_string(&file).unwrap()).unwrap();
 

@@ -12,12 +12,18 @@ export const JYX3_STEAM_WORKSHOP_URL = `https://steamcommunity.com/app/${JYX3_ST
 export const STEAM_WORKSHOP_SOURCE_ID = 'jyx3-steam-workshop';
 
 /**
- * ASCII tag every JYX3 Workshop publish carries (added by the publisher, see `steam_workshop.rs`).
- * Steam's `SetItemTags` strips non-ASCII tags, so the wire tag must be pure ASCII (`jyx3`),
- * while older/manual checks may also recognise `群侠传2.0`.
+ * Tag every 2.0 Workshop publish carries (added by the publisher, see `steam_workshop.rs`).
+ * Steam's `SetItemTags` strips non-ASCII tags, so the wire tag must be pure ASCII (`V2.0`).
+ * Items published before the tag was renamed carry `jyx3` or `群侠传2.0`: they are still
+ * recognised as 2.0 items, but those tags are never written or shown.
  */
-export const JYX3_WORKSHOP_COMPAT_TAG = 'jyx3';
-const LEGACY_JYX3_WORKSHOP_COMPAT_TAGS = new Set([JYX3_WORKSHOP_COMPAT_TAG, '群侠传2.0']);
+export const JYX3_WORKSHOP_COMPAT_TAG = 'V2.0';
+/** Lower-case forms of every tag that marks a 2.0 item (compared case-insensitively). */
+const LEGACY_JYX3_WORKSHOP_COMPAT_TAGS = new Set([
+  JYX3_WORKSHOP_COMPAT_TAG.toLowerCase(),
+  'jyx3',
+  '群侠传2.0',
+]);
 
 /** Sorts of the public browse list. Friends / followed feeds need a signed-in Steam client. */
 export type SteamWorkshopSort =

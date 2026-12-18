@@ -1957,7 +1957,8 @@ export function encodeProjectPathToken(rawPath: string): string {
 }
 
 export function getTauriModAssetOrigin(): string {
-  if (typeof navigator !== 'undefined' && /windows/i.test(navigator.userAgent)) {
+  // Tauri serves custom protocols as http://<scheme>.localhost on Windows and Android.
+  if (typeof navigator !== 'undefined' && /windows|android/i.test(navigator.userAgent)) {
     return 'http://jyx3mod.localhost';
   }
   return 'jyx3mod://localhost';

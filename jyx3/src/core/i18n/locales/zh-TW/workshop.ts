@@ -117,6 +117,10 @@ const messages: TranslationCatalog = {
   "发布本地工程": "發佈本機專案",
   "选择要发布的本地工程": "選擇要發佈的本機專案",
   "管理作品": "管理作品",
+  "好评 {pct}%": "好評 {pct}%",
+  "已取消 Steam 收藏": "已取消 Steam 收藏",
+  "保持不变": "保持不變",
+  "更多": "更多",
 };
 
 export default messages;

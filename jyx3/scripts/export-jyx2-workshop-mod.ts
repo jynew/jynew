@@ -117,6 +117,19 @@ function main(): void {
     throw new Error(`导出的 JYX2 工坊 MOD 校验失败:\n${msg}`);
   }
 
+  // The output folder is wiped first. Refuse anything that is not an earlier export, so a
+  // mistyped --out (".", the repo, a folder with other files) is never deleted.
+  if (fs.existsSync(outDir)) {
+    const isEarlierExport = fs.existsSync(path.join(outDir, 'mod.manifest.json'));
+    const isEmpty = fs.statSync(outDir).isDirectory() && fs.readdirSync(outDir).length === 0;
+    const rel = path.relative(outDir, process.cwd());
+    const containsCwd = rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+    if (containsCwd || (!isEarlierExport && !isEmpty)) {
+      throw new Error(
+        `输出目录已存在且不是之前导出的工坊 MOD，为避免误删已中止: ${outDir}`
+      );
+    }
+  }
   fs.rmSync(outDir, { recursive: true, force: true });
   const projectFiles = serializeModToProjectFiles(workshopMod);
   const written = writeProjectToDisk(outDir, projectFiles, true);

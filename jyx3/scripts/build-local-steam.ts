@@ -63,6 +63,64 @@ function resolveSteamRedistributable(repoRoot: string): { src: string; destName:
   return fs.existsSync(src) ? { src, destName: 'libsteam_api.so' } : null;
 }
 
+/** Executable name of the 1.x (Unity) Steam build (`jyx2/Assets/Editor/JynewBuildTools.cs`). */
+const STEAM_EXE_BASENAME = 'wuxia_launch';
+const WEBVIEW2_BOOTSTRAPPER = 'MicrosoftEdgeWebview2Setup.exe';
+
+/** Steam runs this once after install: installs the WebView2 runtime when it is missing. */
+function buildInstallScriptVdf(appId: number): string {
+  return `"InstallScript"
+{
+	"Run Process"
+	{
+		"WebView2"
+		{
+			"HasRunKey"		"HKEY_LOCAL_MACHINE\\\\Software\\\\Valve\\\\Steam\\\\Apps\\\\${appId}\\\\WebView2"
+			"process 1"		"%INSTALLDIR%\\\\_CommonRedist\\\\WebView2\\\\${WEBVIEW2_BOOTSTRAPPER}"
+			"command 1"		"/silent /install"
+			"NoCleanUp"		"1"
+		}
+	}
+}
+`;
+}
+
+/** App build script for `steamcmd +run_app_build`. `setlive` stays empty on purpose. */
+function buildAppBuildVdf(appId: number, depotId: number, contentRoot: string, version: string): string {
+  return `"AppBuild"
+{
+	"AppID"		"${appId}"
+	"Desc"		"v${version}"
+	"ContentRoot"		"${contentRoot.replace(/\\/g, '\\\\')}"
+	"BuildOutput"		"output"
+	"SetLive"		""
+	"Depots"
+	{
+		"${depotId}"		"depot_build_${depotId}.vdf"
+	}
+}
+`;
+}
+
+function buildDepotBuildVdf(depotId: number, hasAppIdFile: boolean, hasInstallScript: boolean): string {
+  const lines = [
+    '"DepotBuild"',
+    '{',
+    `\t"DepotID"\t\t"${depotId}"`,
+    '\t"FileMapping"',
+    '\t{',
+    '\t\t"LocalPath"\t\t"*"',
+    '\t\t"DepotPath"\t\t"."',
+    '\t\t"Recursive"\t\t"1"',
+    '\t}',
+    '\t"FileExclusion"\t\t"*.pdb"',
+  ];
+  if (hasAppIdFile) lines.push('\t"FileExclusion"\t\t"steam_appid.txt"');
+  if (hasInstallScript) lines.push('\t"InstallScript"\t\t"installscript.vdf"');
+  lines.push('}', '');
+  return lines.join('\n');
+}
+
 function measureDir(rootDir: string): { files: number; totalBytes: number } {
   let files = 0;
   let totalBytes = 0;
@@ -104,6 +162,9 @@ async function main(): Promise<void> {
     process.env.JYX3_KEEP_ALL_ASSETS === '1' ||
     process.env.JYX3_KEEP_ALL_ASSETS === 'true';
   const makeZip = args.includes('--zip');
+  // steam_appid.txt lets a copy outside the Steam library connect to Steam. It is for
+  // local testing only: Valve asks that it is not shipped in a depot.
+  const withAppIdFile = args.includes('--with-appid-file');
 
   const modsFlag = parseFlag(args, '--mods') ?? process.env.JYX3_MODS ?? 'sample,roguelike,jyx2';
   const selectedMods: BuiltinModKey[] = parseSelectedModKeys(modsFlag, [
@@ -116,6 +177,10 @@ async function main(): Promise<void> {
   if (!Number.isInteger(appId) || appId <= 0) {
     throw new Error(`无效的 Steam AppID: ${appIdRaw}`);
   }
+
+  const pkgVersion = (
+    JSON.parse(fs.readFileSync(path.join(jyx3Root, 'package.json'), 'utf8')) as { version: string }
+  ).version;
 
   const outRel = parseFlag(args, '--out') ?? path.join('release', 'JYX3-Local-Steam');
   const outDir = path.resolve(jyx3Root, outRel);
@@ -212,7 +277,9 @@ async function main(): Promise<void> {
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
 
-  const finalExeName = process.platform === 'win32' ? '群侠传，启动！ 2.0.exe' : '群侠传，启动！ 2.0';
+  // Same file name as the 1.x (Unity) build: the Steam release replaces it in place, so the
+  // launch option configured in Steamworks keeps working.
+  const finalExeName = process.platform === 'win32' ? `${STEAM_EXE_BASENAME}.exe` : STEAM_EXE_BASENAME;
   fs.copyFileSync(builtExe, path.join(outDir, finalExeName));
 
   // Copy Steamworks redistributable DLL/SO (read-only extraction from ../jyx2)
@@ -224,9 +291,27 @@ async function main(): Promise<void> {
     console.warn('  ! 未找到 steam_api64.dll，将以离线目录 + 在线浏览模式运行');
   }
 
-  // Write steam_appid.txt so standalone double-click connects to AppID 2098790
-  fs.writeFileSync(path.join(outDir, 'steam_appid.txt'), `${appId}\n`, 'utf8');
-  console.log(`  ✓ 已写入 steam_appid.txt (${appId})`);
+  // The game sets its AppID itself, so steam_appid.txt is only written on request.
+  if (withAppIdFile) {
+    fs.writeFileSync(path.join(outDir, 'steam_appid.txt'), `${appId}\n`, 'utf8');
+    console.log(`  ✓ 已写入 steam_appid.txt (${appId})，仅供本地测试，请勿上传到 Steam`);
+  }
+
+  // WebView2 runtime bootstrapper, run once by Steam after install (see installscript.vdf).
+  const webview2Src = path.join(jyx3Root, 'steam', 'redist', WEBVIEW2_BOOTSTRAPPER);
+  if (process.platform === 'win32') {
+    if (fs.existsSync(webview2Src)) {
+      const redistDir = path.join(outDir, '_CommonRedist', 'WebView2');
+      fs.mkdirSync(redistDir, { recursive: true });
+      fs.copyFileSync(webview2Src, path.join(redistDir, WEBVIEW2_BOOTSTRAPPER));
+      fs.writeFileSync(path.join(outDir, 'installscript.vdf'), buildInstallScriptVdf(appId), 'utf8');
+      console.log('  ✓ 已附带 WebView2 运行库安装器与 installscript.vdf');
+    } else {
+      console.warn(
+        `  ! 未找到 ${webview2Src}，本包不含 WebView2 安装器（没有 WebView2 的 Windows 10 将无法启动）`
+      );
+    }
+  }
 
   // Copy complete offline frontend & all built-in MODs into www/
   const targetWwwDir = path.join(outDir, 'www');
@@ -239,7 +324,7 @@ async function main(): Promise<void> {
 
 1. 直接启动（完全本地，无需安装、无需联网即可游玩全部内置模组）
    - 双击本目录中的 ${finalExeName} 即可启动。
-   - 请保持 ${finalExeName}、${steamLib?.destName ?? 'steam_api64.dll'}、steam_appid.txt 与 www/ 文件夹在同一目录下。
+   - 请保持 ${finalExeName}、${steamLib?.destName ?? 'steam_api64.dll'} 与 www/ 文件夹在同一目录下。
    - 本包已随包完整内置：
      ${selectedMods.map((k) => `· ${BUILTIN_MOD_DESCRIPTORS[k].name} (${BUILTIN_MOD_DESCRIPTORS[k].subtitle})`).join('\n     ')}
 
@@ -265,6 +350,28 @@ async function main(): Promise<void> {
     path.join(outDir, 'MOD开发者手册.md')
   );
   console.log('  ✓ 已附带 MOD开发者手册.md');
+
+  // steamcmd build scripts, written next to the package (never inside it).
+  const depotIdRaw = parseFlag(args, '--depot-id') ?? String(appId + 1);
+  const depotId = Number.parseInt(depotIdRaw, 10);
+  if (!Number.isInteger(depotId) || depotId <= 0) {
+    throw new Error(`无效的 Steam DepotID: ${depotIdRaw}`);
+  }
+  const steamBuildDir = `${outDir}-steamcmd`;
+  fs.rmSync(steamBuildDir, { recursive: true, force: true });
+  fs.mkdirSync(path.join(steamBuildDir, 'output'), { recursive: true });
+  const hasInstallScript = fs.existsSync(path.join(outDir, 'installscript.vdf'));
+  fs.writeFileSync(
+    path.join(steamBuildDir, `app_build_${appId}.vdf`),
+    buildAppBuildVdf(appId, depotId, outDir, pkgVersion),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(steamBuildDir, `depot_build_${depotId}.vdf`),
+    buildDepotBuildVdf(depotId, withAppIdFile, hasInstallScript),
+    'utf8'
+  );
+  console.log(`  ✓ 已生成 steamcmd 上传脚本 -> ${steamBuildDir}（DepotID ${depotId}，不会自动设为线上版本）`);
 
   const stats = measureDir(outDir);
   console.log(

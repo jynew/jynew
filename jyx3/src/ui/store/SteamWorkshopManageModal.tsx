@@ -78,14 +78,19 @@ export const SteamWorkshopManageModal: React.FC<SteamWorkshopManageModalProps> =
   const [tab, setTab] = useState<ManageTab>('info');
   const [title, setTitle] = useState(entry.name || '');
   const [description, setDescription] = useState(entry.description || '');
-  const [visibility, setVisibility] = useState<SteamPublishVisibility>(
-    ws.visibility ?? 'public'
+  // '' = visibility unknown (lists loaded without the SDK do not report it): keep it as it is.
+  const [visibility, setVisibility] = useState<SteamPublishVisibility | ''>(
+    ws.visibility ?? ''
   );
   const [tagsText, setTagsText] = useState(() => {
     const statusTags = getWorkshopStatusTags();
     const userTags = entry.tags.filter((tag) => !statusTags.has(tag));
     return Array.from(new Set([JYX3_WORKSHOP_COMPAT_TAG, ...userTags])).join(', ');
   });
+  // The form starts from display values (MOD name, description without BBCode), not from
+  // the raw Steam fields. Only fields the author edited are sent, so saving one change
+  // never overwrites the rest of the Workshop page.
+  const initialFormRef = useRef({ title, description, tagsText });
   const [previewPath, setPreviewPath] = useState('');
   const [changeNote, setChangeNote] = useState('');
 
@@ -131,9 +136,12 @@ export const SteamWorkshopManageModal: React.FC<SteamWorkshopManageModalProps> =
     return list;
   }, [sources]);
 
+  const candidatesKey = rawDiskEntries
+    .map((m) => `${m.id}\u0000${m.projectPath}\u0000${m.name}\u0000${m.version}`)
+    .join('\u0001');
+
   useEffect(() => {
     let alive = true;
-    setLoadingCandidates(true);
     void Promise.all(
       rawDiskEntries.map(async (m) => {
         const meta = m.projectPath ? await readProjectSteamPublishMeta(m.projectPath) : null;
@@ -157,7 +165,12 @@ export const SteamWorkshopManageModal: React.FC<SteamWorkshopManageModalProps> =
         setCandidates(resolved);
         const linked = resolved.find((c) => c.linkedFileId === ws.publishedFileId);
         const sameId = resolved.find((c) => c.id === entry.id);
-        setSelectedProjectPath((linked ?? sameId ?? resolved[0])?.projectPath ?? '');
+        // Background syncs re-run this effect: keep the project the author picked.
+        setSelectedProjectPath((cur) =>
+          cur && resolved.some((c) => c.projectPath === cur)
+            ? cur
+            : (linked ?? sameId ?? resolved[0])?.projectPath ?? ''
+        );
       })
       .finally(() => {
         if (alive) setLoadingCandidates(false);
@@ -165,7 +178,10 @@ export const SteamWorkshopManageModal: React.FC<SteamWorkshopManageModalProps> =
     return () => {
       alive = false;
     };
-  }, [rawDiskEntries, ws.publishedFileId, entry.id]);
+    // rawDiskEntries is rebuilt by every source sync; candidatesKey changes only when the
+    // set of projects does.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [candidatesKey, ws.publishedFileId, entry.id]);
 
   const linkedProject = candidates.find((c) => c.linkedFileId === ws.publishedFileId);
   const visBadge = getWorkshopVisibilityBadge(ws.visibility);
@@ -186,14 +202,15 @@ export const SteamWorkshopManageModal: React.FC<SteamWorkshopManageModalProps> =
       linkedProject?.projectPath ||
       (entry.projectFormat !== 'single-file' ? entry.projectPath : undefined);
 
+    const initialForm = initialFormRef.current;
     setSubmitting(true);
     try {
       const initial = await startUpdateSteamWorkshopItem({
         publishedFileId: ws.publishedFileId,
-        title: title.trim(),
-        description: description.trim(),
-        visibility,
-        tags,
+        title: title !== initialForm.title ? title.trim() : undefined,
+        description: description !== initialForm.description ? description.trim() : undefined,
+        visibility: visibility && visibility !== ws.visibility ? visibility : undefined,
+        tags: tagsText !== initialForm.tagsText ? tags : undefined,
         previewImagePath: previewPath.trim() || undefined,
         projectPath: previewPath.trim() ? previewBaseProjectPath : undefined,
         changeNote: changeNote.trim() || undefined,
@@ -236,7 +253,7 @@ export const SteamWorkshopManageModal: React.FC<SteamWorkshopManageModalProps> =
     setLoadingProjectPkg(true);
     try {
       const loaded = await readModPackageFromLocalEntry(picked.entry);
-      onOpenContentPublish(picked.projectPath, loaded.mod, ws.publishedFileId, visibility);
+      onOpenContentPublish(picked.projectPath, loaded.mod, ws.publishedFileId, visibility || undefined);
     } catch (err) {
       setErrorMsg(t('读取本地工程失败: {message}', { message: (err as Error).message }));
     } finally {
@@ -406,9 +423,10 @@ export const SteamWorkshopManageModal: React.FC<SteamWorkshopManageModalProps> =
                   <select
                     value={visibility}
                     disabled={submitting}
-                    onChange={(e) => setVisibility(e.target.value as SteamPublishVisibility)}
+                    onChange={(e) => setVisibility(e.target.value as SteamPublishVisibility | '')}
                     className="w-full rounded-xl border border-stone-700 bg-stone-950 px-3 py-2 text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
                   >
+                    {!ws.visibility && <option value="">{t('保持不变')}</option>}
                     {STEAM_PUBLISH_VISIBILITY_OPTIONS.map((opt) => (
                       <option key={opt.id} value={opt.id}>
                         {t(opt.label)}

@@ -22,7 +22,13 @@ const LS_CUSTOM_STEAM_WORKSHOP_DIR_KEY = 'jyx3_custom_steam_workshop_dir_v1';
 
 async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import('@tauri-apps/api/core');
-  return invoke<T>(cmd, args);
+  try {
+    return await invoke<T>(cmd, args);
+  } catch (err) {
+    // A Rust `Err(String)` rejects with a bare string. Callers read `.message` and compare
+    // it with codes such as `UPDATE_NOT_CONFIRMED`, so always throw an Error.
+    throw err instanceof Error ? err : new Error(typeof err === 'string' ? err : String(err));
+  }
 }
 
 export function isSteamWorkshopRuntimeAvailable(): boolean {
