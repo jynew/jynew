@@ -4,8 +4,8 @@
 
 # 『群侠伝、起動！』
 
-**オープンソースの武侠RPGコンテンツプラットフォーム・エディタ「XiaStart STUDIO」内蔵**  
-*Open-Source Wuxia RPG Content Platform with the XiaStart STUDIO Editor*
+**武侠RPGコンテンツプラットフォーム・エディタ「XiaStart STUDIO」内蔵**  
+*Wuxia RPG Content Platform with the XiaStart STUDIO Editor*
 
 <br/>
 
@@ -27,7 +27,7 @@
 
 ---
 
-**『群侠伝、起動！』（`jynew`）** は、名作DOSゲーム『金庸群侠伝』への敬意を込めてコミュニティ主導で開発されている、無料・オープンソースの **エディタ内蔵の武侠RPGコンテンツプラットフォーム** です。
+**『群侠伝、起動！』（`jynew`）** は、名作DOSゲーム『金庸群侠伝』への敬意を込めてコミュニティ主導で開発されている、無料の **エディタ内蔵の武侠RPGコンテンツプラットフォーム** です。
 
 **Three.js + React 19 + TypeScript 5 + Tauri v2 (Rust)** により全面刷新され、Unity完結版（`jyx2`）の全3Dシーン・キャラクター・武功・ストーリーをブラウザや軽量ネイティブアプリ上で 1:1 再現。WYSIWYG公式制作スイート **「XiaStart STUDIO」** を内蔵し、**簡体字中国語・繁体字中国語・English・日本語・韓国語** の全画面多言語対応（OS言語による自動初期化切替）を備えています。
 

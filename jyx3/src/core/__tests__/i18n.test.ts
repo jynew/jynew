@@ -545,7 +545,7 @@ describe('glossary consistency (docs/I18N_GLOSSARY.md)', () => {
     expect(violations).toEqual([]);
   });
 
-  it('never describes the project itself as MIT-licensed (see root LICENSE)', () => {
+  it('never describes the project itself as MIT-licensed or open-source (see root LICENSE)', () => {
     const repoRoot = path.resolve(process.cwd(), '..');
     const files = [
       ...['README.md', 'README.zh-CN.md', 'README.zh-TW.md', 'README.ja.md', 'README.ko.md', 'AGENTS.md'].map((f) =>
@@ -553,13 +553,15 @@ describe('glossary consistency (docs/I18N_GLOSSARY.md)', () => {
       ),
       path.join(repoRoot, 'jyx3', 'src-tauri', 'Cargo.toml'),
     ];
+    const projectOpenSource =
+      /open-source wuxia|open-source, community|开源武侠|開源武俠|オープンソースの武侠|오픈소스 무협|jynew开源|jynew開源|开源、纯粹|開源、純粹|無料・オープンソース|무료 오픈소스|open-source project homepages/i;
     const projectMit =
       /license-MIT|MIT (License|协议|授權|開源|开源|라이선스)|(覆盖|覆蓋|overrides|supersedes|overriding) MIT|MIT に優先|MIT보다|license = "MIT"/;
     const violations = files.flatMap((file) =>
       fs
         .readFileSync(file, 'utf8')
         .split('\n')
-        .flatMap((line, idx) => (projectMit.test(line) ? [`${path.relative(repoRoot, file)}:${idx + 1}`] : []))
+        .flatMap((line, idx) => (projectMit.test(line) || projectOpenSource.test(line) ? [`${path.relative(repoRoot, file)}:${idx + 1}`] : []))
     );
     expect(violations).toEqual([]);
   });

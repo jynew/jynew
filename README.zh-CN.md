@@ -4,8 +4,8 @@
 
 # 《群侠传，启动！》
 
-**开源武侠 RPG 内容平台 · 内置「侠启STUDIO」编辑器**  
-*Open-Source Wuxia RPG Content Platform with the XiaStart STUDIO Editor*
+**武侠 RPG 内容平台 · 内置「侠启STUDIO」编辑器**  
+*Wuxia RPG Content Platform with the XiaStart STUDIO Editor*
 
 <br/>
 
@@ -27,7 +27,7 @@
 
 ---
 
-**《群侠传，启动！》（`jynew`）** 是一款开源、纯粹用爱发电的 **武侠 RPG 内容平台（带编辑器）**，致敬经典 DOS 游戏《金庸群侠传》。
+**《群侠传，启动！》（`jynew`）** 是一款免费、纯粹用爱发电的 **武侠 RPG 内容平台（带编辑器）**，致敬经典 DOS 游戏《金庸群侠传》。
 
 项目基于 **Three.js + React 19 + TypeScript 5 + Tauri v2 (Rust)** 全面重构，在浏览器与跨端轻应用中 1:1 复刻了初代 Unity 完结版（`jyx2`）的全部 3D 实景、角色武学与剧情，内置官方所见即所得创作套件 **「侠启STUDIO」**，并全量支持**简体中文、繁體中文、English、日本語、한국어**多语言（支持根据操作系统语言自动初始化切换），面向全球玩家、MOD 作者与 AI 协作开发打造现代武侠生态。
 
@@ -316,7 +316,7 @@ jynew/
 
 ## 第三方开源组件与致谢
 
-《群侠传，启动！》（`jynew开源`）基于以下优秀开源项目构建，衷心感谢各位原作者与社区贡献者。全部署名由 [`openSourceCredits.ts`](./jyx3/src/core/meta/openSourceCredits.ts) 统一维护，并同步展示于编辑器 **「帮助 → 编辑器信息」** 与游戏标题屏 **「版本信息」**。
+《群侠传，启动！》（`jynew`）基于以下优秀开源项目构建，衷心感谢各位原作者与社区贡献者。全部署名由 [`openSourceCredits.ts`](./jyx3/src/core/meta/openSourceCredits.ts) 统一维护，并同步展示于编辑器 **「帮助 → 编辑器信息」** 与游戏标题屏 **「版本信息」**。
 
 ### 核心运行时与编辑器
 

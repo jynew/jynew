@@ -63,7 +63,7 @@ pnpm run generate:catalog -- --mods=jyx2,roguelike --base-url=https://cdn.exampl
 
 ## 第三方开源组件与致谢
 
-本工程由 **`jynew开源`** 维护，构建与运行依赖于以下第三方开源组件（同步展示于编辑器 **「帮助 → 编辑器信息」** 与标题屏 **「版本信息」**，由 [`src/core/meta/openSourceCredits.ts`](src/core/meta/openSourceCredits.ts) 统一管理并受单元测试校验）：
+本工程由 **`jynew`** 维护，构建与运行依赖于以下第三方开源组件（同步展示于编辑器 **「帮助 → 编辑器信息」** 与标题屏 **「版本信息」**，由 [`src/core/meta/openSourceCredits.ts`](src/core/meta/openSourceCredits.ts) 统一管理并受单元测试校验）：
 
 | 分类 | 组件 | 协议 | 用途 |
 | :--- | :--- | :--- | :--- |
