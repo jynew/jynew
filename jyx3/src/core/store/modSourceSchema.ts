@@ -366,8 +366,8 @@ export function getModSourceOriginBadge(sourceKind: ModSourceKind): ModSourceOri
         origin: 'remote',
         tone: 'remote',
         originLabel: tr('远端'),
-        detailLabel: 'Steam',
-        label: tr('远端 · Steam'),
+        detailLabel: tr('创意工坊'),
+        label: tr('远端 · 创意工坊'),
       };
   }
 }

@@ -21,7 +21,8 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { getJyx2UiUrl, resolveImageAssetUrl } from '../../assets/jyx2Assets';
+import { getJyx2UiUrl } from '../../assets/jyx2Assets';
+import { resolveStoreEntryAssetUrl } from '../../platform/localWorkspace';
 import openSourceSealImg from '../../assets/ink/open-source-seal.webp';
 import { APP_META, getAppReleaseInfo } from '../../core/meta/appMeta';
 import { localizeModDisplayFields } from '../../core/store/builtinModsMeta';
@@ -110,7 +111,7 @@ const ModBannerVisual: React.FC<{ item: ResolvedStoreModItem }> = ({ item }) => 
           className="pointer-events-none absolute top-0 right-0 h-full w-1/3 object-contain opacity-90"
         />
         <img
-          src={resolveImageAssetUrl(entry.logoUrl)}
+          src={resolveStoreEntryAssetUrl(entry, entry.logoUrl)}
           alt={entry.name}
           onError={() => setImgFailed(true)}
           className="relative z-10 max-h-[62%] w-4/5 object-contain drop-shadow-[0_6px_18px_rgba(0,0,0,0.95)]"
@@ -124,7 +125,7 @@ const ModBannerVisual: React.FC<{ item: ResolvedStoreModItem }> = ({ item }) => 
     return (
       <div className="relative h-full w-full overflow-hidden bg-stone-950">
         <img
-          src={resolveImageAssetUrl(entry.coverUrl)}
+          src={resolveStoreEntryAssetUrl(entry, entry.coverUrl)}
           alt={entry.name}
           onError={() => setImgFailed(true)}
           className="library-card-cover-img h-full w-full object-cover"

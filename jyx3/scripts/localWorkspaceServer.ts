@@ -981,11 +981,27 @@ export function createLocalWorkspaceMiddleware(projectRoot: string) {
         const base64 = token.replace(/-/g, '+').replace(/_/g, '/');
         const projectPath = Buffer.from(base64, 'base64').toString('utf-8');
         const relPath = decodeURIComponent(relEncoded);
-        const { buffer, contentType } = readProjectAssetFromDisk(projectPath, relPath);
+        let asset: { buffer: Buffer; contentType: string } | null = null;
+        for (const rootDir of [
+          projectPath,
+          path.join(projectRoot, 'dist'),
+          path.join(projectRoot, 'public'),
+        ]) {
+          try {
+            asset = readProjectAssetFromDisk(rootDir, relPath);
+            break;
+          } catch {
+            // Try next fallback root
+          }
+        }
+        if (!asset) {
+          sendJson(res, 404, { ok: false, error: `资源文件不存在: ${relPath}` });
+          return;
+        }
         res.statusCode = 200;
-        res.setHeader('Content-Type', contentType);
+        res.setHeader('Content-Type', asset.contentType);
         res.setHeader('Cache-Control', 'no-cache');
-        res.end(buffer);
+        res.end(asset.buffer);
         return;
       }
 

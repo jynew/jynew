@@ -101,8 +101,16 @@ async function main(): Promise<void> {
     process.env.JYX3_SOURCE_NAME ??
     `官方内置数据源 (${selected.map((k) => BUILTIN_MOD_DESCRIPTORS[k].name).join(' + ')})`;
 
+  const keepAllAssets =
+    args.includes('--keep-all-assets') ||
+    process.env.JYX3_KEEP_ALL_ASSETS === '1' ||
+    process.env.JYX3_KEEP_ALL_ASSETS === 'true';
+
   console.log(`[JYX3 Build] 选定内置 MOD: ${selected.join(', ')}`);
   console.log(`[JYX3 Build] 数据源名称: ${sourceName}`);
+  if (keepAllAssets) {
+    console.log('[JYX3 Build] 保留全量资产: 是 (--keep-all-assets)');
+  }
 
   const pnpmCmd = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
   const result = spawnSync(pnpmCmd, ['exec', 'vite', 'build'], {
@@ -113,6 +121,7 @@ async function main(): Promise<void> {
       ...process.env,
       JYX3_MODS: selected.join(','),
       JYX3_SOURCE_NAME: sourceName,
+      JYX3_KEEP_ALL_ASSETS: keepAllAssets ? '1' : '',
     },
   });
 

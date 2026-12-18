@@ -99,6 +99,10 @@ async function main(): Promise<void> {
   const distDir = path.join(jyx3Root, 'dist');
   const skipWeb = args.includes('--skip-web');
   const noOptimize = args.includes('--no-optimize');
+  const keepAllAssets =
+    args.includes('--keep-all-assets') ||
+    process.env.JYX3_KEEP_ALL_ASSETS === '1' ||
+    process.env.JYX3_KEEP_ALL_ASSETS === 'true';
   const makeZip = args.includes('--zip');
 
   const modsFlag = parseFlag(args, '--mods') ?? process.env.JYX3_MODS ?? 'sample,roguelike,jyx2';
@@ -123,6 +127,9 @@ async function main(): Promise<void> {
   console.log('============================================================');
   console.log(`[JYX3 Local Steam Bundle] 内置 MOD: ${selectedMods.join(', ')}`);
   console.log(`[JYX3 Local Steam Bundle] Steam AppID: ${appId}`);
+  if (keepAllAssets) {
+    console.log('[JYX3 Local Steam Bundle] 保留全量资产: 是');
+  }
   console.log(`[JYX3 Local Steam Bundle] 输出目录: ${outDir}`);
   console.log('============================================================');
 
@@ -133,6 +140,9 @@ async function main(): Promise<void> {
     if (noOptimize) {
       webArgs.push('--no-optimize');
     }
+    if (keepAllAssets) {
+      webArgs.push('--keep-all-assets');
+    }
     console.log('\n[1/4] 正在构建完全离线前端与内置 MOD 资源包 (JYX3_BASE_PATH=/)...');
     if (process.platform === 'win32') {
       runOrThrow('cmd.exe', ['/d', '/s', '/c', 'pnpm', ...webArgs], {
@@ -142,6 +152,7 @@ async function main(): Promise<void> {
           JYX3_BASE_PATH: '/',
           JYX3_MODS: selectedMods.join(','),
           JYX3_SOURCE_NAME: sourceName,
+          JYX3_KEEP_ALL_ASSETS: keepAllAssets ? '1' : '',
         },
       });
     } else {
@@ -152,6 +163,7 @@ async function main(): Promise<void> {
           JYX3_BASE_PATH: '/',
           JYX3_MODS: selectedMods.join(','),
           JYX3_SOURCE_NAME: sourceName,
+          JYX3_KEEP_ALL_ASSETS: keepAllAssets ? '1' : '',
         },
       });
     }

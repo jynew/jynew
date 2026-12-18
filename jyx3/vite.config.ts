@@ -6,6 +6,7 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig, type Plugin } from 'vite';
 import {
+  ALL_BUILTIN_MOD_KEYS,
   DEFAULT_BUILD_MOD_KEYS,
   parseSelectedModKeys,
   type BuiltinModKey,
@@ -71,11 +72,17 @@ function jyx3ModCatalogPlugin(appBasePath: string): Plugin {
         (env.command === 'build' ? '打包内置数据源' : '官方内置数据源');
       const gitCommit = resolveBuildGitCommit(__dirname);
       const builtAt = new Date().toISOString().slice(0, 10);
+      const keepAllAssets =
+        process.env.JYX3_KEEP_ALL_ASSETS === '1' ||
+        process.env.JYX3_KEEP_ALL_ASSETS === 'true';
       return {
         define: {
           __JYX3_BUILD_CONFIG__: JSON.stringify({
             bundledMods: selectedMods,
-            worldTerrains: prepareWorldTerrains(PUBLIC_DIR, selectedMods),
+            worldTerrains: prepareWorldTerrains(
+              PUBLIC_DIR,
+              keepAllAssets ? ALL_BUILTIN_MOD_KEYS : selectedMods
+            ),
             defaultSourceUrl: `${appBasePath}mods/catalog.json`,
             sourceName,
             mode: env.command,
@@ -154,7 +161,10 @@ function jyx3ModCatalogPlugin(appBasePath: string): Plugin {
       if (fs.existsSync(distIndex)) {
         fs.copyFileSync(distIndex, path.join(DIST_DIR, '404.html'));
       }
-      const pruneStats = pruneDistForSelectedMods(DIST_DIR, selectedMods);
+      const keepAllAssets =
+        process.env.JYX3_KEEP_ALL_ASSETS === '1' ||
+        process.env.JYX3_KEEP_ALL_ASSETS === 'true';
+      const pruneStats = pruneDistForSelectedMods(DIST_DIR, selectedMods, { keepAllAssets });
       // Rewritten by build-web.ts after compression; this covers a plain `vite build`.
       writeModAssetManifests(DIST_DIR, pruneStats.keptMods);
       console.log(

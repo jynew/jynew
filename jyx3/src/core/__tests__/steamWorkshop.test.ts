@@ -171,8 +171,22 @@ describe('Steam Workshop core domain, Web isolation & homepage integration', () 
   });
 
   it('flags likely legacy JYX2 uploads before download and reads Steam vote data', () => {
+    expect(inferWorkshopRemoteCompat(['jyx3', 'wuxia'])).toBe('jyx3-tagged');
     expect(inferWorkshopRemoteCompat([' 群侠传2.0 ', '武侠'])).toBe('jyx3-tagged');
+    expect(inferWorkshopRemoteCompat(['jyx2', 'wuxia'], true)).toBe('jyx3-tagged');
     expect(inferWorkshopRemoteCompat(['武侠'])).toBe('untagged');
+
+    const withLocalCover = buildCatalogEntryFromWorkshopItem(
+      makePayload({
+        previewUrl: undefined,
+        jyx3ModCoverPath: 'assets/jyx2/ui/jyx2-banner.png',
+        jyx3ModLogoPath: 'assets/jyx2/ui/jyx2-logo.png',
+        jyx3Metadata: true,
+      })
+    );
+    expect(withLocalCover.coverUrl).toBe('assets/jyx2/ui/jyx2-banner.png');
+    expect(withLocalCover.logoUrl).toBe('assets/jyx2/ui/jyx2-logo.png');
+    expect(withLocalCover.steamWorkshop?.remoteCompat).toBe('jyx3-tagged');
 
     const untagged = buildCatalogEntryFromWorkshopItem(makePayload()).steamWorkshop!;
     expect(isLikelyLegacyWorkshopItem(untagged)).toBe(true);
@@ -342,7 +356,8 @@ describe('Steam Workshop core domain, Web isolation & homepage integration', () 
       origin: 'remote',
       tone: 'remote',
       originLabel: '远端',
-      detailLabel: 'Steam',
+      detailLabel: '创意工坊',
+      label: '远端 · 创意工坊',
     });
   });
 });

@@ -481,7 +481,7 @@ const messages: TranslationCatalog = {
   "远程/JSON": "Remote / JSON",
   "远端": "Remote",
   "远端 · 网络": "Remote · Web",
-  "远端 · Steam": "Remote · Steam",
+  "远端 · 创意工坊": "Remote · Workshop",
   "在 Steam 查看": "View on Steam",
   "在 Steam 订阅": "Subscribe on Steam",
   "在 Steam 中打开创意工坊主页": "Open Steam Workshop Home",

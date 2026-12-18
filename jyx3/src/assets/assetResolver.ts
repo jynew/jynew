@@ -32,7 +32,7 @@ export function notifyRuntimeAssetContextChanged(): void {
 export function isLocalModAssetPath(raw: string | undefined | null): boolean {
   if (!raw) return false;
   const trimmed = raw.trim();
-  if (!trimmed || /^(https?:|blob:|data:|\/)/i.test(trimmed)) return false;
+  if (!trimmed || /^(https?:|blob:|data:|jyx3mod:|\/)/i.test(trimmed)) return false;
   const norm = trimmed.replace(/\\/g, '/').replace(/^\.\//, '');
   return norm.startsWith('assets/');
 }

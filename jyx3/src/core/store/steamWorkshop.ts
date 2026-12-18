@@ -12,11 +12,12 @@ export const JYX3_STEAM_WORKSHOP_URL = `https://steamcommunity.com/app/${JYX3_ST
 export const STEAM_WORKSHOP_SOURCE_ID = 'jyx3-steam-workshop';
 
 /**
- * Tag every JYX3 Workshop publish carries (added by the publisher, see `steam_workshop.rs`).
- * Its absence on a not-yet-downloaded item marks a probable legacy JYX2 (Unity) upload,
- * since both generations share AppID 2098790.
+ * ASCII tag every JYX3 Workshop publish carries (added by the publisher, see `steam_workshop.rs`).
+ * Steam's `SetItemTags` strips non-ASCII tags, so the wire tag must be pure ASCII (`jyx3`),
+ * while older/manual checks may also recognise `群侠传2.0`.
  */
-export const JYX3_WORKSHOP_COMPAT_TAG = '群侠传2.0';
+export const JYX3_WORKSHOP_COMPAT_TAG = 'jyx3';
+const LEGACY_JYX3_WORKSHOP_COMPAT_TAGS = new Set([JYX3_WORKSHOP_COMPAT_TAG, '群侠传2.0']);
 
 /** Sorts of the public browse list. Friends / followed feeds need a signed-in Steam client. */
 export type SteamWorkshopSort =
@@ -181,6 +182,9 @@ export interface SteamWorkshopItemPayload {
   jyx3ModVersion?: string;
   jyx3ModAuthor?: string;
   jyx3ModDescription?: string;
+  jyx3ModCoverPath?: string;
+  jyx3ModLogoPath?: string;
+  jyx3Metadata?: boolean;
   compatibility: SteamWorkshopCompatibility;
   sourceOrigin: 'subscribed' | 'disk' | 'browse';
 }
@@ -307,10 +311,15 @@ export function isWorkshopEntryInLibrary(
   );
 }
 
-/** Pre-download compatibility guess from Workshop tags. */
-export function inferWorkshopRemoteCompat(tags: readonly string[]): 'jyx3-tagged' | 'untagged' {
-  const wanted = JYX3_WORKSHOP_COMPAT_TAG.toLowerCase();
-  return tags.some((tag) => tag.trim().toLowerCase() === wanted) ? 'jyx3-tagged' : 'untagged';
+/** Pre-download compatibility guess from Workshop tags and developer metadata. */
+export function inferWorkshopRemoteCompat(
+  tags: readonly string[],
+  hasJyx3Metadata = false
+): 'jyx3-tagged' | 'untagged' {
+  if (hasJyx3Metadata) return 'jyx3-tagged';
+  return tags.some((tag) => LEGACY_JYX3_WORKSHOP_COMPAT_TAGS.has(tag.trim().toLowerCase()))
+    ? 'jyx3-tagged'
+    : 'untagged';
 }
 
 /** Probably a legacy JYX2 item: known legacy once installed, untagged before that. */
@@ -410,7 +419,7 @@ export function buildCatalogEntryFromWorkshopItem(
     favorited: raw.favorited,
     views: raw.views,
     compatibility: raw.compatibility,
-    remoteCompat: inferWorkshopRemoteCompat(raw.tags),
+    remoteCompat: inferWorkshopRemoteCompat(raw.tags, Boolean(raw.jyx3Metadata)),
     votesUp: raw.votesUp ?? undefined,
     votesDown: raw.votesDown ?? undefined,
     voteScore:
@@ -444,7 +453,12 @@ export function buildCatalogEntryFromWorkshopItem(
       t('Steam创意工坊'),
       ...(raw.installed ? [t('已安装')] : raw.subscribed ? [t('已订阅')] : []),
       ...compatTags,
-      ...raw.tags.filter((tag) => tag && tag.trim().length > 0 && tag !== JYX3_WORKSHOP_COMPAT_TAG),
+      ...raw.tags.filter(
+        (tag) =>
+          tag &&
+          tag.trim().length > 0 &&
+          !LEGACY_JYX3_WORKSHOP_COMPAT_TAGS.has(tag.trim().toLowerCase())
+      ),
     ])
   );
 
@@ -463,7 +477,8 @@ export function buildCatalogEntryFromWorkshopItem(
     author,
     category: inferModCategory(`${raw.jyx3ModId ?? ''} ${displayName}`, tags),
     tags,
-    coverUrl: raw.previewUrl?.trim() || undefined,
+    coverUrl: raw.previewUrl?.trim() || raw.jyx3ModCoverPath?.trim() || undefined,
+    logoUrl: raw.jyx3ModLogoPath?.trim() || undefined,
     packageSizeBytes: raw.fileSizeBytes,
     updatedAt,
     featured: isWorkshopEntryInLibrary({ projectPath: raw.projectPath, steamWorkshop: statusMeta }),

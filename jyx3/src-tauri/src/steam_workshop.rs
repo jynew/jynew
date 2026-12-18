@@ -163,6 +163,9 @@ pub struct SteamWorkshopItemPayload {
     pub jyx3_mod_version: Option<String>,
     pub jyx3_mod_author: Option<String>,
     pub jyx3_mod_description: Option<String>,
+    pub jyx3_mod_cover_path: Option<String>,
+    pub jyx3_mod_logo_path: Option<String>,
+    pub jyx3_metadata: bool,
     pub compatibility: String,
     pub source_origin: String,
 }
@@ -1372,9 +1375,49 @@ pub struct InspectedWorkshopDir {
     pub mod_version: Option<String>,
     pub mod_author: Option<String>,
     pub mod_description: Option<String>,
+    pub mod_cover_path: Option<String>,
+    pub mod_logo_path: Option<String>,
 }
 
-fn read_manifest_meta(manifest_path: &Path) -> Option<(Option<String>, Option<String>, Option<String>, Option<String>, Option<String>)> {
+#[derive(Debug, Clone, Default)]
+struct ParsedManifestMeta {
+    mod_id: Option<String>,
+    mod_name: Option<String>,
+    mod_version: Option<String>,
+    mod_author: Option<String>,
+    mod_description: Option<String>,
+    mod_cover_path: Option<String>,
+    mod_logo_path: Option<String>,
+}
+
+fn extract_cover_and_logo(json: &Value, project_dir: Option<&Path>) -> (Option<String>, Option<String>) {
+    let meta = json.get("meta");
+    let jyx2_meta = json.get("jyx2Meta");
+    let non_empty = |v: Option<&Value>| {
+        v.and_then(|x| x.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    let raw_bg = non_empty(meta.and_then(|m| m.get("coverUrl")))
+        .or_else(|| non_empty(jyx2_meta.and_then(|m| m.get("titleBgUrl"))));
+    let logo = non_empty(jyx2_meta.and_then(|m| m.get("titleLogoUrl")));
+
+    let cover = match (raw_bg, project_dir) {
+        (Some(bg), Some(dir)) if bg.ends_with("-bg.png") => {
+            let banner = format!("{}-banner.png", bg.trim_end_matches("-bg.png"));
+            let rel = banner.trim_start_matches('/');
+            if dir.join(rel).is_file() {
+                Some(banner)
+            } else {
+                Some(bg)
+            }
+        }
+        (other, _) => other,
+    };
+    (cover, logo)
+}
+
+fn read_manifest_meta(manifest_path: &Path) -> Option<ParsedManifestMeta> {
     let raw = fs::read_to_string(manifest_path).ok()?;
     let json: Value = serde_json::from_str(&raw).ok()?;
     let meta = json.get("meta").unwrap_or(&json);
@@ -1384,16 +1427,19 @@ fn read_manifest_meta(manifest_path: &Path) -> Option<(Option<String>, Option<St
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
     };
-    Some((
-        get_str("id"),
-        get_str("name"),
-        get_str("version"),
-        get_str("author"),
-        get_str("description"),
-    ))
+    let (mod_cover_path, mod_logo_path) = extract_cover_and_logo(&json, manifest_path.parent());
+    Some(ParsedManifestMeta {
+        mod_id: get_str("id"),
+        mod_name: get_str("name"),
+        mod_version: get_str("version"),
+        mod_author: get_str("author"),
+        mod_description: get_str("description"),
+        mod_cover_path,
+        mod_logo_path,
+    })
 }
 
-fn read_single_file_mod_meta(json_path: &Path) -> Option<(Option<String>, Option<String>, Option<String>, Option<String>, Option<String>)> {
+fn read_single_file_mod_meta(json_path: &Path) -> Option<ParsedManifestMeta> {
     let raw = fs::read_to_string(json_path).ok()?;
     let json: Value = serde_json::from_str(&raw).ok()?;
     let meta = json.get("meta")?;
@@ -1407,13 +1453,16 @@ fn read_single_file_mod_meta(json_path: &Path) -> Option<(Option<String>, Option
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
     };
-    Some((
-        get_str("id"),
-        get_str("name"),
-        get_str("version"),
-        get_str("author"),
-        get_str("description"),
-    ))
+    let (mod_cover_path, mod_logo_path) = extract_cover_and_logo(&json, None);
+    Some(ParsedManifestMeta {
+        mod_id: get_str("id"),
+        mod_name: get_str("name"),
+        mod_version: get_str("version"),
+        mod_author: get_str("author"),
+        mod_description: get_str("description"),
+        mod_cover_path,
+        mod_logo_path,
+    })
 }
 
 fn extract_xml_tag(xml: &str, tag: &str) -> Option<String> {
@@ -1440,17 +1489,18 @@ pub fn inspect_workshop_install_dir(dir: &Path) -> InspectedWorkshopDir {
     // 1. Root is a JYX3 multi-file directory project
     let root_manifest = dir.join("mod.manifest.json");
     if root_manifest.is_file() {
-        let (mod_id, mod_name, mod_version, mod_author, mod_description) =
-            read_manifest_meta(&root_manifest).unwrap_or_default();
+        let meta = read_manifest_meta(&root_manifest).unwrap_or_default();
         return InspectedWorkshopDir {
             compatibility: "jyx3-directory".to_string(),
             project_path: Some(dir.to_string_lossy().to_string()),
             project_format: Some("directory".to_string()),
-            mod_id,
-            mod_name,
-            mod_version,
-            mod_author,
-            mod_description,
+            mod_id: meta.mod_id,
+            mod_name: meta.mod_name,
+            mod_version: meta.mod_version,
+            mod_author: meta.mod_author,
+            mod_description: meta.mod_description,
+            mod_cover_path: meta.mod_cover_path,
+            mod_logo_path: meta.mod_logo_path,
         };
     }
 
@@ -1485,17 +1535,18 @@ pub fn inspect_workshop_install_dir(dir: &Path) -> InspectedWorkshopDir {
         for sub in &sub_dirs {
             let sub_manifest = sub.join("mod.manifest.json");
             if sub_manifest.is_file() {
-                let (mod_id, mod_name, mod_version, mod_author, mod_description) =
-                    read_manifest_meta(&sub_manifest).unwrap_or_default();
+                let meta = read_manifest_meta(&sub_manifest).unwrap_or_default();
                 return InspectedWorkshopDir {
                     compatibility: "jyx3-directory".to_string(),
                     project_path: Some(sub.to_string_lossy().to_string()),
                     project_format: Some("directory".to_string()),
-                    mod_id,
-                    mod_name,
-                    mod_version,
-                    mod_author,
-                    mod_description,
+                    mod_id: meta.mod_id,
+                    mod_name: meta.mod_name,
+                    mod_version: meta.mod_version,
+                    mod_author: meta.mod_author,
+                    mod_description: meta.mod_description,
+                    mod_cover_path: meta.mod_cover_path,
+                    mod_logo_path: meta.mod_logo_path,
                 };
             }
         }
@@ -1507,18 +1558,18 @@ pub fn inspect_workshop_install_dir(dir: &Path) -> InspectedWorkshopDir {
             b_pref.cmp(&a_pref).then_with(|| a.cmp(b))
         });
         for jf in &json_files {
-            if let Some((mod_id, mod_name, mod_version, mod_author, mod_description)) =
-                read_single_file_mod_meta(jf)
-            {
+            if let Some(meta) = read_single_file_mod_meta(jf) {
                 return InspectedWorkshopDir {
                     compatibility: "jyx3-single-file".to_string(),
                     project_path: Some(jf.to_string_lossy().to_string()),
                     project_format: Some("single-file".to_string()),
-                    mod_id,
-                    mod_name,
-                    mod_version,
-                    mod_author,
-                    mod_description,
+                    mod_id: meta.mod_id,
+                    mod_name: meta.mod_name,
+                    mod_version: meta.mod_version,
+                    mod_author: meta.mod_author,
+                    mod_description: meta.mod_description,
+                    mod_cover_path: meta.mod_cover_path,
+                    mod_logo_path: meta.mod_logo_path,
                 };
             }
         }
@@ -1561,6 +1612,8 @@ pub fn inspect_workshop_install_dir(dir: &Path) -> InspectedWorkshopDir {
                 mod_version,
                 mod_author,
                 mod_description,
+                mod_cover_path: None,
+                mod_logo_path: None,
             };
         }
     }
@@ -1592,6 +1645,7 @@ struct WebPublishedFileDetail {
     votes_up: Option<u64>,
     votes_down: Option<u64>,
     vote_score: Option<f32>,
+    is_jyx3_metadata: bool,
 }
 
 pub fn extract_workshop_ids_from_html(html: &str) -> Vec<String> {
@@ -2069,6 +2123,9 @@ fn assemble_item_payload(
         jyx3_mod_version: inspected.mod_version,
         jyx3_mod_author: inspected.mod_author,
         jyx3_mod_description: inspected.mod_description,
+        jyx3_mod_cover_path: inspected.mod_cover_path,
+        jyx3_mod_logo_path: inspected.mod_logo_path,
+        jyx3_metadata: web.map(|w| w.is_jyx3_metadata).unwrap_or(false),
         compatibility: inspected.compatibility,
         source_origin: source_origin.to_string(),
     }
@@ -2359,11 +2416,20 @@ fn wait_for_steam_api_call<T: Copy + Default>(
     if api_call == 0 {
         return Err("SteamAPI 返回了无效的异步调用句柄 (0)".to_string());
     }
-    let deadline = std::time::Instant::now() + Duration::from_secs(timeout_secs);
+    let start = std::time::Instant::now();
+    let max_total_deadline = if update_handle.is_some() {
+        start + Duration::from_secs(timeout_secs.max(1800))
+    } else {
+        start + Duration::from_secs(timeout_secs)
+    };
+    let mut inactivity_deadline = start + Duration::from_secs(timeout_secs);
+    let mut last_processed: u64 = 0;
     loop {
-        if std::time::Instant::now() > deadline {
+        let now = std::time::Instant::now();
+        if now > max_total_deadline || now > inactivity_deadline {
             return Err("等待 Steam 创意工坊响应超时，请检查网络连接与 Steam 客户端状态".to_string());
         }
+        let mut progress_advanced = false;
         let poll_outcome: Result<Option<T>, String> = {
             let guard = mgr
                 .inner
@@ -2391,6 +2457,10 @@ fn wait_for_steam_api_call<T: Copy + Default>(
                     let mut processed: u64 = 0;
                     let mut total: u64 = 0;
                     let status_code = unsafe { prog_fn(ugc_ptr, h, &mut processed, &mut total) };
+                    if processed > last_processed {
+                        last_processed = processed;
+                        progress_advanced = true;
+                    }
                     let (phase, label) = match status_code {
                         1 => ("staging", "正在准备工坊配置…"),
                         2 => ("staging", "正在打包工程内容…"),
@@ -2449,6 +2519,10 @@ fn wait_for_steam_api_call<T: Copy + Default>(
                 Ok(None)
             }
         };
+
+        if progress_advanced {
+            inactivity_deadline = std::time::Instant::now() + Duration::from_secs(timeout_secs);
+        }
 
         match poll_outcome? {
             Some(val) => return Ok(val),
@@ -2634,7 +2708,7 @@ fn execute_publish_job(job_id: String, req: SteamPublishRequest) {
 
             let mut cleaned_tags: Vec<String> = Vec::new();
             let mut seen_tags: HashSet<String> = HashSet::new();
-            for t in std::iter::once("群侠传2.0".to_string()).chain(req.tags.iter().cloned()) {
+            for t in std::iter::once("jyx3".to_string()).chain(req.tags.iter().cloned()) {
                 let trimmed = t.trim().to_string();
                 if !trimmed.is_empty() && seen_tags.insert(trimmed.to_ascii_lowercase()) {
                     cleaned_tags.push(trimmed);
@@ -2947,16 +3021,19 @@ mod tests {
         let base = std::env::temp_dir().join(format!("jyx3-ws-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let jyx3_dir = base.join("11111111");
-        fs::create_dir_all(&jyx3_dir).unwrap();
+        fs::create_dir_all(jyx3_dir.join("assets/ui")).unwrap();
+        fs::write(jyx3_dir.join("assets/ui/test-banner.png"), b"PNG").unwrap();
         fs::write(
             jyx3_dir.join("mod.manifest.json"),
-            r#"{"meta":{"id":"ws-mod","name":"工坊侠影","version":"1.2.0","author":"大侠","description":"测试"}}"#,
+            r#"{"meta":{"id":"ws-mod","name":"工坊侠影","version":"1.2.0","author":"大侠","description":"测试"},"jyx2Meta":{"titleBgUrl":"assets/ui/test-bg.png","titleLogoUrl":"assets/ui/test-logo.png"}}"#,
         )
         .unwrap();
         let res1 = inspect_workshop_install_dir(&jyx3_dir);
         assert_eq!(res1.compatibility, "jyx3-directory");
         assert_eq!(res1.mod_id.as_deref(), Some("ws-mod"));
         assert_eq!(res1.mod_name.as_deref(), Some("工坊侠影"));
+        assert_eq!(res1.mod_cover_path.as_deref(), Some("assets/ui/test-banner.png"));
+        assert_eq!(res1.mod_logo_path.as_deref(), Some("assets/ui/test-logo.png"));
 
         let legacy_dir = base.join("22222222");
         fs::create_dir_all(&legacy_dir).unwrap();

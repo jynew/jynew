@@ -17,9 +17,11 @@ import {
   type ProjectMarker,
 } from '../core/mod/modProjectFormat';
 import {
+  isLocalModAssetPath,
   notifyRuntimeAssetContextChanged,
   setRuntimeAssetResolvers,
 } from '../assets/assetResolver';
+import { resolveImageAssetUrl } from '../assets/jyx2Assets';
 import { validateMod } from '../core/mod/validateMod';
 import {
   DEFAULT_LOCAL_COLLECTION,
@@ -1954,6 +1956,48 @@ export function encodeProjectPathToken(rawPath: string): string {
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
+export function getTauriModAssetOrigin(): string {
+  if (typeof navigator !== 'undefined' && /windows/i.test(navigator.userAgent)) {
+    return 'http://jyx3mod.localhost';
+  }
+  return 'jyx3mod://localhost';
+}
+
+export function buildTauriModAssetUrl(projectPath: string, normRel: string): string {
+  const token = encodeProjectPathToken(projectPath);
+  const encodedRel = normRel
+    .split('/')
+    .map((s) => encodeURIComponent(s))
+    .join('/');
+  return `${getTauriModAssetOrigin()}/${token}/${encodedRel}`;
+}
+
+/**
+ * Resolves a store catalog card's cover or logo URL. MOD-relative `assets/...` paths on a
+ * disk-backed directory project (such as an installed Workshop MOD or local workspace) are
+ * routed through `jyx3mod://` in Tauri or `/__jyx3_fs__/asset/` in Vite dev.
+ */
+export function resolveStoreEntryAssetUrl(
+  entry: Pick<ModCatalogEntry, 'projectPath' | 'projectFormat'>,
+  rawUrl?: string
+): string {
+  const trimmed = String(rawUrl ?? '').trim();
+  if (!trimmed) return '';
+  if (isLocalModAssetPath(trimmed) && entry.projectPath && entry.projectFormat !== 'single-file') {
+    const normRel = trimmed.replace(/\\/g, '/').replace(/^\.\//, '');
+    if (isTauriRuntime()) {
+      return buildTauriModAssetUrl(entry.projectPath, normRel);
+    }
+    const token = encodeProjectPathToken(entry.projectPath);
+    const encodedRel = normRel
+      .split('/')
+      .map((s) => encodeURIComponent(s))
+      .join('/');
+    return `/__jyx3_fs__/asset/${token}/${encodedRel}`;
+  }
+  return resolveImageAssetUrl(trimmed);
+}
+
 export function clearAssetBlobUrlCache(): void {
   for (const blobUrl of activeBlobUrlCache.values()) {
     try {
@@ -1983,7 +2027,10 @@ export function resolveLocalProjectAssetUrlSync(
     if (remote) return remote;
   }
   const normRel = trimmed.replace(/\\/g, '/').replace(/^\.\//, '');
-  if (binding?.backend === 'disk-path' && binding.format === 'directory' && !isTauriRuntime()) {
+  if (binding?.backend === 'disk-path' && binding.format === 'directory') {
+    if (isTauriRuntime()) {
+      return buildTauriModAssetUrl(binding.projectPath, normRel);
+    }
     const token = encodeProjectPathToken(binding.projectPath);
     const encodedRel = normRel
       .split('/')
@@ -2348,6 +2395,9 @@ export async function resolveLocalProjectAssetUrl(
   const normRel = trimmed.replace(/\\/g, '/').replace(/^\.\//, '');
 
   if (binding?.backend === 'disk-path' && binding.format === 'directory') {
+    if (isTauriRuntime()) {
+      return buildTauriModAssetUrl(binding.projectPath, normRel);
+    }
     const cap = await detectLocalWorkspaceCapabilities();
     if (cap.hasDiskBridge && cap.runtimeKind === 'vite-dev') {
       const token = encodeProjectPathToken(binding.projectPath);

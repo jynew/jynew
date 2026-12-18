@@ -20,6 +20,7 @@
     "generate:prefabs": "tsx scripts/generate-prefab-catalog.ts",
     "export:vfx": "tsx scripts/export-jyx2-vfx.ts",
     "export:weapons": "tsx scripts/export-jyx2-weapons.ts",
+    "export:jyx2-workshop": "tsx scripts/export-jyx2-workshop-mod.ts",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

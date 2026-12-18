@@ -513,7 +513,7 @@ const messages: TranslationCatalog = {
   "工程相对路径 assets/ui/cover.png 或绝对路径": "Project-relative path (assets/ui/cover.png) or absolute path",
   "工程元信息 JSON": "Project Metadata JSON",
   "工坊 ID:": "Workshop ID:",
-  "工坊标签（逗号分隔，自动附加「群侠传2.0」）": "Workshop Tags (comma-separated; \"Heroes of Jin Yong 2.0\" auto-appended)",
+  "工坊标签（逗号分隔，自动附加「{tag}」）": "Workshop Tags (comma-separated; \"{tag}\" auto-appended)",
   "工具": "Tools",
   "工作区绑定与打包导出": "Workspace Binding & Export",
   "工作区布局已切换为「{label}」": "Workspace layout switched to \"{label}\"",

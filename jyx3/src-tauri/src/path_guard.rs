@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const AUTHORIZED_ROOTS_FILE: &str = "authorized-roots.json";
@@ -173,11 +173,14 @@ struct PersistedRoots {
     roots: Vec<String>,
 }
 
+pub type ReadOnlyRootsResolver = Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>;
+
 pub struct PathGuard {
     app_data_dir: PathBuf,
     projects_dir: PathBuf,
     install_dir: Option<PathBuf>,
     read_only_roots: Vec<PathBuf>,
+    read_only_resolver: Option<ReadOnlyRootsResolver>,
     state: Mutex<GuardState>,
 }
 
@@ -189,7 +192,24 @@ struct GuardState {
 }
 
 impl PathGuard {
+    #[allow(dead_code)]
     pub fn new(app_data_dir: PathBuf, read_only_roots: Vec<PathBuf>) -> Self {
+        Self::build(app_data_dir, read_only_roots, None)
+    }
+
+    pub fn with_dynamic_read_only_roots(
+        app_data_dir: PathBuf,
+        read_only_roots: Vec<PathBuf>,
+        resolver: ReadOnlyRootsResolver,
+    ) -> Self {
+        Self::build(app_data_dir, read_only_roots, Some(resolver))
+    }
+
+    fn build(
+        app_data_dir: PathBuf,
+        read_only_roots: Vec<PathBuf>,
+        read_only_resolver: Option<ReadOnlyRootsResolver>,
+    ) -> Self {
         let _ = fs::create_dir_all(&app_data_dir);
         let projects_dir = app_data_dir.join("projects");
         let _ = fs::create_dir_all(&projects_dir);
@@ -209,6 +229,7 @@ impl PathGuard {
             projects_dir,
             install_dir,
             read_only_roots,
+            read_only_resolver,
             state: Mutex::new(GuardState::default()),
         };
         let loaded = guard.load_persisted();
@@ -216,6 +237,20 @@ impl PathGuard {
             st.roots = loaded;
         }
         guard
+    }
+
+    fn is_within_read_only_root(&self, target: &Path) -> bool {
+        if self.read_only_roots.iter().any(|r| is_within(target, r)) {
+            return true;
+        }
+        if let Some(resolver) = &self.read_only_resolver {
+            for root in (resolver)() {
+                if root.is_dir() && is_within(target, &canonical_or_self(&root)) {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     fn store_file(&self) -> PathBuf {
@@ -256,7 +291,7 @@ impl PathGuard {
         if is_within(&target, &self.projects_dir) {
             return Ok(target);
         }
-        if access == Access::Read && self.read_only_roots.iter().any(|r| is_within(&target, r)) {
+        if access == Access::Read && self.is_within_read_only_root(&target) {
             return Ok(target);
         }
         if let Some(reason) = self.forbidden_target_reason(&target) {
@@ -312,6 +347,25 @@ impl PathGuard {
             self.persist(&snapshot);
         }
         Ok(target)
+    }
+
+    /// Non-prompting read-only check for URI scheme protocol handlers.
+    pub fn check_authorized_read(&self, raw: &str) -> Result<PathBuf, String> {
+        let target = resolve_target(raw)?;
+        if is_within(&target, &self.projects_dir) {
+            return Ok(target);
+        }
+        if self.is_within_read_only_root(&target) {
+            return Ok(target);
+        }
+        if let Some(reason) = self.forbidden_target_reason(&target) {
+            return Err(format!("PATH_FORBIDDEN: {} ({reason})", target.display()));
+        }
+        let st = self.state.lock().map_err(|_| "PATH_GUARD_POISONED".to_string())?;
+        if st.roots.iter().any(|r| is_within(&target, r)) {
+            return Ok(target);
+        }
+        Err(format!("PATH_NOT_AUTHORIZED: {}", target.display()))
     }
 
     /// Asks natively, every time, before a folder is uploaded to the Steam Workshop.
@@ -639,5 +693,45 @@ mod tests {
         let guard = PathGuard::new(data, vec![]);
         assert!(guard.is_authorized_root(&ok_root));
         assert!(!guard.is_authorized_root(&canonical_or_self(&bad)));
+    }
+
+    #[test]
+    fn dynamic_read_only_roots_authorize_dirs_created_after_init() {
+        let data = tmp("dyn_data");
+        let ws_parent = tmp("dyn_ws");
+        let ws_late = ws_parent.join("steamapps").join("workshop").join("content").join("2098790");
+        let ws_late_clone = ws_late.clone();
+        let guard = PathGuard::with_dynamic_read_only_roots(
+            data,
+            vec![],
+            Arc::new(move || vec![ws_late_clone.clone()]),
+        );
+
+        let item_dir = ws_late.join("12345");
+        assert!(guard.check_authorized_read(&item_dir.to_string_lossy()).is_err());
+
+        fs::create_dir_all(&item_dir).unwrap();
+        assert!(guard
+            .check(&item_dir.to_string_lossy(), Access::Read, Purpose::ReadProject)
+            .is_ok());
+        assert!(guard.check_authorized_read(&item_dir.to_string_lossy()).is_ok());
+    }
+
+    #[test]
+    fn check_authorized_read_allows_known_roots_and_rejects_unknown_without_prompt() {
+        let data = tmp("auth_read_data");
+        let ws = tmp("auth_read_ws");
+        let unknown = tmp("auth_read_unknown");
+        let persisted = tmp("auth_read_persisted");
+        let file = PersistedRoots {
+            roots: vec![persisted.to_string_lossy().to_string()],
+        };
+        fs::write(data.join(AUTHORIZED_ROOTS_FILE), serde_json::to_string(&file).unwrap()).unwrap();
+
+        let guard = PathGuard::new(data.clone(), vec![ws.clone()]);
+        assert!(guard.check_authorized_read(&data.join("projects").join("mod1").to_string_lossy()).is_ok());
+        assert!(guard.check_authorized_read(&ws.join("999").to_string_lossy()).is_ok());
+        assert!(guard.check_authorized_read(&persisted.join("mod2").to_string_lossy()).is_ok());
+        assert!(guard.check_authorized_read(&unknown.to_string_lossy()).is_err());
     }
 }

@@ -16,7 +16,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { resolveImageAssetUrl } from '../../assets/jyx2Assets';
+import { resolveStoreEntryAssetUrl } from '../../platform/localWorkspace';
 import { t } from '../../core/i18n';
 import type { ModCatalogEntry, ResolvedStoreModItem } from '../../core/store/modSourceSchema';
 import {
@@ -116,7 +116,7 @@ const WorkshopCover: React.FC<{ entry: ModCatalogEntry; className?: string }> = 
   if (entry.coverUrl && !failed) {
     return (
       <img
-        src={resolveImageAssetUrl(entry.coverUrl)}
+        src={resolveStoreEntryAssetUrl(entry, entry.coverUrl)}
         alt=""
         loading="lazy"
         onError={() => setFailed(true)}

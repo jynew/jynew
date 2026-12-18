@@ -110,7 +110,10 @@ export type PruneRule =
   | { kind: 'dir'; rel: string }
   | { kind: 'dir-except-prefix'; rel: string; keep: string };
 
-export function pruneRulesFor(selectedKeys: readonly BuiltinModKey[]): PruneRule[] {
+export function pruneRulesFor(
+  selectedKeys: readonly BuiltinModKey[],
+  opts?: { keepAllAssets?: boolean }
+): PruneRule[] {
   const kept = new Set<BuiltinModKey>(selectedKeys);
   const rules: PruneRule[] = [];
 
@@ -119,6 +122,10 @@ export function pruneRulesFor(selectedKeys: readonly BuiltinModKey[]): PruneRule
     if (kept.has(key)) continue;
     const desc = BUILTIN_MOD_DESCRIPTORS[key];
     if (desc.jsonFile) rules.push({ kind: 'file', rel: `mods/${desc.jsonFile}` });
+  }
+
+  if (opts?.keepAllAssets) {
+    return rules;
   }
 
   // 2. Sample-exclusive portraits, musics, 3D scenes & store banner
@@ -188,11 +195,12 @@ function removeDirIfExists(p: string): number {
  */
 export function pruneDistForSelectedMods(
   distDir: string,
-  selectedKeys: readonly BuiltinModKey[]
+  selectedKeys: readonly BuiltinModKey[],
+  opts?: { keepAllAssets?: boolean }
 ): PruneDistResult {
   let removedFiles = 0;
   let removedDirs = 0;
-  for (const rule of pruneRulesFor(selectedKeys)) {
+  for (const rule of pruneRulesFor(selectedKeys, opts)) {
     const target = path.join(distDir, ...rule.rel.split('/'));
     if (rule.kind === 'file') {
       removedFiles += removeFileIfExists(target);

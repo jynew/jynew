@@ -32,7 +32,7 @@ export function withBasePath(url: string, baseOverride?: string): string {
   if (!url) return url;
   const base = normalizeBasePath(baseOverride ?? getAppBasePath());
   if (base === '/') return url;
-  if (/^(https?:|blob:|data:|\/\/)/i.test(url)) return url;
+  if (/^(https?:|blob:|data:|jyx3mod:|\/\/)/i.test(url)) return url;
   if (url.startsWith(base)) return url;
   if (url.startsWith('/')) {
     return `${base}${url.slice(1)}`;

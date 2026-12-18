@@ -3,7 +3,7 @@ import { getItemIconDataUri, getPortraitDataUri } from './portraitGenerator';
 import { withBasePath } from '../platform/basePath';
 
 function isDirectOrAssetUrl(raw: string): boolean {
-  return /^(https?:|blob:|data:|\/)/i.test(raw) || isLocalModAssetPath(raw);
+  return /^(https?:|blob:|data:|jyx3mod:|\/)/i.test(raw) || isLocalModAssetPath(raw);
 }
 
 /**

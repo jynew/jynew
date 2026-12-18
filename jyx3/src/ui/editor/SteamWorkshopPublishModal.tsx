@@ -12,6 +12,7 @@ import { validateMod } from '../../core/mod/validateMod';
 import type { ModPackage } from '../../core/schema/modSchema';
 import {
   JYX3_STEAM_APP_ID,
+  JYX3_WORKSHOP_COMPAT_TAG,
   STEAM_PUBLISH_VISIBILITY_OPTIONS,
   type SteamPublishProgress,
   type SteamPublishVisibility,
@@ -57,7 +58,7 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
   const [description, setDescription] = useState(mod.meta.description || '');
   const [visibility, setVisibility] = useState<SteamPublishVisibility>('public');
   const [tagsText, setTagsText] = useState(() =>
-    Array.from(new Set([tr('群侠传2.0'), ...(mod.meta.tags ?? [])])).join(', ')
+    Array.from(new Set([JYX3_WORKSHOP_COMPAT_TAG, ...(mod.meta.tags ?? [])])).join(', ')
   );
   const [previewPath, setPreviewPath] = useState(() => {
     const cover = mod.jyx2Meta?.titleBgUrl;
@@ -384,7 +385,7 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block font-medium text-stone-300">
-                {tr('工坊标签（逗号分隔，自动附加「群侠传2.0」）')}
+                {tr('工坊标签（逗号分隔，自动附加「{tag}」）', { tag: JYX3_WORKSHOP_COMPAT_TAG })}
               </label>
               <input
                 value={tagsText}

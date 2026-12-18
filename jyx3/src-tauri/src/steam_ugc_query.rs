@@ -60,6 +60,7 @@ type FnQuerySetU32 = unsafe extern "C" fn(*mut c_void, u64, u32) -> bool;
 type FnSendQuery = unsafe extern "C" fn(*mut c_void, u64) -> u64;
 type FnGetQueryResult = unsafe extern "C" fn(*mut c_void, u64, u32, *mut c_void) -> bool;
 type FnGetQueryPreviewUrl = unsafe extern "C" fn(*mut c_void, u64, u32, *mut c_char, u32) -> bool;
+type FnGetQueryMetadata = unsafe extern "C" fn(*mut c_void, u64, u32, *mut c_char, u32) -> bool;
 type FnGetQueryStatistic = unsafe extern "C" fn(*mut c_void, u64, u32, i32, *mut u64) -> bool;
 type FnReleaseQuery = unsafe extern "C" fn(*mut c_void, u64) -> bool;
 type FnFavorite = unsafe extern "C" fn(*mut c_void, u32, u64) -> u64;
@@ -77,11 +78,13 @@ pub(super) struct UgcQueryApi {
     set_match_any_tag: Option<FnQuerySetBool>,
     set_language: Option<FnQuerySetStr>,
     set_return_long_description: Option<FnQuerySetBool>,
+    set_return_metadata: Option<FnQuerySetBool>,
     set_ranked_by_trend_days: Option<FnQuerySetU32>,
     set_allow_cached_response: Option<FnQuerySetU32>,
     send: FnSendQuery,
     get_result: FnGetQueryResult,
     get_preview_url: Option<FnGetQueryPreviewUrl>,
+    get_metadata: Option<FnGetQueryMetadata>,
     get_statistic: Option<FnGetQueryStatistic>,
     release: FnReleaseQuery,
     add_favorite: Option<FnFavorite>,
@@ -106,6 +109,10 @@ impl UgcQueryApi {
                     handle,
                     &["SteamAPI_ISteamUGC_SetReturnLongDescription"],
                 ),
+                set_return_metadata: transmute_sym(
+                    handle,
+                    &["SteamAPI_ISteamUGC_SetReturnMetadata"],
+                ),
                 set_ranked_by_trend_days: transmute_sym(
                     handle,
                     &["SteamAPI_ISteamUGC_SetRankedByTrendDays"],
@@ -117,6 +124,7 @@ impl UgcQueryApi {
                 send: transmute_sym(handle, &["SteamAPI_ISteamUGC_SendQueryUGCRequest"])?,
                 get_result: transmute_sym(handle, &["SteamAPI_ISteamUGC_GetQueryUGCResult"])?,
                 get_preview_url: transmute_sym(handle, &["SteamAPI_ISteamUGC_GetQueryUGCPreviewURL"]),
+                get_metadata: transmute_sym(handle, &["SteamAPI_ISteamUGC_GetQueryUGCMetadata"]),
                 get_statistic: transmute_sym(handle, &["SteamAPI_ISteamUGC_GetQueryUGCStatistic"]),
                 release: transmute_sym(handle, &["SteamAPI_ISteamUGC_ReleaseQueryUGCRequest"])?,
                 add_favorite: transmute_sym(handle, &["SteamAPI_ISteamUGC_AddItemToFavorites"]),
@@ -424,6 +432,9 @@ fn sdk_query(
             if let Some(f) = q.set_return_long_description {
                 f(ugc, handle, true);
             }
+            if let Some(f) = q.set_return_metadata {
+                f(ugc, handle, true);
+            }
             if let Some(f) = q.set_allow_cached_response {
                 f(ugc, handle, 60);
             }
@@ -551,6 +562,33 @@ fn sdk_query(
                 let ok = unsafe { f(ugc, query_handle, index, url.as_mut_ptr() as *mut c_char, url.len() as u32) };
                 ok.then(|| c_buf_to_string(&url)).filter(|s| s.starts_with("http"))
             });
+            let is_jyx3_metadata = q
+                .get_metadata
+                .map(|f| {
+                    let mut meta_buf = vec![0u8; 5120];
+                    let ok = unsafe {
+                        f(
+                            ugc,
+                            query_handle,
+                            index,
+                            meta_buf.as_mut_ptr() as *mut c_char,
+                            meta_buf.len() as u32,
+                        )
+                    };
+                    if !ok {
+                        return false;
+                    }
+                    let raw = c_buf_to_string(&meta_buf);
+                    serde_json::from_str::<Value>(&raw)
+                        .ok()
+                        .and_then(|v| {
+                            v.get("engine")
+                                .and_then(|e| e.as_str())
+                                .map(|s| s == "jyx3")
+                        })
+                        .unwrap_or(false)
+                })
+                .unwrap_or(false);
             let author_name = match (friends, q.request_user_info, q.persona_name) {
                 (Some(fr), Some(request), Some(name_fn)) if owner != 0 => {
                     // `true` means Steam must fetch the name first; it shows up on a later query.
@@ -595,6 +633,7 @@ fn sdk_query(
                     votes_up: Some(votes_up as u64),
                     votes_down: Some(votes_down as u64),
                     vote_score: score.is_finite().then_some(score.clamp(0.0, 1.0)),
+                    is_jyx3_metadata,
                 }),
             ));
         }

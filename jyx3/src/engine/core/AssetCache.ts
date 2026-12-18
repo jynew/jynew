@@ -12,6 +12,7 @@ import {
   type IndexedGlbNodes,
 } from './glbNodeIndex';
 import { withBasePath } from '../../platform/basePath';
+import { isLocalModAssetPath, resolveModAssetUrlSync } from '../../assets/assetResolver';
 
 const loadingManager = new THREE.LoadingManager();
 loadingManager.addHandler(/\.tga$/i, new TGALoader(loadingManager));
@@ -176,7 +177,8 @@ export async function waitAnimationFrames(count = 2): Promise<void> {
 }
 
 export async function fetchSceneMeta(metaUrl: string): Promise<Jyx2SceneMeta> {
-  const url = withBasePath(metaUrl);
+  const resolved = await resolveAssetUrl(metaUrl);
+  const url = withBasePath(resolved);
   let cached = metaCache.get(url);
   if (!cached) {
     cached = fetch(url)
@@ -427,7 +429,9 @@ export async function loadNativeModelAsset(
 }
 
 export function loadSkyboxCubemap(baseUrl: string): THREE.CubeTexture {
-  const resolvedBase = withBasePath(baseUrl);
+  const resolvedBase = withBasePath(
+    isLocalModAssetPath(baseUrl) ? resolveModAssetUrlSync(baseUrl) : baseUrl
+  );
   const existing = skyboxCache.get(resolvedBase);
   if (existing) return existing;
   let settle: (() => void) | undefined;
@@ -458,7 +462,7 @@ export function loadCachedTexture(
   url: string,
   opts: { isControlMap?: boolean; repeat?: boolean } = {}
 ): THREE.Texture {
-  const resolvedUrl = withBasePath(url);
+  const resolvedUrl = withBasePath(isLocalModAssetPath(url) ? resolveModAssetUrlSync(url) : url);
   const key = `${opts.isControlMap ? 'ctrl' : 'srgb'}:${opts.repeat ? 'r' : 'c'}:${resolvedUrl}`;
   const cached = texCache.get(key);
   if (cached) return cached;

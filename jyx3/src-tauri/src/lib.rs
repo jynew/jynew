@@ -10,6 +10,8 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use tauri::http::{Method, Response, StatusCode};
 use tauri::{AppHandle, Assets, Manager, RunEvent, Runtime, State};
 use tauri_plugin_opener::OpenerExt;
 use tauri::utils::assets::{AssetKey, AssetsIter, CspHash};
@@ -856,11 +858,153 @@ fn find_external_www_dir() -> Option<PathBuf> {
     None
 }
 
+fn find_www_dir_for_fallback() -> Option<PathBuf> {
+    if let Some(dir) = find_external_www_dir() {
+        return Some(dir);
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        for candidate in [cwd.join("dist"), cwd.join("..").join("dist"), cwd.join("public")] {
+            if candidate.join("assets").is_dir() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+struct AppWwwDir(Option<PathBuf>);
+
+fn decode_base64url_utf8(token: &str) -> Result<String, String> {
+    if token.is_empty() {
+        return Err("empty token".to_string());
+    }
+    let val_of = |b: u8| -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'-' | b'+' => Some(62),
+            b'_' | b'/' => Some(63),
+            _ => None,
+        }
+    };
+    let clean = token.trim_end_matches('=');
+    let mut out: Vec<u8> = Vec::with_capacity((clean.len() * 3) / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for b in clean.bytes() {
+        let v = val_of(b).ok_or_else(|| "invalid base64url byte".to_string())?;
+        buf = (buf << 6) | (v as u32);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xff) as u8);
+        }
+    }
+    String::from_utf8(out).map_err(|_| "invalid utf-8 in token".to_string())
+}
+
+fn percent_decode_utf8(raw: &str) -> Result<String, String> {
+    let bytes = raw.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    let hex_val = |b: u8| -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    };
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return Err("incomplete percent escape".to_string());
+            }
+            let hi = hex_val(bytes[i + 1]).ok_or_else(|| "invalid percent hex".to_string())?;
+            let lo = hex_val(bytes[i + 2]).ok_or_else(|| "invalid percent hex".to_string())?;
+            out.push((hi << 4) | lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).map_err(|_| "invalid utf-8 in path".to_string())
+}
+
+fn guess_asset_mime(rel_path: &str) -> &'static str {
+    let lower = rel_path.to_ascii_lowercase();
+    if lower.ends_with(".glb") {
+        "model/gltf-binary"
+    } else if lower.ends_with(".gltf") {
+        "model/gltf+json"
+    } else if lower.ends_with(".json") {
+        "application/json; charset=utf-8"
+    } else if lower.ends_with(".bin") {
+        "application/octet-stream"
+    } else if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".webp") {
+        "image/webp"
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if lower.ends_with(".svg") {
+        "image/svg+xml"
+    } else if lower.ends_with(".mp3") {
+        "audio/mpeg"
+    } else if lower.ends_with(".wav") {
+        "audio/wav"
+    } else if lower.ends_with(".ogg") {
+        "audio/ogg"
+    } else if lower.ends_with(".m4a") {
+        "audio/mp4"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+fn resolve_mod_protocol_asset(
+    guard: &PathGuard,
+    app_www: Option<&Path>,
+    raw_req_path: &str,
+) -> Result<(Vec<u8>, &'static str), u16> {
+    let trimmed_req = raw_req_path.trim_start_matches('/');
+    let (token, encoded_rel) = trimmed_req.split_once('/').ok_or(400u16)?;
+    if token.is_empty() || encoded_rel.is_empty() {
+        return Err(400);
+    }
+    let project_path = decode_base64url_utf8(token).map_err(|_| 400u16)?;
+    let project_root = guard.check_authorized_read(&project_path).map_err(|_| 403u16)?;
+    let rel_decoded = percent_decode_utf8(encoded_rel).map_err(|_| 400u16)?;
+    let norm = rel_decoded.replace('\\', "/");
+    let rel_path = norm.trim_start_matches("./");
+    if !is_safe_asset_rel_path(rel_path) {
+        return Err(400);
+    }
+
+    let p1 = project_root.join(rel_path);
+    if p1.is_file() {
+        let bytes = fs::read(&p1).map_err(|_| 404u16)?;
+        return Ok((bytes, guess_asset_mime(rel_path)));
+    }
+    if let Some(www) = app_www {
+        let p2 = www.join(rel_path);
+        if p2.is_file() {
+            let bytes = fs::read(&p2).map_err(|_| 404u16)?;
+            return Ok((bytes, guess_asset_mime(rel_path)));
+        }
+    }
+    Err(404)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut context = tauri::generate_context!();
 
-    if let Some(www_dir) = find_external_www_dir() {
+    let www_dir = find_external_www_dir();
+    let www_dir_for_state = www_dir.clone().or_else(find_www_dir_for_fallback);
+    if let Some(www_dir) = www_dir {
         let dummy_root = www_dir.clone();
         let placeholder: Box<dyn Assets<_>> =
             Box::new(tauri::utils::assets::EmbeddedAssets::new(
@@ -874,11 +1018,57 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .setup(|app| {
+        .register_uri_scheme_protocol("jyx3mod", |ctx, request| {
+            let empty_cors = |status: StatusCode| -> Response<Vec<u8>> {
+                Response::builder()
+                    .status(status)
+                    .header("Access-Control-Allow-Origin", "*")
+                    .header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+                    .header("Access-Control-Allow-Headers", "*")
+                    .body(Vec::new())
+                    .unwrap_or_else(|_| Response::new(Vec::new()))
+            };
+
+            if *request.method() == Method::OPTIONS {
+                return empty_cors(StatusCode::OK);
+            }
+            if *request.method() != Method::GET && *request.method() != Method::HEAD {
+                return empty_cors(StatusCode::METHOD_NOT_ALLOWED);
+            }
+
+            let guard = ctx.app_handle().state::<PathGuard>();
+            let app_www = ctx.app_handle().state::<AppWwwDir>();
+            match resolve_mod_protocol_asset(&guard, app_www.0.as_deref(), request.uri().path()) {
+                Ok((bytes, mime)) => {
+                    let body = if *request.method() == Method::HEAD {
+                        Vec::new()
+                    } else {
+                        bytes
+                    };
+                    Response::builder()
+                        .status(StatusCode::OK)
+                        .header("Content-Type", mime)
+                        .header("Access-Control-Allow-Origin", "*")
+                        .header("Cache-Control", "no-cache")
+                        .body(body)
+                        .unwrap_or_else(|_| empty_cors(StatusCode::INTERNAL_SERVER_ERROR))
+                }
+                Err(code) => {
+                    let status = StatusCode::from_u16(code).unwrap_or(StatusCode::NOT_FOUND);
+                    empty_cors(status)
+                }
+            }
+        })
+        .setup(move |app| {
             // Try initializing Steamworks lazily without blocking if Steam is not running
             let _ = steam_workshop::global_steam_manager().ensure_initialized(false);
             let data_dir = app.path().app_data_dir()?;
-            app.manage(PathGuard::new(data_dir, steam_workshop::workshop_content_dirs()));
+            app.manage(PathGuard::with_dynamic_read_only_roots(
+                data_dir,
+                steam_workshop::workshop_content_dirs(),
+                Arc::new(steam_workshop::workshop_content_dirs),
+            ));
+            app.manage(AppWwwDir(www_dir_for_state));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -960,6 +1150,100 @@ mod tests {
         fs::create_dir_all(git_only.join(".git")).unwrap();
         assert!(create(&git_only).is_ok());
         assert!(create(&root.join("missing")).is_ok());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn encode_b64url(s: &str) -> String {
+        const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        let bytes = s.as_bytes();
+        let mut out = String::new();
+        let mut i = 0;
+        while i < bytes.len() {
+            let b0 = bytes[i];
+            let b1 = if i + 1 < bytes.len() { bytes[i + 1] } else { 0 };
+            let b2 = if i + 2 < bytes.len() { bytes[i + 2] } else { 0 };
+            out.push(TABLE[(b0 >> 2) as usize] as char);
+            out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+            if i + 1 < bytes.len() {
+                out.push(TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char);
+            }
+            if i + 2 < bytes.len() {
+                out.push(TABLE[(b2 & 0x3f) as usize] as char);
+            }
+            i += 3;
+        }
+        out
+    }
+
+    #[test]
+    fn mod_protocol_serves_tier1_and_falls_back_to_www_shared_pool() {
+        let root = std::env::temp_dir().join(format!("jyx3-proto-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let data_dir = root.join("appdata");
+        let proj = data_dir.join("projects").join("jyx2-ws");
+        let www = root.join("www");
+
+        fs::create_dir_all(proj.join("assets/jyx2-3d/scenes/jyx2")).unwrap();
+        fs::write(proj.join("assets/jyx2-3d/scenes/jyx2/00_hufeiju.glb"), b"GLB_LOCAL").unwrap();
+        fs::create_dir_all(www.join("assets/jyx2-3d/shared/mesh")).unwrap();
+        fs::write(www.join("assets/jyx2-3d/shared/mesh/abc.bin"), b"SHARED_MESH").unwrap();
+
+        let guard = PathGuard::new(data_dir, vec![]);
+        let tok = encode_b64url(&proj.to_string_lossy());
+
+        let (b1, m1) = resolve_mod_protocol_asset(
+            &guard,
+            Some(&www),
+            &format!("/{tok}/assets/jyx2-3d/scenes/jyx2/00_hufeiju.glb"),
+        )
+        .unwrap();
+        assert_eq!(b1, b"GLB_LOCAL");
+        assert_eq!(m1, "model/gltf-binary");
+
+        let (b2, m2) = resolve_mod_protocol_asset(
+            &guard,
+            Some(&www),
+            &format!("/{tok}/assets/jyx2-3d/shared/mesh/abc.bin"),
+        )
+        .unwrap();
+        assert_eq!(b2, b"SHARED_MESH");
+        assert_eq!(m2, "application/octet-stream");
+
+        assert_eq!(
+            resolve_mod_protocol_asset(&guard, Some(&www), &format!("/{tok}/assets/missing.png")),
+            Err(404)
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mod_protocol_rejects_traversal_non_assets_and_unauthorized_paths() {
+        let root = std::env::temp_dir().join(format!("jyx3-proto-sec-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let data_dir = root.join("appdata");
+        let proj = data_dir.join("projects").join("mod1");
+        let unauth = root.join("secret");
+        fs::create_dir_all(proj.join("assets")).unwrap();
+        fs::create_dir_all(unauth.join("assets")).unwrap();
+        fs::write(proj.join("mod.manifest.json"), b"{}").unwrap();
+        fs::write(unauth.join("assets/s.png"), b"SECRET").unwrap();
+
+        let guard = PathGuard::new(data_dir, vec![]);
+        let tok = encode_b64url(&proj.to_string_lossy());
+        let bad_tok = encode_b64url(&unauth.to_string_lossy());
+
+        assert_eq!(
+            resolve_mod_protocol_asset(&guard, None, &format!("/{tok}/mod.manifest.json")),
+            Err(400)
+        );
+        assert_eq!(
+            resolve_mod_protocol_asset(&guard, None, &format!("/{tok}/assets/../mod.manifest.json")),
+            Err(400)
+        );
+        assert_eq!(
+            resolve_mod_protocol_asset(&guard, None, &format!("/{bad_tok}/assets/s.png")),
+            Err(403)
+        );
         let _ = fs::remove_dir_all(&root);
     }
 }

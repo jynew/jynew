@@ -1,17 +1,14 @@
 import * as THREE from 'three';
 import { gunzipSync } from 'three/examples/jsm/libs/fflate.module.js';
+import { isLocalModAssetPath } from '../../assets/assetResolver';
 import { withBasePath } from '../../platform/basePath';
+import { resolveAssetUrl } from '../core/AssetCache';
 import { terrainGrid } from './TerrainGrid';
 import { packWorldTerrain } from './WorldHeightField';
 
-// Load in parallel with the GLB. Old asset packs and custom MODs need no
-// companion file. Keep only the compressed response in the browser cache.
-export async function loadWorldTerrain(glbUrl: string): Promise<Uint16Array | null> {
-  const url = typeof __JYX3_BUILD_CONFIG__ !== 'undefined'
-    ? __JYX3_BUILD_CONFIG__.worldTerrains?.[glbUrl] : undefined;
-  if (!url) return null;
+async function fetchTerrainBin(url: string): Promise<Uint16Array | null> {
   try {
-    const response = await fetch(withBasePath(url));
+    const response = await fetch(url);
     if (!response.ok) return null;
     if (response.body && typeof DecompressionStream !== 'undefined') {
       const stream = response.body.pipeThrough(new DecompressionStream('gzip'));
@@ -22,6 +19,23 @@ export async function loadWorldTerrain(glbUrl: string): Promise<Uint16Array | nu
   } catch {
     return null;
   }
+}
+
+// Load in parallel with the GLB. Old asset packs and custom MODs need no
+// companion file. Keep only the compressed response in the browser cache.
+export async function loadWorldTerrain(glbUrl: string): Promise<Uint16Array | null> {
+  if (isLocalModAssetPath(glbUrl) && /\.glb$/i.test(glbUrl)) {
+    const companion = glbUrl.replace(/\.glb$/i, '.terrain-v1.bin');
+    const resolved = withBasePath(await resolveAssetUrl(companion));
+    const localData = await fetchTerrainBin(resolved);
+    if (localData) return localData;
+  }
+  const worldTerrains =
+    typeof __JYX3_BUILD_CONFIG__ !== 'undefined' ? __JYX3_BUILD_CONFIG__.worldTerrains : undefined;
+  const normalizedRootKey = `/${glbUrl.replace(/^\.?\//, '')}`;
+  const url = worldTerrains?.[glbUrl] ?? worldTerrains?.[normalizedRootKey];
+  if (!url) return null;
+  return fetchTerrainBin(withBasePath(url));
 }
 
 /** Decode the two longest-edge triangle trees written by scripts/worldTerrain.ts. */
