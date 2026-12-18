@@ -14,7 +14,6 @@ const messages: TranslationCatalog = {
   "首次游玩先完整下载到本地，之后可离线运行，有新版本时自动更新": "Downloads everything before the first play, then runs offline and updates automatically when a new version is out",
   "已删除【{name}】的本地副本": "Deleted the local copy of \"{name}\"",
   "MOD 加载方式": "MOD loading",
-  "只影响远程 URL 和 JSON 清单数据源；内置、本地和 Steam 创意工坊的 MOD 本来就在本地": "Applies to remote URL and JSON list sources only; built-in, local and Steam Workshop MODs are already on this device",
   "客户端版本固定为全量下载：在线 MOD 会先完整下载到本地，再从本地运行": "The app always uses full download: online MODs are downloaded completely, then run from this device",
   "已下载 {count} 个 · {size}": "{count} downloaded · {size}",
   "（默认）": " (default)",
@@ -25,6 +24,12 @@ const messages: TranslationCatalog = {
   "删除本地副本": "Delete local copy",
   "【{name}】还没有下载到本地，请连接网络后再试": "\"{name}\" hasn't been downloaded yet. Connect to the internet and try again",
   "MOD 包不是有效的 JSON: {message}": "The MOD package is not valid JSON: {message}",
+  "全量下载在游玩某个 MOD 时才下载它，内置和远程 MOD 都适用；本地目录和 Steam 创意工坊的 MOD 本来就在本地": "Full download fetches a MOD only when you play it, for built-in and remote MODs alike; local folder and Steam Workshop MODs are already on this device",
+  "游戏公共资源": "Shared game assets",
+  "MOD 资源清单格式无效": "The MOD file list is invalid",
+  "下载 MOD 资源清单失败: HTTP {status}": "Couldn't download the MOD file list: HTTP {status}",
+  "下载 {path} 失败: HTTP {status}": "Couldn't download {path}: HTTP {status}",
+  "已完整下载到本地：{size}，下载于 {date}": "Fully downloaded to this device: {size}, downloaded {date}",
 };
 
 export default messages;

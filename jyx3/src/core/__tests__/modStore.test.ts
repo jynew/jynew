@@ -18,6 +18,8 @@ import {
 import {
   buildModCatalog,
   pruneDistForSelectedMods,
+  writeModAssetManifests,
+  type ModAssetManifestFile,
 } from '../../../scripts/modBundleUtils';
 import { serializeModToProjectFiles } from '../mod/modProjectFormat';
 import { TEST_MOD } from './fixtures/testModFixture';
@@ -399,6 +401,36 @@ describe('MOD Store & Multi-Source System', () => {
           path.join(d2, 'assets', 'jyx2-3d', 'scenes', 'jyx2', '70_xiaoxiamiju.glb')
         )
       ).toBe(false);
+
+      // 3) Full-download manifests list exactly what a single-MOD build would ship, page included
+      const d3 = seedDist('dist-manifest');
+      fs.writeFileSync(path.join(d3, 'index.html'), '<html>');
+      fs.writeFileSync(path.join(d3, '404.html'), '<html>');
+      fs.writeFileSync(path.join(d3, 'assets', 'index-abc.js'), 'js');
+      fs.writeFileSync(path.join(d3, 'mods', 'catalog.json'), '{}');
+      const res = writeModAssetManifests(d3, ['sample', 'roguelike', 'jyx2']);
+      expect(res.manifests).toEqual([
+        'mods/core.assets.json',
+        'mods/sample.assets.json',
+        'mods/roguelike.assets.json',
+        'mods/jyx2.assets.json',
+      ]);
+      const read = (key: string) =>
+        JSON.parse(fs.readFileSync(path.join(d3, 'mods', `${key}.assets.json`), 'utf-8')) as ModAssetManifestFile;
+      const paths = (key: string) => read(key).files.map((f) => f[0]);
+      expect(paths('core')).toEqual(['assets/index-abc.js', 'index.html', 'mods/catalog.json']);
+      expect(paths('sample')).toContain('mods/sample.json');
+      expect(paths('sample')).not.toContain('mods/jyx2.json');
+      expect(paths('sample')).not.toContain('404.html');
+      expect(paths('roguelike')).toContain('assets/jyx2-3d/scenes/jyx2/Jyx2Battle_0.glb');
+      expect(paths('roguelike')).toContain('assets/jyx2-3d/scenes/xiastart_roguelike/0_wumingshangu.glb');
+      expect(paths('roguelike')).not.toContain('assets/jyx2-3d/scenes/jyx2/70_xiaoxiamiju.glb');
+      expect(paths('jyx2')).toContain('assets/jyx2-3d/scenes/jyx2/70_xiaoxiamiju.glb');
+      expect(paths('jyx2')).not.toContain('assets/jyx2/ui/roguelike-bg.png');
+      const sample = read('sample');
+      expect(sample.buildId).toBe(read('jyx2').buildId);
+      expect(sample.totalBytes).toBe(sample.files.reduce((n, f) => n + f[1], 0));
+      expect(sample.files.find((f) => f[0] === 'index.html')?.[2]).toMatch(/^[0-9a-f]{16}$/);
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }

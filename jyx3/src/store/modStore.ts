@@ -72,6 +72,16 @@ import {
   writeModLoadMode,
   type ModLoadMode,
 } from '../platform/modLoadMode';
+import type { OfflineCopyResult, OfflineCopySummary } from '../core/store/offlineCopy';
+import {
+  builtinOfflineManifestUrl,
+  canUseWebOfflineCopies,
+  deleteWebOfflineCopy,
+  installWebOfflineCopy,
+  listWebOfflineCopies,
+  sharedOfflineManifestUrl,
+  syncWebOfflineServing,
+} from '../platform/webOfflineCopies';
 
 /** What the store UI shows about a MOD downloaded in full load mode. */
 export interface InstalledModSummary {
@@ -109,6 +119,7 @@ function summarizeInstalled(r: InstalledModRecord): InstalledModSummary {
 let installNoticeSeq = 0;
 /** One download per MOD at a time; a second launch waits for the first. */
 const installsInFlight = new Map<string, Promise<InstalledModRecord>>();
+const webCopiesInFlight = new Map<string, Promise<OfflineCopyResult>>();
 
 export const BUILTIN_SOURCE_ID = 'jyx3-builtin';
 export const LOCAL_CUSTOM_SOURCE_ID = 'jyx3-local-custom';
@@ -292,8 +303,13 @@ export interface ModStoreState {
   installProgress: (ModInstallProgress & { key: string; name: string }) | null;
   installNotice: ModInstallNotice | null;
   installedMods: InstalledModSummary[];
+  /** Web only: complete copies of built-in MODs, and of the shared files remote MODs run on. */
+  webCopies: OfflineCopySummary[];
+  /** Space the web copies take together. */
+  webCopiesBytes: number;
   refreshInstalledMods: () => Promise<void>;
   removeInstalledMod: (installKey: string) => Promise<void>;
+  removeWebCopy: (manifestUrl: string) => Promise<void>;
   invalidateModCache: (modId?: string) => void;
   setLaunchingKey: (key: string | null) => void;
 }
@@ -388,25 +404,35 @@ export const useModStore = create<ModStoreState>((set, get) => ({
   setLoadMode: (mode) => {
     const next = writeModLoadMode(mode);
     if (next === 'full') void requestPersistentModStorage();
+    void syncWebOfflineServing(next);
     set({ loadMode: next });
   },
   installProgress: null,
   installNotice: null,
   installedMods: [],
+  webCopies: [],
+  webCopiesBytes: 0,
   refreshInstalledMods: async () => {
-    const records = await listInstalledMods();
+    const [records, web] = await Promise.all([listInstalledMods(), listWebOfflineCopies()]);
     set({
       installedMods: records
         .map(summarizeInstalled)
         .sort((a, b) => a.name.localeCompare(b.name)),
+      webCopies: web.copies,
+      webCopiesBytes: web.storedBytes,
     });
   },
   removeInstalledMod: async (installKey) => {
     await deleteInstalledMod(installKey);
     await get().refreshInstalledMods();
   },
+  removeWebCopy: async (manifestUrl) => {
+    await deleteWebOfflineCopy(manifestUrl);
+    await get().refreshInstalledMods();
+  },
 
   initSources: async (customMods) => {
+    void syncWebOfflineServing(get().loadMode);
     const persisted = await loadPersistedWorkspaceState();
     const rawSavedConfigs =
       persisted.userSources.length > 0 ? persisted.userSources : listModSources();
@@ -1344,6 +1370,51 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     const forPlay = Boolean(opts?.forPlay);
     const downloadable = isDownloadableSourceKind(item.sourceKind);
     if (forPlay && !downloadable) clearRemoteModAssetRoute(item.entry.id);
+
+    // Web, full mode: download the built-in MOD whole (or, for a remote MOD, the page and shared
+    // engine assets it runs on) before playing; the service worker then serves it from there.
+    if (forPlay && get().loadMode === 'full' && canUseWebOfflineCopies()) {
+      const builtinManifest =
+        item.sourceKind === 'builtin' && item.entry.packageUrl
+          ? builtinOfflineManifestUrl(item.entry.packageUrl)
+          : null;
+      const manifestUrl = builtinManifest ?? (downloadable ? sharedOfflineManifestUrl() : null);
+      if (manifestUrl) {
+        const name = builtinManifest ? item.entry.name : tr('游戏公共资源');
+        let pending = webCopiesInFlight.get(manifestUrl);
+        if (!pending) {
+          pending = (async () => {
+            try {
+              const result = await installWebOfflineCopy({
+                manifestUrl,
+                name,
+                onProgress: (p) => set({ installProgress: { ...p, key: item.key, name } }),
+              });
+              if (result.status === 'installed' || result.status === 'updated') {
+                set({ installNotice: { kind: result.status, name, id: ++installNoticeSeq } });
+              } else if (result.status === 'offline') {
+                set({ installNotice: { kind: 'offline', name, error: result.error, id: ++installNoticeSeq } });
+              }
+              return result;
+            } finally {
+              set({ installProgress: null });
+              webCopiesInFlight.delete(manifestUrl);
+            }
+          })();
+          webCopiesInFlight.set(manifestUrl, pending);
+        }
+        try {
+          const result = await pending;
+          if (result.status === 'updated') resolvedPkgCache.delete(cacheKey);
+        } catch (err) {
+          // A built-in MOD that cannot be downloaded cannot be played offline either: say why.
+          // Remote MODs only lose their offline engine assets, so they still start.
+          if (builtinManifest) throw err;
+          console.warn('[JYX3] shared assets download failed', err);
+        }
+        void get().refreshInstalledMods();
+      }
+    }
 
     if (forPlay && downloadable && get().loadMode === 'full') {
       const installKey = installKeyFor(item.sourceId, item.entry.id);

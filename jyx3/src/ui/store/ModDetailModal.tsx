@@ -32,6 +32,7 @@ import {
 import { openDiskPathInExplorer } from '../../platform/localWorkspace';
 import { getEngineTrust, revokeEngineTrust } from '../../platform/engineModTrust';
 import { formatByteSize } from './ModInstallStatus';
+import { builtinOfflineManifestUrl, canUseWebOfflineCopies } from '../../platform/webOfflineCopies';
 import { downloadJsonFile } from '../../platform/storage';
 import {
   isSteamWorkshopRuntimeAvailable,
@@ -83,9 +84,16 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
     installedMods,
     removeInstalledMod,
     refreshInstalledMods,
+    webCopies,
+    removeWebCopy,
   } = useModStore();
   const installKey = `${item.sourceId}::${item.entry.id}`;
   const installedCopy = installedMods.find((m) => m.installKey === installKey);
+  const webCopyUrl =
+    item.sourceKind === 'builtin' && item.entry.packageUrl && canUseWebOfflineCopies()
+      ? builtinOfflineManifestUrl(item.entry.packageUrl)
+      : null;
+  const webCopy = webCopyUrl ? webCopies.find((c) => c.manifestUrl === webCopyUrl) : undefined;
   useEffect(() => {
     void refreshInstalledMods();
   }, [refreshInstalledMods]);
@@ -276,6 +284,25 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
                 onClick={() => {
                   void removeInstalledMod(installKey).then(() =>
                     pushToast(t('已删除【{name}】的本地副本', { name: installedCopy.name }), 'info')
+                  );
+                }}
+              >
+                {t('删除本地副本')}
+              </button>
+            </p>
+          )}
+          {webCopy && (
+            <p data-testid="mod-web-copy">
+              {t('已完整下载到本地：{size}，下载于 {date}', {
+                size: formatByteSize(webCopy.totalBytes),
+                date: new Date(webCopy.installedAt).toLocaleString(),
+              })}{' '}
+              <button
+                type="button"
+                className="ink-btn"
+                onClick={() => {
+                  void removeWebCopy(webCopy.manifestUrl).then(() =>
+                    pushToast(t('已删除【{name}】的本地副本', { name: entry.name }), 'info')
                   );
                 }}
               >

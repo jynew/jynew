@@ -14,7 +14,6 @@ const messages: TranslationCatalog = {
   "首次游玩先完整下载到本地，之后可离线运行，有新版本时自动更新": "首次遊玩前先完整下載到本機，之後可離線執行，有新版本時自動更新",
   "已删除【{name}】的本地副本": "已刪除【{name}】的本機副本",
   "MOD 加载方式": "MOD 載入方式",
-  "只影响远程 URL 和 JSON 清单数据源；内置、本地和 Steam 创意工坊的 MOD 本来就在本地": "只影響遠端 URL 和 JSON 清單資料來源；內建、本機和 Steam 工作坊的 MOD 本來就在本機",
   "客户端版本固定为全量下载：在线 MOD 会先完整下载到本地，再从本地运行": "用戶端版本固定為完整下載：線上 MOD 會先完整下載到本機，再從本機執行",
   "已下载 {count} 个 · {size}": "已下載 {count} 個 · {size}",
   "（默认）": "（預設）",
@@ -25,6 +24,12 @@ const messages: TranslationCatalog = {
   "删除本地副本": "刪除本機副本",
   "【{name}】还没有下载到本地，请连接网络后再试": "【{name}】還沒有下載到本機，請連接網路後再試",
   "MOD 包不是有效的 JSON: {message}": "MOD 套件不是有效的 JSON: {message}",
+  "全量下载在游玩某个 MOD 时才下载它，内置和远程 MOD 都适用；本地目录和 Steam 创意工坊的 MOD 本来就在本地": "全量下載在遊玩某個 MOD 時才下載它，內建和遠端 MOD 都適用；本機目錄和 Steam 工作坊的 MOD 本來就在本機",
+  "游戏公共资源": "遊戲公共資源",
+  "MOD 资源清单格式无效": "MOD 資源清單格式無效",
+  "下载 MOD 资源清单失败: HTTP {status}": "下載 MOD 資源清單失敗: HTTP {status}",
+  "下载 {path} 失败: HTTP {status}": "下載 {path} 失敗: HTTP {status}",
+  "已完整下载到本地：{size}，下载于 {date}": "已完整下載到本機：{size}，下載於 {date}",
 };
 
 export default messages;

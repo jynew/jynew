@@ -40,8 +40,15 @@ Full download (`src/core/store/modInstaller.ts`, storage `src/platform/modInstal
 - Stores files as Blobs in IndexedDB (`jyx3_installed_mods_v1`) on every platform; at launch they are served as blob: URLs through the normal asset resolver (`src/platform/installedModAssets.ts`, `src/assets/remoteModAssets.ts`).
 - Each launch checks the package with ETag / Last-Modified. Changed packages re-download only changed files; a failed update keeps the old copy. Files the server reports missing (404/410) are recorded and retried next time.
 - Offline: downloaded MODs stay listed and run from the local copy; a MOD never downloaded shows a "connect and try again" message.
-- Built-in MODs are not downloaded: they ship inside the app package (or are the website itself). Local projects, local folders and Steam Workshop MODs are already on disk.
+- In packaged apps built-in MODs are not downloaded: they ship inside the app package. Local projects, local folders and Steam Workshop MODs are already on disk everywhere.
 - Local copies can be deleted per MOD in the MOD details or in *Data source settings*; removing a source deletes its copies.
+
+Web full download of the site's own files (`src/core/store/offlineCopy.ts`, `src/platform/webOfflineCopies.ts`, `public/jyx3-sw.js`):
+- On the web, full mode also covers what the website hosts. Playing a **built-in MOD** downloads it whole first; playing a **remote MOD** also downloads the page and the shared engine assets (`/assets/...`) it runs on. Nothing is downloaded until a MOD is played.
+- The build writes one manifest per built-in MOD, `mods/<key>.assets.json`, listing every file a build with only that MOD would ship (same rules as the build's pruning, page and code included), plus `mods/core.assets.json` for a build with no built-in MOD (`writeModAssetManifests` in `scripts/modBundleUtils.ts`, run again after compression by `build-web.ts`). Entries are `[path, bytes, hash]`.
+- Files go into Cache Storage (`jyx3-mod-assets-v1`) under their own URLs, each stored once however many copies list it. Updates compare hashes and download only changed files into a staging cache; the copy switches over only when all arrived, so a failed update keeps the old copy. A manifest in the cache marks a complete copy.
+- The service worker `jyx3-sw.js` (registered at the site root only once full mode is chosen, never in Tauri) serves those files while the mode is full: page loads and `catalog.json` network first with the cached copy offline, everything else cache first (with Range support). In streaming mode it passes every request through. Downloads and update checks add `?jyx3-net=1` to skip it.
+- The dev server has no manifests, so there built-in MODs keep streaming.
 
 ---
 

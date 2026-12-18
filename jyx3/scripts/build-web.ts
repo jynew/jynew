@@ -10,7 +10,7 @@ import {
   parseSelectedModKeys,
   type BuiltinModKey,
 } from '../src/core/store/builtinModsMeta';
-import { detectAvailableBuiltinKeys } from './modBundleUtils';
+import { detectAvailableBuiltinKeys, writeModAssetManifests } from './modBundleUtils';
 import { optimizeWebDist } from './optimize-web-dist';
 
 function parseCliFlag(args: string[], prefix: string): string | undefined {
@@ -130,6 +130,12 @@ async function main(): Promise<void> {
   } else {
     console.log('[JYX3 Build] 已跳过 Web 包体压缩 (--no-optimize / JYX3_OPTIMIZE=0)。');
   }
+
+  // Full-download manifests must describe the final files (compression renames and rewrites them).
+  const manifestRes = writeModAssetManifests(path.resolve(process.cwd(), 'dist'), selected);
+  console.log(
+    `[JYX3 Build] MOD 资源清单: ${manifestRes.manifests.join(', ')} (${manifestRes.files} 个文件, ${(manifestRes.totalBytes / 1048576).toFixed(1)} MB)`
+  );
 }
 
 main().catch((err) => {

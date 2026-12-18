@@ -14,6 +14,7 @@ import {
   buildModCatalog,
   detectAvailableBuiltinKeys,
   pruneDistForSelectedMods,
+  writeModAssetManifests,
 } from './scripts/modBundleUtils';
 import { createLocalWorkspaceMiddleware } from './scripts/localWorkspaceServer';
 import { prepareWorldTerrains } from './scripts/worldTerrain';
@@ -154,6 +155,8 @@ function jyx3ModCatalogPlugin(appBasePath: string): Plugin {
         fs.copyFileSync(distIndex, path.join(DIST_DIR, '404.html'));
       }
       const pruneStats = pruneDistForSelectedMods(DIST_DIR, selectedMods);
+      // Rewritten by build-web.ts after compression; this covers a plain `vite build`.
+      writeModAssetManifests(DIST_DIR, pruneStats.keptMods);
       console.log(
         `[JYX3 Bundle] 内置数据源写入 dist/mods/catalog.json (${catalog.mods.length} MODs: ${pruneStats.keptMods.join(', ')})；base="${appBasePath}"；裁剪未选资源 ${pruneStats.removedFiles} 文件 / ${pruneStats.removedDirs} 目录。`
       );

@@ -6,6 +6,15 @@ import { canChooseModLoadMode, type ModLoadMode } from '../../platform/modLoadMo
 import { t } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
 import { formatByteSize } from './ModInstallStatus';
+import { CORE_OFFLINE_COPY_KEY } from '../../core/store/offlineCopy';
+import { builtinOfflineManifestUrl } from '../../platform/webOfflineCopies';
+
+interface CopyRow {
+  id: string;
+  name: string;
+  detail: string;
+  remove: () => Promise<void>;
+}
 
 /**
  * Data source setting: how MODs from online sources load. The web build offers streaming
@@ -18,6 +27,10 @@ export const ModLoadModeSettings: React.FC = () => {
   const installed = useModStore((s) => s.installedMods);
   const refreshInstalledMods = useModStore((s) => s.refreshInstalledMods);
   const removeInstalledMod = useModStore((s) => s.removeInstalledMod);
+  const webCopies = useModStore((s) => s.webCopies);
+  const webCopiesBytes = useModStore((s) => s.webCopiesBytes);
+  const removeWebCopy = useModStore((s) => s.removeWebCopy);
+  const sources = useModStore((s) => s.sources);
   const selectable = canChooseModLoadMode();
   const [showInstalled, setShowInstalled] = useState(false);
 
@@ -25,7 +38,36 @@ export const ModLoadModeSettings: React.FC = () => {
     void refreshInstalledMods();
   }, [refreshInstalledMods]);
 
-  const totalBytes = installed.reduce((sum, m) => sum + m.totalBytes, 0);
+  const webCopyName = (manifestUrl: string, key: string): string => {
+    if (key === CORE_OFFLINE_COPY_KEY) return t('游戏公共资源');
+    for (const src of sources) {
+      if (src.config.kind !== 'builtin') continue;
+      const entry = src.mods.find(
+        (e) => e.packageUrl && builtinOfflineManifestUrl(e.packageUrl) === manifestUrl
+      );
+      if (entry) return entry.name;
+    }
+    return key;
+  };
+
+  const rows: CopyRow[] = [
+    ...webCopies.map((c) => ({
+      id: c.manifestUrl,
+      name: webCopyName(c.manifestUrl, c.key),
+      detail: `${formatByteSize(c.totalBytes)} · ${t('{count} 个文件', { count: c.fileCount })}`,
+      remove: () => removeWebCopy(c.manifestUrl),
+    })),
+    ...installed.map((m) => ({
+      id: m.installKey,
+      name: m.name,
+      detail:
+        `v${m.version} · ${formatByteSize(m.totalBytes)} · ${t('{count} 个文件', { count: m.fileCount })}` +
+        (m.missingCount > 0 ? ` · ${t('{count} 个文件在源上缺失', { count: m.missingCount })}` : ''),
+      remove: () => removeInstalledMod(m.installKey),
+    })),
+  ];
+  // Web copies share most files with each other, so their space is counted once.
+  const totalBytes = installed.reduce((sum, m) => sum + m.totalBytes, 0) + webCopiesBytes;
 
   const options: Array<{ mode: ModLoadMode; title: string; desc: string; Icon: typeof Radio }> = [
     {
@@ -42,9 +84,9 @@ export const ModLoadModeSettings: React.FC = () => {
     },
   ];
 
-  const handleRemove = async (installKey: string, name: string) => {
-    await removeInstalledMod(installKey);
-    useGameStore.getState().pushToast(t('已删除【{name}】的本地副本', { name }), 'info');
+  const handleRemove = async (row: CopyRow) => {
+    await row.remove();
+    useGameStore.getState().pushToast(t('已删除【{name}】的本地副本', { name: row.name }), 'info');
   };
 
   return (
@@ -58,18 +100,18 @@ export const ModLoadModeSettings: React.FC = () => {
           <h3 className="text-xs font-semibold text-amber-200">{t('MOD 加载方式')}</h3>
           <p className="text-[11px] text-stone-400">
             {selectable
-              ? t('只影响远程 URL 和 JSON 清单数据源；内置、本地和 Steam 创意工坊的 MOD 本来就在本地')
+              ? t('全量下载在游玩某个 MOD 时才下载它，内置和远程 MOD 都适用；本地目录和 Steam 创意工坊的 MOD 本来就在本地')
               : t('客户端版本固定为全量下载：在线 MOD 会先完整下载到本地，再从本地运行')}
           </p>
         </div>
-        {installed.length > 0 && (
+        {rows.length > 0 && (
           <button
             type="button"
             onClick={() => setShowInstalled((v) => !v)}
             className="rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1 text-[11px] text-stone-300 hover:border-stone-500"
             aria-expanded={showInstalled}
           >
-            {t('已下载 {count} 个 · {size}', { count: installed.length, size: formatByteSize(totalBytes) })}
+            {t('已下载 {count} 个 · {size}', { count: rows.length, size: formatByteSize(totalBytes) })}
           </button>
         )}
       </div>
@@ -107,22 +149,21 @@ export const ModLoadModeSettings: React.FC = () => {
           })}
       </div>
 
-      {showInstalled && installed.length > 0 && (
+      {showInstalled && rows.length > 0 && (
         <ul className="mt-2 max-h-40 space-y-1 overflow-auto text-[11px]" data-testid="installed-mod-list">
-          {installed.map((m) => (
+          {rows.map((row) => (
             <li
-              key={m.installKey}
+              key={row.id}
               className="flex items-center justify-between gap-2 rounded border border-stone-800 bg-stone-900/50 px-2.5 py-1.5 text-stone-300"
             >
               <span className="min-w-0 truncate">
-                {m.name} · v{m.version} · {formatByteSize(m.totalBytes)} · {t('{count} 个文件', { count: m.fileCount })}
-                {m.missingCount > 0 ? ` · ${t('{count} 个文件在源上缺失', { count: m.missingCount })}` : ''}
+                {row.name} · {row.detail}
               </span>
               <button
                 type="button"
-                onClick={() => void handleRemove(m.installKey, m.name)}
+                onClick={() => void handleRemove(row)}
                 className="flex shrink-0 items-center gap-1 rounded border border-stone-700 px-2 py-0.5 text-stone-300 hover:border-red-500/60 hover:text-red-300"
-                aria-label={t('删除【{name}】的本地副本', { name: m.name })}
+                aria-label={t('删除【{name}】的本地副本', { name: row.name })}
               >
                 <Trash2 className="h-3 w-3" />
                 {t('删除')}

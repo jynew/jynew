@@ -23,6 +23,8 @@ GitHub Actions (.github/workflows/deploy-jyx3-web.yml)
   └─ Deploys automatically to GitHub Pages (https://jynew.github.io/jynew/)
 ```
 
+Every web build also writes `dist/mods/<key>.assets.json` (one per bundled MOD) and `dist/mods/core.assets.json`: the file lists the player's **full download** mode uses to save a MOD for offline play, served by `dist/jyx3-sw.js`. They are written after compression so hashes match the deployed files; see *MOD load mode* in [`CROSS_PLATFORM.md`](CROSS_PLATFORM.md).
+
 ---
 
 ## 2. First-Time Setup & Asset Updates
