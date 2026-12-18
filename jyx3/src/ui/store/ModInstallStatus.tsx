@@ -27,6 +27,8 @@ export const ModInstallStatus: React.FC = () => {
       pushToast(t('【{name}】已完整下载到本地', { name: notice.name }), 'success');
     } else if (notice.kind === 'updated') {
       pushToast(t('【{name}】已更新到最新版本', { name: notice.name }), 'success');
+    } else if (notice.kind === 'stream-fallback') {
+      pushToast(t('这个浏览器无法保存离线副本，【{name}】本次改为流式加载', { name: notice.name }), 'info');
     } else {
       pushToast(t('无法连接 MOD 源，正在运行【{name}】的本地副本', { name: notice.name }), 'info');
     }

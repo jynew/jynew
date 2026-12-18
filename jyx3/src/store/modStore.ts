@@ -99,7 +99,8 @@ export interface InstalledModSummary {
 
 export type ModInstallNotice =
   | { kind: 'installed' | 'updated'; name: string; id: number }
-  | { kind: 'offline'; name: string; error: string; id: number };
+  | { kind: 'offline'; name: string; error: string; id: number }
+  | { kind: 'stream-fallback'; name: string; id: number };
 
 function summarizeInstalled(r: InstalledModRecord): InstalledModSummary {
   return {
@@ -1394,6 +1395,8 @@ export const useModStore = create<ModStoreState>((set, get) => ({
                 set({ installNotice: { kind: result.status, name, id: ++installNoticeSeq } });
               } else if (result.status === 'offline') {
                 set({ installNotice: { kind: 'offline', name, error: result.error, id: ++installNoticeSeq } });
+              } else if (result.status === 'unsupported') {
+                set({ installNotice: { kind: 'stream-fallback', name, id: ++installNoticeSeq } });
               }
               return result;
             } finally {

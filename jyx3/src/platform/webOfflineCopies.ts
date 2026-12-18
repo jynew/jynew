@@ -99,8 +99,14 @@ export async function syncWebOfflineServing(mode: ModLoadMode): Promise<void> {
 export async function installWebOfflineCopy(
   opts: Omit<InstallOfflineCopyOptions, 'deps'>
 ): Promise<OfflineCopyResult> {
-  await ensureWorker();
-  await writeServing(true);
+  try {
+    await ensureWorker();
+    await writeServing(true);
+  } catch (err) {
+    // Without the worker nothing could serve the copy, so downloading it would be wasted.
+    console.warn('[JYX3] offline copy worker unavailable', err);
+    return { status: 'unsupported', error: err instanceof Error ? err.message : String(err) };
+  }
   return installOfflineCopy({ ...opts, deps: { caches, fetch: window.fetch.bind(window) } });
 }
 

@@ -50,7 +50,9 @@ export type OfflineCopyResult =
   | { status: 'installed' | 'updated' | 'up-to-date'; summary: OfflineCopySummary }
   | { status: 'offline'; summary: OfflineCopySummary; error: string }
   /** The site has no manifest for it (a dev server, or an older build): keep streaming. */
-  | { status: 'unavailable' };
+  | { status: 'unavailable' }
+  /** This browser cannot keep offline copies (no service worker, e.g. private browsing). */
+  | { status: 'unsupported'; error: string };
 
 export interface InstallOfflineCopyOptions {
   manifestUrl: string;

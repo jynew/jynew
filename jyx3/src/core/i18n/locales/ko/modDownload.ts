@@ -30,6 +30,7 @@ const messages: TranslationCatalog = {
   "下载 MOD 资源清单失败: HTTP {status}": "MOD 파일 목록을 내려받지 못했습니다: HTTP {status}",
   "下载 {path} 失败: HTTP {status}": "{path}을(를) 내려받지 못했습니다: HTTP {status}",
   "已完整下载到本地：{size}，下载于 {date}": "기기에 전체 다운로드됨: {size}, {date}에 다운로드",
+  "这个浏览器无法保存离线副本，【{name}】本次改为流式加载": "이 브라우저는 오프라인 사본을 저장할 수 없어 「{name}」을(를) 이번에는 스트리밍으로 불러옵니다",
 };
 
 export default messages;

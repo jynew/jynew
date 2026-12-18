@@ -30,6 +30,7 @@ const messages: TranslationCatalog = {
   "下载 MOD 资源清单失败: HTTP {status}": "Couldn't download the MOD file list: HTTP {status}",
   "下载 {path} 失败: HTTP {status}": "Couldn't download {path}: HTTP {status}",
   "已完整下载到本地：{size}，下载于 {date}": "Fully downloaded to this device: {size}, downloaded {date}",
+  "这个浏览器无法保存离线副本，【{name}】本次改为流式加载": "This browser can't keep offline copies, so \"{name}\" streams this time",
 };
 
 export default messages;
