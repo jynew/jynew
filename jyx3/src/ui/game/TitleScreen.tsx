@@ -1,66 +1,33 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Trash2, ArrowLeft, ScrollText, Dice5, BookOpen, Feather } from 'lucide-react';
+import { ArrowLeft, ScrollText, Dice5 } from 'lucide-react';
 import { Back, KeyHint } from './controls/Controls';
 import { GameSettings } from './GameSettings';
 import { GameLoadingScreen } from './GameLoadingScreen';
 import { SaveSheet } from './SaveSheet';
-import { GitHubLink, Sheet, Meter, Portrait, sampleId } from './Ink';
+import { Sheet, Meter, Portrait, sampleId } from './Ink';
 import './title.css';
 import { useResolvedAssetUrl } from '../../assets/assetResolver';
 import { audioEngine, resolveModMusicPrefix } from '../../assets/audioEngine';
 import { resolveImageAssetUrl } from '../../assets/jyx2Assets';
 import { toLuaArray, type VersionBannerExtension } from '../../core/extensions/coreHookTypes';
-import { validateMod } from '../../core/mod/validateMod';
 import { APP_META, getAppReleaseInfo } from '../../core/meta/appMeta';
 import {
   RUNTIME_AND_EDITOR_CREDITS,
   TOOLCHAIN_CREDITS,
 } from '../../core/meta/openSourceCredits';
 import { rollProtagonistStats } from '../../core/rpg/roleLogic';
-import type { ModPackage } from '../../core/schema/modSchema';
 import type { RoleInstance } from '../../core/schema/saveSchema';
-import { isModSourceEditable } from '../../core/store/modSourceSchema';
-import { downloadPortableMod } from '../../platform/modPortableExport';
-import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
-import { LocalProjectModal } from '../store/LocalProjectModal';
-import { DeleteLocalConfirmModal } from '../common/DeleteLocalConfirmModal';
 import { CustomModPanelModal } from './CustomModPanelModal';
 import { t, tMod } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
 
-type MenuSubView = 'home' | 'name' | 'stats' | 'load' | 'mods' | 'settings' | 'info';
+type MenuSubView = 'home' | 'name' | 'stats' | 'load' | 'settings' | 'info';
 
 export const TitleScreen: React.FC = () => {
   useLocale();
-  const {
-    activeMod,
-    activeModOrigin,
-    builtinMods,
-    loadingMod,
-    customMods,
-    modExtensionRuntime,
-    selectBuiltinMod,
-    setActiveMod,
-    setActiveModOrigin,
-    saveCustomMod,
-    removeCustomMod,
-    startNewGame,
-    setAppMode,
-    exitToStore,
-    pushToast,
-    initPersistence,
-    invokeCustomLuaApi,
-  } = useGameStore();
-
-  const loadProjectIntoEditor = useEditorStore((s) => s.loadProjectIntoEditor);
-  const [showCloneModal, setShowCloneModal] = useState(false);
-  const [pendingDeleteMod, setPendingDeleteMod] = useState<ModPackage | null>(null);
-  const [deletingMod, setDeletingMod] = useState(false);
-
-  const isActiveModEditable = activeModOrigin
-    ? isModSourceEditable(activeModOrigin.sourceKind, activeModOrigin.writable)
-    : !builtinMods.some((b) => b.id === activeMod.meta.id);
+  const { activeMod, loadingMod, modExtensionRuntime, startNewGame, exitToStore, initPersistence, invokeCustomLuaApi } =
+    useGameStore();
 
   const [subView, setSubView] = useState<MenuSubView>('home');
 
@@ -122,37 +89,6 @@ export const TitleScreen: React.FC = () => {
       name: finalName,
     };
     startNewGame(finalRole, false);
-  };
-
-  const handleOpenEditor = () => {
-    if (!isActiveModEditable) {
-      setShowCloneModal(true);
-      return;
-    }
-    loadProjectIntoEditor(activeMod, activeModOrigin?.binding ?? null);
-    setAppMode('editor');
-  };
-
-  const handleImportMod = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text) as ModPackage;
-      const report = validateMod(parsed);
-      if (!report.valid) {
-        pushToast(t('MOD 校验失败：{message}', { message: report.errors[0]?.message ?? t('格式错误') }), 'warn');
-        return;
-      }
-      await saveCustomMod(parsed);
-      // saveCustomMod activates the MOD; do not let it inherit the previous MOD's trusted origin.
-      setActiveModOrigin({ sourceKind: 'inline-json' });
-      pushToast(t('已导入并激活 MOD【{name}】', { name: tMod(parsed.meta.name) }), 'success');
-    } catch {
-      pushToast(t('无法解析 MOD JSON 文件'), 'warn');
-    } finally {
-      e.target.value = '';
-    }
   };
 
   // Classic 12 attributes matching GameConst.ProItemDic + RandomPropertyComponent (4 columns x 3 rows)
@@ -251,7 +187,6 @@ export const TitleScreen: React.FC = () => {
           <span>
             {tMod(versionBanner?.text) || tMod(activeMod.meta.name)}　{t('· 版本')} {activeMod.meta.version}
           </span>
-          <GitHubLink />
           <button
             data-command="back"
             onClick={(e) => {
@@ -261,10 +196,6 @@ export const TitleScreen: React.FC = () => {
           >
             <ArrowLeft />
             {t('返回启动器')}
-          </button>
-          <button data-command="view" onClick={() => setSubView('mods')}>
-            <BookOpen />
-            {t('切换作品')}
           </button>
           <button data-command="info" onClick={() => setSubView('info')}>
             <ScrollText />
@@ -402,115 +333,6 @@ export const TitleScreen: React.FC = () => {
             </p>
           </article>
         </Sheet>
-      )}
-      {subView === 'mods' && (
-        <Sheet id="mods" title={t('切换作品')} seal={t('篇章')} onBack={back}>
-          <div className="ink-scroll save-list" data-scroll="">
-            <div className="ink-actions">
-              <label tabIndex={0} className="ink-btn" role="button">
-                {t('导入作品')}
-                <input type="file" accept=".json" onChange={handleImportMod} hidden />
-              </label>
-              <button
-                className="ink-btn"
-                onClick={() => {
-                  // Same self-contained file as the editor's "export & share" (custom assets embedded).
-                  void downloadPortableMod(activeMod, activeModOrigin?.binding ?? null)
-                    .then((res) =>
-                      pushToast(
-                        res.missing.length > 0
-                          ? t('已导出 {fileName}，但有 {count} 个资源文件找不到', { fileName: res.fileName, count: res.missing.length })
-                          : t('已导出 {fileName}', { fileName: res.fileName }),
-                        res.missing.length > 0 ? 'warn' : 'success'
-                      )
-                    )
-                    .catch(() => pushToast(t('导出失败'), 'warn'));
-                }}
-              >
-                {t('导出当前作品')}
-              </button>
-              <button className="ink-btn" onClick={handleOpenEditor}>
-                <Feather size={17} />
-                {isActiveModEditable ? t('打开 侠启Studio') : t('克隆到本地编辑')}
-              </button>
-            </div>
-            {builtinMods.map((bm) => (
-              <article className="save-row" key={bm.id}>
-                <div>
-                  <b>{t(bm.label)}</b>
-                  <p>{t(bm.subtitle)}</p>
-                </div>
-                <button
-                  className="ink-btn"
-                  disabled={loadingMod}
-                  onClick={async () => {
-                    await selectBuiltinMod(bm.id);
-                    back();
-                  }}
-                >
-                  {activeMod.meta.id === bm.id ? t('运行中') : t('切换')}
-                </button>
-              </article>
-            ))}
-            {customMods
-              .filter((m) => !builtinMods.some((b) => b.id === m.meta.id))
-              .map((m) => (
-                <article className="save-row" key={m.meta.id}>
-                  <div>
-                    <b>{tMod(m.meta.name)}</b>
-                    <p>{tMod(m.meta.description)}</p>
-                  </div>
-                  <button
-                    className="ink-btn"
-                    onClick={() => {
-                      setActiveMod(m, { sourceKind: 'local', writable: true });
-                      back();
-                    }}
-                  >
-                    {activeMod.meta.id === m.meta.id ? t('已启用') : t('启用')}
-                  </button>
-                  <button
-                    className="ink-danger"
-                    aria-label={t('删除 ') + m.meta.name}
-                    onClick={() => setPendingDeleteMod(m)}
-                  >
-                    <Trash2 size={17} />
-                  </button>
-                </article>
-              ))}
-          </div>
-        </Sheet>
-      )}
-      {showCloneModal && (
-        <LocalProjectModal
-          mode="clone"
-          cloneSource={{
-            mod: activeMod,
-            sourceName: activeModOrigin?.sourceName || t('只读数据源'),
-          }}
-          onClose={() => setShowCloneModal(false)}
-        />
-      )}
-      {pendingDeleteMod && (
-        <DeleteLocalConfirmModal
-          title={t('删除本地 MOD')}
-          targetName={tMod(pendingDeleteMod.meta.name)}
-          targetKindLabel={t('浏览器本地 MOD')}
-          supportsDeleteLocalFiles={false}
-          nonDiskNotice={t('该模组仅保存在浏览器本地数据库（IndexedDB）中，无本地磁盘文件；删除后无法恢复。')}
-          busy={deletingMod}
-          onCancel={() => setPendingDeleteMod(null)}
-          onConfirm={async () => {
-            setDeletingMod(true);
-            try {
-              await removeCustomMod(pendingDeleteMod.meta.id);
-              pushToast(t('已删除【{name}】', { name: tMod(pendingDeleteMod.meta.name) }), 'info');
-              setPendingDeleteMod(null);
-            } finally {
-              setDeletingMod(false);
-            }
-          }}
-        />
       )}
       <CustomModPanelModal />
       <GameLoadingScreen

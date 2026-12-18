@@ -1120,3 +1120,20 @@
   height: 1em;
   vertical-align: -0.12em;
 }
+
+/* GitHub sits in the footer as a plain link. */
+.library-footer .ink-github {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  cursor: pointer;
+  color: inherit;
+}
+.library-footer .ink-github:hover {
+  text-decoration: underline;
+}
+.library-footer .ink-github svg {
+  width: 1em;
+  height: 1em;
+}

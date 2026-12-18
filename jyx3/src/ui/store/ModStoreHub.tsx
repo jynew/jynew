@@ -413,25 +413,7 @@ export const ModStoreHub: React.FC = () => {
           <p className="library-brand-tagline">{t('自由社区，一切均免费')}</p>
         </div>
         <div className="ink-tools">
-          <GitHubLink />
-          {!isDesktopRuntime ? (
-            <SteamLink />
-          ) : (
-            <button
-              type="button"
-              data-testid="header-steam-workshop-btn"
-              className="ink-back library-steam-header-btn"
-              title={t('打开 Steam 创意工坊：浏览、搜索并订阅社区 MOD')}
-              onClick={openWorkshopPage}
-            >
-              <SteamIcon />
-              {t('创意工坊')}
-              <span
-                className={`library-steam-dot ${steamStatus?.sdkConnected ? 'online' : ''}`}
-                aria-hidden="true"
-              />
-            </button>
-          )}
+          {!isDesktopRuntime && <SteamLink />}
           <button data-command="view" className="ink-back" onClick={() => setOpen('studio')}>
             <Wrench />
             {t('制作工具')}
@@ -440,10 +422,12 @@ export const ModStoreHub: React.FC = () => {
             type="button"
             data-testid="header-source-settings-btn"
             className="ink-back"
+            aria-label={t('数据源设置')}
+            title={hasSourceError ? t('数据源异常或需要授权') : t('数据源设置')}
             onClick={() => setSourceModalMode('list')}
           >
             <Database />
-            {t('数据源设置')}{hasSourceError && <i title={t('数据源异常或需要授权')} />}
+            {hasSourceError && <i />}
           </button>
           <button
             data-command="start"
@@ -502,7 +486,11 @@ export const ModStoreHub: React.FC = () => {
                   <SteamIcon />
                   {isDesktopRuntime ? (
                     <>
-                      {t('创意工坊')} <ExternalLink aria-hidden="true" />
+                      {t('创意工坊')}
+                      <span
+                        className={`library-steam-dot ${steamStatus?.sdkConnected ? 'online' : ''}`}
+                        aria-hidden="true"
+                      />
                     </>
                   ) : (
                     <>
@@ -880,6 +868,8 @@ export const ModStoreHub: React.FC = () => {
           <a href={APP_META.issuesUrl} target="_blank" rel="noopener noreferrer">
             {t('问题反馈')}
           </a>
+          <i aria-hidden="true">·</i>
+          <GitHubLink />
         </div>
       </footer>
       {open === 'settings' && <GameSettings onBack={() => setOpen(null)} />}

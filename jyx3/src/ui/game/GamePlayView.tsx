@@ -1038,10 +1038,10 @@ export const GamePlayView: React.FC = () => {
             {lead && (
               <div className="world-hero">
                 <Portrait name={tMod(lead.name)} id={lead.portraitId} />
-                <div>
+                <div title={`${tr('经验')} ${lead.exp} / ${expNeed}`}>
                   <b>{tMod(lead.name)}</b> <small>{lead.level} {tr('级')}</small>
                   <Meter value={lead.exp} total={expNeed} kind="exp" />
-                  <small>
+                  <small className="sr-only">
                     {tr('经验')}　{lead.exp} / {expNeed}
                   </small>
                 </div>
