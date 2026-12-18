@@ -68,6 +68,8 @@ const STEAM_EXE_BASENAME = 'wuxia_launch';
 const WEBVIEW2_BOOTSTRAPPER = 'MicrosoftEdgeWebview2Setup.exe';
 /** Windows content depot of AppID 2098790 in Steamworks. */
 const DEFAULT_STEAM_DEPOT_ID = 2098791;
+/** Beta branch every upload is set live on (`--set-live=<branch>`, `--set-live=` for none). */
+const DEFAULT_STEAM_LIVE_BRANCH = 'v2.0';
 
 /** Steam runs this once after install: installs the WebView2 runtime when it is missing. */
 function buildInstallScriptVdf(appId: number): string {
@@ -87,15 +89,21 @@ function buildInstallScriptVdf(appId: number): string {
 `;
 }
 
-/** App build script for `steamcmd +run_app_build`. `setlive` stays empty on purpose. */
-function buildAppBuildVdf(appId: number, depotId: number, contentRoot: string, version: string): string {
+/** App build script for `steamcmd +run_app_build`; `setLive` is a beta branch, never `default`. */
+function buildAppBuildVdf(
+  appId: number,
+  depotId: number,
+  contentRoot: string,
+  version: string,
+  setLive: string
+): string {
   return `"AppBuild"
 {
 	"AppID"		"${appId}"
 	"Desc"		"v${version}"
 	"ContentRoot"		"${contentRoot.replace(/\\/g, '\\\\')}"
 	"BuildOutput"		"output"
-	"SetLive"		""
+	"SetLive"		"${setLive}"
 	"Depots"
 	{
 		"${depotId}"		"depot_build_${depotId}.vdf"
@@ -354,6 +362,12 @@ async function main(): Promise<void> {
   console.log('  ✓ 已附带 MOD开发者手册.md');
 
   // steamcmd build scripts, written next to the package (never inside it).
+  // Each upload goes live on the v2.0 beta branch at once. The default branch (the 1.x
+  // build players get) is never set from here: Steam requires doing that in Steamworks.
+  const setLiveBranch = (parseFlag(args, '--set-live') ?? DEFAULT_STEAM_LIVE_BRANCH).trim();
+  if (setLiveBranch.toLowerCase() === 'default' || !/^[A-Za-z0-9._-]*$/.test(setLiveBranch)) {
+    throw new Error(`无效的 SetLive 分支: ${setLiveBranch}（不能是 default）`);
+  }
   const depotIdRaw = parseFlag(args, '--depot-id') ?? String(DEFAULT_STEAM_DEPOT_ID);
   const depotId = Number.parseInt(depotIdRaw, 10);
   if (!Number.isInteger(depotId) || depotId <= 0) {
@@ -365,7 +379,7 @@ async function main(): Promise<void> {
   const hasInstallScript = fs.existsSync(path.join(outDir, 'installscript.vdf'));
   fs.writeFileSync(
     path.join(steamBuildDir, `app_build_${appId}.vdf`),
-    buildAppBuildVdf(appId, depotId, outDir, pkgVersion),
+    buildAppBuildVdf(appId, depotId, outDir, pkgVersion, setLiveBranch),
     'utf8'
   );
   fs.writeFileSync(
@@ -373,7 +387,7 @@ async function main(): Promise<void> {
     buildDepotBuildVdf(depotId, withAppIdFile, hasInstallScript),
     'utf8'
   );
-  console.log(`  ✓ 已生成 steamcmd 上传脚本 -> ${steamBuildDir}（DepotID ${depotId}，不会自动设为线上版本）`);
+  console.log(`  ✓ 已生成 steamcmd 上传脚本 -> ${steamBuildDir}（DepotID ${depotId}，上传后自动设为 ${setLiveBranch || '（不设分支）'} 分支）`);
 
   const stats = measureDir(outDir);
   console.log(
