@@ -66,6 +66,8 @@ function resolveSteamRedistributable(repoRoot: string): { src: string; destName:
 /** Executable name of the 1.x (Unity) Steam build (`jyx2/Assets/Editor/JynewBuildTools.cs`). */
 const STEAM_EXE_BASENAME = 'wuxia_launch';
 const WEBVIEW2_BOOTSTRAPPER = 'MicrosoftEdgeWebview2Setup.exe';
+/** Windows content depot of AppID 2098790 in Steamworks. */
+const DEFAULT_STEAM_DEPOT_ID = 2646321;
 
 /** Steam runs this once after install: installs the WebView2 runtime when it is missing. */
 function buildInstallScriptVdf(appId: number): string {
@@ -352,7 +354,7 @@ async function main(): Promise<void> {
   console.log('  ✓ 已附带 MOD开发者手册.md');
 
   // steamcmd build scripts, written next to the package (never inside it).
-  const depotIdRaw = parseFlag(args, '--depot-id') ?? String(appId + 1);
+  const depotIdRaw = parseFlag(args, '--depot-id') ?? String(DEFAULT_STEAM_DEPOT_ID);
   const depotId = Number.parseInt(depotIdRaw, 10);
   if (!Number.isInteger(depotId) || depotId <= 0) {
     throw new Error(`无效的 Steam DepotID: ${depotIdRaw}`);
