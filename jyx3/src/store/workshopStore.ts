@@ -10,6 +10,7 @@ import {
   type SteamWorkshopUserList,
 } from '../core/store/steamWorkshop';
 import {
+  deleteSteamWorkshopItem,
   favoriteWorkshopItem,
   queryWorkshop,
   voteWorkshopItem,
@@ -77,6 +78,8 @@ export interface WorkshopStoreState {
   loadBrowsePage: (page: number) => Promise<void>;
   setCompatOnly: (compatOnly: boolean) => Promise<void>;
   loadUserList: (list: SteamWorkshopUserList, page?: number) => Promise<void>;
+  refreshUserList: () => Promise<void>;
+  deletePublished: (publishedFileId: string, title: string) => Promise<{ ok: boolean; message?: string }>;
   vote: (publishedFileId: string, up: boolean) => Promise<boolean>;
   favorite: (publishedFileId: string, add: boolean) => Promise<boolean>;
 }
@@ -244,6 +247,50 @@ export const useWorkshopStore = create<WorkshopStoreState>((set, get) => ({
           ...(sdkConnected === undefined ? {} : { sdkConnected }),
         }))
     );
+  },
+
+  refreshUserList: async () => {
+    const { userList, user } = get();
+    await get().loadUserList(userList, user.page || 1);
+  },
+
+  deletePublished: async (publishedFileId, title) => {
+    const res = await deleteSteamWorkshopItem(publishedFileId, title);
+    if (res.ok) {
+      const strip = (entries: ModCatalogEntry[]) =>
+        entries.filter((e) => e.steamWorkshop?.publishedFileId !== publishedFileId);
+      set((s) => {
+        const nextUserEntries = strip(s.user.entries);
+        const removedFromUser = nextUserEntries.length < s.user.entries.length;
+        const nextBrowseEntries = strip(s.browse.entries);
+        const removedFromBrowse = nextBrowseEntries.length < s.browse.entries.length;
+        return {
+          user: {
+            ...s.user,
+            entries: nextUserEntries,
+            totalResults:
+              removedFromUser && typeof s.user.totalResults === 'number'
+                ? Math.max(0, s.user.totalResults - 1)
+                : s.user.totalResults,
+          },
+          browse: {
+            ...s.browse,
+            entries: nextBrowseEntries,
+            totalResults:
+              removedFromBrowse && typeof s.browse.totalResults === 'number'
+                ? Math.max(0, s.browse.totalResults - 1)
+                : s.browse.totalResults,
+          },
+          shelves: Object.fromEntries(
+            Object.entries(s.shelves).map(([id, list]) => [
+              id,
+              { ...list, entries: strip(list.entries) },
+            ])
+          ) as WorkshopStoreState['shelves'],
+        };
+      });
+    }
+    return { ok: res.ok, message: res.message };
   },
 
   vote: async (publishedFileId, up) => {

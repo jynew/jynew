@@ -166,6 +166,46 @@ impl Lang {
             Lang::Ko => format!("다음 로컬 폴더를 Steam 창작마당에 업로드합니다:\n\n{folder}\n\n제목: {title}\n\n업로드할까요? 게시를 누르지 않았다면 \"아니요\"를 누르세요."),
         }
     }
+
+    fn update_title(self) -> &'static str {
+        match self {
+            Lang::ZhHans => "确认更新 Steam 创意工坊作品信息",
+            Lang::ZhHant => "確認更新 Steam 工作坊作品資訊",
+            Lang::En => "Update Steam Workshop Item?",
+            Lang::Ja => "Steam ワークショップ作品の更新確認",
+            Lang::Ko => "Steam 창작마당 항목 업데이트 확인",
+        }
+    }
+
+    fn update_prompt(self, id: &str, title: &str) -> String {
+        match self {
+            Lang::ZhHans => format!("即将修改你的 Steam 创意工坊作品（ID: {id}）：\n\n标题：{title}\n\n确定要提交信息变更吗？如果你没有点击保存，请点击“否”。"),
+            Lang::ZhHant => format!("即將修改你的 Steam 工作坊作品（ID: {id}）：\n\n標題：{title}\n\n確定要提交資訊變更嗎？如果你沒有點選儲存，請點選「否」。"),
+            Lang::En => format!("This will update your Steam Workshop item (ID: {id}):\n\nTitle: {title}\n\nSubmit the changes? If you did not click Save, click No."),
+            Lang::Ja => format!("Steam ワークショップ作品（ID: {id}）を更新します：\n\nタイトル：{title}\n\n変更を送信しますか？保存を押していない場合は「いいえ」を選んでください。"),
+            Lang::Ko => format!("Steam 창작마당 항목(ID: {id})을 업데이트합니다:\n\n제목: {title}\n\n변경 사항을 제출할까요? 저장을 누르지 않았다면 \"아니요\"를 누르세요."),
+        }
+    }
+
+    fn delete_title(self) -> &'static str {
+        match self {
+            Lang::ZhHans => "确认永久删除 Steam 创意工坊作品",
+            Lang::ZhHant => "確認永久刪除 Steam 工作坊作品",
+            Lang::En => "Permanently Delete Workshop Item?",
+            Lang::Ja => "Steam ワークショップ作品の完全削除確認",
+            Lang::Ko => "Steam 창작마당 항목 영구 삭제 확인",
+        }
+    }
+
+    fn delete_prompt(self, id: &str, title: &str) -> String {
+        match self {
+            Lang::ZhHans => format!("警告：即将从 Steam 创意工坊【永久删除】以下作品（ID: {id}），此操作不可恢复！\n\n标题：{title}\n\n确定要永久删除吗？"),
+            Lang::ZhHant => format!("警告：即將從 Steam 工作坊【永久刪除】以下作品（ID: {id}），此操作無法復原！\n\n標題：{title}\n\n確定要永久刪除嗎？"),
+            Lang::En => format!("WARNING: This will PERMANENTLY DELETE your Steam Workshop item (ID: {id}). This cannot be undone!\n\nTitle: {title}\n\nDelete permanently?"),
+            Lang::Ja => format!("警告：Steam ワークショップから次の作品（ID: {id}）を【完全に削除】します。この操作は取り消せません！\n\nタイトル：{title}\n\n本当に削除しますか？"),
+            Lang::Ko => format!("경고: Steam 창작마당에서 다음 항목(ID: {id})을 【영구 삭제】합니다. 이 작업은 되돌릴 수 없습니다!\n\n제목: {title}\n\n영구 삭제할까요?"),
+        }
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -372,6 +412,18 @@ impl PathGuard {
     pub fn confirm_workshop_upload(&self, folder: &str, title: &str) -> bool {
         let lang = Lang::detect();
         native_confirm(lang.upload_title(), &lang.upload_prompt(folder, title))
+    }
+
+    /// Asks natively before updating metadata/visibility of a Steam Workshop item.
+    pub fn confirm_workshop_update(&self, published_file_id: &str, title: &str) -> bool {
+        let lang = Lang::detect();
+        native_confirm(lang.update_title(), &lang.update_prompt(published_file_id, title))
+    }
+
+    /// Asks natively before permanently deleting a Steam Workshop item.
+    pub fn confirm_workshop_delete(&self, published_file_id: &str, title: &str) -> bool {
+        let lang = Lang::detect();
+        native_confirm(lang.delete_title(), &lang.delete_prompt(published_file_id, title))
     }
 
     /// Why `target` itself can never be accessed, if so (checked before prompting).

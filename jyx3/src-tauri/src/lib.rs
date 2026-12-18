@@ -778,6 +778,72 @@ fn steam_workshop_publish_progress(
 }
 
 #[tauri::command]
+fn steam_workshop_update_item(
+    guard: State<'_, PathGuard>,
+    request: steam_workshop::SteamUpdateItemRequest,
+) -> Result<steam_workshop::SteamPublishProgress, String> {
+    if let Some(proj) = request
+        .project_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        guard.check(proj, Access::Read, Purpose::WorkshopPublish)?;
+    }
+    if let Some(preview) = request
+        .preview_image_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if std::path::Path::new(preview).is_absolute() {
+            guard.check(preview, Access::Read, Purpose::WorkshopPublish)?;
+        } else if request
+            .project_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_none()
+        {
+            return Err("预览图相对路径需要关联本地工程目录，或请填写绝对路径".to_string());
+        }
+    }
+    let display_title = request
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(request.published_file_id.trim());
+    if !guard.confirm_workshop_update(request.published_file_id.trim(), display_title) {
+        return Err("UPDATE_NOT_CONFIRMED".to_string());
+    }
+    steam_workshop::start_update_workshop_item(request)
+}
+
+#[tauri::command]
+async fn steam_workshop_delete_item(
+    guard: State<'_, PathGuard>,
+    published_file_id: String,
+    title: String,
+) -> Result<steam_workshop::SteamWorkshopActionResult, String> {
+    let clean_id = published_file_id.trim().to_string();
+    let id = clean_id
+        .parse::<u64>()
+        .map_err(|_| format!("无效的 Steam 创意工坊 ID: {clean_id}"))?;
+    let display_title = if title.trim().is_empty() {
+        clean_id.clone()
+    } else {
+        title.trim().to_string()
+    };
+    if !guard.confirm_workshop_delete(&clean_id, &display_title) {
+        return Err("DELETE_NOT_CONFIRMED".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || steam_workshop::delete_workshop_item(id))
+        .await
+        .map_err(|e| format!("删除任务异常: {e}"))?
+}
+
+#[tauri::command]
 fn steam_open_url(app: AppHandle, url: String, prefer_overlay: Option<bool>) -> Result<bool, String> {
     let trimmed = url.trim();
     if !steam_workshop::is_allowed_external_url(trimmed) {
@@ -1105,6 +1171,8 @@ pub fn run() {
             steam_workshop_read_project_meta,
             steam_workshop_start_publish,
             steam_workshop_publish_progress,
+            steam_workshop_update_item,
+            steam_workshop_delete_item,
             steam_open_url
         ])
         .build(context)

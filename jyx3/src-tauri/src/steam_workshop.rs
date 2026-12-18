@@ -30,6 +30,7 @@ const ITEM_STATE_DOWNLOAD_PENDING: u32 = 32;
 // Steamworks UGC Callback IDs (verified against Facepunch.Steamworks Win64 ABI)
 const CALLBACK_ID_CREATE_ITEM_RESULT: i32 = 3403;
 const CALLBACK_ID_SUBMIT_ITEM_UPDATE_RESULT: i32 = 3404;
+const CALLBACK_ID_DELETE_ITEM_RESULT: i32 = 3417;
 
 // EResult::k_EResultOK
 const STEAM_ERESULT_OK: i32 = 1;
@@ -60,6 +61,22 @@ struct CreateItemResultC {
 struct SubmitItemUpdateResultC {
     result: i32,
     user_needs_to_accept_legal: bool,
+    published_file_id: u64,
+}
+
+#[cfg(target_os = "windows")]
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+struct DeleteItemResultC {
+    result: i32,
+    published_file_id: u64,
+}
+
+#[cfg(not(target_os = "windows"))]
+#[repr(C, packed(4))]
+#[derive(Debug, Clone, Copy, Default)]
+struct DeleteItemResultC {
+    result: i32,
     published_file_id: u64,
 }
 
@@ -94,6 +111,20 @@ pub struct SteamPublishRequest {
     pub existing_published_file_id: Option<String>,
     pub mod_id: Option<String>,
     pub mod_version: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteamUpdateItemRequest {
+    pub published_file_id: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub visibility: Option<String>,
+    pub tags: Option<Vec<String>>,
+    pub preview_image_path: Option<String>,
+    pub project_path: Option<String>,
+    pub change_note: Option<String>,
+    pub ensure_compat_tag: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -166,6 +197,7 @@ pub struct SteamWorkshopItemPayload {
     pub jyx3_mod_cover_path: Option<String>,
     pub jyx3_mod_logo_path: Option<String>,
     pub jyx3_metadata: bool,
+    pub visibility: Option<String>,
     pub compatibility: String,
     pub source_origin: String,
 }
@@ -225,6 +257,7 @@ type FnUgcSetItemVisibility = unsafe extern "C" fn(*mut c_void, u64, i32) -> boo
 type FnUgcSetItemTags =
     unsafe extern "C" fn(*mut c_void, u64, *const SteamParamStringArrayC) -> bool;
 type FnUgcSubmitItemUpdate = unsafe extern "C" fn(*mut c_void, u64, *const c_char) -> u64;
+type FnUgcDeleteItem = unsafe extern "C" fn(*mut c_void, u64) -> u64;
 type FnUgcGetItemUpdateProgress =
     unsafe extern "C" fn(*mut c_void, u64, *mut u64, *mut u64) -> i32;
 type FnUtilsIsApiCallCompleted = unsafe extern "C" fn(*mut c_void, u64, *mut bool) -> bool;
@@ -261,6 +294,7 @@ struct SteamFlatApi {
     ugc_set_item_preview: Option<FnUgcSetItemStr>,
     ugc_set_item_metadata: Option<FnUgcSetItemStr>,
     ugc_submit_item_update: Option<FnUgcSubmitItemUpdate>,
+    ugc_delete_item: Option<FnUgcDeleteItem>,
     ugc_get_item_update_progress: Option<FnUgcGetItemUpdateProgress>,
     utils_is_api_call_completed: Option<FnUtilsIsApiCallCompleted>,
     utils_get_api_call_result: Option<FnUtilsGetApiCallResult>,
@@ -585,6 +619,10 @@ impl SteamFlatApi {
                 handle,
                 &["SteamAPI_ISteamUGC_SubmitItemUpdate"],
             );
+            let ugc_delete_item = transmute_sym::<FnUgcDeleteItem>(
+                handle,
+                &["SteamAPI_ISteamUGC_DeleteItem"],
+            );
             let ugc_get_item_update_progress = transmute_sym::<FnUgcGetItemUpdateProgress>(
                 handle,
                 &["SteamAPI_ISteamUGC_GetItemUpdateProgress"],
@@ -632,6 +670,7 @@ impl SteamFlatApi {
                 ugc_set_item_preview,
                 ugc_set_item_metadata,
                 ugc_submit_item_update,
+                ugc_delete_item,
                 ugc_get_item_update_progress,
                 utils_is_api_call_completed,
                 utils_get_api_call_result,
@@ -1646,6 +1685,7 @@ struct WebPublishedFileDetail {
     votes_down: Option<u64>,
     vote_score: Option<f32>,
     is_jyx3_metadata: bool,
+    visibility: Option<String>,
 }
 
 pub fn extract_workshop_ids_from_html(html: &str) -> Vec<String> {
@@ -2126,6 +2166,7 @@ fn assemble_item_payload(
         jyx3_mod_cover_path: inspected.mod_cover_path,
         jyx3_mod_logo_path: inspected.mod_logo_path,
         jyx3_metadata: web.map(|w| w.is_jyx3_metadata).unwrap_or(false),
+        visibility: web.and_then(|w| w.visibility.clone()),
         compatibility: inspected.compatibility,
         source_origin: source_origin.to_string(),
     }
@@ -2881,6 +2922,298 @@ pub fn start_publish_project(req: SteamPublishRequest) -> Result<SteamPublishPro
     Ok(initial)
 }
 
+fn execute_update_job(job_id: String, req: SteamUpdateItemRequest, published_file_id: u64) {
+    let fail = |msg: String| {
+        update_publish_job(&job_id, |j| {
+            j.phase = "error".to_string();
+            j.status_label = "更新失败".to_string();
+            j.error = Some(msg.clone());
+        });
+    };
+
+    let mgr = global_steam_manager();
+    if !mgr.ensure_initialized(true) {
+        fail("未连接到本地 Steam 客户端。请先启动并登录 Steam 客户端后重试更新。".to_string());
+        return;
+    }
+    let app_id = mgr.app_id();
+
+    let preview_file = if let Some(raw_prev) = req
+        .preview_image_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let base_root = req
+            .project_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        match resolve_preview_file(&base_root, Some(raw_prev)) {
+            Ok(f) => f,
+            Err(err) => {
+                fail(err);
+                return;
+            }
+        }
+    } else {
+        None
+    };
+
+    update_publish_job(&job_id, |j| {
+        j.phase = "uploading".to_string();
+        j.status_label = "正在提交 Steam 创意工坊信息变更…".to_string();
+    });
+
+    let result = (|| -> Result<(u64, bool), String> {
+        let (update_handle, submit_call) = {
+            let guard = mgr
+                .inner
+                .lock()
+                .map_err(|_| "无法锁定 Steamworks 状态".to_string())?;
+            let api = guard
+                .api
+                .as_ref()
+                .ok_or_else(|| "Steamworks 动态库不可用".to_string())?;
+            let ugc_ptr = api
+                .steam_ugc
+                .map(|f| unsafe { f() })
+                .unwrap_or(std::ptr::null_mut());
+            if ugc_ptr.is_null() {
+                return Err("ISteamUGC 接口不可用".to_string());
+            }
+            let start_fn = api
+                .ugc_start_item_update
+                .ok_or_else(|| "缺少 StartItemUpdate".to_string())?;
+            let submit_fn = api
+                .ugc_submit_item_update
+                .ok_or_else(|| "缺少 SubmitItemUpdate".to_string())?;
+
+            let handle = unsafe { start_fn(ugc_ptr, app_id, published_file_id) };
+            if handle == 0 {
+                return Err("StartItemUpdate 返回了无效句柄".to_string());
+            }
+
+            if let Some(title) = req.title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                let title_c = CString::new(title)
+                    .map_err(|_| "作品标题包含非法空字符".to_string())?;
+                if let Some(f) = api.ugc_set_item_title {
+                    unsafe {
+                        f(ugc_ptr, handle, title_c.as_ptr());
+                    }
+                }
+            }
+
+            if let Some(desc) = req.description.as_deref() {
+                let desc_c = CString::new(desc.trim())
+                    .map_err(|_| "作品简介包含非法空字符".to_string())?;
+                if let Some(f) = api.ugc_set_item_description {
+                    unsafe {
+                        f(ugc_ptr, handle, desc_c.as_ptr());
+                    }
+                }
+            }
+
+            if let Some(vis) = req.visibility.as_deref() {
+                if let Some(f) = api.ugc_set_item_visibility {
+                    unsafe {
+                        f(ugc_ptr, handle, parse_visibility(Some(vis)));
+                    }
+                }
+            }
+
+            if let Some(tags) = req.tags.as_ref() {
+                let mut cleaned_tags: Vec<String> = Vec::new();
+                let mut seen_tags: HashSet<String> = HashSet::new();
+                let compat_iter = if req.ensure_compat_tag.unwrap_or(true) {
+                    Some("jyx3".to_string())
+                } else {
+                    None
+                };
+                for t in compat_iter.into_iter().chain(tags.iter().cloned()) {
+                    let trimmed = t.trim().to_string();
+                    if !trimmed.is_empty() && seen_tags.insert(trimmed.to_ascii_lowercase()) {
+                        cleaned_tags.push(trimmed);
+                    }
+                }
+                if let Some(f) = api.ugc_set_item_tags {
+                    let c_tags: Vec<CString> = cleaned_tags
+                        .iter()
+                        .filter_map(|t| CString::new(t.as_str()).ok())
+                        .collect();
+                    let ptrs: Vec<*const c_char> = c_tags.iter().map(|s| s.as_ptr()).collect();
+                    let arr = SteamParamStringArrayC {
+                        strings: ptrs.as_ptr(),
+                        num_strings: ptrs.len() as i32,
+                    };
+                    unsafe {
+                        f(ugc_ptr, handle, &arr);
+                    }
+                }
+            }
+
+            if let (Some(prev_path), Some(set_prev_fn)) = (preview_file.as_ref(), api.ugc_set_item_preview) {
+                let prev_str = prev_path.to_string_lossy().to_string();
+                if let Ok(prev_c) = CString::new(prev_str) {
+                    unsafe {
+                        set_prev_fn(ugc_ptr, handle, prev_c.as_ptr());
+                    }
+                }
+            }
+
+            let note_str = req
+                .change_note
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Updated item details from JYX3 Workshop Manager");
+            let note_c = CString::new(note_str)
+                .unwrap_or_else(|_| CString::new("Updated item details").unwrap());
+            let call = unsafe { submit_fn(ugc_ptr, handle, note_c.as_ptr()) };
+            (handle, call)
+        };
+
+        let submitted: SubmitItemUpdateResultC = wait_for_steam_api_call(
+            mgr,
+            submit_call,
+            CALLBACK_ID_SUBMIT_ITEM_UPDATE_RESULT,
+            Some(update_handle),
+            &job_id,
+            120,
+        )?;
+        let code = submitted.result;
+        if code != STEAM_ERESULT_OK {
+            return Err(format!("更新 Steam 创意工坊失败: {}", format_steam_eresult(code)));
+        }
+        let final_id = if submitted.published_file_id != 0 {
+            submitted.published_file_id
+        } else {
+            published_file_id
+        };
+        Ok((final_id, submitted.user_needs_to_accept_legal))
+    })();
+
+    match result {
+        Ok((final_id, needs_legal)) => {
+            let final_id_str = final_id.to_string();
+            update_publish_job(&job_id, |j| {
+                j.phase = "done".to_string();
+                j.status_label = if needs_legal {
+                    "已更新成功（需在 Steam 同意创意工坊协议后公开）".to_string()
+                } else {
+                    "Steam 创意工坊作品信息已更新！".to_string()
+                };
+                j.published_file_id = Some(final_id_str.clone());
+                j.workshop_url = Some(format!(
+                    "https://steamcommunity.com/sharedfiles/filedetails/?id={final_id_str}"
+                ));
+                j.needs_legal_agreement = needs_legal;
+                j.legal_agreement_url = if needs_legal {
+                    Some(STEAM_WORKSHOP_LEGAL_URL.to_string())
+                } else {
+                    None
+                };
+                if j.bytes_total > 0 {
+                    j.bytes_processed = j.bytes_total;
+                }
+            });
+        }
+        Err(err) => fail(err),
+    }
+}
+
+pub fn start_update_workshop_item(req: SteamUpdateItemRequest) -> Result<SteamPublishProgress, String> {
+    let clean_id = req.published_file_id.trim();
+    let published_file_id = clean_id
+        .parse::<u64>()
+        .map_err(|_| format!("无效的 Steam 创意工坊 ID: {clean_id}"))?;
+    if let Some(title) = req.title.as_deref() {
+        if title.trim().is_empty() {
+            return Err("作品标题不能为空".to_string());
+        }
+    }
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let job_id = format!("ws_upd_{nonce}_{}", std::process::id());
+    let initial = SteamPublishProgress {
+        job_id: job_id.clone(),
+        phase: "uploading".to_string(),
+        status_label: "正在准备更新 Steam 创意工坊信息…".to_string(),
+        bytes_processed: 0,
+        bytes_total: 0,
+        published_file_id: Some(clean_id.to_string()),
+        workshop_url: Some(format!(
+            "https://steamcommunity.com/sharedfiles/filedetails/?id={clean_id}"
+        )),
+        needs_legal_agreement: false,
+        legal_agreement_url: None,
+        error: None,
+    };
+    if let Ok(mut map) = publish_jobs().lock() {
+        map.insert(job_id.clone(), initial.clone());
+    }
+    std::thread::spawn(move || {
+        execute_update_job(job_id, req, published_file_id);
+    });
+    Ok(initial)
+}
+
+pub fn delete_workshop_item(published_file_id: u64) -> Result<SteamWorkshopActionResult, String> {
+    let mgr = global_steam_manager();
+    if !mgr.ensure_initialized(true) {
+        return Ok(SteamWorkshopActionResult {
+            ok: false,
+            needs_steam_client: Some(true),
+            open_url: Some(format!(
+                "https://steamcommunity.com/sharedfiles/filedetails/?id={published_file_id}"
+            )),
+            message: Some("未连接到运行中的 Steam 客户端".to_string()),
+        });
+    }
+    let api_call = {
+        let guard = mgr
+            .inner
+            .lock()
+            .map_err(|_| "无法锁定 Steamworks 状态".to_string())?;
+        let api = guard
+            .api
+            .as_ref()
+            .ok_or_else(|| "Steamworks 动态库不可用".to_string())?;
+        let ugc_ptr = api
+            .steam_ugc
+            .map(|f| unsafe { f() })
+            .unwrap_or(std::ptr::null_mut());
+        if ugc_ptr.is_null() {
+            return Err("ISteamUGC 接口不可用".to_string());
+        }
+        let delete_fn = api
+            .ugc_delete_item
+            .ok_or_else(|| "当前 steam_api64.dll 不支持 DeleteItem".to_string())?;
+        unsafe { delete_fn(ugc_ptr, published_file_id) }
+    };
+    let deleted: DeleteItemResultC = wait_for_steam_api_call(
+        mgr,
+        api_call,
+        CALLBACK_ID_DELETE_ITEM_RESULT,
+        None,
+        "",
+        30,
+    )?;
+    if deleted.result != STEAM_ERESULT_OK {
+        return Err(format!("删除创意工坊作品失败: {}", format_steam_eresult(deleted.result)));
+    }
+    Ok(SteamWorkshopActionResult {
+        ok: true,
+        needs_steam_client: Some(false),
+        open_url: None,
+        message: Some("已从 Steam 创意工坊永久删除该作品".to_string()),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2891,6 +3224,7 @@ mod tests {
         {
             assert_eq!(std::mem::size_of::<CreateItemResultC>(), 24);
             assert_eq!(std::mem::size_of::<SubmitItemUpdateResultC>(), 16);
+            assert_eq!(std::mem::size_of::<DeleteItemResultC>(), 16);
         }
         assert_eq!(std::mem::size_of::<SteamParamStringArrayC>(), 16);
     }

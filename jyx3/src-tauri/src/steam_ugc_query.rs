@@ -325,6 +325,16 @@ fn needs_signed_in_user(opts: &SteamWorkshopQueryOptions) -> bool {
         )
 }
 
+fn format_visibility(code: i32) -> Option<String> {
+    match code {
+        0 => Some("public".to_string()),
+        1 => Some("friends".to_string()),
+        2 => Some("private".to_string()),
+        3 => Some("unlisted".to_string()),
+        _ => None,
+    }
+}
+
 fn c_buf_to_string(buf: &[u8]) -> String {
     let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
     String::from_utf8_lossy(&buf[..end]).trim().to_string()
@@ -607,8 +617,15 @@ fn sdk_query(
                 }
                 _ => None,
             };
-            let (votes_up, votes_down, score, file_size, created, updated) =
-                (d.votes_up, d.votes_down, d.score, d.file_size, d.time_created, d.time_updated);
+            let (votes_up, votes_down, score, file_size, created, updated, visibility_code) = (
+                d.votes_up,
+                d.votes_down,
+                d.score,
+                d.file_size,
+                d.time_created,
+                d.time_updated,
+                d.visibility,
+            );
 
             items.push((
                 id.clone(),
@@ -634,6 +651,7 @@ fn sdk_query(
                     votes_down: Some(votes_down as u64),
                     vote_score: score.is_finite().then_some(score.clamp(0.0, 1.0)),
                     is_jyx3_metadata,
+                    visibility: format_visibility(visibility_code),
                 }),
             ));
         }

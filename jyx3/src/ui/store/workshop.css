@@ -267,6 +267,58 @@
   margin: 0;
 }
 
+.workshop-user-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65em;
+  flex: none;
+}
+.workshop-user-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+}
+.workshop-vis-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.03em;
+  border: 1px solid transparent;
+}
+.workshop-vis-pill.vis-public {
+  background: #065f46e0;
+  color: #d1fae5;
+  border-color: #10b98166;
+}
+.workshop-vis-pill.vis-unlisted {
+  background: #1e3a8ae0;
+  color: #dbeafe;
+  border-color: #60a5fa66;
+}
+.workshop-vis-pill.vis-friends {
+  background: #78350fe0;
+  color: #fef3c7;
+  border-color: #f59e0b66;
+}
+.workshop-vis-pill.vis-private {
+  background: #3f3f46e6;
+  color: #f4f4f5;
+  border-color: #a1a1aa66;
+}
+.workshop-card-vis {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  z-index: 2;
+  pointer-events: none;
+}
+
 @container (max-width: 760px) {
   .workshop-hero {
     grid-template-columns: 1fr;

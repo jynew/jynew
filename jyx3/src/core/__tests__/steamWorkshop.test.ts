@@ -10,6 +10,7 @@ import {
   getWorkshopItemStatusBadge,
   getWorkshopRatingPercent,
   getWorkshopStatusTags,
+  getWorkshopVisibilityBadge,
   inferWorkshopRemoteCompat,
   isLikelyLegacyWorkshopItem,
   isPlayableWorkshopEntry,
@@ -202,6 +203,17 @@ describe('Steam Workshop core domain, Web isolation & homepage integration', () 
     expect(getWorkshopRatingPercent(voted)).toBe(90);
     expect(getWorkshopRatingPercent(buildCatalogEntryFromWorkshopItem(makePayload()).steamWorkshop)).toBeNull();
     expect(getWorkshopStatusTags().has('2.0兼容')).toBe(true);
+
+    expect(getWorkshopVisibilityBadge('public')).toEqual({ label: '公开', tone: 'public' });
+    expect(getWorkshopVisibilityBadge('private')).toEqual({ label: '私密', tone: 'private' });
+    expect(getWorkshopVisibilityBadge('unlisted')).toEqual({ label: '仅限链接', tone: 'unlisted' });
+    expect(getWorkshopVisibilityBadge('friends')).toEqual({ label: '仅好友', tone: 'friends' });
+    expect(getWorkshopVisibilityBadge(undefined)).toBeNull();
+    const withVis = buildCatalogEntryFromWorkshopItem(
+      makePayload({ visibility: 'private', ownerSteamId: '76561198000000001' })
+    ).steamWorkshop!;
+    expect(withVis.visibility).toBe('private');
+    expect(withVis.ownerSteamId).toBe('76561198000000001');
   });
 
   it('puts only subscribed, fully downloaded JYX3 Workshop MODs on the "全部" shelf', () => {

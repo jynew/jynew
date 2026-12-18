@@ -76,6 +76,8 @@ export const SteamWorkshopItemMetaSchema = z.object({
   votesDown: z.number().int().min(0).optional(),
   /** Steam's weighted 0..1 vote score. */
   voteScore: z.number().min(0).max(1).optional(),
+  visibility: z.enum(['public', 'friends', 'private', 'unlisted']).optional(),
+  ownerSteamId: z.string().optional(),
   sourceOrigin: z.enum(['subscribed', 'disk', 'browse']).default('browse'),
 });
 export type SteamWorkshopItemMeta = z.infer<typeof SteamWorkshopItemMetaSchema>;

@@ -5,6 +5,7 @@ import {
   type SteamPublishMeta,
   type SteamPublishProgress,
   type SteamPublishRequest,
+  type SteamUpdateItemRequest,
   type SteamWorkshopActionResult,
   type SteamWorkshopItemState,
   type SteamWorkshopQueryOptions,
@@ -274,6 +275,40 @@ export async function getSteamWorkshopPublishProgress(
     });
   } catch {
     return null;
+  }
+}
+
+export async function startUpdateSteamWorkshopItem(
+  request: SteamUpdateItemRequest
+): Promise<SteamPublishProgress> {
+  if (!isTauriRuntime()) {
+    throw new Error(t('网页版不支持修改 Steam 创意工坊作品，请在 PC 本地客户端中操作'));
+  }
+  return tauriInvoke<SteamPublishProgress>('steam_workshop_update_item', { request });
+}
+
+export async function deleteSteamWorkshopItem(
+  publishedFileId: string,
+  title: string
+): Promise<SteamWorkshopActionResult> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      needsSteamClient: true,
+      openUrl: getSteamWorkshopItemUrl(publishedFileId),
+      message: t('网页版不支持删除 Steam 创意工坊作品'),
+    };
+  }
+  try {
+    return await tauriInvoke<SteamWorkshopActionResult>('steam_workshop_delete_item', {
+      publishedFileId,
+      title,
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      message: (err as Error).message || t('删除创意工坊作品失败'),
+    };
   }
 }
 

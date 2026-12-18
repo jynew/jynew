@@ -7,16 +7,22 @@ import {
   ExternalLink,
   Flame,
   Heart,
+  HeartOff,
   Loader2,
   Play,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   ThumbsUp,
   Upload,
   Users,
   X,
 } from 'lucide-react';
-import { resolveStoreEntryAssetUrl } from '../../platform/localWorkspace';
+import type { ModPackage } from '../../core/schema/modSchema';
+import {
+  readModPackageFromLocalEntry,
+  resolveStoreEntryAssetUrl,
+} from '../../platform/localWorkspace';
 import { t } from '../../core/i18n';
 import type { ModCatalogEntry, ResolvedStoreModItem } from '../../core/store/modSourceSchema';
 import {
@@ -27,6 +33,7 @@ import {
   getWorkshopDownloadPercent,
   getWorkshopItemStatusBadge,
   getWorkshopRatingPercent,
+  getWorkshopVisibilityBadge,
   isLikelyLegacyWorkshopItem,
   isPlayableWorkshopEntry,
   JYX3_STEAM_WORKSHOP_URL,
@@ -34,6 +41,7 @@ import {
   STEAM_WORKSHOP_SORT_OPTIONS,
   STEAM_WORKSHOP_SOURCE_ID,
   STEAM_WORKSHOP_TREND_DAYS,
+  type SteamPublishVisibility,
   type SteamWorkshopSort,
   type SteamWorkshopUserList,
 } from '../../core/store/steamWorkshop';
@@ -52,6 +60,8 @@ import { useCommands } from '../game/controls/navigation';
 import { SteamIcon } from '../game/Ink';
 import { LocalProjectModal } from './LocalProjectModal';
 import { ModDetailModal } from './ModDetailModal';
+import { SteamWorkshopManageModal } from './SteamWorkshopManageModal';
+import { SteamWorkshopPublishModal } from '../editor/SteamWorkshopPublishModal';
 import { useStoreModLaunch } from './useStoreModLaunch';
 import './library.css';
 import './workshop.css';
@@ -96,6 +106,8 @@ function overlayLibraryState(
         downloadTotalBytes: lw.downloadTotalBytes,
         installDir: lw.installDir,
         compatibility: lw.compatibility,
+        visibility: ws.visibility ?? lw.visibility,
+        ownerSteamId: ws.ownerSteamId ?? lw.ownerSteamId,
       },
     };
   }
@@ -136,15 +148,34 @@ interface CardProps {
   busy: boolean;
   launching: boolean;
   sdkConnected: boolean;
+  manageMode?: 'published' | 'favorited' | 'library';
   onOpen: (item: ResolvedStoreModItem) => void;
   onPlay: (item: ResolvedStoreModItem) => void;
   onSubscribe: (item: ResolvedStoreModItem) => void;
+  onManage?: (item: ResolvedStoreModItem) => void;
+  onUnfavorite?: (item: ResolvedStoreModItem) => void;
+  onUpdateSubscribed?: (item: ResolvedStoreModItem) => void;
+  onUnsubscribe?: (item: ResolvedStoreModItem) => void;
 }
 
-const WorkshopCard: React.FC<CardProps> = ({ item, busy, launching, sdkConnected, onOpen, onPlay, onSubscribe }) => {
+const WorkshopCard: React.FC<CardProps> = ({
+  item,
+  busy,
+  launching,
+  sdkConnected,
+  manageMode,
+  onOpen,
+  onPlay,
+  onSubscribe,
+  onManage,
+  onUnfavorite,
+  onUpdateSubscribed,
+  onUnsubscribe,
+}) => {
   const { entry } = item;
   const ws = entry.steamWorkshop!;
   const badge = getWorkshopItemStatusBadge(ws);
+  const visBadge = manageMode === 'published' ? getWorkshopVisibilityBadge(ws.visibility) : null;
   const pct = getWorkshopDownloadPercent(ws);
   const rating = getWorkshopRatingPercent(ws);
   const playable = isPlayableWorkshopEntry(entry);
@@ -165,6 +196,11 @@ const WorkshopCard: React.FC<CardProps> = ({ item, busy, launching, sdkConnected
           <SteamIcon />
           {badge.label}
         </span>
+        {visBadge && (
+          <span className={`workshop-vis-pill workshop-card-vis vis-${visBadge.tone}`}>
+            {visBadge.label}
+          </span>
+        )}
         {pct !== null && (
           <span className="workshop-progress" aria-hidden="true">
             <i style={{ width: `${Math.max(pct, 4)}%` }} />
@@ -196,6 +232,51 @@ const WorkshopCard: React.FC<CardProps> = ({ item, busy, launching, sdkConnected
         <button type="button" className="ink-back library-card-detail-btn" onClick={() => onOpen(item)}>
           {t('详情')}
         </button>
+        {manageMode === 'published' && onManage && (
+          <button
+            type="button"
+            className="ink-btn"
+            data-testid={`workshop-manage-btn-${ws.publishedFileId}`}
+            onClick={() => onManage(item)}
+          >
+            <SlidersHorizontal />
+            {t('管理')}
+          </button>
+        )}
+        {manageMode === 'favorited' && onUnfavorite && (
+          <button
+            type="button"
+            className="ink-back"
+            disabled={busy}
+            title={t('取消 Steam 收藏')}
+            onClick={() => onUnfavorite(item)}
+          >
+            <HeartOff />
+            {t('取消收藏')}
+          </button>
+        )}
+        {manageMode === 'library' && ws.needsUpdate && onUpdateSubscribed && (
+          <button
+            type="button"
+            className="ink-btn"
+            disabled={busy || ws.downloading}
+            onClick={() => onUpdateSubscribed(item)}
+          >
+            <RefreshCw />
+            {t('更新')}
+          </button>
+        )}
+        {manageMode === 'library' && ws.subscribed && onUnsubscribe && (
+          <button
+            type="button"
+            className="ink-back"
+            disabled={busy}
+            title={t('取消订阅')}
+            onClick={() => onUnsubscribe(item)}
+          >
+            {t('退订')}
+          </button>
+        )}
         {playable ? (
           <button type="button" className="ink-primary" disabled={launching} onClick={() => onPlay(item)}>
             {launching ? <Loader2 className="animate-spin" /> : <Play />}
@@ -307,6 +388,8 @@ export const SteamWorkshopPage: React.FC = () => {
   const syncLibrary = useModStore((s) => s.syncSteamWorkshopSource);
   const reconnect = useModStore((s) => s.reconnectSteamWorkshop);
   const subscribe = useModStore((s) => s.subscribeSteamItem);
+  const unsubscribe = useModStore((s) => s.unsubscribeSteamItem);
+  const downloadItem = useModStore((s) => s.downloadSteamItem);
 
   const ws = useWorkshopStore();
 
@@ -315,6 +398,14 @@ export const SteamWorkshopPage: React.FC = () => {
   const [heroIndex, setHeroIndex] = useState(0);
   const [detailKey, setDetailKey] = useState<string | null>(null);
   const [cloneItem, setCloneItem] = useState<ResolvedStoreModItem | null>(null);
+  const [manageKey, setManageKey] = useState<string | null>(null);
+  const [publishPickerOpen, setPublishPickerOpen] = useState(false);
+  const [publishModalData, setPublishModalData] = useState<{
+    mod: ModPackage;
+    projectPath: string;
+    publishedFileId?: string;
+    visibility?: SteamPublishVisibility;
+  } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const { launch, launchingKey } = useStoreModLaunch((item) => setCloneItem(item));
 
@@ -366,6 +457,23 @@ export const SteamWorkshopPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [libraryEntries, ws.shelves, ws.browse.entries, ws.user.entries, libraryReady, prefs, saveCounts]);
   const detailItem = detailKey ? allKnownItems.get(detailKey) ?? null : null;
+  const manageItem = manageKey ? allKnownItems.get(manageKey) ?? null : null;
+
+  const localPublishCandidates = useMemo(() => {
+    const out: ModCatalogEntry[] = [];
+    const seen = new Set<string>();
+    for (const src of sources) {
+      if (src.config.kind !== 'local' && src.config.kind !== 'local-dir') continue;
+      for (const m of src.mods) {
+        if (!m.projectPath || m.projectFormat === 'single-file') continue;
+        const norm = m.projectPath.toLowerCase();
+        if (seen.has(norm)) continue;
+        seen.add(norm);
+        out.push(m);
+      }
+    }
+    return out;
+  }, [sources]);
 
   useEffect(() => {
     void syncLibrary();
@@ -400,7 +508,7 @@ export const SteamWorkshopPage: React.FC = () => {
       searchRef.current?.focus();
       return true;
     }
-    if (cmd === 'back' && !detailKey && !cloneItem) {
+    if (cmd === 'back' && !detailKey && !cloneItem && !manageKey && !publishModalData && !publishPickerOpen) {
       if (document.activeElement === searchRef.current) {
         searchRef.current?.blur();
       } else {
@@ -449,7 +557,65 @@ export const SteamWorkshopPage: React.FC = () => {
     if (st?.sdkConnected) void ws.loadHome(true);
   };
 
-  const renderGrid = (entries: ModCatalogEntry[], testId: string) => (
+  const handleUnfavorite = async (item: ResolvedStoreModItem) => {
+    const id = item.entry.steamWorkshop?.publishedFileId;
+    if (!id) return;
+    const ok = await ws.favorite(id, false);
+    pushToast(ok ? t('已取消 Steam 收藏') : t('操作失败，请检查 Steam 客户端连接'), ok ? 'info' : 'warn');
+  };
+
+  const handleUpdateSubscribed = async (item: ResolvedStoreModItem) => {
+    const id = item.entry.steamWorkshop?.publishedFileId;
+    if (!id) return;
+    const res = await downloadItem(id);
+    pushToast(res.ok ? t('已触发更新下载') : t('更新请求失败'), res.ok ? 'success' : 'warn');
+  };
+
+  const handleUnsubscribe = async (item: ResolvedStoreModItem) => {
+    const id = item.entry.steamWorkshop?.publishedFileId;
+    if (!id) return;
+    const res = await unsubscribe(id);
+    if (res.ok) {
+      pushToast(t('已取消订阅'), 'info');
+    } else if (res.openUrl) {
+      void openSteamExternalUrl(res.openUrl, false);
+    } else {
+      pushToast(t('取消订阅失败'), 'warn');
+    }
+  };
+
+  const openLocalProjectForPublish = async (entry: ModCatalogEntry) => {
+    if (!entry.projectPath) return;
+    try {
+      const loaded = await readModPackageFromLocalEntry(entry);
+      setPublishPickerOpen(false);
+      setPublishModalData({
+        mod: loaded.mod,
+        projectPath: entry.projectPath,
+      });
+    } catch (err) {
+      pushToast(t('读取本地工程失败: {message}', { message: (err as Error).message }), 'warn');
+    }
+  };
+
+  const handlePublishLocalClick = () => {
+    if (localPublishCandidates.length === 0) {
+      pushToast(t('未检测到本地磁盘 MOD 工程，请先在侠启Studio 创建或保存本地工程'), 'info');
+      setAppMode('editor');
+      return;
+    }
+    if (localPublishCandidates.length === 1) {
+      void openLocalProjectForPublish(localPublishCandidates[0]);
+      return;
+    }
+    setPublishPickerOpen(true);
+  };
+
+  const renderGrid = (
+    entries: ModCatalogEntry[],
+    testId: string,
+    manageMode?: 'published' | 'favorited' | 'library'
+  ) => (
     <div className="library-grid workshop-grid" data-testid={testId}>
       {entries.map((raw) => {
         const item = toItem(raw);
@@ -460,9 +626,14 @@ export const SteamWorkshopPage: React.FC = () => {
             busy={steamBusyItemId === item.entry.steamWorkshop?.publishedFileId}
             launching={launchingKey === item.key}
             sdkConnected={sdkConnected}
+            manageMode={manageMode}
             onOpen={(it) => setDetailKey(it.key)}
             onPlay={(it) => void launch(it, 'title')}
             onSubscribe={(it) => void handleSubscribe(it)}
+            onManage={(it) => setManageKey(it.key)}
+            onUnfavorite={(it) => void handleUnfavorite(it)}
+            onUpdateSubscribed={(it) => void handleUpdateSubscribed(it)}
+            onUnsubscribe={(it) => void handleUnsubscribe(it)}
           />
         );
       })}
@@ -803,7 +974,8 @@ export const SteamWorkshopPage: React.FC = () => {
               ) : (
                 renderGrid(
                   libraryEntries.filter((e) => e.steamWorkshop?.subscribed || e.steamWorkshop?.installed),
-                  'workshop-library-grid'
+                  'workshop-library-grid',
+                  'library'
                 )
               )}
             </>
@@ -811,20 +983,50 @@ export const SteamWorkshopPage: React.FC = () => {
 
           {tab === 'user' && (
             <>
-              <div className="library-quick-filters" role="group" aria-label={t('我的工坊')}>
-                {USER_LISTS.map((list) => (
+              <div className="workshop-user-bar">
+                <div className="library-quick-filters" role="group" aria-label={t('我的工坊')}>
+                  {USER_LISTS.map((list) => (
+                    <button
+                      key={list.id}
+                      type="button"
+                      className="library-chip"
+                      aria-pressed={ws.userList === list.id}
+                      onClick={() => void ws.loadUserList(list.id)}
+                    >
+                      {t(list.label)}
+                    </button>
+                  ))}
+                </div>
+                <div className="workshop-user-actions">
                   <button
-                    key={list.id}
                     type="button"
-                    className="library-chip"
-                    aria-pressed={ws.userList === list.id}
-                    onClick={() => void ws.loadUserList(list.id)}
+                    className="ink-back"
+                    disabled={ws.user.loading}
+                    onClick={() => void ws.refreshUserList()}
                   >
-                    {t(list.label)}
+                    <RefreshCw className={ws.user.loading ? 'animate-spin' : undefined} />
+                    {t('刷新')}
                   </button>
-                ))}
+                  <button
+                    type="button"
+                    className="ink-primary"
+                    onClick={handlePublishLocalClick}
+                  >
+                    <Upload />
+                    {t('发布本地工程')}
+                  </button>
+                </div>
               </div>
-              {renderListState(ws.user, t('这里还是空的'), false) ?? renderGrid(ws.user.entries, 'workshop-user-grid')}
+              {renderListState(ws.user, t('这里还是空的'), false) ??
+                renderGrid(
+                  ws.user.entries,
+                  'workshop-user-grid',
+                  ws.userList === 'published'
+                    ? 'published'
+                    : ws.userList === 'favorited'
+                      ? 'favorited'
+                      : undefined
+                )}
               <Pagination list={ws.user} onPage={(p) => void ws.loadUserList(ws.userList, p)} />
             </>
           )}
@@ -843,7 +1045,81 @@ export const SteamWorkshopPage: React.FC = () => {
             setDetailKey(null);
             setCloneItem(it);
           }}
+          onManageWorkshop={(it) => {
+            setDetailKey(null);
+            setManageKey(it.key);
+          }}
         />
+      )}
+      {manageItem?.entry.steamWorkshop && (
+        <SteamWorkshopManageModal
+          entry={manageItem.entry}
+          onClose={() => setManageKey(null)}
+          onChanged={() => {
+            void ws.refreshUserList();
+            void syncLibrary();
+          }}
+          onDeleted={() => {
+            setManageKey(null);
+            void syncLibrary();
+          }}
+          onOpenContentPublish={(projectPath, mod, publishedFileId, visibility) => {
+            setManageKey(null);
+            setPublishModalData({ mod, projectPath, publishedFileId, visibility });
+          }}
+        />
+      )}
+      {publishModalData && (
+        <SteamWorkshopPublishModal
+          mod={publishModalData.mod}
+          projectPath={publishModalData.projectPath}
+          initialPublishedFileId={publishModalData.publishedFileId}
+          initialVisibility={publishModalData.visibility}
+          onPublished={() => {
+            void ws.refreshUserList();
+            void syncLibrary();
+          }}
+          onClose={() => setPublishModalData(null)}
+        />
+      )}
+      {publishPickerOpen && (
+        <div
+          className="fixed inset-0 z-[125] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setPublishPickerOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[80vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-amber-500/40 bg-[#14161e] text-xs text-stone-100 shadow-2xl"
+          >
+            <header className="flex items-center justify-between border-b border-stone-800 bg-[#191c27] px-5 py-3.5">
+              <h2 className="text-sm font-bold text-amber-200">{t('选择要发布的本地工程')}</h2>
+              <button
+                type="button"
+                aria-label={t('关闭')}
+                onClick={() => setPublishPickerOpen(false)}
+                className="rounded-lg border border-stone-700 bg-stone-900 p-1.5 text-stone-300 hover:border-amber-500"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </header>
+            <div className="flex-1 space-y-2 overflow-y-auto p-4">
+              {localPublishCandidates.map((c) => (
+                <button
+                  key={c.projectPath}
+                  type="button"
+                  onClick={() => void openLocalProjectForPublish(c)}
+                  className="flex w-full flex-col gap-1 rounded-xl border border-stone-800 bg-stone-900/60 p-3 text-left transition hover:border-amber-400 hover:bg-amber-500/10"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-stone-100">{c.name}</span>
+                    <span className="font-mono text-[11px] text-stone-400">v{c.version}</span>
+                  </div>
+                  <span className="truncate font-mono text-[11px] text-stone-400">{c.projectPath}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
       )}
       {cloneItem && (
         <LocalProjectModal mode="clone" cloneSource={{ item: cloneItem }} onClose={() => setCloneItem(null)} />

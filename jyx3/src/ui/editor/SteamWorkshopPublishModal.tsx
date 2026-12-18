@@ -38,6 +38,9 @@ export interface SteamWorkshopPublishModalProps {
   projectPath?: string;
   /** Optional hook to save/persist the project to disk and return the saved disk path before publishing. */
   ensureSavedProjectPath?: () => Promise<string | null>;
+  initialPublishedFileId?: string;
+  initialVisibility?: SteamPublishVisibility;
+  onPublished?: (publishedFileId: string) => void;
   onClose: () => void;
 }
 
@@ -45,6 +48,9 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
   mod,
   projectPath,
   ensureSavedProjectPath,
+  initialPublishedFileId,
+  initialVisibility,
+  onPublished,
   onClose,
 }) => {
   useLocale();
@@ -52,11 +58,15 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
 
   const [steamStatus, setSteamStatus] = useState<SteamWorkshopStatus | null>(null);
   const [checkingSteam, setCheckingSteam] = useState(true);
-  const [mode, setMode] = useState<'new' | 'update'>('new');
-  const [existingId, setExistingId] = useState('');
+  const [mode, setMode] = useState<'new' | 'update'>(() =>
+    initialPublishedFileId ? 'update' : 'new'
+  );
+  const [existingId, setExistingId] = useState(() => initialPublishedFileId ?? '');
   const [title, setTitle] = useState(mod.meta.name || '');
   const [description, setDescription] = useState(mod.meta.description || '');
-  const [visibility, setVisibility] = useState<SteamPublishVisibility>('public');
+  const [visibility, setVisibility] = useState<SteamPublishVisibility>(
+    initialVisibility ?? 'public'
+  );
   const [tagsText, setTagsText] = useState(() =>
     Array.from(new Set([JYX3_WORKSHOP_COMPAT_TAG, ...(mod.meta.tags ?? [])])).join(', ')
   );
@@ -85,9 +95,9 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
         setSteamStatus(status);
         if (meta?.publishedFileId) {
           setMode('update');
-          setExistingId(meta.publishedFileId);
+          setExistingId(initialPublishedFileId || meta.publishedFileId);
           if (meta.title) setTitle(meta.title);
-          if (meta.visibility) setVisibility(meta.visibility);
+          if (meta.visibility) setVisibility(initialVisibility ?? meta.visibility);
           if (meta.tags?.length) setTagsText(meta.tags.join(', '));
           if (meta.previewImagePath) setPreviewPath(meta.previewImagePath);
         }
@@ -102,7 +112,7 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
         pollTimerRef.current = null;
       }
     };
-  }, [projectPath]);
+  }, [projectPath, initialPublishedFileId, initialVisibility]);
 
   useEscapeKey(() => {
     if (!submitting) onClose();
@@ -186,6 +196,9 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
             }
             if (cur.phase === 'done') {
               void syncSteamWorkshopSource();
+              if (cur.publishedFileId) {
+                onPublished?.(cur.publishedFileId);
+              }
             }
           }
         });

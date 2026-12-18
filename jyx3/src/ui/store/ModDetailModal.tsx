@@ -9,6 +9,7 @@ import {
   MoreHorizontal,
   Play,
   RefreshCw,
+  SlidersHorizontal,
   Star,
   ThumbsDown,
   ThumbsUp,
@@ -31,6 +32,7 @@ import {
   getWorkshopDownloadPercent,
   getWorkshopItemStatusBadge,
   getWorkshopRatingPercent,
+  getWorkshopVisibilityBadge,
   isLikelyLegacyWorkshopItem,
   isPlayableWorkshopEntry,
   JYX3_WORKSHOP_COMPAT_TAG,
@@ -60,6 +62,7 @@ interface ModDetailModalProps {
   onLaunch: (item: ResolvedStoreModItem, target: 'title' | 'editor') => void;
   onCloneToLocal: (item: ResolvedStoreModItem) => void;
   onDeleteLocal?: (item: ResolvedStoreModItem) => void;
+  onManageWorkshop?: (item: ResolvedStoreModItem) => void;
 }
 
 function formatBytes(bytes?: number): string {
@@ -74,6 +77,7 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
   onLaunch,
   onCloneToLocal,
   onDeleteLocal,
+  onManageWorkshop,
 }) => {
   useLocale();
   const { saves, loadFromSave, pushToast } = useGameStore();
@@ -117,6 +121,14 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
   const ws = entry.steamWorkshop;
   const playable = isPlayableWorkshopEntry(entry);
   const wsBadge = ws ? getWorkshopItemStatusBadge(ws) : null;
+  const wsVisBadge = ws ? getWorkshopVisibilityBadge(ws.visibility) : null;
+  const isWorkshopOwner = Boolean(
+    ws &&
+      steamStatus?.sdkConnected &&
+      steamStatus.steamId &&
+      ws.ownerSteamId &&
+      steamStatus.steamId === ws.ownerSteamId
+  );
   const wsPct = getWorkshopDownloadPercent(ws);
   const wsBusy = Boolean(ws && steamBusyItemId === ws.publishedFileId);
   const canPublishLocalToSteam = Boolean(
@@ -255,6 +267,7 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
             <div className="detail-workshop-box">
               <p title={`ID: ${ws.publishedFileId}`}>
                 <SteamIcon aria-hidden="true" /> {wsPct !== null ? `${wsPct}%` : ''}
+                {wsVisBadge ? ` · ${wsVisBadge.label}` : ''}
                 {ws.subscriptions ? t(' · 订阅数 {val}', { val: formatSteamCount(ws.subscriptions) }) : ''}
                 {ws.favorited ? t(' · 收藏 {val}', { val: formatSteamCount(ws.favorited) }) : ''}
                 {ws.views ? t(' · 浏览 {val}', { val: formatSteamCount(ws.views) }) : ''}
@@ -289,6 +302,16 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
                     <Star />
                     {t('加入 Steam 收藏')}
                   </button>
+                  {isWorkshopOwner && onManageWorkshop && (
+                    <button
+                      type="button"
+                      className="ink-btn"
+                      onClick={() => onManageWorkshop(item)}
+                    >
+                      <SlidersHorizontal />
+                      {t('管理作品')}
+                    </button>
+                  )}
                 </div>
               )}
             </div>

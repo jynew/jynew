@@ -185,6 +185,7 @@ export interface SteamWorkshopItemPayload {
   jyx3ModCoverPath?: string;
   jyx3ModLogoPath?: string;
   jyx3Metadata?: boolean;
+  visibility?: SteamPublishVisibility;
   compatibility: SteamWorkshopCompatibility;
   sourceOrigin: 'subscribed' | 'disk' | 'browse';
 }
@@ -228,6 +229,18 @@ export interface SteamPublishRequest {
   existingPublishedFileId?: string;
   modId?: string;
   modVersion?: string;
+}
+
+export interface SteamUpdateItemRequest {
+  publishedFileId: string;
+  title?: string;
+  description?: string;
+  visibility?: SteamPublishVisibility;
+  tags?: string[];
+  previewImagePath?: string;
+  projectPath?: string;
+  changeNote?: string;
+  ensureCompatTag?: boolean;
 }
 
 export type SteamPublishPhase =
@@ -349,6 +362,24 @@ export function getWorkshopDownloadPercent(meta?: SteamWorkshopItemMeta): number
   return 0;
 }
 
+export function getWorkshopVisibilityBadge(visibility?: SteamPublishVisibility): {
+  label: string;
+  tone: SteamPublishVisibility;
+} | null {
+  switch (visibility) {
+    case 'public':
+      return { label: t('公开'), tone: 'public' };
+    case 'unlisted':
+      return { label: t('仅限链接'), tone: 'unlisted' };
+    case 'friends':
+      return { label: t('仅好友'), tone: 'friends' };
+    case 'private':
+      return { label: t('私密'), tone: 'private' };
+    default:
+      return null;
+  }
+}
+
 export function getWorkshopItemStatusBadge(meta: SteamWorkshopItemMeta): {
   label: string;
   tone: 'ready' | 'downloading' | 'legacy' | 'browse' | 'warning';
@@ -426,6 +457,8 @@ export function buildCatalogEntryFromWorkshopItem(
       typeof raw.voteScore === 'number' && Number.isFinite(raw.voteScore)
         ? Math.max(0, Math.min(1, raw.voteScore))
         : undefined,
+    visibility: raw.visibility,
+    ownerSteamId: raw.ownerSteamId ?? undefined,
     sourceOrigin: raw.sourceOrigin,
   };
 
