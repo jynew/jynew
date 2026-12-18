@@ -55,6 +55,7 @@ import { LocalProjectModal, type CloneSourcePayload } from './LocalProjectModal'
 import { ModDetailModal } from './ModDetailModal';
 import { SourceManagerModal } from './SourceManagerModal';
 import { StudioShowcaseModal } from './StudioShowcaseModal';
+import { HandbookModal } from '../common/HandbookModal';
 import { DeleteLocalConfirmModal } from '../common/DeleteLocalConfirmModal';
 import { LanguageSwitcher } from '../common/LanguageSwitcher';
 import { GitHubLink, SteamIcon, SteamLink, sampleId } from '../game/Ink';
@@ -362,7 +363,7 @@ export const ModStoreHub: React.FC = () => {
 
   const openWorkshopPage = () => setAppMode('workshop');
 
-  const [open, setOpen] = useState<'filters' | 'studio' | 'settings' | null>(null);
+  const [open, setOpen] = useState<'filters' | 'studio' | 'settings' | 'handbook' | null>(null);
   const [currentKey, setCurrentKey] = useState('');
   const current = visibleItems.find((i) => i.key === currentKey) ?? visibleItems[0];
   const cardActionRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -857,6 +858,16 @@ export const ModStoreHub: React.FC = () => {
           </a>
         </div>
         <div className="library-footer-right">
+          <button
+            type="button"
+            className="library-footer-handbook"
+            data-testid="store-footer-handbook"
+            onClick={() => setOpen('handbook')}
+          >
+            <BookOpen aria-hidden="true" />
+            <span>{t('MOD 开发者手册')}</span>
+          </button>
+          <i aria-hidden="true">·</i>
           <a
             href={APP_META.contactMailto}
             className="library-footer-contact"
@@ -984,6 +995,7 @@ export const ModStoreHub: React.FC = () => {
           </section>
         </div>
       )}
+      {open === 'handbook' && <HandbookModal onClose={() => setOpen(null)} />}
       {open === 'studio' && (
         <StudioShowcaseModal
           activeProjectName={activeProject ? editorMod.meta.name : null}

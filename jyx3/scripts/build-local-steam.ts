@@ -347,7 +347,7 @@ async function main(): Promise<void> {
 3. 本地工程直接发布到 Steam 创意工坊（PC 本地版专属）
    - 在「侠启Studio → 文件 → 发布 / 更新到 Steam 创意工坊」或「工程设置 → 发布到 Steam 创意工坊」中，可将你的本地 MOD 工程一键打包上传到 Steam 创意工坊（支持新建作品与更新已有作品，自动记住 PublishedFileID）。
    - 也可以在首页打开任意本地工程的「详情」点击「发布到 Steam 工坊」。
-   - 第一次做 MOD？请阅读本目录下的「MOD开发者手册.md」，或在侠启Studio 菜单「帮助 → MOD 开发者手册」中打开。
+   - 第一次做 MOD？在游戏首页底部点「MOD 开发者手册」即可阅读，或在侠启Studio 菜单「帮助 → MOD 开发者手册」中打开；本目录下的「MOD开发者手册.md」是同一份文档。
 
 4. 存档与本地工程目录
    - 存档保存在 %USERPROFILE%\\AppData\\LocalLow\\jynew\\v2.0\\saves\\（与初代存档同在 jynew 目录下，由 Steam 云存档同步）；本地工程保存在 %APPDATA%\\org.jynew.jyx3\\。升级或移动本地包不会丢失存档。

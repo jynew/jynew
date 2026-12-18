@@ -516,6 +516,27 @@
 .library-footer-contact {
   font-weight: 600;
 }
+.library-footer-handbook {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32em;
+  padding: 0.12em 0.6em;
+  border: 1px solid rgba(139, 46, 30, 0.35);
+  border-radius: 999px;
+  color: var(--cinnabar);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s, border-color 0.14s;
+}
+.library-footer-handbook:hover {
+  background: rgba(139, 46, 30, 0.08);
+  border-color: var(--cinnabar);
+}
+.library-footer-handbook:focus-visible {
+  outline: 2px solid var(--cinnabar);
+  outline-offset: 2px;
+}
 .library-footer svg {
   width: 1em;
   height: 1em;
