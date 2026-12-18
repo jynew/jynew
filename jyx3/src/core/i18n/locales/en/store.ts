@@ -219,7 +219,7 @@ const messages: TranslationCatalog = {
   "开箱即用": "Ready to Play",
   "开源": "Open Source",
   "开源项目": "Open Source",
-  "开源协议": "Open-Source License",
+  "项目授权协议": "Project License",
   "可编辑本地 MOD 工程 (": "Editable Local MOD Projects (",
   "克隆创建失败": "Failed to create clone",
   "克隆到本地并打开 侠启Studio": "Clone Locally & Open XiaStart STUDIO",

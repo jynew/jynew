@@ -61,7 +61,7 @@ export const EditorAboutModal: React.FC<EditorAboutModalProps> = ({ onClose }) =
       `${APP_META.studioName}（${APP_META.productName}）${release.displayVersion}${release.builtAt ? ` · ${release.builtAt}` : ''}`,
       t('联系我们：{contactEmail}', { contactEmail: APP_META.contactEmail }),
       t('开源仓库：{repoUrl}', { repoUrl: APP_META.repoUrl }),
-      t('协议说明：jynew 开源协议 & 金群社区素材协议 (COMMUNITY_LICENSE_FOR_JYX2)'),
+      t('协议说明：jynew 项目授权协议 & 金群社区素材协议 (COMMUNITY_LICENSE_FOR_JYX2)'),
       t('引用开源组件：{creditSummary}', { creditSummary }),
       t('运行环境：{runtimeLabel}', { runtimeLabel }),
       `MOD Schema：v${mod.schemaVersion}`,
@@ -162,7 +162,7 @@ export const EditorAboutModal: React.FC<EditorAboutModalProps> = ({ onClose }) =
                 <div className="flex items-center justify-between gap-2 text-xs font-bold text-amber-200">
                   <span className="flex items-center gap-2">
                     <Scale className="h-4 w-4 text-amber-400" />
-                    <span>{t('发布版本与开源协议')}</span>
+                    <span>{t('发布版本与项目授权协议')}</span>
                   </span>
                   <span className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-200/90">
                     {APP_META.communitySlogan}
