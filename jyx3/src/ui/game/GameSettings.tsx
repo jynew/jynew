@@ -1,4 +1,6 @@
 import { useState, type ReactNode } from 'react';
+import { platformAllowsOnlineEngineMods } from '../../core/runtime/enginePermissionPolicy';
+import { getRuntimePlatform } from '../../platform/engineModTrust';
 import {
   BookOpen,
   Gamepad2,
@@ -164,8 +166,17 @@ function Slider({
 export function GameSettings({ onBack }: { onBack: () => void }) {
   const { preference, detectedSystemLocale, setPreference, t } = useI18n();
   const { prefs, setPrefs, padNames, unavailable, device } = useControls();
-  const { audioMuted, toggleAudio, graphicsQuality, setGraphicsQuality, viewportMode, setViewportMode } =
-    useGameStore();
+  const {
+    audioMuted,
+    toggleAudio,
+    graphicsQuality,
+    setGraphicsQuality,
+    viewportMode,
+    setViewportMode,
+    allowOnlineEngineMods,
+    setAllowOnlineEngineMods,
+  } = useGameStore();
+  const engineModsSupported = platformAllowsOnlineEngineMods(getRuntimePlatform());
   const [music, setMusic] = useState(() => Math.round(audioEngine.getBgmVolume() * 100));
   const [sfx, setSfx] = useState(() => Math.round(audioEngine.getSfxVolume() * 100));
   const [section, setSection] = useState(0);
@@ -381,6 +392,28 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
                 audioEngine.setSfxVolume(v / 100);
               }}
             />
+            {engineModsSupported && (
+              <>
+                <h3>{t('MOD 安全')}</h3>
+                <Row label={t('在线引擎级 MOD')}>
+                  <button
+                    aria-pressed={!allowOnlineEngineMods}
+                    onClick={() => setAllowOnlineEngineMods(false)}
+                  >
+                    {t('不允许')}
+                  </button>
+                  <button
+                    aria-pressed={allowOnlineEngineMods}
+                    onClick={() => setAllowOnlineEngineMods(true)}
+                  >
+                    {t('允许申请')}
+                  </button>
+                </Row>
+                <p className="config-help">
+                  {t('允许后，来自网络、导入文件或创意工坊的 MOD 可以申请引擎级权限，每个 MOD 仍需你单独确认。引擎级 MOD 能改写任何游戏规则并访问网络。')}
+                </p>
+              </>
+            )}
           </>
         )}
       </div>

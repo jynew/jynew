@@ -97,6 +97,11 @@ export const ModCatalogEntrySchema = z.object({
   packageUrl: z.string().optional(),
   inlinePackage: ModPackageSchema.optional(),
   assetBaseUrl: z.string().optional(),
+  /**
+   * Extra `assets/...` paths to download in full load mode, for files the package does not name
+   * directly (e.g. paths built by scripts at runtime).
+   */
+  assetFiles: z.array(z.string()).optional(),
   packageSizeBytes: z.number().int().min(0).optional(),
   updatedAt: z.string().optional(),
   featured: z.boolean().optional(),
@@ -108,6 +113,8 @@ export const ModCatalogEntrySchema = z.object({
   writable: z.boolean().optional(),
   clonedFrom: ModCloneOriginSchema.optional(),
   steamWorkshop: SteamWorkshopItemMetaSchema.optional(),
+  /** Display-only copy of `meta.permissions`; the package's own declaration is authoritative. */
+  permissions: z.array(z.string()).optional(),
 });
 export type ModCatalogEntry = z.infer<typeof ModCatalogEntrySchema>;
 
@@ -250,7 +257,15 @@ export function buildEntryFromModPackage(
     writable: overrides?.writable,
     clonedFrom: overrides?.clonedFrom,
     steamWorkshop: overrides?.steamWorkshop,
+    permissions: overrides?.permissions ?? (mod.meta.permissions?.length ? [...mod.meta.permissions] : undefined),
   };
+}
+
+/** Whether a catalog entry declares the `engine` permission (display only). */
+export function entryRequestsEnginePermission(entry: Pick<ModCatalogEntry, 'permissions' | 'inlinePackage'>): boolean {
+  return Boolean(
+    entry.permissions?.includes('engine') || entry.inlinePackage?.meta.permissions?.includes('engine')
+  );
 }
 
 /**

@@ -15,6 +15,7 @@ import {
   LayoutGrid,
   Map,
   Search,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Store,
@@ -31,6 +32,7 @@ import {
   type ProjectSettingsSectionId,
 } from '../../core/editor/projectSettingsSearch';
 import { canOpenLocalProjectDirectory } from '../../platform/localWorkspace';
+import { ENGINE_API_VERSION } from '../../core/runtime/engineOverrides';
 import { downloadJsonFile } from '../../platform/storage';
 import { isSteamWorkshopRuntimeAvailable } from '../../platform/steamWorkshop';
 import { dispatchEditorCommand } from '../../store/editorCommandBus';
@@ -339,6 +341,60 @@ export const ProjectSettingsPanel: React.FC = () => {
               }
             />
           </div>
+        </div>
+      </SettingsCard>
+
+      <SettingsCard
+        title={t('MOD 权限')}
+        subtitle={t('引擎级权限可改写任何游戏规则，需要玩家单独授权')}
+        icon={<ShieldAlert className="h-4 w-4" />}
+      >
+        <div className="space-y-3 text-xs text-stone-300" data-testid="engine-permission-settings">
+          <label className="flex min-h-11 cursor-pointer items-center gap-2.5">
+            <input
+              type="checkbox"
+              className="h-4 w-4 accent-red-500"
+              checked={Boolean(mod.meta.permissions?.includes('engine'))}
+              onChange={(e) =>
+                mutateMod((d) => {
+                  if (e.target.checked) {
+                    d.meta.permissions = ['engine'];
+                    if (!d.meta.engineApi) d.meta.engineApi = `^${ENGINE_API_VERSION.split('.')[0]}`;
+                  } else {
+                    delete d.meta.permissions;
+                    delete d.meta.engineApi;
+                  }
+                })
+              }
+            />
+            <span>
+              {t('申请引擎级权限')} <code className="text-stone-500">meta.permissions: ["engine"]</code>
+            </span>
+          </label>
+          {mod.meta.permissions?.includes('engine') && (
+            <>
+              <div>
+                <FieldLabel
+                  label={t('引擎接口版本范围')}
+                  schemaKey="meta.engineApi"
+                  hint={t('当前引擎接口版本 {version}', { version: ENGINE_API_VERSION })}
+                />
+                <input
+                  value={mod.meta.engineApi ?? ''}
+                  onChange={(e) =>
+                    mutateMod((d) => {
+                      d.meta.engineApi = e.target.value;
+                    })
+                  }
+                  placeholder="^1"
+                  className="w-full rounded-lg border border-stone-700 bg-stone-950 px-3 py-2 text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
+                />
+              </div>
+              <p className="leading-relaxed text-stone-400">
+                {t('脚本可通过 jyx3.engine 覆写战斗、成长、事件与存档函数，访问游戏状态、渲染器和网络。本机创作的工程自动获得授权；发布后，玩家需在设置中允许在线引擎级 MOD 并逐个确认。iOS 版不支持运行来自本机之外的引擎级 MOD。')}
+              </p>
+            </>
+          )}
         </div>
       </SettingsCard>
 

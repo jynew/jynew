@@ -310,7 +310,7 @@ async function resolvePlayableModForRoute(opts: {
     projectPath: opts.projectPath,
   });
   if (matched) {
-    const pkg = await useModStore.getState().resolveModPackage(matched);
+    const pkg = await useModStore.getState().resolveModPackage(matched, { forPlay: true });
     const binding = buildBindingFromStoreItem(matched, pkg);
     return {
       mod: pkg,

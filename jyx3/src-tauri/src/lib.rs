@@ -1,13 +1,16 @@
 #[cfg(target_os = "android")]
 mod android_immersive;
+mod path_guard;
 mod steam_workshop;
+
+use path_guard::{Access, PathGuard, Purpose};
 
 use serde::Serialize;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use tauri::{AppHandle, Assets, Manager, RunEvent, Runtime};
+use tauri::{AppHandle, Assets, Manager, RunEvent, Runtime, State};
 use tauri_plugin_opener::OpenerExt;
 use tauri::utils::assets::{AssetKey, AssetsIter, CspHash};
 
@@ -60,7 +63,7 @@ fn get_platform_info() -> PlatformInfo {
 }
 
 #[cfg(target_os = "windows")]
-fn detect_os_locale() -> Option<String> {
+pub(crate) fn detect_os_locale() -> Option<String> {
     #[link(name = "kernel32")]
     extern "system" {
         fn GetUserDefaultLocaleName(lp_locale_name: *mut u16, cch_locale_name: i32) -> i32;
@@ -78,7 +81,7 @@ fn detect_os_locale() -> Option<String> {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn detect_os_locale() -> Option<String> {
+pub(crate) fn detect_os_locale() -> Option<String> {
     for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
         if let Ok(val) = std::env::var(key) {
             let trimmed = val.trim();
@@ -183,7 +186,8 @@ fn get_default_projects_dir(app: AppHandle) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn list_dir_entries(dir_path: String) -> Result<Vec<DirEntryInfo>, String> {
+fn list_dir_entries(guard: State<'_, PathGuard>, dir_path: String) -> Result<Vec<DirEntryInfo>, String> {
+    guard.check(&dir_path, Access::Read, Purpose::BrowseProjects)?;
     let dir = PathBuf::from(&dir_path);
     if !dir.exists() || !dir.is_dir() {
         return Err(format!("Directory does not exist: {}", dir.display()));
@@ -204,7 +208,11 @@ fn list_dir_entries(dir_path: String) -> Result<Vec<DirEntryInfo>, String> {
 }
 
 #[tauri::command]
-fn read_mod_project_dir(project_path: String) -> Result<HashMap<String, String>, String> {
+fn read_mod_project_dir(
+    guard: State<'_, PathGuard>,
+    project_path: String,
+) -> Result<HashMap<String, String>, String> {
+    guard.check(&project_path, Access::Read, Purpose::ReadProject)?;
     let root = PathBuf::from(&project_path);
     if !root.exists() {
         return Err(format!("Project path does not exist: {}", root.display()));
@@ -322,6 +330,18 @@ fn has_project_dir_content(root: &PathBuf) -> Result<bool, String> {
 
 #[tauri::command]
 fn write_mod_project_dir(
+    guard: State<'_, PathGuard>,
+    project_path: String,
+    files: HashMap<String, String>,
+    prune_stale: bool,
+    must_be_empty: Option<bool>,
+) -> Result<(), String> {
+    guard.check(&project_path, Access::Write, Purpose::WriteProject)?;
+    write_mod_project_dir_unchecked(project_path, files, prune_stale, must_be_empty)
+}
+
+/// Writes a project directory. Callers must have passed the path through `PathGuard`.
+fn write_mod_project_dir_unchecked(
     project_path: String,
     files: HashMap<String, String>,
     prune_stale: bool,
@@ -461,10 +481,12 @@ fn collect_model_assets_recursive(
 
 #[tauri::command]
 fn write_mod_project_asset(
+    guard: State<'_, PathGuard>,
     project_path: String,
     rel_path: String,
     data: Vec<u8>,
 ) -> Result<u64, String> {
+    guard.check(&project_path, Access::Write, Purpose::WriteProject)?;
     let norm = rel_path.replace('\\', "/");
     let trimmed = norm.trim_start_matches("./").to_string();
     if !is_safe_asset_rel_path(&trimmed) {
@@ -482,7 +504,12 @@ fn write_mod_project_asset(
 }
 
 #[tauri::command]
-fn read_mod_project_asset(project_path: String, rel_path: String) -> Result<Vec<u8>, String> {
+fn read_mod_project_asset(
+    guard: State<'_, PathGuard>,
+    project_path: String,
+    rel_path: String,
+) -> Result<Vec<u8>, String> {
+    guard.check(&project_path, Access::Read, Purpose::ReadProject)?;
     let norm = rel_path.replace('\\', "/");
     let trimmed = norm.trim_start_matches("./").to_string();
     if !is_safe_asset_rel_path(&trimmed) {
@@ -493,7 +520,11 @@ fn read_mod_project_asset(project_path: String, rel_path: String) -> Result<Vec<
 }
 
 #[tauri::command]
-fn list_mod_project_assets(project_path: String) -> Result<Vec<AssetFileInfo>, String> {
+fn list_mod_project_assets(
+    guard: State<'_, PathGuard>,
+    project_path: String,
+) -> Result<Vec<AssetFileInfo>, String> {
+    guard.check(&project_path, Access::Read, Purpose::ReadProject)?;
     let root = PathBuf::from(&project_path);
     let assets_dir = root.join("assets");
     let mut out = Vec::new();
@@ -503,7 +534,12 @@ fn list_mod_project_assets(project_path: String) -> Result<Vec<AssetFileInfo>, S
 }
 
 #[tauri::command]
-fn delete_mod_project_asset(project_path: String, rel_path: String) -> Result<(), String> {
+fn delete_mod_project_asset(
+    guard: State<'_, PathGuard>,
+    project_path: String,
+    rel_path: String,
+) -> Result<(), String> {
+    guard.check(&project_path, Access::Write, Purpose::DeleteProject)?;
     let norm = rel_path.replace('\\', "/");
     let trimmed = norm.trim_start_matches("./").to_string();
     if !is_safe_asset_rel_path(&trimmed) {
@@ -517,7 +553,8 @@ fn delete_mod_project_asset(project_path: String, rel_path: String) -> Result<()
 }
 
 #[tauri::command]
-fn delete_mod_project_dir(project_path: String) -> Result<(), String> {
+fn delete_mod_project_dir(guard: State<'_, PathGuard>, project_path: String) -> Result<(), String> {
+    guard.check(&project_path, Access::Write, Purpose::DeleteProject)?;
     let root = PathBuf::from(&project_path);
     if !root.exists() {
         return Ok(());
@@ -537,7 +574,11 @@ fn delete_mod_project_dir(project_path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn open_project_dir_in_explorer(project_path: String) -> Result<String, String> {
+fn open_project_dir_in_explorer(
+    guard: State<'_, PathGuard>,
+    project_path: String,
+) -> Result<String, String> {
+    guard.check(&project_path, Access::Read, Purpose::OpenInFileManager)?;
     let raw = PathBuf::from(&project_path);
     if !raw.exists() {
         return Err(format!("Project path does not exist: {}", raw.display()));
@@ -656,15 +697,31 @@ fn steam_workshop_download(
 
 #[tauri::command]
 fn steam_workshop_read_project_meta(
+    guard: State<'_, PathGuard>,
     project_path: String,
 ) -> Option<steam_workshop::SteamPublishMeta> {
+    guard
+        .check(&project_path, Access::Read, Purpose::WorkshopPublish)
+        .ok()?;
     steam_workshop::read_project_publish_meta(&project_path)
 }
 
 #[tauri::command]
 fn steam_workshop_start_publish(
+    guard: State<'_, PathGuard>,
     request: steam_workshop::SteamPublishRequest,
 ) -> Result<steam_workshop::SteamPublishProgress, String> {
+    guard.check(&request.project_path, Access::Read, Purpose::WorkshopPublish)?;
+    if let Some(preview) = request.preview_image_path.as_deref() {
+        if std::path::Path::new(preview.trim()).is_absolute() {
+            guard.check(preview, Access::Read, Purpose::WorkshopPublish)?;
+        }
+    }
+    // Uploading publishes files under the user's Steam account: confirm every time natively,
+    // so a script cannot publish a folder silently.
+    if !guard.confirm_workshop_upload(request.project_path.trim(), request.title.trim()) {
+        return Err("PUBLISH_NOT_CONFIRMED".to_string());
+    }
     steam_workshop::start_publish_project(request)
 }
 
@@ -774,9 +831,11 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .setup(|_| {
+        .setup(|app| {
             // Try initializing Steamworks lazily without blocking if Steam is not running
             let _ = steam_workshop::global_steam_manager().ensure_initialized(false);
+            let data_dir = app.path().app_data_dir()?;
+            app.manage(PathGuard::new(data_dir, steam_workshop::workshop_content_dirs()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -841,7 +900,7 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         let create = |dir: &PathBuf| {
             let files = HashMap::from([("scripts/index.ts".to_string(), "new".to_string())]);
-            write_mod_project_dir(dir.to_string_lossy().to_string(), files, false, Some(true))
+            write_mod_project_dir_unchecked(dir.to_string_lossy().to_string(), files, false, Some(true))
         };
 
         let repo = root.join("repo");

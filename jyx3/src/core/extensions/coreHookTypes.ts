@@ -65,6 +65,7 @@ export interface ModExtensionDiagnostic {
     | 'jyx3-api'
     | 'jyx3-require'
     | 'jyx3-sandbox'
+    | 'jyx3-engine'
     | 'jyx3-runtime';
 }
 

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { setActiveGameRenderer } from '../../platform/activeGameRenderer';
 import {
   Hammer,
   Backpack,
@@ -142,6 +143,7 @@ export const GamePlayView: React.FC = () => {
     gameOver,
     pendingBattleSelect,
     pendingScriptTrust,
+    pendingEnginePermission,
     pendingOwnerTransfer,
     pendingCastration,
     battleResultSummary,
@@ -312,8 +314,10 @@ export const GamePlayView: React.FC = () => {
     );
 
     rendererRef.current = renderer;
+    setActiveGameRenderer(renderer);
     renderer.setViewportMode(useGameStore.getState().viewportMode);
     return () => {
+      setActiveGameRenderer(null);
       renderer.dispose();
       rendererRef.current = null;
     };
@@ -402,6 +406,7 @@ export const GamePlayView: React.FC = () => {
     !pendingCastration &&
     !activeCustomPanel &&
     !pendingScriptTrust &&
+    !pendingEnginePermission &&
     !cutsceneWaitActive &&
     !showLoadingCurtain &&
     !screenDark &&
@@ -512,6 +517,7 @@ export const GamePlayView: React.FC = () => {
         battleDialog ||
         activeCustomPanel ||
         pendingScriptTrust ||
+        pendingEnginePermission ||
         cutsceneWaitActive ||
         showLoadingCurtain ||
         dialogue ||
@@ -532,6 +538,7 @@ export const GamePlayView: React.FC = () => {
     battleDialog,
     activeCustomPanel,
     pendingScriptTrust,
+    pendingEnginePermission,
     cutsceneWaitActive,
     showLoadingCurtain,
     dialogue,

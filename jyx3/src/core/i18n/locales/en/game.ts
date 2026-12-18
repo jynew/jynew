@@ -61,7 +61,6 @@ const messages: TranslationCatalog = {
   "{title}（新窗口打开）": "{title} (opens in new window)",
   "{val} 挥剑自宫，习得绝世奇功！": "{val} made the ultimate sacrifice and mastered a peerless art!",
   "{val}·左右互搏": "{val} · Mutual Hands",
-  "《群侠传，启动！》使用本地 TypeScript 运行时执行 MOD 规则与自定义界面脚本，仅遮蔽常见宿主全局对象。请仅在确认来源可靠时允许执行；若脚本内容后续发生变化，系统会再次提示确认。": "Wuxia GO! runs MOD rules and custom UI scripts in a local TypeScript runtime that only shadows common host globals. Only allow execution from trusted sources; if script contents change later, you will be prompted again.",
   "【{name}】加入了队伍！": "[{name}] joined the party!",
   "【{name}】开战！": "[{name}] — Battle Start!",
   "【{name}】离开了队伍": "[{name}] left the party",

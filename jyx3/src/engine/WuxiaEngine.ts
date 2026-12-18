@@ -3947,6 +3947,16 @@ export class WuxiaEngine {
     this.pointer.y = 1 - y * 2;
   }
 
+  private readonly frameListeners = new Set<(deltaMs: number) => void>();
+
+  /** Registers a per-frame callback (frame delta in ms); returns a function that removes it. */
+  public addFrameListener(listener: (deltaMs: number) => void): () => void {
+    this.frameListeners.add(listener);
+    return () => {
+      this.frameListeners.delete(listener);
+    };
+  }
+
   private startLoop(): void {
     const tick = () => {
       if (this.disposed) return;
@@ -3957,6 +3967,15 @@ export class WuxiaEngine {
       this.core.recordFrameTime(rawFrameMs);
       const dt = Math.min(0.05, this.core.clock.getDelta());
       const elapsed = this.core.clock.elapsedTime;
+      if (this.frameListeners.size > 0) {
+        for (const listener of this.frameListeners) {
+          try {
+            listener(rawFrameMs);
+          } catch (err) {
+            console.error('[WuxiaEngine] frame listener failed', err);
+          }
+        }
+      }
 
       this.env.update(dt, elapsed);
       for (const p of this.portalsList) {
@@ -4711,6 +4730,7 @@ export class WuxiaEngine {
   }
 
   public dispose(): void {
+    this.frameListeners.clear();
     if (this.disposed) return;
     this.disposed = true;
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);

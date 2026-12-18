@@ -26,6 +26,25 @@ pnpm run generate:catalog -- --mods=jyx2,roguelike --base-url=https://cdn.exampl
 
 ---
 
+### MOD load mode (streaming vs. full download)
+
+MODs from online sources (`remote` URL and `inline-json` list sources) load one of two ways (`src/platform/modLoadMode.ts`):
+
+| Build | Mode | Behavior |
+| :--- | :--- | :--- |
+| Web | **Streaming** (default) or **Full download**, chosen in *Data source settings* (`jyx3_mod_load_mode_v1`) | Streaming fetches the package and each file when the game needs it; `assets/...` paths resolve against the entry's `assetBaseUrl` (default: the catalog folder). |
+| Tauri desktop, Android, iOS | **Full download** only | Before the first play the whole MOD is downloaded, then it runs from the local copy. |
+
+Full download (`src/core/store/modInstaller.ts`, storage `src/platform/modInstallStore.ts`):
+- Downloads the package JSON and every file it uses: all `assets/...` paths, known URL fields (`gltfUrl`, `sceneMetaUrl`, ...), absolute asset URLs, external `.gltf` buffers/images, and any catalog `assetFiles`. Root-relative `/assets/...` paths are the game's own bundled files and are not downloaded. The stored package is rewritten to local `assets/...` paths (`modAssetPlan.ts`).
+- Stores files as Blobs in IndexedDB (`jyx3_installed_mods_v1`) on every platform; at launch they are served as blob: URLs through the normal asset resolver (`src/platform/installedModAssets.ts`, `src/assets/remoteModAssets.ts`).
+- Each launch checks the package with ETag / Last-Modified. Changed packages re-download only changed files; a failed update keeps the old copy. Files the server reports missing (404/410) are recorded and retried next time.
+- Offline: downloaded MODs stay listed and run from the local copy; a MOD never downloaded shows a "connect and try again" message.
+- Built-in MODs are not downloaded: they ship inside the app package (or are the website itself). Local projects, local folders and Steam Workshop MODs are already on disk.
+- Local copies can be deleted per MOD in the MOD details or in *Data source settings*; removing a source deletes its copies.
+
+---
+
 ## 2. Prerequisites for Native Rust Builds
 
 Install the Rust toolchain (`rustup` → `rustc` & `cargo`) and Tauri v2 CLI:
@@ -89,4 +108,5 @@ Registered Tauri v2 commands (28 total):
 | **Local MOD Workspaces** | `get_default_projects_dir`, `list_dir_entries`, `read_mod_project_dir`, `write_mod_project_dir`, `delete_mod_project_dir`, `open_project_dir_in_explorer` | Multi-file projects under `app_data_dir()/projects` or user-selected path; deletion refuses any directory lacking `.jyx3-project.json` or `mod.manifest.json`. |
 | **Project Binary Assets** | `write_mod_project_asset`, `read_mod_project_asset`, `list_mod_project_assets`, `delete_mod_project_asset` | Strictly sandboxed to safe relative paths (`is_safe_rel_path`). |
 | **Workspace State** | `read_workspace_state`, `write_workspace_state` | `app_data_dir()/workspace-state.json` |
+| **Path guard (all workspace and Workshop path commands)** | `src-tauri/src/path_guard.rs` | Every command that takes an absolute path checks it first. Allowed: `app_data_dir()/projects`, Steam Workshop content dirs (read-only), and folders the user approved in a **native OS dialog** raised by Rust (Windows `MessageBoxW`, macOS `osascript`, Linux `zenity`/`kdialog`; Android/iOS deny). Approvals persist in `app_data_dir()/authorized-roots.json`. System, program, home-root, autostart, install and app-data folders can never be approved. Workshop uploads ask natively every time. Page scripts (including MOD scripts) cannot fake these dialogs. |
 | **Steam Workshop (PC-only)** | `steam_workshop_status`, `steam_workshop_reconnect`, `steam_workshop_sync`, `steam_workshop_subscribe`, `steam_workshop_unsubscribe`, `steam_workshop_download`, `steam_workshop_read_project_meta`, `steam_workshop_start_publish`, `steam_workshop_publish_progress`, `steam_open_url` | Dynamic Steamworks Flat C API (`steam_api64.dll`) + Steam `libraryfolders.vdf` / `appworkshop_2098790.acf` offline discovery + Steam Web API metadata hydration + direct UGC CreateItem/SubmitItemUpdate publishing. |

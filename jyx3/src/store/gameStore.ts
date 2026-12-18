@@ -65,6 +65,22 @@ import { useModStore } from './modStore';
 
 export type AppMode = 'store' | 'title' | 'playing' | 'editor' | 'assets';
 
+export type EnginePermissionChoice = 'grant' | 'standard' | 'deny';
+
+export interface PendingEnginePermission {
+  modId: string;
+  modName: string;
+  author: string;
+  sourceName?: string;
+  scriptCount: number;
+  scriptHash: string;
+  engineApi?: string;
+  engineApiVersion: string;
+  apiCompatible: boolean;
+  /** `prompt`: may grant; otherwise only standard mode or refusal are offered. */
+  decision: EnginePermissionDecision;
+}
+
 export interface ActiveModOrigin {
   sourceKind: ModSourceKind;
   sourceId?: string;
@@ -255,6 +271,22 @@ export interface BattleResultSummary {
 import type { GraphicsQuality, ViewportMode } from '../engine/core/types';
 import { deviceQuality } from '../engine/core/graphicsQuality';
 import { setActiveModI18nContext, t as tr, tMod } from '../core/i18n';
+import { applySaveTransform, transformSaveForWrite, transformSaveOnLoad } from '../core/save/saveTransforms';
+import { ENGINE_API_VERSION, satisfiesEngineApi } from '../core/runtime/engineOverrides';
+import {
+  decideEnginePermission,
+  hasEnginePermission,
+  type EnginePermissionDecision,
+} from '../core/runtime/enginePermissionPolicy';
+import {
+  getRuntimePlatform,
+  isEngineTrusted,
+  readAllowOnlineEngineMods,
+  rememberEngineTrust,
+  resolveModTrustSource,
+  writeAllowOnlineEngineMods,
+} from '../platform/engineModTrust';
+import { createEngineHostBindings } from '../platform/engineHostBindings';
 
 function loadSavedQuality(): GraphicsQuality {
   try {
@@ -367,6 +399,10 @@ interface GameStoreState {
     scriptCount: number;
     scriptHash: string;
   } | null;
+  /** Engine permission request waiting for the player's answer (ModEnginePermissionModal). */
+  pendingEnginePermission: PendingEnginePermission | null;
+  /** Global setting: allow MODs from outside this device to request the engine permission. */
+  allowOnlineEngineMods: boolean;
   activeCustomPanel: {
     panelId: string;
     params?: Record<string, unknown>;
@@ -376,6 +412,8 @@ interface GameStoreState {
 
   initPersistence: () => Promise<void>;
   resolveScriptTrust: (trusted: boolean) => void;
+  resolveEnginePermission: (choice: EnginePermissionChoice) => void;
+  setAllowOnlineEngineMods: (allow: boolean) => void;
   openCustomPanel: (panelId: string, params?: Record<string, unknown>) => void;
   closeCustomPanel: (panelId?: string) => void;
   setCustomPanelTab: (tabId: string) => void;
@@ -557,6 +595,7 @@ function bindToStorySession<T extends object>(host: T, epoch: number): T {
 let modExtensionBootSeq = 0;
 let modExtensionBootPromise: Promise<TsModRuntime | null> | null = null;
 let pendingScriptTrustResolver: ((trusted: boolean) => void) | null = null;
+let pendingEnginePermissionResolver: ((choice: EnginePermissionChoice) => void) | null = null;
 
 const SCRIPT_TRUST_STORAGE_KEY = 'jyx3_trusted_mod_scripts_v1';
 
@@ -961,8 +1000,55 @@ async function ensureModExtensionRuntime(
     }
   }
 
+  // Engine permission gate (docs/ENGINE_MOD_PERMISSION_DESIGN.md §4, platform table §11.2)
+  const grantedPermissions: string[] = [];
+  let scriptsApproved = false;
+  if (hasEnginePermission(mod.meta.permissions) && Object.keys(mod.scripts ?? {}).length > 0) {
+    const origin = get().activeModOrigin;
+    const decision = decideEnginePermission({
+      platform: getRuntimePlatform(),
+      source: resolveModTrustSource(origin),
+      allowOnlineEngineMods: get().allowOnlineEngineMods,
+    });
+    if (decision === 'auto' || (decision === 'prompt' && isEngineTrusted(mod))) {
+      grantedPermissions.push('engine');
+      scriptsApproved = true;
+    } else {
+      const choice = await new Promise<EnginePermissionChoice>((resolve) => {
+        pendingEnginePermissionResolver = resolve;
+        set({
+          pendingEnginePermission: {
+            modId: mod.meta.id,
+            modName: mod.meta.name,
+            author: mod.meta.author,
+            sourceName: origin?.sourceName,
+            scriptCount: Object.keys(mod.scripts ?? {}).length,
+            scriptHash: computeScriptsContentHash(mod.scripts),
+            engineApi: mod.meta.engineApi,
+            engineApiVersion: ENGINE_API_VERSION,
+            apiCompatible: satisfiesEngineApi(mod.meta.engineApi),
+            decision,
+          },
+        });
+      });
+      if (choice === 'deny') {
+        get().pushToast(tr('已阻止 MOD「{name}」的脚本执行', { name: mod.meta.name }), 'info');
+        return null;
+      }
+      if (choice === 'grant' && decision === 'prompt') {
+        rememberEngineTrust(mod);
+        grantedPermissions.push('engine');
+      } else {
+        get().pushToast(tr('MOD「{name}」以普通权限运行，依赖引擎权限的功能将不可用', { name: mod.meta.name }), 'warn');
+      }
+      // Answering the engine dialog (grant or standard) is also consent to run the scripts.
+      rememberModScriptsTrusted(mod);
+      scriptsApproved = true;
+    }
+  }
+
   // External MOD trust consent gate (Scheme A security guard)
-  if (!isModScriptsTrusted(mod, get().activeModOrigin)) {
+  if (!scriptsApproved && !isModScriptsTrusted(mod, get().activeModOrigin)) {
     const scriptCount = Object.keys(mod.scripts ?? {}).length;
     const scriptHash = computeScriptsContentHash(mod.scripts);
     const trusted = await new Promise<boolean>((resolve) => {
@@ -993,7 +1079,10 @@ async function ensureModExtensionRuntime(
 
   const bootPromise = (async () => {
     try {
-      const rt = await TsModRuntime.create(mod, createModExtensionHostAdapter(get, set));
+      const rt = await TsModRuntime.create(mod, createModExtensionHostAdapter(get, set), {
+        grantedPermissions,
+        engineHost: grantedPermissions.includes('engine') ? createEngineHostBindings(useGameStore) : undefined,
+      });
       if (seq !== modExtensionBootSeq) {
         rt.dispose();
         return null;
@@ -1225,8 +1314,28 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   routeHydrated: false,
   modExtensionRuntime: null,
   pendingScriptTrust: null,
+  pendingEnginePermission: null,
+  allowOnlineEngineMods: readAllowOnlineEngineMods(),
   activeCustomPanel: null,
 
+  resolveEnginePermission: (choice) => {
+    const fn = pendingEnginePermissionResolver;
+    pendingEnginePermissionResolver = null;
+    set({ pendingEnginePermission: null });
+    fn?.(choice);
+  },
+  setAllowOnlineEngineMods: (allow) => {
+    writeAllowOnlineEngineMods(allow);
+    const pending = get().pendingEnginePermission;
+    set({
+      allowOnlineEngineMods: allow,
+      // An open request blocked only by this setting becomes grantable right away.
+      pendingEnginePermission:
+        pending && allow && pending.decision === 'disabled-by-setting'
+          ? { ...pending, decision: 'prompt' }
+          : pending,
+    });
+  },
   resolveScriptTrust: (trusted) => {
     const fn = pendingScriptTrustResolver;
     pendingScriptTrustResolver = null;
@@ -4150,21 +4259,22 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       modData: runtime.modData,
     };
     hooks?.emitHookSync('game.onSave', { slotId, save });
-    await saveGameSlot(save);
+    await saveGameSlot(applySaveTransform(transformSaveForWrite, save));
     const saves = await listSaveSlots();
     set({ saves });
     pushToast(tr('已保存至【{label}】', { label: tMod(save.label) }), 'success');
   },
 
-  loadFromSave: (save) => {
+  loadFromSave: (rawSave) => {
     const { activeMod, pushToast } = get();
-    if (activeMod.meta.id !== save.modId) {
+    if (activeMod.meta.id !== rawSave.modId) {
       pushToast(
-        tr('存档已按 MOD 隔离：该存档属于【{modId}】，无法在【{name}】中载入', { modId: save.modName ? tMod(save.modName) : save.modId, name: tMod(activeMod.meta.name) }),
+        tr('存档已按 MOD 隔离：该存档属于【{modId}】，无法在【{name}】中载入', { modId: rawSave.modName ? tMod(rawSave.modName) : rawSave.modId, name: tMod(activeMod.meta.name) }),
         'warn'
       );
       return;
     }
+    const save = applySaveTransform(transformSaveOnLoad, rawSave);
     clearBattleTimers();
     endStorySession();
     activeBattleSessionId++;

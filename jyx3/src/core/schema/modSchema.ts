@@ -603,6 +603,13 @@ export const ModMetaSchema = z.object({
   author: z.string().default('群侠传创作者'),
   description: z.string().default(''),
   tags: z.array(z.string()).default(['wuxia', 'rpg']),
+  /**
+   * Extra permissions the MOD requests. `engine` unlocks `jyx3.engine` after the player
+   * consents (see docs/ENGINE_MOD_PERMISSION_DESIGN.md). Unknown values are rejected.
+   */
+  permissions: z.array(z.enum(['engine'])).optional(),
+  /** Semver range of the engine override API the MOD was written for, e.g. "^1". Required with `engine`. */
+  engineApi: z.string().optional(),
 });
 export type ModMeta = z.infer<typeof ModMetaSchema>;
 

@@ -16,7 +16,7 @@
 | Field | Type / Purpose |
 | :--- | :--- |
 | `schemaVersion` | `"1.0.0"` |
-| `meta` | `{ id, name, version, author, description, tags }` |
+| `meta` | `{ id, name, version, author, description, tags, permissions?, engineApi? }`. `permissions: ["engine"]` requests engine-level access (requires `engineApi`, e.g. `"^1"`); see [ENGINE_MOD_PERMISSION_DESIGN.md](ENGINE_MOD_PERMISSION_DESIGN.md) |
 | `jyx2Meta?` | Optional JYX2 parity & bank config: `assetHeadPrefix`, `assetMusicPrefix`, `moneyItemId`, `worldMapSceneId`, `titleMusicId`, `defaultRoleName`, `useJyx2Roller`, `assetBaseUrl`, `titleBgUrl`, `titleLogoUrl` |
 | `startSceneId` / `protagonistId` | Must reference valid IDs in `scenes[]` and `characters[]` |
 | `startingPartyIds` / `startingSilver` / `startingItems` | Initial party composition, silver, and inventory |
@@ -65,6 +65,7 @@
 
 `src/core/mod/modProjectFormat.ts` converts losslessly between:
 - **Single Portable File (`*.jyx3mod.json`)**: Ideal for distribution, remote `catalog.json`, and browser import/export.
+  - Remote `catalog.json` entries (`ModCatalogEntrySchema` in `src/core/store/modSourceSchema.ts`) may add `assetFiles: string[]`: extra `assets/...` paths to download in full load mode, for files the package never names directly (e.g. paths built by scripts). See [CROSS_PLATFORM.md](CROSS_PLATFORM.md) → *MOD load mode*.
 - **Directory Workspace (`local-mods/<slug>/`)**: Splits into `mod.manifest.json`, `data/*.json`, `scenes/*.scene.json`, `events/*.event.json`, `scripts/*.lua`, binary `assets/`, `ai/ai-context.json`, and auto-generated `AGENTS.md` for git-friendly and AI-friendly collaboration.
 
 ---

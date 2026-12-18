@@ -1776,6 +1776,11 @@ pub fn is_allowed_external_url(url: &str) -> bool {
 
 // ---------- High-level public operations ----------
 
+/// Steam Workshop content directories for this app, granted read-only by the path guard.
+pub fn workshop_content_dirs() -> Vec<PathBuf> {
+    discover_steam_workshop_dirs(resolve_steam_app_id(), None).1
+}
+
 pub fn get_status(custom_workshop_dir: Option<&str>) -> SteamWorkshopStatus {
     let mgr = global_steam_manager();
     mgr.ensure_initialized(false);

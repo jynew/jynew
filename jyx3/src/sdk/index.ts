@@ -185,6 +185,86 @@ export interface Jyx3ConsoleSdk {
 }
 
 /**
+ * Names of core functions an engine-level MOD may replace with `jyx3.engine.override`.
+ * @unstable Follows `jyx3.engine.apiVersion`, not the regular SDK; see ENGINE_MOD_PERMISSION_DESIGN.md §7.
+ */
+export type Jyx3EngineOverrideName =
+  | 'battle.createBattleState'
+  | 'battle.buildTurnOrder'
+  | 'battle.advanceTurn'
+  | 'battle.getReachableCells'
+  | 'battle.findPath'
+  | 'battle.getAffectedCells'
+  | 'battle.estimateSkillDamage'
+  | 'battle.executeSkill'
+  | 'battle.evaluateBattleStatus'
+  | 'battle.computeBestAIAction'
+  | 'battle.applyBattleVictoryRewards'
+  | 'rpg.expNeededForLevel'
+  | 'rpg.limitRoleAttrs'
+  | 'rpg.getEffectiveStats'
+  | 'rpg.applyExpAndLevelUp'
+  | 'rpg.canUseItem'
+  | 'rpg.useItemOnRole'
+  | 'rpg.restParty'
+  | 'events.executeNode'
+  | 'events.parseTriggerRef'
+  | 'save.transformForWrite'
+  | 'save.transformOnLoad';
+
+/** Minimal Zustand-style store handle. @unstable */
+export interface Jyx3EngineStoreHandle {
+  getState: () => Record<string, unknown>;
+  setState: (partial: Record<string, unknown>) => void;
+  /** Returns an unsubscribe function; all subscriptions are removed when the MOD unloads. */
+  subscribe: (listener: (state: Record<string, unknown>, prev: Record<string, unknown>) => void) => () => void;
+}
+
+/** Per-MOD private file storage (IndexedDB on every platform, 20 MB quota). @unstable */
+export interface Jyx3EngineFs {
+  readText: (path: string) => Promise<string | null>;
+  writeText: (path: string, text: string) => Promise<void>;
+  list: (prefix?: string) => Promise<string[]>;
+  remove: (path: string) => Promise<boolean>;
+}
+
+/**
+ * Engine-level access, present only when the MOD declares `meta.permissions: ["engine"]`
+ * and the player granted it. Everything here may change between engine API major versions.
+ * @unstable
+ */
+export interface Jyx3EngineSdk {
+  /** Version of the override API (`meta.engineApi` must accept it). */
+  readonly apiVersion: string;
+  /**
+   * Replaces a core function. `fn` receives the original arguments and `next`, which runs the
+   * built-in implementation (or an earlier override). Throwing falls back to `next`; 20
+   * consecutive throws remove the override. Returns a function that removes it.
+   */
+  override: (
+    name: Jyx3EngineOverrideName,
+    fn: (args: any[], next: (...args: any[]) => any) => any
+  ) => () => boolean;
+  /** Names accepted by `override`. */
+  listOverridable: () => string[];
+  /** Read-only built-in modules: `battle`, `rpg`, `events`, `schema`, `i18n`. */
+  readonly modules: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  /** Live game state store (editor stores are not exposed). */
+  readonly stores: { readonly game: Jyx3EngineStoreHandle };
+  /** The in-game 3D renderer. `current()` is null outside gameplay. */
+  readonly renderer: {
+    current: () => unknown | null;
+    /** The engine's own `three` module, so objects stay compatible. */
+    readonly three: unknown;
+    /** Per-frame callback (delta in ms); removed automatically when the MOD unloads. */
+    onFrame: (cb: (deltaMs: number) => void) => () => void;
+  };
+  /** Real host globals (`window`, `document`, `globalThis`, `fetch`, ...). Native IPC is not included. */
+  readonly host: Readonly<Record<string, unknown>>;
+  readonly fs: Jyx3EngineFs;
+}
+
+/**
  * Primary runtime SDK imported via `import { jyx3 } from 'jyx3'` (or passed to `defineMod`).
  */
 export interface Jyx3Sdk {
@@ -212,6 +292,8 @@ export interface Jyx3Sdk {
   readonly audio: Jyx3AudioSdk;
   readonly i18n: Jyx3I18nSdk;
   readonly shared: Record<string, unknown>;
+  /** Engine-level access; `undefined` unless the `engine` permission was granted. @unstable */
+  readonly engine?: Jyx3EngineSdk;
   log: (msg: string) => void;
   warn: (msg: string) => void;
 }

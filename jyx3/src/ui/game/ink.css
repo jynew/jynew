@@ -606,6 +606,25 @@ svg.ink-object {
   overflow-wrap: anywhere;
   box-shadow: 0 24px 80px #0007;
 }
+.ink-trust[data-engine-permission] .engine-actions button,
+.ink-trust[data-engine-permission] button[title] {
+  min-height: 44px;
+}
+.ink-trust[data-engine-permission] .engine-actions button {
+  padding: 0.5em 1.15em;
+  white-space: nowrap;
+}
+.ink-trust[data-engine-permission] .engine-setting-link {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  white-space: normal;
+  text-align: start;
+}
+.ink-trust[data-engine-permission] > div {
+  border-color: #dc2626c7;
+  box-shadow: 0 0 0 1px #dc262640, 0 24px 80px #0007;
+}
 .ink-trust [data-scroll],
 [data-game-scope='delete-project'] [data-scroll] {
   overflow: auto;

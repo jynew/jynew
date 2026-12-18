@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CopyPlus,
   Download,
@@ -19,6 +19,7 @@ import {
   canDeleteStoreMod,
   canEditStoreMod,
   MOD_CATEGORY_LABELS,
+  entryRequestsEnginePermission,
   type ResolvedStoreModItem,
 } from '../../core/store/modSourceSchema';
 import {
@@ -29,6 +30,8 @@ import {
   isPlayableWorkshopEntry,
 } from '../../core/store/steamWorkshop';
 import { openDiskPathInExplorer } from '../../platform/localWorkspace';
+import { getEngineTrust, revokeEngineTrust } from '../../platform/engineModTrust';
+import { formatByteSize } from './ModInstallStatus';
 import { downloadJsonFile } from '../../platform/storage';
 import {
   isSteamWorkshopRuntimeAvailable,
@@ -65,6 +68,7 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
 }) => {
   useLocale();
   const { saves, loadFromSave, pushToast } = useGameStore();
+  const [engineTrust, setEngineTrust] = useState(() => getEngineTrust(item.entry.id));
   const {
     prefs,
     steamStatus,
@@ -76,7 +80,15 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
     unsubscribeSteamItem,
     downloadSteamItem,
     syncSteamWorkshopSource,
+    installedMods,
+    removeInstalledMod,
+    refreshInstalledMods,
   } = useModStore();
+  const installKey = `${item.sourceId}::${item.entry.id}`;
+  const installedCopy = installedMods.find((m) => m.installKey === installKey);
+  useEffect(() => {
+    void refreshInstalledMods();
+  }, [refreshInstalledMods]);
   const [exporting, setExporting] = useState(false);
   const [publishingMod, setPublishingMod] = useState<ModPackage | null>(null);
 
@@ -152,7 +164,7 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
 
   const handleContinueSave = async (sv: (typeof saves)[number]) => {
     try {
-      const pkg = await resolveModPackage(item);
+      const pkg = await resolveModPackage(item, { forPlay: true });
       recordPlayed(entry.id);
       useGameStore.getState().setActiveMod(pkg, {
         sourceKind: item.sourceKind,
@@ -228,6 +240,47 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
           {entry.clonedFrom && (
             <p>
               {t('克隆自')} {entry.clonedFrom.originalName}（{entry.clonedFrom.sourceName}）
+            </p>
+          )}
+          {(entryRequestsEnginePermission(entry) || engineTrust) && (
+            <div className="detail-workshop-warn" data-testid="mod-engine-permission">
+              <p>{t('此 MOD 申请引擎级权限，可改写任何游戏规则并访问网络。')}</p>
+              {engineTrust ? (
+                <p>
+                  {t('你已于 {date} 授予引擎权限。', { date: new Date(engineTrust.grantedAt).toLocaleString() })}{' '}
+                  <button
+                    type="button"
+                    className="ink-btn"
+                    onClick={() => {
+                      revokeEngineTrust(entry.id);
+                      setEngineTrust(null);
+                      pushToast(t('已撤销引擎权限，下次启动该 MOD 时会重新询问'), 'info');
+                    }}
+                  >
+                    {t('撤销授权')}
+                  </button>
+                </p>
+              ) : null}
+            </div>
+          )}
+          {installedCopy && (
+            <p data-testid="mod-installed-copy">
+              {t('已下载到本地：v{version} · {size}，检查于 {date}', {
+                version: installedCopy.version,
+                size: formatByteSize(installedCopy.totalBytes),
+                date: new Date(installedCopy.checkedAt).toLocaleString(),
+              })}{' '}
+              <button
+                type="button"
+                className="ink-btn"
+                onClick={() => {
+                  void removeInstalledMod(installKey).then(() =>
+                    pushToast(t('已删除【{name}】的本地副本', { name: installedCopy.name }), 'info')
+                  );
+                }}
+              >
+                {t('删除本地副本')}
+              </button>
             </p>
           )}
           {entry.stats && (

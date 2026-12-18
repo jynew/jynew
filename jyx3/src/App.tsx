@@ -12,6 +12,8 @@ import { GameControls } from './ui/game/controls/Controls';
 import './ui/game/ink.css';
 import { GamePlayView } from './ui/game/GamePlayView';
 import { ModScriptTrustModal } from './ui/game/ModScriptTrustModal';
+import { ModInstallStatus } from './ui/store/ModInstallStatus';
+import { ModEnginePermissionModal } from './ui/game/ModEnginePermissionModal';
 import { TitleScreen } from './ui/game/TitleScreen';
 import { ModStoreHub } from './ui/store/ModStoreHub';
 import { useT } from './ui/common/useI18n';
@@ -142,6 +144,8 @@ export const App: React.FC = () => {
             detail={t('正在恢复本地工程与工作区…')}
           />
           <ModScriptTrustModal />
+          <ModEnginePermissionModal />
+          <ModInstallStatus />
         </>
       );
     }
@@ -156,6 +160,8 @@ export const App: React.FC = () => {
         <GameControls />
         <div className="ink-boot" role="status"><span className="ink-seal">{t('江湖')}</span>{label}</div>
         <ModScriptTrustModal />
+        <ModEnginePermissionModal />
+        <ModInstallStatus />
       </>
     );
   }
@@ -191,6 +197,8 @@ export const App: React.FC = () => {
         <GameControls />
         <GamePlayView />
         <ModScriptTrustModal />
+        <ModEnginePermissionModal />
+        <ModInstallStatus />
       </>
     );
   }
@@ -200,6 +208,8 @@ export const App: React.FC = () => {
         <StudioWorkspaceHost />
         {toastOverlay}
         <ModScriptTrustModal />
+        <ModEnginePermissionModal />
+        <ModInstallStatus />
       </>
     );
   }
@@ -209,6 +219,8 @@ export const App: React.FC = () => {
         <GlobalAssetCenterView />
         {toastOverlay}
         <ModScriptTrustModal />
+        <ModEnginePermissionModal />
+        <ModInstallStatus />
       </>
     );
   }
@@ -219,6 +231,8 @@ export const App: React.FC = () => {
         <TitleScreen />
         {toastOverlay}
         <ModScriptTrustModal />
+        <ModEnginePermissionModal />
+        <ModInstallStatus />
       </>
     );
   }
@@ -228,6 +242,8 @@ export const App: React.FC = () => {
       <ModStoreHub />
       {toastOverlay}
       <ModScriptTrustModal />
+      <ModEnginePermissionModal />
+      <ModInstallStatus />
     </>
   );
 };

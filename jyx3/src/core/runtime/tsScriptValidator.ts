@@ -13,6 +13,7 @@ import type {
 } from '../extensions/coreHookTypes';
 import type { ModPackage } from '../schema/modSchema';
 import { resolveModEntryScriptKey } from './triggerResolver';
+import { ENGINE_OVERRIDE_NAMES, isEngineOverrideName, suggestClosestName } from './engineOverrides';
 import { resolveVirtualImportPath, TsModRuntime } from './tsModRuntime';
 import { t } from '../i18n';
 
@@ -78,6 +79,7 @@ export function validateModTsStatic(mod: ModPackage): ModExtensionDiagnostic[] {
   const scripts = mod.scripts ?? {};
   const diagnostics: ModExtensionDiagnostic[] = [];
   const entryKey = resolveModEntryScriptKey(mod);
+  const hasEngine = Boolean(mod.meta?.permissions?.includes('engine'));
 
   if (mod.entryScript && entryKey && typeof scripts[entryKey] !== 'string') {
     diagnostics.push({
@@ -156,7 +158,45 @@ export function validateModTsStatic(mod: ModPackage): ModExtensionDiagnostic[] {
       }
     }
 
-    // 4. Warn on browser/host escape attempts (sandbox hygiene)
+    // 4. Engine API: requires the `engine` permission; override names must be whitelisted.
+    const engineRe = /\bjyx3\.engine\b|\bsdk\.engine\b|\.engine\s*\.\s*(override|modules|stores|renderer|host|fs)\b/g;
+    let em: RegExpExecArray | null;
+    let reportedEngineUse = false;
+    while ((em = engineRe.exec(source)) !== null) {
+      if (hasEngine || reportedEngineUse) break;
+      reportedEngineUse = true;
+      const pos = getLineColFromIndex(source, em.index);
+      diagnostics.push({
+        scriptKey,
+        line: pos.line,
+        column: pos.column,
+        severity: 'error',
+        code: 'JYX3_ENGINE_NOT_PERMITTED',
+        message: t('使用 jyx3.engine 需要在 meta.permissions 中声明 "engine"，并由玩家授权。'),
+        source: 'jyx3-engine',
+      });
+    }
+    const overrideRe = /\.override\s*\(\s*['"]([^'"]+)['"]/g;
+    let om: RegExpExecArray | null;
+    while ((om = overrideRe.exec(source)) !== null) {
+      const name = om[1];
+      if (isEngineOverrideName(name)) continue;
+      const pos = getLineColFromIndex(source, om.index);
+      const suggestion = suggestClosestName(name, ENGINE_OVERRIDE_NAMES);
+      diagnostics.push({
+        scriptKey,
+        line: pos.line,
+        column: pos.column,
+        severity: 'error',
+        code: 'JYX3_UNKNOWN_ENGINE_OVERRIDE',
+        message: suggestion
+          ? t('未知的引擎覆写 "{name}"，你是否想写 "{suggestion}"？', { name, suggestion })
+          : t('未知的引擎覆写 "{name}"（共开放 {count} 个可覆写函数）。', { name, count: ENGINE_OVERRIDE_NAMES.length }),
+        source: 'jyx3-engine',
+      });
+    }
+
+    // 5. Warn on browser/host escape attempts (sandbox hygiene)
     const sandboxRe = /\b(window|document|__TAURI__|__TAURI_INTERNALS__|localStorage|sessionStorage|eval|XMLHttpRequest|WebSocket)\b/g;
     let sm: RegExpExecArray | null;
     while ((sm = sandboxRe.exec(source)) !== null) {
@@ -172,7 +212,9 @@ export function validateModTsStatic(mod: ModPackage): ModExtensionDiagnostic[] {
         column: pos.column,
         severity: 'warning',
         code: 'JYX3_SANDBOX_GLOBAL',
-        message: t('全局对象 "{val}" 在 MOD 运行时中被遮蔽。请使用 jyx3.storage / jyx3.ui / jyx3.state 等官方 SDK。', { val: sm[1] }),
+        message: hasEngine
+          ? t('全局对象 "{val}" 在 MOD 运行时中被遮蔽。引擎级 MOD 请改用 jyx3.engine.host。', { val: sm[1] })
+          : t('全局对象 "{val}" 在 MOD 运行时中被遮蔽。请使用 jyx3.storage / jyx3.ui / jyx3.state 等官方 SDK。', { val: sm[1] }),
         source: 'jyx3-sandbox',
       });
     }
@@ -209,7 +251,12 @@ export async function validateModTsWorkspace(
   if (options?.dryRunEntry !== false && entryKey && !hasFatalSyntaxErr) {
     let rt: TsModRuntime | null = null;
     try {
-      rt = await TsModRuntime.create(mod);
+      rt = await TsModRuntime.create(mod, undefined, {
+        // Dry run: expose `jyx3.engine` to MODs that declare it, without touching the live
+        // override registry or any host bindings.
+        grantedPermissions: mod.meta?.permissions ?? [],
+        engineDryRun: true,
+      });
       bootScriptKeys = rt.getBootedScripts();
       hooks = rt.getRegisteredHooks();
       const liveApis = rt.getCustomApis();

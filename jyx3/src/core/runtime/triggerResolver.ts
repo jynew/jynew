@@ -1,4 +1,5 @@
 import type { ModPackage } from '../schema/modSchema';
+import { overridable } from './engineOverrides';
 
 export interface ParsedScriptTrigger {
   kind: 'disabled' | 'api' | 'script' | 'eventGraph';
@@ -57,7 +58,7 @@ export function resolveModEntryScriptKey(
  *   `events/wumingshangu` (or `wumingshangu`), export `TalkNanXian`
  * - Any other non-empty ID -> EventGraph ID (if present in `mod.eventGraphs`)
  */
-export function parseEventTriggerRef(
+function parseEventTriggerRefImpl(
   rawRef: string | undefined | null,
   availableScripts?: Record<string, string>,
   availableEventGraphIds?: Set<string>
@@ -151,6 +152,9 @@ export function parseEventTriggerRef(
 
   return { kind: 'eventGraph', raw, eventGraphId: raw };
 }
+
+/** Overridable by engine-level MODs as `events.parseTriggerRef`. */
+export const parseEventTriggerRef = overridable('events.parseTriggerRef', parseEventTriggerRefImpl);
 
 /**
  * Deterministic 64-bit FNV-1a hex hash of all MOD scripts for trust verification & change detection.

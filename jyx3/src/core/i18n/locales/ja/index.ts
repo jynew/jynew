@@ -4,6 +4,8 @@ import store from './store';
 import game from './game';
 import data from './data';
 import editor from './editor';
+import enginePermission from './enginePermission';
+import modDownload from './modDownload';
 
 const catalog: TranslationCatalog = {
   ...common,
@@ -11,6 +13,8 @@ const catalog: TranslationCatalog = {
   ...game,
   ...data,
   ...editor,
+  ...enginePermission,
+  ...modDownload,
 };
 
 export default catalog;

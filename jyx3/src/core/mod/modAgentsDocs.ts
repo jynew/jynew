@@ -1,6 +1,7 @@
 import type { ModPackage } from '../schema/modSchema';
 import type { ModCloneOrigin } from '../store/modSourceSchema';
 import type { AiModContextSnapshot } from './modProjectFormat';
+import { ENGINE_API_VERSION, ENGINE_OVERRIDE_NAMES } from '../runtime/engineOverrides';
 
 export const JYX3_GITHUB_REPO_URL = 'https://github.com/jynew/jynew';
 export const JYX3_GITHUB_TREE_URL = `${JYX3_GITHUB_REPO_URL}/tree/main/jyx3`;
@@ -47,6 +48,30 @@ export default defineMod((sdk) => {
     const res = next(ctx);
     const dmg = typeof res === 'number' ? res : res.damage;
     return { damage: Math.round(dmg * 1.1), popupText: '会心一击' };
+  });
+});
+\`\`\`
+`;
+}
+
+function formatEnginePermissionSection(mod: ModPackage): string {
+  if (!mod.meta.permissions?.includes('engine')) return '';
+  return `### 4.4 Engine-Level Access (\`meta.permissions: ["engine"]\`) — UNSTABLE
+
+This MOD declares the \`engine\` permission (\`meta.engineApi\`: \`${mod.meta.engineApi ?? '(missing)'}\`, current engine API **${ENGINE_API_VERSION}**). After the player grants it, \`sdk.engine\` is available; otherwise it is \`undefined\`, so always guard with \`if (sdk.engine)\`.
+
+- \`sdk.engine.override(name, (args, next) => ...)\` replaces a core function. \`args\` is the original argument array; call \`next(...args)\` for the built-in behaviour. A throwing override falls back to \`next\`; 20 consecutive throws remove it. Overridable names: ${ENGINE_OVERRIDE_NAMES.map((n) => `\`${n}\``).join(', ')}.
+- \`sdk.engine.modules\` (read-only \`battle\`, \`rpg\`, \`events\`, \`schema\`, \`i18n\`), \`sdk.engine.stores.game\`, \`sdk.engine.renderer\` (\`current()\`, \`three\`, \`onFrame\`), \`sdk.engine.host\` (real \`window\`/\`fetch\`/...), \`sdk.engine.fs\` (private per-MOD text files, 20 MB).
+- Online, imported and Steam Workshop copies need the player to enable online engine MODs and confirm per MOD. The iOS app never grants it to MODs from outside the device, so keep a playable fallback for standard mode.
+- Everything here may change in an engine API major version; prefer the 50 typed hooks when one fits.
+
+\`\`\`ts
+import { defineMod } from 'jyx3';
+
+export default defineMod((sdk) => {
+  sdk.engine?.override('battle.computeBestAIAction', ([state, unit], next) => {
+    if (unit.characterId !== 'boss') return next(state, unit);
+    return { actionKind: 'rest', rest: true }; // custom boss logic here
   });
 });
 \`\`\`
@@ -268,7 +293,7 @@ function formatDataSchemasAndAssetsSection(ctx: AiModContextSnapshot): string {
   return `## 6. Data File Schemas (\`data/*.json\` & \`mod.manifest.json\`)
 
 ### 6.1 \`mod.manifest.json\`
-Controls \`meta\` (\`id\`, \`name\`, \`version\`, \`author\`, \`description\`, \`tags\`), \`startSceneId\`, \`protagonistId\`, \`startingPartyIds\`, \`startingSilver\`, \`startingItems\`, \`sceneOrder\`, \`eventOrder\`, optional \`preset\`, \`entryScript\`, \`jyx2Meta\` (\`assetHeadPrefix\`, \`assetMusicPrefix\`, \`moneyItemId\`, \`worldMapSceneId\`, \`titleMusicId\`, \`defaultRoleName\`, \`useJyx2Roller\`, \`assetBaseUrl\`), \`scriptKeyMap\`, \`assets[]\`, \`assetCollections[]\`, \`builtinAssetCollections\`, and \`ignoredAssetPaths[]\`.
+Controls \`meta\` (\`id\`, \`name\`, \`version\`, \`author\`, \`description\`, \`tags\`, optional \`permissions\` / \`engineApi\`), \`startSceneId\`, \`protagonistId\`, \`startingPartyIds\`, \`startingSilver\`, \`startingItems\`, \`sceneOrder\`, \`eventOrder\`, optional \`preset\`, \`entryScript\`, \`jyx2Meta\` (\`assetHeadPrefix\`, \`assetMusicPrefix\`, \`moneyItemId\`, \`worldMapSceneId\`, \`titleMusicId\`, \`defaultRoleName\`, \`useJyx2Roller\`, \`assetBaseUrl\`), \`scriptKeyMap\`, \`assets[]\`, \`assetCollections[]\`, \`builtinAssetCollections\`, and \`ignoredAssetPaths[]\`.
 
 ### 6.2 \`data/characters.json\` (\`CharacterDef[]\`, min 1)
 Key fields:
@@ -431,6 +456,7 @@ Edit any JSON/TypeScript file directly (UTF-8, valid JSON with no trailing comma
 
 ${formatSceneRulesSection(ctx)}
 ${formatTsScriptingSection()}
+${formatEnginePermissionSection(mod)}
 ${formatEventGraphSection(ctx)}
 ${formatDataSchemasAndAssetsSection(ctx)}
 ## 8. Self-Validation Checklist & Hot-Reload Workflow

@@ -15,6 +15,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  ShieldAlert,
   SlidersHorizontal,
   BookOpen,
   Star,
@@ -33,6 +34,7 @@ import {
   getModSourceOriginBadge,
   type ModCategory,
   type ResolvedStoreModItem,
+  entryRequestsEnginePermission,
 } from '../../core/store/modSourceSchema';
 import {
   collectStoreFacets,
@@ -293,7 +295,7 @@ export const ModStoreHub: React.FC = () => {
           binding: loaded.binding,
         });
       } else {
-        const pkg = await resolveModPackage(item);
+        const pkg = await resolveModPackage(item, { forPlay: true });
         recordPlayed(item.entry.id);
         const localBinding = item.entry.projectPath
           ? {
@@ -928,6 +930,16 @@ export const ModStoreHub: React.FC = () => {
                       <span className={`library-cover-badge tone-${wsBadge.tone}`}>
                         <SteamIcon />
                         {wsBadge.label}
+                      </span>
+                    )}
+                    {entryRequestsEnginePermission(itemEntry) && (
+                      <span
+                        className={`library-cover-badge tone-engine${wsBadge ? ' is-stacked' : ''}`}
+                        data-testid="mod-engine-badge"
+                        title={t('此 MOD 申请引擎级权限，可改写任何游戏规则')}
+                      >
+                        <ShieldAlert aria-hidden="true" />
+                        {t('引擎权限')}
                       </span>
                     )}
                     <span

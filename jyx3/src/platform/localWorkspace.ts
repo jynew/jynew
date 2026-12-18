@@ -1,4 +1,5 @@
 import { normalizeBattleScenesInMod } from '../core/mod/normalizeBattleScenes';
+import { resolveRemoteModAsset } from '../assets/remoteModAssets';
 import {
   deserializeProjectFilesToMod,
   inferAssetFormatFromPath,
@@ -1977,6 +1978,10 @@ export function resolveLocalProjectAssetUrlSync(
   ) {
     return trimmed;
   }
+  if (!binding) {
+    const remote = resolveRemoteModAsset(modId, trimmed);
+    if (remote) return remote;
+  }
   const normRel = trimmed.replace(/\\/g, '/').replace(/^\.\//, '');
   if (binding?.backend === 'disk-path' && binding.format === 'directory' && !isTauriRuntime()) {
     const token = encodeProjectPathToken(binding.projectPath);
@@ -2266,6 +2271,11 @@ export async function resolveLocalProjectAssetUrl(
     !trimmed.replace(/\\/g, '/').replace(/^\.\//, '').startsWith('assets/')
   ) {
     return trimmed;
+  }
+
+  if (!binding) {
+    const remote = resolveRemoteModAsset(modId, trimmed);
+    if (remote) return remote;
   }
 
   const normRel = trimmed.replace(/\\/g, '/').replace(/^\.\//, '');

@@ -1,4 +1,5 @@
 import { parseEventTriggerRef, validateModTsStatic } from '../runtime';
+import { ENGINE_API_VERSION, satisfiesEngineApi } from '../runtime/engineOverrides';
 import { ModPackageSchema, type ModPackage } from '../schema/modSchema';
 import { t } from '../i18n';
 
@@ -50,6 +51,31 @@ export function validateMod(rawMod: unknown): ModValidationResult {
     }
     return false;
   };
+
+  if (mod.meta.permissions?.includes('engine')) {
+    if (!mod.meta.engineApi?.trim()) {
+      errors.push({
+        level: 'error',
+        path: 'meta.engineApi',
+        message: t('申请引擎权限的 MOD 必须填写 engineApi（例如 "^1"）'),
+      });
+    } else if (!satisfiesEngineApi(mod.meta.engineApi)) {
+      warnings.push({
+        level: 'warning',
+        path: 'meta.engineApi',
+        message: t('engineApi "{range}" 与当前引擎接口版本 {version} 不匹配，MOD 可能无法正常运行', {
+          range: mod.meta.engineApi,
+          version: ENGINE_API_VERSION,
+        }),
+      });
+    }
+  } else if (mod.meta.engineApi) {
+    warnings.push({
+      level: 'warning',
+      path: 'meta.engineApi',
+      message: t('填写了 engineApi 但没有申请引擎权限，该字段不会生效'),
+    });
+  }
 
   if (!sceneIds.has(mod.startSceneId)) {
     errors.push({

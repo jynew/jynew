@@ -1,3 +1,4 @@
+import { overridable } from '../../runtime/engineOverrides';
 import {
   toLuaArray,
   type CoreHookInvoker,
@@ -865,7 +866,7 @@ function normalizePopupsFromHook(
 
 let nextBattleSessionSeq = 1;
 
-export function createBattleState(
+function createBattleStateImpl(
   battleDef: BattleDef,
   party: RoleInstance[],
   mod: ModPackage,
@@ -1068,8 +1069,10 @@ export function createBattleState(
   }
   return baseState;
 }
+export const createBattleState = overridable('battle.createBattleState', createBattleStateImpl);
 
-function buildTurnOrder(
+
+function buildTurnOrderImpl(
   units: BattleUnit[],
   mod: ModPackage,
   round = 1,
@@ -1112,6 +1115,8 @@ function buildTurnOrder(
   }
   return defaultOrder(units);
 }
+const buildTurnOrder = overridable('battle.buildTurnOrder', buildTurnOrderImpl);
+
 
 export function isLastUnactedRole(state: BattleState, unitId: string): boolean {
   const idx = state.turnOrder.indexOf(unitId);
@@ -1131,7 +1136,7 @@ const CARDINAL_DIRS: GridCoord[] = [
   { col: 0, row: -1 },
 ];
 
-export function getReachableCells(
+function getReachableCellsImpl(
   state: BattleState,
   unitId: string,
   mod: ModPackage,
@@ -1170,8 +1175,10 @@ export function getReachableCells(
   }
   return result;
 }
+export const getReachableCells = overridable('battle.getReachableCells', getReachableCellsImpl);
 
-export function findPath(
+
+function findPathImpl(
   state: BattleState,
   unitId: string,
   from: GridCoord,
@@ -1207,6 +1214,8 @@ export function findPath(
   }
   return [from, to];
 }
+export const findPath = overridable('battle.findPath', findPathImpl);
+
 
 export function getCastableTargets(
   caster: BattleUnit,
@@ -1285,7 +1294,7 @@ export function getActionTargetableCells(
   return out;
 }
 
-export function getAffectedCells(
+function getAffectedCellsImpl(
   casterPos: GridCoord,
   targetPos: GridCoord,
   skill: SkillDef,
@@ -1389,6 +1398,8 @@ export function getAffectedCells(
   }
   return cells;
 }
+export const getAffectedCells = overridable('battle.getAffectedCells', getAffectedCellsImpl);
+
 
 export function executeMove(
   state: BattleState,
@@ -1579,7 +1590,7 @@ function getWeaponSkillExtraAttack(
   return 0;
 }
 
-export function estimateSkillDamage(
+function estimateSkillDamageImpl(
   caster: BattleUnit,
   target: BattleUnit,
   skill: SkillDef,
@@ -1689,8 +1700,10 @@ export function estimateSkillDamage(
   }
   return baseDamage;
 }
+export const estimateSkillDamage = overridable('battle.estimateSkillDamage', estimateSkillDamageImpl);
 
-export function executeSkill(
+
+function executeSkillImpl(
   state: BattleState,
   unitId: string,
   rawSkillId: string,
@@ -2222,6 +2235,8 @@ export function executeSkill(
     },
   };
 }
+export const executeSkill = overridable('battle.executeSkill', executeSkillImpl);
+
 
 export function executeUsePoison(
   state: BattleState,
@@ -2850,15 +2865,17 @@ export function retreatBattle(state: BattleState): BattleState {
   };
 }
 
-function evaluateBattleStatus(units: BattleUnit[]): BattleState['status'] {
+function evaluateBattleStatusImpl(units: BattleUnit[]): BattleState['status'] {
   const anyPlayer = units.some((u) => u.team === 'player' && u.alive);
   const anyEnemy = units.some((u) => u.team === 'enemy' && u.alive);
   if (!anyEnemy) return 'victory';
   if (!anyPlayer) return 'defeat';
   return 'ongoing';
 }
+const evaluateBattleStatus = overridable('battle.evaluateBattleStatus', evaluateBattleStatusImpl);
 
-export function advanceTurn(
+
+function advanceTurnImpl(
   state: BattleState,
   mod: ModPackage,
   hooks?: CoreHookInvoker | null
@@ -3047,6 +3064,8 @@ export function advanceTurn(
     extraTurnRestore: nextRestore,
   };
 }
+export const advanceTurn = overridable('battle.advanceTurn', advanceTurnImpl);
+
 
 export interface AIDecision {
   moveTo?: GridCoord;
@@ -3056,7 +3075,7 @@ export interface AIDecision {
   rest: boolean;
 }
 
-export function computeBestAIAction(
+function computeBestAIActionImpl(
   state: BattleState,
   unitId: string,
   mod: ModPackage,
@@ -3249,8 +3268,10 @@ export function computeBestAIAction(
   }
   return computeDefault();
 }
+export const computeBestAIAction = overridable('battle.computeBestAIAction', computeBestAIActionImpl);
 
-export function applyBattleVictoryRewards(
+
+function applyBattleVictoryRewardsImpl(
   battleDef: BattleDef,
   party: RoleInstance[],
   inventory: InventoryEntry[],
@@ -3336,3 +3357,5 @@ export function applyBattleVictoryRewards(
   }
   return defaultRewards();
 }
+export const applyBattleVictoryRewards = overridable('battle.applyBattleVictoryRewards', applyBattleVictoryRewardsImpl);
+

@@ -1,3 +1,4 @@
+import { overridable } from '../../runtime/engineOverrides';
 import { toLuaArray, type CoreHookInvoker } from '../../extensions/coreHookTypes';
 import type { CharacterDef, ItemDef, ModPackage } from '../../schema/modSchema';
 import type { InventoryEntry, RoleInstance } from '../../schema/saveSchema';
@@ -35,7 +36,7 @@ export const JYX2_LEVEL_UP_EXP = [
   21400, 24700, 28150, 31750, 35500, 39400, 43450, 47650, 52000, 60000,
 ];
 
-export function expNeededForLevel(
+function expNeededForLevelImpl(
   level: number,
   role?: RoleInstance,
   hooks?: CoreHookInvoker | null
@@ -57,8 +58,10 @@ export function expNeededForLevel(
   }
   return defaultCalc(level);
 }
+export const expNeededForLevel = overridable('rpg.expNeededForLevel', expNeededForLevelImpl);
 
-export function limitRoleAttrs(
+
+function limitRoleAttrsImpl(
   role: RoleInstance,
   inParty = true,
   hooks?: CoreHookInvoker | null
@@ -106,6 +109,8 @@ export function limitRoleAttrs(
   }
   return defaultLimit(role);
 }
+export const limitRoleAttrs = overridable('rpg.limitRoleAttrs', limitRoleAttrsImpl);
+
 
 export function createRoleInstance(def: CharacterDef): RoleInstance {
   return {
@@ -242,7 +247,7 @@ export function rollProtagonistStats(
   return rolled;
 }
 
-export function getEffectiveStats(
+function getEffectiveStatsImpl(
   role: RoleInstance,
   itemsById: Map<string, ItemDef>,
   hooks?: CoreHookInvoker | null
@@ -281,6 +286,8 @@ export function getEffectiveStats(
   }
   return defaultEff();
 }
+export const getEffectiveStats = overridable('rpg.getEffectiveStats', getEffectiveStatsImpl);
+
 
 export function buildItemMap(mod: ModPackage): Map<string, ItemDef> {
   return new Map(mod.items.map((item) => [item.id, item]));
@@ -294,7 +301,7 @@ export interface LevelUpResult {
   logs: string[];
 }
 
-export function applyExpAndLevelUp(
+function applyExpAndLevelUpImpl(
   role: RoleInstance,
   expGain: number,
   mod: ModPackage,
@@ -516,6 +523,8 @@ export function applyExpAndLevelUp(
 
   return { role: next, levelsGained, learnedSkillNames, craftedItems, logs };
 }
+export const applyExpAndLevelUp = overridable('rpg.applyExpAndLevelUp', applyExpAndLevelUpImpl);
+
 
 const STAT_LABEL_ZH: Record<string, string> = {
   maxMp: '最大内力',
@@ -532,7 +541,7 @@ const STAT_LABEL_ZH: Record<string, string> = {
   iq: '资质',
 };
 
-export function canUseItem(
+function canUseItemImpl(
   role: RoleInstance,
   item: ItemDef,
   hooks?: CoreHookInvoker | null
@@ -621,6 +630,8 @@ export function canUseItem(
   }
   return defaultCheck();
 }
+export const canUseItem = overridable('rpg.canUseItem', canUseItemImpl);
+
 
 export function canCultivateManual(
   role: RoleInstance,
@@ -633,7 +644,7 @@ export function canCultivateManual(
   return canUseItem(role, item, hooks);
 }
 
-export function useItemOnRole(
+function useItemOnRoleImpl(
   role: RoleInstance,
   item: ItemDef,
   mod: ModPackage,
@@ -779,6 +790,8 @@ export function useItemOnRole(
   }
   return defaultUse();
 }
+export const useItemOnRole = overridable('rpg.useItemOnRole', useItemOnRoleImpl);
+
 
 export function healAllyOutOfBattle(
   healer: RoleInstance,
@@ -868,7 +881,7 @@ export function removeInventoryItem(
   return { ok: true, inventory: next };
 }
 
-export function restParty(
+function restPartyImpl(
   party: RoleInstance[],
   mod: ModPackage,
   mode: 'rest' | 'restFight' | 'restTeam' = 'rest',
@@ -911,3 +924,5 @@ export function restParty(
   }
   return defaultRest(party);
 }
+export const restParty = overridable('rpg.restParty', restPartyImpl);
+

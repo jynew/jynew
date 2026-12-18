@@ -51,6 +51,64 @@ import {
 } from '../platform/storage';
 import { withBasePath } from '../platform/basePath';
 import { t as tr } from '../core/i18n';
+import {
+  installOrUpdateMod,
+  installKeyFor,
+  resolveEntryAssetBase,
+  type InstalledModRecord,
+  type ModInstallProgress,
+} from '../core/store/modInstaller';
+import {
+  deleteInstalledMod,
+  getModInstallStorage,
+  listInstalledMods,
+  requestPersistentModStorage,
+} from '../platform/modInstallStore';
+import { activateInstalledModAssets } from '../platform/installedModAssets';
+import { clearRemoteModAssetRoute, setStreamModAssetRoute } from '../assets/remoteModAssets';
+import {
+  isDownloadableSourceKind,
+  readModLoadMode,
+  writeModLoadMode,
+  type ModLoadMode,
+} from '../platform/modLoadMode';
+
+/** What the store UI shows about a MOD downloaded in full load mode. */
+export interface InstalledModSummary {
+  installKey: string;
+  sourceId: string;
+  modId: string;
+  name: string;
+  version: string;
+  totalBytes: number;
+  fileCount: number;
+  missingCount: number;
+  installedAt: string;
+  checkedAt: string;
+}
+
+export type ModInstallNotice =
+  | { kind: 'installed' | 'updated'; name: string; id: number }
+  | { kind: 'offline'; name: string; error: string; id: number };
+
+function summarizeInstalled(r: InstalledModRecord): InstalledModSummary {
+  return {
+    installKey: r.installKey,
+    sourceId: r.sourceId,
+    modId: r.modId,
+    name: r.name,
+    version: r.version,
+    totalBytes: r.totalBytes,
+    fileCount: r.files.length,
+    missingCount: r.missingFiles.length,
+    installedAt: r.installedAt,
+    checkedAt: r.checkedAt,
+  };
+}
+
+let installNoticeSeq = 0;
+/** One download per MOD at a time; a second launch waits for the first. */
+const installsInFlight = new Map<string, Promise<InstalledModRecord>>();
 
 export const BUILTIN_SOURCE_ID = 'jyx3-builtin';
 export const LOCAL_CUSTOM_SOURCE_ID = 'jyx3-local-custom';
@@ -223,7 +281,19 @@ export interface ModStoreState {
 
   toggleFavorite: (modId: string) => void;
   recordPlayed: (modId: string) => void;
-  resolveModPackage: (item: ResolvedStoreModItem) => Promise<ModPackage>;
+  /**
+   * Package for a store item. With `forPlay`, also prepares its files for the game: in full load
+   * mode a MOD from an online source is downloaded (or updated) first and runs from the local copy.
+   */
+  resolveModPackage: (item: ResolvedStoreModItem, opts?: { forPlay?: boolean }) => Promise<ModPackage>;
+
+  loadMode: ModLoadMode;
+  setLoadMode: (mode: ModLoadMode) => void;
+  installProgress: (ModInstallProgress & { key: string; name: string }) | null;
+  installNotice: ModInstallNotice | null;
+  installedMods: InstalledModSummary[];
+  refreshInstalledMods: () => Promise<void>;
+  removeInstalledMod: (installKey: string) => Promise<void>;
   invalidateModCache: (modId?: string) => void;
   setLaunchingKey: (key: string | null) => void;
 }
@@ -313,6 +383,28 @@ export const useModStore = create<ModStoreState>((set, get) => ({
   steamHasMore: false,
   steamOnlineAvailable: false,
   steamBusyItemId: null,
+
+  loadMode: readModLoadMode(),
+  setLoadMode: (mode) => {
+    const next = writeModLoadMode(mode);
+    if (next === 'full') void requestPersistentModStorage();
+    set({ loadMode: next });
+  },
+  installProgress: null,
+  installNotice: null,
+  installedMods: [],
+  refreshInstalledMods: async () => {
+    const records = await listInstalledMods();
+    set({
+      installedMods: records
+        .map(summarizeInstalled)
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    });
+  },
+  removeInstalledMod: async (installKey) => {
+    await deleteInstalledMod(installKey);
+    await get().refreshInstalledMods();
+  },
 
   initSources: async (customMods) => {
     const persisted = await loadPersistedWorkspaceState();
@@ -557,6 +649,19 @@ export const useModStore = create<ModStoreState>((set, get) => ({
           };
         }),
       }));
+      // Full load mode: MODs already downloaded from this source stay listed and playable offline.
+      if (get().loadMode === 'full' && isDownloadableSourceKind(config.kind)) {
+        const offlineEntries = (await listInstalledMods())
+          .filter((r) => r.sourceId === sourceId)
+          .map((r) => r.entry);
+        if (offlineEntries.length > 0) {
+          set((s) => ({
+            sources: s.sources.map((st) =>
+              st.config.id === sourceId && st.mods.length === 0 ? { ...st, mods: offlineEntries } : st
+            ),
+          }));
+        }
+      }
     }
   },
 
@@ -1016,6 +1121,12 @@ export const useModStore = create<ModStoreState>((set, get) => ({
       persistUserSources(next);
       return { sources: next };
     });
+    // MODs downloaded from a removed source are no longer reachable from the store: free the space.
+    void listInstalledMods().then(async (records) => {
+      const own = records.filter((r) => r.sourceId === sourceId);
+      for (const r of own) await deleteInstalledMod(r.installKey);
+      if (own.length > 0) await get().refreshInstalledMods();
+    });
   },
 
   updateSourceMeta: async (sourceId, patch) => {
@@ -1228,8 +1339,51 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     });
   },
 
-  resolveModPackage: async (item) => {
+  resolveModPackage: async (item, opts) => {
     const cacheKey = `${item.sourceId}::${item.entry.id}`;
+    const forPlay = Boolean(opts?.forPlay);
+    const downloadable = isDownloadableSourceKind(item.sourceKind);
+    if (forPlay && !downloadable) clearRemoteModAssetRoute(item.entry.id);
+
+    if (forPlay && downloadable && get().loadMode === 'full') {
+      const installKey = installKeyFor(item.sourceId, item.entry.id);
+      let pending = installsInFlight.get(installKey);
+      if (!pending) {
+        const sourceUrl = get().sources.find((st) => st.config.id === item.sourceId)?.config.url;
+        pending = (async () => {
+          try {
+            const result = await installOrUpdateMod({
+              sourceId: item.sourceId,
+              entry: item.entry,
+              sourceUrl,
+              storage: getModInstallStorage(),
+              onProgress: (p) => set({ installProgress: { ...p, key: item.key, name: item.entry.name } }),
+            });
+            if (result.status === 'installed' || result.status === 'updated') {
+              set({ installNotice: { kind: result.status, name: result.record.name, id: ++installNoticeSeq } });
+            } else if (result.status === 'offline') {
+              set({
+                installNotice: {
+                  kind: 'offline',
+                  name: result.record.name,
+                  error: result.error,
+                  id: ++installNoticeSeq,
+                },
+              });
+            }
+            return result.record;
+          } finally {
+            set({ installProgress: null });
+            installsInFlight.delete(installKey);
+          }
+        })();
+        installsInFlight.set(installKey, pending);
+      }
+      const record = await pending;
+      void get().refreshInstalledMods();
+      await activateInstalledModAssets(record);
+      return record.package;
+    }
     if (item.sourceKind === 'steam-workshop') {
       if (item.entry.projectPath && isPlayableWorkshopEntry(item.entry)) {
         const loaded = await readModPackageFromLocalEntry(item.entry);
@@ -1255,18 +1409,40 @@ export const useModStore = create<ModStoreState>((set, get) => ({
       resolvedPkgCache.set(cacheKey, rw);
       return rw;
     }
+    const streamSourceUrl = downloadable
+      ? get().sources.find((st) => st.config.id === item.sourceId)?.config.url
+      : undefined;
+    const withStreamRoute = (pkg: ModPackage): ModPackage => {
+      if (forPlay && downloadable) {
+        setStreamModAssetRoute(pkg.meta.id, resolveEntryAssetBase(item.entry, streamSourceUrl));
+      }
+      return pkg;
+    };
     if (item.entry.inlinePackage) {
       const rw = rewriteModAssetUrls(item.entry.inlinePackage, item.entry.assetBaseUrl);
       resolvedPkgCache.set(cacheKey, rw);
-      return rw;
+      return withStreamRoute(rw);
     }
     const cached = resolvedPkgCache.get(cacheKey);
-    if (cached) return cached;
+    if (cached) return withStreamRoute(cached);
 
     if (!item.entry.packageUrl) {
       throw new Error(tr('MOD【{name}】缺少 packageUrl 或内嵌数据包', { name: item.entry.name }));
     }
-    const resp = await fetch(withBasePath(item.entry.packageUrl));
+    let resp: Response;
+    try {
+      resp = await fetch(withBasePath(item.entry.packageUrl));
+    } catch (err) {
+      // Offline: a MOD downloaded in full load mode can still be inspected, exported or cloned.
+      if (downloadable) {
+        const record = await getModInstallStorage().getRecord(installKeyFor(item.sourceId, item.entry.id));
+        if (record) {
+          if (forPlay) await activateInstalledModAssets(record);
+          return record.package;
+        }
+      }
+      throw err;
+    }
     if (!resp.ok) {
       throw new Error(tr('下载 MOD 包失败: HTTP {status}', { status: resp.status }));
     }
@@ -1277,7 +1453,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     }
     const rewritten = rewriteModAssetUrls(rawPkg, item.entry.assetBaseUrl);
     resolvedPkgCache.set(cacheKey, rewritten);
-    return rewritten;
+    return withStreamRoute(rewritten);
   },
 
   invalidateModCache: (modId) => {

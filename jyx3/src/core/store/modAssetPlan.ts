@@ -1,0 +1,219 @@
+/**
+ * Finds every file a remote MOD package needs, so "full" load mode can download the whole MOD
+ * before it runs, and rewrites the package to point at the local copies.
+ *
+ * What counts as a MOD file:
+ * - any string value that is a MOD-relative `assets/...` path (resolved against the asset base URL);
+ * - values of known URL fields (`gltfUrl`, `sceneMetaUrl`, ...) that are relative or absolute http(s);
+ * - any absolute http(s) URL whose path ends in a known asset extension;
+ * - extra paths listed in the catalog entry's `assetFiles` (for paths built by scripts at runtime).
+ *
+ * Root-relative paths (`/assets/jyx2/...`) are the game's own bundled resources and are left alone.
+ */
+
+/** Fields that always hold a URL to a MOD file. */
+export const MOD_URL_FIELD_KEYS: ReadonlySet<string> = new Set([
+  'gltfUrl',
+  'sceneGltfUrl',
+  'sceneMetaUrl',
+  'battleSceneGltfUrl',
+  'battleSceneMetaUrl',
+  'titleBgUrl',
+  'titleLogoUrl',
+  'coverUrl',
+  'logoUrl',
+  'posterUrl',
+]);
+
+const ASSET_EXTENSION_RE =
+  /\.(png|jpe?g|webp|gif|svg|avif|bmp|glb|gltf|bin|fbx|obj|mtl|tga|ktx2|dds|hdr|mp3|ogg|oga|wav|m4a|aac|flac|webm|mp4)$/i;
+
+/** Local folder for files that were not under the MOD's own `assets/` tree. */
+export const REMOTE_ASSET_DIR = 'assets/_remote';
+
+export interface PlannedModAsset {
+  /** Absolute URL to download. */
+  url: string;
+  /** Path the file is stored under and the package refers to after localization (`assets/...`). */
+  localPath: string;
+}
+
+export interface ModAssetPlan {
+  assets: PlannedModAsset[];
+  /** Returns a deep copy of the package with every planned reference replaced by its local path. */
+  localize<T>(pkg: T): T;
+}
+
+/** Normalizes a MOD-relative `assets/...` path, or returns null when the value is not one. */
+export function normalizeModAssetPath(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || /^(https?:|blob:|data:|\/)/i.test(trimmed)) return null;
+  const norm = trimmed.replace(/\\/g, '/').replace(/^\.\//, '').split(/[?#]/)[0];
+  if (!norm.startsWith('assets/')) return null;
+  const segments = norm.split('/');
+  if (segments.some((s) => s === '..' || s === '.' || s === '')) return null;
+  return norm;
+}
+
+function fnv1a(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+
+function safeBaseName(url: URL): string {
+  const last = decodeURIComponent(url.pathname.split('/').filter(Boolean).pop() || 'file');
+  const cleaned = last.replace(/[^\w.\-À-￿]/g, '_').slice(-80);
+  return cleaned || 'file';
+}
+
+function tryUrl(raw: string, base?: string): URL | null {
+  try {
+    return base ? new URL(raw, base) : new URL(raw);
+  } catch {
+    return null;
+  }
+}
+
+/** Local path for a file outside the MOD's `assets/` tree: stable per URL. */
+export function remoteAssetLocalPath(absoluteUrl: string): string {
+  const u = tryUrl(absoluteUrl);
+  const name = u ? safeBaseName(u) : 'file';
+  return `${REMOTE_ASSET_DIR}/${fnv1a(absoluteUrl)}/${name}`;
+}
+
+/**
+ * @param pkg      raw package JSON as published (not passed through `rewriteModAssetUrls`)
+ * @param baseUrl  absolute URL that MOD-relative paths resolve against
+ * @param extraPaths optional `assets/...` paths to prefetch (catalog `assetFiles`)
+ */
+export function planModAssets(
+  pkg: unknown,
+  baseUrl: string,
+  extraPaths: readonly string[] = []
+): ModAssetPlan {
+  const byRef = new Map<string, PlannedModAsset>();
+  const byLocal = new Map<string, PlannedModAsset>();
+
+  const plan = (value: string, key: string | null): PlannedModAsset | null => {
+    const cached = byRef.get(value);
+    if (cached) return cached;
+    const trimmed = value.trim();
+    if (!trimmed || /^(data:|blob:)/i.test(trimmed)) return null;
+
+    let planned: PlannedModAsset | null = null;
+    const assetPath = normalizeModAssetPath(trimmed);
+    if (assetPath) {
+      const u = tryUrl(assetPath, baseUrl);
+      if (u) planned = { url: u.href, localPath: assetPath };
+    } else if (/^https?:/i.test(trimmed)) {
+      const u = tryUrl(trimmed);
+      if (u && (key !== null && MOD_URL_FIELD_KEYS.has(key) || ASSET_EXTENSION_RE.test(u.pathname))) {
+        planned = { url: u.href, localPath: remoteAssetLocalPath(u.href) };
+      }
+    } else if (key !== null && MOD_URL_FIELD_KEYS.has(key) && !trimmed.startsWith('/')) {
+      const u = tryUrl(trimmed, baseUrl);
+      if (u && /^https?:$/.test(u.protocol)) {
+        planned = { url: u.href, localPath: remoteAssetLocalPath(u.href) };
+      }
+    }
+    if (!planned) return null;
+    const existing = byLocal.get(planned.localPath);
+    if (existing) planned = existing;
+    else byLocal.set(planned.localPath, planned);
+    byRef.set(value, planned);
+    return planned;
+  };
+
+  const walk = (node: unknown, key: string | null): void => {
+    if (typeof node === 'string') {
+      plan(node, key);
+    } else if (Array.isArray(node)) {
+      for (const item of node) walk(item, key);
+    } else if (node && typeof node === 'object') {
+      for (const [k, v] of Object.entries(node as Record<string, unknown>)) walk(v, k);
+    }
+  };
+  walk(pkg, null);
+  for (const p of extraPaths) plan(p, null);
+
+  const localizeNode = (node: unknown): unknown => {
+    if (typeof node === 'string') {
+      const hit = byRef.get(node);
+      return hit ? hit.localPath : node;
+    }
+    if (Array.isArray(node)) return node.map(localizeNode);
+    if (node && typeof node === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(node as Record<string, unknown>)) out[k] = localizeNode(v);
+      return out;
+    }
+    return node;
+  };
+
+  return {
+    assets: [...byLocal.values()],
+    localize: <T,>(p: T) => localizeNode(p) as T,
+  };
+}
+
+/**
+ * External files a `.gltf` JSON needs (buffers and images given by relative URI), as local paths
+ * next to the `.gltf` file and the URLs to fetch them from.
+ */
+export function planGltfDependencies(
+  gltfText: string,
+  gltfUrl: string,
+  gltfLocalPath: string
+): PlannedModAsset[] {
+  let json: { buffers?: Array<{ uri?: string }>; images?: Array<{ uri?: string }> };
+  try {
+    json = JSON.parse(gltfText);
+  } catch {
+    return [];
+  }
+  const dir = gltfLocalPath.includes('/') ? gltfLocalPath.slice(0, gltfLocalPath.lastIndexOf('/') + 1) : '';
+  const out: PlannedModAsset[] = [];
+  for (const ref of [...(json.buffers ?? []), ...(json.images ?? [])]) {
+    const uri = ref?.uri;
+    if (!uri || /^(data:|blob:)/i.test(uri)) continue;
+    const u = tryUrl(uri, gltfUrl);
+    if (!u) continue;
+    if (/^[a-z]+:/i.test(uri)) {
+      out.push({ url: u.href, localPath: remoteAssetLocalPath(u.href) });
+      continue;
+    }
+    const local = normalizeModAssetPath(`${dir}${decodeURIComponent(uri)}`);
+    if (local) out.push({ url: u.href, localPath: local });
+  }
+  return out;
+}
+
+/** Rewrites the relative URIs of a `.gltf` JSON through `mapUri` (used to point them at blob URLs). */
+export function rewriteGltfUris(gltfText: string, mapUri: (uri: string) => string | undefined): string {
+  let json: { buffers?: Array<{ uri?: string }>; images?: Array<{ uri?: string }> };
+  try {
+    json = JSON.parse(gltfText);
+  } catch {
+    return gltfText;
+  }
+  for (const ref of [...(json.buffers ?? []), ...(json.images ?? [])]) {
+    if (!ref?.uri || /^(data:|blob:)/i.test(ref.uri)) continue;
+    const next = mapUri(ref.uri);
+    if (next) ref.uri = next;
+  }
+  return JSON.stringify(json);
+}
+
+/** Directory part of an absolute URL (with trailing slash). */
+export function urlDirectory(absoluteUrl: string): string {
+  const u = tryUrl(absoluteUrl);
+  if (!u) return absoluteUrl;
+  u.search = '';
+  u.hash = '';
+  u.pathname = u.pathname.slice(0, u.pathname.lastIndexOf('/') + 1);
+  return u.href;
+}

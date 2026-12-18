@@ -37,6 +37,18 @@
             "wuxia",
             "rpg"
           ]
+        },
+        "permissions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "engine"
+            ]
+          }
+        },
+        "engineApi": {
+          "type": "string"
         }
       },
       "required": [

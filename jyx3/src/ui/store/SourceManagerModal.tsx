@@ -50,6 +50,7 @@ import {
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { type SourcePreviewResult, useModStore } from '../../store/modStore';
+import { ModLoadModeSettings } from './ModLoadModeSettings';
 import { DeleteLocalConfirmModal } from '../common/DeleteLocalConfirmModal';
 import { useEscapeKey } from '../common/useEscapeKey';
 import { SteamIcon } from '../game/Ink';
@@ -544,6 +545,8 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
             </button>
           </div>
         </header>
+
+        <ModLoadModeSettings />
 
         {/* Main 2-Column Wide CRUD Workspace */}
         <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(0,1.28fr)_minmax(360px,0.92fr)]">

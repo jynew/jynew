@@ -9,7 +9,27 @@ import type {
   RegisteredHookSummary,
 } from '../extensions/coreHookTypes';
 import type { BattleState, BattleUnit } from '../presets/classicWuxia/battleEngine';
+import * as battleModule from '../presets/classicWuxia/battleEngine';
 import { createRoleInstance } from '../presets/classicWuxia/roleLogic';
+import * as rpgModule from '../presets/classicWuxia/roleLogic';
+import * as eventsModule from '../events/eventRunner';
+import * as schemaModule from '../schema/modSchema';
+import * as i18nModule from '../i18n';
+import {
+  ENGINE_API_VERSION,
+  ENGINE_OVERRIDE_NAMES,
+  clearEngineOverrides,
+  registerEngineOverride,
+  setEngineOverrideErrorListener,
+  type EngineOverrideErrorInfo,
+  type EngineOverrideFn,
+} from './engineOverrides';
+import {
+  ENGINE_FRAME_CALLBACK_WARN_MS,
+  createMemoryEngineFs,
+  type EngineHostBindings,
+} from './engineHost';
+import { hasEnginePermission } from './enginePermissionPolicy';
 import type { CustomTableDef, CustomTableRow, ModPackage } from '../schema/modSchema';
 import {
   createStoryContext,
@@ -18,6 +38,7 @@ import {
   defineMod,
   defineRules,
   type CoreHookName,
+  type Jyx3EngineSdk,
   type Jyx3Sdk,
   type ModEntryDefinition,
   type StoryBridgeHost,
@@ -53,6 +74,26 @@ type CompiledModuleFn = (
 export interface TsModRuntimeOptions {
   /** Override entry script key (defaults to `resolveModEntryScriptKey(mod)`). */
   entryScriptKey?: string | null;
+  /**
+   * Permissions the player granted (see enginePermissionPolicy.ts). `engine` exposes
+   * `jyx3.engine`; it is honored only when the MOD also declares it in `meta.permissions`.
+   */
+  grantedPermissions?: readonly string[];
+  /** App-layer bindings behind `jyx3.engine` (stores, renderer, host globals, files). */
+  engineHost?: EngineHostBindings;
+  /**
+   * Validation dry run: `jyx3.engine.override` records registrations without touching the
+   * global override registry, so validating a MOD never alters a running game.
+   */
+  engineDryRun?: boolean;
+}
+
+/** Live runtimes by override owner id, so override failures reach the right MOD log. */
+const runtimesByOwner = new Map<string, TsModRuntime>();
+let runtimeOwnerSeq = 0;
+
+function routeEngineOverrideError(info: EngineOverrideErrorInfo): void {
+  runtimesByOwner.get(info.owner)?.reportEngineOverrideError(info);
 }
 
 const SHADOWED_GLOBALS = [
@@ -248,10 +289,26 @@ export class TsModRuntime implements CoreHookInvoker {
   private readonly sdk: Jyx3Sdk;
   private readonly sdkModuleExports: Record<string, unknown>;
 
-  private constructor(mod: ModPackage, adapter?: ModExtensionHostAdapter) {
+  private readonly engineGranted: boolean;
+  private readonly engineDryRun: boolean;
+  private engineHost: EngineHostBindings;
+  private readonly ownerId: string;
+  private readonly engineCleanups = new Set<() => void>();
+  private readonly dryRunOverrides: string[] = [];
+
+  private constructor(mod: ModPackage, adapter?: ModExtensionHostAdapter, options?: TsModRuntimeOptions) {
     this.mod = mod;
     this.scripts = { ...(mod.scripts ?? {}) };
     this.adapter = adapter ?? createDefaultHostAdapter(mod);
+    this.engineGranted =
+      hasEnginePermission(mod.meta?.permissions) && hasEnginePermission(options?.grantedPermissions);
+    this.engineDryRun = Boolean(options?.engineDryRun);
+    this.engineHost = options?.engineHost ?? {};
+    this.ownerId = `ts-mod-runtime-${++runtimeOwnerSeq}:${mod.meta?.id ?? 'unknown'}`;
+    if (this.engineGranted && !this.engineDryRun) {
+      runtimesByOwner.set(this.ownerId, this);
+      setEngineOverrideErrorListener(routeEngineOverrideError);
+    }
     this.sdk = this.createSdk();
     this.sdkModuleExports = {
       __esModule: true,
@@ -269,7 +326,7 @@ export class TsModRuntime implements CoreHookInvoker {
     adapter?: ModExtensionHostAdapter,
     options?: TsModRuntimeOptions
   ): TsModRuntime {
-    const rt = new TsModRuntime(mod, adapter);
+    const rt = new TsModRuntime(mod, adapter, options);
     rt.bootEntry(options?.entryScriptKey);
     return rt;
   }
@@ -283,6 +340,139 @@ export class TsModRuntime implements CoreHookInvoker {
   }
 
   setHostAdapter(adapter: ModExtensionHostAdapter): void { this.adapter = adapter; }
+  /** Replaces the app-layer engine bindings (takes effect on the next `jyx3.engine` access). */
+  setEngineHost(bindings: EngineHostBindings): void { this.engineHost = bindings; }
+  /** True when this runtime exposes `jyx3.engine`. */
+  hasEngineAccess(): boolean { return this.engineGranted; }
+  /** Overrides recorded during a validation dry run (never registered globally). */
+  getDryRunOverrides(): string[] { return [...this.dryRunOverrides]; }
+
+  /** @internal Called by the global override registry when one of this MOD's overrides throws. */
+  reportEngineOverrideError(info: EngineOverrideErrorInfo): void {
+    const message = info.error instanceof Error ? info.error.message : String(info.error);
+    this.pushLog(
+      info.disabled ? 'error' : 'warn',
+      info.disabled
+        ? t('引擎覆写 {name} 连续出错，已自动停用: {message}', { name: info.name, message })
+        : t('引擎覆写 {name} 出错，已回退到默认实现: {message}', { name: info.name, message })
+    );
+  }
+
+  private releaseEngineResources(): void {
+    for (const cleanup of [...this.engineCleanups]) {
+      try {
+        cleanup();
+      } catch {
+        // a failing unsubscribe must not block unloading
+      }
+    }
+    this.engineCleanups.clear();
+    if (!this.engineDryRun) clearEngineOverrides(this.ownerId);
+    this.dryRunOverrides.length = 0;
+  }
+
+  private createEngineSdk(): Jyx3EngineSdk {
+    const track = (cleanup: () => void): (() => boolean) => {
+      let active = true;
+      const wrapped = () => {
+        if (!active) return;
+        active = false;
+        this.engineCleanups.delete(wrapped);
+        cleanup();
+      };
+      this.engineCleanups.add(wrapped);
+      return () => {
+        const was = active;
+        wrapped();
+        return was;
+      };
+    };
+    const freezeNs = (ns: object) => Object.freeze({ ...(ns as Record<string, unknown>) });
+    const modules = Object.freeze({
+      battle: freezeNs(battleModule),
+      rpg: freezeNs(rpgModule),
+      events: freezeNs(eventsModule),
+      schema: freezeNs(schemaModule),
+      i18n: freezeNs(i18nModule),
+    });
+    let fs: ReturnType<NonNullable<EngineHostBindings['createFs']>> | null = null;
+    const getFs = () => {
+      if (!fs) {
+        const modId = this.mod.meta?.id ?? 'unknown';
+        fs = this.engineHost.createFs?.(modId) ?? createMemoryEngineFs();
+      }
+      return fs;
+    };
+    const runtime = this;
+    const engine: Jyx3EngineSdk = {
+      apiVersion: ENGINE_API_VERSION,
+      override: (name, fn) => {
+        if (runtime.disposed) throw new Error(t('MOD 已卸载，无法注册引擎覆写'));
+        if (runtime.engineDryRun) {
+          if (!(ENGINE_OVERRIDE_NAMES as readonly string[]).includes(name)) {
+            throw new Error(`Unknown engine override "${name}"`);
+          }
+          runtime.dryRunOverrides.push(name);
+          return () => false;
+        }
+        const remove = registerEngineOverride(name, fn as EngineOverrideFn, runtime.ownerId);
+        return track(() => {
+          remove();
+        });
+      },
+      listOverridable: () => [...ENGINE_OVERRIDE_NAMES],
+      modules,
+      stores: {
+        game: {
+          getState: () => runtime.engineHost.gameStore?.getState() ?? {},
+          setState: (partial) => runtime.engineHost.gameStore?.setState(partial),
+          subscribe: (listener) => {
+            const unsub = runtime.engineHost.gameStore?.subscribe(listener);
+            const remove = track(() => unsub?.());
+            return () => {
+              remove();
+            };
+          },
+        },
+      },
+      renderer: {
+        current: () => runtime.engineHost.getRenderer?.() ?? null,
+        get three() {
+          return runtime.engineHost.three;
+        },
+        onFrame: (cb) => {
+          let warned = false;
+          const unsub = runtime.engineHost.onFrame?.((delta) => {
+            const started = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            try {
+              cb(delta);
+            } catch (err) {
+              runtime.pushLog('error', t('帧回调出错: {message}', { message: err instanceof Error ? err.message : String(err) }));
+            }
+            const spent = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - started;
+            if (!warned && spent > ENGINE_FRAME_CALLBACK_WARN_MS) {
+              warned = true;
+              runtime.pushLog('warn', t('帧回调耗时 {ms} 毫秒，可能在移动端造成卡顿', { ms: spent.toFixed(1) }));
+            }
+          });
+          const remove = track(() => unsub?.());
+          return () => {
+            remove();
+          };
+        },
+      },
+      get host() {
+        return Object.freeze({ ...(runtime.engineHost.hostGlobals?.() ?? {}) });
+      },
+      fs: {
+        readText: (path) => getFs().readText(path),
+        writeText: (path, text) => getFs().writeText(path, text),
+        list: (prefix) => getFs().list(prefix),
+        remove: (path) => getFs().remove(path),
+      },
+    };
+    return Object.freeze(engine);
+  }
   getSdk(): Jyx3Sdk { return this.sdk; }
   getScriptHash(): string { return computeScriptsContentHash(this.scripts); }
 
@@ -295,6 +485,7 @@ export class TsModRuntime implements CoreHookInvoker {
     this.registeredApis.clear();
     this.registeredCommands.clear();
     this.bootedScripts.length = 0;
+    this.releaseEngineResources();
     this.bootEntry(entryScriptKey);
   }
 
@@ -661,6 +852,7 @@ export class TsModRuntime implements CoreHookInvoker {
         },
       },
       shared: this.shared,
+      engine: this.engineGranted ? this.createEngineSdk() : undefined,
       log: (msg) => this.pushLog('info', String(msg ?? '')),
       warn: (msg) => this.pushLog('warn', String(msg ?? '')),
     };
@@ -889,6 +1081,9 @@ export class TsModRuntime implements CoreHookInvoker {
 
   dispose(): void {
     this.disposed = true;
+    this.releaseEngineResources();
+    runtimesByOwner.delete(this.ownerId);
+    if (runtimesByOwner.size === 0) setEngineOverrideErrorListener(null);
     this.compiledCache.clear();
     this.moduleCache.clear();
     this.hooksByName.clear();

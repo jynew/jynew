@@ -43,6 +43,7 @@ pnpm run build          # vite build production bundle (+ catalog generation & a
 | Modular Three.js 3D engine, shaders, terrain, weapons, VFX, editor gizmos | [`docs/ENGINE_3D.md`](docs/ENGINE_3D.md) |
 | MOD Store Hub, Dockable IDE editor, local MOD workspaces, AI MOD authoring | [`docs/EDITOR_AND_MOD_WORKFLOW.md`](docs/EDITOR_AND_MOD_WORKFLOW.md) |
 | `.jyx3mod.json` & multi-file project Zod schema reference | [`docs/MOD_SCHEMA.md`](docs/MOD_SCHEMA.md) |
+| Engine-level MOD permission (`jyx3.engine`, overrides, consent, platform policy, native path guard) | [`docs/ENGINE_MOD_PERMISSION_DESIGN.md`](docs/ENGINE_MOD_PERMISSION_DESIGN.md) |
 | Read-only `jyx2/` offline extraction, `public/` layout, audio banks & Web compression | [`docs/ASSET_PIPELINE.md`](docs/ASSET_PIPELINE.md) |
 | i18n glossary: brand names, game terms & banned wording for all locales | [`docs/I18N_GLOSSARY.md`](docs/I18N_GLOSSARY.md) |
 | Vitest suite inventory, muted headless browser rules & critical invariants | [`docs/TESTING_AND_INVARIANTS.md`](docs/TESTING_AND_INVARIANTS.md) |
