@@ -1,0 +1,97 @@
+// Regenerates the README link cards: node docs/images/readme/generate.mjs docs/images/readme
+import { writeFileSync, mkdirSync } from 'node:fs';
+const out = process.argv[2];
+mkdirSync(out, { recursive: true });
+
+const SERIF = "'Noto Serif SC','Source Han Serif SC','Songti SC','STSong','SimSun',Georgia,serif";
+const SANS = "-apple-system,'Segoe UI','Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif";
+
+const icons = {
+  play: `<circle cx="0" cy="0" r="27" fill="none" stroke="currentColor" stroke-width="2.5"/>
+         <path d="M-8,-13 L14,0 L-8,13 Z" fill="currentColor"/>`,
+  studio: `<rect x="-25" y="-20" width="50" height="40" rx="6" fill="none" stroke="currentColor" stroke-width="2.5"/>
+           <line x1="-25" y1="-10" x2="25" y2="-10" stroke="currentColor" stroke-width="2.5"/>
+           <circle cx="-18" cy="-15" r="1.8" fill="currentColor"/><circle cx="-12" cy="-15" r="1.8" fill="currentColor"/>
+           <path d="M-8,-2 L-15,5 L-8,12 M8,-2 L15,5 L8,12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+           <line x1="3" y1="-3" x2="-3" y2="13" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>`,
+  steam: `<path d="M0,-24 L0,6 M-11,-5 L0,6 L11,-5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M-24,4 L-24,18 Q-24,22 -20,22 L20,22 Q24,22 24,18 L24,4" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`,
+};
+
+const themes = {
+  play:   { a: '#7a1414', b: '#c2410c', accent: '#fbbf24', ink: '#fff7e6', sub: '#fde7c2' },
+  studio: { a: '#0b3b36', b: '#0f766e', accent: '#5eead4', ink: '#ecfeff', sub: '#c4f1ea' },
+  steam:  { a: '#0b1626', b: '#1d3b63', accent: '#66c0f4', ink: '#eef6ff', sub: '#c7dcf0' },
+};
+
+const text = {
+  en: {
+    play:   { title: 'Play Online', sub: 'DEMO · no install' },
+    studio: { title: 'XiaStart STUDIO', sub: 'Online editor DEMO' },
+    steam:  { title: 'Get on Steam', sub: 'Full desktop version' },
+  },
+  'zh-CN': {
+    play:   { title: '在线游玩', sub: 'DEMO · 免安装' },
+    studio: { title: '侠启STUDIO', sub: '在线编辑 DEMO' },
+    steam:  { title: 'Steam 下载', sub: '桌面完整版' },
+  },
+  'zh-TW': {
+    play:   { title: '線上遊玩', sub: 'DEMO · 免安裝' },
+    studio: { title: '俠啟STUDIO', sub: '線上編輯 DEMO' },
+    steam:  { title: 'Steam 下載', sub: '桌面完整版' },
+  },
+  ja: {
+    play:   { title: 'オンラインプレイ', sub: 'DEMO · インストール不要' },
+    studio: { title: 'XiaStart STUDIO', sub: 'オンライン編集 DEMO' },
+    steam:  { title: 'Steamで入手', sub: 'デスクトップ完全版' },
+  },
+  ko: {
+    play:   { title: '온라인 플레이', sub: 'DEMO · 설치 불필요' },
+    studio: { title: 'XiaStart STUDIO', sub: '온라인 편집 DEMO' },
+    steam:  { title: 'Steam에서 받기', sub: '데스크톱 정식판' },
+  },
+};
+
+// Approximate text width in em: CJK/kana/hangul ≈ 1em, others ≈ 0.6em.
+const emWidth = (str) => [...str].reduce((w, c) => w + (/[\u2E80-\uFFEF]/.test(c) ? 1 : 0.6), 0);
+
+// Ink-wash mountain silhouettes (decoration, right side)
+const mountains = `<path d="M150,120 L205,78 L232,96 L268,58 L300,86 L322,70 L360,104 L360,120 Z" fill="#000" opacity=".18"/>
+  <path d="M190,120 L238,92 L262,104 L300,80 L330,98 L360,90 L360,120 Z" fill="#000" opacity=".16"/>`;
+
+function card(kind, lang) {
+  const t = themes[kind], s = text[lang][kind];
+  const id = `${kind}-${lang}`;
+  const titleSize = Math.min(28, Math.floor(232 / emWidth(s.title)));
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="360" height="120" viewBox="0 0 360 120" role="img" aria-label="${s.title} — ${s.sub}">
+<defs>
+  <linearGradient id="bg-${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${t.a}"/><stop offset="1" stop-color="${t.b}"/></linearGradient>
+  <linearGradient id="shine-${id}" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".22"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+  </linearGradient>
+  <clipPath id="clip-${id}"><rect x="1" y="1" width="358" height="118" rx="16"/></clipPath>
+</defs>
+<g clip-path="url(#clip-${id})">
+  <rect width="360" height="120" fill="url(#bg-${id})"/>
+  ${mountains}
+  <circle cx="330" cy="26" r="13" fill="${t.accent}" opacity=".16"/>
+  <rect x="-120" y="-20" width="80" height="160" fill="url(#shine-${id})" transform="skewX(-20)">
+    <animate attributeName="x" values="-160;-160;480" keyTimes="0;0.55;1" dur="4.5s" repeatCount="indefinite"/>
+  </rect>
+</g>
+<rect x="1" y="1" width="358" height="118" rx="16" fill="none" stroke="${t.accent}" stroke-opacity=".75" stroke-width="2"/>
+<g transform="translate(58,60)" color="${t.accent}">
+  <circle r="38" fill="#000" fill-opacity=".22"/>
+  ${icons[kind]}
+</g>
+<g font-family="${SANS}">
+  <text x="112" y="58" font-family="${SERIF}" font-size="${titleSize}" font-weight="900" fill="${t.ink}">${s.title}</text>
+  <text x="113" y="84" font-size="14" font-weight="600" letter-spacing="1" fill="${t.accent}">${s.sub}</text>
+</g>
+</svg>
+`;
+}
+
+for (const lang of Object.keys(text)) for (const kind of Object.keys(themes)) {
+  writeFileSync(`${out}/${kind}-${lang}.svg`, card(kind, lang));
+}

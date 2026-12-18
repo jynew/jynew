@@ -9,7 +9,10 @@
 
 <br/>
 
-[![オンライン体験](https://img.shields.io/badge/%F0%9F%8C%90_%E4%BB%8A%E3%81%99%E3%81%90%E3%82%AA%E3%83%B3%E3%83%A9%E3%82%A4%E3%83%B3%E3%83%97%E3%83%AC%E3%82%A4-Web_%E3%82%A4%E3%83%B3%E3%82%B9%E3%83%88%E3%83%BC%E3%83%AB%E4%B8%8D%E8%A6%81-f59e0b?style=for-the-badge)](https://jynew.github.io/jynew/)
+<a href="https://jynew.github.io/jynew/"><img src="./docs/images/readme/play-ja.svg" alt="オンラインプレイ" width="270" /></a>
+<a href="https://jynew.github.io/jynew/#/editor/xiastart-roguelike"><img src="./docs/images/readme/studio-ja.svg" alt="XiaStart STUDIO オンライン編集" width="270" /></a>
+<a href="https://store.steampowered.com/app/2098790/"><img src="./docs/images/readme/steam-ja.svg" alt="Steamで入手" width="270" /></a>
+
 [![開発中ワークスペース](https://img.shields.io/badge/%F0%9F%9A%80_%E3%82%A2%E3%82%AF%E3%83%86%E3%82%A3%E3%83%96-jyx3%2F-16a34a?style=for-the-badge)](./jyx3/README.ja.md)
 [![アーカイブ版](https://img.shields.io/badge/%F0%9F%93%9C_%E3%82%A2%E3%83%BC%E3%82%AB%E3%82%A4%E3%83%96-jyx2%2F_(Unity_%E5%87%8D%E7%B5%90)-64748b?style=for-the-badge)](./jyx2/README.md)
 

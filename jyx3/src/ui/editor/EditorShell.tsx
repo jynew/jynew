@@ -66,7 +66,7 @@ import { ProjectSettingsPanel } from './ProjectSettingsPanel';
 import { SceneEditorPanel } from './SceneEditorPanel';
 import { SteamWorkshopPublishModal } from './SteamWorkshopPublishModal';
 import type { StudioBootStage } from './StudioLoadingScreen';
-import { t as tr } from '../../core/i18n';
+import { t as tr, tMod } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
 
 const TABS: Array<{ id: EditorTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
@@ -107,12 +107,17 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
 
   const { customMods, saveCustomMod, removeCustomMod, setActiveMod, setActiveModOrigin, startNewGame, exitToStore, pushToast } =
     useGameStore();
+  const activeModOrigin = useGameStore((s) => s.activeModOrigin);
+  // Read-only preview: a built-in / remote MOD opened from an editor link. It has no project to
+  // write to, so Save asks to clone it into a local project first.
+  const isReadOnlyPreview = !activeProject && activeModOrigin?.writable === false;
   const resetWorkspaceLayout = useDockLayoutStore((s) => s.resetWorkspaceLayout);
   const resetAllLayouts = useDockLayoutStore((s) => s.resetAllLayouts);
   const sceneLayoutPreset = useDockLayoutStore((s) => s.sceneLayoutPreset);
   const setSceneLayoutPreset = useDockLayoutStore((s) => s.setSceneLayoutPreset);
 
   const [projectModalMode, setProjectModalMode] = useState<'closed' | 'open' | 'create'>('closed');
+  const [previewCloneOpen, setPreviewCloneOpen] = useState(false);
   const [tablesModal, setTablesModal] = useState<
     { open: false } | { open: true; initialTab: 'export' | 'import' }
   >({ open: false });
@@ -170,6 +175,11 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
   }, exitConfirmOpen);
 
   const handleSave = async (): Promise<boolean> => {
+    if (isReadOnlyPreview) {
+      setExitConfirmOpen(false);
+      setPreviewCloneOpen(true);
+      return false;
+    }
     setSaving(true);
     try {
       if (activeProject) {
@@ -459,6 +469,29 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
         onChange={handleImport}
         className="hidden"
       />
+
+      {isReadOnlyPreview && (
+        <div
+          role="status"
+          data-testid="editor-preview-banner"
+          className="flex shrink-0 items-center justify-center gap-3 border-b border-amber-500/60 bg-gradient-to-r from-amber-700/90 via-amber-600/90 to-amber-700/90 px-3 py-1.5 text-[12px] text-amber-50 select-none"
+        >
+          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-100" />
+          <span className="min-w-0 truncate">
+            <b className="mr-1.5 rounded bg-amber-950/40 px-1.5 py-0.5 tracking-wider">{tr('预览模式')}</b>
+            {tr('《{name}》是只读 MOD，修改不能直接保存。要保存，请先克隆到本地工程。', { name: tMod(mod.meta.name) })}
+          </span>
+          <button
+            type="button"
+            onClick={() => setPreviewCloneOpen(true)}
+            data-testid="editor-preview-clone-btn"
+            className="flex shrink-0 items-center gap-1 rounded-md border border-amber-100/70 bg-amber-50 px-2.5 py-0.5 font-semibold text-amber-900 transition hover:bg-white"
+          >
+            <FolderPlus className="h-3.5 w-3.5" />
+            {tr('克隆到本地')}
+          </button>
+        </div>
+      )}
 
       {/* Row 1: Classic Unity Desktop Menu Bar */}
       <EditorMenuBar
@@ -818,6 +851,19 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
         <LocalProjectModal
           mode={projectModalMode}
           onClose={() => setProjectModalMode('closed')}
+        />
+      )}
+
+      {previewCloneOpen && (
+        <LocalProjectModal
+          mode="clone"
+          cloneSource={{
+            mod,
+            sourceId: activeModOrigin?.sourceId,
+            sourceKind: activeModOrigin?.sourceKind,
+            sourceName: activeModOrigin?.sourceName || tr('只读数据源'),
+          }}
+          onClose={() => setPreviewCloneOpen(false)}
         />
       )}
 

@@ -18,6 +18,7 @@ import {
   createClonedModPackage,
   sanitizeModId,
   type ModCloneOrigin,
+  type ModSourceKind,
   type ResolvedStoreModItem,
 } from '../../core/store/modSourceSchema';
 import { createBlankMod } from '../../data/blankMod';
@@ -44,7 +45,10 @@ import { useLocale } from '../common/useI18n';
 
 export interface CloneSourcePayload {
   item?: ResolvedStoreModItem;
+  /** Package to clone as-is (e.g. the editor's current, possibly edited, preview). */
   mod?: ModPackage;
+  sourceId?: string;
+  sourceKind?: ModSourceKind;
   sourceName?: string;
 }
 
@@ -96,9 +100,9 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
         name: cloneSource.mod.meta.name,
         version: cloneSource.mod.meta.version,
         author: cloneSource.mod.meta.author,
-        sourceId: 'active-mod',
+        sourceId: cloneSource.sourceId || 'active-mod',
         sourceName: cloneSource.sourceName || t('只读数据源'),
-        sourceKind: 'builtin' as const,
+        sourceKind: cloneSource.sourceKind ?? ('builtin' as const),
       };
     }
     return null;

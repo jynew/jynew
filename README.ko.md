@@ -9,7 +9,10 @@
 
 <br/>
 
-[![온라인 체험](https://img.shields.io/badge/%F0%9F%8C%90_%EC%A7%80%EA%B8%88_%EC%98%A8%EB%9D%BC%EC%9D%B8_%ED%94%8C%EB%A0%88%EC%9D%B4-Web_%EB%AC%B4%EC%84%A4%EC%B9%98_%EC%B2%B4%ED%97%98-f59e0b?style=for-the-badge)](https://jynew.github.io/jynew/)
+<a href="https://jynew.github.io/jynew/"><img src="./docs/images/readme/play-ko.svg" alt="온라인 플레이" width="270" /></a>
+<a href="https://jynew.github.io/jynew/#/editor/xiastart-roguelike"><img src="./docs/images/readme/studio-ko.svg" alt="XiaStart STUDIO 온라인 편집" width="270" /></a>
+<a href="https://store.steampowered.com/app/2098790/"><img src="./docs/images/readme/steam-ko.svg" alt="Steam에서 받기" width="270" /></a>
+
 [![활성 워크스페이스](https://img.shields.io/badge/%F0%9F%9A%80_%ED%99%9C%EC%84%B1_%ED%94%84%EB%A1%9C%EC%A0%9D%ED%8A%B8-jyx3%2F-16a34a?style=for-the-badge)](./jyx3/README.ko.md)
 [![레거시 아카이브](https://img.shields.io/badge/%F0%9F%93%9C_%EA%B5%AC%EB%B2%84%EC%A0%84_%EC%95%84%EC%B9%B4%EC%9D%B4%EB%B8%8C-jyx2%2F_(Unity_%EB%8F%99%EA%B2%B0)-64748b?style=for-the-badge)](./jyx2/README.md)
 

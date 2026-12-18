@@ -9,7 +9,10 @@
 
 <br/>
 
-[![線上試玩](https://img.shields.io/badge/%F0%9F%8C%90_%E7%AB%8B%E5%8D%B3%E7%B7%9A%E4%B8%8A%E8%A9%A6%E7%8E%A9-Web_%E9%9B%B6%E5%AE%89%E8%A3%9D%E9%AB%94%E9%A9%97-f59e0b?style=for-the-badge)](https://jynew.github.io/jynew/)
+<a href="https://jynew.github.io/jynew/"><img src="./docs/images/readme/play-zh-TW.svg" alt="線上遊玩" width="270" /></a>
+<a href="https://jynew.github.io/jynew/#/editor/xiastart-roguelike"><img src="./docs/images/readme/studio-zh-TW.svg" alt="俠啟STUDIO 線上編輯" width="270" /></a>
+<a href="https://store.steampowered.com/app/2098790/"><img src="./docs/images/readme/steam-zh-TW.svg" alt="Steam 下載" width="270" /></a>
+
 [![活躍專案](https://img.shields.io/badge/%F0%9F%9A%80_%E6%B4%BB%E8%BA%8D%E5%B0%88%E6%A1%88-jyx3%2F-16a34a?style=for-the-badge)](./jyx3/README.zh-TW.md)
 [![歷史歸檔](https://img.shields.io/badge/%F0%9F%93%9C_%E6%AD%B7%E5%8F%B2%E7%89%88%E6%9C%AC-jyx2%2F_(Unity_%E5%B0%81%E5%AD%98)-64748b?style=for-the-badge)](./jyx2/README.md)
 

@@ -9,7 +9,10 @@
 
 <br/>
 
-[![Play Online](https://img.shields.io/badge/%F0%9F%8C%90_Play_Online-Zero--Install_Web-f59e0b?style=for-the-badge)](https://jynew.github.io/jynew/)
+<a href="https://jynew.github.io/jynew/"><img src="./docs/images/readme/play-en.svg" alt="Play Online" width="270" /></a>
+<a href="https://jynew.github.io/jynew/#/editor/xiastart-roguelike"><img src="./docs/images/readme/studio-en.svg" alt="XiaStart STUDIO online editor" width="270" /></a>
+<a href="https://store.steampowered.com/app/2098790/"><img src="./docs/images/readme/steam-en.svg" alt="Get on Steam" width="270" /></a>
+
 [![Active Workspace](https://img.shields.io/badge/%F0%9F%9A%80_Active_Workspace-jyx3%2F-16a34a?style=for-the-badge)](./jyx3/README.md)
 [![Archived Legacy](https://img.shields.io/badge/%F0%9F%93%9C_Legacy_Archive-jyx2%2F_(Unity_Frozen)-64748b?style=for-the-badge)](./jyx2/README.md)
 

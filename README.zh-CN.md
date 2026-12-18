@@ -9,7 +9,10 @@
 
 <br/>
 
-[![在线试玩](https://img.shields.io/badge/%F0%9F%8C%90_%E7%AB%8B%E5%8D%B3%E5%9C%A8%E7%BA%BF%E8%AF%95%E7%8E%A9-Web_%E9%9B%B6%E5%AE%89%E8%A3%85%E4%BD%93%E9%AA%8C-f59e0b?style=for-the-badge)](https://jynew.github.io/jynew/)
+<a href="https://jynew.github.io/jynew/"><img src="./docs/images/readme/play-zh-CN.svg" alt="在线游玩" width="270" /></a>
+<a href="https://jynew.github.io/jynew/#/editor/xiastart-roguelike"><img src="./docs/images/readme/studio-zh-CN.svg" alt="侠启STUDIO 在线编辑" width="270" /></a>
+<a href="https://store.steampowered.com/app/2098790/"><img src="./docs/images/readme/steam-zh-CN.svg" alt="Steam 下载" width="270" /></a>
+
 [![活跃工程](https://img.shields.io/badge/%F0%9F%9A%80_%E6%B4%BB%E8%B7%83%E5%B7%A5%E7%A8%8B-jyx3%2F-16a34a?style=for-the-badge)](./jyx3/README.zh-CN.md)
 [![历史归档](https://img.shields.io/badge/%F0%9F%93%9C_%E5%8E%86%E5%8F%B2%E7%89%88%E6%9C%AC-jyx2%2F_(Unity_%E5%B0%81%E5%AD%98)-64748b?style=for-the-badge)](./jyx2/README.md)
 

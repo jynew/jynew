@@ -9,7 +9,7 @@ import {
 } from '../core/navigation/appRoute';
 import type { ModPackage } from '../core/schema/modSchema';
 import { BUILTIN_MOD_DESCRIPTORS, parseSelectedModKeys } from '../core/store/builtinModsMeta';
-import type { ResolvedStoreModItem } from '../core/store/modSourceSchema';
+import { canEditStoreMod, type ResolvedStoreModItem } from '../core/store/modSourceSchema';
 import { createBlankMod } from '../data/blankMod';
 import { isTauriRuntime } from './storage';
 import {
@@ -360,6 +360,34 @@ async function resolvePlayableModForRoute(opts: {
   return null;
 }
 
+/**
+ * Read-only catalog MOD (built-in / remote) opened straight from an editor link: load it as a
+ * preview with no project binding and a non-writable origin. The editor shows a preview banner
+ * and routes Save to "clone to local" instead of writing anywhere.
+ */
+async function resolveReadOnlyPreviewForRoute(
+  route: Extract<AppRoute, { mode: 'editor' }>
+): Promise<{ mod: ModPackage; binding: null; origin: ActiveModOrigin } | null> {
+  if (route.projectPath || route.fsHandleKey) {
+    return null;
+  }
+  const item = findMatchingStoreItem({ modId: route.modId, sourceId: route.sourceId });
+  if (!item || canEditStoreMod(item)) {
+    return null;
+  }
+  const mod = await useModStore.getState().resolveModPackage(item, { forPlay: true });
+  return {
+    mod,
+    binding: null,
+    origin: {
+      sourceKind: item.sourceKind,
+      sourceId: item.sourceId,
+      sourceName: item.sourceName,
+      writable: false,
+    },
+  };
+}
+
 async function resolveEditorProjectForRoute(
   route: Extract<AppRoute, { mode: 'editor' }>
 ): Promise<{ mod: ModPackage; binding: LocalProjectBinding | null; origin: ActiveModOrigin } | null> {
@@ -437,7 +465,14 @@ async function resolveEditorProjectForRoute(
     };
   }
 
-  // 4. Blank in-memory editor template
+  // 4. Read-only catalog MOD (built-in / remote): open it as a read-only preview, so a shared
+  // link such as `#/editor/xiastart-roguelike` lands in the editor.
+  const preview = await resolveReadOnlyPreviewForRoute(route);
+  if (preview) {
+    return preview;
+  }
+
+  // 5. Blank in-memory editor template
   if (/^custom-blank-mod(-[a-z0-9]+)?$/.test(route.modId)) {
     const blank = createBlankMod(route.modId);
     return {

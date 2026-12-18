@@ -1,6 +1,9 @@
 import type { TranslationCatalog } from '../../types';
 
 const messages: TranslationCatalog = {
+  "预览模式": "預覽模式",
+  "《{name}》是只读 MOD，修改不能直接保存。要保存，请先克隆到本地工程。": "《{name}》是唯讀 MOD，修改無法直接儲存。若要儲存，請先複製到本地專案。",
+  "克隆到本地": "複製到本地",
   "  · 道具秘籍": "  · 道具秘笈",
   "  · 角色库": "  · 角色庫",
   "  · 商店货架": "  · 商店貨架",
