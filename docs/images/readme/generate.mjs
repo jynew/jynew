@@ -1,7 +1,26 @@
 // Regenerates the README link cards: node docs/images/readme/generate.mjs docs/images/readme
+// Needs jyx3 dependencies installed (uses jyx3's sharp to crop the screenshot backgrounds).
 import { writeFileSync, mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+const here = fileURLToPath(new URL('.', import.meta.url));
+const sharp = createRequire(new URL('../../../jyx3/package.json', import.meta.url))('sharp');
 const out = process.argv[2];
 mkdirSync(out, { recursive: true });
+
+// Screenshot backgrounds: a crop of a homepage screenshot (docs/images/jyx3), scaled to 720×240
+// (2× the card), embedded as a base64 JPEG because GitHub's <img> SVGs cannot load external files.
+const shots = {
+  play:   { file: 'tactical-battle-liupai-vfx.webp', crop: { left: 200, top: 180, width: 880, height: 293 } },
+  studio: { file: 'studio-3d-scene.webp',            crop: { left: 0,   top: 60,  width: 1050, height: 350 } },
+  steam:  { file: 'explore-world-map.webp',          crop: { left: 200, top: 90,  width: 880, height: 293 } },
+};
+const shotData = {};
+for (const [kind, s] of Object.entries(shots)) {
+  const buf = await sharp(`${here}../jyx3/${s.file}`).extract(s.crop).resize(720, 240)
+    .jpeg({ quality: 72, mozjpeg: true }).toBuffer();
+  shotData[kind] = `data:image/jpeg;base64,${buf.toString('base64')}`;
+}
 
 const SERIF = "'Noto Serif SC','Source Han Serif SC','Songti SC','STSong','SimSun',Georgia,serif";
 const SANS = "-apple-system,'Segoe UI','Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif";
@@ -19,9 +38,9 @@ const icons = {
 };
 
 const themes = {
-  play:   { a: '#7a1414', b: '#c2410c', accent: '#fbbf24', ink: '#fff7e6', sub: '#fde7c2' },
-  studio: { a: '#0b3b36', b: '#0f766e', accent: '#5eead4', ink: '#ecfeff', sub: '#c4f1ea' },
-  steam:  { a: '#0b1626', b: '#1d3b63', accent: '#66c0f4', ink: '#eef6ff', sub: '#c7dcf0' },
+  play:   { a: '#5c0d0d', b: '#9a2f0a', accent: '#fbbf24', ink: '#fff7e6' },
+  studio: { a: '#062a27', b: '#0c5a54', accent: '#5eead4', ink: '#ecfeff' },
+  steam:  { a: '#081220', b: '#16304f', accent: '#66c0f4', ink: '#eef6ff' },
 };
 
 const text = {
@@ -55,38 +74,43 @@ const text = {
 // Approximate text width in em: CJK/kana/hangul ≈ 1em, others ≈ 0.6em.
 const emWidth = (str) => [...str].reduce((w, c) => w + (/[\u2E80-\uFFEF]/.test(c) ? 1 : 0.6), 0);
 
-// Ink-wash mountain silhouettes (decoration, right side)
-const mountains = `<path d="M150,120 L205,78 L232,96 L268,58 L300,86 L322,70 L360,104 L360,120 Z" fill="#000" opacity=".18"/>
-  <path d="M190,120 L238,92 L262,104 L300,80 L330,98 L360,90 L360,120 Z" fill="#000" opacity=".16"/>`;
-
+// Card: screenshot on the right 5/6, dissolving leftward into the theme colour behind icon + text.
 function card(kind, lang) {
   const t = themes[kind], s = text[lang][kind];
   const id = `${kind}-${lang}`;
   const titleSize = Math.min(28, Math.floor(232 / emWidth(s.title)));
   return `<svg xmlns="http://www.w3.org/2000/svg" width="360" height="120" viewBox="0 0 360 120" role="img" aria-label="${s.title} — ${s.sub}">
 <defs>
-  <linearGradient id="bg-${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${t.a}"/><stop offset="1" stop-color="${t.b}"/></linearGradient>
-  <linearGradient id="shine-${id}" x1="0" y1="0" x2="1" y2="0">
-    <stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".22"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+  <linearGradient id="fade-${id}" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="${t.a}"/><stop offset=".28" stop-color="${t.a}" stop-opacity=".92"/>
+    <stop offset=".62" stop-color="${t.b}" stop-opacity=".45"/><stop offset="1" stop-color="${t.b}" stop-opacity=".12"/>
   </linearGradient>
+  <linearGradient id="vig-${id}" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#000" stop-opacity=".25"/><stop offset=".45" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".45"/>
+  </linearGradient>
+  <linearGradient id="shine-${id}" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".18"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+  </linearGradient>
+  <filter id="sh-${id}" x="-10%" y="-30%" width="120%" height="160%"><feDropShadow dx="0" dy="1.5" stdDeviation="1.8" flood-color="#000" flood-opacity=".85"/></filter>
   <clipPath id="clip-${id}"><rect x="1" y="1" width="358" height="118" rx="16"/></clipPath>
 </defs>
 <g clip-path="url(#clip-${id})">
-  <rect width="360" height="120" fill="url(#bg-${id})"/>
-  ${mountains}
-  <circle cx="330" cy="26" r="13" fill="${t.accent}" opacity=".16"/>
+  <rect width="360" height="120" fill="${t.a}"/>
+  <image x="60" y="0" width="300" height="120" preserveAspectRatio="xMidYMid slice" href="${shotData[kind]}"/>
+  <rect width="360" height="120" fill="url(#fade-${id})"/>
+  <rect width="360" height="120" fill="url(#vig-${id})"/>
   <rect x="-120" y="-20" width="80" height="160" fill="url(#shine-${id})" transform="skewX(-20)">
     <animate attributeName="x" values="-160;-160;480" keyTimes="0;0.55;1" dur="4.5s" repeatCount="indefinite"/>
   </rect>
 </g>
-<rect x="1" y="1" width="358" height="118" rx="16" fill="none" stroke="${t.accent}" stroke-opacity=".75" stroke-width="2"/>
+<rect x="1" y="1" width="358" height="118" rx="16" fill="none" stroke="${t.accent}" stroke-opacity=".8" stroke-width="2"/>
 <g transform="translate(58,60)" color="${t.accent}">
-  <circle r="38" fill="#000" fill-opacity=".22"/>
+  <circle r="38" fill="#000" fill-opacity=".35" stroke="${t.accent}" stroke-opacity=".35"/>
   ${icons[kind]}
 </g>
-<g font-family="${SANS}">
+<g font-family="${SANS}" filter="url(#sh-${id})">
   <text x="112" y="58" font-family="${SERIF}" font-size="${titleSize}" font-weight="900" fill="${t.ink}">${s.title}</text>
-  <text x="113" y="84" font-size="14" font-weight="600" letter-spacing="1" fill="${t.accent}">${s.sub}</text>
+  <text x="113" y="84" font-size="14" font-weight="700" letter-spacing="1" fill="${t.accent}">${s.sub}</text>
 </g>
 </svg>
 `;
