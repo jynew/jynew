@@ -4,13 +4,17 @@
 > 不需要会编程。前 6 章只靠鼠标就能做出一个能玩、能分享的 MOD；第 8 章起才涉及写代码。
 >
 > 本手册随游戏一起发布：
+> - 在游戏首页，点页面底部的 **MOD 开发者手册** 直接阅读；
 > - 在 **侠启Studio**（MOD 编辑器）里，点菜单 **帮助 → MOD 开发者手册** 随时打开；
 > - PC 本地版的游戏目录里有一份 `MOD开发者手册.md`，可以用任意文本编辑器或浏览器打开。
+>
+> **做过 V1.x（Unity 版）MOD 的老开发者**：请先读[第 0 章](#0-老开发者必读从-v1x-迁移)，旧 MOD 不能直接在 2.0 里运行。
 
 ---
 
 ## 目录
 
+0. [老开发者必读：从 V1.x 迁移](#0-老开发者必读从-v1x-迁移)
 1. [先搞懂几个词](#1-先搞懂几个词)
 2. [五分钟做出第一个 MOD](#2-五分钟做出第一个-mod)
 3. [认识侠启Studio 界面](#3-认识侠启studio-界面)
@@ -18,12 +22,80 @@
 5. [做内容：场景、角色、武学、道具、战斗、商店](#5-做内容场景角色武学道具战斗商店)
 6. [写剧情：让 NPC 说话、给东西、打一架](#6-写剧情让-npc-说话给东西打一架)
 7. [用自己的图片、模型和音乐](#7-用自己的图片模型和音乐)
-8. [进阶：TypeScript 脚本](#8-进阶typescript-脚本)
+8. [进阶：TypeScript 脚本](#8-进阶typescript-脚本)（含 [8.6 内核开发：引擎级权限](#86-内核开发引擎级权限非沙箱模式)）
 9. [检查错误：诊断面板](#9-检查错误诊断面板)
 10. [导出与分享：做好的 MOD 怎么给别人玩](#10-导出与分享做好的-mod-怎么给别人玩)
 11. [让 AI 帮你写 MOD](#11-让-ai-帮你写-mod)
 12. [常见问题](#12-常见问题)
 13. [附录：速查表](#13-附录速查表)
+
+---
+
+## 0. 老开发者必读：从 V1.x 迁移
+
+> 只在新版（2.0）里做过 MOD 的话，可以跳过本章。本章写给做过 **V1.x（Unity 版）MOD** 的作者。
+
+### 0.1 先说结论
+
+- **2.0 是从头重写的**，引擎换成了 Three.js + TypeScript，不再基于 Unity。V1.x 的 MOD **不能直接加载**，也**没有一键转换工具**。
+- Steam 创意工坊里的 V1.x 作品在 2.0 里会被标成「疑似初代旧版」，默认隐藏，无法游玩。旧作品不会被删除，2.0 只是不加载它们。
+- **V1.x 的存档不能导入 2.0。** 两个版本的存档都放在 `jynew` 目录下，但各用各的文件夹，互不覆盖。
+- 能搬过来的是**内容**：数据表、Lua 剧情、模型、贴图、音乐。要重做的是 **Unity 场景、预制体、Timeline 和 C# 代码**。
+
+### 0.2 概念对照表
+
+| V1.x（Unity 版） | 2.0 | 说明 |
+| --- | --- | --- |
+| MOD 文件夹 `Assets/Mods/<ID>/` | 本地工程文件夹 | 见第 4 章 |
+| `ModSetting.asset` | 工程设置（`mod.manifest.json`） | 名称、作者、开局场景、初始队伍等 |
+| `Configs/*.xlsx`（人物、武功、物品、战斗、场景、商店） | 角色库、武学库、道具秘籍、战斗配置、场景、商店货架 | 见第 5 章；可整表导出 / 导入 CSV |
+| 数字编号 ID | 文字 ID | 数字也能当 ID 用，例如 `"101"`，旧编号可以原样保留 |
+| `Lua/ka<编号>.lua` 剧情脚本 | `scripts/events/*.ts` 剧情脚本 | 见 0.3 第 3 步的转换工具 |
+| xLua hotfix、C# 代码 | 规则钩子 `sdk.hook`（第 8 章） | 钩子不够用时再用引擎级权限（8.6） |
+| Unity 场景、预制体、地形 | 3D 场景编辑器 + GLB 模型 | 需要重新摆放 |
+| AssetBundle（`_mod`、`_maps`）+ `.xml` | 单个 `.jyx3mod.json` 文件 | 见第 10 章 |
+| modtool_qt 上传工坊 | 侠启Studio 里一键发布 | 见第 10 章 |
+
+### 0.3 推荐迁移步骤
+
+**第 1 步：新建工程。** 在侠启Studio 里新建一个本地工程。PC 版会存成电脑上的一个文件夹，后面的转换工具要用到它。
+
+**第 2 步：搬数据表。**
+
+1. 在侠启Studio 里点 **文件 → 导出全部配置表**，得到 2.0 的 CSV 模板，表头就是 2.0 的字段名。
+2. 用 Excel / WPS 同时打开 V1.x 的 `Configs/*.xlsx` 和导出的 CSV，按列对照把数据粘过去。V1.x 表格第 2～4 行是注释、类型、字段名，**不要复制**。
+3. 点 **文件 → 导入全部配置表**，先看预览，确认改动后再导入。
+
+字段名对不上时，以导出的 CSV 表头为准。不确定某一列是什么意思，在对应的库里点开一条数据，看编辑器里的字段说明。
+
+**第 3 步：把 Lua 剧情转成 TypeScript。** 这一步要用命令行，需要先下载 jyx3 源码，并装好 Node.js 和 pnpm。
+
+1. **先备份工程文件夹。** 转换工具会把 `.lua` 转成 `.ts`，然后**删除原来的 `.lua` 文件**。
+2. 把 V1.x `Lua/` 里的 `ka*.lua` 复制到工程的 `scripts/` 文件夹。建议去掉 `ka` 前缀（`ka101.lua` 改成 `101.lua`），这样和 V1.x 的事件编号一致。
+3. 在 jyx3 源码目录运行：`pnpm run migrate:lua-mod <你的工程文件夹路径>`
+4. 转换后得到 `scripts/events/101.ts`，里面是一个 `run(ctx)` 函数，`Talk`、`AskBattle`、`AskJoin`、`ShowSelectPanel` 等常用指令都已经换成了对应的 `ctx.*` 写法。
+5. 把 NPC、宝箱或触发区的 **「交互触发脚本 (eventId)」** 设成 `events/101#run`。旧写法 `lua:101` 也仍然能识别。
+
+转换完一定要检查这两种情况：
+
+- 代码里出现 `/* unmapped:函数名 */` 注释：说明这条指令没有自动对应，要对照第 6 章的指令表手动改写。
+- 用了 xLua hotfix、`CS.` 开头的调用或事件派发的脚本：会被转成一个**什么都不做**的空函数，需要用钩子重写（第 8 章）。
+
+旧剧情的规则会原样保留：选择面板从 0 开始计数、随机数包含两端、「只发生一次」标记照旧生效，转换后的剧情行为和 V1.x 一致。
+
+**第 4 步：搬模型、贴图和音乐。** 用 Unity 的 glTF 导出插件把模型导出成 **GLB**（推荐），也可以用 FBX / OBJ；贴图用 png / jpg，音频用 mp3 / ogg / wav，然后按第 7 章导入。Unity 的预制体、场景文件、地形和 Timeline **不能导入**，要在 3D 场景编辑器里重新摆放。
+
+**第 5 步：改规则。** 以前用 C# 或 hotfix 改的规则（伤害公式、升级曲线、AI），先查附录 13.1 有没有对应的钩子。钩子做不到的，再看 8.6 的引擎级权限。
+
+**第 6 步：检查、试玩、发布。** 按第 9 章把诊断面板里的错误清零，试玩一遍，再按第 10 章导出或发布。从侠启Studio 发布到创意工坊时会自动带上 2.0 标签，2.0 的玩家才看得到你的作品。
+
+### 0.4 常见问题
+
+**网页版内置的「金庸群侠传 3D 复刻版」不就是从 V1.x 转过来的吗？我能用同一套工具吗？**
+那是维护者用一套离线脚本从 V1.x 数据转出来的。这些脚本只认三个内置 MOD，还需要装特定版本的 Unity，不面向普通作者。你的 MOD 请按上面的步骤迁移。
+
+**我的 V1.x MOD 改动不多，有没有更快的办法？**
+有。如果你的 MOD 是在原版基础上改的，可以在首页找到和它相近的 MOD，在详情里点 **「克隆到本地修改」**，然后只把你改过的内容按上面的步骤搬过来。
 
 ---
 
@@ -421,9 +493,144 @@ sdk.api.register('giveStarterGift', () => {
 
 菜单 **资产 → 重新校验并热重载 TS 脚本**，或直接点 **「试玩」**。语法错误会在编辑器里标红，并显示在诊断面板中。
 
-### 8.6 引擎级权限（高级，一般用不到）
+### 8.6 内核开发：引擎级权限（非沙箱模式）
 
-在 MOD 信息里声明 `permissions: ["engine"]` 后，脚本能直接替换引擎内部函数、访问 3D 渲染器和网络。玩家第一次运行这种 MOD 时**会弹窗要求授权**，iOS 版不会给外部 MOD 授权。普通 MOD 请用上面的钩子，不要申请这个权限。
+> 高级内容，大部分 MOD 用不到。**能用钩子（8.4、附录 13.1）解决的，就不要申请这个权限**：玩家每次都要单独授权，引擎升级时你的代码也可能要跟着改。
+
+#### 8.6.1 原理
+
+**两个权限等级。** 普通 MOD 的脚本只能用钩子和 `sdk.*` 这些官方接口。在工程里声明 `engine` 权限并获得玩家授权后，脚本会多出一个 `sdk.engine`，可以直接替换引擎内部的核心函数、读写游戏状态、操作 3D 渲染器。
+
+**函数覆写是怎么做到的。** 引擎把一批核心函数（战斗、成长、剧情、存档）各包了一层「可覆写」的外壳。每次调用时，外壳先看有没有 MOD 注册了覆写：
+
+- 有：调用你的函数，并把原来的实现作为 `next` 传给你。你可以完全替换，也可以先调 `next(...args)` 再修改结果。
+- 没有：直接走原来的实现。这层外壳每次调用只多花约 6.5 纳秒，对性能没有影响。
+
+**出错了也不会卡死游戏。**
+
+- 你的覆写抛出异常时，引擎会记一条日志，然后自动改用 `next` 的结果。
+- 同一个覆写连续失败 20 次，会被自动移除，并给出提示。
+- 热重载脚本或退出 MOD 时，你注册的覆写、状态订阅、每帧回调都会被自动撤销，不会残留。
+
+**「非沙箱」意味着什么。** 引擎级脚本直接运行在游戏页面里，能读写全部游戏内存状态，也能访问网络。但它仍然**不能**：
+
+- 调用原生命令随意读写电脑上的文件。PC 版访问默认工程目录以外的文件夹，都要经过系统原生的确认框，脚本无法伪造或代点。
+- 读写其他 MOD 的存档。
+
+**谁需要授权。**
+
+| MOD 来源 | 网页版、PC、Android | iOS |
+| --- | --- | --- |
+| 内置 MOD、你自己新建的本地工程 | 自动授权 | 自动授权 |
+| 从在线 MOD 克隆来的本地工程 | 弹窗确认 | 不授权 |
+| 在线、导入文件、Steam 创意工坊 | 玩家先在 **游戏设置 → MOD 安全 → 在线引擎级 MOD** 里选「允许申请」，再弹窗确认 | 不授权 |
+
+脚本内容一改，就需要重新授权。不授权时，MOD 会以普通权限运行，`sdk.engine` 是 `undefined`。
+
+#### 8.6.2 开启
+
+在侠启Studio 里打开 **工程设置 → MOD 权限**，勾选 **「申请引擎级权限」**。编辑器会自动填好引擎接口版本 `engineApi: "^1"`（当前引擎接口版本是 1.0.0），对应 `mod.manifest.json` 里的：
+
+```json
+{
+  "meta": {
+    "permissions": ["engine"],
+    "engineApi": "^1"
+  }
+}
+```
+
+没声明权限却在脚本里用了 `sdk.engine`，诊断面板会直接报错。
+
+#### 8.6.3 `sdk.engine` 能做什么
+
+| 写法 | 作用 |
+| --- | --- |
+| `engine.override('名字', (args, next) => ...)` | 替换一个核心函数（白名单见 8.6.4），返回一个撤销函数。 |
+| `engine.listOverridable()` | 列出所有可以覆写的名字。 |
+| `engine.modules.battle` / `rpg` / `events` / `schema` / `i18n` | 引擎内置模块，**只读**。可以在自己的代码里复用内置算法，例如默认寻路。 |
+| `engine.stores.game` | 游戏状态：`getState()`、`setState()`、`subscribe()`。编辑器的状态不开放。 |
+| `engine.renderer` | 3D 渲染器：`current()`（不在游戏中时为 `null`）、`three`（引擎自己的 three.js）、`onFrame(回调)`。 |
+| `engine.host` | 真正的 `window`、`document`、`fetch` 等浏览器对象。 |
+| `engine.fs` | 本 MOD 专属的文件存储：`readText`、`writeText`、`list`、`remove`。每个 MOD 最多 20 MB，所有平台都能用。 |
+
+#### 8.6.4 可覆写的函数（白名单）
+
+| 分组 | 名字 |
+| --- | --- |
+| 战斗 | `battle.createBattleState`、`battle.buildTurnOrder`、`battle.advanceTurn`、`battle.getReachableCells`、`battle.findPath`、`battle.getAffectedCells`、`battle.estimateSkillDamage`、`battle.executeSkill`、`battle.evaluateBattleStatus`、`battle.computeBestAIAction`、`battle.applyBattleVictoryRewards` |
+| 成长 | `rpg.expNeededForLevel`、`rpg.limitRoleAttrs`、`rpg.getEffectiveStats`、`rpg.applyExpAndLevelUp`、`rpg.canUseItem`、`rpg.useItemOnRole`、`rpg.restParty` |
+| 剧情 | `events.executeNode`、`events.parseTriggerRef` |
+| 存档 | `save.transformForWrite`、`save.transformOnLoad` |
+
+名字写错了，诊断面板会报错，并提示相近的正确名字。白名单以外的函数不能覆写。确实需要的话，可以到 GitHub 提 issue 申请加入白名单，或者下载 jyx3 源码自己改。
+
+#### 8.6.5 样例
+
+**样例 1：首领专属 AI。** 只改一个角色的行为，其他单位照常走默认 AI。
+
+```ts
+// scripts/index.ts
+import { defineMod } from 'jyx3';
+
+export default defineMod((sdk) => {
+  const engine = sdk.engine;
+  if (!engine) {
+    sdk.warn('未获得引擎权限，首领使用默认 AI');
+    return; // 没授权时自动降级，MOD 照样能玩
+  }
+
+  // 原函数的参数：(战斗状态, 当前单位 ID, MOD 数据, 钩子)
+  engine.override('battle.computeBestAIAction', (args, next) => {
+    const [state, unitId] = args;
+    const unit = state.units.find((u: any) => u.unitId === unitId);
+    if (unit?.role.characterId !== 'boss_xuedao') return next(...args);
+
+    // 血量不到三成时原地调息，否则照常进攻
+    if (unit.role.hp < unit.role.maxHp * 0.3) {
+      return { rest: true, actionKind: 'rest' };
+    }
+    return next(...args);
+  });
+});
+```
+
+样例 2、3 只写出核心部分，它们和样例 1 一样放在 `defineMod((sdk) => { ... })` 里，`engine` 就是 `sdk.engine`。
+
+**样例 2：20 级以后升级所需经验翻倍。**
+
+```ts
+engine.override('rpg.expNeededForLevel', (args, next) => {
+  const [level] = args;
+  const base = next(...args); // 先按原规则算
+  return level >= 20 ? base * 2 : base;
+});
+```
+
+**样例 3：监听游戏状态，把统计数据存进 MOD 专属存储。**
+
+```ts
+let spent = 0;
+engine.stores.game.subscribe((state: any, prev: any) => {
+  const now = state.runtime?.silver ?? 0;
+  const before = prev.runtime?.silver ?? 0;
+  if (now < before) spent += before - now;
+});
+
+// 注册成自定义 API，剧情里 ctx.callApi('saveSpent') 即可调用
+sdk.api.register('saveSpent', async () => {
+  await engine.fs.writeText('stats.json', JSON.stringify({ spent }));
+});
+```
+
+`subscribe` 返回取消函数；不手动取消也没关系，MOD 卸载时会自动清理。
+
+#### 8.6.6 调试与兼容
+
+- 在脚本里打印 `engine.listOverridable()`，可以确认当前引擎开放了哪些函数。
+- 覆写的参数类型是 `any`。不确定参数结构时，先 `sdk.log(JSON.stringify(args[1]))` 打出来看看。
+- 用 `sdk.engine?.` 或像样例 1 那样先判断 `if (!engine)`，没授权时 MOD 也能正常运行。
+- 引擎内部接口**不保证跨版本兼容**。`engineApi: "^1"` 表示「兼容 1.x 版引擎接口」。引擎接口升到 2.0 时，玩家会看到「可能不兼容」的提示，默认只能以普通权限运行，你需要按更新说明修改代码。
 
 ---
 

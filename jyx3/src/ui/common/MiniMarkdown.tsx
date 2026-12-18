@@ -177,13 +177,15 @@ export const MiniMarkdown: React.FC<{ source: string; onLink: LinkHandler }> = (
 
     const listRe = /^\s*([-*]|\d+\.)\s+(.*)$/;
     if (listRe.test(line)) {
-      const ordered = /^\s*\d+\./.test(line);
+      const orderedStart = /^\s*(\d+)\./.exec(line);
+      const ordered = Boolean(orderedStart);
       const items: string[] = [];
       while (i < lines.length && listRe.test(lines[i])) items.push(listRe.exec(lines[i++])![2]);
       const ListTag = ordered ? 'ol' : 'ul';
       blocks.push(
         <ListTag
           key={key}
+          start={orderedStart ? Number(orderedStart[1]) : undefined}
           className={`my-2 space-y-1 pl-5 text-stone-300 ${ordered ? 'list-decimal' : 'list-disc'}`}
         >
           {items.map((it, ii) => {
