@@ -58,8 +58,13 @@ export function bindGameViewport() {
   };
   const doc = document as Document & { webkitFullscreenElement?: Element | null };
   let entered = false;
+  // Only browsers get the Fullscreen API. In the Tauri Android WebView every tap or pad
+  // press re-requests fullscreen, the system bars flap in and out, and the viewport
+  // resizes under the dialogue, so the whole scene jumps up and down. The native shell
+  // hides the bars itself (src-tauri/src/android_immersive.rs).
+  const browserFullscreen = phone && !('__TAURI_INTERNALS__' in window);
   const enter = () => {
-    if (!phone || doc.fullscreenElement || doc.webkitFullscreenElement) return;
+    if (!browserFullscreen || doc.fullscreenElement || doc.webkitFullscreenElement) return;
     try {
       if (page.requestFullscreen) {
         page
@@ -81,7 +86,7 @@ export function bindGameViewport() {
   window.addEventListener('resize', update, true);
   narrow.addEventListener('change', update);
   document.addEventListener('fullscreenchange', lock);
-  if (phone) for (const g of gestures) document.addEventListener(g, enter, true);
+  if (browserFullscreen) for (const g of gestures) document.addEventListener(g, enter, true);
   lock();
   return () => {
     window.removeEventListener('resize', update, true);

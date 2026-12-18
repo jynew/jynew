@@ -8,8 +8,9 @@ import {
 } from '../core/gameViewport';
 
 let release: (() => void) | undefined;
-function viewport(mobile: boolean) {
+function viewport(mobile: boolean, tauri = false) {
   const win = new EventTarget();
+  if (tauri) Object.assign(win, { __TAURI_INTERNALS__: {} });
   const media = Object.assign(new EventTarget(), { matches: true });
   const dataset: Record<string, string> = {};
   const orientation = {
@@ -100,5 +101,18 @@ describe('phone landscape viewport', () => {
     const { doc } = viewport(false);
     doc.dispatchEvent(new Event('click'));
     expect(doc.documentElement.requestFullscreen).not.toHaveBeenCalled();
+  });
+  it('never requests fullscreen inside the Tauri shell, but still keeps the landscape layout', async () => {
+    const { doc, dataset, orientation } = viewport(true, true);
+    doc.dispatchEvent(new Event('touchend'));
+    doc.dispatchEvent(new Event('click'));
+    doc.dispatchEvent(new Event('click'));
+    await Promise.resolve();
+    expect(doc.documentElement.requestFullscreen).not.toHaveBeenCalled();
+    expect(dataset.gameLayout).toBe('sideways');
+    expect(orientation.lock).toHaveBeenCalledWith('landscape');
+    release?.();
+    release = undefined;
+    expect(doc.exitFullscreen).not.toHaveBeenCalled();
   });
 });
