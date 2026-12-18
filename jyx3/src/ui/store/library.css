@@ -1066,6 +1066,13 @@
   min-height: 0;
   border-radius: 4px;
 }
+.library-admin :is(button.smm-switch, button[role='switch']),
+.ink-paper .source-manager-modal :is(button.smm-switch, button[role='switch']) {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+}
 @container game (max-width: 750px) or (max-height: 500px) {
   .library-detail,
   .library-filters {
