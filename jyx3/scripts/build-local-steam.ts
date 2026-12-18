@@ -350,7 +350,7 @@ async function main(): Promise<void> {
    - 第一次做 MOD？请阅读本目录下的「MOD开发者手册.md」，或在侠启Studio 菜单「帮助 → MOD 开发者手册」中打开。
 
 4. 存档与本地工程目录
-   - 存档与本地工程自动保存在系统应用数据目录（Windows: %APPDATA%\\org.jynew.jyx3\\），升级或移动本地包不会丢失存档。
+   - 存档保存在 %USERPROFILE%\\AppData\\LocalLow\\jynew\\v2.0\\saves\\（与初代存档同在 jynew 目录下，由 Steam 云存档同步）；本地工程保存在 %APPDATA%\\org.jynew.jyx3\\。升级或移动本地包不会丢失存档。
 `;
   fs.writeFileSync(path.join(outDir, 'README-LOCAL.txt'), localReadme, 'utf8');
 

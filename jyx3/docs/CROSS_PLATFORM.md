@@ -117,7 +117,7 @@ Registered Tauri v2 commands (28 total):
 | :--- | :--- | :--- |
 | **Environment** | `get_platform_info` | Returns `{ os, arch }`. |
 | **Single-File MODs** | `list_mods`, `save_mod`, `delete_mod` | `app_data_dir()/mods/<sanitized_id>.jyx3mod.json` |
-| **MOD-Scoped Saves** | `list_saves`, `save_game_slot`, `delete_save_slot` | `app_data_dir()/saves/<modId>__<slotId>.save.json` (key generated via `makeScopedSaveStorageKey`) |
+| **MOD-Scoped Saves** | `list_saves`, `save_game_slot`, `delete_save_slot` | `<modId>__<slotId>.save.json` (key generated via `makeScopedSaveStorageKey`). Windows: `%USERPROFILE%\AppData\LocalLow\jynew\v2.0\saves\`, next to the 1.x Unity saves (`LocalLow\jynew\<product>\`) so one Steam Auto-Cloud rule (root `WinAppDataLocalLow`, subdirectory `jynew`, pattern `*`, recursive) syncs both; saves from `app_data_dir()/saves/` are copied there once. Other platforms: `app_data_dir()/saves/`. |
 | **Local MOD Workspaces** | `get_default_projects_dir`, `list_dir_entries`, `read_mod_project_dir`, `write_mod_project_dir`, `delete_mod_project_dir`, `open_project_dir_in_explorer` | Multi-file projects under `app_data_dir()/projects` or user-selected path; deletion refuses any directory lacking `.jyx3-project.json` or `mod.manifest.json`. |
 | **Project Binary Assets** | `write_mod_project_asset`, `read_mod_project_asset`, `list_mod_project_assets`, `delete_mod_project_asset` | Strictly sandboxed to safe relative paths (`is_safe_rel_path`). |
 | **Workspace State** | `read_workspace_state`, `write_workspace_state` | `app_data_dir()/workspace-state.json` |

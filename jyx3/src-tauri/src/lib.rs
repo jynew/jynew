@@ -56,6 +56,60 @@ fn ensure_subdir(app: &AppHandle, sub: &str) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Folder of the 2.0 saves, under the Steam Auto-Cloud root the 1.x (Unity) build already
+/// uses: `%USERPROFILE%\AppData\LocalLow\jynew\` (Unity: LocalLow\<company>\<product>).
+/// One Steam cloud rule (root WinAppDataLocalLow, subdirectory `jynew`) covers both.
+#[cfg_attr(not(windows), allow(dead_code))]
+const CLOUD_SAVE_SUBDIR: [&str; 3] = ["jynew", "v2.0", "saves"];
+
+/// `LocalLow` next to `%LOCALAPPDATA%` (Windows has no environment variable for it).
+#[cfg(windows)]
+fn local_low_dir() -> Option<PathBuf> {
+    let local = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
+    let low = local.parent()?.join("LocalLow");
+    low.is_dir().then_some(low)
+}
+
+/// Saves live where Steam Auto-Cloud syncs them on Windows, elsewhere in the app data
+/// folder. Saves written before the move (app data `saves/`) are copied over once; the
+/// old files stay as they are.
+fn saves_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    #[cfg(windows)]
+    {
+        if let Some(low) = local_low_dir() {
+            let dir = CLOUD_SAVE_SUBDIR.iter().fold(low, |p, s| p.join(s));
+            fs::create_dir_all(&dir)
+                .map_err(|e| format!("Failed to create dir {}: {e}", dir.display()))?;
+            if let Ok(base) = app.path().app_data_dir() {
+                copy_missing_saves(&base.join("saves"), &dir);
+            }
+            return Ok(dir);
+        }
+    }
+    ensure_subdir(app, "saves")
+}
+
+/// Copies `*.save.json` files from `from` that `to` does not have yet.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn copy_missing_saves(from: &Path, to: &Path) {
+    let Ok(entries) = fs::read_dir(from) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name() else {
+            continue;
+        };
+        if !name.to_string_lossy().ends_with(".save.json") || !path.is_file() {
+            continue;
+        }
+        let target = to.join(name);
+        if !target.exists() {
+            let _ = fs::copy(&path, &target);
+        }
+    }
+}
+
 #[tauri::command]
 fn get_platform_info() -> PlatformInfo {
     PlatformInfo {
@@ -137,7 +191,7 @@ fn delete_mod(app: AppHandle, mod_id: String) -> Result<(), String> {
 
 #[tauri::command]
 fn list_saves(app: AppHandle) -> Result<Vec<String>, String> {
-    let dir = ensure_subdir(&app, "saves")?;
+    let dir = saves_dir(&app)?;
     let mut out = Vec::new();
     for entry in fs::read_dir(&dir).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
@@ -154,7 +208,7 @@ fn list_saves(app: AppHandle) -> Result<Vec<String>, String> {
 #[tauri::command]
 fn save_game_slot(app: AppHandle, slot_id: String, payload: String) -> Result<(), String> {
     let safe = sanitize_id(&slot_id)?;
-    let dir = ensure_subdir(&app, "saves")?;
+    let dir = saves_dir(&app)?;
     let file_path = dir.join(format!("{safe}.save.json"));
     fs::write(&file_path, payload).map_err(|e| e.to_string())
 }
@@ -162,7 +216,7 @@ fn save_game_slot(app: AppHandle, slot_id: String, payload: String) -> Result<()
 #[tauri::command]
 fn delete_save_slot(app: AppHandle, slot_id: String) -> Result<(), String> {
     let safe = sanitize_id(&slot_id)?;
-    let dir = ensure_subdir(&app, "saves")?;
+    let dir = saves_dir(&app)?;
     let file_path = dir.join(format!("{safe}.save.json"));
     if file_path.exists() {
         fs::remove_file(&file_path).map_err(|e| e.to_string())?;
@@ -1204,6 +1258,27 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn earlier_saves_are_copied_once_without_overwriting() {
+        let root = std::env::temp_dir().join(format!("jyx3-saves-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (old, new) = (root.join("old"), root.join("new"));
+        fs::create_dir_all(&old).unwrap();
+        fs::create_dir_all(&new).unwrap();
+        fs::write(old.join("a__1.save.json"), "old-a").unwrap();
+        fs::write(old.join("b__1.save.json"), "old-b").unwrap();
+        fs::write(old.join("notes.txt"), "x").unwrap();
+        fs::write(new.join("b__1.save.json"), "new-b").unwrap();
+
+        copy_missing_saves(&old, &new);
+        assert_eq!(fs::read_to_string(new.join("a__1.save.json")).unwrap(), "old-a");
+        assert_eq!(fs::read_to_string(new.join("b__1.save.json")).unwrap(), "new-b");
+        assert!(!new.join("notes.txt").exists());
+        assert!(old.join("a__1.save.json").exists());
+        copy_missing_saves(&root.join("missing"), &new);
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn creating_a_project_never_touches_a_directory_with_content() {
