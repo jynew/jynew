@@ -67,7 +67,7 @@ function resolveSteamRedistributable(repoRoot: string): { src: string; destName:
 const STEAM_EXE_BASENAME = 'wuxia_launch';
 const WEBVIEW2_BOOTSTRAPPER = 'MicrosoftEdgeWebview2Setup.exe';
 /** Windows content depot of AppID 2098790 in Steamworks. */
-const DEFAULT_STEAM_DEPOT_ID = 2646321;
+const DEFAULT_STEAM_DEPOT_ID = 2098791;
 
 /** Steam runs this once after install: installs the WebView2 runtime when it is missing. */
 function buildInstallScriptVdf(appId: number): string {
