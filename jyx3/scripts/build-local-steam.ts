@@ -168,12 +168,9 @@ async function main(): Promise<void> {
   // local testing only: Valve asks that it is not shipped in a depot.
   const withAppIdFile = args.includes('--with-appid-file');
 
-  const modsFlag = parseFlag(args, '--mods') ?? process.env.JYX3_MODS ?? 'sample,roguelike,jyx2';
-  const selectedMods: BuiltinModKey[] = parseSelectedModKeys(modsFlag, [
-    'sample',
-    'roguelike',
-    'jyx2',
-  ]);
+  // The Steam package never ships the JYX2 remake: it is not part of the Steam release.
+  const modsFlag = parseFlag(args, '--mods') ?? process.env.JYX3_MODS ?? 'sample,roguelike';
+  const selectedMods: BuiltinModKey[] = parseSelectedModKeys(modsFlag, ['sample', 'roguelike']);
   const appIdRaw = parseFlag(args, '--app-id') ?? String(JYX3_STEAM_APP_ID);
   const appId = Number.parseInt(appIdRaw, 10);
   if (!Number.isInteger(appId) || appId <= 0) {

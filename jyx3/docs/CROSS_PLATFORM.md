@@ -68,7 +68,7 @@ cargo install tauri-cli --version "^2.0.0"
 cd jyx3
 pnpm run tauri:dev     # Launches Vite (1420) + native desktop window
 pnpm run tauri:build   # Outputs .msi/.exe (Win), .dmg/.app (macOS), .deb/.AppImage (Linux)
-pnpm run build:local   # Builds portable completely-local PC bundle with ALL 3 official MODs + Steam Workshop (AppID 2098790) -> release/JYX3-Local-Steam/
+pnpm run build:local   # Builds portable completely-local PC bundle with the sample and roguelike MODs (never the JYX2 remake) + Steam Workshop (AppID 2098790) -> release/JYX3-Local-Steam/
 ```
 
 The standalone local PC package (`release/JYX3-Local-Steam/`) contains `wuxia_launch.exe` (the same file name as the 1.x Unity build, which the Steam release replaces in place), `steam_api64.dll`, and the Plan-A optimized `www/` offline bundle served natively by `DiskDirAssets` at `http://tauri.localhost/`. In PC runtime (`isTauriRuntime()`), Steam Workshop is enabled as a first-class MOD data source integrated directly into the homepage, and local MOD projects can be published/updated straight to Steam Workshop from the Editor or project detail modal (both features are intentionally disabled in Web builds).
