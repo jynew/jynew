@@ -5,6 +5,7 @@ import {
   type Command,
   type PadState,
 } from '../../../core/navigation/controller';
+import { TalkAdvanceGuard } from '../../../core/navigation/talkGuard';
 import { useControls } from './controlStore';
 import {
   applyAxes,
@@ -89,7 +90,8 @@ export function startControls() {
     if (s.prefs !== prev.prefs || s.device !== prev.device) reflect();
   });
 
-  let lastTalkAdvance = 0;
+  const talkGuard = new TalkAdvanceGuard();
+  talkGuard.syncScope(surface()?.dataset.gameScope, performance.now());
 
   function keyboard(e: KeyboardEvent) {
     if (e.isComposing || e.keyCode === 229 || e.metaKey || e.altKey || e.ctrlKey) return;
@@ -120,31 +122,29 @@ export function startControls() {
     )
       return;
     if (root.hasAttribute('data-free') && !direct && ['w', 'a', 's', 'd', 'q', 'e'].includes(k)) return;
-    const allowTalkRepeat = !direct && cmd === 'accept' && root.dataset.gameScope === 'talk';
-    if (
+    if (!direct && cmd === 'accept') {
+      if (!talkGuard.shouldAllowAccept(root.dataset.gameScope, e.repeat, performance.now())) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+    } else if (
       e.repeat &&
-      !allowTalkRepeat &&
       (direct || (!(cmd in directions) && cmd !== 'pageUp' && cmd !== 'pageDown'))
     ) {
       e.preventDefault();
       e.stopImmediatePropagation();
       return;
     }
-    if (e.repeat && allowTalkRepeat) {
-      const now = performance.now();
-      if (now - lastTalkAdvance < 110) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        return;
-      }
-      lastTalkAdvance = now;
-    } else if (!e.repeat && cmd === 'accept') {
-      lastTalkAdvance = performance.now();
-    }
     if (direct) direct.click();
     else if (!navigate(root, cmd, 'keyboard', k, e.shiftKey)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
+  }
+  function keyup(e: KeyboardEvent) {
+    if (keyActions[e.key.toLowerCase()] === 'accept') {
+      talkGuard.onAcceptKeyUp();
+    }
   }
   function pointer(e: PointerEvent) {
     const touch = e.pointerType === 'touch' || e.pointerType === 'pen';
@@ -163,6 +163,7 @@ export function startControls() {
   const pause = () => {
     paused = true;
     requireNeutral = true;
+    talkGuard.reset();
     clearAxes();
     pads.clear();
     active = -1;
@@ -271,6 +272,7 @@ export function startControls() {
 
   const remove = [
     on('keydown', keyboard),
+    on('keyup', keyup),
     on('pointerdown', pointer),
     on('pointermove', pointer),
     on('wheel', () => {
@@ -290,7 +292,10 @@ export function startControls() {
       padCheck = 0;
     }),
   ];
-  const mutation = new MutationObserver(scheduleFocus);
+  const mutation = new MutationObserver(() => {
+    talkGuard.syncScope(surface()?.dataset.gameScope, performance.now());
+    scheduleFocus();
+  });
   mutation.observe(document.body, {
     subtree: true,
     childList: true,
