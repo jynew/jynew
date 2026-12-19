@@ -40,6 +40,21 @@ Import everything from \`'jyx3'\` (backed by \`.jyx3/jyx3.d.ts\`):
 - \`sdk.state.*\`, \`sdk.battle.*\`, \`sdk.data.*\`, \`sdk.storage.*\`, \`sdk.ui.*\`, \`sdk.audio.*\` (\`playClip('assets/audio/xxx.wav')\`, \`playSfx\`, \`playSynth\`, \`playBgm\`) — full typed runtime SDK.
 - **Validation**: Edit and type-check directly in the JYX3 Editor **"脚本" (VS Code / Monaco)** tab with native TypeScript IntelliSense, or click **「校验 & 试运行」** for full dry-run verification.
 
+#### Strict TypeScript SDK Contracts & Common Pitfalls
+- **\`StoryContext\` arities**: \`ctx.addHp(roleId, delta)\` / \`ctx.addMp(roleId, delta)\` / \`ctx.addExp(roleId, delta)\` take **2 args**; \`ctx.leave(roleId)\` / \`ctx.join(roleId)\` / \`ctx.haveItem(itemId)\` / \`ctx.tryBattle(battleId)\` take **1 arg**; \`ctx.darkScene()\` / \`ctx.lightScene()\` take **0 args** (do not pass \`StoryBridgeHost\`'s extra \`showHint\` boolean).
+- **\`BattleDef\` vs \`DynamicBattleConfig\`**: \`BattleDef\` uses **\`rewardExp\`** (not \`exp\`). \`DynamicBattleConfig\` accepts only \`{ mapScene?, exp?, music?, enemies }\` (no \`teamMates\` / \`autoTeamMates\`).
+- **Battle hooks**: \`battle.calcSkillDamage\` receives **\`caster\`** and **\`target\`** (not \`attacker\`/\`defender\`); \`BattleUnit\` uses **\`unitId\`** (not \`id\`).
+- **Declarative UI panels (\`CustomPanelSpec\`)**: \`id\` is **required**; \`CustomPanelTab\` uses **\`title\`** (not \`label\`); \`headerBadges\` uses \`{ label, value, color? }\`; \`CustomPanelWidget\` discriminates on **\`kind:\`** (not \`type:\`); \`cards\` uses \`items\` with \`action: { id, label, actionApi, actionArgs?, closeAfter? }\`; \`text\` uses \`lines: string[]\`; \`CustomPanelRarity\` is strictly \`'common' | 'rare' | 'epic' | 'legendary' | 'mythic'\` (no \`'uncommon'\`).
+- **HUD hook**: \`ui.getMainHudExtra\` returns **\`quickButtons\`** (not \`buttons\`).
+- **Avoiding \`TS2869\`**: In strict mode, \`String(expr ?? '')\` fails when \`expr\` is non-nullish or \`unknown\`; use a helper \`function luaStr(v: unknown): string { return v === null || v === undefined ? '' : String(v); }\`.
+
+#### V1.x (Unity/xLua) Migration Notes
+- **Coordinates**: Verified Unity → Three.js GLTF mapping is \`three = (-unity_x, unity_y, unity_z)\`.
+- **Scenes**: Clone built-in JYX2 3D scenes when stems match and overlay event bindings; build procedural scenes with valid \`battleGrid\` and \`Vec3\` \`scale\` (\`{ x, y, z }\`) for brand-new maps.
+- **Extra V1.x data**: Store extra columns and auxiliary tables in \`data/custom-tables.json\` with unique string \`id\` per row and query via \`sdk.data.table<T>(tableId)\`.
+- **Events & Hotfixes**: Migrate \`util.hotfix_ex\` patches into modular \`sdk.hook\` / \`sdk.on\` / \`sdk.ui.panel\` files (drop Unity-only hacks such as \`ReleaseNotePanel\`, \`GameObject.Find\`, and old InputSystem hacks). For hundreds of structured \`ka*.lua\` scripts (\`if/elseif/else\`, \`for\`, \`while\`, \`local function\`), transpile with a structured Lua AST → strict TS converter (mapping \`CS.Jyx2.CsBattleConfig\` and \`CS.MessageBox.ConfirmOrCancel\`, capping \`StoryContext\` arg counts, and skipping invalid \`CS.* =\` LHS assignments).
+- **Save & NG+ state**: Use \`sdk.state.getModData/setModData\` for per-save state and \`sdk.storage.get/set\` for cross-save NG+ unlocks.
+
 \`\`\`ts
 import { defineMod } from 'jyx3';
 
@@ -323,6 +338,9 @@ Key fields: \`id\`, \`name\`, \`sceneId\` (**must exist in \`scenes/\`**), optio
 ### 6.6 \`data/shops.json\` (\`ShopDef[]\`)
 Key fields: \`id\` (to work with Lua \`WeiShop()\`, set \`id\` equal to the shop's \`sceneId\`), \`name\`, \`keeperName\`, \`items: [{ itemId, price, stock }]\` (\`stock: -1\` means unlimited).
 
+### 6.7 \`data/custom-tables.json\` (\`CustomTableDef[]\`)
+Optional typed auxiliary tables for MOD-specific data (e.g. passive/buff definitions, weapon synergies, extra skill/item columns, NG+ challenge rows). Each table defines \`{ id, name, fields: [{ key, label, type }], rows }\`. **Every row must have a unique string \`id\`** (use composite keys like \`"\${skillId}_\${weaponId}"\` when needed). Query at runtime via \`sdk.data.table<T>(tableId).get(id)\`, \`.filter(fn)\`, or \`.all()\`.
+
 ---
 
 ## 7. Assets Organization & Built-In JYX2 Resource Catalog
@@ -448,6 +466,7 @@ Edit any JSON/TypeScript file directly (UTF-8, valid JSON with no trailing comma
 | \`data/items.json\` | Array of \`ItemDef\`. |
 | \`data/battles.json\` | Array of \`BattleDef\`. |
 | \`data/shops.json\` | Array of \`ShopDef\`. |
+| \`data/custom-tables.json\` | Optional array of \`CustomTableDef\` (MOD-specific auxiliary tables with unique string row \`id\`s; query via \`sdk.data.table<T>()\`). |
 | \`scenes/*.scene.json\` | One standalone JSON file per \`SceneDef\`. Dropping a new \`scenes/<id>.scene.json\` file is auto-discovered on reload without editing \`mod.manifest.json\`. |
 | \`events/*.event.json\` | One standalone JSON file per \`EventGraph\`. Dropping a new \`events/<id>.event.json\` file is auto-discovered on reload. |
 | \`scripts/**/*.ts\` | Native TypeScript MOD entry (\`scripts/index.ts\`), rules, UI panels, APIs, and story event scripts referenced via \`events/<key>#<fn>\` (or legacy \`lua:<key>\`). Auto-discovered on reload. |

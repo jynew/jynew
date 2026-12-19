@@ -37,10 +37,11 @@
 
 ### 0.1 先说结论
 
-- **2.0 是从头重写的**，引擎换成了 Three.js + TypeScript，不再基于 Unity。V1.x 的 MOD **不能直接加载**，也**没有一键转换工具**。
+- **2.0 是从头重写的**，引擎换成了 Three.js + TypeScript，不再基于 Unity。V1.x 的 MOD **不能直接加载**，也**没有一键自动转换器**。
+- **但强烈建议用 AI 编程助手帮你整包移植！** 用 Claude Code、Cursor、Codex、Antigravity 等工具打开你的 2.0 工程目录，把 V1.x 源目录路径和下面 [0.3 的提示词模板](#03-强烈推荐用-ai-辅助整包移植含提示词模板) 交给 AI，它能按 2.0 的 `AGENTS.md` 规范批量完成资源提取、配表迁移、规则重写、剧情转译和校验。我们已经实测用这套流程完整迁完了一个含 **1,527 个 Lua 剧情、100+ 处 xLua hotfix、自定义 UI 面板和 11 个新场景**的大型工坊 MOD（《群侠传·诗酒芳华录》V040.02 → 2.0 纯 TypeScript，0 校验错误、可正常启动游玩）。
 - Steam 创意工坊里的 V1.x 作品在 2.0 里会被标成「疑似初代旧版」，默认隐藏，无法游玩。旧作品不会被删除，2.0 只是不加载它们。
 - **V1.x 的存档不能导入 2.0。** 两个版本的存档都放在 `jynew` 目录下，但各用各的文件夹，互不覆盖。
-- 能搬过来的是**内容**：数据表、Lua 剧情、模型、贴图、音乐。要重做的是 **Unity 场景、预制体、Timeline 和 C# 代码**。
+- 能搬过来的是**内容**：数据表、Lua 剧情、模型、贴图、音乐。要重做或重写的是 **Unity 场景 / 预制体、Timeline 和 C# / xLua 代码**（AI 可以帮你将绝大多数 `hotfix.lua` 和自定义 UI 面板转为 2.0 的纯 TypeScript 钩子与声明式面板）。
 
 ### 0.2 概念对照表
 
@@ -50,13 +51,73 @@
 | `ModSetting.asset` | 工程设置（`mod.manifest.json`） | 名称、作者、开局场景、初始队伍等 |
 | `Configs/*.xlsx`（人物、武功、物品、战斗、场景、商店） | 角色库、武学库、道具秘籍、战斗配置、场景、商店货架 | 见第 5 章；可整表导出 / 导入 CSV |
 | 数字编号 ID | 文字 ID | 数字也能当 ID 用，例如 `"101"`，旧编号可以原样保留 |
-| `Lua/ka<编号>.lua` 剧情脚本 | `scripts/events/*.ts` 剧情脚本 | 见 0.3 第 3 步的转换工具 |
+| `Lua/ka<编号>.lua` 剧情脚本 | `scripts/events/*.ts` 剧情脚本 | 见 0.3（AI 移植）或 0.4 第 3 步（转换工具） |
 | xLua hotfix、C# 代码 | 规则钩子 `sdk.hook`（第 8 章） | 钩子不够用时再用引擎级权限（8.6） |
 | Unity 场景、预制体、地形 | 3D 场景编辑器 + GLB 模型 | 需要重新摆放 |
 | AssetBundle（`_mod`、`_maps`）+ `.xml` | 单个 `.jyx3mod.json` 文件 | 见第 10 章 |
 | modtool_qt 上传工坊 | 侠启Studio 里一键发布 | 见第 10 章 |
 
-### 0.3 推荐迁移步骤
+### 0.3 强烈推荐：用 AI 辅助整包移植（含提示词模板）
+
+手工搬运几百上千条剧情脚本、数据表和 `hotfix.lua` 非常耗时。推荐用 AI 编程助手（如 Claude Code、Cursor、Codex、Antigravity 等）来执行整包迁移，作者只需负责指定路径、确认玩法细节和在游戏里试玩验收。
+
+#### 准备工作
+
+1. **找到 V1.x 源目录**：
+   - 有 Unity 工程源码：`Assets/Mods/<你的ModId>/`（包含 `Configs/`、`Lua/`、`ModSetting.asset` 等）；
+   - 或 Steam 创意工坊下载目录：`Steam/steamapps/workshop/content/2098790/<WorkshopId>/`（包含 `<id>.xml`、`<id>_mod`、`<id>_maps` 等 AssetBundle 文件）。
+2. **新建一个 2.0 本地工程**：在侠启Studio 里新建空工程（PC 版会生成一个文件夹，并自动生成 `AGENTS.md` 和 `.jyx3/jyx3.d.ts` 类型定义，AI 会先读它们）。
+3. **打开 AI 工具**：如果你有 `jyx3` 开源仓库，建议直接在仓库根目录打开（AI 还能参考 `.agents/skills/jyx2-hotfix-migration/` 迁移规范和运行校验命令）；如果只有单独的 MOD 工程文件夹，直接打开工程文件夹也能改。
+
+#### 模板 1：整包 V1.x MOD 完整移植（推荐）
+
+复制下面整段发给 AI，只需把 `<...>` 替换成你自己的路径或名称：
+
+```text
+请将这个 V1.x（Unity/xLua）MOD 完整移植为《群侠传，启动！》2.0 的纯 TypeScript MOD。
+
+- V1.x 源目录：<例如 D:\Steam\steamapps\workshop\content\2098790\2962729276 或 Assets/Mods/my_mod>
+- 目标 2.0 工程目录：<例如 d:\jynew\jyx3\local-mods\my-mod-v2>
+- MOD 中文名与目标 ID：<例如 群侠传·诗酒芳华录（2.0 移植版） / jy_ry-v2>
+
+请严格先阅读目标工程的 AGENTS.md（如在 jyx3 仓库中，同时阅读 .agents/skills/jyx2-hotfix-migration/SKILL.md、REFERENCE.md、EXAMPLES.md），然后按 5 个阶段执行：
+1. 资源与场景提取：如果是 AssetBundle（*_mod / *_maps），用隔离的 Python venv + UnityPy 提取 TextAsset（配表/Lua/hotfix）、封面、立绘、道具图标、音频及 .unity 场景对象；注意 Unity→Three.js 坐标映射为 three = (-x, y, z)。已有对应 JYX2 3D 场景的直接克隆并叠加事件绑定，新增场景生成程序化场景（含合法 battleGrid 与 Vec3 scale）。
+2. 配表与扩展表：把基础数据写入 data/{characters,skills,items,battles,shops}.json（枚举值严格匹配 schema，例如 coverType 必须大写），V1.x 独有的扩展列或附加表写入 data/custom-tables.json（确保每行 id 唯一字符串），并同步更新 .jyx3/jyx3.d.ts。
+3. hotfix 与自定义 UI 迁移：将 hotfix.lua 和辅助 Lua 按 6 大类拆分迁移到 scripts/index.ts、scripts/shared/*、scripts/rules/{rpg,battle,bridge}Rules.ts、scripts/ui/customPanels.ts，丢弃 Unity 专属 hack（如 ReleaseNotePanel、GameObject.Find、旧手柄输入等），自定义界面用 sdk.ui.panel 声明式面板实现。
+4. 剧情脚本批量转译：不要手工逐个改写几百上千个 ka*.lua。请编写离线结构化 Lua AST→TypeScript 转换脚本，处理 if/elseif/else、for、while、local function、CS.Jyx2.CsBattleConfig、CS.MessageBox.ConfirmOrCancel 等结构，使用 luaStr() 避免 TS2869，按 StoryContext 签名裁剪多余参数，极个别超复杂脚本单独手写 TS 覆盖，目标 0 兜底桩。
+5. 严格校验与冒烟测试：运行 `pnpm run validate:mod <目标工程目录>` 修到 Errors: 0、Warnings: 0；写一个无头 TsModRuntime 冒烟脚本，验证入口启动、开局事件（如 events/691）、全部自定义面板及战斗 Hook 0 报错；如在 Windows 本地测试 PC 客户端，再同步到 %APPDATA%\org.jynew.jyx3\projects\<mod-id>。
+
+不要修改仓库里的 jyx2/ 目录，也不要往 package.json/Cargo.toml 增加依赖；临时脚本和解压产物放 scratch 目录，保持 git 工作区干净。最后用中文汇报迁移统计、校验结果和需要我手动试玩确认的点。
+```
+
+#### 模板 2：只移植 `hotfix.lua` 规则和自定义 UI 面板
+
+如果你已经用表格/CSV 搬好了内容，只想让 AI 把旧的 `hotfix.lua` 改成 2.0 脚本：
+
+```text
+请先阅读当前工程的 AGENTS.md 和 .jyx3/jyx3.d.ts（如在 jyx3 仓库中，请先读 .agents/skills/jyx2-hotfix-migration/SKILL.md 与 REFERENCE.md）。
+帮我将下面的 V1.x hotfix.lua 迁移为当前 2.0 MOD 的纯 TypeScript 模块：
+- 源文件路径：<hotfix.lua 路径>
+- 按职责拆分到 scripts/index.ts、scripts/shared/modState.ts、scripts/rules/{rpg,battle,bridge}Rules.ts 和 scripts/ui/customPanels.ts
+- 丢弃 Unity 专属 hack（GameObject.Find、Text 顶点分割、手柄导航等）
+- 用 sdk.ui.panel / ui.getMainHudExtra / ui.getRolePanelExtra 替代旧的 Unity UI 修改
+- 确保每条自定义面板满足 id、title、kind、items、lines 与 rarity 枚举约束，写完后完成严格 TypeScript 检查，保证 0 错误。
+```
+
+#### 模板 3：分步修复校验报错或补全单个剧情 / 战斗机制
+
+```text
+请检查 <scripts/events/xxx.ts 或某条战斗规则> 与原版 V1.x <kaXXX.lua / hotfix 片段> 的行为差异，结合 AGENTS.md 和 .jyx3/jyx3.d.ts 修复所有严格 TypeScript 报错并补全逻辑（不要用 // @ts-ignore 糊弄）。修完请验证对应事件或 Hook 在 TsModRuntime 中能无异常运行，并告诉我该去游戏里哪个场景触发测试。
+```
+
+#### 给 AI 提效的 4 条实用建议
+
+1. **让 AI 先看 `AGENTS.md` 和 `.jyx3/jyx3.d.ts`**：这样它能直接拿到你当前工程的真实 ID、字段类型和 50 个钩子签名，大幅减少“凭记忆写错字段名”。
+2. **大批脚本要求 AI 写转换脚本，不要逐文件硬改**：事件数超过 50 个时，让 AI 写一个离线批量转译器（结构化 Lua AST → TS），既快又统一，出错只需修转译器重跑即可。
+3. **交付标准写死为“0 报错 + 冒烟测试通过”**：要求 AI 修完 `validate:mod` 的每一条 `TS*` 错误，并用无头 `TsModRuntime` 跑通开局事件、核心战斗 Hook 和自定义面板。
+4. **改完后先重载再试玩**：回到侠启Studio 点 **「重载」** → 确认顶部无错误 → 点 **「试玩」**，按 AI 列出的关键节点逐项实机体验。
+
+### 0.4 手动 / 半自动迁移步骤
 
 **第 1 步：新建工程。** 在侠启Studio 里新建一个本地工程。PC 版会存成电脑上的一个文件夹，后面的转换工具要用到它。
 
@@ -89,7 +150,7 @@
 
 **第 6 步：检查、试玩、发布。** 按第 9 章把诊断面板里的错误清零，试玩一遍，再按第 10 章导出或发布。从侠启Studio 发布到创意工坊时会自动带上 2.0 标签，2.0 的玩家才看得到你的作品。
 
-### 0.4 常见问题
+### 0.5 常见问题
 
 **网页版内置的「金庸群侠传 3D 复刻版」不就是从 V1.x 转过来的吗？我能用同一套工具吗？**
 那是维护者用一套离线脚本从 V1.x 数据转出来的。这些脚本只认三个内置 MOD，还需要装特定版本的 Unity，不面向普通作者。你的 MOD 请按上面的步骤迁移。
@@ -747,12 +808,31 @@ sdk.api.register('saveSpent', async () => {
 
 磁盘工程的文件夹里有一份自动生成的 **`AGENTS.md`**，里面写清了这个 MOD 的结构、所有字段、所有 ID 和规则。用 Claude Code、Cursor、Copilot 等 AI 工具打开工程文件夹，它会先读这份说明再动手。
 
+> **如果你是要把 V1.x（Unity/xLua）老 MOD 移植到 2.0**：请直接查看 [0.3 强烈推荐：用 AI 辅助整包移植（含提示词模板）](#03-强烈推荐用-ai-辅助整包移植含提示词模板)，那里有整包移植、`hotfix.lua` 迁移和排错三套可直接复制的提示词。
+
 推荐流程：
 
 1. 在编辑器里 **保存**，点 **「打开目录」** 找到工程文件夹。
-2. 让 AI 在这个文件夹里改文件，例如：「新增一个叫 `bamboo_forest` 的竹林场景，放三个山贼，打赢后获得一本秘籍」。
+2. 让 AI 在这个文件夹里改文件（可直接套用下面的日常创作提示词）。
 3. 回到编辑器点 **「重载」**。编辑器会重新读取并校验，有错误会显示在顶部。
 4. 点 **「试玩」** 验证。
+
+#### 日常创作提示词示例
+
+- **新增场景与支线剧情**：
+  ```text
+  请先阅读当前工程的 AGENTS.md 和 ai/ai-context.json。
+  帮我新增一个叫 bamboo_forest 的竹林场景（theme 用 bamboo），放置 3 名山贼和 1 个上锁宝箱，
+  并编写一段剧情事件：玩家触发后与山贼头目对话 → 询问是否迎战 → 战胜后获得一本秘籍并标记只触发一次。
+  改完请自查所有 ID 引用、JSON 语法和事件绑定是否合法。
+  ```
+- **新增战斗规则与自定义面板**：
+  ```text
+  请先阅读 AGENTS.md 和 .jyx3/jyx3.d.ts。
+  帮我在 scripts/rules/ 下新增一条战斗规则：当角色气血低于 30% 时伤害提高 25% 并飘字提示；
+  再在 scripts/ui/customPanels.ts 中注册一个宣言式多页签面板，显示当前队伍状态和快捷休整按钮，
+  在 HUD 快捷栏加上入口。确保遵循 strict TypeScript 规范且不报错。
+  ```
 
 > 别同时在编辑器里和外部改同一个工程：先在编辑器保存，外部改完再重载，避免互相覆盖。
 

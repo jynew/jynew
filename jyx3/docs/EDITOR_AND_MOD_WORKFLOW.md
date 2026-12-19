@@ -20,7 +20,7 @@
      - `scene` (`SceneEditorPanel.tsx`): 3D scene viewport with TransformControls gizmo, marquee multi-select, placement tool (props, sub-node prefabs, NPCs, chests, portals, triggers, spawn), `sceneNodeOverrides` editing, walkable area brush, and terrain height/splat sculpting brush.
      - `battlefield` (`BattlefieldEditorPanel.tsx`): Tactical battle grid editor (`walkable` / `blocked` / `player_spawn` / `enemy_spawn`) for both scene grids and dedicated battle arenas.
      - `assets` (`ModAssetsOverviewPanel.tsx` + `ModelAssetLibrary.tsx`): Per-MOD asset inventory, usage audit (`assetUsage.ts`), uploads into `assets/`, and collections.
-     - `events` (`LuaScriptEditor.tsx` + `LuaCodeEditor.tsx` + `monacoLuaSetup.ts`): Unified EventGraph + Monaco-powered Lua 5.4 script workspace with JYX2 API autocomplete/snippets.
+     - `events` (`ScriptWorkspace` / Monaco TypeScript editor): Unified EventGraph + Monaco-powered TypeScript script workspace (`scripts/**/*.ts`) with `.jyx3/jyx3.d.ts` IntelliSense, live diagnostics, and dry-run validation.
      - `characters` / `skills` / `items` / `battles` / `shops` (`DataEditorsPanel.tsx`): Full typed editors with live previews (`AssetPreviewWidgets.tsx`) and 3D VFX selection.
      - `meta`: Project metadata, starting party/items/silver, `jyx2Meta` asset banks, validation diagnostics, `.jyx3mod.json` import/export.
    - **Dockable Layout (`dockLayoutStore.ts` + `src/core/editor/dockLayout.ts`)**: Drag-and-drop split/tab layout with maximize/restore and layout reset.
@@ -49,8 +49,11 @@ Managed by `src/core/mod/modProjectFormat.ts` and `src/core/mod/modAgentsDocs.ts
 ```text
 local-mods/<mod-slug>/
 ├── .jyx3-project.json          # Project marker (formatVersion, modId, modName, updatedAt, clonedFrom)
+├── .jyx3/
+│   └── jyx3.d.ts               # Auto-generated `declare module 'jyx3'` + customTables augmentation
+├── tsconfig.json               # Strict TypeScript configuration for VS Code / Monaco
 ├── AGENTS.md                   # Auto-generated standalone AI authoring guide for THIS MOD
-├── mod.manifest.json           # meta, jyx2Meta, start config, sceneOrder, eventOrder, luaKeyMap, assets
+├── mod.manifest.json           # meta, jyx2Meta, start config, sceneOrder, eventOrder, entryScript, scriptKeyMap, assets
 ├── ai/
 │   └── ai-context.json         # Compact entity/scene/enum snapshot for AI agents
 ├── data/
@@ -58,13 +61,18 @@ local-mods/<mod-slug>/
 │   ├── skills.json
 │   ├── items.json
 │   ├── battles.json
-│   └── shops.json
+│   ├── shops.json
+│   └── custom-tables.json      # Optional CustomTableDef[] with unique string row IDs
 ├── scenes/
 │   └── <sceneId>.scene.json    # One file per scene (auto-discovered on reload)
 ├── events/
 │   └── <eventId>.event.json    # One file per EventGraph (auto-discovered on reload)
 ├── scripts/
-│   └── <key>.lua               # UTF-8 Lua 5.4 scripts (auto-discovered on reload)
+│   ├── index.ts                # Entry point (`export default defineMod((sdk) => { ... })`)
+│   ├── rules/*.ts              # Core RPG / battle / bridge hooks
+│   ├── ui/*.ts                 # Declarative custom panels & HUD/Role/Title hooks
+│   ├── shared/*.ts             # Shared state, custom-table helpers, runtime helpers
+│   └── events/*.ts             # Async story event scripts (`export async function run(ctx)`)
 └── assets/                     # Custom binary assets (models/, portraits/, icons/, audio/, vfx/, ui/)
 ```
 
@@ -93,3 +101,5 @@ pnpm run mod:project apply-patch local-mods/sample-work patch.json
 ```
 
 `apply-patch` validates and applies typed operations defined in `src/core/mod/aiModPatch.ts` (`updateMeta`, `updateStartConfig`, `upsertScene`, `patchScene`, `deleteScene`, `upsertProp`, `deleteProp`, `upsertNpc`, etc.) and immediately runs `validateMod` before writing back to disk.
+
+For AI-assisted migration of legacy V1.x (Unity/xLua) MODs (AssetBundles, `Configs/Lua/*.lua`, structured `ka*.lua`, and `hotfix.lua`) into JYX3 V2.0 pure TypeScript, follow the repo skill at `.agents/skills/jyx2-hotfix-migration/` (`SKILL.md`, `REFERENCE.md`, `EXAMPLES.md`) and the creator-facing prompt templates in `handbook/mod-developer-handbook.zh-CN.md` (Section `0.3`).
