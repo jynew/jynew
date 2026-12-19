@@ -34,6 +34,7 @@ export interface NativeShaderUniformRef {
   uHitFlashColor?: { value: THREE.Color };
   uHighlight?: { value: number };
   uPlayerPos?: { value: THREE.Vector3 };
+  uDissolveWeight?: { value: number };
 }
 
 export interface NativeMaterialOptions {
@@ -45,6 +46,7 @@ export interface NativeMaterialOptions {
   enableOutlines?: boolean;
   viewTarget?: THREE.Vector3;
   cutoutWeight?: { value: number };
+  actorScale?: { value: number };
   maxAnisotropy?: number;
   onShaderCreated?: (mat: THREE.Material, refs: NativeShaderUniformRef) => void;
 }
@@ -52,33 +54,37 @@ export interface NativeMaterialOptions {
 export interface MaterialAnimationContext {
   viewTarget: THREE.Vector3;
   cutoutWeight: { value: number };
+  actorScale: { value: number };
   windMaterials: Array<{ uTime: { value: number }; uWindStrength: { value: number } }>;
   timeMaterials: Array<{ uTime: { value: number } }>;
-  dissolveMaterials: Array<{ uPlayerPos: { value: THREE.Vector3 } }>;
+  dissolveMaterials: Array<{ uPlayerPos: { value: THREE.Vector3 }; uDissolveWeight?: { value: number } }>;
   clear: () => void;
   update: (
     elapsed: number,
     windStrength: number,
     playerPos?: THREE.Vector3,
-    opts?: { occluded?: boolean; dt?: number }
+    opts?: { occluded?: boolean; dt?: number; actorScale?: number }
   ) => void;
 }
 
 export function createMaterialAnimationContext(): MaterialAnimationContext {
   const viewTarget = new THREE.Vector3(0, -999, 0);
   const cutoutWeight = { value: 0 };
+  const actorScale = { value: 1 };
   const windMaterials: MaterialAnimationContext['windMaterials'] = [];
   const timeMaterials: MaterialAnimationContext['timeMaterials'] = [];
   const dissolveMaterials: MaterialAnimationContext['dissolveMaterials'] = [];
   return {
     viewTarget,
     cutoutWeight,
+    actorScale,
     windMaterials,
     timeMaterials,
     dissolveMaterials,
     clear() {
       viewTarget.y = -999;
       cutoutWeight.value = 0;
+      actorScale.value = 1;
       windMaterials.length = 0;
       timeMaterials.length = 0;
       dissolveMaterials.length = 0;
@@ -87,8 +93,11 @@ export function createMaterialAnimationContext(): MaterialAnimationContext {
       elapsed: number,
       windStrength: number,
       playerPos?: THREE.Vector3,
-      opts?: { occluded?: boolean; dt?: number }
+      opts?: { occluded?: boolean; dt?: number; actorScale?: number }
     ) {
+      if (opts?.actorScale !== undefined && Number.isFinite(opts.actorScale)) {
+        actorScale.value = Math.max(0.25, opts.actorScale);
+      }
       const occluded = Boolean(playerPos) && (opts?.occluded ?? true);
       const dt = opts?.dt;
       if (occluded && playerPos) {
@@ -96,11 +105,15 @@ export function createMaterialAnimationContext(): MaterialAnimationContext {
         cutoutWeight.value = dt !== undefined ? Math.min(1, cutoutWeight.value + dt * 9.0) : 1;
         for (const d of dissolveMaterials) {
           d.uPlayerPos.value.copy(playerPos);
+          if (d.uDissolveWeight) d.uDissolveWeight.value = cutoutWeight.value;
         }
       } else {
         if (dt !== undefined && cutoutWeight.value > 0.001 && playerPos) {
           viewTarget.copy(playerPos);
           cutoutWeight.value = Math.max(0, cutoutWeight.value - dt * 8.5);
+          for (const d of dissolveMaterials) {
+            if (d.uDissolveWeight) d.uDissolveWeight.value = cutoutWeight.value;
+          }
         } else {
           cutoutWeight.value = 0;
         }
@@ -109,6 +122,7 @@ export function createMaterialAnimationContext(): MaterialAnimationContext {
           viewTarget.y = -999;
           for (const d of dissolveMaterials) {
             d.uPlayerPos.value.y = -999;
+            if (d.uDissolveWeight) d.uDissolveWeight.value = 0;
           }
         }
       }
@@ -126,7 +140,16 @@ export function createMaterialAnimationContext(): MaterialAnimationContext {
 const _occRaycaster = new THREE.Raycaster();
 const _occTarget = new THREE.Vector3();
 const _occDir = new THREE.Vector3();
+const _occInstMat = new THREE.Matrix4();
+const _occWorldMat = new THREE.Matrix4();
+const _occSphere = new THREE.Sphere();
 const ACTOR_OCCLUSION_HEIGHTS = [1.05, 1.55, 0.65] as const;
+
+export interface ActorOcclusionResult {
+  occluded: boolean;
+  byScene: boolean;
+  byTerrain: boolean;
+}
 
 function isObjectChainVisible(obj: THREE.Object3D): boolean {
   let cur: THREE.Object3D | null = obj;
@@ -137,6 +160,11 @@ function isObjectChainVisible(obj: THREE.Object3D): boolean {
   return true;
 }
 
+function isBillboardMesh(mesh: THREE.Mesh): boolean {
+  const rawMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+  return rawMat?.userData?.jyx2Converted === 'billboard';
+}
+
 function canBlockActor(mesh: THREE.Object3D): mesh is THREE.Mesh {
   if (!(mesh instanceof THREE.Mesh)) return false;
   const ud = mesh.userData;
@@ -145,6 +173,7 @@ function canBlockActor(mesh: THREE.Object3D): mesh is THREE.Mesh {
     ud?.isJyx2Lightbeam ||
     ud?.isJyx2Outline ||
     ud?.isJyx2GhostDepth ||
+    ud?.isMapRevealSilhouette ||
     ud?.isShadowsOnly ||
     ud?.isJyx2Sky ||
     ud?.isTerrainBorder
@@ -156,11 +185,151 @@ function canBlockActor(mesh: THREE.Object3D): mesh is THREE.Mesh {
 
   const rawMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
   if (rawMat) {
+    if (!rawMat.visible) return false;
     const kind = rawMat.userData?.jyx2Converted;
     if (kind === 'terrain' || kind === 'water' || kind === 'grass') return false;
     if (rawMat.transparent && rawMat.opacity < 0.5) return false;
   }
   return true;
+}
+
+function rayHitsBillboardMatrix(
+  ray: THREE.Ray,
+  near: number,
+  far: number,
+  worldMat: THREE.Matrix4,
+  box: THREE.Box3,
+  minHitY: number
+): boolean {
+  const e = worldMat.elements;
+  const ox = e[12];
+  const oy = e[13];
+  const oz = e[14];
+  const sx = Math.hypot(e[0], e[1], e[2]);
+  const sy = Math.hypot(e[4], e[5], e[6]);
+  const halfW = Math.max(Math.abs(box.min.x), Math.abs(box.max.x)) * sx * 0.72;
+  const yMin = oy + box.min.y * sy;
+  const yMax = oy + box.max.y * sy;
+  const fx = ox - ray.origin.x;
+  const fz = oz - ray.origin.z;
+  const fLen = Math.hypot(fx, fz);
+  if (fLen < 0.0001) return false;
+  const nx = fx / fLen;
+  const nz = fz / fLen;
+  const denom = ray.direction.x * nx + ray.direction.z * nz;
+  if (Math.abs(denom) < 0.0001) return false;
+  const t = ((ox - ray.origin.x) * nx + (oz - ray.origin.z) * nz) / denom;
+  if (t < near || t > far) return false;
+  const hy = ray.origin.y + t * ray.direction.y;
+  if (hy < yMin || hy > yMax || hy <= minHitY) return false;
+  const hx = ray.origin.x + t * ray.direction.x - ox;
+  const hz = ray.origin.z + t * ray.direction.z - oz;
+  // Horizontal right vector perpendicular to camera-to-billboard forward
+  const u = hx * -nz + hz * nx;
+  return Math.abs(u) <= halfW;
+}
+
+function rayHitsBillboardMesh(
+  ray: THREE.Ray,
+  near: number,
+  far: number,
+  mesh: THREE.Mesh,
+  minHitY: number
+): boolean {
+  const geom = mesh.geometry;
+  if (!geom) return false;
+  if (!geom.boundingBox) geom.computeBoundingBox();
+  const box = geom.boundingBox;
+  if (!box) return false;
+  if (mesh instanceof THREE.InstancedMesh) {
+    if (!mesh.boundingSphere) mesh.computeBoundingSphere();
+    if (mesh.boundingSphere) {
+      _occSphere.copy(mesh.boundingSphere).applyMatrix4(mesh.matrixWorld);
+      if (!ray.intersectsSphere(_occSphere)) return false;
+    }
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, _occInstMat);
+      _occWorldMat.multiplyMatrices(mesh.matrixWorld, _occInstMat);
+      if (rayHitsBillboardMatrix(ray, near, far, _occWorldMat, box, minHitY)) return true;
+    }
+    return false;
+  }
+  return rayHitsBillboardMatrix(ray, near, far, mesh.matrixWorld, box, minHitY);
+}
+
+/**
+ * Checks whether visible opaque scene geometry or world-map relief terrain lies
+ * strictly on the camera-to-actor sightline. Distinguishes terrain occlusion
+ * (mountains) from scene prop/building/billboard-tree occlusion so mountains
+ * reveal a translucent silhouette instead of dissolving holes, while trees and
+ * buildings dissolve cleanly around the actor at their true 3D depth.
+ */
+export function checkActorOcclusion(
+  cameraPos: THREE.Vector3,
+  actorPos: THREE.Vector3,
+  occluderRoots: THREE.Object3D | THREE.Object3D[] | null | undefined,
+  opts: { actorScale?: number; raycaster?: THREE.Raycaster } = {}
+): ActorOcclusionResult {
+  if (!occluderRoots || actorPos.y <= -500) {
+    return { occluded: false, byScene: false, byTerrain: false };
+  }
+  const scale = Math.max(0.25, opts.actorScale ?? 1);
+  const raycaster = opts.raycaster ?? _occRaycaster;
+  const roots = Array.isArray(occluderRoots) ? occluderRoots : [occluderRoots];
+  // Three's recursive raycaster includes invisible nodes. World maps retain
+  // thousands of hidden source meshes under their visible batches. Filter
+  // once per check, before casting any of the three rays, and honour toggles.
+  const solidBlockers: THREE.Mesh[] = [];
+  const billboardBlockers: THREE.Mesh[] = [];
+  for (const root of roots) {
+    if (!isObjectChainVisible(root)) continue;
+    root.traverseVisible(obj => {
+      if (!canBlockActor(obj)) return;
+      if (isBillboardMesh(obj)) billboardBlockers.push(obj);
+      else solidBlockers.push(obj);
+    });
+  }
+  if (!solidBlockers.length && !billboardBlockers.length) {
+    return { occluded: false, byScene: false, byTerrain: false };
+  }
+  const hits: THREE.Intersection[] = [];
+  const minHitY = actorPos.y + 0.3 * scale;
+  let byScene = false;
+  let byTerrain = false;
+
+  for (const hOffset of ACTOR_OCCLUSION_HEIGHTS) {
+    _occTarget.set(actorPos.x, actorPos.y + hOffset * scale, actorPos.z);
+    _occDir.subVectors(_occTarget, cameraPos);
+    const dist = _occDir.length();
+    if (dist < 0.65) continue;
+    _occDir.divideScalar(dist);
+
+    raycaster.set(cameraPos, _occDir);
+    raycaster.near = 0.25;
+    raycaster.far = dist - 0.3 * Math.min(scale, 1.5);
+
+    if (solidBlockers.length && (!byScene || !byTerrain)) {
+      hits.length = 0;
+      raycaster.intersectObjects(solidBlockers, false, hits);
+      // Floor/shin-height hits never obscure the character.
+      for (const hit of hits) {
+        if (hit.point.y <= minHitY) continue;
+        if (hit.object.userData?.isWorldRelief) byTerrain = true;
+        else byScene = true;
+        if (byScene && byTerrain) break;
+      }
+    }
+    if (!byScene && billboardBlockers.length) {
+      for (const bb of billboardBlockers) {
+        if (rayHitsBillboardMesh(raycaster.ray, raycaster.near, raycaster.far, bb, minHitY)) {
+          byScene = true;
+          break;
+        }
+      }
+    }
+    if (byScene && byTerrain) break;
+  }
+  return { occluded: byScene || byTerrain, byScene, byTerrain };
 }
 
 /**
@@ -172,40 +341,10 @@ export function checkActorOccludedFromCamera(
   cameraPos: THREE.Vector3,
   actorPos: THREE.Vector3,
   occluderRoots: THREE.Object3D | THREE.Object3D[] | null | undefined,
-  raycaster: THREE.Raycaster = _occRaycaster
+  raycaster: THREE.Raycaster = _occRaycaster,
+  actorScale = 1
 ): boolean {
-  if (!occluderRoots || actorPos.y <= -500) return false;
-  const roots = Array.isArray(occluderRoots) ? occluderRoots : [occluderRoots];
-  // Three's recursive raycaster includes invisible nodes. World maps retain
-  // thousands of hidden source meshes under their visible batches. Filter
-  // once per check, before casting any of the three rays, and honour toggles.
-  const blockers: THREE.Mesh[] = [];
-  for (const root of roots) {
-    if (!isObjectChainVisible(root)) continue;
-    root.traverseVisible(obj => {
-      if (canBlockActor(obj)) blockers.push(obj);
-    });
-  }
-  if (!blockers.length) return false;
-  const hits: THREE.Intersection[] = [];
-
-  for (const hOffset of ACTOR_OCCLUSION_HEIGHTS) {
-    _occTarget.set(actorPos.x, actorPos.y + hOffset, actorPos.z);
-    _occDir.subVectors(_occTarget, cameraPos);
-    const dist = _occDir.length();
-    if (dist < 0.65) continue;
-    _occDir.divideScalar(dist);
-
-    raycaster.set(cameraPos, _occDir);
-    raycaster.near = 0.25;
-    raycaster.far = dist - 0.3;
-
-    hits.length = 0;
-    raycaster.intersectObjects(blockers, false, hits);
-    // Floor/shin-height hits never obscure the character.
-    for (const hit of hits) if (hit.point.y > actorPos.y + 0.3) return true;
-  }
-  return false;
+  return checkActorOcclusion(cameraPos, actorPos, occluderRoots, { raycaster, actorScale }).occluded;
 }
 
 export interface StylizedWuxiaOpts {
@@ -240,15 +379,17 @@ export interface StylizedWuxiaOpts {
 export function protectActorView(
   mat: THREE.Material,
   target: THREE.Vector3,
-  cutoutWeight: { value: number } = { value: 1 }
+  cutoutWeight: { value: number } = { value: 1 },
+  actorScale: { value: number } = { value: 1 }
 ): void {
   const baseCompile = mat.onBeforeCompile;
   const key = mat.customProgramCacheKey();
-  mat.customProgramCacheKey = () => key + ':view2';
+  mat.customProgramCacheKey = () => key + ':view3';
   mat.onBeforeCompile = (shader, renderer) => {
     baseCompile.call(mat, shader, renderer);
     shader.uniforms.uActorTarget = { value: target };
     shader.uniforms.uActorCutoutWeight = cutoutWeight;
+    shader.uniforms.uActorScale = actorScale;
     shader.vertexShader =
       'varying vec3 vActorRelCam;\n' +
       shader.vertexShader.replace(
@@ -259,7 +400,7 @@ export function protectActorView(
       `
       );
     shader.fragmentShader =
-      'uniform vec3 uActorTarget; uniform float uActorCutoutWeight; varying vec3 vActorRelCam;\n' +
+      'uniform vec3 uActorTarget; uniform float uActorCutoutWeight; uniform float uActorScale; varying vec3 vActorRelCam;\n' +
       shader.fragmentShader.replace(
         '#include <clipping_planes_fragment>',
         /* glsl */ `
@@ -267,26 +408,29 @@ export function protectActorView(
       if (uActorTarget.y > -500.0 && uActorCutoutWeight > 0.001) {
         float fragDist = length(vActorRelCam);
         if (fragDist > 0.35) {
+          float actorS = max(0.25, uActorScale);
           vec3 rayDir = vActorRelCam / fragDist;
-          vec3 segA = uActorTarget + vec3(0.0, 0.18, 0.0) - cameraPosition;
-          float segH = 1.54;
+          vec3 segA = uActorTarget + vec3(0.0, 0.14 * actorS, 0.0) - cameraPosition;
+          float segH = 1.60 * actorS;
           float denom = max(0.0001, 1.0 - rayDir.y * rayDir.y);
           float uSeg = clamp((dot(rayDir, segA) * rayDir.y - segA.y) / (segH * denom), 0.0, 1.0);
           vec3 bodyPt = segA + vec3(0.0, uSeg * segH, 0.0);
           float bodyDist = dot(bodyPt, rayDir);
-          if (bodyDist > 0.5 && fragDist < bodyDist - 0.25) {
+          float depthMargin = 0.18 * actorS;
+          if (bodyDist > 0.5 && fragDist < bodyDist - depthMargin) {
             float bodyHeight = vActorRelCam.y + cameraPosition.y - uActorTarget.y;
-            if (bodyHeight > 0.28) {
+            float minH = 0.18 * actorS;
+            if (bodyHeight > minH) {
               float perpDist = length(bodyPt - rayDir * bodyDist);
-              float high = smoothstep(1.3, 3.6, bodyHeight);
-              float innerR = mix(0.42, 0.78, high);
-              float outerR = mix(0.86, 1.50, high);
+              float high = smoothstep(0.9 * actorS, 2.8 * actorS, bodyHeight);
+              float innerR = mix(0.28, 0.40, high) * actorS;
+              float outerR = mix(0.68, 0.90, high) * actorS;
               if (perpDist < outerR) {
                 float keep = smoothstep(innerR, outerR, perpDist);
-                float depthFade = 1.0 - smoothstep(bodyDist - 0.65, bodyDist - 0.25, fragDist);
-                float heightFade = smoothstep(0.28, 0.58, bodyHeight);
+                float depthFade = 1.0 - smoothstep(bodyDist - 0.60 * actorS, bodyDist - depthMargin, fragDist);
+                float heightFade = smoothstep(minH, 0.45 * actorS, bodyHeight);
                 keep = mix(1.0, keep, depthFade * heightFade * uActorCutoutWeight);
-                float threshold = fract(52.982 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711, 0.00584))));
+                float threshold = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
                 if (keep <= threshold) discard;
               }
             }
@@ -416,7 +560,7 @@ export function patchStylizedWuxiaLambert(
   const rimStrength = opts.rimStrength ?? 0;
   const dissolve = Boolean(opts.dissolve);
   const dissolveWorkDist = Math.max(0.5, opts.dissolveWorkDistance ?? 2.2);
-  const dissolveRatio = THREE.MathUtils.clamp(opts.dissolveRatio ?? 0.65, 0.05, 0.95);
+  const dissolveRatio = THREE.MathUtils.clamp(opts.dissolveRatio ?? 0.65, 0, 0.95);
 
   mat.customProgramCacheKey = () =>
     `jyx3:v7:${surface}:${opts.worldScale ? 1 : 0}:${mode}:${cylindricalBillboard ? 'billboard' : 'mesh'}:${windSway ? 'wind' : 'still'}:${normalLift > 0.01 ? 'foliage' : 'solid'}:${dissolve ? 'dissolve' : 'opaque'}`;
@@ -439,6 +583,7 @@ export function patchStylizedWuxiaLambert(
     shader.uniforms.uToonEffect = { value: toonEffect };
     shader.uniforms.uRimStrength = { value: rimStrength };
     shader.uniforms.uPlayerPos = { value: new THREE.Vector3(0, -999, 0) };
+    shader.uniforms.uDissolveWeight = { value: 1.0 };
     shader.uniforms.uDissolveWorkDist = { value: dissolveWorkDist };
     shader.uniforms.uDissolveRatio = { value: dissolveRatio };
     mat.userData._uHighlight = shader.uniforms.uHighlight;
@@ -453,7 +598,12 @@ export function patchStylizedWuxiaLambert(
       uHitFlash: shader.uniforms.uHitFlash,
       uHitFlashColor: shader.uniforms.uHitFlashColor,
       uHighlight: shader.uniforms.uHighlight,
-      ...(dissolve ? { uPlayerPos: shader.uniforms.uPlayerPos } : {}),
+      ...(dissolve
+        ? {
+            uPlayerPos: shader.uniforms.uPlayerPos,
+            uDissolveWeight: shader.uniforms.uDissolveWeight,
+          }
+        : {}),
     });
 
     if (cylindricalBillboard) {
@@ -503,24 +653,18 @@ gl_Position = projectionMatrix * mvPosition;
         );
     } else if (windSway) {
       shader.vertexShader = applyWindVertex(shader.vertexShader);
-    } else if (dissolve) {
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <common>',
+    }
+
+    if (dissolve) {
+      // Compute world position after cylindricalBillboard / windSway / instancing so
+      // dissolve never misses vJyxDissolveWorldPos when combined with wind or billboard.
+      shader.vertexShader =
+        'varying vec3 vJyxDissolveWorldPos;\n' +
+        shader.vertexShader.replace(
+          '#include <logdepthbuf_vertex>',
           /* glsl */ `
-#include <common>
-varying vec3 vJyxDissolveWorldPos;
-`
-        )
-        .replace(
-          '#include <project_vertex>',
-          /* glsl */ `
-#include <project_vertex>
-#ifdef USE_INSTANCING
-  vJyxDissolveWorldPos = ( modelMatrix * instanceMatrix * vec4( transformed, 1.0 ) ).xyz;
-#else
-  vJyxDissolveWorldPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
-#endif
+#include <logdepthbuf_vertex>
+vJyxDissolveWorldPos = mvPosition.xyz * mat3(viewMatrix) + cameraPosition;
 `
         );
     }
@@ -635,6 +779,7 @@ void RE_Direct_Lambert(`
 #include <common>
 varying vec3 vJyxDissolveWorldPos;
 uniform vec3 uPlayerPos;
+uniform float uDissolveWeight;
 uniform float uDissolveWorkDist;
 uniform float uDissolveRatio;
 float jyxBayer4x4( vec2 p ) {
@@ -664,7 +809,7 @@ float jyxBayer4x4( vec2 p ) {
           '#include <clipping_planes_fragment>',
           /* glsl */ `
 #include <clipping_planes_fragment>
-if ( uPlayerPos.y > -500.0 ) {
+if ( uPlayerPos.y > -500.0 && uDissolveWeight > 0.001 ) {
   vec3 jyxToFrag = vJyxDissolveWorldPos - cameraPosition;
   float jyxFragDist = length( jyxToFrag );
   if ( jyxFragDist > 0.35 ) {
@@ -679,7 +824,7 @@ if ( uPlayerPos.y > -500.0 ) {
       float jyxPerp = length( jyxBodyPt - jyxRayDir * jyxBodyDist );
       if ( jyxPerp < uDissolveWorkDist ) {
         float jyxKeep = smoothstep( 0.0, uDissolveWorkDist, jyxPerp );
-        jyxKeep = mix( 1.0 - uDissolveRatio, 1.0, jyxKeep );
+        jyxKeep = mix( 1.0 - uDissolveRatio * uDissolveWeight, 1.0, jyxKeep );
         if ( jyxKeep < jyxBayer4x4( gl_FragCoord.xy ) ) discard;
       }
     }
@@ -1358,6 +1503,15 @@ export function applyNativeWuxiaMaterials(
 
       let replacement: THREE.Material;
 
+      const willProtectView =
+        Boolean(options.viewTarget) &&
+        !(mesh as THREE.SkinnedMesh).isSkinnedMesh &&
+        ['grass', 'leaf', 'billboard', 'mktoon', 'static', 'bigmap_items', 'scenesuf'].includes(kind);
+      const rawWorkDist = ud.dissolveWorkDist ?? ud.workDistance;
+      const enableStandaloneDissolve = !willProtectView && Boolean(ud.jyx2Dissolve);
+      const dissolveWorkDistance = rawWorkDist !== undefined ? Number(rawWorkDist) : undefined;
+      const dissolveRatio = ud.dissolveRatio !== undefined ? Number(ud.dissolveRatio) : undefined;
+
       const caveCeiling = std.name === 'xxx5' && !map && color.r + color.g + color.b < 0.002;
       if (caveCeiling) {
         // The void above a cutaway cave meets the background at the map edge.
@@ -1500,9 +1654,9 @@ export function applyNativeWuxiaMaterials(
           surface: isFoliageLeaf ? 'canopy' : 'architecture',
           worldScale: options.isWorldMap,
           windSway: false,
-          dissolve: Boolean(ud.jyx2Dissolve),
-          dissolveWorkDistance: ud.dissolveWorkDist !== undefined ? Number(ud.dissolveWorkDist) : undefined,
-          dissolveRatio: ud.dissolveRatio !== undefined ? Number(ud.dissolveRatio) : undefined,
+          dissolve: enableStandaloneDissolve,
+          dissolveWorkDistance,
+          dissolveRatio,
           onUniforms: (refs) => options.onShaderCreated?.(lm, refs),
         });
         replacement = lm;
@@ -1530,9 +1684,9 @@ export function applyNativeWuxiaMaterials(
           shadowColor: ud.shadowColor ? String(ud.shadowColor) : '#00124D',
           highlightColor: ud.highlightColor ? String(ud.highlightColor) : '#FFFFFF',
           brightness: 0.99,
-          dissolve: Boolean(ud.jyx2Dissolve),
-          dissolveWorkDistance: ud.dissolveWorkDist !== undefined ? Number(ud.dissolveWorkDist) : undefined,
-          dissolveRatio: ud.dissolveRatio !== undefined ? Number(ud.dissolveRatio) : undefined,
+          dissolve: enableStandaloneDissolve,
+          dissolveWorkDistance,
+          dissolveRatio,
           onUniforms: (refs) => options.onShaderCreated?.(mkm, refs),
         });
         replacement = mkm;
@@ -1561,9 +1715,9 @@ export function applyNativeWuxiaMaterials(
           toonEffect: ud.toonEffect !== undefined ? Number(ud.toonEffect) : 0.5,
           brightness: 1.0,
           rimStrength: kind === 'character' ? 0.14 : 0.04,
-          dissolve: Boolean(ud.jyx2Dissolve),
-          dissolveWorkDistance: ud.dissolveWorkDist !== undefined ? Number(ud.dissolveWorkDist) : undefined,
-          dissolveRatio: ud.dissolveRatio !== undefined ? Number(ud.dissolveRatio) : undefined,
+          dissolve: enableStandaloneDissolve,
+          dissolveWorkDistance,
+          dissolveRatio,
           onUniforms: (refs) => options.onShaderCreated?.(cm, refs),
         });
         if (portrait) mesh.geometry = addCharacterInk(mesh.geometry, cm, portrait);
@@ -1588,9 +1742,9 @@ export function applyNativeWuxiaMaterials(
           mode: 'lambert',
           wrap: 0.1,
           brightness: 1.0,
-          dissolve: Boolean(ud.jyx2Dissolve),
-          dissolveWorkDistance: ud.dissolveWorkDist !== undefined ? Number(ud.dissolveWorkDist) : undefined,
-          dissolveRatio: ud.dissolveRatio !== undefined ? Number(ud.dissolveRatio) : undefined,
+          dissolve: enableStandaloneDissolve,
+          dissolveWorkDistance,
+          dissolveRatio,
           onUniforms: (refs) => options.onShaderCreated?.(pm, refs),
         });
         replacement = pm;
@@ -1604,9 +1758,8 @@ export function applyNativeWuxiaMaterials(
         jyx2WindSway: hasWindSway,
       };
       delete replacement.userData._sharedCachedMaterial;
-      if (options.viewTarget && !(mesh as THREE.SkinnedMesh).isSkinnedMesh &&
-          ['grass', 'leaf', 'billboard', 'mktoon', 'static', 'bigmap_items', 'scenesuf'].includes(kind)) {
-        protectActorView(replacement, options.viewTarget, options.cutoutWeight);
+      if (willProtectView && options.viewTarget) {
+        protectActorView(replacement, options.viewTarget, options.cutoutWeight, options.actorScale);
       }
       if (foot) blendRockFooting(replacement, foot);
       if (!portrait) targetCache.set(rawMat, replacement);
@@ -1667,7 +1820,9 @@ export function applyNativeWuxiaMaterials(
     const surfaces = Array.isArray(t.mesh.material) ? t.mesh.material : [t.mesh.material];
     mat.userData.isCharacterOutline = defaultShader === 'character' ||
       surfaces.some(m => m.userData.jyx2Converted === 'character');
-    if (options.viewTarget && !isSkinned) protectActorView(mat, options.viewTarget, options.cutoutWeight);
+    if (options.viewTarget && !isSkinned) {
+      protectActorView(mat, options.viewTarget, options.cutoutWeight, options.actorScale);
+    }
     const outObj = isSkinned
       ? new THREE.SkinnedMesh(t.mesh.geometry, mat)
       : new THREE.Mesh(t.mesh.geometry, mat);

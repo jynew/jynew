@@ -480,6 +480,7 @@ export async function composeNativeScene(
       defaultShader: 'static',
       viewTarget: opts.isEditor ? undefined : matAnims.viewTarget,
       cutoutWeight: opts.isEditor ? undefined : matAnims.cutoutWeight,
+      actorScale: opts.isEditor ? undefined : matAnims.actorScale,
       terrainSplat: meta?.terrainSplat,
       terrainMesh,
       waterSystem,
@@ -495,7 +496,10 @@ export async function composeNativeScene(
           matAnims.timeMaterials.push({ uTime: refs.uTime });
         }
         if (refs.uPlayerPos) {
-          matAnims.dissolveMaterials.push({ uPlayerPos: refs.uPlayerPos });
+          matAnims.dissolveMaterials.push({
+            uPlayerPos: refs.uPlayerPos,
+            uDissolveWeight: refs.uDissolveWeight,
+          });
         }
       },
     });
@@ -668,6 +672,7 @@ export async function buildScenePropObject(
     onError?: (err: unknown) => void;
     viewTarget?: THREE.Vector3;
     cutoutWeight?: { value: number };
+    actorScale?: { value: number };
   }
 ): Promise<THREE.Object3D> {
   if (gltfUrl) {
@@ -676,6 +681,7 @@ export async function buildScenePropObject(
       applyNativeWuxiaMaterials(asset.root, {
         viewTarget: opts?.viewTarget,
         cutoutWeight: opts?.cutoutWeight,
+        actorScale: opts?.actorScale,
         defaultShader: 'static',
         enableOutlines: false,
       });
@@ -701,5 +707,5 @@ export async function buildScenePropObject(
       // Fallback to WuxiaPrefab below
     }
   }
-  return createPropMesh(kind, colorTint, opts?.viewTarget, opts?.cutoutWeight);
+  return createPropMesh(kind, colorTint, opts?.viewTarget, opts?.cutoutWeight, opts?.actorScale);
 }

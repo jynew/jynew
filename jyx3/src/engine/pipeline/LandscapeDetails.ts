@@ -266,7 +266,7 @@ export function addLandscapeDetails(
       if (uTime && uWindStrength) anims.windMaterials.push({ uTime, uWindStrength });
     },
   });
-  protectActorView(material, anims.viewTarget, anims.cutoutWeight);
+  protectActorView(material, anims.viewTarget, anims.cutoutWeight, anims.actorScale);
   let flutter: THREE.MeshBasicMaterial | undefined;
   const matrix = new THREE.Matrix4();
   for (const { shape, items } of cells.values()) {

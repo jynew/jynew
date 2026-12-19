@@ -71,7 +71,7 @@ import { SceneEditorController } from './editor/SceneEditorController';
 import { EnvironmentRig } from './pipeline/EnvironmentRig';
 import { revealMapPlayer, worldCaveTarget } from './pipeline/WorldLandmarks';
 import {
-  checkActorOccludedFromCamera,
+  checkActorOcclusion,
   createOutlineMaterial,
   applyOutlineQuality,
   applySceneQuality,
@@ -227,10 +227,14 @@ export class WuxiaEngine {
   private lastFrameTimeMs = 0;
   private readonly actorCutoutTarget = new THREE.Vector3(0, -999, 0);
   private readonly actorCutoutWeight = { value: 0 };
+  private readonly actorScaleUniform = { value: 1 };
+  private readonly terrainRevealWeight = { value: 0 };
   private readonly lastOcclusionCamPos = new THREE.Vector3(Infinity, Infinity, Infinity);
   private readonly lastOcclusionActorPos = new THREE.Vector3(Infinity, Infinity, Infinity);
   private occlusionCheckCooldown = 0;
-  private actorOccluded = false;
+  private actorOccludedByScene = false;
+  private actorOccludedByTerrain = false;
+  private mapRevealSetVisible: ((visible: boolean) => void) | null = null;
 
   constructor(
     container: HTMLElement,
@@ -1377,9 +1381,9 @@ export class WuxiaEngine {
         this.worldGroup.add(composed.root);
         if (composed.terrainMesh?.userData.isWorldRelief) {
           void playerReady.then(() => {
-            const hero = this.player.modelHandle?.group;
+            const hero = this.player.modelHandle?.modelRoot;
             if (hero && !this.disposed && this.composedScene === composed && this.mode === 'explore') {
-              revealMapPlayer(hero, this.actorCutoutWeight);
+              this.mapRevealSetVisible = revealMapPlayer(hero, this.terrainRevealWeight);
             }
           });
         }
@@ -1565,11 +1569,13 @@ export class WuxiaEngine {
     // Props start loading before composeNativeScene has finished.
     const viewTarget = this.mode === 'editor' ? undefined : this.actorCutoutTarget;
     const cutoutWeight = this.mode === 'editor' ? undefined : this.actorCutoutWeight;
+    const actorScale = this.mode === 'editor' ? undefined : this.actorScaleUniform;
     if (prop.gltfUrl) {
       holder.add(this.createLoadingPlaceholderBox(0xfbbf24));
       const p = buildScenePropObject(prop.kind, prop.colorTint, prop.gltfUrl, {
         viewTarget,
         cutoutWeight,
+        actorScale,
         onError: (err) => {
           this.callbacks.onEditorModelError?.(
             `prop:${prop.id}`,
@@ -1601,7 +1607,7 @@ export class WuxiaEngine {
       });
       pending?.push(p);
     } else {
-      holder.add(createPropMesh(prop.kind, prop.colorTint, viewTarget, cutoutWeight));
+      holder.add(createPropMesh(prop.kind, prop.colorTint, viewTarget, cutoutWeight, actorScale));
     }
     return { obj: holder, sig };
   }
@@ -1936,7 +1942,12 @@ export class WuxiaEngine {
     this.cameraRig.setFollowOccluderRoot(null);
     this.actorCutoutTarget.y = -999;
     this.actorCutoutWeight.value = 0;
-    this.actorOccluded = false;
+    this.actorScaleUniform.value = 1;
+    this.terrainRevealWeight.value = 0;
+    this.actorOccludedByScene = false;
+    this.actorOccludedByTerrain = false;
+    this.mapRevealSetVisible?.(false);
+    this.mapRevealSetVisible = null;
     this.occlusionCheckCooldown = 0;
     this.lastOcclusionCamPos.set(Infinity, Infinity, Infinity);
     this.lastOcclusionActorPos.set(Infinity, Infinity, Infinity);
@@ -4006,22 +4017,33 @@ export class WuxiaEngine {
                 occluders.push(entry.obj);
               }
             }
-            this.actorOccluded = checkActorOccludedFromCamera(
+            const occ = checkActorOcclusion(
               camPos,
               this.player.pos,
-              occluders
+              occluders,
+              { actorScale: this.player.scale }
             );
+            this.actorOccludedByScene = occ.byScene;
+            this.actorOccludedByTerrain = occ.byTerrain;
           }
           this.composedScene.matAnims.update(elapsed, this.env.getWindStrength(), this.player.pos, {
-            occluded: this.actorOccluded,
+            occluded: this.actorOccludedByScene,
             dt,
+            actorScale: this.player.scale,
           });
           this.actorCutoutTarget.copy(this.composedScene.matAnims.viewTarget);
           this.actorCutoutWeight.value = this.composedScene.matAnims.cutoutWeight.value;
+          this.actorScaleUniform.value = this.composedScene.matAnims.actorScale.value;
+          this.terrainRevealWeight.value = this.actorOccludedByTerrain
+            ? Math.min(1, this.terrainRevealWeight.value + dt * 8.0)
+            : Math.max(0, this.terrainRevealWeight.value - dt * 7.5);
+          this.mapRevealSetVisible?.(this.terrainRevealWeight.value > 0.005);
         } else {
           this.composedScene.matAnims.update(elapsed, this.env.getWindStrength(), undefined);
           this.actorCutoutTarget.y = -999;
           this.actorCutoutWeight.value = 0;
+          this.terrainRevealWeight.value = 0;
+          this.mapRevealSetVisible?.(false);
         }
       }
       if (this.activeChestAnims.length > 0) {

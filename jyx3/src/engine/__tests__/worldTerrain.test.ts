@@ -3,9 +3,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SceneDefSchema } from '../../core/schema/modSchema';
 import type { Jyx2SceneMeta } from '../core/types';
 import { packWorldTerrain } from '../pipeline/WorldHeightField';
-import { addWorldLandmarks, worldCaveTarget, worldPlaces } from '../pipeline/WorldLandmarks';
+import { addWorldLandmarks, revealMapPlayer, worldCaveTarget, worldPlaces } from '../pipeline/WorldLandmarks';
 import { decodeWorldTerrain, detailedWorldTerrain, tileWorldTerrain } from '../pipeline/WorldTerrain';
-import { checkActorOccludedFromCamera } from '../pipeline/NativeMaterialSystem';
+import {
+  applyNativeWuxiaMaterials,
+  checkActorOccludedFromCamera,
+  checkActorOcclusion,
+  patchStylizedWuxiaLambert,
+} from '../pipeline/NativeMaterialSystem';
 import { upgradeTerrainMaterial } from '../pipeline/NativeTerrainSystem';
 
 function heights(n: number) {
@@ -333,5 +338,162 @@ describe('world landmarks', () => {
     expect(cast).not.toHaveBeenCalled();
     mesh.visible = true;
     expect(blocked()).toBe(true);
+  });
+
+  it('distinguishes world-relief terrain occlusion from scene props and scales ray heights by actorScale', () => {
+    const root = new THREE.Group();
+    const hill = new THREE.Mesh(new THREE.BoxGeometry(2, 3, 1));
+    hill.position.set(0, 1.5, 2);
+    hill.userData.isWorldRelief = true;
+    root.add(hill);
+
+    const overheadBeam = new THREE.Mesh(new THREE.BoxGeometry(3, 0.25, 0.3));
+    overheadBeam.position.set(0, 1.55, 0.5);
+    root.add(overheadBeam);
+
+    const invisibleDeck = new THREE.Mesh(
+      new THREE.BoxGeometry(4, 3, 0.2),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    invisibleDeck.position.set(0, 1.5, 3);
+    root.add(invisibleDeck);
+    root.updateMatrixWorld(true);
+
+    // Terrain occlusion is tracked separately from scene occlusion
+    const camPos = new THREE.Vector3(0, 2, 5);
+    const actorPos = new THREE.Vector3(0, 0, 0);
+    expect(checkActorOcclusion(camPos, actorPos, root, { actorScale: 1 })).toEqual({
+      occluded: true,
+      byScene: true,
+      byTerrain: true,
+    });
+
+    // At 0.7x scale the overhead beam at y=1.55 (z=0.5) lies above the 0.7x sightline (~1.18m)
+    // and the invisible deck is ignored
+    hill.visible = false;
+    expect(checkActorOcclusion(camPos, actorPos, root, { actorScale: 0.7 })).toEqual({
+      occluded: false,
+      byScene: false,
+      byTerrain: false,
+    });
+
+    // At 2.0x scale a high canopy around y=2.9 still occludes the hero's head (target 3.1)
+    overheadBeam.position.set(0, 2.9, 2.0);
+    overheadBeam.scale.set(1, 2, 1);
+    root.updateMatrixWorld(true);
+    expect(checkActorOcclusion(new THREE.Vector3(0, 3.1, 5), actorPos, root, { actorScale: 1 }).byScene).toBe(false);
+    expect(checkActorOcclusion(new THREE.Vector3(0, 3.1, 5), actorPos, root, { actorScale: 2 }).byScene).toBe(true);
+  });
+
+  it('detects camera-facing rotated billboard tree instances during occlusion checks', () => {
+    const root = new THREE.Group();
+    const quad = new THREE.PlaneGeometry(2, 2);
+    quad.translate(0, 1, 0);
+    const mat = new THREE.MeshLambertMaterial();
+    mat.userData.jyx2Converted = 'billboard';
+    const inst = new THREE.InstancedMesh(quad, mat, 1);
+    // Rotate the raw quad 90deg so it would be edge-on along Z without cylindrical billboard math
+    inst.setMatrixAt(0, new THREE.Matrix4().makeRotationY(Math.PI / 2).setPosition(0, 0, 2));
+    inst.instanceMatrix.needsUpdate = true;
+    inst.computeBoundingSphere();
+    root.add(inst);
+    root.updateMatrixWorld(true);
+
+    const occ = checkActorOcclusion(new THREE.Vector3(0, 1.5, 6), new THREE.Vector3(0, 0, 0), root, {
+      actorScale: 0.7,
+    });
+    expect(occ.byScene).toBe(true);
+    expect(occ.byTerrain).toBe(false);
+  });
+
+  it('uses an idempotent GreaterDepth silhouette for map reveal instead of pushing hero depth forward', () => {
+    const root = new THREE.Group();
+    const bodyMat = new THREE.MeshLambertMaterial();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1, 2, 1), bodyMat);
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.4, 0.5, 8),
+      new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false })
+    );
+    const outline = new THREE.Mesh(new THREE.BoxGeometry(1, 2, 1), new THREE.MeshBasicMaterial());
+    outline.userData.isJyx2Outline = true;
+    root.add(body, ring, outline);
+
+    const weight = { value: 0 };
+    const setVisible = revealMapPlayer(root, weight);
+    // Original body shader must not be mutated with a clip-space z offset
+    const compiled = compile(bodyMat);
+    expect(compiled.vertexShader).not.toContain('uMapReveal');
+    expect(compiled.vertexShader).not.toContain('gl_Position.z -=');
+
+    const silhouettes: THREE.Mesh[] = [];
+    root.traverse(o => {
+      if (o instanceof THREE.Mesh && o.userData.isMapRevealSilhouette) silhouettes.push(o);
+    });
+    expect(silhouettes).toHaveLength(1);
+    const silMat = silhouettes[0].material as THREE.ShaderMaterial;
+    expect(silMat.depthFunc).toBe(THREE.GreaterDepth);
+    expect(silMat.depthWrite).toBe(false);
+    expect(silhouettes[0].visible).toBe(false);
+
+    // Calling again is idempotent
+    revealMapPlayer(root, weight);
+    const afterSecond: THREE.Mesh[] = [];
+    root.traverse(o => {
+      if (o instanceof THREE.Mesh && o.userData.isMapRevealSilhouette) afterSecond.push(o);
+    });
+    expect(afterSecond).toHaveLength(1);
+
+    setVisible(true);
+    expect(silhouettes[0].visible).toBe(true);
+  });
+
+  it('keeps dissolve varying valid with billboard/wind shaders and avoids double-dissolve under protectActorView', () => {
+    const bbMat = new THREE.MeshLambertMaterial();
+    patchStylizedWuxiaLambert(bbMat, { cylindricalBillboard: true, windSway: true, dissolve: true, dissolveRatio: 0 });
+    const bbShader = compile(bbMat);
+    expect(bbShader.vertexShader).toContain('varying vec3 vJyxDissolveWorldPos;');
+    expect(bbShader.vertexShader).toContain('vJyxDissolveWorldPos = mvPosition.xyz * mat3(viewMatrix) + cameraPosition;');
+    expect(bbShader.fragmentShader).toContain('varying vec3 vJyxDissolveWorldPos;');
+    expect(bbShader.uniforms.uDissolveRatio.value).toBe(0);
+
+    const makeGroup = () => {
+      const g = new THREE.Group();
+      const srcMat = new THREE.MeshStandardMaterial({ name: 'Tree_13_2' });
+      srcMat.userData = { jyx2Shader: 'leaf', jyx2Dissolve: true, dissolveRatio: 0, workDistance: 10 };
+      g.add(new THREE.Mesh(new THREE.BoxGeometry(), srcMat));
+      return g;
+    };
+
+    // Standalone (no viewTarget): reads GLB workDistance and enables dissolve once
+    const standaloneGroup = makeGroup();
+    let standaloneDissolveCount = 0;
+    applyNativeWuxiaMaterials(standaloneGroup, {
+      onShaderCreated: (_m, refs) => {
+        if (refs.uPlayerPos) standaloneDissolveCount++;
+      },
+    });
+    const standaloneMesh = standaloneGroup.children[0] as THREE.Mesh;
+    const standaloneShader = compile(standaloneMesh.material as THREE.Material);
+    expect(standaloneDissolveCount).toBe(1);
+    expect(standaloneShader.uniforms.uDissolveWorkDist.value).toBe(10);
+    expect(standaloneShader.uniforms.uDissolveRatio.value).toBe(0);
+
+    // With viewTarget (protectActorView active): scales cutout via uActorScale and skips duplicate dissolve
+    const protectedGroup = makeGroup();
+    let protectedDissolveCount = 0;
+    const scaleRef = { value: 2 };
+    applyNativeWuxiaMaterials(protectedGroup, {
+      viewTarget: new THREE.Vector3(0, -999, 0),
+      cutoutWeight: { value: 1 },
+      actorScale: scaleRef,
+      onShaderCreated: (_m, refs) => {
+        if (refs.uPlayerPos) protectedDissolveCount++;
+      },
+    });
+    const protectedMesh = protectedGroup.children[0] as THREE.Mesh;
+    const compiled = compile(protectedMesh.material as THREE.Material);
+    expect(protectedDissolveCount).toBe(0);
+    expect(compiled.fragmentShader).toContain('uActorScale');
+    expect(compiled.uniforms.uActorScale).toBe(scaleRef);
   });
 });

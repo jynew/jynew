@@ -4,31 +4,118 @@ import type { Jyx2SceneMeta } from '../core/types';
 import { tileWorldTerrain } from './WorldTerrain';
 import { caveMaterial, excavateCave, prepareRearCave } from './WorldCave';
 
-// On the locked map camera a hidden player can stand behind a whole mountain.
-// Move only their colour pass toward the camera in depth, keeping the screen
-// position, self-occlusion, contact shadow and the landscape itself intact.
-export function revealMapPlayer(group: THREE.Group, weight: THREE.IUniform<number>) {
-  const materials = new Set<THREE.Material>();
-  group.traverse(obj => {
-    if (!(obj instanceof THREE.Mesh)) return;
-    for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) {
-      if (mat.depthWrite && !mat.userData._sharedCachedMaterial) materials.add(mat);
-    }
-  });
-  for (const material of materials) {
-    const compile = material.onBeforeCompile.bind(material);
-    const key = material.customProgramCacheKey();
-    material.customProgramCacheKey = () => key + ':mapHero';
-    material.onBeforeCompile = (shader, renderer) => {
-      compile(shader, renderer);
-      shader.uniforms.uMapReveal = weight;
-      shader.vertexShader = 'uniform float uMapReveal;\n' + shader.vertexShader.replace(
-        '#include <logdepthbuf_vertex>',
-        'gl_Position.z -= .085 * uMapReveal * gl_Position.w;\n#include <logdepthbuf_vertex>'
-      );
+// On the locked map camera a player can pass behind a whole mountain ridge.
+// Keep the hero at their true 3D depth (so foreground trees/houses dissolve
+// naturally instead of the hero popping forward like a sticker), and draw a
+// subtle GreaterDepth silhouette only for pixels genuinely occluded by terrain.
+export function revealMapPlayer(
+  modelRoot: THREE.Object3D,
+  weight: THREE.IUniform<number>
+): (visible: boolean) => void {
+  const existing = modelRoot.userData._mapRevealSilhouettes as THREE.Mesh[] | undefined;
+  if (existing) {
+    return (visible: boolean) => {
+      for (const m of existing) m.visible = visible;
     };
-    material.needsUpdate = true;
   }
+  const silhouettes: THREE.Mesh[] = [];
+  const targets: THREE.Mesh[] = [];
+  modelRoot.traverse(obj => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    if (
+      obj.userData?.isJyx2Outline ||
+      obj.userData?.isJyx2GhostDepth ||
+      obj.userData?.isJyx2Ghost ||
+      obj.userData?.isMapRevealSilhouette ||
+      obj.userData?.isShadowsOnly
+    ) {
+      return;
+    }
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    if (!mats.some(m => m && m.depthWrite && !m.transparent)) return;
+    targets.push(obj);
+  });
+
+  const sharedMat = new THREE.ShaderMaterial({
+    name: 'MapRevealSilhouette',
+    transparent: true,
+    depthTest: true,
+    depthFunc: THREE.GreaterDepth,
+    depthWrite: false,
+    fog: false,
+    side: THREE.FrontSide,
+    uniforms: {
+      uReveal: weight,
+      uColor: { value: new THREE.Color('#f4e2bc') },
+    },
+    vertexShader: /* glsl */ `
+      #include <common>
+      #include <morphtarget_pars_vertex>
+      #include <skinning_pars_vertex>
+      varying vec3 vSilNormal;
+      varying vec3 vSilViewDir;
+      void main() {
+        #include <beginnormal_vertex>
+        #include <morphnormal_vertex>
+        #include <skinbase_vertex>
+        #include <skinnormal_vertex>
+        #include <defaultnormal_vertex>
+        #include <begin_vertex>
+        #include <morphtarget_vertex>
+        #include <skinning_vertex>
+        #include <project_vertex>
+        vSilNormal = normalize(transformedNormal + vec3(0.0, 0.0, 0.0001));
+        vSilViewDir = normalize(-mvPosition.xyz + vec3(0.0, 0.0, 0.0001));
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uReveal;
+      uniform vec3 uColor;
+      varying vec3 vSilNormal;
+      varying vec3 vSilViewDir;
+      void main() {
+        if (uReveal <= 0.004) discard;
+        vec3 n = normalize(vSilNormal);
+        vec3 v = normalize(vSilViewDir);
+        float rim = pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 1.65);
+        float alpha = (0.24 + 0.56 * rim) * uReveal;
+        vec3 col = mix(uColor * 0.72, uColor * 1.15, rim);
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.85));
+      }
+    `,
+  });
+
+  const startVisible = weight.value > 0.005;
+  for (const obj of targets) {
+    const skinned = obj as THREE.SkinnedMesh;
+    const isSkinned = Boolean(skinned.isSkinnedMesh && skinned.skeleton);
+    if (isSkinned && !obj.parent) continue;
+    const sil = isSkinned
+      ? new THREE.SkinnedMesh(obj.geometry, sharedMat)
+      : new THREE.Mesh(obj.geometry, sharedMat);
+    if (isSkinned && sil instanceof THREE.SkinnedMesh) {
+      sil.bind(skinned.skeleton, skinned.bindMatrix);
+      sil.position.copy(obj.position);
+      sil.rotation.copy(obj.rotation);
+      sil.scale.copy(obj.scale);
+      obj.parent!.add(sil);
+    } else {
+      obj.add(sil);
+    }
+    sil.name = `${obj.name || 'Hero'}_MapReveal`;
+    sil.castShadow = false;
+    sil.receiveShadow = false;
+    sil.renderOrder = 3;
+    sil.frustumCulled = obj.frustumCulled;
+    sil.visible = startVisible;
+    sil.raycast = () => {};
+    sil.userData = { isMapRevealSilhouette: true };
+    silhouettes.push(sil);
+  }
+  modelRoot.userData._mapRevealSilhouettes = silhouettes;
+  return (visible: boolean) => {
+    for (const m of silhouettes) m.visible = visible;
+  };
 }
 
 // The exported snow homestead has a driveway but no cabin. Reuse a snow

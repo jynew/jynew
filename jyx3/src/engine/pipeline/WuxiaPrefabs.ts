@@ -222,7 +222,8 @@ export function createPropMesh(
   kind: PropKind,
   colorTint?: string,
   viewTarget?: THREE.Vector3,
-  cutoutWeight?: { value: number }
+  cutoutWeight?: { value: number },
+  actorScale?: { value: number }
 ): THREE.Group {
   const g = new THREE.Group();
   const tintColor = colorTint ? new THREE.Color(colorTint).getHex() : undefined;
@@ -346,7 +347,7 @@ export function createPropMesh(
   }
   if (viewTarget && ['house', 'gate', 'pavilion', 'pagoda', 'pine', 'blossom_tree', 'bamboo', 'rock'].includes(kind)) {
     const mesh = g.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
-    protectActorView(mesh.material, viewTarget, cutoutWeight);
+    protectActorView(mesh.material, viewTarget, cutoutWeight, actorScale);
   }
   return g;
 }
