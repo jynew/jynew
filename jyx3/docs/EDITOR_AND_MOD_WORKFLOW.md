@@ -87,6 +87,16 @@ local-mods/<mod-slug>/
 - **Import side**: `gameStore.saveCustomMod` and `LocalProjectModal` call `unpackBundledModAssets()` (IDB staging, then `migrateStagedAssetsToBinding` for new disk/folder projects). Remote catalog packages are not unpacked: online sources should host `assets/` next to the package (`assetBaseUrl`).
 - **Creator handbook**: `handbook/mod-developer-handbook.zh-CN.md` (beginner-facing, Chinese). Shown in-app by `src/ui/common/HandbookModal.tsx` (lazy `?raw` import, `MiniMarkdown` renderer, Help menu → MOD 开发者手册, the store home footer button `store-footer-handbook`, `project.openHandbook` command with optional heading anchor) and copied as `MOD开发者手册.md` into the PC local package by `scripts/build-local-steam.ts`. Keep its menu / button names in sync when renaming editor UI.
 
+## 4.1 In-Editor AI Assistant (API Key Chat Mode)
+
+XiaStart STUDIO has a right-side chat drawer where the creator brings their own LLM API key and asks for changes in plain language.
+
+- **Entry points**: toolbar button `toolbar-ai-assistant-btn`, Help menu → `AI 助手（API Key 对话）`, or `dispatchEditorCommand({ type: 'ai.toggleAssistant' })`. Rendered by `src/ui/editor/ai/AiAssistantPanel.tsx` next to `<main>` in `EditorShell.tsx`, so it stays open across every editor tab.
+- **Providers** (`src/core/ai/aiChatProvider.ts`, pure, `fetch` injected): `openai` = Chat Completions with function tools (OpenAI, DeepSeek, DashScope compatible mode, OpenRouter, Ollama / LM Studio via a custom Base URL); `anthropic` = Messages API with tools and the `anthropic-dangerous-direct-browser-access` header. Presets live in `AI_PROVIDER_PRESETS`; `listAiModels()` backs the "fetch model list" button.
+- **Agent loop** (`src/core/ai/aiEditorAgent.ts`): `runAiEditorTurn()` loops model ↔ tools (max 16 steps per user message). Tools: `get_mod_overview` (`buildAiContextSnapshot`), `get_entity`, `search_mod`, `get_schema` (`z.toJSONSchema` of the Zod schemas), `validate_mod`, `apply_mod_patch`. Writes only go through `applyAiModPatch()`; a patch that fails Zod parsing or adds new `validateMod()` errors is rejected unchanged and the error goes back to the model.
+- **Store** (`src/store/aiAssistantStore.ts`): conversation, abort, token usage; the host applies a patch with `editorStore.applyModReplacement(next, true, focus)` so each AI change is one undo step, and logs to the editor Console. Settings (provider, Base URL, model, key) persist in `localStorage` key `jyx3.aiAssistant.settings.v1`; with "remember key" off the key stays in memory only.
+- **Tests**: `src/core/__tests__/aiEditorAgent.test.ts` (wire formats, tool execution, rejection of invalid patches, loop with mocked `fetch`). UI text lives in `locales/*/aiAssistant.ts`; the system prompt and tool descriptions sent to the model are English and not localized.
+
 ## 5. `mod:project` CLI & AI Patch Workflow (`scripts/mod-project.ts`)
 
 Run from `d:\jynew\jyx3`:

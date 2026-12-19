@@ -539,6 +539,10 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
           label: t('MOD 开发者手册'),
           onClick: () => dispatchEditorCommand({ type: 'project.openHandbook' }),
         },
+        {
+          label: t('AI 助手（API Key 对话）'),
+          onClick: () => dispatchEditorCommand({ type: 'ai.toggleAssistant' }),
+        },
         { label: t('快捷键与 Unity 视口操作指南'), onClick: () => setHelpOpen(true) },
         {
           label: t('输出当前工程诊断信息到 Console'),

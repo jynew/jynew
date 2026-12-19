@@ -1,4 +1,5 @@
 import type { TranslationCatalog } from '../../types';
+import aiAssistant from './aiAssistant';
 import common from './common';
 import store from './store';
 import game from './game';
@@ -19,6 +20,7 @@ const catalog: TranslationCatalog = {
   ...modDownload,
   ...modShare,
   ...workshop,
+  ...aiAssistant,
 };
 
 export default catalog;

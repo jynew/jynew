@@ -25,7 +25,9 @@ export type EditorCommand =
   /** Opens the "export & share" dialog (self-contained `.jyx3mod.json`). */
   | { type: 'project.openShareDialog' }
   /** Opens the bundled MOD developer handbook, optionally at a heading anchor. */
-  | { type: 'project.openHandbook'; anchor?: string };
+  | { type: 'project.openHandbook'; anchor?: string }
+  /** Shows or hides the AI assistant drawer (API Key chat mode). */
+  | { type: 'ai.toggleAssistant' };
 
 type Listener = (cmd: EditorCommand) => void;
 

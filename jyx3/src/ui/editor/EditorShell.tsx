@@ -20,6 +20,7 @@ import {
   RotateCcw,
   Save,
   Settings,
+  Sparkles,
   Undo2,
   UploadCloud,
   X,
@@ -45,6 +46,7 @@ import {
   setActiveModAssetContext,
 } from '../../platform/localWorkspace';
 import { isSteamWorkshopRuntimeAvailable } from '../../platform/steamWorkshop';
+import { useAiAssistantStore } from '../../store/aiAssistantStore';
 import { useDockLayoutStore } from '../../store/dockLayoutStore';
 import { subscribeEditorCommands } from '../../store/editorCommandBus';
 import { editorLog } from '../../store/editorConsoleStore';
@@ -59,6 +61,7 @@ import { DataConfigHubPanel } from './data/DataConfigHubPanel';
 import { ProjectTablesBundleModal } from './data/TableImportExportModals';
 import { ShareModDialog } from './ShareModDialog';
 import { HandbookModal } from '../common/HandbookModal';
+import { AiAssistantPanel } from './ai/AiAssistantPanel';
 import { ScriptEditor } from './ScriptEditor';
 import { ModAssetsOverviewPanel } from './ModAssetsOverviewPanel';
 import { EditorMenuBar } from './EditorMenuBar';
@@ -129,6 +132,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
   const [shareOpen, setShareOpen] = useState(false);
   const [handbook, setHandbook] = useState<{ open: boolean; anchor?: string }>({ open: false });
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
+  const aiAssistantOpen = useAiAssistantStore((s) => s.open);
+  const toggleAiAssistant = useAiAssistantStore((s) => s.toggleOpen);
   const importJsonInputRef = useRef<HTMLInputElement | null>(null);
   const canPublishSteamWorkshop = isSteamWorkshopRuntimeAvailable();
   const bootReportedRef = useRef(false);
@@ -335,6 +340,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
         setShareOpen(true);
       } else if (cmd.type === 'project.openHandbook') {
         setHandbook({ open: true, anchor: cmd.anchor });
+      } else if (cmd.type === 'ai.toggleAssistant') {
+        useAiAssistantStore.getState().toggleOpen();
       }
     });
   }, []);
@@ -705,6 +712,21 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
             </span>
           </button>
 
+          <button
+            type="button"
+            data-testid="toolbar-ai-assistant-btn"
+            onClick={toggleAiAssistant}
+            title={tr('打开 / 关闭 AI 助手（填入自己的 API Key，在编辑器里对话完成任务）')}
+            className={`flex items-center gap-1 rounded-md border px-2 py-1 transition ${
+              aiAssistantOpen
+                ? 'border-amber-500/80 bg-amber-500/25 text-amber-100'
+                : 'border-stone-700/90 bg-stone-900/90 text-stone-200 hover:border-amber-500/70 hover:text-amber-200'
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+            <span className="hidden sm:inline">{tr('AI 助手')}</span>
+          </button>
+
           {/* Unity Top-Right Layout Switcher Dropdown */}
           <div className="relative">
             <button
@@ -845,6 +867,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
           {isDataConfigTab(activeTab) && <DataConfigHubPanel />}
           {activeTab === 'meta' && <ProjectSettingsPanel />}
         </main>
+
+        {aiAssistantOpen && <AiAssistantPanel />}
       </div>
 
       {projectModalMode !== 'closed' && (
