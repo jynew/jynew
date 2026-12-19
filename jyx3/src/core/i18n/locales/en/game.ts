@@ -720,6 +720,18 @@ const messages: TranslationCatalog = {
   "顶视 · 远": "Top-Down · Far",
   "顶视 · 近": "Top-Down · Near",
   "跟随": "Follow",
+  "过场视频": "Cutscene video",
+  "按 Esc / 空格 或点击跳过": "Press Esc / Space or click to skip",
+  "现在无法开始新游戏": "A new game cannot be started right now",
+  "开始新游戏": "Start a New Game",
+  "作品设置": "MOD Settings",
+  "开启": "On",
+  "作品快捷键": "MOD Hotkeys",
+  "适用界面": "Where",
+  "请按新按键…": "Press a new key…",
+  "恢复默认": "Reset",
+  "点按键后按下新按键即可改键，Esc 取消。作品快捷键优先于游戏自带按键。": "Click a key, then press the new key to rebind it; Esc cancels. MOD hotkeys take priority over the game's own keys.",
+  "快捷键注册无效：需要 id、key 和 actionApi": "Invalid hotkey registration: id, key and actionApi are required",
 };
 
 export default messages;

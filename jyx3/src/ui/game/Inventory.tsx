@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { pickActiveBagEntry } from './bagSelection';
 import {
   ChevronRight,
   BookOpen,
@@ -34,6 +35,7 @@ import {
   type RolePanelExtraTab,
   type ShopConfigExtension,
 } from '../../core/extensions/coreHookTypes';
+import type { BagTabsExtension } from '../../sdk/hooks';
 import { buildItemMap, expNeededForLevel, getEffectiveStats } from '../../core/rpg/roleLogic';
 import { t as tr, tMod } from '../../core/i18n';
 import { getModRules } from '../../core/rules/modRules';
@@ -139,6 +141,7 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     healPartyMemberOutOfBattle,
     depoisonPartyMemberOutOfBattle,
     leavePartyMember,
+    getLeavePartyGate,
     invokeCustomLuaApi,
   } = useGameStore();
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -185,6 +188,7 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const armor = role.armorId ? itemsById.get(role.armorId) : undefined;
   const manual = role.xiulianItemId ? itemsById.get(role.xiulianItemId) : undefined;
   const canHeal = role.heal >= 20 && role.tili >= 50;
+  const leaveGate = getLeavePartyGate(runtime.party.indexOf(role));
   const canDepoison = role.dePoison >= 20 && role.tili >= 10;
 
   const required = expNeededForLevel(role.level, role, modExtensionRuntime);
@@ -366,17 +370,25 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             ))}
           </div>
           <footer className="ink-actions">
-            <button
-              className="ink-danger"
-              onClick={() => {
-                if (selectedIdx === 0 || role.characterId === activeMod.protagonistId)
-                  pushToast(tr('主角不能离开队伍'), 'warn');
-                else setConfirmLeaveIdx(selectedIdx);
-              }}
-            >
-              <UserMinus size={16} />
-              {tr('离队')}
-            </button>
+            {!leaveGate.hidden && (
+              <button
+                className="ink-danger"
+                onClick={() => {
+                  if (!leaveGate.allow) {
+                    pushToast(leaveGate.reason || tr('此人不能离开队伍'), 'warn');
+                  } else if (leaveGate.runApi) {
+                    // The MOD runs its own leave flow (dialogue, confirm, removal).
+                    const idx = selectedIdx;
+                    setSelectedIdx(0);
+                    onClose();
+                    void leavePartyMember(idx);
+                  } else setConfirmLeaveIdx(selectedIdx);
+                }}
+              >
+                <UserMinus size={16} />
+                {tr('离队')}
+              </button>
+            )}
             <button
               className="ink-btn"
               disabled={!canHeal}
@@ -452,6 +464,7 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 };
 
 type BagTab = 'all' | 'quest' | 'consumable' | 'equip' | 'manual' | 'hidden';
+const BAG_TAB_IDS: readonly string[] = ['all', 'quest', 'consumable', 'equip', 'manual', 'hidden'];
 const COND_STAT_LABELS: Record<string, string> = {
   attack: '攻击',
   defence: '防御',
@@ -487,10 +500,21 @@ export const BagModal: React.FC<{
   battleItemSelect?: BagBattleItemSelectProps;
 }> = ({ onClose, onSelectForEvent, equipSelect, battleItemSelect }) => {
   useLocale();
-  const { runtime, activeMod, modExtensionRuntime, pushToast, useOrEquipInventoryItem } = useGameStore();
-  const [tab, setTab] = useState<BagTab>('all');
+  const { runtime, activeMod, modExtensionRuntime, pushToast, useOrEquipInventoryItem, useItemFromBag } =
+    useGameStore();
+  const plainBag = !equipSelect && !battleItemSelect && !onSelectForEvent;
+  // `sdk.ui.openBag({ tab, subTab, itemId })`: consumed once by the plain bag.
+  const [initialRequest] = useState(() => {
+    const req = plainBag ? useGameStore.getState().bagRequest : null;
+    if (req) useGameStore.setState({ bagRequest: null });
+    return req;
+  });
+  const [tab, setTab] = useState<BagTab>(() =>
+    initialRequest?.tab && BAG_TAB_IDS.includes(initialRequest.tab) ? initialRequest.tab : 'all'
+  );
+  const [subTab, setSubTab] = useState<string | undefined>(initialRequest?.subTab);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(
-    equipSelect?.currentItemId ?? null
+    equipSelect?.currentItemId ?? initialRequest?.itemId ?? null
   );
   const [pickingItemForRole, setPickingItemForRole] = useState<string | null>(null);
 
@@ -517,6 +541,7 @@ export const BagModal: React.FC<{
 
   const switchTab = (next: BagTab) => {
     setTab(next);
+    setSubTab(undefined);
     setSelectedItemId(null);
   };
   useCommands('bag', (command) => {
@@ -534,7 +559,22 @@ export const BagModal: React.FC<{
   const itemsById = buildItemMap(activeMod);
   const equipRole = equipSelect ? runtime.party[equipSelect.roleIndex] : undefined;
 
-  const filtered = runtime.inventory.filter((entry) => {
+  // MOD sub-tabs under the current tab (`ui.getBagTabs`) and per-item filter (`ui.filterBagItem`).
+  const bagTabsExt: BagTabsExtension | null =
+    plainBag && modExtensionRuntime?.hasHook('ui.getBagTabs')
+      ? (modExtensionRuntime.invokeHookSync('ui.getBagTabs', { tab, subTab, runtime }, () => null) as
+          | BagTabsExtension
+          | null)
+      : null;
+  const subTabs = toLuaArray<{ id: string; label: string }>(bagTabsExt?.subTabs).filter(
+    (st) => st && st.id !== undefined
+  );
+  const activeSubTab = subTabs.length
+    ? (subTab ?? (bagTabsExt?.activeSubTab ? String(bagTabsExt.activeSubTab) : undefined))
+    : undefined;
+  const hasBagFilter = plainBag && Boolean(modExtensionRuntime?.hasHook('ui.filterBagItem'));
+
+  const isDefaultVisible = (entry: (typeof runtime.inventory)[number]) => {
     const it = itemsById.get(entry.itemId);
     if (!it) return false;
     if (equipSelect) {
@@ -552,9 +592,23 @@ export const BagModal: React.FC<{
     if (tab === 'manual') return it.type === 'manual';
     if (tab === 'hidden') return it.type === 'hidden_weapon';
     return true;
+  };
+  const filtered = runtime.inventory.filter((entry) => {
+    const defaultVisible = isDefaultVisible(entry);
+    const it = itemsById.get(entry.itemId);
+    if (!hasBagFilter || !it) return defaultVisible;
+    return Boolean(
+      modExtensionRuntime!.invokeHookSync(
+        'ui.filterBagItem',
+        { item: it, count: entry.count, tab, subTab: activeSubTab, defaultVisible },
+        (ctx) => ctx.defaultVisible
+      )
+    );
   });
 
-  const activeEntry = filtered.find((e) => e.itemId === selectedItemId) ?? filtered[0] ?? null;
+  // Nothing picked yet: the MOD may pre-select one (`ui.getBagTabs` → `selectItemId`).
+  const hookSelectId = bagTabsExt?.selectItemId != null ? String(bagTabsExt.selectItemId) : null;
+  const activeEntry = pickActiveBagEntry(filtered, selectedItemId, hookSelectId);
   const activeItem = activeEntry ? itemsById.get(activeEntry.itemId) : undefined;
   const activeItemDesc = activeItem
     ? modExtensionRuntime?.hasHook('ui.getItemDescription')
@@ -604,6 +658,11 @@ export const BagModal: React.FC<{
       } else if (activeItem.type === 'hidden_weapon') {
         battleItemSelect.onSelectAnqi(activeItem.id);
       }
+      return;
+    }
+    // Items flagged `usableFromBag` are used as-is (no role picked; `rpg.onUseItemNoTarget`).
+    if (activeItem.usableFromBag) {
+      useItemFromBag(activeItem.id);
       return;
     }
     // 1:1 MainUIPanel.OnUseItem: quest & anqi cannot be used directly in bag
@@ -663,13 +722,29 @@ export const BagModal: React.FC<{
               <KeyHint keyName="E" action="next" />
             </div>
           )}
+          {subTabs.length > 0 && (
+            <div className="ink-tabs bag-subtabs">
+              {subTabs.map((st) => (
+                <button
+                  key={String(st.id)}
+                  aria-pressed={activeSubTab === String(st.id)}
+                  onClick={() => {
+                    setSubTab(String(st.id));
+                    setSelectedItemId(null);
+                  }}
+                >
+                  {tMod(String(st.label ?? st.id))}
+                </button>
+              ))}
+            </div>
+          )}
           {equipRole && (
             <div className="ink-row">
               <h3>{tMod(equipRole.name)}</h3>
               <span>{tr('选择已装备的物品可卸下')}</span>
             </div>
           )}
-          <div className="item-grid ink-scroll" key={tab} data-scroll="">
+          <div className="item-grid ink-scroll" key={tab + ':' + (activeSubTab ?? '')} data-scroll="">
             {!filtered.length && <p>{tr('此处空空')}</p>}
             {filtered.map((entry) => {
               const item = itemsById.get(entry.itemId)!;
@@ -822,14 +897,19 @@ export const ShopModal: React.FC = () => {
     setQtyMap({});
   }, [activeShopId]);
   if (!activeShopId || !runtime) return null;
-  const shop = activeMod.shops.find((s) => s.id === activeShopId);
-  if (!shop) return null;
+  // `shop` is missing for a virtual shop id (`ctx.openShop` / `sdk.ui.openShop`): the
+  // `ui.getShopConfig` hook then supplies the whole stock.
+  const shop = activeMod.shops.find((s) => s.id === activeShopId) ?? {
+    id: activeShopId,
+    name: tr('商店'),
+    items: [] as Array<{ itemId: string; price: number; stock: number }>,
+  };
   const itemsById = buildItemMap(activeMod);
 
   const shopExt: ShopConfigExtension | null = modExtensionRuntime?.hasHook('ui.getShopConfig')
     ? (modExtensionRuntime.invokeHookSync(
         'ui.getShopConfig',
-        { shopId: shop.id, shop, runtime },
+        { shopId: shop.id, shop: activeMod.shops.find((s) => s.id === activeShopId), runtime },
         () => null
       ) as ShopConfigExtension | null)
     : null;
@@ -868,7 +948,7 @@ export const ShopModal: React.FC = () => {
       void invokeCustomLuaApi(shopExt.customBuyApi, [shop.id, selectedEntry.itemId, qty, totalCost]);
       return;
     }
-    buyShopItem(shop.id, selectedEntry.itemId, qty);
+    buyShopItem(shop.id, selectedEntry.itemId, qty, { price: selectedEntry.price, stock: selectedEntry.stock });
   };
 
   const max = Number.isFinite(selectedRemaining) ? Math.max(1, selectedRemaining) : 99;

@@ -12,6 +12,7 @@ import {
 import { hasIllustratedDialoguePortrait } from '../../assets/jyx2Assets';
 import { paginateDialogueText, type DialoguePaginationOptions } from '../../core/ui/dialoguePagination';
 import { useGameStore } from '../../store/gameStore';
+import { toLuaArray } from '../../core/extensions/coreHookTypes';
 import { renderRichWuxiaText, Confirm, Portrait, Vitals } from './Ink';
 import { KeyHint } from './controls/Controls';
 import { GameSettings } from './GameSettings';
@@ -367,30 +368,48 @@ export const GameOverModal: React.FC = () => {
 
 export const BattleSelectRoleModal: React.FC = () => {
   useLocale();
-  const { pendingBattleSelect, runtime, resolveBattlePartySelect } = useGameStore();
+  const { pendingBattleSelect, runtime, resolveBattlePartySelect, invokeCustomLuaApi } = useGameStore();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const config = pendingBattleSelect?.config;
+  const lockedReasons = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const l of toLuaArray<{ characterId: string; reason?: string }>(config?.locked)) {
+      if (l && l.characterId !== undefined) map.set(String(l.characterId), l.reason ? String(l.reason) : '');
+    }
+    return map;
+  }, [config]);
+
+  /** Required members first, then `wanted` (party order kept for the fill-up), capped at maxSize. */
+  const buildSelection = (wanted: string[] | null): string[] => {
+    if (!pendingBattleSelect || !runtime) return [];
+    const next = [...pendingBattleSelect.requiredIds];
+    const pool = wanted ?? runtime.party.map((m) => m.characterId);
+    for (const cid of pool) {
+      if (next.length >= pendingBattleSelect.maxSize) break;
+      if (next.includes(cid) || lockedReasons.has(cid)) continue;
+      if (!runtime.party.some((m) => m.characterId === cid)) continue;
+      next.push(cid);
+    }
+    return next;
+  };
 
   useEffect(() => {
     if (!pendingBattleSelect || !runtime) {
       setSelectedIds([]);
       return;
     }
-    const init = [...pendingBattleSelect.requiredIds];
-    for (const member of runtime.party) {
-      if (init.length >= pendingBattleSelect.maxSize) break;
-      if (!init.includes(member.characterId)) {
-        init.push(member.characterId);
-      }
-    }
-    setSelectedIds(init);
-  }, [pendingBattleSelect, runtime]);
+    const pre = pendingBattleSelect.config?.preselect;
+    setSelectedIds(buildSelection(pre !== undefined ? toLuaArray<string>(pre).map(String) : null));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingBattleSelect, runtime, lockedReasons]);
   if (!pendingBattleSelect || !runtime) return null;
   const reqSet = new Set(pendingBattleSelect.requiredIds);
-  const canCancel = pendingBattleSelect.battleDef.canRetreat !== false;
-  const canSelectAll = pendingBattleSelect.maxSize > 1;
+  const cancelApi = config?.cancelApi ? String(config.cancelApi) : '';
+  const canCancel = Boolean(cancelApi) || pendingBattleSelect.battleDef.canRetreat !== false;
+  const canSelectAll = pendingBattleSelect.maxSize > 1 && !config?.hideSelectAll;
 
   const toggle = (cid: string) => {
-    if (reqSet.has(cid)) return;
+    if (reqSet.has(cid) || lockedReasons.has(cid)) return;
     setSelectedIds((prev) => {
       if (prev.includes(cid)) return prev.filter((id) => id !== cid);
       if (prev.length >= pendingBattleSelect.maxSize) return prev;
@@ -399,21 +418,23 @@ export const BattleSelectRoleModal: React.FC = () => {
   };
 
   const handleSelectAll = () => {
-    const next = [...pendingBattleSelect.requiredIds];
-    for (const member of runtime.party) {
-      if (next.length >= pendingBattleSelect.maxSize) break;
-      if (!next.includes(member.characterId)) {
-        next.push(member.characterId);
-      }
+    setSelectedIds(buildSelection(null));
+  };
+
+  const handleCancel = async () => {
+    if (!cancelApi) {
+      resolveBattlePartySelect(null);
+      return;
     }
-    setSelectedIds(next);
+    const res = await invokeCustomLuaApi(cancelApi, [pendingBattleSelect.battleDef.id, [...selectedIds]]);
+    if (res !== undefined && res !== null) setSelectedIds(buildSelection(toLuaArray<string>(res).map(String)));
   };
 
   return (
     <section data-game-scope="deploy" data-layer="60" className="ink-sheet ink-paper ink-deploy">
       <header className="ink-head">
         <span className="ink-seal">{t('出阵')}</span>
-        <h2>{t('选择出战人员')}</h2>
+        <h2>{config?.title ? tMod(config.title) : t('选择出战人员')}</h2>
         <div className="ink-tools">
           {t('已选')} {selectedIds.length} / {pendingBattleSelect.maxSize} {t('人')}
         </div>
@@ -422,17 +443,28 @@ export const BattleSelectRoleModal: React.FC = () => {
       <div className="deploy-cards ink-scroll" data-scroll="">
         {runtime.party.map((member) => {
           const req = reqSet.has(member.characterId);
+          const locked = !req && lockedReasons.has(member.characterId);
+          const reason = lockedReasons.get(member.characterId);
           const checked = selectedIds.includes(member.characterId);
           return (
             <button
               key={member.characterId}
               aria-pressed={checked}
-              disabled={req}
+              disabled={req || locked}
+              title={locked && reason ? tMod(reason) : undefined}
               onClick={() => toggle(member.characterId)}
             >
               <em>
-                {req ? <LockKeyhole size={14} /> : checked ? <Check size={16} /> : null}
-                {req ? t('必选') : checked ? t('已出战') : t('待命')}
+                {req || locked ? <LockKeyhole size={14} /> : checked ? <Check size={16} /> : null}
+                {req
+                  ? t('必选')
+                  : locked
+                    ? reason
+                      ? tMod(reason)
+                      : t('不可出战')
+                    : checked
+                      ? t('已出战')
+                      : t('待命')}
               </em>
               <Portrait large name={tMod(member.name)} id={member.portraitId} />
               <div className="ink-row">
@@ -452,8 +484,8 @@ export const BattleSelectRoleModal: React.FC = () => {
           </button>
         )}
         {canCancel && (
-          <button className="ink-btn" data-command="back" onClick={() => resolveBattlePartySelect(null)}>
-            {t('取消')}
+          <button className="ink-btn" data-command="back" onClick={() => void handleCancel()}>
+            {config?.cancelLabel ? tMod(config.cancelLabel) : t('取消')}
             <KeyHint keyName="Esc" action="back" />
           </button>
         )}

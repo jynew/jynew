@@ -109,6 +109,97 @@ function limitRoleAttrsImpl(
 }
 export const limitRoleAttrs = overridable('rpg.limitRoleAttrs', limitRoleAttrsImpl);
 
+/** Where a skill is being learned (`rpg.onLearnMagic` ctx `source`). */
+export type LearnMagicSource = 'manual' | 'story' | 'setOneMagic';
+
+export interface LearnMagicOptions {
+  source: LearnMagicSource;
+  hooks?: CoreHookInvoker | null;
+  /** `setOneMagic`: put the skill at this slot with exactly `setLevel` instead of learning +1. */
+  slotIndex?: number;
+  setLevel?: number;
+  /** Cultivation manual being studied (`source: 'manual'`). */
+  itemId?: string;
+}
+
+/**
+ * `0` ok · `-1` bad skill id · `-2` already at max level · `-3` no free skill slot · `-4` unknown
+ * skill (same codes as the classic `RoleInstance.LearnMagic`).
+ */
+export type LearnMagicCode = 0 | -1 | -2 | -3 | -4;
+
+export interface LearnMagicResult {
+  ok: boolean;
+  code: LearnMagicCode;
+  role: RoleInstance;
+  reason?: string;
+  log?: string;
+}
+
+/**
+ * Teaches `skillId` to a role (new skill at level 1, or +1 level up to `rules.maxSkillLevel`),
+ * through the `rpg.onLearnMagic` hook. Never mutates `role`.
+ */
+export function learnMagicOnRole(
+  role: RoleInstance,
+  skillId: string,
+  opts: LearnMagicOptions,
+  skillExists: (id: string) => boolean = () => true
+): LearnMagicResult {
+  const rules = getModRules();
+  const sid = String(skillId ?? '');
+  const existing = role.skills.find((s) => s.skillId === sid);
+  const defaultLearn = (r: RoleInstance): LearnMagicResult => {
+    const next: RoleInstance = { ...r, skills: r.skills.map((s) => ({ ...s })) };
+    if (!sid || sid === '-1' || sid === '0') return { ok: false, code: -1, role: r };
+    if (!skillExists(sid)) return { ok: false, code: -4, role: r };
+    if (opts.setLevel !== undefined) {
+      const level = Math.max(1, Math.min(rules.maxSkillLevel, Math.trunc(Number(opts.setLevel) || 1)));
+      next.skills[Math.max(0, Math.trunc(Number(opts.slotIndex) || 0))] = { skillId: sid, level, exp: 0 };
+      next.skills = next.skills.filter(Boolean);
+      return { ok: true, code: 0, role: next };
+    }
+    const cur = next.skills.find((s) => s.skillId === sid);
+    if (cur) {
+      if (cur.level >= rules.maxSkillLevel) {
+        return { ok: false, code: -2, role: r, reason: t('该武学已达最高等级') };
+      }
+      cur.level += 1;
+      return { ok: true, code: 0, role: next };
+    }
+    if (next.skills.length >= rules.maxSkillCount) {
+      return { ok: false, code: -3, role: r, reason: t('已学武学已达上限（{max}种）', { max: rules.maxSkillCount }) };
+    }
+    next.skills.push({ skillId: sid, level: 1, exp: 0 });
+    return { ok: true, code: 0, role: next };
+  };
+  if (!opts.hooks?.hasHook('rpg.onLearnMagic')) return defaultLearn(role);
+  const out = opts.hooks.invokeHookSync(
+    'rpg.onLearnMagic',
+    {
+      role,
+      skillId: sid,
+      source: opts.source,
+      currentLevel: existing?.level ?? 0,
+      maxLevel: rules.maxSkillLevel,
+      maxSkills: rules.maxSkillCount,
+      ...(opts.setLevel !== undefined ? { setLevel: opts.setLevel, slotIndex: opts.slotIndex ?? 0 } : {}),
+      ...(opts.itemId ? { itemId: opts.itemId } : {}),
+    },
+    (ctx) => defaultLearn(normalizeRoleFromHook(ctx.role, role))
+  ) as Partial<LearnMagicResult> | null | undefined;
+  if (!out || typeof out !== 'object') return defaultLearn(role);
+  const ok = out.ok !== false;
+  const code = (Number.isInteger(out.code) ? out.code : ok ? 0 : -1) as LearnMagicCode;
+  return {
+    ok,
+    code,
+    role: ok ? normalizeRoleFromHook(out.role, role) : role,
+    ...(typeof out.reason === 'string' && out.reason ? { reason: out.reason } : {}),
+    ...(typeof out.log === 'string' && out.log ? { log: out.log } : {}),
+  };
+}
+
 
 export function createRoleInstance(def: CharacterDef): RoleInstance {
   return {
@@ -204,7 +295,9 @@ export function rollProtagonistStats(
   customName?: string,
   rng: () => number = Math.random,
   useJyx2Bounds = false,
-  hooks?: CoreHookInvoker | null
+  hooks?: CoreHookInvoker | null,
+  /** New-game params handed to `rpg.onRollProtagonist` (`sdk.game.startNewGame`). */
+  params: Record<string, unknown> = {}
 ): RoleInstance {
   const defaultRoll = (): RoleInstance => {
     if (useJyx2Bounds) {
@@ -237,7 +330,7 @@ export function rollProtagonistStats(
   if (hooks?.hasHook('rpg.onRollProtagonist')) {
     const out = hooks.invokeHookSync(
       'rpg.onRollProtagonist',
-      { role: rolled, charDef: def, customName, useJyx2Bounds },
+      { role: rolled, charDef: def, customName, useJyx2Bounds, params },
       (ctx) => normalizeRoleFromHook(ctx.role, rolled)
     );
     return normalizeRoleFromHook(out, rolled);
@@ -433,27 +526,33 @@ function applyExpAndLevelUpImpl(
 
         if (manual.teachesSkillId) {
           const skillDef = skillsById.get(manual.teachesSkillId);
+          const learned = learnMagicOnRole(next, manual.teachesSkillId, {
+            source: 'manual',
+            hooks,
+            itemId: manual.id,
+          });
+          if (!learned.ok) {
+            if (learned.reason) logs.push(learned.reason);
+            next.xiulianItemId = undefined;
+            break;
+          }
+          next = learned.role;
+          const targetSk = next.skills.find((s) => s.skillId === manual.teachesSkillId);
           if (existingSkill) {
-            const targetSk = next.skills.find((s) => s.skillId === manual.teachesSkillId);
-            if (targetSk && targetSk.level < getModRules().maxSkillLevel) {
-              targetSk.level += 1;
+            if (targetSk) {
               logs.push(
-                t('{name} 研习《{name2}》有成，【{teachesSkillId}】升至 {level} 重！', { name: tMod(next.name), name2: tMod(manual.name), teachesSkillId: skillDef?.name ? tMod(skillDef.name) : manual.teachesSkillId, level: targetSk.level })
+                learned.log ??
+                  t('{name} 研习《{name2}》有成，【{teachesSkillId}】升至 {level} 重！', { name: tMod(next.name), name2: tMod(manual.name), teachesSkillId: skillDef?.name ? tMod(skillDef.name) : manual.teachesSkillId, level: targetSk.level })
               );
-              if (targetSk.level >= getModRules().maxSkillLevel) {
-                next.xiulianItemId = undefined;
-                break;
-              }
+            }
+            if (!targetSk || targetSk.level >= getModRules().maxSkillLevel) {
+              next.xiulianItemId = undefined;
+              break;
             }
           } else {
-            next.skills.push({
-              skillId: manual.teachesSkillId,
-              level: 1,
-              exp: 0,
-            });
             const sName = skillDef?.name ?? manual.teachesSkillId;
             learnedSkillNames.push(sName);
-            logs.push(t('{name} 习得新武学【{sName}】！', { name: tMod(next.name), sName: tMod(sName) }));
+            logs.push(learned.log ?? t('{name} 习得新武学【{sName}】！', { name: tMod(next.name), sName: tMod(sName) }));
           }
         } else {
           logs.push(t('{name} 修炼《{name2}》圆满，功力大增！', { name: tMod(next.name), name2: tMod(manual.name) }));
@@ -579,8 +678,9 @@ function canUseItemImpl(
           reason: t('内力属性不合（需{val}性内力）', { val: item.needMpType === 'yin' ? t('阴') : t('阳') }),
         };
       }
-      if (item.teachesSkillId && role.skills.length >= 10) {
-        return { ok: false, reason: t('已学武学已达上限（10种）') };
+      const maxSkillCount = getModRules().maxSkillCount;
+      if (item.teachesSkillId && role.skills.length >= maxSkillCount) {
+        return { ok: false, reason: t('已学武学已达上限（{max}种）', { max: maxSkillCount }) };
       }
     }
 

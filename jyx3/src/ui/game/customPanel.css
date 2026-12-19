@@ -2152,3 +2152,113 @@
     animation: none;
   }
 }
+
+/* ---------- MOD panel background image / grid / layer (realtime panels) ---------- */
+.cp-bg-image {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+.cp-grid {
+  display: grid;
+  justify-content: center;
+  margin: 6px auto;
+}
+
+.cp-grid-cell {
+  position: relative;
+  aspect-ratio: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid #8a6a3f55;
+  border-radius: 3px;
+  background: #fffaf033;
+  font-weight: 700;
+  line-height: 1.1;
+  cursor: pointer;
+  transition: box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.ink-cp--ritual .cp-grid-cell {
+  border-color: #d6b26d44;
+  background: #1b150f66;
+  color: #f3e3bf;
+}
+
+.cp-grid-cell:disabled {
+  cursor: default;
+  opacity: 0.85;
+}
+
+.cp-grid-cell:not(:disabled):hover,
+.cp-grid-cell:focus-visible {
+  box-shadow: 0 0 0 2px var(--gold, #c49a4a);
+}
+
+.cp-grid-cell--active {
+  box-shadow: inset 0 0 0 2px var(--cinnabar, #a32e24);
+}
+
+.cp-grid-img,
+.cp-layer-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.cp-grid-text,
+.cp-layer-text {
+  position: relative;
+  z-index: 1;
+  text-align: center;
+}
+
+.cp-layer {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 4px;
+}
+
+.cp-layer-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.cp-layer-item {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.cp-layer-item--action {
+  cursor: pointer;
+}
+
+.cp-layer-item--action:focus-visible {
+  outline: 2px solid var(--gold, #c49a4a);
+}
+
+.cp-btn--hold {
+  touch-action: none;
+  user-select: none;
+}

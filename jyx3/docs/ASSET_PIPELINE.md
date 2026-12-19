@@ -68,6 +68,14 @@ pnpm run build:web -- --mods=sample,roguelike # Custom subset (supports --intera
 
 <a id="jyx2-motion"></a>
 
+### 5.3 V1.x Workshop MOD Assets (AssetBundles)
+
+Workshop MODs ship Unity AssetBundles that depend on the V1 `base_assets` bundle (built from `jyx2/`). Because Steam builds prune the built-in `jyx2` scenes, a migrated MOD must carry its **own** scene GLBs (`assets/scenes/`), models (`assets/models/`), weapons (`assets/weapons/` + `weapon-catalog.json`) and media. Key facts (details in `.agents/skills/jyx2-hotfix-migration/PITFALLS.md` §1):
+- Rebuild missing `base_assets` references by copying the referenced `jyx2/` assets **with their `.meta`** into a scratch Unity project and building a bundle; PathID = `int64_le(MD4(guid_ascii + int32_le(2) + int64_le(fileID))[:8])`.
+- Split statically batched "Combined Mesh" objects back via `m_StaticBatchInfo`; glTF = `(-x, y, z)`.
+- UnityPy computes the 4th skin weight of compressed meshes wrongly — recompute `1 - (w0 + w1 + w2)`.
+- Only ship heads / icons / music that differ from the built-in banks; videos as H.264/AAC MP4 under `assets/video/`.
+
 ## 6. JYX2 角色动作包
 
 `public/assets/jyx2-3d/motion.bin` 随 Git 分发。拉取代码即可获得动作包，场景和人物 GLB 仍须单独准备。常规 Web 和 Tauri 构建直接使用这份文件，无需安装 Unity 或 Python。若旧资源包覆盖了本文件，请在确认无本地修改后运行 `git restore --source=HEAD -- public/assets/jyx2-3d/motion.bin`。分路径部署时以应用的 base 为前缀请求该文件。它是内部采用 gzip 的二进制数据，服务器应原样发送，不要给未额外压缩的文件设置 HTTP `Content-Encoding: gzip`。

@@ -9,6 +9,8 @@ import {
   type CustomPanelCardItem,
   type CustomPanelDraftCard,
   type CustomPanelDraftSfx,
+  type CustomPanelGridCell,
+  type CustomPanelLayerItem,
   type CustomPanelListItem,
   type CustomPanelRarity,
   type CustomPanelSpec,
@@ -17,6 +19,13 @@ import {
   type CustomPanelWidget,
 } from '../../core/extensions/coreHookTypes';
 import { useGameStore } from '../../store/gameStore';
+import {
+  gridCellPosition,
+  matchPanelKeyBindings,
+  normalizeKeyName,
+  resolvePanelTickMs,
+} from '../../core/extensions/modUiInput';
+import { addKeyInterceptor } from './controls/keyIntercept';
 import { ItemArt, Portrait } from './Ink';
 import './customPanel.css';
 import { t as tr, tMod } from '../../core/i18n';
@@ -172,6 +181,55 @@ const CardArtVisual: React.FC<{
   const char = (tMod(glyph) || displayName || tr('运')).trim().slice(0, 1);
   return <span className={draft ? 'cp-draft-glyph' : undefined}>{char}</span>;
 };
+
+/** MOD image (`assets/...`) or URL, resolved through the active MOD's asset resolver. */
+const PanelImage: React.FC<{ src?: string; alt?: string; className?: string; style?: React.CSSProperties }> = ({
+  src,
+  alt = '',
+  className,
+  style,
+}) => {
+  const url = useResolvedAssetUrl(src);
+  if (!url) return null;
+  return <img src={url} alt={alt} className={className} style={style} draggable={false} />;
+};
+
+const PanelBackdropImage: React.FC<{ src?: string; fit?: string; opacity?: number }> = ({ src, fit, opacity }) => {
+  const url = useResolvedAssetUrl(src);
+  if (!url) return null;
+  return (
+    <div
+      className="cp-bg-image"
+      aria-hidden="true"
+      style={{
+        backgroundImage: `url("${url}")`,
+        backgroundSize: fit === 'fill' ? '100% 100%' : fit === 'contain' ? 'contain' : 'cover',
+        opacity: typeof opacity === 'number' ? Math.min(1, Math.max(0, opacity)) : 1,
+      }}
+    />
+  );
+};
+
+/** Calls a MOD API outside the story wrapper (ticks, keys, hold buttons) and redraws the panel. */
+async function callPanelApi(panelId: string, apiName: string, args: unknown[]): Promise<boolean> {
+  const store = useGameStore.getState();
+  const rt = store.modExtensionRuntime;
+  if (!rt || rt.isDisposed() || !rt.hasCustomApi(apiName)) return false;
+  try {
+    await rt.callCustomApi(apiName, args);
+    return true;
+  } catch (err) {
+    store.pushToast(
+      tr('自定义 API【{apiName}】异常: {message}', { apiName, message: (err as Error).message }),
+      'warn'
+    );
+    return false;
+  } finally {
+    if (useGameStore.getState().activeCustomPanel?.panelId === panelId) {
+      useGameStore.getState().refreshCustomPanel();
+    }
+  }
+}
 
 interface CardDraftStageProps {
   widget: Extract<CustomPanelWidget, { kind: 'cardDraft' }>;
@@ -524,6 +582,10 @@ export const CustomModPanelModal: React.FC = () => {
   } = useGameStore();
 
   const openedPanelKeyRef = useRef<string | null>(null);
+  const openedAtRef = useRef(0);
+  const specRef = useRef<CustomPanelSpec | undefined>(undefined);
+  const dismissRef = useRef<(force?: boolean) => void>(() => {});
+  const heldRef = useRef<Map<string, string>>(new Map());
 
   const spec =
     activeCustomPanel && modExtensionRuntime?.hasHook('ui.renderCustomPanel')
@@ -548,11 +610,73 @@ export const CustomModPanelModal: React.FC = () => {
     const key = activeCustomPanel.panelId;
     if (openedPanelKeyRef.current !== key) {
       openedPanelKeyRef.current = key;
+      openedAtRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
       if (spec?.openSfx) {
         audioEngine.playCue(spec.openSfx);
       }
     }
   }, [activeCustomPanel, spec?.openSfx]);
+
+  specRef.current = spec && typeof spec === 'object' ? spec : undefined;
+  const livePanelId = activeCustomPanel && spec && typeof spec === 'object' ? activeCustomPanel.panelId : null;
+  const tickMs = resolvePanelTickMs(spec?.tickMs, spec?.onTickApi);
+  const tickApi = spec?.onTickApi;
+  const bg = spec && typeof spec === 'object' ? spec.background : undefined;
+
+  // Realtime panels: call `onTickApi` with [panelId, elapsedMs]; a slow tick skips beats.
+  useEffect(() => {
+    if (!livePanelId || tickMs === null || !tickApi) return;
+    let busy = false;
+    const timer = setInterval(() => {
+      if (busy || (typeof document !== 'undefined' && document.hidden)) return;
+      busy = true;
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      void callPanelApi(livePanelId, tickApi, [livePanelId, Math.round(now - openedAtRef.current)]).finally(() => {
+        busy = false;
+      });
+    }, tickMs);
+    return () => clearInterval(timer);
+  }, [livePanelId, tickMs, tickApi]);
+
+  // Panel key bindings and Esc policy, ahead of the engine's navigation keys.
+  useEffect(() => {
+    if (!livePanelId) return;
+    return addKeyInterceptor((event, ctx) => {
+      if (ctx.scope !== 'custom-panel') return false;
+      const cur = specRef.current;
+      if (!cur) return false;
+      const bound = matchPanelKeyBindings(cur.keyBindings, ctx.key, ctx.phase, event.repeat);
+      if (bound.length > 0) {
+        for (const b of bound) {
+          const args = b.actionArgs ? toLuaArray<unknown>(b.actionArgs) : [livePanelId, ctx.key, ctx.phase];
+          void callPanelApi(livePanelId, b.actionApi, args);
+        }
+        return true;
+      }
+      // Swallow auto-repeat / key-up of bound keys so they never leak into navigation.
+      if (toLuaArray<{ key?: string }>(cur.keyBindings).some((b) => normalizeKeyName(b?.key) === ctx.key)) {
+        return true;
+      }
+      if (ctx.key === 'escape' && ctx.phase === 'down') {
+        if (cur.closeOnEsc === false) return true;
+        if (cur.closeOnEsc === true && cur.closable === false) {
+          dismissRef.current(true);
+          return true;
+        }
+      }
+      return false;
+    });
+  }, [livePanelId]);
+
+  // Release held buttons when the panel goes away.
+  useEffect(() => {
+    if (!livePanelId) return;
+    const held = heldRef.current;
+    return () => {
+      for (const [id, api] of held) void callPanelApi(livePanelId, api, [id, 'up']);
+      held.clear();
+    };
+  }, [livePanelId]);
 
   if (!activeCustomPanel) return null;
 
@@ -596,8 +720,8 @@ export const CustomModPanelModal: React.FC = () => {
   const closable = spec.closable !== false;
   const sizeKey = spec.size ?? 'lg';
 
-  const handleDismiss = () => {
-    if (!closable) return;
+  const handleDismiss = (force = false) => {
+    if (!closable && !force) return;
     const panelId = activeCustomPanel.panelId;
     const onCloseApi = spec.onCloseApi;
     const onCloseArgs = spec.onCloseArgs ? toLuaArray<unknown>(spec.onCloseArgs) : [panelId];
@@ -605,6 +729,21 @@ export const CustomModPanelModal: React.FC = () => {
     if (onCloseApi) {
       void invokeCustomLuaApi(onCloseApi, onCloseArgs);
     }
+  };
+  dismissRef.current = handleDismiss;
+
+  const panelId = activeCustomPanel.panelId;
+  const holdStart = (act: CustomPanelAction) => {
+    if (!act.holdApi || act.disabled || heldRef.current.has(act.id)) return;
+    heldRef.current.set(act.id, act.holdApi);
+    if (act.sfx) audioEngine.playCue(act.sfx);
+    void callPanelApi(panelId, act.holdApi, [act.id, 'down']);
+  };
+  const holdEnd = (act: CustomPanelAction) => {
+    const api = heldRef.current.get(act.id);
+    if (!api) return;
+    heldRef.current.delete(act.id);
+    void callPanelApi(panelId, api, [act.id, 'up']);
   };
 
   const triggerAction = async (act: CustomPanelAction) => {
@@ -623,6 +762,34 @@ export const CustomModPanelModal: React.FC = () => {
 
   const renderActionBtn = (act: CustomPanelAction, compact = false) => {
     const tone = act.tone ?? 'gold';
+    if (act.holdApi) {
+      return (
+        <button
+          key={act.id}
+          type="button"
+          disabled={act.disabled}
+          data-testid={`custom-panel-action-${act.id}`}
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture?.(e.pointerId);
+            holdStart(act);
+          }}
+          onPointerUp={() => holdEnd(act)}
+          onPointerCancel={() => holdEnd(act)}
+          onLostPointerCapture={() => holdEnd(act)}
+          onContextMenu={(e) => e.preventDefault()}
+          onClick={(e) => {
+            // Keyboard / gamepad activation: one press = down + up.
+            if (e.detail === 0) {
+              holdStart(act);
+              holdEnd(act);
+            }
+          }}
+          className={`cp-btn cp-btn--${tone} cp-btn--hold ${compact ? 'cp-btn--compact' : ''}`}
+        >
+          {tMod(act.label)}
+        </button>
+      );
+    }
     return (
       <button
         key={act.id}
@@ -703,7 +870,17 @@ export const CustomModPanelModal: React.FC = () => {
             <span className="cp-progress-hint">{tMod(w.hint) || `${val} / ${max} (${pct}%)`}</span>
           </div>
           <div className="cp-progress-track">
-            <div className="cp-progress-fill" style={{ width: `${pct}%`, background: fillBg }} />
+            <div
+              className="cp-progress-fill"
+              style={{
+                width: `${pct}%`,
+                background: fillBg,
+                transition:
+                  typeof w.animateMs === 'number' && w.animateMs >= 0
+                    ? `width ${Math.round(w.animateMs)}ms linear`
+                    : undefined,
+              }}
+            />
           </div>
         </div>
       );
@@ -873,6 +1050,115 @@ export const CustomModPanelModal: React.FC = () => {
       );
     }
 
+    if (w.kind === 'grid') {
+      const rows = Math.max(1, Math.min(32, Math.trunc(Number(w.rows)) || 1));
+      const cols = Math.max(1, Math.min(32, Math.trunc(Number(w.cols)) || 1));
+      const cells = toLuaArray<CustomPanelGridCell>(w.cells);
+      const gap = Math.max(0, Number(w.gap ?? 4) || 0);
+      const size = Number(w.cellSize) > 0 ? Number(w.cellSize) : undefined;
+      return (
+        <div
+          key={`w_grid_${idx}`}
+          className="cp-grid"
+          data-testid={`custom-panel-grid-${idx}`}
+          style={{
+            gap,
+            gridTemplateColumns: `repeat(${cols}, ${size ? `${size}px` : 'minmax(0, 72px)'})`,
+            gridAutoRows: size ? `${size}px` : undefined,
+          }}
+        >
+          {Array.from({ length: rows * cols }, (_, i) => {
+            const cell = cells[i] ?? {};
+            const { row, col } = gridCellPosition(i, cols);
+            const clickable = Boolean(w.cellApi) && !cell.disabled;
+            return (
+              <button
+                key={i}
+                type="button"
+                className={`cp-grid-cell ${cell.active ? 'cp-grid-cell--active' : ''}`}
+                data-testid={`custom-panel-cell-${row}-${col}`}
+                disabled={!clickable}
+                title={cell.tooltip ? tMod(cell.tooltip) : undefined}
+                style={{ color: adaptColorForTheme(cell.color, theme), background: cell.background }}
+                onClick={() => {
+                  if (!w.cellApi) return;
+                  void triggerAction({
+                    id: `cell_${row}_${col}`,
+                    label: '',
+                    actionApi: w.cellApi,
+                    actionArgs: [panelId, row, col],
+                  });
+                }}
+              >
+                {cell.image && <PanelImage src={cell.image} className="cp-grid-img" />}
+                {cell.text && <span className="cp-grid-text">{renderPanelRichText(cell.text, theme)}</span>}
+              </button>
+            );
+          })}
+        </div>
+      );
+    }
+
+    if (w.kind === 'layer') {
+      const items = toLuaArray<CustomPanelLayerItem>(w.items);
+      const ratio = Number(w.aspectRatio) > 0 ? Number(w.aspectRatio) : undefined;
+      return (
+        <div
+          key={`w_layer_${idx}`}
+          className="cp-layer"
+          data-testid={`custom-panel-layer-${idx}`}
+          style={ratio ? { aspectRatio: String(ratio) } : { height: Number(w.height) > 0 ? Number(w.height) : 320 }}
+        >
+          {w.background && <PanelImage src={w.background} className="cp-layer-bg" />}
+          {items.map((item, i) => {
+            const clickable = Boolean(item.actionApi) && !item.disabled;
+            const style: React.CSSProperties = {
+              left: `${Number(item.x) || 0}%`,
+              top: `${Number(item.y) || 0}%`,
+              width: `${Number(item.w) || 0}%`,
+              height: `${Number(item.h) || 0}%`,
+              color: adaptColorForTheme(item.color, theme),
+              background: item.background,
+              fontSize: Number(item.fontSize) > 0 ? Number(item.fontSize) : undefined,
+              transform: item.rotate ? `rotate(${Number(item.rotate) || 0}deg)` : undefined,
+              opacity: typeof item.opacity === 'number' ? item.opacity : undefined,
+              zIndex: typeof item.z === 'number' ? item.z : undefined,
+            };
+            const content = (
+              <>
+                {item.image && <PanelImage src={item.image} className="cp-layer-img" />}
+                {item.text && <span className="cp-layer-text">{renderPanelRichText(item.text, theme)}</span>}
+              </>
+            );
+            const itemId = item.id ?? String(i);
+            return clickable ? (
+              <button
+                key={itemId}
+                type="button"
+                className="cp-layer-item cp-layer-item--action"
+                data-testid={`custom-panel-layer-item-${itemId}`}
+                style={style}
+                onClick={() =>
+                  void triggerAction({
+                    id: `layer_${itemId}`,
+                    label: '',
+                    actionApi: item.actionApi!,
+                    actionArgs: item.actionArgs ? toLuaArray<unknown>(item.actionArgs) : [panelId, itemId],
+                  })
+                }
+              >
+                {content}
+              </button>
+            ) : (
+              <div key={itemId} className="cp-layer-item" style={style}>
+                {content}
+              </div>
+            );
+          })}
+        </div>
+      );
+    }
+
     if (w.kind === 'divider') {
       return (
         <div key={`w_div_${idx}`} className="cp-divider">
@@ -894,7 +1180,7 @@ export const CustomModPanelModal: React.FC = () => {
       aria-label={tMod(spec.title)}
       role="dialog"
       aria-modal="true"
-      onClick={handleDismiss}
+      onClick={() => handleDismiss()}
       className={`ink-cp-backdrop ${theme === 'ritual' ? 'ink-cp-backdrop--ritual' : ''}`}
     >
       <div
@@ -902,6 +1188,7 @@ export const CustomModPanelModal: React.FC = () => {
         className={`ink-cp ink-cp--${theme} ink-cp--${sizeKey}`}
       >
         {theme === 'ritual' && <CelestialAltarBackdrop />}
+        {bg?.image && <PanelBackdropImage src={bg.image} fit={bg.fit} opacity={bg.opacity} />}
         <CornerFret pos="tl" />
         <CornerFret pos="tr" />
         <CornerFret pos="bl" />
@@ -939,7 +1226,7 @@ export const CustomModPanelModal: React.FC = () => {
                 type="button"
                 data-testid="custom-panel-close-btn"
                 data-command="back"
-                onClick={handleDismiss}
+                onClick={() => handleDismiss()}
                 className="cp-close-btn"
               >
                 <X size={16} /> {tr('关闭')}

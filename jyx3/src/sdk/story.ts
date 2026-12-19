@@ -1,4 +1,4 @@
-import type { RoleInstance, StoryBridgeHost } from './types';
+import type { ModVideoOptions, ModVideoOutcome, RoleInstance, StoryBridgeHost } from './types';
 import { t } from '../core/i18n';
 
 /** How a fight ended, as the story / dynamic battle APIs report it. */
@@ -38,6 +38,7 @@ export interface DynamicBattleConfig {
   /** Battle name shown in the HUD. */
   name?: string;
 }
+
 
 export interface RoleConfigSummary {
   id: number;
@@ -103,6 +104,11 @@ export interface StoryContext {
   showEthics: () => Promise<void>;
   showRepute: () => Promise<void>;
   weiShop: () => Promise<void>;
+  /**
+   * Opens a shop by id and waits until the player closes it. The id may name no `mod.shops`
+   * entry: then the `ui.getShopConfig` hook (ctx `shopId`) supplies the whole stock.
+   */
+  openShop: (shopId: string | number) => Promise<void>;
 
   // Combat & Scene Transitions
   tryBattle: (battleId: number) => Promise<boolean>;
@@ -120,6 +126,20 @@ export interface StoryContext {
   askSoftStar: () => Promise<void>;
   fightForTop: () => Promise<void>;
   autoSave: () => void;
+
+  // Media & MOD panels
+  /**
+   * Plays a fullscreen video (MOD-local `assets/video/xxx.mp4|webm` or URL); resolves with
+   * `'ended'`, `'skipped'` (Esc / Space / Enter / click) or `'error'`. Music pauses meanwhile.
+   */
+  playVideo: (path: string, opts?: ModVideoOptions) => Promise<ModVideoOutcome>;
+  /**
+   * Opens a custom panel (`ui.renderCustomPanel`) and waits until it closes. Resolves with the
+   * value given to `sdk.ui.closePanel(panelId, result)` (`undefined` if the player dismissed it).
+   */
+  openPanel: (panelId: string, params?: Record<string, unknown>) => Promise<unknown>;
+  /** Closes the open panel (or only `panelId`) with a result for `openPanel`. */
+  closePanel: (panelId?: string, result?: unknown) => void;
 
   // Audio & Cutscenes
   playMusic: (musicId: number) => void;
@@ -405,6 +425,9 @@ export function createStoryContext(
     showEthics: () => host.showEthics(),
     showRepute: () => host.showRepute(),
     weiShop: () => host.weiShop(),
+    openShop: async (shopId) => {
+      await host.openShop?.(String(shopId));
+    },
 
     tryBattle: async (battleId) => {
       const resolved = runBridge('bridge.tryBattle', { battleId }, (c) => c);
@@ -450,6 +473,16 @@ export function createStoryContext(
       }
     },
     autoSave: () => host.autoSave?.(),
+    playVideo: async (path, opts) => {
+      if (!host.playVideo) return 'error';
+      try {
+        return await host.playVideo(String(path ?? ''), opts);
+      } catch {
+        return 'error';
+      }
+    },
+    openPanel: async (panelId, params) => (host.openPanel ? host.openPanel(String(panelId), params) : undefined),
+    closePanel: (panelId, result) => host.closePanel?.(panelId === undefined ? undefined : String(panelId), result),
 
     playMusic: (id) => host.playMusic(Number(id) || 0),
     changeMMapMusic: (id) => (host.changeMMapMusic ?? host.playMusic)(Number(id) || 0),

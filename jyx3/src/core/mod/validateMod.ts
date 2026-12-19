@@ -350,6 +350,18 @@ export function validateMod(rawMod: unknown): ModValidationResult {
     }
   }
 
+  // MOD weapon catalog: per-character mounts must name existing characters.
+  const characterIdSet = new Set(mod.characters.map((c) => c.id));
+  for (const cid of Object.keys(mod.weaponCatalog?.byCharacterId ?? {})) {
+    if (!characterIdSet.has(cid)) {
+      warnings.push({
+        level: 'warning',
+        path: `weaponCatalog.byCharacterId.${cid}`,
+        message: t('武器挂点引用了不存在的角色 "{id}"', { id: cid }),
+      });
+    }
+  }
+
   // Custom abstract data tables validation (unique IDs, field types, cross-table foreign keys)
   const customTables = mod.customTables ?? [];
   const customTableIds = new Set<string>();

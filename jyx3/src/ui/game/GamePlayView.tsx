@@ -29,6 +29,9 @@ import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { BattleHUD } from './BattleHUD';
 import { CustomModPanelModal } from './CustomModPanelModal';
+import { VideoOverlay } from './VideoOverlay';
+import { useModHotkeys } from './useModHotkeys';
+import { isBattleVfxEnabledForMod } from '../../engine/battle/battleVfxSwitch';
 import { GameLoadingScreen } from './GameLoadingScreen';
 import {
   BagModal,
@@ -126,6 +129,7 @@ const WuxiaSealMenuIcon: React.FC = () => { useLocale(); return (
 
 export const GamePlayView: React.FC = () => {
   useLocale();
+  useModHotkeys();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<SceneRenderer | null>(null);
   const tactics = useTactics(rendererRef);
@@ -195,6 +199,14 @@ export const GamePlayView: React.FC = () => {
   const [modal, setModal] = useState<
     'none' | 'team' | 'bag' | 'system' | 'console' | 'map' | EventItemTarget
   >('none');
+  // `sdk.ui.openBag(...)`: (re)open the plain bag; BagModal reads the request's tab / sub-tab.
+  const bagRequestSeq = useGameStore((s) => s.bagRequest?.seq ?? 0);
+  useEffect(() => {
+    if (!bagRequestSeq) return;
+    setModal('none');
+    const raf = requestAnimationFrame(() => setModal('bag'));
+    return () => cancelAnimationFrame(raf);
+  }, [bagRequestSeq]);
   const [mapQuery, setMapQuery] = useState('');
   const [sceneLoading, setSceneLoading] = useState(false);
   const [battleLoading, setBattleLoading] = useState(false);
@@ -815,6 +827,7 @@ export const GamePlayView: React.FC = () => {
         durationMs: pendingVfx.durationMs,
         isGhostShadowOn: pendingVfx.isGhostShadowOn,
         ghostShadowColor: pendingVfx.ghostShadowColor,
+        effects: isBattleVfxEnabledForMod(useGameStore.getState().activeMod.meta.id),
       });
 
       if (pendingVfx.skillName && pendingVfx.fromCell) {
@@ -1195,6 +1208,7 @@ export const GamePlayView: React.FC = () => {
       <DialogueModal />
       <ShopModal />
       <CustomModPanelModal />
+      <VideoOverlay />
       <EndingModal />
       <GameOverModal />
       <BattleSelectRoleModal />

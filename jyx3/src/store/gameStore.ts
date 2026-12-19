@@ -5,11 +5,19 @@ import type { BattleEnemySlot, ModRules } from '../core/schema/modSchema';
 import type { DynamicBattleEnemySpec } from '../sdk/story';
 import { resolveDynamicBattleArena } from '../core/mod/dynamicBattleArena';
 import { setModelProfileSource } from '../assets/modelProfiles';
+import { setModWeaponCatalogSource } from '../engine/character/WeaponMountManager';
 import { fetchSceneMeta } from '../engine/core/AssetCache';
 import { withBasePath } from '../platform/basePath';
 import {
   advanceTurn,
   applyBattleVictoryRewards,
+  battleSpeedFactor,
+  clampBattleSpeed,
+  isUnitAIControlled,
+  nextBattleSpeed,
+  setBattleUnitTeam,
+  spawnBattleUnitInState,
+  DEFAULT_BATTLE_SPEED_STEPS,
   applyStartOfTurnPoisonHurt,
   computeBestAIAction,
   createBattleState,
@@ -30,7 +38,14 @@ import {
   type GridCoord,
 } from '../core/battle/battleEngine';
 import { runEventGraph, type EventRuntimeBridge } from '../core/events/eventRunner';
-import type { ModExtensionHostAdapter } from '../core/extensions/coreHookTypes';
+import { toLuaArray, type BattleExtraUnitSpec, type BattlePartySelectConfig } from '../core/extensions/coreHookTypes';
+import type {
+  ModExtensionHostAdapter,
+  ModOpenBagOptions,
+  ModTeleportOptions,
+} from '../core/extensions/coreHookTypes';
+import type { TeleportSource } from '../sdk/hooks';
+import { copyTextToClipboard } from '../platform/clipboard';
 import {
   computeScriptsContentHash,
   parseEventTriggerRef,
@@ -45,6 +60,7 @@ import {
   createRoleInstance,
   depoisonAllyOutOfBattle,
   healAllyOutOfBattle,
+  learnMagicOnRole,
   removeInventoryItem,
   restParty,
   useItemOnRole,
@@ -295,6 +311,13 @@ import {
   writeAllowOnlineEngineMods,
 } from '../platform/engineModTrust';
 import { createEngineHostBindings } from '../platform/engineHostBindings';
+import { createPanelResultBroker } from '../core/runtime/panelResultBroker';
+import { playModVideo, stopAllModVideos } from './mediaStore';
+import { requestNewGameFromTitle } from './titleFlowStore';
+import { isBattleVfxEnabledForMod, setBattleVfxEnabledForMod } from '../engine/battle/battleVfxSwitch';
+
+/** Waiters of `await sdk.ui.openPanel(...)` / `ctx.openPanel(...)`, settled when the panel leaves. */
+const customPanelResults = createPanelResultBroker();
 
 function loadSavedQuality(): GraphicsQuality {
   try {
@@ -316,11 +339,10 @@ function loadSavedViewportMode(): ViewportMode {
   return 'topdown';
 }
 
-function loadSavedBattleSpeed(): 1 | 2 {
+function loadSavedBattleSpeed(): number {
   try {
     const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('jyx3_battle_speed') : null;
-    if (raw === '2') return 2;
-    if (raw === '1') return 1;
+    if (raw) return clampBattleSpeed(raw);
   } catch {
     // Ignore storage restriction
   }
@@ -353,6 +375,8 @@ export interface PendingBattleSelectState {
   battleDef: BattleDef;
   requiredIds: string[];
   maxSize: number;
+  /** MOD rules from `battle.getPartySelectConfig` (title, preselect, locked members…). */
+  config?: BattlePartySelectConfig;
   resolve: (selectedIds: string[] | null) => void;
 }
 
@@ -371,7 +395,10 @@ interface GameStoreState {
   battleBanner: string | null;
   battleUi: BattleUiMode;
   autoBattle: boolean;
-  battleSpeed: 1 | 2;
+  /** Battle speed scale (0.5–4). */
+  battleSpeed: number;
+  /** Speeds the HUD speed button cycles through (`null` = engine default). */
+  battleSpeedSteps: number[] | null;
   graphicsQuality: GraphicsQuality;
   viewportMode: ViewportMode;
   battleResultSummary: BattleResultSummary | null;
@@ -384,6 +411,8 @@ interface GameStoreState {
   dialogue: DialoguePrompt | null;
   activeShopId: string | null;
   shopResolve: (() => void) | null;
+  /** Pending `sdk.ui.openBag` request; GamePlayView opens the bag and BagModal consumes it. */
+  bagRequest: (ModOpenBagOptions & { seq: number }) | null;
   ending: EndingState | null;
   gameOver: boolean;
   screenRedFlash: boolean;
@@ -422,8 +451,9 @@ interface GameStoreState {
   resolveScriptTrust: (trusted: boolean) => void;
   resolveEnginePermission: (choice: EnginePermissionChoice) => void;
   setAllowOnlineEngineMods: (allow: boolean) => void;
-  openCustomPanel: (panelId: string, params?: Record<string, unknown>) => void;
-  closeCustomPanel: (panelId?: string) => void;
+  /** Resolves with the panel's close result (`closeCustomPanel(id, result)`) once it closes. */
+  openCustomPanel: (panelId: string, params?: Record<string, unknown>) => Promise<unknown>;
+  closeCustomPanel: (panelId?: string, result?: unknown) => void;
   setCustomPanelTab: (tabId: string) => void;
   refreshCustomPanel: () => void;
   invokeCustomLuaApi: (apiName: string, args?: unknown[]) => Promise<unknown>;
@@ -475,7 +505,9 @@ interface GameStoreState {
   startNewGame: (
     protagonistRole?: RoleInstance,
     fromEditor?: boolean,
-    startSceneOverride?: string
+    startSceneOverride?: string,
+    /** `params` reach `game.onNewGame` (title buttons, `sdk.game.startNewGame`). */
+    opts?: { params?: Record<string, unknown> }
   ) => void;
   exitToTitle: () => void;
   returnToEditor: () => void;
@@ -496,7 +528,12 @@ interface GameStoreState {
       deferInputBlock?: boolean;
     }
   ) => Promise<void>;
-  teleportToScene: (sceneId: string, force?: boolean) => void;
+  /** `force` skips portal entry checks; `opts.source` defaults to `debug` when forced, else `portal`. */
+  teleportToScene: (
+    sceneId: string,
+    force?: boolean,
+    opts?: { source?: TeleportSource; spawn?: string; pos?: ModTeleportOptions['pos'] }
+  ) => void;
 
   useOrEquipInventoryItem: (
     itemId: string,
@@ -507,10 +544,22 @@ interface GameStoreState {
   healPartyMemberOutOfBattle: (healerIdx: number, targetIdx: number) => void;
   depoisonPartyMemberOutOfBattle: (healerIdx: number, targetIdx: number) => void;
   leavePartyMember: (roleIdx: number) => Promise<void>;
-  buyShopItem: (shopId: string, itemId: string, qty?: number) => void;
+  /** `rpg.canLeaveParty` verdict for the leave button (protagonist never leaves by default). */
+  getLeavePartyGate: (roleIdx: number) => { allow: boolean; hidden?: boolean; reason?: string; runApi?: string };
+  /** Bag use of an item with `usableFromBag` (no role picked; `rpg.onUseItemNoTarget`). */
+  useItemFromBag: (itemId: string) => void;
+  /** Opens a shop by id (may be virtual, see `ui.getShopConfig`); resolves on close. */
+  openShopById: (shopId: string) => Promise<void>;
+  openBag: (opts?: ModOpenBagOptions) => void;
+  /** `entry` overrides the price / stock of `mod.shops` (shops configured by `ui.getShopConfig`). */
+  buyShopItem: (shopId: string, itemId: string, qty?: number, entry?: { price: number; stock: number }) => void;
   closeShop: () => void;
 
   saveToSlot: (slotId: string, label?: string) => Promise<void>;
+  /** `game.canSave` verdict (`jyx2Meta.saveWorldMapOnly` by default); autosave when slotId is `autosave`. */
+  checkCanSave: (slotId: string) => { allow: boolean; reason?: string };
+  /** `game.canLoad` verdict while playing. */
+  checkCanLoad: (slotId: string) => { allow: boolean; reason?: string };
   loadFromSave: (save: GameSaveData) => void;
 
   // Battle actions
@@ -518,6 +567,7 @@ interface GameStoreState {
   notifyBattleVisualReady: (battleId: string) => void;
   toggleAutoBattle: () => void;
   toggleBattleSpeed: () => void;
+  setBattleSpeed: (scale: number) => void;
   performBattleMove: (to: GridCoord) => void;
   performBattleUndoMove: () => boolean;
   performBattleSkill: (skillId: string, targetPos: GridCoord) => void;
@@ -542,6 +592,13 @@ let aiTurnInFlightKey: string | null = null;
 /** Re-decisions within one AI turn after a custom action kept it open (`endTurn: false`). */
 let aiCustomRedecide = { key: '', count: 0 };
 let cutsceneWaitResolver: (() => void) | null = null;
+/**
+ * Custom API calls (`invokeCustomLuaApi`) currently holding the event lock they took themselves
+ * (not called from a running story). `sdk.ui.runEvent` may start a story event inside them.
+ */
+let customApiLockDepth = 0;
+/** A story event started by `sdk.ui.runEvent` inside such an API call is running. */
+let apiInlineEventRunning = false;
 let preBattleBgm: string | null = null;
 let nextCutsceneCmdId = 1;
 const cutsceneCmdResolvers = new Map<number, () => void>();
@@ -560,6 +617,7 @@ class StaleStorySessionError extends Error {
 /** Ends the current story session and releases scripts parked on timers so they can unwind. */
 function endStorySession(): void {
   storySessionEpoch++;
+  stopAllModVideos('skipped');
   const finishWait = cutsceneWaitResolver;
   cutsceneWaitResolver = null;
   finishWait?.();
@@ -807,8 +865,35 @@ function createModExtensionHostAdapter(
     autoSave: () => {
       void get().saveToSlot('autosave', '自动存档');
     },
-    teleport: (sceneId) => {
-      get().teleportToScene(sceneId, true);
+    teleport: (sceneId, opts) => {
+      get().teleportToScene(sceneId, true, {
+        source: opts?.source ?? 'mod',
+        spawn: opts?.spawn,
+        pos: opts?.pos,
+      });
+    },
+    getWorldBoat: () => {
+      const b = get().runtime?.worldBoat;
+      return b ? { ...b } : null;
+    },
+    setWorldBoat: (patch) => {
+      const rt = get().runtime;
+      if (!rt) return;
+      if (patch === null) {
+        const { worldBoat: _drop, ...rest } = rt;
+        set({ runtime: rest });
+        return;
+      }
+      const prev = rt.worldBoat ?? { x: 0, y: 0, z: 0, rotY: 0, onBoat: false, areaMask: 0 };
+      const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+      get().setWorldBoatState({
+        x: num(patch.x, prev.x),
+        y: num(patch.y, prev.y),
+        z: num(patch.z, prev.z),
+        rotY: num(patch.rotY, prev.rotY),
+        onBoat: typeof patch.onBoat === 'boolean' ? patch.onBoat : prev.onBoat,
+        areaMask: Math.trunc(num(patch.areaMask, prev.areaMask)),
+      });
     },
 
     // Live battle runtime helpers (fallback when called outside synchronous battle hooks)
@@ -905,6 +990,25 @@ function createModExtensionHostAdapter(
         return { battle: { ...s.battle, units } };
       });
     },
+    spawnBattleUnit: (opts) => {
+      const b = get().battle;
+      if (!b) return null;
+      const next = { ...b, units: [...b.units], turnOrder: [...b.turnOrder] };
+      const unit = spawnBattleUnitInState(get().activeMod, next, opts);
+      if (unit) set({ battle: next });
+      return unit;
+    },
+    setUnitTeam: (uid, team) => {
+      const b = get().battle;
+      if (!b) return false;
+      const next = { ...b, units: b.units.map((u) => (u.unitId === uid ? { ...u } : u)) };
+      const ok = setBattleUnitTeam(next, uid, team);
+      if (ok) set({ battle: next });
+      return ok;
+    },
+    getBattleSpeed: () => get().battleSpeed,
+    setBattleSpeed: (scale) => get().setBattleSpeed(scale),
+    setBattleSpeedSteps: (steps) => set({ battleSpeedSteps: steps && steps.length > 0 ? steps : null }),
     queueExtraTurn: (uid) => {
       const b = get().battle;
       if (!b || !b.units.some((u) => u.unitId === uid && u.alive)) return false;
@@ -965,16 +1069,43 @@ function createModExtensionHostAdapter(
     },
 
     // Declarative custom MOD UI panels
-    openCustomPanel: (panelId, params) => {
-      get().openCustomPanel(panelId, params);
+    openCustomPanel: (panelId, params) => get().openCustomPanel(panelId, params),
+    closeCustomPanel: (panelId, result) => {
+      get().closeCustomPanel(panelId, result);
     },
-    closeCustomPanel: (panelId) => {
-      get().closeCustomPanel(panelId);
+    setBattleVfxEnabled: (enabled) => {
+      setBattleVfxEnabledForMod(getModId(), enabled);
     },
+    isBattleVfxEnabled: () => isBattleVfxEnabledForMod(getModId()),
+    playVideo: (path, opts) => playModVideo(path, opts),
+    startNewGame: (opts) => get().appMode === 'title' && requestNewGameFromTitle(opts?.params),
     refreshCustomPanel: () => {
       get().refreshCustomPanel();
     },
     getOpenCustomPanelId: () => get().activeCustomPanel?.panelId ?? null,
+    openShop: (shopId) => get().openShopById(shopId),
+    openBag: (opts) => get().openBag(opts),
+    copyText: (text) => copyTextToClipboard(text),
+    runEvent: async (eventId, opts) => {
+      if (!get().runtime || !eventId) return false;
+      const ctx = opts?.useItemId ? { useItemId: opts.useItemId } : {};
+      if (!get().isEventRunning) {
+        await get().runEventById(eventId, ctx);
+        return true;
+      }
+      // The lock belongs to the custom API calling us (no story running): run the event in it.
+      if (customApiLockDepth <= 0 || apiInlineEventRunning) return false;
+      const epoch = storySessionEpoch;
+      apiInlineEventRunning = true;
+      set({ isEventRunning: false });
+      try {
+        await get().runEventById(eventId, ctx);
+      } finally {
+        apiInlineEventRunning = false;
+        if (epoch === storySessionEpoch && customApiLockDepth > 0) set({ isEventRunning: true });
+      }
+      return true;
+    },
 
     // MOD Audio playback (`jyx3.audio.*`)
     playAudioClip: (path, opts) => {
@@ -1159,14 +1290,14 @@ function scheduleBattleTimeout(sessionId: number, delayMs: number, fn: () => voi
 
 function computeSkillTiming(
   skillDef: ModPackage['skills'][number] | undefined,
-  battleSpeed: 1 | 2
+  battleSpeed: number
 ): {
   speedFactor: number;
   behitDelayMs: number;
   durationMs: number;
   skillNameDelayMs: number;
 } {
-  const speedFactor = battleSpeed === 2 ? 0.55 : 1.0;
+  const speedFactor = battleSpeedFactor(battleSpeed);
   const behitSec = skillDef?.behitDelay ?? 0.45;
   const durSec = Math.max(behitSec, skillDef?.animationDelay ?? 0, skillDef?.duration || behitSec + 0.65);
   return {
@@ -1251,6 +1382,44 @@ function getOverrideKey(sceneId: string, eventIndex: number): string {
   return `${sceneId}:${eventIndex}`;
 }
 
+/** Normalizes a `{ allow, reason }` hook answer (anything malformed keeps `fallback`). */
+function normalizeGate(
+  raw: unknown,
+  fallback: { allow: boolean; reason?: string }
+): { allow: boolean; reason?: string } {
+  if (!raw || typeof raw !== 'object') return fallback;
+  const o = raw as { allow?: unknown; reason?: unknown };
+  return {
+    allow: o.allow !== false,
+    ...(typeof o.reason === 'string' && o.reason ? { reason: o.reason } : {}),
+  };
+}
+
+/**
+ * Named arrival point for `sdk.state.teleport(id, { spawn })`: a portal (any scene) leading into
+ * `scene` whose id / label / nodePath matches and has a `targetSpawn`, else a trigger / NPC / prop
+ * of `scene` with that id or name.
+ */
+function resolveNamedSpawn(
+  mod: ModPackage,
+  scene: SceneDef,
+  name: string
+): { x: number; y: number; z: number; rotY: number } | null {
+  const key = String(name).trim();
+  if (!key) return null;
+  for (const src of mod.scenes) {
+    const portal = src.portals.find(
+      (p) => p.targetSceneId === scene.id && p.targetSpawn && (p.id === key || p.label === key || p.nodePath === key)
+    );
+    if (portal?.targetSpawn) return { ...portal.targetSpawn, rotY: portal.targetSpawn.rotY ?? 0 };
+  }
+  const point =
+    scene.triggers.find((t) => t.id === key || t.name === key)?.position ??
+    scene.npcs.find((n) => n.id === key || n.displayName === key)?.position ??
+    scene.props.find((p) => p.id === key || p.name === key)?.position;
+  return point ? { x: point.x, y: point.y, z: point.z, rotY: scene.spawnPoint.rotY ?? 0 } : null;
+}
+
 function resolveSubSceneEntranceSpawn(
   scene: SceneDef,
   isStartScene: boolean,
@@ -1310,6 +1479,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   battleUi: { mode: 'menu' },
   autoBattle: false,
   battleSpeed: loadSavedBattleSpeed(),
+  battleSpeedSteps: null,
   graphicsQuality: loadSavedQuality(),
   viewportMode: loadSavedViewportMode(),
   battleResultSummary: null,
@@ -1322,6 +1492,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   dialogue: null,
   activeShopId: null,
   shopResolve: null,
+  bagRequest: null,
   ending: null,
   gameOver: false,
   screenRedFlash: false,
@@ -1370,6 +1541,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   openCustomPanel: (panelId, params) => {
+    const waiter = customPanelResults.wait(panelId);
     const initialTab =
       typeof params?.tab === 'string' && params.tab.trim() ? params.tab.trim() : undefined;
     set((s) => ({
@@ -1382,14 +1554,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         version: (s.activeCustomPanel?.version ?? 0) + 1,
       },
     }));
+    return waiter;
   },
 
-  closeCustomPanel: (panelId) => {
-    set((s) => {
-      if (!s.activeCustomPanel) return s;
-      if (panelId && s.activeCustomPanel.panelId !== panelId) return s;
-      return { activeCustomPanel: null };
-    });
+  closeCustomPanel: (panelId, result) => {
+    const open = get().activeCustomPanel;
+    if (!open || (panelId && open.panelId !== panelId)) return;
+    if (result !== undefined) customPanelResults.setResult(open.panelId, result);
+    set({ activeCustomPanel: null });
   },
 
   setCustomPanelTab: (tabId) => {
@@ -1745,7 +1917,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         (s) => s.id === tpMatch[1] || s.unitySceneName === tpMatch[1] || s.name === tpMatch[1]
       );
       if (target) {
-        teleportToScene(target.id, true);
+        teleportToScene(target.id, true, { source: 'debug' });
         return true;
       }
       pushToast(tr('未找到场景：{val}', { val: tpMatch[1] }), 'warn');
@@ -1787,7 +1959,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }, 3200);
   },
 
-  startNewGame: (protagonistRole, fromEditor = false, startSceneOverride) => {
+  startNewGame: (protagonistRole, fromEditor = false, startSceneOverride, opts) => {
+    const newGameParams = opts?.params && typeof opts.params === 'object' ? { ...opts.params } : {};
     const prevRuntime = get().runtime;
     clearBattleTimers();
     endStorySession();
@@ -1870,6 +2043,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       onlyIfCoreScripts: true,
       onReady: (rt) => {
         rt.emitHookSync('game.onNewGame', {
+          params: newGameParams,
           runtime: get().runtime,
           protagonist: get().runtime?.party[0] ?? null,
         });
@@ -1961,16 +2135,24 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set((s) => (s.runtime ? { runtime: { ...s.runtime, playerPos: pos } } : s));
   },
 
-  teleportToScene: (sceneId, force = false) => {
+  teleportToScene: (sceneId, force = false, opts) => {
     const { activeMod, runtime, pushToast, modExtensionRuntime: hooks } = get();
     if (!runtime) return;
     const prevScene = activeMod.scenes.find((s) => s.id === runtime.sceneId);
     const prevSceneId = runtime.sceneId;
+    const source: TeleportSource = opts?.source ?? (force ? 'debug' : 'portal');
     let resolvedTargetId = sceneId;
     if (hooks?.hasHook('game.onBeforeTeleport')) {
       const res = hooks.invokeHookSync(
         'game.onBeforeTeleport',
-        { fromSceneId: prevSceneId, toSceneId: sceneId, isDebug: force },
+        {
+          fromSceneId: prevSceneId,
+          toSceneId: sceneId,
+          source,
+          fromIsWorldMap: Boolean(prevScene?.isWorldMap),
+          force,
+          isDebug: source === 'debug',
+        },
         () => ({ allow: true, targetSceneId: sceneId })
       ) as { allow?: boolean; reason?: string; targetSceneId?: string } | null;
       if (res && res.allow === false) {
@@ -2027,10 +2209,22 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         }
       }
     }
+    // Explicit arrival point from `sdk.state.teleport(id, { spawn | pos })`.
+    const named = opts?.spawn ? resolveNamedSpawn(activeMod, nextScene, opts.spawn) : null;
+    if (named) spawn = named;
+    if (opts?.pos && Number.isFinite(Number(opts.pos.x)) && Number.isFinite(Number(opts.pos.z))) {
+      spawn = {
+        x: Number(opts.pos.x),
+        y: Number.isFinite(Number(opts.pos.y)) ? Number(opts.pos.y) : nextScene.spawnPoint.y,
+        z: Number(opts.pos.z),
+        rotY: Number.isFinite(Number(opts.pos.rotY)) ? Number(opts.pos.rotY) : (spawn.rotY ?? 0),
+      };
+    }
     applyTransitionBgm(prevScene, nextScene, runtime);
     set({
       runtime: {
-        ...runtime,
+        // Re-read: `game.onBeforeTeleport` handlers may have changed flags / modData meanwhile.
+        ...(get().runtime ?? runtime),
         sceneId: nextScene.id,
         playerPos: spawn,
         lastWorldPos: nextLastWorldPos,
@@ -2186,7 +2380,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       if (hooks?.hasHook('game.onBeforeTeleport')) {
         const tpRes = hooks.invokeHookSync(
           'game.onBeforeTeleport',
-          { fromSceneId: scene.id, toSceneId: portal.targetSceneId, isDebug: false },
+          {
+            fromSceneId: scene.id,
+            toSceneId: portal.targetSceneId,
+            source: 'portal',
+            fromIsWorldMap: Boolean(scene.isWorldMap),
+            isDebug: false,
+          },
           () => ({ allow: true, targetSceneId: portal.targetSceneId })
         ) as { allow?: boolean; reason?: string; targetSceneId?: string } | null;
         if (tpRes && tpRes.allow === false) {
@@ -2345,6 +2545,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         if (member) return member;
         if (rt?.allRoles?.[sid]) return rt.allRoles[sid];
         return get().activeMod.characters.find((c) => c.id === sid);
+      };
+
+      /** Party member, else stored role, else a fresh instance of the character def. */
+      const currentRoleOf = (roleId: number): RoleInstance | undefined => {
+        const sid = String(roleId);
+        const rt = get().runtime;
+        const found = rt?.party.find((p) => p.characterId === sid) ?? rt?.allRoles?.[sid];
+        if (found) return found;
+        const def = get().activeMod.characters.find((c) => c.id === sid);
+        return def ? createRoleInstance(def) : undefined;
       };
 
       const mutatePartyRole = (roleId: number, fn: (role: RoleInstance) => void) => {
@@ -2517,6 +2727,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           });
           set({ activeShopId: null, shopResolve: null });
         },
+        openShop: async (shopId) => {
+          ensureInputBlocked();
+          await get().openShopById(String(shopId));
+        },
         tryBattle: async (battleId) => {
           ensureInputBlocked();
           const { activeMod, runtime } = get();
@@ -2592,6 +2806,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         autoSave: () => {
           void get().saveToSlot('autosave', '自动存档');
         },
+        playVideo: (path, opts) => playModVideo(path, opts),
+        openPanel: (panelId, params) => get().openCustomPanel(panelId, params),
+        closePanel: (panelId, result) => get().closeCustomPanel(panelId, result),
         darkScene: async () => {
           ensureInputBlocked();
           if (get().screenDark) return;
@@ -3154,27 +3371,34 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           const skDef = get().activeMod.skills.find((s) => s.id === mid);
           const inTeam = get().runtime?.party.some((p) => p.characterId === String(rid));
           const roleName = (() => { const n = findPartyOrDef(rid)?.name; return n ? tMod(n) : tr('侠客'); })();
-          mutatePartyRole(rid, (r) => {
-            const existing = r.skills.find((s) => s.skillId === mid);
-            if (existing) {
-              existing.level = Math.min(10, existing.level + 1);
-            } else {
-              r.skills.push({ skillId: mid, level: 1, exp: 0 });
-            }
-          });
+          const skillExists = (id: string) => get().activeMod.skills.some((s) => s.id === id);
+          const cur = currentRoleOf(rid);
+          if (!cur) return;
+          // Hooks run outside `set` so MOD code may call `sdk.state.*` safely.
+          const res = learnMagicOnRole(cur, mid, { source: 'story', hooks: get().modExtensionRuntime }, skillExists);
+          if (res.ok) mutatePartyRole(rid, (r) => Object.assign(r, res.role, { characterId: r.characterId }));
+          if (!res.ok) {
+            if (res.reason && noDisplay !== 0 && inTeam) get().pushToast(res.reason, 'warn');
+            return;
+          }
           if (noDisplay !== 0 && inTeam && skDef) {
-            get().pushToast(tr('{roleName}习得武学【{name}】！', { roleName, name: tMod(skDef.name) }), 'success');
+            get().pushToast(
+              res.log ?? tr('{roleName}习得武学【{name}】！', { roleName, name: tMod(skDef.name) }),
+              'success'
+            );
           }
         },
         setOneMagic: (rid, idx, magicId, level) => {
           const mid = String(magicId);
-          mutatePartyRole(rid, (r) => {
-            r.skills[Math.max(0, idx)] = {
-              skillId: mid,
-              level: Math.max(1, Math.min(10, level)),
-              exp: 0,
-            };
+          const cur = currentRoleOf(rid);
+          if (!cur) return;
+          const res = learnMagicOnRole(cur, mid, {
+            source: 'setOneMagic',
+            hooks: get().modExtensionRuntime,
+            slotIndex: Math.max(0, Math.trunc(Number(idx) || 0)),
+            setLevel: level,
           });
+          if (res.ok) mutatePartyRole(rid, (r) => Object.assign(r, res.role, { characterId: r.characterId }));
         },
         setPersonMpPro: (rid, val) =>
           mutatePartyRole(rid, (r) => {
@@ -3649,7 +3873,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return undefined;
     }
     const wasRunning = get().isEventRunning;
-    if (!wasRunning) set({ isEventRunning: true });
+    if (!wasRunning) {
+      set({ isEventRunning: true });
+      customApiLockDepth++;
+    }
     try {
       const res = await extRt.callCustomApi(apiName, args);
       if (epoch === storySessionEpoch && get().activeCustomPanel) {
@@ -3661,6 +3888,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       get().pushToast(tr('自定义 API【{apiName}】异常: {message}', { apiName, message: (err as Error).message }), 'warn');
       return undefined;
     } finally {
+      if (!wasRunning) customApiLockDepth = Math.max(0, customApiLockDepth - 1);
       if (!wasRunning && epoch === storySessionEpoch) {
         cutsceneWaitResolver?.();
         cutsceneWaitResolver = null;
@@ -3935,16 +4163,40 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       },
       teleport: async (sceneId, x, y, z, rotY = 0) => {
         ensureInputBlocked();
-        const nextScene = get().activeMod.scenes.find((s) => s.id === sceneId);
+        let targetId = sceneId;
+        const tpHooks = get().modExtensionRuntime;
+        if (tpHooks?.hasHook('game.onBeforeTeleport')) {
+          const fromId = get().runtime?.sceneId ?? '';
+          const res = tpHooks.invokeHookSync(
+            'game.onBeforeTeleport',
+            {
+              fromSceneId: fromId,
+              toSceneId: sceneId,
+              source: 'story',
+              fromIsWorldMap: Boolean(get().activeMod.scenes.find((s) => s.id === fromId)?.isWorldMap),
+              force: true,
+              isDebug: false,
+            },
+            () => ({ allow: true, targetSceneId: sceneId })
+          ) as { allow?: boolean; reason?: string; targetSceneId?: string } | null;
+          if (res && res.allow === false) {
+            if (res.reason) get().pushToast(res.reason, 'warn');
+            return;
+          }
+          if (res?.targetSceneId) targetId = String(res.targetSceneId);
+        }
+        const nextScene = get().activeMod.scenes.find((s) => s.id === targetId);
         if (!nextScene) return;
+        // A redirect drops the story's coordinates (they belong to the original scene).
+        const pos = targetId === sceneId ? { x, y, z, rotY } : { ...nextScene.spawnPoint };
         audioEngine.playBgm(nextScene.bgmId);
         set((s) =>
           s.runtime
             ? {
                 runtime: {
                   ...s.runtime,
-                  sceneId,
-                  playerPos: { x, y, z, rotY },
+                  sceneId: targetId,
+                  playerPos: pos,
                 },
               }
             : s
@@ -4118,7 +4370,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const healer = runtime.party[healerIdx];
     const target = runtime.party[targetIdx];
     if (!healer || !target) return;
-    const res = depoisonAllyOutOfBattle(healer, target);
+    const res = depoisonAllyOutOfBattle(healer, target, get().modExtensionRuntime, get().activeMod);
     if (!res.ok) {
       pushToast(res.message, 'warn');
       return;
@@ -4131,11 +4383,52 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     pushToast(res.message, 'success');
   },
 
+  getLeavePartyGate: (roleIdx) => {
+    const { runtime, activeMod, modExtensionRuntime: hooks, battle } = get();
+    const member = runtime?.party[roleIdx];
+    if (!runtime || !member) return { allow: false, hidden: true };
+    const isProtagonist = roleIdx <= 0 || member.characterId === activeMod.protagonistId;
+    const fallback = isProtagonist
+      ? { allow: false, reason: tr('主角不能离开队伍') }
+      : { allow: true };
+    if (!hooks?.hasHook('rpg.canLeaveParty')) return fallback;
+    const scene = activeMod.scenes.find((s) => s.id === runtime.sceneId);
+    const out = hooks.invokeHookSync(
+      'rpg.canLeaveParty',
+      {
+        role: member,
+        roleIndex: roleIdx,
+        inBattle: Boolean(battle && battle.status === 'ongoing'),
+        sceneId: runtime.sceneId,
+        isWorldMap: Boolean(scene?.isWorldMap),
+      },
+      () => fallback
+    ) as { allow?: unknown; hidden?: unknown; reason?: unknown; runApi?: unknown } | null | undefined;
+    if (!out || typeof out !== 'object') return fallback;
+    return {
+      // The protagonist (party slot 0) can never be removed by the engine itself.
+      allow: out.allow !== false && (roleIdx > 0 || typeof out.runApi === 'string'),
+      ...(out.hidden === true ? { hidden: true } : {}),
+      ...(typeof out.reason === 'string' && out.reason ? { reason: out.reason } : {}),
+      ...(typeof out.runApi === 'string' && out.runApi ? { runApi: out.runApi } : {}),
+    };
+  },
+
   leavePartyMember: async (roleIdx) => {
     const { runtime, activeMod, pushToast } = get();
-    if (!runtime || roleIdx <= 0) return;
+    if (!runtime) return;
     const member = runtime.party[roleIdx];
     if (!member) return;
+    const gate = get().getLeavePartyGate(roleIdx);
+    if (!gate.allow) {
+      if (gate.reason) pushToast(gate.reason, 'warn');
+      return;
+    }
+    if (gate.runApi) {
+      await get().invokeCustomLuaApi(gate.runApi, [member.characterId]);
+      return;
+    }
+    if (roleIdx <= 0) return;
     const def = activeMod.characters.find((c) => c.id === member.characterId);
     const scripts = activeMod.scripts ?? {};
     if (
@@ -4155,11 +4448,18 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     pushToast(tr('{name} 已离队', { name: tMod(member.name) }), 'info');
   },
 
-  buyShopItem: (shopId, itemId, qty = 1) => {
+  buyShopItem: (shopId, itemId, qty = 1, entryOverride) => {
     const { activeMod, runtime, pushToast } = get();
     if (!runtime) return;
     const shop = activeMod.shops.find((s) => s.id === shopId);
-    const entry = shop?.items.find((i) => i.itemId === itemId);
+    const entry =
+      entryOverride && Number.isFinite(Number(entryOverride.price))
+        ? {
+            itemId,
+            price: Math.max(0, Number(entryOverride.price)),
+            stock: Number.isFinite(Number(entryOverride.stock)) ? Number(entryOverride.stock) : -1,
+          }
+        : shop?.items.find((i) => i.itemId === itemId);
     const item = activeMod.items.find((i) => i.id === itemId);
     if (!entry || !item || qty <= 0) return;
 
@@ -4201,9 +4501,113 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     resolver?.();
   },
 
+  openShopById: async (shopId) => {
+    const { runtime, activeMod, modExtensionRuntime: hooks, pushToast } = get();
+    const id = String(shopId ?? '');
+    if (!runtime || !id) return;
+    // A virtual shop id only works when a MOD hook can stock it.
+    if (!activeMod.shops.some((s) => s.id === id) && !hooks?.hasHook('ui.getShopConfig')) {
+      pushToast(tr('未找到商店：{id}', { id }), 'warn');
+      return;
+    }
+    if (get().shopResolve) get().closeShop();
+    await new Promise<void>((resolve) => {
+      set({ activeShopId: id, shopResolve: resolve });
+    });
+  },
+
+  openBag: (opts) => {
+    if (!get().runtime) return;
+    const prev = get().bagRequest?.seq ?? 0;
+    set({ bagRequest: { ...(opts ?? {}), seq: prev + 1 } });
+  },
+
+  useItemFromBag: (itemId) => {
+    const { activeMod, runtime, pushToast, modExtensionRuntime: hooks } = get();
+    if (!runtime) return;
+    const item = activeMod.items.find((i) => i.id === itemId);
+    const count = runtime.inventory.find((e) => e.itemId === itemId)?.count ?? 0;
+    if (!item || count <= 0) return;
+    type NoTargetResult = { ok?: unknown; consumed?: unknown; message?: unknown; afterScript?: unknown };
+    const fallback = (): NoTargetResult =>
+      item.useScript
+        ? { ok: true, consumed: false, afterScript: item.useScript }
+        : { ok: false, message: tr('此道具不能在此使用') };
+    const out = (
+      hooks?.hasHook('rpg.onUseItemNoTarget')
+        ? hooks.invokeHookSync('rpg.onUseItemNoTarget', { item, count, inBattle: false }, () => fallback())
+        : fallback()
+    ) as NoTargetResult | null | undefined;
+    const res = out && typeof out === 'object' ? out : fallback();
+    const message = typeof res.message === 'string' ? res.message : '';
+    if (res.ok === false) {
+      if (message) pushToast(message, 'warn');
+      return;
+    }
+    if (res.consumed === true) {
+      const cur = get().runtime;
+      if (cur) {
+        set({ runtime: { ...cur, inventory: removeInventoryItem(cur.inventory, itemId, 1).inventory } });
+      }
+    }
+    if (message) pushToast(message, 'success');
+    const scriptRef =
+      typeof res.afterScript === 'number' || typeof res.afterScript === 'string'
+        ? String(res.afterScript).trim()
+        : '';
+    if (!scriptRef) return;
+    if (scriptRef.startsWith('api:')) {
+      void get().invokeCustomLuaApi(scriptRef.slice(4), [itemId]);
+    } else {
+      void get().runEventById(
+        scriptRef.startsWith('lua:') || scriptRef.startsWith('events/') ? scriptRef : `lua:${scriptRef}`,
+        { useItemId: itemId }
+      );
+    }
+  },
+
+  checkCanSave: (slotId) => {
+    const { runtime, activeMod, modExtensionRuntime: hooks, battle, isEventRunning } = get();
+    if (!runtime) return { allow: false };
+    const scene = activeMod.scenes.find((s) => s.id === runtime.sceneId);
+    const ctx = {
+      slotId,
+      sceneId: runtime.sceneId,
+      isWorldMap: Boolean(scene?.isWorldMap),
+      inBattle: Boolean(battle && battle.status === 'ongoing'),
+      isEventRunning,
+      isAuto: slotId === 'autosave',
+    };
+    const fallback = (c: typeof ctx): { allow: boolean; reason?: string } =>
+      activeMod.jyx2Meta?.saveWorldMapOnly && !c.isAuto && !c.isWorldMap
+        ? { allow: false, reason: tr('只能在大地图存档') }
+        : { allow: true };
+    if (!hooks?.hasHook('game.canSave')) return fallback(ctx);
+    return normalizeGate(hooks.invokeHookSync('game.canSave', ctx, fallback), fallback(ctx));
+  },
+
+  checkCanLoad: (slotId) => {
+    const { runtime, modExtensionRuntime: hooks, battle, isEventRunning } = get();
+    // Loading from the title screen (no game running) is never vetoed.
+    if (!runtime || !hooks?.hasHook('game.canLoad')) return { allow: true };
+    const ctx = {
+      slotId,
+      sceneId: runtime.sceneId,
+      inBattle: Boolean(battle && battle.status === 'ongoing'),
+      isEventRunning,
+    };
+    return normalizeGate(hooks.invokeHookSync('game.canLoad', ctx, () => ({ allow: true })), { allow: true });
+  },
+
   saveToSlot: async (slotId, label) => {
     const { activeMod, runtime, pushToast, modExtensionRuntime: hooks } = get();
     if (!runtime) return;
+    const gate = get().checkCanSave(slotId);
+    if (!gate.allow) {
+      // Autosaves are skipped quietly; a manual save tells the player why.
+      if (slotId !== 'autosave') pushToast(gate.reason || tr('当前无法存档'), 'warn');
+      return;
+    }
     const scene = get().getCurrentScene();
     const lv = runtime.party[0]?.level ?? 1;
     // Stored in canonical (zh-CN) form; SaveSheet localizes it at display time via tMod,
@@ -4226,6 +4630,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
                   modData: runtime.modData,
                 },
                 defaultSummary: defaultLabel,
+                slotId,
+                summary: defaultLabel,
               },
               () => defaultLabel
             ) || defaultLabel
@@ -4266,7 +4672,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       questLog: runtime.questLog,
       modData: runtime.modData,
     };
-    hooks?.emitHookSync('game.onSave', { slotId, save });
+    hooks?.emitHookSync('game.onSave', { slotId, label: save.label, save });
     await saveGameSlot(applySaveTransform(transformSaveForWrite, save));
     const saves = await listSaveSlots();
     set({ saves });
@@ -4275,6 +4681,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   loadFromSave: (rawSave) => {
     const { activeMod, pushToast } = get();
+    const loadGate = get().checkCanLoad(rawSave.slotId);
+    if (!loadGate.allow) {
+      pushToast(loadGate.reason || tr('当前无法读档'), 'warn');
+      return;
+    }
     if (activeMod.meta.id !== rawSave.modId) {
       pushToast(
         tr('存档已按 MOD 隔离：该存档属于【{modId}】，无法在【{name}】中载入', { modId: rawSave.modName ? tMod(rawSave.modName) : rawSave.modId, name: tMod(activeMod.meta.name) }),
@@ -4347,7 +4758,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       force: true,
       onlyIfCoreScripts: true,
       onReady: (rt) => {
-        rt.emitHookSync('game.onLoad', { save, runtime: get().runtime });
+        rt.emitHookSync('game.onLoad', { save, runtime: get().runtime, slotId: save.slotId, sceneId: scene.id });
       },
     });
     pushToast(tr('已读取存档：{label}', { label: tMod(save.label) }), 'success');
@@ -4428,22 +4839,25 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           get,
           set,
           curBattle.sessionId ?? activeBattleSessionId,
-          get().battleSpeed === 2 ? 90 : 220
+          Math.round(220 * battleSpeedFactor(get().battleSpeed))
         );
       }
     }
   },
 
   toggleBattleSpeed: () => {
-    set((s) => {
-      const next: 1 | 2 = s.battleSpeed === 1 ? 2 : 1;
-      try {
-        if (typeof localStorage !== 'undefined') localStorage.setItem('jyx3_battle_speed', String(next));
-      } catch {
-        // Ignore storage restriction
-      }
-      return { battleSpeed: next };
-    });
+    const s = get();
+    s.setBattleSpeed(nextBattleSpeed(s.battleSpeed, s.battleSpeedSteps ?? DEFAULT_BATTLE_SPEED_STEPS));
+  },
+
+  setBattleSpeed: (scale) => {
+    const next = clampBattleSpeed(scale);
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem('jyx3_battle_speed', String(next));
+    } catch {
+      // Ignore storage restriction
+    }
+    set({ battleSpeed: next });
   },
 
   performBattleMove: (to) => {
@@ -4461,7 +4875,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     audioEngine.playSfx('click');
     const sessionId = res.state.sessionId ?? activeBattleSessionId;
     const turnKey = getBattleTurnKey(res.state);
-    const speedFactor = battleSpeed === 2 ? 0.55 : 1.0;
+    const speedFactor = battleSpeedFactor(battleSpeed);
     const steps = Math.max(1, (res.path?.length ?? 2) - 1);
     const moveWaitMs = Math.max(180, Math.round(steps * 150 * speedFactor) + 80);
 
@@ -4642,7 +5056,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
     const itemDef = activeMod.items.find((i) => i.id === itemId);
-    const speedFactor = battleSpeed === 2 ? 0.55 : 1.0;
+    const speedFactor = battleSpeedFactor(battleSpeed);
     const isAnqi = itemDef?.type === 'hidden_weapon';
     audioEngine.playSfx(isAnqi ? 'slash' : 'heal');
     const behitDelayMs = Math.round((isAnqi ? 420 : 120) * speedFactor);
@@ -4706,7 +5120,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
     audioEngine.playSfx('poison');
-    const speedFactor = battleSpeed === 2 ? 0.55 : 1.0;
+    const speedFactor = battleSpeedFactor(battleSpeed);
     const behitDelayMs = Math.round(450 * speedFactor);
     const durationMs = Math.round(1050 * speedFactor);
     const sessionId = res.state.sessionId ?? activeBattleSessionId;
@@ -4744,7 +5158,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
     audioEngine.playSfx('heal');
-    const speedFactor = battleSpeed === 2 ? 0.55 : 1.0;
+    const speedFactor = battleSpeedFactor(battleSpeed);
     const behitDelayMs = Math.round(450 * speedFactor);
     const durationMs = Math.round(1050 * speedFactor);
     const sessionId = res.state.sessionId ?? activeBattleSessionId;
@@ -4782,7 +5196,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
     audioEngine.playSfx('heal');
-    const speedFactor = battleSpeed === 2 ? 0.55 : 1.0;
+    const speedFactor = battleSpeedFactor(battleSpeed);
     const behitDelayMs = Math.round(450 * speedFactor);
     const durationMs = Math.round(1050 * speedFactor);
     const sessionId = res.state.sessionId ?? activeBattleSessionId;
@@ -4815,7 +5229,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const active = getActiveUnit(battle);
     if (!active || active.team !== 'player' || active.hasActed) return;
     audioEngine.playSfx('click');
-    const res = deferTurnWait(battle, active.unitId, activeMod);
+    const res = deferTurnWait(battle, active.unitId, activeMod, get().modExtensionRuntime);
     if (!res.deferred) return;
     const sessionId = res.state.sessionId ?? activeBattleSessionId;
     set({
@@ -4835,7 +5249,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const res = executeRest(battle, active.unitId, activeMod, Math.random, hooks);
     if (res.ok) {
       audioEngine.playSfx('heal');
-      const speedFactor = battleSpeed === 2 ? 0.55 : 1.0;
+      const speedFactor = battleSpeedFactor(battleSpeed);
       const sessionId = res.state.sessionId ?? activeBattleSessionId;
       set({
         battle: res.state,
@@ -4873,6 +5287,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
 // The engine reads per-model overrides (borrowed motion rigs, re-skins) of whichever MOD is active.
 setModelProfileSource(() => useGameStore.getState().activeMod?.modelProfiles);
+setModWeaponCatalogSource(() => useGameStore.getState().activeMod?.weaponCatalog);
 // Engine limits (skill level, team size, attribute caps) follow the active MOD's `rules`.
 // A save may override them per difficulty / NG+ through `sdk.state.setRules`.
 {
@@ -4969,18 +5384,30 @@ async function initBattleSession(
           : [];
     const optionalMembers = runtime.party.filter((r) => !requiredIds.includes(r.characterId));
     if (optionalMembers.length > 0 && maxSize > requiredIds.length) {
+      const selectHooks = get().modExtensionRuntime;
+      const config = selectHooks?.hasHook('battle.getPartySelectConfig')
+        ? (selectHooks.invokeHookSync(
+            'battle.getPartySelectConfig',
+            { battleId: battleDef.id, battleDef, party: runtime.party, requiredIds: [...requiredIds], maxPartySize: maxSize },
+            () => ({})
+          ) as BattlePartySelectConfig | null)
+        : null;
       const pickedIds = await new Promise<string[] | null>((resolve) => {
         set({
           pendingBattleSelect: {
             battleDef,
             requiredIds,
             maxSize,
+            ...(config && typeof config === 'object' ? { config } : {}),
             resolve,
           },
         });
       });
       if (!pickedIds) return 'retreated';
-      const pickedSet = new Set([...requiredIds, ...pickedIds]);
+      const lockedIds = new Set(
+        toLuaArray<{ characterId?: unknown }>(config?.locked).map((l) => String(l?.characterId))
+      );
+      const pickedSet = new Set([...requiredIds, ...pickedIds.filter((id) => !lockedIds.has(id))]);
       selectedParty = runtime.party.filter((r) => pickedSet.has(r.characterId)).slice(0, maxSize);
     }
   }
@@ -4994,7 +5421,30 @@ async function initBattleSession(
     : null;
   if (epoch !== storySessionEpoch) return 'retreated';
   const hooks = get().modExtensionRuntime;
-  const bState = createBattleState(battleDef, selectedParty, activeMod, battleMeta, hooks);
+  let extraUnits: BattleExtraUnitSpec[] = [];
+  if (hooks?.hasHook('battle.onPartySelected')) {
+    const picked = hooks.invokeHookSync(
+      'battle.onPartySelected',
+      { battleId: battleDef.id, battleDef, selected: selectedParty, party: runtime.party },
+      () => ({})
+    ) as { selected?: unknown; extraUnits?: unknown } | null;
+    if (picked && typeof picked === 'object') {
+      if (picked.selected !== undefined) {
+        const ids = toLuaArray<string>(picked.selected).map(String);
+        const roles = ids
+          .map(
+            (id) =>
+              selectedParty.find((r) => r.characterId === id) ??
+              runtime.party.find((r) => r.characterId === id) ??
+              runtime.allRoles[id]
+          )
+          .filter((r): r is NonNullable<typeof r> => Boolean(r));
+        if (roles.length > 0) selectedParty = roles;
+      }
+      extraUnits = toLuaArray<BattleExtraUnitSpec>(picked.extraUnits);
+    }
+  }
+  const bState = createBattleState(battleDef, selectedParty, activeMod, battleMeta, hooks, { extraUnits });
   const sessionId = bState.sessionId ?? ++activeBattleSessionId;
   activeBattleSessionId = sessionId;
   const battleSessionKey = `${bState.battleId}:${sessionId}`;
@@ -5008,7 +5458,7 @@ async function initBattleSession(
     activeBattleDef: battleDef,
     battleUi: { mode: 'animating' },
     autoBattle: Boolean(activeMod.jyx2Meta?.autoBattleOnly),
-    battleSpeed: (activeMod.jyx2Meta?.battleTimeScale ?? 1) >= 1.5 ? 2 : get().battleSpeed,
+    battleSpeed: (activeMod.jyx2Meta?.battleTimeScale ?? 1) >= 1.5 ? Math.max(2, get().battleSpeed) : get().battleSpeed,
     battleBanner: null,
     lastMovePath: null,
     pendingVfx: null,
@@ -5080,7 +5530,7 @@ function beginActiveTurn(
   const active = getActiveUnit(battle);
   if (!active) return;
 
-  const speedFactor = get().battleSpeed === 2 ? 0.55 : 1.0;
+  const speedFactor = battleSpeedFactor(get().battleSpeed);
   const ph = applyStartOfTurnPoisonHurt(battle, get().modExtensionRuntime);
   const proceed = () => {
     const latest = get().battle;
@@ -5099,13 +5549,13 @@ function beginActiveTurn(
       schedulePostActionAdvance(get, set, Math.round(350 * speedFactor));
       return;
     }
-    if (curActive.team === 'enemy' || get().autoBattle) {
+    if (isUnitAIControlled(curActive, get().autoBattle)) {
       set({ battleUi: { mode: 'animating' } });
       scheduleAiTurn(
         get,
         set,
         sessionId,
-        Math.round(220 * (get().battleSpeed === 2 ? 0.55 : 1.0))
+        Math.round(220 * battleSpeedFactor(get().battleSpeed))
       );
     } else {
       set({ battleUi: { mode: 'menu' } });
@@ -5147,7 +5597,7 @@ function finishActionAfterCast(
   hadKill: boolean,
   castWaitMs: number
 ): void {
-  const speedFactor = get().battleSpeed === 2 ? 0.55 : 1.0;
+  const speedFactor = battleSpeedFactor(get().battleSpeed);
   if (resultState.status !== 'ongoing') {
     const endWait = Math.max(120, castWaitMs) + (hadKill ? Math.round(550 * speedFactor) : 0);
     scheduleBattleTimeout(sessionId, endWait, () => {
@@ -5249,10 +5699,10 @@ function runAITurnForUnit(
     let acted = false;
     let hadKill = false;
     const speedNow = get().battleSpeed;
-    const speedFactor = speedNow === 2 ? 0.55 : 1.0;
+    const speedFactor = battleSpeedFactor(speedNow);
 
     if (decision.actionKind === 'wait') {
-      const res = deferTurnWait(after, unit.unitId, activeMod);
+      const res = deferTurnWait(after, unit.unitId, activeMod, hooks);
       if (res.deferred) {
         set({ battle: res.state, lastMovePath: null, battlePopupDelayMs: 0, battleUi: { mode: 'animating' } });
         aiTurnInFlightKey = null;
@@ -5528,7 +5978,7 @@ function runAITurnForUnit(
   };
 
   if (movedSteps > 0) {
-    const speedFactor = battleSpeed === 2 ? 0.55 : 1.0;
+    const speedFactor = battleSpeedFactor(battleSpeed);
     const moveWaitMs = Math.max(180, Math.round(movedSteps * 150 * speedFactor) + 80);
     scheduleBattleTimeout(sessionId, moveWaitMs, executeStep2);
   } else {
@@ -5551,7 +6001,7 @@ function runEnemyTurnLoop(
   }
   const unit = getActiveUnit(battle);
   if (!unit) return;
-  if (unit.team === 'player' && !autoBattle) return;
+  if (!isUnitAIControlled(unit, autoBattle)) return;
   runAITurnForUnit(get, set, sessionId);
 }
 
@@ -5666,7 +6116,7 @@ function checkBattleResolution(
       if (Array.isArray(res.logs)) summaryLines = res.logs.map(String);
     }
   }
-  const finishDelayMs = overrideDelayMs ?? (get().battleSpeed === 2 ? 220 : 380);
+  const finishDelayMs = overrideDelayMs ?? Math.round(380 * battleSpeedFactor(get().battleSpeed));
   scheduleBattleTimeout(sessionId, finishDelayMs, () => {
     if (get().battle?.sessionId !== sessionId) return;
     set({
@@ -5697,3 +6147,9 @@ function checkBattleResolution(
     });
   });
 }
+
+// Settle `await openPanel(...)` once its panel leaves the screen: closed, replaced, or reset.
+useGameStore.subscribe((state, prev) => {
+  const before = prev.activeCustomPanel?.panelId;
+  if (before && before !== state.activeCustomPanel?.panelId) customPanelResults.settle(before);
+});

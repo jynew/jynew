@@ -1,14 +1,23 @@
 import * as THREE from 'three';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import {
+  getWeaponMeshFormat,
+  getWeaponMeshUrl,
+  mergeWeaponCatalogs,
   resolveEffectiveWeaponCode,
   resolveWeaponMountFromCatalog,
   type Jyx2WeaponCatalog,
   type Jyx2WeaponMeshDef,
   type Jyx2WeaponMountSpec,
+  type WeaponCatalogOverlay,
 } from '../../core/battle/jyx2WeaponTypes';
-import type { SkillCategory } from '../../core/schema/modSchema';
-import { loadCachedTexture, markSharedModelSubtree } from '../core/AssetCache';
+import { WeaponCatalogOverlaySchema, type SkillCategory } from '../../core/schema/modSchema';
+import {
+  getRuntimeAssetContextVersion,
+  isLocalModAssetPath,
+  resolveModAssetUrlAsync,
+} from '../../assets/assetResolver';
+import { loadCachedTexture, loadNativeModelAsset, markSharedModelSubtree } from '../core/AssetCache';
 import { applyNativeWuxiaMaterials } from '../pipeline/NativeMaterialSystem';
 import { withBasePath } from '../../platform/basePath';
 
@@ -17,7 +26,68 @@ const TINY_TRANSPARENT_GIF =
   'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
 let catalogPromise: Promise<Jyx2WeaponCatalog | null> | null = null;
+/** The built-in catalog as fetched (never merged with a MOD overlay). */
 let cachedCatalog: Jyx2WeaponCatalog | null = null;
+let baseLoaded = false;
+
+type WeaponOverlaySource = () => WeaponCatalogOverlay | null | undefined;
+let overlaySource: WeaponOverlaySource = () => undefined;
+let mergedMemo: {
+  base: Jyx2WeaponCatalog | null;
+  file: WeaponCatalogOverlay | null;
+  overlay: WeaponCatalogOverlay | null | undefined;
+  merged: Jyx2WeaponCatalog | null;
+} | null = null;
+
+/** A MOD may also ship its weapons as an asset file (same shape as `ModPackage.weaponCatalog`). */
+export const MOD_WEAPON_CATALOG_PATH = 'assets/weapons/weapon-catalog.json';
+let modFileOverlay: WeaponCatalogOverlay | null = null;
+let modFilePromise: Promise<void> | null = null;
+let modFileVersion = -1;
+let modFileSettled = false;
+
+/**
+ * Registers the getter for the active MOD's weapon overlay (`ModPackage.weaponCatalog`). It is read
+ * on every lookup, so switching MOD switches (or drops) the overlay with no reset call.
+ */
+export function setModWeaponCatalogSource(next: WeaponOverlaySource): void {
+  overlaySource = next;
+  mergedMemo = null;
+}
+
+/** Loads the active MOD's `assets/weapons/weapon-catalog.json` once per asset context (missing is fine). */
+function loadModWeaponCatalogFile(): Promise<void> {
+  const version = getRuntimeAssetContextVersion();
+  if (modFilePromise && modFileVersion === version) return modFilePromise;
+  modFileVersion = version;
+  modFileSettled = false;
+  modFileOverlay = null;
+  modFilePromise = resolveModAssetUrlAsync(MOD_WEAPON_CATALOG_PATH)
+    .then(async (url) => {
+      if (!url || url === MOD_WEAPON_CATALOG_PATH || typeof fetch === 'undefined') return; // no MOD asset context
+      const res = await fetch(withBasePath(url));
+      if (!res.ok) return;
+      const parsed = WeaponCatalogOverlaySchema.safeParse(await res.json());
+      if (modFileVersion !== version) return;
+      if (parsed.success) modFileOverlay = parsed.data;
+      else console.warn(`[weapons] ${MOD_WEAPON_CATALOG_PATH} ignored:`, parsed.error.issues[0]);
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      if (modFileVersion === version) modFileSettled = true;
+    });
+  return modFilePromise;
+}
+
+function withOverlay(base: Jyx2WeaponCatalog | null): Jyx2WeaponCatalog | null {
+  const overlay = overlaySource();
+  const file = modFileVersion === getRuntimeAssetContextVersion() ? modFileOverlay : null;
+  if (!mergedMemo || mergedMemo.base !== base || mergedMemo.file !== file || mergedMemo.overlay !== overlay) {
+    // built-in <- MOD asset file <- MOD manifest (`weaponCatalog`)
+    mergedMemo = { base, file, overlay, merged: mergeWeaponCatalogs(mergeWeaponCatalogs(base, file), overlay) };
+  }
+  return mergedMemo.merged;
+}
 const weaponTemplateCache = new Map<string, Promise<THREE.Group>>();
 
 // Dedicated FBXLoader whose LoadingManager suppresses broken FBX-embedded local texture paths;
@@ -31,8 +101,13 @@ weaponLoadingManager.setURLModifier((url) => {
 });
 const weaponFbxLoader = new FBXLoader(weaponLoadingManager);
 
+/** Built-in weapon catalog merged with the active MOD's overlay. */
 export function loadJyx2WeaponCatalog(): Promise<Jyx2WeaponCatalog | null> {
-  if (cachedCatalog) return Promise.resolve(cachedCatalog);
+  return Promise.all([loadBuiltinWeaponCatalog(), loadModWeaponCatalogFile()]).then(([base]) => withOverlay(base));
+}
+
+function loadBuiltinWeaponCatalog(): Promise<Jyx2WeaponCatalog | null> {
+  if (cachedCatalog || baseLoaded) return Promise.resolve(cachedCatalog);
   if (!catalogPromise) {
     if (typeof fetch === 'undefined') return Promise.resolve(null);
     catalogPromise = fetch(withBasePath(WEAPON_CATALOG_URL))
@@ -42,6 +117,7 @@ export function loadJyx2WeaponCatalog(): Promise<Jyx2WeaponCatalog | null> {
       })
       .then((cat) => {
         cachedCatalog = cat;
+        baseLoaded = true;
         return cat;
       })
       .catch(() => {
@@ -52,8 +128,13 @@ export function loadJyx2WeaponCatalog(): Promise<Jyx2WeaponCatalog | null> {
   return catalogPromise;
 }
 
+/**
+ * Built-in + active MOD weapons once both were loaded for the current MOD asset context; `null`
+ * means "call `loadJyx2WeaponCatalog()`".
+ */
 export function getCachedJyx2WeaponCatalog(): Jyx2WeaponCatalog | null {
-  return cachedCatalog;
+  if (!modFileSettled || modFileVersion !== getRuntimeAssetContextVersion()) return null;
+  return baseLoaded || cachedCatalog ? withOverlay(cachedCatalog) : overlaySource() ? withOverlay(null) : null;
 }
 
 /**
@@ -95,12 +176,47 @@ function buildWeaponMaterial(def: Jyx2WeaponMeshDef): THREE.MeshStandardMaterial
   });
 }
 
+/** Loads a glTF / GLB weapon (MOD-local paths resolve against the active MOD), keeping its own materials. */
+async function loadGltfWeapon(def: Jyx2WeaponMeshDef, url: string): Promise<THREE.Group> {
+  const asset = await loadNativeModelAsset(url);
+  const group = new THREE.Group();
+  group.add(asset.root);
+  if (def.stripRootTransform) normalizeWeaponFbxRoot(group, true);
+  const override = def.textureUrl || def.colorHex ? buildWeaponMaterial(def) : null;
+  group.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      const mesh = obj as THREE.Mesh;
+      if (override) mesh.material = override;
+      mesh.castShadow = true;
+      mesh.receiveShadow = false;
+      mesh.frustumCulled = false;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) {
+        if (m) m.side = THREE.DoubleSide;
+      }
+    }
+  });
+  markSharedModelSubtree(group);
+  return group;
+}
+
 async function loadWeaponTemplate(def: Jyx2WeaponMeshDef): Promise<THREE.Group> {
-  const key = `${def.id}::${def.fbxUrl}::${def.textureUrl ?? ''}`;
+  const url = getWeaponMeshUrl(def);
+  if (!url) throw new Error(`weapon ${def.id} has no mesh url`);
+  // MOD-local meshes depend on the active MOD's asset resolver.
+  const ctx = isLocalModAssetPath(url) ? `::mod${getRuntimeAssetContextVersion()}` : '';
+  const key = `${def.id}::${url}::${def.textureUrl ?? ''}::${def.colorHex ?? ''}${ctx}`;
   let cached = weaponTemplateCache.get(key);
+  if (!cached && getWeaponMeshFormat(url) === 'gltf') {
+    cached = loadGltfWeapon(def, url).catch((err) => {
+      weaponTemplateCache.delete(key);
+      throw err;
+    });
+    weaponTemplateCache.set(key, cached);
+  }
   if (!cached) {
     cached = weaponFbxLoader
-      .loadAsync(withBasePath(def.fbxUrl))
+      .loadAsync(withBasePath(url))
       .then((group) => {
         normalizeWeaponFbxRoot(group, def.stripRootTransform);
         const sharedMat = buildWeaponMaterial(def);
@@ -195,6 +311,9 @@ export function findCharacterBindBone(
     if (exact) return exact;
     const low = byLower.get(preferredBoneName.toLowerCase());
     if (low) return low;
+    // GLTFLoader drops reserved characters from node names (`mixamorig:Spine2` -> `mixamorigSpine2`).
+    const sanitized = byLower.get(THREE.PropertyBinding.sanitizeNodeName(preferredBoneName).toLowerCase());
+    if (sanitized) return sanitized;
 
     // Handle QuickRigCharacter_RightHand <-> QuickRigCharacter1_RightHand or prefix variants
     const suffix = preferredBoneName.split(/[_:]/).pop()?.toLowerCase();
@@ -279,6 +398,8 @@ function buildAutoRightHandMountSpec(
 
 export interface WeaponMountRequestOptions {
   roleName?: string;
+  /** MOD `CharacterDef.id` (looked up in the catalog's `byCharacterId` first). */
+  characterId?: string;
   modelUrl?: string;
   category?: SkillCategory;
 }
@@ -337,13 +458,14 @@ export function createCharacterWeaponController(
         return;
       }
 
-      const catalog = cachedCatalog ?? (await loadJyx2WeaponCatalog());
+      const catalog = getCachedJyx2WeaponCatalog() ?? (await loadJyx2WeaponCatalog());
       if (seq !== mountSeq || !catalog) return;
 
       const modelUrl = opts.modelUrl ?? defaultModelUrl;
       let spec = resolveWeaponMountFromCatalog(catalog, effectiveCode, {
         roleName: opts.roleName,
         modelUrl,
+        characterId: opts.characterId,
       });
 
       let bindBone = spec ? findCharacterBindBone(modelRoot, spec.bindBone) : null;

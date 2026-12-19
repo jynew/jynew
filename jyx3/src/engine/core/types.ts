@@ -74,6 +74,8 @@ export interface BattleVfxRequest {
   durationMs?: number;
   isGhostShadowOn?: boolean;
   ghostShadowColor?: string;
+  /** `false`: skip skill / hit-cell VFX (MOD setting); attack animation, hit reactions and popups stay. */
+  effects?: boolean;
 }
 
 export interface CharacterCatalogEntry {
@@ -406,7 +408,7 @@ export interface AnimatedCharacterHandle {
   modelUrl?: string;
   mountWeapon?: (
     weaponCode?: number | null,
-    opts?: { roleName?: string; modelUrl?: string; category?: SkillCategory }
+    opts?: { roleName?: string; characterId?: string; modelUrl?: string; category?: SkillCategory }
   ) => Promise<void>;
   unmountWeapon?: () => void;
   getMountedWeaponCode?: () => number;

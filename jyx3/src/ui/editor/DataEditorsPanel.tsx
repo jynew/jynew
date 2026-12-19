@@ -2246,7 +2246,7 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
                 onChange={(v) =>
                   mutateMod((d) => {
                     const b = d.battles.find((x) => x.id === battle.id);
-                    if (b) b.maxPartySize = Math.max(1, Math.min(6, v || 6));
+                    if (b) b.maxPartySize = Math.max(1, Math.min(30, v || 6));
                   })
                 }
               />

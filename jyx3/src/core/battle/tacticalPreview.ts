@@ -147,7 +147,7 @@ export function previewAt(
         skill,
         skill.damageType === 1 ? effectLevel : level,
         mod,
-        { units: state.units, targetCenterPos: valid },
+        { units: state.units, targetCenterPos: valid, state },
         hooks
       );
       if (Number.isFinite(value)) {

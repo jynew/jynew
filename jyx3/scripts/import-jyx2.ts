@@ -58,7 +58,12 @@ interface ExportedMetaJson {
     radius: number;
     targetNodeNames?: string[];
     targetNodePaths?: string[];
+    /** Written by exporters that have no `.unity` source to re-parse (V1.x bundle scenes). */
+    isActive?: boolean;
+    nodePath?: string;
   }>;
+  /** Renderers that only cast shadows (bundle exports; otherwise parsed from the `.unity`). */
+  shadowOnlyNodePaths?: string[];
   events: Array<{
     name: string;
     eventIndex: number;
@@ -1101,13 +1106,30 @@ interface BuildModOptions {
   configDirOverride?: string;
   /** Engine limits of the MOD (V1.x Workshop builds raise attribute / skill level caps). */
   rules?: ModRules;
+  /**
+   * A V1.x Workshop MOD unpacked from its AssetBundles (not one of the archived `jyx2/` MODs):
+   * story Lua, scene exports and URLs come from here instead of `jyx2/Assets/Mods/<modFolder>`.
+   */
+  external?: {
+    /** Folder holding the MOD's story scripts (`ka<eventId>.lua`). */
+    luaDir: string;
+    /** Only Lua files whose name matches are story events (helper modules are skipped). */
+    luaFilePattern?: RegExp;
+    /** Folder holding the MOD's exported `<scene>.glb` + `<scene>.meta.json`. */
+    sceneDir: string;
+    /** URL prefix the MOD serves those files under (e.g. `assets/scenes/`). */
+    sceneUrlPrefix: string;
+    /** Story scripts are supplied separately (compiled from the MOD's structured Lua). */
+    skipScriptTranspile?: boolean;
+  };
 }
 
 export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
   const modDir = path.join(JYX2_ROOT, 'Assets', 'Mods', opts.modFolder);
   const configDir = opts.configDirOverride ?? path.join(modDir, 'Configs', 'Lua');
-  const luaDir = path.join(modDir, 'Lua');
-  const mapsDir = path.join(modDir, 'Maps', 'GameMaps');
+  const luaDir = opts.external?.luaDir ?? path.join(modDir, 'Lua');
+  // External MODs have no `.unity` sources: point at their export folder so no archived scene leaks in.
+  const mapsDir = opts.external?.sceneDir ?? path.join(modDir, 'Maps', 'GameMaps');
 
   const tables = await loadLuaTables(configDir);
   const toArr = (v: unknown): Array<Record<string, unknown>> =>
@@ -1131,6 +1153,7 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
   if (fs.existsSync(luaDir)) {
     for (const file of fs.readdirSync(luaDir)) {
       if (!file.endsWith('.lua')) continue;
+      if (opts.external?.luaFilePattern && !opts.external.luaFilePattern.test(file)) continue;
       const stem = file.replace(/\.lua$/i, '');
       const key = stem.startsWith('ka') ? stem.slice(2) : stem;
       const code = fs
@@ -1348,20 +1371,20 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
       attack: Math.max(1, Number(ch.Attack ?? 20)),
       defence: Math.max(0, Number(ch.Defence ?? 15)),
       qinggong: Math.max(1, Number(ch.Qinggong ?? 20)),
-      iq: Math.max(1, Math.min(100, Number(ch.IQ ?? 50))),
-      heal: Math.max(0, Math.min(100, Number(ch.Heal ?? 0))),
-      usePoison: Math.max(0, Math.min(100, Number(ch.UsePoison ?? 0))),
-      dePoison: Math.max(0, Math.min(100, Number(ch.DePoison ?? 0))),
-      antiPoison: Math.max(0, Math.min(100, Number(ch.AntiPoison ?? 0))),
-      quanzhang: Math.max(0, Math.min(100, Number(ch.Quanzhang ?? 0))),
-      yujian: Math.max(0, Math.min(100, Number(ch.Yujian ?? 0))),
-      shuadao: Math.max(0, Math.min(100, Number(ch.Shuadao ?? 0))),
-      qimen: Math.max(0, Math.min(100, Number(ch.Qimen ?? 0))),
-      anqi: Math.max(0, Math.min(100, Number(ch.Anqi ?? 0))),
-      wuxuechangshi: Math.max(0, Math.min(100, Number(ch.Wuxuechangshi ?? 0))),
-      pinde: Math.max(0, Math.min(100, Number(ch.Pinde ?? 50))),
-      shengwang: Math.max(0, Math.min(999, Number(ch.Shengwang ?? 0))),
-      attackPoison: Math.max(0, Math.min(100, Number(ch.AttackPoison ?? 0))),
+      iq: Math.max(1, Math.min(importCaps.attrCaps.iq, Number(ch.IQ ?? 50))),
+      heal: Math.max(0, Math.min(importCaps.attrCaps.heal, Number(ch.Heal ?? 0))),
+      usePoison: Math.max(0, Math.min(importCaps.attrCaps.usePoison, Number(ch.UsePoison ?? 0))),
+      dePoison: Math.max(0, Math.min(importCaps.attrCaps.dePoison, Number(ch.DePoison ?? 0))),
+      antiPoison: Math.max(0, Math.min(importCaps.attrCaps.antiPoison, Number(ch.AntiPoison ?? 0))),
+      quanzhang: Math.max(0, Math.min(importCaps.attrCaps.quanzhang, Number(ch.Quanzhang ?? 0))),
+      yujian: Math.max(0, Math.min(importCaps.attrCaps.yujian, Number(ch.Yujian ?? 0))),
+      shuadao: Math.max(0, Math.min(importCaps.attrCaps.shuadao, Number(ch.Shuadao ?? 0))),
+      qimen: Math.max(0, Math.min(importCaps.attrCaps.qimen, Number(ch.Qimen ?? 0))),
+      anqi: Math.max(0, Math.min(importCaps.attrCaps.anqi, Number(ch.Anqi ?? 0))),
+      wuxuechangshi: Math.max(0, Math.min(importCaps.attrCaps.wuxuechangshi, Number(ch.Wuxuechangshi ?? 0))),
+      pinde: Math.max(0, Math.min(importCaps.attrCaps.pinde, Number(ch.Pinde ?? 50))),
+      shengwang: Math.max(0, Math.min(importCaps.attrCaps.shengwang, Number(ch.Shengwang ?? 0))),
+      attackPoison: Math.max(0, Math.min(importCaps.attrCaps.attackPoison, Number(ch.AttackPoison ?? 0))),
       zuoyouhubo: Number(ch.Zuoyouhubo ?? 0) > 0,
       hpInc: Math.max(1, Number(ch.HpInc ?? 18)),
       skills: charSkills.length > 0 ? charSkills : [{ skillId: skills[0].id, level: 1 }],
@@ -1396,7 +1419,9 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
 
   // Pass 1: Preload all exported .meta.json files so portal resolution can cross-reference target spawns & BigMap dry land
   const modKey = opts.modFolder.toLowerCase();
-  const modSceneDir = path.join(PUBLIC_3D_ASSETS, 'scenes', modKey);
+  const modSceneDir = opts.external?.sceneDir ?? path.join(PUBLIC_3D_ASSETS, 'scenes', modKey);
+  const sceneUrl = (file: string): string =>
+    opts.external ? `${opts.external.sceneUrlPrefix}${file}` : `/assets/jyx2-3d/scenes/${modKey}/${file}`;
   const exactStemByMapId = new Map<string, string>();
   const metaByMapId = new Map<string, ExportedMetaJson>();
   for (const m of rawMaps) {
@@ -1482,8 +1507,8 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
               z: tp.z,
               radius: tp.radius,
               targetNodePaths: tp.targetNodePaths ?? [],
-              isActive: matchedUnityTp ? matchedUnityTp.isActive : true,
-              nodePath: matchedUnityTp?.nodePath || undefined,
+              isActive: matchedUnityTp ? matchedUnityTp.isActive : tp.isActive ?? true,
+              nodePath: matchedUnityTp?.nodePath || tp.nodePath || undefined,
             };
           }),
         }
@@ -1912,14 +1937,16 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
       name: mapName,
       subtitle: isWorld ? '纵横武林 · 四海豪杰聚中原' : sceneFile,
       unitySceneName: sceneFile || undefined,
-      sceneGltfUrl: hasReal3d ? `/assets/jyx2-3d/scenes/${modKey}/${sceneFile}.glb` : undefined,
-      sceneMetaUrl: hasReal3d ? `/assets/jyx2-3d/scenes/${modKey}/${sceneFile}.meta.json` : undefined,
+      sceneGltfUrl: hasReal3d ? sceneUrl(`${sceneFile}.glb`) : undefined,
+      sceneMetaUrl: hasReal3d ? sceneUrl(`${sceneFile}.meta.json`) : undefined,
       isWorldMap: isWorld,
       hasPointLight: tags.includes('POINTLIGHT') || undefined,
       noNavAgent: tags.includes('NONAVAGENT') || undefined,
       shadowOnlyNodePaths: unityParsedForPortals?.shadowOnlyNodePaths?.length
         ? unityParsedForPortals.shadowOnlyNodePaths
-        : undefined,
+        : exportedMeta?.shadowOnlyNodePaths?.length
+          ? exportedMeta.shadowOnlyNodePaths
+          : undefined,
       theme,
       groundSize: Math.min(320, spanGround),
       bgmId:
@@ -1968,7 +1995,7 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
       .filter((id) => id >= 0 && charSet.has(String(id)))
       .map((id) => ({ characterId: String(id) }));
 
-    const battleUnityCandidates = battleMapName
+    const battleUnityCandidates = battleMapName && !opts.external
       ? [
           path.join(modDir, 'Maps', 'BattlesMaps', `${battleMapName}.unity`),
           path.join(mapsDir, `${battleMapName}.unity`),
@@ -1978,18 +2005,17 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
     const battleUnityPath = battleUnityCandidates.find((p) => fs.existsSync(p));
     const battleShadowOnly = battleUnityPath
       ? parseUnitySceneFile(battleUnityPath).shadowOnlyNodePaths
-      : [];
+      : hasBattle3d
+        ? ((JSON.parse(fs.readFileSync(battleMetaPath, 'utf-8')) as ExportedMetaJson)
+            .shadowOnlyNodePaths ?? [])
+        : [];
 
     return {
       id: String(idNum),
       name: String(b.Name ?? `战斗${idNum}`),
       sceneId: startSceneId,
-      battleSceneGltfUrl: hasBattle3d
-        ? `/assets/jyx2-3d/scenes/${modKey}/${battleMapName}.glb`
-        : undefined,
-      battleSceneMetaUrl: hasBattle3d
-        ? `/assets/jyx2-3d/scenes/${modKey}/${battleMapName}.meta.json`
-        : undefined,
+      battleSceneGltfUrl: hasBattle3d ? sceneUrl(`${battleMapName}.glb`) : undefined,
+      battleSceneMetaUrl: hasBattle3d ? sceneUrl(`${battleMapName}.meta.json`) : undefined,
       shadowOnlyNodePaths: battleShadowOnly.length > 0 ? battleShadowOnly : undefined,
       bgmId: String(b.Music ?? 5),
       canRetreat: true,
@@ -2113,7 +2139,7 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
     shops,
     events: [],
     preset: 'classic-wuxia',
-    scripts: opts.modFolder === 'xiastart_roguelike' ? {} : Object.fromEntries(
+    scripts: opts.modFolder === 'xiastart_roguelike' || opts.external?.skipScriptTranspile ? {} : Object.fromEntries(
       Object.entries(luaScripts).map(([k, luaCode]) => {
         const tsKey = k.includes('/') ? k : `events/${k}`;
         return [tsKey, transpileLuaEventToTs(luaCode, k).code];
@@ -2124,6 +2150,8 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
   // Validate the actual shipped scripts. The roguelike event loop is authored
   // in TypeScript and deliberately replaces the archived Lua events.
   const modPkg = opts.modFolder === 'xiastart_roguelike' ? applyRoguelikeTsScripts(baseMod) : baseMod;
+  // External MODs get their scripts attached by the caller, which validates the finished package.
+  if (opts.external?.skipScriptTranspile) return modPkg;
   const report = validateMod(modPkg);
   if (!report.valid) {
     console.error(`[Import ${opts.modFolder}] Validation Errors:`, report.errors.slice(0, 10));

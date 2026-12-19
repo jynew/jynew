@@ -1,5 +1,6 @@
 import type { CoreHookMap, CoreHookName, SupportEffect } from './hooks';
 import type { StoryContext } from './story';
+import type { ModOpenBagOptions, ModRunEventOptions, ModTeleportOptions, ModWorldBoatState } from '../core/extensions/coreHookTypes';
 import type {
   BattleDef,
   BattleState,
@@ -16,12 +17,18 @@ import type {
   ItemDef,
   ModAudioClipOptions,
   ModAudioSynthStep,
+  ModHotkeySpec,
+  ModSettingValue,
+  ModVideoOptions,
+  ModVideoOutcome,
+  StartNewGameOptions,
   ModPackage,
   ModRules,
   RoleInstance,
   SceneDef,
   ShopDef,
   SkillDef,
+  SpawnBattleUnitOptions,
 } from './types';
 
 export * from './types';
@@ -74,7 +81,18 @@ export interface Jyx3StateSdk {
   getLogs: () => string[];
   toast: (msg: string, tone?: 'info' | 'success' | 'warn') => void;
   autoSave: () => void;
-  teleport: (sceneId: string | number) => void;
+  /**
+   * Moves the party to a scene, optionally to a named arrival point (`spawn`) or exact `pos`.
+   * Fires `game.onBeforeTeleport` with `source` (default `'mod'`) and skips portal entry checks.
+   */
+  teleport: (sceneId: string | number, opts?: ModTeleportOptions) => void;
+  /** The saved world-map boat, or `null` when the scene's default boat spawn is used. */
+  getWorldBoat: () => ModWorldBoatState | null;
+  /**
+   * Moves / boards the world-map boat (merged into the current state; `null` resets it to the
+   * scene's default spawn). Takes effect the next time the world map loads (e.g. after `teleport`).
+   */
+  setWorldBoat: (patch: Partial<ModWorldBoatState> | null) => void;
 }
 
 export interface Jyx3BattleSdk {
@@ -91,16 +109,19 @@ export interface Jyx3BattleSdk {
   getTag: <T = unknown>(unitId: string, key: string) => T | undefined;
   setTag: (unitId: string, key: string, val: unknown) => void;
   queueExtraTurn: (unitId: string) => boolean;
-  spawnUnit: (opts: {
-    characterId: string;
-    team?: 'player' | 'enemy';
-    col?: number;
-    row?: number;
-    hpRatio?: number;
-    attrScale?: number;
-    unitId?: string;
-    name?: string;
-  }) => BattleUnit | null;
+  /**
+   * Adds a unit to the live battle (acts at the end of the current round). Build it from
+   * `characterId` or clone a unit on the field (`cloneOfUnitId`), then scale (`attrScale`) and
+   * override (`role`). Placed at `col`/`row`, next to `nearUnitId`, or near the centre.
+   */
+  spawnUnit: (opts: SpawnBattleUnitOptions) => BattleUnit | null;
+  /** Moves a unit to the other side (charm, defection). Returns `false` if it is not on the field. */
+  setUnitTeam: (unitId: string, team: 'player' | 'enemy') => boolean;
+  /** Battle speed scale (0.5–4; 1 = normal). A player setting, kept outside saves. */
+  getSpeed: () => number;
+  setSpeed: (scale: number) => void;
+  /** Speeds the HUD speed button cycles through (each 0.5–4); `null` restores the default 1× / 2× / 3×. */
+  setSpeedSteps: (steps: number[] | null) => void;
   addPopup: (col: number, row: number, text: string, tone?: CombatPopup['tone']) => void;
   addLog: (text: string) => void;
   /**
@@ -114,6 +135,12 @@ export interface Jyx3BattleSdk {
    * (`null` removes one), `items` its own supply. Returns false when there is no such unit.
    */
   updateUnit: (unitId: string, patch: BattleUnitPatch) => boolean;
+  /**
+   * Turns skill / hit-cell VFX on or off for this MOD (e.g. a "battle effects" setting);
+   * attack animations and damage popups always stay. Not saved: call it again on startup.
+   */
+  setVfxEnabled: (enabled: boolean) => void;
+  isVfxEnabled: () => boolean;
   /** Read-only tactical queries on the live battle (AI scripts, range checks). */
   query: Jyx3BattleQuerySdk;
 }
@@ -195,8 +222,13 @@ export interface Jyx3StorageSdk {
 }
 
 export interface Jyx3UiSdk {
-  openPanel: (panelId: string, params?: Record<string, unknown>) => void;
-  closePanel: (panelId?: string) => void;
+  /**
+   * Opens a custom panel. The promise settles when the panel closes, with the value passed to
+   * `closePanel(panelId, result)` (`undefined` when the player dismissed it); ignore it if unused.
+   */
+  openPanel: (panelId: string, params?: Record<string, unknown>) => Promise<unknown>;
+  /** Closes the open panel (or only `panelId`), handing `result` to whoever awaits `openPanel`. */
+  closePanel: (panelId?: string, result?: unknown) => void;
   refreshPanel: () => void;
   getOpenPanelId: () => string | null;
   panel: (
@@ -207,6 +239,54 @@ export interface Jyx3UiSdk {
     ) => CustomPanelSpec | undefined,
     opts?: HookRegisterOptions
   ) => string;
+  /**
+   * Registers a keyboard shortcut calling `actionApi` (args: `actionArgs` or `[id]`) in the given
+   * context(s) (default `'world'`). Players can rebind it under Settings → Key guide. Registering
+   * the same `id` again replaces it. MOD hotkeys run before the engine's own keys.
+   */
+  registerHotkey: (spec: ModHotkeySpec) => boolean;
+  unregisterHotkey: (id: string) => boolean;
+  /**
+   * Opens a shop; resolves when the player closes it. `shopId` may name no `mod.shops` entry —
+   * then `ui.getShopConfig` (ctx `shopId`) supplies the whole stock.
+   */
+  openShop: (shopId: string | number) => Promise<void>;
+  /** Opens the bag, optionally on a tab / sub-tab (`ui.getBagTabs`) with an item selected. */
+  openBag: (opts?: ModOpenBagOptions) => void;
+  /** Copies text to the system clipboard; resolves `false` when the platform refuses. */
+  copyText: (text: string) => Promise<boolean>;
+  /**
+   * Runs a story event from non-story code (custom APIs, hooks' follow-ups, hotkeys), e.g.
+   * `'lua:951'`, `'events/leave_hufei'`, a scene trigger id or `'api:Name'`. The event gets a full
+   * story context (dialogue, choices, battles). Inside a custom API call it runs within that call;
+   * resolves `true` once the event has finished, `false` (nothing started) when a story event is
+   * already running — story code should call its own context instead.
+   */
+  runEvent: (eventId: string | number, opts?: ModRunEventOptions) => Promise<boolean>;
+}
+
+/** Media playback (`jyx3.media.*`). */
+export interface Jyx3MediaSdk {
+  /**
+   * Plays a fullscreen video (MOD-local `assets/video/xxx.mp4|webm` or URL) and resolves when it
+   * ends (`'ended'`), the player skips it (`'skipped'`, Esc / Space / Enter / click) or it fails
+   * (`'error'`). The music pauses meanwhile unless `muteBgm: false`.
+   */
+  playVideo: (path: string, opts?: ModVideoOptions) => Promise<ModVideoOutcome>;
+}
+
+/** Title-screen flow and MOD settings (`jyx3.game.*`). */
+export interface Jyx3GameSdk {
+  /**
+   * Starts the new-game flow (naming, roll) as if "New game" was pressed, with `params` handed to
+   * `game.beforeNewGame`, `rpg.onRollProtagonist`, `ui.getRollPanelExtra` and `game.onNewGame`.
+   * Only works on the title screen (e.g. from a `ui.getTitleButtons` API); returns `false` elsewhere.
+   */
+  startNewGame: (opts?: StartNewGameOptions) => boolean;
+  /** Current value of a `ui.getSettingsExtra` entry (stored value, else its default). */
+  getSetting: <T extends ModSettingValue = ModSettingValue>(id: string) => T | undefined;
+  /** Saves a settings entry value and fires `game.onSettingChange`. */
+  setSetting: (id: string, value: ModSettingValue) => void;
 }
 
 export interface Jyx3AudioSdk {
@@ -365,6 +445,8 @@ export interface Jyx3Sdk {
   readonly storage: Jyx3StorageSdk;
   readonly ui: Jyx3UiSdk;
   readonly audio: Jyx3AudioSdk;
+  readonly media: Jyx3MediaSdk;
+  readonly game: Jyx3GameSdk;
   readonly i18n: Jyx3I18nSdk;
   readonly shared: Record<string, unknown>;
   /** Engine-level access; `undefined` unless the `engine` permission was granted. @unstable */

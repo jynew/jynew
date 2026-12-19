@@ -3,6 +3,7 @@ import type { TranslationCatalog } from '../../types';
 /** Engine-level MOD permission (docs/ENGINE_MOD_PERMISSION_DESIGN.md). */
 const messages: TranslationCatalog = {
   "MOD 安全": "MOD Safety",
+  "sdk.state.setRules 参数无效：{message}": "Invalid sdk.state.setRules argument: {message}",
   "MOD 已卸载，无法注册引擎覆写": "The MOD has been unloaded; engine overrides can no longer be registered",
   "MOD 引擎权限申请": "MOD engine permission request",
   "MOD 权限": "MOD Permissions",

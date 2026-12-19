@@ -6,6 +6,7 @@ import {
   inferModelFormatFromPath,
   isAudioAssetFormat,
   isImageAssetFormat,
+  isVideoAssetFormat,
   isModelAssetFormat,
   isProjectDirContent,
   MANAGED_PRUNE_PREFIXES,
@@ -2094,6 +2095,8 @@ function guessAssetMimeType(relPath: string): string {
   if (lower.endsWith('.wav')) return 'audio/wav';
   if (lower.endsWith('.ogg')) return 'audio/ogg';
   if (lower.endsWith('.m4a')) return 'audio/mp4';
+  if (lower.endsWith('.mp4')) return 'video/mp4';
+  if (lower.endsWith('.webm')) return 'video/webm';
   return 'application/octet-stream';
 }
 
@@ -2569,6 +2572,7 @@ export async function importModAssetFiles(
     audio: 'audio',
     vfx: 'vfx',
     ui: 'ui',
+    video: 'video',
   };
   const subFolder = folderMap[category] ?? 'ui';
 
@@ -2576,6 +2580,7 @@ export async function importModAssetFiles(
     const fmt = inferAssetFormatFromPath(f.name);
     if (!fmt) return false;
     if (category === 'audio') return isAudioAssetFormat(fmt);
+    if (category === 'video') return isVideoAssetFormat(fmt);
     if (category === 'vfx') return isImageAssetFormat(fmt) || isModelAssetFormat(fmt);
     return isImageAssetFormat(fmt);
   });
@@ -2584,7 +2589,9 @@ export async function importModAssetFiles(
     const hint =
       category === 'audio'
         ? '.mp3 / .wav / .ogg'
-        : category === 'vfx'
+        : category === 'video'
+          ? '.mp4 / .webm'
+          : category === 'vfx'
           ? '.png / .jpg / .webp / .svg / .glb / .gltf / .fbx / .obj'
           : '.png / .jpg / .webp / .svg';
     return { ok: false, entries: [], error: t('请选择支持的资源文件（{hint}）', { hint }) };

@@ -113,7 +113,7 @@ pnpm run mod:project apply-patch local-mods/sample-work patch.json
 
 `apply-patch` validates and applies typed operations defined in `src/core/mod/aiModPatch.ts` (`updateMeta`, `updateStartConfig`, `upsertScene`, `patchScene`, `deleteScene`, `upsertProp`, `deleteProp`, `upsertNpc`, etc.) and immediately runs `validateMod` before writing back to disk.
 
-For AI-assisted migration of legacy V1.x (Unity/xLua) MODs (AssetBundles, `Configs/Lua/*.lua`, structured `ka*.lua`, and `hotfix.lua`) into JYX3 V2.0 pure TypeScript, follow the repo skill at `.agents/skills/jyx2-hotfix-migration/` (`SKILL.md`, `REFERENCE.md`, `EXAMPLES.md`) and the creator-facing prompt templates in `handbook/mod-developer-handbook.zh-CN.md` (Section `0.3`).
+For AI-assisted migration of legacy V1.x (Unity/xLua) MODs (AssetBundles, `Configs/Lua/*.lua`, structured `ka*.lua`, and `hotfix.lua`) into JYX3 V2.0 pure TypeScript, follow the repo skill at `.agents/skills/jyx2-hotfix-migration/` (`SKILL.md`, `REFERENCE.md`, `EXAMPLES.md`, and **`PITFALLS.md`** — lessons from the full 《群侠传·诗酒芳华录》 port: rebuilding missing V1 `base_assets`, exporting the MOD's own scenes, Lua → TS async colouring, hotfix double-application, story context in custom APIs, mini-game panel layout). The generic converter is `scripts/convert-v1-workshop.ts` (`--src --scenes --scripts --assets --models --displays --media --out`); the migrated MOD lives in git-ignored `local-mods/` and is never committed and the creator-facing prompt templates in `handbook/mod-developer-handbook.zh-CN.md` (Section `0.3`).
 
 ### Workshop V1.x conversion: maintainer notes
 

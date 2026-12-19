@@ -7,7 +7,9 @@ description: Migrates legacy V1.x JYX2 (Unity/xLua) MODs — including Steam Wor
 
 JYX3 does **not** run legacy Unity/xLua C# reflection (`require('xlua.util')`, `util.hotfix_ex`, `CS.UnityEngine.*`, `xlua.private_accessible`) or Lua 5.4 at runtime. All MOD logic and events run as **pure TypeScript** (`ES2022`, `strict: true`) inside `TsModRuntime` backed by `declare module 'jyx3'` (`.jyx3/jyx3.d.ts`).
 
-This workflow was validated end-to-end on Steam Workshop #1 non-remake V1.x MOD **《群侠传·诗酒芳华录》** (`2962729276` / `jy_ry` V040.02): **1,527 Lua events** (`1,523` structured AST transpiled + `4` manual TS overrides + `0` stubs), **109 `util.hotfix_ex` hooks**, **9 `customTables`**, **96 scenes** (`85` 3D JYX2 + `11` procedural), passing `pnpm run validate:mod` with `Errors: 0, Warnings: 0` and live PC Tauri runtime verification.
+This workflow was validated end-to-end on Steam Workshop #1 non-remake V1.x MOD **《群侠传·诗酒芳华录》** (`2962729276` / `jy_ry` V040.02): **124 scenes exported from the MOD's own bundles**, **801 characters** (228 MOD-own models re-skinned onto built-in rigs), **489 skill displays**, **1,527 compiled Lua events** on a V1 compatibility runtime, **105 active `util.hotfix_ex` patches** (95 implemented + 10 justified drops; 4 more were commented out in the source), passing `pnpm run validate:mod` with `Errors: 0, Warnings: 0` plus in-browser play tests.
+
+> **Read [PITFALLS.md](PITFALLS.md) first** — missing `base_assets`, UnityPy weight bug, static batching, async colouring, double-applied hotfixes, story context in custom APIs, mini-game panel layout, and test workflow. The generic converter is `jyx3/scripts/convert-v1-workshop.ts`.
 
 ---
 
@@ -18,9 +20,7 @@ When the source is a Steam Workshop AssetBundle folder (`<id>.xml`, `<id>_mod`, 
 1. Create an isolated Python venv inside your scratch directory and install `UnityPy` (never modify `jyx3/package.json` or `jyx3/src-tauri/Cargo.toml`).
 2. Extract `TextAsset`s (`ModSetting.json`, `Configs/Lua/*.lua`, `Lua/ka*.lua`, `hotfix.lua`, helper `.lua` files), `Texture2D` (`assets/cover.jpg`, `assets/head/*.png`, `assets/items/*.png`), `AudioClip` (`assets/musics/`, `assets/sound/`), and `.unity` scene `Transform` + `Jyx2EventObject` metadata.
 3. **Verified Unity → Three.js GLTF coordinate mapping**: `three = (-unity_x, unity_y, unity_z)` (verified 1:1 against `70_xiaoxiamiju.meta.json`).
-4. **Scene strategy**:
-   - Match extracted scene stems against `jyx3/public/assets/jyx2-3d/scenes/jyx2/*.meta.json`. For matching scenes, clone the base JYX2 3D `SceneDef` and overlay the V1.x MOD's `interactiveEventId` / `useItemEventId` / `enterEventId` bindings plus any new portals/NPCs/triggers.
-   - For brand-new V1.x scenes absent from JYX3's built-in 3D GLB library, emit procedural scenes with valid `theme`, `battleGrid`, and `Vec3` `scale` (`{ x, y, z }`).
+4. **Scene strategy**: export **every** scene of the MOD's `*_maps` bundle to `assets/scenes/<scene>.glb` + `.meta.json` (same fields as `tools/unity-exporter/Jyx3GltfSceneExporter.cs`). Do not rely on the built-in `jyx2` scenes: Steam builds prune them, and Workshop MODs often rework them. This needs the V1 `base_assets` references rebuilt — see [PITFALLS.md §1](PITFALLS.md#1-assets--assetbundles).
 5. Store all extraction scripts and intermediate dumps in scratch; never touch `jyx2/` (strictly read-only).
 
 ### Stage 1 — Data Tables & `data/custom-tables.json`
@@ -30,7 +30,7 @@ When the source is a Steam Workshop AssetBundle folder (`<id>.xml`, `<id>_mod`, 
    - `CharacterDef.modelStyle`: `hero` | `swordswoman` | `elder` | `monk` | `bandit` | `villain` | `scholar` | `merchant` (map non-standard styles like `'maiden'` → `'swordswoman'`).
    - `SceneProp.scale`: `Vec3` (`{ x, y, z }`), never a bare number.
    - Prune dangling references (e.g. `item.onlySuitableRoleId` not in `validCharIds`).
-3. Put V1.x-only extra columns and auxiliary tables (e.g. skill/item/map extras, buff defs, extra weapon synergies, challenge/NG+ tables) into **`data/custom-tables.json`** (`CustomTableDef[]`):
+3. Also keep **every** V1 table whole as `v1cfg_<table>` (all columns, row id = `Id`) so compiled V1 code reads original values (`convert-v1-workshop.ts` does this). Put V1.x-only extra columns and auxiliary tables (e.g. skill/item/map extras, buff defs, extra weapon synergies, challenge/NG+ tables) into **`data/custom-tables.json`** (`CustomTableDef[]`):
    - **Every row in a custom table MUST have a unique string `id`** (deduplicate composite-key tables before writing).
    - Sync `.jyx3/jyx3.d.ts` with `generateCustomTablesDtsAugmentation(mod.customTables)` and write `DEFAULT_MOD_TSCONFIG_JSON` to `tsconfig.json`.
 
@@ -52,6 +52,8 @@ Recommended modular layout (never dump everything into one monolith):
 - `scripts/events/*.ts` — async story scripts (`export async function run(ctx: StoryContext): Promise<void>`).
 
 ### Stage 3 — Bulk `ka*.lua` → Strict TypeScript Transpilation
+> **Preferred for large MODs**: compile all Lua (events + helper modules + `hotfix.lua` bodies) with whole-program async colouring onto a small V1 compatibility runtime (`shared/v1/*`), then wire the hotfix registry to SDK hooks in hand-written `rules/*.ts`. See [PITFALLS.md §2](PITFALLS.md#2-lua--typescript).
+
 > **Important pitfall**: `jyx3/scripts/luaToTsTranspiler.ts` is built for flat JYX2 `::label::`/`goto` scripts and splits on `;` inside `if ... then ... else ... end` blocks. For V1.x MODs that use structured Lua control flow (`if/elseif/else`, `for`, `for..in`, `while`, `local function`), **write an offline recursive-descent Lua lexer + parser + strict TypeScript emitter** instead.
 
 Key emitter rules to hit `Errors: 0` on the first pass:

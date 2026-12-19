@@ -106,6 +106,9 @@
           "additionalProperties": {
             "type": "string"
           }
+        },
+        "saveWorldMapOnly": {
+          "type": "boolean"
         }
       }
     },
@@ -892,6 +895,12 @@
           },
           "jyx2ItemType": {
             "type": "integer"
+          },
+          "usableFromBag": {
+            "type": "boolean"
+          },
+          "useScript": {
+            "type": "string"
           }
         },
         "required": [
@@ -2439,6 +2448,287 @@
         }
       }
     },
+    "weaponCatalog": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "defaults": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "weapons": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string"
+              },
+              "fbxUrl": {
+                "type": "string"
+              },
+              "textureUrl": {
+                "type": "string"
+              },
+              "colorHex": {
+                "type": "string"
+              },
+              "stripRootTransform": {
+                "type": "boolean"
+              },
+              "bladeAxisZ": {
+                "anyOf": [
+                  {
+                    "const": 1
+                  },
+                  {
+                    "const": -1
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "byModel": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "weaponId": {
+                  "type": "string"
+                },
+                "bindBone": {
+                  "type": "string"
+                },
+                "position": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "quaternion": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "minItems": 4,
+                  "maxItems": 4
+                },
+                "scale": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "number"
+                        }
+                      ],
+                      "minItems": 3,
+                      "maxItems": 3
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "weaponId"
+              ]
+            }
+          }
+        },
+        "byRoleName": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "weaponId": {
+                  "type": "string"
+                },
+                "bindBone": {
+                  "type": "string"
+                },
+                "position": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "quaternion": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "minItems": 4,
+                  "maxItems": 4
+                },
+                "scale": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "number"
+                        }
+                      ],
+                      "minItems": 3,
+                      "maxItems": 3
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "weaponId"
+              ]
+            }
+          }
+        },
+        "byCharacterId": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "weaponId": {
+                  "type": "string"
+                },
+                "bindBone": {
+                  "type": "string"
+                },
+                "position": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "quaternion": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "minItems": 4,
+                  "maxItems": 4
+                },
+                "scale": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "number"
+                        }
+                      ],
+                      "minItems": 3,
+                      "maxItems": 3
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "weaponId"
+              ]
+            }
+          }
+        }
+      }
+    },
     "preset": {
       "type": "string",
       "enum": [
@@ -2480,7 +2770,8 @@
               "icon",
               "audio",
               "vfx",
-              "ui"
+              "ui",
+              "video"
             ],
             "default": "prop"
           },
@@ -2497,7 +2788,9 @@
               "svg",
               "mp3",
               "wav",
-              "ogg"
+              "ogg",
+              "mp4",
+              "webm"
             ],
             "default": "glb"
           },

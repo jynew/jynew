@@ -31,7 +31,7 @@ describe('JYX2 1:1 Battle Weapon Mounting', () => {
 
     expect(Object.keys(catalog.weapons).length).toBeGreaterThanOrEqual(8);
     for (const def of Object.values(catalog.weapons)) {
-      const fbxPath = path.join(publicRoot, def.fbxUrl.replace(/^\/+/, ''));
+      const fbxPath = path.join(publicRoot, (def.fbxUrl ?? '').replace(/^\/+/, ''));
       expect(fs.existsSync(fbxPath), `missing weapon FBX: ${def.fbxUrl}`).toBe(true);
       if (def.textureUrl) {
         const texPath = path.join(publicRoot, def.textureUrl.replace(/^\/+/, ''));

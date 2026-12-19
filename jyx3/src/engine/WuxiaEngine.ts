@@ -2033,7 +2033,7 @@ export class WuxiaEngine {
     });
   }
 
-  public setBattleSpeed(speed: 1 | 2): void {
+  public setBattleSpeed(speed: number): void {
     this.battleStage.setBattleSpeed(speed);
   }
 

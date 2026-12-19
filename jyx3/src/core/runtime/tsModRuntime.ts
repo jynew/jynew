@@ -6,11 +6,19 @@ import type {
   CustomLuaApiMeta,
   ModExtensionHostAdapter,
   ModExtensionLogEntry,
+  ModHotkeySpec,
+  ModSettingValue,
   RegisteredHookSummary,
 } from '../extensions/coreHookTypes';
+import {
+  modSettingStorageKey,
+  normalizeModSettingEntries,
+  resolveModSettingValue,
+  sanitizeHotkeySpec,
+} from '../extensions/modUiInput';
+import { createPanelResultBroker } from './panelResultBroker';
 import type { BattleState, BattleUnit, GridCoord } from '../presets/classicWuxia/battleEngine';
 import * as battleModule from '../presets/classicWuxia/battleEngine';
-import { createRoleInstance } from '../presets/classicWuxia/roleLogic';
 import * as rpgModule from '../presets/classicWuxia/roleLogic';
 import * as eventsModule from '../events/eventRunner';
 import * as schemaModule from '../schema/modSchema';
@@ -118,6 +126,8 @@ function createDefaultHostAdapter(mod: ModPackage): ModExtensionHostAdapter {
   const logs: string[] = [];
   let silver = 0;
   let openPanelId: string | null = null;
+  let vfxEnabled = true;
+  const panelResults = createPanelResultBroker();
   return {
     getMod: () => mod,
     getSceneId: () => mod.startSceneId ?? '0',
@@ -139,8 +149,20 @@ function createDefaultHostAdapter(mod: ModPackage): ModExtensionHostAdapter {
     storageRemove: (k) => { storage.delete(k); },
     storageKeys: () => Array.from(storage.keys()),
     storageClear: () => { storage.clear(); },
-    openCustomPanel: (panelId) => { openPanelId = panelId; },
-    closeCustomPanel: (panelId) => { if (!panelId || openPanelId === panelId) openPanelId = null; },
+    openCustomPanel: (panelId) => {
+      if (openPanelId && openPanelId !== panelId) panelResults.settle(openPanelId);
+      openPanelId = panelId;
+      return panelResults.wait(panelId);
+    },
+    closeCustomPanel: (panelId, result) => {
+      if (!openPanelId || (panelId && openPanelId !== panelId)) return;
+      const closed = openPanelId;
+      openPanelId = null;
+      panelResults.setResult(closed, result);
+      panelResults.settle(closed);
+    },
+    setBattleVfxEnabled: (enabled) => { vfxEnabled = enabled; },
+    isBattleVfxEnabled: () => vfxEnabled,
     refreshCustomPanel: () => {},
     getOpenCustomPanelId: () => openPanelId,
   };
@@ -171,83 +193,6 @@ export function resolveVirtualImportPath(
     if (typeof scripts[candidate] === 'string') return candidate;
   }
   return null;
-}
-
-function spawnIntoBattleState(
-  mod: ModPackage,
-  st: BattleState,
-  opts: {
-    characterId: string;
-    team: 'player' | 'enemy';
-    col?: number;
-    row?: number;
-    hpRatio?: number;
-    attrScale?: number;
-    unitId?: string;
-    name?: string;
-  }
-): BattleUnit | null {
-  const ch = mod.characters.find((c) => c.id === opts.characterId) ?? mod.characters[0];
-  if (!ch) return null;
-  const role = createRoleInstance(ch);
-  if (opts.name) role.name = opts.name;
-  if (opts.attrScale && opts.attrScale > 0 && opts.attrScale !== 1) {
-    role.maxHp = Math.max(1, Math.round(role.maxHp * opts.attrScale));
-    role.hp = role.maxHp;
-    role.maxMp = Math.max(1, Math.round(role.maxMp * opts.attrScale));
-    role.mp = role.maxMp;
-    role.attack = Math.max(1, Math.round(role.attack * opts.attrScale));
-    role.defence = Math.max(1, Math.round(role.defence * opts.attrScale));
-  }
-  if (opts.hpRatio && opts.hpRatio > 0 && opts.hpRatio <= 1) {
-    role.hp = Math.max(1, Math.round(role.maxHp * opts.hpRatio));
-  }
-
-  let col = opts.col ?? Math.floor(st.grid.cols / 2);
-  let row = opts.row ?? Math.floor(st.grid.rows / 2);
-  const isFree = (c: number, r: number) =>
-    c >= 0 &&
-    r >= 0 &&
-    c < st.grid.cols &&
-    r < st.grid.rows &&
-    st.grid.cells[`${c},${r}`] !== 'blocked' &&
-    !st.units.some((u) => u.alive && u.col === c && u.row === r);
-
-  if (!isFree(col, row)) {
-    outer: for (let rad = 1; rad <= Math.max(st.grid.cols, st.grid.rows); rad++) {
-      for (let dr = -rad; dr <= rad; dr++) {
-        for (let dc = -rad; dc <= rad; dc++) {
-          if (Math.abs(dc) + Math.abs(dr) === rad && isFree(col + dc, row + dr)) {
-            col += dc;
-            row += dr;
-            break outer;
-          }
-        }
-      }
-    }
-  }
-
-  const uid =
-    opts.unitId && !st.units.some((u) => u.unitId === opts.unitId)
-      ? opts.unitId
-      : `${opts.team}_spawn_${opts.characterId}_${st.units.length + 1}`;
-  const unit: BattleUnit = {
-    unitId: uid,
-    team: opts.team,
-    role,
-    col,
-    row,
-    facingRotY: opts.team === 'player' ? 0 : Math.PI,
-    hasMoved: false,
-    hasActed: false,
-    isWaiting: false,
-    alive: true,
-    buffs: {},
-    tags: {},
-  };
-  st.units.push(unit);
-  if (!st.turnOrder.includes(uid)) st.turnOrder.push(uid);
-  return unit;
 }
 
 function makeLazyDataProxy<T extends { id: string }>(
@@ -390,7 +335,7 @@ export class TsModRuntime implements CoreHookInvoker {
         const target = st?.units.find((u) => u.unitId === String(targetUnitId));
         const sk = caster && skillOf(caster, skillId);
         if (!st || !caster || !target || !sk) return 0;
-        return battleModule.estimateSkillDamage(caster, target, sk.skill, sk.level, this.adapter.getMod(), { units: st.units }, this);
+        return battleModule.estimateSkillDamage(caster, target, sk.skill, sk.level, this.adapter.getMod(), { units: st.units, state: st }, this);
       },
       getActionTargetCells: (id, mode, itemId) => {
         const st = snapshot();
@@ -437,6 +382,7 @@ export class TsModRuntime implements CoreHookInvoker {
   private readonly moduleCache = new Map<string, { exports: unknown }>();
   private readonly hooksByName = new Map<string, HookRegistration[]>();
   private readonly registeredApis = new Map<string, { meta: CustomLuaApiMeta; fn: (...args: unknown[]) => unknown }>();
+  private readonly registeredHotkeys = new Map<string, ModHotkeySpec>();
   private readonly registeredCommands = new Map<
     string,
     { meta: CustomConsoleCommandMeta; handler: (args: string[], raw: string) => ConsoleReturn | Promise<ConsoleReturn> }
@@ -645,6 +591,7 @@ export class TsModRuntime implements CoreHookInvoker {
     this.hooksByName.clear();
     this.registeredApis.clear();
     this.registeredCommands.clear();
+    this.registeredHotkeys.clear();
     this.bootedScripts.length = 0;
     this.releaseEngineResources();
     this.bootEntry(entryScriptKey);
@@ -817,7 +764,10 @@ export class TsModRuntime implements CoreHookInvoker {
         getLogs: () => this.adapter.getLogs?.() ?? [],
         toast: (msg, tone) => this.adapter.toast?.(String(msg ?? ''), tone ?? 'info'),
         autoSave: () => this.adapter.autoSave?.(),
-        teleport: (sid) => this.adapter.teleport?.(String(sid)),
+        teleport: (sid, opts) => this.adapter.teleport?.(String(sid), opts && typeof opts === 'object' ? opts : undefined),
+        getWorldBoat: () => this.adapter.getWorldBoat?.() ?? null,
+        setWorldBoat: (patch) =>
+          this.adapter.setWorldBoat?.(patch && typeof patch === 'object' ? patch : null),
       },
       battle: {
         isActive: () => {
@@ -894,14 +844,25 @@ export class TsModRuntime implements CoreHookInvoker {
         },
         spawnUnit: (opts) => {
           const live = getLiveBattle();
+          const clean = { ...(opts ?? {}) };
+          if (clean.characterId !== undefined) clean.characterId = String(clean.characterId);
           return live
-            ? spawnIntoBattleState(this.adapter.getMod(), live, {
-                ...opts,
-                characterId: String(opts.characterId),
-                team: opts.team === 'enemy' ? 'enemy' : 'player',
-              })
-            : (this.adapter.spawnBattleUnit?.(opts) ?? null);
+            ? battleModule.spawnBattleUnitInState(this.adapter.getMod(), live, clean)
+            : (this.adapter.spawnBattleUnit?.(clean) ?? null);
         },
+        setUnitTeam: (uid, team) => {
+          const live = getLiveBattle();
+          const side = team === 'enemy' ? 'enemy' : 'player';
+          return live
+            ? battleModule.setBattleUnitTeam(live, String(uid), side)
+            : (this.adapter.setUnitTeam?.(String(uid), side) ?? false);
+        },
+        getSpeed: () => this.adapter.getBattleSpeed?.() ?? 1,
+        setSpeed: (scale) => this.adapter.setBattleSpeed?.(battleModule.clampBattleSpeed(scale)),
+        setSpeedSteps: (steps) =>
+          this.adapter.setBattleSpeedSteps?.(
+            Array.isArray(steps) && steps.length > 0 ? steps.map((x) => battleModule.clampBattleSpeed(x)) : null
+          ),
         addPopup: (col, row, text, tone) => {
           const live = getLiveBattle();
           if (live) {
@@ -935,6 +896,8 @@ export class TsModRuntime implements CoreHookInvoker {
           if (live) live.ambientVfx = list;
           else this.adapter.setBattleAmbientVfx?.(list);
         },
+        setVfxEnabled: (enabled) => this.adapter.setBattleVfxEnabled?.(Boolean(enabled)),
+        isVfxEnabled: () => this.adapter.isBattleVfxEnabled?.() ?? true,
         query: this.createBattleQuery(() => getLiveBattle() ?? this.adapter.getBattleState?.() ?? null),
       },
       data: {
@@ -1003,8 +966,10 @@ export class TsModRuntime implements CoreHookInvoker {
         clear: () => this.adapter.storageClear?.(),
       },
       ui: {
-        openPanel: (panelId, params) => this.adapter.openCustomPanel?.(String(panelId), params),
-        closePanel: (panelId) => this.adapter.closeCustomPanel?.(panelId),
+        openPanel: (panelId, params) =>
+          Promise.resolve(this.adapter.openCustomPanel?.(String(panelId), params)),
+        closePanel: (panelId, result) =>
+          this.adapter.closeCustomPanel?.(panelId === undefined || panelId === null ? undefined : String(panelId), result),
         refreshPanel: () => this.adapter.refreshCustomPanel?.(),
         getOpenPanelId: () => this.adapter.getOpenCustomPanelId?.() ?? null,
         panel: (panelId, render, opts) =>
@@ -1013,6 +978,45 @@ export class TsModRuntime implements CoreHookInvoker {
             (ctx, next) => (ctx.panelId === panelId ? render(ctx, sdk) : next(ctx)),
             opts
           ),
+        registerHotkey: (spec) => {
+          const clean = sanitizeHotkeySpec(spec);
+          if (!clean) {
+            this.pushLog('warn', t('快捷键注册无效：需要 id、key 和 actionApi'));
+            return false;
+          }
+          this.registeredHotkeys.set(clean.id, clean);
+          return true;
+        },
+        unregisterHotkey: (id) => this.registeredHotkeys.delete(String(id)),
+        openShop: async (shopId) => {
+          await this.adapter.openShop?.(String(shopId));
+        },
+        openBag: (opts) => this.adapter.openBag?.(opts && typeof opts === 'object' ? opts : undefined),
+        runEvent: async (eventId, opts) =>
+          (await this.adapter.runEvent?.(String(eventId), opts && typeof opts === 'object' ? opts : undefined)) ?? false,
+        copyText: async (text) => (await this.adapter.copyText?.(String(text ?? ''))) ?? false,
+      },
+      media: {
+        playVideo: async (path, opts) => {
+          const src = String(path ?? '').trim();
+          if (!src || !this.adapter.playVideo) return 'error';
+          try {
+            return await this.adapter.playVideo(src, opts);
+          } catch {
+            return 'error';
+          }
+        },
+      },
+      game: {
+        startNewGame: (opts) => this.adapter.startNewGame?.(opts) ?? false,
+        getSetting: <T extends ModSettingValue = ModSettingValue>(id: string) => {
+          const key = String(id);
+          const stored = this.adapter.storageGet?.(modSettingStorageKey(key));
+          const entry = this.getSettingEntries().find((e) => e.id === key);
+          if (!entry) return stored as T | undefined;
+          return resolveModSettingValue(entry, stored) as T;
+        },
+        setSetting: (id, value) => this.applySettingChange(String(id), value),
       },
       audio: {
         playClip: (path, opts) => this.adapter.playAudioClip?.(String(path ?? ''), opts),
@@ -1263,6 +1267,26 @@ export class TsModRuntime implements CoreHookInvoker {
     return out;
   }
   getCustomApis(): CustomLuaApiMeta[] { return Array.from(this.registeredApis.values()).map((e) => ({ ...e.meta })); }
+  /** Hotkeys registered with `sdk.ui.registerHotkey`, in registration order. */
+  getHotkeys(): ModHotkeySpec[] { return Array.from(this.registeredHotkeys.values()).map((h) => ({ ...h })); }
+
+  /** Valid entries returned by `ui.getSettingsExtra`. */
+  getSettingEntries() {
+    if (!this.hasHook('ui.getSettingsExtra')) return [];
+    try {
+      return normalizeModSettingEntries(this.invokeHookSync('ui.getSettingsExtra', {}, () => []));
+    } catch {
+      return [];
+    }
+  }
+
+  /** Saves a MOD settings value (`settings.<id>` in MOD storage) and fires `game.onSettingChange`. */
+  applySettingChange(id: string, value: ModSettingValue): void {
+    if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') return;
+    this.adapter.storageSet?.(modSettingStorageKey(id), value);
+    this.emitHookSync('game.onSettingChange', { id, value });
+  }
+
   getConsoleCommands(): CustomConsoleCommandMeta[] {
     return Array.from(this.registeredCommands.values()).map((e) => ({ ...e.meta }));
   }
@@ -1278,6 +1302,7 @@ export class TsModRuntime implements CoreHookInvoker {
     this.hooksByName.clear();
     this.registeredApis.clear();
     this.registeredCommands.clear();
+    this.registeredHotkeys.clear();
     this.battleStateStack.length = 0;
   }
 }

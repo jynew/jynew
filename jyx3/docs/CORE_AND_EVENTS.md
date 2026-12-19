@@ -33,7 +33,8 @@ Every file under `src/core/` MUST run headlessly in Node.js / Vitest / CLI scrip
 - **Start-of-Turn Effects**: `applyStartOfTurnPoisonHurt` applies poison damage ticks at turn start.
 - **5 AoE Cover Types** (`SkillCoverTypeSchema`, **uppercase required**): `POINT`, `LINE`, `CROSS`, `RECT`, `RHOMBUS`.
 - **Battle Grid Sources**: Can be populated either from `SceneDef.battleGrid` or from Unity-exported `meta.json` `battleCells` (`BattleMetaGridSource`).
-- **Auto / Enemy AI**: `computeBestAIAction` scores reachable tiles × skills/targets greedily, supporting both enemy turns and player Auto-Battle (and Roguelike pure-auto mode).
+- **Auto / Enemy AI**: `computeBestAIAction` scores reachable tiles × skills/targets greedily, supporting both enemy turns and player Auto-Battle (and Roguelike pure-auto mode). `isUnitAIControlled` also hands player units tagged `engine.forceAI` to the AI.
+- **MOD battle extension points**: `battle.calcSkillDamage` (both `damage` and `drainMp` branches; estimates run on copies), `battle.calcSkillSupport` (support martial arts), `battle.calcItemDamage` (hidden weapons), `battle.getPartySelectConfig` / `battle.onPartySelected` (deployment screen + `extraUnits` passed to `createBattleState`), `spawnBattleUnitInState` / `setBattleUnitTeam` (behind `sdk.battle.spawnUnit` / `setUnitTeam`), action gating via `ui.getBattleHudExtra` `hiddenActions`/`disabledActions` (`getBlockedBattleActions`, checked in every `execute*` entry), battle speed 0.5–4 (`clampBattleSpeed`, `battleSpeedFactor`, `nextBattleSpeed`). Tests: `battleExtensionPoints.test.ts`.
 
 ---
 
@@ -58,3 +59,33 @@ Every file under `src/core/` MUST run headlessly in Node.js / Vitest / CLI scrip
 - All saves are keyed by `makeScopedSaveStorageKey(modId, slotId)` → `<safeModId>__<safeSlotId>` (using FNV-1a hash fallback if `modId` contains non-ASCII characters).
 - Legacy unscoped keys (`slot_1`, `autosave`) are automatically normalized on load via `normalizeScopedSavesRecord` so MODs can never overwrite or shadow each other's save slots.
 - Related test: `src/core/__tests__/saveIsolation.test.ts`.
+
+---
+
+## 6. RPG / Save / Bag / Shop Extension Points
+
+Generic hooks (types in `src/sdk/hooks.ts`, tests in `src/core/__tests__/rpgSaveBagExtensions.test.ts`):
+- **Learning skills**: `learnMagicOnRole()` (`roleLogic.ts`) is the only learn path (manuals, story `learnMagic2` / `setOneMagic`) and runs `rpg.onLearnMagic` (`source`, classic `code` 0/-1/-2/-3/-4). Caps: `rules.maxSkillLevel`, `rules.maxSkillCount`.
+- **Attribute ranges**: default `limitRoleAttrs` clamps to `rules.attrMins` / `rules.attrCaps` and skill level to `maxSkillLevel`; only `pinde` may go negative.
+- **Save / load veto**: `gameStore.checkCanSave` / `checkCanLoad` → `game.canSave` (incl. autosave, `isAuto`) / `game.canLoad`; default applies `jyx2Meta.saveWorldMapOnly`. `SaveSheet` disables the slot and shows the reason.
+- **Party leave**: `gameStore.getLeavePartyGate` → `rpg.canLeaveParty` (`hidden`, `reason`, `runApi` replaces the engine flow).
+- **Bag**: `ItemDef.usableFromBag` / `useScript` → `gameStore.useItemFromBag` → `rpg.onUseItemNoTarget`; `ui.getBagTabs` / `ui.filterBagItem`; `sdk.ui.openBag` sets `gameStore.bagRequest`; `ui.getBagTabs` may return `selectItemId` (pre-selection when the player has picked nothing).
+- **World-map boat**: `sdk.state.getWorldBoat()` / `setWorldBoat(patch | null)` read / merge `runtime.worldBoat` (saved; `null` = scene default spawn); applied when the world map next loads.
+- **Story from non-story code**: `sdk.ui.runEvent(eventId, { useItemId? })` runs a trigger ref (`lua:<id>`, `events/<key>`, trigger id) with a full story context. Inside a custom API call (e.g. `rpg.canLeaveParty` → `runApi`) it runs within the API's event lock; it returns `false` without starting anything while a story event is running.
+- **Shops**: `ctx.openShop(id)` / `sdk.ui.openShop(id)` → `gameStore.openShopById`; ids missing from `mod.shops` are stocked by `ui.getShopConfig` (ctx `shopId`).
+- **Teleport**: `game.onBeforeTeleport` ctx `source` (`portal` / `story` / `mod` / `debug`; `isDebug` kept); `sdk.state.teleport(id, { spawn, pos, source })`.
+- **Clipboard**: `sdk.ui.copyText` (`src/platform/clipboard.ts`).
+
+---
+
+## 7. UI / Media Extension Points (video, realtime panels, title, settings, hotkeys)
+
+Generic hooks and SDK (types in `src/sdk/hooks.ts`, `src/sdk/index.ts`, `src/core/extensions/coreHookTypes.ts`; pure helpers in `src/core/extensions/modUiInput.ts`, `src/core/runtime/panelResultBroker.ts`; tests in `src/core/__tests__/modUiExtensions.test.ts`):
+- **Video**: `ctx.playVideo(path, opts)` / `sdk.media.playVideo(path, opts)` → `Promise<'ended' | 'skipped' | 'error'>`. MOD files live in `assets/video/*.mp4|webm` (asset format `mp4` / `webm`, category `video`; served by `localWorkspace.ts`, `scripts/localWorkspaceServer.ts`, Tauri `jyx3mod://`). `src/store/mediaStore.ts` + `ui/game/VideoOverlay.tsx` (mounted in `GamePlayView` and `TitleScreen`; with no overlay mounted a video fails fast with `'error'`). Esc / Space / Enter / click skip (`skippable: false` disables), BGM pauses via `audioEngine.pauseBgmForMedia()` (`muteBgm: false` keeps it), muted when `?mute=1` / `navigator.webdriver` (`isForcedAudioMute`). Session resets end videos with `'skipped'`.
+- **Awaitable panels**: `sdk.ui.openPanel(id, params)` and `ctx.openPanel(id, params)` return a promise settled with `sdk.ui.closePanel(id, result)` (`undefined` when the player dismisses it, another panel replaces it or the session resets; `gameStore` subscribes to `activeCustomPanel`).
+- **Realtime / declarative panels** (`CustomPanelSpec`): `tickMs` + `onTickApi` (`[panelId, elapsedMs]`, min 50 ms, no overlap, panel redrawn after each tick), `keyBindings` (`{ key, actionApi, on?: 'down' | 'up', actionArgs? }`, default args `[panelId, key, phase]`), `closeOnEsc` (default = `closable`), `background { image, fit, opacity }`, existing `onCloseApi`. Widgets `grid { rows, cols, cells, cellApi }` (click → `[panelId, row, col]`) and `layer { items: { x, y, w, h (%), image?, text?, actionApi? } }`; `progress.animateMs`; hold buttons `CustomPanelAction.holdApi` (`[id, 'down' | 'up']`). Ticks, keys and hold buttons call the API directly (not through the story wrapper).
+- **Key interception**: `ui/game/controls/keyIntercept.ts` lets overlays see keys before navigation (`controls/runtime.ts`); never while typing in a text field. Order: newest interceptor first (video > panel > MOD hotkeys).
+- **Title / new game**: `ui.getTitleButtons` (`{ id, label, actionApi?, newGameParams? }`), `sdk.game.startNewGame({ params })` (title screen only, via `store/titleFlowStore.ts`), `game.beforeNewGame` (`allow`, `reason`, `confirmText`, replacement `params`), `params` in `rpg.onRollProtagonist` / `game.onNewGame` (`gameStore.startNewGame(role, fromEditor, scene, { params })`), `ui.getRollPanelExtra` (`title`, `attrOrder`, `attrLabels`, `attrMax`, `extraLines`, `hideReroll`).
+- **MOD settings**: `ui.getSettingsExtra` (`toggle` / `select` entries) adds a "MOD settings" tab to `GameSettings`; values live in MOD storage under `settings.<id>` (`sdk.game.getSetting` / `setSetting`, `TsModRuntime.applySettingChange`) and fire `game.onSettingChange`.
+- **Battle VFX switch**: `sdk.battle.setVfxEnabled(bool)` → `engine/battle/battleVfxSwitch.ts` (per MOD, session-only) → `BattleVfxRequest.effects = false` skips skill / hit-cell VFX in `BattleStageRenderer.playSkillVfx`; attack animation, hit reactions and popups stay.
+- **Hotkeys**: `sdk.ui.registerHotkey({ id, key, context: 'world' | 'battle' | 'rolePanel' | 'bag' | 'any', actionApi, actionArgs?, label? })` (stored on `TsModRuntime.getHotkeys()`), dispatched by `ui/game/useModHotkeys.ts` (skipped while an event runs). Players rebind them in Settings → MOD settings (`jyx3.modHotkeys.v1.<modId>` in localStorage). Gamepad mapping is not provided.

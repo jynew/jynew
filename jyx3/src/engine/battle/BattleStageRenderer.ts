@@ -8,6 +8,7 @@ import {
   type BattleState,
   type GridCoord,
 } from '../../core/battle/battleEngine';
+import { battleSpeedFactor, clampBattleSpeed } from '../../core/battle/battleEngine';
 import {
   disposeObjectSubtree,
   fetchSceneMeta,
@@ -196,6 +197,8 @@ interface BattleUnitEntry {
   row: number;
   name: string;
   roleName: string;
+  /** `CharacterDef.id` (MOD weapon mounts by character). */
+  characterId?: string;
   modelUrl?: string;
   hpPct: number;
   displayedHpPct: number;
@@ -295,7 +298,15 @@ export class BattleStageRenderer {
   private loadedMeta: Jyx2SceneMeta | null = null;
   private fixtures?: SceneFixtures;
   private builtGridSig: string | null = null;
-  private battleSpeed: 1 | 2 = 1;
+  private battleSpeed = 1;
+  /** Animation time multiplier at the current battle speed (1× → 1, 2× → 0.55). */
+  private get speedFactor(): number {
+    return battleSpeedFactor(this.battleSpeed);
+  }
+  /** Value at the current speed, exact at 1× (`normal`) and 2× (`fast`), scaled beyond. */
+  private bySpeed(normal: number, fast: number): number {
+    return normal * Math.pow(fast / normal, Math.log2(clampBattleSpeed(this.battleSpeed)));
+  }
   private loadSeq = 0;
   private isLoadingAssets = false;
   private pendingUnitLoads = new Set<Promise<void>>();
@@ -332,10 +343,10 @@ export class BattleStageRenderer {
     this.skills = new Map(skills.map(skill => [skill.id, skill]));
   }
 
-  public setBattleSpeed(speed: 1 | 2): void {
-    this.battleSpeed = speed;
+  public setBattleSpeed(speed: number): void {
+    this.battleSpeed = clampBattleSpeed(speed);
     for (const entry of this.units.values()) {
-      entry.gltf?.setTimeScale(speed === 2 ? 1 / 0.55 : 1.0);
+      entry.gltf?.setTimeScale(1 / this.speedFactor);
     }
   }
 
@@ -760,6 +771,7 @@ export class BattleStageRenderer {
             const mKey = cInfo?.gltfUrl?.split(/[?#]/)[0].split('/').pop()?.toLowerCase() ?? '';
             const roleMounts = cat.byRoleName[rName];
             const modelMounts = mKey ? cat.byModel[mKey] : undefined;
+            for (const m of Object.values(cat.byCharacterId?.[u.role.characterId] ?? {})) extraIds.add(m.weaponId);
             for (const m of Object.values(roleMounts ?? {})) extraIds.add(m.weaponId);
             for (const m of Object.values(modelMounts ?? {})) extraIds.add(m.weaponId);
           }
@@ -806,6 +818,7 @@ export class BattleStageRenderer {
           row: unit.row,
           name: unit.role.name,
           roleName: canonicalRoleName,
+          characterId: unit.role.characterId,
           modelUrl: charGltf,
           hpPct: unit.role.hp / Math.max(1, unit.role.maxHp),
           displayedHpPct: unit.role.hp / Math.max(1, unit.role.maxHp),
@@ -842,7 +855,7 @@ export class BattleStageRenderer {
               targetEntry.gltf = handle;
               targetEntry.hasPendingGltf = false;
               targetEntry.rig.group.visible = targetEntry.alive || targetEntry.deathTimer > 0;
-              handle.setTimeScale(this.battleSpeed === 2 ? 1 / 0.55 : 1.0);
+              handle.setTimeScale(1 / this.speedFactor);
               applySceneQuality(handle.group, this.quality, this.maxAnisotropy, this.samples);
               this.bindSkillMotion(targetEntry);
               handle.play(targetEntry.alive ? 'battle_idle' : 'die', !targetEntry.alive, undefined, {
@@ -853,6 +866,7 @@ export class BattleStageRenderer {
               if (targetEntry.alive && (targetEntry.desiredWeaponCode ?? 0) > 0) {
                 await handle.mountWeapon?.(targetEntry.desiredWeaponCode, {
                   roleName: targetEntry.roleName,
+                  characterId: targetEntry.characterId,
                   modelUrl: targetEntry.modelUrl,
                   category: targetEntry.desiredWeaponCategory,
                 });
@@ -887,7 +901,7 @@ export class BattleStageRenderer {
           entry.alive = false;
           entry.pendingDeath = true;
           entry.poisonDeathDelay = 0.25;
-          entry.deathTimer = this.battleSpeed === 2 ? 1.5 : 2.6;
+          entry.deathTimer = this.bySpeed(2.6, 1.5);
         }
       }
 
@@ -946,7 +960,7 @@ export class BattleStageRenderer {
 
   private bindSkillMotion(entry: BattleUnitEntry): void {
     const skill = entry.skillId !== undefined ? this.skills.get(entry.skillId) : undefined;
-    entry.sampledAttack = entry.gltf?.equipBattleSkill?.(this.modId, entry.skillId, skill?.name);
+    entry.sampledAttack = entry.gltf?.equipBattleSkill?.(this.modId, entry.skillId, skill?.name, skill?.motion);
   }
 
   public switchUnitSkillStance(
@@ -966,6 +980,7 @@ export class BattleStageRenderer {
     if (changed) this.bindSkillMotion(entry);
     void entry.gltf.mountWeapon?.(effectiveCode, {
       roleName: entry.roleName,
+      characterId: entry.characterId,
       modelUrl: entry.modelUrl,
       category,
     });
@@ -981,7 +996,7 @@ export class BattleStageRenderer {
       if (entry.alive) entry.gltf?.play('battle_idle');
     }, { forceRestart: true });
     if (pending.trail) {
-      this.vfx.traceBlade(entry.motion.visual, pending.trail, pending.impact, this.battleSpeed === 2, pending.color);
+      this.vfx.traceBlade(entry.motion.visual, pending.trail, pending.impact, this.battleSpeed >= 1.5, pending.color);
     }
   }
 
@@ -1047,7 +1062,7 @@ export class BattleStageRenderer {
       fromWorld = new THREE.Vector3(fp.x, finalY, fp.z);
     }
 
-    const baseDelay = this.battleSpeed === 2 ? 0.14 : 0.25;
+    const baseDelay = this.bySpeed(0.25, 0.14);
     const impactDelay = req.behitDelayMs !== undefined ? Math.max(0, req.behitDelayMs / 1000) : baseDelay;
     const totalDur = req.durationMs !== undefined ? Math.max(impactDelay + 0.3, req.durationMs / 1000) : impactDelay + 0.5;
 
@@ -1072,14 +1087,14 @@ export class BattleStageRenderer {
           if (isHarmful && !sampled) {
             const cellSize = this.state.grid.cellSize;
             const ranged = distance > cellSize * 1.7 || req.category === 'anqi' || req.style === 'anqi';
-            attacker.motion.attack(impactDelay, cellSize, ranged, this.battleSpeed === 2);
+            attacker.motion.attack(impactDelay, cellSize, ranged, this.battleSpeed >= 1.5);
           }
         }
       }
 
       // SkillCastHelper schedules the pose and the hit independently. Never
       // stretch a clip to fit the first impact of a multi-hit skill.
-      const delay = (skill?.animationDelay ?? 0) * (this.battleSpeed === 2 ? 0.55 : 1);
+      const delay = (skill?.animationDelay ?? 0) * this.speedFactor;
       const clip = sampled ? 'attack' : !isHarmful ? 'use_item'
         : req.category === 'anqi' || req.style === 'anqi' ? 'anqi'
           : weapon > 0 ? 'sword_attack' : 'attack';
@@ -1123,7 +1138,7 @@ export class BattleStageRenderer {
             if (!u.alive && targetEntry.pendingDeath) {
               targetEntry.deathTimer = Math.max(
                 targetEntry.deathTimer,
-                impactDelay + (this.battleSpeed === 2 ? 1.4 : 2.2)
+                impactDelay + this.bySpeed(2.2, 1.4)
               );
             }
             targetEntry.pendingHits.push({
@@ -1140,9 +1155,10 @@ export class BattleStageRenderer {
       }
     }
 
+    if (req.effects === false) return;
     const hasAuthenticJyx2Layers = Boolean(req.castVfx || req.blockVfx || req.blockVfxAdd);
     if (hasAuthenticJyx2Layers) {
-      const speedFactor = this.battleSpeed === 2 ? 0.55 : 1.0;
+      const speedFactor = this.speedFactor;
       const scaleLayer = (layer: typeof req.castVfx) =>
         layer
           ? {
@@ -1246,7 +1262,7 @@ export class BattleStageRenderer {
     }
 
     const cellSz = this.state?.grid.cellSize ?? 1.2;
-    const stepDuration = 0.15 * (this.battleSpeed === 2 ? 0.55 : 1.0);
+    const stepDuration = 0.15 * (this.speedFactor);
     const moveSpeed = cellSz / stepDuration;
     let activeEntry: BattleUnitEntry | null = null;
     for (const entry of this.units.values()) {
@@ -1264,9 +1280,9 @@ export class BattleStageRenderer {
         hit.timer -= dt;
         if (hit.timer <= 1e-6) {
           if (!entry.gltf?.actions.hit?.getClip().name.startsWith('jyx2:')) {
-            entry.motion.stagger(hit.heading, cellSz, this.battleSpeed === 2);
+            entry.motion.stagger(hit.heading, cellSz, this.battleSpeed >= 1.5);
           }
-          entry.gltf?.triggerHitFlash(hit.flashColor, this.battleSpeed === 2 ? 0.13 : 0.21);
+          entry.gltf?.triggerHitFlash(hit.flashColor, this.bySpeed(0.21, 0.13));
           entry.displayedHpPct = entry.hpPct;
           if (!playedImpactSfx) {
             playedImpactSfx = true;

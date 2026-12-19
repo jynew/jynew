@@ -53,6 +53,16 @@ import type {
 } from '../core/schema/modSchema';
 import type { InventoryEntry, RoleInstance } from '../core/schema/saveSchema';
 import type { BattleOutcome, DynamicBattleConfig } from './story';
+import type { ModVideoOptions, ModVideoOutcome } from '../core/extensions/coreHookTypes';
+// Battle extension points (party select, spawn, action gating, support / item damage hooks).
+export type {
+  BattleActionKind,
+  BattleExtraUnitSpec,
+  BattleHudExtraAction,
+  BattlePartySelectConfig,
+  SkillSupportHookResult,
+  SpawnBattleUnitOptions,
+} from '../core/extensions/coreHookTypes';
 
 export type {
   BattleDef,
@@ -112,6 +122,23 @@ export type {
   VersionBannerExtension,
 };
 
+export type {
+  BeforeNewGameResult,
+  CustomPanelBackground,
+  CustomPanelGridCell,
+  CustomPanelKeyBinding,
+  CustomPanelLayerItem,
+  ModHotkeyContext,
+  ModHotkeySpec,
+  ModSettingEntry,
+  ModSettingValue,
+  ModVideoOptions,
+  ModVideoOutcome,
+  RollPanelExtraData,
+  StartNewGameOptions,
+  TitleMenuButton,
+} from '../core/extensions/coreHookTypes';
+
 /**
  * Pure bridge host contract connecting story event scripts (`scripts/events/*.ts`)
  * to `gameStore` (or headless test harness). Identical 1:1 semantics to the legacy
@@ -129,6 +156,7 @@ export interface StoryBridgeHost {
   showEthics: () => Promise<void>;
   showRepute: () => Promise<void>;
   weiShop: () => Promise<void>;
+  openShop?: (shopId: string) => Promise<void>;
   tryBattle: (battleId: number) => Promise<boolean>;
   darkScene: () => Promise<void>;
   lightScene: () => Promise<void>;
@@ -261,4 +289,7 @@ export interface StoryBridgeHost {
   } | null;
   getItemName?: (itemId: number) => string;
   autoSave?: () => void;
+  playVideo?: (path: string, opts?: ModVideoOptions) => Promise<ModVideoOutcome>;
+  openPanel?: (panelId: string, params?: Record<string, unknown>) => Promise<unknown>;
+  closePanel?: (panelId?: string, result?: unknown) => void;
 }

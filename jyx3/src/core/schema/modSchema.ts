@@ -192,6 +192,16 @@ export const ItemDefSchema = z.object({
   expNeeded: z.number().int().min(1).default(120),
   consumable: z.boolean().default(true),
   jyx2ItemType: z.number().int().optional(),
+  /**
+   * The bag's "use" button uses this item without picking a role (any type). The engine runs the
+   * `rpg.onUseItemNoTarget` hook; by default it runs `useScript`.
+   */
+  usableFromBag: z.boolean().optional(),
+  /**
+   * Script run when the item is used from the bag without a target: `events/<file>#<fn>`,
+   * `lua:<key>` or `api:<name>` (called with `[itemId]`).
+   */
+  useScript: z.string().optional(),
 });
 export type ItemDef = z.infer<typeof ItemDefSchema>;
 
@@ -230,7 +240,7 @@ export const CharacterDefSchema = z.object({
   modelStyle: ModelStyleSchema.default('hero'),
   gltfUrl: z.string().optional(),
   sex: z.enum(['male', 'female']).default('male'),
-  level: z.number().int().min(1).max(60).default(1),
+  level: z.number().int().min(1).max(9999).default(1),
   exp: z.number().int().min(0).default(0),
   maxHp: z.number().int().min(10).default(180),
   maxMp: z.number().int().min(0).default(120),
@@ -238,20 +248,21 @@ export const CharacterDefSchema = z.object({
   attack: z.number().int().min(1).default(28),
   defence: z.number().int().min(0).default(20),
   qinggong: z.number().int().min(1).default(30),
-  iq: z.number().int().min(1).max(100).default(65),
-  heal: z.number().int().min(0).max(100).default(10),
-  usePoison: z.number().int().min(0).max(100).default(0),
-  dePoison: z.number().int().min(0).max(100).default(5),
-  antiPoison: z.number().int().min(0).max(100).default(15),
-  quanzhang: z.number().int().min(0).max(100).default(20),
-  yujian: z.number().int().min(0).max(100).default(20),
-  shuadao: z.number().int().min(0).max(100).default(15),
-  qimen: z.number().int().min(0).max(100).default(10),
-  anqi: z.number().int().min(0).max(100).default(10),
-  wuxuechangshi: z.number().int().min(0).max(100).default(20),
-  pinde: z.number().int().min(0).max(100).default(60),
-  shengwang: z.number().int().min(0).max(999).default(0),
-  attackPoison: z.number().int().min(0).max(100).default(0),
+  iq: z.number().int().min(1).max(9999).default(65),
+  heal: z.number().int().min(0).max(9999).default(10),
+  usePoison: z.number().int().min(0).max(9999).default(0),
+  dePoison: z.number().int().min(0).max(9999).default(5),
+  antiPoison: z.number().int().min(0).max(9999).default(15),
+  quanzhang: z.number().int().min(0).max(9999).default(20),
+  yujian: z.number().int().min(0).max(9999).default(20),
+  shuadao: z.number().int().min(0).max(9999).default(15),
+  qimen: z.number().int().min(0).max(9999).default(10),
+  anqi: z.number().int().min(0).max(9999).default(10),
+  wuxuechangshi: z.number().int().min(0).max(9999).default(20),
+  /** May be negative; the engine clamps it to `rules.attrMins.pinde`..`rules.attrCaps.pinde`. */
+  pinde: z.number().int().min(-ROLE_ATTR_ABS_LIMIT).max(ROLE_ATTR_ABS_LIMIT).default(60),
+  shengwang: z.number().int().min(0).max(9999).default(0),
+  attackPoison: z.number().int().min(0).max(9999).default(0),
   zuoyouhubo: z.boolean().default(false),
   hpInc: z.number().int().min(1).default(18),
   skills: z.array(CharacterSkillEntrySchema).default([]),
@@ -662,6 +673,8 @@ export const Jyx2ModMetaSchema = z.object({
   battleTimeScale: z.number().min(0.5).max(4).optional(),
   assetBaseUrl: z.string().optional(),
   storyIdNameFixes: z.record(z.string(), z.string()).optional(),
+  /** Manual saves are only allowed on the world map (autosave is not affected). */
+  saveWorldMapOnly: z.boolean().optional(),
 });
 export type Jyx2ModMeta = z.infer<typeof Jyx2ModMetaSchema>;
 
@@ -675,6 +688,7 @@ export const ModAssetCategorySchema = z.enum([
   'audio',
   'vfx',
   'ui',
+  'video',
 ]);
 export type ModAssetCategory = z.infer<typeof ModAssetCategorySchema>;
 
@@ -690,6 +704,8 @@ export const ModAssetFormatSchema = z.enum([
   'mp3',
   'wav',
   'ogg',
+  'mp4',
+  'webm',
 ]);
 export type ModAssetFormat = z.infer<typeof ModAssetFormatSchema>;
 
@@ -798,6 +814,57 @@ export const ModelProfileSchema = z.object({
 });
 export type ModelProfile = z.infer<typeof ModelProfileSchema>;
 
+const WeaponVec3Schema = z.tuple([z.number(), z.number(), z.number()]);
+
+/** One weapon mesh of a MOD weapon catalog; MOD-local `assets/...` paths resolve against the MOD. */
+export const WeaponMeshDefSchema = z
+  .object({
+    /** `.glb` / `.gltf` / `.fbx` mesh (by extension). */
+    url: z.string().min(1).optional(),
+    /** Legacy FBX field of the built-in catalog. */
+    fbxUrl: z.string().min(1).optional(),
+    /** Base-colour texture; when set (or with `colorHex`) it replaces the mesh's own materials. */
+    textureUrl: z.string().min(1).optional(),
+    colorHex: z.string().optional(),
+    /** Zero the mesh root's own transform (built-in Unity FBX exports). Default false. */
+    stripRootTransform: z.boolean().optional(),
+    /** Blade direction along local Z, used when a mount made for another weapon is reused. */
+    bladeAxisZ: z.union([z.literal(1), z.literal(-1)]).optional(),
+  })
+  .refine((d) => Boolean(d.url || d.fbxUrl), { message: 'url or fbxUrl is required' });
+
+/** Where a weapon hangs: local transform under `bindBone` (glTF / Three.js space). */
+export const WeaponMountDefSchema = z.object({
+  /** Built-in or MOD weapon id. */
+  weaponId: z.string().min(1),
+  /** e.g. `mixamorig:RightHand`; omitted = auto-detected right hand. */
+  bindBone: z.string().optional(),
+  position: WeaponVec3Schema.optional(),
+  quaternion: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
+  /** Uniform number or `[x, y, z]`. */
+  scale: z.union([z.number(), WeaponVec3Schema]).optional(),
+});
+
+/** key -> weaponCode (`'1'` sword, `'2'` knife, `'3'` spear/staff…) -> mount. */
+const WeaponMountTableSchema = z.record(z.string(), z.record(z.string().regex(/^\d+$/), WeaponMountDefSchema));
+
+/**
+ * A MOD's own weapons, merged over the built-in JYX2 weapon catalog while the MOD is active
+ * (same shape as `/assets/jyx2-3d/weapons/weapon-catalog.json`, every part optional).
+ */
+export const WeaponCatalogOverlaySchema = z.object({
+  version: z.literal(1).optional(),
+  defaults: z.record(z.string(), z.string()).optional(),
+  weapons: z.record(z.string(), WeaponMeshDefSchema).optional(),
+  /** Model URL or file name (e.g. `assets/models/hero.glb`) -> weaponCode -> mount. */
+  byModel: WeaponMountTableSchema.optional(),
+  /** Character name -> weaponCode -> mount. */
+  byRoleName: WeaponMountTableSchema.optional(),
+  /** `CharacterDef.id` -> weaponCode -> mount (checked first). */
+  byCharacterId: WeaponMountTableSchema.optional(),
+});
+export type WeaponCatalogOverlayDef = z.infer<typeof WeaponCatalogOverlaySchema>;
+
 export const ModPackageSchema = z.object({
   schemaVersion: z.literal('1.0.0').default('1.0.0'),
   meta: ModMetaSchema,
@@ -820,6 +887,8 @@ export const ModPackageSchema = z.object({
   rules: ModRulesSchema.optional(),
   /** Per-model presentation overrides (borrowed motion rig, re-skinned textures), keyed by model URL. */
   modelProfiles: z.record(z.string(), ModelProfileSchema).optional(),
+  /** The MOD's own weapon meshes and hand mounts, merged over the built-in weapon catalog. */
+  weaponCatalog: WeaponCatalogOverlaySchema.optional(),
   /** Gameplay rule preset inherited by this MOD (defaults to classic-wuxia). */
   preset: z.enum(['classic-wuxia', 'blank']).optional(),
   /** Unified TypeScript MOD scripts (`scripts/<key>.ts`), e.g. `index`, `rules/battle`, `ui/panel`, `events/0`. */

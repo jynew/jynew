@@ -164,6 +164,11 @@ function detectForcedMute(): boolean | null {
   return null;
 }
 
+/** `true` when audio is forced off for this page (`?mute=1`, automated browsers). */
+export function isForcedAudioMute(): boolean {
+  return detectForcedMute() === true;
+}
+
 class WuxiaAudioEngine {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
@@ -508,7 +513,7 @@ class WuxiaAudioEngine {
     const trackKey = resolvedNumericSrc ?? id;
 
     if (this.currentTrackKey === trackKey && (this.bgmAudio || this.timer !== null)) {
-      if (this.bgmAudio && this.bgmAudio.paused && !this.muted) {
+      if (this.bgmAudio && this.bgmAudio.paused && !this.muted && this.mediaPauseCount === 0) {
         this.startFadeIn(opts?.fadeMs ?? INITIAL_BGM_FADE_IN_MS, 0);
         void this.bgmAudio.play().catch(() => {});
       }
@@ -571,8 +576,34 @@ class WuxiaAudioEngine {
     }
   }
 
+  private mediaPauseCount = 0;
+
+  /**
+   * Pauses the background music while fullscreen media (MOD videos) plays. Returns a release
+   * function; the music resumes once every holder released it. Safe to call release twice.
+   */
+  public pauseBgmForMedia(): () => void {
+    this.mediaPauseCount++;
+    this.stopBgmTimer();
+    this.bgmAudio?.pause();
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.mediaPauseCount = Math.max(0, this.mediaPauseCount - 1);
+      if (this.mediaPauseCount > 0 || this.muted) return;
+      if (this.bgmAudio && this.bgmAudio.src) {
+        this.startFadeIn(INITIAL_BGM_FADE_IN_MS, 0);
+        void this.bgmAudio.play().catch(() => {});
+      } else if (this.currentTrack && !/^\d+$/.test(this.currentTrack) && !isDirectAudioSource(this.currentTrack)) {
+        this.startFadeIn(INITIAL_BGM_FADE_IN_MS, 0);
+        this.startBgmTimer(this.currentTrack as BgmTrack);
+      }
+    };
+  }
+
   public resumeIfNeeded(): void {
-    if (this.muted) return;
+    if (this.muted || this.mediaPauseCount > 0) return;
     if (this.bgmAudio && this.bgmAudio.paused && this.bgmAudio.src) {
       this.startFadeIn(INITIAL_BGM_FADE_IN_MS, 0);
       void this.bgmAudio.play().catch(() => {});

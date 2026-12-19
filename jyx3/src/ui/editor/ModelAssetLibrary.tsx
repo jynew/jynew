@@ -61,6 +61,7 @@ const CATEGORY_LABELS: Record<ModAssetCategory, string> = {
   audio: '音效/乐曲',
   vfx: '技能特效',
   ui: '界面图片',
+  video: '过场视频',
 };
 
 const MODEL_CATEGORIES: Array<Extract<ModAssetCategory, 'prop' | 'character' | 'chest'>> = [

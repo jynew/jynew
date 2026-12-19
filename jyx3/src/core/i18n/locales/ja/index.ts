@@ -9,6 +9,8 @@ import enginePermission from './enginePermission';
 import modDownload from './modDownload';
 import modShare from './modShare';
 import workshop from './workshop';
+import battleExtensions from './battleExtensions';
+import rpgExtensions from './rpgExtensions';
 
 const catalog: TranslationCatalog = {
   ...common,
@@ -20,6 +22,8 @@ const catalog: TranslationCatalog = {
   ...modDownload,
   ...modShare,
   ...workshop,
+  ...battleExtensions,
+  ...rpgExtensions,
   ...aiAssistant,
 };
 

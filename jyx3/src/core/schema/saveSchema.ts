@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { Vec3Schema } from './modSchema';
+import { ROLE_ATTR_ABS_LIMIT, Vec3Schema } from './modSchema';
+
+/**
+ * Role attributes only need to be finite integers here: the real per-MOD limits live in
+ * `ModRules.attrCaps` / `attrMins` and are applied by `limitRoleAttrs`.
+ */
+const attrInt = (min: number) => z.number().int().min(min).max(ROLE_ATTR_ABS_LIMIT);
 
 export const RoleSkillInstanceSchema = z.object({
   skillId: z.string().min(1),
@@ -17,31 +23,31 @@ export const RoleInstanceSchema = z.object({
   sex: z.enum(['male', 'female', 'eunuch']).default('male'),
   level: z.number().int().min(1).default(1),
   exp: z.number().int().min(0).default(0),
-  hp: z.number().int().min(0),
-  maxHp: z.number().int().min(1),
-  mp: z.number().int().min(0),
-  maxMp: z.number().int().min(0),
+  hp: attrInt(0),
+  maxHp: attrInt(1),
+  mp: attrInt(0),
+  maxMp: attrInt(0),
   mpType: z.enum(['yin', 'yang', 'harmony']).default('harmony'),
-  tili: z.number().int().min(0).max(100).default(100),
-  hurt: z.number().int().min(0).max(100).default(0),
-  poison: z.number().int().min(0).max(100).default(0),
-  attack: z.number().int().min(1),
-  defence: z.number().int().min(0),
-  qinggong: z.number().int().min(1),
-  iq: z.number().int().min(1).max(100),
-  heal: z.number().int().min(0).max(100),
-  usePoison: z.number().int().min(0).max(100),
-  dePoison: z.number().int().min(0).max(100),
-  antiPoison: z.number().int().min(0).max(100),
-  quanzhang: z.number().int().min(0).max(100),
-  yujian: z.number().int().min(0).max(100),
-  shuadao: z.number().int().min(0).max(100),
-  qimen: z.number().int().min(0).max(100),
-  anqi: z.number().int().min(0).max(100),
-  wuxuechangshi: z.number().int().min(0).max(100),
-  pinde: z.number().int().min(0).max(100),
-  shengwang: z.number().int().min(0).max(999),
-  attackPoison: z.number().int().min(0).max(100),
+  tili: attrInt(0).default(100),
+  hurt: attrInt(0).default(0),
+  poison: attrInt(0).default(0),
+  attack: attrInt(1),
+  defence: attrInt(0),
+  qinggong: attrInt(1),
+  iq: attrInt(1),
+  heal: attrInt(0),
+  usePoison: attrInt(0),
+  dePoison: attrInt(0),
+  antiPoison: attrInt(0),
+  quanzhang: attrInt(0),
+  yujian: attrInt(0),
+  shuadao: attrInt(0),
+  qimen: attrInt(0),
+  anqi: attrInt(0),
+  wuxuechangshi: attrInt(0),
+  pinde: attrInt(-ROLE_ATTR_ABS_LIMIT),
+  shengwang: attrInt(0),
+  attackPoison: attrInt(0),
   zuoyouhubo: z.boolean().default(false),
   hpInc: z.number().int().min(1).default(18),
   skills: z.array(RoleSkillInstanceSchema).default([]),

@@ -103,11 +103,113 @@ export interface BattleHudExtraBadge {
   color?: string;
 }
 
+/**
+ * Built-in battle commands a MOD can hide or disable for the active unit
+ * (`ui.getBattleHudExtra` → `hiddenActions` / `disabledActions`). `attack` covers every martial art,
+ * `item` the bag (consumables and hidden weapons), `anqi` hidden weapons only.
+ */
+export type BattleActionKind =
+  | 'move'
+  | 'attack'
+  | 'item'
+  | 'anqi'
+  | 'heal'
+  | 'depoison'
+  | 'use_poison'
+  | 'rest'
+  | 'wait';
+
+/** Extra button in the battle command bar; `actionApi` is called with `[activeUnitId]`. */
+export interface BattleHudExtraAction {
+  id: string;
+  label: string;
+  actionApi: string;
+  disabled?: boolean;
+  /** Tooltip text. */
+  hint?: string;
+}
+
 export interface BattleHudExtraData {
   badges?: BattleHudExtraBadge[];
   unitBadges?: Record<string, string[]>;
   activeHurtText?: string;
   hpColor?: string;
+  /** Extra command buttons for the active unit. */
+  actions?: BattleHudExtraAction[];
+  /** Built-in commands not shown for the active unit; the engine also refuses them (AI included). */
+  hiddenActions?: BattleActionKind[];
+  /** Built-in commands shown greyed out for the active unit; the engine also refuses them. */
+  disabledActions?: BattleActionKind[];
+}
+
+/** Party-select screen rules (`battle.getPartySelectConfig`). */
+export interface BattlePartySelectConfig {
+  /** Screen title (default 选择出战人员). */
+  title?: string;
+  /** Members ticked when the screen opens (required members are always ticked). */
+  preselect?: string[];
+  /** Members that cannot be picked, with the reason shown on their card. */
+  locked?: Array<{ characterId: string; reason?: string }>;
+  /** Hide the 全选 button. */
+  hideSelectAll?: boolean;
+  /**
+   * Replaces the cancel button: label + custom API called with `[battleId, selectedIds]`.
+   * The API returns the new selection (`string[]`); the screen stays open.
+   */
+  cancelLabel?: string;
+  cancelApi?: string;
+}
+
+/** A unit added to the player side when a battle starts (`battle.onPartySelected` → `extraUnits`). */
+export interface BattleExtraUnitSpec extends Omit<SpawnBattleUnitOptions, 'nearUnitId'> {
+  /** Stand next to this party member (by `characterId`). */
+  nearCharacterId?: string;
+  /** `'ai'` puts the unit under AI control (`engine.forceAI` tag). */
+  controlledBy?: 'player' | 'ai';
+}
+
+/**
+ * Options of `sdk.battle.spawnUnit`. The new unit's role is built in this order: clone of
+ * `cloneOfUnitId` (deep copy, skills included) or a fresh `characterId` → `attrScale` → `role`
+ * override → `hpRatio`.
+ */
+export interface SpawnBattleUnitOptions {
+  characterId?: string;
+  /** Deep-copies the role of a unit on the field. */
+  cloneOfUnitId?: string;
+  /** Field overrides applied after scaling (numbers, skills, weaponId/armorId, mpType, name…). */
+  role?: Partial<RoleInstance>;
+  /**
+   * A number scales maxHp / maxMp / attack / defence (hp / mp keep their ratio). An object scales
+   * the named numeric role fields, e.g. `{ attack: 0.5, qinggong: 2 }`.
+   */
+  attrScale?: number | Partial<Record<keyof RoleInstance, number>>;
+  team?: 'player' | 'enemy';
+  col?: number;
+  row?: number;
+  /** Place on the nearest free cell around this unit (when `col`/`row` are not given). */
+  nearUnitId?: string;
+  /** hp = maxHp × ratio (0..1]. */
+  hpRatio?: number;
+  /** Exact unit id (ignored if already used). */
+  unitId?: string;
+  /** Prefix of the generated unit id (`<prefix>_<n>`). */
+  unitIdPrefix?: string;
+  name?: string;
+  tags?: Record<string, unknown>;
+  buffs?: Record<string, number>;
+}
+
+/** Result of `battle.calcSkillSupport` (friendly martial arts: heal / detox / buff). Deltas, all optional. */
+export interface SkillSupportHookResult {
+  hp?: number;
+  mp?: number;
+  hurt?: number;
+  poison?: number;
+  popupText?: string;
+  popupTone?: CombatPopup['tone'];
+  extraPopups?: Array<{ col?: number; row?: number; unitId?: string; text: string; tone?: CombatPopup['tone'] }>;
+  logs?: string[];
 }
 
 export interface MainHudExtraButton {
@@ -133,6 +235,97 @@ export interface ShopConfigExtension {
 export interface VersionBannerExtension {
   text?: string;
   extraButtons?: Array<{ id: string; label: string; actionApi: string }>;
+}
+
+/** Extra title-screen menu button (`ui.getTitleButtons`). */
+export interface TitleMenuButton {
+  id: string;
+  label: string;
+  /** Custom API called with `[id]` (it may call `sdk.game.startNewGame`). */
+  actionApi?: string;
+  /** Starts the new-game flow (naming → roll) with these params instead of calling an API. */
+  newGameParams?: Record<string, unknown>;
+  disabled?: boolean;
+  /** Small note under the label. */
+  hint?: string;
+}
+
+/** Result of `game.beforeNewGame`: veto, confirm or rewrite the new game's params. */
+export interface BeforeNewGameResult {
+  /** `false` cancels the new game (shows `reason` as a toast). */
+  allow?: boolean;
+  reason?: string;
+  /** When set, the engine asks the player to confirm with this text first. */
+  confirmText?: string;
+  /** Replaces the params handed to `rpg.onRollProtagonist` and `game.onNewGame`. */
+  params?: Record<string, unknown>;
+}
+
+/** Extra content for the protagonist roll panel (`ui.getRollPanelExtra`). */
+export interface RollPanelExtraData {
+  /** Replaces the panel heading. */
+  title?: string;
+  /** `RoleInstance` keys to show, in order (replaces the default 12 attributes). */
+  attrOrder?: string[];
+  /** Labels for keys in `attrOrder` (built-in keys already have one). */
+  attrLabels?: Record<string, string>;
+  /** Meter maximum per key (default: built-in value or 100). */
+  attrMax?: Record<string, number>;
+  /** Lines shown under the attributes (supports MOD i18n keys). */
+  extraLines?: string[];
+  /** Hide the reroll button. */
+  hideReroll?: boolean;
+}
+
+/** Options for `sdk.game.startNewGame` and `TitleMenuButton.newGameParams`. */
+export interface StartNewGameOptions {
+  /** Free-form data handed to `game.beforeNewGame`, `rpg.onRollProtagonist` and `game.onNewGame`. */
+  params?: Record<string, unknown>;
+}
+
+export type ModSettingValue = string | number | boolean;
+
+/** A MOD-defined entry on the game settings screen (`ui.getSettingsExtra`). */
+export interface ModSettingEntry {
+  id: string;
+  label: string;
+  type: 'toggle' | 'select';
+  /** Choices for `select`. */
+  options?: Array<{ value: ModSettingValue; label: string }>;
+  /** Value used until the player changes it. */
+  default?: ModSettingValue;
+  /** Note shown under the row. */
+  hint?: string;
+}
+
+/** Where a MOD hotkey works: exploration, tactical battle, the party sheet, the bag, or all of them. */
+export type ModHotkeyContext = 'world' | 'battle' | 'rolePanel' | 'bag' | 'any';
+
+/** A MOD keyboard shortcut (`sdk.ui.registerHotkey`); players may rebind it in the settings. */
+export interface ModHotkeySpec {
+  id: string;
+  /** Default key, `KeyboardEvent.key` (case-insensitive): `'x'`, `'F2'`, `'Space'`. */
+  key: string;
+  context?: ModHotkeyContext | ModHotkeyContext[];
+  /** Custom API called with `actionArgs` or `[id]`. */
+  actionApi: string;
+  actionArgs?: unknown[];
+  /** Name shown in the key settings (supports MOD i18n keys; default: `id`). */
+  label?: string;
+}
+
+/** How `playVideo` ended. `'error'`: missing file, unsupported format or no video layer. */
+export type ModVideoOutcome = 'ended' | 'skipped' | 'error';
+
+export interface ModVideoOptions {
+  /** Esc / Space / Enter / click skip the video (default `true`). */
+  skippable?: boolean;
+  /** Pause the background music while playing (default `true`). */
+  muteBgm?: boolean;
+  /** Volume `0..1` (default: the music volume). Automated runs are always muted. */
+  volume?: number;
+  /** How the video fills the screen (default `'contain'`). */
+  fit?: 'contain' | 'cover';
 }
 
 export type LoadingScreenKind = 'scene' | 'battle' | 'mod';
@@ -242,6 +435,69 @@ export interface CustomPanelAction {
   closeAfter?: boolean;
   /** Optional MOD audio cue triggered when the player clicks this action. */
   sfx?: string | CustomPanelAudioCue;
+  /**
+   * Hold button: called with `[id, 'down']` when pressed and `[id, 'up']` when released
+   * (instead of `actionApi` on click). `actionApi` may be `''` for hold-only buttons.
+   */
+  holdApi?: string;
+}
+
+/** Key handled while a custom panel is open (`CustomPanelSpec.keyBindings`). */
+export interface CustomPanelKeyBinding {
+  /** `KeyboardEvent.key`, case-insensitive: `'a'`, `'ArrowLeft'`, `'Space'`, `'Enter'`. */
+  key: string;
+  actionApi: string;
+  /** Fire on key down (default, no auto-repeat) or key up. */
+  on?: 'down' | 'up';
+  /** Arguments instead of the default `[panelId, key, 'down' | 'up']`. */
+  actionArgs?: unknown[];
+}
+
+export interface CustomPanelBackground {
+  /** MOD image (`assets/ui/...`) or URL drawn behind the panel content. */
+  image: string;
+  fit?: 'cover' | 'contain' | 'fill';
+  /** `0..1`, default `1`. */
+  opacity?: number;
+}
+
+/** One cell of a `grid` widget (cells are row-major: index = row * cols + col). */
+export interface CustomPanelGridCell {
+  text?: string;
+  /** MOD image (`assets/ui/...`) or URL. */
+  image?: string;
+  /** Text color. */
+  color?: string;
+  /** Cell background color. */
+  background?: string;
+  disabled?: boolean;
+  /** Highlighted (selected) cell. */
+  active?: boolean;
+  tooltip?: string;
+}
+
+/** Freely placed item of a `layer` widget; `x`, `y`, `w`, `h` are percents of the layer box. */
+export interface CustomPanelLayerItem {
+  id?: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  image?: string;
+  text?: string;
+  color?: string;
+  background?: string;
+  /** Font size in px. */
+  fontSize?: number;
+  /** Rotation in degrees. */
+  rotate?: number;
+  /** `0..1`. */
+  opacity?: number;
+  z?: number;
+  /** Clicking calls this API with `actionArgs` or `[panelId, id]`. */
+  actionApi?: string;
+  actionArgs?: unknown[];
+  disabled?: boolean;
 }
 
 export interface CustomPanelCardItem {
@@ -339,6 +595,8 @@ export type CustomPanelWidget =
       max: number;
       hint?: string;
       color?: string;
+      /** Animate value changes over this many ms (realtime bars). */
+      animateMs?: number;
     }
   | { kind: 'text'; lines: string[] }
   | { kind: 'cards'; columns?: 1 | 2 | 3; items: CustomPanelCardItem[] }
@@ -356,7 +614,29 @@ export type CustomPanelWidget =
     }
   | { kind: 'list'; items: CustomPanelListItem[] }
   | { kind: 'actions'; align?: 'left' | 'center' | 'right'; items: CustomPanelAction[] }
-  | { kind: 'divider'; label?: string };
+  | { kind: 'divider'; label?: string }
+  | {
+      /** Board / tile grid (chess, matching games). Clicking a cell calls `cellApi` with `[panelId, row, col]`. */
+      kind: 'grid';
+      rows: number;
+      cols: number;
+      cells: CustomPanelGridCell[];
+      cellApi?: string;
+      /** Cell edge in px (default: fit the panel width, max 72). */
+      cellSize?: number;
+      /** Gap between cells in px (default 4). */
+      gap?: number;
+    }
+  | {
+      /** Absolutely positioned items over an optional background (mini-games, maps). */
+      kind: 'layer';
+      /** Height in px (default 320) unless `aspectRatio` (width / height) is given. */
+      height?: number;
+      aspectRatio?: number;
+      /** MOD image or URL behind the items. */
+      background?: string;
+      items: CustomPanelLayerItem[];
+    };
 
 export interface CustomPanelTab {
   id: string;
@@ -382,6 +662,18 @@ export interface CustomPanelSpec {
   /** Optional custom API invoked if the player dismisses the panel via close button, Esc, or backdrop. */
   onCloseApi?: string;
   onCloseArgs?: unknown[];
+  /** Esc closes the panel (default: same as `closable`). `false` keeps Esc for `keyBindings`. */
+  closeOnEsc?: boolean;
+  /**
+   * Realtime panels: while open, the engine calls `onTickApi` with `[panelId, elapsedMs]` every
+   * `tickMs` (min 50) and redraws the panel. A slow tick skips beats instead of piling up.
+   */
+  tickMs?: number;
+  onTickApi?: string;
+  /** Keys handled while this panel is open (before the engine's own navigation keys). */
+  keyBindings?: CustomPanelKeyBinding[];
+  /** Image behind the panel content. */
+  background?: CustomPanelBackground;
   headerBadges?: Array<{ label: string; value: string; color?: string }>;
   tabs?: CustomPanelTab[];
   activeTabId?: string;
@@ -420,6 +712,10 @@ export interface DamageHookResult {
 
 /** `BattleUnit.tags` key: the unit skips its next turn once (set by `endUnitTurn`, or by MODs). */
 export const SKIP_NEXT_TURN_TAG = 'engine.skipNextTurn';
+
+/** `BattleUnit.tags` key: while truthy, the AI plays this unit's turns even on the player side (fear, charm, summons). */
+export const ENGINE_FORCE_AI_TAG = 'engine.forceAI';
+
 /**
  * Lightweight synchronous hook invoker interface accepted by `roleLogic.ts`,
  * `battleEngine.ts`, and React UI components without depending on `wasmoon`.
@@ -437,6 +733,45 @@ export interface CoreHookInvoker {
    * `jyx3.battle.*` calls read and mutate the live in-flight `BattleState`.
    */
   withActiveBattle?<T>(state: BattleState, fn: () => T): T;
+}
+
+/** `sdk.state.teleport` options. */
+export interface ModTeleportOptions {
+  /**
+   * Named arrival point: the id / label / nodePath of a portal (in any scene) that leads into the
+   * target scene and has a `targetSpawn`, else the id / name of a trigger, NPC or prop in it.
+   */
+  spawn?: string;
+  /** Exact position in the target scene (`y` / `rotY` default to the scene spawn's). */
+  pos?: { x: number; z: number; y?: number; rotY?: number };
+  /** Reported to `game.onBeforeTeleport` (default `mod`). */
+  source?: 'mod' | 'debug' | 'story';
+}
+
+/** `sdk.ui.openBag` options. */
+/** The world-map boat (glTF coordinates of the world-map scene). */
+export interface ModWorldBoatState {
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  /** Whether the party is aboard. */
+  onBoat: boolean;
+  areaMask: number;
+}
+
+/** Options of `sdk.ui.runEvent`. */
+export interface ModRunEventOptions {
+  /** Item id exposed to the event as the item being used (`ctx.currentUseItemId`). */
+  useItemId?: string;
+}
+
+export interface ModOpenBagOptions {
+  tab?: 'all' | 'quest' | 'consumable' | 'equip' | 'manual' | 'hidden';
+  /** Sub-tab id from `ui.getBagTabs`. */
+  subTab?: string;
+  /** Item to select. */
+  itemId?: string;
 }
 
 /**
@@ -463,7 +798,9 @@ export interface ModExtensionHostAdapter {
   getLogs?: () => string[];
   toast?: (msg: string, tone?: 'info' | 'success' | 'warn') => void;
   autoSave?: () => void;
-  teleport?: (sceneId: string) => void;
+  teleport?: (sceneId: string, opts?: ModTeleportOptions) => void;
+  getWorldBoat?: () => ModWorldBoatState | null;
+  setWorldBoat?: (patch: Partial<ModWorldBoatState> | null) => void;
 
   // Battle runtime helpers (live battle state when in combat)
   isInBattle?: () => boolean;
@@ -481,16 +818,13 @@ export interface ModExtensionHostAdapter {
   getUnitTag?: (unitId: string, key: string) => unknown;
   setUnitTag?: (unitId: string, key: string, val: unknown) => void;
   queueExtraTurn?: (unitId: string) => boolean;
-  spawnBattleUnit?: (opts: {
-    characterId: string;
-    team?: 'player' | 'enemy';
-    col?: number;
-    row?: number;
-    hpRatio?: number;
-    attrScale?: number;
-    unitId?: string;
-    name?: string;
-  }) => BattleUnit | null;
+  spawnBattleUnit?: (opts: SpawnBattleUnitOptions) => BattleUnit | null;
+  setUnitTeam?: (unitId: string, team: 'player' | 'enemy') => boolean;
+  /** Battle speed scale (0.5–4), a player setting kept outside saves. */
+  getBattleSpeed?: () => number;
+  setBattleSpeed?: (scale: number) => void;
+  /** Speeds the HUD speed button cycles through (`null` = engine default). */
+  setBattleSpeedSteps?: (steps: number[] | null) => void;
   addBattlePopup?: (
     col: number,
     row: number,
@@ -500,6 +834,14 @@ export interface ModExtensionHostAdapter {
   addBattleLog?: (text: string) => void;
   setBattleAmbientVfx?: (ids: string[]) => void;
   updateBattleUnit?: (unitId: string, patch: BattleUnitPatch) => boolean;
+  /** Skill / hit-cell VFX on or off for this MOD (damage popups always stay). */
+  setBattleVfxEnabled?: (enabled: boolean) => void;
+  isBattleVfxEnabled?: () => boolean;
+
+  // Media, title flow (`jyx3.media.*`, `jyx3.game.*`)
+  playVideo?: (path: string, opts?: ModVideoOptions) => Promise<ModVideoOutcome>;
+  /** Starts the new-game flow from the title screen; `false` when not on the title screen. */
+  startNewGame?: (opts?: StartNewGameOptions) => boolean;
 
   // Cross-save MOD persistent storage (NG+ / 周目 / global unlocks)
   storageGet?: (key: string) => unknown;
@@ -509,10 +851,19 @@ export interface ModExtensionHostAdapter {
   storageClear?: () => void;
 
   // Declarative custom MOD UI panels (`jyx3.ui.*`)
-  openCustomPanel?: (panelId: string, params?: Record<string, unknown>) => void;
-  closeCustomPanel?: (panelId?: string) => void;
+  /** Returns a promise settling with the panel's close result (when the host supports it). */
+  openCustomPanel?: (panelId: string, params?: Record<string, unknown>) => void | Promise<unknown>;
+  closeCustomPanel?: (panelId?: string, result?: unknown) => void;
   refreshCustomPanel?: () => void;
   getOpenCustomPanelId?: () => string | null;
+  /** Opens a shop by id (may be virtual, see `ui.getShopConfig`); resolves when it closes. */
+  openShop?: (shopId: string) => Promise<void>;
+  /** Opens the bag on a tab / sub-tab. */
+  openBag?: (opts?: ModOpenBagOptions) => void;
+  /** Copies text to the system clipboard. */
+  copyText?: (text: string) => Promise<boolean>;
+  /** Runs a story event (trigger ref) with a full story context; `false` when another event is running. */
+  runEvent?: (eventId: string, opts?: ModRunEventOptions) => Promise<boolean>;
 
   // Audio playback (`jyx3.audio.*`)
   playAudioClip?: (path: string, opts?: ModAudioClipOptions) => void;

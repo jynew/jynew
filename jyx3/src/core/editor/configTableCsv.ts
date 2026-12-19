@@ -368,7 +368,7 @@ export const BUILTIN_TABLE_CSV_SPECS: {
       { key: 'sceneId', label: '战场场景', kind: 'ref' },
       { key: 'bgmId', label: '战斗 BGM', kind: 'string' },
       { key: 'canRetreat', label: '可撤退', kind: 'boolean' },
-      { key: 'maxPartySize', label: '上阵上限', kind: 'number', min: 1, max: 6, integer: true },
+      { key: 'maxPartySize', label: '上阵上限', kind: 'number', min: 1, max: 30, integer: true },
       { key: 'rewardExp', label: '奖励经验', kind: 'number', min: 0, integer: true },
       { key: 'rewardSilver', label: '奖励银两', kind: 'number', min: 0, integer: true },
       { key: 'enemies', label: '敌方阵容 JSON', kind: 'json', aliases: ['敌方阵容', '敌人'] },

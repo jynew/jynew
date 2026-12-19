@@ -495,6 +495,8 @@ fn is_supported_asset_file(name: &str) -> bool {
         || lower.ends_with(".mp3")
         || lower.ends_with(".wav")
         || lower.ends_with(".ogg")
+        || lower.ends_with(".mp4")
+        || lower.ends_with(".webm")
 }
 
 fn collect_model_assets_recursive(
@@ -1085,6 +1087,10 @@ fn guess_asset_mime(rel_path: &str) -> &'static str {
         "audio/ogg"
     } else if lower.ends_with(".m4a") {
         "audio/mp4"
+    } else if lower.ends_with(".mp4") {
+        "video/mp4"
+    } else if lower.ends_with(".webm") {
+        "video/webm"
     } else {
         "application/octet-stream"
     }

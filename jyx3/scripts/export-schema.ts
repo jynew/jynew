@@ -21,6 +21,10 @@ function zodToJsonSchema(schema: z.core.$ZodType): JsonSchema {
   if (schema instanceof z.ZodArray) {
     return { type: 'array', items: zodToJsonSchema(schema.def.element) };
   }
+  if (schema instanceof z.ZodTuple) {
+    const items = schema.def.items.map(zodToJsonSchema);
+    return { type: 'array', prefixItems: items, minItems: items.length, maxItems: items.length };
+  }
   if (schema instanceof z.ZodRecord) {
     return { type: 'object', additionalProperties: zodToJsonSchema(schema.def.valueType) };
   }

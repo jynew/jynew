@@ -2,7 +2,13 @@ import type { SkillCategory } from '../../schema/modSchema';
 
 export interface Jyx2WeaponMeshDef {
   id: string;
-  fbxUrl: string;
+  /** Built-in FBX mesh (`/assets/jyx2-3d/weapons/meshes/*.FBX`). */
+  fbxUrl?: string;
+  /**
+   * Mesh of any supported format (`.glb` / `.gltf` / `.fbx`, by extension). MOD-local paths
+   * (`assets/weapons/x.glb`) resolve against the active MOD. Wins over `fbxUrl`.
+   */
+  url?: string;
   textureUrl?: string;
   colorHex?: string;
   /**
@@ -34,6 +40,128 @@ export interface Jyx2WeaponCatalog {
   byModel: Record<string, Record<string, Jyx2WeaponMountSpec>>;
   /** Keyed by JYX2 character/ModelAsset name (e.g. `林平之`, `杨过`) -> weaponCode -> mount spec. */
   byRoleName: Record<string, Record<string, Jyx2WeaponMountSpec>>;
+  /** Keyed by MOD `CharacterDef.id` -> weaponCode -> mount spec (checked first). */
+  byCharacterId?: Record<string, Record<string, Jyx2WeaponMountSpec>>;
+}
+
+/** Mount of a MOD weapon overlay; `weaponCode` comes from its map key when omitted. */
+export interface WeaponCatalogOverlayMount {
+  weaponId: string;
+  /** Bone the weapon hangs under, e.g. `mixamorig:RightHand`; empty = auto-detected right hand. */
+  bindBone?: string;
+  /** Local transform under that bone (glTF / Three.js space). */
+  position?: [number, number, number];
+  quaternion?: [number, number, number, number];
+  /** Uniform number or per-axis scale. */
+  scale?: [number, number, number] | number;
+}
+
+/**
+ * A MOD's weapon catalog (`ModPackage.weaponCatalog`), merged over the built-in one while that
+ * MOD is active. Every part is optional; ids equal to built-in ones replace them.
+ */
+export interface WeaponCatalogOverlay {
+  version?: 1;
+  /** weaponCode (`'1'` sword, `'2'` knife, `'3'` spear/staff, …) -> default weapon id. */
+  defaults?: Record<string, string>;
+  /** weapon id -> mesh (`id` defaults to the key, `stripRootTransform` to false). */
+  weapons?: Record<string, Partial<Jyx2WeaponMeshDef>>;
+  /** Model URL or file name -> weaponCode -> mount. */
+  byModel?: Record<string, Record<string, WeaponCatalogOverlayMount>>;
+  /** Character / ModelAsset name -> weaponCode -> mount. */
+  byRoleName?: Record<string, Record<string, WeaponCatalogOverlayMount>>;
+  /** `CharacterDef.id` -> weaponCode -> mount. */
+  byCharacterId?: Record<string, Record<string, WeaponCatalogOverlayMount>>;
+}
+
+/** The URL to load for a weapon mesh (`url` first, then `fbxUrl`), or `''`. */
+export function getWeaponMeshUrl(def: Pick<Jyx2WeaponMeshDef, 'url' | 'fbxUrl'>): string {
+  return (def.url || def.fbxUrl || '').trim();
+}
+
+/** `'fbx'` for `.fbx` meshes, otherwise `'gltf'` (`.glb` / `.gltf`). */
+export function getWeaponMeshFormat(url: string): 'fbx' | 'gltf' {
+  return /\.fbx$/i.test(url.split(/[?#]/)[0].trim()) ? 'fbx' : 'gltf';
+}
+
+function toVec3(v: unknown, fallback: [number, number, number]): [number, number, number] {
+  if (typeof v === 'number' && Number.isFinite(v)) return [v, v, v];
+  if (Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n))) {
+    return [v[0], v[1], v[2]];
+  }
+  return fallback;
+}
+
+function normalizeOverlayMounts(
+  raw: Record<string, Record<string, WeaponCatalogOverlayMount>> | undefined,
+  keyFn: (k: string) => string = (k) => k
+): Record<string, Record<string, Jyx2WeaponMountSpec>> {
+  const out: Record<string, Record<string, Jyx2WeaponMountSpec>> = {};
+  for (const [rawKey, byCode] of Object.entries(raw ?? {})) {
+    const key = keyFn(rawKey);
+    if (!key || !byCode || typeof byCode !== 'object') continue;
+    for (const [code, m] of Object.entries(byCode)) {
+      const weaponCode = Math.trunc(Number(code));
+      if (!m || typeof m.weaponId !== 'string' || !m.weaponId || !Number.isFinite(weaponCode)) continue;
+      const q = m.quaternion;
+      (out[key] ??= {})[String(weaponCode)] = {
+        weaponCode,
+        bindBone: typeof m.bindBone === 'string' ? m.bindBone : '',
+        weaponId: m.weaponId,
+        position: toVec3(m.position, [0, 0, 0]),
+        quaternion:
+          Array.isArray(q) && q.length === 4 && q.every((n) => typeof n === 'number' && Number.isFinite(n))
+            ? [q[0], q[1], q[2], q[3]]
+            : [0, 0, 0, 1],
+        scale: toVec3(m.scale, [1, 1, 1]),
+      };
+    }
+  }
+  return out;
+}
+
+function mergeMountMaps(
+  base: Record<string, Record<string, Jyx2WeaponMountSpec>> | undefined,
+  over: Record<string, Record<string, Jyx2WeaponMountSpec>>
+): Record<string, Record<string, Jyx2WeaponMountSpec>> {
+  const out: Record<string, Record<string, Jyx2WeaponMountSpec>> = { ...(base ?? {}) };
+  for (const [key, byCode] of Object.entries(over)) out[key] = { ...(out[key] ?? {}), ...byCode };
+  return out;
+}
+
+/**
+ * Merges a MOD weapon overlay over the built-in catalog (either may be missing). Overlay weapon
+ * ids, defaults and mounts (per key and weaponCode) win; `byModel` keys become lowercase file names.
+ */
+export function mergeWeaponCatalogs(
+  base: Jyx2WeaponCatalog | null | undefined,
+  overlay: WeaponCatalogOverlay | null | undefined
+): Jyx2WeaponCatalog | null {
+  if (!overlay) return base ?? null;
+  const weapons: Record<string, Jyx2WeaponMeshDef> = { ...(base?.weapons ?? {}) };
+  for (const [id, def] of Object.entries(overlay.weapons ?? {})) {
+    if (!def || typeof def !== 'object') continue;
+    const prev = weapons[id];
+    const merged = { ...(prev ?? {}), ...def, id } as Jyx2WeaponMeshDef;
+    if (def.url || def.fbxUrl) {
+      // A new mesh replaces the old one: drop the other URL field and the built-in texture.
+      if (def.url && !def.fbxUrl) delete merged.fbxUrl;
+      if (def.fbxUrl && !def.url) delete merged.url;
+      if (prev && def.textureUrl === undefined) delete merged.textureUrl;
+      if (def.stripRootTransform === undefined) merged.stripRootTransform = false;
+    }
+    merged.stripRootTransform = Boolean(merged.stripRootTransform);
+    if (!getWeaponMeshUrl(merged)) continue;
+    weapons[id] = merged;
+  }
+  return {
+    version: 1,
+    defaults: { ...(base?.defaults ?? {}), ...(overlay.defaults ?? {}) },
+    weapons,
+    byModel: mergeMountMaps(base?.byModel, normalizeOverlayMounts(overlay.byModel, extractModelFilenameKey)),
+    byRoleName: mergeMountMaps(base?.byRoleName, normalizeOverlayMounts(overlay.byRoleName, (k) => k.trim())),
+    byCharacterId: mergeMountMaps(base?.byCharacterId, normalizeOverlayMounts(overlay.byCharacterId, (k) => k.trim())),
+  };
 }
 
 /**
@@ -128,12 +256,18 @@ function adaptDonorMountForWeapon(
 export function resolveWeaponMountFromCatalog(
   catalog: Jyx2WeaponCatalog,
   weaponCode: number,
-  opts: { roleName?: string; modelUrl?: string }
+  opts: { roleName?: string; modelUrl?: string; characterId?: string }
 ): Jyx2WeaponMountSpec | null {
   if (weaponCode <= 0) return null;
   const codeKey = String(weaponCode);
   const roleKey = opts.roleName?.trim() ?? '';
   const modelKey = extractModelFilenameKey(opts.modelUrl);
+
+  // 0. MOD mount for this exact character id
+  const charMap = opts.characterId ? catalog.byCharacterId?.[opts.characterId] : undefined;
+  if (charMap?.[codeKey]) {
+    return charMap[codeKey];
+  }
 
   // 1. Exact character ModelAsset mount (e.g. 杨过 LeftHand BigSword, 林平之 RightHand SinSword)
   const roleMap = roleKey ? catalog.byRoleName[roleKey] : undefined;
@@ -152,7 +286,7 @@ export function resolveWeaponMountFromCatalog(
   const defaultWeaponId = catalog.defaults[codeKey] ?? catalog.defaults['1'];
   if (!defaultWeaponId || !catalog.weapons[defaultWeaponId]) return null;
 
-  const donorMap = roleMap ?? modelMap;
+  const donorMap = charMap ?? roleMap ?? modelMap;
   if (donorMap) {
     const donor =
       donorMap['1'] ?? donorMap['2'] ?? donorMap['3'] ?? Object.values(donorMap)[0];

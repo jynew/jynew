@@ -7,6 +7,7 @@ import {
 } from '../../../core/navigation/controller';
 import { TalkAdvanceGuard } from '../../../core/navigation/talkGuard';
 import { useControls } from './controlStore';
+import { runKeyInterceptors } from './keyIntercept';
 import {
   applyAxes,
   navigate,
@@ -96,6 +97,12 @@ export function startControls() {
   function keyboard(e: KeyboardEvent) {
     if (e.isComposing || e.keyCode === 229 || e.metaKey || e.altKey || e.ctrlKey) return;
     const root = surface();
+    // Video skip, MOD panel key bindings and MOD hotkeys see keys first (never while typing).
+    if (!textField(e.target as HTMLElement | null) && runKeyInterceptors(e, root?.dataset.gameScope, 'down')) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
     if (!root) return;
     clearAxes();
     state().useDevice('keyboard');
@@ -142,6 +149,15 @@ export function startControls() {
     e.stopImmediatePropagation();
   }
   function keyup(e: KeyboardEvent) {
+    if (
+      !e.isComposing &&
+      !textField(e.target as HTMLElement | null) &&
+      runKeyInterceptors(e, surface()?.dataset.gameScope, 'up')
+    ) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
     if (keyActions[e.key.toLowerCase()] === 'accept') {
       talkGuard.onAcceptKeyUp();
     }

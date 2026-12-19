@@ -4,12 +4,18 @@ import { Back, KeyHint } from './controls/Controls';
 import { GameSettings } from './GameSettings';
 import { GameLoadingScreen } from './GameLoadingScreen';
 import { SaveSheet } from './SaveSheet';
-import { Sheet, Meter, Portrait, sampleId } from './Ink';
+import { Confirm, Sheet, Meter, Portrait, sampleId } from './Ink';
 import './title.css';
 import { useResolvedAssetUrl } from '../../assets/assetResolver';
 import { audioEngine, resolveModMusicPrefix } from '../../assets/audioEngine';
 import { resolveImageAssetUrl } from '../../assets/jyx2Assets';
-import { toLuaArray, type VersionBannerExtension } from '../../core/extensions/coreHookTypes';
+import {
+  toLuaArray,
+  type BeforeNewGameResult,
+  type RollPanelExtraData,
+  type TitleMenuButton,
+  type VersionBannerExtension,
+} from '../../core/extensions/coreHookTypes';
 import { APP_META, getAppReleaseInfo } from '../../core/meta/appMeta';
 import {
   RUNTIME_AND_EDITOR_CREDITS,
@@ -19,6 +25,8 @@ import { rollProtagonistStats } from '../../core/rpg/roleLogic';
 import type { RoleInstance } from '../../core/schema/saveSchema';
 import { useGameStore } from '../../store/gameStore';
 import { CustomModPanelModal } from './CustomModPanelModal';
+import { VideoOverlay } from './VideoOverlay';
+import { consumeNewGameRequest, useTitleFlowStore } from '../../store/titleFlowStore';
 import { t, tMod } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
 
@@ -26,10 +34,22 @@ type MenuSubView = 'home' | 'name' | 'stats' | 'load' | 'settings' | 'info';
 
 export const TitleScreen: React.FC = () => {
   useLocale();
-  const { activeMod, loadingMod, modExtensionRuntime, startNewGame, exitToStore, initPersistence, invokeCustomLuaApi } =
-    useGameStore();
+  const {
+    activeMod,
+    loadingMod,
+    modExtensionRuntime,
+    startNewGame,
+    exitToStore,
+    initPersistence,
+    invokeCustomLuaApi,
+    pushToast,
+  } = useGameStore();
 
   const [subView, setSubView] = useState<MenuSubView>('home');
+  /** Params of the new game being set up (`sdk.game.startNewGame`, title buttons). */
+  const [newGameParams, setNewGameParams] = useState<Record<string, unknown>>({});
+  const [pendingConfirm, setPendingConfirm] = useState<{ text: string; params: Record<string, unknown> } | null>(null);
+  const newGameRequest = useTitleFlowStore((s) => s.newGameRequest);
 
   const protDef =
     activeMod.characters.find((c) => c.id === activeMod.protagonistId) ?? activeMod.characters[0];
@@ -42,7 +62,7 @@ export const TitleScreen: React.FC = () => {
 
   const [customName, setCustomName] = useState(localizedDefaultName);
   const [rolledRole, setRolledRole] = useState<RoleInstance>(() =>
-    rollProtagonistStats(protDef, protDef.name, Math.random, useJyx2Roller, modExtensionRuntime)
+    rollProtagonistStats(protDef, protDef.name, Math.random, useJyx2Roller, modExtensionRuntime, {})
   );
 
   useEffect(() => {
@@ -55,8 +75,9 @@ export const TitleScreen: React.FC = () => {
       setCustomName(localizedDefaultName);
     }
     setRolledRole(
-      rollProtagonistStats(protDef, rawDefaultName, Math.random, useJyx2Roller, modExtensionRuntime)
+      rollProtagonistStats(protDef, rawDefaultName, Math.random, useJyx2Roller, modExtensionRuntime, newGameParams)
     );
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- params only change through openNewGame, which rerolls itself
   }, [protDef, rawDefaultName, localizedDefaultName, useJyx2Roller, modExtensionRuntime]);
 
   useEffect(() => {
@@ -73,7 +94,7 @@ export const TitleScreen: React.FC = () => {
     wakeAudio();
     audioEngine.playSfx('click');
     setRolledRole(
-      rollProtagonistStats(protDef, customName, Math.random, useJyx2Roller, modExtensionRuntime)
+      rollProtagonistStats(protDef, customName, Math.random, useJyx2Roller, modExtensionRuntime, newGameParams)
     );
   };
 
@@ -88,24 +109,109 @@ export const TitleScreen: React.FC = () => {
       ...rolledRole,
       name: finalName,
     };
-    startNewGame(finalRole, false);
+    startNewGame(finalRole, false, undefined, { params: newGameParams });
   };
 
+  /** Enters naming → roll with these params once the confirmation (if any) is accepted. */
+  const enterNewGame = (params: Record<string, unknown>) => {
+    setNewGameParams(params);
+    setRolledRole(
+      rollProtagonistStats(protDef, rawDefaultName, Math.random, useJyx2Roller, modExtensionRuntime, params)
+    );
+    setSubView('name');
+  };
+
+  /** New game requested (menu, title button or `sdk.game.startNewGame`): `game.beforeNewGame` first. */
+  const openNewGame = (params: Record<string, unknown> = {}) => {
+    let verdict: BeforeNewGameResult | null | undefined = null;
+    if (modExtensionRuntime?.hasHook('game.beforeNewGame')) {
+      try {
+        verdict = modExtensionRuntime.invokeHookSync('game.beforeNewGame', { params: { ...params } }, () => null) as
+          | BeforeNewGameResult
+          | null
+          | undefined;
+      } catch {
+        verdict = null;
+      }
+    }
+    if (verdict && verdict.allow === false) {
+      pushToast(tMod(verdict.reason) || t('现在无法开始新游戏'), 'warn');
+      return;
+    }
+    const nextParams =
+      verdict?.params && typeof verdict.params === 'object' ? { ...verdict.params } : { ...params };
+    if (verdict?.confirmText) {
+      setPendingConfirm({ text: verdict.confirmText, params: nextParams });
+      return;
+    }
+    enterNewGame(nextParams);
+  };
+  const openNewGameRef = useRef(openNewGame);
+  openNewGameRef.current = openNewGame;
+
+  useEffect(() => {
+    useTitleFlowStore.setState({ titleMounted: true });
+    return () => useTitleFlowStore.setState({ titleMounted: false, newGameRequest: null });
+  }, []);
+
+  useEffect(() => {
+    if (!newGameRequest) return;
+    consumeNewGameRequest();
+    openNewGameRef.current(newGameRequest.params);
+  }, [newGameRequest]);
+
   // Classic 12 attributes matching GameConst.ProItemDic + RandomPropertyComponent (4 columns x 3 rows)
-  const jyx2AttrItems: Array<{ label: string; value: number; max: number }> = [
-    { label: t('内力'), value: rolledRole.maxMp, max: useJyx2Roller ? 40 : 160 },
-    { label: t('武力'), value: rolledRole.attack, max: useJyx2Roller ? 30 : 40 },
-    { label: t('轻功'), value: rolledRole.qinggong, max: useJyx2Roller ? 30 : 40 },
-    { label: t('防御'), value: rolledRole.defence, max: useJyx2Roller ? 30 : 35 },
-    { label: t('生命'), value: rolledRole.maxHp, max: useJyx2Roller ? 50 : 240 },
-    { label: t('医疗'), value: rolledRole.heal, max: useJyx2Roller ? 30 : 25 },
-    { label: t('使毒'), value: rolledRole.usePoison, max: 30 },
-    { label: t('解毒'), value: rolledRole.dePoison, max: 30 },
-    { label: t('拳掌'), value: rolledRole.quanzhang, max: useJyx2Roller ? 30 : 35 },
-    { label: t('剑术'), value: rolledRole.yujian, max: useJyx2Roller ? 30 : 35 },
-    { label: t('刀术'), value: rolledRole.shuadao, max: 30 },
-    { label: t('暗器'), value: rolledRole.anqi, max: 30 },
+  const rollExtra: RollPanelExtraData | null =
+    subView === 'stats' && modExtensionRuntime?.hasHook('ui.getRollPanelExtra')
+      ? ((modExtensionRuntime.invokeHookSync(
+          'ui.getRollPanelExtra',
+          { role: rolledRole, params: newGameParams },
+          () => null
+        ) as RollPanelExtraData | null | undefined) ?? null)
+      : null;
+  const defaultAttrItems: Array<{ key: string; label: string; max: number }> = [
+    { key: 'maxMp', label: t('内力'), max: useJyx2Roller ? 40 : 160 },
+    { key: 'attack', label: t('武力'), max: useJyx2Roller ? 30 : 40 },
+    { key: 'qinggong', label: t('轻功'), max: useJyx2Roller ? 30 : 40 },
+    { key: 'defence', label: t('防御'), max: useJyx2Roller ? 30 : 35 },
+    { key: 'maxHp', label: t('生命'), max: useJyx2Roller ? 50 : 240 },
+    { key: 'heal', label: t('医疗'), max: useJyx2Roller ? 30 : 25 },
+    { key: 'usePoison', label: t('使毒'), max: 30 },
+    { key: 'dePoison', label: t('解毒'), max: 30 },
+    { key: 'quanzhang', label: t('拳掌'), max: useJyx2Roller ? 30 : 35 },
+    { key: 'yujian', label: t('剑术'), max: useJyx2Roller ? 30 : 35 },
+    { key: 'shuadao', label: t('刀术'), max: 30 },
+    { key: 'anqi', label: t('暗器'), max: 30 },
   ];
+  const extraAttrLabels: Record<string, string> = {
+    iq: t('资质'),
+    qimen: t('奇门'),
+    wuxuechangshi: t('武学常识'),
+    antiPoison: t('抗毒'),
+    attackPoison: t('攻击带毒'),
+    pinde: t('品德'),
+    shengwang: t('声望'),
+    tili: t('体力'),
+  };
+  const roleValues = rolledRole as unknown as Record<string, unknown>;
+  const attrOrder = rollExtra?.attrOrder ? toLuaArray<string>(rollExtra.attrOrder) : [];
+  const jyx2AttrItems: Array<{ key: string; label: string; value: number; max: number }> = (
+    attrOrder.length > 0
+      ? attrOrder.map((key) => {
+          const known = defaultAttrItems.find((a) => a.key === key);
+          return {
+            key,
+            label: rollExtra?.attrLabels?.[key]
+              ? tMod(rollExtra.attrLabels[key])
+              : (known?.label ?? extraAttrLabels[key] ?? key),
+            max: Number(rollExtra?.attrMax?.[key]) > 0 ? Number(rollExtra?.attrMax?.[key]) : (known?.max ?? 100),
+          };
+        })
+      : defaultAttrItems.map((a) =>
+          Number(rollExtra?.attrMax?.[a.key]) > 0 ? { ...a, max: Number(rollExtra?.attrMax?.[a.key]) } : a
+        )
+  ).map((a) => ({ ...a, value: Number(roleValues[a.key]) || 0 }));
+  const rollExtraLines = rollExtra?.extraLines ? toLuaArray<string>(rollExtra.extraLines) : [];
 
   const resolvedLogoUrl = useResolvedAssetUrl(activeMod.jyx2Meta?.titleLogoUrl);
   const resolvedBgUrl = useResolvedAssetUrl(activeMod.jyx2Meta?.titleBgUrl);
@@ -124,13 +230,18 @@ export const TitleScreen: React.FC = () => {
   const extraTitleButtons = versionBanner?.extraButtons
     ? toLuaArray<{ id: string; label: string; actionApi: string }>(versionBanner.extraButtons)
     : [];
+  const modTitleButtons: TitleMenuButton[] = modExtensionRuntime?.hasHook('ui.getTitleButtons')
+    ? toLuaArray<TitleMenuButton>(
+        modExtensionRuntime.invokeHookSync('ui.getTitleButtons', { mod: activeMod.meta }, () => [])
+      ).filter((b) => b && typeof b.id === 'string' && typeof b.label === 'string')
+    : [];
 
   const sample = activeMod.meta.id === sampleId;
   const back = () => setSubView('home');
   const rollName = () => {
     const name = customName.trim() || protDef.name;
     setCustomName(name);
-    setRolledRole(rollProtagonistStats(protDef, name, Math.random, useJyx2Roller, modExtensionRuntime));
+    setRolledRole(rollProtagonistStats(protDef, name, Math.random, useJyx2Roller, modExtensionRuntime, newGameParams));
     setSubView('stats');
   };
   return (
@@ -163,9 +274,26 @@ export const TitleScreen: React.FC = () => {
           </div>
         </div>
         <nav className="title-menu" data-scroll="">
-          <button data-default onClick={() => setSubView('name')}>
+          <button data-default onClick={() => openNewGame({})}>
             {t('重新开始')}
           </button>
+          {modTitleButtons.map((btn) => (
+            <button
+              key={`mod_${btn.id}`}
+              disabled={btn.disabled}
+              data-testid={`title-mod-button-${btn.id}`}
+              onClick={() => {
+                if (btn.newGameParams && typeof btn.newGameParams === 'object') {
+                  openNewGame({ ...btn.newGameParams });
+                } else if (btn.actionApi) {
+                  void invokeCustomLuaApi(btn.actionApi, [btn.id]);
+                }
+              }}
+            >
+              {tMod(btn.label)}
+              {btn.hint && <small>{tMod(btn.hint)}</small>}
+            </button>
+          ))}
           {extraTitleButtons.map((btn) => (
             <button key={btn.id} onClick={() => void invokeCustomLuaApi(btn.actionApi, [])}>
               {tMod(btn.label)}
@@ -245,10 +373,10 @@ export const TitleScreen: React.FC = () => {
               <b className="ink-sign">{customName}</b>
             </div>
             <div className="roll-stats">
-              <h3>{t('这样的属性你满意吗？')}</h3>
+              <h3>{rollExtra?.title ? tMod(rollExtra.title) : t('这样的属性你满意吗？')}</h3>
               <div className="roll-grid" key={jyx2AttrItems.map((a) => a.value).join('-')}>
-                {jyx2AttrItems.map(({ label, value, max }) => (
-                  <div key={label}>
+                {jyx2AttrItems.map(({ key, label, value, max }) => (
+                  <div key={key}>
                     <div className="ink-row">
                       {label}
                       <b style={{ color: value >= max ? 'var(--cinnabar)' : undefined }}>{value}</b>
@@ -257,12 +385,21 @@ export const TitleScreen: React.FC = () => {
                   </div>
                 ))}
               </div>
+              {rollExtraLines.length > 0 && (
+                <div className="roll-extra" data-testid="roll-extra-lines">
+                  {rollExtraLines.map((line, i) => (
+                    <p key={i}>{tMod(line)}</p>
+                  ))}
+                </div>
+              )}
               <div className="ink-actions">
-                <button className="ink-btn" data-command="alt" data-key="r x" onClick={handleReroll}>
-                  <Dice5 size={18} />
-                  {t('重掷')}
-                  <KeyHint keyName="R" action="alt" />
-                </button>
+                {!rollExtra?.hideReroll && (
+                  <button className="ink-btn" data-command="alt" data-key="r x" onClick={handleReroll}>
+                    <Dice5 size={18} />
+                    {t('重掷')}
+                    <KeyHint keyName="R" action="alt" />
+                  </button>
+                )}
                 <button data-default data-key="z" className="ink-primary" onClick={handleStartGame}>
                   {t('满意，启程')}
                   <KeyHint keyName="Enter" action="accept" />
@@ -334,7 +471,21 @@ export const TitleScreen: React.FC = () => {
           </article>
         </Sheet>
       )}
+      {pendingConfirm && (
+        <Confirm
+          title={t('开始新游戏')}
+          cancel={() => setPendingConfirm(null)}
+          confirm={() => {
+            const params = pendingConfirm.params;
+            setPendingConfirm(null);
+            enterNewGame(params);
+          }}
+        >
+          <p>{tMod(pendingConfirm.text)}</p>
+        </Confirm>
+      )}
       <CustomModPanelModal />
+      <VideoOverlay />
       <GameLoadingScreen
         visible={loadingMod}
         mod={activeMod}

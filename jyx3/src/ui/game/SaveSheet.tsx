@@ -19,7 +19,8 @@ export function SaveSheet({
   allowDelete?: boolean;
 }) {
   useLocale();
-  const { saves, activeMod, loadFromSave, saveToSlot, pushToast } = useGameStore();
+  const { saves, activeMod, loadFromSave, saveToSlot, pushToast, checkCanSave, checkCanLoad } =
+    useGameStore();
   const [pending, setPending] = useState<{ slot: string; remove: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const modId = activeMod.meta.id;
@@ -58,6 +59,8 @@ export function SaveSheet({
         {slots.map((slot, i) => {
           const existing = findModSaveSlot(list, modId, slot);
           const title = formatSaveSlotTitle(slot, i);
+          // `game.canSave` / `game.canLoad` (and `jyx2Meta.saveWorldMapOnly`) may forbid this slot.
+          const gate = mode === 'save' ? checkCanSave(slot) : existing ? checkCanLoad(slot) : { allow: true };
           return (
             <article className="save-row" key={slot}>
               <strong>{title}</strong>
@@ -68,13 +71,18 @@ export function SaveSheet({
                     ? tMod(existing.sceneName) + '　' + new Date(existing.savedAt).toLocaleString()
                     : t('尚无存档')}
                 </p>
+                {!gate.allow && (
+                  <p className="ink-warning">
+                    {gate.reason ? tMod(gate.reason) : mode === 'save' ? t('当前无法存档') : t('当前无法读档')}
+                  </p>
+                )}
               </div>
               <div className="ink-actions">
                 {mode === 'save' ? (
                   <button
                     data-default={first === slot || undefined}
                     className="ink-btn"
-                    disabled={busy}
+                    disabled={busy || !gate.allow}
                     onClick={() => (existing ? setPending({ slot, remove: false }) : void act(slot))}
                   >
                     <Save size={17} />
@@ -85,7 +93,7 @@ export function SaveSheet({
                     <button
                       className="ink-btn"
                       data-default={first === slot || undefined}
-                      disabled={busy}
+                      disabled={busy || !gate.allow}
                       onClick={() => {
                         loadFromSave(existing);
                         onLoaded?.();

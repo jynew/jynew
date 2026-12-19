@@ -33,6 +33,8 @@ import {
 import { cellKey, type Forecast } from '../../core/battle/tacticalPreview';
 import {
   toLuaArray,
+  type BattleActionKind,
+  type BattleHudExtraAction,
   type BattleHudExtraBadge,
   type BattleHudExtraData,
 } from '../../core/extensions/coreHookTypes';
@@ -357,6 +359,7 @@ export function BattleHUD({
     performBattleWait,
     performBattleRest,
     performBattleRetreat,
+    invokeCustomLuaApi,
   } = useGameStore();
   const [bag, setBag] = useState(false);
   const [surrender, setSurrender] = useState(false);
@@ -423,6 +426,11 @@ export function BattleHUD({
   if (!battle || !runtime) return null;
   const turn = battle.status === 'ongoing';
   const badges = extra?.badges ? toLuaArray<BattleHudExtraBadge>(extra.badges) : [];
+  const hiddenActs = new Set(toLuaArray<BattleActionKind>(extra?.hiddenActions));
+  const disabledActs = new Set(toLuaArray<BattleActionKind>(extra?.disabledActions));
+  const shown = (k: BattleActionKind) => !hiddenActs.has(k);
+  const off = (k: BattleActionKind) => disabledActs.has(k) || undefined;
+  const modActions = toLuaArray<BattleHudExtraAction>(extra?.actions).filter((a) => a && a.id && a.actionApi);
   const inspect =
     t.inspect && !selecting ? battle.units.find((o) => o.alive && o.unitId === t.inspect) : undefined;
   const autoOnly = !!activeMod.jyx2Meta?.autoBattleOnly;
@@ -577,48 +585,64 @@ export function BattleHUD({
         )}
         {menu && u && role && (
           <nav className="battle-actions" aria-label={tr('战斗指令')}>
-            {canMove && (
-              <button data-key="m" data-default onClick={() => setBattleMode({ mode: 'move' })}>
+            {canMove && shown('move') && (
+              <button data-key="m" data-default disabled={off('move')} onClick={() => setBattleMode({ mode: 'move' })}>
                 <Move />
                 {tr('移动')}
               </button>
             )}
-            {role.usePoison >= 20 && role.tili >= 10 && (
-              <button onClick={() => setBattleMode({ mode: 'use_poison' })}>
+            {role.usePoison >= 20 && role.tili >= 10 && shown('use_poison') && (
+              <button disabled={off('use_poison')} onClick={() => setBattleMode({ mode: 'use_poison' })}>
                 <SkillArt name="用毒" />
                 {tr('用毒')}
               </button>
             )}
-            {role.dePoison >= 20 && role.tili >= 10 && (
-              <button onClick={() => setBattleMode({ mode: 'depoison' })}>
+            {role.dePoison >= 20 && role.tili >= 10 && shown('depoison') && (
+              <button disabled={off('depoison')} onClick={() => setBattleMode({ mode: 'depoison' })}>
                 <SkillArt name="解毒" />
                 {tr('解毒')}
               </button>
             )}
-            {role.heal >= 20 && role.tili >= 50 && (
-              <button onClick={() => setBattleMode({ mode: 'heal' })}>
+            {role.heal >= 20 && role.tili >= 50 && shown('heal') && (
+              <button disabled={off('heal')} onClick={() => setBattleMode({ mode: 'heal' })}>
                 <SkillArt name="医疗" />
                 {tr('医疗')}
               </button>
             )}
-            <button
-              data-key="b"
-              data-default={(!canMove && index === -1) || undefined}
-              onClick={() => setBag(true)}
-            >
-              <Backpack />
-              {tr('物品')}
-            </button>
-            {!isLastUnactedRole(battle, u.unitId) && (
-              <button onClick={performBattleWait}>
+            {shown('item') && (
+              <button
+                data-key="b"
+                data-default={(!canMove && index === -1) || undefined}
+                disabled={off('item')}
+                onClick={() => setBag(true)}
+              >
+                <Backpack />
+                {tr('物品')}
+              </button>
+            )}
+            {!isLastUnactedRole(battle, u.unitId) && shown('wait') && (
+              <button disabled={off('wait')} onClick={performBattleWait}>
                 <Hourglass />
                 {tr('等待')}
               </button>
             )}
-            <button onClick={performBattleRest}>
-              <Moon />
-              {tr('休息')}
-            </button>
+            {shown('rest') && (
+              <button disabled={off('rest')} onClick={performBattleRest}>
+                <Moon />
+                {tr('休息')}
+              </button>
+            )}
+            {modActions.map((a) => (
+              <button
+                key={'mod_' + a.id}
+                disabled={a.disabled || undefined}
+                title={a.hint ? tMod(a.hint) : undefined}
+                onClick={() => void invokeCustomLuaApi(a.actionApi, [u.unitId])}
+              >
+                <SkillArt name={a.label} />
+                {tMod(a.label)}
+              </button>
+            ))}
             {u.hasMoved && (
               <button onClick={t.cancel}>
                 <Undo2 />
@@ -662,13 +686,13 @@ export function BattleHUD({
               </div>
             </div>
           )}
-          {menu && (
+          {menu && shown('attack') && (
             <div className="battle-skills" aria-label={tr('武功')}>
               {skills.map(({ def, level, ok }, i) => (
                 <button
                   key={def.id}
                   data-default={(!canMove && index === i) || undefined}
-                  disabled={!ok}
+                  disabled={!ok || disabledActs.has('attack')}
                   data-key={i < 9 ? String(i + 1) : undefined}
                   onPointerEnter={() => setHovered(def.id)}
                   onPointerLeave={() => setHovered(null)}
@@ -718,6 +742,7 @@ export function BattleHUD({
             },
             onSelectAnqi: (id) => {
               setBag(false);
+              if (hiddenActs.has('anqi') || disabledActs.has('anqi')) return;
               setBattleMode({ mode: 'item', selectedItemId: id });
             },
           }}
@@ -755,7 +780,7 @@ export function BattleHUD({
                 ? battle.logs
                     .slice()
                     .reverse()
-                    .map((line, i) => <div key={i}>{tMod(line)}</div>)
+                    .map((line, i) => <div key={i}>{renderRichWuxiaText(tMod(line))}</div>)
                 : tr('尚未交手')}
             </div>
           </section>

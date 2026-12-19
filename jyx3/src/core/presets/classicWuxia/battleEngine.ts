@@ -1,9 +1,15 @@
 import { overridable } from '../../runtime/engineOverrides';
 import {
+  ENGINE_FORCE_AI_TAG,
   SKIP_NEXT_TURN_TAG,
   toLuaArray,
+  type BattleActionKind,
+  type BattleExtraUnitSpec,
+  type BattleHudExtraData,
   type CoreHookInvoker,
   type DamageHookResult,
+  type SkillSupportHookResult,
+  type SpawnBattleUnitOptions,
 } from '../../extensions/coreHookTypes';
 import {
   applyExpAndLevelUp,
@@ -893,6 +899,217 @@ function runWithBattle<T>(
   return hooks?.withActiveBattle ? hooks.withActiveBattle(state, fn) : fn();
 }
 
+// ---- Battle speed (player setting; `sdk.battle.setSpeed`) ----
+
+export const BATTLE_SPEED_MIN = 0.5;
+export const BATTLE_SPEED_MAX = 4;
+/** Speeds the HUD speed button cycles through unless a MOD sets its own. */
+export const DEFAULT_BATTLE_SPEED_STEPS: readonly number[] = [1, 2, 3];
+
+/** Clamps a speed scale to 0.5–4 (step 0.05); anything invalid becomes 1. */
+export function clampBattleSpeed(v: unknown): number {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return 1;
+  return Math.round(Math.max(BATTLE_SPEED_MIN, Math.min(BATTLE_SPEED_MAX, n)) * 20) / 20;
+}
+
+/** Multiplier for animation waits at a speed scale (1× → 1, 2× → 0.55, as before; 4× → ≈0.30). */
+export function battleSpeedFactor(speed: number): number {
+  return Math.pow(0.55, Math.log2(clampBattleSpeed(speed)));
+}
+
+/** The step after `current` in `steps` (wraps around). */
+export function nextBattleSpeed(current: number, steps: readonly number[] = DEFAULT_BATTLE_SPEED_STEPS): number {
+  const list = Array.from(new Set(steps.map(clampBattleSpeed))).sort((a, b) => a - b);
+  if (list.length === 0) return 1;
+  const cur = clampBattleSpeed(current);
+  return list.find((s) => s > cur + 1e-6) ?? list[0];
+}
+
+// ---- AI control / action gating ----
+
+/** Whether the AI plays this unit's turn: enemies, Auto-Battle, or the `engine.forceAI` tag. */
+export function isUnitAIControlled(unit: BattleUnit, autoBattle: boolean): boolean {
+  return unit.team === 'enemy' || autoBattle || Boolean(unit.tags?.[ENGINE_FORCE_AI_TAG]);
+}
+
+/**
+ * Built-in commands a MOD hid or disabled for `unit` (`ui.getBattleHudExtra` →
+ * `hiddenActions` + `disabledActions`). Action entry points refuse these, AI included.
+ */
+export function getBlockedBattleActions(
+  state: BattleState,
+  unit: BattleUnit,
+  hooks?: CoreHookInvoker | null
+): Set<BattleActionKind> {
+  const blocked = new Set<BattleActionKind>();
+  if (!hooks?.hasHook('ui.getBattleHudExtra')) return blocked;
+  const out = runWithBattle(hooks, state, () =>
+    hooks.invokeHookSync('ui.getBattleHudExtra', { battle: state, activeUnit: unit }, () => null)
+  ) as BattleHudExtraData | null;
+  if (!out || typeof out !== 'object') return blocked;
+  for (const k of [...toLuaArray<string>(out.hiddenActions), ...toLuaArray<string>(out.disabledActions)]) {
+    blocked.add(String(k) as BattleActionKind);
+  }
+  return blocked;
+}
+
+function blockedActionResult(state: BattleState): ActionResult {
+  return { state, ok: false, reason: t('该行动当前不可用') };
+}
+
+function isActionBlocked(
+  state: BattleState,
+  unit: BattleUnit,
+  kinds: BattleActionKind[],
+  hooks?: CoreHookInvoker | null
+): boolean {
+  if (!hooks?.hasHook('ui.getBattleHudExtra')) return false;
+  const blocked = getBlockedBattleActions(state, unit, hooks);
+  return kinds.some((k) => blocked.has(k));
+}
+
+// ---- Spawning / team changes (`sdk.battle.spawnUnit`, `battle.onPartySelected` extra units) ----
+
+function isSpawnCellFree(grid: BattleGridConfig, units: BattleUnit[], c: GridCoord): boolean {
+  return !isCellBlocked(grid, c) && !units.some((u) => u.alive && u.col === c.col && u.row === c.row);
+}
+
+function nearestFreeCell(grid: BattleGridConfig, units: BattleUnit[], from: GridCoord, allowSelf: boolean): GridCoord {
+  if (allowSelf && isSpawnCellFree(grid, units, from)) return from;
+  const maxRad = Math.max(grid.cols, grid.rows) * 2;
+  for (let rad = 1; rad <= maxRad; rad++) {
+    for (let dr = -rad; dr <= rad; dr++) {
+      const dc = rad - Math.abs(dr);
+      for (const c of dc === 0 ? [0] : [dc, -dc]) {
+        const cand = { col: from.col + c, row: from.row + dr };
+        if (isSpawnCellFree(grid, units, cand)) return cand;
+      }
+    }
+  }
+  return from;
+}
+
+/** Builds the role of a unit to spawn (see `SpawnBattleUnitOptions` for the order of steps). */
+export function buildSpawnRole(
+  mod: ModPackage,
+  units: BattleUnit[],
+  opts: SpawnBattleUnitOptions
+): RoleInstance | null {
+  let role: RoleInstance;
+  const source = opts.cloneOfUnitId ? units.find((u) => u.unitId === String(opts.cloneOfUnitId)) : undefined;
+  if (source) {
+    role = structuredClone(source.role);
+  } else {
+    const ch =
+      mod.characters.find((c) => c.id === String(opts.characterId ?? '')) ??
+      (opts.cloneOfUnitId ? undefined : mod.characters[0]);
+    if (!ch) return null;
+    role = createRoleInstance(ch);
+  }
+  const scale = opts.attrScale;
+  const r = role as unknown as Record<string, number>;
+  const scaleField = (key: string, f: number) => {
+    if (typeof r[key] !== 'number' || !Number.isFinite(f) || f < 0) return;
+    r[key] = Math.round(r[key] * f);
+  };
+  if (typeof scale === 'number' && scale > 0 && scale !== 1) {
+    for (const key of ['maxHp', 'maxMp', 'attack', 'defence', 'hp', 'mp']) scaleField(key, scale);
+  } else if (scale && typeof scale === 'object') {
+    for (const [key, f] of Object.entries(scale)) {
+      if (key === 'level' || key === 'skills') continue;
+      scaleField(key, Number(f));
+      if (key === 'maxHp' && scale.hp === undefined) scaleField('hp', Number(f));
+      if (key === 'maxMp' && scale.mp === undefined) scaleField('mp', Number(f));
+    }
+  }
+  role.maxHp = Math.max(1, role.maxHp);
+  role.hp = Math.max(1, Math.min(role.maxHp, role.hp));
+  role.mp = Math.max(0, Math.min(role.maxMp, role.mp));
+  if (opts.role && typeof opts.role === 'object') {
+    const patch = opts.role as Record<string, unknown>;
+    // Keep current hp / mp unless the override changes them or their max.
+    const keepHp = patch.hp === undefined && patch.maxHp === undefined ? role.hp : undefined;
+    const keepMp = patch.mp === undefined && patch.maxMp === undefined ? role.mp : undefined;
+    role = applyEnemyRoleOverride(role, patch);
+    if (keepHp !== undefined) role.hp = Math.max(1, Math.min(role.maxHp, keepHp));
+    if (keepMp !== undefined) role.mp = Math.max(0, Math.min(role.maxMp, keepMp));
+    if (Array.isArray(patch.skills)) {
+      // Keep the exp of skills given as full entries.
+      role.skills = role.skills.map((s, i) => {
+        const raw = (patch.skills as Array<{ exp?: unknown }>)[i];
+        const exp = Number(raw?.exp);
+        return Number.isFinite(exp) ? { ...s, exp: Math.max(0, Math.trunc(exp)) } : s;
+      });
+    }
+  }
+  if (opts.name) role.name = String(opts.name);
+  if (typeof opts.hpRatio === 'number' && opts.hpRatio > 0 && opts.hpRatio <= 1) {
+    role.hp = Math.max(1, Math.round(role.maxHp * opts.hpRatio));
+  }
+  return role;
+}
+
+/**
+ * Adds a unit to `state` in place (units + turn order) and returns it, or `null` when neither
+ * `characterId` nor `cloneOfUnitId` resolves.
+ */
+export function spawnBattleUnitInState(
+  mod: ModPackage,
+  state: Pick<BattleState, 'grid' | 'units' | 'turnOrder'>,
+  opts: SpawnBattleUnitOptions
+): BattleUnit | null {
+  const role = buildSpawnRole(mod, state.units, opts);
+  if (!role) return null;
+  const source = opts.cloneOfUnitId ? state.units.find((u) => u.unitId === String(opts.cloneOfUnitId)) : undefined;
+  const team: 'player' | 'enemy' = opts.team === 'enemy' || opts.team === 'player' ? opts.team : (source?.team ?? 'player');
+  const near = opts.nearUnitId ? state.units.find((u) => u.unitId === String(opts.nearUnitId)) : undefined;
+  const hasPos = typeof opts.col === 'number' && typeof opts.row === 'number';
+  const anchor: GridCoord = hasPos
+    ? { col: Math.trunc(opts.col as number), row: Math.trunc(opts.row as number) }
+    : near
+      ? { col: near.col, row: near.row }
+      : { col: Math.floor(state.grid.cols / 2), row: Math.floor(state.grid.rows / 2) };
+  const pos = nearestFreeCell(state.grid, state.units, anchor, !near || hasPos);
+
+  const used = new Set(state.units.map((u) => u.unitId));
+  let uid = opts.unitId && !used.has(String(opts.unitId)) ? String(opts.unitId) : '';
+  if (!uid) {
+    const prefix = opts.unitIdPrefix ? String(opts.unitIdPrefix) : `${team}_spawn_${role.characterId}`;
+    let n = state.units.length + 1;
+    while (used.has(`${prefix}_${n}`)) n++;
+    uid = `${prefix}_${n}`;
+  }
+  const buffs = opts.buffs && typeof opts.buffs === 'object'
+    ? Object.fromEntries(Object.entries(opts.buffs).filter(([, v]) => Number(v) > 0).map(([k, v]) => [k, Number(v)]))
+    : {};
+  const unit: BattleUnit = {
+    unitId: uid,
+    team,
+    role,
+    col: pos.col,
+    row: pos.row,
+    facingRotY: near?.facingRotY ?? (team === 'player' ? 0 : Math.PI),
+    hasMoved: false,
+    hasActed: false,
+    isWaiting: false,
+    alive: true,
+    buffs,
+    tags: opts.tags && typeof opts.tags === 'object' ? structuredClone(opts.tags) : {},
+  };
+  state.units.push(unit);
+  if (!state.turnOrder.includes(uid)) state.turnOrder.push(uid);
+  return unit;
+}
+
+/** Moves a unit to the other side in place (charm, defection…). Returns `false` if it is not on the field. */
+export function setBattleUnitTeam(state: Pick<BattleState, 'units'>, unitId: string, team: 'player' | 'enemy'): boolean {
+  const u = state.units.find((x) => x.unitId === String(unitId));
+  if (!u || (team !== 'player' && team !== 'enemy')) return false;
+  u.team = team;
+  return true;
+}
+
 function stableJson(v: unknown): string {
   if (!v || typeof v !== 'object') return '';
   const keys = Object.keys(v as Record<string, unknown>).sort();
@@ -1017,7 +1234,8 @@ function createBattleStateImpl(
   party: RoleInstance[],
   mod: ModPackage,
   battleMeta?: BattleMetaGridSource | null,
-  hooks?: CoreHookInvoker | null
+  hooks?: CoreHookInvoker | null,
+  opts?: { extraUnits?: BattleExtraUnitSpec[] }
 ): BattleState {
   const scene = mod.scenes.find((s) => s.id === battleDef.sceneId) ?? mod.scenes[0];
   const hasCustomBattleSceneGrid =
@@ -1145,6 +1363,34 @@ function createBattleStateImpl(
       ...(slot.tags ? { tags: structuredClone(slot.tags) } : {}),
       ...(slot.items?.length ? { items: slot.items.map((e) => ({ ...e })) } : {}),
     });
+  });
+
+  // Extra units a MOD adds at deployment (`battle.onPartySelected` → `extraUnits`: summons, guests).
+  const extraUnits = toLuaArray<BattleExtraUnitSpec>(opts?.extraUnits ?? []);
+  extraUnits.forEach((spec, idx) => {
+    if (!spec || typeof spec !== 'object') return;
+    const team = spec.team === 'enemy' ? 'enemy' : 'player';
+    const near = spec.nearCharacterId
+      ? units.find((u) => u.team === team && u.role.characterId === String(spec.nearCharacterId))
+      : undefined;
+    const hasPos = typeof spec.col === 'number' && typeof spec.row === 'number';
+    const spawns = team === 'player' ? playerSpawns : enemySpawns;
+    const offset = units.filter((u) => u.team === team).length;
+    const pos = hasPos || near ? null : claimFreeCell([...spawns.slice(offset), ...spawns.slice(0, offset)]);
+    const tags = { ...(spec.tags ?? {}), ...(spec.controlledBy === 'ai' ? { [ENGINE_FORCE_AI_TAG]: true } : {}) };
+    const unit = spawnBattleUnitInState(
+      mod,
+      { grid, units, turnOrder: [] },
+      {
+        ...spec,
+        team,
+        ...(pos ? { col: pos.col, row: pos.row } : {}),
+        ...(near ? { nearUnitId: near.unitId } : {}),
+        unitIdPrefix: spec.unitIdPrefix ?? `${team}_extra_${spec.characterId ?? spec.cloneOfUnitId ?? idx}`,
+        tags,
+      }
+    );
+    if (unit) occupied.add(gridKey(unit.col, unit.row));
   });
 
   // 1:1 BattleManager.AddBattleRole: orient every unit toward its nearest enemy in world space
@@ -1567,6 +1813,7 @@ export function executeMove(
   if (active.hasMoved) {
     return { state, ok: false, reason: t('本回合已移动') };
   }
+  if (isActionBlocked(state, active, ['move'], hooks)) return blockedActionResult(state);
   const reachable = getReachableCells(state, unitId, mod, hooks);
   if (!reachable.some((c) => c.col === to.col && c.row === to.row)) {
     return { state, ok: false, reason: t('目标格子超出移动范围') };
@@ -1657,11 +1904,13 @@ export function revertMove(state: BattleState, unitId: string): ActionResult {
 export function deferTurnWait(
   state: BattleState,
   unitId: string,
-  _mod: ModPackage
+  _mod: ModPackage,
+  hooks?: CoreHookInvoker | null
 ): { state: BattleState; deferred: boolean } {
   if (state.status !== 'ongoing') return { state, deferred: false };
   const active = getActiveUnit(state);
   if (!active || active.unitId !== unitId || active.hasActed) return { state, deferred: false };
+  if (isActionBlocked(state, active, ['wait'], hooks)) return { state, deferred: false };
 
   if (isLastUnactedRole(state, unitId)) {
     return { state, deferred: false };
@@ -1745,12 +1994,58 @@ function estimateSkillDamageImpl(
   skill: SkillDef,
   skillLevel: number,
   mod: ModPackage,
-  opts?: { units?: BattleUnit[]; targetCenterPos?: GridCoord },
+  opts?: { units?: BattleUnit[]; targetCenterPos?: GridCoord; state?: BattleState },
   hooks?: CoreHookInvoker | null
 ): number {
+  const runEstimateHook = (branch: 'damage' | 'drainMp', baseDamage: number): Partial<DamageHookResult> | number | null => {
+    if (!hooks?.hasHook('battle.calcSkillDamage')) return null;
+    // Estimates must never change the fight: hooks get copies, and `sdk.battle.*` writes land on a
+    // throwaway copy of the battle.
+    const units = (opts?.state?.units ?? opts?.units ?? [caster, target]).map(cloneUnit);
+    const c = units.find((u) => u.unitId === caster.unitId) ?? cloneUnit(caster);
+    const tg = units.find((u) => u.unitId === target.unitId) ?? cloneUnit(target);
+    // A caller may pass a caster standing elsewhere (preview after a move): keep its position.
+    c.col = caster.col;
+    c.row = caster.row;
+    const sandbox: BattleState | null = opts?.state
+      ? { ...opts.state, units, turnOrder: [...opts.state.turnOrder], logs: [], lastPopups: [] }
+      : null;
+    const effectiveLevel =
+      skill.damageType !== undefined ? calMaxLevelByMp(caster.role.mp, skillLevel, skill.mpCost) : skillLevel;
+    const ctx = {
+      caster: c,
+      target: tg,
+      skill,
+      skillLevel: branch === 'drainMp' ? skillLevel : effectiveLevel,
+      rawSkillLevel: skillLevel,
+      skillExp: caster.role.skills.find((s) => s.skillId === skill.id)?.exp ?? 0,
+      baseDamage,
+      branch,
+      casterPos: { col: caster.col, row: caster.row },
+      targetPos: { col: target.col, row: target.row },
+      aimPos: opts?.targetCenterPos ?? { col: target.col, row: target.row },
+      distance: manhattan({ col: caster.col, row: caster.row }, { col: target.col, row: target.row }),
+      isExtraCast: false,
+      isEstimate: true,
+      ...(sandbox ? { state: sandbox } : {}),
+    };
+    const invoke = () =>
+      hooks.invokeHookSync('battle.calcSkillDamage', ctx, () =>
+        branch === 'drainMp' ? { damage: 0, targetMpDelta: -baseDamage } : { damage: baseDamage }
+      );
+    return (sandbox ? runWithBattle(hooks, sandbox, invoke) : invoke()) as Partial<DamageHookResult> | number | null;
+  };
+
   if (skill.damageType === 1) {
     const params = getSkillParamsForLevel(skill, skillLevel);
-    return Math.max(0, params.killMp);
+    const base = Math.max(0, params.killMp);
+    const out = runEstimateHook('drainMp', base);
+    if (out && typeof out === 'object') {
+      if (out.dodged || out.immune) return 0;
+      const drain = finiteInt(out.targetMpDelta);
+      return drain !== undefined ? Math.max(0, -drain) : base;
+    }
+    return base;
   }
   const itemsById = buildItemMap(mod);
   const weapon = caster.role.weaponId ? itemsById.get(caster.role.weaponId) : undefined;
@@ -1824,18 +2119,7 @@ function estimateSkillDamageImpl(
 
   const baseDamage = computeBaseEstimate();
   if (hooks?.hasHook('battle.calcSkillDamage')) {
-    const out = hooks.invokeHookSync(
-      'battle.calcSkillDamage',
-      {
-        caster,
-        target,
-        skill,
-        skillLevel,
-        baseDamage,
-        isEstimate: true,
-      },
-      () => ({ damage: baseDamage })
-    );
+    const out = runEstimateHook('damage', baseDamage);
     if (typeof out === 'number' && Number.isFinite(out)) {
       return Math.max(0, Math.floor(out));
     }
@@ -1871,6 +2155,9 @@ function executeSkillImpl(
   }
   if (active.hasActed && !isExtraCast) {
     return { state, ok: false, reason: t('本回合已行动') };
+  }
+  if (!isExtraCast && isActionBlocked(state, active, ['attack'], hooks)) {
+    return blockedActionResult(state);
   }
 
   let skillId = rawSkillId;
@@ -2054,6 +2341,68 @@ function executeSkillImpl(
             (0.95 + rng() * 0.1)
         )
       );
+      if (hooks?.hasHook('battle.calcSkillSupport')) {
+        const detox =
+          skill.detoxPower > 0 || caster.role.dePoison > 0
+            ? Math.max(skill.detoxPower, Math.floor(caster.role.dePoison / 3))
+            : 0;
+        const base = {
+          hp: Math.min(targetEff.maxHp, target.role.hp + healAmt) - target.role.hp,
+          mp: 0,
+          hurt: 0,
+          poison: -Math.min(target.role.poison, detox),
+        };
+        const out = runWithBattle(hooks, workingState, () =>
+          hooks.invokeHookSync(
+            'battle.calcSkillSupport',
+            {
+              state: workingState,
+              caster,
+              target,
+              skill,
+              skillLevel: effectiveLevel,
+              rawSkillLevel: learned.level,
+              isExtraCast,
+              isEstimate: false,
+              base: { ...base },
+            },
+            () => base
+          )
+        ) as SkillSupportHookResult | null;
+        const res: SkillSupportHookResult = out && typeof out === 'object' ? out : {};
+        const caps = getModRules().attrCaps;
+        const beforeHp = target.role.hp;
+        const dMp = finiteInt(res.mp) ?? base.mp;
+        target.role.hp = Math.max(0, Math.min(targetEff.maxHp, target.role.hp + (finiteInt(res.hp) ?? base.hp)));
+        target.role.mp = Math.max(0, Math.min(targetEff.maxMp, target.role.mp + dMp));
+        target.role.hurt = Math.max(0, Math.min(caps.hurt, target.role.hurt + (finiteInt(res.hurt) ?? base.hurt)));
+        target.role.poison = Math.max(0, Math.min(caps.poison, target.role.poison + (finiteInt(res.poison) ?? base.poison)));
+        const realHeal = target.role.hp - beforeHp;
+        caster.expGot = (caster.expGot ?? 0) + Math.max(1, Math.floor(Math.max(0, realHeal) / 5));
+        popups.push({
+          id: `p_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`,
+          col: target.col,
+          row: target.row,
+          text: res.popupText ? String(res.popupText) : t('医疗+{val}', { val: Math.max(0, realHeal) }),
+          tone: res.popupTone ?? 'heal',
+        });
+        if (res.extraPopups) {
+          popups.push(...normalizePopupsFromHook(res.extraPopups, `sp_${target.unitId}`, { col: target.col, row: target.row }));
+        }
+        logs.push(
+          t('{name} 以【{name2}】为 {name3} 疗伤，恢复 {realHeal} 生命！', { name: tMod(caster.role.name), name2: tMod(skill.name), name3: tMod(target.role.name), realHeal: Math.max(0, realHeal) })
+        );
+        if (res.logs) logs.push(...toLuaArray<string>(res.logs).map(String));
+        if (target.role.hp <= 0 && target.alive) {
+          target.alive = false;
+          killedUnitIds.add(target.unitId);
+          logs.push(t('{name} 力竭倒地！', { name: tMod(target.role.name) }));
+          runWithBattle(hooks, workingState, () => {
+            hooks.emitHookSync('battle.onUnitDeath', { state: workingState, unit: target, killer: caster });
+          });
+        }
+        continue;
+      }
       const beforeHp = target.role.hp;
       target.role.hp = Math.min(targetEff.maxHp, target.role.hp + healAmt);
       const realHeal = target.role.hp - beforeHp;
@@ -2076,6 +2425,102 @@ function executeSkillImpl(
       if (target.team === caster.team) continue;
       const drainRaw = Math.max(0, params.killMp + randInt(0, 2) - randInt(0, 2));
       const drained = Math.min(target.role.mp, drainRaw);
+      if (hooks?.hasHook('battle.calcSkillDamage')) {
+        let addMax = 0;
+        let casterGain = 0;
+        if (params.addMp > 0) {
+          const halfAdd = Math.floor(params.addMp / 2);
+          addMax = halfAdd >= 2 ? randInt(0, halfAdd - 1) : 0;
+          const addMpVal = Math.max(0, params.addMp + randInt(0, 2) - randInt(0, 2));
+          const maxCasterMp = Math.min(9999, casterEff.maxMp + addMax);
+          casterGain = Math.min(maxCasterMp, Math.max(0, caster.role.mp + addMpVal)) - caster.role.mp;
+        }
+        const defaults: DamageHookResult = {
+          damage: 0,
+          targetMpDelta: -drained,
+          casterMpDelta: casterGain,
+          casterMaxMpDelta: addMax,
+        };
+        const out = runWithBattle(hooks, workingState, () =>
+          hooks.invokeHookSync(
+            'battle.calcSkillDamage',
+            {
+              caster,
+              target,
+              skill,
+              skillLevel: effectiveLevel,
+              rawSkillLevel: learned.level,
+              skillExp: learned.exp,
+              baseDamage: drained,
+              branch: 'drainMp',
+              casterPos: { col: caster.col, row: caster.row },
+              targetPos: { col: target.col, row: target.row },
+              aimPos: targetPos,
+              distance: manhattan({ col: caster.col, row: caster.row }, { col: target.col, row: target.row }),
+              extraAtk,
+              isExtraCast,
+              isEstimate: false,
+              state: workingState,
+            },
+            () => ({ ...defaults })
+          )
+        );
+        const res: Partial<DamageHookResult> =
+          typeof out === 'number' && Number.isFinite(out)
+            ? { ...defaults, damage: out }
+            : out && typeof out === 'object'
+              ? { ...defaults, ...(out as Partial<DamageHookResult>) }
+              : defaults;
+        if (res.dodged || res.immune) {
+          const text = res.popupText || (res.dodged ? t('闪避') : t('免疫'));
+          popups.push({ id: `p_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`, col: target.col, row: target.row, text, tone: res.popupTone || 'info' });
+          logs.push(t('{name} {popupText}了 {name2} 的【{name3}】！', { name: tMod(target.role.name), popupText: text, name2: tMod(caster.role.name), name3: tMod(skill.name) }));
+          if (res.logs) logs.push(...toLuaArray<string>(res.logs).map(String));
+          continue;
+        }
+        const maxDelta = finiteInt(res.casterMaxMpDelta) ?? 0;
+        if (maxDelta !== 0) {
+          caster.role.maxMp = Math.max(0, Math.min(9999, getModRules().attrCaps.maxMp, caster.role.maxMp + maxDelta));
+        }
+        const tBefore = target.role.mp;
+        target.role.mp = Math.max(0, Math.min(target.role.maxMp, target.role.mp + (finiteInt(res.targetMpDelta) ?? 0)));
+        const realDrain = tBefore - target.role.mp;
+        if (realDrain > 0) {
+          popups.push({ id: `mpd_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`, col: target.col, row: target.row, text: t('内力-{drained}', { drained: realDrain }), tone: 'mp' });
+        }
+        const cDelta = finiteInt(res.casterMpDelta) ?? 0;
+        if (cDelta !== 0 || params.addMp > 0) {
+          const cBefore = caster.role.mp;
+          caster.role.mp = Math.max(0, Math.min(Math.min(9999, casterEff.maxMp + maxDelta), caster.role.mp + cDelta));
+          const deltaMp = caster.role.mp - cBefore;
+          if (deltaMp >= 0) {
+            popups.push({ id: `mpa_${Date.now()}_${caster.unitId}_${isExtraCast ? 1 : 0}`, col: caster.col, row: caster.row, text: t('内力+{deltaMp}', { deltaMp }), tone: 'mp' });
+          }
+        }
+        const hpDamage = Math.max(0, finiteInt(res.damage) ?? 0);
+        if (hpDamage > 0) {
+          target.role.hp = Math.max(0, target.role.hp - hpDamage);
+          popups.push({ id: `p_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`, col: target.col, row: target.row, text: res.popupText || `-${hpDamage}`, tone: res.popupTone || 'damage' });
+        }
+        if (res.extraPopups) {
+          popups.push(...normalizePopupsFromHook(res.extraPopups, `xp_${target.unitId}`, { col: target.col, row: target.row }));
+        }
+        hitUnitIds.add(target.unitId);
+        logs.push(
+          t('{name} 施展【{name2}】，吸取 {name3} {drained} 点内力！', { name: tMod(caster.role.name), name2: tMod(skill.name), name3: tMod(target.role.name), drained: realDrain })
+        );
+        if (res.logs) logs.push(...toLuaArray<string>(res.logs).map(String));
+        if (target.role.hp <= 0 && target.alive) {
+          target.alive = false;
+          caster.expGot = (caster.expGot ?? 0) + target.role.level * 10;
+          killedUnitIds.add(target.unitId);
+          logs.push(t('{name} 力竭倒地！', { name: tMod(target.role.name) }));
+          runWithBattle(hooks, workingState, () => {
+            hooks.emitHookSync('battle.onUnitDeath', { state: workingState, unit: target, killer: caster });
+          });
+        }
+        continue;
+      }
       target.role.mp -= drained;
       if (drained > 0) {
         popups.push({
@@ -2172,7 +2617,14 @@ function executeSkillImpl(
               target,
               skill,
               skillLevel: effectiveLevel,
+              rawSkillLevel: learned.level,
+              skillExp: learned.exp,
               baseDamage,
+              branch: 'damage',
+              casterPos: { col: caster.col, row: caster.row },
+              targetPos: { col: target.col, row: target.row },
+              aimPos: targetPos,
+              distance: manhattan({ col: caster.col, row: caster.row }, { col: target.col, row: target.row }),
               extraAtk,
               isExtraCast,
               isEstimate: false,
@@ -2448,6 +2900,7 @@ export function executeUsePoison(
   if (!active || active.unitId !== unitId || active.hasActed) {
     return { state, ok: false, reason: t('当前无法用毒') };
   }
+  if (isActionBlocked(state, active, ['use_poison'], hooks)) return blockedActionResult(state);
   if (active.role.usePoison < 20 || active.role.tili < 10) {
     return { state, ok: false, reason: t('用毒修为或体力不足') };
   }
@@ -2501,6 +2954,7 @@ export function executeHealAction(
   if (!active || active.unitId !== unitId || active.hasActed) {
     return { state, ok: false, reason: t('当前无法医疗') };
   }
+  if (isActionBlocked(state, active, ['heal'], hooks)) return blockedActionResult(state);
   if (active.role.heal < 20 || active.role.tili < 50) {
     return { state, ok: false, reason: t('医术或体力不足') };
   }
@@ -2569,6 +3023,7 @@ export function executeDepoisonAction(
   if (!active || active.unitId !== unitId || active.hasActed) {
     return { state, ok: false, reason: t('当前无法解毒') };
   }
+  if (isActionBlocked(state, active, ['depoison'], hooks)) return blockedActionResult(state);
   if (active.role.dePoison < 20 || active.role.tili < 10) {
     return { state, ok: false, reason: t('解毒修为或体力不足') };
   }
@@ -2648,6 +3103,9 @@ export function executeItemInBattle(
       result: { state, ok: false, reason: t('物品不存在') },
       inventory,
     };
+  }
+  if (isActionBlocked(state, active, item.type === 'hidden_weapon' ? ['item', 'anqi'] : ['item'], hooks)) {
+    return { result: blockedActionResult(state), inventory };
   }
 
   const units = state.units.map(cloneUnit);
@@ -2736,29 +3194,75 @@ export function executeItemInBattle(
     const v = Math.trunc(
       (Math.trunc(anqiAddHp / (4 - a)) - Math.floor(rng() * 5) - caster.role.anqi * 2) / 3
     );
-    const dmg = Math.max(1, -v);
-    target.role.hp = Math.max(0, target.role.hp - dmg);
-    target.role.hurt = Math.min(getModRules().attrCaps.hurt, target.role.hurt + Math.floor(dmg / 4));
-    caster.expGot = (caster.expGot ?? 0) + 2 + Math.floor(dmg / 5);
-
-    let poisonAdd = 0;
-    if (item.poisonAttack > 0 && target.role.antiPoison < 100) {
-      poisonAdd = Math.max(
-        0,
-        Math.min(getModRules().attrCaps.poison, Math.floor((Math.floor((item.poisonAttack + caster.role.anqi) / 2) - target.role.antiPoison) / 2))
+    const baseDamage = Math.max(1, -v);
+    const caps = getModRules().attrCaps;
+    const basePoison =
+      item.poisonAttack > 0 && target.role.antiPoison < 100
+        ? Math.max(0, Math.min(caps.poison, Math.floor((Math.floor((item.poisonAttack + caster.role.anqi) / 2) - target.role.antiPoison) / 2)))
+        : 0;
+    let res: Partial<DamageHookResult> = { damage: baseDamage };
+    if (hooks?.hasHook('battle.calcItemDamage')) {
+      const hookState: BattleState = { ...state, units, logs, lastPopups: popups };
+      const out = runWithBattle(hooks, hookState, () =>
+        hooks.invokeHookSync(
+          'battle.calcItemDamage',
+          {
+            state: hookState,
+            caster,
+            target,
+            item,
+            baseDamage,
+            basePoison,
+            casterPos: { col: caster.col, row: caster.row },
+            targetPos: { col: target.col, row: target.row },
+            distance: manhattan({ col: caster.col, row: caster.row }, { col: target.col, row: target.row }),
+            isEstimate: false,
+          },
+          () => ({ damage: baseDamage })
+        )
       );
-      target.role.poison = Math.min(getModRules().attrCaps.poison, target.role.poison + poisonAdd);
+      if (typeof out === 'number' && Number.isFinite(out)) res = { damage: out };
+      else if (out && typeof out === 'object') res = out as Partial<DamageHookResult>;
+    }
+    const dodged = Boolean(res.dodged || res.immune);
+    const dmg = dodged ? 0 : Math.max(0, finiteInt(res.damage) ?? baseDamage);
+    let poisonAdd = 0;
+    if (!dodged) {
+      target.role.hp = Math.max(0, target.role.hp - dmg);
+      const hurtAdd = finiteInt(res.hurt) ?? Math.floor(dmg / 4);
+      target.role.hurt = Math.max(0, Math.min(caps.hurt, target.role.hurt + hurtAdd));
+      caster.expGot = (caster.expGot ?? 0) + 2 + Math.floor(dmg / 5);
+      poisonAdd = Math.max(0, finiteInt(res.poison) ?? basePoison);
+      if (poisonAdd > 0) target.role.poison = Math.min(caps.poison, target.role.poison + poisonAdd);
+      applyDamageMpDeltas(caster, target, res, popups);
+      const reflect = finiteInt(res.reflectDamage) ?? 0;
+      if (reflect > 0) {
+        caster.role.hp = Math.max(1, caster.role.hp - reflect);
+        popups.push({ id: `ref_${Date.now()}_${caster.unitId}`, col: caster.col, row: caster.row, text: t('反弹-{reflectDamage}', { reflectDamage: reflect }), tone: 'hurt' });
+      }
+      const lifesteal = finiteInt(res.lifestealHp) ?? 0;
+      if (lifesteal > 0) {
+        caster.role.hp = Math.min(caster.role.maxHp, caster.role.hp + lifesteal);
+        popups.push({ id: `ls_${Date.now()}_${caster.unitId}`, col: caster.col, row: caster.row, text: t('吸血+{lifestealHp}', { lifestealHp: lifesteal }), tone: 'heal' });
+      }
     }
     if (target.role.hp <= 0) {
       target.alive = false;
       caster.expGot = (caster.expGot ?? 0) + target.role.level * 10;
     }
+    const popupText = res.popupText
+      ? String(res.popupText)
+      : res.dodged
+        ? t('闪避')
+        : res.immune
+          ? t('免疫')
+          : `-${dmg}`;
     popups.push({
       id: `item_${Date.now()}`,
       col: target.col,
       row: target.row,
-      text: `-${dmg}`,
-      tone: 'damage',
+      text: popupText,
+      tone: res.popupTone ?? (dodged ? 'info' : 'damage'),
     });
     if (poisonAdd > 0) {
       popups.push({
@@ -2769,7 +3273,15 @@ export function executeItemInBattle(
         tone: 'poison',
       });
     }
-    logs.push(t('{name} 掷出暗器【{name2}】，击中 {name3} 造成 {dmg} 伤害！', { name: tMod(caster.role.name), name2: tMod(item.name), name3: tMod(target.role.name), dmg }));
+    if (res.extraPopups) {
+      popups.push(...normalizePopupsFromHook(res.extraPopups, `xi_${target.unitId}`, { col: target.col, row: target.row }));
+    }
+    if (dodged) {
+      logs.push(t('{name} {popupText}了 {name2} 的【{name3}】！', { name: tMod(target.role.name), popupText, name2: tMod(caster.role.name), name3: tMod(item.name) }));
+    } else {
+      logs.push(t('{name} 掷出暗器【{name2}】，击中 {name3} 造成 {dmg} 伤害！', { name: tMod(caster.role.name), name2: tMod(item.name), name3: tMod(target.role.name), dmg }));
+    }
+    if (res.logs) logs.push(...toLuaArray<string>(res.logs).map(String));
   } else {
     return {
       result: { state, ok: false, reason: t('该物品不可用于此目标') },
@@ -2837,6 +3349,7 @@ export function executeRest(
   if (active.hasActed) {
     return { state, ok: false, reason: t('本回合已行动') };
   }
+  if (isActionBlocked(state, active, ['rest'], hooks)) return blockedActionResult(state);
 
   const defaultRest = (): ActionResult => {
     const itemsById = buildItemMap(mod);

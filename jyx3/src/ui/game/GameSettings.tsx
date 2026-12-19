@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { platformAllowsOnlineEngineMods } from '../../core/runtime/enginePermissionPolicy';
 import { getRuntimePlatform } from '../../platform/engineModTrust';
 import {
@@ -7,6 +7,7 @@ import {
   Keyboard,
   Mouse,
   Monitor,
+  Puzzle,
   Radio,
   Smartphone,
   Volume2,
@@ -20,6 +21,16 @@ import { useGameStore } from '../../store/gameStore';
 import { useI18n } from '../common/useI18n';
 import { Sheet } from './Ink';
 import { useControls, getSchemeName } from './controls/controlStore';
+import { addKeyInterceptor } from './controls/keyIntercept';
+import { tMod } from '../../core/i18n';
+import {
+  effectiveHotkey,
+  formatKeyName,
+  hotkeyContexts,
+  readHotkeyOverrides,
+  writeHotkeyOverride,
+} from '../../core/extensions/modUiInput';
+import type { ModSettingValue } from '../../core/extensions/coreHookTypes';
 
 const qualityLabels = {
   low: ['流畅', '保留场景原色和角色脚影，减少粒子并关闭实时投影。'],
@@ -39,6 +50,113 @@ const sections = [
   ['画面与声音', Monitor],
   ['按键指南', BookOpen],
 ] as const;
+/** Extra tab with the active MOD's settings entries and hotkeys (shown only when it has some). */
+const modSection = ['作品设置', Puzzle] as const;
+const hotkeyContextLabels = {
+  world: '探索',
+  battle: '战棋',
+  rolePanel: '侠客',
+  bag: '背包',
+} as const;
+
+/** MOD settings (`ui.getSettingsExtra`) and rebindable MOD hotkeys (`sdk.ui.registerHotkey`). */
+function ModSettingsPanel() {
+  const { t } = useI18n();
+  const { modExtensionRuntime, activeMod } = useGameStore();
+  const modId = activeMod.meta.id;
+  const [, setRev] = useState(0);
+  const [overrides, setOverrides] = useState(() => readHotkeyOverrides(modId));
+  const [capturing, setCapturing] = useState<string | null>(null);
+  const entries = modExtensionRuntime?.getSettingEntries() ?? [];
+  const hotkeys = modExtensionRuntime?.getHotkeys() ?? [];
+  const sdk = modExtensionRuntime?.getSdk();
+
+  useEffect(() => setOverrides(readHotkeyOverrides(modId)), [modId]);
+
+  // While rebinding, the next key press becomes the new key (Esc cancels).
+  useEffect(() => {
+    if (!capturing) return;
+    return addKeyInterceptor((event, ctx) => {
+      if (ctx.phase !== 'down' || event.repeat) return true;
+      if (ctx.key !== 'escape' && ctx.key && !['tab', 'shift', 'control', 'alt', 'meta'].includes(ctx.key)) {
+        setOverrides(writeHotkeyOverride(modId, capturing, ctx.key));
+      }
+      setCapturing(null);
+      return true;
+    });
+  }, [capturing, modId]);
+
+  const change = (id: string, value: ModSettingValue) => {
+    modExtensionRuntime?.applySettingChange(id, value);
+    setRev((r) => r + 1);
+  };
+
+  return (
+    <>
+      {entries.length > 0 && <h3>{t('作品设置')}</h3>}
+      {entries.map((entry) => {
+        const value = sdk?.game.getSetting(entry.id);
+        return (
+          <div key={entry.id} data-testid={`mod-setting-${entry.id}`}>
+            <Row label={tMod(entry.label)}>
+              {entry.type === 'toggle'
+                ? [true, false].map((on) => (
+                    <button key={String(on)} aria-pressed={value === on} onClick={() => change(entry.id, on)}>
+                      {on ? t('开启') : t('关闭')}
+                    </button>
+                  ))
+                : (entry.options ?? []).map((opt) => (
+                    <button
+                      key={String(opt.value)}
+                      aria-pressed={value === opt.value}
+                      onClick={() => change(entry.id, opt.value)}
+                    >
+                      {tMod(opt.label)}
+                    </button>
+                  ))}
+            </Row>
+            {entry.hint && <p className="config-help">{tMod(entry.hint)}</p>}
+          </div>
+        );
+      })}
+      {hotkeys.length > 0 && (
+        <>
+          <h3>{t('作品快捷键')}</h3>
+          <div className="config-guide">
+            <table>
+              <thead>
+                <tr>
+                  <th>{t('操作')}</th>
+                  <th>{t('适用界面')}</th>
+                  <th>{t('键盘')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {hotkeys.map((hk) => (
+                  <tr key={hk.id} data-testid={`mod-hotkey-${hk.id}`}>
+                    <td>{tMod(hk.label ?? hk.id)}</td>
+                    <td>{hotkeyContexts(hk.context).map((c) => t(hotkeyContextLabels[c])).join(' / ')}</td>
+                    <td>
+                      <button aria-pressed={capturing === hk.id} onClick={() => setCapturing(hk.id)}>
+                        {capturing === hk.id ? t('请按新按键…') : formatKeyName(effectiveHotkey(hk, overrides))}
+                      </button>
+                      {overrides[hk.id] && (
+                        <button onClick={() => setOverrides(writeHotkeyOverride(modId, hk.id, null))}>
+                          {t('恢复默认')}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="config-help">{t('点按键后按下新按键即可改键，Esc 取消。作品快捷键优先于游戏自带按键。')}</p>
+        </>
+      )}
+    </>
+  );
+}
 
 function ControlsGuide({ swap }: { swap: boolean }) {
   const { t } = useI18n();
@@ -175,7 +293,12 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
     setViewportMode,
     allowOnlineEngineMods,
     setAllowOnlineEngineMods,
+    modExtensionRuntime,
   } = useGameStore();
+  const hasModTab =
+    (modExtensionRuntime?.getHotkeys().length ?? 0) > 0 ||
+    (modExtensionRuntime?.getSettingEntries().length ?? 0) > 0;
+  const tabs = hasModTab ? [...sections, modSection] : sections;
   const engineModsSupported = platformAllowsOnlineEngineMods(getRuntimePlatform());
   const [music, setMusic] = useState(() => Math.round(audioEngine.getBgmVolume() * 100));
   const [sfx, setSfx] = useState(() => Math.round(audioEngine.getSfxVolume() * 100));
@@ -185,14 +308,14 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
   return (
     <Sheet title={t('游戏设置')} seal={t('调校')} id="settings" onBack={onBack} className="ink-config" layer={60}>
       <div className="config-tabs ink-tabs">
-        {sections.map(([title, Icon], i) => (
+        {tabs.map(([title, Icon], i) => (
           <button
             key={title}
             aria-pressed={section === i}
             data-command={
-              i === (section + 1) % sections.length
+              i === (section + 1) % tabs.length
                 ? 'next'
-                : i === (section + sections.length - 1) % sections.length
+                : i === (section + tabs.length - 1) % tabs.length
                   ? 'prev'
                   : undefined
             }
@@ -291,6 +414,8 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
           </>
         ) : section === 2 ? (
           <ControlsGuide swap={prefs.swapAB} />
+        ) : section === 3 && hasModTab ? (
+          <ModSettingsPanel />
         ) : (
           <>
             <h3>{t('语言')}</h3>

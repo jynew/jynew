@@ -15,6 +15,7 @@ import {
   ModMetaSchema,
   ModPackageSchema,
   ModelProfileSchema,
+  WeaponCatalogOverlaySchema,
   ModRulesSchema,
   ModelStyleSchema,
   PropKindSchema,
@@ -28,6 +29,7 @@ import {
   type ModAssetCategory,
   type ModAssetEntry,
   type ModelProfile,
+  type WeaponCatalogOverlayDef,
   type ModAssetFormat,
   type ModPackage,
 } from '../schema/modSchema';
@@ -224,6 +226,8 @@ export function inferAssetFormatFromPath(raw: string): ModAssetFormat | null {
   if (clean.endsWith('.mp3')) return 'mp3';
   if (clean.endsWith('.wav')) return 'wav';
   if (clean.endsWith('.ogg')) return 'ogg';
+  if (clean.endsWith('.mp4')) return 'mp4';
+  if (clean.endsWith('.webm')) return 'webm';
   return null;
 }
 
@@ -239,6 +243,10 @@ export function isAudioAssetFormat(fmt: ModAssetFormat): boolean {
   return fmt === 'mp3' || fmt === 'wav' || fmt === 'ogg';
 }
 
+export function isVideoAssetFormat(fmt: ModAssetFormat): boolean {
+  return fmt === 'mp4' || fmt === 'webm';
+}
+
 export function inferAssetCategoryFromPath(relPath: string): ModAssetCategory {
   const norm = relPath.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
   if (norm.startsWith('assets/portraits/')) return 'portrait';
@@ -246,7 +254,9 @@ export function inferAssetCategoryFromPath(relPath: string): ModAssetCategory {
   if (norm.startsWith('assets/audio/')) return 'audio';
   if (norm.startsWith('assets/vfx/')) return 'vfx';
   if (norm.startsWith('assets/ui/')) return 'ui';
+  if (norm.startsWith('assets/video/')) return 'video';
   const fmt = inferAssetFormatFromPath(norm);
+  if (fmt && isVideoAssetFormat(fmt)) return 'video';
   if (fmt && isAudioAssetFormat(fmt)) return 'audio';
   if (fmt && isImageAssetFormat(fmt)) return 'ui';
   return 'prop';
@@ -572,6 +582,9 @@ export function serializeModToProjectFiles(
   if (mod.modelProfiles && Object.keys(mod.modelProfiles).length > 0) {
     files['data/model-profiles.json'] = JSON.stringify(mod.modelProfiles, null, 2);
   }
+  if (mod.weaponCatalog) {
+    files['data/weapon-catalog.json'] = JSON.stringify(mod.weaponCatalog, null, 2);
+  }
 
   const usedSceneStems = new Set<string>();
   for (const scene of mod.scenes) {
@@ -711,6 +724,24 @@ export function deserializeProjectFilesToMod(
       }
       modelProfiles = res.data;
     }
+    let weaponCatalog: WeaponCatalogOverlayDef | undefined;
+    if (files['data/weapon-catalog.json'] !== undefined) {
+      const j = parseJsonSafe<unknown>(files['data/weapon-catalog.json'], 'data/weapon-catalog.json');
+      if (!j.ok) return j;
+      const res = WeaponCatalogOverlaySchema.safeParse(j.data);
+      if (!res.success) {
+        const iss = res.error.issues[0];
+        return {
+          ok: false,
+          error: tr('{sf} 校验失败 ({val}: {message})', {
+            sf: 'data/weapon-catalog.json',
+            val: iss?.path.join('.') || 'root',
+            message: iss?.message ?? tr('格式错误'),
+          }),
+        };
+      }
+      weaponCatalog = res.data;
+    }
 
     const sceneFiles = Object.keys(files)
       .filter((k) => k.startsWith('scenes/') && k.endsWith('.scene.json'))
@@ -818,6 +849,7 @@ export function deserializeProjectFilesToMod(
       shops: shopsRes.items,
       ...(customTablesRes.items.length > 0 ? { customTables: customTablesRes.items } : {}),
       ...(modelProfiles && Object.keys(modelProfiles).length > 0 ? { modelProfiles } : {}),
+      ...(weaponCatalog ? { weaponCatalog } : {}),
       events: parsedEvents,
       ...(manifest.preset ? { preset: manifest.preset } : {}),
       ...(manifest.entryScript ? { entryScript: manifest.entryScript } : {}),

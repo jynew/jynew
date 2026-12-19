@@ -460,7 +460,7 @@ export async function run(ctx: StoryContext): Promise<void> {
 2. 改完保存，回编辑器点 **「重载」**。
 3. 在 NPC 的 **「交互触发脚本 (eventId)」** 下拉框里，带 **[事件]** 标记的就是事件图，选中即可。
 
-事件图的好处是**全部使用英文 ID**（`speakerId`、`itemId`、`battleId` 直接填角色库、道具库里的 ID），不用关心数字编号。全部 21 种节点见[附录 13.2](#132-事件图节点字段速查)。
+事件图的好处是**全部使用英文 ID**（`speakerId`、`itemId`、`battleId` 直接填角色库、道具库里的 ID），不用关心数字编号。全部 21 种节点见[附录 13.3](#133-事件图节点字段速查)。
 
 > 网页版如果工程存在「浏览器本地数据库」里，没有文件夹可改，请用路线 A，或先换成授权本地文件夹的工程。
 
@@ -471,7 +471,7 @@ export async function run(ctx: StoryContext): Promise<void> {
 - **NPC**：属性面板 **「交互触发脚本 (eventId)」**——和 NPC 对话时运行；还有「使用物品触发事件」——对 NPC 使用道具时运行。
 - **宝箱 / 触发区**：属性面板里同样有事件选择框。
 
-绑定值的写法见[附录 13.3](#133-事件绑定写法)。
+绑定值的写法见[附录 13.4](#134-事件绑定写法)。
 
 ### 6.4 「只发生一次」怎么做？
 
@@ -549,6 +549,34 @@ sdk.hook('battle.onInit', (ctx) => {
 ```
 
 特效以棋盘中心为原点循环播放，直到战斗结束或者下一次调用。
+
+### 7.6 自带兵器（`data/weapon-catalog.json`）
+
+战斗中手持的兵器可以用自己的模型。写在工程的 `data/weapon-catalog.json`，也可以放在 `assets/weapons/weapon-catalog.json`（两处都有时，`data/` 里的为准）。格式和内置的 `/assets/jyx2-3d/weapons/weapon-catalog.json` 一样，每一部分都可省略，只在本 MOD 启用时叠加在内置兵器表上：
+
+```json
+{
+  "weapons": {
+    "chengying_weapon": { "url": "assets/weapons/chengying_weapon.glb" }
+  },
+  "byCharacterId": {
+    "chengying": {
+      "1": {
+        "weaponId": "chengying_weapon",
+        "bindBone": "mixamorig:RightHand",
+        "position": [-0.0128, 0.126, 0.028],
+        "quaternion": [-0.543, -0.0992, -0.0698, 0.8309],
+        "scale": 154.58
+      }
+    }
+  }
+}
+```
+
+- `weapons`：兵器 id → 模型。`url` 可以是 `.glb` / `.gltf` / `.fbx`，写 MOD 内路径。GLB 保留自带材质；写了 `textureUrl` 或 `colorHex` 时改用这张贴图或颜色。id 和内置兵器重名时，换成 MOD 的模型。
+- 挂点表按优先级查：`byCharacterId`（角色 id）→ `byRoleName`（角色名）→ `byModel`（模型路径或文件名）。第二层的键是兵器类别：`"1"` 剑、`"2"` 刀、`"3"` 枪棍等。
+- 挂点里的 `weaponId` 可以是自己的兵器，也可以是内置兵器（如 `ChanZhan`）。`bindBone` 是挂在哪根骨骼下，不写就自动找右手。`position` / `quaternion` / `scale` 是相对这根骨骼的局部变换（glTF 坐标），`scale` 可写一个数或 `[x, y, z]`。
+
 ## 8. 进阶：TypeScript 脚本
 
 > 不写代码也能做完整 MOD。只有想**改游戏规则**（伤害公式、升级曲线、AI）、**做自定义界面**或**写复杂剧情**时才需要脚本。
@@ -972,7 +1000,7 @@ pnpm run validate:mod local-mods/my-mod                        # 同上
 | 分类 | 钩子 |
 | --- | --- |
 | 角色成长 `rpg.*` | `getLevelUpExp` `getMaxLevel` `canLevelUp` `onLevelUp` `limitAttrs` `getEffectiveStats` `canUseItem` `onUseItem` `onUnequipItem` `onLearnMagic` `onCraftItem` `onRollProtagonist` `getMovePoints` `getActionRange` `onRestParty` |
-| 战斗 `battle.*` | `onInit` `sortTurnOrder` `onTurnStart` `onTurnEnd` `getUsableSkills` `getExtraAttack` `getSkillCoverCells` `beforeSkillCast` `calcSkillDamage` `afterSkillHit` `onCastMp` `canDoubleAttack` `onRest` `onUnitDeath` `onVictoryRewards` `decideAI` |
+| 战斗 `battle.*` | `onInit` `sortTurnOrder` `onTurnStart` `onTurnEnd` `getUsableSkills` `getExtraAttack` `getSkillCoverCells` `beforeSkillCast` `calcSkillDamage` `calcSupportEffect` `afterSkillHit` `onCastMp` `canDoubleAttack` `onRest` `onUnitDeath` `onVictoryRewards` `checkStatus` `onBattleEnd` `decideAI` `aiCustomAction` |
 | 剧情指令 `bridge.*` | `talk` `addItem` `addAttr` `addEthics` `addRepute` `join` `leave` `dead` `showEndScene` `tryBattle` `openScene` `modifyEvent` |
 | 游戏流程 `game.*` | `onNewGame` `onSave` `onLoad` `formatSaveSummary` `onBeforeTeleport` `onAfterTeleport` |
 | 界面 `ui.*` | `getRolePanelExtra` `getBattleHudExtra` `getMainHudExtra` `getShopConfig` `getItemDescription` `getItemNameColor` `getVersionBanner` `getLoadingScreen` `renderCustomPanel` |
