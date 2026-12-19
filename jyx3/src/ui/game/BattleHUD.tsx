@@ -41,7 +41,7 @@ import { useGameStore } from '../../store/gameStore';
 import { KeyHint, Back } from './controls/Controls';
 import { useControls } from './controls/controlStore';
 import { useCommands } from './controls/navigation';
-import { Confirm, Meter, Portrait, SkillArt, Vitals } from './Ink';
+import { Confirm, Meter, Portrait, SkillArt, Vitals, renderRichWuxiaText } from './Ink';
 import { BagModal } from './GameModals';
 import { GameSettings } from './GameSettings';
 import type { Tactics } from './useTactics';
@@ -314,7 +314,7 @@ function Summary() {
         </h2>
         <div data-scroll="" className="ink-scroll">
           {summary.lines.map((line, i) => (
-            <div key={i}>{tMod(line)}</div>
+            <div key={i}>{renderRichWuxiaText(tMod(line))}</div>
           ))}
         </div>
         <button

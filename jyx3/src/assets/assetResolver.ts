@@ -29,6 +29,11 @@ export function notifyRuntimeAssetContextChanged(): void {
   }
 }
 
+/** Bumped whenever the active MOD's asset resolvers change. */
+export function getRuntimeAssetContextVersion(): number {
+  return contextVersion;
+}
+
 export function isLocalModAssetPath(raw: string | undefined | null): boolean {
   if (!raw) return false;
   const trimmed = raw.trim();

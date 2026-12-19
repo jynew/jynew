@@ -1,5 +1,8 @@
-import type { StoryBridgeHost } from './types';
+import type { RoleInstance, StoryBridgeHost } from './types';
 import { t } from '../core/i18n';
+
+/** How a fight ended, as the story / dynamic battle APIs report it. */
+export type BattleOutcome = 'victory' | 'defeat' | 'retreated';
 
 export interface DynamicBattleEnemySpec {
   characterId: string;
@@ -7,13 +10,33 @@ export interface DynamicBattleEnemySpec {
   maxHp?: number;
   maxMp?: number;
   skills?: Array<{ skillId: string; level: number }>;
+  /** Any role fields to use for this fight only (attributes, weapon, mpType...); see BattleDef enemies. */
+  role?: Partial<RoleInstance>;
+  /** Display name for this unit. */
+  name?: string;
+  /** Initial unit tags (`sdk.battle.getTag`). */
+  tags?: Record<string, unknown>;
+  /** Items this unit carries and may use in the fight (medicine, hidden weapons). */
+  items?: Array<{ itemId: string; count: number }>;
 }
 
 export interface DynamicBattleConfig {
+  /**
+   * Arena: a battle-map name the MOD's battles use (e.g. `Jyx2Battle_3`), or a GLB path
+   * (`assets/scenes/MyArena.glb`) whose `.meta.json` sits beside it.
+   */
   mapScene?: string;
   exp?: number;
   music?: number;
   enemies: DynamicBattleEnemySpec[];
+  /** How many party members may fight (defaults to the MOD rules' maxBattlePartySize). */
+  maxPartySize?: number;
+  /** Party members who always join (by character id). */
+  teamMates?: string[];
+  /** Whether the player may retreat (default false). */
+  canRetreat?: boolean;
+  /** Battle name shown in the HUD. */
+  name?: string;
 }
 
 export interface RoleConfigSummary {
@@ -84,6 +107,8 @@ export interface StoryContext {
   // Combat & Scene Transitions
   tryBattle: (battleId: number) => Promise<boolean>;
   tryBattleWithConfig: (cfg: DynamicBattleConfig) => Promise<boolean>;
+  /** Like tryBattleWithConfig, but reports how the fight ended ('victory' | 'defeat' | 'retreated'). */
+  tryBattleWithConfigEx: (cfg: DynamicBattleConfig) => Promise<BattleOutcome>;
   darkScene: () => Promise<void>;
   lightScene: () => Promise<void>;
   screenVignette: (on: boolean) => void;
@@ -390,6 +415,10 @@ export function createStoryContext(
     },
     tryBattleWithConfig: async (cfg) => {
       if (!host.tryDynamicBattle) return false;
+      return (await host.tryDynamicBattle(cfg)) === 'victory';
+    },
+    tryBattleWithConfigEx: async (cfg) => {
+      if (!host.tryDynamicBattle) return 'defeat';
       return host.tryDynamicBattle(cfg);
     },
     darkScene: () => host.darkScene(),

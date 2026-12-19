@@ -1,4 +1,4 @@
-import type { BattleState, BattleUnit, CombatPopup, GridCoord } from '../core/presets/classicWuxia/battleEngine';
+import type { BattleState, BattleUnit, BattleUnitPatch, CombatPopup, GridCoord } from '../core/presets/classicWuxia/battleEngine';
 import type {
   BattleHudExtraBadge,
   BattleHudExtraData,
@@ -46,11 +46,13 @@ import type {
   CustomTableRow,
   ItemDef,
   ModPackage,
+  ModRules,
   SceneDef,
   ShopDef,
   SkillDef,
 } from '../core/schema/modSchema';
 import type { InventoryEntry, RoleInstance } from '../core/schema/saveSchema';
+import type { BattleOutcome, DynamicBattleConfig } from './story';
 
 export type {
   BattleDef,
@@ -58,6 +60,7 @@ export type {
   BattleHudExtraData,
   BattleState,
   BattleUnit,
+  BattleUnitPatch,
   CharacterDef,
   CombatPopup,
   CoreHookCategory,
@@ -96,6 +99,7 @@ export type {
   ModExtensionHostAdapter,
   ModExtensionLogEntry,
   ModPackage,
+  ModRules,
   RegisteredHookSummary,
   RoleInstance,
   RolePanelExtraAction,
@@ -246,18 +250,7 @@ export interface StoryBridgeHost {
   stopTimeline?: (name: string) => void;
   movePlayer?: (targetName: string, parentPath?: string, targetObj?: string) => void;
   switchRoleAnimation?: (rolePath: string, animPath: string, scene?: string) => void;
-  tryDynamicBattle?: (cfg: {
-    mapScene?: string;
-    exp?: number;
-    music?: number;
-    enemies: Array<{
-      characterId: string;
-      level?: number;
-      maxHp?: number;
-      maxMp?: number;
-      skills?: Array<{ skillId: string; level: number }>;
-    }>;
-  }) => Promise<boolean>;
+  tryDynamicBattle?: (cfg: DynamicBattleConfig) => Promise<BattleOutcome>;
   getRoleConfig?: (roleId: number) => {
     id: number;
     name: string;

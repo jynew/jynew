@@ -158,6 +158,26 @@
 **我的 V1.x MOD 改动不多，有没有更快的办法？**
 有。如果你的 MOD 是在原版基础上改的，可以在首页找到和它相近的 MOD，在详情里点 **「克隆到本地修改」**，然后只把你改过的内容按上面的步骤搬过来。
 
+### 0.6 迁移踩坑清单
+
+下面是把创意工坊 MOD《小虾米闯江湖》迁到 2.0 时实际遇到的问题，迁移自己的 MOD 时可以逐条对照。
+
+**场景里的 NPC 不动、颜色不对、帽子飘在空中。** 从 Unity 导出场景时，摆在场景里的 NPC 会被当成场景网格一起烘进 GLB：只有静止姿势，材质可能是占位色，帽子这类挂件会脱离身体。解决办法是让 NPC 用角色模型：在场景的 NPC 上填 `gltfUrl`（或者角色本身的模型），并保留 `targetNodePaths` 指向原来的节点。引擎会隐藏 GLB 里的旧网格，改用带动作的角色模型；剧情里 `sceneApi.setActive('NPC/某人', …)` 控制的就是这个角色模型。
+
+**判断模型对不对，要看材质名，不要看网格名。** 原版模型内部的网格组名不一定是角色名，例如北丑模型里的组名叫 `Baiwanjian`，材质却是 `BeiChouMat`。按网格名去猜会套错模型。
+
+**层数差 1。** 很多 V1.x 爬塔 MOD 用 `Level` 记**已通关**的层数，界面显示的是 `Level + 1`。按层数触发的逻辑（例如「偶数层出现货郎」）要照原版用 `Level` 判断，不要用显示的层数。
+
+**体力、属性上限不是 100。** 2.0 的上限来自 `mod.manifest.json` 的 `rules.attrCaps` 和脚本里的 `sdk.state.setRules`（可以按难度设置）。原版改过上限的 MOD，要在 `rules` 里写上，界面的数值条会跟着变。
+
+**AI 预估也会触发伤害钩子。** AI 选招时会调用 `battle.calcSkillDamage` 等钩子预估伤害，这时 `ctx.isEstimate` 为 `true`。在钩子里记录战绩、成就、加锁、掷随机数的，一律先判断 `if (ctx.isEstimate) return …;`，否则 AI 一思考就会误触发成就。
+
+**动态开战用自己的战斗地图。** `ctx.tryBattleWithConfig` 的 `mapScene` 可以直接写 MOD 里的 GLB 路径（例如 `assets/scenes/Jyx2Battle_3.glb`，同名 `.meta.json` 放在旁边）。只写地图名时，找不到会退回到第一张战斗地图。
+
+**原版难度要先对照再改。** 觉得某一场「太难」时，先用原版 Lua 算一遍。《小虾米闯江湖》第 1 层就可能刷出一击打掉主角大半血的敌人，这是原版的设计，不是迁移出错。
+
+**文字里的颜色标签。** V1.x 常在对话、提示里写 `<color=red>…</color>`，2.0 的对话、提示、战报和结算面板都能直接显示，不用删掉。
+
 ---
 
 ## 1. 先搞懂几个词
@@ -325,6 +345,19 @@ my-first-mod/
 
 战斗格子在 **战场棋盘编辑** 模块里编辑。战斗不会自己发生，要在剧情里触发（第 6 章，事件图的 `startBattle` 节点）。
 
+敌人列表里的每一项除了 `characterId`，还可以写：
+
+| 字段 | 作用 |
+| --- | --- |
+| `levelOverride` | 把这名敌人提到指定等级（按成长加血、攻、防）。 |
+| `role` | 只在这一战里替换他的属性和武功，例如 `{ "maxHp": 3000, "attack": 400, "skills": [{ "skillId": "12", "level": 15 }] }`。适合镜像对决、Boss 加强。没写 `hp`/`mp` 时按上限满血满内。 |
+| `name` | 这一战里显示的名字。 |
+| `tags` | 单位初始标签，脚本里用 `sdk.battle.getTag` 读。 |
+
+剧情脚本里的 `ctx.tryBattleWithConfig(...)` / `ctx.tryBattleWithConfigEx(...)` 动态开战时，敌人同样可以带 `role` `name` `tags` `items`，配置还可以带 `maxPartySize` `teamMates` `canRetreat` `name`。`tryBattleWithConfigEx` 返回 `'victory'` / `'defeat'` / `'retreated'`。
+
+战场用 `mapScene` 指定：可以写已有战斗用到的地图名（如 `Jyx2Battle_3`），也可以直接写 GLB 路径（如 MOD 自带的 `assets/scenes/MyArena.glb`，同目录下要有 `MyArena.meta.json`）。
+
 ### 5.6 商店（商店货架）
 
 设置卖哪些道具、价格。在剧情里让玩家进店（事件图的 `openShop` 节点）。
@@ -481,8 +514,41 @@ export async function run(ctx: StoryContext): Promise<void> {
 - 优先用 **`.glb`**（一个文件包含全部贴图）。`.gltf` 会带着 `.bin` 和贴图等附属文件，要放在同一个文件夹里。
 - 单个模型尽量小于 20 MB，否则手机和网页版加载会很慢。
 
+### 7.4 借用内置动作、给内置模型换贴图（`data/model-profiles.json`）
+
+自己的角色模型如果骨骼和某个内置角色相同，可以直接借用内置的全套动作（站立、走路、各门武功的出招）；也可以只给内置模型换一张贴图，做出「精英弟子」之类的换色版。写在工程的 `data/model-profiles.json`，键是角色 `gltfUrl` 里写的模型路径：
+
+```json
+{
+  "assets/models/Sulan.glb": { "motionRig": "Heyunduo" },
+  "/assets/jyx2-3d/models/ShaolinDizi.glb#elite": {
+    "materialTextures": { "lambert10": "assets/textures/shaolin_elite.png" }
+  }
+}
+```
+
+- `motionRig`：借用哪个内置角色的动作（填内置模型文件名，不带 `.glb`）。骨骼名要一致。
+- `materialTextures`：按材质名换贴图，`"*"` 表示所有材质。
+- 路径后面加 `#名字` 可以让同一个模型有多套配置，角色的 `gltfUrl` 也写同样带 `#名字` 的路径。
+
+武功配置里还可以写 `motion`：`{ "idle": 177, "attack": 178, "move": 179, "hurt": 180 }`，直接指定这门武功用动作库里的哪几个动作（-1 或不写表示用默认）。
+
 ---
 
+### 7.5 自带粒子特效（`assets/vfx/vfx-catalog.json`）
+
+内置特效不够用时，可以把自己的粒子预制体放进 `assets/vfx/vfx-catalog.json`。格式和内置的 `/assets/jyx2-3d/vfx/vfx-catalog.json` 一样，是 `{ "prefabs": [...] }`。贴图和网格写 MOD 内路径（如 `assets/vfx/textures/snow.png`）。MOD 启用时，这些 `id` 和内置特效一样可以用在技能的 `castVfx` / `blockVfx` 里；如果和内置的 `id` 重名，以 MOD 的为准。
+
+战场天气这类一直循环的特效，在脚本里打开：
+
+```ts
+sdk.hook('battle.onInit', (ctx) => {
+  sdk.battle.setAmbientVfx(['my_weather_snow']); // 传 [] 或 null 关闭
+  return ctx.state;
+});
+```
+
+特效以棋盘中心为原点循环播放，直到战斗结束或者下一次调用。
 ## 8. 进阶：TypeScript 脚本
 
 > 不写代码也能做完整 MOD。只有想**改游戏规则**（伤害公式、升级曲线、AI）、**做自定义界面**或**写复杂剧情**时才需要脚本。
@@ -914,7 +980,62 @@ pnpm run validate:mod local-mods/my-mod                        # 同上
 
 每个钩子的参数和返回值，在脚本编辑器里把鼠标停在钩子名上就能看到。
 
-### 13.2 事件图节点字段速查
+- `battle.checkStatus`：每次行动、换回合后重新判定胜负。返回 `'defeat'` 等可以提前结束（例如超过 N 回合判负），返回 `'ongoing'` 让战斗继续。
+- `battle.onBattleEnd`：任何结局（胜、败、撤退）结算之后、结果面板出现之前调用，可以改队伍、背包、银两和结果面板的文字（失败也给部分经验、还原战斗内临时属性等）。
+- `battle.calcSkillDamage`：除了 `damage`、`dodged`、`reflectDamage`、`lifestealHp`，还可以返回：
+  - `hurt` / `poison`：这一击给目标加的内伤、中毒（不写就用引擎公式）。
+  - `targetMpDelta` / `casterMpDelta` / `casterMaxMpDelta`：吸内力、北冥一类改内力和内力上限的效果。
+  - `redirect: [{ unitId, damage, popupText? }]`：把伤害打到别的单位身上（援护、挡刀、移花接木）。引擎负责扣血、飘字和阵亡。
+  - `endUnitTurn: [unitId]`：这些单位跳过下一个回合（挡刀的人失去行动）。
+- `battle.onCastMp`：出招前调用。除了 `needMp`，还可以返回 `tiliCost`（这招消耗的体力）和 `effectiveLevel`（这招实际按几级算范围和伤害，引擎默认在内力不足时降级）。
+- `battle.calcSupportEffect`：医疗、解毒、用毒（战斗内外都调用）。`ctx.base` 是引擎算出的 `{ hp, hurt, poison, mp, tili }` 变化量，返回其中任意几项就替换它，另外可以给 `popupText` 和 `logs`。
+- `battle.decideAI`：`actionKind` 除了 `skill` `heal` `depoison` `use_poison` `rest`，还可以是：
+  - `item` 加 `itemId`：用物品。我方单位从队伍背包里扣，敌方不扣。
+  - `wait`：等待，排到本轮最后。
+  - `custom` 加 `customId`：交给 `battle.aiCustomAction` 执行。召唤、换位、逃跑之类的动作在这里用 `sdk.battle.*` 改战场。默认执行完结束回合；返回 `endTurn: false` 会让 AI 再决策一次（每回合最多 8 次）。
+
+改战场上的单位用 `sdk.battle.updateUnit(unitId, { role, tags, items })`：`role` 改属性和武功，`tags` 合并（值为 `null` 删除），`items` 替换它随身带的物品。敌人随身物品可以在战斗的 `enemies[].items` 或动态开战的敌人配置里给（`[{ itemId, count }]`），它的 AI 用 `actionKind: 'item'` 时从自己身上扣。
+
+AI 脚本常用的战场查询放在 `sdk.battle.query`，只读，返回的都是副本：
+
+| 方法 | 作用 |
+| --- | --- |
+| `getState()` / `getGrid()` | 当前战斗的完整快照、棋盘大小 |
+| `getUnitAt(cell)` / `isCellBlocked(cell)` | 格子上的单位、格子能不能站 |
+| `getMovePoints(unitId)` / `getReachableCells(unitId)` | 移动力、能走到的格子 |
+| `findPath(unitId, to, from?)` | 路径（含起点终点），走不到时是 `null` |
+| `getCastableCells(unitId, skillId, from?)` | 站在当前格（或 `from`）时能瞄准的格子 |
+| `getAffectedCells(unitId, skillId, targetPos, from?)` | 瞄准 `targetPos` 会打中的格子 |
+| `estimateDamage(casterId, skillId, targetUnitId, from?)` | 预估伤害（会调用 `calcSkillDamage`，`isEstimate` 为 `true`） |
+| `getActionTargetCells(unitId, mode, itemId?)` / `getActionRange(unitId, mode)` | 医疗、解毒、用毒、物品的可选格子和距离 |
+| `estimateSupport(unitId, mode, targetUnitId, from?)` / `estimateItem(unitId, itemId, targetUnitId, from?)` | 医疗/解毒/用毒、用药/暗器会让目标 `hp` `hurt` `poison` `mp` 变化多少、施展者花多少 `tili`；做不到时是 `null`。钩子里 `ctx.isEstimate` 为 `true` |
+
+```ts
+sdk.hook('battle.decideAI', (ctx, next) => {
+  const q = sdk.battle.query;
+  const me = ctx.unit;
+  if (me.team === 'player' && me.role.hp < me.role.maxHp / 4 && sdk.state.getItemCount('3') > 0) {
+    return { actionKind: 'item', itemId: '3', rest: false };
+  }
+  if (q.getReachableCells(me.unitId).length === 0) return { actionKind: 'wait', rest: false };
+  return next(ctx);
+});
+```
+
+### 13.2 引擎上限（`rules`）
+
+默认上限：武功 10 级、队伍 6 人、上阵 6 人、等级 30（没有 `rpg.getMaxLevel` 钩子时）、属性 100（生命 / 内力 999）。MOD 可以在 `mod.manifest.json` 里改：
+
+```json
+"rules": {
+  "maxSkillLevel": 15, "maxTeamSize": 12, "maxBattlePartySize": 8, "defaultMaxLevel": 99,
+  "attrCaps": { "maxHp": 9999, "attack": 999, "tili": 200 }
+}
+```
+
+要随难度、周目变化时，在脚本里调用 `sdk.state.setRules({ ... })`（只影响当前存档，跟存档一起保存；传 `null` 清除）。`sdk.state.getRules()` 读当前生效的值。
+
+### 13.3 事件图节点字段速查
 
 | 节点 `type` | 需要填写 | 出口 |
 | --- | --- | --- |
@@ -941,7 +1062,7 @@ pnpm run validate:mod local-mods/my-mod                        # 同上
 
 一个事件图最多执行 500 步，防止死循环。
 
-### 13.3 事件绑定写法
+### 13.4 事件绑定写法
 
 | 写法 | 含义 |
 | --- | --- |
@@ -949,7 +1070,7 @@ pnpm run validate:mod local-mods/my-mod                        # 同上
 | `events/elder#talkToElder` | 运行 `scripts/events/elder.ts` 里的 `talkToElder` 函数 |
 | `-1` | 不触发任何事件 |
 
-### 13.4 术语中英对照
+### 13.5 术语中英对照
 
 | 中文 | 文件里的字段 |
 | --- | --- |

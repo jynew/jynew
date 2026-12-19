@@ -658,6 +658,26 @@
           },
           "ghostShadowColor": {
             "type": "string"
+          },
+          "motion": {
+            "type": "object",
+            "properties": {
+              "idle": {
+                "type": "integer"
+              },
+              "attack": {
+                "type": "integer"
+              },
+              "move": {
+                "type": "integer"
+              },
+              "hurt": {
+                "type": "integer"
+              },
+              "stun": {
+                "type": "integer"
+              }
+            }
           }
         },
         "required": [
@@ -2045,6 +2065,35 @@
                 },
                 "levelOverride": {
                   "type": "integer"
+                },
+                "role": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "name": {
+                  "type": "string"
+                },
+                "tags": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "itemId": {
+                        "type": "string"
+                      },
+                      "count": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "itemId",
+                      "count"
+                    ]
+                  }
                 }
               },
               "required": [
@@ -2339,6 +2388,55 @@
           "id",
           "name"
         ]
+      }
+    },
+    "rules": {
+      "type": "object",
+      "properties": {
+        "maxSkillLevel": {
+          "type": "integer"
+        },
+        "maxTeamSize": {
+          "type": "integer"
+        },
+        "maxBattlePartySize": {
+          "type": "integer"
+        },
+        "defaultMaxLevel": {
+          "type": "integer"
+        },
+        "maxSkillCount": {
+          "type": "integer"
+        },
+        "attrCaps": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "attrMins": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "modelProfiles": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "motionRig": {
+            "type": "string"
+          },
+          "materialTextures": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
       }
     },
     "preset": {

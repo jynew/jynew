@@ -99,6 +99,13 @@ describe('JYX2 motion playback', () => {
     expect(motion.actions.attack!.getClip().name).toBe('jyx2:pose1');
     expect(bank.display('local-copy', '1', '乙')?.attack).toBe(1);
     expect(bank.display('custom', '1')).toBeUndefined();
+    // A skill's own motion pick wins over the bank lookup; -1 keeps the bank's clip.
+    expect(source.equip('custom', '9', '无此武功', { attack: 2, idle: -1 })).toBe(true);
+    expect(motion.actions.attack!.getClip().name).toBe('jyx2:pose2');
+    source.equip('sample', '1', undefined, { attack: 2, idle: -1 });
+    expect(motion.actions.battle_idle!.getClip().name).toBe('jyx2:pose1');
+    expect(motion.actions.attack!.getClip().name).toBe('jyx2:pose2');
+    source.equip('sample', '1');
     const done = vi.fn();
     motion.play('attack', true, done);
     motion.update(1.01);

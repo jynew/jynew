@@ -27,6 +27,8 @@ const messages: TranslationCatalog = {
   "{name} 解毒不足 20": "{name} 解毒不足 20",
   "{name} 剧毒攻心，损失 {poisonEffectRst} 点生命！": "{name} 劇毒攻心，損失 {poisonEffectRst} 點生命！",
   "{name} 开始研习《{name2}》": "{name} 開始研習《{name2}》",
+  "{name} 本回合无法行动。": "{name} 本回合無法行動。",
+  "当前无法行动": "目前無法行動",
   "{name} 力竭倒地！": "{name} 力竭倒地！",
   "{name} 炼制出【{craftedName}】 × {outCount}！": "{name} 煉製出【{craftedName}】 × {outCount}！",
   "{name} 炼制出【{itemId}】 × {count}": "{name} 煉製出【{itemId}】 × {count}",

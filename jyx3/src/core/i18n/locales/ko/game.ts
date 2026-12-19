@@ -27,6 +27,8 @@ const messages: TranslationCatalog = {
   "{name} 解毒不足 20": "{name}의 해독 수치가 20 미만입니다",
   "{name} 剧毒攻心，损失 {poisonEffectRst} 点生命！": "{name}이(가) 맹독에 당해 생명이 {poisonEffectRst} 감소했습니다!",
   "{name} 开始研习《{name2}》": "{name}이(가) 《{name2}》 수련을 시작했습니다",
+  "{name} 本回合无法行动。": "{name}은(는) 이번 턴에 행동할 수 없습니다.",
+  "当前无法行动": "지금은 행동할 수 없습니다",
   "{name} 力竭倒地！": "{name}이(가) 탈진해 쓰러졌습니다!",
   "{name} 炼制出【{craftedName}】 × {outCount}！": "{name}이(가) 【{craftedName}】 × {outCount}을(를) 연성했습니다!",
   "{name} 炼制出【{itemId}】 × {count}": "{name}이(가) 【{itemId}】 × {count}을(를) 연성했습니다",

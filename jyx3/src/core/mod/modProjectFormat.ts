@@ -14,6 +14,8 @@ import {
   ModAssetEntrySchema,
   ModMetaSchema,
   ModPackageSchema,
+  ModelProfileSchema,
+  ModRulesSchema,
   ModelStyleSchema,
   PropKindSchema,
   SceneDefSchema,
@@ -25,6 +27,7 @@ import {
   SkillVfxStyleSchema,
   type ModAssetCategory,
   type ModAssetEntry,
+  type ModelProfile,
   type ModAssetFormat,
   type ModPackage,
 } from '../schema/modSchema';
@@ -55,6 +58,7 @@ export const ModManifestSchema = z.object({
   schemaVersion: z.literal('1.0.0').default('1.0.0'),
   meta: ModMetaSchema,
   jyx2Meta: Jyx2ModMetaSchema.optional(),
+  rules: ModRulesSchema.optional(),
   startSceneId: z.string().min(1),
   protagonistId: z.string().min(1),
   startingPartyIds: z.array(z.string()).default([]),
@@ -526,6 +530,7 @@ export function serializeModToProjectFiles(
     schemaVersion: mod.schemaVersion,
     meta: mod.meta,
     ...(mod.jyx2Meta ? { jyx2Meta: mod.jyx2Meta } : {}),
+    ...(mod.rules ? { rules: mod.rules } : {}),
     startSceneId: mod.startSceneId,
     protagonistId: mod.protagonistId,
     startingPartyIds: mod.startingPartyIds,
@@ -564,6 +569,9 @@ export function serializeModToProjectFiles(
   files['data/battles.json'] = JSON.stringify(mod.battles, null, 2);
   files['data/shops.json'] = JSON.stringify(mod.shops, null, 2);
   files['data/custom-tables.json'] = JSON.stringify(mod.customTables ?? [], null, 2);
+  if (mod.modelProfiles && Object.keys(mod.modelProfiles).length > 0) {
+    files['data/model-profiles.json'] = JSON.stringify(mod.modelProfiles, null, 2);
+  }
 
   const usedSceneStems = new Set<string>();
   for (const scene of mod.scenes) {
@@ -685,6 +693,24 @@ export function deserializeProjectFilesToMod(
     if (!shopsRes.ok) return shopsRes;
     const customTablesRes = parseDataArray('data/custom-tables.json', CustomTableDefSchema, false);
     if (!customTablesRes.ok) return customTablesRes;
+    let modelProfiles: Record<string, ModelProfile> | undefined;
+    if (files['data/model-profiles.json'] !== undefined) {
+      const j = parseJsonSafe<unknown>(files['data/model-profiles.json'], 'data/model-profiles.json');
+      if (!j.ok) return j;
+      const res = z.record(z.string(), ModelProfileSchema).safeParse(j.data);
+      if (!res.success) {
+        const iss = res.error.issues[0];
+        return {
+          ok: false,
+          error: tr('{sf} 校验失败 ({val}: {message})', {
+            sf: 'data/model-profiles.json',
+            val: iss?.path.join('.') || 'root',
+            message: iss?.message ?? tr('格式错误'),
+          }),
+        };
+      }
+      modelProfiles = res.data;
+    }
 
     const sceneFiles = Object.keys(files)
       .filter((k) => k.startsWith('scenes/') && k.endsWith('.scene.json'))
@@ -778,6 +804,7 @@ export function deserializeProjectFilesToMod(
       schemaVersion: manifest.schemaVersion,
       meta: manifest.meta,
       ...(manifest.jyx2Meta ? { jyx2Meta: manifest.jyx2Meta } : {}),
+      ...(manifest.rules ? { rules: manifest.rules } : {}),
       startSceneId: manifest.startSceneId,
       protagonistId: manifest.protagonistId,
       startingPartyIds: manifest.startingPartyIds,
@@ -790,6 +817,7 @@ export function deserializeProjectFilesToMod(
       battles: battlesRes.items,
       shops: shopsRes.items,
       ...(customTablesRes.items.length > 0 ? { customTables: customTablesRes.items } : {}),
+      ...(modelProfiles && Object.keys(modelProfiles).length > 0 ? { modelProfiles } : {}),
       events: parsedEvents,
       ...(manifest.preset ? { preset: manifest.preset } : {}),
       ...(manifest.entryScript ? { entryScript: manifest.entryScript } : {}),

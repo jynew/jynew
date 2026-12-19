@@ -15,6 +15,7 @@ import { useGameStore } from '../../store/gameStore';
 import { Back } from './controls/Controls';
 import { t } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
+import { getModRules } from '../../core/rules/modRules';
 
 export const sampleId = 'jyx2-sample-ducheng';
 
@@ -326,7 +327,7 @@ export function Vitals({
         [
           [t('生命'), role.hp, role.maxHp, 'hp'],
           [t('内力'), role.mp, role.maxMp, 'mp'],
-          [t('体力'), role.tili, 100, 'tl'],
+          [t('体力'), role.tili, getModRules().attrCaps.tili, 'tl'],
         ] as const
       ).map(([name, value, total, kind]) => (
         <div key={kind}>

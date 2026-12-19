@@ -43,9 +43,10 @@ const ZOD_EXPANDED_TYPES = [
   'CustomFieldDef',
   'CustomTableRow',
   'CustomTableDef',
+  'ModRules',
 ] as const;
 
-const BATTLE_INTERFACE_NAMES = new Set(['GridCoord', 'CombatPopup', 'BattleUnit', 'BattleState']);
+const BATTLE_INTERFACE_NAMES = new Set(['GridCoord', 'CombatPopup', 'BattleUnit', 'BattleState', 'BattleUnitPatch']);
 
 function stripImportsAndInternalDecls(dtsContent: string, allowedNames?: Set<string>): string {
   const sf = ts.createSourceFile('virtual.d.ts', dtsContent, ts.ScriptTarget.ESNext, true);
@@ -141,6 +142,7 @@ function generateSdkDts(): string {
     CustomFieldDef: 'src/core/schema/modSchema.ts',
     CustomTableRow: 'src/core/schema/modSchema.ts',
     CustomTableDef: 'src/core/schema/modSchema.ts',
+    ModRules: 'src/core/schema/modSchema.ts',
   };
 
   for (const typeName of ZOD_EXPANDED_TYPES) {

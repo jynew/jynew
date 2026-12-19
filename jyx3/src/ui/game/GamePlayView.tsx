@@ -14,7 +14,7 @@ import {
 import { KeyHint, Back, Thumbstick } from './controls/Controls';
 import { useControls } from './controls/controlStore';
 import { useCommands, usePadAxes } from './controls/navigation';
-import { Portrait, Meter } from './Ink';
+import { Portrait, Meter, renderRichWuxiaText } from './Ink';
 import './world.css';
 import { useTactics } from './useTactics';
 import {
@@ -1187,7 +1187,7 @@ export const GamePlayView: React.FC = () => {
       <div className="ink-toasts" role="status">
         {toasts.map((t) => (
           <div key={t.id} className={t.tone}>
-            {t.text}
+            {renderRichWuxiaText(t.text)}
           </div>
         ))}
       </div>

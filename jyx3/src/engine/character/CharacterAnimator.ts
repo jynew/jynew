@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import { loadNativeModelAsset } from '../core/AssetCache';
+import { getModelProfile, stripModelVariant } from '../../assets/modelProfiles';
+import type { ModelProfile } from '../../core/schema/modSchema';
+import { loadCachedTexture, loadNativeModelAsset } from '../core/AssetCache';
 import type { AnimatedCharacterHandle } from '../core/types';
 import { createCharacterMotion } from './CharacterMotion';
 import { connectJyx2Motions, jyx2ModelName, loadJyx2MotionBank } from './Jyx2MotionBank';
@@ -25,6 +27,24 @@ function createSoftContactShadowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Swap the base-colour map of the named materials (a MOD re-skin). Materials are cloned per actor. */
+function applyMaterialTextures(root: THREE.Object3D, textures: ModelProfile['materialTextures']): void {
+  if (!textures || Object.keys(textures).length === 0) return;
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.material) return;
+    const swap = (mat: THREE.Material) => {
+      const url = textures[mat.name] ?? textures['*'];
+      if (!url || !('map' in mat)) return mat;
+      const next = mat.clone() as THREE.Material & { map: THREE.Texture | null };
+      next.map = loadCachedTexture(url);
+      next.userData = { ...mat.userData, _sharedCachedMaterial: false };
+      return next;
+    };
+    mesh.material = Array.isArray(mesh.material) ? mesh.material.map(swap) : swap(mesh.material);
+  });
+}
+
 let sharedShadowTex: THREE.CanvasTexture | null = null;
 function getContactShadowTexture(): THREE.CanvasTexture {
   if (!sharedShadowTex) sharedShadowTex = createSoftContactShadowTexture();
@@ -40,14 +60,18 @@ export async function loadNativeCharacter(
   ringColor = 0xf59e0b,
   opts: { maxAnisotropy?: number; enableOutlines?: boolean; battle?: boolean } = {}
 ): Promise<AnimatedCharacterHandle> {
-  const model = jyx2ModelName(modelUrl);
+  const profile = getModelProfile(modelUrl);
+  const model = profile?.motionRig ?? jyx2ModelName(modelUrl);
   const [loaded, bank] = await Promise.all([
-    loadNativeModelAsset(modelUrl),
+    loadNativeModelAsset(stripModelVariant(modelUrl)),
     model ? loadJyx2MotionBank() : null,
   ]);
   const wrapper = new THREE.Group();
   const cloned = loaded.root;
-  if (opts.battle && model) bank?.applyBattleTransform(model, cloned);
+  // The battle transform restores the exporter's outer transform of that exact GLB.
+  const urlModel = jyx2ModelName(modelUrl);
+  if (opts.battle && urlModel) bank?.applyBattleTransform(urlModel, cloned);
+  applyMaterialTextures(cloned, profile?.materialTextures);
 
   const hitFlashRefs: NativeShaderUniformRef[] = [];
   applyNativeWuxiaMaterials(cloned, {

@@ -1,5 +1,10 @@
 import { create } from 'zustand';
 import { audioEngine, resolveModMusicPrefix } from '../assets/audioEngine';
+import { getModRules, mergeModRules, SAVE_RULES_KEY, setModRulesSource } from '../core/rules/modRules';
+import type { BattleEnemySlot, ModRules } from '../core/schema/modSchema';
+import type { DynamicBattleEnemySpec } from '../sdk/story';
+import { resolveDynamicBattleArena } from '../core/mod/dynamicBattleArena';
+import { setModelProfileSource } from '../assets/modelProfiles';
 import { fetchSceneMeta } from '../engine/core/AssetCache';
 import { withBasePath } from '../platform/basePath';
 import {
@@ -9,6 +14,8 @@ import {
   computeBestAIAction,
   createBattleState,
   deferTurnWait,
+  executeAICustomAction,
+  applyBattleUnitPatch,
   executeDepoisonAction,
   executeHealAction,
   executeItemInBattle,
@@ -532,6 +539,8 @@ let activeBattleSessionId = 0;
 const activeBattleTimers = new Set<ReturnType<typeof setTimeout>>();
 let scheduledAdvanceTurnKey: string | null = null;
 let aiTurnInFlightKey: string | null = null;
+/** Re-decisions within one AI turn after a custom action kept it open (`endTurn: false`). */
+let aiCustomRedecide = { key: '', count: 0 };
 let cutsceneWaitResolver: (() => void) | null = null;
 let preBattleBgm: string | null = null;
 let nextCutsceneCmdId = 1;
@@ -805,6 +814,7 @@ function createModExtensionHostAdapter(
     // Live battle runtime helpers (fallback when called outside synchronous battle hooks)
     isInBattle: () => Boolean(get().battle && get().battle?.status === 'ongoing'),
     getBattleUnits: () => get().battle?.units ?? [],
+    getBattleState: () => get().battle ?? null,
     getBattleUnit: (uid) => get().battle?.units.find((u) => u.unitId === uid),
     getBattleUnitByRole: (rid) => get().battle?.units.find((u) => u.role.characterId === String(rid)),
     getUnitBuff: (uid, bid) =>
@@ -915,6 +925,21 @@ function createModExtensionHostAdapter(
             }
           : s
       );
+    },
+    updateBattleUnit: (uid, patch) => {
+      const battle = get().battle;
+      if (!battle?.units.some((u) => u.unitId === uid)) return false;
+      const units = battle.units.map((u) => {
+        if (u.unitId !== uid) return u;
+        const next = { ...u, role: { ...u.role, skills: u.role.skills.map((s) => ({ ...s })) } };
+        applyBattleUnitPatch(next, patch);
+        return next;
+      });
+      set({ battle: { ...battle, units } });
+      return true;
+    },
+    setBattleAmbientVfx: (ids) => {
+      set((s) => (s.battle ? { battle: { ...s.battle, ambientVfx: ids } } : s));
     },
     addBattleLog: (text) => {
       set((s) =>
@@ -2509,23 +2534,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         tryDynamicBattle: async (cfg) => {
           ensureInputBlocked();
           const { activeMod, runtime } = get();
-          if (!runtime) return false;
-          const mapStem = (cfg.mapScene || '').trim();
-          const matchedBattleScene = mapStem
-            ? activeMod.scenes.find(
-                (s) => s.isBattleScene && s.sceneGltfUrl?.endsWith(`/${mapStem}.glb`)
-              )
-            : undefined;
-          const arenaDef =
-            activeMod.battles.find((b) => {
-              if (!mapStem) return false;
-              if (b.battleSceneGltfUrl?.endsWith(`/${mapStem}.glb`)) return true;
-              const linked = activeMod.scenes.find((s) => s.id === b.sceneId);
-              return Boolean(linked?.sceneGltfUrl?.endsWith(`/${mapStem}.glb`));
-            }) ?? activeMod.battles[0];
-          const arenaLinkedScene =
-            matchedBattleScene ??
-            (arenaDef ? activeMod.scenes.find((s) => s.id === arenaDef.sceneId) : undefined);
+          if (!runtime) return 'defeat';
+          const arena = resolveDynamicBattleArena(activeMod, cfg.mapScene, runtime.sceneId);
           const charSet = new Set(activeMod.characters.map((c) => c.id));
           const fallbackCid = activeMod.characters[1]?.id ?? activeMod.characters[0]?.id ?? '1';
           const enemies = (cfg.enemies ?? [])
@@ -2535,26 +2545,20 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
                 typeof e.level === 'number' && Number.isFinite(e.level) && e.level > 0
                   ? Math.round(e.level)
                   : undefined,
+              ...dynamicEnemyOverrides(e),
             }))
             .filter((e) => e.characterId);
           const dynBattle: BattleDef = {
             id: '9999',
-            name: arenaDef?.name ?? matchedBattleScene?.name ?? tr('随机江湖试炼'),
-            sceneId:
-              matchedBattleScene?.id ??
-              (arenaLinkedScene?.isBattleScene ? arenaLinkedScene.id : runtime.sceneId),
-            battleSceneGltfUrl:
-              arenaDef?.battleSceneGltfUrl ??
-              (matchedBattleScene ? undefined : arenaLinkedScene?.sceneGltfUrl),
-            battleSceneMetaUrl:
-              arenaDef?.battleSceneMetaUrl ??
-              (matchedBattleScene ? undefined : arenaLinkedScene?.sceneMetaUrl),
-            shadowOnlyNodePaths:
-              arenaDef?.shadowOnlyNodePaths ??
-              (matchedBattleScene ? undefined : arenaLinkedScene?.shadowOnlyNodePaths),
-            bgmId: String(cfg.music ?? arenaDef?.bgmId ?? 22),
-            canRetreat: false,
-            maxPartySize: 6,
+            name: cfg.name || arena.name || tr('随机江湖试炼'),
+            sceneId: arena.sceneId,
+            battleSceneGltfUrl: arena.battleSceneGltfUrl,
+            battleSceneMetaUrl: arena.battleSceneMetaUrl,
+            shadowOnlyNodePaths: arena.shadowOnlyNodePaths,
+            bgmId: String(cfg.music ?? arena.bgmId ?? 22),
+            canRetreat: cfg.canRetreat ?? false,
+            maxPartySize: Math.max(1, Math.min(30, Math.round(cfg.maxPartySize ?? getModRules().maxBattlePartySize))),
+            ...(cfg.teamMates?.length ? { teamMates: cfg.teamMates.map(String) } : {}),
             enemies: enemies.length > 0 ? enemies : [{ characterId: fallbackCid }],
             rewardExp: Math.max(0, Math.round(cfg.exp ?? 400)),
             rewardSilver: 0,
@@ -2567,7 +2571,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           const fallbackBgm = resolveFallbackBgm(get().activeMod, curScene);
           audioEngine.playBgm(preBattleBgm ?? fallbackBgm);
           preBattleBgm = null;
-          return outcome === 'victory';
+          return outcome;
         },
         getRoleConfig: (roleId) => {
           const ch = get().activeMod.characters.find((c) => c.id === String(roleId));
@@ -2858,7 +2862,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         },
         inTeam: (roleId) =>
           Boolean(get().runtime?.party.some((p) => p.characterId === String(roleId))),
-        teamIsFull: () => (get().runtime?.party.length ?? 0) >= 6,
+        teamIsFull: () => (get().runtime?.party.length ?? 0) >= getModRules().maxTeamSize,
         getTeamMembersCount: () => get().runtime?.party.length ?? 0,
         getTeamTotalLevel: () =>
           (get().runtime?.party ?? []).reduce((sum, r) => sum + r.level, 0),
@@ -4095,7 +4099,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const healer = runtime.party[healerIdx];
     const target = runtime.party[targetIdx];
     if (!healer || !target) return;
-    const res = healAllyOutOfBattle(healer, target, activeMod);
+    const res = healAllyOutOfBattle(healer, target, activeMod, get().modExtensionRuntime);
     if (!res.ok) {
       pushToast(res.message, 'warn');
       return;
@@ -4867,6 +4871,27 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 }));
 
+// The engine reads per-model overrides (borrowed motion rigs, re-skins) of whichever MOD is active.
+setModelProfileSource(() => useGameStore.getState().activeMod?.modelProfiles);
+// Engine limits (skill level, team size, attribute caps) follow the active MOD's `rules`.
+// A save may override them per difficulty / NG+ through `sdk.state.setRules`.
+{
+  let lastBase: ModRules | undefined;
+  let lastPatch: unknown;
+  let merged: ModRules | undefined;
+  setModRulesSource(() => {
+    const st = useGameStore.getState();
+    const base = st.activeMod?.rules;
+    const patch = st.runtime?.modData?.[SAVE_RULES_KEY];
+    if (base !== lastBase || patch !== lastPatch) {
+      lastBase = base;
+      lastPatch = patch;
+      merged = mergeModRules(base, patch as ModRules | undefined);
+    }
+    return merged;
+  });
+}
+
 function playSkillAudio(
   skillDef: ModPackage['skills'][number] | undefined,
   style: string,
@@ -4888,6 +4913,26 @@ function playSkillAudio(
   if (skillDef?.audio2) {
     audioEngine.playClip(skillDef.audio2, (skillDef.audioDelay2 ?? 0.2) * speedFactor);
   }
+}
+
+/** Maps a dynamic battle enemy spec's stat overrides onto a BattleDef enemy slot. */
+function dynamicEnemyOverrides(e: DynamicBattleEnemySpec): Partial<BattleEnemySlot> {
+  const role: Record<string, unknown> = { ...(e.role ?? {}) };
+  if (typeof e.maxHp === 'number' && Number.isFinite(e.maxHp)) role.maxHp = e.maxHp;
+  if (typeof e.maxMp === 'number' && Number.isFinite(e.maxMp)) role.maxMp = e.maxMp;
+  if (Array.isArray(e.skills) && e.skills.length > 0) role.skills = e.skills;
+  return {
+    ...(Object.keys(role).length > 0 ? { role } : {}),
+    ...(e.name ? { name: String(e.name) } : {}),
+    ...(e.tags ? { tags: e.tags } : {}),
+    ...(Array.isArray(e.items) && e.items.length > 0
+      ? {
+          items: e.items
+            .filter((it) => it && it.itemId != null && Number(it.count) >= 1)
+            .map((it) => ({ itemId: String(it.itemId), count: Math.floor(Number(it.count)) })),
+        }
+      : {}),
+  };
 }
 
 async function initBattleSession(
@@ -5206,7 +5251,78 @@ function runAITurnForUnit(
     const speedNow = get().battleSpeed;
     const speedFactor = speedNow === 2 ? 0.55 : 1.0;
 
-    if (decision.actionKind === 'heal' && decision.targetPos) {
+    if (decision.actionKind === 'wait') {
+      const res = deferTurnWait(after, unit.unitId, activeMod);
+      if (res.deferred) {
+        set({ battle: res.state, lastMovePath: null, battlePopupDelayMs: 0, battleUi: { mode: 'animating' } });
+        aiTurnInFlightKey = null;
+        beginActiveTurn(get, set, sessionId);
+        return;
+      }
+    } else if (decision.actionKind === 'custom' && decision.customId) {
+      const res = executeAICustomAction(after, unit.unitId, decision.customId, decision.targetPos, hooks);
+      if (res.ok) {
+        const durationMs = Math.round(700 * speedFactor);
+        set({ battle: res.state, battlePopupDelayMs: 0 });
+        const killed = res.state.units.some((u) => !u.alive && after.units.find((o) => o.unitId === u.unitId)?.alive);
+        const turnKeyNow = getBattleTurnKey(res.state);
+        aiCustomRedecide = aiCustomRedecide.key === turnKeyNow ? { key: turnKeyNow, count: aiCustomRedecide.count + 1 } : { key: turnKeyNow, count: 1 };
+        if (res.state.units.find((u) => u.unitId === unit.unitId)?.hasActed || aiCustomRedecide.count > 8) {
+          finishActionAfterCast(get, set, sessionId, res.state, killed, durationMs);
+        } else {
+          // The MOD kept the turn open: decide again on the new state.
+          aiTurnInFlightKey = null;
+          scheduleBattleTimeout(sessionId, durationMs, () => runAITurnForUnit(get, set, sessionId));
+        }
+        return;
+      }
+    } else if (decision.actionKind === 'item' && decision.itemId) {
+      const runtimeNow = get().runtime;
+      // A unit with its own supply spends from it; other party members use the shared bag;
+      // anyone else (an enemy without `items`) uses the item without spending anything.
+      const ownBag = after.units.find((u) => u.unitId === unit.unitId)?.items;
+      const usesBag = !ownBag && unit.team === 'player' && Boolean(runtimeNow);
+      const bag = ownBag ?? (usesBag && runtimeNow ? runtimeNow.inventory : [{ itemId: decision.itemId, count: 1 }]);
+      const targetPos = decision.targetPos ?? { col: unit.col, row: unit.row };
+      const { result, inventory } = executeItemInBattle(after, unit.unitId, decision.itemId, targetPos, bag, activeMod, Math.random, hooks);
+      if (result.ok && ownBag) {
+        result.state = {
+          ...result.state,
+          units: result.state.units.map((u) => (u.unitId === unit.unitId ? { ...u, items: inventory } : u)),
+        };
+      }
+      if (result.ok) {
+        const itemDef = activeMod.items.find((i) => i.id === decision.itemId);
+        const isAnqi = itemDef?.type === 'hidden_weapon';
+        audioEngine.playSfx(isAnqi ? 'slash' : 'heal');
+        const behitDelayMs = Math.round((isAnqi ? 420 : 120) * speedFactor);
+        const durationMs = Math.round((isAnqi ? 1050 : 750) * speedFactor);
+        set({
+          battle: result.state,
+          ...(usesBag && runtimeNow ? { runtime: { ...runtimeNow, inventory } } : {}),
+          battlePopupDelayMs: behitDelayMs,
+          ...(isAnqi
+            ? {
+                pendingVfx: {
+                  style: 'anqi',
+                  skillName: itemDef?.name,
+                  category: 'anqi',
+                  weaponCode: 0,
+                  fromCell: { col: unit.col, row: unit.row },
+                  cells: [targetPos],
+                  attackerUnitId: unit.unitId,
+                  impactDelayMs: behitDelayMs,
+                  behitDelayMs,
+                  durationMs,
+                  key: Date.now(),
+                },
+              }
+            : { battleUnitClipCue: { unitId: unit.unitId, clip: 'use_item', key: Date.now() } }),
+        });
+        finishActionAfterCast(get, set, sessionId, result.state, (result.killedUnitIds?.length ?? 0) > 0, durationMs);
+        return;
+      }
+    } else if (decision.actionKind === 'heal' && decision.targetPos) {
       const healRes = executeHealAction(after, unit.unitId, decision.targetPos, activeMod, Math.random, hooks);
       if (healRes.ok) {
         after = healRes.state;
@@ -5509,6 +5625,47 @@ function checkBattleResolution(
   }
 
   const outcome = battle.status;
+  // Any outcome: the MOD may settle the fight its own way (partial EXP on defeat, restoring
+  // temporary stats, records...) after the engine's own results above.
+  const endHooks = get().modExtensionRuntime;
+  if (endHooks?.hasHook('battle.onBattleEnd')) {
+    const rt = get().runtime ?? runtime;
+    const res = endHooks.invokeHookSync(
+      'battle.onBattleEnd',
+      {
+        state: battle,
+        battleDef: battleDef ?? undefined,
+        outcome,
+        party: rt.party,
+        inventory: rt.inventory,
+        silver: rt.silver,
+        logs: summaryLines,
+      },
+      () => ({})
+    ) as {
+      party?: RoleInstance[];
+      inventory?: InventoryEntry[];
+      silverGain?: number;
+      logs?: string[];
+    } | null;
+    if (res && typeof res === 'object') {
+      const party = Array.isArray(res.party)
+        ? // Only updates existing members (matched by characterId); joining/leaving uses the story API.
+          rt.party.map((prev) => {
+            const p = res.party!.find((r) => String(r?.characterId) === prev.characterId);
+            return p ? { ...prev, ...p, characterId: prev.characterId, skills: (p.skills ?? prev.skills).map((sk) => ({ ...sk })) } : prev;
+          })
+        : rt.party;
+      const inventory = Array.isArray(res.inventory)
+        ? res.inventory
+            .map((e) => ({ itemId: String(e.itemId), count: Math.trunc(Number(e.count) || 0) }))
+            .filter((e) => e.count > 0)
+        : rt.inventory;
+      const silverGain = Math.trunc(Number(res.silverGain) || 0);
+      set({ runtime: { ...rt, party, inventory, silver: Math.max(0, rt.silver + silverGain) } });
+      if (Array.isArray(res.logs)) summaryLines = res.logs.map(String);
+    }
+  }
   const finishDelayMs = overrideDelayMs ?? (get().battleSpeed === 2 ? 220 : 380);
   scheduleBattleTimeout(sessionId, finishDelayMs, () => {
     if (get().battle?.sessionId !== sessionId) return;

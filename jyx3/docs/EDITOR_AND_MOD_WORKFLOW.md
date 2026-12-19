@@ -114,3 +114,15 @@ pnpm run mod:project apply-patch local-mods/sample-work patch.json
 `apply-patch` validates and applies typed operations defined in `src/core/mod/aiModPatch.ts` (`updateMeta`, `updateStartConfig`, `upsertScene`, `patchScene`, `deleteScene`, `upsertProp`, `deleteProp`, `upsertNpc`, etc.) and immediately runs `validateMod` before writing back to disk.
 
 For AI-assisted migration of legacy V1.x (Unity/xLua) MODs (AssetBundles, `Configs/Lua/*.lua`, structured `ka*.lua`, and `hotfix.lua`) into JYX3 V2.0 pure TypeScript, follow the repo skill at `.agents/skills/jyx2-hotfix-migration/` (`SKILL.md`, `REFERENCE.md`, `EXAMPLES.md`) and the creator-facing prompt templates in `handbook/mod-developer-handbook.zh-CN.md` (Section `0.3`).
+
+### Workshop V1.x conversion: maintainer notes
+
+Lessons from porting the Workshop MOD 小虾米闯江湖 with `scripts/convert-roguelike-workshop.ts` (creator-facing pitfalls are in handbook Section `0.6`):
+
+- **The converter rebuilds its output folder.** It `rmSync`s the target and keeps only scripts whose first line is `// @mod-owned`. Mark every hand-ported script that way, back up `scripts/` before re-running, and never run it while an agent is writing into the MOD. On Windows the delete fails with `EPERM` if any shell's current directory is inside the folder.
+- **Scene NPCs baked into an exported GLB are static and untextured.** The converter gives each such NPC its character model (`npc.gltfUrl`, `embeddedInScene: false`) and keeps `targetNodePaths`; the engine then hides the baked nodes and routes `sceneApi.setActive` on them to the model. Match models by material name, not by mesh/group name (北丑's group is `Baiwanjian`, its material `BeiChouMat`).
+- **`--scenes` / `--vfx`** copy exported battle maps and the MOD VFX catalog into the MOD (`assets/scenes/`, `assets/vfx/vfx-catalog.json`); the battle maps are large (hundreds of MB, uncompressed).
+- **Verify balance against the V1 Lua before "fixing" it.** Run the original formula (e.g. through wasmoon) on the same inputs; a one-shot on floor 1 can be faithful.
+- **Hooks fire for AI estimates.** Anything that records stats in `battle.calcSkillDamage` / `afterSkillHit` / `calcSupportEffect` must skip `ctx.isEstimate`.
+- **Play-testing while other sessions edit the same checkout:** the shared Vite dev server keeps reloading (and restarts on `modSchema.ts` / `modAgentsDocs.ts` changes). Start a separate dev server with file watching off (`createServer({ server: { hmr: false, watch: { ignored: ['**/*'] } } })` on another port); restart it to pick up code changes.
+- **Separate commits for interleaved work:** stage only your hunks (`git diff` → keep yours → `git apply --cached`), and regenerate `src/sdk/generatedSdkDts.ts` and `schemas/mod.schema.json` from a checkout of just your staged change; never `git add` a shared file whole.

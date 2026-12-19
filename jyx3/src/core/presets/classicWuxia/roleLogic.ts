@@ -3,6 +3,7 @@ import { toLuaArray, type CoreHookInvoker } from '../../extensions/coreHookTypes
 import type { CharacterDef, ItemDef, ModPackage } from '../../schema/modSchema';
 import type { InventoryEntry, RoleInstance } from '../../schema/saveSchema';
 import { t, tMod } from '../../i18n';
+import { getModRules } from '../../rules/modRules';
 
 function normalizeRoleFromHook(raw: unknown, fallback: RoleInstance): RoleInstance {
   if (!raw || typeof raw !== 'object') return fallback;
@@ -67,35 +68,32 @@ function limitRoleAttrsImpl(
   hooks?: CoreHookInvoker | null
 ): RoleInstance {
   const defaultLimit = (r: RoleInstance): RoleInstance => {
+    const rules = getModRules();
+    const caps = rules.attrCaps;
+    const mins = rules.attrMins;
+    const clamp = (key: keyof typeof caps, val: number) =>
+      Math.max(mins[key], Math.min(caps[key], Math.trunc(Number(val) || 0)));
     const next: RoleInstance = {
       ...r,
-      skills: r.skills.map((s) => ({ ...s })),
+      skills: r.skills.map((s) => ({
+        ...s,
+        level: Math.max(1, Math.min(rules.maxSkillLevel, Math.trunc(Number(s.level) || 1))),
+      })),
     };
-    next.maxHp = Math.max(1, Math.min(999, Math.trunc(next.maxHp)));
-    next.maxMp = Math.max(0, Math.min(999, Math.trunc(next.maxMp)));
+    next.maxHp = Math.max(1, clamp('maxHp', next.maxHp));
+    next.maxMp = Math.max(0, clamp('maxMp', next.maxMp));
     next.hp = Math.max(0, Math.min(next.maxHp, Math.trunc(next.hp)));
     next.mp = Math.max(0, Math.min(next.maxMp, Math.trunc(next.mp)));
-    next.tili = Math.max(0, Math.min(100, Math.trunc(next.tili)));
-    next.hurt = Math.max(0, Math.min(100, Math.trunc(next.hurt)));
-    next.poison = Math.max(0, Math.min(100, Math.trunc(next.poison)));
+    next.tili = clamp('tili', next.tili);
+    next.hurt = clamp('hurt', next.hurt);
+    next.poison = clamp('poison', next.poison);
     if (inParty) {
-      next.attack = Math.max(1, Math.min(100, Math.trunc(next.attack)));
-      next.defence = Math.max(0, Math.min(100, Math.trunc(next.defence)));
-      next.qinggong = Math.max(1, Math.min(100, Math.trunc(next.qinggong)));
-      next.iq = Math.max(1, Math.min(100, Math.trunc(next.iq)));
-      next.heal = Math.max(0, Math.min(100, Math.trunc(next.heal)));
-      next.usePoison = Math.max(0, Math.min(100, Math.trunc(next.usePoison)));
-      next.dePoison = Math.max(0, Math.min(100, Math.trunc(next.dePoison)));
-      next.antiPoison = Math.max(0, Math.min(100, Math.trunc(next.antiPoison)));
-      next.quanzhang = Math.max(0, Math.min(100, Math.trunc(next.quanzhang)));
-      next.yujian = Math.max(0, Math.min(100, Math.trunc(next.yujian)));
-      next.shuadao = Math.max(0, Math.min(100, Math.trunc(next.shuadao)));
-      next.qimen = Math.max(0, Math.min(100, Math.trunc(next.qimen)));
-      next.anqi = Math.max(0, Math.min(100, Math.trunc(next.anqi)));
-      next.wuxuechangshi = Math.max(0, Math.min(100, Math.trunc(next.wuxuechangshi)));
-      next.pinde = Math.max(0, Math.min(100, Math.trunc(next.pinde)));
-      next.shengwang = Math.max(0, Math.min(999, Math.trunc(next.shengwang)));
-      next.attackPoison = Math.max(0, Math.min(100, Math.trunc(next.attackPoison)));
+      const keys = [
+        'attack', 'defence', 'qinggong', 'iq', 'heal', 'usePoison', 'dePoison', 'antiPoison',
+        'quanzhang', 'yujian', 'shuadao', 'qimen', 'anqi', 'wuxuechangshi', 'pinde', 'shengwang',
+        'attackPoison',
+      ] as const;
+      for (const key of keys) next[key] = clamp(key, next[key]);
     }
     return next;
   };
@@ -325,8 +323,8 @@ function applyExpAndLevelUpImpl(
   let guard = 0;
   while (guard++ < maxIterations) {
     const maxLevel = hooks?.hasHook('rpg.getMaxLevel')
-      ? Math.max(1, Math.floor(Number(hooks.invokeHookSync('rpg.getMaxLevel', { role: next }, () => 30)) || 30))
-      : 30;
+      ? Math.max(1, Math.floor(Number(hooks.invokeHookSync('rpg.getMaxLevel', { role: next }, () => getModRules().defaultMaxLevel)) || getModRules().defaultMaxLevel))
+      : getModRules().defaultMaxLevel;
     const needed = expNeededForLevel(next.level, next, hooks);
     const canUp = hooks?.hasHook('rpg.canLevelUp')
       ? Boolean(
@@ -348,13 +346,13 @@ function applyExpAndLevelUpImpl(
       leveled.level += 1;
       const hpGain = leveled.hpInc + Math.floor(leveled.level * 0.5);
       const mpGain = Math.max(6, Math.floor(leveled.iq * 0.14) + 5);
-      leveled.maxHp = Math.min(999, leveled.maxHp + hpGain);
-      leveled.maxMp = Math.min(999, leveled.maxMp + mpGain);
+      leveled.maxHp = Math.min(getModRules().attrCaps.maxHp, leveled.maxHp + hpGain);
+      leveled.maxMp = Math.min(getModRules().attrCaps.maxMp, leveled.maxMp + mpGain);
       leveled.hp = leveled.maxHp;
       leveled.mp = leveled.maxMp;
-      leveled.attack = Math.min(100, leveled.attack + 2);
-      leveled.defence = Math.min(100, leveled.defence + 2);
-      leveled.qinggong = Math.min(100, leveled.qinggong + 2);
+      leveled.attack = Math.min(getModRules().attrCaps.attack, leveled.attack + 2);
+      leveled.defence = Math.min(getModRules().attrCaps.defence, leveled.defence + 2);
+      leveled.qinggong = Math.min(getModRules().attrCaps.qinggong, leveled.qinggong + 2);
       return {
         role: leveled,
         logs: [t('{name} 升至 {level} 级！（生命+{hpGain} 内力+{mpGain}）', { name: tMod(leveled.name), level: leveled.level, hpGain, mpGain })],
@@ -401,7 +399,7 @@ function applyExpAndLevelUpImpl(
         const existingSkill = manual.teachesSkillId
           ? next.skills.find((s) => s.skillId === manual.teachesSkillId)
           : undefined;
-        if (existingSkill && existingSkill.level >= 10) {
+        if (existingSkill && existingSkill.level >= getModRules().maxSkillLevel) {
           next.xiulianItemId = undefined;
           break;
         }
@@ -437,12 +435,12 @@ function applyExpAndLevelUpImpl(
           const skillDef = skillsById.get(manual.teachesSkillId);
           if (existingSkill) {
             const targetSk = next.skills.find((s) => s.skillId === manual.teachesSkillId);
-            if (targetSk && targetSk.level < 10) {
+            if (targetSk && targetSk.level < getModRules().maxSkillLevel) {
               targetSk.level += 1;
               logs.push(
                 t('{name} 研习《{name2}》有成，【{teachesSkillId}】升至 {level} 重！', { name: tMod(next.name), name2: tMod(manual.name), teachesSkillId: skillDef?.name ? tMod(skillDef.name) : manual.teachesSkillId, level: targetSk.level })
               );
-              if (targetSk.level >= 10) {
+              if (targetSk.level >= getModRules().maxSkillLevel) {
                 next.xiulianItemId = undefined;
                 break;
               }
@@ -755,7 +753,7 @@ function useItemOnRoleImpl(
     next.poison = Math.max(0, next.poison - item.poisonRestore);
     next.hp = Math.min(capHp, next.hp + item.hpRestore);
     next.mp = Math.min(capMp, next.mp + item.mpRestore);
-    next.tili = Math.min(100, next.tili + item.tiliRestore);
+    next.tili = Math.min(getModRules().attrCaps.tili, next.tili + item.tiliRestore);
     next = limitRoleAttrs(next, true, hooks);
 
     return {
@@ -793,10 +791,64 @@ function useItemOnRoleImpl(
 export const useItemOnRole = overridable('rpg.useItemOnRole', useItemOnRoleImpl);
 
 
+export interface SupportEffectDelta {
+  hp: number;
+  hurt: number;
+  poison: number;
+  mp: number;
+  tili: number;
+}
+
+export interface SupportEffectContext {
+  mode: 'heal' | 'depoison' | 'use_poison';
+  inBattle: boolean;
+  isEstimate?: boolean;
+  caster: RoleInstance;
+  target: RoleInstance;
+  state?: unknown;
+  casterUnit?: unknown;
+  targetUnit?: unknown;
+}
+
+/**
+ * The change a heal / detox / poison action makes, as the MOD's `battle.calcSupportEffect` hook
+ * decides it (the engine's `base` otherwise). Values are integer deltas; `tili` is a cost ≥ 0.
+ */
+export function resolveSupportEffect(
+  ctx: SupportEffectContext,
+  base: SupportEffectDelta,
+  hooks?: CoreHookInvoker | null
+): SupportEffectDelta & { popupText?: string; logs: string[] } {
+  if (!hooks?.hasHook('battle.calcSupportEffect')) return { ...base, logs: [] };
+  const out = hooks.invokeHookSync('battle.calcSupportEffect', { ...ctx, base: { ...base } }, () => ({}));
+  if (!out || typeof out !== 'object') return { ...base, logs: [] };
+  const o = out as Partial<SupportEffectDelta> & { popupText?: unknown; logs?: unknown };
+  const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : d);
+  return {
+    hp: num(o.hp, base.hp),
+    hurt: num(o.hurt, base.hurt),
+    poison: num(o.poison, base.poison),
+    mp: num(o.mp, base.mp),
+    tili: Math.max(0, num(o.tili, base.tili)),
+    popupText: typeof o.popupText === 'string' && o.popupText ? o.popupText : undefined,
+    logs: o.logs ? toLuaArray<string>(o.logs).map(String) : [],
+  };
+}
+
+/** Applies a support delta to a role, clamped to its limits. */
+export function applySupportDelta(role: RoleInstance, d: SupportEffectDelta, maxHp: number): void {
+  const caps = getModRules().attrCaps;
+  role.hp = Math.max(0, Math.min(maxHp, role.hp + d.hp));
+  role.hurt = Math.max(0, Math.min(caps.hurt, role.hurt + d.hurt));
+  role.poison = Math.max(0, Math.min(caps.poison, role.poison + d.poison));
+  role.mp = Math.max(0, Math.min(role.maxMp, role.mp + d.mp));
+}
+
 export function healAllyOutOfBattle(
   healer: RoleInstance,
   target: RoleInstance,
-  mod: ModPackage
+  mod: ModPackage,
+  hooks?: CoreHookInvoker | null
 ): { ok: boolean; healer: RoleInstance; target: RoleInstance; message: string } {
   if (healer.heal < 20) {
     return { ok: false, healer, target, message: t('{name} 医疗不足 20', { name: tMod(healer.name) }) };
@@ -807,15 +859,16 @@ export function healAllyOutOfBattle(
   const itemsById = buildItemMap(mod);
   const eff = getEffectiveStats(target, itemsById);
   const amount = Math.max(15, Math.round(healer.heal * 1.4));
-  const nextHp = Math.min(eff.maxHp, target.hp + amount);
-  const nextHurt = Math.max(0, target.hurt - Math.floor(healer.heal / 3));
-  const healed = nextHp > target.hp || nextHurt < target.hurt;
-  const nextHealer = { ...healer, tili: healed ? Math.max(0, healer.tili - 2) : healer.tili };
-  const nextTarget = {
-    ...target,
-    hp: nextHp,
-    hurt: nextHurt,
-  };
+  const defaultHp = Math.min(eff.maxHp, target.hp + amount) - target.hp;
+  const defaultHurt = -Math.min(target.hurt, Math.floor(healer.heal / 3));
+  const effect = resolveSupportEffect(
+    { mode: 'heal', inBattle: false, caster: healer, target },
+    { hp: defaultHp, hurt: defaultHurt, poison: 0, mp: 0, tili: defaultHp > 0 || defaultHurt < 0 ? 2 : 0 },
+    hooks
+  );
+  const nextTarget = { ...target };
+  applySupportDelta(nextTarget, effect, eff.maxHp);
+  const nextHealer = { ...healer, tili: Math.max(0, healer.tili - effect.tili) };
   return {
     ok: true,
     healer: nextHealer,
@@ -826,7 +879,9 @@ export function healAllyOutOfBattle(
 
 export function depoisonAllyOutOfBattle(
   healer: RoleInstance,
-  target: RoleInstance
+  target: RoleInstance,
+  hooks?: CoreHookInvoker | null,
+  mod?: ModPackage
 ): { ok: boolean; healer: RoleInstance; target: RoleInstance; message: string } {
   if (healer.dePoison < 20) {
     return { ok: false, healer, target, message: t('{name} 解毒不足 20', { name: tMod(healer.name) }) };
@@ -834,14 +889,16 @@ export function depoisonAllyOutOfBattle(
   if (healer.tili < 10) {
     return { ok: false, healer, target, message: t('{name} 体力不足', { name: tMod(healer.name) }) };
   }
-  const detox = Math.max(15, Math.floor(healer.dePoison * 0.8));
-  const nextPoison = Math.max(0, target.poison - detox);
-  const cured = nextPoison < target.poison;
-  const nextHealer = { ...healer, tili: cured ? Math.max(0, healer.tili - 2) : healer.tili };
-  const nextTarget = {
-    ...target,
-    poison: nextPoison,
-  };
+  const detox = Math.min(target.poison, Math.max(15, Math.floor(healer.dePoison * 0.8)));
+  const effect = resolveSupportEffect(
+    { mode: 'depoison', inBattle: false, caster: healer, target },
+    { hp: 0, hurt: 0, poison: -detox, mp: 0, tili: detox > 0 ? 2 : 0 },
+    hooks
+  );
+  const nextTarget = { ...target };
+  const maxHp = mod ? getEffectiveStats(target, buildItemMap(mod)).maxHp : target.maxHp;
+  applySupportDelta(nextTarget, effect, maxHp);
+  const nextHealer = { ...healer, tili: Math.max(0, healer.tili - effect.tili) };
   return {
     ok: true,
     healer: nextHealer,
@@ -900,7 +957,7 @@ function restPartyImpl(
       if (blocked) {
         return {
           ...role,
-          tili: Math.min(100, role.tili + 20),
+          tili: Math.min(getModRules().attrCaps.tili, role.tili + 20),
         };
       }
       return {

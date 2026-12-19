@@ -101,6 +101,19 @@ export const SkillDefSchema = z.object({
   weaponCode: z.number().int().optional(),
   isGhostShadowOn: z.boolean().optional(),
   ghostShadowColor: z.string().optional(),
+  /**
+   * Motion bank clip ids for this skill's battle stance (idle/attack/move/hurt/stun). Overrides the
+   * bank's own lookup by skill id/name; -1 or a missing key keeps the default clip.
+   */
+  motion: z
+    .object({
+      idle: z.number().int().optional(),
+      attack: z.number().int().optional(),
+      move: z.number().int().optional(),
+      hurt: z.number().int().optional(),
+      stun: z.number().int().optional(),
+    })
+    .optional(),
 });
 export type SkillDef = z.infer<typeof SkillDefSchema>;
 
@@ -182,9 +195,19 @@ export const ItemDefSchema = z.object({
 });
 export type ItemDef = z.infer<typeof ItemDefSchema>;
 
+/** Absolute bound the schemas accept for role attributes; real limits come from `ModRules`. */
+export const ROLE_ATTR_ABS_LIMIT = 999_999;
+
+/** Role attributes `ModRules.attrCaps` / `attrMins` may bound. */
+export const RoleAttrKeySchema = z.enum([
+  'maxHp', 'maxMp', 'tili', 'hurt', 'poison', 'attack', 'defence', 'qinggong', 'iq', 'heal',
+  'usePoison', 'dePoison', 'antiPoison', 'quanzhang', 'yujian', 'shuadao', 'qimen', 'anqi',
+  'wuxuechangshi', 'pinde', 'shengwang', 'attackPoison',
+]);
+
 export const CharacterSkillEntrySchema = z.object({
   skillId: z.string().min(1),
-  level: z.number().int().min(1).max(10).default(1),
+  level: z.number().int().min(1).max(99).default(1),
 });
 
 export const ModelStyleSchema = z.enum([
@@ -506,7 +529,19 @@ export type SceneDef = z.infer<typeof SceneDefSchema>;
 export const BattleEnemySlotSchema = z.object({
   characterId: z.string().min(1),
   levelOverride: z.number().int().min(1).optional(),
+  /**
+   * Role fields that replace the character's own for this fight only (attributes, `skills`,
+   * `maxHp`...): mirrored teams, uploaded snapshots, boss scaling. `hp`/`mp` default to the max.
+   */
+  role: z.record(z.string(), z.unknown()).optional(),
+  /** Display name for this unit (defaults to the character's). */
+  name: z.string().min(1).optional(),
+  /** Initial `BattleUnit.tags` (read back with `sdk.battle.getTag`). */
+  tags: z.record(z.string(), z.unknown()).optional(),
+  /** Items this enemy carries (`BattleUnit.items`); its AI may use them (`actionKind: 'item'`). */
+  items: z.array(z.object({ itemId: z.string().min(1), count: z.number().int().min(1) })).optional(),
 });
+export type BattleEnemySlot = z.infer<typeof BattleEnemySlotSchema>;
 
 export const BattleDefSchema = z.object({
   id: z.string().min(1),
@@ -518,7 +553,7 @@ export const BattleDefSchema = z.object({
   battleGrid: BattleGridConfigSchema.optional(),
   bgmId: z.string().default('5'),
   canRetreat: z.boolean().default(true),
-  maxPartySize: z.number().int().min(1).max(6).default(6),
+  maxPartySize: z.number().int().min(1).max(30).default(6),
   teamMates: z.array(z.string()).optional(),
   autoTeamMates: z.array(z.string()).optional(),
   enemies: z.array(BattleEnemySlotSchema).min(1),
@@ -722,6 +757,47 @@ export const CustomTableDefSchema = z.object({
 });
 export type CustomTableDef = z.infer<typeof CustomTableDefSchema>;
 
+/**
+ * How the engine should present one character model, keyed in `ModPackage.modelProfiles` by the
+ * exact model URL a character uses (`gltfUrl`). A `#variant` suffix on that URL lets several
+ * profiles share one GLB, e.g. `/assets/jyx2-3d/models/ShaolinDizi.glb#elite` with other textures.
+ */
+/**
+ * Engine limits a MOD may change (see `src/core/rules/modRules.ts`). Omitted keys keep the classic
+ * values: skill level 10, team 6, battle party 6, max level 30, attributes 100 (HP/MP 999).
+ */
+export const ModRulesSchema = z.object({
+  maxSkillLevel: z.number().int().min(1).max(99).optional(),
+  maxTeamSize: z.number().int().min(1).max(30).optional(),
+  maxBattlePartySize: z.number().int().min(1).max(30).optional(),
+  /** Level cap when no `rpg.getMaxLevel` hook answers. */
+  defaultMaxLevel: z.number().int().min(1).max(999).optional(),
+  /** How many different skills a role may know (classic 10). */
+  maxSkillCount: z.number().int().min(1).max(99).optional(),
+  /** Upper bound per role attribute used by the default `limitRoleAttrs`. */
+  attrCaps: z.partialRecord(RoleAttrKeySchema, z.number().int().min(1).max(ROLE_ATTR_ABS_LIMIT)).optional(),
+  /**
+   * Lower bound per role attribute used by the default `limitRoleAttrs` (classic 0; 1 for
+   * maxHp / attack / qinggong / iq). Only `pinde` may go below that floor, e.g. `{ pinde: -100 }`
+   * for negative morality; other keys can only raise their floor.
+   */
+  attrMins: z
+    .partialRecord(RoleAttrKeySchema, z.number().int().min(-ROLE_ATTR_ABS_LIMIT).max(ROLE_ATTR_ABS_LIMIT))
+    .optional(),
+});
+export type ModRules = z.infer<typeof ModRulesSchema>;
+
+export const ModelProfileSchema = z.object({
+  /**
+   * Built-in motion bank rig whose animations drive this model (e.g. `"Heyunduo"`). The model's
+   * bones must use the same names as that rig. Without it a MOD's own GLB plays its own clips.
+   */
+  motionRig: z.string().min(1).optional(),
+  /** Replace the base-colour texture of materials by name (`"*"` matches every material). */
+  materialTextures: z.record(z.string(), z.string()).optional(),
+});
+export type ModelProfile = z.infer<typeof ModelProfileSchema>;
+
 export const ModPackageSchema = z.object({
   schemaVersion: z.literal('1.0.0').default('1.0.0'),
   meta: ModMetaSchema,
@@ -740,6 +816,10 @@ export const ModPackageSchema = z.object({
   events: z.array(EventGraphSchema).default([]),
   /** User-defined abstract data tables editable as spreadsheets and accessible in TS scripts via `sdk.data.table(id)` / `sdk.data.tables[id]`. */
   customTables: z.array(CustomTableDefSchema).optional(),
+  /** Engine limits (skill level, team size, attribute caps...) this MOD raises or lowers. */
+  rules: ModRulesSchema.optional(),
+  /** Per-model presentation overrides (borrowed motion rig, re-skinned textures), keyed by model URL. */
+  modelProfiles: z.record(z.string(), ModelProfileSchema).optional(),
   /** Gameplay rule preset inherited by this MOD (defaults to classic-wuxia). */
   preset: z.enum(['classic-wuxia', 'blank']).optional(),
   /** Unified TypeScript MOD scripts (`scripts/<key>.ts`), e.g. `index`, `rules/battle`, `ui/panel`, `events/0`. */

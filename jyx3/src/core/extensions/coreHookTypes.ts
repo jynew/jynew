@@ -1,4 +1,4 @@
-import type { BattleState, BattleUnit, CombatPopup, GridCoord } from '../battle/battleEngine';
+import type { BattleState, BattleUnit, BattleUnitPatch, CombatPopup, GridCoord } from '../battle/battleEngine';
 import type { ModPackage } from '../schema/modSchema';
 import type { RoleInstance } from '../schema/saveSchema';
 
@@ -399,8 +399,27 @@ export interface DamageHookResult {
   lifestealHp?: number;
   extraPopups?: Array<{ col?: number; row?: number; unitId?: string; text: string; tone?: CombatPopup['tone'] }>;
   logs?: string[];
+  /** Internal injury added to the target this hit (default `floor(damage / 10)`). */
+  hurt?: number;
+  /** Poison added to the target this hit (default: the skill's poison formula). */
+  poison?: number;
+  /** MP change of the target (negative drains, e.g. 吸星). */
+  targetMpDelta?: number;
+  /** MP change of the caster. */
+  casterMpDelta?: number;
+  /** Max MP change of the caster (e.g. 北冥 growth). */
+  casterMaxMpDelta?: number;
+  /**
+   * Damage dealt to other units instead of / besides the target (guarding, taking the blow,
+   * moving the hit). The engine applies it, shows the popup and runs the death flow.
+   */
+  redirect?: Array<{ unitId: string; damage: number; popupText?: string }>;
+  /** Units that lose their next turn (e.g. the guard who stepped in). */
+  endUnitTurn?: string[];
 }
 
+/** `BattleUnit.tags` key: the unit skips its next turn once (set by `endUnitTurn`, or by MODs). */
+export const SKIP_NEXT_TURN_TAG = 'engine.skipNextTurn';
 /**
  * Lightweight synchronous hook invoker interface accepted by `roleLogic.ts`,
  * `battleEngine.ts`, and React UI components without depending on `wasmoon`.
@@ -449,6 +468,8 @@ export interface ModExtensionHostAdapter {
   // Battle runtime helpers (live battle state when in combat)
   isInBattle?: () => boolean;
   getBattleUnits?: () => BattleUnit[];
+  /** The whole live battle (grid, units, round) for read-only queries outside battle hooks. */
+  getBattleState?: () => BattleState | null;
   getBattleUnit?: (unitId: string) => BattleUnit | undefined;
   getBattleUnitByRole?: (roleId: string) => BattleUnit | undefined;
   setUnitBuff?: (unitId: string, buffId: string, stacks: number) => number;
@@ -477,6 +498,8 @@ export interface ModExtensionHostAdapter {
     tone?: CombatPopup['tone']
   ) => void;
   addBattleLog?: (text: string) => void;
+  setBattleAmbientVfx?: (ids: string[]) => void;
+  updateBattleUnit?: (unitId: string, patch: BattleUnitPatch) => boolean;
 
   // Cross-save MOD persistent storage (NG+ / 周目 / global unlocks)
   storageGet?: (key: string) => unknown;

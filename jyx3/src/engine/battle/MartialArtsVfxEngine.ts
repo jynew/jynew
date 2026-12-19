@@ -814,6 +814,11 @@ export class MartialArtsVfxEngine {
     });
   }
 
+  /** Battle-wide looping effects (weather…) centred on `pos`; an empty list stops them. */
+  public setAmbient(ids: readonly string[], pos: THREE.Vector3): void {
+    this.jyx2Vfx.setAmbient(ids, pos);
+  }
+
   public update(dt: number, camera?: THREE.Camera): void {
     for (let i = this.scheduled.length - 1; i >= 0; i--) {
       const s = this.scheduled[i];

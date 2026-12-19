@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { LuaFactory } from 'wasmoon';
 import { validateMod } from '../src/core/mod/validateMod';
 import { applyRoguelikeTsScripts } from '../src/data/roguelikeTsScripts';
 import { transpileLuaEventToTs } from './luaToTsTranspiler';
+import { resolveModRules } from '../src/core/rules/modRules';
 import type {
   BattleDef,
   BattleGridConfig,
@@ -12,6 +14,7 @@ import type {
   ItemType,
   ModelStyle,
   ModPackage,
+  ModRules,
   SceneChest,
   SceneDef,
   SceneNpc,
@@ -1090,11 +1093,19 @@ interface BuildModOptions {
   useJyx2Roller: boolean;
   autoBattleOnly?: boolean;
   battleTimeScale?: number;
+  /**
+   * Read the generated `Configs/Lua` tables from this folder instead of the archived MOD's own
+   * `Configs/Lua`. Lets a V1.x Steam Workshop build of the same MOD (whose bundle ships these
+   * generated tables) reuse this pipeline while scenes and maps still come from `modFolder`.
+   */
+  configDirOverride?: string;
+  /** Engine limits of the MOD (V1.x Workshop builds raise attribute / skill level caps). */
+  rules?: ModRules;
 }
 
-async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
+export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
   const modDir = path.join(JYX2_ROOT, 'Assets', 'Mods', opts.modFolder);
-  const configDir = path.join(modDir, 'Configs', 'Lua');
+  const configDir = opts.configDirOverride ?? path.join(modDir, 'Configs', 'Lua');
   const luaDir = path.join(modDir, 'Lua');
   const mapsDir = path.join(modDir, 'Maps', 'GameMaps');
 
@@ -1280,6 +1291,7 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
 
   // Characters
   const modelManifest = loadModelManifest();
+  const importCaps = resolveModRules(opts.rules);
   const characters: CharacterDef[] = rawChars.map((ch) => {
     const idNum = Number(ch.Id ?? 0);
     const sexNum = Number(ch.Sexual ?? 0);
@@ -1296,7 +1308,7 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
       .filter((pair) => Array.isArray(pair) && Number(pair[0]) >= 0 && skillSet.has(String(pair[0])))
       .map((pair) => ({
         skillId: String(pair[0]),
-        level: Math.max(1, Math.min(10, Math.floor(Number(pair[1] ?? 0) / 100) + 1)),
+        level: Math.max(1, Math.min(importCaps.maxSkillLevel, Math.floor(Number(pair[1] ?? 0) / 100) + 1)),
       }));
     const rawItems = Array.isArray(ch.Items) ? (ch.Items as unknown[][]) : [];
     const charItems = rawItems
@@ -1323,7 +1335,7 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
       modelStyle: mapModelStyle(sexNum, idNum),
       gltfUrl,
       sex: sexNum === 1 ? 'female' : 'male',
-      level: Math.max(1, Math.min(60, Number(ch.Level ?? 1))),
+      level: Math.max(1, Math.min(opts.rules?.defaultMaxLevel ?? 60, Number(ch.Level ?? 1))),
       exp: Math.max(0, Number(ch.Exp ?? 0)),
       maxHp: Math.max(10, Number(ch.MaxHp ?? 100)),
       maxMp: Math.max(0, Number(ch.MaxMp ?? 50)),
@@ -2064,6 +2076,7 @@ async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPackage> {
 
   const baseMod: ModPackage = {
     schemaVersion: '1.0.0',
+    ...(opts.rules ? { rules: opts.rules } : {}),
     meta: {
       id: opts.modId,
       name: opts.modName,
@@ -2186,7 +2199,11 @@ async function main(): Promise<void> {
   );
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+const isDirectRun =
+  Boolean(process.argv[1]) && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+if (isDirectRun) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

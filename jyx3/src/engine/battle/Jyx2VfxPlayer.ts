@@ -12,6 +12,12 @@ import type {
 } from '../../core/vfx/jyx2VfxTypes';
 import type { SkillVfxConfig } from '../../core/schema/modSchema';
 import { withBasePath } from '../../platform/basePath';
+import {
+  getRuntimeAssetContextVersion,
+  isLocalModAssetPath,
+  resolveModAssetUrlAsync,
+  resolveModAssetUrlSync,
+} from '../../assets/assetResolver';
 import { disposeObjectSubtree } from '../core/AssetCache';
 import {
   createGhostDepthMaterial,
@@ -51,8 +57,42 @@ export function getCachedJyx2VfxCatalog(): Jyx2VfxCatalog | null {
   return cachedCatalog;
 }
 
+/** A MOD may ship its own prefabs here; ids win over the built-in catalog while the MOD is active. */
+export const MOD_VFX_CATALOG_PATH = 'assets/vfx/vfx-catalog.json';
+const modPrefabsById = new Map<string, Jyx2VfxPrefabDef>();
+let modCatalogPromise: Promise<void> | null = null;
+let modCatalogVersion = -1;
+
+/** Loads the active MOD's `assets/vfx/vfx-catalog.json` (once per asset context; missing is fine). */
+export function loadModVfxCatalog(): Promise<void> {
+  const version = getRuntimeAssetContextVersion();
+  if (modCatalogPromise && modCatalogVersion === version) return modCatalogPromise;
+  modCatalogVersion = version;
+  modPrefabsById.clear();
+  modCatalogPromise = resolveModAssetUrlAsync(MOD_VFX_CATALOG_PATH)
+    .then(async (url) => {
+      if (!url || url === MOD_VFX_CATALOG_PATH) return; // no MOD asset context
+      const res = await fetch(withBasePath(url));
+      if (!res.ok) return;
+      const data = (await res.json()) as Partial<Jyx2VfxCatalog>;
+      if (modCatalogVersion !== version || !Array.isArray(data.prefabs)) return;
+      for (const p of data.prefabs) if (p && typeof p.id === 'string') modPrefabsById.set(p.id, p);
+    })
+    .catch(() => undefined);
+  return modCatalogPromise;
+}
+
 export function getCachedJyx2VfxPrefab(id: string): Jyx2VfxPrefabDef | undefined {
+  if (modCatalogVersion === getRuntimeAssetContextVersion()) {
+    const own = modPrefabsById.get(id);
+    if (own) return own;
+  }
   return cachedPrefabsById.get(id);
+}
+
+/** Built-in VFX paths are site-absolute; a MOD's own `assets/...` paths go through its resolver. */
+function resolveVfxAssetUrl(url: string): string {
+  return withBasePath(isLocalModAssetPath(url) ? resolveModAssetUrlSync(url) : url);
 }
 
 // ============================================================================
@@ -74,7 +114,7 @@ function getWhiteTex(): THREE.DataTexture {
 
 function loadVfxTexture(url?: string): THREE.Texture {
   if (!url) return getWhiteTex();
-  const resolved = withBasePath(url);
+  const resolved = resolveVfxAssetUrl(url);
   const cached = vfxTexCache.get(resolved);
   if (cached) return cached;
   let resolveReady!: () => void;
@@ -233,7 +273,7 @@ function loadVfxMeshGeometry(meshUrl: string): Promise<THREE.BufferGeometry> {
     vfxGeoCache.set(meshUrl, p);
     return p;
   }
-  const resolved = withBasePath(meshUrl);
+  const resolved = resolveVfxAssetUrl(meshUrl);
   const existing = vfxGeoCache.get(resolved);
   if (existing) return existing;
   const p = vfxFbxLoader
@@ -279,7 +319,7 @@ function loadVfxMeshGeometry(meshUrl: string): Promise<THREE.BufferGeometry> {
 function loadDragonScene(
   meshUrl: string
 ): Promise<{ root: THREE.Object3D; animations: THREE.AnimationClip[] }> {
-  const resolved = withBasePath(meshUrl);
+  const resolved = resolveVfxAssetUrl(meshUrl);
   const existing = vfxDragonSceneCache.get(resolved);
   if (existing) return existing;
   const p = vfxFbxLoader.loadAsync(resolved).then((root) => {
@@ -1253,6 +1293,11 @@ export class Jyx2VfxInstance {
   private meshObjs: RuntimeMeshObj[] = [];
   private age = 0;
   private maxDuration: number;
+
+  /** True once the emitters stopped spawning (particles may still be fading). */
+  public get isWindingDown(): boolean {
+    return this.age >= this.maxDuration;
+  }
   private speedMult: number;
   private disposed = false;
 
@@ -1640,6 +1685,9 @@ export class Jyx2VfxRuntime {
   private readonly instances: Jyx2VfxInstance[] = [];
   private spawnGen = 0;
   public particleDensity = 1;
+  /** Looping battle-wide effects (weather…): prefab id → the newest instance or 'pending'. */
+  private ambient: { key: string; ids: string[]; pos: THREE.Vector3 } | null = null;
+  private readonly ambientLive = new Map<string, Jyx2VfxInstance | 'pending'>();
 
   constructor(hostGroup: THREE.Group) {
     this.hostGroup = hostGroup;
@@ -1650,27 +1698,96 @@ export class Jyx2VfxRuntime {
     worldPos: THREE.Vector3,
     opts?: SpawnJyx2PrefabOptions
   ): boolean {
-    const cached = getCachedJyx2VfxPrefab(prefabId);
-    if (cached) {
-      const inst = new Jyx2VfxInstance(cached, worldPos, opts, this.particleDensity);
-      this.hostGroup.add(inst.root);
-      this.instances.push(inst);
-      return true;
-    }
-    const gen = this.spawnGen;
-    const posCopy = worldPos.clone();
-    void loadJyx2VfxCatalog().then(() => {
-      if (gen !== this.spawnGen) return;
-      const def = getCachedJyx2VfxPrefab(prefabId);
-      if (!def) return;
-      const inst = new Jyx2VfxInstance(def, posCopy, opts, this.particleDensity);
-      this.hostGroup.add(inst.root);
-      this.instances.push(inst);
-    });
+    this.spawnWith(prefabId, worldPos, opts);
     return true;
   }
 
+  private spawnWith(
+    prefabId: string,
+    worldPos: THREE.Vector3,
+    opts: SpawnJyx2PrefabOptions | undefined,
+    onSpawn?: (inst: Jyx2VfxInstance | null) => void
+  ): void {
+    const add = (def: Jyx2VfxPrefabDef) => {
+      const inst = new Jyx2VfxInstance(def, worldPos, opts, this.particleDensity);
+      this.hostGroup.add(inst.root);
+      this.instances.push(inst);
+      onSpawn?.(inst);
+    };
+    const cached = getCachedJyx2VfxPrefab(prefabId);
+    if (cached) {
+      add(cached);
+      return;
+    }
+    const gen = this.spawnGen;
+    const posCopy = worldPos.clone();
+    void Promise.all([loadJyx2VfxCatalog(), loadModVfxCatalog()]).then(() => {
+      if (gen !== this.spawnGen) return;
+      const def = getCachedJyx2VfxPrefab(prefabId);
+      if (!def) {
+        onSpawn?.(null);
+        return;
+      }
+      worldPos = posCopy;
+      add(def);
+    });
+  }
+
+  /**
+   * Keeps the given prefabs playing around `pos` until changed (a new copy starts as the old one
+   * winds down). Passing the same ids again is a no-op.
+   */
+  public setAmbient(ids: readonly string[], pos: THREE.Vector3): void {
+    const clean = ids.filter((id) => typeof id === 'string' && id);
+    const key = `${clean.join('|')}@${pos.x.toFixed(2)},${pos.y.toFixed(2)},${pos.z.toFixed(2)}`;
+    if (this.ambient?.key === key) return;
+    this.stopAmbient();
+    this.ambient = clean.length > 0 ? { key, ids: clean, pos: pos.clone() } : null;
+  }
+
+  private stopAmbient(): void {
+    for (const inst of this.ambientLive.values()) {
+      if (inst === 'pending') continue;
+      const i = this.instances.indexOf(inst);
+      if (i >= 0) {
+        this.hostGroup.remove(inst.root);
+        inst.dispose();
+        this.instances.splice(i, 1);
+      }
+    }
+    this.ambientLive.clear();
+    this.ambient = null;
+  }
+
+  private tickAmbient(): void {
+    const amb = this.ambient;
+    if (!amb) return;
+    for (const id of amb.ids) {
+      const cur = this.ambientLive.get(id);
+      if (cur === 'pending') continue;
+      if (cur && !cur.isWindingDown && this.instances.includes(cur)) continue;
+      this.ambientLive.set(id, 'pending');
+      const key = amb.key;
+      this.spawnWith(id, amb.pos, undefined, (inst) => {
+        if (this.ambient?.key !== key) {
+          if (inst) {
+            const i = this.instances.indexOf(inst);
+            if (i >= 0) this.instances.splice(i, 1);
+            this.hostGroup.remove(inst.root);
+            inst.dispose();
+          }
+          return;
+        }
+        // Unknown prefab: stop retrying it.
+        if (!inst) amb.ids = amb.ids.filter((x) => x !== id);
+        if (inst) this.ambientLive.set(id, inst);
+        else this.ambientLive.delete(id);
+      });
+    }
+  }
+
   public update(dt: number, camera?: THREE.Camera): void {
+    this.tickAmbient();
     for (let i = this.instances.length - 1; i >= 0; i--) {
       const inst = this.instances[i];
       if (!inst.update(dt, camera)) {
@@ -1683,6 +1800,8 @@ export class Jyx2VfxRuntime {
 
   public clear(): void {
     this.spawnGen++;
+    this.ambientLive.clear();
+    this.ambient = null;
     for (const inst of this.instances) {
       this.hostGroup.remove(inst.root);
       inst.dispose();

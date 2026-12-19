@@ -682,6 +682,9 @@ export class BattleStageRenderer {
       return;
     }
 
+    const mid = gridToWorld(state.grid, { col: Math.floor(state.grid.cols / 2), row: Math.floor(state.grid.rows / 2) });
+    this.vfx.setAmbient(state.ambientVfx ?? [], new THREE.Vector3(mid.x, mid.y, mid.z));
+
     const gridSig = `${state.battleId}:${state.sessionId ?? 0}:${state.grid.cols}x${state.grid.rows}:${state.grid.cellSize}:${state.grid.isRealBattlebox ? 1 : 0}`;
     if (this.builtGridSig !== gridSig) {
       this.builtGridSig = gridSig;

@@ -36,6 +36,7 @@ import {
 } from '../../core/extensions/coreHookTypes';
 import { buildItemMap, expNeededForLevel, getEffectiveStats } from '../../core/rpg/roleLogic';
 import { t as tr, tMod } from '../../core/i18n';
+import { getModRules } from '../../core/rules/modRules';
 import { useLocale } from '../common/useI18n';
 
 type Item = ModPackage['items'][number];
@@ -247,7 +248,7 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     <div className="team-bars">
                       <Meter value={member.hp} total={max.maxHp} />
                       <Meter kind="mp" value={member.mp} total={max.maxMp} />
-                      <Meter kind="tl" value={member.tili} total={100} />
+                      <Meter kind="tl" value={member.tili} total={getModRules().attrCaps.tili} />
                     </div>
                   </div>
                 </button>

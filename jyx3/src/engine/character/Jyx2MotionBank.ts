@@ -24,6 +24,9 @@ interface Take {
   tracks?: Binding[];
 }
 
+/** A MOD skill's own pick of motion bank clips (see SkillDef.motion). */
+export type SkillMotionOverride = Partial<Record<'idle' | 'move' | 'attack' | 'hurt' | 'stun', number>>;
+
 interface SkillDisplay {
   name: string;
   idle: number;
@@ -202,8 +205,13 @@ export function connectJyx2Motions(
   bind('use_item', defaults.use_item);
   bind('anqi', defaults.anqi);
 
-  function equip(mod: string, id?: string, name?: string) {
-    const display = bank.display(mod, id, name);
+  function equip(mod: string, id?: string, name?: string, override?: SkillMotionOverride) {
+    const found = bank.display(mod, id, name);
+    const pick = (key: keyof SkillMotionOverride): number =>
+      override?.[key] !== undefined && override[key]! >= 0 ? override[key]! : (found?.[key] ?? -1);
+    const display = override || found
+      ? { idle: pick('idle'), move: pick('move'), hurt: pick('hurt'), stun: pick('stun'), attack: pick('attack') }
+      : undefined;
     bind('battle_idle', display && display.idle >= 0 ? display.idle : defaults.battle_idle);
     bind('run', display && display.move >= 0 ? display.move : defaults.move);
     bind('hit', display && display.hurt >= 0 ? display.hurt : defaults.hurt);

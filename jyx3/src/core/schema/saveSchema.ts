@@ -3,7 +3,7 @@ import { Vec3Schema } from './modSchema';
 
 export const RoleSkillInstanceSchema = z.object({
   skillId: z.string().min(1),
-  level: z.number().int().min(1).max(10).default(1),
+  level: z.number().int().min(1).max(99).default(1),
   exp: z.number().int().min(0).default(0),
 });
 export type RoleSkillInstance = z.infer<typeof RoleSkillInstanceSchema>;

@@ -32,6 +32,16 @@ export interface HookEntry<TCtx, TRes> {
  * Powers both TypeScript MOD authoring (`sdk.hook('battle.calcSkillDamage', (ctx, next) => ...)`)
  * and automatic `jyx3.d.ts` generation for Monaco IntelliSense & CLI typechecking.
  */
+/** Change a heal / detox / poison action makes (see `battle.calcSupportEffect`). */
+export interface SupportEffect {
+  hp: number;
+  hurt: number;
+  poison: number;
+  mp: number;
+  /** Stamina the caster spends (≥ 0). */
+  tili: number;
+}
+
 export interface CoreHookMap {
   // ---- RPG ----
   'rpg.getLevelUpExp': HookEntry<{ level: number; role?: RoleInstance }, number>;
@@ -170,11 +180,43 @@ export interface CoreHookMap {
       caster: BattleUnit;
       skill: SkillDef;
       skillLevel: number;
+      /** Level the cast actually uses (the engine lowers it when MP runs short). */
+      effectiveLevel: number;
       needMp: number;
+      /** Stamina this cast costs. */
+      tiliCost: number;
       expGot: number;
       skillExpGain: number;
     },
-    { needMp?: number; expGot?: number; skillExpGain?: number; logs?: string[] }
+    {
+      needMp?: number;
+      tiliCost?: number;
+      /** Level used for range, cover and damage (1..rules.maxSkillLevel). */
+      effectiveLevel?: number;
+      expGot?: number;
+      skillExpGain?: number;
+      logs?: string[];
+    }
+  >;
+  /**
+   * Heal / detox / poison actions, in and out of battle. `base` holds the engine's default change
+   * to the target (`hp`, `hurt`, `poison` deltas) and the caster's stamina cost (`tili`, ≥ 0).
+   * Return the deltas to use instead (any omitted key keeps the default) plus optional popup text.
+   */
+  'battle.calcSupportEffect': HookEntry<
+    {
+      mode: 'heal' | 'depoison' | 'use_poison';
+      inBattle: boolean;
+      /** True for AI previews (`sdk.battle.query.estimateSupport`): compute only, no side effects. */
+      isEstimate?: boolean;
+      state?: BattleState;
+      casterUnit?: BattleUnit;
+      targetUnit?: BattleUnit;
+      caster: RoleInstance;
+      target: RoleInstance;
+      base: SupportEffect;
+    },
+    Partial<SupportEffect> & { popupText?: string; logs?: string[] }
   >;
   'battle.canDoubleAttack': HookEntry<
     { state: BattleState; caster: BattleUnit; skill: SkillDef },
@@ -203,15 +245,55 @@ export interface CoreHookMap {
       logs: string[];
     }
   >;
+  /**
+   * After a fight is decided (any outcome) and the engine applied its own results (victory
+   * rewards / defeat revival). Return what to change: the party, inventory, silver and the
+   * summary lines shown to the player. Runs before the result panel opens.
+   */
+  'battle.onBattleEnd': HookEntry<
+    {
+      state: BattleState;
+      battleDef?: BattleDef;
+      outcome: 'victory' | 'defeat' | 'retreated';
+      party: RoleInstance[];
+      inventory: InventoryEntry[];
+      silver: number;
+      logs: string[];
+    },
+    { party?: RoleInstance[]; inventory?: InventoryEntry[]; silverGain?: number; logs?: string[] }
+  >;
+  /**
+   * Re-judges whether a fight is over, after every action and turn change. `defaultStatus` is
+   * the engine's verdict; return another status to end the fight differently (e.g. surrender
+   * after N rounds) or `'ongoing'` to keep it going.
+   */
+  'battle.checkStatus': HookEntry<
+    { state: BattleState; defaultStatus: BattleState['status'] },
+    BattleState['status']
+  >;
   'battle.decideAI': HookEntry<
     { state: BattleState; unit: BattleUnit },
     {
       moveTo?: GridCoord;
       skillId?: string;
       targetPos?: GridCoord;
+      /** skill | heal | depoison | use_poison | rest | item | wait | custom */
       actionKind?: string;
+      /** For `item`: the item to use (player units spend it from the party bag; others do not). */
+      itemId?: string;
+      /** For `custom`: handed to `battle.aiCustomAction`. */
+      customId?: string;
       rest: boolean;
     }
+  >;
+  /**
+   * Performs an AI action a MOD defined itself (`battle.decideAI` returned `actionKind: 'custom'`):
+   * summon, swap places, flee… `sdk.battle.*` edits made here apply to the fight. The unit's turn
+   * ends unless `endTurn: false`; `ok: false` falls back to resting.
+   */
+  'battle.aiCustomAction': HookEntry<
+    { state: BattleState; unit: BattleUnit; customId: string; targetPos?: GridCoord },
+    { ok?: boolean; endTurn?: boolean; logs?: string[]; popups?: Array<{ col?: number; row?: number; unitId?: string; text: string; tone?: CombatPopup['tone'] }> }
   >;
 
   // ---- Bridge ----

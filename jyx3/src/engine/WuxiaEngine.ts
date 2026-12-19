@@ -1137,6 +1137,8 @@ export class WuxiaEngine {
   private applyVisibilityFlags(): void {
     const isEditor = this.mode === 'editor';
     const propLights: THREE.PointLight[] = [];
+    // Scene-GLB nodes an NPC's own model stands in for: they stay hidden whatever the scene flags say.
+    const replacedNodes = new Set<THREE.Object3D>();
     for (const [key, entry] of this.entityObjects.entries()) {
       if (entry.kind === 'prop' && this.mode !== 'battle' && entry.obj.visible) {
         // Lanterns and fires are direct children of the generated model.
@@ -1168,6 +1170,7 @@ export class WuxiaEngine {
           for (const node of this.resolveTargetNodes(paths, refPos)) {
             if (npcDef?.gltfUrl) {
               this.setNodeVisible(node, false);
+              replacedNodes.add(node);
               continue;
             }
             const nodeDefaultHidden = Boolean(node.userData?._jyx2HiddenRoot);
@@ -1288,6 +1291,7 @@ export class WuxiaEngine {
         const objPath = fullKey.slice(prefix.length);
         const nodes = this.findSceneNodesByPath(objPath);
         for (const node of nodes) {
+          if (replacedNodes.has(node)) continue;
           this.setNodeVisible(node, isEditor ? true : visible);
         }
       }
@@ -1691,6 +1695,11 @@ export class WuxiaEngine {
       } else {
         useFigure();
       }
+    }
+    // An NPC with its own model that replaces baked scene nodes: hide those nodes and let
+    // scene flags on them (`sceneApi.setActive`) show / hide the model instead.
+    if (!isBakedInGlb && npc.gltfUrl && npc.targetNodePaths?.length) {
+      this.entityTargetPaths.set(`npc:${npc.id}`, npc.targetNodePaths);
     }
     obj.position.set(npc.position.x, npc.position.y, npc.position.z);
     obj.rotation.y = npc.rotY;

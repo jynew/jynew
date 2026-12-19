@@ -27,6 +27,8 @@ const messages: TranslationCatalog = {
   "{name} 解毒不足 20": "{name}'s Antidote is below 20",
   "{name} 剧毒攻心，损失 {poisonEffectRst} 点生命！": "Poison ravaged {name}, dealing {poisonEffectRst} HP damage!",
   "{name} 开始研习《{name2}》": "{name} began studying \"{name2}\"",
+  "{name} 本回合无法行动。": "{name} cannot act this turn.",
+  "当前无法行动": "Cannot act right now",
   "{name} 力竭倒地！": "{name} collapsed!",
   "{name} 炼制出【{craftedName}】 × {outCount}！": "{name} crafted [{craftedName}] × {outCount}!",
   "{name} 炼制出【{itemId}】 × {count}": "{name} crafted [{itemId}] × {count}",

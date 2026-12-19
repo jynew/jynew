@@ -1,10 +1,13 @@
-import type { CoreHookMap, CoreHookName } from './hooks';
+import type { CoreHookMap, CoreHookName, SupportEffect } from './hooks';
 import type { StoryContext } from './story';
 import type {
   BattleDef,
+  BattleState,
+  BattleUnitPatch,
   BattleUnit,
   CharacterDef,
   CombatPopup,
+  GridCoord,
   CustomApiMeta,
   CustomConsoleCommandMeta,
   CustomPanelSpec,
@@ -14,6 +17,7 @@ import type {
   ModAudioClipOptions,
   ModAudioSynthStep,
   ModPackage,
+  ModRules,
   RoleInstance,
   SceneDef,
   ShopDef,
@@ -27,6 +31,19 @@ export * from './story';
 export interface HookRegisterOptions {
   id?: string;
   priority?: number;
+}
+
+/** Engine limits currently in effect (see `ModRules`; every value resolved). */
+export interface ResolvedModRules {
+  maxSkillLevel: number;
+  maxTeamSize: number;
+  maxBattlePartySize: number;
+  defaultMaxLevel: number;
+  /** How many different skills a role may know. */
+  maxSkillCount: number;
+  attrCaps: Record<string, number>;
+  /** Lower bound per attribute (`pinde` may be negative). */
+  attrMins: Record<string, number>;
 }
 
 export interface Jyx3StateSdk {
@@ -45,6 +62,14 @@ export interface Jyx3StateSdk {
   setFlagInt: (key: string, val: number) => void;
   getModData: <T = unknown>(key: string) => T | undefined;
   setModData: (key: string, val: unknown) => void;
+  /** Engine limits in effect: the MOD's `rules` plus this save's overrides (classic values otherwise). */
+  getRules: () => ResolvedModRules;
+  /**
+   * Overrides engine limits for this save (e.g. per difficulty): skill level, team / battle party
+   * size, level and attribute caps. Merged over the MOD's `rules`; `attrCaps` merge per key.
+   * Pass `null` to drop all overrides.
+   */
+  setRules: (patch: ModRules | null) => void;
   appendLog: (text: string) => void;
   getLogs: () => string[];
   toast: (msg: string, tone?: 'info' | 'success' | 'warn') => void;
@@ -78,6 +103,56 @@ export interface Jyx3BattleSdk {
   }) => BattleUnit | null;
   addPopup: (col: number, row: number, text: string, tone?: CombatPopup['tone']) => void;
   addLog: (text: string) => void;
+  /**
+   * Keeps these VFX prefabs looping over the whole battlefield (weather: rain, snow…) until the
+   * battle ends or this is called again; `[]` / `null` stops them. Prefab ids come from the built-in
+   * catalog or the MOD's own `assets/vfx/vfx-catalog.json`.
+   */
+  setAmbientVfx: (prefabIds: string[] | null) => void;
+  /**
+   * Changes a unit on the field: `role` fields (hp, tili, attack, skills…), `tags` to merge
+   * (`null` removes one), `items` its own supply. Returns false when there is no such unit.
+   */
+  updateUnit: (unitId: string, patch: BattleUnitPatch) => boolean;
+  /** Read-only tactical queries on the live battle (AI scripts, range checks). */
+  query: Jyx3BattleQuerySdk;
+}
+
+/** Tactical queries over the live battle. Every result is a fresh copy; nothing changes the fight. */
+export interface Jyx3BattleQuerySdk {
+  getState: () => BattleState | null;
+  getGrid: () => { cols: number; rows: number } | null;
+  isCellBlocked: (cell: GridCoord) => boolean;
+  getUnitAt: (cell: GridCoord) => BattleUnit | undefined;
+  getMovePoints: (unitId: string) => number;
+  getReachableCells: (unitId: string) => GridCoord[];
+  /** Path from the unit's cell (or `from`) to `to`, both ends included; `null` when unreachable. */
+  findPath: (unitId: string, to: GridCoord, from?: GridCoord) => GridCoord[] | null;
+  /** Cells the unit can aim `skillId` at when standing on its cell (or `from`). */
+  getCastableCells: (unitId: string, skillId: string, from?: GridCoord) => GridCoord[];
+  /** Cells hit when the unit aims `skillId` at `targetPos` from its cell (or `from`). */
+  getAffectedCells: (unitId: string, skillId: string, targetPos: GridCoord, from?: GridCoord) => GridCoord[];
+  /** Expected damage of `skillId` on a target (runs `battle.calcSkillDamage` with `isEstimate: true`). */
+  estimateDamage: (casterId: string, skillId: string, targetUnitId: string, from?: GridCoord) => number;
+  /** Cells a heal / detox / poison / item action may target. */
+  getActionTargetCells: (unitId: string, mode: 'use_poison' | 'heal' | 'depoison' | 'item', itemId?: string) => GridCoord[];
+  getActionRange: (unitId: string, mode: 'heal' | 'depoison' | 'use_poison' | 'anqi') => number;
+  /**
+   * What a heal / detox / poison action by `unitId` would do to the target, as deltas
+   * (`hp`, `hurt`, `poison`, `mp` of the target, `tili` the caster spends); `null` when it can't
+   * be done (range, ability, stamina). Hooks see `isEstimate: true`.
+   */
+  estimateSupport: (
+    unitId: string,
+    mode: 'heal' | 'depoison' | 'use_poison',
+    targetUnitId: string,
+    from?: GridCoord
+  ) => SupportEffect | null;
+  /**
+   * Same for using `itemId` (medicine, hidden weapon) on the target; the unit needs no copy of it.
+   * `from`: as if the unit stood there (after moving).
+   */
+  estimateItem: (unitId: string, itemId: string, targetUnitId: string, from?: GridCoord) => SupportEffect | null;
 }
 
 export interface Jyx3CustomTableAccessor<T extends CustomTableRow = CustomTableRow> {

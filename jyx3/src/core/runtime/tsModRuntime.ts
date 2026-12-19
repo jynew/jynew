@@ -8,7 +8,7 @@ import type {
   ModExtensionLogEntry,
   RegisteredHookSummary,
 } from '../extensions/coreHookTypes';
-import type { BattleState, BattleUnit } from '../presets/classicWuxia/battleEngine';
+import type { BattleState, BattleUnit, GridCoord } from '../presets/classicWuxia/battleEngine';
 import * as battleModule from '../presets/classicWuxia/battleEngine';
 import { createRoleInstance } from '../presets/classicWuxia/roleLogic';
 import * as rpgModule from '../presets/classicWuxia/roleLogic';
@@ -30,7 +30,8 @@ import {
   type EngineHostBindings,
 } from './engineHost';
 import { hasEnginePermission } from './enginePermissionPolicy';
-import type { CustomTableDef, CustomTableRow, ModPackage } from '../schema/modSchema';
+import { ModRulesSchema, type CustomTableDef, type CustomTableRow, type ModPackage, type ModRules } from '../schema/modSchema';
+import { getModRules, mergeModRules, SAVE_RULES_KEY } from '../rules/modRules';
 import {
   createStoryContext,
   defineCustomPanel,
@@ -38,6 +39,8 @@ import {
   defineMod,
   defineRules,
   type CoreHookName,
+  type Jyx3BattleQuerySdk,
+  type SupportEffect,
   type Jyx3EngineSdk,
   type Jyx3Sdk,
   type ModEntryDefinition,
@@ -266,6 +269,164 @@ function makeLazyDataProxy<T extends { id: string }>(
  * Zero WASM overhead: synchronous Core Hooks, native `async/await` event scripts, and live hot reload.
  */
 export class TsModRuntime implements CoreHookInvoker {
+  /** `sdk.battle.query`: read-only tactical helpers over a snapshot of the live battle. */
+  private createBattleQuery(getState: () => BattleState | null): Jyx3BattleQuerySdk {
+    const cell = (c: GridCoord | undefined | null): GridCoord | undefined =>
+      c && Number.isFinite(Number(c.col)) && Number.isFinite(Number(c.row))
+        ? { col: Math.trunc(Number(c.col)), row: Math.trunc(Number(c.row)) }
+        : undefined;
+    const snapshot = (): BattleState | null => {
+      const st = getState();
+      return st ? structuredClone(st) : null;
+    };
+    const unitIn = (st: BattleState, id: string, from?: GridCoord) => {
+      const u = st.units.find((x) => x.unitId === String(id));
+      const at = cell(from);
+      if (u && at) {
+        u.col = at.col;
+        u.row = at.row;
+      }
+      return u;
+    };
+    const skillOf = (u: BattleUnit, skillId: string) => {
+      const skill = this.adapter.getMod().skills.find((s) => s.id === String(skillId));
+      const level = u.role.skills.find((s) => s.skillId === String(skillId))?.level ?? 1;
+      return skill ? { skill, level } : undefined;
+    };
+    // Previews run the real action on a snapshot: hooks see `isEstimate: true`, events are muted.
+    const estimator: CoreHookInvoker = {
+      hasHook: (name) => this.hasHook(name),
+      invokeHookSync: (name, ctx, def) => this.invokeHookSync(name, { ...ctx, isEstimate: true }, def),
+      emitHookSync: () => undefined,
+      withActiveBattle: (st, fn) => this.withActiveBattle(st, fn),
+    };
+    const simulateOn = (
+      id: string,
+      targetId: string,
+      from: GridCoord | undefined,
+      act: (st: BattleState, caster: BattleUnit, target: BattleUnit) => { ok: boolean; state: BattleState }
+    ): SupportEffect | null => {
+      const st = snapshot();
+      if (!st) return null;
+      const caster = st.units.find((u) => u.unitId === String(id) && u.alive);
+      const target = st.units.find((u) => u.unitId === String(targetId));
+      if (!caster || !target) return null;
+      const at = cell(from);
+      if (at) {
+        caster.col = at.col;
+        caster.row = at.row;
+      }
+      // Act as if it were the caster's fresh turn.
+      const idx = st.turnOrder.indexOf(caster.unitId);
+      if (idx < 0) return null;
+      st.activeUnitIndex = idx;
+      st.status = 'ongoing';
+      caster.hasActed = false;
+      const before = { hp: target.role.hp, hurt: target.role.hurt, poison: target.role.poison, mp: target.role.mp, tili: caster.role.tili };
+      const res = act(st, caster, target);
+      if (!res.ok) return null;
+      const t2 = res.state.units.find((u) => u.unitId === target.unitId);
+      const c2 = res.state.units.find((u) => u.unitId === caster.unitId);
+      if (!t2 || !c2) return null;
+      return {
+        hp: t2.role.hp - before.hp,
+        hurt: t2.role.hurt - before.hurt,
+        poison: t2.role.poison - before.poison,
+        mp: t2.role.mp - before.mp,
+        tili: Math.max(0, before.tili - c2.role.tili),
+      };
+    };
+    return {
+      getState: () => snapshot(),
+      getGrid: () => {
+        const st = getState();
+        return st ? { cols: st.grid.cols, rows: st.grid.rows } : null;
+      },
+      isCellBlocked: (c) => {
+        const st = getState();
+        const at = cell(c);
+        return !st || !at || battleModule.isCellBlocked(st.grid, at);
+      },
+      getUnitAt: (c) => {
+        const st = snapshot();
+        const at = cell(c);
+        return st && at ? st.units.find((u) => u.alive && u.col === at.col && u.row === at.row) : undefined;
+      },
+      getMovePoints: (id) => {
+        const st = snapshot();
+        const u = st && unitIn(st, id);
+        return u ? battleModule.getMovePoints(u, this.adapter.getMod(), this) : 0;
+      },
+      getReachableCells: (id) => {
+        const st = snapshot();
+        return st ? battleModule.getReachableCells(st, String(id), this.adapter.getMod(), this) : [];
+      },
+      findPath: (id, to, from) => {
+        const st = snapshot();
+        const u = st && unitIn(st, id);
+        const dest = cell(to);
+        if (!st || !u || !dest) return null;
+        const path = battleModule.findPath(st, u.unitId, cell(from) ?? { col: u.col, row: u.row }, dest);
+        return path.length > 0 ? path : null;
+      },
+      getCastableCells: (id, skillId, from) => {
+        const st = snapshot();
+        const u = st && unitIn(st, id, from);
+        const sk = u && skillOf(u, skillId);
+        return st && u && sk ? battleModule.getCastableTargets(u, sk.skill, st.grid, sk.level) : [];
+      },
+      getAffectedCells: (id, skillId, targetPos, from) => {
+        const st = snapshot();
+        const u = st && unitIn(st, id, from);
+        const sk = u && skillOf(u, skillId);
+        const target = cell(targetPos);
+        return st && u && sk && target
+          ? battleModule.getAffectedCells({ col: u.col, row: u.row }, target, sk.skill, st.grid, sk.level, this)
+          : [];
+      },
+      estimateDamage: (casterId, skillId, targetUnitId, from) => {
+        const st = snapshot();
+        const caster = st && unitIn(st, casterId, from);
+        const target = st?.units.find((u) => u.unitId === String(targetUnitId));
+        const sk = caster && skillOf(caster, skillId);
+        if (!st || !caster || !target || !sk) return 0;
+        return battleModule.estimateSkillDamage(caster, target, sk.skill, sk.level, this.adapter.getMod(), { units: st.units }, this);
+      },
+      getActionTargetCells: (id, mode, itemId) => {
+        const st = snapshot();
+        return st
+          ? battleModule.getActionTargetableCells(st, String(id), mode, itemId, this.adapter.getMod(), this)
+          : [];
+      },
+      estimateSupport: (id, mode, targetId, from) => simulateOn(id, targetId, from, (st, caster, target) => {
+        const at = { col: target.col, row: target.row };
+        if (mode === 'heal') return battleModule.executeHealAction(st, caster.unitId, at, this.adapter.getMod(), () => 0.5, estimator);
+        if (mode === 'depoison') return battleModule.executeDepoisonAction(st, caster.unitId, at, () => 0.5, estimator);
+        return battleModule.executeUsePoison(st, caster.unitId, at, estimator);
+      }),
+      estimateItem: (id, itemId, targetId, from) => simulateOn(id, targetId, from, (st, caster, target) =>
+        battleModule.executeItemInBattle(
+          st,
+          caster.unitId,
+          String(itemId),
+          { col: target.col, row: target.row },
+          [{ itemId: String(itemId), count: 1 }],
+          this.adapter.getMod(),
+          () => 0.5,
+          estimator
+        ).result
+      ),
+      getActionRange: (id, mode) => {
+        const st = snapshot();
+        const u = st && unitIn(st, id);
+        if (!u) return 0;
+        const ability =
+          mode === 'heal' ? u.role.heal : mode === 'depoison' ? u.role.dePoison : mode === 'use_poison' ? u.role.usePoison : u.role.anqi;
+        return battleModule.getActionRange(ability, mode, u, this);
+      },
+    };
+  }
+
   private mod: ModPackage;
   private scripts: Record<string, string>;
   private adapter: ModExtensionHostAdapter;
@@ -639,6 +800,19 @@ export class TsModRuntime implements CoreHookInvoker {
         },
         getModData: <T = unknown>(k: string) => this.adapter.getModData?.(String(k)) as T | undefined,
         setModData: (k, v) => this.adapter.setModData?.(String(k), v),
+        getRules: () => getModRules(),
+        setRules: (patch) => {
+          if (patch === null) {
+            this.adapter.setModData?.(SAVE_RULES_KEY, undefined);
+            return;
+          }
+          const parsed = ModRulesSchema.safeParse(patch);
+          if (!parsed.success) {
+            throw new Error(t('sdk.state.setRules 参数无效：{message}', { message: parsed.error.issues[0]?.message ?? '' }));
+          }
+          const current = this.adapter.getModData?.(SAVE_RULES_KEY) as ModRules | undefined;
+          this.adapter.setModData?.(SAVE_RULES_KEY, mergeModRules(current, parsed.data));
+        },
         appendLog: (t) => this.adapter.appendLog?.(String(t ?? '')),
         getLogs: () => this.adapter.getLogs?.() ?? [],
         toast: (msg, tone) => this.adapter.toast?.(String(msg ?? ''), tone ?? 'info'),
@@ -747,6 +921,21 @@ export class TsModRuntime implements CoreHookInvoker {
           if (live) live.logs.push(String(text ?? ''));
           else this.adapter.addBattleLog?.(text);
         },
+        updateUnit: (uid, patch) => {
+          const live = getLiveBattle();
+          if (!live) return this.adapter.updateBattleUnit?.(String(uid), patch ?? {}) ?? false;
+          const unit = findLiveUnit(String(uid));
+          if (!unit) return false;
+          battleModule.applyBattleUnitPatch(unit, patch ?? {});
+          return true;
+        },
+        setAmbientVfx: (ids) => {
+          const list = Array.isArray(ids) ? ids.filter((x) => typeof x === 'string' && x).map(String) : [];
+          const live = getLiveBattle();
+          if (live) live.ambientVfx = list;
+          else this.adapter.setBattleAmbientVfx?.(list);
+        },
+        query: this.createBattleQuery(() => getLiveBattle() ?? this.adapter.getBattleState?.() ?? null),
       },
       data: {
         get meta() { return getAdapter().getMod().meta; },

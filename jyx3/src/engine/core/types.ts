@@ -395,7 +395,12 @@ export interface AnimatedCharacterHandle {
   mixer: THREE.AnimationMixer | null;
   actions: Partial<Record<CharacterClipKey, THREE.AnimationAction>>;
   currentAnim: string;
-  equipBattleSkill?: (modId: string, id?: string, name?: string) => boolean;
+  equipBattleSkill?: (
+    modId: string,
+    id?: string,
+    name?: string,
+    motion?: Partial<Record<'idle' | 'move' | 'attack' | 'hurt' | 'stun', number>>
+  ) => boolean;
   bindStoryController?: (path: string) => { loop: boolean; duration: number } | undefined;
   setLocomotion?: (sprinting: boolean, speedRatio: number, turnAmount: number) => void;
   modelUrl?: string;

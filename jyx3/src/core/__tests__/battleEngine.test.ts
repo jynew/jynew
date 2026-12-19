@@ -571,3 +571,31 @@ describe('battleEngine tactical grid & combat', () => {
     expect(gridToWorld(grid20, grid20.enemySpawnOrder![0]).z).toBeCloseTo(-3, 1);
   });
 });
+
+describe('battle enemy slot overrides', () => {
+  it('replaces an enemy role per fight (mirror teams, snapshots) and seeds unit tags', () => {
+    const protDef = TEST_MOD.characters.find((c) => c.id === TEST_MOD.protagonistId)!;
+    const base = TEST_MOD.battles.find((b) => b.id === 'battle_village_spar')!;
+    const enemyId = base.enemies[0].characterId;
+    const skillId = TEST_MOD.skills[0].id;
+    const battleDef = {
+      ...base,
+      enemies: [
+        {
+          characterId: enemyId,
+          name: '镜像·甲',
+          role: { maxHp: 777, attack: 333, mpType: 'yin', skills: [{ skillId, level: 99 }], bogus: 1 },
+          tags: { mirror: true },
+        },
+      ],
+    };
+    const state = createBattleState(battleDef, [createRoleInstance(protDef)], TEST_MOD);
+    const enemy = state.units.find((u) => u.team === 'enemy')!;
+    expect(enemy.role.name).toBe('镜像·甲');
+    expect([enemy.role.maxHp, enemy.role.hp, enemy.role.attack, enemy.role.mpType]).toEqual([777, 777, 333, 'yin']);
+    // Skill levels follow the MOD rules (classic cap 10 here).
+    expect(enemy.role.skills).toEqual([{ skillId, level: 10, exp: 0 }]);
+    expect(enemy.tags).toEqual({ mirror: true });
+    expect('bogus' in enemy.role).toBe(false);
+  });
+});
