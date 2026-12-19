@@ -17,6 +17,12 @@ import {
   type AiAppliedChange,
   type AiEditorAgentHost,
 } from '../ai/aiEditorAgent';
+import {
+  buildPromptGuideExcerpt,
+  readAiDocs,
+  splitMarkdownSections,
+  splitSdkDeclarations,
+} from '../ai/aiEditorDocs';
 import type { ModPackage } from '../schema/modSchema';
 import { TEST_MOD } from './fixtures/testModFixture';
 
@@ -65,9 +71,17 @@ describe('AI chat provider wire formats', () => {
   });
 
   it('merges consecutive Anthropic tool results into one user turn', () => {
-    const body = buildAnthropicRequestBody('m', { system: 'sys', messages: history, tools: AI_EDITOR_TOOLS });
+    const body = buildAnthropicRequestBody('m', {
+      systemPrefix: 'docs',
+      system: 'sys',
+      messages: history,
+      tools: AI_EDITOR_TOOLS,
+    });
     const msgs = body.messages as Array<{ role: string; content: Array<Record<string, unknown>> }>;
-    expect(body.system).toBe('sys');
+    expect(body.system).toEqual([
+      { type: 'text', text: 'docs', cache_control: { type: 'ephemeral' } },
+      { type: 'text', text: 'sys' },
+    ]);
     expect(msgs.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
     expect(msgs[1].content[0]).toMatchObject({ type: 'tool_use', id: 'c1', name: 'get_mod_overview' });
     expect(msgs[2].content.map((b) => b.tool_use_id)).toEqual(['c1', 'c2']);
@@ -133,24 +147,24 @@ describe('AI chat provider wire formats', () => {
 });
 
 describe('AI editor tools', () => {
-  it('reads overview, entities, schemas and search results without changing the MOD', () => {
+  it('reads overview, entities, schemas and search results without changing the MOD', async () => {
     const { host, applied } = makeHost();
-    const overview = executeAiEditorTool(host, { id: '1', name: 'get_mod_overview', arguments: {} });
+    const overview = await executeAiEditorTool(host, { id: '1', name: 'get_mod_overview', arguments: {} });
     expect(overview.isError).toBe(false);
     expect(overview.output).toContain(TEST_MOD.startSceneId);
 
-    const scene = executeAiEditorTool(host, {
+    const scene = await executeAiEditorTool(host, {
       id: '2',
       name: 'get_entity',
       arguments: { kind: 'scene', id: TEST_MOD.scenes[0].id },
     });
     expect(JSON.parse(scene.output).id).toBe(TEST_MOD.scenes[0].id);
 
-    const missing = executeAiEditorTool(host, { id: '3', name: 'get_entity', arguments: { kind: 'item', id: 'nope' } });
+    const missing = await executeAiEditorTool(host, { id: '3', name: 'get_entity', arguments: { kind: 'item', id: 'nope' } });
     expect(missing.isError).toBe(true);
     expect(missing.output).toContain('Existing ids');
 
-    const schema = executeAiEditorTool(host, { id: '4', name: 'get_schema', arguments: { type: 'SceneChest' } });
+    const schema = await executeAiEditorTool(host, { id: '4', name: 'get_schema', arguments: { type: 'SceneChest' } });
     expect(schema.isError).toBe(false);
     expect(JSON.parse(schema.output).properties.silver).toBeDefined();
 
@@ -158,10 +172,10 @@ describe('AI editor tools', () => {
     expect(applied).toEqual([]);
   });
 
-  it('applies a valid patch as one change and rejects patches that add validator errors', () => {
+  it('applies a valid patch as one change and rejects patches that add validator errors', async () => {
     const { host, applied, current } = makeHost();
     const sceneId = TEST_MOD.startSceneId;
-    const ok = executeAiEditorTool(host, {
+    const ok = await executeAiEditorTool(host, {
       id: '1',
       name: 'apply_mod_patch',
       arguments: {
@@ -179,7 +193,7 @@ describe('AI editor tools', () => {
     expect(applied).toHaveLength(1);
     expect(current().scenes.find((s) => s.id === sceneId)!.chests.some((c) => c.id === 'chest_ai_test')).toBe(true);
 
-    const bad = executeAiEditorTool(host, {
+    const bad = await executeAiEditorTool(host, {
       id: '2',
       name: 'apply_mod_patch',
       arguments: { summary: 'bad', operations: [{ op: 'updateStartConfig', startSceneId: 'scene_does_not_exist' }] },
@@ -189,7 +203,7 @@ describe('AI editor tools', () => {
     expect(applied).toHaveLength(1);
     expect(current().startSceneId).toBe(TEST_MOD.startSceneId);
 
-    const malformed = executeAiEditorTool(host, {
+    const malformed = await executeAiEditorTool(host, {
       id: '3',
       name: 'apply_mod_patch',
       arguments: {},
@@ -274,5 +288,65 @@ describe('AI editor tools', () => {
       maxSteps: 2,
     });
     expect(res.stoppedAtStepLimit).toBe(true);
+  });
+});
+
+describe('AI assistant MOD documentation context', () => {
+  it('embeds the core AGENTS.md sections and the patch mapping in the system prompt', () => {
+    const excerpt = buildPromptGuideExcerpt(TEST_MOD);
+    expect(excerpt).toContain('## 3. 3D Scene Organization');
+    expect(excerpt).toContain('## 4. TypeScript Scripting Reference');
+    expect(excerpt).toContain('## 5. EventGraph Story JSON Reference');
+    expect(excerpt).toContain('setScript with key');
+    // Other sections are listed for read_docs, not embedded.
+    expect(excerpt).toContain('- 7. Assets Organization');
+    expect(excerpt).not.toContain('## 7. Assets Organization');
+  });
+
+  it('sends the guide as a stable prefix ahead of the per-step editor state', async () => {
+    const { host } = makeHost();
+    let seen: { systemPrefix?: string; system: string } | null = null;
+    await runAiEditorTurn({
+      settings: OPENAI,
+      host,
+      history: [{ role: 'user', content: 'hi' }],
+      complete: async (_s, req) => {
+        seen = req;
+        return { text: 'ok', toolCalls: [] };
+      },
+    });
+    expect(seen!.systemPrefix).toContain('JYX3 MOD authoring guide');
+    expect(seen!.system).toContain(`selected scene "${TEST_MOD.startSceneId}"`);
+    expect(seen!.systemPrefix).not.toContain('selected scene');
+  });
+
+  it('reads guide sections, SDK declarations and handbook sections on demand', async () => {
+    const guide = await readAiDocs(TEST_MOD, { source: 'mod_guide', section: '7' });
+    expect(guide.startsWith('## 7.')).toBe(true);
+    expect(await readAiDocs(TEST_MOD, { source: 'mod_guide' })).toContain('- 6. Data File Schemas');
+
+    const names = await readAiDocs(TEST_MOD, { source: 'sdk_types' });
+    expect(names).toContain('StoryContext');
+    const story = await readAiDocs(TEST_MOD, { source: 'sdk_types', query: 'StoryContext' });
+    expect(story).toMatch(/(interface|type) StoryContext\b/);
+    expect(splitSdkDeclarations().length).toBeGreaterThan(10);
+
+    const handbook = '# T\n\n## 1. 先搞懂几个词\n词表\n\n## 6. 写剧情\n\n### 6.4 「只发生一次」怎么做？\n用 flag\n```md\n## not a heading\n```\n';
+    expect(splitMarkdownSections(handbook, 2).map((s) => s.number)).toEqual(['1', '6']);
+    const once = await readAiDocs(TEST_MOD, { source: 'handbook', section: '6.4' }, async () => handbook);
+    expect(once).toContain('用 flag');
+    expect(await readAiDocs(TEST_MOD, { source: 'handbook', query: 'flag' }, async () => handbook)).toContain('6.4');
+    expect(await readAiDocs(TEST_MOD, { source: 'handbook' })).toContain('not available');
+  });
+
+  it('exposes read_docs as a tool', async () => {
+    const { host } = makeHost();
+    const res = await executeAiEditorTool(host, {
+      id: 'd',
+      name: 'read_docs',
+      arguments: { source: 'mod_guide', section: '8' },
+    });
+    expect(res.isError).toBe(false);
+    expect(res.output).toContain('## 8.');
   });
 });

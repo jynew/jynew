@@ -28,6 +28,7 @@ import {
 import { applyAiModPatch, AiModOperationSchema } from '../mod/aiModPatch';
 import { buildAiContextSnapshot } from '../mod/modProjectFormat';
 import { validateMod, type ValidationIssue } from '../mod/validateMod';
+import { AI_DOC_SOURCES, buildPromptGuideExcerpt, readAiDocs } from './aiEditorDocs';
 import {
   requestAiCompletion,
   type AiChatMessage,
@@ -60,6 +61,8 @@ export interface AiEditorAgentHost {
   getEditorContext(): AiEditorContext;
   /** Commits a validated MOD (one undo step). */
   applyMod(next: ModPackage, change: AiAppliedChange): void;
+  /** Loads the creator handbook Markdown (lazy). Optional: without it `read_docs` skips the handbook. */
+  loadHandbook?: () => Promise<string>;
 }
 
 export const AI_TOOL_OUTPUT_LIMIT = 60_000;
@@ -140,6 +143,21 @@ export const AI_EDITOR_TOOLS: AiToolDefinition[] = [
     },
   },
   {
+    name: 'read_docs',
+    description:
+      'Reads JYX3 MOD development documentation. source=mod_guide: this project\'s AGENTS.md authoring guide (pass section number/heading, or query). source=sdk_types: the `jyx3` SDK TypeScript declarations (pass query = type/hook/function name; no query lists names). source=handbook: the Chinese creator handbook (pass section heading or query). Use it before writing scripts, EventGraphs or unfamiliar data.',
+    parameters: {
+      type: 'object',
+      properties: {
+        source: { type: 'string', enum: [...AI_DOC_SOURCES] },
+        section: { type: 'string', description: 'Section number (e.g. "6") or heading text.' },
+        query: { type: 'string', description: 'Keyword to search for.' },
+      },
+      required: ['source'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'validate_mod',
     description: 'Runs the MOD validator on the current editor state and returns errors and warnings.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
@@ -179,13 +197,21 @@ export const AI_EDITOR_TOOLS: AiToolDefinition[] = [
   },
 ];
 
-export function buildAiEditorSystemPrompt(ctx: AiEditorContext, mod: ModPackage): string {
-  const lines = [
+export interface AiEditorSystemPrompt {
+  /** Stable part (instructions + MOD authoring guide), sent first so providers can cache it. */
+  prefix: string;
+  /** Per-step part: open MOD and editor state. */
+  dynamic: string;
+}
+
+export function buildAiEditorSystemPrompt(ctx: AiEditorContext, mod: ModPackage): AiEditorSystemPrompt {
+  const instructions = [
     'You are the built-in AI assistant of XiaStart STUDIO (侠启STUDIO), the MOD editor of JYX3, a 3D wuxia tactical RPG engine.',
     'You help the creator inspect and edit the MOD that is open in the editor, using the provided tools.',
     '',
     'How to work:',
     '- Read before you write: use get_mod_overview, get_entity, search_mod and get_schema to learn ids and exact shapes. Never invent ids that are referenced but do not exist.',
+    '- Follow the MOD authoring guide below. Before writing TypeScript scripts, look up the SDK APIs you use with read_docs (sdk_types); for other topics read the remaining guide sections or the handbook.',
     '- Make changes only with apply_mod_patch. Batch related operations into one patch. If a patch is rejected, read the errors, fix them, and retry (at most a few times).',
     '- upsert* operations replace the whole object, so send complete objects (fetch the current one first when editing).',
     '- Coordinates are meters, right-handed Y-up, ground is usually y = 0. Enum fields must use values from get_mod_overview.enums.',
@@ -195,7 +221,8 @@ export function buildAiEditorSystemPrompt(ctx: AiEditorContext, mod: ModPackage)
     '- If the request is ambiguous or destructive (deleting a lot of content), ask a short question instead of guessing.',
     '- After changes, briefly tell the user what changed and where to see it in the editor. Changes can be undone with Ctrl+Z.',
     '- Reply in the same language the user writes in. Keep replies short; use Markdown lists when helpful.',
-    '',
+  ];
+  const lines = [
     `Open MOD: "${mod.meta.name}" (id ${mod.meta.id}, v${mod.meta.version}); ${mod.scenes.length} scenes, ${mod.characters.length} characters, ${mod.events.length} events, ${Object.keys(mod.scripts ?? {}).length} scripts.`,
     `Editor state: active tab "${ctx.activeTab}"` +
       (ctx.selectedSceneId ? `, selected scene "${ctx.selectedSceneId}"` : '') +
@@ -205,7 +232,10 @@ export function buildAiEditorSystemPrompt(ctx: AiEditorContext, mod: ModPackage)
       '.',
   ];
   if (ctx.uiLocale) lines.push(`Editor UI language: ${ctx.uiLocale}.`);
-  return lines.join('\n');
+  return {
+    prefix: `${instructions.join('\n')}\n\n${buildPromptGuideExcerpt(mod)}`,
+    dynamic: `# Current session\n${lines.join('\n')}`,
+  };
 }
 
 function clip(text: string, limit = AI_TOOL_OUTPUT_LIMIT): string {
@@ -324,7 +354,7 @@ export interface AiToolExecution {
 }
 
 /** Executes one tool call against the host. Never throws: errors are returned to the model. */
-export function executeAiEditorTool(host: AiEditorAgentHost, call: AiToolCall): AiToolExecution {
+export async function executeAiEditorTool(host: AiEditorAgentHost, call: AiToolCall): Promise<AiToolExecution> {
   try {
     if (call.rawArguments !== undefined) {
       throw new Error(`Arguments are not a valid JSON object: ${call.rawArguments.slice(0, 200)}`);
@@ -360,6 +390,18 @@ export function executeAiEditorTool(host: AiEditorAgentHost, call: AiToolCall): 
         if (!schema) throw new Error(`Unknown type "${type}". Use one of: ${Object.keys(SCHEMA_TYPES).join(', ')}`);
         const json = z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' });
         return { output: clip(JSON.stringify(json)), isError: false };
+      }
+      case 'read_docs': {
+        const text = await readAiDocs(
+          mod,
+          {
+            source: String(args.source ?? ''),
+            section: typeof args.section === 'string' ? args.section : undefined,
+            query: typeof args.query === 'string' ? args.query : undefined,
+          },
+          host.loadHandbook
+        );
+        return { output: clip(text), isError: false };
       }
       case 'validate_mod': {
         const v = validateMod(mod);
@@ -460,7 +502,12 @@ export async function runAiEditorTurn(opts: RunAiEditorTurnOptions): Promise<Run
     const system = buildAiEditorSystemPrompt(opts.host.getEditorContext(), opts.host.getMod());
     const result: AiCompletionResult = await complete(
       opts.settings,
-      { system, messages: [...opts.history, ...produced], tools: AI_EDITOR_TOOLS },
+      {
+        systemPrefix: system.prefix,
+        system: system.dynamic,
+        messages: [...opts.history, ...produced],
+        tools: AI_EDITOR_TOOLS,
+      },
       { fetchImpl: opts.fetchImpl, signal: opts.signal }
     );
     usage.inputTokens += result.usage?.inputTokens ?? 0;
@@ -479,7 +526,7 @@ export async function runAiEditorTurn(opts: RunAiEditorTurnOptions): Promise<Run
     }
     for (const call of result.toolCalls) {
       if (opts.signal?.aborted) throw abortError();
-      const exec = executeAiEditorTool(opts.host, call);
+      const exec = await executeAiEditorTool(opts.host, call);
       if (exec.change) changes.push(exec.change);
       produced.push({ role: 'tool', toolCallId: call.id, name: call.name, content: exec.output });
       opts.onEvent?.({ type: 'tool', call, result: exec });

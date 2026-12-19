@@ -71,6 +71,12 @@ export interface AiToolDefinition {
 }
 
 export interface AiCompletionRequest {
+  /**
+   * Optional stable leading part of the system prompt (instructions, docs). It is sent before
+   * `system` and marked cacheable where the provider supports it (Anthropic `cache_control`;
+   * OpenAI caches identical prefixes automatically).
+   */
+  systemPrefix?: string;
   system: string;
   messages: AiChatMessage[];
   tools: AiToolDefinition[];
@@ -128,7 +134,8 @@ function parseArgs(raw: unknown): { args: Record<string, unknown>; raw?: string 
 // ---------------------------------------------------------------------------------------------
 
 export function buildOpenAiRequestBody(model: string, req: AiCompletionRequest): Record<string, unknown> {
-  const messages: Array<Record<string, unknown>> = [{ role: 'system', content: req.system }];
+  const system = req.systemPrefix ? `${req.systemPrefix}\n\n${req.system}` : req.system;
+  const messages: Array<Record<string, unknown>> = [{ role: 'system', content: system }];
   for (const m of req.messages) {
     if (m.role === 'user') {
       messages.push({ role: 'user', content: m.content });
@@ -224,7 +231,12 @@ export function buildAnthropicRequestBody(model: string, req: AiCompletionReques
   return {
     model,
     max_tokens: req.maxTokens ?? 8192,
-    system: req.system,
+    system: req.systemPrefix
+      ? [
+          { type: 'text', text: req.systemPrefix, cache_control: { type: 'ephemeral' } },
+          { type: 'text', text: req.system },
+        ]
+      : req.system,
     messages,
     ...(req.tools.length
       ? {

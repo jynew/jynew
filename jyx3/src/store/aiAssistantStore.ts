@@ -108,6 +108,8 @@ function createEditorHost(): AiEditorAgentHost {
         uiLocale: getLocale(),
       };
     },
+    loadHandbook: async () =>
+      (await import('../../handbook/mod-developer-handbook.zh-CN.md?raw')).default,
     applyMod: (next, change) => {
       useEditorStore
         .getState()
