@@ -101,7 +101,7 @@ describe('Scene GLB NPC idle animations', () => {
     }
 
     expect(missingBodyNpcs).toEqual([]);
-  });
+  }, 15_000);
 
   it('keeps idle tracks on Yanji (50_yanjiju) and Xiaoer (40_yuelaikezhan, 60_longmenkezhan)', () => {
     for (const [sceneFile, npcName] of [

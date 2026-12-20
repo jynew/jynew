@@ -14,6 +14,7 @@ import {
   ModAssetEntrySchema,
   ModMetaSchema,
   ModPackageSchema,
+  ModSettingEntrySchema,
   ModelProfileSchema,
   WeaponCatalogOverlaySchema,
   ModRulesSchema,
@@ -70,6 +71,7 @@ export const ModManifestSchema = z.object({
   eventOrder: z.array(z.string()).default([]),
   preset: z.enum(['classic-wuxia', 'blank']).optional(),
   entryScript: z.string().min(1).optional(),
+  settings: z.array(ModSettingEntrySchema).optional(),
   scriptKeyMap: z.record(z.string(), z.string()).optional(),
   assets: z.array(ModAssetEntrySchema).optional(),
   ignoredAssetPaths: z.array(z.string()).optional(),
@@ -550,6 +552,7 @@ export function serializeModToProjectFiles(
     eventOrder: mod.events.map((e) => e.id),
     ...(mod.preset ? { preset: mod.preset } : {}),
     ...(mod.entryScript ? { entryScript: mod.entryScript } : {}),
+    ...(mod.settings && mod.settings.length > 0 ? { settings: mod.settings } : {}),
     ...(Object.keys(scriptKeyMap).length > 0 ? { scriptKeyMap } : {}),
     ...(mod.assets && mod.assets.length > 0 ? { assets: mod.assets } : {}),
     ...(mod.ignoredAssetPaths && mod.ignoredAssetPaths.length > 0
@@ -853,6 +856,7 @@ export function deserializeProjectFilesToMod(
       events: parsedEvents,
       ...(manifest.preset ? { preset: manifest.preset } : {}),
       ...(manifest.entryScript ? { entryScript: manifest.entryScript } : {}),
+      ...(manifest.settings && manifest.settings.length > 0 ? { settings: manifest.settings } : {}),
       ...(Object.keys(scripts).length > 0 ? { scripts } : {}),
       ...(manifest.assets && manifest.assets.length > 0 ? { assets: manifest.assets } : {}),
       ...(manifest.ignoredAssetPaths && manifest.ignoredAssetPaths.length > 0

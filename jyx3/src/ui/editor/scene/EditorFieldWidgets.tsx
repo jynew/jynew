@@ -106,29 +106,34 @@ export const EventSelect: React.FC<{
   events: Array<{ id: string; name: string }>;
   luaKeys: string[];
   onChange: (val: string) => void;
-}> = ({ value, emptyLabel, events, luaKeys, onChange }) => { useLocale(); return (
-  <select value={value} onChange={(e) => onChange(e.target.value)} className="inp">
-    <option value="">{emptyLabel}</option>
-    {luaKeys.length > 0 && (
-      <optgroup label={t('TypeScript 脚本 (scripts/*.ts)')}>
+}> = ({ value, emptyLabel, events, luaKeys, onChange }) => {
+  useLocale();
+  const listId = `event-select-${React.useId().replace(/:/g, '')}`;
+  return (
+    <>
+      <input
+        className="inp"
+        list={listId}
+        value={value}
+        placeholder={emptyLabel}
+        role="combobox"
+        onChange={(e) => onChange(e.target.value)}
+      />
+      <datalist id={listId}>
         {luaKeys.slice(0, 200).map((k) => (
-          <option key={`${k}#run`} value={`${k}#run`}>
-            [TS] {k}#run
-          </option>
+          <option key={`${k}#run`} value={`${k}#run`} label={`[TS] ${k}#run`} />
         ))}
-      </optgroup>
-    )}
-    {events.length > 0 && (
-      <optgroup label={t('兼容旧版事件')}>
         {events.map((ev) => (
-          <option key={ev.id} value={ev.id}>
-            {t('[事件]')} {ev.name} ({ev.id})
-          </option>
+          <option
+            key={ev.id}
+            value={ev.id}
+            label={`${t('[事件]')} ${ev.name} (${ev.id})`}
+          />
         ))}
-      </optgroup>
-    )}
-  </select>
-); };
+      </datalist>
+    </>
+  );
+};
 
 export const Field: React.FC<{ label: string; children: React.ReactNode }> = ({
   label,

@@ -291,6 +291,8 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
     setGraphicsQuality,
     viewportMode,
     setViewportMode,
+    battleCameraFollow,
+    setBattleCameraFollow,
     allowOnlineEngineMods,
     setAllowOnlineEngineMods,
     modExtensionRuntime,
@@ -477,6 +479,20 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
               ))}
             </Row>
             <p className="config-help">{t('大地图使用固定视角。普通场景按 Q / E 旋转镜头。')}</p>
+            <Row label={t('战棋镜头')}>
+              <button
+                aria-pressed={battleCameraFollow}
+                onClick={() => setBattleCameraFollow(true)}
+              >
+                {t('跟随')}
+              </button>
+              <button
+                aria-pressed={!battleCameraFollow}
+                onClick={() => setBattleCameraFollow(false)}
+              >
+                {t('固定')}
+              </button>
+            </Row>
             <Row label={t('界面动效')}>
               <button
                 aria-pressed={!prefs.reducedMotion}

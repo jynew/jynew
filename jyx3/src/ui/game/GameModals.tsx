@@ -12,7 +12,7 @@ import {
 import { hasIllustratedDialoguePortrait } from '../../assets/jyx2Assets';
 import { paginateDialogueText, type DialoguePaginationOptions } from '../../core/ui/dialoguePagination';
 import { useGameStore } from '../../store/gameStore';
-import { toLuaArray } from '../../core/extensions/coreHookTypes';
+import { toLuaArray, type ModExtensionLogEntry } from '../../core/extensions/coreHookTypes';
 import { renderRichWuxiaText, Confirm, Portrait, Vitals } from './Ink';
 import { KeyHint } from './controls/Controls';
 import { GameSettings } from './GameSettings';
@@ -189,12 +189,48 @@ export const SystemModal: React.FC<{
   initialView?: 'menu' | 'console';
 }> = ({ onClose, initialView = 'menu' }) => {
   useLocale();
-  const { exitToTitle, runDebugCommand } = useGameStore();
+  const { exitToTitle, runDebugCommand, modExtensionRuntime } = useGameStore();
   const [view, setView] = useState<'menu' | 'save' | 'load' | 'settings' | 'console'>(initialView);
   const [confirmExit, setConfirmExit] = useState(false);
   const [cmdInput, setCmdInput] = useState('');
+  const [consoleEntries, setConsoleEntries] = useState<ModExtensionLogEntry[]>([]);
+
+  const mergeConsoleEntries = (incoming: ModExtensionLogEntry[]) => {
+    if (incoming.length === 0) return;
+    setConsoleEntries((current) => {
+      const seen = new Set(current.map((entry) => `${entry.timestamp}|${entry.level}|${entry.message}|${entry.scriptKey ?? ''}`));
+      const next = [...current];
+      for (const entry of incoming) {
+        const key = `${entry.timestamp}|${entry.level}|${entry.message}|${entry.scriptKey ?? ''}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          next.push(entry);
+        }
+      }
+      return next.slice(-200);
+    });
+  };
+
+  useEffect(() => {
+    if (view === 'console') mergeConsoleEntries(modExtensionRuntime?.getLogs() ?? []);
+  }, [view, modExtensionRuntime]);
+
   const handleExecConsole = async () => {
-    if (await runDebugCommand(cmdInput)) onClose();
+    const raw = cmdInput.trim();
+    if (!raw) return;
+    const timestamp = Date.now();
+    setConsoleEntries((current) => [
+      ...current,
+      { level: 'info' as const, message: `> ${raw}`, timestamp },
+    ].slice(-200));
+    const closeConsole = await runDebugCommand(raw);
+    mergeConsoleEntries(modExtensionRuntime?.getLogs() ?? []);
+    setConsoleEntries((current) => [
+      ...current,
+      { level: 'info' as const, message: t('命令已提交'), timestamp: Date.now() },
+    ].slice(-200));
+    setCmdInput('');
+    if (closeConsole) onClose();
   };
   const menu = () => setView('menu');
   if (view === 'settings') return <GameSettings onBack={menu} />;
@@ -203,7 +239,7 @@ export const SystemModal: React.FC<{
   if (view === 'console')
     return (
       <div className="ink-shade" data-game-scope="console" data-layer="55">
-        <div className="ink-paper ink-dialog">
+        <div className="ink-paper ink-dialog" style={{ maxHeight: 'min(86vh, 760px)', overflowY: 'auto' }}>
           <div className="ink-row">
             <h2>{t('控制台')}</h2>
             <button data-command="back" data-key="`" className="ink-btn" onClick={menu}>
@@ -223,6 +259,43 @@ export const SystemModal: React.FC<{
           <button className="ink-primary" data-command="start" onClick={() => void handleExecConsole()}>
             {t('执行')}
           </button>
+          <div className="mt-3 rounded-lg border border-stone-700/70 bg-stone-950/70 p-2.5" data-testid="debug-console-log-list">
+            <div className="mb-2 flex items-center justify-between gap-2 text-[11px] text-stone-400">
+              <span>{t('日志')}</span>
+              <button
+                type="button"
+                className="rounded border border-stone-700 px-2 py-0.5 text-[10px] text-stone-400 hover:text-stone-100"
+                onClick={() => setConsoleEntries([])}
+              >
+                {t('清空')}
+              </button>
+            </div>
+            {consoleEntries.length === 0 ? (
+              <div className="py-4 text-center text-[11px] text-stone-600">{t('暂无日志')}</div>
+            ) : (
+              <div className="space-y-1 font-mono text-[10px] leading-relaxed" aria-live="polite">
+                {consoleEntries.map((entry, index) => (
+                  <div
+                    key={`${entry.timestamp}-${index}`}
+                    className={
+                      entry.level === 'error'
+                        ? 'text-rose-300'
+                        : entry.level === 'warn'
+                          ? 'text-amber-300'
+                          : 'text-stone-300'
+                    }
+                  >
+                    <span className="mr-1 text-stone-600">
+                      {new Date(entry.timestamp).toLocaleTimeString()}
+                    </span>
+                    {entry.scriptKey && <span className="mr-1 text-cyan-400">[{entry.scriptKey}]</span>}
+                    {entry.message}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          <p className="config-help">{t('支持指令：tp 28 | event lua:1 | battle 0 | openall')}</p>
         </div>
       </div>
     );

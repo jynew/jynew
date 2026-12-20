@@ -678,6 +678,30 @@ export const Jyx2ModMetaSchema = z.object({
 });
 export type Jyx2ModMeta = z.infer<typeof Jyx2ModMetaSchema>;
 
+/** Values that can be persisted by a MOD-defined entry in the game settings screen. */
+export const ModSettingValueSchema = z.union([z.string(), z.number(), z.boolean()]);
+export type ModSettingValue = z.infer<typeof ModSettingValueSchema>;
+
+export const ModSettingOptionSchema = z.object({
+  value: ModSettingValueSchema,
+  label: z.string().min(1),
+});
+export type ModSettingOption = z.infer<typeof ModSettingOptionSchema>;
+
+/** Declarative game setting that can be edited without writing a UI hook. */
+export const ModSettingEntrySchema = z.object({
+  id: z
+    .string()
+    .min(1)
+    .regex(/^[a-zA-Z_][a-zA-Z0-9_-]*$/, '设置项 ID 必须以字母或下划线开头'),
+  label: z.string().min(1),
+  type: z.enum(['toggle', 'select']),
+  options: z.array(ModSettingOptionSchema).optional(),
+  default: ModSettingValueSchema.optional(),
+  hint: z.string().optional(),
+});
+export type ModSettingEntry = z.infer<typeof ModSettingEntrySchema>;
+
 export const ModAssetCategorySchema = z.enum([
   'prop',
   'character',
@@ -893,6 +917,8 @@ export const ModPackageSchema = z.object({
   preset: z.enum(['classic-wuxia', 'blank']).optional(),
   /** Unified TypeScript MOD scripts (`scripts/<key>.ts`), e.g. `index`, `rules/battle`, `ui/panel`, `events/0`. */
   scripts: z.record(z.string(), z.string()).optional(),
+  /** Declarative MOD settings shown in the game's Settings → MOD tab. */
+  settings: z.array(ModSettingEntrySchema).optional(),
   /** Optional explicit entry script key (defaults to `"index"` when `scripts["index"]` exists). */
   entryScript: z.string().min(1).optional(),
   assets: z.array(ModAssetEntrySchema).optional(),

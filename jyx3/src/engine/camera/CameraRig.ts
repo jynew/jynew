@@ -42,6 +42,7 @@ export class CameraRig {
   private battleSmoothFocus = new THREE.Vector3();
   private battleAutoTarget: THREE.Vector3 | null = null;
   private battleLockedToUnit = true;
+  private battleFollowActiveUnit = true;
   private battleYaw = Math.atan2(-7, 8);
   private battlePitch = Math.atan2(10, Math.hypot(-7, 8));
   private battleDist = Math.hypot(-7, 10, 8);
@@ -153,7 +154,7 @@ export class CameraRig {
     this.battleFocus.copy(center);
     this.battleSmoothFocus.copy(center);
     this.battleAutoTarget = null;
-    this.battleLockedToUnit = true;
+    this.battleLockedToUnit = this.battleFollowActiveUnit;
     this.battleYaw = Math.atan2(off.x, off.z);
     this.battlePitch = Math.atan2(off.y, Math.max(0.01, horiz));
     this.battleDist = Math.max(8, Math.hypot(horiz, off.y));
@@ -178,8 +179,16 @@ export class CameraRig {
   }
 
   public setBattleFocusTarget(worldPos: THREE.Vector3, lock = true): void {
+    if (!this.battleFollowActiveUnit) return;
     this.battleAutoTarget = worldPos.clone();
     if (lock) this.battleLockedToUnit = true;
+  }
+
+  /** Enables or disables automatic framing of the active battle unit. */
+  public setBattleFollowActiveUnit(enabled: boolean): void {
+    this.battleFollowActiveUnit = enabled;
+    this.battleAutoTarget = null;
+    this.battleLockedToUnit = enabled;
   }
 
   public recenterBattle(worldPos: THREE.Vector3): void {
@@ -188,7 +197,7 @@ export class CameraRig {
   }
 
   public followBattleUnit(worldPos: THREE.Vector3): void {
-    if (!this.battleLockedToUnit) return;
+    if (!this.battleFollowActiveUnit || !this.battleLockedToUnit) return;
     this.battleAutoTarget = worldPos.clone();
   }
 

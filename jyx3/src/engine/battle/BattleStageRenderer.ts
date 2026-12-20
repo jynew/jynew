@@ -350,6 +350,11 @@ export class BattleStageRenderer {
     }
   }
 
+  public setBattleCameraFollow(enabled: boolean): void {
+    this.cameraRig.setBattleFollowActiveUnit(enabled);
+    if (enabled) this.recenterActiveUnit();
+  }
+
   public recenterActiveUnit(): void {
     const active = Array.from(this.units.values()).find((u) => u.active && u.alive);
     if (active) {

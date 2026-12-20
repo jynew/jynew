@@ -159,6 +159,23 @@ describe('CameraRig 1:1 JYX2 behavior', () => {
     expect(cam.position.distanceTo(battlePos0)).toBeGreaterThan(1.0);
   });
 
+  it('can keep a fixed battle camera while still allowing manual recentering', () => {
+    const cam = new THREE.PerspectiveCamera(50, 16 / 9, 0.25, 2400);
+    const rig = new CameraRig(cam, createStubDomElement());
+    const start = new THREE.Vector3(0, 0, 0);
+
+    rig.configureBattle(start);
+    rig.setBattleFollowActiveUnit(false);
+    rig.setBattleFocusTarget(new THREE.Vector3(20, 0, 0));
+    rig.updateBattle(0.5);
+
+    expect(rig.battleViewCenter.distanceTo(start)).toBeLessThan(1e-5);
+
+    rig.recenterBattle(new THREE.Vector3(20, 0, 0));
+    rig.updateBattle(0.5);
+    expect(rig.battleViewCenter.x).toBeGreaterThan(19);
+  });
+
   it('supports Unity Scene View editor controls (RMB look + WASD/QE/Shift fly, Alt+LMB orbit, MMB pan, wheel zoom)', () => {
     const cam = new THREE.PerspectiveCamera(50, 16 / 9, 0.25, 2400);
     const rig = new CameraRig(cam, createStubDomElement());

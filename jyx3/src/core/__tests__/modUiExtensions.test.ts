@@ -251,6 +251,26 @@ describe('MOD settings, VFX switch, title flow', () => {
     }
   });
 
+  it('merges editor-authored declarative settings with script settings', async () => {
+    const mod = modWithEntry(`
+      import { defineMod } from 'jyx3';
+      export default defineMod(() => {});
+    `);
+    mod.settings = [
+      { id: 'save_slots', label: '存档数量', type: 'select', options: [{ value: 3, label: '3' }, { value: 5, label: '5' }], default: 3 },
+      { id: 'hard_mode', label: '困难模式', type: 'toggle', default: false },
+    ];
+    const rt = await TsModRuntime.create(mod);
+    try {
+      expect(rt.getSettingEntries().map((entry) => entry.id)).toEqual(['save_slots', 'hard_mode']);
+      expect(rt.getSdk().game.getSetting('save_slots')).toBe(3);
+      rt.applySettingChange('save_slots', 5);
+      expect(rt.getSdk().game.getSetting('save_slots')).toBe(5);
+    } finally {
+      rt.dispose();
+    }
+  });
+
   it('new-game params reach rpg.onRollProtagonist; new hooks are registered', async () => {
     const mod = modWithEntry(`
       import { defineMod } from 'jyx3';

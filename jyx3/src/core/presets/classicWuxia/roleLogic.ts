@@ -556,7 +556,6 @@ function applyExpAndLevelUpImpl(
           }
         } else {
           logs.push(t('{name} 修炼《{name2}》圆满，功力大增！', { name: tMod(next.name), name2: tMod(manual.name) }));
-          next.xiulianItemId = undefined;
           break;
         }
       }

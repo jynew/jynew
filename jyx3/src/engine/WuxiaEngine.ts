@@ -1376,7 +1376,10 @@ export class WuxiaEngine {
       });
     }
 
-    const entityPromises = this.populateSceneEntities(sceneDef, hasRealGlb, mySeq);
+    // Entity models are attached to loading placeholders and continue loading in the
+    // background. They should not keep the scene curtain up after the scene and player
+    // are ready to receive input.
+    this.populateSceneEntities(sceneDef, hasRealGlb, mySeq);
 
     void (async () => {
       try {
@@ -1475,10 +1478,14 @@ export class WuxiaEngine {
           }
         }
 
-        // Preload chest open clips before visibility/open-state snap
+        // Chest animation data is optional for the initial reveal. Start it in the
+        // background so a scene with many chests does not wait on this JSON request.
         if (!this.chestClipsCache && sceneDef.chests.length > 0) {
-          this.chestClipsCache = await fetchChestClips();
-          if (this.disposed || this.loadSeq !== mySeq) return;
+          void fetchChestClips().then((clips) => {
+            if (this.disposed || this.loadSeq !== mySeq) return;
+            this.chestClipsCache = clips;
+            this.applyVisibilityFlags();
+          });
         }
 
         // Locate PlayerBoat on WorldMap
@@ -1514,12 +1521,15 @@ export class WuxiaEngine {
         }
 
         if (hasRealGlb) {
+          // NPC and prop GLBs are optional scene details. Wait for the critical player
+          // model and a short texture settle window, then reveal the scene while the
+          // remaining placeholders resolve in the background.
           await Promise.race([
-            Promise.allSettled([playerReady, ...entityPromises]),
-            new Promise<void>((r) => setTimeout(r, 3500)),
+            playerReady,
+            new Promise<void>((r) => setTimeout(r, 2500)),
           ]);
           if (this.disposed || this.loadSeq !== mySeq) return;
-          await waitForPendingTextures(3500);
+          await waitForPendingTextures(600);
           if (this.disposed || this.loadSeq !== mySeq) return;
           if (this.mode === 'explore') {
             this.restoreRoleAnimations();
@@ -2040,6 +2050,10 @@ export class WuxiaEngine {
 
   public setBattleSpeed(speed: number): void {
     this.battleStage.setBattleSpeed(speed);
+  }
+
+  public setBattleCameraFollow(enabled: boolean): void {
+    this.battleStage.setBattleCameraFollow(enabled);
   }
 
   public recenterBattleCamera(): void {

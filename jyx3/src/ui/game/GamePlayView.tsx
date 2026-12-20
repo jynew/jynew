@@ -157,6 +157,7 @@ export const GamePlayView: React.FC = () => {
     cutsceneWaitActive,
     cutsceneQueue,
     battleSpeed,
+    battleCameraFollow,
     pendingVfx,
     battlePopupDelayMs,
     battleStanceCue,
@@ -328,6 +329,7 @@ export const GamePlayView: React.FC = () => {
     rendererRef.current = renderer;
     setActiveGameRenderer(renderer);
     renderer.setViewportMode(useGameStore.getState().viewportMode);
+    renderer.setBattleCameraFollow(useGameStore.getState().battleCameraFollow);
     return () => {
       setActiveGameRenderer(null);
       renderer.dispose();
@@ -346,6 +348,10 @@ export const GamePlayView: React.FC = () => {
   useEffect(() => {
     rendererRef.current?.setBattleSpeed(battleSpeed);
   }, [battleSpeed]);
+
+  useEffect(() => {
+    rendererRef.current?.setBattleCameraFollow(battleCameraFollow);
+  }, [battleCameraFollow]);
 
   useEffect(() => {
     return () => {

@@ -1272,12 +1272,23 @@ export class TsModRuntime implements CoreHookInvoker {
 
   /** Valid entries returned by `ui.getSettingsExtra`. */
   getSettingEntries() {
-    if (!this.hasHook('ui.getSettingsExtra')) return [];
-    try {
-      return normalizeModSettingEntries(this.invokeHookSync('ui.getSettingsExtra', {}, () => []));
-    } catch {
-      return [];
+    const entries = normalizeModSettingEntries(this.mod.settings ?? []);
+    if (this.hasHook('ui.getSettingsExtra')) {
+      try {
+        // Script entries override the same declarative ID so advanced MODs can add
+        // dynamic labels or choices while retaining editor-authored defaults.
+        for (const entry of normalizeModSettingEntries(
+          this.invokeHookSync('ui.getSettingsExtra', {}, () => [])
+        )) {
+          const index = entries.findIndex((item) => item.id === entry.id);
+          if (index >= 0) entries[index] = entry;
+          else entries.push(entry);
+        }
+      } catch {
+        // Keep declarative settings available when a hook fails.
+      }
     }
+    return entries;
   }
 
   /** Saves a MOD settings value (`settings.<id>` in MOD storage) and fires `game.onSettingChange`. */

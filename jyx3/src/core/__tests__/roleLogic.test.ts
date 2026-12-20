@@ -46,6 +46,29 @@ describe('roleLogic & SaveSchema', () => {
     expect(lvRes.role.xiulianItemId).toBe('cangjian_manual');
   });
 
+  it('keeps a stat-only manual equipped after cultivation completes', () => {
+    const mod = structuredClone(TEST_MOD);
+    const baseManual = mod.items.find((i) => i.id === 'cangjian_manual')!;
+    const manual = {
+      ...baseManual,
+      id: 'stat_only_manual',
+      name: '《无名内功谱》',
+      teachesSkillId: undefined,
+      requiredStat: undefined,
+      expNeeded: 1,
+    };
+    mod.items.push(manual);
+
+    let role = createRoleInstance(mod.characters[0]);
+    const equipRes = useItemOnRole(role, manual, mod);
+    expect(equipRes.ok).toBe(true);
+    role = equipRes.role;
+
+    const result = applyExpAndLevelUp(role, 10, mod);
+    expect(result.role.xiulianItemId).toBe(manual.id);
+    expect(result.role.attack).toBeGreaterThan(role.attack);
+  });
+
   it('validates GameSaveData round-trip against GameSaveDataSchema', () => {
     const protDef = TEST_MOD.characters.find((c) => c.id === TEST_MOD.protagonistId)!;
     const role = createRoleInstance(protDef);

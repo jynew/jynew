@@ -29,6 +29,7 @@ import {
   SettingsCard,
   SettingsToggleRow,
 } from './SettingsWidgets';
+import { ModSettingsSection } from './ModSettingsSection';
 import { t } from '../../../core/i18n';
 import { useLocale } from '../../common/useI18n';
 
@@ -734,6 +735,9 @@ export const GameplayRulesSection: React.FC = () => {
           </div>
         </div>
       </SettingsCard>
+
+      {/* 5. Declarative MOD settings */}
+      <ModSettingsSection />
     </div>
   );
 };

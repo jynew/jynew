@@ -437,6 +437,8 @@ const CardDraftStage: React.FC<CardDraftStageProps> = ({ widget, theme, onTrigge
                   onClick={() => {
                     if (!isFlipped) {
                       flipCard(card);
+                    } else {
+                      handlePickCard(card);
                     }
                   }}
                 >

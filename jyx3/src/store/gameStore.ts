@@ -349,6 +349,17 @@ function loadSavedBattleSpeed(): number {
   return 1;
 }
 
+function loadSavedBattleCameraFollow(): boolean {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('jyx3_battle_camera_follow') : null;
+    if (raw === '0' || raw === 'false') return false;
+    if (raw === '1' || raw === 'true') return true;
+  } catch {
+    // Ignore storage restriction
+  }
+  return true;
+}
+
 interface PendingVfxPayload {
   style: string;
   vfxConfig?: SkillVfxConfig;
@@ -397,6 +408,8 @@ interface GameStoreState {
   autoBattle: boolean;
   /** Battle speed scale (0.5–4). */
   battleSpeed: number;
+  /** Automatically frame the active unit during tactical battles. */
+  battleCameraFollow: boolean;
   /** Speeds the HUD speed button cycles through (`null` = engine default). */
   battleSpeedSteps: number[] | null;
   graphicsQuality: GraphicsQuality;
@@ -490,6 +503,7 @@ interface GameStoreState {
   toggleAudio: () => void;
   setGraphicsQuality: (quality: GraphicsQuality) => void;
   setViewportMode: (mode: ViewportMode) => void;
+  setBattleCameraFollow: (enabled: boolean) => void;
   pushToast: (text: string, tone?: 'info' | 'success' | 'warn') => void;
   ackCutsceneCommands: (upToId: number) => void;
   resolveCutsceneCommand: (cmdId: number) => void;
@@ -1531,6 +1545,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   battleUi: { mode: 'menu' },
   autoBattle: false,
   battleSpeed: loadSavedBattleSpeed(),
+  battleCameraFollow: loadSavedBattleCameraFollow(),
   battleSpeedSteps: null,
   graphicsQuality: loadSavedQuality(),
   viewportMode: loadSavedViewportMode(),
@@ -1889,6 +1904,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       // Ignore storage restriction
     }
     set({ viewportMode });
+  },
+
+  setBattleCameraFollow: (enabled) => {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('jyx3_battle_camera_follow', enabled ? '1' : '0');
+      }
+    } catch {
+      // Ignore storage restriction
+    }
+    set({ battleCameraFollow: enabled });
   },
 
   ackCutsceneCommands: (upToId) => {

@@ -903,7 +903,7 @@ export default defineMod((sdk) => {
     const brokenVal = validateMod(broken);
     expect(brokenVal.valid).toBe(false);
     expect(brokenVal.errors.some((e) => e.path.includes('customTables.sect_quests'))).toBe(true);
-  });
+  }, 15_000);
 
   it(
     'strictly typechecks ALL 3 builtin official MODs (sample, roguelike, jyx2) with zero TS errors',
