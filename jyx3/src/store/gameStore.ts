@@ -2330,9 +2330,26 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         npc.eventIndex !== undefined
           ? state.runtime.eventOverrides[getOverrideKey(scene.id, npc.eventIndex)]
           : undefined;
+      // The classic JYX2 data describes Wei Xiaobao's roaming copies as hidden
+      // scene objects without an event id. Once one is revealed by the inn
+      // transport command it must still open his merchant dialogue. Keep this
+      // fallback here so every inn behaves consistently, including saves made
+      // before the object override was written.
+      const isWeiXiaobaoObject =
+        npc.entityKind === 'object' &&
+        npc.targetNodePaths?.some((path) => /(?:^|\/)Dynamic\/(?:韦小宝|weixiaobao)$/i.test(path));
+      const isConfiguredShopKeeper =
+        npc.eventIndex !== undefined &&
+        state.activeMod.shops.some(
+          (shop) => shop.id === scene.id && String(shop.triggerEventId) === String(npc.eventIndex)
+        );
+      const defaultEventId =
+        !useItemId && (isWeiXiaobaoObject || isConfiguredShopKeeper) && !npc.eventId
+          ? 'lua:938'
+          : npc.eventId;
       const evId = useItemId
         ? ov?.useItemEventId ?? npc.useItemEventId
-        : ov?.interactiveEventId ?? npc.eventId;
+        : ov?.interactiveEventId ?? defaultEventId;
 
       if (evId && evId !== '-1' && evId !== 'lua:-1') {
         await get().runEventById(evId, {
@@ -3160,8 +3177,20 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           });
           if (showHint && ch) get().pushToast(tr('【{name}】离开了队伍', { name: tMod(ch.name) }), 'info');
         },
-        inTeam: (roleId) =>
-          Boolean(get().runtime?.party.some((p) => p.characterId === String(roleId))),
+        inTeam: (roleId) => {
+          const wanted = String(roleId);
+          const def = get().activeMod.characters.find(
+            (character) => String(character.id) === wanted || character.name === wanted
+          );
+          const canonicalId = String(def?.id ?? wanted);
+          return Boolean(
+            get().runtime?.party.some(
+              (member) =>
+                String(member.characterId) === canonicalId ||
+                (def !== undefined && member.name === def.name)
+            )
+          );
+        },
         teamIsFull: () => (get().runtime?.party.length ?? 0) >= getModRules().maxTeamSize,
         getTeamMembersCount: () => get().runtime?.party.length ?? 0,
         getTeamTotalLevel: () =>
