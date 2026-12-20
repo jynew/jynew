@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { PropKind } from '../../../core/schema/modSchema';
 import { t } from '../../../core/i18n';
+import { parseEventTriggerRef } from '../../../core/runtime/triggerResolver';
 import { useLocale } from '../../common/useI18n';
 
 export const ASSET_DRAG_MIME = 'application/x-jyx3-editor-asset';
@@ -100,6 +101,12 @@ export const ComponentSection: React.FC<{
   );
 };
 
+/**
+ * Event trigger field: free text with search suggestions (every TS script export `#run` and every
+ * legacy event graph). Accepts any trigger syntax the runtime understands (`lua:695`,
+ * `events/695#run`, `ts:...`, `api:...`, event graph ids) and shows what the value resolves to,
+ * so converted MODs whose triggers use the legacy `lua:<key>` form are not shown as unlinked.
+ */
 export const EventSelect: React.FC<{
   value: string;
   emptyLabel: string;
@@ -108,30 +115,88 @@ export const EventSelect: React.FC<{
   onChange: (val: string) => void;
 }> = ({ value, emptyLabel, events, luaKeys, onChange }) => {
   useLocale();
-  const listId = `event-select-${React.useId().replace(/:/g, '')}`;
+  const listId = useId();
+  const [text, setText] = useState(value);
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    if (!focused) setText(value);
+  }, [value, focused]);
+
+  const scriptMap = useMemo(
+    () => Object.fromEntries(luaKeys.map((k) => [k, ''])) as Record<string, string>,
+    [luaKeys]
+  );
+  const eventIds = useMemo(() => new Set(events.map((e) => e.id)), [events]);
+  const commit = (raw: string) => {
+    const next = raw.trim();
+    if (next !== value) onChange(next);
+  };
+
+  const shown = focused ? text.trim() : value;
+  const parsed = parseEventTriggerRef(shown, scriptMap, eventIds);
+  let status: { text: string; tone: 'muted' | 'ok' | 'bad' };
+  if (parsed.kind === 'disabled') {
+    status = { text: shown ? t('（已禁用）') : emptyLabel, tone: 'muted' };
+  } else if (parsed.kind === 'api') {
+    status = { text: t('→ 自定义 API：{name}', { name: parsed.apiName ?? '' }), tone: 'ok' };
+  } else if (parsed.kind === 'eventGraph') {
+    const ev = events.find((e) => e.id === parsed.eventGraphId);
+    status = { text: t('→ [事件] {name}', { name: ev?.name ?? parsed.eventGraphId ?? '' }), tone: 'ok' };
+  } else if (parsed.kind === 'script' && parsed.scriptKey && parsed.scriptKey in scriptMap) {
+    status = {
+      text: t('→ 脚本 scripts/{key}.ts#{fn}', { key: parsed.scriptKey, fn: parsed.exportName || 'run' }),
+      tone: 'ok',
+    };
+  } else {
+    status = { text: t('未找到脚本或事件：{ref}', { ref: shown }), tone: 'bad' };
+  }
+
   return (
-    <>
+    <div>
       <input
-        className="inp"
         list={listId}
-        value={value}
+        value={text}
         placeholder={emptyLabel}
-        role="combobox"
-        onChange={(e) => onChange(e.target.value)}
+        spellCheck={false}
+        onFocus={() => setFocused(true)}
+        onChange={(e) => {
+          const next = e.target.value;
+          setText(next);
+          // Picking a suggestion commits at once; typed text commits on blur / Enter.
+          if (luaKeys.some((k) => `${k}#run` === next) || eventIds.has(next)) commit(next);
+        }}
+        onBlur={() => {
+          setFocused(false);
+          commit(text);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') commit((e.target as HTMLInputElement).value);
+          if (e.key === 'Escape') setText(value);
+        }}
+        className="inp"
+        aria-label={emptyLabel}
       />
       <datalist id={listId}>
-        {luaKeys.slice(0, 200).map((k) => (
-          <option key={`${k}#run`} value={`${k}#run`} label={`[TS] ${k}#run`} />
+        {luaKeys.map((k) => (
+          <option key={`${k}#run`} value={`${k}#run`}>
+            {t('TypeScript 脚本 (scripts/*.ts)')}
+          </option>
         ))}
         {events.map((ev) => (
-          <option
-            key={ev.id}
-            value={ev.id}
-            label={`${t('[事件]')} ${ev.name} (${ev.id})`}
-          />
+          <option key={ev.id} value={ev.id}>
+            {t('[事件]')} {ev.name}
+          </option>
         ))}
       </datalist>
-    </>
+      <div
+        className={`mt-0.5 truncate text-[10px] ${
+          status.tone === 'ok' ? 'text-emerald-400/80' : status.tone === 'bad' ? 'text-rose-400' : 'text-stone-500'
+        }`}
+        title={status.text}
+      >
+        {status.text}
+      </div>
+    </div>
   );
 };
 

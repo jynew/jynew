@@ -2431,6 +2431,21 @@
         }
       }
     },
+    "network": {
+      "type": "object",
+      "properties": {
+        "allow": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
     "modelProfiles": {
       "type": "object",
       "additionalProperties": {

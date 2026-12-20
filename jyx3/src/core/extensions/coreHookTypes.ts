@@ -89,7 +89,25 @@ export interface RolePanelExtraAction {
   disabled?: boolean;
 }
 
+/** A chip under the party-sheet attributes (bonds, factions, specialties). */
+export interface RolePanelExtraTag {
+  label: string;
+  /** CSS color of the chip text. */
+  color?: string;
+  /** Tooltip. */
+  hint?: string;
+  /** Custom API called with `[characterId, tagId]` when the chip is clicked. */
+  actionApi?: string;
+  id?: string;
+}
+
 export interface RolePanelExtraData {
+  /** Title / epithet shown after the name (rich text: `<color=#7c5>茶恩寺传人</color>`). */
+  title?: string;
+  /** CSS color of the role's name in the sheet header. */
+  nameColor?: string;
+  /** Chips shown under the attributes. */
+  tags?: RolePanelExtraTag[];
   extraLines?: string[];
   tabs?: RolePanelExtraTab[];
   actions?: RolePanelExtraAction[];
@@ -130,6 +148,12 @@ export interface BattleHudExtraAction {
 }
 
 export interface BattleHudExtraData {
+  /** Heading in the top-left corner (e.g. the battlefield name). Rich text. */
+  title?: string;
+  /** CSS color of a unit's name in the actor panel, inspect panel and hit forecast, by `unitId`. */
+  unitNameColors?: Record<string, string>;
+  /** Extra rich-text lines under a unit's vitals (actor and inspect panels), by `unitId`. */
+  unitLines?: Record<string, string[]>;
   badges?: BattleHudExtraBadge[];
   unitBadges?: Record<string, string[]>;
   activeHurtText?: string;
@@ -218,10 +242,45 @@ export interface MainHudExtraButton {
   actionApi: string;
 }
 
+/** One line of the exploration HUD corner (`MainHudExtraData.lines`). */
+export interface MainHudExtraLine {
+  /** Rich text: `<color=orange>群侠</color> 冬三月十五`. */
+  text: string;
+  /** CSS color for the whole line. */
+  color?: string;
+  /** Tooltip. */
+  hint?: string;
+  /** Custom API called with `[]` when the line is clicked. */
+  actionApi?: string;
+}
+
+/** A party card in the exploration HUD strip (`MainHudExtraData.partyCards`). */
+export interface MainHudPartyCard {
+  characterId: string;
+  /** Name override (default: the role's name). */
+  name?: string;
+  nameColor?: string;
+  /** Short rich-text lines under the name (power, vitals...). */
+  lines?: string[];
+  /** Custom API called with `[characterId]` on click (default: opens the party sheet). */
+  actionApi?: string;
+}
+
 export interface MainHudExtraData {
   statusText?: string;
   difficultyBadge?: string;
   quickButtons?: MainHudExtraButton[];
+  /** Extra lines in the HUD corner, after `difficultyBadge` / `statusText`. */
+  lines?: Array<string | MainHudExtraLine>;
+  /** Party strip along the bottom of the exploration screen. */
+  partyCards?: MainHudPartyCard[];
+  /** CSS color of the leader's name in the HUD header. */
+  leaderNameColor?: string;
+  /**
+   * Re-query the hook every N ms (min 250) while exploring, for clocks and timers. Without it the
+   * HUD refreshes only when game state changes.
+   */
+  refreshMs?: number;
 }
 
 export interface ShopConfigExtension {
@@ -326,6 +385,32 @@ export interface ModVideoOptions {
   volume?: number;
   /** How the video fills the screen (default `'contain'`). */
   fit?: 'contain' | 'cover';
+}
+
+/** `sdk.net.request` input (see `src/core/runtime/modNet.ts`). */
+export interface ModNetRequest {
+  url: string;
+  method?: 'GET' | 'POST';
+  /** Appended to the URL as `?k=v&...` (values URI-encoded). */
+  query?: Record<string, string | number | boolean | null | undefined>;
+  /** POST body: a string is sent as is, an object as JSON. */
+  body?: string | Record<string, unknown> | unknown[];
+  /** Only `content-type` and `accept` are forwarded. */
+  headers?: Record<string, string>;
+  /** Default 15000, clamped to 1000..60000. */
+  timeoutMs?: number;
+}
+
+export type ModNetErrorKind = 'not-allowed' | 'bad-request' | 'timeout' | 'network';
+
+export interface ModNetResponse {
+  ok: boolean;
+  status: number;
+  text: string;
+  /** Set when no HTTP response was received (`status` is 0). */
+  error?: ModNetErrorKind;
+  /** The final URL (with `query`). */
+  url: string;
 }
 
 export type LoadingScreenKind = 'scene' | 'battle' | 'mod';
@@ -862,6 +947,8 @@ export interface ModExtensionHostAdapter {
   openBag?: (opts?: ModOpenBagOptions) => void;
   /** Copies text to the system clipboard. */
   copyText?: (text: string) => Promise<boolean>;
+  /** `fetch` used by `sdk.net.request` (tests inject a fake; default: the global `fetch`). */
+  netFetch?: typeof fetch;
   /** Runs a story event (trigger ref) with a full story context; `false` when another event is running. */
   runEvent?: (eventId: string, opts?: ModRunEventOptions) => Promise<boolean>;
 

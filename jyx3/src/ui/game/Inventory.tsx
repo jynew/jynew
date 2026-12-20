@@ -31,6 +31,7 @@ import './inventory.css';
 import {
   toLuaArray,
   type RolePanelExtraAction,
+  type RolePanelExtraTag,
   type RolePanelExtraData,
   type RolePanelExtraTab,
   type ShopConfigExtension,
@@ -181,6 +182,9 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const extraActions = rolePanelExtra?.actions
     ? toLuaArray<RolePanelExtraAction>(rolePanelExtra.actions)
     : [];
+  const extraTags = toLuaArray<RolePanelExtraTag>(rolePanelExtra?.tags).filter((tag) => tag && tag.label);
+  const roleNameStyle = rolePanelExtra?.nameColor ? { color: rolePanelExtra.nameColor } : undefined;
+  const roleTitle = rolePanelExtra?.title ? renderRichWuxiaText(tMod(String(rolePanelExtra.title))) : null;
   const activeExtraTab = activeExtraTabId
     ? (extraTabs.find((t) => t.id === activeExtraTabId) ?? null)
     : null;
@@ -265,7 +269,7 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             <Portrait large id={role.portraitId} name={tMod(role.name)} />
             <div className="ink-sign">
               <span className="ink-seal">{selectedIdx === 0 ? tr('主角') : tr('同伴')}</span>
-              {tMod(role.name)}
+              <span style={roleNameStyle}>{tMod(role.name)}</span>
             </div>
           </div>
           <div className="team-slots ink-scroll">
@@ -297,7 +301,8 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           <div className="ink-scroll" data-scroll="detail" key={role.characterId}>
             <div className="ink-row">
               <h3>
-                {tMod(role.name)} · {role.level} {tr('级')}
+                <span style={roleNameStyle}>{tMod(role.name)}</span> · {role.level} {tr('级')}
+                {roleTitle && <small className="team-title"> {roleTitle}</small>}
               </h3>
               <span className="team-mp">
                 {role.mpType === 'yin' ? tr('阴性') : role.mpType === 'yang' ? tr('阳性') : tr('调和')}{tr('内力')}
@@ -321,6 +326,32 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             {extraLines.map((line, i) => (
               <p key={i}>{renderRichWuxiaText(tMod(String(line)))}</p>
             ))}
+            {extraTags.length > 0 && (
+              <div className="team-tags">
+                {extraTags.map((tag, i) =>
+                  tag.actionApi ? (
+                    <button
+                      key={tag.id ?? i}
+                      title={tag.hint ? tMod(tag.hint) : undefined}
+                      style={tag.color ? { color: tag.color } : undefined}
+                      onClick={() =>
+                        void invokeCustomLuaApi(String(tag.actionApi), [role.characterId, tag.id ?? tag.label])
+                      }
+                    >
+                      {tMod(tag.label)}
+                    </button>
+                  ) : (
+                    <span
+                      key={tag.id ?? i}
+                      title={tag.hint ? tMod(tag.hint) : undefined}
+                      style={tag.color ? { color: tag.color } : undefined}
+                    >
+                      {tMod(tag.label)}
+                    </span>
+                  )
+                )}
+              </div>
+            )}
             <div className="ink-tabs">
               <button aria-pressed={!activeExtraTab} onClick={() => setActiveExtraTabId(null)}>
                 {tr('已习武功')} {role.skills.length}

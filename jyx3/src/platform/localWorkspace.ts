@@ -38,6 +38,7 @@ import {
   type ModCatalogEntry,
   type ModCloneOrigin,
   type ModSourceConfig,
+  type ResolvedStoreModItem,
 } from '../core/store/modSourceSchema';
 import { createBlankMod } from '../data/blankMod';
 import {
@@ -1998,6 +1999,42 @@ export function resolveStoreEntryAssetUrl(
     return `/__jyx3_fs__/asset/${token}/${encodedRel}`;
   }
   return resolveImageAssetUrl(trimmed);
+}
+
+/**
+ * The local project binding behind a store catalog item (disk folder, granted folder handle or
+ * browser storage), or `undefined` for remote / built-in packages. Every play entry point (hub
+ * launch, URL route, "continue save" in the detail panel) must hand this to
+ * `setActiveModAssetContext`, or the MOD's own `assets/...` files cannot be resolved.
+ */
+export function buildStoreItemBinding(
+  item: ResolvedStoreModItem,
+  modId: string
+): LocalProjectBinding | undefined {
+  if (item.entry.projectPath) {
+    return {
+      backend: 'disk-path',
+      projectPath: item.entry.projectPath,
+      modId,
+      format: item.entry.projectFormat === 'single-file' ? 'single-file' : 'directory',
+      clonedFrom: item.entry.clonedFrom,
+    };
+  }
+  if (item.entry.fsHandleKey) {
+    return {
+      backend: 'fs-handle',
+      handleKey: item.entry.fsHandleKey,
+      dirName: item.sourceName,
+      relativePath: item.entry.fsRelativePath || undefined,
+      modId,
+      format: 'directory',
+      clonedFrom: item.entry.clonedFrom,
+    };
+  }
+  if (item.sourceKind === 'local') {
+    return { backend: 'browser-idb', modId, format: 'storage', clonedFrom: item.entry.clonedFrom };
+  }
+  return undefined;
 }
 
 export function clearAssetBlobUrlCache(): void {

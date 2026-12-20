@@ -1620,6 +1620,11 @@ const messages: TranslationCatalog = {
   "暂无 MOD 设置项，点击右上角新增。": "目前沒有 MOD 設定項，請點擊右上角新增。",
   "值": "值",
   "MOD 游戏设置项": "MOD 遊戲設定項",
+  "（已禁用）": "（已停用）",
+  "→ 自定义 API：{name}": "→ 自訂 API：{name}",
+  "→ [事件] {name}": "→ [事件] {name}",
+  "→ 脚本 scripts/{key}.ts#{fn}": "→ 腳本 scripts/{key}.ts#{fn}",
+  "未找到脚本或事件：{ref}": "找不到腳本或事件：{ref}",
 };
 
 export default messages;

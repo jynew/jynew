@@ -65,6 +65,7 @@ const messages: TranslationCatalog = {
   "{val}·左右互搏": "{val}·左右互搏",
   "【{name}】加入了队伍！": "【{name}】加入了隊伍！",
   "【{name}】开战！": "【{name}】開戰！",
+  "队伍": "隊伍",
   "【{name}】离开了队伍": "【{name}】離開了隊伍",
   "【{name}】无法直接使用": "【{name}】無法直接使用",
   "【{name}】已售罄！": "【{name}】已售罄！",

@@ -1620,6 +1620,11 @@ const messages: TranslationCatalog = {
   "暂无 MOD 设置项，点击右上角新增。": "MOD 설정이 없습니다. 오른쪽 위의 추가를 클릭하세요.",
   "值": "값",
   "MOD 游戏设置项": "MOD 게임 설정",
+  "（已禁用）": "(비활성)",
+  "→ 自定义 API：{name}": "→ 사용자 API: {name}",
+  "→ [事件] {name}": "→ [이벤트] {name}",
+  "→ 脚本 scripts/{key}.ts#{fn}": "→ 스크립트 scripts/{key}.ts#{fn}",
+  "未找到脚本或事件：{ref}": "스크립트나 이벤트를 찾을 수 없음: {ref}",
 };
 
 export default messages;

@@ -21,6 +21,8 @@ import {
   toLuaArray,
   type MainHudExtraButton,
   type MainHudExtraData,
+  type MainHudExtraLine,
+  type MainHudPartyCard,
 } from '../../core/extensions/coreHookTypes';
 import { expNeededForLevel } from '../../core/rpg/roleLogic';
 import { SceneRenderer, type ScreenLabelItem } from '../../engine/SceneRenderer';
@@ -187,6 +189,9 @@ export const GamePlayView: React.FC = () => {
   } = useGameStore();
 
   const [labels, setLabels] = useState<ScreenLabelItem[]>([]);
+  /** Bumped by `MainHudExtraData.refreshMs` so the MOD HUD hook is queried again. */
+  const [, setHudTick] = useState(0);
+  const hudRefreshMsRef = useRef(0);
   const [popups, setPopups] = useState<FloatingPopup[]>([]);
   const [nearTarget, setNearTarget] = useState<{
     kind: 'npc' | 'chest' | 'portal';
@@ -243,6 +248,23 @@ export const GamePlayView: React.FC = () => {
     notifyBattleVisualReady,
     tactics,
   };
+
+  // Runs after every render: (re)starts the HUD refresh timer when `refreshMs` changes.
+  const hudTimerRef = useRef<{ ms: number; id: number | null }>({ ms: 0, id: null });
+  useEffect(() => {
+    const ms = hudRefreshMsRef.current;
+    const timer = hudTimerRef.current;
+    if (ms === timer.ms) return;
+    if (timer.id !== null) window.clearInterval(timer.id);
+    timer.ms = ms;
+    timer.id = ms ? window.setInterval(() => setHudTick((n) => (n + 1) % 1_000_000), ms) : null;
+  });
+  useEffect(
+    () => () => {
+      if (hudTimerRef.current.id !== null) window.clearInterval(hudTimerRef.current.id);
+    },
+    []
+  );
 
   const editorActiveProject = useEditorStore((s) => s.activeProject);
 
@@ -914,6 +936,14 @@ export const GamePlayView: React.FC = () => {
   const extraQuickBtns = mainHudExtra?.quickButtons
     ? toLuaArray<MainHudExtraButton>(mainHudExtra.quickButtons)
     : [];
+  const extraHudLines = toLuaArray<string | MainHudExtraLine>(mainHudExtra?.lines)
+    .map((ln) => (typeof ln === 'string' ? { text: ln } : ln))
+    .filter((ln): ln is MainHudExtraLine => Boolean(ln && typeof ln.text === 'string' && ln.text));
+  const partyCards = toLuaArray<MainHudPartyCard>(mainHudExtra?.partyCards).filter(
+    (c) => c && runtime.party.some((r) => r.characterId === String(c.characterId))
+  );
+  const hudRefreshMs = Number(mainHudExtra?.refreshMs) > 0 ? Math.max(250, Number(mainHudExtra?.refreshMs)) : 0;
+  hudRefreshMsRef.current = hudRefreshMs;
 
   return (
     <div className="game-stage relative h-full w-full overflow-hidden bg-black select-none">
@@ -1058,7 +1088,10 @@ export const GamePlayView: React.FC = () => {
               <div className="world-hero">
                 <Portrait name={tMod(lead.name)} id={lead.portraitId} />
                 <div title={`${tr('经验')} ${lead.exp} / ${expNeed}`}>
-                  <b>{tMod(lead.name)}</b> <small>{lead.level} {tr('级')}</small>
+                  <b style={mainHudExtra?.leaderNameColor ? { color: mainHudExtra.leaderNameColor } : undefined}>
+                    {tMod(lead.name)}
+                  </b>{' '}
+                  <small>{lead.level} {tr('级')}</small>
                   <Meter value={lead.exp} total={expNeed} kind="exp" />
                   <small className="sr-only">
                     {tr('经验')}　{lead.exp} / {expNeed}
@@ -1094,6 +1127,27 @@ export const GamePlayView: React.FC = () => {
           <aside className="world-more">
             {mainHudExtra?.difficultyBadge && <span>{tMod(mainHudExtra.difficultyBadge)}</span>}
             {mainHudExtra?.statusText && <span>{tMod(mainHudExtra.statusText)}</span>}
+            {extraHudLines.map((ln, i) =>
+              ln.actionApi ? (
+                <button
+                  key={`l${i}`}
+                  className="world-more-line"
+                  title={ln.hint ? tMod(ln.hint) : undefined}
+                  style={ln.color ? { color: ln.color } : undefined}
+                  onClick={() => void invokeCustomLuaApi(String(ln.actionApi), [])}
+                >
+                  {renderRichWuxiaText(tMod(ln.text))}
+                </button>
+              ) : (
+                <span
+                  key={`l${i}`}
+                  title={ln.hint ? tMod(ln.hint) : undefined}
+                  style={ln.color ? { color: ln.color } : undefined}
+                >
+                  {renderRichWuxiaText(tMod(ln.text))}
+                </span>
+              )
+            )}
             {extraQuickBtns.map((btn) => (
               <button key={btn.id} onClick={() => void invokeCustomLuaApi(btn.actionApi, [])}>
                 {tMod(btn.label)}
@@ -1122,6 +1176,33 @@ export const GamePlayView: React.FC = () => {
                 )}
               </div>
             )}
+          {partyCards.length > 0 && (
+            <div className="world-party" aria-label={tr('队伍')}>
+              {partyCards.map((card) => {
+                const member = runtime.party.find((r) => r.characterId === String(card.characterId));
+                if (!member) return null;
+                const name = tMod(card.name || member.name);
+                return (
+                  <button
+                    key={member.characterId}
+                    onClick={() =>
+                      card.actionApi
+                        ? void invokeCustomLuaApi(card.actionApi, [member.characterId])
+                        : setModal('team')
+                    }
+                  >
+                    <Portrait id={member.portraitId} name={name} />
+                    <span>
+                      <b style={card.nameColor ? { color: card.nameColor } : undefined}>{name}</b>
+                      {toLuaArray<string>(card.lines).map((ln, i) => (
+                        <small key={i}>{renderRichWuxiaText(tMod(String(ln)))}</small>
+                      ))}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {device === 'touch' && (
             <Thumbstick
               move={(v) => {

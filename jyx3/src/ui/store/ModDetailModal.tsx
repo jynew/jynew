@@ -39,7 +39,11 @@ import {
   JYX3_WORKSHOP_COMPAT_TAG,
 } from '../../core/store/steamWorkshop';
 import { useWorkshopStore } from '../../store/workshopStore';
-import { openDiskPathInExplorer } from '../../platform/localWorkspace';
+import {
+  buildStoreItemBinding,
+  openDiskPathInExplorer,
+  setActiveModAssetContext,
+} from '../../platform/localWorkspace';
 import { getEngineTrust, revokeEngineTrust } from '../../platform/engineModTrust';
 import { formatByteSize } from './ModInstallStatus';
 import { builtinOfflineManifestUrl, canUseWebOfflineCopies } from '../../platform/webOfflineCopies';
@@ -54,7 +58,7 @@ import { useEscapeKey } from '../common/useEscapeKey';
 import { SteamWorkshopPublishModal } from '../editor/SteamWorkshopPublishModal';
 import { SteamIcon } from '../game/Ink';
 import type { ModPackage } from '../../core/schema/modSchema';
-import { t } from '../../core/i18n';
+import { setActiveModI18nContext, t } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
 
 interface ModDetailModalProps {
@@ -232,11 +236,17 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
     try {
       const pkg = await resolveModPackage(item, { forPlay: true });
       recordPlayed(entry.id);
+      // Same context as a normal launch, or the MOD's own assets/ files (scene GLB, terrain,
+      // models, item icons) resolve to nothing after loading the save.
+      const binding = buildStoreItemBinding(item, pkg.meta.id);
+      setActiveModAssetContext(binding ?? null, pkg.meta.id);
+      await setActiveModI18nContext(pkg.meta.id, pkg.locales);
       useGameStore.getState().setActiveMod(pkg, {
         sourceKind: item.sourceKind,
         sourceId: item.sourceId,
         sourceName: item.sourceName,
         writable: item.entry.writable,
+        binding,
       });
       onClose();
       loadFromSave(sv);

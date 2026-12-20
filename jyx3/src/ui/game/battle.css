@@ -1115,3 +1115,17 @@ html[data-nav='keys'] .forecast-list {
     display: none;
   }
 }
+
+/* MOD extras (`ui.getBattleHudExtra`) */
+.battle-edge > .battle-title {
+  font-family: var(--song);
+  font-size: 1.2em;
+  letter-spacing: 0.12em;
+  border-left: 2px solid #d4af68aa;
+}
+.battle-unit-lines {
+  margin-top: 2px;
+  font-size: 0.82em;
+  line-height: 1.35;
+  opacity: 0.92;
+}

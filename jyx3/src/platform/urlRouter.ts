@@ -13,6 +13,7 @@ import { canEditStoreMod, type ResolvedStoreModItem } from '../core/store/modSou
 import { createBlankMod } from '../data/blankMod';
 import { isTauriRuntime } from './storage';
 import {
+  buildStoreItemBinding,
   openLocalProjectFromPath,
   readModPackageFromLocalEntry,
   setActiveModAssetContext,
@@ -246,41 +247,6 @@ function findMatchingStoreItem(opts: {
   return byId ?? null;
 }
 
-function buildBindingFromStoreItem(
-  item: ResolvedStoreModItem,
-  mod: ModPackage
-): LocalProjectBinding | undefined {
-  if (item.entry.projectPath) {
-    return {
-      backend: 'disk-path',
-      projectPath: item.entry.projectPath,
-      modId: mod.meta.id,
-      format: item.entry.projectFormat === 'single-file' ? 'single-file' : 'directory',
-      clonedFrom: item.entry.clonedFrom,
-    };
-  }
-  if (item.entry.fsHandleKey) {
-    return {
-      backend: 'fs-handle',
-      handleKey: item.entry.fsHandleKey,
-      dirName: item.sourceName,
-      relativePath: item.entry.fsRelativePath || undefined,
-      modId: mod.meta.id,
-      format: 'directory',
-      clonedFrom: item.entry.clonedFrom,
-    };
-  }
-  if (item.sourceKind === 'local') {
-    return {
-      backend: 'browser-idb',
-      modId: mod.meta.id,
-      format: 'storage',
-      clonedFrom: item.entry.clonedFrom,
-    };
-  }
-  return undefined;
-}
-
 async function resolvePlayableModForRoute(opts: {
   modId: string;
   sourceId?: string;
@@ -320,7 +286,7 @@ async function resolvePlayableModForRoute(opts: {
   });
   if (matched) {
     const pkg = await useModStore.getState().resolveModPackage(matched, { forPlay: true });
-    const binding = buildBindingFromStoreItem(matched, pkg);
+    const binding = buildStoreItemBinding(matched, pkg.meta.id);
     return {
       mod: pkg,
       binding,

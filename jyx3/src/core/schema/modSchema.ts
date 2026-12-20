@@ -827,6 +827,17 @@ export const ModRulesSchema = z.object({
 });
 export type ModRules = z.infer<typeof ModRulesSchema>;
 
+/**
+ * Hosts the MOD's scripts may call through `sdk.net.request`. Each entry is an `http(s)://` URL
+ * prefix (`https://example.com/api/`); requests to anything else are refused.
+ */
+export const ModNetworkSchema = z.object({
+  allow: z.array(z.string().regex(/^https?:\/\/[^\s/]+/i)).max(16).default([]),
+  /** Why the MOD goes online, shown to players. */
+  reason: z.string().max(200).optional(),
+});
+export type ModNetwork = z.infer<typeof ModNetworkSchema>;
+
 export const ModelProfileSchema = z.object({
   /**
    * Built-in motion bank rig whose animations drive this model (e.g. `"Heyunduo"`). The model's
@@ -909,6 +920,8 @@ export const ModPackageSchema = z.object({
   customTables: z.array(CustomTableDefSchema).optional(),
   /** Engine limits (skill level, team size, attribute caps...) this MOD raises or lowers. */
   rules: ModRulesSchema.optional(),
+  /** URL prefixes reachable through `sdk.net.request`. */
+  network: ModNetworkSchema.optional(),
   /** Per-model presentation overrides (borrowed motion rig, re-skinned textures), keyed by model URL. */
   modelProfiles: z.record(z.string(), ModelProfileSchema).optional(),
   /** The MOD's own weapon meshes and hand mounts, merged over the built-in weapon catalog. */

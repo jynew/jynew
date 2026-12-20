@@ -1,6 +1,10 @@
 import { setActiveModI18nContext, t } from '../../core/i18n';
 import { canEditStoreMod, type ResolvedStoreModItem } from '../../core/store/modSourceSchema';
-import { readModPackageFromLocalEntry, setActiveModAssetContext } from '../../platform/localWorkspace';
+import {
+  buildStoreItemBinding,
+  readModPackageFromLocalEntry,
+  setActiveModAssetContext,
+} from '../../platform/localWorkspace';
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { useModStore } from '../../store/modStore';
@@ -44,35 +48,7 @@ export function useStoreModLaunch(onNeedsClone: (item: ResolvedStoreModItem) => 
       } else {
         const pkg = await resolveModPackage(item, { forPlay: true });
         recordPlayed(item.entry.id);
-        const localBinding = item.entry.projectPath
-          ? {
-              backend: 'disk-path' as const,
-              projectPath: item.entry.projectPath,
-              modId: pkg.meta.id,
-              format:
-                item.entry.projectFormat === 'single-file'
-                  ? ('single-file' as const)
-                  : ('directory' as const),
-              clonedFrom: item.entry.clonedFrom,
-            }
-          : item.entry.fsHandleKey
-            ? {
-                backend: 'fs-handle' as const,
-                handleKey: item.entry.fsHandleKey,
-                dirName: item.sourceName,
-                relativePath: item.entry.fsRelativePath || undefined,
-                modId: pkg.meta.id,
-                format: 'directory' as const,
-                clonedFrom: item.entry.clonedFrom,
-              }
-            : item.sourceKind === 'local'
-              ? {
-                  backend: 'browser-idb' as const,
-                  modId: pkg.meta.id,
-                  format: 'storage' as const,
-                  clonedFrom: item.entry.clonedFrom,
-                }
-              : undefined;
+        const localBinding = buildStoreItemBinding(item, pkg.meta.id);
         setActiveModAssetContext(localBinding ?? null, pkg.meta.id);
         await setActiveModI18nContext(pkg.meta.id, pkg.locales);
         launchModFromStore(pkg, 'title', {

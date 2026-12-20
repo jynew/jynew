@@ -651,3 +651,29 @@
     padding-inline: 4px;
   }
 }
+
+/* MOD extras on the party sheet (`ui.getRolePanelExtra`) */
+.team-title {
+  font-size: 0.72em;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+}
+.team-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}
+.team-tags > span,
+.team-tags > button {
+  padding: 0.18em 0.7em;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 0.85em;
+  opacity: 0.92;
+  background: transparent;
+  color: inherit;
+}
+.team-tags > button {
+  cursor: pointer;
+}

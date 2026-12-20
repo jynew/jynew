@@ -18,6 +18,8 @@ import type {
   ModAudioClipOptions,
   ModAudioSynthStep,
   ModHotkeySpec,
+  ModNetRequest,
+  ModNetResponse,
   ModSettingValue,
   ModVideoOptions,
   ModVideoOutcome,
@@ -275,6 +277,17 @@ export interface Jyx3MediaSdk {
   playVideo: (path: string, opts?: ModVideoOptions) => Promise<ModVideoOutcome>;
 }
 
+/**
+ * HTTP for MOD scripts (`jyx3.net.*`). Only URLs under the prefixes listed in
+ * `mod.manifest.json` → `network.allow` are reachable; the target server must allow CORS in the web
+ * build. Never throws: failures come back as `{ ok: false, status: 0, error }`.
+ */
+export interface Jyx3NetSdk {
+  request: (req: ModNetRequest) => Promise<ModNetResponse>;
+  /** The declared `network.allow` prefixes. */
+  allowed: () => string[];
+}
+
 /** Title-screen flow and MOD settings (`jyx3.game.*`). */
 export interface Jyx3GameSdk {
   /**
@@ -446,6 +459,7 @@ export interface Jyx3Sdk {
   readonly ui: Jyx3UiSdk;
   readonly audio: Jyx3AudioSdk;
   readonly media: Jyx3MediaSdk;
+  readonly net: Jyx3NetSdk;
   readonly game: Jyx3GameSdk;
   readonly i18n: Jyx3I18nSdk;
   readonly shared: Record<string, unknown>;

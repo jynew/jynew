@@ -75,6 +75,9 @@ Generic hooks (types in `src/sdk/hooks.ts`, tests in `src/core/__tests__/rpgSave
 - **Shops**: `ctx.openShop(id)` / `sdk.ui.openShop(id)` → `gameStore.openShopById`; ids missing from `mod.shops` are stocked by `ui.getShopConfig` (ctx `shopId`).
 - **Teleport**: `game.onBeforeTeleport` ctx `source` (`portal` / `story` / `mod` / `debug`; `isDebug` kept); `sdk.state.teleport(id, { spawn, pos, source })`.
 - **Clipboard**: `sdk.ui.copyText` (`src/platform/clipboard.ts`).
+- **Network**: `sdk.net.request` / `sdk.net.allowed` (`src/core/runtime/modNet.ts`): fetch limited to the manifest `network.allow` prefixes, no credentials, only `content-type` / `accept` headers, never throws (`status: 0` + `error`). Adapter `netFetch` lets tests inject a fake. Tests: `modNet.test.ts`.
+- **HUD extras**: `ui.getMainHudExtra` `lines` / `partyCards` / `leaderNameColor` / `refreshMs` (`GamePlayView.tsx`, `.world-party`), `ui.getRolePanelExtra` `title` / `nameColor` / `tags` (`Inventory.tsx`), `ui.getBattleHudExtra` `title` / `unitNameColors` / `unitLines` (`BattleHUD.tsx`).
+- **MOD asset context**: every play entry point (hub launch, URL route, detail-panel "continue save") builds the binding with `buildStoreItemBinding` and calls `setActiveModAssetContext`; otherwise MOD `assets/...` resolve to nothing. GLBs whose URL resolves to `blob:`/`data:` get their relative texture/buffer URIs resolved as MOD asset paths (`parseGlbWithModRelativeUris` in `AssetCache.ts`, tests `glbExternalUris.test.ts`).
 
 ---
 

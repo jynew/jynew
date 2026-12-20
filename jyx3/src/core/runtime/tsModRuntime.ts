@@ -1,3 +1,4 @@
+import { performModNetRequest } from './modNet';
 import { transform } from 'sucrase';
 import { getLocale, interpolate, t, tMod } from '../i18n';
 import type {
@@ -1006,6 +1007,15 @@ export class TsModRuntime implements CoreHookInvoker {
             return 'error';
           }
         },
+      },
+      net: {
+        request: (req) =>
+          performModNetRequest(
+            req && typeof req === 'object' ? req : { url: String(req ?? '') },
+            this.adapter.getMod().network?.allow,
+            this.adapter.netFetch ?? globalThis.fetch?.bind(globalThis)
+          ),
+        allowed: () => [...(this.adapter.getMod().network?.allow ?? [])],
       },
       game: {
         startNewGame: (opts) => this.adapter.startNewGame?.(opts) ?? false,

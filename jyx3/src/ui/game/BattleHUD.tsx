@@ -70,6 +70,24 @@ function Tags({ unit, extra }: { unit: BattleUnit; extra: BattleHudExtraData | n
   );
 }
 
+function UnitLines({ unit, extra }: { unit: BattleUnit; extra: BattleHudExtraData | null }) {
+  useLocale();
+  const lines = toLuaArray<string>(extra?.unitLines?.[unit.unitId]);
+  if (!lines.length) return null;
+  return (
+    <div className="battle-unit-lines">
+      {lines.map((ln, i) => (
+        <div key={i}>{renderRichWuxiaText(tMod(String(ln)))}</div>
+      ))}
+    </div>
+  );
+}
+
+function unitNameStyle(unit: BattleUnit, extra: BattleHudExtraData | null): React.CSSProperties | undefined {
+  const color = extra?.unitNameColors?.[unit.unitId];
+  return color ? { color } : undefined;
+}
+
 function PredictedHit({
   hit,
   index,
@@ -89,7 +107,7 @@ function PredictedHit({
     <div className="forecast-hit">
       <div className="ink-row">
         <Portrait name={tMod(role.name)} id={role.portraitId} />
-        <b>{tMod(role.name)}</b>
+        <b style={unitNameStyle(unit, extra)}>{tMod(role.name)}</b>
         <i>{tr('甲乙丙丁戊己庚辛壬癸')[index] ?? index + 1}</i>
       </div>
       <div className="ink-row forecast-stat">
@@ -510,6 +528,7 @@ export function BattleHUD({
           </div>
         </header>
         <div className="battle-edge">
+          {extra?.title && <span className="battle-title">{renderRichWuxiaText(tMod(String(extra.title)))}</span>}
           {battle.canRetreat && turn && (
             <button data-key="p" className="tactical-button" onClick={() => setSurrender(true)}>
               <Flag />
@@ -568,7 +587,7 @@ export function BattleHUD({
           <aside className="inspect-card tactical-card ink-paper">
             <div className="ink-row">
               <Portrait id={inspect.role.portraitId} name={tMod(inspect.role.name)} />
-              <h3>{tMod(inspect.role.name)}</h3>
+              <h3 style={unitNameStyle(inspect, extra)}>{tMod(inspect.role.name)}</h3>
               <button aria-label={tr('关闭详情')} onClick={t.cancel}>
                 <X />
               </button>
@@ -581,6 +600,7 @@ export function BattleHUD({
             </div>
             <Vitals role={inspect.role} />
             <Tags unit={inspect} extra={extra} />
+            <UnitLines unit={inspect} extra={extra} />
           </aside>
         )}
         {menu && u && role && (
@@ -657,7 +677,7 @@ export function BattleHUD({
               <Portrait name={tMod(role.name)} id={role.portraitId} />
               <div>
                 <div className="actor-title">
-                  <b>{tMod(role.name)}</b>
+                  <b style={unitNameStyle(u, extra)}>{tMod(role.name)}</b>
                   <small>{role.level} {tr('级')}</small>
                   {u.hasMoved && (
                     <span>
@@ -683,6 +703,7 @@ export function BattleHUD({
                 >
                   <Vitals role={role} />
                 </div>
+                <UnitLines unit={u} extra={extra} />
               </div>
             </div>
           )}

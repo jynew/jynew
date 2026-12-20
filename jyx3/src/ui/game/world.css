@@ -764,3 +764,57 @@ html[data-motion='reduced'] .game-stage .unit-flag * {
     font-size: 11px;
   }
 }
+
+/* MOD party strip (`ui.getMainHudExtra` → partyCards) */
+.world-party {
+  position: absolute;
+  left: 50%;
+  bottom: max(10px, 1.6cqh);
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+  max-width: 92cqw;
+  overflow-x: auto;
+  pointer-events: auto;
+  font-size: 0.78em;
+}
+.world-party button {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  min-width: 0;
+  padding: 0.3em 0.55em 0.3em 0.3em;
+  background: linear-gradient(180deg, #1d1914d9, #120f0ce6);
+  border: 1px solid #d9b46e55;
+  color: #f2e2bf;
+  text-align: left;
+}
+.world-party button:hover,
+.world-party button:focus-visible {
+  border-color: #f3d085b8;
+}
+.world-party .ink-avatar {
+  width: 2.9em;
+  height: 2.9em;
+}
+.world-party button > span {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.world-party b {
+  font-family: var(--song);
+  letter-spacing: 0.05em;
+}
+.world-party small {
+  display: block;
+  font-size: 0.85em;
+  opacity: 0.86;
+}
+.world-more .world-more-line {
+  border-left-color: #d4af6888;
+  font-family: inherit;
+  font-weight: inherit;
+  letter-spacing: 0.05em;
+}

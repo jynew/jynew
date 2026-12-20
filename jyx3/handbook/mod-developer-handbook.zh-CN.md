@@ -1050,6 +1050,44 @@ sdk.hook('battle.decideAI', (ctx, next) => {
 });
 ```
 
+#### 界面钩子的扩展字段
+
+几个界面钩子返回的对象里还可以写这些字段（文字都支持 `<color=#7c5>彩色</color>`）：
+
+| 钩子 | 字段 | 作用 |
+| --- | --- | --- |
+| `ui.getMainHudExtra` | `lines` | 左上角多行文字，每行可以是字符串或 `{ text, color?, hint?, actionApi? }`（有 `actionApi` 时可以点） |
+| | `partyCards` | 屏幕下方的队伍头像条：`[{ characterId, name?, nameColor?, lines?, actionApi? }]`，默认点击打开侠客界面 |
+| | `leaderNameColor` | 左上角主角名字的颜色 |
+| | `refreshMs` | 每隔多少毫秒重新调用一次钩子（最小 250），用来显示时钟、计时 |
+| `ui.getRolePanelExtra` | `title` / `nameColor` | 名字后面的称号、名字颜色 |
+| | `tags` | 属性下方的小标签（如羁绊）：`[{ label, color?, hint?, actionApi?, id? }]`，有 `actionApi` 时点击传入 `[characterId, id]` |
+| `ui.getBattleHudExtra` | `title` | 战斗界面左上角的标题（如战场名） |
+| | `unitNameColors` | 按 `unitId` 给单位名字上色 |
+| | `unitLines` | 按 `unitId` 在当前行动者、查看详情面板的血条下方加几行说明 |
+
+```ts
+sdk.hook('ui.getMainHudExtra', (ctx, next) => {
+  const base = next(ctx) ?? {};
+  return {
+    ...base,
+    lines: [...(base.lines ?? []), `<color=orange>群侠</color> 复原 ${sdk.state.getFlagInt('Pair')}%`],
+    partyCards: ctx.runtime.party.map((r) => ({ characterId: r.characterId, lines: [`生命 ${r.hp}/${r.maxHp}`] })),
+    refreshMs: 1000,
+  };
+});
+```
+
+#### 联网：`sdk.net.request`
+
+脚本里没有 `fetch`。需要联网时先在 `mod.manifest.json` 声明允许访问的地址前缀（最多 16 个，只能是 `http://` / `https://`）：
+
+```json
+"network": { "allow": ["https://example.com/api/"], "reason": "上传队伍、获取排行榜" }
+```
+
+然后用 `sdk.net.request({ url, method?, query?, body?, headers?, timeoutMs? })`。只能访问声明过的前缀；结果是 `{ ok, status, text, error? }`，失败时不抛异常，`status` 为 `0`，`error` 是 `not-allowed`（地址没声明）、`timeout`、`network`（断网或服务器不允许跨域）或 `bad-request`。请求不带 Cookie，只转发 `content-type` 和 `accept` 两个请求头；`body` 传对象时按 JSON 发送。网页版要求服务器返回 CORS 头（`Access-Control-Allow-Origin`）。
+
 ### 13.2 引擎上限（`rules`）
 
 默认上限：武功 10 级、队伍 6 人、上阵 6 人、等级 30（没有 `rpg.getMaxLevel` 钩子时）、属性 100（生命 / 内力 999）。MOD 可以在 `mod.manifest.json` 里改：

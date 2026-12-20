@@ -228,6 +228,78 @@ async function fetchGlbBuffer(gltfUrl: string): Promise<ArrayBuffer> {
   return cached;
 }
 
+/** Relative `images[].uri` / `buffers[].uri` of a binary glTF (none for self-contained GLBs). */
+export function readGlbExternalUris(buf: ArrayBuffer): string[] {
+  if (buf.byteLength < 20) return [];
+  const view = new DataView(buf);
+  if (view.getUint32(0, true) !== 0x46546c67) return []; // 'glTF'
+  const jsonLen = view.getUint32(12, true);
+  if (view.getUint32(16, true) !== 0x4e4f534a || 20 + jsonLen > buf.byteLength) return []; // 'JSON'
+  try {
+    const json = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, jsonLen))) as {
+      images?: Array<{ uri?: string }>;
+      buffers?: Array<{ uri?: string }>;
+    };
+    const out = new Set<string>();
+    for (const entry of [...(json.images ?? []), ...(json.buffers ?? [])]) {
+      const uri = entry?.uri;
+      if (uri && !/^(data:|blob:|[a-z][a-z0-9+.-]*:|\/)/i.test(uri)) out.add(uri);
+    }
+    return [...out];
+  } catch {
+    return [];
+  }
+}
+
+/** `assets/scenes/x.glb` + `../tex/a.webp` → `assets/tex/a.webp`. */
+export function joinModAssetPath(fromFile: string, relUri: string): string {
+  const parts = fromFile.replace(/\\/g, '/').split(/[?#]/)[0].split('/');
+  parts.pop();
+  let decoded = relUri;
+  try {
+    decoded = decodeURIComponent(relUri);
+  } catch {
+    // keep the raw URI
+  }
+  for (const seg of decoded.replace(/\\/g, '/').split('/')) {
+    if (seg === '..') parts.pop();
+    else if (seg && seg !== '.') parts.push(seg);
+  }
+  return parts.join('/');
+}
+
+/**
+ * Parses a GLB whose own URL resolved to a `blob:` / `data:` URL (MOD projects opened from a
+ * granted folder or browser storage). Such URLs have no directory, so relative texture / buffer
+ * URIs (`tex/abc.webp`) would 404 and the model would render untextured (white). Each URI is
+ * resolved as a MOD asset path next to the GLB and fed to a dedicated loader.
+ */
+async function parseGlbWithModRelativeUris(
+  buf: ArrayBuffer,
+  logicalUrl: string,
+  fallbackBase: string
+): Promise<GLTF> {
+  const uris = readGlbExternalUris(buf);
+  if (uris.length === 0) return gltfLoader.parseAsync(buf, fallbackBase);
+  const mapped = new Map<string, string>();
+  await Promise.all(
+    uris.map(async (uri) => {
+      const resolvedUri = withBasePath(await resolveAssetUrl(joinModAssetPath(logicalUrl, uri)));
+      mapped.set(uri, resolvedUri);
+    })
+  );
+  const manager = new THREE.LoadingManager();
+  manager.addHandler(/\.tga$/i, new TGALoader(manager));
+  manager.setURLModifier((url) => mapped.get(url) ?? url);
+  const loader = new GLTFLoader(manager);
+  loader.setMeshoptDecoder(MeshoptDecoder);
+  return loader.parseAsync(buf, '');
+}
+
+function needsModRelativeUriMapping(logicalUrl: string, resolved: string): boolean {
+  return isLocalModAssetPath(logicalUrl) && /^(blob:|data:)/i.test(resolved);
+}
+
 export async function loadSceneGlb(gltfUrl: string): Promise<GLTF> {
   const resolved = withBasePath(await resolveAssetUrl(gltfUrl));
   const fmt = detectModelFormat(gltfUrl, resolved);
@@ -250,6 +322,9 @@ export async function loadSceneGlb(gltfUrl: string): Promise<GLTF> {
   }
   const buf = await fetchGlbBuffer(resolved);
   const basePath = THREE.LoaderUtils.extractUrlBase(resolved);
+  if (needsModRelativeUriMapping(gltfUrl, resolved)) {
+    return registerSceneAssets(await parseGlbWithModRelativeUris(buf, gltfUrl, basePath));
+  }
   return registerSceneAssets(await gltfLoader.parseAsync(buf, basePath));
 }
 
@@ -407,8 +482,13 @@ export async function loadNativeModelAsset(
           throw err;
         });
     } else {
-      cached = gltfLoader
-        .loadAsync(resolved)
+      const gltfPromise =
+        fmt === 'glb' && needsModRelativeUriMapping(url, resolved)
+          ? fetchGlbBuffer(resolved).then((buf) =>
+              parseGlbWithModRelativeUris(buf, url, THREE.LoaderUtils.extractUrlBase(resolved))
+            )
+          : gltfLoader.loadAsync(resolved);
+      cached = gltfPromise
         .then((gltf) => ({
           root: gltf.scene,
           animations: gltf.animations ?? [],
