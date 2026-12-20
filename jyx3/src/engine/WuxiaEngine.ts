@@ -37,7 +37,7 @@ import {
   waitForPendingTextures,
 } from './core/AssetCache';
 import { EngineCore } from './core/EngineCore';
-import { resolveIndexedGlbNode } from './core/glbNodeIndex';
+import { matchesGlbPath, resolveIndexedGlbNode } from './core/glbNodeIndex';
 import { PostProcessingPipeline } from './core/PostProcessingPipeline';
 import type {
   AnimatedCharacterHandle,
@@ -905,7 +905,12 @@ export class WuxiaEngine {
     nav.syncObstacleStates((nodePath, defaultActive) => {
       if (overriddenSet.has(nodePath)) return false;
       for (const fp of fixActivePaths) {
-        if (nodePath === fp || nodePath.startsWith(`${fp}/`)) return false;
+        if (
+          matchesGlbPath(nodePath, fp) ||
+          nodePath.startsWith(`${fp}/`)
+        ) {
+          return false;
+        }
       }
       const st = this.resolveSceneObjectState([nodePath]);
       if (st !== undefined) return st;

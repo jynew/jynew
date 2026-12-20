@@ -108,13 +108,27 @@ export function matchesGlbPath(actualPath: string, queryPath: string): boolean {
   const qSegs = queryPath.split('/');
   if (actSegs.length !== qSegs.length) return false;
   for (let i = 0; i < qSegs.length; i++) {
-    const qRaw = qSegs[i];
+    // Some exported scene metadata contains Unity names as a quoted string with
+    // the unicode escapes still present (for example `"\\u9752..."`). GLTF
+    // node names contain the decoded name, so normalize the metadata segment
+    // before comparing. This also keeps nav obstacles in sync with event paths.
+    const qRaw = decodeUnityPathSegment(qSegs[i]);
+    const actRaw = decodeUnityPathSegment(actSegs[i]);
     const qHasIndex = /#\d+$/.test(qRaw);
-    const actSeg = qHasIndex ? actSegs[i] : actSegs[i].replace(/#\d+$/, '');
+    const actSeg = qHasIndex ? actRaw : actRaw.replace(/#\d+$/, '');
     const q = THREE.PropertyBinding.sanitizeNodeName(qRaw);
     if (actSeg === q || actSeg === qRaw) continue;
     if (actSeg.startsWith(`${q}_`) && /^\d+$/.test(actSeg.slice(q.length + 1))) continue;
     return false;
   }
   return true;
+}
+
+function decodeUnityPathSegment(raw: string): string {
+  const unquoted = raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')
+    ? raw.slice(1, -1)
+    : raw;
+  return unquoted.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex: string) =>
+    String.fromCharCode(Number.parseInt(hex, 16))
+  );
 }

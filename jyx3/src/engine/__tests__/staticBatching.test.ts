@@ -207,6 +207,17 @@ describe('Static Scene Batching & Protected Node Isolation', () => {
     expect(matchesGlbPath('Door/Door_01#3', 'Door/Door_01#2')).toBe(false);
   });
 
+  it('matches Unity metadata paths that retain quoted unicode escape sequences', () => {
+    expect(matchesGlbPath(
+      'Level/NPC/青城弟子0',
+      'Level/NPC/"\\u9752\\u57CE\\u5F1F\\u5B500"'
+    )).toBe(true);
+    expect(matchesGlbPath(
+      'Level/NPC/丐帮弟子0',
+      'Level/NPC/"\\u4E10\\u5E2E\\u5F1F\\u5B500"'
+    )).toBe(true);
+  });
+
   it('resolves raw GLTF node paths against Three.js GLTFLoader sanitized names', () => {
     const glbRoot = new THREE.Group();
     const level = new THREE.Group();
