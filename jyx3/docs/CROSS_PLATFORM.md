@@ -76,7 +76,7 @@ The standalone local PC package (`release/JYX3-Local-Steam/`) contains `wuxia_la
 **Uploading to Steam.** `build:local` also writes `release/JYX3-Local-Steam-steamcmd/` with `app_build_<AppID>.vdf` and `depot_build_<DepotID>.vdf` (`--depot-id=<id>`, default `2098791`). `SetLive` is the `v2.0` beta branch, so every upload goes live there at once (`--set-live=<branch>` for another beta branch, `--set-live=` for none; `default` is refused: the default branch is only ever set by hand in Steamworks). Upload with `steamcmd +login <account> +run_app_build <path>/app_build_2098790.vdf +quit`. steamcmd signs that account's desktop Steam client out ("Session Replaced"): sign in to Steam again before testing the game.
 - `steam_appid.txt` is not written: the game sets its AppID itself, and Valve asks that the file is not shipped. `--with-appid-file` writes it for local testing; the depot script then excludes it.
 - WebView2: put Microsoft's Evergreen bootstrapper at `jyx3/steam/redist/MicrosoftEdgeWebview2Setup.exe` (git-ignored). The build copies it to `_CommonRedist/WebView2/` and writes `installscript.vdf`, which Steam runs once after install. Without the file the build warns and ships no installer.
-- The app version (`package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, kept equal) starts at `2.0.0`.
+- The app version (`package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, kept equal) increments the patch component automatically for each release unless an explicit version is requested. Testing-only builds do not require a bump.
 - Workshop items published by this build carry the ASCII tag `V2.0`. Items tagged `jyx3` by earlier test builds are still recognised; saving their tags replaces the old tag.
 
 ---

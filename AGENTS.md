@@ -33,6 +33,7 @@
      2. **Project homepages**: root [`README.md`](README.md) and [`jyx3/README.md`](jyx3/README.md) (`## 第三方开源组件与致谢`).
    - This rule is enforced automatically by [`jyx3/src/core/__tests__/openSourceCredits.test.ts`](jyx3/src/core/__tests__/openSourceCredits.test.ts) — whenever adding, replacing, or removing an open-source dependency, update all three files before running `pnpm test`.
 6. **Steam Package Content Rule (Mandatory / Steam 包内容规范)**: The Steam build (`pnpm run build:local`, uploaded to AppID 2098790 / depot 2098791) **MUST NOT** include the JYX2 remake (`jyx2` built-in MOD, 金庸群侠传复刻版). It ships only `sample` and `roguelike`. [`jyx3/scripts/build-local-steam.ts`](jyx3/scripts/build-local-steam.ts) refuses `--mods=jyx2` / `all`.
+7. **Release Version Bump Rule (Mandatory / 发布版本递增规范)**: Before every release deployment or Steam upload, automatically increment the patch component by one unless the user specifies an explicit version. Keep the version identical in `jyx3/package.json`, `jyx3/src-tauri/Cargo.toml`, and `jyx3/src-tauri/tauri.conf.json`. For example, `2.0.0` becomes `2.0.1`. Testing-only builds do not require a version bump.
 
 ---
 
