@@ -628,14 +628,27 @@ export async function composeNativeScene(
     }
   }
 
+  // The node index is complete once the scene is composed, so lookups can be cached. Each one
+  // otherwise scans every node, and a visibility refresh does dozens of them: on 光明顶 a story
+  // event that changes ~240 events in a row took over a minute (issue #1532).
+  const unityPathCache = new Map<string, THREE.Object3D[]>();
+  let unityPathCacheSize = -1;
   const findNodesByUnityPath = (unityPath: string): THREE.Object3D[] => {
-    const matched: THREE.Object3D[] = [];
-    for (const [actualPath, list] of nodesByPath.entries()) {
-      if (matchesGlbPath(actualPath, unityPath)) {
-        matched.push(...list);
-      }
+    if (unityPathCacheSize !== nodesByPath.size) {
+      unityPathCache.clear();
+      unityPathCacheSize = nodesByPath.size;
     }
-    return matched;
+    let matched = unityPathCache.get(unityPath);
+    if (!matched) {
+      matched = [];
+      for (const [actualPath, list] of nodesByPath.entries()) {
+        if (matchesGlbPath(actualPath, unityPath)) {
+          matched.push(...list);
+        }
+      }
+      unityPathCache.set(unityPath, matched);
+    }
+    return matched.slice();
   };
 
   return {

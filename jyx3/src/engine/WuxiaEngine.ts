@@ -694,8 +694,26 @@ export class WuxiaEngine {
     });
   }
 
+  /** Path lookups per composed scene; its node index does not change once composed. */
+  private readonly sceneNodePathCache = new WeakMap<object, Map<string, THREE.Object3D[]>>();
+
   private findSceneNodesByPath(rawPath: string): THREE.Object3D[] {
     if (!this.composedScene || !rawPath) return [];
+    let cache = this.sceneNodePathCache.get(this.composedScene);
+    if (!cache) {
+      cache = new Map();
+      this.sceneNodePathCache.set(this.composedScene, cache);
+    }
+    let found = cache.get(rawPath);
+    if (!found) {
+      found = this.lookupSceneNodesByPath(rawPath);
+      cache.set(rawPath, found);
+    }
+    return found.slice();
+  }
+
+  private lookupSceneNodesByPath(rawPath: string): THREE.Object3D[] {
+    if (!this.composedScene) return [];
     const out: THREE.Object3D[] = [];
     const seen = new Set<THREE.Object3D>();
     const variants = [
