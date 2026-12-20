@@ -651,6 +651,47 @@ function endStorySession(): void {
   for (const finish of pendingCmds) finish();
 }
 
+/**
+ * Story updates applied since the browser last ran a macrotask. A script that awaits a long
+ * run of synchronous host calls (JYX2 光明顶 event 82 does ~240 `await ctx.modifyEvent(...)`)
+ * only ever waits on microtasks, so React never gets to run the Default-priority render its
+ * effects scheduled. React 19 counts every Sync commit that leaves such an update pending as a
+ * nested update and throws "Maximum update depth exceeded" (#185) after 50 of them, which
+ * aborted the script before it disabled its auto trigger and replayed the whole battle.
+ */
+let storyUpdatesSinceMacrotask = 0;
+let storyMacrotaskResetPending = false;
+/** Well below React's limit of 50 nested updates. */
+const STORY_UPDATES_BEFORE_YIELD = 20;
+
+function queueMacrotask(cb: () => void): void {
+  if (typeof MessageChannel !== 'undefined') {
+    // Same task source React's scheduler posts to, so its pending render runs first.
+    const ch = new MessageChannel();
+    ch.port1.onmessage = () => {
+      ch.port1.close();
+      cb();
+    };
+    ch.port2.postMessage(null);
+  } else {
+    setTimeout(cb, 0);
+  }
+}
+
+/** Counts one story update; returns a promise to await once too many ran without a macrotask. */
+export function yieldStoryIfBusy(): Promise<void> | undefined {
+  storyUpdatesSinceMacrotask++;
+  if (!storyMacrotaskResetPending) {
+    storyMacrotaskResetPending = true;
+    queueMacrotask(() => {
+      storyMacrotaskResetPending = false;
+      storyUpdatesSinceMacrotask = 0;
+    });
+  }
+  if (storyUpdatesSinceMacrotask < STORY_UPDATES_BEFORE_YIELD) return undefined;
+  return new Promise<void>((resolve) => queueMacrotask(resolve));
+}
+
 /** Store setter that becomes a no-op once the session it was created in has ended. */
 function createSessionSet(epoch: number): typeof useGameStore.setState {
   return ((partial: Parameters<typeof useGameStore.setState>[0]) => {
@@ -3772,6 +3813,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               },
             };
           });
+          return yieldStoryIfBusy();
         },
         judgeScenePic: (sc, evIdx, pic) => {
           const rt = get().runtime;
