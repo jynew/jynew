@@ -120,6 +120,8 @@ export class WuxiaEngine {
   private loadSeq = 0;
   private entitySyncSeq = 0;
   private mode: EngineMode = 'explore';
+  /** Runtime weather layered over exploration scenes (`sdk.game.setSceneWeather`); never the battle stage or editor. */
+  private sceneWeather: SceneAtmosphereOverrides | null = null;
   private rafId: number | null = null;
   private disposed = false;
   private editorSelectedTarget: SelectedEditorTarget | null = null;
@@ -322,10 +324,22 @@ export class WuxiaEngine {
     return this.env.getDefaults();
   }
 
-  private atmosphereFor(scene: SceneDef | null | undefined): SceneAtmosphereOverrides {
+  private atmosphereFor(scene: SceneDef | null | undefined, battleStage = false): SceneAtmosphereOverrides {
     if (!scene) return {};
     const { theme, ambientColor, fogColor, atmosphere } = scene;
-    return { theme, ambientColor, fogColor, ...atmosphere };
+    const weather = !battleStage && this.mode !== 'editor' && !scene.isBattleScene ? this.sceneWeather : null;
+    return { theme, ambientColor, fogColor, ...atmosphere, ...weather };
+  }
+
+  /**
+   * Weather over exploration scenes until replaced or cleared (`null`). Indoor areas stay dry
+   * through the particle shelter; battle stages keep their own atmosphere.
+   */
+  public setSceneWeather(weather: SceneAtmosphereOverrides | null): void {
+    this.sceneWeather = weather && Object.keys(weather).length > 0 ? { ...weather } : null;
+    if (this.mode === 'explore' && this.currentSceneDef) {
+      this.env.setOverrides(this.atmosphereFor(this.currentSceneDef));
+    }
   }
 
   public setAtmosphereOverrides(overrides: SceneAtmosphereOverrides): void {
@@ -2040,7 +2054,7 @@ export class WuxiaEngine {
           sceneMeta: meta,
           center,
           fixtures,
-          overrides: this.atmosphereFor(lightingScene),
+          overrides: this.atmosphereFor(lightingScene, true),
           hasPointLight: lightingScene?.hasPointLight,
           isEnclosedCave: Boolean(meta && !meta.skybox?.baseUrl && !meta.terrainSplat),
         });

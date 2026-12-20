@@ -12,6 +12,7 @@ import {
 import { hasIllustratedDialoguePortrait } from '../../assets/jyx2Assets';
 import { paginateDialogueText, type DialoguePaginationOptions } from '../../core/ui/dialoguePagination';
 import { useGameStore } from '../../store/gameStore';
+import { getPartyLeader } from '../../core/rpg/partyOrder';
 import { toLuaArray, type ModExtensionLogEntry } from '../../core/extensions/coreHookTypes';
 import { renderRichWuxiaText, Confirm, Portrait, Vitals } from './Ink';
 import { KeyHint } from './controls/Controls';
@@ -365,7 +366,7 @@ export const EndingModal: React.FC = () => {
   if (!ending) return null;
 
   const isDefeat = ending.title.includes('败') || ending.title.includes('死');
-  const lead = runtime?.party[0];
+  const lead = getPartyLeader(runtime?.party, useGameStore.getState().activeMod.protagonistId);
 
   return (
     <section
@@ -480,6 +481,8 @@ export const BattleSelectRoleModal: React.FC = () => {
   const cancelApi = config?.cancelApi ? String(config.cancelApi) : '';
   const canCancel = Boolean(cancelApi) || pendingBattleSelect.battleDef.canRetreat !== false;
   const canSelectAll = pendingBattleSelect.maxSize > 1 && !config?.hideSelectAll;
+  const minSelected = Math.max(1, Math.min(pendingBattleSelect.maxSize, Math.floor(Number(config?.minSelected) || 1)));
+  const showOrder = Boolean(config?.keepSelectionOrder || config?.reorderParty);
 
   const toggle = (cid: string) => {
     if (reqSet.has(cid) || lockedReasons.has(cid)) return;
@@ -519,6 +522,7 @@ export const BattleSelectRoleModal: React.FC = () => {
           const locked = !req && lockedReasons.has(member.characterId);
           const reason = lockedReasons.get(member.characterId);
           const checked = selectedIds.includes(member.characterId);
+          const order = showOrder && checked ? selectedIds.indexOf(member.characterId) + 1 : 0;
           return (
             <button
               key={member.characterId}
@@ -538,6 +542,7 @@ export const BattleSelectRoleModal: React.FC = () => {
                     : checked
                       ? t('已出战')
                       : t('待命')}
+                {order > 0 && <b className="deploy-order"> {order}</b>}
               </em>
               <Portrait large name={tMod(member.name)} id={member.portraitId} />
               <div className="ink-row">
@@ -566,7 +571,8 @@ export const BattleSelectRoleModal: React.FC = () => {
           className="ink-primary"
           data-default
           data-command="start"
-          disabled={!selectedIds.length}
+          disabled={selectedIds.length < minSelected}
+          title={selectedIds.length < minSelected ? t('至少选择 {count} 人出战', { count: minSelected }) : undefined}
           onClick={() => resolveBattlePartySelect(selectedIds)}
         >
           {t('确认出战')}

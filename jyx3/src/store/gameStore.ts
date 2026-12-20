@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { audioEngine, resolveModMusicPrefix } from '../assets/audioEngine';
+import { AUTOSAVE_SLOT_ID, resolveAutosaveSlotId } from '../core/save/saveIsolation';
 import { getModRules, mergeModRules, SAVE_RULES_KEY, setModRulesSource } from '../core/rules/modRules';
+import { getPartyLeader, reorderParty } from '../core/rpg/partyOrder';
 import type { BattleEnemySlot, ModRules } from '../core/schema/modSchema';
 import type { DynamicBattleEnemySpec } from '../sdk/story';
 import { resolveDynamicBattleArena } from '../core/mod/dynamicBattleArena';
@@ -406,12 +408,19 @@ interface GameStoreState {
   battleBanner: string | null;
   battleUi: BattleUiMode;
   autoBattle: boolean;
-  /** Battle speed scale (0.5–4). */
+  /** Battle speed scale (0.5–8). */
   battleSpeed: number;
+  /**
+   * Set when a teleport keeps the current scene (`sdk.state.teleport`, story teleport): the view
+   * warps the player there, since it only re-reads `runtime.playerPos` when the scene changes.
+   */
+  playerWarp: { seq: number; pos: { x: number; y: number; z: number; rotY: number } } | null;
   /** Automatically frame the active unit during tactical battles. */
   battleCameraFollow: boolean;
   /** Speeds the HUD speed button cycles through (`null` = engine default). */
   battleSpeedSteps: number[] | null;
+  /** `sdk.game.setSceneWeather` of the MOD `modId` (the view ignores it under any other MOD). */
+  sceneWeather: { modId: string; weather: Record<string, unknown> } | null;
   graphicsQuality: GraphicsQuality;
   viewportMode: ViewportMode;
   battleResultSummary: BattleResultSummary | null;
@@ -426,6 +435,8 @@ interface GameStoreState {
   shopResolve: (() => void) | null;
   /** Pending `sdk.ui.openBag` request; GamePlayView opens the bag and BagModal consumes it. */
   bagRequest: (ModOpenBagOptions & { seq: number }) | null;
+  /** Pending `sdk.battle.inspectUnit` request; the tactical HUD opens / closes its inspect panel. */
+  battleInspectRequest: { unitId: string | null; seq: number } | null;
   ending: EndingState | null;
   gameOver: boolean;
   screenRedFlash: boolean;
@@ -909,6 +920,12 @@ function createModExtensionHostAdapter(
         areaMask: Math.trunc(num(patch.areaMask, prev.areaMask)),
       });
     },
+    setPartyOrder: (ids) => {
+      const rt = get().runtime;
+      if (!rt) return false;
+      set({ runtime: { ...rt, party: reorderParty(rt.party, ids) } });
+      return true;
+    },
 
     // Live battle runtime helpers (fallback when called outside synchronous battle hooks)
     isInBattle: () => Boolean(get().battle && get().battle?.status === 'ongoing'),
@@ -1091,8 +1108,20 @@ function createModExtensionHostAdapter(
       setBattleVfxEnabledForMod(getModId(), enabled);
     },
     isBattleVfxEnabled: () => isBattleVfxEnabledForMod(getModId()),
+    inspectBattleUnit: (unitId) => {
+      const battle = get().battle;
+      if (!battle || (unitId !== null && !battle.units.some((u) => u.unitId === unitId && u.alive))) return false;
+      set({ battleInspectRequest: { unitId, seq: (get().battleInspectRequest?.seq ?? 0) + 1 } });
+      return true;
+    },
     playVideo: (path, opts) => playModVideo(path, opts),
     startNewGame: (opts) => get().appMode === 'title' && requestNewGameFromTitle(opts?.params),
+    setSceneWeather: (weather) =>
+      set({ sceneWeather: weather ? { modId: get().activeMod.meta.id, weather } : null }),
+    getSceneWeather: () => {
+      const w = get().sceneWeather;
+      return w && w.modId === get().activeMod.meta.id ? { ...w.weather } : null;
+    },
     refreshCustomPanel: () => {
       get().refreshCustomPanel();
     },
@@ -1486,6 +1515,29 @@ function resolveNamedSpawn(
   return point ? { x: point.x, y: point.y, z: point.z, rotY: scene.spawnPoint.rotY ?? 0 } : null;
 }
 
+/**
+ * True when the world-map position saved on entering a sub scene (`lastWorldPos`) was taken at the
+ * world portal leading into `subSceneId`, so leaving that scene may return the player there.
+ * A position saved at another entrance (the sub scene was reached by a story warp, carriage, ...)
+ * must not be reused: on dense maps neighbouring entrances are only a few units apart, so the
+ * player would come out of the wrong building. Then the exit portal's `targetSpawn` is used.
+ */
+function isSavedWorldPosAtPortal(
+  worldScene: SceneDef,
+  subSceneId: string | undefined,
+  saved: { x: number; z: number } | undefined
+): boolean {
+  if (!saved || !subSceneId) return false;
+  let nearest: { targetSceneId: string; dist: number } | null = null;
+  let own = Infinity;
+  for (const p of worldScene.portals) {
+    const dist = Math.hypot(saved.x - p.position.x, saved.z - p.position.z);
+    if (p.targetSceneId === subSceneId) own = Math.min(own, dist - (p.radius ?? 2.6));
+    if (!nearest || dist < nearest.dist) nearest = { targetSceneId: p.targetSceneId, dist };
+  }
+  return own <= 3 && nearest?.targetSceneId === subSceneId;
+}
+
 function resolveSubSceneEntranceSpawn(
   scene: SceneDef,
   isStartScene: boolean,
@@ -1539,6 +1591,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   customMods: [],
   saves: [],
   runtime: null,
+  playerWarp: null,
   battle: null,
   activeBattleDef: null,
   battleBanner: null,
@@ -1547,6 +1600,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   battleSpeed: loadSavedBattleSpeed(),
   battleCameraFollow: loadSavedBattleCameraFollow(),
   battleSpeedSteps: null,
+  sceneWeather: null,
   graphicsQuality: loadSavedQuality(),
   viewportMode: loadSavedViewportMode(),
   battleResultSummary: null,
@@ -1560,6 +1614,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   activeShopId: null,
   shopResolve: null,
   bagRequest: null,
+  battleInspectRequest: null,
   ending: null,
   gameOver: false,
   screenRedFlash: false,
@@ -1663,7 +1718,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       const [customMods, saves] = await Promise.all([listStoredMods(), listSaveSlots()]);
       set({ customMods, saves });
       await useModStore.getState().initSources(customMods);
-      await setActiveModI18nContext(get().activeMod.meta.id, get().activeMod.locales);
+      await setActiveModI18nContext(get().activeMod.meta.id, get().activeMod.locales, get().activeMod.uiTerms);
     } catch {
       // keep store resilient
     } finally {
@@ -1681,7 +1736,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     battleVisualReadyResolver = null;
     pendingVisualReadyBattleKey = null;
     const cloned = cloneMod(mod);
-    void setActiveModI18nContext(cloned.meta.id, cloned.locales);
+    void setActiveModI18nContext(cloned.meta.id, cloned.locales, cloned.uiTerms);
     const scene = cloned.scenes.find((s) => s.id === runtime.sceneId) ?? cloned.scenes[0];
     applySceneEntryBgm(cloned, scene);
     const playtimeMs = Math.max(0, (opts?.playtimeSec ?? 0) * 1000);
@@ -1735,7 +1790,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     };
     const cached = loadedBuiltinCache.get(modId);
     if (cached) {
-      await setActiveModI18nContext(cached.meta.id, cached.locales);
+      await setActiveModI18nContext(cached.meta.id, cached.locales, cached.uiTerms);
       set({ activeMod: cloneMod(cached), activeModOrigin: builtinOrigin });
       audioEngine.setMusicPrefix(resolveModMusicPrefix(cached));
       audioEngine.playBgm(cached.jyx2Meta?.titleMusicId ?? '16');
@@ -1752,7 +1807,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const pkg = (await resp.json()) as ModPackage;
       loadedBuiltinCache.set(modId, pkg);
-      await setActiveModI18nContext(pkg.meta.id, pkg.locales);
+      await setActiveModI18nContext(pkg.meta.id, pkg.locales, pkg.uiTerms);
       set({ activeMod: cloneMod(pkg), activeModOrigin: builtinOrigin, loadingMod: false });
       audioEngine.setMusicPrefix(resolveModMusicPrefix(pkg));
       audioEngine.playBgm(pkg.jyx2Meta?.titleMusicId ?? '16');
@@ -1766,7 +1821,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   setActiveMod: (mod, origin) => {
     const cloned = cloneMod(mod);
-    void setActiveModI18nContext(cloned.meta.id, cloned.locales);
+    void setActiveModI18nContext(cloned.meta.id, cloned.locales, cloned.uiTerms);
     audioEngine.setMusicPrefix(resolveModMusicPrefix(cloned));
     set(origin !== undefined ? { activeMod: cloned, activeModOrigin: origin } : { activeMod: cloned });
     if (get().appMode === 'title' || get().appMode === 'playing') {
@@ -1786,7 +1841,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     battleVisualReadyResolver = null;
     pendingVisualReadyBattleKey = null;
     const cloned = cloneMod(mod);
-    void setActiveModI18nContext(cloned.meta.id, cloned.locales);
+    void setActiveModI18nContext(cloned.meta.id, cloned.locales, cloned.uiTerms);
     audioEngine.setMusicPrefix(resolveModMusicPrefix(cloned));
     if (target === 'title') {
       audioEngine.playBgm(cloned.jyx2Meta?.titleMusicId ?? '16');
@@ -2123,7 +2178,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         rt.emitHookSync('game.onNewGame', {
           params: newGameParams,
           runtime: get().runtime,
-          protagonist: get().runtime?.party[0] ?? null,
+          protagonist: getPartyLeader(get().runtime?.party, get().activeMod.protagonistId) ?? null,
         });
       },
     });
@@ -2264,13 +2319,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     if (nextScene.isWorldMap && prevSceneId !== nextScene.id) {
       const originPortal = nextScene.portals.find((p) => p.targetSceneId === prevSceneId);
-      const nearSavedWorld =
-        nextLastWorldPos &&
-        originPortal &&
-        Math.hypot(
-          nextLastWorldPos.x - originPortal.position.x,
-          nextLastWorldPos.z - originPortal.position.z
-        ) <= 24;
+      const nearSavedWorld = isSavedWorldPosAtPortal(nextScene, prevSceneId, nextLastWorldPos);
       if (nearSavedWorld && nextLastWorldPos) {
         spawn = { ...nextLastWorldPos };
       } else if (prevScene) {
@@ -2307,6 +2356,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         playerPos: spawn,
         lastWorldPos: nextLastWorldPos,
       },
+      ...(prevSceneId === nextScene.id
+        ? { playerWarp: { seq: (get().playerWarp?.seq ?? 0) + 1, pos: { ...spawn, rotY: spawn.rotY ?? 0 } } }
+        : {}),
     });
     hooks?.emitHookSync('game.onAfterTeleport', {
       fromSceneId: prevSceneId,
@@ -2509,13 +2561,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
       if (nextScene.isWorldMap && scene.id !== nextScene.id) {
         const originPortal = nextScene.portals.find((p) => p.targetSceneId === scene.id);
-        const nearSavedWorld =
-          nextLastWorldPos &&
-          originPortal &&
-          Math.hypot(
-            nextLastWorldPos.x - originPortal.position.x,
-            nextLastWorldPos.z - originPortal.position.z
-          ) <= 24;
+        const nearSavedWorld = isSavedWorldPosAtPortal(nextScene, scene.id, nextLastWorldPos);
         if (nearSavedWorld && nextLastWorldPos) {
           spawn = { ...nextLastWorldPos };
         } else if (!portal.targetSpawn && scene.id !== '70' && originPortal) {
@@ -2726,9 +2772,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           const storyFixName = mod.jyx2Meta?.storyIdNameFixes?.[sid];
           const name =
             sid === mod.protagonistId
-              ? rt?.party[0]?.name || ch?.name || tr('小虾米')
+              ? getPartyLeader(rt?.party, mod.protagonistId)?.name || ch?.name || tr('小虾米')
               : storyFixName || ch?.name || tr('角色{sid}', { sid });
-          const portraitId = storyFixName ? sid : ch?.portraitId ?? sid;
+          const portraitId = storyFixName
+            ? mod.jyx2Meta?.storyIdHeadFixes?.[sid] ?? sid
+            : ch?.portraitId ?? sid;
           lastSpeakerMeta = { speakerId: sid, speakerName: name, portraitId };
           await new Promise<void>((resolve) => {
             if (talkType === 2 || talkType === 3) {
@@ -2778,7 +2826,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           const ch = mod.characters.find((c) => c.id === sid);
           const spName =
             sid === mod.protagonistId
-              ? rt?.party[0]?.name || ch?.name || tr('小虾米')
+              ? getPartyLeader(rt?.party, mod.protagonistId)?.name || ch?.name || tr('小虾米')
               : mod.jyx2Meta?.storyIdNameFixes?.[sid] || ch?.name || lastSpeakerMeta?.speakerName;
           const idx = await new Promise<number>((resolve) => {
             set({
@@ -2788,7 +2836,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
                 options: options.length > 0 ? options : [tr('确定')],
                 speakerId: sid,
                 speakerName: spName,
-                portraitId: ch?.portraitId ?? lastSpeakerMeta?.portraitId,
+                portraitId:
+                  (mod.jyx2Meta?.storyIdNameFixes?.[sid]
+                    ? mod.jyx2Meta?.storyIdHeadFixes?.[sid] ?? sid
+                    : ch?.portraitId) ?? lastSpeakerMeta?.portraitId,
                 resolve,
               },
             });
@@ -2805,11 +2856,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         },
         showToast: (msg) => get().pushToast(msg, 'info'),
         showEthics: async () => {
-          const pinde = get().runtime?.party[0]?.pinde ?? 50;
+          const pinde = getPartyLeader(get().runtime?.party, get().activeMod.protagonistId)?.pinde ?? 50;
           await luaHost.showMessage(tr('你的道德指数为：{pinde}', { pinde }));
         },
         showRepute: async () => {
-          const sw = get().runtime?.party[0]?.shengwang ?? 0;
+          const sw = getPartyLeader(get().runtime?.party, get().activeMod.protagonistId)?.shengwang ?? 0;
           await luaHost.showMessage(tr('你的声望指数为：{sw}', { sw }));
         },
         weiShop: async () => {
@@ -3315,7 +3366,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           return v >= low && v <= high;
         },
         judgeSexual: (sex) =>
-          (get().runtime?.party[0]?.sex === 'female' ? 1 : 0) === sex,
+          (getPartyLeader(get().runtime?.party, get().activeMod.protagonistId)?.sex === 'female' ? 1 : 0) === sex,
         getRoleLevel: (rid) => findPartyOrDef(rid)?.level ?? 1,
         addLevelReturnUper: (rid, delta) => {
           let actual = 0;
@@ -4044,7 +4095,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           luaHost.addItem(143, 1, true);
         },
         checkBookAndRepute: () => {
-          const sw = get().runtime?.party[0]?.shengwang ?? 0;
+          const sw = getPartyLeader(get().runtime?.party, get().activeMod.protagonistId)?.shengwang ?? 0;
           if (sw < 200) return false;
           const inv = get().runtime?.inventory ?? [];
           for (let id = 144; id <= 157; id++) {
@@ -4220,7 +4271,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         const ch = mod.characters.find((c) => c.id === speakerId);
         const resolvedName =
           speakerName ||
-          (speakerId === mod.protagonistId ? rt?.party[0]?.name : undefined) ||
+          (speakerId === mod.protagonistId ? getPartyLeader(rt?.party, mod.protagonistId)?.name : undefined) ||
           ch?.name ||
           tr('江湖人');
         const portraitId = ch?.portraitId ?? '0';
@@ -4418,6 +4469,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
                   sceneId: targetId,
                   playerPos: pos,
                 },
+                ...(s.runtime.sceneId === targetId
+                  ? { playerWarp: { seq: (s.playerWarp?.seq ?? 0) + 1, pos: { ...pos } } }
+                  : {}),
               }
             : s
         );
@@ -4819,15 +4873,20 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     return normalizeGate(hooks.invokeHookSync('game.canLoad', ctx, () => ({ allow: true })), { allow: true });
   },
 
-  saveToSlot: async (slotId, label) => {
+  saveToSlot: async (requestedSlotId, requestedLabel) => {
     const { activeMod, runtime, pushToast, modExtensionRuntime: hooks } = get();
     if (!runtime) return;
-    const gate = get().checkCanSave(slotId);
+    const gate = get().checkCanSave(requestedSlotId);
     if (!gate.allow) {
       // Autosaves are skipped quietly; a manual save tells the player why.
-      if (slotId !== 'autosave') pushToast(gate.reason || tr('当前无法存档'), 'warn');
+      if (requestedSlotId !== AUTOSAVE_SLOT_ID) pushToast(gate.reason || tr('当前无法存档'), 'warn');
       return;
     }
+    // `saveSlots.autosave: 'shared'` redirects autosaves into the first manual slot; there they get
+    // the normal summary label instead of "自动存档".
+    const slotId =
+      requestedSlotId === AUTOSAVE_SLOT_ID ? resolveAutosaveSlotId(activeMod.saveSlots) : requestedSlotId;
+    const label = slotId === requestedSlotId ? requestedLabel : undefined;
     const scene = get().getCurrentScene();
     const lv = runtime.party[0]?.level ?? 1;
     // Stored in canonical (zh-CN) form; SaveSheet localizes it at display time via tMod,
@@ -5067,7 +5126,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   toggleBattleSpeed: () => {
     const s = get();
-    s.setBattleSpeed(nextBattleSpeed(s.battleSpeed, s.battleSpeedSteps ?? DEFAULT_BATTLE_SPEED_STEPS));
+    s.setBattleSpeed(
+      nextBattleSpeed(s.battleSpeed, s.battleSpeedSteps ?? getModRules().battleSpeedSteps ?? DEFAULT_BATTLE_SPEED_STEPS)
+    );
   },
 
   setBattleSpeed: (scale) => {
@@ -5596,22 +5657,27 @@ async function initBattleSession(
       .filter((r): r is NonNullable<typeof r> => Boolean(r));
     selectedParty = resolvedAuto.length > 0 ? resolvedAuto.slice(0, maxSize) : runtime.party.slice(0, maxSize);
   } else if (typeof window !== 'undefined' && runtime.party.length > 1) {
-    const requiredIds =
-      battleDef.teamMates && battleDef.teamMates.length > 0
-        ? battleDef.teamMates.filter((id) => runtime.party.some((r) => r.characterId === id))
-        : runtime.party[0]
-          ? [runtime.party[0].characterId]
-          : [];
-    const optionalMembers = runtime.party.filter((r) => !requiredIds.includes(r.characterId));
-    if (optionalMembers.length > 0 && maxSize > requiredIds.length) {
-      const selectHooks = get().modExtensionRuntime;
-      const config = selectHooks?.hasHook('battle.getPartySelectConfig')
+    const namedTeam = Boolean(battleDef.teamMates && battleDef.teamMates.length > 0);
+    const leader = getPartyLeader(runtime.party, activeMod.protagonistId);
+    let requiredIds = namedTeam
+      ? battleDef.teamMates!.filter((id) => runtime.party.some((r) => r.characterId === id))
+      : leader
+        ? [leader.characterId]
+        : [];
+    const hasChoice = () =>
+      runtime.party.some((r) => !requiredIds.includes(r.characterId)) && maxSize > requiredIds.length;
+    const selectHooks = get().modExtensionRuntime;
+    // Asked before deciding whether to show the screen: `leaderOptional` can make it necessary.
+    const config =
+      selectHooks?.hasHook('battle.getPartySelectConfig') && (hasChoice() || !namedTeam)
         ? (selectHooks.invokeHookSync(
             'battle.getPartySelectConfig',
             { battleId: battleDef.id, battleDef, party: runtime.party, requiredIds: [...requiredIds], maxPartySize: maxSize },
             () => ({})
           ) as BattlePartySelectConfig | null)
         : null;
+    if (config && typeof config === 'object' && config.leaderOptional && !namedTeam) requiredIds = [];
+    if (hasChoice()) {
       const pickedIds = await new Promise<string[] | null>((resolve) => {
         set({
           pendingBattleSelect: {
@@ -5629,6 +5695,13 @@ async function initBattleSession(
       );
       const pickedSet = new Set([...requiredIds, ...pickedIds.filter((id) => !lockedIds.has(id))]);
       selectedParty = runtime.party.filter((r) => pickedSet.has(r.characterId)).slice(0, maxSize);
+      if (selectedParty.length === 0) selectedParty = leader ? [leader] : runtime.party.slice(0, 1);
+      const pickOrder = [...pickedIds.map(String), ...requiredIds].filter((id) => pickedSet.has(id));
+      if (config?.keepSelectionOrder) selectedParty = reorderParty(selectedParty, pickOrder);
+      if (config?.reorderParty) {
+        const rtNow = get().runtime;
+        if (rtNow) set({ runtime: { ...rtNow, party: reorderParty(rtNow.party, pickOrder) } });
+      }
     }
   }
 

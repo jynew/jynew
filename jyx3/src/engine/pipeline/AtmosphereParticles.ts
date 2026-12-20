@@ -11,6 +11,8 @@ const styles: Record<Mode, [number, number, string, number]> = {
   firefly: [3, 115, '#e8ff85', .19],
   embers:  [4, 170, '#ff9143', .092],
   dust:    [5, 210, '#f6d8b4', .048],
+  rain:    [6, 415, '#e4eef8', .34],
+  hail:    [7, 260, '#f4f9ff', .1],
 };
 
 // Seeds stay in world space as the camera moves. Wrap just beyond the visible
@@ -27,14 +29,15 @@ const vertexShader = /* glsl */ `
     float t = uTime * speed;
     float w = uWindTime * speed;
     float phase = seed + t;
-    bool falling = uMode == 1 || uMode == 2;
-    float drift = falling ? .56 : uMode == 3 ? .075 : .14;
-    float rise = uMode == 1 ? -.53 : uMode == 2 ? -1.05 : uMode == 4 ? .57 : .043;
+    bool precip = uMode == 6 || uMode == 7;
+    bool falling = uMode == 1 || uMode == 2 || precip;
+    float drift = precip ? .22 : falling ? .56 : uMode == 3 ? .075 : .14;
+    float rise = uMode == 6 ? -7.5 : uMode == 7 ? -5.2 : uMode == 1 ? -.53 : uMode == 2 ? -1.05 : uMode == 4 ? .57 : .043;
     vec3 span = vec3(26., falling ? 10. : 6., 26.) * uSpan;
     vec3 p = position * span;
     p.xz += vec2(w, .29 * w) * drift + vec2(sin(seed + w), cos(seed + w * .72)) * drift;
     if (uMode == 3) p.xz += vec2(cos(.78 * phase), sin(.63 * phase)) * .8;
-    p.y += rise * t + (falling ? .047 : .23) * sin(phase * .87);
+    p.y += rise * t + (precip ? 0. : falling ? .047 : .23) * sin(phase * .87);
     vec3 local = fract((p - uFocus) / span + vec3(.5, .22, .5));
     vec3 world = uFocus + (local - vec3(.5, .22, .5)) * span;
     vec3 edge = smoothstep(vec3(0.), vec3(.13), min(local, 1. - local));
@@ -68,6 +71,14 @@ const fragmentShader = /* glsl */ `
       col = mix(col, vec3(1., .84, .72), .5 + .5 * p.y);
     } else if (uMode == 2) {
       alpha = (1. - smoothstep(.12, .85, r2)) * .84;
+    } else if (uMode == 6) {
+      // Rain: a thin, slightly slanted vertical streak inside the point sprite.
+      float x = uv.x + .12 * uv.y;
+      alpha = (1. - smoothstep(.06, .2, abs(x))) * (1. - smoothstep(.6, 1., abs(uv.y))) * .8;
+    } else if (uMode == 7) {
+      // Hail: small hard pellets with a bright core.
+      alpha = 1. - smoothstep(.25, .6, r2);
+      col = mix(col, vec3(1.), exp(-r2 * 9.));
     } else {
       bool hot = uMode == 3 || uMode == 4;
       float pulse = .52 + .45 * sin(vPhase * (hot ? 2.35 : 1.5));

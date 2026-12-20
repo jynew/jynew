@@ -440,10 +440,30 @@ export function Confirm({
   );
 }
 
+/**
+ * True for a neutral grey hex colour (`#808080`, `#8a8a8a`, `#999`): V1 MODs use it for
+ * "inactive / not yet earned" text, which the 41% tint below would make indistinguishable from body text.
+ */
+export function isNeutralGreyColor(color: string): boolean {
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim());
+  if (!m) return false;
+  const hex = m[1].length === 3 ? m[1].replace(/./g, (c) => c + c) : m[1];
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const max = Math.max(r, g, b);
+  return max - Math.min(r, g, b) <= 12 && max >= 0x60 && max <= 0xc8;
+}
+
 export function renderRichWuxiaText(raw: string): React.ReactNode {
   const parts = raw.split(/(<color=[^>]+>.*?<\/color>)/gis);
   return parts.map((part, idx) => {
     const m = /^<color=([^>]+)>(.*?)<\/color>$/is.exec(part);
+    if (m && isNeutralGreyColor(m[1])) {
+      return (
+        <span key={idx} style={{ opacity: 0.5 }}>
+          {m[2]}
+        </span>
+      );
+    }
     if (m) {
       return (
         <span

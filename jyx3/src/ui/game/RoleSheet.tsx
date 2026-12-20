@@ -1,0 +1,168 @@
+/**
+ * MOD-laid-out role sheet parts shared by the party sheet (`ui.getRolePanelExtra`) and the battle
+ * inspect panel (`ui.getBattleInspectExtra`): attribute grid, martial-arts list with switchable
+ * columns (`skillViews`) and extra pages (`tabs`).
+ */
+import { useState } from 'react';
+import { Repeat } from 'lucide-react';
+import { toLuaArray, type RoleSheetAttr, type RoleSheetExtra } from '../../core/extensions/coreHookTypes';
+import { nextSheetPage, sheetPages, sheetSkillViews } from './roleSheetLogic';
+
+export { sheetAttrs } from './roleSheetLogic';
+import { t as tr, tMod } from '../../core/i18n';
+import { useGameStore } from '../../store/gameStore';
+import { SkillArt, renderRichWuxiaText } from './Ink';
+import { useLocale } from '../common/useI18n';
+import './RoleSheet.css';
+
+const rich = (v: unknown) => renderRichWuxiaText(tMod(String(v ?? '')));
+
+export function SheetAttrGrid({
+  attrs,
+  className,
+  columns,
+}: {
+  attrs: RoleSheetAttr[];
+  className: string;
+  columns?: number;
+}) {
+  useLocale();
+  const cols = Math.floor(Number(columns));
+  return (
+    <div
+      className={className + ' role-sheet-attrs'}
+      style={cols >= 1 && cols <= 8 ? { gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` } : undefined}
+    >
+      {attrs.map((a, i) =>
+        a.wide && !a.label && a.value == null ? (
+          <div key={i} className="role-sheet-gap" />
+        ) : (
+          <div key={i} data-wide={a.wide || undefined} title={a.hint ? tMod(a.hint) : undefined}>
+            <span>{rich(a.label)}</span>
+            <b style={a.color ? { color: a.color } : undefined}>
+              {rich(a.value)}
+              {a.suffix != null && a.suffix !== '' && <small> {rich(a.suffix)}</small>}
+            </b>
+          </div>
+        )
+      )}
+    </div>
+  );
+}
+
+export interface SheetSkill {
+  skillId: string;
+  level: number;
+}
+
+/**
+ * Tab row (martial arts + MOD pages) and the active page. `compact` (battle inspect) replaces the
+ * tab row by one 切换信息 button. Keyed by the owner so a new role starts on the martial arts.
+ */
+export function RoleSheetPages({
+  skills,
+  extra,
+  skillsTitle,
+  compact,
+  showSkills = true,
+}: {
+  skills: SheetSkill[];
+  extra: RoleSheetExtra | null | undefined;
+  skillsTitle: React.ReactNode;
+  compact?: boolean;
+  showSkills?: boolean;
+}) {
+  useLocale();
+  const mod = useGameStore((s) => s.activeMod);
+  const pages = sheetPages(extra);
+  const views = sheetSkillViews(extra);
+  const [pageId, setPageId] = useState<string | null>(showSkills ? null : (nextSheetPage(pages, null, false) ?? null));
+  const [viewIdx, setViewIdx] = useState(0);
+  const page = pageId === null ? null : (pages.find((p) => String(p.id) === pageId && !p.disabled) ?? null);
+  const onSkills = !page && showSkills;
+  const view = views.length ? views[viewIdx % views.length] : null;
+  const notes = extra?.skillNotes;
+
+  const header = compact ? (
+    <div className="ink-row role-sheet-head">
+      <h4>{page ? tMod(page.title) : skillsTitle}</h4>
+      {onSkills && view && views.length > 1 && (
+        <button className="role-sheet-view" title={tr('切换武功显示')} onClick={() => setViewIdx((i) => i + 1)}>
+          <Repeat size={14} />
+          {tMod(view.label)}
+        </button>
+      )}
+      {(pages.some((p) => !p.disabled) || !showSkills) && (
+        <button
+          className="role-sheet-view"
+          onClick={() => setPageId((cur) => nextSheetPage(pages, page ? cur : null, showSkills))}
+        >
+          {tr('切换信息')}
+        </button>
+      )}
+    </div>
+  ) : (
+    <div className="ink-tabs">
+      {showSkills && (
+        <button aria-pressed={onSkills} onClick={() => setPageId(null)}>
+          {skillsTitle}
+        </button>
+      )}
+      {pages.map((p) => (
+        <button
+          key={p.id}
+          disabled={p.disabled || undefined}
+          title={p.disabled && p.reason ? tMod(p.reason) : undefined}
+          onClick={() => setPageId(String(p.id))}
+          aria-pressed={page?.id === p.id}
+        >
+          {tMod(p.title)}
+        </button>
+      ))}
+      {onSkills && view && views.length > 1 && (
+        <button
+          className="role-sheet-view"
+          title={tr('切换武功显示')}
+          onClick={() => setViewIdx((i) => i + 1)}
+        >
+          <Repeat size={14} />
+          {tMod(view.label)}
+        </button>
+      )}
+    </div>
+  );
+
+  return (
+    <>
+      {header}
+      {page ? (
+        <div className="role-sheet-lines">
+          {toLuaArray<string>(page.lines).map((ln, i) => (
+            <p key={i}>{rich(ln)}</p>
+          ))}
+        </div>
+      ) : onSkills ? (
+        <div className="learned-arts">
+          {skills.map((sk) => {
+            const def = mod.skills.find((s) => s.id === sk.skillId);
+            if (!def) return null;
+            const cell = view?.cells?.[sk.skillId];
+            return (
+              <div key={sk.skillId}>
+                <SkillArt name={def.name} category={def.category} />
+                <span>
+                  {tMod(def.name)}
+                  {notes?.[sk.skillId] && <small>{tMod(notes[sk.skillId])}</small>}
+                </span>
+                <small>
+                  {sk.level} {tr('级')}
+                </small>
+                {view && <small className="role-sheet-cell">{cell ? rich(cell) : '—'}</small>}
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+    </>
+  );
+}

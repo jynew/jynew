@@ -244,6 +244,11 @@ describe('store-level hooks (save / leave / bag / shop / teleport)', () => {
 
     await store().runDebugCommand('tp bamboo_path');
     expect(store().runtime!.flags.tp).toBe('debug:true');
+
+    // A teleport inside the current scene asks the view to warp the player (playerWarp).
+    const seq = store().playerWarp?.seq ?? 0;
+    await store().invokeCustomLuaApi('go', ['pos']);
+    expect(store().playerWarp).toEqual({ seq: seq + 1, pos: expect.objectContaining({ x: 7, z: 9 }) });
   });
 
   it('G13: story learnMagic2 / setOneMagic go through rpg.onLearnMagic and rules caps', async () => {

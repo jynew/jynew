@@ -40,11 +40,13 @@
    - `GamePlayView` / `SceneEditorPanel` mount → unmount → remount in dev mode. `WuxiaEngine.dispose()` MUST cancel `requestAnimationFrame`, remove all DOM/pointer/keyboard/resize listeners, dispose `PostProcessingPipeline`, `TransformControls`, geometries/materials/textures (`disposeObjectSubtree`), `WebGLRenderer`, and remove the `<canvas>` node.
 3. **Zero Flicker / No Placeholder Frames on Transitions**:
    - Use `loadSeq` / `entitySyncSeq` guards to discard stale async loads and await `waitForPendingTextures` + `waitAnimationFrames` before revealing newly loaded scenes or battle stages.
-4. **Per-Mesh Highlight & Outline Isolation**:
+4. **No Per-Frame React Re-renders of the Game View**:
+   - In battle the renderer emits screen labels (unit flags) every frame. They go to `createScreenLabelFeed()` + `ScreenLabelsLayer` (`src/ui/game/ScreenLabelsLayer.tsx`), which skips unchanged frames and re-renders only the label layer. Never route per-frame data through `GamePlayView` state: it subscribes to the whole store and runs MOD HUD hooks on render (`ui.getMainHudExtra` is skipped during battles).
+5. **Per-Mesh Highlight & Outline Isolation**:
    - Interactive chest/object outlines must stay isolated per mesh (`userData.isJyx2Outline`) and excluded from raycast picking, placement ghosts, and walkable surface snapping (`isWalkableSurfaceMesh`).
-5. **Weapon FBX Loading**:
+6. **Weapon FBX Loading**:
    - `WeaponMountManager.ts` uses a dedicated `FBXLoader` whose `LoadingManager` stubs out broken embedded FBX texture paths with a 1×1 transparent GIF so authentic exported textures from `/assets/jyx2-3d/weapons/textures/` apply cleanly with zero 404s; `normalizeWeaponFbxRoot` strips the single-child FBX root transform to align with Unity `BattleRole.DOMountWeapon`.
-6. **Engine Unit Tests**:
+7. **Engine Unit Tests**:
    - Always run `pnpm test` (`src/engine/__tests__/*.test.ts`) after modifying camera, DRS, billboards, bridge surface snapping, ghost/lighting, highlight isolation, NavMesh, NPC idle animations, static batching, triggers, or weapon mounts.
 
 ## 4. 俯视场景的画质设置

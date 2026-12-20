@@ -1,0 +1,29 @@
+/* MOD role sheet parts (`RoleSheet.tsx`): party sheet + battle inspect panel */
+.role-sheet-attrs > div[data-wide] {
+  grid-column: 1 / -1;
+}
+.role-sheet-attrs > .role-sheet-gap {
+  grid-column: 1 / -1;
+  height: 0.35em;
+  background: none;
+}
+.role-sheet-attrs > div > b small {
+  font-size: 0.86em;
+  font-weight: 500;
+  opacity: 0.85;
+}
+.ink-tabs > .role-sheet-view {
+  margin-left: auto;
+}
+.role-sheet-view svg {
+  flex: none;
+}
+.learned-arts .role-sheet-cell {
+  min-width: 4.2em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.role-sheet-lines p {
+  margin: 0.2em 0;
+  white-space: pre-wrap;
+}

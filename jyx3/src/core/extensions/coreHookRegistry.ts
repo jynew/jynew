@@ -77,6 +77,7 @@ const HOOK_KEY_MAP: Record<CoreHookName, true> = {
   'ui.getItemDescription': true,
   'ui.getItemNameColor': true,
   'ui.getBattleHudExtra': true,
+  'ui.getBattleInspectExtra': true,
   'ui.getMainHudExtra': true,
   'ui.getShopConfig': true,
   'ui.getBagTabs': true,

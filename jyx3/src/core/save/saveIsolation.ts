@@ -1,4 +1,5 @@
 import { getLocale, t } from '../i18n';
+import type { ModSaveSlots } from '../schema/modSchema';
 import type { GameSaveData } from '../schema/saveSchema';
 
 function fnv1aHex(input: string): string {
@@ -83,8 +84,59 @@ export function formatSaveSlotTitle(slotId: string, fallbackIndex?: number): str
       : 1;
   const locale = getLocale();
   if (locale === 'zh-CN' || locale === 'zh-TW') {
-    const cnNum = ['零', '一', '二', '三', '四', '五'][slotNum] ?? String(slotNum);
+    const cnNum = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'][slotNum] ?? String(slotNum);
     return t('存档{num}', { num: cnNum });
   }
   return t('存档 {num}', { num: slotNum });
+}
+
+/** Slot id the engine's autosave (`sdk.game.autoSave()`) is requested with. */
+export const AUTOSAVE_SLOT_ID = 'autosave';
+const DEFAULT_MANUAL_SLOTS = 3;
+
+/** Manual slot ids (`slot_1` … `slot_N`) for a MOD's `saveSlots` layout (default 3). */
+export function getManualSaveSlotIds(layout?: ModSaveSlots | null): string[] {
+  const n = Math.max(1, Math.min(10, Math.trunc(layout?.manual ?? DEFAULT_MANUAL_SLOTS) || DEFAULT_MANUAL_SLOTS));
+  return Array.from({ length: n }, (_, i) => `slot_${i + 1}`);
+}
+
+/** Where an autosave is written: `slot_1` when `saveSlots.autosave` is `shared`, else `autosave`. */
+export function resolveAutosaveSlotId(layout?: ModSaveSlots | null): string {
+  return layout?.autosave === 'shared' ? getManualSaveSlotIds(layout)[0] : AUTOSAVE_SLOT_ID;
+}
+
+/**
+ * Rows shown by the save / load sheet. Saving lists only the manual slots. Loading lists the manual
+ * slots, then the autosave slot (always when the MOD declares `saveSlots` with a separate autosave,
+ * otherwise only when one exists), then any other stored save of this MOD (e.g. from an older layout)
+ * so no progress becomes unreachable.
+ */
+export function listSaveSheetSlots(
+  layout: ModSaveSlots | null | undefined,
+  mode: 'load' | 'save',
+  modSaves: readonly GameSaveData[]
+): string[] {
+  const slots = getManualSaveSlotIds(layout);
+  if (mode === 'save') return slots;
+  if (layout && layout.autosave !== 'shared') slots.push(AUTOSAVE_SLOT_ID);
+  for (const save of modSaves) if (!slots.includes(save.slotId)) slots.push(save.slotId);
+  return slots;
+}
+
+/** Localized save timestamp (`savedAt`), or `''` when missing / invalid. */
+export function formatSaveTime(savedAt: string | undefined | null): string {
+  if (!savedAt) return '';
+  const date = new Date(savedAt);
+  if (Number.isNaN(date.getTime())) return '';
+  try {
+    return date.toLocaleString(getLocale(), {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return date.toLocaleString();
+  }
 }

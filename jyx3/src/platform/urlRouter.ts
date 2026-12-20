@@ -539,7 +539,7 @@ export async function applyRouteToStores(route: AppRoute): Promise<void> {
         return;
       }
       setActiveModAssetContext(resolved.binding ?? null, resolved.mod.meta.id);
-      await setActiveModI18nContext(resolved.mod.meta.id, resolved.mod.locales);
+      await setActiveModI18nContext(resolved.mod.meta.id, resolved.mod.locales, resolved.mod.uiTerms);
       gs.launchModFromStore(resolved.mod, 'title', resolved.origin);
       useModStore.getState().recordPlayed(resolved.mod.meta.id);
       return;
@@ -569,7 +569,7 @@ export async function applyRouteToStores(route: AppRoute): Promise<void> {
       }
 
       setActiveModAssetContext(resolved.binding ?? null, resolved.mod.meta.id);
-      await setActiveModI18nContext(resolved.mod.meta.id, resolved.mod.locales);
+      await setActiveModI18nContext(resolved.mod.meta.id, resolved.mod.locales, resolved.mod.uiTerms);
       useModStore.getState().recordPlayed(resolved.mod.meta.id);
 
       const snapshot = loadLivePlaySession(resolved.mod.meta.id, route.projectPath);
@@ -607,7 +607,7 @@ export async function applyRouteToStores(route: AppRoute): Promise<void> {
         return;
       }
       setActiveModAssetContext(resolved.binding, resolved.mod.meta.id);
-      await setActiveModI18nContext(resolved.mod.meta.id, resolved.mod.locales);
+      await setActiveModI18nContext(resolved.mod.meta.id, resolved.mod.locales, resolved.mod.uiTerms);
       useEditorStore.getState().loadProjectIntoEditor(resolved.mod, resolved.binding);
       gs.launchModFromStore(resolved.mod, 'editor', resolved.origin);
       applyEditorSubState(route, resolved.mod);

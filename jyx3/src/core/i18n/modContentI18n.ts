@@ -4,6 +4,7 @@ import {
   interpolate,
   notifyI18nCatalogUpdated,
   registerBeforeLocaleChangeHook,
+  setUiTermOverrides,
 } from './engine';
 import type { LocaleId, TranslationCatalog, TranslationParams } from './types';
 
@@ -139,8 +140,10 @@ export function getActiveModI18nId(): string | null {
 
 export async function setActiveModI18nContext(
   modId: string | null,
-  inlineLocales?: Record<string, Record<string, string>>
+  inlineLocales?: Record<string, Record<string, string>>,
+  uiTerms?: Record<string, Record<string, string>>
 ): Promise<void> {
+  setUiTermOverrides(uiTerms);
   const prevId = activeModId;
   const prevInline = activeModInlineLocales;
   activeModId = modId;

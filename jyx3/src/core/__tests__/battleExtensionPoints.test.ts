@@ -395,7 +395,8 @@ describe('party select extra units (G8)', () => {
 
 describe('battle speed (G19)', () => {
   it('clamps, steps and scales animation time', () => {
-    expect(clampBattleSpeed(9)).toBe(4);
+    expect(clampBattleSpeed(9)).toBe(8);
+    expect(clampBattleSpeed(5)).toBe(5);
     expect(clampBattleSpeed(0.1)).toBe(0.5);
     expect(clampBattleSpeed('abc')).toBe(1);
     expect(battleSpeedFactor(1)).toBe(1);
@@ -405,13 +406,15 @@ describe('battle speed (G19)', () => {
     expect(nextBattleSpeed(1)).toBe(2);
     expect(nextBattleSpeed(3)).toBe(1);
     expect(nextBattleSpeed(1.5, [0.5, 1, 4])).toBe(4);
+    expect(nextBattleSpeed(3, [1, 2, 3, 5])).toBe(5);
+    expect(nextBattleSpeed(5, [1, 2, 3, 5])).toBe(1);
   });
 
   it('routes sdk.battle.setSpeed / setSpeedSteps to the host, clamped', async () => {
     const mod: ModPackage = structuredClone(TEST_MOD);
     mod.scripts = script(`
       sdk.hook('battle.onInit', (ctx, next) => {
-        sdk.battle.setSpeed(9);
+        sdk.battle.setSpeed(12);
         sdk.battle.setSpeedSteps([1, 1.5, 0.1]);
         sdk.battle.addLog('speed ' + sdk.battle.getSpeed());
         return next(ctx);
@@ -433,9 +436,9 @@ describe('battle speed (G19)', () => {
     try {
       const protDef = mod.characters.find((c) => c.id === mod.protagonistId)!;
       const st = createBattleState(mod.battles[0], [createRoleInstance(protDef)], mod, null, rt);
-      expect(speed).toBe(4);
+      expect(speed).toBe(8);
       expect(steps).toEqual([1, 1.5, 0.5]);
-      expect(st.logs).toContain('speed 4');
+      expect(st.logs).toContain('speed 8');
     } finally {
       rt.dispose();
     }

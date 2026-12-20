@@ -16,6 +16,8 @@ export interface ResolvedModRules {
   attrCaps: Record<RoleAttrCapKey, number>;
   /** Lower bound per role attribute (classic 0, or 1 for maxHp/attack/qinggong/iq); may be negative (e.g. `pinde`). */
   attrMins: Record<RoleAttrCapKey, number>;
+  /** Speeds the battle HUD speed button cycles through; `null` = engine default (1× / 2× / 3×). */
+  battleSpeedSteps: number[] | null;
 }
 
 export type RoleAttrCapKey =
@@ -45,6 +47,7 @@ export const CLASSIC_RULES: Readonly<ResolvedModRules> = Object.freeze({
   maxSkillCount: 10,
   attrCaps: CLASSIC_ATTR_CAPS,
   attrMins: CLASSIC_ATTR_MINS,
+  battleSpeedSteps: null,
 });
 
 export function resolveModRules(rules: ModRules | undefined | null): ResolvedModRules {
@@ -57,6 +60,7 @@ export function resolveModRules(rules: ModRules | undefined | null): ResolvedMod
     maxSkillCount: rules.maxSkillCount ?? CLASSIC_RULES.maxSkillCount,
     attrCaps: { ...CLASSIC_ATTR_CAPS, ...(rules.attrCaps ?? {}) },
     attrMins: resolveAttrMins(rules.attrMins),
+    battleSpeedSteps: rules.battleSpeedSteps?.length ? [...rules.battleSpeedSteps] : null,
   };
 }
 

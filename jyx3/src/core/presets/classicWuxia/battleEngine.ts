@@ -24,6 +24,7 @@ import {
 import type {
   BattleDef,
   BattleGridConfig,
+  ItemDef,
   ModPackage,
   SkillDef,
 } from '../../schema/modSchema';
@@ -902,11 +903,11 @@ function runWithBattle<T>(
 // ---- Battle speed (player setting; `sdk.battle.setSpeed`) ----
 
 export const BATTLE_SPEED_MIN = 0.5;
-export const BATTLE_SPEED_MAX = 4;
-/** Speeds the HUD speed button cycles through unless a MOD sets its own. */
+export const BATTLE_SPEED_MAX = 8;
+/** Speeds the HUD speed button cycles through unless a MOD sets its own (`rules.battleSpeedSteps`). */
 export const DEFAULT_BATTLE_SPEED_STEPS: readonly number[] = [1, 2, 3];
 
-/** Clamps a speed scale to 0.5–4 (step 0.05); anything invalid becomes 1. */
+/** Clamps a speed scale to 0.5–8 (step 0.05); anything invalid becomes 1. */
 export function clampBattleSpeed(v: unknown): number {
   const n = Number(v);
   if (!Number.isFinite(n) || n <= 0) return 1;
@@ -1988,6 +1989,20 @@ function getWeaponSkillExtraAttack(
   return 0;
 }
 
+/**
+ * Item lookup for hot paths (AI scoring calls `estimateSkillDamage` thousands of times per turn):
+ * rebuilt only when the MOD's item list is replaced or changes length. Read-only.
+ */
+const itemMapCache = new WeakMap<readonly ItemDef[], { size: number; map: Map<string, ItemDef> }>();
+function cachedItemMap(mod: ModPackage): Map<string, ItemDef> {
+  const items = mod.items;
+  const hit = itemMapCache.get(items);
+  if (hit && hit.size === items.length) return hit.map;
+  const map = buildItemMap(mod);
+  itemMapCache.set(items, { size: items.length, map });
+  return map;
+}
+
 function estimateSkillDamageImpl(
   caster: BattleUnit,
   target: BattleUnit,
@@ -2001,13 +2016,20 @@ function estimateSkillDamageImpl(
     if (!hooks?.hasHook('battle.calcSkillDamage')) return null;
     // Estimates must never change the fight: hooks get copies, and `sdk.battle.*` writes land on a
     // throwaway copy of the battle.
-    const units = (opts?.state?.units ?? opts?.units ?? [caster, target]).map(cloneUnit);
-    const c = units.find((u) => u.unitId === caster.unitId) ?? cloneUnit(caster);
-    const tg = units.find((u) => u.unitId === target.unitId) ?? cloneUnit(target);
+    const pool = opts?.state?.units ?? opts?.units ?? [caster, target];
+    // Only a sandbox needs every unit copied; otherwise the hook sees just caster and target
+    // (copying the whole field per estimate made AI turns on big battles stall).
+    const units = opts?.state ? pool.map(cloneUnit) : null;
+    const pick = (id: string, fallback: BattleUnit): BattleUnit =>
+      units
+        ? (units.find((u) => u.unitId === id) ?? cloneUnit(fallback))
+        : cloneUnit(pool.find((u) => u.unitId === id) ?? fallback);
+    const c = pick(caster.unitId, caster);
+    const tg = target.unitId === caster.unitId ? c : pick(target.unitId, target);
     // A caller may pass a caster standing elsewhere (preview after a move): keep its position.
     c.col = caster.col;
     c.row = caster.row;
-    const sandbox: BattleState | null = opts?.state
+    const sandbox: BattleState | null = opts?.state && units
       ? { ...opts.state, units, turnOrder: [...opts.state.turnOrder], logs: [], lastPopups: [] }
       : null;
     const effectiveLevel =
@@ -2047,7 +2069,7 @@ function estimateSkillDamageImpl(
     }
     return base;
   }
-  const itemsById = buildItemMap(mod);
+  const itemsById = cachedItemMap(mod);
   const weapon = caster.role.weaponId ? itemsById.get(caster.role.weaponId) : undefined;
   const armor = caster.role.armorId ? itemsById.get(caster.role.armorId) : undefined;
 

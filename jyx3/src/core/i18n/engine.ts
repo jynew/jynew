@@ -198,6 +198,21 @@ export function setLocaleSync(nextLocale: LocaleId, nextPref: LocalePreference =
   emitChange();
 }
 
+let uiTermOverrides: Partial<Record<string, Record<string, string>>> | undefined;
+
+/**
+ * Installs the active MOD's `uiTerms` (per-locale overrides of engine message keys, e.g. a MOD
+ * renaming the attribute `武力` to `攻击`). Pass `undefined` to clear.
+ */
+export function setUiTermOverrides(
+  overrides: Partial<Record<string, Record<string, string>>> | undefined
+): void {
+  const next = overrides && Object.keys(overrides).length > 0 ? overrides : undefined;
+  if (next === uiTermOverrides) return;
+  uiTermOverrides = next;
+  emitChange();
+}
+
 export function interpolate(template: string, params?: TranslationParams): string {
   if (!params) return template;
   return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, token: string) => {
@@ -216,6 +231,8 @@ export function tForLocale(
   key: string,
   params?: TranslationParams
 ): string {
+  const override = uiTermOverrides?.[locale]?.[key];
+  if (override !== undefined) return interpolate(override, params);
   let resolved: string | undefined;
   if (locale === 'zh-CN') {
     resolved = catalogs['zh-CN']?.[key] ?? key;

@@ -465,7 +465,9 @@ export const BattleGridConfigSchema = z.object({
 export type BattleGridConfig = z.infer<typeof BattleGridConfigSchema>;
 
 /** Missing fields inherit the lighting of this specific scene, including its exported lights. */
-export const AtmosphereParticleSchema = z.enum(['none', 'motes', 'blossom', 'snow', 'firefly', 'embers', 'dust']);
+export const AtmosphereParticleSchema = z.enum([
+  'none', 'motes', 'blossom', 'snow', 'firefly', 'embers', 'dust', 'rain', 'hail',
+]);
 const tint = z.string().regex(/^#[0-9a-f]{6}$/i);
 export const SceneAtmosphereSchema = z.object({
   sunElevation: z.number().min(4).max(88),
@@ -673,6 +675,11 @@ export const Jyx2ModMetaSchema = z.object({
   battleTimeScale: z.number().min(0.5).max(4).optional(),
   assetBaseUrl: z.string().optional(),
   storyIdNameFixes: z.record(z.string(), z.string()).optional(),
+  /**
+   * Head picture for story-only speaker ids (same ids as `storyIdNameFixes`): id → image URL or
+   * MOD asset path (e.g. `assets/head/6001.png`). Without an entry the id is a built-in head id.
+   */
+  storyIdHeadFixes: z.record(z.string(), z.string()).optional(),
   /** Manual saves are only allowed on the world map (autosave is not affected). */
   saveWorldMapOnly: z.boolean().optional(),
 });
@@ -824,6 +831,11 @@ export const ModRulesSchema = z.object({
   attrMins: z
     .partialRecord(RoleAttrKeySchema, z.number().int().min(-ROLE_ATTR_ABS_LIMIT).max(ROLE_ATTR_ABS_LIMIT))
     .optional(),
+  /**
+   * Speeds the battle HUD speed button cycles through (each 0.5–8, e.g. `[1, 2, 3, 5]`); default
+   * `[1, 2, 3]`. `sdk.battle.setSpeedSteps` overrides it at runtime.
+   */
+  battleSpeedSteps: z.array(z.number().min(0.5).max(8)).min(1).max(8).optional(),
 });
 export type ModRules = z.infer<typeof ModRulesSchema>;
 
@@ -900,6 +912,22 @@ export const WeaponCatalogOverlaySchema = z.object({
 });
 export type WeaponCatalogOverlayDef = z.infer<typeof WeaponCatalogOverlaySchema>;
 
+/**
+ * How many save slots the MOD shows and where autosaves go (see `src/core/save/saveIsolation.ts`).
+ * - `{ manual: 1, autosave: 'shared' }` — one slot: manual saves and `sdk.game.autoSave()` both write `slot_1`.
+ * - `{ manual: 5, autosave: 'separate' }` — five manual slots plus the autosave slot listed last (6th).
+ */
+export const ModSaveSlotsSchema = z.object({
+  /** Manual slots `slot_1` … `slot_N` (default 3). */
+  manual: z.number().int().min(1).max(10).optional(),
+  /**
+   * `separate` (default): autosaves write their own `autosave` slot, listed after the manual slots when loading.
+   * `shared`: autosaves overwrite `slot_1`, so no separate autosave slot exists.
+   */
+  autosave: z.enum(['separate', 'shared']).optional(),
+});
+export type ModSaveSlots = z.infer<typeof ModSaveSlotsSchema>;
+
 export const ModPackageSchema = z.object({
   schemaVersion: z.literal('1.0.0').default('1.0.0'),
   meta: ModMetaSchema,
@@ -941,10 +969,18 @@ export const ModPackageSchema = z.object({
   /** Optional per-locale translation dictionaries (`locales['en']['key'] = '...'`) for multi-language MODs. */
   locales: z.record(z.string(), z.record(z.string(), z.string())).optional(),
   /**
+   * Per-locale overrides for the engine's own UI terms, keyed by the engine's zh-CN message key
+   * (`uiTerms['zh-CN']['武力'] = '攻击'`). Applied to every engine `t()` lookup while this MOD is
+   * active (attribute names, menu words, ...). Locales without an entry keep the engine text.
+   */
+  uiTerms: z.record(z.string(), z.record(z.string(), z.string())).optional(),
+  /**
    * Distribution-only: custom files from the MOD's `assets/` folder embedded as base64 `data:` URLs
    * (`"assets/portraits/hero.png" -> "data:image/png;base64,..."`), so one `.jyx3mod.json` carries
    * everything. Importers unpack these into the MOD's asset storage and remove the field.
    */
   bundledAssets: z.record(z.string(), z.string()).optional(),
+  /** Save-slot layout (manual slot count, shared or separate autosave). Omitted = 3 manual + separate autosave. */
+  saveSlots: ModSaveSlotsSchema.optional(),
 });
 export type ModPackage = z.infer<typeof ModPackageSchema>;

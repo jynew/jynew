@@ -39,6 +39,7 @@ export {
   setDetectedSystemLocale,
   setLocalePreference,
   setLocaleSync,
+  setUiTermOverrides,
   subscribeI18n,
   t,
   tForLocale,

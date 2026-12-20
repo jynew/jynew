@@ -2,6 +2,7 @@ import type {
   BattleDef,
   BattleExtraUnitSpec,
   BattleHudExtraData,
+  BattleInspectExtraData,
   BattlePartySelectConfig,
   BattleState,
   BattleUnit,
@@ -626,6 +627,14 @@ export interface CoreHookMap {
   'ui.getBattleHudExtra': HookEntry<
     { battle?: BattleState; activeUnit?: BattleUnit | null },
     BattleHudExtraData
+  >;
+  /**
+   * Unit sheet of the battle inspect panel (click a unit / `sdk.battle.inspectUnit`): attribute
+   * grid, switchable martial-arts columns and extra pages. Return null for the compact panel.
+   */
+  'ui.getBattleInspectExtra': HookEntry<
+    { battle?: BattleState; unit: BattleUnit },
+    BattleInspectExtraData | null | undefined
   >;
   'ui.getMainHudExtra': HookEntry<{ sceneId?: string }, MainHudExtraData>;
   /**

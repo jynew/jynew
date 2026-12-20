@@ -677,7 +677,7 @@ html[data-nav='keys'] .forecast-list {
   pointer-events: auto;
   overflow: auto;
 }
-.inspect-card button {
+.inspect-card .inspect-close {
   margin-left: auto;
   width: 40px;
   height: 40px;
@@ -1128,4 +1128,66 @@ html[data-nav='keys'] .forecast-list {
   font-size: 0.82em;
   line-height: 1.35;
   opacity: 0.92;
+}
+
+/* MOD unit sheet in the inspect panel (`ui.getBattleInspectExtra`) */
+.inspect-card.inspect-sheet {
+  width: clamp(300px, 27cqw, 470px);
+}
+.inspect-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45em;
+  min-height: 0;
+  overflow: auto;
+  font-size: 0.9em;
+}
+.inspect-body h4 {
+  margin: 0.2em 0 0;
+  letter-spacing: 0.1em;
+}
+.inspect-attrs {
+  display: grid;
+  gap: 0.25em 1.2em;
+  font-variant-numeric: tabular-nums;
+}
+.inspect-attrs > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.4em;
+  white-space: nowrap;
+  background: linear-gradient(90deg, #6a584012, transparent);
+  padding: 1px 3px;
+}
+.inspect-body .role-sheet-head {
+  border-top: 1px solid #3b2b1b36;
+  padding-top: 0.4em;
+  gap: 0.5em;
+}
+.inspect-body .role-sheet-head h4 {
+  margin-right: auto;
+}
+.inspect-body .role-sheet-view,
+.inspect-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  padding: 2px 0.7em;
+  min-height: 30px;
+}
+.inspect-body .learned-arts {
+  grid-template-columns: 1fr;
+  gap: 0.3em;
+  padding: 0.2em 0;
+}
+.inspect-body .learned-arts > div {
+  gap: 0.5em;
+}
+.inspect-body .learned-arts small {
+  display: inline;
+}
+.inspect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4em;
 }

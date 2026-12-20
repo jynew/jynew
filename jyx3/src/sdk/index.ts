@@ -53,6 +53,8 @@ export interface ResolvedModRules {
   attrCaps: Record<string, number>;
   /** Lower bound per attribute (`pinde` may be negative). */
   attrMins: Record<string, number>;
+  /** Battle speed presets of the HUD speed button (`null` = default 1× / 2× / 3×). */
+  battleSpeedSteps: number[] | null;
 }
 
 export interface Jyx3StateSdk {
@@ -95,6 +97,12 @@ export interface Jyx3StateSdk {
    * scene's default spawn). Takes effect the next time the world map loads (e.g. after `teleport`).
    */
   setWorldBoat: (patch: Partial<ModWorldBoatState> | null) => void;
+  /**
+   * Reorders the party: `ids` first in that order, then everyone else as before (V1 `ReSortTeam`).
+   * Unknown ids are ignored; nobody joins or leaves. The protagonist may end up anywhere; the
+   * world-map model and HUD leader still follow `protagonistId`. Returns false outside a game.
+   */
+  setPartyOrder: (ids: Array<string | number>) => boolean;
 }
 
 export interface Jyx3BattleSdk {
@@ -119,10 +127,13 @@ export interface Jyx3BattleSdk {
   spawnUnit: (opts: SpawnBattleUnitOptions) => BattleUnit | null;
   /** Moves a unit to the other side (charm, defection). Returns `false` if it is not on the field. */
   setUnitTeam: (unitId: string, team: 'player' | 'enemy') => boolean;
-  /** Battle speed scale (0.5–4; 1 = normal). A player setting, kept outside saves. */
+  /** Battle speed scale (0.5–8; 1 = normal). A player setting, kept outside saves. */
   getSpeed: () => number;
   setSpeed: (scale: number) => void;
-  /** Speeds the HUD speed button cycles through (each 0.5–4); `null` restores the default 1× / 2× / 3×. */
+  /**
+   * Speeds the HUD speed button cycles through (each 0.5–8, e.g. `[1, 2, 3, 5]`); `null` restores
+   * the MOD's `rules.battleSpeedSteps` or the default 1× / 2× / 3×.
+   */
   setSpeedSteps: (steps: number[] | null) => void;
   addPopup: (col: number, row: number, text: string, tone?: CombatPopup['tone']) => void;
   addLog: (text: string) => void;
@@ -143,6 +154,11 @@ export interface Jyx3BattleSdk {
    */
   setVfxEnabled: (enabled: boolean) => void;
   isVfxEnabled: () => boolean;
+  /**
+   * Opens the battle inspect panel on a unit (its sheet comes from `ui.getBattleInspectExtra`);
+   * `null` closes it. Returns false outside battle or for an unknown unit.
+   */
+  inspectUnit: (unitId: string | null) => boolean;
   /** Read-only tactical queries on the live battle (AI scripts, range checks). */
   query: Jyx3BattleQuerySdk;
 }
@@ -300,6 +316,30 @@ export interface Jyx3GameSdk {
   getSetting: <T extends ModSettingValue = ModSettingValue>(id: string) => T | undefined;
   /** Saves a settings entry value and fires `game.onSettingChange`. */
   setSetting: (id: string, value: ModSettingValue) => void;
+  /**
+   * Weather over exploration scenes (rain / snow / hail particles, fog, wind, grading), layered over
+   * each scene's own atmosphere until replaced or cleared with `null`. Indoor areas stay dry; battle
+   * stages are untouched (use `sdk.battle.setAmbientVfx`). Not saved: re-apply in `game.onLoad`.
+   */
+  setSceneWeather: (weather: SceneWeatherOptions | null) => void;
+  /** The weather last set by this MOD, or `null`. */
+  getSceneWeather: () => SceneWeatherOptions | null;
+}
+
+export interface SceneWeatherOptions {
+  particleMode?: 'none' | 'motes' | 'blossom' | 'snow' | 'firefly' | 'embers' | 'dust' | 'rain' | 'hail';
+  /** 0–2, 1 = normal. */
+  particleDensity?: number;
+  /** Exponential fog density 0–0.05 (0 = no fog). */
+  fogDensity?: number;
+  /** 0–3. */
+  windStrength?: number;
+  /** 0.5–2. */
+  exposure?: number;
+  /** 0–1.8. */
+  saturation?: number;
+  /** Colour grade `#rrggbb`. */
+  tint?: string;
 }
 
 export interface Jyx3AudioSdk {

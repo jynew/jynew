@@ -90,6 +90,22 @@ export function effectiveHotkey(spec: ModHotkeySpec, overrides?: Record<string, 
   return normalizeKeyName(overrides?.[spec.id] ?? spec.key);
 }
 
+/**
+ * Display name (`formatKeyName`) of the first hotkey that calls `actionApi` in `context` (player
+ * rebinding applied), for key
+ * hints on MOD buttons such as `ui.getMainHudExtra` quick buttons; `undefined` when none.
+ */
+export function hotkeyForAction(
+  hotkeys: readonly ModHotkeySpec[],
+  actionApi: string,
+  context: Exclude<ModHotkeyContext, 'any'>,
+  overrides?: Record<string, string>
+): string | undefined {
+  const spec = hotkeys.find((h) => h.actionApi === actionApi && hotkeyContexts(h.context).includes(context));
+  const key = spec ? effectiveHotkey(spec, overrides) : '';
+  return key ? formatKeyName(key) : undefined;
+}
+
 /** First hotkey bound to `key` in `scope`. */
 export function findModHotkey(
   hotkeys: readonly ModHotkeySpec[],

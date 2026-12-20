@@ -59,7 +59,11 @@ export type {
   BattleActionKind,
   BattleExtraUnitSpec,
   BattleHudExtraAction,
+  BattleInspectExtraData,
   BattlePartySelectConfig,
+  RoleSheetAttr,
+  RoleSheetExtra,
+  RoleSheetSkillView,
   SkillSupportHookResult,
   SpawnBattleUnitOptions,
 } from '../core/extensions/coreHookTypes';

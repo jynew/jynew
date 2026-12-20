@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { getActiveUnit, getUnitAt, type GridCoord } from '../../core/battle/battleEngine';
 import {
   cellKey,
@@ -34,6 +34,7 @@ export function useTactics(renderer: RefObject<SceneRenderer | null>) {
     autoBattle,
     modExtensionRuntime: hooks,
     battleResultSummary,
+    battleInspectRequest,
   } = useGameStore();
   const unit = battle && getActiveUnit(battle);
   const manual = !!(
@@ -96,6 +97,15 @@ export function useTactics(renderer: RefObject<SceneRenderer | null>) {
   useEffect(() => {
     setInspect(null);
   }, [battleUi, unit?.unitId]);
+  // `sdk.battle.inspectUnit(unitId | null)`; a request left from before this HUD mounted is ignored.
+  const inspectSeq = useRef(battleInspectRequest?.seq ?? 0);
+  useEffect(() => {
+    if (!battleInspectRequest || battleInspectRequest.seq === inspectSeq.current) return;
+    inspectSeq.current = battleInspectRequest.seq;
+    const id = battleInspectRequest.unitId;
+    if (id) renderer.current?.focusBattleUnit(id);
+    setInspect(id);
+  }, [battleInspectRequest, renderer]);
   useEffect(() => {
     if (!options?.preferred) return;
     renderer.current?.tileScreenPoint(options.preferred, true);

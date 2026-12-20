@@ -19,6 +19,7 @@ import {
   WeaponCatalogOverlaySchema,
   ModNetworkSchema,
   ModRulesSchema,
+  ModSaveSlotsSchema,
   ModelStyleSchema,
   PropKindSchema,
   SceneDefSchema,
@@ -64,6 +65,7 @@ export const ModManifestSchema = z.object({
   jyx2Meta: Jyx2ModMetaSchema.optional(),
   rules: ModRulesSchema.optional(),
   network: ModNetworkSchema.optional(),
+  saveSlots: ModSaveSlotsSchema.optional(),
   startSceneId: z.string().min(1),
   protagonistId: z.string().min(1),
   startingPartyIds: z.array(z.string()).default([]),
@@ -79,6 +81,8 @@ export const ModManifestSchema = z.object({
   ignoredAssetPaths: z.array(z.string()).optional(),
   assetCollections: z.array(z.string()).optional(),
   builtinAssetCollections: z.record(z.string(), z.string()).optional(),
+  /** See `ModPackage.uiTerms`: per-locale overrides of engine UI terms. */
+  uiTerms: z.record(z.string(), z.record(z.string(), z.string())).optional(),
 });
 export type ModManifest = z.infer<typeof ModManifestSchema>;
 
@@ -546,6 +550,7 @@ export function serializeModToProjectFiles(
     ...(mod.jyx2Meta ? { jyx2Meta: mod.jyx2Meta } : {}),
     ...(mod.rules ? { rules: mod.rules } : {}),
     ...(mod.network ? { network: mod.network } : {}),
+    ...(mod.saveSlots ? { saveSlots: mod.saveSlots } : {}),
     startSceneId: mod.startSceneId,
     protagonistId: mod.protagonistId,
     startingPartyIds: mod.startingPartyIds,
@@ -567,6 +572,7 @@ export function serializeModToProjectFiles(
     ...(mod.builtinAssetCollections && Object.keys(mod.builtinAssetCollections).length > 0
       ? { builtinAssetCollections: mod.builtinAssetCollections }
       : {}),
+    ...(mod.uiTerms && Object.keys(mod.uiTerms).length > 0 ? { uiTerms: mod.uiTerms } : {}),
   };
 
   const marker: ProjectMarker = {
@@ -843,6 +849,7 @@ export function deserializeProjectFilesToMod(
       ...(manifest.jyx2Meta ? { jyx2Meta: manifest.jyx2Meta } : {}),
       ...(manifest.rules ? { rules: manifest.rules } : {}),
       ...(manifest.network ? { network: manifest.network } : {}),
+      ...(manifest.saveSlots ? { saveSlots: manifest.saveSlots } : {}),
       startSceneId: manifest.startSceneId,
       protagonistId: manifest.protagonistId,
       startingPartyIds: manifest.startingPartyIds,
@@ -872,6 +879,9 @@ export function deserializeProjectFilesToMod(
       ...(manifest.builtinAssetCollections &&
       Object.keys(manifest.builtinAssetCollections).length > 0
         ? { builtinAssetCollections: manifest.builtinAssetCollections }
+        : {}),
+      ...(manifest.uiTerms && Object.keys(manifest.uiTerms).length > 0
+        ? { uiTerms: manifest.uiTerms }
         : {}),
       ...(Object.keys(locales).length > 0 ? { locales } : {}),
     };

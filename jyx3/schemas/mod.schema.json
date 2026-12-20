@@ -107,6 +107,12 @@
             "type": "string"
           }
         },
+        "storyIdHeadFixes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
         "saveWorldMapOnly": {
           "type": "boolean"
         }
@@ -1039,7 +1045,9 @@
                   "snow",
                   "firefly",
                   "embers",
-                  "dust"
+                  "dust",
+                  "rain",
+                  "hail"
                 ]
               },
               "particleDensity": {
@@ -2428,6 +2436,12 @@
           "additionalProperties": {
             "type": "integer"
           }
+        },
+        "battleSpeedSteps": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
         }
       }
     },
@@ -2932,10 +2946,34 @@
         }
       }
     },
+    "uiTerms": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        }
+      }
+    },
     "bundledAssets": {
       "type": "object",
       "additionalProperties": {
         "type": "string"
+      }
+    },
+    "saveSlots": {
+      "type": "object",
+      "properties": {
+        "manual": {
+          "type": "integer"
+        },
+        "autosave": {
+          "type": "string",
+          "enum": [
+            "separate",
+            "shared"
+          ]
+        }
       }
     }
   },

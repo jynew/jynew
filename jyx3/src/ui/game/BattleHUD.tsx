@@ -37,6 +37,8 @@ import {
   type BattleHudExtraAction,
   type BattleHudExtraBadge,
   type BattleHudExtraData,
+  type BattleInspectExtraData,
+  type RolePanelExtraAction,
 } from '../../core/extensions/coreHookTypes';
 import { buildItemMap, getEffectiveStats } from '../../core/rpg/roleLogic';
 import { useGameStore } from '../../store/gameStore';
@@ -50,6 +52,7 @@ import type { Tactics } from './useTactics';
 import './battle.css';
 import { t as tr, tMod } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
+import { RoleSheetPages, SheetAttrGrid, sheetAttrs } from './RoleSheet';
 
 function Tags({ unit, extra }: { unit: BattleUnit; extra: BattleHudExtraData | null }) {
   useLocale();
@@ -441,6 +444,16 @@ export function BattleHUD({
       ),
     [menu, battle, u, activeMod, hooks]
   );
+  // MOD unit sheet of the inspect panel, asked once per battle state change.
+  const sheet = useMemo(() => {
+    const unit =
+      battle && t.inspect && !selecting ? battle.units.find((o) => o.alive && o.unitId === t.inspect) : undefined;
+    return unit && hooks?.hasHook('ui.getBattleInspectExtra')
+      ? ((hooks.invokeHookSync('ui.getBattleInspectExtra', { battle, unit }, () => null) as
+          | BattleInspectExtraData
+          | null) ?? null)
+      : null;
+  }, [battle, t.inspect, selecting, hooks]);
   if (!battle || !runtime) return null;
   const turn = battle.status === 'ongoing';
   const badges = extra?.badges ? toLuaArray<BattleHudExtraBadge>(extra.badges) : [];
@@ -451,6 +464,8 @@ export function BattleHUD({
   const modActions = toLuaArray<BattleHudExtraAction>(extra?.actions).filter((a) => a && a.id && a.actionApi);
   const inspect =
     t.inspect && !selecting ? battle.units.find((o) => o.alive && o.unitId === t.inspect) : undefined;
+  const sheetAttrList = sheetAttrs(sheet);
+  const sheetActions = toLuaArray<RolePanelExtraAction>(sheet?.actions).filter((a) => a && a.id && a.actionApi);
   const autoOnly = !!activeMod.jyx2Meta?.autoBattleOnly;
   const tip = skills.find((s) => s.def.id === hovered);
   const stats = tip ? getSkillParamsForLevel(tip.def, tip.level) : null;
@@ -584,11 +599,11 @@ export function BattleHUD({
           {battle.logs.length > 0 && <span>{tMod(battle.logs.at(-1))}</span>}
         </div>
         {inspect && (
-          <aside className="inspect-card tactical-card ink-paper">
+          <aside className={'inspect-card tactical-card ink-paper' + (sheet ? ' inspect-sheet' : '')}>
             <div className="ink-row">
               <Portrait id={inspect.role.portraitId} name={tMod(inspect.role.name)} />
               <h3 style={unitNameStyle(inspect, extra)}>{tMod(inspect.role.name)}</h3>
-              <button aria-label={tr('关闭详情')} onClick={t.cancel}>
+              <button className="inspect-close" aria-label={tr('关闭详情')} onClick={t.cancel}>
                 <X />
               </button>
             </div>
@@ -601,6 +616,48 @@ export function BattleHUD({
             <Vitals role={inspect.role} />
             <Tags unit={inspect} extra={extra} />
             <UnitLines unit={inspect} extra={extra} />
+            {sheet && (
+              <div className="inspect-body" data-scroll="" key={inspect.unitId}>
+                {toLuaArray<string>(sheet.lines).map((ln, i) => (
+                  <div key={i} className="battle-unit-lines">
+                    {renderRichWuxiaText(tMod(String(ln)))}
+                  </div>
+                ))}
+                {sheetAttrList.length > 0 && (
+                  <>
+                    {sheet.attrsTitle && <h4>{tMod(sheet.attrsTitle)}</h4>}
+                    <SheetAttrGrid attrs={sheetAttrList} className="inspect-attrs" columns={sheet.attrColumns ?? 2} />
+                  </>
+                )}
+                <RoleSheetPages
+                  compact
+                  skills={inspect.role.skills}
+                  extra={sheet}
+                  showSkills={sheet.showSkills !== false}
+                  skillsTitle={
+                    <>
+                      {tr('武功')} {inspect.role.skills.length}
+                      {sheet.maxSkillCount ? '/' + sheet.maxSkillCount : ''}
+                    </>
+                  }
+                />
+                {sheetActions.length > 0 && (
+                  <div className="inspect-actions">
+                    {sheetActions.map((a) => (
+                      <button
+                        key={a.id}
+                        className="tactical-button"
+                        disabled={a.disabled || undefined}
+                        title={a.hint ? tMod(a.hint) : undefined}
+                        onClick={() => void invokeCustomLuaApi(a.actionApi, [inspect.unitId])}
+                      >
+                        {tMod(a.label)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </aside>
         )}
         {menu && u && role && (

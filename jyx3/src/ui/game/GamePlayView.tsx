@@ -25,7 +25,7 @@ import {
   type MainHudPartyCard,
 } from '../../core/extensions/coreHookTypes';
 import { expNeededForLevel } from '../../core/rpg/roleLogic';
-import { SceneRenderer, type ScreenLabelItem } from '../../engine/SceneRenderer';
+import { SceneRenderer } from '../../engine/SceneRenderer';
 import { setActiveModAssetContext } from '../../platform/localWorkspace';
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
@@ -33,6 +33,9 @@ import { BattleHUD } from './BattleHUD';
 import { CustomModPanelModal } from './CustomModPanelModal';
 import { VideoOverlay } from './VideoOverlay';
 import { useModHotkeys } from './useModHotkeys';
+import { getPartyLeader } from '../../core/rpg/partyOrder';
+import { ScreenLabelsLayer, createScreenLabelFeed } from './ScreenLabelsLayer';
+import { hotkeyForAction, readHotkeyOverrides } from '../../core/extensions/modUiInput';
 import { isBattleVfxEnabledForMod } from '../../engine/battle/battleVfxSwitch';
 import { GameLoadingScreen } from './GameLoadingScreen';
 import {
@@ -188,7 +191,8 @@ export const GamePlayView: React.FC = () => {
     returnToEditor,
   } = useGameStore();
 
-  const [labels, setLabels] = useState<ScreenLabelItem[]>([]);
+  // Per-frame label updates go to their own layer instead of re-rendering this whole view.
+  const [labelFeed] = useState(createScreenLabelFeed);
   /** Bumped by `MainHudExtraData.refreshMs` so the MOD HUD hook is queried again. */
   const [, setHudTick] = useState(0);
   const hudRefreshMsRef = useRef(0);
@@ -330,7 +334,7 @@ export const GamePlayView: React.FC = () => {
         onBattleCellHover: (coord) => callbacksRef.current.tactics.hover(coord),
         onBattleCellClick: (coord, source) => callbacksRef.current.tactics.click(coord, source),
         onBattleRightClick: () => callbacksRef.current.tactics.cancel(),
-        onScreenLabels: (next) => setLabels(next),
+        onScreenLabels: (next) => labelFeed.set(next),
         onSceneLoading: (loading) => {
           setSceneLoading(loading);
           if (!loading && activeSceneKeyRef.current && !activeBattleKeyRef.current) {
@@ -459,7 +463,8 @@ export const GamePlayView: React.FC = () => {
     if (!battle) setBattleDialog(false);
   }, [!!battle]);
 
-  const leadNameForScene = runtime?.party[0]?.name ? tMod(runtime.party[0].name) : tr('小虾米');
+  const partyLeader = getPartyLeader(runtime?.party, activeMod.protagonistId);
+  const leadNameForScene = partyLeader?.name ? tMod(partyLeader.name) : tr('小虾米');
   const resolvedSceneTitle = currentScene
     ? currentScene.id === '70' || currentScene.name === '小虾米居'
       ? tr('{leadNameForScene}居', { leadNameForScene })
@@ -657,11 +662,11 @@ export const GamePlayView: React.FC = () => {
       activeMod.meta.id,
       activeMod.skills
     );
-    const protStyle = runtime?.party[0]?.modelStyle ?? 'hero';
-    const protCharDef = activeMod.characters.find((c) => c.id === runtime?.party[0]?.characterId);
+    const protStyle = getPartyLeader(runtime?.party, activeMod.protagonistId)?.modelStyle ?? 'hero';
+    const protCharDef = activeMod.characters.find((c) => c.id === getPartyLeader(runtime?.party, activeMod.protagonistId)?.characterId);
     renderer.loadScene(currentScene, protStyle, protCharDef?.gltfUrl);
     if (runtime) {
-      renderer.setPlayerName(runtime.party[0]?.name || '小虾米');
+      renderer.setPlayerName(getPartyLeader(runtime.party, activeMod.protagonistId)?.name || '小虾米');
       renderer.setPlayerPosition(runtime.playerPos);
       renderer.setRuntimeFlags({
         openedChests: runtime.openedChests,
@@ -678,9 +683,20 @@ export const GamePlayView: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScene?.id, activeMod]);
 
+  // A teleport that keeps the scene (carriage on the world map, story warps) moves the player in place.
+  const sceneWeather = useGameStore((s) => s.sceneWeather);
+  useEffect(() => {
+    const w = sceneWeather && sceneWeather.modId === activeMod.meta.id ? sceneWeather.weather : null;
+    rendererRef.current?.setSceneWeather(w as Parameters<SceneRenderer['setSceneWeather']>[0]);
+  }, [sceneWeather, activeMod.meta.id, currentSceneKey]);
+  const playerWarp = useGameStore((s) => s.playerWarp);
+  useEffect(() => {
+    if (playerWarp) rendererRef.current?.setPlayerPosition(playerWarp.pos);
+  }, [playerWarp]);
+
   useEffect(() => {
     if (!rendererRef.current || !runtime) return;
-    rendererRef.current.setPlayerName(runtime.party[0]?.name ?? tr('小虾米'));
+    rendererRef.current.setPlayerName(getPartyLeader(runtime.party, activeMod.protagonistId)?.name ?? tr('小虾米'));
     rendererRef.current.setRuntimeFlags({
       openedChests: runtime.openedChests,
       openedChestIds: runtime.openedChestIds,
@@ -717,8 +733,8 @@ export const GamePlayView: React.FC = () => {
         if (currentScene.sceneGltfUrl) {
           setReadySceneKey(null);
         }
-        const protStyle = runtime?.party[0]?.modelStyle ?? 'hero';
-        const protCharDef = activeMod.characters.find((c) => c.id === runtime?.party[0]?.characterId);
+        const protStyle = getPartyLeader(runtime?.party, activeMod.protagonistId)?.modelStyle ?? 'hero';
+        const protCharDef = activeMod.characters.find((c) => c.id === getPartyLeader(runtime?.party, activeMod.protagonistId)?.characterId);
         renderer.loadScene(currentScene, protStyle, protCharDef?.gltfUrl);
         if (runtime) {
           renderer.setPlayerPosition(runtime.playerPos);
@@ -924,9 +940,10 @@ export const GamePlayView: React.FC = () => {
   }, [pendingVfx, battle, battlePopupDelayMs]);
 
   if (!runtime || !currentScene) return null;
-  const lead = runtime.party[0];
+  const lead = getPartyLeader(runtime.party, activeMod.protagonistId);
   const expNeed = lead ? expNeededForLevel(lead.level, lead, modExtensionRuntime) : 100;
-  const mainHudExtra: MainHudExtraData | null = modExtensionRuntime?.hasHook('ui.getMainHudExtra')
+  // Exploration HUD only: skip the MOD hook while a battle re-renders this view.
+  const mainHudExtra: MainHudExtraData | null = !battle && modExtensionRuntime?.hasHook('ui.getMainHudExtra')
     ? (modExtensionRuntime.invokeHookSync(
         'ui.getMainHudExtra',
         { runtime, scene: currentScene },
@@ -936,6 +953,9 @@ export const GamePlayView: React.FC = () => {
   const extraQuickBtns = mainHudExtra?.quickButtons
     ? toLuaArray<MainHudExtraButton>(mainHudExtra.quickButtons)
     : [];
+  // Key hints on quick buttons whose API a world MOD hotkey also calls (`sdk.ui.registerHotkey`).
+  const modHotkeys = extraQuickBtns.length > 0 && modExtensionRuntime ? modExtensionRuntime.getHotkeys() : [];
+  const hotkeyOverrides = modHotkeys.length > 0 ? readHotkeyOverrides(activeMod.meta.id) : undefined;
   const extraHudLines = toLuaArray<string | MainHudExtraLine>(mainHudExtra?.lines)
     .map((ln) => (typeof ln === 'string' ? { text: ln } : ln))
     .filter((ln): ln is MainHudExtraLine => Boolean(ln && typeof ln.text === 'string' && ln.text));
@@ -989,49 +1009,7 @@ export const GamePlayView: React.FC = () => {
 
       {/* Projected 3D Labels (Clean BigMap landmarks + Battle Unit HP Bars) */}
       <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
-        {labels.map((lbl) => {
-          const index = tactics.preview?.hits.findIndex((h) => h.unit.unitId === lbl.id) ?? -1;
-          const hit = tactics.preview?.hits[index];
-          const health = Math.max(0, Math.min(100, (lbl.hpPct ?? 1) * 100));
-          const loss = hit?.hpLoss
-            ? health * Math.min(1, hit.hpLoss / Math.max(hit.unit.role.hp, 1))
-            : 0;
-          return (
-            <div
-              key={lbl.id}
-              style={{
-                left: 0,
-                top: 0,
-                transform: `translate3d(${lbl.x}px, ${lbl.y}px, 0) translate(-50%, -100%)`,
-              }}
-              className="absolute"
-            >
-              {lbl.kind === 'unit' ? (
-                <div
-                  className={
-                    'unit-flag ' +
-                    lbl.team +
-                    (lbl.active ? ' active' : '') +
-                    (lbl.hovered ? ' hovered' : '')
-                  }
-                >
-                  {hit && (
-                    <strong className="hit-stamp">{tr('甲乙丙丁戊己庚辛壬癸')[index] ?? index + 1}</strong>
-                  )}
-                  {(lbl.active || lbl.hovered || lbl.team === 'player') && <b>{tMod(lbl.title)}</b>}
-                  <span>
-                    <em style={{ width: health + '%' }} />
-                    <i style={{ width: health + '%' }} />
-                    {loss > 0 && <u style={{ left: health - loss + '%', width: loss + '%' }} />}
-                  </span>
-                  {(lbl.poison ?? 0) > 0 && <small>{tr('毒')}</small>}
-                </div>
-              ) : (
-                <div className="world-label">{tMod(lbl.title)}</div>
-              )}
-            </div>
-          );
-        })}
+        <ScreenLabelsLayer feed={labelFeed} hits={tactics.preview?.hits} />
         {popups.map((p) => (
           <div
             key={p.id}
@@ -1151,6 +1129,10 @@ export const GamePlayView: React.FC = () => {
             {extraQuickBtns.map((btn) => (
               <button key={btn.id} onClick={() => void invokeCustomLuaApi(btn.actionApi, [])}>
                 {tMod(btn.label)}
+                {(() => {
+                  const key = hotkeyForAction(modHotkeys, btn.actionApi, 'world', hotkeyOverrides);
+                  return key ? <KeyHint keyName={key} /> : null;
+                })()}
               </button>
             ))}
             {returnToEditorAfterTest && (

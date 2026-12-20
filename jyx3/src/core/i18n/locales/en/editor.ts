@@ -1110,6 +1110,8 @@ const messages: TranslationCatalog = {
   "危险操作：将从资产清单移除，并永久删除本地磁盘上的对应模型文件，此操作无法撤销！": "Danger: Removes from the asset manifest and permanently deletes the model file on disk. This cannot be undone!",
   "危险操作：将从资产清单移除，并永久删除本地磁盘上的对应资源文件，此操作无法撤销！": "Danger: Removes from the asset manifest and permanently deletes the asset file on disk. This cannot be undone!",
   "微尘": "Dust Motes",
+  "落雨": "Rain",
+  "冰雹": "Hail",
   "未保存": "Unsaved",
   "未保存的修改": "Unsaved Changes",
   "未命名 MOD": "Untitled MOD",

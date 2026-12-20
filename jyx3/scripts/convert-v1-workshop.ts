@@ -122,11 +122,84 @@ interface ModelsReport {
 }
 
 interface MediaReport {
+  /** Head id -> MOD asset path, or the sentinel `builtin` (the built-in bank already has it). */
   heads?: Record<string, string>;
+  /** Same as `heads`; the media extractor writes this key. */
+  head?: Record<string, string>;
+  /** Character id -> MOD head asset path (or `builtin`), resolved through the V1 role's head id. */
+  characterPortraits?: Record<string, string>;
+  /** Item id -> MOD icon asset path, or `builtin`. */
   items?: Record<string, string>;
   titleBg?: string;
   titleLogo?: string;
   musics?: Record<string, string>;
+}
+
+/** V1 `GameConst.ProItemDic` ids → the engine zh-CN message keys that label the same attribute. */
+const V1_PRO_ITEM_TERMS: Record<string, string[]> = {
+  '1': ['内力'], '2': ['武力', '攻击力'], '3': ['轻功'], '4': ['防御'], '5': ['生命'], '6': ['医疗'],
+  '7': ['使毒', '用毒'], '8': ['解毒'], '9': ['拳掌'], '10': ['剑术', '御剑'], '11': ['刀术', '耍刀'],
+  '12': ['暗器'], '18': ['武力', '攻击力'], '19': ['抗毒'], '20': ['奇门', '特殊兵器', '特殊'],
+  '21': ['武学常识', '武学'], '22': ['品德'], '25': ['资质'],
+};
+
+/**
+ * V1 MODs rename attributes at init (`local p = CS.GameConst.ProItemDic:get_Item("2")`,
+ * `p.Name = "攻击"`). Collect those renames as zh-CN `uiTerms` so the engine UI shows them.
+ */
+function collectProItemRenames(luaDir: string): Record<string, string> {
+  const terms: Record<string, string> = {};
+  if (!fs.existsSync(luaDir)) return terms;
+  for (const file of fs.readdirSync(luaDir)) {
+    if (!file.endsWith('.lua')) continue;
+    const src = fs.readFileSync(path.join(luaDir, file), 'utf-8');
+    const vars = new Map<string, string>();
+    for (const m of src.matchAll(/local\s+(\w+)\s*=\s*CS\.GameConst\.ProItemDic:get_Item\("(\d+)"\)/g)) vars.set(m[1], m[2]);
+    for (const m of src.matchAll(/(\w+)\.Name\s*=\s*"([^"]+)"/g)) {
+      const id = vars.get(m[1]);
+      for (const key of (id && V1_PRO_ITEM_TERMS[id]) || []) if (key !== m[2]) terms[key] = m[2];
+    }
+  }
+  return terms;
+}
+
+/**
+ * V1 scene triggers (`Level/Triggers/<n>`) are independent colliders: their `m_EventTargets` only get
+ * highlighted (GameEventManager), hiding a target never disables the trigger. The importer binds
+ * each trigger to its target node, so when several triggers name one NPC node, the far ones become
+ * "the NPC" too: hiding that NPC (jyx2_ReplaceSceneObject) silently disabled them, and their
+ * ModifyEvent changes (e.g. 河洛客栈 18 -> 2010) never fired. Keep the node only on the trigger that
+ * stands on it; the others become plain interaction points.
+ */
+function detachBorrowedEventTargets(scenes: ModPackage['scenes'], sceneDir: string): number {
+  let detached = 0;
+  for (const sc of scenes) {
+    if (!sc.sceneMetaUrl || !sceneDir) continue;
+    const meta = readJson<{ dynamicMarkers?: Array<{ path: string; x: number; z: number }> }>(
+      path.join(sceneDir, path.basename(sc.sceneMetaUrl))
+    );
+    const nodes = new Map<string, { x: number; z: number }>();
+    for (const d of meta?.dynamicMarkers ?? []) if (!nodes.has(d.path)) nodes.set(d.path, d);
+    const onNode = (npc: (typeof sc.npcs)[number]) =>
+      (npc.targetNodePaths ?? []).some((p) => {
+        const n = nodes.get(p);
+        return n && Math.hypot(n.x - npc.position.x, n.z - npc.position.z) <= (npc.interactRadius ?? 1.6) + 2;
+      });
+    const borrowed = sc.npcs.filter(
+      (npc) =>
+        !npc.gltfUrl &&
+        npc.targetNodePaths?.some((p) => nodes.has(p)) &&
+        !onNode(npc) &&
+        sc.npcs.some((o) => o !== npc && o.targetNodePaths?.some((p) => npc.targetNodePaths!.includes(p)) && onNode(o))
+    );
+    for (const npc of borrowed) {
+      delete npc.targetNodePaths;
+      npc.entityKind = 'object';
+      npc.embeddedInScene = true;
+      detached++;
+    }
+  }
+  return detached;
 }
 
 async function main(): Promise<void> {
@@ -192,6 +265,9 @@ async function main(): Promise<void> {
       setting.StoryIdNameFixes.map((f) => [String(f.Id), f.Name])
     );
   }
+
+  const detached = detachBorrowedEventTargets(pkg.scenes, sceneDir);
+  if (detached) console.log(`  triggers detached from another trigger's NPC node: ${detached}`);
 
   // Every V1 config table, all columns (compat layer), replacing same-named partial tables.
   const full = buildFullConfigTables(await loadV1ConfigTablesRaw(configDir));
@@ -268,13 +344,33 @@ async function main(): Promise<void> {
   // Media the built-in banks lack or the MOD repainted.
   const media = readJson<MediaReport>(flag(args, '--media'));
   if (media) {
+    // `builtin` means "keep the numeric id, the built-in bank has the picture"; writing it
+    // literally made every item a generic scroll and left MOD-only heads unresolved.
+    const asset = (p: string | undefined) => (p && p !== 'builtin' ? p : undefined);
+    const heads = { ...(media.head ?? {}), ...(media.heads ?? {}) };
     for (const ch of pkg.characters) {
-      const p = media.heads?.[String(ch.portraitId ?? '')];
+      const p = asset(media.characterPortraits?.[ch.id]) ?? asset(heads[String(ch.portraitId ?? '')]);
       if (p) ch.portraitId = p;
     }
+    // V1 draws an item with its `PicId` sprite (null = the item's own id); the media report is
+    // keyed by that sprite id. Built-in sprites keep the numeric id (`/assets/jyx2/items/<id>.png`).
+    const itemTable = pkg.customTables?.find((t) => t.id === 'v1cfg_item');
+    const picIds = new Map<string, string>();
+    for (const row of (itemTable?.rows ?? []) as Array<Record<string, unknown>>) {
+      if (row.PicId !== null && row.PicId !== undefined && row.PicId !== '') picIds.set(String(row.id), String(row.PicId));
+    }
     for (const it of pkg.items) {
-      const p = media.items?.[String(it.iconId ?? '')];
-      if (p) it.iconId = p;
+      const key = picIds.get(it.id) ?? String(it.iconId ?? it.id);
+      it.iconId = asset(media.items?.[key]) ?? key;
+    }
+    // Story-only speakers (StoryIdNameFixes) talk with the head of the same id; MOD heads need a URL.
+    if (pkg.jyx2Meta?.storyIdNameFixes) {
+      const fixes: Record<string, string> = {};
+      for (const id of Object.keys(pkg.jyx2Meta.storyIdNameFixes)) {
+        const p = asset(heads[id]);
+        if (p) fixes[id] = p;
+      }
+      if (Object.keys(fixes).length > 0) pkg.jyx2Meta.storyIdHeadFixes = fixes;
     }
     if (pkg.jyx2Meta && media.titleBg) pkg.jyx2Meta.titleBgUrl = media.titleBg;
     if (pkg.jyx2Meta && media.titleLogo) pkg.jyx2Meta.titleLogoUrl = media.titleLogo;
@@ -304,7 +400,31 @@ async function main(): Promise<void> {
     const key = path.relative(scriptsDir, file).replace(/\\/g, '/').replace(/\.ts$/, '');
     scripts[key] = fs.readFileSync(file, 'utf-8');
   }
+  // V1 main menu 更新日志 (buildsource/release_note.txt) → data module for the MOD's title panel.
+  const notesFile = path.join(srcDir, 'buildsource', 'release_note.txt');
+  if (fs.existsSync(notesFile)) {
+    const text = fs.readFileSync(notesFile, 'utf-8').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+    const entries: Array<[string, string[]]> = [];
+    for (const raw of text.split('\n')) {
+      const line = raw.replace(/\s+$/, '');
+      if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(line.trim())) entries.push([line.trim(), []]);
+      else (entries[entries.length - 1] ?? (entries[0] = ['', []]))[1].push(line);
+    }
+    for (const e of entries) while (e[1].length && !e[1][e[1].length - 1].trim()) e[1].pop();
+    scripts['ui/releaseNotes'] =
+      '// @mod-owned\n// V1 原版 buildsource/release_note.txt（更新日志），按日期拆分；原文不翻译。\n' +
+      '// 每项：[日期, 该版本的说明行]\n' +
+      'export const RY_RELEASE_NOTES: ReadonlyArray<readonly [string, readonly string[]]> = [\n' +
+      entries.map(([d, ls]) => `  [${JSON.stringify(d)}, [\n${ls.map((l) => `    ${JSON.stringify(l)},\n`).join('')}  ]],\n`).join('') +
+      '];\n';
+  }
   pkg.scripts = scripts;
+
+  const renames = collectProItemRenames(path.join(srcDir, 'lua'));
+  if (Object.keys(renames).length > 0) {
+    pkg.uiTerms = { ...(pkg.uiTerms ?? {}), 'zh-CN': { ...(pkg.uiTerms?.['zh-CN'] ?? {}), ...renames } };
+    console.log(`  uiTerms (V1 ProItemDic renames): ${Object.keys(renames).join(', ')}`);
+  }
   if (scripts['index']) pkg.entryScript = 'index';
 
   const report = validateMod(pkg as ModPackage);

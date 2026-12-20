@@ -6,6 +6,7 @@ import {
   effectiveHotkey,
   findModHotkey,
   formatKeyName,
+  hotkeyForAction,
   gridCellPosition,
   hotkeyMatchesScope,
   matchPanelKeyBindings,
@@ -173,6 +174,18 @@ describe('MOD hotkeys', () => {
     expect(findModHotkey(hotkeys, 'u', 'world', { use: 'k' })).toBeUndefined();
     expect(findModHotkey(hotkeys, 'k', 'world', { use: 'k' })?.id).toBe('use');
     expect(effectiveHotkey(hotkeys[0], { use: 'Space' })).toBe(' ');
+  });
+
+  it('finds the key hint for a MOD button API (hotkeyForAction)', () => {
+    const hotkeys = [
+      sanitizeHotkeySpec({ id: 'mc', key: 'r', context: 'world', actionApi: 'ry.openCarriage' })!,
+      sanitizeHotkeySpec({ id: 'any', key: 'F3', context: 'any', actionApi: 'Any' })!,
+    ];
+    expect(hotkeyForAction(hotkeys, 'ry.openCarriage', 'world')).toBe('R');
+    expect(hotkeyForAction(hotkeys, 'ry.openCarriage', 'world', { mc: 'j' })).toBe('J');
+    expect(hotkeyForAction(hotkeys, 'ry.openCarriage', 'battle')).toBeUndefined();
+    expect(hotkeyForAction(hotkeys, 'Any', 'bag')).toBe('F3');
+    expect(hotkeyForAction(hotkeys, 'nope', 'world')).toBeUndefined();
   });
 
   it('persists rebinding per MOD and resets it', () => {

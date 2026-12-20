@@ -50,7 +50,7 @@ export function useStoreModLaunch(onNeedsClone: (item: ResolvedStoreModItem) => 
         recordPlayed(item.entry.id);
         const localBinding = buildStoreItemBinding(item, pkg.meta.id);
         setActiveModAssetContext(localBinding ?? null, pkg.meta.id);
-        await setActiveModI18nContext(pkg.meta.id, pkg.locales);
+        await setActiveModI18nContext(pkg.meta.id, pkg.locales, pkg.uiTerms);
         launchModFromStore(pkg, 'title', {
           sourceKind: item.sourceKind,
           sourceId: item.sourceId,

@@ -58,7 +58,8 @@ import { useEscapeKey } from '../common/useEscapeKey';
 import { SteamWorkshopPublishModal } from '../editor/SteamWorkshopPublishModal';
 import { SteamIcon } from '../game/Ink';
 import type { ModPackage } from '../../core/schema/modSchema';
-import { setActiveModI18nContext, t } from '../../core/i18n';
+import { setActiveModI18nContext, t, tMod } from '../../core/i18n';
+import { formatSaveSlotTitle, formatSaveTime } from '../../core/save/saveIsolation';
 import { useLocale } from '../common/useI18n';
 
 interface ModDetailModalProps {
@@ -217,7 +218,14 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
     pushToast(ok ? t('已加入 Steam 收藏') : t('需要启动并登录 Steam 客户端'), ok ? 'success' : 'warn');
   };
 
-  const matchingSaves = useMemo(() => saves.filter((sv) => sv.modId === entry.id), [saves, entry.id]);
+  // Newest first, so the latest progress is the first "继续".
+  const matchingSaves = useMemo(
+    () =>
+      saves
+        .filter((sv) => sv.modId === entry.id)
+        .sort((a, b) => String(b.savedAt ?? '').localeCompare(String(a.savedAt ?? ''))),
+    [saves, entry.id]
+  );
 
   const handleExportJson = async () => {
     setExporting(true);
@@ -240,7 +248,7 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
       // models, item icons) resolve to nothing after loading the save.
       const binding = buildStoreItemBinding(item, pkg.meta.id);
       setActiveModAssetContext(binding ?? null, pkg.meta.id);
-      await setActiveModI18nContext(pkg.meta.id, pkg.locales);
+      await setActiveModI18nContext(pkg.meta.id, pkg.locales, pkg.uiTerms);
       useGameStore.getState().setActiveMod(pkg, {
         sourceKind: item.sourceKind,
         sourceId: item.sourceId,
@@ -429,7 +437,10 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
               {matchingSaves.map((sv) => (
                 <div className="ink-row" key={sv.slotId}>
                   <div>
-                    {sv.label}　<small>{sv.sceneName}</small>
+                    {formatSaveSlotTitle(sv.slotId)} · {tMod(sv.label)}　<small>{tMod(sv.sceneName)}</small>
+                    {formatSaveTime(sv.savedAt) && (
+                      <small className="save-time"> · {formatSaveTime(sv.savedAt)}</small>
+                    )}
                   </div>
                   <button className="ink-btn" onClick={() => void handleContinueSave(sv)}>
                     {t('继续')}

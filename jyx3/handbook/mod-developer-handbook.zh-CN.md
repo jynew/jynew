@@ -550,6 +550,25 @@ sdk.hook('battle.onInit', (ctx) => {
 
 特效以棋盘中心为原点循环播放，直到战斗结束或者下一次调用。
 
+探索场景（大地图和小场景）的天气用 `sdk.game.setSceneWeather`。它叠加在每个场景自己的大气设置上，换场景后依然生效，直到下一次调用或传 `null` 清除：
+
+```ts
+sdk.game.setSceneWeather({
+  particleMode: 'rain',   // none / motes / blossom / snow / firefly / embers / dust / rain / hail
+  particleDensity: 1,     // 0–2
+  windStrength: 1.5,      // 0–3
+  fogDensity: 0.006,      // 0–0.05，0 为无雾
+  exposure: 0.9,          // 0.5–2
+  saturation: 0.82,       // 0–1.8
+  tint: '#dfe6ee',        // 调色
+});
+sdk.on('game.onLoad', () => sdk.game.setSceneWeather(myWeather())); // 不随存档保存，读档后重新设置
+```
+
+- 室内区域由引擎自动遮挡，不会下雨下雪；战斗场景不受影响，战斗天气仍用 `sdk.battle.setAmbientVfx`。
+- 只对设置它的 MOD 生效；`sdk.game.getSceneWeather()` 读回当前值。
+- 场景定义的 `atmosphere.particleMode` 也可以直接写 `rain` / `hail`。
+
 ### 7.6 自带兵器（`data/weapon-catalog.json`）
 
 战斗中手持的兵器可以用自己的模型。写在工程的 `data/weapon-catalog.json`，也可以放在 `assets/weapons/weapon-catalog.json`（两处都有时，`data/` 里的为准）。格式和内置的 `/assets/jyx2-3d/weapons/weapon-catalog.json` 一样，每一部分都可省略，只在本 MOD 启用时叠加在内置兵器表上：
@@ -576,6 +595,22 @@ sdk.hook('battle.onInit', (ctx) => {
 - `weapons`：兵器 id → 模型。`url` 可以是 `.glb` / `.gltf` / `.fbx`，写 MOD 内路径。GLB 保留自带材质；写了 `textureUrl` 或 `colorHex` 时改用这张贴图或颜色。id 和内置兵器重名时，换成 MOD 的模型。
 - 挂点表按优先级查：`byCharacterId`（角色 id）→ `byRoleName`（角色名）→ `byModel`（模型路径或文件名）。第二层的键是兵器类别：`"1"` 剑、`"2"` 刀、`"3"` 枪棍等。
 - 挂点里的 `weaponId` 可以是自己的兵器，也可以是内置兵器（如 `ChanZhan`）。`bindBone` 是挂在哪根骨骼下，不写就自动找右手。`position` / `quaternion` / `scale` 是相对这根骨骼的局部变换（glTF 坐标），`scale` 可写一个数或 `[x, y, z]`。
+
+### 7.7 改引擎界面用词（`uiTerms`）
+
+想把引擎界面里的属性名、菜单字眼统一换掉（比如把「武力」显示成「攻击」、「奇门」显示成「指法」），在 `mod.manifest.json` 里写 `uiTerms`。键是引擎的简体中文原词，按语言分组；没写的语言保持引擎原来的译文：
+
+```json
+"uiTerms": {
+  "zh-CN": { "武力": "攻击", "攻击力": "攻击", "奇门": "指法", "特殊兵器": "指法", "特殊": "指法" },
+  "zh-TW": { "武力": "攻擊", "奇门": "指法" },
+  "en": { "武力": "Attack", "奇门": "Finger Arts" }
+}
+```
+
+只在本 MOD 启用时生效，切换或退出 MOD 后恢复。引擎同一个属性在不同界面可能用了不同的词（如攻击在掷骰界面叫「武力」、在属性面板叫「攻击」、在物品需求里叫「攻击力」），要全部改到就把这几个词都写上。MOD 自己的剧情、物品等文字不走这里，照常用 `locales/` 和 `sdk.i18n.t`。V1.x 用 `CS.GameConst.ProItemDic` 改属性名的写法，`convert-v1-workshop` 会自动转成 `uiTerms["zh-CN"]`。
+
+剧情里只有编号、没有角色数据的说话人（`jyx2Meta.storyIdNameFixes`），默认用同编号的内置头像；MOD 自带头像时在 `jyx2Meta.storyIdHeadFixes` 里写 `"6001": "assets/head/6001.png"`。
 
 ## 8. 进阶：TypeScript 脚本
 
@@ -1003,7 +1038,7 @@ pnpm run validate:mod local-mods/my-mod                        # 同上
 | 战斗 `battle.*` | `onInit` `sortTurnOrder` `onTurnStart` `onTurnEnd` `getUsableSkills` `getExtraAttack` `getSkillCoverCells` `beforeSkillCast` `calcSkillDamage` `calcSupportEffect` `afterSkillHit` `onCastMp` `canDoubleAttack` `onRest` `onUnitDeath` `onVictoryRewards` `checkStatus` `onBattleEnd` `decideAI` `aiCustomAction` |
 | 剧情指令 `bridge.*` | `talk` `addItem` `addAttr` `addEthics` `addRepute` `join` `leave` `dead` `showEndScene` `tryBattle` `openScene` `modifyEvent` |
 | 游戏流程 `game.*` | `onNewGame` `onSave` `onLoad` `formatSaveSummary` `onBeforeTeleport` `onAfterTeleport` |
-| 界面 `ui.*` | `getRolePanelExtra` `getBattleHudExtra` `getMainHudExtra` `getShopConfig` `getItemDescription` `getItemNameColor` `getVersionBanner` `getLoadingScreen` `renderCustomPanel` |
+| 界面 `ui.*` | `getRolePanelExtra` `getBattleHudExtra` `getBattleInspectExtra` `getMainHudExtra` `getShopConfig` `getItemDescription` `getItemNameColor` `getVersionBanner` `getLoadingScreen` `renderCustomPanel` |
 | 控制台 | `console.onCommand` |
 
 每个钩子的参数和返回值，在脚本编辑器里把鼠标停在钩子名上就能看到。
@@ -1060,11 +1095,31 @@ sdk.hook('battle.decideAI', (ctx, next) => {
 | | `partyCards` | 屏幕下方的队伍头像条：`[{ characterId, name?, nameColor?, lines?, actionApi? }]`，默认点击打开侠客界面 |
 | | `leaderNameColor` | 左上角主角名字的颜色 |
 | | `refreshMs` | 每隔多少毫秒重新调用一次钩子（最小 250），用来显示时钟、计时 |
+| | `quickButtons` | 右侧快捷按钮 `[{ id, label, actionApi }]`；若有 `sdk.ui.registerHotkey` 的大地图（`world`）快捷键调用同一个 `actionApi`，按钮上会显示它的按键（含玩家改过的键） |
 | `ui.getRolePanelExtra` | `title` / `nameColor` | 名字后面的称号、名字颜色 |
 | | `tags` | 属性下方的小标签（如羁绊）：`[{ label, color?, hint?, actionApi?, id? }]`，有 `actionApi` 时点击传入 `[characterId, id]` |
+| | `attrs` / `attrsTitle` / `attrColumns` | 换掉内置属性表，按给出的顺序排：`[{ label, value?, suffix?, color?, hint?, wide? }]`。`suffix` 是值后面的小字（如装备加成 `+ 120`），`wide` 占整行，`{ label: '', wide: true }` 是空行；`attrColumns` 是列数（1–8） |
+| | `skillViews` | 武功列表可切换的一列：`[{ id, label, cells: { [skillId]: 文字 } }]`，排在等级后面；多于一个时列表旁出现切换按钮 |
+| | `tabs` | 武功旁的分页 `[{ id, title, lines, disabled?, reason? }]`；`disabled` 时灰掉不能点，`reason` 是鼠标提示 |
+| | `actions` | 按钮 `[{ id, label, actionApi, disabled?, hint? }]`，点击传入 `[characterId]` |
+| `ui.getBattleInspectExtra` | 同 `attrs` / `attrsTitle` / `attrColumns`（默认 2 列）/ `skillViews` / `tabs` / `maxSkillCount` / `skillNotes` | 战斗中点单位打开的查看详情面板显示属性表和武功；有分页时出现「切换信息」按钮轮换（跳过 `disabled` 的页）。返回 `null` 保持简版面板 |
+| | `showSkills` / `lines` / `actions` | `showSkills: false` 不显示武功页；`lines` 血条下方几行文字；`actions` 按钮点击传入 `[unitId]` |
 | `ui.getBattleHudExtra` | `title` | 战斗界面左上角的标题（如战场名） |
 | | `unitNameColors` | 按 `unitId` 给单位名字上色 |
 | | `unitLines` | 按 `unitId` 在当前行动者、查看详情面板的血条下方加几行说明 |
+
+`sdk.battle.inspectUnit(unitId)` 从脚本打开查看详情面板（如「查看敌人」「状态」按钮），`inspectUnit(null)` 关闭；不在战斗中或单位不存在时返回 `false`。
+
+```ts
+sdk.hook('ui.getBattleInspectExtra', (ctx) => ({
+  attrs: [
+    { label: '攻击', value: ctx.unit.role.attack, suffix: '+ 120' },
+    { label: '防御', value: ctx.unit.role.defence },
+  ],
+  skillViews: [{ id: 'power', label: '威力', cells: { '1': '面 1400' } }],
+  tabs: [{ id: 'passive', title: '被动', lines: ['<color=#FFDB00>太极拳</color>', '受到攻击时反震'] }],
+}));
+```
 
 ```ts
 sdk.hook('ui.getMainHudExtra', (ctx, next) => {
@@ -1077,6 +1132,26 @@ sdk.hook('ui.getMainHudExtra', (ctx, next) => {
   };
 });
 ```
+
+#### 出战选择：`battle.getPartySelectConfig`
+
+战斗没有写 `teamMates` 时，引擎会弹出出战选择界面，主角默认必选。钩子返回的对象可以改规则：
+
+| 字段 | 作用 |
+| --- | --- |
+| `title` / `preselect` / `locked` / `hideSelectAll` / `cancelLabel` + `cancelApi` | 标题、默认勾选、不能出战的成员（带原因）、隐藏全选、换掉取消按钮 |
+| `leaderOptional` | 主角不再必选，玩家自由挑选 |
+| `minSelected` | 至少选几人才能「确认出战」（默认 1） |
+| `keepSelectionOrder` | 我方单位按勾选顺序排列（`battle.onPartySelected` 的 `selected` 也是这个顺序），卡片上显示序号 |
+| `reorderParty` | 确认后把队伍重排：出战者按勾选顺序排在前面，其余成员保持原顺序（V1 `ReSortTeam`），跟存档一起保存 |
+
+```ts
+sdk.hook('battle.getPartySelectConfig', (ctx, next) => ({
+  ...next(ctx), leaderOptional: true, minSelected: 1, keepSelectionOrder: true, reorderParty: true,
+}));
+```
+
+脚本里也能直接重排：`sdk.state.setPartyOrder(['3', '0'])`（列出的在前，其余照旧，没有人加入或离开）。主角不在第一位时，大地图人物模型、左上角主角信息和剧情里的主角名字仍跟随 `protagonistId`。
 
 #### 联网：`sdk.net.request`
 
@@ -1095,11 +1170,28 @@ sdk.hook('ui.getMainHudExtra', (ctx, next) => {
 ```json
 "rules": {
   "maxSkillLevel": 15, "maxTeamSize": 12, "maxBattlePartySize": 8, "defaultMaxLevel": 99,
-  "attrCaps": { "maxHp": 9999, "attack": 999, "tili": 200 }
+  "attrCaps": { "maxHp": 9999, "attack": 999, "tili": 200 },
+  "battleSpeedSteps": [1, 2, 3, 5]
 }
 ```
 
+`battleSpeedSteps` 是战斗界面速度按钮（V 键）轮换的档位，每档 0.5–8 倍（默认 1 / 2 / 3）。脚本里 `sdk.battle.setSpeed(5)` 直接设定速度，`sdk.battle.setSpeedSteps([...])` 临时换档位（`null` 恢复成 `rules` 里的设置）。
+
 要随难度、周目变化时，在脚本里调用 `sdk.state.setRules({ ... })`（只影响当前存档，跟存档一起保存；传 `null` 清除）。`sdk.state.getRules()` 读当前生效的值。
+
+#### 存档位：`saveSlots`
+
+默认有 3 个手动存档位；`sdk.game.autoSave()` 写到单独的「自动档」，读档时有了才显示在最后。想改布局，在 `mod.manifest.json` 写：
+
+```json
+"saveSlots": { "manual": 5, "autosave": "separate" }
+```
+
+- `manual`：手动存档位数量（1–10，默认 3）。
+- `autosave: "separate"`（默认）：自动存档单独一格，读档界面固定列在最后。上例就是「5 个存档 + 第 6 个自动档」。
+- `autosave: "shared"`：自动存档直接写进「存档一」，不再有单独的自动档。`{ "manual": 1, "autosave": "shared" }` 就是肉鸽常用的「只有一个存档，手动和自动共用」。
+
+`game.canSave` 钩子收到的自动存档仍是 `slotId: 'autosave'`、`isAuto: true`。改布局前留下的旧存档仍会列在读档界面里，玩家可以读取或删除。
 
 ### 13.3 事件图节点字段速查
 

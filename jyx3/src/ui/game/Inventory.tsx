@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { pickActiveBagEntry } from './bagSelection';
 import {
   ChevronRight,
@@ -20,7 +20,6 @@ import {
   Portrait,
   Purse,
   Sheet,
-  SkillArt,
   Vitals,
   renderRichWuxiaText,
 } from './Ink';
@@ -33,7 +32,6 @@ import {
   type RolePanelExtraAction,
   type RolePanelExtraTag,
   type RolePanelExtraData,
-  type RolePanelExtraTab,
   type ShopConfigExtension,
 } from '../../core/extensions/coreHookTypes';
 import type { BagTabsExtension } from '../../sdk/hooks';
@@ -41,6 +39,7 @@ import { buildItemMap, expNeededForLevel, getEffectiveStats } from '../../core/r
 import { t as tr, tMod } from '../../core/i18n';
 import { getModRules } from '../../core/rules/modRules';
 import { useLocale } from '../common/useI18n';
+import { RoleSheetPages, SheetAttrGrid, sheetAttrs } from './RoleSheet';
 
 type Item = ModPackage['items'][number];
 export const SelectRolePickerModal: React.FC<{
@@ -146,7 +145,6 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     invokeCustomLuaApi,
   } = useGameStore();
   const [selectedIdx, setSelectedIdx] = useState(0);
-  const [activeExtraTabId, setActiveExtraTabId] = useState<string | null>(null);
   const [rolePickerMode, setRolePickerMode] = useState<'none' | 'heal' | 'depoison'>('none');
   const [equipPickKind, setEquipPickKind] = useState<'weapon' | 'armor' | 'manual' | null>(null);
   const [confirmLeaveIdx, setConfirmLeaveIdx] = useState<number | null>(null);
@@ -155,7 +153,6 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 
   const select = (i: number) => {
     setSelectedIdx(i);
-    setActiveExtraTabId(null);
   };
   useCommands('team', (cmd) => {
     if (!partyLen || (cmd !== 'next' && cmd !== 'prev')) return false;
@@ -164,30 +161,33 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     document.querySelector<HTMLElement>('[data-member="' + index + '"]')?.focus();
     return true;
   });
+  const shownRole = runtime ? (runtime.party[selectedIdx] ?? runtime.party[0]) : undefined;
+  // MOD sheet (`ui.getRolePanelExtra`), asked again only when the role or the save changes.
+  const rolePanelExtra = useMemo<RolePanelExtraData | null>(
+    () =>
+      shownRole && modExtensionRuntime?.hasHook('ui.getRolePanelExtra')
+        ? (modExtensionRuntime.invokeHookSync(
+            'ui.getRolePanelExtra',
+            { role: shownRole, runtime },
+            () => null
+          ) as RolePanelExtraData | null)
+        : null,
+    [shownRole, runtime, modExtensionRuntime]
+  );
   if (!runtime) return null;
 
-  const role = runtime.party[selectedIdx] ?? runtime.party[0];
+  const role = shownRole;
   if (!role) return null;
   const itemsById = buildItemMap(activeMod);
   const eff = getEffectiveStats(role, itemsById, modExtensionRuntime);
-  const rolePanelExtra: RolePanelExtraData | null = modExtensionRuntime?.hasHook('ui.getRolePanelExtra')
-    ? (modExtensionRuntime.invokeHookSync(
-        'ui.getRolePanelExtra',
-        { role, runtime },
-        () => null
-      ) as RolePanelExtraData | null)
-    : null;
   const extraLines = rolePanelExtra?.extraLines ? toLuaArray<string>(rolePanelExtra.extraLines) : [];
-  const extraTabs = rolePanelExtra?.tabs ? toLuaArray<RolePanelExtraTab>(rolePanelExtra.tabs) : [];
   const extraActions = rolePanelExtra?.actions
     ? toLuaArray<RolePanelExtraAction>(rolePanelExtra.actions)
     : [];
   const extraTags = toLuaArray<RolePanelExtraTag>(rolePanelExtra?.tags).filter((tag) => tag && tag.label);
   const roleNameStyle = rolePanelExtra?.nameColor ? { color: rolePanelExtra.nameColor } : undefined;
   const roleTitle = rolePanelExtra?.title ? renderRichWuxiaText(tMod(String(rolePanelExtra.title))) : null;
-  const activeExtraTab = activeExtraTabId
-    ? (extraTabs.find((t) => t.id === activeExtraTabId) ?? null)
-    : null;
+  const modAttrs = sheetAttrs(rolePanelExtra);
   const weapon = role.weaponId ? itemsById.get(role.weaponId) : undefined;
   const armor = role.armorId ? itemsById.get(role.armorId) : undefined;
   const manual = role.xiulianItemId ? itemsById.get(role.xiulianItemId) : undefined;
@@ -315,14 +315,18 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             </div>
             <Vitals role={{ ...role, maxHp: eff.maxHp, maxMp: eff.maxMp }} />
             {role.hurt > 0 && <p className="ink-warning">{tr('内伤')} {role.hurt}</p>}
-            <h3>{tr('人物属性')}</h3>
-            <div className="team-attrs">
-              {attrs.map(([key, value]) => (
-                <div key={key}>
-                  {key} <b>{value}</b>
-                </div>
-              ))}
-            </div>
+            <h3>{rolePanelExtra?.attrsTitle ? tMod(rolePanelExtra.attrsTitle) : tr('人物属性')}</h3>
+            {modAttrs.length ? (
+              <SheetAttrGrid attrs={modAttrs} className="team-attrs" columns={rolePanelExtra?.attrColumns} />
+            ) : (
+              <div className="team-attrs">
+                {attrs.map(([key, value]) => (
+                  <div key={key}>
+                    {key} <b>{value}</b>
+                  </div>
+                ))}
+              </div>
+            )}
             {extraLines.map((line, i) => (
               <p key={i}>{renderRichWuxiaText(tMod(String(line)))}</p>
             ))}
@@ -352,48 +356,23 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 )}
               </div>
             )}
-            <div className="ink-tabs">
-              <button aria-pressed={!activeExtraTab} onClick={() => setActiveExtraTabId(null)}>
-                {tr('已习武功')} {role.skills.length}
-                {rolePanelExtra?.maxSkillCount ? '/' + rolePanelExtra.maxSkillCount : ''}
-              </button>
-              {extraTabs.map((t) => (
-                <button
-                  key={t.id}
-                  onClick={() => setActiveExtraTabId(t.id)}
-                  aria-pressed={activeExtraTab?.id === t.id}
-                >
-                  {tMod(t.title)}
-                </button>
-              ))}
-            </div>
-            {activeExtraTab ? (
-              toLuaArray<string>(activeExtraTab.lines).map((ln, i) => (
-                <p key={i}>{renderRichWuxiaText(tMod(String(ln)))}</p>
-              ))
-            ) : (
-              <div className="learned-arts">
-                {role.skills.map((sk) => {
-                  const def = activeMod.skills.find((s) => s.id === sk.skillId);
-                  if (!def) return null;
-                  return (
-                    <div key={sk.skillId}>
-                      <SkillArt name={def.name} category={def.category} />
-                      <span>
-                        {tMod(def.name)}
-                        <small>{tMod(rolePanelExtra?.skillNotes?.[sk.skillId])}</small>
-                      </span>
-                      <small>{sk.level} {tr('级')}</small>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            <RoleSheetPages
+              key={role.characterId}
+              skills={role.skills}
+              extra={rolePanelExtra}
+              skillsTitle={
+                <>
+                  {tr('已习武功')} {role.skills.length}
+                  {rolePanelExtra?.maxSkillCount ? '/' + rolePanelExtra.maxSkillCount : ''}
+                </>
+              }
+            />
             {extraActions.map((act) => (
               <button
                 className="ink-btn"
                 key={act.id}
                 disabled={act.disabled}
+                title={act.hint ? tMod(act.hint) : undefined}
                 onClick={() => void invokeCustomLuaApi(act.actionApi, [role.characterId])}
               >
                 {tMod(act.label)}

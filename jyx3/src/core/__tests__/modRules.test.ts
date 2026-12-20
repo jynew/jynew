@@ -32,6 +32,14 @@ describe('MOD rules (engine limits)', () => {
     expect(calMaxLevelByMp(9999, 15, 0)).toBe(10);
   });
 
+  it('declares battle speed presets (rules.battleSpeedSteps, up to 8×)', () => {
+    expect(CLASSIC_RULES.battleSpeedSteps).toBeNull();
+    expect(resolveModRules({ battleSpeedSteps: [1, 2, 3, 5] }).battleSpeedSteps).toEqual([1, 2, 3, 5]);
+    expect(ModPackageSchema.shape.rules.safeParse({ battleSpeedSteps: [1, 5] }).success).toBe(true);
+    expect(ModPackageSchema.shape.rules.safeParse({ battleSpeedSteps: [1, 9] }).success).toBe(false);
+    expect(ModPackageSchema.shape.rules.safeParse({ battleSpeedSteps: [] }).success).toBe(false);
+  });
+
   it('raises attribute and skill level caps from the active MOD', () => {
     const rules: ModRules = { maxSkillLevel: 15, maxTeamSize: 10, attrCaps: { maxHp: 9999, attack: 999, tili: 200 } };
     setModRulesSource(() => rules);

@@ -1,6 +1,12 @@
 import { useState } from 'react';
 import { BookOpen, Save, Trash2 } from 'lucide-react';
-import { filterSavesForMod, findModSaveSlot, formatSaveSlotTitle } from '../../core/save/saveIsolation';
+import {
+  filterSavesForMod,
+  findModSaveSlot,
+  formatSaveSlotTitle,
+  formatSaveTime,
+  listSaveSheetSlots,
+} from '../../core/save/saveIsolation';
 import { deleteSaveSlot, listSaveSlots } from '../../platform/storage';
 import { useGameStore } from '../../store/gameStore';
 import { Confirm, Sheet } from './Ink';
@@ -25,9 +31,8 @@ export function SaveSheet({
   const [busy, setBusy] = useState(false);
   const modId = activeMod.meta.id;
   const list = filterSavesForMod(saves, modId);
-  const slots = ['slot_1', 'slot_2', 'slot_3'];
-  if (mode === 'load')
-    for (const save of list) if (!slots.includes(save.slotId)) slots.push(save.slotId);
+  // Slot count and autosave placement follow the MOD's `saveSlots` manifest option.
+  const slots = listSaveSheetSlots(activeMod.saveSlots, mode, list);
   const first = mode === 'save' ? slots[0] : slots.find((slot) => list.some((s) => s.slotId === slot));
   const act = async (slot: string, remove = false) => {
     if (busy) return;
@@ -68,7 +73,7 @@ export function SaveSheet({
                 <b>{existing?.label ? tMod(existing.label) : t('空档案')}</b>
                 <p>
                   {existing
-                    ? tMod(existing.sceneName) + '　' + new Date(existing.savedAt).toLocaleString()
+                    ? tMod(existing.sceneName) + '　' + formatSaveTime(existing.savedAt)
                     : t('尚无存档')}
                 </p>
                 {!gate.allow && (

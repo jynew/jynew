@@ -214,6 +214,27 @@ function makeLazyDataProxy<T extends { id: string }>(
  * Pure TypeScript MOD runtime powered by `sucrase` type stripping + virtual module loader.
  * Zero WASM overhead: synchronous Core Hooks, native `async/await` event scripts, and live hot reload.
  */
+const SCENE_WEATHER_PARTICLES = new Set(['none', 'motes', 'blossom', 'snow', 'firefly', 'embers', 'dust', 'rain', 'hail']);
+const SCENE_WEATHER_RANGES: Record<string, [number, number]> = {
+  particleDensity: [0, 2], fogDensity: [0, 0.05], windStrength: [0, 3], exposure: [0.5, 2], saturation: [0, 1.8],
+};
+
+/** Keeps only known `sdk.game.setSceneWeather` fields, clamped to the scene atmosphere ranges. */
+export function sanitizeSceneWeather(weather: unknown): Record<string, unknown> | null {
+  if (!weather || typeof weather !== 'object') return null;
+  const src = weather as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  if (typeof src.particleMode === 'string' && SCENE_WEATHER_PARTICLES.has(src.particleMode)) {
+    out.particleMode = src.particleMode;
+  }
+  for (const [key, [min, max]] of Object.entries(SCENE_WEATHER_RANGES)) {
+    const v = Number(src[key]);
+    if (src[key] !== undefined && src[key] !== null && Number.isFinite(v)) out[key] = Math.min(max, Math.max(min, v));
+  }
+  if (typeof src.tint === 'string' && /^#[0-9a-f]{6}$/i.test(src.tint)) out.tint = src.tint;
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 export class TsModRuntime implements CoreHookInvoker {
   /** `sdk.battle.query`: read-only tactical helpers over a snapshot of the live battle. */
   private createBattleQuery(getState: () => BattleState | null): Jyx3BattleQuerySdk {
@@ -769,6 +790,8 @@ export class TsModRuntime implements CoreHookInvoker {
         getWorldBoat: () => this.adapter.getWorldBoat?.() ?? null,
         setWorldBoat: (patch) =>
           this.adapter.setWorldBoat?.(patch && typeof patch === 'object' ? patch : null),
+        setPartyOrder: (ids) =>
+          Array.isArray(ids) ? (this.adapter.setPartyOrder?.(ids.map((x) => String(x))) ?? false) : false,
       },
       battle: {
         isActive: () => {
@@ -899,6 +922,8 @@ export class TsModRuntime implements CoreHookInvoker {
         },
         setVfxEnabled: (enabled) => this.adapter.setBattleVfxEnabled?.(Boolean(enabled)),
         isVfxEnabled: () => this.adapter.isBattleVfxEnabled?.() ?? true,
+        inspectUnit: (unitId) =>
+          this.adapter.inspectBattleUnit?.(unitId == null ? null : String(unitId)) ?? false,
         query: this.createBattleQuery(() => getLiveBattle() ?? this.adapter.getBattleState?.() ?? null),
       },
       data: {
@@ -1019,6 +1044,9 @@ export class TsModRuntime implements CoreHookInvoker {
       },
       game: {
         startNewGame: (opts) => this.adapter.startNewGame?.(opts) ?? false,
+        setSceneWeather: (weather) => this.adapter.setSceneWeather?.(sanitizeSceneWeather(weather)),
+        getSceneWeather: () =>
+          (this.adapter.getSceneWeather?.() as import('../../sdk').SceneWeatherOptions | null) ?? null,
         getSetting: <T extends ModSettingValue = ModSettingValue>(id: string) => {
           const key = String(id);
           const stored = this.adapter.storageGet?.(modSettingStorageKey(key));

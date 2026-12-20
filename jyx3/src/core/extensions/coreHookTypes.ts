@@ -76,10 +76,15 @@ export interface ModExtensionLogEntry {
   scriptKey?: string;
 }
 
+/** A page of rich-text lines next to the martial-arts list (party sheet, battle inspect panel). */
 export interface RolePanelExtraTab {
   id: string;
   title: string;
   lines: string[];
+  /** Shown greyed out and not selectable. */
+  disabled?: boolean;
+  /** Tooltip explaining why the page is disabled. */
+  reason?: string;
 }
 
 export interface RolePanelExtraAction {
@@ -87,6 +92,65 @@ export interface RolePanelExtraAction {
   label: string;
   actionApi: string;
   disabled?: boolean;
+  /** Tooltip. */
+  hint?: string;
+}
+
+/**
+ * One cell of a MOD-laid-out attribute grid (`attrs` of `ui.getRolePanelExtra` /
+ * `ui.getBattleInspectExtra`). The grid replaces the built-in attribute list, in this order.
+ */
+export interface RoleSheetAttr {
+  /** Label (rich text). An empty label with `wide` makes a spacer row. */
+  label: string;
+  /** Value (rich text), e.g. `120/300` or `<color=#d22>1199</color>`. */
+  value?: string | number;
+  /** Small text after the value, e.g. the equipment bonus `+120` (rich text). */
+  suffix?: string;
+  /** CSS color of the value. */
+  color?: string;
+  /** Tooltip. */
+  hint?: string;
+  /** Takes the whole row (section breaks, long values). */
+  wide?: boolean;
+}
+
+/**
+ * A switchable column of the martial-arts list: `cells[skillId]` (rich text) is shown after the
+ * skill level. With several views the list header gets a button cycling through them.
+ */
+export interface RoleSheetSkillView {
+  id: string;
+  /** Button / header label, e.g. 类型 / 威力. */
+  label: string;
+  cells: Record<string, string>;
+}
+
+/** Shape shared by the party sheet and the battle inspect panel. */
+export interface RoleSheetExtra {
+  /** Replaces the built-in attribute grid. */
+  attrs?: RoleSheetAttr[];
+  /** Heading of the attribute grid (default 人物属性). */
+  attrsTitle?: string;
+  /** Columns of the attribute grid (cells fill row by row; default: the panel's own layout). */
+  attrColumns?: number;
+  /** Switchable per-skill columns of the martial-arts list. */
+  skillViews?: RoleSheetSkillView[];
+  /** Extra pages next to the martial-arts list. */
+  tabs?: RolePanelExtraTab[];
+  maxSkillCount?: number;
+  /** Fixed note after each skill name, by skill id. */
+  skillNotes?: Record<string, string>;
+}
+
+/** `ui.getBattleInspectExtra`: the unit sheet in the battle inspect panel. */
+export interface BattleInspectExtraData extends RoleSheetExtra {
+  /** Show the unit's martial arts (default true). */
+  showSkills?: boolean;
+  /** Extra rich-text lines under the vitals. */
+  lines?: string[];
+  /** Buttons called with `[unitId]`. */
+  actions?: RolePanelExtraAction[];
 }
 
 /** A chip under the party-sheet attributes (bonds, factions, specialties). */
@@ -101,7 +165,7 @@ export interface RolePanelExtraTag {
   id?: string;
 }
 
-export interface RolePanelExtraData {
+export interface RolePanelExtraData extends RoleSheetExtra {
   /** Title / epithet shown after the name (rich text: `<color=#7c5>茶恩寺传人</color>`). */
   title?: string;
   /** CSS color of the role's name in the sheet header. */
@@ -110,6 +174,7 @@ export interface RolePanelExtraData {
   tags?: RolePanelExtraTag[];
   extraLines?: string[];
   tabs?: RolePanelExtraTab[];
+  /** Buttons called with `[characterId]`. */
   actions?: RolePanelExtraAction[];
   maxSkillCount?: number;
   skillNotes?: Record<string, string>;
@@ -182,6 +247,20 @@ export interface BattlePartySelectConfig {
    */
   cancelLabel?: string;
   cancelApi?: string;
+  /**
+   * The party leader (the protagonist, or the first member) is not forced into the battle when the
+   * battle names no `teamMates`; the player picks freely (at least `minSelected`).
+   */
+  leaderOptional?: boolean;
+  /** Fewest members the player must pick before 确认出战 is enabled (default 1). */
+  minSelected?: number;
+  /** Battle units (and `battle.onPartySelected` → `selected`) follow the order members were ticked. */
+  keepSelectionOrder?: boolean;
+  /**
+   * After confirming, the party is reordered: the picked members first in the order they were
+   * ticked, then everyone else (V1 `ReSortTeam`); the order is saved with the game.
+   */
+  reorderParty?: boolean;
 }
 
 /** A unit added to the player side when a battle starts (`battle.onPartySelected` → `extraUnits`). */
@@ -886,6 +965,7 @@ export interface ModExtensionHostAdapter {
   teleport?: (sceneId: string, opts?: ModTeleportOptions) => void;
   getWorldBoat?: () => ModWorldBoatState | null;
   setWorldBoat?: (patch: Partial<ModWorldBoatState> | null) => void;
+  setPartyOrder?: (ids: string[]) => boolean;
 
   // Battle runtime helpers (live battle state when in combat)
   isInBattle?: () => boolean;
@@ -922,11 +1002,16 @@ export interface ModExtensionHostAdapter {
   /** Skill / hit-cell VFX on or off for this MOD (damage popups always stay). */
   setBattleVfxEnabled?: (enabled: boolean) => void;
   isBattleVfxEnabled?: () => boolean;
+  /** Opens (or with `null` closes) the battle inspect panel on a unit; false outside battle. */
+  inspectBattleUnit?: (unitId: string | null) => boolean;
 
   // Media, title flow (`jyx3.media.*`, `jyx3.game.*`)
   playVideo?: (path: string, opts?: ModVideoOptions) => Promise<ModVideoOutcome>;
   /** Starts the new-game flow from the title screen; `false` when not on the title screen. */
   startNewGame?: (opts?: StartNewGameOptions) => boolean;
+  /** Runtime exploration-scene weather (already sanitized), `null` clears. */
+  setSceneWeather?: (weather: Record<string, unknown> | null) => void;
+  getSceneWeather?: () => Record<string, unknown> | null;
 
   // Cross-save MOD persistent storage (NG+ / 周目 / global unlocks)
   storageGet?: (key: string) => unknown;
