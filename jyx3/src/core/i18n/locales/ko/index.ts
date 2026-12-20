@@ -11,6 +11,7 @@ import modShare from './modShare';
 import workshop from './workshop';
 import battleExtensions from './battleExtensions';
 import rpgExtensions from './rpgExtensions';
+import changelog from './changelog';
 
 const catalog: TranslationCatalog = {
   ...common,
@@ -25,6 +26,7 @@ const catalog: TranslationCatalog = {
   ...battleExtensions,
   ...rpgExtensions,
   ...aiAssistant,
+  ...changelog,
 };
 
 export default catalog;

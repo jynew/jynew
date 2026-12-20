@@ -15,6 +15,7 @@ import {
   ShieldAlert,
   SlidersHorizontal,
   BookOpen,
+  History,
   Star,
   Volume2,
   VolumeX,
@@ -25,6 +26,7 @@ import { getJyx2UiUrl } from '../../assets/jyx2Assets';
 import { resolveStoreEntryAssetUrl } from '../../platform/localWorkspace';
 import openSourceSealImg from '../../assets/ink/open-source-seal.webp';
 import { APP_META, getAppReleaseInfo } from '../../core/meta/appMeta';
+import { CHANGELOG } from '../../core/meta/changelog';
 import { localizeModDisplayFields } from '../../core/store/builtinModsMeta';
 import {
   getModSourceOriginBadge,
@@ -363,7 +365,7 @@ export const ModStoreHub: React.FC = () => {
 
   const openWorkshopPage = () => setAppMode('workshop');
 
-  const [open, setOpen] = useState<'filters' | 'studio' | 'settings' | 'handbook' | null>(null);
+  const [open, setOpen] = useState<'filters' | 'studio' | 'settings' | 'handbook' | 'changelog' | null>(null);
   const [currentKey, setCurrentKey] = useState('');
   const current = visibleItems.find((i) => i.key === currentKey) ?? visibleItems[0];
   const cardActionRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -861,6 +863,16 @@ export const ModStoreHub: React.FC = () => {
           <button
             type="button"
             className="library-footer-handbook"
+            data-testid="store-footer-changelog"
+            onClick={() => setOpen('changelog')}
+          >
+            <History aria-hidden="true" />
+            <span>{t('更新日志')}</span>
+          </button>
+          <i aria-hidden="true">·</i>
+          <button
+            type="button"
+            className="library-footer-handbook"
             data-testid="store-footer-handbook"
             onClick={() => setOpen('handbook')}
           >
@@ -885,6 +897,37 @@ export const ModStoreHub: React.FC = () => {
         </div>
       </footer>
       {open === 'settings' && <GameSettings onBack={() => setOpen(null)} />}
+      {open === 'changelog' && (
+        <div className="ink-shade" data-game-scope="changelog" data-layer="25">
+          <section
+            className="ink-paper ink-dialog library-changelog"
+            role="dialog"
+            aria-label={t('更新日志')}
+            data-testid="store-changelog"
+          >
+            <div className="ink-row">
+              <h2>{t('更新日志')}</h2>
+              <Back onClick={() => setOpen(null)} />
+            </div>
+            <div className="ink-scroll" data-scroll="">
+              {CHANGELOG.map((entry, index) => (
+                <article key={entry.version}>
+                  <h3>
+                    <span>{t('版本 {version}', { version: entry.version })}</span>
+                    <time dateTime={entry.date}>{entry.date}</time>
+                    {index === 0 && <em>{t('最新')}</em>}
+                  </h3>
+                  <ul>
+                    {entry.items.map((item) => (
+                      <li key={item}>{t(item)}</li>
+                    ))}
+                  </ul>
+                </article>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
       {open === 'filters' && (
         <div className="ink-shade" data-game-scope="filters" data-layer="25">
           <section className="ink-paper ink-dialog library-filters" role="dialog" aria-label={t('筛选作品')}>

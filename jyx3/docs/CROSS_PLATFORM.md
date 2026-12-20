@@ -77,6 +77,7 @@ The standalone local PC package (`release/JYX3-Local-Steam/`) contains `wuxia_la
 - `steam_appid.txt` is not written: the game sets its AppID itself, and Valve asks that the file is not shipped. `--with-appid-file` writes it for local testing; the depot script then excludes it.
 - WebView2: put Microsoft's Evergreen bootstrapper at `jyx3/steam/redist/MicrosoftEdgeWebview2Setup.exe` (git-ignored). The build copies it to `_CommonRedist/WebView2/` and writes `installscript.vdf`, which Steam runs once after install. Without the file the build warns and ships no installer.
 - The app version (`package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, kept equal) increments the patch component automatically for each release unless an explicit version is requested. Testing-only builds do not require a bump.
+- Each release also adds its notes to `src/core/meta/changelog.ts` (store home footer → 更新日志; platform and standard built-in MODs only), translated in `src/core/i18n/locales/<locale>/changelog.ts`.
 - Workshop items published by this build carry the ASCII tag `V2.0`. Items tagged `jyx3` by earlier test builds are still recognised; saving their tags replaces the old tag.
 
 ---
