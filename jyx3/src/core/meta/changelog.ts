@@ -18,6 +18,11 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '2.0.3',
+    date: '2026-12-20',
+    items: ['修复客栈商人对话无法打开、队友在队判定不准导致部分剧情无法触发的问题'],
+  },
+  {
     version: '2.0.2',
     date: '2026-12-20',
     items: ['首页底部新增「更新日志」，可查看每个版本的更新内容'],

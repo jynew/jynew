@@ -6,6 +6,7 @@ const messages: TranslationCatalog = {
   "最新": "Latest",
   "版本 {version}": "Version {version}",
   "首页底部新增「更新日志」，可查看每个版本的更新内容": "Added a Changelog to the home page footer listing what changed in each version",
+  "修复客栈商人对话无法打开、队友在队判定不准导致部分剧情无法触发的问题": "Fixed inn merchants whose dialogue would not open, and party-member checks that kept some story events from triggering",
   "MOD 设置页支持开关与选项类设置项，可在 STUDIO 中用表单定义，脚本可读取": "MOD settings pages support toggle and choice settings, defined with a form in STUDIO and readable from scripts",
   "游戏内新增运行时日志与命令控制台，战棋镜头可选固定视角": "Added an in-game runtime log and command console; the Tactical Battle camera can now use a fixed view",
   "修复从作品详情读取存档后地形、模型与图标丢失的问题": "Fixed terrain, models and icons disappearing after loading a save from the MOD details panel",
