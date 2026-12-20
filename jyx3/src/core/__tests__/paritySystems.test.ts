@@ -145,6 +145,77 @@ describe('paritySystems — Audio, Chest, Ownership, Castration, Shop & Lua APIs
     expect(useGameStore.getState().gameOver).toBe(true);
   });
 
+  it('keeps JYX2 ModifyEvent and Add3EventNum slot semantics for current and remote scenes', async () => {
+    const mod: ModPackage = structuredClone(TEST_MOD);
+    const scene = mod.scenes.find((s) => s.id === mod.startSceneId)!;
+    scene.npcs.push({
+      ...scene.npcs[0],
+      id: 'npc_event_sync',
+      eventIndex: 77,
+      eventId: 'lua:10',
+      useItemEventId: 'lua:20',
+      enterEventId: 'lua:30',
+    });
+    for (const id of ['2', '38', '75', '80']) {
+      mod.scenes.push({ ...structuredClone(scene), id, name: id });
+    }
+
+    useGameStore.getState().setActiveMod(mod);
+    useGameStore.getState().startNewGame();
+    const host = useGameStore.getState()._createLuaBridgeHost({ eventIndex: 77 });
+
+    // JYX2 adds positive deltas to the current event's three independent IDs.
+    host.add3EventNum(-2, 77, 1, 2, 3);
+    let rt = useGameStore.getState().runtime!;
+    expect(rt.eventOverrides[`${scene.id}:77`]).toMatchObject({
+      interactiveEventId: 'lua:11',
+      useItemEventId: 'lua:22',
+      enterEventId: 'lua:33',
+    });
+
+    // An explicit scene reference is remote even when it happens to name the current scene.
+    // Therefore -2 means clear in all three slots, matching JYX2's isCurrentScene flag.
+    await host.modifyEvent(999, 77, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2);
+    rt = useGameStore.getState().runtime!;
+    expect(rt.eventOverrides['999:77']).toMatchObject({
+      interactiveEventId: '-1',
+      useItemEventId: '-1',
+      enterEventId: '-1',
+    });
+
+    // Remote Add3EventNum stores independent counters for interactive/use/enter events.
+    host.add3EventNum(998, 77, 2, 3, 4);
+    rt = useGameStore.getState().runtime!;
+    expect(rt.eventCounters['998:77:0']).toBe(2);
+    expect(rt.eventCounters['998:77:1']).toBe(3);
+    expect(rt.eventCounters['998:77:2']).toBe(4);
+    expect(host.checkEventCount(998, 77, 0)).toBe(2);
+    expect(host.checkEventCount(998, 77, 1)).toBe(3);
+    expect(host.checkEventCount(998, 77, 2)).toBe(4);
+    expect(host.judgePointEventNum(77, -2, 2)).toBe(false);
+
+    host.openAllScene();
+    rt = useGameStore.getState().runtime!;
+    expect(rt.flags.openall).toBeUndefined();
+    for (const sceneDef of mod.scenes) {
+      const expected = ['2', '38'].includes(sceneDef.id)
+        ? 2
+        : ['75', '80'].includes(sceneDef.id)
+          ? 1
+          : 0;
+      expect(rt.flags[`SceneEntraceCondition_${sceneDef.id}`]).toBe(expected);
+    }
+
+    host.dead();
+    rt = useGameStore.getState().runtime!;
+    expect(useGameStore.getState().gameOver).toBe(true);
+    expect(rt.eventOverrides[`${scene.id}:77`]).toMatchObject({
+      interactiveEventId: '-1',
+      useItemEventId: '-1',
+      enterEventId: '-1',
+    });
+  });
+
   it('handles ownership transfer prompt, castration confirmation + red flash, and shop stock clamp', () => {
     const mod: ModPackage = structuredClone(TEST_MOD);
     mod.items.push({
@@ -377,6 +448,10 @@ describe('paritySystems — Audio, Chest, Ownership, Castration, Shop & Lua APIs
     expect(rt.hiddenEntities).toContain('show:npc_group_child');
 
     await useGameStore.getState().runEventById('lua:712');
+    rt = useGameStore.getState().runtime!;
+    expect(rt.hiddenEntities).toContain('npc_group_child');
+
+    useGameStore.getState()._createLuaBridgeHost().replaceSceneObject('', 'NPC/"\\u6b63\\u6d3eNPC"', '0');
     rt = useGameStore.getState().runtime!;
     expect(rt.hiddenEntities).toContain('npc_group_child');
 

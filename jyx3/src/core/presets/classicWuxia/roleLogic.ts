@@ -1055,16 +1055,17 @@ function restPartyImpl(
             ? role.hurt >= 50 || role.poison > 0
             : false;
       if (blocked) {
-        return {
-          ...role,
-          tili: Math.min(getModRules().attrCaps.tili, role.tili + 20),
-        };
+        // JYX2 leaves a seriously injured or poisoned role unchanged when
+        // Rest/RestFight is rejected.  RestTeam is the unconditional path.
+        return { ...role };
       }
       return {
         ...role,
         hp: eff.maxHp,
         mp: eff.maxMp,
         tili: 100,
+        hurt: 0,
+        poison: 0,
       };
     });
   };

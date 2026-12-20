@@ -1382,6 +1382,58 @@ function getOverrideKey(sceneId: string, eventIndex: number): string {
   return `${sceneId}:${eventIndex}`;
 }
 
+function parseLegacyEventId(value: string | undefined): number {
+  if (!value || value === '-1' || value === 'lua:-1' || value === '-2' || value === 'lua:-2') {
+    return -1;
+  }
+  const raw = value.startsWith('lua:') ? value.slice(4) : value;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : -1;
+}
+
+function formatLegacyEventId(value: number): string {
+  return value >= 0 ? `lua:${value}` : '-1';
+}
+
+function findSceneEventDefaults(
+  scene: SceneDef | undefined,
+  eventIndex: number
+): { interactive: string; useItem: string; enter: string } {
+  const npc = scene?.npcs.find((n) => n.eventIndex === eventIndex);
+  const chest = scene?.chests.find((c) => c.eventIndex === eventIndex);
+  const trigger = scene?.triggers.find((t) => t.eventIndex === eventIndex);
+  return {
+    interactive: npc?.eventId ?? chest?.eventId ?? trigger?.eventId ?? '-1',
+    useItem: npc?.useItemEventId ?? chest?.useItemEventId ?? '-1',
+    enter: npc?.enterEventId ?? chest?.enterEventId ?? '-1',
+  };
+}
+
+function sceneHasEvent(scene: SceneDef | undefined, eventIndex: number): boolean {
+  return Boolean(
+    scene?.npcs.some((n) => n.eventIndex === eventIndex) ||
+      scene?.chests.some((c) => c.eventIndex === eventIndex) ||
+      scene?.triggers.some((t) => t.eventIndex === eventIndex)
+  );
+}
+
+function addLegacyEventDelta(current: number, delta: number): number {
+  if (delta === -2) return current;
+  if (delta >= 0) return current + delta;
+  return -1;
+}
+
+function normalizeLegacyUnityPath(path: string): string {
+  return path.split('/').map((segment) => {
+    const unquoted = segment.length >= 2 && segment.startsWith('"') && segment.endsWith('"')
+      ? segment.slice(1, -1)
+      : segment;
+    return unquoted.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex: string) =>
+      String.fromCharCode(Number.parseInt(hex, 16))
+    );
+  }).join('/');
+}
+
 /** Normalizes a `{ allow, reason }` hook answer (anything malformed keeps `fallback`). */
 function normalizeGate(
   raw: unknown,
@@ -2999,6 +3051,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         },
         haveItem: (itemId) => {
           const sid = String(itemId);
+          const moneyItemId = get().activeMod.jyx2Meta?.moneyItemId ?? '174';
+          if (sid === moneyItemId) return (get().runtime?.silver ?? 0) > 0;
           return Boolean(get().runtime?.inventory.some((i) => i.itemId === sid && i.count > 0));
         },
         useItemMatch: (itemId) => {
@@ -3016,6 +3070,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
                 skills: runtime.allRoles[sid].skills.map((sk) => ({ ...sk })),
               }
             : createRoleInstance(def);
+          // JYX2's JoinWithoutHint revives a stored companion at 1 HP. The
+          // StoryBridge passes this distinction through showHint=false.
+          if (!showHint && baseRole.hp <= 0) baseRole.hp = 1;
           let nextInv = runtime.inventory;
           const joinedKey = `joined_items_${sid}`;
           const npcExtraKey = `npc_items_${sid}`;
@@ -3229,8 +3286,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         addHp: (rid, v, showHint = true) => {
           const name = (() => { const n = findPartyOrDef(rid)?.name; return n ? tMod(n) : tr('角色'); })();
           mutatePartyRole(rid, (r) => {
-            r.maxHp = Math.min(999, Math.max(1, r.maxHp + v));
-            r.hp = Math.min(r.maxHp, Math.max(1, r.hp + v));
+            const cap = getModRules().attrCaps.maxHp;
+            r.maxHp = Math.min(cap, Math.max(1, r.maxHp + v));
+            r.hp = Math.min(r.maxHp, Math.max(0, r.hp + v));
           });
           if (showHint && v !== 0) {
             get().pushToast(tr('{name} 生命上限{val}{v}', { name, val: v >= 0 ? '+' : '', v }), v >= 0 ? 'success' : 'warn');
@@ -3356,7 +3414,18 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           mutatePartyRole(rid, (r) => {
             const rec = r as unknown as Record<string, unknown>;
             if (typeof rec[mapped] === 'number') {
-              rec[mapped] = Math.max(0, (rec[mapped] as number) + v);
+              const next = (rec[mapped] as number) + v;
+              const rules = getModRules();
+              const key = mapped as keyof typeof rules.attrCaps;
+              if (key in rules.attrCaps) {
+                rec[mapped] = Math.max(rules.attrMins[key], Math.min(rules.attrCaps[key], next));
+              } else if (mapped === 'hp') {
+                rec[mapped] = Math.max(0, Math.min(r.maxHp, next));
+              } else if (mapped === 'mp') {
+                rec[mapped] = Math.max(0, Math.min(r.maxMp, next));
+              } else {
+                rec[mapped] = next;
+              }
             }
           });
           if (disp) {
@@ -3392,10 +3461,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           const mid = String(magicId);
           const cur = currentRoleOf(rid);
           if (!cur) return;
+          // JYX2 writes an existing Wugong slot and rejects an out-of-range
+          // index.  Do not let the TS helper grow the skill array here.
+          const slot = Math.trunc(Number(idx) || 0);
+          if (slot < 0 || slot >= cur.skills.length) return;
           const res = learnMagicOnRole(cur, mid, {
             source: 'setOneMagic',
             hooks: get().modExtensionRuntime,
-            slotIndex: Math.max(0, Math.trunc(Number(idx) || 0)),
+            slotIndex: slot,
             setLevel: level,
           });
           if (res.ok) mutatePartyRole(rid, (r) => Object.assign(r, res.role, { characterId: r.characterId }));
@@ -3517,14 +3590,22 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         ) => {
           const rt = get().runtime;
           if (!rt) return;
+          if (evIdx === -2 && ctx.eventIndex === undefined) return;
+          const isCurrentSceneRef = sc === -2;
           const targetSc = sc === -2 ? rt.sceneId : String(sc);
           const targetIdx = evIdx === -2 ? ctx.eventIndex ?? 0 : evIdx;
           const ovKey = getOverrideKey(targetSc, targetIdx);
           const cur = rt.eventOverrides[ovKey] ?? {};
           const nextOv: EventOverride = { ...cur };
+          const targetSceneDef = get().activeMod.scenes.find((s) => s.id === targetSc);
+          const hasTargetEvent = sceneHasEvent(targetSceneDef, targetIdx);
+          const preserveCurrent = isCurrentSceneRef && hasTargetEvent;
           if (iEv !== -2) nextOv.interactiveEventId = iEv === -1 ? '-1' : `lua:${iEv}`;
+          else if (!preserveCurrent) nextOv.interactiveEventId = '-1';
           if (uEv !== -2) nextOv.useItemEventId = uEv === -1 ? '-1' : `lua:${uEv}`;
+          else if (!preserveCurrent) nextOv.useItemEventId = '-1';
           if (eEv !== -2) nextOv.enterEventId = eEv === -1 ? '-1' : `lua:${eEv}`;
+          else if (!preserveCurrent) nextOv.enterEventId = '-1';
           // In jyx2, canPass controls navmesh passability, not visibility. Only hide via explicit ReplaceSceneObject or chest hide.
 
           const scDef = get().activeMod.scenes.find((s) => s.id === targetSc);
@@ -3612,7 +3693,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           const cur = ov?.interactiveEventId ?? defEv;
           return cur === `lua:${value}` || (value === -1 && cur === '-1');
         },
-        judgePointEventNum: (evIdx, targetEv, value) => {
+        judgePointEventNum: (evIdx, targetEv, _value) => {
           const rt = get().runtime;
           if (!rt) return false;
           const ovKey = getOverrideKey(rt.sceneId, evIdx);
@@ -3627,23 +3708,67 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           if (targetEv !== -2) {
             return cur === `lua:${targetEv}` || (targetEv === -1 && cur === '-1');
           }
-          return (rt.eventCounters[ovKey] ?? ov?.eventNum ?? 0) === value;
+          return false;
         },
-        add3EventNum: (sc, evIdx, v1) => {
+        add3EventNum: (sc, evIdx, v1, v2, v3) => {
           const rt = get().runtime;
           if (!rt) return;
+          if (evIdx === -2 && ctx.eventIndex === undefined) return;
           const targetSc = sc === -2 ? rt.sceneId : String(sc);
-          const ovKey = getOverrideKey(targetSc, evIdx);
-          const prevCount = rt.eventCounters[ovKey] ?? 0;
+          const targetIdx = evIdx === -2 ? ctx.eventIndex ?? 0 : evIdx;
+          const ovKey = getOverrideKey(targetSc, targetIdx);
+          const isCurrentSceneRef = sc === -2;
+          const scDef = get().activeMod.scenes.find((s) => s.id === targetSc);
+          if (isCurrentSceneRef && sceneHasEvent(scDef, targetIdx)) {
+            const defaults = findSceneEventDefaults(scDef, targetIdx);
+            const current = rt.eventOverrides[ovKey] ?? {};
+            const nextOv: EventOverride = {
+              ...current,
+              interactiveEventId: formatLegacyEventId(
+                addLegacyEventDelta(
+                  parseLegacyEventId(current.interactiveEventId ?? defaults.interactive),
+                  v1
+                )
+              ),
+              useItemEventId: formatLegacyEventId(
+                addLegacyEventDelta(parseLegacyEventId(current.useItemEventId ?? defaults.useItem), v2)
+              ),
+              enterEventId: formatLegacyEventId(
+                addLegacyEventDelta(parseLegacyEventId(current.enterEventId ?? defaults.enter), v3)
+              ),
+            };
+            set((s) =>
+              s.runtime
+                ? {
+                    runtime: {
+                      ...s.runtime,
+                      eventOverrides: { ...s.runtime.eventOverrides, [ovKey]: nextOv },
+                    },
+                  }
+                : s
+            );
+            return;
+          }
+
+          const deltas = [v1, v2, v3];
+          const nextCounters = { ...rt.eventCounters };
+          for (const [slot, delta] of deltas.entries()) {
+            if (delta > 0) {
+              const counterKey = `${targetSc}:${targetIdx}:${slot}`;
+              nextCounters[counterKey] = (nextCounters[counterKey] ?? 0) + delta;
+            }
+          }
+          // Existing JYX3 scripts used the old aggregate key for the first counter.
+          // Keep it as a compatibility alias while storing the three JYX2 slots above.
+          if (v1 > 0) {
+            nextCounters[ovKey] = (nextCounters[ovKey] ?? 0) + v1;
+          }
           set((s) =>
             s.runtime
               ? {
                   runtime: {
                     ...s.runtime,
-                    eventCounters: {
-                      ...s.runtime.eventCounters,
-                      [ovKey]: prevCount + v1,
-                    },
+                    eventCounters: nextCounters,
                   },
                 }
               : s
@@ -3652,14 +3777,18 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         checkEventCount: (sc, evIdx, targetEv) => {
           const rt = get().runtime;
           if (!rt) return 0;
+          if (evIdx === -2 && ctx.eventIndex === undefined) return -1;
           const targetSc = sc === -2 ? rt.sceneId : String(sc);
-          const ovKey = getOverrideKey(targetSc, evIdx);
-          if (ovKey in rt.eventCounters) {
+          const targetIdx = evIdx === -2 ? ctx.eventIndex ?? 0 : evIdx;
+          const ovKey = getOverrideKey(targetSc, targetIdx);
+          const slotKey = `${targetSc}:${targetIdx}:${targetEv}`;
+          if (targetEv >= 0 && slotKey in rt.eventCounters) {
+            return rt.eventCounters[slotKey];
+          }
+          if (targetEv === 0 && ovKey in rt.eventCounters) {
             return rt.eventCounters[ovKey];
           }
-          const ov = rt.eventOverrides[ovKey];
-          if (targetEv > 0 && ov?.interactiveEventId === `lua:${targetEv}`) return 1;
-          return ov?.eventNum ?? 0;
+          return 0;
         },
         replaceSceneObject: (sc, objPath, stateVal) => {
           const rt = get().runtime;
@@ -3668,11 +3797,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           const scDef = get().activeMod.scenes.find((s) => s.id === targetSc);
           const hide = stateVal === '' || stateVal === '0' || stateVal === 'false';
           const stateKey = `${targetSc}:${objPath}`;
-          const cleanObjPath = objPath.replace(/^Level\//, '');
+          const cleanObjPath = normalizeLegacyUnityPath(objPath.replace(/^Level\//, ''));
           const matchedNpcs =
             scDef?.npcs.filter((n) =>
               n.targetNodePaths?.some((p) => {
-                const cleanP = p.replace(/^Level\//, '');
+                const cleanP = normalizeLegacyUnityPath(p.replace(/^Level\//, ''));
                 return (
                   cleanP === cleanObjPath ||
                   cleanP.endsWith('/' + cleanObjPath) ||
@@ -3723,7 +3852,18 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         openAllScene: () => {
           set((s) =>
             s.runtime
-              ? { runtime: { ...s.runtime, flags: { ...s.runtime.flags, openall: true } } }
+              ? {
+                  runtime: {
+                    ...s.runtime,
+                    flags: Object.fromEntries([
+                      ...Object.entries(s.runtime.flags).filter(([key]) => key !== 'openall'),
+                      ...get().activeMod.scenes.map((scene) => [
+                        `SceneEntraceCondition_${scene.id}`,
+                        ['2', '38'].includes(scene.id) ? 2 : ['75', '80'].includes(scene.id) ? 1 : 0,
+                      ]),
+                    ]),
+                  },
+                }
               : s
           );
           get().pushToast(tr('天下场景已全数开启！'), 'success');
@@ -3858,7 +3998,32 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           return true;
         },
         dead: () => {
-          set({ gameOver: true });
+          const rt = get().runtime;
+          const eventIndex = ctx.eventIndex;
+          if (rt && eventIndex !== undefined) {
+            const key = getOverrideKey(rt.sceneId, eventIndex);
+            set((s) =>
+              s.runtime
+                ? {
+                    runtime: {
+                      ...s.runtime,
+                      eventOverrides: {
+                        ...s.runtime.eventOverrides,
+                        [key]: {
+                          ...s.runtime.eventOverrides[key],
+                          interactiveEventId: '-1',
+                          useItemEventId: '-1',
+                          enterEventId: '-1',
+                        },
+                      },
+                    },
+                    gameOver: true,
+                  }
+                : { gameOver: true }
+            );
+          } else {
+            set({ gameOver: true });
+          }
         },
       }, epoch);
       return luaHost;

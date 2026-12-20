@@ -4,8 +4,10 @@ import type { CoreHookInvoker } from '../extensions/coreHookTypes';
 import {
   applyExpAndLevelUp,
   createRoleInstance,
+  getEffectiveStats,
   learnMagicOnRole,
   limitRoleAttrs,
+  restParty,
 } from '../rpg/roleLogic';
 import { resolveModRules, setModRulesSource } from '../rules/modRules';
 import type { ModPackage, ModRules } from '../schema/modSchema';
@@ -264,6 +266,12 @@ describe('store-level hooks (save / leave / bag / shop / teleport)', () => {
     host.setOneMagic(pid as unknown as number, 0, 'basic_fist' as unknown as number, 40);
     expect(store().runtime!.flags.learn).toBe('setOneMagic:basic_fist');
     expect(store().runtime!.party[0].skills[0]).toEqual({ skillId: 'basic_fist', level: 13, exp: 0 });
+    host.setOneMagic(pid as unknown as number, 99, 'iron_palm' as unknown as number, 40);
+    expect(store().runtime!.party[0].skills).toHaveLength(2);
+    host.addAttr(pid as unknown as number, 'Attack', 500, '攻击');
+    expect(store().runtime!.party[0].attack).toBe(100);
+    host.addAttr(pid as unknown as number, 'Attack', -500, '攻击');
+    expect(store().runtime!.party[0].attack).toBe(1);
     host.learnMagic2(pid as unknown as number, 'iron_palm' as unknown as number, 0);
     expect(store().runtime!.flags.learn).toBe('story:iron_palm');
     expect(store().runtime!.party[0].skills.some((s) => s.skillId === 'iron_palm')).toBe(false);
@@ -355,6 +363,23 @@ describe('G14 rule-driven attribute ranges', () => {
         slotId: 's', modId: 'm', savedAt: 'x', sceneId: 'a', playerPos: { x: 0, y: 0, z: 0 }, party: [role],
       }).success
     ).toBe(true);
+  });
+});
+
+describe('JYX2 rest semantics', () => {
+  it('does not partially recover blocked roles and clears hurt/poison on recovery', () => {
+    const blocked = hero({ hp: 12, mp: 3, tili: 7, hurt: 33, poison: 0 });
+    expect(restParty([blocked], TEST_MOD, 'rest')[0]).toEqual(blocked);
+
+    const recovered = hero({ hp: 12, mp: 3, tili: 7, hurt: 10, poison: 0 });
+    const effective = getEffectiveStats(recovered, new Map(TEST_MOD.items.map((item) => [item.id, item])));
+    expect(restParty([recovered], TEST_MOD, 'rest')[0]).toMatchObject({
+      hp: effective.maxHp,
+      mp: effective.maxMp,
+      tili: 100,
+      hurt: 0,
+      poison: 0,
+    });
   });
 });
 
