@@ -318,7 +318,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
               <div className="grid grid-cols-4 gap-1 text-[11px]">
                 {(
                   [
-                    ['off', t('关闭'), 'bg-stone-700 text-stone-100'],
+                    ['off', t('关'), 'bg-stone-700 text-stone-100'],
                     ['paint', t('涂刷'), 'bg-emerald-500 text-stone-950'],
                     ['blend', t('混合'), 'bg-purple-400 text-stone-950'],
                     ['erase', t('擦除'), 'bg-rose-500 text-white'],
@@ -505,7 +505,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                 <div className="grid grid-cols-4 gap-1 text-[11px]">
                   {(
                     [
-                      ['off', t('关闭'), 'bg-stone-700 text-stone-100'],
+                      ['off', t('关'), 'bg-stone-700 text-stone-100'],
                       ['walkable', t('涂可走'), 'bg-cyan-500 text-stone-950'],
                       ['blocked', t('涂阻挡'), 'bg-rose-500 text-white'],
                       ['erase', t('擦除'), 'bg-amber-400 text-stone-950'],

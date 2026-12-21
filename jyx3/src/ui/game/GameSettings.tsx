@@ -102,7 +102,7 @@ function ModSettingsPanel() {
               {entry.type === 'toggle'
                 ? [true, false].map((on) => (
                     <button key={String(on)} aria-pressed={value === on} onClick={() => change(entry.id, on)}>
-                      {on ? t('开启') : t('关闭')}
+                      {on ? t('开') : t('关')}
                     </button>
                   ))
                 : (entry.options ?? []).map((opt) => (
