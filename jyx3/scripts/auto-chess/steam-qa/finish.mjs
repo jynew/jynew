@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { compare } from './compare.mjs';
+import { compare, verifyTracks } from './compare.mjs';
 
 const [host, guest, output, consent, ...rest] = process.argv.slice(2);
 assert(host && guest && output && consent === '--kysol' && !rest.length,
@@ -17,12 +17,10 @@ function run(cmd, args, options = {}) {
   if (proc.status !== 0) throw proc.error ?? Error(cmd + ' failed: ' + proc.stderr?.slice(-480));
   return proc.stdout;
 }
-function probe(file) {
-  const { streams } = JSON.parse(run('ffprobe', ['-v', 'error', '-show_entries',
-    'stream=codec_type,codec_name,width,height,duration', '-of', 'json', file]));
-  assert(streams.length === 1 && streams[0].codec_name === 'h264' &&
-    streams[0].width >= 960 && streams[0].height >= 600, 'Missing or invalid game video');
-  return Math.floor(1000 * Number(streams[0].duration));
+function probe(file, expectedChapters = []) {
+  const info = JSON.parse(run('ffprobe', ['-v', 'error', '-show_entries',
+    'stream=codec_type,codec_name,width,height,duration:chapter=start_time:chapter_tags=title', '-of', 'json', file]));
+  return verifyTracks(info, expectedChapters);
 }
 async function capture(dir) {
   const events = fs.readFileSync(path.resolve(dir, 'events.jsonl'), 'utf8').trim().split(/\r?\n/).map(JSON.parse);
@@ -51,6 +49,7 @@ const { duration, actions, delays } = result;
 fs.mkdirSync(output, { recursive: false });
 const metadata = path.resolve(output, 'chapters.txt');
 const file = path.resolve(output, 'steam-match.mp4');
+const temporary = path.resolve(output, 'unverified.mp4');
 const chapters = [[0, 'Steam 大厅']];
 const names = { create: '创建房间', join: '加入房间', draft: '四选一 · 首发侠客', bank: '留银收息',
   upgrade: '升级商店', settlement: '亚服结算' };
@@ -64,9 +63,14 @@ for (const e of actions) {
 }
 fs.writeFileSync(metadata, ';FFMETADATA1\ntitle=江湖棋局 · Steam 双账号实录\n' + chapters.map(([ms, title], i) =>
   '[CHAPTER]\nTIMEBASE=1/1000\nSTART=' + ms + '\nEND=' + (chapters[i + 1]?.[0] ?? duration) + '\ntitle=' + title).join('\n'));
+const slate = (message, condition) =>
+  ",drawtext=fontfile='C\\:/Windows/Fonts/msyhbd.ttc':text='" + message +
+  "':fontcolor=0xb9b4a5:fontsize=32:x=(w-tw)/2:y=(h-th)/2:enable='" + condition + "'";
 const pane = (n, wait) => '[' + n + ':v]setpts=PTS-STARTPTS,fps=25,scale=1366:840:force_original_aspect_ratio=decrease,' +
   'pad=1366:840:(ow-iw)/2:(oh-ih)/2:color=0x171916,setsar=1,tpad=start_duration=' + wait / 1000 +
-  ':start_mode=add:color=0x171916:stop_mode=clone:stop_duration=' + duration / 1000 + '[p' + n + ']';
+  ':start_mode=add:color=0x171916:stop_mode=add:stop_duration=' + duration / 1000 +
+  slate('等待该端开始录制', 'lt(t,' + wait / 1000 + ')') +
+  slate('该端录制已结束', 'gte(t,' + (wait + [a, b][n].duration) / 1000 + ')') + '[p' + n + ']';
 const label = (s, x, size, color) => "drawtext=fontfile='C\\:/Windows/Fonts/msyhbd.ttc':text='" + s +
   "':x=" + x + ':y=(80-th)/2:fontsize=' + size + ':fontcolor=' + color;
 const graph = [pane(0, delays[0]), pane(1, delays[1]),
@@ -75,10 +79,11 @@ const graph = [pane(0, delays[0]), pane(1, delays[1]),
   [0, 1366].flatMap((x, i) => [label(i ? '客方视角' : '房主视角', x + 36, 34, '0xebd5a8'),
     label('江湖棋局    /    Steam 双账号实录', x + 244, 26, '0xb9b4a5'),
     label('Kysol  ·  亚服', x + 1132, 25, '0xb9b4a5')]).join(',') + ',format=yuv420p[v]'].join(';');
-run('ffmpeg', ['-n', '-loglevel', 'error', '-i', a.file, '-i', b.file, '-f', 'ffmetadata', '-i', metadata,
+run('ffmpeg', ['-n', '-xerror', '-loglevel', 'error', '-i', a.file, '-i', b.file, '-f', 'ffmetadata', '-i', metadata,
   '-filter_complex', graph, '-map', '[v]', '-map_metadata', '2', '-map_chapters', '2', '-an', '-c:v', 'libx264',
-  '-crf', '17', '-threads', '8', '-preset', 'veryfast', '-movflags', '+faststart', '-t', String(duration / 1000), file]);
-assert(Math.abs(probe(file) - duration) < 150, 'Mux duration mismatch');
+  '-crf', '17', '-threads', '8', '-preset', 'veryfast', '-movflags', '+faststart', '-t', String(duration / 1000), temporary]);
+assert(Math.abs(probe(temporary, chapters) - duration) < 150, 'Mux duration mismatch');
+fs.renameSync(temporary, file);
 const report = { ...receipt, recordingCompared: true, starUps: result.starUps, purchases: result.purchases,
   matchingFrames: result.matchingFrames, duration, delays, chapters, captures: [a.videoHash, b.videoHash] };
 fs.writeFileSync(path.resolve(output, 'verified.json'), JSON.stringify(report, null, 2));

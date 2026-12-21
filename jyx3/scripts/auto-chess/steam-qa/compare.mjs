@@ -2,6 +2,20 @@
 // Only anonymous seat numbers and public gameplay data belong in this check.
 import assert from 'node:assert/strict';
 
+export function verifyTracks({ streams, chapters = [] }, expectedChapters = []) {
+  // MP4 muxers may store the chapter index in an additional bin_data track.
+  const videos = streams.filter(s => s.codec_type === 'video');
+  assert(videos.length === 1 && videos[0].codec_name === 'h264' &&
+    videos[0].width >= 960 && videos[0].height >= 600, 'Missing or invalid game video');
+  assert(streams.every(s => s.codec_type === 'video' ||
+    (expectedChapters.length && s.codec_type === 'data' && s.codec_name === 'bin_data')), 'Unexpected media track');
+  assert.deepEqual(chapters.map(c => c.tags.title), expectedChapters.map(([, name]) => name));
+  assert(chapters.every((c, i) => Math.abs(Number(c.start_time) * 1000 - expectedChapters[i][0]) < 5));
+  const duration = Math.floor(1000 * Number(videos[0].duration));
+  assert(Number.isSafeInteger(duration) && duration > 0, 'Missing video duration');
+  return duration;
+}
+
 function checkSide(receipt, capture, seat) {
   const { events, duration, videoHash } = capture;
   const { round, roomId, standings, reason } = receipt;

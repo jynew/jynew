@@ -9,7 +9,22 @@ import { fileURLToPath } from 'node:url';
 import { createRooms, APP_ID, PROTOCOL } from '../rooms.mjs';
 import { openLedger } from '../ledger.mjs';
 import { createTactics } from '../../../release/auto-chess-server/tactics.mjs';
-import { compare } from './compare.mjs';
+import { compare, verifyTracks } from './compare.mjs';
+
+test('accept chapter metadata in the mux only, reject audio, extra views and incomplete chapters', () => {
+  const video = { codec_type: 'video', codec_name: 'h264', width: 1366, height: 840, duration: '27.48' };
+  const data = { codec_type: 'data', codec_name: 'bin_data' };
+  const chapters = [{ tags: { title: '大厅' }, start_time: '0.0' }];
+  const expected = [[0, '大厅']];
+  assert.equal(verifyTracks({ streams: [video] }), 27480);
+  assert.equal(verifyTracks({ streams: [video, data], chapters }, expected), 27480);
+  assert.throws(() => verifyTracks({ streams: [video, data] }));
+  assert.throws(() => verifyTracks({ streams: [video, { codec_type: 'audio' }], chapters }, expected));
+  assert.throws(() => verifyTracks({ streams: [video, video] }));
+  assert.throws(() => verifyTracks({ streams: [video], chapters }, [[0, '结算']]));
+  assert.throws(() => verifyTracks({ streams: [video], chapters }, [[1200, '大厅']]));
+  assert.throws(() => verifyTracks({ streams: [{ ...video, duration: 'N/A' }] }));
+});
 
 const sha = data => createHash('sha256').update(JSON.stringify(data)).digest('hex');
 const root = fileURLToPath(new URL('../../../', import.meta.url));
