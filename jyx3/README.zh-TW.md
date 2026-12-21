@@ -29,7 +29,7 @@ pnpm dev                     # 啟動開發伺服器，造訪 http://localhost:1
 
 ## 常用建置與驗證指令
 
-**連線範例** [江湖棋局](docs/AUTOCHESS_VISUAL_DESIGN.md) 支援 2–8 人對弈。網頁與 Steam 各有獨立大廳，由亞服計算戰鬥與排名。[連線模組](docs/MULTIPLAYER_MOD_MODULE.md) 示範如何開房、加入、重新連線和播放戰報。
+**連線範例** [江湖棋局](docs/AUTOCHESS_VISUAL_DESIGN.md) 支援 2–8 人對弈。首輪從同一組隨機俠客中四選一，俠客和武功均從 1 級開始。之後可以招人升星、買神兵祕笈，或存錢賺利息、升級商店。網頁與 Steam 各有獨立大廳，由亞服計算戰鬥與排名。[連線模組](docs/MULTIPLAYER_MOD_MODULE.md) 示範如何開房、加入、重新連線和播放戰報。
 
 `pnpm run build:local` → Steam (`sample`, `roguelike`, `autochess`)
 

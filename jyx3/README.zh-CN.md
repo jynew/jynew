@@ -34,7 +34,7 @@ pnpm dev                     # 启动开发服务器，访问 http://localhost:1
 
 ## 常用构建与校验命令
 
-**联机样例** [江湖棋局](docs/AUTOCHESS_VISUAL_DESIGN.md) 支持 2–8 人同局。网页和 Steam 各用独立大厅，由亚服计算战斗与排名。[联机模块](docs/MULTIPLAYER_MOD_MODULE.md) 提供建房、加入、重连与服务器战报播放示例。
+**联机样例** [江湖棋局](docs/AUTOCHESS_VISUAL_DESIGN.md) 支持 2–8 人同局。首轮从同一组随机侠客中四选一，侠客和武功均从 1 级开始。之后用银两招人升星、买神兵秘籍，或存钱吃利息、升级商店。网页和 Steam 各用独立大厅，由亚服计算战斗与排名。[联机模块](docs/MULTIPLAYER_MOD_MODULE.md) 提供建房、加入、重连与服务器战报播放示例。
 
 `pnpm run build:local` → Steam (`sample`, `roguelike`, `autochess`)
 

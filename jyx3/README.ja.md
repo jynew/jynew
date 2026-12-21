@@ -27,7 +27,7 @@ pnpm dev                     # 開発サーバー起動（http://localhost:1420�
 
 ## よく使うコマンド
 
-[江湖棋局](docs/AUTOCHESS_VISUAL_DESIGN.md) は2～8人用のオンライン対戦サンプルです。Web版とSteam版は別々のロビーを使い、アジアサーバーが戦闘と順位を決定します。[対戦機能の実装ガイド](docs/MULTIPLAYER_MOD_MODULE.md) では部屋の作成と参加、再接続、戦闘再生を解説します。
+[江湖棋局](docs/AUTOCHESS_VISUAL_DESIGN.md) は2～8人用のオンライン対戦サンプルです。最初はランダムな4人から1人を選びます。侠客も武功もレベル1で始まり、同じ侠客を集めて星を増やしたり、神兵や秘伝書を買ったりできます。銀両を貯めて利息を得るか、店の強化に使うかも自由です。Web版とSteam版は別々のロビーを使い、アジアサーバーが戦闘と順位を決定します。[対戦機能の実装ガイド](docs/MULTIPLAYER_MOD_MODULE.md) では部屋の作成と参加、再接続、戦闘再生を解説します。
 
 `pnpm run build:local` → Steam (`sample`, `roguelike`, `autochess`)
 

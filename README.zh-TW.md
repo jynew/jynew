@@ -120,13 +120,15 @@
 
 ### 4. 《江湖棋局·連線自走棋》 `jianghu-auto-chess`
 
-**2–8 人線上對弈**。在首頁選擇「江湖棋局」→「進入遊戲」→「連線大廳」。一人開房，其他人加入並準備。每輪以銀兩修煉俠客，鎖定陣容後觀看 3D 戰棋交鋒，戰後從三項獎勵中選一項。聲望歸零即淘汰，最多 8 輪，由亞服統一結算。
+**2–8 人線上對弈**。在首頁選擇「江湖棋局」→「進入遊戲」→「連線大廳」，開房或加入後準備。首輪從同一組隨機俠客中四選一，玩家可以選到同一人。每名俠客和自帶武功都從 1 級開始。
+
+每輪有 **55 秒備戰**。從第 2 輪起，所有人看到相同的俠客、神兵和祕笈，各自購買，互不搶貨。再次招募同一名俠客就能升星。你可以存銀兩賺利息，或升級商店，最多派 4 人上陣。鎖定陣容後觀看 3D 戰棋交鋒。聲望歸零即淘汰，亞服最多在 10 輪內決定排名。
 
 ![Jianghu Auto Chess](./jyx3/public/assets/mods/autochess-banner.webp)
 
 <table>
   <tr>
-    <td width="50%" align="center"><img src="./jyx3/docs/visuals/autochess-training.webp" alt="修煉俠客與鎖定陣容" width="100%" /><br/><sub>修煉俠客與鎖定陣容</sub></td>
+    <td width="50%" align="center"><img src="./jyx3/docs/visuals/autochess-draft.webp" alt="四選一決定首發俠客" width="100%" /><br/><sub>四選一決定首發俠客</sub></td>
     <td width="50%" align="center"><img src="./jyx3/docs/visuals/autochess-battle.webp" alt="3D 戰棋自動交鋒" width="100%" /><br/><sub>3D 戰棋自動交鋒</sub></td>
   </tr>
 </table>

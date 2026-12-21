@@ -120,13 +120,15 @@
 
 ### 4. 《강호기국 · 멀티플레이 오토 체스》 `jianghu-auto-chess`
 
-**2~8인 온라인 대전**입니다. 홈에서 강호기국을 열고 멀티플레이 로비에서 방을 만들거나 참가해 준비하세요. 라운드마다 은량으로 협객을 수련시키고 진형을 확정하면 3D 자동 전투가 시작됩니다. 전투 후에는 보상 세 가지 중 하나를 고릅니다. 명성이 0이 되면 탈락하며 최대 8라운드 동안 아시아 서버가 순위를 집계합니다.
+**2~8인 온라인 대전**입니다. 홈에서 강호기국을 열고 멀티플레이 로비에서 방을 만들거나 참가해 준비하세요. 첫 라운드에는 무작위로 뽑힌 협객 네 명이 모두에게 똑같이 제시됩니다. 각자 한 명을 고르며 다른 사람과 같은 협객을 골라도 됩니다. 모든 협객과 기본 무공은 1레벨로 시작합니다.
+
+준비 시간은 **라운드마다 55초**입니다. 2라운드부터 모두의 상점에 같은 협객, 신병, 비급이 등장하며 재고는 각자 따로 관리됩니다. 같은 협객을 다시 영입하면 별이 하나 늘어납니다. 은량을 모아 이자를 받거나 상점을 강화해 최대 네 명까지 출전시킬 수 있습니다. 진형을 확정하면 3D 자동 전투가 시작됩니다. 명성이 0이 되면 탈락하며 아시아 서버가 최대 10라운드 안에 순위를 정합니다.
 
 ![Jianghu Auto Chess](./jyx3/public/assets/mods/autochess-banner.webp)
 
 <table>
   <tr>
-    <td width="50%" align="center"><img src="./jyx3/docs/visuals/autochess-training.webp" alt="협객 수련과 진형 확정" width="100%" /><br/><sub>협객 수련과 진형 확정</sub></td>
+    <td width="50%" align="center"><img src="./jyx3/docs/visuals/autochess-draft.webp" alt="네 명 중 첫 협객 선택" width="100%" /><br/><sub>네 명 중 첫 협객 선택</sub></td>
     <td width="50%" align="center"><img src="./jyx3/docs/visuals/autochess-battle.webp" alt="3D 자동 전투" width="100%" /><br/><sub>3D 자동 전투</sub></td>
   </tr>
 </table>

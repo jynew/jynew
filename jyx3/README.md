@@ -34,7 +34,7 @@ pnpm dev                     # Start dev server at http://localhost:1420
 
 ## Common Build & Verification Commands
 
-[Jianghu Auto Chess](docs/AUTOCHESS_VISUAL_DESIGN.md) is the **2–8 player online sample**. Web and Steam use separate lobbies. The Asia server resolves battles and standings. See the [multiplayer guide](docs/MULTIPLAYER_MOD_MODULE.md) for room creation, joining, reconnection and battle playback.
+[Jianghu Auto Chess](docs/AUTOCHESS_VISUAL_DESIGN.md) is the **2–8 player online sample**. Choose one of four random heroes. Heroes and skills start at level 1. Then recruit duplicates for stars, buy weapons and manuals, save for interest or upgrade the shop. Web and Steam use separate lobbies. The Asia server resolves battles and standings. See the [multiplayer guide](docs/MULTIPLAYER_MOD_MODULE.md) for room creation, joining, reconnection and battle playback.
 
 `pnpm run build:local` → Steam (`sample`, `roguelike`, `autochess`)
 

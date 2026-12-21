@@ -120,13 +120,15 @@ An auto-battler tactical tower-climbing Roguelike MOD set in Nameless Valley: **
 
 ### 4. *Jianghu Auto Chess* `jianghu-auto-chess`
 
-**2–8 players online.** Open Jianghu Auto Chess, choose **Play**, then enter the multiplayer lobby. Create a room or join one and ready up. Each round, spend silver to train heroes, lock in your lineup, watch a 3D tactical battle and pick one of three rewards. At zero reputation you are eliminated. The Asia server ranks the players after up to eight rounds.
+**2–8 players online.** Open Jianghu Auto Chess, choose **Play** and enter the multiplayer lobby. Create a room or join one and ready up. Everyone picks one of the same four randomly drawn heroes. Multiple players can pick the same hero. Heroes and their starting skills begin at level 1.
+
+You have **55 seconds to prepare** each round. From round two, everyone sees the same heroes, weapons and manuals, with a separate stock for each player. Recruit a duplicate to gain a star. Save silver for interest or upgrade the shop to field up to four heroes. Lock in your lineup and watch the 3D tactical battle. At zero reputation you're out. The Asia server determines the standings within ten rounds.
 
 ![Jianghu Auto Chess](./jyx3/public/assets/mods/autochess-banner.webp)
 
 <table>
   <tr>
-    <td width="50%" align="center"><img src="./jyx3/docs/visuals/autochess-training.webp" alt="Train heroes and lock in the lineup" width="100%" /><br/><sub>Train heroes and lock in the lineup</sub></td>
+    <td width="50%" align="center"><img src="./jyx3/docs/visuals/autochess-draft.webp" alt="Pick one of four starting heroes" width="100%" /><br/><sub>Pick one of four starting heroes</sub></td>
     <td width="50%" align="center"><img src="./jyx3/docs/visuals/autochess-battle.webp" alt="Automatic 3D tactical battle" width="100%" /><br/><sub>Automatic 3D tactical battle</sub></td>
   </tr>
 </table>
