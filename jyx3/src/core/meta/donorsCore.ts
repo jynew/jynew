@@ -77,11 +77,11 @@ export interface DonorTierMeta {
 
 /** Ordered from highest prominence (Tier 5) down to Tier 1 (LeaferJS-style showcase) */
 export const DONOR_TIER_META: readonly DonorTierMeta[] = [
-  { tier: 5, labelKey: '特别鸣谢 · Tier 5', badgeKey: 'Tier 5 · ￥298+', minCny: 298, minUsd: 40 },
-  { tier: 4, labelKey: '核心支持 · Tier 4', badgeKey: 'Tier 4 · ￥98+', minCny: 98, minUsd: 14 },
-  { tier: 3, labelKey: '热心支持 · Tier 3', badgeKey: 'Tier 3 · ￥48+', minCny: 48, minUsd: 7 },
-  { tier: 2, labelKey: '清茶支持 · Tier 2', badgeKey: 'Tier 2 · ￥18+', minCny: 18, minUsd: 3 },
-  { tier: 1, labelKey: '心意支持 · Tier 1', badgeKey: 'Tier 1 · ￥6+', minCny: 6, minUsd: 1 },
+  { tier: 5, labelKey: '特别鸣谢 · Tier 5', badgeKey: 'Tier 5 · ￥298 / $50', minCny: 298, minUsd: 50 },
+  { tier: 4, labelKey: '核心支持 · Tier 4', badgeKey: 'Tier 4 · ￥98 / $18', minCny: 98, minUsd: 18 },
+  { tier: 3, labelKey: '热心支持 · Tier 3', badgeKey: 'Tier 3 · ￥48 / $10', minCny: 48, minUsd: 10 },
+  { tier: 2, labelKey: '清茶支持 · Tier 2', badgeKey: 'Tier 2 · ￥18 / $6', minCny: 18, minUsd: 6 },
+  { tier: 1, labelKey: '心意支持 · Tier 1', badgeKey: 'Tier 1 · ￥6 / $1', minCny: 6, minUsd: 1 },
 ] as const;
 
 export const ANONYMOUS_DISPLAY_NAME = '匿名支持者';
@@ -169,12 +169,12 @@ export function resolveTierFromCny(amountCny: number): DonorTier {
   return 1;
 }
 
-/** Maps cumulative or single USD amount to Tier 1..5 (GitHub Sponsors parity). */
+/** Maps cumulative or single USD amount to Tier 1..5 (GitHub Sponsors 1/6/10/18/50 parity). */
 export function resolveTierFromUsd(amountUsd: number): DonorTier {
-  if (amountUsd >= 40) return 5;
-  if (amountUsd >= 14) return 4;
-  if (amountUsd >= 7) return 3;
-  if (amountUsd >= 3) return 2;
+  if (amountUsd >= 50) return 5;
+  if (amountUsd >= 18) return 4;
+  if (amountUsd >= 10) return 3;
+  if (amountUsd >= 6) return 2;
   return 1;
 }
 
@@ -412,39 +412,39 @@ export type ReadmeLocale = 'en' | 'zh-CN' | 'zh-TW' | 'ja' | 'ko';
 
 const TIER_MD_TITLES: Record<ReadmeLocale, Record<DonorTier, string>> = {
   'zh-CN': {
-    5: '特别鸣谢 · Tier 5（￥298+）',
-    4: '核心支持 · Tier 4（￥98+）',
-    3: '热心支持 · Tier 3（￥48+）',
-    2: '清茶支持 · Tier 2（￥18+）',
-    1: '心意支持 · Tier 1（￥6+）',
+    5: '特别鸣谢 · Tier 5（￥298 / $50）',
+    4: '核心支持 · Tier 4（￥98 / $18）',
+    3: '热心支持 · Tier 3（￥48 / $10）',
+    2: '清茶支持 · Tier 2（￥18 / $6）',
+    1: '心意支持 · Tier 1（￥6 / $1）',
   },
   'zh-TW': {
-    5: '特別鳴謝 · Tier 5（￥298+）',
-    4: '核心支持 · Tier 4（￥98+）',
-    3: '熱心支持 · Tier 3（￥48+）',
-    2: '清茶支持 · Tier 2（￥18+）',
-    1: '心意支持 · Tier 1（￥6+）',
+    5: '特別鳴謝 · Tier 5（￥298 / $50）',
+    4: '核心支持 · Tier 4（￥98 / $18）',
+    3: '熱心支持 · Tier 3（￥48 / $10）',
+    2: '清茶支持 · Tier 2（￥18 / $6）',
+    1: '心意支持 · Tier 1（￥6 / $1）',
   },
   en: {
-    5: 'Special Thanks · Tier 5',
-    4: 'Core Supporters · Tier 4',
-    3: 'Enthusiast Supporters · Tier 3',
-    2: 'Tea Supporters · Tier 2',
-    1: 'Kind Supporters · Tier 1',
+    5: 'Special Thanks · Tier 5 ($50+)',
+    4: 'Core Supporters · Tier 4 ($18+)',
+    3: 'Enthusiast Supporters · Tier 3 ($10+)',
+    2: 'Tea Supporters · Tier 2 ($6+)',
+    1: 'Kind Supporters · Tier 1 ($1+)',
   },
   ja: {
-    5: '特別感謝 · Tier 5',
-    4: 'コアサポーター · Tier 4',
-    3: '熱心な支援者 · Tier 3',
-    2: 'お茶支援 · Tier 2',
-    1: '応援サポーター · Tier 1',
+    5: '特別感謝 · Tier 5（$50+）',
+    4: 'コアサポーター · Tier 4（$18+）',
+    3: '熱心な支援者 · Tier 3（$10+）',
+    2: 'お茶支援 · Tier 2（$6+）',
+    1: '応援サポーター · Tier 1（$1+）',
   },
   ko: {
-    5: '특별 감사 · Tier 5',
-    4: '핵심 후원자 · Tier 4',
-    3: '열정 후원자 · Tier 3',
-    2: '따뜻한 후원 · Tier 2',
-    1: '마음 후원 · Tier 1',
+    5: '특별 감사 · Tier 5 ($50+)',
+    4: '핵심 후원자 · Tier 4 ($18+)',
+    3: '열정 후원자 · Tier 3 ($10+)',
+    2: '따뜻한 후원 · Tier 2 ($6+)',
+    1: '마음 후원 · Tier 1 ($1+)',
   },
 };
 
@@ -466,7 +466,19 @@ function formatDonorSourceBadge(donor: DonorEntry, locale: ReadmeLocale = 'zh-CN
     return 'JYX2 开发期间捐款';
   }
   return donor.sources
-    .map((s) => (s === 'github' ? 'GitHub' : s === 'afdian' ? (locale === 'en' ? 'Afdian' : '爱发电') : 'Community'))
+    .map((s) =>
+      s === 'github'
+        ? 'GitHub'
+        : s === 'afdian'
+          ? locale === 'en' || locale === 'ko'
+            ? 'Afdian'
+            : locale === 'ja'
+              ? '愛発電'
+              : locale === 'zh-TW'
+                ? '愛發電'
+                : '爱发电'
+          : 'Community'
+    )
     .join(' · ');
 }
 
@@ -523,6 +535,7 @@ const README_EMPTY_COPY: Record<
   {
     empty: string;
     currentInvite: string;
+    afdianLabel: string;
     afdian: string;
     gh: string;
     full: string;
@@ -533,8 +546,9 @@ const README_EMPTY_COPY: Record<
   'zh-CN': {
     empty: '虚位以待 — 欢迎成为首批自愿无偿捐赠支持者，名单将通过 GitHub Actions 每 6 小时自动同步更新。',
     currentInvite: '爱发电与 GitHub Sponsors 新捐赠将通过 GitHub Actions 每 6 小时自动同步展示于此。',
-    afdian: '爱发电（微信 / 支付宝）',
-    gh: 'GitHub Sponsors（海外支持）',
+    afdianLabel: '爱发电_Afdian',
+    afdian: '微信 / 支付宝',
+    gh: '海外支持',
     full: '查看完整捐赠者名单 (`DONORS.md`)',
     jyx2Summary: (count) => `JYX2 开发期间捐款名单（2022-03 ~ 2023-02，共 ${count} 位支持者） — 点击展开`,
     jyx2Note: '以下支持者于 JYX2 开发期间（2022-03-24 至 2023-02-02）通过微信 / 支付宝自愿捐赠（仅统计捐款者，不含支出）。',
@@ -542,8 +556,9 @@ const README_EMPTY_COPY: Record<
   'zh-TW': {
     empty: '虛位以待 — 歡迎成為首批自願無償贊助支持者，名單將透過 GitHub Actions 每 6 小時自動同步更新。',
     currentInvite: '愛發電與 GitHub Sponsors 新捐贈將透過 GitHub Actions 每 6 小時自動同步展示於此。',
-    afdian: '愛發電（微信 / 支付寶）',
-    gh: 'GitHub Sponsors（海外支持）',
+    afdianLabel: '愛發電_Afdian',
+    afdian: '微信 / 支付寶',
+    gh: '海外支持',
     full: '查看完整捐贈者名單 (`DONORS.md`)',
     jyx2Summary: (count) => `JYX2 開發期間捐款名單（2022-03 ~ 2023-02，共 ${count} 位支持者） — 點擊展開`,
     jyx2Note: '以下支持者於 JYX2 開發期間（2022-03-24 至 2023-02-02）透過微信 / 支付寶自願捐贈（僅統計捐款者，不含支出）。',
@@ -551,8 +566,9 @@ const README_EMPTY_COPY: Record<
   en: {
     empty: 'Be among the first voluntary supporters — this donor wall is automatically synced every 6 hours via GitHub Actions from GitHub Sponsors and Afdian.',
     currentInvite: 'New GitHub Sponsors and Afdian donations are automatically synced here every 6 hours via GitHub Actions.',
-    afdian: 'Afdian (WeChat Pay / Alipay)',
-    gh: 'GitHub Sponsors',
+    afdianLabel: 'Afdian',
+    afdian: 'WeChat Pay / Alipay',
+    gh: 'Support Globally',
     full: 'View full donor wall (`DONORS.md`)',
     jyx2Summary: (count) => `JYX2 Development Era Donors (2022-03 ~ 2023-02, ${count} supporters) — Click to expand`,
     jyx2Note: 'The supporters below donated voluntarily during the JYX2 development period (2022-03-24 to 2023-02-02 via WeChat Pay / Alipay; donors only).',
@@ -560,8 +576,9 @@ const README_EMPTY_COPY: Record<
   ja: {
     empty: '最初の任意支援者になりませんか？この支援者リストは GitHub Actions により 6 時間ごとに GitHub Sponsors と愛発電（Afdian）から自動同期されます。',
     currentInvite: 'GitHub Sponsors・愛発電（Afdian）からの新規寄付は GitHub Actions により 6 時間ごとに自動同期されます。',
-    afdian: '愛発電 Afdian（WeChat Pay / Alipay）',
-    gh: 'GitHub Sponsors',
+    afdianLabel: '愛発電_Afdian',
+    afdian: 'WeChat Pay / Alipay',
+    gh: 'グローバル支援',
     full: '支援者一覧の全文を見る (`DONORS.md`)',
     jyx2Summary: (count) => `JYX2 開発期間寄付者一覧（2022-03 ~ 2023-02、合計 ${count} 名） — クリックして展開`,
     jyx2Note: '以下は JYX2 開発期間中（2022-03-24〜2023-02-02）に WeChat Pay / Alipay を通じて任意寄付いただいた支援者の皆様です。',
@@ -569,8 +586,9 @@ const README_EMPTY_COPY: Record<
   ko: {
     empty: '첫 번째 자발적 후원자가 되어 주세요 — 후원자 명단은 GitHub Actions를 통해 6시간마다 GitHub Sponsors와 Afdian에서 자동 동기화됩니다.',
     currentInvite: 'GitHub Sponsors 및 Afdian 신규 후원은 GitHub Actions를 통해 6시간마다 자동 동기화됩니다.',
-    afdian: 'Afdian (WeChat Pay / Alipay)',
-    gh: 'GitHub Sponsors',
+    afdianLabel: 'Afdian',
+    afdian: 'WeChat Pay / Alipay',
+    gh: '글로벌 후원',
     full: '전체 후원자 명단 보기 (`DONORS.md`)',
     jyx2Summary: (count) => `JYX2 개발 기간 후원자 명단 (2022-03 ~ 2023-02, 총 ${count}명) — 클릭하여 펼치기`,
     jyx2Note: '아래 후원자분들은 JYX2 개발 기간(2022-03-24 ~ 2023-02-02)에 WeChat Pay / Alipay를 통해 자발적으로 후원해 주셨습니다.',
@@ -590,7 +608,7 @@ export function renderReadmeDonorsBlock(
   const { current, jyx2 } = partitionDonorsByPeriod(snapshot.donors);
   const currentGroups = groupDonorsByTier(current);
   const jyx2Groups = groupDonorsByTier(jyx2);
-  const ctaLine = `<p align="center">\n  <a href="${escapeHtml(links.githubSponsorsUrl)}"><img src="https://img.shields.io/badge/GitHub_Sponsors-${encodeURIComponent(copy.gh)}-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="GitHub Sponsors" /></a>\n  <a href="${escapeHtml(links.afdianUrl)}"><img src="https://img.shields.io/badge/Afdian-${encodeURIComponent(copy.afdian)}-b91c1c?style=for-the-badge" alt="Afdian" /></a>\n</p>`;
+  const ctaLine = `<p align="center">\n  <a href="${escapeHtml(links.githubSponsorsUrl)}"><img src="https://img.shields.io/badge/GitHub_Sponsors-${encodeURIComponent(copy.gh)}-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="GitHub Sponsors" /></a>\n  <a href="${escapeHtml(links.afdianUrl)}"><img src="https://img.shields.io/badge/${encodeURIComponent(copy.afdianLabel)}-${encodeURIComponent(copy.afdian)}-b91c1c?style=for-the-badge" alt="Afdian" /></a>\n</p>`;
 
   if (currentGroups.length === 0 && jyx2Groups.length === 0) {
     return [
@@ -721,7 +739,7 @@ export function renderDonorsMarkdown(
     '',
     '### 说明 · Notes',
     '',
-    '- **全档位均为纯自愿无偿捐赠**：`Tier 1 (￥6)` / `Tier 2 (￥18)` / `Tier 3 (￥48)` / `Tier 4 (￥98)` / `Tier 5 (￥298)` 权益一致，按心意与能力自由选择即可。',
+    '- **全档位均为纯自愿无偿捐赠**：`Tier 1 (￥6 / $1)` / `Tier 2 (￥18 / $6)` / `Tier 3 (￥48 / $10)` / `Tier 4 (￥98 / $18)` / `Tier 5 (￥298 / $50)` 权益一致，按心意与能力自由选择即可。',
     '- **历史捐赠说明**：`JYX2 开发期间捐款` 板块记录项目在 JYX2 开发期间（2022-03 ~ 2023-02）通过微信 / 支付宝收到的自愿捐赠（同渠道多次捐赠已按累计金额合并计算档位）。',
     '- **匿名与更名**：在爱发电下单备注“匿名”将自动匿名处理；如需修改已展示署名、补全历史脱敏署名或隐藏条目，可通过 GitHub Issue 或联系邮箱告知。',
     `- **自动同步状态**：当前共记录 **${snapshot.donors.length}** 位支持者${jyx2.length > 0 ? `（其中 JYX2 开发期间捐款 **${jyx2.length}** 位）` : ''}，最近同步日期 \`${updatedDate}\`（数据文件：[\`jyx3/src/core/meta/donors.data.json\`](./jyx3/src/core/meta/donors.data.json)）。`,

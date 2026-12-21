@@ -173,6 +173,13 @@ export const DonorWall: React.FC<DonorWallProps> = ({ variant, showDonateCta, co
               >
                 {meta.tier === 5 && <Crown className="h-3.5 w-3.5 shrink-0" />}
                 <span>{t(meta.labelKey)}</span>
+                <span
+                  className={`font-mono text-[10px] font-normal ${
+                    isDark ? 'text-stone-400' : 'text-[#6c5844]'
+                  }`}
+                >
+                  (￥{meta.minCny} / ${meta.minUsd})
+                </span>
               </h4>
               <span
                 className={`font-mono text-[10px] ${
@@ -405,7 +412,7 @@ export const DonorWall: React.FC<DonorWallProps> = ({ variant, showDonateCta, co
                     : 'rounded-full border border-[#533d2b]/25 bg-[#f7f1e3] px-2.5 py-0.5 font-mono text-[10px] text-[#4a3728]'
                 }
               >
-                Tier {m.tier} · ￥{m.minCny}
+                Tier {m.tier} · ￥{m.minCny} / ${m.minUsd}
               </span>
             ))}
           </div>

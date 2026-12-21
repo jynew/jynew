@@ -235,7 +235,7 @@ export const EditorAboutModal: React.FC<EditorAboutModalProps> = ({ onClose }) =
                           className="inline-flex items-center gap-1 text-[11px] text-rose-300 underline-offset-2 hover:text-rose-200 hover:underline"
                         >
                           <Heart className="h-3 w-3" />
-                          {t('赞助项目')} <ExternalLink className="h-3 w-3" />
+                          GitHub Sponsors <ExternalLink className="h-3 w-3" />
                         </a>
                         <a
                           href={APP_META.afdianUrl}

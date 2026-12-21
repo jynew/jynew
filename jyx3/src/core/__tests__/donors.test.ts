@@ -66,11 +66,13 @@ describe('Donor Wall Core, Sanitization & Multi-Platform Sync', () => {
     expect(resolveTierFromCny(600)).toBe(5);
 
     expect(resolveTierFromUsd(1)).toBe(1);
-    expect(resolveTierFromUsd(5)).toBe(2);
+    expect(resolveTierFromUsd(5)).toBe(1);
+    expect(resolveTierFromUsd(6)).toBe(2);
     expect(resolveTierFromUsd(10)).toBe(3);
-    expect(resolveTierFromUsd(20)).toBe(4);
+    expect(resolveTierFromUsd(18)).toBe(4);
     expect(resolveTierFromUsd(50)).toBe(5);
     expect(DONOR_TIER_META.map((m) => m.tier)).toEqual([5, 4, 3, 2, 1]);
+    expect(DONOR_TIER_META.map((m) => m.minUsd)).toEqual([50, 18, 10, 6, 1]);
   });
 
   it('merges Afdian, GitHub Sponsors, and manual overrides with dedup, tier upgrades, renames, and blocklist', () => {
@@ -225,6 +227,9 @@ describe('Donor Wall Core, Sanitization & Multi-Platform Sync', () => {
       expect(block).toContain('DONORS.md');
       expect(block).toContain('JYX2');
       expect(block).toContain('w&#42;i');
+      // Avoid duplicated platform labels on for-the-badge CTAs
+      expect(block).not.toContain('GitHub_Sponsors-GitHub%20Sponsors');
+      expect(block).not.toContain('Afdian-Afdian');
       // Must obey README wording invariants (no JYX3, no calling project MIT/open-source)
       expect(block).not.toMatch(/JYX3|开源武侠|jynew开源|open-source wuxia/i);
     }

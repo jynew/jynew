@@ -905,34 +905,6 @@ export const ModStoreHub: React.FC = () => {
             <span>{t('捐赠致谢')}</span>
           </button>
           <i aria-hidden="true">·</i>
-          {!isDesktopRuntime && (
-            <>
-              <a
-                href={APP_META.afdianUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="library-footer-sponsor"
-                data-testid="store-footer-afdian"
-                title={t('通过爱发电（微信 / 支付宝）自愿无偿捐赠')}
-              >
-                <Heart aria-hidden="true" />
-                <span>{t('爱发电')}</span>
-              </a>
-              <i aria-hidden="true">·</i>
-              <a
-                href={APP_META.sponsorsUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="library-footer-sponsor"
-                data-testid="store-footer-sponsor"
-                title={t('通过 GitHub Sponsors 自愿赞助项目')}
-              >
-                <Heart aria-hidden="true" />
-                <span>{t('赞助项目')}</span>
-              </a>
-              <i aria-hidden="true">·</i>
-            </>
-          )}
           <GitHubLink />
         </div>
       </footer>

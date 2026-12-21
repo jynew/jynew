@@ -452,7 +452,7 @@ export const TitleScreen: React.FC = () => {
                     title={t('通过 GitHub Sponsors 自愿赞助项目')}
                     style={{ textDecoration: 'underline' }}
                   >
-                    {t('赞助项目')} (GitHub Sponsors)
+                    GitHub Sponsors
                   </a>
                   {' · '}
                   <a
