@@ -360,7 +360,9 @@ describe('MOD Store & Multi-Source System', () => {
         fs.writeFileSync(path.join(d, 'assets', 'jyx2', 'ui', 'roguelike-bg.png'), 'x');
         fs.mkdirSync(path.join(d, 'assets', 'mods'));
         fs.writeFileSync(path.join(d, 'assets', 'mods', 'autochess-banner.webp'), 'x');
-        for (const scene of ['00_mochuanlinju.glb', '00_mochuanlinju.meta.json', '00_mochuanlinju.splat0.png', '1000_daditu.glb']) {
+        for (const scene of ['00_mochuanlinju.glb', '00_mochuanlinju.meta.json', '00_mochuanlinju.splat0.png',
+          '00_Battle.glb', '00_Battle.meta.json', '00_Battle.splat0.png',
+          '02_wanzhushuyuan.glb', '19_wujifang.glb', '1000_daditu.glb']) {
           fs.writeFileSync(path.join(d, 'assets', 'jyx2-3d', 'scenes', 'sample', scene), 'x');
         }
         fs.writeFileSync(
@@ -432,6 +434,11 @@ describe('MOD Store & Multi-Source System', () => {
         'assets/jyx2-3d/scenes/sample/00_mochuanlinju.glb',
         'assets/jyx2-3d/scenes/sample/00_mochuanlinju.meta.json',
         'assets/jyx2-3d/scenes/sample/00_mochuanlinju.splat0.png',
+        'assets/jyx2-3d/scenes/sample/00_Battle.glb',
+        'assets/jyx2-3d/scenes/sample/00_Battle.meta.json',
+        'assets/jyx2-3d/scenes/sample/00_Battle.splat0.png',
+        'assets/jyx2-3d/scenes/sample/02_wanzhushuyuan.glb',
+        'assets/jyx2-3d/scenes/sample/19_wujifang.glb',
       ]));
       expect(paths('autochess')).not.toContain('assets/jyx2-3d/scenes/sample/1000_daditu.glb');
       expect(paths('autochess')).not.toContain('mods/sample.json');

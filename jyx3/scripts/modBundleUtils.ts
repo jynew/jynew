@@ -103,13 +103,13 @@ export interface PruneDistResult {
 
 /**
  * What a build without some built-in MODs leaves out of `dist/`, as paths relative to `dist/`.
- * `dir-except-prefix` drops the directory's entries except those whose name starts with `keep`.
+ * `dir-except-prefix` drops the directory's entries except names matching one of the `keep` prefixes.
  * Shared by real pruning and by the per-MOD asset manifests, so both always agree.
  */
 export type PruneRule =
   | { kind: 'file'; rel: string }
   | { kind: 'dir'; rel: string }
-  | { kind: 'dir-except-prefix'; rel: string; keep: string };
+  | { kind: 'dir-except-prefix'; rel: string; keep: readonly string[] };
 
 export function pruneRulesFor(
   selectedKeys: readonly BuiltinModKey[],
@@ -134,11 +134,12 @@ export function pruneRulesFor(
     rules.push({ kind: 'file', rel: 'assets/mods/autochess-banner.webp' });
   }
 
-  // 2. The arena also needs the residence GLB, metadata and terrain splat maps.
+  // 2. Auto Chess shares two maps (GLB + metadata + splats) and two props from other GLBs.
   if (!kept.has('sample')) {
     rules.push(
       kept.has('autochess')
-        ? { kind: 'dir-except-prefix', rel: 'assets/jyx2-3d/scenes/sample', keep: '00_mochuanlinju.' }
+        ? { kind: 'dir-except-prefix', rel: 'assets/jyx2-3d/scenes/sample',
+            keep: ['00_mochuanlinju.', '00_Battle.', '02_wanzhushuyuan.glb', '19_wujifang.glb'] }
         : { kind: 'dir', rel: 'assets/jyx2-3d/scenes/sample' },
       { kind: 'dir', rel: 'assets/jyx2/sample-head' },
       { kind: 'dir', rel: 'assets/jyx2/sample-musics' },
@@ -165,7 +166,7 @@ export function pruneRulesFor(
       { kind: 'file', rel: 'assets/jyx2/ui/jyx2-banner.png' },
       { kind: 'file', rel: 'assets/jyx2/ui/jyx2-logo.png' },
       kept.has('roguelike')
-        ? { kind: 'dir-except-prefix', rel: 'assets/jyx2-3d/scenes/jyx2', keep: 'Jyx2Battle_' }
+        ? { kind: 'dir-except-prefix', rel: 'assets/jyx2-3d/scenes/jyx2', keep: ['Jyx2Battle_'] }
         : { kind: 'dir', rel: 'assets/jyx2-3d/scenes/jyx2' }
     );
   }
@@ -179,7 +180,7 @@ export function isPrunedPath(rel: string, rules: readonly PruneRule[]): boolean 
     if (r.kind === 'dir' && (rel === r.rel || rel.startsWith(`${r.rel}/`))) return true;
     if (r.kind === 'dir-except-prefix' && rel.startsWith(`${r.rel}/`)) {
       const first = rel.slice(r.rel.length + 1).split('/')[0];
-      if (!first.startsWith(r.keep)) return true;
+      if (!r.keep.some((prefix) => first.startsWith(prefix))) return true;
     }
   }
   return false;
@@ -216,7 +217,7 @@ export function pruneDistForSelectedMods(
       removedDirs += removeDirIfExists(target);
     } else if (fs.existsSync(target)) {
       for (const entry of fs.readdirSync(target, { withFileTypes: true })) {
-        if (entry.name.startsWith(rule.keep)) continue;
+        if (rule.keep.some((prefix) => entry.name.startsWith(prefix))) continue;
         const child = path.join(target, entry.name);
         if (entry.isDirectory()) removedDirs += removeDirIfExists(child);
         else removedFiles += removeFileIfExists(child);

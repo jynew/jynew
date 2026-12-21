@@ -37,10 +37,17 @@ function createDist(keys: BuiltinModKey[]) {
   }
   put(BUILTIN_MOD_DESCRIPTORS.autochess.coverUrl!);
   put('assets/jyx2-3d/scenes/sample/1000_daditu.glb');
+  const putMap = (glb: string, meta: string) => {
+    const splat = meta.replace('.meta.json', '.splat0.png');
+    put(glb);
+    put(splat);
+    put(meta, JSON.stringify({ terrainSplat: { splatUrls: [splat] } }));
+  };
   for (const scene of chess.scenes) {
-    put(scene.sceneGltfUrl!);
-    put(scene.sceneMetaUrl!);
+    putMap(scene.sceneGltfUrl!, scene.sceneMetaUrl!);
+    for (const part of [...scene.props, ...scene.npcs]) if (part.gltfUrl) put(part.gltfUrl.split('#')[0]);
   }
+  for (const battle of chess.battles) putMap(battle.battleSceneGltfUrl!, battle.battleSceneMetaUrl!);
   const catalog = buildModCatalog({publicDir: dir, selectedKeys: keys});
   put('mods/catalog.json', JSON.stringify(catalog));
   pruneDistForSelectedMods(dir, keys);
@@ -85,6 +92,12 @@ describe('release targets', () => {
     expect(() => assertReleaseMods(dir, ['autochess'])).not.toThrow();
     expect(fs.existsSync(path.join(dir, 'assets/jyx2-3d/scenes/sample/1000_daditu.glb'))).toBe(false);
     expect(() => assertReleaseMods(dir, ['autochess'], '/jynew/')).toThrow();
+    for (const file of ['00_Battle.glb', '00_Battle.splat0.png', '02_wanzhushuyuan.glb', '19_wujifang.glb']) {
+      const rel = 'assets/jyx2-3d/scenes/sample/' + file;
+      fs.unlinkSync(path.join(dir, rel));
+      expect(() => assertReleaseMods(dir, ['autochess'])).toThrow();
+      put(rel);
+    }
     fs.unlinkSync(path.join(dir, 'assets/jyx2/head/50.png'));
     expect(() => assertReleaseMods(dir, ['autochess'])).toThrow();
     put('assets/jyx2/head/50.png');

@@ -40,8 +40,15 @@ export function assertReleaseMods(dist: string, keys: readonly BuiltinModKey[], 
       const manifest = read(`${key}.assets.json`) as ModAssetManifestFile;
       const files = new Set(manifest.files.map(([file]) => file));
       const requireAsset = (url?: string) => {
-        const rel = url?.replace(/^\//, '');
+        const rel = url?.split(/[?#]/, 1)[0].replace(/^\//, '');
         assert.ok(rel && files.has(rel) && fs.statSync(path.join(dist, rel)).isFile(), `Missing asset: ${url}`);
+        return path.join(dist, rel);
+      };
+      const requireMap = (glb?: string, meta?: string) => {
+        requireAsset(glb);
+        const data = JSON.parse(fs.readFileSync(requireAsset(meta), 'utf8'));
+        for (const url of data.terrainSplat?.splatUrls ?? []) requireAsset(url);
+        for (const layer of data.terrainSplat?.layers ?? []) requireAsset(layer.url);
       };
       requireAsset(entry.packageUrl.slice(base.length));
       requireAsset(desc.coverUrl);
@@ -50,8 +57,13 @@ export function assertReleaseMods(dist: string, keys: readonly BuiltinModKey[], 
         requireAsset(`assets/jyx2/head/${character.portraitId}.png`);
       }
       for (const scene of mod.scenes) {
-        requireAsset(scene.sceneGltfUrl);
-        requireAsset(scene.sceneMetaUrl);
+        requireMap(scene.sceneGltfUrl, scene.sceneMetaUrl);
+        for (const part of [...scene.props, ...scene.npcs]) if (part.gltfUrl) requireAsset(part.gltfUrl);
+      }
+      for (const battle of mod.battles) {
+        if (battle.battleSceneGltfUrl || battle.battleSceneMetaUrl) {
+          requireMap(battle.battleSceneGltfUrl, battle.battleSceneMetaUrl);
+        }
       }
     }
   }
