@@ -18,6 +18,10 @@ export interface ResolvedModRules {
   attrMins: Record<RoleAttrCapKey, number>;
   /** Speeds the battle HUD speed button cycles through; `null` = engine default (1× / 2× / 3×). */
   battleSpeedSteps: number[] | null;
+  /** Battle EXP is split among surviving members who fought (classic JYX2). */
+  battleExpSplit: boolean;
+  /** Default level-up growth formula. */
+  levelUpFormula: 'default' | 'jyx2';
 }
 
 export type RoleAttrCapKey =
@@ -48,6 +52,8 @@ export const CLASSIC_RULES: Readonly<ResolvedModRules> = Object.freeze({
   attrCaps: CLASSIC_ATTR_CAPS,
   attrMins: CLASSIC_ATTR_MINS,
   battleSpeedSteps: null,
+  battleExpSplit: false,
+  levelUpFormula: 'default',
 });
 
 export function resolveModRules(rules: ModRules | undefined | null): ResolvedModRules {
@@ -61,6 +67,8 @@ export function resolveModRules(rules: ModRules | undefined | null): ResolvedMod
     attrCaps: { ...CLASSIC_ATTR_CAPS, ...(rules.attrCaps ?? {}) },
     attrMins: resolveAttrMins(rules.attrMins),
     battleSpeedSteps: rules.battleSpeedSteps?.length ? [...rules.battleSpeedSteps] : null,
+    battleExpSplit: rules.battleExpSplit ?? CLASSIC_RULES.battleExpSplit,
+    levelUpFormula: rules.levelUpFormula ?? CLASSIC_RULES.levelUpFormula,
   };
 }
 

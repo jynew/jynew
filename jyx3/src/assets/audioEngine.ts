@@ -193,6 +193,11 @@ class WuxiaAudioEngine {
   private currentTrackKey: string | null = null;
   private timer: number | null = null;
   private step = 0;
+  /** Last start time (ms) per clip URL, to drop identical clips started together. */
+  private recentClipAt = new Map<string, number>();
+  /** Clips currently playing (HTMLAudioElement voices). */
+  private liveClips = 0;
+  private gestureResumeArmed = false;
 
   constructor() {
     this.reloadSavedSettings();
@@ -355,6 +360,7 @@ class WuxiaAudioEngine {
       nextEl.onerror = null;
     }
 
+    this.watchBgmElement(nextEl);
     nextEl.src = src;
     if (this.muted) {
       this.bgmFadeGain = 1;
@@ -370,8 +376,84 @@ class WuxiaAudioEngine {
       this.bgmFadeIn = null;
       nextEl.volume = this.bgmVolume;
     }
-    void nextEl.play().catch(() => {
-      // Will start automatically once user interacts
+    void nextEl.play().catch(() => this.armGestureResume());
+  }
+
+  /** True while `el` is the BGM the engine wants playing (not muted, stopped or paused for media). */
+  private wantsBgmPlaying(el: HTMLAudioElement): boolean {
+    return this.bgmAudio === el && !this.muted && this.mediaPauseCount === 0 && this.currentTrack !== null;
+  }
+
+  /**
+   * Restarts the BGM when the browser stops it behind the engine's back (a decode / network error
+   * on a loop wrap, a stall, the media session pausing it). Without this the music stayed silent
+   * for the rest of the battle. Pauses the engine asks for (stop, mute, media) are left alone.
+   */
+  private watchBgmElement(el: HTMLAudioElement): void {
+    let retries = 0;
+    const recover = () => {
+      if (!this.wantsBgmPlaying(el) || !el.paused || retries >= 5) return;
+      retries += 1;
+      if (el.error) {
+        const src = el.getAttribute('src');
+        if (src) el.src = src;
+      }
+      void el.play().catch(() => this.armGestureResume());
+    };
+    el.addEventListener?.('playing', () => {
+      retries = 0;
+    });
+    el.addEventListener?.('pause', () => setTimeout(recover, 250));
+    el.addEventListener?.('error', () => setTimeout(recover, 500));
+    el.addEventListener?.('stalled', () => setTimeout(recover, 1500));
+  }
+
+  /** Autoplay was refused: start the BGM on the next click or key press. */
+  private armGestureResume(): void {
+    if (this.gestureResumeArmed || typeof window === 'undefined') return;
+    this.gestureResumeArmed = true;
+    const resume = () => {
+      this.gestureResumeArmed = false;
+      window.removeEventListener('pointerdown', resume, true);
+      window.removeEventListener('keydown', resume, true);
+      this.resumeIfNeeded();
+    };
+    window.addEventListener('pointerdown', resume, true);
+    window.addEventListener('keydown', resume, true);
+  }
+
+  /**
+   * Admits one clip voice. The same file started again within 50 ms is dropped (an area hit would
+   * otherwise stack identical clips into a clipped roar), and at most 12 clips play at once.
+   */
+  private admitClip(url: string): boolean {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const last = this.recentClipAt.get(url);
+    if (last !== undefined && now - last < 50) return false;
+    if (this.liveClips >= 12) return false;
+    this.recentClipAt.set(url, now);
+    if (this.recentClipAt.size > 64) {
+      for (const [k, t] of this.recentClipAt) if (now - t > 1000) this.recentClipAt.delete(k);
+    }
+    return true;
+  }
+
+  /** Plays one clip voice and keeps the live-voice count. */
+  private startClipVoice(audio: HTMLAudioElement, onFail: () => void): void {
+    this.liveClips += 1;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      this.liveClips = Math.max(0, this.liveClips - 1);
+    };
+    audio.addEventListener?.('ended', release);
+    audio.addEventListener?.('error', release);
+    // Safety net when neither event fires (element dropped by the browser).
+    setTimeout(release, 15000);
+    void audio.play().catch(() => {
+      release();
+      onFail();
     });
   }
 
@@ -695,11 +777,11 @@ class WuxiaAudioEngine {
 
   public playWave(waveIndex: number): void {
     if (this.muted || typeof window === 'undefined') return;
-    const audio = new Audio(withBasePath(`/assets/jyx2/sfx/e${String(waveIndex).padStart(2, '0')}.wav`));
+    const url = withBasePath(`/assets/jyx2/sfx/e${String(waveIndex).padStart(2, '0')}.wav`);
+    if (!this.admitClip(url)) return;
+    const audio = new Audio(url);
     audio.volume = this.sfxVolume;
-    void audio.play().catch(() => {
-      this.playSfx('slash');
-    });
+    this.startClipVoice(audio, () => this.playSfx('slash'));
   }
 
   public playClip(
@@ -732,6 +814,7 @@ class WuxiaAudioEngine {
           runFallback();
           return;
         }
+        if (!this.admitClip(url)) return;
         const audio = new Audio(url);
         audio.volume = Math.max(0, Math.min(1, this.sfxVolume * volMul));
         if (pitch !== 1) {
@@ -744,7 +827,7 @@ class WuxiaAudioEngine {
           runFallback();
         };
         audio.onerror = onFail;
-        void audio.play().catch(onFail);
+        this.startClipVoice(audio, onFail);
       };
       if (isLocalModAssetPath(raw)) {
         const syncUrl = resolveModAssetUrlSync(raw);

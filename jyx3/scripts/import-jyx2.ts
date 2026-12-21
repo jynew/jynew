@@ -1259,7 +1259,13 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
       if (val !== 0) conds[k] = val;
     }
 
-    const rawGen = Array.isArray(it.GenerateItems) ? (it.GenerateItems as unknown[][]) : [];
+    // GenerateItems is a string in the original table: "id,count|id,count" (RoleInstance.cs Split).
+    const rawGen: unknown[][] = Array.isArray(it.GenerateItems)
+      ? (it.GenerateItems as unknown[][])
+      : String(it.GenerateItems ?? '')
+          .split('|')
+          .map((part) => part.split(',').map((x) => x.trim()))
+          .filter((p) => p.length === 2 && p[0] !== '');
     const makeItems = rawGen
       .filter((p) => Array.isArray(p) && Number(p[0]) >= 0)
       .map((p) => ({ itemId: String(p[0]), count: Math.max(1, Number(p[1] ?? 1)) }));
@@ -1298,6 +1304,8 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
       wuxueGain: Number(it.Wuxuechangshi ?? 0),
       pindeGain: Number(it.AddPinde ?? 0),
       grantsZuoyouhubo: Number(it.Zuoyouhubo ?? 0) > 0,
+      // jyx2 RoleInstance.UseItem: ChangeMPType 2 harmonises the inner force.
+      ...(Number(it.ChangeMPType ?? -1) === 2 ? { setsMpType: 'harmony' as const } : {}),
       teachesSkillId,
       onlySuitableRoleId: onlyRoleRaw >= 0 ? String(onlyRoleRaw) : undefined,
       needCastration: Number(it.NeedCastration ?? 0) === 1 || undefined,
@@ -2111,7 +2119,8 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
 
   const baseMod: ModPackage = {
     schemaVersion: '1.0.0',
-    ...(opts.rules ? { rules: opts.rules } : {}),
+    // Original JYX2 growth: battle EXP split among survivors, jyx2 level-up formulas.
+    rules: { battleExpSplit: true, levelUpFormula: 'jyx2', ...(opts.rules ?? {}) },
     meta: {
       id: opts.modId,
       name: opts.modName,

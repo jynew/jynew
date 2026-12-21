@@ -767,7 +767,12 @@ class RuntimeShurikenEmitter {
 
     this.maxCount = Math.max(
       4,
-      Math.round(Math.min(180, data.maxParticles * Math.max(0.25, Math.min(2, particleCountMul))) * particleDensity)
+      Math.round(
+        (Math.min(180, data.maxParticles * Math.max(0.25, Math.min(2, particleCountMul))) * particleDensity) /
+          // An area layer spawns this emitter on every tile: shrink each pool so a 9x9 cast does not
+          // allocate a quarter million particles in one frame.
+          Math.sqrt(Math.max(1, multiTileDensity))
+      )
     );
     this.particles = [];
     for (let i = 0; i < this.maxCount; i++) {
@@ -1284,6 +1289,8 @@ export interface SpawnJyx2PrefabOptions {
   offset?: { x: number; y: number; z: number };
   duration?: number;
   vfxConfig?: SkillVfxConfig;
+  /** Skip flipbook point lights (every tile of an area layer but the first). */
+  suppressLight?: boolean;
 }
 
 export class Jyx2VfxInstance {
@@ -1384,7 +1391,7 @@ export class Jyx2VfxInstance {
         mesh.renderOrder = 25;
         this.root.add(mesh);
         let light: THREE.PointLight | undefined;
-        if (fb.lightColor) {
+        if (fb.lightColor && !opts.suppressLight) {
           light = new THREE.PointLight(
             new THREE.Color(fb.lightColor[0], fb.lightColor[1], fb.lightColor[2]),
             3.5,

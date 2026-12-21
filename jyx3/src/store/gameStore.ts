@@ -300,6 +300,7 @@ import type { GraphicsQuality, ViewportMode } from '../engine/core/types';
 import { deviceQuality } from '../engine/core/graphicsQuality';
 import { setActiveModI18nContext, t as tr, tMod } from '../core/i18n';
 import { applySaveTransform, transformSaveForWrite, transformSaveOnLoad } from '../core/save/saveTransforms';
+import { repairLegacyTriggerOverrides } from '../core/save/legacyTriggerRepair';
 import { ENGINE_API_VERSION, satisfiesEngineApi } from '../core/runtime/engineOverrides';
 import {
   decideEnginePermission,
@@ -1830,6 +1831,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       runtime: {
         ...runtime,
         sceneId: scene?.id ?? runtime.sceneId,
+        eventOverrides: repairLegacyTriggerOverrides(cloned, runtime.eventOverrides),
         modData: runtime.modData ?? {},
         startedAtMs: Date.now() - playtimeMs,
       },
@@ -5093,7 +5095,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         openedChestIds: save.openedChestIds ?? [],
         triggeredOnce: save.triggeredOnce,
         hiddenEntities: save.hiddenEntities,
-        eventOverrides: save.eventOverrides ?? {},
+        eventOverrides: repairLegacyTriggerOverrides(targetMod, save.eventOverrides),
         eventCounters: save.eventCounters ?? {},
         eventPics: save.eventPics ?? {},
         fixObjectFlags: save.fixObjectFlags ?? {},

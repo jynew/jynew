@@ -1285,6 +1285,9 @@ export class BattleStageRenderer {
     const stepDuration = 0.15 * (this.speedFactor);
     const moveSpeed = cellSz / stepDuration;
     let activeEntry: BattleUnitEntry | null = null;
+    // One BeHit SFX per frame for the whole area: N identical clips started together add up to
+    // N times the amplitude and clip hard, whatever the volume setting.
+    let playedImpactSfx = false;
     for (const entry of this.units.values()) {
       if (!entry.rig.group.visible) continue;
       if (entry.active && entry.alive) activeEntry = entry;
@@ -1294,7 +1297,6 @@ export class BattleStageRenderer {
       }
 
       // Advance delayed hit-flash, BeHit SFX & deferred death/HP-drop timers
-      let playedImpactSfx = false;
       for (let i = entry.pendingHits.length - 1; i >= 0; i--) {
         const hit = entry.pendingHits[i];
         hit.timer -= dt;

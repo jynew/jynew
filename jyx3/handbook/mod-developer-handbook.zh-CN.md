@@ -1214,6 +1214,11 @@ sdk.hook('battle.getPartySelectConfig', (ctx, next) => ({
 
 `battleSpeedSteps` 是战斗界面速度按钮（V 键）轮换的档位，每档 0.5–8 倍（默认 1 / 2 / 3）。脚本里 `sdk.battle.setSpeed(5)` 直接设定速度，`sdk.battle.setSpeedSteps([...])` 临时换档位（`null` 恢复成 `rules` 里的设置）。
 
+战斗经验和升级成长（都可被 `battle.onVictoryRewards` / `rpg.onLevelUp` 钩子整体替换）：
+
+- 战斗经验只发给上过场的队员；阵亡的只拿自己战斗中挣到的部分。`"battleExpSplit": true` 时，战斗的 `rewardExp` 由存活的出战者平分（原版金庸群侠传），默认每人拿全额。
+- `"levelUpFormula"`：`"default"`（默认，生命 +成长值+等级/2、内力按资质、攻防轻各 +2）或 `"jyx2"`（原版公式：生命 (成长值+0~2)×3，内力和攻防轻按资质随机）。两种都会回满生命、内力、体力，清除内伤和中毒，医疗、用毒、解毒、拳掌、御剑、耍刀、暗器满 20 的再随机 +0~2。
+
 要随难度、周目变化时，在脚本里调用 `sdk.state.setRules({ ... })`（只影响当前存档，跟存档一起保存；传 `null` 清除）。`sdk.state.getRules()` 读当前生效的值。
 
 #### 存档位：`saveSlots`

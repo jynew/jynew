@@ -162,6 +162,8 @@ export const ItemDefSchema = z.object({
   wuxueGain: z.number().int().optional(),
   pindeGain: z.number().int().optional(),
   grantsZuoyouhubo: z.boolean().optional(),
+  /** Inner-force type a role gets once it finishes cultivating this manual (jyx2 ChangeMPType). */
+  setsMpType: z.enum(['yin', 'yang', 'harmony']).optional(),
   teachesSkillId: z.string().optional(),
   onlySuitableRoleId: z.string().optional(),
   needCastration: z.boolean().optional(),
@@ -894,6 +896,18 @@ export const ModRulesSchema = z.object({
    * `[1, 2, 3]`. `sdk.battle.setSpeedSteps` overrides it at runtime.
    */
   battleSpeedSteps: z.array(z.number().min(0.5).max(8)).min(1).max(8).optional(),
+  /**
+   * Split a battle's `rewardExp` evenly among the surviving party members who fought (classic
+   * JYX2). Default `false`: each of them gets the full amount. Members who sat out never get any.
+   */
+  battleExpSplit: z.boolean().optional(),
+  /**
+   * Default level-up growth when no `rpg.onLevelUp` hook answers. `'default'`: HP +hpInc+level/2,
+   * MP from IQ, attack/defence/qinggong +2. `'jyx2'`: the original formulas (HP (hpInc+0..2)×3,
+   * MP and attack/defence/qinggong by a random roll that grows with IQ). Both refill HP/MP/stamina,
+   * clear injury and poison, and grow heal / poison / weapon skills of 20+ by 0–2.
+   */
+  levelUpFormula: z.enum(['default', 'jyx2']).optional(),
 });
 export type ModRules = z.infer<typeof ModRulesSchema>;
 

@@ -204,6 +204,8 @@ export default defineConfig({
         '**/public/assets/**',
         '**/public/mods/**',
         '**/local-mods/**',
+        // Tooling caches (e.g. the native QA WebView profile) hold locked files that crash the watcher (EBUSY).
+        '**/.cache/**',
       ],
       usePolling: false,
       interval: 1500,

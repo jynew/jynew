@@ -1171,6 +1171,36 @@ export class WuxiaEngine {
     }
   }
 
+  /**
+   * A FixWithGameRuntime move of `Level/Triggers/<n>` also moves where event <n> is interacted with.
+   * Only the scene node used to move, so an NPC sent elsewhere by the story (嵩山弟子 to the
+   * Hengshan gate) showed up there but could only be talked to at its old spot.
+   */
+  private moveEventProxiesForFix(nodePath: string, target: THREE.Vector3 | null): void {
+    if (this.mode === 'editor' || !this.currentSceneDef) return;
+    const m = /^Level\/Triggers\/(\d+)$/.exec(nodePath);
+    if (!m) return;
+    const eventIndex = Number(m[1]);
+    for (const entry of this.entityObjects.values()) {
+      const def =
+        entry.kind === 'npc'
+          ? this.currentSceneDef.npcs.find((n) => n.id === entry.id)
+          : entry.kind === 'chest'
+            ? this.currentSceneDef.chests.find((c) => c.id === entry.id)
+            : undefined;
+      if (def?.eventIndex !== eventIndex) continue;
+      const ud = entry.obj.userData;
+      if (target) {
+        if (!ud._fixOrigPos) ud._fixOrigPos = entry.obj.position.clone();
+        entry.obj.position.copy(target);
+      } else if (ud._fixOrigPos) {
+        entry.obj.position.copy(ud._fixOrigPos as THREE.Vector3);
+        delete ud._fixOrigPos;
+      }
+      entry.obj.updateMatrixWorld(true);
+    }
+  }
+
   private applyVisibilityFlags(): void {
     const isEditor = this.mode === 'editor';
     const propLights: THREE.PointLight[] = [];
@@ -1317,6 +1347,7 @@ export class WuxiaEngine {
           }
           node.updateMatrixWorld(true);
         }
+        this.moveEventProxiesForFix(fo.nodePath, isFixed ? targetWorldPos : null);
       }
     }
 
@@ -4688,10 +4719,9 @@ export class WuxiaEngine {
         const effEnter = ov?.enterEventId ?? npc.enterEventId;
         if (!this.isValidEventId(effEnter)) continue;
         const enterKey = `npc_enter:${npc.id}`;
-        const dist = Math.hypot(
-          this.player.pos.x - npc.position.x,
-          this.player.pos.z - npc.position.z
-        );
+        // The proxy, not the authored spot: a story move (FixWithGameRuntime) may have shifted it.
+        const at = ent?.obj.position ?? npc.position;
+        const dist = Math.hypot(this.player.pos.x - at.x, this.player.pos.z - at.z);
         const rad = Math.max(1.5, npc.interactRadius);
         if (dist <= rad) {
           if (!this.insideTriggerIds.has(enterKey) || initialCheck) {

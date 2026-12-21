@@ -187,9 +187,12 @@ export class MartialArtsVfxEngine {
       });
     }
 
+    // Only the first tile of an area layer gets a flipbook light: one PointLight per tile (49 at
+    // 7x7) recompiles every lit material and stalls the frame.
     if (blockVfx) {
-      for (const wp of targetList) {
+      for (const [idx, wp] of targetList.entries()) {
         scheduleOne(blockVfx.delay ?? 0, blockVfx.prefabId, wp, {
+          suppressLight: idx > 0,
           fromWorld: fromWorld.clone(),
           rotY: castRotY,
           isBlockLayer: true,
@@ -203,8 +206,9 @@ export class MartialArtsVfxEngine {
     }
 
     if (blockVfxAdd) {
-      for (const wp of targetList) {
+      for (const [idx, wp] of targetList.entries()) {
         scheduleOne(blockVfxAdd.delay ?? 0, blockVfxAdd.prefabId, wp, {
+          suppressLight: idx > 0,
           fromWorld: fromWorld.clone(),
           rotY: castRotY,
           isBlockLayer: true,

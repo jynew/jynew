@@ -815,6 +815,14 @@
           "grantsZuoyouhubo": {
             "type": "boolean"
           },
+          "setsMpType": {
+            "type": "string",
+            "enum": [
+              "yin",
+              "yang",
+              "harmony"
+            ]
+          },
           "teachesSkillId": {
             "type": "string"
           },
@@ -2445,6 +2453,16 @@
           "items": {
             "type": "number"
           }
+        },
+        "battleExpSplit": {
+          "type": "boolean"
+        },
+        "levelUpFormula": {
+          "type": "string",
+          "enum": [
+            "default",
+            "jyx2"
+          ]
         }
       }
     },

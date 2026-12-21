@@ -4315,8 +4315,21 @@ function applyBattleVictoryRewardsImpl(
   const defaultRewards = () => {
     const logs: string[] = [];
     let nextInventory = [...inventory];
+    // Only members who fought get EXP (jyx2 CalExpGot); a fallen one keeps just what it earned
+    // itself. Without a battle state (scripted / test calls) the whole party counts, as before.
+    const partyIds = new Set(party.map((m) => m.characterId));
+    const playerUnits = battle ? battle.units.filter((u) => u.team === 'player' && partyIds.has(u.role.characterId)) : null;
+    const fought = playerUnits ? new Set(playerUnits.map((u) => u.role.characterId)) : null;
+    const alive = playerUnits ? new Set(playerUnits.filter((u) => u.alive).map((u) => u.role.characterId)) : null;
+    const aliveCount = Math.max(1, alive ? alive.size : party.length);
+    const baseShare = getModRules().battleExpSplit
+      ? Math.floor(battleDef.rewardExp / aliveCount)
+      : battleDef.rewardExp;
     const nextParty = party.map((member) => {
-      const totalExp = battleDef.rewardExp + (unitExpBonus?.[member.characterId] ?? 0);
+      if (fought && !fought.has(member.characterId)) return member;
+      const share = !alive || alive.has(member.characterId) ? baseShare : 0;
+      const totalExp = share + (unitExpBonus?.[member.characterId] ?? 0);
+      if (totalExp <= 0) return member;
       const res = applyExpAndLevelUp(member, totalExp, mod, nextInventory, hooks);
       logs.push(t('{name} 获得经验 +{totalExp}', { name: tMod(member.name), totalExp }));
       logs.push(...res.logs);

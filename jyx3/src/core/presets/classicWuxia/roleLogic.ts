@@ -445,15 +445,37 @@ function applyExpAndLevelUpImpl(
       };
       leveled.exp = Math.max(0, leveled.exp - expNeed);
       leveled.level += 1;
-      const hpGain = leveled.hpInc + Math.floor(leveled.level * 0.5);
-      const mpGain = Math.max(6, Math.floor(leveled.iq * 0.14) + 5);
-      leveled.maxHp = Math.min(getModRules().attrCaps.maxHp, leveled.maxHp + hpGain);
-      leveled.maxMp = Math.min(getModRules().attrCaps.maxMp, leveled.maxMp + mpGain);
+      const rules = getModRules();
+      const caps = rules.attrCaps;
+      /** Unity `Random.Range(0, n)` for ints: 0..n-1. */
+      const roll = (n: number) => Math.floor(Math.random() * Math.max(1, n));
+      let hpGain: number;
+      let mpGain: number;
+      let statGain: number;
+      if (rules.levelUpFormula === 'jyx2') {
+        // 1:1 jyx2 RoleInstance.LevelUp
+        hpGain = (leveled.hpInc + roll(3)) * 3;
+        statGain = roll(Math.floor((leveled.iq - 10) / 20) + 2) + 1;
+        mpGain = (9 - statGain) * 4;
+      } else {
+        hpGain = leveled.hpInc + Math.floor(leveled.level * 0.5);
+        mpGain = Math.max(6, Math.floor(leveled.iq * 0.14) + 5);
+        statGain = 2;
+      }
+      leveled.maxHp = Math.min(caps.maxHp, leveled.maxHp + hpGain);
+      leveled.maxMp = Math.min(caps.maxMp, leveled.maxMp + mpGain);
       leveled.hp = leveled.maxHp;
       leveled.mp = leveled.maxMp;
-      leveled.attack = Math.min(getModRules().attrCaps.attack, leveled.attack + 2);
-      leveled.defence = Math.min(getModRules().attrCaps.defence, leveled.defence + 2);
-      leveled.qinggong = Math.min(getModRules().attrCaps.qinggong, leveled.qinggong + 2);
+      leveled.tili = Math.max(leveled.tili, getRoleMaxTili(leveled, hooks));
+      leveled.hurt = 0;
+      leveled.poison = 0;
+      leveled.attack = Math.min(caps.attack, leveled.attack + statGain);
+      leveled.defence = Math.min(caps.defence, leveled.defence + statGain);
+      leveled.qinggong = Math.min(caps.qinggong, leveled.qinggong + statGain);
+      // jyx2 checkUp(v, 20, 3): trained medical / poison / weapon skills grow by 0–2.
+      for (const k of ['heal', 'dePoison', 'usePoison', 'quanzhang', 'yujian', 'shuadao', 'anqi'] as const) {
+        if (leveled[k] >= 20) leveled[k] = Math.min(caps[k], leveled[k] + roll(3));
+      }
       return {
         role: leveled,
         logs: [t('{name} 升至 {level} 级！（生命+{hpGain} 内力+{mpGain}）', { name: tMod(leveled.name), level: leveled.level, hpGain, mpGain })],
@@ -528,6 +550,7 @@ function applyExpAndLevelUpImpl(
         next.anqi += manual.anqiGain ?? 0;
         next.wuxuechangshi += manual.wuxueGain ?? 0;
         if (manual.grantsZuoyouhubo) next.zuoyouhubo = true;
+        if (manual.setsMpType) next.mpType = manual.setsMpType;
         next.hp += manual.maxHp;
         next.mp += manual.maxMp;
         next = limitRoleAttrs(next, true, hooks);
