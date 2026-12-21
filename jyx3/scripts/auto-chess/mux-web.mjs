@@ -43,7 +43,7 @@ const loss = lines.some(l => l.event === 'loss-recovered');
 const title = idle ? '网页双端 · 房主挂机' : recovery ? '网页断线重连' : loss ? '网页双端 · 丢包恢复' :
   lines.some(l => l.event === 'imported-kit') ? '网页打包版复测' : '网页双端实录';
 const chapters = [[0, '房主创建房间']];
-const events = { join: '客方加入与准备', draft: '四选一 · 选择首发', bank: '留银收息', upgrade: '升级商店', relaunch: '客方重载', rejoined: '恢复原席位', offline: '客方断网',
+const events = { join: '客方加入与准备', draft: '四选一 · 选择首发', repick: '锁定前改选', bank: '留银收息', upgrade: '升级商店', relaunch: '客方重载', rejoined: '恢复原席位', offline: '房主断网',
   'waiting-for-start': '房主不开始', 'idle-finish': '连续缺席判离',
   online: '自动重连', restored: '恢复阵容与银两', 'recovery-finish': '认输结算', 'verified-finish': '服务器结算' };
 for (const l of lines) {

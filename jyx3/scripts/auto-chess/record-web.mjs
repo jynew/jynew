@@ -104,6 +104,32 @@ const until = async (predicate, ms = 19000) => {
   if (!predicate()) throw Error('Missing expected live state');
 };
 const mine = c => c.state.battle.players.find(v => v.id === c.state.playerId);
+// Verify the new /sync request itself. A cached pre-disconnect snapshot could
+// otherwise satisfy both the UI wait and the roster/credit comparisons.
+async function rejoin(c, original) {
+  const sync = service + 'rooms/' + original.room.id + '/sync';
+  c.state = null;
+  const [request] = await Promise.all([
+    c.p.waitForRequest(r => r.url() === sync && r.method() === 'POST', { timeout: 15000 }),
+    c.click('重回棋局'),
+  ]);
+  const response = await request.response();
+  assert(response?.ok(), 'No successful recovery response');
+  const { ok, data } = await response.json();
+  assert(ok && data.source === 'web' && data.phase === 'prep');
+  assert.equal(data.playerId, original.playerId);
+  assert.equal(data.room.id, original.room.id);
+  assert.equal(data.battle.roundId, original.battle.roundId);
+  assert(data.serverTime >= original.serverTime && data.revision >= original.revision);
+  for (const key of ['team', 'bought', 'shopLevel', 'offers', 'interest']) {
+    assert.deepEqual(data.battle[key], original.battle[key]);
+  }
+  assert.equal(data.battle.players.find(p => p.id === data.playerId)?.gold,
+    original.battle.players.find(p => p.id === original.playerId)?.gold);
+  await until(() => c.state?.room.id === original.room.id && c.state.serverTime >= data.serverTime);
+  await c.p.getByRole('button', { name: '锁定出战', exact: true }).click({ trial: true, timeout: 15000 });
+  log('fresh-sync', { id: c.id, room: original.room.id, round: data.battle.round, revision: data.revision });
+}
 const control = async (c, id) => {
   const button = c.p.getByTestId('custom-panel-action-' + id);
   await button.click();
@@ -118,11 +144,14 @@ const draft = async (c, slot) => {
   const hero = b.offers[slot].id;
   assert.equal(b.round, 1);
   assert.equal(b.offers.length, 4);
-  await control(c, 'Pick_1_' + hero + '_');
+  const previous = b.team[0]?.characterId ?? '';
+  const before = mine(c).gold;
+  await control(c, 'Pick_1_' + hero + '_' + previous);
   await until(() => c.state.battle.team[0]?.characterId === hero);
   assert.equal(c.state.battle.team.length, 1);
   assert.equal(c.state.battle.team[0].stars, 1);
-  log('draft', { id: c.id, hero, options: b.offers.map(o => o.id), stars: 1 });
+  assert.equal(mine(c).gold, before);
+  log(previous ? 'repick' : 'draft', { id: c.id, hero, options: b.offers.map(o => o.id), stars: 1 });
 };
 const buy = async (c, offer, target) => {
   const b = c.state.battle, gold = mine(c).gold;
@@ -330,8 +359,15 @@ try {
       await both(c => c.screen('draft'));
       await draft(host, 0);
       await sleep(1200);
+      if (!loss && !disconnect) {
+        await draft(guest, 0);
+        await until(() => host.state.battle.team[0].characterId === guest.state.battle.team[0].characterId);
+        await sleep(1450);
+        await both(c => c.screen('same-pick'));
+      }
       await draft(guest, 2);
-      await sleep(1000);
+      assert.notEqual(host.state.battle.team[0].characterId, guest.state.battle.team[0].characterId);
+      await sleep(1450);
       await both(c => c.screen('chosen'));
     } else {
       if (round <= 4) await both(c => c.screen('shop-' + round));
@@ -344,25 +380,28 @@ try {
       log('loss-recovered', { bought: 2, missed: 0 });
     }
     if (disconnect && round === 2) {
-      const before = host.state.battle.team;
-      const previous = mine(host).gold;
+      const before = host.state;
       await host.context.setOffline(true);
       log('offline', { id: host.id });
       await sleep(17500);
       assert.equal(guest.state.players.find(x => x.id === host.state.playerId)?.connected, false);
       await guest.p.getByText(/人重连中/).first().waitFor({ timeout: 4000 });
       await both(c => c.screen('offline'));
+      await host.click('认输');
+      assert(await host.p.getByRole('button', { name: '确定认输', exact: true }).isDisabled());
+      await sleep(1200);
+      await host.click('继续对局');
+      assert(await host.p.getByRole('button', { name: '锁定出战', exact: true }).isDisabled());
+      await host.text(/正在自动重连/).waitFor();
+      log('offline-lock', { id: 'host', forfeit: 'blocked', submit: 'blocked' });
       await host.context.setOffline(false);
       await until(() => guest.state.players.find(x => x.id === host.state.playerId)?.connected, 13000);
       log('online', { id: 'host' });
+      await host.p.getByRole('button', { name: '锁定出战', exact: true }).click({ trial: true, timeout: 10000 });
       await host.click('暂离');
       await host.text('重回棋局').waitFor();
       await sleep(1700);
-      await host.click('重回棋局');
-      await host.text('锁定出战').waitFor();
-      assert.equal(host.state.room.id, roomId);
-      assert.deepEqual(host.state.battle.team, before);
-      assert.equal(mine(host).gold, previous);
+      await rejoin(host, before);
       log('restored', { id: 'host', room: roomId, teamPreserved: true, goldPreserved: true });
       await sleep(1400);
       await host.click('认输');
@@ -376,19 +415,12 @@ try {
       break;
     }
     if (relaunch && round === 3) {
-      const originalId = guest.state.playerId;
-      const originalGold = mine(guest).gold;
-      const original = guest.state.battle;
+      const original = guest.state;
       log('relaunch', { id: guest.id });
       await guest.p.goto('http://127.0.0.1:1420/?mute=1&relaunch=1#/title/jianghu-auto-chess',
         { waitUntil: 'domcontentloaded' });
       await guest.lobby();
-      await guest.click('重回棋局');
-      await guest.text('锁定出战').waitFor();
-      assert.equal(guest.state.playerId, originalId);
-      assert.equal(guest.state.room.id, roomId);
-      for (const key of ['team','bought','shopLevel','offers','interest']) assert.deepEqual(guest.state.battle[key], original[key]);
-      assert.equal(mine(guest).gold, originalGold);
+      await rejoin(guest, original);
       await tab(guest, 'team');
       await guest.screen('relaunch');
       log('rejoined', { id: guest.id, samePlayer: true, sameTeam: true, sameGold: true, sameShop: true });
@@ -445,6 +477,9 @@ try {
       log('round-transition', { id: c.id, round, mode: view.mode });
     });
     await both((c) => c.p.getByText(/^(棋局终了|前往商店)$/).first().waitFor({ timeout: 65000 }));
+    const nextButton = host.state.phase === 'finished' ? '返回大厅' : '前往商店';
+    await both(c => c.p.getByRole('button', { name: nextButton, exact: true })
+      .click({ trial: true, timeout: 15000 }));
     await sleep(2800);
     if (host.state.phase === 'finished') {
       await both((c) => c.text('棋局终了').waitFor());
