@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import { PROTOCOL } from './rooms.mjs';
 const base = process.argv.includes('--kysol') ? 'https://kysol.xiastart.com/api/jyx3-auto-chess' :
-  'http://127.0.0.1:8797/api/jyx3-auto-chess';
+  'http://127.0.0.1:' + Number(process.env.JYX3_TEST_PORT || 8797) + '/api/jyx3-auto-chess';
 const start = Date.now();
 const record = (event, data = {}) => console.log(JSON.stringify({
   at: new Date().toISOString(), elapsedSeconds: Math.round((Date.now() - start) / 1000), event, ...data,

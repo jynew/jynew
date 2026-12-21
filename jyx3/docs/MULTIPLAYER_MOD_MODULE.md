@@ -21,7 +21,7 @@
 | `scripts/auto-chess/ledger.mjs` | 逐房间提交的 SQLite 账本，支持旧版 v2 JSON 一次性导入 |
 | `scripts/auto-chess/steam-auth.py`、`scripts/auto-chess/steam.mjs` | 官方 Steam GameServer 验票。通过进程管道收发，仅成功验证回调能放行 |
 
-新 MOD 可复制会话层，用玩法自己的类型替换 `MyBattle`。授权源前缀需要在 MOD 清单的 `network.allow` 中声明。服务地址、玩法名称和协议由调用方传入。只有实现相同协议的服务器才能直接复用此适配器。
+新 MOD 可复制会话层，用玩法自己的类型替换 `MyBattle`。授权源前缀需要在 MOD 清单的 `network.allow` 中声明。Steam 版需要显式声明 `network.steamLobby`，其值是协议版本。以 `my-mod` 为例，在 `network` 中填写 `"steamLobby": "v1"`，运行时会把大厅限定在 `my-mod/v1`。普通网页、移动端及未启用 Steam 大厅的桌面构建使用网页传输。服务地址、玩法名称和协议由调用方传入。只有实现相同协议的服务器才能直接复用此适配器。
 
 ```ts
 const mp = createMultiplayerSession<MyBattle>({
@@ -40,7 +40,7 @@ const unsubscribe = mp.subscribe((state) => drawRoom(state));
 
 具有轮次和目标值、可幂等执行的命令可调用 `mp.confirmPost(action, fields, stillPending)`。请求超时或网络中断时，模块先取最新快照。只有原会话仍有效且调用方确认操作仍未生效时，才对同一目标重试一次。房间创建、加入、付款等没有幂等约束的请求应另行处理。本例只对修炼、锁阵和领奖启用此策略。
 
-Steam 账号和大厅编号是十进制字符串，不能转成 JavaScript number。桌面端按账号分开保存房间定位信息，恢复时重新验票。原始票据由 Rust 直接发往项目配置 `src-tauri/steam-auth-endpoints.json` 中的确切 HTTPS 地址，禁用重定向。新的兑换服务需由桌面构建方明确加入受信配置并重新构建。Web 端在该 MOD 的本机存储中保留房间令牌。清除应用数据或切换浏览器配置可能导致 Web 席位无法恢复。
+Steam 账号和大厅编号是十进制字符串，不能转成 JavaScript number。桌面端按账号分开保存房间定位信息，恢复时重新验票。原始票据由 Rust 直接发往项目配置 `src-tauri/steam-auth-endpoints.json` 中的确切 HTTPS 地址，禁用重定向。新的兑换服务需由桌面构建方将协议范围和兑换地址一起加入受信配置并重新构建。Web 端在该 MOD 的本机存储中保留房间令牌。清除应用数据或切换浏览器配置可能导致 Web 席位无法恢复。
 
 ## 亚服与协议
 
@@ -88,6 +88,8 @@ pnpm run validate:mod builtin-mods/jianghu-auto-chess
 pnpm run test:autochess
 cargo test --manifest-path src-tauri/Cargo.toml --lib
 ```
+
+`pnpm run test:autochess:live` 启动独立的本机服务与临时账本，并行跑完双人和八人网页对局。约需三分钟，涵盖断线恢复、持续心跳的挂机、房主移交、自动开局、认输、轮空、战报逐帧核对与终局排名。单场战斗计算失败会在下一次时钟推进时整体重试，其他房间照常推进。账本写入失败后也会按房间重试。
 
 使用 `node scripts/auto-chess/live-web.mjs --kysol` 可在亚服创建两个临时网页席位，实测掉线、保持心跳的挂机和自动结算。服务端验票和 Web 自检相互独立。部署用 `node scripts/auto-chess/stage-steam.mjs` 离线提取 Linux 运行库，再将 `release/auto-chess-server/` 的内容及 `scripts/deploy-jyx3-auto-chess-server.sh` 上传到专用 staging 目录。检查当前无活跃比赛后执行部署脚本。脚本核验运行库、试算一次交锋、安装独立服务并检查 Steam 验票进程，启动失败时恢复之前的服务配置。
 

@@ -5,8 +5,9 @@ import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
 import { PROTOCOL } from './rooms.mjs';
 
-if (!process.argv.includes('--kysol')) throw Error('Pass --kysol to opt in to a live 8-seat Web match');
-const base = 'https://kysol.xiastart.com/api/jyx3-auto-chess/';
+const local = process.argv.includes('--local');
+if (local === process.argv.includes('--kysol')) throw Error('Choose --local or --kysol for an 8-seat Web match');
+const base = local ? 'http://127.0.0.1:' + Number(process.env.JYX3_TEST_PORT || 8797) + '/api/jyx3-auto-chess/' : 'https://kysol.xiastart.com/api/jyx3-auto-chess/';
 const start = Date.now();
 const log = (event, data = {}) => console.log(JSON.stringify({
   at: new Date().toISOString(), elapsedMs: Date.now() - start, source: 'web', event, ...data,
@@ -100,7 +101,7 @@ try {
     let free = 0;
     for (let i = 0; i < seats.length; i++) {
       const a = results[i].battle.result;
-      if (!a) continue;
+      if (!a || (a.replayRound && a.replayRound !== round)) continue;
       if (a.outcome === 'bye') { free++; continue; }
       const j = seats.findIndex(s => s.playerId === a.opponentId);
       assert(j >= 0 && j !== i);
