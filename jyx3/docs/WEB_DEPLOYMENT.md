@@ -6,9 +6,9 @@
 
 ## 1. Architecture Overview
 
-The default GitHub Pages and Cloudflare Pages builds ship `sample,roguelike,jyx2,autochess`. The first three packages and heavy 3D assets are extracted offline from the read-only archive. The [Jianghu Auto Chess project](../builtin-mods/jianghu-auto-chess) and its cover are checked in. Both CI builds regenerate this MOD from the selected revision, so even a previous three-package asset archive can work when it contains the shared models, portraits and residence scene.
+The default GitHub Pages and Cloudflare Pages builds ship `sample,roguelike,jyx2,autochess`. The first three packages and heavy 3D assets are extracted offline from the read-only archive. The [Jianghu Auto Chess project](../builtin-mods/jianghu-auto-chess) and its cover are checked in. Both CI builds regenerate this MOD from the selected revision, so even a previous three-package asset archive can work when it contains the shared models, portraits, residence and battle maps, and prop models.
 
-Run `pnpm run build:web -- --mods=autochess` to verify the sample alone. For the full release, `pnpm run build:all` followed by `pnpm run pack:assets -- --skip-build` builds and verifies the four-package archive locally. Web clients need access to the [Asia server](MULTIPLAYER_MOD_MODULE.md). Static uploads do not restart the server.
+Run `pnpm run build:web -- --mods=autochess` to verify Jianghu Auto Chess alone. For the full release, `pnpm run build:all` followed by `pnpm run pack:assets -- --skip-build` builds and verifies the four-package archive locally. Web clients need access to the [Asia server](MULTIPLAYER_MOD_MODULE.md). Static uploads do not restart the server. For Cloudflare Pages and custom domains, include the exact HTTPS origin in the server’s comma-separated `JYX3_AUTOCHESS_ORIGINS` setting alongside the current GitHub Pages and desktop origins. Verify `/health` and a preflight request from the new origin before announcing multiplayer access.
 
 ```
 Local Dev (when 3D/MOD assets change)

@@ -4,7 +4,9 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildModCatalog, pruneDistForSelectedMods, writeModAssetManifests } from '../../../scripts/modBundleUtils';
 import { prepareBuiltinProjects, readBuiltinProject } from '../../../scripts/builtinModProjects';
-import { assertReleaseMods, selectSteamMods } from '../../../scripts/releaseMods';
+import { writeProjectToDisk, readProjectFromDisk } from '../../../scripts/localWorkspaceServer';
+import { serializeModToProjectFiles, deserializeProjectFilesToMod } from '../mod/modProjectFormat';
+import { assertReleaseMods, selectSteamMods, steamWebFiles } from '../../../scripts/releaseMods';
 import { normalizeAndValidateMods } from '../../../scripts/deployGuard';
 import { ALL_BUILTIN_MOD_KEYS, BUILTIN_MOD_DESCRIPTORS, type BuiltinModKey } from '../store/builtinModsMeta';
 
@@ -85,6 +87,41 @@ describe('release targets', () => {
     expect(read().meta.id).toBe(id);
     fs.renameSync(path.join(root, 'builtin-mods'), path.join(root, 'local-mods'));
     expect(() => prepareBuiltinProjects(dir, ['autochess'])).toThrow();
+  });
+
+  it('keeps the five language packs and message parameters when cloning a builtin project', () => {
+    const mod = readBuiltinProject('autochess');
+    const zh = mod.locales!['zh-CN'];
+    expect(zh['联机大厅']).toBe('联机大厅');
+    expect(Object.keys(mod.locales!).sort()).toEqual(['en', 'ja', 'ko', 'zh-CN', 'zh-TW']);
+    for (const [id, table] of Object.entries(mod.locales!)) {
+      expect(Object.keys(table).sort()).toEqual(Object.keys(zh).sort());
+      if (id !== 'zh-CN') expect(table['联机大厅']).not.toBe(zh['联机大厅']);
+      for (const [label, message] of Object.entries(table)) {
+        const tokens = (text: string) => (text.match(/\{\w+\}/g) ?? []).sort();
+        expect(tokens(message), id + ' ' + label).toEqual(tokens(label));
+      }
+    }
+    const clone = path.join(temp(), 'clone');
+    writeProjectToDisk(clone, serializeModToProjectFiles(mod));
+    const result = deserializeProjectFilesToMod(readProjectFromDisk(clone).files);
+    expect(result.ok && result.mod.locales).toEqual(mod.locales);
+  });
+
+  it('checks the entire Steam file list and leaves workshop-only sources outside the depot', () => {
+    const keys = selectSteamMods();
+    const { dir, put } = createDist(keys);
+    const list = (all = false) => steamWebFiles(dir, keys, { allowPrunedSources: all, verifyHashes: true }).files;
+    const normal = list();
+    put('assets/jyx2-3d/scenes/jyx2/other.glb');
+    put('assets/jyx2/ui/jyx2-logo.png');
+    expect(() => list()).toThrow(/Unlisted/);
+    expect(list(true)).toEqual(normal);
+    put('assets/leftover.txt');
+    expect(() => list(true)).toThrow(/Unlisted/);
+    fs.unlinkSync(path.join(dir, 'assets/leftover.txt'));
+    put('assets/jyx2/head/50.png', 'y');
+    expect(() => list(true)).toThrow(/50.png/);
   });
 
   it('keeps the shared arena for a chess-only release and rejects missing portraits and stale packages', () => {

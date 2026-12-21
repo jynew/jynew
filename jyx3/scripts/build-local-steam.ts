@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { BUILTIN_MOD_DESCRIPTORS, type BuiltinModKey } from '../src/core/store/builtinModsMeta';
-import { assertReleaseMods, selectSteamMods } from './releaseMods';
+import { selectSteamMods, steamWebFiles } from './releaseMods';
 import { JYX3_STEAM_APP_ID } from '../src/core/store/steamWorkshop';
 
 function parseFlag(args: string[], prefix: string): string | undefined {
@@ -146,14 +146,14 @@ function measureDir(rootDir: string): { files: number; totalBytes: number } {
   return { files, totalBytes };
 }
 
-function distNeedsRebuildForRootBase(distDir: string, keys: readonly BuiltinModKey[]): boolean {
+function distNeedsRebuildForRootBase(distDir: string, keys: readonly BuiltinModKey[], keepAllAssets: boolean): boolean {
   const indexFile = path.join(distDir, 'index.html');
   const catalogFile = path.join(distDir, 'mods', 'catalog.json');
   if (!fs.existsSync(indexFile) || !fs.existsSync(catalogFile)) return true;
   const html = fs.readFileSync(indexFile, 'utf8');
   if (html.includes('/jynew/assets/')) return true;
   try {
-    assertReleaseMods(distDir, keys);
+    steamWebFiles(distDir, keys, { allowPrunedSources: keepAllAssets, verifyHashes: true });
     return false;
   } catch (error) {
     console.warn('[JYX3 Steam] 已有 dist 与本次所选 MOD 不符', (error as Error).message);
@@ -179,6 +179,10 @@ async function main(): Promise<void> {
 
   // The Steam package never ships the JYX2 remake: it is not part of the Steam release.
   const selectedMods = selectSteamMods(parseFlag(args, '--mods') ?? process.env.JYX3_MODS);
+  const steamLib = resolveSteamRedistributable(repoRoot);
+  if (!steamLib && selectedMods.includes('autochess')) {
+    throw new Error('江湖棋局需要 Steamworks 运行库，请检查原生依赖。');
+  }
   const appIdRaw = parseFlag(args, '--app-id') ?? String(JYX3_STEAM_APP_ID);
   const appId = Number.parseInt(appIdRaw, 10);
   if (!Number.isInteger(appId) || appId <= 0) {
@@ -200,13 +204,13 @@ async function main(): Promise<void> {
   console.log(`[JYX3 Local Steam Bundle] 内置 MOD: ${selectedMods.join(', ')}`);
   console.log(`[JYX3 Local Steam Bundle] Steam AppID: ${appId}`);
   if (keepAllAssets) {
-    console.log('[JYX3 Local Steam Bundle] 保留全量资产: 是');
+    console.log('[JYX3 Local Steam Bundle] dist 保留全量资产，Steam 包仅含所选 MOD 的资源');
   }
   console.log(`[JYX3 Local Steam Bundle] 输出目录: ${outDir}`);
   console.log('============================================================');
 
   // 1. Build completely self-contained offline frontend at root basePath `/`
-  const shouldBuildWeb = !skipWeb || distNeedsRebuildForRootBase(distDir, selectedMods);
+  const shouldBuildWeb = !skipWeb || distNeedsRebuildForRootBase(distDir, selectedMods, keepAllAssets);
   if (shouldBuildWeb) {
     const webArgs = ['run', 'build:web', '--', `--mods=${selectedMods.join(',')}`];
     if (noOptimize) {
@@ -243,7 +247,8 @@ async function main(): Promise<void> {
     console.log('\n[1/4] 复用已有根目录 dist/ 资源包 (--skip-web)...');
   }
 
-  if (distNeedsRebuildForRootBase(distDir, selectedMods)) {
+  const selection = steamWebFiles(distDir, selectedMods, { allowPrunedSources: keepAllAssets, verifyHashes: true });
+  if (!selection.files.includes('index.html') || fs.readFileSync(path.join(distDir, 'index.html'), 'utf8').includes('/jynew/assets/')) {
     throw new Error('dist/ 校验失败，请检查首页路径、内置 MOD 及资源清单');
   }
 
@@ -290,10 +295,6 @@ async function main(): Promise<void> {
   fs.copyFileSync(builtExe, path.join(outDir, finalExeName));
 
   // Copy Steamworks redistributable DLL/SO (read-only extraction from ../jyx2)
-  const steamLib = resolveSteamRedistributable(repoRoot);
-  if (!steamLib && selectedMods.includes('autochess')) {
-    throw new Error('江湖棋局需要 Steamworks 运行库，请检查原生依赖。');
-  }
   if (steamLib) {
     fs.copyFileSync(steamLib.src, path.join(outDir, steamLib.destName));
     console.log(`  ✓ 已打包 Steamworks 运行库: ${steamLib.destName}`);
@@ -325,7 +326,12 @@ async function main(): Promise<void> {
 
   // Copy complete offline frontend & all built-in MODs into www/
   const targetWwwDir = path.join(outDir, 'www');
-  fs.cpSync(distDir, targetWwwDir, { recursive: true });
+  for (const rel of selection.files) {
+    const dest = path.join(targetWwwDir, rel);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(path.join(distDir, rel), dest);
+  }
+  steamWebFiles(targetWwwDir, selectedMods, { verifyHashes: true });
   console.log(`  ✓ 已复制完整离线前端与内置 MOD 资源 -> www/`);
 
   // Write Chinese usage README right inside the local bundle
