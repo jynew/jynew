@@ -29,6 +29,7 @@ import {
   loadPersistedWorkspaceState,
   pickLocalSourceDirectory,
   readModPackageFromLocalEntry,
+  regrantStoredDirHandles,
   savePersistedWorkspaceState,
   scanLocalDirectorySource,
   unhideLocalProjectPath,
@@ -497,6 +498,38 @@ async function runWorkshopWatchTick(
   }
 }
 
+/**
+ * Browsers drop folder grants when every tab of the site closes, so after reopening the web
+ * build (typically right after an update) local-dir sources come back as needs-permission.
+ * Re-requesting needs a user gesture: use the first click / key press on the page, once per
+ * page load, so Chrome can show its restore prompt with "Allow on every visit" instead of the
+ * user having to find the 授权 button in the source manager each time.
+ */
+let localDirRegrantArmed = false;
+function armLocalDirRegrantOnGesture(get: () => ModStoreState): void {
+  if (localDirRegrantArmed || typeof window === 'undefined') return;
+  localDirRegrantArmed = true;
+  const events = ['pointerdown', 'keydown'] as const;
+  const onGesture = () => {
+    for (const ev of events) window.removeEventListener(ev, onGesture, true);
+    const pending = get().sources.filter(
+      (st) =>
+        st.config.kind === 'local-dir' &&
+        st.config.enabled &&
+        st.status === 'needs-permission' &&
+        Boolean(st.config.fsHandleKey)
+    );
+    if (pending.length === 0) return;
+    void regrantStoredDirHandles(pending.map((st) => st.config.fsHandleKey!)).then((granted) => {
+      const grantedKeys = new Set(granted);
+      for (const st of pending) {
+        if (grantedKeys.has(st.config.fsHandleKey!)) void get().refreshSource(st.config.id);
+      }
+    });
+  };
+  for (const ev of events) window.addEventListener(ev, onGesture, true);
+}
+
 export const useModStore = create<ModStoreState>((set, get) => ({
   sources: isSteamWorkshopRuntimeAvailable()
     ? [
@@ -683,6 +716,9 @@ export const useModStore = create<ModStoreState>((set, get) => ({
         }
         return { sources: next };
       });
+      if (scan.status === 'needs-permission' && !scan.handleMissing) {
+        armLocalDirRegrantOnGesture(get);
+      }
       return;
     }
 

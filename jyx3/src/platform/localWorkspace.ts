@@ -452,9 +452,42 @@ export async function ensureDirHandlePermission(
   if (typeof h.queryPermission !== 'function') return true;
   const cur = await h.queryPermission({ mode });
   if (cur === 'granted') return true;
-  if (!requestIfPrompt || typeof h.requestPermission !== 'function') return false;
+  if (cur === 'denied' || typeof h.requestPermission !== 'function') return false;
+  if (!requestIfPrompt) {
+    // Chrome keeps "Allow on every visit" grants for restored handles, but queryPermission()
+    // may still answer 'prompt' on a fresh visit (e.g. after a new web build is deployed and
+    // the tab reopened). Only requestPermission() looks the persistent grant up, and it does
+    // so before checking for a user gesture: try it silently, and treat the SecurityError a
+    // gesture-less call throws when a real prompt would be needed as "not granted yet".
+    try {
+      return (await h.requestPermission({ mode })) === 'granted';
+    } catch {
+      return false;
+    }
+  }
   const req = await h.requestPermission({ mode });
   return req === 'granted';
+}
+
+/**
+ * Re-requests permission for stored directory handles from inside a user gesture, without
+ * falling back to the folder picker. Chrome shows its restore prompt here, which offers
+ * "Allow on every visit": once chosen, later visits (and later web updates) need no re-auth.
+ */
+export async function regrantStoredDirHandles(
+  handleKeys: string[],
+  mode: 'read' | 'readwrite' = 'readwrite'
+): Promise<string[]> {
+  const granted: string[] = [];
+  for (const key of handleKeys) {
+    try {
+      const handle = await getDirectoryHandle(key);
+      if (handle && (await ensureDirHandlePermission(handle, mode, true))) granted.push(key);
+    } catch {
+      // prompt dismissed / no activation left: leave the source in needs-permission
+    }
+  }
+  return granted;
 }
 
 async function getSubDirHandle(
