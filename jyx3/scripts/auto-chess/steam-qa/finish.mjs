@@ -13,8 +13,11 @@ assert(host && guest && output && consent === '--kysol' && !rest.length,
 assert(!fs.existsSync(output), 'Use a new output directory');
 
 const ffmpeg = process.env.JYX3_QA_FFMPEG || 'ffmpeg';
-const sibling = path.join(path.dirname(ffmpeg), process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe');
-const ffprobe = process.env.JYX3_QA_FFPROBE || (path.isAbsolute(sibling) && fs.existsSync(sibling) ? sibling : 'ffprobe');
+// Explicit relative paths may point at a portable toolchain. A bare command
+// should only use PATH, never infer a companion binary in the working directory.
+const sibling = /[\\/]/.test(ffmpeg) && path.resolve(path.dirname(ffmpeg),
+  process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe');
+const ffprobe = process.env.JYX3_QA_FFPROBE || (sibling && fs.existsSync(sibling) ? sibling : 'ffprobe');
 function run(cmd, args, options = {}) {
   const proc = spawnSync(cmd, args, { encoding: 'utf8', windowsHide: true, ...options });
   if (proc.status !== 0) throw proc.error ?? Error(cmd + ' failed: ' + proc.stderr?.slice(-480));
