@@ -18,6 +18,11 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '2.0.5',
+    date: '2026-12-21',
+    items: ['修复剧情一次修改大量场景事件时报错中断并反复触发的问题，并大幅缩短此类剧情的黑屏等待'],
+  },
+  {
     version: '2.0.4',
     date: '2026-12-20',
     items: [
