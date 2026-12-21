@@ -2,6 +2,9 @@ import type { TranslationCatalog } from '../../types';
 
 /** Store home footer release notes (`src/core/meta/changelog.ts`). */
 const messages: TranslationCatalog = {
+  "桌面版新增显示模式设置，可选全屏、无边框或窗口，并可调整窗口大小": "The desktop version has a new display mode setting: fullscreen, borderless or windowed, with adjustable window size",
+  "修复剧情脚本中途出错后，同一段剧情会反复触发的问题": "Fixed a story script that failed midway triggering the same scene again and again",
+  "捐赠致谢改为按美元档位展示": "Donor credits are now grouped by USD tier",
   "游戏内控制台新增常用调试指令（加物品、银两、属性、升级、学武功、回满、直接胜利、无敌），输入 help 查看全部，战斗中也能打开": "The in-game console has new debug commands (items, silver, attributes, level-ups, skills, full heal, instant victory, invincibility). Type help to list them. It also opens in battle",
   "场景中的 NPC 有了身体碰撞，主角不会再穿过人物": "NPCs in scenes now have body collision, so the hero no longer walks through them",
   "战斗中选择武功、医疗、用毒或物品目标时，鼠标指到目标附近会自动选中该角色": "When choosing a target for a skill, healing, poison or item in battle, pointing near a character now selects it",

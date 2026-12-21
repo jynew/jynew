@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '2.0.13',
+    date: '2026-12-22',
+    items: [
+      '桌面版新增显示模式设置，可选全屏、无边框或窗口，并可调整窗口大小',
+      '修复剧情脚本中途出错后，同一段剧情会反复触发的问题',
+      '捐赠致谢改为按美元档位展示',
+    ],
+  },
+  {
     version: '2.0.12',
     date: '2026-12-22',
     items: [
