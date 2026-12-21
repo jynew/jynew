@@ -97,6 +97,18 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
     ui.connectionError = false;
     nextSync = elapsedClock() + 1050;
   }
+  function resetRoomView() {
+    loadingSaved = false;
+    ui.confirm = false;
+    ui.targetOffer = undefined;
+    ui.notice = '';
+    if (ui.retryReplay) lastPlayed = '';
+    ui.retryReplay = false;
+    ui.failures = 0;
+    nextSync = 0;
+    lockAttempt = 0;
+    lastPhase = '';
+  }
   function failure(e: unknown, polling = false) {
     const key = code(e);
     if (key === 'stale-request' || !current()) return;
@@ -107,9 +119,7 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
     keepErrorUntil = ui.connectionError ? 0 : elapsedClock() + 6500;
     if (terminal(key)) {
       lastList = elapsedClock();
-      loadingSaved = false;
-      ui.confirm = false;
-      ui.failures = 0;
+      resetRoomView();
       if (mp.source === 'steam') {
         if (key === 'room-not-found' || key === 'seat-not-found') void mp.discard();
         else mp.detach();
@@ -302,10 +312,8 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
   }
   async function leave(forfeit = false) {
     await mp.leaveRoom(forfeit);
-    ui.confirm = false;
+    resetRoomView();
     lastPlayed = '';
-    ui.targetOffer = undefined;
-    lockAttempt = 0;
     return lobby();
   }
   function start(resuming: boolean) {
@@ -349,9 +357,11 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
   local('Pause', () => {
     // End this seat's polling, but leave the saved seat available to resume.
     ++operation;
-    loadingSaved = false;
+    resetRoomView();
     mp.detach();
-    ui.confirm = false;
+    ui.error = '';
+    ui.connectionError = false;
+    keepErrorUntil = 0;
     ui.rooms = [];
     lastList = -Infinity;
   });

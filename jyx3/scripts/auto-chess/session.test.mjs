@@ -342,6 +342,42 @@ test('busy room entry cannot be closed and a successful heartbeat keeps action r
   assert(h.panel().widgets.some(w => w.action?.actionApi === 'JhResume'));
 });
 
+test('pausing clears seat-only messages and leaves the disconnected lobby free to refresh', async t => {
+  const h = uiHarness(t);
+  await h.run('Create');
+  const request = h.sdk.net.request;
+  h.sdk.net.request = async () => ({ ok: false, status: 409, text: '{"error":"players-not-ready"}' });
+  await h.run('Ready', false);
+  assert.match(JSON.stringify(h.panel()), /等待至少两人/);
+  await h.run('Pause');
+  assert.doesNotMatch(JSON.stringify(h.panel()), /等待至少两人/);
+  h.sdk.net.request = request;
+  await h.run('Resume');
+  h.sdk.net.request = async () => ({ ok: false, status: 0, text: '', error: 'network' });
+  await h.advance(1200);
+  await h.advance(1500);
+  const room = h.panel();
+  assert(room.footerActions.find(a => a.actionApi === 'JhLeave').disabled);
+  assert(!room.footerActions.find(a => a.actionApi === 'JhPause').disabled);
+  const count = () => h.calls.filter(c => c.path === 'rooms' && c.method === 'GET').length;
+  const before = count();
+  await h.run('Pause');
+  assert.doesNotMatch(JSON.stringify(h.panel()), /检查连接|JhRetry/);
+  await h.advance(500);
+  assert.equal(count(), before + 1);
+});
+
+test('offline spectators can pause but only finished matches may be discarded offline', () => {
+  const { snapshot, view, b } = shoppingFixture(harness());
+  b.players[0].alive = false;
+  const offline = view({ failures: 2 });
+  assert(offline.footerActions.find(a => a.actionApi === 'JhLeave').disabled);
+  assert(!offline.footerActions.find(a => a.actionApi === 'JhPause').disabled);
+  assert(view({ busy: true }).footerActions.find(a => a.actionApi === 'JhLeave').disabled);
+  snapshot.phase = 'finished';
+  assert(!view({ failures: 2 }).footerActions.find(a => a.actionApi === 'JhLeave').disabled);
+});
+
 test('offline resume backs off across retries and a user can close the disconnected lobby', async t => {
   const h = uiHarness(t);
   await h.run('Create');
@@ -490,6 +526,60 @@ test('an old proof cannot evict a new admission after an intervening create atte
   proofs[1]();
   await latest;
   assert.equal((await invoke('identity')).lobbyId, 'lobby');
+});
+
+test('a failed native admission cannot inherit cleanup from an older join after entering catch', async () => {
+  const h = harness(), mp = h.session();
+  const invoke = h.sdk.net.steam.request;
+  // Deliver both SDK callbacks in the same batch, newest failure first.
+  let releaseOlder, rejectNewer;
+  h.sdk.net.steam.request = (path, method, body) => {
+    if (!path.endsWith('/join')) return invoke(path, method, body);
+    if (!releaseOlder) return new Promise(resolve => {
+      releaseOlder = () => { h.moveTo('lobby'); resolve(h.make()); };
+    });
+    return new Promise((_, reject) => { rejectNewer = reject; });
+  };
+  const first = mp.joinRoom('lobby');
+  await new Promise(resolve => setImmediate(resolve));
+  mp.detach();
+  const second = mp.joinRoom('lobby');
+  await new Promise(resolve => setImmediate(resolve));
+  rejectNewer(Error('join-failed'));
+  releaseOlder();
+  await Promise.all([assert.rejects(second, /join-failed/), assert.rejects(first, /stale-request/)]);
+  assert.equal((await invoke('identity')).lobbyId, undefined);
+  assert.equal(h.calls.filter(c => c.path.endsWith('/leave')).length, 1);
+});
+
+test('another join of the same lobby while leaving needs a fresh Steam identity check', async () => {
+  const h = harness(), mp = h.session();
+  await mp.createRoom('test');
+  h.loseLobby();
+  const invoke = h.sdk.net.steam.request;
+  let deliverJoin, deliverIdentity, delayOnce = false;
+  h.sdk.net.steam.request = async (...args) => {
+    if (args[0].endsWith('/join')) await new Promise(resolve => { deliverJoin = resolve; });
+    const result = await invoke(...args);
+    if (args[0] === 'identity' && delayOnce) {
+      delayOnce = false;
+      await new Promise(resolve => { deliverIdentity = resolve; });
+    }
+    return result;
+  };
+  const recovering = mp.sync();
+  await new Promise(resolve => setImmediate(resolve));
+  delayOnce = true;
+  const leaving = mp.leaveRoom();
+  await new Promise(resolve => setImmediate(resolve));
+  deliverJoin();
+  await new Promise(resolve => setImmediate(resolve));
+  deliverIdentity();
+  await Promise.all([leaving, assert.rejects(recovering, /stale-request/)]);
+  assert.equal((await invoke('identity')).lobbyId, undefined);
+  assert.deepEqual(h.calls.filter(c => c.path.endsWith('/leave')).map(c => c.path),
+    ['https://fixture.invalid/rooms/lobby/leave', 'rooms/lobby/leave']);
+  assert.equal(h.store.size, 0);
 });
 
 test('a real abandoned native lobby supersedes a stale pending leave marker', async () => {

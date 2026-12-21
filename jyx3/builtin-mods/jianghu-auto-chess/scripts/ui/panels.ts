@@ -26,7 +26,6 @@ const reason: Record<string, string> = {
 };
 const exitName = (p: Standing) => p.exit === 'idle' ? '缺席' : p.exit === 'forfeit' ? '认输' :
   p.exit === 'defeat' ? '淘汰' : '在局';
-const leave = () => action('返回大厅', 'Leave');
 
 // Scene loading is also triggered when a tactical battle hands control back. Keep
 // players in the same match visually, without disclosing a pending replay's result.
@@ -130,7 +129,7 @@ export function panel(sdk: Jyx3Sdk, mp: Session, ui: PanelState, waitingForBattl
           : '至少 2 人准备后开局。离线房主将自动交接。'] },
       ],
       footerHint: '仅已准备的在线玩家入局',
-      footerActions: [action('离开房间', 'Leave'), back(), action(seat.ready ? '取消准备' : '准备', 'Ready',
+      footerActions: [action('离开房间', 'Leave', 'secondary', [], lock), back(), action(seat.ready ? '取消准备' : '准备', 'Ready',
         seat.ready ? 'secondary' : 'primary', [!seat.ready], lock),
         ...(seat.host ? [action('开始对局', 'Start', 'primary', [], lock || !s.canStart)] : [])],
     };
@@ -162,7 +161,7 @@ export function panel(sdk: Jyx3Sdk, mp: Session, ui: PanelState, waitingForBattl
   if (!self.alive) return {
     ...base, title: t('本局止步 · {round}', { round }), subtitle: info, seal: '观战',
     widgets: [...banner, ranks(s, t)], footerHint: '比赛继续，留在此处可查看最终名次。',
-    footerActions: [...retry, back(), leave()],
+    footerActions: [...retry, back(), action('返回大厅', 'Leave', 'secondary', [], lock)],
   };
   if (s.phase === 'prep') return marketPanel(sdk, s, base, banner, count, missing, lock, ranks(s, t), ui.targetOffer);
   const result = b.result!;
