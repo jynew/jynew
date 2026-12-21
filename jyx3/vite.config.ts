@@ -178,6 +178,14 @@ function jyx3ModCatalogPlugin(appBasePath: string): Plugin {
   };
 }
 
+// Git Bash (MSYS) rewrites env values that look like POSIX paths: `JYX3_BASE_PATH=/jynew/` reaches Node as
+// `C:/Program Files/Git/jynew/`, and every asset URL 404s (black screen). A URL base never has a drive or `\`.
+if (/^[A-Za-z]:|\\/.test(process.env.JYX3_BASE_PATH ?? '')) {
+  throw new Error(
+    `JYX3_BASE_PATH looks like a Windows path (${process.env.JYX3_BASE_PATH}). ` +
+      'Git Bash converted it; set MSYS_NO_PATHCONV=1 or build from PowerShell / pnpm scripts.'
+  );
+}
 const appBasePath = normalizeBasePath(process.env.JYX3_BASE_PATH);
 
 export default defineConfig({
