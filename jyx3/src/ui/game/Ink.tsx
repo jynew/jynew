@@ -10,7 +10,7 @@ import {
   getItemIconUrl,
   getFallbackItemIconUrl,
 } from '../../assets/jyx2Assets';
-import { useResolvedAssetUrl } from '../../assets/assetResolver';
+import { useResolvedAsset, useResolvedAssetUrl } from '../../assets/assetResolver';
 import { useGameStore } from '../../store/gameStore';
 import { Back } from './controls/Controls';
 import { t } from '../../core/i18n';
@@ -109,7 +109,7 @@ export function Portrait({
 }) {
   useLocale();
   const prefix = useGameStore((s) => s.activeMod.jyx2Meta?.assetHeadPrefix ?? 'head');
-  const resolved = useResolvedAssetUrl(typeof id === 'string' && id.includes('/') ? id : undefined);
+  const { url: resolved, pending } = useResolvedAsset(typeof id === 'string' && id.includes('/') ? id : undefined);
   return (
     <img
       className={large ? 'ink-figure' : 'ink-avatar'}
@@ -117,6 +117,8 @@ export function Portrait({
       alt={name}
       draggable={false}
       onError={(e) => {
+        // A MOD portrait whose URL is still resolving fails on its raw path; it re-renders once resolved.
+        if (pending) return;
         if (onMissing) {
           onMissing();
           return;
@@ -294,6 +296,10 @@ export function SkillArt({ name, category }: { name: string; category?: string }
     />
   );
 }
+/** Meter class for an inner-force bar, tinted by 内力性质: 阴 purple, 阳 gold, 调和 white. */
+export function mpMeterKind(mpType?: string): string {
+  return mpType === 'yin' || mpType === 'yang' || mpType === 'harmony' ? 'mp ' + mpType : 'mp';
+}
 export function Meter({
   value,
   total,
@@ -320,7 +326,7 @@ export function Meter({
 export function Vitals({
   role,
 }: {
-  role: { hp: number; maxHp: number; mp: number; maxMp: number; tili: number };
+  role: { hp: number; maxHp: number; mp: number; maxMp: number; tili: number; mpType?: string };
 }) {
   useLocale();
   const hooks = useGameStore((s) => s.modExtensionRuntime);
@@ -330,7 +336,7 @@ export function Vitals({
       {(
         [
           [t('生命'), role.hp, role.maxHp, 'hp'],
-          [t('内力'), role.mp, role.maxMp, 'mp'],
+          [t('内力'), role.mp, role.maxMp, mpMeterKind(role.mpType)],
           [t('体力'), role.tili, maxTili, 'tl'],
         ] as const
       ).map(([name, value, total, kind]) => (

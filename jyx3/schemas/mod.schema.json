@@ -191,12 +191,8 @@
             "type": "string"
           },
           "sex": {
-            "type": "string",
-            "enum": [
-              "male",
-              "female"
-            ],
-            "default": "male"
+            "type": "integer",
+            "default": 0
           },
           "level": {
             "type": "integer",
@@ -832,6 +828,19 @@
           "needCastration": {
             "type": "boolean"
           },
+          "needSexual": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              }
+            ]
+          },
           "needMpType": {
             "type": "string",
             "enum": [
@@ -1331,6 +1340,9 @@
                   "type": "number",
                   "default": 2.8
                 },
+                "collidable": {
+                  "type": "boolean"
+                },
                 "hiddenByDefault": {
                   "type": "boolean",
                   "default": false
@@ -1732,6 +1744,12 @@
                   ]
                 },
                 "visible": {
+                  "type": "boolean"
+                },
+                "animate": {
+                  "type": "boolean"
+                },
+                "collidable": {
                   "type": "boolean"
                 }
               }
@@ -2463,6 +2481,33 @@
             "default",
             "jyx2"
           ]
+        },
+        "sexes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "male",
+                  "female",
+                  "eunuch",
+                  "other"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ]
+          }
         }
       }
     },

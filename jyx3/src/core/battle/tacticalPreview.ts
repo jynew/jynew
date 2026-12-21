@@ -109,6 +109,44 @@ export function targetOptions(
   };
 }
 
+/**
+ * Snap a pointed cell onto the action's natural target so the cursor "sticks" to units: an enemy
+ * for attacks and poison, an ally for heal / depoison / support skills, any unit for items. A
+ * castable cell already holding such a unit is kept; otherwise the closest castable cell with one
+ * within one tile wins (pointing at a model's head usually lands on the tile behind it). Falls back
+ * to the cell itself when castable, else `null`. Movement is never snapped.
+ */
+export function snapTargetCell(
+  state: BattleState,
+  unit: BattleUnit,
+  mode: Selection['mode'],
+  options: { centers: GridCoord[]; keys: Set<string>; support: boolean },
+  coord: GridCoord | null
+): GridCoord | null {
+  if (!coord) return null;
+  const castable = options.keys.has(cellKey(coord));
+  if (mode === 'move' || mode === 'menu' || mode === 'animating') return castable ? coord : null;
+  const wantAlly = mode === 'heal' || mode === 'depoison' ? true : mode === 'use_poison' ? false : mode === 'item' ? null : options.support;
+  const fits = (c: GridCoord) => {
+    const target = state.units.find((u) => u.alive && u.col === c.col && u.row === c.row);
+    return !!target && (wantAlly === null || (target.team === unit.team) === wantAlly);
+  };
+  if (castable && fits(coord)) return coord;
+  let best: GridCoord | null = null;
+  let bestDist = Infinity;
+  for (const c of options.centers) {
+    const dc = c.col - coord.col;
+    const dr = c.row - coord.row;
+    if (Math.max(Math.abs(dc), Math.abs(dr)) > 1 || !fits(c)) continue;
+    const dist = dc * dc + dr * dr;
+    if (dist < bestDist) {
+      best = c;
+      bestDist = dist;
+    }
+  }
+  return best ?? (castable ? coord : null);
+}
+
 export interface Forecast {
   unit: BattleUnit;
   hpLoss?: number;

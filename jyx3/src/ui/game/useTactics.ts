@@ -5,6 +5,7 @@ import {
   enemyReach,
   previewAt,
   sameCell,
+  snapTargetCell,
   stepCursor,
   targetOptions,
 } from '../../core/battle/tacticalPreview';
@@ -17,7 +18,7 @@ import { useControls } from './controls/controlStore';
 
 export type Tactics = ReturnType<typeof useTactics>;
 
-export function useTactics(renderer: RefObject<SceneRenderer | null>) {
+export function useTactics(renderer: RefObject<SceneRenderer | null>, onConsoleKey?: () => void) {
   const reduced = useControls((s) => s.prefs.reducedMotion);
   const [systemReduced, setSystemReduced] = useState(false);
   useEffect(() => {
@@ -170,9 +171,11 @@ export function useTactics(renderer: RefObject<SceneRenderer | null>) {
         break;
     }
   };
+  const snapTarget = (coord: GridCoord | null) =>
+    battle && unit && options ? snapTargetCell(battle, unit, battleUi.mode, options, coord) : null;
   const hover = (coord: GridCoord | null) => {
     if (!options || locked) return;
-    setAim(coord && options.keys.has(cellKey(coord)) ? coord : null, false);
+    setAim(snapTarget(coord), false);
   };
   const click = (coord: GridCoord, pointerType: string) => {
     if (!battle) return;
@@ -182,13 +185,14 @@ export function useTactics(renderer: RefObject<SceneRenderer | null>) {
       else setInspect(null);
       return;
     }
-    if (!options?.keys.has(cellKey(coord))) {
+    const target = snapTarget(coord);
+    if (!target) {
       setAim(null, false);
       return;
     }
     const touch = pointerType === 'touch' || pointerType === 'pen';
-    if (!touch && (battleUi.mode === 'move' || (locked && sameCell(aim, coord)))) confirm(coord);
-    else setAim(coord, true, touch);
+    if (!touch && (battleUi.mode === 'move' || (locked && sameCell(aim, target)))) confirm(target);
+    else setAim(target, true, touch);
   };
   const center = () => renderer.current?.recenterBattleCamera();
   const step = (dir: Direction) => {
@@ -226,7 +230,11 @@ export function useTactics(renderer: RefObject<SceneRenderer | null>) {
         focus(ids[(ids.indexOf(inspect || unit?.unitId || '') + ids.length + sign) % ids.length]);
     }
   };
-  useCommands('tactical', (cmd) => {
+  useCommands('tactical', (cmd, _source, key) => {
+    if (key === '`' && onConsoleKey) {
+      onConsoleKey();
+      return true;
+    }
     if (!battle) return false;
     if (cmd === 'back') {
       cancel();

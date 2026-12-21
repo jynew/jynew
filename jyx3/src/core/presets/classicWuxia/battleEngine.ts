@@ -4175,6 +4175,30 @@ function computeBestAIActionImpl(
 
     let bestScore = -Infinity;
     let bestDecision: AIDecision = { rest: true, actionKind: 'rest' };
+    const decide = (movePos: GridCoord, skillId: string, targetPos: GridCoord): AIDecision => ({
+      moveTo: movePos.col === unit.col && movePos.row === unit.row ? undefined : movePos,
+      skillId,
+      targetPos,
+      actionKind: 'skill',
+      rest: false,
+    });
+    const at = (c: GridCoord) => c.col * 4096 + c.row;
+    const allyAt = new Map(allies.map((a) => [at(a), a] as const));
+    const foeAt = new Map(foes.map((f) => [at(f), f] as const));
+    // A MOD damage hook (e.g. a ported Lua formula) is costly and ran for every move × skill × aim ×
+    // foe hit, freezing auto-battle turns for units with many skills. Score every candidate with the
+    // built-in estimate first and only re-score the best few with the hook.
+    const hookedDamage = Boolean(hooks?.hasHook('battle.calcSkillDamage'));
+    const HOOK_SHORTLIST = 12;
+    const attacks: Array<{
+      movePos: GridCoord;
+      caster: BattleUnit;
+      skill: SkillDef;
+      level: number;
+      targetPos: GridCoord;
+      hit: BattleUnit[];
+      cheap: number;
+    }> = [];
 
     for (const movePos of candidateMoves) {
       const virtualCaster: BattleUnit = {
@@ -4196,48 +4220,59 @@ function computeBestAIActionImpl(
             learned.level,
             hooks
           );
-          let score = 0;
 
           if (isHeal) {
+            let score = 0;
             for (const c of affected) {
-              const ally = allies.find((a) => a.col === c.col && a.row === c.row);
+              const ally = allyAt.get(at(c));
               if (ally && ally.role.hp < ally.role.maxHp * 0.65) {
                 score += (ally.role.maxHp - ally.role.hp) * 1.4;
               }
             }
-          } else {
-            for (const c of affected) {
-              const foe = foes.find((f) => f.col === c.col && f.row === c.row);
-              if (foe) {
-                const est = estimateSkillDamage(
-                  virtualCaster,
-                  foe,
-                  skill,
-                  learned.level,
-                  mod,
-                  { units: state.units, targetCenterPos: targetPos },
-                  hooks
-                );
-                score += est * (unit.role.zuoyouhubo ? 2 : 1);
-                if (foe.role.hp <= est) score += 180;
-              }
+            if (score > 0 && score > bestScore) {
+              bestScore = score;
+              bestDecision = decide(movePos, skill.id, targetPos);
             }
+            continue;
           }
-
-          if (score > 0 && score > bestScore) {
-            bestScore = score;
-            bestDecision = {
-              moveTo:
-                movePos.col === unit.col && movePos.row === unit.row
-                  ? undefined
-                  : movePos,
-              skillId: skill.id,
-              targetPos,
-              actionKind: 'skill',
-              rest: false,
-            };
+          const hit: BattleUnit[] = [];
+          for (const c of affected) {
+            const foe = foeAt.get(at(c));
+            if (foe) hit.push(foe);
           }
+          if (!hit.length) continue;
+          attacks.push({ movePos, caster: virtualCaster, skill, level: learned.level, targetPos, hit, cheap: 0 });
         }
+      }
+    }
+
+    const scoreAttack = (a: (typeof attacks)[number], withHooks: boolean): number => {
+      let score = 0;
+      for (const foe of a.hit) {
+        const est = estimateSkillDamage(
+          a.caster,
+          foe,
+          a.skill,
+          a.level,
+          mod,
+          { units: state.units, targetCenterPos: a.targetPos },
+          withHooks ? hooks : null
+        );
+        score += est * (unit.role.zuoyouhubo ? 2 : 1);
+        if (foe.role.hp <= est) score += 180;
+      }
+      return score;
+    };
+    let shortlist = attacks;
+    if (hookedDamage && attacks.length > HOOK_SHORTLIST) {
+      for (const a of attacks) a.cheap = scoreAttack(a, false);
+      shortlist = [...attacks].sort((x, y) => y.cheap - x.cheap).slice(0, HOOK_SHORTLIST);
+    }
+    for (const a of shortlist) {
+      const score = scoreAttack(a, true);
+      if (score > 0 && score > bestScore) {
+        bestScore = score;
+        bestDecision = decide(a.movePos, a.skill.id, a.targetPos);
       }
     }
 

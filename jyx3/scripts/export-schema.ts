@@ -18,6 +18,8 @@ function zodToJsonSchema(schema: z.core.$ZodType): JsonSchema {
   if (schema instanceof z.ZodDefault) {
     return { ...zodToJsonSchema(schema.def.innerType), default: schema.def.defaultValue };
   }
+  // `z.preprocess(fn, inner)`: document what the field holds after preprocessing.
+  if (schema instanceof z.ZodPipe) return zodToJsonSchema(schema.def.out);
   if (schema instanceof z.ZodArray) {
     return { type: 'array', items: zodToJsonSchema(schema.def.element) };
   }
@@ -36,7 +38,8 @@ function zodToJsonSchema(schema: z.core.$ZodType): JsonSchema {
     const required: string[] = [];
     for (const [key, field] of Object.entries(schema.def.shape)) {
       properties[key] = zodToJsonSchema(field);
-      if (!(field instanceof z.ZodOptional) && !(field instanceof z.ZodDefault)) required.push(key);
+      const inner = field instanceof z.ZodPipe ? field.def.out : field;
+      if (!(inner instanceof z.ZodOptional) && !(inner instanceof z.ZodDefault)) required.push(key);
     }
     return { type: 'object', properties, ...(required.length > 0 ? { required } : {}) };
   }

@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { hasIllustratedDialoguePortrait } from '../../assets/jyx2Assets';
 import { paginateDialogueText, type DialoguePaginationOptions } from '../../core/ui/dialoguePagination';
-import { useGameStore } from '../../store/gameStore';
+import { debugConsoleHelp, useGameStore } from '../../store/gameStore';
 import { getPartyLeader } from '../../core/rpg/partyOrder';
 import { toLuaArray, type ModExtensionLogEntry } from '../../core/extensions/coreHookTypes';
 import { renderRichWuxiaText, Confirm, Portrait, Vitals } from './Ink';
@@ -190,7 +190,8 @@ export const SystemModal: React.FC<{
   initialView?: 'menu' | 'console';
 }> = ({ onClose, initialView = 'menu' }) => {
   useLocale();
-  const { exitToTitle, runDebugCommand, modExtensionRuntime } = useGameStore();
+  const { exitToTitle, runDebugCommand, modExtensionRuntime, checkCanOpenConsole } = useGameStore();
+  const consoleGate = checkCanOpenConsole('menu');
   const [view, setView] = useState<'menu' | 'save' | 'load' | 'settings' | 'console'>(initialView);
   const [confirmExit, setConfirmExit] = useState(false);
   const [cmdInput, setCmdInput] = useState('');
@@ -224,11 +225,20 @@ export const SystemModal: React.FC<{
       ...current,
       { level: 'info' as const, message: `> ${raw}`, timestamp },
     ].slice(-200));
+    const toastsBefore = new Set(useGameStore.getState().toasts.map((toast) => toast.id));
     const closeConsole = await runDebugCommand(raw);
     mergeConsoleEntries(modExtensionRuntime?.getLogs() ?? []);
+    // Echo the command's own toasts into the log so the result stays readable.
+    const replies = useGameStore.getState().toasts.filter((toast) => !toastsBefore.has(toast.id));
     setConsoleEntries((current) => [
       ...current,
-      { level: 'info' as const, message: t('命令已提交'), timestamp: Date.now() },
+      ...(replies.length
+        ? replies.map((toast) => ({
+            level: toast.tone === 'warn' ? ('warn' as const) : ('info' as const),
+            message: toast.text,
+            timestamp: Date.now(),
+          }))
+        : [{ level: 'info' as const, message: t('命令已提交'), timestamp: Date.now() }]),
     ].slice(-200));
     setCmdInput('');
     if (closeConsole) onClose();
@@ -249,7 +259,7 @@ export const SystemModal: React.FC<{
           </div>
           <input
             value={cmdInput}
-            placeholder={t('tp 28 或 event lua:91')}
+            placeholder={t('输入 help 查看全部指令')}
             data-default
             aria-label={t('控制台命令')}
             onKeyDown={(e) => {
@@ -296,7 +306,7 @@ export const SystemModal: React.FC<{
               </div>
             )}
           </div>
-          <p className="config-help">{t('支持指令：tp 28 | event lua:1 | battle 0 | openall')}</p>
+          <p className="config-help">{t('支持指令：{list}', { list: debugConsoleHelp() })}</p>
         </div>
       </div>
     );
@@ -324,7 +334,13 @@ export const SystemModal: React.FC<{
           <ChevronLeft />
           {t('返回游戏')}
         </button>
-        <button className="system-console" data-key="`" onClick={() => setView('console')}>
+        <button
+          className="system-console"
+          data-key="`"
+          disabled={!consoleGate.allow}
+          title={consoleGate.reason}
+          onClick={() => setView('console')}
+        >
           {t('控制台')}
           <KeyHint keyName="`" />
         </button>
@@ -443,6 +459,7 @@ export const GameOverModal: React.FC = () => {
 export const BattleSelectRoleModal: React.FC = () => {
   useLocale();
   const { pendingBattleSelect, runtime, resolveBattlePartySelect, invokeCustomLuaApi } = useGameStore();
+  const protagonistId = useGameStore((s) => s.activeMod.protagonistId);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const config = pendingBattleSelect?.config;
   const lockedReasons = useMemo(() => {
@@ -496,6 +513,21 @@ export const BattleSelectRoleModal: React.FC = () => {
   const handleSelectAll = () => {
     setSelectedIds(buildSelection(null));
   };
+  const handleSelectNone = () => {
+    setSelectedIds(buildSelection([]));
+  };
+  // `config.preselect` is the MOD's remembered lineup (e.g. the last fight's); offer it back.
+  const lastLineup = config?.preselect !== undefined ? toLuaArray<string>(config.preselect).map(String) : null;
+  const handleSelectLast = () => {
+    if (lastLineup) setSelectedIds(buildSelection(lastLineup));
+  };
+  // Cards: protagonist first, then the remembered lineup, then everyone else in party order.
+  const rank = (cid: string) =>
+    cid === protagonistId ? -1 : lastLineup && lastLineup.includes(cid) ? lastLineup.indexOf(cid) : 1e6;
+  const cards = runtime.party
+    .map((member, i) => ({ member, i }))
+    .sort((a, b) => rank(a.member.characterId) - rank(b.member.characterId) || a.i - b.i)
+    .map(({ member }) => member);
 
   const handleCancel = async () => {
     if (!cancelApi) {
@@ -517,7 +549,7 @@ export const BattleSelectRoleModal: React.FC = () => {
       </header>
       <h3>{tMod(pendingBattleSelect.battleDef.name)}</h3>
       <div className="deploy-cards ink-scroll" data-scroll="">
-        {runtime.party.map((member) => {
+        {cards.map((member) => {
           const req = reqSet.has(member.characterId);
           const locked = !req && lockedReasons.has(member.characterId);
           const reason = lockedReasons.get(member.characterId);
@@ -559,6 +591,16 @@ export const BattleSelectRoleModal: React.FC = () => {
           <button className="ink-btn" data-command="alt" onClick={handleSelectAll}>
             {t('全选')}
             <KeyHint keyName="" action="alt" />
+          </button>
+        )}
+        {canSelectAll && (
+          <button className="ink-btn" onClick={handleSelectNone}>
+            {t('全部取消')}
+          </button>
+        )}
+        {lastLineup && lastLineup.length > 0 && (
+          <button className="ink-btn" onClick={handleSelectLast}>
+            {t('上次选择')}
           </button>
         )}
         {canCancel && (

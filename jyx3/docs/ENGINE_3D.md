@@ -27,6 +27,7 @@
 - **Baked Scene Node Overrides (`sceneNodeOverrides`)**:
   - Real GLB scenes support moving, rotating, scaling, or hiding baked meshes by Unity hierarchy path without altering `.glb` binaries.
   - Moving or hiding an obstacle automatically vacates its old NavMesh footprint and injects a dynamic obstacle at the new transform when `walkableArea.autoUpdateFromObstacles` is enabled.
+  - Character body colliders: every 0.2 s while exploring, `WuxiaEngine.refreshCharacterColliders` gives each visible character (parent of a skinned mesh in the scene GLB, or a scene NPC with its own model) a 0.25 m capsule via `NavMeshPathfinder.setCharacterObstacles` (JYX2 NPC NavMeshObstacles are not exported). Off during story input blocks, on the world map, for `collidable: false` (scene NPC or `sceneNodeOverrides`), and for a character standing on the player.
 - **Sub-Node Prefabs**:
   - Any node inside a scene `.glb` can be instantiated as a standalone prop via `<sceneGltfUrl>#node=<URL-encoded nodePath>`, resolved through `glbNodeIndex.ts` and `AssetCache.ts`.
 

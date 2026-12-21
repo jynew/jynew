@@ -1356,7 +1356,7 @@ export const DataConfigHubPanel: React.FC = () => {
           title: tr('江湖新人'),
           portraitId: 'hero_azure',
           modelStyle: 'hero',
-          sex: 'male',
+          sex: 0,
           level: 1,
           exp: 0,
           maxHp: 120,

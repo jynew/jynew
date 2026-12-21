@@ -29,7 +29,7 @@ function makeSave(overrides: Partial<GameSaveData> & { modId: string; slotId: st
         title: '',
         portraitId: '0',
         modelStyle: 'hero',
-        sex: 'male',
+        sex: 0,
         level: 1,
         exp: 0,
         hp: 50,

@@ -818,3 +818,20 @@ html[data-motion='reduced'] .game-stage .unit-flag * {
   font-weight: inherit;
   letter-spacing: 0.05em;
 }
+
+/* Bottom-corner MOD name + version (for bug-report screenshots). */
+.world-mod-badge {
+  position: absolute;
+  right: max(8px, var(--safe-r));
+  bottom: max(3px, var(--safe-b));
+  font-size: 0.62em;
+  letter-spacing: 0.04em;
+  opacity: 0.55;
+  pointer-events: none;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px #000a;
+}
+.world-hud.mirror .world-mod-badge {
+  right: auto;
+  left: max(8px, var(--safe-l));
+}

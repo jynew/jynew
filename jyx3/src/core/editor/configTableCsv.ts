@@ -94,10 +94,6 @@ const MODEL_STYLE_CHOICES = [
   { value: 'merchant', label: '商贾 (merchant)' },
 ];
 
-const SEX_CHOICES = [
-  { value: 'male', label: '男' },
-  { value: 'female', label: '女' },
-];
 
 const MP_TYPE_CHOICES = [
   { value: 'yin', label: '阴' },
@@ -169,7 +165,7 @@ export const BUILTIN_TABLE_CSV_SPECS: {
       { key: 'title', label: '称号', kind: 'string' },
       { key: 'portraitId', label: '头像 ID', kind: 'string', aliases: ['头像'] },
       { key: 'modelStyle', label: '3D 体型', kind: 'enum', options: MODEL_STYLE_CHOICES },
-      { key: 'sex', label: '性别', kind: 'enum', options: SEX_CHOICES },
+      { key: 'sex', label: '性别', kind: 'number', min: 0, max: 99, integer: true },
       { key: 'level', label: '等级', kind: 'number', min: 1, max: 60, integer: true },
       { key: 'exp', label: '经验', kind: 'number', min: 0, integer: true },
       { key: 'maxHp', label: '生命', kind: 'number', min: 10, integer: true },
@@ -216,7 +212,7 @@ export const BUILTIN_TABLE_CSV_SPECS: {
       title: tr('江湖侠士'),
       portraitId: '0',
       modelStyle: 'hero',
-      sex: 'male',
+      sex: 0,
       level: 1,
       exp: 0,
       maxHp: 180,

@@ -12,7 +12,7 @@ import type { RoleInstance } from '../schema/saveSchema';
 
 function role(overrides: Partial<RoleInstance> = {}): RoleInstance {
   return {
-    characterId: '1', name: '甲', title: '', portraitId: '0', modelStyle: 'hero', sex: 'male',
+    characterId: '1', name: '甲', title: '', portraitId: '0', modelStyle: 'hero', sex: 0,
     level: 1, exp: 0, hp: 500, maxHp: 5000, mp: 10, maxMp: 10, mpType: 'harmony', tili: 300,
     hurt: 0, poison: 0, attack: 400, defence: 20, qinggong: 30, iq: 50, heal: 0, usePoison: 0,
     dePoison: 0, antiPoison: 0, quanzhang: 250, yujian: 0, shuadao: 0, qimen: 0, anqi: 0,

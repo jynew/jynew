@@ -203,6 +203,15 @@ function loadModelManifest(): Record<string, string> {
   }
 }
 
+/**
+ * NPCs whose reused JYX2 prefab node name is another character's (the label would otherwise come
+ * from the Unity node). Keyed `modFolder:mapId:eventIndex`.
+ */
+const SAMPLE_NPC_NAME_FIXES: Record<string, string> = {
+  // 渡城 fruit stall: the 秃笔翁 prefab plays 张老板 (character 111).
+  'SAMPLE:11:0': '张老板',
+};
+
 function resolveCharacterGltfUrl(
   manifest: Record<string, string>,
   modFolder: 'JYX2' | 'SAMPLE' | 'xiastart_roguelike',
@@ -1366,7 +1375,7 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
       portraitId: String(ch.Pic ?? idNum),
       modelStyle: mapModelStyle(sexNum, idNum),
       gltfUrl,
-      sex: sexNum === 1 ? 'female' : 'male',
+      sex: Math.max(0, Math.trunc(sexNum)),
       level: Math.max(1, Math.min(opts.rules?.defaultMaxLevel ?? 60, Number(ch.Level ?? 1))),
       exp: Math.max(0, Number(ch.Exp ?? 0)),
       maxHp: Math.max(10, Number(ch.MaxHp ?? 100)),
@@ -1665,7 +1674,8 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
         npcs.push({
           id: `npc_${mapId}_${ev.eventIndex}_${npcs.length}`,
           characterId: info.characterId,
-          displayName: inferDisplayName(),
+          displayName:
+            SAMPLE_NPC_NAME_FIXES[`${opts.modFolder}:${mapId}:${ev.eventIndex}`] ?? inferDisplayName(),
           position: pos,
           rotY: 0,
           eventId: hasInteractive ? `lua:${ev.interactiveEventId}` : undefined,

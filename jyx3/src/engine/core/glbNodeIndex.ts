@@ -132,3 +132,39 @@ function decodeUnityPathSegment(raw: string): string {
     String.fromCharCode(Number.parseInt(hex, 16))
   );
 }
+
+/**
+ * Indexes actual GLB paths by their (decoded) last segment so `matchesGlbPath` lookups only test
+ * plausible candidates. Same results as scanning every path, but O(candidates) per query instead of
+ * O(paths) — scenes with ~2000 dynamic markers × ~3000 nodes spent seconds in the full scan.
+ */
+export function createGlbPathMatcher(actualPaths: Iterable<string>): (queryPath: string) => string[] {
+  const byLast = new Map<string, string[]>();
+  const order = new Map<string, number>();
+  const add = (key: string, path: string) => {
+    const list = byLast.get(key);
+    if (!list) byLast.set(key, [path]);
+    else if (list[list.length - 1] !== path) list.push(path);
+  };
+  for (const path of actualPaths) {
+    order.set(path, order.size);
+    const last = decodeUnityPathSegment(path.slice(path.lastIndexOf('/') + 1));
+    const noIndex = last.replace(/#\d+$/, '');
+    for (const k of new Set([last, noIndex, last.replace(/_\d+$/, ''), noIndex.replace(/_\d+$/, '')])) add(k, path);
+  }
+  return (queryPath: string) => {
+    const qRaw = decodeUnityPathSegment(queryPath.slice(queryPath.lastIndexOf('/') + 1));
+    const keys = new Set([qRaw, THREE.PropertyBinding.sanitizeNodeName(qRaw)]);
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const k of keys) {
+      for (const path of byLast.get(k) ?? []) {
+        if (seen.has(path)) continue;
+        seen.add(path);
+        if (matchesGlbPath(path, queryPath)) out.push(path);
+      }
+    }
+    // Keep the caller's iteration order (first match wins in some callers).
+    return out.sort((a, b) => order.get(a)! - order.get(b)!);
+  };
+}

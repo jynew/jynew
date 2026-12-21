@@ -167,6 +167,8 @@ export const ItemDefSchema = z.object({
   teachesSkillId: z.string().optional(),
   onlySuitableRoleId: z.string().optional(),
   needCastration: z.boolean().optional(),
+  /** Sex id(s) allowed to cultivate / use this item (see `rules.sexes`), e.g. `2` or `[1, 3]`. */
+  needSexual: z.union([z.number().int().min(0), z.array(z.number().int().min(0)).min(1)]).optional(),
   needMpType: z.enum(['yin', 'yang', 'harmony']).optional(),
   conditions: z.record(z.string(), z.number()).optional(),
   makeItems: z.array(CharacterItemEntrySchema).optional(),
@@ -210,6 +212,30 @@ export type ItemDef = z.infer<typeof ItemDefSchema>;
 /** Absolute bound the schemas accept for role attributes; real limits come from `ModRules`. */
 export const ROLE_ATTR_ABS_LIMIT = 999_999;
 
+/** Engine meaning of a sex id: castration turns `male` into `eunuch`; story checks look for `female`. */
+export type SexKind = 'male' | 'female' | 'eunuch' | 'other';
+export interface SexDef {
+  id: number;
+  name: string;
+  kind?: SexKind;
+}
+const LEGACY_SEX: Record<string, number> = { male: 0, female: 1, eunuch: 2 };
+/** Int sex (JYX2 `Sexual`); the pre-2.0.10 strings `male` / `female` / `eunuch` map to 0 / 1 / 2. */
+export function legacySexToInt(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return Math.max(0, Math.trunc(value));
+  if (typeof value === 'string') {
+    if (value in LEGACY_SEX) return LEGACY_SEX[value];
+    const n = Number(value);
+    if (value.trim() !== '' && Number.isFinite(n)) return Math.max(0, Math.trunc(n));
+  }
+  return 0;
+}
+/** Role / character sex: an int id from `rules.sexes` (classic 0 male, 1 female, 2 eunuch). */
+export const SexSchema = z.preprocess(
+  (v) => (v === undefined ? undefined : legacySexToInt(v)),
+  z.number().int().min(0).max(99).default(0)
+);
+
 /** Role attributes `ModRules.attrCaps` / `attrMins` may bound. */
 export const RoleAttrKeySchema = z.enum([
   'maxHp', 'maxMp', 'tili', 'hurt', 'poison', 'attack', 'defence', 'qinggong', 'iq', 'heal',
@@ -241,7 +267,7 @@ export const CharacterDefSchema = z.object({
   portraitId: z.string().default('0'),
   modelStyle: ModelStyleSchema.default('hero'),
   gltfUrl: z.string().optional(),
-  sex: z.enum(['male', 'female']).default('male'),
+  sex: SexSchema,
   level: z.number().int().min(1).max(9999).default(1),
   exp: z.number().int().min(0).default(0),
   maxHp: z.number().int().min(10).default(180),
@@ -332,6 +358,8 @@ export const SceneNpcSchema = z.object({
   eventIndex: z.number().int().optional(),
   entityKind: z.enum(['npc', 'chest', 'bed', 'object']).optional(),
   interactRadius: z.number().min(0.8).max(8).default(2.8),
+  /** `false`: the player may walk through this character (default: a small body collider blocks). */
+  collidable: z.boolean().optional(),
   hiddenByDefault: z.boolean().default(false),
   embeddedInScene: z.boolean().optional(),
   targetNodePaths: z.array(z.string()).optional(),
@@ -371,8 +399,17 @@ export const SceneNodeOverrideSchema = z.object({
   rotation: Vec3Schema.optional(),
   scale: Vec3Schema.optional(),
   visible: z.boolean().optional(),
+  /** `false`: hold the node's embedded animation on its first frame (e.g. a statue exported with an idle clip). */
+  animate: z.boolean().optional(),
+  /** `false`: no body collider for this character node (see scene NPC `collidable`). */
+  collidable: z.boolean().optional(),
 });
 export type SceneNodeOverride = z.infer<typeof SceneNodeOverrideSchema>;
+
+/** Whether an override moves, scales or hides the node (`animate` / `collidable` alone do not). */
+export function overridesNodeTransform(ov: SceneNodeOverride | undefined): boolean {
+  return Boolean(ov && (ov.position || ov.rotation || ov.scale || ov.visible !== undefined));
+}
 
 export const ScenePortalSchema = z.object({
   id: z.string().min(1),
@@ -908,6 +945,21 @@ export const ModRulesSchema = z.object({
    * clear injury and poison, and grow heal / poison / weapon skills of 20+ by 0–2.
    */
   levelUpFormula: z.enum(['default', 'jyx2']).optional(),
+  /**
+   * Sex ids and their names (default JYX2: 0 男 male, 1 女 female, 2 太监 eunuch). `kind` tells the
+   * engine which id castration starts from / ends at and which counts as a woman; extra ids (妖, 魔…)
+   * may leave it out. Items gate on ids with `needSexual`.
+   */
+  sexes: z
+    .array(
+      z.object({
+        id: z.number().int().min(0).max(99),
+        name: z.string().min(1),
+        kind: z.enum(['male', 'female', 'eunuch', 'other']).optional(),
+      })
+    )
+    .min(1)
+    .optional(),
 });
 export type ModRules = z.infer<typeof ModRulesSchema>;
 

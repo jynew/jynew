@@ -189,7 +189,7 @@ describe('story sessions', () => {
 
 describe('castration manuals', () => {
   it('asks only when every other requirement is met', () => {
-    const role = { ...createRoleInstance(TEST_MOD.characters[0]), sex: 'male' as const, skills: [] };
+    const role = { ...createRoleInstance(TEST_MOD.characters[0]), sex: 0, skills: [] };
     expect(canUseItem(role, makeManual({}))).toEqual({ ok: true, needsCastration: true });
     const blocked = canUseItem(role, makeManual({ requiredStat: { stat: 'attack', min: 9999 } }));
     expect(blocked.ok).toBe(false);
@@ -199,7 +199,7 @@ describe('castration manuals', () => {
   it('still asks after an ownership transfer, and changes nothing if the item is refused', () => {
     const mod = structuredClone(TEST_MOD);
     mod.items.push(makeManual({}));
-    mod.characters[0].sex = 'male';
+    mod.characters[0].sex = 0;
     mod.characters[0].skills = [];
     mod.startingPartyIds = [mod.protagonistId, mod.characters[1].id];
     startGame(mod);
@@ -218,7 +218,7 @@ describe('castration manuals', () => {
     strict.items.find((i) => i.id === 'test_manual')!.requiredStat = { stat: 'attack', min: 9999 };
     useGameStore.setState({ activeMod: strict });
     store().confirmCastrateAndUse();
-    expect(store().runtime!.party[0].sex).toBe('male');
+    expect(store().runtime!.party[0].sex).toBe(0);
     expect(store().screenRedFlash).toBe(false);
   });
 });

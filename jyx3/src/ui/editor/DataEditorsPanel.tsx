@@ -30,6 +30,7 @@ import {
 import { DockWorkspace } from './DockWorkspace';
 import { ModelSelectorField } from './ModelAssetLibrary';
 import { t as tr } from '../../core/i18n';
+import { resolveModRules } from '../../core/rules/modRules';
 import { useLocale } from '../common/useI18n';
 
 const MODEL_STYLES: ModelStyle[] = [
@@ -101,7 +102,7 @@ export const CharactersEditor: React.FC = () => {
         title: tr('江湖新人'),
         portraitId: 'hero_azure',
         modelStyle: 'hero',
-        sex: 'male',
+        sex: 0,
         level: 1,
         exp: 0,
         maxHp: 200,
@@ -255,13 +256,16 @@ export const CharactersEditor: React.FC = () => {
                     onChange={(e) =>
                       mutateMod((d) => {
                         const x = d.characters.find((c) => c.id === ch.id);
-                        if (x) x.sex = e.target.value as 'male' | 'female';
+                        if (x) x.sex = Number(e.target.value);
                       })
                     }
                     className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1.5"
                   >
-                    <option value="male">{tr('男 (male)')}</option>
-                    <option value="female">{tr('女 (female)')}</option>
+                    {resolveModRules(mod.rules).sexes.map((sx) => (
+                      <option key={sx.id} value={sx.id}>
+                        {sx.id} · {tr(sx.name)}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>

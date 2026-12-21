@@ -17,6 +17,7 @@ import {
   Confirm,
   ItemArt,
   Meter,
+  mpMeterKind,
   Portrait,
   Purse,
   Sheet,
@@ -260,7 +261,7 @@ export const TeamModal: React.FC<{ onClose: () => void; initialMemberId?: string
                     </div>
                     <div className="team-bars">
                       <Meter value={member.hp} total={max.maxHp} />
-                      <Meter kind="mp" value={member.mp} total={max.maxMp} />
+                      <Meter kind={mpMeterKind(member.mpType)} value={member.mp} total={max.maxMp} />
                       <Meter kind="tl" value={member.tili} total={getRoleMaxTili(member, modExtensionRuntime)} />
                     </div>
                   </div>
@@ -575,19 +576,24 @@ export const BagModal: React.FC<{
   const equipRole = equipSelect ? runtime.party[equipSelect.roleIndex] : undefined;
 
   // MOD sub-tabs under the current tab (`ui.getBagTabs`) and per-item filter (`ui.filterBagItem`).
+  // The 选择修炼 picker (equipSelect kind 'manual') offers the same MOD sub-tabs as the bag's 经书 tab.
+  const cultivatePicker = equipSelect?.kind === 'manual';
+  const hookTab: BagTab = cultivatePicker ? 'manual' : tab;
+  const bagHooks = plainBag || cultivatePicker;
   const bagTabsExt: BagTabsExtension | null =
-    plainBag && modExtensionRuntime?.hasHook('ui.getBagTabs')
-      ? (modExtensionRuntime.invokeHookSync('ui.getBagTabs', { tab, subTab, runtime }, () => null) as
+    bagHooks && modExtensionRuntime?.hasHook('ui.getBagTabs')
+      ? (modExtensionRuntime.invokeHookSync('ui.getBagTabs', { tab: hookTab, subTab, runtime }, () => null) as
           | BagTabsExtension
           | null)
       : null;
+  const tabLabels: Partial<Record<string, string>> = (bagHooks && bagTabsExt?.tabLabels) || {};
   const subTabs = toLuaArray<{ id: string; label: string }>(bagTabsExt?.subTabs).filter(
     (st) => st && st.id !== undefined
   );
   const activeSubTab = subTabs.length
     ? (subTab ?? (bagTabsExt?.activeSubTab ? String(bagTabsExt.activeSubTab) : undefined))
     : undefined;
-  const hasBagFilter = plainBag && Boolean(modExtensionRuntime?.hasHook('ui.filterBagItem'));
+  const hasBagFilter = bagHooks && Boolean(modExtensionRuntime?.hasHook('ui.filterBagItem'));
 
   const isDefaultVisible = (entry: (typeof runtime.inventory)[number]) => {
     const it = itemsById.get(entry.itemId);
@@ -615,14 +621,15 @@ export const BagModal: React.FC<{
     return Boolean(
       modExtensionRuntime!.invokeHookSync(
         'ui.filterBagItem',
-        { item: it, count: entry.count, tab, subTab: activeSubTab, defaultVisible },
+        { item: it, count: entry.count, tab: hookTab, subTab: activeSubTab, defaultVisible },
         (ctx) => ctx.defaultVisible
       )
     );
   });
 
   // Nothing picked yet: the MOD may pre-select one (`ui.getBagTabs` → `selectItemId`).
-  const hookSelectId = bagTabsExt?.selectItemId != null ? String(bagTabsExt.selectItemId) : null;
+  const hookSelectId =
+    plainBag && bagTabsExt?.selectItemId != null ? String(bagTabsExt.selectItemId) : null;
   const activeEntry = pickActiveBagEntry(filtered, selectedItemId, hookSelectId);
   const activeItem = activeEntry ? itemsById.get(activeEntry.itemId) : undefined;
   const activeItemDesc = activeItem
@@ -731,7 +738,7 @@ export const BagModal: React.FC<{
                   data-default={(!activeItem && id === tab) || undefined}
                   onClick={() => switchTab(id)}
                 >
-                  {name}
+                  {tabLabels[id] ? tMod(String(tabLabels[id])) : name}
                 </button>
               ))}
               <KeyHint keyName="E" action="next" />

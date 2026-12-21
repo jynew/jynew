@@ -275,7 +275,7 @@ describe('paritySystems — Audio, Chest, Ownership, Castration, Shop & Lua APIs
     });
     vi.useFakeTimers();
     useGameStore.getState().confirmCastrateAndUse();
-    expect(useGameStore.getState().runtime?.party[0].sex).toBe('eunuch');
+    expect(useGameStore.getState().runtime?.party[0].sex).toBe(2);
     expect(useGameStore.getState().screenRedFlash).toBe(true);
     vi.advanceTimersByTime(2100);
     expect(useGameStore.getState().screenRedFlash).toBe(false);

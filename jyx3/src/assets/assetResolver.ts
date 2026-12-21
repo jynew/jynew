@@ -53,6 +53,15 @@ export async function resolveModAssetUrlAsync(rawUrl: string): Promise<string> {
 }
 
 export function useResolvedAssetUrl(rawUrl: string | undefined): string {
+  return useResolvedAsset(rawUrl).url;
+}
+
+/**
+ * Like `useResolvedAssetUrl`, plus `pending` while a local MOD asset (zip / folder / IndexedDB) is
+ * still being turned into a loadable URL. Until then `url` is the raw `assets/...` path, which 404s —
+ * callers that treat a load error as "missing" must wait for `pending` to clear.
+ */
+export function useResolvedAsset(rawUrl: string | undefined): { url: string; pending: boolean } {
   const [version, setVersion] = useState(contextVersion);
   const [asyncResolved, setAsyncResolved] = useState<{ raw: string; ver: number; url: string } | null>(
     null
@@ -74,9 +83,8 @@ export function useResolvedAssetUrl(rawUrl: string | undefined): string {
     if (syncUrl && !isLocalModAssetPath(syncUrl)) return;
     let alive = true;
     void resolveModAssetUrlAsync(input).then((resolved) => {
-      if (alive && resolved && resolved !== input) {
-        setAsyncResolved({ raw: input, ver: version, url: resolved });
-      }
+      // Record the answer even when it is the input unchanged, so `pending` settles.
+      if (alive) setAsyncResolved({ raw: input, ver: version, url: resolved || input });
     });
     return () => {
       alive = false;
@@ -89,10 +97,11 @@ export function useResolvedAssetUrl(rawUrl: string | undefined): string {
     return `${url}${url.includes('?') ? '&' : '?'}rev=${version}`;
   };
 
-  if (!input) return '';
-  if (syncUrl && !isLocalModAssetPath(syncUrl)) return appendRev(withBasePath(syncUrl));
+  if (!input) return { url: '', pending: false };
+  if (syncUrl && !isLocalModAssetPath(syncUrl)) return { url: appendRev(withBasePath(syncUrl)), pending: false };
+  if (!isLocalModAssetPath(input)) return { url: appendRev(withBasePath(syncUrl || input)), pending: false };
   if (asyncResolved && asyncResolved.raw === input && asyncResolved.ver === version) {
-    return appendRev(withBasePath(asyncResolved.url));
+    return { url: appendRev(withBasePath(asyncResolved.url)), pending: false };
   }
-  return appendRev(withBasePath(syncUrl || input));
+  return { url: appendRev(withBasePath(syncUrl || input)), pending: true };
 }

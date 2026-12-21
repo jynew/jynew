@@ -18,6 +18,7 @@ import type {
   TerrainBounds,
   TerrainEditConfig,
 } from '../core/schema/modSchema';
+import { overridesNodeTransform } from '../core/schema/modSchema';
 import { BattleStageRenderer } from './battle/BattleStageRenderer';
 import { CameraRig, FOLLOW_ORBIT_YAW_SENSITIVITY } from './camera/CameraRig';
 import { loadNativeCharacter } from './character/CharacterAnimator';
@@ -185,7 +186,15 @@ export class WuxiaEngine {
   private onBoat = false;
   private savedWorldBoat: EngineWorldBoatState | null = null;
   private lastBoatPromptKey = '';
+  private occlusionCache = new Map<
+    string,
+    { root: THREE.Object3D; px: number; py: number; pz: number; tx: number; ty: number; tz: number; result: boolean }
+  >();
   private lastEmittedBoat: { x: number; z: number; onBoat: boolean } = { x: NaN, z: NaN, onBoat: false };
+  /** Character roots (parents of skinned meshes) in the current scene GLB, collected once per GLB root. */
+  private sceneCharacterNodes: { root: THREE.Object3D; nodes: THREE.Object3D[] } | null = null;
+  private characterColliderCooldown = 0;
+  private characterCollidersActive = false;
   private inputBlocked = false;
   private playerName = '小虾米';
 
@@ -933,7 +942,11 @@ export class WuxiaEngine {
         }
       }
     }
-    const overriddenSet = new Set(Object.keys(this.currentSceneDef.sceneNodeOverrides ?? {}));
+    const overriddenSet = new Set(
+      Object.entries(this.currentSceneDef.sceneNodeOverrides ?? {})
+        .filter(([, ov]) => overridesNodeTransform(ov))
+        .map(([path]) => path)
+    );
     nav.syncObstacleStates((nodePath, defaultActive) => {
       if (overriddenSet.has(nodePath)) return false;
       for (const fp of fixActivePaths) {
@@ -1112,6 +1125,7 @@ export class WuxiaEngine {
     if (autoObstacles) {
       // 1. Overridden baked scene nodes (walls, pillars, buildings, furniture)
       for (const [nodePath, ov] of Object.entries(sceneDef.sceneNodeOverrides ?? {})) {
+        if (!overridesNodeTransform(ov)) continue;
         const node = this.resolveSceneNodeObject(nodePath);
         if (!node) continue;
         const origObb = node.userData._jyx3OrigWorldObb as Jyx2NavObstacleMeta | undefined;
@@ -1346,6 +1360,16 @@ export class WuxiaEngine {
             node.scale.copy(orig.scale);
           }
           node.updateMatrixWorld(true);
+          // The outline / occlusion-ghost shells are siblings that copied the node's transform when
+          // created; move them too, or a door that opened still shows its outline in the doorway.
+          for (const key of ['_jyx2OutlineMesh', '_jyx2GhostDepthMesh'] as const) {
+            const shell = node.userData?.[key] as THREE.Object3D | undefined;
+            if (!shell) continue;
+            shell.position.copy(node.position);
+            shell.quaternion.copy(node.quaternion);
+            shell.scale.copy(node.scale);
+            shell.updateMatrixWorld(true);
+          }
         }
         this.moveEventProxiesForFix(fo.nodePath, isFixed ? targetWorldPos : null);
       }
@@ -2055,6 +2079,10 @@ export class WuxiaEngine {
     this.onBoat = false;
     this.lastBoatPromptKey = '';
     this.callbacks.onBoatPrompt?.(null);
+    this.occlusionCache.clear();
+    this.sceneCharacterNodes = null;
+    this.characterColliderCooldown = 0;
+    this.characterCollidersActive = false;
     this.portalsList = [];
     for (const lbl of this.bigMapLabelSprites) {
       lbl.tex.dispose();
@@ -4254,6 +4282,11 @@ export class WuxiaEngine {
           this.nearCooldown = 0;
           this.checkProximity();
         }
+        this.characterColliderCooldown += dt;
+        if (this.characterColliderCooldown > 0.2) {
+          this.characterColliderCooldown = 0;
+          this.refreshCharacterColliders();
+        }
       } else if (this.mode === 'battle') {
         if (!this.inputBlocked) {
           if (this.rotateKeys.has('q')) {
@@ -4460,6 +4493,30 @@ export class WuxiaEngine {
     targetEntryObj: THREE.Object3D
   ): boolean {
     if (!this.composedScene?.glbRoot) return false;
+    // A recursive raycast against the whole scene GLB is expensive (thousands of nodes) and runs every
+    // proximity tick while something is in range; reuse the answer until the player or target moves.
+    const p = this.player.pos;
+    const cached = this.occlusionCache.get(targetKey);
+    if (
+      cached && cached.root === this.composedScene.glbRoot &&
+      Math.abs(cached.px - p.x) + Math.abs(cached.py - p.y) + Math.abs(cached.pz - p.z) < 0.25 &&
+      Math.abs(cached.tx - tx) + Math.abs(cached.ty - ty) + Math.abs(cached.tz - tz) < 0.1
+    ) {
+      return cached.result;
+    }
+    const result = this.computeWallOcclusion(tx, ty, tz, targetKey, targetEntryObj);
+    this.occlusionCache.set(targetKey, { root: this.composedScene.glbRoot, px: p.x, py: p.y, pz: p.z, tx, ty, tz, result });
+    return result;
+  }
+
+  private computeWallOcclusion(
+    tx: number,
+    ty: number,
+    tz: number,
+    targetKey: string,
+    targetEntryObj: THREE.Object3D
+  ): boolean {
+    if (!this.composedScene?.glbRoot) return false;
     const origin = new THREE.Vector3(this.player.pos.x, this.player.pos.y + 0.9, this.player.pos.z);
     const goal = new THREE.Vector3(tx, ty + 0.9, tz);
     const diff = goal.clone().sub(origin);
@@ -4493,6 +4550,84 @@ export class WuxiaEngine {
       return true;
     }
     return false;
+  }
+
+  private collectSceneCharacterNodes(): THREE.Object3D[] {
+    const root = this.composedScene?.glbRoot;
+    if (!root) return [];
+    if (this.sceneCharacterNodes?.root === root) return this.sceneCharacterNodes.nodes;
+    // A character root is the parent of a skinned mesh (Unity exports the skin beside its Bip001 rig),
+    // wherever the scene keeps it (`Level/Dynamic`, `Level/NPC`, ...).
+    const found = new Set<THREE.Object3D>();
+    root.traverse((o) => {
+      if (!(o as THREE.SkinnedMesh).isSkinnedMesh || o.userData?.isJyx2Outline || o.userData?.isJyx2GhostDepth) return;
+      if (o.parent && o.parent !== root) found.add(o.parent);
+    });
+    const nodes = Array.from(found);
+    this.sceneCharacterNodes = { root, nodes };
+    return nodes;
+  }
+
+  /**
+   * Small body colliders for visible characters (JYX2 NPCs carry a NavMeshObstacle that the export
+   * loses, so only those baked into the navmesh blocked). Off during story events and for characters
+   * marked `collidable: false` (scene NPC or `sceneNodeOverrides`), and never around the player.
+   */
+  private refreshCharacterColliders(): void {
+    const nav = this.player.getNavMesh();
+    const sceneDef = this.currentSceneDef;
+    if (!nav || !sceneDef) return;
+    if (this.inputBlocked || sceneDef.isWorldMap) {
+      if (this.characterCollidersActive) nav.setCharacterObstacles([]);
+      this.characterCollidersActive = false;
+      return;
+    }
+    const BODY_RADIUS = 0.25;
+    const AGENT_RADIUS = 0.35;
+    const optOut = new Set<THREE.Object3D>();
+    for (const [path, ov] of Object.entries(sceneDef.sceneNodeOverrides ?? {})) {
+      if (ov.collidable !== false) continue;
+      const node = this.resolveSceneNodeObject(path);
+      if (node) optOut.add(node);
+    }
+    const bodies: THREE.Object3D[] = [];
+    for (const npc of sceneDef.npcs) {
+      const kind = npc.entityKind ?? 'npc';
+      const baked = !npc.gltfUrl && (Boolean(npc.embeddedInScene) || Boolean(npc.targetNodePaths?.length));
+      if (npc.collidable === false) {
+        for (const p of npc.targetNodePaths ?? []) {
+          const node = this.resolveSceneNodeObject(p);
+          if (node) optOut.add(node);
+        }
+        continue;
+      }
+      if (baked || kind !== 'npc') continue;
+      const entry = this.entityObjects.get(`npc:${npc.id}`);
+      if (entry) bodies.push(entry.obj);
+    }
+    for (const node of this.collectSceneCharacterNodes()) {
+      if (!optOut.has(node)) bodies.push(node);
+    }
+    const obstacles: Jyx2NavObstacleMeta[] = [];
+    const wp = new THREE.Vector3();
+    for (const body of bodies) {
+      if (!this.isHierarchyVisible(body)) continue;
+      body.getWorldPosition(wp);
+      // Never trap the player inside a collider that appears on top of them.
+      if (Math.hypot(wp.x - this.player.pos.x, wp.z - this.player.pos.z) < BODY_RADIUS + AGENT_RADIUS + 0.05) continue;
+      obstacles.push({
+        nodePath: `character:${body.uuid}`,
+        shape: 'capsule',
+        carve: true,
+        activeByDefault: true,
+        center: [wp.x, wp.y + 0.9, wp.z],
+        halfExtents: [BODY_RADIUS, 0.9, BODY_RADIUS],
+        axisX: [1, 0],
+        axisZ: [0, 1],
+      });
+    }
+    if (obstacles.length || this.characterCollidersActive) nav.setCharacterObstacles(obstacles);
+    this.characterCollidersActive = obstacles.length > 0;
   }
 
   private checkProximity(): void {

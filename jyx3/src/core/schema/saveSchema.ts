@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ROLE_ATTR_ABS_LIMIT, Vec3Schema } from './modSchema';
+import { ROLE_ATTR_ABS_LIMIT, SexSchema, Vec3Schema } from './modSchema';
 
 /**
  * Role attributes only need to be finite integers here: the real per-MOD limits live in
@@ -20,7 +20,7 @@ export const RoleInstanceSchema = z.object({
   title: z.string().default(''),
   portraitId: z.string().default('hero_azure'),
   modelStyle: z.string().default('hero'),
-  sex: z.enum(['male', 'female', 'eunuch']).default('male'),
+  sex: SexSchema,
   level: z.number().int().min(1).default(1),
   exp: z.number().int().min(0).default(0),
   hp: attrInt(0),

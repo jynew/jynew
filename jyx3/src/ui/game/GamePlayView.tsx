@@ -137,7 +137,8 @@ export const GamePlayView: React.FC = () => {
   useModHotkeys();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<SceneRenderer | null>(null);
-  const tactics = useTactics(rendererRef);
+  const consoleKeyRef = useRef<() => void>(() => {});
+  const tactics = useTactics(rendererRef, () => consoleKeyRef.current());
 
   const {
     activeMod,
@@ -289,7 +290,14 @@ export const GamePlayView: React.FC = () => {
       el,
       {
         onPlayerMove: (pos) => callbacksRef.current.updatePlayerPos(pos),
-        onNearInteractable: (target) => setNearTarget(target),
+        // Fires every ~80 ms; keep the previous object when nothing changed so the HUD doesn't re-render (that made walking feel laggy while a 对话 prompt was up).
+        onNearInteractable: (target) =>
+          setNearTarget((prev) =>
+            prev && target && prev.kind === target.kind && prev.id === target.id && prev.label === target.label &&
+            prev.hasInteractive === target.hasInteractive && prev.hasUseItem === target.hasUseItem
+              ? prev
+              : target
+          ),
         onBoatPrompt: (prompt) => setBoatPrompt(prompt),
         onBoatStateChange: (boat) => callbacksRef.current.setWorldBoatState(boat),
         onCutsceneDone: (cmdId) => callbacksRef.current.resolveCutsceneCommand(cmdId),
@@ -515,10 +523,17 @@ export const GamePlayView: React.FC = () => {
     if (dt && ((canExplore && !browse) || (battle && !battleDialog)))
       renderer.adjustCamera(pad.look.x, pad.look.y, pad.zoom, dt);
   });
+  const openConsoleFromHotkey = () => {
+    const gate = useGameStore.getState().checkCanOpenConsole('hotkey');
+    if (gate.allow) setModal('console');
+    else if (gate.reason) useGameStore.getState().pushToast(gate.reason, 'warn');
+  };
+  // Backtick opens the console in battle too (JYX2 `win` / `whosyourdad` are battle commands).
+  consoleKeyRef.current = openConsoleFromHotkey;
   useCommands('world', (cmd, source, key) => {
     if (!canExplore) return true;
     if (key === '`') {
-      setModal('console');
+      openConsoleFromHotkey();
       return true;
     }
     if (cmd === 'cycle' || cmd === 'prev') {
@@ -1109,6 +1124,10 @@ export const GamePlayView: React.FC = () => {
               </button>
             </nav>
           </div>
+          {/* Current MOD + version, so player screenshots identify the build. */}
+          <span className="world-mod-badge" aria-hidden="true">
+            {tMod(activeMod.meta.name)}{activeMod.meta.version ? ` v${activeMod.meta.version}` : ''}
+          </span>
           <aside className="world-more">
             {mainHudExtra?.difficultyBadge && <span>{tMod(mainHudExtra.difficultyBadge)}</span>}
             {mainHudExtra?.statusText && <span>{tMod(mainHudExtra.statusText)}</span>}

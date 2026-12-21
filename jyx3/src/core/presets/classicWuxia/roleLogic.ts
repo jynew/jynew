@@ -4,6 +4,7 @@ import type { CharacterDef, ItemDef, ModPackage } from '../../schema/modSchema';
 import type { InventoryEntry, RoleInstance } from '../../schema/saveSchema';
 import { t, tMod } from '../../i18n';
 import { getModRules } from '../../rules/modRules';
+import { matchesNeedSexual, normalizeSex, sexKind } from '../../rpg/sex';
 
 function normalizeRoleFromHook(raw: unknown, fallback: RoleInstance): RoleInstance {
   if (!raw || typeof raw !== 'object') return fallback;
@@ -216,7 +217,7 @@ export function createRoleInstance(def: CharacterDef): RoleInstance {
     title: def.title,
     portraitId: def.portraitId,
     modelStyle: def.modelStyle,
-    sex: def.sex,
+    sex: normalizeSex(def.sex),
     level: def.level,
     exp: def.exp,
     hp: def.maxHp,
@@ -678,6 +679,9 @@ function canUseItemImpl(
     if (item.type === 'quest' || item.type === 'hidden_weapon') {
       return { ok: false, reason: t('该物品无法直接装备或修炼') };
     }
+    if (!matchesNeedSexual(role.sex, item.needSexual)) {
+      return { ok: false, reason: t('性别不符，无法使用') };
+    }
     if (item.type === 'consumable') return { ok: true };
 
     if (item.type === 'manual') {
@@ -691,11 +695,12 @@ function canUseItemImpl(
         return { ok: false, reason: t('此秘籍仅限特定人物修炼') };
       }
       if (item.needCastration) {
-        if (role.sex === 'female') {
+        const kind = sexKind(role.sex);
+        if (kind === 'female') {
           return { ok: false, reason: t('女性角色无法修炼此神功') };
         }
         // Reported only once every other requirement below is met.
-        needsCastration = role.sex === 'male';
+        needsCastration = kind === 'male';
       }
       if (
         item.needMpType &&

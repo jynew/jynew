@@ -74,6 +74,7 @@ const HOOK_KEY_MAP: Record<CoreHookName, true> = {
   'game.canLoad': true,
   'game.onBeforeTeleport': true,
   'game.onAfterTeleport': true,
+  'console.canOpen': true,
   'console.onCommand': true,
   // UI
   'ui.getRolePanelExtra': true,

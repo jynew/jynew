@@ -1,4 +1,4 @@
-import type { ModRules } from '../schema/modSchema';
+import type { ModRules, SexDef } from '../schema/modSchema';
 
 /**
  * Engine-wide limits a MOD may raise or lower (`ModPackage.rules`). Everything defaults to the
@@ -22,6 +22,8 @@ export interface ResolvedModRules {
   battleExpSplit: boolean;
   /** Default level-up growth formula. */
   levelUpFormula: 'default' | 'jyx2';
+  /** Sex ids, names and engine meaning (classic JYX2 0 male / 1 female / 2 eunuch). */
+  sexes: readonly SexDef[];
 }
 
 export type RoleAttrCapKey =
@@ -54,6 +56,11 @@ export const CLASSIC_RULES: Readonly<ResolvedModRules> = Object.freeze({
   battleSpeedSteps: null,
   battleExpSplit: false,
   levelUpFormula: 'default',
+  sexes: Object.freeze([
+    { id: 0, name: '男', kind: 'male' },
+    { id: 1, name: '女', kind: 'female' },
+    { id: 2, name: '太监', kind: 'eunuch' },
+  ] satisfies SexDef[]),
 });
 
 export function resolveModRules(rules: ModRules | undefined | null): ResolvedModRules {
@@ -69,6 +76,7 @@ export function resolveModRules(rules: ModRules | undefined | null): ResolvedMod
     battleSpeedSteps: rules.battleSpeedSteps?.length ? [...rules.battleSpeedSteps] : null,
     battleExpSplit: rules.battleExpSplit ?? CLASSIC_RULES.battleExpSplit,
     levelUpFormula: rules.levelUpFormula ?? CLASSIC_RULES.levelUpFormula,
+    sexes: rules.sexes?.length ? rules.sexes.map((s) => ({ ...s })) : CLASSIC_RULES.sexes,
   };
 }
 

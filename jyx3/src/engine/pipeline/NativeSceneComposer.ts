@@ -8,7 +8,7 @@ import {
   loadNativeModelAsset,
   loadSceneGlb,
 } from '../core/AssetCache';
-import { indexGlbNodePaths, matchesGlbPath } from '../core/glbNodeIndex';
+import { createGlbPathMatcher, indexGlbNodePaths, matchesGlbPath } from '../core/glbNodeIndex';
 import type { GraphicsQuality, Jyx2SceneMeta } from '../core/types';
 import { GRAPHICS_PROFILES } from '../core/graphicsQuality';
 import { getTerrainTexture } from '../wuxiaTextures';
@@ -164,15 +164,17 @@ export function collectProtectedNodes(
     });
   };
 
+  const matchPaths = createGlbPathMatcher(nodesByPath.keys());
+  const queries = new Set<string>();
   for (const query of protectedPaths) {
     if (!query) continue;
     const clean = query.replace(/^Level\//, '');
-    for (const q of [query, `Level/${clean}`, clean]) {
-      for (const [actualPath, list] of nodesByPath.entries()) {
-        if (matchesGlbPath(actualPath, q)) {
-          for (const node of list) protectSubtree(node);
-        }
-      }
+    queries.add(query).add(`Level/${clean}`).add(clean);
+  }
+  for (const q of queries) {
+    for (const actualPath of matchPaths(q)) {
+      // A node already in the set came from an ancestor's traverse, so its subtree is in too.
+      for (const node of nodesByPath.get(actualPath) ?? []) if (!protectedSet.has(node)) protectSubtree(node);
     }
   }
 
@@ -581,14 +583,39 @@ export async function composeNativeScene(
       optimizeStaticSceneBatches(glbRoot, protectedSet, root, sceneDef.isWorldMap ? 22 : 24);
     }
 
-    // Play embedded animated NPCs with staggered phases
+    // Play embedded animated NPCs with staggered phases. Nodes a MOD marks `animate: false` in
+    // `sceneNodeOverrides` (statues exported with an idle clip) hold their clip's first frame instead
+    // of looping — stopping them outright would show the rig's bind (T) pose.
     if (gltf.animations && gltf.animations.length > 0) {
+      const frozenNames = new Set<string>();
+      const matchFrozen = createGlbPathMatcher(nodesByPath.keys());
+      for (const [path, ov] of Object.entries(sceneDef.sceneNodeOverrides ?? {})) {
+        if (ov?.animate !== false) continue;
+        const clean = path.replace(/^Level\//, '');
+        for (const q of new Set([path, `Level/${clean}`, clean])) {
+          for (const actual of matchFrozen(q)) {
+            for (const node of nodesByPath.get(actual) ?? []) node.traverse((c) => c.name && frozenNames.add(c.name));
+          }
+        }
+      }
       sceneMixer = new THREE.AnimationMixer(glbRoot);
       gltf.animations.forEach((clip, idx) => {
-        const action = sceneMixer!.clipAction(clip);
-        action.setLoop(THREE.LoopRepeat, Infinity);
-        action.time = (idx * 0.43) % Math.max(0.1, clip.duration);
-        action.play();
+        const isFrozen = (t: THREE.KeyframeTrack) => frozenNames.has(t.name.split('.')[0]);
+        const frozenTracks = frozenNames.size ? clip.tracks.filter(isFrozen) : [];
+        const liveClip = frozenTracks.length
+          ? new THREE.AnimationClip(clip.name, clip.duration, clip.tracks.filter((t) => !isFrozen(t)))
+          : clip;
+        if (liveClip.tracks.length) {
+          const action = sceneMixer!.clipAction(liveClip);
+          action.setLoop(THREE.LoopRepeat, Infinity);
+          action.time = (idx * 0.43) % Math.max(0.1, clip.duration);
+          action.play();
+        }
+        if (frozenTracks.length) {
+          const hold = sceneMixer!.clipAction(new THREE.AnimationClip(`${clip.name}#still`, clip.duration, frozenTracks));
+          hold.play();
+          hold.paused = true;
+        }
       });
     }
   } else {
@@ -633,18 +660,18 @@ export async function composeNativeScene(
   // event that changes ~240 events in a row took over a minute (issue #1532).
   const unityPathCache = new Map<string, THREE.Object3D[]>();
   let unityPathCacheSize = -1;
+  let unityPathMatcher: (q: string) => string[] = () => [];
   const findNodesByUnityPath = (unityPath: string): THREE.Object3D[] => {
     if (unityPathCacheSize !== nodesByPath.size) {
       unityPathCache.clear();
       unityPathCacheSize = nodesByPath.size;
+      unityPathMatcher = createGlbPathMatcher(nodesByPath.keys());
     }
     let matched = unityPathCache.get(unityPath);
     if (!matched) {
       matched = [];
-      for (const [actualPath, list] of nodesByPath.entries()) {
-        if (matchesGlbPath(actualPath, unityPath)) {
-          matched.push(...list);
-        }
+      for (const actualPath of unityPathMatcher(unityPath)) {
+        matched.push(...(nodesByPath.get(actualPath) ?? []));
       }
       unityPathCache.set(unityPath, matched);
     }

@@ -671,7 +671,7 @@ export function createStarterWuxiaMod(opts: {
     title: t('村口隐士'),
     portraitId: 'elder_sage',
     modelStyle: 'elder',
-    sex: 'male',
+    sex: 0,
     level: 8,
     exp: 0,
     maxHp: 320,

@@ -435,6 +435,15 @@ svg.ink-object {
 .ink-meter.mp i {
   background: linear-gradient(90deg, #2f456d, #5a80b9);
 }
+.ink-meter.mp.yin i {
+  background: linear-gradient(90deg, #4f2f72, #8d5cc0);
+}
+.ink-meter.mp.yang i {
+  background: linear-gradient(90deg, #9a6c12, #dcae3c);
+}
+.ink-meter.mp.harmony i {
+  background: linear-gradient(90deg, #9a9a94, #f4f2ea);
+}
 .ink-meter.tl i {
   background: linear-gradient(90deg, #995920, #c28c34);
 }

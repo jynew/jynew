@@ -75,6 +75,11 @@ export interface BagTabsExtension {
   activeSubTab?: string;
   /** Item pre-selected when the bag opens (e.g. the last used one); ignored if not listed. */
   selectItemId?: string;
+  /**
+   * New names for the bag's top-level tabs (`all`, `quest`, `consumable`, `equip`, `manual`,
+   * `hidden`), e.g. `{ quest: '收集品' }`. Shown through `tMod`, so a MOD locale may translate them.
+   */
+  tabLabels?: Partial<Record<'all' | 'quest' | 'consumable' | 'equip' | 'manual' | 'hidden', string>>;
 }
 
 export interface CoreHookMap {
@@ -637,6 +642,14 @@ export interface CoreHookMap {
   >;
 
   // ---- Console ----
+  /**
+   * Gate the debug console (backtick hotkey and the system menu button). Return `false` or
+   * `{ allow: false, reason }` to disable it, e.g. outside a debug build or during online play.
+   */
+  'console.canOpen': HookEntry<
+    { source: 'hotkey' | 'menu'; inBattle: boolean; isEventRunning: boolean },
+    boolean | { allow: boolean; reason?: string }
+  >;
   'console.onCommand': HookEntry<
     { raw: string; cmd: string; args: string[] },
     { handled: boolean; message?: string; closeConsole?: boolean }

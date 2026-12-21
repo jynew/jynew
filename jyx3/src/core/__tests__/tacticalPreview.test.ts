@@ -13,6 +13,7 @@ import {
   enemyReach,
   previewAt,
   sameCell,
+  snapTargetCell,
   stepCursor,
   targetOptions,
   type Selection,
@@ -180,5 +181,31 @@ describe('tactical UI reads the battle engine without spending a turn', () => {
         origin
       )
     ).toBe(true);
+  });
+});
+
+describe('snapTargetCell (cursor sticks to the natural target)', () => {
+  const mk = (team: 'player' | 'enemy', col: number, row: number) =>
+    ({ unitId: `${team}${col}${row}`, team, alive: true, col, row }) as never;
+  const me = mk('player', 0, 0) as { team: 'player'; col: number; row: number };
+  const ally = mk('player', 5, 5);
+  const foe = mk('enemy', 3, 3);
+  const state = { units: [me, ally, foe] } as never;
+  const centers = [pos(2, 2), pos(3, 3), pos(4, 4), pos(5, 5), pos(2, 3)];
+  const opts = (support: boolean) => ({ centers, keys: new Set(centers.map(cellKey)), support });
+  it('snaps an attack onto the enemy next to the pointed cell', () => {
+    expect(snapTargetCell(state, me as never, 'skill', opts(false), pos(2, 2))).toEqual(pos(3, 3));
+    expect(snapTargetCell(state, me as never, 'skill', opts(false), pos(4, 3))).toEqual(pos(3, 3));
+  });
+  it('snaps heal / support skills onto allies, items onto anyone, poison onto enemies', () => {
+    expect(snapTargetCell(state, me as never, 'heal', opts(false), pos(4, 4))).toEqual(pos(5, 5));
+    expect(snapTargetCell(state, me as never, 'skill', opts(true), pos(4, 4))).toEqual(pos(5, 5));
+    expect(snapTargetCell(state, me as never, 'use_poison', opts(false), pos(4, 4))).toEqual(pos(3, 3));
+    expect(snapTargetCell(state, me as never, 'item', opts(false), pos(2, 3))).toEqual(pos(3, 3));
+  });
+  it('keeps a castable cell with no target nearby, and never snaps movement', () => {
+    expect(snapTargetCell(state, me as never, 'skill', opts(false), pos(9, 9))).toBeNull();
+    expect(snapTargetCell(state, me as never, 'heal', opts(false), pos(2, 2))).toEqual(pos(2, 2));
+    expect(snapTargetCell(state, me as never, 'move', opts(false), pos(2, 2))).toEqual(pos(2, 2));
   });
 });

@@ -354,6 +354,8 @@
 .battle-actor {
   display: flex;
   align-items: center;
+  align-self: stretch;
+  min-height: 0;
   gap: 1.1em;
   width: 32%;
   max-width: 33em;
@@ -370,6 +372,10 @@
 .battle-actor > div {
   flex: 1;
   min-width: 0;
+  /* MOD unit lines (体力/状态…) can outgrow the fixed-height dock: scroll instead of spilling off-screen. */
+  max-height: 100%;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 .actor-title {
   display: flex;

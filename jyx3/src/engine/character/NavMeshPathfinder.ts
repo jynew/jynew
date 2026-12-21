@@ -121,6 +121,7 @@ export class NavMeshPathfinder {
   private readonly grid = new Map<string, number[]>();
   private readonly obstacles: RuntimeNavObstacle[] = [];
   private dynamicObstacles: RuntimeNavObstacle[] = [];
+  private characterObstacles: RuntimeNavObstacle[] = [];
   private vacatedOpenings: VacatedNavOpening[] = [];
   private walkableOverrides: WalkableAreaConfig | null = null;
   private baseGroundBounds: { halfSize: number; defaultY: number } | null = null;
@@ -265,6 +266,11 @@ export class NavMeshPathfinder {
     this.vacatedOpenings = vacatedOpenings;
   }
 
+  /** Body colliders of visible characters, refreshed by the engine while exploring. */
+  public setCharacterObstacles(obstacles: Jyx2NavObstacleMeta[]): void {
+    this.characterObstacles = obstacles.map((o) => ({ ...o, active: true }));
+  }
+
   public getDynamicObstacles(): ReadonlyArray<Jyx2NavObstacleMeta> {
     return this.dynamicObstacles;
   }
@@ -386,6 +392,12 @@ export class NavMeshPathfinder {
     if (
       this.dynamicObstacles.length > 0 &&
       this.checkObstacleList(this.dynamicObstacles, x, z, refY, inflateRadius)
+    ) {
+      return true;
+    }
+    if (
+      this.characterObstacles.length > 0 &&
+      this.checkObstacleList(this.characterObstacles, x, z, refY, inflateRadius)
     ) {
       return true;
     }

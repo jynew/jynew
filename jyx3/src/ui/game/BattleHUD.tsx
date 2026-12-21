@@ -45,7 +45,7 @@ import { useGameStore } from '../../store/gameStore';
 import { KeyHint, Back } from './controls/Controls';
 import { useControls } from './controls/controlStore';
 import { useCommands } from './controls/navigation';
-import { Confirm, Meter, Portrait, SkillArt, Vitals, renderRichWuxiaText } from './Ink';
+import { Confirm, Meter, mpMeterKind, Portrait, SkillArt, Vitals, renderRichWuxiaText } from './Ink';
 import { BagModal } from './GameModals';
 import { GameSettings } from './GameSettings';
 import type { Tactics } from './useTactics';
@@ -132,7 +132,7 @@ function PredictedHit({
           <> / {mp ? role.maxMp : role.maxHp}</>
         )}
       </div>
-      <Meter value={val} total={mp ? role.maxMp : role.maxHp} kind={mp ? 'mp' : 'hp'} delta={loss} />
+      <Meter value={val} total={mp ? role.maxMp : role.maxHp} kind={mp ? mpMeterKind(role.mpType) : 'hp'} delta={loss} />
       {loss !== undefined && (
         <div className="ink-row forecast-loss">
           {mp ? tr('预计削减') : tr('预估伤害')}
