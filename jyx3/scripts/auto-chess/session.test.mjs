@@ -255,6 +255,19 @@ test('the draft marks just the current pick and permits changing it before lock'
   assert(view().footerActions.find(a => a.actionApi === 'JhSubmit').disabled);
 });
 
+test('duplicate cards preview the next star only and stop advertising bonuses at the cap', () => {
+  const { b, view } = shoppingFixture(harness());
+  const card = () => view().tabs[0].widgets.find(w => w.kind === 'cards').items[0];
+  assert.equal(card().description, '血 +7　攻 +2　防 +1　轻 +2　绝技 +1 级');
+  b.team[0].stars = 2;
+  assert.equal(card().description, '血 +13　攻 +4　防 +3　轻 +3　绝技 +1 级');
+  assert.match(card().action.label, /升至 3 星/);
+  b.team[0].stars = 3;
+  assert.equal(card().action.label, '已满星');
+  assert(card().action.disabled);
+  assert.doesNotMatch(card().description, /绝技|\+/);
+});
+
 test('shop previews account for interest thresholds and an updated balance on the target screen', () => {
   const { view, gear, b } = shoppingFixture(harness());
   const card = view().tabs[0].widgets.find(w => w.kind === 'cards').items[0];

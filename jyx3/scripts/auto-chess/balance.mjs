@@ -67,5 +67,28 @@ for (const item of [null, ...mod.items]) {
   growth.push({ upgrade: item?.name ?? '二星', games, wins: rate({ wins, games }) });
 }
 console.table(growth);
+// Mirror each comparison with the same seed. An unarmed one-star opponent
+// alone cannot tell us whether a duplicate crowds out the other purchases.
+const weapons = mod.items.filter(i => i.type === 'weapon');
+const manuals = mod.items.filter(i => i.type === 'manual');
+const comparisons = [
+  ['二星对一星神兵', 2, (id, _, n) => [fighter(id, { weaponId: weapons[n % weapons.length].id })]],
+  ['二星对一星秘籍', 2, (id, _, n) => [fighter(id, { manualId: manuals[n % manuals.length].id, manualLevel: 1 })]],
+  ['二星对两名一星', 2, (id, other) => [fighter(id), fighter(other)]],
+  ['三星对两名一星', 3, (id, other) => [fighter(id), fighter(other)]],
+];
+console.table(comparisons.map(([scenario, stars, opponents]) => {
+  let wins = 0, games = 0;
+  for (const [a, id] of ids.entries()) for (let n = 0; n < samples; n++) {
+    const seed = a * 137 + n * 325;
+    const next = a + 1 + n % (ids.length - 1);
+    const right = opponents(ids[next % ids.length], ids[(next + 1) % ids.length], n);
+    const left = [fighter(id, { stars })];
+    if (battle(left, right, seed)) wins++;
+    if (!battle(right, left, seed)) wins++;
+    games += 2;
+  }
+  return { scenario, games, wins: rate({ wins, games }) };
+}));
 console.log({ duels, capped, frames });
 assert.equal(capped, 0, 'Check for unreachable opponents or exhausted skills');

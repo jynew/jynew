@@ -7,7 +7,7 @@ import {
 } from '../../src/core/battle/battleEngine';
 import { createRoleInstance, getEffectiveStats } from '../../src/core/rpg/roleLogic';
 import { createMarket, randomFor } from './market';
-import { STAR_GAIN, type Fighter, type TeamMember } from '../../builtin-mods/jianghu-auto-chess/scripts/shared/market';
+import { STAR_GAINS, MAX_STARS, type Fighter, type TeamMember } from '../../builtin-mods/jianghu-auto-chess/scripts/shared/market';
 import { setModRulesSource } from '../../src/core/rules/modRules';
 import type { BattlePlayback } from '../../src/sdk/story';
 import type { BattleDef, ModPackage } from '../../src/core/schema/modSchema';
@@ -35,16 +35,18 @@ export function createTactics(mod: ModPackage) {
   function party(p: Progress) {
     return p.team.map(({ characterId, stars, weaponId, manualId, manualLevel }) => {
       const role = createRoleInstance(characters.get(characterId)!);
-      const n = stars - 1;
-      role.maxHp += n * STAR_GAIN.hp;
-      role.maxMp += n * STAR_GAIN.mp;
+      if (!Number.isInteger(stars) || stars < 1 || stars > MAX_STARS) throw new Error('Invalid star count');
+      for (const gain of STAR_GAINS.slice(0, stars - 1)) {
+        role.maxHp += gain.hp;
+        role.maxMp += gain.mp;
+        role.attack += gain.attack;
+        role.defence += gain.defence;
+        role.qinggong += gain.qinggong;
+        for (const stat of ['quanzhang', 'yujian', 'shuadao', 'qimen', 'anqi'] as const) role[stat] += gain.proficiency;
+      }
       role.hp = role.maxHp;
       role.mp = role.maxMp;
-      role.attack += n * STAR_GAIN.attack;
-      role.defence += n * STAR_GAIN.defence;
-      role.qinggong += n * STAR_GAIN.qinggong;
-      for (const stat of ['quanzhang', 'yujian', 'shuadao', 'qimen', 'anqi'] as const) role[stat] += n * STAR_GAIN.proficiency;
-      for (const skill of role.skills) skill.level += n;
+      for (const skill of role.skills) skill.level += stars - 1;
       role.weaponId = weaponId;
       if (manualId) {
         const book = items.get(manualId)!;

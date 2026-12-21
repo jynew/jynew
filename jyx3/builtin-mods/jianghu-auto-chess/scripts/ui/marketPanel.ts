@@ -1,7 +1,7 @@
 // @mod-owned
 import type { CustomPanelCardItem, CustomPanelSpec, Jyx3Sdk } from 'jyx3';
 import { me, type Snapshot } from '../shared/authoritativeBattle';
-import { MAX_STARS, MAX_MANUAL_LEVEL, STAR_GAIN, interestOn, type TeamMember, type Offer } from '../shared/market';
+import { MAX_MANUAL_LEVEL, STAR_GAINS, interestOn, type TeamMember, type Offer } from '../shared/market';
 import { action, back, type Widgets } from './panelActions';
 
 type Stats = Pick<TeamMember, 'attack' | 'defence' | 'maxHp' | 'qinggong'>;
@@ -113,7 +113,8 @@ export function marketPanel(sdk: Jyx3Sdk, s: Snapshot, base: CustomPanelSpec, ba
     const owned = b.team.find(m => m.characterId === id);
     const bought = b.bought.includes(id);
     const full = !owned && b.team.length >= b.capacity;
-    const maxed = owned && owned.stars === MAX_STARS;
+    const gain = owned && STAR_GAINS[owned.stars - 1];
+    const maxed = !!owned && !gain;
     const needsTarget = kind !== 'hero' || full;
     const label = owned ? t('升至 {n} 星', { n: owned.stars + 1 }) :
       kind !== 'hero' ? t('选人') : t(full ? '换将' : '招募');
@@ -128,8 +129,8 @@ export function marketPanel(sdk: Jyx3Sdk, s: Snapshot, base: CustomPanelSpec, ba
         id, title: c.name, portraitId: c.portraitId,
         badge: owned ? stars(owned.stars) : c.title, active: !!owned && !bought && !maxed,
         subtitle: move(art.name, owned?.stars || 1) + '　·　' + t(art.description),
-        description: owned && !maxed && !bought ?
-          t('血 +{hp}　攻 +{attack}　防 +{defence}　轻 +{qinggong}　绝技 +1 级', STAR_GAIN) : stats(owned || c),
+        description: gain && !bought ?
+          t('血 +{hp}　攻 +{attack}　防 +{defence}　轻 +{qinggong}　绝技 +1 级', gain) : stats(owned || c),
         meta, action: buy, locked: bought || maxed,
       };
     }

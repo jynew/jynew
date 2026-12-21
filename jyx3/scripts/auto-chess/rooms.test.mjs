@@ -223,6 +223,25 @@ test('every starter returns by round 3 and duplicates raise actual stats and sig
   }
 });
 
+test('each star adds its own combat stats to the pristine fighter, never to the learned manual', () => {
+  const book = mod.items.find(m => m.type === 'manual');
+  const stats = ['maxHp', 'maxMp', 'attack', 'defence', 'qinggong', 'quanzhang', 'yujian', 'shuadao', 'qimen', 'anqi'];
+  for (const characterId of tactics.market.ids) {
+    const build = stars => tactics.party({ team: [{ characterId, stars, manualId: book.id, manualLevel: 1 }] })[0];
+    const base = build(1);
+    for (const [stars, bonus] of [[2, [7, 6, 2, 1, 2, 3, 3, 3, 3, 3]], [3, [20, 16, 6, 4, 5, 8, 8, 8, 8, 8]]]) {
+      const unit = build(stars);
+      assert.deepEqual(stats.map(stat => unit[stat] - base[stat]), bonus);
+      assert.equal(unit.hp, unit.maxHp);
+      assert.equal(unit.mp, unit.maxMp);
+      assert.equal(unit.level, 1);
+      assert.equal(unit.skills[0].level, stars);
+      assert.equal(unit.skills.find(s => s.skillId === book.teachesSkillId).level, 1);
+    }
+    assert.deepEqual(build(1), base);
+  }
+});
+
 test('a full party can replace a hero explicitly, keep gear, and study a new manual from level one', () => {
   const { market } = tactics;
   const p = { gold: 99, shopLevel: 1, team: [
