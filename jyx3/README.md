@@ -34,15 +34,21 @@ pnpm dev                     # Start dev server at http://localhost:1420
 
 ## Common Build & Verification Commands
 
+[Jianghu Auto Chess](docs/AUTOCHESS_VISUAL_DESIGN.md) is the **2–8 player online sample**. Web and Steam use separate lobbies. The Asia server resolves battles and standings. See the [multiplayer guide](docs/MULTIPLAYER_MOD_MODULE.md) for room creation, joining, reconnection and battle playback.
+
+`pnpm run build:local` → Steam (`sample`, `roguelike`, `autochess`)
+
+`pnpm run build:all` → Web (`sample`, `roguelike`, `jyx2`, `autochess`)
+
 ```bash
 pnpm run typecheck                                # Strict TypeScript type-checking
 pnpm test                                         # Run all Vitest unit suites
 pnpm run validate:mod                             # Validate default or target MOD / project dir
 pnpm run export:schema                            # Re-export schemas/mod.schema.json
 pnpm run generate:sdk-dts                         # Regenerate src/sdk/generatedSdkDts.ts
-pnpm run build                                    # Default Web build (sample campaign)
+pnpm run build                                    # Default build (sample + autochess)
 pnpm run build:roguelike                          # Web build: sample + roguelike
-pnpm run build:all                                # Full build: sample + roguelike + jyx2
+pnpm run build:all                                # Full build: sample + roguelike + jyx2 + autochess
 pnpm run build:web -- --mods=sample,roguelike     # Custom MOD selection (supports --interactive)
 pnpm run optimize:dist                            # Plan-A Web compression (Meshopt + WebP + FFmpeg)
 pnpm run generate:catalog -- --mods=jyx2,roguelike --base-url=https://cdn.example.com/jyx3/

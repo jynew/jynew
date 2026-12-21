@@ -27,14 +27,20 @@ pnpm dev                     # 개발 서버 실행 (http://localhost:1420)
 
 ## 자주 쓰는 명령어
 
+[강호기국](docs/AUTOCHESS_VISUAL_DESIGN.md)은 **2~8인 온라인 대전 예제**입니다. 웹과 Steam의 로비가 나뉘며 아시아 서버가 전투와 순위를 계산합니다. [멀티플레이 모듈 안내](docs/MULTIPLAYER_MOD_MODULE.md)에서 방 생성, 참가, 재접속 및 전투 재생을 확인하세요.
+
+`pnpm run build:local` → Steam (`sample`, `roguelike`, `autochess`)
+
+`pnpm run build:all` → Web (`sample`, `roguelike`, `jyx2`, `autochess`)
+
 ```bash
 pnpm run typecheck           # TypeScript 엄격 타입 검사
 pnpm test                    # 전체 Vitest 단위 테스트 실행
 pnpm run validate:mod        # MOD / 로컬 프로젝트 검증
 pnpm run export:schema       # schemas/mod.schema.json 재출력
 pnpm run generate:sdk-dts    # src/sdk/generatedSdkDts.ts 재생성
-pnpm run build               # 기본 웹 빌드 (sample)
-pnpm run build:all           # 전체 내장 MOD 빌드 (sample + roguelike + jyx2)
+pnpm run build               # 기본 빌드 (sample + autochess)
+pnpm run build:all           # 전체 내장 MOD 빌드 (sample + roguelike + jyx2 + autochess)
 pnpm run optimize:dist       # Plan-A 웹 압축 (Meshopt + WebP + FFmpeg)
 ```
 

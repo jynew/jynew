@@ -1,0 +1,114 @@
+# JYX3 MOD 联机模块与江湖棋局 v2
+
+本样例把房间会话、玩法规则、战斗播放分开。引擎提供通用能力。对局规则和房间操作由 MOD 与配套服务定义。
+
+## 先运行样例
+
+在首页找到「江湖棋局·联机自走棋」，点击「进入游戏」→「联机大厅」。网页和 Steam 大厅独立，连接失败时不会切换平台。见[玩法与实机截图](AUTOCHESS_VISUAL_DESIGN.md)。
+
+- `pnpm run dev`、`pnpm run build` 与 `pnpm run build:web` 会从[内置工程](../builtin-mods/jianghu-auto-chess)生成 `public/mods/autochess.json`。开发模式修改脚本后重启开发服务器。网页正式发布使用 `pnpm run build:all`，也可用 `--mods=autochess` 单独构建。
+- `pnpm run build:local` 在 Windows 上默认打包 `sample`、`roguelike` 与 `autochess`。用 `pnpm exec tsx scripts/auto-chess/check-steam.ts` 核对默认出包目录，或在其后指定自定义输出目录。不可将测试用的 `steam_appid.txt` 上传到 Steam。
+- 只想研究脚本时，在首页打开详情，选择「克隆到本地修改」。发布构建只读取受版本控制的内置工程。客户端和服务端都从同一份数据生成，修改战斗规则或队伍时需要同步构建并验证服务端。
+
+## MOD 开发者可复用的部分
+
+| 代码 | 职责 |
+| --- | --- |
+| `builtin-mods/jianghu-auto-chess/scripts/shared/multiplayerSession.ts` | 可复制的 TypeScript 会话层。管理身份、创建、发现、加入、准备、同步、锁房、暂离、重连、离开与旧响应失效 |
+| `src/platform/steamNetworking.ts`、`src-tauri/src/steam_lobby.rs` | 桌面原生 Steamworks 大厅、成员资料、会话票据及受限的 HTTPS 兑换 |
+| `src/sdk/story.ts`、`src/core/battle/battlePlayback.ts`、`src/store/gameStore.ts` | 通用战斗回放、输入隔离和时间轴。无房间、角色养成或排名规则 |
+| `scripts/auto-chess/rooms.mjs`、`scripts/auto-chess/tactics.ts` | 本样例的服务端赛制、配对、成长、战棋模拟和结算 |
+| `scripts/auto-chess/ledger.mjs` | 逐房间提交的 SQLite 账本，支持旧版 v2 JSON 一次性导入 |
+| `scripts/auto-chess/steam-auth.py`、`scripts/auto-chess/steam.mjs` | 官方 Steam GameServer 验票。通过进程管道收发，仅成功验证回调能放行 |
+
+新 MOD 可复制会话层，用玩法自己的类型替换 `MyBattle`。授权源前缀需要在 MOD 清单的 `network.allow` 中声明。服务地址、玩法名称和协议由调用方传入。只有实现相同协议的服务器才能直接复用此适配器。
+
+```ts
+const mp = createMultiplayerSession<MyBattle>({
+  sdk, namespace: 'my-mod.v1', protocol: 'my-mod/v1',
+  mode: '牌局', baseUrl: 'https://my-game.example/rooms-api',
+  displayName: (id) => id ? '玩家·' + id.slice(-4) : '访客',
+  maxPlayers: 6,
+});
+await mp.identify();
+const previous = mp.saved();
+const seat = previous ? await mp.resume() : await mp.createRoom('朋友局');
+const unsubscribe = mp.subscribe((state) => drawRoom(state));
+```
+
+客方使用 `mp.listRooms()`、`mp.joinRoom(id)`、`mp.setReady(true)`。房主使用 `mp.startMatch()`。消费服务端快照后调用 `mp.lockLobby()` 关闭原生大厅入口。联机期间即使在播放战斗，也要定期 `mp.sync()`。用 `mp.serverTime()` 计算倒计时，使用 `sdk.game.isActive()` 和 `sdk.game.delay(ms)` 管理脚本生命周期。UI 关闭时视需要取消订阅。`mp.detach()` 保留重连凭据，`mp.leaveRoom()` 发送离席，`mp.discard()` 清理旧恢复记录。
+
+具有轮次和目标值、可幂等执行的命令可调用 `mp.confirmPost(action, fields, stillPending)`。请求超时或网络中断时，模块先取最新快照。只有原会话仍有效且调用方确认操作仍未生效时，才对同一目标重试一次。房间创建、加入、付款等没有幂等约束的请求应另行处理。本例只对修炼、锁阵和领奖启用此策略。
+
+Steam 账号和大厅编号是十进制字符串，不能转成 JavaScript number。桌面端按账号分开保存房间定位信息，恢复时重新验票。原始票据由 Rust 直接发往项目配置 `src-tauri/steam-auth-endpoints.json` 中的确切 HTTPS 地址，禁用重定向。新的兑换服务需由桌面构建方明确加入受信配置并重新构建。Web 端在该 MOD 的本机存储中保留房间令牌。清除应用数据或切换浏览器配置可能导致 Web 席位无法恢复。
+
+## 亚服与协议
+
+生产地址为 `https://kysol.xiastart.com/api/jyx3-auto-chess`。Nginx 将该前缀转给 `127.0.0.1:8797`，systemd 单元为 `jyx3-auto-chess.service`。服务代码按时间戳安装到 `/opt/kysol/jianghu-auto-chess/versions/`，服务器状态写入 `/var/lib/jyx3-auto-chess-v2/rooms.json.sqlite`。正式对局由独立服务推进，房主离开不会中止战斗进程。
+
+| 接口 | 输入与语义 |
+| --- | --- |
+| `GET /health` | 返回协议、房间数、比赛数、Steam 验证进程是否在线。在线标记只能说明服务已连接 |
+| `GET /rooms` | 仅列出可加入的网页房间。Steam 通过原生大厅检索 |
+| `POST /rooms`、`POST /rooms/:id/join` | Web 端必须提交 `protocol=jianghu-auto-chess/v2`。新玩家标识及会话令牌由服务器生成 |
+| `POST /steam/auth` | 原生客户端提交票据。成功后按 SteamID 归并席位并轮换令牌。只接受当前应用和匹配的大厅协议 |
+| `POST /rooms/:id/sync` | 当前席位快照。`observe=true` 用于大厅断开后的只读阶段探测，不续在线时间 |
+| `POST /rooms/:id/ready`、`start`、`leave` | 准备、锁定参赛名单和退出。比赛中尚未淘汰者须明确传 `forfeit=true` 才能认输 |
+| `POST /rooms/:id/battle/train` | 传轮次、角色 ID、目标修炼次数。相同目标重试不会重扣银两 |
+| `POST /rooms/:id/battle/submit` | 只锁定本轮服务器持有的阵容。客户端不能指定攻击、防御、胜者或对手 |
+| `POST /rooms/:id/battle/replay` | 传轮次和本轮战报号。两端得到相同动作、移动、技能格、伤害与时间顺序，阵营和胜负按观看者转换 |
+| `POST /rooms/:id/battle/ack` | 提交轮次和 `hp`、`attack`、`defence` 三选一。重复请求不叠加奖励 |
+
+席位请求把 `playerId` 和 `sessionToken` 放在 HTTPS JSON 请求体中。快照不返回他人的令牌。服务器限制请求体、访问频率和房间总数。请勿把 Steam 票据、会话令牌、完整用户编号或本机账号文件写入报告。
+
+服务器基于 JYX3 当前战棋模块创建双方角色，执行原有 AI、移动、武学、治疗、休息和回合推进。每场交锋最多执行 96 次行动决策，毒伤或追加施法会产生额外记录。达到上限后按存活角色剩余气血比例总和比较，再以固定种子处理平局。对局不依赖某端的伤害上报。引擎按绝对时间播放动作，后台恢复时直接应用落后的状态增量，不在本地再次判胜或发奖。
+
+双方以服务器的 `resolvedAt + 1800 ms` 作为回放起点，留出一轮同步和取战报的时间。提前收到的一端等到该时间，晚到的一端从相应进度开始。终局回放已开始超过 10 秒后重新进入的玩家，可以从头观看这场交锋。网络时延、渲染负载仍会影响画面出现的时间。录制脚本会记录 `hud-arrival`，表示在同一台测试机上观察到两端首次显示战斗面板的时间差。
+
+## 超时和异常
+
+| 现场情况 | 行为 |
+| --- | --- |
+| 进入房间 | 2–8 个独立席位。Steam 要求各自通过验票并核对原生大厅成员。没有自动填充的对手 |
+| 房主掉线或不点开始 | 约 15 秒无心跳视为离线，等待房优先交接。至少两人在线准备后，25 秒可跳过未准备席位，45 秒自动开局。离线约 45 秒移除等待席，等待房最长 10 分钟 |
+| 比赛中断网 | 保留原席位。重试按 1、2、4、8 秒退避。重新进入后以服务器当前阶段为准，较旧响应不能覆盖新状态 |
+| 不锁阵 | 备战常规 40 秒，到时按已有阵容自动出战。仅剩连续缺席者且其他玩家完成操作时，将等待缩短至阶段开始后 12 秒，至少留约 3 秒且不延长原截止。重新修炼可恢复常规时间 |
+| 不选奖励 | 常规战果窗口 65 秒，包括播放时间。其余玩家都选完且仅剩自动出战席位时提前收尾。到时默认选择防御 |
+| 恶意在线挂机 | 统计实际锁阵行为，心跳不抵扣缺席。连续 3 轮未锁阵判离。正常出战重置计数。所有人缺席时流局，不产生虚构冠军 |
+| 奇数席位或被淘汰 | 轮空优先照顾轮空次数少的玩家。淘汰者不阻塞出战或奖励，可以看排名或直接离开 |
+| 掉线、旧包与重启 | 拒绝旧轮次和旧令牌。服务重启时对已到期的正在比赛阶段补恢复时间。终局通常保留 12 小时，归档达到容量时优先回收最旧记录 |
+| 结局 | 只余一名存活玩家或到第 8 轮终局。双方显示相同排名、胜负、声望和末轮战报号 |
+
+## 在 jyx3 目录运行
+
+亚服使用 Node 22.23.3 的 `node:sqlite`。以下测试默认不连接 Steam 或线上服务。
+
+```powershell
+pnpm run validate:mod builtin-mods/jianghu-auto-chess
+pnpm run test:autochess
+cargo test --manifest-path src-tauri/Cargo.toml --lib
+```
+
+使用 `node scripts/auto-chess/live-web.mjs --kysol` 可在亚服创建两个临时网页席位，实测掉线、保持心跳的挂机和自动结算。服务端验票和 Web 自检相互独立。部署用 `node scripts/auto-chess/stage-steam.mjs` 离线提取 Linux 运行库，再将 `release/auto-chess-server/` 的内容及 `scripts/deploy-jyx3-auto-chess-server.sh` 上传到专用 staging 目录。检查当前无活跃比赛后执行部署脚本。脚本核验运行库、试算一次交锋、安装独立服务并检查 Steam 验票进程，启动失败时恢复之前的服务配置。
+
+双端录像工具使用已安装的 Chrome 与 Playwright 的录屏功能。Obscura 缺少该录屏接口。所有自动化页面静音，两个进程均经正常 UI 入局。测试工具目录独立于游戏依赖。
+
+```powershell
+npm install --prefix .cache/jhqa playwright-core@1.66.1 --no-audit --no-fund --ignore-scripts
+pnpm run build:web -- --mods=autochess
+pnpm exec vite preview --host 127.0.0.1 --port 1420 --strictPort
+```
+
+在另一个终端执行 `node scripts/auto-chess/record-web.mjs --kysol`。两端直接从内置入口打开棋局，结果写入 `.cache/jhqa/`。可增加 `--disconnect` 录制断线与暂离场景，或 `--relaunch` 让客方在第一轮重载并恢复。请注意，这项测试会在真实亚服创建网页房间。
+
+`--loss` 只丢弃第一轮的修炼回包、锁阵请求和领奖回包。测试程序会核对后续银两、奖励和缺席次数。单独使用 `--idle-host` 时，房主建房后一直保持在线，不再点击任何按钮，客方正常操作。程序会核对自动开局、两次自动出战和默认防御奖励，以及第三轮的缺席判离。
+
+用 `node scripts/auto-chess/mux-web.mjs <录制目录> <输出.mp4>` 将两个视角和事件章节合成 H.264 视频。默认输出 2016 × 700，可选 `--full` 输出 2880 × 1000。该命令使用 Windows 的微软雅黑和支持 drawtext 的 FFmpeg。用 `node scripts/auto-chess/compare-web.mjs <网页账本摘要.json> <evidence.jsonl>` 在本地核对正常打到终局的双方战报、提交轮次、胜负和排名。
+
+`node scripts/auto-chess/live-eight-web.mjs --kysol` 使用单独的测试模式，在亚服开一个 8 席网页房。它会等待房主离线交接和自动开局，主动认输一个席位，保持另一个席位在线但不锁阵，再核对所有配对、轮空和最终排名。请避开对局高峰运行，不要并发启动多批。
+
+## Steam 双机验收
+
+两台独立登录测试机都需打开原生客户端。录制前核对是 Steam 大厅，双方从建房和加入开始，在终局至少停留 8 秒。验收时在亚服对指定房间运行 `node verify-match.mjs <Steam大厅编号>`。脚本读取账本，要求两个不同的 Steam 席位、各轮双方实际锁阵、相互对应的统一战报和正常对战结束。仅加 `--web` 才接受网页房号，报告会明确写出 Steam 账号数为 0。脚本不会输出个人账号、密钥或会话信息。
+
+同一个账号启动两个原生进程时，亚服应只保留一个有效席位并拒绝开局。此测试只能覆盖验票、重连、凭据轮换和拒绝重复占位。验收双账号对局时，仍须取得双方各自的 Steam 身份和同一局的完整战报。

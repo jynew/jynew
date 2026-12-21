@@ -23,7 +23,7 @@
 
 <br/>
 
-[內建模組](#內建三大官方模組) · [俠啟STUDIO](#俠啟studio) · [技術架構](#技術架構) · [快速開始](#快速開始) · [歷史版本](#歷史版本-jyx2) · [文件導覽](#文件導覽) · [開源致謝](#第三方開源元件與致謝)
+[內建模組](#內建四大官方模組) · [俠啟STUDIO](#俠啟studio) · [技術架構](#技術架構) · [快速開始](#快速開始) · [歷史版本](#歷史版本-jyx2) · [文件導覽](#文件導覽) · [開源致謝](#第三方開源元件與致謝)
 
 </div>
 
@@ -38,9 +38,9 @@
 
 ---
 
-## 內建三大官方模組
+## 內建四大官方模組
 
-所有內建模組開箱即玩，存檔、原聲音樂庫與角色立繪庫均依 MOD 自動隔離。
+網頁版提供下列四個模組。Steam 預設內建《渡城殘魂傳》《無限肉鴿武俠 DEMO》和《江湖棋局》。
 
 ### 1. 《金庸群俠傳 3D 復刻版》 `jyx2-remake`
 
@@ -117,6 +117,23 @@
     </td>
   </tr>
 </table>
+
+### 4. 《江湖棋局·連線自走棋》 `jianghu-auto-chess`
+
+**2–8 人線上對弈**。在首頁選擇「江湖棋局」→「進入遊戲」→「連線大廳」。一人開房，其他人加入並準備。每輪以銀兩修煉俠客，鎖定陣容後觀看 3D 戰棋交鋒，戰後從三項獎勵中選一項。聲望歸零即淘汰，最多 8 輪，由亞服統一結算。
+
+![Jianghu Auto Chess](./jyx3/public/assets/mods/autochess-banner.webp)
+
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="./jyx3/docs/visuals/autochess-training.webp" alt="修煉俠客與鎖定陣容" width="100%" /><br/><sub>修煉俠客與鎖定陣容</sub></td>
+    <td width="50%" align="center"><img src="./jyx3/docs/visuals/autochess-battle.webp" alt="3D 戰棋自動交鋒" width="100%" /><br/><sub>3D 戰棋自動交鋒</sub></td>
+  </tr>
+</table>
+
+網頁與 Steam 使用獨立大廳。Steam 玩家須各自登入不同帳號。斷線後可從大廳選擇「重回棋局」。
+
+[開啟網頁版](https://jynew.github.io/jynew/#/title/jianghu-auto-chess) · [玩法與實機截圖](./jyx3/docs/AUTOCHESS_VISUAL_DESIGN.md) · [模組原始碼](./jyx3/builtin-mods/jianghu-auto-chess) · [重用連線模組](./jyx3/docs/MULTIPLAYER_MOD_MODULE.md)
 
 ---
 
@@ -243,8 +260,8 @@ pnpm dev
 pnpm run typecheck             # TypeScript 嚴格型別檢查
 pnpm test                      # 執行全部 Vitest 單元測試
 pnpm run validate:mod          # 驗證預設或指定 MOD / 本地專案
-pnpm run build                 # 正式打包（預設僅含 sample 渡城殘魂傳）
-pnpm run build:all             # 全量打包（sample + roguelike + jyx2 + Plan-A 壓縮）
+pnpm run build                 # 預設打包（sample + autochess）
+pnpm run build:all             # 全量打包（sample + roguelike + jyx2 + autochess + Plan-A 壓縮）
 pnpm run deploy:pages          # 一鍵發布 Web 成品至 GitHub Pages
 pnpm run tauri:dev             # 啟動 Tauri v2 桌面輕端除錯
 pnpm run tauri:build           # 打包 Windows / macOS / Linux 原生安裝包

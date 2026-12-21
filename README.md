@@ -40,7 +40,7 @@ Completely rebuilt from the ground up with **Three.js + React 19 + TypeScript 5 
 
 ## Official Built-in MODs
 
-All built-in MODs are playable out of the box, with automatic per-MOD isolation for save slots, soundtrack banks, and character portrait atlases.
+The web release includes all four MODs below. Steam includes Echoes of Ducheng, Endless Wuxia Roguelike DEMO and Jianghu Auto Chess by default.
 
 ### 1. *Heroes of Jin Yong 3D Remake* `jyx2-remake`
 
@@ -117,6 +117,23 @@ An auto-battler tactical tower-climbing Roguelike MOD set in Nameless Valley: **
     </td>
   </tr>
 </table>
+
+### 4. *Jianghu Auto Chess* `jianghu-auto-chess`
+
+**2–8 players online.** Open Jianghu Auto Chess, choose **Play**, then enter the multiplayer lobby. Create a room or join one and ready up. Each round, spend silver to train heroes, lock in your lineup, watch a 3D tactical battle and pick one of three rewards. At zero reputation you are eliminated. The Asia server ranks the players after up to eight rounds.
+
+![Jianghu Auto Chess](./jyx3/public/assets/mods/autochess-banner.webp)
+
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="./jyx3/docs/visuals/autochess-training.webp" alt="Train heroes and lock in the lineup" width="100%" /><br/><sub>Train heroes and lock in the lineup</sub></td>
+    <td width="50%" align="center"><img src="./jyx3/docs/visuals/autochess-battle.webp" alt="Automatic 3D tactical battle" width="100%" /><br/><sub>Automatic 3D tactical battle</sub></td>
+  </tr>
+</table>
+
+Web and Steam have separate lobbies. Each Steam player needs a distinct account. Rejoin a disconnected match from the lobby.
+
+[Play on the web](https://jynew.github.io/jynew/#/title/jianghu-auto-chess) · [How to play & screenshots (中文)](./jyx3/docs/AUTOCHESS_VISUAL_DESIGN.md) · [MOD source](./jyx3/builtin-mods/jianghu-auto-chess) · [Multiplayer SDK guide (中文)](./jyx3/docs/MULTIPLAYER_MOD_MODULE.md)
 
 ---
 
@@ -243,8 +260,8 @@ pnpm dev
 pnpm run typecheck             # Strict TypeScript type-checking
 pnpm test                      # Run all Vitest headless & engine suites
 pnpm run validate:mod          # Validate default or target MOD / local project
-pnpm run build                 # Production build (default: sample campaign)
-pnpm run build:all             # Full build (sample + roguelike + jyx2 + Plan-A compression)
+pnpm run build                 # Default build (sample + autochess)
+pnpm run build:all             # Full build (sample + roguelike + jyx2 + autochess + Plan-A compression)
 pnpm run deploy:pages          # Deploy Web build to GitHub Pages
 pnpm run tauri:dev             # Launch Tauri v2 desktop shell in dev mode
 pnpm run tauri:build           # Package native Windows / macOS / Linux installers

@@ -4,7 +4,7 @@
  * Every release (Steam upload or Pages deployment that bumps the app version) adds an entry at the
  * top, whose `version` equals `package.json`'s. Notes cover the platform itself (engine, store
  * home, STUDIO editor, SDK, PC/Steam client) and the standard built-in MODs shipped with it
- * (`sample`, `roguelike`); never third-party or Workshop MODs.
+ * (`sample`, `roguelike`, `autochess`); never third-party or Workshop MODs.
  *
  * Each item is a zh-CN i18n key: add the same key to every catalog in
  * `src/core/i18n/locales/<locale>/changelog.ts`. `changelog.test.ts` enforces both rules.

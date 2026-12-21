@@ -6,7 +6,9 @@
 
 ## 1. Architecture Overview
 
-Because `jyx3/public/assets/` and `jyx3/public/mods/` are generated offline from read-only `../jyx2` (including Unity batchmode 3D exports) and git-ignored, GitHub Actions cannot run Unity directly. Instead, deployment separates **heavy pre-optimized assets** from **fast source code CI**:
+The default GitHub Pages and Cloudflare Pages builds ship `sample,roguelike,jyx2,autochess`. The first three packages and heavy 3D assets are extracted offline from the read-only archive. The [Jianghu Auto Chess project](../builtin-mods/jianghu-auto-chess) and its cover are checked in. Both CI builds regenerate this MOD from the selected revision, so even a previous three-package asset archive can work when it contains the shared models, portraits and residence scene.
+
+Run `pnpm run build:web -- --mods=autochess` to verify the sample alone. For the full release, `pnpm run build:all` followed by `pnpm run pack:assets -- --skip-build` builds and verifies the four-package archive locally. Web clients need access to the [Asia server](MULTIPLAYER_MOD_MODULE.md). Static uploads do not restart the server.
 
 ```
 Local Dev (when 3D/MOD assets change)
@@ -48,8 +50,8 @@ Every web build also writes `dist/mods/<key>.assets.json` (one per bundled MOD) 
      ```
      This builds the `/jynew/` Plan-A bundle, pushes a single orphan commit to `gh-pages`, and enables GitHub Pages at `https://jynew.github.io/jynew/` without triggering CI.
    - **GitHub Actions manual workflow** (once `.github/workflows/deploy-jyx3-web.yml` is on the repository's default branch):
-     Trigger deployment via `gh workflow run deploy-jyx3-web.yml --ref jyx3` or GitHub Actions → **Deploy JYX3 Web → Run workflow**.
-   - Only re-run `pnpm run publish:assets` when 3D scenes, textures, audio, or built-in MOD JSONs change.
+     Trigger deployment via `gh workflow run deploy-jyx3-web.yml --ref main` or GitHub Actions → **Deploy JYX3 Web → Run workflow**.
+   - Refresh the release archive when imported packages or shared assets change. Pure chess script changes are picked up from Git.
 
 ---
 

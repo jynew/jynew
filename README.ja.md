@@ -23,7 +23,7 @@
 
 <br/>
 
-[公式内蔵MOD](#公式内蔵3大mod) · [XiaStart STUDIO](#xiastart-studio) · [技術アーキテクチャ](#技術アーキテクチャ) · [クイックスタート](#クイックスタート) · [旧版アーカイブ](#旧版アーカイブ-jyx2) · [ドキュメント](#ドキュメント一覧) · [オープンソース謝辞](#サードパーティオープンソース謝辞)
+[公式内蔵MOD](#公式内蔵4大mod) · [XiaStart STUDIO](#xiastart-studio) · [技術アーキテクチャ](#技術アーキテクチャ) · [クイックスタート](#クイックスタート) · [旧版アーカイブ](#旧版アーカイブ-jyx2) · [ドキュメント](#ドキュメント一覧) · [オープンソース謝辞](#サードパーティオープンソース謝辞)
 
 </div>
 
@@ -38,9 +38,9 @@
 
 ---
 
-## 公式内蔵3大MOD
+## 公式内蔵4大MOD
 
-すべての内蔵MODはすぐプレイ可能で、セーブデータ・BGM音源・キャラクター立ち絵はMODごとに自動分離されます。
+Web版には以下の4作品が含まれます。Steam版の標準構成は『渡城残魂伝』『無限ローグライク武侠 DEMO』『江湖棋局』の3作品です。
 
 ### 1. 『金庸群侠伝 3D リメイク』 `jyx2-remake`
 
@@ -117,6 +117,23 @@
     </td>
   </tr>
 </table>
+
+### 4. 『江湖棋局・対戦オートチェス』 `jianghu-auto-chess`
+
+**2～8人のオンライン対戦**。ホームで「江湖棋局」を選び、対戦ロビーで部屋を作成するか、参加して準備を完了します。銀両で侠客を鍛え、編成を確定すると3Dの自動戦闘が始まります。戦闘後は3つの報酬から1つを選びます。名声がゼロになると脱落し、最大8回戦でアジアサーバーが順位を決定します。
+
+![Jianghu Auto Chess](./jyx3/public/assets/mods/autochess-banner.webp)
+
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="./jyx3/docs/visuals/autochess-training.webp" alt="侠客の育成と編成" width="100%" /><br/><sub>侠客の育成と編成</sub></td>
+    <td width="50%" align="center"><img src="./jyx3/docs/visuals/autochess-battle.webp" alt="3Dの自動戦闘" width="100%" /><br/><sub>3Dの自動戦闘</sub></td>
+  </tr>
+</table>
+
+Web版とSteam版は別々のロビーを使用します。Steam版は各自別のアカウントが必要です。切断後はロビーから復帰できます。
+
+[Web版で遊ぶ](https://jynew.github.io/jynew/#/title/jianghu-auto-chess) · [遊び方と画面例（中国語）](./jyx3/docs/AUTOCHESS_VISUAL_DESIGN.md) · [MODのソース](./jyx3/builtin-mods/jianghu-auto-chess) · [対戦機能の実装（中国語）](./jyx3/docs/MULTIPLAYER_MOD_MODULE.md)
 
 ---
 
@@ -225,8 +242,8 @@ pnpm dev
 pnpm run typecheck             # TypeScript 厳格型チェック
 pnpm test                      # 全 Vitest ユニットテスト実行
 pnpm run validate:mod          # MOD / ローカルプロジェクトの Schema 検証
-pnpm run build                 # 本番ビルド（デフォルト：sample）
-pnpm run build:all             # 全内蔵MODビルド（sample + roguelike + jyx2 + Plan-A 圧縮）
+pnpm run build                 # 標準ビルド（sample + autochess）
+pnpm run build:all             # 全内蔵MODビルド（sample + roguelike + jyx2 + autochess + Plan-A 圧縮）
 pnpm run deploy:pages          # GitHub Pages へワンクリック公開
 pnpm run tauri:dev             # Tauri v2 デスクトップ開発起動
 pnpm run tauri:build           # Windows / macOS / Linux ネイティブパッケージ生成

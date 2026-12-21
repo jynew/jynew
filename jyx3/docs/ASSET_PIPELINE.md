@@ -53,12 +53,14 @@ Per `jyx3/.gitignore`:
 During `vite build`, `jyx3ModCatalogPlugin` injects `__JYX3_BUILD_CONFIG__`, writes `dist/mods/catalog.json`, and calls `pruneDistForSelectedMods(DIST_DIR, selectedMods)` to remove unused MOD JSONs, scenes, models, portraits, and music banks from `dist/`:
 
 ```bash
-pnpm run build                                # Default: sample (渡城残魂传) only
-pnpm run build:sample                         # Same as above via build-web.ts (+ compression)
+pnpm run build                                # Default: sample + autochess
+pnpm run build:sample                         # Only sample (+ compression)
 pnpm run build:roguelike                      # sample + roguelike
-pnpm run build:all                            # sample + roguelike + jyx2 (full)
+pnpm run build:all                            # sample + roguelike + jyx2 + autochess (full)
 pnpm run build:web -- --mods=sample,roguelike # Custom subset (supports --interactive / --list)
 ```
+
+The checked-in `builtin-mods/jianghu-auto-chess/` project is assembled into `public/mods/autochess.json` at build time. Its manifest keeps the shared `sample/00_mochuanlinju.*` scene files even when the story sample is excluded. The tracked cover lives in `public/assets/mods/`. Do not source packages from player workspaces in `local-mods/`.
 
 ### 5.2 Plan-A Web Dist Optimization (`scripts/optimize-web-dist.ts`)
 `pnpm run optimize:dist` (and `build-web.ts`) compresses `dist/` in-place with content-addressed caching in `jyx3/.cache/`:

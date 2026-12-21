@@ -29,15 +29,21 @@ pnpm dev                     # 啟動開發伺服器，造訪 http://localhost:1
 
 ## 常用建置與驗證指令
 
+**連線範例** [江湖棋局](docs/AUTOCHESS_VISUAL_DESIGN.md) 支援 2–8 人對弈。網頁與 Steam 各有獨立大廳，由亞服計算戰鬥與排名。[連線模組](docs/MULTIPLAYER_MOD_MODULE.md) 示範如何開房、加入、重新連線和播放戰報。
+
+`pnpm run build:local` → Steam (`sample`, `roguelike`, `autochess`)
+
+`pnpm run build:all` → Web (`sample`, `roguelike`, `jyx2`, `autochess`)
+
 ```bash
 pnpm run typecheck                                # TypeScript 嚴格檢查
 pnpm test                                         # 執行全部 Vitest 單元測試
 pnpm run validate:mod                             # 驗證預設或指定 MOD / 本地專案目錄
 pnpm run export:schema                            # 重新匯出 schemas/mod.schema.json
 pnpm run generate:sdk-dts                         # 重新產生 src/sdk/generatedSdkDts.ts
-pnpm run build                                    # 預設打包（僅含 sample 渡城殘魂傳）
+pnpm run build                                    # 預設打包（sample + autochess）
 pnpm run build:roguelike                          # 打包：sample + roguelike
-pnpm run build:all                                # 全量打包：sample + roguelike + jyx2
+pnpm run build:all                                # 全量打包：sample + roguelike + jyx2 + autochess
 pnpm run optimize:dist                            # Plan-A Web 打包壓縮（Meshopt + WebP + FFmpeg）
 ```
 
