@@ -15,7 +15,9 @@ async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Prom
  * absent and use the MOD's REST endpoint instead.
  */
 export function getSteamLobbyTransport(): SteamLobbyTransport | undefined {
-  if (!isTauriRuntime()) return undefined;
+  if (!isTauriRuntime() || !(window as Window & { __JYX3_STEAM_LOBBIES__?: boolean }).__JYX3_STEAM_LOBBIES__) {
+    return undefined;
+  }
   return {
     available: () => true,
     // Propagate errors. Treating an SDK disconnect as an empty response can silently

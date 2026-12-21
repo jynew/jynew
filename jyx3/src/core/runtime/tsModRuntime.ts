@@ -695,6 +695,8 @@ export class TsModRuntime implements CoreHookInvoker {
     };
 
     const getAdapter = () => this.adapter;
+    const lobby = this.mod.network?.steamLobby;
+    const lobbyScope = lobby ? this.mod.meta.id + '/' + lobby : undefined;
 
     const sdk: Jyx3Sdk = {
       hook: (hookName, handler, opts) =>
@@ -1074,20 +1076,24 @@ export class TsModRuntime implements CoreHookInvoker {
             this.adapter.netFetch ?? globalThis.fetch?.bind(globalThis)
           ),
         allowed: () => [...(this.adapter.getMod().network?.allow ?? [])],
-        steam: this.adapter.steamLobbyTransport && {
+        steam: !lobbyScope || !this.adapter.steamLobbyTransport ? undefined : {
           available: () => !this.disposed && !!this.adapter.steamLobbyTransport?.available(),
           request: async (path, method, body) => {
             if (this.disposed) return null;
             if (typeof path !== 'string' || !/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(path)) {
               throw new Error('invalid-steam-request');
             }
+            const payload = body == null ? {} : JSON.parse(JSON.stringify(body));
+            if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('invalid-steam-request');
+            if (payload.scope !== undefined && payload.scope !== lobbyScope) throw new Error('steam-scope-mismatch');
+            payload.scope = lobbyScope;
             if (path === 'authenticate') {
-              const endpoint = (body as { endpoint?: string } | undefined)?.endpoint;
-              if (!endpoint || !isModNetUrlAllowed(endpoint, this.adapter.getMod().network?.allow)) {
+              const endpoint = payload.endpoint;
+              if (typeof endpoint !== 'string' || !isModNetUrlAllowed(endpoint, this.adapter.getMod().network?.allow)) {
                 throw new Error('steam-endpoint-not-allowed');
               }
             }
-            return this.adapter.steamLobbyTransport!.request(path, method, body);
+            return this.adapter.steamLobbyTransport!.request(path, method, payload);
           },
         },
       },

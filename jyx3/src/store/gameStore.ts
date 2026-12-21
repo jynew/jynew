@@ -806,6 +806,15 @@ function writeModStorageObj(modId: string, obj: Record<string, unknown>): void {
   }
 }
 
+// Rebooting scripts for a new game keeps its lobby. Leaving the MOD releases
+// native membership only. The authority retains any resumable match.
+function releaseModLobby(mod: ModPackage, next?: ModPackage): void {
+  const version = mod.network?.steamLobby;
+  if (!version || (next?.meta.id === mod.meta.id && next.network?.steamLobby === version)) return;
+  const scope = mod.meta.id + '/' + version;
+  void getSteamLobbyTransport()?.request('release', 'POST', { scope }).catch(() => {});
+}
+
 function disposeModExtensionRuntime(
   get: () => GameStoreState,
   set: (partial: Partial<GameStoreState>) => void
@@ -1892,6 +1901,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   setActiveMod: (mod, origin) => {
+    releaseModLobby(get().activeMod, mod);
     const cloned = cloneMod(mod);
     void setActiveModI18nContext(cloned.meta.id, cloned.locales, cloned.uiTerms);
     audioEngine.setMusicPrefix(resolveModMusicPrefix(cloned));
@@ -1906,6 +1916,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   launchModFromStore: (mod, target = 'title', origin) => {
+    releaseModLobby(get().activeMod, mod);
     clearBattleTimers();
     endStorySession();
     activeBattleSessionId++;
@@ -1955,6 +1966,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   exitToStore: () => {
+    releaseModLobby(get().activeMod);
     clearBattleTimers();
     endStorySession();
     activeBattleSessionId++;

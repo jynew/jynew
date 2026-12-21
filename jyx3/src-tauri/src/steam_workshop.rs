@@ -753,7 +753,7 @@ struct SteamSdkInner {
     connected: bool,
     attempted_init: bool,
     pump_started: bool,
-    current_lobby: Option<u64>,
+    current_lobby: Option<lobby::ActiveLobby>,
 }
 
 pub struct SteamSdkManager {
@@ -847,6 +847,7 @@ impl SteamSdkManager {
                         (api.shutdown)();
                     }
                 }
+                guard.current_lobby = None;
                 guard.connected = false;
             } else {
                 if let Some(api) = guard.api.as_ref() {
@@ -917,6 +918,7 @@ impl SteamSdkManager {
                         (api.shutdown)();
                     }
                 }
+                guard.current_lobby = None;
                 guard.connected = false;
             }
         }

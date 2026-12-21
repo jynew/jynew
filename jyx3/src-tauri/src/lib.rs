@@ -1156,7 +1156,12 @@ pub fn run() {
         context.set_assets(Box::new(DiskDirAssets::new(dummy_root, prev)));
     }
 
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(all(desktop, feature = "local-bundle"))]
+    let builder = builder.append_invoke_initialization_script(
+        "Object.defineProperty(window, '__JYX3_STEAM_LOBBIES__', { value: true });",
+    );
+    let app = builder
         .plugin(tauri_plugin_opener::init())
         .register_uri_scheme_protocol("jyx3mod", |ctx, request| {
             let empty_cors = |status: StatusCode| -> Response<Vec<u8>> {

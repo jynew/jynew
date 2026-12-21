@@ -321,7 +321,8 @@ export interface Jyx3NetSdk {
   request: (req: ModNetRequest) => Promise<ModNetResponse>;
   /** The declared `network.allow` prefixes. */
   allowed: () => string[];
-  /** Host-provided Steamworks lobby transport. Web builds leave this undefined. */
+  /** Available to MODs declaring network.steamLobby on a Steam build. Lobby scope is
+   * fixed to `<MOD id>/<declared version>`. It remains native during disconnects. */
   steam?: {
     available: () => boolean;
     request: (path: string, method: 'GET' | 'POST', body?: unknown) => Promise<unknown | null>;
@@ -332,7 +333,7 @@ export interface Jyx3NetSdk {
 export interface Jyx3GameSdk {
   /** False once the owning script runtime has been disposed. Check before handling late network replies. */
   isActive: () => boolean;
-  /** Non-blocking pause for polling APIs and retry backoff. */
+  /** Non-blocking pause for polling and retry backoff. Unloading this runtime cancels pending delays. */
   delay: (ms: number) => Promise<void>;
   /**
    * Starts the new-game flow (naming, roll) as if "New game" was pressed, with `params` handed to

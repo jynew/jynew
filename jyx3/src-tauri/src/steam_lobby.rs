@@ -100,6 +100,20 @@ struct Matches {
     count: u32,
 }
 
+#[derive(Clone)]
+pub(super) struct ActiveLobby {
+    id: u64,
+    user: u64,
+    scope: String,
+    pending_leave: bool,
+}
+
+impl ActiveLobby {
+    fn for_scope(&self, me: u64, scope: &str) -> Option<u64> {
+        (self.user == me && self.scope == scope && !self.pending_leave).then_some(self.id)
+    }
+}
+
 #[derive(Deserialize)]
 pub struct SteamLobbyRequest {
     path: String,
@@ -258,17 +272,45 @@ impl SteamSdkManager {
     fn exchange(&self, req: SteamLobbyRequest) -> Result<Value, String> {
         static REQUEST: Mutex<()> = Mutex::new(());
         let _serial = REQUEST.lock().map_err(|_| "steam-locked")?;
+        let body = req.body.unwrap_or(Value::Null);
+        let path: Vec<_> = req.path.split('/').collect();
+        let scope = field(&body, "scope", "");
+        if scope.is_empty() || scope.len() > 180 {
+            return Err("invalid-steam-scope".into());
+        }
+        let mode = field(&body, "mode", "");
+        let method = req.method.as_str();
+        let release = method == "POST" && path == ["release"];
+        if release {
+            let mut guard = self.inner.lock().map_err(|_| "steam-locked")?;
+            if let Some(lobby) = guard.current_lobby.as_mut().filter(|l| l.scope == scope) {
+                lobby.pending_leave = true;
+            } else {
+                return Ok(json!({"left":false}));
+            }
+        }
         if !self.ensure_initialized(true) {
             return Err("steam-unavailable".into());
         }
-        let body = req.body.unwrap_or(Value::Null);
-        let path: Vec<_> = req.path.trim_matches('/').split('/').collect();
-        let scope = field(&body, "scope", "");
-        let mode = field(&body, "mode", "");
-        let current = self.inner.lock().map_err(|_| "steam-locked")?.current_lobby;
-        let method = req.method.as_str();
+        let me = self.lobby_call(|s| Ok(s.me))?;
+        let mut active = self
+            .inner
+            .lock()
+            .map_err(|_| "steam-locked")?
+            .current_lobby
+            .clone();
+        if let Some(old) = active.as_ref().filter(|l| l.pending_leave || l.user != me) {
+            if old.user == me {
+                self.lobby_call(|s| Ok(unsafe { (s.api.leave)(s.mm, old.id) }))?;
+            }
+            self.inner.lock().map_err(|_| "steam-locked")?.current_lobby = None;
+            active = None;
+        }
+        if release {
+            return Ok(json!({"left":true}));
+        }
+        let current = active.as_ref().and_then(|l| l.for_scope(me, scope));
         if method == "GET" && path == ["identity"] {
-            let me = self.lobby_call(|s| Ok(s.me))?;
             return Ok(
                 json!({"playerId":me.to_string(),"appId":self.app_id(),"lobbyId":current.map(|v|v.to_string())}),
             );
@@ -302,15 +344,23 @@ impl SteamSdkManager {
         let joining =
             method == "POST" && path.len() == 3 && path[0] == "rooms" && path[2] == "join";
         if created || joining {
-            if let Some(existing) = current {
-                if let Ok(v) = self.lobby_call(|s| s.snapshot(existing)) {
-                    if v["room"]["scope"] == scope
-                        && v["room"]["mode"] == mode
-                        && (created || path[1] == existing.to_string())
+            if let Some(existing) = active {
+                match self.lobby_call(|s| s.snapshot(existing.id)) {
+                    Ok(v)
+                        if joining
+                            && current == Some(existing.id)
+                            && v["room"]["scope"] == scope
+                            && v["room"]["mode"] == mode
+                            && v["room"]["status"] == "waiting"
+                            && path[1] == existing.id.to_string() =>
                     {
-                        return Ok(v);
+                        return Ok(v)
                     }
-                    return Err("steam-already-in-lobby".into());
+                    Ok(_) => return Err("steam-already-in-lobby".into()),
+                    Err(e) if e == "steam-not-in-lobby" => {
+                        self.inner.lock().map_err(|_| "steam-locked")?.current_lobby = None;
+                    }
+                    Err(e) => return Err(e),
                 }
             }
             let lobby = if created {
@@ -334,7 +384,12 @@ impl SteamSdkManager {
             if result.is_err() {
                 let _ = self.lobby_call(|s| Ok(unsafe { (s.api.leave)(s.mm, lobby) }));
             } else {
-                self.inner.lock().map_err(|_| "steam-locked")?.current_lobby = Some(lobby)
+                self.inner.lock().map_err(|_| "steam-locked")?.current_lobby = Some(ActiveLobby {
+                    id: lobby,
+                    user: me,
+                    scope: scope.to_owned(),
+                    pending_leave: false,
+                })
             }
             return result;
         }
@@ -343,10 +398,17 @@ impl SteamSdkManager {
         }
         let lobby = id(&json!(path[1]))?;
         let action = path.get(2).copied().unwrap_or("");
+        if current != Some(lobby) {
+            return Err("steam-not-in-lobby".into());
+        }
         if method == "POST" && action == "leave" {
             self.lobby_call(|s| Ok(unsafe { (s.api.leave)(s.mm, lobby) }))?;
             let mut guard = self.inner.lock().map_err(|_| "steam-locked")?;
-            if guard.current_lobby == Some(lobby) {
+            if guard
+                .current_lobby
+                .as_ref()
+                .is_some_and(|v| v.for_scope(me, scope) == Some(lobby))
+            {
                 guard.current_lobby = None
             }
             return Ok(json!({"left":true}));
@@ -358,6 +420,18 @@ impl SteamSdkManager {
                 ("POST", "ready") => {
                     s.ready(lobby, body["ready"].as_bool().unwrap_or(false));
                     s.snapshot(lobby)
+                }
+                ("POST", "lock") => {
+                    // Closing admission is independent of member-ready propagation.
+                    // Only the current native owner can close its own lobby.
+                    if snapshot["ownerId"] != snapshot["playerId"] {
+                        return Err("steam-not-owner".into());
+                    }
+                    if !unsafe { (s.api.set_joinable)(s.mm, lobby, false) } {
+                        return Err("steam-lock-failed".into());
+                    }
+                    s.set(lobby, "status", "playing")?;
+                    Ok(json!({"locked":true}))
                 }
                 ("POST", "start") => {
                     let players = snapshot["players"].as_array().ok_or("steam-no-players")?;
@@ -405,14 +479,16 @@ impl Drop for AuthTicket {
     }
 }
 
-fn trusted_endpoint(endpoint: &str) -> bool {
-    serde_json::from_str::<Vec<String>>(include_str!("../steam-auth-endpoints.json")).is_ok_and(
-        |hosts| {
-            hosts
-                .iter()
-                .any(|url| url == endpoint && url.starts_with("https://"))
-        },
-    )
+fn trusted_endpoint(scope: &str, endpoint: &str) -> bool {
+    serde_json::from_str::<HashMap<String, Vec<String>>>(include_str!(
+        "../steam-auth-endpoints.json"
+    ))
+    .is_ok_and(|hosts| {
+        endpoint.starts_with("https://")
+            && hosts
+                .get(scope)
+                .is_some_and(|urls| urls.iter().any(|url| url == endpoint))
+    })
 }
 
 fn issue(body: Value) -> Result<(AuthTicket, Value), String> {
@@ -422,38 +498,64 @@ fn issue(body: Value) -> Result<(AuthTicket, Value), String> {
     }
     let lobby = id(&body["lobbyId"])?;
     let app_id = mgr.app_id();
-    mgr.lobby_call(|s|{
-        let resume=body["resume"].as_bool()==Some(true);
-        let mut claims=if resume{
-            json!({"resume":true})
-        }else{
-            let snap=s.snapshot(lobby)?;
-            let members=snap["players"].as_array().ok_or("steam-no-players")?;
-            let me=members.iter().find(|m|m["id"]==snap["playerId"]).ok_or("steam-not-in-lobby")?;
-            json!({"ownerId":snap["ownerId"],"members":members.iter().map(|m|&m["id"]).collect::<Vec<_>>(),
-                "displayName":me["displayName"],"name":snap["room"]["name"],"mode":snap["room"]["mode"],
-                "scope":snap["room"]["scope"],"maxPlayers":snap["room"]["maxPlayers"]})
+    mgr.lobby_call(|s| {
+        let resume = body["resume"].as_bool() == Some(true);
+        let mut claims = if resume {
+            json!({ "resume": true })
+        } else {
+            let snapshot = s.snapshot(lobby)?;
+            if snapshot["room"]["scope"] != body["scope"] {
+                return Err("steam-scope-mismatch".into());
+            }
+            let members = snapshot["players"].as_array().ok_or("steam-no-players")?;
+            let me = members
+                .iter()
+                .find(|m| m["id"] == snapshot["playerId"])
+                .ok_or("steam-not-in-lobby")?;
+            json!({
+                "ownerId": snapshot["ownerId"],
+                "members": members.iter().map(|m| &m["id"]).collect::<Vec<_>>(),
+                "displayName": me["displayName"],
+                "name": snapshot["room"]["name"],
+                "mode": snapshot["room"]["mode"],
+                "scope": snapshot["room"]["scope"],
+                "maxPlayers": snapshot["room"]["maxPlayers"]
+            })
         };
-        let mut buffer=[0u8;4096];
-        let mut len=0;
-        let data=buffer.as_mut_ptr().cast();
-        let cap=buffer.len() as i32;
-        let handle=unsafe{
-            if let Some(ticket)=s.api.legacy_ticket{ticket(s.user,data,cap,&mut len)}
-            else if let Some(ticket)=s.api.ticket{ticket(s.user,data,cap,&mut len,std::ptr::null())}
-            else {0}
+        let mut buffer = [0u8; 4096];
+        let mut len = 0;
+        let data = buffer.as_mut_ptr().cast();
+        let cap = buffer.len() as i32;
+        let handle = unsafe {
+            if let Some(ticket) = s.api.legacy_ticket {
+                ticket(s.user, data, cap, &mut len)
+            } else if let Some(ticket) = s.api.ticket {
+                ticket(s.user, data, cap, &mut len, std::ptr::null())
+            } else {
+                0
+            }
         };
-        if handle==0 || len==0 || len>buffer.len() as u32 {
-            if handle!=0 {unsafe{(s.api.cancel)(s.user,handle)}}
-            return Err("steam-ticket-unavailable".into())
+        if handle == 0 || len == 0 || len > buffer.len() as u32 {
+            if handle != 0 {
+                unsafe { (s.api.cancel)(s.user, handle) }
+            }
+            return Err("steam-ticket-unavailable".into());
         }
-        let mut hex=String::with_capacity(len as usize*2);
-        for byte in &buffer[..len as usize]{let _=write!(hex,"{byte:02x}");}
-        claims["ticket"]=json!(hex);
-        claims["steamId"]=json!(s.me.to_string());
-        claims["lobbyId"]=json!(lobby.to_string());
-        claims["appId"]=json!(app_id);
-        Ok((AuthTicket{handle,owner:s.me},claims))
+        let mut hex = String::with_capacity(len as usize * 2);
+        for byte in &buffer[..len as usize] {
+            let _ = write!(hex, "{byte:02x}");
+        }
+        claims["ticket"] = json!(hex);
+        claims["steamId"] = json!(s.me.to_string());
+        claims["lobbyId"] = json!(lobby.to_string());
+        claims["appId"] = json!(app_id);
+        Ok((
+            AuthTicket {
+                handle,
+                owner: s.me,
+            },
+            claims,
+        ))
     })
 }
 
@@ -467,7 +569,7 @@ pub async fn lobby_request(request: SteamLobbyRequest) -> Result<Value, String> 
     }
     let body = request.body.ok_or("steam-no-body")?;
     let endpoint = field(&body, "endpoint", "").to_string();
-    if !trusted_endpoint(&endpoint) {
+    if !trusted_endpoint(field(&body, "scope", ""), &endpoint) {
         return Err("steam-endpoint-not-allowed".into());
     }
     let (ticket, claims) = tauri::async_runtime::spawn_blocking(move || issue(body))
@@ -521,20 +623,43 @@ mod tests {
 
     #[test]
     fn ticket_endpoints_are_exact_not_prefix_matches() {
-        let urls: Vec<String> =
+        let hosts: HashMap<String, Vec<String>> =
             serde_json::from_str(include_str!("../steam-auth-endpoints.json")).unwrap();
-        for url in urls {
-            assert!(trusted_endpoint(&url));
-            assert!(!trusted_endpoint(&(url.clone() + "?redirect=elsewhere")));
-            assert!(!trusted_endpoint(&url.replace("https:", "http:")));
+        for (scope, urls) in hosts {
+            for url in urls {
+                assert!(trusted_endpoint(&scope, &url));
+                assert!(!trusted_endpoint("other/v1", &url));
+                assert!(!trusted_endpoint(
+                    &scope,
+                    &(url.clone() + "?redirect=elsewhere")
+                ));
+                assert!(!trusted_endpoint(&scope, &url.replace("https:", "http:")));
+            }
         }
+    }
+
+    #[test]
+    fn pending_lobbies_are_not_shared_across_mods_or_accounts() {
+        let mut active = ActiveLobby {
+            id: 10,
+            user: 99,
+            scope: "sample/v1".into(),
+            pending_leave: false,
+        };
+        assert_eq!(active.for_scope(99, "sample/v1"), Some(10));
+        assert_eq!(active.for_scope(99, "other/v1"), None);
+        assert_eq!(active.for_scope(100, "sample/v1"), None);
+        active.pending_leave = true;
+        assert_eq!(active.for_scope(99, "sample/v1"), None);
     }
 
     #[test]
     #[ignore = "Uses the signed-in desktop Steam client and creates a temporary public test lobby"]
     fn live_single_identity() {
         let mgr = global_steam_manager();
-        let call = |method: &str, path: &str, body: Value| {
+        let scope = std::env::var("JYX3_SMOKE_SCOPE").unwrap_or_else(|_| "jyx3-smoke".into());
+        let call = |method: &str, path: &str, mut body: Value| {
+            body["scope"] = json!(scope);
             mgr.exchange(SteamLobbyRequest {
                 method: method.into(),
                 path: path.into(),
@@ -544,14 +669,13 @@ mod tests {
         let me = call("GET", "identity", Value::Null).unwrap();
         let own = me["playerId"].as_str().unwrap();
         assert!(own.len() == 17);
-        let scope = std::env::var("JYX3_SMOKE_SCOPE").unwrap_or_else(|_| "jyx3-smoke".into());
         let setup = json!({"scope":scope,"mode":"smoke","maxPlayers":2,"displayName":"Test","name":"SDK smoke"});
         // A fresh process exercises the actual ISteamMatchmaking::JoinLobby callback instead
         // of the local existing-lobby shortcut. Both processes must still count as one seat.
         if let Ok(target) = std::env::var("JYX3_SMOKE_CHILD_LOBBY") {
             assert!(me["lobbyId"].is_null());
             let endpoint = std::env::var("JYX3_SMOKE_ENDPOINT").unwrap();
-            assert!(trusted_endpoint(&endpoint));
+            assert!(trusted_endpoint(&scope, &endpoint));
             let mut listed = false;
             for _ in 0..3 {
                 std::thread::sleep(Duration::from_millis(900));
@@ -576,7 +700,9 @@ mod tests {
             let renewed = tauri::async_runtime::block_on(lobby_request(SteamLobbyRequest {
                 method: "POST".into(),
                 path: "authenticate".into(),
-                body: Some(json!({"lobbyId":target, "endpoint":endpoint, "resume":false})),
+                body: Some(
+                    json!({"lobbyId":target, "scope":scope, "endpoint":endpoint, "resume":false}),
+                ),
             }))
             .unwrap();
             assert!(renewed["playerId"] == own);
@@ -587,17 +713,17 @@ mod tests {
         }
         let created = call("POST", "rooms", setup.clone()).unwrap();
         let lobby = created["room"]["id"].as_str().unwrap();
-        struct Leave(String);
+        struct Leave(String, String);
         impl Drop for Leave {
             fn drop(&mut self) {
                 let _ = global_steam_manager().exchange(SteamLobbyRequest {
                     path: format!("rooms/{}/leave", self.0),
                     method: "POST".into(),
-                    body: None,
+                    body: Some(json!({"scope":self.1})),
                 });
             }
         }
-        let _leave = Leave(lobby.to_string());
+        let _leave = Leave(lobby.to_string(), scope.clone());
         assert_eq!(created["ownerId"], own);
         assert_eq!(created["players"].as_array().unwrap().len(), 1);
         let room = format!("rooms/{lobby}");
@@ -612,13 +738,15 @@ mod tests {
         )
         .is_err());
         if let Ok(endpoint) = std::env::var("JYX3_SMOKE_ENDPOINT") {
-            assert!(trusted_endpoint(&endpoint));
+            assert!(trusted_endpoint(&scope, &endpoint));
             tauri::async_runtime::block_on(async {
                 let verify = |resume| {
                     lobby_request(SteamLobbyRequest {
                         method: "POST".into(),
                         path: "authenticate".into(),
-                        body: Some(json!({"lobbyId":lobby, "endpoint":endpoint, "resume":resume})),
+                        body: Some(
+                            json!({"lobbyId":lobby, "scope":scope, "endpoint":endpoint, "resume":resume}),
+                        ),
                     })
                 };
                 let first = verify(false).await.unwrap();
@@ -663,7 +791,7 @@ mod tests {
                 println!("Server verified both Steam tickets. 1 seat after reconnect. Previous session denied. Solo start denied. Left.");
             });
         } else {
-            let (_ticket, claim) = issue(json!({"lobbyId":lobby})).unwrap();
+            let (_ticket, claim) = issue(json!({"lobbyId":lobby,"scope":scope})).unwrap();
             assert_eq!(claim["steamId"], own);
         }
         println!("Steam App {} • Lobby {} • 1 unique seat, duplicate start rejected, session ticket obtained",me["appId"],lobby);
