@@ -1,5 +1,6 @@
 #[cfg(target_os = "android")]
 mod android_immersive;
+mod display_mode;
 mod path_guard;
 mod steam_workshop;
 
@@ -1214,11 +1215,23 @@ pub fn run() {
                 Arc::new(steam_workshop::workshop_content_dirs),
             ));
             app.manage(AppWwwDir(www_dir_for_state));
+            // Re-open in the display mode the player chose last time (desktop only).
+            #[cfg(desktop)]
+            {
+                let saved = display_mode::load(app.handle());
+                if saved != display_mode::DisplaySettings::default() {
+                    if let Err(e) = display_mode::apply(app.handle(), &saved) {
+                        eprintln!("[display] failed to restore display mode: {e}");
+                    }
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             get_platform_info,
             get_system_locale,
+            display_mode::get_display_settings,
+            display_mode::set_display_settings,
             list_mods,
             save_mod,
             delete_mod,

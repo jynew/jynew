@@ -86,6 +86,8 @@ The standalone local PC package (`release/JYX3-Local-Steam/`) contains `wuxia_la
 - Each release also adds its notes to `src/core/meta/changelog.ts` (store home footer → 更新日志; platform and standard built-in MODs only), translated in `src/core/i18n/locales/<locale>/changelog.ts`.
 - Workshop items published by this build carry the ASCII tag `V2.0`. Items tagged `jyx3` by earlier test builds are still recognised; saving their tags replaces the old tag.
 
+**Display mode (desktop only).** 游戏设置 → 画面与声音 offers 全屏 / 无边框窗口 / 窗口化, plus a window size for windowed mode (common sizes that fit the current monitor and stay above the 960×640 logical minimum). `src-tauri/src/display_mode.rs` applies it through the Tauri window API (commands `get_display_settings` / `set_display_settings`), stores it in `app_data_dir()/display-settings.json` and re-applies it in `setup` at launch. The frontend wrapper is `src/platform/displayMode.ts`; the option is hidden in browsers and the mobile apps (`displayModeSupported()`).
+
 ---
 
 ## 4. Android (APK / AAB)

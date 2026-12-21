@@ -31,6 +31,15 @@ import {
   writeHotkeyOverride,
 } from '../../core/extensions/modUiInput';
 import type { ModSettingValue } from '../../core/extensions/coreHookTypes';
+import {
+  DISPLAY_MODES,
+  displayModeSupported,
+  getDisplayState,
+  resolutionKey,
+  setDisplaySettings,
+  type DisplayMode,
+  type DisplayState,
+} from '../../platform/displayMode';
 
 const qualityLabels = {
   low: ['流畅', '保留场景原色和角色脚影，减少粒子并关闭实时投影。'],
@@ -155,6 +164,75 @@ function ModSettingsPanel() {
         </>
       )}
     </>
+  );
+}
+
+const displayModeLabels: Record<DisplayMode, string> = {
+  fullscreen: '全屏',
+  borderless: '无边框窗口',
+  windowed: '窗口化',
+};
+
+/** Desktop (Tauri) window mode and size. Hidden in browsers and the mobile apps. */
+function DisplayModeSection() {
+  const { t } = useI18n();
+  const [state, setState] = useState<DisplayState | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void getDisplayState().then((s) => alive && setState(s));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  if (!state) return null;
+  const { settings } = state;
+  const apply = (next: Partial<DisplayState['settings']>) => {
+    setFailed(false);
+    setDisplaySettings({ ...settings, ...next })
+      .then((s) => s && setState(s))
+      .catch(() => setFailed(true));
+  };
+  const current = resolutionKey(settings.width, settings.height);
+  const sizes: [string, number | null, number | null][] = [
+    ['auto', null, null],
+    ...state.resolutions.map(([w, h]) => [resolutionKey(w, h), w, h] as [string, number, number]),
+  ];
+  // A saved size that no longer fits this monitor still shows as selected.
+  if (!sizes.some(([key]) => key === current)) sizes.push([current, settings.width ?? null, settings.height ?? null]);
+  return (
+    <div data-testid="display-mode-settings">
+      <Row label={t('显示模式')}>
+        {DISPLAY_MODES.map((mode) => (
+          <button
+            key={mode}
+            data-default={settings.mode === mode || undefined}
+            aria-pressed={settings.mode === mode}
+            onClick={() => apply({ mode })}
+          >
+            {t(displayModeLabels[mode])}
+          </button>
+        ))}
+      </Row>
+      {settings.mode === 'windowed' && (
+        <Row label={t('窗口大小')}>
+          {sizes.map(([key, w, h]) => (
+            <button
+              key={key}
+              aria-pressed={current === key}
+              onClick={() => apply({ width: w, height: h })}
+            >
+              {key === 'auto' ? t('默认') : `${w} × ${h}`}
+            </button>
+          ))}
+        </Row>
+      )}
+      <p className="config-help" aria-live="polite">
+        {failed
+          ? t('显示模式切换失败，请重试。')
+          : t('全屏与无边框窗口使用桌面分辨率，窗口大小只在窗口化时生效。设置会在下次启动时保留。')}
+      </p>
+    </div>
   );
 }
 
@@ -442,6 +520,7 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
               ))}
             </Row>
             <h3>{t('场景与界面')}</h3>
+            {displayModeSupported() && <DisplayModeSection />}
             <Row label={t('画面品质')}>
               {GRAPHICS_LEVELS.map((val) => (
                 <button
