@@ -14,9 +14,9 @@ const finish = lines.find(l => ['verified-finish', 'recovery-finish', 'idle-fini
 assert(finish?.source === 'web' && !lines.some(l => ['failure', 'page-error'].includes(l.event)), 'Incomplete web recording');
 const recovery = finish.event === 'recovery-finish';
 const idle = finish.event === 'idle-finish';
-if (recovery) assert(finish.awardConfirmed);
+if (recovery) assert(finish.purchasesConfirmed);
 else if (idle) {
-  assert(finish.sameStandings && finish.winner === 'guest' && finish.missed === 3 && finish.defaultRewards === 2);
+  assert(finish.sameStandings && finish.winner === 'guest' && finish.missed === 3 && finish.autoSelected);
   assert.deepEqual(lines.filter(l => l.event === 'auto-battle' && l.sameFrames).map(l => l.round), [1, 2]);
   assert.deepEqual(lines.filter(l => l.event === 'idle-deadline' && l.hostConnected).map(l => l.round), [1, 2, 3]);
   assert.deepEqual(lines.filter(l => l.event === 'click' && l.id === 'host' && l.time <= finish.time)
@@ -43,14 +43,16 @@ const loss = lines.some(l => l.event === 'loss-recovered');
 const title = idle ? '网页双端 · 房主挂机' : recovery ? '网页断线重连' : loss ? '网页双端 · 丢包恢复' :
   lines.some(l => l.event === 'imported-kit') ? '网页打包版复测' : '网页双端实录';
 const chapters = [[0, '房主创建房间']];
-const events = { join: '客方加入与准备', relaunch: '客方重载', rejoined: '恢复原席位', offline: '客方断网',
+const events = { join: '客方加入与准备', draft: '四选一 · 选择首发', bank: '留银收息', upgrade: '升级商店', relaunch: '客方重载', rejoined: '恢复原席位', offline: '客方断网',
   'waiting-for-start': '房主不开始', 'idle-finish': '连续缺席判离',
-  online: '自动重连', restored: '恢复修炼与奖励', 'recovery-finish': '认输结算', 'verified-finish': '服务器结算' };
+  online: '自动重连', restored: '恢复阵容与银两', 'recovery-finish': '认输结算', 'verified-finish': '服务器结算' };
 for (const l of lines) {
-  const label = l.event === 'auto-battle' ? '第 ' + l.round + ' 轮自动出战' :
+  const label = l.event === 'purchase' ? (l.kind === 'weapon' ? '装备神兵' :
+    l.kind === 'manual' ? '研习秘籍' : l.stars > 1 ? '重复招募升星' : '招募侠客') :
+    l.event === 'auto-battle' ? '第 ' + l.round + ' 轮自动出战' :
     l.event === 'snapshot' && l.id === 'host' && l.phase === 'prep'
     ? '第 ' + l.round + ' 轮' : l.event === 'dropped-request' ? '锁阵请求未送达' :
-      l.event === 'dropped-reply' ? (l.action === 'train' ? '修炼回包丢失' : '领奖回包丢失') : events[l.event];
+      l.event === 'dropped-reply' ? (l.action === 'buy' ? '购买回包丢失' : l.action === 'pick' ? '选将回包丢失' : '准备回包丢失') : events[l.event];
   if (label && !chapters.some(c => c[1] === label)) {
     const lead = l.event === 'join' ? 2200 : l.event === 'verified-finish' ? 1800 :
       l.event === 'dropped-reply' && l.action === 'ack' ? 1600 : 0;
@@ -68,7 +70,7 @@ const header = (side, x) => [label(side, x + 36, 34, '0xebd5a8'),
   label('Kysol  ·  亚服', x + 1218, 25, '0xb9b4a5', 'msyh')].join(',');
 const notices = lines.filter(l => ['dropped-reply', 'dropped-request', 'relaunch'].includes(l.event)).map(l => {
   const text = l.event === 'relaunch' ? '重载后恢复原席位' : {
-    train: '修炼回包丢失 · 核对银两', submit: '锁阵请求丢失 · 自动补发', ack: '领奖回包丢失 · 核对奖励',
+    pick: '选将回包丢失 · 核对首发', buy: '购买回包丢失 · 核对银两', submit: '锁阵请求丢失 · 自动补发', ack: '准备回包丢失 · 核对轮次',
   }[l.action];
   const x = l.id === 'host' ? 732 : 2172;
   const at = Math.max(0, ms(l) / 1000 - 0.3);

@@ -1,4 +1,4 @@
-// Local video QA. Uses separate Chrome processes, real UI clicks, two WEB seats and a live v2 server.
+// Local video QA. Uses separate Chrome processes, real UI clicks, two WEB seats and a live v3 server.
 // --loss selectively drops traffic. No state injection, synthetic responses, replay mocks or Steam credentials.
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
@@ -27,7 +27,7 @@ const log = (event, attrs = {}) => {
 const clients = [];
 const both = (fn) => Promise.all(clients.map(fn));
 const url = 'http://127.0.0.1:1420/?mute=1';
-const service = 'https://kysol.xiastart.com/api/jyx3-auto-chess/';
+const service = 'https://kysol.xiastart.com/api/jyx3-auto-chess/v3/';
 const start = async (id) => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true, args: [
     '--mute-audio', '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
@@ -47,7 +47,7 @@ const start = async (id) => {
   if (loss) await p.route(service + 'rooms/*/battle/*', async route => {
     const request = route.request();
     const action = request.url().split('/').at(-1);
-    const intended = id === 'host' ? action === 'train' : action === 'submit' || action === 'ack';
+    const intended = id === 'host' ? action === 'buy' || action === 'pick' : action === 'submit' || action === 'ack';
     if (!intended || request.method() !== 'POST' || dropped.has(action)) return route.continue();
     dropped.add(action);
     if (action === 'submit') {
@@ -103,6 +103,128 @@ const until = async (predicate, ms = 19000) => {
   while (!predicate() && Date.now() < end) await sleep(120);
   if (!predicate()) throw Error('Missing expected live state');
 };
+const mine = c => c.state.battle.players.find(v => v.id === c.state.playerId);
+const control = async (c, id) => {
+  const button = c.p.getByTestId('custom-panel-action-' + id);
+  await button.click();
+  log('action', { id: c.id, button: id });
+};
+const tab = async (c, kind) => {
+  await c.p.getByTestId('custom-panel-tab-' + kind + c.state.battle.round).click();
+  await sleep(480);
+};
+const draft = async (c, slot) => {
+  const b = c.state.battle;
+  const hero = b.offers[slot].id;
+  assert.equal(b.round, 1);
+  assert.equal(b.offers.length, 4);
+  await control(c, 'Pick_1_' + hero + '_');
+  await until(() => c.state.battle.team[0]?.characterId === hero);
+  assert.equal(c.state.battle.team.length, 1);
+  assert.equal(c.state.battle.team[0].stars, 1);
+  log('draft', { id: c.id, hero, options: b.offers.map(o => o.id), stars: 1 });
+};
+const buy = async (c, offer, target) => {
+  const b = c.state.battle, gold = mine(c).gold;
+  const { id, price, kind } = offer;
+  assert(!b.bought.includes(id) && gold >= price);
+  const existing = b.team.find(m => m.characterId === id);
+  if (kind !== 'hero') {
+    await tab(c, kind);
+    await c.screen(kind + '-' + b.round);
+    await sleep(1250);
+    await control(c, 'Target_' + b.round + '_' + id);
+    await c.p.getByText(/分配「/).first().waitFor();
+    await sleep(1050);
+    await c.screen('assign-' + kind + '-' + b.round);
+  }
+  await control(c, 'Buy_' + b.round + '_' + id + (target ? '_' + target : ''));
+  await until(() => c.state.battle.bought.includes(id));
+  const unit = c.state.battle.team.find(m => m.characterId === (target || id));
+  assert.equal(mine(c).gold, gold - price);
+  assert.equal(c.state.battle.interest, Math.min(5, Math.floor((gold - price) / 10)));
+  if (kind === 'hero') assert.equal(unit.stars, (existing?.stars ?? 0) + 1);
+  else assert.equal(unit[kind + 'Id'], id);
+  log('purchase', { id: c.id, round: b.round, kind, offer: id, target, stars: unit.stars,
+    price, gold: mine(c).gold, interest: c.state.battle.interest });
+  await sleep(950);
+  if (existing) await c.screen('star-' + b.round);
+};
+const upgrade = async c => {
+  const { round, shopLevel, upgradeCost, capacity, offers } = c.state.battle;
+  const gold = mine(c).gold;
+  assert(upgradeCost && gold >= upgradeCost);
+  await control(c, 'Upgrade_' + round + '_' + (shopLevel + 1));
+  await until(() => c.state.battle.shopLevel === shopLevel + 1);
+  assert.equal(mine(c).gold, gold - upgradeCost);
+  assert.equal(c.state.battle.capacity, capacity + 1);
+  assert.deepEqual(c.state.battle.offers, offers);
+  log('upgrade', { id: c.id, round, level: shopLevel + 1, capacity: capacity + 1, price: upgradeCost });
+  await sleep(1150);
+  await c.screen('upgrade-' + round);
+};
+async function shop(c, round) {
+  const state = () => c.state.battle;
+  const { offers } = state();
+  const fresh = kind => offers.filter(o => o.kind === kind && !state().bought.includes(o.id));
+  const copy = () => fresh('hero').find(o => state().team.some(m => m.characterId === o.id && m.stars < 3));
+  const recruit = () => state().team.length < state().capacity &&
+    fresh('hero').find(o => !state().team.some(m => m.characterId === o.id));
+  const spend = async offer => {
+    if (offer && mine(c).gold >= offer.price) await buy(c, offer);
+  };
+  const gear = async kind => {
+    const member = state().team.find(m => !m[kind + 'Id']);
+    const offer = fresh(kind)[c.id === 'host' ? 0 : 1];
+    if (member && offer && mine(c).gold >= offer.price) await buy(c, offer, member.characterId);
+  };
+  if (round === 2) {
+    if (c.id === 'guest') {
+      await tab(c, 'manual');
+      await c.screen('manual-2');
+      await sleep(1550);
+      await tab(c, 'team');
+      await sleep(1250);
+      await tab(c, 'hero');
+      log('bank', { id: c.id, round, gold: mine(c).gold, interest: state().interest });
+      assert.equal(state().interest, 1);
+      return;
+    }
+    await spend(copy() || recruit());
+    await gear('weapon');
+  } else if (round === 3) {
+    if (c.id === 'guest') await upgrade(c);
+    await spend(copy() || recruit());
+    if (c.id === 'guest') await gear('manual');
+    else await spend(recruit());
+  } else {
+    if (round % 2 === 0 && state().upgradeCost && mine(c).gold >= state().upgradeCost) await upgrade(c);
+    await spend(copy() || recruit());
+    if (mine(c).gold >= 4 && state().team.length < state().capacity) await spend(recruit());
+    if (state().shopLevel === 3 || round >= 6) {
+      await gear(c.id === 'host' ? 'manual' : 'weapon');
+      await gear(c.id === 'guest' ? 'manual' : 'weapon');
+    }
+  }
+  await tab(c, 'team');
+  await c.screen('team-' + round);
+  await sleep(1450);
+}
+function verifyRoles(c, round) {
+  const friendly = c.records.get(round).playback.initial.units.filter(u => u.team === 'player');
+  assert.equal(friendly.length, c.state.battle.team.length);
+  if (round === 1) assert.equal(friendly.length, 1);
+  for (const { role } of friendly) {
+    const m = c.state.battle.team.find(r => r.characterId === role.characterId);
+    assert(m);
+    assert.equal(role.level, 1);
+    assert.equal(role.skills[0].level, m.stars);
+    assert.equal(role.maxHp, m.maxHp);
+    assert.equal(role.weaponId, m.weaponId);
+    assert.equal(role.skills.length, m.manualId ? 2 : 1);
+    if (m.manualId) assert.equal(role.skills[1].level, m.manualLevel);
+  }
+}
 try {
   const [host, guest] = await Promise.all([start('host'), start('guest')]);
   await sleep(1000);
@@ -148,22 +270,22 @@ try {
     for (let round = 1; round <= 3; round++) {
       await both(c => c.text('锁定出战').waitFor({ timeout: 18000 }));
       await until(() => clients.every(c => c.state?.battle?.round === round));
-      assert.equal(host.state.battle.boons.defence, round - 1);
-      assert.equal(guest.state.battle.boons.attack, round - 1);
+      assert.equal(mine(host).missed, round - 1);
+      assert.equal(mine(guest).missed, 0);
       assert.ok(guest.state.players.find(p => p.id === host.state.playerId)?.connected);
       await sleep(1800);
       if (round > 1) await host.text(new RegExp('已连续缺席 ' + (round - 1) + ' 轮')).waitFor();
-      await guest.click('修炼 · 2 两', 1);
-      await until(() => guest.state.battle.trained.guo_jing === round);
+      if (round === 1) await draft(guest, 1);
+      if (round === 2) await buy(guest, guest.state.battle.offers[0]);
       await sleep(1100);
       await guest.click('锁定出战');
       await until(() => host.state.battle.submittedCount === 1);
       const remaining = host.state.deadline - host.state.serverTime;
-      assert.ok(remaining > 0 && remaining <= (round === 1 ? 40000 : 12000));
-      log('idle-deadline', { round, remaining, hostConnected: true, defaultRewards: round - 1 });
+      assert.ok(remaining > 0 && remaining <= (round === 1 ? 55000 : 12000));
+      log('idle-deadline', { round, remaining, hostConnected: true, missed: round - 1 });
       await both(c => c.screen('waiting-' + round));
       if (round === 3) break;
-      await until(() => clients.every(c => c.records.has(round)), 51000);
+      await until(() => clients.every(c => c.records.has(round)), 69000);
       const a = host.records.get(round), b = guest.records.get(round);
       assert.equal(host.state.battle.locked, 'auto');
       assert.equal(guest.state.battle.locked, 'player');
@@ -171,10 +293,10 @@ try {
       assert.deepEqual(a.playback.frames, b.playback.frames);
       assert.notEqual(a.playback.outcome, b.playback.outcome);
       log('auto-battle', { round, replayId: a.replayId, frames: a.playback.frames.length, sameFrames: true });
-      await both(c => c.text('破阵诀').waitFor({ timeout: 63000 }));
+      await both(c => c.text('前往商店').waitFor({ timeout: 63000 }));
       await host.text(/本轮自动出战/).waitFor();
       await sleep(2200);
-      await guest.click('破阵诀');
+      await guest.click('前往商店');
     }
     await both(c => c.text('棋局终了').waitFor({ timeout: 22000 }));
     assert.deepEqual(host.state.battle.players, guest.state.battle.players);
@@ -190,77 +312,73 @@ try {
       await c.screen('final');
     });
     log('idle-finish', { room: roomId, source: 'web', reason: 'idle', missed: inactive.missed,
-      winner: 'guest', sameStandings: true, defaultRewards: host.state.battle.boons.defence });
+      winner: 'guest', sameStandings: true, autoSelected: host.state.battle.team.length === 1 });
     await sleep(8500);
   } else await host.click('开始对局');
-  for (let round = 1; !idle && round <= 8; round++) {
-    await both((c) => c.text('锁定出战').waitFor({ timeout: 25000 }));
-    await until(() => clients.every((c) => c.state?.battle?.round === round));
-    if (loss && round === 2) {
-      assert.deepEqual([...dropped].sort(), ['ack', 'submit', 'train']);
-      assert.equal(host.state.battle.trained.guo_jing, 2);
-      assert.equal(guest.state.battle.boons.defence, 1);
-      assert.equal(guest.state.battle.players.find(p => p.id === guest.state.playerId).missed, 0);
-      log('loss-recovered', { trainingCount: 2, guestRewardCount: 1, missed: 0 });
+  for (let round = 1; !idle && round <= 10; round++) {
+    await both(c => c.text('锁定出战').waitFor({ timeout: 28000 }));
+    await until(() => clients.every(c => c.state?.battle?.round === round));
+    const { offers } = host.state.battle;
+    assert.deepEqual(offers, guest.state.battle.offers);
+    log('same-stock', { round, offers: offers.map(o => [o.kind, o.id, o.price]) });
+    // The custom panel can mount underneath the scene's loading screen. Wait for a
+    // usable choice, including the initial card animation, before starting the hold.
+    if (round === 1) await both(c => c.p.getByTestId('custom-panel-action-Pick_1_' + offers[0].id + '_')
+      .click({ trial: true, timeout: 22000 }));
+    await sleep(round === 1 ? 3300 : 1800);
+    if (round === 1) {
+      await both(c => c.screen('draft'));
+      await draft(host, 0);
+      await sleep(1200);
+      await draft(guest, 2);
+      await sleep(1000);
+      await both(c => c.screen('chosen'));
+    } else {
+      if (round <= 4) await both(c => c.screen('shop-' + round));
+      await both(c => shop(c, round));
     }
-    await sleep(round === 1 ? 3100 : 1300);
-    if (round === 1) await both((c) => c.screen('prep'));
-    if (disconnect && round === 1) {
-      await guest.click('修炼 · 2 两', 2);
-      await until(() => guest.state.battle.trained.huang_rong === 1);
-      await guest.context.setOffline(true);
-      log('offline', { id: 'guest' });
+    if (loss && round === 2) {
+      assert.deepEqual([...dropped].sort(), ['ack', 'buy', 'pick', 'submit']);
+      assert.equal(host.state.battle.bought.length, 2);
+      assert.equal(mine(guest).missed, 0);
+      log('loss-recovered', { bought: 2, missed: 0 });
+    }
+    if (disconnect && round === 2) {
+      const before = host.state.battle.team;
+      const previous = mine(host).gold;
+      await host.context.setOffline(true);
+      log('offline', { id: host.id });
       await sleep(17500);
-      assert.equal(host.state.players.find((x) => x.id === guest.state.playerId)?.connected, false);
-      await host.p.getByText(/人重连中/).first().waitFor({ timeout: 3000 });
-      await both((c) => c.screen('offline'));
-      await guest.context.setOffline(false);
-      await until(() => host.state.players.find((x) => x.id === guest.state.playerId)?.connected, 8500);
-      assert.equal(guest.state.battle.trained.huang_rong, 1);
-      log('online', { id: 'guest', trainingPreserved: true });
-      await host.click('锁定出战');
+      assert.equal(guest.state.players.find(x => x.id === host.state.playerId)?.connected, false);
+      await guest.p.getByText(/人重连中/).first().waitFor({ timeout: 4000 });
+      await both(c => c.screen('offline'));
+      await host.context.setOffline(false);
+      await until(() => guest.state.players.find(x => x.id === host.state.playerId)?.connected, 13000);
+      log('online', { id: 'host' });
+      await host.click('暂离');
+      await host.text('重回棋局').waitFor();
       await sleep(1700);
-      await guest.click('锁定出战');
-      await until(() => clients.every((c) => c.records.has(round)));
-      assert.deepEqual(host.records.get(round).playback.frames, guest.records.get(round).playback.frames);
-      await both((c) => c.text('破阵诀').waitFor({ timeout: 65000 }));
-      await sleep(2400);
-      await host.click('破阵诀');
-      await guest.click('金钟罩');
-      await both((c) => c.text('锁定出战').waitFor());
+      await host.click('重回棋局');
+      await host.text('锁定出战').waitFor();
+      assert.equal(host.state.room.id, roomId);
+      assert.deepEqual(host.state.battle.team, before);
+      assert.equal(mine(host).gold, previous);
+      log('restored', { id: 'host', room: roomId, teamPreserved: true, goldPreserved: true });
       await sleep(1400);
-      await guest.click('暂离');
-      await guest.text('重回棋局').waitFor();
-      await sleep(2100);
-      await guest.click('重回棋局');
-      await guest.text('锁定出战').waitFor();
-      assert.equal(guest.state.room.id, roomId);
-      assert.equal(guest.state.battle.trained.huang_rong, 1);
-      assert.equal(guest.state.battle.boons.defence, 1);
-      log('restored', { id: 'guest', room: roomId, trainingPreserved: true, rewardPreserved: true });
-      await sleep(1600);
       await host.click('认输');
-      await sleep(1500);
+      await sleep(1300);
       await host.click('确定认输');
       await guest.text('棋局终了').waitFor();
       assert.equal(guest.state.battle.reason, 'forfeit');
       assert.equal(guest.state.battle.winnerId, guest.state.playerId);
-      log('recovery-finish', { room: roomId, source: 'web', reason: 'forfeit', awardConfirmed: true });
+      log('recovery-finish', { room: roomId, source: 'web', reason: 'forfeit', purchasesConfirmed: true });
       await sleep(5400);
       break;
     }
-    const train = async (c, index) => {
-      const before = c.state.battle.players.find((p) => p.id === c.state.playerId).gold;
-      if (before < 2) return;
-      await c.click('修炼 · 2 两', index);
-      await until(() => c.state.battle.players.find((p) => p.id === c.state.playerId).gold === before - 2);
-    };
-    await train(host, round % 2 ? 1 : 0);
-    await sleep(800);
-    await train(guest, round % 2 ? 2 : 3);
-    if (relaunch && round === 1) {
+    if (relaunch && round === 3) {
       const originalId = guest.state.playerId;
-      const originalGold = guest.state.battle.players.find((p) => p.id === originalId).gold;
+      const originalGold = mine(guest).gold;
+      const original = guest.state.battle;
       log('relaunch', { id: guest.id });
       await guest.p.goto('http://127.0.0.1:1420/?mute=1&relaunch=1#/title/jianghu-auto-chess',
         { waitUntil: 'domcontentloaded' });
@@ -269,22 +387,21 @@ try {
       await guest.text('锁定出战').waitFor();
       assert.equal(guest.state.playerId, originalId);
       assert.equal(guest.state.room.id, roomId);
-      assert.equal(guest.state.battle.trained.huang_rong, 1);
-      assert.equal(guest.state.battle.players.find((p) => p.id === originalId).gold, originalGold);
+      for (const key of ['team','bought','shopLevel','offers','interest']) assert.deepEqual(guest.state.battle[key], original[key]);
+      assert.equal(mine(guest).gold, originalGold);
+      await tab(guest, 'team');
       await guest.screen('relaunch');
-      log('rejoined', { id: guest.id, samePlayer: true, sameTraining: true, sameGold: true });
+      log('rejoined', { id: guest.id, samePlayer: true, sameTeam: true, sameGold: true, sameShop: true });
     }
-    await sleep(800);
-    await train(host, 1);
-    await sleep(1000);
+    await sleep(1250);
     await host.click('锁定出战');
     await sleep(1200);
     // Observe every animation frame at the transition. A store update during reload must
-    // not reveal a reward or the final ranking before the battle HUD is mounted.
+    // not reveal a result or the final ranking before the battle HUD is mounted.
     const screenAt = {};
     const firstScreens = both(async c => {
       const shown = await c.p.waitForFunction(() => {
-        if (/战后悟道|棋局终了|服务器已结算/.test(document.body.innerText)) return 'early-result';
+        if (/战后休整|棋局终了|服务器已结算/.test(document.body.innerText)) return 'early-result';
         if (document.querySelector('.battle-top')?.getBoundingClientRect().width) return 'battle';
         return null;
       }, undefined, { polling: 'raf', timeout: 26000 });
@@ -303,7 +420,8 @@ try {
     log('verified-duel', { round, replayId: a.replayId, frames: a.playback.frames.length, sameFrames: true });
     assert.deepEqual(await firstScreens, ['battle', 'battle']);
     log('hud-arrival', { round, skewMs: Math.abs(screenAt.host - screenAt.guest) });
-    await sleep(9300);
+    for (const c of clients) verifyRoles(c, round);
+    await sleep(Math.min(5800, Math.max(1200, 245 * a.playback.frames.length)));
     await both((c) => c.screen('fight-' + round));
     await both(async (c) => {
       // On a cached scene there need not be a loading overlay. When one is displayed,
@@ -312,7 +430,7 @@ try {
         if (document.querySelector('.battle-top')?.getBoundingClientRect().width) return null;
         const veil = document.querySelector('.game-loading-screen[data-loading-phase="visible"]');
         if (veil) return { mode: veil.dataset.loadingMode, theme: veil.dataset.loadingTheme, text: veil.innerText };
-        return /战后悟道|棋局终了/.test(document.body.innerText) ? { mode: 'direct' } : null;
+        return /战后休整|棋局终了/.test(document.body.innerText) ? { mode: 'direct' } : null;
       }, undefined, { polling: 'raf', timeout: 65000 });
       const view = await transition.jsonValue();
       await transition.dispose();
@@ -326,7 +444,7 @@ try {
       }
       log('round-transition', { id: c.id, round, mode: view.mode });
     });
-    await both((c) => c.p.getByText(/^(棋局终了|破阵诀)$/).first().waitFor({ timeout: 65000 }));
+    await both((c) => c.p.getByText(/^(棋局终了|前往商店)$/).first().waitFor({ timeout: 65000 }));
     await sleep(2800);
     if (host.state.phase === 'finished') {
       await both((c) => c.text('棋局终了').waitFor());
@@ -352,10 +470,11 @@ try {
       break;
     }
     assert.equal(host.state.phase, 'result');
-    if (round === 1) await both((c) => c.screen('reward'));
-    await host.click(round === 3 ? '金钟罩' : '破阵诀');
-    await sleep(1500);
-    await guest.click(round === 2 ? '破阵诀' : '金钟罩');
+    await both(c => c.screen('income-' + round));
+    if (round === 2) assert.equal(guest.state.battle.result.interest, 1);
+    await host.click('前往商店');
+    await sleep(1250);
+    await guest.click('前往商店');
   }
   if (!disconnect) assert.equal(host.state.phase, 'finished');
 } catch (error) {
