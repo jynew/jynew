@@ -96,11 +96,11 @@ Steam 账号和大厅编号是十进制字符串，不能转成 JavaScript numbe
 pnpm run validate:mod builtin-mods/jianghu-auto-chess
 pnpm run test:autochess
 pnpm exec tsc --noEmit -p builtin-mods/jianghu-auto-chess/tsconfig.json
-node scripts/auto-chess/balance.mjs 240
+node scripts/auto-chess/balance.mjs 330
 cargo test --manifest-path src-tauri/Cargo.toml --lib
 ```
 
-`balance.mjs` 直接使用上一步生成的服务端规则，在本地按固定种子交换双方阵营。对比首发单挑、双人队、升星与单件神兵或秘籍，还会让升星侠客对阵两名一星侠客。输出表格按左侧方案计胜，适合在修改 `STAR_GAINS` 后复查。结果用于比较规则，无法代表真人对局胜率。
+`balance.mjs` 直接使用上一步生成的服务端规则，在本地按固定种子交换双方阵营。对比首发单挑、双人队、升星与单件神兵或秘籍，还会让升星侠客对阵两名一星侠客。每名侠客有 11 名不同对手。取 330 组种子时，110 种有序双人组合各轮换 3 次，每组都会交换先后手。输出表格按左侧方案计胜，适合在修改 `STAR_GAINS` 后复查。结果用于比较规则，无法代表真人对局胜率。
 
 `pnpm run test:autochess:live` 启动独立的本机服务与临时账本，并行跑完双人和八人网页对局。约需三分钟，涵盖断线恢复、持续心跳的挂机、房主移交、自动开局、认输、轮空、战报逐帧核对与终局排名。单场战斗计算失败会在下一次时钟推进时整体重试，其他房间照常推进。账本写入失败后也会按房间重试。
 

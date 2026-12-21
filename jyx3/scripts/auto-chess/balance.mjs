@@ -71,6 +71,25 @@ console.table(growth);
 // alone cannot tell us whether a duplicate crowds out the other purchases.
 const weapons = mod.items.filter(i => i.type === 'weapon');
 const manuals = mod.items.filter(i => i.type === 'manual');
+// Cycle through all ordered pairs without the upgraded hero. The first
+// opponent rotates every sample and the gap changes after every full rotation.
+const targets = ids.map(hero => ids.filter(id => id !== hero));
+function matchup(a, n) {
+  const pool = targets[a];
+  const first = n % pool.length;
+  const gap = 1 + Math.floor(n / pool.length) % (pool.length - 1);
+  return [pool[first], pool[(first + gap) % pool.length]];
+}
+for (const [a, pool] of targets.entries()) {
+  const count = pool.length * (pool.length - 1);
+  const pairs = new Set();
+  for (let n = 0; n < count; n++) {
+    const pair = matchup(a, n);
+    assert.equal(new Set([ids[a], ...pair]).size, 3);
+    pairs.add(JSON.stringify(pair));
+  }
+  assert.equal(pairs.size, count);
+}
 const comparisons = [
   ['二星对一星神兵', 2, (id, _, n) => [fighter(id, { weaponId: weapons[n % weapons.length].id })]],
   ['二星对一星秘籍', 2, (id, _, n) => [fighter(id, { manualId: manuals[n % manuals.length].id, manualLevel: 1 })]],
@@ -81,8 +100,7 @@ console.table(comparisons.map(([scenario, stars, opponents]) => {
   let wins = 0, games = 0;
   for (const [a, id] of ids.entries()) for (let n = 0; n < samples; n++) {
     const seed = a * 137 + n * 325;
-    const next = a + 1 + n % (ids.length - 1);
-    const right = opponents(ids[next % ids.length], ids[(next + 1) % ids.length], n);
+    const right = opponents(...matchup(a, n), n);
     const left = [fighter(id, { stars })];
     if (battle(left, right, seed)) wins++;
     if (!battle(right, left, seed)) wins++;

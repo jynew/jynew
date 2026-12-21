@@ -260,6 +260,11 @@ test('duplicate cards preview the next star only and stop advertising bonuses at
   const card = () => view().tabs[0].widgets.find(w => w.kind === 'cards').items[0];
   assert.equal(card().description, '血 +7　攻 +2　防 +1　轻 +2　绝技 +1 级');
   b.team[0].stars = 2;
+  b.bought = [b.team[0].characterId];
+  assert.equal(card().action.label, '本轮已购');
+  assert(card().action.disabled);
+  assert.doesNotMatch(card().description, /绝技|\+/);
+  b.bought = [];
   assert.equal(card().description, '血 +13　攻 +4　防 +3　轻 +3　绝技 +1 级');
   assert.match(card().action.label, /升至 3 星/);
   b.team[0].stars = 3;

@@ -229,6 +229,7 @@ test('each star adds its own combat stats to the pristine fighter, never to the 
   for (const characterId of tactics.market.ids) {
     const build = stars => tactics.party({ team: [{ characterId, stars, manualId: book.id, manualLevel: 1 }] })[0];
     const base = build(1);
+    for (const invalid of [0, 1.5, 4]) assert.throws(() => build(invalid), /Invalid star count/);
     for (const [stars, bonus] of [[2, [7, 6, 2, 1, 2, 3, 3, 3, 3, 3]], [3, [20, 16, 6, 4, 5, 8, 8, 8, 8, 8]]]) {
       const unit = build(stars);
       assert.deepEqual(stats.map(stat => unit[stat] - base[stat]), bonus);
