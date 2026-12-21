@@ -75,6 +75,11 @@ test('hard process restart after lock, resolution, reward and elimination preser
     const r = await fetch(base + url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
     const value = await r.json();
     assert.equal(r.status, expected, value.error);
+    if (expected === 200) {
+      assert.equal(typeof value.timing.busy, 'boolean');
+      assert(Number.isSafeInteger(value.timing.processingMs) && value.timing.processingMs >= 0);
+      assert(!Object.hasOwn(value.data, 'timing'));
+    }
     return value.data;
   };
   try {
