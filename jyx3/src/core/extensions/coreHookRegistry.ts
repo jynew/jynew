@@ -7,6 +7,7 @@ const HOOK_KEY_MAP: Record<CoreHookName, true> = {
   // RPG
   'rpg.getLevelUpExp': true,
   'rpg.getMaxLevel': true,
+  'rpg.getMaxTili': true,
   'rpg.canLevelUp': true,
   'rpg.onLevelUp': true,
   'rpg.limitAttrs': true,
@@ -27,6 +28,8 @@ const HOOK_KEY_MAP: Record<CoreHookName, true> = {
   'battle.sortTurnOrder': true,
   'battle.onTurnStart': true,
   'battle.onTurnEnd': true,
+  'battle.onBuffTick': true,
+  'battle.getBuffStats': true,
   'battle.getUsableSkills': true,
   'battle.getExtraAttack': true,
   'battle.getSkillCoverCells': true,

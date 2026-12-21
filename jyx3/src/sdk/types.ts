@@ -50,7 +50,10 @@ import type {
   SceneDef,
   ShopDef,
   SkillDef,
+  BuffDef,
+  BuffStats,
 } from '../core/schema/modSchema';
+import type { BuffBadge, BuffStatTotals, BuffTickOutcome, ApplyBuffOptions } from '../core/battle/battleBuffs';
 import type { InventoryEntry, RoleInstance } from '../core/schema/saveSchema';
 import type { BattleOutcome, DynamicBattleConfig } from './story';
 import type { ModVideoOptions, ModVideoOutcome } from '../core/extensions/coreHookTypes';
@@ -69,6 +72,12 @@ export type {
 } from '../core/extensions/coreHookTypes';
 
 export type {
+  ApplyBuffOptions,
+  BuffBadge,
+  BuffDef,
+  BuffStats,
+  BuffStatTotals,
+  BuffTickOutcome,
   BattleDef,
   BattleHudExtraBadge,
   BattleHudExtraData,

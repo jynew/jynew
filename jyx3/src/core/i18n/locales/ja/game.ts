@@ -741,6 +741,11 @@ const messages: TranslationCatalog = {
   "恢复默认": "初期設定に戻す",
   "点按键后按下新按键即可改键，Esc 取消。作品快捷键优先于游戏自带按键。": "キーをクリックしてから新しいキーを押すと割り当てを変更できます。Esc でキャンセル。MOD のショートカットはゲーム本来のキーより優先されます。",
   "快捷键注册无效：需要 id、key 和 actionApi": "ショートカットの登録が無効です：id、key、actionApi が必要です",
+  "{n} 层": "{n} 層",
+  "剩 {n} 回合": "残り {n} ターン",
+  "{name} 受【{buff}】影响，损失 {n} 点生命。": "{name} は【{buff}】で生命を {n} 失った。",
+  "{name} 受【{buff}】影响，恢复 {n} 点生命。": "{name} は【{buff}】で生命が {n} 回復した。",
+  "{name} 的【{buff}】消失了。": "{name} の【{buff}】が消えた。",
 };
 
 export default messages;

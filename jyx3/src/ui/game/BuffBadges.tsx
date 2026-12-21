@@ -1,0 +1,74 @@
+import React from 'react';
+import { useResolvedAssetUrl } from '../../assets/assetResolver';
+import { listBuffBadges, type BuffBadge, type BuffBearer } from '../../core/battle/battleBuffs';
+import { t as tr, tMod } from '../../core/i18n';
+import { useLocale } from '../common/useI18n';
+
+/** An icon value that is an image path rather than a glyph. */
+const isImageIcon = (icon: string | undefined): icon is string => Boolean(icon && /[./]/.test(icon));
+
+/** The square icon of a buff: its image, its glyph, or the first character of its name. */
+export function BuffIcon({ badge }: { badge: BuffBadge }) {
+  const image = isImageIcon(badge.icon) ? badge.icon : undefined;
+  const url = useResolvedAssetUrl(image);
+  const glyph = image ? '' : badge.icon ? badge.icon.slice(0, 2) : Array.from(tMod(badge.name))[0] ?? '';
+  // Plain spans with own class names: the health-bar flag styles its <i>, <b>, <em> and direct <span>s.
+  return (
+    <span
+      className={'buff-icon ' + badge.kind}
+      style={badge.color ? ({ '--buff-color': badge.color } as React.CSSProperties) : undefined}
+    >
+      {url ? <img src={url} alt="" draggable={false} /> : glyph}
+      {badge.stacks > 1 && <span className="buff-stack">{badge.stacks}</span>}
+    </span>
+  );
+}
+
+/** One line of a buff's tooltip: name, stacks, turns left, description. */
+export function buffTitle(badge: BuffBadge): string {
+  const parts = [tMod(badge.name)];
+  if (badge.stacks > 1) parts.push(tr('{n} 层', { n: badge.stacks }));
+  if (badge.turns !== undefined) parts.push(tr('剩 {n} 回合', { n: badge.turns }));
+  const head = parts.join(' · ');
+  return badge.description ? head + '\n' + tMod(badge.description) : head;
+}
+
+/** A row of buff icons with their stacks (battle HUD, unit cards). */
+export function BuffChips({ unit, limit }: { unit: BuffBearer; limit?: number }) {
+  useLocale();
+  const badges = listBuffBadges(unit).filter((b) => !b.undeclared);
+  if (!badges.length) return null;
+  const shown = limit ? badges.slice(0, limit) : badges;
+  return (
+    <span className="buff-chips" title={badges.map(buffTitle).join('\n')}>
+      {shown.map((b) => (
+        <BuffIcon key={b.id} badge={b} />
+      ))}
+      {shown.length < badges.length && <small>+{badges.length - shown.length}</small>}
+    </span>
+  );
+}
+
+/** Every buff a unit holds with name, stacks, turns left and description (the inspect panel). */
+export function BuffList({ unit }: { unit: BuffBearer }) {
+  useLocale();
+  const badges = listBuffBadges(unit).filter((b) => !b.undeclared);
+  if (!badges.length) return null;
+  return (
+    <ul className="buff-list">
+      {badges.map((b) => (
+        <li key={b.id} title={buffTitle(b)}>
+          <BuffIcon badge={b} />
+          <div>
+            <strong>
+              {tMod(b.name)}
+              {b.stacks > 1 && <small> × {b.stacks}</small>}
+              {b.turns !== undefined && <small> · {tr('剩 {n} 回合', { n: b.turns })}</small>}
+            </strong>
+            {b.description && <p>{tMod(b.description)}</p>}
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}

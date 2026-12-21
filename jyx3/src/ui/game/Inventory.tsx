@@ -35,9 +35,8 @@ import {
   type ShopConfigExtension,
 } from '../../core/extensions/coreHookTypes';
 import type { BagTabsExtension } from '../../sdk/hooks';
-import { buildItemMap, expNeededForLevel, getEffectiveStats } from '../../core/rpg/roleLogic';
+import { buildItemMap, expNeededForLevel, getEffectiveStats, getRoleMaxTili } from '../../core/rpg/roleLogic';
 import { t as tr, tMod } from '../../core/i18n';
-import { getModRules } from '../../core/rules/modRules';
 import { useLocale } from '../common/useI18n';
 import { RoleSheetPages, SheetAttrGrid, sheetAttrs } from './RoleSheet';
 
@@ -131,7 +130,10 @@ export const SelectRolePickerModal: React.FC<{
   );
 };
 
-export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+export const TeamModal: React.FC<{ onClose: () => void; initialMemberId?: string }> = ({
+  onClose,
+  initialMemberId,
+}) => {
   useLocale();
   const {
     runtime,
@@ -144,7 +146,10 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     getLeavePartyGate,
     invokeCustomLuaApi,
   } = useGameStore();
-  const [selectedIdx, setSelectedIdx] = useState(0);
+  // Opened from a party portrait: show that member first.
+  const [selectedIdx, setSelectedIdx] = useState(() =>
+    Math.max(0, runtime?.party.findIndex((m) => m.characterId === initialMemberId) ?? 0)
+  );
   const [rolePickerMode, setRolePickerMode] = useState<'none' | 'heal' | 'depoison'>('none');
   const [equipPickKind, setEquipPickKind] = useState<'weapon' | 'armor' | 'manual' | null>(null);
   const [confirmLeaveIdx, setConfirmLeaveIdx] = useState<number | null>(null);
@@ -256,7 +261,7 @@ export const TeamModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     <div className="team-bars">
                       <Meter value={member.hp} total={max.maxHp} />
                       <Meter kind="mp" value={member.mp} total={max.maxMp} />
-                      <Meter kind="tl" value={member.tili} total={getModRules().attrCaps.tili} />
+                      <Meter kind="tl" value={member.tili} total={getRoleMaxTili(member, modExtensionRuntime)} />
                     </div>
                   </div>
                 </button>

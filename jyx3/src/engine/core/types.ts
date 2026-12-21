@@ -22,6 +22,8 @@ export interface SelectedEditorTarget {
   id: string;
 }
 
+import type { BuffBadge } from '../../core/battle/battleBuffs';
+
 export interface ScreenLabelItem {
   id: string;
   x: number;
@@ -35,6 +37,8 @@ export interface ScreenLabelItem {
   active?: boolean;
   hovered?: boolean;
   poison?: number;
+  /** Declared buffs shown over a battle unit's health bar (icon and stacks). */
+  buffs?: BuffBadge[];
 }
 
 export type SceneAtmosphereOverrides = SceneAtmosphere & {

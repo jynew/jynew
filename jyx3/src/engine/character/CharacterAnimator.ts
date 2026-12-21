@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { isLocalModAssetPath, resolveModAssetUrlAsync } from '../../assets/assetResolver';
 import { getModelProfile, stripModelVariant } from '../../assets/modelProfiles';
 import type { ModelProfile } from '../../core/schema/modSchema';
 import { loadCachedTexture, loadNativeModelAsset } from '../core/AssetCache';
@@ -25,6 +26,28 @@ function createSoftContactShadowTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
+}
+
+/**
+ * MOD-local texture paths resolved the way GLBs are. The sync resolver only knows assets that were
+ * already cached, so a MOD installed from a zip or the workshop would load a missing texture and the
+ * re-skinned model would render black.
+ */
+async function resolveMaterialTextures(
+  textures: ModelProfile['materialTextures']
+): Promise<ModelProfile['materialTextures']> {
+  if (!textures) return textures;
+  const entries = await Promise.all(
+    Object.entries(textures).map(async ([name, url]) => {
+      if (!isLocalModAssetPath(url)) return [name, url] as const;
+      try {
+        return [name, await resolveModAssetUrlAsync(url)] as const;
+      } catch {
+        return [name, url] as const;
+      }
+    })
+  );
+  return Object.fromEntries(entries);
 }
 
 /** Swap the base-colour map of the named materials (a MOD re-skin). Materials are cloned per actor. */
@@ -62,16 +85,17 @@ export async function loadNativeCharacter(
 ): Promise<AnimatedCharacterHandle> {
   const profile = getModelProfile(modelUrl);
   const model = profile?.motionRig ?? jyx2ModelName(modelUrl);
-  const [loaded, bank] = await Promise.all([
+  const [loaded, bank, materialTextures] = await Promise.all([
     loadNativeModelAsset(stripModelVariant(modelUrl)),
     model ? loadJyx2MotionBank() : null,
+    resolveMaterialTextures(profile?.materialTextures),
   ]);
   const wrapper = new THREE.Group();
   const cloned = loaded.root;
   // The battle transform restores the exporter's outer transform of that exact GLB.
   const urlModel = jyx2ModelName(modelUrl);
   if (opts.battle && urlModel) bank?.applyBattleTransform(urlModel, cloned);
-  applyMaterialTextures(cloned, profile?.materialTextures);
+  applyMaterialTextures(cloned, materialTextures);
 
   const hitFlashRefs: NativeShaderUniformRef[] = [];
   applyNativeWuxiaMaterials(cloned, {

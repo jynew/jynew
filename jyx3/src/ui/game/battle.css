@@ -1191,3 +1191,89 @@ html[data-nav='keys'] .forecast-list {
   flex-wrap: wrap;
   gap: 0.4em;
 }
+
+/* Battle buffs (data/buffs.json): icon chips with stacks, the inspect list, and icons over health bars. */
+.buff-icon {
+  --buff-color: #9a8f7c;
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 1.7em;
+  height: 1.7em;
+  flex: none;
+  font-style: normal;
+  font-size: 0.82em;
+  font-weight: 600;
+  line-height: 1;
+  color: #fff7e9;
+  background: color-mix(in srgb, var(--buff-color) 70%, #12100e);
+  border: 1px solid color-mix(in srgb, var(--buff-color) 60%, #f4ead5);
+  border-radius: 3px;
+  text-shadow: 0 1px 1px #0008;
+}
+.buff-icon.buff {
+  --buff-color: #4f8f62;
+}
+.buff-icon.debuff {
+  --buff-color: #a8473a;
+}
+.buff-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 2px;
+}
+.buff-icon > .buff-stack {
+  position: absolute;
+  right: -0.35em;
+  bottom: -0.35em;
+  min-width: 1.15em;
+  padding: 0 0.15em;
+  font-size: 0.72em;
+  line-height: 1.15em;
+  text-align: center;
+  color: #fff7e9;
+  background: #161411;
+  border: 1px solid #f4ead588;
+  border-radius: 0.6em;
+}
+.buff-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35em;
+  margin: 0.2em 0;
+}
+.buff-chips > small {
+  color: #e8dcc4;
+  font-size: 0.75em;
+}
+.buff-list {
+  display: grid;
+  gap: 0.35em;
+  margin: 0.4em 0;
+  padding: 0;
+  list-style: none;
+}
+.buff-list > li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5em;
+}
+.buff-list strong {
+  font-weight: 600;
+}
+.buff-list small {
+  color: #c9bda6;
+  font-weight: 400;
+}
+.buff-list p {
+  margin: 0.1em 0 0;
+  font-size: 0.85em;
+  color: #d8cdb8;
+}
+.unit-flag .unit-buffs {
+  display: flex;
+  gap: 4px;
+  font-size: 11px;
+}

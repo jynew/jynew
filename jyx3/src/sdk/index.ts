@@ -31,6 +31,9 @@ import type {
   ShopDef,
   SkillDef,
   SpawnBattleUnitOptions,
+  ApplyBuffOptions,
+  BuffBadge,
+  BuffDef,
 } from './types';
 
 export * from './types';
@@ -116,6 +119,22 @@ export interface Jyx3BattleSdk {
   removeBuff: (unitId: string, buffId: string) => void;
   clearBuffs: (unitId: string, prefix?: string) => void;
   getBuffs: (unitId: string) => Record<string, number>;
+  /**
+   * Applies a buff by its `data/buffs.json` definition: stacking rule, stack cap and duration (reset on
+   * every application; `opts.turns` overrides it, 0 = until removed). Returns the stacks now held.
+   * `setBuff` / `addBuff` change raw stacks and leave the countdown alone.
+   */
+  applyBuff: (unitId: string, buffId: string, opts?: ApplyBuffOptions) => number;
+  /** Turns left of a buff with a duration; undefined when it has none. */
+  getBuffTurns: (unitId: string, buffId: string) => number | undefined;
+  /** Sets the turns left (0 / undefined = until removed). */
+  setBuffTurns: (unitId: string, buffId: string, turns: number | undefined) => void;
+  /** Buffs a unit holds as the HUD shows them (definition, stacks, turns left). */
+  listBuffs: (unitId: string) => BuffBadge[];
+  /** A buff definition from `data/buffs.json`. */
+  getBuffDef: (buffId: string) => BuffDef | undefined;
+  /** Every buff definition of the MOD. */
+  getBuffDefs: () => BuffDef[];
   getTag: <T = unknown>(unitId: string, key: string) => T | undefined;
   setTag: (unitId: string, key: string, val: unknown) => void;
   queueExtraTurn: (unitId: string) => boolean;

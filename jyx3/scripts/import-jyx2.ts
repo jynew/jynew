@@ -5,6 +5,7 @@ import { LuaFactory } from 'wasmoon';
 import { validateMod } from '../src/core/mod/validateMod';
 import { applyRoguelikeTsScripts } from '../src/data/roguelikeTsScripts';
 import { transpileLuaEventToTs } from './luaToTsTranspiler';
+import { assignRoamingShopEvents, dedupeChestIds, makeSlotTriggersRepeatable } from './jyx2ImportFixups';
 import { resolveModRules } from '../src/core/rules/modRules';
 import type {
   BattleDef,
@@ -2095,6 +2096,14 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
         })),
     };
   });
+
+  // Data the original runtime tolerated but JYX3 reads more strictly (see jyx2ImportFixups.ts).
+  const chestIdsRenamed = dedupeChestIds(scenes);
+  const triggersMadeRepeatable = makeSlotTriggersRepeatable(scenes);
+  const roamingShopEvents = assignRoamingShopEvents(scenes, shops, luaScripts);
+  console.log(
+    `[Import ${opts.modFolder}] fixups: ${chestIdsRenamed} duplicate chest ids, ${triggersMadeRepeatable} once-triggers, ${roamingShopEvents} roaming shop events`
+  );
 
   const moneyId = settingsMap.get('MONEY_ID') ?? '174';
   const titleMusicId = settingsMap.get('GAME_START_MUSIC_ID') ?? '16';

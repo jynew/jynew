@@ -2048,6 +2048,9 @@
               }
             }
           },
+          "fixedCamera": {
+            "type": "boolean"
+          },
           "bgmId": {
             "type": "string",
             "default": "5"
@@ -2756,6 +2759,104 @@
             }
           }
         }
+      }
+    },
+    "buffs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "buff",
+              "debuff",
+              "neutral"
+            ]
+          },
+          "color": {
+            "type": "string"
+          },
+          "maxStacks": {
+            "type": "integer"
+          },
+          "duration": {
+            "type": "integer"
+          },
+          "stacking": {
+            "type": "string",
+            "enum": [
+              "add",
+              "max",
+              "replace"
+            ]
+          },
+          "tickOn": {
+            "type": "string",
+            "enum": [
+              "turnStart",
+              "turnEnd"
+            ]
+          },
+          "expire": {
+            "type": "string",
+            "enum": [
+              "all",
+              "oneStack"
+            ]
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "perStack": {
+            "type": "object",
+            "properties": {
+              "attack": {
+                "type": "number"
+              },
+              "defence": {
+                "type": "number"
+              },
+              "qinggong": {
+                "type": "number"
+              },
+              "movePoints": {
+                "type": "number"
+              },
+              "damageDealtPct": {
+                "type": "number"
+              },
+              "damageTakenPct": {
+                "type": "number"
+              },
+              "hpPerTurn": {
+                "type": "number"
+              },
+              "mpPerTurn": {
+                "type": "number"
+              },
+              "poisonPerTurn": {
+                "type": "number"
+              }
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
       }
     },
     "preset": {

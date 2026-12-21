@@ -741,6 +741,11 @@ const messages: TranslationCatalog = {
   "恢复默认": "恢復預設",
   "点按键后按下新按键即可改键，Esc 取消。作品快捷键优先于游戏自带按键。": "點按鍵後按下新按鍵即可改鍵，Esc 取消。作品快捷鍵優先於遊戲自帶按鍵。",
   "快捷键注册无效：需要 id、key 和 actionApi": "快捷鍵註冊無效：需要 id、key 和 actionApi",
+  "{n} 层": "{n} 層",
+  "剩 {n} 回合": "剩 {n} 回合",
+  "{name} 受【{buff}】影响，损失 {n} 点生命。": "{name} 受【{buff}】影響，損失 {n} 點生命。",
+  "{name} 受【{buff}】影响，恢复 {n} 点生命。": "{name} 受【{buff}】影響，恢復 {n} 點生命。",
+  "{name} 的【{buff}】消失了。": "{name} 的【{buff}】消失了。",
 };
 
 export default messages;

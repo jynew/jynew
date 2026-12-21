@@ -564,6 +564,11 @@ export const BattleDefSchema = z.object({
   battleSceneMetaUrl: z.string().optional(),
   shadowOnlyNodePaths: z.array(z.string()).optional(),
   battleGrid: BattleGridConfigSchema.optional(),
+  /**
+   * Pin the battle camera to the arena's own framing: it does not follow the acting unit and the
+   * player cannot orbit, pan or zoom it (e.g. a chessboard arena). Overrides the player's setting.
+   */
+  fixedCamera: z.boolean().optional(),
   bgmId: z.string().default('5'),
   canRetreat: z.boolean().default(true),
   maxPartySize: z.number().int().min(1).max(30).default(6),
@@ -804,6 +809,59 @@ export const CustomTableDefSchema = z.object({
 });
 export type CustomTableDef = z.infer<typeof CustomTableDefSchema>;
 
+/** Per-stack numbers of a battle buff (`BuffDef.perStack`); negative values weaken. */
+export const BuffStatsSchema = z.object({
+  /** Added to attack in the damage formula. */
+  attack: z.number().optional(),
+  /** Added to defence in the damage formula. */
+  defence: z.number().optional(),
+  /** Added to qinggong (move range). */
+  qinggong: z.number().optional(),
+  /** Added to move points after qinggong. */
+  movePoints: z.number().optional(),
+  /** Percent added to damage this unit deals (10 = +10%). */
+  damageDealtPct: z.number().optional(),
+  /** Percent added to damage this unit takes (-20 = takes 20% less). */
+  damageTakenPct: z.number().optional(),
+  /** HP change each tick (negative = damage over time). */
+  hpPerTurn: z.number().optional(),
+  /** MP change each tick. */
+  mpPerTurn: z.number().optional(),
+  /** Poison change each tick. */
+  poisonPerTurn: z.number().optional(),
+});
+export type BuffStats = z.infer<typeof BuffStatsSchema>;
+
+/**
+ * A battle status effect (`data/buffs.json`). Units hold stacks in `BattleUnit.buffs[id]`; a buff
+ * with a `duration` counts down on its bearer's own turns. Stacks of an id without a definition are
+ * left to the MOD's scripts and shown by id.
+ */
+export const BuffDefSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  description: z.string().optional(),
+  /** Image path (MOD asset or URL), or one or two characters drawn as the icon. */
+  icon: z.string().optional(),
+  /** Icon tint and the side it counts for. */
+  kind: z.enum(['buff', 'debuff', 'neutral']).optional(),
+  color: z.string().optional(),
+  /** Stack cap (default 99). */
+  maxStacks: z.number().int().min(1).max(999).optional(),
+  /** Turns it lasts, counted on the bearer's turns; omitted = until removed. */
+  duration: z.number().int().min(1).max(999).optional(),
+  /** Applying it again: `add` stacks (default), keep the `max`, or `replace` them. Each resets the duration. */
+  stacking: z.enum(['add', 'max', 'replace']).optional(),
+  /** When it ticks (per-turn effects, countdown): end of the bearer's turn (default) or its start. */
+  tickOn: z.enum(['turnStart', 'turnEnd']).optional(),
+  /** When the duration runs out: remove `all` stacks (default) or drop `oneStack` and start again. */
+  expire: z.enum(['all', 'oneStack']).optional(),
+  /** Not shown in the HUD. */
+  hidden: z.boolean().optional(),
+  perStack: BuffStatsSchema.optional(),
+});
+export type BuffDef = z.infer<typeof BuffDefSchema>;
+
 /**
  * How the engine should present one character model, keyed in `ModPackage.modelProfiles` by the
  * exact model URL a character uses (`gltfUrl`). A `#variant` suffix on that URL lets several
@@ -954,6 +1012,8 @@ export const ModPackageSchema = z.object({
   modelProfiles: z.record(z.string(), ModelProfileSchema).optional(),
   /** The MOD's own weapon meshes and hand mounts, merged over the built-in weapon catalog. */
   weaponCatalog: WeaponCatalogOverlaySchema.optional(),
+  /** Battle status effects (`data/buffs.json`): icon, stacks, duration and per-stack effects. */
+  buffs: z.array(BuffDefSchema).optional(),
   /** Gameplay rule preset inherited by this MOD (defaults to classic-wuxia). */
   preset: z.enum(['classic-wuxia', 'blank']).optional(),
   /** Unified TypeScript MOD scripts (`scripts/<key>.ts`), e.g. `index`, `rules/battle`, `ui/panel`, `events/0`. */

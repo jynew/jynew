@@ -16,6 +16,7 @@ import {
   ModPackageSchema,
   ModSettingEntrySchema,
   ModelProfileSchema,
+  BuffDefSchema,
   WeaponCatalogOverlaySchema,
   ModNetworkSchema,
   ModRulesSchema,
@@ -32,6 +33,7 @@ import {
   type ModAssetCategory,
   type ModAssetEntry,
   type ModelProfile,
+  type BuffDef,
   type WeaponCatalogOverlayDef,
   type ModAssetFormat,
   type ModPackage,
@@ -594,6 +596,9 @@ export function serializeModToProjectFiles(
   if (mod.modelProfiles && Object.keys(mod.modelProfiles).length > 0) {
     files['data/model-profiles.json'] = JSON.stringify(mod.modelProfiles, null, 2);
   }
+  if (mod.buffs?.length) {
+    files['data/buffs.json'] = JSON.stringify(mod.buffs, null, 2);
+  }
   if (mod.weaponCatalog) {
     files['data/weapon-catalog.json'] = JSON.stringify(mod.weaponCatalog, null, 2);
   }
@@ -736,6 +741,9 @@ export function deserializeProjectFilesToMod(
       }
       modelProfiles = res.data;
     }
+    const buffsRes = parseDataArray('data/buffs.json', BuffDefSchema, false);
+    if (!buffsRes.ok) return buffsRes;
+    const buffs: BuffDef[] = buffsRes.items;
     let weaponCatalog: WeaponCatalogOverlayDef | undefined;
     if (files['data/weapon-catalog.json'] !== undefined) {
       const j = parseJsonSafe<unknown>(files['data/weapon-catalog.json'], 'data/weapon-catalog.json');
@@ -863,6 +871,7 @@ export function deserializeProjectFilesToMod(
       shops: shopsRes.items,
       ...(customTablesRes.items.length > 0 ? { customTables: customTablesRes.items } : {}),
       ...(modelProfiles && Object.keys(modelProfiles).length > 0 ? { modelProfiles } : {}),
+      ...(buffs?.length ? { buffs } : {}),
       ...(weaponCatalog ? { weaponCatalog } : {}),
       events: parsedEvents,
       ...(manifest.preset ? { preset: manifest.preset } : {}),

@@ -741,6 +741,11 @@ const messages: TranslationCatalog = {
   "恢复默认": "Reset",
   "点按键后按下新按键即可改键，Esc 取消。作品快捷键优先于游戏自带按键。": "Click a key, then press the new key to rebind it; Esc cancels. MOD hotkeys take priority over the game's own keys.",
   "快捷键注册无效：需要 id、key 和 actionApi": "Invalid hotkey registration: id, key and actionApi are required",
+  "{n} 层": "{n} stacks",
+  "剩 {n} 回合": "{n} turns left",
+  "{name} 受【{buff}】影响，损失 {n} 点生命。": "{name} loses {n} HP to [{buff}].",
+  "{name} 受【{buff}】影响，恢复 {n} 点生命。": "{name} recovers {n} HP from [{buff}].",
+  "{name} 的【{buff}】消失了。": "{name}'s [{buff}] wears off.",
 };
 
 export default messages;

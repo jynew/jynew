@@ -1,6 +1,9 @@
 import type {
   BattleDef,
   BattleExtraUnitSpec,
+  BuffDef,
+  BuffStatTotals,
+  BuffTickOutcome,
   BattleHudExtraData,
   BattleInspectExtraData,
   BattlePartySelectConfig,
@@ -78,6 +81,8 @@ export interface CoreHookMap {
   // ---- RPG ----
   'rpg.getLevelUpExp': HookEntry<{ level: number; role?: RoleInstance }, number>;
   'rpg.getMaxLevel': HookEntry<{ role: RoleInstance }, number>;
+  /** A role's own stamina cap (体力上限); default `rules.attrCaps.tili`. Shown in every 体力 bar and caps stamina recovery. */
+  'rpg.getMaxTili': HookEntry<{ role: RoleInstance }, number>;
   'rpg.canLevelUp': HookEntry<
     { role: RoleInstance; maxLevel: number; expNeeded: number },
     boolean
@@ -199,6 +204,25 @@ export interface CoreHookMap {
       logs?: string[];
     }
   >;
+  /**
+   * One declared buff ticks on its bearer's turn (`BuffDef.tickOn`). `result` is the engine's outcome
+   * (HP / MP / poison deltas, stacks and turns left); return it changed to alter or cancel the tick.
+   */
+  'battle.onBuffTick': HookEntry<
+    {
+      state: BattleState;
+      unit: BattleUnit;
+      buffId: string;
+      def: BuffDef;
+      phase: 'turnStart' | 'turnEnd';
+      stacks: number;
+      turns?: number;
+      result: BuffTickOutcome;
+    },
+    Partial<Omit<BuffTickOutcome, 'turns'>> & { turns?: number | null }
+  >;
+  /** A unit's buff totals (attack, defence, qinggong, move points, damage dealt / taken %), summed from `BuffDef.perStack`. */
+  'battle.getBuffStats': HookEntry<{ unit: BattleUnit; stats: BuffStatTotals }, Partial<BuffStatTotals>>;
   'battle.onTurnEnd': HookEntry<
     { state: BattleState; unit: BattleUnit; wasWaiting: boolean },
     {

@@ -5,6 +5,7 @@ import {
   type Command,
   type PadState,
 } from '../../../core/navigation/controller';
+import { BACK_GESTURE_EVENT } from '../../../core/navigation/backGesture';
 import { TalkAdvanceGuard } from '../../../core/navigation/talkGuard';
 import { useControls } from './controlStore';
 import { runKeyInterceptors } from './keyIntercept';
@@ -286,7 +287,14 @@ export function startControls() {
     }
   }
 
+  // A swipe-back kept inside the game acts like Esc / B on the top surface.
+  const backGesture = () => {
+    const root = surface();
+    if (root) navigate(root, 'back', 'keyboard');
+  };
+  window.addEventListener(BACK_GESTURE_EVENT, backGesture);
   const remove = [
+    () => window.removeEventListener(BACK_GESTURE_EVENT, backGesture),
     on('keydown', keyboard),
     on('keyup', keyup),
     on('pointerdown', pointer),

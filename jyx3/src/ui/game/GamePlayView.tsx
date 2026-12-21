@@ -209,6 +209,8 @@ export const GamePlayView: React.FC = () => {
   const [modal, setModal] = useState<
     'none' | 'team' | 'bag' | 'system' | 'console' | 'map' | EventItemTarget
   >('none');
+  // Party member a portrait click opened the team panel on.
+  const [teamFocusId, setTeamFocusId] = useState<string | undefined>(undefined);
   // `sdk.ui.openBag(...)`: (re)open the plain bag; BagModal reads the request's tab / sub-tab.
   const bagRequestSeq = useGameStore((s) => s.bagRequest?.seq ?? 0);
   useEffect(() => {
@@ -378,6 +380,11 @@ export const GamePlayView: React.FC = () => {
   useEffect(() => {
     rendererRef.current?.setBattleCameraFollow(battleCameraFollow);
   }, [battleCameraFollow]);
+  // A battle may pin its camera to the arena framing (`BattleDef.fixedCamera`).
+  const battleFixedCamera = useGameStore((s) => Boolean(s.battle && s.activeBattleDef?.fixedCamera));
+  useEffect(() => {
+    rendererRef.current?.setBattleCameraFixed(battleFixedCamera);
+  }, [battleFixedCamera]);
 
   useEffect(() => {
     return () => {
@@ -1170,7 +1177,7 @@ export const GamePlayView: React.FC = () => {
                     onClick={() =>
                       card.actionApi
                         ? void invokeCustomLuaApi(card.actionApi, [member.characterId])
-                        : setModal('team')
+                        : (setTeamFocusId(member.characterId), setModal('team'))
                     }
                   >
                     <Portrait id={member.portraitId} name={name} />
@@ -1283,7 +1290,15 @@ export const GamePlayView: React.FC = () => {
       <BattleSelectRoleModal />
       <OwnerTransferConfirmModal />
       <CastrationConfirmModal />
-      {modal === 'team' && <TeamModal onClose={() => setModal('none')} />}
+      {modal === 'team' && (
+        <TeamModal
+          initialMemberId={teamFocusId}
+          onClose={() => {
+            setModal('none');
+            setTeamFocusId(undefined);
+          }}
+        />
+      )}
       {modal === 'bag' && <BagModal onClose={() => setModal('none')} />}
       {typeof modal === 'object' && (
         <BagModal

@@ -327,3 +327,117 @@ describe('dependency upgrades', () => {
     expect(sanitizer).not.toContain('./dompurify/dompurify.js');
   });
 });
+
+describe('item holders follow equipment slots', () => {
+  it('clears the holder when an item is unequipped or replaced', () => {
+    const mod = structuredClone(TEST_MOD);
+    for (const it of mod.items) {
+      if (it.type === 'weapon') {
+        it.requiredStat = undefined;
+        it.conditions = undefined;
+        it.onlySuitableRoleId = undefined;
+      }
+    }
+    startGame(mod);
+    const rt = store().runtime!;
+    useGameStore.setState({
+      runtime: {
+        ...rt,
+        party: rt.party.map((m, i) => (i === 0 ? { ...m, weaponId: undefined } : m)),
+        itemOwners: {},
+        inventory: [
+          { itemId: 'qingfeng_sword', count: 1 },
+          { itemId: 'cangjian_blade', count: 1 },
+        ],
+      },
+    });
+    const hero = store().runtime!.party[0].characterId;
+
+    store().useOrEquipInventoryItem('qingfeng_sword', 0);
+    expect(store().runtime!.party[0].weaponId).toBe('qingfeng_sword');
+    expect(store().runtime!.itemOwners.qingfeng_sword).toBe(hero);
+
+    store().useOrEquipInventoryItem('cangjian_blade', 0);
+    expect(store().runtime!.party[0].weaponId).toBe('cangjian_blade');
+    expect(store().runtime!.itemOwners.cangjian_blade).toBe(hero);
+    expect(store().runtime!.itemOwners.qingfeng_sword).toBeUndefined();
+
+    store().useOrEquipInventoryItem('cangjian_blade', 0);
+    expect(store().runtime!.party[0].weaponId).toBeUndefined();
+    expect(store().runtime!.itemOwners.cangjian_blade).toBeUndefined();
+  });
+});
+
+describe('self treatment out of battle', () => {
+  it('keeps the cure when a member detoxes or heals themself', () => {
+    startGame(structuredClone(TEST_MOD));
+    const rt = store().runtime!;
+    useGameStore.setState({
+      runtime: {
+        ...rt,
+        party: rt.party.map((m, i) =>
+          i === 0 ? { ...m, poison: 60, dePoison: 80, heal: 80, tili: 100, hp: 10 } : m
+        ),
+      },
+    });
+
+    store().depoisonPartyMemberOutOfBattle(0, 0);
+    expect(store().runtime!.party[0].poison).toBe(0);
+    expect(store().runtime!.party[0].tili).toBe(98);
+
+    store().healPartyMemberOutOfBattle(0, 0);
+    expect(store().runtime!.party[0].hp).toBeGreaterThan(10);
+    expect(store().runtime!.party[0].tili).toBeLessThan(98);
+  });
+});
+
+describe('battle detox', () => {
+  it('cures the caster and an adjacent ally', async () => {
+    const { createBattleState, executeDepoisonAction } = await import('../presets/classicWuxia/battleEngine');
+    const mod = structuredClone(TEST_MOD);
+    const hero = mod.characters.find((c) => c.id === mod.protagonistId)!;
+    const base = mod.battles[0];
+    const state = createBattleState(
+      { ...base, teamMates: [] },
+      [createRoleInstance(hero), createRoleInstance(mod.characters.find((c) => c.id !== hero.id)!)],
+      mod
+    );
+    const players = state.units.filter((u) => u.team === 'player');
+    const caster = state.units.find((u) => u.unitId === state.turnOrder[state.activeUnitIndex]) ?? players[0];
+    state.turnOrder = [caster.unitId, ...state.turnOrder.filter((id) => id !== caster.unitId)];
+    state.activeUnitIndex = 0;
+    const ally = players.find((u) => u.unitId !== caster.unitId)!;
+    Object.assign(caster.role, { poison: 60, dePoison: 80, tili: 100 });
+    ally.col = caster.col + 1;
+    ally.row = caster.row;
+    ally.role.poison = 50;
+
+    const self = executeDepoisonAction(state, caster.unitId, { col: caster.col, row: caster.row }, () => 0.5);
+    expect(self.ok).toBe(true);
+    expect(self.state.units.find((u) => u.unitId === caster.unitId)!.role.poison).toBeLessThan(60);
+
+    const other = executeDepoisonAction(state, caster.unitId, { col: ally.col, row: ally.row }, () => 0.5);
+    expect(other.ok).toBe(true);
+    expect(other.state.units.find((u) => u.unitId === ally.unitId)!.role.poison).toBeLessThan(50);
+  });
+});
+
+describe('leaving the party', () => {
+  it('takes off what the member wears and frees it for others', async () => {
+    startGame(structuredClone(TEST_MOD));
+    const rt = store().runtime!;
+    const extra = createRoleInstance(TEST_MOD.characters.find((c) => c.id !== TEST_MOD.protagonistId)!);
+    useGameStore.setState({
+      runtime: {
+        ...rt,
+        party: [...rt.party, { ...extra, weaponId: 'cangjian_blade' }],
+        itemOwners: { cangjian_blade: extra.characterId },
+      },
+    });
+    await store().leavePartyMember(1);
+    const after = store().runtime!;
+    expect(after.party.some((p) => p.characterId === extra.characterId)).toBe(false);
+    expect(after.itemOwners.cangjian_blade).toBeUndefined();
+    expect(after.allRoles[extra.characterId].weaponId).toBeUndefined();
+  });
+});

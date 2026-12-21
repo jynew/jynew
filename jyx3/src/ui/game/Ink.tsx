@@ -16,6 +16,8 @@ import { Back } from './controls/Controls';
 import { t } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
 import { getModRules } from '../../core/rules/modRules';
+import { getRoleMaxTili } from '../../core/rpg/roleLogic';
+import type { RoleInstance } from '../../core/schema/saveSchema';
 
 export const sampleId = 'jyx2-sample-ducheng';
 
@@ -321,13 +323,15 @@ export function Vitals({
   role: { hp: number; maxHp: number; mp: number; maxMp: number; tili: number };
 }) {
   useLocale();
+  const hooks = useGameStore((s) => s.modExtensionRuntime);
+  const maxTili = 'characterId' in role ? getRoleMaxTili(role as RoleInstance, hooks) : getModRules().attrCaps.tili;
   return (
     <div className="ink-vitals">
       {(
         [
           [t('生命'), role.hp, role.maxHp, 'hp'],
           [t('内力'), role.mp, role.maxMp, 'mp'],
-          [t('体力'), role.tili, getModRules().attrCaps.tili, 'tl'],
+          [t('体力'), role.tili, maxTili, 'tl'],
         ] as const
       ).map(([name, value, total, kind]) => (
         <div key={kind}>

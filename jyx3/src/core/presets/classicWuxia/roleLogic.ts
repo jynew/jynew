@@ -109,6 +109,14 @@ function limitRoleAttrsImpl(
 }
 export const limitRoleAttrs = overridable('rpg.limitRoleAttrs', limitRoleAttrsImpl);
 
+/** A role's stamina cap: the MOD's `rpg.getMaxTili` answer, else `rules.attrCaps.tili`. */
+export function getRoleMaxTili(role: RoleInstance, hooks?: CoreHookInvoker | null): number {
+  const fallback = getModRules().attrCaps.tili;
+  if (!hooks?.hasHook('rpg.getMaxTili')) return fallback;
+  const v = Math.floor(Number(hooks.invokeHookSync('rpg.getMaxTili', { role }, () => fallback)));
+  return Number.isFinite(v) && v > 0 ? v : fallback;
+}
+
 /** Where a skill is being learned (`rpg.onLearnMagic` ctx `source`). */
 export type LearnMagicSource = 'manual' | 'story' | 'setOneMagic';
 
@@ -852,7 +860,7 @@ function useItemOnRoleImpl(
     next.poison = Math.max(0, next.poison - item.poisonRestore);
     next.hp = Math.min(capHp, next.hp + item.hpRestore);
     next.mp = Math.min(capMp, next.mp + item.mpRestore);
-    next.tili = Math.min(getModRules().attrCaps.tili, next.tili + item.tiliRestore);
+    next.tili = Math.min(Math.max(next.tili, getRoleMaxTili(next, hooks)), next.tili + item.tiliRestore);
     next = limitRoleAttrs(next, true, hooks);
 
     return {

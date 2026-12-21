@@ -37,6 +37,8 @@ export interface DynamicBattleConfig {
   canRetreat?: boolean;
   /** Battle name shown in the HUD. */
   name?: string;
+  /** Pin the camera to the arena framing: no following, orbit, pan or zoom (see `BattleDef.fixedCamera`). */
+  fixedCamera?: boolean;
 }
 
 

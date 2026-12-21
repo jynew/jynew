@@ -43,6 +43,8 @@ export class CameraRig {
   private battleAutoTarget: THREE.Vector3 | null = null;
   private battleLockedToUnit = true;
   private battleFollowActiveUnit = true;
+  /** A MOD-pinned battle camera: keeps the board framing, ignores following, orbit, pan and zoom. */
+  private battleFixed = false;
   private battleYaw = Math.atan2(-7, 8);
   private battlePitch = Math.atan2(10, Math.hypot(-7, 8));
   private battleDist = Math.hypot(-7, 10, 8);
@@ -154,7 +156,7 @@ export class CameraRig {
     this.battleFocus.copy(center);
     this.battleSmoothFocus.copy(center);
     this.battleAutoTarget = null;
-    this.battleLockedToUnit = this.battleFollowActiveUnit;
+    this.battleLockedToUnit = this.battleFollowActiveUnit && !this.battleFixed;
     this.battleYaw = Math.atan2(off.x, off.z);
     this.battlePitch = Math.atan2(off.y, Math.max(0.01, horiz));
     this.battleDist = Math.max(8, Math.hypot(horiz, off.y));
@@ -178,8 +180,21 @@ export class CameraRig {
     this.applyBattleTransform();
   }
 
+  /** Pin the battle camera to its board framing (e.g. a chessboard arena). */
+  public setBattleFixed(fixed: boolean): void {
+    this.battleFixed = fixed;
+    if (fixed) {
+      this.battleAutoTarget = null;
+      this.battleLockedToUnit = false;
+    }
+  }
+
+  public isBattleFixed(): boolean {
+    return this.battleFixed;
+  }
+
   public setBattleFocusTarget(worldPos: THREE.Vector3, lock = true): void {
-    if (!this.battleFollowActiveUnit) return;
+    if (!this.battleFollowActiveUnit || this.battleFixed) return;
     this.battleAutoTarget = worldPos.clone();
     if (lock) this.battleLockedToUnit = true;
   }
@@ -192,12 +207,13 @@ export class CameraRig {
   }
 
   public recenterBattle(worldPos: THREE.Vector3): void {
+    if (this.battleFixed) return;
     this.battleLockedToUnit = true;
     this.battleAutoTarget = worldPos.clone();
   }
 
   public followBattleUnit(worldPos: THREE.Vector3): void {
-    if (!this.battleFollowActiveUnit || !this.battleLockedToUnit) return;
+    if (!this.battleFollowActiveUnit || !this.battleLockedToUnit || this.battleFixed) return;
     this.battleAutoTarget = worldPos.clone();
   }
 
@@ -456,6 +472,7 @@ export class CameraRig {
         this.applyExploreFromAnchor();
       }
     } else if (mode === 'battle') {
+      if (this.battleFixed) return;
       // Battle camera only orbits horizontally; elevation angle stays locked to battle framing
       this.battleYaw -= dx * BATTLE_ORBIT_YAW_SENSITIVITY;
       this.applyBattleTransform();
@@ -473,11 +490,13 @@ export class CameraRig {
         this.targetZoomScale = Math.max(0.65, Math.min(1.55, this.targetZoomScale + Math.sign(deltaY) * 0.08));
       }
     } else if (mode === 'battle') {
+      if (this.battleFixed) return;
       this.battleDist = Math.max(7.5, Math.min(24, this.battleDist + step));
     }
   }
 
   public panBattle(dx: number, dz: number): void {
+    if (this.battleFixed) return;
     this.battleAutoTarget = null;
     this.battleLockedToUnit = false;
     const cos = Math.cos(this.battleYaw);
@@ -487,6 +506,7 @@ export class CameraRig {
   }
 
   public focusBattleSlightly(worldPos: THREE.Vector3): void {
+    if (this.battleFixed) return;
     this.battleAutoTarget = null;
     this.battleFocus.lerp(worldPos, 0.25);
   }

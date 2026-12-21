@@ -20,6 +20,14 @@ import {
 import { createPanelResultBroker } from './panelResultBroker';
 import type { BattleState, BattleUnit, GridCoord } from '../presets/classicWuxia/battleEngine';
 import * as battleModule from '../presets/classicWuxia/battleEngine';
+import {
+  applyBuffToBearer,
+  getBuffDef,
+  listBuffBadges,
+  listBuffDefs,
+  pruneBuffTurns,
+  setBuffTurnsOn,
+} from '../battle/battleBuffs';
 import * as rpgModule from '../presets/classicWuxia/roleLogic';
 import * as eventsModule from '../events/eventRunner';
 import * as schemaModule from '../schema/modSchema';
@@ -662,6 +670,7 @@ export class TsModRuntime implements CoreHookInvoker {
       u.buffs ??= {};
       if (val <= 0) {
         delete u.buffs[bid];
+        pruneBuffTurns(u);
         return 0;
       }
       u.buffs[bid] = val;
@@ -828,14 +837,17 @@ export class TsModRuntime implements CoreHookInvoker {
         },
         removeBuff: (uid, bid) => {
           const u = findLiveUnit(String(uid));
-          if (u?.buffs) delete u.buffs[String(bid)];
-          else this.adapter.removeUnitBuff?.(String(uid), String(bid));
+          if (u?.buffs) {
+            delete u.buffs[String(bid)];
+            pruneBuffTurns(u);
+          } else this.adapter.removeUnitBuff?.(String(uid), String(bid));
         },
         clearBuffs: (uid, prefix) => {
           const u = findLiveUnit(String(uid));
           if (u?.buffs) {
             if (!prefix) u.buffs = {};
             else for (const k of Object.keys(u.buffs)) if (k.startsWith(prefix)) delete u.buffs[k];
+            pruneBuffTurns(u);
           } else {
             this.adapter.clearUnitBuffs?.(String(uid), prefix);
           }
@@ -844,6 +856,26 @@ export class TsModRuntime implements CoreHookInvoker {
           const u = findLiveUnit(String(uid));
           return u ? { ...(u.buffs ?? {}) } : (this.adapter.getUnitBuffs?.(String(uid)) ?? {});
         },
+        applyBuff: (uid, bid, opts) => {
+          const u = findLiveUnit(String(uid));
+          if (u) return applyBuffToBearer(u, String(bid), opts ?? {});
+          return this.adapter.editBattleUnit?.(String(uid), (x) => applyBuffToBearer(x, String(bid), opts ?? {})) ?? 0;
+        },
+        getBuffTurns: (uid, bid) => {
+          const u = findLiveUnit(String(uid)) ?? this.adapter.getBattleUnit?.(String(uid));
+          return u?.buffTurns?.[String(bid)];
+        },
+        setBuffTurns: (uid, bid, turns) => {
+          const u = findLiveUnit(String(uid));
+          if (u) setBuffTurnsOn(u, String(bid), turns);
+          else this.adapter.editBattleUnit?.(String(uid), (x) => setBuffTurnsOn(x, String(bid), turns));
+        },
+        listBuffs: (uid) => {
+          const u = findLiveUnit(String(uid)) ?? this.adapter.getBattleUnit?.(String(uid));
+          return u ? listBuffBadges(u) : [];
+        },
+        getBuffDef: (bid) => getBuffDef(String(bid)),
+        getBuffDefs: () => listBuffDefs(),
         getTag: <T = unknown>(uid: string, key: string) => {
           const u = findLiveUnit(String(uid));
           return (u ? u.tags?.[String(key)] : this.adapter.getUnitTag?.(String(uid), String(key))) as T | undefined;

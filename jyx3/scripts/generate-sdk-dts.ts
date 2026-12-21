@@ -44,9 +44,12 @@ const ZOD_EXPANDED_TYPES = [
   'CustomTableRow',
   'CustomTableDef',
   'ModRules',
+  'BuffStats',
+  'BuffDef',
 ] as const;
 
 const BATTLE_INTERFACE_NAMES = new Set(['GridCoord', 'CombatPopup', 'BattleUnit', 'BattleState', 'BattleUnitPatch']);
+const BUFF_DECL_NAMES = new Set(['BuffBearer', 'ApplyBuffOptions', 'BuffStatTotals', 'BuffTickOutcome', 'BuffBadge']);
 
 function stripImportsAndInternalDecls(dtsContent: string, allowedNames?: Set<string>): string {
   const sf = ts.createSourceFile('virtual.d.ts', dtsContent, ts.ScriptTarget.ESNext, true);
@@ -89,6 +92,7 @@ function generateSdkDts(): string {
     path.join(ROOT, 'src/sdk/story.ts'),
     path.join(ROOT, 'src/core/extensions/coreHookTypes.ts'),
     path.join(ROOT, 'src/core/presets/classicWuxia/battleEngine.ts'),
+    path.join(ROOT, 'src/core/battle/battleBuffs.ts'),
     path.join(ROOT, 'src/core/schema/saveSchema.ts'),
     path.join(ROOT, 'src/core/schema/modSchema.ts'),
   ];
@@ -143,6 +147,8 @@ function generateSdkDts(): string {
     CustomTableRow: 'src/core/schema/modSchema.ts',
     CustomTableDef: 'src/core/schema/modSchema.ts',
     ModRules: 'src/core/schema/modSchema.ts',
+    BuffStats: 'src/core/schema/modSchema.ts',
+    BuffDef: 'src/core/schema/modSchema.ts',
   };
 
   for (const typeName of ZOD_EXPANDED_TYPES) {
@@ -169,6 +175,7 @@ function generateSdkDts(): string {
       getEmitted('src/core/presets/classicWuxia/battleEngine.d.ts'),
       BATTLE_INTERFACE_NAMES
     ),
+    stripImportsAndInternalDecls(getEmitted('src/core/battle/battleBuffs.d.ts'), BUFF_DECL_NAMES),
     stripImportsAndInternalDecls(getEmitted('src/core/extensions/coreHookTypes.d.ts')),
     `export type CustomApiMeta = CustomLuaApiMeta;`,
     stripImportsAndInternalDecls(getEmitted('src/sdk/story.d.ts')),

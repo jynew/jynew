@@ -2088,6 +2088,10 @@ export class WuxiaEngine {
     this.battleStage.setBattleCameraFollow(enabled);
   }
 
+  public setBattleCameraFixed(fixed: boolean): void {
+    this.battleStage.setBattleCameraFixed(fixed);
+  }
+
   public recenterBattleCamera(): void {
     this.battleStage.recenterActiveUnit();
   }

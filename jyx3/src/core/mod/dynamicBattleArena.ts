@@ -8,6 +8,8 @@ export interface DynamicBattleArena {
   battleSceneMetaUrl?: string;
   shadowOnlyNodePaths?: BattleDef['shadowOnlyNodePaths'];
   bgmId?: string;
+  /** The matched battle pins its camera (`BattleDef.fixedCamera`). */
+  fixedCamera?: boolean;
 }
 
 /**
@@ -49,5 +51,6 @@ export function resolveDynamicBattleArena(
       ? undefined
       : (arenaDef?.shadowOnlyNodePaths ?? (matchedScene ? undefined : linkedScene?.shadowOnlyNodePaths)),
     bgmId: arenaDef?.bgmId,
+    ...(arenaDef?.fixedCamera ? { fixedCamera: true } : {}),
   };
 }

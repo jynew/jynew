@@ -980,6 +980,8 @@ export interface ModExtensionHostAdapter {
   clearUnitBuffs?: (unitId: string, prefix?: string) => void;
   getUnitBuff?: (unitId: string, buffId: string) => number;
   getUnitBuffs?: (unitId: string) => Record<string, number>;
+  /** Edits a copy of one unit of the live battle and stores it; returns `edit`'s result. */
+  editBattleUnit?: <T>(unitId: string, edit: (unit: BattleUnit) => T) => T | undefined;
   getUnitTag?: (unitId: string, key: string) => unknown;
   setUnitTag?: (unitId: string, key: string, val: unknown) => void;
   queueExtraTurn?: (unitId: string) => boolean;

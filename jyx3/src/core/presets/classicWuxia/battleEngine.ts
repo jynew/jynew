@@ -17,10 +17,21 @@ import {
   buildItemMap,
   createRoleInstance,
   getEffectiveStats,
+  getRoleMaxTili,
   removeInventoryItem,
   resolveSupportEffect,
   applySupportDelta,
 } from './roleLogic';
+import {
+  EMPTY_BUFF_STATS,
+  defaultBuffTick,
+  getBuffDef,
+  scaleDamageByBuffs,
+  setBuffTurnsOn,
+  sumBuffStats,
+  type BuffStatTotals,
+  type BuffTickOutcome,
+} from '../../battle/battleBuffs';
 import type {
   BattleDef,
   BattleGridConfig,
@@ -58,6 +69,8 @@ export interface BattleUnit {
   hasDeferred?: boolean;
   expGot?: number;
   buffs?: Record<string, number>;
+  /** Turns left of buffs with a duration (`BuffDef.duration`), counted on this unit's turns. */
+  buffTurns?: Record<string, number>;
   tags?: Record<string, unknown>;
 }
 
@@ -555,11 +568,17 @@ export function getMovePoints(
   mod: ModPackage,
   hooks?: CoreHookInvoker | null
 ): number {
+  // `BuffDef.perStack.movePoints` adds to whatever the default or the MOD's hook decided.
+  const withBuffMoves = (n: number) =>
+    unit.role.tili <= 5 || (!unit.buffs && !hooks?.hasHook('battle.getBuffStats'))
+      ? n
+      : Math.max(0, n + Math.trunc(unitBuffStats(unit, hooks).movePoints));
   const defaultMove = () => {
     if (unit.role.tili <= 5) return 0;
     const itemsById = buildItemMap(mod);
     const eff = getEffectiveStats(unit.role, itemsById, hooks);
-    return Math.max(0, Math.floor(eff.qinggong / 15) - Math.floor(unit.role.hurt / 40));
+    const qinggong = eff.qinggong + unitBuffStats(unit, hooks).qinggong;
+    return Math.max(0, Math.floor(qinggong / 15) - Math.floor(unit.role.hurt / 40));
   };
   if (hooks?.hasHook('rpg.getMovePoints')) {
     const out = hooks.invokeHookSync(
@@ -568,9 +587,9 @@ export function getMovePoints(
       () => defaultMove()
     );
     const num = Number(out);
-    if (Number.isFinite(num)) return Math.max(0, Math.floor(num));
+    if (Number.isFinite(num)) return withBuffMoves(Math.max(0, Math.floor(num)));
   }
-  return defaultMove();
+  return withBuffMoves(defaultMove());
 }
 
 export function getActionRange(
@@ -829,6 +848,7 @@ function cloneUnit(u: BattleUnit): BattleUnit {
       skills: u.role.skills.map((s) => ({ ...s })),
     },
     ...(u.buffs ? { buffs: { ...u.buffs } } : {}),
+    ...(u.buffTurns ? { buffTurns: { ...u.buffTurns } } : {}),
     ...(u.tags ? { tags: { ...u.tags } } : {}),
     ...(u.items ? { items: u.items.map((e) => ({ ...e })) } : {}),
   };
@@ -890,6 +910,134 @@ export function applyBattleUnitPatch(unit: BattleUnit, patch: BattleUnitPatch): 
       .filter((e) => e && e.itemId != null && Number(e.count) >= 1)
       .map((e) => ({ itemId: String(e.itemId), count: Math.floor(Number(e.count)) }));
   }
+}
+
+/** A unit's buff totals (`BuffDef.perStack` × stacks), as the MOD's `battle.getBuffStats` hook adjusts them. */
+function unitBuffStats(unit: BattleUnit, hooks?: CoreHookInvoker | null): BuffStatTotals {
+  const base = unit.buffs ? sumBuffStats(unit) : EMPTY_BUFF_STATS;
+  if (!hooks?.hasHook('battle.getBuffStats')) return base;
+  const out = hooks.invokeHookSync('battle.getBuffStats', { unit, stats: { ...base } }, (ctx) => ctx.stats);
+  if (!out || typeof out !== 'object') return base;
+  const o = out as Partial<Record<keyof BuffStatTotals, unknown>>;
+  const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+  return {
+    attack: num(o.attack, base.attack),
+    defence: num(o.defence, base.defence),
+    qinggong: num(o.qinggong, base.qinggong),
+    movePoints: num(o.movePoints, base.movePoints),
+    damageDealtPct: num(o.damageDealtPct, base.damageDealtPct),
+    damageTakenPct: num(o.damageTakenPct, base.damageTakenPct),
+  };
+}
+
+/** `buffTurns` after a hook: the hook's own edit wins, else live `sdk.battle.*` changes; only held buffs. */
+function mergedBuffTurns(
+  returned: unknown,
+  live: Record<string, number> | undefined,
+  snap: Record<string, number> | undefined,
+  buffs: Record<string, number> | undefined
+): { buffTurns: Record<string, number> | undefined } {
+  const ret = returned && typeof returned === 'object' ? (returned as Record<string, unknown>) : undefined;
+  const src = !ret || stableJson(ret) === stableJson(snap) ? live : ret;
+  const out: Record<string, number> = {};
+  for (const [id, v] of Object.entries(src ?? {})) {
+    const n = Math.trunc(Number(v));
+    if (Number.isFinite(n) && n > 0 && (buffs?.[id] ?? 0) > 0) out[id] = n;
+  }
+  return { buffTurns: Object.keys(out).length ? out : undefined };
+}
+
+/** What a `battle.onBuffTick` hook returned, over the engine's default outcome. */
+function normalizeBuffTick(out: unknown, base: BuffTickOutcome): BuffTickOutcome {
+  if (!out || typeof out !== 'object') return base;
+  const o = out as Partial<Record<keyof BuffTickOutcome, unknown>>;
+  const int = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : d);
+  const turns = o.turns === null ? undefined : o.turns === undefined ? base.turns : int(o.turns, base.turns ?? 0) || undefined;
+  return {
+    hp: int(o.hp, base.hp),
+    mp: int(o.mp, base.mp),
+    poison: int(o.poison, base.poison),
+    stacks: Math.max(0, int(o.stacks, base.stacks)),
+    turns,
+    expired: typeof o.expired === 'boolean' ? o.expired : base.expired,
+  };
+}
+
+/**
+ * Ticks the declared buffs of one unit that tick in `phase` (its turn start or end): per-turn HP / MP /
+ * poison, countdown and expiry, each through the MOD's `battle.onBuffTick` hook. Buff damage never
+ * kills (HP stays ≥ 1, like poison). Mutates `units`.
+ */
+function tickUnitBuffs(
+  state: BattleState,
+  units: BattleUnit[],
+  unitId: string,
+  phase: 'turnStart' | 'turnEnd',
+  hooks?: CoreHookInvoker | null
+): { popups: CombatPopup[]; logs: string[] } {
+  const popups: CombatPopup[] = [];
+  const logs: string[] = [];
+  const unit = units.find((u) => u.unitId === unitId);
+  if (!unit?.alive || !unit.buffs) return { popups, logs };
+  const working: BattleState = { ...state, units };
+  for (const [id, stacks] of Object.entries({ ...unit.buffs })) {
+    if (!(stacks > 0)) continue;
+    const def = getBuffDef(id);
+    if (!def || (def.tickOn ?? 'turnEnd') !== phase) continue;
+    const turns = unit.buffTurns?.[id];
+    const base = defaultBuffTick(def, stacks, turns);
+    const res = hooks?.hasHook('battle.onBuffTick')
+      ? normalizeBuffTick(
+          runWithBattle(hooks, working, () =>
+            hooks.invokeHookSync(
+              'battle.onBuffTick',
+              { state: working, unit, buffId: id, def, phase, stacks, turns, result: { ...base } },
+              (ctx) => ctx.result
+            )
+          ),
+          base
+        )
+      : base;
+    const name = tMod(unit.role.name);
+    const buffName = tMod(def.name);
+    const at = { col: unit.col, row: unit.row };
+    if (res.hp < 0) {
+      const loss = Math.min(Math.max(0, unit.role.hp - 1), -res.hp);
+      if (loss > 0) {
+        unit.role.hp -= loss;
+        popups.push({ id: `buff_${id}_hp_${Date.now()}`, ...at, text: `-${loss}`, tone: 'damage' });
+        logs.push(t('{name} 受【{buff}】影响，损失 {n} 点生命。', { name, buff: buffName, n: loss }));
+      }
+    } else if (res.hp > 0) {
+      const gain = Math.min(res.hp, Math.max(0, unit.role.maxHp - unit.role.hp));
+      if (gain > 0) {
+        unit.role.hp += gain;
+        popups.push({ id: `buff_${id}_hp_${Date.now()}`, ...at, text: `+${gain}`, tone: 'heal' });
+        logs.push(t('{name} 受【{buff}】影响，恢复 {n} 点生命。', { name, buff: buffName, n: gain }));
+      }
+    }
+    if (res.mp) {
+      const mp = Math.max(0, Math.min(unit.role.maxMp, unit.role.mp + res.mp));
+      if (mp !== unit.role.mp) {
+        popups.push({ id: `buff_${id}_mp_${Date.now()}`, ...at, text: (mp > unit.role.mp ? '+' : '') + (mp - unit.role.mp), tone: 'mp' });
+        unit.role.mp = mp;
+      }
+    }
+    if (res.poison) {
+      unit.role.poison = Math.max(0, Math.min(getModRules().attrCaps.poison, unit.role.poison + res.poison));
+    }
+    if (res.stacks <= 0) {
+      const rest: Record<string, number> = { ...unit.buffs };
+      delete rest[id];
+      unit.buffs = rest;
+      setBuffTurnsOn(unit, id, undefined);
+      logs.push(t('{name} 的【{buff}】消失了。', { name, buff: buffName }));
+    } else {
+      unit.buffs = { ...unit.buffs, [id]: res.stacks };
+      setBuffTurnsOn(unit, id, res.turns);
+    }
+  }
+  return { popups, logs };
 }
 
 function runWithBattle<T>(
@@ -1183,6 +1331,7 @@ function normalizeUnitsFromHook(
         skills: roleSkills,
       },
       ...(finalBuffs ? { buffs: { ...finalBuffs } } : { buffs: undefined }),
+      ...mergedBuffTurns(u.buffTurns, fb?.buffTurns, snap?.buffTurns, finalBuffs),
       ...(finalTags ? { tags: { ...finalTags } } : { tags: undefined }),
     } as BattleUnit;
   });
@@ -2105,14 +2254,16 @@ function estimateSkillDamageImpl(
         ) || 0
       : defaultExtra;
     const targetEff = getEffectiveStats(target.role, itemsById, hooks);
+    const casterBuffs = unitBuffStats(caster, hooks);
+    const targetBuffs = unitBuffStats(target, hooks);
 
     const attack =
-      Math.floor((caster.role.attack * 3 + params.power) / 2) +
+      Math.floor(((caster.role.attack + casterBuffs.attack) * 3 + params.power) / 2) +
       weaponAtk +
       armorAtk +
       extraAtk +
       totalWuxue;
-    const defence = targetEff.defence + totalWuxue2;
+    const defence = targetEff.defence + targetBuffs.defence + totalWuxue2;
 
     let v = Math.trunc(((attack - defence * 3) * 2) / 3);
     if (v <= 0) {
@@ -2136,7 +2287,7 @@ function estimateSkillDamageImpl(
     } else {
       v = Math.trunc((v * 2) / 3);
     }
-    return Math.max(1, v);
+    return scaleDamageByBuffs(Math.max(1, v), casterBuffs.damageDealtPct, targetBuffs.damageTakenPct);
   };
 
   const baseDamage = computeBaseEstimate();
@@ -2584,15 +2735,17 @@ function executeSkillImpl(
       } else {
         const weaponAtk = casterWeapon?.attack ?? 0;
         const armorAtk = casterArmor?.attack ?? 0;
+        const casterBuffs = unitBuffStats(caster, hooks);
+        const targetBuffs = unitBuffStats(target, hooks);
         const attack =
-          Math.floor((caster.role.attack * 3 + params.power) / 2) +
+          Math.floor(((caster.role.attack + casterBuffs.attack) * 3 + params.power) / 2) +
           weaponAtk +
           armorAtk +
           extraAtk +
           totalWuxueCaster;
         const targetEff = getEffectiveStats(target.role, itemsById, hooks);
         const totalWuxueTarget = getTotalWuXueChangShi(units, target.team);
-        const defence = targetEff.defence + totalWuxueTarget;
+        const defence = targetEff.defence + targetBuffs.defence + totalWuxueTarget;
 
         let v =
           Math.trunc(((attack - defence * 3) * 2) / 3) +
@@ -2619,7 +2772,7 @@ function executeSkillImpl(
         } else {
           v = Math.trunc((v * 2) / 3);
         }
-        baseDamage = Math.max(1, v);
+        baseDamage = scaleDamageByBuffs(Math.max(1, v), casterBuffs.damageDealtPct, targetBuffs.damageTakenPct);
       }
 
       let damage = baseDamage;
@@ -3161,7 +3314,7 @@ export function executeItemInBattle(
     target.role.maxHp = Math.min(getModRules().attrCaps.maxHp, target.role.maxHp + item.maxHp);
     target.role.mp = Math.min(eff.maxMp + item.maxMp, target.role.mp + item.mpRestore);
     target.role.maxMp = Math.min(9999, target.role.maxMp + item.maxMp);
-    target.role.tili = Math.min(getModRules().attrCaps.tili, target.role.tili + item.tiliRestore);
+    target.role.tili = Math.min(Math.max(target.role.tili, getRoleMaxTili(target.role, hooks)), target.role.tili + item.tiliRestore);
     target.role.hurt = Math.max(0, target.role.hurt - item.hurtRestore);
     target.role.poison = Math.max(0, target.role.poison - Math.floor(item.poisonRestore / 2));
 
@@ -3381,7 +3534,7 @@ export function executeRest(
 
     const prevTili = unit.role.tili;
     const addTili = 3 + Math.floor(rng() * 3);
-    unit.role.tili = Math.min(getModRules().attrCaps.tili, unit.role.tili + addTili);
+    unit.role.tili = Math.min(Math.max(unit.role.tili, getRoleMaxTili(unit.role, hooks)), unit.role.tili + addTili);
     const tiliGain = unit.role.tili - prevTili;
 
     let hpGain = 0;
@@ -3471,7 +3624,30 @@ export function executeRest(
   return defaultRest();
 }
 
+/**
+ * Start of the active unit's turn: buffs that tick on turn start, then inner injury / poison and the
+ * MOD's `battle.onTurnStart`.
+ */
 export function applyStartOfTurnPoisonHurt(
+  state: BattleState,
+  hooks?: CoreHookInvoker | null
+): { state: BattleState; triggered: boolean; skipTurn?: boolean } {
+  if (state.status !== 'ongoing') return { state, triggered: false };
+  const active = getActiveUnit(state);
+  if (!active?.buffs) return startOfTurnInjuries(state, hooks);
+  const units = state.units.map(cloneUnit);
+  const tick = tickUnitBuffs(state, units, active.unitId, 'turnStart', hooks);
+  if (!tick.popups.length && !tick.logs.length) return startOfTurnInjuries({ ...state, units }, hooks);
+  const ticked: BattleState = { ...state, units, logs: [...state.logs, ...tick.logs].slice(-40), lastPopups: tick.popups };
+  const res = startOfTurnInjuries(ticked, hooks);
+  return {
+    ...res,
+    triggered: true,
+    state: { ...res.state, lastPopups: res.triggered ? [...tick.popups, ...res.state.lastPopups] : tick.popups },
+  };
+}
+
+function startOfTurnInjuries(
   state: BattleState,
   hooks?: CoreHookInvoker | null
 ): { state: BattleState; triggered: boolean; skipTurn?: boolean } {
@@ -3567,7 +3743,7 @@ export function applyStartOfTurnPoisonHurt(
           const d = defaultStart();
           const mergedUnits = d.state.units.map((du) => {
             const live = startWorking.units.find((lu) => lu.unitId === du.unitId);
-            return live ? { ...du, buffs: live.buffs, tags: live.tags } : du;
+            return live ? { ...du, buffs: live.buffs, buffTurns: live.buffTurns, tags: live.tags } : du;
           });
           startWorking.units = mergedUnits;
           return {
@@ -3689,6 +3865,13 @@ function advanceTurnImpl(
   const wasWaiting = Boolean(prevActive?.isWaiting);
   let extraTurnQueue = [...(state.extraTurnQueue ?? [])];
   let nextOrder = [...state.turnOrder];
+
+  // Buffs that tick at the end of the bearer's turn (a unit that chose to wait has not ended its turn).
+  if (prevActive?.alive && !wasWaiting) {
+    const tick = tickUnitBuffs(state, units, prevActive.unitId, 'turnEnd', hooks);
+    endPopups.push(...tick.popups);
+    logs.push(...tick.logs);
+  }
 
   // Run `battle.onTurnEnd` hook before advancing queue (supports passive regen, burn, buff expiry, 强制再动!)
   if (prevActive && hooks?.hasHook('battle.onTurnEnd')) {

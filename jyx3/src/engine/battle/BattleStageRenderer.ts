@@ -55,6 +55,11 @@ import { audioEngine } from '../../assets/audioEngine';
 import type { CameraRig } from '../camera/CameraRig';
 import { advanceBattlePath, BattleMotion } from './BattleMotion';
 import { MartialArtsVfxEngine } from './MartialArtsVfxEngine';
+import { listBuffBadges, type BuffBadge } from '../../core/battle/battleBuffs';
+
+/** Up to four declared buffs a unit shows over its health bar. */
+const overheadBuffs = (unit: { buffs?: Record<string, number>; buffTurns?: Record<string, number> }): BuffBadge[] =>
+  unit.buffs ? listBuffBadges(unit).filter((b) => !b.undeclared).slice(0, 4) : [];
 
 interface PendingHitReaction {
   timer: number;
@@ -204,6 +209,8 @@ interface BattleUnitEntry {
   displayedHpPct: number;
   mpPct: number;
   poison: number;
+  /** Declared buffs drawn over the health bar. */
+  buffs: BuffBadge[];
   active: boolean;
   alive: boolean;
   pendingDeath: boolean;
@@ -353,6 +360,11 @@ export class BattleStageRenderer {
   public setBattleCameraFollow(enabled: boolean): void {
     this.cameraRig.setBattleFollowActiveUnit(enabled);
     if (enabled) this.recenterActiveUnit();
+  }
+
+  /** MOD-pinned battle camera (`BattleDef.fixedCamera`): no following, orbit, pan or zoom. */
+  public setBattleCameraFixed(fixed: boolean): void {
+    this.cameraRig.setBattleFixed(fixed);
   }
 
   public recenterActiveUnit(): void {
@@ -829,6 +841,7 @@ export class BattleStageRenderer {
           displayedHpPct: unit.role.hp / Math.max(1, unit.role.maxHp),
           mpPct: unit.role.mp / Math.max(1, unit.role.maxMp),
           poison: unit.role.poison,
+          buffs: overheadBuffs(unit),
           active: unit.unitId === activeUnitId,
           alive: unit.alive,
           pendingDeath: false,
@@ -900,6 +913,7 @@ export class BattleStageRenderer {
         entry.hpPct = unit.role.hp / Math.max(1, unit.role.maxHp);
         entry.mpPct = unit.role.mp / Math.max(1, unit.role.maxMp);
         entry.poison = unit.role.poison;
+        entry.buffs = overheadBuffs(unit);
         entry.active = unit.unitId === activeUnitId;
 
         if (wasAlive && !unit.alive) {
@@ -1246,6 +1260,7 @@ export class BattleStageRenderer {
         active: entry.active,
         hovered,
         poison: entry.poison,
+        ...(entry.buffs.length ? { buffs: entry.buffs } : {}),
       });
     }
     return out;

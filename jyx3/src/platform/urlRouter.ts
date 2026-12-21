@@ -7,6 +7,7 @@ import {
   type AppRoute,
   type RouteEditorTab,
 } from '../core/navigation/appRoute';
+import { BACK_GESTURE_EVENT } from '../core/navigation/backGesture';
 import type { ModPackage } from '../core/schema/modSchema';
 import { BUILTIN_MOD_DESCRIPTORS, parseSelectedModKeys } from '../core/store/builtinModsMeta';
 import { canEditStoreMod, type ResolvedStoreModItem } from '../core/store/modSourceSchema';
@@ -655,6 +656,22 @@ function syncUrlNow(route: AppRoute, mode: 'auto' | 'replace' = 'auto'): void {
  * and browser Back/Forward (`popstate` / `hashchange`) navigation.
  * Idempotent: safe to call once after initial persistence hydration completes.
  */
+let playBackGuardArmed = false;
+
+/**
+ * While a game runs, keep one extra history entry on top of it so Back pops that entry (a
+ * `popstate` the game can answer) instead of leaving the game or the site.
+ */
+function armPlayBackGuard(force: boolean): void {
+  if (playBackGuardArmed && !force) return;
+  playBackGuardArmed = true;
+  try {
+    window.history.pushState({ jyx3PlayGuard: true }, '', lastSyncedHash || window.location.href);
+  } catch {
+    // Ignore restricted history API contexts
+  }
+}
+
 export function startAppUrlSync(): void {
   if (typeof window === 'undefined' || urlSyncStarted) return;
   urlSyncStarted = true;
@@ -693,6 +710,7 @@ export function startAppUrlSync(): void {
     syncUrlNow(nextRoute, 'auto');
 
     if (gs.appMode === 'playing' && gs.runtime) {
+      armPlayBackGuard(false);
       if (gs.runtime.sceneId !== lastSavedSceneId) {
         lastSavedSceneId = gs.runtime.sceneId;
         flushPlaySnapshot();
@@ -700,6 +718,7 @@ export function startAppUrlSync(): void {
         playSnapshotTimer = setTimeout(flushPlaySnapshot, 400);
       }
     } else {
+      playBackGuardArmed = false;
       lastSavedSceneId = '';
       if (playSnapshotTimer) {
         clearTimeout(playSnapshotTimer);
@@ -722,12 +741,27 @@ export function startAppUrlSync(): void {
     updateDocumentTitle(deriveAppRouteFromStores());
   });
 
-  const onHistoryChange = () => {
+  const onHistoryChange = (e: Event) => {
     const gs = useGameStore.getState();
     if (!gs.routeHydrated || isApplyingUrlRoute) return;
     const currentHash = window.location.hash;
-    if (currentHash === lastSyncedHash) return;
+    const playing = gs.appMode === 'playing' && Boolean(gs.runtime);
     const parsed = parseAppRoute(window.location.hash, window.location.search);
+    // Back must not drop a running game (a stray swipe-back, Android back): stay on the game's URL,
+    // re-arm the guard entry and let the game treat it as its own "back".
+    if (
+      e.type === 'popstate' &&
+      playing &&
+      lastSyncedHash &&
+      (currentHash === lastSyncedHash ||
+        parsed.mode !== 'playing' ||
+        parsed.modId !== gs.activeMod.meta.id)
+    ) {
+      armPlayBackGuard(true);
+      window.dispatchEvent(new Event(BACK_GESTURE_EVENT));
+      return;
+    }
+    if (currentHash === lastSyncedHash) return;
     void applyRouteToStores(parsed);
   };
 

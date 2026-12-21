@@ -3,6 +3,7 @@ import type { ScreenLabelItem } from '../../engine/SceneRenderer';
 import type { Forecast } from '../../core/battle/tacticalPreview';
 import { t as tr, tMod } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
+import { BuffIcon, buffTitle } from './BuffBadges';
 
 /**
  * Projected 3D labels (world landmarks, battle unit flags). The renderer emits them every frame in
@@ -14,6 +15,8 @@ export interface ScreenLabelFeed {
   set: (next: ScreenLabelItem[]) => void;
   subscribe: (fn: () => void) => () => void;
 }
+
+const buffKey = (l: ScreenLabelItem) => l.buffs?.map((b) => `${b.id}:${b.stacks}:${b.turns ?? ''}`).join('|') ?? '';
 
 function sameLabel(a: ScreenLabelItem, b: ScreenLabelItem): boolean {
   return (
@@ -27,7 +30,8 @@ function sameLabel(a: ScreenLabelItem, b: ScreenLabelItem): boolean {
     a.mpPct === b.mpPct &&
     a.active === b.active &&
     a.hovered === b.hovered &&
-    a.poison === b.poison
+    a.poison === b.poison &&
+    buffKey(a) === buffKey(b)
   );
 }
 
@@ -95,6 +99,13 @@ export const ScreenLabelsLayer = React.memo(function ScreenLabelsLayer({
                   {loss > 0 && <u style={{ left: health - loss + '%', width: loss + '%' }} />}
                 </span>
                 {(lbl.poison ?? 0) > 0 && <small>{tr('毒')}</small>}
+                {lbl.buffs?.length ? (
+                  <div className="unit-buffs" title={lbl.buffs.map(buffTitle).join('\n')}>
+                    {lbl.buffs.map((b) => (
+                      <BuffIcon key={b.id} badge={b} />
+                    ))}
+                  </div>
+                ) : null}
               </div>
             ) : (
               <div className="world-label">{tMod(lbl.title)}</div>

@@ -86,10 +86,47 @@ export function textField(node: Element | null): node is HTMLInputElement | HTML
       !['checkbox', 'radio', 'file', 'range', 'button', 'submit', 'reset', 'hidden'].includes(node.type))
   );
 }
+/** The nearest ancestor that really scrolls (overflow auto / scroll with content to scroll). */
+function scroller(el: HTMLElement): HTMLElement | null {
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    const style = getComputedStyle(p);
+    const y = /(auto|scroll)/.test(style.overflowY) && p.scrollHeight > p.clientHeight;
+    const x = /(auto|scroll)/.test(style.overflowX) && p.scrollWidth > p.clientWidth;
+    if (x || y) return p;
+  }
+  return null;
+}
+
+/**
+ * Brings a focused control into view inside its own scrolling list only. `scrollIntoView` also
+ * scrolls the overflow-hidden page roots, which shifted the whole game whenever a gamepad moved
+ * focus to a control touching the screen edge (Android WebView insets): the screen shook.
+ */
+export function reveal(el: HTMLElement) {
+  const box = scroller(el);
+  if (box) {
+    const r = el.getBoundingClientRect();
+    const b = box.getBoundingClientRect();
+    if (r.top < b.top) box.scrollTop -= b.top - r.top;
+    else if (r.bottom > b.bottom) box.scrollTop += r.bottom - b.bottom;
+    if (r.left < b.left) box.scrollLeft -= b.left - r.left;
+    else if (r.right > b.right) box.scrollLeft += r.right - b.right;
+  }
+  // Undo any offset a non-scrolling (overflow hidden) ancestor picked up, the app shell included.
+  for (let p: HTMLElement | null = (box ?? el).parentElement; p; p = p.parentElement) {
+    if ((p.scrollTop || p.scrollLeft) && !/(auto|scroll)/.test(getComputedStyle(p).overflow)) {
+      p.scrollTop = 0;
+      p.scrollLeft = 0;
+    }
+  }
+  const page = document.scrollingElement;
+  if (page && (page.scrollTop || page.scrollLeft)) page.scrollTo(0, 0);
+}
+
 function focus(root: HTMLElement, el: HTMLElement) {
   memory.set(root, el);
   if (document.activeElement !== el) el.focus({ preventScroll: true });
-  el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+  reveal(el);
 }
 function initial(root: HTMLElement, items: HTMLElement[]) {
   const saved = memory.get(root);

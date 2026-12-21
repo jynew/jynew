@@ -358,6 +358,42 @@ my-first-mod/
 
 战场用 `mapScene` 指定：可以写已有战斗用到的地图名（如 `Jyx2Battle_3`），也可以直接写 GLB 路径（如 MOD 自带的 `assets/scenes/MyArena.glb`，同目录下要有 `MyArena.meta.json`）。
 
+`fixedCamera: true`（写在战斗配置里，或 `tryBattleWithConfigEx` 的配置里）把战斗镜头固定在整个战场的取景：不跟随行动角色，玩家也不能旋转、平移、缩放。适合棋盘一类需要看全局的战场。
+
+#### 战斗 buff（`data/buffs.json`）
+
+在 `data/buffs.json` 里声明 buff，引擎负责图标、层数、回合倒计时和常见效果：
+
+```json
+[
+  { "id": "bleed", "name": "流血", "icon": "血", "kind": "debuff", "duration": 3, "maxStacks": 5,
+    "description": "每回合结束损失生命", "perStack": { "hpPerTurn": -20 } },
+  { "id": "might", "name": "神力", "icon": "assets/icons/might.png", "kind": "buff", "stacking": "max",
+    "perStack": { "attack": 30, "damageDealtPct": 10 } }
+]
+```
+
+| 字段 | 作用 |
+| --- | --- |
+| `icon` | 图片路径，或一两个字（不写就用名字的第一个字）。 |
+| `kind` | `buff`（绿）/ `debuff`（红）/ `neutral`，也可以用 `color` 自定颜色。 |
+| `maxStacks` | 层数上限，默认 99。 |
+| `duration` | 持续回合，按持有者自己的回合计；不写就一直存在，直到脚本移除。 |
+| `stacking` | 再次施加时：`add` 叠加层数（默认）、`max` 取较大值、`replace` 直接替换。三种都会重置持续回合。 |
+| `tickOn` | 每回合效果和倒计时在持有者回合结束（`turnEnd`，默认）还是开始（`turnStart`）时结算。 |
+| `expire` | 回合用完时：`all` 全部移除（默认），`oneStack` 只掉一层并重新计时。 |
+| `hidden` | 不在界面上显示。 |
+| `perStack` | 每层的效果：`attack` `defence` `qinggong` `movePoints`（加到攻、防、轻功、移动格数），`damageDealtPct` `damageTakenPct`（造成 / 受到的伤害百分比），`hpPerTurn` `mpPerTurn` `poisonPerTurn`（每回合结算；扣血不会致死，最少留 1 点，与中毒相同）。 |
+
+战斗中的人物面板会列出 buff 的名称、层数、剩余回合和说明，血条上方显示图标和层数。
+
+脚本里用 `sdk.battle.applyBuff(unitId, 'bleed', { stacks: 2 })` 按定义施加（遵守叠加规则和层数上限，重置持续回合；`turns` 可以单独指定回合数）。其他接口：`getBuffTurns` / `setBuffTurns` 读写剩余回合，`listBuffs(unitId)` 取界面上显示的列表，`getBuffDef` / `getBuffDefs` 读定义。原有的 `setBuff` / `addBuff` / `removeBuff` 只改层数，不动倒计时。没有在 `data/buffs.json` 里声明的 id 引擎不会结算，只以文字显示，由脚本自己管理。
+
+需要定义写不出来的效果时，用两个钩子：
+
+- `battle.onBuffTick`：每个 buff 每次结算前调用。`ctx.result` 是引擎算出的 `{ hp, mp, poison, stacks, turns, expired }`，返回修改后的版本就改变这次结算（例如按施法者的属性算伤害，或者阻止它到期）。
+- `battle.getBuffStats`：返回单位最终的 buff 加成总和（`ctx.stats` 是按定义算出的值），可以按标签、站位等条件追加。
+
 ### 5.6 商店（商店货架）
 
 设置卖哪些道具、价格。在剧情里让玩家进店（事件图的 `openShop` 节点）。
@@ -1034,8 +1070,8 @@ pnpm run validate:mod local-mods/my-mod                        # 同上
 
 | 分类 | 钩子 |
 | --- | --- |
-| 角色成长 `rpg.*` | `getLevelUpExp` `getMaxLevel` `canLevelUp` `onLevelUp` `limitAttrs` `getEffectiveStats` `canUseItem` `onUseItem` `onUnequipItem` `onLearnMagic` `onCraftItem` `onRollProtagonist` `getMovePoints` `getActionRange` `onRestParty` |
-| 战斗 `battle.*` | `onInit` `sortTurnOrder` `onTurnStart` `onTurnEnd` `getUsableSkills` `getExtraAttack` `getSkillCoverCells` `beforeSkillCast` `calcSkillDamage` `calcSupportEffect` `afterSkillHit` `onCastMp` `canDoubleAttack` `onRest` `onUnitDeath` `onVictoryRewards` `checkStatus` `onBattleEnd` `decideAI` `aiCustomAction` |
+| 角色成长 `rpg.*` | `getLevelUpExp` `getMaxLevel` `getMaxTili` `canLevelUp` `onLevelUp` `limitAttrs` `getEffectiveStats` `canUseItem` `onUseItem` `onUnequipItem` `onLearnMagic` `onCraftItem` `onRollProtagonist` `getMovePoints` `getActionRange` `onRestParty` |
+| 战斗 `battle.*` | `onInit` `sortTurnOrder` `onTurnStart` `onTurnEnd` `onBuffTick` `getBuffStats` `getUsableSkills` `getExtraAttack` `getSkillCoverCells` `beforeSkillCast` `calcSkillDamage` `calcSupportEffect` `afterSkillHit` `onCastMp` `canDoubleAttack` `onRest` `onUnitDeath` `onVictoryRewards` `checkStatus` `onBattleEnd` `decideAI` `aiCustomAction` |
 | 剧情指令 `bridge.*` | `talk` `addItem` `addAttr` `addEthics` `addRepute` `join` `leave` `dead` `showEndScene` `tryBattle` `openScene` `modifyEvent` |
 | 游戏流程 `game.*` | `onNewGame` `onSave` `onLoad` `formatSaveSummary` `onBeforeTeleport` `onAfterTeleport` |
 | 界面 `ui.*` | `getRolePanelExtra` `getBattleHudExtra` `getBattleInspectExtra` `getMainHudExtra` `getShopConfig` `getItemDescription` `getItemNameColor` `getVersionBanner` `getLoadingScreen` `renderCustomPanel` |
@@ -1043,6 +1079,7 @@ pnpm run validate:mod local-mods/my-mod                        # 同上
 
 每个钩子的参数和返回值，在脚本编辑器里把鼠标停在钩子名上就能看到。
 
+- `rpg.getMaxTili`：角色自己的体力上限（默认 `rules.attrCaps.tili`）。所有界面上的「体力 x / 上限」、吃药和休息回体力的上限都按它算。
 - `battle.checkStatus`：每次行动、换回合后重新判定胜负。返回 `'defeat'` 等可以提前结束（例如超过 N 回合判负），返回 `'ongoing'` 让战斗继续。
 - `battle.onBattleEnd`：任何结局（胜、败、撤退）结算之后、结果面板出现之前调用，可以改队伍、背包、银两和结果面板的文字（失败也给部分经验、还原战斗内临时属性等）。
 - `battle.calcSkillDamage`：除了 `damage`、`dodged`、`reflectDamage`、`lifestealHp`，还可以返回：
