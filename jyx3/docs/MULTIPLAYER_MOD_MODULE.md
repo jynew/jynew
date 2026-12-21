@@ -1,4 +1,4 @@
-# JYX3 MOD 联机模块与江湖棋局 v2
+# JYX3 MOD 联机模块与江湖棋局 v3
 
 本样例把房间会话、玩法规则、战斗播放分开。引擎提供通用能力。对局规则和房间操作由 MOD 与配套服务定义。
 
@@ -17,8 +17,11 @@
 | `builtin-mods/jianghu-auto-chess/scripts/shared/multiplayerSession.ts` | 可复制的 TypeScript 会话层。管理身份、创建、发现、加入、准备、同步、锁房、暂离、重连、离开与旧响应失效 |
 | `src/platform/steamNetworking.ts`、`src-tauri/src/steam_lobby.rs` | 桌面原生 Steamworks 大厅、成员资料、会话票据及受限的 HTTPS 兑换 |
 | `src/sdk/story.ts`、`src/core/battle/battlePlayback.ts`、`src/store/gameStore.ts` | 通用战斗回放、输入隔离和时间轴。无房间、角色养成或排名规则 |
-| `scripts/auto-chess/rooms.mjs`、`scripts/auto-chess/tactics.ts` | 本样例的服务端赛制、配对、成长、战棋模拟和结算 |
-| `scripts/auto-chess/ledger.mjs` | 逐房间提交的 SQLite 账本，支持旧版 v2 JSON 一次性导入 |
+| `builtin-mods/jianghu-auto-chess/scripts/shared/market.ts` | 客户端和服务端共用的队伍、货品和收入类型，升星增量与利息公式 |
+| `builtin-mods/jianghu-auto-chess/scripts/ui/marketPanel.ts` | 用选牌、分页与卡片展示首发、商店、装备、秘籍和队伍 |
+| `scripts/auto-chess/market.ts` | 生成同场货架，核对购买目标、余额和库存，计算每轮收入 |
+| `scripts/auto-chess/rooms.mjs`、`scripts/auto-chess/tactics.ts` | 组织比赛与配对，从 1 级模板重建双方阵容，调用战棋规则并保存战报与排名 |
+| `scripts/auto-chess/ledger.mjs` | 按房间提交的 SQLite 账本。独立版本检查防止误读旧版数据 |
 | `scripts/auto-chess/steam-auth.py`、`scripts/auto-chess/steam.mjs` | 官方 Steam GameServer 验票。通过进程管道收发，仅成功验证回调能放行 |
 
 新 MOD 可复制会话层，用玩法自己的类型替换 `MyBattle`。授权源前缀需要在 MOD 清单的 `network.allow` 中声明。Steam 版需要显式声明 `network.steamLobby`，其值是协议版本。以 `my-mod` 为例，在 `network` 中填写 `"steamLobby": "v1"`，运行时会把大厅限定在 `my-mod/v1`。普通网页、移动端及未启用 Steam 大厅的桌面构建使用网页传输。服务地址、玩法名称和协议由调用方传入。只有实现相同协议的服务器才能直接复用此适配器。
@@ -38,26 +41,32 @@ const unsubscribe = mp.subscribe((state) => drawRoom(state));
 
 客方使用 `mp.listRooms()`、`mp.joinRoom(id)`、`mp.setReady(true)`。房主使用 `mp.startMatch()`。消费服务端快照后调用 `mp.lockLobby()` 关闭原生大厅入口。联机期间即使在播放战斗，也要定期 `mp.sync()`。用 `mp.serverTime()` 计算倒计时，使用 `sdk.game.isActive()` 和 `sdk.game.delay(ms)` 管理脚本生命周期。UI 关闭时视需要取消订阅。`mp.detach()` 保留重连凭据，`mp.leaveRoom()` 发送离席，`mp.discard()` 清理旧恢复记录。
 
-具有轮次和目标值、可幂等执行的命令可调用 `mp.confirmPost(action, fields, stillPending)`。请求超时或网络中断时，模块先取最新快照。只有原会话仍有效且调用方确认操作仍未生效时，才对同一目标重试一次。房间创建、加入、付款等没有幂等约束的请求应另行处理。本例只对修炼、锁阵和领奖启用此策略。
+具有轮次和目标值、可幂等执行的命令可调用 `mp.confirmPost(action, fields, stillPending)`。请求超时或网络中断时，模块先取最新快照。只有原会话仍有效且调用方确认操作仍未生效时，才对同一目标重试一次。房间创建、加入、付款等没有幂等约束的请求应另行处理。本例给选将、购买、升店、锁阵和前往商店都设置了服务端去重条件。其他 MOD 复用时，应让服务端按同一笔业务的标识去重，避免断线重发时多次扣款。
 
 Steam 账号和大厅编号是十进制字符串，不能转成 JavaScript number。桌面端按账号分开保存房间定位信息，恢复时重新验票。原始票据由 Rust 直接发往项目配置 `src-tauri/steam-auth-endpoints.json` 中的确切 HTTPS 地址，禁用重定向。新的兑换服务需由桌面构建方将协议范围和兑换地址一起加入受信配置并重新构建。Web 端在该 MOD 的本机存储中保留房间令牌。清除应用数据或切换浏览器配置可能导致 Web 席位无法恢复。
 
 ## 亚服与协议
 
-生产地址为 `https://kysol.xiastart.com/api/jyx3-auto-chess`。Nginx 将该前缀转给 `127.0.0.1:8797`，systemd 单元为 `jyx3-auto-chess.service`。服务代码按时间戳安装到 `/opt/kysol/jianghu-auto-chess/versions/`，服务器状态写入 `/var/lib/jyx3-auto-chess-v2/rooms.json.sqlite`。正式对局由独立服务推进，房主离开不会中止战斗进程。
+生产地址为 `https://kysol.xiastart.com/api/jyx3-auto-chess/v3`。Nginx 将此路径及其子路径转给 `127.0.0.1:8798`，保留请求路径。systemd 单元为 `jyx3-auto-chess-v3.service`。服务代码按时间戳安装到 `/opt/kysol/jianghu-auto-chess/versions/`，账本为 `/var/lib/jyx3-auto-chess-v3/rooms.json.sqlite`。独立服务按时推进对局，房主离开后对局继续。
+
+新版的 Steam 大厅作用域与协议均为 `jianghu-auto-chess/v3`，本地存储前缀为 `jh.v3`。旧版使用独立进程、端口和账本。两个版本的席位、战报、货架与凭据互不通用。升级前先结束旧对局。
 
 | 接口 | 输入与语义 |
 | --- | --- |
 | `GET /health` | 返回协议、房间数、比赛数、Steam 验证进程是否在线。在线标记只能说明服务已连接 |
 | `GET /rooms` | 仅列出可加入的网页房间。Steam 通过原生大厅检索 |
-| `POST /rooms`、`POST /rooms/:id/join` | Web 端必须提交 `protocol=jianghu-auto-chess/v2`。新玩家标识及会话令牌由服务器生成 |
+| `POST /rooms`、`POST /rooms/:id/join` | Web 端必须提交 `protocol=jianghu-auto-chess/v3`。新玩家标识及会话令牌由服务器生成 |
 | `POST /steam/auth` | 原生客户端提交票据。成功后按 SteamID 归并席位并轮换令牌。只接受当前应用和匹配的大厅协议 |
 | `POST /rooms/:id/sync` | 当前席位快照。`observe=true` 用于大厅断开后的只读阶段探测，不续在线时间 |
 | `POST /rooms/:id/ready`、`start`、`leave` | 准备、锁定参赛名单和退出。比赛中尚未淘汰者须明确传 `forfeit=true` 才能认输 |
-| `POST /rooms/:id/battle/train` | 传轮次、角色 ID、目标修炼次数。相同目标重试不会重扣银两 |
+| `POST /rooms/:id/battle/pick` | 第 1 轮传 `round, offerId`，免费四选一。改选要加上当前首发 ID 作为 `target`。旧选择无法覆盖不匹配的首发 |
+| `POST /rooms/:id/battle/buy` | 第 2 轮起传 `round, offerId`。装备、研习或满编换人还需传队中角色 ID `target`。每个席位每轮每件货品仅扣款一次 |
+| `POST /rooms/:id/battle/upgrade` | 传 `round, level` 指定下一级，重复请求同一等级不再扣钱。商店等级影响上阵容量，不会重抽个人货架 |
 | `POST /rooms/:id/battle/submit` | 只锁定本轮服务器持有的阵容。客户端不能指定攻击、防御、胜者或对手 |
 | `POST /rooms/:id/battle/replay` | 传轮次和本轮战报号。两端得到相同动作、移动、技能格、伤害与时间顺序，阵营和胜负按观看者转换 |
-| `POST /rooms/:id/battle/ack` | 提交轮次和 `hp`、`attack`、`defence` 三选一。重复请求不叠加奖励 |
+| `POST /rooms/:id/battle/ack` | 只传轮次，表示已准备前往下轮。收入在服务端战斗结算时已入账 |
+
+每轮只发一份公共 `offers`，每名玩家的 `bought`、`team`、`shopLevel`、`interest` 及可用银两由各自席位持有。服务器不接受客户端自报价格、星级、伤害或胜者。锁阵后购买失效，跨轮请求会被拒绝。战报给出该场对手战斗时的阵容，备战快照只返回自己的队伍和购买记录。
 
 席位请求把 `playerId` 和 `sessionToken` 放在 HTTPS JSON 请求体中。快照不返回他人的令牌。服务器限制请求体、访问频率和房间总数。请勿把 Steam 票据、会话令牌、完整用户编号或本机账号文件写入报告。
 
@@ -72,12 +81,12 @@ Steam 账号和大厅编号是十进制字符串，不能转成 JavaScript numbe
 | 进入房间 | 2–8 个独立席位。Steam 要求各自通过验票并核对原生大厅成员。没有自动填充的对手 |
 | 房主掉线或不点开始 | 约 15 秒无心跳视为离线，等待房优先交接。至少两人在线准备后，25 秒可跳过未准备席位，45 秒自动开局。离线约 45 秒移除等待席，等待房最长 10 分钟 |
 | 比赛中断网 | 保留原席位。重试按 1、2、4、8 秒退避。重新进入后以服务器当前阶段为准，较旧响应不能覆盖新状态 |
-| 不锁阵 | 备战常规 40 秒，到时按已有阵容自动出战。仅剩连续缺席者且其他玩家完成操作时，将等待缩短至阶段开始后 12 秒，至少留约 3 秒且不延长原截止。重新修炼可恢复常规时间 |
-| 不选奖励 | 常规战果窗口 65 秒，包括播放时间。其余玩家都选完且仅剩自动出战席位时提前收尾。到时默认选择防御 |
-| 恶意在线挂机 | 统计实际锁阵行为，心跳不抵扣缺席。连续 3 轮未锁阵判离。正常出战重置计数。所有人缺席时流局，不产生虚构冠军 |
-| 奇数席位或被淘汰 | 轮空优先照顾轮空次数少的玩家。淘汰者不阻塞出战或奖励，可以看排名或直接离开 |
+| 不锁阵 | 备战通常 55 秒，到时按已有阵容自动出战。首轮未选时只从当轮四人中随机选一人。其余人都锁定且仅剩上一轮缺席者尚未操作时，等待缩至阶段开始后 12 秒，至少再留约 3 秒且不延长原截止。有效购买或升店可恢复正常截止时间 |
+| 不点「前往商店」 | 战后休整通常 65 秒，含回放时间。其他人均确认且只剩无操作的自动出战者时提前收尾。超时自动进入下一轮，银两不会丢失 |
+| 恶意在线挂机 | 没有选将、有效购买、升店或手动锁定才算缺席。连续 3 轮缺席判离。心跳或只点战后确认不抵扣缺席。主动锁定可安全存钱。所有人缺席时流局，不产生虚构冠军 |
+| 奇数席位或被淘汰 | 轮空优先照顾轮空次数少的玩家。淘汰者不阻塞出战或进入下一轮，可以看排名或直接离开 |
 | 掉线、旧包与重启 | 拒绝旧轮次和旧令牌。服务重启时对已到期的正在比赛阶段补恢复时间。终局通常保留 12 小时，归档达到容量时优先回收最旧记录 |
-| 结局 | 只余一名存活玩家或到第 8 轮终局。双方显示相同排名、胜负、声望和末轮战报号 |
+| 结局 | 只余一名存活玩家或到第 10 轮终局。双方显示相同排名、胜负、声望和末轮战报号 |
 
 ## 在 jyx3 目录运行
 
@@ -86,12 +95,14 @@ Steam 账号和大厅编号是十进制字符串，不能转成 JavaScript numbe
 ```powershell
 pnpm run validate:mod builtin-mods/jianghu-auto-chess
 pnpm run test:autochess
+pnpm exec tsc --noEmit -p builtin-mods/jianghu-auto-chess/tsconfig.json
+node scripts/auto-chess/balance.mjs 205
 cargo test --manifest-path src-tauri/Cargo.toml --lib
 ```
 
 `pnpm run test:autochess:live` 启动独立的本机服务与临时账本，并行跑完双人和八人网页对局。约需三分钟，涵盖断线恢复、持续心跳的挂机、房主移交、自动开局、认输、轮空、战报逐帧核对与终局排名。单场战斗计算失败会在下一次时钟推进时整体重试，其他房间照常推进。账本写入失败后也会按房间重试。
 
-使用 `node scripts/auto-chess/live-web.mjs --kysol` 可在亚服创建两个临时网页席位，实测掉线、保持心跳的挂机和自动结算。服务端验票和 Web 自检相互独立。部署用 `node scripts/auto-chess/stage-steam.mjs` 离线提取 Linux 运行库，再将 `release/auto-chess-server/` 的内容及 `scripts/deploy-jyx3-auto-chess-server.sh` 上传到专用 staging 目录。检查当前无活跃比赛后执行部署脚本。脚本核验运行库、试算一次交锋、安装独立服务并检查 Steam 验票进程，启动失败时恢复之前的服务配置。
+使用 `node scripts/auto-chess/live-web.mjs --kysol` 可在亚服创建两个临时网页席位，实测掉线、保持心跳的挂机和自动结算。服务端验票和 Web 自检相互独立。部署先运行 `pnpm exec tsx scripts/auto-chess/build-server.ts`，再用 `node scripts/auto-chess/stage-steam.mjs` 离线提取 Linux 运行库。将 `release/auto-chess-server/` 的内容及 `scripts/deploy-jyx3-auto-chess-server.sh` 以 LF 换行上传到 `/opt/kysol/jianghu-auto-chess/staging-v3/`。检查当前没有等待房或活跃比赛后执行部署脚本。脚本核验运行库、试算一次交锋、安装独立服务并检查 Steam 验票进程，启动失败时恢复之前的服务配置。在 Kysol 上首次接入该协议时，运行 `bash scripts/configure-kysol-auto-chess-nginx.sh` 添加 v3 路由。脚本保留旧路径，重复执行时先检查现有配置。
 
 双端录像工具使用已安装的 Chrome 与 Playwright 的录屏功能。Obscura 缺少该录屏接口。所有自动化页面静音，两个进程均经正常 UI 入局。测试工具目录独立于游戏依赖。
 
@@ -101,9 +112,9 @@ pnpm run build:web -- --mods=autochess
 pnpm exec vite preview --host 127.0.0.1 --port 1420 --strictPort
 ```
 
-在另一个终端执行 `node scripts/auto-chess/record-web.mjs --kysol`。两端直接从内置入口打开棋局，结果写入 `.cache/jhqa/`。可增加 `--disconnect` 录制断线与暂离场景，或 `--relaunch` 让客方在第一轮重载并恢复。请注意，这项测试会在真实亚服创建网页房间。
+在另一个终端执行 `node scripts/auto-chess/record-web.mjs --kysol`。两端直接从内置入口打开棋局，结果写入 `.cache/jhqa/`。可增加 `--disconnect` 录制断线与暂离场景，或 `--relaunch` 让客方在第 3 轮升店购物后重载，核对阵容、已购清单、存银、利息和商店等级。请注意，这项测试会在真实亚服创建网页房间。
 
-`--loss` 只丢弃第一轮的修炼回包、锁阵请求和领奖回包。测试程序会核对后续银两、奖励和缺席次数。单独使用 `--idle-host` 时，房主建房后一直保持在线，不再点击任何按钮，客方正常操作。程序会核对自动开局、两次自动出战和默认防御奖励，以及第三轮的缺席判离。
+`--loss` 丢弃一次锁阵请求和选将、战后确认、购买的首次成功回包。测试程序核对自动恢复、剩余银两、星级和缺席次数。单独使用 `--idle-host` 时，房主创建房间后仅保持心跳，客方正常操作。程序核对自动开局、首轮代选、两次自动出战和第三轮的缺席判离。
 
 用 `node scripts/auto-chess/mux-web.mjs <录制目录> <输出.mp4>` 将两个视角和事件章节合成 H.264 视频。默认输出 2016 × 700，可选 `--full` 输出 2880 × 1000。该命令使用 Windows 的微软雅黑和支持 drawtext 的 FFmpeg。用 `node scripts/auto-chess/compare-web.mjs <网页账本摘要.json> <evidence.jsonl>` 在本地核对正常打到终局的双方战报、提交轮次、胜负和排名。
 
