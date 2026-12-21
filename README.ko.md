@@ -295,7 +295,7 @@ pnpm run tauri:build           # Windows / macOS / Linux 네이티브 설치 파
 | 구성요소 | 패키지 | 라이선스 | 용도 |
 | :--- | :--- | :--- | :--- |
 | **[Three.js](https://threejs.org/)** | `three` | MIT | 3D 씬 렌더링, 셰이더, 스켈레탈 애니메이션, 파티클 VFX 및 기즈모 |
-| **[React](https://react.dev/)** | `react` / `react-dom` | MIT | 게임 실기 UI, MOD 스토어 및 XiaStart STUDIO 인터페이스 프레임워크 |
+| **[React](https://react.dev/)** | `react` / `react-dom` / `scheduler` | MIT | 게임 실기 UI, MOD 스토어 및 XiaStart STUDIO 인터페이스 프레임워크 |
 | **[AG Grid Community](https://www.ag-grid.com/)** | `ag-grid-community` / `ag-grid-react` | MIT | 게임 로직 설정 허브용 편집 가능 스프레드시트 엔진 |
 | **[Monaco Editor](https://github.com/microsoft/monaco-editor)** | `monaco-editor` | MIT | 내장 VS Code급 TypeScript 스크립트 IDE 및 자동 완성 |
 | **[Sucrase](https://github.com/alangpierce/sucrase)** | `sucrase` | MIT | 브라우저 경량 TypeScript MOD 스크립트 즉시 트랜스파일 런타임 |

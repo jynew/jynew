@@ -51,7 +51,7 @@ pnpm run optimize:dist       # Plan-A 웹 압축 (Meshopt + WebP + FFmpeg)
 | 분류 | 구성요소 | 라이선스 | 용도 |
 | :--- | :--- | :--- | :--- |
 | 런타임/3D | **[Three.js](https://threejs.org/)** (`three`) | MIT | 3D 씬 렌더링, 셰이더, 스켈레탈 애니메이션, VFX 및 기즈모 |
-| 런타임/UI | **[React](https://react.dev/)** (`react`, `react-dom`) | MIT | 게임 UI, MOD 스토어 및 XiaStart STUDIO UI 프레임워크 |
+| 런타임/UI | **[React](https://react.dev/)** (`react`, `react-dom`, `scheduler`) | MIT | 게임 UI, MOD 스토어 및 XiaStart STUDIO UI 프레임워크 |
 | 테이블 편집 | **[AG Grid Community](https://www.ag-grid.com/)** (`ag-grid-community`, `ag-grid-react`) | MIT | 게임 설정 테이블용 편집 가능 스프레드시트 엔진 |
 | 스크립트 IDE | **[Monaco Editor](https://github.com/microsoft/monaco-editor)** (`monaco-editor`) | MIT | 내장 TypeScript 스크립트 IDE 및 언어 서비스 |
 | 스크립트 실행 | **[Sucrase](https://github.com/alangpierce/sucrase)** (`sucrase`) | MIT | 브라우저 경량 TypeScript MOD 스크립트 즉시 트랜스파일 |

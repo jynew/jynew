@@ -74,7 +74,7 @@ pnpm run generate:catalog -- --mods=jyx2,roguelike --base-url=https://cdn.exampl
 | 分类 | 组件 | 协议 | 用途 |
 | :--- | :--- | :--- | :--- |
 | 运行时/引擎 | **[Three.js](https://threejs.org/)** (`three`) | MIT | 3D 场景渲染、着色器材质、骨骼动画、粒子特效与 Gizmo |
-| 运行时/UI | **[React](https://react.dev/)** (`react`, `react-dom`) | MIT | 游戏界面、MOD 商城与创作工坊 UI 框架 |
+| 运行时/UI | **[React](https://react.dev/)** (`react`, `react-dom`, `scheduler`) | MIT | 游戏界面、MOD 商城与创作工坊 UI 框架 |
 | 编辑器表格 | **[AG Grid Community](https://www.ag-grid.com/)** (`ag-grid-community`, `ag-grid-react`) | MIT | 配置表开源可编辑电子表格系统（直编、列筛选、排序、虚拟滚动） |
 | 脚本 IDE | **[Monaco Editor](https://github.com/microsoft/monaco-editor)** (`monaco-editor`) | MIT | 内置 VS Code 同款 TypeScript 脚本编辑器与语言服务 |
 | 脚本运行时 | **[Sucrase](https://github.com/alangpierce/sucrase)** (`sucrase`) | MIT | 浏览器端 TypeScript MOD 脚本即时转译与执行 |

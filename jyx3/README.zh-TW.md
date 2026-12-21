@@ -54,7 +54,7 @@ pnpm run optimize:dist                            # Plan-A Web 打包壓縮（Me
 | 分類 | 元件 | 授權 | 用途 |
 | :--- | :--- | :--- | :--- |
 | 執行期/引擎 | **[Three.js](https://threejs.org/)** (`three`) | MIT | 3D 場景渲染、著色器材質、骨骼動畫、粒子特效與 Gizmo |
-| 執行期/UI | **[React](https://react.dev/)** (`react`, `react-dom`) | MIT | 遊戲介面、MOD 商城與創作工坊 UI 框架 |
+| 執行期/UI | **[React](https://react.dev/)** (`react`, `react-dom`, `scheduler`) | MIT | 遊戲介面、MOD 商城與創作工坊 UI 框架 |
 | 編輯器表格 | **[AG Grid Community](https://www.ag-grid.com/)** (`ag-grid-community`, `ag-grid-react`) | MIT | 設定表開源可編輯試算表引擎 |
 | 腳本 IDE | **[Monaco Editor](https://github.com/microsoft/monaco-editor)** (`monaco-editor`) | MIT | 內建 VS Code 同款 TypeScript 腳本編輯器與語言服務 |
 | 腳本執行期 | **[Sucrase](https://github.com/alangpierce/sucrase)** (`sucrase`) | MIT | 瀏覽器端 TypeScript MOD 腳本即時轉譯與執行 |

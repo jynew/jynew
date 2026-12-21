@@ -346,7 +346,7 @@ jynew/
 | 组件 | 包名 | 协议 | 用途 |
 | :--- | :--- | :--- | :--- |
 | **[Three.js](https://threejs.org/)** | `three` | MIT | 3D 场景渲染、着色器、骨骼动画、粒子特效与 Gizmo |
-| **[React](https://react.dev/)** | `react` / `react-dom` | MIT | 游戏实机 UI、MOD 应用商城与侠启STUDIO 界面框架 |
+| **[React](https://react.dev/)** | `react` / `react-dom` / `scheduler` | MIT | 游戏实机 UI、MOD 应用商城与侠启STUDIO 界面框架 |
 | **[AG Grid Community](https://www.ag-grid.com/)** | `ag-grid-community` / `ag-grid-react` | MIT | 游戏逻辑配置中心可编辑电子表格引擎 |
 | **[Monaco Editor](https://github.com/microsoft/monaco-editor)** | `monaco-editor` | MIT | 内置 VS Code 同款 TypeScript 脚本 IDE 与智能补全 |
 | **[Sucrase](https://github.com/alangpierce/sucrase)** | `sucrase` | MIT | 浏览器端轻量化 TypeScript MOD 脚本即时转译运行时 |

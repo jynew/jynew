@@ -346,7 +346,7 @@ Wuxia GO! (`jynew`) is built upon the following outstanding open-source projects
 | Component | Package(s) | License | Purpose |
 | :--- | :--- | :--- | :--- |
 | **[Three.js](https://threejs.org/)** | `three` | MIT | 3D scene rendering, shaders, skeletal animation, VFX particles & Gizmos |
-| **[React](https://react.dev/)** | `react` / `react-dom` | MIT | Live game UI, MOD Store & XiaStart STUDIO workbench UI framework |
+| **[React](https://react.dev/)** | `react` / `react-dom` / `scheduler` | MIT | Live game UI, MOD Store & XiaStart STUDIO workbench UI framework |
 | **[AG Grid Community](https://www.ag-grid.com/)** | `ag-grid-community` / `ag-grid-react` | MIT | Editable spreadsheet engine for the Game Logic Config Hub |
 | **[Monaco Editor](https://github.com/microsoft/monaco-editor)** | `monaco-editor` | MIT | Embedded VS Code-grade TypeScript script IDE & IntelliSense |
 | **[Sucrase](https://github.com/alangpierce/sucrase)** | `sucrase` | MIT | Lightweight in-browser TypeScript MOD script transpiler & runtime |

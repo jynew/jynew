@@ -51,3 +51,9 @@ declare module 'three/examples/jsm/libs/meshopt_decoder.module.js' {
     ) => Promise<Uint8Array>;
   };
 }
+
+/** React's own task scheduler (react-dom's dependency); the story runtime queues behind its work. */
+declare module 'scheduler' {
+  export const unstable_NormalPriority: number;
+  export function unstable_scheduleCallback(priority: number, callback: () => void): unknown;
+}

@@ -36,7 +36,7 @@ export const OPEN_SOURCE_CREDITS: readonly OpenSourceCreditEntry[] = [
   },
   {
     name: 'React',
-    packages: ['react', 'react-dom'],
+    packages: ['react', 'react-dom', 'scheduler'],
     license: 'MIT',
     url: 'https://react.dev/',
     category: 'runtime',

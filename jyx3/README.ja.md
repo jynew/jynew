@@ -51,7 +51,7 @@ pnpm run optimize:dist       # Plan-A Web 圧縮（Meshopt + WebP + FFmpeg）
 | 分類 | コンポーネント | ライセンス | 用途 |
 | :--- | :--- | :--- | :--- |
 | ランタイム/3D | **[Three.js](https://threejs.org/)** (`three`) | MIT | 3Dシーン描画、シェーダー、ボーンアニメ、VFX＆ギズモ |
-| ランタイム/UI | **[React](https://react.dev/)** (`react`, `react-dom`) | MIT | ゲームUI、MODストア＆XiaStart STUDIO UIフレームワーク |
+| ランタイム/UI | **[React](https://react.dev/)** (`react`, `react-dom`, `scheduler`) | MIT | ゲームUI、MODストア＆XiaStart STUDIO UIフレームワーク |
 | テーブル編集 | **[AG Grid Community](https://www.ag-grid.com/)** (`ag-grid-community`, `ag-grid-react`) | MIT | 設定テーブル用編集可能スプレッドシートエンジン |
 | スクリプトIDE | **[Monaco Editor](https://github.com/microsoft/monaco-editor)** (`monaco-editor`) | MIT | 内蔵 TypeScript スクリプトIDE＆言語サービス |
 | スクリプト実行 | **[Sucrase](https://github.com/alangpierce/sucrase)** (`sucrase`) | MIT | ブラウザ内軽量 TypeScript MODスクリプト即時トランスパイラ |

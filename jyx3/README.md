@@ -74,7 +74,7 @@ Maintained by **`jynew`**, Wuxia GO! is built and powered by the following third
 | Category | Component | License | Purpose |
 | :--- | :--- | :--- | :--- |
 | Runtime / 3D | **[Three.js](https://threejs.org/)** (`three`) | MIT | 3D scene rendering, shaders, skeletal animation, VFX particles & Gizmos |
-| Runtime / UI | **[React](https://react.dev/)** (`react`, `react-dom`) | MIT | Game UI, MOD Store & XiaStart STUDIO workbench UI framework |
+| Runtime / UI | **[React](https://react.dev/)** (`react`, `react-dom`, `scheduler`) | MIT | Game UI, MOD Store & XiaStart STUDIO workbench UI framework |
 | Editor Grid | **[AG Grid Community](https://www.ag-grid.com/)** (`ag-grid-community`, `ag-grid-react`) | MIT | Open-source editable spreadsheet engine for game config tables |
 | Script IDE | **[Monaco Editor](https://github.com/microsoft/monaco-editor)** (`monaco-editor`) | MIT | Embedded VS Code-grade TypeScript script IDE & language services |
 | Script Runtime | **[Sucrase](https://github.com/alangpierce/sucrase)** (`sucrase`) | MIT | In-browser lightweight TypeScript MOD script transpiler & runtime |

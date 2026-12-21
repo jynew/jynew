@@ -346,7 +346,7 @@ jynew/
 | 元件 | 套件名稱 | 授權 | 用途 |
 | :--- | :--- | :--- | :--- |
 | **[Three.js](https://threejs.org/)** | `three` | MIT | 3D 場景渲染、著色器、骨骼動畫、粒子特效與 Gizmo |
-| **[React](https://react.dev/)** | `react` / `react-dom` | MIT | 遊戲實機 UI、MOD 應用商城與俠啟STUDIO 介面框架 |
+| **[React](https://react.dev/)** | `react` / `react-dom` / `scheduler` | MIT | 遊戲實機 UI、MOD 應用商城與俠啟STUDIO 介面框架 |
 | **[AG Grid Community](https://www.ag-grid.com/)** | `ag-grid-community` / `ag-grid-react` | MIT | 遊戲邏輯設定中心可編輯試算表引擎 |
 | **[Monaco Editor](https://github.com/microsoft/monaco-editor)** | `monaco-editor` | MIT | 內建 VS Code 同款 TypeScript 腳本 IDE 與智慧自動補全 |
 | **[Sucrase](https://github.com/alangpierce/sucrase)** | `sucrase` | MIT | 瀏覽器端輕量化 TypeScript MOD 腳本即時轉譯執行期 |
