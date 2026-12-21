@@ -18,6 +18,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '2.0.12',
+    date: '2026-12-22',
+    items: [
+      '游戏内控制台新增常用调试指令（加物品、银两、属性、升级、学武功、回满、直接胜利、无敌），输入 help 查看全部，战斗中也能打开',
+      '场景中的 NPC 有了身体碰撞，主角不会再穿过人物',
+      '战斗中选择武功、医疗、用毒或物品目标时，鼠标指到目标附近会自动选中该角色',
+      'MOD 可自定义性别并限制物品的使用性别，背包页签也可由 MOD 改名',
+    ],
+  },
+  {
     version: '2.0.11',
     date: '2026-12-22',
     items: [

@@ -2,6 +2,10 @@ import type { TranslationCatalog } from '../../types';
 
 /** Store home footer release notes (`src/core/meta/changelog.ts`). */
 const messages: TranslationCatalog = {
+  "游戏内控制台新增常用调试指令（加物品、银两、属性、升级、学武功、回满、直接胜利、无敌），输入 help 查看全部，战斗中也能打开": "The in-game console has new debug commands (items, silver, attributes, level-ups, skills, full heal, instant victory, invincibility). Type help to list them. It also opens in battle",
+  "场景中的 NPC 有了身体碰撞，主角不会再穿过人物": "NPCs in scenes now have body collision, so the hero no longer walks through them",
+  "战斗中选择武功、医疗、用毒或物品目标时，鼠标指到目标附近会自动选中该角色": "When choosing a target for a skill, healing, poison or item in battle, pointing near a character now selects it",
+  "MOD 可自定义性别并限制物品的使用性别，背包页签也可由 MOD 改名": "MODs can define their own sexes and restrict items by sex, and can rename the bag tabs",
   "《江湖棋局》在房间、备战和战斗中显示实时 Ping，遇到高延迟或服务器繁忙时提醒玩家": "Jianghu Auto Chess now shows live ping in rooms, during preparation and in battle, with warnings for high latency and server load",
   "《江湖棋局》加强联机请求校验和对局服务隔离，Steam 验票服务中断后可自动恢复": "Jianghu Auto Chess now validates multiplayer requests more strictly and isolates the match service. Steam ticket verification recovers automatically after interruptions",
   "新增内置 MOD《江湖棋局·联机自走棋》，支持 2–8 人对战，网页和 Steam 各有独立大厅": "Jianghu Auto Chess is now a built-in MOD for 2–8 players, with separate lobbies for Web and Steam",
