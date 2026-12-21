@@ -26,7 +26,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:autochess:live": "tsx scripts/auto-chess/build-server.ts && node scripts/auto-chess/accept-local.mjs",
-    "test:autochess": "tsx scripts/auto-chess/build-server.ts && node --test scripts/auto-chess/rooms.test.mjs scripts/auto-chess/process.test.mjs && tsx --test scripts/auto-chess/session.test.mjs",
+    "test:autochess": "tsx scripts/auto-chess/build-server.ts && node --test scripts/auto-chess/rooms.test.mjs scripts/auto-chess/process.test.mjs scripts/auto-chess/steam-qa/compare.test.mjs && tsx --test scripts/auto-chess/session.test.mjs",
     "test:watch": "vitest",
     "validate:mod": "tsx scripts/validate-mod.ts",
     "mod:project": "tsx scripts/mod-project.ts",

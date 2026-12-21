@@ -1,6 +1,7 @@
 // Read-only operator check for a specified completed match on the v3 service.
 // Output deliberately omits account IDs, account names, tokens, Steam tickets and the battle seed.
 import { DatabaseSync } from 'node:sqlite';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
@@ -22,9 +23,14 @@ fail(r.phase === 'finished' && r.battle?.final?.length === 2, 'Need a completed 
 const b = r.battle;
 const ids = r.players.map((p) => p.id);
 fail(ids.length === 2 && (new Set(ids)).size === 2, 'Distinct seats required');
-if (!web) fail(ids.every((id) => /^76561\d{12}$/.test(id)), 'Expected two verified Steam accounts');
+if (!web) {
+  fail(BigInt(roomId) >> 52n === 24n && ids.every(id => /^76561\d{12}$/.test(id) &&
+    BigInt(id) >> 32n === 0x1100001n), 'Expected a native Steam lobby and two verified Steam accounts');
+  fail(r.players.every(p => ids.every(id => p.members.includes(id))), 'No mutual Steam membership at start');
+}
 fail(['last-standing', 'round-limit'].includes(b.reason) && b.winnerId === b.final[0].id, 'Not a regular finished match');
-fail(b.history.length === b.round, 'Round history incomplete');
+fail(b.round > 0 && b.history.length === b.round, 'Round history incomplete');
+fail(new Set(b.final.map(p => p.id)).size === 2, 'Duplicate final rank');
 const wins = [0, 0];
 const replayIds = b.history.map((h, i) => {
   fail(h.round === i + 1 && ids.every((id) => h.inputs[id] === 'player'), 'Non-player or missing input at round ' + (i + 1));
@@ -42,6 +48,7 @@ const standings = b.final.map((p, i) => {
 });
 const evidence = args.find((s) => s.startsWith('--evidence='));
 if (evidence) {
+  fail(web, 'Use steam-qa/finish.mjs with two independent recordings for Steam');
   const lines = readFileSync(evidence.slice(11), 'utf8').trim().split(/\r?\n/).map((s) => JSON.parse(s));
   const final = lines.find((l) => l.event === 'verified-finish');
   fail(final?.source === r.source && final?.room === roomId && final?.round === b.round, 'Wrong recording');
@@ -54,4 +61,16 @@ if (evidence) {
 }
 console.log(JSON.stringify({ roomId, source: r.source, distinctSeats: ids.length,
   distinctSteamAccounts: web ? 0 : ids.length, round: b.round, reason: b.reason, standings, replayIds,
+  ...(!web && {
+    hostSeat: ids.indexOf(r.host) + 1,
+    seatRefs: ids.map(id => createHash('sha256').update(JSON.stringify([roomId, id])).digest('hex')),
+    startedAt: b.startedAt,
+    rounds: b.history.map(h => ({ at: h.at, winner: ids.findIndex(id => h.results[id].outcome === 'victory') + 1,
+      income: ids.map(id => h.results[id].rewardGold) })),
+    economy: ids.map(id => {
+      const { team, shopLevel, gold } = b.stats[id];
+      return { shopLevel, gold, team: team.map(({ characterId, stars, weaponId, manualId, manualLevel }) =>
+        ({ characterId, stars, weaponId, manualId, manualLevel })) };
+    }),
+  }),
   recordingCompared: !!evidence, finishedAt: new Date(b.finishedAt).toISOString() }));
