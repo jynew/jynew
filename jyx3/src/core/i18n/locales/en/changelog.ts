@@ -5,6 +5,7 @@ const messages: TranslationCatalog = {
   "更新日志": "Changelog",
   "最新": "Latest",
   "版本 {version}": "Version {version}",
+  "修复战斗中医疗、解毒、用毒的动作与吃药相同的问题，改为播放各自的原版动作与特效": "Healing, detoxifying and poisoning in battle no longer look like drinking a potion; each plays its own original motion and effect",
   "修复剧情一次修改大量场景事件时报错中断并反复触发的问题，并大幅缩短此类剧情的黑屏等待": "Fixed story events that change many scene events at once stopping with an error and replaying, and greatly shortened the dark-screen wait in such events",
   "首页底部新增「更新日志」，可查看每个版本的更新内容": "Added a Changelog to the home page footer listing what changed in each version",
   "侠客面板与战斗查看敌人支持 MOD 自定义属性表、武功视图切换和分页": "The character panel and the battle enemy view now support MOD-defined attribute tables, switchable martial-art views and pages",

@@ -18,6 +18,11 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '2.0.6',
+    date: '2026-12-21',
+    items: ['修复战斗中医疗、解毒、用毒的动作与吃药相同的问题，改为播放各自的原版动作与特效'],
+  },
+  {
     version: '2.0.5',
     date: '2026-12-21',
     items: ['修复剧情一次修改大量场景事件时报错中断并反复触发的问题，并大幅缩短此类剧情的黑屏等待'],
