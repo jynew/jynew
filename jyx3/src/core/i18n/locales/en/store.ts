@@ -595,6 +595,12 @@ const messages: TranslationCatalog = {
   "查看完整捐赠者名单": "View full donor wall",
   "匿名支持者": "Anonymous Supporter",
   "全部档位均为纯自愿无偿捐赠，权益一致，均会更新录入项目捐赠者名单。": "All tiers are purely voluntary donations with identical appreciation and are listed on the project donor wall.",
+  "JYX2 开发期间捐款": "JYX2 Era Donation",
+  "JYX2 开发期间捐款名单": "JYX2 Development Era Donors",
+  "以下为 JYX2 开发期间通过微信 / 支付宝自愿捐赠的支持者（仅统计捐款者），衷心感谢一路相伴。": "Voluntary supporters who donated via WeChat Pay / Alipay during the JYX2 development era (donors only). Thank you for walking this journey with us.",
+  "爱发电与 GitHub Sponsors 新捐赠将通过 GitHub Actions 每 6 小时自动同步展示于此。": "New Afdian & GitHub Sponsors donations are automatically synced here every 6 hours via GitHub Actions.",
+  "展开全部 {count} 位 JYX2 开发期间捐款者": "Show all {count} JYX2 era donors",
+  "收起部分名单": "Show fewer",
 };
 
 export default messages;
