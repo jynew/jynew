@@ -1,6 +1,12 @@
 import type { TranslationCatalog } from '../../types';
 
 const messages: TranslationCatalog = {
+  "江湖棋局·联机自走棋": "Jianghu Auto Chess",
+  "2–8 人联机 · 自选侠客，招募升星": "2–8 players · Pick, recruit and raise stars",
+  "开局从四名随机侠客中选一名，侠客和武学均从 1 级起步。每轮所有玩家看到相同的侠客、神兵和秘籍，各自购买。重复招募可升星，攒银两吃利息，升级商店能让更多侠客上阵。2–8 人自动交锋，最多 10 轮，由亚服结算排名。断线可重连，网页与 Steam 大厅独立。": "Start with one of four random heroes. Heroes and their skills start at level 1. Each round, everyone gets the same offers and buys heroes, weapons and manuals independently. Duplicate recruits gain stars. Save silver for interest or upgrade the shop to field more heroes. The Asia server ranks 2–8 players after up to 10 rounds. Rejoin after a disconnect. Web and Steam use separate lobbies.",
+  "自走棋": "Auto chess",
+  "联机": "Multiplayer",
+  "局内成长": "In-match progression",
   " · 订阅数 {val}": " · {val} subscribers",
   " · 克隆自 {originalName}": " · Cloned from {originalName}",
   " · 浏览 {val}": " · {val} views",

@@ -215,6 +215,7 @@ export function readProjectFromDisk(rawProjectPath: string): ReadDiskProjectResu
   };
 
   readSubdir('data', (n) => n.endsWith('.json'));
+  readSubdir('locales', (n) => n.endsWith('.json'));
   readSubdir('scenes', (n) => n.endsWith('.scene.json'));
   readSubdir('events', (n) => n.endsWith('.event.json'));
   readSubdir('scripts', (n) => n.endsWith('.ts'), true);

@@ -34,15 +34,21 @@ pnpm dev                     # 启动开发服务器，访问 http://localhost:1
 
 ## 常用构建与校验命令
 
+**联机样例** [江湖棋局](docs/AUTOCHESS_VISUAL_DESIGN.md) 支持 2–8 人同局。首轮从同一组随机侠客中四选一，侠客和武功均从 1 级开始。之后用银两招人升星、买神兵秘籍，或存钱吃利息、升级商店。网页和 Steam 各用独立大厅，由亚服计算战斗与排名。[联机模块](docs/MULTIPLAYER_MOD_MODULE.md) 提供建房、加入、重连与服务器战报播放示例。
+
+`pnpm run build:local` → Steam (`sample`, `roguelike`, `autochess`)
+
+`pnpm run build:all` → Web (`sample`, `roguelike`, `jyx2`, `autochess`)
+
 ```bash
 pnpm run typecheck                                # TypeScript 严格检查
 pnpm test                                         # 运行全部 Vitest 单元测试
 pnpm run validate:mod                             # 校验默认或指定 MOD / 本地工程目录
 pnpm run export:schema                            # 重新导出 schemas/mod.schema.json
 pnpm run generate:sdk-dts                         # 重新生成 src/sdk/generatedSdkDts.ts
-pnpm run build                                    # 默认打包（仅含 sample 渡城残魂传）
+pnpm run build                                    # 默认打包（sample + autochess）
 pnpm run build:roguelike                          # 打包：sample + roguelike
-pnpm run build:all                                # 全量打包：sample + roguelike + jyx2
+pnpm run build:all                                # 全量打包：sample + roguelike + jyx2 + autochess
 pnpm run build:web -- --mods=sample,roguelike     # 自定义组合（支持 --interactive）
 pnpm run optimize:dist                            # Plan-A Web 打包压缩（Meshopt + WebP + FFmpeg）
 pnpm run generate:catalog -- --mods=jyx2,roguelike --base-url=https://cdn.example.com/jyx3/

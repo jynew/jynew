@@ -173,7 +173,7 @@ export const ModSettingsSection: React.FC = () => {
                           : 'border-stone-700 bg-stone-900 text-stone-400'
                       }`}
                     >
-                      {value ? t('开启') : t('关闭')}
+                      {value ? t('开') : t('关')}
                     </button>
                   ))}
                 </div>

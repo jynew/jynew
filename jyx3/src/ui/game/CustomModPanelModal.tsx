@@ -468,7 +468,11 @@ const CardDraftStage: React.FC<CardDraftStageProps> = ({ widget, theme, onTrigge
                   <div className="cp-draft-face cp-draft-front">
                     <div className="cp-draft-sheen" />
                     {burstKey && <div key={`foil_${burstKey}`} className="cp-draft-foil-sweep" />}
-                    {isChosen && <div className="cp-draft-chosen-stamp">{tr('天命已定')}</div>}
+                    {isChosen && (
+                      <div className="cp-draft-chosen-stamp">
+                        {card.selectedLabel ? tMod(card.selectedLabel) : tr('天命已定')}
+                      </div>
+                    )}
 
                     <div className="cp-draft-top-bar">
                       <span className="cp-draft-rarity-pill">{rarityText}</span>
@@ -536,7 +540,7 @@ const CardDraftStage: React.FC<CardDraftStageProps> = ({ widget, theme, onTrigge
                       }}
                     >
                       {isChosen
-                        ? tr('已择此天命')
+                        ? (card.selectedLabel ? tMod(card.selectedLabel) : tr('已择此天命'))
                         : card.disabled && card.disabledReason
                           ? tMod(card.disabledReason)
                           : tMod(card.action.label)}

@@ -2,6 +2,11 @@ import type { TranslationCatalog } from '../../types';
 
 /** Store home footer release notes (`src/core/meta/changelog.ts`). */
 const messages: TranslationCatalog = {
+  "新增内置 MOD《江湖棋局·联机自走棋》，支持 2–8 人对战，网页和 Steam 各有独立大厅": "Jianghu Auto Chess is now a built-in MOD for 2–8 players, with separate lobbies for Web and Steam",
+  "开局从四名侠客中选一名，侠客和武学均从 1 级起步。每轮可招募同名侠客升星、购买神兵和秘籍，也可存银收息或升级商店": "Pick one of four heroes. Heroes and skills start at level 1. Recruit duplicates to raise stars, buy weapons and manuals, save silver for interest or upgrade the shop",
+  "亚服统一计算战斗和排名。掉线可重连，备战超时自动出战，房主离开后对局继续": "The Asia server resolves battles and rankings. You can reconnect after a disconnect. Teams fight automatically when preparation ends, and play continues if the host leaves",
+  "MOD 开发者可复用联机会话模块，接入 Steam 大厅和战斗回放": "MOD developers can reuse the multiplayer session module and integrate Steam lobbies and battle replays",
+  "首页新增捐赠致谢，按项目阶段展示支持者名单": "The home page now lists donors by project era",
   "更新日志": "Changelog",
   "最新": "Latest",
   "版本 {version}": "Version {version}",

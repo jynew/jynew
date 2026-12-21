@@ -4,7 +4,7 @@
  * Every release (Steam upload or Pages deployment that bumps the app version) adds an entry at the
  * top, whose `version` equals `package.json`'s. Notes cover the platform itself (engine, store
  * home, STUDIO editor, SDK, PC/Steam client) and the standard built-in MODs shipped with it
- * (`sample`, `roguelike`); never third-party or Workshop MODs.
+ * (`sample`, `roguelike`, `autochess`); never third-party or Workshop MODs.
  *
  * Each item is a zh-CN i18n key: add the same key to every catalog in
  * `src/core/i18n/locales/<locale>/changelog.ts`. `changelog.test.ts` enforces both rules.
@@ -17,6 +17,17 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
+  {
+    version: '2.0.9',
+    date: '2026-12-22',
+    items: [
+      '新增内置 MOD《江湖棋局·联机自走棋》，支持 2–8 人对战，网页和 Steam 各有独立大厅',
+      '开局从四名侠客中选一名，侠客和武学均从 1 级起步。每轮可招募同名侠客升星、购买神兵和秘籍，也可存银收息或升级商店',
+      '亚服统一计算战斗和排名。掉线可重连，备战超时自动出战，房主离开后对局继续',
+      'MOD 开发者可复用联机会话模块，接入 Steam 大厅和战斗回放',
+      '首页新增捐赠致谢，按项目阶段展示支持者名单',
+    ],
+  },
   {
     version: '2.0.8',
     date: '2026-12-21',

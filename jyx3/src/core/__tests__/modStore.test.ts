@@ -45,9 +45,9 @@ import {
 } from '../store/modStoreFilter';
 
 describe('MOD Store & Multi-Source System', () => {
-  it('parses build-time MOD keys with sample as default, aliases, all, and strict validation', () => {
-    expect(parseSelectedModKeys(undefined, DEFAULT_BUILD_MOD_KEYS)).toEqual(['sample']);
-    expect(parseSelectedModKeys('', DEFAULT_BUILD_MOD_KEYS)).toEqual(['sample']);
+  it('parses build-time MOD keys with the default samples, aliases, all, and strict validation', () => {
+    expect(parseSelectedModKeys(undefined, DEFAULT_BUILD_MOD_KEYS)).toEqual(['sample', 'autochess']);
+    expect(parseSelectedModKeys('', DEFAULT_BUILD_MOD_KEYS)).toEqual(['sample', 'autochess']);
     expect(parseSelectedModKeys('sample, roguelike, jyx2')).toEqual([
       'sample',
       'roguelike',
@@ -58,8 +58,9 @@ describe('MOD Store & Multi-Source System', () => {
       'roguelike',
       'jyx2',
     ]);
-    expect(ALL_BUILTIN_MOD_KEYS).toEqual(['sample', 'roguelike', 'jyx2']);
-    expect(parseSelectedModKeys('all')).toEqual(['sample', 'roguelike', 'jyx2']);
+    expect(ALL_BUILTIN_MOD_KEYS).toEqual(['sample', 'roguelike', 'jyx2', 'autochess']);
+    expect(parseSelectedModKeys('all')).toEqual(ALL_BUILTIN_MOD_KEYS);
+    expect(parseSelectedModKeys('autochess,jianghu-auto-chess,江湖棋局')).toEqual(['autochess']);
     expect(() => parseSelectedModKeys('sample,nonexistent_mod')).toThrow(/未知 MOD 标识/);
   });
 
@@ -324,9 +325,10 @@ describe('MOD Store & Multi-Source System', () => {
       fs.writeFileSync(path.join(publicDir, 'mods', 'roguelike.json'), JSON.stringify(TEST_MOD));
       fs.writeFileSync(path.join(publicDir, 'mods', 'jyx2.json'), JSON.stringify(TEST_MOD));
 
-      // Default catalog -> only sample
+      fs.writeFileSync(path.join(publicDir, 'mods', 'autochess.json'), JSON.stringify(TEST_MOD));
+      // Both samples are available without --mods.
       const catDefault = buildModCatalog({ publicDir });
-      expect(catDefault.mods.map((m) => m.id)).toEqual(['jyx2-sample-ducheng']);
+      expect(catDefault.mods.map((m) => m.id)).toEqual(['jyx2-sample-ducheng', 'jianghu-auto-chess']);
 
       // Multi catalog -> sample, roguelike, jyx2
       const catAll = buildModCatalog({
@@ -352,10 +354,17 @@ describe('MOD Store & Multi-Source System', () => {
         fs.mkdirSync(path.join(d, 'assets', 'jyx2', 'roguelike-head'), { recursive: true });
         fs.mkdirSync(path.join(d, 'assets', 'jyx2', 'ui'), { recursive: true });
 
-        for (const f of ['sample.json', 'roguelike.json', 'jyx2.json']) {
+        for (const f of ['sample.json', 'roguelike.json', 'jyx2.json', 'autochess.json']) {
           fs.writeFileSync(path.join(d, 'mods', f), '{}');
         }
         fs.writeFileSync(path.join(d, 'assets', 'jyx2', 'ui', 'roguelike-bg.png'), 'x');
+        fs.mkdirSync(path.join(d, 'assets', 'mods'));
+        fs.writeFileSync(path.join(d, 'assets', 'mods', 'autochess-banner.webp'), 'x');
+        for (const scene of ['00_mochuanlinju.glb', '00_mochuanlinju.meta.json', '00_mochuanlinju.splat0.png',
+          '00_Battle.glb', '00_Battle.meta.json', '00_Battle.splat0.png',
+          '02_wanzhushuyuan.glb', '19_wujifang.glb', '1000_daditu.glb']) {
+          fs.writeFileSync(path.join(d, 'assets', 'jyx2-3d', 'scenes', 'sample', scene), 'x');
+        }
         fs.writeFileSync(
           path.join(d, 'assets', 'jyx2-3d', 'scenes', 'xiastart_roguelike', '0_wumingshangu.glb'),
           'x'
@@ -408,17 +417,33 @@ describe('MOD Store & Multi-Source System', () => {
       fs.writeFileSync(path.join(d3, '404.html'), '<html>');
       fs.writeFileSync(path.join(d3, 'assets', 'index-abc.js'), 'js');
       fs.writeFileSync(path.join(d3, 'mods', 'catalog.json'), '{}');
-      const res = writeModAssetManifests(d3, ['sample', 'roguelike', 'jyx2']);
+      const res = writeModAssetManifests(d3, ALL_BUILTIN_MOD_KEYS);
       expect(res.manifests).toEqual([
         'mods/core.assets.json',
         'mods/sample.assets.json',
         'mods/roguelike.assets.json',
         'mods/jyx2.assets.json',
+        'mods/autochess.assets.json',
       ]);
       const read = (key: string) =>
         JSON.parse(fs.readFileSync(path.join(d3, 'mods', `${key}.assets.json`), 'utf-8')) as ModAssetManifestFile;
       const paths = (key: string) => read(key).files.map((f) => f[0]);
       expect(paths('core')).toEqual(['assets/index-abc.js', 'index.html', 'mods/catalog.json']);
+      expect(paths('autochess')).toEqual(expect.arrayContaining([
+        'mods/autochess.json', 'assets/mods/autochess-banner.webp',
+        'assets/jyx2-3d/scenes/sample/00_mochuanlinju.glb',
+        'assets/jyx2-3d/scenes/sample/00_mochuanlinju.meta.json',
+        'assets/jyx2-3d/scenes/sample/00_mochuanlinju.splat0.png',
+        'assets/jyx2-3d/scenes/sample/00_Battle.glb',
+        'assets/jyx2-3d/scenes/sample/00_Battle.meta.json',
+        'assets/jyx2-3d/scenes/sample/00_Battle.splat0.png',
+        'assets/jyx2-3d/scenes/sample/02_wanzhushuyuan.glb',
+        'assets/jyx2-3d/scenes/sample/19_wujifang.glb',
+      ]));
+      expect(paths('autochess')).not.toContain('assets/jyx2-3d/scenes/sample/1000_daditu.glb');
+      expect(paths('autochess')).not.toContain('mods/sample.json');
+      expect(paths('sample')).not.toContain('assets/mods/autochess-banner.webp');
+      expect(paths('sample')).not.toContain('mods/autochess.json');
       expect(paths('sample')).toContain('mods/sample.json');
       expect(paths('sample')).not.toContain('mods/jyx2.json');
       expect(paths('sample')).not.toContain('404.html');

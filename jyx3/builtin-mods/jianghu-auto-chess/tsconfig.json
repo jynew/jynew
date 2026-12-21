@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": [],
+    "paths": {
+      "jyx3": [
+        "../../src/sdk/index.ts"
+      ],
+      "@jyx3/sdk": [
+        "../../src/sdk/index.ts"
+      ]
+    }
+  },
+  "include": [
+    "scripts/**/*.ts"
+  ]
+}

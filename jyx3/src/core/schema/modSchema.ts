@@ -917,6 +917,8 @@ export type ModRules = z.infer<typeof ModRulesSchema>;
  */
 export const ModNetworkSchema = z.object({
   allow: z.array(z.string().regex(/^https?:\/\/[^\s/]+/i)).max(16).default([]),
+  /** Opt in to native Steam matchmaking. The runtime prefixes this protocol version with the MOD id. */
+  steamLobby: z.string().regex(/^[a-zA-Z0-9._-]{1,40}$/).optional(),
   /** Why the MOD goes online, shown to players. */
   reason: z.string().max(200).optional(),
 });

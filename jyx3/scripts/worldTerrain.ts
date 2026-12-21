@@ -15,7 +15,7 @@ const maps = {
 export function prepareWorldTerrains(publicDir: string, keys: readonly BuiltinModKey[]) {
   const urls: Record<string, string> = {};
   for (const key of keys) {
-    if (key === 'roguelike') continue;
+    if (key !== 'sample' && key !== 'jyx2') continue;
     const { file, cells, width, base, scale } = maps[key];
     const source = path.resolve(publicDir, '../../jyx2/Assets', file);
     const url = `/assets/jyx2-3d/scenes/${key}/1000_daditu`;

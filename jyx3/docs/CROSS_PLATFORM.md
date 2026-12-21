@@ -10,9 +10,9 @@ Run from `d:\jynew\jyx3`:
 
 ```bash
 pnpm install
-pnpm run build                                # Default: sample (渡城残魂传) only
+pnpm run build                                # Default: sample + autochess
 pnpm run build:roguelike                      # sample + roguelike
-pnpm run build:all                            # sample + roguelike + jyx2
+pnpm run build:all                            # sample + roguelike + jyx2 + autochess
 pnpm run build:web -- --mods=sample,roguelike # Custom bundle (+ Plan-A compression)
 pnpm run optimize:dist                        # Standalone Plan-A compression (Meshopt + WebP + FFmpeg)
 pnpm preview                                  # Preview dist/ at http://localhost:1420
@@ -25,6 +25,12 @@ pnpm run generate:catalog -- --mods=jyx2,roguelike --base-url=https://cdn.exampl
 ```
 
 ---
+
+### Steam release package
+
+Run `pnpm run build:local` on Windows. The default catalog includes `sample`, `roguelike` and `autochess`. The builder rejects the remake and `--mods=all`. A mismatched `--skip-web` cache is rebuilt. The two single-player MODs work offline. Jianghu Auto Chess requires an internet connection and a signed-in Steam client. The Steam and web lobbies are separate.
+
+Run `pnpm exec tsx scripts/auto-chess/check-steam.ts` before uploading the default build. This verifies the catalog, platform files and per-MOD asset hashes and rejects test-only `steam_appid.txt`. Only the game directory belongs in the depot. Server files and build scripts remain separate. See [multiplayer setup](MULTIPLAYER_MOD_MODULE.md).
 
 ### MOD load mode (streaming vs. full download)
 

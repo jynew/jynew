@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 
 declare const __JYX3_BUILD_CONFIG__: {
-  bundledMods: Array<'sample' | 'roguelike' | 'jyx2'>;
+  bundledMods: Array<import('./core/store/builtinModsMeta').BuiltinModKey>;
   worldTerrains?: Record<string, string>;
   defaultSourceUrl: string;
   sourceName: string;

@@ -4,6 +4,7 @@ import {
   DEFAULT_BUILD_MOD_KEYS,
   parseSelectedModKeys,
 } from '../src/core/store/builtinModsMeta';
+import { prepareBuiltinProjects } from './builtinModProjects';
 import { buildModCatalog } from './modBundleUtils';
 
 function parseCliFlag(args: string[], prefix: string): string | undefined {
@@ -26,6 +27,7 @@ function main(): void {
     parseCliFlag(args, '--mods') ?? process.env.JYX3_MODS,
     DEFAULT_BUILD_MOD_KEYS
   );
+  prepareBuiltinProjects(publicDir, selectedKeys);
   const catalog = buildModCatalog({
     publicDir,
     selectedKeys,

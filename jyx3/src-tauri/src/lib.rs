@@ -324,6 +324,7 @@ fn read_mod_project_dir(
 
     for (sub, ext, recursive) in [
         ("data", ".json", false),
+        ("locales", ".json", false),
         ("scenes", ".scene.json", false),
         ("events", ".event.json", false),
         ("scripts", ".ts", true),
@@ -711,6 +712,13 @@ fn steam_workshop_reconnect(
     custom_workshop_dir: Option<String>,
 ) -> steam_workshop::SteamWorkshopStatus {
     steam_workshop::reconnect(custom_workshop_dir.as_deref())
+}
+
+#[tauri::command]
+async fn steam_lobby_request(
+    request: steam_workshop::SteamLobbyRequest,
+) -> Result<serde_json::Value, String> {
+    steam_workshop::lobby_request(request).await
 }
 
 #[tauri::command]
@@ -1148,7 +1156,12 @@ pub fn run() {
         context.set_assets(Box::new(DiskDirAssets::new(dummy_root, prev)));
     }
 
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(all(desktop, feature = "local-bundle"))]
+    let builder = builder.append_invoke_initialization_script(
+        "Object.defineProperty(window, '__JYX3_STEAM_LOBBIES__', { value: true });",
+    );
+    let app = builder
         .plugin(tauri_plugin_opener::init())
         .register_uri_scheme_protocol("jyx3mod", |ctx, request| {
             let empty_cors = |status: StatusCode| -> Response<Vec<u8>> {
@@ -1226,6 +1239,7 @@ pub fn run() {
             write_workspace_state,
             steam_workshop_status,
             steam_workshop_reconnect,
+            steam_lobby_request,
             steam_workshop_sync,
             steam_workshop_query,
             steam_workshop_vote,

@@ -25,7 +25,7 @@
 
 <br/>
 
-[공식 내장 MOD](#공식-내장-3대-mod) · [XiaStart STUDIO](#xiastart-studio) · [기술 아키텍처](#기술-아키텍처) · [빠른 시작](#빠른-시작) · [레거시 버전](#레거시-버전-jyx2) · [문서 안내](#문서-안내) · [오픈소스 감사](#서드파티-오픈소스-구성요소-및-감사)
+[공식 내장 MOD](#공식-내장-4대-mod) · [XiaStart STUDIO](#xiastart-studio) · [기술 아키텍처](#기술-아키텍처) · [빠른 시작](#빠른-시작) · [레거시 버전](#레거시-버전-jyx2) · [문서 안내](#문서-안내) · [오픈소스 감사](#서드파티-오픈소스-구성요소-및-감사)
 
 </div>
 
@@ -40,9 +40,9 @@
 
 ---
 
-## 공식 내장 3대 MOD
+## 공식 내장 4대 MOD
 
-모든 내장 MOD는 즉시 실행 가능하며 저장 슬롯, BGM 음원, 캐릭터 초상화 리소스가 MOD별로 자동 격리됩니다.
+웹 버전에는 아래 네 작품이 포함됩니다. Steam의 기본 구성은 《도성잔혼전》, 《무한 로그라이크 무협 DEMO》, 《강호기국》입니다.
 
 ### 1. 《김용군협전 3D 리메이크》 `jyx2-remake`
 
@@ -119,6 +119,25 @@
     </td>
   </tr>
 </table>
+
+### 4. 《강호기국 · 멀티플레이 오토 체스》 `jianghu-auto-chess`
+
+**2~8인 온라인 대전**입니다. 홈에서 강호기국을 열고 멀티플레이 로비에서 방을 만들거나 참가해 준비하세요. 첫 라운드에는 무작위로 뽑힌 협객 네 명이 모두에게 똑같이 제시됩니다. 각자 한 명을 고르며 다른 사람과 같은 협객을 골라도 됩니다. 모든 협객과 기본 무공은 1레벨로 시작합니다.
+
+준비 시간은 **라운드마다 55초**입니다. 2라운드부터 모두의 상점에 같은 협객, 신병, 비급이 등장하며 재고는 각자 따로 관리됩니다. 같은 협객을 다시 영입하면 별이 하나 늘어납니다. 은량을 모아 이자를 받거나 상점을 강화해 최대 네 명까지 출전시킬 수 있습니다. 진형을 확정하면 3D 자동 전투가 시작됩니다. 명성이 0이 되면 탈락하며 아시아 서버가 최대 10라운드 안에 순위를 정합니다.
+
+![Jianghu Auto Chess](./jyx3/public/assets/mods/autochess-banner.webp)
+
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="./jyx3/docs/visuals/autochess-draft.webp" alt="네 명 중 첫 협객 선택" width="100%" /><br/><sub>네 명 중 첫 협객 선택</sub></td>
+    <td width="50%" align="center"><img src="./jyx3/docs/visuals/autochess-battle.webp" alt="3D 자동 전투" width="100%" /><br/><sub>3D 자동 전투</sub></td>
+  </tr>
+</table>
+
+웹과 Steam은 별도의 로비를 사용합니다. Steam에서는 각자 다른 계정으로 로그인하세요. 접속이 끊기면 로비에서 다시 참가할 수 있습니다.
+
+[웹에서 플레이](https://jynew.github.io/jynew/#/title/jianghu-auto-chess) · [이용 방법 및 스크린샷(중국어)](./jyx3/docs/AUTOCHESS_VISUAL_DESIGN.md) · [MOD 소스](./jyx3/builtin-mods/jianghu-auto-chess) · [멀티플레이 구현 안내(중국어)](./jyx3/docs/MULTIPLAYER_MOD_MODULE.md)
 
 ---
 
@@ -227,8 +246,8 @@ pnpm dev
 pnpm run typecheck             # TypeScript 엄격 타입 검사
 pnpm test                      # 전체 Vitest 단위 테스트 실행
 pnpm run validate:mod          # MOD / 로컬 프로젝트 Schema 검증
-pnpm run build                 # 프로덕션 빌드 (기본값: sample)
-pnpm run build:all             # 전체 내장 MOD 빌드 (sample + roguelike + jyx2 + Plan-A 압축)
+pnpm run build                 # 기본 빌드 (sample + autochess)
+pnpm run build:all             # 전체 내장 MOD 빌드 (sample + roguelike + jyx2 + autochess + Plan-A 압축)
 pnpm run deploy:pages          # GitHub Pages 원클릭 배포
 pnpm run tauri:dev             # Tauri v2 데스크톱 개발 모드 실행
 pnpm run tauri:build           # Windows / macOS / Linux 네이티브 설치 파일 빌드

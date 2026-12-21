@@ -1,14 +1,11 @@
 import { t } from '../i18n';
 import type { ModCategory } from './modSourceSchema';
 
-export type BuiltinModKey = 'sample' | 'roguelike' | 'jyx2';
+export const ALL_BUILTIN_MOD_KEYS = ['sample', 'roguelike', 'jyx2', 'autochess'] as const;
+export type BuiltinModKey = (typeof ALL_BUILTIN_MOD_KEYS)[number];
 
-export const DEFAULT_BUILD_MOD_KEYS: readonly BuiltinModKey[] = ['sample'];
-export const ALL_BUILTIN_MOD_KEYS: readonly BuiltinModKey[] = [
-  'sample',
-  'roguelike',
-  'jyx2',
-];
+export const DEFAULT_BUILD_MOD_KEYS: readonly BuiltinModKey[] = ['sample', 'autochess'];
+export const STEAM_BUILD_MOD_KEYS: readonly BuiltinModKey[] = ['sample', 'roguelike', 'autochess'];
 
 export interface BuiltinModDescriptor {
   key: BuiltinModKey;
@@ -63,6 +60,23 @@ export const BUILTIN_MOD_DESCRIPTORS: Record<BuiltinModKey, BuiltinModDescriptor
     coverUrl: '/assets/jyx2/ui/roguelike-banner.png',
     featured: true,
   },
+  autochess: {
+    key: 'autochess',
+    id: 'jianghu-auto-chess',
+    slug: 'autochess',
+    aliases: ['auto-chess', '江湖棋局', '联机自走棋'],
+    name: '江湖棋局·联机自走棋',
+    subtitle: '2–8 人联机 · 自选侠客，招募升星',
+    description:
+      '开局从四名随机侠客中选一名，侠客和武学均从 1 级起步。每轮所有玩家看到相同的侠客、神兵和秘籍，各自购买。重复招募可升星，攒银两吃利息，升级商店能让更多侠客上阵。2–8 人自动交锋，最多 10 轮，由亚服结算排名。断线可重连，网页与 Steam 大厅独立。',
+    author: 'JYX3 Creator',
+    version: '3.0.0',
+    category: 'sandbox',
+    tags: ['自走棋', '联机', '局内成长', '战棋'],
+    jsonFile: 'autochess.json',
+    coverUrl: '/assets/mods/autochess-banner.webp',
+    featured: true,
+  },
   jyx2: {
     key: 'jyx2',
     id: 'jyx2-remake',
@@ -93,7 +107,7 @@ for (const desc of Object.values(BUILTIN_MOD_DESCRIPTORS)) {
 }
 
 /**
- * Parses CLI / env MOD selector like `"sample,roguelike,jyx2"` or `"all"`.
+ * Parses CLI / env MOD selector like `"sample,roguelike,jyx2,autochess"` or `"all"`.
  */
 export function parseSelectedModKeys(
   raw: string | undefined,

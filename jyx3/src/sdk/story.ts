@@ -1,4 +1,4 @@
-import type { ModVideoOptions, ModVideoOutcome, RoleInstance, StoryBridgeHost } from './types';
+import type { BattleState, CombatPopup, GridCoord, ModVideoOptions, ModVideoOutcome, RoleInstance, StoryBridgeHost } from './types';
 import { t } from '../core/i18n';
 
 /** How a fight ended, as the story / dynamic battle APIs report it. */
@@ -20,7 +20,38 @@ export interface DynamicBattleEnemySpec {
   items?: Array<{ itemId: string; count: number }>;
 }
 
+/** Recorded tactical actions. Rendering them never rolls damage or grants local rewards. */
+export interface BattlePlayback {
+  /** Milliseconds since the beginning of the shared playback timeline when received. */
+  elapsedMs?: number;
+  /** A viewer can catch up to the live session after an OS suspend or a slow device. */
+  maxDurationMs?: number;
+  /** Initial replay speed. Does not overwrite the player's saved combat preference. */
+  speed?: number;
+  initial: Pick<BattleState, 'grid' | 'units' | 'turnOrder'>;
+  outcome: 'victory' | 'defeat';
+  frames: Array<{
+    round: number;
+    actor: string;
+    path?: GridCoord[];
+    cast?: { skillId?: string; style: string; from: GridCoord; cells: GridCoord[] };
+    updates: Array<{
+      id: string;
+      col: number;
+      row: number;
+      facing: number;
+      hp: number;
+      mp: number;
+      tili: number;
+      alive: boolean;
+    }>;
+    popups: CombatPopup[];
+  }>;
+}
+
 export interface DynamicBattleConfig {
+  /** A server or a replay file can supply a resolved battle for visual playback. */
+  playback?: BattlePlayback;
   /**
    * Arena: a battle-map name the MOD's battles use (e.g. `Jyx2Battle_3`), or a GLB path
    * (`assets/scenes/MyArena.glb`) whose `.meta.json` sits beside it.

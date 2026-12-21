@@ -473,7 +473,7 @@ export function BattleHUD({
     t.inspect && !selecting ? battle.units.find((o) => o.alive && o.unitId === t.inspect) : undefined;
   const sheetAttrList = sheetAttrs(sheet);
   const sheetActions = toLuaArray<RolePanelExtraAction>(sheet?.actions).filter((a) => a && a.id && a.actionApi);
-  const autoOnly = !!activeMod.jyx2Meta?.autoBattleOnly;
+  const autoOnly = !!battle.recorded || !!activeMod.jyx2Meta?.autoBattleOnly;
   const tip = skills.find((s) => s.def.id === hovered);
   const stats = tip ? getSkillParamsForLevel(tip.def, tip.level) : null;
   const index = skills.findIndex((s) => s.ok);
@@ -531,7 +531,7 @@ export function BattleHUD({
               <span>{tr('敌方范围')}</span>
               <KeyHint keyName="T" action="alt" />
             </button>
-            <button data-key="v" onClick={toggleBattleSpeed} aria-label={tr('切换战斗速度')}>
+            <button data-key="v" disabled={battle.recorded} onClick={toggleBattleSpeed} aria-label={tr('切换战斗速度')}>
               <FastForward />
               {battleSpeed}×
             </button>

@@ -17,7 +17,7 @@ const themes: Record<SceneTheme, string> = {
   snow: '雪地', night_inn: '夜间客栈', altar: '祭坛',
 };
 const particleLabels: Record<Values['particleMode'], string> = {
-  none: '关闭', motes: '浮光', blossom: '花瓣', snow: '落雪',
+  none: '关', motes: '浮光', blossom: '花瓣', snow: '落雪',
   firefly: '萤火', embers: '余烬', dust: '微尘', rain: '落雨', hail: '冰雹',
 };
 const qualities = { low: '流畅', medium: '均衡', high: '高清', extreme: '极致' };

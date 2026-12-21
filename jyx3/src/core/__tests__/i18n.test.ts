@@ -64,6 +64,15 @@ describe('JYX3 Multi-Language (i18n) System', () => {
     await setActiveModI18nContext(null, undefined);
   });
 
+  it('keeps the close action on MOD details and lobby panels distinct from the off switch', () => {
+    for (const [locale, close, off] of [
+      ['en', 'Close', 'Off'], ['ja', '閉じる', 'オフ'], ['ko', '닫기', '끔'],
+    ] as const) {
+      expect(tForLocale(locale, '关闭')).toBe(close);
+      expect(tForLocale(locale, '关')).toBe(off);
+    }
+  });
+
   describe('OS / Browser / POSIX / URL Locale Detection', () => {
     it('normalizes BCP-47, POSIX, and short alias tags cleanly', () => {
       expect(normalizeLocaleTag('zh-CN')).toBe('zh-CN');
@@ -158,6 +167,9 @@ describe('JYX3 Multi-Language (i18n) System', () => {
       expect(formatSteamCount(31745)).toBe('31.7K');
       expect(getLocalizedAppMeta().productName).not.toMatch(/[\u4e00-\u9fff]/);
       expect(getLocalizedCreditPurpose(OPEN_SOURCE_CREDITS[0])).not.toMatch(/[\u4e00-\u9fff]/);
+      const enChess = localizeModDisplayFields(BUILTIN_MOD_DESCRIPTORS.autochess);
+      expect(enChess.name).toBe('Jianghu Auto Chess');
+      expect([enChess.subtitle, enChess.description, ...enChess.tags].join(' ')).not.toMatch(/[\u4e00-\u9fff]/);
       const enSample = localizeModDisplayFields(BUILTIN_MOD_DESCRIPTORS.sample);
       expect(enSample.name).not.toMatch(/[\u4e00-\u9fff]/);
       expect(enSample.description).not.toMatch(/[\u4e00-\u9fff]/);

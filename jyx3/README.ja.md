@@ -27,14 +27,20 @@ pnpm dev                     # 開発サーバー起動（http://localhost:1420�
 
 ## よく使うコマンド
 
+[江湖棋局](docs/AUTOCHESS_VISUAL_DESIGN.md) は2～8人用のオンライン対戦サンプルです。最初はランダムな4人から1人を選びます。侠客も武功もレベル1で始まり、同じ侠客を集めて星を増やしたり、神兵や秘伝書を買ったりできます。銀両を貯めて利息を得るか、店の強化に使うかも自由です。Web版とSteam版は別々のロビーを使い、アジアサーバーが戦闘と順位を決定します。[対戦機能の実装ガイド](docs/MULTIPLAYER_MOD_MODULE.md) では部屋の作成と参加、再接続、戦闘再生を解説します。
+
+`pnpm run build:local` → Steam (`sample`, `roguelike`, `autochess`)
+
+`pnpm run build:all` → Web (`sample`, `roguelike`, `jyx2`, `autochess`)
+
 ```bash
 pnpm run typecheck           # TypeScript 厳格型チェック
 pnpm test                    # 全 Vitest テスト実行
 pnpm run validate:mod        # MOD / ローカルプロジェクト検証
 pnpm run export:schema       # schemas/mod.schema.json 再出力
 pnpm run generate:sdk-dts    # src/sdk/generatedSdkDts.ts 再生成
-pnpm run build               # デフォルト Web ビルド（sample）
-pnpm run build:all           # 全内蔵MODビルド（sample + roguelike + jyx2）
+pnpm run build               # 標準ビルド（sample + autochess）
+pnpm run build:all           # 全内蔵MODビルド（sample + roguelike + jyx2 + autochess）
 pnpm run optimize:dist       # Plan-A Web 圧縮（Meshopt + WebP + FFmpeg）
 ```
 

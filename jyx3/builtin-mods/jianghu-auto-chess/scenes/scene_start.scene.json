@@ -1,0 +1,82 @@
+{
+  "id": "scene_start",
+  "name": "初始山谷",
+  "subtitle": "复用 JYX2 00_mochuanlinju 场景资源",
+  "isWorldMap": false,
+  "theme": "village",
+  "sceneGltfUrl": "/assets/jyx2-3d/scenes/sample/00_mochuanlinju.glb",
+  "sceneMetaUrl": "/assets/jyx2-3d/scenes/sample/00_mochuanlinju.meta.json",
+  "groundSize": 56,
+  "bgmId": "0",
+  "ambientColor": "#d9cbb8",
+  "fogColor": "#1b2622",
+  "spawnPoint": {
+    "x": 0,
+    "y": 0,
+    "z": 6,
+    "rotY": 3.141592653589793
+  },
+  "props": [
+    {
+      "id": "banner_lobby",
+      "name": "江湖棋局旗",
+      "kind": "banner",
+      "position": { "x": 0, "y": 0, "z": -3 },
+      "rotation": { "x": 0, "y": 3.14159, "z": 0 },
+      "scale": { "x": 1.2, "y": 1.2, "z": 1.2 },
+      "colorTint": "#7d302a",
+      "gltfUrl": "/assets/jyx2-3d/scenes/sample/19_wujifang.glb#node=Level%2FBake%2FStatic%2FOthers%2FFlag_2%20(14)"
+    },
+    {
+      "id": "campfire_lobby",
+      "name": "江湖篝火",
+      "kind": "campfire",
+      "position": { "x": -4, "y": 0, "z": 1 },
+      "rotation": { "x": 0, "y": 0, "z": 0 },
+      "scale": { "x": 1, "y": 1, "z": 1 },
+      "colorTint": "#d7b96f",
+      "gltfUrl": "/assets/jyx2-3d/scenes/sample/02_wanzhushuyuan.glb#node=Level%2FBake%2FStatic%2FOthers%2FLight_3%20(12)"
+    }
+  ],
+  "npcs": [
+    {
+      "id": "nanxian_lobby",
+      "characterId": "nanxian",
+      "position": { "x": 3, "y": 0, "z": -1 },
+      "rotY": 3.14159,
+      "gltfUrl": "/assets/jyx2-3d/models/Nanxian.glb",
+      "interactRadius": 2.4,
+      "hiddenByDefault": false,
+      "displayName": "南贤 · 房间引路人",
+      "eventId": "ev_welcome"
+    }
+  ],
+  "chests": [],
+  "portals": [],
+  "triggers": [],
+  "battleGrid": {
+    "cols": 12,
+    "rows": 10,
+    "cellSize": 2.2,
+    "originX": -12,
+    "originZ": -10,
+    "cells": {
+      "2,0": "player_spawn",
+      "2,3": "player_spawn",
+      "2,6": "player_spawn",
+      "2,9": "player_spawn",
+      "9,0": "enemy_spawn",
+      "9,3": "enemy_spawn",
+      "9,6": "enemy_spawn",
+      "9,9": "enemy_spawn"
+    },
+    "playerSpawnOrder": [
+      { "col": 2, "row": 3 }, { "col": 2, "row": 6 },
+      { "col": 2, "row": 0 }, { "col": 2, "row": 9 }
+    ],
+    "enemySpawnOrder": [
+      { "col": 9, "row": 3 }, { "col": 9, "row": 6 },
+      { "col": 9, "row": 0 }, { "col": 9, "row": 9 }
+    ]
+  }
+}

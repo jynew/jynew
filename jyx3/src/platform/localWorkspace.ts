@@ -561,6 +561,7 @@ export async function readFilesFromDirHandle(
   };
 
   await readSub('data', '.json');
+  await readSub('locales', '.json');
   await readSub('scenes', '.scene.json');
   await readSub('events', '.event.json');
   await readSub('scripts', '.ts', true);

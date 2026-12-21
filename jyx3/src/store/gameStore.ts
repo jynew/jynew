@@ -10,6 +10,7 @@ import { setModelProfileSource } from '../assets/modelProfiles';
 import { setModWeaponCatalogSource } from '../engine/character/WeaponMountManager';
 import { fetchSceneMeta } from '../engine/core/AssetCache';
 import { withBasePath } from '../platform/basePath';
+import { getSteamLobbyTransport } from '../platform/steamNetworking';
 import {
   advanceTurn,
   applyBattleVictoryRewards,
@@ -56,7 +57,8 @@ import {
   resolveModEntryScriptKey,
   TsModRuntime,
 } from '../core/runtime';
-import type { StoryBridgeHost } from '../sdk';
+import type { BattlePlayback, StoryBridgeHost } from '../sdk';
+import { applyPlaybackFrame, movePlaybackActor, parseBattlePlayback, playbackTimeline, scalePlaybackTiming } from '../core/battle/battlePlayback';
 import {
   addInventoryItem,
   applyExpAndLevelUp,
@@ -614,6 +616,8 @@ let battlePromiseResolver: ((outcome: 'victory' | 'defeat' | 'retreated') => voi
 let battleVisualReadyResolver: ((battleKey: string) => void) | null = null;
 let pendingVisualReadyBattleKey: string | null = null;
 let activeBattleSessionId = 0;
+let interruptReplay: (() => void) | null = null;
+const playbackNow = () => typeof performance === 'undefined' ? Date.now() : performance.now();
 const activeBattleTimers = new Set<ReturnType<typeof setTimeout>>();
 let scheduledAdvanceTurnKey: string | null = null;
 let aiTurnInFlightKey: string | null = null;
@@ -800,6 +804,15 @@ function writeModStorageObj(modId: string, obj: Record<string, unknown>): void {
   } catch {
     // ignore storage quota errors
   }
+}
+
+// Rebooting scripts for a new game keeps its lobby. Leaving the MOD releases
+// native membership only. The authority retains any resumable match.
+function releaseModLobby(mod: ModPackage, next?: ModPackage): void {
+  const version = mod.network?.steamLobby;
+  if (!version || (next?.meta.id === mod.meta.id && next.network?.steamLobby === version)) return;
+  const scope = mod.meta.id + '/' + version;
+  void getSteamLobbyTransport()?.request('release', 'POST', { scope }).catch(() => {});
 }
 
 function disposeModExtensionRuntime(
@@ -1160,6 +1173,7 @@ function createModExtensionHostAdapter(
     storageClear: () => {
       writeModStorageObj(getModId(), {});
     },
+    steamLobbyTransport: getSteamLobbyTransport(),
 
     // Declarative custom MOD UI panels
     openCustomPanel: (panelId, params) => get().openCustomPanel(panelId, params),
@@ -1376,6 +1390,9 @@ function getBattleTurnKey(battle: BattleState): string {
 }
 
 function clearBattleTimers(): void {
+  const interrupt = interruptReplay;
+  interruptReplay = null;
+  interrupt?.();
   for (const timer of activeBattleTimers) {
     clearTimeout(timer);
   }
@@ -1884,6 +1901,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   setActiveMod: (mod, origin) => {
+    releaseModLobby(get().activeMod, mod);
     const cloned = cloneMod(mod);
     void setActiveModI18nContext(cloned.meta.id, cloned.locales, cloned.uiTerms);
     audioEngine.setMusicPrefix(resolveModMusicPrefix(cloned));
@@ -1898,6 +1916,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   launchModFromStore: (mod, target = 'title', origin) => {
+    releaseModLobby(get().activeMod, mod);
     clearBattleTimers();
     endStorySession();
     activeBattleSessionId++;
@@ -1947,6 +1966,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   exitToStore: () => {
+    releaseModLobby(get().activeMod);
     clearBattleTimers();
     endStorySession();
     activeBattleSessionId++;
@@ -2990,7 +3010,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             rewardItems: [],
           };
           preBattleBgm = audioEngine.getCurrentBgm();
-          const outcome = await initBattleSession(dynBattle, get, set);
+          const outcome = await initBattleSession(dynBattle, get, set, cfg.playback);
           if (epoch !== storySessionEpoch) throw new StaleStorySessionError();
           const curScene = get().getCurrentScene();
           const fallbackBgm = resolveFallbackBgm(get().activeMod, curScene);
@@ -5132,6 +5152,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   setBattleMode: (battleUi) => {
     const { battle, activeMod } = get();
+    if (battle?.recorded) return;
     if (battleUi.mode === 'skill' && battleUi.selectedSkillId && battle) {
       const active = getActiveUnit(battle);
       const skillDef = activeMod.skills.find((s) => s.id === battleUi.selectedSkillId);
@@ -5161,6 +5182,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   toggleAutoBattle: () => {
+    if (get().battle?.recorded) return;
     if (get().activeMod.jyx2Meta?.autoBattleOnly) {
       if (!get().autoBattle) {
         set({ autoBattle: true });
@@ -5217,6 +5239,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   setBattleSpeed: (scale) => {
+    if (get().battle?.recorded) return;
     const next = clampBattleSpeed(scale);
     try {
       if (typeof localStorage !== 'undefined') localStorage.setItem('jyx3_battle_speed', String(next));
@@ -5630,6 +5653,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   performBattleEndTurn: () => {
+    if (get().battle?.recorded) return;
     const { battle, activeMod, modExtensionRuntime: hooks } = get();
     if (!battle || battle.status !== 'ongoing') return;
     const active = getActiveUnit(battle);
@@ -5787,7 +5811,8 @@ function dynamicEnemyOverrides(e: DynamicBattleEnemySpec): Partial<BattleEnemySl
 async function initBattleSession(
   battleDef: BattleDef,
   get: () => GameStoreState,
-  set: (partial: Partial<GameStoreState>) => void
+  set: (partial: Partial<GameStoreState>) => void,
+  playback?: BattlePlayback
 ): Promise<'victory' | 'defeat' | 'retreated'> {
   clearBattleTimers();
   const { activeMod, runtime } = get();
@@ -5797,7 +5822,17 @@ async function initBattleSession(
   let selectedParty = runtime.party;
   const maxSize = Math.max(1, battleDef.maxPartySize ?? 6);
   const autoIds = (battleDef.autoTeamMates ?? []).map((id) => String(id));
-  if (autoIds.length > 0) {
+  if (playback) {
+    const parsed = parseBattlePlayback(playback, new Set(activeMod.characters.map((c) => c.id)));
+    if (!parsed) return 'retreated';
+    playback = parsed;
+    for (const u of playback.initial.units) {
+      const def = activeMod.characters.find(c => c.id === u.role.characterId)!;
+      u.role.portraitId = def.portraitId;
+      u.role.modelStyle = def.modelStyle;
+    }
+    selectedParty = playback.initial.units.filter((u) => u.team === 'player').map((u) => u.role);
+  } else if (autoIds.length > 0) {
     const resolvedAuto = autoIds
       .map((id) => {
         const fromParty = runtime.party.find((r) => r.characterId === id);
@@ -5868,7 +5903,7 @@ async function initBattleSession(
   if (epoch !== storySessionEpoch) return 'retreated';
   const hooks = get().modExtensionRuntime;
   let extraUnits: BattleExtraUnitSpec[] = [];
-  if (hooks?.hasHook('battle.onPartySelected')) {
+  if (!playback && hooks?.hasHook('battle.onPartySelected')) {
     const picked = hooks.invokeHookSync(
       'battle.onPartySelected',
       { battleId: battleDef.id, battleDef, selected: selectedParty, party: runtime.party },
@@ -5890,11 +5925,33 @@ async function initBattleSession(
       extraUnits = toLuaArray<BattleExtraUnitSpec>(picked.extraUnits);
     }
   }
-  const bState = createBattleState(battleDef, selectedParty, activeMod, battleMeta, hooks, { extraUnits });
+  const previousSpeed = get().battleSpeed;
+  const bState = createBattleState(battleDef, selectedParty, activeMod, battleMeta, playback ? null : hooks, { extraUnits });
+  const playbackStart = playbackNow();
+  if (playback) {
+    bState.recorded = true;
+    bState.canRetreat = false;
+    bState.grid = playback.initial.grid;
+    bState.units = playback.initial.units;
+    bState.turnOrder = playback.initial.turnOrder;
+    bState.status = 'ongoing';
+  }
   const sessionId = bState.sessionId ?? ++activeBattleSessionId;
   activeBattleSessionId = sessionId;
   const battleSessionKey = `${bState.battleId}:${sessionId}`;
   pendingVisualReadyBattleKey = null;
+  if (playback) {
+    const previousAuto = get().autoBattle;
+    interruptReplay = () => {
+      if (get().battle?.sessionId !== sessionId) return;
+      const finish = battlePromiseResolver;
+      battlePromiseResolver = null;
+      battleVisualReadyResolver?.(battleSessionKey);
+      set({ battleSpeed: previousSpeed, autoBattle: previousAuto, battle: null, activeBattleDef: null,
+        pendingVfx: null, lastMovePath: null, battlePopupDelayMs: 0, battleBanner: null });
+      finish?.('retreated');
+    };
+  }
   if (!preBattleBgm) {
     preBattleBgm = audioEngine.getCurrentBgm();
   }
@@ -5903,8 +5960,9 @@ async function initBattleSession(
     battle: bState,
     activeBattleDef: battleDef,
     battleUi: { mode: 'animating' },
-    autoBattle: Boolean(activeMod.jyx2Meta?.autoBattleOnly),
-    battleSpeed: (activeMod.jyx2Meta?.battleTimeScale ?? 1) >= 1.5 ? Math.max(2, get().battleSpeed) : get().battleSpeed,
+    autoBattle: !!playback || Boolean(activeMod.jyx2Meta?.autoBattleOnly),
+    battleSpeed: playback?.speed ? clampBattleSpeed(playback.speed)
+      : (activeMod.jyx2Meta?.battleTimeScale ?? 1) >= 1.5 ? Math.max(2, previousSpeed) : previousSpeed,
     battleBanner: null,
     lastMovePath: null,
     pendingVfx: null,
@@ -5954,12 +6012,92 @@ async function initBattleSession(
 
   return new Promise<'victory' | 'defeat' | 'retreated'>((resolve) => {
     battlePromiseResolver = resolve;
+    if (playback) {
+      playRecordedBattle(get, set, sessionId, playback, previousSpeed, playbackStart);
+      return;
+    }
     if (bState.status !== 'ongoing') {
       checkBattleResolution(get, set, 120);
       return;
     }
     beginActiveTurn(get, set, sessionId);
   });
+}
+
+/** Reuse the standard battle stage, camera, VFX and hit popups. Only the recording changes
+ * unit state. A replay must not execute AI or award EXP/inventory a second time. */
+function playRecordedBattle(
+  get: () => GameStoreState, set: (patch: Partial<GameStoreState>) => void,
+  sessionId: number, playback: BattlePlayback, previousSpeed: number, started: number
+): void {
+  const { activeMod, battleSpeed } = get();
+  const timed = playback.frames.map((frame) => {
+    const skill = frame.cast && activeMod.skills.find((s) => s.id === frame.cast!.skillId);
+    const timing = computeSkillTiming(skill, battleSpeed);
+    const move = frame.path?.length ? Math.max(130, Math.round((frame.path.length - 1) * 150 * timing.speedFactor)) : 0;
+    return { skill, timing, move, duration: frame.cast ? timing.durationMs : 180 };
+  });
+  const timeline = playbackTimeline(timed, playback.maxDurationMs);
+  const epoch = started - Math.max(0, Math.min(600000, Number(playback.elapsedMs) || 0));
+  let index = 0;
+  // Target the original clock, not the previous callback's finish time. A slow GPU or an
+  // OS suspend should never add dozens of stale animation waits to a resumed match.
+  const at = (ms: number, fn: () => void) => scheduleBattleTimeout(sessionId, Math.max(0, epoch + ms - playbackNow()), fn);
+  const step = () => {
+    let { battle } = get();
+    if (!battle || battle.sessionId !== sessionId) return;
+    const elapsed = playbackNow() - epoch;
+    while (index < timeline.length && elapsed >= timeline[index].end) {
+      const past = playback.frames[index++];
+      battle = applyPlaybackFrame(movePlaybackActor(battle, past), past);
+    }
+    if (index === timeline.length) {
+      interruptReplay = null;
+      clearBattleTimers();
+      activeBattleSessionId++;
+      const resolve = battlePromiseResolver;
+      battlePromiseResolver = null;
+      set({ battle: null, activeBattleDef: null, battleBanner: null, lastMovePath: null,
+        pendingVfx: null, battlePopupDelayMs: 0, autoBattle: false, battleSpeed: previousSpeed });
+      resolve?.(playback.outcome);
+      return;
+    }
+    const { skill, timing: baseTiming } = timed[index];
+    const clock = timeline[index];
+    const frame = playback.frames[index++];
+    const moved = movePlaybackActor(battle, frame);
+    const path = frame.path;
+    const impact = () => {
+      if (get().battle?.sessionId !== sessionId) return;
+      const atImpact = playbackNow() - epoch;
+      if (atImpact >= clock.end) {
+        // Resume from a suspended tab without replaying an expired hit, sound or effect.
+        set({ battle: applyPlaybackFrame(moved, frame), lastMovePath: null, pendingVfx: null });
+        step();
+        return;
+      }
+      const timing = scalePlaybackTiming(baseTiming, clock.scale, Math.max(0, atImpact - clock.cast));
+      const cast = frame.cast;
+      if (cast) playSkillAudio(skill, cast.style, timing.speedFactor);
+      const next = applyPlaybackFrame(moved, frame);
+      set({ battle: next, lastMovePath: null, battlePopupDelayMs: cast ? timing.behitDelayMs : 0,
+        pendingVfx: cast ? {
+          style: cast.style, skillId: skill?.id, vfxConfig: skill?.vfxConfig, castVfx: skill?.castVfx,
+          blockVfx: skill?.blockVfx, blockVfxAdd: skill?.blockVfxAdd, skillName: skill?.name,
+          category: skill?.category, weaponCode: skill?.weaponCode, fromCell: cast.from, cells: cast.cells,
+          attackerUnitId: frame.actor, impactDelayMs: timing.behitDelayMs, behitDelayMs: timing.behitDelayMs,
+          durationMs: timing.durationMs, skillNameDelayMs: timing.skillNameDelayMs,
+          isGhostShadowOn: skill?.isGhostShadowOn, ghostShadowColor: skill?.ghostShadowColor, key: Date.now(),
+        } : null });
+      at(clock.end, step);
+    };
+    if (path?.length && elapsed < clock.cast) {
+      set({ battle: moved, lastMovePath: { unitId: frame.actor, path, key: Date.now() },
+        pendingVfx: null, battlePopupDelayMs: 0 });
+      at(clock.cast, impact);
+    } else impact();
+  };
+  at(timeline[0].start, step);
 }
 
 function beginActiveTurn(
