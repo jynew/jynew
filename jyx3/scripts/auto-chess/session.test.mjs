@@ -142,8 +142,14 @@ test('account changes before room entry do not invalidate the new account’s ow
 });
 
 test('an eliminated spectator requests the archived duel’s round after the game advances', async () => {
-  const s = harness().make();
-  s.battle = { round: 5, result: { replayRound: 3, replayId: 'old', outcome: 'defeat' } };
+  const h = harness(), s = h.make();
+  s.phase = 'prep';
+  s.battle = { round: 5, result: { replayRound: 3, replayId: 'old', outcome: 'defeat' },
+    players: [{ id: s.playerId, alive: false, outRound: 3, exit: 'defeat' }] };
+  const mp = { source: 'steam', snapshot: () => s, serverTime: () => 10 };
+  for (const entering of [true, false]) assert.equal(matchCurtain(s, entering, interpolate).title, '第 3 轮');
+  assert.equal(panel(h.sdk, mp, {}, true).title, '交锋在即 · 第 3 轮');
+  assert.equal(panel(h.sdk, mp, {}, false).title, '本局止步 · 第 3 轮');
   const response = await fetchPlayback({ request: async (path, args) => {
     assert.equal(path, 'battle/replay');
     assert.deepEqual(args, { round: 3, replayId: 'old' });

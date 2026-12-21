@@ -60,11 +60,15 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
   let loadingSaved = false, lastPlayed = '', lastPhase = '';
   let playing: { title: string; round: number; replayId: string; playback: BattlePlayback; rival: string; room: string } | null = null;
   let presenting = false;
-  function pendingPlayback(s: Snapshot | null) {
+  function playbackKey(s: Snapshot | null) {
     const b = s?.battle;
     const replay = b?.result?.replayId;
     if (!s || !b || !replay || b.acknowledged) return '';
-    const key = s.room.id + ':' + (b.result?.replayRound ?? b.round) + '/' + s.playerId + '/' + replay;
+    return s.room.id + ':' + (b.result?.replayRound ?? b.round) + '/' + s.playerId + '/' + replay;
+  }
+  function pendingPlayback(s: Snapshot | null) {
+    const key = playbackKey(s);
+    if (!key) return '';
     return lastPlayed === key || sdk.storage.get<string>('jh.v2.lastPlayback') === key ? '' : key;
   }
   const current = () => sdk.game.isActive() && active;
@@ -209,8 +213,11 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
       const phase = s.phase + '/' + b.roundId;
       if (phase !== lastPhase) {
         lastPhase = phase;
-        ui.retryReplay = false;
-        ui.notice = '';
+        // A spectator's archived duel survives subsequent rounds and the final.
+        if (!ui.retryReplay || !lastPlayed || lastPlayed !== playbackKey(s)) {
+          ui.retryReplay = false;
+          ui.notice = '';
+        }
         ui.confirm = false;
       }
       showRoster(sdk, b);

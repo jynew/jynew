@@ -35,7 +35,7 @@ const leave = () => action('返回大厅', 'Leave');
 // players in the same match visually, without disclosing a pending replay's result.
 export function matchCurtain(s: Snapshot | null, enteringBattle: boolean, t: Translate) {
   const rival = s && opponent(s);
-  const round = s?.battle?.round;
+  const round = s?.battle?.result?.replayRound ?? s?.battle?.round;
   return {
     theme: 'minimal' as const, backgroundUrl: '', logoUrl: '',
     backgroundColor: 'radial-gradient(ellipse at 50% 45%, #35372b, #191b16 60%, #100f0d)',
@@ -137,7 +137,7 @@ export function panel(sdk: Jyx3Sdk, mp: Session, ui: PanelState, waitingForBattl
     };
   }
   const self = me(s)!;
-  const round = t('第 {n} 轮', { n: b.round });
+  const round = t('第 {n} 轮', { n: self.outRound ?? b.round });
   const id = b.result?.replayId;
   const battleBadges = [
     { label: '声望', value: self.hp + ' / ' + self.maxHp },

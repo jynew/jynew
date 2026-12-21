@@ -13,6 +13,7 @@ export interface Standing {
   streak: number;
   gold: number;
   missed: number;
+  outRound?: number;
   exit?: 'idle' | 'forfeit' | 'defeat';
 }
 export interface Battle {
