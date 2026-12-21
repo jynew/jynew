@@ -52,7 +52,7 @@ function validate(body, fields) {
 }
 const MAX_BODY = 16_384;
 async function bodyOf(req) {
-  check(!req.headers['content-encoding'] || req.headers['content-encoding'] === 'identity', 'encoding-unsupported', 415);
+  check(!req.headers['content-encoding'] || req.headers['content-encoding'].toLowerCase() === 'identity', 'encoding-unsupported', 415);
   check(Number(req.headers['content-length'] ?? 0) <= MAX_BODY, 'body-too-large', 413);
   check(req.headers['content-type']?.split(';')[0].trim().toLowerCase() === 'application/json', 'json-required', 415);
   const chunks = [];

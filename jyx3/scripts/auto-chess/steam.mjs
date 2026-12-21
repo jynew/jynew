@@ -19,16 +19,27 @@ export function openSteamVerifier(script, appId, launch = spawn) {
     });
     child = worker;
     let failed = false;
+    const retired = () => {
+      if (worker !== child) return;
+      child = undefined;
+      clearTimeout(heartbeat);
+      offline();
+      if (!closing) restarting = setTimeout(start, 5000);
+    };
     const fail = () => {
       if (worker !== child || failed || closing) return;
       failed = true;
       clearTimeout(heartbeat);
       offline();
-      worker.kill('SIGKILL');
+      if (worker.pid == null) retired();
+      else worker.kill('SIGKILL');
     };
     // The game continues even if the native verifier stops pumping callbacks.
     heartbeat = setTimeout(fail, 60_000);
     worker.once('error', fail);
+    worker.once('close', retired);
+    // A failed launch may have no pipes or PID. A later close must not queue a second restart.
+    if (!worker.stdin || !worker.stdout) return fail();
     worker.stdin.on('error', fail);
     worker.stdout.on('error', fail);
     const lines = createInterface({ input: worker.stdout });
@@ -48,13 +59,6 @@ export function openSteamVerifier(script, appId, launch = spawn) {
         const result = row.status === 'verified' || row.status === 'rejected' ? row.status : 'unavailable';
         pending.get(row.id)?.(result);
       }
-    });
-    worker.once('close', () => {
-      if (worker !== child) return;
-      child = undefined;
-      clearTimeout(heartbeat);
-      offline();
-      if (!closing) restarting = setTimeout(start, 5000);
     });
   }
   start();
@@ -88,7 +92,7 @@ export function openSteamVerifier(script, appId, launch = spawn) {
       clearTimeout(restarting);
       clearTimeout(heartbeat);
       offline();
-      child?.stdin.end();
+      child?.stdin?.end();
     },
   };
 }

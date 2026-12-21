@@ -62,10 +62,10 @@ test('hard process restart after lock, resolution, reward and elimination preser
     await exited;
     service = null;
   }
-  async function reboot() {
+  async function reboot(trustProxy = false) {
     await stop();
     service = spawn(process.execPath, ['release/auto-chess-server/server.mjs'], { cwd: root,
-      env: { ...process.env, PORT: '0', JYX3_AUTOCHESS_DATA: file, JYX3_STEAM_VERIFIER: '', JYX3_TRUST_LOCAL_PROXY: '0', JYX3_AUTOCHESS_PREFIX: '/test' },
+      env: { ...process.env, PORT: '0', JYX3_AUTOCHESS_DATA: file, JYX3_STEAM_VERIFIER: '', JYX3_TRUST_LOCAL_PROXY: trustProxy ? '1' : '0', JYX3_AUTOCHESS_PREFIX: '/test' },
       windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] });
     const [data] = await Promise.race([once(service.stdout, 'data'),
       once(service, 'exit').then(() => { throw new Error('unexpected exit at startup'); })]);
@@ -141,6 +141,19 @@ test('hard process restart after lock, resolution, reward and elimination preser
       headers: { 'content-type': 'application/json', 'x-real-ip': '192.0.2.1' },
       body: JSON.stringify({ protocol: PROTOCOL }) });
     assert.equal(limited.status, 429);
+
+    await reboot(true);
+    const createFrom = ip => fetch(base + '/rooms', { method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-real-ip': ip },
+      body: JSON.stringify({ protocol: PROTOCOL }) }).then(async response => {
+      await response.json();
+      return response.status;
+    });
+    for (let n = 0; n < 8; ++n) assert.equal(await createFrom('192.0.2.1'), 200);
+    assert.equal(await createFrom('192.0.2.1'), 429);
+    assert.equal(await createFrom('192.0.2.2'), 200);
+    for (let n = 0; n < 8; ++n) await post('/rooms', { protocol: PROTOCOL });
+    assert.equal(await createFrom('unknown'), 429);
   } finally {
     await stop();
     dispose();
@@ -148,16 +161,20 @@ test('hard process restart after lock, resolution, reward and elimination preser
 });
 
 function mockVerifier(t) {
-  const worker = Object.assign(new EventEmitter(), {
-    stdin: new PassThrough(), stdout: new PassThrough(), kill() { this.stopped = true; },
+  const workers = [];
+  const newWorker = () => Object.assign(new EventEmitter(), {
+    pid: 1000 + workers.length, stdin: new PassThrough(), stdout: new PassThrough(), kill() { this.stopped = true; },
   });
   const verifier = openSteamVerifier('local.py', 2098790, (_file, _args, options) => {
     assert.deepEqual(Object.keys(options.env).sort(), ['HOME', 'LD_LIBRARY_PATH', 'PATH', 'SteamAppId']);
+    const worker = newWorker();
+    workers.push(worker);
     return worker;
   });
+  const [worker] = workers;
   t.after(() => verifier.close());
   const report = row => worker.stdout.write('STEAM ' + JSON.stringify(row) + '\n');
-  return { worker, verifier, report, verify: () => verifier.verify('76561198000000001', 'ab'.repeat(48)) };
+  return { workers, worker, verifier, report, verify: () => verifier.verify('76561198000000001', 'ab'.repeat(48)) };
 }
 
 test('only an explicit response for a pending ticket can grant identity', async t => {
@@ -191,6 +208,48 @@ test('a closed verifier pipe releases pending checks and stops accepting tickets
   assert.equal(await pending, 'unavailable');
   assert.equal(verifier.isReady(), false);
   assert.equal(await verify(), 'unavailable');
+});
+
+test('a launch without pipes retries once even if close arrives late', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const attempts = [];
+  const verifier = openSteamVerifier('local.py', 2098790, () => {
+    const child = new EventEmitter();
+    attempts.push(child);
+    return child;
+  });
+  t.after(() => verifier.close());
+  attempts[0].emit('error', new Error('unavailable'));
+  t.mock.timers.tick(5000);
+  attempts[0].emit('close');
+  assert.equal(attempts.length, 2);
+  assert.equal(verifier.isReady(), false);
+  t.mock.timers.tick(5000);
+  assert.equal(attempts.length, 3);
+});
+
+test('after restart only the replacement Steam worker may complete a check', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { workers, worker, verifier, verify, report } = mockVerifier(t);
+  report({ ready: true });
+  const first = verify();
+  worker.emit('close');
+  assert.equal(await first, 'unavailable');
+  t.mock.timers.tick(5000);
+  assert.equal(workers.length, 2);
+  report({ ready: true });
+  assert.equal(verifier.isReady(), false);
+  const next = workers[1];
+  const reply = row => next.stdout.write('STEAM ' + JSON.stringify(row) + '\n');
+  reply({ ready: true });
+  const second = verify();
+  const id = JSON.parse(next.stdin.read()).id;
+  report({ id, status: 'verified' });
+  reply({ id, status: 'rejected' });
+  assert.equal(await second, 'rejected');
+  const third = verify();
+  reply({ id: JSON.parse(next.stdin.read()).id, status: 'verified' });
+  assert.equal(await third, 'verified');
 });
 
 test('a silent verifier times out and recycles independently of the room service', async t => {

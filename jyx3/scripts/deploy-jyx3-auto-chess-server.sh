@@ -44,6 +44,7 @@ import pathlib, zipfile
 with zipfile.ZipFile('bins.zip') as z:
     for file in ('steamclient.so', 'libtier0_s.so', 'libvstdlib_s.so', 'crashhandler.so'):
         pathlib.Path(file).write_bytes(z.read('linux64/' + file))
+        pathlib.Path(file).chmod(0o644)
 PY
   rm -f -- bins.zip
 fi
@@ -131,10 +132,11 @@ if [ -f /var/lib/jyx3-auto-chess-v3/rooms.json.sqlite ]; then
   node --no-warnings --input-type=module <<'CHECK'
 import { DatabaseSync } from 'node:sqlite';
 const db = new DatabaseSync('/var/lib/jyx3-auto-chess-v3/rooms.json.sqlite', {readOnly:true});
+db.exec('PRAGMA busy_timeout = 3000');
+if (db.prepare('PRAGMA user_version').get().user_version !== 3) throw Error('Unexpected ledger version');
 const { active } = db.prepare("SELECT count(*) active FROM rooms WHERE json_extract(payload,'$.phase') IS NOT 'finished'").get();
-const version = db.prepare('PRAGMA user_version').get().user_version;
 db.close();
-if (version !== 3 || active !== 0) throw Error('Ledger not ready for update');
+if (active !== 0) throw Error('Ledger not ready for update');
 CHECK
 fi
 trap rollback ERR
