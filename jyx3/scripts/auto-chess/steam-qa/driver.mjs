@@ -8,13 +8,15 @@ export async function driveMatch({ side, target, service, report, identify, veri
   const visible = el => el?.getBoundingClientRect().width && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
   const panel = (name, prefix = 'action') => document.querySelector(
     '[data-testid="custom-panel-' + prefix + '-' + CSS.escape(name) + '"]');
-  let state, room, account, seats, failure, clock;
+  let state, room, account, seats, failure;
+  const clocks = new Map();
+  const now = () => Math.round(performance.timeOrigin + performance.now());
   const records = new Map();
   const wait = async (test, code, timeout = 20000, interval = 100) => {
     const end = performance.now() + timeout;
     while (performance.now() < end) {
       if (failure) throw failure;
-      const value = test();
+      const value = await test();
       if (value) return value;
       await delay(interval);
     }
@@ -50,11 +52,11 @@ export async function driveMatch({ side, target, service, report, identify, veri
   // Observe only successful room replies from the intended service. Never read
   // authentication payloads, request bodies, headers or other clients' traffic.
   window.fetch = async (...args) => {
-    const start = Date.now();
+    const start = now();
     const response = await realFetch(...args);
     if (response.status === 403 && response.url.startsWith(service + 'rooms/')) failure = Error('seat-lost');
     if (response.ok && response.url.startsWith(service + 'rooms/')) {
-      const end = Date.now();
+      const end = now();
       response.clone().json().then(({ ok, data }) => {
         if (!ok || !data || !account) return;
         if (data.playback) {
@@ -76,8 +78,9 @@ export async function driveMatch({ side, target, service, report, identify, veri
         check(data.players[host ? 0 : 1]?.id === account && data.players[0].host, 'wrong-role');
         if (ids.length === 2 && !seats) seats = ids;
         if (seats) check(ids.join() === seats.join(), 'changed-members');
-        if (end >= start && (!clock || end - start < clock.rtt)) {
-          clock = { rtt: end - start, offset: data.serverTime - Math.round((start + end) / 2) };
+        const round = data.battle?.round ?? 0;
+        if (end >= start && end - start < (clocks.get(round)?.rtt ?? Infinity)) {
+          clocks.set(round, { round, rtt: end - start, offset: data.serverTime - Math.round((start + end) / 2) });
         }
         state = data;
       }).catch(e => { failure = e; });
@@ -126,7 +129,9 @@ export async function driveMatch({ side, target, service, report, identify, veri
     await report('join', { room: target });
   }
   await wait(() => state?.phase === 'room' && visible(panel('Leave_')), 'seat-not-confirmed', 30000);
-  await report('seated', { room, seat: host ? 1 : 2, seatRef: await digest([room, account]) });
+  // Match the SDK identity in memory, retain only the server's seat index.
+  await report('seated', { room, seat: state.players.findIndex(p => p.id === account) + 1,
+    confirmedAt: state.serverTime });
   if (side === 'room-probe') {
     check(!state.canStart && state.players.length === 1 && panel('Start_')?.disabled, 'solo-start');
     await delay(7000);
@@ -145,7 +150,7 @@ export async function driveMatch({ side, target, service, report, identify, veri
     }
     throw e;
   }
-  await verifyLobby(room, seats, account);
+  await wait(() => verifyLobby(room, seats, account), 'native-members-mismatch', 15000, 400);
   await report('pair', { room, source: 'steam', members: 2 });
   await delay(1750);
   if (host) {
@@ -265,7 +270,7 @@ export async function driveMatch({ side, target, service, report, identify, veri
     });
     const complete = () => ['棋局终了', '服务器已结算', '已验证 2 名玩家', room, duel.replayId].every(s => text().includes(s));
     check(complete() && ['last-standing', 'round-limit'].includes(battle().reason), 'missing-settlement');
-    await report('settlement', { room, round, reason: battle().reason, standings, clock });
+    await report('settlement', { room, round, reason: battle().reason, standings, clocks: [...clocks.values()] });
     for (let n = 0; n < 19; n++) {
       await delay(500);
       check(!failure && complete() && !document.hidden, 'settlement-interrupted');
@@ -302,8 +307,10 @@ export async function nativeRun(drive, { side, target, endpoint }) {
       async verifyLobby(room, seats, account) {
         const native = await get('rooms/' + room);
         if (native.source !== 'steam' || native.room.id !== room || native.playerId !== account ||
-          native.ownerId !== seats[0] || native.players.length !== 2 ||
-          seats.some(id => !native.players.some(p => p.id === id))) throw Error('native-members-mismatch');
+          native.ownerId !== seats[0] || native.players.some(p => !seats.includes(p.id))) {
+          throw Error('native-members-mismatch');
+        }
+        return native.players.length === 2 && seats.every(id => native.players.some(p => p.id === id));
       },
     });
   } catch (e) {

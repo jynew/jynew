@@ -36,7 +36,7 @@ function checkSide(receipt, capture, seat) {
   take('boot');
   const start = take('capture').time;
   const video = take('video');
-  assert(video.origin >= start && video.origin <= video.time);
+  assert(Number.isSafeInteger(video.origin) && video.origin >= start && video.origin <= video.time);
   take('lobby');
   const id = take('identity');
   assert(id.source === 'steam' && id.appId === 2098790);
@@ -44,7 +44,8 @@ function checkSide(receipt, capture, seat) {
   if (seat === 2) assert.equal(entry.room, roomId);
   const seated = take('seated');
   assert(seated.seat === seat && seated.room === roomId);
-  assert.equal(seated.seatRef, receipt.seatRefs[seat - 1], 'Different native account for this seat');
+  assert(Number.isSafeInteger(seated.confirmedAt) && seated.confirmedAt >= receipt.joinedAt[seat - 1] &&
+    seated.confirmedAt <= receipt.startedAt, 'Seat confirmation outside this lobby');
   const pair = take('pair');
   assert(pair.source === 'steam' && pair.room === roomId && pair.members === 2);
   take(seat === 1 ? 'start' : 'ready');
@@ -114,7 +115,11 @@ function checkSide(receipt, capture, seat) {
   const end = take('settlement');
   assert(end.room === roomId && end.round === round && end.reason === reason);
   assert.deepEqual(end.standings, standings);
-  assert(Number.isInteger(end.clock.offset) && end.clock.rtt >= 0 && end.clock.rtt < 3000);
+  assert.deepEqual(end.clocks.map(c => c.round), Array.from({ length: round + 1 }, (_, i) => i));
+  assert(end.clocks.every(c => Number.isSafeInteger(c.offset) && Number.isSafeInteger(c.rtt) && c.rtt >= 0 && c.rtt < 3000));
+  const offsets = end.clocks.map(c => c.offset).sort((a, b) => a - b);
+  assert(offsets.at(-1) - offsets[0] <= 1500, 'Unstable client clock');
+  const offset = offsets[Math.floor(offsets.length / 2)];
   const stop = take('end');
   assert(stop.room === roomId && stop.round === round && stop.time >= end.time + 8000);
   assert(Number.isFinite(duration) && duration >= end.time - video.origin + 8000, 'Truncated result');
@@ -122,12 +127,16 @@ function checkSide(receipt, capture, seat) {
   assert.match(videoHash, /^[a-f0-9]{64}$/);
   assert.equal(take('saved').videoHash, videoHash);
   assert.equal(cursor, events.length);
-  const offset = end.clock.offset;
-  for (const e of events.filter(e => e.event === 'duel')) {
+  const settlementLag = end.time + offset - Date.parse(receipt.finishedAt);
+  assert(settlementLag >= -1500 && settlementLag <= 110000, 'Wrong settlement time');
+  const admissionLag = seated.time + offset - seated.confirmedAt;
+  assert(admissionLag >= -1500 && admissionLag < 10000, 'Wrong admission time');
+  const arrivals = events.filter(e => e.event === 'duel').map(e => {
     const skew = e.time + offset - e.resolvedAt;
-    assert(skew >= -1500 && skew < 65000, 'Recording does not match the server clock');
-  }
-  return { origin: video.origin + offset, offset, duration, deals, duels, upgrades, purchases,
+    assert(skew >= -1500 && skew < 20000, 'Recording does not match the server clock');
+    return e.time + offset;
+  });
+  return { origin: video.origin + offset, offset, duration, deals, duels, arrivals, upgrades, purchases,
     mod: build.modHash, exe: build.executableHash, entry: entry.time + offset };
 }
 
@@ -135,8 +144,8 @@ export function compare(receipt, host, guest) {
   assert(receipt.source === 'steam' && receipt.distinctSteamAccounts === 2 && receipt.distinctSeats === 2,
     'Expected a two-account Steam receipt');
   assert(/^\d{18}$/.test(receipt.roomId) && BigInt(receipt.roomId) >> 52n === 24n);
-  assert(receipt.seatRefs.length === 2 && receipt.seatRefs.every(ref => /^[a-f0-9]{64}$/.test(ref)) &&
-    receipt.seatRefs[0] !== receipt.seatRefs[1], 'Missing independent native accounts');
+  assert(receipt.joinedAt.length === 2 && receipt.joinedAt.every(Number.isSafeInteger) &&
+    receipt.joinedAt[0] <= receipt.joinedAt[1] && receipt.joinedAt[1] <= receipt.startedAt);
   assert(receipt.hostSeat === 1 && ['last-standing', 'round-limit'].includes(receipt.reason));
   assert(Number.isInteger(receipt.round) && receipt.round >= 3 && receipt.round <= 10);
   assert(receipt.rounds.length === receipt.round && receipt.replayIds.length === receipt.round);
@@ -148,6 +157,7 @@ export function compare(receipt, host, guest) {
   assert(a.entry < b.entry && b.entry <= receipt.startedAt + 1500, 'Room sequence mismatch');
   assert.deepEqual(a.deals, b.deals, 'Shared stock mismatch');
   assert.deepEqual(a.duels, b.duels, 'Battle frames differ');
+  assert(a.arrivals.every((time, i) => Math.abs(time - b.arrivals[i]) < 10000), 'Views out of sync');
   const start = Math.min(a.origin, b.origin);
   const delays = [a.origin - start, b.origin - start];
   const duration = Math.max(delays[0] + a.duration, delays[1] + b.duration);

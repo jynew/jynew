@@ -12,13 +12,16 @@ assert(host && guest && output && consent === '--kysol' && !rest.length,
   'node finish.mjs <host-dir> <guest-dir> <new-output-dir> --kysol');
 assert(!fs.existsSync(output), 'Use a new output directory');
 
+const ffmpeg = process.env.JYX3_QA_FFMPEG || 'ffmpeg';
+const sibling = path.join(path.dirname(ffmpeg), process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe');
+const ffprobe = process.env.JYX3_QA_FFPROBE || (path.isAbsolute(sibling) && fs.existsSync(sibling) ? sibling : 'ffprobe');
 function run(cmd, args, options = {}) {
   const proc = spawnSync(cmd, args, { encoding: 'utf8', windowsHide: true, ...options });
   if (proc.status !== 0) throw proc.error ?? Error(cmd + ' failed: ' + proc.stderr?.slice(-480));
   return proc.stdout;
 }
 function probe(file, expectedChapters = []) {
-  const info = JSON.parse(run('ffprobe', ['-v', 'error', '-show_entries',
+  const info = JSON.parse(run(ffprobe, ['-v', 'error', '-show_entries',
     'stream=codec_type,codec_name,width,height,duration:chapter=start_time:chapter_tags=title', '-of', 'json', file]));
   return verifyTracks(info, expectedChapters);
 }
@@ -46,6 +49,7 @@ const receipt = JSON.parse(run(ssh, ['-o', 'BatchMode=yes', '-o', 'ConnectTimeou
 assert.equal(receipt.roomId, id);
 const result = compare(receipt, a, b);
 const { duration, actions, delays } = result;
+fs.mkdirSync(path.dirname(path.resolve(output)), { recursive: true });
 fs.mkdirSync(output, { recursive: false });
 const metadata = path.resolve(output, 'chapters.txt');
 const file = path.resolve(output, 'steam-match.mp4');
@@ -79,7 +83,7 @@ const graph = [pane(0, delays[0]), pane(1, delays[1]),
   [0, 1366].flatMap((x, i) => [label(i ? '客方视角' : '房主视角', x + 36, 34, '0xebd5a8'),
     label('江湖棋局    /    Steam 双账号实录', x + 244, 26, '0xb9b4a5'),
     label('Kysol  ·  亚服', x + 1132, 25, '0xb9b4a5')]).join(',') + ',format=yuv420p[v]'].join(';');
-run('ffmpeg', ['-n', '-xerror', '-loglevel', 'error', '-i', a.file, '-i', b.file, '-f', 'ffmetadata', '-i', metadata,
+run(ffmpeg, ['-n', '-xerror', '-loglevel', 'error', '-i', a.file, '-i', b.file, '-f', 'ffmetadata', '-i', metadata,
   '-filter_complex', graph, '-map', '[v]', '-map_metadata', '2', '-map_chapters', '2', '-an', '-c:v', 'libx264',
   '-crf', '17', '-threads', '8', '-preset', 'veryfast', '-movflags', '+faststart', '-t', String(duration / 1000), temporary]);
 assert(Math.abs(probe(temporary, chapters) - duration) < 150, 'Mux duration mismatch');

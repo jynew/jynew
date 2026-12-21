@@ -62,14 +62,22 @@ test('offline fixture: compare independent seat histories, redacted ledger, cloc
     log(i, 'boot'); log(i, 'capture'); log(i, 'video', { origin: now + i * 5000 }); log(i, 'lobby');
     log(i, 'identity', { appId: APP_ID, source: 'steam' });
     log(i, i ? 'join' : 'create', { room });
+    // The owner creates a one-player Steam lobby. Its next sync advertises
+    // the joining peer before the server will admit that peer's verified ticket.
+    if (i) {
+      const lobby = use(0, 'sync', { ownerId: fakeIds[0], members: fakeIds });
+      assert.equal(lobby.players.length, 1);
+    }
     sessions.push(await engine.steamAuth({ lobbyId: room, scope: PROTOCOL, appId: APP_ID, mode,
-      ownerId: fakeIds[0], steamId, members: fakeIds, ticket: 'ab'.repeat(48) }, { verify: async () => 'verified' }));
-    log(i, 'seated', { seat: i + 1, room, seatRef: sha([room, steamId]) });
+      ownerId: fakeIds[0], steamId, members: fakeIds.slice(0, i + 1), ticket: 'ab'.repeat(48) }, { verify: async () => 'verified' }));
+    if (!i) assert.equal(sessions[0].canStart, false);
+    log(i, 'seated', { seat: i + 1, room, confirmedAt: sessions[i].serverTime });
     now += 1000;
   }
   for (const i of [0, 1]) log(i, 'pair', { source: 'steam', members: 2, room });
   use(1, 'ready', { ready: true });
   log(1, 'ready');
+  assert(use(0, 'sync', { ownerId: fakeIds[0], members: fakeIds }).canStart);
   use(0, 'start');
   log(0, 'start');
   for (let round = 1; round <= 3; round++) {
@@ -81,13 +89,26 @@ test('offline fixture: compare independent seat histories, redacted ledger, cloc
         const hero = offers[i * 2].id;
         s = use(i, 'battle/pick', { offerId: hero, round });
         log(i, 'draft', { round, hero, stars: 1 });
+      } else if (i && round === 2) {
+        log(i, 'bank', { round, gold: wallet(s), interest: s.battle.interest });
       } else if (round === 2 + i) {
         const id = team[0].characterId;
+        if (i) {
+          const before = wallet(s);
+          s = use(i, 'battle/upgrade', { round, level: 2 });
+          log(i, 'upgrade', { round, before, price: 8, gold: wallet(s), level: 2 });
+        }
         const before = wallet(s);
         s = use(i, 'battle/buy', { round, offerId: id });
         log(i, 'purchase', { round, kind: 'hero', id, price: 4, before, gold: wallet(s), stars: 2 });
+        const item = offers.find(o => o.kind === (i ? 'manual' : 'weapon'));
+        const balance = wallet(s);
+        s = use(i, 'battle/buy', { round, offerId: item.id, target: id });
+        log(i, 'purchase', { round, kind: item.kind, id: item.id, recipient: id,
+          price: item.price, before: balance, gold: wallet(s), stars: 2 });
       }
-      log(i, 'lock', { round, team: s.battle.team.map(({ characterId, stars }) => ({ characterId, stars })) });
+      log(i, 'lock', { round, team: s.battle.team.map(({ characterId, stars, weaponId, manualId, manualLevel }) =>
+        ({ characterId, stars, ...(weaponId && { weaponId }), ...(manualId && { manualId, manualLevel }) })) });
       use(i, 'battle/submit', { round });
     }
     now += 900;
@@ -111,7 +132,7 @@ test('offline fixture: compare independent seat histories, redacted ledger, cloc
     const { reason, round, players } = use(i).battle;
     const standings = players.map(({ id, hp, wins, losses }, rank) =>
       ({ rank: rank + 1, seat: fakeIds.indexOf(id) + 1, hp, wins, losses }));
-    log(i, 'settlement', { reason, round, room, standings, clock: { rtt: 80, offset: -5000 * i } });
+    log(i, 'settlement', { reason, round, room, standings, clocks: Array.from({ length: 4 }, (_, round) => ({ round, rtt: 80, offset: -5000 * i })) });
   }
   now += 9500;
   for (const [i, c] of captures.entries()) {
@@ -121,12 +142,19 @@ test('offline fixture: compare independent seat histories, redacted ledger, cloc
   const result = compare(receipt, ...captures);
   assert.deepEqual(result.delays, [0, 1000]);
   assert.deepEqual(result.starUps, [1, 1]);
+  assert.equal(result.purchases, 4);
   assert.throws(() => compare(receipt, captures[0], captures[0]));
+  assert.throws(() => compare({ ...receipt, finishedAt: new Date(now + 8000).toISOString() }, ...captures));
   assert.throws(() => compare({ ...receipt, source: 'web' }, ...captures));
   assert.throws(() => compare({ ...receipt, distinctSteamAccounts: 1 }, ...captures));
   const change = (type, values) => c => Object.assign(c.events.find(e => e.event === type), values);
   for (const corrupt of [
-    change('seated', { seatRef: receipt.seatRefs[0] }), change('seated', { seat: 1 }), change('join', { room: '109775243918058207' }),
+    change('seated', { confirmedAt: receipt.joinedAt[0] }), change('seated', { seat: 1 }),
+    change('join', { room: '109775243918058207' }), change('bank', { interest: 0 }),
+    change('upgrade', { level: 3 }), change('video', { origin: '12000' }),
+    c => { c.events.find(e => e.event === 'settlement').clocks[3].offset += 1501; },
+    c => { c.events.find(e => e.event === 'settlement').clocks[0].rtt = -1; },
+    c => { c.events.find(e => e.kind === 'manual').recipient = 'other'; },
     change('draft', { hero: 'other' }), change('purchase', { stars: 1 }),
     change('purchase', { gold: 0 }), change('duel', { frameHash: sha('different') }),
     change('duel', { replayId: 'wrong' }), change('settlement', { standings: [] }),

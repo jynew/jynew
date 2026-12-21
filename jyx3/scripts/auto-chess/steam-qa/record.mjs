@@ -24,7 +24,9 @@ if (process.platform !== 'win32' || !source || rest.length ||
   throw Error('node record.mjs <Steam build> probe | room-probe --kysol | host --kysol | guest --kysol <Steam lobby ID>');
 }
 const game = path.resolve(source);
-const out = path.resolve('captures', side + '-' + Date.now());
+const epoch = Date.now() - performance.now();
+const now = () => Math.round(epoch + performance.now());
+const out = path.resolve('captures', side + '-' + now());
 const www = path.join(game, 'www');
 const mod = fs.readFileSync(path.join(www, 'mods', 'autochess.json'));
 const { meta } = JSON.parse(mod);
@@ -37,7 +39,10 @@ if (filters.status !== 0 || !filters.stdout.includes('gfxcapture')) throw Error(
 fs.mkdirSync(out, { recursive: true });
 // The untouched original is never used as a write target. Only this new directory
 // and process-local environment are used, even for a non-English Windows profile.
-const run = fs.mkdtempSync(path.join(out, 'temporary-'));
+// Profiles never live alongside shareable media, even if the PC shuts down mid-game.
+const scratch = path.resolve('.cache', 'steam-qa');
+fs.mkdirSync(scratch, { recursive: true });
+const run = fs.mkdtempSync(path.join(scratch, 'temporary-'));
 const session = randomBytes(8).toString('hex');
 const exe = 'jianghu_qa_' + session + '.exe';
 const video = path.join(out, 'window.mp4');
@@ -49,7 +54,7 @@ async function fileHash(file) {
   return sum.digest('hex');
 }
 const write = row => {
-  fs.appendFileSync(manifest, JSON.stringify({ ...row, side, time: Date.now() }) + '\n');
+  fs.appendFileSync(manifest, JSON.stringify({ ...row, side, time: now() }) + '\n');
   console.log(row.event, row.reason || row.room || row.round || '');
 };
 console.log(out);
@@ -59,8 +64,9 @@ const limit = (ms, reason) => {
   clearTimeout(timer);
   timer = setTimeout(() => done(reason), ms);
 };
-process.once('SIGINT', () => done('cancelled'));
-process.once('SIGTERM', () => done('cancelled'));
+for (const event of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) {
+  process.once(event, () => done('cancelled'));
+}
 
 async function capture() {
   if (recorder) throw Error('duplicate-capture');
@@ -71,7 +77,7 @@ async function capture() {
     '-threads', '6', '-crf', '17', '-tune', 'zerolatency', '-preset', 'veryfast', '-movflags', '+faststart', '-n', video],
   { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true });
   recorder.stdin.on('error', () => {});
-  const started = Date.now();
+  const started = now();
   recorded = once(recorder, 'close').then(([code]) => code, () => -1);
   recorded.then(() => done('recorder-exited'));
   // Do not click the lobby until the encoder has actually produced video.
@@ -82,7 +88,8 @@ async function capture() {
       if (!progress || Number(progress[1]) <= 0) return;
       clearTimeout(timeout);
       recorder.stdout.off('data', ready);
-      write({ event: 'video', origin: Math.max(started, Date.now() - Math.round(Number(progress[1]) / 1000)) });
+      recorder.stdout.resume(); // Drain -progress throughout the entire match.
+      write({ event: 'video', origin: Math.max(started, now() - Math.round(Number(progress[1]) / 1000)) });
       resolve();
     }
     recorder.stdout.on('data', ready);
@@ -106,7 +113,7 @@ const server = createServer(async (req, res) => {
       if (raw.length > 4096) throw Error('large-message');
     }
     const row = JSON.parse(raw);
-    if (!allowed.has(row.event) || /"76561\d{12}"|ticket|sessionToken|displayName|playerId/i.test(raw)) {
+    if (!allowed.has(row.event) || /76561\d{12}|ticket|sessionToken|displayName|playerId/i.test(JSON.stringify(row))) {
       throw Error('bad-message');
     }
     write(row);
@@ -117,9 +124,10 @@ const server = createServer(async (req, res) => {
       if (row.reason === 'steam-offline') console.log('Steam 未联网。请在客户端恢复登录后重新预检。');
       if (['same-account', 'wrong-role'].includes(row.reason)) console.log('当前账号没有取得指定席位。双端必须登录不同账号。');
       done('client-failed');
-    }
-    else if (row.event === (side.endsWith('probe') ? 'probe-only' : 'end')) done('complete');
-    else limit(row.event === 'seated' ? 260000 : 130000, 'client-stalled');
+    } else if (row.event === (side.endsWith('probe') ? 'probe-only' : 'end')) done('complete');
+    // A lobby wait includes a clean leave. A replay includes both ACKs and
+    // waiting for the next shop to become visible on the slower machine.
+    else limit(({ seated: 300000, duel: 230000 })[row.event] ?? 150000, 'client-stalled');
   } catch {
     res.writeHead(400).end();
     done('capture-error');
@@ -137,6 +145,7 @@ try {
   fs.copyFileSync(path.join(game, 'steam_api64.dll'), path.join(run, 'steam_api64.dll'));
   fs.writeFileSync(path.join(run, 'steam_appid.txt'), '2098790\n');
   const page = path.join(web, 'index.html');
+  if (!fs.lstatSync(page).isFile()) throw Error('Expected a regular HTML entry point');
   const original = fs.readFileSync(page, 'utf8');
   if (!original.includes('<head>')) throw Error('No entry point');
   const config = JSON.stringify({ side, target, endpoint });
@@ -170,8 +179,12 @@ try {
     await closed;
   }
   // Never walk an externally supplied directory when cleaning up.
-  if (path.dirname(run) === out && path.basename(run).startsWith('temporary-')) {
-    await fs.promises.rm(run, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
+  if (path.dirname(run) === scratch && path.basename(run).startsWith('temporary-')) {
+    try {
+      await fs.promises.rm(run, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch {
+      console.warn('临时 WebView 配置仍被占用，请仅保留 captures 内的录像和事件文件。临时目录位于', run);
+    }
   }
 }
 if (result !== 'complete' || side.endsWith('probe')) {

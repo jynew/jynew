@@ -1,7 +1,6 @@
 // Read-only operator check for a specified completed match on the v3 service.
 // Output deliberately omits account IDs, account names, tokens, Steam tickets and the battle seed.
 import { DatabaseSync } from 'node:sqlite';
-import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
@@ -63,7 +62,7 @@ console.log(JSON.stringify({ roomId, source: r.source, distinctSeats: ids.length
   distinctSteamAccounts: web ? 0 : ids.length, round: b.round, reason: b.reason, standings, replayIds,
   ...(!web && {
     hostSeat: ids.indexOf(r.host) + 1,
-    seatRefs: ids.map(id => createHash('sha256').update(JSON.stringify([roomId, id])).digest('hex')),
+    joinedAt: r.players.map(p => p.joined),
     startedAt: b.startedAt,
     rounds: b.history.map(h => ({ at: h.at, winner: ids.findIndex(id => h.results[id].outcome === 'victory') + 1,
       income: ids.map(id => h.results[id].rewardGold) })),
