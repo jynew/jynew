@@ -416,6 +416,7 @@ function existingRecordsForSource(existing: readonly DonorEntry[], source: 'afdi
       date: d.latestDate,
       anonymous: d.anonymous,
       count: d.count,
+      period: d.period,
     }));
 }
 

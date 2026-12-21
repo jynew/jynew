@@ -17,7 +17,7 @@
 
 ---
 
-> **虚位以待 · Be Our First Supporter**
+> **当前阶段（爱发电 / GitHub Sponsors）虚位以待 · Current Era (Afdian & GitHub Sponsors)**
 >
 > 名单由 GitHub Actions 每 **6 小时**自动从 **爱发电（Afdian）** 与 **GitHub Sponsors** 同步更新，并同步展示于应用内「版本信息 / 编辑器信息」的捐赠致谢页。
 >
@@ -25,8 +25,112 @@
 
 ---
 
+## JYX2 开发期间捐款名单（2022-03 ~ 2023-02） · JYX2 Development Era Donors
+
+> 以下共 **331** 位支持者为项目在 **JYX2 开发期间**（2022-03-24 至 2023-02-02，微信 / 支付宝渠道）收到并登记的自愿捐赠名单（仅统计捐款者，不含支出）。微信 / 支付宝原始记录中已脱敏的署名按原样保留，备注“匿名 / 不需要公开”的支持者已做匿名处理。
+>
+> <sub>The **331** voluntary supporters below donated during the **JYX2 development period** (2022-03-24 to 2023-02-02 via WeChat Pay / Alipay; donors only). Masked payer names are preserved verbatim; donors who requested anonymity are credited anonymously.</sub>
+
+### 特别鸣谢 · Tier 5（￥298+） · Special Thanks · Tier 5 (1)
+
+<table>
+  <tr>
+    <td align="center" valign="top" width="160"><code>W</code><br/><b>w&#42;i</b><br/><sub>JYX2 开发期间捐款 · 2022-10-31</sub></td>
+  </tr>
+</table>
+
+### 核心支持 · Tier 4（￥98+） · Core Supporters · Tier 4 (50)
+
+<table>
+  <tr>
+    <td align="center" valign="top" width="160"><code>生</code><br/><b>&#42;生</b><br/><sub>JYX2 开发期间捐款 · 2023-01-24</sub></td>
+    <td align="center" valign="top" width="160"><code>S</code><br/><b>S&#42;e</b> ×2<br/><sub>JYX2 开发期间捐款 · 2023-01-22</sub></td>
+    <td align="center" valign="top" width="160"><code>梁</code><br/><b>&#42;&#42;梁</b><br/><sub>JYX2 开发期间捐款 · 2022-12-15</sub></td>
+    <td align="center" valign="top" width="160"><code>宇</code><br/><b>&#42;宇</b> ×4<br/><sub>JYX2 开发期间捐款 · 2022-12-03</sub></td>
+    <td align="center" valign="top" width="160"><code>超</code><br/><b>&#42;超</b> ×2<br/><sub>JYX2 开发期间捐款 · 2022-11-28</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="160"><code>昊</code><br/><b>&#42;&#42;昊</b><br/><sub>JYX2 开发期间捐款 · 2022-11-26</sub></td>
+    <td align="center" valign="top" width="160"><code>学</code><br/><b>&#42;学</b><br/><sub>JYX2 开发期间捐款 · 2022-11-24</sub></td>
+    <td align="center" valign="top" width="160"><code>浩</code><br/><b>&#42;浩</b> ×2<br/><sub>JYX2 开发期间捐款 · 2022-11-22</sub></td>
+    <td align="center" valign="top" width="160"><code>六</code><br/><b>&#42;六</b><br/><sub>JYX2 开发期间捐款 · 2022-11-22</sub></td>
+    <td align="center" valign="top" width="160"><code>龙</code><br/><b>&#42;龙</b> ×2<br/><sub>JYX2 开发期间捐款 · 2022-11-16</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="160"><code>A</code><br/><b>A&#42;l</b><br/><sub>JYX2 开发期间捐款 · 2022-11-14</sub></td>
+    <td align="center" valign="top" width="160"><code>S</code><br/><b>s&#42;r</b><br/><sub>JYX2 开发期间捐款 · 2022-11-14</sub></td>
+    <td align="center" valign="top" width="160"><code>羊</code><br/><b>&#42;羊</b><br/><sub>JYX2 开发期间捐款 · 2022-11-12</sub></td>
+    <td align="center" valign="top" width="160"><code>重</code><br/><b>&#42;重</b><br/><sub>JYX2 开发期间捐款 · 2022-11-12</sub></td>
+    <td align="center" valign="top" width="160"><code>A</code><br/><b>A&#42;e</b><br/><sub>JYX2 开发期间捐款 · 2022-11-04</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="160"><code>侠</code><br/><b>&#42;）</b> ×2<br/><sub>JYX2 开发期间捐款 · 2022-11-03</sub></td>
+    <td align="center" valign="top" width="160"><code>晨</code><br/><b>&#42;&#42;晨</b><br/><sub>JYX2 开发期间捐款 · 2022-11-02</sub></td>
+    <td align="center" valign="top" width="160"><code>鸟</code><br/><b>&#42;鸟</b><br/><sub>JYX2 开发期间捐款 · 2022-10-18</sub></td>
+    <td align="center" valign="top" width="160"><code>一</code><br/><b>&#42;一</b><br/><sub>JYX2 开发期间捐款 · 2022-10-18</sub></td>
+    <td align="center" valign="top" width="160"><code>A</code><br/><b>a&#42;t</b><br/><sub>JYX2 开发期间捐款 · 2022-10-13</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="160"><code>員</code><br/><b>&#42;員</b><br/><sub>JYX2 开发期间捐款 · 2022-10-12</sub></td>
+    <td align="center" valign="top" width="160"><code>赵</code><br/><b>赵壬</b><br/><sub>JYX2 开发期间捐款 · 2022-09-30</sub></td>
+    <td align="center" valign="top" width="160"><code>星</code><br/><b>&#42;星</b><br/><sub>JYX2 开发期间捐款 · 2022-09-29</sub></td>
+    <td align="center" valign="top" width="160"><code>H</code><br/><b>&#42;H</b><br/><sub>JYX2 开发期间捐款 · 2022-09-27</sub></td>
+    <td align="center" valign="top" width="160"><code>搏</code><br/><b>&#42;&#42;搏</b><br/><sub>JYX2 开发期间捐款 · 2022-09-26</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="160"><code>克</code><br/><b>&#42;克</b> ×2<br/><sub>JYX2 开发期间捐款 · 2022-09-26</sub></td>
+    <td align="center" valign="top" width="160"><code>洛</code><br/><b>&#42;洛</b><br/><sub>JYX2 开发期间捐款 · 2022-09-25</sub></td>
+    <td align="center" valign="top" width="160"><code>匿</code><br/><b>匿名支持者</b> ×2<br/><sub>JYX2 开发期间捐款 · 2022-09-11</sub></td>
+    <td align="center" valign="top" width="160"><code>匿</code><br/><b>匿名支持者</b><br/><sub>JYX2 开发期间捐款 · 2022-09-03</sub></td>
+    <td align="center" valign="top" width="160"><code>琛</code><br/><b>&#42;&#42;琛</b><br/><sub>JYX2 开发期间捐款 · 2022-08-22</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="160"><code>天</code><br/><b>&#42;&#42;天</b><br/><sub>JYX2 开发期间捐款 · 2022-08-07</sub></td>
+    <td align="center" valign="top" width="160"><code>健</code><br/><b>&#42;健</b><br/><sub>JYX2 开发期间捐款 · 2022-07-25</sub></td>
+    <td align="center" valign="top" width="160"><code>畔</code><br/><b>&#42;畔</b><br/><sub>JYX2 开发期间捐款 · 2022-07-17</sub></td>
+    <td align="center" valign="top" width="160"><code>晨</code><br/><b>&#42;晨</b><br/><sub>JYX2 开发期间捐款 · 2022-07-13</sub></td>
+    <td align="center" valign="top" width="160"><code>鑫</code><br/><b>&#42;鑫</b><br/><sub>JYX2 开发期间捐款 · 2022-06-26</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="160"><code>H</code><br/><b>H&#42;O</b><br/><sub>JYX2 开发期间捐款 · 2022-06-23</sub></td>
+    <td align="center" valign="top" width="160"><code>岚</code><br/><b>&#42;岚</b><br/><sub>JYX2 开发期间捐款 · 2022-06-19</sub></td>
+    <td align="center" valign="top" width="160"><code>欣</code><br/><b>&#42;欣</b><br/><sub>JYX2 开发期间捐款 · 2022-06-18</sub></td>
+    <td align="center" valign="top" width="160"><code>搓</code><br/><b>&#42;搓</b><br/><sub>JYX2 开发期间捐款 · 2022-06-13</sub></td>
+    <td align="center" valign="top" width="160"><code>K</code><br/><b>k&#42;e</b><br/><sub>JYX2 开发期间捐款 · 2022-06-09</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="160"><code>雷</code><br/><b>&#42;雷</b><br/><sub>JYX2 开发期间捐款 · 2022-05-21</sub></td>
+    <td align="center" valign="top" width="160"><code>清</code><br/><b>&#42;&#42;清</b><br/><sub>JYX2 开发期间捐款 · 2022-04-27</sub></td>
+    <td align="center" valign="top" width="160"><code>东</code><br/><b>&#42;东</b><br/><sub>JYX2 开发期间捐款 · 2022-04-23</sub></td>
+    <td align="center" valign="top" width="160"><code>哲</code><br/><b>&#42;哲</b><br/><sub>JYX2 开发期间捐款 · 2022-04-20</sub></td>
+    <td align="center" valign="top" width="160"><code>誉</code><br/><b>&#42;誉</b><br/><sub>JYX2 开发期间捐款 · 2022-04-14</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="160"><code>纳</code><br/><b>&#42;&#42;纳</b><br/><sub>JYX2 开发期间捐款 · 2022-04-08</sub></td>
+    <td align="center" valign="top" width="160"><code>洋</code><br/><b>&#42;&#42;洋</b><br/><sub>JYX2 开发期间捐款 · 2022-04-07</sub></td>
+    <td align="center" valign="top" width="160"><code>G</code><br/><b>G&#42;o</b> ×2<br/><sub>JYX2 开发期间捐款 · 2022-04-01</sub></td>
+    <td align="center" valign="top" width="160"><code>峻</code><br/><b>峻秀</b><br/><sub>JYX2 开发期间捐款 · 2022-03-29</sub></td>
+    <td align="center" valign="top" width="160"><code>快</code><br/><b>&#42;快</b><br/><sub>JYX2 开发期间捐款 · 2022-03-26</sub></td>
+  </tr>
+</table>
+
+### 热心支持 · Tier 3（￥48+） · Enthusiast Supporters · Tier 3 (54)
+
+<p><code>&#42;果</code> <code>&#42;湛</code> <code>&#42;师 ×2</code> <code>&#42;雅 ×2</code> <code>&#42;彪</code> <code>&#42;帆</code> <code>&#42;酱</code> <code>&#42;鱼</code> <code>旭明 ×3</code> <code>&#42;。 ×3</code> <code>&#42;昊</code> <code>&#42;哥 ×2</code> <code>&#42;气</code> <code>0&#42;0</code> <code>&#42;子 ×2</code> <code>&#42;舒</code> <code>&#42;琪</code> <code>&#42;圈</code> <code>匿名支持者</code> <code>&#42;剑</code> <code>c&#42;c</code> <code>V&#42;c</code> <code>&#42;乐 ×2</code> <code>&#42;&#42;宽</code> <code>&#42;月 ×2</code> <code>&#42;车</code> <code>&#42;源 ×3</code> <code>&#42;迪</code> <code>&#42;极</code> <code>&#42;&#39;</code> <code>&#42;奇</code> <code>&#42;胖</code> <code>&#42;少 ×2</code> <code>&#42;蛛</code> <code>O&#42;i</code> <code>&#42;岩</code> <code>&#42;冬</code> <code>&#42;啡</code> <code>V&#42;p</code> <code>&#42;羡</code> <code>&#42;春</code> <code>H&#42;n</code> <code>&#42;爹</code> <code>&#42;强</code> <code>&#42;云</code> <code>&#42;&#42;宇 ×2</code> <code>&#42;&#42;粱</code> <code>&#42;锴</code> <code>&#42;夜</code> <code>F&#42;n</code> <code>&#42;泰</code> <code>&#42;&#42;尘</code> <code>D&#42;R</code> <code>张友遵</code></p>
+
+### 清茶支持 · Tier 2（￥18+） · Tea Supporters · Tier 2 (76)
+
+<p><code>&#42;聖</code> <code>&#42;蛟</code> <code>2&#42;5</code> <code>&#42;刚</code> <code>&#42;、</code> <code>&#42;剑</code> <code>&#42;科</code> <code>&#42;流</code> <code>&#42;虎</code> <code>&#42;&#42;臻</code> <code>&#42;鸣</code> <code>&#42;尧 ×2</code> <code>Z&#42;F</code> <code>&#42;伞</code> <code>&#42;念 ×2</code> <code>^&#42;^</code> <code>&#42;炳</code> <code>&#42;波</code> <code>&#42;凯</code> <code>&#42;手</code> <code>&#42;. ×2</code> <code>&#42;弦</code> <code>&#42;姆</code> <code>&#42;儿</code> <code>&#42;根</code> <code>&#42;盖 ×2</code> <code>&#42;🐍</code> <code>&#42;🐯</code> <code>&#42;良</code> <code>&#42; ×2</code> <code>&#42;虾</code> <code>&#42;人 ×2</code> <code>&#42;毅</code> <code>&#42;稳</code> <code>&#42;任</code> <code>&#42;西</code> <code>甄宇晨</code> <code>&#42;&#42;波</code> <code>&#42;醜</code> <code>&#42;&#42;群</code> <code>&#42;伟</code> <code>F&#42;o</code> <code>&#42;我</code> <code>&#42;限</code> <code>&#42;楼</code> <code>&#42;了 ×2</code> <code>&#42;&#42;举</code> <code>&#42;&#42;坚</code> <code>&#42;&#42;聪</code> <code>B&#42;u</code> <code>b&#42;a</code> <code>p&#42;l</code> <code>&#42;翔</code> <code>&#42;笑</code> <code>&#42;&#42;元</code> <code>&#42;鸭</code> <code>&#42;嵩</code> <code>&#42;瑞</code> <code>&#42;心</code> <code>&#42;蝉</code> <code>&#42;城</code> <code>&#42;君 ×2</code> <code>&#42;坤</code> <code>&#42;&#42;伟</code> <code>c&#42;</code> <code>&#42;鸿</code> <code>&#42;德</code> <code>&#42;Q</code> <code>&#42;菜</code> <code>&#42;格</code> <code>&#42;枫</code> <code>&#42;信</code> <code>&#42;栋</code> <code>&#42;&#42;越</code> <code>&#42;日</code> <code>&#42;&#42;彬</code></p>
+
+### 心意支持 · Tier 1（￥6+） · Kind Supporters · Tier 1 (150)
+
+<p><code>O&#42;g</code> <code>摆&#42;5</code> <code>F&#42;h</code> <code>&#42;士</code> <code>&#42;朋</code> <code>y&#42;h</code> <code>S&#42;u</code> <code>&#42;&#42;益</code> <code>Q&#42;o</code> <code>&#42;&#42;言</code> <code>&#42;历</code> <code>&#42;照</code> <code>德&#42;7</code> <code>&#42;灼</code> <code>&#42;闹</code> <code>&#42;杰</code> <code>&#42;富</code> <code>&#42;响</code> <code>&#42;U</code> <code>&#42;头 ×2</code> <code>&#42;&#42;泉</code> <code>&#42;牛</code> <code>&#42;锁</code> <code>B&#42;. ×2</code> <code>&#42;违</code> <code>y&#42;l</code> <code>&#42;卜</code> <code>&#42;二</code> <code>&#42;文</code> <code>&#42;😎</code> <code>&#42;&#42;强</code> <code>李&#42;u</code> <code>h&#42;l</code> <code>S&#42;F</code> <code>&#42;庄</code> <code>&#42;辰</code> <code>&#42;辛</code> <code>&#42;洋</code> <code>&#42;y</code> <code>&#42;海</code> <code>&#42;佳</code> <code>&#42;磊</code> <code>S&#42;h</code> <code>&#42;瘋</code> <code>&#42;鸿</code> <code>&#42;&#42;明</code> <code>&#42;馍</code> <code>&#42;睡</code> <code>&#42;翼</code> <code>&#42;邢</code> <code>K&#42;n</code> <code>&#42;&#42;博</code> <code>&#42;&#42;农</code> <code>&#42;🍋</code> <code>&#42;呆</code> <code>&#42;默</code> <code>&#42;维</code> <code>&#42;羽</code> <code>匿名支持者</code> <code>&#42;蒙</code> <code>&#42;豆</code> <code>&#42;江</code> <code>&#42;&#42;静</code> <code>T&#42;w</code> <code>&#42;🍊</code> <code>匿名支持者</code> <code>中&#42;9</code> <code>&#42;曹</code> <code>能&#42;5</code> <code>王小宝</code> <code>&#42;成</code> <code>&#42;冯</code> <code>&#42;见</code> <code>&#42;&#42;巍</code> <code>&#42;&#42;欢</code> <code>&#42;&#42;玮</code> <code>&#42;尘</code> <code>&#42;呼</code> <code>&#42;&#42;文</code> <code>&#42;&#42;毅</code> <code>X&#42;.</code> <code>&#42;&#42;超</code> <code>&#42;贾</code> <code>&#42;杨</code> <code>l&#42;n</code> <code>&#42;勳</code> <code>&#42;&#42;泽</code> <code>&#42;🐵</code> <code>&#42;铁</code> <code>&#42;仁</code> <code>&#42;痕</code> <code>L&#42;M</code> <code>&#42;法</code> <code>M&#42;e</code> <code>&#42;&#42;林</code> <code>H&#42;g</code> <code>&#42;基 ×2</code> <code>&#42;妄</code> <code>&#42;白</code> <code>T&#42;a</code> <code>&#42;🚀</code> <code>&#42;&#42;军</code> <code>t&#42;o</code> <code>&#42;高 ×4</code> <code>&#42;&#42;庆 ×2</code> <code>N&#42;h</code> <code>R&#42;e</code> <code>&#42;铖</code> <code>&#42;&#42;杨</code> <code>&#42;台</code> <code>&#42;尔</code> <code>&#42;南</code> <code>H&#42;H</code> <code>{&#42;}</code> <code>&#42;&#42;飞</code> <code>&#42;钢</code> <code>&#42;宁</code> <code>&#42;波</code> <code>&#42;夫</code> <code>&#42;开</code> <code>&#42;郡</code> <code>&#42;&#42;儒</code> <code>A&#42;</code> <code>&#42;丽</code> <code>&#42;T</code> <code>&#42;黄</code> <code>v&#42;r</code> <code>&#42;風</code> <code>&#42;&#42;在</code> <code>&#42;&#42;柱</code> <code>m&#42;c</code> <code>&#42;糜</code> <code>&#42;研</code> <code>&#42;森</code> <code>&#42;舟</code> <code>F&#42;H</code> <code>&#42;晨</code> <code>I&#42;g</code> <code>&#42;&#42;涛</code> <code>&#42;&#36;</code> <code>&#42;分</code> <code>&#42;戌</code> <code>&#42;柯</code> <code>&#42;&#42;捷</code> <code>I&#42;&#42;G</code> <code>&#42;&#42;龙</code> <code>&#42;落</code> <code>F&#42;a</code> <code>I&#42;G</code> <code>M&#42;k</code></p>
+
+---
+
 ### 说明 · Notes
 
 - **全档位均为纯自愿无偿捐赠**：`Tier 1 (￥6)` / `Tier 2 (￥18)` / `Tier 3 (￥48)` / `Tier 4 (￥98)` / `Tier 5 (￥298)` 权益一致，按心意与能力自由选择即可。
-- **匿名与更名**：在爱发电下单备注“匿名”将自动匿名处理；如需修改已展示署名或补充历史捐赠记录，可通过 GitHub Issue 或联系邮箱告知。
-- **自动同步状态**：当前共记录 **0** 位支持者，最近同步日期 `2026-12-21`（数据文件：[`jyx3/src/core/meta/donors.data.json`](./jyx3/src/core/meta/donors.data.json)）。
+- **历史捐赠说明**：`JYX2 开发期间捐款` 板块记录项目在 JYX2 开发期间（2022-03 ~ 2023-02）通过微信 / 支付宝收到的自愿捐赠（同渠道多次捐赠已按累计金额合并计算档位）。
+- **匿名与更名**：在爱发电下单备注“匿名”将自动匿名处理；如需修改已展示署名、补全历史脱敏署名或隐藏条目，可通过 GitHub Issue 或联系邮箱告知。
+- **自动同步状态**：当前共记录 **331** 位支持者（其中 JYX2 开发期间捐款 **331** 位），最近同步日期 `2026-12-21`（数据文件：[`jyx3/src/core/meta/donors.data.json`](./jyx3/src/core/meta/donors.data.json)）。

@@ -7,9 +7,10 @@
 
 export type DonorTier = 1 | 2 | 3 | 4 | 5;
 export type DonorSource = 'afdian' | 'github' | 'manual';
+export type DonorPeriod = 'jyx2';
 
 export interface DonorEntry {
-  /** Stable deduplicated key, e.g. "afdian:<userId>", "github:<login>", "manual:<id>" */
+  /** Stable deduplicated key, e.g. "afdian:<userId>", "github:<login>", "manual:<id>", "jyx2:<id>" */
   id: string;
   /** Sanitized plain-text display name (max 24 chars, no raw URLs/HTML/Markdown) */
   name: string;
@@ -27,6 +28,8 @@ export interface DonorEntry {
   count?: number;
   /** True when the donor requested anonymity */
   anonymous?: boolean;
+  /** Optional historical donation era marker (e.g. "jyx2" for JYX2 development era donations) */
+  period?: DonorPeriod;
 }
 
 export interface DonorsSnapshot {
@@ -45,6 +48,8 @@ export interface ManualDonorInput {
   latestDate?: string;
   sources?: DonorSource[];
   anonymous?: boolean;
+  count?: number;
+  period?: DonorPeriod;
 }
 
 export interface DonorsOverrides {
@@ -105,9 +110,18 @@ export function isAnonymousRequest(raw: string | undefined | null): boolean {
  * Sanitizes untrusted donor display names / remarks before storing or rendering in
  * Markdown / HTML / React UI: strips URLs, control chars, HTML tags, Markdown syntax,
  * collapses whitespace, and caps length to 24 visible characters.
+ *
+ * When `preserveMask` is true (used for vetted manual records such as masked WeChat/Alipay
+ * payer names like `*快`, `**洋`, `w*i`), asterisks and harmless display characters are kept
+ * while URLs, HTML tags, and injection characters remain stripped.
  */
-export function sanitizeDonorName(raw: string | undefined | null, maxChars = 24): string {
+export function sanitizeDonorName(
+  raw: string | undefined | null,
+  maxChars = 24,
+  options?: { preserveMask?: boolean }
+): string {
   if (!raw) return '';
+  const stripChars = options?.preserveMask ? /[\\`_\[\]()#<>|]/g : /[\\`*_{}\[\]()#<>|]/g;
   let text = raw
     .replace(/[\r\n\t]+/g, ' ')
     .replace(/[\u0000-\u001f\u007f]/g, '')
@@ -116,7 +130,7 @@ export function sanitizeDonorName(raw: string | undefined | null, maxChars = 24)
     .replace(/\bwww\.\S+/gi, '')
     // Strip HTML tags and dangerous Markdown control chars
     .replace(/<[^>]*>/g, '')
-    .replace(/[\\`*_{}\[\]()#<>|]/g, '')
+    .replace(stripChars, '')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -126,6 +140,16 @@ export function sanitizeDonorName(raw: string | undefined | null, maxChars = 24)
     text = chars.slice(0, maxChars).join('').trim();
   }
   return text;
+}
+
+/** Picks a meaningful single-character initial for avatar circles, skipping mask asterisks. */
+export function getDonorInitial(name: string): string {
+  const chars = [...name.trim()];
+  if (chars.length === 0) return '侠';
+  const letterOrDigit = chars.find((ch) => /[\p{L}\p{N}]/u.test(ch));
+  if (letterOrDigit) return letterOrDigit.toUpperCase();
+  const visibleSymbol = chars.find((ch) => !/[\s*{}().。、'^$（）]/.test(ch));
+  return visibleSymbol || '侠';
 }
 
 /** Accepts only clean HTTPS image/profile URLs; rejects javascript:, data:, http:, etc. */
@@ -175,6 +199,7 @@ export interface RawDonorRecord {
   orderId?: string;
   anonymous?: boolean;
   count?: number;
+  period?: DonorPeriod;
 }
 
 /** Normalizes ISO timestamps or Unix seconds into YYYY-MM-DD (UTC). */
@@ -211,10 +236,11 @@ export function mergeDonorRecords(
     if (!id || hiddenSet.has(id)) return;
     if (rec.orderId && hiddenSet.has(rec.orderId.trim())) return;
 
+    const preserveMask = rec.source === 'manual';
     const wantsAnon = Boolean(rec.anonymous) || isAnonymousRequest(rec.remark);
     const preferredFromRemark = !wantsAnon ? sanitizeDonorName(rec.remark) : '';
-    const fallbackName = !wantsAnon ? sanitizeDonorName(rec.name) : '';
-    const overrideName = sanitizeDonorName(renames[id]);
+    const fallbackName = !wantsAnon ? sanitizeDonorName(rec.name, 24, { preserveMask }) : '';
+    const overrideName = sanitizeDonorName(renames[id], 24, { preserveMask: true });
 
     const resolvedName = overrideName
       ? overrideName
@@ -240,6 +266,7 @@ export function mergeDonorRecords(
         ...(date ? { latestDate: date } : {}),
         count: countInc,
         ...(isAnonFinal ? { anonymous: true } : {}),
+        ...(rec.period ? { period: rec.period } : {}),
       });
       return;
     }
@@ -249,6 +276,9 @@ export function mergeDonorRecords(
       existing.sources.push(rec.source);
     }
     existing.count = (existing.count ?? 1) + countInc;
+    if (rec.period && !existing.period) {
+      existing.period = rec.period;
+    }
 
     if (date && (!existing.latestDate || date > existing.latestDate)) {
       existing.latestDate = date;
@@ -281,8 +311,9 @@ export function mergeDonorRecords(
 
   for (const m of overrides.manual ?? []) {
     const manualSources: DonorSource[] = m.sources?.length ? m.sources : ['manual'];
+    const manualId = m.id.startsWith('manual:') || m.id.includes(':') ? m.id : `manual:${m.id}`;
     ingest({
-      id: m.id.startsWith('manual:') || m.id.includes(':') ? m.id : `manual:${m.id}`,
+      id: manualId,
       name: m.name,
       tier: clampTier(m.tier),
       avatarUrl: m.avatarUrl,
@@ -290,8 +321,10 @@ export function mergeDonorRecords(
       date: m.latestDate,
       source: manualSources[0],
       anonymous: m.anonymous,
+      count: m.count,
+      period: m.period,
     });
-    const entry = byId.get(m.id.startsWith('manual:') || m.id.includes(':') ? m.id : `manual:${m.id}`);
+    const entry = byId.get(manualId);
     if (entry && manualSources.length > 1) {
       for (const s of manualSources) {
         if (!entry.sources.includes(s)) entry.sources.push(s);
@@ -323,6 +356,21 @@ export interface GroupedDonorTier {
   donors: DonorEntry[];
 }
 
+export interface PartitionedDonors {
+  current: DonorEntry[];
+  jyx2: DonorEntry[];
+}
+
+export function partitionDonorsByPeriod(donors: readonly DonorEntry[]): PartitionedDonors {
+  const current: DonorEntry[] = [];
+  const jyx2: DonorEntry[] = [];
+  for (const d of donors) {
+    if (d.period === 'jyx2') jyx2.push(d);
+    else current.push(d);
+  }
+  return { current, jyx2 };
+}
+
 export function groupDonorsByTier(donors: readonly DonorEntry[]): GroupedDonorTier[] {
   return DONOR_TIER_META.map((meta) => ({
     meta,
@@ -342,6 +390,16 @@ function escapeHtml(text: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+/** Escapes HTML plus Markdown/KaTeX delimiters (`*`, `_`, `~`, backtick, `$`) for safe inline HTML inside `.md`. */
+function escapeMdHtml(text: string): string {
+  return escapeHtml(text)
+    .replace(/\*/g, '&#42;')
+    .replace(/_/g, '&#95;')
+    .replace(/~/g, '&#126;')
+    .replace(/`/g, '&#96;')
+    .replace(/\$/g, '&#36;');
 }
 
 export interface DonorMarkdownLinks {
@@ -391,68 +449,131 @@ const TIER_MD_TITLES: Record<ReadmeLocale, Record<DonorTier, string>> = {
 };
 
 function renderAvatarHtml(donor: DonorEntry, size: number): string {
-  const safeName = escapeHtml(donor.name);
+  const safeName = escapeMdHtml(donor.name);
   if (donor.avatarUrl) {
     return `<img src="${escapeHtml(donor.avatarUrl)}" width="${size}" height="${size}" alt="${safeName}" style="border-radius:50%;" />`;
   }
-  const initial = escapeHtml([...donor.name][0] || '侠');
+  const initial = escapeMdHtml(getDonorInitial(donor.name));
   return `<code>${initial}</code>`;
 }
 
-function renderDonorHtmlCell(donor: DonorEntry, tier: DonorTier): string {
-  const size = tier >= 5 ? 64 : tier === 4 ? 52 : tier === 3 ? 44 : 38;
-  const safeName = escapeHtml(donor.name);
-  const avatar = renderAvatarHtml(donor, size);
-  const nameHtml = donor.profileUrl
-    ? `<a href="${escapeHtml(donor.profileUrl)}"><b>${safeName}</b></a>`
-    : `<b>${safeName}</b>`;
-  const sourceBadge = donor.sources
-    .map((s) => (s === 'github' ? 'GitHub' : s === 'afdian' ? '爱发电' : 'Community'))
+function formatDonorSourceBadge(donor: DonorEntry, locale: ReadmeLocale = 'zh-CN'): string {
+  if (donor.period === 'jyx2') {
+    if (locale === 'zh-TW') return 'JYX2 開發期間捐款';
+    if (locale === 'en') return 'JYX2 Era Donation';
+    if (locale === 'ja') return 'JYX2 開発期間寄付';
+    if (locale === 'ko') return 'JYX2 개발 기간 후원';
+    return 'JYX2 开发期间捐款';
+  }
+  return donor.sources
+    .map((s) => (s === 'github' ? 'GitHub' : s === 'afdian' ? (locale === 'en' ? 'Afdian' : '爱发电') : 'Community'))
     .join(' · ');
-  const sub = donor.latestDate ? `${sourceBadge} · ${donor.latestDate}` : sourceBadge;
-  return `<td align="center" valign="top" width="${tier >= 4 ? '160' : '125'}">${avatar}<br/>${nameHtml}<br/><sub>${escapeHtml(sub)}</sub></td>`;
 }
 
-function renderDonorTableHtml(donors: readonly DonorEntry[], tier: DonorTier): string {
+function getLocalizedDonorName(donor: DonorEntry, locale: ReadmeLocale): string {
+  if (!donor.anonymous) return donor.name;
+  if (locale === 'zh-TW') return '匿名支持者';
+  if (locale === 'en') return 'Anonymous';
+  if (locale === 'ja') return '匿名サポーター';
+  if (locale === 'ko') return '익명 후원자';
+  return ANONYMOUS_DISPLAY_NAME;
+}
+
+function renderDonorHtmlCell(donor: DonorEntry, tier: DonorTier, locale: ReadmeLocale = 'zh-CN'): string {
+  const size = tier >= 5 ? 64 : tier === 4 ? 52 : tier === 3 ? 44 : 38;
+  const displayName = getLocalizedDonorName(donor, locale);
+  const safeName = escapeMdHtml(displayName);
+  const avatar = renderAvatarHtml({ ...donor, name: displayName }, size);
+  const countSuffix = (donor.count ?? 1) > 1 ? ` ×${donor.count}` : '';
+  const nameHtml = donor.profileUrl
+    ? `<a href="${escapeHtml(donor.profileUrl)}"><b>${safeName}</b></a>${countSuffix}`
+    : `<b>${safeName}</b>${countSuffix}`;
+  const sourceBadge = formatDonorSourceBadge(donor, locale);
+  const sub = donor.latestDate ? `${sourceBadge} · ${donor.latestDate}` : sourceBadge;
+  return `<td align="center" valign="top" width="${tier >= 4 ? '160' : '125'}">${avatar}<br/>${nameHtml}<br/><sub>${escapeMdHtml(sub)}</sub></td>`;
+}
+
+function renderDonorTableHtml(
+  donors: readonly DonorEntry[],
+  tier: DonorTier,
+  locale: ReadmeLocale = 'zh-CN'
+): string {
   const cols = tier >= 5 ? 4 : tier === 4 ? 5 : 6;
   const rows: string[] = [];
   for (let i = 0; i < donors.length; i += cols) {
     const slice = donors.slice(i, i + cols);
-    rows.push(`  <tr>\n${slice.map((d) => `    ${renderDonorHtmlCell(d, tier)}`).join('\n')}\n  </tr>`);
+    rows.push(
+      `  <tr>\n${slice.map((d) => `    ${renderDonorHtmlCell(d, tier, locale)}`).join('\n')}\n  </tr>`
+    );
   }
   return `<table>\n${rows.join('\n')}\n</table>`;
 }
 
-const README_EMPTY_COPY: Record<ReadmeLocale, { empty: string; afdian: string; gh: string; full: string }> = {
+function renderCompactDonorPillsHtml(donors: readonly DonorEntry[], locale: ReadmeLocale = 'zh-CN'): string {
+  const pills = donors.map((d) => {
+    const label = getLocalizedDonorName(d, locale);
+    const countSuffix = (d.count ?? 1) > 1 ? ` ×${d.count}` : '';
+    return `<code>${escapeMdHtml(`${label}${countSuffix}`)}</code>`;
+  });
+  return `<p>${pills.join(' ')}</p>`;
+}
+
+const README_EMPTY_COPY: Record<
+  ReadmeLocale,
+  {
+    empty: string;
+    currentInvite: string;
+    afdian: string;
+    gh: string;
+    full: string;
+    jyx2Summary: (count: number) => string;
+    jyx2Note: string;
+  }
+> = {
   'zh-CN': {
     empty: '虚位以待 — 欢迎成为首批自愿无偿捐赠支持者，名单将通过 GitHub Actions 每 6 小时自动同步更新。',
+    currentInvite: '爱发电与 GitHub Sponsors 新捐赠将通过 GitHub Actions 每 6 小时自动同步展示于此。',
     afdian: '爱发电（微信 / 支付宝）',
     gh: 'GitHub Sponsors（海外支持）',
     full: '查看完整捐赠者名单 (`DONORS.md`)',
+    jyx2Summary: (count) => `JYX2 开发期间捐款名单（2022-03 ~ 2023-02，共 ${count} 位支持者） — 点击展开`,
+    jyx2Note: '以下支持者于 JYX2 开发期间（2022-03-24 至 2023-02-02）通过微信 / 支付宝自愿捐赠（仅统计捐款者，不含支出）。',
   },
   'zh-TW': {
     empty: '虛位以待 — 歡迎成為首批自願無償贊助支持者，名單將透過 GitHub Actions 每 6 小時自動同步更新。',
+    currentInvite: '愛發電與 GitHub Sponsors 新捐贈將透過 GitHub Actions 每 6 小時自動同步展示於此。',
     afdian: '愛發電（微信 / 支付寶）',
     gh: 'GitHub Sponsors（海外支持）',
     full: '查看完整捐贈者名單 (`DONORS.md`)',
+    jyx2Summary: (count) => `JYX2 開發期間捐款名單（2022-03 ~ 2023-02，共 ${count} 位支持者） — 點擊展開`,
+    jyx2Note: '以下支持者於 JYX2 開發期間（2022-03-24 至 2023-02-02）透過微信 / 支付寶自願捐贈（僅統計捐款者，不含支出）。',
   },
   en: {
     empty: 'Be among the first voluntary supporters — this donor wall is automatically synced every 6 hours via GitHub Actions from GitHub Sponsors and Afdian.',
+    currentInvite: 'New GitHub Sponsors and Afdian donations are automatically synced here every 6 hours via GitHub Actions.',
     afdian: 'Afdian (WeChat Pay / Alipay)',
     gh: 'GitHub Sponsors',
     full: 'View full donor wall (`DONORS.md`)',
+    jyx2Summary: (count) => `JYX2 Development Era Donors (2022-03 ~ 2023-02, ${count} supporters) — Click to expand`,
+    jyx2Note: 'The supporters below donated voluntarily during the JYX2 development period (2022-03-24 to 2023-02-02 via WeChat Pay / Alipay; donors only).',
   },
   ja: {
     empty: '最初の任意支援者になりませんか？この支援者リストは GitHub Actions により 6 時間ごとに GitHub Sponsors と愛発電（Afdian）から自動同期されます。',
+    currentInvite: 'GitHub Sponsors・愛発電（Afdian）からの新規寄付は GitHub Actions により 6 時間ごとに自動同期されます。',
     afdian: '愛発電 Afdian（WeChat Pay / Alipay）',
     gh: 'GitHub Sponsors',
     full: '支援者一覧の全文を見る (`DONORS.md`)',
+    jyx2Summary: (count) => `JYX2 開発期間寄付者一覧（2022-03 ~ 2023-02、合計 ${count} 名） — クリックして展開`,
+    jyx2Note: '以下は JYX2 開発期間中（2022-03-24〜2023-02-02）に WeChat Pay / Alipay を通じて任意寄付いただいた支援者の皆様です。',
   },
   ko: {
     empty: '첫 번째 자발적 후원자가 되어 주세요 — 후원자 명단은 GitHub Actions를 통해 6시간마다 GitHub Sponsors와 Afdian에서 자동 동기화됩니다.',
+    currentInvite: 'GitHub Sponsors 및 Afdian 신규 후원은 GitHub Actions를 통해 6시간마다 자동 동기화됩니다.',
     afdian: 'Afdian (WeChat Pay / Alipay)',
     gh: 'GitHub Sponsors',
     full: '전체 후원자 명단 보기 (`DONORS.md`)',
+    jyx2Summary: (count) => `JYX2 개발 기간 후원자 명단 (2022-03 ~ 2023-02, 총 ${count}명) — 클릭하여 펼치기`,
+    jyx2Note: '아래 후원자분들은 JYX2 개발 기간(2022-03-24 ~ 2023-02-02)에 WeChat Pay / Alipay를 통해 자발적으로 후원해 주셨습니다.',
   },
 };
 
@@ -466,10 +587,12 @@ export function renderReadmeDonorsBlock(
   links: DonorMarkdownLinks
 ): string {
   const copy = README_EMPTY_COPY[locale];
-  const groups = groupDonorsByTier(snapshot.donors);
+  const { current, jyx2 } = partitionDonorsByPeriod(snapshot.donors);
+  const currentGroups = groupDonorsByTier(current);
+  const jyx2Groups = groupDonorsByTier(jyx2);
   const ctaLine = `<p align="center">\n  <a href="${escapeHtml(links.githubSponsorsUrl)}"><img src="https://img.shields.io/badge/GitHub_Sponsors-${encodeURIComponent(copy.gh)}-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="GitHub Sponsors" /></a>\n  <a href="${escapeHtml(links.afdianUrl)}"><img src="https://img.shields.io/badge/Afdian-${encodeURIComponent(copy.afdian)}-b91c1c?style=for-the-badge" alt="Afdian" /></a>\n</p>`;
 
-  if (groups.length === 0) {
+  if (currentGroups.length === 0 && jyx2Groups.length === 0) {
     return [
       ctaLine,
       '',
@@ -477,24 +600,45 @@ export function renderReadmeDonorsBlock(
     ].join('\n');
   }
 
-  const sections = groups.map((g) => {
-    const title = TIER_MD_TITLES[locale][g.meta.tier];
-    return `#### ${title}\n\n${renderDonorTableHtml(g.donors, g.meta.tier)}`;
-  });
+  const parts: string[] = [ctaLine];
+
+  if (currentGroups.length > 0) {
+    parts.push(
+      '',
+      ...currentGroups.map((g) => {
+        const title = TIER_MD_TITLES[locale][g.meta.tier];
+        return `#### ${title}\n\n${renderDonorTableHtml(g.donors, g.meta.tier, locale)}`;
+      })
+    );
+  } else {
+    parts.push('', `<p align="center"><sub>${copy.currentInvite}</sub></p>`);
+  }
+
+  if (jyx2Groups.length > 0) {
+    const jyx2Sections = jyx2Groups.map((g) => {
+      const title = TIER_MD_TITLES[locale][g.meta.tier];
+      return `#### ${title} (${g.donors.length})\n\n${renderCompactDonorPillsHtml(g.donors, locale)}`;
+    });
+    parts.push(
+      '',
+      `<details>\n<summary><b>${escapeHtml(copy.jyx2Summary(jyx2.length))}</b></summary>\n\n<p><sub>${escapeHtml(copy.jyx2Note)}</sub></p>\n\n${jyx2Sections.join('\n\n')}\n\n</details>`
+    );
+  }
 
   const updatedDate = snapshot.updatedAt.slice(0, 10);
   const footer =
     locale === 'zh-CN'
-      ? `<sub>共 ${snapshot.donors.length} 位支持者 · 最近同步：${updatedDate} · <a href="./DONORS.md">查看完整捐赠者名单</a></sub>`
+      ? `<sub>共 ${snapshot.donors.length} 位支持者${jyx2.length > 0 ? `（含 JYX2 开发期间捐款 ${jyx2.length} 位）` : ''} · 最近同步：${updatedDate} · <a href="./DONORS.md">查看完整捐赠者名单</a></sub>`
       : locale === 'zh-TW'
-        ? `<sub>共 ${snapshot.donors.length} 位支持者 · 最近同步：${updatedDate} · <a href="./DONORS.md">查看完整捐贈者名單</a></sub>`
+        ? `<sub>共 ${snapshot.donors.length} 位支持者${jyx2.length > 0 ? `（含 JYX2 開發期間捐款 ${jyx2.length} 位）` : ''} · 最近同步：${updatedDate} · <a href="./DONORS.md">查看完整捐贈者名單</a></sub>`
         : locale === 'ja'
-          ? `<sub>支援者合計 ${snapshot.donors.length} 名 · 最終同期：${updatedDate} · <a href="./DONORS.md">支援者一覧を見る</a></sub>`
+          ? `<sub>支援者合計 ${snapshot.donors.length} 名${jyx2.length > 0 ? `（うち JYX2 開発期間寄付 ${jyx2.length} 名）` : ''} · 最終同期：${updatedDate} · <a href="./DONORS.md">支援者一覧を見る</a></sub>`
           : locale === 'ko'
-            ? `<sub>총 후원자 ${snapshot.donors.length}명 · 최근 동기화: ${updatedDate} · <a href="./DONORS.md">전체 후원자 명단 보기</a></sub>`
-            : `<sub>${snapshot.donors.length} supporters · Last synced: ${updatedDate} · <a href="./DONORS.md">View full donor wall</a></sub>`;
+            ? `<sub>총 후원자 ${snapshot.donors.length}명${jyx2.length > 0 ? ` (JYX2 개발 기간 후원 ${jyx2.length}명 포함)` : ''} · 최근 동기화: ${updatedDate} · <a href="./DONORS.md">전체 후원자 명단 보기</a></sub>`
+            : `<sub>${snapshot.donors.length} supporters${jyx2.length > 0 ? ` (including ${jyx2.length} from the JYX2 development era)` : ''} · Last synced: ${updatedDate} · <a href="./DONORS.md">View full donor wall</a></sub>`;
 
-  return [ctaLine, '', ...sections, '', `<p align="center">${footer}</p>`].join('\n');
+  parts.push('', `<p align="center">${footer}</p>`);
+  return parts.join('\n');
 }
 
 /**
@@ -504,7 +648,9 @@ export function renderDonorsMarkdown(
   snapshot: DonorsSnapshot,
   links: DonorMarkdownLinks
 ): string {
-  const groups = groupDonorsByTier(snapshot.donors);
+  const { current, jyx2 } = partitionDonorsByPeriod(snapshot.donors);
+  const currentGroups = groupDonorsByTier(current);
+  const jyx2Groups = groupDonorsByTier(jyx2);
   const updatedDate = snapshot.updatedAt.slice(0, 10);
 
   const lines: string[] = [
@@ -529,9 +675,9 @@ export function renderDonorsMarkdown(
     '',
   ];
 
-  if (groups.length === 0) {
+  if (currentGroups.length === 0) {
     lines.push(
-      '> **虚位以待 · Be Our First Supporter**',
+      '> **当前阶段（爱发电 / GitHub Sponsors）虚位以待 · Current Era (Afdian & GitHub Sponsors)**',
       '>',
       '> 名单由 GitHub Actions 每 **6 小时**自动从 **爱发电（Afdian）** 与 **GitHub Sponsors** 同步更新，并同步展示于应用内「版本信息 / 编辑器信息」的捐赠致谢页。',
       '>',
@@ -539,10 +685,34 @@ export function renderDonorsMarkdown(
       ''
     );
   } else {
-    for (const g of groups) {
+    for (const g of currentGroups) {
       const zhTitle = TIER_MD_TITLES['zh-CN'][g.meta.tier];
       const enTitle = TIER_MD_TITLES.en[g.meta.tier];
-      lines.push(`## ${zhTitle} · ${enTitle}`, '', renderDonorTableHtml(g.donors, g.meta.tier), '');
+      lines.push(`## ${zhTitle} · ${enTitle}`, '', renderDonorTableHtml(g.donors, g.meta.tier, 'zh-CN'), '');
+    }
+  }
+
+  if (jyx2Groups.length > 0) {
+    lines.push(
+      '---',
+      '',
+      '## JYX2 开发期间捐款名单（2022-03 ~ 2023-02） · JYX2 Development Era Donors',
+      '',
+      `> 以下共 **${jyx2.length}** 位支持者为项目在 **JYX2 开发期间**（2022-03-24 至 2023-02-02，微信 / 支付宝渠道）收到并登记的自愿捐赠名单（仅统计捐款者，不含支出）。微信 / 支付宝原始记录中已脱敏的署名按原样保留，备注“匿名 / 不需要公开”的支持者已做匿名处理。`,
+      '>',
+      `> <sub>The **${jyx2.length}** voluntary supporters below donated during the **JYX2 development period** (2022-03-24 to 2023-02-02 via WeChat Pay / Alipay; donors only). Masked payer names are preserved verbatim; donors who requested anonymity are credited anonymously.</sub>`,
+      ''
+    );
+
+    for (const g of jyx2Groups) {
+      const zhTitle = TIER_MD_TITLES['zh-CN'][g.meta.tier];
+      const enTitle = TIER_MD_TITLES.en[g.meta.tier];
+      lines.push(`### ${zhTitle} · ${enTitle} (${g.donors.length})`, '');
+      if (g.meta.tier >= 4) {
+        lines.push(renderDonorTableHtml(g.donors, g.meta.tier, 'zh-CN'), '');
+      } else {
+        lines.push(renderCompactDonorPillsHtml(g.donors, 'zh-CN'), '');
+      }
     }
   }
 
@@ -552,8 +722,9 @@ export function renderDonorsMarkdown(
     '### 说明 · Notes',
     '',
     '- **全档位均为纯自愿无偿捐赠**：`Tier 1 (￥6)` / `Tier 2 (￥18)` / `Tier 3 (￥48)` / `Tier 4 (￥98)` / `Tier 5 (￥298)` 权益一致，按心意与能力自由选择即可。',
-    '- **匿名与更名**：在爱发电下单备注“匿名”将自动匿名处理；如需修改已展示署名或补充历史捐赠记录，可通过 GitHub Issue 或联系邮箱告知。',
-    `- **自动同步状态**：当前共记录 **${snapshot.donors.length}** 位支持者，最近同步日期 \`${updatedDate}\`（数据文件：[\`jyx3/src/core/meta/donors.data.json\`](./jyx3/src/core/meta/donors.data.json)）。`,
+    '- **历史捐赠说明**：`JYX2 开发期间捐款` 板块记录项目在 JYX2 开发期间（2022-03 ~ 2023-02）通过微信 / 支付宝收到的自愿捐赠（同渠道多次捐赠已按累计金额合并计算档位）。',
+    '- **匿名与更名**：在爱发电下单备注“匿名”将自动匿名处理；如需修改已展示署名、补全历史脱敏署名或隐藏条目，可通过 GitHub Issue 或联系邮箱告知。',
+    `- **自动同步状态**：当前共记录 **${snapshot.donors.length}** 位支持者${jyx2.length > 0 ? `（其中 JYX2 开发期间捐款 **${jyx2.length}** 位）` : ''}，最近同步日期 \`${updatedDate}\`（数据文件：[\`jyx3/src/core/meta/donors.data.json\`](./jyx3/src/core/meta/donors.data.json)）。`,
     ''
   );
 

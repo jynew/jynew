@@ -5,9 +5,11 @@ import {
   ANONYMOUS_DISPLAY_NAME,
   areDonorListsEqual,
   DONOR_TIER_META,
+  getDonorInitial,
   groupDonorsByTier,
   isAnonymousRequest,
   mergeDonorRecords,
+  partitionDonorsByPeriod,
   renderDonorsMarkdown,
   renderReadmeDonorsBlock,
   resolveTierFromCny,
@@ -16,7 +18,7 @@ import {
   sanitizeHttpsUrl,
   type DonorsSnapshot,
 } from '../meta/donorsCore';
-import { DONORS_SNAPSHOT } from '../meta/donors';
+import { DONORS_SNAPSHOT, JYX2_DONORS_LIST } from '../meta/donors';
 import { parseGitHubSponsorsNodes, signAfdianRequest } from '../../../scripts/sync-donors';
 
 describe('Donor Wall Core, Sanitization & Multi-Platform Sync', () => {
@@ -33,6 +35,14 @@ describe('Donor Wall Core, Sanitization & Multi-Platform Sync', () => {
     expect(sanitizeDonorName('侠客 https://evil.example/spam 推广')).toBe('侠客 推广');
     expect(sanitizeDonorName('<script>alert(1)</script>**[bad](https://x.io)**')).toBe('alert1bad');
     expect(sanitizeDonorName('一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十')).toHaveLength(24);
+    expect(sanitizeDonorName('**洋', 24, { preserveMask: true })).toBe('**洋');
+    expect(sanitizeDonorName('w*i https://spam.example', 24, { preserveMask: true })).toBe('w*i');
+    expect(sanitizeDonorName('<img src=x>*快', 24, { preserveMask: true })).toBe('*快');
+    expect(getDonorInitial('*快')).toBe('快');
+    expect(getDonorInitial('**洋')).toBe('洋');
+    expect(getDonorInitial('w*i')).toBe('W');
+    expect(getDonorInitial('*')).toBe('侠');
+    expect(getDonorInitial('*🚀')).toBe('🚀');
     expect(sanitizeHttpsUrl('https://avatars.githubusercontent.com/u/1')).toBe(
       'https://avatars.githubusercontent.com/u/1'
     );
@@ -177,19 +187,44 @@ describe('Donor Wall Core, Sanitization & Multi-Platform Sync', () => {
           sources: ['github'],
           latestDate: '2026-12-21',
         },
+        {
+          id: 'jyx2:wx-001',
+          name: 'w*i',
+          tier: 5,
+          sources: ['manual'],
+          latestDate: '2022-10-31',
+          period: 'jyx2',
+        },
+        {
+          id: 'jyx2:wx-002',
+          name: '*$',
+          tier: 1,
+          sources: ['manual'],
+          latestDate: '2022-05-11',
+          period: 'jyx2',
+        },
       ],
     };
+
+    const partitioned = partitionDonorsByPeriod(snapshot.donors);
+    expect(partitioned.current.map((d) => d.id)).toEqual(['github:alice']);
+    expect(partitioned.jyx2.map((d) => d.id)).toEqual(['jyx2:wx-001', 'jyx2:wx-002']);
 
     const fullMd = renderDonorsMarkdown(snapshot, links);
     expect(fullMd).toContain('特别鸣谢 · Tier 5');
     expect(fullMd).toContain('https://ifdian.net/a/jynew');
     expect(fullMd).toContain('https://github.com/sponsors/chenggongchina');
     expect(fullMd).toContain('Alice');
+    expect(fullMd).toContain('JYX2 开发期间捐款名单');
+    expect(fullMd).toContain('w&#42;i');
+    expect(fullMd).toContain('&#42;&#36;');
 
     for (const locale of ['en', 'zh-CN', 'zh-TW', 'ja', 'ko'] as const) {
       const block = renderReadmeDonorsBlock(snapshot, locale, links);
       expect(block).toContain('Alice');
       expect(block).toContain('DONORS.md');
+      expect(block).toContain('JYX2');
+      expect(block).toContain('w&#42;i');
       // Must obey README wording invariants (no JYX3, no calling project MIT/open-source)
       expect(block).not.toMatch(/JYX3|开源武侠|jynew开源|open-source wuxia/i);
     }
@@ -198,10 +233,14 @@ describe('Donor Wall Core, Sanitization & Multi-Platform Sync', () => {
   it('validates committed donors.data.json and donors.overrides.json integrity', () => {
     expect(DONORS_SNAPSHOT.schemaVersion).toBe(1);
     expect(Array.isArray(DONORS_SNAPSHOT.donors)).toBe(true);
+    expect(JYX2_DONORS_LIST.length).toBeGreaterThanOrEqual(300);
     for (const d of DONORS_SNAPSHOT.donors) {
       expect(d.id.length).toBeGreaterThan(0);
       expect(d.name.length).toBeGreaterThan(0);
       expect([1, 2, 3, 4, 5]).toContain(d.tier);
+    }
+    for (const d of JYX2_DONORS_LIST) {
+      expect(d.period).toBe('jyx2');
     }
 
     const overridesPath = path.resolve(process.cwd(), 'src/core/meta/donors.overrides.json');
