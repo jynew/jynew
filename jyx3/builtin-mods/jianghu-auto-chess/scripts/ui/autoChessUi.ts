@@ -1,7 +1,7 @@
 // @mod-owned
 import type { BattlePlayback, Jyx3Sdk } from 'jyx3';
 import { createMultiplayerSession, elapsedClock } from '../shared/multiplayerSession';
-import { fetchPlayback, me, opponent, playbackTiming, remaining, showRoster, type Battle, type Snapshot } from '../shared/authoritativeBattle';
+import { fetchPlayback, me, opponent, playbackTiming, remaining, type Battle, type Snapshot } from '../shared/authoritativeBattle';
 import { PANEL, matchCurtain, panel, type PanelState } from './panels';
 
 const errors: Record<string, string> = {
@@ -23,7 +23,17 @@ const errors: Record<string, string> = {
   'rate-limited': '操作频繁，请稍候。',
   'round-mismatch': '已进入下一阶段，正在同步战况。',
   'formation-locked': '本轮已经锁定，请等待结算。',
-  'invalid-training': '银两不足或本次修炼已完成。',
+  'invalid-pick': '首发已变更，请重新选择。',
+  'pick-first': '请先选择一名首发侠客。',
+  'unknown-offer': '本轮没有这件商品。',
+  'wrong-market': '本轮尚未开放这项操作。',
+  'insufficient-gold': '银两不足。',
+  'invalid-upgrade': '商店等级已变化。',
+  'max-stars': '这名侠客已满星。',
+  'team-full': '上阵已满，请升级商店或选择要替换的侠客。',
+  'unknown-target': '请重新选择队中侠客。',
+  'already-equipped': '已装备这件神兵。',
+  'manual-mastered': '这本秘籍已满级。',
   'host-not-registered': '房主正在登记席位，请稍后重试。',
   'steam-not-in-lobby': '正在找回原 Steam 房间。',
   'steam-join-failed': 'Steam 房间暂时无法加入，请刷新列表。',
@@ -51,8 +61,8 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
   };
   const alias = (id?: string) => id ? t('少侠·{id}', { id: id.slice(-4) }) : localName();
   const mp = createMultiplayerSession<Battle>({
-    sdk, namespace: 'jh.v2', mode: '江湖棋局', protocol: 'jianghu-auto-chess/v2',
-    baseUrl: 'https://kysol.xiastart.com/api/jyx3-auto-chess', displayName: alias,
+    sdk, namespace: 'jh.v3', mode: '江湖棋局', protocol: 'jianghu-auto-chess/v3',
+    baseUrl: 'https://kysol.xiastart.com/api/jyx3-auto-chess/v3', displayName: alias,
   });
   let operation = 0, keepErrorUntil = 0;
   let active = false, running = false, launching = false, syncing = false;
@@ -69,7 +79,7 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
   function pendingPlayback(s: Snapshot | null) {
     const key = playbackKey(s);
     if (!key) return '';
-    return lastPlayed === key || sdk.storage.get<string>('jh.v2.lastPlayback') === key ? '' : key;
+    return lastPlayed === key || sdk.storage.get<string>('jh.v3.lastPlayback') === key ? '' : key;
   }
   const current = () => sdk.game.isActive() && active;
   const close = () => { if (sdk.ui.getOpenPanelId() === PANEL) sdk.ui.closePanel(PANEL); };
@@ -173,7 +183,7 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
       }
       if (sdk.state.getFlag('jh_replay_done') !== id) throw new Error('playback-not-completed');
       lastPlayed = key;
-      sdk.storage.set('jh.v2.lastPlayback', key);
+      sdk.storage.set('jh.v3.lastPlayback', key);
       ui.retryReplay = false;
     } catch (e) {
       if (current() && sameDuel(mp.snapshot())) {
@@ -213,6 +223,7 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
       const phase = s.phase + '/' + b.roundId;
       if (phase !== lastPhase) {
         lastPhase = phase;
+        ui.targetOffer = undefined;
         // A spectator's archived duel survives subsequent rounds and the final.
         if (!ui.retryReplay || !lastPlayed || lastPlayed !== playbackKey(s)) {
           ui.retryReplay = false;
@@ -220,7 +231,8 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
         }
         ui.confirm = false;
       }
-      showRoster(sdk, b);
+      const gold = me(s)?.gold;
+      if (gold != null && sdk.state.getSilver() !== gold) sdk.state.setSilver(gold);
       const key = pendingPlayback(s);
       if (key) {
         void present(s, key);
@@ -281,6 +293,7 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
     await mp.leaveRoom(forfeit);
     ui.confirm = false;
     lastPlayed = '';
+    ui.targetOffer = undefined;
     lockAttempt = 0;
     return lobby();
   }
@@ -326,14 +339,27 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
   register('Forfeit', () => leave(true));
   register('Discard', () => { ui.confirm = true; });
   register('Forget', async () => { await mp.discard(); return lobby(); });
-  register('Train', (round: number, characterId: string, count: number) =>
-    mp.confirmPost('battle/train', { round, characterId, count }, (s) => s.phase === 'prep' &&
-      s.battle?.round === round && !s.battle.locked && !!me(s)?.alive && (s.battle.trained[characterId] || 0) === count - 1));
+  const canShop = (s: Snapshot, round: number) => s.phase === 'prep' && s.battle?.round === round &&
+    !s.battle.locked && !!me(s)?.alive;
+  register('Pick', (round: number, offerId: string, previous: string) =>
+    mp.confirmPost('battle/pick', { round, offerId, ...(previous ? { target: previous } : {}) },
+      s => canShop(s, round) && (s.battle!.team[0]?.characterId || '') === previous));
+  register('Target', (round: number, id: string) => {
+    const s = mp.snapshot();
+    if (s && canShop(s, round)) ui.targetOffer = id;
+  });
+  register('BackToShop', () => { ui.targetOffer = undefined; });
+  register('Buy', async (round: number, offerId: string, target?: string) => {
+    await mp.confirmPost('battle/buy', { round, offerId, ...(target ? { target } : {}) },
+      s => canShop(s, round) && !s.battle!.bought.includes(offerId));
+    ui.targetOffer = undefined;
+  });
+  register('Upgrade', (round: number, level: number) =>
+    mp.confirmPost('battle/upgrade', { round, level }, s => canShop(s, round) && s.battle!.shopLevel === level - 1));
   register('Submit', (round: number) =>
-    mp.confirmPost('battle/submit', { round }, (s) => s.phase === 'prep' &&
-      s.battle?.round === round && !s.battle.locked && !!me(s)?.alive));
-  register('Reward', (round: number, reward: string) =>
-    mp.confirmPost('battle/ack', { round, reward }, (s) => s.phase === 'result' &&
+    mp.confirmPost('battle/submit', { round }, s => canShop(s, round)));
+  register('Continue', (round: number) =>
+    mp.confirmPost('battle/ack', { round }, (s) => s.phase === 'result' &&
       s.battle?.round === round && !s.battle.acknowledged && !!me(s)?.alive));
   register('ReplayAgain', () => { lastPlayed = ''; ui.retryReplay = false; });
 

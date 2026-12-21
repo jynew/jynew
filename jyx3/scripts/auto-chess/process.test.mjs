@@ -17,7 +17,7 @@ const scratch = () => {
 };
 test('legacy import is one-time and one room update cannot overwrite another', () => {
   const { file, dispose } = scratch();
-  const copy = { version: 2, savedAt: 123, rooms: [{ id: 'a' }, { id: 'b' }] };
+  const copy = { version: 3, savedAt: 123, rooms: [{ id: 'a' }, { id: 'b' }] };
   try {
     fs.writeFileSync(file, JSON.stringify(copy));
     const db = openLedger(file);
@@ -41,7 +41,7 @@ test('failed writes preserve the committed checkpoint and report the underlying 
         assert.equal(fs.statSync(file + suffix).mode & 0o077, 0);
       }
     }
-    const original = { version: 2, savedAt: 123, rooms: [{ id: 'a' }] };
+    const original = { version: 3, savedAt: 123, rooms: [{ id: 'a' }] };
     db.write(original);
     assert.throws(() => db.write({ savedAt: 456, rooms: [{ id: 'broken', value: 1n }] }), /BigInt/);
     assert.deepEqual(db.load(), original);
@@ -86,25 +86,34 @@ test('hard process restart after lock, resolution, reward and elimination preser
       playerId: p.playerId, sessionToken: p.sessionToken, ...fields,
     }, status);
     await call(b, 'ready', { ready: true });
-    await call(a, 'start');
-    const upgrade = { round: 1, characterId: 'guo_jing', count: 1 };
-    await call(a, 'battle/train', upgrade);
+    const start = await call(a, 'start');
+    const heroes = start.battle.offers;
+    await call(a, 'battle/pick', { round: 1, offerId: heroes[0].id });
+    await call(b, 'battle/pick', { round: 1, offerId: heroes[1].id });
     await call(a, 'battle/submit', { round: 1 });
     await reboot();
     const first = await call(a);
     assert.equal(first.battle.locked, 'player');
-    assert.equal(first.battle.players.find((p) => p.id === a.playerId).gold, 8);
-    assert.equal(first.battle.trained.guo_jing, 1);
+    assert.equal(first.battle.players.find(p => p.id === a.playerId).gold, 4);
+    assert.equal(first.battle.team[0].characterId, heroes[0].id);
     await call(b, 'battle/submit', { round: 1 });
     const replayId = (await call(a)).battle.result.replayId;
     const before = await call(a, 'battle/replay', { round: 1, replayId });
     await reboot();
     assert.deepEqual(await call(a, 'battle/replay', { round: 1, replayId }), before);
     assert.equal((await call(b)).battle.result.replayId, replayId);
-    await call(a, 'battle/ack', { round: 1, reward: 'hp' });
+    await call(a, 'battle/ack', { round: 1 });
     await reboot();
-    assert.equal((await call(a, 'battle/ack', { round: 1, reward: 'attack' })).battle.acknowledged, 'hp');
-    await call(b, 'battle/ack', { round: 1, reward: 'defence' });
+    assert.equal((await call(a, 'battle/ack', { round: 1 })).battle.acknowledged, true);
+    const shop = await call(b, 'battle/ack', { round: 1 });
+    const order = { round: 2, offerId: shop.battle.offers[0].id };
+    const bought = await call(a, 'battle/buy', order);
+    await reboot();
+    const again = await call(a, 'battle/buy', order);
+    assert.deepEqual(again.battle.offers, shop.battle.offers);
+    assert.deepEqual(again.battle.bought, [order.offerId]);
+    assert.deepEqual(again.battle.team, bought.battle.team);
+    assert.deepEqual(again.battle.players, bought.battle.players);
     await call(b, 'leave', { forfeit: true });
     const result = (await call(a)).battle;
     await reboot();

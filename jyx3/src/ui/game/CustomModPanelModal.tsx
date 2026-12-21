@@ -536,7 +536,7 @@ const CardDraftStage: React.FC<CardDraftStageProps> = ({ widget, theme, onTrigge
                       }}
                     >
                       {isChosen
-                        ? tr('已择此天命')
+                        ? (card.selectedLabel ? tMod(card.selectedLabel) : tr('已择此天命'))
                         : card.disabled && card.disabledReason
                           ? tMod(card.disabledReason)
                           : tMod(card.action.label)}

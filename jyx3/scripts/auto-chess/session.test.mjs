@@ -450,9 +450,9 @@ for (const interruption of ['before-send', 'lost-reply', 'round-advanced', 'deta
     h.sdk.net.request = async ({ url, body }) => {
       const action = url.split('/').at(-1);
       sent.push(action);
-      if (action === 'train') {
-        assert.equal(body.count, 1);
-        if (interruption === 'rejected') return { ok: false, status: 409, text: '{"ok":false,"error":"invalid-training"}' };
+      if (action === 'buy') {
+        assert.equal(body.offerId, '109');
+        if (interruption === 'rejected') return { ok: false, status: 409, text: '{"ok":false,"error":"insufficient-gold"}' };
         if (interruption === 'detached') mp.detach();
         if (interruption === 'lost-reply' || sent.length > 1) committed++;
         if (sent.length === 1 || interruption === 'both-attempts-lost') {
@@ -460,21 +460,21 @@ for (const interruption of ['before-send', 'lost-reply', 'round-advanced', 'deta
         }
       }
       const data = h.make();
-      data.battle = { round: interruption === 'round-advanced' ? 2 : 1, trained: committed };
+      data.battle = { round: interruption === 'round-advanced' ? 3 : 2, bought: committed ? ['109'] : [] };
       return { ok: true, text: JSON.stringify({ ok: true, data }) };
     };
-    const response = mp.confirmPost('battle/train', { round: 1, count: 1 },
-      s => s.battle.round === 1 && !s.battle.trained);
+    const response = mp.confirmPost('battle/buy', { round: 2, offerId: '109', target: 'guo_jing' },
+      s => s.battle.round === 2 && !s.battle.bought.includes('109'));
     if (interruption === 'detached' || interruption === 'rejected') {
-      await assert.rejects(response, interruption === 'detached' ? /stale-request/ : /invalid-training/);
-      assert.deepEqual(sent, ['train']);
+      await assert.rejects(response, interruption === 'detached' ? /stale-request/ : /insufficient-gold/);
+      assert.deepEqual(sent, ['buy']);
     } else if (interruption === 'both-attempts-lost') {
       await assert.rejects(response, /network/);
-      assert.deepEqual(sent, ['train', 'sync', 'train']);
+      assert.deepEqual(sent, ['buy', 'sync', 'buy']);
     } else {
       const latest = await response;
-      assert.equal(latest.battle.trained, interruption === 'round-advanced' ? 0 : 1);
-      assert.deepEqual(sent, interruption === 'before-send' ? ['train', 'sync', 'train'] : ['train', 'sync']);
+      assert.equal(latest.battle.bought.length, interruption === 'round-advanced' ? 0 : 1);
+      assert.deepEqual(sent, interruption === 'before-send' ? ['buy', 'sync', 'buy'] : ['buy', 'sync']);
     }
     assert(committed <= 1);
   });

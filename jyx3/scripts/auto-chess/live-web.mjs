@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import { PROTOCOL } from './rooms.mjs';
-const base = process.argv.includes('--kysol') ? 'https://kysol.xiastart.com/api/jyx3-auto-chess' :
-  'http://127.0.0.1:' + Number(process.env.JYX3_TEST_PORT || 8797) + '/api/jyx3-auto-chess';
+const base = process.argv.includes('--kysol') ? 'https://kysol.xiastart.com/api/jyx3-auto-chess/v3' :
+  'http://127.0.0.1:' + Number(process.env.JYX3_TEST_PORT || 8798) + '/api/jyx3-auto-chess/v3';
 const start = Date.now();
 const record = (event, data = {}) => console.log(JSON.stringify({
   at: new Date().toISOString(), elapsedSeconds: Math.round((Date.now() - start) / 1000), event, ...data,
@@ -43,27 +43,42 @@ try {
   assert.equal(initial.source, 'web');
   assert.equal(initial.players.length, 2);
   record('start', { room: initial.room.id, distinctSeats: 2, capacity: initial.room.maxPlayers });
-  const trained = await call(player, 'battle/train', { round: 1, characterId: 'huang_rong', count: 1 });
   const find = (snapshot) => snapshot.battle.players.find((p) => p.id === player.playerId);
+  const candidates = initial.battle.offers;
+  assert.equal(candidates.length, 4);
+  assert.deepEqual((await call(player)).battle.offers, candidates);
+  for (const [i, p] of [host, player].entries()) {
+    await call(p, 'battle/pick', { round: 1, offerId: candidates[i].id });
+    await call(p, 'battle/submit', { round: 1 });
+  }
+  await call(host, 'battle/ack', { round: 1 });
+  const shop = await call(player, 'battle/ack', { round: 1 });
+  assert.deepEqual(shop.battle.offers, (await call(host)).battle.offers);
+  const order = { round: 2, offerId: shop.battle.offers.find(o => o.kind === 'weapon').id, target: candidates[1].id };
+  const bought = await call(player, 'battle/buy', order);
   const disconnected = await waitFor((s) => !s.players.find((p) => p.id === player.playerId).connected, false);
   assert.equal(disconnected.phase, 'prep');
   record('disconnected', { round: disconnected.battle.round, reportedOffline: true });
-  const back = await call(player);
-  assert.equal(find(back).gold, find(trained).gold);
-  assert.equal(back.battle.trained.huang_rong, 1);
+  const back = await call(player, 'battle/buy', order);
+  assert.equal(find(back).gold, find(bought).gold);
+  assert.deepEqual(back.battle.team, bought.battle.team);
+  assert.equal(back.battle.team[0].weaponId, order.offerId);
   assert.equal(back.room.id, initial.room.id);
   assert.equal(back.players.length, 2);
-  record('recovered', { gold: find(back).gold, trainingCount: back.battle.trained.huang_rong, seats: 2 });
-  // Keep the second connection healthy from now on, without submitting a formation or claiming rewards.
-  for (let round = 1; round <= 3; ++round) {
+  record('recovered', { gold: find(back).gold, equipped: order.offerId, seats: 2 });
+  for (const p of [host, player]) await call(p, 'battle/submit', { round: 2 });
+  for (const p of [host, player]) await call(p, 'battle/ack', { round: 2 });
+  // Keep the second connection healthy, but do not shop, submit, or acknowledge.
+  for (let round = 3; round <= 5; ++round) {
+    const before = await call(player);
     const ready = await call(host, 'battle/submit', { round });
     record('locked', { round, secondsRemaining: Math.ceil((ready.deadline - ready.serverTime) / 1000) });
     const result = await waitFor((s) => s.phase !== 'prep');
     const other = await call(player);
     assert.equal(other.battle.locked, 'auto');
-    assert.equal(find(other).missed, round);
+    assert.equal(find(other).missed, round - 2);
     assert.equal(other.players.find((p) => p.id === player.playerId).connected, true);
-    if (round === 3) {
+    if (round === 5) {
       assert.equal(result.phase, 'finished');
       assert.equal(result.battle.reason, 'idle');
       assert.equal(result.battle.winnerId, host.playerId);
@@ -77,11 +92,12 @@ try {
     assert.deepEqual(a.frames, b.frames);
     assert.notEqual(a.outcome, b.outcome);
     record('battle', { round, replayId, frames: a.frames.length, sameFrames: true, complementaryOutcomes: true });
-    await call(host, 'battle/ack', { round, reward: 'attack' });
+    await call(host, 'battle/ack', { round });
     await waitFor((s) => s.battle.round > round);
     const next = await call(player);
-    assert.equal(next.battle.boons.defence, round);
-    record('auto-reward', { round, defaultDefence: next.battle.boons.defence });
+    assert.equal(find(next).gold, find(before).gold + other.battle.result.rewardGold);
+    assert.equal(other.battle.result.interest, before.battle.interest);
+    record('auto-settled', { round, interest: other.battle.result.interest, gold: find(next).gold });
   }
 } finally {
   await Promise.allSettled([host, player].map((p) => call(p, 'leave', { forfeit: true })));

@@ -26,8 +26,17 @@ function setup(n = 2, settings = {}) {
     advanceWithoutRequests: (ms) => { time += ms; },
     restart: () => { rooms = create(); }, dump: () => saved };
 }
-const submit = (c, i, round = 1) => c(i, 'battle/submit', { round });
-const ack = (c, i, round = 1, reward = 'attack') => c(i, 'battle/ack', { round, reward });
+const wallet = s => s.battle.players.find(p => p.id === s.playerId).gold;
+const pick = (c, i, offerId, target, round = 1) => c(i, 'battle/pick', { round, offerId, target });
+const buy = (c, i, offerId, target, round = 2) => c(i, 'battle/buy', { round, offerId, target });
+const submit = (c, i, round = 1) => {
+  if (round === 1) {
+    const { team, offers } = c(i).battle;
+    if (!team.length && offers.length) pick(c, i, offers[i % offers.length].id);
+  }
+  return c(i, 'battle/submit', { round });
+};
+const ack = (c, i, round = 1) => c(i, 'battle/ack', { round });
 test('one player cannot start; no numeric lobby auto-creation, global result or forged seat', () => {
   const { call, id, rooms, seats, dump } = setup(1);
   assert.throws(() => call(0, 'start'), reject('players-not-ready'));
@@ -49,29 +58,176 @@ test('only the host can start, the roster locks, duplicates and stale commands c
   assert.equal(call(0, 'ready', { ready: false }).phase, 'prep');
   assert.throws(() => call(0, 'leave'), reject('forfeit-confirmation-required'));
 });
-test('Kysol computes progression from the current wallet and approved units only', () => {
+test('each player picks one of the same four level-one heroes, independently and for free', () => {
   const { call, start } = setup();
-  start();
-  const train = (count, characterId = 'guo_jing') => call(0, 'battle/train', { round: 1, characterId, count });
-  assert.throws(() => train(1, '__proto__'), reject('unknown-character'));
-  assert.throws(() => train(2), reject('invalid-training'));
+  const opening = start().battle.offers;
+  assert.equal(opening.length, 4);
+  assert.equal(new Set(opening.map(o => o.id)).size, 4);
+  assert(opening.every(o => o.kind === 'hero' && !o.price));
+  assert.deepEqual(call(1).battle.offers, opening);
+  assert.throws(() => call(0, 'battle/submit', { round: 1 }), reject('pick-first'));
   assert.throws(() => call(0, 'battle/submit', { round: 1, power: 9000 }), reject('unexpected-stats'));
-  assert.equal(train(1).battle.players.find((p) => p.id === call(0).playerId).gold, 8);
-  assert.equal(train(1).battle.trained.guo_jing, 1);
-  for (let n = 2; n <= 5; n++) train(n);
-  assert.throws(() => train(6), reject('invalid-training'));
+  assert.throws(() => pick(call, 0, '__proto__'), reject('unknown-offer'));
+  assert.throws(() => buy(call, 0, opening[0].id, null, 1), reject('wrong-market'));
+  const { id } = opening[0];
+  assert.equal(pick(call, 0, id).battle.team.length, 1);
+  assert.equal(wallet(pick(call, 0, id)), 4);
+  assert.throws(() => pick(call, 0, opening[1].id), reject('invalid-pick'));
+  assert.equal(pick(call, 0, opening[1].id, id).battle.team[0].characterId, opening[1].id);
+  assert.equal(pick(call, 0, id, opening[1].id).battle.team[0].characterId, id);
+  const peer = call(1);
+  assert.deepEqual(peer.battle.team, []);
+  assert.equal(peer.battle.players.find(p => p.id !== peer.playerId).gold, undefined);
+  assert.deepEqual(pick(call, 1, id).battle.team, call(0).battle.team);
   submit(call, 0);
-  assert.throws(() => train(1, 'huang_rong'), reject('formation-locked'));
+  assert.throws(() => pick(call, 0, id), reject('formation-locked'));
   const result = submit(call, 1);
   assert.equal(result.phase, 'result');
-  assert.equal(result.battle.players.length, 2);
-  assert.equal(ack(call, 0).battle.boons.attack, 1);
-  assert.equal(ack(call, 0, 1, 'hp').battle.boons.hp, 0);
-  const next = ack(call, 1);
-  assert.equal(next.battle.round, 2);
-  assert.equal(call(0).battle.trained.guo_jing, 5);
+  const replay = call(0, 'battle/replay', { round: 1, replayId: result.battle.result.replayId });
+  for (const { role } of replay.playback.initial.units) {
+    assert.equal(role.characterId, id);
+    assert.equal(role.level, 1);
+    assert.equal(role.exp, 0);
+    assert(role.skills.length && role.skills.every(s => s.level === 1 && s.exp === 0));
+    assert.equal(role.weaponId, undefined);
+  }
+  const receipt = ack(call, 0);
+  assert.equal(ack(call, 0).revision, receipt.revision);
+  assert.equal(ack(call, 1).battle.round, 2);
   assert.throws(() => ack(call, 0), reject('round-mismatch'));
 });
+
+test('shared shop stock is independent, authoritative and persistent across purchases and restarts', () => {
+  const { call, start, restart } = setup();
+  const id = start().battle.offers[0].id;
+  for (const i of [0, 1]) { pick(call, i, id); submit(call, i); }
+  ack(call, 0);
+  const next = ack(call, 1);
+  const offers = next.battle.offers;
+  assert.deepEqual(['hero','weapon','manual'].map(kind => offers.filter(o => o.kind === kind).length), [4,3,3]);
+  assert.deepEqual(call(0).battle.offers, offers);
+  const hero = offers.find(o => o.kind === 'hero' && o.id !== id);
+  const weapon = offers.find(o => o.kind === 'weapon');
+  const book = offers.find(o => o.kind === 'manual');
+  const gold = wallet(call(0));
+  assert.throws(() => buy(call, 0, '__proto__'), reject('unknown-offer'));
+  assert.throws(() => buy(call, 0, weapon.id, hero.id), reject('unknown-target'));
+  assert.throws(() => pick(call, 0, hero.id, id, 2), reject('wrong-market'));
+  const one = call(0, 'battle/buy', { round: 2, offerId: hero.id, price: -80, stars: 99, gold: 9000 });
+  assert.equal(one.battle.team.length, 2);
+  assert.equal(one.battle.team[1].stars, 1);
+  assert.equal(wallet(one), gold - hero.price);
+  assert.equal(buy(call, 0, hero.id).revision, one.revision);
+  const full = offers.find(o => o.kind === 'hero' && ![hero.id, id].includes(o.id));
+  assert.throws(() => buy(call, 0, full.id), reject('team-full'));
+  const two = buy(call, 0, weapon.id, hero.id);
+  assert.throws(() => buy(call, 0, book.id, id), reject('insufficient-gold'));
+  assert.deepEqual(call(1).battle.bought, []);
+  assert.deepEqual(buy(call, 1, hero.id).battle.offers, offers);
+  const learned = buy(call, 1, book.id, id);
+  assert.equal(learned.battle.team[0].manualLevel, 1);
+  restart();
+  assert.deepEqual(call(0).battle.team, two.battle.team);
+  assert.equal(wallet(buy(call, 0, weapon.id, id)), gold - hero.price - weapon.price);
+  assert.equal(call(0).battle.team[1].weaponId, weapon.id);
+  assert.deepEqual(call(1).battle.team, learned.battle.team);
+  submit(call, 1, 2);
+  assert.throws(() => buy(call, 1, full.id), reject('formation-locked'));
+  const r = submit(call, 0, 2);
+  const { playback } = call(0, 'battle/replay', { round: 2, replayId: r.battle.result.replayId });
+  assert.equal(playback.initial.units.length, 4);
+  const equipped = playback.initial.units.find(u => u.team === 'player' && u.role.characterId === hero.id).role;
+  assert.equal(equipped.weaponId, weapon.id);
+  const trained = playback.initial.units.find(u => u.team === 'enemy' && u.role.characterId === id).role;
+  assert.equal(trained.skills.length, 2);
+  assert(trained.skills.every(s => s.level === 1));
+});
+
+test('banking earns interest exactly once and upgrading the shop unlocks seats, never personal rerolls', () => {
+  const { call, start, restart } = setup();
+  start(); submit(call, 0); submit(call, 1); ack(call, 0); ack(call, 1);
+  const before = call(0);
+  const upgrade = level => call(0, 'battle/upgrade', { round: 2, level });
+  assert.equal(before.battle.interest, 1);
+  assert.throws(() => upgrade(3), reject('invalid-upgrade'));
+  const after = upgrade(2);
+  assert.equal(after.battle.capacity, 3);
+  assert.equal(after.battle.interest, 0);
+  assert.equal(wallet(after), wallet(before) - before.battle.upgradeCost);
+  assert.equal(upgrade(2).revision, after.revision);
+  assert.throws(() => upgrade(3), reject('insufficient-gold'));
+  assert.deepEqual(after.battle.offers, call(1).battle.offers);
+  const saved = wallet(call(1));
+  submit(call, 0, 2); submit(call, 1, 2);
+  const payout = call(1).battle.result;
+  assert.equal(payout.interest, 1);
+  assert.equal(call(0).battle.result.interest, 0);
+  assert.equal(wallet(call(1)), saved + payout.base + payout.bonus + payout.interest);
+  restart();
+  assert.equal(wallet(submit(call, 1, 2)), saved + payout.rewardGold);
+  ack(call, 0, 2); ack(call, 1, 2);
+  assert.equal(call(0).battle.shopLevel, 2);
+  assert.deepEqual(call(0).battle.offers, call(1).battle.offers);
+  assert.throws(() => upgrade(3), reject('round-mismatch'));
+  for (const [gold, expected] of [[0,0],[9,0],[10,1],[19,1],[20,2],[49,4],[50,5],[90,5]]) {
+    assert.equal(tactics.market.income({ gold }, 'bye', 0).interest, expected);
+  }
+});
+
+test('every starter returns by round 3 and duplicates raise actual stats and signature levels', () => {
+  const { market } = tactics;
+  for (let seed = 1; seed < 75; ++seed) {
+    const [a,b,c] = [1,2,3].map(r => market.deal(r, seed, seed*r).filter(o => o.kind === 'hero').map(o => o.id));
+    assert(a.every(id => Number(b.includes(id)) + Number(c.includes(id)) === 1));
+  }
+  for (const characterId of market.ids) {
+    const p = { gold: 40, shopLevel: 1, team: [{ characterId, stars: 1 }], bought: [] };
+    const stock = [{ kind: 'hero', id: characterId, price: 4 }];
+    const before = tactics.party(p)[0];
+    assert.equal(before.level, 1);
+    assert(before.skills.every(s => s.level === 1));
+    assert(before.maxHp >= 30 && before.maxHp <= 50 && before.maxMp >= 30 && before.maxMp <= 40);
+    for (const n of ['attack','defence','qinggong']) assert(before[n] >= 20 && before[n] <= 30);
+    for (const stars of [2,3]) {
+      p.bought = [];
+      assert.equal(market.trade(p, stock, 'battle/buy', { offerId: characterId }), true);
+      const unit = tactics.party(p)[0];
+      assert.equal(p.team.length, 1);
+      assert.equal(unit.skills[0].level, stars);
+      for (const k of ['attack','defence','qinggong','maxHp','maxMp']) assert(unit[k] > before[k]);
+    }
+    p.bought = [];
+    assert.equal(market.trade(p, stock, 'battle/buy', { offerId: characterId }), 'max-stars');
+    assert.equal(p.gold, 32);
+    assert.equal(p.team[0].stars, 3);
+  }
+});
+
+test('a full party can replace a hero explicitly, keep gear, and study a new manual from level one', () => {
+  const { market } = tactics;
+  const p = { gold: 99, shopLevel: 1, team: [
+    { characterId: 'hu_fei', stars: 2, weaponId: '109' }, { characterId: 'guo_jing', stars: 1 },
+  ], bought: [] };
+  const purchase = (kind, id, target) => {
+    p.bought = [];
+    return market.trade(p, [{ kind, id, price: 5 }], 'battle/buy', { offerId: id, target });
+  };
+  for (const level of [1,2,3]) {
+    assert.equal(purchase('manual', '79', 'hu_fei'), true);
+    assert.equal(tactics.party(p)[0].skills[1].level, level);
+  }
+  assert.equal(purchase('manual', '79', 'hu_fei'), 'manual-mastered');
+  assert.equal(purchase('hero', 'huang_rong', 'hu_fei'), true);
+  assert.deepEqual(p.team[0], { characterId: 'huang_rong', stars: 1, weaponId: '109', manualId: '79', manualLevel: 3 });
+  assert.equal(purchase('weapon', '109', 'huang_rong'), 'already-equipped');
+  assert.equal(purchase('manual', '55', 'huang_rong'), true);
+  assert.equal(tactics.party(p)[0].skills[1].level, 1);
+  assert.equal(market.trade(p, [], 'battle/upgrade', { level: 2 }), true);
+  assert.equal(market.trade(p, [], 'battle/upgrade', { level: 3 }), true);
+  assert.equal(market.describe(p).capacity, 4);
+  assert.equal(market.trade(p, [], 'battle/upgrade', { level: 4 }), 'invalid-upgrade');
+});
+
 test('tactical replay contains real paths, casts and damage, identical on both peers', () => {
   const { call, start } = setup();
   start(); submit(call, 0); submit(call, 1);
@@ -85,15 +241,16 @@ test('tactical replay contains real paths, casts and damage, identical on both p
   assert.equal(a.replayId, b.replayId);
   assert.deepEqual(a.playback.frames, b.playback.frames);
   assert.notEqual(a.playback.outcome, b.playback.outcome);
-  assert.equal(a.playback.initial.units.length, 8);
+  assert.equal(a.playback.initial.units.length, 2);
   assert.notEqual(a.playback.initial.units[0].team, b.playback.initial.units[0].team);
-  assert.ok(a.playback.frames.some((f) => f.path?.length && f.cast?.skillId));
+  assert.ok(a.playback.frames.some((f) => f.path?.length));
+  assert.ok(a.playback.frames.some((f) => f.cast?.skillId));
   assert.ok(a.playback.frames.some((f) => f.updates.some((u) => !u.alive)));
   assert.ok(a.playback.frames.some((f) => f.popups.some((p) => p.tone === 'damage')));
   assert.throws(() => call(0, 'battle/replay', { round: 1, replayId: 'other' }), reject('replay-unavailable'));
 });
 test('deterministic seeds yield identical full logs even after another battle', () => {
-  const p = { trained: {}, boons: { hp: 0, defence: 0, attack: 0 } };
+  const p = { team: [{ characterId: 'guo_jing', stars: 2 }, { characterId: 'duan_yu', stars: 1 }] };
   const first = tactics.fight(p, p, 123);
   tactics.fight(p, p, 321);
   assert.deepEqual(first, tactics.fight(p, p, 123));
@@ -112,13 +269,13 @@ test('disconnect visibly changes presence, recovery from disk preserves submissi
   assert.equal(call(1).battle.result.replayId, replayId);
   ack(call, 1);
   restart();
-  assert.equal(call(1).battle.acknowledged, 'attack');
+  assert.equal(call(1).battle.acknowledged, true);
   assert.equal(ack(call, 0).battle.round, 2);
 });
 test('a transient error resolving one duel cannot affect another room or duplicate rewards', () => {
   const pools = [setup(4), setup(2)];
   pools.forEach(pool => pool.start());
-  const saved = { version: 2, savedAt: 10000, rooms: pools.map(pool => pool.dump().rooms[0]) };
+  const saved = { version: 3, savedAt: 10000, rooms: pools.map(pool => pool.dump().rooms[0]) };
   const errors = [];
   let time = saved.savedAt, fights = 0;
   const server = createRooms({ saved, now: () => time, onTickError: e => errors.push(e.message),
@@ -132,13 +289,13 @@ test('a transient error resolving one duel cannot affect another room or duplica
   assert.equal(saved.rooms[0].phase, 'prep');
   assert.equal(saved.rooms[1].phase, 'result');
   assert.equal(saved.rooms[0].battle.history.length, 0);
-  assert(Object.values(saved.rooms[0].battle.stats).every(p => p.gold === 10 && p.missed === 0));
+  assert(Object.values(saved.rooms[0].battle.stats).every(p => p.gold === 4 && p.missed === 0));
   server.tick();
   for (const { phase, battle } of saved.rooms) {
     assert.equal(phase, 'result');
     assert.equal(battle.history.length, 1);
     assert(Object.values(battle.stats).every(p => p.missed === 1 && p.wins + p.losses === 1 &&
-      p.gold === (p.wins ? 15 : 13)));
+      p.gold === (p.wins ? 11 : 10)));
   }
 });
 
@@ -156,7 +313,7 @@ test('transient ledger errors retry the changed room and expired deletions witho
       if (!tried.has(key)) { tried.add(key); throw Error('ledger unavailable'); }
       written.set(key, data.rooms.find(r => r.id === key)?.phase);
     } });
-  time += DEFAULTS.lobbyGraceMs + 1;
+  time += Math.max(DEFAULTS.prepMs, DEFAULTS.lobbyGraceMs) + 1;
   server.tick();
   assert.deepEqual(failures, ['ledger unavailable', 'ledger unavailable']);
   assert.equal(written.size, 0);
@@ -186,8 +343,8 @@ test('a near-timeout restart grants recovery and does not immediately shorten an
   restart();
   const s = submit(call, 0, 2);
   assert.equal(s.deadline - s.serverTime, DEFAULTS.recoveryMs);
-  const trained = call(1, 'battle/train', { round: 2, characterId: 'guo_jing', count: 1 });
-  assert.equal(trained.deadline - trained.serverTime, DEFAULTS.prepMs);
+  const shopping = buy(call, 1, s.battle.offers[0].id);
+  assert.equal(shopping.deadline - shopping.serverTime, DEFAULTS.prepMs);
   submit(call, 1, 2);
   advanceWithoutRequests(DEFAULTS.resultMs - 500);
   restart();
@@ -233,7 +390,7 @@ test('forfeits remove both locked and unlocked players from the current prep cou
   assert.equal(s.battle.requiredCount, 2);
 });
 
-test('fast reward picks never erase a spectator’s defeat, even after restart', () => {
+test('quick acknowledgements never erase a spectator’s defeat, even after restart', () => {
   const { call, start, seats, restart, dump } = setup(4);
   start();
   for (const stats of Object.values(dump().rooms[0].battle.stats)) stats.hp = 1;
@@ -257,17 +414,17 @@ test('fast reward picks never erase a spectator’s defeat, even after restart',
   assert.throws(() => get(alive[0]), reject('round-mismatch'));
 });
 
-test('AFK with heartbeats and missing reward ACK never blocks progress', () => {
+test('AFK with heartbeats and missing result ACK never blocks progress', () => {
   const { call, start, next } = setup();
   start();
   for (let i = 1; i <= 3; ++i) {
     submit(call, 0, i);
-    for (let j = 0; j < 4; ++j) { next(10_000); call(1); }
+    for (let j = 0; j < DEFAULTS.prepMs && call(1).phase === 'prep'; j += 5000) { next(5000); call(1); }
     if (i === 3) break;
     assert.equal(call(1).battle.locked, 'auto');
     ack(call, 0, i);
     next(DEFAULTS.resultMs);
-    assert.equal(call(1).battle.boons.defence, i);
+    assert.equal(call(1).battle.team.length, 1);
     assert.equal(call(1).battle.round, i + 1);
   }
   const end = call(0);
@@ -313,7 +470,7 @@ for (const n of [2, 3, 4, 5, 6, 7, 8]) test(n + ' seats reach one immutable serv
   const { call, seats, start, rooms, id } = setup(n);
   if (n === 8) assert.throws(() => rooms.webJoin(id, {}), reject('room-full'));
   start();
-  for (let round = 1; round <= 8 && call(0).phase !== 'finished'; round++) {
+  for (let round = 1; round <= DEFAULTS.maxRounds && call(0).phase !== 'finished'; round++) {
     const living = () => seats.map((s, i) => call(i).battle.players.find((p) => p.id === s.playerId).alive ? i : -1).filter((i) => i >= 0);
     for (const i of living()) submit(call, i, round);
     if (call(0).phase === 'finished') break;
@@ -477,9 +634,9 @@ test('once the active players are done the clock shortens only for repeat AFK, a
   const short = submit(call, 1, 2);
   assert.equal(short.deadline - short.serverTime, DEFAULTS.idleGraceMs);
   next(4_000);
-  const recovered = call(2, 'battle/train', { round: 2, characterId: 'duan_yu', count: 1 });
+  const recovered = buy(call, 2, short.battle.offers[0].id);
   assert.equal(recovered.deadline - recovered.serverTime, DEFAULTS.prepMs - 4000);
-  assert.equal(recovered.battle.boons.defence, 1);
+  assert.deepEqual(recovered.battle.bought, [short.battle.offers[0].id]);
   const result = submit(call, 2, 2);
   assert.equal(result.phase, 'result');
   assert.equal(result.battle.players.find((p) => p.id === result.playerId).missed, 0);

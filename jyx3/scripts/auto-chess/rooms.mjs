@@ -1,11 +1,11 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
-export const PROTOCOL = 'jianghu-auto-chess/v2';
+export const PROTOCOL = 'jianghu-auto-chess/v3';
 export const APP_ID = 2098790;
 export const DEFAULTS = Object.freeze({
   capacity: 256, onlineMs: 15_000, lobbyGraceMs: 45_000, readyWaitMs: 25_000,
-  startMs: 45_000, idleRoomMs: 10 * 60_000, prepMs: 40_000, resultMs: 65_000,
-  missedRounds: 3, maxRounds: 8, retentionMs: 12 * 60 * 60_000,
+  startMs: 45_000, idleRoomMs: 10 * 60_000, prepMs: 55_000, resultMs: 65_000,
+  missedRounds: 3, maxRounds: 10, retentionMs: 12 * 60 * 60_000,
   idleGraceMs: 12_000, archiveCapacity: 1024, recoveryMs: 20_000,
   memberWaitMs: 2500, webRoomsPerOrigin: 12, steamRoomsPerAccount: 2,
 });
@@ -40,9 +40,13 @@ function participant(id, name, now, host) {
     members: [], owner: null, readyAt: host ? now : null };
 }
 
-function standings(r) {
+function standings(r, viewer) {
   const b = r.battle;
-  return r.players.map((p) => ({ id: p.id, displayName: p.displayName, ...b.stats[p.id] }))
+  return r.players.map(({ id, displayName }) => {
+    const { hp, maxHp, alive, wins, losses, streak, missed, outRound, exit, gold } = b.stats[id];
+    return { id, displayName, hp, maxHp, alive, wins, losses, streak, missed, outRound, exit,
+      ...(viewer && viewer !== id ? {} : { gold }) };
+  })
     .sort((a, c) => Number(c.alive) - Number(a.alive) ||
       (c.outRound ?? 0) - (a.outRound ?? 0) || c.hp - a.hp || c.wins - a.wins ||
       a.losses - c.losses || seedFor(b.seed, a.id) - seedFor(b.seed, c.id));
@@ -61,12 +65,12 @@ function finish(r, now, reason) {
   b.finishedAt = now;
   b.reason = reason;
   b.winnerId = ranked.find((p) => p.alive)?.id ?? null;
-  b.final = ranked.map(({ trained, boons, ...row }) => row);
+  b.final = ranked;
 }
 
-function beginRound(r, now, rules) {
+function beginRound(r, now, rules, tactics) {
   const b = r.battle;
-  // A survivor can pick a reward before a defeated peer even receives its next
+  // A survivor can continue before a defeated peer even receives its next
   // heartbeat. Keep just the last personal defeat for each eliminated participant.
   for (const duel of b.duels ?? []) {
     for (const id of [duel.left, duel.right]) {
@@ -81,8 +85,10 @@ function beginRound(r, now, rules) {
   b.round += 1;
   b.participants = active(r).map((p) => p.id);
   b.preparingAt = now;
+  b.offers = tactics.market.deal(b.round, seedFor(b.seed, 'draft'), seedFor(b.seed, 'shop', b.round));
+  for (const id of b.participants) b.stats[id].bought = [];
   b.engaged = {};
-  b.prepGrace = b.rewardGrace = false;
+  b.prepGrace = b.resultGrace = false;
   b.locked = {};
   b.acks = {};
   b.results = {};
@@ -90,25 +96,17 @@ function beginRound(r, now, rules) {
   b.resolvedAt = 0;
 }
 
-function applyReward(s, reward) {
-  s.boons[reward]++;
-  if (reward === 'hp') {
-    s.maxHp += 18;
-    s.hp = Math.min(s.maxHp, s.hp + 10);
-  }
-}
-
-function createBattle(r, now, rules, seats) {
+function createBattle(r, now, rules, seats, tactics) {
   const ids = seats.map((p) => p.id);
   check(unique(ids).length === seats.length && seats.length >= 2 && seats.length <= 8, 'need-two-players');
   r.players = seats;
   if (!ids.includes(r.host)) r.host = ids[0];
   r.battle = { seed: token(), round: 0, history: [], startedAt: now,
     stats: Object.fromEntries(ids.map((id) => [id, {
-      hp: 100, maxHp: 100, wins: 0, losses: 0, streak: 0, gold: 10, missed: 0, byes: 0,
-      alive: true, trained: {}, boons: { hp: 0, attack: 0, defence: 0 },
+      hp: 100, maxHp: 100, wins: 0, losses: 0, streak: 0, lossStreak: 0, gold: 4, missed: 0, byes: 0,
+      alive: true, team: [], shopLevel: 1, bought: [],
     }])) };
-  beginRound(r, now, rules);
+  beginRound(r, now, rules, tactics);
 }
 
 function resolveRound(r, now, rules, tactics) {
@@ -118,7 +116,11 @@ function resolveRound(r, now, rules, tactics) {
   if (participants.length <= 1) { finish(r, now, 'last-standing'); return; }
   for (const p of participants) {
     const stats = b.stats[p.id];
-    if (b.locked[p.id] === 'auto') stats.missed++;
+    if (!stats.team.length && b.round === 1) {
+      const pick = b.offers[seedFor(b.seed, 'timeout', p.id) % b.offers.length];
+      stats.team = [{ characterId: pick.id, stars: 1 }];
+    }
+    if (b.locked[p.id] === 'auto' && !b.engaged[p.id]) stats.missed++;
     else stats.missed = 0;
     if (stats.missed >= rules.missedRounds) drop(stats, b.round, 'idle');
   }
@@ -134,8 +136,7 @@ function resolveRound(r, now, rules, tactics) {
     const bye = ids.reduce((a, c) => b.stats[c].byes < b.stats[a].byes ? c : a);
     ids.splice(ids.indexOf(bye), 1);
     b.stats[bye].byes++;
-    b.stats[bye].gold += 3;
-    b.results[bye] = { outcome: 'bye', damage: 0, opponentId: null, rewardGold: 3 };
+    b.results[bye] = { outcome: 'bye', damage: 0, opponentId: null, ...tactics.market.income(b.stats[bye], 'bye', 0) };
   }
   while (ids.length) {
     const left = ids.shift(), right = ids.shift();
@@ -143,18 +144,18 @@ function resolveRound(r, now, rules, tactics) {
     const winner = duel.leftWon ? left : right;
     const loser = winner === left ? right : left;
     const w = b.stats[winner], l = b.stats[loser];
-    const damage = Math.min(l.hp, 16 + duel.survivors * 3 + (b.round - 1) * 2);
-    const reward = 5 + Math.min(5, w.streak);
-    w.gold += reward;
-    w.wins++; w.streak++;
+    const damage = Math.min(l.hp, 9 + duel.survivors * 2 + Math.floor((b.round - 1) * 1.5));
+    w.wins++; w.streak++; w.lossStreak = 0;
     l.hp -= damage;
-    l.gold += 3; l.losses++; l.streak = 0;
+    l.losses++; l.streak = 0; l.lossStreak++;
     if (!l.hp) drop(l, b.round, 'defeat');
     const replayId = digest(JSON.stringify(duel.playback)).slice(0, 16);
     b.duels.push({ left, right, replayId, playback: duel.playback });
     const common = { replayId, capped: duel.capped };
-    b.results[winner] = { ...common, outcome: 'victory', opponentId: loser, damage: 0, rewardGold: reward };
-    b.results[loser] = { ...common, outcome: 'defeat', opponentId: winner, damage, rewardGold: 3 };
+    b.results[winner] = { ...common, outcome: 'victory', opponentId: loser, damage: 0,
+      ...tactics.market.income(w, 'victory', 0) };
+    b.results[loser] = { ...common, outcome: 'defeat', opponentId: winner, damage,
+      ...tactics.market.income(l, 'defeat', l.lossStreak) };
   }
   b.resolvedAt = now;
   b.recoveryUntil = 0;
@@ -202,16 +203,15 @@ function advanceBattle(r, now, rules, tactics) {
     const pending = alive.filter((p) => !b.acks[p.id]);
     if (now < r.deadline && pending.length) {
       const cutoff = b.resolvedAt + rules.idleGraceMs;
-      if (pending.length < alive.length && cutoff < r.deadline && !b.rewardGrace &&
-        pending.every((p) => b.locked[p.id] === 'auto')) {
-        b.rewardGrace = true;
+      if (pending.length < alive.length && cutoff < r.deadline && !b.resultGrace &&
+        pending.every((p) => b.locked[p.id] === 'auto' && !b.engaged[p.id])) {
+        b.resultGrace = true;
         r.deadline = Math.min(r.deadline, Math.max(now + 3000, cutoff, b.recoveryUntil ?? 0));
         return true;
       }
       return false;
     }
-    for (const p of alive) if (!b.acks[p.id]) applyReward(b.stats[p.id], 'defence');
-    beginRound(r, now, rules);
+    beginRound(r, now, rules, tactics);
     return true;
   }
   return false;
@@ -233,11 +233,12 @@ export function createRooms({ tactics, now = Date.now, settings = {}, saved, onC
   const pendingWrites = new Set();
   function persist(changed) {
     if (changed) pendingWrites.add(changed);
-    onChange({ version: 2, savedAt: now(), rooms: [...rooms.values()] }, changed);
+    onChange({ version: 3, savedAt: now(), rooms: [...rooms.values()] }, changed);
     if (changed) pendingWrites.delete(changed);
     else pendingWrites.clear();
   }
-  if (saved?.version === 2) {
+  if (saved && saved.version !== 3) throw Error('Incompatible room store');
+  if (saved) {
     const restart = now();
     for (const room of saved.rooms) {
       if (room.phase === 'prep' || room.phase === 'result') {
@@ -248,13 +249,13 @@ export function createRooms({ tactics, now = Date.now, settings = {}, saved, onC
         b.recoveryUntil = recovery;
         room.deadline = Math.max(room.deadline, recovery);
         if (room.phase === 'prep') {
-          // A player returning during grace can still train to reclaim a full prep window.
+          // A player returning during grace can still shop to reclaim a full prep window.
           b.preparingAt = restart;
           b.prepGrace = nearTimeout || !!b.prepGrace;
         } else if (nearTimeout || restart - b.resolvedAt > rules.resultMs) {
           b.resolvedAt = restart;
           room.deadline = restart + duration;
-          b.rewardGrace = false;
+          b.resultGrace = false;
         }
         room.revision++;
       } else if (room.phase === 'room' && restart - saved.savedAt < rules.idleRoomMs) {
@@ -348,7 +349,7 @@ export function createRooms({ tactics, now = Date.now, settings = {}, saved, onC
         changed = true;
       }
       if (at >= r.deadline) {
-        createBattle(r, at, rules, ready);
+        createBattle(r, at, rules, ready, tactics);
         changed = true;
       }
     } else if (r.eligibleSince != null) {
@@ -399,11 +400,12 @@ export function createRooms({ tactics, now = Date.now, settings = {}, saved, onC
     const required = r.phase === 'prep' ? active(r).map(x => x.id) : b?.participants;
     const battle = !b ? null : {
       round: b.round, roundId: r.id + ':' + b.round, winnerId: b.winnerId ?? null, reason: b.reason,
-      players: b.final || standings(r).map(({ trained, boons, ...row }) => row),
+      players: b.final || standings(r, p.id),
       submittedCount: required.filter(id => b.locked[id]).length, requiredCount: required.length,
-      locked: b.locked[p.id] ?? null, acknowledged: b.acks[p.id] ?? null,
+      locked: b.locked[p.id] ?? null, acknowledged: !!b.acks[p.id],
       result: last ? { ...last.result, replayRound: last.round, replayAt: last.resolvedAt } : b.results[p.id] ?? null,
-      trained: { ...me.trained }, boons: { ...me.boons },
+      offers: r.phase === 'prep' && me.alive ? b.offers.map(o => ({ ...o })) : [],
+      team: tactics.describe(me), ...tactics.market.describe(me),
       missedLimit: rules.missedRounds, serverTime: at, resolvedAt: b.resolvedAt,
     };
     return { phase: r.phase, room: summary(r), playerId: p.id, players, revision: r.revision,
@@ -537,7 +539,7 @@ export function createRooms({ tactics, now = Date.now, settings = {}, saved, onC
       check(r.host === p.id, 'host-only', 403);
       if (!b) {
         check(canStart(r, at), 'players-not-ready');
-        createBattle(r, at, rules, onlineReady(r, at));
+        createBattle(r, at, rules, onlineReady(r, at), tactics);
         touch(r);
       }
       return view(r, p);
@@ -568,30 +570,26 @@ export function createRooms({ tactics, now = Date.now, settings = {}, saved, onC
     if (action === 'battle/submit' && b.locked[p.id]) return view(r, p);
     if (action === 'battle/ack' && (r.phase === 'finished' || b.acks[p.id])) return view(r, p);
     check(stat.alive && r.phase !== 'finished', 'not-active');
-    if (action === 'battle/train') {
-      const cid = body.characterId;
+    if (['battle/pick', 'battle/buy', 'battle/upgrade'].includes(action)) {
       check(r.phase === 'prep' && !b.locked[p.id], 'formation-locked');
-      check(tactics.ids.includes(cid), 'unknown-character', 400);
-      const count = stat.trained[cid] || 0;
-      // Target count, not an additive purchase. A retried request never charges twice.
-      if (body.count === count) return view(r, p);
-      check(body.count === count + 1 && count < 19 && stat.gold >= 2, 'invalid-training');
-      stat.trained[cid] = body.count;
-      (b.engaged ??= {})[p.id] = true;
+      check((b.round === 1) === (action === 'battle/pick'), 'wrong-market');
+      const accepted = tactics.market.trade(stat, b.offers, action, body);
+      if (typeof accepted === 'string') throw new RoomError(accepted);
+      if (!accepted) return view(r, p);
+      b.engaged[p.id] = true;
       if (b.prepGrace) {
         r.deadline = Math.max(r.deadline, (b.preparingAt ?? at) + rules.prepMs);
         b.prepGrace = false;
       }
-      stat.gold -= 2;
     } else if (action === 'battle/submit') {
       check(r.phase === 'prep', 'formation-locked');
-      check(!['power', 'defence', 'hp', 'roster', 'intent', 'outcome', 'winnerId'].some((k) => k in body), 'unexpected-stats', 400);
+      check(!['power', 'defence', 'hp', 'roster', 'intent', 'outcome', 'winnerId', 'team', 'gold', 'stars',
+        'shopLevel', 'skills', 'reward'].some((k) => k in body), 'unexpected-stats', 400);
+      check(stat.team.length, 'pick-first');
       b.locked[p.id] = 'player';
     } else if (action === 'battle/ack') {
       check(r.phase === 'result', 'result-not-ready');
-      check(['hp', 'attack', 'defence'].includes(body.reward), 'invalid-reward', 400);
-      b.acks[p.id] = body.reward;
-      applyReward(stat, body.reward);
+      b.acks[p.id] = true;
     } else {
       throw new RoomError('not-found', 404);
     }

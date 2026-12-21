@@ -1312,7 +1312,7 @@
 }
 
 /* ==========================================================================
-   3-Pick-1 Interactive Card Draft / Gacha Stage (`kind: 'cardDraft'`)
+   Interactive Card Draft / Gacha Stage (`kind: 'cardDraft'`)
    ========================================================================== */
 
 .cp-draft-stage {
@@ -1360,6 +1360,19 @@
   gap: clamp(14px, 2.2cqw, 26px);
   perspective: 1400px;
   padding: 6px 4px 10px;
+}
+
+/* Keep four choices in one row on wide screens and in pairs on tablets. */
+@media (min-width: 721px) {
+  .cp-draft-grid:has(> .cp-draft-slot:nth-child(4):last-child) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1000px) {
+  .ink-cp--xl .cp-draft-grid:has(> .cp-draft-slot:nth-child(4):last-child) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+  }
 }
 
 /* Individual 3D Card Wrapper */

@@ -717,6 +717,8 @@ export interface CustomPanelDraftCard {
   badge?: string;
   cardBackTitle?: string;
   cardBackSubtitle?: string;
+  /** Button label once this card is selected. Defaults to the original destiny draw text. */
+  selectedLabel?: string;
   disabled?: boolean;
   disabledReason?: string;
   action: CustomPanelAction;

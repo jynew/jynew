@@ -9,7 +9,13 @@ export function openLedger(legacy) {
   const file = legacy + '.sqlite';
   const db = new DatabaseSync(file);
   fs.chmodSync(file, 0o600);
-  db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS rooms(id TEXT PRIMARY KEY, payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS checkpoint(n INTEGER PRIMARY KEY CHECK(n=1), savedAt INTEGER NOT NULL)');
+  // Do not silently reinterpret a pre-market v2 database if an old path is supplied.
+  const version = db.prepare('PRAGMA user_version').get().user_version;
+  if (version !== 3 && (version !== 0 || db.prepare("SELECT 1 FROM sqlite_master WHERE type='table'").get())) {
+    db.close();
+    throw new Error('Incompatible room store');
+  }
+  db.exec('PRAGMA user_version=3; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS rooms(id TEXT PRIMARY KEY, payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS checkpoint(n INTEGER PRIMARY KEY CHECK(n=1), savedAt INTEGER NOT NULL)');
   if (process.platform !== 'win32') {
     for (const sidecar of [file + '-wal', file + '-shm']) {
       if (fs.existsSync(sidecar)) fs.chmodSync(sidecar, 0o600);
@@ -39,12 +45,12 @@ export function openLedger(legacy) {
   const checkpoint = db.prepare('SELECT savedAt FROM checkpoint WHERE n=1');
   if (!checkpoint.get()) {
     const first = fs.existsSync(legacy) ? JSON.parse(fs.readFileSync(legacy, 'utf8')) :
-      { version: 2, rooms: [], savedAt: Date.now() };
-    if (first?.version !== 2 || !Array.isArray(first.rooms)) throw new Error('Incompatible room store');
+      { version: 3, rooms: [], savedAt: Date.now() };
+    if (first?.version !== 3 || !Array.isArray(first.rooms)) throw new Error('Incompatible room store');
     write(first);
   }
   return {
-    load: () => ({ version: 2, savedAt: checkpoint.get().savedAt,
+    load: () => ({ version: 3, savedAt: checkpoint.get().savedAt,
       rooms: db.prepare('SELECT payload FROM rooms').all().map((row) => JSON.parse(row.payload)) }),
     write,
     close: () => db.close(),

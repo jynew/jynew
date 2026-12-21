@@ -7,7 +7,7 @@ import { PROTOCOL } from './rooms.mjs';
 
 const local = process.argv.includes('--local');
 if (local === process.argv.includes('--kysol')) throw Error('Choose --local or --kysol for an 8-seat Web match');
-const base = local ? 'http://127.0.0.1:' + Number(process.env.JYX3_TEST_PORT || 8797) + '/api/jyx3-auto-chess/' : 'https://kysol.xiastart.com/api/jyx3-auto-chess/';
+const base = local ? 'http://127.0.0.1:' + Number(process.env.JYX3_TEST_PORT || 8798) + '/api/jyx3-auto-chess/v3/' : 'https://kysol.xiastart.com/api/jyx3-auto-chess/v3/';
 const start = Date.now();
 const log = (event, data = {}) => console.log(JSON.stringify({
   at: new Date().toISOString(), elapsedMs: Date.now() - start, source: 'web', event, ...data,
@@ -36,7 +36,7 @@ async function post(route, data, checkBeforeRetry = true) {
         if (action === 'ready' && (latest.battle || latest.players.some(p => p.id === playerId && p.ready))) return latest;
         if (round && latest.battle?.round > round) return latest;
         if (action === 'submit' && latest.battle?.locked === 'player') return latest;
-        if (action === 'ack' && latest.battle?.acknowledged === data.reward) return latest;
+        if (action === 'ack' && latest.battle?.acknowledged) return latest;
       }
     }
   }
@@ -76,7 +76,7 @@ try {
   log('server-auto-start', { seats: began.players.length });
   const idle = seats[7], quitter = seats[4];
   let final, duels = 0, byes = 0, frames = 0;
-  for (let round = 1; round <= 8; ++round) {
+  for (let round = 1; round <= 10; ++round) {
     // Give the lobby a normal preparation interval. All eight processes share one public IP.
     await wait(3100);
     if (round === 2) {
@@ -86,10 +86,30 @@ try {
     const before = await call(host);
     const active = seats.filter(p => stat(before, p).alive);
     const locking = active.filter(p => p !== idle);
-    await Promise.all(locking.map(p => call(p, 'battle/submit', { round })));
+    const preparations = await sync(locking);
+    const offers = preparations[0].battle.offers;
+    assert(preparations.every(s => isDeepStrictEqual(s.battle.offers, offers)));
+    await Promise.all(locking.map(async (p, i) => {
+      const { team, upgradeCost, shopLevel, capacity } = preparations[i].battle;
+      const gold = stat(preparations[i], p).gold;
+      if (round === 1) {
+        await call(p, 'battle/pick', { round, offerId: offers[i % 4].id });
+      } else if (team.length >= capacity && upgradeCost && gold >= upgradeCost && i % 2 === 0) {
+        await call(p, 'battle/upgrade', { round, level: shopLevel + 1 });
+      } else {
+        const recruit = offers.find(o => o.kind === 'hero' && team.some(m => m.characterId === o.id && m.stars < 3)) ||
+          (team.length < capacity && offers.find(o => o.kind === 'hero' && !team.some(m => m.characterId === o.id)));
+        const offer = recruit || offers.find(o => o.kind === 'weapon' && !team[0].weaponId);
+        if (offer && gold >= offer.price) {
+          await call(p, 'battle/buy', { round, offerId: offer.id, target: team[0].characterId });
+        }
+      }
+      await call(p, 'battle/submit', { round });
+    }));
     const results = await barrier(s => s.phase === 'result' || s.phase === 'finished');
     const summary = results[0];
-    assert(results.every(s => s.battle.round === round && isDeepStrictEqual(s.battle.players, summary.battle.players)));
+    const publicRanks = s => s.battle.players.map(({ gold, ...row }) => row);
+    assert(results.every(s => s.battle.round === round && isDeepStrictEqual(publicRanks(s), publicRanks(summary))));
     assert.equal(stat(summary, idle).missed, Math.min(round, 3));
     if (round === 3) {
       assert.equal(stat(summary, idle).exit, 'idle');
@@ -124,7 +144,7 @@ try {
     if (summary.phase === 'finished') { final = summary; break; }
     const eligible = seats.filter(p => stat(summary, p).alive && p !== idle);
     await wait(5500);
-    await Promise.all(eligible.map(p => call(p, 'battle/ack', { round, reward: 'attack' })));
+    await Promise.all(eligible.map(p => call(p, 'battle/ack', { round })));
     await barrier(s => s.phase === 'prep' && s.battle.round === round + 1);
   }
   assert(final?.battle.winnerId && duels && byes);

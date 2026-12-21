@@ -3,9 +3,9 @@
   "meta": {
     "id": "jianghu-auto-chess",
     "name": "江湖棋局·联机自走棋",
-    "version": "2.0.0",
+    "version": "3.0.0",
     "author": "JYX3 Creator",
-    "description": "进入联机大厅创建或加入房间，至少 2 人准备后开局。每轮花银两修炼侠客，锁定阵容后自动交锋，战后选择奖励。最多 8 轮，由亚服结算排名。掉线后可重回棋局。网页与 Steam 各有独立大厅。",
+    "description": "开局从四名随机侠客中选一名，侠客和武学均从 1 级起步。每轮所有玩家看到相同的侠客、神兵和秘籍，各自购买。重复招募可升星，攒银两吃利息，升级商店能让更多侠客上阵。2–8 人自动交锋，最多 10 轮，由亚服结算排名。断线可重连，网页与 Steam 大厅独立。",
     "tags": [
       "自走棋",
       "联机",
@@ -14,19 +14,10 @@
     ]
   },
   "startSceneId": "scene_start",
-  "protagonistId": "protagonist",
-  "startingPartyIds": [
-    "guo_jing",
-    "huang_rong",
-    "duan_yu"
-  ],
-  "startingSilver": 100,
-  "startingItems": [
-    {
-      "itemId": "jinchuang_pill",
-      "count": 3
-    }
-  ],
+  "protagonistId": "qiao_feng",
+  "startingPartyIds": [],
+  "startingSilver": 0,
+  "startingItems": [],
   "sceneOrder": [
     "scene_start"
   ],
@@ -36,15 +27,15 @@
   "preset": "classic-wuxia",
   "entryScript": "index",
   "network": {
-    "steamLobby": "v2",
+    "steamLobby": "v3",
     "allow": [
-      "https://kysol.xiastart.com/api/jyx3-auto-chess/"
+      "https://kysol.xiastart.com/api/jyx3-auto-chess/v3/"
     ],
     "reason": "用于向亚服验证 Steam 身份、同步房间、接收战斗记录和找回中断的对局。"
   },
   "rules": {
-    "maxTeamSize": 8,
-    "maxBattlePartySize": 6,
+    "maxTeamSize": 4,
+    "maxBattlePartySize": 4,
     "defaultMaxLevel": 30
   },
   "jyx2Meta": {

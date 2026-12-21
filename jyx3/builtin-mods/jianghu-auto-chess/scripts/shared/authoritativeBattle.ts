@@ -1,5 +1,6 @@
 // @mod-owned
-import type { BattlePlayback, Jyx3Sdk } from 'jyx3';
+import type { BattlePlayback } from 'jyx3';
+import type { Income, MarketView } from './market';
 import type { MultiplayerSession, SessionSnapshot } from './multiplayerSession';
 
 export interface Standing {
@@ -11,12 +12,12 @@ export interface Standing {
   wins: number;
   losses: number;
   streak: number;
-  gold: number;
+  gold?: number;
   missed: number;
   outRound?: number;
   exit?: 'idle' | 'forfeit' | 'defeat';
 }
-export interface Battle {
+export interface Battle extends MarketView {
   round: number;
   roundId: string;
   resolvedAt: number;
@@ -26,15 +27,12 @@ export interface Battle {
   submittedCount: number;
   requiredCount: number;
   locked: 'player' | 'auto' | null;
-  acknowledged: string | null;
+  acknowledged: boolean;
   missedLimit: number;
-  trained: Record<string, number>;
-  boons: { attack: number; defence: number; hp: number };
-  result: null | {
+  result: null | Income & {
     outcome: 'victory' | 'defeat' | 'bye';
     opponentId: string | null;
     damage: number;
-    rewardGold: number;
     replayId?: string;
     replayRound?: number;
     replayAt?: number;
@@ -57,20 +55,6 @@ export function playbackTiming(resolvedAt: number, serverTime: number, finished:
     // A player returning to an already archived final can still watch it from the start.
     elapsedMs: finished && offset > 10000 ? 0 : Math.max(0, offset),
   };
-}
-
-// A projection of server-owned upgrades for the party sheet only. Never send these stats upstream.
-export function showRoster(sdk: Jyx3Sdk, b: Battle) {
-  for (const role of sdk.state.getParty()) {
-    const def = sdk.data.characters[role.characterId];
-    if (!def) continue;
-    const n = b.trained[role.characterId] || 0;
-    const maxHp = def.maxHp + (n + b.boons.hp) * 18;
-    const attack = def.attack + n * 4 + b.boons.attack * 5;
-    const defence = def.defence + n * 2 + b.boons.defence * 6;
-    if (role.attack === attack && role.defence === defence && role.maxHp === maxHp && role.hp === maxHp && role.level === def.level + n) continue;
-    sdk.state.updateRole(role.characterId, { level: def.level + n, attack, defence, maxHp, hp: maxHp });
-  }
 }
 
 export async function fetchPlayback(mp: Session, s: Snapshot) {

@@ -61,14 +61,22 @@
     "originX": -12,
     "originZ": -10,
     "cells": {
+      "2,0": "player_spawn",
       "2,3": "player_spawn",
-      "2,4": "player_spawn",
-      "2,5": "player_spawn",
       "2,6": "player_spawn",
+      "2,9": "player_spawn",
+      "9,0": "enemy_spawn",
       "9,3": "enemy_spawn",
-      "9,4": "enemy_spawn",
-      "9,5": "enemy_spawn",
-      "9,6": "enemy_spawn"
-    }
+      "9,6": "enemy_spawn",
+      "9,9": "enemy_spawn"
+    },
+    "playerSpawnOrder": [
+      { "col": 2, "row": 3 }, { "col": 2, "row": 6 },
+      { "col": 2, "row": 0 }, { "col": 2, "row": 9 }
+    ],
+    "enemySpawnOrder": [
+      { "col": 9, "row": 3 }, { "col": 9, "row": 6 },
+      { "col": 9, "row": 0 }, { "col": 9, "row": 9 }
+    ]
   }
 }

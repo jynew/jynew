@@ -123,7 +123,7 @@ describe('recorded tactical actions', () => {
   it('accepts real tactical replays and drops foreign fields and mutable references', () => {
     const mod = readBuiltinProject('autochess');
     const engine = createTactics(mod);
-    const stats = { trained: { guo_jing: 1 }, boons: { attack: 1, defence: 0, hp: 1 } };
+    const stats = { team: [{ characterId: 'guo_jing', stars: 2, weaponId: '109', manualId: '79', manualLevel: 1 }] };
     const report = engine.fight(stats, stats, 1037).playback;
     expect(report.frames.some(frame => frame.cast)).toBe(true);
     Object.assign(report.initial.units[0], { tags: { extra: 1 }, sessionId: 'untrusted' });

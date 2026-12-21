@@ -3,10 +3,11 @@ import type { CustomPanelSpec, Jyx3Sdk } from 'jyx3';
 import type { RoomSummary } from '../shared/multiplayerSession';
 import { me, opponent, remaining, type Session, type Snapshot, type Standing } from '../shared/authoritativeBattle';
 
+import { action, back, type Action, type Widgets } from './panelActions';
+import { marketPanel } from './marketPanel';
+
 export const PANEL = 'jh_auto_chess';
 type Translate = Jyx3Sdk['i18n']['t'];
-type Action = NonNullable<CustomPanelSpec['footerActions']>[number];
-type Widgets = NonNullable<CustomPanelSpec['widgets']>;
 export interface PanelState {
   rooms: RoomSummary[];
   busy: boolean;
@@ -16,19 +17,14 @@ export interface PanelState {
   alias: string;
   notice: string;
   retryReplay: boolean;
+  targetOffer?: string;
 }
-const action = (label: string, api: string, tone: Action['tone'] = 'secondary',
-  args: unknown[] = [], disabled = false): Action => ({
-  id: api + '_' + args.join('_'), label, actionApi: 'Jh' + api, actionArgs: args, tone, disabled,
-});
 const reason: Record<string, string> = {
-  'last-standing': '决出胜者', 'round-limit': '八轮战罢，按声望排名',
+  'last-standing': '决出胜者', 'round-limit': '十轮战罢，按声望排名',
   idle: '连续缺席判离', forfeit: '对手认输', abandoned: '全员离席，流局',
 };
 const exitName = (p: Standing) => p.exit === 'idle' ? '缺席' : p.exit === 'forfeit' ? '认输' :
   p.exit === 'defeat' ? '淘汰' : '在局';
-const rewardName: Record<string, string> = { hp: '生生不息', attack: '破阵诀', defence: '金钟罩' };
-const back = () => action('暂离', 'Pause');
 const leave = () => action('返回大厅', 'Leave');
 
 // Scene loading is also triggered when a tactical battle hands control back. Keep
@@ -94,7 +90,7 @@ export function panel(sdk: Jyx3Sdk, mp: Session, ui: PanelState, waitingForBattl
           action: action('加入房间', 'Join', 'primary', [r.id], ui.busy || !!saved),
         })) } : { kind: 'text', lines: [ui.busy ? '正在寻访各路侠客…' : '暂无空房。创建房间，等候少侠入席。'] },
       ],
-      footerHint: '修炼侠客 · 自动交锋 · 战后择一',
+      footerHint: '自选首发 · 招募升星 · 自动交锋',
       footerActions: [action('刷新', 'Refresh', 'secondary', [], ui.busy), saved
         ? action('放弃旧席位', 'Discard', 'danger', [], ui.busy)
         : action('创建房间', 'Create', 'primary', [], ui.busy)],
@@ -165,55 +161,24 @@ export function panel(sdk: Jyx3Sdk, mp: Session, ui: PanelState, waitingForBattl
     widgets: [...banner, ranks(s, t)], footerHint: '比赛继续，留在此处可查看最终名次。',
     footerActions: [...retry, back(), leave()],
   };
-  if (s.phase === 'prep') return {
-    ...base, title: t('整军备战 · {round}', { round }), subtitle: info, size: 'xl', seal: '备战',
-    headerBadges: battleBadges,
-    widgets: [...banner,
-      { kind: 'progress', label: t(b.locked ? '已锁定阵容，等候对手' : '出战准备') +
-        (missing ? '　·　' + t('{n} 人重连中，超时自动出战', { n: missing }) : ''), value: b.submittedCount,
-        max: b.requiredCount, hint: t('{n} / {max} 人锁定', { n: b.submittedCount, max: b.requiredCount }) },
-      { kind: 'cards', columns: 2, items: sdk.state.getParty().slice(0, 4).map((role) => {
-        const n = b.trained[role.characterId] || 0;
-        return {
-          id: role.characterId, title: role.name, portraitId: role.portraitId, subtitle: role.title,
-          description: t('攻 {atk}　防 {def}　气血 {hp}', { atk: role.attack, def: role.defence, hp: role.maxHp }),
-          badge: t('修炼 {n} 次', { n }),
-          action: action('修炼 · 2 两', 'Train', 'secondary', [b.round, role.characterId, n + 1],
-            lock || !!b.locked || self.gold < 2 || n >= 19),
-        };
-      }) },
-    ],
-    footerHint: self.missed ? t('已连续缺席 {n} 轮，连续 {max} 轮将离席', { n: self.missed, max: b.missedLimit }) :
-      t('逾时自动出战 · 连续 {n} 轮缺席将离席', { n: b.missedLimit }),
-    footerActions: [action('认输', 'Confirm', 'danger'), back(),
-      action(b.locked ? '已出战' : '锁定出战', 'Submit', 'primary', [b.round], lock || !!b.locked)],
-  };
+  if (s.phase === 'prep') return marketPanel(sdk, s, base, banner, count, missing, lock, ranks(s, t), ui.targetOffer);
   const result = b.result!;
   const rival = opponent(s);
   const summary = (result.outcome === 'bye' ? t('本轮轮空') :
     t(result.outcome === 'victory' ? '胜过 {name}' : '惜败于 {name}', { name: rival?.displayName || t('对手') })) +
     (result.damage ? '　' + t('声望 −{n}', { n: result.damage }) : '') + '　' + t('银两 +{n}', { n: result.rewardGold });
-  if (b.acknowledged) return {
-    ...base, title: t('战后休整 · {round}', { round }), subtitle: summary, headerBadges: battleBadges,
-    widgets: [...banner, { kind: 'banner', title: t('已领悟「{name}」', { name: t(rewardName[b.acknowledged]) }),
-      subtitle: missing ? t('{n} 人重连中，倒计时结束自动开局。', { n: missing }) : '等候其他侠客，倒计时结束自动开局。' }, ranks(s, t)],
-    footerActions: [back()],
-  };
+  const income = t('底银 {base}　利息 {interest}　奖励 {bonus}', {
+    base: result.base, interest: result.interest, bonus: result.bonus,
+  });
   return {
-    ...base, title: t('战后悟道 · {round}', { round }), subtitle: summary, headerBadges: battleBadges,
-    size: 'xl', theme: 'ritual', seal: '奇遇',
+    ...base, title: t('战后休整 · {round}', { round }), subtitle: summary, headerBadges: battleBadges, seal: '战报',
     widgets: [...banner, {
-      kind: 'cardDraft', draftId: b.roundId, revealMode: 'instant',
-      prompt: '任选一门，本局生效', hint: '超时自动选取金钟罩',
-      cards: (['hp', 'attack', 'defence'] as const).map((kind, i) => ({
-        id: kind, title: rewardName[kind], glyph: ['生', '攻', '守'][i],
-        rarity: (['rare', 'legendary', 'epic'] as const)[i],
-        highlight: ['全队气血上限 +18', '全队攻击 +5', '全队防御 +6'][i],
-        description: ['声望上限 +18，恢复 10 声望', '集中火力，抢占先机', '稳守阵形，抵御强敌'][i],
-        disabled: lock, action: action('领悟', 'Reward', 'gold', [b.round, kind], lock),
-      })),
-    }],
+      kind: 'banner', tone: 'gold', title: income,
+      subtitle: b.acknowledged ? (missing ? t('{n} 人重连中，倒计时结束自动开局。', { n: missing }) :
+        '等候其他侠客，倒计时结束自动开局。') : '下轮全场同步换货，可购买侠客、神兵和秘籍。',
+    }, ranks(s, t)],
     footerHint: (b.locked === 'auto' ? t('本轮自动出战') + '　' : '') + (id ? t('战报 {id}', { id }) : t('轮空不扣声望')),
-    footerActions: [...retry, back()],
+    footerActions: [...retry, back(), action(b.acknowledged ? '已准备' : '前往商店', 'Continue', 'primary',
+      [b.round], lock || b.acknowledged)],
   };
 }

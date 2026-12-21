@@ -1,4 +1,4 @@
-// Read-only operator check for a specified completed match on the v2 service.
+// Read-only operator check for a specified completed match on the v3 service.
 // Output deliberately omits account IDs, account names, tokens, Steam tickets and the battle seed.
 import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
@@ -10,7 +10,7 @@ const roomId = args.find((s) => !s.startsWith('--'));
 if (typeof roomId !== 'string' || !(web ? /^room_[0-9a-f]{20}$/ : /^\d{18}$/).test(roomId)) {
   throw Error('Specify a native Steam lobby ID, or use --web explicitly with a web room ID.');
 }
-const path = (process.env.JYX3_AUTOCHESS_DATA || '/var/lib/jyx3-auto-chess-v2/rooms.json') + '.sqlite';
+const path = (process.env.JYX3_AUTOCHESS_DATA || '/var/lib/jyx3-auto-chess-v3/rooms.json') + '.sqlite';
 const db = new DatabaseSync(path, { readOnly: true });
 const found = db.prepare('SELECT payload FROM rooms WHERE id=?').get(roomId);
 db.close();

@@ -15,8 +15,8 @@ const { openSteamVerifier } = await import(pathToFileURL(path.join(modules, 'ste
 const { openLedger } = await import(pathToFileURL(path.join(modules, 'ledger.mjs')));
 const { createTactics } = await import(pathToFileURL(path.join(built, 'tactics.mjs')));
 
-const prefix = process.env.JYX3_AUTOCHESS_PREFIX || '/api/jyx3-auto-chess';
-const file = process.env.JYX3_AUTOCHESS_DATA || '/var/lib/jyx3-auto-chess-v2/rooms.json';
+const prefix = process.env.JYX3_AUTOCHESS_PREFIX || '/api/jyx3-auto-chess/v3';
+const file = process.env.JYX3_AUTOCHESS_DATA || '/var/lib/jyx3-auto-chess-v3/rooms.json';
 const origins = new Set((process.env.JYX3_AUTOCHESS_ORIGINS ||
   'https://jynew.github.io,http://localhost:1420,http://127.0.0.1:1420,http://tauri.localhost,https://tauri.localhost,tauri://localhost'
 ).split(',').map((x) => x.trim()).filter(Boolean));
@@ -73,7 +73,7 @@ async function route(req) {
     // An ephemeral key lets us cap concurrent rooms without keeping a raw IP in the ledger.
     return rooms.webCreate(body, createHmac('sha256', originSalt).update(clientAddress(req)).digest('hex'));
   }
-  const match = uri.match(/^\/rooms\/([a-z0-9_]{1,48})\/(join|leave|sync|ready|start|battle\/(?:submit|ack|train|replay))$/);
+  const match = uri.match(/^\/rooms\/([a-z0-9_]{1,48})\/(join|leave|sync|ready|start|battle\/(?:submit|ack|pick|buy|upgrade|replay))$/);
   check(match, 'not-found', 404);
   const [, id, action] = match;
   if (action === 'join') {
@@ -123,6 +123,6 @@ function stop() {
 }
 process.once('SIGTERM', stop);
 process.once('SIGINT', stop);
-server.listen(Number(process.env.PORT ?? 8797), '127.0.0.1', () => {
+server.listen(Number(process.env.PORT ?? 8798), '127.0.0.1', () => {
   console.log('[rooms] listening on 127.0.0.1:' + server.address().port + prefix);
 });

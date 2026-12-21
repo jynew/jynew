@@ -5,44 +5,59 @@ import {
   executeDepoisonAction, executeHealAction, executeMove, executeRest, executeSkill,
   executeUsePoison, getActiveUnit, type ActionResult, type BattleState, type GridCoord,
 } from '../../src/core/battle/battleEngine';
-import { createRoleInstance } from '../../src/core/rpg/roleLogic';
+import { createRoleInstance, getEffectiveStats } from '../../src/core/rpg/roleLogic';
+import { createMarket, randomFor } from './market';
+import { STAR_GAIN, type Fighter, type TeamMember } from '../../builtin-mods/jianghu-auto-chess/scripts/shared/market';
 import { setModRulesSource } from '../../src/core/rules/modRules';
 import type { BattlePlayback } from '../../src/sdk/story';
 import type { BattleDef, ModPackage } from '../../src/core/schema/modSchema';
 
-type Progress = {
-  trained: Record<string, number>;
-  boons: { hp: number; attack: number; defence: number };
-};
-
-function randomFor(seed: number) {
-  let x = seed >>> 0;
-  return () => {
-    x = (x + 0x6d2b79f5) >>> 0;
-    let z = Math.imul(x ^ (x >>> 15), x | 1);
-    z ^= z + Math.imul(z ^ (z >>> 7), z | 61);
-    return ((z ^ (z >>> 14)) >>> 0) / 4294967296;
-  };
-}
+type Progress = { team: Fighter[] };
 
 export function createTactics(mod: ModPackage) {
   setModRulesSource(() => mod.rules);
-  const ids = [...new Set([mod.protagonistId, ...mod.startingPartyIds])];
-  const templates = ids.map((id) => {
-    const def = mod.characters.find((c) => c.id === id);
-    if (!def) throw new Error('Invalid starting character ' + id);
-    return def;
-  });
+  const market = createMarket(mod);
+  const characters = new Map(mod.characters.map(c => [c.id, c]));
+  const items = new Map(mod.items.map(i => [i.id, i]));
+  for (const id of market.ids) {
+    const def = characters.get(id)!;
+    if (def.level !== 1 || def.exp !== 0 || def.weaponId || def.armorId ||
+      !def.skills.length || def.skills.some(s => s.level !== 1 || !mod.skills.some(d => d.id === s.skillId))) {
+      throw new Error('Invalid starting character ' + id);
+    }
+  }
+
+  // Always derive from immutable level-one definitions, never an injured unit
+  // from a previous battle. Star growth is independent of the RPG level curve.
   function party(p: Progress) {
-    return templates.map((character) => {
-      const role = createRoleInstance(character);
-      const n = p.trained[character.id] ?? 0;
-      role.level += n;
-      role.attack += n * 4 + p.boons.attack * 5;
-      role.defence += n * 2 + p.boons.defence * 6;
-      role.maxHp += (n + p.boons.hp) * 18;
+    return p.team.map(({ characterId, stars, weaponId, manualId, manualLevel }) => {
+      const role = createRoleInstance(characters.get(characterId)!);
+      const n = stars - 1;
+      role.maxHp += n * STAR_GAIN.hp;
+      role.maxMp += n * STAR_GAIN.mp;
       role.hp = role.maxHp;
+      role.mp = role.maxMp;
+      role.attack += n * STAR_GAIN.attack;
+      role.defence += n * STAR_GAIN.defence;
+      role.qinggong += n * STAR_GAIN.qinggong;
+      for (const stat of ['quanzhang', 'yujian', 'shuadao', 'qimen', 'anqi'] as const) role[stat] += n * STAR_GAIN.proficiency;
+      for (const skill of role.skills) skill.level += n;
+      role.weaponId = weaponId;
+      if (manualId) {
+        const book = items.get(manualId)!;
+        role.skills.push({ skillId: book.teachesSkillId!, level: manualLevel ?? 1, exp: 0 });
+        role.attack += book.attack;
+        role.defence += book.defence;
+        role.qinggong += book.qinggong;
+      }
       return role;
+    });
+  }
+
+  function describe(p: Progress): TeamMember[] {
+    return party(p).map((role, i) => {
+      const { attack, defence, qinggong, maxHp, maxMp } = getEffectiveStats(role, items);
+      return { ...p.team[i], attack, defence, qinggong, maxHp, maxMp };
     });
   }
 
@@ -50,17 +65,13 @@ export function createTactics(mod: ModPackage) {
     const rng = randomFor(seed);
     const def: BattleDef = {
       id: 'pvp', name: '江湖棋局', sceneId: mod.startSceneId,
-      maxPartySize: ids.length, canRetreat: false, bgmId: '5',
-      enemies: ids.map((characterId) => ({ characterId })),
+      maxPartySize: 4, canRetreat: false, bgmId: '5',
+      // Supply both rosters before initiative is sorted. Equipment and stars
+      // affect the first actor as well as all subsequent rounds.
+      enemies: party(right).map(role => ({ characterId: role.characterId, role: { ...role } })),
       rewardItems: [], rewardExp: 0, rewardSilver: 0,
     };
     let state = createBattleState(def, party(left), mod);
-    // Use identical RoleInstance creation for both teams, including skills and equipment.
-    const away = party(right);
-    let i = 0;
-    for (const u of state.units) {
-      if (u.team === 'enemy') u.role = away[i++];
-    }
     const initial = structuredClone({ grid: state.grid, units: state.units, turnOrder: state.turnOrder });
     const frames: BattlePlayback['frames'] = [];
     let prior = structuredClone(state.units);
@@ -120,5 +131,5 @@ export function createTactics(mod: ModPackage) {
     const playback: BattlePlayback = { initial, frames, outcome: leftWon ? 'victory' : 'defeat' };
     return { leftWon, survivors, playback, capped: state.status === 'ongoing' };
   }
-  return { ids, party, fight };
+  return { market, party, describe, fight };
 }

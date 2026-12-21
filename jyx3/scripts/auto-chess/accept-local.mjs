@@ -26,7 +26,7 @@ process.once('SIGTERM', stop);
 try {
   const server = run(['release/auto-chess-server/server.mjs'], {
     PORT: '0', JYX3_AUTOCHESS_DATA: path.join(temp, 'rooms.json'),
-    JYX3_AUTOCHESS_PREFIX: '/api/jyx3-auto-chess', JYX3_STEAM_VERIFIER: '',
+    JYX3_AUTOCHESS_PREFIX: '/api/jyx3-auto-chess/v3', JYX3_STEAM_VERIFIER: '',
   }, true);
   const [startup] = await Promise.race([once(server.stdout, 'data'),
     once(server, 'exit').then(() => { throw Error('Local room server failed to start'); })]);
