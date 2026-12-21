@@ -75,7 +75,7 @@ export function assertReleaseMods(dist: string, keys: readonly BuiltinModKey[], 
 // A workshop build may keep other MODs' source assets in dist. The Steam depot
 // always receives exactly the union of the selected manifests and never those extras.
 export function steamWebFiles(
-  root: string, keys: readonly BuiltinModKey[], opts: { allowPrunedSources?: boolean; verifyHashes?: boolean } = {}
+  root: string, keys: readonly BuiltinModKey[], opts: { allowPrunedSources?: boolean; allowPagesFiles?: boolean; verifyHashes?: boolean } = {}
 ) {
   assert.ok(keys.every(k => STEAM_BUILD_MOD_KEYS.includes(k)), 'Unexpected Steam MOD');
   assertReleaseMods(root, keys);
@@ -110,7 +110,7 @@ export function steamWebFiles(
       assert.ok(item.isFile(), `Unexpected link in Steam package: ${rel}`);
       if (manifests.includes(rel)) continue;
       if (opts.allowPrunedSources && isPrunedPath(rel, excluded)) continue;
-      if (rel === '404.html' || rel === '.nojekyll') continue;
+      if (opts.allowPagesFiles && (rel === '404.html' || rel === '.nojekyll')) continue;
       const info = seen.get(rel);
       assert.ok(info, `Unlisted Steam asset: ${rel}`);
       assert.equal(fs.statSync(disk).size, info[0], rel);

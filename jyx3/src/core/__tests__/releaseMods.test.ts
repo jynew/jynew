@@ -108,6 +108,16 @@ describe('release targets', () => {
     expect(result.ok && result.mod.locales).toEqual(mod.locales);
   });
 
+  it('omits GitHub Pages helpers from Steam staging and rejects them in the final depot', () => {
+    const keys = selectSteamMods();
+    const { dir, put } = createDist(keys);
+    const inventory = steamWebFiles(dir, keys);
+    put('404.html', '<html>');
+    put('.nojekyll', '');
+    expect(steamWebFiles(dir, keys, { allowPagesFiles: true })).toEqual(inventory);
+    expect(() => steamWebFiles(dir, keys)).toThrow(/Unlisted/);
+  });
+
   it('checks the entire Steam file list and leaves workshop-only sources outside the depot', () => {
     const keys = selectSteamMods();
     const { dir, put } = createDist(keys);

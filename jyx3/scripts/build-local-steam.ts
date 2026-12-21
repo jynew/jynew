@@ -153,7 +153,7 @@ function distNeedsRebuildForRootBase(distDir: string, keys: readonly BuiltinModK
   const html = fs.readFileSync(indexFile, 'utf8');
   if (html.includes('/jynew/assets/')) return true;
   try {
-    steamWebFiles(distDir, keys, { allowPrunedSources: keepAllAssets, verifyHashes: true });
+    steamWebFiles(distDir, keys, { allowPrunedSources: keepAllAssets, allowPagesFiles: true, verifyHashes: true });
     return false;
   } catch (error) {
     console.warn('[JYX3 Steam] 已有 dist 与本次所选 MOD 不符', (error as Error).message);
@@ -247,7 +247,7 @@ async function main(): Promise<void> {
     console.log('\n[1/4] 复用已有根目录 dist/ 资源包 (--skip-web)...');
   }
 
-  const selection = steamWebFiles(distDir, selectedMods, { allowPrunedSources: keepAllAssets, verifyHashes: true });
+  const selection = steamWebFiles(distDir, selectedMods, { allowPrunedSources: keepAllAssets, allowPagesFiles: true, verifyHashes: true });
   if (!selection.files.includes('index.html') || fs.readFileSync(path.join(distDir, 'index.html'), 'utf8').includes('/jynew/assets/')) {
     throw new Error('dist/ 校验失败，请检查首页路径、内置 MOD 及资源清单');
   }
@@ -410,11 +410,19 @@ ${selectedMods.includes('autochess') ? `   - 江湖棋局需要联网并登录 S
     fs.rmSync(zipPath, { force: true });
     console.log(`\n[Zip] 正在压缩归档 -> ${zipPath} ...`);
     if (process.platform === 'win32') {
-      runOrThrow('powershell', [
-        '-NoProfile',
-        '-Command',
-        `Compress-Archive -Path '${outDir}\\*' -DestinationPath '${zipPath}' -Force`,
-      ]);
+      // Windows PowerShell may inherit a PowerShell 7 module path that breaks
+      // Compress-Archive. Use the built-in .NET writer and keep paths out of the script.
+      const command = [
+        "$ErrorActionPreference = 'Stop'",
+        'Add-Type -AssemblyName System.IO.Compression.FileSystem',
+        "[System.AppContext]::SetSwitch('Switch.System.IO.Compression.ZipFile.UseBackslash', $false)",
+        '[System.IO.Compression.ZipFile]::CreateFromDirectory($env:JYX3_ARCHIVE_SOURCE, ' +
+          '$env:JYX3_ARCHIVE_DESTINATION, [System.IO.Compression.CompressionLevel]::Optimal, ' +
+          '$false, [System.Text.Encoding]::UTF8)',
+      ].join('; ');
+      runOrThrow('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], {
+        env: { ...process.env, JYX3_ARCHIVE_SOURCE: outDir, JYX3_ARCHIVE_DESTINATION: zipPath },
+      });
     } else {
       runOrThrow('zip', ['-r', zipPath, '.'], { cwd: outDir });
     }
