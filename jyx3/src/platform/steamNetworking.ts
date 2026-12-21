@@ -10,6 +10,22 @@ async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Prom
   return invoke<T>(cmd, args);
 }
 
+// The store and each MOD runtime hold different transport objects, but the Steam
+// client has only one lobby. Queue before invoking IPC so a release cannot overtake
+// an outstanding create/join, even when Tauri dispatches commands on different tasks.
+let lobbyQueue: Promise<void> = Promise.resolve();
+const request: SteamLobbyTransport['request'] = (path, method, body) => {
+  const send = () => tauriInvoke<unknown>('steam_lobby_request', {
+    request: { path, method, body: body ?? null },
+  });
+  // The ticket exchange is HTTP and does not mutate native membership. It must
+  // not delay a player leaving a lobby when the remote server is unavailable.
+  if (path === 'authenticate') return send();
+  const response = lobbyQueue.then(send);
+  lobbyQueue = response.then(() => {}, () => {});
+  return response;
+};
+
 /**
  * Steam desktop builds use the native Steamworks lobby interface. Web builds leave this transport
  * absent and use the MOD's REST endpoint instead.
@@ -22,8 +38,6 @@ export function getSteamLobbyTransport(): SteamLobbyTransport | undefined {
     available: () => true,
     // Propagate errors. Treating an SDK disconnect as an empty response can silently
     // migrate a lobby to a different transport and split the players.
-    request: (path, method, body) => tauriInvoke<unknown>('steam_lobby_request', {
-      request: { path, method, body: body ?? null },
-    }),
+    request,
   };
 }

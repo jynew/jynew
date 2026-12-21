@@ -270,8 +270,6 @@ impl SteamSdkManager {
         })
     }
     fn exchange(&self, req: SteamLobbyRequest) -> Result<Value, String> {
-        static REQUEST: Mutex<()> = Mutex::new(());
-        let _serial = REQUEST.lock().map_err(|_| "steam-locked")?;
         let body = req.body.unwrap_or(Value::Null);
         let path: Vec<_> = req.path.split('/').collect();
         let scope = field(&body, "scope", "");
@@ -561,7 +559,13 @@ fn issue(body: Value) -> Result<(AuthTicket, Value), String> {
 
 pub async fn lobby_request(request: SteamLobbyRequest) -> Result<Value, String> {
     if request.path != "authenticate" || request.method != "POST" {
+        // Preserve ordering across webviews before dispatching blocking SDK work.
+        // Keep the guard in the worker even if the originating webview is closed.
+        static REQUEST: tauri::async_runtime::Mutex<()> =
+            tauri::async_runtime::Mutex::const_new(());
+        let serial = REQUEST.lock().await;
         return tauri::async_runtime::spawn_blocking(move || {
+            let _serial = serial;
             global_steam_manager().exchange(request)
         })
         .await

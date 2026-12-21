@@ -233,6 +233,58 @@ test('offline resume backs off across retries and a user can close the disconnec
   assert.equal(attempts, 2);
 });
 
+test('detaching during native entry frees the lobby without requesting a server ticket', async () => {
+  const h = harness(), mp = h.session();
+  const invoke = h.sdk.net.steam.request;
+  h.sdk.net.steam.request = async (...args) => {
+    const result = await invoke(...args);
+    if (args[0] === 'rooms') mp.detach();
+    return result;
+  };
+  await assert.rejects(mp.createRoom('test'), /stale-request/);
+  assert.equal(h.calls.filter(c => c.path === 'authenticate').length, 0);
+  assert.equal(h.calls.filter(c => c.path === 'rooms/lobby/leave').length, 1);
+  assert.equal(mp.saved(), undefined);
+});
+
+test('a canceled join cannot leave the same native lobby during a new admission', async () => {
+  const h = harness(), mp = h.session();
+  const invoke = h.sdk.net.steam.request;
+  let finishFirst, finishSecond;
+  h.sdk.net.steam.request = async (...args) => {
+    const reply = await invoke(...args);
+    if (args[0] === 'authenticate') await new Promise(resolve => {
+      if (!finishFirst) finishFirst = resolve;
+      else finishSecond = resolve;
+    });
+    return reply;
+  };
+  const first = mp.joinRoom('lobby');
+  await new Promise(resolve => setImmediate(resolve));
+  mp.detach();
+  const second = mp.joinRoom('lobby');
+  await new Promise(resolve => setImmediate(resolve));
+  finishFirst();
+  await assert.rejects(first, /stale-request/);
+  assert.equal(h.calls.some(c => c.path.endsWith('/leave')), false);
+  finishSecond();
+  assert.equal((await second).room.id, 'lobby');
+  assert.equal(mp.saved().roomId, 'lobby');
+});
+
+test('a user switch during native entry releases only the new account’s unclaimed lobby', async () => {
+  const h = harness(), mp = h.session();
+  const invoke = h.sdk.net.steam.request;
+  h.sdk.net.steam.request = async (...args) => {
+    if (args[0] === 'rooms' && args[1] === 'POST') h.switchUser();
+    return invoke(...args);
+  };
+  await assert.rejects(mp.createRoom('test'), /wrong-session/);
+  assert.equal(h.calls.filter(c => c.path === 'authenticate').length, 0);
+  assert.equal(h.calls.filter(c => c.path === 'rooms/lobby/leave').length, 1);
+  assert.equal(h.store.size, 0);
+});
+
 test('native cleanup finishes before re-entry even with a delayed identity check', async () => {
   const h = harness(), mp = h.session();
   await mp.createRoom('test');

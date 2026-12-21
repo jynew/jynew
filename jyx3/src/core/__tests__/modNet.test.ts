@@ -69,6 +69,33 @@ describe('sdk.net.request allowlist', () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
+  it('orders Steam requests across a runtime switch and continues after a failed command', async () => {
+    const order: string[] = [];
+    let unblock!: () => void;
+    const held = new Promise<void>(resolve => { unblock = resolve; });
+    const invoke = async (_cmd: string, { request }: { request: { path: string } }) => {
+      order.push(request.path);
+      if (request.path === 'rooms') await held;
+      if (request.path === 'rooms/old/join') throw new Error('steam-room-closed');
+      return request.path;
+    };
+    try {
+      vi.stubGlobal('window', { __TAURI_INTERNALS__: { invoke }, __JYX3_STEAM_LOBBIES__: true });
+      const old = getSteamLobbyTransport()!;
+      const list = old.request('rooms', 'GET');
+      const join = expect(old.request('rooms/old/join', 'POST')).rejects.toThrow('steam-room-closed');
+      const release = getSteamLobbyTransport()!.request('release', 'POST');
+      const next = getSteamLobbyTransport()!.request('rooms/new/join', 'POST');
+      await vi.waitFor(() => expect(order).toEqual(['rooms']));
+      unblock();
+      await Promise.all([list, join, release, next]);
+      expect(order).toEqual(['rooms', 'rooms/old/join', 'release', 'rooms/new/join']);
+    } finally {
+      unblock();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('requires an explicit per-MOD lobby scope and an allowed endpoint before native requests', async () => {
     const mod = createBlankMod();
     mod.scripts = {};

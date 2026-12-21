@@ -70,6 +70,8 @@ export function createMultiplayerSession<B>(options: Options) {
   let seat: Resume | undefined;
   let current: Snapshot | null = null;
   let epoch = 0;
+  // detach cancels requests, but only a later join/resume can take over cleanup.
+  let entryAttempt = 0;
   let receivedAt = 0;
   let nativeLocked = '';
   let nativeLobbyId: string | undefined;
@@ -186,6 +188,7 @@ export function createMultiplayerSession<B>(options: Options) {
   });
   async function enter(id?: string, name?: string | ((alias: string) => string)) {
     if (seat) throw new Error('already-seated');
+    const attempt = ++entryAttempt;
     const version = ++epoch;
     await identify();
     assertActive(version);
@@ -194,7 +197,7 @@ export function createMultiplayerSession<B>(options: Options) {
       if (saved()) throw new Error('already-seated');
       // A runtime may have exited between native entry and server authorization.
       // Never turn a new create request into a silent reuse of the abandoned lobby.
-      if (nativeLobbyId && !sdk.storage.get(releaseKey(account))) {
+      if (nativeLobbyId && nativeLobbyId !== id && !sdk.storage.get(releaseKey(account))) {
         sdk.storage.set(releaseKey(account), nativeLobbyId);
       }
       await flushLeave(account);
@@ -211,11 +214,13 @@ export function createMultiplayerSession<B>(options: Options) {
     const lobbyId = info.room.id;
     try {
       assertActive(version);
-      if (info.playerId !== user || (id && lobbyId !== id)) throw new Error('wrong-session');
+      if (info.playerId !== account || user !== account || (id && lobbyId !== id)) throw new Error('wrong-session');
       const granted = await auth(lobbyId, false);
       return attach(granted, version, lobbyId);
     } catch (error) {
-      if (info.playerId === account && (version === epoch || !seat)) await releaseLobby(lobbyId, account);
+      if (attempt === entryAttempt && /^\d{17}$/.test(info.playerId)) {
+        await releaseLobby(lobbyId, info.playerId);
+      }
       throw error;
     }
   }
@@ -249,6 +254,7 @@ export function createMultiplayerSession<B>(options: Options) {
   }
   async function resume() {
     if (seat) return sync();
+    ++entryAttempt;
     const version = ++epoch;
     await identify();
     assertActive(version);
