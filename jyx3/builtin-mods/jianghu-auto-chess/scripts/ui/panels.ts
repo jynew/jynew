@@ -12,6 +12,7 @@ export interface PanelState {
   rooms: RoomSummary[];
   busy: boolean;
   error: string;
+  connectionError?: boolean;
   failures: number;
   confirm: boolean;
   alias: string;
@@ -63,9 +64,11 @@ export function panel(sdk: Jyx3Sdk, mp: Session, ui: PanelState, waitingForBattl
   };
   const banner: Widgets = ui.error ? [{
     kind: 'banner', title: ui.error, tone: 'crimson',
-    subtitle: ui.failures && s?.battle && s.phase !== 'finished'
-      ? '正在自动重连，服务器仍按时推进对局。' : '请检查连接后重试。',
-    action: action('重试', 'Retry', 'primary'),
+    ...(ui.connectionError ? {
+      subtitle: ui.failures && s?.battle && s.phase !== 'finished'
+        ? '正在自动重连，服务器仍按时推进对局。' : '请检查连接后重试。',
+      action: action('重试', 'Retry', 'primary'),
+    } : {}),
   }] : ui.notice ? [{ kind: 'text', lines: [ui.notice] }] : [];
   if (!s) {
     const saved = mp.saved();
@@ -140,7 +143,7 @@ export function panel(sdk: Jyx3Sdk, mp: Session, ui: PanelState, waitingForBattl
     { label: '银两', value: String(self.gold) },
     { label: '剩余', value: count },
   ];
-  const retry: Action[] = ui.retryReplay ? [action('重看战斗', 'ReplayAgain', 'primary')] : [];
+  const retry: Action[] = ui.retryReplay && !b.acknowledged ? [action('重看战斗', 'ReplayAgain', 'primary')] : [];
   if (s.phase === 'finished') {
     const champion = b.players.find((p) => p.id === b.winnerId);
     const position = b.players.findIndex((p) => p.id === s.playerId) + 1;

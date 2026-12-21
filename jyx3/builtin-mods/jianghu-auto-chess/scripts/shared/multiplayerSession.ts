@@ -72,14 +72,15 @@ export function createMultiplayerSession<B>(options: Options) {
   let epoch = 0;
   // Each in-flight native admission owns its own cleanup. Transfer it only when
   // the SDK is actually about to enter the same lobby on the same account.
-  let pendingNative: { account?: string; id?: string } | undefined;
+  type Admission = { account?: string; target?: string; id?: string };
+  let pendingNative: Admission | undefined;
   let receivedAt = 0;
   let nativeLocked = '';
   let nativeLobbyId: string | undefined;
   let lastIdentityCheck = 0;
   const releases = new Map<string, Promise<void>>();
   const releaseKey = (account: string) => namespace + '.pendingLeave.steam.' + account;
-  const key = () => namespace + '.resume.' + source + '.' + (user || 'guest');
+  const key = (account = user) => namespace + '.resume.' + source + '.' + (account || 'guest');
   const saved = () => sdk.storage.get<Resume>(key());
   const emit = (s: Snapshot | null) => {
     current = s;
@@ -139,25 +140,42 @@ export function createMultiplayerSession<B>(options: Options) {
   // The server seat and the native lobby have independent lifetimes. Keep an
   // account-scoped cleanup marker (never a ticket) across network or MOD restarts.
   async function flushLeave(account: string) {
-    const pending = releases.get(account);
-    if (pending) return pending;
     const key = releaseKey(account);
-    const id = sdk.storage.get<string>(key);
-    if (!id) return;
-    const release = (async () => {
-      const identity = await steam<{ playerId: string; lobbyId?: string }>('identity', 'GET');
-      if (identity.playerId !== account) throw new Error('wrong-session');
-      if (identity.lobbyId === id) await steam(roomPath(id) + '/leave', 'POST');
-      if (sdk.storage.get<string>(key) === id) sdk.storage.remove(key);
-    })();
-    releases.set(account, release);
-    try { await release; } finally { releases.delete(account); }
+    // A second leave may replace the marker while an SDK call is in flight.
+    // All callers drain the latest marker before starting a new admission.
+    for (;;) {
+      const pending = releases.get(account);
+      if (pending) { await pending; continue; }
+      const id = sdk.storage.get<string>(key);
+      if (!id) return;
+      const release = (async () => {
+        const identity = await steam<{ playerId: string; lobbyId?: string }>('identity', 'GET');
+        if (identity.playerId !== account) throw new Error('wrong-session');
+        if (identity.lobbyId === id) await steam(roomPath(id) + '/leave', 'POST');
+        if (sdk.storage.get<string>(key) === id) sdk.storage.remove(key);
+      })();
+      releases.set(account, release);
+      try { await release; } finally { releases.delete(account); }
+    }
   }
   async function releaseLobby(id?: string, account = user) {
     if (!native || !id || !account) return;
     sdk.storage.set(releaseKey(account), id);
     // Local exit is always possible. enter() must finish cleanup before a new join.
     await flushLeave(account).catch(() => {});
+  }
+  // JoinLobby can finish after cancellation, before a newer join has obtained
+  // its native response. Hand cleanup to that join, including its failure path.
+  async function releaseUnclaimed(claim: Admission) {
+    const { id, account } = claim;
+    if (!id || !account || !/^\d{17}$/.test(account) ||
+      sdk.storage.get<Resume>(key(account))?.roomId === id) return;
+    const next = pendingNative;
+    if (next && next !== claim && next.account === account && (next.id === id || next.target === id)) {
+      next.id = id;
+      return;
+    }
+    await releaseLobby(id, account);
   }
   async function discard() {
     const id = seat?.roomId || saved()?.roomId;
@@ -197,7 +215,7 @@ export function createMultiplayerSession<B>(options: Options) {
       if (saved()) throw new Error('already-seated');
       // A runtime may have exited between native entry and server authorization.
       // Never turn a new create request into a silent reuse of the abandoned lobby.
-      if (nativeLobbyId && nativeLobbyId !== id && !sdk.storage.get(releaseKey(account))) {
+      if (nativeLobbyId && nativeLobbyId !== id) {
         sdk.storage.set(releaseKey(account), nativeLobbyId);
       }
       await flushLeave(account);
@@ -211,11 +229,11 @@ export function createMultiplayerSession<B>(options: Options) {
     const path = id ? roomPath(id) + '/join' : 'rooms';
     if (!native) return attach(await http<Snapshot & { sessionToken: string }>(path, body), version, id);
     // A previous proof may have failed while flushLeave() was yielding.
-    if (account && releases.has(account)) {
+    if (account && (releases.has(account) || sdk.storage.get(releaseKey(account)))) {
       await flushLeave(account);
       assertActive(version);
     }
-    const claim: typeof pendingNative = { account };
+    const claim: Admission = { account, target: id };
     if (id && pendingNative && pendingNative.account === account && pendingNative.id === id) {
       claim.id = id;
       pendingNative.id = undefined;
@@ -231,10 +249,7 @@ export function createMultiplayerSession<B>(options: Options) {
       const granted = await auth(lobbyId, false);
       return attach(granted, version, lobbyId);
     } catch (error) {
-      if (claim.id && claim.account && /^\d{17}$/.test(claim.account) &&
-        !(user === claim.account && saved()?.roomId === claim.id)) {
-        await releaseLobby(claim.id, claim.account);
-      }
+      await releaseUnclaimed(claim);
       throw error;
     } finally {
       if (pendingNative === claim) pendingNative = undefined;
@@ -307,6 +322,7 @@ export function createMultiplayerSession<B>(options: Options) {
     }
     const path = roomPath(info.roomId);
     let lobby: NativeLobby;
+    let rejoined = false;
     try {
       lobby = await steam<NativeLobby>(path, 'GET');
     } catch (error) {
@@ -318,9 +334,15 @@ export function createMultiplayerSession<B>(options: Options) {
       await identify();
       assertActive(version);
       lobby = await steam<NativeLobby>(path + '/join', 'POST', { displayName: options.displayName(user) });
+      rejoined = true;
     }
-    assertActive(version);
-    if (lobby.playerId !== user) throw new Error('wrong-session');
+    try {
+      assertActive(version);
+      if (lobby.playerId !== user || lobby.room.id !== info.roomId) throw new Error('wrong-session');
+    } catch (error) {
+      if (rejoined) await releaseUnclaimed({ id: lobby.room.id, account: lobby.playerId });
+      throw error;
+    }
     const self = lobby.players.find((m) => m.id === user);
     const ready = current?.players.find((m) => m.id === user)?.ready;
     if (self && ready !== undefined && self.ready !== ready) {

@@ -2,6 +2,7 @@
 // These transport fixtures never contact a real Steam client or service.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import fs from 'node:fs';
 import { interpolate } from '../../src/core/i18n/engine.ts';
 import { createMultiplayerSession } from '../../builtin-mods/jianghu-auto-chess/scripts/shared/multiplayerSession.ts';
 import { registerAutoChessUi } from '../../builtin-mods/jianghu-auto-chess/scripts/ui/autoChessUi.ts';
@@ -50,7 +51,8 @@ function harness() {
   const session = () => createMultiplayerSession({ sdk, mode: 'fixture', protocol: 'fixture/v2', namespace: 'test',
     baseUrl: 'https://fixture.invalid', displayName: () => 'seat' });
   return { session, sdk, store, calls, make, signedOut: () => { sdkActive = false; },
-    start: () => { phase = 'prep'; version++; }, loseLobby: () => { failRead = true; },
+    start: () => { phase = 'prep'; version++; }, loseLobby: () => { failRead = true; nativeRoom = undefined; },
+    moveTo: id => { room = nativeRoom = id; },
     switchUser: () => { user = '10000000000000002'; nativeRoom = undefined; } };
 }
 test('scene and battle transitions show the current duel instead of title art or results', () => {
@@ -73,8 +75,9 @@ test('before playback neither rewards nor the final result are rendered, even on
   const rival = { id: 'peer', displayName: '远客', host: false, ready: true, connected: true };
   s.players.push(rival);
   s.deadline = 10000;
-  s.battle = { round: 2, result: { replayId: 'secret-result-id', opponentId: rival.id, outcome: 'defeat', damage: 18 },
-    players: s.players.map(p => ({ ...p, alive: true, wins: 1, losses: 1, hp: 56, gold: 7 })),
+  s.battle = { round: 2, result: { replayId: 'secret-result-id', opponentId: rival.id, outcome: 'defeat', damage: 18,
+      base: 6, interest: 1, bonus: 0, rewardGold: 7 },
+    players: s.players.map(p => ({ ...p, alive: true, wins: 1, losses: 1, hp: 56, maxHp: 100, gold: 17 })),
     winnerId: rival.id, reason: 'last-standing' };
   const mp = { source: 'steam', snapshot: () => s, serverTime: () => 10 };
   for (const phase of ['result', 'finished']) {
@@ -82,9 +85,19 @@ test('before playback neither rewards nor the final result are rendered, even on
     const hidden = panel(h.sdk, mp, {}, true);
     assert.match(hidden.title, /交锋在即/);
     assert.match(JSON.stringify(hidden), /远客/);
-    assert.doesNotMatch(JSON.stringify(hidden), /战后悟道|胜|负|secret-result-id|服务器已结算|声望|名次|魁首|cardDraft|JhReward/);
+    assert.doesNotMatch(JSON.stringify(hidden), /战后休整|胜|负|secret-result-id|服务器已结算|声望|名次|魁首|底银|利息|cardDraft|JhContinue/);
     assert.equal(hidden.closable, false);
-    assert.match(panel(h.sdk, mp, {}, false).title, phase === 'result' ? /战后悟道/ : /棋局终了/);
+    const shown = panel(h.sdk, mp, { retryReplay: true }, false);
+    assert.match(shown.title, phase === 'result' ? /战后休整/ : /棋局终了/);
+    assert(shown.footerActions.some(a => a.actionApi === 'JhReplayAgain'));
+    if (phase === 'result') {
+      assert.match(JSON.stringify(shown), /底银 6　利息 1　奖励 0/);
+      assert(shown.footerActions.some(a => a.actionApi === 'JhContinue'));
+      s.battle.acknowledged = true;
+      const done = panel(h.sdk, mp, { retryReplay: true }, false);
+      assert(!done.footerActions.some(a => a.actionApi === 'JhReplayAgain'));
+      s.battle.acknowledged = false;
+    }
   }
 });
 test('Steam resume uses fresh native proof, never stores a bearer, and recovers membership and readiness', async () => {
@@ -200,6 +213,114 @@ function uiHarness(t) {
     } };
 }
 
+function shoppingFixture(h, gold = 10) {
+  const table = name => JSON.parse(fs.readFileSync(new URL(
+    '../../builtin-mods/jianghu-auto-chess/data/' + name + '.json', import.meta.url)));
+  const list = table('characters').filter(c => c.id !== 'nanxian');
+  const items = table('items');
+  const index = rows => Object.fromEntries(rows.map(row => [row.id, row]));
+  h.sdk.data = { characters: index(list), skills: index(table('skills')), items: index(items) };
+  h.sdk.state = { getParty: () => ['player'], getSilver: () => gold, setSilver() {} };
+  const snapshot = h.make();
+  const goods = items.filter(i => i.type === 'weapon' || i.type === 'manual');
+  const ids = list.slice(0, 4).map(c => c.id);
+  const b = {
+    roundId: 'round-2', round: 2, missedLimit: 3, locked: null, requiredCount: 2, submittedCount: 0,
+    offers: [...ids.map(id => ({ id, kind: 'hero', price: 4 })),
+      ...goods.map(i => ({ id: i.id, kind: i.type, price: i.price }))],
+    team: [{ ...list[0], characterId: ids[0], stars: 1 }], capacity: 2, shopLevel: 1, upgradeCost: 8,
+    bought: [], interest: Math.floor(gold / 10), result: null,
+    players: [{ ...snapshot.players[0], displayName: '甲', gold, hp: 100, maxHp: 100, alive: true, missed: 0 }],
+  };
+  Object.assign(snapshot, { revision: 12, deadline: 55000, phase: 'prep', battle: b });
+  const mp = { snapshot: () => snapshot, serverTime: () => 100, source: 'steam' };
+  const view = state => panel(h.sdk, mp, { busy: false, failures: 0, ...state });
+  return { snapshot, ids, b, view, gear: goods.find(i => i.type === 'weapon') };
+}
+
+test('the draft marks just the current pick and permits changing it before lock', () => {
+  const { view, b, ids } = shoppingFixture(harness());
+  b.round = 1;
+  b.offers = b.offers.filter(o => o.kind === 'hero').map(o => ({ ...o, price: 0 }));
+  const cards = view().widgets.find(w => w.kind === 'cardDraft').cards;
+  assert.equal(cards.length, 4);
+  assert.equal(cards[0].action.label, '已选择');
+  assert(cards[0].action.disabled && !cards[0].disabled);
+  for (const card of cards.slice(1)) {
+    assert.equal(card.action.label, '改选');
+    assert.deepEqual(card.action.actionArgs, [1, card.id, ids[0]]);
+    assert(!card.action.disabled);
+  }
+  b.team = [];
+  assert(view().footerActions.find(a => a.actionApi === 'JhSubmit').disabled);
+});
+
+test('shop previews account for interest thresholds and an updated balance on the target screen', () => {
+  const { view, gear, b } = shoppingFixture(harness());
+  const card = view().tabs[0].widgets.find(w => w.kind === 'cards').items[0];
+  assert.match(card.action.label, /升至 2 星/);
+  assert.match(card.meta, /余 6 两 · 息 \+0/);
+  assert(view().footerActions.some(a => a.actionApi === 'JhUpgrade' && a.actionArgs[1] === 2));
+  b.players[0].gold = 3;
+  const target = view({ targetOffer: gear.id });
+  assert.match(target.footerHint, /还差 2 两/);
+  assert(target.widgets.find(w => w.kind === 'cards').items[0].action.disabled);
+  b.players[0].gold = 15;
+  const assigned = view({ targetOffer: gear.id });
+  assert.match(assigned.footerHint, /购买后余 10 两，本轮利息 \+1/);
+  b.bought = [gear.id];
+  assert.match(view({ targetOffer: gear.id }).title, /江湖商店/);
+});
+
+test('an offline panel stays locked after local actions, then recovers on a successful poll', async t => {
+  const h = uiHarness(t);
+  const { snapshot, gear } = shoppingFixture(h);
+  await h.run('Create');
+  let offline = false, requests = 0;
+  h.sdk.net.request = async () => {
+    requests++;
+    return offline ? { ok: false, status: 0, text: '', error: 'network' }
+      : { ok: true, text: JSON.stringify({ ok: true, data: snapshot }) };
+  };
+  await h.advance(1200);
+  await h.run('Target', 2, gear.id);
+  assert.match(h.panel().title, /分配/);
+  offline = true;
+  await h.advance(1200);
+  await h.run('BackToShop');
+  await h.run('Confirm');
+  assert.match(JSON.stringify(h.panel()), /正在自动重连/);
+  assert(h.panel().footerActions.find(a => a.actionApi === 'JhForfeit').disabled);
+  await h.run('Cancel');
+  assert(h.panel().footerActions.find(a => a.actionApi === 'JhSubmit').disabled);
+  assert.equal(requests, 2);
+  offline = false;
+  await h.advance(1100);
+  assert.equal(requests, 3);
+  assert(!h.panel().footerActions.find(a => a.actionApi === 'JhSubmit').disabled);
+  assert.doesNotMatch(JSON.stringify(h.panel()), /重连/);
+});
+
+test('a racing forfeit transitions to the final standings without a stale connection warning', async t => {
+  const h = uiHarness(t);
+  const { snapshot, b, ids } = shoppingFixture(h);
+  await h.run('Create');
+  h.sdk.net.request = async ({ url }) => url.endsWith('/battle/buy')
+    ? { ok: false, status: 409, text: '{"error":"not-active"}' }
+    : { ok: true, text: JSON.stringify({ ok: true, data: snapshot }) };
+  await h.advance(1200);
+  await h.run('Buy', 2, ids[1]);
+  assert.match(JSON.stringify(h.panel()), /同步战况/);
+  assert.doesNotMatch(JSON.stringify(h.panel()), /检查连接|检查网络|请确认 Steam 在线|JhRetry/);
+  snapshot.phase = 'finished';
+  b.winnerId = snapshot.playerId;
+  b.reason = 'forfeit';
+  snapshot.revision++;
+  await h.advance(900);
+  assert.match(h.panel().title, /棋局终了/);
+  assert.doesNotMatch(JSON.stringify(h.panel()), /同步战况|检查连接|检查网络|JhRetry/);
+});
+
 test('busy room entry cannot be closed and a successful heartbeat keeps action rejections readable', async t => {
   const h = uiHarness(t);
   await h.run('OpenLobby');
@@ -214,6 +335,7 @@ test('busy room entry cannot be closed and a successful heartbeat keeps action r
   await h.run('Ready', false);
   await h.advance(1100);
   assert.match(JSON.stringify(h.panel()), /等待至少两人/);
+  assert.doesNotMatch(JSON.stringify(h.panel()), /请检查连接|JhRetry/);
   await h.advance(6600);
   assert.doesNotMatch(JSON.stringify(h.panel()), /等待至少两人/);
   await h.run('Pause');
@@ -304,6 +426,124 @@ for (const next of ['resume', 'identity-failure', 'canceled', 'join-failure', 'j
     await assert.rejects(first, /stale-request/);
     assert.equal(h.calls.filter(c => c.path.endsWith('/leave')).length, next === 'joined' ? 0 : 1);
     assert.equal((await invoke('identity')).lobbyId, next === 'joined' ? 'lobby' : undefined);
+  });
+}
+
+// A canceled join can surface after the *next* native /join, not just after
+// authenticate(). The new admission must own cleanup even when it fails.
+for (const outcome of ['success', 'failed-proof', 'failed-join']) {
+  test('a delayed native join hands its lobby to a later admission: ' + outcome, async () => {
+    const h = harness(), mp = h.session();
+    const invoke = h.sdk.net.steam.request;
+    let deliver, finish, joins = 0;
+    h.sdk.net.steam.request = async (...args) => {
+      if (args[0].endsWith('/join')) {
+        if (++joins === 1) {
+          const initial = await invoke(...args);
+          await new Promise(resolve => { deliver = resolve; });
+          return initial;
+        }
+        if (outcome === 'failed-join') {
+          await new Promise(resolve => { finish = resolve; });
+          throw Error('join-failed');
+        }
+      }
+      if (args[0] === 'authenticate') {
+        await new Promise(resolve => { finish = resolve; });
+        if (outcome === 'failed-proof') throw Error('steam-auth-failed');
+      }
+      return invoke(...args);
+    };
+    const old = mp.joinRoom('lobby');
+    await new Promise(resolve => setImmediate(resolve));
+    mp.detach();
+    const newer = mp.joinRoom('lobby');
+    await new Promise(resolve => setImmediate(resolve));
+    deliver();
+    await assert.rejects(old, /stale-request/);
+    assert.equal((await invoke('identity')).lobbyId, 'lobby');
+    finish();
+    if (outcome === 'success') assert.equal((await newer).room.id, 'lobby');
+    else await assert.rejects(newer, /join-failed|steam-auth-failed/);
+    assert.equal(h.calls.filter(c => c.path.endsWith('/leave')).length, outcome === 'success' ? 0 : 1);
+  });
+}
+
+test('an old proof cannot evict a new admission after an intervening create attempt', async () => {
+  const h = harness(), mp = h.session();
+  const invoke = h.sdk.net.steam.request;
+  const proofs = [];
+  h.sdk.net.steam.request = async (...args) => {
+    if (args[0] === 'rooms' && args[1] === 'POST') throw Error('steam-offline');
+    if (args[0] === 'authenticate') await new Promise(resolve => proofs.push(resolve));
+    return invoke(...args);
+  };
+  const first = mp.joinRoom('lobby');
+  await new Promise(resolve => setImmediate(resolve));
+  mp.detach();
+  await assert.rejects(mp.createRoom('test'), /steam-offline/);
+  const latest = mp.joinRoom('lobby');
+  await new Promise(resolve => setImmediate(resolve));
+  proofs[0]();
+  await assert.rejects(first, /stale-request/);
+  assert.equal((await invoke('identity')).lobbyId, 'lobby');
+  proofs[1]();
+  await latest;
+  assert.equal((await invoke('identity')).lobbyId, 'lobby');
+});
+
+test('a real abandoned native lobby supersedes a stale pending leave marker', async () => {
+  const h = harness(), mp = h.session();
+  const account = h.make().playerId;
+  h.store.set('test.pendingLeave.steam.' + account, 'older');
+  h.moveTo('abandoned');
+  await mp.createRoom('next');
+  const writes = h.calls.filter(c => c.method === 'POST').map(c => c.path);
+  assert.deepEqual(writes, ['rooms/abandoned/leave', 'rooms', 'authenticate']);
+  assert.equal(h.store.has('test.pendingLeave.steam.' + account), false);
+});
+
+test('leaving twice while an earlier identity check runs drains both cleanup markers', async () => {
+  const h = harness(), mp = h.session();
+  const name = 'test.pendingLeave.steam.' + h.make().playerId;
+  const saved = 'test.resume.steam.' + h.make().playerId;
+  await mp.createRoom('test');
+  const invoke = h.sdk.net.steam.request;
+  let unblock;
+  h.sdk.net.steam.request = async (...args) => {
+    if (args[0] === 'identity' && !unblock) await new Promise(resolve => { unblock = resolve; });
+    return invoke(...args);
+  };
+  const first = mp.discard();
+  h.moveTo('second');
+  h.store.set(saved, { roomId: 'second', playerId: h.make().playerId });
+  const second = mp.discard();
+  unblock();
+  await Promise.all([first, second]);
+  assert.equal(h.store.has(name), false);
+  assert.equal((await invoke('identity')).lobbyId, undefined);
+  assert.deepEqual(h.calls.filter(c => c.path.endsWith('/leave')).map(c => c.path), ['rooms/second/leave']);
+});
+
+for (const transition of ['leave', 'switch', 'pause']) {
+  test('late Steam lobby recovery follows the current seat after ' + transition, async () => {
+    const h = harness(), mp = h.session();
+    await mp.createRoom('test');
+    h.loseLobby();
+    const invoke = h.sdk.net.steam.request;
+    let deliver;
+    h.sdk.net.steam.request = async (...args) => {
+      if (args[0].endsWith('/join')) await new Promise(resolve => { deliver = resolve; });
+      return invoke(...args);
+    };
+    const pending = mp.sync();
+    await new Promise(resolve => setImmediate(resolve));
+    if (transition === 'leave') await mp.leaveRoom();
+    else if (transition === 'switch') h.switchUser();
+    else mp.detach();
+    deliver();
+    await assert.rejects(pending, /wrong-session|stale-request/);
+    assert.equal((await invoke('identity')).lobbyId, transition === 'pause' ? 'lobby' : undefined);
   });
 }
 

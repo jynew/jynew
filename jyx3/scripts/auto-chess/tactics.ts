@@ -15,17 +15,20 @@ import type { BattleDef, ModPackage } from '../../src/core/schema/modSchema';
 type Progress = { team: Fighter[] };
 
 export function createTactics(mod: ModPackage) {
-  setModRulesSource(() => mod.rules);
   const market = createMarket(mod);
   const characters = new Map(mod.characters.map(c => [c.id, c]));
   const items = new Map(mod.items.map(i => [i.id, i]));
+  const bookSkills = new Set(mod.items.filter(i => i.type === 'manual').map(i => i.teachesSkillId));
   for (const id of market.ids) {
     const def = characters.get(id)!;
     if (def.level !== 1 || def.exp !== 0 || def.weaponId || def.armorId ||
-      !def.skills.length || def.skills.some(s => s.level !== 1 || !mod.skills.some(d => d.id === s.skillId))) {
+      !def.skills.length || def.skills.some(s => s.level !== 1 || ('exp' in s && s.exp !== 0) ||
+        bookSkills.has(s.skillId) || !mod.skills.some(d => d.id === s.skillId))) {
       throw new Error('Invalid starting character ' + id);
     }
   }
+
+  setModRulesSource(() => mod.rules);
 
   // Always derive from immutable level-one definitions, never an injured unit
   // from a previous battle. Star growth is independent of the RPG level curve.

@@ -11,6 +11,7 @@ const errors: Record<string, string> = {
   'room-started': '对局已经开始，请选择其他房间。',
   'room-full': '房间已满，请选择其他房间。',
   'steam-required': '请使用 Steam 客户端进入。',
+  'host-only': '房主已变更，只有当前房主可以开始对局。',
   'players-not-ready': '请等待至少两人准备并同步名单。',
   'wrong-session': '当前账号或房间已变化，请重新确认身份。',
   'membership-pending': '房主尚未同步成员名单，请稍后重新加入。',
@@ -21,6 +22,8 @@ const errors: Record<string, string> = {
   'steam-auth-unavailable': 'Steam 验证暂不可用，请稍后重试。',
   'steam-offline': 'Steam 已断开，请在客户端恢复登录后重试。',
   'rate-limited': '操作频繁，请稍候。',
+  'not-active': '已进入下一阶段，正在同步战况。',
+  'result-not-ready': '已进入下一阶段，正在同步战况。',
   'round-mismatch': '已进入下一阶段，正在同步战况。',
   'formation-locked': '本轮已经锁定，请等待结算。',
   'invalid-pick': '首发已变更，请重新选择。',
@@ -90,7 +93,8 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
   }
   function ok() {
     ui.failures = 0;
-    if (elapsedClock() >= keepErrorUntil) ui.error = '';
+    if (ui.connectionError || elapsedClock() >= keepErrorUntil) ui.error = '';
+    ui.connectionError = false;
     nextSync = elapsedClock() + 1050;
   }
   function failure(e: unknown, polling = false) {
@@ -99,7 +103,8 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
     sdk.log('联机请求未完成 ' + key.slice(0, 96));
     // A successful heartbeat should clear transient disconnects immediately, but
     // must leave enough time to read an action rejection or a lost-seat notice.
-    keepErrorUntil = !polling || terminal(key) ? elapsedClock() + 6500 : 0;
+    ui.connectionError = !errors[key] || ['steam-offline', 'steam-unavailable', 'steam-auth-unavailable'].includes(key);
+    keepErrorUntil = ui.connectionError ? 0 : elapsedClock() + 6500;
     if (terminal(key)) {
       lastList = elapsedClock();
       loadingSaved = false;
@@ -109,7 +114,7 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
         if (key === 'room-not-found' || key === 'seat-not-found') void mp.discard();
         else mp.detach();
       } else mp.forget();
-    } else if (polling) {
+    } else if (polling || ui.connectionError) {
       ++ui.failures;
       nextSync = elapsedClock() + Math.min(8000, 1000 * 2 ** Math.min(3, ui.failures - 1));
     }
@@ -215,14 +220,20 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
         close();
         if (sdk.game.startNewGame({ params: { jhMode: 'autoChess', jhRoomId: s.room.id } })) return;
         launching = false;
+        ui.connectionError = false;
         ui.error = '无法载入棋盘，请返回大厅重新连接。';
         mp.detach();
         draw();
         return;
       }
-      const phase = s.phase + '/' + b.roundId;
+      const phase = s.room.id + '/' + s.phase + '/' + b.roundId;
+      if (b.acknowledged && ui.retryReplay) { ui.retryReplay = false; ui.notice = ''; }
       if (phase !== lastPhase) {
         lastPhase = phase;
+        if (!ui.connectionError) {
+          keepErrorUntil = 0;
+          ui.error = '';
+        }
         ui.targetOffer = undefined;
         // A spectator's archived duel survives subsequent rounds and the final.
         if (!ui.retryReplay || !lastPlayed || lastPlayed !== playbackKey(s)) {
@@ -277,7 +288,7 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
       ok();
     } catch (e) {
       failure(e, loadingSaved);
-      if (!loadingSaved) nextSync = elapsedClock() + 800;
+      if (!loadingSaved && !ui.connectionError) nextSync = elapsedClock() + 800;
     } finally {
       ui.busy = false;
       render();
@@ -307,6 +318,14 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
   }
   const register = <T extends unknown[]>(id: string, fn: (...args: T) => Promise<unknown> | void) =>
     sdk.api.register('Jh' + id, (...a: T) => command(async () => fn(...a)), { detail: '江湖棋局 · ' + id, async: true });
+  // Local navigation is not a heartbeat. In particular, canceling a forfeit
+  // cannot unlock purchases or reset the backoff while the server is unreachable.
+  const local = <T extends unknown[]>(id: string, fn: (...args: T) => void) =>
+    sdk.api.register('Jh' + id, (...args: T) => {
+      if (!current() || ui.busy || presenting || launching) return;
+      fn(...args);
+      render();
+    }, { detail: '江湖棋局 · ' + id });
   sdk.ui.panel(PANEL, () => panel(sdk, mp, ui, presenting || !!pendingPlayback(mp.snapshot())), { id: 'jh_online_panel' });
   sdk.api.register('JhReplay', () => playing, { detail: '读取当前交锋的服务器战报' });
   sdk.api.register('JhClose', () => {
@@ -327,28 +346,31 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
   register('Join', (id: string) => mp.joinRoom(id));
   register('Ready', (ready: boolean) => mp.setReady(ready));
   register('Start', () => mp.startMatch());
-  register('Pause', () => {
+  local('Pause', () => {
+    // End this seat's polling, but leave the saved seat available to resume.
+    ++operation;
+    loadingSaved = false;
     mp.detach();
     ui.confirm = false;
     ui.rooms = [];
     lastList = -Infinity;
   });
   register('Leave', () => leave());
-  register('Confirm', () => { ui.confirm = true; });
-  register('Cancel', () => { ui.confirm = false; });
+  local('Confirm', () => { ui.confirm = true; });
+  local('Cancel', () => { ui.confirm = false; });
   register('Forfeit', () => leave(true));
-  register('Discard', () => { ui.confirm = true; });
+  local('Discard', () => { ui.confirm = true; });
   register('Forget', async () => { await mp.discard(); return lobby(); });
   const canShop = (s: Snapshot, round: number) => s.phase === 'prep' && s.battle?.round === round &&
     !s.battle.locked && !!me(s)?.alive;
   register('Pick', (round: number, offerId: string, previous: string) =>
     mp.confirmPost('battle/pick', { round, offerId, ...(previous ? { target: previous } : {}) },
       s => canShop(s, round) && (s.battle!.team[0]?.characterId || '') === previous));
-  register('Target', (round: number, id: string) => {
+  local('Target', (round: number, id: string) => {
     const s = mp.snapshot();
     if (s && canShop(s, round)) ui.targetOffer = id;
   });
-  register('BackToShop', () => { ui.targetOffer = undefined; });
+  local('BackToShop', () => { ui.targetOffer = undefined; });
   register('Buy', async (round: number, offerId: string, target?: string) => {
     await mp.confirmPost('battle/buy', { round, offerId, ...(target ? { target } : {}) },
       s => canShop(s, round) && !s.battle!.bought.includes(offerId));
@@ -361,7 +383,7 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
   register('Continue', (round: number) =>
     mp.confirmPost('battle/ack', { round }, (s) => s.phase === 'result' &&
       s.battle?.round === round && !s.battle.acknowledged && !!me(s)?.alive));
-  register('ReplayAgain', () => { lastPlayed = ''; ui.retryReplay = false; });
+  local('ReplayAgain', () => { lastPlayed = ''; ui.retryReplay = false; ui.notice = ''; });
 
   sdk.hook('ui.getTitleButtons', (ctx, next) => [...next(ctx), {
     id: 'jh_lobby', label: '联机大厅', actionApi: 'JhOpenLobby', hint: '创建房间、加入房间或重回棋局',

@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import { createRooms, DEFAULTS, PROTOCOL, APP_ID } from './rooms.mjs';
 import { createTactics } from '../../release/auto-chess-server/tactics.mjs';
 
-const tactics = createTactics(JSON.parse(fs.readFileSync(new URL('../../release/auto-chess-server/rules.json', import.meta.url))));
+const mod = JSON.parse(fs.readFileSync(new URL('../../release/auto-chess-server/rules.json', import.meta.url)));
+const tactics = createTactics(mod);
 const reject = (name) => (err) => err.message === name;
 function setup(n = 2, settings = {}) {
   let time = 10_000;
@@ -58,6 +59,25 @@ test('only the host can start, the roster locks, duplicates and stale commands c
   assert.equal(call(0, 'ready', { ready: false }).phase, 'prep');
   assert.throws(() => call(0, 'leave'), reject('forfeit-confirmation-required'));
 });
+test('every recruit starts fresh and no manual duplicates an innate art', () => {
+  const team = tactics.market.ids.map(characterId => ({ characterId, stars: 1 }));
+  assert.equal(team.length, 12);
+  const manuals = mod.items.filter(item => item.type === 'manual');
+  for (const hero of tactics.party({ team })) {
+    assert.equal(hero.level, 1);
+    assert.equal(hero.exp, 0);
+    assert(!hero.weaponId && !hero.armorId);
+    assert(hero.skills.length && hero.skills.every(skill => skill.level === 1 && skill.exp === 0));
+    assert(manuals.every(m => !hero.skills.some(s => s.skillId === m.teachesSkillId)));
+  }
+  for (const invalid of [{ level: 2 }, { exp: 1 }, { skillId: manuals[0].teachesSkillId }]) {
+    const broken = structuredClone(mod);
+    const recruit = broken.characters.find(c => c.id === team[0].characterId);
+    Object.assign(recruit.skills[0], invalid);
+    assert.throws(() => createTactics(broken), /Invalid starting character/);
+  }
+});
+
 test('each player picks one of the same four level-one heroes, independently and for free', () => {
   const { call, start } = setup();
   const opening = start().battle.offers;

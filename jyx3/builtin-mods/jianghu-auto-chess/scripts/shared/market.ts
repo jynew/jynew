@@ -39,4 +39,4 @@ export interface Income {
 export const STAR_GAIN = { hp: 13, mp: 10, attack: 4, defence: 2, qinggong: 3, proficiency: 5 } as const;
 export const MAX_STARS = 3;
 export const MAX_MANUAL_LEVEL = 3;
-export const interestOn = (gold: number) => Math.min(5, Math.floor(gold / 10));
+export const interestOn = (gold: number) => Math.max(0, Math.min(5, Math.floor(gold / 10)));

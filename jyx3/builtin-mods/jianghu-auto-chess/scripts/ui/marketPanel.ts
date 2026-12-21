@@ -41,8 +41,9 @@ export function marketPanel(sdk: Jyx3Sdk, s: Snapshot, base: CustomPanelSpec, ba
             id, title: c.name, subtitle: c.title, portraitId: c.portraitId, category: '侠客',
             rarity: selected ? 'legendary' : 'rare', rarityLabel: '1 级',
             highlight: move(art.name, 1), description: stats(c), tags: [art.description],
-            selectedLabel: '已选择', disabled: lock || selected, disabledReason: selected ? '已选择' : undefined,
-            action: action(chosen ? '改选' : '选择出战', 'Pick', 'gold', [b.round, id, chosen || ''], lock || selected),
+            selectedLabel: '已选择',
+            action: action(selected ? '已选择' : chosen ? '改选' : '选择出战', 'Pick', 'gold',
+              [b.round, id, chosen || ''], lock || selected),
           };
         }),
       }],
@@ -102,7 +103,8 @@ export function marketPanel(sdk: Jyx3Sdk, s: Snapshot, base: CustomPanelSpec, ba
           };
         }),
       }],
-      footerHint: t('购买后余 {gold} 两，本轮利息 +{n}', { gold: gold - price, n: interestOn(gold - price) }),
+      footerHint: gold < price ? t('还差 {n} 两', { n: price - gold }) :
+        t('购买后余 {gold} 两，本轮利息 +{n}', { gold: gold - price, n: interestOn(gold - price) }),
       footerActions: [action('返回商店', 'BackToShop')],
     };
   }
