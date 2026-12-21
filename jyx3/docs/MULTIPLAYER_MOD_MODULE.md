@@ -14,6 +14,7 @@
 
 | 代码 | 职责 |
 | --- | --- |
+| `builtin-mods/jianghu-auto-chess/scripts/shared/connectionQuality.ts` | 从已有请求统计往返时间，区分延迟、服务器繁忙和断线，不发送额外的探测包 |
 | `builtin-mods/jianghu-auto-chess/scripts/shared/multiplayerSession.ts` | 可复制的 TypeScript 会话层。管理身份、创建、发现、加入、准备、同步、锁房、暂离、重连、离开与旧响应失效 |
 | `src/platform/steamNetworking.ts`、`src-tauri/src/steam_lobby.rs` | 桌面原生 Steamworks 大厅、成员资料、会话票据及受限的 HTTPS 兑换 |
 | `src/sdk/story.ts`、`src/core/battle/battlePlayback.ts`、`src/store/gameStore.ts` | 通用战斗回放、输入隔离和时间轴。无房间、角色养成或排名规则 |
@@ -40,6 +41,14 @@ const unsubscribe = mp.subscribe((state) => drawRoom(state));
 ```
 
 客方使用 `mp.listRooms()`、`mp.joinRoom(id)`、`mp.setReady(true)`。房主使用 `mp.startMatch()`。消费服务端快照后调用 `mp.lockLobby()` 关闭原生大厅入口。联机期间即使在播放战斗，也要定期 `mp.sync()`。用 `mp.serverTime()` 计算倒计时，使用 `sdk.game.isActive()` 和 `sdk.game.delay(ms)` 管理脚本生命周期。UI 关闭时视需要取消订阅。`mp.detach()` 保留重连凭据，`mp.leaveRoom()` 发送离席，`mp.discard()` 清理旧恢复记录。
+
+### Ping 和连接提示
+
+用 `mp.connection()` 读取 `{ pingMs, state }`。Ping 是最近一次普通 HTTP 请求的端到端耗时，包含服务器处理时间。没有样本、请求超过 1.5 秒仍未返回、断线或数据超过 12 秒未更新时显示「—」。不采集战报下载、Steam 原生大厅查询和验票。Steam 玩家入席后从首次同步开始显示数值。
+
+- 扣除响应中可选的 `timing.processingMs` 后，连续两次达到 300 毫秒或单次达到 1 秒显示「高延迟」，连续两次低于 220 毫秒后解除。
+- 对局进程连续两次每秒采样的事件循环利用率达到 85% 时，响应附带 `timing.busy = true`。收到繁忙信号或一次服务端处理耗时达到 300 毫秒时显示「服务器繁忙」。连续两次正常响应后解除。该信号只反映对局进程，不能代表整台机器的负载。
+- 提示放在面板和战斗 HUD 顶部。仅延迟或负载升高时仍可操作。实际连接失败沿用原有的重连、退避和指令确认机制。新旧客户端和服务端可混用，旧服务没有计时字段时仅按往返时间提示延迟。
 
 具有轮次和目标值、可幂等执行的命令可调用 `mp.confirmPost(action, fields, stillPending)`。请求超时或网络中断时，模块先取最新快照。只有原会话仍有效且调用方确认操作仍未生效时，才对同一目标重试一次。房间创建、加入、付款等没有幂等约束的请求应另行处理。本例给选将、购买、升店、锁阵和前往商店都设置了服务端去重条件。其他 MOD 复用时，应让服务端按同一笔业务的标识去重，避免断线重发时多次扣款。
 

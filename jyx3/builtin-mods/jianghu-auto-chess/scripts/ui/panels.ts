@@ -1,5 +1,6 @@
 // @mod-owned
 import type { CustomPanelSpec, Jyx3Sdk } from 'jyx3';
+import type { ConnectionQuality } from '../shared/connectionQuality';
 import type { RoomSummary } from '../shared/multiplayerSession';
 import { me, opponent, remaining, type Session, type Snapshot, type Standing } from '../shared/authoritativeBattle';
 
@@ -51,7 +52,31 @@ function ranks(s: Snapshot, t: Translate): Widgets[number] {
     })),
   };
 }
+// The same compact badge fits the panel header and the engine's tactical HUD.
+// Keep warnings in the header so a change of latency never moves a purchase button.
+export function pingBadge(link: ConnectionQuality, t: Translate) {
+  const { state, pingMs } = link;
+  const value = pingMs == null ? '—' : t('{n} ms', { n: pingMs });
+  const warning = state === 'waiting' ? '等待响应' : state === 'busy' ? '服务器繁忙' : state === 'slow' ? '高延迟' :
+    state === 'offline' ? '连接中断' : state === 'unavailable' ? '服务异常' : '';
+  const severe = state === 'offline' || state === 'unavailable' || (pingMs ?? 0) >= 1000;
+  return {
+    label: 'Ping', value: warning ? value + ' · ' + t(warning) : value,
+    color: severe ? '#ff8878' : warning ? '#f4bf62' : pingMs == null ? '#b8b2a6' : '#80d5ac',
+  };
+}
+
 export function panel(sdk: Jyx3Sdk, mp: Session, ui: PanelState, waitingForBattle = false): CustomPanelSpec {
+  const spec = roomPanel(sdk, mp, ui, waitingForBattle);
+  const s = mp.snapshot();
+  // Native Steam discovery doesn't contact the match authority. No made-up ping.
+  if (s?.phase !== 'finished' && (s || mp.source === 'web')) {
+    spec.headerBadges = [...(spec.headerBadges || []), pingBadge(mp.connection(), sdk.i18n.t)];
+  }
+  return spec;
+}
+
+function roomPanel(sdk: Jyx3Sdk, mp: Session, ui: PanelState, waitingForBattle: boolean): CustomPanelSpec {
   const t = sdk.i18n.t;
   const s = mp.snapshot();
   const origin = t(mp.source === 'steam' ? 'Steam · 亚服' : '网页 · 亚服');
@@ -65,7 +90,8 @@ export function panel(sdk: Jyx3Sdk, mp: Session, ui: PanelState, waitingForBattl
     kind: 'banner', title: ui.error, tone: 'crimson',
     ...(ui.connectionError ? {
       subtitle: ui.failures && s?.battle && s.phase !== 'finished'
-        ? '正在自动重连，服务器仍按时推进对局。' : '请检查连接后重试。',
+        ? '正在自动重连，服务器仍按时推进对局。'
+        : mp.connection().state === 'unavailable' ? '请稍后重试。' : '请检查连接后重试。',
       action: action('重试', 'Retry', 'primary'),
     } : {}),
   }] : ui.notice ? [{ kind: 'text', lines: [ui.notice] }] : [];

@@ -1,6 +1,7 @@
 // @mod-owned
 // Transport and seat lifecycle only. No combat, rewards, rendering or sample-specific constants.
-import type { Jyx3Sdk } from 'jyx3';
+import type { Jyx3Sdk, ModNetResponse } from 'jyx3';
+import { createConnectionQuality, type ServerTiming } from './connectionQuality';
 
 // Wall-clock corrections must not skip a replay or freeze a countdown.
 export const elapsedClock = () => typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -65,6 +66,7 @@ export function createMultiplayerSession<B>(options: Options) {
   const native = sdk.net.steam;
   // Select exactly once per session. SDK or HTTP errors never create a substitute room.
   const source: RoomSource = native ? 'steam' : 'web';
+  const quality = createConnectionQuality(elapsedClock);
   const listeners = new Set<(value: Snapshot | null) => void>();
   let user: string | undefined;
   let seat: Resume | undefined;
@@ -93,12 +95,27 @@ export function createMultiplayerSession<B>(options: Options) {
     if (version !== epoch || !sdk.game.isActive()) throw new Error('stale-request');
   }
   async function http<T>(path: string, body?: Record<string, unknown>): Promise<T> {
-    const res = await sdk.net.request({
-      url: baseUrl + '/' + path,
-      method: body ? 'POST' : 'GET', timeoutMs: 6000, ...(body ? { body } : {}),
-    });
-    let response: { ok?: boolean; data?: T; error?: string } = {};
+    // Large replays include download time. Native lobby calls and ticket exchange
+    // also have different semantics from a normal request to the match server.
+    const sample = path.endsWith('/battle/replay') ? undefined : quality.begin();
+    let res: ModNetResponse;
+    try {
+      res = await sdk.net.request({
+        url: baseUrl + '/' + path,
+        method: body ? 'POST' : 'GET', timeoutMs: 6000, ...(body ? { body } : {}),
+      });
+    } catch (error) {
+      sample?.('offline');
+      throw error;
+    }
+    let response: { ok?: boolean; data?: T; error?: string; timing?: ServerTiming } = {};
     try { response = JSON.parse(res.text); } catch { /* e.g. proxy maintenance */ }
+    const unavailable = res.status >= 500 && response?.error !== 'server-full';
+    if (res.status === 0 || res.error === 'network' || res.error === 'timeout') sample?.('offline');
+    else if (unavailable) sample?.('unavailable');
+    else if (res.ok && response?.ok) sample?.(undefined, response.timing);
+    else sample?.('ignore');
+    if (unavailable && (!response?.error || response.error === 'internal-error')) throw new Error('service-unavailable');
     if (!res.ok || !response?.ok || response.data == null) {
       throw new Error(res.status === 429 ? 'rate-limited' : response?.error || res.error || 'network');
     }
@@ -130,6 +147,7 @@ export function createMultiplayerSession<B>(options: Options) {
   }
   function detach() {
     ++epoch;
+    quality.reset();
     nativeLocked = '';
     seat = undefined;
     emit(null);
@@ -219,6 +237,7 @@ export function createMultiplayerSession<B>(options: Options) {
   async function enter(id?: string, name?: string | ((alias: string) => string)) {
     if (seat) throw new Error('already-seated');
     const version = ++epoch;
+    quality.reset();
     await identify();
     assertActive(version);
     const account = user;
@@ -299,6 +318,7 @@ export function createMultiplayerSession<B>(options: Options) {
   async function resume() {
     if (seat) return sync();
     const version = ++epoch;
+    quality.reset();
     await identify();
     assertActive(version);
     const info = saved();
@@ -402,6 +422,7 @@ export function createMultiplayerSession<B>(options: Options) {
   return {
     source, mode, identify, listRooms, saved, resume, forget, discard, detach, sync, post, confirmPost, request, lockLobby, leaveRoom,
     startMatch, setReady, createRoom: (name: string | ((alias: string) => string)) => enter(undefined, name), joinRoom: (id: string) => enter(id),
+    connection: quality.read,
     snapshot: () => current,
     serverTime: () => current ? current.serverTime + Math.max(0, elapsedClock() - receivedAt) : 0,
     subscribe(listener: (s: Snapshot | null) => void) {

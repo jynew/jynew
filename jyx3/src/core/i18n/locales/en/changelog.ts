@@ -2,6 +2,7 @@ import type { TranslationCatalog } from '../../types';
 
 /** Store home footer release notes (`src/core/meta/changelog.ts`). */
 const messages: TranslationCatalog = {
+  "《江湖棋局》在房间、备战和战斗中显示实时 Ping，遇到高延迟或服务器繁忙时提醒玩家": "Jianghu Auto Chess now shows live ping in rooms, during preparation and in battle, with warnings for high latency and server load",
   "《江湖棋局》加强联机请求校验和对局服务隔离，Steam 验票服务中断后可自动恢复": "Jianghu Auto Chess now validates multiplayer requests more strictly and isolates the match service. Steam ticket verification recovers automatically after interruptions",
   "新增内置 MOD《江湖棋局·联机自走棋》，支持 2–8 人对战，网页和 Steam 各有独立大厅": "Jianghu Auto Chess is now a built-in MOD for 2–8 players, with separate lobbies for Web and Steam",
   "开局从四名侠客中选一名，侠客和武学均从 1 级起步。每轮可招募同名侠客升星、购买神兵和秘籍，也可存银收息或升级商店": "Pick one of four heroes. Heroes and skills start at level 1. Recruit duplicates to raise stars, buy weapons and manuals, save silver for interest or upgrade the shop",

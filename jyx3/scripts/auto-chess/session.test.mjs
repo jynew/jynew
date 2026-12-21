@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import fs from 'node:fs';
 import { interpolate } from '../../src/core/i18n/engine.ts';
+import { createConnectionQuality } from '../../builtin-mods/jianghu-auto-chess/scripts/shared/connectionQuality.ts';
 import { createMultiplayerSession } from '../../builtin-mods/jianghu-auto-chess/scripts/shared/multiplayerSession.ts';
 import { registerAutoChessUi } from '../../builtin-mods/jianghu-auto-chess/scripts/ui/autoChessUi.ts';
 import { matchCurtain, panel } from '../../builtin-mods/jianghu-auto-chess/scripts/ui/panels.ts';
@@ -19,6 +20,8 @@ test('early, late and recovering peers use one server clock, archived finals rem
   assert.equal(playbackTiming(resolvedAt, resolvedAt + 3200, true).elapsedMs, 1400);
   assert.equal(playbackTiming(resolvedAt, resolvedAt + 180000, true).elapsedMs, 0);
 });
+
+const connection = () => ({ state: 'normal', pingMs: 80 });
 
 function harness() {
   const store = new Map();
@@ -79,7 +82,7 @@ test('before playback neither rewards nor the final result are rendered, even on
       base: 6, interest: 1, bonus: 0, rewardGold: 7 },
     players: s.players.map(p => ({ ...p, alive: true, wins: 1, losses: 1, hp: 56, maxHp: 100, gold: 17 })),
     winnerId: rival.id, reason: 'last-standing' };
-  const mp = { source: 'steam', snapshot: () => s, serverTime: () => 10 };
+  const mp = { connection, source: 'steam', snapshot: () => s, serverTime: () => 10 };
   for (const phase of ['result', 'finished']) {
     s.phase = phase;
     const hidden = panel(h.sdk, mp, {}, true);
@@ -159,7 +162,7 @@ test('an eliminated spectator requests the archived duel’s round after the gam
   s.phase = 'prep';
   s.battle = { round: 5, result: { replayRound: 3, replayId: 'old', outcome: 'defeat' },
     players: [{ id: s.playerId, alive: false, outRound: 3, exit: 'defeat' }] };
-  const mp = { source: 'steam', snapshot: () => s, serverTime: () => 10 };
+  const mp = { connection, source: 'steam', snapshot: () => s, serverTime: () => 10 };
   for (const entering of [true, false]) assert.equal(matchCurtain(s, entering, interpolate).title, '第 3 轮');
   assert.equal(panel(h.sdk, mp, {}, true).title, '交锋在即 · 第 3 轮');
   assert.equal(panel(h.sdk, mp, {}, false).title, '本局止步 · 第 3 轮');
@@ -191,11 +194,11 @@ test('switching accounts cannot recover someone else’s saved seat; Steam error
 });
 function uiHarness(t) {
   const h = harness();
-  const actions = new Map();
+  const actions = new Map(), hooks = new Map();
   let open = null, getPanel, wake, time = 10000;
   t.mock.method(performance, 'now', () => time);
   Object.assign(h.sdk, {
-    log() {}, hook() {}, on() {},
+    log() {}, hook(name, callback) { hooks.set(name, callback); }, on() {},
     api: { register: (name, callback) => actions.set(name, callback) },
     ui: {
       panel: (_, callback) => { getPanel = callback; },
@@ -205,7 +208,7 @@ function uiHarness(t) {
   h.sdk.game.delay = () => new Promise(resolve => { wake = resolve; });
   registerAutoChessUi(h.sdk);
   t.after(() => { h.signedOut(); wake?.(); });
-  return { ...h, run: (name, ...args) => actions.get('Jh' + name)(...args), panel: () => getPanel(),
+  return { ...h, hooks, elapse: ms => { time += ms; }, run: (name, ...args) => actions.get('Jh' + name)(...args), panel: () => getPanel(),
     advance: async (ms) => {
       time += ms;
       wake();
@@ -233,7 +236,7 @@ function shoppingFixture(h, gold = 10) {
     players: [{ ...snapshot.players[0], displayName: '甲', gold, hp: 100, maxHp: 100, alive: true, missed: 0 }],
   };
   Object.assign(snapshot, { revision: 12, deadline: 55000, phase: 'prep', battle: b });
-  const mp = { snapshot: () => snapshot, serverTime: () => 100, source: 'steam' };
+  const mp = { connection, snapshot: () => snapshot, serverTime: () => 100, source: 'steam' };
   const view = state => panel(h.sdk, mp, { busy: false, failures: 0, ...state });
   return { snapshot, ids, b, view, gear: goods.find(i => i.type === 'weapon') };
 }
@@ -288,6 +291,118 @@ test('shop previews account for interest thresholds and an updated balance on th
   assert.match(assigned.footerHint, /购买后余 10 两，本轮利息 \+1/);
   b.bought = [gear.id];
   assert.match(view({ targetOffer: gear.id }).title, /江湖商店/);
+});
+
+test('passive ping filters spikes, separates authority work and discards stale responses', () => {
+  let now = 0;
+  const q = createConnectionQuality(() => now);
+  const sample = (ms, timing) => {
+    const finish = q.begin();
+    now += ms;
+    finish(undefined, timing);
+    return q.read();
+  };
+  assert.equal(q.read().pingMs, null);
+  assert.equal(sample(490).state, 'normal');
+  assert.deepEqual(sample(71), { state: 'normal', pingMs: 71 });
+  assert.equal(sample(320).state, 'normal');
+  assert.equal(sample(309).state, 'slow');
+  assert.equal(sample(210).state, 'slow');
+  assert.equal(sample(99).state, 'normal');
+  assert.equal(sample(1200).state, 'slow');
+  assert.equal(sample(650, { processingMs: 590 }).state, 'busy');
+  assert.equal(sample(41, { busy: true }).state, 'busy');
+  assert.equal(sample(91).state, 'busy');
+  assert.equal(sample(71).state, 'normal');
+  const old = q.begin();
+  sample(99);
+  old('offline');
+  assert.equal(q.read().pingMs, 99);
+  now += 12_001;
+  assert.equal(q.read().pingMs, null);
+  const previousSeat = q.begin();
+  q.reset();
+  previousSeat(undefined, { busy: true });
+  assert.deepEqual(q.read(), { state: 'normal', pingMs: null });
+});
+
+test('the shop shows live ping without extra requests or disabling actions on a slow link', async t => {
+  const h = uiHarness(t);
+  const { snapshot } = shoppingFixture(h);
+  await h.run('Create');
+  const ping = () => h.panel().headerBadges.find(b => b.label === 'Ping').value;
+  assert.equal(ping(), '—');
+  let latency = 340, busy = false, calls = 0, unavailable = false;
+  h.sdk.net.request = async () => {
+    calls++;
+    h.elapse(latency);
+    if (unavailable) return { ok: false, status: 503, text: '' };
+    return { ok: true, status: 200, text: JSON.stringify({ ok: true, data: snapshot, timing: { busy } }) };
+  };
+  await h.advance(1200);
+  assert.equal(ping(), '340 ms');
+  await h.advance(1200);
+  assert.equal(ping(), '340 ms · 高延迟');
+  assert.equal(calls, 2);
+  assert(!h.panel().footerActions.find(a => a.actionApi === 'JhSubmit').disabled);
+  busy = true;
+  latency = 83;
+  await h.advance(1200);
+  assert.equal(ping(), '83 ms · 服务器繁忙');
+  await h.run('Confirm');
+  assert.equal(ping(), '83 ms · 服务器繁忙');
+  await h.run('Cancel');
+  unavailable = true;
+  await h.advance(1200);
+  assert.equal(ping(), '— · 服务异常');
+  assert.match(JSON.stringify(h.panel()), /暂时无法连接对局服务器/);
+  unavailable = busy = false;
+  await h.advance(1200);
+  assert.equal(ping(), '83 ms');
+  await h.run('Pause');
+  assert(!h.panel().headerBadges.some(b => b.label === 'Ping'));
+});
+
+test('a delayed sync shows a pending badge without sending duplicate polls', async t => {
+  const h = uiHarness(t);
+  await h.run('Create');
+  let reply, count = 0;
+  h.sdk.net.request = () => new Promise(resolve => { count++; reply = resolve; });
+  await h.advance(1200);
+  await h.advance(1600);
+  assert.equal(count, 1);
+  assert.equal(h.panel().headerBadges.at(-1).value, '— · 等待响应');
+  reply({ ok: true, status: 200, text: JSON.stringify({ ok: true, data: h.make() }) });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.panel().headerBadges.at(-1).value, '1600 ms · 高延迟');
+});
+
+test('battle HUD uses the latest sync ping, excluding the replay download', async t => {
+  const h = uiHarness(t);
+  const { snapshot, b } = shoppingFixture(h);
+  snapshot.phase = 'result';
+  b.result = { replayId: 'duel', replayAt: 0, outcome: 'victory', base: 6, interest: 1, bonus: 1, rewardGold: 8 };
+  snapshot.serverTime = 3000;
+  snapshot.room.id = 'lobby';
+  h.sdk.state.setFlag = () => {};
+  h.sdk.state.getFlag = () => 'duel';
+  h.sdk.ui.closePanel = () => {};
+  let hud;
+  h.sdk.ui.runEvent = async () => {
+    hud = h.hooks.get('ui.getBattleHudExtra')();
+    return true;
+  };
+  await h.run('Create');
+  h.sdk.net.request = async ({ url }) => {
+    const replay = url.endsWith('/battle/replay');
+    h.elapse(replay ? 2400 : 68);
+    const data = replay ? { roomId: snapshot.room.id, round: 2, replayId: 'duel',
+      playback: { outcome: 'victory', frames: [{}] } } : snapshot;
+    return { ok: true, status: 200, text: JSON.stringify({ ok: true, data }) };
+  };
+  await h.advance(1200);
+  assert.equal(hud.badges.find(x => x.label === 'Ping').value, '68 ms');
+  assert.equal(h.panel().headerBadges.find(x => x.label === 'Ping').value, '68 ms');
 });
 
 test('an offline panel stays locked after local actions, then recovers on a successful poll', async t => {
@@ -784,7 +899,7 @@ test('a finished seat can exit offline, active players keep their resumable seat
 test('an initial lobby error never claims a running battle and offline waiting players can detach', () => {
   const h = harness();
   const ui = { busy: true, failures: 1, error: 'steam-offline', rooms: [] };
-  const mp = { source: 'steam', serverTime: () => 0, saved: () => undefined, snapshot: () => null };
+  const mp = { connection, source: 'steam', serverTime: () => 0, saved: () => undefined, snapshot: () => null };
   const lobby = panel(h.sdk, mp, ui);
   assert.equal(lobby.closable, false);
   assert.doesNotMatch(JSON.stringify(lobby), /推进对局/);

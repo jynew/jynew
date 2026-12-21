@@ -2,6 +2,7 @@
 // Build with "pnpm exec tsx scripts/auto-chess/build-server.ts" before launching.
 // The deployment contains the bundled JYX3 tactical engine and its vetted rules, no MOD scripts.
 import http from 'node:http';
+import { performance } from 'node:perf_hooks';
 import { isIP } from 'node:net';
 import { createHmac, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -127,6 +128,15 @@ async function route(req) {
   return rooms.command(id, action, body);
 }
 
+// Reuse the room clock. Only a sustained load signal leaves the process.
+let baseline = performance.eventLoopUtilization();
+let hotTicks = 0;
+function sampleLoad() {
+  const current = performance.eventLoopUtilization();
+  const { utilization } = performance.eventLoopUtilization(current, baseline);
+  baseline = current;
+  hotTicks = utilization >= 0.85 ? Math.min(2, hotTicks + 1) : 0;
+}
 const server = http.createServer({
   requestTimeout: 15_000, headersTimeout: 10_000, connectionsCheckingInterval: 1000,
   keepAliveTimeout: 5000, maxHeaderSize: 16_384,
@@ -149,8 +159,10 @@ const server = http.createServer({
     return send(204, {});
   }
   try {
+    const start = performance.now();
     const data = await route(req);
-    send(200, { ok: true, data });
+    const timing = { processingMs: Math.round(performance.now() - start), busy: hotTicks >= 2 };
+    send(200, { ok: true, data, timing });
   } catch (error) {
     if (error instanceof RoomError) return send(error.status, { ok: false, error: error.message });
     console.error('[rooms] operation failed');
@@ -163,6 +175,7 @@ server.maxRequestsPerSocket = 1000;
 server.setTimeout(30_000);
 
 const timer = setInterval(() => {
+  sampleLoad();
   rooms.tick(); // Not driven by a player's polling, including when everyone is disconnected.
   for (const [address, rate] of requests) if (rate.until <= Date.now()) requests.delete(address);
 }, 1000);
