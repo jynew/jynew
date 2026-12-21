@@ -66,6 +66,7 @@ def main():
     last_ready = None
     started = time.monotonic()
     last_online = started
+    last_report = started
     buf = b""
     probe = "--probe" in sys.argv
 
@@ -88,7 +89,8 @@ def main():
                 finally:
                     release(pipe)
             ready = logged_on()
-            if last_ready != ready:
+            if last_ready != ready or time.monotonic() - last_report >= 5:
+                last_report = time.monotonic()
                 report(ready=ready)
                 last_ready = ready
             if ready:
@@ -113,13 +115,22 @@ def main():
             if not part:
                 return 0
             buf += part
+            if len(buf) > 32768:
+                return 1
             while b"\n" in buf:
                 line, buf = buf.split(b"\n", 1)
-                data = json.loads(line)
-                key, user, ticket = data["id"], int(data["steamId"]), bytes.fromhex(data["ticket"])
+                # Only the parent can write here. Do not log unparsed ticket data.
+                try:
+                    data = json.loads(line)
+                    key, user = data["id"], int(data["steamId"])
+                    ticket = bytes.fromhex(data["ticket"])
+                except (ValueError, KeyError, TypeError, RecursionError):
+                    return 1
+                if type(key) is not int or not 0 < user < 2**64 or not 16 <= len(ticket) <= 4096:
+                    return 1
                 if not ready or user in pending or len(pending) >= 64:
                     report(id=key, status="unavailable")
-                elif not 1 <= len(ticket) <= 4096 or begin(ticket, len(ticket), user) != 0:
+                elif begin(ticket, len(ticket), user) != 0:
                     report(id=key, status="rejected")
                 else:
                     pending[user] = (key, time.monotonic() + 8)

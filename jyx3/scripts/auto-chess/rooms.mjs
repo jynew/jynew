@@ -15,6 +15,11 @@ export class RoomError extends Error {
 export function check(ok, code, status) {
   if (!ok) throw new RoomError(code, status);
 }
+const marketErrors = new Set(['invalid-upgrade', 'insufficient-gold', 'unknown-offer', 'invalid-pick',
+  'max-stars', 'team-full', 'unknown-target', 'already-equipped', 'manual-mastered']);
+function requireBody(body) {
+  check(body && typeof body === 'object' && !Array.isArray(body), 'invalid-body', 400);
+}
 const unique = (items) => [...new Set(items)];
 const digest = (v) => createHash('sha256').update(v).digest('hex');
 const token = () => randomBytes(32).toString('hex');
@@ -286,7 +291,8 @@ export function createRooms({ tactics, now = Date.now, settings = {}, saved, onC
     // Keep capacity for the other transport during a public-lobby surge.
     check(live.length < rules.capacity &&
       live.filter(r => r.source === source).length < rules.capacity - Math.floor(rules.capacity / 4), 'server-full', 503);
-    if (source === 'web' && origin) {
+    if (source === 'web') {
+      check(typeof origin === 'string' && origin.length > 0, 'invalid-origin', 400);
       check(live.filter(r => r.origin === origin).length < rules.webRoomsPerOrigin, 'rate-limited', 429);
     }
     if (source === 'steam') {
@@ -428,11 +434,13 @@ export function createRooms({ tactics, now = Date.now, settings = {}, saved, onC
     check(valid, 'session-invalid', 403);
     return p;
   }
-  function webCreate(body, origin) {
+  function webCreate(body, origin = 'local') {
+    requireBody(body);
     const p = participant('web_' + token().slice(0, 16), body.displayName, now(), true);
     return grant(create('room_' + token().slice(0, 20), 'web', body, p, origin), p);
   }
   function webJoin(id, body) {
+    requireBody(body);
     const r = find(id);
     check(r.source === 'web', 'steam-required', 403);
     check(!r.battle, 'room-started');
@@ -443,6 +451,9 @@ export function createRooms({ tactics, now = Date.now, settings = {}, saved, onC
   }
 
   async function steamAuth(body, verifier) {
+    requireBody(body);
+    check(body.resume === undefined || typeof body.resume === 'boolean', 'invalid-steam-claim', 400);
+    check(body.scope === undefined || body.scope === PROTOCOL, 'version-mismatch', 426);
     const { appId, lobbyId: id, steamId: pid, ticket } = body;
     check(appId === APP_ID && validLobby(id) && validUser(pid) &&
       typeof ticket === 'string' && /^(?:[0-9a-f]{2}){16,4096}$/.test(ticket), 'invalid-steam-claim', 400);
@@ -501,6 +512,7 @@ export function createRooms({ tactics, now = Date.now, settings = {}, saved, onC
     return grant(r, p);
   }
   function command(id, action, body) {
+    requireBody(body);
     const r = find(id);
     const p = auth(r, body);
     const at = now(), b = r.battle;
@@ -574,7 +586,7 @@ export function createRooms({ tactics, now = Date.now, settings = {}, saved, onC
       check(r.phase === 'prep' && !b.locked[p.id], 'formation-locked');
       check((b.round === 1) === (action === 'battle/pick'), 'wrong-market');
       const accepted = tactics.market.trade(stat, b.offers, action, body);
-      if (typeof accepted === 'string') throw new RoomError(accepted);
+      if (typeof accepted === 'string') throw new RoomError(marketErrors.has(accepted) ? accepted : 'trade-rejected');
       if (!accepted) return view(r, p);
       b.engaged[p.id] = true;
       if (b.prepGrace) {
@@ -599,8 +611,13 @@ export function createRooms({ tactics, now = Date.now, settings = {}, saved, onC
   }
   return {
     tick, steamAuth, webCreate, webJoin, command, persist,
-    list: () => { tick(); return [...rooms.values()].filter((r) => r.phase === 'room' && r.source === 'web' &&
-      r.players.length < r.maxPlayers && r.players.some((p) => online(p, now()))).map(summary); },
+    // Discovery is read-only. The independent server timer advances and persists rooms.
+    list: () => {
+      const at = now();
+      return [...rooms.values()].filter(r => r.phase === 'room' && r.source === 'web' &&
+        at - r.created < rules.idleRoomMs && (!r.deadline || at < r.deadline) &&
+        r.players.length < r.maxPlayers && r.players.some(p => online(p, at))).map(summary);
+    },
     counts: () => ({ rooms: rooms.size, running: [...rooms.values()].filter((r) => ['prep', 'result'].includes(r.phase)).length }),
   };
 }

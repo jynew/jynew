@@ -7,8 +7,13 @@ import { DatabaseSync } from 'node:sqlite';
 export function openLedger(legacy) {
   fs.mkdirSync(path.dirname(legacy), { recursive: true, mode: 0o700 });
   const file = legacy + '.sqlite';
+  // Establish private permissions before SQLite opens its journal. A caller may
+  // supply an existing shared parent folder, whose permissions we must not change.
+  const fd = fs.openSync(file, fs.constants.O_CREAT | fs.constants.O_RDWR | (fs.constants.O_NOFOLLOW ?? 0), 0o600);
+  try {
+    if (process.platform !== 'win32') fs.fchmodSync(fd, 0o600);
+  } finally { fs.closeSync(fd); }
   const db = new DatabaseSync(file);
-  fs.chmodSync(file, 0o600);
   // Do not silently reinterpret a pre-market v2 database if an old path is supplied.
   const version = db.prepare('PRAGMA user_version').get().user_version;
   if (version !== 3 && (version !== 0 || db.prepare("SELECT 1 FROM sqlite_master WHERE type='table'").get())) {
