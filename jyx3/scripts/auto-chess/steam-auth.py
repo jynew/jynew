@@ -65,6 +65,7 @@ def main():
     pending = {}
     last_ready = None
     started = time.monotonic()
+    last_online = started
     buf = b""
     probe = "--probe" in sys.argv
 
@@ -90,6 +91,12 @@ def main():
             if last_ready != ready:
                 report(ready=ready)
                 last_ready = ready
+            if ready:
+                last_online = time.monotonic()
+            elif not probe and time.monotonic() - last_online > 45:
+                # A failed Steam login can stop retrying. The parent restarts only
+                # this verifier while the authority continues to run live games.
+                return 1
             if probe:
                 if ready:
                     return 0

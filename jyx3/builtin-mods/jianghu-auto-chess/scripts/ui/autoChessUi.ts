@@ -13,6 +13,10 @@ const errors: Record<string, string> = {
   'steam-required': '请使用 Steam 客户端进入。',
   'players-not-ready': '请等待至少两人准备并同步名单。',
   'wrong-session': '当前账号或房间已变化，请重新确认身份。',
+  'membership-pending': '房主尚未同步成员名单，请稍后重新加入。',
+  'owner-changed': '房主已更换，请刷新后重新加入。',
+  'server-full': '服务器房间已满，请稍后重试。',
+  'steam-room-closed': '房间已经关闭，请刷新列表。',
   'steam-ticket-rejected': 'Steam 身份验证失败，请确认当前登录状态。',
   'steam-auth-unavailable': 'Steam 验证暂不可用，请稍后重试。',
   'steam-offline': 'Steam 已断开，请在客户端恢复登录后重试。',
@@ -60,7 +64,7 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
     const b = s?.battle;
     const replay = b?.result?.replayId;
     if (!s || !b || !replay || b.acknowledged) return '';
-    const key = b.roundId + '/' + s.playerId + '/' + replay;
+    const key = s.room.id + ':' + (b.result?.replayRound ?? b.round) + '/' + s.playerId + '/' + replay;
     return lastPlayed === key || sdk.storage.get<string>('jh.v2.lastPlayback') === key ? '' : key;
   }
   const current = () => sdk.game.isActive() && active;
@@ -134,25 +138,28 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
   async function present(s: Snapshot, key: string) {
     presenting = true;
     const id = s.battle!.result!.replayId!;
+    const round = s.battle!.result!.replayRound ?? s.battle!.round;
+    const sameDuel = (latest: Snapshot | null) => latest?.room.id === s.room.id && latest.playerId === s.playerId &&
+      latest.battle?.result?.replayId === id && (latest.battle.result.replayRound ?? latest.battle.round) === round;
     try {
       // Panel renders can be triggered by the engine before our next poll, including
       // while the 3D scene is loading. Keep the outcome private until playback ends.
       if (sdk.ui.getOpenPanelId() === PANEL) sdk.ui.refreshPanel();
       const playback = await fetchPlayback(mp, s);
-      const { waitMs } = playbackTiming(s.battle!.resolvedAt, mp.serverTime(), s.phase === 'finished');
+      const { waitMs } = playbackTiming(s.battle!.result!.replayAt ?? s.battle!.resolvedAt, mp.serverTime(), s.phase === 'finished');
       if (waitMs) await sdk.game.delay(waitMs);
       const latest = mp.snapshot();
-      if (!current() || !latest || latest.battle?.roundId !== s.battle!.roundId ||
-        latest.battle?.result?.replayId !== id || latest.battle.acknowledged) return;
-      if (latest.deadline && remaining(mp, latest) <= 10) {
+      if (!current() || !latest?.battle || !sameDuel(latest) || latest.battle.acknowledged) return;
+      const archived = latest.phase === 'finished' || !me(latest)?.alive;
+      if (!archived && latest.deadline && remaining(mp, latest) <= 10) {
         lastPlayed = key;
         ui.notice = '本轮已临近结束，已同步服务器战果。';
         return;
       }
       playback.speed = 4;
-      playback.maxDurationMs = latest.deadline ? 46000 : 60000;
-      playback.elapsedMs = playbackTiming(latest.battle.resolvedAt, mp.serverTime(), latest.phase === 'finished').elapsedMs;
-      playing = { title: t('江湖棋局 · 第 {n} 轮', { n: s.battle!.round }), round: s.battle!.round, replayId: id, playback, room: s.room.id,
+      playback.maxDurationMs = latest.phase === 'finished' ? 60000 : 46000;
+      playback.elapsedMs = playbackTiming(latest.battle.result?.replayAt ?? latest.battle.resolvedAt, mp.serverTime(), archived).elapsedMs;
+      playing = { title: t('江湖棋局 · 第 {n} 轮', { n: round }), round, replayId: id, playback, room: s.room.id,
         rival: opponent(s)?.displayName || '对手' };
       close();
       sdk.state.setFlag('jh_replay_done', '');
@@ -165,7 +172,7 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
       sdk.storage.set('jh.v2.lastPlayback', key);
       ui.retryReplay = false;
     } catch (e) {
-      if (current() && mp.snapshot()?.battle?.roundId === s.battle?.roundId) {
+      if (current() && sameDuel(mp.snapshot())) {
         sdk.log('未能播放战报 ' + code(e).slice(0, 96));
         lastPlayed = key;
         ui.retryReplay = true;

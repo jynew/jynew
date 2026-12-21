@@ -6,7 +6,8 @@ export const DEFAULTS = Object.freeze({
   capacity: 256, onlineMs: 15_000, lobbyGraceMs: 45_000, readyWaitMs: 25_000,
   startMs: 45_000, idleRoomMs: 10 * 60_000, prepMs: 40_000, resultMs: 65_000,
   missedRounds: 3, maxRounds: 8, retentionMs: 12 * 60 * 60_000,
-  idleGraceMs: 12_000, archiveCapacity: 1024,
+  idleGraceMs: 12_000, archiveCapacity: 1024, recoveryMs: 20_000,
+  memberWaitMs: 2500, webRoomsPerOrigin: 12, steamRoomsPerAccount: 2,
 });
 export class RoomError extends Error {
   constructor(message, status = 409) { super(message); this.status = status; }
@@ -65,7 +66,17 @@ function finish(r, now, reason) {
 
 function beginRound(r, now, rules) {
   const b = r.battle;
+  // A survivor can pick a reward before a defeated peer even receives its next
+  // heartbeat. Keep just the last personal defeat for each eliminated participant.
+  for (const duel of b.duels ?? []) {
+    for (const id of [duel.left, duel.right]) {
+      if (b.stats[id].exit === 'defeat' && b.stats[id].outRound === b.round) {
+        (b.lastDefeats ??= {})[id] = { round: b.round, resolvedAt: b.resolvedAt, duel, result: b.results[id] };
+      }
+    }
+  }
   r.phase = 'prep';
+  b.recoveryUntil = 0;
   r.deadline = now + rules.prepMs;
   b.round += 1;
   b.participants = active(r).map((p) => p.id);
@@ -146,6 +157,7 @@ function resolveRound(r, now, rules, tactics) {
     b.results[loser] = { ...common, outcome: 'defeat', opponentId: winner, damage, rewardGold: 3 };
   }
   b.resolvedAt = now;
+  b.recoveryUntil = 0;
   b.history.push({ round: b.round, at: now, inputs: { ...b.locked }, results: { ...b.results } });
   if (aliveCount(r) <= 1 || b.round >= rules.maxRounds) {
     finish(r, now, aliveCount(r) <= 1 ? 'last-standing' : 'round-limit');
@@ -172,13 +184,18 @@ function advanceBattle(r, now, rules, tactics) {
       if (pending.length < alive.length && cutoff < r.deadline && !b.prepGrace &&
         pending.every((p) => b.stats[p.id].missed > 0 && !b.engaged?.[p.id])) {
         b.prepGrace = true;
-        r.deadline = Math.min(r.deadline, Math.max(now + 3000, cutoff));
+        r.deadline = Math.min(r.deadline, Math.max(now + 3000, cutoff, b.recoveryUntil ?? 0));
         return true;
       }
       return false;
     }
-    for (const p of alive) b.locked[p.id] ??= 'auto';
-    resolveRound(r, now, rules, tactics);
+    // Commit every pairing together. A failure in the second duel must not award
+    // the first pair twice when the server retries on its next tick.
+    const draft = { ...r, battle: { ...b, stats: structuredClone(b.stats), locked: { ...b.locked },
+      results: {}, duels: [], history: [...b.history] } };
+    for (const p of alive) draft.battle.locked[p.id] ??= 'auto';
+    resolveRound(draft, now, rules, tactics);
+    Object.assign(r, draft);
     return true;
   }
   if (r.phase === 'result') {
@@ -188,7 +205,7 @@ function advanceBattle(r, now, rules, tactics) {
       if (pending.length < alive.length && cutoff < r.deadline && !b.rewardGrace &&
         pending.every((p) => b.locked[p.id] === 'auto')) {
         b.rewardGrace = true;
-        r.deadline = Math.min(r.deadline, Math.max(now + 3000, cutoff));
+        r.deadline = Math.min(r.deadline, Math.max(now + 3000, cutoff, b.recoveryUntil ?? 0));
         return true;
       }
       return false;
@@ -208,25 +225,50 @@ function perspective(duel, pid) {
     initial: { ...initial, units: initial.units.map((u) => ({ ...u, team: u.team === 'player' ? 'enemy' : 'player' })) } };
 }
 
-export function createRooms({ tactics, now = Date.now, settings = {}, saved, onChange = () => {} }) {
+export function createRooms({ tactics, now = Date.now, settings = {}, saved, onChange = () => {},
+  onTickError = error => console.error('[rooms] step failed', error?.name, error?.code || '') }) {
   const rules = { ...DEFAULTS, ...settings };
   const rooms = new Map();
   const online = (p, time) => time - p.seen < rules.onlineMs;
-  const persist = (changed) => onChange({ version: 2, savedAt: now(), rooms: [...rooms.values()] }, changed);
+  const pendingWrites = new Set();
+  function persist(changed) {
+    if (changed) pendingWrites.add(changed);
+    onChange({ version: 2, savedAt: now(), rooms: [...rooms.values()] }, changed);
+    if (changed) pendingWrites.delete(changed);
+    else pendingWrites.clear();
+  }
   if (saved?.version === 2) {
     const restart = now();
     for (const room of saved.rooms) {
-      if (room.phase !== 'finished' && room.deadline && restart >= room.deadline) {
-        // Don't convert a server outage into missed turns, or replay a backlog of timeouts.
-        room.deadline = restart + Math.min(20_000, room.phase === 'prep' ? rules.prepMs : rules.resultMs);
-      }
-      if (room.phase === 'room' && restart - saved.savedAt < rules.idleRoomMs) {
-        const pause = Math.max(0, restart - saved.savedAt);
-        for (const p of room.players) p.seen += pause;
-        if (room.eligibleSince != null) {
-          room.eligibleSince += pause;
-          room.deadline = room.eligibleSince + rules.startMs;
+      if (room.phase === 'prep' || room.phase === 'result') {
+        const b = room.battle;
+        const duration = room.phase === 'prep' ? rules.prepMs : rules.resultMs;
+        const recovery = restart + Math.min(rules.recoveryMs, duration);
+        const nearTimeout = room.deadline < recovery;
+        b.recoveryUntil = recovery;
+        room.deadline = Math.max(room.deadline, recovery);
+        if (room.phase === 'prep') {
+          // A player returning during grace can still train to reclaim a full prep window.
+          b.preparingAt = restart;
+          b.prepGrace = nearTimeout || !!b.prepGrace;
+        } else if (nearTimeout || restart - b.resolvedAt > rules.resultMs) {
+          b.resolvedAt = restart;
+          room.deadline = restart + duration;
+          b.rewardGrace = false;
         }
+        room.revision++;
+      } else if (room.phase === 'room' && restart - saved.savedAt < rules.idleRoomMs) {
+        // Re-establish presence after a restart. Old heartbeats must not start an empty lobby.
+        const pause = Math.max(0, restart - saved.savedAt);
+        room.created += pause;
+        for (const p of room.players) {
+          p.seen = Math.min(restart - rules.onlineMs, p.seen + pause);
+          p.members = [];
+          p.owner = null;
+        }
+        room.eligibleSince = null;
+        room.deadline = 0;
+        room.revision++;
       }
       rooms.set(room.id, room);
     }
@@ -236,9 +278,19 @@ export function createRooms({ tactics, now = Date.now, settings = {}, saved, onC
     r.updated = now();
     persist(r.id);
   }
-  function create(id, source, body, host) {
-    const archived = [...rooms.values()].filter((r) => r.phase === 'finished');
-    check(rooms.size - archived.length < rules.capacity, 'server-full', 503);
+  function create(id, source, body, host, origin) {
+    const all = [...rooms.values()];
+    const archived = all.filter((r) => r.phase === 'finished');
+    const live = all.filter((r) => r.phase !== 'finished');
+    // Keep capacity for the other transport during a public-lobby surge.
+    check(live.length < rules.capacity &&
+      live.filter(r => r.source === source).length < rules.capacity - Math.floor(rules.capacity / 4), 'server-full', 503);
+    if (source === 'web' && origin) {
+      check(live.filter(r => r.origin === origin).length < rules.webRoomsPerOrigin, 'rate-limited', 429);
+    }
+    if (source === 'steam') {
+      check(live.filter(r => r.source === source && r.host === host.id).length < rules.steamRoomsPerAccount, 'rate-limited', 429);
+    }
     if (archived.length >= rules.archiveCapacity) {
       const oldest = archived.reduce((a, b) => a.battle.finishedAt < b.battle.finishedAt ? a : b);
       rooms.delete(oldest.id);
@@ -248,6 +300,7 @@ export function createRooms({ tactics, now = Date.now, settings = {}, saved, onC
     const r = { id, source, mode: clean(body.mode, '江湖棋局'), name: clean(body.name, '江湖棋局', 48),
       maxPlayers: maxSeats(body.maxPlayers), players: [host], host: host.id, phase: 'room', revision: 0,
       created: at, updated: at, deadline: 0, eligibleSince: null, battle: null };
+    if (origin) r.origin = origin;
     rooms.set(id, r);
     return r;
   }
@@ -257,12 +310,17 @@ export function createRooms({ tactics, now = Date.now, settings = {}, saved, onC
     // Each selected SteamID must have proved its own ticket AND see the other seats
     // in the native lobby. Ignore a one-sided claim without blocking the genuine peers.
     const owner = player(r, r.host);
-    const confirmed = [];
-    for (const p of ready) {
-      if (!owner?.members.includes(p.id) || !p.members.includes(owner.id)) continue;
-      if (confirmed.every((peer) => p.members.includes(peer.id) && peer.members.includes(p.id))) confirmed.push(p);
+    if (!owner) return [];
+    const candidates = ready.filter(p => owner.members.includes(p.id) && p.members.includes(owner.id));
+    // Eight seats give at most 255 subsets. A stale early join must not veto a larger
+    // group of verified peers who all see one another in the native lobby.
+    let best = [];
+    for (let mask = 1; mask < (1 << candidates.length); mask++) {
+      const group = candidates.filter((_, i) => mask & (1 << i));
+      if (group.length <= best.length) continue;
+      if (group.every(p => group.every(peer => p.members.includes(peer.id)))) best = group;
     }
-    return confirmed;
+    return best;
   }
   function lobbyAdvance(r, at) {
     const before = r.players.length;
@@ -273,8 +331,9 @@ export function createRooms({ tactics, now = Date.now, settings = {}, saved, onC
     }
     let changed = r.players.length !== before;
     const current = player(r, r.host);
-    const transfer = r.source === 'steam' && r.players.find((p) => p.owner === p.id && online(p, at) &&
-      r.players.filter((x) => online(x, at)).every((x) => x.owner === p.id));
+    const connected = r.players.filter(p => online(p, at));
+    const transfer = r.source === 'steam' && connected.find(p => p.owner === p.id &&
+      connected.filter(x => x.owner === p.id && p.members.includes(x.id) && x.members.includes(p.id)).length > connected.length / 2);
     const next = transfer || (!current || !online(current, at) ? r.players.find((p) => online(p, at)) : current) || current || r.players[0];
     if (next.id !== r.host) {
       r.host = next.id;
@@ -309,10 +368,17 @@ export function createRooms({ tactics, now = Date.now, settings = {}, saved, onC
   }
   function tick() {
     const at = now();
-    for (const r of rooms.values()) if (advance(r, at)) touch(r);
+    // Failed writes include deletions, whose rooms are already absent from the map.
+    for (const id of [...pendingWrites]) {
+      try { persist(id); } catch (error) { onTickError(error); }
+    }
+    for (const r of rooms.values()) {
+      try { if (advance(r, at)) touch(r); } catch (error) { onTickError(error); }
+    }
   }
   function find(id) {
     const r = rooms.get(id);
+    if (pendingWrites.has(id)) persist(id);
     if (r && advance(r, now())) touch(r);
     check(r && rooms.has(id), 'room-not-found', 404);
     return r;
@@ -329,12 +395,15 @@ export function createRooms({ tactics, now = Date.now, settings = {}, saved, onC
     const players = r.players.map((v) => ({ id: v.id, displayName: v.displayName,
       host: v.id === r.host, ready: v.ready, connected: online(v, at) }));
     const me = b?.stats[p.id];
+    const last = b?.lastDefeats?.[p.id];
+    const required = r.phase === 'prep' ? active(r).map(x => x.id) : b?.participants;
     const battle = !b ? null : {
       round: b.round, roundId: r.id + ':' + b.round, winnerId: b.winnerId ?? null, reason: b.reason,
       players: b.final || standings(r).map(({ trained, boons, ...row }) => row),
-      submittedCount: Object.keys(b.locked).length, requiredCount: b.participants.length,
+      submittedCount: required.filter(id => b.locked[id]).length, requiredCount: required.length,
       locked: b.locked[p.id] ?? null, acknowledged: b.acks[p.id] ?? null,
-      result: b.results[p.id] ?? null, trained: { ...me.trained }, boons: { ...me.boons },
+      result: last ? { ...last.result, replayRound: last.round, replayAt: last.resolvedAt } : b.results[p.id] ?? null,
+      trained: { ...me.trained }, boons: { ...me.boons },
       missedLimit: rules.missedRounds, serverTime: at, resolvedAt: b.resolvedAt,
     };
     return { phase: r.phase, room: summary(r), playerId: p.id, players, revision: r.revision,
@@ -351,14 +420,15 @@ export function createRooms({ tactics, now = Date.now, settings = {}, saved, onC
 
   function auth(r, body) {
     const p = player(r, body.playerId);
+    if (r.source === 'steam') check(p, 'seat-not-found', 403);
     const valid = p && typeof body.sessionToken === 'string' && body.sessionToken.length === 64 &&
       timingSafeEqual(Buffer.from(p.auth), Buffer.from(digest(body.sessionToken)));
     check(valid, 'session-invalid', 403);
     return p;
   }
-  function webCreate(body) {
+  function webCreate(body, origin) {
     const p = participant('web_' + token().slice(0, 16), body.displayName, now(), true);
-    return grant(create('room_' + token().slice(0, 20), 'web', body, p), p);
+    return grant(create('room_' + token().slice(0, 20), 'web', body, p, origin), p);
   }
   function webJoin(id, body) {
     const r = find(id);
@@ -384,13 +454,33 @@ export function createRooms({ tactics, now = Date.now, settings = {}, saved, onC
     check(status !== 'unavailable', 'steam-auth-unavailable', 503);
     check(status === 'verified', 'steam-ticket-rejected', 403);
     // Re-read after awaiting Steam. A different request may have started the game meanwhile.
-    let r = rooms.has(id) ? find(id) : null;
+    let r = rooms.get(id);
+    if (pendingWrites.has(id)) persist(id);
+    if (r && advance(r, now())) touch(r);
+    r = rooms.get(id);
     if (!r) {
       check(!resume, 'room-not-found', 404);
       check(body.ownerId === pid, 'host-not-registered');
       r = create(id, 'steam', body, participant(pid, body.displayName, now(), true));
     }
     check(r.source === 'steam', 'wrong-transport', 403);
+    if (!resume && !player(r, pid)) {
+      check(!r.battle, 'room-started');
+      check(body.ownerId === r.host, 'owner-changed');
+      // A verified Steam ticket proves identity, not lobby membership. Give the
+      // host a poll cycle to see a native join before allocating a server seat.
+      const deadline = performance.now() + rules.memberWaitMs;
+      const admitted = () => {
+        const host = player(r, r.host);
+        return host && online(host, now()) && host.members.includes(pid);
+      };
+      while (!admitted() && performance.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        check(find(id) === r && !r.battle, 'room-started');
+        check(body.ownerId === r.host, 'owner-changed');
+      }
+      check(admitted(), 'membership-pending', 409);
+    }
     let p = player(r, pid);
     if (!p) {
       check(!resume && !r.battle, 'seat-not-found', 403);
@@ -399,11 +489,13 @@ export function createRooms({ tactics, now = Date.now, settings = {}, saved, onC
       p = participant(pid, body.displayName, now(), false);
       r.players.push(p);
     }
-    if (!resume) {
-      p.members = [...body.members];
-      p.owner = body.ownerId;
+    if (!r.battle) {
+      // A new ticket proves identity only. A returning lobby player must refresh
+      // native membership before they can be counted toward the start barrier.
+      p.members = resume ? [] : [...body.members];
+      p.owner = resume ? null : body.ownerId;
     }
-    p.seen = now();
+    if (!resume || r.battle) p.seen = now();
     return grant(r, p);
   }
   function command(id, action, body) {
@@ -411,11 +503,14 @@ export function createRooms({ tactics, now = Date.now, settings = {}, saved, onC
     const p = auth(r, body);
     const at = now(), b = r.battle;
     if (action === 'sync' && body.observe === true) return view(r, p);
-    p.seen = at;
+    if (action === 'sync' && !b && r.source === 'steam') {
+      check(Array.isArray(body.members) && body.members.length <= 8 && body.members.every(validUser) &&
+        body.members.includes(p.id) && body.members.includes(body.ownerId) &&
+        unique(body.members).length === body.members.length, 'invalid-members', 400);
+    }
+    if (action === 'sync' || b) p.seen = at;
     if (action === 'sync') {
-      if (!b && r.source === 'steam' && Array.isArray(body.members)) {
-        check(body.members.length <= 8 && body.members.every(validUser) && body.members.includes(p.id) &&
-          body.members.includes(body.ownerId), 'invalid-members', 400);
+      if (!b && r.source === 'steam') {
         const members = unique(body.members).sort();
         const changed = p.members.join() !== members.join() || p.owner !== body.ownerId;
         p.members = members;
@@ -450,6 +545,7 @@ export function createRooms({ tactics, now = Date.now, settings = {}, saved, onC
     if (action === 'ready') {
       if (b) return view(r, p);
       check(typeof body.ready === 'boolean', 'invalid-ready', 400);
+      if (r.source === 'web') p.seen = at;
       if (p.ready !== body.ready) {
         p.ready = body.ready;
         p.readyAt = p.ready ? at : null;
@@ -460,12 +556,15 @@ export function createRooms({ tactics, now = Date.now, settings = {}, saved, onC
     }
     check(b, 'battle-not-started');
     const stat = b.stats[p.id];
-    check(Number.isInteger(body.round) && body.round === b.round, 'round-mismatch');
     if (action === 'battle/replay') {
-      const duel = b.duels.find((d) => d.left === p.id || d.right === p.id);
+      const saved = b.lastDefeats?.[p.id];
+      const round = saved?.round ?? b.round;
+      check(body.round === round, 'round-mismatch');
+      const duel = saved?.duel ?? b.duels.find((d) => d.left === p.id || d.right === p.id);
       check(duel && body.replayId === duel.replayId, 'replay-unavailable', 404);
-      return { roomId: r.id, round: b.round, replayId: duel.replayId, playback: perspective(duel, p.id) };
+      return { roomId: r.id, round, replayId: duel.replayId, playback: perspective(duel, p.id) };
     }
+    check(Number.isInteger(body.round) && body.round === b.round, 'round-mismatch');
     if (action === 'battle/submit' && b.locked[p.id]) return view(r, p);
     if (action === 'battle/ack' && (r.phase === 'finished' || b.acks[p.id])) return view(r, p);
     check(stat.alive && r.phase !== 'finished', 'not-active');

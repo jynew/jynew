@@ -72,6 +72,7 @@ export function createMultiplayerSession<B>(options: Options) {
   let epoch = 0;
   let receivedAt = 0;
   let nativeLocked = '';
+  let nativeLobbyId: string | undefined;
   let lastIdentityCheck = 0;
   const releases = new Map<string, Promise<void>>();
   const releaseKey = (account: string) => namespace + '.pendingLeave.steam.' + account;
@@ -107,13 +108,12 @@ export function createMultiplayerSession<B>(options: Options) {
   async function identify() {
     if (native) {
       const version = epoch;
-      const identity = await steam<{ playerId: string }>('identity', 'GET');
+      const identity = await steam<{ playerId: string; lobbyId?: string }>('identity', 'GET');
       assertActive(version);
       if (!/^\d{17}$/.test(identity.playerId)) throw new Error('steam-no-id');
-      if (user && user !== identity.playerId) {
-        detach();
-      }
+      if (user && user !== identity.playerId && seat) detach();
       user = identity.playerId;
+      nativeLobbyId = identity.lobbyId;
       lastIdentityCheck = elapsedClock();
     }
     return user;
@@ -190,7 +190,15 @@ export function createMultiplayerSession<B>(options: Options) {
     await identify();
     assertActive(version);
     const account = user;
-    if (native && account) await flushLeave(account);
+    if (native && account) {
+      if (saved()) throw new Error('already-seated');
+      // A runtime may have exited between native entry and server authorization.
+      // Never turn a new create request into a silent reuse of the abandoned lobby.
+      if (nativeLobbyId && !sdk.storage.get(releaseKey(account))) {
+        sdk.storage.set(releaseKey(account), nativeLobbyId);
+      }
+      await flushLeave(account);
+    }
     assertActive(version);
     const displayName = options.displayName(account);
     const body = {
@@ -299,8 +307,12 @@ export function createMultiplayerSession<B>(options: Options) {
   }
   async function lockLobby() {
     const s = current;
-    if (!native || !s?.battle || !s.players.some((p) => p.host && p.id === s.playerId) || nativeLocked === s.room.id) return;
-    await steam(roomPath(s.room.id) + '/start', 'POST', { playerIds: s.players.map((p) => p.id) });
+    if (!native || !s?.battle || nativeLocked === s.room.id) return;
+    const version = epoch;
+    // Steam may elect a different owner from the frozen match roster. Every peer
+    // may try to close admission, but only the current native owner can do so.
+    await steam(roomPath(s.room.id) + '/lock', 'POST');
+    assertActive(version);
     nativeLocked = s.room.id;
   }
   async function setReady(ready: boolean) {

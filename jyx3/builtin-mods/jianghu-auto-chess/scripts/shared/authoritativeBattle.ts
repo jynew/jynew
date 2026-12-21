@@ -35,6 +35,8 @@ export interface Battle {
     damage: number;
     rewardGold: number;
     replayId?: string;
+    replayRound?: number;
+    replayAt?: number;
     capped?: boolean;
   };
 }
@@ -71,7 +73,7 @@ export function showRoster(sdk: Jyx3Sdk, b: Battle) {
 }
 
 export async function fetchPlayback(mp: Session, s: Snapshot) {
-  const round = s.battle?.round;
+  const round = s.battle?.result?.replayRound ?? s.battle?.round;
   const replayId = s.battle?.result?.replayId;
   const data = await mp.request<{ roomId: string; round: number; replayId: string; playback: BattlePlayback }>(
     'battle/replay', { round, replayId });

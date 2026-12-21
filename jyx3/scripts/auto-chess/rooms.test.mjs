@@ -115,6 +115,56 @@ test('disconnect visibly changes presence, recovery from disk preserves submissi
   assert.equal(call(1).battle.acknowledged, 'attack');
   assert.equal(ack(call, 0).battle.round, 2);
 });
+test('a transient error resolving one duel cannot affect another room or duplicate rewards', () => {
+  const pools = [setup(4), setup(2)];
+  pools.forEach(pool => pool.start());
+  const saved = { version: 2, savedAt: 10000, rooms: pools.map(pool => pool.dump().rooms[0]) };
+  const errors = [];
+  let time = saved.savedAt, fights = 0;
+  const server = createRooms({ saved, now: () => time, onTickError: e => errors.push(e.message),
+    tactics: { ...tactics, fight: (...args) => {
+      if (++fights === 2) throw Error('duel unavailable');
+      return tactics.fight(...args);
+    } } });
+  time += DEFAULTS.prepMs;
+  server.tick();
+  assert.deepEqual(errors, ['duel unavailable']);
+  assert.equal(saved.rooms[0].phase, 'prep');
+  assert.equal(saved.rooms[1].phase, 'result');
+  assert.equal(saved.rooms[0].battle.history.length, 0);
+  assert(Object.values(saved.rooms[0].battle.stats).every(p => p.gold === 10 && p.missed === 0));
+  server.tick();
+  for (const { phase, battle } of saved.rooms) {
+    assert.equal(phase, 'result');
+    assert.equal(battle.history.length, 1);
+    assert(Object.values(battle.stats).every(p => p.missed === 1 && p.wins + p.losses === 1 &&
+      p.gold === (p.wins ? 15 : 13)));
+  }
+});
+
+test('transient ledger errors retry the changed room and expired deletions without another request', () => {
+  const { dump, start, id } = setup();
+  const waiting = setup(1);
+  start();
+  const saved = dump();
+  saved.rooms.push(waiting.dump().rooms[0]);
+  const failures = [], written = new Map(), tried = new Set();
+  let time = saved.savedAt;
+  const server = createRooms({ tactics, saved, now: () => time,
+    onTickError: error => failures.push(error.message),
+    onChange: (data, key) => {
+      if (!tried.has(key)) { tried.add(key); throw Error('ledger unavailable'); }
+      written.set(key, data.rooms.find(r => r.id === key)?.phase);
+    } });
+  time += DEFAULTS.lobbyGraceMs + 1;
+  server.tick();
+  assert.deepEqual(failures, ['ledger unavailable', 'ledger unavailable']);
+  assert.equal(written.size, 0);
+  server.tick();
+  assert.equal(written.get(id), 'result');
+  assert(written.has(waiting.id) && !written.get(waiting.id));
+});
+
 test('server restart grants grace instead of auto-losing multiple turns', () => {
   const { call, start, advanceWithoutRequests, restart } = setup();
   start();
@@ -125,6 +175,88 @@ test('server restart grants grace instead of auto-losing multiple turns', () => 
   assert.equal(s.deadline - s.serverTime, 20_000);
   assert.equal(s.battle.players[0].missed, 0);
 });
+test('a near-timeout restart grants recovery and does not immediately shorten an AFK window', () => {
+  const { call, start, next, advanceWithoutRequests, restart } = setup();
+  start();
+  submit(call, 0);
+  next(DEFAULTS.prepMs);
+  ack(call, 0);
+  next(DEFAULTS.resultMs);
+  advanceWithoutRequests(DEFAULTS.prepMs - 500);
+  restart();
+  const s = submit(call, 0, 2);
+  assert.equal(s.deadline - s.serverTime, DEFAULTS.recoveryMs);
+  const trained = call(1, 'battle/train', { round: 2, characterId: 'guo_jing', count: 1 });
+  assert.equal(trained.deadline - trained.serverTime, DEFAULTS.prepMs);
+  submit(call, 1, 2);
+  advanceWithoutRequests(DEFAULTS.resultMs - 500);
+  restart();
+  const restored = call(0);
+  assert.equal(restored.phase, 'result');
+  assert.equal(restored.battle.resolvedAt, restored.serverTime);
+  assert(restored.deadline - restored.serverTime >= DEFAULTS.recoveryMs);
+});
+
+test('a lobby cannot auto-start on a stale pre-restart roster', () => {
+  const { call, next, advanceWithoutRequests, restart } = setup();
+  call(1, 'ready', { ready: true });
+  for (let i = 0; i < 4; ++i) { next(10000); call(0); call(1); }
+  advanceWithoutRequests(30000);
+  restart();
+  next(6000);
+  const view = call(0);
+  assert.equal(view.phase, 'room');
+  assert.equal(view.deadline, 0);
+  assert.equal(view.canStart, false);
+  assert.equal(view.players[1].connected, false);
+  call(1);
+  assert.equal(call(0).canStart, true);
+});
+
+test('a short outage does not exhaust the lifetime of a live old lobby', () => {
+  const { call, next, advanceWithoutRequests, restart } = setup(1);
+  for (let i = 0; i < 36; ++i) { next(10000); call(0); }
+  advanceWithoutRequests(300000);
+  restart();
+  assert.equal(call(0).phase, 'room');
+});
+
+test('forfeits remove both locked and unlocked players from the current prep count', () => {
+  const { call, start } = setup(4);
+  start();
+  submit(call, 0);
+  submit(call, 1);
+  call(1, 'leave', { forfeit: true });
+  call(2, 'leave', { forfeit: true });
+  const s = call(0);
+  assert.equal(s.battle.submittedCount, 1);
+  assert.equal(s.battle.requiredCount, 2);
+});
+
+test('fast reward picks never erase a spectator’s defeat, even after restart', () => {
+  const { call, start, seats, restart, dump } = setup(4);
+  start();
+  for (const stats of Object.values(dump().rooms[0].battle.stats)) stats.hp = 1;
+  restart();
+  for (let i = 0; i < 4; ++i) submit(call, i);
+  const isAlive = i => call(i).battle.players.find(p => p.id === seats[i].playerId).alive;
+  const out = [0,1,2,3].filter(i => !isAlive(i));
+  const alive = [0,1,2,3].filter(i => isAlive(i));
+  assert.equal(out.length, 2);
+  const replayId = call(out[0]).battle.result.replayId;
+  const get = i => call(i, 'battle/replay', { round: 1, replayId });
+  const before = get(out[0]);
+  for (const i of alive) ack(call, i);
+  restart();
+  const spec = call(out[0]);
+  assert.equal(spec.battle.round, 2);
+  assert.equal(spec.battle.result.replayRound, 1);
+  assert.equal(spec.battle.result.replayId, replayId);
+  assert.deepEqual(get(out[0]), before);
+  assert.throws(() => get(out[1]), reject('replay-unavailable'));
+  assert.throws(() => get(alive[0]), reject('round-mismatch'));
+});
+
 test('AFK with heartbeats and missing reward ACK never blocks progress', () => {
   const { call, start, next } = setup();
   start();
@@ -220,6 +352,102 @@ test('Steam verification boundary: synthetic identities are used ONLY in this is
   assert.equal(match.source, 'steam');
   assert.equal(rooms.list().some((r) => r.id === id), false);
 });
+function steamHarness(settings = {}) {
+  let time = 1;
+  const rooms = createRooms({ tactics, now: () => time, settings: { memberWaitMs: 0, ...settings } });
+  const ids = Array.from({ length: 8 }, (_, i) => '7656119800000000' + (i + 1));
+  const id = '109775243918058206';
+  const login = (i, members, room = id) => rooms.steamAuth({
+    lobbyId: room, steamId: ids[i], scope: PROTOCOL, appId: APP_ID,
+    ownerId: ids[0], members: members?.map(j => ids[j]), resume: !members, ticket: 'ab'.repeat(48),
+  }, { verify: async () => 'verified' });
+  const call = (s, action = 'sync', params = {}) =>
+    rooms.command(s.room.id, action, { playerId: s.playerId, sessionToken: s.sessionToken, ...params });
+  const tick = ms => { time += ms; rooms.tick(); };
+  return { rooms, id, ids, login, call, tick, elapse: ms => { time += ms; } };
+}
+
+test('an authenticated but unconfirmed Steam account never occupies a seat', async () => {
+  const { login, call, ids } = steamHarness();
+  const host = await login(0, [0]);
+  await assert.rejects(login(1, [0,1]), reject('membership-pending'));
+  const lobby = call(host, 'sync', { members: ids.slice(0, 2), ownerId: ids[0] });
+  assert.equal(lobby.players.length, 1);
+  const guest = await login(1, [0,1]);
+  assert.equal(guest.players.length, 2);
+});
+
+test('ticket renewal and repeated ready calls cannot keep stale Steam membership present', async () => {
+  const { login, call, ids, tick } = steamHarness();
+  const host = await login(0, [0,1]);
+  const guest = await login(1, [0,1]);
+  call(guest, 'ready', { ready: true });
+  tick(DEFAULTS.onlineMs - 1);
+  const members = { members: ids.slice(0, 2), ownerId: ids[0] };
+  assert.equal(call(host, 'sync', members).canStart, true);
+  const renewed = await login(1);
+  call(renewed, 'ready', { ready: true });
+  assert.equal(call(host, 'sync', members).canStart, false);
+  tick(2);
+  assert.equal(call(host, 'sync', members).players[1].connected, false);
+  call(renewed, 'sync', members);
+  assert.equal(call(host, 'sync', members).canStart, true);
+});
+
+test('an omitted Steam seat is distinct from a valid seat taken over by another device', async () => {
+  const { login, call, tick } = steamHarness({ readyWaitMs: 1 });
+  const old = await login(0, [0,1,2]);
+  const host = await login(0, [0,1,2]);
+  const guest = await login(1, [0,1,2]);
+  const waiting = await login(2, [0,1,2]);
+  call(guest, 'ready', { ready: true });
+  tick(2);
+  assert.equal(call(host, 'start').players.length, 2);
+  assert.throws(() => call(old), reject('session-invalid'));
+  assert.throws(() => call(waiting), reject('seat-not-found'));
+});
+
+test('a late native join is admitted only once the host sync confirms it', async () => {
+  const { login, call, ids } = steamHarness({ memberWaitMs: 1200 });
+  const host = await login(0, [0]);
+  const waiting = login(1, [0,1]);
+  await new Promise(resolve => setImmediate(resolve));
+  call(host, 'sync', { members: ids.slice(0, 2), ownerId: ids[0] });
+  assert.equal((await waiting).players.length, 2);
+});
+
+test('a stale first guest cannot veto a larger, mutually confirmed Steam group', async () => {
+  const { login, call, ids, tick } = steamHarness({ readyWaitMs: 1 });
+  const host = await login(0, [0,1,2,3]);
+  for (const i of [1,2,3]) {
+    const s = await login(i, i === 1 ? [0,1] : [0,2,3]);
+    call(s, 'ready', { ready: true });
+  }
+  tick(2);
+  assert.deepEqual(call(host, 'start').players.map(p => p.id), [ids[0], ids[2], ids[3]]);
+});
+
+test('an owner may register an expired Steam lobby afresh before the next tick', async () => {
+  const { login, elapse } = steamHarness();
+  const first = await login(0, [0]);
+  elapse(DEFAULTS.lobbyGraceMs + 1);
+  const next = await login(0, [0]);
+  assert.equal(next.phase, 'room');
+  assert.notEqual(next.sessionToken, first.sessionToken);
+});
+
+test('per-origin and per-account quotas leave room for other players and transports', async () => {
+  const { rooms, login } = steamHarness({ capacity: 4, webRoomsPerOrigin: 1, steamRoomsPerAccount: 1 });
+  rooms.webCreate({}, 'A');
+  assert.throws(() => rooms.webCreate({}, 'A'), reject('rate-limited'));
+  rooms.webCreate({}, 'B'); rooms.webCreate({}, 'C');
+  assert.throws(() => rooms.webCreate({}, 'D'), reject('server-full'));
+  await login(0, [0]);
+  const other = steamHarness({ steamRoomsPerAccount: 1 });
+  await other.login(0, [0]);
+  await assert.rejects(other.login(0, [0], '109775243918058207'), reject('rate-limited'));
+});
+
 test('an unready host cannot accidentally start outside its own roster; the ready pair still starts', () => {
   const { call, next } = setup(3);
   call(0, 'ready', { ready: false });

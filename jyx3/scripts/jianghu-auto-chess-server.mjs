@@ -2,6 +2,7 @@
 // Build with "pnpm exec tsx scripts/auto-chess/build-server.ts" before launching.
 // The deployment contains the bundled JYX3 tactical engine and its vetted rules, no MOD scripts.
 import http from 'node:http';
+import { createHmac, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -15,7 +16,7 @@ const { openLedger } = await import(pathToFileURL(path.join(modules, 'ledger.mjs
 const { createTactics } = await import(pathToFileURL(path.join(built, 'tactics.mjs')));
 
 const prefix = process.env.JYX3_AUTOCHESS_PREFIX || '/api/jyx3-auto-chess';
-const file = process.env.JYX3_AUTOCHESS_DATA || '/var/lib/jyx3-auto-chess/rooms-v2.json';
+const file = process.env.JYX3_AUTOCHESS_DATA || '/var/lib/jyx3-auto-chess-v2/rooms.json';
 const origins = new Set((process.env.JYX3_AUTOCHESS_ORIGINS ||
   'https://jynew.github.io,http://localhost:1420,http://127.0.0.1:1420,http://tauri.localhost,https://tauri.localhost,tauri://localhost'
 ).split(',').map((x) => x.trim()).filter(Boolean));
@@ -39,9 +40,11 @@ async function bodyOf(req) {
   return body;
 }
 const requests = new Map();
+const originSalt = randomBytes(32);
+const clientAddress = req => req.headers['x-real-ip'] || req.socket.remoteAddress || 'loopback';
 function limit(req, category, count) {
   // The process is loopback-only. The ingress replaces X-Real-IP with the connection address.
-  const key = category + '/' + (req.headers['x-real-ip'] || req.socket.remoteAddress);
+  const key = category + '/' + clientAddress(req);
   const at = Date.now();
   const previous = requests.get(key);
   const rate = previous && at < previous.until ? previous : { n: 0, until: at + 10_000 };
@@ -67,7 +70,8 @@ async function route(req) {
   if (uri === '/rooms') {
     limit(req, 'create', 8);
     check(body.protocol === PROTOCOL, 'version-mismatch', 426);
-    return rooms.webCreate(body);
+    // An ephemeral key lets us cap concurrent rooms without keeping a raw IP in the ledger.
+    return rooms.webCreate(body, createHmac('sha256', originSalt).update(clientAddress(req)).digest('hex'));
   }
   const match = uri.match(/^\/rooms\/([a-z0-9_]{1,48})\/(join|leave|sync|ready|start|battle\/(?:submit|ack|train|replay))$/);
   check(match, 'not-found', 404);
@@ -110,7 +114,12 @@ const timer = setInterval(() => {
 }, 1000);
 function stop() {
   clearInterval(timer);
-  server.close(() => { rooms.persist(); ledger.close(); verifier.close(); });
+  server.close(() => {
+    try { rooms.persist(); } finally {
+      try { ledger.close(); } finally { verifier.close(); }
+    }
+  });
+  server.closeIdleConnections();
 }
 process.once('SIGTERM', stop);
 process.once('SIGINT', stop);

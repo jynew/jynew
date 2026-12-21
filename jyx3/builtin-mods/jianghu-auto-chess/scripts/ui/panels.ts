@@ -61,7 +61,7 @@ export function panel(sdk: Jyx3Sdk, mp: Session, ui: PanelState, waitingForBattl
   const origin = t(mp.source === 'steam' ? 'Steam · 亚服' : '网页 · 亚服');
   const base: CustomPanelSpec = { id: PANEL, title: '江湖棋局', theme: 'ink', size: 'lg', seal: '联机', closable: false };
   if (s?.battle && waitingForBattle) return {
-    ...base, title: t('交锋在即 · 第 {n} 轮', { n: s.battle.round }), subtitle: origin, seal: '对阵', size: 'md',
+    ...base, title: t('交锋在即 · 第 {n} 轮', { n: s.battle.result?.replayRound ?? s.battle.round }), subtitle: origin, seal: '对阵', size: 'md',
     widgets: [{ kind: 'banner', title: t('对手 · {name}', { name: opponent(s)?.displayName || t('江湖侠客') }),
       subtitle: '双方阵容已锁定，正在同步战斗。', tone: 'gold' }],
   };
@@ -156,7 +156,7 @@ export function panel(sdk: Jyx3Sdk, mp: Session, ui: PanelState, waitingForBattl
           champion.id === s.playerId ? '独占鳌头 · 夺得魁首' : t('魁首 · {name}', { name: champion.displayName }),
         subtitle: reason[b.reason || ''] || '本局完结', badge: t('个人第 {n} 名', { n: position }),
       }, ranks(s, t)],
-      footerHint: id ? t('末轮战报 {id}', { id }) : '服务器已确认最终名次',
+      footerHint: id && !b.result?.replayRound ? t('末轮战报 {id}', { id }) : '服务器已确认最终名次',
       footerActions: [...retry, action('返回大厅', 'Leave', 'gold', [], ui.busy)],
     };
   }

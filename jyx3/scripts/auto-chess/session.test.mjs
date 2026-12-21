@@ -6,7 +6,7 @@ import { interpolate } from '../../src/core/i18n/engine.ts';
 import { createMultiplayerSession } from '../../builtin-mods/jianghu-auto-chess/scripts/shared/multiplayerSession.ts';
 import { registerAutoChessUi } from '../../builtin-mods/jianghu-auto-chess/scripts/ui/autoChessUi.ts';
 import { matchCurtain, panel } from '../../builtin-mods/jianghu-auto-chess/scripts/ui/panels.ts';
-import { playbackTiming } from '../../builtin-mods/jianghu-auto-chess/scripts/shared/authoritativeBattle.ts';
+import { fetchPlayback, playbackTiming } from '../../builtin-mods/jianghu-auto-chess/scripts/shared/authoritativeBattle.ts';
 
 test('early, late and recovering peers use one server clock, archived finals remain watchable', () => {
   const resolvedAt = 1_000_000;
@@ -23,7 +23,7 @@ function harness() {
   const store = new Map();
   const calls = [];
   let user = '10000000000000001', room = 'lobby', phase = 'room', version = 0;
-  let failRead = false, sdkActive = true;
+  let failRead = false, sdkActive = true, nativeRoom;
   const make = () => ({
     playerId: user, ownerId: user, phase, serverTime: 3, revision: version, source: 'steam',
     room: { id: room, mode: 'fixture', source: 'steam', status: 'waiting' },
@@ -32,7 +32,9 @@ function harness() {
   });
   const steam = async (path, method, body) => {
     calls.push({ path, method, body });
-    if (path === 'identity') return { playerId: user, lobbyId: room };
+    if (path === 'identity') return { playerId: user, lobbyId: nativeRoom };
+    if (path.endsWith('/leave')) nativeRoom = undefined;
+    if ((path === 'rooms' && method === 'POST') || path.endsWith('/join')) nativeRoom = room;
     if (path === 'rooms' && method === 'GET') return [make().room];
     if (path === 'authenticate') return { ...make(), sessionToken: 'seat-' + (++version) };
     if (path === 'rooms/lobby' && failRead) throw new Error('steam-not-in-lobby');
@@ -49,7 +51,7 @@ function harness() {
     baseUrl: 'https://fixture.invalid', displayName: () => 'seat' });
   return { session, sdk, store, calls, make, signedOut: () => { sdkActive = false; },
     start: () => { phase = 'prep'; version++; }, loseLobby: () => { failRead = true; },
-    switchUser: () => { user = '10000000000000002'; } };
+    switchUser: () => { user = '10000000000000002'; nativeRoom = undefined; } };
 }
 test('scene and battle transitions show the current duel instead of title art or results', () => {
   const s = harness().make();
@@ -110,8 +112,46 @@ test('locked Steam lobby after a disconnect rejoins the active game without join
   assert.equal(h.calls.some((c) => c.path.endsWith('/join')), false);
   await mp.lockLobby();
   await mp.lockLobby();
-  assert.equal(h.calls.filter((c) => c.path.endsWith('/start')).length, 1);
+  assert.equal(h.calls.filter((c) => c.path.endsWith('/lock')).length, 1);
 });
+test('a promoted native owner can lock admission after a match starts', async () => {
+  const h = harness(), mp = h.session();
+  await mp.createRoom('test');
+  h.start();
+  await mp.sync();
+  mp.snapshot().players[0].host = false;
+  const native = h.sdk.net.steam.request;
+  let denied = true;
+  h.sdk.net.steam.request = async (...args) => {
+    if (args[0].endsWith('/lock') && denied) throw Error('steam-not-owner');
+    return native(...args);
+  };
+  await assert.rejects(mp.lockLobby(), /steam-not-owner/);
+  denied = false;
+  await mp.lockLobby();
+  await mp.lockLobby();
+  assert.equal(h.calls.filter(c => c.path.endsWith('/lock')).length, 1);
+});
+
+test('account changes before room entry do not invalidate the new account’s own request', async () => {
+  const h = harness(), mp = h.session();
+  await mp.identify();
+  h.switchUser();
+  const room = await mp.createRoom('test');
+  assert.equal(room.playerId, '10000000000000002');
+});
+
+test('an eliminated spectator requests the archived duel’s round after the game advances', async () => {
+  const s = harness().make();
+  s.battle = { round: 5, result: { replayRound: 3, replayId: 'old', outcome: 'defeat' } };
+  const response = await fetchPlayback({ request: async (path, args) => {
+    assert.equal(path, 'battle/replay');
+    assert.deepEqual(args, { round: 3, replayId: 'old' });
+    return { roomId: s.room.id, ...args, playback: { outcome: 'defeat', frames: [{}] } };
+  } }, s);
+  assert.equal(response.outcome, 'defeat');
+});
+
 test('switching accounts cannot recover someone else’s saved seat; Steam errors cannot create web rooms', async () => {
   const h = harness(), mp = h.session();
   await mp.createRoom('test');
