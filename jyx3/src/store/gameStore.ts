@@ -58,7 +58,7 @@ import {
   TsModRuntime,
 } from '../core/runtime';
 import type { BattlePlayback, StoryBridgeHost } from '../sdk';
-import { applyPlaybackFrame, movePlaybackActor, playbackTimeline, validBattlePlayback } from '../core/battle/battlePlayback';
+import { applyPlaybackFrame, movePlaybackActor, parseBattlePlayback, playbackTimeline, scalePlaybackTiming } from '../core/battle/battlePlayback';
 import {
   addInventoryItem,
   applyExpAndLevelUp,
@@ -616,6 +616,8 @@ let battlePromiseResolver: ((outcome: 'victory' | 'defeat' | 'retreated') => voi
 let battleVisualReadyResolver: ((battleKey: string) => void) | null = null;
 let pendingVisualReadyBattleKey: string | null = null;
 let activeBattleSessionId = 0;
+let interruptReplay: (() => void) | null = null;
+const playbackNow = () => typeof performance === 'undefined' ? Date.now() : performance.now();
 const activeBattleTimers = new Set<ReturnType<typeof setTimeout>>();
 let scheduledAdvanceTurnKey: string | null = null;
 let aiTurnInFlightKey: string | null = null;
@@ -1379,6 +1381,9 @@ function getBattleTurnKey(battle: BattleState): string {
 }
 
 function clearBattleTimers(): void {
+  const interrupt = interruptReplay;
+  interruptReplay = null;
+  interrupt?.();
   for (const timer of activeBattleTimers) {
     clearTimeout(timer);
   }
@@ -5806,7 +5811,14 @@ async function initBattleSession(
   const maxSize = Math.max(1, battleDef.maxPartySize ?? 6);
   const autoIds = (battleDef.autoTeamMates ?? []).map((id) => String(id));
   if (playback) {
-    if (!validBattlePlayback(playback, new Set(activeMod.characters.map((c) => c.id)))) return 'retreated';
+    const parsed = parseBattlePlayback(playback, new Set(activeMod.characters.map((c) => c.id)));
+    if (!parsed) return 'retreated';
+    playback = parsed;
+    for (const u of playback.initial.units) {
+      const def = activeMod.characters.find(c => c.id === u.role.characterId)!;
+      u.role.portraitId = def.portraitId;
+      u.role.modelStyle = def.modelStyle;
+    }
     selectedParty = playback.initial.units.filter((u) => u.team === 'player').map((u) => u.role);
   } else if (autoIds.length > 0) {
     const resolvedAuto = autoIds
@@ -5903,7 +5915,7 @@ async function initBattleSession(
   }
   const previousSpeed = get().battleSpeed;
   const bState = createBattleState(battleDef, selectedParty, activeMod, battleMeta, playback ? null : hooks, { extraUnits });
-  const playbackStart = Date.now();
+  const playbackStart = playbackNow();
   if (playback) {
     bState.recorded = true;
     bState.canRetreat = false;
@@ -5916,6 +5928,18 @@ async function initBattleSession(
   activeBattleSessionId = sessionId;
   const battleSessionKey = `${bState.battleId}:${sessionId}`;
   pendingVisualReadyBattleKey = null;
+  if (playback) {
+    const previousAuto = get().autoBattle;
+    interruptReplay = () => {
+      if (get().battle?.sessionId !== sessionId) return;
+      const finish = battlePromiseResolver;
+      battlePromiseResolver = null;
+      battleVisualReadyResolver?.(battleSessionKey);
+      set({ battleSpeed: previousSpeed, autoBattle: previousAuto, battle: null, activeBattleDef: null,
+        pendingVfx: null, lastMovePath: null, battlePopupDelayMs: 0, battleBanner: null });
+      finish?.('retreated');
+    };
+  }
   if (!preBattleBgm) {
     preBattleBgm = audioEngine.getCurrentBgm();
   }
@@ -6006,16 +6030,17 @@ function playRecordedBattle(
   let index = 0;
   // Target the original clock, not the previous callback's finish time. A slow GPU or an
   // OS suspend should never add dozens of stale animation waits to a resumed match.
-  const at = (ms: number, fn: () => void) => scheduleBattleTimeout(sessionId, Math.max(0, epoch + ms - Date.now()), fn);
+  const at = (ms: number, fn: () => void) => scheduleBattleTimeout(sessionId, Math.max(0, epoch + ms - playbackNow()), fn);
   const step = () => {
     let { battle } = get();
     if (!battle || battle.sessionId !== sessionId) return;
-    const elapsed = Date.now() - epoch;
+    const elapsed = playbackNow() - epoch;
     while (index < timeline.length && elapsed >= timeline[index].end) {
       const past = playback.frames[index++];
       battle = applyPlaybackFrame(movePlaybackActor(battle, past), past);
     }
     if (index === timeline.length) {
+      interruptReplay = null;
       clearBattleTimers();
       activeBattleSessionId++;
       const resolve = battlePromiseResolver;
@@ -6025,12 +6050,21 @@ function playRecordedBattle(
       resolve?.(playback.outcome);
       return;
     }
-    const { skill, timing } = timed[index];
+    const { skill, timing: baseTiming } = timed[index];
     const clock = timeline[index];
     const frame = playback.frames[index++];
     const moved = movePlaybackActor(battle, frame);
     const path = frame.path;
     const impact = () => {
+      if (get().battle?.sessionId !== sessionId) return;
+      const atImpact = playbackNow() - epoch;
+      if (atImpact >= clock.end) {
+        // Resume from a suspended tab without replaying an expired hit, sound or effect.
+        set({ battle: applyPlaybackFrame(moved, frame), lastMovePath: null, pendingVfx: null });
+        step();
+        return;
+      }
+      const timing = scalePlaybackTiming(baseTiming, clock.scale, Math.max(0, atImpact - clock.cast));
       const cast = frame.cast;
       if (cast) playSkillAudio(skill, cast.style, timing.speedFactor);
       const next = applyPlaybackFrame(moved, frame);

@@ -406,6 +406,7 @@ export class TsModRuntime implements CoreHookInvoker {
   private scripts: Record<string, string>;
   private adapter: ModExtensionHostAdapter;
   private disposed = false;
+  private readonly pendingDelays = new Set<ReturnType<typeof setTimeout>>();
 
   private loadingScriptKey: string | undefined;
   private readonly compiledCache = new Map<string, CompiledModuleFn>();
@@ -1077,6 +1078,9 @@ export class TsModRuntime implements CoreHookInvoker {
           available: () => !this.disposed && !!this.adapter.steamLobbyTransport?.available(),
           request: async (path, method, body) => {
             if (this.disposed) return null;
+            if (typeof path !== 'string' || !/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(path)) {
+              throw new Error('invalid-steam-request');
+            }
             if (path === 'authenticate') {
               const endpoint = (body as { endpoint?: string } | undefined)?.endpoint;
               if (!endpoint || !isModNetUrlAllowed(endpoint, this.adapter.getMod().network?.allow)) {
@@ -1089,7 +1093,14 @@ export class TsModRuntime implements CoreHookInvoker {
       },
       game: {
         isActive: () => !this.disposed,
-        delay: (ms) => new Promise<void>((resolve) => setTimeout(resolve, Math.min(60000, Math.max(0, Number(ms) || 0)))),
+        delay: (ms) => new Promise<void>((resolve) => {
+          if (this.disposed) return;
+          const timer = setTimeout(() => {
+            this.pendingDelays.delete(timer);
+            if (!this.disposed) resolve();
+          }, Math.min(60_000, Math.max(0, Number(ms) || 0)));
+          this.pendingDelays.add(timer);
+        }),
         startNewGame: (opts) => this.adapter.startNewGame?.(opts) ?? false,
         setSceneWeather: (weather) => this.adapter.setSceneWeather?.(sanitizeSceneWeather(weather)),
         getSceneWeather: () =>
@@ -1390,6 +1401,8 @@ export class TsModRuntime implements CoreHookInvoker {
 
   dispose(): void {
     this.disposed = true;
+    for (const timer of this.pendingDelays) clearTimeout(timer);
+    this.pendingDelays.clear();
     this.releaseEngineResources();
     runtimesByOwner.delete(this.ownerId);
     if (runtimesByOwner.size === 0) setEngineOverrideErrorListener(null);

@@ -48,7 +48,7 @@ export const TitleScreen: React.FC = () => {
   const [subView, setSubView] = useState<MenuSubView>('home');
   /** Params of the new game being set up (`sdk.game.startNewGame`, title buttons). */
   const [newGameParams, setNewGameParams] = useState<Record<string, unknown>>({});
-  const [pendingConfirm, setPendingConfirm] = useState<{ text: string; params: Record<string, unknown> } | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<{ text: string; params: Record<string, unknown>; skipSetup?: boolean } | null>(null);
   const newGameRequest = useTitleFlowStore((s) => s.newGameRequest);
 
   const protDef =
@@ -113,7 +113,11 @@ export const TitleScreen: React.FC = () => {
   };
 
   /** Enters naming → roll with these params once the confirmation (if any) is accepted. */
-  const enterNewGame = (params: Record<string, unknown>) => {
+  const enterNewGame = (params: Record<string, unknown>, skipSetup = false) => {
+    if (skipSetup) {
+      startNewGame(createRoleInstance(protDef), false, undefined, { params });
+      return;
+    }
     setNewGameParams(params);
     setRolledRole(
       rollProtagonistStats(protDef, rawDefaultName, Math.random, useJyx2Roller, modExtensionRuntime, params)
@@ -141,14 +145,10 @@ export const TitleScreen: React.FC = () => {
     const nextParams =
       verdict?.params && typeof verdict.params === 'object' ? { ...verdict.params } : { ...params };
     if (verdict?.confirmText) {
-      setPendingConfirm({ text: verdict.confirmText, params: nextParams });
+      setPendingConfirm({ text: verdict.confirmText, params: nextParams, skipSetup: verdict.skipSetup });
       return;
     }
-    if (verdict?.skipSetup) {
-      startNewGame(createRoleInstance(protDef), false, undefined, { params: nextParams });
-    } else {
-      enterNewGame(nextParams);
-    }
+    enterNewGame(nextParams, verdict?.skipSetup);
   };
   const openNewGameRef = useRef(openNewGame);
   openNewGameRef.current = openNewGame;
@@ -482,7 +482,7 @@ export const TitleScreen: React.FC = () => {
           confirm={() => {
             const params = pendingConfirm.params;
             setPendingConfirm(null);
-            enterNewGame(params);
+            enterNewGame(params, pendingConfirm.skipSetup);
           }}
         >
           <p>{tMod(pendingConfirm.text)}</p>
