@@ -1,0 +1,102 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import { openLedger } from './ledger.mjs';
+import { PROTOCOL } from './rooms.mjs';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const scratch = () => {
+  const base = path.join(root, '.cache');
+  fs.mkdirSync(base, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(base, 'rooms-'));
+  return { file: path.join(dir, 'test.json'), dispose: () => fs.rmSync(dir, { recursive: true, force: true }) };
+};
+test('legacy import is one-time and one room update cannot overwrite another', () => {
+  const { file, dispose } = scratch();
+  const copy = { version: 2, savedAt: 123, rooms: [{ id: 'a' }, { id: 'b' }] };
+  try {
+    fs.writeFileSync(file, JSON.stringify(copy));
+    const db = openLedger(file);
+    assert.deepEqual(db.load(), copy);
+    db.write({ ...copy, rooms: [{ id: 'b', value: 2 }] }, 'b');
+    assert.deepEqual(db.load().rooms, [{ id: 'a' }, { id: 'b', value: 2 }]);
+    db.write({ ...copy, rooms: [] }, 'a');
+    db.close();
+    const recovered = openLedger(file);
+    assert.deepEqual(recovered.load().rooms, [{ id: 'b', value: 2 }]);
+    recovered.close();
+  } finally { dispose(); }
+});
+
+test('hard process restart after lock, resolution, reward and elimination preserves the same room', { timeout: 45_000 }, async () => {
+  const { file, dispose } = scratch();
+  let service, base;
+  async function stop() {
+    if (!service || service.exitCode != null) return;
+    const exited = once(service, 'exit');
+    service.kill('SIGKILL');
+    await exited;
+    service = null;
+  }
+  async function reboot() {
+    await stop();
+    service = spawn(process.execPath, ['release/auto-chess-server/server.mjs'], { cwd: root,
+      env: { ...process.env, PORT: '0', JYX3_AUTOCHESS_DATA: file, JYX3_STEAM_VERIFIER: '', JYX3_AUTOCHESS_PREFIX: '/test' },
+      windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] });
+    const [data] = await Promise.race([once(service.stdout, 'data'),
+      once(service, 'exit').then(() => { throw new Error('unexpected exit at startup'); })]);
+    base = 'http://' + String(data).match(/127\.0\.0\.1:\d+\/test/)[0];
+  }
+  const post = async (url, data = {}, expected = 200) => {
+    const r = await fetch(base + url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
+    const value = await r.json();
+    assert.equal(r.status, expected, value.error);
+    return value.data;
+  };
+  try {
+    await reboot();
+    assert.equal((await fetch(base + '/rooms', { headers: { origin: 'https://wrong.example' } })).status, 403);
+    await post('/rooms', {}, 426);
+    const a = await post('/rooms', { protocol: PROTOCOL });
+    const url = '/rooms/' + a.room.id + '/';
+    const b = await post(url + 'join', { protocol: PROTOCOL });
+    const call = (p, action = 'sync', fields = {}, status) => post(url + action, {
+      playerId: p.playerId, sessionToken: p.sessionToken, ...fields,
+    }, status);
+    await call(b, 'ready', { ready: true });
+    await call(a, 'start');
+    const upgrade = { round: 1, characterId: 'guo_jing', count: 1 };
+    await call(a, 'battle/train', upgrade);
+    await call(a, 'battle/submit', { round: 1 });
+    await reboot();
+    const first = await call(a);
+    assert.equal(first.battle.locked, 'player');
+    assert.equal(first.battle.players.find((p) => p.id === a.playerId).gold, 8);
+    assert.equal(first.battle.trained.guo_jing, 1);
+    await call(b, 'battle/submit', { round: 1 });
+    const replayId = (await call(a)).battle.result.replayId;
+    const before = await call(a, 'battle/replay', { round: 1, replayId });
+    await reboot();
+    assert.deepEqual(await call(a, 'battle/replay', { round: 1, replayId }), before);
+    assert.equal((await call(b)).battle.result.replayId, replayId);
+    await call(a, 'battle/ack', { round: 1, reward: 'hp' });
+    await reboot();
+    assert.equal((await call(a, 'battle/ack', { round: 1, reward: 'attack' })).battle.acknowledged, 'hp');
+    await call(b, 'battle/ack', { round: 1, reward: 'defence' });
+    await call(b, 'leave', { forfeit: true });
+    const result = (await call(a)).battle;
+    await reboot();
+    assert.equal(result.winnerId, a.playerId);
+    assert.deepEqual((await call(b)).battle.players, result.players);
+    await call(a, 'sync', { playerId: b.playerId }, 403);
+    for (let n = 0; n < 8; ++n) await post('/rooms', { protocol: PROTOCOL });
+    await post('/rooms', { protocol: PROTOCOL }, 429);
+  } finally {
+    await stop();
+    dispose();
+  }
+});

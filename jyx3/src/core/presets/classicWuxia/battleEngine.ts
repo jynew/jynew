@@ -83,6 +83,8 @@ export interface CombatPopup {
 }
 
 export interface BattleState {
+  /** Timed, read-only actions supplied by a replay, with no local input or AI resolution. */
+  recorded?: boolean;
   /** Looping battle-wide VFX prefab ids (weather…), set by MODs via `sdk.battle.setAmbientVfx`. */
   ambientVfx?: string[];
   battleId: string;

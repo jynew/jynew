@@ -321,10 +321,19 @@ export interface Jyx3NetSdk {
   request: (req: ModNetRequest) => Promise<ModNetResponse>;
   /** The declared `network.allow` prefixes. */
   allowed: () => string[];
+  /** Host-provided Steamworks lobby transport. Web builds leave this undefined. */
+  steam?: {
+    available: () => boolean;
+    request: (path: string, method: 'GET' | 'POST', body?: unknown) => Promise<unknown | null>;
+  };
 }
 
 /** Title-screen flow and MOD settings (`jyx3.game.*`). */
 export interface Jyx3GameSdk {
+  /** False once the owning script runtime has been disposed. Check before handling late network replies. */
+  isActive: () => boolean;
+  /** Non-blocking pause for polling APIs and retry backoff. */
+  delay: (ms: number) => Promise<void>;
   /**
    * Starts the new-game flow (naming, roll) as if "New game" was pressed, with `params` handed to
    * `game.beforeNewGame`, `rpg.onRollProtagonist`, `ui.getRollPanelExtra` and `game.onNewGame`.

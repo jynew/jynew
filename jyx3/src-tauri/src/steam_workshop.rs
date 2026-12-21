@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::fs;
@@ -12,6 +12,9 @@ use std::time::Duration;
 
 #[path = "steam_ugc_query.rs"]
 mod ugc_query;
+#[path = "steam_lobby.rs"]
+mod lobby;
+pub use lobby::{SteamLobbyRequest, lobby_request};
 
 pub use ugc_query::{
     favorite_item, item_states, query_workshop, vote_item, SteamWorkshopItemState,
@@ -300,7 +303,6 @@ type FnUtilsGetApiCallResult =
     unsafe extern "C" fn(*mut c_void, u64, *mut c_void, i32, i32, *mut bool) -> bool;
 type FnFriendsActivateOverlayWebPage = unsafe extern "C" fn(*mut c_void, *const c_char, i32);
 type FnUtilsIsOverlayEnabled = unsafe extern "C" fn(*mut c_void) -> bool;
-
 struct SteamFlatApi {
     _lib_handle: usize,
     init: FnSteamApiInit,
@@ -311,6 +313,7 @@ struct SteamFlatApi {
     steam_friends: Option<FnSteamInterfaceGetter>,
     steam_user: Option<FnSteamInterfaceGetter>,
     steam_utils: Option<FnSteamInterfaceGetter>,
+    lobby: Option<lobby::LobbyApi>,
     user_get_steam_id: Option<FnSteamUserGetSteamId>,
     ugc_get_num_subscribed: Option<FnUgcGetNumSubscribedItems>,
     ugc_get_subscribed: Option<FnUgcGetSubscribedItems>,
@@ -697,6 +700,7 @@ impl SteamFlatApi {
                 steam_friends,
                 steam_user,
                 steam_utils,
+                lobby: lobby::LobbyApi::load(handle),
                 user_get_steam_id,
                 ugc_get_num_subscribed,
                 ugc_get_subscribed,
@@ -749,6 +753,7 @@ struct SteamSdkInner {
     connected: bool,
     attempted_init: bool,
     pump_started: bool,
+    current_lobby: Option<u64>,
 }
 
 pub struct SteamSdkManager {
@@ -804,6 +809,7 @@ impl SteamSdkManager {
                 connected: false,
                 attempted_init: false,
                 pump_started: false,
+                current_lobby: None,
             })),
             stop_flag: Arc::new(AtomicBool::new(false)),
         }

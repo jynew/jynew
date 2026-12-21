@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { readBuiltinProject } from '../../../scripts/builtinModProjects';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { typecheckModScriptsStrict } from '../../../scripts/tsProgramValidator';
@@ -906,8 +907,10 @@ export default defineMod((sdk) => {
   }, 15_000);
 
   it(
-    'strictly typechecks ALL 3 builtin official MODs (sample, roguelike, jyx2) with zero TS errors',
+    'strictly typechecks built-in projects and available imported MODs with zero TS errors',
     () => {
+      const chess = readBuiltinProject('autochess');
+      expect(typecheckModScriptsStrict(chess)).toEqual([]);
       for (const file of ['sample.json', 'roguelike.json', 'jyx2.json']) {
         const abs = path.resolve(process.cwd(), 'public/mods', file);
         if (!fs.existsSync(abs)) continue;

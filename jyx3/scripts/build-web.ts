@@ -10,7 +10,10 @@ import {
   parseSelectedModKeys,
   type BuiltinModKey,
 } from '../src/core/store/builtinModsMeta';
+import { prepareBuiltinProjects } from './builtinModProjects';
 import { detectAvailableBuiltinKeys, writeModAssetManifests } from './modBundleUtils';
+import { normalizeBasePath } from '../src/platform/basePath';
+import { assertReleaseMods } from './releaseMods';
 import { optimizeWebDist } from './optimize-web-dist';
 
 function parseCliFlag(args: string[], prefix: string): string | undefined {
@@ -35,7 +38,7 @@ async function promptModsInteractively(
       console.log(`  [${idx + 1}] ${key.padEnd(10)} | ${desc.name}${defTag} (${ready})`);
     });
     const ans = await rl.question(
-      '\n请输入要包含的编号或标识（逗号分隔，如 1,2,3 或 sample,roguelike，直接回车使用默认 sample）: '
+      `\n请输入编号或标识（逗号分隔，直接回车使用默认 ${DEFAULT_BUILD_MOD_KEYS.join(',')}）: `
     );
     const trimmed = ans.trim();
     if (!trimmed) return [...DEFAULT_BUILD_MOD_KEYS];
@@ -60,6 +63,12 @@ async function promptModsInteractively(
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const publicDir = path.resolve(process.cwd(), 'public');
+  const interactive = args.includes('--interactive') || args.includes('-i');
+  const modsArg = parseCliFlag(args, '--mods');
+  const requested = args.includes('--list') || interactive
+    ? ALL_BUILTIN_MOD_KEYS
+    : parseSelectedModKeys(modsArg ?? process.env.JYX3_MODS);
+  prepareBuiltinProjects(publicDir, requested);
   const available = detectAvailableBuiltinKeys(publicDir);
 
   if (args.includes('--list')) {
@@ -72,17 +81,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  let selected: BuiltinModKey[];
-  const modsArg = parseCliFlag(args, '--mods');
-  if (args.includes('--interactive') || args.includes('-i')) {
-    selected = await promptModsInteractively(available);
-  } else if (modsArg !== undefined) {
-    selected = parseSelectedModKeys(modsArg, DEFAULT_BUILD_MOD_KEYS);
-  } else if (process.env.JYX3_MODS) {
-    selected = parseSelectedModKeys(process.env.JYX3_MODS, DEFAULT_BUILD_MOD_KEYS);
-  } else {
-    selected = [...DEFAULT_BUILD_MOD_KEYS];
-  }
+  const selected = interactive ? await promptModsInteractively(available) : requested;
 
   for (const key of selected) {
     const desc = BUILTIN_MOD_DESCRIPTORS[key];
@@ -141,7 +140,9 @@ async function main(): Promise<void> {
   }
 
   // Full-download manifests must describe the final files (compression renames and rewrites them).
-  const manifestRes = writeModAssetManifests(path.resolve(process.cwd(), 'dist'), selected);
+  const dist = path.resolve(process.cwd(), 'dist');
+  const manifestRes = writeModAssetManifests(dist, selected);
+  assertReleaseMods(dist, selected, normalizeBasePath(process.env.JYX3_BASE_PATH));
   console.log(
     `[JYX3 Build] MOD 资源清单: ${manifestRes.manifests.join(', ')} (${manifestRes.files} 个文件, ${(manifestRes.totalBytes / 1048576).toFixed(1)} MB)`
   );

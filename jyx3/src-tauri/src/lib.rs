@@ -714,6 +714,13 @@ fn steam_workshop_reconnect(
 }
 
 #[tauri::command]
+async fn steam_lobby_request(
+    request: steam_workshop::SteamLobbyRequest,
+) -> Result<serde_json::Value, String> {
+    steam_workshop::lobby_request(request).await
+}
+
+#[tauri::command]
 async fn steam_workshop_sync(
     options: Option<steam_workshop::SteamWorkshopSyncOptions>,
 ) -> steam_workshop::SteamWorkshopSyncResponse {
@@ -1226,6 +1233,7 @@ pub fn run() {
             write_workspace_state,
             steam_workshop_status,
             steam_workshop_reconnect,
+            steam_lobby_request,
             steam_workshop_sync,
             steam_workshop_query,
             steam_workshop_vote,

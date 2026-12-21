@@ -18,6 +18,7 @@ import {
   writeModAssetManifests,
 } from './scripts/modBundleUtils';
 import { createLocalWorkspaceMiddleware } from './scripts/localWorkspaceServer';
+import { prepareBuiltinProjects } from './scripts/builtinModProjects';
 import { prepareWorldTerrains } from './scripts/worldTerrain';
 import { normalizeBasePath } from './src/platform/basePath';
 
@@ -66,6 +67,9 @@ function jyx3ModCatalogPlugin(appBasePath: string): Plugin {
     name: 'jyx3-mod-catalog',
     config(_, env) {
       activeCommand = env.command;
+      prepareBuiltinProjects(PUBLIC_DIR, env.command === 'serve' && !process.env.JYX3_MODS?.trim()
+        ? ALL_BUILTIN_MOD_KEYS
+        : resolveSelectedModsForCommand(env.command));
       selectedMods = resolveSelectedModsForCommand(env.command);
       sourceName =
         process.env.JYX3_SOURCE_NAME?.trim() ||

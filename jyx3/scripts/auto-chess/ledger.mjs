@@ -1,0 +1,47 @@
+// The Node 22 LTS server includes SQLite. Keep an independent committed row per room.
+// One accepted action should never cause every other fight's replay to be rewritten.
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+export function openLedger(legacy) {
+  fs.mkdirSync(path.dirname(legacy), { recursive: true });
+  const file = legacy + '.sqlite';
+  const db = new DatabaseSync(file);
+  fs.chmodSync(file, 0o600);
+  db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS rooms(id TEXT PRIMARY KEY, payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS checkpoint(n INTEGER PRIMARY KEY CHECK(n=1), savedAt INTEGER NOT NULL)');
+  const put = db.prepare('INSERT OR REPLACE INTO rooms VALUES(?, ?)');
+  const remove = db.prepare('DELETE FROM rooms WHERE id=?');
+  const mark = db.prepare('INSERT OR REPLACE INTO checkpoint VALUES(1, ?)');
+  const write = (data, changed) => {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (changed) {
+        const room = data.rooms.find((r) => r.id === changed);
+        if (room) put.run(changed, JSON.stringify(room));
+        else remove.run(changed);
+      } else {
+        db.exec('DELETE FROM rooms');
+        for (const r of data.rooms) put.run(r.id, JSON.stringify(r));
+      }
+      mark.run(data.savedAt);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  };
+  const checkpoint = db.prepare('SELECT savedAt FROM checkpoint WHERE n=1');
+  if (!checkpoint.get()) {
+    const first = fs.existsSync(legacy) ? JSON.parse(fs.readFileSync(legacy, 'utf8')) :
+      { version: 2, rooms: [], savedAt: Date.now() };
+    if (first?.version !== 2 || !Array.isArray(first.rooms)) throw new Error('Incompatible room store');
+    write(first);
+  }
+  return {
+    load: () => ({ version: 2, savedAt: checkpoint.get().savedAt,
+      rooms: db.prepare('SELECT payload FROM rooms').all().map((row) => JSON.parse(row.payload)) }),
+    write,
+    close: () => db.close(),
+  };
+}

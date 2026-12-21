@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       mods:
-        description: 'Built-in MODs to include (comma-separated: sample,roguelike,jyx2)'
+        description: 'Built-in MODs to include (comma-separated: sample,roguelike,jyx2,autochess)'
         required: false
-        default: 'sample,roguelike,jyx2'
+        default: 'sample,roguelike,jyx2,autochess'
       base_path:
         description: 'Base URL path for GitHub Pages (use / for custom domain)'
         required: false
@@ -65,7 +65,7 @@ jobs:
           RAW_ASSETS_TAG: ${{ github.event.inputs.assets_tag }}
         run: |
           set -euo pipefail
-          MODS="${RAW_MODS:-sample,roguelike,jyx2}"
+          MODS="${RAW_MODS:-sample,roguelike,jyx2,autochess}"
           BASE_PATH="${RAW_BASE_PATH:-/jynew/}"
           ASSETS_TAG="${RAW_ASSETS_TAG:-jyx3-web-assets}"
 
@@ -76,7 +76,7 @@ jobs:
           IFS=',' read -ra MOD_LIST <<< "$MODS"
           for m in "${MOD_LIST[@]}"; do
             case "$m" in
-              sample|roguelike|jyx2) ;;
+              sample|roguelike|jyx2|autochess) ;;
               *)
                 echo "::error::Unsupported MOD key in inputs.mods: '${m}'"
                 exit 1
@@ -196,6 +196,8 @@ jobs:
         run: |
           pnpm run typecheck
           pnpm test
+          pnpm run validate:mod builtin-mods/jianghu-auto-chess
+          pnpm run test:autochess
 
       - name: Build GitHub Pages bundle
         working-directory: jyx3

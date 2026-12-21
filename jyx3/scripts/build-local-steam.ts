@@ -2,11 +2,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {
-  BUILTIN_MOD_DESCRIPTORS,
-  parseSelectedModKeys,
-  type BuiltinModKey,
-} from '../src/core/store/builtinModsMeta';
+import { BUILTIN_MOD_DESCRIPTORS, type BuiltinModKey } from '../src/core/store/builtinModsMeta';
+import { assertReleaseMods, selectSteamMods } from './releaseMods';
 import { JYX3_STEAM_APP_ID } from '../src/core/store/steamWorkshop';
 
 function parseFlag(args: string[], prefix: string): string | undefined {
@@ -149,15 +146,19 @@ function measureDir(rootDir: string): { files: number; totalBytes: number } {
   return { files, totalBytes };
 }
 
-function distNeedsRebuildForRootBase(distDir: string): boolean {
+function distNeedsRebuildForRootBase(distDir: string, keys: readonly BuiltinModKey[]): boolean {
   const indexFile = path.join(distDir, 'index.html');
   const catalogFile = path.join(distDir, 'mods', 'catalog.json');
   if (!fs.existsSync(indexFile) || !fs.existsSync(catalogFile)) return true;
   const html = fs.readFileSync(indexFile, 'utf8');
   if (html.includes('/jynew/assets/')) return true;
-  const catalog = fs.readFileSync(catalogFile, 'utf8');
-  if (catalog.includes('"/jynew/')) return true;
-  return false;
+  try {
+    assertReleaseMods(distDir, keys);
+    return false;
+  } catch (error) {
+    console.warn('[JYX3 Steam] 已有 dist 与本次所选 MOD 不符', (error as Error).message);
+    return true;
+  }
 }
 
 async function main(): Promise<void> {
@@ -177,11 +178,7 @@ async function main(): Promise<void> {
   const withAppIdFile = args.includes('--with-appid-file');
 
   // The Steam package never ships the JYX2 remake: it is not part of the Steam release.
-  const modsFlag = parseFlag(args, '--mods') ?? process.env.JYX3_MODS ?? 'sample,roguelike';
-  const selectedMods: BuiltinModKey[] = parseSelectedModKeys(modsFlag, ['sample', 'roguelike']);
-  if (selectedMods.includes('jyx2')) {
-    throw new Error('Steam 包不得包含金庸群侠传复刻版 (jyx2)，请只使用 --mods=sample,roguelike');
-  }
+  const selectedMods = selectSteamMods(parseFlag(args, '--mods') ?? process.env.JYX3_MODS);
   const appIdRaw = parseFlag(args, '--app-id') ?? String(JYX3_STEAM_APP_ID);
   const appId = Number.parseInt(appIdRaw, 10);
   if (!Number.isInteger(appId) || appId <= 0) {
@@ -209,7 +206,7 @@ async function main(): Promise<void> {
   console.log('============================================================');
 
   // 1. Build completely self-contained offline frontend at root basePath `/`
-  const shouldBuildWeb = !skipWeb || distNeedsRebuildForRootBase(distDir);
+  const shouldBuildWeb = !skipWeb || distNeedsRebuildForRootBase(distDir, selectedMods);
   if (shouldBuildWeb) {
     const webArgs = ['run', 'build:web', '--', `--mods=${selectedMods.join(',')}`];
     if (noOptimize) {
@@ -246,8 +243,8 @@ async function main(): Promise<void> {
     console.log('\n[1/4] 复用已有根目录 dist/ 资源包 (--skip-web)...');
   }
 
-  if (distNeedsRebuildForRootBase(distDir)) {
-    throw new Error('dist/ 校验失败：缺少 index.html/catalog.json 或包含非根路径 /jynew/ 前缀');
+  if (distNeedsRebuildForRootBase(distDir, selectedMods)) {
+    throw new Error('dist/ 校验失败，请检查首页路径、内置 MOD 及资源清单');
   }
 
   // 2. Compile Tauri v2 release binary with `local-bundle` feature (reads sibling www/ natively)
@@ -294,6 +291,9 @@ async function main(): Promise<void> {
 
   // Copy Steamworks redistributable DLL/SO (read-only extraction from ../jyx2)
   const steamLib = resolveSteamRedistributable(repoRoot);
+  if (!steamLib && selectedMods.includes('autochess')) {
+    throw new Error('江湖棋局需要 Steamworks 运行库，请检查原生依赖。');
+  }
   if (steamLib) {
     fs.copyFileSync(steamLib.src, path.join(outDir, steamLib.destName));
     console.log(`  ✓ 已打包 Steamworks 运行库: ${steamLib.destName}`);
@@ -332,13 +332,17 @@ async function main(): Promise<void> {
   const localReadme = `《群侠传，启动！ 2.0》· 完全本地 PC 版（Steam 创意工坊集成版）
 ================================================================
 
-1. 直接启动（完全本地，无需安装、无需联网即可游玩全部内置模组）
+1. 直接启动（单机 MOD 支持离线游玩）
    - 双击本目录中的 ${finalExeName} 即可启动。
    - 请保持 ${finalExeName}、${steamLib?.destName ?? 'steam_api64.dll'} 与 www/ 文件夹在同一目录下。
    - 本包已随包完整内置：
      ${selectedMods.map((k) => `· ${BUILTIN_MOD_DESCRIPTORS[k].name} (${BUILTIN_MOD_DESCRIPTORS[k].subtitle})`).join('\n     ')}
 
-2. 连接 Steam 创意工坊（AppID ${appId}）
+${selectedMods.includes('autochess') ? `   - 江湖棋局需要联网并登录 Steam。每名玩家需使用不同的账号。
+     选择「江湖棋局·联机自走棋」→「进入游戏」→「联机大厅」，创建或加入房间。
+     至少 2 人准备后开局。网页和 Steam 大厅相互独立。掉线后可在大厅选择「重回棋局」。
+
+` : ''}2. 连接 Steam 创意工坊（AppID ${appId}）
    - 在本地启动并登录 Steam 客户端后，打开 ${finalExeName} 即可自动直连 Steam 创意工坊：
      · 首页默认将「内置作品 / 本地工程 / Steam 创意工坊」整合在同一网格视图中展示，也可点击顶部「创意工坊」或工具栏「创意工坊」页签单独浏览、排序与搜索。
      · 支持一键订阅并下载、查看实时下载进度、取消订阅，已安装的 2.0 工坊 MOD 可直接在首页点击「进入游戏」游玩或「克隆到本地修改」。

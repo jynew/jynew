@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { parseSelectedModKeys } from '../src/core/store/builtinModsMeta';
+import { assertReleaseMods } from './releaseMods';
 import { normalizeBasePath } from '../src/platform/basePath';
 import {
   assertCleanWorktree,
@@ -35,7 +37,7 @@ function parseOptions(args: string[]): DeployOptions {
   const branch = assertValidGitBranch(parseFlag(args, '--branch')?.trim() || 'gh-pages');
   const defaultSubpath = `/${repo.split('/')[1] || 'jynew'}/`;
   const basePath = normalizeBasePath(parseFlag(args, '--base-path') ?? defaultSubpath);
-  const mods = normalizeAndValidateMods(parseFlag(args, '--mods')?.trim() || 'sample,roguelike,jyx2');
+  const mods = normalizeAndValidateMods(parseFlag(args, '--mods')?.trim() || 'all');
   const skipBuild = args.includes('--skip-build');
   const allowDirty = args.includes('--allow-dirty');
   return { repo, branch, basePath, mods, skipBuild, allowDirty };
@@ -212,6 +214,7 @@ async function main(): Promise<void> {
     console.log('[JYX3 Pages] Skipping build (--skip-build), reusing existing dist/...');
   }
 
+  assertReleaseMods(distDir, parseSelectedModKeys(opts.mods), opts.basePath);
   const stats = measureAndCheckDist(distDir);
   console.log(
     `[JYX3 Pages] Dist verified: ${stats.files} files, ${(stats.totalBytes / 1048576).toFixed(2)} MB (largest: ${stats.maxFile.rel} ${(stats.maxFile.bytes / 1048576).toFixed(2)} MB)`

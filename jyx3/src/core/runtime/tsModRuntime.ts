@@ -1,4 +1,4 @@
-import { performModNetRequest } from './modNet';
+import { isModNetUrlAllowed, performModNetRequest } from './modNet';
 import { transform } from 'sucrase';
 import { getLocale, interpolate, t, tMod } from '../i18n';
 import type {
@@ -1073,8 +1073,23 @@ export class TsModRuntime implements CoreHookInvoker {
             this.adapter.netFetch ?? globalThis.fetch?.bind(globalThis)
           ),
         allowed: () => [...(this.adapter.getMod().network?.allow ?? [])],
+        steam: this.adapter.steamLobbyTransport && {
+          available: () => !this.disposed && !!this.adapter.steamLobbyTransport?.available(),
+          request: async (path, method, body) => {
+            if (this.disposed) return null;
+            if (path === 'authenticate') {
+              const endpoint = (body as { endpoint?: string } | undefined)?.endpoint;
+              if (!endpoint || !isModNetUrlAllowed(endpoint, this.adapter.getMod().network?.allow)) {
+                throw new Error('steam-endpoint-not-allowed');
+              }
+            }
+            return this.adapter.steamLobbyTransport!.request(path, method, body);
+          },
+        },
       },
       game: {
+        isActive: () => !this.disposed,
+        delay: (ms) => new Promise<void>((resolve) => setTimeout(resolve, Math.min(60000, Math.max(0, Number(ms) || 0)))),
         startNewGame: (opts) => this.adapter.startNewGame?.(opts) ?? false,
         setSceneWeather: (weather) => this.adapter.setSceneWeather?.(sanitizeSceneWeather(weather)),
         getSceneWeather: () =>

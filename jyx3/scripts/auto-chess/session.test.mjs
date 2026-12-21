@@ -1,0 +1,197 @@
+// Run with pnpm exec tsx --test scripts/auto-chess/session.test.mjs.
+// These transport fixtures never contact a real Steam client or service.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createMultiplayerSession } from '../../builtin-mods/jianghu-auto-chess/scripts/shared/multiplayerSession.ts';
+import { matchCurtain, panel } from '../../builtin-mods/jianghu-auto-chess/scripts/ui/panels.ts';
+import { playbackTiming } from '../../builtin-mods/jianghu-auto-chess/scripts/shared/authoritativeBattle.ts';
+
+test('early, late and recovering peers use one server clock, archived finals remain watchable', () => {
+  const resolvedAt = 1_000_000;
+  for (const lag of [40, 770, 1420, 1800, 2100, 6700, 27500]) {
+    const { waitMs, elapsedMs } = playbackTiming(resolvedAt, resolvedAt + lag, false);
+    assert.equal(lag + waitMs - elapsedMs, 1800);
+    assert(waitMs >= 0 && waitMs <= 1800 && elapsedMs >= 0);
+  }
+  assert.equal(playbackTiming(resolvedAt, resolvedAt + 3200, true).elapsedMs, 1400);
+  assert.equal(playbackTiming(resolvedAt, resolvedAt + 180000, true).elapsedMs, 0);
+});
+
+function harness() {
+  const store = new Map();
+  const calls = [];
+  let user = '10000000000000001', room = 'lobby', phase = 'room', version = 0;
+  let failRead = false, sdkActive = true;
+  const make = () => ({
+    playerId: user, ownerId: user, phase, serverTime: 3, revision: version, source: 'steam',
+    room: { id: room, mode: 'fixture', source: 'steam', status: 'waiting' },
+    players: [{ id: user, host: true, ready: true, connected: true }],
+    battle: phase === 'room' ? null : { round: 1 },
+  });
+  const steam = async (path, method, body) => {
+    calls.push({ path, method });
+    if (path === 'identity') return { playerId: user, lobbyId: room };
+    if (path === 'rooms' && method === 'GET') return [make().room];
+    if (path === 'authenticate') return { ...make(), sessionToken: 'seat-' + (++version) };
+    if (path === 'rooms/lobby' && failRead) throw new Error('steam-not-in-lobby');
+    if (path.endsWith('/join')) { failRead = false; return { ...make(), players: [{ id: user, ready: false }] }; }
+    return make();
+  };
+  const request = async ({ url, body }) => {
+    calls.push({ path: url, observe: body?.observe });
+    return { ok: true, text: JSON.stringify({ ok: true, data: make() }) };
+  };
+  const sdk = { game: { isActive: () => sdkActive }, net: { steam: { request: steam }, request },
+    storage: { get: (k) => store.get(k), set: (k, v) => store.set(k, v), remove: (k) => store.delete(k) } };
+  const session = () => createMultiplayerSession({ sdk, mode: 'fixture', protocol: 'fixture/v2', namespace: 'test',
+    baseUrl: 'https://fixture.invalid', displayName: () => 'seat' });
+  return { session, sdk, store, calls, make, signedOut: () => { sdkActive = false; },
+    start: () => { phase = 'prep'; version++; }, loseLobby: () => { failRead = true; },
+    switchUser: () => { user = '10000000000000002'; } };
+}
+test('scene and battle transitions show the current duel instead of title art or results', () => {
+  const s = harness().make();
+  assert.equal(matchCurtain(null, false).subtitle, '整军备战');
+  s.battle = { round: 4, result: { opponentId: 'rival', outcome: 'defeat', replayId: 'private' },
+    players: [{ id: 'rival', displayName: '白虹', wins: 4 }] };
+  for (const entering of [true, false]) {
+    const view = matchCurtain(s, entering);
+    assert.equal(view.theme, 'minimal');
+    assert.equal(view.title, '第 4 轮');
+    assert.equal(view.subtitle, '对手 · 白虹');
+    assert.match(view.loadingText, entering ? /进入战场/ : /返回棋局/);
+    assert.doesNotMatch(JSON.stringify(view), /名次|战果|胜|负|defeat|private/);
+  }
+});
+test('before playback neither rewards nor the final result are rendered, even on a store refresh', () => {
+  const h = harness();
+  const s = h.make();
+  const rival = { id: 'peer', displayName: '远客', host: false, ready: true, connected: true };
+  s.players.push(rival);
+  s.deadline = 10000;
+  s.battle = { round: 2, result: { replayId: 'secret-result-id', opponentId: rival.id, outcome: 'defeat', damage: 18 },
+    players: s.players.map(p => ({ ...p, alive: true, wins: 1, losses: 1, hp: 56, gold: 7 })),
+    winnerId: rival.id, reason: 'last-standing' };
+  const mp = { source: 'steam', snapshot: () => s, serverTime: () => 10 };
+  for (const phase of ['result', 'finished']) {
+    s.phase = phase;
+    const hidden = panel(h.sdk, mp, {}, true);
+    assert.match(hidden.title, /交锋在即/);
+    assert.match(JSON.stringify(hidden), /远客/);
+    assert.doesNotMatch(JSON.stringify(hidden), /战后悟道|胜|负|secret-result-id|服务器已结算|声望|名次|魁首|cardDraft|JhReward/);
+    assert.equal(hidden.closable, false);
+    assert.match(panel(h.sdk, mp, {}, false).title, phase === 'result' ? /战后悟道/ : /棋局终了/);
+  }
+});
+test('Steam resume uses fresh native proof, never stores a bearer, and recovers membership and readiness', async () => {
+  const h = harness();
+  const mp = h.session();
+  await mp.createRoom('test');
+  assert.equal('sessionToken' in mp.snapshot(), false);
+  assert.equal('sessionToken' in mp.saved(), false);
+  h.loseLobby();
+  const recovered = h.session();
+  await recovered.resume();
+  assert.equal(h.calls.filter((c) => c.path === 'authenticate').length, 2);
+  assert.ok(h.calls.some((c) => c.path.endsWith('/join')));
+  assert.ok(h.calls.some((c) => c.path.endsWith('/ready')));
+  assert.ok(h.calls.some((c) => c.observe));
+  assert.equal(recovered.snapshot().phase, 'room');
+});
+test('locked Steam lobby after a disconnect rejoins the active game without joining a new room', async () => {
+  const h = harness(), mp = h.session();
+  await mp.createRoom('test');
+  h.loseLobby();
+  h.start();
+  assert.equal((await mp.sync()).phase, 'prep');
+  assert.ok(h.calls.some((c) => c.observe));
+  assert.equal(h.calls.some((c) => c.path.endsWith('/join')), false);
+  await mp.lockLobby();
+  await mp.lockLobby();
+  assert.equal(h.calls.filter((c) => c.path.endsWith('/start')).length, 1);
+});
+test('switching accounts cannot recover someone else’s saved seat; Steam errors cannot create web rooms', async () => {
+  const h = harness(), mp = h.session();
+  await mp.createRoom('test');
+  h.switchUser();
+  await mp.identify();
+  assert.equal(mp.saved(), undefined);
+  assert.equal(mp.snapshot(), null);
+  await assert.rejects(mp.resume(), /seat-not-found/);
+  h.sdk.net.steam.request = async () => { throw Error('steam-offline'); };
+  await assert.rejects(mp.createRoom('test'), /steam-offline/);
+  assert.equal(h.calls.filter((c) => c.path.startsWith('https:')).length, 0);
+});
+test('a delayed response cannot revive a detached, replaced, or disposed session', async () => {
+  for (const stop of ['detach', 'forget', 'signedOut']) {
+    const h = harness(), mp = h.session();
+    await mp.createRoom('test');
+    h.start();
+    let send;
+    h.sdk.net.request = () => new Promise((resolve) => { send = resolve; });
+    const pending = mp.post('sync');
+    if (stop === 'signedOut') h.signedOut();
+    else mp[stop]();
+    send({ ok: true, text: JSON.stringify({ ok: true, data: h.make() }) });
+    await assert.rejects(pending, /stale-request/);
+    assert.notEqual(mp.snapshot()?.phase, 'prep');
+    assert.equal(!!mp.saved(), stop !== 'forget');
+  }
+});
+test('a same-revision out-of-order heartbeat never moves the countdown backwards', async () => {
+  const h = harness(), mp = h.session();
+  await mp.createRoom('test');
+  const pending = [];
+  h.sdk.net.request = () => new Promise((resolve) => pending.push((time) => resolve({
+    ok: true, text: JSON.stringify({ ok: true, data: { ...h.make(), serverTime: time } }),
+  })));
+  const a = mp.post('sync'), b = mp.post('sync');
+  pending[1](4200);
+  await b;
+  pending[0](1100);
+  await a;
+  assert.equal(mp.snapshot().serverTime, 4200);
+  await mp.discard();
+  assert.equal(mp.saved(), undefined);
+  assert.equal(mp.snapshot(), null);
+});
+for (const interruption of ['before-send', 'lost-reply', 'round-advanced', 'detached', 'rejected', 'both-attempts-lost']) {
+  test('reconcile a versioned action before retrying: ' + interruption, async () => {
+    const h = harness(), mp = h.session();
+    await mp.createRoom('test');
+    h.start();
+    await mp.sync();
+    const sent = [];
+    let committed = 0;
+    h.sdk.net.request = async ({ url, body }) => {
+      const action = url.split('/').at(-1);
+      sent.push(action);
+      if (action === 'train') {
+        assert.equal(body.count, 1);
+        if (interruption === 'rejected') return { ok: false, status: 409, text: '{"ok":false,"error":"invalid-training"}' };
+        if (interruption === 'detached') mp.detach();
+        if (interruption === 'lost-reply' || sent.length > 1) committed++;
+        if (sent.length === 1 || interruption === 'both-attempts-lost') {
+          return { ok: false, status: 0, text: '', error: interruption === 'lost-reply' ? 'timeout' : 'network' };
+        }
+      }
+      const data = h.make();
+      data.battle = { round: interruption === 'round-advanced' ? 2 : 1, trained: committed };
+      return { ok: true, text: JSON.stringify({ ok: true, data }) };
+    };
+    const response = mp.confirmPost('battle/train', { round: 1, count: 1 },
+      s => s.battle.round === 1 && !s.battle.trained);
+    if (interruption === 'detached' || interruption === 'rejected') {
+      await assert.rejects(response, interruption === 'detached' ? /stale-request/ : /invalid-training/);
+      assert.deepEqual(sent, ['train']);
+    } else if (interruption === 'both-attempts-lost') {
+      await assert.rejects(response, /network/);
+      assert.deepEqual(sent, ['train', 'sync', 'train']);
+    } else {
+      const latest = await response;
+      assert.equal(latest.battle.trained, interruption === 'round-advanced' ? 0 : 1);
+      assert.deepEqual(sent, interruption === 'before-send' ? ['train', 'sync', 'train'] : ['train', 'sync']);
+    }
+    assert(committed <= 1);
+  });
+}

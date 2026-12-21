@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ModPackage } from '../src/core/schema/modSchema';
 import {
+  ALL_BUILTIN_MOD_KEYS,
   BUILTIN_MOD_DESCRIPTORS,
   DEFAULT_BUILD_MOD_KEYS,
   type BuiltinModKey,
@@ -28,7 +29,7 @@ export interface BuildCatalogOptions {
  */
 export function detectAvailableBuiltinKeys(publicDir: string): BuiltinModKey[] {
   const out: BuiltinModKey[] = [];
-  for (const key of ['sample', 'roguelike', 'jyx2'] as const) {
+  for (const key of ALL_BUILTIN_MOD_KEYS) {
     const desc = BUILTIN_MOD_DESCRIPTORS[key];
     if (desc.jsonFile) {
       const diskPath = path.join(publicDir, 'mods', desc.jsonFile);
@@ -118,20 +119,27 @@ export function pruneRulesFor(
   const rules: PruneRule[] = [];
 
   // 1. Unselected MOD package JSONs
-  for (const key of ['sample', 'roguelike', 'jyx2'] as const) {
+  for (const key of ALL_BUILTIN_MOD_KEYS) {
     if (kept.has(key)) continue;
     const desc = BUILTIN_MOD_DESCRIPTORS[key];
     if (desc.jsonFile) rules.push({ kind: 'file', rel: `mods/${desc.jsonFile}` });
+    rules.push({ kind: 'file', rel: `mods/${key}.assets.json` });
   }
 
   if (opts?.keepAllAssets) {
     return rules;
   }
 
-  // 2. Sample-exclusive portraits, musics, 3D scenes & store banner
+  if (!kept.has('autochess')) {
+    rules.push({ kind: 'file', rel: 'assets/mods/autochess-banner.webp' });
+  }
+
+  // 2. The arena also needs the residence GLB, metadata and terrain splat maps.
   if (!kept.has('sample')) {
     rules.push(
-      { kind: 'dir', rel: 'assets/jyx2-3d/scenes/sample' },
+      kept.has('autochess')
+        ? { kind: 'dir-except-prefix', rel: 'assets/jyx2-3d/scenes/sample', keep: '00_mochuanlinju.' }
+        : { kind: 'dir', rel: 'assets/jyx2-3d/scenes/sample' },
       { kind: 'dir', rel: 'assets/jyx2/sample-head' },
       { kind: 'dir', rel: 'assets/jyx2/sample-musics' },
       { kind: 'file', rel: 'assets/jyx2/ui/sample-banner.png' }

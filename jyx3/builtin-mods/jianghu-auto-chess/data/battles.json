@@ -1,0 +1,20 @@
+[
+  {
+    "id": "battle_demo",
+    "name": "江湖棋局 · 试演",
+    "sceneId": "scene_start",
+    "battleSceneGltfUrl": "/assets/jyx2-3d/scenes/sample/00_Battle.glb",
+    "battleSceneMetaUrl": "/assets/jyx2-3d/scenes/sample/00_Battle.meta.json",
+    "bgmId": "5",
+    "canRetreat": false,
+    "maxPartySize": 6,
+    "enemies": [
+      { "characterId": "bandit_1" },
+      { "characterId": "mount_hengshan" },
+      { "characterId": "qingcheng_swordsman" }
+    ],
+    "rewardExp": 120,
+    "rewardSilver": 50,
+    "rewardItems": []
+  }
+]

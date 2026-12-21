@@ -1,5 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
+import { assertReleaseMods } from './releaseMods';
+import { ALL_BUILTIN_MOD_KEYS, BUILTIN_MOD_DESCRIPTORS } from '../src/core/store/builtinModsMeta';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -64,14 +66,13 @@ function sha256File(filePath: string): Promise<string> {
 }
 
 function verifyOptimizedDistAssets(distDir: string): string[] {
+  const packages = ALL_BUILTIN_MOD_KEYS.map((key) => `mods/${BUILTIN_MOD_DESCRIPTORS[key].jsonFile}`);
   const requiredPaths = [
     path.join(distDir, 'assets', 'jyx2'),
     path.join(distDir, 'assets', 'jyx2-3d', 'shared', 'tex'),
     path.join(distDir, 'assets', 'jyx2-3d', 'shared', 'mesh'),
     path.join(distDir, 'assets', 'jyx2-3d', 'scenes'),
-    path.join(distDir, 'mods', 'sample.json'),
-    path.join(distDir, 'mods', 'roguelike.json'),
-    path.join(distDir, 'mods', 'jyx2.json'),
+    ...packages.map((file) => path.join(distDir, file)),
   ];
   for (const p of requiredPaths) {
     if (!fs.existsSync(p)) {
@@ -83,9 +84,7 @@ function verifyOptimizedDistAssets(distDir: string): string[] {
     'assets/jyx2',
     'assets/jyx2-3d',
     ...(fs.existsSync(path.join(distDir, 'assets', 'jyx2-vfx')) ? ['assets/jyx2-vfx'] : []),
-    'mods/sample.json',
-    'mods/roguelike.json',
-    'mods/jyx2.json',
+    ...packages,
   ];
   return archiveTargets;
 }
@@ -118,6 +117,7 @@ async function main(): Promise<void> {
     console.log('[JYX3 Assets] Skipping build (--skip-build), reusing existing dist/...');
   }
 
+  assertReleaseMods(distDir, ALL_BUILTIN_MOD_KEYS);
   const archiveTargets = verifyOptimizedDistAssets(distDir);
   fs.mkdirSync(releaseCacheDir, { recursive: true });
 
@@ -143,7 +143,7 @@ async function main(): Promise<void> {
     archiveName,
     archiveSizeBytes: stat.size,
     archiveSha256: sha256,
-    mods: ['sample', 'roguelike', 'jyx2'],
+    mods: ALL_BUILTIN_MOD_KEYS,
     contents: archiveTargets,
   };
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf-8');

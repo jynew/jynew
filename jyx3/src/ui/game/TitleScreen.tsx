@@ -21,7 +21,7 @@ import {
   RUNTIME_AND_EDITOR_CREDITS,
   TOOLCHAIN_CREDITS,
 } from '../../core/meta/openSourceCredits';
-import { rollProtagonistStats } from '../../core/rpg/roleLogic';
+import { createRoleInstance, rollProtagonistStats } from '../../core/rpg/roleLogic';
 import type { RoleInstance } from '../../core/schema/saveSchema';
 import { useGameStore } from '../../store/gameStore';
 import { CustomModPanelModal } from './CustomModPanelModal';
@@ -144,7 +144,11 @@ export const TitleScreen: React.FC = () => {
       setPendingConfirm({ text: verdict.confirmText, params: nextParams });
       return;
     }
-    enterNewGame(nextParams);
+    if (verdict?.skipSetup) {
+      startNewGame(createRoleInstance(protDef), false, undefined, { params: nextParams });
+    } else {
+      enterNewGame(nextParams);
+    }
   };
   const openNewGameRef = useRef(openNewGame);
   openNewGameRef.current = openNewGame;

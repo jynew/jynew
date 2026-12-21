@@ -390,6 +390,8 @@ export interface TitleMenuButton {
 
 /** Result of `game.beforeNewGame`: veto, confirm or rewrite the new game's params. */
 export interface BeforeNewGameResult {
+  /** Use the MOD's protagonist definition directly, without naming and random stat rolls. */
+  skipSetup?: boolean;
   /** `false` cancels the new game (shows `reason` as a toast). */
   allow?: boolean;
   reason?: string;
@@ -1036,6 +1038,11 @@ export interface ModExtensionHostAdapter {
   copyText?: (text: string) => Promise<boolean>;
   /** `fetch` used by `sdk.net.request` (tests inject a fake; default: the global `fetch`). */
   netFetch?: typeof fetch;
+  /** Native Steamworks lobby transport. Absent in Web and non-Steam runtimes. */
+  steamLobbyTransport?: {
+    available: () => boolean;
+    request: (path: string, method: 'GET' | 'POST', body?: unknown) => Promise<unknown | null>;
+  };
   /** Runs a story event (trigger ref) with a full story context; `false` when another event is running. */
   runEvent?: (eventId: string, opts?: ModRunEventOptions) => Promise<boolean>;
 
