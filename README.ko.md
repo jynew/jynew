@@ -17,6 +17,8 @@
 
 [![License](https://img.shields.io/badge/license-%ED%94%84%EB%A1%9C%EC%A0%9D%ED%8A%B8_%EB%9D%BC%EC%9D%B4%EC%84%A0%EC%8A%A4_%2B_%EC%BB%A4%EB%AE%A4%EB%8B%88%ED%8B%B0_%EC%97%90%EC%85%8B_%EB%9D%BC%EC%9D%B4%EC%84%A0%EC%8A%A4-blue)](./LICENSE)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](./CONTRIBUTING.md)
+[![GitHub Sponsors](https://img.shields.io/badge/%ED%9B%84%EC%9B%90%ED%95%98%EA%B8%B0-GitHub_Sponsors-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/chenggongchina)
+[![Afdian](https://img.shields.io/badge/%EC%9E%90%EB%B0%9C%EC%A0%81_%ED%9B%84%EC%9B%90-Afdian-b91c1c)](https://ifdian.net/a/jynew)
 ![Last Commit](https://img.shields.io/github/last-commit/jynew/jynew)
 ![Stars](https://img.shields.io/github/stars/jynew/jynew?style=social)
 ![Forks](https://img.shields.io/github/forks/jynew/jynew?style=social)
@@ -300,10 +302,25 @@ pnpm run tauri:build           # Windows / macOS / Linux 네이티브 설치 파
 
 ---
 
+## 후원자 명단
+
+이 프로젝트의 핵심 기능, 내장 작품 및 **XiaStart STUDIO**는 영구 무료입니다. 자발적 후원은 지속적인 개발과 필수 인프라 유지에 사용되며 후원자 명단은 이곳과 앱 내 정보 화면에 자동 동기화됩니다.
+
+<!-- DONORS:START -->
+<p align="center">
+  <a href="https://github.com/sponsors/chenggongchina"><img src="https://img.shields.io/badge/GitHub_Sponsors-GitHub%20Sponsors-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="GitHub Sponsors" /></a>
+  <a href="https://ifdian.net/a/jynew"><img src="https://img.shields.io/badge/Afdian-Afdian%20(WeChat%20Pay%20%2F%20Alipay)-b91c1c?style=for-the-badge" alt="Afdian" /></a>
+</p>
+
+<p align="center"><sub>첫 번째 자발적 후원자가 되어 주세요 — 후원자 명단은 GitHub Actions를 통해 6시간마다 GitHub Sponsors와 Afdian에서 자동 동기화됩니다. · <a href="./DONORS.md">전체 후원자 명단 보기 (DONORS.md)</a></sub></p>
+<!-- DONORS:END -->
+
+---
+
 ## 라이선스 및 커뮤니티
 
 > [!IMPORTANT]
 > **커뮤니티 서약**: 본 프로젝트는 애호가들의 자발적 후원 외에는 어떠한 경로로도 수익을 창출하지 않습니다. 모든 코드, 리소스 및 빌드는 학습과 교류 목적에 한하며 상업적 사용을 엄격히 금지합니다. 허가 없이 본 프로젝트 및 MOD 외부에서 리소스를 사용하는 행위(비상업적 포함)는 금지되며 위반 시 [불명예 목록](https://github.com/jynew/jynew/wiki/%E8%80%BB%E8%BE%B1%E6%A6%9C)에 등재됩니다.
 
 - **라이선스**: 이 프로젝트의 코드와 리소스는 [프로젝트 라이선스](./LICENSE)를 따릅니다. 본 프로젝트의 공개 성명에 의한 허가 없이는 사용할 수 없으며, 허가받지 않은 상업적 이용은 엄격히 금지됩니다. 일부 디렉터리와 에셋에는 [김용군협전 3D 리메이크 커뮤니티 에셋 라이선스](./COMMUNITY_LICENSE_FOR_JYX2)가 추가로 적용됩니다.
-- **커뮤니티 및 문의**: [기여 가이드](./CONTRIBUTING.md) · [에셋 사용 허가 목록](https://github.com/jynew/jynew/wiki/%E9%A1%B9%E7%9B%AE%E7%B4%A0%E6%9D%90%E6%8E%88%E6%9D%83%E4%BD%BF%E7%94%A8%E5%88%97%E8%A1%A8) · [후원하기](https://github.com/jynew/jynew/wiki/%E6%8D%90%E5%8A%A9%E9%A1%B9%E7%9B%AE) · [아트 원본 `jynew_art`](https://github.com/jynew/jynew_art) · [플레이어 포럼](https://tiexuedanxin.net/forum-38290-1.html) · [문의 메일](mailto:jy_remastered@163.com)
+- **커뮤니티 및 문의**: [기여 가이드](./CONTRIBUTING.md) · [에셋 사용 허가 목록](https://github.com/jynew/jynew/wiki/%E9%A1%B9%E7%9B%AE%E7%B4%A0%E6%9D%90%E6%8E%88%E6%9D%83%E4%BD%BF%E7%94%A8%E5%88%97%E8%A1%A8) · [GitHub Sponsors](https://github.com/sponsors/chenggongchina) · [Afdian](https://ifdian.net/a/jynew) · [후원자 명단](./DONORS.md) · [후원하기](https://github.com/jynew/jynew/wiki/%E6%8D%90%E5%8A%A9%E9%A1%B9%E7%9B%AE) · [아트 원본 `jynew_art`](https://github.com/jynew/jynew_art) · [플레이어 포럼](https://tiexuedanxin.net/forum-38290-1.html) · [문의 메일](mailto:jy_remastered@163.com)

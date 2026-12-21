@@ -5,6 +5,7 @@ import {
   FolderOpen,
   Globe,
   HardDrive,
+  Heart,
   Loader2,
   Lock,
   Mail,
@@ -65,6 +66,7 @@ import { isTauriRuntime } from '../../platform/storage';
 import { KeyHint, Back } from '../game/controls/Controls';
 import { useCommands } from '../game/controls/navigation';
 import { GameSettings } from '../game/GameSettings';
+import { DonorWall } from '../common/DonorWall';
 import { useStoreModLaunch } from './useStoreModLaunch';
 import './library.css';
 import { t } from '../../core/i18n';
@@ -365,7 +367,7 @@ export const ModStoreHub: React.FC = () => {
 
   const openWorkshopPage = () => setAppMode('workshop');
 
-  const [open, setOpen] = useState<'filters' | 'studio' | 'settings' | 'handbook' | 'changelog' | null>(null);
+  const [open, setOpen] = useState<'filters' | 'studio' | 'settings' | 'handbook' | 'changelog' | 'donors' | null>(null);
   const [currentKey, setCurrentKey] = useState('');
   const current = visibleItems.find((i) => i.key === currentKey) ?? visibleItems[0];
   const cardActionRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -893,10 +895,66 @@ export const ModStoreHub: React.FC = () => {
             {t('问题反馈')}
           </a>
           <i aria-hidden="true">·</i>
+          <button
+            type="button"
+            className="library-footer-handbook"
+            data-testid="store-footer-donors"
+            onClick={() => setOpen('donors')}
+          >
+            <Heart aria-hidden="true" />
+            <span>{t('捐赠致谢')}</span>
+          </button>
+          <i aria-hidden="true">·</i>
+          {!isDesktopRuntime && (
+            <>
+              <a
+                href={APP_META.afdianUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="library-footer-sponsor"
+                data-testid="store-footer-afdian"
+                title={t('通过爱发电（微信 / 支付宝）自愿无偿捐赠')}
+              >
+                <Heart aria-hidden="true" />
+                <span>{t('爱发电')}</span>
+              </a>
+              <i aria-hidden="true">·</i>
+              <a
+                href={APP_META.sponsorsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="library-footer-sponsor"
+                data-testid="store-footer-sponsor"
+                title={t('通过 GitHub Sponsors 自愿赞助项目')}
+              >
+                <Heart aria-hidden="true" />
+                <span>{t('赞助项目')}</span>
+              </a>
+              <i aria-hidden="true">·</i>
+            </>
+          )}
           <GitHubLink />
         </div>
       </footer>
       {open === 'settings' && <GameSettings onBack={() => setOpen(null)} />}
+      {open === 'donors' && (
+        <div className="ink-shade" data-game-scope="donors" data-layer="25">
+          <section
+            className="ink-paper ink-dialog library-changelog"
+            role="dialog"
+            aria-label={t('捐赠与支持者名单')}
+            data-testid="store-donors-dialog"
+          >
+            <div className="ink-row">
+              <h2>{t('捐赠致谢')}</h2>
+              <Back onClick={() => setOpen(null)} />
+            </div>
+            <div className="ink-scroll" data-scroll="">
+              <DonorWall variant="ink" showDonateCta={!isDesktopRuntime} />
+            </div>
+          </section>
+        </div>
+      )}
       {open === 'changelog' && (
         <div className="ink-shade" data-game-scope="changelog" data-layer="25">
           <section

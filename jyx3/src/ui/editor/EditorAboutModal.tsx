@@ -3,6 +3,7 @@ import {
   Check,
   Copy,
   ExternalLink,
+  Heart,
   HeartHandshake,
   Info,
   Mail,
@@ -13,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { APP_META, getAppReleaseInfo } from '../../core/meta/appMeta';
+import { DONORS_LIST } from '../../core/meta/donors';
 import {
   OPEN_SOURCE_CREDITS,
   RUNTIME_AND_EDITOR_CREDITS,
@@ -20,6 +22,7 @@ import {
 } from '../../core/meta/openSourceCredits';
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
+import { DonorWall } from '../common/DonorWall';
 import { useEscapeKey } from '../common/useEscapeKey';
 import { t } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
@@ -34,7 +37,7 @@ export const EditorAboutModal: React.FC<EditorAboutModalProps> = ({ onClose }) =
   const pushToast = useGameStore((s) => s.pushToast);
   const [copied, setCopied] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
-  const [activeTab, setActiveTab] = useState<'overview' | 'credits'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'credits' | 'donors'>('overview');
 
   useEscapeKey(onClose);
 
@@ -150,6 +153,20 @@ export const EditorAboutModal: React.FC<EditorAboutModalProps> = ({ onClose }) =
               <HeartHandshake className="h-3.5 w-3.5" />
               {t('第三方开源组件致谢 (')}{OPEN_SOURCE_CREDITS.length})
             </button>
+            <button
+              type="button"
+              data-testid="about-tab-donors"
+              onClick={() => setActiveTab('donors')}
+              className={`flex items-center gap-1.5 rounded-lg border px-3 py-1 text-[11px] font-semibold transition ${
+                activeTab === 'donors'
+                  ? 'border-rose-500/60 bg-rose-500/20 text-rose-100'
+                  : 'border-stone-800 bg-stone-950/60 text-stone-400 hover:text-stone-200'
+              }`}
+            >
+              <Heart className="h-3.5 w-3.5" />
+              {t('捐赠致谢')}
+              {DONORS_LIST.length > 0 ? ` (${DONORS_LIST.length})` : ''}
+            </button>
           </div>
         </div>
 
@@ -207,6 +224,32 @@ export const EditorAboutModal: React.FC<EditorAboutModalProps> = ({ onClose }) =
                     >
                       {t('金群社区素材协议')} <ExternalLink className="h-3 w-3" />
                     </a>
+                    {!isTauri && (
+                      <>
+                        <a
+                          href={APP_META.sponsorsUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          data-testid="about-sponsors-link"
+                          title={t('通过 GitHub Sponsors 自愿赞助项目')}
+                          className="inline-flex items-center gap-1 text-[11px] text-rose-300 underline-offset-2 hover:text-rose-200 hover:underline"
+                        >
+                          <Heart className="h-3 w-3" />
+                          {t('赞助项目')} <ExternalLink className="h-3 w-3" />
+                        </a>
+                        <a
+                          href={APP_META.afdianUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          data-testid="about-afdian-link"
+                          title={t('通过爱发电（微信 / 支付宝）自愿无偿捐赠')}
+                          className="inline-flex items-center gap-1 text-[11px] text-amber-300 underline-offset-2 hover:text-amber-200 hover:underline"
+                        >
+                          <Heart className="h-3 w-3" />
+                          {t('爱发电')} <ExternalLink className="h-3 w-3" />
+                        </a>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
@@ -325,6 +368,8 @@ export const EditorAboutModal: React.FC<EditorAboutModalProps> = ({ onClose }) =
                 </div>
               </div>
             </>
+          ) : activeTab === 'donors' ? (
+            <DonorWall variant="dark" showDonateCta={!isTauri} />
           ) : (
             <div className="space-y-4">
               <p className="text-[11px] leading-relaxed text-stone-400">

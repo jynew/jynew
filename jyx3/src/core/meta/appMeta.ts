@@ -19,6 +19,9 @@ export const APP_META = {
   repoUrl: JYX3_GITHUB_REPO_URL,
   treeUrl: JYX3_GITHUB_TREE_URL,
   issuesUrl: `${JYX3_GITHUB_REPO_URL}/issues`,
+  sponsorsUrl: 'https://github.com/sponsors/chenggongchina',
+  afdianUrl: 'https://ifdian.net/a/jynew',
+  donorsUrl: `${JYX3_GITHUB_REPO_URL}/blob/main/DONORS.md`,
   licenseUrl: `${JYX3_GITHUB_REPO_URL}/blob/main/LICENSE`,
   communityLicenseUrl: `${JYX3_GITHUB_REPO_URL}/blob/main/COMMUNITY_LICENSE_FOR_JYX2/README.md`,
 } as const;

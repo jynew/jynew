@@ -17,6 +17,8 @@
 
 [![License](https://img.shields.io/badge/license-%E3%83%97%E3%83%AD%E3%82%B8%E3%82%A7%E3%82%AF%E3%83%88%E3%83%A9%E3%82%A4%E3%82%BB%E3%83%B3%E3%82%B9_%2B_%E3%82%B3%E3%83%9F%E3%83%A5%E3%83%8B%E3%83%86%E3%82%A3%E7%B4%A0%E6%9D%90%E3%83%A9%E3%82%A4%E3%82%BB%E3%83%B3%E3%82%B9-blue)](./LICENSE)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](./CONTRIBUTING.md)
+[![GitHub Sponsors](https://img.shields.io/badge/%E3%82%B9%E3%83%9D%E3%83%B3%E3%82%B5%E3%83%BC-GitHub_Sponsors-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/chenggongchina)
+[![愛発電](https://img.shields.io/badge/%E4%BB%BB%E6%84%8F%E5%AF%84%E4%BB%98-%E6%84%9B%E7%99%BA%E9%9B%BB_Afdian-b91c1c)](https://ifdian.net/a/jynew)
 ![Last Commit](https://img.shields.io/github/last-commit/jynew/jynew)
 ![Stars](https://img.shields.io/github/stars/jynew/jynew?style=social)
 ![Forks](https://img.shields.io/github/forks/jynew/jynew?style=social)
@@ -300,10 +302,25 @@ pnpm run tauri:build           # Windows / macOS / Linux ネイティブパッ�
 
 ---
 
+## 支援者・寄付者一覧
+
+本プロジェクトの主要機能、内蔵作品および **XiaStart STUDIO** は永久無料です。任意の寄付は開発と必要なインフラ維持に充てられ、支援者一覧はここおよびアプリ内の謝辞画面へ自動同期されます。
+
+<!-- DONORS:START -->
+<p align="center">
+  <a href="https://github.com/sponsors/chenggongchina"><img src="https://img.shields.io/badge/GitHub_Sponsors-GitHub%20Sponsors-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="GitHub Sponsors" /></a>
+  <a href="https://ifdian.net/a/jynew"><img src="https://img.shields.io/badge/Afdian-%E6%84%9B%E7%99%BA%E9%9B%BB%20Afdian%EF%BC%88WeChat%20Pay%20%2F%20Alipay%EF%BC%89-b91c1c?style=for-the-badge" alt="Afdian" /></a>
+</p>
+
+<p align="center"><sub>最初の任意支援者になりませんか？この支援者リストは GitHub Actions により 6 時間ごとに GitHub Sponsors と愛発電（Afdian）から自動同期されます。 · <a href="./DONORS.md">支援者一覧の全文を見る (DONORS.md)</a></sub></p>
+<!-- DONORS:END -->
+
+---
+
 ## ライセンス＆コミュニティ
 
 > [!IMPORTANT]
 > **コミュニティ宣言**：本プロジェクトは有志の任意寄付を除き、いかなる経路でも商業収益を得ません。すべてのコード・素材・ビルドは学習および非商用交流専用です。許可なく本プロジェクトおよびそのMOD以外で素材を使用すること（非商用を含む）は固く禁じられています（違反者は [恥辱リスト](https://github.com/jynew/jynew/wiki/%E8%80%BB%E8%BE%B1%E6%A6%9C) に記録されます）。
 
 - **ライセンス**：本プロジェクトのコードおよびリソースは[プロジェクトライセンス](./LICENSE)に従います。本プロジェクトの公開声明による許可なく使用することはできず、無許可の商用利用は固く禁じられています。一部のディレクトリと素材には [金庸群侠伝3Dリメイク コミュニティ素材ライセンス](./COMMUNITY_LICENSE_FOR_JYX2) が追加で適用されます。
-- **コミュニティ**：[コントリビュートガイド](./CONTRIBUTING.md) · [素材利用許諾一覧](https://github.com/jynew/jynew/wiki/%E9%A1%B9%E7%9B%AE%E7%B4%A0%E6%9D%90%E6%8E%88%E6%9D%83%E4%BD%BF%E7%94%A8%E5%88%97%E8%A1%A8) · [プロジェクト支援](https://github.com/jynew/jynew/wiki/%E6%8D%90%E5%8A%A9%E9%A1%B9%E7%9B%AE) · [アートソース `jynew_art`](https://github.com/jynew/jynew_art) · [フォーラム](https://tiexuedanxin.net/forum-38290-1.html) · [お問い合わせ](mailto:jy_remastered@163.com)
+- **コミュニティ**：[コントリビュートガイド](./CONTRIBUTING.md) · [素材利用許諾一覧](https://github.com/jynew/jynew/wiki/%E9%A1%B9%E7%9B%AE%E7%B4%A0%E6%9D%90%E6%8E%88%E6%9D%83%E4%BD%BF%E7%94%A8%E5%88%97%E8%A1%A8) · [GitHub Sponsors](https://github.com/sponsors/chenggongchina) · [愛発電 (Afdian)](https://ifdian.net/a/jynew) · [支援者一覧](./DONORS.md) · [プロジェクト支援](https://github.com/jynew/jynew/wiki/%E6%8D%90%E5%8A%A9%E9%A1%B9%E7%9B%AE) · [アートソース `jynew_art`](https://github.com/jynew/jynew_art) · [フォーラム](https://tiexuedanxin.net/forum-38290-1.html) · [お問い合わせ](mailto:jy_remastered@163.com)

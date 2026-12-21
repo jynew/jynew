@@ -17,6 +17,8 @@
 
 [![License](https://img.shields.io/badge/license-Project_License_%2B_Community_Asset_License-blue)](./LICENSE)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](./CONTRIBUTING.md)
+[![GitHub Sponsors](https://img.shields.io/badge/Sponsor-GitHub_Sponsors-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/chenggongchina)
+[![Afdian](https://img.shields.io/badge/Donate-Afdian-b91c1c)](https://ifdian.net/a/jynew)
 ![Last Commit](https://img.shields.io/github/last-commit/jynew/jynew)
 ![Stars](https://img.shields.io/github/stars/jynew/jynew?style=social)
 ![Forks](https://img.shields.io/github/forks/jynew/jynew?style=social)
@@ -351,10 +353,25 @@ Wuxia GO! (`jynew`) is built upon the following outstanding open-source projects
 
 ---
 
+## Supporters & Donors
+
+All core features, built-in MODs, and **XiaStart STUDIO** are permanently free. Voluntary donations help fund ongoing development and infrastructure, and every supporter is automatically credited on our donor wall.
+
+<!-- DONORS:START -->
+<p align="center">
+  <a href="https://github.com/sponsors/chenggongchina"><img src="https://img.shields.io/badge/GitHub_Sponsors-GitHub%20Sponsors-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="GitHub Sponsors" /></a>
+  <a href="https://ifdian.net/a/jynew"><img src="https://img.shields.io/badge/Afdian-Afdian%20(WeChat%20Pay%20%2F%20Alipay)-b91c1c?style=for-the-badge" alt="Afdian" /></a>
+</p>
+
+<p align="center"><sub>Be among the first voluntary supporters — this donor wall is automatically synced every 6 hours via GitHub Actions from GitHub Sponsors and Afdian. · <a href="./DONORS.md">View full donor wall (DONORS.md)</a></sub></p>
+<!-- DONORS:END -->
+
+---
+
 ## Licensing & Community
 
 > [!IMPORTANT]
 > **Community Pledge**: Apart from voluntary enthusiast donations, this project generates zero commercial revenue through any channel. All source code, assets, and builds are strictly for non-commercial learning and community exchange. Using project art/assets outside this project and its MODs without permission (even non-commercially) is strictly prohibited; violators are listed on the [Hall of Shame](https://github.com/jynew/jynew/wiki/%E8%80%BB%E8%BE%B1%E6%A6%9C).
 
 - **Licenses**: The code and resources of this project are governed by the [project license](./LICENSE): they may not be used without this project's public authorization, and any unauthorized commercial use is strictly prohibited. Some directories and assets are additionally covered by the [Community Asset License for JYX2](./COMMUNITY_LICENSE_FOR_JYX2).
-- **Community & Links**: [Contributing Guide](./CONTRIBUTING.md) · [Asset Authorization List](https://github.com/jynew/jynew/wiki/%E9%A1%B9%E7%9B%AE%E7%B4%A0%E6%9D%90%E6%8E%88%E6%9D%83%E4%BD%BF%E7%94%A8%E5%88%97%E8%A1%A8) · [Donate](https://github.com/jynew/jynew/wiki/%E6%8D%90%E5%8A%A9%E9%A1%B9%E7%9B%AE) · [Art Source `jynew_art`](https://github.com/jynew/jynew_art) · [Player Forum](https://tiexuedanxin.net/forum-38290-1.html) · [Contact Us](mailto:jy_remastered@163.com)
+- **Community & Links**: [Contributing Guide](./CONTRIBUTING.md) · [Asset Authorization List](https://github.com/jynew/jynew/wiki/%E9%A1%B9%E7%9B%AE%E7%B4%A0%E6%9D%90%E6%8E%88%E6%9D%83%E4%BD%BF%E7%94%A8%E5%88%97%E8%A1%A8) · [GitHub Sponsors](https://github.com/sponsors/chenggongchina) · [Afdian](https://ifdian.net/a/jynew) · [Donors Wall](./DONORS.md) · [Donate](https://github.com/jynew/jynew/wiki/%E6%8D%90%E5%8A%A9%E9%A1%B9%E7%9B%AE) · [Art Source `jynew_art`](https://github.com/jynew/jynew_art) · [Player Forum](https://tiexuedanxin.net/forum-38290-1.html) · [Contact Us](mailto:jy_remastered@163.com)
