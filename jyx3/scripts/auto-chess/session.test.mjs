@@ -156,6 +156,12 @@ test('an eliminated spectator requests the archived duel’s round after the gam
     return { roomId: s.room.id, ...args, playback: { outcome: 'defeat', frames: [{}] } };
   } }, s);
   assert.equal(response.outcome, 'defeat');
+  s.battle.result = null;
+  for (const exit of ['idle', 'forfeit']) {
+    s.battle.players[0].exit = exit;
+    assert.equal(matchCurtain(s, false, interpolate).title, '第 3 轮');
+    assert.equal(panel(h.sdk, mp, {}, false).title, '本局止步 · 第 3 轮');
+  }
 });
 
 test('switching accounts cannot recover someone else’s saved seat; Steam errors cannot create web rooms', async () => {
@@ -271,6 +277,35 @@ test('a canceled join cannot leave the same native lobby during a new admission'
   assert.equal((await second).room.id, 'lobby');
   assert.equal(mp.saved().roomId, 'lobby');
 });
+
+for (const next of ['resume', 'identity-failure', 'canceled', 'join-failure', 'joined']) {
+  test('pending Steam proof cleanup survives a replacement: ' + next, async () => {
+    const h = harness(), mp = h.session();
+    const invoke = h.sdk.net.steam.request;
+    let finishFirst, once = false;
+    h.sdk.net.steam.request = async (...args) => {
+      if (finishFirst && !once && args[0] === 'identity') {
+        once = true;
+        if (next === 'canceled') mp.detach();
+        if (next === 'identity-failure') throw Error('steam-offline');
+      }
+      if (finishFirst && next === 'join-failure' && args[0].endsWith('/join')) throw Error('join-failed');
+      const reply = await invoke(...args);
+      if (!finishFirst && args[0] === 'authenticate') await new Promise(resolve => { finishFirst = resolve; });
+      return reply;
+    };
+    const first = mp.joinRoom('lobby');
+    await new Promise(resolve => setImmediate(resolve));
+    mp.detach();
+    const replacement = next === 'resume' ? mp.resume() : mp.joinRoom('lobby');
+    if (next === 'joined') await replacement;
+    else await assert.rejects(replacement, /seat-not-found|stale-request|steam-offline|join-failed/);
+    finishFirst();
+    await assert.rejects(first, /stale-request/);
+    assert.equal(h.calls.filter(c => c.path.endsWith('/leave')).length, next === 'joined' ? 0 : 1);
+    assert.equal((await invoke('identity')).lobbyId, next === 'joined' ? 'lobby' : undefined);
+  });
+}
 
 test('a user switch during native entry releases only the new account’s unclaimed lobby', async () => {
   const h = harness(), mp = h.session();

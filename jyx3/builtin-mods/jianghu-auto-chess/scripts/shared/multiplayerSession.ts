@@ -70,8 +70,9 @@ export function createMultiplayerSession<B>(options: Options) {
   let seat: Resume | undefined;
   let current: Snapshot | null = null;
   let epoch = 0;
-  // detach cancels requests, but only a later join/resume can take over cleanup.
-  let entryAttempt = 0;
+  // Each in-flight native admission owns its own cleanup. Transfer it only when
+  // the SDK is actually about to enter the same lobby on the same account.
+  let pendingNative: { account?: string; id?: string } | undefined;
   let receivedAt = 0;
   let nativeLocked = '';
   let nativeLobbyId: string | undefined;
@@ -188,7 +189,6 @@ export function createMultiplayerSession<B>(options: Options) {
   });
   async function enter(id?: string, name?: string | ((alias: string) => string)) {
     if (seat) throw new Error('already-seated');
-    const attempt = ++entryAttempt;
     const version = ++epoch;
     await identify();
     assertActive(version);
@@ -210,18 +210,34 @@ export function createMultiplayerSession<B>(options: Options) {
     };
     const path = id ? roomPath(id) + '/join' : 'rooms';
     if (!native) return attach(await http<Snapshot & { sessionToken: string }>(path, body), version, id);
-    const info = await steam<NativeLobby>(path, 'POST', body);
-    const lobbyId = info.room.id;
+    // A previous proof may have failed while flushLeave() was yielding.
+    if (account && releases.has(account)) {
+      await flushLeave(account);
+      assertActive(version);
+    }
+    const claim: typeof pendingNative = { account };
+    if (id && pendingNative && pendingNative.account === account && pendingNative.id === id) {
+      claim.id = id;
+      pendingNative.id = undefined;
+    }
+    pendingNative = claim;
     try {
+      const info = await steam<NativeLobby>(path, 'POST', body);
+      const lobbyId = info.room.id;
+      claim.account = info.playerId;
+      claim.id = lobbyId;
       assertActive(version);
       if (info.playerId !== account || user !== account || (id && lobbyId !== id)) throw new Error('wrong-session');
       const granted = await auth(lobbyId, false);
       return attach(granted, version, lobbyId);
     } catch (error) {
-      if (attempt === entryAttempt && /^\d{17}$/.test(info.playerId)) {
-        await releaseLobby(lobbyId, info.playerId);
+      if (claim.id && claim.account && /^\d{17}$/.test(claim.account) &&
+        !(user === claim.account && saved()?.roomId === claim.id)) {
+        await releaseLobby(claim.id, claim.account);
       }
       throw error;
+    } finally {
+      if (pendingNative === claim) pendingNative = undefined;
     }
   }
   async function request<T>(action: string, fields: Record<string, unknown> = {}) {
@@ -254,13 +270,15 @@ export function createMultiplayerSession<B>(options: Options) {
   }
   async function resume() {
     if (seat) return sync();
-    ++entryAttempt;
     const version = ++epoch;
     await identify();
     assertActive(version);
-    if (native && user) await flushLeave(user);
-    assertActive(version);
     const info = saved();
+    if (native && user) {
+      if (nativeLobbyId && info?.roomId !== nativeLobbyId) sdk.storage.set(releaseKey(user), nativeLobbyId);
+      await flushLeave(user);
+    }
+    assertActive(version);
     if (!info || (native && info.playerId !== user)) throw new Error('seat-not-found');
     let snapshot: Snapshot;
     if (native) {

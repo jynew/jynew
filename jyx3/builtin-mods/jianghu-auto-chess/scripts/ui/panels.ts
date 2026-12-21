@@ -35,7 +35,7 @@ const leave = () => action('返回大厅', 'Leave');
 // players in the same match visually, without disclosing a pending replay's result.
 export function matchCurtain(s: Snapshot | null, enteringBattle: boolean, t: Translate) {
   const rival = s && opponent(s);
-  const round = s?.battle?.result?.replayRound ?? s?.battle?.round;
+  const round = s?.battle?.result?.replayRound ?? (s && me(s)?.outRound) ?? s?.battle?.round;
   return {
     theme: 'minimal' as const, backgroundUrl: '', logoUrl: '',
     backgroundColor: 'radial-gradient(ellipse at 50% 45%, #35372b, #191b16 60%, #100f0d)',
