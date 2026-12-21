@@ -104,7 +104,15 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib
 
 `pnpm run test:autochess:live` 启动独立的本机服务与临时账本，并行跑完双人和八人网页对局。约需三分钟，涵盖断线恢复、持续心跳的挂机、房主移交、自动开局、认输、轮空、战报逐帧核对与终局排名。单场战斗计算失败会在下一次时钟推进时整体重试，其他房间照常推进。账本写入失败后也会按房间重试。
 
-使用 `node scripts/auto-chess/live-web.mjs --kysol` 可在亚服创建两个临时网页席位，实测掉线、保持心跳的挂机和自动结算。服务端验票和 Web 自检相互独立。部署先运行 `pnpm exec tsx scripts/auto-chess/build-server.ts`，再用 `node scripts/auto-chess/stage-steam.mjs` 离线提取 Linux 运行库。将 `release/auto-chess-server/` 的内容及 `scripts/deploy-jyx3-auto-chess-server.sh` 以 LF 换行上传到 `/opt/kysol/jianghu-auto-chess/staging-v3/`。检查当前没有等待房或活跃比赛后执行部署脚本。脚本核验运行库、试算一次交锋、安装独立服务并检查 Steam 验票进程，启动失败时恢复之前的服务配置。在 Kysol 上首次接入该协议时，运行 `bash scripts/configure-kysol-auto-chess-nginx.sh` 添加 v3 路由。脚本保留旧路径，重复执行时先检查现有配置。
+使用 `node scripts/auto-chess/live-web.mjs --kysol` 可在亚服创建两个临时网页席位，实测掉线、保持心跳的挂机和自动结算。服务端验票和 Web 自检相互独立。
+
+### 更新亚服
+
+1. 在可信的构建机运行 `pnpm exec tsx scripts/auto-chess/build-server.ts`，保留输出的清单 SHA-256。再用 `node scripts/auto-chess/stage-steam.mjs` 离线提取 Linux 运行库。清单覆盖 7 个程序和规则文件，Steam 运行库由部署脚本单独核验。
+2. 将 `release/auto-chess-server/` 中的服务文件、`SHA256SUMS.txt`、`libsteam_api.so` 和本次提交的 `scripts/deploy-jyx3-auto-chess-server.sh` 以原始字节上传到 `/opt/kysol/jianghu-auto-chess/staging-v3/`。Shell 脚本使用 LF，执行前在可信会话核对部署脚本和上传包的 SHA-256。
+3. 确认没有等待房和进行中的对局。在暂存目录执行 `JYX3_SERVER_MANIFEST_SHA256="$digest" bash deploy-jyx3-auto-chess-server.sh`，其中 `digest` 来自第 1 步构建机的输出。脚本先核验文件、试算交锋，切换前检查账本，验票未就绪时恢复上一版服务配置并复查健康状态。
+4. 首次安装或更新 v3 的代理配置时，在亚服执行同版本的 `scripts/configure-kysol-auto-chess-nginx.sh`。仅接收已知的旧版配置，保留其他路由，更新失败时恢复原文件。只有配置了覆盖 `X-Real-IP` 的本机反向代理才启用 `JYX3_TRUST_LOCAL_PROXY=1`。单独启动 Node 默认按直连地址计数。
+5. 核对健康接口的协议和 `steamReady`，再复测正常建房、重连和结算。限制仅对本服务生效，保留 v2 独立进程和账本。
 
 双端录像工具使用已安装的 Chrome 与 Playwright 的录屏功能。Obscura 缺少该录屏接口。所有自动化页面静音，两个进程均经正常 UI 入局。测试工具目录独立于游戏依赖。
 
