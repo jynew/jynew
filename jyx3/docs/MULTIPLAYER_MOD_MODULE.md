@@ -14,6 +14,7 @@
 
 | 代码 | 职责 |
 | --- | --- |
+| `builtin-mods/jianghu-auto-chess/scripts/shared/connectionQuality.ts` | 从已有请求统计往返时间，区分延迟、服务器繁忙和断线，不发送额外的探测包 |
 | `builtin-mods/jianghu-auto-chess/scripts/shared/multiplayerSession.ts` | 可复制的 TypeScript 会话层。管理身份、创建、发现、加入、准备、同步、锁房、暂离、重连、离开与旧响应失效 |
 | `src/platform/steamNetworking.ts`、`src-tauri/src/steam_lobby.rs` | 桌面原生 Steamworks 大厅、成员资料、会话票据及受限的 HTTPS 兑换 |
 | `src/sdk/story.ts`、`src/core/battle/battlePlayback.ts`、`src/store/gameStore.ts` | 通用战斗回放、输入隔离和时间轴。无房间、角色养成或排名规则 |
@@ -40,6 +41,14 @@ const unsubscribe = mp.subscribe((state) => drawRoom(state));
 ```
 
 客方使用 `mp.listRooms()`、`mp.joinRoom(id)`、`mp.setReady(true)`。房主使用 `mp.startMatch()`。消费服务端快照后调用 `mp.lockLobby()` 关闭原生大厅入口。联机期间即使在播放战斗，也要定期 `mp.sync()`。用 `mp.serverTime()` 计算倒计时，使用 `sdk.game.isActive()` 和 `sdk.game.delay(ms)` 管理脚本生命周期。UI 关闭时视需要取消订阅。`mp.detach()` 保留重连凭据，`mp.leaveRoom()` 发送离席，`mp.discard()` 清理旧恢复记录。
+
+### Ping 和连接提示
+
+用 `mp.connection()` 读取 `{ pingMs, state }`。Ping 是最近一次普通 HTTP 请求的端到端耗时，包含服务器处理时间。没有样本、请求超过 1.5 秒仍未返回、断线或数据超过 12 秒未更新时显示「—」。不采集战报下载、Steam 原生大厅查询和验票。Steam 玩家入席后从首次同步开始显示数值。
+
+- 扣除响应中可选的 `timing.processingMs` 后，连续两次达到 300 毫秒或单次达到 1 秒显示「高延迟」，连续两次低于 220 毫秒后解除。
+- 对局进程连续两次每秒采样的事件循环利用率达到 85% 时，响应附带 `timing.busy = true`。收到繁忙信号或一次服务端处理耗时达到 300 毫秒时显示「服务器繁忙」。连续两次正常响应后解除。该信号只反映对局进程，不能代表整台机器的负载。
+- 提示放在面板和战斗 HUD 顶部。仅延迟或负载升高时仍可操作。实际连接失败沿用原有的重连、退避和指令确认机制。新旧客户端和服务端可混用，旧服务没有计时字段时仅按往返时间提示延迟。
 
 具有轮次和目标值、可幂等执行的命令可调用 `mp.confirmPost(action, fields, stillPending)`。请求超时或网络中断时，模块先取最新快照。只有原会话仍有效且调用方确认操作仍未生效时，才对同一目标重试一次。房间创建、加入、付款等没有幂等约束的请求应另行处理。本例给选将、购买、升店、锁阵和前往商店都设置了服务端去重条件。其他 MOD 复用时，应让服务端按同一笔业务的标识去重，避免断线重发时多次扣款。
 
@@ -104,7 +113,15 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib
 
 `pnpm run test:autochess:live` 启动独立的本机服务与临时账本，并行跑完双人和八人网页对局。约需三分钟，涵盖断线恢复、持续心跳的挂机、房主移交、自动开局、认输、轮空、战报逐帧核对与终局排名。单场战斗计算失败会在下一次时钟推进时整体重试，其他房间照常推进。账本写入失败后也会按房间重试。
 
-使用 `node scripts/auto-chess/live-web.mjs --kysol` 可在亚服创建两个临时网页席位，实测掉线、保持心跳的挂机和自动结算。服务端验票和 Web 自检相互独立。部署先运行 `pnpm exec tsx scripts/auto-chess/build-server.ts`，再用 `node scripts/auto-chess/stage-steam.mjs` 离线提取 Linux 运行库。将 `release/auto-chess-server/` 的内容及 `scripts/deploy-jyx3-auto-chess-server.sh` 以 LF 换行上传到 `/opt/kysol/jianghu-auto-chess/staging-v3/`。检查当前没有等待房或活跃比赛后执行部署脚本。脚本核验运行库、试算一次交锋、安装独立服务并检查 Steam 验票进程，启动失败时恢复之前的服务配置。在 Kysol 上首次接入该协议时，运行 `bash scripts/configure-kysol-auto-chess-nginx.sh` 添加 v3 路由。脚本保留旧路径，重复执行时先检查现有配置。
+使用 `node scripts/auto-chess/live-web.mjs --kysol` 可在亚服创建两个临时网页席位，实测掉线、保持心跳的挂机和自动结算。服务端验票和 Web 自检相互独立。
+
+### 更新亚服
+
+1. 在可信的构建机运行 `pnpm exec tsx scripts/auto-chess/build-server.ts`，保留输出的清单 SHA-256。再用 `node scripts/auto-chess/stage-steam.mjs` 离线提取 Linux 运行库。清单覆盖 7 个程序和规则文件，Steam 运行库由部署脚本单独核验。
+2. 将 `release/auto-chess-server/` 中的服务文件、`SHA256SUMS.txt`、`libsteam_api.so` 和本次提交的 `scripts/deploy-jyx3-auto-chess-server.sh` 以原始字节上传到 `/opt/kysol/jianghu-auto-chess/staging-v3/`。Shell 脚本使用 LF，执行前在可信会话核对部署脚本和上传包的 SHA-256。
+3. 确认没有等待房和进行中的对局。在暂存目录执行 `JYX3_SERVER_MANIFEST_SHA256="$digest" bash deploy-jyx3-auto-chess-server.sh`，其中 `digest` 来自第 1 步构建机的输出。脚本先核验文件、试算交锋，切换前检查账本，验票未就绪时恢复上一版服务配置并复查健康状态。
+4. 首次安装或更新 v3 的代理配置时，在亚服执行同版本的 `scripts/configure-kysol-auto-chess-nginx.sh`。仅接收已知的旧版配置，保留其他路由，更新失败时恢复原文件。只有配置了覆盖 `X-Real-IP` 的本机反向代理才启用 `JYX3_TRUST_LOCAL_PROXY=1`。单独启动 Node 默认按直连地址计数。
+5. 核对健康接口的协议和 `steamReady`，再复测正常建房、重连和结算。限制仅对本服务生效，保留 v2 独立进程和账本。
 
 双端录像工具使用已安装的 Chrome 与 Playwright 的录屏功能。Obscura 缺少该录屏接口。所有自动化页面静音，两个进程均经正常 UI 入局。测试工具目录独立于游戏依赖。
 

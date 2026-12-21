@@ -18,6 +18,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '2.0.11',
+    date: '2026-12-22',
+    items: [
+      '《江湖棋局》在房间、备战和战斗中显示实时 Ping，遇到高延迟或服务器繁忙时提醒玩家',
+    ],
+  },
+  {
+    version: '2.0.10',
+    date: '2026-12-22',
+    items: [
+      '《江湖棋局》加强联机请求校验和对局服务隔离，Steam 验票服务中断后可自动恢复',
+    ],
+  },
+  {
     version: '2.0.9',
     date: '2026-12-22',
     items: [

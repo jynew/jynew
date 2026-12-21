@@ -2,7 +2,7 @@
 import type { BattlePlayback, Jyx3Sdk } from 'jyx3';
 import { createMultiplayerSession, elapsedClock } from '../shared/multiplayerSession';
 import { fetchPlayback, me, opponent, playbackTiming, remaining, type Battle, type Snapshot } from '../shared/authoritativeBattle';
-import { PANEL, matchCurtain, panel, type PanelState } from './panels';
+import { PANEL, matchCurtain, panel, pingBadge, type PanelState } from './panels';
 
 const errors: Record<string, string> = {
   'session-invalid': '席位已失效或已在另一设备接管，请从大厅重新进入。',
@@ -16,6 +16,7 @@ const errors: Record<string, string> = {
   'wrong-session': '当前账号或房间已变化，请重新确认身份。',
   'membership-pending': '房主尚未同步成员名单，请稍后重新加入。',
   'owner-changed': '房主已更换，请刷新后重新加入。',
+  'service-unavailable': '暂时无法连接对局服务器。',
   'server-full': '服务器房间已满，请稍后重试。',
   'steam-room-closed': '房间已经关闭，请刷新列表。',
   'steam-ticket-rejected': 'Steam 身份验证失败，请确认当前登录状态。',
@@ -115,7 +116,7 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
     sdk.log('联机请求未完成 ' + key.slice(0, 96));
     // A successful heartbeat should clear transient disconnects immediately, but
     // must leave enough time to read an action rejection or a lost-seat notice.
-    ui.connectionError = !errors[key] || ['steam-offline', 'steam-unavailable', 'steam-auth-unavailable'].includes(key);
+    ui.connectionError = !errors[key] || ['steam-offline', 'steam-unavailable', 'steam-auth-unavailable', 'service-unavailable'].includes(key);
     keepErrorUntil = ui.connectionError ? 0 : elapsedClock() + 6500;
     if (terminal(key)) {
       lastList = elapsedClock();
@@ -270,10 +271,15 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
         await sdk.game.delay(450);
         if (!current()) break;
         const s = mp.snapshot();
-        const due = (s && s.phase !== 'finished') || loadingSaved || ui.failures > 0
+        const due = (s && (s.phase !== 'finished' || playing)) || loadingSaved || ui.failures > 0
           ? elapsedClock() >= nextSync : (!s && elapsedClock() - lastList > 6500);
-        if (due) await pull();
-        if (due || s?.deadline) render();
+        // Keep the clock and warning badge responsive while a heartbeat is in flight.
+        // pull() owns the single-flight guard and the retry deadline.
+        if (syncing || ui.busy) {
+          if (s?.deadline || mp.connection().state === 'waiting') draw();
+        } else if (due) {
+          void pull().then(render).catch(e => failure(e, true));
+        } else if (s?.deadline) render();
       }
     } catch (e) {
       if (current()) failure(e, true);
@@ -414,7 +420,8 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
   sdk.hook('ui.getBattleHudExtra', () => !playing ? {} : ({
     title: '亚服交锋',
     badges: [{ label: '对手', value: playing.rival, color: '#e6bd78' },
-      { label: '战报', value: playing.replayId.slice(-6), color: '#8eb7a2' }],
+      { label: '战报', value: playing.replayId.slice(-6), color: '#8eb7a2' },
+      pingBadge(mp.connection(), t)],
   }), { id: 'jh_online_duel' });
   sdk.on('game.onNewGame', (ctx) => start(ctx.params?.jhMode === 'autoChess'));
   sdk.on('game.onLoad', () => start(false));
