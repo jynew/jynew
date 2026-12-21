@@ -367,6 +367,57 @@ test('pausing clears seat-only messages and leaves the disconnected lobby free t
   assert.equal(count(), before + 1);
 });
 
+test('a lost session clears pending equipment and forfeit choices before returning to the same shop', async t => {
+  const h = uiHarness(t);
+  const { snapshot, gear } = shoppingFixture(h);
+  await h.run('Create');
+  const sync = async () => ({ ok: true, text: JSON.stringify({ ok: true, data: snapshot }) });
+  h.sdk.net.request = sync;
+  await h.advance(1200);
+  await h.run('Target', 2, gear.id);
+  assert.match(h.panel().title, /分配/);
+  await h.run('Confirm');
+  assert.match(h.panel().title, /确定认输/);
+  h.sdk.net.request = async () => ({ ok: false, status: 401, text: '{"error":"session-invalid"}' });
+  await h.advance(1200);
+  assert.match(JSON.stringify(h.panel()), /席位已失效/);
+  assert(h.panel().widgets.some(w => w.action?.actionApi === 'JhResume'));
+  assert.doesNotMatch(JSON.stringify(h.panel()), /JhForfeit|JhForget|JhRetry/);
+  h.sdk.net.request = sync;
+  await h.run('Resume');
+  assert.match(h.panel().title, /江湖商店/);
+  assert.doesNotMatch(JSON.stringify(h.panel()), /席位已失效|JhBackToShop|JhForfeit/);
+});
+
+test('reauthentication retries a failed replay instead of carrying its last attempt into the recovered seat', async t => {
+  const h = uiHarness(t);
+  const { snapshot, b } = shoppingFixture(h);
+  snapshot.phase = 'result';
+  b.result = { replayId: 'duel', outcome: 'victory', base: 6, interest: 1, bonus: 1, rewardGold: 8 };
+  await h.run('Create');
+  let attempts = 0, expired = false;
+  h.sdk.net.request = async ({ url }) => {
+    if (url.endsWith('/battle/replay')) {
+      attempts++;
+      return { ok: false, status: 0, error: 'network', text: '' };
+    }
+    return expired ? { ok: false, status: 401, text: '{"error":"session-invalid"}' }
+      : { ok: true, text: JSON.stringify({ ok: true, data: snapshot }) };
+  };
+  await h.advance(1200);
+  assert.equal(attempts, 1);
+  assert.match(JSON.stringify(h.panel()), /战斗画面未能载入/);
+  expired = true;
+  await h.advance(1200);
+  assert.match(JSON.stringify(h.panel()), /席位已失效/);
+  assert.doesNotMatch(JSON.stringify(h.panel()), /JhReplayAgain|战斗画面未能载入/);
+  expired = false;
+  await h.run('Resume');
+  await h.advance(500);
+  assert.equal(attempts, 2);
+  assert(h.panel().footerActions.some(a => a.actionApi === 'JhReplayAgain'));
+});
+
 test('offline spectators can pause but only finished matches may be discarded offline', () => {
   const { snapshot, view, b } = shoppingFixture(harness());
   b.players[0].alive = false;
