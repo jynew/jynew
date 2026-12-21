@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createMultiplayerSession } from '../../builtin-mods/jianghu-auto-chess/scripts/shared/multiplayerSession.ts';
+import { registerAutoChessUi } from '../../builtin-mods/jianghu-auto-chess/scripts/ui/autoChessUi.ts';
 import { matchCurtain, panel } from '../../builtin-mods/jianghu-auto-chess/scripts/ui/panels.ts';
 import { playbackTiming } from '../../builtin-mods/jianghu-auto-chess/scripts/shared/authoritativeBattle.ts';
 
@@ -29,7 +30,7 @@ function harness() {
     battle: phase === 'room' ? null : { round: 1 },
   });
   const steam = async (path, method, body) => {
-    calls.push({ path, method });
+    calls.push({ path, method, body });
     if (path === 'identity') return { playerId: user, lobbyId: room };
     if (path === 'rooms' && method === 'GET') return [make().room];
     if (path === 'authenticate') return { ...make(), sessionToken: 'seat-' + (++version) };
@@ -122,6 +123,155 @@ test('switching accounts cannot recover someone else’s saved seat; Steam error
   await assert.rejects(mp.createRoom('test'), /steam-offline/);
   assert.equal(h.calls.filter((c) => c.path.startsWith('https:')).length, 0);
 });
+function uiHarness(t) {
+  const h = harness();
+  const actions = new Map();
+  let open = null, getPanel, wake, time = 10000;
+  t.mock.method(performance, 'now', () => time);
+  Object.assign(h.sdk, {
+    log() {}, hook() {}, on() {},
+    api: { register: (name, callback) => actions.set(name, callback) },
+    ui: {
+      panel: (_, callback) => { getPanel = callback; },
+      getOpenPanelId: () => open, openPanel: (name) => { open = name; }, refreshPanel() {},
+    },
+  });
+  h.sdk.game.delay = () => new Promise(resolve => { wake = resolve; });
+  registerAutoChessUi(h.sdk);
+  t.after(() => { h.signedOut(); wake?.(); });
+  return { ...h, run: (name, ...args) => actions.get('Jh' + name)(...args), panel: () => getPanel(),
+    advance: async (ms) => {
+      time += ms;
+      wake();
+      await new Promise(resolve => setImmediate(resolve));
+    } };
+}
+
+test('busy room entry cannot be closed and a successful heartbeat keeps action rejections readable', async t => {
+  const h = uiHarness(t);
+  await h.run('OpenLobby');
+  const enter = h.run('Create');
+  assert.equal(h.panel().closable, false);
+  h.run('Close');
+  await enter;
+  assert(h.panel().footerActions.some(a => a.actionApi === 'JhReady'));
+  const send = h.sdk.net.request;
+  h.sdk.net.request = req => req.url.endsWith('/ready')
+    ? { ok: false, status: 409, text: '{"error":"players-not-ready"}' } : send(req);
+  await h.run('Ready', false);
+  await h.advance(1100);
+  assert.match(JSON.stringify(h.panel()), /等待至少两人/);
+  await h.advance(6600);
+  assert.doesNotMatch(JSON.stringify(h.panel()), /等待至少两人/);
+  await h.run('Pause');
+  assert(h.panel().widgets.some(w => w.action?.actionApi === 'JhResume'));
+});
+
+test('offline resume backs off across retries and a user can close the disconnected lobby', async t => {
+  const h = uiHarness(t);
+  await h.run('Create');
+  await h.run('Pause');
+  let attempts = 0;
+  h.sdk.net.steam.request = async () => { attempts++; throw Error('steam-offline'); };
+  await h.run('Resume');
+  await h.advance(900);
+  assert.equal(attempts, 1);
+  await h.advance(200);
+  assert.equal(attempts, 2);
+  await h.advance(1200);
+  assert.equal(attempts, 2);
+  assert.equal(h.panel().closable, true);
+  h.run('Close');
+  await h.advance(9000);
+  assert.equal(attempts, 2);
+});
+
+test('native cleanup finishes before re-entry even with a delayed identity check', async () => {
+  const h = harness(), mp = h.session();
+  await mp.createRoom('test');
+  const original = h.sdk.net.steam.request;
+  let unblock;
+  h.sdk.net.steam.request = async (...args) => {
+    if (args[0] === 'identity' && !unblock) await new Promise(resolve => { unblock = resolve; });
+    return original(...args);
+  };
+  const cleanup = mp.discard();
+  const enter = mp.createRoom(alias => alias + ' match');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.calls.filter(c => c.path === 'rooms').length, 1);
+  unblock();
+  await Promise.all([cleanup, enter]);
+  const requests = h.calls.filter(c => c.method === 'POST');
+  assert.deepEqual(requests.map(c => c.path), ['rooms', 'authenticate', 'rooms/lobby/leave', 'rooms', 'authenticate']);
+  assert.equal(requests[3].body.name, 'seat match');
+  assert.equal(mp.saved().roomId, 'lobby');
+});
+
+test('a failed native leave is retried after reload without touching a different Steam account', async () => {
+  for (const switchUser of [false, true]) {
+    const h = harness(), mp = h.session();
+    await mp.createRoom('test');
+    const original = h.sdk.net.steam.request;
+    let failed = 0;
+    h.sdk.net.steam.request = async (...args) => {
+      if (args[0].endsWith('/leave') && failed++ === 0) throw Error('steam-offline');
+      return original(...args);
+    };
+    await mp.leaveRoom();
+    assert.equal(mp.snapshot(), null);
+    assert.equal(mp.saved(), undefined);
+    if (switchUser) h.switchUser();
+    await h.session().createRoom('next');
+    assert.equal(h.calls.filter(c => c.path === 'rooms/lobby/leave').length, switchUser ? 0 : 1);
+  }
+});
+
+test('a finished seat can exit offline, active players keep their resumable seat', async () => {
+  for (const phase of ['room', 'prep', 'finished']) {
+    const h = harness(), mp = h.session();
+    await mp.createRoom('test');
+    h.sdk.net.request = async () => ({ ok: true, text: JSON.stringify({ ok: true, data: {
+      ...h.make(), phase, battle: phase === 'room' ? null : { round: 1 },
+    } }) });
+    await mp.post('sync');
+    h.sdk.net.request = async () => { throw Error('network'); };
+    if (phase === 'finished') {
+      await mp.leaveRoom();
+      assert.equal(mp.saved(), undefined);
+      assert.equal(mp.snapshot(), null);
+    } else {
+      await assert.rejects(mp.leaveRoom(), /network/);
+      assert.equal(mp.saved().roomId, 'lobby');
+      mp.detach();
+      assert.equal(mp.saved().roomId, 'lobby');
+    }
+  }
+});
+
+test('an initial lobby error never claims a running battle and offline waiting players can detach', () => {
+  const h = harness();
+  const ui = { busy: true, failures: 1, error: 'steam-offline', rooms: [] };
+  const mp = { source: 'steam', serverTime: () => 0, saved: () => undefined, snapshot: () => null };
+  const lobby = panel(h.sdk, mp, ui);
+  assert.equal(lobby.closable, false);
+  assert.doesNotMatch(JSON.stringify(lobby), /推进对局/);
+  const room = panel(h.sdk, { ...mp, snapshot: h.make }, { ...ui, busy: false });
+  assert(room.footerActions.some(a => a.actionApi === 'JhPause' && !a.disabled));
+});
+
+test('local clock corrections cannot skip an authoritative replay or freeze the countdown', async () => {
+  const h = harness(), mp = h.session();
+  await mp.createRoom('test');
+  const start = mp.serverTime();
+  const now = Date.now;
+  try {
+    Date.now = () => now() + 3600000;
+    assert(mp.serverTime() - start < 500);
+    Date.now = () => now() - 3600000;
+    assert(mp.serverTime() >= start);
+  } finally { Date.now = now; }
+});
+
 test('a delayed response cannot revive a detached, replaced, or disposed session', async () => {
   for (const stop of ['detach', 'forget', 'signedOut']) {
     const h = harness(), mp = h.session();

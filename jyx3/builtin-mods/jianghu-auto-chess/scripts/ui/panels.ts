@@ -65,7 +65,8 @@ export function panel(sdk: Jyx3Sdk, mp: Session, ui: PanelState, waitingForBattl
   };
   const banner: Widgets = ui.error ? [{
     kind: 'banner', title: ui.error, tone: 'crimson',
-    subtitle: ui.failures ? '正在自动重连，服务器仍按时推进对局。' : '请检查连接后重试。',
+    subtitle: ui.failures && s?.battle && s.phase !== 'finished'
+      ? '正在自动重连，服务器仍按时推进对局。' : '请检查连接后重试。',
     action: action('重试', 'Retry', 'primary'),
   }] : ui.notice ? [{ kind: 'text', lines: [ui.notice] }] : [];
   if (!s) {
@@ -77,7 +78,7 @@ export function panel(sdk: Jyx3Sdk, mp: Session, ui: PanelState, waitingForBattl
     };
     return {
       ...base, title: '联机大厅', subtitle: origin + '　·　' + (ui.alias || '江湖棋局'),
-      closable: true, onCloseApi: 'JhClose',
+      closable: !ui.busy, onCloseApi: 'JhClose',
       headerBadges: [{ label: '对局人数', value: '2–8 人' }],
       widgets: [
         ...banner,
@@ -127,7 +128,7 @@ export function panel(sdk: Jyx3Sdk, mp: Session, ui: PanelState, waitingForBattl
           : '至少 2 人准备后开局。离线房主将自动交接。'] },
       ],
       footerHint: '仅已准备的在线玩家入局',
-      footerActions: [action('离开房间', 'Leave'), action(seat.ready ? '取消准备' : '准备', 'Ready',
+      footerActions: [action('离开房间', 'Leave'), back(), action(seat.ready ? '取消准备' : '准备', 'Ready',
         seat.ready ? 'secondary' : 'primary', [!seat.ready], lock),
         ...(seat.host ? [action('开始对局', 'Start', 'primary', [], lock || !s.canStart)] : [])],
     };
@@ -160,7 +161,7 @@ export function panel(sdk: Jyx3Sdk, mp: Session, ui: PanelState, waitingForBattl
   if (!self.alive) return {
     ...base, title: '本局止步 · ' + round, subtitle: info, seal: '观战',
     widgets: [...banner, ranks(s)], footerHint: '比赛继续，留在此处可查看最终名次。',
-    footerActions: [...retry, leave()],
+    footerActions: [...retry, back(), leave()],
   };
   if (s.phase === 'prep') return {
     ...base, title: '整军备战 · ' + round, subtitle: info, size: 'xl', seal: '备战',

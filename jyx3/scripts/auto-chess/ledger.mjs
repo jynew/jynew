@@ -5,11 +5,16 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 export function openLedger(legacy) {
-  fs.mkdirSync(path.dirname(legacy), { recursive: true });
+  fs.mkdirSync(path.dirname(legacy), { recursive: true, mode: 0o700 });
   const file = legacy + '.sqlite';
   const db = new DatabaseSync(file);
   fs.chmodSync(file, 0o600);
   db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS rooms(id TEXT PRIMARY KEY, payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS checkpoint(n INTEGER PRIMARY KEY CHECK(n=1), savedAt INTEGER NOT NULL)');
+  if (process.platform !== 'win32') {
+    for (const sidecar of [file + '-wal', file + '-shm']) {
+      if (fs.existsSync(sidecar)) fs.chmodSync(sidecar, 0o600);
+    }
+  }
   const put = db.prepare('INSERT OR REPLACE INTO rooms VALUES(?, ?)');
   const remove = db.prepare('DELETE FROM rooms WHERE id=?');
   const mark = db.prepare('INSERT OR REPLACE INTO checkpoint VALUES(1, ?)');
@@ -27,7 +32,7 @@ export function openLedger(legacy) {
       mark.run(data.savedAt);
       db.exec('COMMIT');
     } catch (error) {
-      db.exec('ROLLBACK');
+      try { db.exec('ROLLBACK'); } catch { /* SQLite may already have rolled back. */ }
       throw error;
     }
   };

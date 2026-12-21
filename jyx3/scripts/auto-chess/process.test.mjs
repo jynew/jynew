@@ -32,6 +32,24 @@ test('legacy import is one-time and one room update cannot overwrite another', (
   } finally { dispose(); }
 });
 
+test('failed writes preserve the committed checkpoint and report the underlying error', () => {
+  const { file, dispose } = scratch();
+  const db = openLedger(file);
+  try {
+    if (process.platform !== 'win32') {
+      for (const suffix of ['.sqlite', '.sqlite-wal', '.sqlite-shm']) {
+        assert.equal(fs.statSync(file + suffix).mode & 0o077, 0);
+      }
+    }
+    const original = { version: 2, savedAt: 123, rooms: [{ id: 'a' }] };
+    db.write(original);
+    assert.throws(() => db.write({ savedAt: 456, rooms: [{ id: 'broken', value: 1n }] }), /BigInt/);
+    assert.deepEqual(db.load(), original);
+    db.write({ ...original, savedAt: 789 });
+    assert.equal(db.load().savedAt, 789);
+  } finally { db.close(); dispose(); }
+});
+
 test('hard process restart after lock, resolution, reward and elimination preserves the same room', { timeout: 45_000 }, async () => {
   const { file, dispose } = scratch();
   let service, base;

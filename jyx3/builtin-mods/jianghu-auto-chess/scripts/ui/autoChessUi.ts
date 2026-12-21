@@ -1,6 +1,6 @@
 // @mod-owned
 import type { BattlePlayback, Jyx3Sdk } from 'jyx3';
-import { createMultiplayerSession } from '../shared/multiplayerSession';
+import { createMultiplayerSession, elapsedClock } from '../shared/multiplayerSession';
 import { fetchPlayback, me, opponent, playbackTiming, remaining, showRoster, type Battle, type Snapshot } from '../shared/authoritativeBattle';
 import { PANEL, matchCurtain, panel, type PanelState } from './panels';
 
@@ -15,7 +15,7 @@ const errors: Record<string, string> = {
   'wrong-session': '当前账号或房间已变化，请重新确认身份。',
   'steam-ticket-rejected': 'Steam 身份验证失败，请确认当前登录状态。',
   'steam-auth-unavailable': 'Steam 验证暂不可用，请稍后重试。',
-  'steam-offline': 'Steam 已断开，请恢复连接。',
+  'steam-offline': 'Steam 已断开，请在客户端恢复登录后重试。',
   'rate-limited': '操作频繁，请稍候。',
   'round-mismatch': '已进入下一阶段，正在同步战况。',
   'formation-locked': '本轮已经锁定，请等待结算。',
@@ -49,6 +49,7 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
     sdk, namespace: 'jh.v2', mode: '江湖棋局', protocol: 'jianghu-auto-chess/v2',
     baseUrl: 'https://kysol.xiastart.com/api/jyx3-auto-chess', displayName: alias,
   });
+  let operation = 0, keepErrorUntil = 0;
   let active = false, running = false, launching = false, syncing = false;
   let lastList = 0, nextSync = 0, lockAttempt = 0;
   let loadingSaved = false, lastPlayed = '', lastPhase = '';
@@ -70,52 +71,60 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
   }
   function ok() {
     ui.failures = 0;
-    ui.error = '';
-    nextSync = Date.now() + 1050;
+    if (elapsedClock() >= keepErrorUntil) ui.error = '';
+    nextSync = elapsedClock() + 1050;
   }
   function failure(e: unknown, polling = false) {
     const key = code(e);
     if (key === 'stale-request' || !current()) return;
     sdk.log('联机请求未完成 ' + key.slice(0, 96));
+    // A successful heartbeat should clear transient disconnects immediately, but
+    // must leave enough time to read an action rejection or a lost-seat notice.
+    keepErrorUntil = !polling || terminal(key) ? elapsedClock() + 6500 : 0;
     if (terminal(key)) {
+      lastList = elapsedClock();
       loadingSaved = false;
       ui.confirm = false;
       ui.failures = 0;
       if (mp.source === 'steam') {
-        mp.detach();
         if (key === 'room-not-found' || key === 'seat-not-found') void mp.discard();
+        else mp.detach();
       } else mp.forget();
     } else if (polling) {
       ++ui.failures;
-      nextSync = Date.now() + Math.min(8000, 1000 * 2 ** Math.min(3, ui.failures - 1));
+      nextSync = elapsedClock() + Math.min(8000, 1000 * 2 ** Math.min(3, ui.failures - 1));
     }
     ui.error = errors[key] || (mp.source === 'steam' ?
       '暂时无法连接 Steam 或亚服，请确认 Steam 在线。' : '暂时无法连接亚服，请检查网络。');
   }
   async function list() {
-    lastList = Date.now();
-    ui.alias = alias(await mp.identify());
-    ui.rooms = await mp.listRooms();
-    ok();
+    const version = operation;
+    lastList = elapsedClock();
+    const name = alias(await mp.identify());
+    if (!current() || version !== operation) return;
+    const rooms = await mp.listRooms();
+    if (!current() || version !== operation) return;
+    ui.alias = name;
+    ui.rooms = rooms;
   }
   async function resume() {
     loadingSaved = true;
     await mp.resume();
-    loadingSaved = false;
-    ok();
   }
   async function pull() {
     if (!current() || syncing || ui.busy || launching) return;
     syncing = true;
+    const version = operation;
     try {
-      if (mp.snapshot()) {
-        await mp.sync();
+      if (mp.snapshot()) await mp.sync();
+      else if (loadingSaved) await resume();
+      else await list();
+      if (current() && version === operation) {
         loadingSaved = false;
         ok();
-      } else if (loadingSaved) await resume();
-      else await list();
+      }
     } catch (e) {
-      failure(e, true);
+      if (version === operation) failure(e, true);
     } finally {
       syncing = false;
     }
@@ -173,8 +182,8 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
     const s = mp.snapshot();
     const b = s?.battle;
     if (s && b) {
-      if (mp.source === 'steam' && Date.now() > lockAttempt && s.phase !== 'finished') {
-        lockAttempt = Date.now() + 5000;
+      if (mp.source === 'steam' && elapsedClock() > lockAttempt && s.phase !== 'finished') {
+        lockAttempt = elapsedClock() + 5000;
         void mp.lockLobby().catch(() => {});
       }
       if (!sdk.state.getParty().length) {
@@ -212,7 +221,7 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
         if (!current()) break;
         const s = mp.snapshot();
         const due = (s && s.phase !== 'finished') || loadingSaved || ui.failures > 0
-          ? Date.now() >= nextSync : (!s && Date.now() - lastList > 6500);
+          ? elapsedClock() >= nextSync : (!s && elapsedClock() - lastList > 6500);
         if (due) await pull();
         if (due || s?.deadline) render();
       }
@@ -225,6 +234,8 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
   }
   async function command(task: () => Promise<unknown>) {
     if (ui.busy || presenting || launching || !sdk.game.isActive()) return;
+    ++operation;
+    keepErrorUntil = 0;
     active = true;
     ui.busy = true;
     ui.error = '';
@@ -233,10 +244,11 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
     draw();
     try {
       await task();
+      loadingSaved = false;
       ok();
     } catch (e) {
       failure(e, loadingSaved);
-      nextSync = Date.now() + 800;
+      if (!loadingSaved) nextSync = elapsedClock() + 800;
     } finally {
       ui.busy = false;
       render();
@@ -267,16 +279,30 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
     sdk.api.register('Jh' + id, (...a: T) => command(async () => fn(...a)), { detail: '江湖棋局 · ' + id, async: true });
   sdk.ui.panel(PANEL, () => panel(sdk, mp, ui, presenting || !!pendingPlayback(mp.snapshot())), { id: 'jh_online_panel' });
   sdk.api.register('JhReplay', () => playing, { detail: '读取当前交锋的服务器战报' });
-  sdk.api.register('JhClose', () => { if (!mp.snapshot()) { active = false; loadingSaved = false; } });
+  sdk.api.register('JhClose', () => {
+    if (ui.busy || mp.snapshot()) return;
+    ++operation;
+    active = false;
+    loadingSaved = false;
+    mp.detach();
+  });
   register('OpenLobby', lobby);
   register('Refresh', list);
   register('Retry', () => mp.snapshot() ? mp.sync() : loadingSaved ? resume() : list());
   register('Resume', resume);
-  register('Create', () => mp.createRoom(ui.alias + ' 的棋局'));
+  register('Create', () => mp.createRoom((name) => {
+    ui.alias = name;
+    return name + ' 的棋局';
+  }));
   register('Join', (id: string) => mp.joinRoom(id));
   register('Ready', (ready: boolean) => mp.setReady(ready));
   register('Start', () => mp.startMatch());
-  register('Pause', () => { mp.detach(); return lobby(); });
+  register('Pause', () => {
+    mp.detach();
+    ui.confirm = false;
+    ui.rooms = [];
+    lastList = -Infinity;
+  });
   register('Leave', () => leave());
   register('Confirm', () => { ui.confirm = true; });
   register('Cancel', () => { ui.confirm = false; });

@@ -2,6 +2,9 @@
 // Transport and seat lifecycle only. No combat, rewards, rendering or sample-specific constants.
 import type { Jyx3Sdk } from 'jyx3';
 
+// Wall-clock corrections must not skip a replay or freeze a countdown.
+export const elapsedClock = () => typeof performance !== 'undefined' ? performance.now() : Date.now();
+
 export type RoomSource = 'steam' | 'web';
 export interface RoomPlayer {
   id: string;
@@ -70,11 +73,13 @@ export function createMultiplayerSession<B>(options: Options) {
   let receivedAt = 0;
   let nativeLocked = '';
   let lastIdentityCheck = 0;
+  const releases = new Map<string, Promise<void>>();
+  const releaseKey = (account: string) => namespace + '.pendingLeave.steam.' + account;
   const key = () => namespace + '.resume.' + source + '.' + (user || 'guest');
   const saved = () => sdk.storage.get<Resume>(key());
   const emit = (s: Snapshot | null) => {
     current = s;
-    receivedAt = Date.now();
+    receivedAt = elapsedClock();
     for (const listener of listeners) listener(s);
     return s;
   };
@@ -101,15 +106,15 @@ export function createMultiplayerSession<B>(options: Options) {
   }
   async function identify() {
     if (native) {
+      const version = epoch;
       const identity = await steam<{ playerId: string }>('identity', 'GET');
+      assertActive(version);
       if (!/^\d{17}$/.test(identity.playerId)) throw new Error('steam-no-id');
       if (user && user !== identity.playerId) {
-        epoch++;
-        seat = undefined;
-        emit(null);
+        detach();
       }
       user = identity.playerId;
-      lastIdentityCheck = Date.now();
+      lastIdentityCheck = elapsedClock();
     }
     return user;
   }
@@ -128,17 +133,34 @@ export function createMultiplayerSession<B>(options: Options) {
     if (!seat || saved()?.roomId === seat.roomId) sdk.storage.remove(key());
     detach();
   }
+  // The server seat and the native lobby have independent lifetimes. Keep an
+  // account-scoped cleanup marker (never a ticket) across network or MOD restarts.
+  async function flushLeave(account: string) {
+    const pending = releases.get(account);
+    if (pending) return pending;
+    const key = releaseKey(account);
+    const id = sdk.storage.get<string>(key);
+    if (!id) return;
+    const release = (async () => {
+      const identity = await steam<{ playerId: string; lobbyId?: string }>('identity', 'GET');
+      if (identity.playerId !== account) throw new Error('wrong-session');
+      if (identity.lobbyId === id) await steam(roomPath(id) + '/leave', 'POST');
+      if (sdk.storage.get<string>(key) === id) sdk.storage.remove(key);
+    })();
+    releases.set(account, release);
+    try { await release; } finally { releases.delete(account); }
+  }
+  async function releaseLobby(id?: string, account = user) {
+    if (!native || !id || !account) return;
+    sdk.storage.set(releaseKey(account), id);
+    // Local exit is always possible. enter() must finish cleanup before a new join.
+    await flushLeave(account).catch(() => {});
+  }
   async function discard() {
     const id = seat?.roomId || saved()?.roomId;
     const account = user;
     forget();
-    const version = epoch;
-    if (id && native) {
-      const identity = await steam<{ playerId: string; lobbyId?: string }>('identity', 'GET').catch(() => null);
-      if (version === epoch && identity && identity.playerId === account && identity.lobbyId === id) {
-        await steam(roomPath(id) + '/leave', 'POST').catch(() => {});
-      }
-    }
+    await releaseLobby(id, account);
   }
   function attach(data: Snapshot & { sessionToken?: string }, version: number, expected?: string) {
     assertActive(version);
@@ -162,13 +184,17 @@ export function createMultiplayerSession<B>(options: Options) {
   const auth = (id: string, resume: boolean) => steam<Snapshot & { sessionToken: string }>('authenticate', 'POST', {
     endpoint: baseUrl + '/steam/auth', lobbyId: id, resume,
   });
-  async function enter(id?: string, name?: string) {
+  async function enter(id?: string, name?: string | ((alias: string) => string)) {
     if (seat) throw new Error('already-seated');
     const version = ++epoch;
     await identify();
     assertActive(version);
+    const account = user;
+    if (native && account) await flushLeave(account);
+    assertActive(version);
+    const displayName = options.displayName(account);
     const body = {
-      protocol, mode, name: name || mode, displayName: options.displayName(user),
+      protocol, mode, name: (typeof name === 'function' ? name(displayName) : name) || mode, displayName,
       maxPlayers: Math.max(2, Math.min(8, options.maxPlayers || 8)),
     };
     const path = id ? roomPath(id) + '/join' : 'rooms';
@@ -181,7 +207,7 @@ export function createMultiplayerSession<B>(options: Options) {
       const granted = await auth(lobbyId, false);
       return attach(granted, version, lobbyId);
     } catch (error) {
-      if (version === epoch) await steam(roomPath(lobbyId) + '/leave', 'POST').catch(() => {});
+      if (info.playerId === account && (version === epoch || !seat)) await releaseLobby(lobbyId, account);
       throw error;
     }
   }
@@ -217,6 +243,9 @@ export function createMultiplayerSession<B>(options: Options) {
     if (seat) return sync();
     const version = ++epoch;
     await identify();
+    assertActive(version);
+    if (native && user) await flushLeave(user);
+    assertActive(version);
     const info = saved();
     if (!info || (native && info.playerId !== user)) throw new Error('seat-not-found');
     let snapshot: Snapshot;
@@ -235,10 +264,10 @@ export function createMultiplayerSession<B>(options: Options) {
     if (!info) throw new Error('session-invalid');
     if (!native) return post('sync');
     if (current?.phase !== 'room') {
-      if (Date.now() - lastIdentityCheck > 15_000) {
+      if (elapsedClock() - lastIdentityCheck > 15_000) {
         // Tolerate a transient Steam outage after proof of identity. Never play an old
         // seat after the SDK reports a different signed-in account.
-        lastIdentityCheck = Date.now();
+        lastIdentityCheck = elapsedClock();
         await identify().catch(() => {});
         assertActive(version);
       }
@@ -287,21 +316,23 @@ export function createMultiplayerSession<B>(options: Options) {
     return post('start');
   }
   async function leaveRoom(forfeit = false) {
-    const id = seat?.roomId;
-    if (id) {
+    const version = epoch;
+    if (seat) {
+      const final = !forfeit && current?.phase === 'finished';
       try { await request('leave', { forfeit }); }
       catch (e) {
-        if (!['room-not-found', 'seat-not-found', 'session-invalid'].includes((e as Error)?.message)) throw e;
+        assertActive(version);
+        if (!final && !['room-not-found', 'seat-not-found', 'session-invalid'].includes((e as Error)?.message)) throw e;
       }
-      if (native) await steam(roomPath(id) + '/leave', 'POST').catch(() => {});
     }
-    forget();
+    assertActive(version);
+    await discard();
   }
   return {
     source, mode, identify, listRooms, saved, resume, forget, discard, detach, sync, post, confirmPost, request, lockLobby, leaveRoom,
-    startMatch, setReady, createRoom: (name: string) => enter(undefined, name), joinRoom: (id: string) => enter(id),
+    startMatch, setReady, createRoom: (name: string | ((alias: string) => string)) => enter(undefined, name), joinRoom: (id: string) => enter(id),
     snapshot: () => current,
-    serverTime: () => current ? current.serverTime + Math.max(0, Date.now() - receivedAt) : 0,
+    serverTime: () => current ? current.serverTime + Math.max(0, elapsedClock() - receivedAt) : 0,
     subscribe(listener: (s: Snapshot | null) => void) {
       listeners.add(listener);
       listener(current);
