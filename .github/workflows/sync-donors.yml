@@ -1,0 +1,66 @@
+name: Sync Donors Wall
+
+on:
+  # Automatically sync every 6 hours (at :17 past the hour to avoid top-of-hour spikes)
+  schedule:
+    - cron: '17 */6 * * *'
+  # Allow manual one-click refresh from GitHub Actions UI
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-donors
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: jyx3/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: jyx3
+        run: pnpm install --frozen-lockfile
+
+      - name: Sync donors from Afdian & GitHub Sponsors
+        working-directory: jyx3
+        env:
+          AFDIAN_USER_ID: ${{ secrets.AFDIAN_USER_ID }}
+          AFDIAN_TOKEN: ${{ secrets.AFDIAN_TOKEN }}
+          GH_SPONSORS_TOKEN: ${{ secrets.GH_SPONSORS_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_SPONSORS_LOGIN: chenggongchina
+        run: pnpm run sync:donors
+
+      - name: Verify donor snapshot & Markdown integrity
+        working-directory: jyx3
+        run: pnpm exec vitest run src/core/__tests__/donors.test.ts
+
+      - name: Commit and push updated donor wall
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- DONORS.md README.md README.zh-CN.md README.zh-TW.md README.ja.md README.ko.md jyx3/src/core/meta/donors.data.json; then
+            echo "No donor changes detected; skipping commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add DONORS.md README.md README.zh-CN.md README.zh-TW.md README.ja.md README.ko.md jyx3/src/core/meta/donors.data.json
+          git commit -m "chore(donors): sync donor wall from Afdian & GitHub Sponsors"
+          git push

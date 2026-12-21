@@ -21,6 +21,7 @@ import {
   RUNTIME_AND_EDITOR_CREDITS,
   TOOLCHAIN_CREDITS,
 } from '../../core/meta/openSourceCredits';
+import { DonorWall } from '../common/DonorWall';
 import { createRoleInstance, rollProtagonistStats } from '../../core/rpg/roleLogic';
 import type { RoleInstance } from '../../core/schema/saveSchema';
 import { useGameStore } from '../../store/gameStore';
@@ -28,6 +29,7 @@ import { CustomModPanelModal } from './CustomModPanelModal';
 import { VideoOverlay } from './VideoOverlay';
 import { consumeNewGameRequest, useTitleFlowStore } from '../../store/titleFlowStore';
 import { t, tMod } from '../../core/i18n';
+import { isTauriRuntime } from '../../platform/storage';
 import { useLocale } from '../common/useI18n';
 
 type MenuSubView = 'home' | 'name' | 'stats' | 'load' | 'settings' | 'info';
@@ -440,6 +442,30 @@ export const TitleScreen: React.FC = () => {
               >
                 github.com/jynew/jynew
               </a>
+              {!isTauriRuntime() && (
+                <>
+                  {' · '}
+                  <a
+                    href={APP_META.sponsorsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={t('通过 GitHub Sponsors 自愿赞助项目')}
+                    style={{ textDecoration: 'underline' }}
+                  >
+                    {t('赞助项目')} (GitHub Sponsors)
+                  </a>
+                  {' · '}
+                  <a
+                    href={APP_META.afdianUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={t('通过爱发电（微信 / 支付宝）自愿无偿捐赠')}
+                    style={{ textDecoration: 'underline' }}
+                  >
+                    {t('爱发电')}
+                  </a>
+                </>
+              )}
             </p>
             <p>
               <strong>{t('引擎发布版本：')}</strong>
@@ -472,6 +498,8 @@ export const TitleScreen: React.FC = () => {
               {t('构建与工具链开源组件：')}
               {TOOLCHAIN_CREDITS.map((c) => `${c.name} (${c.license})`).join(' · ')}
             </p>
+            <hr style={{ borderColor: 'rgba(83,61,43,0.2)', margin: '12px 0' }} />
+            <DonorWall variant="ink" showDonateCta={!isTauriRuntime()} compact />
           </article>
         </Sheet>
       )}

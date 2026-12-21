@@ -17,6 +17,8 @@
 
 [![License](https://img.shields.io/badge/license-%E5%B0%88%E6%A1%88%E6%8E%88%E6%AC%8A%E5%8D%94%E8%AD%B0_%2B_%E7%A4%BE%E7%BE%A4%E7%B4%A0%E6%9D%90%E5%8D%94%E8%AD%B0-blue)](./LICENSE)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](./CONTRIBUTING.md)
+[![GitHub Sponsors](https://img.shields.io/badge/%E8%B4%8A%E5%8A%A9%E5%B0%88%E6%A1%88-GitHub_Sponsors-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/chenggongchina)
+[![愛發電](https://img.shields.io/badge/%E7%84%A1%E5%84%9F%E6%8D%90%E8%B4%88-%E6%84%9B%E7%99%BC%E9%9B%BB-b91c1c)](https://ifdian.net/a/jynew)
 ![Last Commit](https://img.shields.io/github/last-commit/jynew/jynew)
 ![Stars](https://img.shields.io/github/stars/jynew/jynew?style=social)
 ![Forks](https://img.shields.io/github/forks/jynew/jynew?style=social)
@@ -370,10 +372,25 @@ jynew/
 
 ---
 
+## 捐贈與支持者名單
+
+本專案核心功能、內建作品與 **俠啟STUDIO** 編輯器永久免費。所有自願無償捐贈均用於專案開發與必要基礎設施維護，支持者名單自動同步展示於此及應用內「關於」頁面。
+
+<!-- DONORS:START -->
+<p align="center">
+  <a href="https://github.com/sponsors/chenggongchina"><img src="https://img.shields.io/badge/GitHub_Sponsors-GitHub%20Sponsors%EF%BC%88%E6%B5%B7%E5%A4%96%E6%94%AF%E6%8C%81%EF%BC%89-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="GitHub Sponsors" /></a>
+  <a href="https://ifdian.net/a/jynew"><img src="https://img.shields.io/badge/Afdian-%E6%84%9B%E7%99%BC%E9%9B%BB%EF%BC%88%E5%BE%AE%E4%BF%A1%20%2F%20%E6%94%AF%E4%BB%98%E5%AF%B6%EF%BC%89-b91c1c?style=for-the-badge" alt="Afdian" /></a>
+</p>
+
+<p align="center"><sub>虛位以待 — 歡迎成為首批自願無償贊助支持者，名單將透過 GitHub Actions 每 6 小時自動同步更新。 · <a href="./DONORS.md">查看完整捐贈者名單 (DONORS.md)</a></sub></p>
+<!-- DONORS:END -->
+
+---
+
 ## 授權聲明與社群
 
 > [!IMPORTANT]
 > **社群承諾**：本專案除愛好者自願贊助外，不在任何管道獲取收入。全部程式碼、資源與安裝包僅供學習交流，嚴禁用於任何商業用途；未經允許禁止在本專案及其 MOD 以外的任何情境使用本專案素材（含非商用），違者記入 [恥辱榜](https://github.com/jynew/jynew/wiki/%E8%80%BB%E8%BE%B1%E6%A6%9C)。
 
 - **授權協議**：本專案程式碼與資源受[專案授權協議](./LICENSE)約束：未經本專案公開聲明授權，不得使用本工程任何資源和程式碼，嚴禁任何未經授權的商業使用。部分目錄和素材另受 [金庸群俠傳 3D 重製版社群素材協議](./COMMUNITY_LICENSE_FOR_JYX2) 補充約束。
-- **社群與交流**：[貢獻指南](./CONTRIBUTING.md) · [素材授權列表](https://github.com/jynew/jynew/wiki/%E9%A1%B9%E7%9B%AE%E7%B4%A0%E6%9D%90%E6%8E%88%E6%9D%83%E4%BD%BF%E7%94%A8%E5%88%97%E8%A1%A8) · [贊助專案](https://github.com/jynew/jynew/wiki/%E6%8D%90%E5%8A%A9%E9%A1%B9%E7%9B%AE) · [美術原始檔 `jynew_art`](https://github.com/jynew/jynew_art) · [玩家論壇](https://tiexuedanxin.net/forum-38290-1.html) · [聯絡我們](mailto:jy_remastered@163.com)
+- **社群與交流**：[貢獻指南](./CONTRIBUTING.md) · [素材授權列表](https://github.com/jynew/jynew/wiki/%E9%A1%B9%E7%9B%AE%E7%B4%A0%E6%9D%90%E6%8E%88%E6%9D%83%E4%BD%BF%E7%94%A8%E5%88%97%E8%A1%A8) · [GitHub Sponsors](https://github.com/sponsors/chenggongchina) · [愛發電](https://ifdian.net/a/jynew) · [捐贈者名單](./DONORS.md) · [贊助專案](https://github.com/jynew/jynew/wiki/%E6%8D%90%E5%8A%A9%E9%A1%B9%E7%9B%AE) · [美術原始檔 `jynew_art`](https://github.com/jynew/jynew_art) · [玩家論壇](https://tiexuedanxin.net/forum-38290-1.html) · [聯絡我們](mailto:jy_remastered@163.com)

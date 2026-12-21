@@ -516,6 +516,13 @@
 .library-footer-contact {
   font-weight: 600;
 }
+.library-footer a.library-footer-sponsor {
+  font-weight: 600;
+  color: var(--cinnabar);
+}
+.library-footer a.library-footer-sponsor svg {
+  color: var(--cinnabar);
+}
 .library-footer-handbook {
   all: unset;
   display: inline-flex;
