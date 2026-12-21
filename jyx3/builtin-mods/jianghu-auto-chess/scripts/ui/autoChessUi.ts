@@ -34,17 +34,18 @@ const code = (e: unknown) => String((e as Error)?.message || e || '').replace(/^
 const terminal = (e: string) => ['session-invalid', 'seat-not-found', 'room-not-found', 'wrong-session'].includes(e);
 
 export function registerAutoChessUi(sdk: Jyx3Sdk): void {
+  const t = sdk.i18n.t;
   const ui: PanelState = { rooms: [], busy: false, error: '', failures: 0, alias: '', confirm: false, notice: '', retryReplay: false };
   const localName = () => {
     let name = sdk.storage.get<string>('jh.webName');
     if (!name) {
-      name = ['青衣', '白虹', '长风', '听雨', '逐月', '飞雪'][Math.floor(Math.random() * 6)] +
+      name = t(['青衣', '白虹', '长风', '听雨', '逐月', '飞雪'][Math.floor(Math.random() * 6)]) +
         '·' + String(Math.floor(1000 + Math.random() * 9000));
       sdk.storage.set('jh.webName', name);
     }
     return name;
   };
-  const alias = (id?: string) => id ? '少侠·' + id.slice(-4) : localName();
+  const alias = (id?: string) => id ? t('少侠·{id}', { id: id.slice(-4) }) : localName();
   const mp = createMultiplayerSession<Battle>({
     sdk, namespace: 'jh.v2', mode: '江湖棋局', protocol: 'jianghu-auto-chess/v2',
     baseUrl: 'https://kysol.xiastart.com/api/jyx3-auto-chess', displayName: alias,
@@ -53,7 +54,7 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
   let active = false, running = false, launching = false, syncing = false;
   let lastList = 0, nextSync = 0, lockAttempt = 0;
   let loadingSaved = false, lastPlayed = '', lastPhase = '';
-  let playing: { round: number; replayId: string; playback: BattlePlayback; rival: string; room: string } | null = null;
+  let playing: { title: string; round: number; replayId: string; playback: BattlePlayback; rival: string; room: string } | null = null;
   let presenting = false;
   function pendingPlayback(s: Snapshot | null) {
     const b = s?.battle;
@@ -144,13 +145,14 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
       if (!current() || !latest || latest.battle?.roundId !== s.battle!.roundId ||
         latest.battle?.result?.replayId !== id || latest.battle.acknowledged) return;
       if (latest.deadline && remaining(mp, latest) <= 10) {
+        lastPlayed = key;
         ui.notice = '本轮已临近结束，已同步服务器战果。';
         return;
       }
       playback.speed = 4;
       playback.maxDurationMs = latest.deadline ? 46000 : 60000;
       playback.elapsedMs = playbackTiming(latest.battle.resolvedAt, mp.serverTime(), latest.phase === 'finished').elapsedMs;
-      playing = { round: s.battle!.round, replayId: id, playback, room: s.room.id,
+      playing = { title: t('江湖棋局 · 第 {n} 轮', { n: s.battle!.round }), round: s.battle!.round, replayId: id, playback, room: s.room.id,
         rival: opponent(s)?.displayName || '对手' };
       close();
       sdk.state.setFlag('jh_replay_done', '');
@@ -159,16 +161,17 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
         await sdk.game.delay(300);
       }
       if (sdk.state.getFlag('jh_replay_done') !== id) throw new Error('playback-not-completed');
+      lastPlayed = key;
       sdk.storage.set('jh.v2.lastPlayback', key);
       ui.retryReplay = false;
     } catch (e) {
       if (current() && mp.snapshot()?.battle?.roundId === s.battle?.roundId) {
         sdk.log('未能播放战报 ' + code(e).slice(0, 96));
+        lastPlayed = key;
         ui.retryReplay = true;
         ui.notice = '战斗画面未能载入，战果已由服务器确认。';
       }
     } finally {
-      lastPlayed = key;
       playing = null;
       presenting = false;
       if (current()) {
@@ -178,7 +181,7 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
     }
   }
   function render() {
-    if (!current() || presenting || launching) return;
+    if (!current() || ui.busy || presenting || launching) return;
     const s = mp.snapshot();
     const b = s?.battle;
     if (s && b) {
@@ -292,7 +295,7 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
   register('Resume', resume);
   register('Create', () => mp.createRoom((name) => {
     ui.alias = name;
-    return name + ' 的棋局';
+    return t('{name} 的棋局', { name });
   }));
   register('Join', (id: string) => mp.joinRoom(id));
   register('Ready', (ready: boolean) => mp.setReady(ready));
@@ -326,13 +329,13 @@ export function registerAutoChessUi(sdk: Jyx3Sdk): void {
   sdk.hook('game.beforeNewGame', (ctx, next) => ctx.params?.jhMode === 'autoChess'
     ? { skipSetup: true, params: ctx.params } : next(ctx), { id: 'jh_online_setup' });
   sdk.hook('ui.getLoadingScreen', (ctx, next) => ctx.kind === 'scene' || ctx.kind === 'battle'
-    ? matchCurtain(mp.snapshot(), ctx.kind === 'battle') : next(ctx), { id: 'jh_match_loading' });
+    ? matchCurtain(mp.snapshot(), ctx.kind === 'battle', t) : next(ctx), { id: 'jh_match_loading' });
   sdk.hook('ui.getMainHudExtra', () => {
     const s = mp.snapshot();
     const mine = s && me(s);
     return {
-      difficultyBadge: s?.battle ? '第 ' + s.battle.round + ' 轮' : '江湖棋局',
-      statusText: mine ? '声望 ' + mine.hp + '　银两 ' + mine.gold : '联机自走棋',
+      difficultyBadge: s?.battle ? t('第 {n} 轮', { n: s.battle.round }) : '江湖棋局',
+      statusText: mine ? t('声望 {hp}　银两 {gold}', { hp: mine.hp, gold: mine.gold }) : '联机自走棋',
       quickButtons: [{ id: 'jh_menu', label: '联机大厅', actionApi: 'JhOpenLobby' }],
     };
   }, { id: 'jh_online_hud' });

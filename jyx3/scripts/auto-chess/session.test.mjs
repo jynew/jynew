@@ -2,6 +2,7 @@
 // These transport fixtures never contact a real Steam client or service.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { interpolate } from '../../src/core/i18n/engine.ts';
 import { createMultiplayerSession } from '../../builtin-mods/jianghu-auto-chess/scripts/shared/multiplayerSession.ts';
 import { registerAutoChessUi } from '../../builtin-mods/jianghu-auto-chess/scripts/ui/autoChessUi.ts';
 import { matchCurtain, panel } from '../../builtin-mods/jianghu-auto-chess/scripts/ui/panels.ts';
@@ -42,7 +43,7 @@ function harness() {
     calls.push({ path: url, observe: body?.observe });
     return { ok: true, text: JSON.stringify({ ok: true, data: make() }) };
   };
-  const sdk = { game: { isActive: () => sdkActive }, net: { steam: { request: steam }, request },
+  const sdk = { i18n: { t: interpolate }, game: { isActive: () => sdkActive }, net: { steam: { request: steam }, request },
     storage: { get: (k) => store.get(k), set: (k, v) => store.set(k, v), remove: (k) => store.delete(k) } };
   const session = () => createMultiplayerSession({ sdk, mode: 'fixture', protocol: 'fixture/v2', namespace: 'test',
     baseUrl: 'https://fixture.invalid', displayName: () => 'seat' });
@@ -52,11 +53,11 @@ function harness() {
 }
 test('scene and battle transitions show the current duel instead of title art or results', () => {
   const s = harness().make();
-  assert.equal(matchCurtain(null, false).subtitle, '整军备战');
+  assert.equal(matchCurtain(null, false, interpolate).subtitle, '整军备战');
   s.battle = { round: 4, result: { opponentId: 'rival', outcome: 'defeat', replayId: 'private' },
     players: [{ id: 'rival', displayName: '白虹', wins: 4 }] };
   for (const entering of [true, false]) {
-    const view = matchCurtain(s, entering);
+    const view = matchCurtain(s, entering, interpolate);
     assert.equal(view.theme, 'minimal');
     assert.equal(view.title, '第 4 轮');
     assert.equal(view.subtitle, '对手 · 白虹');

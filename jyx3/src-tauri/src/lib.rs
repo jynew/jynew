@@ -324,6 +324,7 @@ fn read_mod_project_dir(
 
     for (sub, ext, recursive) in [
         ("data", ".json", false),
+        ("locales", ".json", false),
         ("scenes", ".scene.json", false),
         ("events", ".event.json", false),
         ("scripts", ".ts", true),
