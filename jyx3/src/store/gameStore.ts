@@ -5433,7 +5433,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   performBattleUsePoison: (targetPos) => {
-    const { battle, battleUi, battleSpeed, pushToast, modExtensionRuntime: hooks } = get();
+    const { battle, activeMod, battleUi, battleSpeed, pushToast, modExtensionRuntime: hooks } = get();
     if (!battle || battle.status !== 'ongoing' || battleUi.mode === 'animating') return;
     const active = getActiveUnit(battle);
     if (!active || active.team !== 'player' || active.hasActed) return;
@@ -5454,6 +5454,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       pendingVfx: res.castVfx
         ? {
             style: res.castVfx.style,
+            ...supportActionSkillVfx(activeMod, 'use_poison'),
             skillName: res.castVfx.skillName ?? tr('施毒'),
             category: 'poison',
             weaponCode: 0,
@@ -5492,6 +5493,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       pendingVfx: res.castVfx
         ? {
             style: res.castVfx.style,
+            ...supportActionSkillVfx(activeMod, 'heal'),
             skillName: res.castVfx.skillName ?? tr('医疗'),
             category: 'heal',
             weaponCode: 0,
@@ -5509,7 +5511,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   performBattleDepoison: (targetPos) => {
-    const { battle, battleUi, battleSpeed, pushToast, modExtensionRuntime: hooks } = get();
+    const { battle, activeMod, battleUi, battleSpeed, pushToast, modExtensionRuntime: hooks } = get();
     if (!battle || battle.status !== 'ongoing' || battleUi.mode === 'animating') return;
     const active = getActiveUnit(battle);
     if (!active || active.team !== 'player' || active.hasActed) return;
@@ -5530,6 +5532,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       pendingVfx: res.castVfx
         ? {
             style: res.castVfx.style,
+            ...supportActionSkillVfx(activeMod, 'depoison'),
             skillName: res.castVfx.skillName ?? tr('解毒'),
             category: 'heal',
             weaponCode: 0,
@@ -5628,6 +5631,28 @@ setModWeaponCatalogSource(() => useGameStore.getState().activeMod?.weaponCatalog
     }
     return merged;
   });
+}
+
+/**
+ * JYX2 casts 医疗 / 解毒 / 用毒 as the built-in skills 95 / 94 / 93 (`SkillCastInstance.cs`), each with
+ * its own motion (e.g. PingyizhiCure) and hit effect. Pass that skill so the renderer plays its sampled
+ * motion instead of the generic `use_item` (potion) clip; MODs without these ids keep the old look.
+ */
+const SUPPORT_ACTION_SKILL_IDS = { heal: '95', depoison: '94', use_poison: '93' } as const;
+
+function supportActionSkillVfx(
+  mod: ModPackage,
+  action: keyof typeof SUPPORT_ACTION_SKILL_IDS
+): Partial<PendingVfxPayload> {
+  const skill = mod.skills.find((sk) => String(sk.id) === SUPPORT_ACTION_SKILL_IDS[action]);
+  if (!skill) return {};
+  return {
+    skillId: skill.id,
+    vfxConfig: skill.vfxConfig,
+    castVfx: skill.castVfx,
+    blockVfx: skill.blockVfx,
+    blockVfxAdd: skill.blockVfxAdd,
+  };
 }
 
 function playSkillAudio(
@@ -6121,6 +6146,7 @@ function runAITurnForUnit(
           pendingVfx: healRes.castVfx
             ? {
                 style: healRes.castVfx.style,
+            ...supportActionSkillVfx(activeMod, 'heal'),
                 skillName: tr('医疗'),
                 category: 'heal',
                 weaponCode: 0,
@@ -6151,6 +6177,7 @@ function runAITurnForUnit(
           pendingVfx: depRes.castVfx
             ? {
                 style: depRes.castVfx.style,
+            ...supportActionSkillVfx(activeMod, 'depoison'),
                 skillName: tr('解毒'),
                 category: 'heal',
                 weaponCode: 0,
@@ -6181,6 +6208,7 @@ function runAITurnForUnit(
           pendingVfx: psnRes.castVfx
             ? {
                 style: psnRes.castVfx.style,
+            ...supportActionSkillVfx(activeMod, 'use_poison'),
                 skillName: tr('施毒'),
                 category: 'poison',
                 weaponCode: 0,
