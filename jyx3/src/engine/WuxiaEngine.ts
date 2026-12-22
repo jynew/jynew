@@ -121,8 +121,9 @@ export class WuxiaEngine {
   private loadSeq = 0;
   private entitySyncSeq = 0;
   private mode: EngineMode = 'explore';
-  /** Runtime weather layered over exploration scenes (`sdk.game.setSceneWeather`); never the battle stage or editor. */
+  /** Runtime weather layered over exploration scenes (and optionally outdoor battle stages). */
   private sceneWeather: SceneAtmosphereOverrides | null = null;
+  private currentBattleLightingScene: SceneDef | null = null;
   private rafId: number | null = null;
   private disposed = false;
   private editorSelectedTarget: SelectedEditorTarget | null = null;
@@ -334,20 +335,27 @@ export class WuxiaEngine {
   }
 
   private atmosphereFor(scene: SceneDef | null | undefined, battleStage = false): SceneAtmosphereOverrides {
-    if (!scene) return {};
+    const weather =
+      this.mode === 'editor'
+        ? null
+        : battleStage
+          ? (this.sceneWeather?.applyInBattle ? this.sceneWeather : null)
+          : (!scene?.isBattleScene ? this.sceneWeather : null);
+    if (!scene) return weather ? { ...weather } : {};
     const { theme, ambientColor, fogColor, atmosphere } = scene;
-    const weather = !battleStage && this.mode !== 'editor' && !scene.isBattleScene ? this.sceneWeather : null;
     return { theme, ambientColor, fogColor, ...atmosphere, ...weather };
   }
 
   /**
-   * Weather over exploration scenes until replaced or cleared (`null`). Indoor areas stay dry
-   * through the particle shelter; battle stages keep their own atmosphere.
+   * Weather over exploration scenes (and outdoor battle stages when `applyInBattle` is true)
+   * until replaced or cleared (`null`). Indoor areas stay dry through the particle shelter.
    */
   public setSceneWeather(weather: SceneAtmosphereOverrides | null): void {
     this.sceneWeather = weather && Object.keys(weather).length > 0 ? { ...weather } : null;
     if (this.mode === 'explore' && this.currentSceneDef) {
-      this.env.setOverrides(this.atmosphereFor(this.currentSceneDef));
+      this.env.setOverrides(this.atmosphereFor(this.currentSceneDef, false));
+    } else if (this.mode === 'battle') {
+      this.env.setOverrides(this.atmosphereFor(this.currentBattleLightingScene, true));
     }
   }
 
@@ -2156,6 +2164,10 @@ export class WuxiaEngine {
     shadowOnlyNodePaths?: string[],
     lightingScene?: SceneDef
   ): Promise<void> {
+    this.currentBattleLightingScene = lightingScene ?? null;
+    if (!gltfUrl) {
+      this.env.setOverrides(this.atmosphereFor(lightingScene, true));
+    }
     return this.battleStage.setBattleSceneAssets(gltfUrl, metaUrl, {
       battleSessionKey,
       shadowOnlyNodePaths,
@@ -2200,6 +2212,7 @@ export class WuxiaEngine {
   }
 
   public syncBattle(state: BattleState | null, overlay?: BattleGridOverlayState): void {
+    if (!state) this.currentBattleLightingScene = null;
     this.battleStage.syncBattle(state, overlay, this.characterCatalog);
   }
 

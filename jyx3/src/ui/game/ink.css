@@ -55,6 +55,17 @@ html[data-nav='keys'] [data-game-scope] :is(button, input, select, textarea, a, 
 [data-game-scope] :is(input, textarea) {
   user-select: text;
 }
+[data-game-scope='console'] [data-testid='debug-console-log-list'],
+[data-game-scope='console'] [data-testid='debug-console-log-list'] * {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+[data-game-scope='console'] [data-testid='debug-console-log-list'] button {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: pointer;
+}
 .ink-paper {
   color-scheme: light;
   color: var(--charcoal);

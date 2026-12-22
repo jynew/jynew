@@ -8,6 +8,7 @@ import {
   evaluateOutOfBattleSupport,
   getEffectiveStats,
   healAllyOutOfBattle,
+  rollJyx2ProtagonistStats,
   rollProtagonistStats,
   useItemOnRole,
 } from '../rpg/roleLogic';
@@ -20,6 +21,38 @@ describe('roleLogic & SaveSchema', () => {
     expect(role.name).toBe('令狐冲');
     expect(role.iq).toBeLessThanOrEqual(45);
     expect(role.zuoyouhubo).toBe(true);
+  });
+
+  it('rolls jyx2 protagonist hpInc, maxHp, qimen and babrth cheating 1:1 with V1 (Rows 135/136)', () => {
+    const protDef = TEST_MOD.characters.find((c) => c.id === TEST_MOD.protagonistId)!;
+    const low = rollJyx2ProtagonistStats(protDef, '小虾米', () => 0);
+    expect(low.hpInc).toBe(3);
+    expect(low.maxHp).toBe(38);
+    expect(low.hp).toBe(38);
+    expect(low.maxMp).toBe(30);
+    expect(low.qimen).toBe(20);
+    expect(low.mpType).toBe('yin');
+    expect(low.iq).toBe(30);
+    expect(low.zuoyouhubo).toBe(true);
+
+    const high = rollJyx2ProtagonistStats(protDef, '小虾米', () => 0.99);
+    expect(high.hpInc).toBe(7);
+    expect(high.maxHp).toBe(50);
+    expect(high.maxMp).toBe(40);
+    expect(high.qimen).toBe(30);
+    expect(high.mpType).toBe('yang');
+    expect(high.iq).toBe(95);
+    expect(high.zuoyouhubo).toBe(false);
+
+    const cheat = rollJyx2ProtagonistStats(protDef, '小虾米', () => 0, true);
+    expect(cheat.hpInc).toBe(7);
+    expect(cheat.maxHp).toBe(50);
+    expect(cheat.maxMp).toBe(40);
+    expect(cheat.attack).toBe(30);
+    expect(cheat.qimen).toBe(30);
+    expect(cheat.mpType).toBe('harmony');
+    expect(cheat.iq).toBeGreaterThanOrEqual(75);
+    expect(cheat.zuoyouhubo).toBe(false);
   });
 
   it('equips weapon/armor and reflects effective stats', () => {

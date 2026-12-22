@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ScrollText, Dice5 } from 'lucide-react';
 import { Back, KeyHint } from './controls/Controls';
+import { addKeyInterceptor } from './controls/keyIntercept';
 import { GameSettings } from './GameSettings';
 import { GameLoadingScreen } from './GameLoadingScreen';
 import { SaveSheet } from './SaveSheet';
@@ -41,6 +42,8 @@ export const TitleScreen: React.FC = () => {
     activeMod,
     loadingMod,
     modExtensionRuntime,
+    modStorageRev,
+    saves,
     startNewGame,
     exitToStore,
     initPersistence,
@@ -94,13 +97,42 @@ export const TitleScreen: React.FC = () => {
     audioEngine.playBgm(activeMod.jyx2Meta?.titleMusicId ?? '16');
   };
 
-  const handleReroll = () => {
+  const handleReroll = (cheating = false) => {
     wakeAudio();
     audioEngine.playSfx('click');
     setRolledRole(
-      rollProtagonistStats(protDef, customName, Math.random, useJyx2Roller, modExtensionRuntime, newGameParams)
+      rollProtagonistStats(
+        protDef,
+        customName,
+        Math.random,
+        useJyx2Roller,
+        modExtensionRuntime,
+        newGameParams,
+        cheating
+      )
     );
   };
+  const handleRerollRef = useRef(handleReroll);
+  handleRerollRef.current = handleReroll;
+
+  useEffect(() => {
+    if (subView !== 'stats') return;
+    let buf = '';
+    return addKeyInterceptor((e, ctx) => {
+      if (ctx.phase !== 'down' || ctx.scope !== 'stats') return false;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return false;
+      if (e.key.length !== 1) return false;
+      const next = (buf + e.key.toLowerCase()).slice(-6);
+      const suppressReroll = e.key.toLowerCase() === 'r' && buf.endsWith('bab');
+      buf = next;
+      if (buf === 'babrth') {
+        buf = '';
+        handleRerollRef.current(true);
+        return true;
+      }
+      return suppressReroll;
+    });
+  }, [subView]);
 
   const handleStartGame = () => {
     wakeAudio();
@@ -238,11 +270,36 @@ export const TitleScreen: React.FC = () => {
   const extraTitleButtons = versionBanner?.extraButtons
     ? toLuaArray<{ id: string; label: string; actionApi: string }>(versionBanner.extraButtons)
     : [];
-  const modTitleButtons: TitleMenuButton[] = modExtensionRuntime?.hasHook('ui.getTitleButtons')
-    ? toLuaArray<TitleMenuButton>(
-        modExtensionRuntime.invokeHookSync('ui.getTitleButtons', { mod: activeMod.meta }, () => [])
-      ).filter((b) => b && typeof b.id === 'string' && typeof b.label === 'string')
-    : [];
+  const modTitleButtons: TitleMenuButton[] = useMemo(
+    () =>
+      modExtensionRuntime?.hasHook('ui.getTitleButtons')
+        ? toLuaArray<TitleMenuButton>(
+            modExtensionRuntime.invokeHookSync('ui.getTitleButtons', { mod: activeMod.meta }, () => [])
+          ).filter((b) => b && typeof b.id === 'string' && typeof b.label === 'string')
+        : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- modStorageRev & saves trigger refresh after V1 import or storage changes
+    [modExtensionRuntime, activeMod.meta, modStorageRev, saves.length]
+  );
+  const beforeNewGameButtons = modTitleButtons.filter((b) => b.placement === 'beforeNewGame');
+  const afterNewGameButtons = modTitleButtons.filter((b) => b.placement !== 'beforeNewGame');
+  const renderModTitleButton = (btn: TitleMenuButton, isDefault = false) => (
+    <button
+      key={`mod_${btn.id}`}
+      data-default={isDefault ? true : undefined}
+      disabled={btn.disabled}
+      data-testid={`title-mod-button-${btn.id}`}
+      onClick={() => {
+        if (btn.newGameParams && typeof btn.newGameParams === 'object') {
+          openNewGame({ ...btn.newGameParams });
+        } else if (btn.actionApi) {
+          void invokeCustomLuaApi(btn.actionApi, [btn.id]);
+        }
+      }}
+    >
+      {tMod(btn.label)}
+      {btn.hint && <small>{tMod(btn.hint)}</small>}
+    </button>
+  );
 
   const sample = activeMod.meta.id === sampleId;
   const back = () => setSubView('home');
@@ -282,26 +339,11 @@ export const TitleScreen: React.FC = () => {
           </div>
         </div>
         <nav className="title-menu" data-scroll="">
-          <button data-default onClick={() => openNewGame({})}>
+          {beforeNewGameButtons.map((btn, i) => renderModTitleButton(btn, i === 0))}
+          <button data-default={beforeNewGameButtons.length === 0 ? true : undefined} onClick={() => openNewGame({})}>
             {t('重新开始')}
           </button>
-          {modTitleButtons.map((btn) => (
-            <button
-              key={`mod_${btn.id}`}
-              disabled={btn.disabled}
-              data-testid={`title-mod-button-${btn.id}`}
-              onClick={() => {
-                if (btn.newGameParams && typeof btn.newGameParams === 'object') {
-                  openNewGame({ ...btn.newGameParams });
-                } else if (btn.actionApi) {
-                  void invokeCustomLuaApi(btn.actionApi, [btn.id]);
-                }
-              }}
-            >
-              {tMod(btn.label)}
-              {btn.hint && <small>{tMod(btn.hint)}</small>}
-            </button>
-          ))}
+          {afterNewGameButtons.map((btn) => renderModTitleButton(btn))}
           {extraTitleButtons.map((btn) => (
             <button key={btn.id} onClick={() => void invokeCustomLuaApi(btn.actionApi, [])}>
               {tMod(btn.label)}
@@ -402,7 +444,7 @@ export const TitleScreen: React.FC = () => {
               )}
               <div className="ink-actions">
                 {!rollExtra?.hideReroll && (
-                  <button className="ink-btn" data-command="alt" data-key="r x" onClick={handleReroll}>
+                  <button className="ink-btn" data-command="alt" data-key="r x" onClick={() => handleReroll(false)}>
                     <Dice5 size={18} />
                     {t('重掷')}
                     <KeyHint keyName="R" action="alt" />

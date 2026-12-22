@@ -37,4 +37,28 @@ describe('sdk.game.setSceneWeather sanitizing', () => {
     expect(AtmosphereParticleSchema.options).toEqual(expect.arrayContaining(['rain', 'hail']));
     expect(SceneAtmosphereSchema.parse({ particleMode: 'rain' }).particleMode).toBe('rain');
   });
+
+  it('keeps secondaryParticleMode, secondaryParticleDensity (clamped), and applyInBattle (Row 143)', () => {
+    expect(
+      sanitizeSceneWeather({
+        particleMode: 'rain',
+        secondaryParticleMode: 'snow',
+        particleDensity: 1,
+        secondaryParticleDensity: 5,
+        applyInBattle: true,
+      })
+    ).toEqual({
+      particleMode: 'rain',
+      secondaryParticleMode: 'snow',
+      particleDensity: 1,
+      secondaryParticleDensity: 2,
+      applyInBattle: true,
+    });
+    expect(
+      sanitizeSceneWeather({
+        secondaryParticleMode: 'invalid',
+        applyInBattle: 'yes',
+      })
+    ).toBeNull();
+  });
 });

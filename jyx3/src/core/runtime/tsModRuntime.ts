@@ -225,7 +225,7 @@ function makeLazyDataProxy<T extends { id: string }>(
  */
 const SCENE_WEATHER_PARTICLES = new Set(['none', 'motes', 'blossom', 'snow', 'firefly', 'embers', 'dust', 'rain', 'hail']);
 const SCENE_WEATHER_RANGES: Record<string, [number, number]> = {
-  particleDensity: [0, 2], fogDensity: [0, 0.05], windStrength: [0, 3], exposure: [0.5, 2], saturation: [0, 1.8],
+  particleDensity: [0, 2], secondaryParticleDensity: [0, 2], fogDensity: [0, 0.05], windStrength: [0, 3], exposure: [0.5, 2], saturation: [0, 1.8],
 };
 
 /** Keeps only known `sdk.game.setSceneWeather` fields, clamped to the scene atmosphere ranges. */
@@ -235,6 +235,12 @@ export function sanitizeSceneWeather(weather: unknown): Record<string, unknown> 
   const out: Record<string, unknown> = {};
   if (typeof src.particleMode === 'string' && SCENE_WEATHER_PARTICLES.has(src.particleMode)) {
     out.particleMode = src.particleMode;
+  }
+  if (typeof src.secondaryParticleMode === 'string' && SCENE_WEATHER_PARTICLES.has(src.secondaryParticleMode)) {
+    out.secondaryParticleMode = src.secondaryParticleMode;
+  }
+  if (typeof src.applyInBattle === 'boolean') {
+    out.applyInBattle = src.applyInBattle;
   }
   for (const [key, [min, max]] of Object.entries(SCENE_WEATHER_RANGES)) {
     const v = Number(src[key]);
@@ -1110,6 +1116,9 @@ export class TsModRuntime implements CoreHookInvoker {
           this.pendingDelays.add(timer);
         }),
         startNewGame: (opts) => this.adapter.startNewGame?.(opts) ?? false,
+        getSaveSlotIds: () => this.adapter.getSaveSlotIds?.() ?? [],
+        getLaunchInfo: () =>
+          this.adapter.getLaunchInfo?.() ?? { fromEditor: false, sourceKind: 'unknown', isLocal: false },
         setSceneWeather: (weather) => this.adapter.setSceneWeather?.(sanitizeSceneWeather(weather)),
         getSceneWeather: () =>
           (this.adapter.getSceneWeather?.() as import('../../sdk').SceneWeatherOptions | null) ?? null,

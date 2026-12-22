@@ -355,12 +355,28 @@ export interface Jyx3GameSdk {
   setSceneWeather: (weather: SceneWeatherOptions | null) => void;
   /** The weather last set by this MOD, or `null`. */
   getSceneWeather: () => SceneWeatherOptions | null;
+  /** Slot ids of this MOD's existing saves (e.g. `'slot_1'`, `'autosave'`). */
+  getSaveSlotIds: () => string[];
+  /** Launch origin metadata (editor test run vs local folder/project vs remote/Workshop). */
+  getLaunchInfo: () => ModLaunchInfo;
+}
+
+export interface ModLaunchInfo {
+  fromEditor: boolean;
+  sourceKind: 'builtin' | 'remote' | 'inline-json' | 'local' | 'local-dir' | 'steam-workshop' | 'unknown';
+  isLocal: boolean;
 }
 
 export interface SceneWeatherOptions {
   particleMode?: 'none' | 'motes' | 'blossom' | 'snow' | 'firefly' | 'embers' | 'dust' | 'rain' | 'hail';
   /** 0–2, 1 = normal. */
   particleDensity?: number;
+  /** Optional second layered particle mode (e.g. rain + snow for sleet). */
+  secondaryParticleMode?: 'none' | 'motes' | 'blossom' | 'snow' | 'firefly' | 'embers' | 'dust' | 'rain' | 'hail';
+  /** 0–2, defaults to `particleDensity`. */
+  secondaryParticleDensity?: number;
+  /** When `true`, also applies this weather over outdoor battle stages. */
+  applyInBattle?: boolean;
   /** Exponential fog density 0–0.05 (0 = no fog). */
   fogDensity?: number;
   /** 0–3. */

@@ -26,7 +26,7 @@ import {
   resolvePanelTickMs,
 } from '../../core/extensions/modUiInput';
 import { addKeyInterceptor } from './controls/keyIntercept';
-import { ItemArt, Portrait } from './Ink';
+import { ItemArt, Portrait, parseRichWuxiaRuns } from './Ink';
 import './customPanel.css';
 import { t as tr, tMod } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
@@ -73,21 +73,22 @@ function adaptColorForTheme(color: string | undefined, theme: CustomPanelTheme):
 
 function renderPanelRichText(raw: string, theme: CustomPanelTheme): React.ReactNode {
   const localized = tMod(raw);
-  const parts = String(localized ?? '').split(/(<color=[^>]+>.*?<\/color>)/gi);
-  return parts.map((part, idx) => {
-    const m = /^<color=([^>]+)>(.*?)<\/color>$/i.exec(part);
-    if (m) {
-      return (
-        <span
-          key={idx}
-          style={{ color: adaptColorForTheme(m[1], theme) }}
-          className="font-bold"
-        >
-          {m[2]}
-        </span>
-      );
+  const runs = parseRichWuxiaRuns(String(localized ?? ''));
+  if (runs.length === 0) return localized;
+  return runs.map((run, idx) => {
+    if (!run.color && !run.sizeEm && !run.bold && !run.italic) {
+      return <React.Fragment key={idx}>{run.text}</React.Fragment>;
     }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
+    const style: React.CSSProperties = {};
+    if (run.color) style.color = adaptColorForTheme(run.color, theme);
+    if (run.sizeEm) style.fontSize = `${run.sizeEm}em`;
+    if (run.italic) style.fontStyle = 'italic';
+    const isBold = Boolean(run.bold || run.color);
+    return (
+      <span key={idx} style={style} className={isBold ? 'font-bold' : undefined}>
+        {run.text}
+      </span>
+    );
   });
 }
 

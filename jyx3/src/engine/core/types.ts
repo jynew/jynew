@@ -45,6 +45,9 @@ export type SceneAtmosphereOverrides = SceneAtmosphere & {
   theme?: SceneTheme;
   ambientColor?: string;
   fogColor?: string;
+  secondaryParticleMode?: SceneAtmosphere['particleMode'];
+  secondaryParticleDensity?: number;
+  applyInBattle?: boolean;
 };
 
 export interface BattleGridOverlayState {

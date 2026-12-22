@@ -15,6 +15,7 @@ import { debugConsoleHelp, useGameStore } from '../../store/gameStore';
 import { getPartyLeader } from '../../core/rpg/partyOrder';
 import { toLuaArray, type ModExtensionLogEntry } from '../../core/extensions/coreHookTypes';
 import { renderRichWuxiaText, Confirm, Portrait, Vitals } from './Ink';
+import { copyTextToClipboard } from '../../platform/clipboard';
 import { KeyHint } from './controls/Controls';
 import { GameSettings } from './GameSettings';
 import { SaveSheet } from './SaveSheet';
@@ -196,6 +197,7 @@ export const SystemModal: React.FC<{
   const [confirmExit, setConfirmExit] = useState(false);
   const [cmdInput, setCmdInput] = useState('');
   const [consoleEntries, setConsoleEntries] = useState<ModExtensionLogEntry[]>([]);
+  const [copiedLog, setCopiedLog] = useState(false);
 
   const mergeConsoleEntries = (incoming: ModExtensionLogEntry[]) => {
     if (incoming.length === 0) return;
@@ -243,6 +245,20 @@ export const SystemModal: React.FC<{
     setCmdInput('');
     if (closeConsole) onClose();
   };
+  const handleCopyConsoleLogs = async () => {
+    const text = consoleEntries
+      .map((entry) => {
+        const ts = new Date(entry.timestamp).toLocaleTimeString();
+        const tag = entry.scriptKey ? ` [${entry.scriptKey}]` : '';
+        return `${ts}${tag} ${entry.message}`;
+      })
+      .join('\n');
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
+      setCopiedLog(true);
+      setTimeout(() => setCopiedLog(false), 1500);
+    }
+  };
   const menu = () => setView('menu');
   if (view === 'settings') return <GameSettings onBack={menu} />;
   if (view === 'load' || view === 'save')
@@ -270,16 +286,27 @@ export const SystemModal: React.FC<{
           <button className="ink-primary" data-command="start" onClick={() => void handleExecConsole()}>
             {t('执行')}
           </button>
-          <div className="mt-3 rounded-lg border border-stone-700/70 bg-stone-950/70 p-2.5" data-testid="debug-console-log-list">
+          <div className="mt-3 rounded-lg border border-stone-700/70 bg-stone-950/70 p-2.5 select-text" data-testid="debug-console-log-list">
             <div className="mb-2 flex items-center justify-between gap-2 text-[11px] text-stone-400">
               <span>{t('日志')}</span>
-              <button
-                type="button"
-                className="rounded border border-stone-700 px-2 py-0.5 text-[10px] text-stone-400 hover:text-stone-100"
-                onClick={() => setConsoleEntries([])}
-              >
-                {t('清空')}
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={consoleEntries.length === 0}
+                  data-testid="debug-console-copy-btn"
+                  className="rounded border border-stone-700 px-2 py-0.5 text-[10px] text-stone-400 hover:text-stone-100 disabled:opacity-40"
+                  onClick={() => void handleCopyConsoleLogs()}
+                >
+                  {copiedLog ? t('已复制') : t('复制')}
+                </button>
+                <button
+                  type="button"
+                  className="rounded border border-stone-700 px-2 py-0.5 text-[10px] text-stone-400 hover:text-stone-100"
+                  onClick={() => setConsoleEntries([])}
+                >
+                  {t('清空')}
+                </button>
+              </div>
             </div>
             {consoleEntries.length === 0 ? (
               <div className="py-4 text-center text-[11px] text-stone-600">{t('暂无日志')}</div>

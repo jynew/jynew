@@ -94,10 +94,10 @@ export class AtmosphereParticles extends THREE.Points<THREE.BufferGeometry, THRE
   readonly focus = new THREE.Vector3();
   private requested = 0;
 
-  constructor() {
+  constructor(initialSeed = 12489) {
     const geometry = new THREE.BufferGeometry();
     const capacity = 2 * Math.max(...Object.values(styles).map((s) => s[1]));
-    let seed = 12489;
+    let seed = initialSeed;
     const seeds = Float32Array.from({ length: 3 * capacity }, () =>
       (seed = (seed * 16807) % 2147483647) / 2147483647);
     geometry.setAttribute('position', new THREE.BufferAttribute(seeds, 3));

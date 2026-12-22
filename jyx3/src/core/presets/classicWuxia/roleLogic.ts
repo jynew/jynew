@@ -261,14 +261,15 @@ export function createRoleInstance(def: CharacterDef): RoleInstance {
 }
 
 /**
- * 1:1 authentic jyx2 RandomPropertyComponent stat roller (GameConst.ProItemDic):
- * MaxMp 30-40, Attack 20-30, Qinggong 20-30, Defence 20-30, MaxHp 30-50,
- * Heal/UsePoison/DePoison/Quanzhang/Yujian/Shuadao/Anqi 20-30, IQ 30-100.
+ * 1:1 authentic jyx2 RandomPropertyComponent / GameMainMenu.GenerateRamdomPro stat roller:
+ * HpInc 3-7 (MaxHp = HpInc*3 + 29), MaxMp 30-40, Attack/Qinggong/Defence/Heal/UsePoison/
+ * DePoison/Quanzhang/Yujian/Shuadao/Anqi/Qimen 20-30, weighted IQ distribution (cheating=max).
  */
 export function rollJyx2ProtagonistStats(
   def: CharacterDef,
   customName?: string,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  cheating = false
 ): RoleInstance {
   const roll = (min: number, max: number) =>
     Math.floor(rng() * (max - min + 1)) + min;
@@ -276,22 +277,27 @@ export function rollJyx2ProtagonistStats(
   if (customName && customName.trim()) {
     role.name = customName.trim();
   }
-  role.mpType = roll(0, 1) === 0 ? 'yin' : 'yang';
-  role.maxMp = roll(30, 40);
-  role.mp = role.maxMp;
-  role.attack = roll(20, 30);
-  role.qinggong = roll(20, 30);
-  role.defence = roll(20, 30);
-  role.maxHp = roll(30, 50);
+  role.mpType = cheating ? 'harmony' : (roll(0, 1) === 0 ? 'yin' : 'yang');
+  role.hpInc = cheating ? 7 : roll(3, 7);
+  role.maxHp = role.hpInc * 3 + 29;
   role.hp = role.maxHp;
-  role.heal = roll(20, 30);
-  role.usePoison = roll(20, 30);
-  role.dePoison = roll(20, 30);
-  role.quanzhang = roll(20, 30);
-  role.yujian = roll(20, 30);
-  role.shuadao = roll(20, 30);
-  role.anqi = roll(20, 30);
-  role.iq = roll(30, 100);
+  role.maxMp = cheating ? 40 : roll(30, 40);
+  role.mp = role.maxMp;
+  role.attack = cheating ? 30 : roll(20, 30);
+  role.qinggong = cheating ? 30 : roll(20, 30);
+  role.defence = cheating ? 30 : roll(20, 30);
+  role.heal = cheating ? 30 : roll(20, 30);
+  role.usePoison = cheating ? 30 : roll(20, 30);
+  role.dePoison = cheating ? 30 : roll(20, 30);
+  role.quanzhang = cheating ? 30 : roll(20, 30);
+  role.yujian = cheating ? 30 : roll(20, 30);
+  role.shuadao = cheating ? 30 : roll(20, 30);
+  role.anqi = cheating ? 30 : roll(20, 30);
+  role.qimen = cheating ? 30 : roll(20, 30);
+  const iqSeed = cheating ? 9 : roll(0, 9);
+  if (iqSeed < 2) role.iq = roll(0, 35) + 30;
+  else if (iqSeed <= 7) role.iq = roll(0, 20) + 60;
+  else role.iq = roll(0, 20) + 75;
   role.zuoyouhubo = role.iq <= 45;
   return role;
 }
@@ -306,11 +312,12 @@ export function rollProtagonistStats(
   useJyx2Bounds = false,
   hooks?: CoreHookInvoker | null,
   /** New-game params handed to `rpg.onRollProtagonist` (`sdk.game.startNewGame`). */
-  params: Record<string, unknown> = {}
+  params: Record<string, unknown> = {},
+  cheating = false
 ): RoleInstance {
   const defaultRoll = (): RoleInstance => {
     if (useJyx2Bounds) {
-      return rollJyx2ProtagonistStats(def, customName, rng);
+      return rollJyx2ProtagonistStats(def, customName, rng, cheating);
     }
     const roll = (min: number, max: number) =>
       Math.floor(rng() * (max - min + 1)) + min;
@@ -339,7 +346,7 @@ export function rollProtagonistStats(
   if (hooks?.hasHook('rpg.onRollProtagonist')) {
     const out = hooks.invokeHookSync(
       'rpg.onRollProtagonist',
-      { role: rolled, charDef: def, customName, useJyx2Bounds, params },
+      { role: rolled, charDef: def, customName, useJyx2Bounds, params, cheating },
       (ctx) => normalizeRoleFromHook(ctx.role, rolled)
     );
     return normalizeRoleFromHook(out, rolled);

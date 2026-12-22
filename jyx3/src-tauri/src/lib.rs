@@ -64,6 +64,12 @@ fn ensure_subdir(app: &AppHandle, sub: &str) -> Result<PathBuf, String> {
 #[cfg_attr(not(windows), allow(dead_code))]
 const CLOUD_SAVE_SUBDIR: [&str; 3] = ["jynew", "v2.0", "saves"];
 
+/// Sibling folder for MOD persistent key-value storage (`sdk.storage`).
+/// Kept outside `saves/` so `list_saves` never reads it while Steam Auto-Cloud
+/// (`LocalLow\jynew\`) still syncs it.
+#[cfg_attr(not(windows), allow(dead_code))]
+const CLOUD_MOD_STORAGE_SUBDIR: [&str; 3] = ["jynew", "v2.0", "mod-storage"];
+
 /// `LocalLow` next to `%LOCALAPPDATA%` (Windows has no environment variable for it).
 #[cfg(windows)]
 fn local_low_dir() -> Option<PathBuf> {
@@ -89,6 +95,40 @@ fn saves_dir(app: &AppHandle) -> Result<PathBuf, String> {
         }
     }
     ensure_subdir(app, "saves")
+}
+
+fn mod_storage_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    #[cfg(windows)]
+    {
+        if let Some(low) = local_low_dir() {
+            let dir = CLOUD_MOD_STORAGE_SUBDIR.iter().fold(low, |p, s| p.join(s));
+            fs::create_dir_all(&dir)
+                .map_err(|e| format!("Failed to create dir {}: {e}", dir.display()))?;
+            return Ok(dir);
+        }
+    }
+    ensure_subdir(app, "mod-storage")
+}
+
+fn mod_storage_file_path(dir: &Path, mod_id: &str) -> Result<PathBuf, String> {
+    let safe = sanitize_id(mod_id)?;
+    Ok(dir.join(format!("{safe}.storage.json")))
+}
+
+fn write_file_atomic(target: &Path, payload: &str) -> Result<(), String> {
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let tmp = target.with_extension("json.tmp");
+    fs::write(&tmp, payload).map_err(|e| e.to_string())?;
+    match fs::rename(&tmp, target) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            let res = fs::write(target, payload).map_err(|e| e.to_string());
+            let _ = fs::remove_file(&tmp);
+            res
+        }
+    }
 }
 
 /// Copies `*.save.json` files from `from` that `to` does not have yet.
@@ -224,6 +264,24 @@ fn delete_save_slot(app: AppHandle, slot_id: String) -> Result<(), String> {
         fs::remove_file(&file_path).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[tauri::command]
+fn read_mod_storage(app: AppHandle, mod_id: String) -> Result<Option<String>, String> {
+    let dir = mod_storage_dir(&app)?;
+    let file_path = mod_storage_file_path(&dir, &mod_id)?;
+    if !file_path.exists() {
+        return Ok(None);
+    }
+    let content = fs::read_to_string(&file_path).map_err(|e| e.to_string())?;
+    Ok(Some(content))
+}
+
+#[tauri::command]
+fn write_mod_storage(app: AppHandle, mod_id: String, payload: String) -> Result<(), String> {
+    let dir = mod_storage_dir(&app)?;
+    let file_path = mod_storage_file_path(&dir, &mod_id)?;
+    write_file_atomic(&file_path, &payload)
 }
 
 #[derive(Serialize)]
@@ -1242,6 +1300,14 @@ pub fn run() {
     let builder = builder.append_invoke_initialization_script(
         "Object.defineProperty(window, '__JYX3_STEAM_LOBBIES__', { value: true });",
     );
+    #[cfg(desktop)]
+    let builder = builder.on_page_load(|webview, payload| {
+        if webview.label() == "main"
+            && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
+        {
+            display_mode::on_page_ready(webview.app_handle());
+        }
+    });
     let app = builder
         .plugin(tauri_plugin_opener::init())
         .register_uri_scheme_protocol("jyx3mod", |ctx, request| {
@@ -1321,6 +1387,8 @@ pub fn run() {
             read_v1_save,
             save_game_slot,
             delete_save_slot,
+            read_mod_storage,
+            write_mod_storage,
             get_default_projects_dir,
             list_dir_entries,
             read_mod_project_dir,
@@ -1356,7 +1424,7 @@ pub fn run() {
         .build(context)
         .expect("error while building JYX3 tauri application");
 
-    app.run(|_app_handle, event| {
+    app.run(|app_handle, event| {
         #[cfg(target_os = "android")]
         match &event {
             RunEvent::Ready
@@ -1364,7 +1432,16 @@ pub fn run() {
             | RunEvent::WindowEvent {
                 event: tauri::WindowEvent::Focused(true),
                 ..
-            } => android_immersive::apply(_app_handle),
+            } => android_immersive::apply(app_handle),
+            _ => {}
+        }
+        #[cfg(desktop)]
+        match &event {
+            RunEvent::Ready => display_mode::ensure_cursor_visible(app_handle, true),
+            RunEvent::WindowEvent {
+                event: tauri::WindowEvent::Focused(true),
+                ..
+            } => display_mode::ensure_cursor_visible(app_handle, false),
             _ => {}
         }
         if let RunEvent::Exit = event {
@@ -1534,6 +1611,26 @@ mod tests {
             resolve_mod_protocol_asset(&guard, None, &format!("/{bad_tok}/assets/s.png")),
             Err(403)
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mod_storage_writes_atomically_outside_saves_dir() {
+        let root = std::env::temp_dir().join(format!("jyx3-mod-storage-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let saves = root.join("v2.0").join("saves");
+        let mod_storage = root.join("v2.0").join("mod-storage");
+        fs::create_dir_all(&saves).unwrap();
+
+        let target = mod_storage_file_path(&mod_storage, "jy_ry-v2").unwrap();
+        assert_eq!(target.file_name().unwrap(), "jy_ry-v2.storage.json");
+        assert!(!target.starts_with(&saves));
+        assert!(mod_storage_file_path(&mod_storage, "../..").is_err());
+
+        write_file_atomic(&target, "{\"GLOBAL_ZHOU_MU\":2}").unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "{\"GLOBAL_ZHOU_MU\":2}");
+        assert!(!target.with_extension("json.tmp").exists());
+        assert_eq!(fs::read_dir(&saves).unwrap().count(), 0);
         let _ = fs::remove_dir_all(&root);
     }
 }

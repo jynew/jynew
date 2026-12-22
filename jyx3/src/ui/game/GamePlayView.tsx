@@ -715,9 +715,13 @@ export const GamePlayView: React.FC = () => {
     rendererRef.current?.setSceneWeather(w as Parameters<SceneRenderer['setSceneWeather']>[0]);
   }, [sceneWeather, activeMod.meta.id, currentSceneKey]);
   const playerWarp = useGameStore((s) => s.playerWarp);
+  const lastAppliedWarpSeqRef = useRef<number>(useGameStore.getState().playerWarp?.seq ?? 0);
   useEffect(() => {
-    if (playerWarp) rendererRef.current?.setPlayerPosition(playerWarp.pos);
-  }, [playerWarp]);
+    if (!playerWarp || playerWarp.seq === lastAppliedWarpSeqRef.current) return;
+    if (playerWarp.sceneId && playerWarp.sceneId !== currentScene?.id) return;
+    lastAppliedWarpSeqRef.current = playerWarp.seq;
+    rendererRef.current?.setPlayerPosition(playerWarp.pos);
+  }, [playerWarp, currentScene?.id]);
 
   useEffect(() => {
     if (!rendererRef.current || !runtime) return;

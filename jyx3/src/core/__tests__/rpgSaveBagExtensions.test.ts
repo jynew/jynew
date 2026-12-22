@@ -248,7 +248,46 @@ describe('store-level hooks (save / leave / bag / shop / teleport)', () => {
     // A teleport inside the current scene asks the view to warp the player (playerWarp).
     const seq = store().playerWarp?.seq ?? 0;
     await store().invokeCustomLuaApi('go', ['pos']);
-    expect(store().playerWarp).toEqual({ seq: seq + 1, pos: expect.objectContaining({ x: 7, z: 9 }) });
+    expect(store().playerWarp).toEqual({
+      seq: seq + 1,
+      sceneId: 'bamboo_path',
+      pos: expect.objectContaining({ x: 7, z: 9 }),
+    });
+
+    // Returning to title clears runtime, playerWarp, and sceneWeather so nothing leaks into the next run.
+    store().exitToTitle();
+    expect(store().runtime).toBeNull();
+    expect(store().playerWarp).toBeNull();
+    expect(store().sceneWeather).toBeNull();
+  });
+
+  it('exposes sdk.game.getLaunchInfo() for editor, local and workshop origins (Row 142)', async () => {
+    await start(
+      playMod(`
+        import { defineMod } from 'jyx3';
+        export default defineMod((sdk) => {
+          sdk.api.register('info', () => sdk.game.getLaunchInfo());
+        });
+      `)
+    );
+    store().setActiveModOrigin({ sourceKind: 'local-dir', sourceId: 'dir1', writable: true });
+    expect(await store().invokeCustomLuaApi('info', [])).toEqual({
+      fromEditor: false,
+      sourceKind: 'local-dir',
+      isLocal: true,
+    });
+    store().setActiveModOrigin({ sourceKind: 'steam-workshop', sourceId: 'ws1', writable: false });
+    expect(await store().invokeCustomLuaApi('info', [])).toEqual({
+      fromEditor: false,
+      sourceKind: 'steam-workshop',
+      isLocal: false,
+    });
+    useGameStore.setState({ returnToEditorAfterTest: true });
+    expect(await store().invokeCustomLuaApi('info', [])).toEqual({
+      fromEditor: true,
+      sourceKind: 'steam-workshop',
+      isLocal: true,
+    });
   });
 
   it('G13: story learnMagic2 / setOneMagic go through rpg.onLearnMagic and rules caps', async () => {
@@ -280,6 +319,26 @@ describe('store-level hooks (save / leave / bag / shop / teleport)', () => {
     host.learnMagic2(pid as unknown as number, 'iron_palm' as unknown as number, 0);
     expect(store().runtime!.flags.learn).toBe('story:iron_palm');
     expect(store().runtime!.party[0].skills.some((s) => s.skillId === 'iron_palm')).toBe(false);
+  });
+
+  it('exposes sdk.game.getSaveSlotIds() scoped to the active MOD', async () => {
+    await start(
+      playMod(`
+        import { defineMod } from 'jyx3';
+        export default defineMod((sdk) => {
+          sdk.api.register('slots', () => sdk.game.getSaveSlotIds());
+        });
+      `)
+    );
+    const activeId = store().activeMod.meta.id;
+    useGameStore.setState({
+      saves: [
+        { slotId: 'slot_1', modId: activeId } as any,
+        { slotId: 'autosave', modId: activeId } as any,
+        { slotId: 'slot_2', modId: 'some-other-mod' } as any,
+      ],
+    });
+    expect(await store().invokeCustomLuaApi('slots', [])).toEqual(['slot_1', 'autosave']);
   });
 });
 

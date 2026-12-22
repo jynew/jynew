@@ -30,8 +30,9 @@ export async function findV1Saves(mod: ModPackage): Promise<V1SaveSource[]> {
     const folder = parts.slice(0, -1).join('/');
     folders.set(folder, [...(folders.get(folder) ?? []), info]);
   }
-  const sources: V1SaveSource[] = [];
+  const sources: Array<{ source: V1SaveSource; newestMs: number }> = [];
   for (const [folder, list] of folders) {
+    const newestMs = list.reduce((max, info) => (info.modified_ms > max ? info.modified_ms : max), 0);
     const files: V1SaveFile[] = await Promise.all(
       list.map(async (info) => ({
         name: info.path.split('/').pop()!,
@@ -41,11 +42,10 @@ export async function findV1Saves(mod: ModPackage): Promise<V1SaveSource[]> {
     );
     const bundle = readV1Files(files);
     if (bundle.archives.length || Object.keys(bundle.files).length || bundle.unreadable.length) {
-      sources.push({ folder, ...bundle });
+      sources.push({ source: { folder, ...bundle }, newestMs });
     }
   }
-  const newest = (s: V1SaveSource) => s.archives.reduce((max, a) => (a.savedAt > max ? a.savedAt : max), '');
-  return sources.sort((a, b) => newest(b).localeCompare(newest(a)));
+  return sources.sort((a, b) => b.newestMs - a.newestMs).map((x) => x.source);
 }
 
 /** Files picked by the player (any platform). */

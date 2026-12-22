@@ -388,6 +388,8 @@ export interface TitleMenuButton {
   actionApi?: string;
   /** Starts the new-game flow (naming → roll) with these params instead of calling an API. */
   newGameParams?: Record<string, unknown>;
+  /** Where to render the button relative to the built-in new-game button (default `'afterNewGame'`). */
+  placement?: 'beforeNewGame' | 'afterNewGame';
   disabled?: boolean;
   /** Small note under the label. */
   hint?: string;
@@ -1032,6 +1034,8 @@ export interface ModExtensionHostAdapter {
   playVideo?: (path: string, opts?: ModVideoOptions) => Promise<ModVideoOutcome>;
   /** Starts the new-game flow from the title screen; `false` when not on the title screen. */
   startNewGame?: (opts?: StartNewGameOptions) => boolean;
+  getSaveSlotIds?: () => string[];
+  getLaunchInfo?: () => import('../../sdk').ModLaunchInfo;
   /** Runtime exploration-scene weather (already sanitized), `null` clears. */
   setSceneWeather?: (weather: Record<string, unknown> | null) => void;
   getSceneWeather?: () => Record<string, unknown> | null;

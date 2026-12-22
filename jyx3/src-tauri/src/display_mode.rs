@@ -101,12 +101,18 @@ fn settings_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     Ok(dir.join(SETTINGS_FILE))
 }
 
+pub fn parse_settings(raw: &str) -> Option<DisplaySettings> {
+    let trimmed = raw.trim_start_matches('\u{feff}');
+    serde_json::from_str::<DisplaySettings>(trimmed)
+        .ok()
+        .map(sanitize)
+}
+
 pub fn load<R: Runtime>(app: &AppHandle<R>) -> DisplaySettings {
     settings_path(app)
         .ok()
         .and_then(|p| fs::read_to_string(p).ok())
-        .and_then(|raw| serde_json::from_str::<DisplaySettings>(&raw).ok())
-        .map(sanitize)
+        .and_then(|raw| parse_settings(&raw))
         .unwrap_or_default()
 }
 
@@ -114,6 +120,69 @@ fn store<R: Runtime>(app: &AppHandle<R>, settings: &DisplaySettings) -> Result<(
     let path = settings_path(app)?;
     let raw = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
     fs::write(&path, raw).map_err(|e| format!("Failed to write {}: {e}", path.display()))
+}
+
+#[cfg(target_os = "windows")]
+fn restore_win32_cursor(force_arrow: bool) {
+    use std::ffi::c_void;
+    use std::ptr;
+
+    const IDC_ARROW: *const u16 = 32512usize as *const u16;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn ShowCursor(b_show: i32) -> i32;
+        fn LoadCursorW(h_instance: *mut c_void, lp_cursor_name: *const u16) -> *mut c_void;
+        fn SetCursor(h_cursor: *mut c_void) -> *mut c_void;
+        fn GetCursor() -> *mut c_void;
+    }
+
+    unsafe {
+        // Idempotently clamp the thread's Win32 cursor display counter to >= 0
+        // without inflating it when the cursor is already visible.
+        let mut count = ShowCursor(1);
+        if count > 0 {
+            ShowCursor(0);
+        } else {
+            let mut guard = 0;
+            while count < 0 && guard < 16 {
+                count = ShowCursor(1);
+                guard += 1;
+            }
+        }
+        if force_arrow || GetCursor().is_null() {
+            let arrow = LoadCursorW(ptr::null_mut(), IDC_ARROW);
+            if !arrow.is_null() {
+                SetCursor(arrow);
+            }
+        }
+    }
+}
+
+#[cfg(desktop)]
+pub fn ensure_cursor_visible<R: Runtime>(app: &AppHandle<R>, force_arrow: bool) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let _ = window.set_cursor_visible(true);
+    if force_arrow {
+        let _ = window.set_cursor_icon(tauri::CursorIcon::Default);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = window.run_on_main_thread(move || restore_win32_cursor(force_arrow));
+    }
+}
+
+#[cfg(desktop)]
+pub fn on_page_ready<R: Runtime>(app: &AppHandle<R>) {
+    let saved = load(app);
+    if matches!(saved.mode, DisplayMode::Fullscreen | DisplayMode::Borderless) {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.set_focus();
+        }
+    }
+    ensure_cursor_visible(app, true);
 }
 
 #[cfg(desktop)]
@@ -125,6 +194,8 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>, settings: &DisplaySettings) -> Resu
     let err = |e: tauri::Error| e.to_string();
     match settings.mode {
         DisplayMode::Fullscreen => {
+            let _ = window.set_shadow(true);
+            window.set_resizable(true).map_err(err)?;
             window.set_decorations(true).map_err(err)?;
             window.set_fullscreen(true).map_err(err)?;
         }
@@ -133,6 +204,10 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>, settings: &DisplaySettings) -> Resu
             if window.is_maximized().unwrap_or(false) {
                 window.unmaximize().map_err(err)?;
             }
+            // Disable shadow & resizing before removing decorations so tao does not
+            // apply client insets (MARKER_UNDECORATED_SHADOW) or spawn drag-resize borders.
+            let _ = window.set_shadow(false);
+            window.set_resizable(false).map_err(err)?;
             window.set_decorations(false).map_err(err)?;
             if let Some(monitor) = window.current_monitor().map_err(err)? {
                 let pos = monitor.position();
@@ -152,6 +227,8 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>, settings: &DisplaySettings) -> Resu
             if window.is_maximized().unwrap_or(false) {
                 window.unmaximize().map_err(err)?;
             }
+            let _ = window.set_shadow(true);
+            window.set_resizable(true).map_err(err)?;
             window.set_decorations(true).map_err(err)?;
             if let (Some(w), Some(h)) = (settings.width, settings.height) {
                 window.set_size(PhysicalSize::new(w, h)).map_err(err)?;
@@ -163,6 +240,8 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>, settings: &DisplaySettings) -> Resu
             window.center().map_err(err)?;
         }
     }
+    let _ = window.set_focus();
+    ensure_cursor_visible(app, true);
     Ok(())
 }
 
@@ -237,5 +316,14 @@ mod tests {
         assert_eq!((half.width, half.height), (None, None));
         let empty: DisplaySettings = serde_json::from_str("{}").unwrap();
         assert_eq!(empty.mode, DisplayMode::Windowed);
+    }
+
+    #[test]
+    fn parse_settings_handles_utf8_bom_and_invalid_json() {
+        let bom = parse_settings("\u{feff}{\"mode\":\"fullscreen\"}").unwrap();
+        assert_eq!(bom.mode, DisplayMode::Fullscreen);
+        assert_eq!(bom.width, None);
+        assert_eq!(bom.height, None);
+        assert!(parse_settings("not valid json").is_none());
     }
 }

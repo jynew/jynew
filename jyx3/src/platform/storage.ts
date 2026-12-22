@@ -437,6 +437,45 @@ export async function deleteSaveSlot(slotId: string, modId?: string): Promise<vo
   writeLocalRecord(LS_SAVES_KEY, map);
 }
 
+/**
+ * Reads a MOD's persistent `sdk.storage` dictionary from disk (desktop Tauri only).
+ * Returns `null` on Web or when no disk file exists yet.
+ */
+export async function readDiskModStorage(modId: string): Promise<Record<string, unknown> | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    const raw = await tauriInvoke<string | null>('read_mod_storage', { modId });
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // ignore corrupted or unavailable disk storage
+  }
+  return null;
+}
+
+/**
+ * Writes a MOD's persistent `sdk.storage` dictionary atomically to disk (desktop Tauri only).
+ * No-op on Web.
+ */
+export async function writeDiskModStorage(
+  modId: string,
+  obj: Record<string, unknown>
+): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  try {
+    await tauriInvoke<void>('write_mod_storage', {
+      modId,
+      payload: JSON.stringify(obj),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function listModSources(): ModSourceConfig[] {
   if (typeof window === 'undefined' || !window.localStorage) return [];
   try {

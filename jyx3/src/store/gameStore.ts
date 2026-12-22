@@ -95,8 +95,10 @@ import {
   deleteStoredMod,
   listSaveSlots,
   listStoredMods,
+  readDiskModStorage,
   saveGameSlot,
   saveStoredMod,
+  writeDiskModStorage,
 } from '../platform/storage';
 import type { ModSourceKind } from '../core/store/modSourceSchema';
 import type { LocalProjectBinding } from '../platform/localWorkspace';
@@ -425,6 +427,8 @@ interface GameStoreState {
   loadingMod: boolean;
   customMods: ModPackage[];
   saves: GameSaveData[];
+  /** Incremented whenever persistent MOD storage (`sdk.storage`) is hydrated or imported. */
+  modStorageRev: number;
   runtime: GameRuntimeState | null;
   battle: BattleState | null;
   activeBattleDef: BattleDef | null;
@@ -437,7 +441,7 @@ interface GameStoreState {
    * Set when a teleport keeps the current scene (`sdk.state.teleport`, story teleport): the view
    * warps the player there, since it only re-reads `runtime.playerPos` when the scene changes.
    */
-  playerWarp: { seq: number; pos: { x: number; y: number; z: number; rotY: number } } | null;
+  playerWarp: { seq: number; sceneId: string; pos: { x: number; y: number; z: number; rotY: number } } | null;
   /** Automatically frame the active unit during tactical battles. */
   battleCameraFollow: boolean;
   /** Speeds the HUD speed button cycles through (`null` = engine default). */
@@ -756,6 +760,8 @@ function rememberModScriptsTrusted(mod: ModPackage): void {
 }
 let modExtensionSourceMod: ModPackage | null = null;
 const modStorageMemFallback = new Map<string, Record<string, unknown>>();
+const modStorageHydrateInflight = new Map<string, Promise<void>>();
+const modStorageHydratedIds = new Set<string>();
 
 function getModStorageKey(modId: string): string {
   const safe = (modId || 'default').replace(/[^A-Za-z0-9_-]/g, '_');
@@ -781,7 +787,7 @@ function readModStorageObj(modId: string): Record<string, unknown> {
   return { ...(modStorageMemFallback.get(key) ?? {}) };
 }
 
-function writeModStorageObj(modId: string, obj: Record<string, unknown>): void {
+function writeModStorageObjLocalOnly(modId: string, obj: Record<string, unknown>): void {
   const key = getModStorageKey(modId);
   modStorageMemFallback.set(key, { ...obj });
   try {
@@ -791,6 +797,43 @@ function writeModStorageObj(modId: string, obj: Record<string, unknown>): void {
   } catch {
     // ignore storage quota errors
   }
+}
+
+function writeModStorageObj(modId: string, obj: Record<string, unknown>): void {
+  writeModStorageObjLocalOnly(modId, obj);
+  void writeDiskModStorage(modId, obj);
+}
+
+/**
+ * Merges desktop disk `mod-storage` into `localStorage` once per MOD (deduped in-flight).
+ * Existing disk keys win over stale local keys; local-only keys are backfilled to disk so
+ * pre-disk data is preserved and synced to Steam Auto-Cloud.
+ */
+async function hydrateModStorageFromDisk(modId: string): Promise<void> {
+  if (!modId || modStorageHydratedIds.has(modId)) return;
+  const inflight = modStorageHydrateInflight.get(modId);
+  if (inflight) return inflight;
+  const promise = (async () => {
+    try {
+      const disk = await readDiskModStorage(modId);
+      const local = readModStorageObj(modId);
+      if (disk) {
+        const merged: Record<string, unknown> = { ...local, ...disk };
+        writeModStorageObjLocalOnly(modId, merged);
+        const missingOnDisk = Object.keys(local).some((k) => !(k in disk));
+        if (missingOnDisk) {
+          await writeDiskModStorage(modId, merged);
+        }
+      } else if (Object.keys(local).length > 0) {
+        await writeDiskModStorage(modId, local);
+      }
+      modStorageHydratedIds.add(modId);
+    } finally {
+      modStorageHydrateInflight.delete(modId);
+    }
+  })();
+  modStorageHydrateInflight.set(modId, promise);
+  return promise;
 }
 
 // Rebooting scripts for a new game keeps its lobby. Leaving the MOD releases
@@ -1186,6 +1229,14 @@ function createModExtensionHostAdapter(
     },
     playVideo: (path, opts) => playModVideo(path, opts),
     startNewGame: (opts) => get().appMode === 'title' && requestNewGameFromTitle(opts?.params),
+    getSaveSlotIds: () => filterSavesForMod(get().saves, get().activeMod.meta.id).map((s) => s.slotId),
+    getLaunchInfo: () => {
+      const fromEditor = Boolean(get().returnToEditorAfterTest);
+      const sourceKind = get().activeModOrigin?.sourceKind ?? 'unknown';
+      const isLocal =
+        fromEditor || sourceKind === 'local' || sourceKind === 'local-dir' || sourceKind === 'inline-json';
+      return { fromEditor, sourceKind, isLocal };
+    },
     setSceneWeather: (weather) =>
       set({ sceneWeather: weather ? { modId: get().activeMod.meta.id, weather } : null }),
     getSceneWeather: () => {
@@ -1349,6 +1400,7 @@ async function ensureModExtensionRuntime(
 
   const bootPromise = (async () => {
     try {
+      await hydrateModStorageFromDisk(mod.meta.id);
       const rt = await TsModRuntime.create(mod, createModExtensionHostAdapter(get, set), {
         grantedPermissions,
         engineHost: grantedPermissions.includes('engine') ? createEngineHostBindings(useGameStore) : undefined,
@@ -1357,7 +1409,7 @@ async function ensureModExtensionRuntime(
         rt.dispose();
         return null;
       }
-      set({ modExtensionRuntime: rt });
+      set((s) => ({ modExtensionRuntime: rt, modStorageRev: s.modStorageRev + 1 }));
       const errs = rt.getLoadErrors();
       if (errs.length > 0) {
         get().pushToast(
@@ -2030,6 +2082,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   loadingMod: false,
   customMods: [],
   saves: [],
+  modStorageRev: 0,
   runtime: null,
   playerWarp: null,
   battle: null,
@@ -2186,6 +2239,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       appMode: 'playing',
       loadingMod: false,
       returnToEditorAfterTest: Boolean(opts?.fromEditor),
+      playerWarp: null,
       battle: null,
       activeBattleDef: null,
       battleResultSummary: null,
@@ -2298,6 +2352,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       loadingMod: false,
       returnToEditorAfterTest: false,
       runtime: null,
+      playerWarp: null,
       battle: null,
       activeBattleDef: null,
       battleResultSummary: null,
@@ -2339,6 +2394,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       appMode: 'store',
       returnToEditorAfterTest: false,
       runtime: null,
+      playerWarp: null,
       battle: null,
       activeBattleDef: null,
       battleResultSummary: null,
@@ -2602,7 +2658,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({
       appMode: 'playing',
       returnToEditorAfterTest: fromEditor,
+      playerWarp: null,
       battle: null,
+      activeBattleDef: null,
       battleResultSummary: null,
       dialogue: null,
       activeShopId: null,
@@ -2682,6 +2740,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({
       appMode: 'title',
       returnToEditorAfterTest: false,
+      runtime: null,
+      playerWarp: null,
+      sceneWeather: null,
       battle: null,
       activeBattleDef: null,
       battleResultSummary: null,
@@ -2717,6 +2778,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({
       appMode: 'editor',
       returnToEditorAfterTest: false,
+      playerWarp: null,
       battle: null,
       activeBattleDef: null,
       battleResultSummary: null,
@@ -2833,8 +2895,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         lastWorldPos: nextLastWorldPos,
       },
       ...(prevSceneId === nextScene.id
-        ? { playerWarp: { seq: (get().playerWarp?.seq ?? 0) + 1, pos: { ...spawn, rotY: spawn.rotY ?? 0 } } }
-        : {}),
+        ? { playerWarp: { seq: (get().playerWarp?.seq ?? 0) + 1, sceneId: nextScene.id, pos: { ...spawn, rotY: spawn.rotY ?? 0 } } }
+        : { playerWarp: null }),
     });
     hooks?.emitHookSync('game.onAfterTeleport', {
       fromSceneId: prevSceneId,
@@ -4958,8 +5020,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
                   playerPos: pos,
                 },
                 ...(s.runtime.sceneId === targetId
-                  ? { playerWarp: { seq: (s.playerWarp?.seq ?? 0) + 1, pos: { ...pos } } }
-                  : {}),
+                  ? { playerWarp: { seq: (s.playerWarp?.seq ?? 0) + 1, sceneId: targetId, pos: { ...pos } } }
+                  : { playerWarp: null }),
               }
             : s
         );
@@ -5485,11 +5547,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       slots.shift();
       return [{ save, v1: archive }];
     });
+    await hydrateModStorageFromDisk(mod.meta.id);
     const extRt = await ensureModExtensionRuntime(get, set, { onlyIfCoreScripts: true });
     const modData = Object.keys(bundle.files).length > 0 && Boolean(extRt?.hasHook('game.onImportV1'));
     extRt?.emitHookSync('game.onImportV1', { saves, files: bundle.files });
+    await writeDiskModStorage(mod.meta.id, readModStorageObj(mod.meta.id));
     for (const { save } of saves) await saveGameSlot(applySaveTransform(transformSaveForWrite, save));
-    set({ saves: await listSaveSlots() });
+    const nextSaves = await listSaveSlots();
+    set((s) => ({ saves: nextSaves, modStorageRev: s.modStorageRev + 1 }));
     return { imported: saves.length, failed, modData };
   },
 
@@ -5520,6 +5585,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({
       appMode: 'playing',
       activeMod: cloneMod(targetMod),
+      playerWarp: null,
       battle: null,
       activeBattleDef: null,
       battleResultSummary: null,

@@ -1065,7 +1065,23 @@ export const ShopModal: React.FC = () => {
                 <ItemArt item={selectedItem} />
               </div>
               <h3>{tMod(selectedItem.name)}</h3>
-              <p>{renderRichWuxiaText(tMod(selectedItem.description || ''))}</p>
+              <p>
+                {renderRichWuxiaText(
+                  tMod(
+                    modExtensionRuntime?.hasHook('ui.getItemDescription')
+                      ? String(
+                          modExtensionRuntime.invokeHookSync(
+                            'ui.getItemDescription',
+                            { item: selectedItem, defaultText: selectedItem.description || '' },
+                            () => selectedItem.description || ''
+                          ) ||
+                            selectedItem.description ||
+                            ''
+                        )
+                      : selectedItem.description || ''
+                  )
+                )}
+              </p>
               <ItemEffects item={selectedItem} />
             </div>
             <div className="shop-total">

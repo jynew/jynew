@@ -463,29 +463,104 @@ export function isNeutralGreyColor(color: string): boolean {
   return max - Math.min(r, g, b) <= 12 && max >= 0x60 && max <= 0xc8;
 }
 
+export interface RichWuxiaRun {
+  text: string;
+  color?: string;
+  /** CSS font-size em multiplier mapped from Unity `<size=N>` relative to 24px, clamped to `[0.75, 1.5]`. */
+  sizeEm?: number;
+  bold?: boolean;
+  italic?: boolean;
+}
+
+const RICH_TAG_RE = /<(\/?)(color|size|b|i)(?:=([^>]*))?>/gi;
+
+/** Parses nested Unity-style `<color=...>`, `<size=N>`, `<b>`, `<i>` tags into flat styled runs. */
+export function parseRichWuxiaRuns(raw: string): RichWuxiaRun[] {
+  const src = String(raw ?? '');
+  if (!src) return [];
+  const colorStack: string[] = [];
+  const sizeStack: number[] = [];
+  let boldDepth = 0;
+  let italicDepth = 0;
+  const runs: RichWuxiaRun[] = [];
+  let lastIndex = 0;
+
+  const pushText = (text: string) => {
+    if (!text) return;
+    const run: RichWuxiaRun = { text };
+    if (colorStack.length) run.color = colorStack[colorStack.length - 1];
+    if (sizeStack.length) run.sizeEm = sizeStack[sizeStack.length - 1];
+    if (boldDepth > 0) run.bold = true;
+    if (italicDepth > 0) run.italic = true;
+    runs.push(run);
+  };
+
+  RICH_TAG_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = RICH_TAG_RE.exec(src)) !== null) {
+    if (m.index > lastIndex) {
+      pushText(src.slice(lastIndex, m.index));
+    }
+    const isClose = m[1] === '/';
+    const tag = m[2].toLowerCase();
+    const arg = m[3]?.trim();
+    if (tag === 'color') {
+      if (isClose) {
+        if (colorStack.length) colorStack.pop();
+      } else if (arg) {
+        colorStack.push(arg);
+      }
+    } else if (tag === 'size') {
+      if (isClose) {
+        if (sizeStack.length) sizeStack.pop();
+      } else if (arg) {
+        const px = Number.parseFloat(arg);
+        if (Number.isFinite(px) && px > 0) {
+          sizeStack.push(Math.max(0.75, Math.min(1.5, Number((px / 24).toFixed(3)))));
+        }
+      }
+    } else if (tag === 'b') {
+      if (isClose) boldDepth = Math.max(0, boldDepth - 1);
+      else boldDepth += 1;
+    } else if (tag === 'i') {
+      if (isClose) italicDepth = Math.max(0, italicDepth - 1);
+      else italicDepth += 1;
+    }
+    lastIndex = RICH_TAG_RE.lastIndex;
+  }
+  if (lastIndex < src.length) {
+    pushText(src.slice(lastIndex));
+  }
+  return runs;
+}
+
 /** `strength`: percent of the marked colour kept; the rest is the surrounding text colour. */
 export function renderRichWuxiaText(raw: string, strength = 41): React.ReactNode {
-  const parts = raw.split(/(<color=[^>]+>.*?<\/color>)/gis);
-  return parts.map((part, idx) => {
-    const m = /^<color=([^>]+)>(.*?)<\/color>$/is.exec(part);
-    if (m && isNeutralGreyColor(m[1])) {
-      return (
-        <span key={idx} style={{ opacity: 0.5 }}>
-          {m[2]}
-        </span>
-      );
+  const runs = parseRichWuxiaRuns(raw);
+  if (runs.length === 0) return raw;
+  return runs.map((run, idx) => {
+    if (!run.color && !run.sizeEm && !run.bold && !run.italic) {
+      return <React.Fragment key={idx}>{run.text}</React.Fragment>;
     }
-    if (m) {
-      return (
-        <span
-          key={idx}
-          style={{ color: `color-mix(in srgb, ${m[1]} ${strength}%, currentColor)` }}
-          className="font-bold"
-        >
-          {m[2]}
-        </span>
-      );
+    const style: React.CSSProperties = {};
+    if (run.color) {
+      if (isNeutralGreyColor(run.color)) {
+        style.opacity = 0.5;
+      } else {
+        style.color = `color-mix(in srgb, ${run.color} ${strength}%, currentColor)`;
+      }
     }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
+    if (run.sizeEm) {
+      style.fontSize = `${run.sizeEm}em`;
+    }
+    if (run.italic) {
+      style.fontStyle = 'italic';
+    }
+    const isBold = Boolean(run.bold || (run.color && !isNeutralGreyColor(run.color)));
+    return (
+      <span key={idx} style={style} className={isBold ? 'font-bold' : undefined}>
+        {run.text}
+      </span>
+    );
   });
 }

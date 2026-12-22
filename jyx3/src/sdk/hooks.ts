@@ -183,6 +183,8 @@ export interface CoreHookMap {
       useJyx2Bounds: boolean;
       /** New-game params (`sdk.game.startNewGame({ params })`, title buttons); `{}` by default. */
       params?: Record<string, unknown>;
+      /** True when the player triggered the classic `babrth` cheat code during stat rolling. */
+      cheating?: boolean;
     },
     RoleInstance
   >;

@@ -264,6 +264,7 @@ export class EnvironmentRig {
   private lightFocus = new THREE.Vector3(Infinity, Infinity, Infinity);
   private horizonGroup = new THREE.Group();
   private particles = new AtmosphereParticles();
+  private secondaryParticles = new AtmosphereParticles(48271);
   private windTime = 0;
 
   private sunDir = new THREE.Vector3(0.45, 0.75, 0.45).normalize();
@@ -349,7 +350,7 @@ export class EnvironmentRig {
     this.root.add(this.fillLight.target);
 
     this.root.add(this.pointLightsGroup);
-    this.root.add(this.horizonGroup, this.particles);
+    this.root.add(this.horizonGroup, this.particles, this.secondaryParticles);
   }
 
   private configureShadowFrustum(isWorldMap: boolean): void {
@@ -588,6 +589,8 @@ export class EnvironmentRig {
 
     this.particles.setShelter(opts.fixtures?.indoor);
     this.particles.focus.copy(center);
+    this.secondaryParticles.setShelter(opts.fixtures?.indoor);
+    this.secondaryParticles.focus.copy(center);
     this.setOverrides(opts.overrides ?? {});
   }
 
@@ -634,6 +637,12 @@ export class EnvironmentRig {
     this.windStrength = s.windStrength;
     this.particles.configure(s.particleMode, s.particleDensity,
       GRAPHICS_PROFILES[this.core.getQuality()].particles, Boolean(isWorldMap));
+    this.secondaryParticles.configure(
+      overrides.secondaryParticleMode ?? 'none',
+      overrides.secondaryParticleDensity ?? s.particleDensity,
+      GRAPHICS_PROFILES[this.core.getQuality()].particles,
+      Boolean(isWorldMap)
+    );
   }
 
   /**
@@ -670,6 +679,7 @@ export class EnvironmentRig {
     }
     if (pos.distanceToSquared(this.lightFocus) > 1) this.selectLocalLights(pos);
     this.particles.focus.copy(pos);
+    this.secondaryParticles.focus.copy(pos);
     this.fillLight.target.position.copy(pos);
     this.fillLight.position.copy(pos).add(this.fillOffset);
     this.fillLight.target.updateMatrixWorld();
@@ -686,6 +696,7 @@ export class EnvironmentRig {
     }
     this.selectLocalLights(this.sunLight.target.position, quality);
     this.particles.setQuality(profile.particles);
+    this.secondaryParticles.setQuality(profile.particles);
   }
 
   public setPropLights(lights: THREE.PointLight[]): void {
@@ -809,6 +820,7 @@ export class EnvironmentRig {
     const { camera, renderer } = this.core;
     const scale = .5 * renderer.domElement.height * camera.projectionMatrix.elements[5];
     this.particles.update(elapsed, this.windTime, scale);
+    this.secondaryParticles.update(elapsed, this.windTime, scale);
     if (this.lanterns) {
       this.lanterns.uniforms.uScale.value = scale;
       this.lanterns.uniforms.uTime.value = elapsed;
@@ -826,6 +838,7 @@ export class EnvironmentRig {
     this.sunLight.dispose();
     this.clearHorizon();
     this.particles.dispose();
+    this.secondaryParticles.dispose();
     this.clearLanterns();
     this.sky.geometry.dispose();
     this.sky.material.dispose();
