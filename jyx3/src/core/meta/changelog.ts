@@ -18,6 +18,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '2.0.14',
+    date: '2026-12-22',
+    items: [
+      '修复从压缩包解压后多套了一层文件夹的 MOD 无法打开的问题',
+      '修复部分武功特效大小异常、把整个画面染色的问题',
+      '修复敌人众多、武功范围很大时，敌方思考会让画面卡住的问题',
+      '修复剧情更换场景人物后，新人物无法对话的问题',
+      '修复装备或秘籍卸下后，仍显示被原角色占用的问题',
+      '控制台支持原版剧情指令，如 AddItem(10,1)、Join(36)，并新增 quickbattle、zuoyouhubo、transportwei',
+      '战斗中可用 X 键等待、C 键休息',
+      'MOD 制作：武功攻击距离可设为 0（只对自身），可自定义伤害飘字的颜色和大小，文字面板可固定高度并选中复制',
+    ],
+  },
+  {
     version: '2.0.13',
     date: '2026-12-22',
     items: [

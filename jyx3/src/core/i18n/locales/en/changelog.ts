@@ -2,6 +2,14 @@ import type { TranslationCatalog } from '../../types';
 
 /** Store home footer release notes (`src/core/meta/changelog.ts`). */
 const messages: TranslationCatalog = {
+  "修复从压缩包解压后多套了一层文件夹的 MOD 无法打开的问题": "Fixed MODs that would not open when unzipping left an extra folder around them",
+  "修复部分武功特效大小异常、把整个画面染色的问题": "Fixed some skill effects being hugely oversized and tinting the whole screen",
+  "修复敌人众多、武功范围很大时，敌方思考会让画面卡住的问题": "Fixed the game freezing while the AI plans its turn in battles with many units and wide-area skills",
+  "修复剧情更换场景人物后，新人物无法对话的问题": "Fixed characters that replace another one during a story not responding when talked to",
+  "修复装备或秘籍卸下后，仍显示被原角色占用的问题": "Fixed equipment and manuals still showing as held by a character after being removed",
+  "控制台支持原版剧情指令，如 AddItem(10,1)、Join(36)，并新增 quickbattle、zuoyouhubo、transportwei": "The console now accepts the original story instructions, such as AddItem(10,1) and Join(36), and adds quickbattle, zuoyouhubo and transportwei",
+  "战斗中可用 X 键等待、C 键休息": "In battle, press X to wait and C to rest",
+  "MOD 制作：武功攻击距离可设为 0（只对自身），可自定义伤害飘字的颜色和大小，文字面板可固定高度并选中复制": "MOD authoring: skill range can be 0 (self only), damage pop-ups can have their own colour and size, and text panels can have a fixed height and selectable text",
   "桌面版新增显示模式设置，可选全屏、无边框或窗口，并可调整窗口大小": "The desktop version has a new display mode setting: fullscreen, borderless or windowed, with adjustable window size",
   "修复剧情脚本中途出错后，同一段剧情会反复触发的问题": "Fixed a story script that failed midway triggering the same scene again and again",
   "捐赠致谢改为按美元档位展示": "Donor credits are now grouped by USD tier",
