@@ -2,6 +2,11 @@ import type { TranslationCatalog } from '../../types';
 
 /** Store home footer release notes (`src/core/meta/changelog.ts`). */
 const messages: TranslationCatalog = {
+  "修复桌面版在全屏或无边框模式下启动时鼠标指针不显示，以及无边框模式窗口边缘显示异常的问题": "Fixed the mouse cursor not showing when launching the desktop version in fullscreen or borderless mode, and fixed window edge glitches in borderless mode",
+  "桌面版 MOD 持久化数据现会同步保存到本地存档目录，支持跨会话与 Steam 云同步保留；修复返回主菜单后状态未完全重置的问题": "Desktop MOD persistent storage now syncs to the local save directory for cross-session and Steam Cloud persistence; fixed state not resetting cleanly when returning to the title screen",
+  "增强文本富格式解析，支持嵌套颜色、字号、加粗与斜体标签；游戏内控制台日志现可选中并一键复制": "Enhanced rich-text parsing to support nested colour, size, bold and italic tags; in-game console logs can now be selected and copied with one click",
+  "优化新游戏随机初始属性与 V1 存档列表排序，修正标题页快捷键拦截逻辑": "Improved random starting-attribute generation for new games and V1 save-list sorting, and fixed shortcut key handling on the title screen",
+  "MOD 制作：天气系统支持双层混合粒子（如雨夹雪）并可同步至室外战斗，新增启动来源查询（sdk.game.getLaunchInfo）与标题页按钮位置配置": "MOD authoring: weather now supports dual-layer particles (such as sleet) and syncing into outdoor battles, plus launch-source queries (sdk.game.getLaunchInfo) and title-screen button placement",
   "导出单文件 MOD 支持加密保护（仅游玩、隐藏配置与禁止克隆/编辑），可选密码解锁游玩": "Single-file MOD exports can now be protected (play-only, hidden config, no cloning or editing), with optional password unlock to play",
   "导出单文件 MOD 改为流式写入并支持选择保存位置，修复大型 MOD 导出内存不足的问题": "Single-file MOD exports now stream to disk with a save-location picker, fixing out-of-memory failures on large MODs",
   "优化大范围武功特效性能：多格特效按目标采样并合批渲染，大幅减轻全屏或大范围技能卡顿": "Improved wide-area skill effect performance by sampling target tiles and batching rendering to greatly reduce stuttering",
