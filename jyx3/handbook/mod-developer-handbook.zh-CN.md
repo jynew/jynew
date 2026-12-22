@@ -565,6 +565,7 @@ export async function run(ctx: StoryContext): Promise<void> {
 
 - `motionRig`：借用哪个内置角色的动作（填内置模型文件名，不带 `.glb`）。骨骼名要一致。
 - `materialTextures`：按材质名换贴图，`"*"` 表示所有材质。
+- `sceneSkins`：同一个角色在场景 GLB 里的蒙皮网格名（如 `["黄蓉_Skin"]`）。剧情切换这个角色的动作（打坐、倒地等）而场景里的骨骼不在动作库时，由这个模型代替它播放，需要同时写 `motionRig`。
 - 路径后面加 `#名字` 可以让同一个模型有多套配置，角色的 `gltfUrl` 也写同样带 `#名字` 的路径。
 
 武功配置里还可以写 `motion`：`{ "idle": 177, "attack": 178, "move": 179, "hurt": 180 }`，直接指定这门武功用动作库里的哪几个动作（-1 或不写表示用默认）。
@@ -680,6 +681,8 @@ export default defineMod((sdk) => {
 });
 ```
 
+返回值里还可以写 `popupColor: '#FFC21A'` 和 `popupScale: 1.3`，单独改这次飘字的颜色和大小（0.5–2.5 倍），适合暴击。
+
 `next(ctx)` 表示「先按游戏原本的规则算」，你在它的结果上修改。不调用 `next` 就是完全替换原规则。
 
 ### 8.3 例子 2：用脚本写一段剧情
@@ -723,7 +726,7 @@ sdk.api.register('giveStarterGift', () => {
 | `sdk.data.*` | 读取角色、道具、场景等配置，以及自定义数据表。 |
 | `sdk.ui.openPanel('面板ID')` | 打开用 `defineCustomPanel` 做的自定义界面（支持卡片抽取、列表、按钮等）。 |
 | `sdk.audio.playClip('assets/audio/x.mp3')` | 播放你自己的音效。 |
-| `sdk.console.register('命令', 函数)` | 注册调试控制台命令。 |
+| `sdk.console.register('命令', 函数)` | 注册调试控制台命令。控制台也能直接运行原版剧情指令，如 `AddItem(10,1)`、`Join 36`。 |
 
 剧情脚本里的 `ctx`（`StoryContext`）提供原版剧情的全部指令：对话、选择、战斗、加物品、入队、加属性、开商店、黑屏、等待……在编辑器里输入 `ctx.` 就能看到完整列表和说明。
 
@@ -955,7 +958,7 @@ sdk.api.register('saveSpent', async () => {
 | **发 `.jyx3mod.json` 文件** | 发给朋友、群里分享、论坛附件 | 本章 10.2 |
 | **Steam 创意工坊** | 想让所有 Steam 玩家订阅 | PC 本地版里 **文件 → 发布 / 更新到 Steam 创意工坊...**，玩家订阅后会自动下载，首页直接能玩 |
 | **在线数据源（catalog.json）** | 有自己的网站，想持续更新多个 MOD | 见 10.6 |
-| **整个工程文件夹打成 zip** | 合作开发、交给别人维护 | 点「打开目录」，压缩整个文件夹。对方解压后用「打开本地工程文件夹...」打开 |
+| **整个工程文件夹打成 zip** | 合作开发、交给别人维护 | 点「打开目录」，压缩整个文件夹。对方解压后用「打开本地工程文件夹...」打开（选解压出来的外层文件夹也可以，会自动找到里面的工程） |
 
 ### 10.6 在线数据源（给有服务器的作者）
 
@@ -1105,6 +1108,7 @@ pnpm run validate:mod local-mods/my-mod                        # 同上
   - `endUnitTurn: [unitId]`：这些单位跳过下一个回合（挡刀的人失去行动）。
 - `battle.onCastMp`：出招前调用。除了 `needMp`，还可以返回 `tiliCost`（这招消耗的体力）和 `effectiveLevel`（这招实际按几级算范围和伤害，引擎默认在内力不足时降级）。
 - `battle.calcSupportEffect`：医疗、解毒、用毒（战斗内外都调用）。`ctx.base` 是引擎算出的 `{ hp, hurt, poison, mp, tili }` 变化量，返回其中任意几项就替换它，另外可以给 `popupText` 和 `logs`。
+- `battle.getSkillCoverCells`：AI 选招时，除直线（`LINE`）武功外，同一瞄准格只调用一次，结果供所有落点共用，所以不要让非直线武功的范围依赖 `casterPos`；真正出招时会重新计算。
 - `battle.decideAI`：`actionKind` 除了 `skill` `heal` `depoison` `use_poison` `rest`，还可以是：
   - `item` 加 `itemId`：用物品。我方单位从队伍背包里扣，敌方不扣。
   - `wait`：等待，排到本轮最后。

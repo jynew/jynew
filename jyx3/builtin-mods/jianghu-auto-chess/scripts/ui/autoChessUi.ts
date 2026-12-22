@@ -17,6 +17,7 @@ const errors: Record<string, string> = {
   'membership-pending': '房主尚未同步成员名单，请稍后重新加入。',
   'owner-changed': '房主已更换，请刷新后重新加入。',
   'service-unavailable': '暂时无法连接对局服务器。',
+  'origin-not-allowed': '当前网站未获对局服务器授权，请使用官方网页版或 Steam 版联机。',
   'server-full': '服务器房间已满，请稍后重试。',
   'steam-room-closed': '房间已经关闭，请刷新列表。',
   'steam-ticket-rejected': 'Steam 身份验证失败，请确认当前登录状态。',

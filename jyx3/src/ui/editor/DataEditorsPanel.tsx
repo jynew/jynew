@@ -1384,7 +1384,7 @@ export const SkillsEditor: React.FC = () => {
                           if (!s) return;
                           s.levels = Array.from({ length: 10 }, (_, i) => ({
                             power: s.basePower + i * s.levelBonus,
-                            castRange: Math.max(1, s.castRange),
+                            castRange: Math.max(0, s.castRange),
                             coverSize: Math.max(1, s.coverSize),
                             addMp: 0,
                             killMp: 0,
@@ -1432,7 +1432,7 @@ export const SkillsEditor: React.FC = () => {
                               mutateMod((d) => {
                                 const s = d.skills.find((x) => x.id === skill.id);
                                 if (s?.levels?.[idx])
-                                  s.levels[idx].castRange = Math.max(1, Number(e.target.value) || 1);
+                                  s.levels[idx].castRange = Math.max(0, Math.round(Number(e.target.value) || 0));
                               })
                             }
                             className="rounded border border-stone-800 bg-stone-900 px-1 py-0.5 text-center text-[11px]"

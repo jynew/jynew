@@ -866,6 +866,14 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  user-select: text;
+  cursor: text;
+}
+.cp-text-block--scroll {
+  overflow-y: auto;
+}
+.cp-text-block--scroll > * {
+  flex-shrink: 0;
 }
 .ink-cp--ink .cp-text-block {
   background: #fffdf678;

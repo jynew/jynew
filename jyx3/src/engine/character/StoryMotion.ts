@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { disposeObjectSubtree, loadSceneGlb } from '../core/AssetCache';
+import { findSceneSkinModel } from '../../assets/modelProfiles';
 import type { AnimatedCharacterHandle } from '../core/types';
 import { Jyx2VfxRuntime } from '../battle/Jyx2VfxPlayer';
 import { applyNativeWuxiaMaterials } from '../pipeline/NativeMaterialSystem';
@@ -86,6 +87,22 @@ export function bindStoryPose(root: THREE.Object3D, clip: THREE.AnimationClip): 
   };
 }
 
+function skinNames(root: THREE.Object3D): string[] {
+  const names: string[] = [];
+  root.traverse(node => {
+    if (!(node as THREE.SkinnedMesh).isSkinnedMesh) return;
+    // A skin with several materials loads as a group named after it, holding `<mesh>_1`, `<mesh>_2`, …
+    for (const n of [node, node.parent]) if (n) names.push(String(n.userData.name || n.name));
+  });
+  return names;
+}
+
+/** A MOD character model playing story controllers in place of the scene's own mesh. */
+interface StandIn {
+  handle: AnimatedCharacterHandle;
+  hidden: THREE.Object3D[];
+}
+
 function embeddedModel(root: THREE.Object3D, bank: Jyx2MotionBank) {
   let result: string | undefined;
   root.traverse(node => {
@@ -100,6 +117,7 @@ function embeddedModel(root: THREE.Object3D, bank: Jyx2MotionBank) {
 export class StoryMotion {
   private shots = new Map<string, Shot>();
   private controllers = new Map<string, { path: string; pose?: Pose; time: number; duration: number; loop: boolean }>();
+  private standIns = new Map<string, StandIn>();
   private effects: Jyx2VfxRuntime;
   private focusShot?: Shot;
   private center = new THREE.Vector3();
@@ -122,7 +140,11 @@ export class StoryMotion {
       if (!bank || this.controllers.get(key) !== record) return;
       const name = path.split(/[\\/]/).pop()?.replace(/\.controller$/i, '').toLowerCase();
       const model = embeddedModel(node, bank);
-      if (!model || !name) return;
+      if (!name) return;
+      if (!model) {
+        void this.playOnStandIn(key, path, node, () => this.controllers.get(key) === record);
+        return;
+      }
       const id = bank.index.controllers[name];
       const take = bank.index.local[model]?.[id] ?? bank.index.clips[id];
       const clip = bank.clip(model, id);
@@ -131,6 +153,38 @@ export class StoryMotion {
       this.controllers.set(key, { path, time: 0, duration: clip.duration, loop: take.loop, pose });
       pose.apply(0);
     });
+  }
+
+  /**
+   * The scene skeleton is unknown to the motion bank (a MOD's own character). Its battle model does
+   * have a bank rig, so that model takes the actor's place for the controller.
+   */
+  private async playOnStandIn(key: string, path: string, node: THREE.Object3D, current: () => boolean) {
+    let standIn = this.standIns.get(key);
+    if (!standIn) {
+      const url = findSceneSkinModel(skinNames(node));
+      if (!url) return;
+      const handle = await loadNativeCharacter(url, undefined, { enableOutlines: false }).catch(err => {
+        console.warn('剧情替身模型加载失败', url, err);
+        return null;
+      });
+      if (!handle || !current()) {
+        if (handle) disposeObjectSubtree(handle.group);
+        return;
+      }
+      standIn = this.standIns.get(key);
+      if (standIn) disposeObjectSubtree(handle.group);
+      else {
+        const hidden = node.children.filter(child => child.visible);
+        for (const child of hidden) child.visible = false;
+        this.host.prepare(handle.group);
+        node.add(handle.group);
+        standIn = { handle, hidden };
+        this.standIns.set(key, standIn);
+      }
+    }
+    const take = standIn.handle.bindStoryController?.(path);
+    standIn.handle.play(take ? 'story' : 'idle', take ? !take.loop : false, undefined, { fadeDuration: 0 });
   }
 
   play(name: string, tagRole: string, speed: number, opts: TimelineOptions, fallback: () => void) {
@@ -261,6 +315,7 @@ export class StoryMotion {
       state.time += dt;
       state.pose.apply(state.loop ? state.time % state.duration : Math.min(state.duration, state.time));
     }
+    for (const standIn of this.standIns.values()) standIn.handle.update(dt);
     for (const shot of this.shots.values()) {
       if (!shot.ready) continue;
       shot.time = Math.min(shot.duration, shot.time + dt * shot.speed);
@@ -302,5 +357,11 @@ export class StoryMotion {
     this.stop();
     for (const state of this.controllers.values()) state.pose?.restore();
     this.controllers.clear();
+    for (const { handle, hidden } of this.standIns.values()) {
+      handle.group.removeFromParent();
+      disposeObjectSubtree(handle.group);
+      for (const child of hidden) child.visible = true;
+    }
+    this.standIns.clear();
   }
 }

@@ -2,6 +2,7 @@ import { normalizeBattleScenesInMod } from '../core/mod/normalizeBattleScenes';
 import { resolveRemoteModAsset } from '../assets/remoteModAssets';
 import {
   deserializeProjectFilesToMod,
+  findWrappedProject,
   inferAssetFormatFromPath,
   inferModelFormatFromPath,
   isAudioAssetFormat,
@@ -516,6 +517,37 @@ async function tryGetFileText(
   }
 }
 
+/** The project folder inside a wrapper folder (`<id>/<id>/`), see `findWrappedProject`. */
+async function findWrappedProjectHandle(
+  dir: FileSystemDirectoryHandle
+): Promise<FileSystemDirectoryHandle | undefined> {
+  const subDirs: FileSystemDirectoryHandle[] = [];
+  for await (const ent of (dir as FsHandleExt).values()) {
+    if (ent.kind === 'directory') subDirs.push(ent as FileSystemDirectoryHandle);
+  }
+  return findWrappedProject(
+    subDirs,
+    async (d) => (await tryGetFileText(d, 'mod.manifest.json')) !== null
+  );
+}
+
+async function findWrappedProjectTauri(dirPath: string): Promise<TauriDirEntry | undefined> {
+  const list = (p: string) => tauriInvoke<TauriDirEntry[]>('list_dir_entries', { dirPath: p });
+  return findWrappedProject(
+    (await list(dirPath)).filter((e) => e.is_dir),
+    (d) =>
+      list(d.path).then(
+        (sub) => sub.some((e) => !e.is_dir && e.name === 'mod.manifest.json'),
+        () => false
+      )
+  );
+}
+
+/** Error of a folder scan whose only MOD folders could not be read. */
+function unreadableModError(failed: { name: string; error: string }): string {
+  return t('MOD 文件夹「{name}」无法读取：{error}', failed);
+}
+
 export async function readFilesFromDirHandle(
   rootHandle: FileSystemDirectoryHandle
 ): Promise<Record<string, string>> {
@@ -891,6 +923,7 @@ async function scanDiskDirTauri(dirPath: string): Promise<{
     const entries = await tauriInvoke<TauriDirEntry[]>('list_dir_entries', { dirPath });
     const mods: ModCatalogEntry[] = [];
     const seen = new Set<string>();
+    let failed: { name: string; error: string } | undefined;
     let sourceName = dirPath.split(/[\\/]/).filter(Boolean).pop() || t('本地目录');
     let description = t('本地目录 {dirPath}', { dirPath });
 
@@ -911,22 +944,34 @@ async function scanDiskDirTauri(dirPath: string): Promise<{
             clonedFrom: res.marker?.clonedFrom,
           })
         );
+      } else {
+        failed = { name: sourceName, error: res.error };
       }
     }
 
     for (const ent of entries) {
       if (ent.is_dir) {
         try {
-          const subFiles = await tauriInvoke<Record<string, string>>('read_mod_project_dir', {
-            projectPath: ent.path,
+          let projectPath = ent.path;
+          let subFiles = await tauriInvoke<Record<string, string>>('read_mod_project_dir', {
+            projectPath,
           });
-          if (!subFiles['mod.manifest.json']) continue;
+          if (!subFiles['mod.manifest.json']) {
+            const inner = hasRootManifest ? undefined : await findWrappedProjectTauri(ent.path);
+            if (!inner) continue;
+            projectPath = inner.path;
+            subFiles = await tauriInvoke<Record<string, string>>('read_mod_project_dir', {
+              projectPath,
+            });
+          }
           const res = deserializeProjectFilesToMod(subFiles);
-          if (res.ok && !seen.has(ent.path)) {
-            seen.add(ent.path);
+          if (!res.ok) {
+            failed ??= { name: ent.name, error: res.error };
+          } else if (!seen.has(projectPath)) {
+            seen.add(projectPath);
             mods.push(
               buildEntryFromModPackage(res.mod, {
-                projectPath: ent.path,
+                projectPath,
                 projectFormat: 'directory',
                 writable: true,
                 clonedFrom: res.marker?.clonedFrom,
@@ -965,6 +1010,9 @@ async function scanDiskDirTauri(dirPath: string): Promise<{
       }
     }
 
+    if (mods.length === 0 && failed) {
+      return { ok: false, sourceName, description, mods, error: unreadableModError(failed) };
+    }
     return { ok: true, sourceName, description, mods };
   } catch (err) {
     return {
@@ -1324,13 +1372,21 @@ export async function openLocalProjectFromPicker(): Promise<{
     if (!picker) {
       return { ok: false, error: t('当前浏览器不支持选择本地目录（请使用 Chrome/Edge 或桌面端）') };
     }
-    const dirHandle = await picker({ mode: 'readwrite' });
+    let dirHandle: FileSystemDirectoryHandle = await picker({ mode: 'readwrite' });
     const granted = await ensureDirHandlePermission(dirHandle, 'readwrite', true);
     if (!granted) {
       return { ok: false, error: t('未获得该本地文件夹的读写权限') };
     }
-    const files = await readFilesFromDirHandle(dirHandle);
-    const res = deserializeProjectFilesToMod(files);
+    let files = await readFilesFromDirHandle(dirHandle);
+    let res = deserializeProjectFilesToMod(files);
+    if (!res.ok && !files['mod.manifest.json']) {
+      const inner = await findWrappedProjectHandle(dirHandle);
+      if (inner) {
+        dirHandle = inner;
+        files = await readFilesFromDirHandle(inner);
+        res = deserializeProjectFilesToMod(files);
+      }
+    }
     if (!res.ok) {
       return { ok: false, error: res.error };
     }
@@ -1405,11 +1461,21 @@ export async function openLocalProjectFromPath(
       files = await tauriInvoke<Record<string, string>>('read_mod_project_dir', {
         projectPath: clean,
       });
+      if (!files['mod.manifest.json'] && !deserializeProjectFilesToMod(files).ok) {
+        // A file path cannot be listed: keep the original parse error for it.
+        const inner = await findWrappedProjectTauri(clean).catch(() => undefined);
+        if (inner) {
+          resolvedPath = inner.path;
+          files = await tauriInvoke<Record<string, string>>('read_mod_project_dir', {
+            projectPath: resolvedPath,
+          });
+        }
+      }
       format = files['mod.manifest.json'] ? 'directory' : 'single-file';
       if (format === 'directory') {
         discoveredAssets = await tauriInvoke<Array<{ path: string; size_bytes: number }>>(
           'list_mod_project_assets',
-          { projectPath: clean }
+          { projectPath: resolvedPath }
         )
           .then((list) => list.map((a) => ({ path: a.path, sizeBytes: a.size_bytes })))
           .catch(() => []);
@@ -1651,6 +1717,7 @@ export async function scanLocalDirectorySource(
 
     const mods: ModCatalogEntry[] = [];
     const seen = new Set<string>();
+    let failed: { name: string; error: string } | undefined;
     let sourceName = rootHandle.name || config.name;
     let description = t('本地授权目录: {name}', { name: rootHandle.name });
 
@@ -1671,6 +1738,8 @@ export async function scanLocalDirectorySource(
             clonedFrom: res.marker?.clonedFrom,
           })
         );
+      } else {
+        failed = { name: rootHandle.name, error: res.error };
       }
     }
 
@@ -1698,20 +1767,31 @@ export async function scanLocalDirectorySource(
     const h = rootHandle as FsHandleExt;
     for await (const ent of h.values()) {
       if (ent.kind === 'directory') {
-        if (hiddenKeys.has(normalizeProjectPathKey(makeFsHiddenProjectKey(config.fsHandleKey, ent.name)))) {
+        let sub = ent as FileSystemDirectoryHandle;
+        let relPath = ent.name;
+        let hasManifest = (await tryGetFileText(sub, 'mod.manifest.json')) !== null;
+        if (!hasManifest && rootManifest === null) {
+          const inner = await findWrappedProjectHandle(sub);
+          if (inner) {
+            sub = inner;
+            relPath = `${ent.name}/${inner.name}`;
+            hasManifest = true;
+          }
+        }
+        if (hiddenKeys.has(normalizeProjectPathKey(makeFsHiddenProjectKey(config.fsHandleKey, relPath)))) {
           continue;
         }
-        const sub = ent as FileSystemDirectoryHandle;
-        const subManifest = await tryGetFileText(sub, 'mod.manifest.json');
-        if (subManifest !== null) {
+        if (hasManifest) {
           const subFiles = await readFilesFromDirHandle(sub);
           const res = deserializeProjectFilesToMod(subFiles);
-          if (res.ok && !seen.has(res.mod.meta.id)) {
+          if (!res.ok) {
+            failed ??= { name: ent.name, error: res.error };
+          } else if (!seen.has(res.mod.meta.id)) {
             seen.add(res.mod.meta.id);
             mods.push(
               buildEntryFromModPackage(res.mod, {
                 fsHandleKey: config.fsHandleKey,
-                fsRelativePath: ent.name,
+                fsRelativePath: relPath,
                 projectFormat: 'directory',
                 writable: true,
                 clonedFrom: res.marker?.clonedFrom,
@@ -1746,6 +1826,9 @@ export async function scanLocalDirectorySource(
       }
     }
 
+    if (mods.length === 0 && failed) {
+      return { ok: false, status: 'error', mods, error: unreadableModError(failed) };
+    }
     return {
       ok: true,
       status: 'ready',

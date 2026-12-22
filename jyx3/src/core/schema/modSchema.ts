@@ -62,7 +62,8 @@ export type SkillVfxConfig = z.infer<typeof SkillVfxConfigSchema>;
 
 export const SkillLevelEntrySchema = z.object({
   power: z.number(),
-  castRange: z.number().int().min(1),
+  /** 0 = only the caster's own cell. */
+  castRange: z.number().int().min(0),
   coverSize: z.number().int().min(1),
   addMp: z.number().default(0),
   killMp: z.number().default(0),
@@ -984,6 +985,12 @@ export const ModelProfileSchema = z.object({
   motionRig: z.string().min(1).optional(),
   /** Replace the base-colour texture of materials by name (`"*"` matches every material). */
   materialTextures: z.record(z.string(), z.string()).optional(),
+  /**
+   * Skinned mesh names of the same character inside scene GLBs. When a story switches such an actor's
+   * animation controller and the scene skeleton is not one the motion bank knows, this model stands in
+   * for it (it needs a `motionRig`).
+   */
+  sceneSkins: z.array(z.string().min(1)).optional(),
 });
 export type ModelProfile = z.infer<typeof ModelProfileSchema>;
 

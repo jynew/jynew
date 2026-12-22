@@ -2,7 +2,9 @@ import { create } from 'zustand';
 import { countStoryUpdate, pendingStoryYield, settleStoryResult } from './storyYield';
 import { audioEngine, resolveModMusicPrefix } from '../assets/audioEngine';
 import { AUTOSAVE_SLOT_ID, resolveAutosaveSlotId } from '../core/save/saveIsolation';
-import { getModRules, mergeModRules, SAVE_RULES_KEY, setModRulesSource } from '../core/rules/modRules';
+import { getModRules, mergeModRules, SAVE_RULES_KEY, setModRulesSource, type RoleAttrCapKey } from '../core/rules/modRules';
+import { parseStoryConsoleCall, resolveStoryConsoleCall } from '../core/runtime/storyConsole';
+import { createStoryContext } from '../sdk/story';
 import { getPartyLeader, reorderParty } from '../core/rpg/partyOrder';
 import { migrateSaveSexes, normalizeSex, sexIdOfKind, sexKind } from '../core/rpg/sex';
 import type { BattleEnemySlot, ModRules } from '../core/schema/modSchema';
@@ -1452,16 +1454,63 @@ function checkPortalCanEnter(
   return true;
 }
 
+const WEI_INN_IDS = ['1', '3', '40', '60', '61'];
+
 function buildTransportWeiPatch(prevStates: Record<string, boolean>): Record<string, boolean> {
-  const innIds = ['1', '3', '40', '60', '61'];
-  const picked = innIds[Math.floor(Math.random() * innIds.length)];
+  const picked = WEI_INN_IDS[Math.floor(Math.random() * WEI_INN_IDS.length)];
   const nextStates = { ...prevStates };
-  for (const id of innIds) {
+  for (const id of WEI_INN_IDS) {
     const show = id === picked;
     nextStates[`${id}:Dynamic/韦小宝`] = show;
     nextStates[`${id}:Dynamic/weixiaobao`] = show;
   }
   return nextStates;
+}
+
+/**
+ * Console `transportwei`: after the player has talked to 韦小宝 here, he moves to a random other inn
+ * (his event there becomes the shop, 938). Returns that inn's name, or `null` when he can't move.
+ */
+function moveWeiToAnotherInn(
+  get: () => GameStoreState,
+  set: (partial: Partial<GameStoreState>) => void
+): string | null {
+  const { runtime, activeMod } = get();
+  if (!runtime) return null;
+  const SHOP_EVENT = 'lua:938';
+  const NODE = 'Dynamic/韦小宝';
+  const spotIn = (sceneId: string) => {
+    const scene = activeMod.scenes.find((s) => s.id === sceneId);
+    const npc = scene?.npcs.find(
+      (n) => n.eventIndex !== undefined && n.targetNodePaths?.some((p) => p.replace(/^Level\//, '') === NODE)
+    );
+    return scene && npc ? { scene, npc, key: getOverrideKey(sceneId, npc.eventIndex!) } : null;
+  };
+  const here = spotIn(runtime.sceneId);
+  if (!here) return null;
+  const shown = runtime.sceneObjectStates[`${here.scene.id}:${NODE}`] ?? !here.npc.hiddenByDefault;
+  const event = runtime.eventOverrides[here.key]?.interactiveEventId ?? here.npc.eventId;
+  if (!shown || event !== SHOP_EVENT) return null;
+  const others = WEI_INN_IDS.filter((id) => id !== here.scene.id).flatMap((id) => spotIn(id) ?? []);
+  if (!others.length) return null;
+  const next = others[Math.floor(Math.random() * others.length)];
+  const eventFor = (interactiveEventId: string) => ({ interactiveEventId, useItemEventId: '-1', enterEventId: '-1' });
+  set({
+    runtime: {
+      ...runtime,
+      sceneObjectStates: {
+        ...runtime.sceneObjectStates,
+        [`${here.scene.id}:${NODE}`]: false,
+        [`${next.scene.id}:${NODE}`]: true,
+      },
+      eventOverrides: {
+        ...runtime.eventOverrides,
+        [here.key]: { ...runtime.eventOverrides[here.key], ...eventFor('-1') },
+        [next.key]: { ...runtime.eventOverrides[next.key], ...eventFor(SHOP_EVENT) },
+      },
+    },
+  });
+  return tr(next.scene.name);
 }
 
 function cloneMod(mod: ModPackage): ModPackage {
@@ -1634,9 +1683,11 @@ const CONSOLE_ROLE_ATTRS: Record<string, keyof RoleInstance> = {
 
 /** Built-in console command list (MOD commands are appended by `help`). */
 export const debugConsoleHelp = () =>
-  tr('tp <场景> | event <事件> | battle <战斗> | item <物品> [数量] | silver <数量> | attr [角色] <属性> <值> | levelup [角色] [次数] | exp [角色] <数量> | learn [角色] <武功> | heal | win | whosyourdad [0|1] | openall | help');
+  tr('tp <场景> | event <事件> | battle <战斗> | item <物品> [数量] | silver <数量> | attr [角色] <属性> <值> | levelup [角色] [次数] | exp [角色] <数量> | learn [角色] <武功> | heal | win | whosyourdad [0|1] | quickbattle [0|1] | zuoyouhubo [0|1] | transportwei | openall | help');
 
 let debugInvincibleUnsub: (() => void) | null = null;
+/** Console `quickbattle 1`: battles are won without being fought. */
+let debugQuickBattle = false;
 
 const isNumToken = (s: string | undefined) => s !== undefined && /^[+-]?\d+$/.test(s);
 
@@ -1723,6 +1774,7 @@ async function runBuiltinDebugCommand(
       const modCmds = state.modExtensionRuntime?.getConsoleCommands?.().map((c) => c.name) ?? [];
       pushToast(
         tr('支持指令：{list}', { list: debugConsoleHelp() }) +
+          ' | ' + tr('原版剧情指令，如 AddItem(10,1)、Join(36)') +
           (modCmds.length ? ' | MOD: ' + modCmds.join(' | ') : ''),
         'info'
       );
@@ -1852,9 +1904,96 @@ async function runBuiltinDebugCommand(
       pushToast(on ? tr('无敌模式：开') : tr('无敌模式：关'), 'info');
       return false;
     }
+    case 'quickbattle': {
+      debugQuickBattle = args[0] === undefined ? true : args[0] === '1';
+      pushToast(debugQuickBattle ? tr('快速战斗（直接获胜）：开') : tr('快速战斗（直接获胜）：关'), 'info');
+      return false;
+    }
+    case 'zuoyouhubo': {
+      if (needRuntime()) return false;
+      const role = findConsoleRole(get());
+      if (!role) return roleNotFound();
+      const on = args[0] === undefined ? true : args[0] === '1';
+      patchConsoleRole(get, set, role.characterId, (r) => ({ ...r, zuoyouhubo: on }));
+      pushToast(on ? tr('主角左右互搏：开') : tr('主角左右互搏：关'), 'success');
+      return false;
+    }
+    case 'transportwei': {
+      if (needRuntime()) return false;
+      const inn = moveWeiToAnotherInn(get, set);
+      if (inn) pushToast(tr('韦小宝去了{name}', { name: inn }), 'success');
+      else pushToast(tr('韦小宝不在当前场景，或还没和他说过话'), 'warn');
+      return false;
+    }
     default:
       return undefined;
   }
+}
+
+/**
+ * Console form of the classic story instructions (`AddItem(10,1)`, `Join 36`). Returns whether to
+ * close the console, or `undefined` when the input names no instruction.
+ */
+async function runStoryConsoleCommand(
+  get: () => GameStoreState,
+  set: (partial: Partial<GameStoreState>) => void,
+  raw: string
+): Promise<boolean | undefined> {
+  const call = parseStoryConsoleCall(raw);
+  if (!call) return undefined;
+  const { pushToast } = get();
+  const epoch = storySessionEpoch;
+  const extRt = await ensureModExtensionRuntime(get, set as Parameters<typeof ensureModExtensionRuntime>[1], {
+    onlyIfCoreScripts: true,
+  });
+  if (epoch !== storySessionEpoch) return true;
+  const host = get()._createLuaBridgeHost({
+    ensureInputBlocked: () => {
+      if (!get().isEventBlockingInput) set({ isEventBlockingInput: true });
+    },
+  });
+  const target = resolveStoryConsoleCall(extRt ? extRt.createStory(host) : createStoryContext(host), call);
+  if (!target) return undefined;
+  if (target.kind === 'retired') {
+    pushToast(tr('{name} 是原版的废弃指令，没有作用', { name: call.name }), 'info');
+    return false;
+  }
+  if (!get().runtime) {
+    pushToast(tr('请先开始游戏'), 'warn');
+    return false;
+  }
+  if (get().isEventRunning) {
+    pushToast(tr('剧情进行中，稍后再执行'), 'warn');
+    return false;
+  }
+  const report = (value: unknown) => {
+    if (typeof value === 'boolean' || typeof value === 'number' || (typeof value === 'string' && value)) {
+      pushToast(`${call.name} → ${String(value)}`, 'info');
+    } else pushToast(tr('已执行指令 {cmd}', { cmd: call.name }), 'success');
+  };
+  const fail = (err: unknown) =>
+    pushToast(
+      tr('指令 {cmd} 执行出错: {message}', { cmd: call.name, message: err instanceof Error ? err.message : String(err) }),
+      'warn'
+    );
+  const release = () => {
+    if (epoch !== storySessionEpoch) return;
+    set({ isEventRunning: false, isEventBlockingInput: false, cutsceneWaitActive: false, dialogue: null });
+  };
+  set({ isEventRunning: true });
+  try {
+    const out = target.run();
+    if (out instanceof Promise) {
+      // Dialogue, battles and walks need the screen: close the console and let them play out.
+      void out.then((v) => { if (epoch === storySessionEpoch) report(v); }, (err) => { if (epoch === storySessionEpoch) fail(err); }).finally(release);
+      return true;
+    }
+    report(out);
+  } catch (err) {
+    fail(err);
+  }
+  release();
+  return false;
 }
 
 export const useGameStore = create<GameStoreState>((set, get) => ({
@@ -2390,6 +2529,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       pushToast(tr('未找到战斗：{val}', { val: btlMatch[1] }), 'warn');
       return false;
     }
+    const story = await runStoryConsoleCommand(get, set, raw);
+    if (story !== undefined) return story;
     pushToast(tr('未知指令：{val}，输入 help 查看全部指令', { val: raw.split(/\s+/)[0] }), 'warn');
     return false;
   },
@@ -3011,6 +3152,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       // Story attribute/skill changes only announce members who are in the party (JYX2 behaviour).
       const isInParty = (roleId: number) => !!get().runtime?.party.some((p) => p.characterId === String(roleId));
 
+      const clampAttr = (key: RoleAttrCapKey, value: number) => {
+        const { attrCaps, attrMins } = getModRules();
+        return Math.max(attrMins[key], Math.min(attrCaps[key], value));
+      };
       const mutatePartyRole = (roleId: number, fn: (role: RoleInstance) => void) => {
         const sid = String(roleId);
         set((s) => {
@@ -3722,7 +3867,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         addMp: (rid, v, showHint = true) => {
           const name = (() => { const n = findPartyOrDef(rid)?.name; return n ? tMod(n) : tr('角色'); })();
           mutatePartyRole(rid, (r) => {
-            r.maxMp = Math.min(999, Math.max(0, r.maxMp + v));
+            r.maxMp = clampAttr('maxMp', r.maxMp + v);
             r.mp = Math.min(r.maxMp, Math.max(0, r.mp + v));
           });
           if (showHint && v !== 0 && isInParty(rid)) {
@@ -3731,79 +3876,79 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         },
         addAttack: (rid, v) => {
           mutatePartyRole(rid, (r) => {
-            r.attack = Math.min(100, Math.max(1, r.attack + v));
+            r.attack = clampAttr('attack', r.attack + v);
           });
           if (v !== 0 && isInParty(rid)) get().pushToast(tr('攻击力 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
         addDefence: (rid, v) => {
           mutatePartyRole(rid, (r) => {
-            r.defence = Math.min(100, Math.max(0, r.defence + v));
+            r.defence = clampAttr('defence', r.defence + v);
           });
           if (v !== 0 && isInParty(rid)) get().pushToast(tr('防御力 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
         addSpeed: (rid, v) => {
           mutatePartyRole(rid, (r) => {
-            r.qinggong = Math.min(100, Math.max(1, r.qinggong + v));
+            r.qinggong = clampAttr('qinggong', r.qinggong + v);
           });
           if (v !== 0 && isInParty(rid)) get().pushToast(tr('轻功 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
         addHeal: (rid, v) => {
           mutatePartyRole(rid, (r) => {
-            r.heal = Math.min(100, Math.max(0, r.heal + v));
+            r.heal = clampAttr('heal', r.heal + v);
           });
           if (v !== 0 && isInParty(rid)) get().pushToast(tr('医疗 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
         addQuanzhang: (rid, v) => {
           mutatePartyRole(rid, (r) => {
-            r.quanzhang = Math.min(100, Math.max(0, r.quanzhang + v));
+            r.quanzhang = clampAttr('quanzhang', r.quanzhang + v);
           });
           if (v !== 0 && isInParty(rid)) get().pushToast(tr('拳掌 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
         addYujian: (rid, v) => {
           mutatePartyRole(rid, (r) => {
-            r.yujian = Math.min(100, Math.max(0, r.yujian + v));
+            r.yujian = clampAttr('yujian', r.yujian + v);
           });
           if (v !== 0 && isInParty(rid)) get().pushToast(tr('御剑 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
         addShuadao: (rid, v) => {
           mutatePartyRole(rid, (r) => {
-            r.shuadao = Math.min(100, Math.max(0, r.shuadao + v));
+            r.shuadao = clampAttr('shuadao', r.shuadao + v);
           });
           if (v !== 0 && isInParty(rid)) get().pushToast(tr('耍刀 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
         addAnqi: (rid, v) => {
           mutatePartyRole(rid, (r) => {
-            r.anqi = Math.min(100, Math.max(0, r.anqi + v));
+            r.anqi = clampAttr('anqi', r.anqi + v);
           });
           if (v !== 0 && isInParty(rid)) get().pushToast(tr('暗器 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
         addQimen: (rid, v) => {
           mutatePartyRole(rid, (r) => {
-            r.qimen = Math.min(100, Math.max(0, r.qimen + v));
+            r.qimen = clampAttr('qimen', r.qimen + v);
           });
           if (v !== 0 && isInParty(rid)) get().pushToast(tr('特殊兵器 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
         addWuchang: (rid, v) => {
           mutatePartyRole(rid, (r) => {
-            r.wuxuechangshi = Math.min(100, Math.max(0, r.wuxuechangshi + v));
+            r.wuxuechangshi = clampAttr('wuxuechangshi', r.wuxuechangshi + v);
           });
           if (v !== 0 && isInParty(rid)) get().pushToast(tr('武学常识 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
         addAptitude: (rid, v) => {
           mutatePartyRole(rid, (r) => {
-            r.iq = Math.min(100, Math.max(1, r.iq + v));
+            r.iq = clampAttr('iq', r.iq + v);
           });
           if (v !== 0 && isInParty(rid)) get().pushToast(tr('资质 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
         addAttackPoison: (rid, v) => {
           mutatePartyRole(rid, (r) => {
-            r.attackPoison = Math.min(100, Math.max(0, r.attackPoison + v));
+            r.attackPoison = clampAttr('attackPoison', r.attackPoison + v);
           });
           if (v !== 0 && isInParty(rid)) get().pushToast(tr('带毒 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
         addAntiPoison: (rid, v) => {
           mutatePartyRole(rid, (r) => {
-            r.antiPoison = Math.min(100, Math.max(0, r.antiPoison + v));
+            r.antiPoison = clampAttr('antiPoison', r.antiPoison + v);
           });
           if (v !== 0 && isInParty(rid)) get().pushToast(tr('抗毒 {val}{v}', { val: v >= 0 ? '+' : '', v }), 'success');
         },
@@ -6049,6 +6194,7 @@ async function initBattleSession(
   clearBattleTimers();
   const { activeMod, runtime } = get();
   if (!runtime) return 'defeat';
+  if (debugQuickBattle && !playback) return 'victory';
   const epoch = storySessionEpoch;
 
   let selectedParty = runtime.party;
@@ -6975,4 +7121,23 @@ function checkBattleResolution(
 useGameStore.subscribe((state, prev) => {
   const before = prev.activeCustomPanel?.panelId;
   if (before && before !== state.activeCustomPanel?.panelId) customPanelResults.settle(before);
+});
+
+// "Held by" marks follow the party's equipment slots. Finishing a manual after a battle, or a MOD that
+// clears a slot itself, would otherwise leave the item locked to its last holder.
+useGameStore.subscribe((state, prev) => {
+  const rt = state.runtime;
+  const before = prev.runtime?.party;
+  if (!rt || !before || rt.party === before) return;
+  const holds = (party: RoleInstance[], ownerId: string, itemId: string) => {
+    const role = party.find((r) => r.characterId === ownerId);
+    return role && [role.weaponId, role.armorId, role.xiulianItemId].includes(itemId);
+  };
+  const freed = Object.entries(rt.itemOwners).filter(
+    ([itemId, ownerId]) => holds(before, ownerId, itemId) && holds(rt.party, ownerId, itemId) === false
+  );
+  if (!freed.length) return;
+  const itemOwners = { ...rt.itemOwners };
+  for (const [itemId] of freed) delete itemOwners[itemId];
+  useGameStore.setState({ runtime: { ...rt, itemOwners } });
 });

@@ -10,6 +10,7 @@ import {
   isProjectDirContent,
   MANAGED_PRUNE_PREFIXES,
   PROJECT_DIR_NOT_EMPTY,
+  wrapperCandidates,
 } from '../src/core/mod/modProjectFormat';
 import { ModPackageSchema } from '../src/core/schema/modSchema';
 import {
@@ -399,6 +400,15 @@ const IGNORED_SINGLE_JSON = new Set([
   '.jyx3-project.json',
 ]);
 
+/** `dir`, or the only project folder inside it (`<id>/<id>/`, as zip extraction leaves it). */
+export function resolveWrappedProjectDir(dir: string): string {
+  const hasManifest = (d: string) => fs.existsSync(path.join(d, 'mod.manifest.json'));
+  if (hasManifest(dir) || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return dir;
+  const subDirs = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory());
+  const hits = wrapperCandidates(subDirs).filter((e) => hasManifest(path.join(dir, e.name)));
+  return hits.length === 1 ? path.join(dir, hits[0].name) : dir;
+}
+
 export function scanLocalSourceDirectory(rawDirPath: string): ScanLocalSourceResult {
   const absDir = path.resolve(rawDirPath);
   if (!fs.existsSync(absDir) || !fs.statSync(absDir).isDirectory()) {
@@ -488,7 +498,8 @@ export function scanLocalSourceDirectory(rawDirPath: string): ScanLocalSourceRes
   // 3. Immediate subdirectories containing mod.manifest.json
   for (const ent of fs.readdirSync(absDir, { withFileTypes: true })) {
     if (!ent.isDirectory()) continue;
-    const subDir = path.join(absDir, ent.name);
+    const child = path.join(absDir, ent.name);
+    const subDir = seenPaths.has(absDir) ? child : resolveWrappedProjectDir(child);
     if (!fs.existsSync(path.join(subDir, 'mod.manifest.json'))) continue;
     try {
       const read = readProjectFromDisk(subDir);
@@ -1143,7 +1154,13 @@ export function createLocalWorkspaceMiddleware(projectRoot: string) {
           sendJson(res, 200, { ok: false, missing: true, error: `路径不存在: ${projectPath}` });
           return;
         }
-        const result = readProjectFromDisk(projectPath);
+        const read = readProjectFromDisk(projectPath);
+        // A single package file in the folder wins over a project nested below it.
+        const inner =
+          read.format === 'single-file' && !deserializeProjectFilesToMod(read.files).ok
+            ? resolveWrappedProjectDir(path.resolve(projectPath))
+            : read.projectPath;
+        const result = inner === read.projectPath ? read : readProjectFromDisk(inner);
         sendJson(res, 200, { ok: true, ...result });
         return;
       }

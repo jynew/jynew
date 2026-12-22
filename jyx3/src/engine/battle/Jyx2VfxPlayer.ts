@@ -285,14 +285,20 @@ function loadVfxMeshGeometry(meshUrl: string): Promise<THREE.BufferGeometry> {
         const m = obj as THREE.Mesh;
         if (!m.isMesh || !m.geometry) return;
         const cloned = m.geometry.clone();
+        // A particle draws the bare mesh. The unit-conversion scale some exporters leave on the node
+        // (x100) belongs to the scene object, so it must not reach the geometry.
+        const nodeScale = m.matrixWorld.getMaxScaleOnAxis();
         cloned.applyMatrix4(m.matrixWorld);
+        if (nodeScale >= 10) cloned.scale(1 / nodeScale, 1 / nodeScale, 1 / nodeScale);
         collected.push(cloned);
       });
       if (collected.length === 0) {
         return createBuiltinGeometry('builtin:quad');
       }
-      // Three.js FBXLoader keeps centimeter coordinates when no root UnitScaleFactor is set;
-      // normalize extreme centimeter meshes (> 25 units wide) into Unity meter scale (0.01)
+      // FBXLoader keeps the file's own units. Unity imports centimetre files (UnitScaleFactor 1 or
+      // 2.54) at 0.01, whatever the mesh size; files without a unit are judged by their size.
+      const unit = Number(group.userData?.unitScaleFactor);
+      const centimetres = Number.isFinite(unit) && unit > 0 && unit < 10;
       const merged = mergeGeometriesSimple(collected);
       for (const c of collected) {
         if (c !== merged) c.dispose();
@@ -302,7 +308,7 @@ function loadVfxMeshGeometry(meshUrl: string): Promise<THREE.BufferGeometry> {
         const sz = new THREE.Vector3();
         merged.boundingBox.getSize(sz);
         const maxDim = Math.max(sz.x, sz.y, sz.z);
-        if (maxDim > 25) {
+        if (centimetres || maxDim > 25) {
           merged.scale(0.01, 0.01, 0.01);
           merged.computeBoundingBox();
           merged.computeBoundingSphere();

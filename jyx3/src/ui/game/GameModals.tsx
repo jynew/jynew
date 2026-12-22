@@ -306,7 +306,7 @@ export const SystemModal: React.FC<{
               </div>
             )}
           </div>
-          <p className="config-help">{t('支持指令：{list}', { list: debugConsoleHelp() })}</p>
+          <p className="config-help">{t('支持指令：{list}', { list: debugConsoleHelp() })} | {t('原版剧情指令，如 AddItem(10,1)、Join(36)')}</p>
         </div>
       </div>
     );

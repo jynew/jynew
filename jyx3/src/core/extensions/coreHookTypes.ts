@@ -311,7 +311,11 @@ export interface SkillSupportHookResult {
   poison?: number;
   popupText?: string;
   popupTone?: CombatPopup['tone'];
-  extraPopups?: Array<{ col?: number; row?: number; unitId?: string; text: string; tone?: CombatPopup['tone'] }>;
+  /** CSS colour of the popup, replacing the tone's own (e.g. critical hits). */
+  popupColor?: string;
+  /** Font scale of the popup (1 = normal damage number, 0.5..2.5). */
+  popupScale?: number;
+  extraPopups?: Array<{ col?: number; row?: number; unitId?: string; text: string; tone?: CombatPopup['tone']; color?: string; scale?: number }>;
   logs?: string[];
 }
 
@@ -766,7 +770,14 @@ export type CustomPanelWidget =
       /** Animate value changes over this many ms (realtime bars). */
       animateMs?: number;
     }
-  | { kind: 'text'; lines: string[] }
+  | {
+      kind: 'text';
+      lines: string[];
+      /** Fixed height in px: the lines scroll inside this box instead of stretching the panel. */
+      height?: number;
+      /** With `height`: open (and stay, as lines are added) scrolled to the newest line at the bottom. */
+      stickToBottom?: boolean;
+    }
   | { kind: 'cards'; columns?: 1 | 2 | 3; items: CustomPanelCardItem[] }
   | {
       kind: 'cardDraft';
@@ -853,11 +864,15 @@ export interface DamageHookResult {
   damage: number;
   popupText?: string;
   popupTone?: CombatPopup['tone'];
+  /** CSS colour of the popup, replacing the tone's own (e.g. critical hits). */
+  popupColor?: string;
+  /** Font scale of the popup (1 = normal damage number, 0.5..2.5). */
+  popupScale?: number;
   dodged?: boolean;
   immune?: boolean;
   reflectDamage?: number;
   lifestealHp?: number;
-  extraPopups?: Array<{ col?: number; row?: number; unitId?: string; text: string; tone?: CombatPopup['tone'] }>;
+  extraPopups?: Array<{ col?: number; row?: number; unitId?: string; text: string; tone?: CombatPopup['tone']; color?: string; scale?: number }>;
   logs?: string[];
   /** Internal injury added to the target this hit (default `floor(damage / 10)`). */
   hurt?: number;

@@ -304,6 +304,8 @@ export class BattleStageRenderer {
   private loadedSessionKey: string | null = null;
   private loadedMeta: Jyx2SceneMeta | null = null;
   private fixtures?: SceneFixtures;
+  /** Plays the clips an arena GLB carries (spectators standing beside the field). */
+  private backdropMixer: THREE.AnimationMixer | null = null;
   private builtGridSig: string | null = null;
   private battleSpeed = 1;
   /** Animation time multiplier at the current battle speed (1× → 1, 2× → 0.55). */
@@ -318,6 +320,8 @@ export class BattleStageRenderer {
   private isLoadingAssets = false;
   private pendingUnitLoads = new Set<Promise<void>>();
   private floorRaycaster = new THREE.Raycaster();
+  /** Floor heights already sampled on the loaded arena (a ray through a whole arena takes tens of ms). */
+  private readonly floorCache = new Map<string, number | null>();
   private unitPickBox = new THREE.Box3();
   private unitPickHit = new THREE.Vector3();
   private cameraRig: CameraRig;
@@ -641,7 +645,17 @@ export class BattleStageRenderer {
       else finishCaveCutaway(bRoot);
       addLandscapeDetails(bRoot, this.backdropGroup, protectedNodes, terrainMesh, this.backdropMatAnims);
       optimizeStaticSceneBatches(bRoot, protectedNodes, this.backdropGroup, 24);
+      if (gltf.animations?.length) {
+        const mixer = new THREE.AnimationMixer(bRoot);
+        gltf.animations.forEach((clip, idx) => {
+          const action = mixer.clipAction(clip);
+          action.time = (idx * 0.43) % Math.max(0.1, clip.duration);
+          action.play();
+        });
+        this.backdropMixer = mixer;
+      }
       this.backdropGroup.updateMatrixWorld(true);
+      this.floorCache.clear();
       applySceneQuality(this.backdropGroup, this.quality, this.maxAnisotropy, this.samples);
 
       // Snap tiles and units onto loaded battle GLB floor heights (clamped against roof rays)
@@ -1271,6 +1285,7 @@ export class BattleStageRenderer {
       this.tileBatch.material.uniforms.inkTime.value = this.overlay.reducedMotion ? -1 : elapsed;
     }
     if (sunDir) this.water.update(elapsed, sunDir, sky);
+    this.backdropMixer?.update(dt);
     // Trigger delayed skill VFX synchronized with behitDelay
     for (let i = this.pendingVfxSpawns.length - 1; i >= 0; i--) {
       const sp = this.pendingVfxSpawns[i];
@@ -1524,6 +1539,9 @@ export class BattleStageRenderer {
 
   private sampleFloor(x: number, refY: number, z: number): number | null {
     if (this.backdropGroup.children.length === 0) return null;
+    const cacheKey = `${x},${refY},${z}`;
+    const cached = this.floorCache.get(cacheKey);
+    if (cached !== undefined) return cached;
     this.floorRaycaster.set(new THREE.Vector3(x, refY + 2.5, z), new THREE.Vector3(0, -1, 0));
     const hits = this.floorRaycaster.intersectObject(this.backdropGroup, true);
     let bestY: number | null = null;
@@ -1544,10 +1562,14 @@ export class BattleStageRenderer {
         bestY = h.point.y;
       }
     }
+    this.floorCache.set(cacheKey, bestY);
     return bestY;
   }
 
   private clearBackdrop(): void {
+    this.floorCache.clear();
+    this.backdropMixer?.stopAllAction();
+    this.backdropMixer = null;
     this.backdropMatAnims.clear();
     this.actorOccluded = false;
     this.lastOccCamPos.set(Infinity, Infinity, Infinity);

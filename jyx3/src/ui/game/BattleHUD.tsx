@@ -706,15 +706,17 @@ export function BattleHUD({
               </button>
             )}
             {!isLastUnactedRole(battle, u.unitId) && shown('wait') && (
-              <button disabled={off('wait')} onClick={performBattleWait}>
+              <button data-key="x" disabled={off('wait')} onClick={performBattleWait}>
                 <Hourglass />
                 {tr('等待')}
+                <KeyHint keyName="X" />
               </button>
             )}
             {shown('rest') && (
-              <button disabled={off('rest')} onClick={performBattleRest}>
+              <button data-key="c" disabled={off('rest')} onClick={performBattleRest}>
                 <Moon />
                 {tr('休息')}
+                <KeyHint keyName="C" />
               </button>
             )}
             {modActions.map((a) => (

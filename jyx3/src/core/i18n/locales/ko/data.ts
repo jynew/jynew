@@ -576,6 +576,7 @@ const messages: TranslationCatalog = {
   "未在内容中找到有效的 JSON 对象": "내용에서 유효한 JSON 객체를 찾을 수 없습니다",
   "未找到合法的 ZIP 中央目录结束标记 (EOCD)": "유효한 ZIP 중앙 디렉터리 종료 마커(EOCD)를 찾을 수 없습니다",
   "未找到可自动补全的同名武学特效配置": "자동 보완할 수 있는 동명 무학 이펙트 설정을 찾지 못했습니다",
+  "MOD 文件夹「{name}」无法读取：{error}": "MOD 폴더 \"{name}\"을(를) 읽을 수 없습니다: {error}",
   "未找到有效的 mod.manifest.json 或 .jyx3mod.json 工程文件": "유효한 mod.manifest.json 또는 .jyx3mod.json 프로젝트 파일을 찾을 수 없습니다",
   "未找到自定义表「{tid}」": "사용자 정의 테이블 '{tid}'을(를) 찾을 수 없습니다",
   "未知核心 Hook \"{hookName}\"，你是否想写 \"{suggestion}\"？": "알 수 없는 핵심 Hook \"{hookName}\"입니다. \"{suggestion}\"을(를) 입력하려 하셨나요?",

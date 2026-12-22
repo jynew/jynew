@@ -150,8 +150,9 @@ const server = http.createServer({
     res.writeHead(status, { 'cache-control': 'no-store', 'content-type': 'application/json; charset=utf-8', vary: 'Origin' });
     res.end(status === 204 ? undefined : JSON.stringify(payload));
   };
-  if (origin && !origins.has(origin)) return send(403, { ok: false, error: 'origin-not-allowed' });
+  // A blocked site may read this one refusal, so its page can say why instead of "check your network".
   if (origin) res.setHeader('access-control-allow-origin', origin);
+  if (origin && !origins.has(origin)) return send(403, { ok: false, error: 'origin-not-allowed' });
   if (req.method === 'OPTIONS') {
     res.setHeader('access-control-allow-methods', 'GET,POST,OPTIONS');
     res.setHeader('access-control-allow-headers', 'content-type,accept');

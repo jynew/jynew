@@ -873,7 +873,7 @@ function ItemEffects({ item }: { item: Item }) {
       {item.teachesSkillId && (
         <span>{tr('习得')} {tMod(mod.skills.find((s) => s.id === item.teachesSkillId)?.name)}</span>
       )}
-      {item.type === 'manual' && item.needMpType !== 'harmony' && (
+      {item.type === 'manual' && (item.needMpType === 'yin' || item.needMpType === 'yang') && (
         <span>{tr('需')}{item.needMpType === 'yin' ? tr('阴') : tr('阳')}{tr('性内力')}</span>
       )}
       {item.needCastration && <span className="ink-warning">{tr('需自宫方可习练')}</span>}

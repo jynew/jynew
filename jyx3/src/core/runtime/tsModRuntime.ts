@@ -51,6 +51,7 @@ import { ModRulesSchema, type CustomTableDef, type CustomTableRow, type ModPacka
 import { getModRules, mergeModRules, SAVE_RULES_KEY } from '../rules/modRules';
 import {
   createStoryContext,
+  type StoryContext,
   defineCustomPanel,
   defineEvent,
   defineMod,
@@ -1274,6 +1275,15 @@ export class TsModRuntime implements CoreHookInvoker {
     }
   }
 
+  /** The `ctx` story scripts receive, wired to this MOD's bridge hooks and APIs. */
+  createStory(bridgeHost: StoryBridgeHost): StoryContext {
+    return createStoryContext(bridgeHost, {
+      hasHook: (h) => this.hasHook(h),
+      invokeHookSync: (h, c, def) => this.invokeHookSync(h, c, def),
+      callCustomApi: (name, args) => this.callCustomApi(name, args),
+    });
+  }
+
   async runEventScript(
     triggerOrScriptKey: string,
     bridgeHost: StoryBridgeHost,
@@ -1294,11 +1304,7 @@ export class TsModRuntime implements CoreHookInvoker {
     }
 
     const modExports = this.loadModule(scriptKey);
-    const storyCtx = createStoryContext(bridgeHost, {
-      hasHook: (h) => this.hasHook(h),
-      invokeHookSync: (h, c, def) => this.invokeHookSync(h, c, def),
-      callCustomApi: (name, args) => this.callCustomApi(name, args),
-    });
+    const storyCtx = this.createStory(bridgeHost);
 
     let handler: ((ctx: typeof storyCtx) => unknown) | undefined;
     if (exportName) {

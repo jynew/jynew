@@ -107,6 +107,9 @@ export async function loadNativeCharacter(
     },
   });
 
+  // `setFromObject` skins with each bone's world matrix but reaches a skin before the bones beside it:
+  // on a fresh clone they are stale, and a rig with a scaled bind pose measured metres off the ground.
+  cloned.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(cloned);
   if (!box.isEmpty() && Number.isFinite(box.min.y) && Math.abs(box.min.y) > 0.08) {
     cloned.position.y -= box.min.y;

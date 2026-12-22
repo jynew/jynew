@@ -60,6 +60,8 @@ interface FloatingPopup {
   y: number;
   text: string;
   tone: 'damage' | 'heal' | 'poison' | 'info' | 'skill' | 'hurt' | 'mp' | 'item';
+  color?: string;
+  scale?: number;
 }
 
 type EventItemTarget = { kind: 'npc' | 'chest' | 'portal'; id: string };
@@ -942,6 +944,8 @@ export const GamePlayView: React.FC = () => {
               y: Math.max(52, sc.y - row * 26),
               text: p.text,
               tone: p.tone,
+              color: p.color,
+              scale: p.scale,
             });
           }
         }
@@ -1038,6 +1042,8 @@ export const GamePlayView: React.FC = () => {
             style={{
               left: p.x,
               top: p.y,
+              color: p.color,
+              fontSize: p.scale ? `${1.5 * p.scale}rem` : undefined,
               textShadow:
                 '0 2px 3px rgba(0,0,0,0.98), 0 -1px 2px rgba(0,0,0,0.95), -1px 0 2px rgba(0,0,0,0.95), 1px 0 2px rgba(0,0,0,0.95)',
             }}

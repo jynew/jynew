@@ -4630,6 +4630,18 @@ export class WuxiaEngine {
     this.characterCollidersActive = obstacles.length > 0;
   }
 
+  /**
+   * Whether an NPC/object event can be used. Target nodes only decorate an event: a story that hides
+   * them and then assigns the event a new script (another character took the spot) keeps it usable.
+   */
+  private isNpcEventActive(npc: SceneDef['npcs'][number], obj: THREE.Object3D): boolean {
+    if (obj.visible) return true;
+    if (npc.eventIndex === undefined || !npc.targetNodePaths?.length) return false;
+    const ov = this.eventOverrides[`${this.currentSceneDef?.id}:${npc.eventIndex}`];
+    if (!ov || ov.visible === false || this.hiddenEntities.has(npc.id)) return false;
+    return [ov.interactiveEventId, ov.useItemEventId, ov.enterEventId].some((id) => this.isValidEventId(id));
+  }
+
   private checkProximity(): void {
     if (!this.currentSceneDef) return;
     const forward = this.player.getForwardDir();
@@ -4681,7 +4693,7 @@ export class WuxiaEngine {
 
     for (const npc of this.currentSceneDef.npcs) {
       const entry = this.entityObjects.get(`npc:${npc.id}`);
-      if (!entry || !entry.obj.visible) continue;
+      if (!entry || !this.isNpcEventActive(npc, entry.obj)) continue;
 
       const ov =
         npc.eventIndex !== undefined
@@ -4849,7 +4861,7 @@ export class WuxiaEngine {
       for (const npc of this.currentSceneDef.npcs) {
         if (npc.eventIndex === undefined) continue;
         const ent = this.entityObjects.get(`npc:${npc.id}`);
-        if (ent && !ent.obj.visible) continue;
+        if (ent && !this.isNpcEventActive(npc, ent.obj)) continue;
         const ov = this.eventOverrides[`${this.currentSceneDef.id}:${npc.eventIndex}`];
         const effEnter = ov?.enterEventId ?? npc.enterEventId;
         if (!this.isValidEventId(effEnter)) continue;

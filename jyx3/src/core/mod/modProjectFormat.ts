@@ -656,6 +656,30 @@ function parseJsonSafe<T>(
   }
 }
 
+/** Subfolders looked into when a folder has no manifest of its own (keeps big folders cheap). */
+const MAX_WRAPPER_SUBDIRS = 8;
+
+/** Subfolders worth checking for a wrapped project; empty when there are too many. */
+export function wrapperCandidates<T extends { name: string }>(subDirs: readonly T[]): T[] {
+  const dirs = subDirs.filter((d) => !d.name.startsWith('.') && d.name !== '__MACOSX');
+  return dirs.length > MAX_WRAPPER_SUBDIRS ? [] : dirs;
+}
+
+/**
+ * Extracting a shared MOD zip often yields `<id>/<id>/mod.manifest.json`. Given the
+ * subfolders of a folder without a manifest, returns the only one holding a project;
+ * undefined when there is none or more than one.
+ */
+export async function findWrappedProject<T extends { name: string }>(
+  subDirs: readonly T[],
+  hasManifest: (dir: T) => boolean | Promise<boolean>
+): Promise<T | undefined> {
+  const candidates = wrapperCandidates(subDirs);
+  const flags = await Promise.all(candidates.map((d) => hasManifest(d)));
+  const hits = candidates.filter((_, i) => flags[i]);
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
 export function deserializeProjectFilesToMod(
   rawFiles: Record<string, string>
 ): DeserializeProjectResult {

@@ -576,6 +576,7 @@ const messages: TranslationCatalog = {
   "未在内容中找到有效的 JSON 对象": "No valid JSON object found in content",
   "未找到合法的 ZIP 中央目录结束标记 (EOCD)": "Valid ZIP End of Central Directory (EOCD) signature not found",
   "未找到可自动补全的同名武学特效配置": "No matching classic martial art VFX configs found for auto-binding",
+  "MOD 文件夹「{name}」无法读取：{error}": "MOD folder \"{name}\" could not be read: {error}",
   "未找到有效的 mod.manifest.json 或 .jyx3mod.json 工程文件": "No valid mod.manifest.json or .jyx3mod.json project file found",
   "未找到自定义表「{tid}」": "Custom table \"{tid}\" not found",
   "未知核心 Hook \"{hookName}\"，你是否想写 \"{suggestion}\"？": "Unknown core hook \"{hookName}\". Did you mean \"{suggestion}\"?",

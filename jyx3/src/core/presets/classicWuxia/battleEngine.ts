@@ -80,6 +80,18 @@ export interface CombatPopup {
   row: number;
   text: string;
   tone: 'damage' | 'heal' | 'poison' | 'info' | 'hurt' | 'mp' | 'item';
+  /** CSS colour replacing the tone's own (critical hits, special effects). */
+  color?: string;
+  /** Font scale relative to a normal damage number (1); clamped to 0.5..2.5. */
+  scale?: number;
+}
+
+/** `color` / `scale` of a popup returned by a MOD hook, with invalid values dropped. */
+function popupStyle(color: unknown, scale: unknown): Pick<CombatPopup, 'color' | 'scale'> {
+  return {
+    ...(typeof color === 'string' && color.trim() ? { color: color.trim() } : {}),
+    ...(typeof scale === 'number' && Number.isFinite(scale) ? { scale: Math.max(0.5, Math.min(2.5, scale)) } : {}),
+  };
 }
 
 export interface BattleState {
@@ -1374,6 +1386,7 @@ function normalizePopupsFromHook(
       row: typeof p.row === 'number' ? p.row : (defaultCoord?.row ?? 0),
       text: p.text,
       tone,
+      ...popupStyle(p.color, p.scale),
     });
   });
   return out;
@@ -2560,6 +2573,7 @@ function executeSkillImpl(
           row: target.row,
           text: res.popupText ? String(res.popupText) : t('医疗+{val}', { val: Math.max(0, realHeal) }),
           tone: res.popupTone ?? 'heal',
+          ...popupStyle(res.popupColor, res.popupScale),
         });
         if (res.extraPopups) {
           popups.push(...normalizePopupsFromHook(res.extraPopups, `sp_${target.unitId}`, { col: target.col, row: target.row }));
@@ -2648,7 +2662,7 @@ function executeSkillImpl(
               : defaults;
         if (res.dodged || res.immune) {
           const text = res.popupText || (res.dodged ? t('闪避') : t('免疫'));
-          popups.push({ id: `p_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`, col: target.col, row: target.row, text, tone: res.popupTone || 'info' });
+          popups.push({ id: `p_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`, col: target.col, row: target.row, text, tone: res.popupTone || 'info', ...popupStyle(res.popupColor, res.popupScale) });
           logs.push(t('{name} {popupText}了 {name2} 的【{name3}】！', { name: tMod(target.role.name), popupText: text, name2: tMod(caster.role.name), name3: tMod(skill.name) }));
           if (res.logs) logs.push(...toLuaArray<string>(res.logs).map(String));
           continue;
@@ -2675,7 +2689,7 @@ function executeSkillImpl(
         const hpDamage = Math.max(0, finiteInt(res.damage) ?? 0);
         if (hpDamage > 0) {
           target.role.hp = Math.max(0, target.role.hp - hpDamage);
-          popups.push({ id: `p_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`, col: target.col, row: target.row, text: res.popupText || `-${hpDamage}`, tone: res.popupTone || 'damage' });
+          popups.push({ id: `p_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`, col: target.col, row: target.row, text: res.popupText || `-${hpDamage}`, tone: res.popupTone || 'damage', ...popupStyle(res.popupColor, res.popupScale) });
         }
         if (res.extraPopups) {
           popups.push(...normalizePopupsFromHook(res.extraPopups, `xp_${target.unitId}`, { col: target.col, row: target.row }));
@@ -2897,6 +2911,7 @@ function executeSkillImpl(
         row: target.row,
         text: popupText,
         tone: popupTone,
+        ...popupStyle(extra.popupColor, extra.popupScale),
       });
 
       if (reflectDamage > 0 && caster.alive) {
@@ -3440,6 +3455,7 @@ export function executeItemInBattle(
       row: target.row,
       text: popupText,
       tone: res.popupTone ?? (dodged ? 'info' : 'damage'),
+      ...popupStyle(res.popupColor, res.popupScale),
     });
     if (poisonAdd > 0) {
       popups.push({
@@ -4200,6 +4216,24 @@ function computeBestAIActionImpl(
       cheap: number;
     }> = [];
 
+    // Except for lines, the covered cells follow from the aimed cell alone: many moves share each aim.
+    const coverByAim = new Map<SkillDef, Map<number, { affected: GridCoord[]; hit: BattleUnit[] }>>();
+    const coverAt = (movePos: GridCoord, targetPos: GridCoord, skill: SkillDef, level: number) => {
+      let byAim = coverByAim.get(skill);
+      if (!byAim) coverByAim.set(skill, (byAim = new Map()));
+      const cached = skill.coverType === 'LINE' ? undefined : byAim.get(at(targetPos));
+      if (cached) return cached;
+      const affected = getAffectedCells(movePos, targetPos, skill, state.grid, level, hooks);
+      const hit: BattleUnit[] = [];
+      for (const c of affected) {
+        const foe = foeAt.get(at(c));
+        if (foe) hit.push(foe);
+      }
+      const cover = { affected, hit };
+      if (skill.coverType !== 'LINE') byAim.set(at(targetPos), cover);
+      return cover;
+    };
+
     for (const movePos of candidateMoves) {
       const virtualCaster: BattleUnit = {
         ...unit,
@@ -4212,14 +4246,7 @@ function computeBestAIActionImpl(
         const targets = getCastableTargets(virtualCaster, skill, state.grid, learned.level);
 
         for (const targetPos of targets) {
-          const affected = getAffectedCells(
-            movePos,
-            targetPos,
-            skill,
-            state.grid,
-            learned.level,
-            hooks
-          );
+          const { affected, hit } = coverAt(movePos, targetPos, skill, learned.level);
 
           if (isHeal) {
             let score = 0;
@@ -4235,29 +4262,43 @@ function computeBestAIActionImpl(
             }
             continue;
           }
-          const hit: BattleUnit[] = [];
-          for (const c of affected) {
-            const foe = foeAt.get(at(c));
-            if (foe) hit.push(foe);
-          }
           if (!hit.length) continue;
           attacks.push({ movePos, caster: virtualCaster, skill, level: learned.level, targetPos, hit, cheap: 0 });
         }
       }
     }
 
+    // The built-in estimate only depends on where caster and aim stand through their distances to the
+    // foe, so one value serves every move × aim with the same pair. A wide skill among many foes
+    // otherwise repeats the same estimate several hundred thousand times per turn.
+    const cheapEstimates = new Map<SkillDef, Map<BattleUnit, Map<number, number>>>();
+    const cheapEstimate = (a: (typeof attacks)[number], foe: BattleUnit): number => {
+      let byFoe = cheapEstimates.get(a.skill);
+      if (!byFoe) cheapEstimates.set(a.skill, (byFoe = new Map()));
+      let byDist = byFoe.get(foe);
+      if (!byDist) byFoe.set(foe, (byDist = new Map()));
+      const key = manhattan(a.movePos, foe) * 4096 + manhattan(a.targetPos, foe);
+      let est = byDist.get(key);
+      if (est === undefined) {
+        est = estimateSkillDamage(a.caster, foe, a.skill, a.level, mod, { units: state.units, targetCenterPos: a.targetPos }, null);
+        byDist.set(key, est);
+      }
+      return est;
+    };
     const scoreAttack = (a: (typeof attacks)[number], withHooks: boolean): number => {
       let score = 0;
       for (const foe of a.hit) {
-        const est = estimateSkillDamage(
-          a.caster,
-          foe,
-          a.skill,
-          a.level,
-          mod,
-          { units: state.units, targetCenterPos: a.targetPos },
-          withHooks ? hooks : null
-        );
+        const est = withHooks
+          ? estimateSkillDamage(
+              a.caster,
+              foe,
+              a.skill,
+              a.level,
+              mod,
+              { units: state.units, targetCenterPos: a.targetPos },
+              hooks
+            )
+          : cheapEstimate(a, foe);
         score += est * (unit.role.zuoyouhubo ? 2 : 1);
         if (foe.role.hp <= est) score += 180;
       }

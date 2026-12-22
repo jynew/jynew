@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
 import { useResolvedAssetUrl } from '../../assets/assetResolver';
 import { audioEngine } from '../../assets/audioEngine';
@@ -570,6 +570,36 @@ const CardDraftStage: React.FC<CardDraftStageProps> = ({ widget, theme, onTrigge
   );
 };
 
+/** A text widget; with `height` it is a scrolling box that may follow its newest line. */
+function TextBlock({
+  height,
+  stickToBottom,
+  count,
+  children,
+}: {
+  height?: number;
+  stickToBottom?: boolean;
+  count: number;
+  children: React.ReactNode;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const fixed = Number(height) > 0 ? Math.max(80, Number(height)) : undefined;
+  useLayoutEffect(() => {
+    if (fixed && stickToBottom && box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [fixed, stickToBottom, count]);
+  return (
+    <div
+      ref={box}
+      className={'cp-text-block' + (fixed ? ' cp-text-block--scroll' : '')}
+      style={fixed ? { height: `min(${fixed}px, 60cqh)` } : undefined}
+      data-scroll={fixed ? 'detail' : undefined}
+      tabIndex={fixed ? 0 : undefined}
+    >
+      {children}
+    </div>
+  );
+}
+
 /**
  * Sandboxed declarative UI panel rendered on demand when a MOD calls `jyx3.ui.openPanel(panelId, params)`
  * and provides a `ui.renderCustomPanel` hook. Zero raw HTML/JS execution — styled in JYX3 Ink-Wash & Ritual Wuxia themes.
@@ -895,11 +925,11 @@ export const CustomModPanelModal: React.FC = () => {
     if (w.kind === 'text') {
       const lines = toLuaArray<string>(w.lines);
       return (
-        <div key={`w_text_${idx}`} className="cp-text-block">
+        <TextBlock key={`w_text_${idx}`} height={w.height} stickToBottom={w.stickToBottom} count={lines.length}>
           {lines.map((ln, i) => (
             <div key={i}>{renderPanelRichText(ln, theme)}</div>
           ))}
-        </div>
+        </TextBlock>
       );
     }
 

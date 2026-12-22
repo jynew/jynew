@@ -20,6 +20,16 @@ export function getModelProfile(modelUrl: string | undefined | null): ModelProfi
   return source()?.[modelUrl];
 }
 
+/** The model declared (`sceneSkins`) to stand in for a scene actor with one of these skinned meshes. */
+export function findSceneSkinModel(skinNames: readonly string[]): string | undefined {
+  if (!skinNames.length) return undefined;
+  const wanted = new Set(skinNames.map((n) => n.toLowerCase()));
+  for (const [url, profile] of Object.entries(source() ?? {})) {
+    if (profile.motionRig && profile.sceneSkins?.some((n) => wanted.has(n.toLowerCase()))) return url;
+  }
+  return undefined;
+}
+
 /**
  * The URL to fetch for a model: drops a `#variant` suffix that only selects a profile. Keeps
  * `#node=` fragments, which address a node inside a scene GLB.
