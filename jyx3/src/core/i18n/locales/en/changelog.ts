@@ -2,6 +2,10 @@ import type { TranslationCatalog } from '../../types';
 
 /** Store home footer release notes (`src/core/meta/changelog.ts`). */
 const messages: TranslationCatalog = {
+  "修复剧情设为需要轻功的地点，队中有人轻功达到 75 仍无法进入的问题": "Fixed places a story opens to parties with high Agility staying closed even with a member at 75",
+  "修复队友离队期间得到的物品，归队后没有交给玩家的问题，读取旧存档会自动补发": "Fixed items a companion received while away not being handed over when they rejoin; loading an older save now delivers them",
+  "可导入 V1 版本的存档继续游戏，需要 MOD 提供支持": "V1 saves can be imported to continue playing, for MODs that support it",
+  "MOD 制作：战斗状态可显示自定义文字标签": "MOD authoring: battle statuses can show custom text tags",
   "修复从压缩包解压后多套了一层文件夹的 MOD 无法打开的问题": "Fixed MODs that would not open when unzipping left an extra folder around them",
   "修复部分武功特效大小异常、把整个画面染色的问题": "Fixed some skill effects being hugely oversized and tinting the whole screen",
   "修复敌人众多、武功范围很大时，敌方思考会让画面卡住的问题": "Fixed the game freezing while the AI plans its turn in battles with many units and wide-area skills",

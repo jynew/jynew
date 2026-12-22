@@ -18,6 +18,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '2.0.15',
+    date: '2026-12-22',
+    items: [
+      '修复剧情设为需要轻功的地点，队中有人轻功达到 75 仍无法进入的问题',
+      '修复队友离队期间得到的物品，归队后没有交给玩家的问题，读取旧存档会自动补发',
+      '可导入 V1 版本的存档继续游戏，需要 MOD 提供支持',
+      'MOD 制作：战斗状态可显示自定义文字标签',
+    ],
+  },
+  {
     version: '2.0.14',
     date: '2026-12-22',
     items: [
