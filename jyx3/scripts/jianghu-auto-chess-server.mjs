@@ -20,7 +20,7 @@ const { createTactics } = await import(pathToFileURL(path.join(built, 'tactics.m
 const prefix = process.env.JYX3_AUTOCHESS_PREFIX || '/api/jyx3-auto-chess/v3';
 const file = process.env.JYX3_AUTOCHESS_DATA || '/var/lib/jyx3-auto-chess-v3/rooms.json';
 const origins = new Set((process.env.JYX3_AUTOCHESS_ORIGINS ||
-  'https://jynew.github.io,http://localhost:1420,http://127.0.0.1:1420,http://tauri.localhost,https://tauri.localhost,tauri://localhost'
+  'https://jynew.github.io,https://jyx3.skccs.com,http://localhost:1420,http://127.0.0.1:1420,http://tauri.localhost,https://tauri.localhost,tauri://localhost'
 ).split(',').map((x) => x.trim()).filter(Boolean));
 const tactics = createTactics(JSON.parse(fs.readFileSync(path.join(built, 'rules.json'), 'utf8')));
 const ledger = openLedger(file);

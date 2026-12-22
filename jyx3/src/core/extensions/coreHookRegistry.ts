@@ -69,6 +69,7 @@ const HOOK_KEY_MAP: Record<CoreHookName, true> = {
   'game.onSettingChange': true,
   'game.onSave': true,
   'game.onLoad': true,
+  'game.onImportV1': true,
   'game.formatSaveSummary': true,
   'game.canSave': true,
   'game.canLoad': true,

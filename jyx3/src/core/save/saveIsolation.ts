@@ -82,6 +82,7 @@ export function formatSaveSlotTitle(slotId: string, fallbackIndex?: number): str
     : fallbackIndex !== undefined
       ? fallbackIndex + 1
       : 1;
+  if (slotId.startsWith('v1_')) return t('旧版存档 {num}', { num: slotNum });
   const locale = getLocale();
   if (locale === 'zh-CN' || locale === 'zh-TW') {
     const cnNum = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'][slotNum] ?? String(slotNum);

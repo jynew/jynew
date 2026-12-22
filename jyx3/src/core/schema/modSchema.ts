@@ -713,6 +713,8 @@ export const Jyx2ModMetaSchema = z.object({
   titleBgUrl: z.string().optional(),
   moneyItemId: z.string().default('174'),
   worldMapSceneId: z.string().default('1000'),
+  /** Ids this MOD had in the 1.x (Unity) game, so its old saves can be transferred. Default: the MOD's own id. */
+  v1SaveIds: z.array(z.string().min(1)).optional(),
   titleMusicId: z.string().default('16'),
   defaultRoleName: z.string().default('小虾米'),
   useJyx2Roller: z.boolean().default(true),
@@ -875,7 +877,7 @@ export type BuffStats = z.infer<typeof BuffStatsSchema>;
 /**
  * A battle status effect (`data/buffs.json`). Units hold stacks in `BattleUnit.buffs[id]`; a buff
  * with a `duration` counts down on its bearer's own turns. Stacks of an id without a definition are
- * left to the MOD's scripts and shown by id.
+ * left to the MOD's scripts; the HUD does not show them.
  */
 export const BuffDefSchema = z.object({
   id: z.string().min(1),
@@ -883,6 +885,11 @@ export const BuffDefSchema = z.object({
   description: z.string().optional(),
   /** Image path (MOD asset or URL), or one or two characters drawn as the icon. */
   icon: z.string().optional(),
+  /**
+   * Shown in the battle HUD as text instead of an icon. Rich text (`<color=#64ff00>…</color>`); `$n`
+   * is replaced by the stacks. An empty string shows nothing.
+   */
+  text: z.string().optional(),
   /** Icon tint and the side it counts for. */
   kind: z.enum(['buff', 'debuff', 'neutral']).optional(),
   color: z.string().optional(),

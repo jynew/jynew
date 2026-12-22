@@ -4,6 +4,7 @@ import { Back, KeyHint } from './controls/Controls';
 import { GameSettings } from './GameSettings';
 import { GameLoadingScreen } from './GameLoadingScreen';
 import { SaveSheet } from './SaveSheet';
+import { useNewV1Saves, V1ImportSheet } from './V1ImportSheet';
 import { Confirm, Sheet, Meter, Portrait, sampleId } from './Ink';
 import './title.css';
 import { useResolvedAssetUrl } from '../../assets/assetResolver';
@@ -52,6 +53,7 @@ export const TitleScreen: React.FC = () => {
   const [newGameParams, setNewGameParams] = useState<Record<string, unknown>>({});
   const [pendingConfirm, setPendingConfirm] = useState<{ text: string; params: Record<string, unknown>; skipSetup?: boolean } | null>(null);
   const newGameRequest = useTitleFlowStore((s) => s.newGameRequest);
+  const v1Saves = useNewV1Saves();
 
   const protDef =
     activeMod.characters.find((c) => c.id === activeMod.protagonistId) ?? activeMod.characters[0];
@@ -416,6 +418,9 @@ export const TitleScreen: React.FC = () => {
         </Sheet>
       )}
       {subView === 'load' && <SaveSheet mode="load" onBack={back} allowDelete />}
+      {subView === 'home' && v1Saves.sources.length > 0 && (
+        <V1ImportSheet found={v1Saves.sources} onClose={v1Saves.dismiss} />
+      )}
       {subView === 'settings' && <GameSettings onBack={back} />}
       {subView === 'info' && (
         <Sheet id="info" title={t('版本信息与开源致谢')} seal={t('题记')} onBack={back}>

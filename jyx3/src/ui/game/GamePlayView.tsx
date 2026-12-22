@@ -52,6 +52,7 @@ import {
 } from './GameModals';
 import type { BoatPromptInfo } from '../../engine/core/types';
 import { t as tr, tMod } from '../../core/i18n';
+import { sceneEntryBlock } from '../../core/rpg/sceneEntry';
 import { useLocale } from '../common/useI18n';
 
 interface FloatingPopup {
@@ -1364,10 +1365,7 @@ export const GamePlayView: React.FC = () => {
                 })
                 .map((p) => {
                   const isLocked =
-                    !runtime.flags.openall &&
-                    runtime.flags[`SceneEntraceCondition_${p.targetSceneId}`] !== 0 &&
-                    (p.enterCondition === 1 ||
-                      (p.enterCondition === 2 && !runtime.party.some((r) => r.qinggong >= 75)));
+                    sceneEntryBlock({ id: p.targetSceneId, isWorldMap: false }, p.enterCondition, runtime) !== null;
                   return (
                     <button
                       key={p.id}

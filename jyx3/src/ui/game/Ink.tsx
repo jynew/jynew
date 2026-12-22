@@ -463,7 +463,8 @@ export function isNeutralGreyColor(color: string): boolean {
   return max - Math.min(r, g, b) <= 12 && max >= 0x60 && max <= 0xc8;
 }
 
-export function renderRichWuxiaText(raw: string): React.ReactNode {
+/** `strength`: percent of the marked colour kept; the rest is the surrounding text colour. */
+export function renderRichWuxiaText(raw: string, strength = 41): React.ReactNode {
   const parts = raw.split(/(<color=[^>]+>.*?<\/color>)/gis);
   return parts.map((part, idx) => {
     const m = /^<color=([^>]+)>(.*?)<\/color>$/is.exec(part);
@@ -478,7 +479,7 @@ export function renderRichWuxiaText(raw: string): React.ReactNode {
       return (
         <span
           key={idx}
-          style={{ color: `color-mix(in srgb, ${m[1]} 41%, currentColor)` }}
+          style={{ color: `color-mix(in srgb, ${m[1]} ${strength}%, currentColor)` }}
           className="font-bold"
         >
           {m[2]}

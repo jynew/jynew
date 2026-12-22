@@ -1,12 +1,16 @@
 import { create } from 'zustand';
 import { countStoryUpdate, pendingStoryYield, settleStoryResult } from './storyYield';
 import { audioEngine, resolveModMusicPrefix } from '../assets/audioEngine';
-import { AUTOSAVE_SLOT_ID, resolveAutosaveSlotId } from '../core/save/saveIsolation';
+import { AUTOSAVE_SLOT_ID, filterSavesForMod, resolveAutosaveSlotId } from '../core/save/saveIsolation';
+import { convertV1Archive, pickImportSlots, type V1SaveBundle } from '../core/save/v1Save';
+import { setSceneObjectVisible } from '../core/rpg/sceneObjects';
 import { getModRules, mergeModRules, SAVE_RULES_KEY, setModRulesSource, type RoleAttrCapKey } from '../core/rules/modRules';
 import { parseStoryConsoleCall, resolveStoryConsoleCall } from '../core/runtime/storyConsole';
 import { createStoryContext } from '../sdk/story';
 import { getPartyLeader, reorderParty } from '../core/rpg/partyOrder';
 import { migrateSaveSexes, normalizeSex, sexIdOfKind, sexKind } from '../core/rpg/sex';
+import { sceneEntryBlock } from '../core/rpg/sceneEntry';
+import { claimStuckCompanionItems } from '../core/save/companionItemRepair';
 import type { BattleEnemySlot, ModRules } from '../core/schema/modSchema';
 import type { DynamicBattleEnemySpec } from '../sdk/story';
 import { resolveDynamicBattleArena } from '../core/mod/dynamicBattleArena';
@@ -594,6 +598,11 @@ interface GameStoreState {
   closeShop: () => void;
 
   saveToSlot: (slotId: string, label?: string) => Promise<void>;
+  /**
+   * Turns 1.x saves into saves of the active MOD, in free slots only, and hands the MOD's own 1.x files
+   * to `game.onImportV1`. Returns how many saves were written and which archives could not be used.
+   */
+  importV1Saves: (bundle: V1SaveBundle) => Promise<{ imported: number; failed: number[]; modData: boolean }>;
   /** `game.canSave` verdict (`jyx2Meta.saveWorldMapOnly` by default); autosave when slotId is `autosave`. */
   checkCanSave: (slotId: string) => { allow: boolean; reason?: string };
   /** `game.canLoad` verdict while playing. */
@@ -1435,21 +1444,14 @@ function checkPortalCanEnter(
   runtime: GameRuntimeState,
   pushToast: (text: string, tone?: 'info' | 'success' | 'warn') => void
 ): boolean {
-  if (
-    !nextScene.isWorldMap &&
-    enterCondition === 1 &&
-    !runtime.flags.openall &&
-    runtime.flags[`SceneEntraceCondition_${nextScene.id}`] !== 0
-  ) {
+  const block = sceneEntryBlock(nextScene, enterCondition, runtime);
+  if (block === 'locked') {
     pushToast(tr('尚不知此地去向，可往各客栈向店小二打听江湖风声。'), 'warn');
     return false;
   }
-  if (enterCondition === 2 && !runtime.flags.openall && runtime.flags[`SceneEntraceCondition_${nextScene.id}`] !== 0) {
-    const hasQinggong = runtime.party.some((r) => r.qinggong >= 75);
-    if (!hasQinggong) {
-      pushToast(tr('山崖陡峭，需要队中有人轻功 ≥ 75 方可攀登！'), 'warn');
-      return false;
-    }
+  if (block === 'qinggong') {
+    pushToast(tr('山崖陡峭，需要队中有人轻功 ≥ 75 方可攀登！'), 'warn');
+    return false;
   }
   return true;
 }
@@ -1564,17 +1566,6 @@ function addLegacyEventDelta(current: number, delta: number): number {
   if (delta === -2) return current;
   if (delta >= 0) return current + delta;
   return -1;
-}
-
-function normalizeLegacyUnityPath(path: string): string {
-  return path.split('/').map((segment) => {
-    const unquoted = segment.length >= 2 && segment.startsWith('"') && segment.endsWith('"')
-      ? segment.slice(1, -1)
-      : segment;
-    return unquoted.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex: string) =>
-      String.fromCharCode(Number.parseInt(hex, 16))
-    );
-  }).join('/');
 }
 
 /** Normalizes a `{ allow, reason }` hook answer (anything malformed keeps `fallback`). */
@@ -2200,7 +2191,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       screenDark: false,
       screenVignette: false,
       runtime: {
-        ...migrateSaveSexes(runtime),
+        ...claimStuckCompanionItems(migrateSaveSexes(runtime)),
         sceneId: scene?.id ?? runtime.sceneId,
         eventOverrides: repairLegacyTriggerOverrides(cloned, runtime.eventOverrides),
         modData: runtime.modData ?? {},
@@ -4365,45 +4356,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           const rt = get().runtime;
           if (!rt) return;
           const targetSc = !sc || sc === '' ? rt.sceneId : String(sc);
-          const scDef = get().activeMod.scenes.find((s) => s.id === targetSc);
-          const hide = stateVal === '' || stateVal === '0' || stateVal === 'false';
-          const stateKey = `${targetSc}:${objPath}`;
-          const cleanObjPath = normalizeLegacyUnityPath(objPath.replace(/^Level\//, ''));
-          const matchedNpcs =
-            scDef?.npcs.filter((n) =>
-              n.targetNodePaths?.some((p) => {
-                const cleanP = normalizeLegacyUnityPath(p.replace(/^Level\//, ''));
-                return (
-                  cleanP === cleanObjPath ||
-                  cleanP.endsWith('/' + cleanObjPath) ||
-                  cleanP.startsWith(cleanObjPath + '/') ||
-                  cleanP.includes('/' + cleanObjPath + '/')
-                );
-              })
-            ) ?? [];
-          set((s) => {
-            if (!s.runtime) return s;
-            const nextHidden = new Set(s.runtime.hiddenEntities);
-            for (const n of matchedNpcs) {
-              if (hide) {
-                nextHidden.add(n.id);
-                nextHidden.delete(`show:${n.id}`);
-              } else {
-                nextHidden.delete(n.id);
-                nextHidden.add(`show:${n.id}`);
-              }
-            }
-            return {
-              runtime: {
-                ...s.runtime,
-                hiddenEntities: Array.from(nextHidden),
-                sceneObjectStates: {
-                  ...s.runtime.sceneObjectStates,
-                  [stateKey]: !hide,
-                },
-              },
-            };
-          });
+          const visible = !(stateVal === '' || stateVal === '0' || stateVal === 'false');
+          set((s) =>
+            s.runtime
+              ? {
+                  runtime: {
+                    ...s.runtime,
+                    ...setSceneObjectVisible(s.activeMod, s.runtime, targetSc, objPath, visible),
+                  },
+                }
+              : s
+          );
         },
         fixMapObject: (key, val) => {
           set((s) =>
@@ -5433,6 +5396,28 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     pushToast(tr('已保存至【{label}】', { label: tMod(save.label) }), 'success');
   },
 
+  importV1Saves: async (bundle) => {
+    const mod = get().activeMod;
+    const taken = filterSavesForMod(await listSaveSlots(), mod.meta.id).map((s) => s.slotId);
+    const slots = pickImportSlots(mod, taken, bundle.archives.length);
+    const failed: number[] = [];
+    const saves = bundle.archives.flatMap((archive) => {
+      const save = convertV1Archive(mod, archive, slots[0]);
+      if (!save) {
+        failed.push(archive.index);
+        return [];
+      }
+      slots.shift();
+      return [{ save, v1: archive }];
+    });
+    const extRt = await ensureModExtensionRuntime(get, set, { onlyIfCoreScripts: true });
+    const modData = Object.keys(bundle.files).length > 0 && Boolean(extRt?.hasHook('game.onImportV1'));
+    extRt?.emitHookSync('game.onImportV1', { saves, files: bundle.files });
+    for (const { save } of saves) await saveGameSlot(applySaveTransform(transformSaveForWrite, save));
+    set({ saves: await listSaveSlots() });
+    return { imported: saves.length, failed, modData };
+  },
+
   loadFromSave: (rawSave) => {
     const { activeMod, pushToast } = get();
     const loadGate = get().checkCanLoad(rawSave.slotId);
@@ -5447,7 +5432,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       );
       return;
     }
-    const save = migrateSaveSexes(applySaveTransform(transformSaveOnLoad, rawSave));
+    const save = claimStuckCompanionItems(migrateSaveSexes(applySaveTransform(transformSaveOnLoad, rawSave)));
     clearBattleTimers();
     endStorySession();
     activeBattleSessionId++;

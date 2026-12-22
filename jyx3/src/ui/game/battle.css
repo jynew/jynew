@@ -402,7 +402,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #e8b2a4;
+  color: #f0e2d6;
+}
+/* Buff names that do not fit beside the name go below it instead of being cut off. */
+.actor-title {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.actor-title .battle-tags {
+  white-space: normal;
 }
 .actor-status .ink-vitals {
   gap: 0.24em;
@@ -662,7 +670,7 @@ html[data-nav='keys'] .forecast-list {
 }
 .forecast-hit .battle-tags {
   display: block;
-  color: #813b26;
+  color: #2a1a12;
   font-size: 0.88em;
 }
 .forecast-loss {
@@ -928,6 +936,10 @@ html[data-nav='keys'] .forecast-list {
   }
   .actor-title {
     margin-bottom: 1px;
+    flex-wrap: nowrap;
+  }
+  .actor-title .battle-tags {
+    white-space: nowrap;
   }
   .actor-title > b {
     font-size: 1.14em;

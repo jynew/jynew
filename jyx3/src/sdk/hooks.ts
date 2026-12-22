@@ -596,6 +596,21 @@ export interface CoreHookMap {
     { runtime: Record<string, unknown> | null; save?: Record<string, unknown>; slotId?: string; sceneId?: string },
     void
   >;
+  /**
+   * Event: the player transfers saves of the 1.x (Unity) game (`jyx2Meta.v1SaveIds`). `saves` holds the
+   * converted 2.0 saves, not yet written (change `save` in place), each with its 1.x archive as `v1`.
+   * `files` holds the MOD's own Easy Save files as `{ key: value }` by lower-case name (e.g. `zhoumu.dat`).
+   */
+  'game.onImportV1': HookEntry<
+    {
+      saves: Array<{
+        save: Record<string, any>;
+        v1: { index: number; runtimeVersion: number; modArchiveVersion: number; data: Record<string, any> };
+      }>;
+      files: Record<string, Record<string, any>>;
+    },
+    void
+  >;
   /** Label of a save being written; return the text to store (`defaultSummary` is the engine's). */
   'game.formatSaveSummary': HookEntry<
     {

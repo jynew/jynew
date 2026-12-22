@@ -220,6 +220,7 @@ export interface BattleHudExtraData {
   /** Extra rich-text lines under a unit's vitals (actor and inspect panels), by `unitId`. */
   unitLines?: Record<string, string[]>;
   badges?: BattleHudExtraBadge[];
+  /** Extra status tags of a unit (rich text), by `unitId`. */
   unitBadges?: Record<string, string[]>;
   activeHurtText?: string;
   hpColor?: string;

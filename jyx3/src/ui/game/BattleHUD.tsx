@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Backpack,
@@ -54,27 +54,35 @@ import { t as tr, tMod } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
 import { RoleSheetPages, SheetAttrGrid, sheetAttrs } from './RoleSheet';
 import { BuffChips, BuffList } from './BuffBadges';
-import { getBuffDef } from '../../core/battle/battleBuffs';
+import { fillBuffText, getBuffDef } from '../../core/battle/battleBuffs';
+
+const stripRichText = (s: string) => s.replace(/<\/?(?:color|size|b|i)(?:=[^>]*)?>/gi, '').trim();
 
 function Tags({ unit, extra }: { unit: BattleUnit; extra: BattleHudExtraData | null }) {
   useLocale();
   const custom = extra?.unitBadges?.[unit.unitId];
   const labels = [
-    ...(unit.role.poison > 0 ? [tr('毒 ') + unit.role.poison] : []),
-    ...(unit.role.hurt > 0 ? [tr('伤 ') + unit.role.hurt] : []),
-    // Script-managed buffs (no `data/buffs.json` entry) stay text; declared ones draw as icons.
-    ...Object.entries(unit.buffs ?? {})
-      .filter(([k, n]) => n > 0 && !getBuffDef(k))
-      .map(([k, n]) => tMod(k) + ' ' + n),
+    ...(unit.role.poison > 0 ? [`<color=#64ff00>${tr('毒 ') + unit.role.poison}</color>`] : []),
+    ...(unit.role.hurt > 0 ? [`<color=#ff4a3d>${tr('伤 ') + unit.role.hurt}</color>`] : []),
+    // Declared buffs draw as icons unless they carry their own text; undeclared ids are never shown.
+    ...Object.entries(unit.buffs ?? {}).flatMap(([k, n]) => {
+      const def = n > 0 ? getBuffDef(k) : undefined;
+      return def?.text && !def.hidden ? [fillBuffText(tMod(def.text), n)] : [];
+    }),
     ...(custom ? toLuaArray<string>(custom).map((s) => tMod(s)) : []),
-  ];
+  ].filter((s) => stripRichText(s));
   const chips = <BuffChips unit={unit} limit={6} />;
   if (!labels.length) return chips;
   return (
     <>
       {chips}
-      <span className="battle-tags" title={labels.join(' · ')}>
-        {labels.join(' · ')}
+      <span className="battle-tags" title={labels.map(stripRichText).join(' · ')}>
+        {labels.map((s, i) => (
+          <Fragment key={i}>
+            {i > 0 && ' · '}
+            {renderRichWuxiaText(s, 82)}
+          </Fragment>
+        ))}
       </span>
     </>
   );

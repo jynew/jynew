@@ -63,6 +63,16 @@ describe('buff definitions', () => {
     expect(badges.find((b) => b.id === 'bleed')).toMatchObject({ stacks: 5, turns: 2, kind: 'debuff' });
     expect(badges.find((b) => b.id === 'unknown')?.undeclared).toBe(true);
   });
+
+  it('fills the stacks into a buff text and leaves buffs without one as icons', () => {
+    setBuffDefSource(() => [
+      { id: 'ry.buff.26', name: '翩鸿', text: '<color=#DD2222>翩鸿$n</color>' },
+      { id: 'silent', name: '占位', text: '' },
+      { id: 'plain', name: '御' },
+    ]);
+    const badges = listBuffBadges({ buffs: { 'ry.buff.26': 3, silent: 1, plain: 2 } });
+    expect(badges.map((b) => b.text)).toEqual(['<color=#DD2222>翩鸿3</color>', '', undefined]);
+  });
 });
 
 describe('buffs in battle', () => {

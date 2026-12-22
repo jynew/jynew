@@ -5,7 +5,7 @@
  * `BattleUnit.buffTurns[id]`. The engine ticks declared buffs on their bearer's turn (per-turn HP / MP /
  * poison, countdown, expiry), adds their per-stack numbers to attack, defence, move and damage, and
  * shows them in the HUD. Stacks of an id with no definition belong to the MOD's scripts: the engine
- * never ticks them and shows them by id.
+ * never ticks them, and the HUD leaves them out (ids are not meant for players).
  */
 import type { BuffDef, BuffStats } from '../schema/modSchema';
 
@@ -165,12 +165,17 @@ export interface BuffBadge {
   stacks: number;
   turns?: number;
   icon?: string;
+  /** HUD text (rich, `$n` already replaced); an empty string shows nothing. */
+  text?: string;
   kind: 'buff' | 'debuff' | 'neutral';
   color?: string;
   description?: string;
-  /** No definition: a script-managed id shown as-is. */
+  /** No definition: a script-managed id, not shown to players. */
   undeclared?: boolean;
 }
+
+/** `BuffDef.text` with `$n` replaced by the stacks. */
+export const fillBuffText = (text: string, stacks: number): string => text.replaceAll('$n', String(stacks));
 
 /** Buffs a unit holds, in HUD order (declared ones first, hidden ones left out). */
 export function listBuffBadges(unit: BuffBearer): BuffBadge[] {
@@ -187,6 +192,7 @@ export function listBuffBadges(unit: BuffBearer): BuffBadge[] {
             stacks,
             turns: unit.buffTurns?.[id],
             icon: def.icon,
+            ...(def.text !== undefined ? { text: fillBuffText(def.text, stacks) } : {}),
             kind: def.kind ?? 'neutral',
             color: def.color,
             description: def.description,

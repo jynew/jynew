@@ -225,6 +225,85 @@ fn delete_save_slot(app: AppHandle, slot_id: String) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Serialize)]
+struct V1SaveInfo {
+    /// Path below `LocalLow/jynew`, with `/`.
+    path: String,
+    modified_ms: u64,
+}
+
+const MAX_V1_SAVE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// `LocalLow/jynew`, where the 1.x (Unity) builds kept their saves.
+fn v1_saves_root() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        return local_low_dir()
+            .map(|low| low.join(CLOUD_SAVE_SUBDIR[0]))
+            .filter(|dir| dir.is_dir());
+    }
+    #[cfg(not(windows))]
+    None
+}
+
+/// `*.dat` files at `<game>/` and `<game>/<mod>/` below `root`, without the 2.0 folder.
+fn collect_v1_saves(root: &Path) -> Vec<V1SaveInfo> {
+    let children = |dir: &Path| -> Vec<PathBuf> {
+        fs::read_dir(dir)
+            .map(|entries| entries.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default()
+    };
+    let mut out = Vec::new();
+    let mut dirs = Vec::new();
+    for game in children(root) {
+        if game.is_dir() && game.file_name().is_some_and(|n| n != CLOUD_SAVE_SUBDIR[1]) {
+            dirs.extend(children(&game).into_iter().filter(|p| p.is_dir()));
+            dirs.push(game);
+        }
+    }
+    for path in dirs.iter().flat_map(|dir| children(dir)) {
+        if path.extension().and_then(|e| e.to_str()) != Some("dat") {
+            continue;
+        }
+        let (Ok(meta), Ok(rel)) = (fs::metadata(&path), path.strip_prefix(root)) else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_V1_SAVE_BYTES {
+            continue;
+        }
+        let modified_ms = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_millis() as u64);
+        out.push(V1SaveInfo {
+            path: rel.to_string_lossy().replace('\\', "/"),
+            modified_ms,
+        });
+    }
+    out
+}
+
+/// Saves of the 1.x game on this computer. Read-only: the old files are never changed.
+#[tauri::command]
+fn list_v1_saves() -> Vec<V1SaveInfo> {
+    v1_saves_root().map_or_else(Vec::new, |root| collect_v1_saves(&root))
+}
+
+#[tauri::command]
+fn read_v1_save(path: String) -> Result<String, String> {
+    if !is_safe_rel_path(&path) || !path.ends_with(".dat") {
+        return Err("Invalid save path".to_string());
+    }
+    let file = v1_saves_root().ok_or("No 1.x saves")?.join(&path);
+    if fs::metadata(&file).map_err(|e| e.to_string())?.len() > MAX_V1_SAVE_BYTES {
+        return Err("Save file too large".to_string());
+    }
+    // Encrypted files of the oldest builds are not UTF-8; the caller reports them.
+    let bytes = fs::read(&file).map_err(|e| e.to_string())?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 fn is_safe_rel_path(rel: &str) -> bool {
     if rel.is_empty() || rel.contains('\0') {
         return false;
@@ -1236,6 +1315,8 @@ pub fn run() {
             save_mod,
             delete_mod,
             list_saves,
+            list_v1_saves,
+            read_v1_save,
             save_game_slot,
             delete_save_slot,
             get_default_projects_dir,
@@ -1310,6 +1391,29 @@ mod tests {
         assert!(!new.join("notes.txt").exists());
         assert!(old.join("a__1.save.json").exists());
         copy_missing_saves(&root.join("missing"), &new);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn v1_saves_are_found_per_game_and_mod_folder() {
+        let root = std::env::temp_dir().join(format!("jyx3-v1-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for dir in ["game/jy_ry/deep", "v2.0/saves"] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        for file in [
+            "game/archive_0.dat",
+            "game/jy_ry/zhoumu.dat",
+            "game/jy_ry/deep/archive_0.dat",
+            "game/jy_ry/Player.log",
+            "v2.0/saves/archive_0.dat",
+        ] {
+            fs::write(root.join(file), "{}").unwrap();
+        }
+        let mut found: Vec<String> = collect_v1_saves(&root).into_iter().map(|f| f.path).collect();
+        found.sort();
+        assert_eq!(found, ["game/archive_0.dat", "game/jy_ry/zhoumu.dat"]);
+        assert!(read_v1_save("../secret.dat".into()).is_err());
         let _ = fs::remove_dir_all(&root);
     }
 

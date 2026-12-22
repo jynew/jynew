@@ -260,6 +260,8 @@ async function main(): Promise<void> {
     },
   });
   pkg.meta.version = setting.Version ? `${setting.Version.replace(/^V/i, '')}-v2` : pkg.meta.version;
+  // 1.x kept saves in a folder named after the MOD id; this lets players transfer them.
+  if (pkg.jyx2Meta && setting.ModId) pkg.jyx2Meta.v1SaveIds = [setting.ModId.toLowerCase()];
   if (pkg.jyx2Meta && setting.StoryIdNameFixes?.length) {
     pkg.jyx2Meta.storyIdNameFixes = Object.fromEntries(
       setting.StoryIdNameFixes.map((f) => [String(f.Id), f.Name])

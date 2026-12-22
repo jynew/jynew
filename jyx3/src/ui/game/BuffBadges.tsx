@@ -33,10 +33,10 @@ export function buffTitle(badge: BuffBadge): string {
   return badge.description ? head + '\n' + tMod(badge.description) : head;
 }
 
-/** A row of buff icons with their stacks (battle HUD, unit cards). */
+/** A row of buff icons with their stacks (battle HUD, unit cards). Buffs with a `text` show as text instead. */
 export function BuffChips({ unit, limit }: { unit: BuffBearer; limit?: number }) {
   useLocale();
-  const badges = listBuffBadges(unit).filter((b) => !b.undeclared);
+  const badges = listBuffBadges(unit).filter((b) => !b.undeclared && b.text === undefined);
   if (!badges.length) return null;
   const shown = limit ? badges.slice(0, limit) : badges;
   return (

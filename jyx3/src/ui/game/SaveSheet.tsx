@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BookOpen, Save, Trash2 } from 'lucide-react';
+import { BookOpen, History, Save, Trash2 } from 'lucide-react';
 import {
   filterSavesForMod,
   findModSaveSlot,
@@ -10,6 +10,7 @@ import {
 import { deleteSaveSlot, listSaveSlots } from '../../platform/storage';
 import { useGameStore } from '../../store/gameStore';
 import { Confirm, Sheet } from './Ink';
+import { V1ImportSheet } from './V1ImportSheet';
 import { t, tMod } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
 
@@ -29,7 +30,9 @@ export function SaveSheet({
     useGameStore();
   const [pending, setPending] = useState<{ slot: string; remove: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [importing, setImporting] = useState(false);
   const modId = activeMod.meta.id;
+  if (importing) return <V1ImportSheet onClose={() => setImporting(false)} />;
   const list = filterSavesForMod(saves, modId);
   // Slot count and autosave placement follow the MOD's `saveSlots` manifest option.
   const slots = listSaveSheetSlots(activeMod.saveSlots, mode, list);
@@ -123,6 +126,14 @@ export function SaveSheet({
             </article>
           );
         })}
+        {mode === 'load' && allowDelete && (
+          <div className="ink-actions">
+            <button className="ink-btn" disabled={busy} data-testid="open-v1-import" onClick={() => setImporting(true)}>
+              <History size={17} />
+              {t('转移旧版存档')}
+            </button>
+          </div>
+        )}
       </div>
       {pending && (
         <Confirm
