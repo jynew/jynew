@@ -36,7 +36,9 @@ import {
   type ShopConfigExtension,
 } from '../../core/extensions/coreHookTypes';
 import type { BagTabsExtension } from '../../sdk/hooks';
-import { buildItemMap, expNeededForLevel, getEffectiveStats, getRoleMaxTili } from '../../core/rpg/roleLogic';
+import { buildItemMap, evaluateOutOfBattleSupport, expNeededForLevel, getEffectiveStats, getRoleMaxTili } from '../../core/rpg/roleLogic';
+import { getModRules } from '../../core/rules/modRules';
+import type { RoleInstance } from '../../core/schema/saveSchema';
 import { t as tr, tMod } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
 import { RoleSheetPages, SheetAttrGrid, sheetAttrs } from './RoleSheet';
@@ -46,24 +48,45 @@ export const SelectRolePickerModal: React.FC<{
   title: string;
   item?: Item;
   isDefaultSelect?: boolean;
+  supportMode?: { mode: 'heal' | 'depoison'; healer: RoleInstance };
   onConfirm: (roleIndex: number) => void;
   onCancel: () => void;
-}> = ({ title, item, isDefaultSelect = true, onConfirm, onCancel }) => {
+}> = ({ title, item, isDefaultSelect = true, supportMode, onConfirm, onCancel }) => {
   useLocale();
   const { runtime, activeMod, modExtensionRuntime } = useGameStore();
-  const [selectedIdx, setSelectedIdx] = useState<number | null>(() =>
-    isDefaultSelect && (runtime?.party.length ?? 0) > 0 ? 0 : null
-  );
+  const supportEvals = supportMode && runtime
+    ? runtime.party.map((member) =>
+        evaluateOutOfBattleSupport(supportMode.mode, supportMode.healer, member, activeMod, modExtensionRuntime, false)
+      )
+    : null;
+  const bestSupportIdx = supportEvals
+    ? supportEvals.reduce(
+        (best, ev, idx) => (ev.usable && (best < 0 || ev.urgency > supportEvals[best].urgency) ? idx : best),
+        -1
+      )
+    : -1;
+  const [selectedIdx, setSelectedIdx] = useState<number | null>(() => {
+    if (supportMode) return bestSupportIdx >= 0 ? bestSupportIdx : null;
+    return isDefaultSelect && (runtime?.party.length ?? 0) > 0 ? 0 : null;
+  });
 
   if (!runtime) return null;
   const itemsById = buildItemMap(activeMod);
+  const noSupportTarget = supportMode && bestSupportIdx < 0;
   return (
     <div className="ink-shade" data-game-scope="picker" data-layer="78">
       <section className="ink-dialog ink-paper select-role">
         <h2>{tMod(title)}</h2>
+        {noSupportTarget && (
+          <p className="ink-empty">
+            {supportMode.mode === 'heal' ? tr('当前无人需要医疗') : tr('当前无人可解毒')}
+          </p>
+        )}
         <div className="picker-grid ink-scroll" data-scroll="">
           {runtime.party.map((member, i) => {
             const eff = getEffectiveStats(member, itemsById, modExtensionRuntime);
+            const supportEv = supportEvals?.[i];
+            const supportDisabled = Boolean(supportEv && !supportEv.usable);
             const status =
               item &&
               ['weapon', 'armor', 'manual'].includes(item.type) &&
@@ -72,15 +95,18 @@ export const SelectRolePickerModal: React.FC<{
                 : null;
             const equipped =
               item && [member.weaponId, member.armorId, member.xiulianItemId].includes(item.id);
+            const isDefaultItem = supportMode ? i === bestSupportIdx : i === 0;
             return (
               <button
                 key={member.characterId}
+                disabled={supportDisabled}
                 aria-pressed={selectedIdx === i}
-                data-default={i === 0 || undefined}
+                data-default={isDefaultItem || undefined}
                 onFocus={() => {
-                  if (document.documentElement.dataset.nav === 'keys') setSelectedIdx(i);
+                  if (!supportDisabled && document.documentElement.dataset.nav === 'keys') setSelectedIdx(i);
                 }}
                 onClick={(e) => {
+                  if (supportDisabled) return;
                   if (e.detail === 0 && selectedIdx === i) onConfirm(i);
                   else setSelectedIdx(i);
                 }}
@@ -96,6 +122,7 @@ export const SelectRolePickerModal: React.FC<{
                       {tr('内伤')} {member.hurt}　{tr('中毒')} {member.poison}
                     </small>
                   )}
+                  {supportDisabled && supportEv?.reason && <p>{supportEv.reason}</p>}
                   {status && (
                     <p>
                       {equipped
@@ -369,7 +396,11 @@ export const TeamModal: React.FC<{ onClose: () => void; initialMemberId?: string
               skillsTitle={
                 <>
                   {tr('已习武功')} {role.skills.length}
-                  {rolePanelExtra?.maxSkillCount ? '/' + rolePanelExtra.maxSkillCount : ''}
+                  {rolePanelExtra?.maxSkillCount
+                    ? '/' + rolePanelExtra.maxSkillCount
+                    : getModRules().maxSkillCount
+                      ? '/' + getModRules().maxSkillCount
+                      : ''}
                 </>
               }
             />
@@ -430,7 +461,7 @@ export const TeamModal: React.FC<{ onClose: () => void; initialMemberId?: string
       {rolePickerMode !== 'none' && (
         <SelectRolePickerModal
           title={rolePickerMode === 'heal' ? tr('选择需要医疗的人') : tr('选择需要解毒的人')}
-          isDefaultSelect={false}
+          supportMode={{ mode: rolePickerMode, healer: role }}
           onConfirm={(targetIdx) => {
             if (rolePickerMode === 'heal') {
               healPartyMemberOutOfBattle(selectedIdx, targetIdx);

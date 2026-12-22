@@ -7,6 +7,7 @@ import {
   getCastableTargets,
   getReachableCells,
   getSkillMinTiliToUse,
+  getSkillNeedMp,
   getUsableBattleSkills,
   gridKey,
   isCellBlocked,
@@ -15,6 +16,7 @@ import {
   type GridCoord,
 } from './battleEngine';
 import type { ModPackage, SkillDef } from '../schema/modSchema';
+import { evaluateOutOfBattleSupport } from '../presets/classicWuxia/roleLogic';
 import { directions, type Direction, type Point } from '../navigation/controller';
 
 type Hooks = Parameters<typeof getReachableCells>[3];
@@ -66,7 +68,20 @@ export function targetOptions(
     centers = getActionTargetableCells(state, unit.unitId, ui.mode, ui.selectedItemId, mod, hooks);
   }
   const keys = new Set(centers.map(cellKey));
-  const targets = state.units.filter((u) => u.alive && (u.team === unit.team) === support);
+  const rawTargets = state.units.filter((u) => u.alive && (u.team === unit.team) === support);
+  const supportEvals =
+    ui.mode === 'heal' || ui.mode === 'depoison'
+      ? new Map(
+          rawTargets.map((u) => [
+            u.unitId,
+            evaluateOutOfBattleSupport(ui.mode as 'heal' | 'depoison', unit.role, u.role, mod, hooks, true),
+          ])
+        )
+      : null;
+  const targets = supportEvals
+    ? rawTargets.filter((u) => supportEvals.get(u.unitId)?.usable)
+    : rawTargets;
+  const preferredTargets = targets.filter((t) => keys.has(cellKey(t)));
   // Calling a MOD for every possible cursor position would produce needless side effects.
   const nearest = (coords: GridCoord[]) =>
     coords
@@ -79,7 +94,21 @@ export function targetOptions(
           Math.abs(b.row - unit.row)
       )[0];
   let preferred =
-    ui.mode === 'move' ? origin : nearest(targets.filter((t) => keys.has(cellKey(t))).map(cell));
+    ui.mode === 'move'
+      ? origin
+      : supportEvals
+        ? preferredTargets
+            .slice()
+            .sort(
+              (a, b) =>
+                (supportEvals.get(b.unitId)?.urgency ?? 0) -
+                  (supportEvals.get(a.unitId)?.urgency ?? 0) ||
+                Math.abs(a.col - unit.col) +
+                  Math.abs(a.row - unit.row) -
+                  (Math.abs(b.col - unit.col) + Math.abs(b.row - unit.row))
+            )
+            .map(cell)[0]
+        : nearest(preferredTargets.map(cell));
   if (skill && !hooks?.hasHook('battle.getSkillCoverCells')) {
     const targetSet = new Set(targets.map(cellKey));
     let best = -1;
@@ -105,6 +134,7 @@ export function targetOptions(
     level,
     effectLevel,
     support,
+    preferredTargets: preferredTargets.map(cell),
     preferred: preferred ?? nearest(centers) ?? null,
   };
 }
@@ -213,7 +243,7 @@ export function enemyReach(state: BattleState, mod: ModPackage, hooks?: Hooks) {
       if (
         !skill ||
         isSupport(skill) ||
-        enemy.role.mp < skill.mpCost ||
+        enemy.role.mp < getSkillNeedMp(skill, learned.level) ||
         enemy.role.tili < getSkillMinTiliToUse(skill)
       )
         continue;

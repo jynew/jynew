@@ -110,6 +110,8 @@ export interface Jyx3StateSdk {
 
 export interface Jyx3BattleSdk {
   isActive: () => boolean;
+  /** Whether auto-battle mode is currently enabled. */
+  isAutoBattle: () => boolean;
   getUnits: () => BattleUnit[];
   getUnit: (unitId: string) => BattleUnit | undefined;
   getUnitByRole: (roleId: string | number) => BattleUnit | undefined;

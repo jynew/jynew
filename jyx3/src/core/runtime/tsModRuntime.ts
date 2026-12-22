@@ -811,6 +811,7 @@ export class TsModRuntime implements CoreHookInvoker {
           const live = getLiveBattle();
           return live ? live.status === 'ongoing' : (this.adapter.isInBattle?.() ?? false);
         },
+        isAutoBattle: () => this.adapter.isAutoBattle?.() ?? false,
         getUnits: () => getLiveBattle()?.units ?? this.adapter.getBattleUnits?.() ?? [],
         getUnit: (uid) => {
           const id = String(uid);

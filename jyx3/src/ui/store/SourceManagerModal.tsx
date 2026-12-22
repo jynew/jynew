@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { validateMod } from '../../core/mod/validateMod';
+import { isProtectedModEnvelope, unpackProtectedModEnvelope } from '../../core/mod/modProtection';
 import type { ModPackage } from '../../core/schema/modSchema';
 import {
   MOD_SOURCE_TEMPLATE_JSON,
@@ -379,6 +380,26 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
     try {
       const text = await file.text();
       const raw = JSON.parse(text) as unknown;
+
+      if (isProtectedModEnvelope(raw)) {
+        const unpacked = unpackProtectedModEnvelope(raw, { forEdit: false });
+        if (!unpacked.ok) {
+          pushToast(t('导入失败：{message}', { message: unpacked.error }), 'warn');
+          return;
+        }
+        const innerCheck = validateMod(unpacked.mod);
+        if (!innerCheck.valid) {
+          pushToast(
+            t('导入失败：{message}', { message: innerCheck.errors[0]?.message ?? t('格式错误') }),
+            'warn'
+          );
+          return;
+        }
+        await saveCustomMod(raw);
+        pushToast(t('已导入加密 MOD【{name}】（仅限游玩）', { name: unpacked.mod.meta.name }), 'success');
+        setView('list');
+        return;
+      }
 
       const modCheck = validateMod(raw);
       if (modCheck.valid) {

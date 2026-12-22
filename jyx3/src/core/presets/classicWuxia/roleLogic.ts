@@ -791,6 +791,7 @@ function useItemOnRoleImpl(
     message: string;
     afterScript?: string;
   } => {
+    const itemsById = buildItemMap(mod);
     if (item.type === 'weapon' || item.type === 'armor') {
       const isEquip =
         item.type === 'weapon' ? role.weaponId !== item.id : role.armorId !== item.id;
@@ -809,7 +810,10 @@ function useItemOnRoleImpl(
     if (item.type === 'weapon') {
       const unequipping = role.weaponId === item.id;
       if (unequipping) {
-        hooks?.emitHookSync('rpg.onUnequipItem', { role, item });
+        hooks?.emitHookSync('rpg.onUnequipItem', { role, item, slot: 'weapon' });
+      } else if (role.weaponId) {
+        const prev = itemsById.get(role.weaponId);
+        if (prev) hooks?.emitHookSync('rpg.onUnequipItem', { role, item: prev, slot: 'weapon' });
       }
       return {
         ok: true,
@@ -823,7 +827,10 @@ function useItemOnRoleImpl(
     if (item.type === 'armor') {
       const unequipping = role.armorId === item.id;
       if (unequipping) {
-        hooks?.emitHookSync('rpg.onUnequipItem', { role, item });
+        hooks?.emitHookSync('rpg.onUnequipItem', { role, item, slot: 'armor' });
+      } else if (role.armorId) {
+        const prev = itemsById.get(role.armorId);
+        if (prev) hooks?.emitHookSync('rpg.onUnequipItem', { role, item: prev, slot: 'armor' });
       }
       return {
         ok: true,
@@ -846,8 +853,12 @@ function useItemOnRoleImpl(
             message: check.reason ?? t('条件不足'),
           };
         }
+        if (role.xiulianItemId) {
+          const prev = itemsById.get(role.xiulianItemId);
+          if (prev) hooks?.emitHookSync('rpg.onUnequipItem', { role, item: prev, slot: 'manual' });
+        }
       } else {
-        hooks?.emitHookSync('rpg.onUnequipItem', { role, item });
+        hooks?.emitHookSync('rpg.onUnequipItem', { role, item, slot: 'manual' });
       }
       return {
         ok: true,
@@ -871,7 +882,6 @@ function useItemOnRoleImpl(
       };
     }
 
-    const itemsById = buildItemMap(mod);
     const eff = getEffectiveStats(role, itemsById, hooks);
     let next: RoleInstance = { ...role, skills: role.skills.map((s) => ({ ...s })) };
     next.maxHp += item.maxHp;
@@ -979,6 +989,88 @@ export function applySupportDelta(role: RoleInstance, d: SupportEffectDelta, max
   role.mp = Math.max(0, Math.min(role.maxMp, role.mp + d.mp));
 }
 
+export interface OutOfBattleSupportEval {
+  usable: boolean;
+  urgency: number;
+  reason?: string;
+  effect: SupportEffectDelta & { popupText?: string; logs: string[] };
+}
+
+/**
+ * Evaluates whether `healer` can meaningfully heal or depoison `target` (for out-of-battle UI
+ * auto-selection, skipping full-HP/unpoisoned/untreatable allies, and honoring MOD hooks).
+ */
+export function evaluateOutOfBattleSupport(
+  mode: 'heal' | 'depoison',
+  healer: RoleInstance,
+  target: RoleInstance,
+  mod: ModPackage,
+  hooks?: CoreHookInvoker | null,
+  inBattle = false
+): OutOfBattleSupportEval {
+  const itemsById = buildItemMap(mod);
+  const eff = getEffectiveStats(target, itemsById, hooks);
+  if (mode === 'heal') {
+    const empty: SupportEffectDelta & { popupText?: string; logs: string[] } = {
+      hp: 0,
+      hurt: 0,
+      poison: 0,
+      mp: 0,
+      tili: 0,
+      logs: [],
+    };
+    if (target.hp >= eff.maxHp && target.hurt <= 0) {
+      return { usable: false, urgency: 0, reason: t('生命已满'), effect: empty };
+    }
+    const amount = Math.max(15, Math.round(healer.heal * 1.4));
+    const defaultHp = Math.min(eff.maxHp, target.hp + amount) - target.hp;
+    const defaultHurt = -Math.min(target.hurt, Math.floor(healer.heal / 3));
+    const effect = resolveSupportEffect(
+      { mode: 'heal', inBattle, caster: healer, target },
+      { hp: defaultHp, hurt: defaultHurt, poison: 0, mp: 0, tili: defaultHp > 0 || defaultHurt < 0 ? 2 : 0 },
+      hooks
+    );
+    if (effect.hp <= 0 && effect.hurt >= 0) {
+      return {
+        usable: false,
+        urgency: 0,
+        reason: effect.popupText ? tMod(effect.popupText) : t('无法医疗'),
+        effect,
+      };
+    }
+    const missingHp = Math.max(0, eff.maxHp - target.hp);
+    const urgency = (missingHp / Math.max(1, eff.maxHp)) * 1000 + target.hurt * 10 + missingHp * 0.01;
+    return { usable: true, urgency, effect };
+  }
+
+  const empty: SupportEffectDelta & { popupText?: string; logs: string[] } = {
+    hp: 0,
+    hurt: 0,
+    poison: 0,
+    mp: 0,
+    tili: 0,
+    logs: [],
+  };
+  if (target.poison <= 0) {
+    return { usable: false, urgency: 0, reason: t('未中毒'), effect: empty };
+  }
+  const detox = Math.min(target.poison, Math.max(15, Math.floor(healer.dePoison * 0.8)));
+  const effect = resolveSupportEffect(
+    { mode: 'depoison', inBattle, caster: healer, target },
+    { hp: 0, hurt: 0, poison: -detox, mp: 0, tili: detox > 0 ? 2 : 0 },
+    hooks
+  );
+  if (effect.poison >= 0) {
+    return {
+      usable: false,
+      urgency: 0,
+      reason: effect.popupText ? tMod(effect.popupText) : t('无法解毒'),
+      effect,
+    };
+  }
+  return { usable: true, urgency: target.poison, effect };
+}
+
 export function healAllyOutOfBattle(
   healer: RoleInstance,
   target: RoleInstance,
@@ -991,19 +1083,14 @@ export function healAllyOutOfBattle(
   if (healer.tili < 50) {
     return { ok: false, healer, target, message: t('{name} 体力不足（需≥50）', { name: tMod(healer.name) }) };
   }
-  const itemsById = buildItemMap(mod);
-  const eff = getEffectiveStats(target, itemsById);
-  const amount = Math.max(15, Math.round(healer.heal * 1.4));
-  const defaultHp = Math.min(eff.maxHp, target.hp + amount) - target.hp;
-  const defaultHurt = -Math.min(target.hurt, Math.floor(healer.heal / 3));
-  const effect = resolveSupportEffect(
-    { mode: 'heal', inBattle: false, caster: healer, target },
-    { hp: defaultHp, hurt: defaultHurt, poison: 0, mp: 0, tili: defaultHp > 0 || defaultHurt < 0 ? 2 : 0 },
-    hooks
-  );
+  const ev = evaluateOutOfBattleSupport('heal', healer, target, mod, hooks, false);
+  if (!ev.usable) {
+    return { ok: false, healer, target, message: ev.reason ?? t('无法医疗') };
+  }
+  const eff = getEffectiveStats(target, buildItemMap(mod), hooks);
   const nextTarget = { ...target };
-  applySupportDelta(nextTarget, effect, eff.maxHp);
-  const nextHealer = { ...healer, tili: Math.max(0, healer.tili - effect.tili) };
+  applySupportDelta(nextTarget, ev.effect, eff.maxHp);
+  const nextHealer = { ...healer, tili: Math.max(0, healer.tili - ev.effect.tili) };
   return {
     ok: true,
     healer: nextHealer,
@@ -1024,15 +1111,35 @@ export function depoisonAllyOutOfBattle(
   if (healer.tili < 10) {
     return { ok: false, healer, target, message: t('{name} 体力不足', { name: tMod(healer.name) }) };
   }
+  if (mod) {
+    const ev = evaluateOutOfBattleSupport('depoison', healer, target, mod, hooks, false);
+    if (!ev.usable) {
+      return { ok: false, healer, target, message: ev.reason ?? t('无法解毒') };
+    }
+    const nextTarget = { ...target };
+    applySupportDelta(nextTarget, ev.effect, getEffectiveStats(target, buildItemMap(mod), hooks).maxHp);
+    const nextHealer = { ...healer, tili: Math.max(0, healer.tili - ev.effect.tili) };
+    return {
+      ok: true,
+      healer: nextHealer,
+      target: nextTarget,
+      message: t('{name} 为 {name2} 运功逼毒，中毒降低 {poison}', { name: tMod(healer.name), name2: tMod(target.name), poison: target.poison - nextTarget.poison }),
+    };
+  }
   const detox = Math.min(target.poison, Math.max(15, Math.floor(healer.dePoison * 0.8)));
   const effect = resolveSupportEffect(
     { mode: 'depoison', inBattle: false, caster: healer, target },
     { hp: 0, hurt: 0, poison: -detox, mp: 0, tili: detox > 0 ? 2 : 0 },
     hooks
   );
+  if (target.poison <= 0) {
+    return { ok: false, healer, target, message: t('未中毒') };
+  }
+  if (effect.poison >= 0) {
+    return { ok: false, healer, target, message: effect.popupText ? tMod(effect.popupText) : t('无法解毒') };
+  }
   const nextTarget = { ...target };
-  const maxHp = mod ? getEffectiveStats(target, buildItemMap(mod)).maxHp : target.maxHp;
-  applySupportDelta(nextTarget, effect, maxHp);
+  applySupportDelta(nextTarget, effect, target.maxHp);
   const nextHealer = { ...healer, tili: Math.max(0, healer.tili - effect.tili) };
   return {
     ok: true,

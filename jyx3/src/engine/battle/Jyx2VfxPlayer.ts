@@ -680,6 +680,9 @@ interface SimParticle {
   px: number;
   py: number;
   pz: number;
+  ox: number;
+  oy: number;
+  oz: number;
   vx: number;
   vy: number;
   vz: number;
@@ -709,6 +712,12 @@ const TMP_CAM_FWD = new THREE.Vector3();
 const TMP_RIGHT = new THREE.Vector3();
 const TMP_UP = new THREE.Vector3();
 const TMP_BASIS = new THREE.Matrix4();
+const TMP_Z_AXIS = new THREE.Vector3(0, 0, 1);
+const TMP_INV_EMITTER_QUAT = new THREE.Quaternion();
+const TMP_CAM_LOCAL_QUAT = new THREE.Quaternion();
+const TMP_SPIN_QUAT = new THREE.Quaternion();
+const TMP_SHAPE_QUAT = new THREE.Quaternion();
+const TMP_SHAPE_VEC = new THREE.Vector3();
 const TMP_ZERO_MAT = new THREE.Matrix4().makeScale(0, 0, 0);
 const TMP_GRAD: [number, number, number, number] = [1, 1, 1, 1];
 const HORIZ_QUAT = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
@@ -729,6 +738,9 @@ class RuntimeShurikenEmitter {
   private burstFired: number[];
   private scaleMul: number;
   private disposed = false;
+  private readonly localTileOffsets: THREE.Vector3[] | null;
+  private readonly perTileCap: number;
+  private nextTileCursor = 0;
 
   private alphaAtten: number;
 
@@ -738,7 +750,8 @@ class RuntimeShurikenEmitter {
     overrideHex?: string,
     particleCountMul = 1,
     multiTileDensity = 1,
-    private readonly particleDensity = 1
+    private readonly particleDensity = 1,
+    tileOffsets?: readonly THREE.Vector3[]
   ) {
     this.data = data;
     // Cap giant ambient flash sprites (e.g. EffectsPackage Point2=28m) & soften additive stacking on multi-tile AoE
@@ -771,15 +784,50 @@ class RuntimeShurikenEmitter {
     );
     this.group.scale.set(data.localScale[0], data.localScale[1], data.localScale[2]);
 
-    this.maxCount = Math.max(
-      4,
+    if (tileOffsets && tileOffsets.length > 1) {
+      const invLocalQuat = this.group.quaternion.clone().invert();
+      const invSx = Math.abs(this.group.scale.x) > 1e-4 ? 1 / this.group.scale.x : 1;
+      const invSy = Math.abs(this.group.scale.y) > 1e-4 ? 1 / this.group.scale.y : 1;
+      const invSz = Math.abs(this.group.scale.z) > 1e-4 ? 1 / this.group.scale.z : 1;
+      this.localTileOffsets = tileOffsets.map((off) => {
+        const v = off.clone().applyQuaternion(invLocalQuat);
+        v.x *= invSx;
+        v.y *= invSy;
+        v.z *= invSz;
+        return v;
+      });
+    } else {
+      this.localTileOffsets = null;
+    }
+
+    const rawBurstSum = data.bursts.reduce(
+      (sum, b) => sum + Math.max(0, b.maxCount) * Math.max(1, b.cycles),
+      0
+    );
+    const effectiveMaxParticles =
+      data.rateOverTime <= 0
+        ? Math.min(data.maxParticles, Math.max(1, rawBurstSum))
+        : data.maxParticles;
+
+    const tileCount = this.localTileOffsets ? this.localTileOffsets.length : 1;
+    this.perTileCap = Math.max(
+      1,
       Math.round(
-        (Math.min(180, data.maxParticles * Math.max(0.25, Math.min(2, particleCountMul))) * particleDensity) /
+        (Math.min(180, effectiveMaxParticles * Math.max(0.25, Math.min(2, particleCountMul))) *
+          particleDensity) /
           // An area layer spawns this emitter on every tile: shrink each pool so a 9x9 cast does not
           // allocate a quarter million particles in one frame.
           Math.sqrt(Math.max(1, multiTileDensity))
       )
     );
+    this.maxCount =
+      tileCount > 1
+        ? Math.max(
+            tileCount,
+            Math.min(Math.round(640 * particleDensity), this.perTileCap * tileCount)
+          )
+        : this.perTileCap;
+
     this.particles = [];
     for (let i = 0; i < this.maxCount; i++) {
       this.particles.push({
@@ -789,6 +837,9 @@ class RuntimeShurikenEmitter {
         px: 0,
         py: 0,
         pz: 0,
+        ox: 0,
+        oy: 0,
+        oz: 0,
         vx: 0,
         vy: 0,
         vz: 0,
@@ -821,6 +872,8 @@ class RuntimeShurikenEmitter {
     this.mesh = new THREE.InstancedMesh(initialGeo, this.material, this.maxCount);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 20 + Math.max(-10, Math.min(20, data.sortingOrder));
+    this.mesh.count = 0;
+    this.mesh.visible = false;
     for (let i = 0; i < this.maxCount; i++) {
       this.mesh.setMatrixAt(i, TMP_ZERO_MAT);
     }
@@ -842,8 +895,14 @@ class RuntimeShurikenEmitter {
     }
   }
 
-  private spawnOne(): void {
-    const slot = this.particles.find((p) => !p.alive);
+  private spawnOne(tileIdx = -1): void {
+    let slot: SimParticle | null = null;
+    for (let i = 0; i < this.particles.length; i++) {
+      if (!this.particles[i].alive) {
+        slot = this.particles[i];
+        break;
+      }
+    }
     if (!slot) return;
     const d = this.data;
 
@@ -925,21 +984,20 @@ class RuntimeShurikenEmitter {
         pz *= sh.scale[2];
       }
       if (sh.rot[0] || sh.rot[1] || sh.rot[2]) {
-        const q = new THREE.Quaternion().setFromEuler(
-          new THREE.Euler(
-            (sh.rot[0] * Math.PI) / 180,
-            (sh.rot[1] * Math.PI) / 180,
-            (sh.rot[2] * Math.PI) / 180
-          )
+        TMP_EULER.set(
+          (sh.rot[0] * Math.PI) / 180,
+          (sh.rot[1] * Math.PI) / 180,
+          (sh.rot[2] * Math.PI) / 180
         );
-        const vp = new THREE.Vector3(px, py, pz).applyQuaternion(q);
-        const vd = new THREE.Vector3(dx, dy, dz).applyQuaternion(q);
-        px = vp.x;
-        py = vp.y;
-        pz = vp.z;
-        dx = vd.x;
-        dy = vd.y;
-        dz = vd.z;
+        TMP_SHAPE_QUAT.setFromEuler(TMP_EULER);
+        TMP_SHAPE_VEC.set(px, py, pz).applyQuaternion(TMP_SHAPE_QUAT);
+        px = TMP_SHAPE_VEC.x;
+        py = TMP_SHAPE_VEC.y;
+        pz = TMP_SHAPE_VEC.z;
+        TMP_SHAPE_VEC.set(dx, dy, dz).applyQuaternion(TMP_SHAPE_QUAT);
+        dx = TMP_SHAPE_VEC.x;
+        dy = TMP_SHAPE_VEC.y;
+        dz = TMP_SHAPE_VEC.z;
       }
       px += sh.pos[0];
       py += sh.pos[1];
@@ -966,6 +1024,16 @@ class RuntimeShurikenEmitter {
     slot.px = px * this.scaleMul;
     slot.py = py * this.scaleMul;
     slot.pz = pz * this.scaleMul;
+    if (this.localTileOffsets && tileIdx >= 0) {
+      const off = this.localTileOffsets[tileIdx % this.localTileOffsets.length];
+      slot.ox = off.x;
+      slot.oy = off.y;
+      slot.oz = off.z;
+    } else {
+      slot.ox = 0;
+      slot.oy = 0;
+      slot.oz = 0;
+    }
     slot.vx = dx * speed;
     slot.vy = dy * speed;
     slot.vz = dz * speed;
@@ -1025,6 +1093,7 @@ class RuntimeShurikenEmitter {
     this.material.uniforms.uTime.value = this.simTime;
 
     const activeTime = this.simTime - this.delaySec;
+    const tileCount = this.localTileOffsets ? this.localTileOffsets.length : 1;
     if (activeTime >= 0) {
       // Bursts
       for (let bIdx = 0; bIdx < d.bursts.length; bIdx++) {
@@ -1035,7 +1104,19 @@ class RuntimeShurikenEmitter {
             // Preserve single-hit marks and small authored bursts at every tier.
             const amount = Math.round(randRange([b.minCount, b.maxCount]));
             const cnt = amount <= 3 ? amount : Math.max(2, Math.round(amount * this.particleDensity));
-            for (let k = 0; k < cnt; k++) this.spawnOne();
+            if (tileCount > 1) {
+              const rawTotal = cnt * tileCount;
+              const budgetScale = rawTotal > this.maxCount ? this.maxCount / rawTotal : 1;
+              const perTile = Math.max(1, Math.round(cnt * budgetScale));
+              const startIdx = this.nextTileCursor;
+              for (let t = 0; t < tileCount; t++) {
+                const tileIdx = (startIdx + t) % tileCount;
+                for (let k = 0; k < perTile; k++) this.spawnOne(tileIdx);
+              }
+              this.nextTileCursor = (startIdx + 1) % tileCount;
+            } else {
+              for (let k = 0; k < cnt; k++) this.spawnOne(-1);
+            }
             this.burstFired[bIdx]++;
           } else {
             break;
@@ -1044,49 +1125,48 @@ class RuntimeShurikenEmitter {
       }
       // Rate over time (non-looping per JYX2 SkillCastHelper.cs:212!)
       if (d.rateOverTime > 0 && activeTime <= Math.min(d.duration, 2.5)) {
-        this.emitAccum += d.rateOverTime * step * (d.rateOverTime < 6 ? 1 : this.particleDensity);
+        const tileScale =
+          tileCount > 1 ? Math.min(tileCount, Math.max(1, this.maxCount / Math.max(1, this.perTileCap))) : 1;
+        this.emitAccum +=
+          d.rateOverTime * tileScale * step * (d.rateOverTime < 6 ? 1 : this.particleDensity);
         const toEmit = Math.floor(this.emitAccum);
         if (toEmit > 0) {
           this.emitAccum -= toEmit;
-          for (let k = 0; k < toEmit; k++) this.spawnOne();
+          for (let k = 0; k < toEmit; k++) {
+            const tileIdx = tileCount > 1 ? this.nextTileCursor++ % tileCount : -1;
+            this.spawnOne(tileIdx);
+          }
         }
       }
     }
 
     // Compute inverse of emitter world quaternion so billboard orientations cancel parent rotation cleanly
-    const invEmitterQuat = new THREE.Quaternion();
     if (parentWorldQuat) {
-      invEmitterQuat.copy(parentWorldQuat).multiply(this.group.quaternion).invert();
+      TMP_INV_EMITTER_QUAT.copy(parentWorldQuat).multiply(this.group.quaternion).invert();
     } else {
-      invEmitterQuat.copy(this.group.quaternion).invert();
+      TMP_INV_EMITTER_QUAT.copy(this.group.quaternion).invert();
     }
-    const camLocalQuat = new THREE.Quaternion();
     if (camera) {
-      camLocalQuat.copy(invEmitterQuat).multiply(camera.quaternion);
-      TMP_CAM_FWD.set(0, 0, -1).applyQuaternion(camLocalQuat).normalize();
+      TMP_CAM_LOCAL_QUAT.copy(TMP_INV_EMITTER_QUAT).multiply(camera.quaternion);
     } else {
-      camLocalQuat.copy(invEmitterQuat);
-      TMP_CAM_FWD.set(0, 0, -1).applyQuaternion(camLocalQuat).normalize();
+      TMP_CAM_LOCAL_QUAT.copy(TMP_INV_EMITTER_QUAT);
     }
+    TMP_CAM_FWD.set(0, 0, -1).applyQuaternion(TMP_CAM_LOCAL_QUAT).normalize();
 
-    let anyAlive = false;
+    let writeIdx = 0;
     const gravY = -9.81 * d.gravity * this.scaleMul;
     const uv = d.uvSheet;
     const totalFrames = uv ? uv.tilesX * uv.tilesY : 1;
 
     for (let i = 0; i < this.maxCount; i++) {
       const p = this.particles[i];
-      if (!p.alive) {
-        this.mesh.setMatrixAt(i, TMP_ZERO_MAT);
-        continue;
-      }
+      if (!p.alive) continue;
       p.age += step;
       if (p.age >= p.lifetime) {
         p.alive = false;
-        this.mesh.setMatrixAt(i, TMP_ZERO_MAT);
         continue;
       }
-      anyAlive = true;
+      const outIdx = writeIdx++;
       const t = Math.min(1, p.age / p.lifetime);
 
       // Forces & velocity
@@ -1146,7 +1226,7 @@ class RuntimeShurikenEmitter {
       const sy = p.sy * sizeMult;
       const sz = p.sz * sizeMult;
 
-      TMP_POS.set(p.px, p.py, p.pz);
+      TMP_POS.set(p.px + p.ox, p.py + p.oy, p.pz + p.oz);
 
       if (d.renderMode === 4) {
         // Mesh particle
@@ -1155,13 +1235,10 @@ class RuntimeShurikenEmitter {
         TMP_SCALE.set(sx, sy, sz);
       } else if (d.renderMode === 2) {
         // Horizontal billboard (always flat on WORLD XZ plane, canceling rotated emitter parents!)
-        TMP_QUAT.copy(invEmitterQuat).multiply(HORIZ_QUAT);
+        TMP_QUAT.copy(TMP_INV_EMITTER_QUAT).multiply(HORIZ_QUAT);
         if (p.rz !== 0) {
-          const spinQ = new THREE.Quaternion().setFromAxisAngle(
-            new THREE.Vector3(0, 0, 1),
-            p.rz
-          );
-          TMP_QUAT.multiply(spinQ);
+          TMP_SPIN_QUAT.setFromAxisAngle(TMP_Z_AXIS, p.rz);
+          TMP_QUAT.multiply(TMP_SPIN_QUAT);
         }
         TMP_SCALE.set(sx, sy, 1);
       } else if (d.renderMode === 1) {
@@ -1181,7 +1258,7 @@ class RuntimeShurikenEmitter {
           TMP_BASIS.makeBasis(TMP_RIGHT, TMP_DIR, TMP_UP);
           TMP_QUAT.setFromRotationMatrix(TMP_BASIS);
         } else {
-          TMP_QUAT.copy(camLocalQuat);
+          TMP_QUAT.copy(TMP_CAM_LOCAL_QUAT);
         }
         const stretchLen = Math.max(
           sy * 0.6,
@@ -1190,13 +1267,10 @@ class RuntimeShurikenEmitter {
         TMP_SCALE.set(sx, stretchLen, 1);
       } else {
         // Billboard (0) or Vertical Billboard (3)
-        TMP_QUAT.copy(camLocalQuat);
+        TMP_QUAT.copy(TMP_CAM_LOCAL_QUAT);
         if (p.rz !== 0) {
-          const spinQ = new THREE.Quaternion().setFromAxisAngle(
-            new THREE.Vector3(0, 0, 1),
-            -p.rz
-          );
-          TMP_QUAT.multiply(spinQ);
+          TMP_SPIN_QUAT.setFromAxisAngle(TMP_Z_AXIS, -p.rz);
+          TMP_QUAT.multiply(TMP_SPIN_QUAT);
         }
         TMP_SCALE.set(sx, sy, 1);
       }
@@ -1208,11 +1282,11 @@ class RuntimeShurikenEmitter {
       }
 
       TMP_MAT.compose(TMP_POS, TMP_QUAT, TMP_SCALE);
-      this.mesh.setMatrixAt(i, TMP_MAT);
+      this.mesh.setMatrixAt(outIdx, TMP_MAT);
 
       // Color over lifetime
       evalGradient(d.colorOverLifetime, t, TMP_GRAD);
-      const ci = i * 4;
+      const ci = outIdx * 4;
       this.colorAttr.array[ci] = p.r * TMP_GRAD[0];
       this.colorAttr.array[ci + 1] = p.g * TMP_GRAD[1];
       this.colorAttr.array[ci + 2] = p.b * TMP_GRAD[2];
@@ -1236,19 +1310,23 @@ class RuntimeShurikenEmitter {
         this.uvRectAttr.array[ci + 2] = 1;
         this.uvRectAttr.array[ci + 3] = 1;
       }
-      this.lifeAttr.array[i] = t;
+      this.lifeAttr.array[outIdx] = t;
     }
 
-    this.mesh.instanceMatrix.needsUpdate = true;
-    this.colorAttr.needsUpdate = true;
-    this.uvRectAttr.needsUpdate = true;
-    this.lifeAttr.needsUpdate = true;
+    this.mesh.count = writeIdx;
+    this.mesh.visible = writeIdx > 0;
+    if (writeIdx > 0) {
+      this.mesh.instanceMatrix.needsUpdate = true;
+      this.colorAttr.needsUpdate = true;
+      this.uvRectAttr.needsUpdate = true;
+      this.lifeAttr.needsUpdate = true;
+    }
 
     const stillEmitting =
       activeTime < 0 ||
       this.burstFired.some((fired, idx) => fired < d.bursts[idx].cycles) ||
       (d.rateOverTime > 0 && activeTime <= Math.min(d.duration, 2.5));
-    return anyAlive || stillEmitting;
+    return writeIdx > 0 || stillEmitting;
   }
 
   public dispose(): void {
@@ -1297,6 +1375,8 @@ export interface SpawnJyx2PrefabOptions {
   vfxConfig?: SkillVfxConfig;
   /** Skip flipbook point lights (every tile of an area layer but the first). */
   suppressLight?: boolean;
+  /** Multiple world positions batched into a single emitter instanced mesh (when supported). */
+  tilePositions?: THREE.Vector3[];
 }
 
 export class Jyx2VfxInstance {
@@ -1372,6 +1452,15 @@ export class Jyx2VfxInstance {
     );
 
     const tileDensity = opts.isBlockLayer ? Math.max(1, opts.multiTileCount ?? 1) : 1;
+    let tileOffsets: THREE.Vector3[] | undefined;
+    if (opts.tilePositions && opts.tilePositions.length > 1) {
+      const invRootQuat = this.root.quaternion.clone().invert();
+      tileOffsets = opts.tilePositions.map((tp) =>
+        new THREE.Vector3(tp.x - worldPos.x, tp.y - worldPos.y, tp.z - worldPos.z).applyQuaternion(
+          invRootQuat
+        )
+      );
+    }
 
     // 1. Shuriken particle emitters
     for (const em of prefab.emitters) {
@@ -1381,7 +1470,8 @@ export class Jyx2VfxInstance {
         overrideHex,
         countMul,
         tileDensity,
-        particleDensity
+        particleDensity,
+        tileOffsets
       );
       this.emitters.push(runtime);
       this.root.add(runtime.group);
@@ -1693,6 +1783,8 @@ export class Jyx2VfxInstance {
   }
 }
 
+const MAX_ACTIVE_INSTANCES = 72;
+
 export class Jyx2VfxRuntime {
   private readonly hostGroup: THREE.Group;
   private readonly instances: Jyx2VfxInstance[] = [];
@@ -1706,12 +1798,102 @@ export class Jyx2VfxRuntime {
     this.hostGroup = hostGroup;
   }
 
+  public get activeInstanceCount(): number {
+    return this.instances.length;
+  }
+
+  private enforceInstanceCap(): void {
+    while (this.instances.length >= MAX_ACTIVE_INSTANCES) {
+      const ambientSet = new Set<Jyx2VfxInstance>();
+      for (const v of this.ambientLive.values()) {
+        if (v !== 'pending') ambientSet.add(v);
+      }
+      let evictIdx = this.instances.findIndex((inst) => inst.isWindingDown && !ambientSet.has(inst));
+      if (evictIdx < 0) {
+        evictIdx = this.instances.findIndex((inst) => !ambientSet.has(inst));
+      }
+      if (evictIdx < 0) break;
+      const [evicted] = this.instances.splice(evictIdx, 1);
+      this.hostGroup.remove(evicted.root);
+      evicted.dispose();
+    }
+  }
+
   public spawn(
     prefabId: string,
     worldPos: THREE.Vector3,
     opts?: SpawnJyx2PrefabOptions
   ): boolean {
     this.spawnWith(prefabId, worldPos, opts);
+    return true;
+  }
+
+  /**
+   * Batches an area layer into a single Jyx2VfxInstance when the prefab consists purely of
+   * Shuriken emitters without flipbooks, meshes, or directional block rotation.
+   */
+  public spawnArea(
+    prefabId: string,
+    tilePositions: THREE.Vector3[],
+    opts?: SpawnJyx2PrefabOptions
+  ): boolean {
+    if (tilePositions.length === 0) return false;
+    if (tilePositions.length === 1) {
+      return this.spawn(prefabId, tilePositions[0], opts);
+    }
+    const posCopies = tilePositions.map((p) => p.clone());
+    const addArea = (def: Jyx2VfxPrefabDef) => {
+      const canBatch =
+        !def.rotateBlock &&
+        !(def.flipbooks && def.flipbooks.length > 0) &&
+        !(def.meshes && def.meshes.length > 0);
+      if (canBatch) {
+        const center = new THREE.Vector3();
+        for (const p of posCopies) center.add(p);
+        center.divideScalar(posCopies.length);
+        this.enforceInstanceCap();
+        const inst = new Jyx2VfxInstance(
+          def,
+          center,
+          {
+            ...opts,
+            tilePositions: posCopies,
+            multiTileCount: opts?.multiTileCount ?? posCopies.length,
+          },
+          this.particleDensity
+        );
+        this.hostGroup.add(inst.root);
+        this.instances.push(inst);
+      } else {
+        for (let idx = 0; idx < posCopies.length; idx++) {
+          this.enforceInstanceCap();
+          const inst = new Jyx2VfxInstance(
+            def,
+            posCopies[idx],
+            {
+              ...opts,
+              suppressLight: idx > 0,
+              multiTileCount: opts?.multiTileCount ?? posCopies.length,
+            },
+            this.particleDensity
+          );
+          this.hostGroup.add(inst.root);
+          this.instances.push(inst);
+        }
+      }
+    };
+    const cached = getCachedJyx2VfxPrefab(prefabId);
+    if (cached) {
+      addArea(cached);
+      return true;
+    }
+    const gen = this.spawnGen;
+    void Promise.all([loadJyx2VfxCatalog(), loadModVfxCatalog()]).then(() => {
+      if (gen !== this.spawnGen) return;
+      const def = getCachedJyx2VfxPrefab(prefabId);
+      if (!def) return;
+      addArea(def);
+    });
     return true;
   }
 
@@ -1722,6 +1904,7 @@ export class Jyx2VfxRuntime {
     onSpawn?: (inst: Jyx2VfxInstance | null) => void
   ): void {
     const add = (def: Jyx2VfxPrefabDef) => {
+      if (!onSpawn) this.enforceInstanceCap();
       const inst = new Jyx2VfxInstance(def, worldPos, opts, this.particleDensity);
       this.hostGroup.add(inst.root);
       this.instances.push(inst);

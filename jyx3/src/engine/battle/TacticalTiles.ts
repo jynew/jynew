@@ -62,7 +62,7 @@ export function tacticalMaterial() {
         }
         if(flags.w>.5){
           float hatch=line(abs(fract((local.x-local.y)*3.)-.5),.068,aa*2.);
-          if(flags.x<.5)outCol=vec4(red,.17+.13*narrow);
+          if(flags.x<.5)outCol=vec4(red,.23+.16*narrow);
           else outCol=mix(outCol,vec4(vec3(1.,.58,.42),.84),hatch);
           if(threatEdge){
             float dash=step(.25,fract((across+.5)*2.+.12));

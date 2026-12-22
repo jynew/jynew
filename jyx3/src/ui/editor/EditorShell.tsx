@@ -32,6 +32,13 @@ import {
 import type { ConfigImportMode } from '../../core/editor/configTableCsv';
 import { SCENE_LAYOUT_PRESETS } from '../../core/editor/sceneLayouts';
 import { validateMod } from '../../core/mod/validateMod';
+import {
+  isProtectedModEnvelope,
+  unpackProtectedModEnvelope,
+  type ProtectedModEnvelope,
+} from '../../core/mod/modProtection';
+import { unpackBundledModAssets } from '../../platform/modPortableExport';
+import { ProtectedModPasswordDialog } from '../common/ProtectedModPasswordDialog';
 import type { ModPackage } from '../../core/schema/modSchema';
 import { createBlankDraftMod } from '../../data/blankMod';
 import {
@@ -139,6 +146,10 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
   const bootReportedRef = useRef(false);
   const bootCallbacksRef = useRef({ onBootStage, onBootReady });
   bootCallbacksRef.current = { onBootStage, onBootReady };
+  const [pendingUnlock, setPendingUnlock] = useState<{
+    envelope: ProtectedModEnvelope;
+    error?: string | null;
+  } | null>(null);
 
   useEffect(() => {
     bootCallbacksRef.current.onBootStage?.('engine', tr('正在初始化 3D 视口与编辑引擎…'));
@@ -389,25 +400,56 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
     startNewGame(undefined, true, selectedSceneId || mod.startSceneId);
   };
 
+  const loadImportedModIntoEditor = async (raw: ModPackage) => {
+    const report = validateMod(raw);
+    if (!report.valid) {
+      pushToast(tr('导入失败：{message}', { message: report.errors[0]?.message ?? tr('格式错误') }), 'warn');
+      return;
+    }
+    const { mod: parsed } = await unpackBundledModAssets(raw);
+    loadProjectIntoEditor(parsed, null);
+    // Not authored here: its scripts must go through the trust prompt before playing.
+    setActiveModOrigin({ sourceKind: 'inline-json', writable: true });
+    pushToast(tr('已载入 MOD【{name}】进行编辑', { name: parsed.meta.name }), 'success');
+  };
+
   const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const parsed = JSON.parse(await file.text()) as ModPackage;
-      const report = validateMod(parsed);
-      if (!report.valid) {
-        pushToast(tr('导入失败：{message}', { message: report.errors[0]?.message ?? tr('格式错误') }), 'warn');
+      const raw = JSON.parse(await file.text()) as unknown;
+      if (isProtectedModEnvelope(raw)) {
+        if (!raw.hasEditPassword) {
+          pushToast(tr('该 MOD 为加密发行包，仅支持在「数据源设置」导入游玩，不可导入为本地工程'), 'warn');
+          return;
+        }
+        setPendingUnlock({ envelope: raw, error: null });
         return;
       }
-      loadProjectIntoEditor(parsed, null);
-      // Not authored here: its scripts must go through the trust prompt before playing.
-      setActiveModOrigin({ sourceKind: 'inline-json', writable: true });
-      pushToast(tr('已载入 MOD【{name}】进行编辑', { name: parsed.meta.name }), 'success');
+      if ((raw as { protected?: unknown })?.protected === true) {
+        pushToast(tr('该 MOD 为加密发行包，仅支持在「数据源设置」导入游玩，不可导入为本地工程'), 'warn');
+        return;
+      }
+      await loadImportedModIntoEditor(raw as ModPackage);
     } catch {
       pushToast(tr('JSON 解析失败'), 'warn');
     } finally {
       e.target.value = '';
     }
+  };
+
+  const handleUnlockImportSubmit = async (password: string) => {
+    if (!pendingUnlock) return;
+    const res = unpackProtectedModEnvelope(pendingUnlock.envelope, {
+      forEdit: true,
+      editPassword: password,
+    });
+    if (!res.ok) {
+      setPendingUnlock({ ...pendingUnlock, error: res.error });
+      return;
+    }
+    setPendingUnlock(null);
+    await loadImportedModIntoEditor(res.mod);
   };
 
   const saveRef = useRef(handleSave);
@@ -1065,6 +1107,14 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
             </div>
           </div>
         </div>
+      )}
+      {pendingUnlock && (
+        <ProtectedModPasswordDialog
+          modName={pendingUnlock.envelope.meta.name}
+          error={pendingUnlock.error}
+          onCancel={() => setPendingUnlock(null)}
+          onSubmit={(pwd) => void handleUnlockImportSubmit(pwd)}
+        />
       )}
     </div>
   );

@@ -7,13 +7,21 @@ import {
   FileArchive,
   Gamepad2,
   Loader2,
+  Lock,
   PenTool,
   Share2,
+  ShieldCheck,
   X,
 } from 'lucide-react';
 import { BUNDLE_SIZE_WARN_BYTES, collectModAssetPaths, formatByteSize } from '../../core/mod/modBundle';
 import { t } from '../../core/i18n';
-import { downloadPortableMod, portableExportFileName, type PortableExportResult } from '../../platform/modPortableExport';
+import {
+  downloadPortableMod,
+  portableExportFileName,
+  supportsExportPathPicker,
+  type PortableDownloadResult,
+  type PortableExportMode,
+} from '../../platform/modPortableExport';
 import { editorLog } from '../../store/editorConsoleStore';
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
@@ -35,20 +43,26 @@ export const ShareModDialog: React.FC<{
   const { pushToast } = useGameStore();
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
-  const [result, setResult] = useState<(PortableExportResult & { fileName: string }) | null>(null);
+  const [result, setResult] = useState<PortableDownloadResult | null>(null);
   const [exportAnyway, setExportAnyway] = useState(false);
+  const [exportMode, setExportMode] = useState<PortableExportMode>('shared');
+  const [editPassword, setEditPassword] = useState('');
 
   const assetPaths = useMemo(() => collectModAssetPaths(mod), [mod]);
   const fileName = portableExportFileName(mod);
   const hasErrors = validation.errors.length > 0;
+  const canPickPath = supportsExportPathPicker();
 
   const handleExport = async () => {
     setBusy(true);
     setResult(null);
     try {
-      const res = await downloadPortableMod(mod, activeProject, (done, total) =>
-        setProgress({ done, total })
-      );
+      const res = await downloadPortableMod(mod, activeProject, {
+        mode: exportMode,
+        editPassword: exportMode === 'protected' ? editPassword : undefined,
+        onProgress: (done, total) => setProgress({ done, total }),
+      });
+      if (res.cancelled) return;
       setResult(res);
       const msg = t('已导出 {fileName}（内嵌 {count} 个资源，{size}）', {
         fileName: res.fileName,
@@ -81,11 +95,17 @@ export const ShareModDialog: React.FC<{
         '把导出的 .jyx3mod.json 发给对方。对方打开游戏 → 首页「数据源设置」→「添加数据源」→「导入 MOD / 文件」选中它；或在标题画面点「导入作品」。这个文件不能双击运行。'
       ),
     },
-    {
-      icon: <PenTool className="h-4 w-4 text-sky-300" />,
-      title: t('让别人接着改'),
-      body: t('对方在侠启Studio 的「工程 → 打开 / 管理工程」里选「导入 .jyx3mod.json 为本地工程」，内嵌资源会自动还原到 assets/。'),
-    },
+    exportMode === 'protected'
+      ? {
+          icon: <Lock className="h-4 w-4 text-amber-300" />,
+          title: t('加密发行保护'),
+          body: t('他人导入游戏可正常游玩，但无法导入编辑器、克隆或提取配置表；若设置了编辑解锁密码，仅持密码者可重新导入编辑。'),
+        }
+      : {
+          icon: <PenTool className="h-4 w-4 text-sky-300" />,
+          title: t('让别人接着改'),
+          body: t('对方在侠启Studio 的「工程 → 打开 / 管理工程」里选「导入 .jyx3mod.json 为本地工程」，内嵌资源会自动还原到 assets/。'),
+        },
   ];
 
   return (
@@ -184,7 +204,65 @@ export const ShareModDialog: React.FC<{
             )}
           </section>
 
-          {/* 2. Export */}
+          {/* 2. Export mode */}
+          <section className="space-y-2">
+            <div className="text-[11px] font-semibold tracking-wide text-stone-400">{t('导出模式')}</div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setExportMode('shared')}
+                className={`rounded-xl border px-3 py-2.5 text-left transition ${
+                  exportMode === 'shared'
+                    ? 'border-amber-400/70 bg-amber-500/10 text-amber-100'
+                    : 'border-stone-800 bg-stone-950/60 text-stone-300 hover:border-stone-700'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 text-xs font-semibold">
+                  <Share2 className="h-3.5 w-3.5 text-amber-400" />
+                  {t('共享模式（可编辑）')}
+                </div>
+                <div className="mt-1 text-[11px] text-stone-400">
+                  {t('明文 JSON，他人可导入游玩，也可导入编辑器继续修改。')}
+                </div>
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setExportMode('protected')}
+                className={`rounded-xl border px-3 py-2.5 text-left transition ${
+                  exportMode === 'protected'
+                    ? 'border-emerald-400/70 bg-emerald-500/10 text-emerald-100'
+                    : 'border-stone-800 bg-stone-950/60 text-stone-300 hover:border-stone-700'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 text-xs font-semibold">
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                  {t('加密模式（仅游玩）')}
+                </div>
+                <div className="mt-1 text-[11px] text-stone-400">
+                  {t('加密配置表、剧情、场景与脚本，仅限游玩，防轻易改包。')}
+                </div>
+              </button>
+            </div>
+            {exportMode === 'protected' && (
+              <div className="rounded-lg border border-stone-800 bg-stone-950/70 px-3 py-2">
+                <label className="block text-[11px] text-stone-300">
+                  {t('编辑解锁密码（可选，留空则不可通过此文件重新导入编辑）')}
+                </label>
+                <input
+                  type="password"
+                  disabled={busy}
+                  value={editPassword}
+                  onChange={(e) => setEditPassword(e.target.value)}
+                  placeholder={t('留空表示完全禁止导入编辑')}
+                  className="mt-1.5 w-full rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1.5 text-xs text-stone-100 outline-none focus:border-emerald-400"
+                />
+              </div>
+            )}
+          </section>
+
+          {/* 3. Export */}
           <section className="space-y-2">
             <button
               type="button"
@@ -198,7 +276,9 @@ export const ShareModDialog: React.FC<{
                 ? progress && progress.total > 0
                   ? t('正在打包资源 {done}/{total}…', { done: progress.done, total: progress.total })
                   : t('正在导出…')
-                : t('导出分享文件')}
+                : canPickPath
+                  ? t('选择保存路径并导出')
+                  : t('导出分享文件')}
             </button>
 
             {result && (
@@ -210,10 +290,13 @@ export const ShareModDialog: React.FC<{
                 }`}
               >
                 <div className="font-semibold">
-                  {t('已下载 {fileName}', { fileName: result.fileName })}
+                  {result.savedPath
+                    ? t('已保存到 {path}', { path: result.savedPath })
+                    : t('已下载 {fileName}', { fileName: result.fileName })}
                 </div>
                 <div className="mt-0.5 text-[11px] opacity-80">
-                  {t('内嵌 {count} 个资源，资源共 {size}', {
+                  {t('模式：{mode} · 内嵌 {count} 个资源，资源共 {size}', {
+                    mode: result.mode === 'protected' ? t('加密模式') : t('共享模式'),
                     count: result.bundledCount,
                     size: formatByteSize(result.totalBytes),
                   })}

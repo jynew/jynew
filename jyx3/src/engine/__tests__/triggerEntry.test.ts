@@ -5,6 +5,7 @@ import { useGameStore } from '../../store/gameStore';
 import { CharacterController } from '../character/CharacterController';
 import { createCharacterMotion } from '../character/CharacterMotion';
 import type { AnimatedCharacterHandle } from '../core/types';
+import { isPointInsideTrigger } from '../WuxiaEngine';
 import type { CharacterRig } from '../pipeline/WuxiaPrefabs';
 
 function createTestHandle(...clipNames: string[]): AnimatedCharacterHandle {
@@ -211,5 +212,38 @@ describe('First-Entry Trigger & Held-Key Preservation', () => {
     fallbackRig.leftLeg.rotation.x = 0.55;
     rigCtrl.gltfHandleUpdateOnly(0.2, 1.0);
     expect(Math.abs(fallbackRig.leftLeg.rotation.x)).toBeLessThan(0.1);
+  });
+
+  it('evaluates rectangular trigger halfExtents for scene 25 (武道大会) and scene 83 (圣堂)', () => {
+    // Row 131: scene 25 trig_25_2_0 (lua:2028) vs event 936 end marker 2526 (-12.35, 2, 19.03)
+    const trig25 = {
+      position: { x: -12.53, z: 13.95 },
+      radius: 2.6,
+      halfExtents: { x: 5.38, z: 1.5 },
+    };
+    expect(isPointInsideTrigger(-12.35, 19.03, trig25, 0)).toBe(false);
+    expect(isPointInsideTrigger(-12.35, 19.03, trig25, 0.45)).toBe(false);
+    expect(isPointInsideTrigger(-12.53, 14.5, trig25, 0)).toBe(true);
+    expect(isPointInsideTrigger(-8.0, 14.0, trig25, 0)).toBe(true);
+
+    // Row 132: scene 83 trig_83_4_1 (lua:1015) behind iron gate at z=-9.473 (front face -9.223)
+    const trig83 = {
+      position: { x: -5.2, z: -11.25 },
+      radius: 1.55,
+      halfExtents: { x: 2.03, z: 1.0 },
+    };
+    // Standing in front of the iron gate or at first pedestal (z=-8.2) must NOT trigger 1015
+    expect(isPointInsideTrigger(-5.2, -9.223, trig83, 0)).toBe(false);
+    expect(isPointInsideTrigger(-5.2, -8.2, trig83, 0)).toBe(false);
+    expect(isPointInsideTrigger(-5.2, -9.8, trig83, 0)).toBe(false);
+    // Walking past the gate behind z=-10.25 must trigger 1015
+    expect(isPointInsideTrigger(-5.2, -10.8, trig83, 0)).toBe(true);
+  });
+
+  it('falls back to circular radius check when halfExtents is omitted', () => {
+    const trig = { position: { x: 0, z: 0 }, radius: 2.0 };
+    expect(isPointInsideTrigger(1.4, 1.4, trig, 0)).toBe(true);
+    expect(isPointInsideTrigger(2.1, 0, trig, 0)).toBe(false);
+    expect(isPointInsideTrigger(2.4, 0, trig, 0.45)).toBe(true);
   });
 });

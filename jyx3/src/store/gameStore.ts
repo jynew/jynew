@@ -51,7 +51,7 @@ import {
 } from '../core/battle/battleEngine';
 import { pruneBuffTurns, setBuffDefSource } from '../core/battle/battleBuffs';
 import { runEventGraph, type EventRuntimeBridge } from '../core/events/eventRunner';
-import { toLuaArray, type BattleExtraUnitSpec, type BattlePartySelectConfig } from '../core/extensions/coreHookTypes';
+import { toLuaArray, type BattleExtraUnitSpec, type BattlePartySelectConfig, type CoreHookInvoker } from '../core/extensions/coreHookTypes';
 import type {
   ModExtensionHostAdapter,
   ModOpenBagOptions,
@@ -101,6 +101,13 @@ import {
 import type { ModSourceKind } from '../core/store/modSourceSchema';
 import type { LocalProjectBinding } from '../platform/localWorkspace';
 import { unpackBundledModAssets } from '../platform/modPortableExport';
+import { splitBundledAssets } from '../core/mod/modBundle';
+import {
+  isProtectedModEnvelope,
+  unpackProtectedModEnvelope,
+  type ProtectedModEnvelope,
+} from '../core/mod/modProtection';
+import { stageBundledModAssets } from '../platform/localWorkspace';
 import { useModStore } from './modStore';
 
 export type AppMode = 'store' | 'title' | 'playing' | 'editor' | 'assets' | 'workshop';
@@ -205,6 +212,7 @@ export interface EndingState {
   title: string;
   summary: string;
   endingKind: 'good' | 'neutral' | 'bad';
+  returnToTitleOnly?: boolean;
   resolve: () => void;
 }
 
@@ -523,7 +531,7 @@ interface GameStoreState {
     origin?: ActiveModOrigin
   ) => void;
   exitToStore: () => void;
-  saveCustomMod: (mod: ModPackage) => Promise<void>;
+  saveCustomMod: (mod: ModPackage | ProtectedModEnvelope) => Promise<void>;
   removeCustomMod: (modId: string) => Promise<void>;
   setAppMode: (mode: AppMode) => void;
   toggleAudio: () => void;
@@ -557,7 +565,7 @@ interface GameStoreState {
   getCurrentScene: () => SceneDef | undefined;
   updatePlayerPos: (pos: { x: number; y: number; z: number; rotY: number }) => void;
   interactWithTarget: (
-    target: { kind: 'npc' | 'chest' | 'portal'; id: string },
+    target: { kind: 'npc' | 'chest' | 'portal' | 'trigger'; id: string },
     useItemId?: string
   ) => Promise<void>;
   triggerSceneEventById: (triggerId: string) => Promise<void>;
@@ -852,6 +860,12 @@ function createModExtensionHostAdapter(
         } else if (nextAll[sid]) {
           updated = true;
           nextAll[sid] = { ...nextAll[sid], ...patch, characterId: sid };
+        } else {
+          const def = s.activeMod.characters.find((c) => c.id === sid);
+          if (def) {
+            updated = true;
+            nextAll[sid] = { ...createRoleInstance(def), ...patch, characterId: sid };
+          }
         }
         return updated ? { runtime: { ...s.runtime, party, allRoles: nextAll } } : s;
       });
@@ -965,6 +979,7 @@ function createModExtensionHostAdapter(
 
     // Live battle runtime helpers (fallback when called outside synchronous battle hooks)
     isInBattle: () => Boolean(get().battle && get().battle?.status === 'ongoing'),
+    isAutoBattle: () => Boolean(get().autoBattle),
     getBattleUnits: () => get().battle?.units ?? [],
     getBattleState: () => get().battle ?? null,
     getBattleUnit: (uid) => get().battle?.units.find((u) => u.unitId === uid),
@@ -2347,6 +2362,25 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   saveCustomMod: async (incoming) => {
+    if (isProtectedModEnvelope(incoming)) {
+      const unpacked = unpackProtectedModEnvelope(incoming, { forEdit: false });
+      if (!unpacked.ok) throw new Error(unpacked.error);
+      let envelopeToStore: ProtectedModEnvelope = incoming;
+      if (incoming.bundledAssets && Object.keys(incoming.bundledAssets).length > 0) {
+        const split = splitBundledAssets(incoming as unknown as ModPackage);
+        if (split.files.length > 0) {
+          await stageBundledModAssets(incoming.meta.id, split.files);
+        }
+        const { bundledAssets: _drop, ...withoutAssets } = incoming;
+        envelopeToStore = withoutAssets;
+      }
+      await saveStoredMod(envelopeToStore);
+      const customMods = await listStoredMods();
+      await useModStore.getState().syncLocalWorkspace(customMods);
+      const { bundledAssets: _dropMem, ...memMod } = unpacked.mod;
+      set({ customMods, activeMod: cloneMod(memMod as ModPackage) });
+      return;
+    }
     // Shared single-file MODs may carry their custom assets inline: move them into the MOD's
     // asset storage instead of keeping megabytes of base64 in the package record.
     const { mod } = await unpackBundledModAssets(incoming);
@@ -2871,6 +2905,21 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
 
+    if (target.kind === 'trigger') {
+      const trig = scene.triggers.find((trDef) => trDef.id === target.id);
+      if (!trig || trig.eventIndex === undefined) return;
+      const ov = state.runtime.eventOverrides[getOverrideKey(scene.id, trig.eventIndex)];
+      const evId = useItemId ? ov?.useItemEventId : ov?.interactiveEventId;
+      if (evId && evId !== '-1' && evId !== 'lua:-1' && evId !== '-2' && evId !== 'lua:-2') {
+        await get().runEventById(evId, {
+          eventIndex: trig.eventIndex,
+          entityKey: trig.id,
+          useItemId,
+        });
+      }
+      return;
+    }
+
     if (target.kind === 'chest') {
       const chest = scene.chests.find((c) => c.id === target.id);
       if (!chest) return;
@@ -3157,7 +3206,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             inParty = true;
             const copy = { ...r, skills: r.skills.map((sk) => ({ ...sk })) };
             fn(copy);
-            return copy;
+            return limitRoleAttrs(copy, true, s.modExtensionRuntime);
           });
           const nextAll = { ...s.runtime.allRoles };
           if (inParty) {
@@ -3169,7 +3218,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             if (base) {
               const copy = { ...base, skills: base.skills.map((sk) => ({ ...sk })) };
               fn(copy);
-              nextAll[sid] = copy;
+              nextAll[sid] = limitRoleAttrs(copy, false, s.modExtensionRuntime);
             }
           }
           return { runtime: { ...s.runtime, party, allRoles: nextAll } };
@@ -3369,6 +3418,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             canRetreat: cfg.canRetreat ?? false,
             maxPartySize: Math.max(1, Math.min(30, Math.round(cfg.maxPartySize ?? getModRules().maxBattlePartySize))),
             ...(cfg.teamMates?.length ? { teamMates: cfg.teamMates.map(String) } : {}),
+            ...(cfg.autoTeamMates?.length ? { autoTeamMates: cfg.autoTeamMates.map(String) } : {}),
             enemies: enemies.length > 0 ? enemies : [{ characterId: fallbackCid }],
             rewardExp: Math.max(0, Math.round(cfg.exp ?? 400)),
             rewardSilver: 0,
@@ -3446,11 +3496,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
                 summary:
                   tr('你集齐十四部天书，击败江湖群雄登上武林至高殿堂，一段传奇终于落幕！'),
                 endingKind: 'good',
+                returnToTitleOnly: true,
                 resolve,
               },
             });
           });
           set({ ending: null });
+          get().exitToTitle();
         },
         backToMainMenu: () => {
           get().exitToTitle();
@@ -3662,10 +3714,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         },
         leave: (roleId, showHint) => {
           const sid = String(roleId);
-          const ch = get().activeMod.characters.find((c) => c.id === sid);
+          const { activeMod, modExtensionRuntime } = get();
+          const ch = activeMod.characters.find((c) => c.id === sid);
+          let leftRole: RoleInstance | undefined;
           set((s) => {
             if (!s.runtime) return s;
             const leaving = s.runtime.party.find((p) => p.characterId === sid);
+            leftRole = leaving;
             const out = leaving ? unequipForLeave(leaving, s.runtime.itemOwners) : null;
             const nextAll = out ? { ...s.runtime.allRoles, [sid]: out.role } : s.runtime.allRoles;
             return {
@@ -3677,6 +3732,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               },
             };
           });
+          if (leftRole) emitUnequipForLeave(leftRole, activeMod, modExtensionRuntime);
           if (showHint && ch) get().pushToast(tr('【{name}】离开了队伍', { name: tMod(ch.name) }), 'info');
         },
         inTeam: (roleId) => {
@@ -3702,11 +3758,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         judgeFemaleInTeam: () =>
           Boolean(get().runtime?.party.some((p) => sexKind(p.sex) === 'female')),
         allLeave: () => {
+          const { activeMod, modExtensionRuntime } = get();
+          const leftRoles: RoleInstance[] = [];
           set((s) => {
             if (!s.runtime) return s;
             const nextAll = { ...s.runtime.allRoles };
             let owners = s.runtime.itemOwners;
             for (const m of s.runtime.party.slice(1)) {
+              leftRoles.push(m);
               const out = unequipForLeave(m, owners);
               nextAll[m.characterId] = out.role;
               owners = out.owners;
@@ -3720,6 +3779,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               },
             };
           });
+          for (const m of leftRoles) emitUnequipForLeave(m, activeMod, modExtensionRuntime);
         },
         rest: () => {
           const { activeMod, runtime, modExtensionRuntime } = get();
@@ -5005,6 +5065,20 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     // Clear previous owner's slot if transferring an owned weapon/armor/manual
     if (ownerBound && currentOwnerId && currentOwnerId !== role.characterId) {
+      const prevOwner = nextParty.find((m) => m.characterId === currentOwnerId);
+      if (prevOwner) {
+        const prevSlot =
+          item.type === 'weapon' && prevOwner.weaponId === itemId
+            ? 'weapon'
+            : item.type === 'armor' && prevOwner.armorId === itemId
+              ? 'armor'
+              : item.type === 'manual' && prevOwner.xiulianItemId === itemId
+                ? 'manual'
+                : undefined;
+        if (prevSlot) {
+          hooks?.emitHookSync('rpg.onUnequipItem', { role: prevOwner, item, slot: prevSlot });
+        }
+      }
       nextParty = nextParty.map((m) => {
         if (m.characterId !== currentOwnerId) return m;
         return {
@@ -5149,6 +5223,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
     const out = unequipForLeave(member, runtime.itemOwners);
+    emitUnequipForLeave(member, activeMod, get().modExtensionRuntime);
     set({
       runtime: {
         ...runtime,
@@ -6101,6 +6176,24 @@ function unequipForLeave(
     role: { ...role, weaponId: undefined, armorId: undefined, xiulianItemId: undefined, expForItem: 0 },
     owners: next,
   };
+}
+
+function emitUnequipForLeave(
+  role: RoleInstance,
+  mod: ModPackage,
+  hooks?: CoreHookInvoker | null
+): void {
+  if (!hooks?.hasHook('rpg.onUnequipItem')) return;
+  const slots: Array<readonly ['weapon' | 'armor' | 'manual', string | undefined]> = [
+    ['weapon', role.weaponId],
+    ['armor', role.armorId],
+    ['manual', role.xiulianItemId],
+  ];
+  for (const [slot, id] of slots) {
+    if (!id) continue;
+    const item = mod.items.find((i) => i.id === id);
+    if (item) hooks.emitHookSync('rpg.onUnequipItem', { role, item, slot });
+  }
 }
 
 /** A unit with new buff stacks; countdowns of buffs it no longer holds are dropped. */

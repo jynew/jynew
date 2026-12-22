@@ -11,6 +11,7 @@ import { nextSheetPage, sheetPages, sheetSkillViews } from './roleSheetLogic';
 export { sheetAttrs } from './roleSheetLogic';
 import { t as tr, tMod } from '../../core/i18n';
 import { useGameStore } from '../../store/gameStore';
+import { getModRules } from '../../core/rules/modRules';
 import { SkillArt, renderRichWuxiaText } from './Ink';
 import { useLocale } from '../common/useI18n';
 import './RoleSheet.css';
@@ -155,7 +156,7 @@ export function RoleSheetPages({
                   {notes?.[sk.skillId] && <small>{tMod(notes[sk.skillId])}</small>}
                 </span>
                 <small>
-                  {sk.level} {tr('级')}
+                  {sk.level}/{getModRules().maxSkillLevel} {tr('级')}
                 </small>
                 {view && <small className="role-sheet-cell">{cell ? rich(cell) : '—'}</small>}
               </div>

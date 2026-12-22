@@ -412,11 +412,14 @@ export const EndingModal: React.FC = () => {
         </button>
       ) : (
         <div className="ink-actions">
-          <button className="ink-primary" data-default onClick={() => ending.resolve()}>
-            {t('继续江湖')}
-          </button>
+          {!ending.returnToTitleOnly && (
+            <button className="ink-primary" data-default onClick={() => ending.resolve()}>
+              {t('继续江湖')}
+            </button>
+          )}
           <button
-            className="ink-btn"
+            className={ending.returnToTitleOnly ? 'ink-primary' : 'ink-btn'}
+            data-default={ending.returnToTitleOnly ? true : undefined}
             onClick={() => {
               ending.resolve();
               exitToTitle();

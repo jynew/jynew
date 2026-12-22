@@ -58,29 +58,51 @@ export function collectModAssetPaths(mod: ModPackage): string[] {
 }
 
 const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const BASE64_CHUNK_BYTES = 24_576; // Multiple of 3 for clean chunk boundaries
 
-/** Base64-encodes bytes without `btoa` string limits (works for large binaries). */
+/** Base64-encodes bytes in chunks without `btoa` stack/string limits (works for large binaries). */
 export function bytesToBase64(bytes: Uint8Array): string {
-  let out = '';
-  let i = 0;
-  for (; i + 2 < bytes.length; i += 3) {
-    const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
-    out +=
-      BASE64_CHARS[(n >> 18) & 63] +
-      BASE64_CHARS[(n >> 12) & 63] +
-      BASE64_CHARS[(n >> 6) & 63] +
-      BASE64_CHARS[n & 63];
+  if (bytes.length === 0) return '';
+  if (typeof btoa === 'function') {
+    const chunks: string[] = [];
+    for (let off = 0; off < bytes.length; off += BASE64_CHUNK_BYTES) {
+      const end = Math.min(off + BASE64_CHUNK_BYTES, bytes.length);
+      let bin = '';
+      for (let i = off; i < end; i++) bin += String.fromCharCode(bytes[i]);
+      chunks.push(btoa(bin));
+    }
+    return chunks.join('');
   }
-  const rem = bytes.length - i;
-  if (rem === 1) {
-    const n = bytes[i] << 16;
-    out += BASE64_CHARS[(n >> 18) & 63] + BASE64_CHARS[(n >> 12) & 63] + '==';
-  } else if (rem === 2) {
-    const n = (bytes[i] << 16) | (bytes[i + 1] << 8);
-    out +=
-      BASE64_CHARS[(n >> 18) & 63] + BASE64_CHARS[(n >> 12) & 63] + BASE64_CHARS[(n >> 6) & 63] + '=';
+  const chunks: string[] = [];
+  for (let off = 0; off < bytes.length; off += BASE64_CHUNK_BYTES) {
+    const end = Math.min(off + BASE64_CHUNK_BYTES, bytes.length);
+    const out: string[] = [];
+    let i = off;
+    for (; i + 2 < end; i += 3) {
+      const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+      out.push(
+        BASE64_CHARS[(n >> 18) & 63],
+        BASE64_CHARS[(n >> 12) & 63],
+        BASE64_CHARS[(n >> 6) & 63],
+        BASE64_CHARS[n & 63]
+      );
+    }
+    const rem = end - i;
+    if (rem === 1) {
+      const n = bytes[i] << 16;
+      out.push(BASE64_CHARS[(n >> 18) & 63], BASE64_CHARS[(n >> 12) & 63], '==');
+    } else if (rem === 2) {
+      const n = (bytes[i] << 16) | (bytes[i + 1] << 8);
+      out.push(
+        BASE64_CHARS[(n >> 18) & 63],
+        BASE64_CHARS[(n >> 12) & 63],
+        BASE64_CHARS[(n >> 6) & 63],
+        '='
+      );
+    }
+    chunks.push(out.join(''));
   }
-  return out;
+  return chunks.join('');
 }
 
 const BASE64_LOOKUP: Record<string, number> = Object.fromEntries(

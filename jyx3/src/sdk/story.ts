@@ -64,6 +64,8 @@ export interface DynamicBattleConfig {
   maxPartySize?: number;
   /** Party members who always join (by character id). */
   teamMates?: string[];
+  /** Party members deployed automatically, skipping the party selection screen (like BattleDef.autoTeamMates). */
+  autoTeamMates?: string[];
   /** Whether the player may retreat (default false). */
   canRetreat?: boolean;
   /** Battle name shown in the HUD. */

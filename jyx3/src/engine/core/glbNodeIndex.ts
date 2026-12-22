@@ -92,17 +92,23 @@ export function resolveIndexedGlbNode(
   }
 
   for (const [actualPath, obj] of indexed.nodeByPath.entries()) {
-    if (matchesGlbPath(actualPath, queryPath)) return obj;
+    if (matchesGlbPath(actualPath, queryPath, false)) return obj;
+  }
+  for (const [actualPath, obj] of indexed.nodeByPath.entries()) {
+    if (matchesGlbPath(actualPath, queryPath, true)) return obj;
   }
   if (stripped !== queryPath) {
     for (const [actualPath, obj] of indexed.nodeByPath.entries()) {
-      if (matchesGlbPath(actualPath, stripped)) return obj;
+      if (matchesGlbPath(actualPath, stripped, false)) return obj;
+    }
+    for (const [actualPath, obj] of indexed.nodeByPath.entries()) {
+      if (matchesGlbPath(actualPath, stripped, true)) return obj;
     }
   }
   return null;
 }
 
-export function matchesGlbPath(actualPath: string, queryPath: string): boolean {
+export function matchesGlbPath(actualPath: string, queryPath: string, allowNumericSuffix = true): boolean {
   if (actualPath === queryPath) return true;
   const actSegs = actualPath.split('/');
   const qSegs = queryPath.split('/');
@@ -118,7 +124,7 @@ export function matchesGlbPath(actualPath: string, queryPath: string): boolean {
     const actSeg = qHasIndex ? actRaw : actRaw.replace(/#\d+$/, '');
     const q = THREE.PropertyBinding.sanitizeNodeName(qRaw);
     if (actSeg === q || actSeg === qRaw) continue;
-    if (actSeg.startsWith(`${q}_`) && /^\d+$/.test(actSeg.slice(q.length + 1))) continue;
+    if (allowNumericSuffix && actSeg.startsWith(`${q}_`) && /^\d+$/.test(actSeg.slice(q.length + 1))) continue;
     return false;
   }
   return true;
@@ -155,15 +161,19 @@ export function createGlbPathMatcher(actualPaths: Iterable<string>): (queryPath:
   return (queryPath: string) => {
     const qRaw = decodeUnityPathSegment(queryPath.slice(queryPath.lastIndexOf('/') + 1));
     const keys = new Set([qRaw, THREE.PropertyBinding.sanitizeNodeName(qRaw)]);
-    const out: string[] = [];
+    const exact: string[] = [];
+    const fuzzy: string[] = [];
     const seen = new Set<string>();
     for (const k of keys) {
       for (const path of byLast.get(k) ?? []) {
         if (seen.has(path)) continue;
         seen.add(path);
-        if (matchesGlbPath(path, queryPath)) out.push(path);
+        if (matchesGlbPath(path, queryPath, false)) exact.push(path);
+        else if (matchesGlbPath(path, queryPath, true)) fuzzy.push(path);
       }
     }
+    // Prefer exact matches so an independent `foo_1` node is never pulled in alongside `foo`.
+    const out = exact.length > 0 ? exact : fuzzy;
     // Keep the caller's iteration order (first match wins in some callers).
     return out.sort((a, b) => order.get(a)! - order.get(b)!);
   };

@@ -28,6 +28,10 @@ export function useStoreModLaunch(onNeedsClone: (item: ResolvedStoreModItem) => 
     if (launchingKey) return;
 
     if (target === 'editor' && !canEditStoreMod(item)) {
+      if (item.entry.protected) {
+        pushToast(t('该 MOD 为加密发行包，仅支持游玩，不支持编辑或克隆'), 'warn');
+        return;
+      }
       onNeedsClone(item);
       return;
     }

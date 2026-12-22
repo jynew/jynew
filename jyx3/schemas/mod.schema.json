@@ -80,6 +80,12 @@
           "type": "string",
           "default": "1000"
         },
+        "v1SaveIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "titleMusicId": {
           "type": "string",
           "default": "16"
@@ -1658,6 +1664,21 @@
                   "type": "number",
                   "default": 3
                 },
+                "halfExtents": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "z"
+                  ]
+                },
                 "eventId": {
                   "type": "string"
                 },
@@ -2542,6 +2563,12 @@
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "sceneSkins": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       }
@@ -2844,6 +2871,9 @@
           "icon": {
             "type": "string"
           },
+          "text": {
+            "type": "string"
+          },
           "kind": {
             "type": "string",
             "enum": [
@@ -3142,6 +3172,9 @@
           ]
         }
       }
+    },
+    "protected": {
+      "type": "boolean"
     }
   },
   "required": [

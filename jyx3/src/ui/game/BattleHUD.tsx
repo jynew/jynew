@@ -746,7 +746,15 @@ export function BattleHUD({
             )}
           </nav>
         )}
-        <footer className="battle-dock">
+        <footer
+          className={
+            'battle-dock' +
+            (u && (toLuaArray<string>(extra?.unitLines?.[u.unitId]).length > 0 || extra?.activeHurtText)
+              ? ' has-mid'
+              : '') +
+            (!manual ? ' is-auto' : '')
+          }
+        >
           {role && u && (
             <div className={'battle-actor ' + u.team}>
               <Portrait name={tMod(role.name)} id={role.portraitId} />
@@ -778,8 +786,15 @@ export function BattleHUD({
                 >
                   <Vitals role={role} />
                 </div>
-                <UnitLines unit={u} extra={extra} />
               </div>
+            </div>
+          )}
+          {u && (toLuaArray<string>(extra?.unitLines?.[u.unitId]).length > 0 || extra?.activeHurtText) && (
+            <div className="battle-dock-mid">
+              {extra?.activeHurtText && (
+                <div className="battle-active-hurt">{renderRichWuxiaText(tMod(extra.activeHurtText))}</div>
+              )}
+              <UnitLines unit={u} extra={extra} />
             </div>
           )}
           {menu && shown('attack') && (

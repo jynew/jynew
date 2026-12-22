@@ -5,6 +5,7 @@ import {
   type CustomTableRow,
   type ModPackage,
 } from '../schema/modSchema';
+import { isProtectedModLike } from '../mod/modProtection';
 import {
   applyTableCsvPreviewToMod,
   BUILTIN_TABLE_CSV_SPECS,
@@ -582,7 +583,7 @@ export function retargetProjectImportItem(
   };
 }
 
-function parseJsonConfigBundle(
+export function parseJsonConfigBundle(
   sourceName: string,
   jsonText: string,
   currentMod: ModPackage
@@ -599,6 +600,21 @@ function parseJsonConfigBundle(
       items: [],
       globalWarnings,
       globalErrors: [tr('JSON 解析失败：{message}', { message: (err as Error).message })],
+    };
+  }
+
+  if (isProtectedModLike(parsed)) {
+    globalErrors.push(tr('该文件为加密 MOD 发行包，不允许提取配置表'));
+    return {
+      sourceKind: 'json',
+      sourceSummary: sourceName,
+      sourceModName:
+        typeof (parsed.meta as Record<string, unknown> | undefined)?.name === 'string'
+          ? String((parsed.meta as Record<string, unknown>).name)
+          : undefined,
+      items: [],
+      globalWarnings,
+      globalErrors,
     };
   }
 

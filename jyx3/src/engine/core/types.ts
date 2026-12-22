@@ -173,14 +173,14 @@ export interface WuxiaEngineCallbacks {
   onPlayerMove?: (pos: { x: number; y: number; z: number; rotY: number }) => void;
   onNearInteractable?: (
     target: {
-      kind: 'npc' | 'chest' | 'portal';
+      kind: 'npc' | 'chest' | 'portal' | 'trigger';
       id: string;
       label: string;
       hasInteractive?: boolean;
       hasUseItem?: boolean;
     } | null
   ) => void;
-  onInteractClick?: (target: { kind: 'npc' | 'chest' | 'portal'; id: string }) => void;
+  onInteractClick?: (target: { kind: 'npc' | 'chest' | 'portal' | 'trigger'; id: string }) => void;
   onTriggerEnter?: (triggerId: string) => boolean | void;
   onBattleCellHover?: (coord: GridCoord | null) => void;
   onBattleCellClick?: (coord: GridCoord, pointerType: string) => void;

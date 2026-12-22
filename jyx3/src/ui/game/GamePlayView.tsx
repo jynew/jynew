@@ -65,7 +65,7 @@ interface FloatingPopup {
   scale?: number;
 }
 
-type EventItemTarget = { kind: 'npc' | 'chest' | 'portal'; id: string };
+type EventItemTarget = { kind: 'npc' | 'chest' | 'portal' | 'trigger'; id: string };
 
 const WuxiaScrollMapIcon: React.FC = () => { useLocale(); return (
   <svg
@@ -202,7 +202,7 @@ export const GamePlayView: React.FC = () => {
   const hudRefreshMsRef = useRef(0);
   const [popups, setPopups] = useState<FloatingPopup[]>([]);
   const [nearTarget, setNearTarget] = useState<{
-    kind: 'npc' | 'chest' | 'portal';
+    kind: 'npc' | 'chest' | 'portal' | 'trigger';
     id: string;
     label: string;
     hasInteractive?: boolean;
@@ -307,13 +307,13 @@ export const GamePlayView: React.FC = () => {
         onInteractClick: (target) => {
           const st = useGameStore.getState();
           const sc = st.getCurrentScene();
-          if (st.runtime && sc && (target.kind === 'npc' || target.kind === 'chest')) {
-            const list = target.kind === 'npc' ? sc.npcs : sc.chests;
+          if (st.runtime && sc && (target.kind === 'npc' || target.kind === 'chest' || target.kind === 'trigger')) {
+            const list = target.kind === 'npc' ? sc.npcs : target.kind === 'chest' ? sc.chests : sc.triggers;
             const ent = list.find((e) => e.id === target.id);
             if (ent && ent.eventIndex !== undefined) {
               const ov = st.runtime.eventOverrides[`${sc.id}:${ent.eventIndex}`];
-              const ev1 = ov?.interactiveEventId ?? ent.eventId;
-              const ev2 = ov?.useItemEventId ?? ent.useItemEventId;
+              const ev1 = ov?.interactiveEventId ?? (target.kind === 'trigger' ? undefined : ent.eventId);
+              const ev2 = ov?.useItemEventId ?? ('useItemEventId' in ent ? ent.useItemEventId : undefined);
               const hasInt = Boolean(ev1 && ev1 !== '-1' && ev1 !== 'lua:-1');
               const hasUse = Boolean(ev2 && ev2 !== '-1' && ev2 !== 'lua:-1');
               if (!hasInt && hasUse) {

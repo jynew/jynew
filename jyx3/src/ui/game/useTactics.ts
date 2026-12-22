@@ -210,10 +210,13 @@ export function useTactics(renderer: RefObject<SceneRenderer | null>, onConsoleK
   const cycle = (sign: number) => {
     if (!battle) return;
     if (options) {
-      const targets = options.centers.filter((c) => {
-        const target = getUnitAt(battle.units, c);
-        return target && (target.team === unit?.team) === options.support;
-      });
+      const targets =
+        options.preferredTargets && options.preferredTargets.length > 0
+          ? options.preferredTargets
+          : options.centers.filter((c) => {
+              const target = getUnitAt(battle.units, c);
+              return target && (target.team === unit?.team) === options.support;
+            });
       const choices = targets.length ? targets : options.centers;
       if (!choices.length) return;
       const i = choices.findIndex((c) => sameCell(c, aim));
@@ -252,8 +255,9 @@ export function useTactics(renderer: RefObject<SceneRenderer | null>, onConsoleK
       setLog((s) => !s);
       return true;
     }
-    if (cmd === 'accept' && selecting) {
-      confirm();
+    if (cmd === 'accept') {
+      if (selecting) confirm();
+      // Consume accept outside selection so Space/Enter never falls through to navigation and toggles top-bar "敌方范围".
       return true;
     }
     if (selecting && cmd in directions) {

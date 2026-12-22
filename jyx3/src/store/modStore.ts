@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { validateMod } from '../core/mod/validateMod';
 import type { ModPackage } from '../core/schema/modSchema';
+import { isProtectedModEnvelope, unpackProtectedModEnvelope } from '../core/mod/modProtection';
 import {
   BUILTIN_MOD_DESCRIPTORS,
   DEFAULT_BUILD_MOD_KEYS,
@@ -192,7 +193,8 @@ function buildLocalEntries(
       buildEntryFromModPackage(mod, {
         inlinePackage: mod,
         projectFormat: 'storage',
-        writable: true,
+        writable: mod.protected ? false : true,
+        protected: mod.protected ? true : undefined,
         category: 'community',
         tags: mod.meta.tags?.length ? mod.meta.tags : [tr('本地自制'), tr('编辑器工程')],
       })
@@ -1644,7 +1646,15 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     if (!resp.ok) {
       throw new Error(tr('下载 MOD 包失败: HTTP {status}', { status: resp.status }));
     }
-    const rawPkg = (await resp.json()) as ModPackage;
+    const rawJson = await resp.json();
+    let rawPkg: ModPackage;
+    if (isProtectedModEnvelope(rawJson)) {
+      const unpacked = unpackProtectedModEnvelope(rawJson, { forEdit: false });
+      if (!unpacked.ok) throw new Error(unpacked.error);
+      rawPkg = unpacked.mod;
+    } else {
+      rawPkg = rawJson as ModPackage;
+    }
     const report = validateMod(rawPkg);
     if (!report.valid) {
       throw new Error(tr('MOD 校验失败: {message}', { message: report.errors[0]?.message ?? tr('格式无效') }));

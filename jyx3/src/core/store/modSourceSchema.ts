@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ModPackageSchema, type ModPackage } from '../schema/modSchema';
+import { isProtectedModEnvelope, unpackProtectedModEnvelope } from '../mod/modProtection';
 import { SUPPORTED_LOCALES, t as tr, tForLocale } from '../i18n';
 
 const LOCAL_CLONE_TAG = '本地克隆';
@@ -122,6 +123,8 @@ export const ModCatalogEntrySchema = z.object({
   fsHandleKey: z.string().optional(),
   fsRelativePath: z.string().optional(),
   writable: z.boolean().optional(),
+  /** True for protected (play-only) distribution packages. */
+  protected: z.boolean().optional(),
   clonedFrom: ModCloneOriginSchema.optional(),
   steamWorkshop: SteamWorkshopItemMetaSchema.optional(),
   /** Display-only copy of `meta.permissions`; the package's own declaration is authoritative. */
@@ -265,7 +268,8 @@ export function buildEntryFromModPackage(
     projectFormat: overrides?.projectFormat,
     fsHandleKey: overrides?.fsHandleKey,
     fsRelativePath: overrides?.fsRelativePath,
-    writable: overrides?.writable,
+    writable: mod.protected ? false : overrides?.writable,
+    protected: mod.protected ? true : overrides?.protected,
     clonedFrom: overrides?.clonedFrom,
     steamWorkshop: overrides?.steamWorkshop,
     permissions: overrides?.permissions ?? (mod.meta.permissions?.length ? [...mod.meta.permissions] : undefined),
@@ -296,6 +300,7 @@ export function isModSourceEditable(
 export function canEditStoreMod(
   item: Pick<ResolvedStoreModItem, 'sourceKind' | 'entry'>
 ): boolean {
+  if (item.entry.protected) return false;
   return isModSourceEditable(item.sourceKind, item.entry.writable);
 }
 
@@ -528,6 +533,31 @@ export function parseModSourcePayload(
       catalog: {
         ...catalogRes.data,
         mods: catalogRes.data.mods.map(normalizeEntry),
+      },
+    };
+  }
+
+  if (isProtectedModEnvelope(raw)) {
+    const unpacked = unpackProtectedModEnvelope(raw, { forEdit: false });
+    if (!unpacked.ok) {
+      return { ok: false, error: unpacked.error };
+    }
+    const pkg = unpacked.mod;
+    const entry = normalizeEntry(
+      buildEntryFromModPackage(pkg, {
+        packageUrl: sourceUrl,
+        inlinePackage: sourceUrl ? undefined : pkg,
+        writable: false,
+        protected: true,
+      })
+    );
+    return {
+      ok: true,
+      catalog: {
+        schemaVersion: '1.0.0',
+        sourceName: fallbackName || pkg.meta.name,
+        description: pkg.meta.description || '',
+        mods: [entry],
       },
     };
   }

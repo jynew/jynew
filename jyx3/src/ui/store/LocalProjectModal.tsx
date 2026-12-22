@@ -12,6 +12,11 @@ import {
   X,
 } from 'lucide-react';
 import { validateMod } from '../../core/mod/validateMod';
+import {
+  isProtectedModEnvelope,
+  unpackProtectedModEnvelope,
+  type ProtectedModEnvelope,
+} from '../../core/mod/modProtection';
 import type { ModPackage } from '../../core/schema/modSchema';
 import {
   canEditStoreMod,
@@ -40,6 +45,7 @@ import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { collectEnabledStoreMods, useModStore } from '../../store/modStore';
 import { useEscapeKey } from '../common/useEscapeKey';
+import { ProtectedModPasswordDialog } from '../common/ProtectedModPasswordDialog';
 import { t } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
 
@@ -128,6 +134,10 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
     name: string;
   } | null>(null);
   const [openPathInput, setOpenPathInput] = useState('');
+  const [pendingUnlock, setPendingUnlock] = useState<{
+    envelope: ProtectedModEnvelope;
+    error?: string | null;
+  } | null>(null);
 
   useEffect(() => {
     void detectLocalWorkspaceCapabilities().then((c) => {
@@ -235,11 +245,19 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
       };
 
       if (tab === 'clone' && cloneSource) {
+        if (cloneSource.item?.entry.protected || cloneSource.mod?.protected) {
+          pushToast(t('该 MOD 为加密发行包，仅支持游玩，不支持编辑或克隆'), 'warn');
+          return;
+        }
         const basePkg = cloneSource.item
           ? await resolveModPackage(cloneSource.item)
           : cloneSource.mod;
         if (!basePkg) {
           pushToast(t('无法获取要克隆的源 MOD 数据包'), 'warn');
+          return;
+        }
+        if (basePkg.protected) {
+          pushToast(t('该 MOD 为加密发行包，仅支持游玩，不支持编辑或克隆'), 'warn');
           return;
         }
         const clonedPkg = createClonedModPackage(basePkg, {
@@ -356,37 +374,72 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
     }
   };
 
+  const importDecodedModToLocal = async (raw: ModPackage) => {
+    const rep = validateMod(raw);
+    if (!rep.valid) {
+      pushToast(t('MOD 校验失败：{message}', { message: rep.errors[0]?.message ?? t('格式错误') }), 'warn');
+      return;
+    }
+    // Embedded custom assets go to staging first, then into the new project folder.
+    const { mod: parsed, assetCount } = await unpackBundledModAssets(raw);
+    const res = await createLocalModProject(parsed, {
+      target: caps.hasDiskBridge ? 'workspace-disk' : 'browser-idb',
+      parentDir: caps.defaultWorkspaceDir,
+      folderName: sanitizeModId(parsed.meta.id),
+      onConflict: 'rename',
+    });
+    if (!res.ok || !res.binding || !res.mod) {
+      pushToast(res.error || t('导入失败'), 'warn');
+      return;
+    }
+    if (assetCount > 0) await migrateStagedAssetsToBinding(parsed.meta.id, res.binding);
+    pushToast(t('已导入并拆分为本地工程【{name}】', { name: parsed.meta.name }), 'success');
+    await enterEditorWithBinding(res.mod, res.binding);
+  };
+
   const handleImportJsonToLocal = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setBusy(true);
     try {
-      const raw = JSON.parse(await file.text()) as ModPackage;
-      const rep = validateMod(raw);
-      if (!rep.valid) {
-        pushToast(t('MOD 校验失败：{message}', { message: rep.errors[0]?.message ?? t('格式错误') }), 'warn');
+      const raw = JSON.parse(await file.text()) as unknown;
+      if (isProtectedModEnvelope(raw)) {
+        if (!raw.hasEditPassword) {
+          pushToast(t('该 MOD 为加密发行包，仅支持在「数据源设置」导入游玩，不可导入为本地工程'), 'warn');
+          return;
+        }
+        setPendingUnlock({ envelope: raw, error: null });
         return;
       }
-      // Embedded custom assets go to staging first, then into the new project folder.
-      const { mod: parsed, assetCount } = await unpackBundledModAssets(raw);
-      const res = await createLocalModProject(parsed, {
-        target: caps.hasDiskBridge ? 'workspace-disk' : 'browser-idb',
-        parentDir: caps.defaultWorkspaceDir,
-        folderName: sanitizeModId(parsed.meta.id),
-        onConflict: 'rename',
-      });
-      if (!res.ok || !res.binding || !res.mod) {
-        pushToast(res.error || t('导入失败'), 'warn');
+      if ((raw as { protected?: unknown })?.protected === true) {
+        pushToast(t('该 MOD 为加密发行包，仅支持在「数据源设置」导入游玩，不可导入为本地工程'), 'warn');
         return;
       }
-      if (assetCount > 0) await migrateStagedAssetsToBinding(parsed.meta.id, res.binding);
-      pushToast(t('已导入并拆分为本地工程【{name}】', { name: parsed.meta.name }), 'success');
-      await enterEditorWithBinding(res.mod, res.binding);
+      await importDecodedModToLocal(raw as ModPackage);
     } catch {
       pushToast(t('JSON 解析失败'), 'warn');
     } finally {
       setBusy(false);
       e.target.value = '';
+    }
+  };
+
+  const handleUnlockImportSubmit = async (password: string) => {
+    if (!pendingUnlock) return;
+    setBusy(true);
+    try {
+      const res = unpackProtectedModEnvelope(pendingUnlock.envelope, {
+        forEdit: true,
+        editPassword: password,
+      });
+      if (!res.ok) {
+        setPendingUnlock({ ...pendingUnlock, error: res.error });
+        return;
+      }
+      setPendingUnlock(null);
+      await importDecodedModToLocal(res.mod);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -759,6 +812,15 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
           )}
         </div>
       </div>
+      {pendingUnlock && (
+        <ProtectedModPasswordDialog
+          modName={pendingUnlock.envelope.meta.name}
+          error={pendingUnlock.error}
+          busy={busy}
+          onCancel={() => setPendingUnlock(null)}
+          onSubmit={(pwd) => void handleUnlockImportSubmit(pwd)}
+        />
+      )}
     </div>
   );
 };

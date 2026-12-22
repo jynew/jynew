@@ -7,7 +7,7 @@
  */
 import { createRoleInstance } from '../rpg/roleLogic';
 import { setSceneObjectVisible } from '../rpg/sceneObjects';
-import type { ModPackage } from '../schema/modSchema';
+import { ROLE_ATTR_ABS_LIMIT, type ModPackage } from '../schema/modSchema';
 import { GameSaveDataSchema, type GameSaveData, type RoleInstance } from '../schema/saveSchema';
 import { getManualSaveSlotIds } from './saveIsolation';
 
@@ -160,7 +160,10 @@ function toRole(mod: ModPackage, id: string, raw: Json): RoleInstance | null {
   const role = createRoleInstance(def);
   const bag = role as unknown as Json;
   for (const [key, v1Key, min] of ROLE_FIELDS) {
-    if (raw[v1Key] !== undefined) bag[key] = Math.max(min, int(raw[v1Key], num(bag[key])));
+    if (raw[v1Key] !== undefined) {
+      const floor = Math.max(min, -ROLE_ATTR_ABS_LIMIT);
+      bag[key] = Math.min(ROLE_ATTR_ABS_LIMIT, Math.max(floor, int(raw[v1Key], num(bag[key]))));
+    }
   }
   if (typeof raw.Name === 'string' && raw.Name.trim()) role.name = raw.Name;
   role.sex = Math.max(0, int(raw.Sex, role.sex));
@@ -333,7 +336,11 @@ export function convertV1Archive(mod: ModPackage, archive: V1Archive, slotId: st
       : undefined,
     startDateIso: startMs > 0 ? start.toISOString() : archive.savedAt,
   });
-  return result.success ? result.data : null;
+  if (!result.success) {
+    console.warn(`[JYX3 V1Save] archive_${archive.index} failed schema validation:`, result.error.issues.slice(0, 8));
+    return null;
+  }
+  return result.data;
 }
 
 /** Free slots for `count` imported saves: empty manual slots first, then extra `v1_slot_<n>` rows. */

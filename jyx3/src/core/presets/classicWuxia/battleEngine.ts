@@ -1515,6 +1515,7 @@ function createBattleStateImpl(
       ...enemySpawns.slice(idx),
       ...enemySpawns.slice(0, idx),
     ]);
+    const enemyItems = slot.items !== undefined ? slot.items : charDef.items;
     units.push({
       unitId: `enemy_${slot.characterId}_${idx}`,
       team: 'enemy',
@@ -1526,7 +1527,7 @@ function createBattleStateImpl(
       alive: true,
       facingRotY: -Math.PI / 2,
       ...(slot.tags ? { tags: structuredClone(slot.tags) } : {}),
-      ...(slot.items?.length ? { items: slot.items.map((e) => ({ ...e })) } : {}),
+      ...(enemyItems?.length ? { items: enemyItems.map((e) => ({ ...e })) } : {}),
     });
   });
 
@@ -4135,6 +4136,56 @@ function computeBestAIActionImpl(
       { col: unit.col, row: unit.row },
       ...getReachableCells(state, unitId, mod, hooks),
     ];
+
+    if (unit.team === 'enemy' && unit.items?.length && !isActionBlocked(state, unit, ['item'], hooks)) {
+      const itemsById = buildItemMap(mod);
+      let bestItemId: string | undefined;
+      let bestItemScore = 0;
+      for (const entry of unit.items) {
+        if (!entry || entry.count <= 0) continue;
+        const itemDef = itemsById.get(entry.itemId);
+        if (!itemDef || itemDef.type !== 'consumable') continue;
+        let score = 0;
+        if (unit.role.maxHp > 0 && unit.role.hp < unit.role.maxHp * 0.35 && itemDef.hpRestore > 0) {
+          const need = unit.role.maxHp - unit.role.hp;
+          score += Math.min(itemDef.hpRestore, need) - itemDef.hpRestore * 0.05;
+          if (unit.role.hp < unit.role.maxHp * 0.15) score *= 3;
+        }
+        if (unit.role.maxMp > 0 && unit.role.mp < unit.role.maxMp * 0.2 && itemDef.mpRestore > 0) {
+          const need = unit.role.maxMp - unit.role.mp;
+          score += Math.min(itemDef.mpRestore, need) * 0.5 - itemDef.mpRestore * 0.05;
+        }
+        if (unit.role.poison >= 50 && itemDef.poisonRestore > 0) {
+          score += Math.min(itemDef.poisonRestore, unit.role.poison) - itemDef.poisonRestore * 0.05;
+        }
+        if (unit.role.tili < 15 && itemDef.tiliRestore > 0) {
+          score += Math.min(itemDef.tiliRestore, 100 - unit.role.tili) - itemDef.tiliRestore * 0.05;
+        }
+        if (score > bestItemScore) {
+          bestItemScore = score;
+          bestItemId = entry.itemId;
+        }
+      }
+      if (bestItemId) {
+        let fleePos: GridCoord = { col: unit.col, row: unit.row };
+        let bestFleeDist = -1;
+        for (const m of candidateMoves) {
+          const d = Math.min(...foes.map((f) => manhattan(m, { col: f.col, row: f.row })));
+          if (d > bestFleeDist) {
+            bestFleeDist = d;
+            fleePos = m;
+          }
+        }
+        const same = fleePos.col === unit.col && fleePos.row === unit.row;
+        return {
+          moveTo: same ? undefined : fleePos,
+          targetPos: fleePos,
+          actionKind: 'item',
+          itemId: bestItemId,
+          rest: false,
+        };
+      }
+    }
 
     if (unit.role.heal >= 20 && unit.role.tili >= 50) {
       const healRange = getActionRange(unit.role.heal, 'heal', unit, hooks);

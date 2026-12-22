@@ -989,6 +989,7 @@ export interface ModExtensionHostAdapter {
 
   // Battle runtime helpers (live battle state when in combat)
   isInBattle?: () => boolean;
+  isAutoBattle?: () => boolean;
   getBattleUnits?: () => BattleUnit[];
   /** The whole live battle (grid, units, round) for read-only queries outside battle hooks. */
   getBattleState?: () => BattleState | null;

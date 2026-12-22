@@ -6,6 +6,7 @@ import {
   FolderOpen,
   HardDriveDownload,
   Loader2,
+  Lock,
   MoreHorizontal,
   Play,
   RefreshCw,
@@ -228,9 +229,17 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
   );
 
   const handleExportJson = async () => {
+    if (entry.protected) {
+      pushToast(t('该 MOD 为加密发行包，仅支持游玩，不支持编辑或克隆'), 'warn');
+      return;
+    }
     setExporting(true);
     try {
       const pkg = await resolveModPackage(item);
+      if (pkg.protected) {
+        pushToast(t('该 MOD 为加密发行包，仅支持游玩，不支持编辑或克隆'), 'warn');
+        return;
+      }
       downloadJsonFile(`${pkg.meta.id}.jyx3mod.json`, pkg);
       pushToast(t('已导出 {name}', { name: pkg.meta.name }), 'success');
     } catch (err) {
@@ -406,6 +415,12 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
               </button>
             </p>
           )}
+          {entry.protected && (
+            <p className="flex items-center gap-1.5 text-amber-300/90" data-testid="mod-protected-badge">
+              <Lock className="h-3.5 w-3.5" />
+              {t('加密保护 · 仅限游玩')}
+            </p>
+          )}
           {entry.stats && (
             <div className="detail-stats">
               {[
@@ -474,7 +489,7 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
               </button>
               {moreOpen && (
                 <div className="detail-more-menu" role="menu" onClick={() => setMoreOpen(false)}>
-              {playable && (
+              {playable && !entry.protected && (
                 <button className="ink-back" role="menuitem" disabled={exporting} onClick={() => void handleExportJson()}>
                   <Download />
                   {t('导出')}
@@ -559,7 +574,7 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
               <Wrench />
               {t('打开 侠启Studio')}
             </button>
-          ) : playable ? (
+          ) : playable && !entry.protected ? (
             <button className="ink-btn" onClick={() => onCloneToLocal(item)}>
               <CopyPlus />
               {t('克隆到本地修改')}

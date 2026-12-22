@@ -83,18 +83,29 @@ export class Jyx2MotionBank {
     return new Jyx2MotionBank(new Uint8Array(await res.arrayBuffer()));
   }
 
+  private readonly lowerRigs = new Map<string, string>();
+  private readonly lowerLocal = new Map<string, string>();
+  private readonly lowerTransforms = new Map<string, string>();
+
   constructor(bytes: Uint8Array, format: 'gzip' | 'raw' = 'gzip') {
     const data = format === 'gzip' ? gunzipSync(bytes) : bytes;
     const length = new DataView(data.buffer, data.byteOffset).getUint32(0, true);
     this.index = JSON.parse(new TextDecoder().decode(data.subarray(4, length + 4)));
     if (this.index.version !== 1) throw new Error('Unsupported JYX2 motion bank');
     this.samples = new Int16Array(data.buffer, data.byteOffset + 4 + length + (length % 2));
+    for (const k of Object.keys(this.index.rigs ?? {})) this.lowerRigs.set(k.toLowerCase(), k);
+    for (const k of Object.keys(this.index.local ?? {})) this.lowerLocal.set(k.toLowerCase(), k);
+    for (const k of Object.keys(this.index.battleTransforms ?? {})) this.lowerTransforms.set(k.toLowerCase(), k);
   }
 
   /** The character exporter normalizes the outer transform. Restore it on
    * the battle model only, leaving the grid, ring and scene actors alone. */
   applyBattleTransform(model: string, root: THREE.Object3D) {
-    const values = this.index.battleTransforms?.[model];
+    const resolved =
+      this.index.battleTransforms?.[model] !== undefined
+        ? model
+        : this.lowerTransforms.get(model.toLowerCase());
+    const values = resolved ? this.index.battleTransforms?.[resolved] : undefined;
     if (!values) return;
     root.scale.fromArray(values);
     root.quaternion.fromArray(values, 3).normalize();
@@ -112,11 +123,14 @@ export class Jyx2MotionBank {
   }
 
   clip(model: string, id: number): THREE.AnimationClip | undefined {
-    const key = model + '/' + id;
+    const lower = model.toLowerCase();
+    const localKey = this.index.local[model] ? model : (this.lowerLocal.get(lower) ?? model);
+    const rigKey = this.index.rigs[model] ? model : (this.lowerRigs.get(lower) ?? model);
+    const key = rigKey + '/' + id;
     const cached = this.cache.get(key);
     if (cached) return cached;
-    const take = this.index.local[model]?.[id] ?? this.index.clips[id];
-    const bindings = take?.tracks ?? this.index.rigs[model];
+    const take = this.index.local[localKey]?.[id] ?? this.index.clips[id];
+    const bindings = take?.tracks ?? this.index.rigs[rigKey];
     if (!take || !bindings) return;
     const times = new Float32Array(take.count);
     const single = new Float32Array(1);

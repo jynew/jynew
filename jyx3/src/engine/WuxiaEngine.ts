@@ -503,10 +503,22 @@ export class WuxiaEngine {
       },
       offMesh
     );
+    this.callbacks.onPlayerMove?.({
+      x: this.player.pos.x,
+      y: this.player.pos.y,
+      z: this.player.pos.z,
+      rotY: this.player.rotY,
+    });
   }
 
   public walkPlayerFromTo(fromName: string, toName: string, cmdId?: number): void {
     const finish = () => {
+      this.callbacks.onPlayerMove?.({
+        x: this.player.pos.x,
+        y: this.player.pos.y,
+        z: this.player.pos.z,
+        rotY: this.player.rotY,
+      });
       if (cmdId !== undefined) this.callbacks.onCutsceneDone?.(cmdId);
     };
     if (!this.composedScene) {
@@ -532,6 +544,12 @@ export class WuxiaEngine {
     const fromPt = resolveNamed(fromName);
     if (fromPt) {
       this.player.warpTo(fromPt, true);
+      this.callbacks.onPlayerMove?.({
+        x: this.player.pos.x,
+        y: this.player.pos.y,
+        z: this.player.pos.z,
+        rotY: this.player.rotY,
+      });
     }
     const toPt = resolveNamed(toName);
     if (!toPt) {
@@ -866,10 +884,19 @@ export class WuxiaEngine {
     return resolved;
   }
 
-  private isEntityCurrentlyInteractable(kind: 'npc' | 'chest' | 'portal', id: string): boolean {
+  private isEntityCurrentlyInteractable(kind: 'npc' | 'chest' | 'portal' | 'trigger', id: string): boolean {
     if (!this.currentSceneDef) return false;
     const ent = this.entityObjects.get(`${kind}:${id}`);
-    if (!ent || !ent.obj.visible) return false;
+    if (!ent) return false;
+    if (kind === 'trigger') {
+      const trig = this.currentSceneDef.triggers.find((t) => t.id === id);
+      if (!trig || trig.eventIndex === undefined) return false;
+      const ov = this.eventOverrides[`${this.currentSceneDef.id}:${trig.eventIndex}`];
+      const effEnter = ov?.enterEventId ?? (trig.autoTrigger ? trig.eventId : undefined);
+      if (this.isValidEventId(effEnter)) return false;
+      return this.isValidEventId(ov?.interactiveEventId) || this.isValidEventId(ov?.useItemEventId);
+    }
+    if (!ent.obj.visible) return false;
     if (kind === 'portal') return true;
     if (kind === 'chest') {
       const chest = this.currentSceneDef.chests.find((c) => c.id === id);
@@ -1201,7 +1228,9 @@ export class WuxiaEngine {
           ? this.currentSceneDef.npcs.find((n) => n.id === entry.id)
           : entry.kind === 'chest'
             ? this.currentSceneDef.chests.find((c) => c.id === entry.id)
-            : undefined;
+            : entry.kind === 'trigger'
+              ? this.currentSceneDef.triggers.find((t) => t.id === entry.id)
+              : undefined;
       if (def?.eventIndex !== eventIndex) continue;
       const ud = entry.obj.userData;
       if (target) {
@@ -1316,20 +1345,26 @@ export class WuxiaEngine {
 
     this.env.setPropLights(propLights);
 
-    // Apply FixWithGameRuntime transforms (e.g. 圣堂开门 moving twin doors on "1", restoring on "0")
+    // Apply FixWithGameRuntime transforms in two passes so an inactive flag sharing the same
+    // nodePath (e.g. 侠客岛弟子让路 vs 侠客岛弟子移动到岛主后) never overwrites an active move.
     if (this.composedScene?.meta?.fixObjects?.length) {
-      for (const fo of this.composedScene.meta.fixObjects) {
-        const flagVal = this.fixObjectFlags[fo.flag];
-        const isFixed = flagVal === '1' || flagVal === 'true';
-        const nodes = this.findSceneNodesByPath(fo.nodePath);
-        const targetWorldPos = new THREE.Vector3(fo.worldPos.x, fo.worldPos.y, fo.worldPos.z);
-        const targetWorldQuat = new THREE.Quaternion(
-          fo.worldRot[0],
-          fo.worldRot[1],
-          fo.worldRot[2],
-          fo.worldRot[3]
-        );
-        for (const node of nodes) {
+      const fixObjects = this.composedScene.meta.fixObjects;
+      const syncShells = (node: THREE.Object3D) => {
+        node.updateMatrixWorld(true);
+        // The outline / occlusion-ghost shells are siblings that copied the node's transform when
+        // created; move them too, or a door that opened still shows its outline in the doorway.
+        for (const key of ['_jyx2OutlineMesh', '_jyx2GhostDepthMesh'] as const) {
+          const shell = node.userData?.[key] as THREE.Object3D | undefined;
+          if (!shell) continue;
+          shell.position.copy(node.position);
+          shell.quaternion.copy(node.quaternion);
+          shell.scale.copy(node.scale);
+          shell.updateMatrixWorld(true);
+        }
+      };
+      const resetProxyPaths = new Set<string>();
+      for (const fo of fixObjects) {
+        for (const node of this.findSceneNodesByPath(fo.nodePath)) {
           if (!node.userData._jyx2OrigTransform) {
             node.userData._jyx2OrigTransform = {
               position: node.position.clone(),
@@ -1337,41 +1372,47 @@ export class WuxiaEngine {
               scale: node.scale.clone(),
             };
           }
-          if (isFixed) {
-            if (node.parent) {
-              node.parent.updateWorldMatrix(true, false);
-              node.position.copy(node.parent.worldToLocal(targetWorldPos.clone()));
-              const pQuat = new THREE.Quaternion();
-              node.parent.getWorldQuaternion(pQuat);
-              node.quaternion.copy(pQuat.invert().multiply(targetWorldQuat));
-            } else {
-              node.position.copy(targetWorldPos);
-              node.quaternion.copy(targetWorldQuat);
-            }
-            node.scale.set(fo.localScale.x, fo.localScale.y, fo.localScale.z);
-          } else {
-            const orig = node.userData._jyx2OrigTransform as {
-              position: THREE.Vector3;
-              quaternion: THREE.Quaternion;
-              scale: THREE.Vector3;
-            };
-            node.position.copy(orig.position);
-            node.quaternion.copy(orig.quaternion);
-            node.scale.copy(orig.scale);
-          }
-          node.updateMatrixWorld(true);
-          // The outline / occlusion-ghost shells are siblings that copied the node's transform when
-          // created; move them too, or a door that opened still shows its outline in the doorway.
-          for (const key of ['_jyx2OutlineMesh', '_jyx2GhostDepthMesh'] as const) {
-            const shell = node.userData?.[key] as THREE.Object3D | undefined;
-            if (!shell) continue;
-            shell.position.copy(node.position);
-            shell.quaternion.copy(node.quaternion);
-            shell.scale.copy(node.scale);
-            shell.updateMatrixWorld(true);
-          }
+          const orig = node.userData._jyx2OrigTransform as {
+            position: THREE.Vector3;
+            quaternion: THREE.Quaternion;
+            scale: THREE.Vector3;
+          };
+          node.position.copy(orig.position);
+          node.quaternion.copy(orig.quaternion);
+          node.scale.copy(orig.scale);
+          syncShells(node);
         }
-        this.moveEventProxiesForFix(fo.nodePath, isFixed ? targetWorldPos : null);
+        if (!resetProxyPaths.has(fo.nodePath)) {
+          resetProxyPaths.add(fo.nodePath);
+          this.moveEventProxiesForFix(fo.nodePath, null);
+        }
+      }
+      for (const fo of fixObjects) {
+        const flagVal = this.fixObjectFlags[fo.flag];
+        const isFixed = flagVal === '1' || flagVal === 'true';
+        if (!isFixed) continue;
+        const targetWorldPos = new THREE.Vector3(fo.worldPos.x, fo.worldPos.y, fo.worldPos.z);
+        const targetWorldQuat = new THREE.Quaternion(
+          fo.worldRot[0],
+          fo.worldRot[1],
+          fo.worldRot[2],
+          fo.worldRot[3]
+        );
+        for (const node of this.findSceneNodesByPath(fo.nodePath)) {
+          if (node.parent) {
+            node.parent.updateWorldMatrix(true, false);
+            node.position.copy(node.parent.worldToLocal(targetWorldPos.clone()));
+            const pQuat = new THREE.Quaternion();
+            node.parent.getWorldQuaternion(pQuat);
+            node.quaternion.copy(pQuat.invert().multiply(targetWorldQuat));
+          } else {
+            node.position.copy(targetWorldPos);
+            node.quaternion.copy(targetWorldQuat);
+          }
+          node.scale.set(fo.localScale.x, fo.localScale.y, fo.localScale.z);
+          syncShells(node);
+        }
+        this.moveEventProxiesForFix(fo.nodePath, targetWorldPos);
       }
     }
 
@@ -1466,7 +1507,7 @@ export class WuxiaEngine {
     // Entity models are attached to loading placeholders and continue loading in the
     // background. They should not keep the scene curtain up after the scene and player
     // are ready to receive input.
-    this.populateSceneEntities(sceneDef, hasRealGlb, mySeq);
+    const entityPending = this.populateSceneEntities(sceneDef, hasRealGlb, mySeq);
 
     void (async () => {
       try {
@@ -1608,15 +1649,14 @@ export class WuxiaEngine {
         }
 
         if (hasRealGlb) {
-          // NPC and prop GLBs are optional scene details. Wait for the critical player
-          // model and a short texture settle window, then reveal the scene while the
-          // remaining placeholders resolve in the background.
+          // Wait briefly for the player model, scene entity GLBs (e.g. village NPCs) and textures
+          // so placeholder wireframe boxes are replaced before the curtain lifts.
           await Promise.race([
-            playerReady,
-            new Promise<void>((r) => setTimeout(r, 2500)),
+            Promise.allSettled([playerReady, ...entityPending]),
+            new Promise<void>((r) => setTimeout(r, 4000)),
           ]);
           if (this.disposed || this.loadSeq !== mySeq) return;
-          await waitForPendingTextures(600);
+          await waitForPendingTextures(2000);
           if (this.disposed || this.loadSeq !== mySeq) return;
           if (this.mode === 'explore') {
             this.restoreRoleAnimations();
@@ -3976,17 +4016,17 @@ export class WuxiaEngine {
       if (!o.visible) return false;
       const k = o.userData?.entityKind as 'npc' | 'chest' | 'portal' | 'prop' | 'trigger' | undefined;
       const eid = o.userData?.entityId as string | undefined;
-      if (!k || !eid || (k !== 'npc' && k !== 'chest' && k !== 'portal')) return false;
+      if (!k || !eid || (k !== 'npc' && k !== 'chest' && k !== 'portal' && k !== 'trigger')) return false;
       return this.isEntityCurrentlyInteractable(k, eid);
     });
     let entityHits = this.raycaster.intersectObjects(visiblePickables, true);
-    let hitRef: { kind: 'npc' | 'chest' | 'portal'; id: string } | null = null;
+    let hitRef: { kind: 'npc' | 'chest' | 'portal' | 'trigger'; id: string } | null = null;
     if (entityHits.length > 0) {
       let cur: THREE.Object3D | null = entityHits[0].object;
       while (cur && !cur.userData?.entityKind) cur = cur.parent;
-      if (cur?.userData?.entityKind && cur.userData.entityKind !== 'trigger') {
+      if (cur?.userData?.entityKind && cur.userData.entityKind !== 'prop' && cur.userData.entityKind !== 'spawn') {
         hitRef = {
-          kind: cur.userData.entityKind as 'npc' | 'chest' | 'portal',
+          kind: cur.userData.entityKind as 'npc' | 'chest' | 'portal' | 'trigger',
           id: cur.userData.entityId as string,
         };
       }
@@ -3997,7 +4037,7 @@ export class WuxiaEngine {
         let cur: THREE.Object3D | null = h.object;
         while (cur && !cur.userData?.jyx3EntityRef) cur = cur.parent;
         if (cur?.userData?.jyx3EntityRef) {
-          hitRef = cur.userData.jyx3EntityRef as { kind: 'npc' | 'chest' | 'portal'; id: string };
+          hitRef = cur.userData.jyx3EntityRef as { kind: 'npc' | 'chest' | 'portal' | 'trigger'; id: string };
         }
         break;
       }
@@ -4683,7 +4723,7 @@ export class WuxiaEngine {
     }
 
     let closest: {
-      kind: 'npc' | 'chest' | 'portal';
+      kind: 'npc' | 'chest' | 'portal' | 'trigger';
       id: string;
       label: string;
       hasInteractive?: boolean;
@@ -4785,6 +4825,32 @@ export class WuxiaEngine {
       }
     }
 
+    // Triggers switched to interactive / use-item mode by ModifyEvent (e.g. 黑木崖任我行 320 -> 321).
+    for (const trig of this.currentSceneDef.triggers) {
+      if (trig.eventIndex === undefined) continue;
+      const ov = this.eventOverrides[`${this.currentSceneDef.id}:${trig.eventIndex}`];
+      if (!ov) continue;
+      const effEnter = ov.enterEventId ?? (trig.autoTrigger ? trig.eventId : undefined);
+      if (this.isValidEventId(effEnter)) continue;
+      const hasInteractive = this.isValidEventId(ov.interactiveEventId);
+      const hasUseItem = this.isValidEventId(ov.useItemEventId);
+      if (!hasInteractive && !hasUseItem) continue;
+      const entry = this.entityObjects.get(`trigger:${trig.id}`);
+      const at = entry?.obj.position ?? trig.position;
+      const dist = Math.hypot(this.player.pos.x - at.x, this.player.pos.z - at.z);
+      const maxRange = Math.max(2.3, Math.min(3.5, trig.radius));
+      if (dist <= maxRange && isInConeOrClose(at.x, at.z) && (!closest || dist < closest.dist)) {
+        closest = {
+          kind: 'trigger',
+          id: trig.id,
+          label: trig.name || t('调查'),
+          hasInteractive,
+          hasUseItem,
+          dist,
+        };
+      }
+    }
+
     for (const portal of this.currentSceneDef.portals) {
       const entry = this.entityObjects.get(`portal:${portal.id}`);
       if (!entry || !entry.obj.visible) continue;
@@ -4798,11 +4864,38 @@ export class WuxiaEngine {
       }
     }
 
+    // Triggers switched to interactive / use-item mode by ModifyEvent (e.g. 黑木崖任我行 320 -> 321).
+    for (const trig of this.currentSceneDef.triggers) {
+      if (trig.eventIndex === undefined) continue;
+      const ov = this.eventOverrides[`${this.currentSceneDef.id}:${trig.eventIndex}`];
+      if (!ov) continue;
+      const effEnter = ov.enterEventId ?? (trig.autoTrigger ? trig.eventId : undefined);
+      if (this.isValidEventId(effEnter)) continue;
+      const hasInteractive = this.isValidEventId(ov.interactiveEventId);
+      const hasUseItem = this.isValidEventId(ov.useItemEventId);
+      if (!hasInteractive && !hasUseItem) continue;
+      const entry = this.entityObjects.get(`trigger:${trig.id}`);
+      const at = entry?.obj.position ?? trig.position;
+      const dist = Math.hypot(this.player.pos.x - at.x, this.player.pos.z - at.z);
+      const maxRange = Math.max(2.3, Math.min(3.5, trig.radius));
+      if (dist <= maxRange && isInConeOrClose(at.x, at.z) && (!closest || dist < closest.dist)) {
+        closest = {
+          kind: 'trigger',
+          id: trig.id,
+          label: trig.name || t('调查'),
+          hasInteractive,
+          hasUseItem,
+          dist,
+        };
+      }
+    }
+
     const highlightKey =
       closest &&
       (closest.kind === 'npc' ||
         closest.kind === 'chest' ||
-        (closest.kind === 'portal' && this.entityTargetPaths.has(`portal:${closest.id}`)))
+        ((closest.kind === 'portal' || closest.kind === 'trigger') &&
+          this.entityTargetPaths.has(`${closest.kind}:${closest.id}`)))
         ? `${closest.kind}:${closest.id}`
         : null;
     this.applyTargetHighlight(highlightKey);
@@ -4838,11 +4931,9 @@ export class WuxiaEngine {
       if (!activeAuto) continue;
       if (trig.once && this.triggeredOnce.has(trig.id)) continue;
 
-      const dist = Math.hypot(
-        this.player.pos.x - trig.position.x,
-        this.player.pos.z - trig.position.z
-      );
-      if (dist <= trig.radius) {
+      const inside = isPointInsideTrigger(this.player.pos.x, this.player.pos.z, trig, 0);
+      const outsideHysteresis = !isPointInsideTrigger(this.player.pos.x, this.player.pos.z, trig, 0.45);
+      if (inside) {
         if (!firedOne && (!this.insideTriggerIds.has(trig.id) || initialCheck)) {
           const accepted = this.callbacks.onTriggerEnter?.(trig.id);
           if (accepted !== false) {
@@ -4851,7 +4942,7 @@ export class WuxiaEngine {
             firedOne = true;
           }
         }
-      } else if (dist > trig.radius + 0.45) {
+      } else if (outsideHysteresis) {
         this.insideTriggerIds.delete(trig.id);
       }
     }
@@ -5073,6 +5164,23 @@ function applyChestClipAtTime(root: THREE.Object3D, clip: ChestClipData, rawTime
     }
     target.updateMatrixWorld(true);
   }
+}
+
+export function isPointInsideTrigger(
+  px: number,
+  pz: number,
+  trig: { position: { x: number; z: number }; radius: number; halfExtents?: { x: number; z: number } },
+  margin = 0
+): boolean {
+  const dx = px - trig.position.x;
+  const dz = pz - trig.position.z;
+  if (trig.halfExtents) {
+    return (
+      Math.abs(dx) <= trig.halfExtents.x + margin &&
+      Math.abs(dz) <= trig.halfExtents.z + margin
+    );
+  }
+  return Math.hypot(dx, dz) <= trig.radius + margin;
 }
 
 function mapJyx2AnimToClip(name: string): CharacterClipKey {

@@ -141,4 +141,12 @@ describe('JYX2 motion playback', () => {
     expect(playTimeline).toHaveBeenLastCalledWith('simple', 0, false, 'NPC/other', 1,
       { hidePlayer: true, hideUI: true });
   });
+
+  it('resolves rig and battleTransform names case-insensitively (Row 110)', () => {
+    const bank = fixture();
+    expect(bank.clip('Actor', 2)?.tracks.length).toBeGreaterThan(0);
+    const spider = new THREE.Group();
+    bank.applyBattleTransform('SPIDER', spider);
+    expect(spider.scale.toArray()).toEqual([20, 20, 20]);
+  });
 });

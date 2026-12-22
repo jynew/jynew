@@ -3,6 +3,9 @@
  *
  * Export reads every custom `assets/...` file the MOD refers to from its workspace and embeds it
  * in `bundledAssets`, so the one `.jyx3mod.json` a creator sends works on another device.
+ * Supports both shared (plain editable) and protected (encrypted, play-only) modes, and streams
+ * assets directly to disk on Tauri desktop / File System Access API browsers to avoid OOM on
+ * large MODs (e.g. hundreds of MB of custom assets).
  * Import unpacks those files into the MOD's asset storage before the package is saved.
  */
 import {
@@ -10,19 +13,38 @@ import {
   encodeAssetDataUrl,
   splitBundledAssets,
 } from '../core/mod/modBundle';
+import { packProtectedModEnvelope } from '../core/mod/modProtection';
 import type { ModPackage } from '../core/schema/modSchema';
 import {
   readLocalProjectAssetBytes,
   stageBundledModAssets,
   type LocalProjectBinding,
 } from './localWorkspace';
-import { downloadJsonFile } from './storage';
+import { downloadBlobFile, isTauriRuntime } from './storage';
+
+export type PortableExportMode = 'shared' | 'protected';
+
+export interface PortableExportOptions {
+  mode?: PortableExportMode;
+  editPassword?: string;
+  onProgress?: (done: number, total: number) => void;
+}
 
 export interface PortableExportResult {
   pkg: ModPackage;
   bundledCount: number;
   totalBytes: number;
   /** Referenced `assets/...` files that could not be read (exported without them). */
+  missing: string[];
+}
+
+export interface PortableDownloadResult {
+  cancelled?: boolean;
+  fileName: string;
+  savedPath?: string;
+  mode: PortableExportMode;
+  bundledCount: number;
+  totalBytes: number;
   missing: string[];
 }
 
@@ -51,7 +73,7 @@ function gltfDependencyPaths(gltfText: string, gltfPath: string): string[] {
   }
 }
 
-/** Builds a self-contained package: the MOD plus every custom asset file it uses. */
+/** Builds a self-contained package in memory (kept for tests & small packages). */
 export async function buildPortableModPackage(
   mod: ModPackage,
   binding: LocalProjectBinding | null,
@@ -101,16 +123,185 @@ export function portableExportFileName(mod: ModPackage): string {
   return version ? `${id}-v${version}.jyx3mod.json` : `${id}.jyx3mod.json`;
 }
 
-/** Builds and downloads the shareable file. */
+export function supportsExportPathPicker(): boolean {
+  if (isTauriRuntime()) return true;
+  return typeof window !== 'undefined' && typeof (window as { showSaveFilePicker?: unknown }).showSaveFilePicker === 'function';
+}
+
+function stripClosingBrace(json: string): string {
+  const trimmed = json.trimEnd();
+  return trimmed.endsWith('}') ? trimmed.slice(0, -1).trimEnd() : trimmed;
+}
+
+/**
+ * Builds and exports a portable `.jyx3mod.json`:
+ * - On Tauri desktop: prompts native save dialog first, then streams directly in Rust (no JS OOM).
+ * - On Web with `showSaveFilePicker`: prompts save picker first, then streams chunks to disk.
+ * - Fallback Web: assembles chunked `BlobPart[]` (avoids single 500 MB V8 string ceiling).
+ */
 export async function downloadPortableMod(
   mod: ModPackage,
   binding: LocalProjectBinding | null,
-  onProgress?: (done: number, total: number) => void
-): Promise<PortableExportResult & { fileName: string }> {
-  const res = await buildPortableModPackage(mod, binding, onProgress);
+  onProgressOrOpts?: ((done: number, total: number) => void) | PortableExportOptions
+): Promise<PortableDownloadResult> {
+  const opts: PortableExportOptions =
+    typeof onProgressOrOpts === 'function' ? { onProgress: onProgressOrOpts } : (onProgressOrOpts ?? {});
+  const mode: PortableExportMode = opts.mode ?? 'shared';
+  const onProgress = opts.onProgress;
   const fileName = portableExportFileName(mod);
-  downloadJsonFile(fileName, res.pkg);
-  return { ...res, fileName };
+
+  const { bundledAssets: _old, ...plain } = mod;
+  const assetPaths = collectModAssetPaths(plain as ModPackage);
+  const baseObj =
+    mode === 'protected'
+      ? packProtectedModEnvelope(plain as ModPackage, { editPassword: opts.editPassword })
+      : (plain as ModPackage);
+  const baseJson = JSON.stringify(baseObj, null, mode === 'protected' ? 0 : 2);
+
+  // 1) Tauri desktop native streaming export
+  if (isTauriRuntime()) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const { listen } = await import('@tauri-apps/api/event');
+    const pickedPath = await invoke<string | null>('pick_export_file_path', { defaultName: fileName });
+    if (!pickedPath) {
+      return { cancelled: true, fileName, mode, bundledCount: 0, totalBytes: 0, missing: [] };
+    }
+    const unlisten = await listen<{ done: number; total: number }>('mod-export-progress', (ev) => {
+      if (ev.payload) onProgress?.(ev.payload.done, ev.payload.total);
+    });
+    try {
+      const diskProject = binding?.backend === 'disk-path' && binding.format === 'directory';
+      const inlineFallbackAssets: Record<string, string> = {};
+      if (!diskProject) {
+        const queue = [...assetPaths];
+        const seen = new Set(queue);
+        let done = 0;
+        while (queue.length > 0) {
+          const rel = queue.shift()!;
+          onProgress?.(done, done + queue.length + 1);
+          const hit = await readLocalProjectAssetBytes(binding, mod.meta.id, rel);
+          done++;
+          if (!hit) continue;
+          const bytes = new Uint8Array(hit.buffer);
+          inlineFallbackAssets[rel] = encodeAssetDataUrl(bytes, hit.mimeType);
+          if (rel.toLowerCase().endsWith('.gltf')) {
+            for (const dep of gltfDependencyPaths(new TextDecoder().decode(bytes), rel)) {
+              if (!seen.has(dep)) {
+                seen.add(dep);
+                queue.push(dep);
+              }
+            }
+          }
+        }
+      }
+      const resp = await invoke<{
+        outputPath: string;
+        bundledCount: number;
+        totalBytes: number;
+        missing: string[];
+      }>('export_portable_mod_file', {
+        req: {
+          projectPath: diskProject ? binding.projectPath : null,
+          outputPath: pickedPath,
+          baseJson,
+          assetPaths,
+          inlineFallbackAssets,
+        },
+      });
+      return {
+        fileName: resp.outputPath.split(/[\\/]/).pop() || fileName,
+        savedPath: resp.outputPath,
+        mode,
+        bundledCount: resp.bundledCount,
+        totalBytes: resp.totalBytes,
+        missing: resp.missing,
+      };
+    } finally {
+      unlisten();
+    }
+  }
+
+  // 2) Web File System Access API streaming write
+  type SavePickerFn = (options?: {
+    suggestedName?: string;
+    types?: Array<{ description?: string; accept: Record<string, string[]> }>;
+  }) => Promise<FileSystemFileHandle>;
+  const picker =
+    typeof window !== 'undefined'
+      ? (window as unknown as { showSaveFilePicker?: SavePickerFn }).showSaveFilePicker
+      : undefined;
+
+  let writable: FileSystemWritableFileStream | null = null;
+  let chosenName = fileName;
+  if (typeof picker === 'function') {
+    try {
+      const handle = await picker({
+        suggestedName: fileName,
+        types: [{ description: 'JYX3 MOD', accept: { 'application/json': ['.json'] } }],
+      });
+      chosenName = handle.name || fileName;
+      writable = await handle.createWritable();
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') {
+        return { cancelled: true, fileName, mode, bundledCount: 0, totalBytes: 0, missing: [] };
+      }
+      writable = null;
+    }
+  }
+
+  const parts: BlobPart[] = [];
+  const writeChunk = async (chunk: string) => {
+    if (writable) await writable.write(chunk);
+    else parts.push(chunk);
+  };
+
+  try {
+    await writeChunk(stripClosingBrace(baseJson));
+    const queue = [...assetPaths];
+    const seen = new Set(queue);
+    const missing: string[] = [];
+    let bundledCount = 0;
+    let totalBytes = 0;
+    let done = 0;
+
+    while (queue.length > 0) {
+      const rel = queue.shift()!;
+      onProgress?.(done, done + queue.length + 1);
+      const hit = await readLocalProjectAssetBytes(binding, mod.meta.id, rel);
+      done++;
+      if (!hit) {
+        missing.push(rel);
+        continue;
+      }
+      const bytes = new Uint8Array(hit.buffer);
+      totalBytes += bytes.byteLength;
+      const dataUrl = encodeAssetDataUrl(bytes, hit.mimeType);
+      await writeChunk(bundledCount === 0 ? ',\n  "bundledAssets": {\n' : ',\n');
+      await writeChunk(`    ${JSON.stringify(rel)}: ${JSON.stringify(dataUrl)}`);
+      bundledCount++;
+      if (rel.toLowerCase().endsWith('.gltf')) {
+        for (const dep of gltfDependencyPaths(new TextDecoder().decode(bytes), rel)) {
+          if (!seen.has(dep)) {
+            seen.add(dep);
+            queue.push(dep);
+          }
+        }
+      }
+    }
+    await writeChunk(bundledCount > 0 ? '\n  }\n}\n' : '\n}\n');
+    onProgress?.(done, done);
+
+    if (writable) {
+      await writable.close();
+      return { fileName: chosenName, savedPath: chosenName, mode, bundledCount, totalBytes, missing };
+    }
+    const blob = new Blob(parts, { type: 'application/json;charset=utf-8' });
+    downloadBlobFile(fileName, blob);
+    return { fileName, mode, bundledCount, totalBytes, missing };
+  } catch (err) {
+    if (writable) await writable.abort().catch(() => undefined);
+    throw err;
+  }
 }
 
 /**

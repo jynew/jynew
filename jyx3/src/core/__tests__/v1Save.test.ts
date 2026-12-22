@@ -137,4 +137,16 @@ describe('1.x save transfer', () => {
     useGameStore.getState().loadFromSave(stored[1]);
     expect(useGameStore.getState().runtime).toMatchObject({ sceneId: '10', silver: 1050 });
   });
+
+  it('converts archives containing high-HP test NPCs above 999,999 (Row 112)', () => {
+    const highHpArchive = archive(NEW_ITEMS).replace(
+      '5:{"Key" : 5,"Name" : "路人"}',
+      '5:{"Key" : 5,"Name" : "测试","MaxHp" : 99999999,"Hp" : 99999999}'
+    );
+    const [v1] = readV1Files([file('archive_0.dat', highHpArchive)]).archives;
+    const save = convertV1Archive(v1Mod(), v1, 'slot_1');
+    expect(save).not.toBeNull();
+    expect(save!.allRoles['5'].maxHp).toBe(99_999_999);
+    expect(save!.allRoles['5'].hp).toBe(99_999_999);
+  });
 });

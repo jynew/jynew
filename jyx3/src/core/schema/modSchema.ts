@@ -211,7 +211,7 @@ export const ItemDefSchema = z.object({
 export type ItemDef = z.infer<typeof ItemDefSchema>;
 
 /** Absolute bound the schemas accept for role attributes; real limits come from `ModRules`. */
-export const ROLE_ATTR_ABS_LIMIT = 999_999;
+export const ROLE_ATTR_ABS_LIMIT = 1_000_000_000;
 
 /** Engine meaning of a sex id: castration turns `male` into `eunuch`; story checks look for `female`. */
 export type SexKind = 'male' | 'female' | 'eunuch' | 'other';
@@ -433,6 +433,7 @@ export const SceneTriggerSchema = z.object({
   name: z.string().default('触发器'),
   position: Vec3Schema,
   radius: z.number().min(1).max(16).default(3),
+  halfExtents: z.object({ x: z.number().positive(), z: z.number().positive() }).optional(),
   eventId: z.string().min(1),
   eventIndex: z.number().int().optional(),
   once: z.boolean().default(true),
@@ -1124,5 +1125,7 @@ export const ModPackageSchema = z.object({
   bundledAssets: z.record(z.string(), z.string()).optional(),
   /** Save-slot layout (manual slot count, shared or separate autosave). Omitted = 3 manual + separate autosave. */
   saveSlots: ModSaveSlotsSchema.optional(),
+  /** True for packages unpacked from a protected (play-only) distribution envelope. */
+  protected: z.boolean().optional(),
 });
 export type ModPackage = z.infer<typeof ModPackageSchema>;

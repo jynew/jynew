@@ -5,6 +5,7 @@ import {
   buildItemMap,
   createRoleInstance,
   depoisonAllyOutOfBattle,
+  evaluateOutOfBattleSupport,
   getEffectiveStats,
   healAllyOutOfBattle,
   rollProtagonistStats,
@@ -123,5 +124,50 @@ describe('roleLogic & SaveSchema', () => {
     expect(dRes.ok).toBe(true);
     expect(dRes.target.poison).toBeLessThan(target.poison);
     expect(dRes.healer.tili).toBe(18);
+  });
+
+  it('skips full-HP / unpoisoned / untreatable allies and ranks urgency (Row 126)', () => {
+    const protDef = TEST_MOD.characters.find((c) => c.id === TEST_MOD.protagonistId)!;
+    const healer = { ...createRoleInstance(protDef), heal: 50, dePoison: 50, tili: 100 };
+    const base = createRoleInstance(protDef);
+    const effMaxHp = getEffectiveStats(base, buildItemMap(TEST_MOD)).maxHp;
+    const fullHp = { ...base, hp: effMaxHp, hurt: 0, poison: 0 };
+    const mild = { ...base, hp: Math.max(1, effMaxHp - 10), hurt: 0, poison: 15 };
+    const severe = { ...base, hp: 1, hurt: 30, poison: 80 };
+
+    expect(evaluateOutOfBattleSupport('heal', healer, fullHp, TEST_MOD).usable).toBe(false);
+    expect(healAllyOutOfBattle(healer, fullHp, TEST_MOD).ok).toBe(false);
+    expect(evaluateOutOfBattleSupport('depoison', healer, fullHp, TEST_MOD).usable).toBe(false);
+    expect(depoisonAllyOutOfBattle(healer, fullHp, null, TEST_MOD).ok).toBe(false);
+
+    expect(evaluateOutOfBattleSupport('heal', healer, severe, TEST_MOD).urgency).toBeGreaterThan(
+      evaluateOutOfBattleSupport('heal', healer, mild, TEST_MOD).urgency
+    );
+    expect(evaluateOutOfBattleSupport('depoison', healer, severe, TEST_MOD).urgency).toBeGreaterThan(
+      evaluateOutOfBattleSupport('depoison', healer, mild, TEST_MOD).urgency
+    );
+  });
+
+  it('emits rpg.onUnequipItem when replacing weapon, armor, or manual (Row 128)', () => {
+    const protDef = TEST_MOD.characters.find((c) => c.id === TEST_MOD.protagonistId)!;
+    const baseRole = createRoleInstance(protDef);
+    const w1 = { ...TEST_MOD.items[0], id: 'tw1', name: '剑一', type: 'weapon' as const, levelReq: 0, onlySuitableRoleId: undefined };
+    const w2 = { ...TEST_MOD.items[0], id: 'tw2', name: '剑二', type: 'weapon' as const, levelReq: 0, onlySuitableRoleId: undefined };
+    const mod = { ...TEST_MOD, items: [...TEST_MOD.items, w1, w2] };
+    const unequipped: Array<{ id: string; slot?: string }> = [];
+    const hooks = {
+      hasHook: (k: string) => k === 'rpg.onUnequipItem',
+      emitHookSync: (k: string, ctx: { item: { id: string }; slot?: string }) => {
+        if (k === 'rpg.onUnequipItem') unequipped.push({ id: ctx.item.id, slot: ctx.slot });
+      },
+      invokeHookSync: <T,>(_k: string, _ctx: unknown, fb: () => T) => fb(),
+    };
+    const r1 = useItemOnRole(baseRole, w1, mod, hooks as never);
+    expect(r1.ok).toBe(true);
+    expect(r1.role.weaponId).toBe('tw1');
+    const r2 = useItemOnRole(r1.role, w2, mod, hooks as never);
+    expect(r2.ok).toBe(true);
+    expect(r2.role.weaponId).toBe('tw2');
+    expect(unequipped.some((u) => u.id === 'tw1' && u.slot === 'weapon')).toBe(true);
   });
 });

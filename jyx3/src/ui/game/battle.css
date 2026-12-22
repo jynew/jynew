@@ -361,6 +361,45 @@
   max-width: 33em;
   flex: none;
 }
+.battle-dock.has-mid .battle-actor {
+  width: 27%;
+  max-width: 28em;
+}
+.battle-dock-mid {
+  flex: 1 1 26%;
+  min-width: 0;
+  max-height: calc(100% - 0.6em);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.2em;
+  padding: 0.25em 0.85em;
+  border-left: 1px solid #cfb78738;
+  border-right: 1px solid #cfb78738;
+  color: #f0e6d2;
+}
+.battle-dock-mid .battle-unit-lines {
+  margin-top: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15em 0.85em;
+  line-height: 1.38;
+}
+.battle-dock-mid .battle-unit-lines > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.battle-active-hurt {
+  font-size: 0.8em;
+  color: #ffb8a8;
+  line-height: 1.3;
+}
+.battle-dock.is-auto.has-mid .battle-playing {
+  flex: 0 1 28%;
+  text-align: right;
+}
 .battle-actor > .ink-avatar {
   width: min(7.1cqw, calc(var(--dock) - 1.48em));
   box-shadow: 0 0 0 2px #efe4cb6b;
@@ -403,6 +442,20 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: #f0e2d6;
+}
+.inspect-card > :not(.inspect-body) {
+  flex: none;
+}
+.inspect-card .battle-tags,
+.forecast-hit .battle-tags {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.inspect-card .battle-tags {
+  color: #3d3326;
 }
 /* Buff names that do not fit beside the name go below it instead of being cut off. */
 .actor-title {
@@ -1058,6 +1111,13 @@ html[data-nav='keys'] .forecast-list {
   .battle-actor {
     width: 27%;
   }
+  .battle-dock.has-mid .battle-actor {
+    width: 24%;
+  }
+  .battle-dock-mid {
+    padding: 0.15em 0.45em;
+    font-size: 0.85em;
+  }
   .battle-tools button:first-child {
     min-width: 44px;
   }
@@ -1272,6 +1332,17 @@ html[data-nav='keys'] .forecast-list {
   margin: 0.4em 0;
   padding: 0;
   list-style: none;
+}
+.inspect-card .buff-list {
+  max-height: 8.5em;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.inspect-card .buff-list small {
+  color: #5c4f3d;
+}
+.inspect-card .buff-list p {
+  color: #473c2e;
 }
 .buff-list > li {
   display: flex;

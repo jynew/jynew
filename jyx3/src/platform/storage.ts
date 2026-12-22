@@ -1,4 +1,9 @@
 import type { ModPackage } from '../core/schema/modSchema';
+import {
+  isProtectedModEnvelope,
+  unpackProtectedModEnvelope,
+  type ProtectedModEnvelope,
+} from '../core/mod/modProtection';
 import type { GameSaveData } from '../core/schema/saveSchema';
 import {
   makeScopedSaveStorageKey,
@@ -195,13 +200,22 @@ export async function getPlatformRuntimeLabel(): Promise<string> {
   return 'Web Browser';
 }
 
+function decodeStoredMod(raw: ModPackage | ProtectedModEnvelope): ModPackage | null {
+  if (isProtectedModEnvelope(raw)) {
+    const res = unpackProtectedModEnvelope(raw, { forEdit: false });
+    return res.ok ? res.mod : null;
+  }
+  return raw;
+}
+
 export async function listStoredMods(): Promise<ModPackage[]> {
   if (isTauriRuntime()) {
     const rawList = await tauriInvoke<string[]>('list_mods');
     const out: ModPackage[] = [];
     for (const raw of rawList) {
       try {
-        out.push(JSON.parse(raw) as ModPackage);
+        const decoded = decodeStoredMod(JSON.parse(raw) as ModPackage | ProtectedModEnvelope);
+        if (decoded) out.push(decoded);
       } catch {
         // ignore corrupted mod file
       }
@@ -213,7 +227,7 @@ export async function listStoredMods(): Promise<ModPackage[]> {
   if (db) {
     if (!migratedLsMods) {
       migratedLsMods = true;
-      const legacyMap = readLocalRecord<ModPackage>(LS_MODS_KEY);
+      const legacyMap = readLocalRecord<ModPackage | ProtectedModEnvelope>(LS_MODS_KEY);
       const legacyList = Object.values(legacyMap);
       if (legacyList.length > 0) {
         for (const item of legacyList) {
@@ -228,14 +242,15 @@ export async function listStoredMods(): Promise<ModPackage[]> {
         }
       }
     }
-    return idbGetAll<ModPackage>(STORE_CUSTOM_MODS);
+    const rawAll = await idbGetAll<ModPackage | ProtectedModEnvelope>(STORE_CUSTOM_MODS);
+    return rawAll.map(decodeStoredMod).filter((m): m is ModPackage => Boolean(m));
   }
 
-  const map = readLocalRecord<ModPackage>(LS_MODS_KEY);
-  return Object.values(map);
+  const map = readLocalRecord<ModPackage | ProtectedModEnvelope>(LS_MODS_KEY);
+  return Object.values(map).map(decodeStoredMod).filter((m): m is ModPackage => Boolean(m));
 }
 
-export async function saveStoredMod(mod: ModPackage): Promise<void> {
+export async function saveStoredMod(mod: ModPackage | ProtectedModEnvelope): Promise<void> {
   if (isTauriRuntime()) {
     await tauriInvoke<void>('save_mod', {
       modId: mod.meta.id,
@@ -245,7 +260,7 @@ export async function saveStoredMod(mod: ModPackage): Promise<void> {
   }
   const wroteIdb = await idbPut(STORE_CUSTOM_MODS, mod.meta.id, mod);
   if (wroteIdb) return;
-  const map = readLocalRecord<ModPackage>(LS_MODS_KEY);
+  const map = readLocalRecord<ModPackage | ProtectedModEnvelope>(LS_MODS_KEY);
   map[mod.meta.id] = mod;
   writeLocalRecord(LS_MODS_KEY, map);
 }

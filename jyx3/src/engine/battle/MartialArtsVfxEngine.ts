@@ -24,7 +24,80 @@ interface ScheduledPrefabSpawn {
   remainingSec: number;
   prefabId: string;
   worldPos: THREE.Vector3;
+  tilePositions?: THREE.Vector3[];
   opts: SpawnJyx2PrefabOptions;
+}
+
+export interface AreaVfxSelection {
+  targets: THREE.Vector3[];
+  scaleBoost: number;
+}
+
+/**
+ * Downsamples large-AoE block VFX target lists while preserving priority hit-unit tiles,
+ * the geometric center tile, and evenly spaced coverage across the area.
+ */
+export function selectAreaVfxTargets(
+  targets: THREE.Vector3[],
+  priorityTargets: readonly THREE.Vector3[] | undefined,
+  maxTiles: number
+): AreaVfxSelection {
+  if (targets.length === 0) return { targets: [], scaleBoost: 1 };
+  const cap = Math.max(1, Math.floor(maxTiles));
+  if (targets.length <= cap) {
+    return { targets: targets.slice(), scaleBoost: 1 };
+  }
+
+  const selected: THREE.Vector3[] = [];
+  const usedKeys = new Set<string>();
+  const keyOf = (p: THREE.Vector3) => `${p.x.toFixed(2)},${p.y.toFixed(2)},${p.z.toFixed(2)}`;
+  const tryAdd = (p: THREE.Vector3) => {
+    if (selected.length >= cap) return;
+    const k = keyOf(p);
+    if (usedKeys.has(k)) return;
+    usedKeys.add(k);
+    selected.push(p);
+  };
+
+  if (priorityTargets && priorityTargets.length > 0) {
+    const priorityBudget = Math.max(1, Math.floor(cap / 2));
+    for (const p of priorityTargets) {
+      if (selected.length >= priorityBudget) break;
+      tryAdd(p);
+    }
+  }
+
+  const center = new THREE.Vector3();
+  for (const p of targets) center.add(p);
+  center.divideScalar(targets.length);
+  let closest = targets[0];
+  let bestDistSq = closest.distanceToSquared(center);
+  for (let i = 1; i < targets.length; i++) {
+    const dSq = targets[i].distanceToSquared(center);
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      closest = targets[i];
+    }
+  }
+  tryAdd(closest);
+
+  const remaining = cap - selected.length;
+  if (remaining > 0) {
+    const step = targets.length / remaining;
+    for (let i = 0; i < remaining; i++) {
+      const idx = Math.min(targets.length - 1, Math.floor((i + 0.5) * step));
+      tryAdd(targets[idx]);
+    }
+    if (selected.length < cap) {
+      for (const p of targets) {
+        if (selected.length >= cap) break;
+        tryAdd(p);
+      }
+    }
+  }
+
+  const scaleBoost = Math.min(1.45, Math.max(1, Math.sqrt(targets.length / selected.length) * 0.82));
+  return { targets: selected, scaleBoost };
 }
 
 let sharedGlowTex: THREE.CanvasTexture | null = null;
@@ -138,11 +211,12 @@ export class MartialArtsVfxEngine {
     blockVfxAdd?: SkillVfxLayer;
     fromWorld: THREE.Vector3;
     targets: THREE.Vector3[];
+    priorityTargets?: THREE.Vector3[];
     rotY?: number;
     vfxConfig?: SkillVfxConfig;
     cellSize?: number;
   }): boolean {
-    const { castVfx, blockVfx, blockVfxAdd, fromWorld, targets, vfxConfig } = params;
+    const { castVfx, blockVfx, blockVfxAdd, fromWorld, targets, priorityTargets, vfxConfig } = params;
     if (!castVfx && !blockVfx && !blockVfxAdd) return false;
 
     const speedMult = vfxConfig?.speed ? Math.max(0.25, Math.min(4, vfxConfig.speed)) : 1;
@@ -176,6 +250,26 @@ export class MartialArtsVfxEngine {
       }
     };
 
+    const scheduleArea = (
+      delaySec: number,
+      prefabId: string,
+      tilePositions: THREE.Vector3[],
+      opts: SpawnJyx2PrefabOptions
+    ) => {
+      const scaledDelay = Math.max(0, delaySec) / speedMult;
+      if (scaledDelay <= 0.005) {
+        this.jyx2Vfx.spawnArea(prefabId, tilePositions, opts);
+      } else {
+        this.scheduled.push({
+          remainingSec: scaledDelay,
+          prefabId,
+          worldPos: tilePositions[0]?.clone() ?? fromWorld.clone(),
+          tilePositions: tilePositions.map((p) => p.clone()),
+          opts,
+        });
+      }
+    };
+
     if (castVfx) {
       scheduleOne(castVfx.delay ?? 0, castVfx.prefabId, fromWorld, {
         rotY: castRotY,
@@ -187,38 +281,36 @@ export class MartialArtsVfxEngine {
       });
     }
 
+    const density = this.jyx2Vfx.particleDensity;
+    const maxAreaTiles = density >= 0.9 ? 36 : density >= 0.6 ? 24 : 16;
+    const areaSelection = selectAreaVfxTargets(targetList, priorityTargets, maxAreaTiles);
+
     // Only the first tile of an area layer gets a flipbook light: one PointLight per tile (49 at
     // 7x7) recompiles every lit material and stalls the frame.
     if (blockVfx) {
-      for (const [idx, wp] of targetList.entries()) {
-        scheduleOne(blockVfx.delay ?? 0, blockVfx.prefabId, wp, {
-          suppressLight: idx > 0,
-          fromWorld: fromWorld.clone(),
-          rotY: castRotY,
-          isBlockLayer: true,
-          multiTileCount: targetList.length,
-          scale: blockVfx.scale ?? 1,
-          offset: blockVfx.offset,
-          duration: blockVfx.duration,
-          vfxConfig,
-        });
-      }
+      scheduleArea(blockVfx.delay ?? 0, blockVfx.prefabId, areaSelection.targets, {
+        fromWorld: fromWorld.clone(),
+        rotY: castRotY,
+        isBlockLayer: true,
+        multiTileCount: areaSelection.targets.length,
+        scale: (blockVfx.scale ?? 1) * areaSelection.scaleBoost,
+        offset: blockVfx.offset,
+        duration: blockVfx.duration,
+        vfxConfig,
+      });
     }
 
     if (blockVfxAdd) {
-      for (const [idx, wp] of targetList.entries()) {
-        scheduleOne(blockVfxAdd.delay ?? 0, blockVfxAdd.prefabId, wp, {
-          suppressLight: idx > 0,
-          fromWorld: fromWorld.clone(),
-          rotY: castRotY,
-          isBlockLayer: true,
-          multiTileCount: targetList.length,
-          scale: blockVfxAdd.scale ?? 1,
-          offset: blockVfxAdd.offset,
-          duration: blockVfxAdd.duration,
-          vfxConfig,
-        });
-      }
+      scheduleArea(blockVfxAdd.delay ?? 0, blockVfxAdd.prefabId, areaSelection.targets, {
+        fromWorld: fromWorld.clone(),
+        rotY: castRotY,
+        isBlockLayer: true,
+        multiTileCount: areaSelection.targets.length,
+        scale: (blockVfxAdd.scale ?? 1) * areaSelection.scaleBoost,
+        offset: blockVfxAdd.offset,
+        duration: blockVfxAdd.duration,
+        vfxConfig,
+      });
     }
 
     // Optional user-imported texture/model overlay from SkillVfxConfig
@@ -828,7 +920,11 @@ export class MartialArtsVfxEngine {
       const s = this.scheduled[i];
       s.remainingSec -= dt;
       if (s.remainingSec <= 0) {
-        this.jyx2Vfx.spawn(s.prefabId, s.worldPos, s.opts);
+        if (s.tilePositions && s.tilePositions.length > 0) {
+          this.jyx2Vfx.spawnArea(s.prefabId, s.tilePositions, s.opts);
+        } else {
+          this.jyx2Vfx.spawn(s.prefabId, s.worldPos, s.opts);
+        }
         this.scheduled.splice(i, 1);
       }
     }

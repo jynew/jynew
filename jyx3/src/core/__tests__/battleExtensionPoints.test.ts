@@ -4,6 +4,7 @@ import { isKnownCoreHook } from '../extensions/coreHookRegistry';
 import {
   battleSpeedFactor,
   clampBattleSpeed,
+  computeBestAIAction,
   createBattleState,
   deferTurnWait,
   estimateSkillDamage,
@@ -442,5 +443,65 @@ describe('battle speed (G19)', () => {
     } finally {
       rt.dispose();
     }
+  });
+
+  it('exposes sdk.battle.isAutoBattle() (Row 113)', async () => {
+    const mod: ModPackage = structuredClone(TEST_MOD);
+    mod.scripts = script(`
+      sdk.hook('battle.onInit', (ctx, next) => {
+        const s = next(ctx) ?? ctx.state;
+        s.logs.push('auto=' + String(sdk.battle.isAutoBattle()));
+        return s;
+      });
+    `);
+    let auto = false;
+    const adapter: ModExtensionHostAdapter = {
+      getMod: () => mod,
+      isAutoBattle: () => auto,
+    };
+    const rt = await TsModRuntime.create(mod, adapter);
+    try {
+      const protDef = mod.characters.find((c) => c.id === mod.protagonistId)!;
+      expect(createBattleState(mod.battles[0], [createRoleInstance(protDef)], mod, null, rt).logs).toContain('auto=false');
+      auto = true;
+      expect(createBattleState(mod.battles[0], [createRoleInstance(protDef)], mod, null, rt).logs).toContain('auto=true');
+    } finally {
+      rt.dispose();
+    }
+  });
+
+  it('inherits charDef.items for enemies and lets low-HP enemy AI use medicine (Row 117)', () => {
+    const healItem = {
+      ...TEST_MOD.items[0],
+      id: 'ai_heal_pill',
+      name: '回春丹',
+      type: 'consumable' as const,
+      hpRestore: 200,
+      mpRestore: 0,
+      tiliRestore: 0,
+      poisonRestore: 0,
+    };
+    const enemyChar = {
+      ...TEST_MOD.characters.find((c) => c.id !== TEST_MOD.protagonistId)!,
+      items: [{ itemId: 'ai_heal_pill', count: 2 }],
+    };
+    const mod: ModPackage = {
+      ...TEST_MOD,
+      items: [...TEST_MOD.items, healItem],
+      characters: TEST_MOD.characters.map((c) => (c.id === enemyChar.id ? enemyChar : c)),
+    };
+    const protDef = mod.characters.find((c) => c.id === mod.protagonistId)!;
+    const battleDef = {
+      ...mod.battles[0],
+      enemies: [{ characterId: enemyChar.id }],
+    };
+    const st = createBattleState(battleDef, [createRoleInstance(protDef)], mod, null, null);
+    const enemy = st.units.find((u) => u.team === 'enemy')!;
+    expect(enemy.items).toEqual([{ itemId: 'ai_heal_pill', count: 2 }]);
+    enemy.role.hp = Math.max(1, Math.floor(enemy.role.maxHp * 0.2));
+    const decision = computeBestAIAction(st, enemy.unitId, mod, null);
+    expect(decision.actionKind).toBe('item');
+    expect(decision.itemId).toBe('ai_heal_pill');
+    expect(decision.targetPos).toEqual(decision.moveTo ?? { col: enemy.col, row: enemy.row });
   });
 });

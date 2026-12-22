@@ -1,6 +1,7 @@
 #[cfg(target_os = "android")]
 mod android_immersive;
 mod display_mode;
+mod mod_export;
 mod path_guard;
 mod steam_workshop;
 
@@ -546,7 +547,7 @@ fn write_mod_project_dir_unchecked(
     Ok(())
 }
 
-fn is_safe_asset_rel_path(rel: &str) -> bool {
+pub(crate) fn is_safe_asset_rel_path(rel: &str) -> bool {
     if !is_safe_rel_path(rel) {
         return false;
     }
@@ -1294,6 +1295,7 @@ pub fn run() {
                 Arc::new(steam_workshop::workshop_content_dirs),
             ));
             app.manage(AppWwwDir(www_dir_for_state));
+            app.manage(mod_export::ExportTargetRegistry::default());
             // Re-open in the display mode the player chose last time (desktop only).
             #[cfg(desktop)]
             {
@@ -1331,6 +1333,8 @@ pub fn run() {
             open_project_dir_in_explorer,
             read_workspace_state,
             write_workspace_state,
+            mod_export::pick_export_file_path,
+            mod_export::export_portable_mod_file,
             steam_workshop_status,
             steam_workshop_reconnect,
             steam_lobby_request,

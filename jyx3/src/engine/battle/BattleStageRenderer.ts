@@ -501,12 +501,7 @@ export class BattleStageRenderer {
       opts.onLoading?.(true, reqKey ?? undefined, reqName);
       try {
         await Promise.resolve();
-        if (this.pendingUnitLoads.size > 0) {
-          await Promise.race([
-            Promise.allSettled(Array.from(this.pendingUnitLoads)),
-            new Promise<void>((r) => setTimeout(r, 3500)),
-          ]);
-        }
+        await this.awaitPendingUnits(seq, 6000);
         await waitForPendingTextures(3500);
         if (this.loadSeq !== seq) return;
         for (const mesh of this.tiles.values()) {
@@ -516,6 +511,7 @@ export class BattleStageRenderer {
           const nextY = (fy !== null && Math.abs(fy - refY) <= 0.75 ? fy : refY) + 0.055;
           mesh.position.y = nextY;
           mesh.userData.baseY = nextY;
+          mesh.updateMatrixWorld();
         }
         for (const u of this.units.values()) {
           const refY = this.state ? gridToWorld(this.state.grid, { col: u.col, row: u.row }).y : 0;
@@ -538,7 +534,6 @@ export class BattleStageRenderer {
     }
 
     this.clearBackdrop();
-    this.loadedSceneUrl = gltfUrl;
     this.isLoadingAssets = true;
     opts.onLoading?.(true, reqKey ?? undefined, reqName);
     try {
@@ -551,6 +546,7 @@ export class BattleStageRenderer {
         return;
       }
 
+      this.loadedSceneUrl = gltfUrl;
       this.loadedMeta = meta;
       const bRoot = gltf.scene;
       let terrainMesh: THREE.Mesh | null = null;
@@ -666,6 +662,7 @@ export class BattleStageRenderer {
         const nextY = (fy !== null && Math.abs(fy - refY) <= 0.75 ? fy : refY) + 0.055;
         mesh.position.y = nextY;
         mesh.userData.baseY = nextY;
+        mesh.updateMatrixWorld();
       }
       this.refreshTileColors();
       for (const u of this.units.values()) {
@@ -679,23 +676,32 @@ export class BattleStageRenderer {
       this.cameraRig.updateBattleFraming(meta?.camera);
       opts.onConfigureLighting?.(meta, this.arenaCenter(meta), this.fixtures);
 
-      if (this.pendingUnitLoads.size > 0) {
-        await Promise.race([
-          Promise.allSettled(Array.from(this.pendingUnitLoads)),
-          new Promise<void>((r) => setTimeout(r, 3500)),
-        ]);
-      }
+      await this.awaitPendingUnits(seq, 6000);
       if (this.loadSeq !== seq) return;
       await waitForPendingTextures(3500);
       if (this.loadSeq !== seq) return;
       await waitAnimationFrames(2);
     } catch (err) {
+      if (this.loadSeq === seq) this.loadedSceneUrl = null;
       console.warn(`[BattleStageRenderer] Failed loading battle GLB ${gltfUrl}:`, err);
     } finally {
       if (this.loadSeq === seq) {
         this.isLoadingAssets = false;
         opts.onLoading?.(false, reqKey ?? undefined, reqName);
       }
+    }
+  }
+
+  private async awaitPendingUnits(seq: number, budgetMs: number): Promise<void> {
+    const deadline = Date.now() + budgetMs;
+    while (this.pendingUnitLoads.size > 0 && this.loadSeq === seq) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      const batch = Array.from(this.pendingUnitLoads);
+      await Promise.race([
+        Promise.allSettled(batch),
+        new Promise<void>((r) => setTimeout(r, remaining)),
+      ]);
     }
   }
 
@@ -779,16 +785,12 @@ export class BattleStageRenderer {
 
       const activeId = state.turnOrder[state.activeUnitIndex];
       const firstUnit = state.units.find((u) => u.unitId === activeId) ?? state.units[0];
-      const focusCenter = firstUnit
+      const focusCenter = !this.cameraRig.isBattleFixed() && firstUnit
         ? (() => {
             const p = gridToWorld(state.grid, { col: firstUnit.col, row: firstUnit.row });
             return new THREE.Vector3(p.x, p.y, p.z);
           })()
-        : new THREE.Vector3(
-            state.grid.originX + (state.grid.cols * state.grid.cellSize) / 2,
-            0,
-            state.grid.originZ + (state.grid.rows * state.grid.cellSize) / 2
-          );
+        : this.arenaCenter(this.loadedMeta);
       this.cameraRig.configureBattle(focusCenter, this.loadedMeta?.camera);
 
       // Preload weapon catalog + common/participant weapon meshes in parallel with battle characters
@@ -1076,9 +1078,26 @@ export class BattleStageRenderer {
 
   public playSkillVfx(req: BattleVfxRequest): void {
     if (!this.state) return;
+    let sampledCenterFloorY: number | null | undefined;
+    if (req.cells.length > 48) {
+      let sumCol = 0;
+      let sumRow = 0;
+      for (const c of req.cells) {
+        sumCol += c.col;
+        sumRow += c.row;
+      }
+      const centerWorld = gridToWorld(this.state.grid, {
+        col: sumCol / req.cells.length,
+        row: sumRow / req.cells.length,
+      });
+      sampledCenterFloorY = this.sampleFloor(centerWorld.x, centerWorld.y, centerWorld.z);
+    }
     const targets = req.cells.map((c) => {
       const wp = gridToWorld(this.state!.grid, c);
-      const fy = this.sampleFloor(wp.x, wp.y, wp.z);
+      const fy =
+        sampledCenterFloorY !== undefined
+          ? sampledCenterFloorY
+          : this.sampleFloor(wp.x, wp.y, wp.z);
       const finalY = fy !== null && Math.abs(fy - wp.y) <= 0.75 ? fy : wp.y;
       return new THREE.Vector3(wp.x, finalY, wp.z);
     });
@@ -1202,12 +1221,25 @@ export class BattleStageRenderer {
       const originWorld =
         fromWorld ??
         (attacker ? attacker.rig.group.position.clone() : targets[0]?.clone() ?? new THREE.Vector3());
+      const hitCellKeys = new Set(req.cells.map((c) => `${c.col},${c.row}`));
+      const priorityTargets: THREE.Vector3[] = [];
+      for (const u of this.state.units) {
+        if (!u.alive || !hitCellKeys.has(`${u.col},${u.row}`)) continue;
+        const unitEntry = this.units.get(u.unitId);
+        if (unitEntry) {
+          priorityTargets.push(unitEntry.targetPos.clone());
+        } else {
+          const wp = gridToWorld(this.state.grid, { col: u.col, row: u.row });
+          priorityTargets.push(new THREE.Vector3(wp.x, wp.y, wp.z));
+        }
+      }
       this.vfx.spawnSkillLayers({
         castVfx: scaleLayer(req.castVfx),
         blockVfx: scaleLayer(req.blockVfx),
         blockVfxAdd: scaleLayer(req.blockVfxAdd),
         fromWorld: originWorld,
         targets,
+        priorityTargets,
         rotY: attacker?.rig.group.rotation.y,
         vfxConfig: req.vfxConfig,
         cellSize: this.state.grid.cellSize,

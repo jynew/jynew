@@ -46,6 +46,7 @@ import {
   JYX3_GITHUB_REPO_URL,
 } from './modAgentsDocs';
 import { t as tr } from '../i18n';
+import { isProtectedModEnvelope } from './modProtection';
 
 export { JYX3_GITHUB_REPO_URL };
 
@@ -948,6 +949,12 @@ export function deserializeProjectFilesToMod(
   for (const cand of candidates) {
     const j = parseJsonSafe<unknown>(files[cand], cand);
     if (!j.ok) continue;
+    if (isProtectedModEnvelope(j.data)) {
+      return {
+        ok: false,
+        error: tr('该文件为加密 MOD 发行包，仅支持在「数据源设置」导入游玩，无法直接作为工程打开'),
+      };
+    }
     const pkgRes = ModPackageSchema.safeParse(j.data);
     if (pkgRes.success) {
       return {
