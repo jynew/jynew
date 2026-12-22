@@ -2,6 +2,13 @@ import type { TranslationCatalog } from '../../types';
 
 /** Store home footer release notes (`src/core/meta/changelog.ts`). */
 const messages: TranslationCatalog = {
+  "导出单文件 MOD 支持加密保护（仅游玩、隐藏配置与禁止克隆/编辑），可选密码解锁游玩": "Single-file MOD exports can now be protected (play-only, hidden config, no cloning or editing), with optional password unlock to play",
+  "导出单文件 MOD 改为流式写入并支持选择保存位置，修复大型 MOD 导出内存不足的问题": "Single-file MOD exports now stream to disk with a save-location picker, fixing out-of-memory failures on large MODs",
+  "优化大范围武功特效性能：多格特效按目标采样并合批渲染，大幅减轻全屏或大范围技能卡顿": "Improved wide-area skill effect performance by sampling target tiles and batching rendering to greatly reduce stuttering",
+  "修复通关结局界面出现“继续江湖”按钮的问题，通关后直接返回主菜单": "Fixed the ending screen showing a \"Continue\" button; completing the game now returns directly to the main menu",
+  "修复部分场景动态节点匹配、固定状态触发、人物动作与战场贴地高度异常的问题": "Fixed issues with dynamic scene-node matching, fixed-state triggers, character animations, and battlefield ground height snapping",
+  "修复 V1 存档导入属性超限失败、道具给队友使用时物品与武功上限判断不准确的问题": "Fixed V1 save imports failing on out-of-range attributes and inaccurate item and skill-cap checks when using items on companions",
+  "MOD 制作：场景触发器支持矩形范围（halfExtents），新增自动战斗状态查询、动态战斗自动出战队列及战斗底部状态展示区": "MOD authoring: scene triggers support rectangular bounds (halfExtents), plus auto-battle state queries, automatic deployment lists for dynamic battles, and a battle dock status area",
   "修复剧情设为需要轻功的地点，队中有人轻功达到 75 仍无法进入的问题": "Fixed places a story opens to parties with high Agility staying closed even with a member at 75",
   "修复队友离队期间得到的物品，归队后没有交给玩家的问题，读取旧存档会自动补发": "Fixed items a companion received while away not being handed over when they rejoin; loading an older save now delivers them",
   "可导入 V1 版本的存档继续游戏，需要 MOD 提供支持": "V1 saves can be imported to continue playing, for MODs that support it",
