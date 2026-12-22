@@ -43,13 +43,14 @@ Vitest runs in `node` environment (`vitest.config.ts`) across `src/**/*.test.ts`
 
 ---
 
-## 3. Mandatory Automated Browser Testing Policy (Audio Mute)
+## 3. Mandatory Automated Browser Testing Policy (No Obscura & Audio Mute)
 
-Whenever running Playwright, Puppeteer, or any automated Chromium/Edge verification against JYX3:
-1. **Always pass `--mute-audio`** in browser launch arguments.
-2. **Always include `?mute=1`** in the target URL (e.g. `http://localhost:1420/?mute=1` or `http://localhost:1420/?mute=1#/play/jyx2-sample-ducheng`).
-3. **Keep `navigator.webdriver === true` auto-muting** intact inside `detectDefaultMuted()` in `src/assets/audioEngine.ts`.
-4. **Never unmute audio** during automated self-testing unless the user explicitly asks to test sound output.
+Whenever running Playwright, Puppeteer, or any automated browser verification against JYX3:
+1. **Do NOT use Obscura (`obscura` CLI or `obscura` MCP) in this project.** JYX3 relies on Three.js WebGL, Service Worker, and Chromium/WebView2 behavior — always use Chromium/Edge (Playwright/Puppeteer) or the built-in browser for web inspection, visual checks, and automated tests.
+2. **Always pass `--mute-audio`** in browser launch arguments.
+3. **Always include `?mute=1`** in the target URL (e.g. `http://localhost:1420/?mute=1` or `http://localhost:1420/?mute=1#/play/jyx2-sample-ducheng`).
+4. **Keep `navigator.webdriver === true` auto-muting** intact inside `detectDefaultMuted()` in `src/assets/audioEngine.ts`.
+5. **Never unmute audio** during automated self-testing unless the user explicitly asks to test sound output.
 
 ---
 

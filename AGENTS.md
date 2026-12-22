@@ -17,8 +17,9 @@
    - **NEVER** create, edit, rename, or delete any file inside `jyx2/`.
    - **NEVER** import files or assets from `../jyx2` inside `jyx3/src/`. Only offline CLI pipelines under `jyx3/scripts/` read from `../jyx2` to generate git-ignored outputs in `jyx3/public/`.
    - Read-only enforcement is backed by `.vscode/settings.json` (`files.readonlyInclude`), `.gitattributes` (`linguist-vendored`), and `.githooks/pre-commit` (blocks commits touching `jyx2/`).
-3. **Automated Self-Testing Audio Rule (Mandatory)**:
-   - **Mute audio by default during all automated self-testing** (Playwright, Puppeteer, Edge/Chrome headless or headed verification scripts, Vitest/browser harnesses, etc.):
+3. **Automated Browser Self-Testing Rule (No Obscura & Audio Muted, Mandatory)**:
+   - **Do NOT use Obscura in this project (本项目禁用 Obscura)**: Never use the `obscura` CLI or `obscura` MCP (`jyx3` relies on Three.js WebGL, Service Worker, and Chromium/WebView2 behavior). Use Chromium/Edge (Playwright/Puppeteer) or the built-in browser for all web checks, visual inspection, and automated self-testing.
+   - **Mute audio by default during all automated self-testing** (Playwright, Puppeteer, Edge/Chrome headless or headed verification scripts, built-in browser, Vitest/browser harnesses, etc.):
      - Always launch Chromium/Edge with `--mute-audio` in browser launch flags.
      - Open `jyx3` with `?mute=1` (e.g. `http://localhost:1420/?mute=1`), in addition to `navigator.webdriver` auto-muting inside `jyx3/src/assets/audioEngine.ts`.
      - Never unmute or play audible BGM/SFX during agent self-testing unless the user explicitly asks to verify audio output.

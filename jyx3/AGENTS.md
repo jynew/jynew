@@ -86,7 +86,7 @@ pnpm run build          # vite build production bundle (+ catalog generation & a
 - **Multilingual by default**: Every new feature's user-facing text goes through `t()` / `tr()` with entries in all 4 target locale catalogs (`en`, `ja`, `ko`, `zh-TW`), identical keys and placeholders, terminology from [`docs/I18N_GLOSSARY.md`](docs/I18N_GLOSSARY.md); enforced by `src/core/__tests__/i18n.test.ts`.
 - **No JYX2 remake in the Steam package**: `pnpm run build:local` (Steam AppID 2098790 / depot 2098791) ships `sample`, `roguelike` and `autochess` by default, never `jyx2` (金庸群侠传复刻版); `scripts/build-local-steam.ts` refuses it.
 - **Zero `jyx2/` writes & zero runtime coupling**: Never modify `../jyx2/` and never import `../jyx2` inside `src/`.
-- **Audio muted during automated tests**: Always pass `--mute-audio` and `?mute=1` (keep `navigator.webdriver` auto-muting in `src/assets/audioEngine.ts`).
+- **No Obscura & audio muted during automated browser tests**: Never use `obscura` CLI/MCP in this project; use Chromium/Edge (Playwright/Puppeteer) or the built-in browser, and always pass `--mute-audio` and `?mute=1` (keep `navigator.webdriver` auto-muting in `src/assets/audioEngine.ts`).
 - **React 19 StrictMode**: Keep `WuxiaEngine.dispose()` complete (cancel RAF, remove listeners, dispose renderer/post/controls/scene, remove canvas DOM node).
 - **Three.js 0.174 `TransformControls`**: Always add `transformControls.getHelper()` to the scene, never `transformControls` directly.
 - **Tauri Runtime Guards**: Never call `@tauri-apps/api` without checking `isTauriRuntime()` so pure browser mode always works.
