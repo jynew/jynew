@@ -35,7 +35,7 @@ import {
 } from '../../../core/editor/configTableBundle';
 import { decodeTextBytes } from '../../../core/editor/zipArchive';
 import type { CustomTableDef, ModPackage } from '../../../core/schema/modSchema';
-import { downloadBlobFile, downloadJsonFile } from '../../../platform/storage';
+import { saveExportedBlob, saveExportedJson } from '../../../platform/storage';
 import { useEscapeKey } from '../../common/useEscapeKey';
 import { t as tr } from '../../../core/i18n';
 import { useLocale } from '../../common/useI18n';
@@ -85,15 +85,19 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
     }
   };
 
-  const handleDownloadTemplate = () => {
+  const handleDownloadTemplate = async () => {
     const csv = customTable
       ? exportCustomTableToCsv(customTable)
       : exportBuiltinTableToCsv(tableKey as BuiltinConfigTableKey, mod);
     const id = customTable ? customTable.id : tableKey;
-    downloadBlobFile(
-      `${mod.meta.id}_${id}.csv`,
-      new Blob([csv], { type: 'text/csv;charset=utf-8;' })
-    );
+    try {
+      await saveExportedBlob(
+        `${mod.meta.id}_${id}.csv`,
+        new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+      );
+    } catch (err) {
+      setReadError(tr('导出失败：{message}', { message: (err as Error).message || String(err) }));
+    }
   };
 
   const minRowsRequired = customTable
@@ -198,7 +202,7 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
               </button>
               <button
                 type="button"
-                onClick={handleDownloadTemplate}
+                onClick={() => void handleDownloadTemplate()}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-stone-700 bg-stone-900 px-3 py-1.5 text-[11px] text-stone-300 hover:border-stone-500 hover:text-white"
               >
                 <Download className="h-3.5 w-3.5" /> {tr('下载当前表 CSV 作为模板')}
@@ -465,22 +469,47 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
 
   useEscapeKey(onClose);
 
-  const handleExportZip = () => {
+  const handleExportZip = async () => {
     const zipBytes = exportAllConfigTablesToZip(mod);
     const filename = `${mod.meta.id || 'jyx3'}_tables.zip`;
-    downloadBlobFile(filename, new Blob([zipBytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' }));
-    onExportedToast(
-      tr('已导出全部配置表 CSV 压缩包 {filename}（{totalTables} 张表 · {totalRows} 行）', { filename, totalTables: stats.totalTables, totalRows: stats.totalRows })
-    );
+    try {
+      const res = await saveExportedBlob(
+        filename,
+        new Blob([zipBytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' })
+      );
+      if (!res.saved) return;
+      onExportedToast(
+        res.savedPath
+          ? tr('已保存到 {path}', { path: res.savedPath })
+          : tr('已导出全部配置表 CSV 压缩包 {filename}（{totalTables} 张表 · {totalRows} 行）', {
+              filename,
+              totalTables: stats.totalTables,
+              totalRows: stats.totalRows,
+            })
+      );
+    } catch (err) {
+      onExportedToast(tr('导出失败：{message}', { message: (err as Error).message || String(err) }));
+    }
   };
 
-  const handleExportJson = () => {
+  const handleExportJson = async () => {
     const bundle = exportAllConfigTablesToJson(mod);
     const filename = `${mod.meta.id || 'jyx3'}_tables.jyx3tables.json`;
-    downloadJsonFile(filename, bundle);
-    onExportedToast(
-      tr('已导出全表 JSON 包 {filename}（{totalTables} 张表 · {totalRows} 行）', { filename, totalTables: stats.totalTables, totalRows: stats.totalRows })
-    );
+    try {
+      const res = await saveExportedJson(filename, bundle);
+      if (!res.saved) return;
+      onExportedToast(
+        res.savedPath
+          ? tr('已保存到 {path}', { path: res.savedPath })
+          : tr('已导出全表 JSON 包 {filename}（{totalTables} 张表 · {totalRows} 行）', {
+              filename,
+              totalTables: stats.totalTables,
+              totalRows: stats.totalRows,
+            })
+      );
+    } catch (err) {
+      onExportedToast(tr('导出失败：{message}', { message: (err as Error).message || String(err) }));
+    }
   };
 
   const handleFilesSelected = async (fileList: FileList | File[]) => {
@@ -622,7 +651,7 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
                   <button
                     type="button"
                     data-testid="export-all-tables-zip-btn"
-                    onClick={handleExportZip}
+                    onClick={() => void handleExportZip()}
                     className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-bold text-stone-950 transition hover:bg-amber-400"
                   >
                     <Download className="h-4 w-4" /> {tr('导出全部配置表 (.zip)')}
@@ -647,7 +676,7 @@ export const ProjectTablesBundleModal: React.FC<ProjectTablesBundleModalProps> =
                   <button
                     type="button"
                     data-testid="export-all-tables-json-btn"
-                    onClick={handleExportJson}
+                    onClick={() => void handleExportJson()}
                     className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-stone-600 bg-stone-800 px-3.5 py-2 text-xs font-semibold text-stone-100 transition hover:border-sky-500/60 hover:bg-stone-700"
                   >
                     <Download className="h-4 w-4" /> {tr('导出全表 JSON 包')}

@@ -44,7 +44,13 @@ import {
   pickLocalSourceDirectory,
   type LocalWorkspaceCapabilities,
 } from '../../platform/localWorkspace';
-import { downloadJsonFile } from '../../platform/storage';
+import { isTauriRuntime, saveExportedJson } from '../../platform/storage';
+import {
+  pickAndPreparePortableModOnTauri,
+  preparePortableModFromFile,
+  type PortableImportProgress,
+  type PreparedPortableImport,
+} from '../../platform/modPortableImport';
 import {
   getSavedCustomSteamWorkshopDir,
   isSteamWorkshopRuntimeAvailable,
@@ -156,6 +162,8 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
   const [jsonName, setJsonName] = useState('');
   const [jsonText, setJsonText] = useState('');
   const [jsonPreview, setJsonPreview] = useState<SourcePreviewResult | null>(null);
+  const [fileImporting, setFileImporting] = useState(false);
+  const [fileImportProgress, setFileImportProgress] = useState<PortableImportProgress | null>(null);
   const [customSteamDir, setCustomSteamDir] = useState(() => getSavedCustomSteamWorkshopDir() ?? '');
   const [reconnectingSteam, setReconnectingSteam] = useState(false);
 
@@ -374,13 +382,10 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
     setView('list');
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const consumePreparedFileImport = async (prepared: PreparedPortableImport) => {
+    let committed = false;
     try {
-      const text = await file.text();
-      const raw = JSON.parse(text) as unknown;
-
+      const raw = prepared.raw;
       if (isProtectedModEnvelope(raw)) {
         const unpacked = unpackProtectedModEnvelope(raw, { forEdit: false });
         if (!unpacked.ok) {
@@ -395,6 +400,8 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
           );
           return;
         }
+        await prepared.commit(unpacked.mod.meta.id);
+        committed = true;
         await saveCustomMod(raw);
         pushToast(t('已导入加密 MOD【{name}】（仅限游玩）', { name: unpacked.mod.meta.name }), 'success');
         setView('list');
@@ -404,30 +411,82 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
       const modCheck = validateMod(raw);
       if (modCheck.valid) {
         const modPkg = raw as ModPackage;
+        await prepared.commit(modPkg.meta.id);
+        committed = true;
         await saveCustomMod(modPkg);
         pushToast(t('已导入【{name}】到本地工程工作区', { name: modPkg.meta.name }), 'success');
         setView('list');
         return;
       }
 
-      const catCheck = parseModSourcePayload(raw, undefined, file.name.replace(/\.json$/i, ''));
-      if (catCheck.ok) {
-        const added = addInlineJsonSource({
-          name: catCheck.catalog.sourceName,
-          rawJson: text,
-        });
-        if (added.ok) {
-          pushToast(t('已导入数据源【{sourceName}】', { sourceName: catCheck.catalog.sourceName }), 'success');
-          setView('list');
-          return;
+      if (prepared.assetCount === 0) {
+        const catCheck = parseModSourcePayload(
+          raw,
+          undefined,
+          prepared.fileName.replace(/\.json$/i, '')
+        );
+        if (catCheck.ok) {
+          const added = addInlineJsonSource({
+            name: catCheck.catalog.sourceName,
+            rawJson: prepared.baseJson,
+          });
+          if (added.ok) {
+            pushToast(
+              t('已导入数据源【{sourceName}】', { sourceName: catCheck.catalog.sourceName }),
+              'success'
+            );
+            setView('list');
+            return;
+          }
         }
       }
 
       pushToast(t('不支持的 JSON 格式'), 'warn');
-    } catch {
-      pushToast(t('JSON 解析失败'), 'warn');
     } finally {
+      if (!committed) {
+        await prepared.discard().catch(() => undefined);
+      }
+    }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setFileImporting(true);
+    setFileImportProgress({ bytesRead: 0, totalBytes: file.size, assetCount: 0 });
+    try {
+      const prepared = await preparePortableModFromFile(file, file.name, (p) =>
+        setFileImportProgress(p)
+      );
+      await consumePreparedFileImport(prepared);
+    } catch (err) {
+      pushToast(
+        t('JSON 解析失败：{message}', { message: (err as Error).message || String(err) }),
+        'warn'
+      );
+    } finally {
+      setFileImporting(false);
+      setFileImportProgress(null);
       e.target.value = '';
+    }
+  };
+
+  const handleTauriFileImport = async () => {
+    if (fileImporting) return;
+    setFileImporting(true);
+    setFileImportProgress(null);
+    try {
+      const res = await pickAndPreparePortableModOnTauri((p) => setFileImportProgress(p));
+      if (res.cancelled) return;
+      await consumePreparedFileImport(res);
+    } catch (err) {
+      pushToast(
+        t('JSON 解析失败：{message}', { message: (err as Error).message || String(err) }),
+        'warn'
+      );
+    } finally {
+      setFileImporting(false);
+      setFileImportProgress(null);
     }
   };
 
@@ -586,8 +645,25 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                       type="button"
                       role="menuitem"
                       onClick={() => {
-                        downloadJsonFile('jyx3-mod-sources.json', JSON.parse(exportSourcesJson()));
                         setMoreOpen(false);
+                        void (async () => {
+                          try {
+                            const res = await saveExportedJson(
+                              'jyx3-mod-sources.json',
+                              JSON.parse(exportSourcesJson())
+                            );
+                            if (res.saved && res.savedPath) {
+                              pushToast(t('已保存到 {path}', { path: res.savedPath }), 'success');
+                            }
+                          } catch (err) {
+                            pushToast(
+                              t('导出失败：{message}', {
+                                message: (err as Error).message || String(err),
+                              }),
+                              'warn'
+                            );
+                          }
+                        })();
                       }}
                       className="smm-inline-btn flex w-full items-center gap-2 px-3 py-2 text-left text-stone-200 hover:bg-stone-800"
                     >
@@ -1145,18 +1221,65 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                 )}
 
                 {addMode === 'file' && (
-                  <label
-                    tabIndex={0}
-                    role="button"
-                    className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-stone-700 px-6 py-10 text-center transition hover:border-amber-500/60"
-                  >
-                    <Upload className="h-6 w-6 text-amber-400" />
-                    <span className="text-xs font-medium text-stone-200">{t('选择本地 JSON 文件')}</span>
-                    <span className="text-[11px] text-stone-500">
-                      {t('支持 .jyx3mod.json 单包或 catalog.json 清单')}
-                    </span>
-                    <input type="file" accept=".json" onChange={handleFileUpload} className="hidden" />
-                  </label>
+                  isTauriRuntime() ? (
+                    <button
+                      type="button"
+                      disabled={fileImporting}
+                      onClick={() => void handleTauriFileImport()}
+                      className="flex w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-stone-700 px-6 py-10 text-center transition hover:border-amber-500/60 disabled:cursor-wait disabled:opacity-70"
+                    >
+                      {fileImporting ? (
+                        <Loader2 className="h-6 w-6 animate-spin text-amber-400" />
+                      ) : (
+                        <Upload className="h-6 w-6 text-amber-400" />
+                      )}
+                      <span className="text-xs font-medium text-stone-200">
+                        {fileImporting ? t('正在流式导入…') : t('选择本地 JSON 文件')}
+                      </span>
+                      <span className="text-[11px] text-stone-500">
+                        {fileImporting && fileImportProgress && fileImportProgress.totalBytes > 0
+                          ? t('已读取 {pct}% · 已解包 {count} 个资源', {
+                              pct: Math.min(
+                                100,
+                                Math.round(
+                                  (fileImportProgress.bytesRead / fileImportProgress.totalBytes) * 100
+                                )
+                              ),
+                              count: fileImportProgress.assetCount,
+                            })
+                          : t('支持 .jyx3mod.json 单包或 catalog.json 清单')}
+                      </span>
+                    </button>
+                  ) : (
+                    <label
+                      tabIndex={0}
+                      role="button"
+                      className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-stone-700 px-6 py-10 text-center transition hover:border-amber-500/60 ${fileImporting ? 'pointer-events-none opacity-70' : ''}`}
+                    >
+                      {fileImporting ? (
+                        <Loader2 className="h-6 w-6 animate-spin text-amber-400" />
+                      ) : (
+                        <Upload className="h-6 w-6 text-amber-400" />
+                      )}
+                      <span className="text-xs font-medium text-stone-200">
+                        {fileImporting ? t('正在流式导入…') : t('选择本地 JSON 文件')}
+                      </span>
+                      <span className="text-[11px] text-stone-500">
+                        {fileImporting && fileImportProgress && fileImportProgress.totalBytes > 0
+                          ? t('已读取 {pct}% · 已解包 {count} 个资源', {
+                              pct: Math.min(
+                                100,
+                                Math.round(
+                                  (fileImportProgress.bytesRead / fileImportProgress.totalBytes) * 100
+                                )
+                              ),
+                              count: fileImportProgress.assetCount,
+                            })
+                          : t('支持 .jyx3mod.json 单包或 catalog.json 清单')}
+                      </span>
+                      <input type="file" accept=".json" disabled={fileImporting} onChange={handleFileUpload} className="hidden" />
+                    </label>
+                  )
                 )}
               </>
             )}

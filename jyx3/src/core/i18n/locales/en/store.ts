@@ -413,6 +413,8 @@ const messages: TranslationCatalog = {
   "新增数据源 / 添加 MOD": "Add Data Source / MOD",
   "需要重新点击授权以访问该本地文件夹": "Re-authorization is required to access this local folder",
   "选择本地 JSON 文件": "Choose Local JSON File",
+  "正在流式导入…": "Streaming import…",
+  "已读取 {pct}% · 已解包 {count} 个资源": "Read {pct}% · Unpacked {count} assets",
   "选择本地目录": "Choose Local Folder",
   "选择本地目录失败": "Failed to select local folder",
   "选择本地文件夹...": "Choose Local Folder...",

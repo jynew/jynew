@@ -35,12 +35,19 @@ import {
   openDiskPathInExplorer,
   openLocalProjectFromPath,
   openLocalProjectFromPicker,
+  pickNativeDirectoryPath,
   pickWritableDirectoryHandle,
   readModPackageFromLocalEntry,
   recordRecentLocalProject,
   type LocalWorkspaceCapabilities,
 } from '../../platform/localWorkspace';
 import { unpackBundledModAssets } from '../../platform/modPortableExport';
+import {
+  pickAndPreparePortableModOnTauri,
+  preparePortableModFromFile,
+  type PreparedPortableImport,
+} from '../../platform/modPortableImport';
+import { isTauriRuntime } from '../../platform/storage';
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { collectEnabledStoreMods, useModStore } from '../../store/modStore';
@@ -136,6 +143,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
   const [openPathInput, setOpenPathInput] = useState('');
   const [pendingUnlock, setPendingUnlock] = useState<{
     envelope: ProtectedModEnvelope;
+    prepared?: PreparedPortableImport;
     error?: string | null;
   } | null>(null);
 
@@ -196,6 +204,19 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
   };
 
   const handlePickTargetDir = async () => {
+    if (caps.runtimeKind === 'tauri') {
+      const res = await pickNativeDirectoryPath();
+      if (!res.ok || !res.path) {
+        if (res.error && !res.cancelled && !res.error.includes('取消')) {
+          pushToast(res.error, 'warn');
+        }
+        return;
+      }
+      setPickedDirHandle(null);
+      setDirPathTouched(true);
+      setDirPathInput(res.path);
+      return;
+    }
     const res = await pickWritableDirectoryHandle();
     if (!res.ok || !res.handle) {
       if (res.error && !res.error.includes('取消')) {
@@ -374,14 +395,17 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
     }
   };
 
-  const importDecodedModToLocal = async (raw: ModPackage) => {
+  const importDecodedModToLocal = async (raw: ModPackage, prepared?: PreparedPortableImport) => {
     const rep = validateMod(raw);
     if (!rep.valid) {
       pushToast(t('MOD 校验失败：{message}', { message: rep.errors[0]?.message ?? t('格式错误') }), 'warn');
+      await prepared?.discard().catch(() => undefined);
       return;
     }
-    // Embedded custom assets go to staging first, then into the new project folder.
-    const { mod: parsed, assetCount } = await unpackBundledModAssets(raw);
+    // Embedded custom assets from legacy callers go to staging first; streaming imports already staged.
+    const { mod: parsed, assetCount } = prepared
+      ? { mod: raw, assetCount: prepared.assetCount }
+      : await unpackBundledModAssets(raw);
     const res = await createLocalModProject(parsed, {
       target: caps.hasDiskBridge ? 'workspace-disk' : 'browser-idb',
       parentDir: caps.defaultWorkspaceDir,
@@ -390,11 +414,40 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
     });
     if (!res.ok || !res.binding || !res.mod) {
       pushToast(res.error || t('导入失败'), 'warn');
+      await prepared?.discard().catch(() => undefined);
       return;
     }
-    if (assetCount > 0) await migrateStagedAssetsToBinding(parsed.meta.id, res.binding);
+    if (prepared) {
+      if (res.binding.backend === 'disk-path' && res.binding.format === 'directory') {
+        await prepared.commit(parsed.meta.id, res.binding.projectPath);
+      } else {
+        await prepared.commit(parsed.meta.id);
+        if (assetCount > 0) await migrateStagedAssetsToBinding(parsed.meta.id, res.binding);
+      }
+    } else if (assetCount > 0) {
+      await migrateStagedAssetsToBinding(parsed.meta.id, res.binding);
+    }
     pushToast(t('已导入并拆分为本地工程【{name}】', { name: parsed.meta.name }), 'success');
     await enterEditorWithBinding(res.mod, res.binding);
+  };
+
+  const handlePreparedImportToLocal = async (prepared: PreparedPortableImport) => {
+    const raw = prepared.raw;
+    if (isProtectedModEnvelope(raw)) {
+      if (!raw.hasEditPassword) {
+        await prepared.discard().catch(() => undefined);
+        pushToast(t('该 MOD 为加密发行包，仅支持在「数据源设置」导入游玩，不可导入为本地工程'), 'warn');
+        return;
+      }
+      setPendingUnlock({ envelope: raw, prepared, error: null });
+      return;
+    }
+    if ((raw as { protected?: unknown })?.protected === true) {
+      await prepared.discard().catch(() => undefined);
+      pushToast(t('该 MOD 为加密发行包，仅支持在「数据源设置」导入游玩，不可导入为本地工程'), 'warn');
+      return;
+    }
+    await importDecodedModToLocal(raw as ModPackage, prepared);
   };
 
   const handleImportJsonToLocal = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -402,25 +455,32 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
     if (!file) return;
     setBusy(true);
     try {
-      const raw = JSON.parse(await file.text()) as unknown;
-      if (isProtectedModEnvelope(raw)) {
-        if (!raw.hasEditPassword) {
-          pushToast(t('该 MOD 为加密发行包，仅支持在「数据源设置」导入游玩，不可导入为本地工程'), 'warn');
-          return;
-        }
-        setPendingUnlock({ envelope: raw, error: null });
-        return;
-      }
-      if ((raw as { protected?: unknown })?.protected === true) {
-        pushToast(t('该 MOD 为加密发行包，仅支持在「数据源设置」导入游玩，不可导入为本地工程'), 'warn');
-        return;
-      }
-      await importDecodedModToLocal(raw as ModPackage);
-    } catch {
-      pushToast(t('JSON 解析失败'), 'warn');
+      const prepared = await preparePortableModFromFile(file, file.name);
+      await handlePreparedImportToLocal(prepared);
+    } catch (err) {
+      pushToast(
+        t('JSON 解析失败：{message}', { message: (err as Error).message || String(err) }),
+        'warn'
+      );
     } finally {
       setBusy(false);
       e.target.value = '';
+    }
+  };
+
+  const handleTauriImportJsonToLocal = async () => {
+    setBusy(true);
+    try {
+      const res = await pickAndPreparePortableModOnTauri();
+      if (res.cancelled) return;
+      await handlePreparedImportToLocal(res);
+    } catch (err) {
+      pushToast(
+        t('JSON 解析失败：{message}', { message: (err as Error).message || String(err) }),
+        'warn'
+      );
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -436,8 +496,9 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
         setPendingUnlock({ ...pendingUnlock, error: res.error });
         return;
       }
+      const prepared = pendingUnlock.prepared;
       setPendingUnlock(null);
-      await importDecodedModToLocal(res.mod);
+      await importDecodedModToLocal(res.mod, prepared);
     } finally {
       setBusy(false);
     }
@@ -516,7 +577,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
             <div className="space-y-4">
               {/* Direct Local Folder / Path / JSON Import */}
               <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-stone-800 bg-stone-950/70 p-3.5 sm:grid-cols-2">
-                {caps.hasDirectoryPicker && (
+                {(caps.hasDirectoryPicker || caps.runtimeKind === 'tauri') && (
                   <button
                     disabled={busy}
                     onClick={() => void handlePickFolder()}
@@ -525,15 +586,27 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
                     <FolderOpen className="h-4 w-4" /> {t('打开本地工程文件夹...')}
                   </button>
                 )}
-                <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-stone-700 bg-stone-900 py-2.5 font-medium text-stone-200 hover:border-amber-500">
-                  <FileUp className="h-4 w-4" /> {t('导入 .jyx3mod.json 为本地工程')}
-                  <input
-                    type="file"
-                    accept=".json"
-                    onChange={handleImportJsonToLocal}
-                    className="hidden"
-                  />
-                </label>
+                {isTauriRuntime() ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleTauriImportJsonToLocal()}
+                    className="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-stone-700 bg-stone-900 py-2.5 font-medium text-stone-200 hover:border-amber-500 disabled:opacity-50"
+                  >
+                    <FileUp className="h-4 w-4" /> {t('导入 .jyx3mod.json 为本地工程')}
+                  </button>
+                ) : (
+                  <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-stone-700 bg-stone-900 py-2.5 font-medium text-stone-200 hover:border-amber-500">
+                    <FileUp className="h-4 w-4" /> {t('导入 .jyx3mod.json 为本地工程')}
+                    <input
+                      type="file"
+                      accept=".json"
+                      disabled={busy}
+                      onChange={handleImportJsonToLocal}
+                      className="hidden"
+                    />
+                  </label>
+                )}
 
                 {caps.hasDiskBridge && (
                   <div className="col-span-full flex items-center gap-2 pt-1">
@@ -817,7 +890,12 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
           modName={pendingUnlock.envelope.meta.name}
           error={pendingUnlock.error}
           busy={busy}
-          onCancel={() => setPendingUnlock(null)}
+          onCancel={() => {
+            if (pendingUnlock.prepared) {
+              void pendingUnlock.prepared.discard().catch(() => undefined);
+            }
+            setPendingUnlock(null);
+          }}
           onSubmit={(pwd) => void handleUnlockImportSubmit(pwd)}
         />
       )}

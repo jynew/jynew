@@ -48,7 +48,7 @@ import {
 import { getEngineTrust, revokeEngineTrust } from '../../platform/engineModTrust';
 import { formatByteSize } from './ModInstallStatus';
 import { builtinOfflineManifestUrl, canUseWebOfflineCopies } from '../../platform/webOfflineCopies';
-import { downloadJsonFile } from '../../platform/storage';
+import { downloadPortableMod } from '../../platform/modPortableExport';
 import {
   isSteamWorkshopRuntimeAvailable,
   openSteamExternalUrl,
@@ -240,8 +240,14 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
         pushToast(t('该 MOD 为加密发行包，仅支持游玩，不支持编辑或克隆'), 'warn');
         return;
       }
-      downloadJsonFile(`${pkg.meta.id}.jyx3mod.json`, pkg);
-      pushToast(t('已导出 {name}', { name: pkg.meta.name }), 'success');
+      const res = await downloadPortableMod(pkg, buildStoreItemBinding(item, pkg.meta.id) ?? null);
+      if (res.cancelled) return;
+      pushToast(
+        res.savedPath
+          ? t('已保存到 {path}', { path: res.savedPath })
+          : t('已导出 {name}', { name: pkg.meta.name }),
+        'success'
+      );
     } catch (err) {
       pushToast(t('导出失败: {message}', { message: (err as Error).message }), 'warn');
     } finally {

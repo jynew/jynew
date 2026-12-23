@@ -47,7 +47,7 @@ import {
   createDefaultRowForTable,
   generateCustomTableUsageSnippet,
 } from '../../../core/editor/customTables';
-import { downloadBlobFile } from '../../../platform/storage';
+import { saveExportedBlob } from '../../../platform/storage';
 import { dispatchEditorCommand } from '../../../store/editorCommandBus';
 import { editorLog } from '../../../store/editorConsoleStore';
 import type {
@@ -170,8 +170,8 @@ function renderCustomTableIcon(icon?: string): React.ComponentType<{ className?:
   }
 }
 
-function downloadCsvFile(filename: string, csvContent: string): void {
-  downloadBlobFile(filename, new Blob([csvContent], { type: 'text/csv;charset=utf-8;' }));
+async function downloadCsvFile(filename: string, csvContent: string) {
+  return saveExportedBlob(filename, new Blob([csvContent], { type: 'text/csv;charset=utf-8;' }));
 }
 
 export const DataConfigHubPanel: React.FC = () => {
@@ -1624,15 +1624,31 @@ export const DataConfigHubPanel: React.FC = () => {
     [activeCustomTable, activeDataTable, mutateMod]
   );
 
-  const handleExportCsv = () => {
+  const handleExportCsv = async () => {
     const csv = activeCustomTable
       ? exportCustomTableToCsv(activeCustomTable)
       : exportBuiltinTableToCsv(activeDataTable as BuiltinConfigTableKey, mod);
     const rowCount = activeCustomTable ? activeCustomTable.rows.length : activeMeta.totalCount;
     const filename = `${mod.meta.id}_${activeMeta.codeId}.csv`;
-    downloadCsvFile(filename, csv);
-    pushToast(tr('已导出 {title} CSV ({rowCount} 行 · 无损完整字段)', { title: activeMeta.title, rowCount }), 'success');
-    editorLog(tr('已导出配置表 CSV：{filename} ({rowCount} 行)', { filename, rowCount }), { level: 'info', source: 'Editor' });
+    try {
+      const res = await downloadCsvFile(filename, csv);
+      if (!res.saved) return;
+      pushToast(
+        res.savedPath
+          ? tr('已保存到 {path}', { path: res.savedPath })
+          : tr('已导出 {title} CSV ({rowCount} 行 · 无损完整字段)', { title: activeMeta.title, rowCount }),
+        'success'
+      );
+      editorLog(
+        tr('已导出配置表 CSV：{filename} ({rowCount} 行)', {
+          filename: res.savedPath || filename,
+          rowCount,
+        }),
+        { level: 'info', source: 'Editor' }
+      );
+    } catch (err) {
+      pushToast(tr('导出失败：{message}', { message: (err as Error).message || String(err) }), 'warn');
+    }
   };
 
   const handleApplySingleCsvImport = (

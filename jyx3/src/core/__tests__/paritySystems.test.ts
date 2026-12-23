@@ -1,5 +1,8 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { audioEngine } from '../../assets/audioEngine';
+import { isPointInsideTrigger } from '../../engine/WuxiaEngine';
 import { TEST_MOD } from './fixtures/testModFixture';
 import type { ModPackage } from '../schema/modSchema';
 import { useGameStore } from '../../store/gameStore';
@@ -465,5 +468,98 @@ describe('paritySystems — Audio, Chest, Ownership, Castration, Shop & Lua APIs
     const weiKeys = Object.keys(rt.sceneObjectStates).filter((k) => k.endsWith(':Dynamic/韦小宝'));
     expect(weiKeys.length).toBe(5);
     expect(weiKeys.filter((k) => rt.sceneObjectStates[k])).toHaveLength(1);
+  });
+
+  it('Row 147: verifies Lingshe Island (scene 73) Jinhua Popo / Purple Dragon King event chain', async () => {
+    const jyx2Path = path.resolve(process.cwd(), 'public/mods/jyx2.json');
+    if (!fs.existsSync(jyx2Path)) return;
+    const jyx2 = JSON.parse(fs.readFileSync(jyx2Path, 'utf-8')) as ModPackage;
+    const scene73 = jyx2.scenes.find((s) => s.id === '73')!;
+    expect(scene73).toBeDefined();
+    const trig2 = scene73.triggers.find((t) => t.eventIndex === 2)!;
+    expect(trig2).toBeDefined();
+    expect(trig2.eventId).toBe('lua:108');
+    // Spawn point (20.14, 19.02) must sit inside trig_73_2_0 (20.11, 15.77, r=4.55).
+    expect(isPointInsideTrigger(scene73.spawnPoint.x, scene73.spawnPoint.z, trig2, 0)).toBe(true);
+
+    // Run a minimal isolated MOD containing the exact real scripts from jyx2.json.
+    const miniMod = structuredClone(TEST_MOD);
+    miniMod.scenes = [
+      {
+        ...miniMod.scenes[0],
+        id: '73',
+        name: '灵蛇岛',
+        npcs: [
+          {
+            id: 'npc_73_0_0',
+            characterId: miniMod.protagonistId,
+            displayName: '金花婆婆',
+            position: { x: 7.4, y: 0.8, z: -20.45 },
+            rotY: 0,
+            eventId: 'lua:100',
+            eventIndex: 0,
+            entityKind: 'npc',
+            interactRadius: 1.6,
+            hiddenByDefault: false,
+          },
+        ],
+        chests: [],
+        triggers: [
+          {
+            ...trig2,
+            id: 'trig_73_2_0',
+          },
+        ],
+      },
+      {
+        ...miniMod.scenes[0],
+        id: '11',
+        name: '光明顶',
+        npcs: [],
+        chests: [],
+        triggers: [],
+      },
+      {
+        ...miniMod.scenes[0],
+        id: '44',
+        name: '蝴蝶谷',
+        npcs: [],
+        chests: [],
+        triggers: [],
+      },
+    ];
+    miniMod.startSceneId = '73';
+    miniMod.scripts = {
+      'events/108': jyx2.scripts!['events/108'],
+      'events/109': jyx2.scripts!['events/109'],
+      'events/95': jyx2.scripts!['events/95'],
+      'events/105': jyx2.scripts!['events/105'],
+      'events/100': jyx2.scripts!['events/100'],
+    };
+
+    const store = useGameStore.getState();
+    store.setActiveMod(miniMod);
+    store.startNewGame(undefined, false, '73');
+
+    // Step 1: Only Guangmingding Xie Xun (events/109) completed -> counter is 1, Jinhua stays lua:100.
+    const host1 = useGameStore.getState()._createLuaBridgeHost({ eventIndex: 94 });
+    host1.add3EventNum(73, 2, 0, 0, 1);
+    expect(useGameStore.getState().runtime!.eventCounters['73:2:2']).toBe(1);
+    await useGameStore.getState().triggerSceneEventById('trig_73_2_0');
+    expect(useGameStore.getState().runtime!.eventOverrides['73:0']?.interactiveEventId).toBeUndefined();
+
+    // Step 2: Butterfly Valley Hu Qingniu / Wang Nangu (events/95) completed -> counter is 2,
+    // entering Lingshe Island trigger 2 switches Jinhua (73:0) to lua:105 and clears trigger 2.
+    host1.add3EventNum(73, 2, 0, 0, 1);
+    expect(useGameStore.getState().runtime!.eventCounters['73:2:2']).toBe(2);
+    await useGameStore.getState().triggerSceneEventById('trig_73_2_0');
+    const rt = useGameStore.getState().runtime!;
+    expect(rt.eventOverrides['73:2']?.enterEventId).toBe('-1');
+    expect(rt.eventOverrides['73:0']?.interactiveEventId).toBe('lua:105');
+
+    // Step 3: verify fixMapObject('灵蛇岛开门', 1) coerces numeric 1 to string '1'.
+    const bridge = useGameStore.getState()._createLuaBridgeHost();
+    bridge.fixMapObject?.('灵蛇岛开门', '1');
+    expect(useGameStore.getState().runtime!.fixObjectFlags['灵蛇岛开门']).toBe('1');
   });
 });

@@ -444,6 +444,40 @@ impl PathGuard {
         Ok(target)
     }
 
+    /// Grants read and write access to a directory the user explicitly picked via a native OS
+    /// folder dialog (e.g. `IFileOpenDialog`). Still enforces `forbidden_reason`.
+    pub fn authorize_user_picked_dir(&self, raw: &str) -> Result<PathBuf, String> {
+        let target = self.resolve(raw)?;
+        let candidate = if target.is_file() {
+            target.parent().map(Path::to_path_buf).unwrap_or_else(|| target.clone())
+        } else {
+            target.clone()
+        };
+        if let Some(reason) = self.forbidden_reason(&candidate) {
+            return Err(format!("PATH_FORBIDDEN: {} ({reason})", candidate.display()));
+        }
+        if is_within(&target, &self.projects_dir) {
+            return Ok(target);
+        }
+        let mut st = self.state.lock().map_err(|_| "PATH_GUARD_POISONED".to_string())?;
+        st.denied_this_session.remove(&candidate);
+        let mut changed = false;
+        if !st.roots.iter().any(|r| r == &candidate) {
+            st.roots.push(candidate.clone());
+            changed = true;
+        }
+        if !st.write_roots.iter().any(|r| r == &candidate) {
+            st.write_roots.push(candidate);
+            changed = true;
+        }
+        if changed {
+            let (roots, write_roots) = (st.roots.clone(), st.write_roots.clone());
+            drop(st);
+            self.persist(&roots, &write_roots);
+        }
+        Ok(target)
+    }
+
     /// Non-prompting read-only check for URI scheme protocol handlers.
     pub fn check_authorized_read(&self, raw: &str) -> Result<PathBuf, String> {
         let target = self.resolve(raw)?;
@@ -636,7 +670,7 @@ pub fn is_within(p: &Path, root: &Path) -> bool {
     pc.len() >= rc.len() && pc[..rc.len()] == rc[..]
 }
 
-fn display_path(p: &Path) -> String {
+pub(crate) fn display_path(p: &Path) -> String {
     let s = p.to_string_lossy().to_string();
     s.strip_prefix(r"\\?\").map(str::to_string).unwrap_or(s)
 }
@@ -908,6 +942,26 @@ mod tests {
             .check(&item_dir.to_string_lossy(), Access::Read, Purpose::ReadProject)
             .is_ok());
         assert!(guard.check_authorized_read(&item_dir.to_string_lossy()).is_ok());
+    }
+
+    #[test]
+    fn authorize_user_picked_dir_grants_read_and_write_and_refuses_forbidden() {
+        let data = tmp("picked_data");
+        let picked = tmp("picked_mod");
+        let guard = PathGuard::new(data.clone(), vec![]);
+
+        assert!(guard.check_authorized_read(&picked.to_string_lossy()).is_err());
+        let resolved = guard.authorize_user_picked_dir(&picked.to_string_lossy()).unwrap();
+        assert_eq!(resolved, picked);
+        assert!(guard.check_authorized_read(&picked.to_string_lossy()).is_ok());
+        assert!(guard
+            .check(&picked.to_string_lossy(), Access::Write, Purpose::WriteProject)
+            .is_ok());
+
+        let err = guard
+            .authorize_user_picked_dir(&data.to_string_lossy())
+            .unwrap_err();
+        assert!(err.starts_with("PATH_FORBIDDEN"), "{err}");
     }
 
     #[test]

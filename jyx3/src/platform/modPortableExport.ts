@@ -171,43 +171,67 @@ export async function downloadPortableMod(
     });
     try {
       const diskProject = binding?.backend === 'disk-path' && binding.format === 'directory';
-      const inlineFallbackAssets: Record<string, string> = {};
-      if (!diskProject) {
-        const queue = [...assetPaths];
-        const seen = new Set(queue);
-        let done = 0;
-        while (queue.length > 0) {
-          const rel = queue.shift()!;
-          onProgress?.(done, done + queue.length + 1);
-          const hit = await readLocalProjectAssetBytes(binding, mod.meta.id, rel);
-          done++;
-          if (!hit) continue;
-          const bytes = new Uint8Array(hit.buffer);
-          inlineFallbackAssets[rel] = encodeAssetDataUrl(bytes, hit.mimeType);
-          if (rel.toLowerCase().endsWith('.gltf')) {
-            for (const dep of gltfDependencyPaths(new TextDecoder().decode(bytes), rel)) {
-              if (!seen.has(dep)) {
-                seen.add(dep);
-                queue.push(dep);
-              }
-            }
-          }
-        }
-      }
-      const resp = await invoke<{
+      let resp: {
         outputPath: string;
         bundledCount: number;
         totalBytes: number;
         missing: string[];
-      }>('export_portable_mod_file', {
-        req: {
-          projectPath: diskProject ? binding.projectPath : null,
+      };
+      if (diskProject) {
+        resp = await invoke<typeof resp>('export_portable_mod_file', {
+          req: {
+            projectPath: binding.projectPath,
+            outputPath: pickedPath,
+            baseJson,
+            assetPaths,
+            inlineFallbackAssets: {},
+          },
+        });
+      } else {
+        const sessionId = await invoke<string>('export_portable_mod_begin', {
           outputPath: pickedPath,
           baseJson,
-          assetPaths,
-          inlineFallbackAssets,
-        },
-      });
+        });
+        try {
+          const queue = [...assetPaths];
+          const seen = new Set(queue);
+          const missing: string[] = [];
+          let done = 0;
+          while (queue.length > 0) {
+            const rel = queue.shift()!;
+            onProgress?.(done, done + queue.length + 1);
+            const hit = await readLocalProjectAssetBytes(binding, mod.meta.id, rel);
+            done++;
+            if (!hit) {
+              missing.push(rel);
+              continue;
+            }
+            const bytes = new Uint8Array(hit.buffer);
+            await invoke<void>('export_portable_mod_append_asset', {
+              sessionId,
+              relPath: rel,
+              mimeType: hit.mimeType,
+              bytes: Array.from(bytes),
+            });
+            if (rel.toLowerCase().endsWith('.gltf')) {
+              for (const dep of gltfDependencyPaths(new TextDecoder().decode(bytes), rel)) {
+                if (!seen.has(dep)) {
+                  seen.add(dep);
+                  queue.push(dep);
+                }
+              }
+            }
+          }
+          onProgress?.(done, done);
+          resp = await invoke<typeof resp>('export_portable_mod_finish', {
+            sessionId,
+            missing,
+          });
+        } catch (err) {
+          await invoke<void>('export_portable_mod_abort', { sessionId }).catch(() => undefined);
+          throw err;
+        }
+      }
       return {
         fileName: resp.outputPath.split(/[\\/]/).pop() || fileName,
         savedPath: resp.outputPath,

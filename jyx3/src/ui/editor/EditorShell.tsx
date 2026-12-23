@@ -38,6 +38,12 @@ import {
   type ProtectedModEnvelope,
 } from '../../core/mod/modProtection';
 import { unpackBundledModAssets } from '../../platform/modPortableExport';
+import {
+  pickAndPreparePortableModOnTauri,
+  preparePortableModFromFile,
+  type PreparedPortableImport,
+} from '../../platform/modPortableImport';
+import { isTauriRuntime } from '../../platform/storage';
 import { ProtectedModPasswordDialog } from '../common/ProtectedModPasswordDialog';
 import type { ModPackage } from '../../core/schema/modSchema';
 import { createBlankDraftMod } from '../../data/blankMod';
@@ -148,6 +154,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
   bootCallbacksRef.current = { onBootStage, onBootReady };
   const [pendingUnlock, setPendingUnlock] = useState<{
     envelope: ProtectedModEnvelope;
+    prepared?: PreparedPortableImport;
     error?: string | null;
   } | null>(null);
 
@@ -187,10 +194,11 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
   }, [activeProject, mod.meta.id]);
 
   useEscapeKey(() => {
-    if (!saving) setExitConfirmOpen(false);
+    setExitConfirmOpen(false);
   }, exitConfirmOpen);
 
   const handleSave = async (): Promise<boolean> => {
+    if (saving) return false;
     if (isReadOnlyPreview) {
       setExitConfirmOpen(false);
       setPreviewCloneOpen(true);
@@ -208,7 +216,12 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
           await saveCustomMod(mod);
         } else {
           useModStore.getState().invalidateModCache(mod.meta.id);
-          await useModStore.getState().syncLocalWorkspace(customMods);
+          void useModStore
+            .getState()
+            .syncLocalWorkspace(customMods)
+            .catch((err) => {
+              editorLog(String(err), { level: 'warn', source: 'Editor' });
+            });
         }
         setActiveMod(mod);
         markSaved();
@@ -230,7 +243,12 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
           setActiveModAssetContext(created.binding, mod.meta.id);
           setActiveProjectBinding(created.binding);
           useModStore.getState().invalidateModCache(mod.meta.id);
-          await useModStore.getState().syncLocalWorkspace(customMods);
+          void useModStore
+            .getState()
+            .syncLocalWorkspace(customMods)
+            .catch((err) => {
+              editorLog(String(err), { level: 'warn', source: 'Editor' });
+            });
           setActiveMod(mod);
           markSaved();
           pushToast(tr('已保存为 AI 友好本地工程【{name}】', { name: mod.meta.name }), 'success');
@@ -400,42 +418,74 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
     startNewGame(undefined, true, selectedSceneId || mod.startSceneId);
   };
 
-  const loadImportedModIntoEditor = async (raw: ModPackage) => {
+  const loadImportedModIntoEditor = async (raw: ModPackage, prepared?: PreparedPortableImport) => {
     const report = validateMod(raw);
     if (!report.valid) {
+      await prepared?.discard().catch(() => undefined);
       pushToast(tr('导入失败：{message}', { message: report.errors[0]?.message ?? tr('格式错误') }), 'warn');
       return;
     }
-    const { mod: parsed } = await unpackBundledModAssets(raw);
+    const parsed = prepared
+      ? (await prepared.commit(raw.meta.id), raw)
+      : (await unpackBundledModAssets(raw)).mod;
     loadProjectIntoEditor(parsed, null);
     // Not authored here: its scripts must go through the trust prompt before playing.
     setActiveModOrigin({ sourceKind: 'inline-json', writable: true });
     pushToast(tr('已载入 MOD【{name}】进行编辑', { name: parsed.meta.name }), 'success');
   };
 
+  const handlePreparedEditorImport = async (prepared: PreparedPortableImport) => {
+    const raw = prepared.raw;
+    if (isProtectedModEnvelope(raw)) {
+      if (!raw.hasEditPassword) {
+        await prepared.discard().catch(() => undefined);
+        pushToast(tr('该 MOD 为加密发行包，仅支持在「数据源设置」导入游玩，不可导入为本地工程'), 'warn');
+        return;
+      }
+      setPendingUnlock({ envelope: raw, prepared, error: null });
+      return;
+    }
+    if ((raw as { protected?: unknown })?.protected === true) {
+      await prepared.discard().catch(() => undefined);
+      pushToast(tr('该 MOD 为加密发行包，仅支持在「数据源设置」导入游玩，不可导入为本地工程'), 'warn');
+      return;
+    }
+    await loadImportedModIntoEditor(raw as ModPackage, prepared);
+  };
+
   const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const raw = JSON.parse(await file.text()) as unknown;
-      if (isProtectedModEnvelope(raw)) {
-        if (!raw.hasEditPassword) {
-          pushToast(tr('该 MOD 为加密发行包，仅支持在「数据源设置」导入游玩，不可导入为本地工程'), 'warn');
-          return;
-        }
-        setPendingUnlock({ envelope: raw, error: null });
-        return;
-      }
-      if ((raw as { protected?: unknown })?.protected === true) {
-        pushToast(tr('该 MOD 为加密发行包，仅支持在「数据源设置」导入游玩，不可导入为本地工程'), 'warn');
-        return;
-      }
-      await loadImportedModIntoEditor(raw as ModPackage);
-    } catch {
-      pushToast(tr('JSON 解析失败'), 'warn');
+      const prepared = await preparePortableModFromFile(file, file.name);
+      await handlePreparedEditorImport(prepared);
+    } catch (err) {
+      pushToast(
+        tr('JSON 解析失败：{message}', { message: (err as Error).message || String(err) }),
+        'warn'
+      );
     } finally {
       e.target.value = '';
     }
+  };
+
+  const handleTriggerImportJson = () => {
+    if (isTauriRuntime()) {
+      void (async () => {
+        try {
+          const res = await pickAndPreparePortableModOnTauri();
+          if (res.cancelled) return;
+          await handlePreparedEditorImport(res);
+        } catch (err) {
+          pushToast(
+            tr('JSON 解析失败：{message}', { message: (err as Error).message || String(err) }),
+            'warn'
+          );
+        }
+      })();
+      return;
+    }
+    importJsonInputRef.current?.click();
   };
 
   const handleUnlockImportSubmit = async (password: string) => {
@@ -448,8 +498,9 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
       setPendingUnlock({ ...pendingUnlock, error: res.error });
       return;
     }
+    const prepared = pendingUnlock.prepared;
     setPendingUnlock(null);
-    await loadImportedModIntoEditor(res.mod);
+    await loadImportedModIntoEditor(res.mod, prepared);
   };
 
   const saveRef = useRef(handleSave);
@@ -557,7 +608,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
         onRequestDeleteCurrentProject={() => setDeleteProjectOpen(true)}
         canDeleteCurrentProject={Boolean(activeProject)}
         onOpenProjectTablesModal={(initialTab) => setTablesModal({ open: true, initialTab })}
-        onTriggerImportJson={() => importJsonInputRef.current?.click()}
+        onTriggerImportJson={handleTriggerImportJson}
         onExportJson={() => setShareOpen(true)}
         onPublishSteamWorkshop={
           canPublishSteamWorkshop ? () => setSteamPublishOpen(true) : undefined
@@ -1005,7 +1056,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
           data-testid="editor-exit-confirm-modal"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
           onClick={() => {
-            if (!saving) setExitConfirmOpen(false);
+            setExitConfirmOpen(false);
           }}
         >
           <div
@@ -1041,9 +1092,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
               </div>
               <button
                 type="button"
-                disabled={saving}
                 onClick={() => setExitConfirmOpen(false)}
-                className="rounded-lg p-1 text-stone-400 hover:bg-stone-800 hover:text-stone-200 disabled:opacity-40"
+                className="rounded-lg p-1 text-stone-400 hover:bg-stone-800 hover:text-stone-200"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1066,9 +1116,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
               <button
                 type="button"
                 data-testid="editor-exit-cancel-btn"
-                disabled={saving}
                 onClick={() => setExitConfirmOpen(false)}
-                className="rounded-lg border border-stone-700 bg-stone-950 px-3.5 py-2 text-stone-300 hover:bg-stone-800 hover:text-stone-100 disabled:opacity-40"
+                className="rounded-lg border border-stone-700 bg-stone-950 px-3.5 py-2 text-stone-300 hover:bg-stone-800 hover:text-stone-100"
               >
                 {tr('取消')}
               </button>
@@ -1077,9 +1126,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
                   <button
                     type="button"
                     data-testid="editor-exit-discard-btn"
-                    disabled={saving}
                     onClick={performExit}
-                    className="rounded-lg border border-rose-700/60 bg-rose-950/50 px-3.5 py-2 font-medium text-rose-200 hover:bg-rose-900/60 disabled:opacity-40"
+                    className="rounded-lg border border-rose-700/60 bg-rose-950/50 px-3.5 py-2 font-medium text-rose-200 hover:bg-rose-900/60"
                   >
                     {tr('不保存直接退出')}
                   </button>
@@ -1112,7 +1160,12 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
         <ProtectedModPasswordDialog
           modName={pendingUnlock.envelope.meta.name}
           error={pendingUnlock.error}
-          onCancel={() => setPendingUnlock(null)}
+          onCancel={() => {
+            if (pendingUnlock.prepared) {
+              void pendingUnlock.prepared.discard().catch(() => undefined);
+            }
+            setPendingUnlock(null);
+          }}
           onSubmit={(pwd) => void handleUnlockImportSubmit(pwd)}
         />
       )}

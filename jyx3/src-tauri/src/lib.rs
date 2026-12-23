@@ -115,6 +115,31 @@ fn mod_storage_file_path(dir: &Path, mod_id: &str) -> Result<PathBuf, String> {
     Ok(dir.join(format!("{safe}.storage.json")))
 }
 
+pub(crate) fn mod_assets_root(app: &AppHandle) -> Result<PathBuf, String> {
+    ensure_subdir(app, "mod-assets")
+}
+
+pub(crate) fn mod_assets_dir_for(app: &AppHandle, mod_id: &str) -> Result<PathBuf, String> {
+    let safe = sanitize_id(mod_id)?;
+    Ok(mod_assets_root(app)?.join(safe))
+}
+
+fn dir_has_files(dir: &Path) -> bool {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return false;
+    };
+    for ent in rd.flatten() {
+        let p = ent.path();
+        if p.is_file() {
+            return true;
+        }
+        if p.is_dir() && dir_has_files(&p) {
+            return true;
+        }
+    }
+    false
+}
+
 fn write_file_atomic(target: &Path, payload: &str) -> Result<(), String> {
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -197,91 +222,174 @@ fn get_system_locale() -> Option<String> {
 }
 
 #[tauri::command]
-fn list_mods(app: AppHandle) -> Result<Vec<String>, String> {
-    let dir = ensure_subdir(&app, "mods")?;
-    let mut out = Vec::new();
-    for entry in fs::read_dir(&dir).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let path = entry.path();
-        if path.extension().and_then(|s| s.to_str()) == Some("json") {
-            if let Ok(content) = fs::read_to_string(&path) {
-                out.push(content);
+async fn list_mods(app: AppHandle) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = ensure_subdir(&app, "mods")?;
+        let mut out = Vec::new();
+        for entry in fs::read_dir(&dir).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) == Some("json") {
+                if let Ok(content) = fs::read_to_string(&path) {
+                    out.push(content);
+                }
             }
         }
-    }
-    Ok(out)
+        Ok(out)
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
 #[tauri::command]
-fn save_mod(app: AppHandle, mod_id: String, payload: String) -> Result<(), String> {
-    let safe = sanitize_id(&mod_id)?;
-    let dir = ensure_subdir(&app, "mods")?;
-    let file_path = dir.join(format!("{safe}.jyx3mod.json"));
-    fs::write(&file_path, payload).map_err(|e| e.to_string())
+async fn save_mod(app: AppHandle, mod_id: String, payload: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let safe = sanitize_id(&mod_id)?;
+        let dir = ensure_subdir(&app, "mods")?;
+        let file_path = dir.join(format!("{safe}.jyx3mod.json"));
+        fs::write(&file_path, payload).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
 #[tauri::command]
-fn delete_mod(app: AppHandle, mod_id: String) -> Result<(), String> {
-    let safe = sanitize_id(&mod_id)?;
-    let dir = ensure_subdir(&app, "mods")?;
-    let file_path = dir.join(format!("{safe}.jyx3mod.json"));
-    if file_path.exists() {
-        fs::remove_file(&file_path).map_err(|e| e.to_string())?;
-    }
-    Ok(())
-}
-
-#[tauri::command]
-fn list_saves(app: AppHandle) -> Result<Vec<String>, String> {
-    let dir = saves_dir(&app)?;
-    let mut out = Vec::new();
-    for entry in fs::read_dir(&dir).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let path = entry.path();
-        if path.extension().and_then(|s| s.to_str()) == Some("json") {
-            if let Ok(content) = fs::read_to_string(&path) {
-                out.push(content);
+async fn delete_mod(app: AppHandle, mod_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let safe = sanitize_id(&mod_id)?;
+        let dir = ensure_subdir(&app, "mods")?;
+        let file_path = dir.join(format!("{safe}.jyx3mod.json"));
+        if file_path.exists() {
+            fs::remove_file(&file_path).map_err(|e| e.to_string())?;
+        }
+        if let Ok(assets_dir) = mod_assets_dir_for(&app, &mod_id) {
+            if assets_dir.exists() {
+                let _ = fs::remove_dir_all(&assets_dir);
             }
         }
-    }
-    Ok(out)
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
 #[tauri::command]
-fn save_game_slot(app: AppHandle, slot_id: String, payload: String) -> Result<(), String> {
-    let safe = sanitize_id(&slot_id)?;
-    let dir = saves_dir(&app)?;
-    let file_path = dir.join(format!("{safe}.save.json"));
-    fs::write(&file_path, payload).map_err(|e| e.to_string())
+async fn has_staged_mod_assets(app: AppHandle, mod_id: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let assets_dir = mod_assets_dir_for(&app, &mod_id)?.join("assets");
+        Ok(assets_dir.is_dir() && dir_has_files(&assets_dir))
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
 #[tauri::command]
-fn delete_save_slot(app: AppHandle, slot_id: String) -> Result<(), String> {
-    let safe = sanitize_id(&slot_id)?;
-    let dir = saves_dir(&app)?;
-    let file_path = dir.join(format!("{safe}.save.json"));
-    if file_path.exists() {
-        fs::remove_file(&file_path).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+async fn read_staged_mod_asset(
+    app: AppHandle,
+    mod_id: String,
+    rel_path: String,
+) -> Result<Option<Vec<u8>>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let norm = rel_path.replace('\\', "/");
+        let clean = norm.trim_start_matches("./");
+        if !is_safe_asset_rel_path(clean) {
+            return Err("Invalid asset path".to_string());
+        }
+        let target = mod_assets_dir_for(&app, &mod_id)?.join(clean);
+        if !target.is_file() {
+            return Ok(None);
+        }
+        let bytes = fs::read(&target).map_err(|e| e.to_string())?;
+        Ok(Some(bytes))
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
 #[tauri::command]
-fn read_mod_storage(app: AppHandle, mod_id: String) -> Result<Option<String>, String> {
-    let dir = mod_storage_dir(&app)?;
-    let file_path = mod_storage_file_path(&dir, &mod_id)?;
-    if !file_path.exists() {
-        return Ok(None);
-    }
-    let content = fs::read_to_string(&file_path).map_err(|e| e.to_string())?;
-    Ok(Some(content))
+async fn delete_staged_mod_assets(app: AppHandle, mod_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let assets_dir = mod_assets_dir_for(&app, &mod_id)?;
+        if assets_dir.exists() {
+            fs::remove_dir_all(&assets_dir).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
 #[tauri::command]
-fn write_mod_storage(app: AppHandle, mod_id: String, payload: String) -> Result<(), String> {
-    let dir = mod_storage_dir(&app)?;
-    let file_path = mod_storage_file_path(&dir, &mod_id)?;
-    write_file_atomic(&file_path, &payload)
+async fn list_saves(app: AppHandle) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = saves_dir(&app)?;
+        let mut out = Vec::new();
+        for entry in fs::read_dir(&dir).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) == Some("json") {
+                if let Ok(content) = fs::read_to_string(&path) {
+                    out.push(content);
+                }
+            }
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+async fn save_game_slot(app: AppHandle, slot_id: String, payload: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let safe = sanitize_id(&slot_id)?;
+        let dir = saves_dir(&app)?;
+        let file_path = dir.join(format!("{safe}.save.json"));
+        fs::write(&file_path, payload).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+async fn delete_save_slot(app: AppHandle, slot_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let safe = sanitize_id(&slot_id)?;
+        let dir = saves_dir(&app)?;
+        let file_path = dir.join(format!("{safe}.save.json"));
+        if file_path.exists() {
+            fs::remove_file(&file_path).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+async fn read_mod_storage(app: AppHandle, mod_id: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = mod_storage_dir(&app)?;
+        let file_path = mod_storage_file_path(&dir, &mod_id)?;
+        if !file_path.exists() {
+            return Ok(None);
+        }
+        let content = fs::read_to_string(&file_path).map_err(|e| e.to_string())?;
+        Ok(Some(content))
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+async fn write_mod_storage(app: AppHandle, mod_id: String, payload: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = mod_storage_dir(&app)?;
+        let file_path = mod_storage_file_path(&dir, &mod_id)?;
+        write_file_atomic(&file_path, &payload)
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
 #[derive(Serialize)]
@@ -345,22 +453,30 @@ fn collect_v1_saves(root: &Path) -> Vec<V1SaveInfo> {
 
 /// Saves of the 1.x game on this computer. Read-only: the old files are never changed.
 #[tauri::command]
-fn list_v1_saves() -> Vec<V1SaveInfo> {
-    v1_saves_root().map_or_else(Vec::new, |root| collect_v1_saves(&root))
+async fn list_v1_saves() -> Vec<V1SaveInfo> {
+    tauri::async_runtime::spawn_blocking(|| {
+        v1_saves_root().map_or_else(Vec::new, |root| collect_v1_saves(&root))
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[tauri::command]
-fn read_v1_save(path: String) -> Result<String, String> {
-    if !is_safe_rel_path(&path) || !path.ends_with(".dat") {
-        return Err("Invalid save path".to_string());
-    }
-    let file = v1_saves_root().ok_or("No 1.x saves")?.join(&path);
-    if fs::metadata(&file).map_err(|e| e.to_string())?.len() > MAX_V1_SAVE_BYTES {
-        return Err("Save file too large".to_string());
-    }
-    // Encrypted files of the oldest builds are not UTF-8; the caller reports them.
-    let bytes = fs::read(&file).map_err(|e| e.to_string())?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+async fn read_v1_save(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !is_safe_rel_path(&path) || !path.ends_with(".dat") {
+            return Err("Invalid save path".to_string());
+        }
+        let file = v1_saves_root().ok_or("No 1.x saves")?.join(&path);
+        if fs::metadata(&file).map_err(|e| e.to_string())?.len() > MAX_V1_SAVE_BYTES {
+            return Err("Save file too large".to_string());
+        }
+        // Encrypted files of the oldest builds are not UTF-8; the caller reports them.
+        let bytes = fs::read(&file).map_err(|e| e.to_string())?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
 fn is_safe_rel_path(rel: &str) -> bool {
@@ -381,119 +497,129 @@ fn get_default_projects_dir(app: AppHandle) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn list_dir_entries(guard: State<'_, PathGuard>, dir_path: String) -> Result<Vec<DirEntryInfo>, String> {
-    guard.check(&dir_path, Access::Read, Purpose::BrowseProjects)?;
-    let dir = PathBuf::from(&dir_path);
-    if !dir.exists() || !dir.is_dir() {
-        return Err(format!("Directory does not exist: {}", dir.display()));
-    }
-    let mut out = Vec::new();
-    for entry in fs::read_dir(&dir).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let p = entry.path();
-        let name = entry.file_name().to_string_lossy().to_string();
-        let is_dir = p.is_dir();
-        out.push(DirEntryInfo {
-            name,
-            path: p.to_string_lossy().to_string(),
-            is_dir,
-        });
-    }
-    Ok(out)
+async fn list_dir_entries(app: AppHandle, dir_path: String) -> Result<Vec<DirEntryInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = app.state::<PathGuard>();
+        guard.check(&dir_path, Access::Read, Purpose::BrowseProjects)?;
+        let dir = PathBuf::from(&dir_path);
+        if !dir.exists() || !dir.is_dir() {
+            return Err(format!("Directory does not exist: {}", dir.display()));
+        }
+        let mut out = Vec::new();
+        for entry in fs::read_dir(&dir).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let p = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            let is_dir = p.is_dir();
+            out.push(DirEntryInfo {
+                name,
+                path: p.to_string_lossy().to_string(),
+                is_dir,
+            });
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
 #[tauri::command]
-fn read_mod_project_dir(
-    guard: State<'_, PathGuard>,
+async fn read_mod_project_dir(
+    app: AppHandle,
     project_path: String,
 ) -> Result<HashMap<String, String>, String> {
-    guard.check(&project_path, Access::Read, Purpose::ReadProject)?;
-    let root = PathBuf::from(&project_path);
-    if !root.exists() {
-        return Err(format!("Project path does not exist: {}", root.display()));
-    }
-    let mut files = HashMap::new();
-    if root.is_file() {
-        let name = root
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| "mod.jyx3mod.json".to_string());
-        let content = fs::read_to_string(&root).map_err(|e| e.to_string())?;
-        files.insert(name, content);
-        return Ok(files);
-    }
-
-    for rel in [
-        ".jyx3-project.json",
-        "mod.manifest.json",
-        "AGENTS.md",
-        "ai/ai-context.json",
-    ] {
-        let p = root.join(rel);
-        if p.exists() && p.is_file() {
-            if let Ok(content) = fs::read_to_string(&p) {
-                files.insert(rel.to_string(), content);
-            }
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = app.state::<PathGuard>();
+        guard.check(&project_path, Access::Read, Purpose::ReadProject)?;
+        let root = PathBuf::from(&project_path);
+        if !root.exists() {
+            return Err(format!("Project path does not exist: {}", root.display()));
         }
-    }
+        let mut files = HashMap::new();
+        if root.is_file() {
+            let name = root
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "mod.jyx3mod.json".to_string());
+            let content = fs::read_to_string(&root).map_err(|e| e.to_string())?;
+            files.insert(name, content);
+            return Ok(files);
+        }
 
-    fn collect_subdir_files(
-        dir: &PathBuf,
-        rel_prefix: &str,
-        ext: &str,
-        recursive: bool,
-        out: &mut HashMap<String, String>,
-    ) {
-        if let Ok(entries) = fs::read_dir(dir) {
-            for ent in entries.flatten() {
-                let p = ent.path();
-                let fname = ent.file_name().to_string_lossy().to_string();
-                if p.is_dir() {
-                    if recursive {
-                        collect_subdir_files(&p, &format!("{rel_prefix}/{fname}"), ext, true, out);
-                    }
-                } else if p.is_file() && fname.ends_with(ext) {
-                    if let Ok(content) = fs::read_to_string(&p) {
-                        out.insert(format!("{rel_prefix}/{fname}"), content);
-                    }
+        for rel in [
+            ".jyx3-project.json",
+            "mod.manifest.json",
+            "AGENTS.md",
+            "ai/ai-context.json",
+        ] {
+            let p = root.join(rel);
+            if p.exists() && p.is_file() {
+                if let Ok(content) = fs::read_to_string(&p) {
+                    files.insert(rel.to_string(), content);
                 }
             }
         }
-    }
 
-    for (sub, ext, recursive) in [
-        ("data", ".json", false),
-        ("locales", ".json", false),
-        ("scenes", ".scene.json", false),
-        ("events", ".event.json", false),
-        ("scripts", ".ts", true),
-    ] {
-        let sub_dir = root.join(sub);
-        if sub_dir.exists() && sub_dir.is_dir() {
-            collect_subdir_files(&sub_dir, sub, ext, recursive, &mut files);
-        }
-    }
-
-    if !files.contains_key("mod.manifest.json") {
-        if let Ok(entries) = fs::read_dir(&root) {
-            for ent in entries.flatten() {
-                let p = ent.path();
-                if p.is_file() {
+        fn collect_subdir_files(
+            dir: &PathBuf,
+            rel_prefix: &str,
+            ext: &str,
+            recursive: bool,
+            out: &mut HashMap<String, String>,
+        ) {
+            if let Ok(entries) = fs::read_dir(dir) {
+                for ent in entries.flatten() {
+                    let p = ent.path();
                     let fname = ent.file_name().to_string_lossy().to_string();
-                    if fname.ends_with(".json")
-                        && fname != ".jyx3-project.json"
-                        && fname != "catalog.json"
-                    {
+                    if p.is_dir() {
+                        if recursive {
+                            collect_subdir_files(&p, &format!("{rel_prefix}/{fname}"), ext, true, out);
+                        }
+                    } else if p.is_file() && fname.ends_with(ext) {
                         if let Ok(content) = fs::read_to_string(&p) {
-                            files.insert(fname, content);
+                            out.insert(format!("{rel_prefix}/{fname}"), content);
                         }
                     }
                 }
             }
         }
-    }
 
-    Ok(files)
+        for (sub, ext, recursive) in [
+            ("data", ".json", false),
+            ("locales", ".json", false),
+            ("scenes", ".scene.json", false),
+            ("events", ".event.json", false),
+            ("scripts", ".ts", true),
+        ] {
+            let sub_dir = root.join(sub);
+            if sub_dir.exists() && sub_dir.is_dir() {
+                collect_subdir_files(&sub_dir, sub, ext, recursive, &mut files);
+            }
+        }
+
+        if !files.contains_key("mod.manifest.json") {
+            if let Ok(entries) = fs::read_dir(&root) {
+                for ent in entries.flatten() {
+                    let p = ent.path();
+                    if p.is_file() {
+                        let fname = ent.file_name().to_string_lossy().to_string();
+                        if fname.ends_with(".json")
+                            && fname != ".jyx3-project.json"
+                            && fname != "catalog.json"
+                        {
+                            if let Ok(content) = fs::read_to_string(&p) {
+                                files.insert(fname, content);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(files)
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
 /// On case-insensitive systems a rewritten file keeps its old casing on disk.
@@ -525,15 +651,20 @@ fn has_project_dir_content(root: &PathBuf) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn write_mod_project_dir(
-    guard: State<'_, PathGuard>,
+async fn write_mod_project_dir(
+    app: AppHandle,
     project_path: String,
     files: HashMap<String, String>,
     prune_stale: bool,
     must_be_empty: Option<bool>,
 ) -> Result<(), String> {
-    guard.check(&project_path, Access::Write, Purpose::WriteProject)?;
-    write_mod_project_dir_unchecked(project_path, files, prune_stale, must_be_empty)
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = app.state::<PathGuard>();
+        guard.check(&project_path, Access::Write, Purpose::WriteProject)?;
+        write_mod_project_dir_unchecked(project_path, files, prune_stale, must_be_empty)
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
 /// Writes a project directory. Callers must have passed the path through `PathGuard`.
@@ -557,10 +688,14 @@ fn write_mod_project_dir_unchecked(
             return Err(format!("Unsafe relative path: {trimmed}"));
         }
         let target = root.join(&trimmed);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        let unchanged = target.is_file()
+            && fs::read(&target).ok().as_deref() == Some(content.as_bytes());
+        if !unchanged {
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            fs::write(&target, content).map_err(|e| e.to_string())?;
         }
-        fs::write(&target, content).map_err(|e| e.to_string())?;
         written_keys.insert(prune_key(&trimmed));
     }
 
@@ -678,165 +813,203 @@ fn collect_model_assets_recursive(
 }
 
 #[tauri::command]
-fn write_mod_project_asset(
-    guard: State<'_, PathGuard>,
+async fn write_mod_project_asset(
+    app: AppHandle,
     project_path: String,
     rel_path: String,
     data: Vec<u8>,
 ) -> Result<u64, String> {
-    guard.check(&project_path, Access::Write, Purpose::WriteProject)?;
-    let norm = rel_path.replace('\\', "/");
-    let trimmed = norm.trim_start_matches("./").to_string();
-    if !is_safe_asset_rel_path(&trimmed) {
-        return Err(format!("Unsafe asset path: {trimmed}"));
-    }
-    let root = PathBuf::from(&project_path);
-    fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-    let target = root.join(&trimmed);
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let len = data.len() as u64;
-    fs::write(&target, data).map_err(|e| e.to_string())?;
-    Ok(len)
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = app.state::<PathGuard>();
+        guard.check(&project_path, Access::Write, Purpose::WriteProject)?;
+        let norm = rel_path.replace('\\', "/");
+        let trimmed = norm.trim_start_matches("./").to_string();
+        if !is_safe_asset_rel_path(&trimmed) {
+            return Err(format!("Unsafe asset path: {trimmed}"));
+        }
+        let root = PathBuf::from(&project_path);
+        fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        let target = root.join(&trimmed);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let len = data.len() as u64;
+        fs::write(&target, data).map_err(|e| e.to_string())?;
+        Ok(len)
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
 #[tauri::command]
-fn read_mod_project_asset(
-    guard: State<'_, PathGuard>,
+async fn read_mod_project_asset(
+    app: AppHandle,
     project_path: String,
     rel_path: String,
 ) -> Result<Vec<u8>, String> {
-    guard.check(&project_path, Access::Read, Purpose::ReadProject)?;
-    let norm = rel_path.replace('\\', "/");
-    let trimmed = norm.trim_start_matches("./").to_string();
-    if !is_safe_asset_rel_path(&trimmed) {
-        return Err(format!("Unsafe asset path: {trimmed}"));
-    }
-    let target = PathBuf::from(&project_path).join(&trimmed);
-    fs::read(&target).map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = app.state::<PathGuard>();
+        guard.check(&project_path, Access::Read, Purpose::ReadProject)?;
+        let norm = rel_path.replace('\\', "/");
+        let trimmed = norm.trim_start_matches("./").to_string();
+        if !is_safe_asset_rel_path(&trimmed) {
+            return Err(format!("Unsafe asset path: {trimmed}"));
+        }
+        let target = PathBuf::from(&project_path).join(&trimmed);
+        fs::read(&target).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
 #[tauri::command]
-fn list_mod_project_assets(
-    guard: State<'_, PathGuard>,
+async fn list_mod_project_assets(
+    app: AppHandle,
     project_path: String,
 ) -> Result<Vec<AssetFileInfo>, String> {
-    guard.check(&project_path, Access::Read, Purpose::ReadProject)?;
-    let root = PathBuf::from(&project_path);
-    let assets_dir = root.join("assets");
-    let mut out = Vec::new();
-    collect_model_assets_recursive(&root, &assets_dir, &mut out)?;
-    out.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(out)
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = app.state::<PathGuard>();
+        guard.check(&project_path, Access::Read, Purpose::ReadProject)?;
+        let root = PathBuf::from(&project_path);
+        let assets_dir = root.join("assets");
+        let mut out = Vec::new();
+        collect_model_assets_recursive(&root, &assets_dir, &mut out)?;
+        out.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(out)
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
 #[tauri::command]
-fn delete_mod_project_asset(
-    guard: State<'_, PathGuard>,
+async fn delete_mod_project_asset(
+    app: AppHandle,
     project_path: String,
     rel_path: String,
 ) -> Result<(), String> {
-    guard.check(&project_path, Access::Write, Purpose::DeleteProject)?;
-    let norm = rel_path.replace('\\', "/");
-    let trimmed = norm.trim_start_matches("./").to_string();
-    if !is_safe_asset_rel_path(&trimmed) {
-        return Err(format!("Unsafe asset path: {trimmed}"));
-    }
-    let target = PathBuf::from(&project_path).join(&trimmed);
-    if target.exists() && target.is_file() {
-        fs::remove_file(&target).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = app.state::<PathGuard>();
+        guard.check(&project_path, Access::Write, Purpose::DeleteProject)?;
+        let norm = rel_path.replace('\\', "/");
+        let trimmed = norm.trim_start_matches("./").to_string();
+        if !is_safe_asset_rel_path(&trimmed) {
+            return Err(format!("Unsafe asset path: {trimmed}"));
+        }
+        let target = PathBuf::from(&project_path).join(&trimmed);
+        if target.exists() && target.is_file() {
+            fs::remove_file(&target).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
 #[tauri::command]
-fn delete_mod_project_dir(guard: State<'_, PathGuard>, project_path: String) -> Result<(), String> {
-    guard.check(&project_path, Access::Write, Purpose::DeleteProject)?;
-    let root = PathBuf::from(&project_path);
-    if !root.exists() {
-        return Ok(());
-    }
-    if root.is_file() {
-        return fs::remove_file(&root).map_err(|e| e.to_string());
-    }
-    let has_marker =
-        root.join(".jyx3-project.json").exists() || root.join("mod.manifest.json").exists();
-    if !has_marker {
-        return Err(
-            "Refusing to delete directory without .jyx3-project.json or mod.manifest.json"
-                .to_string(),
-        );
-    }
-    fs::remove_dir_all(&root).map_err(|e| e.to_string())
+async fn delete_mod_project_dir(app: AppHandle, project_path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = app.state::<PathGuard>();
+        guard.check(&project_path, Access::Write, Purpose::DeleteProject)?;
+        let root = PathBuf::from(&project_path);
+        if !root.exists() {
+            return Ok(());
+        }
+        if root.is_file() {
+            return fs::remove_file(&root).map_err(|e| e.to_string());
+        }
+        let has_marker =
+            root.join(".jyx3-project.json").exists() || root.join("mod.manifest.json").exists();
+        if !has_marker {
+            return Err(
+                "Refusing to delete directory without .jyx3-project.json or mod.manifest.json"
+                    .to_string(),
+            );
+        }
+        fs::remove_dir_all(&root).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
 #[tauri::command]
-fn open_project_dir_in_explorer(
-    guard: State<'_, PathGuard>,
+async fn open_project_dir_in_explorer(
+    app: AppHandle,
     project_path: String,
 ) -> Result<String, String> {
-    guard.check(&project_path, Access::Read, Purpose::OpenInFileManager)?;
-    let raw = PathBuf::from(&project_path);
-    if !raw.exists() {
-        return Err(format!("Project path does not exist: {}", raw.display()));
-    }
-    let dir = if raw.is_file() {
-        raw.parent()
-            .map(Path::to_path_buf)
-            .ok_or_else(|| format!("Unable to resolve parent directory: {}", raw.display()))?
-    } else {
-        raw
-    };
-    if !dir.is_dir() {
-        return Err(format!("Target is not a directory: {}", dir.display()));
-    }
-    #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("explorer")
-            .arg(&dir)
-            .spawn()
-            .map_err(|e| format!("Failed to open Explorer: {e}"))?;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(&dir)
-            .spawn()
-            .map_err(|e| format!("Failed to open Finder: {e}"))?;
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(&dir)
-            .spawn()
-            .map_err(|e| format!("Failed to open file manager: {e}"))?;
-    }
-    Ok(dir.to_string_lossy().to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = app.state::<PathGuard>();
+        guard.check(&project_path, Access::Read, Purpose::OpenInFileManager)?;
+        let raw = PathBuf::from(&project_path);
+        if !raw.exists() {
+            return Err(format!("Project path does not exist: {}", raw.display()));
+        }
+        let dir = if raw.is_file() {
+            raw.parent()
+                .map(Path::to_path_buf)
+                .ok_or_else(|| format!("Unable to resolve parent directory: {}", raw.display()))?
+        } else {
+            raw
+        };
+        if !dir.is_dir() {
+            return Err(format!("Target is not a directory: {}", dir.display()));
+        }
+        #[cfg(target_os = "windows")]
+        {
+            std::process::Command::new("explorer")
+                .arg(&dir)
+                .spawn()
+                .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::process::Command::new("open")
+                .arg(&dir)
+                .spawn()
+                .map_err(|e| format!("Failed to open Finder: {e}"))?;
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            std::process::Command::new("xdg-open")
+                .arg(&dir)
+                .spawn()
+                .map_err(|e| format!("Failed to open file manager: {e}"))?;
+        }
+        Ok(dir.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
 #[tauri::command]
-fn read_workspace_state(app: AppHandle) -> Result<String, String> {
-    let base = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?;
-    let file = base.join("workspace-state.json");
-    if !file.exists() {
-        return Ok("{}".to_string());
-    }
-    fs::read_to_string(file).map_err(|e| e.to_string())
+async fn read_workspace_state(app: AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let base = app
+            .path()
+            .app_data_dir()
+            .map_err(|e| e.to_string())?;
+        let file = base.join("workspace-state.json");
+        if !file.exists() {
+            return Ok("{}".to_string());
+        }
+        fs::read_to_string(file).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
 #[tauri::command]
-fn write_workspace_state(app: AppHandle, payload: String) -> Result<(), String> {
-    let base = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?;
-    fs::create_dir_all(&base).map_err(|e| e.to_string())?;
-    let file = base.join("workspace-state.json");
-    fs::write(file, payload).map_err(|e| e.to_string())
+async fn write_workspace_state(app: AppHandle, payload: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let base = app
+            .path()
+            .app_data_dir()
+            .map_err(|e| e.to_string())?;
+        fs::create_dir_all(&base).map_err(|e| e.to_string())?;
+        let file = base.join("workspace-state.json");
+        fs::write(file, payload).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
 #[tauri::command]
@@ -1148,6 +1321,7 @@ fn find_www_dir_for_fallback() -> Option<PathBuf> {
 }
 
 struct AppWwwDir(Option<PathBuf>);
+struct AppDataDirState(Option<PathBuf>);
 
 fn decode_base64url_utf8(token: &str) -> Result<String, String> {
     if token.is_empty() {
@@ -1246,6 +1420,7 @@ fn guess_asset_mime(rel_path: &str) -> &'static str {
 fn resolve_mod_protocol_asset(
     guard: &PathGuard,
     app_www: Option<&Path>,
+    app_data_dir: Option<&Path>,
     raw_req_path: &str,
 ) -> Result<(Vec<u8>, &'static str), u16> {
     let trimmed_req = raw_req_path.trim_start_matches('/');
@@ -1253,14 +1428,26 @@ fn resolve_mod_protocol_asset(
     if token.is_empty() || encoded_rel.is_empty() {
         return Err(400);
     }
-    let project_path = decode_base64url_utf8(token).map_err(|_| 400u16)?;
-    let project_root = guard.check_authorized_read(&project_path).map_err(|_| 403u16)?;
     let rel_decoded = percent_decode_utf8(encoded_rel).map_err(|_| 400u16)?;
     let norm = rel_decoded.replace('\\', "/");
     let rel_path = norm.trim_start_matches("./");
     if !is_safe_asset_rel_path(rel_path) {
         return Err(400);
     }
+
+    if let Some(raw_mod_id) = token.strip_prefix("staged~") {
+        let safe_id = sanitize_id(raw_mod_id).map_err(|_| 400u16)?;
+        let data_dir = app_data_dir.ok_or(404u16)?;
+        let target = data_dir.join("mod-assets").join(safe_id).join(rel_path);
+        if target.is_file() {
+            let bytes = fs::read(&target).map_err(|_| 404u16)?;
+            return Ok((bytes, guess_asset_mime(rel_path)));
+        }
+        return Err(404);
+    }
+
+    let project_path = decode_base64url_utf8(token).map_err(|_| 400u16)?;
+    let project_root = guard.check_authorized_read(&project_path).map_err(|_| 403u16)?;
 
     let p1 = project_root.join(rel_path);
     if p1.is_file() {
@@ -1330,7 +1517,13 @@ pub fn run() {
 
             let guard = ctx.app_handle().state::<PathGuard>();
             let app_www = ctx.app_handle().state::<AppWwwDir>();
-            match resolve_mod_protocol_asset(&guard, app_www.0.as_deref(), request.uri().path()) {
+            let app_data = ctx.app_handle().state::<AppDataDirState>();
+            match resolve_mod_protocol_asset(
+                &guard,
+                app_www.0.as_deref(),
+                app_data.0.as_deref(),
+                request.uri().path(),
+            ) {
                 Ok((bytes, mime)) => {
                     let body = if *request.method() == Method::HEAD {
                         Vec::new()
@@ -1355,6 +1548,7 @@ pub fn run() {
             // Try initializing Steamworks lazily without blocking if Steam is not running
             let _ = steam_workshop::global_steam_manager().ensure_initialized(false);
             let data_dir = app.path().app_data_dir()?;
+            app.manage(AppDataDirState(Some(data_dir.clone())));
             app.manage(PathGuard::with_dynamic_read_only_roots(
                 data_dir,
                 steam_workshop::workshop_content_dirs(),
@@ -1362,6 +1556,8 @@ pub fn run() {
             ));
             app.manage(AppWwwDir(www_dir_for_state));
             app.manage(mod_export::ExportTargetRegistry::default());
+            app.manage(mod_export::ImportSourceRegistry::default());
+            app.manage(mod_export::StreamingExportSessions::default());
             // Re-open in the display mode the player chose last time (desktop only).
             #[cfg(desktop)]
             {
@@ -1382,6 +1578,9 @@ pub fn run() {
             list_mods,
             save_mod,
             delete_mod,
+            has_staged_mod_assets,
+            read_staged_mod_asset,
+            delete_staged_mod_assets,
             list_saves,
             list_v1_saves,
             read_v1_save,
@@ -1401,8 +1600,18 @@ pub fn run() {
             open_project_dir_in_explorer,
             read_workspace_state,
             write_workspace_state,
+            mod_export::pick_project_directory,
             mod_export::pick_export_file_path,
+            mod_export::save_exported_file,
             mod_export::export_portable_mod_file,
+            mod_export::export_portable_mod_begin,
+            mod_export::export_portable_mod_append_asset,
+            mod_export::export_portable_mod_finish,
+            mod_export::export_portable_mod_abort,
+            mod_export::pick_import_mod_file,
+            mod_export::import_portable_mod_file,
+            mod_export::commit_imported_mod_assets,
+            mod_export::discard_imported_mod_assets,
             steam_workshop_status,
             steam_workshop_reconnect,
             steam_lobby_request,
@@ -1494,7 +1703,7 @@ mod tests {
         let mut found: Vec<String> = collect_v1_saves(&root).into_iter().map(|f| f.path).collect();
         found.sort();
         assert_eq!(found, ["game/archive_0.dat", "game/jy_ry/zhoumu.dat"]);
-        assert!(read_v1_save("../secret.dat".into()).is_err());
+        assert!(tauri::async_runtime::block_on(read_v1_save("../secret.dat".into())).is_err());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1555,12 +1764,13 @@ mod tests {
         fs::create_dir_all(www.join("assets/jyx2-3d/shared/mesh")).unwrap();
         fs::write(www.join("assets/jyx2-3d/shared/mesh/abc.bin"), b"SHARED_MESH").unwrap();
 
-        let guard = PathGuard::new(data_dir, vec![]);
+        let guard = PathGuard::new(data_dir.clone(), vec![]);
         let tok = encode_b64url(&proj.to_string_lossy());
 
         let (b1, m1) = resolve_mod_protocol_asset(
             &guard,
             Some(&www),
+            Some(&data_dir),
             &format!("/{tok}/assets/jyx2-3d/scenes/jyx2/00_hufeiju.glb"),
         )
         .unwrap();
@@ -1570,14 +1780,33 @@ mod tests {
         let (b2, m2) = resolve_mod_protocol_asset(
             &guard,
             Some(&www),
+            Some(&data_dir),
             &format!("/{tok}/assets/jyx2-3d/shared/mesh/abc.bin"),
         )
         .unwrap();
         assert_eq!(b2, b"SHARED_MESH");
         assert_eq!(m2, "application/octet-stream");
 
+        let staged_dir = data_dir.join("mod-assets").join("demo-mod").join("assets/audio");
+        fs::create_dir_all(&staged_dir).unwrap();
+        fs::write(staged_dir.join("ok.wav"), b"RIFF_WAV").unwrap();
+        let (b3, m3) = resolve_mod_protocol_asset(
+            &guard,
+            Some(&www),
+            Some(&data_dir),
+            "/staged~demo-mod/assets/audio/ok.wav",
+        )
+        .unwrap();
+        assert_eq!(b3, b"RIFF_WAV");
+        assert_eq!(m3, "audio/wav");
+
         assert_eq!(
-            resolve_mod_protocol_asset(&guard, Some(&www), &format!("/{tok}/assets/missing.png")),
+            resolve_mod_protocol_asset(
+                &guard,
+                Some(&www),
+                Some(&data_dir),
+                &format!("/{tok}/assets/missing.png")
+            ),
             Err(404)
         );
         let _ = fs::remove_dir_all(&root);
@@ -1595,21 +1824,25 @@ mod tests {
         fs::write(proj.join("mod.manifest.json"), b"{}").unwrap();
         fs::write(unauth.join("assets/s.png"), b"SECRET").unwrap();
 
-        let guard = PathGuard::new(data_dir, vec![]);
+        let guard = PathGuard::new(data_dir.clone(), vec![]);
         let tok = encode_b64url(&proj.to_string_lossy());
         let bad_tok = encode_b64url(&unauth.to_string_lossy());
 
         assert_eq!(
-            resolve_mod_protocol_asset(&guard, None, &format!("/{tok}/mod.manifest.json")),
+            resolve_mod_protocol_asset(&guard, None, Some(&data_dir), &format!("/{tok}/mod.manifest.json")),
             Err(400)
         );
         assert_eq!(
-            resolve_mod_protocol_asset(&guard, None, &format!("/{tok}/assets/../mod.manifest.json")),
+            resolve_mod_protocol_asset(&guard, None, Some(&data_dir), &format!("/{tok}/assets/../mod.manifest.json")),
             Err(400)
         );
         assert_eq!(
-            resolve_mod_protocol_asset(&guard, None, &format!("/{bad_tok}/assets/s.png")),
+            resolve_mod_protocol_asset(&guard, None, Some(&data_dir), &format!("/{bad_tok}/assets/s.png")),
             Err(403)
+        );
+        assert_eq!(
+            resolve_mod_protocol_asset(&guard, None, Some(&data_dir), "/staged~../evil/assets/s.png"),
+            Err(400)
         );
         let _ = fs::remove_dir_all(&root);
     }
@@ -1631,6 +1864,33 @@ mod tests {
         assert_eq!(fs::read_to_string(&target).unwrap(), "{\"GLOBAL_ZHOU_MU\":2}");
         assert!(!target.with_extension("json.tmp").exists());
         assert_eq!(fs::read_dir(&saves).unwrap().count(), 0);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn write_mod_project_dir_skips_unchanged_files_and_prunes_stale() {
+        let root = std::env::temp_dir().join(format!("jyx3-write-diff-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let mut files = HashMap::new();
+        files.insert("mod.manifest.json".to_string(), "{\"v\":1}".to_string());
+        files.insert("scripts/keep.ts".to_string(), "export const a = 1;".to_string());
+        files.insert("scripts/stale.ts".to_string(), "export const s = 0;".to_string());
+        write_mod_project_dir_unchecked(root.to_string_lossy().to_string(), files, false, Some(true)).unwrap();
+
+        let keep_path = root.join("scripts/keep.ts");
+        let stale_path = root.join("scripts/stale.ts");
+        assert!(keep_path.exists() && stale_path.exists());
+        let old_mtime = fs::metadata(&keep_path).unwrap().modified().unwrap();
+
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let mut next = HashMap::new();
+        next.insert("mod.manifest.json".to_string(), "{\"v\":2}".to_string());
+        next.insert("scripts/keep.ts".to_string(), "export const a = 1;".to_string());
+        write_mod_project_dir_unchecked(root.to_string_lossy().to_string(), next, true, None).unwrap();
+
+        assert_eq!(fs::read_to_string(root.join("mod.manifest.json")).unwrap(), "{\"v\":2}");
+        assert_eq!(fs::metadata(&keep_path).unwrap().modified().unwrap(), old_mtime);
+        assert!(!stale_path.exists());
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -52,6 +52,7 @@ export function normalizeModAssetPath(raw: string): string | null {
   if (!norm.startsWith('assets/')) return null;
   const segments = norm.split('/');
   if (segments.some((s) => s === '..' || s === '.' || s === '')) return null;
+  if (/[*<>|"]|\$\{/.test(norm)) return null;
   return norm;
 }
 

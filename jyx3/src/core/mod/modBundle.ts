@@ -20,6 +20,96 @@ export const BUNDLE_SIZE_WARN_BYTES = 80 * 1024 * 1024;
 const SCRIPT_ASSET_LITERAL_RE = /(['"`])((?:\.\/)?assets\/[^'"`\s]+?)\1/g;
 
 /**
+ * Strips JS/TS (`//`, `/*...*\/`) and Lua (`--`, `--[[...]]`) comments while keeping string
+ * literals (`'...'`, `"..."`, `` `...` ``) intact so URLs like `https://` or `--` inside strings
+ * are never corrupted, while commented-out examples like `` `assets/audio/*.wav` `` are ignored.
+ */
+export function stripSourceComments(src: string): string {
+  let out = '';
+  let i = 0;
+  const n = src.length;
+  while (i < n) {
+    const ch = src[i];
+    const next = src[i + 1];
+
+    // String literals: preserve verbatim (respecting backslash escapes).
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch;
+      out += ch;
+      i++;
+      while (i < n) {
+        const c = src[i];
+        out += c;
+        if (c === '\\' && i + 1 < n) {
+          out += src[i + 1];
+          i += 2;
+          continue;
+        }
+        i++;
+        if (c === quote) break;
+      }
+      continue;
+    }
+
+    // JS/TS line comment: // ...
+    if (ch === '/' && next === '/') {
+      out += ' ';
+      i += 2;
+      while (i < n && src[i] !== '\n') i++;
+      continue;
+    }
+
+    // JS/TS block comment: /* ... */
+    if (ch === '/' && next === '*') {
+      out += ' ';
+      i += 2;
+      while (i < n) {
+        if (src[i] === '*' && src[i + 1] === '/') {
+          i += 2;
+          break;
+        }
+        if (src[i] === '\n') out += '\n';
+        i++;
+      }
+      continue;
+    }
+
+    // Lua comments: --[[ ... ]] (with optional '=' level) or -- ...
+    if (ch === '-' && next === '-') {
+      out += ' ';
+      i += 2;
+      if (src[i] === '[') {
+        let eqCount = 0;
+        let j = i + 1;
+        while (j < n && src[j] === '=') {
+          eqCount++;
+          j++;
+        }
+        if (src[j] === '[') {
+          const close = `]${'='.repeat(eqCount)}]`;
+          i = j + 1;
+          const endIdx = src.indexOf(close, i);
+          if (endIdx === -1) {
+            break;
+          }
+          for (let k = i; k < endIdx; k++) {
+            if (src[k] === '\n') out += '\n';
+          }
+          i = endIdx + close.length;
+          continue;
+        }
+      }
+      while (i < n && src[i] !== '\n') i++;
+      continue;
+    }
+
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+/**
  * Every MOD-local `assets/...` file the package refers to: data fields, the asset registry, and
  * string literals inside TypeScript / Lua sources (paths a script passes to `sdk.audio.playClip`).
  * Fragments such as `#node=` are dropped; results are de-duplicated and sorted.
@@ -31,7 +121,11 @@ export function collectModAssetPaths(mod: ModPackage): string[] {
     if (norm) found.add(norm);
   };
   const scanSource = (src: string) => {
-    for (const m of src.matchAll(SCRIPT_ASSET_LITERAL_RE)) add(m[2]);
+    const cleaned = stripSourceComments(src);
+    for (const m of cleaned.matchAll(SCRIPT_ASSET_LITERAL_RE)) {
+      if (m[1] === '`' && m[2].includes('${')) continue;
+      add(m[2]);
+    }
   };
 
   const walk = (node: unknown, key: string | null): void => {

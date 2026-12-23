@@ -63,6 +63,7 @@ import {
   listModSources,
   listRecentLocalProjectPaths,
   listStoredMods,
+  onStoredModDeleted,
   removeHiddenLocalProjectPath,
   removeRecentLocalProjectPath,
   saveDirectoryHandle,
@@ -622,18 +623,69 @@ export async function writeFilesToDirHandle(
   pruneStale = true
 ): Promise<void> {
   const writtenKeys = new Set<string>();
+  const dirHandleCache = new Map<string, FileSystemDirectoryHandle>([['', rootHandle]]);
+  const subDirInflight = new Map<string, Promise<FileSystemDirectoryHandle>>();
+  const ensureDir = async (dirRel: string): Promise<FileSystemDirectoryHandle> => {
+    const cached = dirHandleCache.get(dirRel);
+    if (cached) return cached;
+    const inflight = subDirInflight.get(dirRel);
+    if (inflight) return inflight;
+    const promise = (async () => {
+      const parts = dirRel.split('/').filter(Boolean);
+      let cur = rootHandle;
+      let acc = '';
+      for (const seg of parts) {
+        acc = acc ? `${acc}/${seg}` : seg;
+        let next = dirHandleCache.get(acc);
+        if (!next) {
+          next = await cur.getDirectoryHandle(seg, { create: true });
+          dirHandleCache.set(acc, next);
+        }
+        cur = next;
+      }
+      subDirInflight.delete(dirRel);
+      return cur;
+    })();
+    subDirInflight.set(dirRel, promise);
+    return promise;
+  };
+
+  const entries: Array<{ norm: string; dirRel: string; fileName: string; content: string }> = [];
+  const uniqueDirs = new Set<string>();
   for (const [rawKey, content] of Object.entries(files)) {
     const norm = rawKey.replace(/\\/g, '/').replace(/^\.\//, '');
     const parts = norm.split('/').filter(Boolean);
     const fileName = parts.pop();
     if (!fileName) continue;
-    const targetDir = parts.length > 0 ? await getSubDirHandle(rootHandle, parts.join('/'), true) : rootHandle;
-    const fh = await targetDir.getFileHandle(fileName, { create: true });
-    const writable = await fh.createWritable();
-    await writable.write(content);
-    await writable.close();
+    const dirRel = parts.join('/');
+    if (dirRel) uniqueDirs.add(dirRel);
+    entries.push({ norm, dirRel, fileName, content });
     writtenKeys.add(norm.toLowerCase());
   }
+
+  // Pre-create subdirectories sequentially to avoid concurrent creation races.
+  for (const dirRel of uniqueDirs) {
+    await ensureDir(dirRel);
+  }
+
+  // Skip unchanged files and write changed ones with bounded concurrency.
+  const WRITE_CONCURRENCY = 8;
+  let nextIdx = 0;
+  const worker = async () => {
+    while (nextIdx < entries.length) {
+      const item = entries[nextIdx++];
+      const targetDir = dirHandleCache.get(item.dirRel) ?? (await ensureDir(item.dirRel));
+      const existing = await tryGetFileText(targetDir, item.fileName);
+      if (existing === item.content) continue;
+      const fh = await targetDir.getFileHandle(item.fileName, { create: true });
+      const writable = await fh.createWritable();
+      await writable.write(item.content);
+      await writable.close();
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(WRITE_CONCURRENCY, entries.length) }, () => worker())
+  );
 
   if (pruneStale) {
     const pruneDir = async (
@@ -1361,12 +1413,41 @@ export async function reloadLocalModProject(binding: LocalProjectBinding): Promi
   }
 }
 
+export async function pickNativeDirectoryPath(title?: string): Promise<{
+  ok: boolean;
+  path?: string;
+  cancelled?: boolean;
+  error?: string;
+}> {
+  if (!isTauriRuntime()) {
+    return { ok: false, error: t('当前运行环境不支持按磁盘路径打开，请使用文件夹选择或导入 JSON') };
+  }
+  try {
+    const picked = await tauriInvoke<string | null>('pick_project_directory', {
+      title: title ?? null,
+    });
+    if (!picked) {
+      return { ok: false, cancelled: true, error: t('已取消选择目录') };
+    }
+    return { ok: true, path: picked };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message || t('选择本地目录失败') };
+  }
+}
+
 export async function openLocalProjectFromPicker(): Promise<{
   ok: boolean;
   mod?: ModPackage;
   binding?: LocalProjectBinding;
   error?: string;
 }> {
+  if (isTauriRuntime()) {
+    const picked = await pickNativeDirectoryPath();
+    if (!picked.ok || !picked.path) {
+      return { ok: false, error: picked.error || t('已取消选择目录') };
+    }
+    return openLocalProjectFromPath(picked.path);
+  }
   try {
     const picker = (window as WindowWithPicker).showDirectoryPicker;
     if (!picker) {
@@ -1569,6 +1650,14 @@ export async function pickLocalSourceDirectory(): Promise<{
   name?: string;
   error?: string;
 }> {
+  if (isTauriRuntime()) {
+    const picked = await pickNativeDirectoryPath();
+    if (!picked.ok || !picked.path) {
+      return { ok: false, error: picked.error || t('已取消选择目录') };
+    }
+    const leaf = picked.path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || picked.path;
+    return { ok: true, localPath: picked.path, name: leaf };
+  }
   try {
     const picker = (window as WindowWithPicker).showDirectoryPicker;
     if (!picker) {
@@ -2092,6 +2181,59 @@ export function buildTauriModAssetUrl(projectPath: string, normRel: string): str
   return `${getTauriModAssetOrigin()}/${token}/${encodedRel}`;
 }
 
+function sanitizeTauriStagedModId(modId: string): string {
+  return modId.replace(/[^A-Za-z0-9_-]/g, '');
+}
+
+export function buildTauriStagedModAssetUrl(modId: string, normRel: string): string {
+  const safeId = sanitizeTauriStagedModId(modId);
+  const encodedRel = normRel
+    .split('/')
+    .map((s) => encodeURIComponent(s))
+    .join('/');
+  return `${getTauriModAssetOrigin()}/staged~${safeId}/${encodedRel}`;
+}
+
+const tauriStagedAssetModCache = new Map<string, boolean>();
+const tauriStagedAssetCheckInflight = new Map<string, Promise<boolean>>();
+
+export function invalidateTauriStagedAssetsCache(modId?: string): void {
+  if (!modId) {
+    tauriStagedAssetModCache.clear();
+    tauriStagedAssetCheckInflight.clear();
+    return;
+  }
+  tauriStagedAssetModCache.delete(modId);
+  tauriStagedAssetCheckInflight.delete(modId);
+}
+
+onStoredModDeleted((modId) => {
+  invalidateTauriStagedAssetsCache(modId);
+});
+
+async function hasTauriStagedAssets(modId: string): Promise<boolean> {
+  if (!isTauriRuntime() || !sanitizeTauriStagedModId(modId)) return false;
+  const cached = tauriStagedAssetModCache.get(modId);
+  if (cached !== undefined) return cached;
+  const inflight = tauriStagedAssetCheckInflight.get(modId);
+  if (inflight) return inflight;
+  const task = tauriInvoke<boolean>('has_staged_mod_assets', { modId })
+    .then((ok) => {
+      const val = Boolean(ok);
+      tauriStagedAssetModCache.set(modId, val);
+      return val;
+    })
+    .catch(() => {
+      tauriStagedAssetModCache.set(modId, false);
+      return false;
+    })
+    .finally(() => {
+      tauriStagedAssetCheckInflight.delete(modId);
+    });
+  tauriStagedAssetCheckInflight.set(modId, task);
+  return task;
+}
+
 /**
  * Resolves a store catalog card's cover or logo URL. MOD-relative `assets/...` paths on a
  * disk-backed directory project (such as an installed Workshop MOD or local workspace) are
@@ -2235,7 +2377,7 @@ export function setActiveModAssetContext(
   setRuntimeAssetResolvers(syncFn, asyncFn);
 }
 
-function guessAssetMimeType(relPath: string): string {
+export function guessAssetMimeType(relPath: string): string {
   const lower = relPath.toLowerCase();
   if (lower.endsWith('.glb')) return 'model/gltf-binary';
   if (lower.endsWith('.gltf')) return 'model/gltf+json';
@@ -2421,6 +2563,22 @@ async function readBinaryAssetRaw(
   }
 
   const effectiveModId = modId || binding?.modId || 'default';
+  if (isTauriRuntime() && sanitizeTauriStagedModId(effectiveModId)) {
+    try {
+      const bytes = await tauriInvoke<number[] | null>('read_staged_mod_asset', {
+        modId: effectiveModId,
+        relPath: norm,
+      });
+      if (bytes && bytes.length > 0) {
+        return {
+          buffer: new Uint8Array(bytes).buffer,
+          mimeType: guessAssetMimeType(norm),
+        };
+      }
+    } catch {
+      // fall through to IDB fallback
+    }
+  }
   const stored = await getModAssetBlob(effectiveModId, norm);
   if (stored?.buffer) {
     return { buffer: stored.buffer, mimeType: stored.mimeType || guessAssetMimeType(norm) };
@@ -2578,6 +2736,11 @@ export async function resolveLocalProjectAssetUrl(
         // fall through to IDB blob
       }
     }
+  }
+
+  const effectiveModIdForStaged = modId || binding?.modId || 'default';
+  if (isTauriRuntime() && (await hasTauriStagedAssets(effectiveModIdForStaged))) {
+    return buildTauriStagedModAssetUrl(effectiveModIdForStaged, normRel);
   }
 
   const cacheKey = `${modId || binding?.modId || 'default'}::${

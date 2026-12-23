@@ -265,7 +265,17 @@ export async function saveStoredMod(mod: ModPackage | ProtectedModEnvelope): Pro
   writeLocalRecord(LS_MODS_KEY, map);
 }
 
+const storedModDeletedListeners = new Set<(modId: string) => void>();
+
+export function onStoredModDeleted(listener: (modId: string) => void): () => void {
+  storedModDeletedListeners.add(listener);
+  return () => {
+    storedModDeletedListeners.delete(listener);
+  };
+}
+
 export async function deleteStoredMod(modId: string): Promise<void> {
+  for (const listener of storedModDeletedListeners) listener(modId);
   if (isTauriRuntime()) {
     await tauriInvoke<void>('delete_mod', { modId });
     return;
@@ -609,7 +619,10 @@ export function downloadBlobFile(filename: string, blob: Blob): void {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  // Defer revoke so WebView/browser download managers finish reading the blob URL.
+  if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
 }
 
 export function downloadJsonFile(filename: string, data: unknown): void {
@@ -617,4 +630,44 @@ export function downloadJsonFile(filename: string, data: unknown): void {
     type: 'application/json;charset=utf-8',
   });
   downloadBlobFile(filename, blob);
+}
+
+export interface SaveExportedFileResult {
+  saved: boolean;
+  cancelled?: boolean;
+  savedPath?: string;
+}
+
+/**
+ * Saves an exported file reliably across platforms:
+ * - On Tauri desktop: opens a native OS Save dialog, writes atomically to disk, and verifies size.
+ * - On Web: triggers a browser download with deferred blob URL revocation.
+ */
+export async function saveExportedBlob(
+  filename: string,
+  blob: Blob
+): Promise<SaveExportedFileResult> {
+  if (isTauriRuntime()) {
+    const data = Array.from(new Uint8Array(await blob.arrayBuffer()));
+    const savedPath = await tauriInvoke<string | null>('save_exported_file', {
+      defaultName: filename,
+      data,
+    });
+    if (!savedPath) {
+      return { saved: false, cancelled: true };
+    }
+    return { saved: true, savedPath };
+  }
+  downloadBlobFile(filename, blob);
+  return { saved: true };
+}
+
+export async function saveExportedJson(
+  filename: string,
+  data: unknown
+): Promise<SaveExportedFileResult> {
+  const blob = new Blob([JSON.stringify(data, null, 2)], {
+    type: 'application/json;charset=utf-8',
+  });
+  return saveExportedBlob(filename, blob);
 }

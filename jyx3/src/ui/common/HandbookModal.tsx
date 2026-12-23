@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { BookOpen, Download, X } from 'lucide-react';
 import { t } from '../../core/i18n';
-import { downloadBlobFile } from '../../platform/storage';
+import { saveExportedBlob } from '../../platform/storage';
 import { MiniMarkdown } from './MiniMarkdown';
 import { useEscapeKey } from './useEscapeKey';
 import { useLocale } from './useI18n';
@@ -84,13 +84,15 @@ export const HandbookModal: React.FC<{ onClose: () => void; anchor?: string }> =
             <button
               type="button"
               disabled={!source}
-              onClick={() =>
-                source &&
-                downloadBlobFile(
+              onClick={() => {
+                if (!source) return;
+                void saveExportedBlob(
                   HANDBOOK_FILE_NAME,
                   new Blob([source], { type: 'text/markdown;charset=utf-8' })
-                )
-              }
+                ).catch((err) => {
+                  setError((err as Error).message || String(err));
+                });
+              }}
               className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1 text-[11px] text-stone-300 hover:border-stone-500 hover:text-white disabled:opacity-40"
             >
               <Download className="h-3 w-3" /> {t('下载手册')}
