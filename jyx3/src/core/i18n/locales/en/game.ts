@@ -154,6 +154,7 @@ const messages: TranslationCatalog = {
   "当前无法医疗": "Cannot use Medicine right now",
   "当前无法用毒": "Cannot use Poisoncraft right now",
   "当前已在战斗中": "Already in battle",
+  "剧情进行中，暂时无法直接进入战斗": "Cannot start a battle directly while a story event is running",
   "当前作品暂无存档": "No saves for this title yet",
   "刀术": "Blade Mastery",
   "导出当前作品": "Export Current MOD",

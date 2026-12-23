@@ -255,6 +255,7 @@ const messages: TranslationCatalog = {
   "覆盖替换": "Overwrite",
   "覆盖形状 (CoverType)": "AoE Shape (CoverType)",
   "高僧 (monk)": "Monk (monk)",
+  "空模型（不可见）": "Empty Model (Invisible)",
   "格子叠加特效 (blockVfxAdd)": "Tile Overlay VFX (blockVfxAdd)",
   "格子命中特效 (blockVfx)": "Tile Hit VFX (blockVfx)",
   "个未识别列": "unrecognized column(s)",

@@ -13,7 +13,7 @@ import {
 import { useResolvedAsset, useResolvedAssetUrl } from '../../assets/assetResolver';
 import { useGameStore } from '../../store/gameStore';
 import { Back } from './controls/Controls';
-import { t } from '../../core/i18n';
+import { t, tMod } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
 import { getModRules } from '../../core/rules/modRules';
 import { getRoleMaxTili } from '../../core/rpg/roleLogic';
@@ -325,8 +325,10 @@ export function Meter({
 }
 export function Vitals({
   role,
+  styles,
 }: {
   role: { hp: number; maxHp: number; mp: number; maxMp: number; tili: number; mpType?: string };
+  styles?: Partial<Record<'hp' | 'mp' | 'tili', { labelColor?: string; valueColor?: string; hint?: string }>>;
 }) {
   useLocale();
   const hooks = useGameStore((s) => s.modExtensionRuntime);
@@ -335,19 +337,22 @@ export function Vitals({
     <div className="ink-vitals">
       {(
         [
-          [t('生命'), role.hp, role.maxHp, 'hp'],
-          [t('内力'), role.mp, role.maxMp, mpMeterKind(role.mpType)],
-          [t('体力'), role.tili, maxTili, 'tl'],
+          ['hp', t('生命'), role.hp, role.maxHp, 'hp'],
+          ['mp', t('内力'), role.mp, role.maxMp, mpMeterKind(role.mpType)],
+          ['tili', t('体力'), role.tili, maxTili, 'tl'],
         ] as const
-      ).map(([name, value, total, kind]) => (
-        <div key={kind}>
-          <span>{name}</span>
-          <Meter {...{ value, total, kind }} />
-          <span>
-            {value} / {total}
-          </span>
-        </div>
-      ))}
+      ).map(([key, name, value, total, kind]) => {
+        const st = styles?.[key];
+        return (
+          <div key={kind} title={st?.hint ? tMod(st.hint) : undefined}>
+            <span style={st?.labelColor ? { color: st.labelColor } : undefined}>{name}</span>
+            <Meter {...{ value, total, kind }} />
+            <span style={st?.valueColor ? { color: st.valueColor } : undefined}>
+              {value} / {total}
+            </span>
+          </div>
+        );
+      })}
     </div>
   );
 }

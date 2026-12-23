@@ -64,9 +64,24 @@ describe('built-in scene kit', () => {
     }
   });
 
-  it('animates all eight built-in styles without moving the interaction root', () => {
+  it('animates all built-in styles without moving the interaction root and keeps none empty', () => {
     for (const style of ModelStyleSchema.options) {
       const rig = createCharacterRig(style);
+      if (style === 'none') {
+        expect(rig.group.userData.isEmptyModel).toBe(true);
+        expect(rig.ringMesh.visible).toBe(false);
+        let visibleMeshes = 0;
+        rig.group.traverse((o) => {
+          if ((o as THREE.Mesh).isMesh && o.visible) visibleMeshes++;
+        });
+        expect(visibleMeshes).toBe(0);
+        const start = rig.group.matrixWorld.clone();
+        poseFigure(rig, 0.5, 0.3, 14, true);
+        rig.group.updateMatrixWorld(true);
+        expect(rig.group.matrixWorld.equals(start)).toBe(true);
+        disposeObjectSubtree(rig.group);
+        continue;
+      }
       expect(inspect(rig.group)).toBe(11);
       for (const joint of [rig.torso, rig.leftArm, rig.rightArm, rig.leftLeg, rig.rightLeg]) {
         const line = joint.userData._jyx2OutlineMesh;

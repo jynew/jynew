@@ -828,6 +828,8 @@ export class BattleStageRenderer {
         const ringColor = unit.team === 'player' ? 0x38bdf8 : 0xef4444;
         const catalogEntry = charCatalog.get(unit.role.characterId);
         const charGltf = catalogEntry?.gltfUrl;
+        const isEmptyModel = unit.role.modelStyle === 'none' || charGltf === 'none';
+        const effectiveGltf = isEmptyModel ? undefined : charGltf;
         const canonicalRoleName = catalogEntry?.name ?? unit.role.name;
         const skillId = unit.role.skills[0]?.skillId;
         const first = skillId === undefined ? undefined : this.skills.get(skillId);
@@ -835,10 +837,10 @@ export class BattleStageRenderer {
         const initialWeaponCode = resolveEffectiveWeaponCode(
           first ? first.weaponCode : catalogEntry?.defaultWeaponCode, category
         );
-        const rig = createCharacterRig(unit.role.modelStyle as never, ringColor);
+        const rig = createCharacterRig(isEmptyModel ? 'none' : (unit.role.modelStyle as never), ringColor);
         rig.group.position.set(worldPos.x, groundY, worldPos.z);
         rig.group.rotation.y = unit.facingRotY;
-        rig.group.visible = !charGltf && unit.alive;
+        rig.group.visible = !effectiveGltf && unit.alive;
         this.battleGroup.add(rig.group);
         entry = {
           rig,
@@ -852,7 +854,7 @@ export class BattleStageRenderer {
           name: unit.role.name,
           roleName: canonicalRoleName,
           characterId: unit.role.characterId,
-          modelUrl: charGltf,
+          modelUrl: effectiveGltf,
           hpPct: unit.role.hp / Math.max(1, unit.role.maxHp),
           displayedHpPct: unit.role.hp / Math.max(1, unit.role.maxHp),
           mpPct: unit.role.mp / Math.max(1, unit.role.maxMp),
@@ -864,17 +866,17 @@ export class BattleStageRenderer {
           poisonDeathDelay: 0,
           deathTimer: 0,
           pendingHits: [],
-          hasPendingGltf: Boolean(charGltf),
+          hasPendingGltf: Boolean(effectiveGltf),
           skillId,
           desiredWeaponCode: initialWeaponCode,
           desiredWeaponCategory: category,
         };
         this.units.set(unit.unitId, entry);
 
-        if (charGltf) {
+        if (effectiveGltf) {
           const targetEntry = entry;
           const bId = state.battleId;
-          const loadPromise = loadNativeCharacter(charGltf, ringColor, { battle: true, maxAnisotropy: this.maxAnisotropy })
+          const loadPromise = loadNativeCharacter(effectiveGltf, ringColor, { battle: true, maxAnisotropy: this.maxAnisotropy })
             .then(async (handle) => {
               if (this.state?.battleId !== bId || this.units.get(unit.unitId) !== targetEntry) {
                 disposeObjectSubtree(handle.group);
@@ -947,7 +949,7 @@ export class BattleStageRenderer {
       } else if (entry.deathTimer <= 0) {
         entry.rig.group.visible = false;
       }
-      if (!entry.gltf) {
+      if (!entry.gltf && !entry.rig.group.userData.isEmptyModel) {
         const ringMat = entry.rig.ringMesh.material as THREE.MeshBasicMaterial;
         ringMat.color.setHex(
           unit.unitId === activeUnitId

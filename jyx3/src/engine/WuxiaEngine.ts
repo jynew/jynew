@@ -1921,12 +1921,13 @@ export class WuxiaEngine {
       obj = createSteleMesh();
     } else {
       obj = new THREE.Group();
+      const isEmptyModel = info?.modelStyle === 'none' || customUrl === 'none';
       const useFigure = () => {
-        const rig = createCharacterRig((info?.modelStyle as never) ?? 'hero', 0x38bdf8);
+        const rig = createCharacterRig(isEmptyModel ? 'none' : ((info?.modelStyle as never) ?? 'hero'), 0x38bdf8);
         obj.add(rig.group);
         this.figures.set(obj, rig);
       };
-      if (customUrl) {
+      if (customUrl && !isEmptyModel) {
         obj.add(this.createLoadingPlaceholderBox(0x38bdf8));
         const p = loadNativeCharacter(customUrl, 0x38bdf8)
           .then((handle) => {

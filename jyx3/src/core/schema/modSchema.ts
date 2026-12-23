@@ -258,6 +258,7 @@ export const ModelStyleSchema = z.enum([
   'villain',
   'scholar',
   'merchant',
+  'none',
 ]);
 export type ModelStyle = z.infer<typeof ModelStyleSchema>;
 

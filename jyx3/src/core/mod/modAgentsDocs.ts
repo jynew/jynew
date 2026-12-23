@@ -317,7 +317,7 @@ Controls \`meta\` (\`id\`, \`name\`, \`version\`, \`author\`, \`description\`, \
 
 ### 6.2 \`data/characters.json\` (\`CharacterDef[]\`, min 1)
 Key fields:
-- Identity & Visuals: \`id\`, \`name\`, \`title\`, \`portraitId\` (numeric JYX2 head ID like \`"0"\`..\`"122"\`, custom \`"assets/portraits/hero.png"\`, or procedural key), \`modelStyle\` (\`hero\` | \`swordswoman\` | \`elder\` | \`monk\` | \`bandit\` | \`villain\` | \`scholar\` | \`merchant\`), optional \`gltfUrl\` (3D character model path), \`sex\` (\`male\` | \`female\`), \`bio\`.
+- Identity & Visuals: \`id\`, \`name\`, \`title\`, \`portraitId\` (numeric JYX2 head ID like \`"0"\`..\`"122"\`, custom \`"assets/portraits/hero.png"\`, or procedural key), \`modelStyle\` (\`hero\` | \`swordswoman\` | \`elder\` | \`monk\` | \`bandit\` | \`villain\` | \`scholar\` | \`merchant\` | \`none\`), optional \`gltfUrl\` (3D character model path, or \`"none"\` for an invisible unit), \`sex\` (\`male\` | \`female\`), \`bio\`.
 - Combat & Growth: \`level\` (\`1..60\`), \`exp\`, \`maxHp\` (\`>=10\`), \`maxMp\` (\`>=0\`), \`mpType\` (\`yin\` | \`yang\` | \`harmony\`), \`attack\`, \`defence\`, \`qinggong\`, \`iq\` (\`1..100\`), \`hpInc\`, \`zuoyouhubo\` (\`boolean\`).
 - Proficiencies (\`0..100\`): \`heal\`, \`usePoison\`, \`dePoison\`, \`antiPoison\`, \`quanzhang\`, \`yujian\`, \`shuadao\`, \`qimen\`, \`anqi\`, \`wuxuechangshi\`, \`pinde\`, \`attackPoison\`, plus \`shengwang\` (\`0..999\`).
 - Loadout: \`skills: [{ skillId, level }]\` (\`level\` \`1..10\`), optional \`weaponId\`, \`armorId\`, \`items: [{ itemId, count }]\`, \`leaveEventId?\`.

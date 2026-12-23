@@ -665,7 +665,7 @@ export interface CoreHookMap {
    */
   'console.canOpen': HookEntry<
     { source: 'hotkey' | 'menu'; inBattle: boolean; isEventRunning: boolean },
-    boolean | { allow: boolean; reason?: string }
+    boolean | { allow: boolean; hidden?: boolean; reason?: string }
   >;
   'console.onCommand': HookEntry<
     { raw: string; cmd: string; args: string[] },

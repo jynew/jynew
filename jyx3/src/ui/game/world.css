@@ -797,6 +797,25 @@ html[data-motion='reduced'] .game-stage .unit-flag * {
   width: 2.9em;
   height: 2.9em;
 }
+.world-party-avatar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+.world-party-caption {
+  font-size: 0.72em;
+  line-height: 1.1;
+  white-space: nowrap;
+  opacity: 0.95;
+}
+.world-party-lv {
+  font-style: normal;
+  font-weight: 400;
+  font-size: 0.85em;
+  opacity: 0.9;
+}
 .world-party button > span {
   display: flex;
   flex-direction: column;

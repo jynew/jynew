@@ -361,16 +361,18 @@ export const SystemModal: React.FC<{
           <ChevronLeft />
           {t('返回游戏')}
         </button>
-        <button
-          className="system-console"
-          data-key="`"
-          disabled={!consoleGate.allow}
-          title={consoleGate.reason}
-          onClick={() => setView('console')}
-        >
-          {t('控制台')}
-          <KeyHint keyName="`" />
-        </button>
+        {!consoleGate.hidden && (
+          <button
+            className="system-console"
+            data-key="`"
+            disabled={!consoleGate.allow}
+            title={consoleGate.reason}
+            onClick={() => setView('console')}
+          >
+            {t('控制台')}
+            <KeyHint keyName="`" />
+          </button>
+        )}
       </nav>
       {confirmExit && (
         <Confirm

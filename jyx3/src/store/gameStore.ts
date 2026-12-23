@@ -560,7 +560,7 @@ interface GameStoreState {
   cancelCastration: () => void;
   runDebugCommand: (rawCmd: string) => Promise<boolean>;
   /** `console.canOpen` verdict: whether the debug console may open now (default: allowed). */
-  checkCanOpenConsole: (source: 'hotkey' | 'menu') => { allow: boolean; reason?: string };
+  checkCanOpenConsole: (source: 'hotkey' | 'menu') => { allow: boolean; hidden?: boolean; reason?: string };
 
   startNewGame: (
     protagonistRole?: RoleInstance,
@@ -1707,15 +1707,16 @@ function addLegacyEventDelta(current: number, delta: number): number {
   return -1;
 }
 
-/** Normalizes a `{ allow, reason }` hook answer (anything malformed keeps `fallback`). */
+/** Normalizes a `{ allow, hidden, reason }` hook answer (anything malformed keeps `fallback`). */
 function normalizeGate(
   raw: unknown,
-  fallback: { allow: boolean; reason?: string }
-): { allow: boolean; reason?: string } {
+  fallback: { allow: boolean; hidden?: boolean; reason?: string }
+): { allow: boolean; hidden?: boolean; reason?: string } {
   if (!raw || typeof raw !== 'object') return fallback;
-  const o = raw as { allow?: unknown; reason?: unknown };
+  const o = raw as { allow?: unknown; hidden?: unknown; reason?: unknown };
   return {
     allow: o.allow !== false,
+    ...(o.hidden === true ? { hidden: true } : {}),
     ...(typeof o.reason === 'string' && o.reason ? { reason: o.reason } : {}),
   };
 }
@@ -2685,23 +2686,32 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       void runEventById(evMatch[1]);
       return true;
     }
-    const btlMatch = /^battle\s+(\S+)$/i.exec(raw);
+    const btlMatch = /^battle\s+(.+)$/i.exec(raw);
     if (btlMatch) {
+      const token = btlMatch[1].trim();
+      if (!get().runtime) {
+        pushToast(tr('请先开始游戏'), 'warn');
+        return false;
+      }
       if (get().battle) {
         pushToast(tr('当前已在战斗中'), 'warn');
         return false;
       }
+      if (get().isEventRunning) {
+        pushToast(tr('剧情进行中，暂时无法直接进入战斗'), 'warn');
+        return false;
+      }
       const targetBattle = get().activeMod.battles.find(
-        (b) => b.id === btlMatch[1] || b.name === btlMatch[1]
+        (b) => b.id === token || b.name === token || tMod(b.name) === token
       );
-      if (targetBattle && get().runtime) {
+      if (targetBattle) {
         void initBattleSession(targetBattle, get, set).then(() => {
           const curScene = get().getCurrentScene();
           audioEngine.playBgm(resolveFallbackBgm(get().activeMod, curScene));
         });
         return true;
       }
-      pushToast(tr('未找到战斗：{val}', { val: btlMatch[1] }), 'warn');
+      pushToast(tr('未找到战斗：{val}', { val: token }), 'warn');
       return false;
     }
     const story = await runStoryConsoleCommand(get, set, raw);

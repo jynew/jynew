@@ -17,7 +17,7 @@ export interface CharacterRig {
 }
 
 const STYLE_PALETTE: Record<
-  ModelStyle,
+  Exclude<ModelStyle, 'none'>,
   { robe: number; trim: number; skin: number; hair: number }
 > = {
   hero: { robe: 0x214964, trim: 0xd5a45b, skin: 0xf2c699, hair: 0x172336 },
@@ -49,7 +49,8 @@ const figures = new Map<ModelStyle, FigureParts>();
 function tailorFigure(style: ModelStyle): FigureParts {
   const cached = figures.get(style);
   if (cached) return cached;
-  const { robe, trim, hair, skin } = STYLE_PALETTE[style] ?? STYLE_PALETTE.hero;
+  const { robe, trim, hair, skin } =
+    style === 'none' ? STYLE_PALETTE.hero : (STYLE_PALETTE[style] ?? STYLE_PALETTE.hero);
   const silk = new THREE.Color(robe).lerp(new THREE.Color(0xe4d9bc), 0.24).getHex();
   const ink = new THREE.Color(robe).multiplyScalar(0.39).getHex();
   const gold = 0xdcb066, leather = 0x392b2c, lining = 0xffe8bf;
@@ -135,6 +136,25 @@ function tailorFigure(style: ModelStyle): FigureParts {
 
 export function createCharacterRig(style: ModelStyle, ringColor = 0xf59e0b): CharacterRig {
   const g = new THREE.Group();
+  if (style === 'none') {
+    g.userData.isEmptyModel = true;
+    const torso = new THREE.Object3D();
+    const leftArm = new THREE.Object3D();
+    const rightArm = new THREE.Object3D();
+    const leftLeg = new THREE.Object3D();
+    const rightLeg = new THREE.Object3D();
+    torso.add(leftArm, rightArm);
+    g.add(torso, leftLeg, rightLeg);
+    const ringMesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.45, 0.58, 24),
+      new THREE.MeshBasicMaterial({ color: ringColor, visible: false })
+    );
+    ringMesh.rotation.x = -Math.PI / 2;
+    ringMesh.position.y = 0.04;
+    ringMesh.visible = false;
+    g.add(ringMesh);
+    return { group: g, torso, leftArm, rightArm, leftLeg, rightLeg, ringMesh };
+  }
   const shape = tailorFigure(style);
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
   patchStylizedWuxiaLambert(mat, {

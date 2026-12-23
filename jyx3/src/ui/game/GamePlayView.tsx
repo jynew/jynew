@@ -54,6 +54,7 @@ import type { BoatPromptInfo } from '../../engine/core/types';
 import { t as tr, tMod } from '../../core/i18n';
 import { sceneEntryBlock } from '../../core/rpg/sceneEntry';
 import { useLocale } from '../common/useI18n';
+import { APP_META } from '../../core/meta/appMeta';
 
 interface FloatingPopup {
   id: string;
@@ -529,7 +530,7 @@ export const GamePlayView: React.FC = () => {
   const openConsoleFromHotkey = () => {
     const gate = useGameStore.getState().checkCanOpenConsole('hotkey');
     if (gate.allow) setModal('console');
-    else if (gate.reason) useGameStore.getState().pushToast(gate.reason, 'warn');
+    else if (gate.reason && !gate.hidden) useGameStore.getState().pushToast(gate.reason, 'warn');
   };
   // Backtick opens the console in battle too (JYX2 `win` / `whosyourdad` are battle commands).
   consoleKeyRef.current = openConsoleFromHotkey;
@@ -1135,9 +1136,9 @@ export const GamePlayView: React.FC = () => {
               </button>
             </nav>
           </div>
-          {/* Current MOD + version, so player screenshots identify the build. */}
+          {/* Current framework + MOD version, so player screenshots identify the build. */}
           <span className="world-mod-badge" aria-hidden="true">
-            {tMod(activeMod.meta.name)}{activeMod.meta.version ? ` v${activeMod.meta.version}` : ''}
+            {`v${APP_META.version} · ${tMod(activeMod.meta.name)}${activeMod.meta.version ? ` v${activeMod.meta.version}` : ''}`}
           </span>
           <aside className="world-more">
             {mainHudExtra?.difficultyBadge && <span>{tMod(mainHudExtra.difficultyBadge)}</span>}
@@ -1151,7 +1152,7 @@ export const GamePlayView: React.FC = () => {
                   style={ln.color ? { color: ln.color } : undefined}
                   onClick={() => void invokeCustomLuaApi(String(ln.actionApi), [])}
                 >
-                  {renderRichWuxiaText(tMod(ln.text))}
+                  {renderRichWuxiaText(tMod(ln.text), 88)}
                 </button>
               ) : (
                 <span
@@ -1159,7 +1160,7 @@ export const GamePlayView: React.FC = () => {
                   title={ln.hint ? tMod(ln.hint) : undefined}
                   style={ln.color ? { color: ln.color } : undefined}
                 >
-                  {renderRichWuxiaText(tMod(ln.text))}
+                  {renderRichWuxiaText(tMod(ln.text), 88)}
                 </span>
               )
             )}
@@ -1210,11 +1211,23 @@ export const GamePlayView: React.FC = () => {
                         : (setTeamFocusId(member.characterId), setModal('team'))
                     }
                   >
-                    <Portrait id={member.portraitId} name={name} />
+                    <div className="world-party-avatar">
+                      <Portrait id={member.portraitId} name={name} />
+                      {card.portraitCaption && (
+                        <small className="world-party-caption">
+                          {renderRichWuxiaText(tMod(card.portraitCaption), 88)}
+                        </small>
+                      )}
+                    </div>
                     <span>
-                      <b style={card.nameColor ? { color: card.nameColor } : undefined}>{name}</b>
+                      <b style={card.nameColor ? { color: card.nameColor } : undefined}>
+                        {name}
+                        {card.nameSuffix && (
+                          <em className="world-party-lv"> {renderRichWuxiaText(tMod(card.nameSuffix), 88)}</em>
+                        )}
+                      </b>
                       {toLuaArray<string>(card.lines).map((ln, i) => (
-                        <small key={i}>{renderRichWuxiaText(tMod(String(ln)))}</small>
+                        <small key={i}>{renderRichWuxiaText(tMod(String(ln)), 88)}</small>
                       ))}
                     </span>
                   </button>

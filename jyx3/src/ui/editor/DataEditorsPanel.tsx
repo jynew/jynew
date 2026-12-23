@@ -42,6 +42,7 @@ const MODEL_STYLES: ModelStyle[] = [
   'villain',
   'scholar',
   'merchant',
+  'none',
 ];
 
 const VFX_STYLE_OPTIONS: Array<{ value: SkillVfxStyle; label: string }> = [

@@ -103,6 +103,8 @@ export interface RolePanelExtraAction {
 export interface RoleSheetAttr {
   /** Label (rich text). An empty label with `wide` makes a spacer row. */
   label: string;
+  /** CSS color of the label. */
+  labelColor?: string;
   /** Value (rich text), e.g. `120/300` or `<color=#d22>1199</color>`. */
   value?: string | number;
   /** Small text after the value, e.g. the equipment bonus `+120` (rich text). */
@@ -113,6 +115,8 @@ export interface RoleSheetAttr {
   hint?: string;
   /** Takes the whole row (section breaks, long values). */
   wide?: boolean;
+  /** Number of grid columns this cell spans (when `wide` is not set). */
+  colSpan?: number;
 }
 
 /**
@@ -124,6 +128,24 @@ export interface RoleSheetSkillView {
   /** Button / header label, e.g. 类型 / 威力. */
   label: string;
   cells: Record<string, string>;
+}
+
+export interface RoleSheetSkillStyle {
+  /** CSS color of the skill name. */
+  nameColor?: string;
+  /** CSS color of the skill level text. */
+  levelColor?: string;
+  /** Tooltip. */
+  hint?: string;
+}
+
+export interface RoleSheetItemStyle {
+  /** CSS color of the label. */
+  labelColor?: string;
+  /** CSS color of the value. */
+  valueColor?: string;
+  /** Tooltip. */
+  hint?: string;
 }
 
 /** Shape shared by the party sheet and the battle inspect panel. */
@@ -141,6 +163,12 @@ export interface RoleSheetExtra {
   maxSkillCount?: number;
   /** Fixed note after each skill name, by skill id. */
   skillNotes?: Record<string, string>;
+  /** Per-skill text colors and tooltips, by skill id. */
+  skillStyles?: Record<string, RoleSheetSkillStyle>;
+  /** CSS color of the martial-arts heading / tab label. */
+  skillsTitleColor?: string;
+  /** Tooltip on the martial-arts heading / tab label. */
+  skillsTitleHint?: string;
 }
 
 /** `ui.getBattleInspectExtra`: the unit sheet in the battle inspect panel. */
@@ -170,6 +198,14 @@ export interface RolePanelExtraData extends RoleSheetExtra {
   title?: string;
   /** CSS color of the role's name in the sheet header. */
   nameColor?: string;
+  /** CSS color of the inner-power type badge (`阴性/阳性/调和内力`). */
+  mpTypeColor?: string;
+  /** Tooltip on the inner-power type badge. */
+  mpTypeHint?: string;
+  /** Optional styles for the HP / MP / Tili vitals rows. */
+  vitalsStyles?: Partial<Record<'hp' | 'mp' | 'tili', RoleSheetItemStyle>>;
+  /** Optional styles for the weapon / armor / manual equipment slots. */
+  equipSlotStyles?: Partial<Record<'weapon' | 'armor' | 'manual', RoleSheetItemStyle>>;
   /** Chips shown under the attributes. */
   tags?: RolePanelExtraTag[];
   extraLines?: string[];
@@ -344,6 +380,10 @@ export interface MainHudPartyCard {
   /** Name override (default: the role's name). */
   name?: string;
   nameColor?: string;
+  /** Small rich-text suffix shown after the name (e.g. `Lv.103`). */
+  nameSuffix?: string;
+  /** Short rich-text caption shown under the portrait (e.g. `复原85%`). */
+  portraitCaption?: string;
   /** Short rich-text lines under the name (power, vitals...). */
   lines?: string[];
   /** Custom API called with `[characterId]` on click (default: opens the party sheet). */

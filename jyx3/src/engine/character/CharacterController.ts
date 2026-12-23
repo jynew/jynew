@@ -228,15 +228,16 @@ export class CharacterController {
 
     this.fallbackRig = null;
     this.gltfHandle = null;
+    const isEmptyModel = style === 'none' || gltfUrl === 'none';
     const useFigure = () => {
-      const rig = createCharacterRig(style as never, 0xf59e0b);
+      const rig = createCharacterRig(isEmptyModel ? 'none' : (style as never), 0xf59e0b);
       rig.group.position.copy(this.pos);
       rig.group.rotation.y = this.rotY;
       rig.group.visible = opts.visible;
       this.worldGroup.add(rig.group);
       this.fallbackRig = rig;
     };
-    if (!gltfUrl) useFigure();
+    if (!gltfUrl || isEmptyModel) useFigure();
 
     // 1:1 JYX2 NavgationPointer decal (decal.pointer.mat green ground ripple)
     this.destRing = new THREE.Mesh(
@@ -255,7 +256,7 @@ export class CharacterController {
     this.destRing.visible = false;
     this.worldGroup.add(this.destRing);
 
-    if (gltfUrl) {
+    if (gltfUrl && !isEmptyModel) {
       return loadNativeCharacter(gltfUrl, 0xf59e0b)
         .then((handle) => {
           if (opts.isCancelled()) {

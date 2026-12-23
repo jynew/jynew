@@ -38,8 +38,17 @@ export function SheetAttrGrid({
         a.wide && !a.label && a.value == null ? (
           <div key={i} className="role-sheet-gap" />
         ) : (
-          <div key={i} data-wide={a.wide || undefined} title={a.hint ? tMod(a.hint) : undefined}>
-            <span>{rich(a.label)}</span>
+          <div
+            key={i}
+            data-wide={a.wide || undefined}
+            title={a.hint ? tMod(a.hint) : undefined}
+            style={
+              !a.wide && a.colSpan
+                ? { gridColumn: `span ${Math.max(1, Math.min(8, Math.floor(a.colSpan)))}` }
+                : undefined
+            }
+          >
+            <span style={a.labelColor ? { color: a.labelColor } : undefined}>{rich(a.label)}</span>
             <b style={a.color ? { color: a.color } : undefined}>
               {rich(a.value)}
               {a.suffix != null && a.suffix !== '' && <small> {rich(a.suffix)}</small>}
@@ -83,10 +92,15 @@ export function RoleSheetPages({
   const onSkills = !page && showSkills;
   const view = views.length ? views[viewIdx % views.length] : null;
   const notes = extra?.skillNotes;
+  const skillStyles = extra?.skillStyles;
+  const skillsTitleStyle = extra?.skillsTitleColor ? { color: extra.skillsTitleColor } : undefined;
+  const skillsTitleHint = extra?.skillsTitleHint ? tMod(extra.skillsTitleHint) : undefined;
 
   const header = compact ? (
     <div className="ink-row role-sheet-head">
-      <h4>{page ? tMod(page.title) : skillsTitle}</h4>
+      <h4 style={!page ? skillsTitleStyle : undefined} title={!page ? skillsTitleHint : undefined}>
+        {page ? tMod(page.title) : skillsTitle}
+      </h4>
       {onSkills && view && views.length > 1 && (
         <button className="role-sheet-view" title={tr('切换武功显示')} onClick={() => setViewIdx((i) => i + 1)}>
           <Repeat size={14} />
@@ -105,7 +119,12 @@ export function RoleSheetPages({
   ) : (
     <div className="ink-tabs">
       {showSkills && (
-        <button aria-pressed={onSkills} onClick={() => setPageId(null)}>
+        <button
+          aria-pressed={onSkills}
+          style={skillsTitleStyle}
+          title={skillsTitleHint}
+          onClick={() => setPageId(null)}
+        >
           {skillsTitle}
         </button>
       )}
@@ -148,14 +167,15 @@ export function RoleSheetPages({
             const def = mod.skills.find((s) => s.id === sk.skillId);
             if (!def) return null;
             const cell = view?.cells?.[sk.skillId];
+            const skStyle = skillStyles?.[sk.skillId];
             return (
-              <div key={sk.skillId}>
+              <div key={sk.skillId} title={skStyle?.hint ? tMod(skStyle.hint) : undefined}>
                 <SkillArt name={def.name} category={def.category} />
-                <span>
+                <span style={skStyle?.nameColor ? { color: skStyle.nameColor } : undefined}>
                   {tMod(def.name)}
                   {notes?.[sk.skillId] && <small>{tMod(notes[sk.skillId])}</small>}
                 </span>
-                <small>
+                <small style={skStyle?.levelColor ? { color: skStyle.levelColor } : undefined}>
                   {sk.level}/{getModRules().maxSkillLevel} {tr('级')}
                 </small>
                 {view && <small className="role-sheet-cell">{cell ? rich(cell) : '—'}</small>}

@@ -320,25 +320,33 @@ export const TeamModal: React.FC<{ onClose: () => void; initialMemberId?: string
                 ['armor', Shield, tr('防具'), armor],
                 ['manual', BookOpen, tr('修炼'), manual],
               ] as const
-            ).map(([kind, Icon, label, item]) => (
-              <button key={kind} aria-label={tr('选择') + label} onClick={() => setEquipPickKind(kind)}>
-                <Icon size={20} />
-                <span>{label}</span>
-                <strong>
-                  {item?.name ? tMod(item.name) : tr('未选择')}
-                  {kind === 'manual' && manual && (
-                    <small>
-                      {' '}
-                      {role.expForItem}/{getManualStepExpNeeded(role, manual)}
-                      {manual.makeItems?.length && manual.expForMakeItem
-                        ? ` · ${tr('炼制')} ${role.expForMakeItem ?? 0}/${getManualMakeExpNeeded(role, manual)}`
-                        : ''}
-                    </small>
-                  )}
-                </strong>
-                <ChevronRight size={16} />
-              </button>
-            ))}
+            ).map(([kind, Icon, label, item]) => {
+              const slotStyle = rolePanelExtra?.equipSlotStyles?.[kind];
+              return (
+                <button
+                  key={kind}
+                  aria-label={tr('选择') + label}
+                  title={slotStyle?.hint ? tMod(slotStyle.hint) : undefined}
+                  onClick={() => setEquipPickKind(kind)}
+                >
+                  <Icon size={20} />
+                  <span style={slotStyle?.labelColor ? { color: slotStyle.labelColor } : undefined}>{label}</span>
+                  <strong style={slotStyle?.valueColor ? { color: slotStyle.valueColor } : undefined}>
+                    {item?.name ? tMod(item.name) : tr('未选择')}
+                    {kind === 'manual' && manual && (
+                      <small>
+                        {' '}
+                        {role.expForItem}/{getManualStepExpNeeded(role, manual)}
+                        {manual.makeItems?.length && manual.expForMakeItem
+                          ? ` · ${tr('炼制')} ${role.expForMakeItem ?? 0}/${getManualMakeExpNeeded(role, manual)}`
+                          : ''}
+                      </small>
+                    )}
+                  </strong>
+                  <ChevronRight size={16} />
+                </button>
+              );
+            })}
           </div>
         </div>
         <div className="team-data">
@@ -348,7 +356,11 @@ export const TeamModal: React.FC<{ onClose: () => void; initialMemberId?: string
                 <span style={roleNameStyle}>{tMod(role.name)}</span> · {role.level} {tr('级')}
                 {roleTitle && <small className="team-title"> {roleTitle}</small>}
               </h3>
-              <span className="team-mp">
+              <span
+                className="team-mp"
+                style={rolePanelExtra?.mpTypeColor ? { color: rolePanelExtra.mpTypeColor } : undefined}
+                title={rolePanelExtra?.mpTypeHint ? tMod(rolePanelExtra.mpTypeHint) : undefined}
+              >
                 {role.mpType === 'yin' ? tr('阴性') : role.mpType === 'yang' ? tr('阳性') : tr('调和')}{tr('内力')}
               </span>
             </div>
@@ -357,7 +369,7 @@ export const TeamModal: React.FC<{ onClose: () => void; initialMemberId?: string
               <Meter kind="exp" value={role.exp} total={required} />
               {role.exp} / {required}
             </div>
-            <Vitals role={{ ...role, maxHp: eff.maxHp, maxMp: eff.maxMp }} />
+            <Vitals role={{ ...role, maxHp: eff.maxHp, maxMp: eff.maxMp }} styles={rolePanelExtra?.vitalsStyles} />
             {role.hurt > 0 && <p className="ink-warning">{tr('内伤')} {role.hurt}</p>}
             <h3>{rolePanelExtra?.attrsTitle ? tMod(rolePanelExtra.attrsTitle) : tr('人物属性')}</h3>
             {modAttrs.length ? (

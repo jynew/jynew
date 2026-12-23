@@ -255,6 +255,7 @@ const messages: TranslationCatalog = {
   "覆盖替换": "덮어쓰기 교체",
   "覆盖形状 (CoverType)": "적용 형태 (CoverType)",
   "高僧 (monk)": "고승 (monk)",
+  "空模型（不可见）": "빈 모델 (비표시)",
   "格子叠加特效 (blockVfxAdd)": "타일 중첩 이펙트 (blockVfxAdd)",
   "格子命中特效 (blockVfx)": "타일 명중 이펙트 (blockVfx)",
   "个未识别列": "개의 미인식 열",

@@ -254,6 +254,7 @@ export function requestModelThumbnail(
 }
 
 export function requestModelStyleThumbnail(style: ModelStyle): Promise<string | null> {
+  if (style === 'none') return Promise.resolve(null);
   const key = `style::${style}`;
   const cached = thumbCache.get(key);
   if (cached) return Promise.resolve(cached);

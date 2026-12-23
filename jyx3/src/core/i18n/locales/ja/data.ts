@@ -255,6 +255,7 @@ const messages: TranslationCatalog = {
   "覆盖替换": "上書き置換",
   "覆盖形状 (CoverType)": "効果範囲形状 (CoverType)",
   "高僧 (monk)": "高僧 (monk)",
+  "空模型（不可见）": "空モデル（非表示）",
   "格子叠加特效 (blockVfxAdd)": "マス重ね掛けエフェクト (blockVfxAdd)",
   "格子命中特效 (blockVfx)": "マス命中エフェクト (blockVfx)",
   "个未识别列": "件の未認識列",

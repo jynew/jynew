@@ -92,6 +92,7 @@ const MODEL_STYLE_CHOICES = [
   { value: 'villain', label: '魔头 (villain)' },
   { value: 'scholar', label: '书生 (scholar)' },
   { value: 'merchant', label: '商贾 (merchant)' },
+  { value: 'none', label: '空模型（不可见）' },
 ];
 
 

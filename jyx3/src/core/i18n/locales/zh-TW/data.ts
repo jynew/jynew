@@ -255,6 +255,7 @@ const messages: TranslationCatalog = {
   "覆盖替换": "覆蓋取代",
   "覆盖形状 (CoverType)": "覆蓋形狀 (CoverType)",
   "高僧 (monk)": "高僧 (monk)",
+  "空模型（不可见）": "空模型（不可見）",
   "格子叠加特效 (blockVfxAdd)": "格子疊加特效 (blockVfxAdd)",
   "格子命中特效 (blockVfx)": "格子命中特效 (blockVfx)",
   "个未识别列": "個未辨識欄",
