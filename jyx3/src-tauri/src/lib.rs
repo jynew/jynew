@@ -424,7 +424,12 @@ fn collect_v1_saves(root: &Path) -> Vec<V1SaveInfo> {
     let mut dirs = Vec::new();
     for game in children(root) {
         if game.is_dir() && game.file_name().is_some_and(|n| n != CLOUD_SAVE_SUBDIR[1]) {
-            dirs.extend(children(&game).into_iter().filter(|p| p.is_dir()));
+            dirs.extend(children(&game).into_iter().filter(|p| {
+                p.is_dir()
+                    && !p
+                        .file_name()
+                        .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("mods"))
+            }));
             dirs.push(game);
         }
     }
@@ -598,8 +603,21 @@ async fn read_mod_project_dir(
         }
 
         if !files.contains_key("mod.manifest.json") {
-            if let Ok(entries) = fs::read_dir(&root) {
-                for ent in entries.flatten() {
+            const MAX_FALLBACK_JSON_BYTES: u64 = 32 * 1024 * 1024;
+            let entries: Vec<_> = fs::read_dir(&root)
+                .ok()
+                .map(|rd| rd.flatten().collect())
+                .unwrap_or_default();
+            let has_legacy_ab = entries.iter().any(|ent| {
+                let p = ent.path();
+                if !p.is_file() {
+                    return false;
+                }
+                let lower = ent.file_name().to_string_lossy().to_ascii_lowercase();
+                lower.ends_with("_mod") || lower.ends_with("_maps")
+            });
+            if !has_legacy_ab {
+                for ent in entries {
                     let p = ent.path();
                     if p.is_file() {
                         let fname = ent.file_name().to_string_lossy().to_string();
@@ -607,6 +625,11 @@ async fn read_mod_project_dir(
                             && fname != ".jyx3-project.json"
                             && fname != "catalog.json"
                         {
+                            if let Ok(meta) = fs::metadata(&p) {
+                                if meta.len() > MAX_FALLBACK_JSON_BYTES {
+                                    continue;
+                                }
+                            }
                             if let Ok(content) = fs::read_to_string(&p) {
                                 files.insert(fname, content);
                             }
@@ -1688,7 +1711,7 @@ mod tests {
     fn v1_saves_are_found_per_game_and_mod_folder() {
         let root = std::env::temp_dir().join(format!("jyx3-v1-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        for dir in ["game/jy_ry/deep", "v2.0/saves"] {
+        for dir in ["game/jy_ry/deep", "game/mods", "v2.0/saves"] {
             fs::create_dir_all(root.join(dir)).unwrap();
         }
         for file in [
@@ -1696,6 +1719,7 @@ mod tests {
             "game/jy_ry/zhoumu.dat",
             "game/jy_ry/deep/archive_0.dat",
             "game/jy_ry/Player.log",
+            "game/mods/legacy.dat",
             "v2.0/saves/archive_0.dat",
         ] {
             fs::write(root.join(file), "{}").unwrap();

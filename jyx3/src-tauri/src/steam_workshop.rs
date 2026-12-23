@@ -981,7 +981,7 @@ impl SteamSdkManager {
         else {
             return Vec::new();
         };
-        let count = unsafe { get_num(ugc_ptr) };
+        let count = unsafe { get_num(ugc_ptr) }.min(MAX_SUBSCRIBED_ITEMS);
         if count == 0 {
             return Vec::new();
         }
@@ -1531,18 +1531,30 @@ fn extract_cover_and_logo(json: &Value, project_dir: Option<&Path>) -> (Option<S
     (cover, logo)
 }
 
-fn read_manifest_meta(manifest_path: &Path) -> Option<ParsedManifestMeta> {
-    let raw = fs::read_to_string(manifest_path).ok()?;
-    let json: Value = serde_json::from_str(&raw).ok()?;
-    let meta = json.get("meta").unwrap_or(&json);
+const MAX_SUBSCRIBED_ITEMS: u32 = 4096;
+const MAX_MANIFEST_READ_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_XML_READ_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_SINGLE_FILE_FULL_PARSE_BYTES: u64 = 8 * 1024 * 1024;
+const LARGE_SINGLE_FILE_HEADER_BYTES: usize = 256 * 1024;
+
+fn read_text_with_limit(path: &Path, max_bytes: u64) -> Option<String> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > max_bytes {
+        return None;
+    }
+    fs::read_to_string(path).ok()
+}
+
+fn parsed_meta_from_json_value(json: &Value, project_dir: Option<&Path>) -> ParsedManifestMeta {
+    let meta = json.get("meta").unwrap_or(json);
     let get_str = |k: &str| {
         meta.get(k)
             .and_then(|v| v.as_str())
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
     };
-    let (mod_cover_path, mod_logo_path) = extract_cover_and_logo(&json, manifest_path.parent());
-    Some(ParsedManifestMeta {
+    let (mod_cover_path, mod_logo_path) = extract_cover_and_logo(json, project_dir);
+    ParsedManifestMeta {
         mod_id: get_str("id"),
         mod_name: get_str("name"),
         mod_version: get_str("version"),
@@ -1550,33 +1562,163 @@ fn read_manifest_meta(manifest_path: &Path) -> Option<ParsedManifestMeta> {
         mod_description: get_str("description"),
         mod_cover_path,
         mod_logo_path,
-    })
+    }
+}
+
+fn read_manifest_meta(manifest_path: &Path) -> Option<ParsedManifestMeta> {
+    let raw = read_text_with_limit(manifest_path, MAX_MANIFEST_READ_BYTES)?;
+    let json: Value = serde_json::from_str(&raw).ok()?;
+    Some(parsed_meta_from_json_value(&json, manifest_path.parent()))
+}
+
+fn extract_json_object_after_key<'a>(src: &'a str, key: &str) -> Option<&'a str> {
+    let bytes = src.as_bytes();
+    let needle = format!("\"{key}\"");
+    let mut search_from = 0usize;
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut escape = false;
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_string {
+            if escape {
+                escape = false;
+            } else if b == b'\\' {
+                escape = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'"' => {
+                if depth == 1 && src[i..].starts_with(&needle) {
+                    let mut j = i + needle.len();
+                    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    if j < bytes.len() && bytes[j] == b':' {
+                        j += 1;
+                        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                            j += 1;
+                        }
+                        if j < bytes.len() && bytes[j] == b'{' {
+                            search_from = j;
+                            break;
+                        }
+                    }
+                }
+                in_string = true;
+            }
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth <= 0 {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+
+    if search_from == 0 {
+        return None;
+    }
+    let mut obj_depth = 0i32;
+    in_string = false;
+    escape = false;
+    let mut k = search_from;
+    while k < bytes.len() {
+        let b = bytes[k];
+        if in_string {
+            if escape {
+                escape = false;
+            } else if b == b'\\' {
+                escape = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            k += 1;
+            continue;
+        }
+        match b {
+            b'"' => in_string = true,
+            b'{' => obj_depth += 1,
+            b'}' => {
+                obj_depth -= 1;
+                if obj_depth == 0 {
+                    return Some(&src[search_from..=k]);
+                }
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    None
+}
+
+fn read_large_single_file_mod_meta(json_path: &Path) -> Option<ParsedManifestMeta> {
+    use std::io::Read;
+    let fname = json_path.file_name()?.to_string_lossy().to_ascii_lowercase();
+    if !fname.ends_with(".jyx3mod.json") {
+        return None;
+    }
+    let mut file = fs::File::open(json_path).ok()?;
+    let mut buf = vec![0u8; LARGE_SINGLE_FILE_HEADER_BYTES];
+    let mut read_total = 0usize;
+    while read_total < buf.len() {
+        match file.read(&mut buf[read_total..]) {
+            Ok(0) => break,
+            Ok(n) => read_total += n,
+            Err(_) => return None,
+        }
+    }
+    if read_total == 0 {
+        return None;
+    }
+    buf.truncate(read_total);
+    let prefix = String::from_utf8_lossy(&buf);
+    let trimmed = prefix.trim_start_matches('\u{feff}');
+    if !trimmed.trim_start().starts_with('{') {
+        return None;
+    }
+    let has_mod_marker = trimmed.contains("\"scenes\"")
+        || trimmed.contains("\"protected\"")
+        || trimmed.contains("\"payload\"");
+    if !has_mod_marker {
+        return None;
+    }
+    if let Some(meta_slice) = extract_json_object_after_key(trimmed, "meta") {
+        if let Ok(meta_val) = serde_json::from_str::<Value>(meta_slice) {
+            if meta_val.is_object() {
+                let wrapped = serde_json::json!({ "meta": meta_val });
+                return Some(parsed_meta_from_json_value(&wrapped, None));
+            }
+        }
+    }
+    Some(ParsedManifestMeta::default())
 }
 
 fn read_single_file_mod_meta(json_path: &Path) -> Option<ParsedManifestMeta> {
-    let raw = fs::read_to_string(json_path).ok()?;
-    let json: Value = serde_json::from_str(&raw).ok()?;
-    let meta = json.get("meta")?;
-    let scenes = json.get("scenes")?;
-    if !meta.is_object() || !scenes.is_array() {
+    let meta = fs::metadata(json_path).ok()?;
+    if !meta.is_file() {
         return None;
     }
-    let get_str = |k: &str| {
-        meta.get(k)
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-    };
-    let (mod_cover_path, mod_logo_path) = extract_cover_and_logo(&json, None);
-    Some(ParsedManifestMeta {
-        mod_id: get_str("id"),
-        mod_name: get_str("name"),
-        mod_version: get_str("version"),
-        mod_author: get_str("author"),
-        mod_description: get_str("description"),
-        mod_cover_path,
-        mod_logo_path,
-    })
+    if meta.len() > MAX_SINGLE_FILE_FULL_PARSE_BYTES {
+        return read_large_single_file_mod_meta(json_path);
+    }
+    let raw = fs::read_to_string(json_path).ok()?;
+    let json: Value = serde_json::from_str(&raw).ok()?;
+    let mod_meta = json.get("meta")?;
+    let scenes = json.get("scenes")?;
+    if !mod_meta.is_object() || !scenes.is_array() {
+        return None;
+    }
+    Some(parsed_meta_from_json_value(&json, None))
 }
 
 fn extract_xml_tag(xml: &str, tag: &str) -> Option<String> {
@@ -1590,6 +1732,90 @@ fn extract_xml_tag(xml: &str, tag: &str) -> Option<String> {
     } else {
         Some(val)
     }
+}
+
+fn decode_xml_entities(raw: &str) -> String {
+    raw.replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&#xD;&#xA;", "\n")
+        .replace("&#xA;", "\n")
+        .replace("&#10;", "\n")
+        .replace("&#13;", "")
+        .replace("&amp;", "&")
+}
+
+fn extract_xml_attr(xml: &str, attr: &str) -> Option<String> {
+    let needle = format!("{attr}=");
+    let bytes = xml.as_bytes();
+    let mut cursor = 0usize;
+    while let Some(rel) = xml[cursor..].find(&needle) {
+        let pos = cursor + rel;
+        let prev_ok = pos == 0
+            || bytes[pos - 1].is_ascii_whitespace()
+            || bytes[pos - 1] == b'<';
+        let after = pos + needle.len();
+        if prev_ok && after < bytes.len() && (bytes[after] == b'"' || bytes[after] == b'\'') {
+            let quote = bytes[after] as char;
+            let val_start = after + 1;
+            if let Some(end_rel) = xml[val_start..].find(quote) {
+                let raw = xml[val_start..val_start + end_rel].trim();
+                let decoded = decode_xml_entities(raw).trim().to_string();
+                return (!decoded.is_empty()).then_some(decoded);
+            }
+            return None;
+        }
+        cursor = after;
+    }
+    None
+}
+
+fn is_legacy_jyx2_dir_entries(dir: &Path) -> (bool, Vec<PathBuf>) {
+    let mut has_legacy_ab = false;
+    let mut xml_files = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return (false, xml_files);
+    };
+    for ent in entries.flatten() {
+        let p = ent.path();
+        if !p.is_file() {
+            continue;
+        }
+        let lower = ent.file_name().to_string_lossy().to_ascii_lowercase();
+        if lower.ends_with(".xml") {
+            xml_files.push(p);
+        } else if lower.ends_with("_mod")
+            || lower.ends_with("_maps")
+            || (lower.ends_with(".manifest") && lower != "mod.manifest.json")
+        {
+            has_legacy_ab = true;
+        }
+    }
+    (has_legacy_ab, xml_files)
+}
+
+fn parse_legacy_xml_meta(xml_files: &[PathBuf]) -> (bool, ParsedManifestMeta) {
+    let mut matched_legacy_xml = false;
+    let mut meta = ParsedManifestMeta::default();
+    for xf in xml_files {
+        let Some(xml) = read_text_with_limit(xf, MAX_XML_READ_BYTES) else {
+            continue;
+        };
+        if xml.contains("<GameModInfo") || xml.contains("<ModItem") {
+            matched_legacy_xml = true;
+        }
+        let get_field = |name: &str| extract_xml_tag(&xml, name).or_else(|| extract_xml_attr(&xml, name));
+        meta.mod_name = meta.mod_name.or_else(|| get_field("Name"));
+        meta.mod_id = meta.mod_id.or_else(|| get_field("Id").or_else(|| get_field("ModId")));
+        meta.mod_version = meta.mod_version.or_else(|| get_field("Version"));
+        meta.mod_author = meta.mod_author.or_else(|| get_field("Author"));
+        meta.mod_description = meta.mod_description.or_else(|| get_field("Desc"));
+        if meta.mod_name.is_some() {
+            break;
+        }
+    }
+    (matched_legacy_xml, meta)
 }
 
 pub fn inspect_workshop_install_dir(dir: &Path) -> InspectedWorkshopDir {
@@ -1640,7 +1866,10 @@ pub fn inspect_workshop_install_dir(dir: &Path) -> InspectedWorkshopDir {
                     json_files.push(p);
                 } else if lower.ends_with(".xml") {
                     xml_files.push(p);
-                } else if lower.ends_with("_mod") || lower.ends_with("_maps") {
+                } else if lower.ends_with("_mod")
+                    || lower.ends_with("_maps")
+                    || (lower.ends_with(".manifest") && lower != "mod.manifest.json")
+                {
                     has_legacy_ab = true;
                 }
             }
@@ -1665,7 +1894,35 @@ pub fn inspect_workshop_install_dir(dir: &Path) -> InspectedWorkshopDir {
             }
         }
 
-        // 3. Immediate single-file *.jyx3mod.json / ModPackage .json
+        let has_jyx3_single_file_ext = json_files.iter().any(|p| {
+            p.file_name()
+                .map(|n| n.to_string_lossy().to_ascii_lowercase().ends_with(".jyx3mod.json"))
+                .unwrap_or(false)
+        });
+        let (matched_legacy_xml, legacy_meta) = if !xml_files.is_empty() {
+            parse_legacy_xml_meta(&xml_files)
+        } else {
+            (false, ParsedManifestMeta::default())
+        };
+
+        // 3. Explicit legacy JYX2 Unity AssetBundle / GameModInfo XML without *.jyx3mod.json:
+        // classify early so we never attempt to parse unrelated JSON files inside v1.x mods.
+        if (has_legacy_ab || matched_legacy_xml) && !has_jyx3_single_file_ext {
+            return InspectedWorkshopDir {
+                compatibility: "legacy-jyx2".to_string(),
+                project_path: None,
+                project_format: None,
+                mod_id: legacy_meta.mod_id,
+                mod_name: legacy_meta.mod_name,
+                mod_version: legacy_meta.mod_version,
+                mod_author: legacy_meta.mod_author,
+                mod_description: legacy_meta.mod_description,
+                mod_cover_path: None,
+                mod_logo_path: None,
+            };
+        }
+
+        // 4. Immediate single-file *.jyx3mod.json / ModPackage .json
         json_files.sort_by(|a, b| {
             let a_pref = a.to_string_lossy().to_ascii_lowercase().ends_with(".jyx3mod.json");
             let b_pref = b.to_string_lossy().to_ascii_lowercase().ends_with(".jyx3mod.json");
@@ -1688,7 +1945,7 @@ pub fn inspect_workshop_install_dir(dir: &Path) -> InspectedWorkshopDir {
             }
         }
 
-        // 4. catalog.json
+        // 5. catalog.json
         if dir.join("catalog.json").is_file() {
             return InspectedWorkshopDir {
                 compatibility: "jyx3-catalog".to_string(),
@@ -1698,37 +1955,42 @@ pub fn inspect_workshop_install_dir(dir: &Path) -> InspectedWorkshopDir {
             };
         }
 
-        // 5. Legacy JYX2 Unity AssetBundle / XML workshop item
+        // 6. Remaining top-level legacy XML files
         if !xml_files.is_empty() || has_legacy_ab {
-            let mut mod_id = None;
-            let mut mod_name = None;
-            let mut mod_version = None;
-            let mut mod_author = None;
-            let mut mod_description = None;
-            for xf in xml_files {
-                if let Ok(xml) = fs::read_to_string(&xf) {
-                    mod_name = mod_name.or_else(|| extract_xml_tag(&xml, "Name"));
-                    mod_id = mod_id.or_else(|| extract_xml_tag(&xml, "Id"));
-                    mod_version = mod_version.or_else(|| extract_xml_tag(&xml, "Version"));
-                    mod_author = mod_author.or_else(|| extract_xml_tag(&xml, "Author"));
-                    mod_description = mod_description.or_else(|| extract_xml_tag(&xml, "Desc"));
-                    if mod_name.is_some() {
-                        break;
-                    }
-                }
-            }
             return InspectedWorkshopDir {
                 compatibility: "legacy-jyx2".to_string(),
                 project_path: None,
                 project_format: None,
-                mod_id,
-                mod_name,
-                mod_version,
-                mod_author,
-                mod_description,
+                mod_id: legacy_meta.mod_id,
+                mod_name: legacy_meta.mod_name,
+                mod_version: legacy_meta.mod_version,
+                mod_author: legacy_meta.mod_author,
+                mod_description: legacy_meta.mod_description,
                 mod_cover_path: None,
                 mod_logo_path: None,
             };
+        }
+
+        // 7. Nested (1-level) legacy JYX2 Unity AssetBundle / XML directory
+        for sub in &sub_dirs {
+            let (sub_has_ab, sub_xmls) = is_legacy_jyx2_dir_entries(sub);
+            if sub_has_ab || !sub_xmls.is_empty() {
+                let (sub_matched_xml, sub_meta) = parse_legacy_xml_meta(&sub_xmls);
+                if sub_has_ab || sub_matched_xml || !sub_xmls.is_empty() {
+                    return InspectedWorkshopDir {
+                        compatibility: "legacy-jyx2".to_string(),
+                        project_path: None,
+                        project_format: None,
+                        mod_id: sub_meta.mod_id,
+                        mod_name: sub_meta.mod_name,
+                        mod_version: sub_meta.mod_version,
+                        mod_author: sub_meta.mod_author,
+                        mod_description: sub_meta.mod_description,
+                        mod_cover_path: None,
+                        mod_logo_path: None,
+                    };
+                }
+            }
         }
     }
 
@@ -2259,7 +2521,17 @@ pub async fn sync_workshop(opts: SteamWorkshopSyncOptions) -> SteamWorkshopSyncR
     let include_browse = opts.include_browse.unwrap_or(false);
     let custom_dir = opts.custom_workshop_dir.as_deref();
 
-    let local = collect_local_workshop_state(mgr, app_id, custom_dir);
+    let custom_dir_owned = opts.custom_workshop_dir.clone();
+    let local = tauri::async_runtime::spawn_blocking(move || {
+        collect_local_workshop_state(global_steam_manager(), app_id, custom_dir_owned.as_deref())
+    })
+    .await
+    .unwrap_or_else(|_| LocalWorkshopState {
+        sdk_map: HashMap::new(),
+        acf_map: HashMap::new(),
+        disk_dirs: HashMap::new(),
+        sdk_live: mgr.is_connected(),
+    });
 
     let mut browse_ids: Vec<String> = Vec::new();
     let mut has_more = false;
@@ -2338,12 +2610,17 @@ pub async fn sync_workshop(opts: SteamWorkshopSyncOptions) -> SteamWorkshopSyncR
         }
     }
 
-    let items: Vec<SteamWorkshopItemPayload> = ordered_ids
-        .iter()
-        .map(|id| assemble_item_payload(id, app_id, &local, web_details.get(id)))
-        .collect();
-
-    let status = get_status(custom_dir);
+    let custom_dir_for_status = opts.custom_workshop_dir.clone();
+    let (items, status) = tauri::async_runtime::spawn_blocking(move || {
+        let items: Vec<SteamWorkshopItemPayload> = ordered_ids
+            .iter()
+            .map(|id| assemble_item_payload(id, app_id, &local, web_details.get(id)))
+            .collect();
+        let status = get_status(custom_dir_for_status.as_deref());
+        (items, status)
+    })
+    .await
+    .unwrap_or_else(|_| (Vec::new(), get_status(custom_dir)));
     SteamWorkshopSyncResponse {
         status,
         items,
@@ -3513,6 +3790,54 @@ mod tests {
         let res2 = inspect_workshop_install_dir(&legacy_dir);
         assert_eq!(res2.compatibility, "legacy-jyx2");
         assert_eq!(res2.mod_name.as_deref(), Some("旧版武侠"));
+
+        // Real v1.x attribute-style XML + AssetBundle markers + oversized unrelated JSON
+        let attr_legacy_dir = base.join("2962729276");
+        fs::create_dir_all(&attr_legacy_dir).unwrap();
+        fs::write(
+            attr_legacy_dir.join("jy_ry.xml"),
+            r#"<GameModInfo Id="jy_ry" Name="群侠传·诗酒芳华录" Author="逍遥" Version="V040.02" Desc="介绍&#xD;&#xA;第二行" BuildPlatform="1"><Platform>Windows</Platform></GameModInfo>"#,
+        )
+        .unwrap();
+        fs::write(attr_legacy_dir.join("jy_ry_mod"), b"AB").unwrap();
+        fs::write(attr_legacy_dir.join("jy_ry_maps"), b"AB").unwrap();
+        fs::write(attr_legacy_dir.join("unrelated.json"), b"{not-valid-mod-json").unwrap();
+        let res3 = inspect_workshop_install_dir(&attr_legacy_dir);
+        assert_eq!(res3.compatibility, "legacy-jyx2");
+        assert_eq!(res3.mod_id.as_deref(), Some("jy_ry"));
+        assert_eq!(res3.mod_name.as_deref(), Some("群侠传·诗酒芳华录"));
+        assert_eq!(res3.mod_author.as_deref(), Some("逍遥"));
+        assert_eq!(res3.mod_version.as_deref(), Some("V040.02"));
+        assert_eq!(res3.mod_description.as_deref(), Some("介绍\n第二行"));
+
+        // Nested (1-level) legacy JYX2 directory
+        let nested_legacy = base.join("33333333");
+        fs::create_dir_all(nested_legacy.join("inner_mod")).unwrap();
+        fs::write(nested_legacy.join("inner_mod/old_mod"), b"AB").unwrap();
+        fs::write(
+            nested_legacy.join("inner_mod/old.xml"),
+            r#"<GameModInfo Id="old_nested" Name="嵌套旧版" Author="作者" />"#,
+        )
+        .unwrap();
+        let res4 = inspect_workshop_install_dir(&nested_legacy);
+        assert_eq!(res4.compatibility, "legacy-jyx2");
+        assert_eq!(res4.mod_id.as_deref(), Some("old_nested"));
+        assert_eq!(res4.mod_name.as_deref(), Some("嵌套旧版"));
+
+        // Oversized (> 8 MiB) single-file *.jyx3mod.json parsed via header slice only
+        let large_dir = base.join("44444444");
+        fs::create_dir_all(&large_dir).unwrap();
+        let mut large_payload = String::from(
+            r#"{"meta":{"id":"big-mod","name":"大包测试","version":"2.0.1","author":"作者"},"scenes":[],"padding":""#,
+        );
+        large_payload.push_str(&"a".repeat((MAX_SINGLE_FILE_FULL_PARSE_BYTES as usize) + 1024));
+        large_payload.push_str(r#""}"#);
+        fs::write(large_dir.join("big-mod.jyx3mod.json"), large_payload).unwrap();
+        let res5 = inspect_workshop_install_dir(&large_dir);
+        assert_eq!(res5.compatibility, "jyx3-single-file");
+        assert_eq!(res5.mod_id.as_deref(), Some("big-mod"));
+        assert_eq!(res5.mod_name.as_deref(), Some("大包测试"));
+        assert_eq!(res5.mod_version.as_deref(), Some("2.0.1"));
 
         let _ = fs::remove_dir_all(&base);
     }

@@ -4118,6 +4118,45 @@ export function executeAICustomAction(
   };
 }
 
+function computeFoePathDistanceMap(
+  state: BattleState,
+  unitId: string,
+  foes: BattleUnit[],
+  ignoreOtherUnits = false
+): Map<string, number> {
+  const occupied = new Set<string>();
+  if (!ignoreOtherUnits) {
+    for (const u of state.units) {
+      if (!u.alive || u.unitId === unitId) continue;
+      if (foes.some((f) => f.unitId === u.unitId)) continue;
+      occupied.add(gridKey(u.col, u.row));
+    }
+  }
+  const dist = new Map<string, number>();
+  const queue: GridCoord[] = [];
+  for (const f of foes) {
+    const k = gridKey(f.col, f.row);
+    if (!dist.has(k)) {
+      dist.set(k, 0);
+      queue.push({ col: f.col, row: f.row });
+    }
+  }
+  let head = 0;
+  while (head < queue.length) {
+    const cur = queue[head++];
+    const curDist = dist.get(gridKey(cur.col, cur.row))!;
+    for (const d of CARDINAL_DIRS) {
+      const next = { col: cur.col + d.col, row: cur.row + d.row };
+      if (!isInsideGrid(state.grid, next) || isCellBlocked(state.grid, next)) continue;
+      const k = gridKey(next.col, next.row);
+      if (dist.has(k) || occupied.has(k)) continue;
+      dist.set(k, curDist + 1);
+      queue.push(next);
+    }
+  }
+  return dist;
+}
+
 function computeBestAIActionImpl(
   state: BattleState,
   unitId: string,
@@ -4372,16 +4411,60 @@ function computeBestAIActionImpl(
       return bestDecision;
     }
 
-    if (unit.role.usePoison >= 20 && unit.role.tili >= 10) {
-      const poisonRange = getActionRange(unit.role.usePoison, 'use_poison', unit, hooks);
-      for (const movePos of candidateMoves) {
-        const nearFoe = foes.find(
-          (f) => manhattan(movePos, { col: f.col, row: f.row }) <= poisonRange
-        );
-        if (nearFoe) {
+    let foePathDist = computeFoePathDistanceMap(state, unitId, foes, false);
+    if (!candidateMoves.some((m) => foePathDist.has(gridKey(m.col, m.row)))) {
+      foePathDist = computeFoePathDistanceMap(state, unitId, foes, true);
+    }
+    const getPathDist = (p: GridCoord) => foePathDist.get(gridKey(p.col, p.row)) ?? Infinity;
+    const getManhattanDist = (p: GridCoord) =>
+      Math.min(...foes.map((f) => manhattan(p, { col: f.col, row: f.row })));
+    const isCloserMove = (a: GridCoord, b: GridCoord) => {
+      const pa = getPathDist(a);
+      const pb = getPathDist(b);
+      if (pa !== pb) return pa < pb;
+      return getManhattanDist(a) < getManhattanDist(b);
+    };
+
+    if (
+      unit.role.usePoison >= 20 &&
+      unit.role.tili >= 10 &&
+      !isActionBlocked(state, unit, ['use_poison'], hooks)
+    ) {
+      const poisonCap = getModRules().attrCaps.poison;
+      const hasSupportHook = Boolean(hooks?.hasHook('rpg.calcSupportEffect'));
+      const eligibleFoes = foes.filter(
+        (f) =>
+          f.role.hp > 1 &&
+          f.role.poison < poisonCap &&
+          (hasSupportHook || Math.floor((unit.role.usePoison - f.role.antiPoison) / 4) > 0)
+      );
+      if (eligibleFoes.length > 0) {
+        const poisonRange = getActionRange(unit.role.usePoison, 'use_poison', unit, hooks);
+        let bestMovePos: GridCoord | null = null;
+        let bestTargetFoe: BattleUnit | null = null;
+        for (const movePos of candidateMoves) {
+          const inRangeFoes = eligibleFoes.filter(
+            (f) => manhattan(movePos, { col: f.col, row: f.row }) <= poisonRange
+          );
+          if (inRangeFoes.length === 0) continue;
+          const targetFoe = inRangeFoes.reduce((best, cand) => {
+            if (cand.role.poison !== best.role.poison) {
+              return cand.role.poison < best.role.poison ? cand : best;
+            }
+            const dCand = manhattan(movePos, { col: cand.col, row: cand.row });
+            const dBest = manhattan(movePos, { col: best.col, row: best.row });
+            return dCand < dBest ? cand : best;
+          });
+          if (!bestMovePos || isCloserMove(movePos, bestMovePos)) {
+            bestMovePos = movePos;
+            bestTargetFoe = targetFoe;
+          }
+        }
+        if (bestMovePos && bestTargetFoe) {
           return {
-            moveTo: movePos.col === unit.col && movePos.row === unit.row ? undefined : movePos,
-            targetPos: { col: nearFoe.col, row: nearFoe.row },
+            moveTo:
+              bestMovePos.col === unit.col && bestMovePos.row === unit.row ? undefined : bestMovePos,
+            targetPos: { col: bestTargetFoe.col, row: bestTargetFoe.row },
             actionKind: 'use_poison',
             rest: false,
           };
@@ -4389,17 +4472,14 @@ function computeBestAIActionImpl(
       }
     }
 
-    let bestDist = Infinity;
-    let bestMove: GridCoord | undefined;
-    for (const movePos of candidateMoves) {
-      const nearest = Math.min(...foes.map((f) => manhattan(movePos, { col: f.col, row: f.row })));
-      if (nearest < bestDist) {
-        bestDist = nearest;
-        if (movePos.col !== unit.col || movePos.row !== unit.row) {
-          bestMove = movePos;
-        }
+    let bestPos: GridCoord = candidateMoves[0];
+    for (let i = 1; i < candidateMoves.length; i++) {
+      if (isCloserMove(candidateMoves[i], bestPos)) {
+        bestPos = candidateMoves[i];
       }
     }
+    const bestMove =
+      bestPos.col !== unit.col || bestPos.row !== unit.row ? bestPos : undefined;
     return { moveTo: bestMove, actionKind: 'rest', rest: true };
   };
 

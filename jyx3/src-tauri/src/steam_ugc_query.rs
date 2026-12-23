@@ -679,7 +679,17 @@ pub async fn query_workshop(opts: SteamWorkshopQueryOptions) -> SteamWorkshopQue
     mgr.ensure_initialized(false);
     let app_id = mgr.app_id();
     let page = opts.page.unwrap_or(1).max(1);
-    let local = collect_local_workshop_state(mgr, app_id, opts.custom_workshop_dir.as_deref());
+    let custom_dir_owned = opts.custom_workshop_dir.clone();
+    let local = tauri::async_runtime::spawn_blocking(move || {
+        collect_local_workshop_state(global_steam_manager(), app_id, custom_dir_owned.as_deref())
+    })
+    .await
+    .unwrap_or_else(|_| LocalWorkshopState {
+        sdk_map: HashMap::new(),
+        acf_map: HashMap::new(),
+        disk_dirs: HashMap::new(),
+        sdk_live: mgr.is_connected(),
+    });
     let sdk_connected = mgr.is_connected();
 
     let mut resp = SteamWorkshopQueryResponse {
@@ -788,10 +798,14 @@ pub async fn query_workshop(opts: SteamWorkshopQueryOptions) -> SteamWorkshopQue
         ordered.retain(|(id, d)| d.is_some() || local.disk_dirs.contains_key(id));
     }
 
-    resp.items = ordered
-        .iter()
-        .map(|(id, d)| assemble_item_payload(id, app_id, &local, d.as_ref()))
-        .collect();
+    resp.items = tauri::async_runtime::spawn_blocking(move || {
+        ordered
+            .iter()
+            .map(|(id, d)| assemble_item_payload(id, app_id, &local, d.as_ref()))
+            .collect()
+    })
+    .await
+    .unwrap_or_default();
     resp
 }
 

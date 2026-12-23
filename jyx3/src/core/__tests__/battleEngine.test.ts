@@ -12,6 +12,7 @@ import {
   executeMove,
   executeRest,
   executeSkill,
+  executeUsePoison,
   getActionTargetableCells,
   getActiveUnit,
   getAffectedCells,
@@ -597,5 +598,117 @@ describe('battle enemy slot overrides', () => {
     expect(enemy.role.skills).toEqual([{ skillId, level: 10, exp: 0 }]);
     expect(enemy.tags).toEqual({ mirror: true });
     expect('bogus' in enemy.role).toBe(false);
+  });
+});
+
+describe('AI poison loop & obstacle detour regression', () => {
+  const makeObstacleArena = () => ({
+    cols: 12,
+    rows: 12,
+    cellSize: 2,
+    originX: 0,
+    originZ: 0,
+    cells: {
+      '7,6': 'blocked' as const,
+    },
+  });
+
+  const makeBasicBattle = () => {
+    const base = TEST_MOD.battles.find((b) => b.id === 'battle_village_spar')!;
+    const meleeSkill = TEST_MOD.skills.find((s) => s.coverType === 'POINT' && s.castRange === 1) ?? TEST_MOD.skills[0];
+    return { base, meleeSkill };
+  };
+
+  it('stops using poison on enemies at 1 HP, max poison, or immune (zero inflict)', () => {
+    const protDef = TEST_MOD.characters.find((c) => c.id === TEST_MOD.protagonistId)!;
+    const { base, meleeSkill } = makeBasicBattle();
+    const hero = createRoleInstance(protDef);
+    hero.usePoison = 30;
+    hero.qinggong = 30;
+    hero.tili = 100;
+    hero.skills = [{ skillId: meleeSkill.id, level: 1, exp: 0 }];
+
+    const baseState = createBattleState({ ...base, battleGrid: makeObstacleArena() }, [hero], TEST_MOD);
+    const player = baseState.units.find((u) => u.team === 'player')!;
+    const enemy = baseState.units.find((u) => u.team === 'enemy')!;
+
+    for (const patch of [
+      { hp: 1, poison: 0, antiPoison: 0 },
+      { hp: 50, poison: 100, antiPoison: 0 },
+      { hp: 50, poison: 0, antiPoison: 30 },
+    ]) {
+      const state = {
+        ...baseState,
+        units: baseState.units.map((u) => {
+          if (u.unitId === player.unitId) return { ...u, col: 7, row: 8 };
+          if (u.unitId === enemy.unitId) return { ...u, col: 7, row: 5, role: { ...u.role, ...patch } };
+          return u;
+        }),
+      };
+      const dec = computeBestAIAction(state, player.unitId, TEST_MOD);
+      expect(dec.actionKind).not.toBe('use_poison');
+      expect(dec.moveTo).toBeDefined();
+    }
+  });
+
+  it('routes around a single blocking tile and finishes auto-battle instead of looping', () => {
+    const protDef = TEST_MOD.characters.find((c) => c.id === TEST_MOD.protagonistId)!;
+    const { base, meleeSkill } = makeBasicBattle();
+    const hero = createRoleInstance(protDef);
+    hero.usePoison = 30;
+    hero.qinggong = 30;
+    hero.tili = 100;
+    hero.maxHp = 400;
+    hero.hp = 400;
+    hero.skills = [{ skillId: meleeSkill.id, level: 1, exp: 0 }];
+
+    const battleDef = {
+      ...base,
+      battleGrid: makeObstacleArena(),
+      enemies: [{ characterId: base.enemies[0].characterId, role: { maxHp: 38, hp: 38, attack: 14, defence: 22, antiPoison: 0 } }],
+    };
+    let state = createBattleState(battleDef, [hero], TEST_MOD);
+    const pInit = state.units.find((u) => u.team === 'player')!;
+    const eInit = state.units.find((u) => u.team === 'enemy')!;
+    state = {
+      ...state,
+      units: state.units.map((u) =>
+        u.unitId === pInit.unitId
+          ? { ...u, col: 7, row: 8 }
+          : u.unitId === eInit.unitId
+            ? { ...u, col: 7, row: 5 }
+            : u
+      ),
+    };
+
+    // First turn may poison, but must also step closer around the obstacle rather than staying at (7,8).
+    const firstDec = computeBestAIAction(state, pInit.unitId, TEST_MOD);
+    if (firstDec.actionKind === 'use_poison') {
+      expect(firstDec.moveTo).toBeDefined();
+      expect(firstDec.moveTo).not.toEqual({ col: 7, row: 8 });
+    }
+
+    for (let step = 0; step < 60 && state.status === 'ongoing'; step++) {
+      state = applyStartOfTurnPoisonHurt(state).state;
+      const active = getActiveUnit(state);
+      if (!active) break;
+      const dec = computeBestAIAction(state, active.unitId, TEST_MOD);
+      if (dec.moveTo) {
+        const m = executeMove(state, active.unitId, dec.moveTo, TEST_MOD);
+        if (m.ok) state = m.state;
+      }
+      if (dec.actionKind === 'skill' && dec.skillId && dec.targetPos) {
+        const r = executeSkill(state, active.unitId, dec.skillId, dec.targetPos, TEST_MOD, () => 0.5);
+        if (r.ok) state = r.state;
+      } else if (dec.actionKind === 'use_poison' && dec.targetPos) {
+        const r = executeUsePoison(state, active.unitId, dec.targetPos);
+        if (r.ok) state = r.state;
+      } else {
+        const r = executeRest(state, active.unitId, TEST_MOD, () => 0.5);
+        if (r.ok) state = r.state;
+      }
+      state = advanceTurn(state, TEST_MOD);
+    }
+    expect(state.status).toBe('victory');
   });
 });
