@@ -1609,6 +1609,7 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
           eventIndex: ev.eventIndex >= 0 ? ev.eventIndex : undefined,
           once: !selfModifying,
           autoTrigger: true,
+          ...(ev.targetNodePaths?.length ? { targetNodePaths: ev.targetNodePaths } : {}),
         });
         continue;
       }

@@ -69,6 +69,7 @@ import type { BattlePlayback, StoryBridgeHost } from '../sdk';
 import { applyPlaybackFrame, movePlaybackActor, parseBattlePlayback, playbackTimeline, scalePlaybackTiming } from '../core/battle/battlePlayback';
 import {
   addInventoryItem,
+  applyCraftedItemsToInventory,
   applyExpAndLevelUp,
   canUseItem,
   createRoleInstance,
@@ -322,7 +323,12 @@ import type { GraphicsQuality, ViewportMode } from '../engine/core/types';
 import { deviceQuality } from '../engine/core/graphicsQuality';
 import { setActiveModI18nContext, t as tr, tMod } from '../core/i18n';
 import { applySaveTransform, transformSaveForWrite, transformSaveOnLoad } from '../core/save/saveTransforms';
-import { repairLegacyEventState } from '../core/save/legacyTriggerRepair';
+import {
+  pruneSlotTriggeredOnce,
+  repairLegacyEventState,
+  repairRoamingShopKeepers,
+  resolveRoamingMerchantEventId,
+} from '../core/save/legacyTriggerRepair';
 import { ENGINE_API_VERSION, satisfiesEngineApi } from '../core/runtime/engineOverrides';
 import {
   decideEnginePermission,
@@ -1525,15 +1531,104 @@ function checkPortalCanEnter(
 
 const WEI_INN_IDS = ['1', '3', '40', '60', '61'];
 
-function buildTransportWeiPatch(prevStates: Record<string, boolean>): Record<string, boolean> {
-  const picked = WEI_INN_IDS[Math.floor(Math.random() * WEI_INN_IDS.length)];
-  const nextStates = { ...prevStates };
-  for (const id of WEI_INN_IDS) {
-    const show = id === picked;
-    nextStates[`${id}:Dynamic/韦小宝`] = show;
-    nextStates[`${id}:Dynamic/weixiaobao`] = show;
+/**
+ * Pure helper computing a roaming shopkeeper relocation patch (matches original
+ * `Jyx2Console.TransportWei`). Returns `null` when the merchant is not currently present in this
+ * inn or has not yet finished his initial greeting event (still on pre-shop event like `lua:937`).
+ */
+export function computeTransportWeiPatch(
+  mod: Pick<ModPackage, 'scenes' | 'shops' | 'scripts'>,
+  runtime: Pick<GameRuntimeState, 'sceneId' | 'sceneObjectStates' | 'eventOverrides' | 'hiddenEntities'>,
+  pickIndex?: (len: number) => number
+): {
+  nextInnId: string;
+  nextInnName: string;
+  sceneObjectStates: Record<string, boolean>;
+  eventOverrides: Record<
+    string,
+    { interactiveEventId?: string; useItemEventId?: string; enterEventId?: string; visible?: boolean }
+  >;
+  hiddenEntities: string[];
+} | null {
+  const merchantEventId = resolveRoamingMerchantEventId(mod);
+  const NODE = 'Dynamic/韦小宝';
+  const NODE_ALT = 'Dynamic/weixiaobao';
+
+  const shopInnIds = (mod.shops ?? [])
+    .filter((sh) => sh.triggerEventId !== undefined && Number.isInteger(Number(sh.triggerEventId)) && Number(sh.triggerEventId) >= 0)
+    .map((sh) => sh.id);
+  const innIds = shopInnIds.length > 0 ? Array.from(new Set(shopInnIds)) : WEI_INN_IDS;
+
+  const spotIn = (sceneId: string) => {
+    const scene = mod.scenes.find((s) => s.id === sceneId);
+    if (!scene) return null;
+    const shop = mod.shops?.find((sh) => sh.id === sceneId);
+    const slot = shop?.triggerEventId !== undefined ? Number(shop.triggerEventId) : undefined;
+    const npc =
+      (slot !== undefined && Number.isInteger(slot) && slot >= 0
+        ? scene.npcs.find((n) => n.eventIndex === slot)
+        : undefined) ??
+      scene.npcs.find(
+        (n) =>
+          n.eventIndex !== undefined &&
+          n.targetNodePaths?.some((p) => {
+            const clean = p.replace(/^Level\//, '');
+            return clean === NODE || clean === NODE_ALT;
+          })
+      );
+    return npc && npc.eventIndex !== undefined
+      ? { scene, npc, key: getOverrideKey(sceneId, npc.eventIndex) }
+      : null;
+  };
+
+  const here = spotIn(runtime.sceneId);
+  if (!here) return null;
+  const shown =
+    runtime.sceneObjectStates[`${here.scene.id}:${NODE}`] ??
+    runtime.sceneObjectStates[`${here.scene.id}:${NODE_ALT}`] ??
+    !here.npc.hiddenByDefault;
+  const event = runtime.eventOverrides[here.key]?.interactiveEventId ?? here.npc.eventId;
+  if (!shown || event !== merchantEventId) return null;
+
+  const others = innIds.filter((id) => id !== here.scene.id).flatMap((id) => spotIn(id) ?? []);
+  if (!others.length) return null;
+  const idx = pickIndex ? Math.max(0, Math.min(others.length - 1, pickIndex(others.length))) : Math.floor(Math.random() * others.length);
+  const next = others[idx];
+
+  const nextStates = { ...runtime.sceneObjectStates };
+  const nextOverrides = { ...runtime.eventOverrides };
+  const nextHidden = new Set(runtime.hiddenEntities);
+
+  const allSpots = innIds.flatMap((id) => spotIn(id) ?? []);
+  for (const spot of allSpots) {
+    const isTarget = spot.scene.id === next.scene.id;
+    nextStates[`${spot.scene.id}:${NODE}`] = isTarget;
+    nextStates[`${spot.scene.id}:${NODE_ALT}`] = isTarget;
+    for (const p of spot.npc.targetNodePaths ?? []) {
+      const clean = p.replace(/^Level\//, '');
+      nextStates[`${spot.scene.id}:${clean}`] = isTarget;
+    }
+    nextOverrides[spot.key] = {
+      ...nextOverrides[spot.key],
+      interactiveEventId: isTarget ? merchantEventId : '-1',
+      useItemEventId: '-1',
+      enterEventId: '-1',
+    };
+    if (isTarget) {
+      nextHidden.delete(spot.npc.id);
+      nextHidden.add(`show:${spot.npc.id}`);
+    } else {
+      nextHidden.delete(`show:${spot.npc.id}`);
+    }
   }
-  return nextStates;
+
+  return {
+    nextInnId: next.scene.id,
+    nextInnName: tr(next.scene.name),
+    sceneObjectStates: nextStates,
+    eventOverrides: nextOverrides,
+    hiddenEntities: Array.from(nextHidden),
+  };
 }
 
 /**
@@ -1546,40 +1641,17 @@ function moveWeiToAnotherInn(
 ): string | null {
   const { runtime, activeMod } = get();
   if (!runtime) return null;
-  const SHOP_EVENT = 'lua:938';
-  const NODE = 'Dynamic/韦小宝';
-  const spotIn = (sceneId: string) => {
-    const scene = activeMod.scenes.find((s) => s.id === sceneId);
-    const npc = scene?.npcs.find(
-      (n) => n.eventIndex !== undefined && n.targetNodePaths?.some((p) => p.replace(/^Level\//, '') === NODE)
-    );
-    return scene && npc ? { scene, npc, key: getOverrideKey(sceneId, npc.eventIndex!) } : null;
-  };
-  const here = spotIn(runtime.sceneId);
-  if (!here) return null;
-  const shown = runtime.sceneObjectStates[`${here.scene.id}:${NODE}`] ?? !here.npc.hiddenByDefault;
-  const event = runtime.eventOverrides[here.key]?.interactiveEventId ?? here.npc.eventId;
-  if (!shown || event !== SHOP_EVENT) return null;
-  const others = WEI_INN_IDS.filter((id) => id !== here.scene.id).flatMap((id) => spotIn(id) ?? []);
-  if (!others.length) return null;
-  const next = others[Math.floor(Math.random() * others.length)];
-  const eventFor = (interactiveEventId: string) => ({ interactiveEventId, useItemEventId: '-1', enterEventId: '-1' });
+  const patch = computeTransportWeiPatch(activeMod, runtime);
+  if (!patch) return null;
   set({
     runtime: {
       ...runtime,
-      sceneObjectStates: {
-        ...runtime.sceneObjectStates,
-        [`${here.scene.id}:${NODE}`]: false,
-        [`${next.scene.id}:${NODE}`]: true,
-      },
-      eventOverrides: {
-        ...runtime.eventOverrides,
-        [here.key]: { ...runtime.eventOverrides[here.key], ...eventFor('-1') },
-        [next.key]: { ...runtime.eventOverrides[next.key], ...eventFor(SHOP_EVENT) },
-      },
+      sceneObjectStates: patch.sceneObjectStates,
+      eventOverrides: patch.eventOverrides,
+      hiddenEntities: patch.hiddenEntities,
     },
   });
-  return tr(next.scene.name);
+  return patch.nextInnName;
 }
 
 function cloneMod(mod: ModPackage): ModPackage {
@@ -1892,17 +1964,28 @@ async function runBuiltinDebugCommand(
       if (!role) return roleNotFound(roleToken);
       const { activeMod: mod, modExtensionRuntime: hooks } = get();
       let cur = role;
+      let curInv = get().runtime?.inventory ?? [];
       const logs: string[] = [];
+      const craftLogs: string[] = [];
       const times = cmd === 'exp' ? 1 : Math.max(1, Math.min(100, amount));
       for (let i = 0; i < times; i++) {
         const gain =
           cmd === 'exp' ? Math.max(0, amount) : Math.max(0, expNeededForLevel(cur.level, cur, hooks) - cur.exp);
-        const res = applyExpAndLevelUp(cur, gain, mod, get().runtime?.inventory ?? [], hooks);
+        const res = applyExpAndLevelUp(cur, gain, mod, curInv, hooks);
         if (cmd !== 'exp' && res.role.level === cur.level) break;
         cur = res.role;
         logs.push(...res.logs);
+        if (res.craftedItems.length > 0) {
+          const crafted = applyCraftedItemsToInventory(curInv, res.craftedItems, cur.name, mod);
+          curInv = crafted.inventory;
+          craftLogs.push(...crafted.logs);
+        }
       }
       patchConsoleRole(get, set, role.characterId, () => cur);
+      if (craftLogs.length > 0) {
+        set((s) => (s.runtime ? { runtime: { ...s.runtime, inventory: curInv } } : s));
+        for (const msg of craftLogs) pushToast(msg, 'success');
+      }
       pushToast(
         tr('{name} 等级 {from} → {to}', { name: roleName(cur), from: role.level, to: cur.level }),
         cur.level > role.level ? 'success' : 'info'
@@ -2234,6 +2317,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     applySceneEntryBgm(cloned, scene);
     const playtimeMs = Math.max(0, (opts?.playtimeSec ?? 0) * 1000);
     const repairedEvents = repairLegacyEventState(cloned, runtime.eventOverrides, runtime.eventCounters);
+    const repairedShops = repairRoamingShopKeepers(
+      cloned,
+      runtime.sceneObjectStates,
+      repairedEvents.eventOverrides,
+      runtime.hiddenEntities
+    );
+    const repairedTriggeredOnce = pruneSlotTriggeredOnce(cloned, runtime.triggeredOnce);
     set((s) => ({
       activeMod: cloned,
       activeModOrigin: opts?.origin !== undefined ? opts.origin : s.activeModOrigin,
@@ -2263,7 +2353,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       runtime: {
         ...claimStuckCompanionItems(migrateSaveSexes(runtime)),
         sceneId: scene?.id ?? runtime.sceneId,
-        eventOverrides: repairedEvents.eventOverrides,
+        triggeredOnce: repairedTriggeredOnce,
+        hiddenEntities: repairedShops.hiddenEntities,
+        eventOverrides: repairedShops.eventOverrides,
         eventCounters: repairedEvents.eventCounters,
         modData: runtime.modData ?? {},
         startedAtMs: Date.now() - playtimeMs,
@@ -3129,8 +3221,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         }
       }
       let nextSceneObjStates = state.runtime.sceneObjectStates;
+      let nextEventOverrides = state.runtime.eventOverrides;
+      let nextHiddenEntities = state.runtime.hiddenEntities;
       if (portal.extraCommand === 'TransportWei') {
-        nextSceneObjStates = buildTransportWeiPatch(nextSceneObjStates);
+        const weiPatch = computeTransportWeiPatch(state.activeMod, state.runtime);
+        if (weiPatch) {
+          nextSceneObjStates = weiPatch.sceneObjectStates;
+          nextEventOverrides = weiPatch.eventOverrides;
+          nextHiddenEntities = weiPatch.hiddenEntities;
+        }
       }
       audioEngine.playSfx('click');
       applyTransitionBgm(scene, nextScene, state.runtime);
@@ -3143,6 +3242,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
                 playerPos: { ...spawn },
                 lastWorldPos: nextLastWorldPos,
                 sceneObjectStates: nextSceneObjStates,
+                eventOverrides: nextEventOverrides,
+                hiddenEntities: nextHiddenEntities,
               },
             }
           : s
@@ -3195,14 +3296,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     const trig = scene?.triggers.find((t) => t.id === triggerId);
     if (!trig) return;
-    if (trig.once && state.runtime.triggeredOnce.includes(trig.id)) return;
+    const isSlotTrigger = trig.eventIndex !== undefined;
+    if (!isSlotTrigger && trig.once && state.runtime.triggeredOnce.includes(trig.id)) return;
     const ov =
       trig.eventIndex !== undefined && scene
         ? state.runtime.eventOverrides[getOverrideKey(scene.id, trig.eventIndex)]
         : undefined;
     const effectiveEventId = ov?.enterEventId ?? trig.eventId;
     if (!effectiveEventId || effectiveEventId === '-1' || effectiveEventId === 'lua:-1') return;
-    if (trig.once) {
+    if (!isSlotTrigger && trig.once) {
       set((s) =>
         s.runtime
           ? {
@@ -3961,12 +4063,26 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           return actual;
         },
         addExp: (rid, v, showHint) => {
-          const { activeMod: mod, modExtensionRuntime } = get();
+          const { activeMod: mod, modExtensionRuntime, runtime } = get();
+          let craftedInv: InventoryEntry[] | null = null;
+          const craftLogs: string[] = [];
           mutatePartyRole(rid, (r) => {
-            const res = applyExpAndLevelUp(r, v, mod, undefined, modExtensionRuntime);
+            const curInv = craftedInv ?? runtime?.inventory ?? [];
+            const res = applyExpAndLevelUp(r, v, mod, curInv, modExtensionRuntime);
             Object.assign(r, res.role);
+            if (res.craftedItems.length > 0) {
+              const crafted = applyCraftedItemsToInventory(curInv, res.craftedItems, r.name, mod);
+              craftedInv = crafted.inventory;
+              craftLogs.push(...crafted.logs);
+            }
             if (showHint && res.logs[0] && isInParty(rid)) get().pushToast(res.logs[0], 'success');
           });
+          if (craftedInv) {
+            set((s) => (s.runtime ? { runtime: { ...s.runtime, inventory: craftedInv! } } : s));
+            if (isInParty(rid)) {
+              for (const msg of craftLogs) get().pushToast(msg, 'success');
+            }
+          }
         },
         addHp: (rid, v, showHint = true) => {
           const name = (() => { const n = findPartyOrDef(rid)?.name; return n ? tMod(n) : tr('角色'); })();
@@ -5585,6 +5701,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const scene = targetMod.scenes.find((s) => s.id === save.sceneId) ?? targetMod.scenes[0];
     applySceneEntryBgm(targetMod, scene);
     const repairedEvents = repairLegacyEventState(targetMod, save.eventOverrides, save.eventCounters);
+    const repairedShops = repairRoamingShopKeepers(
+      targetMod,
+      save.sceneObjectStates,
+      repairedEvents.eventOverrides,
+      save.hiddenEntities
+    );
+    const repairedTriggeredOnce = pruneSlotTriggeredOnce(targetMod, save.triggeredOnce);
     set({
       appMode: 'playing',
       activeMod: cloneMod(targetMod),
@@ -5619,9 +5742,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         flags: save.flags,
         openedChests: save.openedChests,
         openedChestIds: save.openedChestIds ?? [],
-        triggeredOnce: save.triggeredOnce,
-        hiddenEntities: save.hiddenEntities,
-        eventOverrides: repairedEvents.eventOverrides,
+        triggeredOnce: repairedTriggeredOnce,
+        hiddenEntities: repairedShops.hiddenEntities,
+        eventOverrides: repairedShops.eventOverrides,
         eventCounters: repairedEvents.eventCounters,
         eventPics: save.eventPics ?? {},
         fixObjectFlags: save.fixObjectFlags ?? {},

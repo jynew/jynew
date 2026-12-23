@@ -408,6 +408,67 @@ export interface LevelUpResult {
   logs: string[];
 }
 
+/**
+ * Calculates the cultivation EXP needed for the next manual step (matches `applyExpAndLevelUpImpl`).
+ */
+export function getManualStepExpNeeded(
+  role: Pick<RoleInstance, 'iq' | 'skills'>,
+  manual: Pick<ItemDef, 'expNeeded' | 'teachesSkillId'>
+): number {
+  const iqFactor = Math.max(1, 7 - Math.floor(role.iq / 15));
+  const baseNeed = Math.max(1, manual.expNeeded);
+  const existingSkill = manual.teachesSkillId
+    ? role.skills.find((s) => s.skillId === manual.teachesSkillId)
+    : undefined;
+  const curLv = existingSkill ? existingSkill.level : 0;
+  return Math.max(
+    baseNeed,
+    Math.round(baseNeed * (manual.expNeeded >= 50 ? 1 + curLv * 0.5 : iqFactor * (1 + curLv * 0.5)))
+  );
+}
+
+/**
+ * Calculates the crafting EXP needed before a manual attempts `makeItems` alchemy.
+ */
+export function getManualMakeExpNeeded(
+  role: Pick<RoleInstance, 'iq'>,
+  manual: Pick<ItemDef, 'expForMakeItem'>
+): number {
+  const iqFactor = Math.max(1, 7 - Math.floor(role.iq / 15));
+  return iqFactor * (manual.expForMakeItem ?? 0);
+}
+
+/**
+ * Applies crafted items to inventory (consuming material cost first) and returns a single log per
+ * item actually crafted so battle and non-battle EXP flows behave identically without duplicate logs.
+ */
+export function applyCraftedItemsToInventory(
+  inventory: InventoryEntry[],
+  craftedItems: Array<{ itemId: string; count: number; costItemId?: string; costCount?: number }>,
+  roleName: string,
+  mod: Pick<ModPackage, 'items'>
+): { inventory: InventoryEntry[]; logs: string[] } {
+  let nextInventory = inventory;
+  const logs: string[] = [];
+  for (const ci of craftedItems) {
+    if (ci.costItemId && ci.costCount) {
+      const paid = removeInventoryItem(nextInventory, ci.costItemId, ci.costCount);
+      if (!paid.ok) continue;
+      nextInventory = paid.inventory;
+    }
+    nextInventory = addInventoryItem(nextInventory, ci.itemId, ci.count);
+    const craftedDef = mod.items.find((i) => i.id === ci.itemId);
+    logs.push(
+      t('{name} 炼制出【{craftedName}】 × {outCount}！', {
+        name: tMod(roleName),
+        craftedName: craftedDef?.name ? tMod(craftedDef.name) : ci.itemId,
+        outCount: ci.count,
+      })
+    );
+  }
+  return { inventory: nextInventory, logs };
+}
+
 function applyExpAndLevelUpImpl(
   role: RoleInstance,
   expGain: number,
@@ -524,8 +585,6 @@ function applyExpAndLevelUpImpl(
       next.expForMakeItem += gained;
 
       const iqFactor = Math.max(1, 7 - Math.floor(next.iq / 15));
-      const baseNeed = Math.max(1, manual.expNeeded);
-
       while (true) {
         const existingSkill = manual.teachesSkillId
           ? next.skills.find((s) => s.skillId === manual.teachesSkillId)
@@ -534,11 +593,7 @@ function applyExpAndLevelUpImpl(
           next.xiulianItemId = undefined;
           break;
         }
-        const curLv = existingSkill ? existingSkill.level : 0;
-        const stepNeed = Math.max(
-          baseNeed,
-          Math.round(baseNeed * (manual.expNeeded >= 50 ? 1 + curLv * 0.5 : iqFactor * (1 + curLv * 0.5)))
-        );
+        const stepNeed = getManualStepExpNeeded(next, manual);
         if (next.expForItem < stepNeed) break;
 
         next.expForItem -= stepNeed;
@@ -602,14 +657,16 @@ function applyExpAndLevelUpImpl(
       // LianZhiItem (alchemy / crafting from manual)
       const defaultCraft = (curRole: RoleInstance) => {
         const outCrafted: Array<{ itemId: string; count: number; costItemId?: string; costCount?: number }> = [];
-        const outLogs: string[] = [];
         const updated: RoleInstance = { ...curRole, skills: curRole.skills.map((s) => ({ ...s })) };
         if (manual.makeItems?.length && manual.needMaterialId && manual.expForMakeItem) {
           const makeNeed = iqFactor * manual.expForMakeItem;
           const costEntry = inventory.find((e) => e.itemId === manual.needMaterialId);
-          const pick = manual.makeItems[Math.floor(Math.random() * manual.makeItems.length)];
-          // `pick.count` is the amount of material this product costs.
-          if (updated.expForMakeItem >= makeNeed && costEntry && costEntry.count >= pick.count) {
+          // Filter affordable recipes first so having enough material for lower-cost recipes always crafts.
+          const affordable = costEntry
+            ? manual.makeItems.filter((mk) => costEntry.count >= mk.count)
+            : [];
+          if (updated.expForMakeItem >= makeNeed && affordable.length > 0) {
+            const pick = affordable[Math.floor(Math.random() * affordable.length)];
             const hasOut = inventory.some((e) => e.itemId === pick.itemId && e.count > 0);
             const outCount = hasOut ? 1 : 1 + Math.floor(Math.random() * 3);
             outCrafted.push({
@@ -619,11 +676,10 @@ function applyExpAndLevelUpImpl(
               costCount: pick.count,
             });
             updated.expForMakeItem = 0;
-            const craftedName = itemsById.get(pick.itemId)?.name;
-            outLogs.push(t('{name} 炼制出【{craftedName}】 × {outCount}！', { name: tMod(updated.name), craftedName: craftedName ? tMod(craftedName) : pick.itemId, outCount }));
           }
         }
-        return { role: updated, craftedItems: outCrafted, logs: outLogs };
+        // Log is emitted once by applyCraftedItemsToInventory after materials are actually paid.
+        return { role: updated, craftedItems: outCrafted, logs: [] as string[] };
       };
 
       if (hooks?.hasHook('rpg.onCraftItem')) {

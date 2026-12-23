@@ -398,6 +398,7 @@ function buildNormalizedPrefabFromSourceNode(sourceNode: THREE.Object3D): THREE.
       delete child.userData._jyx3NodePath;
       delete child.userData._jyx3RawPath;
       delete child.userData.jyx3EntityRef;
+      delete child.userData.jyx3EntityRefs;
     }
   });
 

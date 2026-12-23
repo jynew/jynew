@@ -12,6 +12,16 @@ export function normalizeLegacyUnityPath(path: string): string {
     .join('/');
 }
 
+export function matchesUnityNodePath(rawNodePath: string, normalizedTarget: string): boolean {
+  const node = normalizeLegacyUnityPath(rawNodePath.replace(/^Level\//, ''));
+  return (
+    node === normalizedTarget ||
+    node.endsWith('/' + normalizedTarget) ||
+    node.startsWith(normalizedTarget + '/') ||
+    node.includes('/' + normalizedTarget + '/')
+  );
+}
+
 export interface SceneObjectVisibility {
   hiddenEntities: string[];
   sceneObjectStates: Record<string, boolean>;
@@ -26,23 +36,46 @@ export function setSceneObjectVisible(
   visible: boolean
 ): SceneObjectVisibility {
   const target = normalizeLegacyUnityPath(objPath.replace(/^Level\//, ''));
+  const prefix = `${sceneId}:`;
+  const nextSceneObjectStates = { ...state.sceneObjectStates, [`${sceneId}:${objPath}`]: visible };
   const hidden = new Set(state.hiddenEntities);
+
+  const resolveExplicitPathState = (rawNodePath: string): boolean | undefined => {
+    const cleanPath = normalizeLegacyUnityPath(rawNodePath.replace(/^Level\//, ''));
+    let resolved: boolean | undefined;
+    for (const key of [`${prefix}${rawNodePath}`, `${prefix}${cleanPath}`, `${prefix}Level/${cleanPath}`]) {
+      if (key in nextSceneObjectStates) resolved = nextSceneObjectStates[key];
+    }
+    if (resolved !== undefined) return resolved;
+    for (const [fullKey, val] of Object.entries(nextSceneObjectStates)) {
+      if (!fullKey.startsWith(prefix)) continue;
+      const storedTarget = normalizeLegacyUnityPath(fullKey.slice(prefix.length).replace(/^Level\//, ''));
+      if (matchesUnityNodePath(cleanPath, storedTarget)) {
+        resolved = val;
+      }
+    }
+    return resolved;
+  };
+
   for (const npc of mod.scenes.find((s) => s.id === sceneId)?.npcs ?? []) {
-    const onNode = npc.targetNodePaths?.some((p) => {
-      const node = normalizeLegacyUnityPath(p.replace(/^Level\//, ''));
-      return (
-        node === target ||
-        node.endsWith('/' + target) ||
-        node.startsWith(target + '/') ||
-        node.includes('/' + target + '/')
-      );
-    });
+    const paths = npc.targetNodePaths ?? [];
+    const onNode = paths.some((p) => matchesUnityNodePath(p, target));
     if (!onNode) continue;
-    hidden.delete(visible ? npc.id : `show:${npc.id}`);
-    hidden.add(visible ? `show:${npc.id}` : npc.id);
+    if (paths.length <= 1) {
+      hidden.delete(visible ? npc.id : `show:${npc.id}`);
+      hidden.add(visible ? `show:${npc.id}` : npc.id);
+    } else if (visible) {
+      hidden.delete(npc.id);
+    } else {
+      const allPathsHidden = paths.every((p) => resolveExplicitPathState(p) === false);
+      if (allPathsHidden) {
+        hidden.delete(`show:${npc.id}`);
+        hidden.add(npc.id);
+      }
+    }
   }
   return {
     hiddenEntities: Array.from(hidden),
-    sceneObjectStates: { ...state.sceneObjectStates, [`${sceneId}:${objPath}`]: visible },
+    sceneObjectStates: nextSceneObjectStates,
   };
 }

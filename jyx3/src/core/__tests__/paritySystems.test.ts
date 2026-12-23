@@ -429,6 +429,53 @@ describe('paritySystems — Audio, Chest, Ownership, Castration, Shop & Lua APIs
       hiddenByDefault: false,
       enterEventId: 'lua:710',
     });
+    s0.npcs.push({
+      id: 'npc_wei_0',
+      characterId: mod.protagonistId,
+      position: { x: 2, y: 0, z: 2 },
+      rotY: 0,
+      interactRadius: 2.8,
+      eventIndex: 16,
+      eventId: 'lua:938',
+      hiddenByDefault: false,
+      targetNodePaths: ['Level/Dynamic/韦小宝'],
+    });
+    const otherInnIds = ['3', '40', '60', '61'];
+    for (const innId of otherInnIds) {
+      if (!mod.scenes.some((s) => s.id === innId)) {
+        mod.scenes.push({
+          ...structuredClone(s1),
+          id: innId,
+          name: `客栈${innId}`,
+          npcs: [],
+          chests: [],
+          portals: [],
+          triggers: [],
+        });
+      }
+      const innScene = mod.scenes.find((s) => s.id === innId)!;
+      innScene.npcs.push({
+        id: `npc_wei_${innId}`,
+        characterId: mod.protagonistId,
+        position: { x: 2, y: 0, z: 2 },
+        rotY: 0,
+        interactRadius: 2.8,
+        eventIndex: 14,
+        eventId: 'lua:938',
+        hiddenByDefault: true,
+        targetNodePaths: ['Level/Dynamic/韦小宝'],
+      });
+    }
+    mod.shops = [
+      { id: s0.id, name: '客栈商店0', keeperName: '韦小宝', triggerEventId: '16', items: [] },
+      ...otherInnIds.map((id) => ({
+        id,
+        name: `客栈商店${id}`,
+        keeperName: '韦小宝',
+        triggerEventId: '14',
+        items: [],
+      })),
+    ];
     s0.portals.push({
       id: 'portal_wei',
       label: '去下个场景',
@@ -441,6 +488,7 @@ describe('paritySystems — Audio, Chest, Ownership, Castration, Shop & Lua APIs
       'events/710': `import type { StoryContext } from 'jyx3';\nexport async function run(ctx: StoryContext) { ctx.setFlag('npc_enter_ok', '1'); await ctx.modifyEvent(-2, -2, -2, -2, -2, -2, -1, -2, -2, -2, -2, -2, -2); }`,
       'events/711': `import type { StoryContext } from 'jyx3';\nexport async function run(ctx: StoryContext) { ctx.replaceSceneObject('', 'NPC/正派NPC', '1'); }`,
       'events/712': `import type { StoryContext } from 'jyx3';\nexport async function run(ctx: StoryContext) { ctx.replaceSceneObject('', 'NPC/正派NPC', '0'); }`,
+      '938': `ctx.weiShop();`,
     };
 
     useGameStore.getState().setActiveMod(mod);
@@ -467,7 +515,13 @@ describe('paritySystems — Audio, Chest, Ownership, Castration, Shop & Lua APIs
     rt = useGameStore.getState().runtime!;
     const weiKeys = Object.keys(rt.sceneObjectStates).filter((k) => k.endsWith(':Dynamic/韦小宝'));
     expect(weiKeys.length).toBe(5);
-    expect(weiKeys.filter((k) => rt.sceneObjectStates[k])).toHaveLength(1);
+    const activeWeiKeys = weiKeys.filter((k) => rt.sceneObjectStates[k]);
+    expect(activeWeiKeys).toHaveLength(1);
+    expect(rt.sceneObjectStates[`${s0.id}:Dynamic/韦小宝`]).toBe(false);
+    expect(rt.eventOverrides[`${s0.id}:16`]?.interactiveEventId).toBe('-1');
+    const destInnId = activeWeiKeys[0].split(':')[0];
+    expect(destInnId).not.toBe(s0.id);
+    expect(rt.eventOverrides[`${destInnId}:14`]?.interactiveEventId).toBe('lua:938');
   });
 
   it('Row 147: verifies Lingshe Island (scene 73) Jinhua Popo / Purple Dragon King event chain', async () => {

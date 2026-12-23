@@ -1692,6 +1692,12 @@
                 "autoTrigger": {
                   "type": "boolean",
                   "default": true
+                },
+                "targetNodePaths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 }
               },
               "required": [

@@ -36,7 +36,15 @@ import {
   type ShopConfigExtension,
 } from '../../core/extensions/coreHookTypes';
 import type { BagTabsExtension } from '../../sdk/hooks';
-import { buildItemMap, evaluateOutOfBattleSupport, expNeededForLevel, getEffectiveStats, getRoleMaxTili } from '../../core/rpg/roleLogic';
+import {
+  buildItemMap,
+  evaluateOutOfBattleSupport,
+  expNeededForLevel,
+  getEffectiveStats,
+  getManualMakeExpNeeded,
+  getManualStepExpNeeded,
+  getRoleMaxTili,
+} from '../../core/rpg/roleLogic';
 import { getModRules } from '../../core/rules/modRules';
 import type { RoleInstance } from '../../core/schema/saveSchema';
 import { t as tr, tMod } from '../../core/i18n';
@@ -321,7 +329,10 @@ export const TeamModal: React.FC<{ onClose: () => void; initialMemberId?: string
                   {kind === 'manual' && manual && (
                     <small>
                       {' '}
-                      {role.expForItem}/{manual.expNeeded}
+                      {role.expForItem}/{getManualStepExpNeeded(role, manual)}
+                      {manual.makeItems?.length && manual.expForMakeItem
+                        ? ` · ${tr('炼制')} ${role.expForMakeItem ?? 0}/${getManualMakeExpNeeded(role, manual)}`
+                        : ''}
                     </small>
                   )}
                 </strong>
@@ -907,6 +918,9 @@ function ItemEffects({ item }: { item: Item }) {
       {item.type === 'manual' && (item.needMpType === 'yin' || item.needMpType === 'yang') && (
         <span>{tr('需')}{item.needMpType === 'yin' ? tr('阴') : tr('阳')}{tr('性内力')}</span>
       )}
+      {item.setsMpType === 'harmony' && <span>{tr('调和内力')}</span>}
+      {item.setsMpType === 'yin' && <span>{tr('转为阴性内力')}</span>}
+      {item.setsMpType === 'yang' && <span>{tr('转为阳性内力')}</span>}
       {item.needCastration && <span className="ink-warning">{tr('需自宫方可习练')}</span>}
       {Object.entries(item.conditions ?? {}).map(([key, n]) => (
         <span key={key}>
@@ -917,12 +931,14 @@ function ItemEffects({ item }: { item: Item }) {
         <span>
           {tr('可炼制')}{' '}
           {item.makeItems
-            .map(
-              (mk) => {
-                const mkName = mod.items.find((it) => it.id === mk.itemId)?.name;
-                return (mkName ? tMod(mkName) : mk.itemId) + '×' + mk.count;
-              }
-            )
+            .map((mk) => {
+              const mkName = mod.items.find((it) => it.id === mk.itemId)?.name;
+              const matName = item.needMaterialId
+                ? mod.items.find((it) => it.id === item.needMaterialId)?.name
+                : undefined;
+              const costLabel = `${matName ? tMod(matName) : tr('材料')}×${mk.count}`;
+              return `${mkName ? tMod(mkName) : mk.itemId}（${tr('耗')} ${costLabel}）`;
+            })
             .join('、')}
           {item.expForMakeItem ? tr('（需经验 ') + item.expForMakeItem + '）' : ''}
         </span>

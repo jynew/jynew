@@ -438,6 +438,7 @@ export const SceneTriggerSchema = z.object({
   eventIndex: z.number().int().optional(),
   once: z.boolean().default(true),
   autoTrigger: z.boolean().default(true),
+  targetNodePaths: z.array(z.string()).optional(),
 });
 export type SceneTrigger = z.infer<typeof SceneTriggerSchema>;
 

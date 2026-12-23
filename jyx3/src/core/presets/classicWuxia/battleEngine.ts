@@ -12,6 +12,7 @@ import {
   type SpawnBattleUnitOptions,
 } from '../../extensions/coreHookTypes';
 import {
+  applyCraftedItemsToInventory,
   applyExpAndLevelUp,
   addInventoryItem,
   buildItemMap,
@@ -4542,16 +4543,9 @@ function applyBattleVictoryRewardsImpl(
       const res = applyExpAndLevelUp(member, totalExp, mod, nextInventory, hooks);
       logs.push(t('{name} 获得经验 +{totalExp}', { name: tMod(member.name), totalExp }));
       logs.push(...res.logs);
-      for (const ci of res.craftedItems) {
-        if (ci.costItemId && ci.costCount) {
-          const paid = removeInventoryItem(nextInventory, ci.costItemId, ci.costCount);
-          if (!paid.ok) continue;
-          nextInventory = paid.inventory;
-        }
-        nextInventory = addInventoryItem(nextInventory, ci.itemId, ci.count);
-        const craftedDef = mod.items.find((i) => i.id === ci.itemId);
-        logs.push(t('{name} 炼制出【{itemId}】 × {count}', { name: tMod(member.name), itemId: craftedDef?.name ? tMod(craftedDef.name) : ci.itemId, count: ci.count }));
-      }
+      const crafted = applyCraftedItemsToInventory(nextInventory, res.craftedItems, member.name, mod);
+      nextInventory = crafted.inventory;
+      logs.push(...crafted.logs);
       return res.role;
     });
 

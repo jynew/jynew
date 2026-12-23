@@ -1,6 +1,7 @@
-import type { SceneDef } from '../schema/modSchema';
+import type { SceneDef, ShopDef } from '../schema/modSchema';
+import { matchesUnityNodePath, normalizeLegacyUnityPath } from '../rpg/sceneObjects';
 
-type Override = { interactiveEventId?: string; useItemEventId?: string; enterEventId?: string };
+type Override = { interactiveEventId?: string; useItemEventId?: string; enterEventId?: string; visible?: boolean };
 type SlotIndex = 0 | 1 | 2;
 type SlotField = 'interactiveEventId' | 'useItemEventId' | 'enterEventId';
 
@@ -9,6 +10,7 @@ const SLOT_FIELDS: readonly SlotField[] = ['interactiveEventId', 'useItemEventId
 interface RepairableMod {
   scenes: SceneDef[];
   scripts?: Record<string, string>;
+  shops?: ShopDef[];
   characters?: Array<{ id: string; leaveEventId?: string }>;
 }
 
@@ -597,5 +599,126 @@ export function repairLegacyEventState(
   return {
     eventOverrides: nextOverrides ?? baseOverrides,
     eventCounters: nextCounters ?? baseCounters,
+  };
+}
+
+/**
+ * Event-slot triggers (`trig.eventIndex !== undefined`) belong to mutable scene slots controlled by
+ * `ModifyEvent` / `Add3EventNum` and must never stay permanently blocked by `triggeredOnce`.
+ */
+export function pruneSlotTriggeredOnce(
+  mod: Pick<RepairableMod, 'scenes'>,
+  triggeredOnce: string[] | undefined
+): string[] {
+  if (!triggeredOnce?.length) return [];
+  const slotTriggerIds = new Set<string>();
+  for (const scene of mod.scenes) {
+    for (const trig of scene.triggers) {
+      if (trig.eventIndex !== undefined) slotTriggerIds.add(trig.id);
+    }
+  }
+  if (slotTriggerIds.size === 0) return triggeredOnce;
+  const pruned = triggeredOnce.filter((id) => !slotTriggerIds.has(id));
+  return pruned.length === triggeredOnce.length ? triggeredOnce : pruned;
+}
+
+/**
+ * Finds the roaming merchant event ID (e.g. `lua:938`): the script that invokes `WeiShop` /
+ * `weiShop` without calling `ModifyEvent` / `modifyEvent`. Falls back to `'lua:938'`.
+ */
+export function resolveRoamingMerchantEventId(
+  mod: Pick<RepairableMod, 'scripts'>
+): string {
+  const fromScripts = Object.entries(mod.scripts ?? {})
+    .filter(([, code]) => /\bweiShop\s*\(/i.test(code) && !/\bmodifyEvent\s*\(/i.test(code))
+    .map(([key]) => (key.startsWith('lua:') || key.startsWith('ts:') ? key : `lua:${key}`));
+  if (fromScripts.length === 1) return fromScripts[0];
+
+  return 'lua:938';
+}
+
+function isObjectVisibleInScene(
+  sceneId: string,
+  npc: SceneDef['npcs'][number],
+  sceneObjectStates: Record<string, boolean>,
+  ov: Override | undefined
+): boolean {
+  if (ov?.visible === false) return false;
+  if (ov?.visible === true) return true;
+  const paths = npc.targetNodePaths ?? [];
+  if (paths.length > 0) {
+    const prefix = `${sceneId}:`;
+    let resolved: boolean | undefined;
+    for (const rawPath of paths) {
+      const cleanPath = normalizeLegacyUnityPath(rawPath.replace(/^Level\//, ''));
+      for (const k of [`${prefix}${rawPath}`, `${prefix}${cleanPath}`, `${prefix}Level/${cleanPath}`]) {
+        if (k in sceneObjectStates) resolved = sceneObjectStates[k];
+      }
+      if (resolved !== undefined) continue;
+      for (const [fullKey, val] of Object.entries(sceneObjectStates)) {
+        if (!fullKey.startsWith(prefix)) continue;
+        const storedTarget = normalizeLegacyUnityPath(fullKey.slice(prefix.length).replace(/^Level\//, ''));
+        if (matchesUnityNodePath(cleanPath, storedTarget)) {
+          resolved = val;
+        }
+      }
+    }
+    if (resolved !== undefined) return resolved;
+  }
+  return !npc.hiddenByDefault;
+}
+
+/**
+ * Repairs legacy saves where a roaming shopkeeper (e.g. 韦小宝) is visible in a shop scene but
+ * carries a stale `interactiveEventId: '-1'` override (or unpatched empty `npc.eventId`).
+ */
+export function repairRoamingShopKeepers(
+  mod: Pick<RepairableMod, 'scenes' | 'shops' | 'scripts'>,
+  sceneObjectStates: Record<string, boolean> | undefined,
+  eventOverrides: Record<string, Override> | undefined,
+  hiddenEntities: string[] | undefined
+): {
+  eventOverrides: Record<string, Override>;
+  hiddenEntities: string[];
+} {
+  const states = sceneObjectStates ?? {};
+  const overrides = eventOverrides ?? {};
+  const hiddenList = hiddenEntities ?? [];
+  const shops = mod.shops ?? [];
+  if (!shops.length) {
+    return { eventOverrides: overrides, hiddenEntities: hiddenList };
+  }
+  const merchantEventId = resolveRoamingMerchantEventId(mod);
+  let nextOverrides: Record<string, Override> | null = null;
+  let nextHiddenSet: Set<string> | null = null;
+
+  for (const shop of shops) {
+    const slot = Number(shop.triggerEventId);
+    if (shop.triggerEventId === undefined || !Number.isInteger(slot) || slot < 0) continue;
+    const scene = mod.scenes.find((s) => s.id === shop.id);
+    const npc = scene?.npcs.find((n) => n.eventIndex === slot);
+    if (!scene || !npc) continue;
+    const ovKey = `${scene.id}:${slot}`;
+    const curOv = (nextOverrides ?? overrides)[ovKey];
+    if (!isObjectVisibleInScene(scene.id, npc, states, curOv)) continue;
+    const effInter = curOv?.interactiveEventId ?? npc.eventId;
+    if (effInter && effInter !== '-1' && effInter !== 'lua:-1') continue;
+
+    nextOverrides ??= { ...overrides };
+    nextOverrides[ovKey] = {
+      ...curOv,
+      interactiveEventId: merchantEventId,
+      useItemEventId: '-1',
+      enterEventId: '-1',
+    };
+    if (hiddenList.includes(npc.id)) {
+      nextHiddenSet ??= new Set(hiddenList);
+      nextHiddenSet.delete(npc.id);
+    }
+  }
+
+  return {
+    eventOverrides: nextOverrides ?? overrides,
+    hiddenEntities: nextHiddenSet ? Array.from(nextHiddenSet) : hiddenList,
   };
 }
