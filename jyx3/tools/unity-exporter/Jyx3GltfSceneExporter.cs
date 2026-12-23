@@ -2128,10 +2128,28 @@ public static class Jyx3GltfSceneExporter
             var levelGo = GameObject.Find("Level");
             if (levelGo != null)
             {
-                foreach (var folderName in new[] { "NPC", "Dynamic", "GasWalls" })
+                foreach (var folderName in new[] { "NPC", "Dynamic", "GasWalls", "Bake/Static/stone" })
                 {
                     var sub = levelGo.transform.Find(folderName);
                     if (sub != null) addSubtreeToKeep(sub);
+                }
+                // Also keep any inactive Level/... node referenced by Lua jyx2_ReplaceSceneObject calls.
+                var luaDir = Path.Combine(Application.dataPath, "Mods", "JYX2", "Lua");
+                if (Directory.Exists(luaDir))
+                {
+                    var replaceRe = new System.Text.RegularExpressions.Regex(@"jyx2_ReplaceSceneObject\s*\([^,]*,\s*""([^""]+)""");
+                    foreach (var luaFile in Directory.GetFiles(luaDir, "ka*.lua"))
+                    {
+                        var text = File.ReadAllText(luaFile);
+                        foreach (System.Text.RegularExpressions.Match m in replaceRe.Matches(text))
+                        {
+                            var relPath = m.Groups[1].Value.Trim();
+                            if (string.IsNullOrEmpty(relPath)) continue;
+                            if (relPath.StartsWith("Level/")) relPath = relPath.Substring("Level/".Length);
+                            var sub = levelGo.transform.Find(relPath);
+                            if (sub != null) addSubtreeToKeep(sub);
+                        }
+                    }
                 }
             }
             foreach (var fw in UnityEngine.Object.FindObjectsOfType<FixWithGameRuntime>(true))
@@ -2750,8 +2768,18 @@ public static class Jyx3GltfSceneExporter
             int.TryParse(ge.gameObject.name, out evIndex);
 
             float rad = 2.6f;
+            string halfExtentsJson = "";
             var bc = ge.GetComponent<BoxCollider>();
-            if (bc != null) rad = Mathf.Clamp(Mathf.Max(bc.size.x * ge.transform.lossyScale.x, bc.size.z * ge.transform.lossyScale.z) * 0.65f, 1.6f, 8f);
+            if (bc != null)
+            {
+                float sx = bc.size.x * Mathf.Abs(ge.transform.lossyScale.x);
+                float sz = bc.size.z * Mathf.Abs(ge.transform.lossyScale.z);
+                rad = Mathf.Clamp(Mathf.Max(sx, sz) * 0.65f, 1.6f, 8f);
+                if (sx > 0.01f && sz > 0.01f)
+                {
+                    halfExtentsJson = $", \"halfExtents\": {{\"x\": {F(sx * 0.5f)}, \"z\": {F(sz * 0.5f)}}}";
+                }
+            }
 
             var targetPaths = new List<string>();
             if (ge.m_EventTargets != null)
@@ -2763,7 +2791,7 @@ public static class Jyx3GltfSceneExporter
             }
 
             eventsJson.Add(
-                $"    {{\"name\": {EscJson(ge.gameObject.name)}, \"eventIndex\": {evIndex}, \"x\": {F(ep.x)}, \"y\": {F(ep.y)}, \"z\": {F(ep.z)}, \"radius\": {F(rad)}, \"interactiveEventId\": {EscJson(ge.m_InteractiveEventId ?? "-1")}, \"useItemEventId\": {EscJson(ge.m_UseItemEventId ?? "-1")}, \"enterEventId\": {EscJson(ge.m_EnterEventId ?? "-1")}, \"targetNodePaths\": [{string.Join(",", targetPaths)}]}}"
+                $"    {{\"name\": {EscJson(ge.gameObject.name)}, \"eventIndex\": {evIndex}, \"x\": {F(ep.x)}, \"y\": {F(ep.y)}, \"z\": {F(ep.z)}, \"radius\": {F(rad)}{halfExtentsJson}, \"interactiveEventId\": {EscJson(ge.m_InteractiveEventId ?? "-1")}, \"useItemEventId\": {EscJson(ge.m_UseItemEventId ?? "-1")}, \"enterEventId\": {EscJson(ge.m_EnterEventId ?? "-1")}, \"targetNodePaths\": [{string.Join(",", targetPaths)}]}}"
             );
         }
         sb.Append($"  \"events\": [\n{string.Join(",\n", eventsJson)}\n  ],\n");

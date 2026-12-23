@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BookOpen, Download, FolderOpen, History, Save, Trash2, Upload } from 'lucide-react';
 import {
+  DEBUG_SAVE_SLOT_ID,
   filterSavesForMod,
   findModSaveSlot,
   formatSaveSlotTitle,
@@ -37,13 +38,24 @@ export function SaveSheet({
   allowDelete?: boolean;
 }) {
   useLocale();
-  const { saves, activeMod, loadFromSave, saveToSlot, pushToast, checkCanSave, checkCanLoad } =
-    useGameStore();
+  const {
+    saves,
+    tempDebugSave,
+    activeMod,
+    loadFromSave,
+    saveToSlot,
+    applyCreateTeamDebugText,
+    clearTempDebugSave,
+    pushToast,
+    checkCanSave,
+    checkCanLoad,
+  } = useGameStore();
   const [pending, setPending] = useState<{ slot: string; remove: boolean } | null>(null);
   const [pendingImport, setPendingImport] = useState<SaveImportPlan | null>(null);
   const [busy, setBusy] = useState(false);
   const [importing, setImporting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const debugFileInputRef = useRef<HTMLInputElement>(null);
   const isDesktop = isTauriRuntime();
   const modId = activeMod.meta.id;
 
@@ -63,17 +75,27 @@ export function SaveSheet({
   }, [reloadSaves]);
 
   if (importing) return <V1ImportSheet onClose={() => setImporting(false)} />;
-  const list = filterSavesForMod(saves, modId);
+  const persistedList = filterSavesForMod(saves, modId);
+  const activeTempDebug =
+    mode === 'load' && tempDebugSave && tempDebugSave.modId === modId ? tempDebugSave : null;
+  const list = activeTempDebug ? [activeTempDebug, ...persistedList] : persistedList;
   // Slot count and autosave placement follow the MOD's `saveSlots` manifest option.
-  const slots = listSaveSheetSlots(activeMod.saveSlots, mode, list);
+  const slots = listSaveSheetSlots(activeMod.saveSlots, mode, persistedList);
+  if (activeTempDebug && !slots.includes(DEBUG_SAVE_SLOT_ID)) {
+    slots.unshift(DEBUG_SAVE_SLOT_ID);
+  }
   const first = mode === 'save' ? slots[0] : slots.find((slot) => list.some((s) => s.slotId === slot));
   const act = async (slot: string, remove = false) => {
     if (busy) return;
     setBusy(true);
     try {
       if (remove) {
-        await deleteSaveSlot(slot, modId);
-        await refreshGameSaves();
+        if (slot === DEBUG_SAVE_SLOT_ID) {
+          clearTempDebugSave();
+        } else {
+          await deleteSaveSlot(slot, modId);
+          await refreshGameSaves();
+        }
       } else await saveToSlot(slot);
       setPending(null);
     } catch {
@@ -163,6 +185,18 @@ export function SaveSheet({
       }
       if (plan.overwriteCount > 0) setPendingImport(plan);
       else await finalizeImport(plan);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const handlePickDebugConfig = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || busy) return;
+    setBusy(true);
+    try {
+      const text = await file.text();
+      applyCreateTeamDebugText(text, file.name);
     } finally {
       setBusy(false);
     }
@@ -282,6 +316,17 @@ export function SaveSheet({
             <Upload size={17} />
             {t('导入存档')}
           </button>
+          {mode === 'load' && (
+            <button
+              className="ink-btn"
+              disabled={busy}
+              data-testid="save-sheet-import-debug"
+              onClick={() => debugFileInputRef.current?.click()}
+            >
+              <Upload size={17} />
+              {t('导入调试配置')}
+            </button>
+          )}
           {mode === 'load' && allowDelete && (
             <button className="ink-btn" disabled={busy} data-testid="open-v1-import" onClick={() => setImporting(true)}>
               <History size={17} />
@@ -295,6 +340,13 @@ export function SaveSheet({
             multiple
             hidden
             onChange={(e) => void handlePickImport(e)}
+          />
+          <input
+            ref={debugFileInputRef}
+            type="file"
+            accept=".txt"
+            hidden
+            onChange={(e) => void handlePickDebugConfig(e)}
           />
         </div>
       </div>

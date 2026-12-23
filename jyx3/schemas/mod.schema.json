@@ -1347,6 +1347,21 @@
                   "type": "number",
                   "default": 2.8
                 },
+                "halfExtents": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "z"
+                  ]
+                },
                 "collidable": {
                   "type": "boolean"
                 },

@@ -961,6 +961,34 @@ export function createLocalWorkspaceMiddleware(projectRoot: string) {
         return;
       }
 
+      if (rawUrl === '/__jyx3_fs__/create-team-debug' && req.method === 'GET') {
+        const parsedUrl = new URL(req.url || '/', 'http://127.0.0.1');
+        const modId = (parsedUrl.searchParams.get('modId') || '').replace(/[^a-zA-Z0-9_-]/g, '');
+        const dirParam = (parsedUrl.searchParams.get('dir') || '').trim();
+        const candidates: string[] = [];
+        if (dirParam && !dirParam.includes('..') && !path.isAbsolute(dirParam)) {
+          const baseDir = path.resolve(defaultWorkspaceDir, dirParam);
+          if (baseDir.startsWith(path.resolve(defaultWorkspaceDir))) {
+            if (modId) candidates.push(path.join(baseDir, `${modId}.CreateTeamDebug.txt`));
+            candidates.push(path.join(baseDir, 'CreateTeamDebug.txt'));
+          }
+        }
+        if (modId) candidates.push(path.resolve(process.cwd(), `${modId}.CreateTeamDebug.txt`));
+        candidates.push(path.resolve(process.cwd(), 'CreateTeamDebug.txt'));
+        for (const fp of candidates) {
+          if (fs.existsSync(fp) && fs.statSync(fp).isFile() && fs.statSync(fp).size <= 256 * 1024) {
+            sendJson(res, 200, {
+              ok: true,
+              text: fs.readFileSync(fp, 'utf8'),
+              sourcePath: fp,
+            });
+            return;
+          }
+        }
+        sendJson(res, 200, { ok: true, text: null, sourcePath: null });
+        return;
+      }
+
       if (rawUrl === '/__jyx3_fs__/workspace-state' && req.method === 'GET') {
         sendJson(res, 200, { ok: true, state: readWorkspaceStateFromDisk() });
         return;

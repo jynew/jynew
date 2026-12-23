@@ -456,6 +456,85 @@ fn collect_v1_saves(root: &Path) -> Vec<V1SaveInfo> {
     out
 }
 
+const MAX_CREATE_TEAM_DEBUG_BYTES: u64 = 256 * 1024;
+const CREATE_TEAM_DEBUG_FILENAME: &str = "CreateTeamDebug.txt";
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct CreateTeamDebugFile {
+    text: String,
+    source_path: String,
+}
+
+fn find_create_team_debug_in_dirs(
+    mod_id: &str,
+    dirs: &[PathBuf],
+) -> Result<Option<CreateTeamDebugFile>, String> {
+    let safe_mod = sanitize_id(mod_id).ok();
+    for dir in dirs {
+        if !dir.is_dir() {
+            continue;
+        }
+        let mut candidates: Vec<PathBuf> = Vec::with_capacity(2);
+        if let Some(ref safe) = safe_mod {
+            candidates.push(dir.join(format!("{safe}.{CREATE_TEAM_DEBUG_FILENAME}")));
+        }
+        candidates.push(dir.join(CREATE_TEAM_DEBUG_FILENAME));
+        for file in candidates {
+            if !file.is_file() {
+                continue;
+            }
+            let len = fs::metadata(&file)
+                .map_err(|e| format!("Failed to stat {}: {e}", file.display()))?
+                .len();
+            if len > MAX_CREATE_TEAM_DEBUG_BYTES {
+                return Err(format!(
+                    "CreateTeamDebug.txt too large ({len} bytes > {MAX_CREATE_TEAM_DEBUG_BYTES})"
+                ));
+            }
+            let text = fs::read_to_string(&file)
+                .map_err(|e| format!("Failed to read {}: {e}", file.display()))?;
+            return Ok(Some(CreateTeamDebugFile {
+                text,
+                source_path: file.to_string_lossy().into_owned(),
+            }));
+        }
+    }
+    Ok(None)
+}
+
+#[tauri::command]
+async fn read_create_team_debug(
+    app: AppHandle,
+    guard: State<'_, PathGuard>,
+    mod_id: String,
+    project_path: Option<String>,
+) -> Result<Option<CreateTeamDebugFile>, String> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(raw_proj) = project_path {
+        let trimmed = raw_proj.trim();
+        if !trimmed.is_empty() {
+            if let Ok(auth_path) = guard.check_authorized_read(trimmed) {
+                dirs.push(auth_path);
+            }
+        }
+    }
+    if let Ok(sd) = saves_dir(&app) {
+        dirs.push(sd);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            dirs.push(parent.to_path_buf());
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        dirs.push(cwd);
+    }
+    tauri::async_runtime::spawn_blocking(move || find_create_team_debug_in_dirs(&mod_id, &dirs))
+        .await
+        .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
 /// Saves of the 1.x game on this computer. Read-only: the old files are never changed.
 #[tauri::command]
 async fn list_v1_saves() -> Vec<V1SaveInfo> {
@@ -1626,6 +1705,7 @@ pub fn run() {
             list_saves,
             list_v1_saves,
             read_v1_save,
+            read_create_team_debug,
             save_game_slot,
             delete_save_slot,
             read_mod_storage,
@@ -1749,6 +1829,51 @@ mod tests {
         found.sort();
         assert_eq!(found, ["game/archive_0.dat", "game/jy_ry/zhoumu.dat"]);
         assert!(tauri::async_runtime::block_on(read_v1_save("../secret.dat".into())).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn create_team_debug_follows_priority_and_rejects_oversize() {
+        let root = std::env::temp_dir().join(format!("jyx3-ctd-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let proj = root.join("proj");
+        let saves = root.join("saves");
+        let exe = root.join("exe");
+        for d in [&proj, &saves, &exe] {
+            fs::create_dir_all(d).unwrap();
+        }
+        assert!(find_create_team_debug_in_dirs("my_mod", &[proj.clone(), saves.clone(), exe.clone()])
+            .unwrap()
+            .is_none());
+
+        fs::write(exe.join("CreateTeamDebug.txt"), "silver=1").unwrap();
+        let r1 = find_create_team_debug_in_dirs("my_mod", &[proj.clone(), saves.clone(), exe.clone()])
+            .unwrap()
+            .unwrap();
+        assert_eq!(r1.text, "silver=1");
+
+        fs::write(saves.join("CreateTeamDebug.txt"), "silver=2").unwrap();
+        let r2 = find_create_team_debug_in_dirs("my_mod", &[proj.clone(), saves.clone(), exe.clone()])
+            .unwrap()
+            .unwrap();
+        assert_eq!(r2.text, "silver=2");
+
+        fs::write(saves.join("my_mod.CreateTeamDebug.txt"), "silver=3").unwrap();
+        let r3 = find_create_team_debug_in_dirs("my_mod", &[proj.clone(), saves.clone(), exe.clone()])
+            .unwrap()
+            .unwrap();
+        assert_eq!(r3.text, "silver=3");
+
+        fs::write(proj.join("CreateTeamDebug.txt"), "silver=4").unwrap();
+        let r4 = find_create_team_debug_in_dirs("my_mod", &[proj.clone(), saves.clone(), exe.clone()])
+            .unwrap()
+            .unwrap();
+        assert_eq!(r4.text, "silver=4");
+
+        let huge = "a".repeat((MAX_CREATE_TEAM_DEBUG_BYTES as usize) + 1);
+        fs::write(proj.join("CreateTeamDebug.txt"), huge).unwrap();
+        assert!(find_create_team_debug_in_dirs("my_mod", &[proj]).is_err());
+
         let _ = fs::remove_dir_all(&root);
     }
 

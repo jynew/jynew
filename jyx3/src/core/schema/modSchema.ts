@@ -360,6 +360,7 @@ export const SceneNpcSchema = z.object({
   eventIndex: z.number().int().optional(),
   entityKind: z.enum(['npc', 'chest', 'bed', 'object']).optional(),
   interactRadius: z.number().min(0.8).max(8).default(2.8),
+  halfExtents: z.object({ x: z.number().positive(), z: z.number().positive() }).optional(),
   /** `false`: the player may walk through this character (default: a small body collider blocks). */
   collidable: z.boolean().optional(),
   hiddenByDefault: z.boolean().default(false),

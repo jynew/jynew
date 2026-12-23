@@ -74,8 +74,11 @@ export function findModSaveSlot(
   return saves.find((sv) => sv.modId === target && sv.slotId === slotId);
 }
 
+export const DEBUG_SAVE_SLOT_ID = 'debug_temp';
+
 export function formatSaveSlotTitle(slotId: string, fallbackIndex?: number): string {
   if (slotId === 'autosave') return t('自动档');
+  if (slotId === DEBUG_SAVE_SLOT_ID) return t('临时调试档');
   const slotNumMatch = /(\d+)$/.exec(slotId);
   const slotNum = slotNumMatch
     ? Number(slotNumMatch[1])

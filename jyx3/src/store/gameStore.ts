@@ -329,6 +329,8 @@ import {
   repairRoamingShopKeepers,
   resolveRoamingMerchantEventId,
 } from '../core/save/legacyTriggerRepair';
+import { buildDebugSaveFromConfig } from '../core/save/createTeamDebug';
+import { readCreateTeamDebugFile, saveWebCreateTeamDebugText } from '../platform/createTeamDebug';
 import { ENGINE_API_VERSION, satisfiesEngineApi } from '../core/runtime/engineOverrides';
 import {
   decideEnginePermission,
@@ -433,6 +435,9 @@ interface GameStoreState {
   loadingMod: boolean;
   customMods: ModPackage[];
   saves: GameSaveData[];
+  /** In-memory temporary save generated from `CreateTeamDebug.txt` (never written to cloud saves). */
+  tempDebugSave: GameSaveData | null;
+  tempDebugSource: string | null;
   /** Incremented whenever persistent MOD storage (`sdk.storage`) is hydrated or imported. */
   modStorageRev: number;
   runtime: GameRuntimeState | null;
@@ -626,6 +631,12 @@ interface GameStoreState {
   /** `game.canLoad` verdict while playing. */
   checkCanLoad: (slotId: string) => { allow: boolean; reason?: string };
   loadFromSave: (save: GameSaveData) => void;
+  syncCreateTeamDebugSave: (opts?: { forceToast?: boolean }) => Promise<GameSaveData | null>;
+  applyCreateTeamDebugText: (
+    text: string,
+    sourcePath?: string
+  ) => { ok: boolean; warnings: string[]; save: GameSaveData | null };
+  clearTempDebugSave: () => void;
 
   // Battle actions
   setBattleMode: (ui: BattleUiMode) => void;
@@ -1819,6 +1830,7 @@ export const debugConsoleHelp = () =>
 let debugInvincibleUnsub: (() => void) | null = null;
 /** Console `quickbattle 1`: battles are won without being fought. */
 let debugQuickBattle = false;
+let lastNotifiedDebugConfigKey: string | null = null;
 
 const isNumToken = (s: string | undefined) => s !== undefined && /^[+-]?\d+$/.test(s);
 
@@ -2166,6 +2178,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   loadingMod: false,
   customMods: [],
   saves: [],
+  tempDebugSave: null,
+  tempDebugSource: null,
   modStorageRev: 0,
   runtime: null,
   playerWarp: null,
@@ -2437,6 +2451,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     audioEngine.setMusicPrefix(resolveModMusicPrefix(cloned));
     if (target === 'title') {
       audioEngine.playBgm(cloned.jyx2Meta?.titleMusicId ?? '16');
+      void get().syncCreateTeamDebugSave();
     } else {
       audioEngine.stopBgm();
     }
@@ -2686,6 +2701,19 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       void runEventById(evMatch[1]);
       return true;
     }
+    if (raw === 'debugsave' || raw === 'debugsave load' || raw === 'createteam' || raw === 'createteam load') {
+      const shouldLoad = /\s+load$/i.test(raw);
+      const saved = await get().syncCreateTeamDebugSave({ forceToast: true });
+      if (!saved) {
+        pushToast(tr('未在调试配置中解析到有效条目'), 'warn');
+        return false;
+      }
+      if (shouldLoad) {
+        get().loadFromSave(saved);
+        return true;
+      }
+      return false;
+    }
     const btlMatch = /^battle\s+(.+)$/i.exec(raw);
     if (btlMatch) {
       const token = btlMatch[1].trim();
@@ -2841,6 +2869,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const mod = get().activeMod;
     audioEngine.setMusicPrefix(resolveModMusicPrefix(mod));
     audioEngine.playBgm(mod.jyx2Meta?.titleMusicId ?? '16');
+    void get().syncCreateTeamDebugSave();
     set({
       appMode: 'title',
       returnToEditorAfterTest: false,
@@ -5574,6 +5603,62 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       isEventRunning,
     };
     return normalizeGate(hooks.invokeHookSync('game.canLoad', ctx, () => ({ allow: true })), { allow: true });
+  },
+
+  syncCreateTeamDebugSave: async (opts) => {
+    const { activeMod, activeModOrigin, pushToast } = get();
+    const modId = activeMod.meta.id;
+    const binding = activeModOrigin?.binding;
+    const projectPath = binding?.backend === 'disk-path' ? binding.projectPath : undefined;
+    const workspaceDir = activeModOrigin?.sourceKind === 'local-dir' ? activeModOrigin.sourceId : undefined;
+    const found = await readCreateTeamDebugFile(modId, { projectPath, workspaceDir });
+    if (!found) {
+      if (get().tempDebugSave?.modId === modId) {
+        set({ tempDebugSave: null, tempDebugSource: null });
+      }
+      return null;
+    }
+    const built = buildDebugSaveFromConfig(activeMod, found.text, { sourcePath: found.sourcePath });
+    if (!built.hasEntries || !built.save) {
+      if (get().tempDebugSave?.modId === modId) {
+        set({ tempDebugSave: null, tempDebugSource: null });
+      }
+      return null;
+    }
+    set({ tempDebugSave: built.save, tempDebugSource: found.sourcePath });
+    const notifyKey = `${modId}::${found.sourcePath}::${found.text}`;
+    if (opts?.forceToast || lastNotifiedDebugConfigKey !== notifyKey) {
+      lastNotifiedDebugConfigKey = notifyKey;
+      pushToast(tr('已读取 CreateTeamDebug.txt，生成临时调试存档'), 'success');
+      if (built.warnings.length > 0) {
+        pushToast(tr('调试配置解析提示：{warn}', { warn: built.warnings.slice(0, 2).join('；') }), 'warn');
+      }
+    }
+    return built.save;
+  },
+
+  applyCreateTeamDebugText: (text, sourcePath) => {
+    const { activeMod, pushToast } = get();
+    const built = buildDebugSaveFromConfig(activeMod, text, { sourcePath });
+    if (!built.hasEntries || !built.save) {
+      pushToast(tr('未在调试配置中解析到有效条目'), 'warn');
+      return { ok: false, warnings: built.warnings, save: null };
+    }
+    saveWebCreateTeamDebugText(activeMod.meta.id, text);
+    lastNotifiedDebugConfigKey = `${activeMod.meta.id}::${sourcePath ?? 'manual'}::${text}`;
+    set({ tempDebugSave: built.save, tempDebugSource: sourcePath ?? 'manual' });
+    pushToast(tr('已读取 CreateTeamDebug.txt，生成临时调试存档'), 'success');
+    if (built.warnings.length > 0) {
+      pushToast(tr('调试配置解析提示：{warn}', { warn: built.warnings.slice(0, 2).join('；') }), 'warn');
+    }
+    return { ok: true, warnings: built.warnings, save: built.save };
+  },
+
+  clearTempDebugSave: () => {
+    const modId = get().activeMod.meta.id;
+    saveWebCreateTeamDebugText(modId, null);
+    lastNotifiedDebugConfigKey = null;
+    set({ tempDebugSave: null, tempDebugSource: null });
   },
 
   saveToSlot: async (requestedSlotId, requestedLabel) => {

@@ -72,6 +72,7 @@ interface ExportedMetaJson {
     y: number;
     z: number;
     radius: number;
+    halfExtents?: { x: number; z: number };
     interactiveEventId: string;
     useItemEventId: string;
     enterEventId: string;
@@ -1493,6 +1494,7 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
             y: ev.y,
             z: ev.z,
             radius: ev.radius,
+            halfExtents: ev.halfExtents,
             targetNodePaths: ev.targetNodePaths ?? [],
           })),
           teleportors: exportedMeta.portals.map((tp) => {
@@ -1536,6 +1538,7 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
             events: unityParsedForPortals.events.map((ev) => ({
               ...ev,
               radius: 2.8,
+              halfExtents: undefined as { x: number; z: number } | undefined,
               targetNodePaths: [] as string[],
             })),
             teleportors: unityParsedForPortals.teleportors.map((tp) => ({
@@ -1605,6 +1608,7 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
           name: `触发${ev.name}`,
           position: pos,
           radius: ev.radius || 3.2,
+          ...(ev.halfExtents ? { halfExtents: ev.halfExtents } : {}),
           eventId: `lua:${ev.enterEventId}`,
           eventIndex: ev.eventIndex >= 0 ? ev.eventIndex : undefined,
           once: !selfModifying,
@@ -1685,6 +1689,7 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
           eventIndex: ev.eventIndex >= 0 ? ev.eventIndex : undefined,
           entityKind: info.kind,
           interactRadius: ev.radius || 2.8,
+          ...(ev.halfExtents ? { halfExtents: ev.halfExtents } : {}),
           hiddenByDefault: isTargetHiddenInGlb(ev.targetNodePaths),
           embeddedInScene: hasReal3d,
           targetNodePaths: ev.targetNodePaths,

@@ -294,6 +294,7 @@ export interface Jyx2SceneMeta {
     y: number;
     z: number;
     radius: number;
+    halfExtents?: { x: number; z: number };
     interactiveEventId: string;
     useItemEventId: string;
     enterEventId: string;

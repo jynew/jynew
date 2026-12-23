@@ -5077,8 +5077,13 @@ export class WuxiaEngine {
       const isSlotTrigger = trig.eventIndex !== undefined;
       if (!isSlotTrigger && trig.once && this.triggeredOnce.has(trig.id)) continue;
 
-      const inside = isPointInsideTrigger(this.player.pos.x, this.player.pos.z, trig, 0);
-      const outsideHysteresis = !isPointInsideTrigger(this.player.pos.x, this.player.pos.z, trig, 0.45);
+      const metaTrigHalf =
+        !trig.halfExtents && trig.eventIndex !== undefined
+          ? this.composedScene?.meta?.events?.find((me) => me.eventIndex === trig.eventIndex)?.halfExtents
+          : undefined;
+      const effTrig = metaTrigHalf ? { ...trig, halfExtents: metaTrigHalf } : trig;
+      const inside = isPointInsideTrigger(this.player.pos.x, this.player.pos.z, effTrig, 0);
+      const outsideHysteresis = !isPointInsideTrigger(this.player.pos.x, this.player.pos.z, effTrig, 0.45);
       if (inside) {
         if (!firedOne && (!this.insideTriggerIds.has(trig.id) || initialCheck)) {
           const accepted = this.callbacks.onTriggerEnter?.(trig.id);
@@ -5105,9 +5110,22 @@ export class WuxiaEngine {
         const enterKey = `npc_enter:${npc.id}`;
         // The proxy, not the authored spot: a story move (FixWithGameRuntime) may have shifted it.
         const at = ent?.obj.position ?? npc.position;
-        const dist = Math.hypot(this.player.pos.x - at.x, this.player.pos.z - at.z);
         const rad = Math.max(1.5, npc.interactRadius);
-        if (dist <= rad) {
+        const halfExtents =
+          npc.halfExtents ??
+          this.composedScene?.meta?.events?.find((me) => me.eventIndex === npc.eventIndex)?.halfExtents;
+        const inside = halfExtents
+          ? isPointInsideTrigger(this.player.pos.x, this.player.pos.z, { position: at, radius: rad, halfExtents }, 0)
+          : Math.hypot(this.player.pos.x - at.x, this.player.pos.z - at.z) <= rad;
+        const outside = halfExtents
+          ? !isPointInsideTrigger(
+              this.player.pos.x,
+              this.player.pos.z,
+              { position: at, radius: rad, halfExtents },
+              0.45
+            )
+          : Math.hypot(this.player.pos.x - at.x, this.player.pos.z - at.z) > rad + 0.45;
+        if (inside) {
           if (!this.insideTriggerIds.has(enterKey) || initialCheck) {
             const accepted = this.callbacks.onTriggerEnter?.(enterKey);
             if (accepted !== false) {
@@ -5115,7 +5133,7 @@ export class WuxiaEngine {
               break;
             }
           }
-        } else if (dist > rad + 0.45) {
+        } else if (outside) {
           this.insideTriggerIds.delete(enterKey);
         }
       }

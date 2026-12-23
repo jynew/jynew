@@ -44,7 +44,10 @@ export const TitleScreen: React.FC = () => {
     modExtensionRuntime,
     modStorageRev,
     saves,
+    tempDebugSave,
     startNewGame,
+    loadFromSave,
+    syncCreateTeamDebugSave,
     exitToStore,
     initPersistence,
     invokeCustomLuaApi,
@@ -90,6 +93,12 @@ export const TitleScreen: React.FC = () => {
   useEffect(() => {
     audioEngine.setMusicPrefix(resolveModMusicPrefix(activeMod));
   }, [activeMod]);
+
+  const activeModOriginId = useGameStore((s) => s.activeModOrigin?.sourceId ?? '');
+  useEffect(() => {
+    if (loadingMod) return;
+    void syncCreateTeamDebugSave();
+  }, [activeMod.meta.id, activeModOriginId, loadingMod, syncCreateTeamDebugSave]);
 
   const wakeAudio = () => {
     audioEngine.setMusicPrefix(resolveModMusicPrefix(activeMod));
@@ -349,6 +358,18 @@ export const TitleScreen: React.FC = () => {
               {tMod(btn.label)}
             </button>
           ))}
+          {tempDebugSave && tempDebugSave.modId === activeMod.meta.id && (
+            <button
+              data-testid="title-temp-debug-save"
+              onClick={() => {
+                wakeAudio();
+                loadFromSave(tempDebugSave);
+              }}
+            >
+              {t('进入调试存档')}
+              <small>{t('临时调试档')}</small>
+            </button>
+          )}
           <button
             onClick={() => {
               void initPersistence();
