@@ -322,7 +322,7 @@ import type { GraphicsQuality, ViewportMode } from '../engine/core/types';
 import { deviceQuality } from '../engine/core/graphicsQuality';
 import { setActiveModI18nContext, t as tr, tMod } from '../core/i18n';
 import { applySaveTransform, transformSaveForWrite, transformSaveOnLoad } from '../core/save/saveTransforms';
-import { repairLegacyTriggerOverrides } from '../core/save/legacyTriggerRepair';
+import { repairLegacyEventState } from '../core/save/legacyTriggerRepair';
 import { ENGINE_API_VERSION, satisfiesEngineApi } from '../core/runtime/engineOverrides';
 import {
   decideEnginePermission,
@@ -2233,6 +2233,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const scene = cloned.scenes.find((s) => s.id === runtime.sceneId) ?? cloned.scenes[0];
     applySceneEntryBgm(cloned, scene);
     const playtimeMs = Math.max(0, (opts?.playtimeSec ?? 0) * 1000);
+    const repairedEvents = repairLegacyEventState(cloned, runtime.eventOverrides, runtime.eventCounters);
     set((s) => ({
       activeMod: cloned,
       activeModOrigin: opts?.origin !== undefined ? opts.origin : s.activeModOrigin,
@@ -2262,7 +2263,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       runtime: {
         ...claimStuckCompanionItems(migrateSaveSexes(runtime)),
         sceneId: scene?.id ?? runtime.sceneId,
-        eventOverrides: repairLegacyTriggerOverrides(cloned, runtime.eventOverrides),
+        eventOverrides: repairedEvents.eventOverrides,
+        eventCounters: repairedEvents.eventCounters,
         modData: runtime.modData ?? {},
         startedAtMs: Date.now() - playtimeMs,
       },
@@ -5582,6 +5584,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const targetMod = activeMod;
     const scene = targetMod.scenes.find((s) => s.id === save.sceneId) ?? targetMod.scenes[0];
     applySceneEntryBgm(targetMod, scene);
+    const repairedEvents = repairLegacyEventState(targetMod, save.eventOverrides, save.eventCounters);
     set({
       appMode: 'playing',
       activeMod: cloneMod(targetMod),
@@ -5618,8 +5621,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         openedChestIds: save.openedChestIds ?? [],
         triggeredOnce: save.triggeredOnce,
         hiddenEntities: save.hiddenEntities,
-        eventOverrides: repairLegacyTriggerOverrides(targetMod, save.eventOverrides),
-        eventCounters: save.eventCounters ?? {},
+        eventOverrides: repairedEvents.eventOverrides,
+        eventCounters: repairedEvents.eventCounters,
         eventPics: save.eventPics ?? {},
         fixObjectFlags: save.fixObjectFlags ?? {},
         sceneObjectStates: save.sceneObjectStates ?? {},
