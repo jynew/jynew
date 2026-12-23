@@ -147,6 +147,119 @@ function batchBillboardTrees(
 
 export { indexGlbNodePaths, matchesGlbPath } from '../core/glbNodeIndex';
 
+export function pruneAncestorRedundantPaths(paths: Iterable<string>): string[] {
+  const unique = Array.from(new Set(paths)).filter(Boolean);
+  unique.sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0));
+  const kept: string[] = [];
+  const keptSet = new Set<string>();
+  for (const p of unique) {
+    let covered = false;
+    let slash = p.indexOf('/');
+    while (slash > 0) {
+      if (keptSet.has(p.slice(0, slash))) {
+        covered = true;
+        break;
+      }
+      slash = p.indexOf('/', slash + 1);
+    }
+    if (!covered) {
+      keptSet.add(p);
+      kept.push(p);
+    }
+  }
+  return kept;
+}
+
+export function elevateBuriedExitLights(
+  glbRoot: THREE.Object3D,
+  meta?: Jyx2SceneMeta | null
+): number {
+  const lightbeams: THREE.Mesh[] = [];
+  glbRoot.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh) return;
+    if (
+      m.userData?.isJyx2Lightbeam ||
+      (m.name === 'ExitLight' &&
+        (m.material as THREE.ShaderMaterial | undefined)?.uniforms?.uTopFaceOnly?.value > 0.5)
+    ) {
+      lightbeams.push(m);
+    }
+  });
+  if (lightbeams.length === 0) return 0;
+
+  const sampleNavFloorY = (x: number, z: number, refY: number): number | null => {
+    const nav = meta?.navMesh;
+    if (!nav?.vertices?.length || !nav?.indices?.length) return null;
+    const verts = nav.vertices;
+    const idx = nav.indices;
+    let bestY: number | null = null;
+    let bestDiff = Infinity;
+    for (let i = 0; i + 2 < idx.length; i += 3) {
+      const i0 = idx[i] * 3;
+      const i1 = idx[i + 1] * 3;
+      const i2 = idx[i + 2] * 3;
+      const ax = verts[i0], ay = verts[i0 + 1], az = verts[i0 + 2];
+      const bx = verts[i1], by = verts[i1 + 1], bz = verts[i1 + 2];
+      const cx = verts[i2], cy = verts[i2 + 1], cz = verts[i2 + 2];
+      const v0x = cx - ax, v0z = cz - az;
+      const v1x = bx - ax, v1z = bz - az;
+      const v2x = x - ax, v2z = z - az;
+      const dot00 = v0x * v0x + v0z * v0z;
+      const dot01 = v0x * v1x + v0z * v1z;
+      const dot02 = v0x * v2x + v0z * v2z;
+      const dot11 = v1x * v1x + v1z * v1z;
+      const dot12 = v1x * v2x + v1z * v2z;
+      const denom = dot00 * dot11 - dot01 * dot01;
+      if (Math.abs(denom) < 1e-8) continue;
+      const inv = 1 / denom;
+      const u = (dot11 * dot02 - dot01 * dot12) * inv;
+      const v = (dot00 * dot12 - dot01 * dot02) * inv;
+      if (u >= -1e-3 && v >= -1e-3 && u + v <= 1.001) {
+        const y = ay + u * (cy - ay) + v * (by - ay);
+        const diff = Math.abs(y - refY);
+        if (diff <= 2.5 && diff < bestDiff) {
+          bestDiff = diff;
+          bestY = y;
+        }
+      }
+    }
+    return bestY;
+  };
+
+  glbRoot.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  let elevated = 0;
+  for (const m of lightbeams) {
+    box.setFromObject(m);
+    if (box.isEmpty()) continue;
+    const cx = (box.min.x + box.max.x) * 0.5;
+    const cz = (box.min.z + box.max.z) * 0.5;
+    const centerY = m.matrixWorld.elements[13];
+    // Top face of ExitLight is flattened toward modelMatrix[3].y by 0.16 in NativeMaterialSystem.
+    const gateTopY = centerY + (box.max.y - centerY) * 0.16;
+    const floorY = sampleNavFloorY(cx, cz, centerY);
+    if (floorY === null) continue;
+    const minTopY = floorY + 0.04;
+    if (gateTopY < minTopY - 1e-4) {
+      const deltaWorldY = minTopY - gateTopY;
+      if (m.parent) {
+        const pScale = new THREE.Vector3();
+        m.parent.getWorldScale(pScale);
+        const wp = new THREE.Vector3();
+        m.getWorldPosition(wp);
+        wp.y += deltaWorldY;
+        m.position.copy(m.parent.worldToLocal(wp));
+      } else {
+        m.position.y += deltaWorldY;
+      }
+      m.updateMatrixWorld(true);
+      elevated++;
+    }
+  }
+  return elevated;
+}
+
 /**
  * Collects all Object3D nodes (and their subtrees) that must NOT be statically batched because
  * runtime events/animations mutate them (chests, fixObjects, NPCs, portals, boat, dissolve/skinned meshes).
@@ -164,14 +277,23 @@ export function collectProtectedNodes(
     });
   };
 
-  const matchPaths = createGlbPathMatcher(nodesByPath.keys());
+  // Deduplicate ancestor prefixes first (e.g. 91_menggudaying has 32k child bone dynamicMarkers
+  // under a handful of Level/NPC/* roots) so matching stays fast instead of O(N*M).
+  const prunedPaths = pruneAncestorRedundantPaths(protectedPaths);
   const queries = new Set<string>();
-  for (const query of protectedPaths) {
+  for (const query of prunedPaths) {
     if (!query) continue;
     const clean = query.replace(/^Level\//, '');
     queries.add(query).add(`Level/${clean}`).add(clean);
   }
+  let matchPaths: ((q: string) => string[]) | null = null;
   for (const q of queries) {
+    const direct = nodesByPath.get(q);
+    if (direct && direct.length > 0) {
+      for (const node of direct) if (!protectedSet.has(node)) protectSubtree(node);
+      continue;
+    }
+    if (!matchPaths) matchPaths = createGlbPathMatcher(nodesByPath.keys());
     for (const actualPath of matchPaths(q)) {
       // A node already in the set came from an ancestor's traverse, so its subtree is in too.
       for (const node of nodesByPath.get(actualPath) ?? []) if (!protectedSet.has(node)) protectSubtree(node);
@@ -571,6 +693,7 @@ export async function composeNativeScene(
     }
 
     if (!opts.isEditor) {
+      elevateBuriedExitLights(glbRoot, meta);
       if (!terrainMesh) finishCaveCutaway(glbRoot);
       if (terrainMesh) protectedSet.add(terrainMesh);
       if (sceneDef.isWorldMap) {

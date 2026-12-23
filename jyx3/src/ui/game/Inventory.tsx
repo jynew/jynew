@@ -433,17 +433,19 @@ export const TeamModal: React.FC<{ onClose: () => void; initialMemberId?: string
                 </>
               }
             />
-            {extraActions.map((act) => (
-              <button
-                className="ink-btn"
-                key={act.id}
-                disabled={act.disabled}
-                title={act.hint ? tMod(act.hint) : undefined}
-                onClick={() => void invokeCustomLuaApi(act.actionApi, [role.characterId])}
-              >
-                {tMod(act.label)}
-              </button>
-            ))}
+            {extraActions
+              .filter((act) => act.placement !== 'footer')
+              .map((act) => (
+                <button
+                  className="ink-btn"
+                  key={act.id}
+                  disabled={act.disabled}
+                  title={act.hint ? tMod(act.hint) : undefined}
+                  onClick={() => void invokeCustomLuaApi(act.actionApi, [role.characterId])}
+                >
+                  {tMod(act.label)}
+                </button>
+              ))}
           </div>
           <footer className="ink-actions">
             {!leaveGate.hidden && (
@@ -474,6 +476,19 @@ export const TeamModal: React.FC<{ onClose: () => void; initialMemberId?: string
               <HeartPulse size={16} />
               {tr('医疗')}
             </button>
+            {extraActions
+              .filter((act) => act.placement === 'footer')
+              .map((act) => (
+                <button
+                  className="ink-btn"
+                  key={act.id}
+                  disabled={act.disabled}
+                  title={act.hint ? tMod(act.hint) : undefined}
+                  onClick={() => void invokeCustomLuaApi(act.actionApi, [role.characterId])}
+                >
+                  {tMod(act.label)}
+                </button>
+              ))}
             <button
               className="ink-btn"
               disabled={!canDepoison}
@@ -674,7 +689,15 @@ export const BagModal: React.FC<{
     if (tab === 'hidden') return it.type === 'hidden_weapon';
     return true;
   };
-  const filtered = runtime.inventory.filter((entry) => {
+  const moneyItemId = activeMod.jyx2Meta?.moneyItemId ?? '174';
+  const sourceEntries =
+    onSelectForEvent && runtime.silver > 0 && itemsById.has(moneyItemId)
+      ? [
+          { itemId: moneyItemId, count: runtime.silver },
+          ...runtime.inventory.filter((e) => e.itemId !== moneyItemId),
+        ]
+      : runtime.inventory;
+  const filtered = sourceEntries.filter((entry) => {
     const defaultVisible = isDefaultVisible(entry);
     const it = itemsById.get(entry.itemId);
     if (!hasBagFilter || !it) return defaultVisible;

@@ -1196,6 +1196,40 @@ export const CustomModPanelModal: React.FC = () => {
       );
     }
 
+    if (w.kind === 'columns') {
+      const groups = toLuaArray<NonNullable<Extract<CustomPanelWidget, { kind: 'columns' }>['groups']>[number]>(w.groups);
+      return (
+        <div
+          key={`w_cols_${idx}`}
+          className="cp-columns"
+          style={{ '--cp-cols': Math.max(1, groups.length) } as React.CSSProperties}
+        >
+          {groups.map((grp, gi) => {
+            const items = toLuaArray<CustomPanelAction>(grp.items);
+            return (
+              <div key={grp.id ?? `col_${gi}`} className="cp-column">
+                {grp.title && <div className="cp-column-title">{tMod(grp.title)}</div>}
+                <div className="cp-column-items">
+                  {items.map((act) => (
+                    <button
+                      key={act.id}
+                      type="button"
+                      data-testid={`custom-panel-action-${act.id}`}
+                      className={`cp-btn cp-btn--${act.tone ?? 'default'}`}
+                      disabled={act.disabled}
+                      onClick={() => void triggerAction(act)}
+                    >
+                      {tMod(act.label)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      );
+    }
+
     if (w.kind === 'divider') {
       return (
         <div key={`w_div_${idx}`} className="cp-divider">

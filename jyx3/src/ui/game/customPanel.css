@@ -44,7 +44,7 @@
   max-width: 980px;
 }
 .ink-cp--xl {
-  max-width: 1140px;
+  max-width: min(96vw, 1260px);
 }
 
 /* ---------- Theme: Xuan Paper Ink-Wash Scroll (Default) ---------- */
@@ -881,6 +881,47 @@
 }
 
 /* ---------- Divider ---------- */
+.cp-columns {
+  display: grid;
+  grid-template-columns: repeat(var(--cp-cols, 4), minmax(88px, 1fr));
+  gap: 8px;
+  align-items: start;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.cp-column {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.cp-column-title {
+  text-align: center;
+  font-weight: 700;
+  font-size: 13px;
+  padding: 4px 2px 5px;
+  border-bottom: 1px solid #6e523266;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cp-column-items {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.cp-column-items .cp-btn {
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 6px;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  justify-content: center;
+}
+
 .cp-divider {
   display: flex;
   align-items: center;

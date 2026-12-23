@@ -94,6 +94,8 @@ export interface RolePanelExtraAction {
   disabled?: boolean;
   /** Tooltip. */
   hint?: string;
+  /** Where to render the action in the character sheet: `'body'` (default, scroll area) or `'footer'` (inline with Heal/Depoison). */
+  placement?: 'body' | 'footer';
 }
 
 /**
@@ -836,6 +838,15 @@ export type CustomPanelWidget =
     }
   | { kind: 'list'; items: CustomPanelListItem[] }
   | { kind: 'actions'; align?: 'left' | 'center' | 'right'; items: CustomPanelAction[] }
+  | {
+      /** Multi-column vertical button lists on a single page (e.g. categorized fast-travel boards). */
+      kind: 'columns';
+      groups: Array<{
+        id?: string;
+        title?: string;
+        items: CustomPanelAction[];
+      }>;
+    }
   | { kind: 'divider'; label?: string }
   | {
       /** Board / tile grid (chess, matching games). Clicking a cell calls `cellApi` with `[panelId, row, col]`. */
