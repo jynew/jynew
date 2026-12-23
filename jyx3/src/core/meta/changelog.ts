@@ -18,6 +18,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '2.0.18',
+    date: '2026-12-23',
+    items: [
+      '修复桌面版侠启Studio 保存工程、退出确认与导出文件时卡死或未落盘的问题，目录读写改为后台异步差量保存',
+      '重构单文件 MOD（.jyx3mod.json）导入为流式解包，支持 500 MB 以上大型加密与共享包，桌面端资源直接落盘免爆内存',
+      '修复打包导出资源扫描误将脚本注释、通配符与模板字符串识别为缺失资源的问题',
+    ],
+  },
+  {
     version: '2.0.17',
     date: '2026-12-22',
     items: [

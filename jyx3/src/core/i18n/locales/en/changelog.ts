@@ -2,6 +2,9 @@ import type { TranslationCatalog } from '../../types';
 
 /** Store home footer release notes (`src/core/meta/changelog.ts`). */
 const messages: TranslationCatalog = {
+  "修复桌面版侠启Studio 保存工程、退出确认与导出文件时卡死或未落盘的问题，目录读写改为后台异步差量保存": "Fixed the desktop XiaStart STUDIO freezing or failing to write files when saving projects, confirming exit, or exporting; directory I/O now runs asynchronously in the background with diff-only writes",
+  "重构单文件 MOD（.jyx3mod.json）导入为流式解包，支持 500 MB 以上大型加密与共享包，桌面端资源直接落盘免爆内存": "Refactored single-file MOD (.jyx3mod.json) import to stream unpacking, supporting 500 MB+ protected and shared packages with direct disk staging on desktop to avoid out-of-memory failures",
+  "修复打包导出资源扫描误将脚本注释、通配符与模板字符串识别为缺失资源的问题": "Fixed export asset scanning mistakenly flagging script comments, wildcards, and template interpolations as missing assets",
   "修复桌面版在全屏或无边框模式下启动时鼠标指针不显示，以及无边框模式窗口边缘显示异常的问题": "Fixed the mouse cursor not showing when launching the desktop version in fullscreen or borderless mode, and fixed window edge glitches in borderless mode",
   "桌面版 MOD 持久化数据现会同步保存到本地存档目录，支持跨会话与 Steam 云同步保留；修复返回主菜单后状态未完全重置的问题": "Desktop MOD persistent storage now syncs to the local save directory for cross-session and Steam Cloud persistence; fixed state not resetting cleanly when returning to the title screen",
   "增强文本富格式解析，支持嵌套颜色、字号、加粗与斜体标签；游戏内控制台日志现可选中并一键复制": "Enhanced rich-text parsing to support nested colour, size, bold and italic tags; in-game console logs can now be selected and copied with one click",
