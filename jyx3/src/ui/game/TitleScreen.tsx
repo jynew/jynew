@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ScrollText, Dice5 } from 'lucide-react';
 import { Back, KeyHint } from './controls/Controls';
 import { addKeyInterceptor } from './controls/keyIntercept';
+import { useCommands } from './controls/navigation';
 import { GameSettings } from './GameSettings';
 import { GameLoadingScreen } from './GameLoadingScreen';
 import { SaveSheet } from './SaveSheet';
@@ -156,6 +157,16 @@ export const TitleScreen: React.FC = () => {
     };
     startNewGame(finalRole, false, undefined, { params: newGameParams });
   };
+
+  useCommands('stats', (cmd, source, key) => {
+    if (subView !== 'stats') return false;
+    if (cmd === 'accept' && source === 'keyboard' && key === 'enter') {
+      if (document.activeElement?.closest('[data-command="back"]')) return false;
+      handleStartGame();
+      return true;
+    }
+    return false;
+  });
 
   /** Enters naming → roll with these params once the confirmation (if any) is accepted. */
   const enterNewGame = (params: Record<string, unknown>, skipSetup = false) => {
@@ -465,7 +476,13 @@ export const TitleScreen: React.FC = () => {
               )}
               <div className="ink-actions">
                 {!rollExtra?.hideReroll && (
-                  <button className="ink-btn" data-command="alt" data-key="r x" onClick={() => handleReroll(false)}>
+                  <button
+                    className="ink-btn"
+                    data-command="alt"
+                    data-key="r x"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => handleReroll(false)}
+                  >
                     <Dice5 size={18} />
                     {t('重掷')}
                     <KeyHint keyName="R" action="alt" />

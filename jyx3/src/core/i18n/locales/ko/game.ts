@@ -1,6 +1,13 @@
 import type { TranslationCatalog } from '../../types';
 
 const messages: TranslationCatalog = {
+  "交互": "상호작용",
+  "交互提示名称": "상호작용 대상 이름",
+  "跟随 MOD": "MOD 따름",
+  "显示": "표시",
+  "隐藏": "숨김",
+  "控制探索时 NPC、宝箱与机关交互按钮是否显示目标名称；传送门始终显示目的地。": "탐색 시 NPC·상자·장치 버튼에 대상 이름을 표시할지 설정합니다(포털 목적지는 항상 표시).",
+  "场景物品模型加载失败": "장면 소품 모델 로드 실패",
   "    await ctx.talk(0, '初入江湖，前路漫漫，少侠保重！', 'talkname0', 1);": "    await ctx.talk(0, '강호에 첫발을 내디뎠으니 앞길이 머네. 소협, 몸조심하게!', 'talkname0', 1);",
   "    await ctx.talk(0, '少侠可曾准备好闯荡武林？', 'talkname0', 1);": "    await ctx.talk(0, '소협, 무림을 누빌 준비는 되었는가?', 'talkname0', 1);",
   "  sdk.log('MOD 核心扩展已就绪');": "  sdk.log('MOD 핵심 확장이 준비되었습니다');",

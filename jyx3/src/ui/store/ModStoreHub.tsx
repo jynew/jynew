@@ -273,6 +273,13 @@ export const ModStoreHub: React.FC = () => {
       };
 
       if (entry.projectPath) {
+        const srcState =
+          item.sourceKind === 'local-dir'
+            ? sources.find((s) => s.config.id === item.sourceId)
+            : undefined;
+        const isSingleRootDir =
+          item.sourceKind === 'local-dir' &&
+          srcState?.config.localPath?.toLowerCase() === entry.projectPath.toLowerCase();
         const res = await deleteLocalProject(
           {
             backend: 'disk-path',
@@ -280,7 +287,7 @@ export const ModStoreHub: React.FC = () => {
             modId: entry.id,
             format: entry.projectFormat === 'single-file' ? 'single-file' : 'directory',
           },
-          { deleteDiskFiles }
+          { deleteDiskFiles, skipHide: !deleteDiskFiles && isSingleRootDir }
         );
         if (!res.ok) {
           pushToast(res.error || t('删除失败'), 'warn');
@@ -288,9 +295,6 @@ export const ModStoreHub: React.FC = () => {
         }
         clearMatchingActiveProject();
         if (item.sourceKind === 'local-dir') {
-          const srcState = sources.find((s) => s.config.id === item.sourceId);
-          const isSingleRootDir =
-            srcState?.config.localPath?.toLowerCase() === entry.projectPath.toLowerCase();
           if (isSingleRootDir) {
             removeSource(item.sourceId);
           } else {
@@ -457,6 +461,7 @@ export const ModStoreHub: React.FC = () => {
             onClick={() => setSourceModalMode('list')}
           >
             <Database />
+            {t('数据源设置')}
             {hasSourceError && <i />}
           </button>
           <button

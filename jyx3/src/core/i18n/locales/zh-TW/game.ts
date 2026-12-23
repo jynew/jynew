@@ -1,6 +1,13 @@
 import type { TranslationCatalog } from '../../types';
 
 const messages: TranslationCatalog = {
+  "交互": "互動",
+  "交互提示名称": "互動提示名稱",
+  "跟随 MOD": "跟隨 MOD",
+  "显示": "顯示",
+  "隐藏": "隱藏",
+  "控制探索时 NPC、宝箱与机关交互按钮是否显示目标名称；传送门始终显示目的地。": "控制探索時 NPC、寶箱與機關互動按鈕是否顯示目標名稱；傳送門始終顯示目的地。",
+  "场景物品模型加载失败": "場景物品模型載入失敗",
   "    await ctx.talk(0, '初入江湖，前路漫漫，少侠保重！', 'talkname0', 1);": "    await ctx.talk(0, '初入江湖，前路漫漫，少俠保重！', 'talkname0', 1);",
   "    await ctx.talk(0, '少侠可曾准备好闯荡武林？', 'talkname0', 1);": "    await ctx.talk(0, '少俠可曾準備好闖蕩武林？', 'talkname0', 1);",
   "  sdk.log('MOD 核心扩展已就绪');": "  sdk.log('MOD 核心擴充已就緒');",

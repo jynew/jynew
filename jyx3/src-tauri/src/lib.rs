@@ -790,13 +790,33 @@ fn write_mod_project_dir_unchecked(
             return Err(format!("Unsafe relative path: {trimmed}"));
         }
         let target = root.join(&trimmed);
-        let unchanged = target.is_file()
-            && fs::read(&target).ok().as_deref() == Some(content.as_bytes());
+        let existing_bytes = if target.is_file() { fs::read(&target).ok() } else { None };
+        let existing_is_crlf = existing_bytes
+            .as_deref()
+            .is_some_and(|b| b.windows(2).any(|w| w == b"\r\n"));
+        let unchanged = existing_bytes.as_deref().is_some_and(|b| {
+            if b == content.as_bytes() {
+                return true;
+            }
+            // Treat pure CRLF vs LF differences as unchanged so Windows Git checkouts aren't
+            // dirtied on every STUDIO save when a file wasn't actually edited.
+            if existing_is_crlf && !content.contains('\r') {
+                if let Ok(existing_str) = std::str::from_utf8(b) {
+                    return existing_str.replace("\r\n", "\n") == content;
+                }
+            }
+            false
+        });
         if !unchanged {
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
-            fs::write(&target, content).map_err(|e| e.to_string())?;
+            let out_content = if existing_is_crlf && !content.contains('\r') {
+                std::borrow::Cow::Owned(content.replace('\n', "\r\n"))
+            } else {
+                std::borrow::Cow::Borrowed(content.as_str())
+            };
+            fs::write(&target, out_content.as_bytes()).map_err(|e| e.to_string())?;
         }
         written_keys.insert(prune_key(&trimmed));
     }
@@ -2061,6 +2081,29 @@ mod tests {
         assert_eq!(fs::read_to_string(root.join("mod.manifest.json")).unwrap(), "{\"v\":2}");
         assert_eq!(fs::metadata(&keep_path).unwrap().modified().unwrap(), old_mtime);
         assert!(!stale_path.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn write_mod_project_dir_skips_unchanged_crlf_and_preserves_crlf_on_edit() {
+        let root = std::env::temp_dir().join(format!("jyx3-write-crlf-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let keep_path = root.join("mod.manifest.json");
+        let edit_path = root.join("edited.json");
+        fs::write(&keep_path, "{\r\n  \"a\": 1\r\n}").unwrap();
+        fs::write(&edit_path, "{\r\n  \"b\": 1\r\n}").unwrap();
+        let old_mtime = fs::metadata(&keep_path).unwrap().modified().unwrap();
+
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let mut next = HashMap::new();
+        next.insert("mod.manifest.json".to_string(), "{\n  \"a\": 1\n}".to_string());
+        next.insert("edited.json".to_string(), "{\n  \"b\": 2\n}".to_string());
+        write_mod_project_dir_unchecked(root.to_string_lossy().to_string(), next, false, None).unwrap();
+
+        assert_eq!(fs::metadata(&keep_path).unwrap().modified().unwrap(), old_mtime);
+        assert_eq!(fs::read_to_string(&keep_path).unwrap(), "{\r\n  \"a\": 1\r\n}");
+        assert_eq!(fs::read_to_string(&edit_path).unwrap(), "{\r\n  \"b\": 2\r\n}");
         let _ = fs::remove_dir_all(&root);
     }
 }

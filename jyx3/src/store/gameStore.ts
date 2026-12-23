@@ -395,6 +395,21 @@ function loadSavedBattleCameraFollow(): boolean {
   return true;
 }
 
+export type InteractTargetNameMode = 'auto' | 'show' | 'hide';
+
+function loadSavedInteractTargetNameMode(): InteractTargetNameMode {
+  try {
+    const raw =
+      typeof localStorage !== 'undefined'
+        ? localStorage.getItem('jyx3_interact_target_name_mode')
+        : null;
+    if (raw === 'show' || raw === 'hide' || raw === 'auto') return raw;
+  } catch {
+    // Ignore storage restriction
+  }
+  return 'auto';
+}
+
 interface PendingVfxPayload {
   style: string;
   vfxConfig?: SkillVfxConfig;
@@ -455,6 +470,7 @@ interface GameStoreState {
   playerWarp: { seq: number; sceneId: string; pos: { x: number; y: number; z: number; rotY: number } } | null;
   /** Automatically frame the active unit during tactical battles. */
   battleCameraFollow: boolean;
+  interactTargetNameMode: InteractTargetNameMode;
   /** Speeds the HUD speed button cycles through (`null` = engine default). */
   battleSpeedSteps: number[] | null;
   /** `sdk.game.setSceneWeather` of the MOD `modId` (the view ignores it under any other MOD). */
@@ -553,6 +569,7 @@ interface GameStoreState {
   setGraphicsQuality: (quality: GraphicsQuality) => void;
   setViewportMode: (mode: ViewportMode) => void;
   setBattleCameraFollow: (enabled: boolean) => void;
+  setInteractTargetNameMode: (mode: InteractTargetNameMode) => void;
   pushToast: (text: string, tone?: 'info' | 'success' | 'warn') => void;
   ackCutsceneCommands: (upToId: number) => void;
   resolveCutsceneCommand: (cmdId: number) => void;
@@ -2190,6 +2207,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   autoBattle: false,
   battleSpeed: loadSavedBattleSpeed(),
   battleCameraFollow: loadSavedBattleCameraFollow(),
+  interactTargetNameMode: loadSavedInteractTargetNameMode(),
   battleSpeedSteps: null,
   sceneWeather: null,
   graphicsQuality: loadSavedQuality(),
@@ -2599,6 +2617,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       // Ignore storage restriction
     }
     set({ battleCameraFollow: enabled });
+  },
+
+  setInteractTargetNameMode: (mode) => {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('jyx3_interact_target_name_mode', mode);
+      }
+    } catch {
+      // Ignore storage restriction
+    }
+    set({ interactTargetNameMode: mode });
   },
 
   ackCutsceneCommands: (upToId) => {

@@ -19,32 +19,47 @@ export function indexGlbNodePaths(glbRoot: THREE.Object3D): IndexedGlbNodes {
     else nodesByPath.set(rawPath, [obj]);
   };
 
-  const walk = (parent: THREE.Object3D, uniquePrefix: string, rawPrefix: string) => {
+  const walk = (
+    parent: THREE.Object3D,
+    uniquePrefix: string,
+    rawPrefix: string,
+    origPrefix: string
+  ) => {
     const counts = new Map<string, number>();
     for (const child of parent.children) {
       const baseName = child.name || child.type || 'Node';
+      const origName =
+        (typeof child.userData?._jyx3OrigName === 'string' && child.userData._jyx3OrigName) ||
+        baseName;
       const nextCount = (counts.get(baseName) ?? 0) + 1;
       counts.set(baseName, nextCount);
       const uniqueSeg = nextCount === 1 ? baseName : `${baseName}#${nextCount}`;
       const uniquePath = uniquePrefix ? `${uniquePrefix}/${uniqueSeg}` : uniqueSeg;
       const rawPath = rawPrefix ? `${rawPrefix}/${baseName}` : baseName;
+      const origPath = origPrefix ? `${origPrefix}/${origName}` : origName;
 
       child.userData._jyx3NodePath = uniquePath;
       child.userData._jyx3RawPath = rawPath;
+      if (origPath !== rawPath) {
+        child.userData._jyx3OrigPath = origPath;
+      }
 
       nodeByPath.set(uniquePath, child);
       registerRaw(uniquePath, child);
       if (rawPath !== uniquePath) {
         registerRaw(rawPath, child);
       }
+      if (origPath !== uniquePath && origPath !== rawPath) {
+        registerRaw(origPath, child);
+      }
 
       if (child.children.length > 0) {
-        walk(child, uniquePath, rawPath);
+        walk(child, uniquePath, rawPath, origPath);
       }
     }
   };
 
-  walk(glbRoot, '', '');
+  walk(glbRoot, '', '', '');
   return { nodeByPath, nodesByPath };
 }
 

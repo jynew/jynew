@@ -33,7 +33,7 @@ import {
   regrantStoredDirHandles,
   savePersistedWorkspaceState,
   scanLocalDirectorySource,
-  unhideLocalProjectPath,
+  unhideLocalProjectPathOrDescendants,
 } from '../platform/localWorkspace';
 import {
   downloadSteamWorkshopItem,
@@ -187,7 +187,9 @@ function buildLocalEntries(
     });
   }
   for (const mod of customMods) {
-    if (seenIds.has(mod.meta.id)) continue;
+    // Allow imported protected test packages to appear alongside an editable local workspace
+    // project that shares the same `meta.id`, so authors don't have to remove/hide their source project.
+    if (seenIds.has(mod.meta.id) && !mod.protected) continue;
     seenIds.add(mod.meta.id);
     out.push(
       buildEntryFromModPackage(mod, {
@@ -1046,7 +1048,10 @@ export const useModStore = create<ModStoreState>((set, get) => ({
       fsHandleKey,
       addedAt: new Date().toISOString(),
     };
-    const scan = await scanLocalDirectorySource(tempCfg, { requestPermission });
+    const scan = await scanLocalDirectorySource(tempCfg, {
+      requestPermission,
+      ignoreHidden: true,
+    });
     if (!scan.ok) {
       return { ok: false, error: scan.error || tr('无法读取本地目录') };
     }
@@ -1122,7 +1127,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
       return { ok: false, error: tr('请指定本地目录路径或授权本地文件夹') };
     }
     if (cleanPath) {
-      unhideLocalProjectPath(cleanPath);
+      unhideLocalProjectPathOrDescendants(cleanPath);
     }
     const prev = await get().previewLocalDirSource({
       localPath: cleanPath,
@@ -1160,7 +1165,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     const cleanPath = localPath?.trim() || undefined;
     if (!cleanPath && !fsHandleKey) return;
     if (cleanPath) {
-      unhideLocalProjectPath(cleanPath);
+      unhideLocalProjectPathOrDescendants(cleanPath);
     }
     const existing = get().sources.find(
       (s) =>
@@ -1342,6 +1347,10 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     if (patch.url !== undefined && target.config.kind === 'remote') {
       await get().refreshSource(sourceId);
     } else if (patch.localPath !== undefined && target.config.kind === 'local-dir') {
+      const nextLocalPath = patch.localPath.trim();
+      if (nextLocalPath) {
+        unhideLocalProjectPathOrDescendants(nextLocalPath);
+      }
       await get().refreshSource(sourceId);
     }
     return { ok: true };

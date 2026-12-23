@@ -1,6 +1,13 @@
 import type { TranslationCatalog } from '../../types';
 
 const messages: TranslationCatalog = {
+  "交互": "調べる",
+  "交互提示名称": "インタラクト対象名",
+  "跟随 MOD": "MOD に従う",
+  "显示": "表示",
+  "隐藏": "非表示",
+  "控制探索时 NPC、宝箱与机关交互按钮是否显示目标名称；传送门始终显示目的地。": "探索中に NPC・宝箱・仕掛けのボタンへ対象名を表示するかを切り替えます（移動先は常に表示）。",
+  "场景物品模型加载失败": "シーンアイテムのモデル読み込みに失敗しました",
   "    await ctx.talk(0, '初入江湖，前路漫漫，少侠保重！', 'talkname0', 1);": "    await ctx.talk(0, '江湖へ踏み出したばかり、行く道は長い。若侠、ご自愛あれ！', 'talkname0', 1);",
   "    await ctx.talk(0, '少侠可曾准备好闯荡武林？', 'talkname0', 1);": "    await ctx.talk(0, '若侠、武林を駆け巡る準備はできたか？', 'talkname0', 1);",
   "  sdk.log('MOD 核心扩展已就绪');": "  sdk.log('MOD コア拡張の準備が完了しました');",

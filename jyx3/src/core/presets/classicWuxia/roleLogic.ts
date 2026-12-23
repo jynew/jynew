@@ -606,12 +606,14 @@ function applyExpAndLevelUpImpl(
         next.usePoison += manual.usePoisonGain ?? 0;
         next.dePoison += manual.dePoisonGain ?? 0;
         next.antiPoison += manual.antiPoisonGain ?? 0;
+        next.attackPoison += manual.poisonAttack ?? 0;
         next.quanzhang += manual.quanzhangGain ?? 0;
         next.yujian += manual.yujianGain ?? 0;
         next.shuadao += manual.shuadaoGain ?? 0;
         next.qimen += manual.qimenGain ?? 0;
         next.anqi += manual.anqiGain ?? 0;
         next.wuxuechangshi += manual.wuxueGain ?? 0;
+        next.pinde += manual.pindeGain ?? 0;
         if (manual.grantsZuoyouhubo) next.zuoyouhubo = true;
         if (manual.setsMpType) next.mpType = manual.setsMpType;
         next.hp += manual.maxHp;
@@ -952,8 +954,20 @@ function useItemOnRoleImpl(
     next.attack += item.attack;
     next.defence += item.defence;
     next.qinggong += item.qinggong;
+    next.heal += item.healGain ?? 0;
+    next.usePoison += item.usePoisonGain ?? 0;
+    next.dePoison += item.dePoisonGain ?? 0;
     next.antiPoison += item.antiPoisonGain ?? 0;
+    next.attackPoison += item.poisonAttack ?? 0;
+    next.quanzhang += item.quanzhangGain ?? 0;
+    next.yujian += item.yujianGain ?? 0;
+    next.shuadao += item.shuadaoGain ?? 0;
+    next.qimen += item.qimenGain ?? 0;
+    next.anqi += item.anqiGain ?? 0;
+    next.wuxuechangshi += item.wuxueGain ?? 0;
     next.pinde += item.pindeGain ?? 0;
+    if (item.grantsZuoyouhubo) next.zuoyouhubo = true;
+    if (item.setsMpType) next.mpType = item.setsMpType;
 
     const capHp = eff.maxHp + item.maxHp;
     const capMp = eff.maxMp + item.maxMp;

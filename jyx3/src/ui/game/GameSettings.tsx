@@ -401,6 +401,8 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
     setViewportMode,
     battleCameraFollow,
     setBattleCameraFollow,
+    interactTargetNameMode,
+    setInteractTargetNameMode,
     allowOnlineEngineMods,
     setAllowOnlineEngineMods,
     modExtensionRuntime,
@@ -602,6 +604,26 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
                 {t('固定')}
               </button>
             </Row>
+            <Row label={t('交互提示名称')}>
+              {(
+                [
+                  ['auto', t('跟随 MOD')],
+                  ['show', t('显示')],
+                  ['hide', t('隐藏')],
+                ] as const
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  aria-pressed={interactTargetNameMode === val}
+                  onClick={() => setInteractTargetNameMode(val)}
+                >
+                  {label}
+                </button>
+              ))}
+            </Row>
+            <p className="config-help">
+              {t('控制探索时 NPC、宝箱与机关交互按钮是否显示目标名称；传送门始终显示目的地。')}
+            </p>
             <Row label={t('界面动效')}>
               <button
                 aria-pressed={!prefs.reducedMotion}

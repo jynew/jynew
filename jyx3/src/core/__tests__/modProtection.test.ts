@@ -94,4 +94,12 @@ describe('protected MOD envelopes (Row 107)', () => {
     expect(tablesPlainMarked.items).toHaveLength(0);
     expect(tablesPlainMarked.globalErrors.length).toBeGreaterThan(0);
   });
+
+  it('does not mutate the source MOD object when packing a protected envelope (Row 164)', () => {
+    const mod = structuredClone(TEST_MOD);
+    const snapshot = JSON.stringify(mod);
+    const env = packProtectedModEnvelope(mod, { editPassword: 'pw' });
+    expect(env.protected).toBe(true);
+    expect(JSON.stringify(mod)).toBe(snapshot);
+  });
 });

@@ -251,6 +251,7 @@ export const TeamModal: React.FC<{ onClose: () => void; initialMemberId?: string
     [tr('用毒'), role.usePoison],
     [tr('解毒'), role.dePoison],
     [tr('抗毒'), role.antiPoison],
+    [tr('攻击带毒'), eff.attackPoison],
     [tr('中毒'), role.poison],
     [tr('品德'), role.pinde],
     [tr('声望'), role.shengwang],

@@ -1041,7 +1041,9 @@ export class NavMeshPathfinder {
       return [endPt];
     }
 
-    const hasActiveObstacles = this.obstacles.some((o) => o.active && o.carve);
+    const hasActiveObstacles =
+      this.obstacles.some((o) => o.active && o.carve) ||
+      this.characterObstacles.length > 0;
     const startIdx = startSnap.triIdx;
     const goalIdx = goalSnap.triIdx;
 

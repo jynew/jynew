@@ -1296,12 +1296,15 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
       qinggong: Number(it.Qinggong ?? 0),
       maxHp: Number(it.AddMaxHp ?? 0),
       maxMp: Number(it.AddMaxMp ?? 0),
-      hpRestore: Math.max(0, Number(it.AddHp ?? 0)),
+      hpRestore: type === 'hidden_weapon' ? Number(it.AddHp ?? 0) : Math.max(0, Number(it.AddHp ?? 0)),
       mpRestore: Math.max(0, Number(it.AddMp ?? 0)),
       tiliRestore: Math.max(0, Number(it.AddTili ?? 0)),
       hurtRestore: Math.max(0, Math.round(Number(it.AddHp ?? 0) / 8)),
       poisonRestore: Math.max(0, -Number(it.ChangePoisonLevel ?? 0)),
-      poisonAttack: Math.max(0, Number(it.AttackPoison ?? 0)),
+      poisonAttack:
+        type === 'hidden_weapon'
+          ? Math.max(0, Number(it.ChangePoisonLevel ?? 0), Number(it.AttackPoison ?? 0))
+          : Math.max(0, Number(it.AttackPoison ?? 0)),
       healGain: Number(it.Heal ?? 0),
       usePoisonGain: Number(it.UsePoison ?? 0),
       dePoisonGain: Number(it.DePoison ?? 0),

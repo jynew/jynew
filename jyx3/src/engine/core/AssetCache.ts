@@ -125,9 +125,24 @@ function releaseSceneTextures(owner: THREE.Object3D): void {
 }
 
 function registerSceneAssets(gltf: GLTF): GLTF {
+  const parser = (
+    gltf as unknown as {
+      parser?: {
+        associations?: Map<THREE.Object3D, { nodes?: number } | undefined>;
+        json?: { nodes?: Array<{ name?: string }> };
+      };
+    }
+  ).parser;
   const materials = new Set<THREE.Material>();
   const textures = new Set<THREE.Texture>();
   gltf.scene.traverse((obj) => {
+    const assoc = parser?.associations?.get(obj);
+    if (assoc?.nodes !== undefined) {
+      const origName = parser?.json?.nodes?.[assoc.nodes]?.name;
+      if (origName && origName !== obj.name) {
+        obj.userData._jyx3OrigName = origName;
+      }
+    }
     const mat = (obj as THREE.Mesh).material;
     if (!mat) return;
     if (Array.isArray(mat)) mat.forEach((m) => materials.add(m));
@@ -199,10 +214,16 @@ export async function fetchChestClips(): Promise<ChestClipCatalog> {
   if (!chestClipsPromise) {
     chestClipsPromise = fetch(withBasePath('/assets/jyx2-3d/chest-clips.json'))
       .then((r) => {
-        if (!r.ok) return {} as ChestClipCatalog;
+        if (!r.ok) {
+          chestClipsPromise = null;
+          return {} as ChestClipCatalog;
+        }
         return r.json() as Promise<ChestClipCatalog>;
       })
-      .catch(() => ({} as ChestClipCatalog));
+      .catch(() => {
+        chestClipsPromise = null;
+        return {} as ChestClipCatalog;
+      });
   }
   return chestClipsPromise;
 }

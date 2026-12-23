@@ -972,6 +972,11 @@ export const ModRulesSchema = z.object({
     )
     .min(1)
     .optional(),
+  /**
+   * Default visibility of target names in exploration interaction prompts (non-portal NPC/chest/trigger).
+   * Default `true` shows `对话 · <name>`; `false` shows generic `交互`. Players can override globally.
+   */
+  showInteractTargetName: z.boolean().optional(),
 });
 export type ModRules = z.infer<typeof ModRulesSchema>;
 

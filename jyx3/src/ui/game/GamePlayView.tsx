@@ -168,6 +168,7 @@ export const GamePlayView: React.FC = () => {
     cutsceneQueue,
     battleSpeed,
     battleCameraFollow,
+    interactTargetNameMode,
     pendingVfx,
     battlePopupDelayMs,
     battleStanceCue,
@@ -1268,12 +1269,20 @@ export const GamePlayView: React.FC = () => {
                     <MessagesSquare />
                   )}
                   <span>
-                    {nearTarget.kind === 'portal'
-                      ? ''
-                      : nearTarget.kind === 'chest'
-                        ? tr('查看 · ')
-                        : tr('对话 · ')}
-                    {tMod(nearTarget.label)}
+                    {nearTarget.kind === 'portal' ? (
+                      tMod(nearTarget.label)
+                    ) : (interactTargetNameMode === 'show'
+                        ? true
+                        : interactTargetNameMode === 'hide'
+                          ? false
+                          : activeMod?.rules?.showInteractTargetName !== false) ? (
+                      <>
+                        {nearTarget.kind === 'chest' ? tr('查看 · ') : tr('对话 · ')}
+                        {tMod(nearTarget.label)}
+                      </>
+                    ) : (
+                      tr('交互')
+                    )}
                   </span>
                   <KeyHint keyName="Space" action="accept" />
                 </button>

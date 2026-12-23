@@ -318,8 +318,21 @@ export function writeProjectToDisk(
   for (const [rawKey, content] of Object.entries(files)) {
     const normKey = rawKey.replace(/\\/g, '/').replace(/^\.\//, '');
     const absFile = resolveInsideRoot(absRoot, normKey);
+    let existingIsCrlf = false;
+    if (fs.existsSync(absFile) && fs.statSync(absFile).isFile()) {
+      const existing = fs.readFileSync(absFile, 'utf-8');
+      existingIsCrlf = existing.includes('\r\n');
+      if (
+        existing === content ||
+        (existingIsCrlf && !content.includes('\r') && existing.replace(/\r\n/g, '\n') === content)
+      ) {
+        normalizedKeys.add(pruneKey(normKey));
+        continue;
+      }
+    }
     fs.mkdirSync(path.dirname(absFile), { recursive: true });
-    fs.writeFileSync(absFile, content, 'utf-8');
+    const outContent = existingIsCrlf && !content.includes('\r') ? content.replace(/\n/g, '\r\n') : content;
+    fs.writeFileSync(absFile, outContent, 'utf-8');
     normalizedKeys.add(pruneKey(normKey));
     writtenCount++;
   }

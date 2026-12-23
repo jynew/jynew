@@ -382,6 +382,27 @@ export function unhideLocalProjectPath(projectPath: string): void {
   });
 }
 
+export function unhideLocalProjectPathOrDescendants(dirPath: string): void {
+  const targetKey = normalizeProjectPathKey(dirPath);
+  if (!targetKey) return;
+  const prefix = `${targetKey}/`;
+  const existing = listHiddenLocalProjectPaths();
+  let changed = false;
+  for (const p of existing) {
+    const k = normalizeProjectPathKey(p);
+    if (k === targetKey || k.startsWith(prefix)) {
+      removeHiddenLocalProjectPath(p);
+      changed = true;
+    }
+  }
+  if (changed) {
+    void savePersistedWorkspaceState({
+      recentProjectPaths: listRecentLocalProjectPaths(),
+      hiddenProjectPaths: listHiddenLocalProjectPaths(),
+    });
+  }
+}
+
 export async function detectLocalWorkspaceCapabilities(
   forceRefresh = false
 ): Promise<LocalWorkspaceCapabilities> {
@@ -676,10 +697,23 @@ export async function writeFilesToDirHandle(
       const item = entries[nextIdx++];
       const targetDir = dirHandleCache.get(item.dirRel) ?? (await ensureDir(item.dirRel));
       const existing = await tryGetFileText(targetDir, item.fileName);
-      if (existing === item.content) continue;
+      const existingIsCrlf = existing?.includes('\r\n') ?? false;
+      if (
+        existing === item.content ||
+        (existing !== null &&
+          existingIsCrlf &&
+          !item.content.includes('\r') &&
+          existing.replace(/\r\n/g, '\n') === item.content)
+      ) {
+        continue;
+      }
       const fh = await targetDir.getFileHandle(item.fileName, { create: true });
       const writable = await fh.createWritable();
-      await writable.write(item.content);
+      const outContent =
+        existingIsCrlf && !item.content.includes('\r')
+          ? item.content.replace(/\n/g, '\r\n')
+          : item.content;
+      await writable.write(outContent);
       await writable.close();
     }
   };
@@ -1034,6 +1068,7 @@ async function scanDiskDirTauri(dirPath: string): Promise<{
           // ignore non-project dir
         }
       } else if (
+        !hasRootManifest &&
         ent.name.endsWith('.json') &&
         ent.name !== 'catalog.json' &&
         ent.name !== '.jyx3-project.json' &&
@@ -1686,7 +1721,7 @@ export async function pickLocalSourceDirectory(): Promise<{
 
 export async function scanLocalDirectorySource(
   config: ModSourceConfig,
-  opts?: { requestPermission?: boolean }
+  opts?: { requestPermission?: boolean; ignoreHidden?: boolean }
 ): Promise<{
   ok: boolean;
   status: 'ready' | 'needs-permission' | 'error';
@@ -1697,7 +1732,9 @@ export async function scanLocalDirectorySource(
   handleMissing?: boolean;
   error?: string;
 }> {
-  const hiddenKeys = new Set(listHiddenLocalProjectPaths().map(normalizeProjectPathKey));
+  const hiddenKeys = opts?.ignoreHidden
+    ? new Set<string>()
+    : new Set(listHiddenLocalProjectPaths().map(normalizeProjectPathKey));
 
   if (config.localPath) {
     const cap = await detectLocalWorkspaceCapabilities();
@@ -2012,7 +2049,7 @@ export async function readModPackageFromLocalEntry(entry: ModCatalogEntry): Prom
 
 export async function deleteLocalProject(
   binding: LocalProjectBinding,
-  opts?: { deleteDiskFiles?: boolean }
+  opts?: { deleteDiskFiles?: boolean; skipHide?: boolean }
 ): Promise<{ ok: boolean; deletedDiskFiles?: boolean; error?: string }> {
   const deleteDiskFiles = Boolean(opts?.deleteDiskFiles);
   try {
@@ -2025,7 +2062,9 @@ export async function deleteLocalProject(
     if (binding.backend === 'disk-path') {
       if (!deleteDiskFiles) {
         removeRecentLocalProjectPath(binding.projectPath);
-        addHiddenLocalProjectPath(binding.projectPath);
+        if (!opts?.skipHide) {
+          addHiddenLocalProjectPath(binding.projectPath);
+        }
         await savePersistedWorkspaceState({
           recentProjectPaths: listRecentLocalProjectPaths(),
           hiddenProjectPaths: listHiddenLocalProjectPaths(),

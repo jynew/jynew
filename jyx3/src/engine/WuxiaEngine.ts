@@ -197,6 +197,7 @@ export class WuxiaEngine {
   private sceneCharacterNodes: { root: THREE.Object3D; nodes: THREE.Object3D[] } | null = null;
   private characterColliderCooldown = 0;
   private characterCollidersActive = false;
+  private activeCharacterColliderUuids = new Set<string>();
   private inputBlocked = false;
   private playerName = '小虾米';
 
@@ -414,8 +415,13 @@ export class WuxiaEngine {
       this.rotateKeys.clear();
       this.player.clearInputs();
       this.player.stopMovement(true);
+      this.activeCharacterColliderUuids.clear();
     } else {
       this.nearCooldown = 0.2;
+      if (this.mode === 'explore') {
+        this.refreshCharacterColliders();
+        this.characterColliderCooldown = 0;
+      }
     }
   }
 
@@ -1542,6 +1548,10 @@ export class WuxiaEngine {
       }
     }
     this.syncNavObstacles();
+    if (this.mode === 'explore') {
+      this.refreshCharacterColliders();
+      this.characterColliderCooldown = 0;
+    }
   }
 
   public setPlayerPosition(pos: { x: number; y: number; z: number; rotY?: number }): void {
@@ -1919,6 +1929,43 @@ export class WuxiaEngine {
       obj = createBedMesh();
     } else if (!npc.gltfUrl && npc.entityKind === 'object') {
       obj = createSteleMesh();
+    } else if (npc.gltfUrl && (npc.entityKind === 'object' || npc.entityKind === 'bed')) {
+      // Static prop models (e.g. collectible scrolls/pages) should not receive the 1.15m character shadow disc.
+      const holder = new THREE.Group();
+      holder.add(this.createLoadingPlaceholderBox(0x38bdf8));
+      const p = buildScenePropObject('altar', undefined, npc.gltfUrl, {
+        onError: (err) => {
+          this.callbacks.onEditorModelError?.(
+            `npc:${npc.id}`,
+            npc.gltfUrl!,
+            (err as Error)?.message || t('场景物品模型加载失败')
+          );
+        },
+      }).then((loaded) => {
+        if (this.disposed || this.loadSeq !== seq || this.entitySyncSeq !== syncSeq) {
+          disposeObjectSubtree(loaded);
+          return;
+        }
+        disposeObjectSubtree(holder);
+        holder.clear();
+        this.applyCurrentQuality(loaded);
+        holder.add(loaded);
+        this.tagEntitySubtree('npc', npc.id, holder);
+        if (
+          this.mode === 'editor' &&
+          this.editorSelectedTarget?.kind === 'npc' &&
+          this.editorSelectedTarget.id === npc.id
+        ) {
+          this.editor.setSelection(
+            this.editorSelectedTarget,
+            this.entityObjects,
+            true,
+            (np) => this.resolveSceneNodeObject(np)
+          );
+        }
+      });
+      pending?.push(p);
+      obj = holder;
     } else {
       obj = new THREE.Group();
       const isEmptyModel = info?.modelStyle === 'none' || customUrl === 'none';
@@ -4790,16 +4837,26 @@ export class WuxiaEngine {
     if (this.inputBlocked || sceneDef.isWorldMap) {
       if (this.characterCollidersActive) nav.setCharacterObstacles([]);
       this.characterCollidersActive = false;
+      this.activeCharacterColliderUuids.clear();
       return;
     }
     const BODY_RADIUS = 0.25;
     const AGENT_RADIUS = 0.35;
+    const COLLISION_RADIUS = BODY_RADIUS + AGENT_RADIUS;
     const optOut = new Set<THREE.Object3D>();
     for (const [path, ov] of Object.entries(sceneDef.sceneNodeOverrides ?? {})) {
       if (ov.collidable !== false) continue;
       const node = this.resolveSceneNodeObject(path);
       if (node) optOut.add(node);
     }
+    const isOptedOut = (node: THREE.Object3D): boolean => {
+      let cur: THREE.Object3D | null = node;
+      while (cur) {
+        if (optOut.has(cur)) return true;
+        cur = cur.parent;
+      }
+      return false;
+    };
     const bodies: THREE.Object3D[] = [];
     for (const npc of sceneDef.npcs) {
       const kind = npc.entityKind ?? 'npc';
@@ -4816,15 +4873,19 @@ export class WuxiaEngine {
       if (entry) bodies.push(entry.obj);
     }
     for (const node of this.collectSceneCharacterNodes()) {
-      if (!optOut.has(node)) bodies.push(node);
+      if (!isOptedOut(node)) bodies.push(node);
     }
     const obstacles: Jyx2NavObstacleMeta[] = [];
+    const nextActiveUuids = new Set<string>();
     const wp = new THREE.Vector3();
     for (const body of bodies) {
       if (!this.isHierarchyVisible(body)) continue;
       body.getWorldPosition(wp);
-      // Never trap the player inside a collider that appears on top of them.
-      if (Math.hypot(wp.x - this.player.pos.x, wp.z - this.player.pos.z) < BODY_RADIUS + AGENT_RADIUS + 0.05) continue;
+      const dist = Math.hypot(wp.x - this.player.pos.x, wp.z - this.player.pos.z);
+      // Never drop an already-active collider just because the player walked right up to its rim
+      // (~0.60m). Only defer newly appearing colliders when they actually overlap the player.
+      if (!this.activeCharacterColliderUuids.has(body.uuid) && dist < COLLISION_RADIUS - 0.03) continue;
+      nextActiveUuids.add(body.uuid);
       obstacles.push({
         nodePath: `character:${body.uuid}`,
         shape: 'capsule',
@@ -4836,6 +4897,7 @@ export class WuxiaEngine {
         axisZ: [0, 1],
       });
     }
+    this.activeCharacterColliderUuids = nextActiveUuids;
     if (obstacles.length || this.characterCollidersActive) nav.setCharacterObstacles(obstacles);
     this.characterCollidersActive = obstacles.length > 0;
   }
@@ -5303,6 +5365,7 @@ function applyChestClipAtTime(root: THREE.Object3D, clip: ChestClipData, rawTime
     let target = root.getObjectByName(track.childName);
     if (!target) {
       root.traverse((obj) => {
+        if (obj.userData?.isJyx2Outline || obj.userData?.isJyx2GhostDepth) return;
         if (!target && (obj.name === track.childName || obj.name.startsWith(track.childName))) {
           target = obj;
         }
@@ -5327,6 +5390,15 @@ function applyChestClipAtTime(root: THREE.Object3D, clip: ChestClipData, rawTime
       target.quaternion.copy(q0).slerp(q1, alpha);
     }
     target.updateMatrixWorld(true);
+    // Keep sibling outline / ghost shells aligned with the animated lid.
+    for (const key of ['_jyx2OutlineMesh', '_jyx2GhostDepthMesh'] as const) {
+      const shell = target.userData?.[key] as THREE.Object3D | undefined;
+      if (!shell) continue;
+      shell.position.copy(target.position);
+      shell.quaternion.copy(target.quaternion);
+      shell.scale.copy(target.scale);
+      shell.updateMatrixWorld(true);
+    }
   }
 }
 

@@ -1,6 +1,13 @@
 import type { TranslationCatalog } from '../../types';
 
 const messages: TranslationCatalog = {
+  "交互": "Interact",
+  "交互提示名称": "Interaction target name",
+  "跟随 MOD": "Follow MOD",
+  "显示": "Show",
+  "隐藏": "Hide",
+  "控制探索时 NPC、宝箱与机关交互按钮是否显示目标名称；传送门始终显示目的地。": "Controls whether NPC, chest, and mechanism prompts show the target name while exploring; portals always show the destination.",
+  "场景物品模型加载失败": "Failed to load scene prop model",
   "    await ctx.talk(0, '初入江湖，前路漫漫，少侠保重！', 'talkname0', 1);": "    await ctx.talk(0, 'Fresh to the Jianghu with a long road ahead—take care, Young Hero!', 'talkname0', 1);",
   "    await ctx.talk(0, '少侠可曾准备好闯荡武林？', 'talkname0', 1);": "    await ctx.talk(0, 'Are you ready to venture into the martial world, Young Hero?', 'talkname0', 1);",
   "  sdk.log('MOD 核心扩展已就绪');": "  sdk.log('MOD core extension ready');",

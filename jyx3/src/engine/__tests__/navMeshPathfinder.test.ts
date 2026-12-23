@@ -386,4 +386,67 @@ describe('NavMeshPathfinder', () => {
       expect(pf.sampleAt(wp.x, wp.z).inside).toBe(true);
     }
   });
+
+  it('routes click-to-move paths around character obstacles and keeps solid body clearance (Row 169)', () => {
+    const nav = buildGridNavMesh(10, 2);
+    const pf = new NavMeshPathfinder(nav, 8);
+    pf.setCharacterObstacles([
+      {
+        nodePath: 'character:npc-1',
+        shape: 'capsule',
+        carve: true,
+        activeByDefault: true,
+        center: [10, 0.9, 10],
+        halfExtents: [0.25, 0.9, 0.25],
+        axisX: [1, 0],
+        axisZ: [0, 1],
+      },
+    ]);
+
+    // Walking straight into the NPC stops outside the 0.60m capsule+agent radius
+    let pos = { x: 8, y: 0, z: 10 };
+    for (let i = 0; i < 60; i++) {
+      const next = pf.moveAlongNavMesh(pos, pos.x + 0.15, 10);
+      pos = { x: next.x, y: next.y, z: next.z };
+    }
+    expect(Math.hypot(pos.x - 10, pos.z - 10)).toBeGreaterThanOrEqual(0.59);
+
+    // Click-to-move routes around the character collider instead of straight through its center
+    const route = pf.findPath(new THREE.Vector3(7, 0, 10), new THREE.Vector3(13, 0, 10));
+    expect(route.length).toBeGreaterThanOrEqual(2);
+    expect(Math.hypot(route[route.length - 1].x - 13, route[route.length - 1].z - 10)).toBeLessThan(0.5);
+    for (let i = 0; i < route.length; i++) {
+      expect(Math.hypot(route[i].x - 10, route[i].z - 10)).toBeGreaterThanOrEqual(0.55);
+    }
+  });
+
+  it('seals 49_yaowangzhuang right door leaf while keeping left door opening usable (Row 171)', () => {
+    const metaPath = path.resolve(
+      process.cwd(),
+      'public',
+      'assets',
+      'jyx2-3d',
+      'scenes',
+      'jyx2',
+      '49_yaowangzhuang.meta.json'
+    );
+    const m49 = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+    const pfClosed = new NavMeshPathfinder(m49.navMesh, 8, m49.navObstacles);
+    for (const z of [10.4, 10.65, 11.0, 11.2, 11.4, 11.46, 11.5]) {
+      expect(pfClosed.isSegmentWalkable(-22.2, z, 0, -20.6, z)).toBe(false);
+    }
+
+    // Simulate 药王庄开门: deactivate Door_02 only; Door_02 (1) remains closed
+    const leftDoorIdx = m49.navObstacles.findIndex((o: { nodePath: string }) =>
+      o.nodePath.endsWith('/Door_02')
+    );
+    expect(leftDoorIdx).toBeGreaterThanOrEqual(0);
+    const openedObstacles = m49.navObstacles.map((o: object, i: number) => ({
+      ...o,
+      activeByDefault: i !== leftDoorIdx,
+    }));
+    const pfOpened = new NavMeshPathfinder(m49.navMesh, 8, openedObstacles);
+    expect(pfOpened.isSegmentWalkable(-22.2, 10.65, 0, -20.6, 10.65)).toBe(true);
+    expect(pfOpened.isSegmentWalkable(-22.2, 11.35, 0, -20.6, 11.35)).toBe(false);
+  });
 });
