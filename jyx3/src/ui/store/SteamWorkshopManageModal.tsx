@@ -290,7 +290,7 @@ export const SteamWorkshopManageModal: React.FC<SteamWorkshopManageModalProps> =
   return (
     <div
       data-testid="steam-workshop-manage-modal"
-      className="fixed inset-0 z-[125] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[125] flex items-center justify-center bg-black/75 p-4"
       onClick={() => {
         if (!submitting && !deleting && !loadingProjectPkg) onClose();
       }}

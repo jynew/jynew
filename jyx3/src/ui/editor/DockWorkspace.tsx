@@ -364,7 +364,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
         {isDropTarget && !isSelfSoloDrop && dragState.targetZone && (
           <div className="pointer-events-none absolute inset-0 z-40">
             <div
-              className="absolute flex items-center justify-center rounded-lg border-2 border-sky-400 bg-sky-500/20 shadow-[0_0_20px_rgba(56,189,248,0.35)] backdrop-blur-[1px] transition-all duration-75"
+              className="absolute flex items-center justify-center rounded-lg border-2 border-sky-400 bg-sky-500/20 shadow-[0_0_20px_rgba(56,189,248,0.35)] transition-all duration-75"
               style={DROP_ZONE_STYLE[dragState.targetZone]}
             >
               <span className="rounded-md bg-stone-950/90 px-2.5 py-1 text-xs font-bold text-sky-200 shadow">

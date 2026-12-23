@@ -11,6 +11,9 @@ import { useControls } from './controlStore';
 import { runKeyInterceptors } from './keyIntercept';
 import {
   applyAxes,
+  clearPointerFocus,
+  markPointerDown,
+  markPointerFocus,
   navigate,
   rememberFocus,
   scrollActive,
@@ -106,6 +109,7 @@ export function startControls() {
     }
     if (!root) return;
     clearAxes();
+    clearPointerFocus();
     state().useDevice('keyboard');
     html.dataset.nav = 'keys';
     const k = e.key.toLowerCase();
@@ -173,6 +177,9 @@ export function startControls() {
       if (Math.hypot(e.clientX - lastPointer.x, e.clientY - lastPointer.y) < 5) return;
     }
     lastPointer = { x: e.clientX, y: e.clientY };
+    if (e.type === 'pointerdown') {
+      markPointerDown(e.target);
+    }
     clearAxes();
     state().useDevice(touch ? 'touch' : 'mouse');
     html.dataset.nav = 'pointer';
@@ -194,6 +201,14 @@ export function startControls() {
     else resume();
   };
   function focusIn(e: FocusEvent) {
+    if (html.dataset.nav === 'pointer') {
+      markPointerFocus(e.target);
+      if (e.target instanceof HTMLElement && e.target.matches('input, textarea, select, [contenteditable="true"]')) {
+        rememberFocus(e.target);
+      }
+      return;
+    }
+    markPointerFocus(null);
     rememberFocus(e.target);
   }
   function disconnect(e: GamepadEvent) {
@@ -260,6 +275,7 @@ export function startControls() {
       if (sample.active) {
         active = device.index;
         usingPad = true;
+        clearPointerFocus();
         state().useDevice('gamepad');
         html.dataset.nav = 'keys';
         scheduleFocus();

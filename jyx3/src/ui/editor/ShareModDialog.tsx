@@ -110,7 +110,7 @@ export const ShareModDialog: React.FC<{
 
   return (
     <div
-      className="fixed inset-0 z-[110] flex items-center justify-center bg-black/65 p-3 backdrop-blur-sm"
+      className="fixed inset-0 z-[110] flex items-center justify-center bg-black/65 p-3"
       role="dialog"
       aria-modal="true"
       aria-label={t('导出与分享')}

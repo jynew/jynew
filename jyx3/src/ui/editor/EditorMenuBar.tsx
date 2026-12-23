@@ -694,7 +694,7 @@ export const EditorMenuBar: React.FC<EditorMenuBarProps> = ({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/70 p-4"
           onClick={() => setHelpOpen(false)}
         >
           <div

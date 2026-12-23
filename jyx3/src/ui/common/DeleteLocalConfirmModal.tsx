@@ -55,7 +55,7 @@ export const DeleteLocalConfirmModal: React.FC<DeleteLocalConfirmModalProps> = (
       aria-modal="true"
       aria-label={title}
       data-testid="delete-local-confirm-modal"
-      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/80 p-4"
       onClick={() => {
         if (!busy) onCancel();
       }}

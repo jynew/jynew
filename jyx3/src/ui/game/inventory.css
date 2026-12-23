@@ -159,8 +159,21 @@
   font-size: 1.34em;
 }
 .team-mp {
-  color: #3c5172;
+  padding: 0.08em 0.58em;
+  border-radius: 999px;
+  background: rgba(34, 28, 22, 0.84);
+  font-weight: 600;
+  color: #f6f4ec;
   white-space: nowrap;
+}
+.team-mp.yang {
+  color: #f0c24b;
+}
+.team-mp.yin {
+  color: #c79af5;
+}
+.team-mp.harmony {
+  color: #f6f4ec;
 }
 .team-data .ink-vitals {
   gap: 0.55em;
@@ -283,29 +296,43 @@
   min-width: 0;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
   aspect-ratio: 1.08;
-  padding: 7% 4% 5%;
+  padding: 5% 6% 5%;
   border: 1px solid var(--rule);
   background: #fffdf536;
-  gap: 5%;
+  gap: 3%;
+}
+.item-cell-meta {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  min-height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  flex: none;
 }
 .item-grid button .ink-object {
-  width: 62%;
-  max-height: 74%;
+  flex: 1;
+  min-height: 0;
+  width: 58%;
+  max-height: 58%;
 }
 .item-grid button .ink-seal {
-  position: absolute;
-  top: 7%;
-  left: 6%;
+  position: static;
+  flex: none;
   font-size: 10px;
 }
 .item-grid button small {
-  position: absolute;
-  right: 7%;
-  top: 5%;
+  position: static;
+  margin-left: auto;
+  font-size: clamp(11px, 0.78em, 13px);
+  line-height: 1.15;
   font-weight: 600;
   color: var(--gold);
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 .item-grid button > span:last-child {

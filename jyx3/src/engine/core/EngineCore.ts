@@ -90,6 +90,14 @@ export class EngineCore {
   private resizeListeners: Array<(w: number, h: number) => void> = [];
   private exposureListeners: Array<(exp: number) => void> = [];
   private resizeObserver: ResizeObserver | null = null;
+  private resizeRafId: number | null = null;
+  private resizeRetryTimer: number | null = null;
+  private lastAppliedW = 0;
+  private lastAppliedH = 0;
+  private lastAppliedDpr = 0;
+  private contextLost = false;
+  private contextLostListeners: Array<() => void> = [];
+  private contextRestoredListeners: Array<() => void> = [];
   private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private disposed = false;
 
@@ -112,23 +120,32 @@ export class EngineCore {
       antialias: false,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(this.computeEffectivePixelRatio(w, h));
-    this.renderer.setSize(w, h);
+    const initDpr = this.computeEffectivePixelRatio(w, h);
+    this.renderer.setPixelRatio(initDpr);
+    this.renderer.setSize(w, h, false);
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.display = 'block';
+    this.lastAppliedW = w;
+    this.lastAppliedH = h;
+    this.lastAppliedDpr = initDpr;
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.toneMappingExposure = this.exposure;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = GRAPHICS_PROFILES[quality].shadowSize > 0;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
+    this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored);
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(50, w / h, 0.25, 2400);
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
     this.pmrem.compileEquirectangularShader();
 
-    window.addEventListener('resize', this.onResize);
+    window.addEventListener('resize', this.scheduleResize);
     if (typeof ResizeObserver !== 'undefined') {
-      this.resizeObserver = new ResizeObserver(() => this.onResize());
+      this.resizeObserver = new ResizeObserver(() => this.scheduleResize());
       this.resizeObserver.observe(container);
     }
   }
@@ -267,21 +284,101 @@ export class EngineCore {
     };
   }
 
-  private onResize = (): void => {
-    if (this.disposed) return;
-    const w = Math.max(1, this.container.clientWidth);
-    const h = Math.max(1, this.container.clientHeight);
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(this.computeEffectivePixelRatio(w, h));
-    this.renderer.setSize(w, h);
-    for (const cb of this.resizeListeners) cb(w, h);
+  public isContextLost(): boolean {
+    return this.contextLost;
+  }
+
+  public onContextLost(cb: () => void): () => void {
+    this.contextLostListeners.push(cb);
+    return () => {
+      this.contextLostListeners = this.contextLostListeners.filter((x) => x !== cb);
+    };
+  }
+
+  public onContextRestored(cb: () => void): () => void {
+    this.contextRestoredListeners.push(cb);
+    return () => {
+      this.contextRestoredListeners = this.contextRestoredListeners.filter((x) => x !== cb);
+    };
+  }
+
+  private handleContextLost = (e: Event): void => {
+    e.preventDefault();
+    this.contextLost = true;
+    for (const cb of this.contextLostListeners) cb();
   };
+
+  private handleContextRestored = (): void => {
+    this.contextLost = false;
+    this.lastAppliedW = 0;
+    this.lastAppliedH = 0;
+    this.lastAppliedDpr = 0;
+    for (const cb of this.contextRestoredListeners) cb();
+    this.applyResizeNow();
+  };
+
+  private scheduleResize = (): void => {
+    if (this.disposed || this.resizeRafId !== null) return;
+    if (typeof requestAnimationFrame === 'function') {
+      this.resizeRafId = requestAnimationFrame(() => {
+        this.resizeRafId = null;
+        this.applyResizeNow();
+      });
+    } else {
+      this.applyResizeNow();
+    }
+  };
+
+  private onResize = (): void => {
+    this.scheduleResize();
+  };
+
+  private applyResizeNow(): void {
+    if (this.disposed || this.contextLost) return;
+    const rawW = this.container.clientWidth;
+    const rawH = this.container.clientHeight;
+    // Skip transient 0x0 / minimized Win32 style-switch frames so FBOs never shrink to 1x1.
+    if (rawW < 16 || rawH < 16) {
+      if (this.resizeRetryTimer === null && typeof window !== 'undefined') {
+        this.resizeRetryTimer = window.setTimeout(() => {
+          this.resizeRetryTimer = null;
+          this.scheduleResize();
+        }, 120);
+      }
+      return;
+    }
+    const dpr = this.computeEffectivePixelRatio(rawW, rawH);
+    if (
+      rawW === this.lastAppliedW &&
+      rawH === this.lastAppliedH &&
+      Math.abs(dpr - this.lastAppliedDpr) < 1e-3
+    ) {
+      return;
+    }
+    this.lastAppliedW = rawW;
+    this.lastAppliedH = rawH;
+    this.lastAppliedDpr = dpr;
+    this.camera.aspect = rawW / rawH;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(rawW, rawH, false);
+    for (const cb of this.resizeListeners) cb(rawW, rawH);
+  }
 
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    window.removeEventListener('resize', this.onResize);
+    if (this.resizeRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.resizeRafId);
+      this.resizeRafId = null;
+    }
+    if (this.resizeRetryTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.resizeRetryTimer);
+      this.resizeRetryTimer = null;
+    }
+    window.removeEventListener('resize', this.scheduleResize);
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
     this.resizeObserver?.disconnect();
     if (this.envRenderTarget) {
       this.envRenderTarget.dispose();

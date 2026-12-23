@@ -408,6 +408,20 @@ export class WuxiaEngine {
     this.applyVisibilityFlags();
   }
 
+  private overlayRenderMode: 'normal' | 'slow' | 'paused' = 'normal';
+  private lastOverlayRenderMs = 0;
+
+  public setOverlayRenderMode(mode: 'normal' | 'slow' | 'paused'): void {
+    if (this.overlayRenderMode === mode) return;
+    const wasThrottled = this.overlayRenderMode !== 'normal';
+    this.overlayRenderMode = mode;
+    if (mode === 'normal' && wasThrottled) {
+      // Discard accumulated delta so DRS / physics never see a stall spike on modal close.
+      this.core.clock.getDelta();
+      this.lastFrameTimeMs = performance.now();
+    }
+  }
+
   public setInputBlocked(blocked: boolean): void {
     this.inputBlocked = blocked;
     if (blocked) {
@@ -4352,10 +4366,27 @@ export class WuxiaEngine {
     const tick = () => {
       if (this.disposed) return;
       this.rafId = requestAnimationFrame(tick);
+      if (this.core.isContextLost()) return;
       const nowMs = performance.now();
+      if (this.mode !== 'editor') {
+        if (this.overlayRenderMode === 'paused') {
+          this.lastFrameTimeMs = nowMs;
+          this.core.clock.getDelta();
+          return;
+        }
+        if (this.overlayRenderMode === 'slow' && nowMs - this.lastOverlayRenderMs < 100) {
+          this.lastFrameTimeMs = nowMs;
+          this.core.clock.getDelta();
+          return;
+        }
+      }
       const rawFrameMs = this.lastFrameTimeMs > 0 ? nowMs - this.lastFrameTimeMs : 16.6;
       this.lastFrameTimeMs = nowMs;
-      this.core.recordFrameTime(rawFrameMs);
+      if (this.overlayRenderMode === 'normal') {
+        this.core.recordFrameTime(rawFrameMs);
+      } else {
+        this.lastOverlayRenderMs = nowMs;
+      }
       const dt = Math.min(0.05, this.core.clock.getDelta());
       const elapsed = this.core.clock.elapsedTime;
       if (this.frameListeners.size > 0) {

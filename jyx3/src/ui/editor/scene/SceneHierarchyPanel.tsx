@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDownToLine,
   Box,
@@ -447,26 +448,12 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
           ))}
         </div>
 
-        <select
-          value={
-            filteredScenes.some((s) => s.id === scene.id)
-              ? scene.id
-              : (filteredScenes[0]?.id ?? scene.id)
-          }
-          onChange={(e) => onSelectSceneId(e.target.value)}
-          className="w-full rounded-md border border-stone-700 bg-stone-950 px-2 py-1 text-[11px] text-stone-100 focus:border-amber-500 focus:outline-none"
-        >
-          {filteredScenes.length === 0 ? (
-            <option value={scene.id}>{t('（当前分类暂无场景）')}</option>
-          ) : (
-            filteredScenes.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.isBattleScene ? t('[战斗] ') : s.isWorldMap ? t('[大地图] ') : ''}
-                {s.name} ({s.id}){s.id === mod.startSceneId ? t(' [初始]') : ''}
-              </option>
-            ))
-          )}
-        </select>
+        <SceneSearchablePicker
+          scenes={filteredScenes}
+          activeSceneId={scene.id}
+          startSceneId={mod.startSceneId}
+          onSelectSceneId={onSelectSceneId}
+        />
 
         {extractableArenaCount > 0 && (
           <button
@@ -991,5 +978,233 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
         </div>
       )}
     </div>
+  );
+};
+
+function fuzzyMatchScore(text: string, query: string): number {
+  const hay = text.toLowerCase();
+  const q = query.trim().toLowerCase();
+  if (!q) return 0;
+  const idx = hay.indexOf(q);
+  if (idx >= 0) return 1000 - idx;
+  let qi = 0;
+  let score = 0;
+  let streak = 0;
+  for (let i = 0; i < hay.length && qi < q.length; i++) {
+    if (hay[i] === q[qi]) {
+      qi++;
+      streak++;
+      score += 10 + streak * 4;
+    } else {
+      streak = 0;
+    }
+  }
+  return qi === q.length ? score : -1;
+}
+
+const SceneSearchablePicker: React.FC<{
+  scenes: SceneDef[];
+  activeSceneId: string;
+  startSceneId: string;
+  onSelectSceneId: (id: string) => void;
+}> = ({ scenes, activeSceneId, startSceneId, onSelectSceneId }) => {
+  useLocale();
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [highlightIdx, setHighlightIdx] = useState(0);
+  const [rect, setRect] = useState<{ left: number; top: number; width: number; maxHeight: number } | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const selectedScene =
+    scenes.find((s) => s.id === activeSceneId) ?? scenes[0] ?? null;
+
+  const formatSceneLabel = (s: SceneDef) =>
+    `${s.isBattleScene ? t('[战斗] ') : s.isWorldMap ? t('[大地图] ') : ''}${s.name} (${s.id})${s.id === startSceneId ? t(' [初始]') : ''}`;
+
+  const matched = useMemo(() => {
+    const q = query.trim();
+    if (!q) return scenes;
+    return scenes
+      .map((s, idx) => {
+        const score = Math.max(
+          fuzzyMatchScore(s.name, q),
+          fuzzyMatchScore(s.id, q),
+          fuzzyMatchScore(`${s.name} ${s.id}`, q)
+        );
+        return { s, idx, score };
+      })
+      .filter((x) => x.score >= 0)
+      .sort((a, b) => b.score - a.score || a.idx - b.idx)
+      .map((x) => x.s);
+  }, [scenes, query]);
+
+  const updatePosition = () => {
+    const el = triggerRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const spaceBelow = Math.max(120, window.innerHeight - r.bottom - 12);
+    const spaceAbove = Math.max(120, r.top - 12);
+    const openUp = spaceBelow < 220 && spaceAbove > spaceBelow;
+    const maxHeight = Math.min(340, openUp ? spaceAbove : spaceBelow);
+    const width = Math.max(r.width, 240);
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8));
+    setRect({
+      left,
+      top: openUp ? Math.max(8, r.top - Math.min(maxHeight, 340) - 4) : r.bottom + 4,
+      width,
+      maxHeight,
+    });
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    updatePosition();
+    setQuery('');
+    const curIdx = Math.max(0, scenes.findIndex((s) => s.id === activeSceneId));
+    setHighlightIdx(curIdx);
+    const raf = requestAnimationFrame(() => inputRef.current?.focus());
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (triggerRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onResize = () => updatePosition();
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('resize', onResize);
+    window.addEventListener('scroll', onResize, true);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('scroll', onResize, true);
+    };
+  }, [open, activeSceneId, scenes]);
+
+  useEffect(() => {
+    setHighlightIdx(0);
+  }, [query]);
+
+  useEffect(() => {
+    if (!open) return;
+    const item = listRef.current?.querySelector<HTMLElement>(`[data-scene-opt-idx="${highlightIdx}"]`);
+    item?.scrollIntoView({ block: 'nearest' });
+  }, [highlightIdx, open]);
+
+  const choose = (s: SceneDef) => {
+    onSelectSceneId(s.id);
+    setOpen(false);
+  };
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        data-testid="scene-picker-trigger"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        disabled={scenes.length === 0}
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between gap-1.5 rounded-md border border-stone-700 bg-stone-950 px-2 py-1 text-left text-[11px] text-stone-100 hover:border-stone-500 focus:border-amber-500 focus:outline-none disabled:opacity-50"
+      >
+        <span className="min-w-0 truncate">
+          {selectedScene ? formatSceneLabel(selectedScene) : t('（当前分类暂无场景）')}
+        </span>
+        <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-stone-400 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open &&
+        rect &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            data-testid="scene-picker-popover"
+            style={{
+              position: 'fixed',
+              left: rect.left,
+              top: rect.top,
+              width: rect.width,
+              maxHeight: rect.maxHeight,
+              zIndex: 9999,
+            }}
+            className="flex flex-col overflow-hidden rounded-md border border-stone-600 bg-stone-950 text-[11px] text-stone-100 shadow-2xl"
+          >
+            <div className="flex items-center gap-1.5 border-b border-stone-800 px-2 py-1.5">
+              <Search className="h-3.5 w-3.5 shrink-0 text-stone-500" />
+              <input
+                ref={inputRef}
+                type="text"
+                data-testid="scene-picker-search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setOpen(false);
+                    triggerRef.current?.focus();
+                  } else if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setHighlightIdx((i) => Math.min(Math.max(0, matched.length - 1), i + 1));
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setHighlightIdx((i) => Math.max(0, i - 1));
+                  } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    const hit = matched[highlightIdx] ?? matched[0];
+                    if (hit) choose(hit);
+                  }
+                }}
+                placeholder={t('搜索地图名或 ID…')}
+                className="min-w-0 flex-1 bg-transparent text-[11px] text-stone-100 placeholder:text-stone-500 focus:outline-none"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  className="text-stone-500 hover:text-stone-200"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+              <span className="shrink-0 text-[10px] text-stone-500">{matched.length}</span>
+            </div>
+            <div ref={listRef} role="listbox" className="min-h-0 flex-1 overflow-y-auto py-1">
+              {matched.length === 0 ? (
+                <div className="px-2.5 py-3 text-center text-stone-500">{t('无匹配地图')}</div>
+              ) : (
+                matched.map((s, idx) => {
+                  const active = s.id === activeSceneId;
+                  const hi = idx === highlightIdx;
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      data-scene-opt-idx={idx}
+                      onMouseEnter={() => setHighlightIdx(idx)}
+                      onClick={() => choose(s)}
+                      className={`flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left ${
+                        hi
+                          ? 'bg-amber-500/20 text-amber-100'
+                          : active
+                            ? 'bg-stone-800 text-amber-200'
+                            : 'text-stone-200 hover:bg-stone-800/80'
+                      }`}
+                    >
+                      <span className="min-w-0 truncate">{formatSceneLabel(s)}</span>
+                      {active && <span className="shrink-0 text-[10px] text-amber-400">●</span>}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
+    </>
   );
 };

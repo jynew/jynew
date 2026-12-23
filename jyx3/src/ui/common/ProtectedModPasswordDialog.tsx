@@ -18,7 +18,7 @@ export const ProtectedModPasswordDialog: React.FC<{
 
   return (
     <div
-      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/70 p-4"
       role="dialog"
       aria-modal="true"
       aria-label={t('输入编辑解锁密码')}

@@ -1098,7 +1098,7 @@ export const SteamWorkshopPage: React.FC = () => {
       )}
       {publishPickerOpen && (
         <div
-          className="fixed inset-0 z-[125] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[125] flex items-center justify-center bg-black/75 p-4"
           onClick={() => setPublishPickerOpen(false)}
         >
           <div

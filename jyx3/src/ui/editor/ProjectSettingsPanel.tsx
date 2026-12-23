@@ -634,7 +634,7 @@ export const ProjectSettingsPanel: React.FC = () => {
       {/* Right Main Settings Workspace */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Sticky Top Section Header */}
-        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-stone-800/80 bg-stone-950/90 px-5 py-3 backdrop-blur-sm sm:px-7">
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-stone-800/80 bg-stone-950/90 px-5 py-3 sm:px-7">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-bold text-stone-100">

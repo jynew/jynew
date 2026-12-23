@@ -183,6 +183,7 @@ function DisplayModeSection() {
   const { t } = useI18n();
   const [state, setState] = useState<DisplayState | null>(null);
   const [failed, setFailed] = useState(false);
+  const [applying, setApplying] = useState(false);
   const [softCursor, setSoftCursor] = useState(() => getSoftwareCursorEnabled());
   useEffect(() => {
     let alive = true;
@@ -196,17 +197,23 @@ function DisplayModeSection() {
   if (!state) return null;
   const { settings } = state;
   const apply = (next: Partial<DisplayState['settings']>) => {
+    if (applying) return;
     setFailed(false);
+    setApplying(true);
     setDisplaySettings({ ...settings, ...next })
       .then((s) => {
         if (s) setState(s);
+        for (const delay of [150, 400]) {
+          window.setTimeout(() => window.dispatchEvent(new Event('resize')), delay);
+        }
         if (next.mode === 'fullscreen' && !getSoftwareCursorEnabled()) {
           useGameStore
             .getState()
             .pushToast(t('已切换为全屏模式（若鼠标指针不可见，可按 F9 开启软绘指针）'), 'info');
         }
       })
-      .catch(() => setFailed(true));
+      .catch(() => setFailed(true))
+      .finally(() => setApplying(false));
   };
   const current = resolutionKey(settings.width, settings.height);
   const sizes: [string, number | null, number | null][] = [
@@ -221,6 +228,7 @@ function DisplayModeSection() {
         {DISPLAY_MODES.map((mode) => (
           <button
             key={mode}
+            disabled={applying}
             data-default={settings.mode === mode || undefined}
             aria-pressed={settings.mode === mode}
             onClick={() => apply({ mode })}
@@ -234,6 +242,7 @@ function DisplayModeSection() {
           {sizes.map(([key, w, h]) => (
             <button
               key={key}
+              disabled={applying}
               aria-pressed={current === key}
               onClick={() => apply({ width: w, height: h })}
             >

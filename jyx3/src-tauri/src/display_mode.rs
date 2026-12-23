@@ -65,14 +65,16 @@ const COMMON_RESOLUTIONS: &[[u32; 2]] = &[
 /// `tauri.conf.json`).
 const MIN_LOGICAL: [f64; 2] = [960.0, 640.0];
 
-/// Sizes that fit inside the monitor (leaving room for the title bar) and stay above the
-/// window's minimum logical size at the monitor's scale factor.
+/// Sizes that fit inside the monitor (leaving room for window borders and title bar) and stay
+/// above the window's minimum logical size at the monitor's scale factor.
 pub fn fitting_resolutions(monitor: [u32; 2], scale: f64) -> Vec<[u32; 2]> {
     let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    let max_w = monitor[0].saturating_sub(16);
+    let max_h = monitor[1].saturating_sub(48);
     COMMON_RESOLUTIONS
         .iter()
         .copied()
-        .filter(|[w, h]| *w <= monitor[0] && *h < monitor[1])
+        .filter(|[w, h]| *w <= max_w && *h <= max_h)
         .filter(|[w, h]| *w as f64 / scale >= MIN_LOGICAL[0] && *h as f64 / scale >= MIN_LOGICAL[1])
         .collect()
 }
@@ -231,6 +233,80 @@ pub fn on_page_ready<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn force_win32_repaint(hwnd: isize) {
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
+    const RDW_INVALIDATE: u32 = 0x0001;
+    const RDW_ERASE: u32 = 0x0004;
+    const RDW_ALLCHILDREN: u32 = 0x0080;
+    const RDW_UPDATENOW: u32 = 0x0100;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetWindowPos(
+            hwnd: isize,
+            hwnd_insert_after: isize,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            flags: u32,
+        ) -> i32;
+        fn RedrawWindow(
+            hwnd: isize,
+            lprc_update: *const std::ffi::c_void,
+            hrgn_update: isize,
+            flags: u32,
+        ) -> i32;
+    }
+
+    if hwnd == 0 {
+        return;
+    }
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            0,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+        let _ = RedrawWindow(
+            hwnd,
+            std::ptr::null(),
+            0,
+            RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN,
+        );
+    }
+}
+
+#[cfg(desktop)]
+fn schedule_delayed_repaint<R: Runtime>(app: &AppHandle<R>) {
+    #[cfg(target_os = "windows")]
+    {
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            for delay_ms in [120u64, 300u64] {
+                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                if let Some(window) = handle.get_webview_window("main") {
+                    let hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+                    let _ = window.run_on_main_thread(move || force_win32_repaint(hwnd));
+                }
+            }
+        });
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app;
+    }
+}
+
 #[cfg(desktop)]
 pub fn apply<R: Runtime>(app: &AppHandle<R>, settings: &DisplaySettings) -> Result<(), String> {
     use tauri::{PhysicalPosition, PhysicalSize};
@@ -238,23 +314,41 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>, settings: &DisplaySettings) -> Resu
         .get_webview_window("main")
         .ok_or_else(|| "Main window not found".to_string())?;
     let err = |e: tauri::Error| e.to_string();
+    let cur_full = window.is_fullscreen().unwrap_or(false);
+    let cur_max = window.is_maximized().unwrap_or(false);
+    let cur_dec = window.is_decorated().unwrap_or(true);
+    let cur_res = window.is_resizable().unwrap_or(true);
     match settings.mode {
         DisplayMode::Fullscreen => {
-            let _ = window.set_shadow(true);
-            window.set_resizable(true).map_err(err)?;
-            window.set_decorations(true).map_err(err)?;
-            window.set_fullscreen(true).map_err(err)?;
+            if !cur_res {
+                window.set_resizable(true).map_err(err)?;
+            }
+            if !cur_dec {
+                let _ = window.set_shadow(true);
+                window.set_decorations(true).map_err(err)?;
+            }
+            if !cur_full {
+                window.set_fullscreen(true).map_err(err)?;
+            }
         }
         DisplayMode::Borderless => {
-            window.set_fullscreen(false).map_err(err)?;
-            if window.is_maximized().unwrap_or(false) {
+            if cur_full {
+                window.set_fullscreen(false).map_err(err)?;
+            }
+            if cur_max {
                 window.unmaximize().map_err(err)?;
             }
             // Disable shadow & resizing before removing decorations so tao does not
             // apply client insets (MARKER_UNDECORATED_SHADOW) or spawn drag-resize borders.
-            let _ = window.set_shadow(false);
-            window.set_resizable(false).map_err(err)?;
-            window.set_decorations(false).map_err(err)?;
+            if cur_dec || cur_res || cur_full {
+                let _ = window.set_shadow(false);
+            }
+            if cur_res {
+                window.set_resizable(false).map_err(err)?;
+            }
+            if cur_dec {
+                window.set_decorations(false).map_err(err)?;
+            }
             if let Some(monitor) = window.current_monitor().map_err(err)? {
                 let pos = monitor.position();
                 let size = monitor.size();
@@ -264,29 +358,48 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>, settings: &DisplaySettings) -> Resu
                 window
                     .set_size(PhysicalSize::new(size.width, size.height))
                     .map_err(err)?;
-            } else {
+            } else if !cur_max {
                 window.maximize().map_err(err)?;
             }
         }
         DisplayMode::Windowed => {
-            window.set_fullscreen(false).map_err(err)?;
-            if window.is_maximized().unwrap_or(false) {
+            if cur_full {
+                window.set_fullscreen(false).map_err(err)?;
+            }
+            if cur_max {
                 window.unmaximize().map_err(err)?;
             }
-            let _ = window.set_shadow(true);
-            window.set_resizable(true).map_err(err)?;
-            window.set_decorations(true).map_err(err)?;
-            if let (Some(w), Some(h)) = (settings.width, settings.height) {
-                window.set_size(PhysicalSize::new(w, h)).map_err(err)?;
-            } else {
-                window
-                    .set_size(tauri::LogicalSize::new(1366.0, 840.0))
-                    .map_err(err)?;
+            if !cur_dec || cur_full {
+                let _ = window.set_shadow(true);
             }
+            if !cur_res {
+                window.set_resizable(true).map_err(err)?;
+            }
+            if !cur_dec {
+                window.set_decorations(true).map_err(err)?;
+            }
+            let target_size = if let (Some(mut w), Some(mut h)) = (settings.width, settings.height) {
+                if let Some(monitor) = window.current_monitor().ok().flatten() {
+                    let max_w = monitor.size().width.saturating_sub(16);
+                    let max_h = monitor.size().height.saturating_sub(48);
+                    w = w.min(max_w.max(640));
+                    h = h.min(max_h.max(480));
+                }
+                tauri::Size::Physical(PhysicalSize::new(w, h))
+            } else {
+                tauri::Size::Logical(tauri::LogicalSize::new(1366.0, 840.0))
+            };
+            window.set_size(target_size).map_err(err)?;
             window.center().map_err(err)?;
         }
     }
     let _ = window.set_focus();
+    #[cfg(target_os = "windows")]
+    {
+        let hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+        force_win32_repaint(hwnd);
+        schedule_delayed_repaint(app);
+    }
     ensure_cursor_visible(app, true);
     if matches!(settings.mode, DisplayMode::Fullscreen | DisplayMode::Borderless) {
         schedule_delayed_cursor_recovery(app);

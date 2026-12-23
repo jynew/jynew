@@ -219,7 +219,7 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
   return (
     <div
       data-testid="steam-workshop-publish-modal"
-      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/80 p-4"
       onClick={() => {
         if (!submitting) onClose();
       }}

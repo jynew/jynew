@@ -1,6 +1,8 @@
 import type { TranslationCatalog } from '../../types';
 
 const messages: TranslationCatalog = {
+  "搜索地图名或 ID…": "맵 이름 또는 ID 검색…",
+  "无匹配地图": "일치하는 맵이 없습니다",
   "预览模式": "미리보기 모드",
   "《{name}》是只读 MOD，修改不能直接保存。要保存，请先克隆到本地工程。": "《{name}》은(는) 읽기 전용 MOD라 변경 사항을 바로 저장할 수 없습니다. 저장하려면 먼저 로컬 프로젝트로 복제하세요.",
   "克隆到本地": "로컬로 복제",

@@ -1054,7 +1054,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
       {exitConfirmOpen && (
         <div
           data-testid="editor-exit-confirm-modal"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
           onClick={() => {
             setExitConfirmOpen(false);
           }}

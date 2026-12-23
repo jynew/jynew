@@ -1,8 +1,7 @@
 /* 侠启STUDIO！ — i18n-Ready 5-Slide Real-Screenshot Poster Carousel Modal */
 
 .studio-showcase-shade {
-  background: radial-gradient(circle at 50% 35%, rgba(24, 19, 14, 0.76), rgba(8, 7, 6, 0.88));
-  backdrop-filter: blur(8px);
+  background: radial-gradient(circle at 50% 35%, rgba(24, 19, 14, 0.84), rgba(8, 7, 6, 0.94));
   padding: clamp(10px, 2.2vh, 26px) clamp(10px, 2.2vw, 26px);
 }
 
@@ -339,9 +338,8 @@
   display: grid;
   place-items: center;
   border: 1px solid rgba(244, 198, 116, 0.4);
-  background: rgba(14, 12, 10, 0.76);
+  background: rgba(14, 12, 10, 0.84);
   color: #f6ead4;
-  backdrop-filter: blur(6px);
   opacity: 0.78;
   transition: opacity 0.16s ease, background 0.16s ease, border-color 0.16s ease;
 }

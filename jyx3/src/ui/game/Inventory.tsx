@@ -103,7 +103,12 @@ export const SelectRolePickerModal: React.FC<{
                 : null;
             const equipped =
               item && [member.weaponId, member.armorId, member.xiulianItemId].includes(item.id);
-            const isDefaultItem = supportMode ? i === bestSupportIdx : i === 0;
+            const isDefaultItem =
+              selectedIdx !== null
+                ? i === selectedIdx
+                : supportMode
+                  ? i === bestSupportIdx
+                  : i === 0;
             return (
               <button
                 key={member.characterId}
@@ -358,7 +363,7 @@ export const TeamModal: React.FC<{ onClose: () => void; initialMemberId?: string
                 {roleTitle && <small className="team-title"> {roleTitle}</small>}
               </h3>
               <span
-                className="team-mp"
+                className={`team-mp ${mpMeterKind(role.mpType)}`}
                 style={rolePanelExtra?.mpTypeColor ? { color: rolePanelExtra.mpTypeColor } : undefined}
                 title={rolePanelExtra?.mpTypeHint ? tMod(rolePanelExtra.mpTypeHint) : undefined}
               >
@@ -839,8 +844,10 @@ export const BagModal: React.FC<{
                     else setSelectedItemId(item.id);
                   }}
                 >
-                  {runtime.itemOwners[item.id] && <span className="ink-seal">{tr('持有')}</span>}
-                  <small>×{entry.count}</small>
+                  <div className="item-cell-meta">
+                    {runtime.itemOwners[item.id] && <span className="ink-seal">{tr('持有')}</span>}
+                    <small>×{entry.count}</small>
+                  </div>
                   <ItemArt item={item} />
                   <span style={{ color: getItemColor(item) }}>{tMod(item.name)}</span>
                 </button>

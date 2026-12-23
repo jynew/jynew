@@ -878,7 +878,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
                   )}
 
                   <span
-                    className={`absolute top-1 left-1 max-w-[65%] truncate rounded-full border px-1.5 py-0.5 text-[9px] font-semibold backdrop-blur-xs ${getCollectionBadgeClass(item.collection)}`}
+                    className={`absolute top-1 left-1 max-w-[65%] truncate rounded-full border px-1.5 py-0.5 text-[9px] font-semibold ${getCollectionBadgeClass(item.collection)}`}
                   >
                     {item.collection}
                   </span>

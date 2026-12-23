@@ -80,7 +80,7 @@ export const EditorAboutModal: React.FC<EditorAboutModalProps> = ({ onClose }) =
   return (
     <div
       data-testid="editor-about-modal"
-      className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4"
       onClick={onClose}
       role="dialog"
       aria-modal="true"

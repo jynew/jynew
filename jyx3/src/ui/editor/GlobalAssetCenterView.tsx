@@ -144,7 +144,7 @@ export const GlobalAssetCenterView: React.FC = () => {
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0c0d12] text-stone-100">
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 bg-[#0c0d12]/95 px-4 py-2.5 backdrop-blur-md">
+      <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 bg-[#0c0d12]/95 px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"

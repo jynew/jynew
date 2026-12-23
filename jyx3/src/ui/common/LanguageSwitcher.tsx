@@ -116,7 +116,7 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
         <div
           role="menu"
           aria-label={t('选择语言')}
-          className="absolute right-0 top-full z-[130] mt-1 min-w-[188px] rounded-lg border border-stone-700 bg-stone-900/98 py-1 text-xs text-stone-200 shadow-2xl backdrop-blur-md"
+          className="absolute right-0 top-full z-[130] mt-1 min-w-[188px] rounded-lg border border-stone-700 bg-stone-900/98 py-1 text-xs text-stone-200 shadow-2xl"
         >
           <button
             type="button"

@@ -337,8 +337,7 @@ html[data-nav='keys'] [data-game-scope] :is(button, input, select, textarea, a, 
   z-index: 90;
   display: grid;
   place-items: center;
-  background: #15121094;
-  backdrop-filter: blur(4px);
+  background: rgba(18, 15, 13, 0.72);
   padding: max(12px, var(--safe-t)) max(12px, var(--safe-r)) max(12px, var(--safe-b))
     max(12px, var(--safe-l));
   pointer-events: auto;

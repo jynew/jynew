@@ -14,15 +14,13 @@
   justify-content: center;
   padding: max(14px, var(--safe-t)) max(14px, var(--safe-r)) max(14px, var(--safe-b))
     max(14px, var(--safe-l));
-  background: radial-gradient(circle at 50% 42%, #1b1611b8, #0c0a08df 78%);
-  backdrop-filter: blur(6px);
+  background: radial-gradient(circle at 50% 42%, rgba(27, 22, 17, 0.78), rgba(12, 10, 8, 0.92) 78%);
   pointer-events: auto;
   animation: cp-fade-in 0.2s ease-out both;
 }
 
 .ink-cp-backdrop--ritual {
-  background: radial-gradient(circle at 50% 44%, #261b12e2, #090807f5 74%);
-  backdrop-filter: blur(10px);
+  background: radial-gradient(circle at 50% 44%, rgba(38, 27, 18, 0.88), rgba(9, 8, 7, 0.96) 74%);
 }
 
 .ink-cp {
@@ -164,8 +162,7 @@
   width: min(760px, 90vw);
   height: 360px;
   transform: translate(-50%, -50%);
-  background: radial-gradient(ellipse at center, #d99d3b2b 0%, #9b312312 45%, transparent 72%);
-  filter: blur(26px);
+  background: radial-gradient(ellipse at center, rgba(217, 157, 59, 0.16) 0%, rgba(155, 49, 35, 0.07) 44%, transparent 72%);
   animation: cp-aura-breathe 5s ease-in-out infinite;
 }
 
@@ -1706,10 +1703,9 @@
   background: linear-gradient(
     90deg,
     transparent,
-    color-mix(in srgb, var(--rarity-main) 55%, #fff5d0),
+    color-mix(in srgb, var(--rarity-main) 50%, #fff5d0) 50%,
     transparent
   );
-  filter: blur(14px);
   opacity: 0;
   animation: cp-pillar-flash 0.78s ease-out forwards;
 }

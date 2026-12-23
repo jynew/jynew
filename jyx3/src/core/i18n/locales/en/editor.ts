@@ -1,6 +1,8 @@
 import type { TranslationCatalog } from '../../types';
 
 const messages: TranslationCatalog = {
+  "搜索地图名或 ID…": "Search scene name or ID…",
+  "无匹配地图": "No matching scenes",
   "预览模式": "Preview Mode",
   "《{name}》是只读 MOD，修改不能直接保存。要保存，请先克隆到本地工程。": "“{name}” is a read-only MOD, so changes cannot be saved directly. To save, clone it to a local project first.",
   "克隆到本地": "Clone to Local",

@@ -17,6 +17,7 @@ import { toLuaArray, type ModExtensionLogEntry } from '../../core/extensions/cor
 import { renderRichWuxiaText, Confirm, Portrait, Vitals } from './Ink';
 import { copyTextToClipboard } from '../../platform/clipboard';
 import { KeyHint } from './controls/Controls';
+import { useCommands } from './controls/navigation';
 import { GameSettings } from './GameSettings';
 import { SaveSheet } from './SaveSheet';
 import './overlays.css';
@@ -32,6 +33,7 @@ export const DialogueModal: React.FC = () => {
 
   const [pageIdx, setPageIdx] = useState(0);
   const [portraitMissing, setPortraitMissing] = useState(false);
+  const [choiceSeq, setChoiceSeq] = useState(0);
   const passage = useRef<HTMLDivElement>(null);
 
   const asking = Boolean(dialogue && (dialogue.kind === 'yesno' || dialogue.kind === 'choice'));
@@ -96,6 +98,12 @@ export const DialogueModal: React.FC = () => {
   useEffect(() => {
     setPageIdx(0);
     setPortraitMissing(false);
+    if (dialogue && (dialogue.kind === 'yesno' || dialogue.kind === 'choice')) {
+      setChoiceSeq((s) => s + 1);
+      if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.talk-choices')) {
+        document.activeElement.blur();
+      }
+    }
   }, [dialogue]);
 
   const handleAdvance = () => {
@@ -127,15 +135,15 @@ export const DialogueModal: React.FC = () => {
         (showPortrait ? 'with-face' : '')
       }
       data-game-scope={asking ? 'choice' : 'talk'}
+      data-no-default-focus={asking || undefined}
       data-layer="65"
       onClick={asking ? undefined : handleAdvance}
     >
       {asking && (
-        <div className="talk-choices" key={words} data-scroll="">
+        <div className="talk-choices" key={`${choiceSeq}:${words}`} data-scroll="">
           {choices.map((label, i) => (
             <button
               key={i}
-              data-default={i === 0 || undefined}
               data-command={dialogue.kind === 'yesno' && i === 1 ? 'back' : undefined}
               data-key={
                 dialogue.kind === 'yesno' ? (i === 0 ? '1 z' : '2 x') : i < 9 ? String(i + 1) : undefined
@@ -525,12 +533,41 @@ export const BattleSelectRoleModal: React.FC = () => {
     setSelectedIds(buildSelection(pre !== undefined ? toLuaArray<string>(pre).map(String) : null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingBattleSelect, runtime, lockedReasons]);
+
+  const minSelectedForCmd = pendingBattleSelect
+    ? Math.max(1, Math.min(pendingBattleSelect.maxSize, Math.floor(Number(config?.minSelected) || 1)))
+    : 1;
+  useCommands('deploy', (cmd, source, key) => {
+    if (!pendingBattleSelect || !runtime) return false;
+    if (cmd === 'accept' && source === 'keyboard') {
+      if (key === ' ') {
+        const ae = document.activeElement;
+        if (
+          document.documentElement.dataset.nav === 'keys' &&
+          ae instanceof HTMLElement &&
+          ae.closest('.deploy-cards')
+        ) {
+          return false;
+        }
+        return true;
+      }
+      if (key === 'enter') {
+        if (selectedIds.length >= minSelectedForCmd) {
+          resolveBattlePartySelect(selectedIds);
+        }
+        return true;
+      }
+    }
+    return false;
+  });
+
   if (!pendingBattleSelect || !runtime) return null;
   const reqSet = new Set(pendingBattleSelect.requiredIds);
   const cancelApi = config?.cancelApi ? String(config.cancelApi) : '';
-  const canCancel = Boolean(cancelApi) || pendingBattleSelect.battleDef.canRetreat !== false;
   const canSelectAll = pendingBattleSelect.maxSize > 1 && !config?.hideSelectAll;
-  const minSelected = Math.max(1, Math.min(pendingBattleSelect.maxSize, Math.floor(Number(config?.minSelected) || 1)));
+  const canSelectNone =
+    pendingBattleSelect.maxSize > 1 || pendingBattleSelect.requiredIds.length === 0;
+  const minSelected = minSelectedForCmd;
   const showOrder = Boolean(config?.keepSelectionOrder || config?.reorderParty);
 
   const toggle = (cid: string) => {
@@ -625,9 +662,10 @@ export const BattleSelectRoleModal: React.FC = () => {
             <KeyHint keyName="" action="alt" />
           </button>
         )}
-        {canSelectAll && (
-          <button className="ink-btn" onClick={handleSelectNone}>
+        {canSelectNone && (
+          <button className="ink-btn" data-command="back" onClick={handleSelectNone}>
             {t('全部取消')}
+            <KeyHint keyName="Esc" action="back" />
           </button>
         )}
         {lastLineup && lastLineup.length > 0 && (
@@ -635,10 +673,9 @@ export const BattleSelectRoleModal: React.FC = () => {
             {t('上次选择')}
           </button>
         )}
-        {canCancel && (
-          <button className="ink-btn" data-command="back" onClick={() => void handleCancel()}>
+        {Boolean(cancelApi) && (
+          <button className="ink-btn" onClick={() => void handleCancel()}>
             {config?.cancelLabel ? tMod(config.cancelLabel) : t('取消')}
-            <KeyHint keyName="Esc" action="back" />
           </button>
         )}
         <button

@@ -18,7 +18,7 @@ export const ModScriptTrustModal: React.FC = () => {
 
   return (
     <div
-      data-game-scope="trust" data-layer="140" className="ink-trust fixed inset-0 z-[95] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+      data-game-scope="trust" data-layer="140" className="ink-trust fixed inset-0 z-[95] flex items-center justify-center bg-black/80 p-4"
       role="dialog"
       aria-modal="true"
       aria-label={t('外部 MOD 脚本运行信任确认')}

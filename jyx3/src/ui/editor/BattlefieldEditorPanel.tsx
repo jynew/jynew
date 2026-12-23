@@ -769,7 +769,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
   const viewportPanel = (
       <div className="relative h-full w-full flex-1 overflow-hidden bg-stone-950">
         {sceneLoading && (
-          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-stone-950/60 backdrop-blur-[2px]">
+          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-stone-950/60">
             <div className="flex items-center gap-2 rounded-xl border border-stone-700 bg-stone-900/95 px-4 py-2 text-xs text-sky-200 shadow-lg">
               <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-sky-400/30 border-t-sky-400" />
               {t('正在加载 3D 战场场景…')}

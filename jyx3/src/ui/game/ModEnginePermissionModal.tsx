@@ -41,7 +41,7 @@ export const ModEnginePermissionModal: React.FC = () => {
       data-game-scope="trust"
       data-engine-permission=""
       data-layer="141"
-      className="ink-trust fixed inset-0 z-[96] flex items-center justify-center bg-black/85 p-3 backdrop-blur-sm sm:p-4"
+      className="ink-trust fixed inset-0 z-[96] flex items-center justify-center bg-black/85 p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={t('MOD 引擎权限申请')}

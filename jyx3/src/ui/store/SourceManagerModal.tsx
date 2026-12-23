@@ -579,7 +579,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
       data-game-scope="sources"
       data-layer="50"
       onClick={onClose}
-      className="library-admin source-manager-modal fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-3 backdrop-blur-sm sm:p-5"
+      className="library-admin source-manager-modal fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-3 sm:p-5"
     >
       <div
         onClick={(e) => {

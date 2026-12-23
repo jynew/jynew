@@ -181,10 +181,16 @@ export class PostProcessingPipeline {
   private quality?: GraphicsQuality;
   private bloomStrength = 0.14;
   private readonly unsubResize: () => void;
+  private readonly unsubContextRestored: () => void;
 
   constructor(private readonly core: EngineCore, quality: GraphicsQuality = core.getQuality()) {
     this.setQuality(quality);
     this.unsubResize = core.onResizeCallback(() => this.resize());
+    this.unsubContextRestored = core.onContextRestored(() => {
+      const q = this.quality ?? core.getQuality();
+      this.quality = undefined;
+      this.setQuality(q);
+    });
   }
 
   public setQuality(quality: GraphicsQuality): void {
@@ -331,6 +337,7 @@ export class PostProcessingPipeline {
 
   public dispose(): void {
     this.unsubResize();
+    this.unsubContextRestored();
     this.releaseTargets();
     this.ambient.dispose();
     this.diffuse.dispose();

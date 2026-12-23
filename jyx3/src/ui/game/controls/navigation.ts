@@ -47,6 +47,7 @@ const selector = '[data-game-scope]';
 const focusable =
   'button, input:not([type=hidden]):not([type=file]), textarea, select, a[href], [tabindex="0"], [contenteditable=true]';
 const memory = new WeakMap<HTMLElement, HTMLElement>();
+let pointerFocused: HTMLElement | null = null;
 let previous: HTMLElement | null = null;
 let previousKey = '';
 let openKeys: ((input: HTMLInputElement | HTMLTextAreaElement) => void) | undefined;
@@ -136,6 +137,42 @@ function initial(root: HTMLElement, items: HTMLElement[]) {
         items.find((el) => el.getAttribute('aria-pressed') === 'true') ||
         items[0];
 }
+export function isFormControl(node: EventTarget | null): node is HTMLElement {
+  return (
+    node instanceof HTMLTextAreaElement ||
+    node instanceof HTMLSelectElement ||
+    (node instanceof HTMLInputElement &&
+      !['button', 'submit', 'reset', 'checkbox', 'radio'].includes(node.type)) ||
+    (node instanceof HTMLElement && node.isContentEditable)
+  );
+}
+export function markPointerDown(target: EventTarget | null) {
+  if (!(target instanceof Element)) {
+    pointerFocused = null;
+    return;
+  }
+  const root = target.closest<HTMLElement>(selector);
+  if (root) memory.delete(root);
+  const hit = target.closest<HTMLElement>(focusable);
+  if (hit && !isFormControl(hit)) {
+    pointerFocused = hit;
+  } else {
+    pointerFocused = null;
+  }
+}
+export function markPointerFocus(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement) || isFormControl(target)) {
+    pointerFocused = null;
+    return;
+  }
+  pointerFocused = target;
+}
+export function clearPointerFocus() {
+  if (pointerFocused && document.activeElement === pointerFocused) {
+    pointerFocused.blur();
+  }
+  pointerFocused = null;
+}
 export function syncFocus(force = false) {
   const root = surface();
   const key = root?.dataset.gameScope || '';
@@ -144,6 +181,10 @@ export function syncFocus(force = false) {
   previous = root;
   previousKey = key;
   if (!root || root.hasAttribute('data-free') || root.hasAttribute('data-cursor')) return;
+  if (root.hasAttribute('data-no-default-focus')) {
+    memory.delete(root);
+    return;
+  }
   if (!force && document.documentElement.dataset.nav !== 'keys') return;
   const current = document.activeElement;
   if (
@@ -159,7 +200,7 @@ export function syncFocus(force = false) {
 export function rememberFocus(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return;
   const root = target.closest<HTMLElement>(selector);
-  if (root) memory.set(root, target);
+  if (root && !root.hasAttribute('data-no-default-focus')) memory.set(root, target);
 }
 
 function adjustField(node: HTMLElement, step: number) {
@@ -219,13 +260,28 @@ export function navigate(
   if (root.hasAttribute('data-free')) return false;
   const items = options(root);
   const current = items.find((el) => el === document.activeElement);
-  const pos = current || initial(root, items);
+  const noDefaultFocus = root.hasAttribute('data-no-default-focus');
   if (command === 'back') return true;
   if (command === 'pageUp' || command === 'pageDown') {
     const pane = scrollPane(root, current || null);
     if (pane) pane.scrollTop += (command === 'pageUp' ? -1 : 1) * pane.clientHeight * 0.8;
     return true;
   }
+  if (noDefaultFocus && !current) {
+    if (items.length === 0 || command === 'accept') return true;
+    if (command === 'cycle' || command === 'prev' || command === 'next') {
+      const idx = reverse || command === 'prev' ? items.length - 1 : 0;
+      focus(root, items[idx]);
+      return true;
+    }
+    if (command in directions) {
+      const idx = command === 'up' || command === 'left' ? items.length - 1 : 0;
+      focus(root, items[idx]);
+      return true;
+    }
+    return true;
+  }
+  const pos = current || initial(root, items);
   if (!pos) return true;
   if (command === 'accept') {
     if (textField(pos)) {

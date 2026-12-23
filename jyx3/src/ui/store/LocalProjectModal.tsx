@@ -513,7 +513,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
       onClick={() => {
         if (!busy) onClose();
       }}
-      className="library-admin fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4 backdrop-blur-sm"
+      className="library-admin fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}

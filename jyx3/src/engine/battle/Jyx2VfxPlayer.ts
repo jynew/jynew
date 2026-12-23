@@ -112,6 +112,79 @@ function getWhiteTex(): THREE.DataTexture {
   return whitePixelTex;
 }
 
+interface VfxTexMeta {
+  ready: boolean;
+  lumaAsAlpha: boolean;
+  monoAlphaMask: boolean;
+  listeners: Array<(meta: VfxTexMeta) => void>;
+}
+
+const vfxTexMetaCache = new WeakMap<THREE.Texture, VfxTexMeta>();
+let vfxInspectCanvas: HTMLCanvasElement | null = null;
+
+function inspectVfxTextureAlpha(tex: THREE.Texture): { lumaAsAlpha: boolean; monoAlphaMask: boolean } {
+  if (typeof document === 'undefined') return { lumaAsAlpha: false, monoAlphaMask: false };
+  const img = tex.image as (HTMLImageElement | HTMLCanvasElement | ImageBitmap) | undefined;
+  if (!img) return { lumaAsAlpha: false, monoAlphaMask: false };
+  const iw = (img as { width?: number }).width ?? 0;
+  const ih = (img as { height?: number }).height ?? 0;
+  if (iw <= 0 || ih <= 0) return { lumaAsAlpha: false, monoAlphaMask: false };
+  try {
+    if (!vfxInspectCanvas) {
+      vfxInspectCanvas = document.createElement('canvas');
+      vfxInspectCanvas.width = 32;
+      vfxInspectCanvas.height = 32;
+    }
+    const ctx = vfxInspectCanvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return { lumaAsAlpha: false, monoAlphaMask: false };
+    ctx.clearRect(0, 0, 32, 32);
+    ctx.drawImage(img as CanvasImageSource, 0, 0, 32, 32);
+    const data = ctx.getImageData(0, 0, 32, 32).data;
+    let minAlpha = 255;
+    let minLum = 255;
+    let maxLum = 0;
+    let maxSpread = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const a = data[i + 3];
+      if (a < minAlpha) minAlpha = a;
+      const lum = Math.max(r, g, b);
+      if (lum < minLum) minLum = lum;
+      if (lum > maxLum) maxLum = lum;
+      if (lum > 16) {
+        const spread = Math.max(Math.abs(r - g), Math.abs(g - b), Math.abs(r - b));
+        if (spread > maxSpread) maxSpread = spread;
+      }
+    }
+    // RGB-only textures (no alpha channel) with dark backgrounds (e.g. Unity Alpha8/FromGrayScale
+    // exported without baking grayscale into alpha) render solid black quads under alpha_blend.
+    const lumaAsAlpha = minAlpha >= 250 && minLum < 30 && maxLum > 16;
+    const monoAlphaMask = lumaAsAlpha && maxSpread < 24;
+    return { lumaAsAlpha, monoAlphaMask };
+  } catch {
+    return { lumaAsAlpha: false, monoAlphaMask: false };
+  }
+}
+
+function getOrCreateVfxTexMeta(tex: THREE.Texture, readyDefault = true): VfxTexMeta {
+  let meta = vfxTexMetaCache.get(tex);
+  if (!meta) {
+    meta = { ready: readyDefault, lumaAsAlpha: false, monoAlphaMask: false, listeners: [] };
+    vfxTexMetaCache.set(tex, meta);
+  }
+  return meta;
+}
+
+function subscribeVfxTexMeta(tex: THREE.Texture, cb: (meta: VfxTexMeta) => void): void {
+  const meta = getOrCreateVfxTexMeta(tex, true);
+  cb(meta);
+  if (!meta.ready) {
+    meta.listeners.push(cb);
+  }
+}
+
 function loadVfxTexture(url?: string): THREE.Texture {
   if (!url) return getWhiteTex();
   const resolved = resolveVfxAssetUrl(url);
@@ -121,12 +194,34 @@ function loadVfxTexture(url?: string): THREE.Texture {
   const ready = new Promise<void>((res) => {
     resolveReady = res;
   });
+  let texRef: THREE.Texture | null = null;
   const tex = vfxTexLoader.load(
     resolved,
-    () => resolveReady(),
+    () => {
+      if (texRef) {
+        const meta = getOrCreateVfxTexMeta(texRef, false);
+        const inspected = inspectVfxTextureAlpha(texRef);
+        meta.ready = true;
+        meta.lumaAsAlpha = inspected.lumaAsAlpha;
+        meta.monoAlphaMask = inspected.monoAlphaMask;
+        const cbs = meta.listeners.splice(0, meta.listeners.length);
+        for (const cb of cbs) cb(meta);
+      }
+      resolveReady();
+    },
     undefined,
-    () => resolveReady()
+    () => {
+      if (texRef) {
+        const meta = getOrCreateVfxTexMeta(texRef, false);
+        meta.ready = true;
+        const cbs = meta.listeners.splice(0, meta.listeners.length);
+        for (const cb of cbs) cb(meta);
+      }
+      resolveReady();
+    }
   );
+  texRef = tex;
+  getOrCreateVfxTexMeta(tex, false);
   tex.flipY = true; // Unity / WebGL bottom-left UV convention
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -387,6 +482,11 @@ const VFX_FRAG = /* glsl */ `
   uniform float uHasMainTex;
   uniform float uHasNoiseTex;
   uniform float uHasMaskTex;
+  uniform float uMainReady;
+  uniform float uMainLumaAlpha;
+  uniform float uMainMonoMask;
+  uniform float uNoiseReady;
+  uniform float uNoiseLumaAlpha;
   uniform vec4 uMainST;
   uniform vec4 uNoiseST;
   uniform vec4 uSpeedUV;
@@ -406,6 +506,7 @@ const VFX_FRAG = /* glsl */ `
   varying float vLifeT;
 
   void main() {
+    if (uHasMainTex > 0.5 && uMainReady < 0.5) discard;
     vec2 tileUv = vUv * vUvRect.zw + vUvRect.xy;
     vec2 mainUv = tileUv * uMainST.xy + uMainST.zw + uSpeedUV.xy * uTime;
     vec2 noiseUv = vUv * uNoiseST.xy + uNoiseST.zw + uSpeedUV.zw * uTime;
@@ -419,8 +520,14 @@ const VFX_FRAG = /* glsl */ `
       float soft = rd * rd;
       mainSample = vec4(1.0, 1.0, 1.0, soft);
     }
-    vec4 noiseSample = uHasNoiseTex > 0.5 ? texture2D(uNoiseTex, noiseUv) : vec4(1.0);
+    vec4 noiseSample = (uHasNoiseTex > 0.5 && uNoiseReady > 0.5) ? texture2D(uNoiseTex, noiseUv) : vec4(1.0);
     float maskVal = uHasMaskTex > 0.5 ? texture2D(uMaskTex, vUv).r : 1.0;
+
+    float mainLuma = max(mainSample.r, max(mainSample.g, mainSample.b));
+    float mainAlpha = uMainLumaAlpha > 0.5 ? mainLuma : mainSample.a;
+    vec3 mainRgb = uMainMonoMask > 0.5 ? vec3(1.0) : mainSample.rgb;
+    float noiseLuma = max(noiseSample.r, max(noiseSample.g, noiseSample.b));
+    float noiseAlpha = uNoiseLumaAlpha > 0.5 ? noiseLuma : noiseSample.a;
 
     vec4 tint = uTintColor;
     if (uUseOverrideTint > 0.5) {
@@ -433,7 +540,7 @@ const VFX_FRAG = /* glsl */ `
     if (uShaderMode > 0.5 && uShaderMode < 1.5) {
       // CFXM_MobileParticleAdd_Alpha8: monochrome mask tinted by vertex & tint color
       // Note: THREE.AdditiveBlending uses SRC_ALPHA * rgb + DST, so do NOT pre-multiply rgb by alpha!
-      float lum = max(mainSample.a, dot(mainSample.rgb, vec3(0.3333)));
+      float lum = max(mainAlpha, dot(mainSample.rgb, vec3(0.3333)));
       rgb = vColor.rgb * tint.rgb * uEmission;
       alpha = clamp(lum * vColor.a * tint.a * maskVal * uOpacity, 0.0, 1.0);
     } else if (uShaderMode > 3.5) {
@@ -442,18 +549,18 @@ const VFX_FRAG = /* glsl */ `
       float cutoff = vLifeT * 0.92;
       float edge = smoothstep(cutoff - 0.12, cutoff + 0.08, n);
       float glowRim = smoothstep(cutoff - 0.05, cutoff + 0.06, n) - smoothstep(cutoff + 0.06, cutoff + 0.22, n);
-      rgb = (mainSample.rgb * tint.rgb * vColor.rgb + uAddColor.rgb * glowRim * 1.8) * uEmission;
-      alpha = clamp(mainSample.a * edge * tint.a * vColor.a * maskVal * uOpacity, 0.0, 1.0);
+      rgb = (mainRgb * tint.rgb * vColor.rgb + uAddColor.rgb * glowRim * 1.8) * uEmission;
+      alpha = clamp(mainAlpha * edge * tint.a * vColor.a * maskVal * uOpacity, 0.0, 1.0);
     } else if (uShaderMode > 2.5) {
       // Hovl SwordSlash (Additive; Unity _TintColor defaults to 0.5 = 1.0x via 2x factor)
-      float trail = max(mainSample.r, dot(mainSample.rgb, vec3(0.3333))) * mainSample.a;
+      float trail = max(mainSample.r, dot(mainSample.rgb, vec3(0.3333))) * mainAlpha;
       vec3 baseCol = mainSample.rgb * noiseSample.rgb * (tint.rgb * 2.0) * vColor.rgb;
       rgb = (baseCol + uAddColor.rgb * trail * 0.9) * uEmission;
-      alpha = clamp(max(mainSample.a, trail) * noiseSample.a * (tint.a * 2.0) * vColor.a * maskVal * uOpacity, 0.0, 1.0);
+      alpha = clamp(max(mainAlpha, trail) * noiseAlpha * (tint.a * 2.0) * vColor.a * maskVal * uOpacity, 0.0, 1.0);
     } else if (uShaderMode > 1.5) {
       // AlphaBlend
-      float shapeMask = mainSample.a * noiseSample.a;
-      rgb = (mainSample.rgb * noiseSample.rgb * tint.rgb * vColor.rgb + uAddColor.rgb * shapeMask * 0.35) * uEmission;
+      float shapeMask = mainAlpha * noiseAlpha;
+      rgb = (mainRgb * noiseSample.rgb * tint.rgb * vColor.rgb + uAddColor.rgb * shapeMask * 0.35) * uEmission;
       alpha = clamp(shapeMask * tint.a * vColor.a * maskVal * uOpacity, 0.0, 1.0);
     } else {
       // Additive (Hovl Add_CenterGlow / Particles Additive)
@@ -519,6 +626,11 @@ function createVfxShaderMaterial(
     uHasMainTex: { value: mat.mainTexUrl ? 1 : 0 },
     uHasNoiseTex: { value: mat.noiseTexUrl || mat.emissionTexUrl ? 1 : 0 },
     uHasMaskTex: { value: mat.maskTexUrl ? 1 : 0 },
+    uMainReady: { value: mat.mainTexUrl ? 0 : 1 },
+    uMainLumaAlpha: { value: 0 },
+    uMainMonoMask: { value: 0 },
+    uNoiseReady: { value: mat.noiseTexUrl || mat.emissionTexUrl ? 0 : 1 },
+    uNoiseLumaAlpha: { value: 0 },
     uMainST: {
       value: new THREE.Vector4(
         mat.mainScale?.[0] ?? 1,
@@ -574,7 +686,7 @@ function createVfxShaderMaterial(
     uniforms.uLifeT = { value: 0 };
   }
 
-  return new THREE.ShaderMaterial({
+  const shaderMat = new THREE.ShaderMaterial({
     vertexShader: instanced ? INSTANCED_VFX_VERT : SINGLE_MESH_VFX_VERT,
     fragmentShader: VFX_FRAG,
     uniforms,
@@ -583,6 +695,20 @@ function createVfxShaderMaterial(
     side: THREE.DoubleSide,
     blending: isAdditive ? THREE.AdditiveBlending : THREE.NormalBlending,
   });
+  if (mat.mainTexUrl) {
+    subscribeVfxTexMeta(mainTex, (meta) => {
+      uniforms.uMainReady.value = meta.ready ? 1 : 0;
+      uniforms.uMainLumaAlpha.value = meta.lumaAsAlpha ? 1 : 0;
+      uniforms.uMainMonoMask.value = meta.monoAlphaMask ? 1 : 0;
+    });
+  }
+  if (mat.noiseTexUrl || mat.emissionTexUrl) {
+    subscribeVfxTexMeta(noiseTex, (meta) => {
+      uniforms.uNoiseReady.value = meta.ready ? 1 : 0;
+      uniforms.uNoiseLumaAlpha.value = meta.lumaAsAlpha ? 1 : 0;
+    });
+  }
+  return shaderMat;
 }
 
 // ============================================================================

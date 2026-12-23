@@ -60,6 +60,7 @@ import {
 } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { useEscapeKey } from '../common/useEscapeKey';
+import { sameLabels } from '../game/ScreenLabelsLayer';
 import { AssetDetailModal } from './AssetDetailModal';
 import { DockWorkspace } from './DockWorkspace';
 import { EditorConsolePanel } from './scene/EditorConsolePanel';
@@ -418,7 +419,8 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
       },
       onEditorContextMenu: (info) => setViewportContextMenu(info),
       onEditorCameraChange: (st) => setCameraState(st),
-      onScreenLabels: (items) => setScreenLabels(items),
+      onScreenLabels: (items) =>
+        setScreenLabels((prev) => (sameLabels(prev, items) ? prev : items)),
       onSceneLoading: (loading) => {
         setSceneLoading(loading);
         setAtmosphereDefaults(loading ? undefined : renderer.getSceneAtmosphereDefaults());

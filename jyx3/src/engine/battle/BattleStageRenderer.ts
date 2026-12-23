@@ -1226,8 +1226,8 @@ export class BattleStageRenderer {
       const hitCellKeys = new Set(req.cells.map((c) => `${c.col},${c.row}`));
       const priorityTargets: THREE.Vector3[] = [];
       for (const u of this.state.units) {
-        if (!u.alive || !hitCellKeys.has(`${u.col},${u.row}`)) continue;
         const unitEntry = this.units.get(u.unitId);
+        if ((!u.alive && !unitEntry?.pendingDeath) || !hitCellKeys.has(`${u.col},${u.row}`)) continue;
         if (unitEntry) {
           priorityTargets.push(unitEntry.targetPos.clone());
         } else {

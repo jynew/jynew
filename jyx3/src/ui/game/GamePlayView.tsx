@@ -605,6 +605,30 @@ export const GamePlayView: React.FC = () => {
         (!battle && isEventBlockingInput)
     );
     rendererRef.current?.setInputBlocked(blocked);
+    const opaqueSheetOpen = Boolean(
+      modal === 'team' ||
+        modal === 'bag' ||
+        (typeof modal === 'object' && modal !== null) ||
+        activeShopId ||
+        pendingBattleSelect
+    );
+    const overlayOpen = Boolean(
+      modal === 'system' ||
+        modal === 'console' ||
+        modal === 'map' ||
+        activeCustomPanel ||
+        pendingOwnerTransfer ||
+        pendingCastration ||
+        pendingScriptTrust ||
+        pendingEnginePermission
+    );
+    rendererRef.current?.setOverlayRenderMode(
+      opaqueSheetOpen && !cutsceneWaitActive && !isTimelineActive
+        ? 'paused'
+        : overlayOpen && !cutsceneWaitActive && !isTimelineActive
+          ? 'slow'
+          : 'normal'
+    );
   }, [
     browse,
     battleDialog,
