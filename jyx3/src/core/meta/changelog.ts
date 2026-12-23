@@ -18,6 +18,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '2.0.20',
+    date: '2026-12-23',
+    items: [
+      '存档管理支持一键打开本地存档目录及按 MOD 导出/导入共享存档包（.jyx3save.json），桌面版首页新增退出按钮',
+      '强化 Windows 全屏与 Steam 覆盖层下的鼠标指针恢复逻辑，并新增 F9 软件光标兜底开关',
+      '新增 CreateTeamDebug.txt 临时调试存档（桌面端自动检测、网页端支持导入、控制台新增 debugsave），优化 battle 指令并支持模型隐藏样式（modelStyle: \'none\'）',
+      '修复旧存档场景事件计数与多路径动态节点显隐异常，修正事件槽位宝箱、触发器与游走商人状态同步问题',
+      '修复物品制作配方优先级、非战斗经验产出及内力调和说明显示异常，修复 3D 场景多引用模型点击与缩放错位问题',
+      'MOD 扩展：动态 NPC 触发器支持矩形范围（halfExtents），新增角色面板/队伍卡片样式扩展与控制台隐藏控制，并在界面角标显示框架版本',
+    ],
+  },
+  {
     version: '2.0.19',
     date: '2026-12-23',
     items: [

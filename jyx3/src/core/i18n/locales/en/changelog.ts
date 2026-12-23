@@ -2,6 +2,12 @@ import type { TranslationCatalog } from '../../types';
 
 /** Store home footer release notes (`src/core/meta/changelog.ts`). */
 const messages: TranslationCatalog = {
+  "存档管理支持一键打开本地存档目录及按 MOD 导出/导入共享存档包（.jyx3save.json），桌面版首页新增退出按钮": "Save management now supports opening the local save folder directly and exporting/importing per-MOD save bundles (.jyx3save.json); added a Quit button on the desktop home screen",
+  "强化 Windows 全屏与 Steam 覆盖层下的鼠标指针恢复逻辑，并新增 F9 软件光标兜底开关": "Hardened Windows mouse cursor recovery in fullscreen and with the Steam Overlay, and added an F9 software-cursor failsafe toggle",
+  "新增 CreateTeamDebug.txt 临时调试存档（桌面端自动检测、网页端支持导入、控制台新增 debugsave），优化 battle 指令并支持模型隐藏样式（modelStyle: 'none'）": "Added temporary CreateTeamDebug.txt debug saves (auto-detected on desktop, importable on Web, plus console debugsave), hardened the battle command, and added invisible model support (modelStyle: 'none')",
+  "修复旧存档场景事件计数与多路径动态节点显隐异常，修正事件槽位宝箱、触发器与游走商人状态同步问题": "Fixed legacy save scene-event counters and multi-path dynamic node visibility, and fixed state syncing for event-slot chests, triggers, and roaming merchants",
+  "修复物品制作配方优先级、非战斗经验产出及内力调和说明显示异常，修复 3D 场景多引用模型点击与缩放错位问题": "Fixed crafting recipe priority, non-battle EXP crafting output, and Inner Power harmony tooltips, as well as multi-reference 3D model picking and scale preservation",
+  "MOD 扩展：动态 NPC 触发器支持矩形范围（halfExtents），新增角色面板/队伍卡片样式扩展与控制台隐藏控制，并在界面角标显示框架版本": "MOD extensions: dynamic NPC triggers now support rectangular bounds (halfExtents), added character-sheet/party-card styling hooks and console hide controls, and displayed the framework version in the HUD badge",
   "修复经典战棋自动战斗中 AI 反复对不可施毒目标用毒及被障碍物阻挡时原地卡死的问题": "Fixed an auto-battle AI loop in classic tactical battles where units repeatedly tried to poison immune/capped targets or stalled behind obstacles",
   "修复桌面版保留旧版（v1.x）创意工坊或本地 MOD 时启动扫描崩溃闪退的问题，支持识别旧版格式并限制大文件读取": "Fixed desktop startup crashes when legacy (v1.x) Workshop or local MODs are present by recognizing legacy formats and capping large file reads during scanning",
   "修复桌面版侠启Studio 保存工程、退出确认与导出文件时卡死或未落盘的问题，目录读写改为后台异步差量保存": "Fixed the desktop XiaStart STUDIO freezing or failing to write files when saving projects, confirming exit, or exporting; directory I/O now runs asynchronously in the background with diff-only writes",
