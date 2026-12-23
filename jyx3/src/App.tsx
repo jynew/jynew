@@ -18,6 +18,7 @@ import { TitleScreen } from './ui/game/TitleScreen';
 import { ModStoreHub } from './ui/store/ModStoreHub';
 import { SteamWorkshopPage } from './ui/store/SteamWorkshopPage';
 import { useT } from './ui/common/useI18n';
+import { SoftwareCursorOverlay } from './ui/common/SoftwareCursorOverlay';
 
 const LazyEditorShell = React.lazy(() => import('./ui/editor/EditorShell'));
 
@@ -202,6 +203,7 @@ export const App: React.FC = () => {
         <ModScriptTrustModal />
         <ModEnginePermissionModal />
         <ModInstallStatus />
+        <SoftwareCursorOverlay />
       </>
     );
   }
@@ -213,6 +215,7 @@ export const App: React.FC = () => {
         <ModScriptTrustModal />
         <ModEnginePermissionModal />
         <ModInstallStatus />
+        <SoftwareCursorOverlay />
       </>
     );
   }
@@ -224,6 +227,7 @@ export const App: React.FC = () => {
         <ModScriptTrustModal />
         <ModEnginePermissionModal />
         <ModInstallStatus />
+        <SoftwareCursorOverlay />
       </>
     );
   }
@@ -236,6 +240,7 @@ export const App: React.FC = () => {
         <ModScriptTrustModal />
         <ModEnginePermissionModal />
         <ModInstallStatus />
+        <SoftwareCursorOverlay />
       </>
     );
   }
@@ -248,6 +253,7 @@ export const App: React.FC = () => {
         <ModScriptTrustModal />
         <ModEnginePermissionModal />
         <ModInstallStatus />
+        <SoftwareCursorOverlay />
       </>
     );
   }
@@ -259,6 +265,7 @@ export const App: React.FC = () => {
       <ModScriptTrustModal />
       <ModEnginePermissionModal />
       <ModInstallStatus />
+      <SoftwareCursorOverlay />
     </>
   );
 };

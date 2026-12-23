@@ -1000,3 +1000,27 @@ html[data-game-layout='sideways'] #root {
   margin: 3px 4px;
   background: var(--rule);
 }
+
+/* Desktop failsafe software cursor (Row 155: Steam overlay / MPO invisible cursor). */
+html[data-software-cursor="true"],
+html[data-software-cursor="true"] * {
+  cursor: none !important;
+}
+.software-cursor-layer {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 2147483647;
+  pointer-events: none;
+  opacity: 0;
+  will-change: transform;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7));
+}
+.software-cursor-layer[data-kind="arrow"] .sc-pointer,
+.software-cursor-layer[data-kind="arrow"] .sc-text,
+.software-cursor-layer[data-kind="pointer"] .sc-arrow,
+.software-cursor-layer[data-kind="pointer"] .sc-text,
+.software-cursor-layer[data-kind="text"] .sc-arrow,
+.software-cursor-layer[data-kind="text"] .sc-pointer {
+  display: none;
+}

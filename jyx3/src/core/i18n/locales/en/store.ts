@@ -640,6 +640,13 @@ const messages: TranslationCatalog = {
   "将导入 {count} 个存档，其中 {overwrite} 个会覆盖当前作品已有槽位。": "This will import {count} save(s); {overwrite} will overwrite existing slots for this MOD.",
   "打包分享此存档": "Bundle & share this save",
   "打包分享当前作品存档": "Export This MOD's Saves",
+  "已开启游戏内软绘指针（按 F9 可切回系统原生）": "In-game software cursor enabled (press F9 to switch back to system cursor)",
+  "已切回系统原生指针": "Switched back to system native cursor",
+  "已切换为全屏模式（若鼠标指针不可见，可按 F9 开启软绘指针）": "Switched to fullscreen (if the cursor disappears, press F9 to enable software cursor)",
+  "鼠标指针": "Mouse Cursor",
+  "系统原生": "System Native",
+  "游戏内软绘": "Software Cursor",
+  "全屏模式下若遇 Steam 覆盖层或显卡驱动导致鼠标指针消失，可切换为「游戏内软绘」，或随时按 F9 快速切换。": "If the Steam overlay or GPU driver hides the cursor in fullscreen, switch to \"Software Cursor\" or press F9 anytime to toggle.",
 };
 
 export default messages;

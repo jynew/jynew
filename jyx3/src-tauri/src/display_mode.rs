@@ -123,11 +123,14 @@ fn store<R: Runtime>(app: &AppHandle<R>, settings: &DisplaySettings) -> Result<(
 }
 
 #[cfg(target_os = "windows")]
-fn restore_win32_cursor(force_arrow: bool) {
+fn restore_win32_cursor(hwnd: isize, force_arrow: bool) {
     use std::ffi::c_void;
     use std::ptr;
 
     const IDC_ARROW: *const u16 = 32512usize as *const u16;
+    const WM_SETCURSOR: u32 = 0x0020;
+    const WM_MOUSEMOVE: isize = 0x0200;
+    const HTCLIENT: isize = 1;
 
     #[link(name = "user32")]
     extern "system" {
@@ -135,6 +138,20 @@ fn restore_win32_cursor(force_arrow: bool) {
         fn LoadCursorW(h_instance: *mut c_void, lp_cursor_name: *const u16) -> *mut c_void;
         fn SetCursor(h_cursor: *mut c_void) -> *mut c_void;
         fn GetCursor() -> *mut c_void;
+        fn EnumChildWindows(
+            hwnd_parent: isize,
+            lp_enum_func: extern "system" fn(isize, isize) -> i32,
+            l_param: isize,
+        ) -> i32;
+        fn SendNotifyMessageW(hwnd: isize, msg: u32, w_param: usize, l_param: isize) -> i32;
+    }
+
+    extern "system" fn nudge_child_cursor(child: isize, _l_param: isize) -> i32 {
+        unsafe {
+            let l_param = (WM_MOUSEMOVE << 16) | (HTCLIENT & 0xffff);
+            let _ = SendNotifyMessageW(child, WM_SETCURSOR, child as usize, l_param);
+        }
+        1
     }
 
     unsafe {
@@ -156,6 +173,11 @@ fn restore_win32_cursor(force_arrow: bool) {
                 SetCursor(arrow);
             }
         }
+        if hwnd != 0 {
+            let l_param = (WM_MOUSEMOVE << 16) | (HTCLIENT & 0xffff);
+            let _ = SendNotifyMessageW(hwnd, WM_SETCURSOR, hwnd as usize, l_param);
+            EnumChildWindows(hwnd, nudge_child_cursor, 0);
+        }
     }
 }
 
@@ -164,25 +186,49 @@ pub fn ensure_cursor_visible<R: Runtime>(app: &AppHandle<R>, force_arrow: bool) 
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
+    let _ = window.set_cursor_grab(false);
     let _ = window.set_cursor_visible(true);
     if force_arrow {
         let _ = window.set_cursor_icon(tauri::CursorIcon::Default);
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = window.run_on_main_thread(move || restore_win32_cursor(force_arrow));
+        let hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+        let _ = window.run_on_main_thread(move || restore_win32_cursor(hwnd, force_arrow));
+    }
+}
+
+#[cfg(desktop)]
+fn schedule_delayed_cursor_recovery<R: Runtime>(app: &AppHandle<R>) {
+    #[cfg(target_os = "windows")]
+    {
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            for delay_ms in [400u64, 800u64] {
+                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                ensure_cursor_visible(&handle, true);
+            }
+        });
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app;
     }
 }
 
 #[cfg(desktop)]
 pub fn on_page_ready<R: Runtime>(app: &AppHandle<R>) {
     let saved = load(app);
-    if matches!(saved.mode, DisplayMode::Fullscreen | DisplayMode::Borderless) {
+    let full = matches!(saved.mode, DisplayMode::Fullscreen | DisplayMode::Borderless);
+    if full {
         if let Some(window) = app.get_webview_window("main") {
             let _ = window.set_focus();
         }
     }
     ensure_cursor_visible(app, true);
+    if full {
+        schedule_delayed_cursor_recovery(app);
+    }
 }
 
 #[cfg(desktop)]
@@ -242,6 +288,9 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>, settings: &DisplaySettings) -> Resu
     }
     let _ = window.set_focus();
     ensure_cursor_visible(app, true);
+    if matches!(settings.mode, DisplayMode::Fullscreen | DisplayMode::Borderless) {
+        schedule_delayed_cursor_recovery(app);
+    }
     Ok(())
 }
 

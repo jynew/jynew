@@ -40,6 +40,11 @@ import {
   type DisplayMode,
   type DisplayState,
 } from '../../platform/displayMode';
+import {
+  getSoftwareCursorEnabled,
+  setSoftwareCursorEnabled,
+  subscribeSoftwareCursor,
+} from '../../platform/softwareCursor';
 
 const qualityLabels = {
   low: ['流畅', '保留场景原色和角色脚影，减少粒子并关闭实时投影。'],
@@ -178,11 +183,14 @@ function DisplayModeSection() {
   const { t } = useI18n();
   const [state, setState] = useState<DisplayState | null>(null);
   const [failed, setFailed] = useState(false);
+  const [softCursor, setSoftCursor] = useState(() => getSoftwareCursorEnabled());
   useEffect(() => {
     let alive = true;
     void getDisplayState().then((s) => alive && setState(s));
+    const unsub = subscribeSoftwareCursor(setSoftCursor);
     return () => {
       alive = false;
+      unsub();
     };
   }, []);
   if (!state) return null;
@@ -190,7 +198,14 @@ function DisplayModeSection() {
   const apply = (next: Partial<DisplayState['settings']>) => {
     setFailed(false);
     setDisplaySettings({ ...settings, ...next })
-      .then((s) => s && setState(s))
+      .then((s) => {
+        if (s) setState(s);
+        if (next.mode === 'fullscreen' && !getSoftwareCursorEnabled()) {
+          useGameStore
+            .getState()
+            .pushToast(t('已切换为全屏模式（若鼠标指针不可见，可按 F9 开启软绘指针）'), 'info');
+        }
+      })
       .catch(() => setFailed(true));
   };
   const current = resolutionKey(settings.width, settings.height);
@@ -231,6 +246,21 @@ function DisplayModeSection() {
         {failed
           ? t('显示模式切换失败，请重试。')
           : t('全屏与无边框窗口使用桌面分辨率，窗口大小只在窗口化时生效。设置会在下次启动时保留。')}
+      </p>
+      <Row label={t('鼠标指针')}>
+        <button aria-pressed={!softCursor} onClick={() => setSoftwareCursorEnabled(false)}>
+          {t('系统原生')}
+        </button>
+        <button
+          data-testid="software-cursor-toggle-on"
+          aria-pressed={softCursor}
+          onClick={() => setSoftwareCursorEnabled(true)}
+        >
+          {t('游戏内软绘')}
+        </button>
+      </Row>
+      <p className="config-help">
+        {t('全屏模式下若遇 Steam 覆盖层或显卡驱动导致鼠标指针消失，可切换为「游戏内软绘」，或随时按 F9 快速切换。')}
       </p>
     </div>
   );
