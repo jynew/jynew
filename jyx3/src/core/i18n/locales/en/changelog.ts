@@ -2,6 +2,12 @@ import type { TranslationCatalog } from '../../types';
 
 /** Store home footer release notes (`src/core/meta/changelog.ts`). */
 const messages: TranslationCatalog = {
+  "优化弹窗与常驻界面性能：移除全屏背景模糊滤镜并新增弹窗 3D 渲染降频/暂停机制，显著改善低配设备开启界面时的卡顿": "Optimized modal and HUD performance by removing fullscreen backdrop blur filters and adding 3D render throttling/pausing behind overlays, greatly reducing stutter on low-end devices",
+  "修复桌面版切换窗口分辨率时的画面缩放错位、闪烁与 WebGL 上下文丢失问题，优化窗口边框适配与重绘流程": "Fixed desktop window-resolution switching glitches, scaling misalignment, flickering, and WebGL context loss, improving window border clamping and repaint handling",
+  "修复部分无 Alpha 通道武功特效显示黑块与击杀目标丢失问题，自动抬升埋入地面的场景传送光幕，并优化大型动态标记场景的加载速度": "Fixed black-box artifacts on RGB-only skill VFX and missing kill-animation targets, automatically elevated buried scene exit lightbeams, and sped up loading for scenes with large dynamic marker sets",
+  "修复战斗出战编队快捷键与对话选项默认焦点误触问题，分离鼠标点击与键盘导航焦点；优化背包银两事件选择、物品持有标签与角色内力属性胶囊展示": "Fixed accidental shortcut confirmation in battle deployment and dialogue choices by separating pointer and keyboard focus; improved event silver selection, inventory held-count badges, and inner-power attribute pills",
+  "修复秘籍修炼与道具属性加成、本地 MOD 移除后重新导入、加密包加载及探索碰撞/寻路异常，新增探索交互提示名称显示开关": "Fixed manual cultivation and consumable stat bonuses, re-importing removed local MODs, encrypted package loading, and exploration collision/pathfinding issues; added an interaction target-name display setting",
+  "侠启Studio 与 MOD 扩展：3D 场景对象选择器升级为可搜索下拉列表；新增自定义面板多列竖排组件（columns）与角色面板底栏扩展按钮位置（placement）": "XiaStart STUDIO & MOD extensions: upgraded the 3D scene object picker to a searchable combobox; added multi-column custom panel widgets (columns) and role-panel footer action placement",
   "存档管理支持一键打开本地存档目录及按 MOD 导出/导入共享存档包（.jyx3save.json），桌面版首页新增退出按钮": "Save management now supports opening the local save folder directly and exporting/importing per-MOD save bundles (.jyx3save.json); added a Quit button on the desktop home screen",
   "强化 Windows 全屏与 Steam 覆盖层下的鼠标指针恢复逻辑，并新增 F9 软件光标兜底开关": "Hardened Windows mouse cursor recovery in fullscreen and with the Steam Overlay, and added an F9 software-cursor failsafe toggle",
   "新增 CreateTeamDebug.txt 临时调试存档（桌面端自动检测、网页端支持导入、控制台新增 debugsave），优化 battle 指令并支持模型隐藏样式（modelStyle: 'none'）": "Added temporary CreateTeamDebug.txt debug saves (auto-detected on desktop, importable on Web, plus console debugsave), hardened the battle command, and added invisible model support (modelStyle: 'none')",
