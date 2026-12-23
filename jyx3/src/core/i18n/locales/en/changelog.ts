@@ -2,6 +2,8 @@ import type { TranslationCatalog } from '../../types';
 
 /** Store home footer release notes (`src/core/meta/changelog.ts`). */
 const messages: TranslationCatalog = {
+  "修复经典战棋自动战斗中 AI 反复对不可施毒目标用毒及被障碍物阻挡时原地卡死的问题": "Fixed an auto-battle AI loop in classic tactical battles where units repeatedly tried to poison immune/capped targets or stalled behind obstacles",
+  "修复桌面版保留旧版（v1.x）创意工坊或本地 MOD 时启动扫描崩溃闪退的问题，支持识别旧版格式并限制大文件读取": "Fixed desktop startup crashes when legacy (v1.x) Workshop or local MODs are present by recognizing legacy formats and capping large file reads during scanning",
   "修复桌面版侠启Studio 保存工程、退出确认与导出文件时卡死或未落盘的问题，目录读写改为后台异步差量保存": "Fixed the desktop XiaStart STUDIO freezing or failing to write files when saving projects, confirming exit, or exporting; directory I/O now runs asynchronously in the background with diff-only writes",
   "重构单文件 MOD（.jyx3mod.json）导入为流式解包，支持 500 MB 以上大型加密与共享包，桌面端资源直接落盘免爆内存": "Refactored single-file MOD (.jyx3mod.json) import to stream unpacking, supporting 500 MB+ protected and shared packages with direct disk staging on desktop to avoid out-of-memory failures",
   "修复打包导出资源扫描误将脚本注释、通配符与模板字符串识别为缺失资源的问题": "Fixed export asset scanning mistakenly flagging script comments, wildcards, and template interpolations as missing assets",

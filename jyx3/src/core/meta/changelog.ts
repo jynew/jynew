@@ -18,6 +18,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '2.0.19',
+    date: '2026-12-23',
+    items: [
+      '修复经典战棋自动战斗中 AI 反复对不可施毒目标用毒及被障碍物阻挡时原地卡死的问题',
+      '修复桌面版保留旧版（v1.x）创意工坊或本地 MOD 时启动扫描崩溃闪退的问题，支持识别旧版格式并限制大文件读取',
+    ],
+  },
+  {
     version: '2.0.18',
     date: '2026-12-23',
     items: [
