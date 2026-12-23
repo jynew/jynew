@@ -72,3 +72,10 @@ export async function setDisplaySettings(settings: DisplaySettings): Promise<Dis
 export function resolutionKey(width?: number | null, height?: number | null): string {
   return width && height ? `${width}x${height}` : 'auto';
 }
+
+/** Exits the desktop Tauri application cleanly. Returns `false` on web / mobile. */
+export async function exitDesktopApp(): Promise<boolean> {
+  if (!displayModeSupported()) return false;
+  await invoke<void>('exit_app');
+  return true;
+}

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const invoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 
-import { displayModeSupported, getDisplayState, resolutionKey, setDisplaySettings } from './displayMode';
+import { displayModeSupported, exitDesktopApp, getDisplayState, resolutionKey, setDisplaySettings } from './displayMode';
 
 const DESKTOP_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36';
 const ANDROID_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36';
@@ -55,5 +55,18 @@ describe('desktop display mode', () => {
   it('keys window sizes', () => {
     expect(resolutionKey(1920, 1080)).toBe('1920x1080');
     expect(resolutionKey(null, null)).toBe('auto');
+  });
+
+  it('exits only inside the desktop Tauri shell', async () => {
+    stubRuntime(false, DESKTOP_UA);
+    expect(await exitDesktopApp()).toBe(false);
+    stubRuntime(true, ANDROID_UA);
+    expect(await exitDesktopApp()).toBe(false);
+    expect(invoke).not.toHaveBeenCalled();
+
+    stubRuntime(true, DESKTOP_UA);
+    invoke.mockResolvedValueOnce(undefined);
+    expect(await exitDesktopApp()).toBe(true);
+    expect(invoke).toHaveBeenCalledWith('exit_app', undefined);
   });
 });

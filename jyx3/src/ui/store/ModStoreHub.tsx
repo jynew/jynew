@@ -5,9 +5,11 @@ import {
   FolderOpen,
   Globe,
   HardDrive,
+  HardDriveDownload,
   Heart,
   Loader2,
   Lock,
+  LogOut,
   Mail,
   Play,
   Plus,
@@ -56,12 +58,14 @@ import { useGameStore } from '../../store/gameStore';
 import { collectEnabledStoreMods, useModStore } from '../../store/modStore';
 import { LocalProjectModal, type CloneSourcePayload } from './LocalProjectModal';
 import { ModDetailModal } from './ModDetailModal';
+import { SaveManagerModal } from './SaveManagerModal';
 import { SourceManagerModal } from './SourceManagerModal';
 import { StudioShowcaseModal } from './StudioShowcaseModal';
 import { HandbookModal } from '../common/HandbookModal';
 import { DeleteLocalConfirmModal } from '../common/DeleteLocalConfirmModal';
 import { LanguageSwitcher } from '../common/LanguageSwitcher';
-import { GitHubLink, SteamIcon, SteamLink, sampleId } from '../game/Ink';
+import { Confirm, GitHubLink, SteamIcon, SteamLink, sampleId } from '../game/Ink';
+import { displayModeSupported, exitDesktopApp } from '../../platform/displayMode';
 import { isTauriRuntime } from '../../platform/storage';
 import { KeyHint, Back } from '../game/controls/Controls';
 import { useCommands } from '../game/controls/navigation';
@@ -367,7 +371,16 @@ export const ModStoreHub: React.FC = () => {
 
   const openWorkshopPage = () => setAppMode('workshop');
 
-  const [open, setOpen] = useState<'filters' | 'studio' | 'settings' | 'handbook' | 'changelog' | 'donors' | null>(null);
+  const [open, setOpen] = useState<'filters' | 'studio' | 'settings' | 'handbook' | 'changelog' | 'donors' | 'saves' | null>(null);
+  const [confirmQuitApp, setConfirmQuitApp] = useState(false);
+  const modNameById = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const it of allItems) {
+      const display = it.sourceKind === 'builtin' ? localizeModDisplayFields(it.entry) : it.entry;
+      map[it.entry.id] = display.name;
+    }
+    return map;
+  }, [allItems]);
   const [currentKey, setCurrentKey] = useState('');
   const current = visibleItems.find((i) => i.key === currentKey) ?? visibleItems[0];
   const cardActionRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -426,6 +439,17 @@ export const ModStoreHub: React.FC = () => {
           </button>
           <button
             type="button"
+            data-testid="header-save-manager-btn"
+            className="ink-back"
+            aria-label={t('存档管理')}
+            title={t('管理、打开目录、打包分享与导入存档')}
+            onClick={() => setOpen('saves')}
+          >
+            <HardDriveDownload />
+            {t('存档管理')}
+          </button>
+          <button
+            type="button"
             data-testid="header-source-settings-btn"
             className="ink-back"
             aria-label={t('数据源设置')}
@@ -453,6 +477,19 @@ export const ModStoreHub: React.FC = () => {
           >
             {audioMuted ? <VolumeX /> : <Volume2 />}
           </button>
+          {displayModeSupported() && (
+            <button
+              type="button"
+              data-testid="store-exit-app-btn"
+              className="ink-back"
+              aria-label={t('退出程序')}
+              title={t('退出程序')}
+              onClick={() => setConfirmQuitApp(true)}
+            >
+              <LogOut />
+              {t('退出')}
+            </button>
+          )}
         </div>
       </header>
       <main className="library-main">
@@ -1111,6 +1148,25 @@ export const ModStoreHub: React.FC = () => {
             setPendingDeleteItem(it);
           }}
         />
+      )}
+
+      {open === 'saves' && (
+        <SaveManagerModal modNameById={modNameById} onClose={() => setOpen(null)} />
+      )}
+
+      {confirmQuitApp && (
+        <Confirm
+          title={t('退出程序？')}
+          risk
+          yes={t('确认退出')}
+          confirm={() => {
+            setConfirmQuitApp(false);
+            void exitDesktopApp();
+          }}
+          cancel={() => setConfirmQuitApp(false)}
+        >
+          {t('确定要退出《群侠传，启动！》吗？')}
+        </Confirm>
       )}
 
       {pendingDeleteItem && (

@@ -439,6 +439,16 @@ fn filter_for_export_name(default_name: &str) -> (Vec<(&'static str, &'static st
             "json",
             true,
         )
+    } else if lower.ends_with(".jyx3save.json") {
+        (
+            vec![
+                ("JYX3 Save Bundle (*.jyx3save.json)", "*.jyx3save.json"),
+                ("JSON (*.json)", "*.json"),
+                ("All Files (*.*)", "*.*"),
+            ],
+            "json",
+            false,
+        )
     } else if lower.ends_with(".zip") {
         (
             vec![("ZIP Archive (*.zip)", "*.zip"), ("All Files (*.*)", "*.*")],
@@ -2429,6 +2439,15 @@ mod tests {
         assert_eq!(fs::read(&out).unwrap(), payload);
         assert!(!temp_path_for(&out).exists());
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn filter_for_save_bundle_uses_jyx3save_extension_without_forcing_jyx3mod() {
+        let (filters, def_ext, force_jyx3mod) =
+            filter_for_export_name("sample-saves.jyx3save.json");
+        assert_eq!(def_ext, "json");
+        assert!(!force_jyx3mod);
+        assert_eq!(filters[0].1, "*.jyx3save.json");
     }
 
     #[test]

@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { BookOpen, History, Save, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { BookOpen, Download, FolderOpen, History, Save, Trash2, Upload } from 'lucide-react';
 import {
   filterSavesForMod,
   findModSaveSlot,
@@ -7,7 +7,18 @@ import {
   formatSaveTime,
   listSaveSheetSlots,
 } from '../../core/save/saveIsolation';
-import { deleteSaveSlot, listSaveSlots } from '../../platform/storage';
+import {
+  planSaveImport,
+  SAVE_BUNDLE_EXTENSION,
+  type SaveImportPlan,
+} from '../../core/save/saveBundle';
+import {
+  commitSaveImportPlan,
+  exportSavesAsBundle,
+  parseSaveImportFiles,
+  refreshGameSaves,
+} from '../../platform/saveTransfer';
+import { deleteSaveSlot, isTauriRuntime, openSavesDirectory } from '../../platform/storage';
 import { useGameStore } from '../../store/gameStore';
 import { Confirm, Sheet } from './Ink';
 import { V1ImportSheet } from './V1ImportSheet';
@@ -29,9 +40,28 @@ export function SaveSheet({
   const { saves, activeMod, loadFromSave, saveToSlot, pushToast, checkCanSave, checkCanLoad } =
     useGameStore();
   const [pending, setPending] = useState<{ slot: string; remove: boolean } | null>(null);
+  const [pendingImport, setPendingImport] = useState<SaveImportPlan | null>(null);
   const [busy, setBusy] = useState(false);
   const [importing, setImporting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const isDesktop = isTauriRuntime();
   const modId = activeMod.meta.id;
+
+  const reloadSaves = useCallback(async () => {
+    try {
+      await refreshGameSaves();
+    } catch {
+      // ignore transient reload failure
+    }
+  }, []);
+
+  useEffect(() => {
+    void reloadSaves();
+    const onFocus = () => void reloadSaves();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [reloadSaves]);
+
   if (importing) return <V1ImportSheet onClose={() => setImporting(false)} />;
   const list = filterSavesForMod(saves, modId);
   // Slot count and autosave placement follow the MOD's `saveSlots` manifest option.
@@ -43,11 +73,96 @@ export function SaveSheet({
     try {
       if (remove) {
         await deleteSaveSlot(slot, modId);
-        useGameStore.setState({ saves: await listSaveSlots() });
+        await refreshGameSaves();
       } else await saveToSlot(slot);
       setPending(null);
     } catch {
       pushToast(remove ? t('删除存档失败') : t('保存失败'), 'warn');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const handleOpenSavesDir = async () => {
+    const res = await openSavesDirectory();
+    if (res.ok) pushToast(t('已打开存档目录：{path}', { path: res.path }), 'info');
+    else pushToast(res.error || t('打开存档目录失败'), 'warn');
+  };
+  const handleExport = async (target: typeof list, scope: 'single' | 'mod') => {
+    if (busy || target.length === 0) return;
+    setBusy(true);
+    try {
+      const res = await exportSavesAsBundle({
+        saves: target,
+        scope,
+        modId,
+        modName: activeMod.meta.name,
+      });
+      if (res.cancelled) return;
+      pushToast(
+        res.savedPath
+          ? t('已导出 {count} 个存档到 {path}', { count: res.count, path: res.savedPath })
+          : t('已导出 {count} 个存档：{file}', { count: res.count, file: res.fileName }),
+        'success'
+      );
+    } catch (err) {
+      pushToast(t('导出存档失败：{message}', { message: (err as Error).message }), 'warn');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const finalizeImport = async (plan: SaveImportPlan) => {
+    setBusy(true);
+    try {
+      await commitSaveImportPlan(plan);
+      setPendingImport(null);
+      const extraNote =
+        plan.skippedOtherMods > 0
+          ? t('（已跳过其他作品的 {skipped} 个存档）', { skipped: plan.skippedOtherMods })
+          : '';
+      pushToast(
+        (plan.overwriteCount > 0
+          ? t('已导入 {count} 个存档（覆盖 {overwrite} 个）', {
+              count: plan.saves.length,
+              overwrite: plan.overwriteCount,
+            })
+          : t('已导入 {count} 个存档', { count: plan.saves.length })) + extraNote,
+        'success'
+      );
+    } catch (err) {
+      pushToast(t('导入存档失败：{message}', { message: (err as Error).message }), 'warn');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const handlePickImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (files.length === 0 || busy) return;
+    setBusy(true);
+    try {
+      const parsed = await parseSaveImportFiles(files);
+      for (const err of parsed.errors) pushToast(err, 'warn');
+      if (parsed.saves.length === 0) {
+        if (parsed.errors.length === 0) pushToast(t('未找到可导入的有效存档'), 'warn');
+        return;
+      }
+      const plan = planSaveImport({
+        incomingSaves: parsed.saves,
+        incomingModStorage: parsed.modStorage,
+        existingSaves: useGameStore.getState().saves,
+        targetModId: modId,
+      });
+      if (plan.saves.length === 0) {
+        pushToast(
+          t('所选存档属于其他作品（{names}），请在启动器「存档管理」中导入', {
+            names: plan.otherModNames.join('、'),
+          }),
+          'warn'
+        );
+        return;
+      }
+      if (plan.overwriteCount > 0) setPendingImport(plan);
+      else await finalizeImport(plan);
     } finally {
       setBusy(false);
     }
@@ -112,6 +227,17 @@ export function SaveSheet({
                     </button>
                   )
                 )}
+                {existing && (
+                  <button
+                    aria-label={t('导出') + title}
+                    title={t('打包分享此存档')}
+                    className="ink-back"
+                    disabled={busy}
+                    onClick={() => void handleExport([existing], 'single')}
+                  >
+                    <Download size={17} />
+                  </button>
+                )}
                 {allowDelete && existing && (
                   <button
                     aria-label={t('删除') + title}
@@ -126,14 +252,51 @@ export function SaveSheet({
             </article>
           );
         })}
-        {mode === 'load' && allowDelete && (
-          <div className="ink-actions">
+        <div className="ink-actions save-transfer-actions" style={{ flexWrap: 'wrap', gap: '8px', marginTop: '12px' }}>
+          {isDesktop && (
+            <button
+              className="ink-btn"
+              disabled={busy}
+              data-testid="save-sheet-open-dir"
+              onClick={() => void handleOpenSavesDir()}
+            >
+              <FolderOpen size={17} />
+              {t('打开存档目录')}
+            </button>
+          )}
+          <button
+            className="ink-btn"
+            disabled={busy || list.length === 0}
+            data-testid="save-sheet-export-mod"
+            onClick={() => void handleExport(list, 'mod')}
+          >
+            <Download size={17} />
+            {t('打包分享当前作品存档')}
+          </button>
+          <button
+            className="ink-btn"
+            disabled={busy}
+            data-testid="save-sheet-import-mod"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <Upload size={17} />
+            {t('导入存档')}
+          </button>
+          {mode === 'load' && allowDelete && (
             <button className="ink-btn" disabled={busy} data-testid="open-v1-import" onClick={() => setImporting(true)}>
               <History size={17} />
               {t('转移旧版存档')}
             </button>
-          </div>
-        )}
+          )}
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept={`.json,${SAVE_BUNDLE_EXTENSION},.save.json`}
+            multiple
+            hidden
+            onChange={(e) => void handlePickImport(e)}
+          />
+        </div>
       </div>
       {pending && (
         <Confirm
@@ -144,6 +307,20 @@ export function SaveSheet({
           confirm={() => void act(pending.slot, pending.remove)}
         >
           {t('原来的进度将无法恢复。')}
+        </Confirm>
+      )}
+      {pendingImport && (
+        <Confirm
+          title={t('确认导入并覆盖已有存档？')}
+          cancel={() => !busy && setPendingImport(null)}
+          risk
+          yes={t('确认导入')}
+          confirm={() => void finalizeImport(pendingImport)}
+        >
+          {t('将导入 {count} 个存档，其中 {overwrite} 个会覆盖当前作品已有槽位。', {
+            count: pendingImport.saves.length,
+            overwrite: pendingImport.overwriteCount,
+          })}
         </Confirm>
       )}
     </Sheet>

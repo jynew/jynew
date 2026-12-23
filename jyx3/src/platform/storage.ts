@@ -1,3 +1,4 @@
+import { t } from '../core/i18n';
 import type { ModPackage } from '../core/schema/modSchema';
 import {
   isProtectedModEnvelope,
@@ -483,6 +484,18 @@ export async function writeDiskModStorage(
     return true;
   } catch {
     return false;
+  }
+}
+
+export async function openSavesDirectory(): Promise<{ ok: boolean; path?: string; error?: string }> {
+  if (!isTauriRuntime()) {
+    return { ok: false, error: t('当前浏览器环境无本地存档目录，请使用打包导出或导入功能') };
+  }
+  try {
+    const openedDir = await tauriInvoke<string>('open_saves_dir');
+    return { ok: true, path: openedDir };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message || t('打开存档目录失败') };
   }
 }
 

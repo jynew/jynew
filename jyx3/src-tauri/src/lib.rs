@@ -954,6 +954,49 @@ async fn delete_mod_project_dir(app: AppHandle, project_path: String) -> Result<
     .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
+fn open_dir_in_file_manager(dir: &Path) -> Result<String, String> {
+    if !dir.is_dir() {
+        return Err(format!("Target is not a directory: {}", dir.display()));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open Finder: {e}"))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open file manager: {e}"))?;
+    }
+    Ok(dir.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+async fn open_saves_dir(app: AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = saves_dir(&app)?;
+        open_dir_in_file_manager(&dir)
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+fn exit_app(app: AppHandle) {
+    app.exit(0);
+}
+
 #[tauri::command]
 async fn open_project_dir_in_explorer(
     app: AppHandle,
@@ -973,31 +1016,7 @@ async fn open_project_dir_in_explorer(
         } else {
             raw
         };
-        if !dir.is_dir() {
-            return Err(format!("Target is not a directory: {}", dir.display()));
-        }
-        #[cfg(target_os = "windows")]
-        {
-            std::process::Command::new("explorer")
-                .arg(&dir)
-                .spawn()
-                .map_err(|e| format!("Failed to open Explorer: {e}"))?;
-        }
-        #[cfg(target_os = "macos")]
-        {
-            std::process::Command::new("open")
-                .arg(&dir)
-                .spawn()
-                .map_err(|e| format!("Failed to open Finder: {e}"))?;
-        }
-        #[cfg(all(unix, not(target_os = "macos")))]
-        {
-            std::process::Command::new("xdg-open")
-                .arg(&dir)
-                .spawn()
-                .map_err(|e| format!("Failed to open file manager: {e}"))?;
-        }
-        Ok(dir.to_string_lossy().to_string())
+        open_dir_in_file_manager(&dir)
     })
     .await
     .map_err(|e| format!("任务执行异常: {e}"))?
@@ -1620,6 +1639,8 @@ pub fn run() {
             read_mod_project_asset,
             list_mod_project_assets,
             delete_mod_project_asset,
+            open_saves_dir,
+            exit_app,
             open_project_dir_in_explorer,
             read_workspace_state,
             write_workspace_state,
