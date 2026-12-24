@@ -2,6 +2,12 @@ import type { TranslationCatalog } from '../../types';
 
 /** Store home footer release notes (`src/core/meta/changelog.ts`). */
 const messages: TranslationCatalog = {
+  "修复 2.0.21 大地图行走时因动态分辨率缩放与渲染顺序错位导致的闪黑屏问题，同步修正弹窗缩放重绘逻辑": "Fixed world-map walking screen flicker introduced in 2.0.21 caused by dynamic resolution resizing running after frame render, and fixed modal resize repaint handling",
+  "修复静态场景合批错误隐藏含子网格父节点导致部分建筑墙体/窗框出现缺口的问题，并修复描边实例包围球计算": "Fixed static scene batching hiding parent meshes with child geometry (causing wall and window gaps across scenes), and fixed instanced outline bounding spheres",
+  "修复大地图隐蔽通行区初始化顺序与重叠触发器覆盖异常，优化范围攻击目标判定（不再对未受伤害的同伴触发受击动画）": "Fixed world-map secret navigation zone initialization and overlapping trigger priority, and prevented AOE attacks from playing hit animations on undamaged allies",
+  "优化战斗目标选择与自动战斗 AI：仅对单体技能与单目标指令启用自动吸附，群攻技能保持自由选格与优先地板拾取；自动战斗支持按实际估算回血校验辅助技能": "Improved battle targeting and auto-battle AI: auto-snap now applies only to single-target skills while AOE stays free-aimed with floor-tile priority; auto-battle verifies estimated healing before casting support skills",
+  "优化侠客面板布局：压缩属性区并改单排横向状态条，武功列表支持 12 个一页翻页展示；同步修复战斗结束钩子回写覆盖 MOD 状态与装备上限截断问题": "Compacted the character sheet layout with a horizontal vitals bar and 12-per-page martial-arts pagination; fixed battle-end hooks rolling back MOD flags/data and equipment HP/MP cap clamping",
+  "MOD 扩展：场景天气系统新增自定义粒子贴图与尺寸倍率支持（particleTexture / particleScale），战斗背包现支持二级分类页签与样式层级": "MOD extensions: scene weather now supports custom sprite textures and size scaling (particleTexture / particleScale); in-battle item bags now support level-2 category sub-tabs",
   "优化弹窗与常驻界面性能：移除全屏背景模糊滤镜并新增弹窗 3D 渲染降频/暂停机制，显著改善低配设备开启界面时的卡顿": "Optimized modal and HUD performance by removing fullscreen backdrop blur filters and adding 3D render throttling/pausing behind overlays, greatly reducing stutter on low-end devices",
   "修复桌面版切换窗口分辨率时的画面缩放错位、闪烁与 WebGL 上下文丢失问题，优化窗口边框适配与重绘流程": "Fixed desktop window-resolution switching glitches, scaling misalignment, flickering, and WebGL context loss, improving window border clamping and repaint handling",
   "修复部分无 Alpha 通道武功特效显示黑块与击杀目标丢失问题，自动抬升埋入地面的场景传送光幕，并优化大型动态标记场景的加载速度": "Fixed black-box artifacts on RGB-only skill VFX and missing kill-animation targets, automatically elevated buried scene exit lightbeams, and sped up loading for scenes with large dynamic marker sets",
