@@ -5,8 +5,8 @@
   display: grid;
   flex: 1;
   min-height: 0;
-  grid-template-columns: 21% 31% 1fr;
-  column-gap: 2.4%;
+  grid-template-columns: 18% 23% 1fr;
+  column-gap: 1.8%;
 }
 .team-members,
 .team-gear,
@@ -81,7 +81,7 @@
   gap: 0.7em;
 }
 .team-face {
-  height: min(54%, 44cqh);
+  height: min(46%, 36cqh);
   position: relative;
   display: flex;
   align-items: center;
@@ -128,8 +128,8 @@
   align-items: center;
   gap: 1em;
   width: 100%;
-  min-height: clamp(48px, 7cqh, 84px);
-  padding: 0.5em;
+  min-height: clamp(40px, 5.4cqh, 64px);
+  padding: 0.35em 0.5em;
   border-bottom: 1px solid var(--rule);
   text-align: left;
 }
@@ -148,8 +148,9 @@
 }
 .team-data {
   border-left: 1px solid var(--rule);
-  padding-left: 7%;
-  padding-block: 0.3em;
+  padding-left: 2.2%;
+  padding-block: 0.2em;
+  gap: 0.55em;
 }
 .team-data > .ink-scroll {
   padding: 0.1em 0.82em 0.2em 0.2em;
@@ -176,29 +177,31 @@
   color: #f6f4ec;
 }
 .team-data .ink-vitals {
-  gap: 0.55em;
-  margin: 0.5em 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.35em 0.9em;
+  margin: 0.25em 0;
 }
 .team-exp {
   display: flex;
   align-items: center;
-  gap: 1em;
-  font-size: 0.88em;
+  gap: 0.8em;
+  font-size: 0.84em;
   color: var(--muted-ink);
-  margin: 0.7em 0;
+  margin: 0.2em 0;
 }
 .team-exp .ink-meter {
   height: 3px;
 }
 .team-data .ink-scroll > h3 {
-  margin: 1em 0 0.6em;
-  font-size: 1.1em;
+  margin: 0.45em 0 0.25em;
+  font-size: 0.98em;
 }
 .team-attrs {
   display: grid;
   grid-template-columns: repeat(6, 1fr);
-  gap: 0.65em 1em;
-  font-size: 0.92em;
+  gap: 0.22em 0.65em;
+  font-size: 0.86em;
 }
 .team-attrs > div {
   display: flex;
@@ -213,17 +216,21 @@
   font-weight: 600;
 }
 .team-data .ink-tabs {
-  margin: 1em 0 0.5em;
-  min-height: 36px;
+  margin: 0.45em 0 0.25em;
+  min-height: 32px;
 }
 .team-data .ink-tabs button {
   padding-inline: 0.3em;
 }
 .learned-arts {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 0.55em 1.8em;
-  padding: 0.5em 0.2em;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.28em 1.1em;
+  padding: 0.25em 0.1em;
+  font-size: 0.92em;
+}
+.learned-arts .ink-art {
+  width: 1.75em;
 }
 .learned-arts > div {
   display: flex;
@@ -281,6 +288,19 @@
 }
 .item-collection .ink-tabs button {
   padding-inline: 0.65em;
+}
+.item-collection .bag-subtabs {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 0.25em 0.55em;
+  font-size: 0.86em;
+  margin-top: -0.65em;
+  padding-bottom: 0.2em;
+  border-bottom: 1px dashed var(--rule);
+}
+.item-collection .bag-subtabs button {
+  padding-inline: 0.5em;
+  min-height: 28px;
 }
 .item-grid {
   display: grid;

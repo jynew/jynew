@@ -90,7 +90,7 @@ export class EngineCore {
   private resizeListeners: Array<(w: number, h: number) => void> = [];
   private exposureListeners: Array<(exp: number) => void> = [];
   private resizeObserver: ResizeObserver | null = null;
-  private resizeRafId: number | null = null;
+  private resizePending = false;
   private resizeRetryTimer: number | null = null;
   private lastAppliedW = 0;
   private lastAppliedH = 0;
@@ -314,27 +314,32 @@ export class EngineCore {
     this.lastAppliedH = 0;
     this.lastAppliedDpr = 0;
     for (const cb of this.contextRestoredListeners) cb();
-    this.applyResizeNow();
+    // Defer resize to the start of the next render tick so the canvas is never cleared out-of-band.
+    this.resizePending = true;
   };
 
   private scheduleResize = (): void => {
-    if (this.disposed || this.resizeRafId !== null) return;
-    if (typeof requestAnimationFrame === 'function') {
-      this.resizeRafId = requestAnimationFrame(() => {
-        this.resizeRafId = null;
-        this.applyResizeNow();
-      });
-    } else {
-      this.applyResizeNow();
-    }
+    if (this.disposed) return;
+    this.resizePending = true;
   };
 
   private onResize = (): void => {
     this.scheduleResize();
   };
 
-  private applyResizeNow(): void {
-    if (this.disposed || this.contextLost) return;
+  /**
+   * Synchronously applies any queued viewport/DRS resize right BEFORE rendering a frame.
+   * Returns `true` when `renderer.setSize(...)` actually ran (clearing the drawing buffer),
+   * signaling the loop to draw immediately even during modal throttling.
+   */
+  public flushPendingResize(): boolean {
+    if (!this.resizePending || this.disposed || this.contextLost) return false;
+    this.resizePending = false;
+    return this.applyResizeNow();
+  }
+
+  private applyResizeNow(): boolean {
+    if (this.disposed || this.contextLost) return false;
     const rawW = this.container.clientWidth;
     const rawH = this.container.clientHeight;
     // Skip transient 0x0 / minimized Win32 style-switch frames so FBOs never shrink to 1x1.
@@ -345,7 +350,7 @@ export class EngineCore {
           this.scheduleResize();
         }, 120);
       }
-      return;
+      return false;
     }
     const dpr = this.computeEffectivePixelRatio(rawW, rawH);
     if (
@@ -353,7 +358,7 @@ export class EngineCore {
       rawH === this.lastAppliedH &&
       Math.abs(dpr - this.lastAppliedDpr) < 1e-3
     ) {
-      return;
+      return false;
     }
     this.lastAppliedW = rawW;
     this.lastAppliedH = rawH;
@@ -363,15 +368,13 @@ export class EngineCore {
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(rawW, rawH, false);
     for (const cb of this.resizeListeners) cb(rawW, rawH);
+    return true;
   }
 
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    if (this.resizeRafId !== null && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(this.resizeRafId);
-      this.resizeRafId = null;
-    }
+    this.resizePending = false;
     if (this.resizeRetryTimer !== null && typeof window !== 'undefined') {
       window.clearTimeout(this.resizeRetryTimer);
       this.resizeRetryTimer = null;

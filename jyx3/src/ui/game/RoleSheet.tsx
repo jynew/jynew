@@ -4,9 +4,9 @@
  * columns (`skillViews`) and extra pages (`tabs`).
  */
 import { useState } from 'react';
-import { Repeat } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Repeat } from 'lucide-react';
 import { toLuaArray, type RoleSheetAttr, type RoleSheetExtra } from '../../core/extensions/coreHookTypes';
-import { nextSheetPage, sheetPages, sheetSkillViews } from './roleSheetLogic';
+import { nextSheetPage, paginateSkills, sheetPages, sheetSkillViews } from './roleSheetLogic';
 
 export { sheetAttrs } from './roleSheetLogic';
 import { t as tr, tMod } from '../../core/i18n';
@@ -44,7 +44,9 @@ export function SheetAttrGrid({
             title={a.hint ? tMod(a.hint) : undefined}
             style={
               !a.wide && a.colSpan
-                ? { gridColumn: `span ${Math.max(1, Math.min(8, Math.floor(a.colSpan)))}` }
+                ? {
+                    gridColumn: `span ${Math.max(1, Math.min(cols >= 1 && cols <= 8 ? cols : 8, Math.floor(a.colSpan)))}`,
+                  }
                 : undefined
             }
           >
@@ -75,12 +77,14 @@ export function RoleSheetPages({
   skillsTitle,
   compact,
   showSkills = true,
+  pageSize,
 }: {
   skills: SheetSkill[];
   extra: RoleSheetExtra | null | undefined;
   skillsTitle: React.ReactNode;
   compact?: boolean;
   showSkills?: boolean;
+  pageSize?: number;
 }) {
   useLocale();
   const mod = useGameStore((s) => s.activeMod);
@@ -88,6 +92,7 @@ export function RoleSheetPages({
   const views = sheetSkillViews(extra);
   const [pageId, setPageId] = useState<string | null>(showSkills ? null : (nextSheetPage(pages, null, false) ?? null));
   const [viewIdx, setViewIdx] = useState(0);
+  const [skillPage, setSkillPage] = useState(0);
   const page = pageId === null ? null : (pages.find((p) => String(p.id) === pageId && !p.disabled) ?? null);
   const onSkills = !page && showSkills;
   const view = views.length ? views[viewIdx % views.length] : null;
@@ -95,6 +100,8 @@ export function RoleSheetPages({
   const skillStyles = extra?.skillStyles;
   const skillsTitleStyle = extra?.skillsTitleColor ? { color: extra.skillsTitleColor } : undefined;
   const skillsTitleHint = extra?.skillsTitleHint ? tMod(extra.skillsTitleHint) : undefined;
+  const validSkills = skills.filter((sk) => mod.skills.some((s) => s.id === sk.skillId));
+  const paged = paginateSkills(validSkills, skillPage, pageSize ?? 0);
 
   const header = compact ? (
     <div className="ink-row role-sheet-head">
@@ -162,27 +169,54 @@ export function RoleSheetPages({
           ))}
         </div>
       ) : onSkills ? (
-        <div className="learned-arts">
-          {skills.map((sk) => {
-            const def = mod.skills.find((s) => s.id === sk.skillId);
-            if (!def) return null;
-            const cell = view?.cells?.[sk.skillId];
-            const skStyle = skillStyles?.[sk.skillId];
-            return (
-              <div key={sk.skillId} title={skStyle?.hint ? tMod(skStyle.hint) : undefined}>
-                <SkillArt name={def.name} category={def.category} />
-                <span style={skStyle?.nameColor ? { color: skStyle.nameColor } : undefined}>
-                  {tMod(def.name)}
-                  {notes?.[sk.skillId] && <small>{tMod(notes[sk.skillId])}</small>}
-                </span>
-                <small style={skStyle?.levelColor ? { color: skStyle.levelColor } : undefined}>
-                  {sk.level}/{getModRules().maxSkillLevel} {tr('级')}
-                </small>
-                {view && <small className="role-sheet-cell">{cell ? rich(cell) : '—'}</small>}
-              </div>
-            );
-          })}
-        </div>
+        <>
+          <div className="learned-arts">
+            {paged.items.map((sk) => {
+              const def = mod.skills.find((s) => s.id === sk.skillId);
+              if (!def) return null;
+              const cell = view?.cells?.[sk.skillId];
+              const skStyle = skillStyles?.[sk.skillId];
+              return (
+                <div key={sk.skillId} title={skStyle?.hint ? tMod(skStyle.hint) : undefined}>
+                  <SkillArt name={def.name} category={def.category} />
+                  <span style={skStyle?.nameColor ? { color: skStyle.nameColor } : undefined}>
+                    {tMod(def.name)}
+                    {notes?.[sk.skillId] && <small>{tMod(notes[sk.skillId])}</small>}
+                  </span>
+                  <small style={skStyle?.levelColor ? { color: skStyle.levelColor } : undefined}>
+                    {sk.level}/{getModRules().maxSkillLevel} {tr('级')}
+                  </small>
+                  {view && <small className="role-sheet-cell">{cell ? rich(cell) : '—'}</small>}
+                </div>
+              );
+            })}
+          </div>
+          {paged.totalPages > 1 && (
+            <div className="role-sheet-pager">
+              <button
+                type="button"
+                className="ink-btn"
+                disabled={paged.page <= 0}
+                onClick={() => setSkillPage(Math.max(0, paged.page - 1))}
+              >
+                <ChevronLeft size={14} />
+                {tr('上一页')}
+              </button>
+              <span>
+                {paged.page + 1} / {paged.totalPages}
+              </span>
+              <button
+                type="button"
+                className="ink-btn"
+                disabled={paged.page >= paged.totalPages - 1}
+                onClick={() => setSkillPage(Math.min(paged.totalPages - 1, paged.page + 1))}
+              >
+                {tr('下一页')}
+                <ChevronRight size={14} />
+              </button>
+            </div>
+          )}
+        </>
       ) : null}
     </>
   );

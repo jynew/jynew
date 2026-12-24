@@ -649,6 +649,7 @@ export const GamePlayView: React.FC = () => {
     modal,
     battle,
     isEventBlockingInput,
+    isTimelineActive,
   ]);
 
   useEffect(() => {
@@ -922,6 +923,7 @@ export const GamePlayView: React.FC = () => {
         fromCell: pendingVfx.fromCell,
         cells: pendingVfx.cells,
         attackerUnitId: pendingVfx.attackerUnitId,
+        targetUnitIds: pendingVfx.targetUnitIds,
         behitDelayMs: pendingVfx.behitDelayMs,
         durationMs: pendingVfx.durationMs,
         isGhostShadowOn: pendingVfx.isGhostShadowOn,

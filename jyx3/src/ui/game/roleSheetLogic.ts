@@ -33,3 +33,22 @@ export function nextSheetPage(pages: RolePanelExtraTab[], current: string | null
   const at = ids.indexOf(current);
   return ids[(at + 1) % ids.length];
 }
+
+/** Slices a list of skills into pages; `pageSize <= 0` disables pagination. */
+export function paginateSkills<T>(
+  items: readonly T[],
+  page: number,
+  pageSize: number
+): { items: T[]; page: number; totalPages: number } {
+  if (!Number.isFinite(pageSize) || pageSize <= 0) {
+    return { items: [...items], page: 0, totalPages: 1 };
+  }
+  const size = Math.max(1, Math.floor(pageSize));
+  const totalPages = Math.max(1, Math.ceil(items.length / size));
+  const clamped = Math.max(0, Math.min(totalPages - 1, Math.floor(Number(page) || 0)));
+  return {
+    items: items.slice(clamped * size, clamped * size + size),
+    page: clamped,
+    totalPages,
+  };
+}

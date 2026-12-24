@@ -371,10 +371,18 @@ export interface SceneWeatherOptions {
   particleMode?: 'none' | 'motes' | 'blossom' | 'snow' | 'firefly' | 'embers' | 'dust' | 'rain' | 'hail';
   /** 0–2, 1 = normal. */
   particleDensity?: number;
+  /** Optional custom sprite texture URL(s) (site path or MOD `assets/...` path) for the primary particle layer. */
+  particleTexture?: string | string[];
+  /** Optional size multiplier for the primary particle layer (default `1`). */
+  particleScale?: number;
   /** Optional second layered particle mode (e.g. rain + snow for sleet). */
   secondaryParticleMode?: 'none' | 'motes' | 'blossom' | 'snow' | 'firefly' | 'embers' | 'dust' | 'rain' | 'hail';
   /** 0–2, defaults to `particleDensity`. */
   secondaryParticleDensity?: number;
+  /** Optional custom sprite texture URL(s) for the secondary particle layer. */
+  secondaryParticleTexture?: string | string[];
+  /** Optional size multiplier for the secondary particle layer (default `1`). */
+  secondaryParticleScale?: number;
   /** When `true`, also applies this weather over outdoor battle stages. */
   applyInBattle?: boolean;
   /** Exponential fog density 0–0.05 (0 = no fog). */

@@ -27,3 +27,21 @@
   margin: 0.2em 0;
   white-space: pre-wrap;
 }
+.role-sheet-pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.55em;
+  margin-top: 0.35em;
+  font-size: 0.86em;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-ink);
+}
+.role-sheet-pager .ink-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2em;
+  min-height: 28px;
+  padding: 0.15em 0.6em;
+  font-size: 0.92em;
+}

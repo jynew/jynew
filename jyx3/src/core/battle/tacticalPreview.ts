@@ -8,6 +8,7 @@ import {
   getReachableCells,
   getSkillMinTiliToUse,
   getSkillNeedMp,
+  getSkillParamsForLevel,
   getUsableBattleSkills,
   gridKey,
   isCellBlocked,
@@ -140,22 +141,37 @@ export function targetOptions(
 }
 
 /**
+ * True when a skill hits only the single targeted tile (POINT, or RECT/RHOMBUS with effective coverSize 0).
+ * AOE / LINE / CROSS skills stay free-aimed so players can place templates on empty ground next to enemies.
+ */
+export function isSingleTargetSkill(skill: SkillDef, effectLevel = 1): boolean {
+  if (skill.coverType === 'POINT') return true;
+  if (skill.coverType === 'RECT' || skill.coverType === 'RHOMBUS') {
+    return getSkillParamsForLevel(skill, effectLevel).coverSize <= 0;
+  }
+  return false;
+}
+
+/**
  * Snap a pointed cell onto the action's natural target so the cursor "sticks" to units: an enemy
  * for attacks and poison, an ally for heal / depoison / support skills, any unit for items. A
  * castable cell already holding such a unit is kept; otherwise the closest castable cell with one
  * within one tile wins (pointing at a model's head usually lands on the tile behind it). Falls back
- * to the cell itself when castable, else `null`. Movement is never snapped.
+ * to the cell itself when castable, else `null`. Movement and multi-tile AOE skills are never snapped.
  */
 export function snapTargetCell(
   state: BattleState,
   unit: BattleUnit,
   mode: Selection['mode'],
-  options: { centers: GridCoord[]; keys: Set<string>; support: boolean },
+  options: { centers: GridCoord[]; keys: Set<string>; support: boolean; skill?: SkillDef; effectLevel?: number },
   coord: GridCoord | null
 ): GridCoord | null {
   if (!coord) return null;
   const castable = options.keys.has(cellKey(coord));
   if (mode === 'move' || mode === 'menu' || mode === 'animating') return castable ? coord : null;
+  if (mode === 'skill' && options.skill && !isSingleTargetSkill(options.skill, options.effectLevel ?? 1)) {
+    return castable ? coord : null;
+  }
   const wantAlly = mode === 'heal' || mode === 'depoison' ? true : mode === 'use_poison' ? false : mode === 'item' ? null : options.support;
   const fits = (c: GridCoord) => {
     const target = state.units.find((u) => u.alive && u.col === c.col && u.row === c.row);

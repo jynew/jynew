@@ -422,6 +422,7 @@ export const TeamModal: React.FC<{ onClose: () => void; initialMemberId?: string
               key={role.characterId}
               skills={role.skills}
               extra={rolePanelExtra}
+              pageSize={12}
               skillsTitle={
                 <>
                   {tr('已习武功')} {role.skills.length}
@@ -654,7 +655,7 @@ export const BagModal: React.FC<{
   // The 选择修炼 picker (equipSelect kind 'manual') offers the same MOD sub-tabs as the bag's 经书 tab.
   const cultivatePicker = equipSelect?.kind === 'manual';
   const hookTab: BagTab = cultivatePicker ? 'manual' : tab;
-  const bagHooks = plainBag || cultivatePicker;
+  const bagHooks = plainBag || cultivatePicker || Boolean(battleItemSelect);
   const bagTabsExt: BagTabsExtension | null =
     bagHooks && modExtensionRuntime?.hasHook('ui.getBagTabs')
       ? (modExtensionRuntime.invokeHookSync('ui.getBagTabs', { tab: hookTab, subTab, runtime }, () => null) as

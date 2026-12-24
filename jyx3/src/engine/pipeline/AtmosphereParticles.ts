@@ -1,5 +1,11 @@
 import * as THREE from 'three';
+import {
+  isLocalModAssetPath,
+  resolveModAssetUrlAsync,
+  resolveModAssetUrlSync,
+} from '../../assets/assetResolver';
 import type { SceneAtmosphere } from '../../core/schema/modSchema';
+import { withBasePath } from '../../platform/basePath';
 
 type Mode = NonNullable<SceneAtmosphere['particleMode']>;
 const styles: Record<Mode, [number, number, string, number]> = {
@@ -20,9 +26,9 @@ const styles: Record<Mode, [number, number, string, number]> = {
 const vertexShader = /* glsl */ `
   uniform vec3 uFocus;
   uniform vec4 uShelter;
-  uniform float uTime, uWindTime, uScale, uSpan, uSize;
+  uniform float uTime, uWindTime, uScale, uSpan, uSize, uSizeScale, uHasMap;
   uniform int uMode;
-  varying float vPhase, vFade;
+  varying float vPhase, vFade, vSeed;
   void main() {
     float seed = position.x * 81.41 + position.z * 39.65;
     float speed = .55 + .8 * fract(seed);
@@ -46,17 +52,34 @@ const vertexShader = /* glsl */ `
     vec2 outside = abs(world.xz - uShelter.xy) - uShelter.zw;
     vFade *= smoothstep(-.35, .75, max(outside.x, outside.y));
     vPhase = phase;
+    vSeed = fract(seed * 7.13);
     gl_Position = projectionMatrix * view;
-    gl_PointSize = clamp(uSize * uSpan * uScale * (.62 + .52 * fract(seed * 1.31))
-                        / max(.5, -view.z), 1.5, 24.);
+    float maxPx = uHasMap > .5 ? 40. : 24.;
+    gl_PointSize = clamp(uSize * uSizeScale * uSpan * uScale * (.62 + .52 * fract(seed * 1.31))
+                        / max(.5, -view.z), 1.5, maxPx);
   }
 `;
 
 const fragmentShader = /* glsl */ `
   uniform int uMode;
   uniform vec3 uPigment;
-  varying float vPhase, vFade;
+  uniform sampler2D uMap;
+  uniform float uHasMap, uMapTiles;
+  varying float vPhase, vFade, vSeed;
   void main() {
+    if (uHasMap > .5) {
+      vec2 p = gl_PointCoord - vec2(.5);
+      float a = vPhase * (uMode == 2 ? .65 : 1.1);
+      float ca = cos(a), sa = sin(a);
+      p = vec2(p.x * ca - p.y * sa, p.x * sa + p.y * ca) + vec2(.5);
+      if (p.x < 0. || p.x > 1. || p.y < 0. || p.y > 1.) discard;
+      float tile = floor(vSeed * max(1., uMapTiles));
+      vec2 uv = vec2((tile + p.x) / max(1., uMapTiles), p.y);
+      vec4 tex = texture2D(uMap, uv);
+      if (tex.a < .04) discard;
+      gl_FragColor = vec4(tex.rgb * uPigment, tex.a * vFade);
+      return;
+    }
     vec2 uv = gl_PointCoord * 2. - 1.;
     float r2 = dot(uv, uv);
     float alpha = 1. - smoothstep(.0, .94, r2);
@@ -90,9 +113,33 @@ const fragmentShader = /* glsl */ `
   }
 `;
 
+async function resolveParticleUrl(raw: string): Promise<string> {
+  const sync = resolveModAssetUrlSync(raw);
+  const candidate = isLocalModAssetPath(sync) ? await resolveModAssetUrlAsync(raw) : sync;
+  return withBasePath(candidate);
+}
+
+function loadImageElement(url: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    if (typeof Image === 'undefined') {
+      resolve(null);
+      return;
+    }
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
+
 export class AtmosphereParticles extends THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial> {
   readonly focus = new THREE.Vector3();
   private requested = 0;
+  private textureKey = '';
+  private loadSeq = 0;
+  private ownedTexture: THREE.Texture | null = null;
+  private disposed = false;
 
   constructor(initialSeed = 12489) {
     const geometry = new THREE.BufferGeometry();
@@ -106,7 +153,8 @@ export class AtmosphereParticles extends THREE.Points<THREE.BufferGeometry, THRE
         uFocus: { value: null }, uShelter: { value: new THREE.Vector4(0, 0, -1, -1) },
         uTime: { value: 0 }, uWindTime: { value: 0 },
         uScale: { value: 1 }, uSpan: { value: 1 }, uMode: { value: 0 },
-        uSize: { value: 0 }, uPigment: { value: new THREE.Color() },
+        uSize: { value: 0 }, uSizeScale: { value: 1 }, uPigment: { value: new THREE.Color() },
+        uMap: { value: null }, uHasMap: { value: 0 }, uMapTiles: { value: 1 },
       },
       vertexShader, fragmentShader, transparent: true, depthWrite: false,
     }));
@@ -124,6 +172,79 @@ export class AtmosphereParticles extends THREE.Points<THREE.BufferGeometry, THRE
       const { min, max } = bounds;
       rect.set((min.x + max.x) / 2, (min.z + max.z) / 2, (max.x - min.x) / 2, (max.z - min.z) / 2);
     }
+  }
+
+  private clearOwnedTexture(): void {
+    const u = this.material.uniforms;
+    u.uHasMap.value = 0;
+    u.uMap.value = null;
+    u.uMapTiles.value = 1;
+    if (this.ownedTexture) {
+      this.ownedTexture.dispose();
+      this.ownedTexture = null;
+    }
+  }
+
+  setTexture(spec?: string | string[] | null, scale = 1): void {
+    const u = this.material.uniforms;
+    u.uSizeScale.value = Number.isFinite(scale) && scale > 0 ? Math.max(0.2, Math.min(5, scale)) : 1;
+    const rawList = (Array.isArray(spec) ? spec : spec ? [spec] : [])
+      .map((s) => String(s ?? '').trim())
+      .filter(Boolean);
+    const key = rawList.join('\0');
+    if (key === this.textureKey) return;
+    this.textureKey = key;
+    const seq = ++this.loadSeq;
+    if (rawList.length === 0) {
+      this.clearOwnedTexture();
+      return;
+    }
+    void (async () => {
+      const urls = await Promise.all(rawList.map(resolveParticleUrl));
+      if (this.disposed || seq !== this.loadSeq) return;
+      const imgs = (await Promise.all(urls.map(loadImageElement))).filter(
+        (im): im is HTMLImageElement => Boolean(im && im.naturalWidth > 0 && im.naturalHeight > 0)
+      );
+      if (this.disposed || seq !== this.loadSeq) return;
+      if (imgs.length === 0) {
+        this.clearOwnedTexture();
+        return;
+      }
+      this.clearOwnedTexture();
+      if (imgs.length === 1) {
+        const tex = new THREE.Texture(imgs[0]);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.needsUpdate = true;
+        this.ownedTexture = tex;
+        u.uMap.value = tex;
+        u.uMapTiles.value = 1;
+        u.uHasMap.value = 1;
+        return;
+      }
+      const tileSize = Math.max(
+        32,
+        Math.min(128, Math.max(...imgs.map((im) => Math.max(im.naturalWidth, im.naturalHeight))))
+      );
+      const canvas = document.createElement('canvas');
+      canvas.width = tileSize * imgs.length;
+      canvas.height = tileSize;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      imgs.forEach((im, idx) => {
+        ctx.drawImage(im, idx * tileSize, 0, tileSize, tileSize);
+      });
+      const atlas = new THREE.CanvasTexture(canvas);
+      atlas.colorSpace = THREE.SRGBColorSpace;
+      atlas.wrapS = THREE.ClampToEdgeWrapping;
+      atlas.wrapT = THREE.ClampToEdgeWrapping;
+      atlas.minFilter = THREE.LinearMipmapLinearFilter;
+      atlas.magFilter = THREE.LinearFilter;
+      atlas.needsUpdate = true;
+      this.ownedTexture = atlas;
+      u.uMap.value = atlas;
+      u.uMapTiles.value = imgs.length;
+      u.uHasMap.value = 1;
+    })();
   }
 
   configure(mode: Mode, density: number, qualityScale: number, isWorld: boolean): void {
@@ -153,6 +274,9 @@ export class AtmosphereParticles extends THREE.Points<THREE.BufferGeometry, THRE
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.loadSeq++;
+    this.clearOwnedTexture();
     this.geometry.dispose();
     this.material.dispose();
   }

@@ -109,7 +109,7 @@ function pointInNavMesh(
   nav: { vertices: number[]; indices: number[] } | null | undefined,
   px: number,
   pz: number
-): { inside: boolean; y: number } {
+): { inside: boolean; y: number; triIndex?: number } {
   if (!nav || !nav.vertices?.length || !nav.indices?.length) return { inside: true, y: 0 };
   const v = nav.vertices;
   const idx = nav.indices;
@@ -134,7 +134,7 @@ function pointInNavMesh(
     const u = (d11 * d02 - d01 * d12) / denom;
     const w = (d00 * d12 - d01 * d02) / denom;
     if (u >= 0 && w >= 0 && u + w <= 1) {
-      return { inside: true, y: Number((ay + u * (cy - ay) + w * (by - ay)).toFixed(3)) };
+      return { inside: true, y: Number((ay + u * (cy - ay) + w * (by - ay)).toFixed(3)), triIndex: i / 3 };
     }
   }
   return { inside: false, y: 0 };
@@ -161,12 +161,60 @@ function computeInwardRotY(
   return Number(Math.atan2(cx - sp.x, cz - sp.z).toFixed(4));
 }
 
+function navConnectedTris(
+  nav: { vertices: number[]; indices: number[] },
+  startTri: number
+): Set<number> {
+  const idx = nav.indices;
+  const edgeMap = new Map<string, number[]>();
+  const triCount = Math.floor(idx.length / 3);
+  for (let t = 0; t < triCount; t++) {
+    const a = idx[t * 3];
+    const b = idx[t * 3 + 1];
+    const c = idx[t * 3 + 2];
+    for (const [u, w] of [[a, b], [b, c], [c, a]]) {
+      const key = u < w ? `${u}_${w}` : `${w}_${u}`;
+      let list = edgeMap.get(key);
+      if (!list) {
+        list = [];
+        edgeMap.set(key, list);
+      }
+      list.push(t);
+    }
+  }
+  const visited = new Set<number>([startTri]);
+  const queue = [startTri];
+  while (queue.length > 0) {
+    const cur = queue.pop()!;
+    const a = idx[cur * 3];
+    const b = idx[cur * 3 + 1];
+    const c = idx[cur * 3 + 2];
+    for (const [u, w] of [[a, b], [b, c], [c, a]]) {
+      const key = u < w ? `${u}_${w}` : `${w}_${u}`;
+      const neighbors = edgeMap.get(key);
+      if (!neighbors) continue;
+      for (const n of neighbors) {
+        if (!visited.has(n)) {
+          visited.add(n);
+          queue.push(n);
+        }
+      }
+    }
+  }
+  return visited;
+}
+
 function snapWorldSpawnToDryLand(
   nav: { vertices: number[]; indices: number[] } | null | undefined,
   anchorX: number,
   anchorY: number,
   anchorZ: number
 ): { x: number; y: number; z: number } {
+  const anchorHit = nav?.vertices?.length && nav?.indices?.length ? pointInNavMesh(nav, anchorX, anchorZ) : null;
+  const reachable =
+    nav && anchorHit?.inside && anchorHit.triIndex !== undefined
+      ? navConnectedTris(nav, anchorHit.triIndex)
+      : null;
   // Search inland west/north offsets around 小虾米居 so protagonist lands on dry green grass (y >= 5.10), never the coastal shallows (y ~ 5.05)
   const dirs = [
     [-2.4, 1.2],
@@ -179,6 +227,7 @@ function snapWorldSpawnToDryLand(
     [2.0, 1.4],
   ];
   let bestFallback: { x: number; y: number; z: number } | null = null;
+  let bestAnyFallback: { x: number; y: number; z: number } | null = null;
   for (const scale of [1.4, 2.2, 3.0, 4.2]) {
     for (const [dx, dz] of dirs) {
       const tx = Number((anchorX + dx * scale).toFixed(2));
@@ -186,12 +235,17 @@ function snapWorldSpawnToDryLand(
       const hit = pointInNavMesh(nav, tx, tz);
       if (hit.inside) {
         const pt = { x: tx, y: hit.y || anchorY, z: tz };
-        if (hit.y >= 5.1) return pt;
-        if (!bestFallback) bestFallback = pt;
+        const sameComp = !reachable || hit.triIndex === undefined || reachable.has(hit.triIndex);
+        if (sameComp) {
+          if (hit.y >= 5.1) return pt;
+          if (!bestFallback) bestFallback = pt;
+        } else if (!bestAnyFallback) {
+          bestAnyFallback = pt;
+        }
       }
     }
   }
-  return bestFallback ?? { x: anchorX - 4.0, y: anchorY, z: anchorZ + 2.5 };
+  return bestFallback ?? bestAnyFallback ?? { x: anchorX - 4.0, y: anchorY, z: anchorZ + 2.5 };
 }
 
 function loadModelManifest(): Record<string, string> {

@@ -419,6 +419,15 @@ export class BattleStageRenderer {
     const reachSet = new Set(this.overlay.reachable.map((c) => gridKey(c.col, c.row)));
 
     if (castSet.size > 0) {
+      if (this.overlay.preferTilePick) {
+        if (tileCoord && castSet.has(gridKey(tileCoord.col, tileCoord.row))) {
+          return tileCoord;
+        }
+        if (unitCoord && castSet.has(gridKey(unitCoord.col, unitCoord.row))) {
+          return unitCoord;
+        }
+        return tileCoord ?? unitCoord;
+      }
       if (unitCoord && castSet.has(gridKey(unitCoord.col, unitCoord.row))) {
         return unitCoord;
       }
@@ -1185,26 +1194,30 @@ export class BattleStageRenderer {
     // Schedule delayed target hit-flash + BeHit reaction aligned with behitDelayMs
     if (isHarmful) {
       const origin = fromWorld ?? attacker?.rig.group.position;
+      const hitSet = req.targetUnitIds ? new Set(req.targetUnitIds) : null;
       for (const u of this.state.units) {
-        if (req.cells.some((c) => c.col === u.col && c.row === u.row)) {
-          const targetEntry = this.units.get(u.unitId);
-          if (targetEntry && targetEntry !== attacker && (targetEntry.alive || targetEntry.pendingDeath || targetEntry.deathTimer > 0)) {
-            if (!u.alive && targetEntry.pendingDeath) {
-              targetEntry.deathTimer = Math.max(
-                targetEntry.deathTimer,
-                impactDelay + this.bySpeed(2.2, 1.4)
-              );
-            }
-            targetEntry.pendingHits.push({
-              timer: impactDelay,
-              heading: origin
-                ? Math.atan2(targetEntry.targetPos.x - origin.x, targetEntry.targetPos.z - origin.z)
-                : targetEntry.baseRotY + Math.PI,
-              flashColor: req.style === 'poison_mist' ? 0xc084fc : 0xfff0c0,
-              playHitAnim: u.alive,
-              isFatal: !u.alive && targetEntry.pendingDeath,
-            });
+        const matched = hitSet
+          ? hitSet.has(u.unitId)
+          : req.cells.some((c) => c.col === u.col && c.row === u.row) &&
+            (!attacker || u.team !== attacker.team);
+        if (!matched) continue;
+        const targetEntry = this.units.get(u.unitId);
+        if (targetEntry && targetEntry !== attacker && (targetEntry.alive || targetEntry.pendingDeath || targetEntry.deathTimer > 0)) {
+          if (!u.alive && targetEntry.pendingDeath) {
+            targetEntry.deathTimer = Math.max(
+              targetEntry.deathTimer,
+              impactDelay + this.bySpeed(2.2, 1.4)
+            );
           }
+          targetEntry.pendingHits.push({
+            timer: impactDelay,
+            heading: origin
+              ? Math.atan2(targetEntry.targetPos.x - origin.x, targetEntry.targetPos.z - origin.z)
+              : targetEntry.baseRotY + Math.PI,
+            flashColor: req.style === 'poison_mist' ? 0xc084fc : 0xfff0c0,
+            playHitAnim: u.alive,
+            isFatal: !u.alive && targetEntry.pendingDeath,
+          });
         }
       }
     }

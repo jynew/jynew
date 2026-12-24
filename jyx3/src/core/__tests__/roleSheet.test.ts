@@ -3,7 +3,7 @@ import { createBlankMod } from '../../data/blankMod';
 import { isKnownCoreHook } from '../extensions/coreHookRegistry';
 import { TsModRuntime } from '../runtime';
 import type { ModPackage } from '../schema/modSchema';
-import { nextSheetPage, sheetAttrs, sheetPages, sheetSkillViews } from '../../ui/game/roleSheetLogic';
+import { nextSheetPage, paginateSkills, sheetAttrs, sheetPages, sheetSkillViews } from '../../ui/game/roleSheetLogic';
 
 function modWithEntry(source: string): ModPackage {
   const mod = createBlankMod();
@@ -36,6 +36,21 @@ describe('MOD role sheet (ui.getRolePanelExtra / ui.getBattleInspectExtra)', () 
     expect(nextSheetPage(pages, 'zhoumu')).toBe(null);
     expect(nextSheetPage(pages, 'bond', false)).toBe('passive');
     expect(nextSheetPage([], null)).toBe(null);
+  });
+
+  it('paginates martial-arts lists at 12 per page and clamps out-of-range pages (Row 198)', () => {
+    const skills = Array.from({ length: 25 }, (_, i) => `s${i + 1}`);
+    const p0 = paginateSkills(skills, 0, 12);
+    expect(p0.totalPages).toBe(3);
+    expect(p0.page).toBe(0);
+    expect(p0.items).toHaveLength(12);
+    expect(p0.items[0]).toBe('s1');
+    const p2 = paginateSkills(skills, 99, 12);
+    expect(p2.page).toBe(2);
+    expect(p2.items).toEqual(['s25']);
+    const pOff = paginateSkills(skills, 1, 0);
+    expect(pOff.totalPages).toBe(1);
+    expect(pOff.items).toHaveLength(25);
   });
 
   it('ui.getBattleInspectExtra is a core hook; inspectUnit is false without a battle host', async () => {

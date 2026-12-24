@@ -45,8 +45,12 @@ export type SceneAtmosphereOverrides = SceneAtmosphere & {
   theme?: SceneTheme;
   ambientColor?: string;
   fogColor?: string;
+  particleTexture?: string | string[];
+  particleScale?: number;
   secondaryParticleMode?: SceneAtmosphere['particleMode'];
   secondaryParticleDensity?: number;
+  secondaryParticleTexture?: string | string[];
+  secondaryParticleScale?: number;
   applyInBattle?: boolean;
 };
 
@@ -56,6 +60,8 @@ export interface BattleGridOverlayState {
   danger?: GridCoord[];
   reducedMotion?: boolean;
   support?: boolean;
+  /** When `true` (e.g. AOE aiming), 3D ray picking prefers castable floor tiles over unit hitboxes. */
+  preferTilePick?: boolean;
   reachable: GridCoord[];
   castable: GridCoord[];
   inaccessible?: GridCoord[];

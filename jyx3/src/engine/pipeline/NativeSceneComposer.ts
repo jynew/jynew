@@ -381,6 +381,17 @@ export function optimizeStaticSceneBatches(
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh || !isVisibleInHierarchy(mesh, glbRoot) || !mesh.geometry || Array.isArray(mesh.material)) return;
     if ((mesh as THREE.SkinnedMesh).isSkinnedMesh || (mesh as THREE.InstancedMesh).isInstancedMesh) return;
+    // Never batch/hide a parent Mesh that owns visible child meshes (e.g. Wall_24 owning Cube/Window children);
+    // Three.js hides the entire subtree, causing wall/window gaps when children fall into a different spatial chunk.
+    if (mesh.children.length > 0) {
+      let hasChildMesh = false;
+      mesh.traverse((child) => {
+        if (child !== mesh && (child as THREE.Mesh).isMesh && !child.userData?.isJyx2Outline && !child.userData?.isJyx2GhostDepth) {
+          hasChildMesh = true;
+        }
+      });
+      if (hasChildMesh) return;
+    }
     if (mesh.matrixWorld.determinant() <= 0) return;
     if (
       mesh.userData?.isJyx2Outline ||
@@ -447,6 +458,7 @@ export function optimizeStaticSceneBatches(
     inst.castShadow = b.meshes[0].castShadow;
     inst.receiveShadow = b.meshes[0].receiveShadow;
     const inkSource = b.meshes[0].userData._jyx2OutlineMesh as THREE.Mesh | undefined;
+    let inkMesh: THREE.InstancedMesh | null = null;
     if (inkSource) {
       // The original renderers and their outlines stay available to the editor.
       // Both passes share the exact same instance transforms and frustum bounds.
@@ -455,6 +467,7 @@ export function optimizeStaticSceneBatches(
       ink.userData.isJyx2Outline = true;
       ink.name = inst.name + '_Outline';
       batchGroup.add(ink);
+      inkMesh = ink;
       for (const mesh of b.meshes) mesh.userData._jyx2OutlineMesh.visible = false;
     }
     for (let i = 0; i < b.meshes.length; i++) {
@@ -464,6 +477,9 @@ export function optimizeStaticSceneBatches(
     }
     inst.instanceMatrix.needsUpdate = true;
     inst.computeBoundingSphere();
+    if (inkMesh && inst.boundingSphere) {
+      inkMesh.boundingSphere = inst.boundingSphere.clone();
+    }
     batchGroup.add(inst);
     instancedCount += b.meshes.length;
   }

@@ -405,6 +405,9 @@ export class WuxiaEngine {
     for (const lbl of this.bigMapLabelSprites) {
       lbl.sprite.visible = mode === 'explore';
     }
+    if (mode === 'explore' && this.currentSceneDef) {
+      this.env.setOverrides(this.atmosphereFor(this.currentSceneDef, false));
+    }
     this.applyVisibilityFlags();
   }
 
@@ -1682,9 +1685,33 @@ export class WuxiaEngine {
               : composed.meta.playerSpeed;
           }
           if (composed.meta.navMesh) {
-            this.player.setNavMesh(
-              new NavMeshPathfinder(composed.meta.navMesh, 8, composed.meta.navObstacles)
-            );
+            const nav = new NavMeshPathfinder(composed.meta.navMesh, 8, composed.meta.navObstacles);
+            if (sceneDef.isWorldMap) {
+              let initMask = NAV_AREA_NORMAL;
+              if (composed.meta.secretNavs?.length) {
+                let bestD = Infinity;
+                for (const sn of composed.meta.secretNavs) {
+                  const d = Math.hypot(this.player.pos.x - sn.x, this.player.pos.z - sn.z);
+                  if (d <= sn.radius && d < bestD) {
+                    bestD = d;
+                    initMask = sn.isEnterSecret ? NAV_AREA_SECRET : NAV_AREA_NORMAL;
+                  }
+                }
+              }
+              if (initMask === NAV_AREA_NORMAL) {
+                const secretHit = nav.samplePosition(this.player.pos, 0.75, NAV_AREA_SECRET);
+                if (secretHit && Math.hypot(secretHit.x - this.player.pos.x, secretHit.z - this.player.pos.z) < 0.35) {
+                  const normalHit = nav.samplePosition(this.player.pos, 0.75, NAV_AREA_NORMAL);
+                  if (!normalHit || Math.hypot(normalHit.x - this.player.pos.x, normalHit.z - this.player.pos.z) > 0.35) {
+                    initMask = NAV_AREA_SECRET;
+                  }
+                }
+              }
+              if (this.player.getAreaMask() !== initMask) {
+                this.player.setAreaMask(initMask);
+              }
+            }
+            this.player.setNavMesh(nav);
             this.syncNavObstacles();
           }
           if (this.mode === 'explore') {
@@ -4368,7 +4395,8 @@ export class WuxiaEngine {
       this.rafId = requestAnimationFrame(tick);
       if (this.core.isContextLost()) return;
       const nowMs = performance.now();
-      if (this.mode !== 'editor') {
+      const resizedBeforeTick = this.core.flushPendingResize();
+      if (this.mode !== 'editor' && !resizedBeforeTick) {
         if (this.overlayRenderMode === 'paused') {
           this.lastFrameTimeMs = nowMs;
           this.core.clock.getDelta();
@@ -4384,6 +4412,8 @@ export class WuxiaEngine {
       this.lastFrameTimeMs = nowMs;
       if (this.overlayRenderMode === 'normal') {
         this.core.recordFrameTime(rawFrameMs);
+        // Apply any DRS DPR change synchronously BEFORE post.render() so the canvas is never left blank.
+        this.core.flushPendingResize();
       } else {
         this.lastOverlayRenderMs = nowMs;
       }
@@ -4530,14 +4560,17 @@ export class WuxiaEngine {
               this.emitBoatStateNow();
             }
           } else if (this.composedScene?.meta?.secretNavs?.length) {
+            let bestDist = Infinity;
+            let bestMask: number | null = null;
             for (const sn of this.composedScene.meta.secretNavs) {
               const d = Math.hypot(this.player.pos.x - sn.x, this.player.pos.z - sn.z);
-              if (d <= sn.radius) {
-                const wantMask = sn.isEnterSecret ? NAV_AREA_SECRET : NAV_AREA_NORMAL;
-                if (this.player.getAreaMask() !== wantMask) {
-                  this.player.setAreaMask(wantMask);
-                }
+              if (d <= sn.radius && d < bestDist) {
+                bestDist = d;
+                bestMask = sn.isEnterSecret ? NAV_AREA_SECRET : NAV_AREA_NORMAL;
               }
+            }
+            if (bestMask !== null && this.player.getAreaMask() !== bestMask) {
+              this.player.setAreaMask(bestMask);
             }
           }
         }

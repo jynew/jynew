@@ -2881,7 +2881,8 @@ function executeSkillImpl(
           poisonInflicted = Math.max(0, poisonOverride);
         } else {
           const addPoison = effectiveLevel * skill.poisonPower + casterEff.attackPoison;
-          if (addPoison > 0 && target.role.antiPoison <= addPoison && target.role.antiPoison <= 90) {
+          const antiCap = getModRules().attrCaps.antiPoison;
+          if (addPoison > 0 && target.role.antiPoison <= addPoison && target.role.antiPoison <= Math.floor(antiCap * 0.9)) {
             poisonInflicted = Math.min(getModRules().attrCaps.poison, Math.max(0, Math.floor(addPoison / 15)));
           }
         }
@@ -3391,7 +3392,7 @@ export function executeItemInBattle(
     const baseDamage = Math.max(1, -v);
     const caps = getModRules().attrCaps;
     const basePoison =
-      item.poisonAttack > 0 && target.role.antiPoison < 100
+      item.poisonAttack > 0 && target.role.antiPoison < caps.antiPoison
         ? Math.max(0, Math.min(caps.poison, Math.floor((Math.floor((item.poisonAttack + caster.role.anqi) / 2) - target.role.antiPoison) / 2)))
         : 0;
     let res: Partial<DamageHookResult> = { damage: baseDamage };
@@ -3500,7 +3501,10 @@ export function executeItemInBattle(
   if (targetPos.col !== caster.col || targetPos.row !== caster.row) {
     caster.facingRotY = computeFacingRotY(state.grid, { col: caster.col, row: caster.row }, targetPos);
   }
-  const hitUnitIds = item.type === 'hidden_weapon' ? [target.unitId] : [];
+  const hitUnitIds =
+    item.type === 'hidden_weapon' && !popups.some((p) => p.text === t('闪避') || p.text === t('免疫'))
+      ? [target.unitId]
+      : [];
   const killedUnitIds = item.type === 'hidden_weapon' && !target.alive ? [target.unitId] : [];
   const nextStatus = judgeBattleStatus(state, units, hooks);
   return {
@@ -4325,6 +4329,9 @@ function computeBestAIActionImpl(
       return cover;
     };
 
+    const supportEstCache = new Map<string, number>();
+    const hasSupportHook = Boolean(hooks?.hasHook('battle.calcSkillSupport'));
+
     for (const movePos of candidateMoves) {
       const virtualCaster: BattleUnit = {
         ...unit,
@@ -4344,7 +4351,36 @@ function computeBestAIActionImpl(
             for (const c of affected) {
               const ally = allyAt.get(at(c));
               if (ally && ally.role.hp < ally.role.maxHp * 0.65) {
-                score += (ally.role.maxHp - ally.role.hp) * 1.4;
+                if (hasSupportHook) {
+                  const cacheKey = `${skill.id}:${ally.unitId}`;
+                  let estHp = supportEstCache.get(cacheKey);
+                  if (estHp === undefined) {
+                    const baseHp = Math.max(0, ally.role.maxHp - ally.role.hp);
+                    const estOut = runWithBattle(hooks!, state, () =>
+                      hooks!.invokeHookSync(
+                        'battle.calcSkillSupport',
+                        {
+                          state,
+                          caster: virtualCaster,
+                          target: ally,
+                          skill,
+                          skillLevel: learned.level,
+                          rawSkillLevel: learned.level,
+                          isExtraCast: false,
+                          isEstimate: true,
+                          base: { hp: baseHp, mp: 0, hurt: 0, poison: 0 },
+                        },
+                        () => ({ hp: baseHp })
+                      )
+                    ) as SkillSupportHookResult | null;
+                    estHp = Math.max(0, finiteInt(estOut?.hp) ?? 0);
+                    supportEstCache.set(cacheKey, estHp);
+                  }
+                  if (estHp <= 0) continue;
+                  score += Math.min(estHp, ally.role.maxHp - ally.role.hp) * 1.4;
+                } else {
+                  score += (ally.role.maxHp - ally.role.hp) * 1.4;
+                }
               }
             }
             if (score > 0 && score > bestScore) {

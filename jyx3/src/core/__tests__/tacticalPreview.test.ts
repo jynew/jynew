@@ -13,6 +13,7 @@ import {
   enemyReach,
   previewAt,
   sameCell,
+  isSingleTargetSkill,
   snapTargetCell,
   stepCursor,
   targetOptions,
@@ -207,5 +208,39 @@ describe('snapTargetCell (cursor sticks to the natural target)', () => {
     expect(snapTargetCell(state, me as never, 'skill', opts(false), pos(9, 9))).toBeNull();
     expect(snapTargetCell(state, me as never, 'heal', opts(false), pos(2, 2))).toEqual(pos(2, 2));
     expect(snapTargetCell(state, me as never, 'move', opts(false), pos(2, 2))).toEqual(pos(2, 2));
+  });
+
+  it('snaps single-target skills only and leaves AOE / LINE / CROSS free-aimed (Row 204)', () => {
+    const mkSkill = (
+      coverType: 'POINT' | 'RECT' | 'RHOMBUS' | 'LINE' | 'CROSS',
+      coverSize: number,
+      levels?: Array<{ power: number; castRange: number; coverSize: number; addMp: number; killMp: number }>
+    ) => ({ id: 'sk', coverType, coverSize, level: 1, levels }) as never;
+    expect(isSingleTargetSkill(mkSkill('POINT', 1), 1)).toBe(true);
+    expect(isSingleTargetSkill(mkSkill('RECT', 1), 1)).toBe(true);
+    expect(
+      isSingleTargetSkill(
+        mkSkill('RHOMBUS', 1, [{ power: 100, castRange: 3, coverSize: 1, addMp: 0, killMp: 0 }]),
+        1
+      )
+    ).toBe(true);
+    expect(isSingleTargetSkill(mkSkill('RHOMBUS', 1), 1)).toBe(false);
+    expect(isSingleTargetSkill(mkSkill('RECT', 3), 10)).toBe(false);
+    expect(isSingleTargetSkill(mkSkill('RHOMBUS', 3), 10)).toBe(false);
+    expect(isSingleTargetSkill(mkSkill('LINE', 5), 1)).toBe(false);
+    expect(isSingleTargetSkill(mkSkill('CROSS', 3), 1)).toBe(false);
+
+    // Single-target skill still snaps from (2,2) to enemy at (3,3)
+    expect(
+      snapTargetCell(state, me as never, 'skill', { ...opts(false), skill: mkSkill('POINT', 1), effectLevel: 1 }, pos(2, 2))
+    ).toEqual(pos(3, 3));
+    // AOE skill stays on empty castable floor tile (2,2)
+    expect(
+      snapTargetCell(state, me as never, 'skill', { ...opts(false), skill: mkSkill('RECT', 3), effectLevel: 10 }, pos(2, 2))
+    ).toEqual(pos(2, 2));
+    // LINE skill stays on empty castable tile (2,2)
+    expect(
+      snapTargetCell(state, me as never, 'skill', { ...opts(false), skill: mkSkill('LINE', 5), effectLevel: 1 }, pos(2, 2))
+    ).toEqual(pos(2, 2));
   });
 });

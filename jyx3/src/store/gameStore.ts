@@ -423,6 +423,7 @@ interface PendingVfxPayload {
   fromCell?: GridCoord;
   cells: GridCoord[];
   attackerUnitId?: string;
+  targetUnitIds?: string[];
   impactDelayMs?: number;
   isGhostShadowOn?: boolean;
   ghostShadowColor?: string;
@@ -6106,6 +6107,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             fromCell: res.castVfx.from,
             cells: res.castVfx.cells,
             attackerUnitId: active.unitId,
+            targetUnitIds: res.hitUnitIds,
             impactDelayMs: behitDelayMs,
             behitDelayMs,
             durationMs,
@@ -6156,6 +6158,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
                   fromCell: r2.castVfx.from,
                   cells: r2.castVfx.cells,
                   attackerUnitId: active.unitId,
+                  targetUnitIds: r2.hitUnitIds,
                   impactDelayMs: t2.behitDelayMs,
                   behitDelayMs: t2.behitDelayMs,
                   durationMs: t2.durationMs,
@@ -6221,6 +6224,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               fromCell: { col: active.col, row: active.row },
               cells: [targetPos],
               attackerUnitId: active.unitId,
+              targetUnitIds: result.hitUnitIds,
               impactDelayMs: behitDelayMs,
               behitDelayMs,
               durationMs,
@@ -6280,6 +6284,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             fromCell: res.castVfx.from,
             cells: res.castVfx.cells,
             attackerUnitId: active.unitId,
+            targetUnitIds: res.hitUnitIds,
             impactDelayMs: behitDelayMs,
             behitDelayMs,
             durationMs,
@@ -7117,6 +7122,7 @@ function runAITurnForUnit(
                   fromCell: { col: unit.col, row: unit.row },
                   cells: [targetPos],
                   attackerUnitId: unit.unitId,
+                  targetUnitIds: result.hitUnitIds,
                   impactDelayMs: behitDelayMs,
                   behitDelayMs,
                   durationMs,
@@ -7211,6 +7217,7 @@ function runAITurnForUnit(
                 fromCell: psnRes.castVfx.from,
                 cells: psnRes.castVfx.cells,
                 attackerUnitId: unit.unitId,
+                targetUnitIds: psnRes.hitUnitIds,
                 impactDelayMs: behitDelayMs,
                 behitDelayMs,
                 durationMs,
@@ -7256,6 +7263,7 @@ function runAITurnForUnit(
                 fromCell: skillRes.castVfx.from,
                 cells: skillRes.castVfx.cells,
                 attackerUnitId: unit.unitId,
+                targetUnitIds: skillRes.hitUnitIds,
                 impactDelayMs: timing.behitDelayMs,
                 behitDelayMs: timing.behitDelayMs,
                 durationMs: timing.durationMs,
@@ -7304,6 +7312,7 @@ function runAITurnForUnit(
                       fromCell: r2.castVfx.from,
                       cells: r2.castVfx.cells,
                       attackerUnitId: unit.unitId,
+                      targetUnitIds: r2.hitUnitIds,
                       impactDelayMs: t2.behitDelayMs,
                       behitDelayMs: t2.behitDelayMs,
                       durationMs: t2.durationMs,
@@ -7462,20 +7471,22 @@ function checkBattleResolution(
       logs?: string[];
     } | null;
     if (res && typeof res === 'object') {
+      // Re-read runtime AFTER the hook so flags / modData mutated inside battle.onBattleEnd (e.g. weatherid) are never rolled back.
+      const latestRt = get().runtime ?? rt;
       const party = Array.isArray(res.party)
         ? // Only updates existing members (matched by characterId); joining/leaving uses the story API.
-          rt.party.map((prev) => {
+          latestRt.party.map((prev) => {
             const p = res.party!.find((r) => String(r?.characterId) === prev.characterId);
             return p ? { ...prev, ...p, characterId: prev.characterId, skills: (p.skills ?? prev.skills).map((sk) => ({ ...sk })) } : prev;
           })
-        : rt.party;
+        : latestRt.party;
       const inventory = Array.isArray(res.inventory)
         ? res.inventory
             .map((e) => ({ itemId: String(e.itemId), count: Math.trunc(Number(e.count) || 0) }))
             .filter((e) => e.count > 0)
-        : rt.inventory;
+        : latestRt.inventory;
       const silverGain = Math.trunc(Number(res.silverGain) || 0);
-      set({ runtime: { ...rt, party, inventory, silver: Math.max(0, rt.silver + silverGain) } });
+      set({ runtime: { ...latestRt, party, inventory, silver: Math.max(0, latestRt.silver + silverGain) } });
       if (Array.isArray(res.logs)) summaryLines = res.logs.map(String);
     }
   }

@@ -3,6 +3,7 @@ import { getActiveUnit, getUnitAt, type GridCoord } from '../../core/battle/batt
 import {
   cellKey,
   enemyReach,
+  isSingleTargetSkill,
   previewAt,
   sameCell,
   snapTargetCell,
@@ -82,6 +83,10 @@ export function useTactics(renderer: RefObject<SceneRenderer | null>, onConsoleK
       affected: preview?.affected ?? [],
       hoverCell: preview?.valid ?? null,
       support: options?.support,
+      preferTilePick:
+        battleUi.mode === 'skill' &&
+        Boolean(options?.skill) &&
+        !isSingleTargetSkill(options!.skill!, options!.effectLevel ?? 1),
       route: preview?.path,
       danger,
       reducedMotion: reduced || systemReduced,

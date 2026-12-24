@@ -66,7 +66,8 @@ export const expNeededForLevel = overridable('rpg.expNeededForLevel', expNeededF
 function limitRoleAttrsImpl(
   role: RoleInstance,
   inParty = true,
-  hooks?: CoreHookInvoker | null
+  hooks?: CoreHookInvoker | null,
+  effCap?: { maxHp?: number; maxMp?: number }
 ): RoleInstance {
   const defaultLimit = (r: RoleInstance): RoleInstance => {
     const rules = getModRules();
@@ -83,8 +84,10 @@ function limitRoleAttrsImpl(
     };
     next.maxHp = Math.max(1, clamp('maxHp', next.maxHp));
     next.maxMp = Math.max(0, clamp('maxMp', next.maxMp));
-    next.hp = Math.max(0, Math.min(next.maxHp, Math.trunc(next.hp)));
-    next.mp = Math.max(0, Math.min(next.maxMp, Math.trunc(next.mp)));
+    const hpCap = Math.max(next.maxHp, Math.trunc(effCap?.maxHp ?? next.maxHp));
+    const mpCap = Math.max(next.maxMp, Math.trunc(effCap?.maxMp ?? next.maxMp));
+    next.hp = Math.max(0, Math.min(hpCap, Math.trunc(next.hp)));
+    next.mp = Math.max(0, Math.min(mpCap, Math.trunc(next.mp)));
     next.tili = clamp('tili', next.tili);
     next.hurt = clamp('hurt', next.hurt);
     next.poison = clamp('poison', next.poison);
@@ -976,7 +979,7 @@ function useItemOnRoleImpl(
     next.hp = Math.min(capHp, next.hp + item.hpRestore);
     next.mp = Math.min(capMp, next.mp + item.mpRestore);
     next.tili = Math.min(Math.max(next.tili, getRoleMaxTili(next, hooks)), next.tili + item.tiliRestore);
-    next = limitRoleAttrs(next, true, hooks);
+    next = limitRoleAttrs(next, true, hooks, { maxHp: capHp, maxMp: capMp });
 
     return {
       ok: true,

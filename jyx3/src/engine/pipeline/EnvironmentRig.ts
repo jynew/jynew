@@ -637,11 +637,16 @@ export class EnvironmentRig {
     this.windStrength = s.windStrength;
     this.particles.configure(s.particleMode, s.particleDensity,
       GRAPHICS_PROFILES[this.core.getQuality()].particles, Boolean(isWorldMap));
+    this.particles.setTexture(overrides.particleTexture, overrides.particleScale ?? 1);
     this.secondaryParticles.configure(
       overrides.secondaryParticleMode ?? 'none',
       overrides.secondaryParticleDensity ?? s.particleDensity,
       GRAPHICS_PROFILES[this.core.getQuality()].particles,
       Boolean(isWorldMap)
+    );
+    this.secondaryParticles.setTexture(
+      overrides.secondaryParticleTexture,
+      overrides.secondaryParticleScale ?? 1
     );
   }
 
