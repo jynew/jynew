@@ -39,6 +39,7 @@ import { attachShoreline } from './Shoreline';
 import { detailedWorldTerrain, loadWorldTerrain } from './WorldTerrain';
 import { addWorldLandmarks, worldPlaces } from './WorldLandmarks';
 import { createPropMesh } from './WuxiaPrefabs';
+import { buildTerrainHeightField, type TerrainHeightField } from './TerrainGrid';
 
 export interface ComposedSceneHandle {
   root: THREE.Group;
@@ -46,6 +47,8 @@ export interface ComposedSceneHandle {
   fixtures?: SceneFixtures;
   worldLabelHeights?: Map<string, number>;
   terrainMesh: THREE.Mesh | null;
+  terrainMeshes?: THREE.Mesh[];
+  terrainHeightField?: TerrainHeightField | null;
   sceneMixer: THREE.AnimationMixer | null;
   nodeByPath: Map<string, THREE.Object3D>;
   nodesByPath: Map<string, THREE.Object3D[]>;
@@ -363,6 +366,35 @@ export function markShadowOnlySubtrees(
   return markedCount;
 }
 
+export function markHiddenSelfSubtrees(
+  root: THREE.Object3D,
+  nodesByPath: Map<string, THREE.Object3D[]>,
+  hiddenSelfNodePaths?: string[]
+): number {
+  if (!hiddenSelfNodePaths?.length) return 0;
+  let markedCount = 0;
+  const matchPaths = createGlbPathMatcher(nodesByPath.keys());
+  const seen = new Set<THREE.Object3D>();
+  for (const query of hiddenSelfNodePaths) {
+    if (!query) continue;
+    const clean = query.replace(/^Level\//, '');
+    for (const q of new Set([query, `Level/${clean}`, clean])) {
+      for (const actualPath of matchPaths(q)) {
+        for (const node of nodesByPath.get(actualPath) ?? []) {
+          if (seen.has(node)) continue;
+          seen.add(node);
+          node.visible = false;
+          node.userData.hiddenByDefault = true;
+          node.userData._jyx2HiddenRoot = true;
+          markedCount++;
+        }
+      }
+    }
+  }
+  void root;
+  return markedCount;
+}
+
 /**
  * Spatially batches and instances identical static GLB meshes so Draw Calls drop sharply
  * for mobile 60fps+ performance while leaving protected/interactive/outlined nodes untouched.
@@ -577,6 +609,8 @@ export async function composeNativeScene(
   let fixtures: SceneFixtures | undefined;
   let worldLabelHeights: Map<string, number> | undefined;
   let terrainMesh: THREE.Mesh | null = null;
+  const terrainMeshes: THREE.Mesh[] = [];
+  let terrainHeightField: TerrainHeightField | null = null;
   let sceneMixer: THREE.AnimationMixer | null = null;
   let meta: Jyx2SceneMeta | null = null;
 
@@ -602,7 +636,11 @@ export async function composeNativeScene(
     for (const [k, v] of indexed.nodesByPath) nodesByPath.set(k, v);
 
     glbRoot.traverse((obj) => {
-      if (obj.userData?.hiddenByDefault && !hasHiddenDefaultAncestor(obj, glbRoot)) {
+      if (obj.userData?.hiddenSelf === true) {
+        obj.visible = false;
+        obj.userData.hiddenByDefault = true;
+        obj.userData._jyx2HiddenRoot = true;
+      } else if (obj.userData?.hiddenByDefault && !hasHiddenDefaultAncestor(obj, glbRoot)) {
         obj.visible = false;
         obj.userData._jyx2HiddenRoot = true;
       }
@@ -610,10 +648,12 @@ export async function composeNativeScene(
         const lower = (obj.name || '').toLowerCase();
         if (lower === 'terrain' || lower.includes('terrainmesh')) {
           terrainMesh = obj as THREE.Mesh;
+          terrainMeshes.push(terrainMesh);
         }
       }
     });
 
+    markHiddenSelfSubtrees(glbRoot, nodesByPath, sceneDef.hiddenSelfNodePaths);
     markShadowOnlySubtrees(glbRoot, nodesByPath, sceneDef.shadowOnlyNodePaths);
 
     applyNativeWuxiaMaterials(glbRoot, {
@@ -623,6 +663,7 @@ export async function composeNativeScene(
       actorScale: opts.isEditor ? undefined : matAnims.actorScale,
       terrainSplat: meta?.terrainSplat,
       terrainMesh,
+      terrainMeshes,
       waterSystem,
       isWorldMap: sceneDef.isWorldMap,
       maxAnisotropy: opts.maxAnisotropy ?? GRAPHICS_PROFILES[quality].anisotropy,
@@ -658,6 +699,9 @@ export async function composeNativeScene(
     for (const p of sceneDef.portals) {
       if (p.targetNodePaths) protectedPaths.push(...p.targetNodePaths);
     }
+    if (sceneDef.hiddenSelfNodePaths) {
+      protectedPaths.push(...sceneDef.hiddenSelfNodePaths);
+    }
     if (sceneDef.sceneNodeOverrides) {
       for (const pathKey of Object.keys(sceneDef.sceneNodeOverrides)) {
         protectedPaths.push(pathKey);
@@ -676,9 +720,13 @@ export async function composeNativeScene(
     const protectedSet = opts.isEditor ? new Set<THREE.Object3D>()
       : collectProtectedNodes(glbRoot, nodesByPath, protectedPaths, gltf.animations);
     const useOriginalTerrain = !opts.isEditor && !hasAnyTerrainEdits(sceneDef.terrainEdits) &&
-      !!terrainMesh && !protectedSet.has(terrainMesh);
+      !!terrainMesh && terrainMeshes.length === 1 && !protectedSet.has(terrainMesh);
+    if (terrainMesh && terrainMeshes.length === 1) {
+      // Capture regular height grid BEFORE detailedWorldTerrain replaces geometry with adaptive tiles.
+      terrainHeightField = buildTerrainHeightField(terrainMesh);
+    }
     const places = naturalWorld && useOriginalTerrain && meta ? worldPlaces(glbRoot, meta) : null;
-    if (terrainMesh && meta?.terrainSplat) {
+    if (terrainMesh && terrainMeshes.length === 1 && meta?.terrainSplat) {
       upgradeTerrainMaterial(terrainMesh, meta.terrainSplat, sceneDef.isWorldMap,
         useOriginalTerrain && (!sceneDef.isWorldMap || places) ? glbRoot : undefined, protectedSet);
     }
@@ -711,11 +759,12 @@ export async function composeNativeScene(
     if (!opts.isEditor) {
       elevateBuriedExitLights(glbRoot, meta);
       if (!terrainMesh) finishCaveCutaway(glbRoot);
-      if (terrainMesh) protectedSet.add(terrainMesh);
+      for (const tm of terrainMeshes) protectedSet.add(tm);
       if (sceneDef.isWorldMap) {
         batchBillboardTrees(glbRoot, protectedSet, root);
       } else {
-        const originalTerrain = hasAnyTerrainEdits(sceneDef.terrainEdits) ? null : terrainMesh;
+        const originalTerrain =
+          hasAnyTerrainEdits(sceneDef.terrainEdits) || terrainMeshes.length !== 1 ? null : terrainMesh;
         if (originalTerrain) addTerrainBorder(glbRoot, originalTerrain, root);
         addLandscapeDetails(glbRoot, root, protectedSet, originalTerrain, matAnims);
       }
@@ -823,6 +872,8 @@ export async function composeNativeScene(
     fixtures,
     worldLabelHeights,
     terrainMesh,
+    terrainMeshes,
+    terrainHeightField,
     sceneMixer,
     nodeByPath,
     nodesByPath,
@@ -834,6 +885,7 @@ export async function composeNativeScene(
       sceneMixer?.stopAllAction();
       matAnims.clear();
       waterSystem.clear();
+      terrainHeightField?.dispose();
       disposeEditableTerrainOverlay(terrainMesh);
       disposeObjectSubtree(root);
     },

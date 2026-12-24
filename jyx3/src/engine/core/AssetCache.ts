@@ -12,7 +12,7 @@ import {
   type IndexedGlbNodes,
 } from './glbNodeIndex';
 import { withBasePath } from '../../platform/basePath';
-import { isLocalModAssetPath, resolveModAssetUrlSync } from '../../assets/assetResolver';
+import { isLocalModAssetPath, resolveModAssetUrlAsync, resolveModAssetUrlSync } from '../../assets/assetResolver';
 
 const loadingManager = new THREE.LoadingManager();
 loadingManager.addHandler(/\.tga$/i, new TGALoader(loadingManager));
@@ -124,6 +124,38 @@ function releaseSceneTextures(owner: THREE.Object3D): void {
   }
 }
 
+export function applyOriginalGlbNodeNames(
+  sceneRoot: THREE.Object3D,
+  associations?: Map<THREE.Object3D, { nodes?: number } | undefined>,
+  jsonNodes?: Array<{ name?: string }>
+): void {
+  if (!associations || !jsonNodes?.length) return;
+  const exactJsonNames = new Set<string>();
+  for (const n of jsonNodes) {
+    if (n?.name) exactJsonNames.add(n.name);
+  }
+  const nodeAssocCounts = new Map<number, number>();
+  sceneRoot.traverse((obj) => {
+    const idx = associations.get(obj)?.nodes;
+    if (idx !== undefined) nodeAssocCounts.set(idx, (nodeAssocCounts.get(idx) ?? 0) + 1);
+  });
+  sceneRoot.traverse((obj) => {
+    const idx = associations.get(obj)?.nodes;
+    if (idx === undefined) return;
+    const origName = jsonNodes[idx]?.name;
+    if (!origName || origName === obj.name) return;
+    const sanitized = THREE.PropertyBinding.sanitizeNodeName(origName);
+    const isExactSanitized = obj.name === sanitized;
+    const isDedupSuffix =
+      obj.name.startsWith(`${sanitized}_`) &&
+      /^\d+$/.test(obj.name.slice(sanitized.length + 1));
+    const isAliased = (nodeAssocCounts.get(idx) ?? 0) > 1;
+    if (isExactSanitized || (isDedupSuffix && (!isAliased || !exactJsonNames.has(obj.name)))) {
+      obj.userData._jyx3OrigName = origName;
+    }
+  });
+}
+
 function registerSceneAssets(gltf: GLTF): GLTF {
   const parser = (
     gltf as unknown as {
@@ -133,16 +165,10 @@ function registerSceneAssets(gltf: GLTF): GLTF {
       };
     }
   ).parser;
+  applyOriginalGlbNodeNames(gltf.scene, parser?.associations, parser?.json?.nodes);
   const materials = new Set<THREE.Material>();
   const textures = new Set<THREE.Texture>();
   gltf.scene.traverse((obj) => {
-    const assoc = parser?.associations?.get(obj);
-    if (assoc?.nodes !== undefined) {
-      const origName = parser?.json?.nodes?.[assoc.nodes]?.name;
-      if (origName && origName !== obj.name) {
-        obj.userData._jyx3OrigName = origName;
-      }
-    }
     const mat = (obj as THREE.Mesh).material;
     if (!mat) return;
     if (Array.isArray(mat)) mat.forEach((m) => materials.add(m));
@@ -531,11 +557,46 @@ export async function loadNativeModelAsset(
 }
 
 export function loadSkyboxCubemap(baseUrl: string): THREE.CubeTexture {
-  const resolvedBase = withBasePath(
-    isLocalModAssetPath(baseUrl) ? resolveModAssetUrlSync(baseUrl) : baseUrl
-  );
+  const isLocal = isLocalModAssetPath(baseUrl);
+  const resolvedBase = withBasePath(isLocal ? resolveModAssetUrlSync(baseUrl) : baseUrl);
   const existing = skyboxCache.get(resolvedBase);
   if (existing) return existing;
+  const faces = ['px.jpg', 'nx.jpg', 'py.jpg', 'ny.jpg', 'pz.jpg', 'nz.jpg'];
+  if (isLocal && isLocalModAssetPath(resolvedBase)) {
+    // Browser IDB / fs-handle mode cannot resolve a directory URL synchronously; resolve each face asynchronously.
+    const tex = new THREE.CubeTexture();
+    tex.colorSpace = THREE.SRGBColorSpace;
+    let settle: (() => void) | undefined;
+    trackTexturePromise(new Promise<void>((resolve) => { settle = resolve; }));
+    skyboxCache.set(resolvedBase, tex);
+    void (async () => {
+      try {
+        const urls = await Promise.all(
+          faces.map(async (f) => withBasePath(await resolveModAssetUrlAsync(`${baseUrl}/${f}`)))
+        );
+        const imgs = await Promise.all(
+          urls.map(
+            (u) =>
+              new Promise<HTMLImageElement | null>((resolve) => {
+                if (typeof Image === 'undefined') { resolve(null); return; }
+                const im = new Image();
+                im.crossOrigin = 'anonymous';
+                im.onload = () => resolve(im);
+                im.onerror = () => resolve(null);
+                im.src = u;
+              })
+          )
+        );
+        if (imgs.every((im): im is HTMLImageElement => Boolean(im))) {
+          tex.images = imgs;
+          tex.needsUpdate = true;
+        }
+      } finally {
+        settle?.();
+      }
+    })();
+    return tex;
+  }
   let settle: (() => void) | undefined;
   const p = new Promise<void>((resolve) => {
     settle = resolve;
@@ -543,14 +604,7 @@ export function loadSkyboxCubemap(baseUrl: string): THREE.CubeTexture {
   trackTexturePromise(p);
   const done = () => settle?.();
   const tex = cubeLoader.load(
-    [
-      `${resolvedBase}/px.jpg`,
-      `${resolvedBase}/nx.jpg`,
-      `${resolvedBase}/py.jpg`,
-      `${resolvedBase}/ny.jpg`,
-      `${resolvedBase}/pz.jpg`,
-      `${resolvedBase}/nz.jpg`,
-    ],
+    faces.map((f) => `${resolvedBase}/${f}`),
     done,
     undefined,
     done

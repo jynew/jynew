@@ -320,12 +320,16 @@ export class WuxiaEngine {
 
   private configureSceneLighting(scene: SceneDef, composed?: ComposedSceneHandle): void {
     const meta = composed?.meta;
+    const terrainMeshes =
+      composed?.terrainMeshes ?? (composed?.terrainMesh ? [composed.terrainMesh] : []);
     this.env.applySceneAtmosphere(scene.theme, {
       overrides: this.atmosphereFor(scene),
       isWorldMap: scene.isWorldMap,
       hasPointLight: scene.hasPointLight,
       sceneMeta: meta,
       fixtures: composed?.fixtures,
+      terrainMeshes,
+      terrainHeightField: composed?.terrainHeightField ?? null,
       isEnclosedCave: Boolean(meta && !scene.isWorldMap && !meta.skybox?.baseUrl && !meta.terrainSplat),
       center: meta && scene.isWorldMap ? new THREE.Vector3(-240, 0, 240) :
         meta ? this.player.pos.clone() : new THREE.Vector3().copy(scene.spawnPoint),
@@ -406,7 +410,14 @@ export class WuxiaEngine {
       lbl.sprite.visible = mode === 'explore';
     }
     if (mode === 'explore' && this.currentSceneDef) {
+      const composed = this.composedScene;
+      const terrainMeshes =
+        composed?.terrainMeshes ?? (composed?.terrainMesh ? [composed.terrainMesh] : []);
+      this.env.setActiveTerrain(terrainMeshes, composed?.terrainHeightField ?? null, composed?.fixtures?.indoor);
       this.env.setOverrides(this.atmosphereFor(this.currentSceneDef, false));
+    } else if (mode === 'battle') {
+      this.env.setActiveTerrain(this.battleStage.getTerrainMeshes());
+      this.env.setOverrides(this.atmosphereFor(this.currentBattleLightingScene, true));
     }
     this.applyVisibilityFlags();
   }
@@ -479,12 +490,40 @@ export class WuxiaEngine {
     let targetWorldPos: THREE.Vector3 | null = null;
     let targetRotY: number | undefined;
 
-    const marker = this.composedScene.meta?.dynamicMarkers?.find(
-      (m) => m.name === targetName || m.path === targetName || m.path.endsWith(`/${targetName}`)
-    );
-    if (marker) {
-      targetWorldPos = new THREE.Vector3(marker.x, marker.y, marker.z);
-      targetRotY = marker.rotY;
+    const cleanParent = parentPath ? parentPath.replace(/^Level\//, '').replace(/\/+$/, '') : '';
+    if (cleanParent) {
+      const scopedPath = `${cleanParent}/${targetName}`;
+      const scopedMarker = this.composedScene.meta?.dynamicMarkers?.find(
+        (m) => m.path.replace(/^Level\//, '') === scopedPath || m.path === `${parentPath}/${targetName}`
+      );
+      if (scopedMarker) {
+        targetWorldPos = new THREE.Vector3(scopedMarker.x, scopedMarker.y, scopedMarker.z);
+        targetRotY = scopedMarker.rotY;
+      } else if (cleanParent === 'Triggers' || cleanParent.endsWith('/Triggers')) {
+        const scopedSpawn = this.composedScene.meta?.spawns.find((s) => s.name === targetName);
+        if (scopedSpawn) {
+          targetWorldPos = new THREE.Vector3(scopedSpawn.x, scopedSpawn.y, scopedSpawn.z);
+          targetRotY = scopedSpawn.rotY;
+        }
+      }
+      if (!targetWorldPos) {
+        const scopedNode = this.findSceneNodesByPath(`${parentPath}/${targetName}`)[0];
+        if (scopedNode) {
+          scopedNode.updateWorldMatrix(true, false);
+          targetWorldPos = new THREE.Vector3();
+          scopedNode.getWorldPosition(targetWorldPos);
+        }
+      }
+    }
+
+    if (!targetWorldPos) {
+      const marker = this.composedScene.meta?.dynamicMarkers?.find(
+        (m) => m.name === targetName || m.path === targetName || m.path.endsWith(`/${targetName}`)
+      );
+      if (marker) {
+        targetWorldPos = new THREE.Vector3(marker.x, marker.y, marker.z);
+        targetRotY = marker.rotY;
+      }
     }
 
     if (!targetWorldPos) {
@@ -891,9 +930,11 @@ export class WuxiaEngine {
     if (!paths || paths.length === 0 || !this.currentSceneDef) return undefined;
     const scId = this.currentSceneDef.id;
     const prefix = `${scId}:`;
-    let resolved: boolean | undefined;
+    let anySelfState: boolean | undefined;
+    let blockedByAncestor = false;
     for (const rawPath of paths) {
       const cleanPath = rawPath.replace(/^Level\//, '');
+      let selfState: boolean | undefined;
       const exactKeys = [
         `${prefix}${rawPath}`,
         `${prefix}${cleanPath}`,
@@ -901,23 +942,28 @@ export class WuxiaEngine {
       ];
       for (const k of exactKeys) {
         if (k in this.sceneObjectStates) {
-          resolved = this.sceneObjectStates[k];
+          selfState = this.sceneObjectStates[k];
         }
       }
-      if (resolved !== undefined) continue;
+      let ancFalse = false;
       for (const [fullKey, val] of Object.entries(this.sceneObjectStates)) {
         if (!fullKey.startsWith(prefix)) continue;
         const objPath = fullKey.slice(prefix.length).replace(/^Level\//, '');
-        if (
-          cleanPath === objPath ||
-          cleanPath.startsWith(`${objPath}/`) ||
-          cleanPath.includes(`/${objPath}/`)
+        if (cleanPath === objPath || cleanPath.endsWith(`/${objPath}`)) {
+          if (selfState === undefined) selfState = val;
+        } else if (
+          (cleanPath.startsWith(`${objPath}/`) || cleanPath.includes(`/${objPath}/`)) &&
+          val === false
         ) {
-          resolved = val;
+          ancFalse = true;
         }
       }
+      if (ancFalse) blockedByAncestor = true;
+      else if (selfState !== undefined) anySelfState = selfState;
     }
-    return resolved;
+    if (anySelfState !== undefined) return anySelfState;
+    if (blockedByAncestor) return false;
+    return undefined;
   }
 
   private isChestEventSlotActive(chest: SceneDef['chests'][number]): {
@@ -1551,12 +1597,19 @@ export class WuxiaEngine {
       }
     }
 
-    // Apply ReplaceSceneObject overrides (e.g. 83_shengtang book144..157, FightForTop NPC hiding)
+    // Apply ReplaceSceneObject overrides (e.g. 83_shengtang book144..157, FightForTop NPC hiding).
+    // Sort by segment depth ascending so deeper child overrides always override parent container states.
     if (this.composedScene && this.currentSceneDef) {
       const prefix = `${this.currentSceneDef.id}:`;
-      for (const [fullKey, visible] of Object.entries(this.sceneObjectStates)) {
-        if (!fullKey.startsWith(prefix)) continue;
-        const objPath = fullKey.slice(prefix.length);
+      const ordered = Object.entries(this.sceneObjectStates)
+        .filter(([fullKey]) => fullKey.startsWith(prefix))
+        .map(([fullKey, visible]) => {
+          const objPath = fullKey.slice(prefix.length);
+          const depth = objPath.replace(/^Level\//, '').split('/').length;
+          return { objPath, visible, depth };
+        })
+        .sort((a, b) => a.depth - b.depth);
+      for (const { objPath, visible } of ordered) {
         const nodes = this.findSceneNodesByPath(objPath);
         for (const node of nodes) {
           if (replacedNodes.has(node)) continue;
@@ -2393,11 +2446,12 @@ export class WuxiaEngine {
           this.callbacks.onSceneLoading?.(loading, name);
         }
       },
-      onConfigureLighting: (meta, center, fixtures) => {
+      onConfigureLighting: (meta, center, fixtures, terrainMeshes) => {
         this.env.applySceneAtmosphere(lightingScene?.theme ?? 'village', {
           sceneMeta: meta,
           center,
           fixtures,
+          terrainMeshes: terrainMeshes ?? [],
           overrides: this.atmosphereFor(lightingScene, true),
           hasPointLight: lightingScene?.hasPointLight,
           isEnclosedCave: Boolean(meta && !meta.skybox?.baseUrl && !meta.terrainSplat),
@@ -4324,9 +4378,31 @@ export class WuxiaEngine {
           this.callbacks.onInteractClick?.({ kind, id });
         } else {
           const targetPos = interactPos.clone();
+          const npcRadius =
+            kind === 'npc'
+              ? (this.currentSceneDef?.npcs.find((n) => n.id === id)?.interactRadius ?? 2.8)
+              : 2.8;
+          const maxReach = Math.max(3.0, npcRadius + 0.6);
           this.player.navigateToWithCallback(
             targetPos,
             () => {
+              if (!this.isEntityCurrentlyInteractable(kind, id)) return;
+              const finalDist = Math.hypot(
+                this.player.pos.x - targetPos.x,
+                this.player.pos.z - targetPos.z
+              );
+              if (finalDist > maxReach) return;
+              if (
+                this.isOccludedByWall(
+                  targetPos.x,
+                  targetPos.y,
+                  targetPos.z,
+                  `${kind}:${id}`,
+                  ent.obj
+                )
+              ) {
+                return;
+              }
               this.player.lookAtPoint(targetPos);
               this.callbacks.onInteractClick?.({ kind, id });
             },
@@ -4860,10 +4936,22 @@ export class WuxiaEngine {
     };
 
     const ray = new THREE.Raycaster(origin, diff.normalize(), 0.2, dist - 0.35);
-    const hits = ray.intersectObject(this.composedScene.glbRoot, true);
+    const rootTarget = this.composedScene.root ?? this.composedScene.glbRoot;
+    const hits = ray.intersectObject(rootTarget, true);
     for (const h of hits) {
       const m = h.object as THREE.Mesh;
-      if (!m.visible || m.userData?.isJyx2Outline || m.userData?.isJyx2GhostDepth || m.userData?.isJyx2Lightbeam || m.userData?.isShadowsOnly) continue;
+      if (
+        !m.visible ||
+        m.userData?.isJyx2Outline ||
+        m.userData?.isJyx2GhostDepth ||
+        m.userData?.isJyx2Lightbeam ||
+        m.userData?.isShadowsOnly ||
+        m.userData?.isLandscapeDetail ||
+        m.userData?.isNativeWater ||
+        m.name === 'TerrainBackdrop'
+      ) {
+        continue;
+      }
       if (belongsToTarget(m)) continue;
       if (h.face && h.face.normal.y > 0.72) continue;
       const mat = m.material as THREE.Material | undefined;

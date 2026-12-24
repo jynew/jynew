@@ -551,6 +551,7 @@ export const SceneDefSchema = z.object({
   hasPointLight: z.boolean().optional(),
   noNavAgent: z.boolean().optional(),
   shadowOnlyNodePaths: z.array(z.string()).optional(),
+  hiddenSelfNodePaths: z.array(z.string()).optional(),
   theme: SceneThemeSchema.default('village'),
   atmosphere: SceneAtmosphereSchema.optional(),
   groundSize: z.number().min(20).max(320).default(64),

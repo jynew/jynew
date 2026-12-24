@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { createGlbPathMatcher, indexGlbNodePaths, matchesGlbPath } from '../core/glbNodeIndex';
+import { applyOriginalGlbNodeNames } from '../core/AssetCache';
 
 describe('glbNodeIndex path matching', () => {
   it('prefers exact matches over numeric-suffix siblings (Row 124)', () => {
@@ -43,5 +44,76 @@ describe('glbNodeIndex path matching', () => {
     const hits = indexed.nodesByPath.get('Level/Others/Sark_1') ?? [];
     expect(hits).toEqual([chestA, chestB]);
     expect(hits).not.toContain(independent);
+  });
+
+  it('ignores GLTFLoader shared-mesh association aliasing across distinct doors (Row 212)', () => {
+    const root = new THREE.Group();
+    const level = new THREE.Group();
+    level.name = 'Level';
+    const dynamic = new THREE.Group();
+    dynamic.name = 'Dynamic';
+
+    const door022 = new THREE.Group();
+    door022.name = 'Door_022';
+    const door0288 = new THREE.Group();
+    door0288.name = 'Door_0288';
+    const door026 = new THREE.Group();
+    door026.name = 'Door_026';
+    const door027 = new THREE.Group();
+    door027.name = 'Door_027';
+    const door028 = new THREE.Group();
+    door028.name = 'Door_028';
+    const distinctSibling = new THREE.Group();
+    distinctSibling.name = 'Door_02_1';
+    const baseDoor = new THREE.Group();
+    baseDoor.name = 'Door_02';
+    const sarkA = new THREE.Group();
+    sarkA.name = 'Sark_1';
+    const sarkB = new THREE.Group();
+    sarkB.name = 'Sark_1_2'; // Not in jsonNodes -> genuine GLTFLoader dedup
+    const guofu = new THREE.Group();
+    guofu.name = THREE.PropertyBinding.sanitizeNodeName('郭芙 (2)');
+
+    dynamic.add(door022, door0288, door026, door027, door028, baseDoor, distinctSibling, sarkA, sarkB, guofu);
+    level.add(dynamic);
+    root.add(level);
+
+    const jsonNodes = [
+      { name: 'Door_022' },
+      { name: 'Door_0288' },
+      { name: 'Door_026' },
+      { name: 'Door_027' },
+      { name: 'Door_028' },
+      { name: 'Door_02' },
+      { name: 'Door_02_1' },
+      { name: 'Sark_1' },
+      { name: '郭芙 (2)' },
+    ];
+    const associations = new Map<THREE.Object3D, { nodes?: number } | undefined>([
+      [door022, { nodes: 4 }],
+      [door0288, { nodes: 4 }],
+      [door026, { nodes: 4 }],
+      [door027, { nodes: 4 }],
+      [door028, { nodes: 4 }],
+      [baseDoor, { nodes: 5 }],
+      [distinctSibling, { nodes: 5 }],
+      [sarkA, { nodes: 7 }],
+      [sarkB, { nodes: 7 }],
+      [guofu, { nodes: 8 }],
+    ]);
+
+    applyOriginalGlbNodeNames(root, associations, jsonNodes);
+
+    expect(door022.userData._jyx3OrigName).toBeUndefined();
+    expect(door0288.userData._jyx3OrigName).toBeUndefined();
+    expect(door026.userData._jyx3OrigName).toBeUndefined();
+    expect(door027.userData._jyx3OrigName).toBeUndefined();
+    expect(distinctSibling.userData._jyx3OrigName).toBeUndefined();
+    expect(sarkB.userData._jyx3OrigName).toBe('Sark_1');
+    expect(guofu.userData._jyx3OrigName).toBe('郭芙 (2)');
+
+    const indexed = indexGlbNodePaths(root);
+    expect(indexed.nodesByPath.get('Level/Dynamic/Door_028')).toEqual([door028]);
+    expect(indexed.nodesByPath.get('Level/Dynamic/Door_026')).toEqual([door026]);
   });
 });

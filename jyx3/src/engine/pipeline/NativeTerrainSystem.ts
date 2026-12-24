@@ -103,8 +103,9 @@ export function upgradeTerrainMaterial(
     brightness: 1.0,
   });
   const baseCompile = mat.onBeforeCompile;
+  const baseCacheKey = mat.customProgramCacheKey.bind(mat);
   mat.customProgramCacheKey = () =>
-    `jyx3:v7:terrain_splat_${count}_${isWorldMap}_${meadow}:${gate ? gate.grass + gate.layer : '-'}:${road ? 'road' : sandPath ? 'sand' : '-'}`;
+    `jyx3:v7:terrain_splat_${count}_${isWorldMap}_${meadow}:${gate ? gate.grass + gate.layer : '-'}:${road ? 'road' : sandPath ? 'sand' : '-'}:${baseCacheKey()}`;
   mat.onBeforeCompile = (shader, renderer) => {
     baseCompile(shader, renderer);
     shader.uniforms.uSplat0 = { value: controls[0] };

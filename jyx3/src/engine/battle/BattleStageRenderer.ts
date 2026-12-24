@@ -303,7 +303,12 @@ export class BattleStageRenderer {
   private loadedSceneUrl: string | null = null;
   private loadedSessionKey: string | null = null;
   private loadedMeta: Jyx2SceneMeta | null = null;
+  private terrainMeshes: THREE.Mesh[] = [];
   private fixtures?: SceneFixtures;
+
+  public getTerrainMeshes(): THREE.Mesh[] {
+    return this.terrainMeshes;
+  }
   /** Plays the clips an arena GLB carries (spectators standing beside the field). */
   private backdropMixer: THREE.AnimationMixer | null = null;
   private builtGridSig: string | null = null;
@@ -474,7 +479,12 @@ export class BattleStageRenderer {
       battleId?: string;
       shadowOnlyNodePaths?: string[];
       onLoading?: (loading: boolean, key?: string, name?: string) => void;
-      onConfigureLighting?: (meta: Jyx2SceneMeta | null, center: THREE.Vector3, fixtures?: SceneFixtures) => void;
+      onConfigureLighting?: (
+        meta: Jyx2SceneMeta | null,
+        center: THREE.Vector3,
+        fixtures?: SceneFixtures,
+        terrainMeshes?: THREE.Mesh[]
+      ) => void;
     } = {}
   ): Promise<void> {
     const reqKey =
@@ -531,7 +541,12 @@ export class BattleStageRenderer {
         }
         this.refreshTileColors();
         this.cameraRig.updateBattleFraming(this.loadedMeta?.camera);
-        opts.onConfigureLighting?.(this.loadedMeta, this.arenaCenter(this.loadedMeta), this.fixtures);
+        opts.onConfigureLighting?.(
+          this.loadedMeta,
+          this.arenaCenter(this.loadedMeta),
+          this.fixtures,
+          this.terrainMeshes
+        );
         await waitAnimationFrames(2);
       } finally {
         if (this.loadSeq === seq) {
@@ -559,6 +574,7 @@ export class BattleStageRenderer {
       this.loadedMeta = meta;
       const bRoot = gltf.scene;
       let terrainMesh: THREE.Mesh | null = null;
+      const terrainMeshes: THREE.Mesh[] = [];
       const nodesByPath = new Map<string, THREE.Object3D[]>();
       bRoot.traverse((obj) => {
         const parts: string[] = [];
@@ -592,6 +608,7 @@ export class BattleStageRenderer {
           const n = (obj.name || '').toLowerCase();
           if (n === 'terrain' || n.includes('terrainmesh')) {
             terrainMesh = obj as THREE.Mesh;
+            terrainMeshes.push(terrainMesh);
           }
         }
       });
@@ -617,7 +634,7 @@ export class BattleStageRenderer {
           }
         },
       });
-      if (terrainMesh && meta?.terrainSplat) {
+      if (terrainMesh && terrainMeshes.length === 1 && meta?.terrainSplat) {
         upgradeTerrainMaterial(terrainMesh, meta.terrainSplat);
       }
 
@@ -642,12 +659,13 @@ export class BattleStageRenderer {
         if (terrainMesh) updateRockFloor(terrainMesh);
       }
 
+      this.terrainMeshes = terrainMeshes;
       const protectedNodes = collectProtectedNodes(bRoot, nodesByPath, [], gltf.animations);
-      if (terrainMesh) protectedNodes.add(terrainMesh);
+      for (const tm of terrainMeshes) protectedNodes.add(tm);
       this.backdropGroup.add(bRoot);
       this.fixtures = locateFixtures(bRoot);
-      if (terrainMesh) addTerrainBorder(bRoot, terrainMesh, this.backdropGroup);
-      else finishCaveCutaway(bRoot);
+      if (terrainMesh && terrainMeshes.length === 1) addTerrainBorder(bRoot, terrainMesh, this.backdropGroup);
+      else if (!terrainMesh) finishCaveCutaway(bRoot);
       addLandscapeDetails(bRoot, this.backdropGroup, protectedNodes, terrainMesh, this.backdropMatAnims);
       optimizeStaticSceneBatches(bRoot, protectedNodes, this.backdropGroup, 24);
       if (gltf.animations?.length) {
@@ -683,7 +701,7 @@ export class BattleStageRenderer {
       }
 
       this.cameraRig.updateBattleFraming(meta?.camera);
-      opts.onConfigureLighting?.(meta, this.arenaCenter(meta), this.fixtures);
+      opts.onConfigureLighting?.(meta, this.arenaCenter(meta), this.fixtures, this.terrainMeshes);
 
       await this.awaitPendingUnits(seq, 6000);
       if (this.loadSeq !== seq) return;
@@ -1614,6 +1632,7 @@ export class BattleStageRenderer {
   }
 
   private clearBackdrop(): void {
+    this.terrainMeshes = [];
     this.floorCache.clear();
     this.backdropMixer?.stopAllAction();
     this.backdropMixer = null;

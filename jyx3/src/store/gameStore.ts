@@ -1580,6 +1580,8 @@ export function computeTransportWeiPatch(
   hiddenEntities: string[];
 } | null {
   const merchantEventId = resolveRoamingMerchantEventId(mod);
+  const normalizeWeiEventRef = (v?: string) =>
+    (v ?? '').replace(/^(?:lua:|ts:)/, '').replace(/^events\//, '');
   const NODE = 'Dynamic/韦小宝';
   const NODE_ALT = 'Dynamic/weixiaobao';
 
@@ -1617,7 +1619,7 @@ export function computeTransportWeiPatch(
     runtime.sceneObjectStates[`${here.scene.id}:${NODE_ALT}`] ??
     !here.npc.hiddenByDefault;
   const event = runtime.eventOverrides[here.key]?.interactiveEventId ?? here.npc.eventId;
-  if (!shown || event !== merchantEventId) return null;
+  if (!shown || normalizeWeiEventRef(event) !== normalizeWeiEventRef(merchantEventId)) return null;
 
   const others = innIds.filter((id) => id !== here.scene.id).flatMap((id) => spotIn(id) ?? []);
   if (!others.length) return null;
@@ -1648,6 +1650,7 @@ export function computeTransportWeiPatch(
       nextHidden.add(`show:${spot.npc.id}`);
     } else {
       nextHidden.delete(`show:${spot.npc.id}`);
+      nextHidden.add(spot.npc.id);
     }
   }
 
@@ -3013,6 +3016,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       nextLastWorldPos = { ...runtime.playerPos };
     }
 
+    const exitPortal =
+      prevScene && prevSceneId !== nextScene.id
+        ? prevScene.portals.find((p) => p.targetSceneId === nextScene.id)
+        : undefined;
+
     let spawn =
       prevSceneId !== nextScene.id && nextScene.id === activeMod.startSceneId
         ? resolveSubSceneEntranceSpawn(nextScene, true, worldScene)
@@ -3024,7 +3032,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       if (nearSavedWorld && nextLastWorldPos) {
         spawn = { ...nextLastWorldPos };
       } else if (prevScene) {
-        const exitPortal = prevScene.portals.find((p) => p.targetSceneId === nextScene.id);
         if (exitPortal?.targetSpawn) {
           spawn = { ...exitPortal.targetSpawn };
         } else if (originPortal && prevSceneId !== '70') {
@@ -3048,14 +3055,29 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         rotY: Number.isFinite(Number(opts.pos.rotY)) ? Number(opts.pos.rotY) : (spawn.rotY ?? 0),
       };
     }
-    applyTransitionBgm(prevScene, nextScene, runtime);
+    const latestRt = get().runtime ?? runtime;
+    let nextSceneObjStates = latestRt.sceneObjectStates;
+    let nextEventOverrides = latestRt.eventOverrides;
+    let nextHiddenEntities = latestRt.hiddenEntities;
+    if (exitPortal?.extraCommand?.trim().toLowerCase() === 'transportwei') {
+      const weiPatch = computeTransportWeiPatch(activeMod, latestRt);
+      if (weiPatch) {
+        nextSceneObjStates = weiPatch.sceneObjectStates;
+        nextEventOverrides = weiPatch.eventOverrides;
+        nextHiddenEntities = weiPatch.hiddenEntities;
+      }
+    }
+    applyTransitionBgm(prevScene, nextScene, latestRt);
     set({
       runtime: {
         // Re-read: `game.onBeforeTeleport` handlers may have changed flags / modData meanwhile.
-        ...(get().runtime ?? runtime),
+        ...latestRt,
         sceneId: nextScene.id,
         playerPos: spawn,
         lastWorldPos: nextLastWorldPos,
+        sceneObjectStates: nextSceneObjStates,
+        eventOverrides: nextEventOverrides,
+        hiddenEntities: nextHiddenEntities,
       },
       ...(prevSceneId === nextScene.id
         ? { playerWarp: { seq: (get().playerWarp?.seq ?? 0) + 1, sceneId: nextScene.id, pos: { ...spawn, rotY: spawn.rotY ?? 0 } } }
@@ -3292,7 +3314,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       let nextSceneObjStates = state.runtime.sceneObjectStates;
       let nextEventOverrides = state.runtime.eventOverrides;
       let nextHiddenEntities = state.runtime.hiddenEntities;
-      if (portal.extraCommand === 'TransportWei') {
+      if (portal.extraCommand?.trim().toLowerCase() === 'transportwei') {
         const weiPatch = computeTransportWeiPatch(state.activeMod, state.runtime);
         if (weiPatch) {
           nextSceneObjStates = weiPatch.sceneObjectStates;

@@ -224,9 +224,34 @@ function makeLazyDataProxy<T extends { id: string }>(
  * Zero WASM overhead: synchronous Core Hooks, native `async/await` event scripts, and live hot reload.
  */
 const SCENE_WEATHER_PARTICLES = new Set(['none', 'motes', 'blossom', 'snow', 'firefly', 'embers', 'dust', 'rain', 'hail']);
+const SCENE_WEATHER_GROUND_EFFECTS = new Set(['none', 'bounce', 'ripple', 'settle']);
 const SCENE_WEATHER_RANGES: Record<string, [number, number]> = {
-  particleDensity: [0, 2], secondaryParticleDensity: [0, 2], fogDensity: [0, 0.05], windStrength: [0, 3], exposure: [0.5, 2], saturation: [0, 1.8],
+  particleDensity: [0, 2],
+  secondaryParticleDensity: [0, 2],
+  particleScale: [0.2, 5],
+  secondaryParticleScale: [0.2, 5],
+  groundCover: [0, 1],
+  groundTileScale: [0.02, 2],
+  fogDensity: [0, 0.05],
+  windStrength: [0, 3],
+  exposure: [0.5, 2],
+  saturation: [0, 1.8],
 };
+
+function sanitizeTextureSpec(value: unknown): string | string[] | undefined {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed ? trimmed : undefined;
+  }
+  if (Array.isArray(value)) {
+    const cleaned = value
+      .map((item) => (typeof item === 'string' ? item.trim() : ''))
+      .filter(Boolean)
+      .slice(0, 8);
+    return cleaned.length > 0 ? cleaned : undefined;
+  }
+  return undefined;
+}
 
 /** Keeps only known `sdk.game.setSceneWeather` fields, clamped to the scene atmosphere ranges. */
 export function sanitizeSceneWeather(weather: unknown): Record<string, unknown> | null {
@@ -239,6 +264,23 @@ export function sanitizeSceneWeather(weather: unknown): Record<string, unknown> 
   if (typeof src.secondaryParticleMode === 'string' && SCENE_WEATHER_PARTICLES.has(src.secondaryParticleMode)) {
     out.secondaryParticleMode = src.secondaryParticleMode;
   }
+  if (typeof src.particleGroundEffect === 'string' && SCENE_WEATHER_GROUND_EFFECTS.has(src.particleGroundEffect)) {
+    out.particleGroundEffect = src.particleGroundEffect;
+  }
+  if (
+    typeof src.secondaryParticleGroundEffect === 'string' &&
+    SCENE_WEATHER_GROUND_EFFECTS.has(src.secondaryParticleGroundEffect)
+  ) {
+    out.secondaryParticleGroundEffect = src.secondaryParticleGroundEffect;
+  }
+  const pTex = sanitizeTextureSpec(src.particleTexture);
+  if (pTex !== undefined) out.particleTexture = pTex;
+  const spTex = sanitizeTextureSpec(src.secondaryParticleTexture);
+  if (spTex !== undefined) out.secondaryParticleTexture = spTex;
+  if (typeof src.groundTexture === 'string') {
+    const trimmed = src.groundTexture.trim();
+    if (trimmed) out.groundTexture = trimmed;
+  }
   if (typeof src.applyInBattle === 'boolean') {
     out.applyInBattle = src.applyInBattle;
   }
@@ -247,6 +289,7 @@ export function sanitizeSceneWeather(weather: unknown): Record<string, unknown> 
     if (src[key] !== undefined && src[key] !== null && Number.isFinite(v)) out[key] = Math.min(max, Math.max(min, v));
   }
   if (typeof src.tint === 'string' && /^#[0-9a-f]{6}$/i.test(src.tint)) out.tint = src.tint;
+  if (typeof src.groundTint === 'string' && /^#[0-9a-f]{6}$/i.test(src.groundTint)) out.groundTint = src.groundTint;
   return Object.keys(out).length > 0 ? out : null;
 }
 

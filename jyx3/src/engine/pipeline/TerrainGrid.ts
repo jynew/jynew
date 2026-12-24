@@ -35,3 +35,65 @@ export function terrainGrid(terrain: THREE.Mesh) {
   };
   return { side, count: pos.count, x0, z0, dx, dz, dy, elevation, sample };
 }
+
+export interface TerrainHeightField {
+  texture: THREE.DataTexture;
+  rect: THREE.Vector4;
+  base: THREE.Vector2;
+  dispose(): void;
+}
+
+/**
+ * Packs a regular terrain height grid into a single-channel half-float DataTexture
+ * so GPU particle/decal shaders can sample exact ground elevations with zero raycasts.
+ */
+export function buildTerrainHeightField(terrain: THREE.Mesh | null | undefined): TerrainHeightField | null {
+  if (!terrain) return null;
+  const grid = terrainGrid(terrain);
+  if (!grid) return null;
+  const { side, count, x0, z0, dx, dz, elevation } = grid;
+  const minX = Math.min(x0, x0 + (side - 1) * dx);
+  const maxX = Math.max(x0, x0 + (side - 1) * dx);
+  const minZ = Math.min(z0, z0 + (side - 1) * dz);
+  const maxZ = Math.max(z0, z0 + (side - 1) * dz);
+  const spanX = maxX - minX;
+  const spanZ = maxZ - minZ;
+  if (!(spanX > 0.001 && spanZ > 0.001)) return null;
+
+  let minY = Infinity;
+  for (let i = 0; i < count; i++) {
+    const y = elevation(i);
+    if (y < minY) minY = y;
+  }
+  const baseY = Number.isFinite(minY) ? minY : 0;
+  const flipX = dx < 0;
+  const flipZ = dz < 0;
+  const data = new Uint16Array(count);
+  for (let iz = 0; iz < side; iz++) {
+    const dstZ = flipZ ? side - 1 - iz : iz;
+    for (let ix = 0; ix < side; ix++) {
+      const dstX = flipX ? side - 1 - ix : ix;
+      const h = elevation(ix + side * iz) - baseY;
+      data[dstX + side * dstZ] = THREE.DataUtils.toHalfFloat(h);
+    }
+  }
+  const texture = new THREE.DataTexture(data, side, side, THREE.RedFormat, THREE.HalfFloatType);
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.flipY = false;
+  texture.generateMipmaps = false;
+  texture.needsUpdate = true;
+
+  const rect = new THREE.Vector4(minX, minZ, 1 / spanX, 1 / spanZ);
+  const base = new THREE.Vector2(baseY, 0.5 / side);
+  return {
+    texture,
+    rect,
+    base,
+    dispose() {
+      texture.dispose();
+    },
+  };
+}

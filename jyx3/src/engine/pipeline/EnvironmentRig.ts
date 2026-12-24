@@ -1,7 +1,16 @@
 import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
+import {
+  isLocalModAssetPath,
+  resolveModAssetUrlAsync,
+  resolveModAssetUrlSync,
+} from '../../assets/assetResolver';
 import type { SceneAtmosphere, SceneTheme } from '../../core/schema/modSchema';
+import { withBasePath } from '../../platform/basePath';
 import { AtmosphereParticles } from './AtmosphereParticles';
+import type { WeatherGroundUniforms } from './NativeMaterialSystem';
+import { buildTerrainHeightField, type TerrainHeightField } from './TerrainGrid';
+import { WeatherGroundDecals } from './WeatherGroundDecals';
 import { getBrushTile } from './PaintedSurfaces';
 import { buildLanterns, type SceneFixtures } from './Lanterns';
 import { disposeObjectSubtree, loadSkyboxCubemap } from '../core/AssetCache';
@@ -245,6 +254,8 @@ interface LightingContext {
   center?: THREE.Vector3;
   overrides?: SceneAtmosphereOverrides;
   fixtures?: SceneFixtures;
+  terrainMeshes?: THREE.Mesh[];
+  terrainHeightField?: TerrainHeightField | null;
 }
 
 export class EnvironmentRig {
@@ -265,6 +276,16 @@ export class EnvironmentRig {
   private horizonGroup = new THREE.Group();
   private particles = new AtmosphereParticles();
   private secondaryParticles = new AtmosphereParticles(48271);
+  private groundDecals = new WeatherGroundDecals(31991);
+  private secondaryGroundDecals = new WeatherGroundDecals(61511);
+  private activeTerrainMeshes: THREE.Mesh[] = [];
+  private ownedHeightField: TerrainHeightField | null = null;
+  private groundTextureKey = '';
+  private groundTextureSeq = 0;
+  private ownedGroundTexture: THREE.Texture | null = null;
+  private lastGroundCover = 0;
+  private lastGroundTileScale = 0.18;
+  private lastGroundTint = '#ffffff';
   private windTime = 0;
 
   private sunDir = new THREE.Vector3(0.45, 0.75, 0.45).normalize();
@@ -350,7 +371,13 @@ export class EnvironmentRig {
     this.root.add(this.fillLight.target);
 
     this.root.add(this.pointLightsGroup);
-    this.root.add(this.horizonGroup, this.particles, this.secondaryParticles);
+    this.root.add(
+      this.horizonGroup,
+      this.particles,
+      this.secondaryParticles,
+      this.groundDecals,
+      this.secondaryGroundDecals
+    );
   }
 
   private configureShadowFrustum(isWorldMap: boolean): void {
@@ -591,7 +618,118 @@ export class EnvironmentRig {
     this.particles.focus.copy(center);
     this.secondaryParticles.setShelter(opts.fixtures?.indoor);
     this.secondaryParticles.focus.copy(center);
+    this.groundDecals.setShelter(opts.fixtures?.indoor);
+    this.groundDecals.focus.copy(center);
+    this.secondaryGroundDecals.setShelter(opts.fixtures?.indoor);
+    this.secondaryGroundDecals.focus.copy(center);
+    this.setActiveTerrain(opts.terrainMeshes ?? [], opts.terrainHeightField ?? null, opts.fixtures?.indoor);
     this.setOverrides(opts.overrides ?? {});
+  }
+
+  public setActiveTerrain(
+    meshes: THREE.Mesh[],
+    prebuiltHeightField?: TerrainHeightField | null,
+    shelter?: THREE.Box3
+  ): void {
+    this.activeTerrainMeshes = meshes;
+    if (this.ownedHeightField) {
+      this.ownedHeightField.dispose();
+      this.ownedHeightField = null;
+    }
+    const field =
+      prebuiltHeightField ?? (meshes.length === 1 ? buildTerrainHeightField(meshes[0]) : null);
+    if (!prebuiltHeightField && field) {
+      this.ownedHeightField = field;
+    }
+    this.particles.setGroundHeightField(field);
+    this.secondaryParticles.setGroundHeightField(field);
+    this.groundDecals.setGroundHeightField(field);
+    this.secondaryGroundDecals.setGroundHeightField(field);
+    if (shelter !== undefined) {
+      this.groundDecals.setShelter(shelter);
+      this.secondaryGroundDecals.setShelter(shelter);
+    }
+    this.applyWeatherGroundUniforms(shelter);
+  }
+
+  private applyWeatherGroundUniforms(shelter = this.context.fixtures?.indoor): void {
+    const cover = this.lastGroundCover;
+    const tileScale = this.lastGroundTileScale;
+    const tex = cover > 0.001 ? this.ownedGroundTexture : null;
+    for (const mesh of this.activeTerrainMeshes) {
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const mat of mats) {
+        const wg = mat?.userData?.__jyx3WeatherGround as WeatherGroundUniforms | undefined;
+        if (!wg) continue;
+        wg.uWeatherGroundCover.value = cover;
+        wg.uWeatherGroundTint.value.set(this.lastGroundTint);
+        wg.uWeatherGroundTileScale.value = tileScale;
+        if (!shelter) wg.uWeatherGroundShelter.value.set(0, 0, -1, -1);
+        else {
+          const { min, max } = shelter;
+          wg.uWeatherGroundShelter.value.set(
+            (min.x + max.x) / 2,
+            (min.z + max.z) / 2,
+            (max.x - min.x) / 2,
+            (max.z - min.z) / 2
+          );
+        }
+        wg.setMap(tex);
+      }
+    }
+  }
+
+  private syncGroundTexture(spec: string | undefined, cover: number, tileScale: number, tint: string): void {
+    this.lastGroundCover = Math.max(0, Math.min(1, Number.isFinite(cover) ? cover : 0));
+    this.lastGroundTileScale = Number.isFinite(tileScale) ? Math.max(0.02, Math.min(2, tileScale)) : 0.18;
+    this.lastGroundTint = /^#[0-9a-f]{6}$/i.test(tint) ? tint : '#ffffff';
+    const raw = (spec ?? '').trim();
+    const key = this.lastGroundCover > 0.001 ? raw : '';
+    if (key === this.groundTextureKey) {
+      this.applyWeatherGroundUniforms();
+      return;
+    }
+    this.groundTextureKey = key;
+    const seq = ++this.groundTextureSeq;
+    if (!key) {
+      if (this.ownedGroundTexture) {
+        this.ownedGroundTexture.dispose();
+        this.ownedGroundTexture = null;
+      }
+      this.applyWeatherGroundUniforms();
+      return;
+    }
+    this.applyWeatherGroundUniforms();
+    void (async () => {
+      const sync = resolveModAssetUrlSync(key);
+      const candidate = isLocalModAssetPath(sync) ? await resolveModAssetUrlAsync(key) : sync;
+      const url = withBasePath(candidate);
+      if (seq !== this.groundTextureSeq) return;
+      const img = await new Promise<HTMLImageElement | null>((resolve) => {
+        if (typeof Image === 'undefined') {
+          resolve(null);
+          return;
+        }
+        const im = new Image();
+        im.crossOrigin = 'anonymous';
+        im.onload = () => resolve(im);
+        im.onerror = () => resolve(null);
+        im.src = url;
+      });
+      if (seq !== this.groundTextureSeq || !img || img.naturalWidth === 0) return;
+      if (this.ownedGroundTexture) {
+        this.ownedGroundTexture.dispose();
+        this.ownedGroundTexture = null;
+      }
+      const tex = new THREE.Texture(img);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.anisotropy = GRAPHICS_PROFILES[this.core.getQuality()].anisotropy;
+      tex.needsUpdate = true;
+      this.ownedGroundTexture = tex;
+      this.applyWeatherGroundUniforms();
+    })();
   }
 
   public getDefaults(): Required<SceneAtmosphere> | undefined {
@@ -635,18 +773,27 @@ export class EnvironmentRig {
     this.core.setExposure(s.exposure);
     this.post.setAtmosphere(s, this.sunLight, getBrushTile(), this.airTint, isWorldMap ? 14 : 7);
     this.windStrength = s.windStrength;
-    this.particles.configure(s.particleMode, s.particleDensity,
-      GRAPHICS_PROFILES[this.core.getQuality()].particles, Boolean(isWorldMap));
+    const qParticles = GRAPHICS_PROFILES[this.core.getQuality()].particles;
+    const pEffect = overrides.particleGroundEffect ?? 'none';
+    const spEffect = overrides.secondaryParticleGroundEffect ?? 'none';
+    this.particles.configure(s.particleMode, s.particleDensity, qParticles, Boolean(isWorldMap));
     this.particles.setTexture(overrides.particleTexture, overrides.particleScale ?? 1);
-    this.secondaryParticles.configure(
-      overrides.secondaryParticleMode ?? 'none',
-      overrides.secondaryParticleDensity ?? s.particleDensity,
-      GRAPHICS_PROFILES[this.core.getQuality()].particles,
-      Boolean(isWorldMap)
-    );
-    this.secondaryParticles.setTexture(
-      overrides.secondaryParticleTexture,
-      overrides.secondaryParticleScale ?? 1
+    this.particles.setGroundEffect(pEffect);
+    this.groundDecals.configure(pEffect, s.particleDensity, qParticles, Boolean(isWorldMap));
+    this.groundDecals.setTexture(overrides.particleTexture, overrides.particleScale ?? 1);
+
+    const spDensity = overrides.secondaryParticleDensity ?? s.particleDensity;
+    this.secondaryParticles.configure(overrides.secondaryParticleMode ?? 'none', spDensity, qParticles, Boolean(isWorldMap));
+    this.secondaryParticles.setTexture(overrides.secondaryParticleTexture, overrides.secondaryParticleScale ?? 1);
+    this.secondaryParticles.setGroundEffect(spEffect);
+    this.secondaryGroundDecals.configure(spEffect, spDensity, qParticles, Boolean(isWorldMap));
+    this.secondaryGroundDecals.setTexture(overrides.secondaryParticleTexture, overrides.secondaryParticleScale ?? 1);
+
+    this.syncGroundTexture(
+      overrides.groundTexture,
+      overrides.groundCover ?? 0,
+      overrides.groundTileScale ?? 0.18,
+      overrides.groundTint ?? '#ffffff'
     );
   }
 
@@ -685,6 +832,8 @@ export class EnvironmentRig {
     if (pos.distanceToSquared(this.lightFocus) > 1) this.selectLocalLights(pos);
     this.particles.focus.copy(pos);
     this.secondaryParticles.focus.copy(pos);
+    this.groundDecals.focus.copy(pos);
+    this.secondaryGroundDecals.focus.copy(pos);
     this.fillLight.target.position.copy(pos);
     this.fillLight.position.copy(pos).add(this.fillOffset);
     this.fillLight.target.updateMatrixWorld();
@@ -702,6 +851,8 @@ export class EnvironmentRig {
     this.selectLocalLights(this.sunLight.target.position, quality);
     this.particles.setQuality(profile.particles);
     this.secondaryParticles.setQuality(profile.particles);
+    this.groundDecals.setQuality(profile.particles);
+    this.secondaryGroundDecals.setQuality(profile.particles);
   }
 
   public setPropLights(lights: THREE.PointLight[]): void {
@@ -826,6 +977,8 @@ export class EnvironmentRig {
     const scale = .5 * renderer.domElement.height * camera.projectionMatrix.elements[5];
     this.particles.update(elapsed, this.windTime, scale);
     this.secondaryParticles.update(elapsed, this.windTime, scale);
+    this.groundDecals.update(elapsed);
+    this.secondaryGroundDecals.update(elapsed);
     if (this.lanterns) {
       this.lanterns.uniforms.uScale.value = scale;
       this.lanterns.uniforms.uTime.value = elapsed;
@@ -839,11 +992,22 @@ export class EnvironmentRig {
   }
 
   public dispose(): void {
+    this.groundTextureSeq++;
+    if (this.ownedGroundTexture) {
+      this.ownedGroundTexture.dispose();
+      this.ownedGroundTexture = null;
+    }
+    if (this.ownedHeightField) {
+      this.ownedHeightField.dispose();
+      this.ownedHeightField = null;
+    }
     this.core.scene.remove(this.root);
     this.sunLight.dispose();
     this.clearHorizon();
     this.particles.dispose();
     this.secondaryParticles.dispose();
+    this.groundDecals.dispose();
+    this.secondaryGroundDecals.dispose();
     this.clearLanterns();
     this.sky.geometry.dispose();
     this.sky.material.dispose();

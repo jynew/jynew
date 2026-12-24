@@ -1,5 +1,5 @@
 import type { SceneDef, ShopDef } from '../schema/modSchema';
-import { matchesUnityNodePath, normalizeLegacyUnityPath } from '../rpg/sceneObjects';
+import { isAncestorUnityNodePath, isSelfUnityNodePath, normalizeLegacyUnityPath } from '../rpg/sceneObjects';
 
 type Override = { interactiveEventId?: string; useItemEventId?: string; enterEventId?: string; visible?: boolean };
 type SlotIndex = 0 | 1 | 2;
@@ -631,7 +631,10 @@ export function resolveRoamingMerchantEventId(
 ): string {
   const fromScripts = Object.entries(mod.scripts ?? {})
     .filter(([, code]) => /\bweiShop\s*\(/i.test(code) && !/\bmodifyEvent\s*\(/i.test(code))
-    .map(([key]) => (key.startsWith('lua:') || key.startsWith('ts:') ? key : `lua:${key}`));
+    .map(([key]) => {
+      const bare = key.replace(/^events\//, '');
+      return bare.startsWith('lua:') || bare.startsWith('ts:') ? bare : `lua:${bare}`;
+    });
   if (fromScripts.length === 1) return fromScripts[0];
 
   return 'lua:938';
@@ -648,22 +651,30 @@ function isObjectVisibleInScene(
   const paths = npc.targetNodePaths ?? [];
   if (paths.length > 0) {
     const prefix = `${sceneId}:`;
-    let resolved: boolean | undefined;
+    let anySelfState: boolean | undefined;
+    let blockedByAncestor = false;
     for (const rawPath of paths) {
       const cleanPath = normalizeLegacyUnityPath(rawPath.replace(/^Level\//, ''));
+      let selfState: boolean | undefined;
       for (const k of [`${prefix}${rawPath}`, `${prefix}${cleanPath}`, `${prefix}Level/${cleanPath}`]) {
-        if (k in sceneObjectStates) resolved = sceneObjectStates[k];
+        if (k in sceneObjectStates) selfState = sceneObjectStates[k];
       }
-      if (resolved !== undefined) continue;
+      let ancFalse = false;
       for (const [fullKey, val] of Object.entries(sceneObjectStates)) {
         if (!fullKey.startsWith(prefix)) continue;
         const storedTarget = normalizeLegacyUnityPath(fullKey.slice(prefix.length).replace(/^Level\//, ''));
-        if (matchesUnityNodePath(cleanPath, storedTarget)) {
-          resolved = val;
+        if (isSelfUnityNodePath(cleanPath, storedTarget)) {
+          if (selfState === undefined) selfState = val;
+        } else if (isAncestorUnityNodePath(cleanPath, storedTarget) && val === false) {
+          ancFalse = true;
         }
       }
+      if (ancFalse) blockedByAncestor = true;
+      else if (selfState !== undefined) anySelfState = selfState;
     }
-    if (resolved !== undefined) return resolved;
+    if (blockedByAncestor && anySelfState === undefined) return false;
+    if (anySelfState !== undefined) return anySelfState;
+    if (blockedByAncestor) return false;
   }
   return !npc.hiddenByDefault;
 }

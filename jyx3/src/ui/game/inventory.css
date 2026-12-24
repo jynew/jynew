@@ -178,9 +178,17 @@
 }
 .team-data .ink-vitals {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.35em 0.9em;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12em), 1fr));
+  gap: 0.35em 0.85em;
   margin: 0.25em 0;
+}
+.team-data .ink-vitals > div {
+  min-width: 0;
+  gap: 0.45em;
+}
+.team-data .ink-vitals > div > span:last-child {
+  min-width: 5em;
+  flex: none;
 }
 .team-exp {
   display: flex;
@@ -567,7 +575,11 @@
   .team-data > .ink-scroll {
     padding-right: 0.5em;
   }
-  .team-data .ink-vitals,
+  .team-data .ink-vitals {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11.5em), 1fr));
+    gap: 3px 0.75em;
+    margin: 0.3em 0;
+  }
   .team-exp {
     gap: 3px;
     margin: 0.3em 0;

@@ -5,7 +5,25 @@ import {
   resolveModAssetUrlSync,
 } from '../../assets/assetResolver';
 import type { SceneAtmosphere } from '../../core/schema/modSchema';
+import type { WeatherGroundEffect } from '../core/types';
 import { withBasePath } from '../../platform/basePath';
+import type { TerrainHeightField } from './TerrainGrid';
+
+const DUMMY_HEIGHT_DATA = new Uint16Array([0]);
+const DUMMY_HEIGHT_TEX = (() => {
+  const t = new THREE.DataTexture(DUMMY_HEIGHT_DATA, 1, 1, THREE.RedFormat, THREE.HalfFloatType);
+  t.minFilter = THREE.NearestFilter;
+  t.magFilter = THREE.NearestFilter;
+  t.needsUpdate = true;
+  return t;
+})();
+
+function groundEffectCode(effect: WeatherGroundEffect | undefined): number {
+  if (effect === 'bounce') return 1;
+  if (effect === 'ripple') return 2;
+  if (effect === 'settle') return 3;
+  return 0;
+}
 
 type Mode = NonNullable<SceneAtmosphere['particleMode']>;
 const styles: Record<Mode, [number, number, string, number]> = {
@@ -26,9 +44,26 @@ const styles: Record<Mode, [number, number, string, number]> = {
 const vertexShader = /* glsl */ `
   uniform vec3 uFocus;
   uniform vec4 uShelter;
-  uniform float uTime, uWindTime, uScale, uSpan, uSize, uSizeScale, uHasMap;
-  uniform int uMode;
+  uniform float uTime, uWindTime, uScale, uSpan, uSize, uSizeScale, uHasMap, uHasGround;
+  uniform int uMode, uGroundEffect;
+  uniform sampler2D uGroundHeights;
+  uniform vec4 uGroundRect;
+  uniform vec2 uGroundBase;
   varying float vPhase, vFade, vSeed;
+
+  float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+  }
+
+  float sampleGroundY(vec2 xz) {
+    if (uHasGround < 0.5) return uFocus.y;
+    vec2 huv = (xz - uGroundRect.xy) * uGroundRect.zw;
+    if (huv.x < 0.0 || huv.x > 1.0 || huv.y < 0.0 || huv.y > 1.0) return uFocus.y;
+    return textureLod(uGroundHeights, clamp(huv, uGroundBase.y, 1.0 - uGroundBase.y), 0.0).r + uGroundBase.x;
+  }
+
   void main() {
     float seed = position.x * 81.41 + position.z * 39.65;
     float speed = .55 + .8 * fract(seed);
@@ -37,18 +72,74 @@ const vertexShader = /* glsl */ `
     float phase = seed + t;
     bool precip = uMode == 6 || uMode == 7;
     bool falling = uMode == 1 || uMode == 2 || precip;
-    float drift = precip ? .22 : falling ? .56 : uMode == 3 ? .075 : .14;
-    float rise = uMode == 6 ? -7.5 : uMode == 7 ? -5.2 : uMode == 1 ? -.53 : uMode == 2 ? -1.05 : uMode == 4 ? .57 : .043;
     vec3 span = vec3(26., falling ? 10. : 6., 26.) * uSpan;
-    vec3 p = position * span;
-    p.xz += vec2(w, .29 * w) * drift + vec2(sin(seed + w), cos(seed + w * .72)) * drift;
-    if (uMode == 3) p.xz += vec2(cos(.78 * phase), sin(.63 * phase)) * .8;
-    p.y += rise * t + (precip ? 0. : falling ? .047 : .23) * sin(phase * .87);
-    vec3 local = fract((p - uFocus) / span + vec3(.5, .22, .5));
-    vec3 world = uFocus + (local - vec3(.5, .22, .5)) * span;
+    vec3 world;
+    vec3 local;
+    float extraFade = 1.;
+
+    if (uGroundEffect == 1) {
+      // Closed-form multi-bounce ground physics (e.g. hail pellets bouncing 2-3 times).
+      float period = (2.15 + 1.05 * fract(seed * 3.71)) / max(.5, speed);
+      float tNorm = uTime / period + fract(seed * 5.31);
+      float cycle = floor(tNorm);
+      float u = fract(tNorm);
+      vec2 baseRnd = vec2(
+        hash12(vec2(position.x * 73.1 + cycle * 19.3, position.z * 47.9 + 7.1)),
+        hash12(vec2(position.z * 61.7 + cycle * 29.7, position.x * 37.3 + 13.7))
+      );
+      local = vec3(fract((baseRnd - (uFocus.xz / span.xz)) + .5), .5);
+      vec2 hitXZ = uFocus.xz + (local.xz - .5) * span.xz;
+      float g0 = sampleGroundY(hitXZ);
+      float ang = hash12(vec2(seed, cycle * 13.1)) * 6.2831853;
+      vec2 bDir = vec2(cos(ang), sin(ang));
+      float h1 = (.85 + .55 * fract(seed * 11.17)) * uSpan;
+      float driftXZ = (.55 + .65 * fract(seed * 17.3)) * uSpan;
+      vec2 currXZ = hitXZ;
+      float currY = g0;
+      if (u < .48) {
+        float s = u / .48;
+        float windAmt = (1. - s) * .28 * uSpan;
+        currXZ = hitXZ - vec2(1., .29) * windAmt * (uMode == 7 ? 1. : .5);
+        currY = g0 + span.y * (1. - s);
+        extraFade = smoothstep(0., .10, s);
+      } else if (u < .70) {
+        float s = (u - .48) / .22;
+        currXZ = hitXZ + bDir * driftXZ * (.52 * s);
+        currY = sampleGroundY(currXZ) + 4. * h1 * s * (1. - s);
+      } else if (u < .85) {
+        float s = (u - .70) / .15;
+        currXZ = hitXZ + bDir * driftXZ * (.52 + .32 * s);
+        currY = sampleGroundY(currXZ) + 4. * (h1 * .30) * s * (1. - s);
+      } else if (u < .94) {
+        float s = (u - .85) / .09;
+        currXZ = hitXZ + bDir * driftXZ * (.84 + .16 * s);
+        currY = sampleGroundY(currXZ) + 4. * (h1 * .09) * s * (1. - s);
+      } else {
+        float s = (u - .94) / .06;
+        currXZ = hitXZ + bDir * driftXZ;
+        currY = sampleGroundY(currXZ) + .04;
+        extraFade = 1. - s;
+      }
+      world = vec3(currXZ.x, currY, currXZ.y);
+      local.y = .5;
+    } else {
+      float drift = precip ? .22 : falling ? .56 : uMode == 3 ? .075 : .14;
+      float rise = uMode == 6 ? -7.5 : uMode == 7 ? -5.2 : uMode == 1 ? -.53 : uMode == 2 ? -1.05 : uMode == 4 ? .57 : .043;
+      vec3 p = position * span;
+      p.xz += vec2(w, .29 * w) * drift + vec2(sin(seed + w), cos(seed + w * .72)) * drift;
+      if (uMode == 3) p.xz += vec2(cos(.78 * phase), sin(.63 * phase)) * .8;
+      p.y += rise * t + (precip ? 0. : falling ? .047 : .23) * sin(phase * .87);
+      local = fract((p - uFocus) / span + vec3(.5, .22, .5));
+      world = uFocus + (local - vec3(.5, .22, .5)) * span;
+      if (uGroundEffect == 3) {
+        float gY = sampleGroundY(world.xz);
+        extraFade = smoothstep(gY - .05, gY + .35, world.y);
+      }
+    }
+
     vec3 edge = smoothstep(vec3(0.), vec3(.13), min(local, 1. - local));
     vec4 view = viewMatrix * vec4(world, 1.);
-    vFade = edge.x * edge.y * edge.z * smoothstep(1.8, 4.5, -view.z);
+    vFade = edge.x * edge.y * edge.z * smoothstep(1.8, 4.5, -view.z) * extraFade;
     vec2 outside = abs(world.xz - uShelter.xy) - uShelter.zw;
     vFade *= smoothstep(-.35, .75, max(outside.x, outside.y));
     vPhase = phase;
@@ -155,6 +246,11 @@ export class AtmosphereParticles extends THREE.Points<THREE.BufferGeometry, THRE
         uScale: { value: 1 }, uSpan: { value: 1 }, uMode: { value: 0 },
         uSize: { value: 0 }, uSizeScale: { value: 1 }, uPigment: { value: new THREE.Color() },
         uMap: { value: null }, uHasMap: { value: 0 }, uMapTiles: { value: 1 },
+        uGroundEffect: { value: 0 },
+        uHasGround: { value: 0 },
+        uGroundHeights: { value: DUMMY_HEIGHT_TEX },
+        uGroundRect: { value: new THREE.Vector4(0, 0, 1, 1) },
+        uGroundBase: { value: new THREE.Vector2(0, 0.5) },
       },
       vertexShader, fragmentShader, transparent: true, depthWrite: false,
     }));
@@ -172,6 +268,23 @@ export class AtmosphereParticles extends THREE.Points<THREE.BufferGeometry, THRE
       const { min, max } = bounds;
       rect.set((min.x + max.x) / 2, (min.z + max.z) / 2, (max.x - min.x) / 2, (max.z - min.z) / 2);
     }
+  }
+
+  setGroundEffect(effect?: WeatherGroundEffect): void {
+    this.material.uniforms.uGroundEffect.value = groundEffectCode(effect);
+  }
+
+  setGroundHeightField(field: TerrainHeightField | null): void {
+    const u = this.material.uniforms;
+    if (!field) {
+      u.uHasGround.value = 0;
+      u.uGroundHeights.value = DUMMY_HEIGHT_TEX;
+      return;
+    }
+    u.uHasGround.value = 1;
+    u.uGroundHeights.value = field.texture;
+    (u.uGroundRect.value as THREE.Vector4).copy(field.rect);
+    (u.uGroundBase.value as THREE.Vector2).copy(field.base);
   }
 
   private clearOwnedTexture(): void {

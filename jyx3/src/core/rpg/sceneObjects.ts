@@ -12,13 +12,20 @@ export function normalizeLegacyUnityPath(path: string): string {
     .join('/');
 }
 
-export function matchesUnityNodePath(rawNodePath: string, normalizedTarget: string): boolean {
+export function isSelfUnityNodePath(rawNodePath: string, normalizedTarget: string): boolean {
   const node = normalizeLegacyUnityPath(rawNodePath.replace(/^Level\//, ''));
+  return node === normalizedTarget || node.endsWith('/' + normalizedTarget);
+}
+
+export function isAncestorUnityNodePath(rawNodePath: string, normalizedTarget: string): boolean {
+  const node = normalizeLegacyUnityPath(rawNodePath.replace(/^Level\//, ''));
+  return node.startsWith(normalizedTarget + '/') || node.includes('/' + normalizedTarget + '/');
+}
+
+export function matchesUnityNodePath(rawNodePath: string, normalizedTarget: string): boolean {
   return (
-    node === normalizedTarget ||
-    node.endsWith('/' + normalizedTarget) ||
-    node.startsWith(normalizedTarget + '/') ||
-    node.includes('/' + normalizedTarget + '/')
+    isSelfUnityNodePath(rawNodePath, normalizedTarget) ||
+    isAncestorUnityNodePath(rawNodePath, normalizedTarget)
   );
 }
 
@@ -40,7 +47,7 @@ export function setSceneObjectVisible(
   const nextSceneObjectStates = { ...state.sceneObjectStates, [`${sceneId}:${objPath}`]: visible };
   const hidden = new Set(state.hiddenEntities);
 
-  const resolveExplicitPathState = (rawNodePath: string): boolean | undefined => {
+  const resolveSelfPathState = (rawNodePath: string): boolean | undefined => {
     const cleanPath = normalizeLegacyUnityPath(rawNodePath.replace(/^Level\//, ''));
     let resolved: boolean | undefined;
     for (const key of [`${prefix}${rawNodePath}`, `${prefix}${cleanPath}`, `${prefix}Level/${cleanPath}`]) {
@@ -50,27 +57,83 @@ export function setSceneObjectVisible(
     for (const [fullKey, val] of Object.entries(nextSceneObjectStates)) {
       if (!fullKey.startsWith(prefix)) continue;
       const storedTarget = normalizeLegacyUnityPath(fullKey.slice(prefix.length).replace(/^Level\//, ''));
-      if (matchesUnityNodePath(cleanPath, storedTarget)) {
+      if (isSelfUnityNodePath(cleanPath, storedTarget)) {
         resolved = val;
       }
     }
     return resolved;
   };
 
-  for (const npc of mod.scenes.find((s) => s.id === sceneId)?.npcs ?? []) {
+  const resolveUnityHierarchyState = (rawNodePath: string): boolean | undefined => {
+    const cleanPath = normalizeLegacyUnityPath(rawNodePath.replace(/^Level\//, ''));
+    for (const [fullKey, val] of Object.entries(nextSceneObjectStates)) {
+      if (!fullKey.startsWith(prefix) || val !== false) continue;
+      const storedTarget = normalizeLegacyUnityPath(fullKey.slice(prefix.length).replace(/^Level\//, ''));
+      if (isAncestorUnityNodePath(cleanPath, storedTarget)) {
+        return false;
+      }
+    }
+    return resolveSelfPathState(rawNodePath);
+  };
+
+  const scene = mod.scenes.find((s) => s.id === sceneId);
+  const hiddenSelfPaths = (scene?.hiddenSelfNodePaths ?? []).map((h) =>
+    normalizeLegacyUnityPath(h.replace(/^Level\//, ''))
+  );
+  const isBlockedByHiddenSelfUnderTarget = (rawNodePath: string): boolean => {
+    const cleanPath = normalizeLegacyUnityPath(rawNodePath.replace(/^Level\//, ''));
+    return hiddenSelfPaths.some(
+      (h) =>
+        isAncestorUnityNodePath(h, target) &&
+        matchesUnityNodePath(cleanPath, h) &&
+        resolveSelfPathState(h) !== true
+    );
+  };
+  const parentDefaultVisible = (scene?.npcs ?? []).some(
+    (other) =>
+      !other.hiddenByDefault &&
+      (other.targetNodePaths ?? []).some((op) => isAncestorUnityNodePath(op, target))
+  );
+
+  for (const npc of scene?.npcs ?? []) {
     const paths = npc.targetNodePaths ?? [];
-    const onNode = paths.some((p) => matchesUnityNodePath(p, target));
-    if (!onNode) continue;
-    if (paths.length <= 1) {
-      hidden.delete(visible ? npc.id : `show:${npc.id}`);
-      hidden.add(visible ? `show:${npc.id}` : npc.id);
-    } else if (visible) {
-      hidden.delete(npc.id);
-    } else {
-      const allPathsHidden = paths.every((p) => resolveExplicitPathState(p) === false);
-      if (allPathsHidden) {
-        hidden.delete(`show:${npc.id}`);
-        hidden.add(npc.id);
+    const isSelf = paths.some((p) => isSelfUnityNodePath(p, target));
+    const isAncestor = !isSelf && paths.some((p) => isAncestorUnityNodePath(p, target));
+    if (!isSelf && !isAncestor) continue;
+    if (isSelf) {
+      if (paths.length <= 1) {
+        hidden.delete(visible ? npc.id : `show:${npc.id}`);
+        hidden.add(visible ? `show:${npc.id}` : npc.id);
+      } else if (visible) {
+        hidden.delete(npc.id);
+      } else {
+        const allPathsHidden = paths.every((p) => resolveUnityHierarchyState(p) === false);
+        if (allPathsHidden) {
+          hidden.delete(`show:${npc.id}`);
+          hidden.add(npc.id);
+        }
+      }
+    } else if (isAncestor) {
+      if (!visible) {
+        const allPathsHidden = paths.every((p) => resolveUnityHierarchyState(p) === false);
+        if (allPathsHidden) {
+          hidden.delete(`show:${npc.id}`);
+          hidden.add(npc.id);
+        }
+      } else {
+        const anyEligiblePath = paths.some((p) => {
+          if (resolveUnityHierarchyState(p) === false) return false;
+          if (resolveSelfPathState(p) === true) return true;
+          if (isBlockedByHiddenSelfUnderTarget(p)) return false;
+          if (!npc.hiddenByDefault) return true;
+          return !parentDefaultVisible;
+        });
+        if (anyEligiblePath) {
+          hidden.delete(npc.id);
+          if (npc.hiddenByDefault || paths.some((p) => resolveSelfPathState(p) === true)) {
+            hidden.add(`show:${npc.id}`);
+          }
+        }
       }
     }
   }

@@ -61,4 +61,43 @@ describe('sdk.game.setSceneWeather sanitizing', () => {
       })
     ).toBeNull();
   });
+
+  it('keeps particle textures/scales, ground effects, and ground surface overrides (Row 205)', () => {
+    expect(
+      sanitizeSceneWeather({
+        particleMode: 'snow',
+        particleTexture: ['a.png', '  b.png  ', ''],
+        particleScale: 9,
+        particleGroundEffect: 'settle',
+        secondaryParticleMode: 'hail',
+        secondaryParticleTexture: 'assets/vfx/hail.png',
+        secondaryParticleScale: 0.05,
+        secondaryParticleGroundEffect: 'bounce',
+        groundTexture: '  assets/scenes/terrain-tiles/snow.jpg  ',
+        groundCover: 1.5,
+        groundTint: '#f5f9ff',
+        groundTileScale: 0.001,
+      })
+    ).toEqual({
+      particleMode: 'snow',
+      particleTexture: ['a.png', 'b.png'],
+      particleScale: 5,
+      particleGroundEffect: 'settle',
+      secondaryParticleMode: 'hail',
+      secondaryParticleTexture: 'assets/vfx/hail.png',
+      secondaryParticleScale: 0.2,
+      secondaryParticleGroundEffect: 'bounce',
+      groundTexture: 'assets/scenes/terrain-tiles/snow.jpg',
+      groundCover: 1,
+      groundTint: '#f5f9ff',
+      groundTileScale: 0.02,
+    });
+    expect(
+      sanitizeSceneWeather({
+        particleGroundEffect: 'explode',
+        groundTint: 'white',
+        particleTexture: '   ',
+      })
+    ).toBeNull();
+  });
 });

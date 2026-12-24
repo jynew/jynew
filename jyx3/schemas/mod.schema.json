@@ -984,6 +984,12 @@
               "type": "string"
             }
           },
+          "hiddenSelfNodePaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "theme": {
             "type": "string",
             "enum": [

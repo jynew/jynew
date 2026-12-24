@@ -367,6 +367,8 @@ export interface ModLaunchInfo {
   isLocal: boolean;
 }
 
+export type WeatherGroundEffect = 'none' | 'bounce' | 'ripple' | 'settle';
+
 export interface SceneWeatherOptions {
   particleMode?: 'none' | 'motes' | 'blossom' | 'snow' | 'firefly' | 'embers' | 'dust' | 'rain' | 'hail';
   /** 0–2, 1 = normal. */
@@ -375,6 +377,8 @@ export interface SceneWeatherOptions {
   particleTexture?: string | string[];
   /** Optional size multiplier for the primary particle layer (default `1`). */
   particleScale?: number;
+  /** Ground-impact effect for the primary particle layer: `'bounce'` (hail), `'ripple'` (rain), `'settle'` (snow). */
+  particleGroundEffect?: WeatherGroundEffect;
   /** Optional second layered particle mode (e.g. rain + snow for sleet). */
   secondaryParticleMode?: 'none' | 'motes' | 'blossom' | 'snow' | 'firefly' | 'embers' | 'dust' | 'rain' | 'hail';
   /** 0–2, defaults to `particleDensity`. */
@@ -383,6 +387,16 @@ export interface SceneWeatherOptions {
   secondaryParticleTexture?: string | string[];
   /** Optional size multiplier for the secondary particle layer (default `1`). */
   secondaryParticleScale?: number;
+  /** Ground-impact effect for the secondary particle layer. */
+  secondaryParticleGroundEffect?: WeatherGroundEffect;
+  /** Optional ground surface overlay texture URL (site path or MOD `assets/...` path), e.g. snow ground texture. */
+  groundTexture?: string;
+  /** Ground surface overlay blend strength 0–1 (0 = off, 1 = full cover on outdoor flat ground). */
+  groundCover?: number;
+  /** Ground surface overlay tint `#rrggbb` (default `#ffffff`). */
+  groundTint?: string;
+  /** World-space tiling frequency for `groundTexture` (repeats per metre, 0.02–2, default `0.18`). */
+  groundTileScale?: number;
   /** When `true`, also applies this weather over outdoor battle stages. */
   applyInBattle?: boolean;
   /** Exponential fog density 0–0.05 (0 = no fog). */

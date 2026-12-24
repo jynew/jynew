@@ -37,10 +37,20 @@ export interface NativeShaderUniformRef {
   uDissolveWeight?: { value: number };
 }
 
+export interface WeatherGroundUniforms {
+  uWeatherGroundCover: { value: number };
+  uWeatherGroundTint: { value: THREE.Color };
+  uWeatherGroundTileScale: { value: number };
+  uWeatherGroundMap: { value: THREE.Texture | null };
+  uWeatherGroundShelter: { value: THREE.Vector4 };
+  setMap(tex: THREE.Texture | null): void;
+}
+
 export interface NativeMaterialOptions {
   defaultShader?: Jyx2ShaderKind;
   terrainSplat?: Jyx2TerrainSplatMeta | null;
   terrainMesh?: THREE.Mesh | null;
+  terrainMeshes?: THREE.Mesh[];
   waterSystem?: NativeWaterSystem;
   isWorldMap?: boolean;
   enableOutlines?: boolean;
@@ -561,9 +571,31 @@ export function patchStylizedWuxiaLambert(
   const dissolve = Boolean(opts.dissolve);
   const dissolveWorkDist = Math.max(0.5, opts.dissolveWorkDistance ?? 2.2);
   const dissolveRatio = THREE.MathUtils.clamp(opts.dissolveRatio ?? 0.65, 0, 0.95);
+  const isTerrain = surface === 'terrain';
+  let weatherGroundHasMap = false;
+  const wgUniforms: WeatherGroundUniforms | null = isTerrain
+    ? {
+        uWeatherGroundCover: { value: 0 },
+        uWeatherGroundTint: { value: new THREE.Color('#ffffff') },
+        uWeatherGroundTileScale: { value: 0.18 },
+        uWeatherGroundMap: { value: null },
+        uWeatherGroundShelter: { value: new THREE.Vector4(0, 0, -1, -1) },
+        setMap(tex: THREE.Texture | null) {
+          this.uWeatherGroundMap.value = tex;
+          const next = Boolean(tex);
+          if (next !== weatherGroundHasMap) {
+            weatherGroundHasMap = next;
+            mat.needsUpdate = true;
+          }
+        },
+      }
+    : null;
+  if (wgUniforms) {
+    mat.userData.__jyx3WeatherGround = wgUniforms;
+  }
 
   mat.customProgramCacheKey = () =>
-    `jyx3:v7:${surface}:${opts.worldScale ? 1 : 0}:${mode}:${cylindricalBillboard ? 'billboard' : 'mesh'}:${windSway ? 'wind' : 'still'}:${normalLift > 0.01 ? 'foliage' : 'solid'}:${dissolve ? 'dissolve' : 'opaque'}`;
+    `jyx3:v7:${surface}:${opts.worldScale ? 1 : 0}:${mode}:${cylindricalBillboard ? 'billboard' : 'mesh'}:${windSway ? 'wind' : 'still'}:${normalLift > 0.01 ? 'foliage' : 'solid'}:${dissolve ? 'dissolve' : 'opaque'}${isTerrain ? (weatherGroundHasMap ? ':wgm1' : ':wgm0') : ''}`;
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = { value: 0 };
@@ -671,20 +703,34 @@ vJyxDissolveWorldPos = mvPosition.xyz * mat3(viewMatrix) + cameraPosition;
 
     if (surface && surface !== 'character') {
       shader.uniforms.uBrush = { value: getBrushTile() };
-      if (surface === 'terrain') {
+      if (wgUniforms) {
         shader.uniforms.uGroundDetail = { value: getGroundDetail() };
+        shader.uniforms.uWeatherGroundCover = wgUniforms.uWeatherGroundCover;
+        shader.uniforms.uWeatherGroundTint = wgUniforms.uWeatherGroundTint;
+        shader.uniforms.uWeatherGroundTileScale = wgUniforms.uWeatherGroundTileScale;
+        shader.uniforms.uWeatherGroundShelter = wgUniforms.uWeatherGroundShelter;
+        if (weatherGroundHasMap) {
+          shader.uniforms.uWeatherGroundMap = wgUniforms.uWeatherGroundMap;
+        }
         // The native splat pass and any editable overlay can supply grass weights.
         shader.fragmentShader = shader.fragmentShader.replace(
           '#include <map_fragment>', 'float jyxGrassCover = -1.;\n#include <map_fragment>'
         );
       }
       const canopy = surface === 'canopy';
-      const varying = `varying vec3 vJyxPaintPos; ${canopy ? 'varying float vJyxHeight;' : ''}`;
+      const varying = `varying vec3 vJyxPaintPos; ${canopy ? 'varying float vJyxHeight;' : ''} ${isTerrain ? 'varying float vJyxWorldNormalY;' : ''}`;
       shader.vertexShader = `${varying}\n` + shader.vertexShader.replace(
         '#include <logdepthbuf_vertex>',
         /* glsl */ `
 #include <logdepthbuf_vertex>
 vJyxPaintPos = mvPosition.xyz * mat3(viewMatrix) + cameraPosition;
+${isTerrain ? `
+  #ifdef USE_INSTANCING
+    vJyxWorldNormalY = normalize((modelMatrix * instanceMatrix * vec4(objectNormal, 0.0)).xyz).y;
+  #else
+    vJyxWorldNormalY = normalize((modelMatrix * vec4(objectNormal, 0.0)).xyz).y;
+  #endif
+` : ''}
 ${canopy ? `
   #ifdef USE_INSTANCING
     float rootY = (modelMatrix * instanceMatrix)[3].y;
@@ -695,8 +741,22 @@ ${canopy ? `
 ` : ''}
 `
       );
-      const pigment = canopy ? paintedLeaves : surface === 'terrain'
-        ? `diffuseColor.rgb = paintGround(diffuseColor.rgb, vJyxPaintPos.xz * ${opts.worldScale ? '0.50' : '1.0'}, jyxGrassCover);`
+      const weatherBlend = isTerrain
+        ? /* glsl */ `
+  if (uWeatherGroundCover > 0.001) {
+    vec2 wgOutside = abs(vJyxPaintPos.xz - uWeatherGroundShelter.xy) - uWeatherGroundShelter.zw;
+    float wgOut = smoothstep(-0.35, 0.75, max(wgOutside.x, wgOutside.y));
+    float wgSlope = smoothstep(0.42, 0.86, vJyxWorldNormalY);
+    float wgNoise = texture2D(uBrush, vJyxPaintPos.xz * 0.09).r;
+    float wgMask = clamp(uWeatherGroundCover * wgOut * wgSlope * mix(0.86, 1.12, wgNoise), 0.0, 1.0);
+    vec3 wgCol = uWeatherGroundTint${weatherGroundHasMap ? ' * texture2D(uWeatherGroundMap, vJyxPaintPos.xz * uWeatherGroundTileScale).rgb' : ''};
+    diffuseColor.rgb = mix(diffuseColor.rgb, wgCol, wgMask);
+    if (jyxGrassCover >= 0.0) jyxGrassCover *= (1.0 - wgMask);
+  }
+`
+        : '';
+      const pigment = canopy ? paintedLeaves : isTerrain
+        ? weatherBlend + `diffuseColor.rgb = paintGround(diffuseColor.rgb, vJyxPaintPos.xz * ${opts.worldScale ? '0.50' : '1.0'}, jyxGrassCover);`
         : /* glsl */ `
   vec3 stone = diffuseColor.rgb;
   // Cool coloured tiles and lift dark carved wood without bleaching the plaster.
@@ -706,7 +766,10 @@ ${canopy ? `
   diffuseColor.rgb = (stone * 1.12 + 0.105 * sqrt(max(stone, vec3(0.))))
       * (0.89 + grain.r * 0.14 + grain.g * 0.08);
 `;
-      shader.fragmentShader = `${varying}\nuniform sampler2D uBrush;\n${surface === 'terrain' ? paintedGround : ''}\n`
+      const wgDecls = isTerrain
+        ? `uniform float uWeatherGroundCover; uniform vec3 uWeatherGroundTint; uniform float uWeatherGroundTileScale; uniform vec4 uWeatherGroundShelter; ${weatherGroundHasMap ? 'uniform sampler2D uWeatherGroundMap;' : ''}\n`
+        : '';
+      shader.fragmentShader = `${varying}\nuniform sampler2D uBrush;\n${wgDecls}${isTerrain ? paintedGround : ''}\n`
         + shader.fragmentShader.replace('#include <alphatest_fragment>', '#include <alphatest_fragment>\n' + pigment);
     }
 
@@ -1407,7 +1470,17 @@ export function applyNativeWuxiaMaterials(
     for (const rawMat of srcList) {
       if (!rawMat) continue;
 
-      const kind = classifyShaderFromMaterial(rawMat, defaultShader);
+      const lowerMeshName = (mesh.name || '').toLowerCase();
+      const isNamedTerrain =
+        mesh === options.terrainMesh ||
+        Boolean(options.terrainMeshes?.includes(mesh)) ||
+        lowerMeshName === 'terrain' ||
+        lowerMeshName.includes('terrainmesh');
+      const rawKind = classifyShaderFromMaterial(rawMat, defaultShader);
+      const kind: Jyx2ShaderKind =
+        isNamedTerrain && (rawKind === 'static' || rawKind === 'scenesuf' || rawKind === 'mktoon')
+          ? 'terrain'
+          : rawKind;
       const foot = options.terrainMesh && (kind === 'static' || kind === 'mktoon')
         ? rockFloor(options.terrainMesh, rawMat.name) : undefined;
       const isExitSlab =
@@ -1478,7 +1551,7 @@ export function applyNativeWuxiaMaterials(
       // A body can share its source material with a separate hat, staff or basket.
       const portrait = kind === 'character' ? characterInkProfile(mesh, rawMat) : undefined;
       const targetCache = isExitSlab ? slabLightbeamMap : convertedMap;
-      const cached = portrait ? undefined : targetCache.get(rawMat);
+      const cached = portrait || kind !== rawKind ? undefined : targetCache.get(rawMat);
       if (cached) {
         nextList.push(cached);
         continue;
@@ -1754,6 +1827,7 @@ export function applyNativeWuxiaMaterials(
         kind === 'billboard' || (kind === 'grass' && shouldEnableGrassWindSway(rawMat));
       replacement.userData = {
         ...rawMat.userData,
+        ...replacement.userData,
         jyx2Converted: kind,
         jyx2WindSway: hasWindSway,
       };
@@ -1762,7 +1836,7 @@ export function applyNativeWuxiaMaterials(
         protectActorView(replacement, options.viewTarget, options.cutoutWeight, options.actorScale);
       }
       if (foot) blendRockFooting(replacement, foot);
-      if (!portrait) targetCache.set(rawMat, replacement);
+      if (!portrait && kind === rawKind) targetCache.set(rawMat, replacement);
       if (!disposedSrc.has(rawMat) && !rawMat.userData?._sharedCachedMaterial) {
         disposedSrc.add(rawMat);
         rawMat.dispose();

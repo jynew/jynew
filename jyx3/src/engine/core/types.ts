@@ -41,16 +41,24 @@ export interface ScreenLabelItem {
   buffs?: BuffBadge[];
 }
 
+export type WeatherGroundEffect = 'none' | 'bounce' | 'ripple' | 'settle';
+
 export type SceneAtmosphereOverrides = SceneAtmosphere & {
   theme?: SceneTheme;
   ambientColor?: string;
   fogColor?: string;
   particleTexture?: string | string[];
   particleScale?: number;
+  particleGroundEffect?: WeatherGroundEffect;
   secondaryParticleMode?: SceneAtmosphere['particleMode'];
   secondaryParticleDensity?: number;
   secondaryParticleTexture?: string | string[];
   secondaryParticleScale?: number;
+  secondaryParticleGroundEffect?: WeatherGroundEffect;
+  groundTexture?: string;
+  groundCover?: number;
+  groundTint?: string;
+  groundTileScale?: number;
   applyInBattle?: boolean;
 };
 
