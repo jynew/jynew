@@ -493,71 +493,23 @@ export class WuxiaEngine {
       this.pendingMovePlayer = { targetName, parentPath, targetObj };
       return;
     }
-    let targetWorldPos: THREE.Vector3 | null = null;
-    let targetRotY: number | undefined;
-
-    const cleanParent = parentPath ? parentPath.replace(/^Level\//, '').replace(/\/+$/, '') : '';
-    if (cleanParent) {
-      const scopedPath = `${cleanParent}/${targetName}`;
-      const scopedMarker = this.composedScene.meta?.dynamicMarkers?.find(
-        (m) => m.path.replace(/^Level\//, '') === scopedPath || m.path === `${parentPath}/${targetName}`
-      );
-      if (scopedMarker) {
-        targetWorldPos = new THREE.Vector3(scopedMarker.x, scopedMarker.y, scopedMarker.z);
-        targetRotY = scopedMarker.rotY;
-      } else if (cleanParent === 'Triggers' || cleanParent.endsWith('/Triggers')) {
-        const scopedSpawn = this.composedScene.meta?.spawns.find((s) => s.name === targetName);
-        if (scopedSpawn) {
-          targetWorldPos = new THREE.Vector3(scopedSpawn.x, scopedSpawn.y, scopedSpawn.z);
-          targetRotY = scopedSpawn.rotY;
-        }
+    const resolved = resolveMovePlayerTarget(
+      targetName,
+      parentPath,
+      this.composedScene.meta,
+      this.currentSceneDef,
+      (p) => {
+        const node = this.findSceneNodesByPath(p)[0];
+        if (!node) return null;
+        node.updateWorldMatrix(true, false);
+        const wp = new THREE.Vector3();
+        node.getWorldPosition(wp);
+        return { x: wp.x, y: wp.y, z: wp.z };
       }
-      if (!targetWorldPos) {
-        const scopedNode = this.findSceneNodesByPath(`${parentPath}/${targetName}`)[0];
-        if (scopedNode) {
-          scopedNode.updateWorldMatrix(true, false);
-          targetWorldPos = new THREE.Vector3();
-          scopedNode.getWorldPosition(targetWorldPos);
-        }
-      }
-    }
-
-    if (!targetWorldPos) {
-      const marker = this.composedScene.meta?.dynamicMarkers?.find(
-        (m) => m.name === targetName || m.path === targetName || m.path.endsWith(`/${targetName}`)
-      );
-      if (marker) {
-        targetWorldPos = new THREE.Vector3(marker.x, marker.y, marker.z);
-        targetRotY = marker.rotY;
-      }
-    }
-
-    if (!targetWorldPos) {
-      const spawn = this.composedScene.meta?.spawns.find(
-        (s) => s.name === targetName || s.name.includes(targetName)
-      );
-      if (spawn) {
-        targetWorldPos = new THREE.Vector3(spawn.x, spawn.y, spawn.z);
-        targetRotY = spawn.rotY;
-      }
-    }
-
-    if (!targetWorldPos) {
-      const candidates =
-        (parentPath
-          ? this.findSceneNodesByPath(`${parentPath}/${targetName}`)
-          : []) as THREE.Object3D[];
-      const matchedNode =
-        candidates[0] ??
-        this.findSceneNodesByPath(targetName)[0];
-      if (matchedNode) {
-        matchedNode.updateWorldMatrix(true, false);
-        targetWorldPos = new THREE.Vector3();
-        matchedNode.getWorldPosition(targetWorldPos);
-      }
-    }
-
-    if (!targetWorldPos) return;
+    );
+    if (!resolved) return;
+    const targetWorldPos = new THREE.Vector3(resolved.x, resolved.y, resolved.z);
+    const targetRotY = resolved.rotY;
 
     if (targetObj && targetObj !== '' && targetObj !== 'PLAYER') {
       const nodes = this.findSceneNodesByPath(targetObj);
@@ -5735,6 +5687,99 @@ function applyChestClipAtTime(root: THREE.Object3D, clip: ChestClipData, rawTime
       shell.updateMatrixWorld(true);
     }
   }
+}
+
+export interface MovePlayerMetaLike {
+  dynamicMarkers?: Array<{ name: string; path: string; x: number; y: number; z: number; rotY?: number }>;
+  spawns?: Array<{ name: string; x: number; y: number; z: number; rotY?: number }>;
+  events?: Array<{ name?: string; eventIndex?: number; nodePath?: string; x: number; y: number; z: number; rotY?: number }>;
+}
+
+export interface MovePlayerSceneDefLike {
+  npcs?: Array<{ eventIndex?: number; position: { x: number; y: number; z: number }; rotY?: number }>;
+  triggers?: Array<{ eventIndex?: number; name?: string; position: { x: number; y: number; z: number } }>;
+}
+
+/**
+ * Resolves `jyx2_MovePlayer(targetName, parentPath)` coordinates with parent-scoped priority
+ * so e.g. `("1", "Level/Triggers")` matches `Level/Triggers/1` instead of `Level/NavigateObjs/1`.
+ */
+export function resolveMovePlayerTarget(
+  targetName: string,
+  parentPath: string | undefined,
+  meta: MovePlayerMetaLike | null | undefined,
+  sceneDef: MovePlayerSceneDefLike | null | undefined,
+  findNodeWorldPos?: (nodePath: string) => { x: number; y: number; z: number } | null
+): { x: number; y: number; z: number; rotY?: number } | null {
+  if (!targetName) return null;
+  const cleanParent = parentPath ? parentPath.replace(/^Level\//, '').replace(/\/+$/, '') : '';
+  if (cleanParent) {
+    const scopedPath = `${cleanParent}/${targetName}`;
+    const scopedMarker = meta?.dynamicMarkers?.find(
+      (m) => m.path.replace(/^Level\//, '') === scopedPath || m.path === `${parentPath}/${targetName}`
+    );
+    if (scopedMarker) {
+      return { x: scopedMarker.x, y: scopedMarker.y, z: scopedMarker.z, rotY: scopedMarker.rotY };
+    }
+    if (cleanParent === 'Triggers' || cleanParent.endsWith('/Triggers')) {
+      const scopedSpawn = meta?.spawns?.find((s) => s.name === targetName);
+      if (scopedSpawn) {
+        return { x: scopedSpawn.x, y: scopedSpawn.y, z: scopedSpawn.z, rotY: scopedSpawn.rotY };
+      }
+      const scopedEvent = meta?.events?.find(
+        (e) =>
+          e.nodePath === `${parentPath}/${targetName}` ||
+          e.nodePath?.replace(/^Level\//, '') === scopedPath ||
+          e.name === targetName ||
+          (e.eventIndex !== undefined && String(e.eventIndex) === targetName)
+      );
+      if (scopedEvent) {
+        return { x: scopedEvent.x, y: scopedEvent.y, z: scopedEvent.z, rotY: scopedEvent.rotY };
+      }
+      const matchedNpc = sceneDef?.npcs?.find(
+        (n) => n.eventIndex !== undefined && String(n.eventIndex) === targetName
+      );
+      if (matchedNpc) {
+        return {
+          x: matchedNpc.position.x,
+          y: matchedNpc.position.y,
+          z: matchedNpc.position.z,
+          rotY: matchedNpc.rotY,
+        };
+      }
+      const matchedTrig = sceneDef?.triggers?.find(
+        (t) =>
+          (t.eventIndex !== undefined && String(t.eventIndex) === targetName) ||
+          t.name === targetName
+      );
+      if (matchedTrig) {
+        return {
+          x: matchedTrig.position.x,
+          y: matchedTrig.position.y,
+          z: matchedTrig.position.z,
+        };
+      }
+    }
+    const scopedNodePos = findNodeWorldPos?.(`${parentPath}/${targetName}`);
+    if (scopedNodePos) return scopedNodePos;
+  }
+
+  const marker = meta?.dynamicMarkers?.find(
+    (m) => m.name === targetName || m.path === targetName || m.path.endsWith(`/${targetName}`)
+  );
+  if (marker) {
+    return { x: marker.x, y: marker.y, z: marker.z, rotY: marker.rotY };
+  }
+
+  const spawn = meta?.spawns?.find((s) => s.name === targetName || s.name.includes(targetName));
+  if (spawn) {
+    return { x: spawn.x, y: spawn.y, z: spawn.z, rotY: spawn.rotY };
+  }
+
+  const nodePos =
+    (parentPath ? findNodeWorldPos?.(`${parentPath}/${targetName}`) : null) ??
+    findNodeWorldPos?.(targetName);
+  return nodePos ?? null;
 }
 
 export function isPointInsideTrigger(

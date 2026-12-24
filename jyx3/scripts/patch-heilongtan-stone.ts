@@ -211,7 +211,11 @@ function findNodeByPath(nodes: any[], pathSegments: string[]): number {
   return found;
 }
 
-function appendDonorStoneAsset(target: GlbDoc, donor: GlbDoc): number {
+function appendDonorStoneAsset(
+  target: GlbDoc,
+  donor: GlbDoc,
+  opts?: { standaloneTargetGlb?: string }
+): number {
   const donorMeshIdx = donor.gltf.meshes.findIndex((m: any) =>
     donor.gltf.nodes.some((n: any) => n.mesh === donor.gltf.meshes.indexOf(m) && /Ancient_Stones1/i.test(n.name || ''))
   );
@@ -219,15 +223,16 @@ function appendDonorStoneAsset(target: GlbDoc, donor: GlbDoc): number {
   const donorMesh = donor.gltf.meshes[donorMeshIdx];
   const binChunks: Buffer[] = [target.bin];
   let curBinLen = target.bin.length;
+  const standaloneDir = opts?.standaloneTargetGlb ? path.dirname(opts.standaloneTargetGlb) : null;
 
   const ensureArr = (key: string) => {
     if (!Array.isArray(target.gltf[key])) target.gltf[key] = [];
     return target.gltf[key] as any[];
   };
 
+  const embeddedExternalOffsets = new Map<number, number>();
   const copiedBufferMap = new Map<number, number>();
-  const ensureExternalBuffer = (donorBufIdx: number): number => {
-    if (copiedBufferMap.has(donorBufIdx)) return copiedBufferMap.get(donorBufIdx)!;
+  const ensureExternalBuffer = (donorBufIdx: number): { bufIdx: number; baseOffset: number } => {
     const dbuf = donor.gltf.buffers[donorBufIdx];
     if (!dbuf?.uri) {
       throw new Error(`Expected external URI buffer for donor meshopt buffer ${donorBufIdx}`);
@@ -236,19 +241,36 @@ function appendDonorStoneAsset(target: GlbDoc, donor: GlbDoc): number {
     if (!fs.existsSync(absBuf)) {
       throw new Error(`Missing shared mesh buffer file: ${absBuf}`);
     }
+    if (standaloneDir) {
+      if (!embeddedExternalOffsets.has(donorBufIdx)) {
+        const raw = fs.readFileSync(absBuf);
+        const pad = (4 - (curBinLen % 4)) % 4;
+        if (pad > 0) {
+          binChunks.push(Buffer.alloc(pad, 0));
+          curBinLen += pad;
+        }
+        embeddedExternalOffsets.set(donorBufIdx, curBinLen);
+        binChunks.push(raw);
+        curBinLen += raw.length;
+      }
+      return { bufIdx: 0, baseOffset: embeddedExternalOffsets.get(donorBufIdx)! };
+    }
+    if (copiedBufferMap.has(donorBufIdx)) {
+      return { bufIdx: copiedBufferMap.get(donorBufIdx)!, baseOffset: 0 };
+    }
     const bufs = ensureArr('buffers');
     const existing = bufs.findIndex((b) => b.uri === dbuf.uri);
     if (existing >= 0) {
       copiedBufferMap.set(donorBufIdx, existing);
-      return existing;
+      return { bufIdx: existing, baseOffset: 0 };
     }
     const newIdx = bufs.length;
     bufs.push(JSON.parse(JSON.stringify(dbuf)));
     copiedBufferMap.set(donorBufIdx, newIdx);
-    return newIdx;
+    return { bufIdx: newIdx, baseOffset: 0 };
   };
 
-  const ensureFallbackBuffer = (minByteLength: number): number => {
+  const ensureFallbackBuffer = (byteLength: number): { fbIdx: number; fbOffset: number } => {
     const bufs = ensureArr('buffers');
     let fbIdx = bufs.findIndex(
       (b) => !b.uri && b.extensions?.EXT_meshopt_compression?.fallback === true
@@ -256,13 +278,19 @@ function appendDonorStoneAsset(target: GlbDoc, donor: GlbDoc): number {
     if (fbIdx < 0) {
       fbIdx = bufs.length;
       bufs.push({
-        byteLength: minByteLength,
+        byteLength: 0,
         extensions: { EXT_meshopt_compression: { fallback: true } },
       });
-    } else if ((bufs[fbIdx].byteLength ?? 0) < minByteLength) {
-      bufs[fbIdx].byteLength = minByteLength;
     }
-    return fbIdx;
+    if (standaloneDir) {
+      const cur = Math.ceil((bufs[fbIdx].byteLength ?? 0) / 4) * 4;
+      bufs[fbIdx].byteLength = cur + byteLength;
+      return { fbIdx, fbOffset: cur };
+    }
+    if ((bufs[fbIdx].byteLength ?? 0) < byteLength) {
+      bufs[fbIdx].byteLength = byteLength;
+    }
+    return { fbIdx, fbOffset: 0 };
   };
 
   const copiedAccessorMap = new Map<number, number>();
@@ -275,10 +303,11 @@ function appendDonorStoneAsset(target: GlbDoc, donor: GlbDoc): number {
 
     const meshoptExt = dbv.extensions?.EXT_meshopt_compression;
     if (meshoptExt) {
-      const extBufIdx = ensureExternalBuffer(meshoptExt.buffer);
-      const fbBufIdx = ensureFallbackBuffer(dbv.byteLength);
+      const { bufIdx: extBufIdx, baseOffset } = ensureExternalBuffer(meshoptExt.buffer);
+      const { fbIdx: fbBufIdx, fbOffset } = ensureFallbackBuffer(dbv.byteLength);
       targetBvs.push({
         buffer: fbBufIdx,
+        ...(fbOffset > 0 ? { byteOffset: fbOffset } : {}),
         byteLength: dbv.byteLength,
         ...(dbv.byteStride !== undefined ? { byteStride: dbv.byteStride } : {}),
         ...(dbv.target !== undefined ? { target: dbv.target } : {}),
@@ -286,6 +315,7 @@ function appendDonorStoneAsset(target: GlbDoc, donor: GlbDoc): number {
           EXT_meshopt_compression: {
             ...meshoptExt,
             buffer: extBufIdx,
+            byteOffset: (meshoptExt.byteOffset ?? 0) + baseOffset,
           },
         },
       });
@@ -328,14 +358,23 @@ function appendDonorStoneAsset(target: GlbDoc, donor: GlbDoc): number {
     if (!di.uri) throw new Error('Expected external URI image on Ruins_Atlas texture');
     const absTex = path.resolve(path.dirname(TARGET_GLB), di.uri);
     if (!fs.existsSync(absTex)) throw new Error(`Missing shared texture file: ${absTex}`);
+    const outImage = JSON.parse(JSON.stringify(di));
+    if (standaloneDir) {
+      const baseName = path.basename(absTex);
+      const texDir = path.join(standaloneDir, 'tex');
+      fs.mkdirSync(texDir, { recursive: true });
+      const destPath = path.join(texDir, baseName);
+      fs.copyFileSync(absTex, destPath);
+      outImage.uri = `tex/${baseName}`;
+    }
     const imgs = ensureArr('images');
-    const existing = imgs.findIndex((im) => im.uri === di.uri);
+    const existing = imgs.findIndex((im) => im.uri === outImage.uri);
     if (existing >= 0) {
       copiedImgMap.set(donorImgIdx, existing);
       return existing;
     }
     const idx = imgs.length;
-    imgs.push(JSON.parse(JSON.stringify(di)));
+    imgs.push(outImage);
     copiedImgMap.set(donorImgIdx, idx);
     return idx;
   };
@@ -431,11 +470,58 @@ function patchSceneHalfExtents(scene: any): void {
 }
 
 function main() {
+  const standaloneIdx = process.argv.indexOf('--standalone-glb');
+  const standaloneTargetGlb =
+    standaloneIdx >= 0 && process.argv[standaloneIdx + 1]
+      ? path.resolve(JYX3_ROOT, process.argv[standaloneIdx + 1])
+      : null;
+
   const unityText = fs.readFileSync(JYX2_UNITY_SCENE, 'utf8');
   const parsed = parseStoneHierarchy(unityText);
   console.log(`Parsed Level/Bake/Static/stone with ${parsed.children.length} Ancient_Stones1 children`);
   if (parsed.children.length !== 233) {
     throw new Error(`Expected 233 stone children, got ${parsed.children.length}`);
+  }
+
+  if (standaloneTargetGlb) {
+    const target = readGlb(standaloneTargetGlb);
+    const staticNodeIdx = findNodeByPath(target.gltf.nodes, ['Level', 'Bake', 'Static']);
+    if (staticNodeIdx < 0) throw new Error(`Level/Bake/Static not found in ${standaloneTargetGlb}`);
+    const staticNode = target.gltf.nodes[staticNodeIdx];
+    const existingStoneIdx = findNodeByPath(target.gltf.nodes, ['Level', 'Bake', 'Static', 'stone']);
+    if (existingStoneIdx >= 0) {
+      console.log(`Level/Bake/Static/stone already present at node ${existingStoneIdx} in ${standaloneTargetGlb}; skipping append`);
+      return;
+    }
+    const donor = readGlb(DONOR_GLB);
+    const meshIdx = appendDonorStoneAsset(target, donor, { standaloneTargetGlb });
+    const childIndices: number[] = [];
+    for (const ch of parsed.children) {
+      const idx = target.gltf.nodes.length;
+      target.gltf.nodes.push({
+        name: ch.name,
+        mesh: meshIdx,
+        translation: ch.translation,
+        rotation: ch.rotation,
+        scale: ch.scale,
+      });
+      childIndices.push(idx);
+    }
+    const stoneIdx = target.gltf.nodes.length;
+    target.gltf.nodes.push({
+      name: 'stone',
+      translation: parsed.parentTranslation,
+      rotation: parsed.parentRotation,
+      scale: parsed.parentScale,
+      children: childIndices,
+      extras: { hiddenByDefault: true },
+    });
+    staticNode.children = [...(staticNode.children ?? []), stoneIdx];
+    writeGlb(standaloneTargetGlb, target.gltf, target.bin);
+    console.log(
+      `Standalone patched ${standaloneTargetGlb}: added stone node ${stoneIdx} with ${childIndices.length} children (mesh ${meshIdx})`
+    );
+    return;
   }
 
   const target = readGlb(TARGET_GLB);

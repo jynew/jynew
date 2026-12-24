@@ -74,7 +74,7 @@ export function playModVideo(path: string, opts: ModVideoOptions = {}): Promise<
         muted: isForcedAudioMute() || audioEngine.isMuted(),
         volume: Number.isFinite(volumeOpt)
           ? Math.min(1, Math.max(0, volumeOpt))
-          : Math.min(1, Math.max(0, audioEngine.getBgmVolume())),
+          : Math.min(1, Math.max(0, Math.max(audioEngine.getBgmVolume(), audioEngine.getSfxVolume()))),
         fit: opts.fit === 'cover' ? 'cover' : 'contain',
         skipLockMs,
       },

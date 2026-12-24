@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useResolvedAssetUrl } from '../../assets/assetResolver';
+import { useResolvedAsset } from '../../assets/assetResolver';
 import { finishModVideo, registerVideoOverlay, useMediaStore, type ActiveModVideo } from '../../store/mediaStore';
 import { t } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
@@ -9,12 +9,15 @@ const SKIP_KEYS = new Set(['escape', ' ', 'enter']);
 
 const VideoPlayer: React.FC<{ video: ActiveModVideo }> = ({ video }) => {
   useLocale();
-  const src = useResolvedAssetUrl(video.path);
+  const { url: resolvedSrc, pending } = useResolvedAsset(video.path);
+  const src = pending ? '' : resolvedSrc;
   const ref = useRef<HTMLVideoElement | null>(null);
   const [canSkip, setCanSkip] = useState(video.skipLockMs <= 0);
   const unlockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const canSkipRef = useRef(canSkip);
   canSkipRef.current = canSkip;
+  const latestAudioRef = useRef({ muted: video.muted, volume: video.volume });
+  latestAudioRef.current = { muted: video.muted, volume: video.volume };
 
   const scheduleUnlock = (delayMs: number) => {
     if (canSkipRef.current || unlockTimerRef.current) return;
@@ -64,18 +67,72 @@ const VideoPlayer: React.FC<{ video: ActiveModVideo }> = ({ video }) => {
   useEffect(() => {
     const el = ref.current;
     if (!el || !src) return;
-    el.muted = video.muted;
-    el.volume = video.volume;
-    void el.play().catch(() => {
-      // Autoplay with sound can be refused without a user gesture: retry muted.
-      if (!ref.current || ref.current !== el) return;
+    let cancelled = false;
+    let cleanupUnmute: (() => void) | null = null;
+    const armGestureUnmute = () => {
+      if (cleanupUnmute || latestAudioRef.current.muted) return;
+      const unmute = () => {
+        cleanupUnmute?.();
+        cleanupUnmute = null;
+        if (!cancelled && ref.current === el && !latestAudioRef.current.muted) {
+          el.muted = false;
+          el.volume = latestAudioRef.current.volume;
+        }
+      };
+      window.addEventListener('pointerdown', unmute, { capture: true, once: true });
+      window.addEventListener('keydown', unmute, { capture: true, once: true });
+      cleanupUnmute = () => {
+        window.removeEventListener('pointerdown', unmute, true);
+        window.removeEventListener('keydown', unmute, true);
+      };
+    };
+
+    const { muted, volume } = latestAudioRef.current;
+    el.defaultMuted = muted;
+    el.muted = muted;
+    el.volume = volume;
+
+    void el.play().catch((err: unknown) => {
+      if (cancelled || !ref.current || ref.current !== el) return;
+      if (err instanceof Error && err.name === 'AbortError') {
+        // React StrictMode remounts or source switches abort play(); never permanently mute for that.
+        return;
+      }
+      if (err instanceof Error && err.name === 'NotAllowedError') {
+        // Autoplay with sound was blocked prior to a user gesture: retry muted and unmute on first gesture.
+        el.muted = true;
+        armGestureUnmute();
+        void el.play().catch((retryErr: unknown) => {
+          if (cancelled || !ref.current || ref.current !== el) return;
+          if (retryErr instanceof Error && retryErr.name === 'AbortError') return;
+          finishModVideo(video.id, 'error');
+        });
+        return;
+      }
+      // Fallback: retry muted once on unexpected playback errors.
       el.muted = true;
-      void el.play().catch(() => finishModVideo(video.id, 'error'));
+      void el.play().catch((retryErr: unknown) => {
+        if (cancelled || !ref.current || ref.current !== el) return;
+        if (retryErr instanceof Error && retryErr.name === 'AbortError') return;
+        finishModVideo(video.id, 'error');
+      });
     });
     return () => {
+      cancelled = true;
+      cleanupUnmute?.();
+      cleanupUnmute = null;
       el.pause();
     };
-  }, [src, video.id, video.muted, video.volume]);
+  }, [src, video.id]);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.volume = video.volume;
+    if (video.muted) {
+      el.muted = true;
+    }
+  }, [video.muted, video.volume]);
 
   return (
     <div
@@ -110,7 +167,9 @@ const VideoPlayer: React.FC<{ video: ActiveModVideo }> = ({ video }) => {
           preload="auto"
           onPlaying={() => scheduleUnlock(video.skipLockMs)}
           onEnded={() => finishModVideo(video.id, 'ended')}
-          onError={() => finishModVideo(video.id, 'error')}
+          onError={() => {
+            if (!pending && Boolean(src)) finishModVideo(video.id, 'error');
+          }}
           style={{ width: '100%', height: '100%', objectFit: video.fit, pointerEvents: 'none' }}
         />
       )}

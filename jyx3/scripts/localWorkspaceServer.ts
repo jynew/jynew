@@ -1024,7 +1024,7 @@ export function createLocalWorkspaceMiddleware(projectRoot: string) {
         return;
       }
 
-      if (rawUrl.startsWith('/__jyx3_fs__/asset/') && req.method === 'GET') {
+      if (rawUrl.startsWith('/__jyx3_fs__/asset/') && (req.method === 'GET' || req.method === 'HEAD')) {
         const rest = rawUrl.slice('/__jyx3_fs__/asset/'.length);
         const slashIdx = rest.indexOf('/');
         if (slashIdx <= 0) {
@@ -1053,10 +1053,45 @@ export function createLocalWorkspaceMiddleware(projectRoot: string) {
           sendJson(res, 404, { ok: false, error: `资源文件不存在: ${relPath}` });
           return;
         }
-        res.statusCode = 200;
-        res.setHeader('Content-Type', asset.contentType);
+        const total = asset.buffer.length;
+        const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range.trim() : '';
+        res.setHeader('Accept-Ranges', 'bytes');
         res.setHeader('Cache-Control', 'no-cache');
-        res.end(asset.buffer);
+        res.setHeader('Content-Type', asset.contentType);
+        if (rangeHeader) {
+          const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
+          if (!match || total === 0) {
+            res.statusCode = 416;
+            res.setHeader('Content-Range', `bytes */${total}`);
+            res.end();
+            return;
+          }
+          const start = match[1]
+            ? Number(match[1])
+            : match[2]
+              ? Math.max(0, total - Number(match[2]))
+              : NaN;
+          const end = match[1]
+            ? match[2]
+              ? Math.min(total - 1, Number(match[2]))
+              : total - 1
+            : total - 1;
+          if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start >= total || end < start) {
+            res.statusCode = 416;
+            res.setHeader('Content-Range', `bytes */${total}`);
+            res.end();
+            return;
+          }
+          const slice = asset.buffer.subarray(start, end + 1);
+          res.statusCode = 206;
+          res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+          res.setHeader('Content-Length', String(slice.length));
+          res.end(req.method === 'HEAD' ? undefined : slice);
+          return;
+        }
+        res.statusCode = 200;
+        res.setHeader('Content-Length', String(total));
+        res.end(req.method === 'HEAD' ? undefined : asset.buffer);
         return;
       }
 

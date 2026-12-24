@@ -1558,6 +1558,116 @@ fn guess_asset_mime(rel_path: &str) -> &'static str {
     }
 }
 
+fn parse_byte_range(header: &str, total: usize) -> Option<(usize, usize)> {
+    let raw = header.trim();
+    let spec = raw.strip_prefix("bytes=")?;
+    // Only single-range requests are required for media streaming.
+    if spec.contains(',') {
+        return None;
+    }
+    let (start_s, end_s) = spec.split_once('-')?;
+    let start_s = start_s.trim();
+    let end_s = end_s.trim();
+    if total == 0 {
+        return None;
+    }
+    if start_s.is_empty() {
+        let suffix: usize = end_s.parse().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        let len = suffix.min(total);
+        return Some((total - len, total - 1));
+    }
+    let start: usize = start_s.parse().ok()?;
+    if start >= total {
+        return None;
+    }
+    if end_s.is_empty() {
+        return Some((start, total - 1));
+    }
+    let end: usize = end_s.parse().ok()?;
+    if end < start {
+        return None;
+    }
+    Some((start, end.min(total - 1)))
+}
+
+fn build_protocol_asset_response(
+    bytes: Vec<u8>,
+    mime: &'static str,
+    range_header: Option<&str>,
+    is_head: bool,
+) -> Response<Vec<u8>> {
+    let empty_cors = |status: StatusCode| -> Response<Vec<u8>> {
+        Response::builder()
+            .status(status)
+            .header("Access-Control-Allow-Origin", "*")
+            .header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+            .header("Access-Control-Allow-Headers", "*")
+            .header(
+                "Access-Control-Expose-Headers",
+                "Content-Range, Accept-Ranges, Content-Length",
+            )
+            .body(Vec::new())
+            .unwrap_or_else(|_| Response::new(Vec::new()))
+    };
+    let total = bytes.len();
+    if let Some(range_raw) = range_header {
+        match parse_byte_range(range_raw, total) {
+            Some((start, end)) => {
+                let len = end - start + 1;
+                let body = if is_head {
+                    Vec::new()
+                } else {
+                    bytes[start..=end].to_vec()
+                };
+                return Response::builder()
+                    .status(StatusCode::PARTIAL_CONTENT)
+                    .header("Content-Type", mime)
+                    .header("Accept-Ranges", "bytes")
+                    .header("Content-Range", format!("bytes {start}-{end}/{total}"))
+                    .header("Content-Length", len.to_string())
+                    .header("Access-Control-Allow-Origin", "*")
+                    .header(
+                        "Access-Control-Expose-Headers",
+                        "Content-Range, Accept-Ranges, Content-Length",
+                    )
+                    .header("Cache-Control", "no-cache")
+                    .body(body)
+                    .unwrap_or_else(|_| empty_cors(StatusCode::INTERNAL_SERVER_ERROR));
+            }
+            None => {
+                return Response::builder()
+                    .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                    .header("Content-Range", format!("bytes */{total}"))
+                    .header("Accept-Ranges", "bytes")
+                    .header("Access-Control-Allow-Origin", "*")
+                    .header(
+                        "Access-Control-Expose-Headers",
+                        "Content-Range, Accept-Ranges, Content-Length",
+                    )
+                    .body(Vec::new())
+                    .unwrap_or_else(|_| empty_cors(StatusCode::RANGE_NOT_SATISFIABLE));
+            }
+        }
+    }
+    let body = if is_head { Vec::new() } else { bytes };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("Content-Type", mime)
+        .header("Accept-Ranges", "bytes")
+        .header("Content-Length", total.to_string())
+        .header("Access-Control-Allow-Origin", "*")
+        .header(
+            "Access-Control-Expose-Headers",
+            "Content-Range, Accept-Ranges, Content-Length",
+        )
+        .header("Cache-Control", "no-cache")
+        .body(body)
+        .unwrap_or_else(|_| empty_cors(StatusCode::INTERNAL_SERVER_ERROR))
+}
+
 fn resolve_mod_protocol_asset(
     guard: &PathGuard,
     app_www: Option<&Path>,
@@ -1666,18 +1776,16 @@ pub fn run() {
                 request.uri().path(),
             ) {
                 Ok((bytes, mime)) => {
-                    let body = if *request.method() == Method::HEAD {
-                        Vec::new()
-                    } else {
-                        bytes
-                    };
-                    Response::builder()
-                        .status(StatusCode::OK)
-                        .header("Content-Type", mime)
-                        .header("Access-Control-Allow-Origin", "*")
-                        .header("Cache-Control", "no-cache")
-                        .body(body)
-                        .unwrap_or_else(|_| empty_cors(StatusCode::INTERNAL_SERVER_ERROR))
+                    let range_hdr = request
+                        .headers()
+                        .get("range")
+                        .and_then(|v| v.to_str().ok());
+                    build_protocol_asset_response(
+                        bytes,
+                        mime,
+                        range_hdr,
+                        *request.method() == Method::HEAD,
+                    )
                 }
                 Err(code) => {
                     let status = StatusCode::from_u16(code).unwrap_or(StatusCode::NOT_FOUND);
@@ -2105,5 +2213,41 @@ mod tests {
         assert_eq!(fs::read_to_string(&keep_path).unwrap(), "{\r\n  \"a\": 1\r\n}");
         assert_eq!(fs::read_to_string(&edit_path).unwrap(), "{\r\n  \"b\": 2\r\n}");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn protocol_asset_response_supports_http_range_requests() {
+        let data = b"0123456789abcdef".to_vec();
+
+        let full = build_protocol_asset_response(data.clone(), "video/mp4", None, false);
+        assert_eq!(full.status(), StatusCode::OK);
+        assert_eq!(full.headers().get("accept-ranges").unwrap(), "bytes");
+        assert_eq!(full.headers().get("content-length").unwrap(), "16");
+        assert_eq!(full.body(), &data);
+
+        let partial = build_protocol_asset_response(data.clone(), "video/mp4", Some("bytes=2-5"), false);
+        assert_eq!(partial.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(partial.headers().get("content-range").unwrap(), "bytes 2-5/16");
+        assert_eq!(partial.headers().get("content-length").unwrap(), "4");
+        assert_eq!(partial.body(), b"2345");
+
+        let open_end = build_protocol_asset_response(data.clone(), "video/mp4", Some("bytes=10-"), false);
+        assert_eq!(open_end.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(open_end.headers().get("content-range").unwrap(), "bytes 10-15/16");
+        assert_eq!(open_end.body(), b"abcdef");
+
+        let suffix = build_protocol_asset_response(data.clone(), "video/mp4", Some("bytes=-4"), false);
+        assert_eq!(suffix.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(suffix.headers().get("content-range").unwrap(), "bytes 12-15/16");
+        assert_eq!(suffix.body(), b"cdef");
+
+        let head = build_protocol_asset_response(data.clone(), "video/mp4", Some("bytes=0-3"), true);
+        assert_eq!(head.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(head.headers().get("content-length").unwrap(), "4");
+        assert!(head.body().is_empty());
+
+        let oob = build_protocol_asset_response(data, "video/mp4", Some("bytes=20-30"), false);
+        assert_eq!(oob.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(oob.headers().get("content-range").unwrap(), "bytes */16");
     }
 }
