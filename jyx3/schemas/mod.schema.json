@@ -990,6 +990,85 @@
               "type": "string"
             }
           },
+          "sceneVfx": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "smoke"
+                  ],
+                  "default": "smoke"
+                },
+                "position": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                },
+                "targetNodePath": {
+                  "type": "string"
+                },
+                "color": {
+                  "type": "string",
+                  "default": "#ffffff"
+                },
+                "opacity": {
+                  "type": "number",
+                  "default": 0.5
+                },
+                "size": {
+                  "type": "number",
+                  "default": 1
+                },
+                "speed": {
+                  "type": "number",
+                  "default": 0.25
+                },
+                "lifetime": {
+                  "type": "number",
+                  "default": 6
+                },
+                "spread": {
+                  "type": "number",
+                  "default": 0.15
+                },
+                "maxParticles": {
+                  "type": "integer",
+                  "default": 30
+                },
+                "textureUrl": {
+                  "type": "string"
+                },
+                "prewarm": {
+                  "type": "boolean",
+                  "default": true
+                }
+              },
+              "required": [
+                "id",
+                "position"
+              ]
+            }
+          },
           "theme": {
             "type": "string",
             "enum": [

@@ -225,31 +225,91 @@ function appendDonorStoneAsset(target: GlbDoc, donor: GlbDoc): number {
     return target.gltf[key] as any[];
   };
 
+  const copiedBufferMap = new Map<number, number>();
+  const ensureExternalBuffer = (donorBufIdx: number): number => {
+    if (copiedBufferMap.has(donorBufIdx)) return copiedBufferMap.get(donorBufIdx)!;
+    const dbuf = donor.gltf.buffers[donorBufIdx];
+    if (!dbuf?.uri) {
+      throw new Error(`Expected external URI buffer for donor meshopt buffer ${donorBufIdx}`);
+    }
+    const absBuf = path.resolve(path.dirname(TARGET_GLB), dbuf.uri);
+    if (!fs.existsSync(absBuf)) {
+      throw new Error(`Missing shared mesh buffer file: ${absBuf}`);
+    }
+    const bufs = ensureArr('buffers');
+    const existing = bufs.findIndex((b) => b.uri === dbuf.uri);
+    if (existing >= 0) {
+      copiedBufferMap.set(donorBufIdx, existing);
+      return existing;
+    }
+    const newIdx = bufs.length;
+    bufs.push(JSON.parse(JSON.stringify(dbuf)));
+    copiedBufferMap.set(donorBufIdx, newIdx);
+    return newIdx;
+  };
+
+  const ensureFallbackBuffer = (minByteLength: number): number => {
+    const bufs = ensureArr('buffers');
+    let fbIdx = bufs.findIndex(
+      (b) => !b.uri && b.extensions?.EXT_meshopt_compression?.fallback === true
+    );
+    if (fbIdx < 0) {
+      fbIdx = bufs.length;
+      bufs.push({
+        byteLength: minByteLength,
+        extensions: { EXT_meshopt_compression: { fallback: true } },
+      });
+    } else if ((bufs[fbIdx].byteLength ?? 0) < minByteLength) {
+      bufs[fbIdx].byteLength = minByteLength;
+    }
+    return fbIdx;
+  };
+
   const copiedAccessorMap = new Map<number, number>();
   const copyAccessor = (donorAccIdx: number): number => {
     if (copiedAccessorMap.has(donorAccIdx)) return copiedAccessorMap.get(donorAccIdx)!;
     const da = donor.gltf.accessors[donorAccIdx];
     const dbv = donor.gltf.bufferViews[da.bufferView];
-    const start = (dbv.byteOffset ?? 0);
-    const slice = donor.bin.slice(start, start + dbv.byteLength);
-    const pad = (4 - (curBinLen % 4)) % 4;
-    if (pad > 0) {
-      binChunks.push(Buffer.alloc(pad, 0));
-      curBinLen += pad;
-    }
-    const newByteOffset = curBinLen;
-    binChunks.push(slice);
-    curBinLen += slice.length;
-
     const targetBvs = ensureArr('bufferViews');
     const newBvIdx = targetBvs.length;
-    targetBvs.push({
-      buffer: 0,
-      byteOffset: newByteOffset,
-      byteLength: dbv.byteLength,
-      ...(dbv.byteStride !== undefined ? { byteStride: dbv.byteStride } : {}),
-      ...(dbv.target !== undefined ? { target: dbv.target } : {}),
-    });
+
+    const meshoptExt = dbv.extensions?.EXT_meshopt_compression;
+    if (meshoptExt) {
+      const extBufIdx = ensureExternalBuffer(meshoptExt.buffer);
+      const fbBufIdx = ensureFallbackBuffer(dbv.byteLength);
+      targetBvs.push({
+        buffer: fbBufIdx,
+        byteLength: dbv.byteLength,
+        ...(dbv.byteStride !== undefined ? { byteStride: dbv.byteStride } : {}),
+        ...(dbv.target !== undefined ? { target: dbv.target } : {}),
+        extensions: {
+          EXT_meshopt_compression: {
+            ...meshoptExt,
+            buffer: extBufIdx,
+          },
+        },
+      });
+      const extsUsed = ensureArr('extensionsUsed');
+      if (!extsUsed.includes('EXT_meshopt_compression')) extsUsed.push('EXT_meshopt_compression');
+    } else {
+      const start = dbv.byteOffset ?? 0;
+      const slice = donor.bin.slice(start, start + dbv.byteLength);
+      const pad = (4 - (curBinLen % 4)) % 4;
+      if (pad > 0) {
+        binChunks.push(Buffer.alloc(pad, 0));
+        curBinLen += pad;
+      }
+      const newByteOffset = curBinLen;
+      binChunks.push(slice);
+      curBinLen += slice.length;
+      targetBvs.push({
+        buffer: 0,
+        byteOffset: newByteOffset,
+        byteLength: dbv.byteLength,
+        ...(dbv.byteStride !== undefined ? { byteStride: dbv.byteStride } : {}),
+        ...(dbv.target !== undefined ? { target: dbv.target } : {}),
+      });
+    }
 
     const targetAccs = ensureArr('accessors');
     const newAccIdx = targetAccs.length;
@@ -383,8 +443,46 @@ function main() {
   if (staticNodeIdx < 0) throw new Error('Level/Bake/Static not found in 21_heilongtan.glb');
 
   const existingStoneIdx = findNodeByPath(target.gltf.nodes, ['Level', 'Bake', 'Static', 'stone']);
-  if (existingStoneIdx >= 0) {
-    console.log(`Level/Bake/Static/stone already present at node ${existingStoneIdx}; skipping GLB append`);
+  const stoneMeshIdx = (target.gltf.meshes ?? []).findIndex(
+    (m: any) => m?.name === 'Ancient_Stones1_Heilongtan'
+  );
+  const stoneMeshCorrupted = (() => {
+    if (stoneMeshIdx < 0) return false;
+    const prim = target.gltf.meshes[stoneMeshIdx]?.primitives?.[0];
+    if (!prim) return true;
+    const posAcc = target.gltf.accessors[prim.attributes?.POSITION];
+    const posBv = posAcc ? target.gltf.bufferViews[posAcc.bufferView] : null;
+    if (!posBv) return true;
+    if (posBv.extensions?.EXT_meshopt_compression) return false;
+    // Uncompressed path: verify indices are in bounds.
+    if (prim.indices !== undefined) {
+      const idxAcc = target.gltf.accessors[prim.indices];
+      const idxBv = target.gltf.bufferViews[idxAcc.bufferView];
+      if (!idxBv || idxBv.buffer !== 0) return true;
+      const start = (idxBv.byteOffset ?? 0) + (idxAcc.byteOffset ?? 0);
+      const view = target.bin.subarray(start, start + idxAcc.count * 2);
+      for (let i = 0; i < idxAcc.count; i++) {
+        if (view.readUInt16LE(i * 2) >= posAcc.count) return true;
+      }
+    }
+    return false;
+  })();
+
+  if (existingStoneIdx >= 0 && !stoneMeshCorrupted) {
+    console.log(`Level/Bake/Static/stone already present and valid at node ${existingStoneIdx}; skipping GLB append`);
+  } else if (existingStoneIdx >= 0 && stoneMeshCorrupted) {
+    const donor = readGlb(DONOR_GLB);
+    const oldMesh = target.gltf.meshes[stoneMeshIdx];
+    const newMeshIdx = appendDonorStoneAsset(target, donor);
+    const fixedMesh = target.gltf.meshes.pop();
+    target.gltf.meshes[stoneMeshIdx] = fixedMesh;
+    // Keep existing material reference to avoid duplicating textures/materials if compatible.
+    if (oldMesh?.primitives?.[0]?.material !== undefined && fixedMesh?.primitives?.[0]) {
+      fixedMesh.primitives[0].material = oldMesh.primitives[0].material;
+    }
+    void newMeshIdx;
+    writeGlb(TARGET_GLB, target.gltf, target.bin);
+    console.log(`Repaired corrupted Ancient_Stones1_Heilongtan mesh ${stoneMeshIdx} in ${TARGET_GLB} with EXT_meshopt_compression`);
   } else {
     const donor = readGlb(DONOR_GLB);
     const meshIdx = appendDonorStoneAsset(target, donor);

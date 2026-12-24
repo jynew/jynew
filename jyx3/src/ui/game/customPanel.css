@@ -488,6 +488,18 @@
   white-space: nowrap;
   cursor: pointer;
   isolation: isolate;
+  transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, transform 0.08s ease, filter 0.12s ease;
+}
+
+.cp-btn:active:not(:disabled) {
+  transform: translateY(1px);
+  filter: brightness(0.92);
+  box-shadow: 0 1px 4px #2b1d0f2a;
+}
+
+.cp-btn:focus-visible {
+  outline: 2px solid #d4af68;
+  outline-offset: 2px;
 }
 
 .cp-btn--compact {
@@ -913,7 +925,8 @@
 .cp-column-items .cp-btn {
   width: 100%;
   min-height: 32px;
-  padding: 4px 6px;
+  padding: 5px 8px;
+  border-radius: 4px;
   font-size: 13px;
   letter-spacing: 0.02em;
   white-space: nowrap;

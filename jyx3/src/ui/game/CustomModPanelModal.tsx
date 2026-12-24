@@ -1210,18 +1210,7 @@ export const CustomModPanelModal: React.FC = () => {
               <div key={grp.id ?? `col_${gi}`} className="cp-column">
                 {grp.title && <div className="cp-column-title">{tMod(grp.title)}</div>}
                 <div className="cp-column-items">
-                  {items.map((act) => (
-                    <button
-                      key={act.id}
-                      type="button"
-                      data-testid={`custom-panel-action-${act.id}`}
-                      className={`cp-btn cp-btn--${act.tone ?? 'default'}`}
-                      disabled={act.disabled}
-                      onClick={() => void triggerAction(act)}
-                    >
-                      {tMod(act.label)}
-                    </button>
-                  ))}
+                  {items.map((act) => renderActionBtn(act, true))}
                 </div>
               </div>
             );

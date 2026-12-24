@@ -10,6 +10,7 @@ export interface ActiveModVideo {
   muted: boolean;
   volume: number;
   fit: 'contain' | 'cover';
+  skipLockMs: number;
 }
 
 interface MediaState {
@@ -58,6 +59,8 @@ export function playModVideo(path: string, opts: ModVideoOptions = {}): Promise<
   if (current) finishModVideo(current.id, 'skipped');
   const id = ++videoSeq;
   const volumeOpt = Number(opts.volume);
+  const skipLockOpt = opts.skipLockMs !== undefined ? Number(opts.skipLockMs) : NaN;
+  const skipLockMs = Number.isFinite(skipLockOpt) ? Math.max(0, skipLockOpt) : 2000;
   return new Promise<ModVideoOutcome>((resolve) => {
     pending.set(id, {
       resolve,
@@ -73,6 +76,7 @@ export function playModVideo(path: string, opts: ModVideoOptions = {}): Promise<
           ? Math.min(1, Math.max(0, volumeOpt))
           : Math.min(1, Math.max(0, audioEngine.getBgmVolume())),
         fit: opts.fit === 'cover' ? 'cover' : 'contain',
+        skipLockMs,
       },
     });
   });

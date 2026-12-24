@@ -676,7 +676,10 @@ export function BattleHUD({
             )}
           </aside>
         )}
-        {menu && u && role && (
+        {menu && u && role && (() => {
+          const hasMoveDefault = canMove && shown('move');
+          const hasItemDefault = !hasMoveDefault && index === -1 && shown('item');
+          return (
           <nav className="battle-actions" aria-label={tr('战斗指令')}>
             {canMove && shown('move') && (
               <button data-key="m" data-default disabled={off('move')} onClick={() => setBattleMode({ mode: 'move' })}>
@@ -705,7 +708,7 @@ export function BattleHUD({
             {shown('item') && (
               <button
                 data-key="b"
-                data-default={(!canMove && index === -1) || undefined}
+                data-default={hasItemDefault || undefined}
                 disabled={off('item')}
                 onClick={() => setBag(true)}
               >
@@ -721,7 +724,12 @@ export function BattleHUD({
               </button>
             )}
             {shown('rest') && (
-              <button data-key="c" disabled={off('rest')} onClick={performBattleRest}>
+              <button
+                data-key="c"
+                data-default={(!hasMoveDefault && index === -1 && !shown('item')) || undefined}
+                disabled={off('rest')}
+                onClick={performBattleRest}
+              >
                 <Moon />
                 {tr('休息')}
                 <KeyHint keyName="C" />
@@ -745,7 +753,8 @@ export function BattleHUD({
               </button>
             )}
           </nav>
-        )}
+          );
+        })()}
         <footer
           className={
             'battle-dock' +
@@ -802,7 +811,7 @@ export function BattleHUD({
               {skills.map(({ def, level, ok }, i) => (
                 <button
                   key={def.id}
-                  data-default={(!canMove && index === i) || undefined}
+                  data-default={(!(canMove && shown('move')) && index === i) || undefined}
                   disabled={!ok || disabledActs.has('attack')}
                   data-key={i < 9 ? String(i + 1) : undefined}
                   onPointerEnter={() => setHovered(def.id)}

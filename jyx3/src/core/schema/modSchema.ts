@@ -539,6 +539,23 @@ export const SceneAtmosphereSchema = z.object({
 }).partial();
 export type SceneAtmosphere = z.infer<typeof SceneAtmosphereSchema>;
 
+export const SceneVfxEmitterSchema = z.object({
+  id: z.string().min(1),
+  kind: z.enum(['smoke']).default('smoke'),
+  position: Vec3Schema,
+  targetNodePath: z.string().optional(),
+  color: z.string().default('#ffffff'),
+  opacity: z.number().min(0).max(1).default(0.5),
+  size: z.number().min(0.05).max(10).default(1.0),
+  speed: z.number().min(0).max(10).default(0.25),
+  lifetime: z.number().min(0.2).max(30).default(6),
+  spread: z.number().min(0).max(5).default(0.15),
+  maxParticles: z.number().int().min(1).max(120).default(30),
+  textureUrl: z.string().optional(),
+  prewarm: z.boolean().default(true),
+});
+export type SceneVfxEmitter = z.infer<typeof SceneVfxEmitterSchema>;
+
 export const SceneDefSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -552,6 +569,7 @@ export const SceneDefSchema = z.object({
   noNavAgent: z.boolean().optional(),
   shadowOnlyNodePaths: z.array(z.string()).optional(),
   hiddenSelfNodePaths: z.array(z.string()).optional(),
+  sceneVfx: z.array(SceneVfxEmitterSchema).optional(),
   theme: SceneThemeSchema.default('village'),
   atmosphere: SceneAtmosphereSchema.optional(),
   groundSize: z.number().min(20).max(320).default(64),

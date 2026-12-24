@@ -27,7 +27,31 @@ describe('Row 162: JYX2 Heilongtan (scene 21) stone road & rectangular enter tri
     expect(stone.children).toHaveLength(233);
     const firstChild = gltf.nodes[stone.children[0]];
     expect(typeof firstChild.mesh).toBe('number');
-    expect(gltf.meshes[firstChild.mesh]?.primitives?.length).toBeGreaterThan(0);
+    const prim = gltf.meshes[firstChild.mesh]?.primitives?.[0];
+    expect(prim).toBeTruthy();
+
+    // Verify vertex/index buffer integrity (Row 221-2: must not contain stripped/corrupted meshopt bytes).
+    const posAcc = gltf.accessors[prim.attributes.POSITION];
+    const posBv = gltf.bufferViews[posAcc.bufferView];
+    expect(posBv).toBeTruthy();
+    const posExt = posBv.extensions?.EXT_meshopt_compression;
+    if (posExt) {
+      const extBuf = gltf.buffers[posExt.buffer];
+      expect(typeof extBuf?.uri).toBe('string');
+      const absExt = path.resolve(path.dirname(glbPath), extBuf.uri);
+      expect(fs.existsSync(absExt)).toBe(true);
+      const extStat = fs.statSync(absExt);
+      expect((posExt.byteOffset ?? 0) + posExt.byteLength).toBeLessThanOrEqual(extStat.size);
+      expect(gltf.extensionsUsed).toContain('EXT_meshopt_compression');
+    } else {
+      const binStart = 20 + jsonLen + 8;
+      const idxAcc = gltf.accessors[prim.indices];
+      const idxBv = gltf.bufferViews[idxAcc.bufferView];
+      const start = binStart + (idxBv.byteOffset ?? 0) + (idxAcc.byteOffset ?? 0);
+      for (let i = 0; i < idxAcc.count; i++) {
+        expect(buf.readUInt16LE(start + i * 2)).toBeLessThan(posAcc.count);
+      }
+    }
   });
 
   it('uses non-overlapping rectangular halfExtents so event 416 does not immediately trigger 434', () => {

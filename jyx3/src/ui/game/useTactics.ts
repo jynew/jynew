@@ -261,8 +261,22 @@ export function useTactics(renderer: RefObject<SceneRenderer | null>, onConsoleK
       return true;
     }
     if (cmd === 'accept') {
-      if (selecting) confirm();
-      // Consume accept outside selection so Space/Enter never falls through to navigation and toggles top-bar "敌方范围".
+      if (selecting) {
+        confirm();
+        return true;
+      }
+      if (!manual) return true;
+      // Allow Enter/Space to activate an explicitly focused tactical menu button (e.g. 查看敌人/状态/休息),
+      // while still swallowing unfocused accepts so navigation never falls back to top-bar "敌方范围".
+      const active = typeof document !== 'undefined' ? document.activeElement : null;
+      if (
+        active instanceof HTMLElement &&
+        Boolean(active.closest('[data-game-scope="tactical"]')) &&
+        active.matches('button:not(:disabled), [role="button"]') &&
+        active.getAttribute('aria-disabled') !== 'true'
+      ) {
+        return false;
+      }
       return true;
     }
     if (selecting && cmd in directions) {

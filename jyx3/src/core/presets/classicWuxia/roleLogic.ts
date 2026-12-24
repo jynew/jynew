@@ -618,7 +618,13 @@ function applyExpAndLevelUpImpl(
         next.wuxuechangshi += manual.wuxueGain ?? 0;
         next.pinde += manual.pindeGain ?? 0;
         if (manual.grantsZuoyouhubo) next.zuoyouhubo = true;
-        if (manual.setsMpType) next.mpType = manual.setsMpType;
+        if (manual.setsMpType) {
+          const prevMpType = next.mpType;
+          next.mpType = manual.setsMpType;
+          if (prevMpType !== manual.setsMpType && manual.setsMpType === 'harmony') {
+            logs.push(t('{name} 内力已调和！', { name: tMod(next.name) }));
+          }
+        }
         next.hp += manual.maxHp;
         next.mp += manual.maxMp;
         next = limitRoleAttrs(next, true, hooks);

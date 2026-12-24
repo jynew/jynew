@@ -5,7 +5,13 @@ import { LuaFactory } from 'wasmoon';
 import { validateMod } from '../src/core/mod/validateMod';
 import { applyRoguelikeTsScripts } from '../src/data/roguelikeTsScripts';
 import { transpileLuaEventToTs } from './luaToTsTranspiler';
-import { assignRoamingShopEvents, dedupeChestIds, makeSlotTriggersRepeatable } from './jyx2ImportFixups';
+import {
+  applyJyx2GameplayFixups,
+  assignRoamingShopEvents,
+  dedupeChestIds,
+  deferShadowingSlotEvents,
+  makeSlotTriggersRepeatable,
+} from './jyx2ImportFixups';
 import { resolveModRules } from '../src/core/rules/modRules';
 import type {
   BattleDef,
@@ -2182,8 +2188,9 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
   const chestIdsRenamed = dedupeChestIds(scenes);
   const triggersMadeRepeatable = makeSlotTriggersRepeatable(scenes);
   const roamingShopEvents = assignRoamingShopEvents(scenes, shops, luaScripts);
+  const shadowedSlotsDeferred = deferShadowingSlotEvents(scenes, luaScripts);
   console.log(
-    `[Import ${opts.modFolder}] fixups: ${chestIdsRenamed} duplicate chest ids, ${triggersMadeRepeatable} once-triggers, ${roamingShopEvents} roaming shop events`
+    `[Import ${opts.modFolder}] fixups: ${chestIdsRenamed} duplicate chest ids, ${triggersMadeRepeatable} once-triggers, ${roamingShopEvents} roaming shop events, ${shadowedSlotsDeferred} shadowed slots deferred`
   );
 
   const moneyId = settingsMap.get('MONEY_ID') ?? '174';
@@ -2237,6 +2244,11 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
       })
     ),
   };
+
+  if (opts.modFolder === 'JYX2' && baseMod.scripts) {
+    const jyx2Fixes = applyJyx2GameplayFixups(baseMod.scenes, baseMod.scripts);
+    console.log(`[Import JYX2] gameplay fixes applied: ${jyx2Fixes}`);
+  }
 
   // Validate the actual shipped scripts. The roguelike event loop is authored
   // in TypeScript and deliberately replaces the archived Lua events.

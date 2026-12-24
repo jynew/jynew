@@ -515,6 +515,8 @@ export interface ModVideoOptions {
   volume?: number;
   /** How the video fills the screen (default `'contain'`). */
   fit?: 'contain' | 'cover';
+  /** Milliseconds after playback starts during which skip keys/clicks are ignored (default `2000`; `0` disables). */
+  skipLockMs?: number;
 }
 
 /** `sdk.net.request` input (see `src/core/runtime/modNet.ts`). */

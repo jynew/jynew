@@ -37,6 +37,24 @@ import { useLocale } from '../common/useI18n';
 
 type MenuSubView = 'home' | 'name' | 'stats' | 'load' | 'settings' | 'info';
 
+export function stepRollCheatBuffer(
+  buf: string,
+  rawKey: string,
+  repeat = false
+): { buf: string; triggered: boolean; suppress: boolean } {
+  if (repeat || rawKey.length !== 1) return { buf, triggered: false, suppress: false };
+  const k = rawKey.toLowerCase();
+  const suppress =
+    (k === 'a' && buf.endsWith('b')) ||
+    (k === 'e' && buf.endsWith('bab')) ||
+    (k === 'r' && buf.endsWith('babe'));
+  const next = (buf + k).slice(-8);
+  if (next === 'baberuth') {
+    return { buf: '', triggered: true, suppress: true };
+  }
+  return { buf: next, triggered: false, suppress };
+}
+
 export const TitleScreen: React.FC = () => {
   useLocale();
   const {
@@ -131,16 +149,12 @@ export const TitleScreen: React.FC = () => {
     return addKeyInterceptor((e, ctx) => {
       if (ctx.phase !== 'down' || ctx.scope !== 'stats') return false;
       if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return false;
-      if (e.key.length !== 1) return false;
-      const next = (buf + e.key.toLowerCase()).slice(-6);
-      const suppressReroll = e.key.toLowerCase() === 'r' && buf.endsWith('bab');
-      buf = next;
-      if (buf === 'babrth') {
-        buf = '';
+      const step = stepRollCheatBuffer(buf, e.key, e.repeat);
+      buf = step.buf;
+      if (step.triggered) {
         handleRerollRef.current(true);
-        return true;
       }
-      return suppressReroll;
+      return step.suppress;
     });
   }, [subView]);
 

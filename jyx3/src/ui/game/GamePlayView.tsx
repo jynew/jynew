@@ -136,6 +136,43 @@ const WuxiaSealMenuIcon: React.FC = () => { useLocale(); return (
   </svg>
 ); };
 
+const EventTraceHudBadge: React.FC = () => {
+  useLocale();
+  const enabled = useGameStore((s) => s.eventTraceEnabled);
+  const stack = useGameStore((s) => s.activeEventStack);
+  const last = useGameStore((s) => s.lastEventTrace);
+  if (!enabled) return null;
+  const active = stack.length > 0 ? stack[stack.length - 1] : null;
+  const fmt = (entry: NonNullable<typeof active>) => {
+    const core = entry.scriptKey
+      ? `${entry.id} (${entry.scriptKey}${entry.exportName ? `#${entry.exportName}` : ''})`
+      : entry.id;
+    const extras: string[] = [];
+    if (entry.sceneId) extras.push(tr('场景 {id}', { id: entry.sceneId }));
+    if (entry.eventIndex !== undefined) extras.push(tr('槽位 {id}', { id: entry.eventIndex }));
+    return extras.length ? `${core} · ${extras.join(' · ')}` : core;
+  };
+  return (
+    <div
+      data-testid="event-trace-hud"
+      className="pointer-events-none fixed left-3 top-3 z-[75] max-w-[min(92vw,540px)] rounded-md border border-amber-400/50 bg-stone-950/85 px-2.5 py-1 font-mono text-[11px] leading-snug text-amber-100 shadow-lg backdrop-blur-sm"
+    >
+      {active ? (
+        <span>
+          <span className="text-emerald-300">{tr('当前脚本：')}</span>
+          {fmt(active)}
+          {stack.length > 1 && <span className="ml-1.5 text-stone-400">({stack.length})</span>}
+        </span>
+      ) : (
+        <span className="text-stone-300">
+          {tr('最近脚本：')}
+          {last ? fmt(last) : tr('暂无')}
+        </span>
+      )}
+    </div>
+  );
+};
+
 export const GamePlayView: React.FC = () => {
   useLocale();
   useModHotkeys();
@@ -1358,6 +1395,7 @@ export const GamePlayView: React.FC = () => {
           </div>
         ))}
       </div>
+      <EventTraceHudBadge />
       {/* Modals */}
       <DialogueModal />
       <ShopModal />

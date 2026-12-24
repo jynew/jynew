@@ -90,3 +90,202 @@ export function assignRoamingShopEvents(
   }
   return changed;
 }
+
+/**
+ * In Unity's BoxCollider raycast order, an earlier slot `B` sitting in front of slot `A`
+ * shadowed `A` even when `A` mistakenly kept its post-event `m_InteractiveEventId = X` in the
+ * scene asset (e.g. SAMPLE scene 0: bed `npc_0_3_1` had `lua:4`, while corpse `events/1` sets
+ * slot 3 to `4` after burial). When `A` and `B` overlap horizontally (< 0.8m) and a reachable
+ * script on `B` explicitly assigns `X` to `A.eventIndex`, defer `A.eventId` so `B` runs first.
+ */
+export function deferShadowingSlotEvents(
+  scenes: SceneDef[],
+  luaScripts: Record<string, string>
+): number {
+  let deferred = 0;
+  const parseId = (v?: string): number => {
+    if (!v) return -1;
+    const raw = v.startsWith('lua:') ? v.slice(4) : v;
+    const n = Number(raw);
+    return Number.isInteger(n) && n >= 0 ? n : -1;
+  };
+  const modRe = /\bModifyEvent\s*\(\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*-?\d+\s*,\s*-?\d+\s*,\s*(-?\d+)\b/g;
+
+  for (const scene of scenes) {
+    type SlotEntry = {
+      eventIndex: number;
+      eventId?: string;
+      position: { x: number; z: number };
+      clear: () => void;
+    };
+    const slots: SlotEntry[] = [];
+    for (const n of scene.npcs) {
+      if (n.eventIndex === undefined) continue;
+      slots.push({
+        eventIndex: n.eventIndex,
+        eventId: n.eventId,
+        position: n.position,
+        clear: () => { n.eventId = undefined; },
+      });
+    }
+    for (const c of scene.chests) {
+      if (c.eventIndex === undefined) continue;
+      slots.push({
+        eventIndex: c.eventIndex,
+        eventId: c.eventId,
+        position: c.position,
+        clear: () => { c.eventId = undefined; },
+      });
+    }
+
+    // Collect scripts reachable via trigger -> ModifyEvent on slots in this scene.
+    const reachableBySlot = new Map<number, Set<number>>();
+    const addReach = (slotIdx: number, evId: number) => {
+      if (evId < 0) return;
+      let s = reachableBySlot.get(slotIdx);
+      if (!s) {
+        s = new Set();
+        reachableBySlot.set(slotIdx, s);
+      }
+      s.add(evId);
+    };
+    for (const slot of slots) addReach(slot.eventIndex, parseId(slot.eventId));
+    for (const trig of scene.triggers) {
+      if (trig.eventIndex === undefined) continue;
+      const trigEv = parseId(trig.eventId);
+      const code = trigEv >= 0 ? luaScripts[String(trigEv)] : undefined;
+      if (!code) continue;
+      for (const m of code.matchAll(modRe)) {
+        const sc = Number(m[1]);
+        const idx = Number(m[2]);
+        const newEv = Number(m[3]);
+        if ((sc === -2 || String(sc) === scene.id) && idx >= 0 && newEv >= 0) {
+          addReach(idx, newEv);
+        }
+      }
+    }
+
+    for (const slotA of slots) {
+      const evA = parseId(slotA.eventId);
+      if (evA < 0) continue;
+      let shadowed = false;
+      for (const slotB of slots) {
+        if (slotB === slotA || slotB.eventIndex === slotA.eventIndex) continue;
+        const dist = Math.hypot(
+          slotA.position.x - slotB.position.x,
+          slotA.position.z - slotB.position.z
+        );
+        if (dist >= 0.8) continue;
+        const scriptsB = reachableBySlot.get(slotB.eventIndex);
+        if (!scriptsB) continue;
+        for (const evB of scriptsB) {
+          const code = luaScripts[String(evB)];
+          if (!code) continue;
+          for (const m of code.matchAll(modRe)) {
+            const sc = Number(m[1]);
+            const idx = Number(m[2]);
+            const newEv = Number(m[3]);
+            if (
+              (sc === -2 || String(sc) === scene.id) &&
+              idx === slotA.eventIndex &&
+              newEv === evA
+            ) {
+              shadowed = true;
+              break;
+            }
+          }
+          if (shadowed) break;
+        }
+        if (shadowed) break;
+      }
+      if (shadowed) {
+        slotA.clear();
+        deferred++;
+      }
+    }
+  }
+  return deferred;
+}
+
+/**
+ * Targeted JYX2-remake data & story-script parity/softlock fixes (Row 221).
+ * Applied only when importing `JYX2` so other MODs remain untouched.
+ */
+export function applyJyx2GameplayFixups(
+  scenes: SceneDef[],
+  scripts: Record<string, string>
+): number {
+  let fixes = 0;
+
+  // 221-1: Yanji Home — taking 天王保命丹 (events/24) after 胡斐 enters party must not overwrite
+  // slot 1 from 28 (kill Yanji / 七心海棠) to 29 -> 21. Also let events/29 and events/21 recover.
+  if (typeof scripts['events/24'] === 'string') {
+    const next24 = scripts['events/24'].replace(
+      /await ctx\.modifyEvent\(-2,\s*1,\s*-2,\s*-2,\s*29,\s*-2,\s*-2,\s*-2,\s*-2,\s*-2,\s*-2,\s*-2,\s*-2\);/,
+      `if (ctx.judgeEventNum(1, 21) || ctx.judgeEventNum(1, 26)) {\n    await ctx.modifyEvent(-2, 1, -2, -2, 29, -2, -2, -2, -2, -2, -2, -2, -2);\n  }`
+    );
+    if (next24 !== scripts['events/24']) {
+      scripts['events/24'] = next24;
+      fixes++;
+    }
+  }
+  if (typeof scripts['events/29'] === 'string') {
+    const next29 = scripts['events/29'].replace(
+      /await ctx\.modifyEvent\(-2,\s*-2,\s*-2,\s*-2,\s*21,\s*-2,\s*-2,\s*-2,\s*-2,\s*-2,\s*-2,\s*-2,\s*-2\);/,
+      `await ctx.modifyEvent(-2, -2, -2, -2, ctx.inTeam(1) ? 28 : 21, -2, -2, -2, -2, -2, -2, -2, -2);`
+    );
+    if (next29 !== scripts['events/29']) {
+      scripts['events/29'] = next29;
+      fixes++;
+    }
+  }
+  if (typeof scripts['events/21'] === 'string' && !scripts['events/21'].includes('ctx.inTeam(1)')) {
+    scripts['events/21'] = `import type { StoryContext } from 'jyx3';\nimport { run as runYanjiKill } from './28';\n\nexport async function run(ctx: StoryContext): Promise<void> {\n  if (ctx.inTeam(1)) {\n    await ctx.modifyEvent(-2, 1, 1, -2, 28, -2, -2, -2, -2, -2, -2, -2, -2);\n    await ctx.modifyEvent(-2, 5, 0, 0, -1, -1, -1, -2, -2, -2, -2, -2, -2);\n    await runYanjiKill(ctx);\n    return;\n  }\n  await ctx.talk(4, "少侠请随便看看，有什么喜欢的就拿去吧。", "talkname4", 0);\n}\n`;
+    fixes++;
+  }
+
+  // 221-4a: Binghuodao scene 72 — unbind static Bed_2 from 金毛 chest entity & fix displayName.
+  const s72 = scenes.find((s) => s.id === '72');
+  const jinmao = s72?.npcs.find((n) => n.id === 'npc_72_4_1');
+  if (jinmao) {
+    jinmao.targetNodePaths = ['Level/Dynamic/金毛'];
+    jinmao.displayName = '一撮金毛';
+    fixes++;
+  }
+
+  // 221-4b: Binghuodao events/74 — recover saves where 张无忌 is in party but exit trigger 62 was skipped.
+  if (typeof scripts['events/74'] === 'string' && !scripts['events/74'].includes('ctx.inTeam(9)')) {
+    scripts['events/74'] = `import type { StoryContext } from 'jyx3';\nimport { run as runXieXunReunion } from './63';\n\nexport async function run(ctx: StoryContext): Promise<void> {\n  if (ctx.inTeam(9)) {\n    await ctx.modifyEvent(-2, 2, -2, -2, 63, -2, -2, -2, -2, -2, -2, -2, -2);\n    await ctx.modifyEvent(-2, 3, -2, -2, -1, -1, -1, -2, -2, -2, -2, -2, -2);\n    await runXieXunReunion(ctx);\n    return;\n  }\n  await ctx.talk(13, "别以为我谢逊眼睛瞎了就好对付，想拿屠龙宝刀就来吧。", "talkname13", 0);\n  await ctx.talk(0, "你我无冤无仇，我们干嘛动手。", "talkname0", 1);\n}\n`;
+    fixes++;
+  }
+
+  // 221-4c: Hudiegu events/92 — when 张无忌 is already in party, flow directly into events/93 reunion.
+  if (typeof scripts['events/92'] === 'string' && !scripts['events/92'].includes('./93')) {
+    scripts['events/92'] = `import type { StoryContext } from 'jyx3';\nimport { run as runHuQingniuReunion } from './93';\n\nexport async function run(ctx: StoryContext): Promise<void> {\n  await ctx.talk(16, "你是谁，到我蝴蝶谷中做什么？若是要求医就快滚吧，我不会医治你的。", "talkname16", 0);\n  await ctx.talk(0, "你这么生气干什么，我好好的干嘛需要医疗，神经病！", "talkname0", 1);\n  await ctx.talk(16, "那就快滚吧。", "talkname16", 0);\n  await ctx.talk(0, "…………", "talkname0", 1);\n  await ctx.modifyEvent(-2, -2, -2, -2, 93, -1, -1, -2, -2, -2, -2, -2, -2);\n  await ctx.modifyEvent(73, 1, -2, -2, 103, -1, -1, -2, -2, -2, -2, -2, -2);\n  if (ctx.inTeam(9)) {\n    await runHuQingniuReunion(ctx);\n  }\n}\n`;
+    fixes++;
+  }
+
+  // 221-7: Heimuya scene 26 — give renwoxing placeholder proper displayName & ensure trig_26_1_0 binding.
+  const s26 = scenes.find((s) => s.id === '26');
+  const rwxNpc = s26?.npcs.find((n) => n.id === 'npc_26_55_30');
+  if (rwxNpc && rwxNpc.displayName === 'renwoxing') {
+    rwxNpc.displayName = '任我行';
+    fixes++;
+  }
+  const rwxTrig = s26?.triggers.find((t) => t.id === 'trig_26_1_0');
+  if (rwxTrig && (!rwxTrig.targetNodePaths || rwxTrig.targetNodePaths.length === 0)) {
+    rwxTrig.targetNodePaths = ['Level/NPC/renwoxing'];
+    fixes++;
+  }
+
+  // 221-3: Yaowangzhuang scene 49 — Unity BoxCollider scale (2,1,50) -> halfExtents { x: 1, z: 25 }
+  // so the doorway barrier does not swallow the blue flower at (-27.18, 5.58).
+  const s49 = scenes.find((s) => s.id === '49');
+  const ywzTrig1 = s49?.triggers.find((t) => t.id === 'trig_49_1_0');
+  if (ywzTrig1 && !ywzTrig1.halfExtents) {
+    ywzTrig1.halfExtents = { x: 1, z: 25 };
+    fixes++;
+  }
+
+  return fixes;
+}

@@ -199,7 +199,7 @@ export const SystemModal: React.FC<{
   initialView?: 'menu' | 'console';
 }> = ({ onClose, initialView = 'menu' }) => {
   useLocale();
-  const { exitToTitle, runDebugCommand, modExtensionRuntime, checkCanOpenConsole } = useGameStore();
+  const { exitToTitle, runDebugCommand, modExtensionRuntime, checkCanOpenConsole, debugLogs, clearDebugLogs } = useGameStore();
   const consoleGate = checkCanOpenConsole('menu');
   const [view, setView] = useState<'menu' | 'save' | 'load' | 'settings' | 'console'>(initialView);
   const [confirmExit, setConfirmExit] = useState(false);
@@ -224,8 +224,13 @@ export const SystemModal: React.FC<{
   };
 
   useEffect(() => {
-    if (view === 'console') mergeConsoleEntries(modExtensionRuntime?.getLogs() ?? []);
-  }, [view, modExtensionRuntime]);
+    if (view === 'console') {
+      const merged = [...(modExtensionRuntime?.getLogs() ?? []), ...debugLogs].sort(
+        (a, b) => a.timestamp - b.timestamp
+      );
+      mergeConsoleEntries(merged);
+    }
+  }, [view, modExtensionRuntime, debugLogs]);
 
   const handleExecConsole = async () => {
     const raw = cmdInput.trim();
@@ -310,7 +315,10 @@ export const SystemModal: React.FC<{
                 <button
                   type="button"
                   className="rounded border border-stone-700 px-2 py-0.5 text-[10px] text-stone-400 hover:text-stone-100"
-                  onClick={() => setConsoleEntries([])}
+                  onClick={() => {
+                    setConsoleEntries([]);
+                    clearDebugLogs();
+                  }}
                 >
                   {t('清空')}
                 </button>

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useResolvedAssetUrl } from '../../assets/assetResolver';
 import { finishModVideo, registerVideoOverlay, useMediaStore, type ActiveModVideo } from '../../store/mediaStore';
 import { t } from '../../core/i18n';
@@ -11,13 +11,51 @@ const VideoPlayer: React.FC<{ video: ActiveModVideo }> = ({ video }) => {
   useLocale();
   const src = useResolvedAssetUrl(video.path);
   const ref = useRef<HTMLVideoElement | null>(null);
+  const [canSkip, setCanSkip] = useState(video.skipLockMs <= 0);
+  const unlockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const canSkipRef = useRef(canSkip);
+  canSkipRef.current = canSkip;
+
+  const scheduleUnlock = (delayMs: number) => {
+    if (canSkipRef.current || unlockTimerRef.current) return;
+    if (delayMs <= 0) {
+      setCanSkip(true);
+      return;
+    }
+    unlockTimerRef.current = setTimeout(() => {
+      unlockTimerRef.current = null;
+      setCanSkip(true);
+    }, delayMs);
+  };
+
+  useEffect(() => {
+    if (video.skipLockMs <= 0) {
+      setCanSkip(true);
+      return;
+    }
+    setCanSkip(false);
+    // Safety fallback so a stalled stream never soft-locks the overlay.
+    const fallback = setTimeout(() => {
+      setCanSkip(true);
+    }, video.skipLockMs + 2000);
+    return () => {
+      clearTimeout(fallback);
+      if (unlockTimerRef.current) {
+        clearTimeout(unlockTimerRef.current);
+        unlockTimerRef.current = null;
+      }
+    };
+  }, [video.id, video.skipLockMs]);
 
   // Skip keys win over every other key handler while the video shows.
+  // Always return true (even while locked) so keys never leak to DialogueModal behind it.
   useEffect(
     () =>
       addKeyInterceptor((event, ctx) => {
         if (ctx.phase !== 'down') return true;
-        if (video.skippable && SKIP_KEYS.has(ctx.key) && !event.repeat) finishModVideo(video.id, 'skipped');
+        if (video.skippable && canSkipRef.current && SKIP_KEYS.has(ctx.key) && !event.repeat) {
+          finishModVideo(video.id, 'skipped');
+        }
         return true;
       }),
     [video.id, video.skippable]
@@ -56,11 +94,11 @@ const VideoPlayer: React.FC<{ video: ActiveModVideo }> = ({ video }) => {
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        cursor: video.skippable ? 'pointer' : 'default',
+        cursor: video.skippable && canSkip ? 'pointer' : 'default',
       }}
       onClick={(e) => {
         e.stopPropagation();
-        if (video.skippable) finishModVideo(video.id, 'skipped');
+        if (video.skippable && canSkipRef.current) finishModVideo(video.id, 'skipped');
       }}
     >
       {src && (
@@ -70,12 +108,13 @@ const VideoPlayer: React.FC<{ video: ActiveModVideo }> = ({ video }) => {
           playsInline
           muted={video.muted}
           preload="auto"
+          onPlaying={() => scheduleUnlock(video.skipLockMs)}
           onEnded={() => finishModVideo(video.id, 'ended')}
           onError={() => finishModVideo(video.id, 'error')}
           style={{ width: '100%', height: '100%', objectFit: video.fit, pointerEvents: 'none' }}
         />
       )}
-      {video.skippable && (
+      {video.skippable && canSkip && (
         <span
           aria-hidden="true"
           style={{

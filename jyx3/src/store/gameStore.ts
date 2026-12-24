@@ -54,6 +54,7 @@ import { runEventGraph, type EventRuntimeBridge } from '../core/events/eventRunn
 import { toLuaArray, type BattleExtraUnitSpec, type BattlePartySelectConfig, type CoreHookInvoker } from '../core/extensions/coreHookTypes';
 import type {
   ModExtensionHostAdapter,
+  ModExtensionLogEntry,
   ModOpenBagOptions,
   ModTeleportOptions,
 } from '../core/extensions/coreHookTypes';
@@ -500,6 +501,11 @@ interface GameStoreState {
   pendingCastration: { itemId: string; roleIndex: number } | null;
   isEventRunning: boolean;
   isEventBlockingInput: boolean;
+  eventTraceEnabled: boolean;
+  activeEventStack: EventTraceEntry[];
+  lastEventTrace: EventTraceEntry | null;
+  debugLogs: ModExtensionLogEntry[];
+  clearDebugLogs: () => void;
   isTimelineActive: boolean;
   cutsceneWaitActive: boolean;
   cutsceneQueue: CutsceneCommand[];
@@ -1846,7 +1852,48 @@ const CONSOLE_ROLE_ATTRS: Record<string, keyof RoleInstance> = {
 
 /** Built-in console command list (MOD commands are appended by `help`). */
 export const debugConsoleHelp = () =>
-  tr('tp <场景> | event <事件> | battle <战斗> | item <物品> [数量] | silver <数量> | attr [角色] <属性> <值> | levelup [角色] [次数] | exp [角色] <数量> | learn [角色] <武功> | heal | win | whosyourdad [0|1] | quickbattle [0|1] | zuoyouhubo [0|1] | transportwei | openall | help');
+  tr('tp <场景> | event <事件> | battle <战斗> | item <物品> [数量] | silver <数量> | attr [角色] <属性> <值> | levelup [角色] [次数] | exp [角色] <数量> | learn [角色] <武功> | heal | win | whosyourdad [0|1] | quickbattle [0|1] | zuoyouhubo [0|1] | eventlog [0|1] | transportwei | openall | help');
+
+export interface EventTraceEntry {
+  id: string;
+  scriptKey?: string;
+  exportName?: string;
+  eventIndex?: number;
+  sceneId?: string;
+  kind: 'script' | 'eventGraph' | 'api' | 'subscript';
+}
+
+function appendEventTraceLog(
+  set: (partial: Partial<GameStoreState> | ((s: GameStoreState) => Partial<GameStoreState>)) => void,
+  get: () => GameStoreState,
+  phase: 'start' | 'end',
+  entry: EventTraceEntry
+): void {
+  if (!get().eventTraceEnabled) return;
+  const label = entry.scriptKey
+    ? `${entry.id} (${entry.scriptKey}${entry.exportName ? `#${entry.exportName}` : ''})`
+    : entry.id;
+  const metaParts: string[] = [];
+  if (entry.sceneId) metaParts.push(tr('场景 {id}', { id: entry.sceneId }));
+  if (entry.eventIndex !== undefined) metaParts.push(tr('槽位 {id}', { id: entry.eventIndex }));
+  const msg =
+    phase === 'start'
+      ? tr('[事件开始] {label}{meta}', {
+          label,
+          meta: metaParts.length ? ` · ${metaParts.join(' · ')}` : '',
+        })
+      : tr('[事件结束] {label}', { label });
+  if (typeof console !== 'undefined' && typeof console.info === 'function') {
+    console.info(`[JYX3 EventTrace] ${msg}`);
+  }
+  const logEntry: ModExtensionLogEntry = {
+    level: 'info',
+    message: msg,
+    timestamp: Date.now(),
+    scriptKey: entry.scriptKey ?? entry.id,
+  };
+  set((s) => ({ debugLogs: [...s.debugLogs, logEntry].slice(-200) }));
+}
 
 let debugInvincibleUnsub: (() => void) | null = null;
 /** Console `quickbattle 1`: battles are won without being fought. */
@@ -2093,6 +2140,18 @@ async function runBuiltinDebugCommand(
       pushToast(on ? tr('主角左右互搏：开') : tr('主角左右互搏：关'), 'success');
       return false;
     }
+    case 'eventlog':
+    case 'scriptid':
+    case 'trace': {
+      const rawArg = args[0]?.toLowerCase();
+      const next =
+        rawArg === undefined
+          ? !get().eventTraceEnabled
+          : rawArg === '1' || rawArg === 'on' || rawArg === 'true';
+      set({ eventTraceEnabled: next });
+      pushToast(next ? tr('事件脚本追踪：开') : tr('事件脚本追踪：关'), 'info');
+      return false;
+    }
     case 'transportwei': {
       if (needRuntime()) return false;
       const inn = moveWeiToAnotherInn(get, set);
@@ -2236,6 +2295,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   pendingCastration: null,
   isEventRunning: false,
   isEventBlockingInput: false,
+  eventTraceEnabled: false,
+  activeEventStack: [],
+  lastEventTrace: null,
+  debugLogs: [],
+  clearDebugLogs: () => set({ debugLogs: [] }),
   isTimelineActive: false,
   cutsceneWaitActive: false,
   cutsceneQueue: [],
@@ -3486,7 +3550,26 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       const runSubScript = async (subRef: string) => {
         const extRt = await ensureModExtensionRuntime(get, set);
         if (!extRt || extRt.isDisposed()) return;
-        await extRt.runEventScript(subRef, luaHost);
+        const traceEntry: EventTraceEntry = {
+          id: subRef,
+          scriptKey: subRef.split('#')[0],
+          exportName: subRef.includes('#') ? subRef.split('#')[1] : undefined,
+          sceneId: get().runtime?.sceneId,
+          kind: 'subscript',
+        };
+        set((s) => ({
+          activeEventStack: [...s.activeEventStack, traceEntry],
+          lastEventTrace: traceEntry,
+        }));
+        appendEventTraceLog(set, get, 'start', traceEntry);
+        try {
+          await extRt.runEventScript(subRef, luaHost);
+        } finally {
+          appendEventTraceLog(set, get, 'end', traceEntry);
+          set((s) => ({
+            activeEventStack: s.activeEventStack.filter((e) => e !== traceEntry),
+          }));
+        }
       };
       const enqueueAsyncCmd = (cmdData: Omit<CutsceneCommand, 'id'>, fallbackMs = 1200) => {
         const id = nextCutsceneCmdId++;
@@ -4953,7 +5036,25 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (parsed.kind === 'disabled') return;
 
     if (parsed.kind === 'api' && parsed.apiName) {
-      await get().invokeCustomLuaApi(parsed.apiName, []);
+      const apiTrace: EventTraceEntry = {
+        id: `api:${parsed.apiName}`,
+        eventIndex: ctx.eventIndex,
+        sceneId: get().runtime?.sceneId,
+        kind: 'api',
+      };
+      set((s) => ({
+        activeEventStack: [...s.activeEventStack, apiTrace],
+        lastEventTrace: apiTrace,
+      }));
+      appendEventTraceLog(set, get, 'start', apiTrace);
+      try {
+        await get().invokeCustomLuaApi(parsed.apiName, []);
+      } finally {
+        appendEventTraceLog(set, get, 'end', apiTrace);
+        set((s) => ({
+          activeEventStack: s.activeEventStack.filter((e) => e !== apiTrace),
+        }));
+      }
       return;
     }
 
@@ -4961,13 +5062,23 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (parsed.kind === 'script' && parsed.scriptKey) {
       if (typeof scripts[parsed.scriptKey] !== 'string') return;
 
+      const scriptTrace: EventTraceEntry = {
+        id: eventId,
+        scriptKey: parsed.scriptKey,
+        exportName: parsed.exportName,
+        eventIndex: ctx.eventIndex,
+        sceneId: get().runtime?.sceneId,
+        kind: 'script',
+      };
       let timelinePlayed = false;
       let playerAnimSwitched = false;
-      set(
-        defer
-          ? { isEventRunning: true }
-          : { isEventRunning: true, isEventBlockingInput: true }
-      );
+      set((s) => ({
+        isEventRunning: true,
+        ...(defer ? {} : { isEventBlockingInput: true }),
+        activeEventStack: [...s.activeEventStack, scriptTrace],
+        lastEventTrace: scriptTrace,
+      }));
+      appendEventTraceLog(set, get, 'start', scriptTrace);
 
       const storyHost = get()._createLuaBridgeHost({
         eventIndex: ctx.eventIndex,
@@ -4996,11 +5107,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           cutsceneWaitResolver?.();
           cutsceneWaitResolver = null;
         }
+        appendEventTraceLog(set, get, 'end', scriptTrace);
         set((s) => ({
           isEventRunning: false,
           isEventBlockingInput: false,
           isTimelineActive: false,
           cutsceneWaitActive: false,
+          activeEventStack: s.activeEventStack.filter((e) => e !== scriptTrace),
           cutsceneQueue:
             timelinePlayed || playerAnimSwitched
               ? [...s.cutsceneQueue, { id: nextCutsceneCmdId++, type: 'stop_timeline' }]
@@ -5016,11 +5129,19 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const graph = state.activeMod.events.find((e) => e.id === eventId);
     if (!graph) return;
 
-    set(
-      defer
-        ? { isEventRunning: true }
-        : { isEventRunning: true, isEventBlockingInput: true }
-    );
+    const graphTrace: EventTraceEntry = {
+      id: eventId,
+      eventIndex: ctx.eventIndex,
+      sceneId: get().runtime?.sceneId,
+      kind: 'eventGraph',
+    };
+    set((s) => ({
+      isEventRunning: true,
+      ...(defer ? {} : { isEventBlockingInput: true }),
+      activeEventStack: [...s.activeEventStack, graphTrace],
+      lastEventTrace: graphTrace,
+    }));
+    appendEventTraceLog(set, get, 'start', graphTrace);
 
     const bridge: EventRuntimeBridge = bindToStorySession<EventRuntimeBridge>({
       talk: async (speakerId, speakerName, text) => {
@@ -5268,7 +5389,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     } catch (err) {
       if (!(err instanceof StaleStorySessionError)) throw err;
     } finally {
-      set({ isEventRunning: false, isEventBlockingInput: false });
+      appendEventTraceLog(set, get, 'end', graphTrace);
+      set((s) => ({
+        isEventRunning: false,
+        isEventBlockingInput: false,
+        activeEventStack: s.activeEventStack.filter((e) => e !== graphTrace),
+      }));
     }
   },
 

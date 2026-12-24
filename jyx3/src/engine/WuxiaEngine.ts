@@ -40,6 +40,7 @@ import {
 import { EngineCore } from './core/EngineCore';
 import { matchesGlbPath, resolveIndexedGlbNode } from './core/glbNodeIndex';
 import { PostProcessingPipeline } from './core/PostProcessingPipeline';
+import { SceneVfxSystem } from './pipeline/SceneVfxSystem';
 import type {
   AnimatedCharacterHandle,
   BattleGridOverlayState,
@@ -117,6 +118,11 @@ export class WuxiaEngine {
 
   private readonly worldGroup = new THREE.Group();
   private composedScene: ComposedSceneHandle | null = null;
+  private sceneVfx: SceneVfxSystem | null = null;
+  private alphaSampleCache = new WeakMap<
+    object,
+    { data: Uint8ClampedArray; w: number; h: number } | null
+  >();
   private currentSceneDef: SceneDef | null = null;
   private pendingMovePlayer: { targetName: string; parentPath?: string; targetObj?: string } | null = null;
   private loadSeq = 0;
@@ -1017,6 +1023,9 @@ export class WuxiaEngine {
         n.targetNodePaths?.some((p) => normSet.has(p.replace(/^Level\//, '')))
       );
       if (matchingNpc) {
+        if (matchingNpc.entityKind === 'object' && matchingNpc.characterId === '0') {
+          return matchingNpc.displayName || trig.name || t('调查');
+        }
         const ch = this.characterCatalog.get(matchingNpc.characterId);
         return ch?.name ?? matchingNpc.displayName ?? trig.name ?? t('调查');
       }
@@ -1158,7 +1167,7 @@ export class WuxiaEngine {
     let bestDiff = Infinity;
     for (const h of hits) {
       if (
-        !h.object.visible ||
+        !this.isHierarchyVisible(h.object) ||
         h.object.userData?.isJyx2Outline ||
         h.object.userData?.isJyx2GhostDepth ||
         h.object.userData?.isShadowsOnly ||
@@ -1618,6 +1627,17 @@ export class WuxiaEngine {
       }
     }
     this.syncNavObstacles();
+    if (this.sceneVfx && this.composedScene) {
+      for (const id of this.sceneVfx.getEmitterIds()) {
+        const def = this.sceneVfx.getEmitterDef(id);
+        let vis = this.mode !== 'battle';
+        if (vis && def?.targetNodePath && !isEditor) {
+          const matched = this.findSceneNodesByPath(def.targetNodePath);
+          vis = matched.length > 0 && matched.some((n) => this.isHierarchyVisible(n));
+        }
+        this.sceneVfx.setEmitterVisible(id, vis);
+      }
+    }
     if (this.mode === 'explore') {
       this.refreshCharacterColliders();
       this.characterColliderCooldown = 0;
@@ -1867,6 +1887,14 @@ export class WuxiaEngine {
         this.applyCurrentQuality(this.worldGroup);
         this.applyBakedEntityTransforms(sceneDef);
         this.applySceneNodeOverrides(sceneDef);
+        if (this.sceneVfx) {
+          this.sceneVfx.dispose();
+          this.sceneVfx = null;
+        }
+        if (sceneDef.sceneVfx?.length) {
+          this.sceneVfx = new SceneVfxSystem(sceneDef.sceneVfx);
+          this.worldGroup.add(this.sceneVfx.root);
+        }
         this.applyVisibilityFlags();
         this.rebuildDynamicNavCollisions(sceneDef);
         if (this.pendingMovePlayer) {
@@ -2412,6 +2440,10 @@ export class WuxiaEngine {
     this.figures.clear();
     this.env.setPropLights([]);
 
+    if (this.sceneVfx) {
+      this.sceneVfx.dispose();
+      this.sceneVfx = null;
+    }
     if (this.composedScene) {
       this.composedScene.root.removeFromParent();
       this.composedScene.dispose();
@@ -4295,13 +4327,15 @@ export class WuxiaEngine {
 
     // Explore mode click: tap near interactable OR walk smoothly onto clicked point
     const visiblePickables = this.pickableEntities.filter((o) => {
-      if (!o.visible) return false;
+      if (!this.isHierarchyVisible(o)) return false;
       const k = o.userData?.entityKind as 'npc' | 'chest' | 'portal' | 'prop' | 'trigger' | undefined;
       const eid = o.userData?.entityId as string | undefined;
       if (!k || !eid || (k !== 'npc' && k !== 'chest' && k !== 'portal' && k !== 'trigger')) return false;
       return this.isEntityCurrentlyInteractable(k, eid);
     });
-    let entityHits = this.raycaster.intersectObjects(visiblePickables, true);
+    const nonProxyPickables = visiblePickables.filter((o) => !o.userData?.isInteractProxy);
+    const proxyPickables = visiblePickables.filter((o) => Boolean(o.userData?.isInteractProxy));
+    let entityHits = this.raycaster.intersectObjects(nonProxyPickables, true);
     let hitRef: { kind: 'npc' | 'chest' | 'portal' | 'trigger'; id: string } | null = null;
     if (entityHits.length > 0) {
       let cur: THREE.Object3D | null = entityHits[0].object;
@@ -4314,39 +4348,85 @@ export class WuxiaEngine {
       }
     } else if (this.composedScene?.glbRoot) {
       entityHits = this.raycaster.intersectObject(this.composedScene.glbRoot, true);
-      for (const h of entityHits) {
-        if (!h.object.visible || h.object.userData?.isJyx2Outline || h.object.userData?.isJyx2GhostDepth || h.object.userData?.isShadowsOnly) continue;
-        let cur: THREE.Object3D | null = h.object;
+      let fallbackCutoutRef: { kind: 'npc' | 'chest' | 'portal' | 'trigger'; id: string } | null = null;
+      const resolveHitActiveRef = (
+        obj: THREE.Object3D,
+        pt: THREE.Vector3
+      ): { kind: 'npc' | 'chest' | 'portal' | 'trigger'; id: string } | null => {
+        let cur: THREE.Object3D | null = obj;
         while (cur && !cur.userData?.jyx3EntityRefs && !cur.userData?.jyx3EntityRef) cur = cur.parent;
-        if (cur) {
-          const rawRefs = Array.isArray(cur.userData?.jyx3EntityRefs)
-            ? (cur.userData.jyx3EntityRefs as Array<{ kind: 'npc' | 'chest' | 'portal' | 'trigger'; id: string }>)
-            : cur.userData?.jyx3EntityRef
-              ? [cur.userData.jyx3EntityRef as { kind: 'npc' | 'chest' | 'portal' | 'trigger'; id: string }]
-              : [];
-          const activeRefs = rawRefs.filter((r) => this.isEntityCurrentlyInteractable(r.kind, r.id));
-          if (activeRefs.length === 1) {
-            hitRef = activeRefs[0];
-          } else if (activeRefs.length > 1) {
-            let bestDist = Infinity;
-            for (const r of activeRefs) {
-              const ent = this.entityObjects.get(`${r.kind}:${r.id}`);
-              const trigDef =
-                r.kind === 'trigger'
-                  ? this.currentSceneDef?.triggers.find((t) => t.id === r.id)
-                  : undefined;
-              const pos = trigDef
-                ? this.resolveTriggerDisplayPosition(trigDef, ent?.obj.position)
-                : ent?.obj.position;
-              const d = pos ? h.point.distanceTo(pos) : 0;
-              if (d < bestDist) {
-                bestDist = d;
-                hitRef = r;
-              }
+        if (!cur) return null;
+        const rawRefs = Array.isArray(cur.userData?.jyx3EntityRefs)
+          ? (cur.userData.jyx3EntityRefs as Array<{ kind: 'npc' | 'chest' | 'portal' | 'trigger'; id: string }>)
+          : cur.userData?.jyx3EntityRef
+            ? [cur.userData.jyx3EntityRef as { kind: 'npc' | 'chest' | 'portal' | 'trigger'; id: string }]
+            : [];
+        const activeRefs = rawRefs.filter((r) => this.isEntityCurrentlyInteractable(r.kind, r.id));
+        if (activeRefs.length === 1) return activeRefs[0];
+        if (activeRefs.length > 1) {
+          let bestDist = Infinity;
+          let best: { kind: 'npc' | 'chest' | 'portal' | 'trigger'; id: string } | null = null;
+          for (const r of activeRefs) {
+            const ent = this.entityObjects.get(`${r.kind}:${r.id}`);
+            const trigDef =
+              r.kind === 'trigger'
+                ? this.currentSceneDef?.triggers.find((t) => t.id === r.id)
+                : undefined;
+            const pos = trigDef
+              ? this.resolveTriggerDisplayPosition(trigDef, ent?.obj.position)
+              : ent?.obj.position;
+            const d = pos ? pt.distanceTo(pos) : 0;
+            if (d < bestDist) {
+              bestDist = d;
+              best = r;
             }
           }
+          return best;
         }
+        return null;
+      };
+      for (const h of entityHits) {
+        if (
+          !this.isHierarchyVisible(h.object) ||
+          h.object.userData?.isJyx2Outline ||
+          h.object.userData?.isJyx2GhostDepth ||
+          h.object.userData?.isShadowsOnly
+        ) {
+          continue;
+        }
+        const m = h.object as THREE.Mesh;
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        const isCutoutHole =
+          mats.length > 0 &&
+          mats.every(
+            (mat) =>
+              mat &&
+              ((mat.transparent && mat.opacity < 0.85) ||
+                this.isAlphaTestHitTransparent(h, mat, m, this.isActiveNavObstacleNode(m)))
+          );
+        const ref = resolveHitActiveRef(h.object, h.point);
+        if (isCutoutHole) {
+          if (ref && !fallbackCutoutRef) fallbackCutoutRef = ref;
+          continue;
+        }
+        hitRef = ref ?? fallbackCutoutRef;
         break;
+      }
+      if (!hitRef && fallbackCutoutRef) {
+        hitRef = fallbackCutoutRef;
+      }
+    }
+    if (!hitRef && proxyPickables.length > 0) {
+      const proxyHits = this.raycaster.intersectObjects(proxyPickables, true);
+      if (proxyHits.length > 0) {
+        let cur: THREE.Object3D | null = proxyHits[0].object;
+        while (cur && !cur.userData?.entityKind) cur = cur.parent;
+        if (cur?.userData?.entityKind && cur.userData.entityKind !== 'prop' && cur.userData.entityKind !== 'spawn') {
+          hitRef = {
+            kind: cur.userData.entityKind as 'npc' | 'chest' | 'portal' | 'trigger',
+            id: cur.userData.entityId as string,
+          };
+        }
       }
     }
 
@@ -4381,7 +4461,9 @@ export class WuxiaEngine {
           const npcRadius =
             kind === 'npc'
               ? (this.currentSceneDef?.npcs.find((n) => n.id === id)?.interactRadius ?? 2.8)
-              : 2.8;
+              : kind === 'trigger'
+                ? Math.min(4.5, trigDef?.radius ?? 2.8)
+                : 2.8;
           const maxReach = Math.max(3.0, npcRadius + 0.6);
           this.player.navigateToWithCallback(
             targetPos,
@@ -4430,7 +4512,7 @@ export class WuxiaEngine {
       for (const hit of hits) {
         const obj = hit.object as THREE.Mesh;
         if (
-          !obj.visible ||
+          !this.isHierarchyVisible(obj) ||
           obj.userData?.isJyx2Outline ||
           obj.userData?.isJyx2Lightbeam ||
           obj.userData?.isJyx2GhostDepth ||
@@ -4510,6 +4592,9 @@ export class WuxiaEngine {
         if (p.obj.children[0]) p.obj.children[0].rotation.z = elapsed * 0.9;
       }
       if (this.composedScene && this.mode !== 'battle') {
+        if (this.sceneVfx) {
+          this.sceneVfx.update(dt, this.core.camera);
+        }
         if (this.composedScene.sceneMixer) {
           this.composedScene.sceneMixer.update(dt);
         }
@@ -4809,7 +4894,7 @@ export class WuxiaEngine {
         const mesh = obj as THREE.Mesh;
         if (
           !mesh.isMesh ||
-          !mesh.visible ||
+          !this.isHierarchyVisible(mesh) ||
           mesh.userData?.isJyx2Outline ||
           mesh.userData?.isJyx2GhostDepth ||
           mesh.userData?.isInteractProxy ||
@@ -4852,7 +4937,11 @@ export class WuxiaEngine {
             const uRestore = outMat.userData._uOutlineNDC as { value: number } | undefined;
             if (uRestore) uRestore.value = prevNdc;
           });
-        } else if (mesh.parent && mesh.geometry) {
+        } else if (
+          mesh.parent &&
+          mesh.geometry &&
+          !mats.some((m) => m && (m.transparent || m.alphaTest > 0.01))
+        ) {
           const skinned = mesh as THREE.SkinnedMesh;
           const isSkinned = Boolean(skinned.isSkinnedMesh && skinned.skeleton);
           const tmpMat = createOutlineMaterial('#ff2418', 0.0048);
@@ -4941,7 +5030,7 @@ export class WuxiaEngine {
     for (const h of hits) {
       const m = h.object as THREE.Mesh;
       if (
-        !m.visible ||
+        !this.isHierarchyVisible(m) ||
         m.userData?.isJyx2Outline ||
         m.userData?.isJyx2GhostDepth ||
         m.userData?.isJyx2Lightbeam ||
@@ -4954,11 +5043,105 @@ export class WuxiaEngine {
       }
       if (belongsToTarget(m)) continue;
       if (h.face && h.face.normal.y > 0.72) continue;
-      const mat = m.material as THREE.Material | undefined;
-      if (mat && mat.transparent && mat.opacity < 0.85) continue;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      const solidObstacle = this.isActiveNavObstacleNode(m);
+      if (
+        mats.length > 0 &&
+        mats.every(
+          (mat) =>
+            mat &&
+            ((mat.transparent && mat.opacity < 0.85) ||
+              this.isAlphaTestHitTransparent(h, mat, m, solidObstacle))
+        )
+      ) {
+        continue;
+      }
       return true;
     }
     return false;
+  }
+
+  private isActiveNavObstacleNode(obj: THREE.Object3D): boolean {
+    const obstacles = this.composedScene?.meta?.navObstacles;
+    if (!obstacles?.length) return false;
+    let cur: THREE.Object3D | null = obj;
+    while (cur && cur !== this.composedScene?.root) {
+      const nodePath = cur.userData?._jyx3NodePath as string | undefined;
+      const rawPath = cur.userData?._jyx3RawPath as string | undefined;
+      if (nodePath || rawPath) {
+        for (const obs of obstacles) {
+          if (!obs.nodePath) continue;
+          if (
+            (nodePath && (nodePath === obs.nodePath || matchesGlbPath(nodePath, obs.nodePath))) ||
+            (rawPath && (rawPath === obs.nodePath || matchesGlbPath(rawPath, obs.nodePath)))
+          ) {
+            return this.isHierarchyVisible(cur);
+          }
+        }
+      }
+      cur = cur.parent;
+    }
+    return false;
+  }
+
+  private isAlphaTestHitTransparent(
+    hit: THREE.Intersection,
+    mat: THREE.Material,
+    mesh: THREE.Object3D,
+    treatAsSolidObstacle: boolean
+  ): boolean {
+    if (!mat || !(mat.alphaTest > 0.01)) return false;
+    if (treatAsSolidObstacle) return false;
+    const map = (mat as THREE.MeshLambertMaterial).map;
+    const img = map?.image as
+      | (CanvasImageSource & { width?: number; height?: number; naturalWidth?: number; naturalHeight?: number })
+      | undefined;
+    if (
+      !hit.uv ||
+      !img ||
+      typeof document === 'undefined' ||
+      typeof document.createElement !== 'function'
+    ) {
+      return !/door|wall|gate/i.test(mesh.name || '');
+    }
+    let sampled = this.alphaSampleCache.get(img);
+    if (sampled === undefined) {
+      sampled = null;
+      try {
+        const iw = img.naturalWidth || img.width || 0;
+        const ih = img.naturalHeight || img.height || 0;
+        if (iw > 0 && ih > 0) {
+          const scale = Math.min(1, 256 / Math.max(iw, ih));
+          const w = Math.max(1, Math.round(iw * scale));
+          const h = Math.max(1, Math.round(ih * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx2d = canvas.getContext('2d');
+          if (ctx2d) {
+            ctx2d.drawImage(img, 0, 0, w, h);
+            sampled = { data: ctx2d.getImageData(0, 0, w, h).data, w, h };
+          }
+        }
+      } catch {
+        sampled = null;
+      }
+      this.alphaSampleCache.set(img, sampled);
+    }
+    if (!sampled) return !/door|wall|gate/i.test(mesh.name || '');
+    const uv = hit.uv.clone();
+    if (map) {
+      uv.x = uv.x * map.repeat.x + map.offset.x;
+      uv.y = uv.y * map.repeat.y + map.offset.y;
+    }
+    const u = ((uv.x % 1) + 1) % 1;
+    const v = ((uv.y % 1) + 1) % 1;
+    const px = Math.min(sampled.w - 1, Math.floor(u * sampled.w));
+    const py = map && map.flipY === false
+      ? Math.min(sampled.h - 1, Math.floor(v * sampled.h))
+      : Math.min(sampled.h - 1, Math.floor((1 - v) * sampled.h));
+    const alpha = sampled.data[(py * sampled.w + px) * 4 + 3] / 255;
+    return alpha < mat.alphaTest;
   }
 
   private collectSceneCharacterNodes(): THREE.Object3D[] {
