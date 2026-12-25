@@ -685,6 +685,7 @@ export function BattleHUD({
               <button data-key="m" data-default disabled={off('move')} onClick={() => setBattleMode({ mode: 'move' })}>
                 <Move />
                 {tr('移动')}
+                <KeyHint keyName="M" />
               </button>
             )}
             {role.usePoison >= 20 && role.tili >= 10 && shown('use_poison') && (
@@ -714,6 +715,7 @@ export function BattleHUD({
               >
                 <Backpack />
                 {tr('物品')}
+                <KeyHint keyName="B" />
               </button>
             )}
             {!isLastUnactedRole(battle, u.unitId) && shown('wait') && (

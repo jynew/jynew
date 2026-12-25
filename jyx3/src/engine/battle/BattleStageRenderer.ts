@@ -1122,10 +1122,15 @@ export class BattleStageRenderer {
   /** Aim at the actual floor, not the floating numbers above a unit's head. */
   public tileScreenPoint(coord: GridCoord, width: number, height: number, keepInView = false) {
     const tile = this.tiles.get(gridKey(coord.col, coord.row));
-    if (!tile) return null;
-    const p = tile.position.clone().project(this.cameraRig.camera);
+    let worldPos: THREE.Vector3 | null = tile ? tile.position : null;
+    if (!worldPos && !keepInView && this.state) {
+      const wp = gridToWorld(this.state.grid, coord);
+      worldPos = new THREE.Vector3(wp.x, wp.y, wp.z);
+    }
+    if (!worldPos) return null;
+    const p = worldPos.clone().project(this.cameraRig.camera);
     if (keepInView && (p.x < -.73 || p.x > .45 || p.y < -.55 || p.y > .5 || p.z > 1)) {
-      this.cameraRig.recenterBattle(tile.position);
+      this.cameraRig.recenterBattle(worldPos);
     }
     return { x: (p.x + 1) * width / 2, y: (1 - p.y) * height / 2 };
   }

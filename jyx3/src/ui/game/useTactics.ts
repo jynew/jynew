@@ -180,6 +180,7 @@ export function useTactics(renderer: RefObject<SceneRenderer | null>, onConsoleK
     battle && unit && options ? snapTargetCell(battle, unit, battleUi.mode, options, coord) : null;
   const hover = (coord: GridCoord | null) => {
     if (!options || locked) return;
+    if (typeof document !== 'undefined' && document.documentElement.dataset.nav === 'keys') return;
     setAim(snapTarget(coord), false);
   };
   const click = (coord: GridCoord, pointerType: string) => {

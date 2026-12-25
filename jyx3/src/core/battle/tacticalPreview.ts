@@ -286,7 +286,7 @@ export function enemyReach(state: BattleState, mod: ModPackage, hooks?: Hooks) {
   return Array.from(union.values());
 }
 
-/** Resolve movement against the projected grid. Baked scenes may reverse the column direction. */
+/** Resolve movement against the projected grid. Baked scenes may reverse or rotate board axes. */
 export function stepCursor(
   candidates: GridCoord[],
   from: GridCoord,
@@ -295,6 +295,54 @@ export function stepCursor(
 ): GridCoord {
   const at = project(from);
   if (!at) return from;
+
+  // Map the 4 screen directions 1-to-1 onto the 4 orthogonal grid axes using the local
+  // projected board basis so isometric/45-degree battle cameras step cleanly 1 tile per press
+  // instead of skipping 2-tile diagonals or locking on odd-parity cells.
+  const axisVec = (dc: number, dr: number): Point | null => {
+    const pos = project({ col: from.col + dc, row: from.row + dr });
+    if (pos) {
+      const dx = pos.x - at.x;
+      const dy = pos.y - at.y;
+      const len = Math.hypot(dx, dy);
+      if (len > 1e-4) return { x: dx / len, y: dy / len };
+    }
+    const neg = project({ col: from.col - dc, row: from.row - dr });
+    if (neg) {
+      const dx = at.x - neg.x;
+      const dy = at.y - neg.y;
+      const len = Math.hypot(dx, dy);
+      if (len > 1e-4) return { x: dx / len, y: dy / len };
+    }
+    return null;
+  };
+  const uCol = axisVec(1, 0);
+  const uRow = axisVec(0, 1);
+  if (uCol && uRow) {
+    const colIsX = Math.abs(uCol.x) + Math.abs(uRow.y) >= Math.abs(uRow.x) + Math.abs(uCol.y);
+    let stepCol = 0;
+    let stepRow = 0;
+    if (colIsX) {
+      const rightColSign = uCol.x >= 0 ? 1 : -1;
+      const downRowSign = uRow.y >= 0 ? 1 : -1;
+      if (direction === 'right') stepCol = rightColSign;
+      else if (direction === 'left') stepCol = -rightColSign;
+      else if (direction === 'down') stepRow = downRowSign;
+      else stepRow = -downRowSign;
+    } else {
+      const rightRowSign = uRow.x >= 0 ? 1 : -1;
+      const downColSign = uCol.y >= 0 ? 1 : -1;
+      if (direction === 'right') stepRow = rightRowSign;
+      else if (direction === 'left') stepRow = -rightRowSign;
+      else if (direction === 'down') stepCol = downColSign;
+      else stepCol = -downColSign;
+    }
+    const direct = candidates.find(
+      (c) => c.col === from.col + stepCol && c.row === from.row + stepRow
+    );
+    if (direct) return direct;
+  }
+
   const { x, y } = directions[direction];
   let next = from,
     best = Infinity;
@@ -306,7 +354,7 @@ export function stepCursor(
       dy = pos.y - at.y;
     const forward = dx * x + dy * y;
     const side = Math.abs(dx * y - dy * x);
-    if (forward <= 0.001 || side > forward * 2.4) continue;
+    if (forward <= 0.001 || side > forward * 2.8) continue;
     const distance = Math.abs(c.col - from.col) + Math.abs(c.row - from.row);
     const score = distance + (1.15 * side) / forward;
     if (score < best) {

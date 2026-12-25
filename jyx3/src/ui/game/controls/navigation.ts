@@ -300,10 +300,13 @@ export function navigate(
   if (command in directions) {
     if ((command === 'left' || command === 'right') && adjustField(pos, command === 'left' ? -1 : 1))
       return true;
+    if (!current) {
+      focus(root, pos);
+      return true;
+    }
     const dir = command as Direction;
     const next = adjacentIndex(gameBounds(pos), items.map(gameBounds), dir);
     if (next >= 0) focus(root, items[next]);
-    else if (!current) focus(root, pos);
     else if (command === 'up' || command === 'down') scrollActive(command === 'up' ? -78 : 78);
     return true;
   }

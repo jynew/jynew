@@ -183,6 +183,35 @@ describe('tactical UI reads the battle engine without spending a turn', () => {
       )
     ).toBe(true);
   });
+
+  it('#1542: steps cleanly 1 tile per arrow press on 45-degree isometric battle projections without diagonal parity skipping', () => {
+    const origin = pos(6, 21);
+    const diamond: Array<{ col: number; row: number }> = [];
+    for (let dc = -3; dc <= 3; dc++) {
+      for (let dr = -3; dr <= 3; dr++) {
+        if (Math.abs(dc) + Math.abs(dr) <= 3) diamond.push(pos(origin.col + dc, origin.row + dr));
+      }
+    }
+    // Exact 45-degree isometric projection from JYX2 Battle 0 (+col down-left, +row down-right)
+    const iso = (p: { col: number; row: number }) => ({
+      x: 640 - (p.col - 6) * 40 + (p.row - 21) * 35,
+      y: 392 + (p.col - 6) * 24 + (p.row - 21) * 27,
+    });
+    const up = stepCursor(diamond, origin, 'up', iso);
+    const down = stepCursor(diamond, origin, 'down', iso);
+    const right = stepCursor(diamond, origin, 'right', iso);
+    const left = stepCursor(diamond, origin, 'left', iso);
+    // Every direction steps exactly 1 Manhattan tile, never skipping 2-tile diagonals
+    for (const c of [up, down, right, left]) {
+      expect(Math.abs(c.col - origin.col) + Math.abs(c.row - origin.row)).toBe(1);
+    }
+    // All 4 directions are distinct and exact inverses of each other
+    expect(new Set([up, down, right, left].map(cellKey)).size).toBe(4);
+    expect(stepCursor(diamond, up, 'down', iso)).toEqual(origin);
+    expect(stepCursor(diamond, down, 'up', iso)).toEqual(origin);
+    expect(stepCursor(diamond, right, 'left', iso)).toEqual(origin);
+    expect(stepCursor(diamond, left, 'right', iso)).toEqual(origin);
+  });
 });
 
 describe('snapTargetCell (cursor sticks to the natural target)', () => {
