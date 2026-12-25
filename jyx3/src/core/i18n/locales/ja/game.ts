@@ -2,6 +2,7 @@ import type { TranslationCatalog } from '../../types';
 
 const messages: TranslationCatalog = {
   "交互": "調べる",
+  "已满级": "最大",
   "交互提示名称": "インタラクト対象名",
   "跟随 MOD": "MOD に従う",
   "显示": "表示",
@@ -44,6 +45,7 @@ const messages: TranslationCatalog = {
   "{name} 升至 {level} 级！": "{name}は Lv.{level} に上がった！",
   "{name} 升至 {level} 级！（生命+{hpGain} 内力+{mpGain}）": "{name}は Lv.{level} に上がった！（生命+{hpGain} 内力+{mpGain}）",
   "{name} 生命上限{val}{v}": "{name}の生命上限 {val}{v}",
+  "{name} 施展【{name2}】！": "{name}は【{name2}】を放った！",
   "{name} 施展【{name2}】，对 {name3} 造成 {damage} 点伤害！": "{name}は【{name2}】を放ち、{name3}に {damage} のダメージを与えた！",
   "{name} 施展【{name2}】，吸取 {name3} {drained} 点内力！": "{name}は【{name2}】を放ち、{name3}から内力を {drained} 吸収した！",
   "{name} 使用了【{name2}】": "{name}は【{name2}】を使用した",
@@ -545,6 +547,7 @@ const messages: TranslationCatalog = {
   "未解锁": "未解放",
   "未命名武侠工程": "無題の武侠プロジェクト",
   "未选择": "未選択",
+  "未装备": "未装備",
   "未找到场景：{val}": "シーンが見つかりません：{val}",
   "未找到武功配置": "武功設定が見つかりません",
   "未找到战斗：{val}": "戦闘が見つかりません：{val}",

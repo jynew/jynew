@@ -23,6 +23,7 @@ export const MOD_URL_FIELD_KEYS: ReadonlySet<string> = new Set([
   'coverUrl',
   'logoUrl',
   'posterUrl',
+  'loadingImages',
 ]);
 
 const ASSET_EXTENSION_RE =

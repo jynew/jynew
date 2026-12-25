@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Backpack,
+  BookOpen,
   ChevronRight,
   Crosshair,
   FastForward,
@@ -13,7 +14,9 @@ import {
   ScanEye,
   ScrollText,
   Settings,
+  Shield,
   ShieldAlert,
+  Sword,
   Swords,
   Undo2,
   X,
@@ -38,9 +41,18 @@ import {
   type BattleHudExtraBadge,
   type BattleHudExtraData,
   type BattleInspectExtraData,
+  type CoreHookInvoker,
   type RolePanelExtraAction,
+  type RoleSheetItemStyle,
 } from '../../core/extensions/coreHookTypes';
-import { buildItemMap, getEffectiveStats } from '../../core/rpg/roleLogic';
+import {
+  buildItemMap,
+  getEffectiveStats,
+  getManualMakeExpNeeded,
+  getManualStepExpNeeded,
+  isManualSkillMaxed,
+} from '../../core/rpg/roleLogic';
+import type { ItemDef } from '../../core/schema/modSchema';
 import { useGameStore } from '../../store/gameStore';
 import { KeyHint, Back } from './controls/Controls';
 import { useControls } from './controls/controlStore';
@@ -97,6 +109,87 @@ function UnitLines({ unit, extra }: { unit: BattleUnit; extra: BattleHudExtraDat
       {lines.map((ln, i) => (
         <div key={i}>{renderRichWuxiaText(tMod(String(ln)))}</div>
       ))}
+    </div>
+  );
+}
+
+function formatEquipHint(item: ItemDef, hooks?: CoreHookInvoker | null): string | undefined {
+  const bonuses: string[] = [];
+  if (item.attack) bonuses.push(`${tr('攻击')}${item.attack > 0 ? '+' : ''}${item.attack}`);
+  if (item.defence) bonuses.push(`${tr('防御')}${item.defence > 0 ? '+' : ''}${item.defence}`);
+  if (item.qinggong) bonuses.push(`${tr('轻功')}${item.qinggong > 0 ? '+' : ''}${item.qinggong}`);
+  if (item.maxHp) bonuses.push(`${tr('生命')}${item.maxHp > 0 ? '+' : ''}${item.maxHp}`);
+  if (item.maxMp) bonuses.push(`${tr('内力')}${item.maxMp > 0 ? '+' : ''}${item.maxMp}`);
+  const desc = item.description ? tMod(item.description) : '';
+  const defaultText = [desc, bonuses.join(' ')].filter(Boolean).join('\n');
+  const raw = hooks?.hasHook('ui.getItemDescription')
+    ? String(
+        hooks.invokeHookSync('ui.getItemDescription', { item, defaultText }, () => defaultText) ??
+          defaultText
+      )
+    : defaultText;
+  const clean = stripRichText(raw);
+  return clean || undefined;
+}
+
+function InspectGear({
+  unit,
+  items,
+  hooks,
+  styles,
+}: {
+  unit: BattleUnit;
+  items: Map<string, ItemDef>;
+  hooks?: CoreHookInvoker | null;
+  styles?: Partial<Record<'weapon' | 'armor' | 'manual', RoleSheetItemStyle>>;
+}) {
+  useLocale();
+  const role = unit.role;
+  const weapon = role.weaponId ? items.get(role.weaponId) : undefined;
+  const armor = role.armorId ? items.get(role.armorId) : undefined;
+  const manual = role.xiulianItemId ? items.get(role.xiulianItemId) : undefined;
+  const slots: Array<readonly ['weapon' | 'armor' | 'manual', typeof Sword, string, ItemDef | undefined]> = [
+    ['weapon', Sword, tr('武器'), weapon],
+    ['armor', Shield, tr('防具'), armor],
+    ...(unit.team === 'player' || manual ? ([['manual', BookOpen, tr('修炼'), manual]] as const) : []),
+  ];
+  return (
+    <div className="inspect-gear">
+      {slots.map(([kind, Icon, label, item]) => {
+        const slotStyle = styles?.[kind];
+        const nameColor =
+          slotStyle?.valueColor ??
+          (item && hooks?.hasHook('ui.getItemNameColor')
+            ? (hooks.invokeHookSync('ui.getItemNameColor', { item }, () => undefined) as string | undefined)
+            : undefined);
+        const hint = slotStyle?.hint ? tMod(slotStyle.hint) : item ? formatEquipHint(item, hooks) : undefined;
+        return (
+          <div key={kind} className="inspect-gear-row" title={hint}>
+            <span className="inspect-gear-label" style={slotStyle?.labelColor ? { color: slotStyle.labelColor } : undefined}>
+              <Icon size={13} />
+              {label}
+            </span>
+            {item ? (
+              <strong style={nameColor ? { color: nameColor } : undefined}>
+                {tMod(item.name)}
+                {kind === 'manual' && (
+                  <small>
+                    {' '}
+                    {isManualSkillMaxed(role, item)
+                      ? tr('已满级')
+                      : `${role.expForItem}/${getManualStepExpNeeded(role, item, hooks)}`}
+                    {item.makeItems?.length && item.expForMakeItem
+                      ? ` · ${tr('炼制')} ${role.expForMakeItem ?? 0}/${getManualMakeExpNeeded(role, item)}`
+                      : ''}
+                  </small>
+                )}
+              </strong>
+            ) : (
+              <span className="inspect-gear-empty">{tr('未装备')}</span>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -613,7 +706,10 @@ export function BattleHUD({
           </button>
           {battle.logs.length > 0 && <span>{tMod(battle.logs.at(-1))}</span>}
         </div>
-        {inspect && (
+        {inspect && (() => {
+          const inspectEff = getEffectiveStats(inspect.role, items, hooks);
+          const showInspectGear = sheet?.showEquipment !== false;
+          return (
           <aside className={'inspect-card tactical-card ink-paper' + (sheet ? ' inspect-sheet' : '')}>
             <div className="ink-row">
               <Portrait id={inspect.role.portraitId} name={tMod(inspect.role.name)} />
@@ -626,12 +722,15 @@ export function BattleHUD({
               <b>
                 {inspect.team === 'enemy' ? tr('敌方') : tr('我方')} · {inspect.role.level} {tr('级')}
               </b>
-              {tr('轻功')} {getEffectiveStats(inspect.role, items, hooks).qinggong}
+              {tr('轻功')} {inspectEff.qinggong}
             </div>
-            <Vitals role={inspect.role} />
+            <Vitals role={{ ...inspect.role, maxHp: inspectEff.maxHp, maxMp: inspectEff.maxMp }} />
             <Tags unit={inspect} extra={extra} />
             <BuffList unit={inspect} />
             <UnitLines unit={inspect} extra={extra} />
+            {!sheet && showInspectGear && (
+              <InspectGear unit={inspect} items={items} hooks={hooks} />
+            )}
             {sheet && (
               <div className="inspect-body" data-scroll="" key={inspect.unitId}>
                 {toLuaArray<string>(sheet.lines).map((ln, i) => (
@@ -639,6 +738,14 @@ export function BattleHUD({
                     {renderRichWuxiaText(tMod(String(ln)))}
                   </div>
                 ))}
+                {showInspectGear && (
+                  <InspectGear
+                    unit={inspect}
+                    items={items}
+                    hooks={hooks}
+                    styles={sheet.equipSlotStyles}
+                  />
+                )}
                 {sheetAttrList.length > 0 && (
                   <>
                     {sheet.attrsTitle && <h4>{tMod(sheet.attrsTitle)}</h4>}
@@ -675,7 +782,8 @@ export function BattleHUD({
               </div>
             )}
           </aside>
-        )}
+          );
+        })()}
         {menu && u && role && (() => {
           const hasMoveDefault = canMove && shown('move');
           const hasItemDefault = !hasMoveDefault && index === -1 && shown('item');

@@ -434,7 +434,8 @@ export function optimizeStaticSceneBatches(
       mesh.userData?.isJyx2Ghost ||
       mesh.userData?.isNativeWater ||
       mesh.userData?.isJyx2Lightbeam ||
-      mesh.userData?.isShadowsOnly
+      mesh.userData?.isShadowsOnly ||
+      mesh.userData?._jyx3StaticBatch
     ) {
       return;
     }
@@ -605,7 +606,8 @@ export function optimizeStaticSkinnedGroups(
   glbRoot: THREE.Object3D,
   animations: THREE.AnimationClip[] | undefined,
   explicitProtectedNodes: Set<THREE.Object3D>,
-  minStaticSkinnedThreshold = 24
+  minStaticSkinnedThreshold = 24,
+  protectedSet?: Set<THREE.Object3D>
 ): { bakedSkinnedCount: number; instancedStaticCount: number; drawGroups: number } {
   // 1. Collect every bone/node targeted by any animation clip so animated characters stay untouched.
   const animatedNodeNames = new Set<string>();
@@ -822,6 +824,7 @@ export function optimizeStaticSkinnedGroups(
   }
 
   const byContainer = new Map<THREE.Object3D, ContainerBatchItem[]>();
+  const skinnedByContainer = new Map<THREE.Object3D, THREE.SkinnedMesh[]>();
   const crowdContainers = new Set<THREE.Object3D>();
   const bakedSkinnedSet = new Set<THREE.SkinnedMesh>();
 
@@ -832,29 +835,41 @@ export function optimizeStaticSkinnedGroups(
     const mat = sk.material as THREE.Material;
     const kind = (mat.userData?.jyx2Converted as string | undefined) ?? '';
     if (kind === 'water' || kind === 'lightbeam' || kind === 'ghost' || kind === 'billboard') continue;
-
-    const bakedGeom = bakeStaticSkinnedGeometry(sk);
-    const outMesh = sk.userData?._jyx2OutlineMesh as THREE.Mesh | undefined;
-    const outlineMat =
-      outMesh && outMesh.visible && outMesh.material instanceof THREE.MeshBasicMaterial
-        ? outMesh.material
-        : null;
-    let list = byContainer.get(container);
-    if (!list) {
-      list = [];
-      byContainer.set(container, list);
+    let skList = skinnedByContainer.get(container);
+    if (!skList) {
+      skList = [];
+      skinnedByContainer.set(container, skList);
     }
-    list.push({
-      orig: sk,
-      geom: bakedGeom,
-      mat,
-      outlineMat,
-      castShadow: sk.castShadow,
-      receiveShadow: sk.receiveShadow,
-      fromSkinned: true,
-    });
+    skList.push(sk);
+  }
+
+  for (const [container, skList] of skinnedByContainer.entries()) {
+    // Only bake containers that actually hold a crowd (>= minStaticSkinnedThreshold static
+    // skinned meshes), leaving single named NPCs (e.g. Kublai Khan, Feng Ling'er, Guo Xiang)
+    // with their native SkinnedMesh rigs and outlines untouched.
+    if (skList.length < minStaticSkinnedThreshold) continue;
+    const list: ContainerBatchItem[] = [];
+    for (const sk of skList) {
+      const mat = sk.material as THREE.Material;
+      const bakedGeom = bakeStaticSkinnedGeometry(sk);
+      const outMesh = sk.userData?._jyx2OutlineMesh as THREE.Mesh | undefined;
+      const outlineMat =
+        outMesh && outMesh.visible && outMesh.material instanceof THREE.MeshBasicMaterial
+          ? outMesh.material
+          : null;
+      list.push({
+        orig: sk,
+        geom: bakedGeom,
+        mat,
+        outlineMat,
+        castShadow: sk.castShadow,
+        receiveShadow: sk.receiveShadow,
+        fromSkinned: true,
+      });
+      bakedSkinnedSet.add(sk);
+    }
+    byContainer.set(container, list);
     crowdContainers.add(container);
-    bakedSkinnedSet.add(sk);
   }
 
   // Also batch non-skinned static attachments (lances, shields, saddles, helmets) inside the
@@ -957,6 +972,7 @@ export function optimizeStaticSkinnedGroups(
         bakedMesh.receiveShadow = first.receiveShadow;
         bakedMesh.userData._jyx3StaticBatch = true;
         container.add(bakedMesh);
+        protectedSet?.add(bakedMesh);
 
         if (first.outlineMat) {
           const outBaked = new THREE.Mesh(first.geom, first.outlineMat);
@@ -969,7 +985,9 @@ export function optimizeStaticSkinnedGroups(
           outBaked.raycast = NOOP_BATCH_RAYCAST;
           outBaked.userData.isJyx2Outline = true;
           outBaked.userData._jyx3StaticBatch = true;
+          bakedMesh.userData._jyx2OutlineMesh = outBaked;
           container.add(outBaked);
+          protectedSet?.add(outBaked);
         }
         first.orig.visible = false;
         first.orig.userData._batchedStaticSkinned = true;
@@ -1000,8 +1018,10 @@ export function optimizeStaticSkinnedGroups(
         if (origOut) origOut.visible = false;
       }
       inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingBox();
       inst.computeBoundingSphere();
       container.add(inst);
+      protectedSet?.add(inst);
 
       if (first.outlineMat) {
         const outInst = new THREE.InstancedMesh(first.geom, first.outlineMat, arr.length);
@@ -1012,8 +1032,10 @@ export function optimizeStaticSkinnedGroups(
         outInst.raycast = NOOP_BATCH_RAYCAST;
         outInst.userData.isJyx2Outline = true;
         outInst.userData._jyx3StaticBatch = true;
+        if (inst.boundingBox) outInst.boundingBox = inst.boundingBox.clone();
         if (inst.boundingSphere) outInst.boundingSphere = inst.boundingSphere.clone();
         container.add(outInst);
+        protectedSet?.add(outInst);
       }
     }
   }
@@ -1307,7 +1329,7 @@ export async function composeNativeScene(
 
     // Bake & instance large zero-animation skinned crowds in BOTH runtime and editor so massive
     // scenes (e.g. Scene 91 with 6,541 static skinned soldiers) render smoothly without freezing.
-    optimizeStaticSkinnedGroups(glbRoot, gltf.animations, explicitIndividualNodes, 24);
+    optimizeStaticSkinnedGroups(glbRoot, gltf.animations, explicitIndividualNodes, 24, protectedSet);
 
     if (!opts.isEditor) {
       elevateBuriedExitLights(glbRoot, meta);

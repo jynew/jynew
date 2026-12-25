@@ -20,6 +20,7 @@ import {
 import { createLocalWorkspaceMiddleware } from './scripts/localWorkspaceServer';
 import { prepareBuiltinProjects } from './scripts/builtinModProjects';
 import { prepareWorldTerrains } from './scripts/worldTerrain';
+import { transformHtmlForResilientBoot } from './scripts/resilientBootHtml';
 import { normalizeBasePath } from './src/platform/basePath';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -188,9 +189,36 @@ if (/^[A-Za-z]:|\\/.test(process.env.JYX3_BASE_PATH ?? '')) {
 }
 const appBasePath = normalizeBasePath(process.env.JYX3_BASE_PATH);
 
+function jyx3ResilientHtmlBootPlugin(): Plugin {
+  return {
+    name: 'jyx3-resilient-html-boot',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html) {
+        return transformHtmlForResilientBoot(html).html;
+      },
+    },
+  };
+}
+
 export default defineConfig({
   base: appBasePath,
-  plugins: [react(), tailwindcss(), jyx3ModCatalogPlugin(appBasePath)],
+  plugins: [react(), tailwindcss(), jyx3ModCatalogPlugin(appBasePath), jyx3ResilientHtmlBootPlugin()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          if (/[\\/](react|react-dom|scheduler|zustand)[\\/]/.test(id)) return 'vendor-react';
+          if (/[\\/]three[\\/]/.test(id)) return 'vendor-three';
+          if (/[\\/](sucrase|wasmoon)[\\/]/.test(id)) return 'vendor-scripting';
+          if (/[\\/](lucide-react|zod)[\\/]/.test(id)) return 'vendor-ui';
+          return undefined;
+        },
+      },
+    },
+  },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

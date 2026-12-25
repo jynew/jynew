@@ -60,11 +60,11 @@ import { audioEngine } from '../../assets/audioEngine';
 import type { CameraRig } from '../camera/CameraRig';
 import { advanceBattlePath, BattleMotion } from './BattleMotion';
 import { MartialArtsVfxEngine } from './MartialArtsVfxEngine';
-import { listBuffBadges, type BuffBadge } from '../../core/battle/battleBuffs';
+import { isEmptyBuffText, listBuffBadges, type BuffBadge } from '../../core/battle/battleBuffs';
 
 /** Up to four declared buffs a unit shows over its health bar. */
 const overheadBuffs = (unit: { buffs?: Record<string, number>; buffTurns?: Record<string, number> }): BuffBadge[] =>
-  unit.buffs ? listBuffBadges(unit).filter((b) => !b.undeclared).slice(0, 4) : [];
+  unit.buffs ? listBuffBadges(unit).filter((b) => !b.undeclared && !isEmptyBuffText(b.text)).slice(0, 4) : [];
 
 interface PendingHitReaction {
   timer: number;

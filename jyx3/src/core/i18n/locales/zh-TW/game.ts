@@ -2,6 +2,7 @@ import type { TranslationCatalog } from '../../types';
 
 const messages: TranslationCatalog = {
   "交互": "互動",
+  "已满级": "已滿級",
   "交互提示名称": "互動提示名稱",
   "跟随 MOD": "跟隨 MOD",
   "显示": "顯示",
@@ -44,6 +45,7 @@ const messages: TranslationCatalog = {
   "{name} 升至 {level} 级！": "{name} 升至 {level} 級！",
   "{name} 升至 {level} 级！（生命+{hpGain} 内力+{mpGain}）": "{name} 升至 {level} 級！（生命+{hpGain} 內力+{mpGain}）",
   "{name} 生命上限{val}{v}": "{name} 生命上限{val}{v}",
+  "{name} 施展【{name2}】！": "{name} 施展【{name2}】！",
   "{name} 施展【{name2}】，对 {name3} 造成 {damage} 点伤害！": "{name} 施展【{name2}】，對 {name3} 造成 {damage} 點傷害！",
   "{name} 施展【{name2}】，吸取 {name3} {drained} 点内力！": "{name} 施展【{name2}】，吸取 {name3} {drained} 點內力！",
   "{name} 使用了【{name2}】": "{name} 使用了【{name2}】",
@@ -545,6 +547,7 @@ const messages: TranslationCatalog = {
   "未解锁": "未解鎖",
   "未命名武侠工程": "未命名武俠專案",
   "未选择": "未選擇",
+  "未装备": "未裝備",
   "未找到场景：{val}": "找不到場景：{val}",
   "未找到武功配置": "找不到武功設定",
   "未找到战斗：{val}": "找不到戰鬥：{val}",

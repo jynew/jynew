@@ -1,4 +1,5 @@
 import { t as tr } from '../i18n';
+import { fetchWithRetry } from '../../platform/resilientFetch';
 import { validateMod } from '../mod/validateMod';
 import type { ModPackage } from '../schema/modSchema';
 import type { ModCatalogEntry } from './modSourceSchema';
@@ -60,6 +61,10 @@ export interface ModInstallProgress {
   done: number;
   total: number;
   bytes: number;
+  /** Total expected bytes when known from an offline manifest. */
+  totalBytes?: number;
+  /** Currently downloading or recently completed relative asset path. */
+  currentFile?: string;
 }
 
 export interface InstallModOptions {
@@ -175,7 +180,21 @@ function isNetworkFailure(err: unknown): boolean {
 class InvalidPackageError extends Error {}
 
 export async function installOrUpdateMod(opts: InstallModOptions): Promise<InstallModResult> {
-  const fetchFn = opts.fetchFn ?? fetch.bind(globalThis);
+  const fetchFn: typeof fetch =
+    opts.fetchFn ??
+    ((input, init) => {
+      const target =
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url;
+      return fetchWithRetry(target, init, {
+        retries: 3,
+        timeoutMs: 45_000,
+        baseDelayMs: 300,
+      });
+    });
   const now = opts.now ?? (() => new Date());
   const { storage, entry, sourceId } = opts;
   const installKey = installKeyFor(sourceId, entry.id);
@@ -239,8 +258,8 @@ export async function installOrUpdateMod(opts: InstallModOptions): Promise<Insta
   const missingFiles: string[] = [];
   let bytes = 0;
   let done = 0;
-  const report_ = (phase: ModInstallProgress['phase']) =>
-    opts.onProgress?.({ phase, done, total: queue.length, bytes });
+  const report_ = (phase: ModInstallProgress['phase'], currentFile?: string) =>
+    opts.onProgress?.({ phase, done, total: queue.length, bytes, currentFile });
   report_('assets');
 
   const fetchOne = async (asset: PlannedModAsset): Promise<void> => {
@@ -289,7 +308,7 @@ export async function installOrUpdateMod(opts: InstallModOptions): Promise<Insta
         const asset = queue[next++];
         await fetchOne(asset);
         done++;
-        report_('assets');
+        report_('assets', asset.localPath);
       }
     });
     await Promise.all(workers);

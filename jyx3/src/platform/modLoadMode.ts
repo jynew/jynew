@@ -6,24 +6,50 @@ import { isTauriRuntime } from './storage';
  * - `stream`: fetch the package and each file when the game needs it (web only);
  * - `full`: download the whole MOD into local storage first, then run it from there.
  *
- * Packaged apps (Tauri desktop, Android, iOS) always use `full`. The web build lets the player
- * choose in the data source settings and defaults to `stream`.
+ * Packaged apps (Tauri desktop, Android, iOS) always use `full`. On the web, mobile/touch
+ * browsers default to `full` so entering scenes does not stall or drop models/textures, while
+ * desktop browsers default to `stream`. Web players can switch freely in data source settings.
  */
 export type ModLoadMode = 'stream' | 'full';
 
 export const MOD_LOAD_MODE_STORAGE_KEY = 'jyx3_mod_load_mode_v1';
 
+const MOBILE_UA_RE = /Android|iPhone|iPad|iPod|Mobile|HarmonyOS|MicroMessenger|MQQBrowser/i;
+
+export function isMobileWebEnvironment(): boolean {
+  if (typeof navigator !== 'undefined' && MOBILE_UA_RE.test(navigator.userAgent || '')) {
+    return true;
+  }
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    try {
+      if (window.matchMedia('(pointer: coarse)').matches && window.innerWidth > 0 && window.innerWidth <= 1024) {
+        return true;
+      }
+    } catch {
+      // ignore matchMedia errors in partial environments
+    }
+  }
+  return false;
+}
+
 export function canChooseModLoadMode(): boolean {
   return !isTauriRuntime();
+}
+
+export function getDefaultModLoadMode(): ModLoadMode {
+  if (!canChooseModLoadMode()) return 'full';
+  return isMobileWebEnvironment() ? 'full' : 'stream';
 }
 
 export function readModLoadMode(): ModLoadMode {
   if (!canChooseModLoadMode()) return 'full';
   try {
-    return localStorage.getItem(MOD_LOAD_MODE_STORAGE_KEY) === 'full' ? 'full' : 'stream';
+    const saved = localStorage.getItem(MOD_LOAD_MODE_STORAGE_KEY);
+    if (saved === 'full' || saved === 'stream') return saved;
   } catch {
-    return 'stream';
+    // ignore
   }
+  return getDefaultModLoadMode();
 }
 
 export function writeModLoadMode(mode: ModLoadMode): ModLoadMode {

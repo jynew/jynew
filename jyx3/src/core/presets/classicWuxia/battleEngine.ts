@@ -665,7 +665,7 @@ export function getSkillNeedMp(skill: SkillDef, level: number): number {
 }
 
 const ENEMY_ROLE_NUMBER_KEYS = new Set<keyof RoleInstance>([
-  'level', 'exp', 'hp', 'maxHp', 'mp', 'maxMp', 'tili', 'hurt', 'poison', 'attack', 'defence',
+  'sex', 'level', 'exp', 'hp', 'maxHp', 'mp', 'maxMp', 'tili', 'hurt', 'poison', 'attack', 'defence',
   'qinggong', 'iq', 'heal', 'usePoison', 'dePoison', 'antiPoison', 'quanzhang', 'yujian',
   'shuadao', 'qimen', 'anqi', 'wuxuechangshi', 'pinde', 'shengwang', 'attackPoison', 'hpInc',
 ]);
@@ -692,9 +692,9 @@ export function applyEnemyRoleOverride(
     next.mpType = patch.mpType as RoleInstance['mpType'];
   }
   if (typeof patch.zuoyouhubo === 'boolean') next.zuoyouhubo = patch.zuoyouhubo;
-  for (const key of ['weaponId', 'armorId'] as const) {
+  for (const key of ['weaponId', 'armorId', 'xiulianItemId'] as const) {
     if (typeof patch[key] === 'string') next[key] = patch[key] as string;
-    else if (patch[key] === null) next[key] = undefined;
+    else if (Object.prototype.hasOwnProperty.call(patch, key) && patch[key] == null) next[key] = undefined;
   }
   if (typeof patch.name === 'string' && patch.name) next.name = patch.name;
   if (Array.isArray(patch.skills)) {
@@ -1395,13 +1395,39 @@ function normalizePopupsFromHook(
 
 let nextBattleSessionSeq = 1;
 
+export interface CreateBattleStateOptions {
+  extraUnits?: BattleExtraUnitSpec[];
+  /** Live saved roles (`runtime.allRoles` overlaid with `runtime.party`) used for enemies and non-party guests. */
+  allRoles?: Record<string, RoleInstance>;
+  /** Resolved live enemy item supplies (accounting for joined initial item transfers and `NPCGetItem`). */
+  roleItems?: Record<string, InventoryEntry[]>;
+}
+
+function cloneAndRecoverRole(
+  source: RoleInstance,
+  itemsById: Map<string, ItemDef>,
+  hooks?: CoreHookInvoker | null
+): RoleInstance {
+  const cloned: RoleInstance = {
+    ...source,
+    skills: source.skills.map((s) => ({ ...s })),
+  };
+  const eff = getEffectiveStats(cloned, itemsById, hooks);
+  cloned.hp = Math.max(1, eff.maxHp);
+  cloned.mp = Math.max(0, eff.maxMp);
+  cloned.tili = getRoleMaxTili(cloned, hooks);
+  cloned.hurt = 0;
+  cloned.poison = 0;
+  return cloned;
+}
+
 function createBattleStateImpl(
   battleDef: BattleDef,
   party: RoleInstance[],
   mod: ModPackage,
   battleMeta?: BattleMetaGridSource | null,
   hooks?: CoreHookInvoker | null,
-  opts?: { extraUnits?: BattleExtraUnitSpec[] }
+  opts?: CreateBattleStateOptions
 ): BattleState {
   const scene = mod.scenes.find((s) => s.id === battleDef.sceneId) ?? mod.scenes[0];
   const hasCustomBattleSceneGrid =
@@ -1459,6 +1485,7 @@ function createBattleStateImpl(
     return anchor;
   };
 
+  const itemsById = cachedItemMap(mod);
   let activeParty: RoleInstance[] = [];
   if (battleDef.autoTeamMates && battleDef.autoTeamMates.length > 0) {
     for (const cid of battleDef.autoTeamMates) {
@@ -1466,8 +1493,13 @@ function createBattleStateImpl(
       if (inParty) {
         activeParty.push(inParty);
       } else {
-        const def = mod.characters.find((c) => c.id === cid);
-        if (def) activeParty.push(createRoleInstance(def));
+        const fromAll = opts?.allRoles?.[cid];
+        if (fromAll) {
+          activeParty.push(cloneAndRecoverRole(fromAll, itemsById, hooks));
+        } else {
+          const def = mod.characters.find((c) => c.id === cid);
+          if (def) activeParty.push(createRoleInstance(def));
+        }
       }
     }
   }
@@ -1501,13 +1533,16 @@ function createBattleStateImpl(
 
   battleDef.enemies.forEach((slot, idx) => {
     const charDef = mod.characters.find((c) => c.id === slot.characterId);
-    if (!charDef) return;
-    let role = createRoleInstance(charDef);
+    const liveRole = opts?.allRoles?.[slot.characterId];
+    if (!charDef && !liveRole) return;
+    let role = liveRole
+      ? cloneAndRecoverRole(liveRole, itemsById, hooks)
+      : createRoleInstance(charDef!);
     if (slot.levelOverride && slot.levelOverride > role.level) {
       const diff = slot.levelOverride - role.level;
       role.level = slot.levelOverride;
       role.maxHp += diff * role.hpInc;
-      role.hp = role.maxHp;
+      role.hp = Math.max(role.hp, role.maxHp);
       role.attack += diff * 3;
       role.defence += diff * 2;
     }
@@ -1516,7 +1551,10 @@ function createBattleStateImpl(
       ...enemySpawns.slice(idx),
       ...enemySpawns.slice(0, idx),
     ]);
-    const enemyItems = slot.items !== undefined ? slot.items : charDef.items;
+    const enemyItems =
+      slot.items !== undefined
+        ? slot.items
+        : (opts?.roleItems?.[slot.characterId] ?? charDef?.items);
     units.push({
       unitId: `enemy_${slot.characterId}_${idx}`,
       team: 'enemy',
@@ -2177,7 +2215,7 @@ function estimateSkillDamageImpl(
   skill: SkillDef,
   skillLevel: number,
   mod: ModPackage,
-  opts?: { units?: BattleUnit[]; targetCenterPos?: GridCoord; state?: BattleState },
+  opts?: { units?: BattleUnit[]; targetCenterPos?: GridCoord; state?: BattleState; precomputedExtraAtk?: number },
   hooks?: CoreHookInvoker | null
 ): number {
   const runEstimateHook = (branch: 'damage' | 'drainMp', baseDamage: number): Partial<DamageHookResult> | number | null => {
@@ -2263,15 +2301,18 @@ function estimateSkillDamageImpl(
         ? target.role.wuxuechangshi * 2
         : 0;
     const defaultExtra = getWeaponSkillExtraAttack(weapon?.name, skill.name);
-    const extraAtk = hooks?.hasHook('battle.getExtraAttack')
-      ? Number(
-          hooks.invokeHookSync(
-            'battle.getExtraAttack',
-            { caster, skill, weapon: weapon ?? null, armor: armor ?? null },
-            () => defaultExtra
-          )
-        ) || 0
-      : defaultExtra;
+    const extraAtk =
+      opts?.precomputedExtraAtk !== undefined
+        ? opts.precomputedExtraAtk
+        : hooks?.hasHook('battle.getExtraAttack')
+          ? Number(
+              hooks.invokeHookSync(
+                'battle.getExtraAttack',
+                { caster, skill, weapon: weapon ?? null, armor: armor ?? null },
+                () => defaultExtra
+              )
+            ) || 0
+          : defaultExtra;
     const targetEff = getEffectiveStats(target.role, itemsById, hooks);
     const casterBuffs = unitBuffStats(caster, hooks);
     const targetBuffs = unitBuffStats(target, hooks);
@@ -2571,21 +2612,28 @@ function executeSkillImpl(
         target.role.poison = Math.max(0, Math.min(caps.poison, target.role.poison + (finiteInt(res.poison) ?? base.poison)));
         const realHeal = target.role.hp - beforeHp;
         caster.expGot = (caster.expGot ?? 0) + Math.max(1, Math.floor(Math.max(0, realHeal) / 5));
-        popups.push({
-          id: `p_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`,
-          col: target.col,
-          row: target.row,
-          text: res.popupText ? String(res.popupText) : t('医疗+{val}', { val: Math.max(0, realHeal) }),
-          tone: res.popupTone ?? 'heal',
-          ...popupStyle(res.popupColor, res.popupScale),
-        });
+        if (realHeal > 0 || res.popupText) {
+          popups.push({
+            id: `p_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`,
+            col: target.col,
+            row: target.row,
+            text: res.popupText ? String(res.popupText) : t('医疗+{val}', { val: Math.max(0, realHeal) }),
+            tone: res.popupTone ?? 'heal',
+            ...popupStyle(res.popupColor, res.popupScale),
+          });
+        }
         if (res.extraPopups) {
           popups.push(...normalizePopupsFromHook(res.extraPopups, `sp_${target.unitId}`, { col: target.col, row: target.row }));
         }
-        logs.push(
-          t('{name} 以【{name2}】为 {name3} 疗伤，恢复 {realHeal} 生命！', { name: tMod(caster.role.name), name2: tMod(skill.name), name3: tMod(target.role.name), realHeal: Math.max(0, realHeal) })
-        );
-        if (res.logs) logs.push(...toLuaArray<string>(res.logs).map(String));
+        const hookLogs = res.logs ? toLuaArray<string>(res.logs).map(String) : [];
+        if (realHeal > 0) {
+          logs.push(
+            t('{name} 以【{name2}】为 {name3} 疗伤，恢复 {realHeal} 生命！', { name: tMod(caster.role.name), name2: tMod(skill.name), name3: tMod(target.role.name), realHeal })
+          );
+        } else if (hookLogs.length === 0) {
+          logs.push(t('{name} 施展【{name2}】！', { name: tMod(caster.role.name), name2: tMod(skill.name) }));
+        }
+        if (hookLogs.length > 0) logs.push(...hookLogs);
         if (target.role.hp <= 0 && target.alive) {
           target.alive = false;
           killedUnitIds.add(target.unitId);
@@ -4539,8 +4587,27 @@ function computeBestAIActionImpl(
     }
 
     // The built-in estimate only depends on where caster and aim stand through their distances to the
-    // foe, so one value serves every move × aim with the same pair. A wide skill among many foes
-    // otherwise repeats the same estimate several hundred thousand times per turn.
+    // foe, so one value serves every move × aim with the same pair. Precompute `battle.getExtraAttack`
+    // once per usable skill so weapon-matched skills (e.g. base power 1 + huge weapon bonus) are ranked
+    // accurately during the cheap shortlist pass as well.
+    const extraAtkBySkill = new Map<string, number>();
+    if (hooks?.hasHook('battle.getExtraAttack')) {
+      const itemsById = cachedItemMap(mod);
+      const weapon = unit.role.weaponId ? itemsById.get(unit.role.weaponId) : undefined;
+      const armor = unit.role.armorId ? itemsById.get(unit.role.armorId) : undefined;
+      for (const { def: skill } of usableSkills) {
+        const defaultExtra = getWeaponSkillExtraAttack(weapon?.name, skill.name);
+        const val =
+          Number(
+            hooks.invokeHookSync(
+              'battle.getExtraAttack',
+              { caster: unit, skill, weapon: weapon ?? null, armor: armor ?? null },
+              () => defaultExtra
+            )
+          ) || 0;
+        extraAtkBySkill.set(skill.id, val);
+      }
+    }
     const cheapEstimates = new Map<SkillDef, Map<BattleUnit, Map<number, number>>>();
     const cheapEstimate = (a: (typeof attacks)[number], foe: BattleUnit): number => {
       let byFoe = cheapEstimates.get(a.skill);
@@ -4550,7 +4617,19 @@ function computeBestAIActionImpl(
       const key = manhattan(a.movePos, foe) * 4096 + manhattan(a.targetPos, foe);
       let est = byDist.get(key);
       if (est === undefined) {
-        est = estimateSkillDamage(a.caster, foe, a.skill, a.level, mod, { units: state.units, targetCenterPos: a.targetPos }, null);
+        est = estimateSkillDamage(
+          a.caster,
+          foe,
+          a.skill,
+          a.level,
+          mod,
+          {
+            units: state.units,
+            targetCenterPos: a.targetPos,
+            precomputedExtraAtk: extraAtkBySkill.get(a.skill.id),
+          },
+          null
+        );
         byDist.set(key, est);
       }
       return est;
@@ -4577,7 +4656,31 @@ function computeBestAIActionImpl(
     let shortlist = attacks;
     if (hookedDamage && attacks.length > HOOK_SHORTLIST) {
       for (const a of attacks) a.cheap = scoreAttack(a, false);
-      shortlist = [...attacks].sort((x, y) => y.cheap - x.cheap).slice(0, HOOK_SHORTLIST);
+      // Guarantee each usable attack skill gets shortlisted so skills whose power comes mainly from
+      // `battle.calcSkillDamage` (weapon bonuses, buff multipliers, true damage) are never starved
+      // out by another skill with higher static base power.
+      const PER_SKILL_SHORTLIST = 3;
+      const bySkill = new Map<string, (typeof attacks)[number][]>();
+      for (const a of attacks) {
+        let list = bySkill.get(a.skill.id);
+        if (!list) bySkill.set(a.skill.id, (list = []));
+        list.push(a);
+      }
+      const picked = new Set<(typeof attacks)[number]>();
+      for (const list of bySkill.values()) {
+        list.sort((x, y) => y.cheap - x.cheap);
+        for (let i = 0; i < Math.min(PER_SKILL_SHORTLIST, list.length); i++) {
+          picked.add(list[i]);
+        }
+      }
+      if (picked.size < HOOK_SHORTLIST) {
+        const sortedAll = [...attacks].sort((x, y) => y.cheap - x.cheap);
+        for (const a of sortedAll) {
+          if (picked.size >= HOOK_SHORTLIST) break;
+          picked.add(a);
+        }
+      }
+      shortlist = [...picked];
     }
     for (const a of shortlist) {
       const score = scoreAttack(a, true);

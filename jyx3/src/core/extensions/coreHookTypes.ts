@@ -177,6 +177,10 @@ export interface RoleSheetExtra {
 export interface BattleInspectExtraData extends RoleSheetExtra {
   /** Show the unit's martial arts (default true). */
   showSkills?: boolean;
+  /** Show the unit's read-only equipped weapon / armor / manual strip (default true). */
+  showEquipment?: boolean;
+  /** Optional styles for the weapon / armor / manual equipment slots. */
+  equipSlotStyles?: Partial<Record<'weapon' | 'armor' | 'manual', RoleSheetItemStyle>>;
   /** Extra rich-text lines under the vitals. */
   lines?: string[];
   /** Buttons called with `[unitId]`. */

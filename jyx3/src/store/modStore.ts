@@ -54,6 +54,7 @@ import {
   saveStorePrefs,
 } from '../platform/storage';
 import { withBasePath } from '../platform/basePath';
+import { fetchWithRetry } from '../platform/resilientFetch';
 import { t as tr } from '../core/i18n';
 import {
   installOrUpdateMod,
@@ -216,6 +217,19 @@ export interface SourcePreviewResult {
   error?: string;
 }
 
+export interface ModInstallOverlayProgress extends ModInstallProgress {
+  key: string;
+  name: string;
+  /** Which preload phase is running: shared engine assets (`core`) or the MOD itself (`mod`). */
+  stage?: 'core' | 'mod';
+  /** Resolved custom carousel images declared by the MOD (or fallback cover artwork). */
+  loadingImages?: string[];
+  /** Custom tips cycled on the preload screen. */
+  loadingTips?: string[];
+  subtitle?: string;
+  author?: string;
+}
+
 export interface ModStoreState {
   sources: ModSourceState[];
   prefs: ModStorePrefs;
@@ -303,7 +317,7 @@ export interface ModStoreState {
 
   loadMode: ModLoadMode;
   setLoadMode: (mode: ModLoadMode) => void;
-  installProgress: (ModInstallProgress & { key: string; name: string }) | null;
+  installProgress: ModInstallOverlayProgress | null;
   installNotice: ModInstallNotice | null;
   installedMods: InstalledModSummary[];
   /** Web only: complete copies of built-in MODs, and of the shared files remote MODs run on. */
@@ -787,7 +801,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
 
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     try {
-      const resp = await fetch(url, { cache: 'no-cache' });
+      const resp = await fetchWithRetry(url, { cache: 'no-cache' }, { retries: 3, timeoutMs: 20_000 });
       if (!resp.ok) {
         throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
       }
@@ -1034,7 +1048,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
         cleanUrl,
         typeof window !== 'undefined' ? window.location.origin : 'http://localhost'
       );
-      const resp = await fetch(parsedUrl.href, { cache: 'no-cache' });
+      const resp = await fetchWithRetry(parsedUrl.href, { cache: 'no-cache' }, { retries: 2, timeoutMs: 20_000 });
       if (!resp.ok) {
         return { ok: false, error: tr('请求失败: HTTP {status}', { status: resp.status }) };
       }
@@ -1542,6 +1556,62 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     const downloadable = isDownloadableSourceKind(item.sourceKind);
     if (forPlay && !downloadable) clearRemoteModAssetRoute(item.entry.id);
 
+    const sourceUrl = downloadable
+      ? get().sources.find((st) => st.config.id === item.sourceId)?.config.url
+      : undefined;
+    const resolveOverlayImageUrl = (raw?: string): string | null => {
+      const trimmed = raw?.trim();
+      if (!trimmed) return null;
+      if (/^(https?:|blob:|data:)/i.test(trimmed)) return trimmed;
+      if (trimmed.startsWith('/')) return withBasePath(trimmed);
+      if (downloadable) {
+        try {
+          return new URL(trimmed, resolveEntryAssetBase(item.entry, sourceUrl)).href;
+        } catch {
+          return null;
+        }
+      }
+      return withBasePath(trimmed);
+    };
+    const rawLoadingImages =
+      item.entry.loadingImages?.length
+        ? item.entry.loadingImages
+        : item.entry.inlinePackage?.meta.loadingImages?.length
+          ? item.entry.inlinePackage.meta.loadingImages
+          : undefined;
+    const overlayLoadingImages = rawLoadingImages
+      ? Array.from(
+          new Set(
+            rawLoadingImages
+              .map(resolveOverlayImageUrl)
+              .filter((u): u is string => Boolean(u))
+          )
+        )
+      : undefined;
+    const fallbackCover = resolveOverlayImageUrl(
+      item.entry.coverUrl ?? item.entry.inlinePackage?.jyx2Meta?.titleBgUrl
+    );
+    const overlayMeta = {
+      key: item.key,
+      name: item.entry.name,
+      subtitle: item.entry.subtitle || undefined,
+      author: item.entry.author || undefined,
+      loadingImages:
+        overlayLoadingImages && overlayLoadingImages.length > 0
+          ? overlayLoadingImages
+          : fallbackCover
+            ? [fallbackCover]
+            : undefined,
+      loadingTips:
+        item.entry.loadingTips?.length
+          ? item.entry.loadingTips
+          : item.entry.inlinePackage?.meta.loadingTips?.length
+            ? item.entry.inlinePackage.meta.loadingTips
+            : undefined,
+    };
+
+    const willDownloadRemote = forPlay && downloadable && get().loadMode === 'full';
+
     // Web, full mode: download the built-in MOD whole (or, for a remote MOD, the page and shared
     // engine assets it runs on) before playing; the service worker then serves it from there.
     if (forPlay && get().loadMode === 'full' && canUseWebOfflineCopies()) {
@@ -1551,26 +1621,27 @@ export const useModStore = create<ModStoreState>((set, get) => ({
           : null;
       const manifestUrl = builtinManifest ?? (downloadable ? sharedOfflineManifestUrl() : null);
       if (manifestUrl) {
-        const name = builtinManifest ? item.entry.name : tr('游戏公共资源');
+        const noticeName = builtinManifest ? item.entry.name : tr('游戏公共资源');
+        const stage: 'core' | 'mod' = builtinManifest ? 'mod' : 'core';
         let pending = webCopiesInFlight.get(manifestUrl);
         if (!pending) {
           pending = (async () => {
             try {
               const result = await installWebOfflineCopy({
                 manifestUrl,
-                name,
-                onProgress: (p) => set({ installProgress: { ...p, key: item.key, name } }),
+                name: noticeName,
+                onProgress: (p) => set({ installProgress: { ...p, ...overlayMeta, stage } }),
               });
               if (result.status === 'installed' || result.status === 'updated') {
-                set({ installNotice: { kind: result.status, name, id: ++installNoticeSeq } });
+                set({ installNotice: { kind: result.status, name: noticeName, id: ++installNoticeSeq } });
               } else if (result.status === 'offline') {
-                set({ installNotice: { kind: 'offline', name, error: result.error, id: ++installNoticeSeq } });
+                set({ installNotice: { kind: 'offline', name: noticeName, error: result.error, id: ++installNoticeSeq } });
               } else if (result.status === 'unsupported') {
-                set({ installNotice: { kind: 'stream-fallback', name, id: ++installNoticeSeq } });
+                set({ installNotice: { kind: 'stream-fallback', name: noticeName, id: ++installNoticeSeq } });
               }
               return result;
             } finally {
-              set({ installProgress: null });
+              if (!willDownloadRemote) set({ installProgress: null });
               webCopiesInFlight.delete(manifestUrl);
             }
           })();
@@ -1582,18 +1653,20 @@ export const useModStore = create<ModStoreState>((set, get) => ({
         } catch (err) {
           // A built-in MOD that cannot be downloaded cannot be played offline either: say why.
           // Remote MODs only lose their offline engine assets, so they still start.
-          if (builtinManifest) throw err;
+          if (builtinManifest) {
+            set({ installProgress: null });
+            throw err;
+          }
           console.warn('[JYX3] shared assets download failed', err);
         }
         void get().refreshInstalledMods();
       }
     }
 
-    if (forPlay && downloadable && get().loadMode === 'full') {
+    if (willDownloadRemote) {
       const installKey = installKeyFor(item.sourceId, item.entry.id);
       let pending = installsInFlight.get(installKey);
       if (!pending) {
-        const sourceUrl = get().sources.find((st) => st.config.id === item.sourceId)?.config.url;
         pending = (async () => {
           try {
             const result = await installOrUpdateMod({
@@ -1601,7 +1674,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
               entry: item.entry,
               sourceUrl,
               storage: getModInstallStorage(),
-              onProgress: (p) => set({ installProgress: { ...p, key: item.key, name: item.entry.name } }),
+              onProgress: (p) => set({ installProgress: { ...p, ...overlayMeta, stage: 'mod' } }),
             });
             if (result.status === 'installed' || result.status === 'updated') {
               set({ installNotice: { kind: result.status, name: result.record.name, id: ++installNoticeSeq } });
@@ -1675,7 +1748,10 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     }
     let resp: Response;
     try {
-      resp = await fetch(withBasePath(item.entry.packageUrl));
+      resp = await fetchWithRetry(withBasePath(item.entry.packageUrl), undefined, {
+        retries: 3,
+        timeoutMs: 45_000,
+      });
     } catch (err) {
       // Offline: a MOD downloaded in full load mode can still be inspected, exported or cloned.
       if (downloadable) {

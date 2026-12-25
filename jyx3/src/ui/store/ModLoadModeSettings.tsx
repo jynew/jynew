@@ -2,7 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { ChevronDown, Trash2 } from 'lucide-react';
 import { useModStore } from '../../store/modStore';
 import { useGameStore } from '../../store/gameStore';
-import { canChooseModLoadMode, type ModLoadMode } from '../../platform/modLoadMode';
+import {
+  canChooseModLoadMode,
+  getDefaultModLoadMode,
+  type ModLoadMode,
+} from '../../platform/modLoadMode';
 import { t } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
 import { formatByteSize } from './ModInstallStatus';
@@ -69,11 +73,16 @@ export const ModLoadModeSettings: React.FC = () => {
   // Web copies share most files with each other, so their space is counted once.
   const totalBytes = installed.reduce((sum, m) => sum + m.totalBytes, 0) + webCopiesBytes;
 
+  const defaultMode = getDefaultModLoadMode();
   const options: Array<{ mode: ModLoadMode; title: string; desc: string }> = [
-    { mode: 'stream', title: t('流式加载'), desc: t('进入游戏更快，资源按需联网读取，需要保持网络连接') },
+    {
+      mode: 'stream',
+      title: `${t('流式加载')}${defaultMode === 'stream' ? t('（默认）') : ''}`,
+      desc: t('进入游戏更快，资源按需联网读取，需要保持网络连接'),
+    },
     {
       mode: 'full',
-      title: t('全量下载'),
+      title: `${t('全量下载')}${defaultMode === 'full' ? t('（默认）') : ''}`,
       desc: t('首次游玩先完整下载到本地，之后可离线运行，有新版本时自动更新'),
     },
   ];

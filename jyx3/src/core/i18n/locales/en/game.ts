@@ -2,6 +2,7 @@ import type { TranslationCatalog } from '../../types';
 
 const messages: TranslationCatalog = {
   "交互": "Interact",
+  "已满级": "MAX",
   "交互提示名称": "Interaction target name",
   "跟随 MOD": "Follow MOD",
   "显示": "Show",
@@ -44,6 +45,7 @@ const messages: TranslationCatalog = {
   "{name} 升至 {level} 级！": "{name} reached Level {level}!",
   "{name} 升至 {level} 级！（生命+{hpGain} 内力+{mpGain}）": "{name} reached Level {level}! (HP +{hpGain}, MP +{mpGain})",
   "{name} 生命上限{val}{v}": "{name}'s Max HP {val}{v}",
+  "{name} 施展【{name2}】！": "{name} used [{name2}]!",
   "{name} 施展【{name2}】，对 {name3} 造成 {damage} 点伤害！": "{name} used [{name2}] on {name3} for {damage} damage!",
   "{name} 施展【{name2}】，吸取 {name3} {drained} 点内力！": "{name} used [{name2}], draining {drained} MP from {name3}!",
   "{name} 使用了【{name2}】": "{name} used [{name2}]",
@@ -545,6 +547,7 @@ const messages: TranslationCatalog = {
   "未解锁": "Locked",
   "未命名武侠工程": "Untitled Wuxia Project",
   "未选择": "None Selected",
+  "未装备": "None",
   "未找到场景：{val}": "Scene not found: {val}",
   "未找到武功配置": "Martial Art config not found",
   "未找到战斗：{val}": "Battle not found: {val}",

@@ -44,6 +44,7 @@ import {
   getManualMakeExpNeeded,
   getManualStepExpNeeded,
   getRoleMaxTili,
+  isManualSkillMaxed,
 } from '../../core/rpg/roleLogic';
 import { getModRules } from '../../core/rules/modRules';
 import type { RoleInstance } from '../../core/schema/saveSchema';
@@ -344,7 +345,9 @@ export const TeamModal: React.FC<{ onClose: () => void; initialMemberId?: string
                     {kind === 'manual' && manual && (
                       <small>
                         {' '}
-                        {role.expForItem}/{getManualStepExpNeeded(role, manual)}
+                        {isManualSkillMaxed(role, manual)
+                          ? tr('已满级')
+                          : `${role.expForItem}/${getManualStepExpNeeded(role, manual, modExtensionRuntime)}`}
                         {manual.makeItems?.length && manual.expForMakeItem
                           ? ` · ${tr('炼制')} ${role.expForMakeItem ?? 0}/${getManualMakeExpNeeded(role, manual)}`
                           : ''}

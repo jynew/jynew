@@ -31,6 +31,22 @@ const messages: TranslationCatalog = {
   "下载 {path} 失败: HTTP {status}": "Couldn't download {path}: HTTP {status}",
   "已完整下载到本地：{size}，下载于 {date}": "Fully downloaded to this device: {size}, downloaded {date}",
   "这个浏览器无法保存离线副本，【{name}】本次改为流式加载": "This browser can't keep offline copies, so \"{name}\" streams this time",
+  "预加载公共资源": "Preloading shared assets",
+  "启程": "Embark",
+  "全量预加载 MOD": "Preloading full MOD",
+  "资源下载完毕，正在写入本地缓存…": "Download complete, writing to local cache…",
+  "正在下载 {done}/{total} 个文件 · {size} / {totalSize}": "Downloading {done}/{total} files · {size} / {totalSize}",
+  "正在将场景、人物模型与贴图全部预加载到本地，进入游戏后过图流畅不丢模型": "Preloading all scenes, character models, and textures locally so transitions stay smooth with no missing models",
+  "首次全量预加载可能需要几分钟，请保持页面在前台；若中断，下次进入会继续断点缓存": "The first full preload may take a few minutes—keep this page active; if interrupted, already cached files are resumed next time",
+  "预加载完成后资源将持久化保存在本地，后续再次启动该 MOD 可直接秒开": "Once preloaded, assets stay cached locally so future launches of this MOD open almost instantly",
+  "可在大厅「数据源设置 → MOD 加载方式」中随时查看或清理已缓存的本地副本": "You can inspect or clear cached local copies anytime in Hub → Data Sources → MOD Loading",
+  "上一张预览图": "Previous artwork",
+  "下一张预览图": "Next artwork",
+  "切换至第 {n} 张预览图": "Switch to artwork {n}",
+  "当前文件：{file}": "Current file: {file}",
+  "正在准备资源队列…": "Preparing asset queue…",
+  "已耗时 {time}": "Elapsed {time}",
+  "首次全量预加载完成后，切换场景流畅不丢模型，后续进入无需重复下载": "After the initial full preload, scene transitions stay smooth with no missing models and later launches skip redownloading",
 };
 
 export default messages;

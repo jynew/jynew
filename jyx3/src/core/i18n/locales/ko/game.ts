@@ -2,6 +2,7 @@ import type { TranslationCatalog } from '../../types';
 
 const messages: TranslationCatalog = {
   "交互": "상호작용",
+  "已满级": "최대",
   "交互提示名称": "상호작용 대상 이름",
   "跟随 MOD": "MOD 따름",
   "显示": "표시",
@@ -44,6 +45,7 @@ const messages: TranslationCatalog = {
   "{name} 升至 {level} 级！": "{name}이(가) {level}레벨에 도달했습니다!",
   "{name} 升至 {level} 级！（生命+{hpGain} 内力+{mpGain}）": "{name}이(가) {level}레벨에 도달했습니다! (생명+{hpGain} 내력+{mpGain})",
   "{name} 生命上限{val}{v}": "{name} 최대 생명 {val}{v}",
+  "{name} 施展【{name2}】！": "{name}이(가) 【{name2}】을(를) 시전했습니다!",
   "{name} 施展【{name2}】，对 {name3} 造成 {damage} 点伤害！": "{name}이(가) 【{name2}】을(를) 시전해 {name3}에게 {damage}의 피해를 입혔습니다!",
   "{name} 施展【{name2}】，吸取 {name3} {drained} 点内力！": "{name}이(가) 【{name2}】을(를) 시전해 {name3}의 내력을 {drained} 흡수했습니다!",
   "{name} 使用了【{name2}】": "{name}이(가) 【{name2}】을(를) 사용했습니다",
@@ -545,6 +547,7 @@ const messages: TranslationCatalog = {
   "未解锁": "미해금",
   "未命名武侠工程": "이름 없는 무협 프로젝트",
   "未选择": "미선택",
+  "未装备": "미장착",
   "未找到场景：{val}": "씬을 찾을 수 없습니다: {val}",
   "未找到武功配置": "무공 설정을 찾을 수 없습니다",
   "未找到战斗：{val}": "전투를 찾을 수 없습니다: {val}",

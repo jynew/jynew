@@ -413,10 +413,13 @@ export interface LevelUpResult {
 
 /**
  * Calculates the cultivation EXP needed for the next manual step (matches `applyExpAndLevelUpImpl`).
+ * MODs with a custom cultivation formula (such as V1 JYX2 `GetFinishedExpForItem`) can override it
+ * via `rpg.getManualStepExp` so both progression and UI display stay in lockstep.
  */
 export function getManualStepExpNeeded(
   role: Pick<RoleInstance, 'iq' | 'skills'>,
-  manual: Pick<ItemDef, 'expNeeded' | 'teachesSkillId'>
+  manual: Pick<ItemDef, 'expNeeded' | 'teachesSkillId'>,
+  hooks?: CoreHookInvoker | null
 ): number {
   const iqFactor = Math.max(1, 7 - Math.floor(role.iq / 15));
   const baseNeed = Math.max(1, manual.expNeeded);
@@ -424,10 +427,35 @@ export function getManualStepExpNeeded(
     ? role.skills.find((s) => s.skillId === manual.teachesSkillId)
     : undefined;
   const curLv = existingSkill ? existingSkill.level : 0;
-  return Math.max(
+  const defaultNeed = Math.max(
     baseNeed,
     Math.round(baseNeed * (manual.expNeeded >= 50 ? 1 + curLv * 0.5 : iqFactor * (1 + curLv * 0.5)))
   );
+  if (hooks?.hasHook('rpg.getManualStepExp')) {
+    const out = Math.floor(
+      Number(
+        hooks.invokeHookSync(
+          'rpg.getManualStepExp',
+          { role: role as RoleInstance, manual: manual as ItemDef },
+          () => defaultNeed
+        )
+      )
+    );
+    if (Number.isFinite(out) && out > 0) return out;
+  }
+  return defaultNeed;
+}
+
+/** True when a manual's taught martial art is already at max level and no inner-force harmony step remains. */
+export function isManualSkillMaxed(
+  role: Pick<RoleInstance, 'skills' | 'mpType'>,
+  manual: Pick<ItemDef, 'teachesSkillId' | 'setsMpType'>
+): boolean {
+  if (!manual.teachesSkillId) return false;
+  const existingSkill = role.skills.find((s) => s.skillId === manual.teachesSkillId);
+  if (!existingSkill || existingSkill.level < getModRules().maxSkillLevel) return false;
+  if (manual.setsMpType && role.mpType !== manual.setsMpType) return false;
+  return true;
 }
 
 /**
@@ -605,7 +633,7 @@ function applyExpAndLevelUpImpl(
           next.xiulianItemId = undefined;
           break;
         }
-        const stepNeed = getManualStepExpNeeded(next, manual);
+        const stepNeed = getManualStepExpNeeded(next, manual, hooks);
         if (next.expForItem < stepNeed) break;
 
         next.expForItem -= stepNeed;

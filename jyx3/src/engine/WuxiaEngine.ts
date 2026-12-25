@@ -202,6 +202,7 @@ export class WuxiaEngine {
   /** Character roots (parents of skinned meshes) in the current scene GLB, collected once per GLB root. */
   private sceneCharacterNodes: { root: THREE.Object3D; nodes: THREE.Object3D[] } | null = null;
   private characterColliderCooldown = 0;
+  private lastDynamicChestObstacleSig = '';
   private characterCollidersActive = false;
   private activeCharacterColliderUuids = new Set<string>();
   private inputBlocked = false;
@@ -626,18 +627,20 @@ export class WuxiaEngine {
       this.cameraRig.setCutsceneFocus(null);
       return;
     }
-    const m = this.composedScene.meta?.dynamicMarkers?.find(
-      (dm) => dm.name === targetPath || dm.path === targetPath || dm.path.endsWith(`/${targetPath}`)
+    const pos = resolveCameraFollowPosition(
+      targetPath,
+      (p) => {
+        const node = this.findSceneNodesByPath(p)[0];
+        if (!node) return null;
+        node.updateWorldMatrix(true, false);
+        const wp = new THREE.Vector3();
+        node.getWorldPosition(wp);
+        return { x: wp.x, y: wp.y, z: wp.z };
+      },
+      this.composedScene.meta
     );
-    if (m) {
-      this.cameraRig.setCutsceneFocus(new THREE.Vector3(m.x, m.y, m.z));
-      return;
-    }
-    const node = this.findSceneNodesByPath(targetPath)[0];
-    if (node) {
-      const wp = new THREE.Vector3();
-      node.getWorldPosition(wp);
-      this.cameraRig.setCutsceneFocus(wp);
+    if (pos) {
+      this.cameraRig.setCutsceneFocus(new THREE.Vector3(pos.x, pos.y, pos.z));
     }
   }
 
@@ -1016,9 +1019,9 @@ export class WuxiaEngine {
       if (this.isValidEventId(effEnter)) return false;
       return this.isValidEventId(ov?.interactiveEventId) || this.isValidEventId(ov?.useItemEventId);
     }
-    if (!ent.obj.visible) return false;
-    if (kind === 'portal') return true;
+    if (kind === 'portal') return ent.obj.visible;
     if (kind === 'chest') {
+      if (!ent.obj.visible) return false;
       const chest = this.currentSceneDef.chests.find((c) => c.id === id);
       if (!chest) return false;
       if (this.openedChests.has(chest.id)) return false;
@@ -1029,7 +1032,7 @@ export class WuxiaEngine {
       return !(chest.chestId && this.openedChestIds.has(chest.chestId));
     }
     const npc = this.currentSceneDef.npcs.find((n) => n.id === id);
-    if (!npc) return false;
+    if (!npc || !this.isNpcEventActive(npc, ent.obj)) return false;
     if (npc.eventIndex === undefined) return true;
     const ov = this.eventOverrides[`${this.currentSceneDef.id}:${npc.eventIndex}`];
     const effEnter = ov?.enterEventId ?? npc.enterEventId;
@@ -1314,6 +1317,41 @@ export class WuxiaEngine {
           dynamicObstacles.push(obb);
         }
       }
+
+      // 3. Embedded solid scene chests whose Unity Prefab NavMeshObstacle had m_Carve=0 (e.g.
+      // 10_Shandong Box_3 x3) and therefore were neither carved into the baked NavMesh nor
+      // listed in meta.navObstacles. Flat floor slabs (R1_floor4) are filtered out by
+      // computeObjectWorldObb's wy >= 0.35 and floor-path guards.
+      if (this.composedScene && !sceneDef.isWorldMap) {
+        const staticObs = this.composedScene.meta?.navObstacles ?? [];
+        const chestIdsForSig: string[] = [];
+        for (const chest of sceneDef.chests) {
+          const paths = chest.targetNodePaths;
+          if (!paths?.length) continue;
+          const isOpened =
+            this.openedChests.has(chest.id) ||
+            Boolean(chest.chestId && this.openedChestIds.has(chest.chestId));
+          if (isOpened && chest.displayType === 'hide') continue;
+          const refPos = chest.bakedOrigin ?? chest.position;
+          const nodes = this.resolveTargetNodes(paths, refPos);
+          for (const node of nodes) {
+            if (!this.isHierarchyVisible(node)) continue;
+            const obb = this.computeObjectWorldObb(node, paths[0]);
+            if (!obb) continue;
+            const coveredByStatic = staticObs.some(
+              (so) =>
+                so.carve !== false &&
+                Math.hypot(so.center[0] - obb.center[0], so.center[2] - obb.center[2]) < 0.45
+            );
+            if (coveredByStatic) continue;
+            dynamicObstacles.push(obb);
+            chestIdsForSig.push(chest.id);
+          }
+        }
+        this.lastDynamicChestObstacleSig = chestIdsForSig.join(',');
+      } else {
+        this.lastDynamicChestObstacleSig = '';
+      }
     }
 
     nav.setDynamicObstacles(dynamicObstacles, vacatedOpenings);
@@ -1407,11 +1445,11 @@ export class WuxiaEngine {
           const explicitlyShown =
             ov?.visible === true ||
             sceneStateVal === true ||
-            this.hiddenEntities.has(`show:${entry.id}`);
+            (sceneStateVal === undefined && this.hiddenEntities.has(`show:${entry.id}`));
           const explicitlyHidden =
             ov?.visible === false ||
             sceneStateVal === false ||
-            this.hiddenEntities.has(entry.id);
+            (sceneStateVal === undefined && this.hiddenEntities.has(entry.id));
           const hidden = explicitlyHidden || (defaultHidden && !explicitlyShown);
           entry.obj.visible = isEditor ? true : !hidden;
           if (paths && this.composedScene) {
@@ -1582,6 +1620,24 @@ export class WuxiaEngine {
       }
     }
     this.syncNavObstacles();
+    if (this.composedScene && this.currentSceneDef && !this.currentSceneDef.isWorldMap && this.lastDynamicChestObstacleSig) {
+      const trackedIds = new Set(this.lastDynamicChestObstacleSig.split(',').filter(Boolean));
+      const nextChestSig = this.currentSceneDef.chests
+        .filter((chest) => {
+          if (!trackedIds.has(chest.id) || !chest.targetNodePaths?.length) return false;
+          const opened =
+            this.openedChests.has(chest.id) ||
+            Boolean(chest.chestId && this.openedChestIds.has(chest.chestId));
+          if (opened && chest.displayType === 'hide') return false;
+          const nodes = this.resolveTargetNodes(chest.targetNodePaths, chest.bakedOrigin ?? chest.position);
+          return nodes.some((n) => this.isHierarchyVisible(n));
+        })
+        .map((c) => c.id)
+        .join(',');
+      if (nextChestSig !== this.lastDynamicChestObstacleSig) {
+        this.rebuildDynamicNavCollisions(this.currentSceneDef);
+      }
+    }
     if (this.sceneVfx && this.composedScene) {
       for (const id of this.sceneVfx.getEmitterIds()) {
         const def = this.sceneVfx.getEmitterDef(id);
@@ -1749,6 +1805,23 @@ export class WuxiaEngine {
             }
             this.player.setNavMesh(nav);
             this.syncNavObstacles();
+    if (this.composedScene && this.currentSceneDef && !this.currentSceneDef.isWorldMap) {
+      const nextChestSig = this.currentSceneDef.chests
+        .filter((chest) => {
+          if (!chest.targetNodePaths?.length) return false;
+          const opened =
+            this.openedChests.has(chest.id) ||
+            Boolean(chest.chestId && this.openedChestIds.has(chest.chestId));
+          if (opened && chest.displayType === 'hide') return false;
+          const nodes = this.resolveTargetNodes(chest.targetNodePaths, chest.bakedOrigin ?? chest.position);
+          return nodes.some((n) => this.isHierarchyVisible(n));
+        })
+        .map((c) => c.id)
+        .join(',');
+      if (this.lastDynamicChestObstacleSig && nextChestSig !== this.lastDynamicChestObstacleSig) {
+        this.rebuildDynamicNavCollisions(this.currentSceneDef);
+      }
+    }
           }
           if (this.mode === 'explore') {
             this.cameraRig.configureExplore({
@@ -4301,11 +4374,12 @@ export class WuxiaEngine {
 
     // Explore mode click: tap near interactable OR walk smoothly onto clicked point
     const visiblePickables = this.pickableEntities.filter((o) => {
-      if (!this.isHierarchyVisible(o)) return false;
       const k = o.userData?.entityKind as 'npc' | 'chest' | 'portal' | 'prop' | 'trigger' | undefined;
       const eid = o.userData?.entityId as string | undefined;
       if (!k || !eid || (k !== 'npc' && k !== 'chest' && k !== 'portal' && k !== 'trigger')) return false;
-      return this.isEntityCurrentlyInteractable(k, eid);
+      if (!this.isEntityCurrentlyInteractable(k, eid)) return false;
+      if (this.isHierarchyVisible(o)) return true;
+      return k === 'npc' && Boolean(o.userData?.isInteractProxy);
     });
     const nonProxyPickables = visiblePickables.filter((o) => !o.userData?.isInteractProxy);
     const proxyPickables = visiblePickables.filter((o) => Boolean(o.userData?.isInteractProxy));
@@ -4406,6 +4480,9 @@ export class WuxiaEngine {
                 this.isAlphaTestHitTransparent(h, mat, m, this.isActiveNavObstacleNode(m)))
           );
         const ref = resolveHitActiveRef(h.object, h.point);
+        if (!ref && this.isDecorativeFoliageMesh(m)) {
+          continue;
+        }
         if (isCutoutHole) {
           if (ref && !fallbackCutoutRef) fallbackCutoutRef = ref;
           continue;
@@ -4437,9 +4514,24 @@ export class WuxiaEngine {
       if (ent && this.isEntityCurrentlyInteractable(kind, id)) {
         const trigDef =
           kind === 'trigger' ? this.currentSceneDef?.triggers.find((t) => t.id === id) : undefined;
-        const interactPos = trigDef
-          ? this.resolveTriggerDisplayPosition(trigDef, ent.obj.position)
-          : ent.obj.position;
+        const npcDef =
+          kind === 'npc' ? this.currentSceneDef?.npcs.find((n) => n.id === id) : undefined;
+        const npcHalfExtents =
+          npcDef?.halfExtents ??
+          (npcDef?.eventIndex !== undefined
+            ? this.composedScene?.meta?.events?.find((me) => me.eventIndex === npcDef.eventIndex)?.halfExtents
+            : undefined);
+        const resolveInteractPoint = (px: number, pz: number): THREE.Vector3 => {
+          if (trigDef) {
+            return this.resolveTriggerDisplayPosition(trigDef, ent.obj.position);
+          }
+          if (npcHalfExtents) {
+            const c = closestPointOnBoxXZ(px, pz, ent.obj.position, npcHalfExtents);
+            return new THREE.Vector3(c.x, ent.obj.position.y, c.z);
+          }
+          return ent.obj.position.clone();
+        };
+        const interactPos = resolveInteractPoint(this.player.pos.x, this.player.pos.z);
         const dist = Math.hypot(
           this.player.pos.x - interactPos.x,
           this.player.pos.z - interactPos.z
@@ -4452,16 +4544,14 @@ export class WuxiaEngine {
           ent.obj
         );
         if (dist < 3.0 && !occluded) {
-          if (kind !== 'chest') {
-            this.player.stopMovement();
-          }
+          this.player.stopMovement();
           this.player.lookAtPoint(interactPos);
           this.callbacks.onInteractClick?.({ kind, id });
         } else {
           const targetPos = interactPos.clone();
           const npcRadius =
             kind === 'npc'
-              ? (this.currentSceneDef?.npcs.find((n) => n.id === id)?.interactRadius ?? 2.8)
+              ? (npcDef?.interactRadius ?? 2.8)
               : kind === 'trigger'
                 ? Math.min(4.5, trigDef?.radius ?? 2.8)
                 : 2.8;
@@ -4470,23 +4560,24 @@ export class WuxiaEngine {
             targetPos,
             () => {
               if (!this.isEntityCurrentlyInteractable(kind, id)) return;
+              const checkPos = resolveInteractPoint(this.player.pos.x, this.player.pos.z);
               const finalDist = Math.hypot(
-                this.player.pos.x - targetPos.x,
-                this.player.pos.z - targetPos.z
+                this.player.pos.x - checkPos.x,
+                this.player.pos.z - checkPos.z
               );
               if (finalDist > maxReach) return;
               if (
                 this.isOccludedByWall(
-                  targetPos.x,
-                  targetPos.y,
-                  targetPos.z,
+                  checkPos.x,
+                  checkPos.y,
+                  checkPos.z,
                   `${kind}:${id}`,
                   ent.obj
                 )
               ) {
                 return;
               }
-              this.player.lookAtPoint(targetPos);
+              this.player.lookAtPoint(checkPos);
               this.callbacks.onInteractClick?.({ kind, id });
             },
             1.95
@@ -5083,6 +5174,9 @@ export class WuxiaEngine {
       if (h.face && h.face.normal.y > 0.72) continue;
       const mats = Array.isArray(m.material) ? m.material : [m.material];
       const solidObstacle = this.isActiveNavObstacleNode(m);
+      if (!solidObstacle && this.isDecorativeFoliageMesh(m)) {
+        continue;
+      }
       if (
         mats.length > 0 &&
         mats.every(
@@ -5094,9 +5188,9 @@ export class WuxiaEngine {
       ) {
         continue;
       }
-      // Interactive mechanisms embedded inside a compact static wall tile or prop mesh
-      // (e.g. a wall keyhole whose trigger sits inside an adjacent rock block) are hosted
-      // by that tile rather than occluded behind a separate wall.
+      // Interactive mechanisms embedded inside a static wall or prop mesh (e.g. a wall keyhole
+      // or stone-tablet carving whose trigger sits slightly inside the wall block) are hosted
+      // by that wall rather than occluded behind a separate room divider.
       if (!solidObstacle && h.distance >= dist - 1.1) {
         let hitBox: THREE.Box3 | null = null;
         const inst = m as THREE.InstancedMesh;
@@ -5119,7 +5213,7 @@ export class WuxiaEngine {
         ) {
           const boxSize = new THREE.Vector3();
           hitBox.getSize(boxSize);
-          if (boxSize.x <= 4.5 && boxSize.z <= 4.5) {
+          if (Math.min(boxSize.x, boxSize.z) <= 4.5) {
             continue;
           }
         }
@@ -5127,6 +5221,16 @@ export class WuxiaEngine {
       return true;
     }
     return false;
+  }
+
+  private isDecorativeFoliageMesh(mesh: THREE.Mesh): boolean {
+    if (this.isActiveNavObstacleNode(mesh)) return false;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    if (mats.length === 0) return false;
+    return mats.every((mat) => {
+      const kind = mat?.userData?.jyx2Converted as string | undefined;
+      return kind === 'grass' || kind === 'billboard' || kind === 'leaf';
+    });
   }
 
   private isActiveNavObstacleNode(obj: THREE.Object3D): boolean {
@@ -5394,20 +5498,36 @@ export class WuxiaEngine {
       // For imported jyx2 events, skip placeholder objects with no active events
       if (npc.eventIndex !== undefined && !hasInteractive && !hasUseItem) continue;
 
-      const dist = Math.hypot(
-        this.player.pos.x - entry.obj.position.x,
-        this.player.pos.z - entry.obj.position.z
-      );
-      const maxRange = Math.max(2.3, Math.min(3.2, npc.interactRadius));
+      const halfExtents =
+        npc.halfExtents ??
+        (npc.eventIndex !== undefined
+          ? this.composedScene?.meta?.events?.find((me) => me.eventIndex === npc.eventIndex)?.halfExtents
+          : undefined);
+      let targetX = entry.obj.position.x;
+      let targetZ = entry.obj.position.z;
+      let dist = Math.hypot(this.player.pos.x - targetX, this.player.pos.z - targetZ);
+      let maxRange = Math.max(2.3, Math.min(3.2, npc.interactRadius));
+      if (halfExtents) {
+        const nearest = closestPointOnBoxXZ(
+          this.player.pos.x,
+          this.player.pos.z,
+          entry.obj.position,
+          halfExtents
+        );
+        targetX = nearest.x;
+        targetZ = nearest.z;
+        dist = nearest.dist;
+        maxRange = Math.max(1.9, Math.min(2.6, npc.interactRadius));
+      }
       if (dist > maxRange) continue;
-      const inCone = isInConeOrClose(entry.obj.position.x, entry.obj.position.z);
+      const inCone = isInConeOrClose(targetX, targetZ);
       if (inCone) {
         if (
           (!closest || dist < closest.dist) &&
           !this.isOccludedByWall(
-            entry.obj.position.x,
+            targetX,
             entry.obj.position.y,
-            entry.obj.position.z,
+            targetZ,
             `npc:${npc.id}`,
             entry.obj
           )
@@ -5423,16 +5543,16 @@ export class WuxiaEngine {
           };
         }
       } else if (npc.entityKind === 'object' && dist <= Math.min(maxRange, 2.55)) {
-        const dx = entry.obj.position.x - this.player.pos.x;
-        const dz = entry.obj.position.z - this.player.pos.z;
+        const dx = targetX - this.player.pos.x;
+        const dz = targetZ - this.player.pos.z;
         const dot = (dx * forward.x + dz * forward.z) / Math.max(0.001, dist);
         if (
           dot >= -0.35 &&
           (!sideObjectFallback || dist < sideObjectFallback.dist) &&
           !this.isOccludedByWall(
-            entry.obj.position.x,
+            targetX,
             entry.obj.position.y,
-            entry.obj.position.z,
+            targetZ,
             `npc:${npc.id}`,
             entry.obj
           )
@@ -5956,6 +6076,37 @@ export function resolveMovePlayerTarget(
     (parentPath ? findNodeWorldPos?.(`${parentPath}/${targetName}`) : null) ??
     findNodeWorldPos?.(targetName);
   return nodePos ?? null;
+}
+
+/**
+ * Resolves `jyx2_CameraFollow(targetPath)` coordinates by preferring the LIVE scene node's
+ * current world position (so `jyx2_FixMapObject` / `sceneNodeOverrides` relocations are always
+ * honored), falling back to baked `meta.dynamicMarkers` only when no live node matches.
+ */
+export function resolveCameraFollowPosition(
+  targetPath: string,
+  findNodeWorldPos: ((nodePath: string) => { x: number; y: number; z: number } | null) | undefined,
+  meta: MovePlayerMetaLike | null | undefined
+): { x: number; y: number; z: number } | null {
+  if (!targetPath) return null;
+  const livePos = findNodeWorldPos?.(targetPath);
+  if (livePos) return livePos;
+  const m = meta?.dynamicMarkers?.find(
+    (dm) => dm.name === targetPath || dm.path === targetPath || dm.path.endsWith(`/${targetPath}`)
+  );
+  if (m) return { x: m.x, y: m.y, z: m.z };
+  return null;
+}
+
+export function closestPointOnBoxXZ(
+  px: number,
+  pz: number,
+  center: { x: number; z: number },
+  halfExtents: { x: number; z: number }
+): { x: number; z: number; dist: number } {
+  const x = Math.max(center.x - halfExtents.x, Math.min(center.x + halfExtents.x, px));
+  const z = Math.max(center.z - halfExtents.z, Math.min(center.z + halfExtents.z, pz));
+  return { x, z, dist: Math.hypot(px - x, pz - z) };
 }
 
 export function isPointInsideTrigger(

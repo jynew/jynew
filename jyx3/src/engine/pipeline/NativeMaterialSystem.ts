@@ -1417,15 +1417,25 @@ export function applyNativeWuxiaMaterials(
     }
 
     const srcList = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    // Unity leaves trigger cubes unpainted and strips the second material
-    // from the desert's bare trees. The exporter fills both with a solid
-    // placeholder. Confirm the bark sibling before hiding the leaf cards.
+    // Unity leaves trigger cubes unpainted and skips submeshes whose slot index exceeds
+    // MeshRenderer.sharedMaterials.Length (e.g. 08_dalunsi Bamboo3 (13) trunk, 17_huizubuluo
+    // Tree_06 leaves). The GLTF exporter fills missing slots with a solid DefaultJyx2Mat
+    // placeholder; hide it whenever a multi-primitive parent has a real-material sibling.
+    const hasRealMaterialSibling = Boolean(
+      mesh.parent &&
+      mesh.parent.children.some(
+        (child) =>
+          child !== mesh &&
+          child instanceof THREE.Mesh &&
+          !Array.isArray(child.material) &&
+          Boolean(child.material?.name) &&
+          child.material.name !== 'DefaultJyx2Mat'
+      )
+    );
     if (
-      srcList.length === 1 && srcList[0]?.name === 'DefaultJyx2Mat' &&
-      (/^cube(\s*\(\d+\))?$/i.test(mesh.name.trim()) ||
-        (/^Tree_06/i.test(mesh.parent?.name ?? '') && mesh.parent?.children.some(
-          child => child instanceof THREE.Mesh && child.material.name === 'Tree_06_Bark'
-        )))
+      srcList.length === 1 &&
+      srcList[0]?.name === 'DefaultJyx2Mat' &&
+      (/^cube(\s*\(\d+\))?$/i.test(mesh.name.trim()) || hasRealMaterialSibling)
     ) {
       mesh.visible = false;
       mesh.castShadow = false;
@@ -1609,16 +1619,33 @@ export function applyNativeWuxiaMaterials(
           side,
         });
       } else if (kind === 'additive') {
-        replacement = new THREE.MeshBasicMaterial({
-          name: std.name,
-          map,
-          color: color.clone().multiplyScalar(1.35),
-          side: THREE.DoubleSide,
-          transparent: true,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          opacity: 0.72,
-        });
+        if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
+          // Character silk/gauze overlays exported as additive (e.g. multi-layer Bubble1cg on
+          // SkinnedMesh) stack HDR > 3.0 and blow out Bloom into solid white glowsticks.
+          // Render skinned additive materials as soft, scene-lit translucent gauze instead.
+          const gauze = new THREE.MeshLambertMaterial({
+            name: std.name,
+            map,
+            color,
+            side: THREE.DoubleSide,
+            transparent: true,
+            depthWrite: false,
+            opacity: 0.34,
+          });
+          patchStylizedWuxiaLambert(gauze, { mode: 'lambert', wrap: 0.14 });
+          replacement = gauze;
+        } else {
+          replacement = new THREE.MeshBasicMaterial({
+            name: std.name,
+            map,
+            color: color.clone().multiplyScalar(1.35),
+            side: THREE.DoubleSide,
+            transparent: true,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            opacity: 0.72,
+          });
+        }
       } else if (kind === 'water') {
         const wm = createNativeWaterMaterial({
           name: std.name,

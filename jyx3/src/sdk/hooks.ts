@@ -85,6 +85,8 @@ export interface BagTabsExtension {
 export interface CoreHookMap {
   // ---- RPG ----
   'rpg.getLevelUpExp': HookEntry<{ level: number; role?: RoleInstance }, number>;
+  /** Cultivation EXP required for the next step of a manual (`Inventory`, `BattleHUD`, and `applyExpAndLevelUp`). */
+  'rpg.getManualStepExp': HookEntry<{ role: RoleInstance; manual: ItemDef }, number>;
   'rpg.getMaxLevel': HookEntry<{ role: RoleInstance }, number>;
   /** A role's own stamina cap (体力上限); default `rules.attrCaps.tili`. Shown in every 体力 bar and caps stamina recovery. */
   'rpg.getMaxTili': HookEntry<{ role: RoleInstance }, number>;

@@ -608,7 +608,7 @@
   font: 700 0.75em var(--app-font-sans);
   color: var(--gold);
 }
-.tactical-card small {
+.tactical-card > small {
   display: block;
   color: var(--muted-ink);
 }
@@ -1069,7 +1069,7 @@ html[data-nav='keys'] .forecast-list {
   .tactical-card > h3 + small {
     margin-top: 0;
   }
-  .tactical-card small {
+  .tactical-card > small {
     font-size: 11px;
   }
   .forecast-hit {
@@ -1223,6 +1223,50 @@ html[data-nav='keys'] .forecast-list {
 .inspect-body h4 {
   margin: 0.2em 0 0;
   letter-spacing: 0.1em;
+}
+.inspect-gear {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22em;
+  padding: 0.32em 0.45em;
+  border-top: 1px solid #3b2b1b29;
+  border-bottom: 1px solid #3b2b1b29;
+  background: linear-gradient(90deg, #6a584014, transparent);
+  font-size: 0.92em;
+}
+.inspect-gear-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6em;
+  min-width: 0;
+}
+.inspect-gear-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32em;
+  flex: none;
+  color: var(--muted-ink);
+}
+.inspect-gear-row > strong {
+  font-weight: 600;
+  text-align: right;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inspect-gear-row > strong small {
+  display: inline;
+  font-size: 0.85em;
+  font-weight: 500;
+  color: var(--muted-ink);
+  white-space: nowrap;
+}
+.inspect-gear-empty {
+  color: var(--muted-ink);
+  opacity: 0.72;
+  font-size: 0.92em;
 }
 .inspect-attrs {
   display: grid;

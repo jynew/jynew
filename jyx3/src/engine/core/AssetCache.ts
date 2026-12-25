@@ -12,6 +12,7 @@ import {
   type IndexedGlbNodes,
 } from './glbNodeIndex';
 import { withBasePath } from '../../platform/basePath';
+import { fetchWithRetry } from '../../platform/resilientFetch';
 import { isLocalModAssetPath, resolveModAssetUrlAsync, resolveModAssetUrlSync } from '../../assets/assetResolver';
 
 const loadingManager = new THREE.LoadingManager();
@@ -243,7 +244,7 @@ export async function fetchSceneMeta(metaUrl: string): Promise<Jyx2SceneMeta> {
   const url = withBasePath(resolved);
   let cached = metaCache.get(url);
   if (!cached) {
-    cached = fetch(url)
+    cached = fetchWithRetry(url, undefined, { retries: 3, timeoutMs: 20_000 })
       .then((r) => {
         if (!r.ok) throw new Error(`Failed to fetch scene meta ${url}: ${r.status}`);
         return r.json() as Promise<Jyx2SceneMeta>;
@@ -259,7 +260,10 @@ export async function fetchSceneMeta(metaUrl: string): Promise<Jyx2SceneMeta> {
 
 export async function fetchChestClips(): Promise<ChestClipCatalog> {
   if (!chestClipsPromise) {
-    chestClipsPromise = fetch(withBasePath('/assets/jyx2-3d/chest-clips.json'))
+    chestClipsPromise = fetchWithRetry(withBasePath('/assets/jyx2-3d/chest-clips.json'), undefined, {
+      retries: 2,
+      timeoutMs: 15_000,
+    })
       .then((r) => {
         if (!r.ok) {
           chestClipsPromise = null;
@@ -282,7 +286,7 @@ async function fetchGlbBuffer(gltfUrl: string): Promise<ArrayBuffer> {
       const oldestKey = sceneBufferCache.keys().next().value;
       if (oldestKey) sceneBufferCache.delete(oldestKey);
     }
-    cached = fetch(gltfUrl)
+    cached = fetchWithRetry(gltfUrl, undefined, { retries: 3, timeoutMs: 45_000 })
       .then((r) => {
         if (!r.ok) throw new Error(`Failed to fetch scene GLB ${gltfUrl}: ${r.status}`);
         return r.arrayBuffer();
@@ -570,10 +574,13 @@ export async function loadNativeModelAsset(
         });
     } else {
       const gltfPromise =
-        fmt === 'glb' && needsModRelativeUriMapping(url, resolved)
-          ? fetchGlbBuffer(resolved).then((buf) =>
-              parseGlbWithModRelativeUris(buf, url, THREE.LoaderUtils.extractUrlBase(resolved))
-            )
+        fmt === 'glb'
+          ? fetchGlbBuffer(resolved).then((buf) => {
+              const basePath = THREE.LoaderUtils.extractUrlBase(resolved);
+              return needsModRelativeUriMapping(url, resolved)
+                ? parseGlbWithModRelativeUris(buf, url, basePath)
+                : gltfLoader.parseAsync(buf, basePath);
+            })
           : gltfLoader.loadAsync(resolved);
       cached = gltfPromise
         .then((gltf) => ({
@@ -668,7 +675,31 @@ export function loadCachedTexture(
   });
   trackTexturePromise(p);
   const done = () => settle?.();
-  const tex = textureLoader.load(resolvedUrl, done, undefined, done);
+  let retried = false;
+  const onError = () => {
+    // Transient network drops on mobile must not permanently poison texCache with a blank texture.
+    if (!retried && !/^(blob:|data:|jyx3mod:|pack:|asset:|tauri:|file:)/i.test(resolvedUrl)) {
+      retried = true;
+      const retryUrl = `${resolvedUrl}${resolvedUrl.includes('?') ? '&' : '?'}_jyx3_r=1`;
+      textureLoader.load(
+        retryUrl,
+        (retryTex) => {
+          tex.image = retryTex.image;
+          tex.needsUpdate = true;
+          done();
+        },
+        undefined,
+        () => {
+          if (texCache.get(key) === tex) texCache.delete(key);
+          done();
+        }
+      );
+      return;
+    }
+    if (texCache.get(key) === tex) texCache.delete(key);
+    done();
+  };
+  const tex = textureLoader.load(resolvedUrl, done, undefined, onError);
   if (tex.image) {
     done();
   }

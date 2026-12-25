@@ -18,6 +18,7 @@ import { setModelProfileSource } from '../assets/modelProfiles';
 import { setModWeaponCatalogSource } from '../engine/character/WeaponMountManager';
 import { fetchSceneMeta } from '../engine/core/AssetCache';
 import { withBasePath } from '../platform/basePath';
+import { fetchWithRetry } from '../platform/resilientFetch';
 import { getSteamLobbyTransport } from '../platform/steamNetworking';
 import {
   advanceTurn,
@@ -83,10 +84,13 @@ import {
   addInventoryItem,
   applyCraftedItemsToInventory,
   applyExpAndLevelUp,
+  buildItemMap,
   canUseItem,
   createRoleInstance,
   depoisonAllyOutOfBattle,
   expNeededForLevel,
+  getEffectiveStats,
+  getRoleMaxTili,
   healAllyOutOfBattle,
   learnMagicOnRole,
   limitRoleAttrs,
@@ -2210,7 +2214,7 @@ async function runStoryConsoleCommand(
   if (epoch !== storySessionEpoch) return true;
   const host = get()._createLuaBridgeHost({
     ensureInputBlocked: () => {
-      if (!get().isEventBlockingInput) set({ isEventBlockingInput: true });
+      if (get().isEventRunning && !get().isEventBlockingInput) set({ isEventBlockingInput: true });
     },
   });
   const target = resolveStoryConsoleCall(extRt ? extRt.createStory(host) : createStoryContext(host), call);
@@ -2520,7 +2524,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (!entry?.url || typeof fetch === 'undefined') return;
     set({ loadingMod: true });
     try {
-      const resp = await fetch(entry.url);
+      const resp = await fetchWithRetry(entry.url, undefined, { retries: 3, timeoutMs: 45_000 });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const pkg = (await resp.json()) as ModPackage;
       loadedBuiltinCache.set(modId, pkg);
@@ -3515,7 +3519,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const ensureInputBlocked =
       ctx.ensureInputBlocked ??
       (() => {
-        if (!get().isEventBlockingInput) {
+        if (get().isEventRunning && !get().isEventBlockingInput) {
           set({ isEventBlockingInput: true });
         }
       });
@@ -5056,7 +5060,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     const defer = ctx.deferInputBlock !== false;
     const ensureInputBlocked = () => {
-      if (!get().isEventBlockingInput) {
+      if (get().isEventRunning && !get().isEventBlockingInput) {
         set({ isEventBlockingInput: true });
       }
     };
@@ -6673,9 +6677,94 @@ function unequipForLeave(
     if (id && next[id] === role.characterId) delete next[id];
   }
   return {
-    role: { ...role, weaponId: undefined, armorId: undefined, xiulianItemId: undefined, expForItem: 0 },
+    role: {
+      ...role,
+      hp: Math.min(role.hp, role.maxHp),
+      mp: Math.min(role.mp, role.maxMp),
+      weaponId: undefined,
+      armorId: undefined,
+      xiulianItemId: undefined,
+      expForItem: 0,
+    },
     owners: next,
   };
+}
+
+function syncPartyToAllRoles(
+  allRoles: Record<string, RoleInstance>,
+  party: RoleInstance[]
+): Record<string, RoleInstance> {
+  if (party.length === 0) return allRoles;
+  const next = { ...allRoles };
+  for (const member of party) {
+    next[member.characterId] = {
+      ...member,
+      skills: member.skills.map((s) => ({ ...s })),
+    };
+  }
+  return next;
+}
+
+function cloneRecoveredNonPartyRole(
+  role: RoleInstance,
+  mod: ModPackage,
+  hooks?: CoreHookInvoker | null
+): RoleInstance {
+  const cloned: RoleInstance = {
+    ...role,
+    skills: role.skills.map((s) => ({ ...s })),
+  };
+  const eff = getEffectiveStats(cloned, buildItemMap(mod), hooks);
+  cloned.hp = Math.max(1, eff.maxHp);
+  cloned.mp = Math.max(0, eff.maxMp);
+  cloned.tili = getRoleMaxTili(cloned, hooks);
+  cloned.hurt = 0;
+  cloned.poison = 0;
+  return cloned;
+}
+
+function resolveLiveNpcItems(
+  mod: ModPackage,
+  runtime: GameRuntimeState,
+  battleDef: BattleDef
+): Record<string, InventoryEntry[]> {
+  const result: Record<string, InventoryEntry[]> = {};
+  const seen = new Set<string>();
+  for (const slot of battleDef.enemies) {
+    const cid = slot.characterId;
+    if (seen.has(cid)) continue;
+    seen.add(cid);
+    const charDef = mod.characters.find((c) => c.id === cid);
+    const joined = Boolean(runtime.flags[`joined_items_${cid}`]);
+    const merged = new Map<string, number>();
+    if (!joined && charDef?.items?.length) {
+      for (const entry of charDef.items) {
+        if (!entry || entry.count <= 0) continue;
+        merged.set(entry.itemId, (merged.get(entry.itemId) ?? 0) + entry.count);
+      }
+    }
+    const rawNpcItems = runtime.flags[`npc_items_${cid}`];
+    if (typeof rawNpcItems === 'string' && rawNpcItems) {
+      try {
+        const parsed = JSON.parse(rawNpcItems);
+        if (Array.isArray(parsed)) {
+          for (const entry of parsed) {
+            if (!entry || entry.itemId == null) continue;
+            const count = Math.trunc(Number(entry.count) || 0);
+            if (count <= 0) continue;
+            const itemId = String(entry.itemId);
+            merged.set(itemId, (merged.get(itemId) ?? 0) + count);
+          }
+        }
+      } catch {
+        // Ignore malformed legacy npc_items flag JSON
+      }
+    }
+    if (joined || rawNpcItems) {
+      result[cid] = Array.from(merged.entries()).map(([itemId, count]) => ({ itemId, count }));
+    }
+  }
+  return result;
 }
 
 function emitUnequipForLeave(
@@ -6753,7 +6842,7 @@ function dynamicEnemyOverrides(e: DynamicBattleEnemySpec): Partial<BattleEnemySl
     ...(Object.keys(role).length > 0 ? { role } : {}),
     ...(e.name ? { name: String(e.name) } : {}),
     ...(e.tags ? { tags: e.tags } : {}),
-    ...(Array.isArray(e.items) && e.items.length > 0
+    ...(Array.isArray(e.items)
       ? {
           items: e.items
             .filter((it) => it && it.itemId != null && Number(it.count) >= 1)
@@ -6789,12 +6878,13 @@ async function initBattleSession(
     }
     selectedParty = playback.initial.units.filter((u) => u.team === 'player').map((u) => u.role);
   } else if (autoIds.length > 0) {
+    const preHooks = get().modExtensionRuntime;
     const resolvedAuto = autoIds
       .map((id) => {
         const fromParty = runtime.party.find((r) => r.characterId === id);
         if (fromParty) return fromParty;
         const fromAll = runtime.allRoles[id];
-        if (fromAll) return fromAll;
+        if (fromAll) return cloneRecoveredNonPartyRole(fromAll, activeMod, preHooks);
         const charDef = activeMod.characters.find((c) => c.id === id);
         return charDef ? createRoleInstance(charDef) : undefined;
       })
@@ -6873,7 +6963,9 @@ async function initBattleSession(
             (id) =>
               selectedParty.find((r) => r.characterId === id) ??
               runtime.party.find((r) => r.characterId === id) ??
-              runtime.allRoles[id]
+              (runtime.allRoles[id]
+                ? cloneRecoveredNonPartyRole(runtime.allRoles[id], activeMod, hooks)
+                : undefined)
           )
           .filter((r): r is NonNullable<typeof r> => Boolean(r));
         if (roles.length > 0) selectedParty = roles;
@@ -6882,7 +6974,18 @@ async function initBattleSession(
     }
   }
   const previousSpeed = get().battleSpeed;
-  const bState = createBattleState(battleDef, selectedParty, activeMod, battleMeta, playback ? null : hooks, { extraUnits });
+  const latestRuntime = get().runtime ?? runtime;
+  const liveRoles = playback
+    ? undefined
+    : syncPartyToAllRoles(latestRuntime.allRoles, latestRuntime.party);
+  const roleItems = playback
+    ? undefined
+    : resolveLiveNpcItems(activeMod, latestRuntime, battleDef);
+  const bState = createBattleState(battleDef, selectedParty, activeMod, battleMeta, playback ? null : hooks, {
+    extraUnits,
+    allRoles: liveRoles,
+    roleItems,
+  });
   const playbackStart = playbackNow();
   if (playback) {
     bState.recorded = true;
@@ -7601,13 +7704,20 @@ function checkBattleResolution(
         runtime: {
           ...latestRuntime,
           party: rewards.party,
+          allRoles: syncPartyToAllRoles(latestRuntime.allRoles, rewards.party),
           inventory: rewards.inventory,
           silver: latestRuntime.silver + rewards.silverGain,
         },
       });
     } else {
       const latestRuntime = get().runtime ?? runtime;
-      set({ runtime: { ...latestRuntime, party: syncedParty } });
+      set({
+        runtime: {
+          ...latestRuntime,
+          party: syncedParty,
+          allRoles: syncPartyToAllRoles(latestRuntime.allRoles, syncedParty),
+        },
+      });
     }
   } else if (battle.status === 'defeat') {
     audioEngine.playSfx('defeat');
@@ -7620,7 +7730,13 @@ function checkBattleResolution(
       );
       return unit ? { ...unit.role, hp: 1 } : member;
     });
-    set({ runtime: { ...runtime, party: revived } });
+    set({
+      runtime: {
+        ...runtime,
+        party: revived,
+        allRoles: syncPartyToAllRoles(runtime.allRoles, revived),
+      },
+    });
   } else {
     summaryLines = [tr('全队撤离战场。')];
   }
@@ -7665,7 +7781,9 @@ function checkBattleResolution(
             .filter((e) => e.count > 0)
         : latestRt.inventory;
       const silverGain = Math.trunc(Number(res.silverGain) || 0);
-      set({ runtime: { ...latestRt, party, inventory, silver: Math.max(0, latestRt.silver + silverGain) } });
+      set({
+        runtime: { ...latestRt, party, inventory, silver: Math.max(0, latestRt.silver + silverGain), allRoles: syncPartyToAllRoles(latestRt.allRoles, party) },
+      });
       if (Array.isArray(res.logs)) summaryLines = res.logs.map(String);
     }
   }

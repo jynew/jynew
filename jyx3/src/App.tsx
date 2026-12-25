@@ -6,21 +6,48 @@ import {
 } from './platform/urlRouter';
 import { useEditorStore } from './store/editorStore';
 import { useGameStore } from './store/gameStore';
-import { GlobalAssetCenterView } from './ui/editor/GlobalAssetCenterView';
 import { StudioLoadingScreen, type StudioBootStage } from './ui/editor/StudioLoadingScreen';
 import { GameControls } from './ui/game/controls/Controls';
 import './ui/game/ink.css';
-import { GamePlayView } from './ui/game/GamePlayView';
 import { ModScriptTrustModal } from './ui/game/ModScriptTrustModal';
 import { ModInstallStatus } from './ui/store/ModInstallStatus';
 import { ModEnginePermissionModal } from './ui/game/ModEnginePermissionModal';
 import { TitleScreen } from './ui/game/TitleScreen';
 import { ModStoreHub } from './ui/store/ModStoreHub';
-import { SteamWorkshopPage } from './ui/store/SteamWorkshopPage';
 import { useT } from './ui/common/useI18n';
 import { SoftwareCursorOverlay } from './ui/common/SoftwareCursorOverlay';
+import { ChunkErrorBoundary, lazyWithRetry } from './platform/lazyWithRetry';
 
-const LazyEditorShell = React.lazy(() => import('./ui/editor/EditorShell'));
+const LazyEditorShell = lazyWithRetry(() => import('./ui/editor/EditorShell'));
+const LazyGamePlayView = lazyWithRetry(() =>
+  import('./ui/game/GamePlayView').then((m) => ({ default: m.GamePlayView }))
+);
+const LazyGlobalAssetCenterView = lazyWithRetry(() =>
+  import('./ui/editor/GlobalAssetCenterView').then((m) => ({ default: m.GlobalAssetCenterView }))
+);
+const LazySteamWorkshopPage = lazyWithRetry(() =>
+  import('./ui/store/SteamWorkshopPage').then((m) => ({ default: m.SteamWorkshopPage }))
+);
+
+const InkBootFallback: React.FC<{ label: string }> = ({ label }) => {
+  const t = useT();
+  return (
+    <div className="ink-boot" role="status" aria-live="polite">
+      <div className="ink-boot-card">
+        <div className="ink-boot-brand">
+          <span className="ink-seal">{t('江湖')}</span>
+          <div className="ink-boot-text">
+            <strong>{t('《群侠传，启动！》')}</strong>
+            <span>{label}</span>
+          </div>
+        </div>
+        <div className="ink-boot-track" aria-hidden="true">
+          <div className="ink-boot-bar" />
+        </div>
+      </div>
+    </div>
+  );
+};
 
 const STUDIO_MIN_SPLASH_MS = 420;
 const STUDIO_POST_MOUNT_FAILSAFE_MS = 6000;
@@ -162,7 +189,7 @@ export const App: React.FC = () => {
     return (
       <>
         <GameControls />
-        <div className="ink-boot" role="status"><span className="ink-seal">{t('江湖')}</span>{label}</div>
+        <InkBootFallback label={label} />
         <ModScriptTrustModal />
         <ModEnginePermissionModal />
         <ModInstallStatus />
@@ -199,7 +226,11 @@ export const App: React.FC = () => {
     return (
       <>
         <GameControls />
-        <GamePlayView />
+        <ChunkErrorBoundary onBack={() => useGameStore.getState().exitToStore()}>
+          <Suspense fallback={<InkBootFallback label={t('正在载入游戏引擎…')} />}>
+            <LazyGamePlayView />
+          </Suspense>
+        </ChunkErrorBoundary>
         <ModScriptTrustModal />
         <ModEnginePermissionModal />
         <ModInstallStatus />
@@ -210,7 +241,9 @@ export const App: React.FC = () => {
   if (appMode === 'editor') {
     return (
       <>
-        <StudioWorkspaceHost />
+        <ChunkErrorBoundary onBack={() => useGameStore.getState().exitToStore()}>
+          <StudioWorkspaceHost />
+        </ChunkErrorBoundary>
         {toastOverlay}
         <ModScriptTrustModal />
         <ModEnginePermissionModal />
@@ -222,7 +255,11 @@ export const App: React.FC = () => {
   if (appMode === 'assets') {
     return (
       <>
-        <GlobalAssetCenterView />
+        <ChunkErrorBoundary onBack={() => useGameStore.getState().exitToStore()}>
+          <Suspense fallback={<InkBootFallback label={t('正在进入资产中心…')} />}>
+            <LazyGlobalAssetCenterView />
+          </Suspense>
+        </ChunkErrorBoundary>
         {toastOverlay}
         <ModScriptTrustModal />
         <ModEnginePermissionModal />
@@ -235,7 +272,11 @@ export const App: React.FC = () => {
     return (
       <>
         <GameControls />
-        <SteamWorkshopPage />
+        <ChunkErrorBoundary onBack={() => useGameStore.getState().exitToStore()}>
+          <Suspense fallback={<InkBootFallback label={t('正在打开 Steam 创意工坊…')} />}>
+            <LazySteamWorkshopPage />
+          </Suspense>
+        </ChunkErrorBoundary>
         {toastOverlay}
         <ModScriptTrustModal />
         <ModEnginePermissionModal />

@@ -726,6 +726,10 @@ export const ModMetaSchema = z.object({
   permissions: z.array(z.enum(['engine'])).optional(),
   /** Semver range of the engine override API the MOD was written for, e.g. "^1". Required with `engine`. */
   engineApi: z.string().optional(),
+  /** Optional custom images (URLs or MOD-relative `assets/...` paths) cycled on the full-screen MOD preload screen. */
+  loadingImages: z.array(z.string().min(1)).optional(),
+  /** Optional custom tips cycled on the full-screen MOD preload screen. */
+  loadingTips: z.array(z.string().min(1)).optional(),
 });
 export type ModMeta = z.infer<typeof ModMetaSchema>;
 

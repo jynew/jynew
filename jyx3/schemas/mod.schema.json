@@ -49,6 +49,18 @@
         },
         "engineApi": {
           "type": "string"
+        },
+        "loadingImages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "loadingTips": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [

@@ -6,6 +6,7 @@ import type { CoreHookName } from '../../sdk/hooks';
 const HOOK_KEY_MAP: Record<CoreHookName, true> = {
   // RPG
   'rpg.getLevelUpExp': true,
+  'rpg.getManualStepExp': true,
   'rpg.getMaxLevel': true,
   'rpg.getMaxTili': true,
   'rpg.canLevelUp': true,

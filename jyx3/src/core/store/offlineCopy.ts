@@ -1,4 +1,5 @@
 import { t as tr } from '../i18n';
+import { fetchWithRetry } from '../../platform/resilientFetch';
 import { ModNotInstalledOfflineError, type ModInstallProgress } from './modInstaller';
 
 /**
@@ -197,7 +198,11 @@ export async function installOfflineCopy(opts: InstallOfflineCopyOptions): Promi
 
   let res: Response;
   try {
-    res = await deps.fetch(networkOnlyUrl(manifestUrl), { cache: 'no-store' });
+    res = await fetchWithRetry(
+      networkOnlyUrl(manifestUrl),
+      { cache: 'no-store' },
+      { retries: 2, timeoutMs: 20_000, baseDelayMs: 200, fetchImpl: deps.fetch }
+    );
   } catch (err) {
     if (prev) return keepOld(errorText(err));
     throw new ModNotInstalledOfflineError(name, errorText(err));
@@ -233,9 +238,10 @@ export async function installOfflineCopy(opts: InstallOfflineCopyOptions): Promi
   }
 
   const total = todo.length;
+  const totalBytes = todo.reduce((sum, f) => sum + f[1], 0);
   let done = 0;
   let bytes = 0;
-  onProgress?.({ phase: 'assets', done, total, bytes });
+  onProgress?.({ phase: 'assets', done, total, bytes, totalBytes });
   let cursor = 0;
   let failure: Error | null = null;
   const worker = async () => {
@@ -243,7 +249,11 @@ export async function installOfflineCopy(opts: InstallOfflineCopyOptions): Promi
       const [rel, , hash] = todo[cursor++];
       const url = fileUrl(siteBase, rel);
       try {
-        const r = await deps.fetch(networkOnlyUrl(url), { cache: 'no-cache' });
+        const r = await fetchWithRetry(
+          networkOnlyUrl(url),
+          { cache: 'no-cache' },
+          { retries: 3, timeoutMs: 45_000, baseDelayMs: 250, fetchImpl: deps.fetch }
+        );
         if (!r.ok) throw new Error(tr('下载 {path} 失败: HTTP {status}', { path: rel, status: r.status }));
         const blob = await r.blob();
         const headers = new Headers({ [HASH_HEADER]: hash, 'content-length': String(blob.size) });
@@ -253,7 +263,7 @@ export async function installOfflineCopy(opts: InstallOfflineCopyOptions): Promi
         staged.push(url);
         done += 1;
         bytes += blob.size;
-        onProgress?.({ phase: 'assets', done, total, bytes });
+        onProgress?.({ phase: 'assets', done, total, bytes, totalBytes, currentFile: rel });
       } catch (err) {
         failure ??= err instanceof Error ? err : new Error(String(err));
       }
@@ -267,7 +277,7 @@ export async function installOfflineCopy(opts: InstallOfflineCopyOptions): Promi
     throw failure;
   }
 
-  onProgress?.({ phase: 'saving', done, total, bytes });
+  onProgress?.({ phase: 'saving', done, total, bytes, totalBytes });
   for (const url of staged) {
     const r = await staging.match(url);
     if (r) await cache.put(url, r);

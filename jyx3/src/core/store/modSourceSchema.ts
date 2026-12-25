@@ -106,6 +106,10 @@ export const ModCatalogEntrySchema = z.object({
   tags: z.array(z.string()).default([]),
   coverUrl: z.string().optional(),
   logoUrl: z.string().optional(),
+  /** Optional custom images cycled on the full-screen MOD preload screen before launching. */
+  loadingImages: z.array(z.string().min(1)).optional(),
+  /** Optional custom tips cycled on the full-screen MOD preload screen before launching. */
+  loadingTips: z.array(z.string().min(1)).optional(),
   packageUrl: z.string().optional(),
   inlinePackage: ModPackageSchema.optional(),
   assetBaseUrl: z.string().optional(),
@@ -257,6 +261,12 @@ export function buildEntryFromModPackage(
     tags,
     coverUrl: overrides?.coverUrl ?? mod.jyx2Meta?.titleBgUrl,
     logoUrl: overrides?.logoUrl ?? mod.jyx2Meta?.titleLogoUrl,
+    loadingImages:
+      overrides?.loadingImages ??
+      (mod.meta.loadingImages?.length ? [...mod.meta.loadingImages] : undefined),
+    loadingTips:
+      overrides?.loadingTips ??
+      (mod.meta.loadingTips?.length ? [...mod.meta.loadingTips] : undefined),
     packageUrl: overrides?.packageUrl,
     inlinePackage: overrides?.inlinePackage,
     assetBaseUrl: overrides?.assetBaseUrl ?? mod.jyx2Meta?.assetBaseUrl,

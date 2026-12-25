@@ -75,6 +75,12 @@ export function buildModCatalog(opts: BuildCatalogOptions): ModSourceCatalog {
           desc.logoUrl ?? (desc.coverUrl ? undefined : raw.jyx2Meta?.titleLogoUrl),
           baseUrl
         ),
+        loadingImages: raw.meta.loadingImages?.length
+          ? raw.meta.loadingImages
+              .map((img) => resolveRelativeUrl(img, baseUrl))
+              .filter((img): img is string => Boolean(img))
+          : undefined,
+        loadingTips: raw.meta.loadingTips?.length ? [...raw.meta.loadingTips] : undefined,
         assetBaseUrl: baseUrl,
         packageSizeBytes: stat.size,
         updatedAt: stat.mtime.toISOString(),

@@ -167,12 +167,34 @@ export interface BuffBadge {
   icon?: string;
   /** HUD text (rich, `$n` already replaced); an empty string shows nothing. */
   text?: string;
+  /** Original unexpanded `BuffDef.text` template (for localization before `$n` substitution). */
+  rawText?: string;
+  /** Whether stack counts should be displayed (derived from `$n` when `BuffDef.text` is defined). */
+  showStacks?: boolean;
   kind: 'buff' | 'debuff' | 'neutral';
   color?: string;
   description?: string;
   /** No definition: a script-managed id, not shown to players. */
   undeclared?: boolean;
 }
+
+const BUFF_COLOR_TAG_RE = /<color\s*=\s*(['"]?)([^'"\s>]+)\1\s*>/i;
+const BUFF_RICH_TAG_RE = /<\/?(?:color|size|b|i)(?:=[^>]*)?>/gi;
+
+/** Extracts the first `<color=...>` value from `BuffDef.text`, if any. */
+export const extractBuffTextColor = (text: string | undefined): string | undefined => {
+  if (!text) return undefined;
+  const m = BUFF_COLOR_TAG_RE.exec(text);
+  const val = m?.[2]?.trim();
+  return val || undefined;
+};
+
+/** Strips Unity/Wuxia rich-text tags from a buff label. */
+export const stripBuffRichText = (text: string): string => text.replace(BUFF_RICH_TAG_RE, '').trim();
+
+/** True when `BuffDef.text` is explicitly defined and renders no visible characters. */
+export const isEmptyBuffText = (text: string | undefined): boolean =>
+  text !== undefined && stripBuffRichText(text) === '';
 
 /** `BuffDef.text` with `$n` replaced by the stacks. */
 export const fillBuffText = (text: string, stacks: number): string => text.replaceAll('$n', String(stacks));
@@ -192,12 +214,15 @@ export function listBuffBadges(unit: BuffBearer): BuffBadge[] {
             stacks,
             turns: unit.buffTurns?.[id],
             icon: def.icon,
-            ...(def.text !== undefined ? { text: fillBuffText(def.text, stacks) } : {}),
+            ...(def.text !== undefined
+              ? { text: fillBuffText(def.text, stacks), rawText: def.text }
+              : {}),
+            showStacks: def.text !== undefined ? def.text.includes('$n') : true,
             kind: def.kind ?? 'neutral',
-            color: def.color,
+            color: extractBuffTextColor(def.text) ?? def.color,
             description: def.description,
           }
-        : { id, name: id, stacks, kind: 'neutral', undeclared: true }
+        : { id, name: id, stacks, showStacks: true, kind: 'neutral', undeclared: true }
     );
   }
   return badges.sort((a, b) => Number(Boolean(a.undeclared)) - Number(Boolean(b.undeclared)));
