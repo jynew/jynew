@@ -446,6 +446,18 @@ function scheduleWorkshopWatchTick(get: () => ModStoreState, set: ModStoreSet): 
  * One poll of watched Workshop downloads: patch progress in place, and run a full library sync
  * (which re-inspects the install folder) when an item finishes or newly shows up.
  */
+const autoUpdateInFlight = new Set<string>();
+
+function clearWorkshopPkgCache(publishedFileId?: string): void {
+  for (const key of resolvedPkgCache.keys()) {
+    if (key.startsWith('steam-workshop::')) {
+      if (!publishedFileId || key.includes(publishedFileId)) {
+        resolvedPkgCache.delete(key);
+      }
+    }
+  }
+}
+
 async function runWorkshopWatchTick(
   ids: string[],
   get: () => ModStoreState,
@@ -466,10 +478,15 @@ async function runWorkshopWatchTick(
   let needsFullSync = false;
   for (const st of states) {
     const known = byId.get(st.publishedFileId)?.steamWorkshop;
-    const done = st.installed && !st.downloading && !st.downloadPending;
+    const done = st.installed && !st.downloading && !st.downloadPending && !st.needsUpdate;
     if (!known && st.subscribed) needsFullSync = true;
-    if (done && (!known || !known.installed || known.downloading || known.downloadPending)) {
+    if (
+      done &&
+      (!known || !known.installed || known.downloading || known.downloadPending || known.needsUpdate)
+    ) {
       finished.push(st.publishedFileId);
+      autoUpdateInFlight.delete(st.publishedFileId);
+      clearWorkshopPkgCache(st.publishedFileId);
       needsFullSync = true;
     }
     if (done || !st.subscribed) settled.push(st.publishedFileId);
@@ -879,6 +896,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
       const synced = await syncSteamWorkshop({ includeBrowse: false, customWorkshopDir });
       if (!synced) return;
       const { response, entries } = synced;
+      clearWorkshopPkgCache();
       set((s) => ({
         steamStatus: response.status,
         steamOnlineAvailable: response.onlineAvailable,
@@ -899,11 +917,28 @@ export const useModStore = create<ModStoreState>((set, get) => ({
             : st
         ),
       }));
-      const inFlight = entries
-        .map((e) => e.steamWorkshop)
-        .filter((ws) => ws && ws.subscribed && (ws.downloading || ws.downloadPending))
-        .map((ws) => ws!.publishedFileId);
-      if (inFlight.length > 0) get().watchWorkshopDownloads(inFlight);
+      const watchIds = new Set<string>();
+      for (const e of entries) {
+        const ws = e.steamWorkshop;
+        if (!ws || !ws.subscribed) continue;
+        if (ws.downloading || ws.downloadPending) {
+          watchIds.add(ws.publishedFileId);
+        } else if (
+          response.onlineAvailable &&
+          ws.installed &&
+          ws.needsUpdate &&
+          (ws.compatibility === 'jyx3-directory' || ws.compatibility === 'jyx3-single-file') &&
+          !autoUpdateInFlight.has(ws.publishedFileId)
+        ) {
+          autoUpdateInFlight.add(ws.publishedFileId);
+          watchIds.add(ws.publishedFileId);
+          void downloadSteamWorkshopItem(ws.publishedFileId)
+            .catch(() => {
+              autoUpdateInFlight.delete(ws.publishedFileId);
+            });
+        }
+      }
+      if (watchIds.size > 0) get().watchWorkshopDownloads(Array.from(watchIds));
     } catch (err) {
       const msg = (err as Error).message || tr('同步 Steam 创意工坊失败');
       set((s) => ({

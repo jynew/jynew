@@ -1,14 +1,23 @@
 import { z } from 'zod';
+import { transform as sucraseTransform } from 'sucrase';
 import {
   BattleDefSchema,
   BattleGridConfigSchema,
+  BuffDefSchema,
   CharacterDefSchema,
   CharacterItemEntrySchema,
+  CustomTableDefSchema,
+  CustomTableRowSchema,
   EventGraphSchema,
+  EventNodeSchema,
   GridCellTypeSchema,
   ItemDefSchema,
+  Jyx2ModMetaSchema,
   ModMetaSchema,
   ModPackageSchema,
+  ModRulesSchema,
+  ModSettingEntrySchema,
+  SceneAtmosphereSchema,
   SceneChestSchema,
   SceneDefSchema,
   SceneNpcSchema,
@@ -16,11 +25,15 @@ import {
   ScenePropSchema,
   SceneThemeSchema,
   SceneTriggerSchema,
+  SceneVfxEmitterSchema,
   ShopDefSchema,
   SkillDefSchema,
+  TerrainEditConfigSchema,
+  TerrainPaintLayerIdSchema,
   Vec3Schema,
   type ModPackage,
 } from '../schema/modSchema';
+import { applyTerrainBrushStroke, createDefaultTerrainEdits } from '../editor/terrainBrush';
 import { buildAiContextSnapshot } from './modProjectFormat';
 import { validateMod, type ModValidationResult } from './validateMod';
 import { t as tr } from '../i18n';
@@ -31,27 +44,61 @@ export const AiScenePatchSchema = z.object({
   theme: SceneThemeSchema.optional(),
   groundSize: z.number().min(20).max(320).optional(),
   bgmId: z.string().optional(),
+  outMusicId: z.string().optional(),
   ambientColor: z.string().optional(),
   fogColor: z.string().optional(),
   isWorldMap: z.boolean().optional(),
+  hasPointLight: z.boolean().optional(),
   spawnPoint: Vec3Schema.extend({ rotY: z.number().default(0) }).optional(),
   sceneGltfUrl: z.string().optional(),
   sceneMetaUrl: z.string().optional(),
   battleGrid: BattleGridConfigSchema.optional(),
+  walkableArea: SceneDefSchema.shape.walkableArea,
+  terrainEdits: TerrainEditConfigSchema.optional(),
+  sceneNodeOverrides: SceneDefSchema.shape.sceneNodeOverrides,
+  atmosphere: SceneAtmosphereSchema.optional(),
+  sceneVfx: z.array(SceneVfxEmitterSchema).optional(),
+});
+
+const AiTerrainStampSchema = z.object({
+  mode: z.enum(['raise', 'lower', 'flatten', 'smooth', 'paint', 'blend', 'erase']),
+  x: z.number(),
+  z: z.number(),
+  radius: z.number().min(0.5).max(80),
+  strength: z.number().min(0.05).max(1).default(0.6),
+  layer: TerrainPaintLayerIdSchema.optional(),
+  targetHeight: z.number().optional(),
+  steps: z.number().int().min(1).max(20).default(1),
 });
 
 /**
  * Zod 4 applies `.default()` even inside `.partial()`, which would reset every field the patch
  * does not mention. Unwrap the defaults so that only the given fields come through.
  */
-const ModMetaPatchSchema = z.object(
-  Object.fromEntries(
-    Object.entries(ModMetaSchema.shape).map(([key, field]) => [
-      key,
-      z.optional(field instanceof z.ZodDefault ? field.unwrap() : field),
-    ])
-  )
-) as unknown as z.ZodType<Partial<ModPackage['meta']>>;
+function unwrapPartial<T extends z.ZodRawShape>(shape: T): z.ZodType<Partial<z.output<z.ZodObject<T>>>> {
+  return z.object(
+    Object.fromEntries(
+      Object.entries(shape).map(([key, field]) => [
+        key,
+        z.optional(field instanceof z.ZodDefault ? field.unwrap() : field),
+      ])
+    )
+  ) as unknown as z.ZodType<Partial<z.output<z.ZodObject<T>>>>;
+}
+
+const ModMetaPatchSchema = unwrapPartial(ModMetaSchema.shape);
+const CharacterPatchSchema = unwrapPartial(CharacterDefSchema.shape);
+const SkillPatchSchema = unwrapPartial(SkillDefSchema.shape);
+const ItemPatchSchema = unwrapPartial(ItemDefSchema.shape);
+const BattlePatchSchema = unwrapPartial(BattleDefSchema.shape);
+const ShopPatchSchema = unwrapPartial(ShopDefSchema.shape);
+const ModJyx2MetaPatchSchema = unwrapPartial(Jyx2ModMetaSchema.shape);
+const EventNodePatchSchema = z.object({
+  type: EventNodeSchema.shape.type.optional(),
+  next: EventNodeSchema.shape.next.optional(),
+  position: EventNodeSchema.shape.position.optional(),
+  data: z.record(z.string(), z.unknown()).optional(),
+});
 
 export const AiModOperationSchema = z.discriminatedUnion('op', [
   z.object({
@@ -209,6 +256,86 @@ export const AiModOperationSchema = z.discriminatedUnion('op', [
   z.object({
     op: z.literal('deleteLuaScript'),
     key: z.string().min(1),
+  }),
+  z.object({
+    op: z.literal('applyTerrainStamps'),
+    sceneId: z.string().min(1),
+    stamps: z.array(AiTerrainStampSchema).min(1),
+  }),
+  z.object({
+    op: z.literal('patchCharacter'),
+    characterId: z.string().min(1),
+    patch: CharacterPatchSchema,
+  }),
+  z.object({
+    op: z.literal('patchSkill'),
+    skillId: z.string().min(1),
+    patch: SkillPatchSchema,
+  }),
+  z.object({
+    op: z.literal('patchItem'),
+    itemId: z.string().min(1),
+    patch: ItemPatchSchema,
+  }),
+  z.object({
+    op: z.literal('patchBattle'),
+    battleId: z.string().min(1),
+    patch: BattlePatchSchema,
+  }),
+  z.object({
+    op: z.literal('patchShop'),
+    shopId: z.string().min(1),
+    patch: ShopPatchSchema,
+  }),
+  z.object({
+    op: z.literal('patchEventNode'),
+    eventId: z.string().min(1),
+    nodeId: z.string().min(1),
+    patch: EventNodePatchSchema,
+  }),
+  z.object({
+    op: z.literal('upsertCustomTable'),
+    table: CustomTableDefSchema,
+  }),
+  z.object({
+    op: z.literal('deleteCustomTable'),
+    tableId: z.string().min(1),
+  }),
+  z.object({
+    op: z.literal('upsertCustomTableRow'),
+    tableId: z.string().min(1),
+    row: CustomTableRowSchema,
+  }),
+  z.object({
+    op: z.literal('deleteCustomTableRow'),
+    tableId: z.string().min(1),
+    rowId: z.string().min(1),
+  }),
+  z.object({
+    op: z.literal('upsertBuff'),
+    buff: BuffDefSchema,
+  }),
+  z.object({
+    op: z.literal('deleteBuff'),
+    buffId: z.string().min(1),
+  }),
+  z.object({
+    op: z.literal('updateRules'),
+    rules: ModRulesSchema.partial(),
+  }),
+  z.object({
+    op: z.literal('updateSettings'),
+    settings: z.array(ModSettingEntrySchema),
+  }),
+  z.object({
+    op: z.literal('updateUiTerms'),
+    locale: z.string().default('zh-CN'),
+    uiTerms: z.record(z.string(), z.string()),
+    replace: z.boolean().optional(),
+  }),
+  z.object({
+    op: z.literal('updateJyx2Meta'),
+    jyx2Meta: ModJyx2MetaPatchSchema,
   }),
 ]);
 export type AiModOperation = z.infer<typeof AiModOperationSchema>;
@@ -593,6 +720,17 @@ export function applyAiModPatch(
       }
       case 'setScript':
       case 'setLuaScript': {
+        try {
+          sucraseTransform(op.code, { transforms: ['typescript'], filePath: `${op.key}.ts` });
+        } catch (err) {
+          return {
+            ok: false,
+            error: tr('TS 脚本 {key} 语法检查失败: {message}', {
+              key: op.key,
+              message: (err as Error)?.message ?? String(err),
+            }),
+          };
+        }
         draft.scripts = { ...(draft.scripts ?? {}), [op.key]: op.code };
         summary.push(tr('写入 TS 脚本 {key}', { key: op.key }));
         break;
@@ -605,6 +743,163 @@ export function applyAiModPatch(
           draft.scripts = next;
         }
         summary.push(tr('删除 TS 脚本 {key}', { key: op.key }));
+        break;
+      }
+      case 'applyTerrainStamps': {
+        const sc = draft.scenes.find((s) => s.id === op.sceneId);
+        if (!sc) {
+          return { ok: false, error: tr('applyTerrainStamps 失败：找不到场景 "{sceneId}"', { sceneId: op.sceneId }) };
+        }
+        const half = (sc.groundSize ?? 64) / 2;
+        let edits = sc.terrainEdits
+          ? structuredClone(sc.terrainEdits)
+          : createDefaultTerrainEdits({ minX: -half, maxX: half, minZ: -half, maxZ: half }, 64);
+        for (const stamp of op.stamps) {
+          const steps = Math.max(1, Math.min(20, stamp.steps ?? 1));
+          for (let i = 0; i < steps; i++) {
+            applyTerrainBrushStroke(edits, {
+              mode: stamp.mode,
+              worldX: stamp.x,
+              worldZ: stamp.z,
+              radius: stamp.radius,
+              strength: stamp.strength,
+              layer: stamp.layer,
+              flattenTargetDelta: stamp.targetHeight,
+            });
+          }
+        }
+        sc.terrainEdits = edits;
+        touchedSceneId = sc.id;
+        summary.push(tr('场景[{id}] 应用地形雕刻（{count} 笔）', { id: sc.id, count: op.stamps.length }));
+        break;
+      }
+      case 'patchCharacter': {
+        const c = draft.characters.find((x) => x.id === op.characterId);
+        if (!c) {
+          return { ok: false, error: tr('patchCharacter 失败：找不到角色 "{characterId}"', { characterId: op.characterId }) };
+        }
+        Object.assign(c, { ...op.patch, id: c.id });
+        summary.push(tr('局部更新角色「{name}」({id})', { name: c.name, id: c.id }));
+        break;
+      }
+      case 'patchSkill': {
+        const s = draft.skills.find((x) => x.id === op.skillId);
+        if (!s) {
+          return { ok: false, error: tr('patchSkill 失败：找不到武学 "{skillId}"', { skillId: op.skillId }) };
+        }
+        Object.assign(s, { ...op.patch, id: s.id });
+        summary.push(tr('局部更新武学「{name}」({id})', { name: s.name, id: s.id }));
+        break;
+      }
+      case 'patchItem': {
+        const it = draft.items.find((x) => x.id === op.itemId);
+        if (!it) {
+          return { ok: false, error: tr('patchItem 失败：找不到物品 "{itemId}"', { itemId: op.itemId }) };
+        }
+        Object.assign(it, { ...op.patch, id: it.id });
+        summary.push(tr('局部更新物品「{name}」({id})', { name: it.name, id: it.id }));
+        break;
+      }
+      case 'patchBattle': {
+        const b = draft.battles.find((x) => x.id === op.battleId);
+        if (!b) {
+          return { ok: false, error: tr('patchBattle 失败：找不到战斗 "{battleId}"', { battleId: op.battleId }) };
+        }
+        Object.assign(b, { ...op.patch, id: b.id });
+        summary.push(tr('局部更新战斗「{name}」({id})', { name: b.name, id: b.id }));
+        break;
+      }
+      case 'patchShop': {
+        const sh = draft.shops.find((x) => x.id === op.shopId);
+        if (!sh) {
+          return { ok: false, error: tr('patchShop 失败：找不到商店 "{shopId}"', { shopId: op.shopId }) };
+        }
+        Object.assign(sh, { ...op.patch, id: sh.id });
+        summary.push(tr('局部更新商店「{name}」({id})', { name: sh.name, id: sh.id }));
+        break;
+      }
+      case 'patchEventNode': {
+        const ev = draft.events.find((x) => x.id === op.eventId);
+        if (!ev) {
+          return { ok: false, error: tr('patchEventNode 失败：找不到事件 "{eventId}"', { eventId: op.eventId }) };
+        }
+        const node = ev.nodes.find((n) => n.id === op.nodeId);
+        if (!node) {
+          return { ok: false, error: tr('patchEventNode 失败：事件 "{eventId}" 中找不到节点 "{nodeId}"', { eventId: op.eventId, nodeId: op.nodeId }) };
+        }
+        if (op.patch.type !== undefined) node.type = op.patch.type;
+        if (op.patch.next !== undefined) node.next = op.patch.next;
+        if (op.patch.position !== undefined) node.position = op.patch.position;
+        if (op.patch.data !== undefined) {
+          node.data = { ...(node.data ?? {}), ...op.patch.data };
+        }
+        touchedEventId = ev.id;
+        summary.push(tr('更新事件「{name}」节点 {nodeId}', { name: ev.name, nodeId: node.id }));
+        break;
+      }
+      case 'upsertCustomTable': {
+        draft.customTables = draft.customTables ?? [];
+        const action = upsertById(draft.customTables, op.table);
+        summary.push(tr('{val}自定义表「{name}」({id})', { val: action === 'inserted' ? tr('新增') : tr('更新'), name: op.table.name, id: op.table.id }));
+        break;
+      }
+      case 'deleteCustomTable': {
+        draft.customTables = (draft.customTables ?? []).filter((tbl) => tbl.id !== op.tableId);
+        summary.push(tr('删除自定义表 {tableId}', { tableId: op.tableId }));
+        break;
+      }
+      case 'upsertCustomTableRow': {
+        const tbl = (draft.customTables ?? []).find((t) => t.id === op.tableId);
+        if (!tbl) {
+          return { ok: false, error: tr('upsertCustomTableRow 失败：找不到自定义表 "{tableId}"', { tableId: op.tableId }) };
+        }
+        const action = upsertById(tbl.rows, op.row);
+        summary.push(tr('自定义表[{tableId}] {val}行 {rowId}', { tableId: tbl.id, val: action === 'inserted' ? tr('新增') : tr('更新'), rowId: op.row.id }));
+        break;
+      }
+      case 'deleteCustomTableRow': {
+        const tbl = (draft.customTables ?? []).find((t) => t.id === op.tableId);
+        if (!tbl) {
+          return { ok: false, error: tr('deleteCustomTableRow 失败：找不到自定义表 "{tableId}"', { tableId: op.tableId }) };
+        }
+        tbl.rows = tbl.rows.filter((r) => r.id !== op.rowId);
+        summary.push(tr('自定义表[{tableId}] 删除行 {rowId}', { tableId: tbl.id, rowId: op.rowId }));
+        break;
+      }
+      case 'upsertBuff': {
+        draft.buffs = draft.buffs ?? [];
+        const action = upsertById(draft.buffs, op.buff);
+        summary.push(tr('{val}状态 Buff「{name}」({id})', { val: action === 'inserted' ? tr('新增') : tr('更新'), name: op.buff.name, id: op.buff.id }));
+        break;
+      }
+      case 'deleteBuff': {
+        draft.buffs = (draft.buffs ?? []).filter((b) => b.id !== op.buffId);
+        summary.push(tr('删除状态 Buff {buffId}', { buffId: op.buffId }));
+        break;
+      }
+      case 'updateRules': {
+        draft.rules = { ...(draft.rules ?? {}), ...op.rules };
+        summary.push(tr('更新 MOD 规则配置'));
+        break;
+      }
+      case 'updateSettings': {
+        draft.settings = op.settings;
+        summary.push(tr('更新 MOD 设置项（{count} 项）', { count: op.settings.length }));
+        break;
+      }
+      case 'updateUiTerms': {
+        const locale = op.locale || 'zh-CN';
+        const currentAll = draft.uiTerms ?? {};
+        const nextLocaleTerms = op.replace
+          ? { ...op.uiTerms }
+          : { ...(currentAll[locale] ?? {}), ...op.uiTerms };
+        draft.uiTerms = { ...currentAll, [locale]: nextLocaleTerms };
+        summary.push(tr('更新界面术语映射（{count} 项）', { count: Object.keys(op.uiTerms).length }));
+        break;
+      }
+      case 'updateJyx2Meta': {
+        draft.jyx2Meta = Jyx2ModMetaSchema.parse({ ...(draft.jyx2Meta ?? {}), ...op.jyx2Meta });
+        summary.push(tr('更新 MOD 扩展元信息 (jyx2Meta)'));
         break;
       }
     }

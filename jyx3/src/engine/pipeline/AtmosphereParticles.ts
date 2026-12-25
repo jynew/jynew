@@ -72,7 +72,8 @@ const vertexShader = /* glsl */ `
     float phase = seed + t;
     bool precip = uMode == 6 || uMode == 7;
     bool falling = uMode == 1 || uMode == 2 || precip;
-    vec3 span = vec3(26., falling ? 10. : 6., 26.) * uSpan;
+    float yBias = falling ? .15 : .22;
+    vec3 span = vec3(26., falling ? 13. : 6., 26.) * uSpan;
     vec3 world;
     vec3 local;
     float extraFade = 1.;
@@ -129,11 +130,13 @@ const vertexShader = /* glsl */ `
       p.xz += vec2(w, .29 * w) * drift + vec2(sin(seed + w), cos(seed + w * .72)) * drift;
       if (uMode == 3) p.xz += vec2(cos(.78 * phase), sin(.63 * phase)) * .8;
       p.y += rise * t + (precip ? 0. : falling ? .047 : .23) * sin(phase * .87);
-      local = fract((p - uFocus) / span + vec3(.5, .22, .5));
-      world = uFocus + (local - vec3(.5, .22, .5)) * span;
-      if (uGroundEffect == 3) {
+      local = fract((p - uFocus) / span + vec3(.5, yBias, .5));
+      world = uFocus + (local - vec3(.5, yBias, .5)) * span;
+      if (falling && uHasGround > 0.5) {
         float gY = sampleGroundY(world.xz);
-        extraFade = smoothstep(gY - .05, gY + .35, world.y);
+        float pad = uMode == 6 ? 0.12 : clamp(uSize * uSizeScale * 0.55, 0.06, 0.25);
+        float fadeBand = uMode == 6 ? 0.45 : 0.38;
+        extraFade = smoothstep(gY + pad * 0.35, gY + pad * 0.35 + fadeBand, world.y);
       }
     }
 
@@ -146,7 +149,7 @@ const vertexShader = /* glsl */ `
     vSeed = fract(seed * 7.13);
     gl_Position = projectionMatrix * view;
     float maxPx = uHasMap > .5 ? 40. : 24.;
-    gl_PointSize = clamp(uSize * uSizeScale * uSpan * uScale * (.62 + .52 * fract(seed * 1.31))
+    gl_PointSize = vFade < 0.002 ? 0.0 : clamp(uSize * uSizeScale * uSpan * uScale * (.62 + .52 * fract(seed * 1.31))
                         / max(.5, -view.z), 1.5, maxPx);
   }
 `;

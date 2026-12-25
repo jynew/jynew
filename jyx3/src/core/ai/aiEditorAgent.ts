@@ -10,25 +10,33 @@
 import { z } from 'zod';
 import {
   BattleDefSchema,
+  BuffDefSchema,
   CharacterDefSchema,
   CustomTableDefSchema,
   EventGraphSchema,
   ItemDefSchema,
   ModMetaSchema,
+  ModSettingEntrySchema,
+  SceneAtmosphereSchema,
   SceneChestSchema,
   SceneDefSchema,
   SceneNpcSchema,
   ScenePortalSchema,
   ScenePropSchema,
   SceneTriggerSchema,
+  SceneVfxEmitterSchema,
   ShopDefSchema,
   SkillDefSchema,
+  SkillVfxConfigSchema,
+  SkillVfxLayerSchema,
+  TerrainEditConfigSchema,
   type ModPackage,
 } from '../schema/modSchema';
-import { applyAiModPatch, AiModOperationSchema } from '../mod/aiModPatch';
+import { applyAiModPatch, AiModOperationSchema, AiModPatchSchema } from '../mod/aiModPatch';
 import { buildAiContextSnapshot } from '../mod/modProjectFormat';
 import { validateMod, type ValidationIssue } from '../mod/validateMod';
 import { AI_DOC_SOURCES, buildPromptGuideExcerpt, readAiDocs } from './aiEditorDocs';
+import { getAiEditorSkillById } from './aiSkills';
 import {
   requestAiCompletion,
   type AiChatMessage,
@@ -44,6 +52,14 @@ export interface AiEditorContext {
   selectedSceneId?: string;
   selectedEventId?: string;
   selectedScriptKey?: string;
+  /** Active data table tab in the editor. */
+  activeDataTable?: string;
+  selectedCharacterId?: string;
+  selectedSkillId?: string;
+  selectedItemId?: string;
+  selectedBattleId?: string;
+  selectedShopId?: string;
+  selectedCustomRowId?: string;
   /** Short description of the current selection in the 3D scene, e.g. `npc:npc_1`. */
   selection?: string;
   uiLocale?: string;
@@ -56,6 +72,20 @@ export interface AiAppliedChange {
   touchedEventId?: string;
 }
 
+export interface AiVfxPrefabSummary {
+  id: string;
+  name: string;
+  group?: string;
+  duration?: number;
+}
+
+export interface AiBuiltinAssetSummary {
+  id: string;
+  name: string;
+  category: string;
+  url?: string;
+}
+
 export interface AiEditorAgentHost {
   getMod(): ModPackage;
   getEditorContext(): AiEditorContext;
@@ -63,6 +93,10 @@ export interface AiEditorAgentHost {
   applyMod(next: ModPackage, change: AiAppliedChange): void;
   /** Loads the creator handbook Markdown (lazy). Optional: without it `read_docs` skips the handbook. */
   loadHandbook?: () => Promise<string>;
+  /** Lists available VFX prefabs (built-in + MOD custom). Optional for headless tests. */
+  listVfxPrefabs?: (opts: { query?: string; group?: string }) => Promise<AiVfxPrefabSummary[]>;
+  /** Lists built-in or MOD assets (3D prefabs, scenes, BGM/SFX, portraits, icons). */
+  listBuiltinAssets?: (opts: { category: string; query?: string }) => Promise<AiBuiltinAssetSummary[]>;
 }
 
 export const AI_TOOL_OUTPUT_LIMIT = 60_000;
@@ -84,6 +118,7 @@ type EntityKind = (typeof ENTITY_KINDS)[number];
 
 const SCHEMA_TYPES: Record<string, z.ZodType> = {
   AiModOperation: AiModOperationSchema,
+  AiModPatch: AiModPatchSchema,
   ModMeta: ModMetaSchema,
   SceneDef: SceneDefSchema,
   SceneProp: ScenePropSchema,
@@ -91,14 +126,23 @@ const SCHEMA_TYPES: Record<string, z.ZodType> = {
   SceneChest: SceneChestSchema,
   ScenePortal: ScenePortalSchema,
   SceneTrigger: SceneTriggerSchema,
+  SceneAtmosphere: SceneAtmosphereSchema,
+  SceneVfxEmitter: SceneVfxEmitterSchema,
+  TerrainEditConfig: TerrainEditConfigSchema,
   CharacterDef: CharacterDefSchema,
   SkillDef: SkillDefSchema,
+  SkillVfxConfig: SkillVfxConfigSchema,
+  SkillVfxLayer: SkillVfxLayerSchema,
   ItemDef: ItemDefSchema,
   BattleDef: BattleDefSchema,
   ShopDef: ShopDefSchema,
   EventGraph: EventGraphSchema,
   CustomTableDef: CustomTableDefSchema,
+  BuffDef: BuffDefSchema,
+  ModSettingEntry: ModSettingEntrySchema,
 };
+
+const ASSET_CATEGORIES = ['prefab', 'scene', 'bgm', 'sfx', 'portrait', 'icon', 'mod_asset'] as const;
 
 export const AI_EDITOR_TOOLS: AiToolDefinition[] = [
   {
@@ -163,18 +207,52 @@ export const AI_EDITOR_TOOLS: AiToolDefinition[] = [
     parameters: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
+    name: 'list_vfx_prefabs',
+    description:
+      'Lists available skill VFX prefabs (built-in and MOD custom catalogs) so you can compose castVfx / blockVfx / blockVfxAdd layers with real prefabIds. Returns up to 40 matches.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Optional keyword filter (e.g. "ice", "fire", "slash", "heal").' },
+        group: { type: 'string', description: 'Optional catalog group filter.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_builtin_assets',
+    description:
+      'Lists real built-in or MOD assets so you do not guess URLs or IDs. category is one of: prefab (3D GLB props), scene (GLB base maps), bgm, sfx, portrait, icon, mod_asset. Returns up to 40 matches.',
+    parameters: {
+      type: 'object',
+      properties: {
+        category: { type: 'string', enum: [...ASSET_CATEGORIES] },
+        query: { type: 'string', description: 'Optional keyword filter.' },
+      },
+      required: ['category'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'apply_mod_patch',
     description: [
       'Applies an AiModPatch to the open MOD. All operations are applied atomically as ONE undoable editor step.',
-      'The patch is rejected (nothing changes) if any operation fails schema validation or the result would add new validator errors; fix and retry.',
+      'The patch is rejected (nothing changes) if any operation fails schema validation, script syntax check, or the result would add new validator errors; fix and retry.',
       'Operation shapes ("op" field): updateMeta{meta}, updateStartConfig{startSceneId?,protagonistId?,startingSilver?,startingPartyIds?,startingItems?},',
-      'upsertScene{scene}, patchScene{sceneId,patch}, deleteScene{sceneId}, upsertProp{sceneId,prop}, deleteProp{sceneId,propId},',
-      'upsertNpc{sceneId,npc}, deleteNpc{sceneId,npcId}, upsertChest{sceneId,chest}, deleteChest{sceneId,chestId},',
-      'upsertPortal{sceneId,portal}, deletePortal{sceneId,portalId}, upsertTrigger{sceneId,trigger}, deleteTrigger{sceneId,triggerId},',
-      'setBattleGridCells{sceneId,cells,gridConfig?,replace?}, upsertCharacter{character}, deleteCharacter{characterId},',
-      'upsertSkill{skill}, deleteSkill{skillId}, upsertItem{item}, deleteItem{itemId}, upsertBattle{battle}, deleteBattle{battleId},',
-      'upsertShop{shop}, deleteShop{shopId}, upsertEvent{event}, deleteEvent{eventId}, setScript{key,code}, deleteScript{key}.',
-      'upsert* replaces the whole object with the same id: read it with get_entity first and send the complete object. Use get_schema for exact field lists.',
+      'upsertScene{scene}, patchScene{sceneId,patch}, deleteScene{sceneId}, applyTerrainStamps{sceneId,stamps},',
+      'upsertProp{sceneId,prop}, deleteProp{sceneId,propId}, upsertNpc{sceneId,npc}, deleteNpc{sceneId,npcId},',
+      'upsertChest{sceneId,chest}, deleteChest{sceneId,chestId}, upsertPortal{sceneId,portal}, deletePortal{sceneId,portalId},',
+      'upsertTrigger{sceneId,trigger}, deleteTrigger{sceneId,triggerId}, setBattleGridCells{sceneId,cells,gridConfig?,replace?},',
+      'upsertCharacter{character}, patchCharacter{characterId,patch}, deleteCharacter{characterId},',
+      'upsertSkill{skill}, patchSkill{skillId,patch}, deleteSkill{skillId},',
+      'upsertItem{item}, patchItem{itemId,patch}, deleteItem{itemId},',
+      'upsertBattle{battle}, patchBattle{battleId,patch}, deleteBattle{battleId},',
+      'upsertShop{shop}, patchShop{shopId,patch}, deleteShop{shopId},',
+      'upsertEvent{event}, patchEventNode{eventId,nodeId,patch}, deleteEvent{eventId},',
+      'upsertCustomTable{table}, deleteCustomTable{tableId}, upsertCustomTableRow{tableId,row}, deleteCustomTableRow{tableId,rowId},',
+      'upsertBuff{buff}, deleteBuff{buffId}, updateRules{rules}, updateSettings{settings}, updateUiTerms{uiTerms,replace?}, updateJyx2Meta{jyx2Meta},',
+      'setScript{key,code}, deleteScript{key}.',
+      'Prefer patch* operations when tweaking existing objects; upsert* replaces the whole object. Use get_schema for exact field lists.',
     ].join(' '),
     parameters: {
       type: 'object',
@@ -204,16 +282,20 @@ export interface AiEditorSystemPrompt {
   dynamic: string;
 }
 
-export function buildAiEditorSystemPrompt(ctx: AiEditorContext, mod: ModPackage): AiEditorSystemPrompt {
+export function buildAiEditorSystemPrompt(
+  ctx: AiEditorContext,
+  mod: ModPackage,
+  activeSkillId?: string
+): AiEditorSystemPrompt {
   const instructions = [
     'You are the built-in AI assistant of XiaStart STUDIO (侠启STUDIO), the MOD editor of JYX3, a 3D wuxia tactical RPG engine.',
     'You help the creator inspect and edit the MOD that is open in the editor, using the provided tools.',
     '',
     'How to work:',
-    '- Read before you write: use get_mod_overview, get_entity, search_mod and get_schema to learn ids and exact shapes. Never invent ids that are referenced but do not exist.',
+    '- Read before you write: use get_mod_overview, get_entity, search_mod, list_vfx_prefabs, list_builtin_assets and get_schema to learn ids and exact shapes. Never invent ids that are referenced but do not exist.',
     '- Follow the MOD authoring guide below. Before writing TypeScript scripts, look up the SDK APIs you use with read_docs (sdk_types); for other topics read the remaining guide sections or the handbook.',
     '- Make changes only with apply_mod_patch. Batch related operations into one patch. If a patch is rejected, read the errors, fix them, and retry (at most a few times).',
-    '- upsert* operations replace the whole object, so send complete objects (fetch the current one first when editing).',
+    '- Prefer patchCharacter/patchSkill/patchItem/patchBattle/patchShop/patchEventNode/patchScene when editing existing items; upsert* replaces the whole object.',
     '- Coordinates are meters, right-handed Y-up, ground is usually y = 0. Enum fields must use values from get_mod_overview.enums.',
     '- EventGraph: at least one node with type "start"; next / outputs / choices[].nextNodeId must point to nodes of the same event.',
     '- TypeScript scripts live in scripts (setScript key/code) and use the jyx3 SDK (defineMod((sdk) => ...)); keep existing exports working.',
@@ -228,10 +310,21 @@ export function buildAiEditorSystemPrompt(ctx: AiEditorContext, mod: ModPackage)
       (ctx.selectedSceneId ? `, selected scene "${ctx.selectedSceneId}"` : '') +
       (ctx.selectedEventId ? `, selected event "${ctx.selectedEventId}"` : '') +
       (ctx.selectedScriptKey ? `, open script "${ctx.selectedScriptKey}"` : '') +
+      (ctx.activeDataTable ? `, data table "${ctx.activeDataTable}"` : '') +
+      (ctx.selectedCharacterId ? `, character "${ctx.selectedCharacterId}"` : '') +
+      (ctx.selectedSkillId ? `, skill "${ctx.selectedSkillId}"` : '') +
+      (ctx.selectedItemId ? `, item "${ctx.selectedItemId}"` : '') +
+      (ctx.selectedBattleId ? `, battle "${ctx.selectedBattleId}"` : '') +
+      (ctx.selectedShopId ? `, shop "${ctx.selectedShopId}"` : '') +
+      (ctx.selectedCustomRowId ? `, custom row "${ctx.selectedCustomRowId}"` : '') +
       (ctx.selection ? `, selection ${ctx.selection}` : '') +
       '.',
   ];
   if (ctx.uiLocale) lines.push(`Editor UI language: ${ctx.uiLocale}.`);
+  const skill = getAiEditorSkillById(activeSkillId);
+  if (skill) {
+    lines.push('', `# Active Skill: ${skill.title} (${skill.id})`, skill.systemGuidance);
+  }
   return {
     prefix: `${instructions.join('\n')}\n\n${buildPromptGuideExcerpt(mod)}`,
     dynamic: `# Current session\n${lines.join('\n')}`,
@@ -403,6 +496,44 @@ export async function executeAiEditorTool(host: AiEditorAgentHost, call: AiToolC
         );
         return { output: clip(text), isError: false };
       }
+      case 'list_vfx_prefabs': {
+        const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';
+        const group = typeof args.group === 'string' ? args.group.trim().toLowerCase() : '';
+        const all = host.listVfxPrefabs ? await host.listVfxPrefabs({ query, group }) : [];
+        const filtered = all.filter((p) => {
+          if (group && !(p.group ?? '').toLowerCase().includes(group)) return false;
+          if (query && !`${p.id} ${p.name} ${p.group ?? ''}`.toLowerCase().includes(query)) return false;
+          return true;
+        });
+        return {
+          output: toJson({
+            totalMatched: filtered.length,
+            prefabs: filtered.slice(0, 40),
+            ...(filtered.length > 40 ? { note: 'Showing first 40; pass a narrower query/group.' } : {}),
+          }),
+          isError: false,
+        };
+      }
+      case 'list_builtin_assets': {
+        const category = String(args.category ?? '');
+        if (!ASSET_CATEGORIES.includes(category as (typeof ASSET_CATEGORIES)[number])) {
+          throw new Error(`Unknown category "${category}". Use one of: ${ASSET_CATEGORIES.join(', ')}`);
+        }
+        const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';
+        const all = host.listBuiltinAssets ? await host.listBuiltinAssets({ category, query }) : [];
+        const filtered = all.filter(
+          (a) => !query || `${a.id} ${a.name} ${a.url ?? ''}`.toLowerCase().includes(query)
+        );
+        return {
+          output: toJson({
+            category,
+            totalMatched: filtered.length,
+            assets: filtered.slice(0, 40),
+            ...(filtered.length > 40 ? { note: 'Showing first 40; pass a narrower query.' } : {}),
+          }),
+          isError: false,
+        };
+      }
       case 'validate_mod': {
         const v = validateMod(mod);
         return {
@@ -467,6 +598,8 @@ export interface RunAiEditorTurnOptions {
   host: AiEditorAgentHost;
   /** Conversation so far, including the new user message as the last entry. */
   history: AiChatMessage[];
+  /** Optional active built-in skill id whose domain guidance is injected into the system prompt. */
+  activeSkillId?: string;
   onEvent?: (event: AiAgentEvent) => void;
   signal?: AbortSignal;
   fetchImpl?: FetchLike;
@@ -499,7 +632,7 @@ export async function runAiEditorTurn(opts: RunAiEditorTurnOptions): Promise<Run
 
   for (let step = 0; step < maxSteps; step++) {
     if (opts.signal?.aborted) throw abortError();
-    const system = buildAiEditorSystemPrompt(opts.host.getEditorContext(), opts.host.getMod());
+    const system = buildAiEditorSystemPrompt(opts.host.getEditorContext(), opts.host.getMod(), opts.activeSkillId);
     const result: AiCompletionResult = await complete(
       opts.settings,
       {

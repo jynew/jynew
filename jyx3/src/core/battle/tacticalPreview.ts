@@ -75,7 +75,12 @@ export function targetOptions(
       ? new Map(
           rawTargets.map((u) => [
             u.unitId,
-            evaluateOutOfBattleSupport(ui.mode as 'heal' | 'depoison', unit.role, u.role, mod, hooks, true),
+            evaluateOutOfBattleSupport(ui.mode as 'heal' | 'depoison', unit.role, u.role, mod, hooks, true, {
+              isEstimate: true,
+              state,
+              casterUnit: unit,
+              targetUnit: u,
+            }),
           ])
         )
       : null;

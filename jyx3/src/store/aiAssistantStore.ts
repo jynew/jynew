@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import {
   AI_PROVIDER_PRESETS,
+  type AiAttachment,
   type AiChatMessage,
   type AiProviderKind,
   type AiProviderSettings,
@@ -8,14 +9,22 @@ import {
 import {
   runAiEditorTurn,
   type AiAppliedChange,
+  type AiBuiltinAssetSummary,
   type AiEditorAgentHost,
+  type AiVfxPrefabSummary,
 } from '../core/ai/aiEditorAgent';
 import { getLocale, t as tr } from '../core/i18n';
+import { validateMod } from '../core/mod/validateMod';
+import { loadBuiltinAssetCatalog } from '../assets/builtinCatalog';
+import { getCachedJyx2VfxCatalog, loadJyx2VfxCatalog, loadModVfxCatalog } from '../engine/battle/Jyx2VfxPlayer';
+import { createAiFetch } from '../platform/aiHttp';
 import { editorLog } from './editorConsoleStore';
 import { editorTargetKey, useEditorStore } from './editorStore';
 
 /** Local-only settings key. The API key never leaves this machine except in requests to the chosen endpoint. */
 export const AI_ASSISTANT_SETTINGS_KEY = 'jyx3.aiAssistant.settings.v1';
+
+export type AiEditorContextKind = 'scene' | 'selection' | 'table' | 'script' | 'validation';
 
 export interface AiAssistantSettings extends AiProviderSettings {
   presetId: string;
@@ -24,7 +33,7 @@ export interface AiAssistantSettings extends AiProviderSettings {
 }
 
 export type AiChatEntry =
-  | { id: string; kind: 'user'; text: string }
+  | { id: string; kind: 'user'; text: string; attachments?: AiAttachment[] }
   | { id: string; kind: 'assistant'; text: string }
   | { id: string; kind: 'tool'; toolName: string; args: string; ok: boolean; output: string }
   | { id: string; kind: 'change'; change: AiAppliedChange }
@@ -35,6 +44,7 @@ interface AiAssistantState {
   open: boolean;
   settings: AiAssistantSettings;
   settingsOpen: boolean;
+  activeSkillId: string | null;
   history: AiChatMessage[];
   entries: AiChatEntry[];
   running: boolean;
@@ -42,9 +52,10 @@ interface AiAssistantState {
   setOpen: (open: boolean) => void;
   toggleOpen: () => void;
   setSettingsOpen: (open: boolean) => void;
+  setActiveSkillId: (skillId: string | null) => void;
   updateSettings: (patch: Partial<AiAssistantSettings>) => void;
   applyPreset: (presetId: string) => void;
-  send: (text: string) => Promise<void>;
+  send: (text: string, attachments?: AiAttachment[]) => Promise<void>;
   stop: () => void;
   clearConversation: () => void;
 }
@@ -86,9 +97,158 @@ function persistSettings(s: AiAssistantSettings): void {
 }
 
 let seq = 0;
-const nextId = () => `ai_${Date.now().toString(36)}_${(seq++).toString(36)}`;
+export const nextAiId = () => `ai_${Date.now().toString(36)}_${(seq++).toString(36)}`;
 
 let abortController: AbortController | null = null;
+let viewportCapturer: (() => string | null) | null = null;
+
+/** Registered by `SceneEditorPanel` so the AI assistant can snapshot the 3D viewport on demand. */
+export function registerEditorViewportCapturer(fn: (() => string | null) | null): void {
+  viewportCapturer = fn;
+}
+
+export function captureEditorViewportDataUrl(): string | null {
+  try {
+    return viewportCapturer ? viewportCapturer() : null;
+  } catch {
+    return null;
+  }
+}
+
+function clipText(text: string, maxLen = 24_000): string {
+  if (text.length <= maxLen) return text;
+  return `${text.slice(0, maxLen)}\n…[truncated ${text.length - maxLen} chars]`;
+}
+
+/** Builds an explicit user-attached context snippet from the current editor state. */
+export function buildEditorContextAttachment(kind: AiEditorContextKind): AiAttachment | null {
+  const s = useEditorStore.getState();
+  const mod = s.mod;
+
+  switch (kind) {
+    case 'scene': {
+      const sc = mod.scenes.find((x) => x.id === s.selectedSceneId) ?? mod.scenes[0];
+      if (!sc) return null;
+      const summary = `${sc.name} (${sc.id})`;
+      return {
+        id: nextAiId(),
+        kind: 'editor_context',
+        contextType: 'scene',
+        label: tr('当前场景'),
+        summary,
+        content: clipText(JSON.stringify(sc, null, 1)),
+      };
+    }
+    case 'selection': {
+      const targets = s.selectedTargets.length
+        ? s.selectedTargets
+        : s.selectedTarget
+          ? [s.selectedTarget]
+          : [];
+      if (targets.length === 0) return null;
+      const sc = mod.scenes.find((x) => x.id === s.selectedSceneId);
+      const items = targets.map((t) => {
+        const key = editorTargetKey(t);
+        if (!sc) return { target: key };
+        if (t.kind === 'prop') return { target: key, data: sc.props.find((x) => x.id === t.id) };
+        if (t.kind === 'npc') return { target: key, data: sc.npcs.find((x) => x.id === t.id) };
+        if (t.kind === 'chest') return { target: key, data: sc.chests.find((x) => x.id === t.id) };
+        if (t.kind === 'portal') return { target: key, data: sc.portals.find((x) => x.id === t.id) };
+        if (t.kind === 'trigger') return { target: key, data: sc.triggers.find((x) => x.id === t.id) };
+        return { target: key };
+      });
+      const summary = targets.map(editorTargetKey).slice(0, 3).join(', ');
+      return {
+        id: nextAiId(),
+        kind: 'editor_context',
+        contextType: 'selection',
+        label: tr('当前选中'),
+        summary,
+        content: clipText(JSON.stringify(items, null, 1)),
+      };
+    }
+    case 'table': {
+      const tbl = s.activeDataTable;
+      let payload: unknown;
+      let summary: string = tbl;
+      if (tbl === 'characters') {
+        const found = mod.characters.find((x) => x.id === s.selectedCharacterId);
+        payload = found ?? mod.characters.slice(0, 20);
+        summary = found ? `${tbl}:${found.name}` : `${tbl} (${mod.characters.length})`;
+      } else if (tbl === 'skills') {
+        const found = mod.skills.find((x) => x.id === s.selectedSkillId);
+        payload = found ?? mod.skills.slice(0, 20);
+        summary = found ? `${tbl}:${found.name}` : `${tbl} (${mod.skills.length})`;
+      } else if (tbl === 'items') {
+        const found = mod.items.find((x) => x.id === s.selectedItemId);
+        payload = found ?? mod.items.slice(0, 20);
+        summary = found ? `${tbl}:${found.name}` : `${tbl} (${mod.items.length})`;
+      } else if (tbl === 'battles') {
+        const found = mod.battles.find((x) => x.id === s.selectedBattleId);
+        payload = found ?? mod.battles.slice(0, 20);
+        summary = found ? `${tbl}:${found.name}` : `${tbl} (${mod.battles.length})`;
+      } else if (tbl === 'shops') {
+        const found = mod.shops.find((x) => x.id === s.selectedShopId);
+        payload = found ?? mod.shops.slice(0, 20);
+        summary = found ? `${tbl}:${found.name}` : `${tbl} (${mod.shops.length})`;
+      } else if (tbl.startsWith('custom:')) {
+        const id = tbl.slice('custom:'.length);
+        const ct = (mod.customTables ?? []).find((x) => x.id === id);
+        if (!ct) return null;
+        const row = ct.rows.find((r) => r.id === s.selectedCustomRowId);
+        payload = row ? { table: ct.id, name: ct.name, fields: ct.fields, row } : ct;
+        summary = row ? `${ct.name}:${row.id}` : `${ct.name} (${ct.rows.length})`;
+      } else {
+        payload = mod.customTables ?? [];
+      }
+      return {
+        id: nextAiId(),
+        kind: 'editor_context',
+        contextType: 'table',
+        label: tr('当前数据表'),
+        summary,
+        content: clipText(JSON.stringify(payload, null, 1)),
+      };
+    }
+    case 'script': {
+      const key = s.selectedLuaScriptKey;
+      const code = key ? mod.scripts?.[key] : undefined;
+      if (!key || code === undefined) return null;
+      return {
+        id: nextAiId(),
+        kind: 'editor_context',
+        contextType: 'script',
+        label: tr('当前脚本'),
+        summary: key,
+        content: clipText(code),
+      };
+    }
+    case 'validation': {
+      const report = validateMod(mod);
+      return {
+        id: nextAiId(),
+        kind: 'editor_context',
+        contextType: 'validation',
+        label: tr('校验报告'),
+        summary: tr('{errors} 错误 / {warnings} 警告', {
+          errors: report.errors.length,
+          warnings: report.warnings.length,
+        }),
+        content: clipText(
+          JSON.stringify(
+            {
+              valid: report.valid,
+              errors: report.errors.slice(0, 60),
+              warnings: report.warnings.slice(0, 40),
+            },
+            null,
+            1
+          )
+        ),
+      };
+    }
+  }
+}
 
 function createEditorHost(): AiEditorAgentHost {
   return {
@@ -100,6 +260,13 @@ function createEditorHost(): AiEditorAgentHost {
         selectedSceneId: s.selectedSceneId || undefined,
         selectedEventId: s.selectedEventId || undefined,
         selectedScriptKey: s.selectedLuaScriptKey || undefined,
+        activeDataTable: s.activeDataTable || undefined,
+        selectedCharacterId: s.selectedCharacterId || undefined,
+        selectedSkillId: s.selectedSkillId || undefined,
+        selectedItemId: s.selectedItemId || undefined,
+        selectedBattleId: s.selectedBattleId || undefined,
+        selectedShopId: s.selectedShopId || undefined,
+        selectedCustomRowId: s.selectedCustomRowId || undefined,
         selection: s.selectedTargets.length
           ? s.selectedTargets.map(editorTargetKey).join(', ')
           : s.selectedTarget
@@ -110,6 +277,60 @@ function createEditorHost(): AiEditorAgentHost {
     },
     loadHandbook: async () =>
       (await import('../../handbook/mod-developer-handbook.zh-CN.md?raw')).default,
+    listVfxPrefabs: async () => {
+      await Promise.allSettled([loadJyx2VfxCatalog(), loadModVfxCatalog()]);
+      const catalog = getCachedJyx2VfxCatalog();
+      const out: AiVfxPrefabSummary[] = [];
+      for (const p of catalog?.prefabs ?? []) {
+        out.push({
+          id: p.id,
+          name: p.name || p.id,
+          group: p.group,
+          duration: p.duration,
+        });
+      }
+      return out;
+    },
+    listBuiltinAssets: async ({ category }) => {
+      const catalog = await loadBuiltinAssetCatalog();
+      const mod = useEditorStore.getState().mod;
+      const out: AiBuiltinAssetSummary[] = [];
+      switch (category) {
+        case 'prefab':
+          for (const p of catalog.prefabs) {
+            out.push({ id: p.id, name: p.name || p.id, category: p.category || 'prefab', url: p.gltfUrl });
+          }
+          break;
+        case 'scene':
+          for (const sc of catalog.builtinAssets.scenes) {
+            out.push({
+              id: sc.name,
+              name: sc.name,
+              category: sc.isBattle ? 'battle_scene' : 'scene',
+              url: sc.gltfUrl,
+            });
+          }
+          break;
+        case 'bgm':
+          for (const id of catalog.builtinAssets.musics) out.push({ id, name: id, category: 'bgm' });
+          break;
+        case 'sfx':
+          for (const id of catalog.builtinAssets.sfx) out.push({ id, name: id, category: 'sfx' });
+          break;
+        case 'portrait':
+          for (const id of catalog.builtinAssets.heads) out.push({ id, name: id, category: 'portrait' });
+          for (const id of catalog.builtinAssets.sampleHeads) out.push({ id, name: id, category: 'sample_portrait' });
+          break;
+        case 'icon':
+          for (const id of catalog.builtinAssets.items) out.push({ id, name: id, category: 'icon' });
+          break;
+        case 'mod_asset':
+          for (const k of Object.keys(mod.scripts ?? {})) out.push({ id: k, name: k, category: 'script' });
+          for (const sc of mod.scenes) out.push({ id: sc.id, name: sc.name, category: 'scene', url: sc.sceneGltfUrl });
+          break;
+      }
+      return out;
+    },
     applyMod: (next, change) => {
       useEditorStore
         .getState()
@@ -127,10 +348,15 @@ function shortArgs(args: Record<string, unknown>): string {
   return text.length > 160 ? `${text.slice(0, 160)}…` : text;
 }
 
+export function isLocalOpenAiPreset(presetId: string): boolean {
+  return presetId === 'custom' || presetId === 'ollama';
+}
+
 export const useAiAssistantStore = create<AiAssistantState>((set, get) => ({
   open: false,
   settings: loadSettings(),
   settingsOpen: false,
+  activeSkillId: null,
   history: [],
   entries: [],
   running: false,
@@ -139,6 +365,7 @@ export const useAiAssistantStore = create<AiAssistantState>((set, get) => ({
   setOpen: (open) => set({ open }),
   toggleOpen: () => set((s) => ({ open: !s.open })),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  setActiveSkillId: (activeSkillId) => set({ activeSkillId }),
 
   updateSettings: (patch) => {
     const next = { ...get().settings, ...patch };
@@ -157,23 +384,31 @@ export const useAiAssistantStore = create<AiAssistantState>((set, get) => ({
     });
   },
 
-  send: async (rawText) => {
+  send: async (rawText, attachments = []) => {
     const text = rawText.trim();
-    if (!text || get().running) return;
-    const { settings } = get();
+    if ((!text && attachments.length === 0) || get().running) return;
+    const { settings, activeSkillId } = get();
     // Local OpenAI-compatible servers (Ollama, LM Studio) usually need no key.
-    if (!settings.apiKey.trim() && (settings.provider === 'anthropic' || settings.presetId !== 'custom')) {
-      set((s) => ({ settingsOpen: true, entries: [...s.entries, { id: nextId(), kind: 'error', text: tr('请先填写 API Key') }] }));
+    if (!settings.apiKey.trim() && (settings.provider === 'anthropic' || !isLocalOpenAiPreset(settings.presetId))) {
+      set((s) => ({ settingsOpen: true, entries: [...s.entries, { id: nextAiId(), kind: 'error', text: tr('请先填写 API Key') }] }));
       return;
     }
 
-    const userMsg: AiChatMessage = { role: 'user', content: text };
+    const userText = text || tr('请分析附带的内容');
+    const userMsg: AiChatMessage = {
+      role: 'user',
+      content: userText,
+      ...(attachments.length > 0 ? { attachments } : {}),
+    };
     const history = [...get().history, userMsg];
     abortController = new AbortController();
     set((s) => ({
       history,
       running: true,
-      entries: [...s.entries, { id: nextId(), kind: 'user', text }],
+      entries: [
+        ...s.entries,
+        { id: nextAiId(), kind: 'user', text: userText, ...(attachments.length > 0 ? { attachments } : {}) },
+      ],
     }));
 
     try {
@@ -181,16 +416,18 @@ export const useAiAssistantStore = create<AiAssistantState>((set, get) => ({
         settings,
         host: createEditorHost(),
         history,
+        activeSkillId: activeSkillId ?? undefined,
+        fetchImpl: createAiFetch(),
         signal: abortController.signal,
         onEvent: (ev) => {
           if (ev.type === 'assistant') {
             if (ev.text.trim()) {
-              set((s) => ({ entries: [...s.entries, { id: nextId(), kind: 'assistant', text: ev.text.trim() }] }));
+              set((s) => ({ entries: [...s.entries, { id: nextAiId(), kind: 'assistant', text: ev.text.trim() }] }));
             }
             return;
           }
           const toolEntry: AiChatEntry = {
-            id: nextId(),
+            id: nextAiId(),
             kind: 'tool',
             toolName: ev.call.name,
             args: shortArgs(ev.call.arguments),
@@ -198,7 +435,7 @@ export const useAiAssistantStore = create<AiAssistantState>((set, get) => ({
             output: ev.result.output.length > 4000 ? `${ev.result.output.slice(0, 4000)}…` : ev.result.output,
           };
           const extra: AiChatEntry[] = ev.result.change
-            ? [{ id: nextId(), kind: 'change', change: ev.result.change }]
+            ? [{ id: nextAiId(), kind: 'change', change: ev.result.change }]
             : [];
           set((s) => ({ entries: [...s.entries, toolEntry, ...extra] }));
         },
@@ -210,7 +447,7 @@ export const useAiAssistantStore = create<AiAssistantState>((set, get) => ({
           outputTokens: s.usage.outputTokens + result.usage.outputTokens,
         },
         entries: result.stoppedAtStepLimit
-          ? [...s.entries, { id: nextId(), kind: 'notice', text: tr('已达到单轮最多步骤数，回复「继续」可让 AI 接着做。') }]
+          ? [...s.entries, { id: nextAiId(), kind: 'notice', text: tr('已达到单轮最多步骤数，回复「继续」可让 AI 接着做。') }]
           : s.entries,
       }));
     } catch (err) {
@@ -221,9 +458,9 @@ export const useAiAssistantStore = create<AiAssistantState>((set, get) => ({
         entries: [
           ...s.entries,
           aborted
-            ? { id: nextId(), kind: 'notice', text: tr('已停止') }
+            ? { id: nextAiId(), kind: 'notice', text: tr('已停止') }
             : {
-                id: nextId(),
+                id: nextAiId(),
                 kind: 'error',
                 text: tr('请求失败：{message}', { message: (err as Error)?.message ?? String(err) }),
               },

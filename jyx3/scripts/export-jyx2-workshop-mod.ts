@@ -37,8 +37,11 @@ function measureDir(rootDir: string): { files: number; totalBytes: number } {
   return { files, totalBytes };
 }
 
-function rewriteJyx2ModForWorkshop(source: ModPackage): ModPackage {
+function rewriteJyx2ModForWorkshop(source: ModPackage, versionOverride?: string): ModPackage {
   const cloned = structuredClone(source);
+  if (versionOverride) {
+    cloned.meta.version = versionOverride;
+  }
   if (cloned.jyx2Meta) {
     cloned.jyx2Meta.titleBgUrl = stripLeadingSlashIfMatches(
       cloned.jyx2Meta.titleBgUrl,
@@ -105,8 +108,13 @@ function main(): void {
     }
   }
 
+  const pkgJsonPath = path.join(jyx3Root, 'package.json');
+  const pkgVersion = fs.existsSync(pkgJsonPath)
+    ? (JSON.parse(fs.readFileSync(pkgJsonPath, 'utf-8')) as { version?: string }).version
+    : undefined;
+  const targetVersion = parseCliFlag(args, '--version') ?? pkgVersion;
   const rawMod = JSON.parse(fs.readFileSync(modJsonPath, 'utf-8')) as ModPackage;
-  const workshopMod = rewriteJyx2ModForWorkshop(rawMod);
+  const workshopMod = rewriteJyx2ModForWorkshop(rawMod, targetVersion);
 
   const report = validateMod(workshopMod);
   if (!report.valid) {

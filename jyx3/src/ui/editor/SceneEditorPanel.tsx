@@ -12,6 +12,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import { loadBuiltinAssetCatalog } from '../../assets/builtinCatalog';
+import { registerEditorViewportCapturer } from '../../store/aiAssistantStore';
 import { countConsoleLevels } from '../../core/editor/editorConsole';
 import type { ScenePrefabTemplate } from '../../core/editor/sceneAssetCatalog';
 import type {
@@ -453,7 +454,9 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     });
     renderer.setMode('editor');
     rendererRef.current = renderer;
+    registerEditorViewportCapturer(() => renderer.captureViewportDataUrl(1280));
     return () => {
+      registerEditorViewportCapturer(null);
       lastLoadedSceneKeyRef.current = null;
       setSceneLoading(false);
       renderer.dispose();

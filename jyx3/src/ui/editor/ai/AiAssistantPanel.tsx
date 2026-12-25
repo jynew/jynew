@@ -1,14 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Bot,
+  Camera,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Eye,
   EyeOff,
+  FileText,
+  Image as ImageIcon,
   KeyRound,
+  Layers,
   ListRestart,
   Loader2,
+  Paperclip,
+  PlugZap,
   Send,
   Settings2,
   Sparkles,
@@ -18,12 +24,31 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { AI_PROVIDER_PRESETS, listAiModels } from '../../../core/ai/aiChatProvider';
+import {
+  AI_PROVIDER_PRESETS,
+  listAiModels,
+  resolveAiChatEndpoint,
+  testAiConnection,
+  type AiAttachment,
+} from '../../../core/ai/aiChatProvider';
+import { AI_EDITOR_SKILLS, getAiEditorSkillById } from '../../../core/ai/aiSkills';
 import { t as tr } from '../../../core/i18n';
-import { useAiAssistantStore, type AiChatEntry } from '../../../store/aiAssistantStore';
+import { createAiFetch } from '../../../platform/aiHttp';
+import {
+  buildEditorContextAttachment,
+  captureEditorViewportDataUrl,
+  isLocalOpenAiPreset,
+  nextAiId,
+  useAiAssistantStore,
+  type AiChatEntry,
+  type AiEditorContextKind,
+} from '../../../store/aiAssistantStore';
 import { useEditorStore } from '../../../store/editorStore';
 import { MiniMarkdown } from '../../common/MiniMarkdown';
 import { useLocale } from '../../common/useI18n';
+
+const MAX_TEXT_ATTACHMENT_BYTES = 32 * 1024;
+const MAX_IMAGE_EDGE = 1280;
 
 const SUGGESTIONS = [
   '介绍一下这个 MOD 现在有哪些场景和剧情',
@@ -37,13 +62,121 @@ const TOOL_LABELS: Record<string, string> = {
   get_entity: '读取数据',
   search_mod: '搜索工程',
   get_schema: '查阅数据格式',
+  read_docs: '查阅开发文档',
+  list_vfx_prefabs: '查询 VFX 特效库',
+  list_builtin_assets: '查询内置资产库',
   validate_mod: '校验工程',
   apply_mod_patch: '修改工程',
 };
 
+const CONTEXT_OPTIONS: Array<{ kind: AiEditorContextKind; label: string }> = [
+  { kind: 'scene', label: '当前场景' },
+  { kind: 'selection', label: '当前选中对象' },
+  { kind: 'table', label: '当前数据表' },
+  { kind: 'script', label: '当前脚本' },
+  { kind: 'validation', label: '校验报错列表' },
+];
+
 function openExternalLink(href: string): void {
   if (/^https?:\/\//i.test(href)) window.open(href, '_blank', 'noopener,noreferrer');
 }
+
+function resizeImageToDataUrl(file: Blob, maxEdge = MAX_IMAGE_EDGE): Promise<{ dataUrl: string; mimeType: string; width: number; height: number }> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = Math.min(1, maxEdge / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+        const width = Math.max(1, Math.round(img.naturalWidth * scale));
+        const height = Math.max(1, Math.round(img.naturalHeight * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('Canvas 2D unavailable');
+        ctx.drawImage(img, 0, 0, width, height);
+        const mimeType = 'image/jpeg';
+        const dataUrl = canvas.toDataURL(mimeType, 0.85);
+        resolve({ dataUrl, mimeType, width, height });
+      } catch (err) {
+        reject(err);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Failed to decode image'));
+    };
+    img.src = url;
+  });
+}
+
+async function fileToAttachment(file: File): Promise<AiAttachment | null> {
+  if (file.type.startsWith('image/')) {
+    const { dataUrl, mimeType, width, height } = await resizeImageToDataUrl(file);
+    return {
+      id: nextAiId(),
+      kind: 'image',
+      name: file.name || 'image.jpg',
+      mimeType,
+      dataUrl,
+      width,
+      height,
+    };
+  }
+  const text = await file.text();
+  const truncated = text.length > MAX_TEXT_ATTACHMENT_BYTES;
+  return {
+    id: nextAiId(),
+    kind: 'text_file',
+    name: file.name,
+    mimeType: file.type || 'text/plain',
+    content: truncated ? text.slice(0, MAX_TEXT_ATTACHMENT_BYTES) : text,
+    truncated,
+  };
+}
+
+const AttachmentChip: React.FC<{ attachment: AiAttachment; onRemove?: () => void }> = ({ attachment, onRemove }) => {
+  if (attachment.kind === 'image') {
+    return (
+      <div className="group relative flex items-center gap-1 rounded border border-stone-700 bg-stone-900 p-0.5 pr-1.5 text-[10px] text-stone-300">
+        <img src={attachment.dataUrl} alt={attachment.name} className="h-7 w-7 rounded object-cover" />
+        <span className="max-w-[90px] truncate">{attachment.name}</span>
+        {onRemove && (
+          <button
+            type="button"
+            onClick={onRemove}
+            className="ml-0.5 rounded p-0.5 text-stone-500 hover:bg-stone-800 hover:text-stone-100"
+            title={tr('移除')}
+          >
+            <X className="h-2.5 w-2.5" />
+          </button>
+        )}
+      </div>
+    );
+  }
+  const isCtx = attachment.kind === 'editor_context';
+  return (
+    <div className="flex max-w-[180px] items-center gap-1 rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 text-[10px] text-stone-300">
+      {isCtx ? <Layers className="h-3 w-3 shrink-0 text-amber-400" /> : <FileText className="h-3 w-3 shrink-0 text-sky-400" />}
+      <span className="truncate">
+        {isCtx ? `${attachment.label}: ${attachment.summary}` : attachment.name}
+      </span>
+      {onRemove && (
+        <button
+          type="button"
+          onClick={onRemove}
+          className="ml-0.5 shrink-0 rounded p-0.5 text-stone-500 hover:bg-stone-800 hover:text-stone-100"
+          title={tr('移除')}
+        >
+          <X className="h-2.5 w-2.5" />
+        </button>
+      )}
+    </div>
+  );
+};
 
 const ToolEntry: React.FC<{ entry: Extract<AiChatEntry, { kind: 'tool' }> }> = ({ entry }) => {
   const [expanded, setExpanded] = useState(false);
@@ -78,8 +211,24 @@ const ChatEntryView: React.FC<{ entry: AiChatEntry }> = ({ entry }) => {
   switch (entry.kind) {
     case 'user':
       return (
-        <div className="ml-8 rounded-lg bg-amber-500/15 px-3 py-2 text-[12px] whitespace-pre-wrap text-amber-50">
-          {entry.text}
+        <div className="ml-6 space-y-1.5 rounded-lg bg-amber-500/15 px-3 py-2 text-[12px] text-amber-50">
+          {entry.attachments && entry.attachments.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {entry.attachments.map((att) =>
+                att.kind === 'image' ? (
+                  <img
+                    key={att.id}
+                    src={att.dataUrl}
+                    alt={att.name}
+                    className="max-h-28 max-w-full rounded border border-amber-500/30 object-contain"
+                  />
+                ) : (
+                  <AttachmentChip key={att.id} attachment={att} />
+                )
+              )}
+            </div>
+          )}
+          <div className="whitespace-pre-wrap">{entry.text}</div>
         </div>
       );
     case 'assistant':
@@ -133,15 +282,36 @@ const SettingsSection: React.FC = () => {
   const [showKey, setShowKey] = useState(false);
   const [models, setModels] = useState<string[]>([]);
   const [modelsState, setModelsState] = useState<{ loading: boolean; error?: string }>({ loading: false });
+  const [testState, setTestState] = useState<{ loading: boolean; ok?: boolean; msg?: string }>({ loading: false });
+
+  const resolved = resolveAiChatEndpoint(settings);
+  const allowEmptyKey = isLocalOpenAiPreset(settings.presetId);
 
   const fetchModels = async () => {
     setModelsState({ loading: true });
     try {
-      const list = await listAiModels(settings);
+      const list = await listAiModels(settings, { fetchImpl: createAiFetch() });
       setModels(list);
       setModelsState({ loading: false });
     } catch (err) {
       setModelsState({ loading: false, error: (err as Error)?.message ?? String(err) });
+    }
+  };
+
+  const runTest = async () => {
+    setTestState({ loading: true });
+    try {
+      const res = await testAiConnection(settings, { fetchImpl: createAiFetch() });
+      setTestState({
+        loading: false,
+        ok: true,
+        msg:
+          res.modelCount !== undefined
+            ? tr('连接成功（检测到 {count} 个模型）', { count: res.modelCount })
+            : tr('连接成功'),
+      });
+    } catch (err) {
+      setTestState({ loading: false, ok: false, msg: (err as Error)?.message ?? String(err) });
     }
   };
 
@@ -173,6 +343,15 @@ const SettingsSection: React.FC = () => {
           className={`${inputCls} font-mono`}
           spellCheck={false}
         />
+        {resolved.chatUrl && (
+          <span
+            data-testid="ai-resolved-endpoint"
+            className="mt-0.5 block truncate font-mono text-[10px] text-stone-500"
+            title={resolved.chatUrl}
+          >
+            {tr('实际请求地址：{url}', { url: resolved.chatUrl })}
+          </span>
+        )}
       </label>
       {settings.presetId === 'custom' && (
         <label className="block">
@@ -193,7 +372,7 @@ const SettingsSection: React.FC = () => {
           <button
             type="button"
             onClick={() => void fetchModels()}
-            disabled={modelsState.loading || !settings.apiKey.trim()}
+            disabled={modelsState.loading || (!settings.apiKey.trim() && !allowEmptyKey)}
             className="flex items-center gap-1 text-[10px] text-amber-300 hover:text-amber-200 disabled:opacity-40"
           >
             {modelsState.loading ? <Loader2 className="h-3 w-3 animate-spin" /> : <ListRestart className="h-3 w-3" />}
@@ -225,7 +404,7 @@ const SettingsSection: React.FC = () => {
             type={showKey ? 'text' : 'password'}
             value={settings.apiKey}
             onChange={(e) => updateSettings({ apiKey: e.target.value })}
-            placeholder={settings.provider === 'anthropic' ? 'sk-ant-…' : 'sk-…'}
+            placeholder={settings.provider === 'anthropic' ? 'sk-ant-…' : allowEmptyKey ? tr('本地服务可留空') : 'sk-…'}
             className={`${inputCls} font-mono`}
             autoComplete="off"
             spellCheck={false}
@@ -241,14 +420,31 @@ const SettingsSection: React.FC = () => {
           </button>
         </span>
       </label>
-      <label className="flex items-center gap-1.5 text-stone-300">
-        <input
-          type="checkbox"
-          checked={settings.rememberKey}
-          onChange={(e) => updateSettings({ rememberKey: e.target.checked })}
-        />
-        {tr('在本机记住 API Key')}
-      </label>
+      <div className="flex items-center justify-between gap-2">
+        <label className="flex items-center gap-1.5 text-stone-300">
+          <input
+            type="checkbox"
+            checked={settings.rememberKey}
+            onChange={(e) => updateSettings({ rememberKey: e.target.checked })}
+          />
+          {tr('在本机记住 API Key')}
+        </label>
+        <button
+          type="button"
+          onClick={() => void runTest()}
+          disabled={testState.loading || (!settings.apiKey.trim() && !allowEmptyKey)}
+          data-testid="ai-test-connection"
+          className="flex items-center gap-1 rounded border border-amber-500/50 bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-200 hover:bg-amber-500/20 disabled:opacity-40"
+        >
+          {testState.loading ? <Loader2 className="h-3 w-3 animate-spin" /> : <PlugZap className="h-3 w-3" />}
+          {tr('测试连接')}
+        </button>
+      </div>
+      {testState.msg && (
+        <p className={`break-words text-[10px] ${testState.ok ? 'text-emerald-300' : 'text-rose-300'}`}>
+          {testState.msg}
+        </p>
+      )}
       <p className="leading-relaxed text-stone-500">
         {tr('API Key 只保存在这台电脑上，只会发送给上面填写的接口地址。调用费用由该服务商按你的账号计费。')}
       </p>
@@ -262,15 +458,26 @@ export const AiAssistantPanel: React.FC = () => {
   const running = useAiAssistantStore((s) => s.running);
   const settings = useAiAssistantStore((s) => s.settings);
   const settingsOpen = useAiAssistantStore((s) => s.settingsOpen);
+  const activeSkillId = useAiAssistantStore((s) => s.activeSkillId);
   const usage = useAiAssistantStore((s) => s.usage);
   const setSettingsOpen = useAiAssistantStore((s) => s.setSettingsOpen);
+  const setActiveSkillId = useAiAssistantStore((s) => s.setActiveSkillId);
   const setOpen = useAiAssistantStore((s) => s.setOpen);
   const send = useAiAssistantStore((s) => s.send);
   const stop = useAiAssistantStore((s) => s.stop);
   const clearConversation = useAiAssistantStore((s) => s.clearConversation);
+
   const [draft, setDraft] = useState('');
+  const [attachments, setAttachments] = useState<AiAttachment[]>([]);
+  const [ctxMenuOpen, setCtxMenuOpen] = useState(false);
+  const [skillsOpen, setSkillsOpen] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const [attachHint, setAttachHint] = useState<string | null>(null);
+
   const listRef = useRef<HTMLDivElement | null>(null);
-  const needsKey = !settings.apiKey.trim() && settings.presetId !== 'custom';
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const activeSkill = getAiEditorSkillById(activeSkillId);
+  const needsKey = !settings.apiKey.trim() && !isLocalOpenAiPreset(settings.presetId);
 
   useEffect(() => {
     if (needsKey) setSettingsOpen(true);
@@ -283,17 +490,87 @@ export const AiAssistantPanel: React.FC = () => {
     if (el) el.scrollTop = el.scrollHeight;
   }, [entries.length, running]);
 
+  const showHint = (msg: string) => {
+    setAttachHint(msg);
+    window.setTimeout(() => setAttachHint((prev) => (prev === msg ? null : prev)), 2500);
+  };
+
+  const addFiles = async (files: FileList | File[]) => {
+    const arr = Array.from(files);
+    if (!arr.length) return;
+    const added: AiAttachment[] = [];
+    for (const file of arr.slice(0, 6)) {
+      try {
+        const att = await fileToAttachment(file);
+        if (att) added.push(att);
+      } catch {
+        showHint(tr('附件读取失败：{name}', { name: file.name }));
+      }
+    }
+    if (added.length) setAttachments((prev) => [...prev, ...added].slice(0, 8));
+  };
+
+  const attachContext = (kind: AiEditorContextKind) => {
+    setCtxMenuOpen(false);
+    const att = buildEditorContextAttachment(kind);
+    if (!att) {
+      showHint(tr('当前没有可附带的对应内容'));
+      return;
+    }
+    setAttachments((prev) => [...prev.filter((a) => !(a.kind === 'editor_context' && a.contextType === kind)), att]);
+  };
+
+  const captureViewport = () => {
+    const dataUrl = captureEditorViewportDataUrl();
+    if (!dataUrl) {
+      showHint(tr('请先切换到 3D 场景视图再截图'));
+      return;
+    }
+    setAttachments((prev) => [
+      ...prev,
+      {
+        id: nextAiId(),
+        kind: 'image',
+        name: `viewport_${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}.jpg`,
+        mimeType: 'image/jpeg',
+        dataUrl,
+      },
+    ]);
+  };
+
+  const removeAttachment = (id: string) => {
+    setAttachments((prev) => prev.filter((a) => a.id !== id));
+  };
+
   const submit = (text: string) => {
-    if (!text.trim() || running) return;
+    if ((!text.trim() && attachments.length === 0) || running) return;
+    const currentAttachments = attachments;
     setDraft('');
-    void send(text);
+    setAttachments([]);
+    void send(text, currentAttachments);
   };
 
   return (
     <aside
       data-testid="ai-assistant-panel"
-      className="flex h-full w-[380px] shrink-0 flex-col border-l border-stone-800 bg-stone-950"
+      className={`flex h-full w-[380px] shrink-0 flex-col border-l bg-stone-950 ${
+        dragOver ? 'border-amber-400' : 'border-stone-800'
+      }`}
       onKeyDown={(e) => e.stopPropagation()}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          setDragOver(true);
+        }
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={(e) => {
+        setDragOver(false);
+        if (e.dataTransfer.files?.length) {
+          e.preventDefault();
+          void addFiles(e.dataTransfer.files);
+        }
+      }}
     >
       <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-stone-800 bg-[#1a1714] px-2.5 text-[12px]">
         <Sparkles className="h-3.5 w-3.5 text-amber-400" />
@@ -301,6 +578,17 @@ export const AiAssistantPanel: React.FC = () => {
         <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-stone-500" title={settings.model}>
           {settings.model}
         </span>
+        <button
+          type="button"
+          onClick={() => setSkillsOpen((v) => !v)}
+          title={tr('技能库')}
+          data-testid="ai-skills-toggle"
+          className={`rounded px-1.5 py-0.5 text-[10px] transition hover:bg-stone-800 ${
+            skillsOpen || activeSkill ? 'text-amber-300' : 'text-stone-400'
+          }`}
+        >
+          {tr('技能')}
+        </button>
         <button
           type="button"
           onClick={() => setSettingsOpen(!settingsOpen)}
@@ -331,10 +619,54 @@ export const AiAssistantPanel: React.FC = () => {
 
       {settingsOpen && <SettingsSection />}
 
+      {skillsOpen && (
+        <div
+          data-testid="ai-skills-drawer"
+          className="max-h-56 overflow-y-auto border-b border-stone-800 bg-stone-900/80 p-2 text-[11px]"
+        >
+          <div className="mb-1.5 flex items-center justify-between text-[10px] text-stone-400">
+            <span>{tr('选择内置小白技能（自动注入操作规范）')}</span>
+            {activeSkill && (
+              <button
+                type="button"
+                onClick={() => setActiveSkillId(null)}
+                className="text-amber-300 hover:text-amber-200"
+              >
+                {tr('取消选择')}
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {AI_EDITOR_SKILLS.map((skill) => {
+              const selected = activeSkillId === skill.id;
+              return (
+                <button
+                  key={skill.id}
+                  type="button"
+                  data-testid={`ai-skill-${skill.id}`}
+                  onClick={() => {
+                    setActiveSkillId(selected ? null : skill.id);
+                    setSkillsOpen(false);
+                  }}
+                  className={`rounded-md border px-2 py-1.5 text-left transition ${
+                    selected
+                      ? 'border-amber-500/70 bg-amber-500/15 text-amber-100'
+                      : 'border-stone-800 bg-stone-950/70 text-stone-300 hover:border-amber-500/40'
+                  }`}
+                >
+                  <div className="font-medium">{tr(skill.title)}</div>
+                  <div className="mt-0.5 line-clamp-2 text-[10px] text-stone-500">{tr(skill.description)}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <div ref={listRef} data-testid="ai-chat-list" className="flex-1 space-y-2 overflow-y-auto px-3 py-3">
         {entries.length === 0 && (
-          <div className="space-y-3 pt-4 text-center text-[11px] text-stone-400">
-            <Bot className="mx-auto h-8 w-8 text-amber-500/70" />
+          <div className="space-y-3 pt-2 text-center text-[11px] text-stone-400">
+            <Bot className="mx-auto h-7 w-7 text-amber-500/70" />
             <p className="leading-relaxed">
               {tr('用自己的 API Key 接入大模型，直接在编辑器里对话：查看工程、新增场景物件、NPC、剧情、物品和脚本。每次修改都会先校验，可随时撤销。')}
             </p>
@@ -348,18 +680,43 @@ export const AiAssistantPanel: React.FC = () => {
                 {tr('填写 API Key')}
               </button>
             ) : (
-              <div className="space-y-1.5 text-left">
-                {SUGGESTIONS.map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => submit(tr(s))}
-                    className="block w-full rounded-md border border-stone-800 bg-stone-900/70 px-2.5 py-1.5 text-left text-stone-300 hover:border-amber-500/50 hover:text-amber-100"
-                  >
-                    {tr(s)}
-                  </button>
-                ))}
-              </div>
+              <>
+                <div className="space-y-1 text-left">
+                  <div className="text-[10px] text-stone-500">{tr('内置技能（点选快速上手）')}</div>
+                  <div className="grid grid-cols-2 gap-1.5" data-testid="ai-welcome-skills">
+                    {AI_EDITOR_SKILLS.map((skill) => {
+                      const selected = activeSkillId === skill.id;
+                      return (
+                        <button
+                          key={skill.id}
+                          type="button"
+                          onClick={() => setActiveSkillId(selected ? null : skill.id)}
+                          className={`rounded-md border px-2 py-1.5 text-left transition ${
+                            selected
+                              ? 'border-amber-500/70 bg-amber-500/15 text-amber-100'
+                              : 'border-stone-800 bg-stone-900/70 text-stone-300 hover:border-amber-500/40'
+                          }`}
+                        >
+                          <div className="text-[11px] font-medium">{tr(skill.title)}</div>
+                          <div className="mt-0.5 line-clamp-1 text-[10px] text-stone-500">{tr(skill.description)}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="space-y-1.5 text-left">
+                  {(activeSkill ? activeSkill.starterPrompts : SUGGESTIONS).map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => submit(tr(s))}
+                      className="block w-full rounded-md border border-stone-800 bg-stone-900/70 px-2.5 py-1.5 text-left text-stone-300 hover:border-amber-500/50 hover:text-amber-100"
+                    >
+                      {tr(s)}
+                    </button>
+                  ))}
+                </div>
+              </>
             )}
           </div>
         )}
@@ -374,11 +731,106 @@ export const AiAssistantPanel: React.FC = () => {
         )}
       </div>
 
-      <div className="shrink-0 border-t border-stone-800 p-2">
+      <div className="shrink-0 space-y-1.5 border-t border-stone-800 p-2">
+        <div className="relative flex flex-wrap items-center gap-1">
+          {activeSkill && (
+            <span className="flex items-center gap-1 rounded border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-200">
+              <Sparkles className="h-2.5 w-2.5" />
+              {tr(activeSkill.title)}
+              <button
+                type="button"
+                onClick={() => setActiveSkillId(null)}
+                className="rounded hover:bg-amber-500/20"
+                title={tr('移除技能')}
+              >
+                <X className="h-2.5 w-2.5" />
+              </button>
+            </span>
+          )}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setCtxMenuOpen((v) => !v)}
+              data-testid="ai-attach-context-btn"
+              className="flex items-center gap-1 rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 text-[10px] text-stone-300 hover:border-amber-500/50 hover:text-amber-100"
+            >
+              <Layers className="h-3 w-3" />
+              {tr('附带上下文')}
+            </button>
+            {ctxMenuOpen && (
+              <div
+                data-testid="ai-context-menu"
+                className="absolute bottom-full left-0 z-20 mb-1 w-40 rounded-md border border-stone-700 bg-stone-900 p-1 shadow-xl"
+              >
+                {CONTEXT_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.kind}
+                    type="button"
+                    onClick={() => attachContext(opt.kind)}
+                    className="block w-full rounded px-2 py-1 text-left text-[11px] text-stone-200 hover:bg-stone-800"
+                  >
+                    {tr(opt.label)}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            data-testid="ai-attach-file-btn"
+            className="flex items-center gap-1 rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 text-[10px] text-stone-300 hover:border-amber-500/50 hover:text-amber-100"
+          >
+            <Paperclip className="h-3 w-3" />
+            {tr('附件/图片')}
+          </button>
+          <button
+            type="button"
+            onClick={captureViewport}
+            title={tr('截取当前 3D 视口作为图片附件')}
+            data-testid="ai-capture-viewport-btn"
+            className="flex items-center gap-1 rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 text-[10px] text-stone-300 hover:border-amber-500/50 hover:text-amber-100"
+          >
+            <Camera className="h-3 w-3" />
+            {tr('截图')}
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept="image/*,.json,.ts,.tsx,.js,.lua,.csv,.txt,.md,.yaml,.yml"
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files?.length) void addFiles(e.target.files);
+              e.target.value = '';
+            }}
+          />
+          {attachHint && <span className="text-[10px] text-amber-300">{attachHint}</span>}
+        </div>
+
+        {attachments.length > 0 && (
+          <div className="flex flex-wrap gap-1" data-testid="ai-attachment-list">
+            {attachments.map((att) => (
+              <AttachmentChip key={att.id} attachment={att} onRemove={() => removeAttachment(att.id)} />
+            ))}
+          </div>
+        )}
+
         <div className="flex items-end gap-1.5">
           <textarea
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
+            onPaste={(e) => {
+              const items = Array.from(e.clipboardData?.items ?? []);
+              const imgFiles = items
+                .filter((it) => it.kind === 'file' && it.type.startsWith('image/'))
+                .map((it) => it.getAsFile())
+                .filter((f): f is File => Boolean(f));
+              if (imgFiles.length > 0) {
+                e.preventDefault();
+                void addFiles(imgFiles);
+              }
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
@@ -386,7 +838,11 @@ export const AiAssistantPanel: React.FC = () => {
               }
             }}
             rows={3}
-            placeholder={tr('描述你想做的修改，Enter 发送，Shift+Enter 换行')}
+            placeholder={
+              activeSkill
+                ? tr(activeSkill.placeholder)
+                : tr('描述你想做的修改，支持粘贴/拖入图片与附件（Enter 发送）')
+            }
             data-testid="ai-chat-input"
             className="min-h-[56px] flex-1 resize-none rounded-md border border-stone-700 bg-stone-900 px-2 py-1.5 text-[12px] text-stone-100 outline-none placeholder:text-stone-500 focus:border-amber-500/70"
           />
@@ -404,7 +860,7 @@ export const AiAssistantPanel: React.FC = () => {
             <button
               type="button"
               onClick={() => submit(draft)}
-              disabled={!draft.trim()}
+              disabled={!draft.trim() && attachments.length === 0}
               title={tr('发送')}
               data-testid="ai-chat-send"
               className="rounded-md bg-amber-500 p-2 text-stone-950 hover:bg-amber-400 disabled:opacity-40"
@@ -414,11 +870,17 @@ export const AiAssistantPanel: React.FC = () => {
           )}
         </div>
         {(usage.inputTokens > 0 || usage.outputTokens > 0) && (
-          <div className="mt-1 text-right font-mono text-[10px] text-stone-600">
-            {tr('本次对话用量：输入 {input} / 输出 {output} tokens', {
-              input: usage.inputTokens,
-              output: usage.outputTokens,
-            })}
+          <div className="mt-1 flex items-center justify-between font-mono text-[10px] text-stone-600">
+            <span className="flex items-center gap-1">
+              <ImageIcon className="h-2.5 w-2.5" />
+              {tr('支持图片/附件/截图')}
+            </span>
+            <span>
+              {tr('本次对话用量：输入 {input} / 输出 {output} tokens', {
+                input: usage.inputTokens,
+                output: usage.outputTokens,
+              })}
+            </span>
           </div>
         )}
       </div>

@@ -217,27 +217,29 @@ export function applyJyx2GameplayFixups(
 ): number {
   let fixes = 0;
 
-  // 221-1: Yanji Home — taking 天王保命丹 (events/24) after 胡斐 enters party must not overwrite
-  // slot 1 from 28 (kill Yanji / 七心海棠) to 29 -> 21. Also let events/29 and events/21 recover.
+  // 221-1 / 228-4: Yanji Home — taking 天王保命丹 (events/24) after 胡斐 enters party must not
+  // overwrite slot 1 from 28 (kill Yanji / 七心海棠) to 29 -> 21. Also recover directly in 29/26/21
+  // so bypassing trig_50_5_1 does not cause a "talk twice" trap.
   if (typeof scripts['events/24'] === 'string') {
     const next24 = scripts['events/24'].replace(
+      /if \(ctx\.judgeEventNum\(1,\s*21\) \|\| ctx\.judgeEventNum\(1,\s*26\)\) \{\s*await ctx\.modifyEvent\(-2,\s*1,\s*-2,\s*-2,\s*29,\s*-2,\s*-2,\s*-2,\s*-2,\s*-2,\s*-2,\s*-2,\s*-2\);\s*\}/,
+      `if (ctx.judgeEventNum(1, 21) || ctx.judgeEventNum(1, 26)) {\n    await ctx.modifyEvent(-2, 1, -2, -2, ctx.inTeam(1) ? 28 : 29, -2, -2, -2, -2, -2, -2, -2, -2);\n  }`
+    ).replace(
       /await ctx\.modifyEvent\(-2,\s*1,\s*-2,\s*-2,\s*29,\s*-2,\s*-2,\s*-2,\s*-2,\s*-2,\s*-2,\s*-2,\s*-2\);/,
-      `if (ctx.judgeEventNum(1, 21) || ctx.judgeEventNum(1, 26)) {\n    await ctx.modifyEvent(-2, 1, -2, -2, 29, -2, -2, -2, -2, -2, -2, -2, -2);\n  }`
+      `if (ctx.judgeEventNum(1, 21) || ctx.judgeEventNum(1, 26)) {\n    await ctx.modifyEvent(-2, 1, -2, -2, ctx.inTeam(1) ? 28 : 29, -2, -2, -2, -2, -2, -2, -2, -2);\n  }`
     );
     if (next24 !== scripts['events/24']) {
       scripts['events/24'] = next24;
       fixes++;
     }
   }
-  if (typeof scripts['events/29'] === 'string') {
-    const next29 = scripts['events/29'].replace(
-      /await ctx\.modifyEvent\(-2,\s*-2,\s*-2,\s*-2,\s*21,\s*-2,\s*-2,\s*-2,\s*-2,\s*-2,\s*-2,\s*-2,\s*-2\);/,
-      `await ctx.modifyEvent(-2, -2, -2, -2, ctx.inTeam(1) ? 28 : 21, -2, -2, -2, -2, -2, -2, -2, -2);`
-    );
-    if (next29 !== scripts['events/29']) {
-      scripts['events/29'] = next29;
-      fixes++;
-    }
+  if (typeof scripts['events/29'] === 'string' && !scripts['events/29'].includes('./28')) {
+    scripts['events/29'] = `import type { StoryContext } from 'jyx3';\nimport { run as runYanjiKill } from './28';\n\nexport async function run(ctx: StoryContext): Promise<void> {\n  await ctx.talk(4, "少侠眼力真好，找到了我的宝贝丹药。", "talkname4", 0);\n  await ctx.talk(0, "怎么，还想“暗杠”。你这家伙倒也厉害，从哪弄来这么多宝贝。", "talkname0", 1);\n  if (ctx.inTeam(1)) {\n    await ctx.modifyEvent(-2, 1, -2, -2, 28, -2, -2, -2, -2, -2, -2, -2, -2);\n    await ctx.modifyEvent(-2, 5, 0, 0, -1, -1, -1, -2, -2, -2, -2, -2, -2);\n    await runYanjiKill(ctx);\n    return;\n  }\n  await ctx.modifyEvent(-2, -2, -2, -2, 21, -2, -2, -2, -2, -2, -2, -2, -2);\n}\n`;
+    fixes++;
+  }
+  if (typeof scripts['events/26'] === 'string' && !scripts['events/26'].includes('./28')) {
+    scripts['events/26'] = `import type { StoryContext } from 'jyx3';\nimport { run as runYanjiKill } from './28';\n\nexport async function run(ctx: StoryContext): Promise<void> {\n  await ctx.talk(4, "少侠近日可好，“十四天书”找齐了吗？", "talkname4", 0);\n  await ctx.talk(0, "干嘛！这么关心书的下落。如果找齐了，这次又准备了什么迷药伺候？“奇淫合欢散”还是“我爱一条材”？", "talkname0", 1);\n  await ctx.talk(4, "小的怎敢。倒是少侠刚才所提的那两味药，不知是哪个门派所有，是新配制出来的吗？药效如何？", "talkname4", 0);\n  await ctx.talk(0, "是周星星配制出来的，药效肯定是天下一流的。", "talkname0", 1);\n  await ctx.talk(4, "＜他日若能够巧遇周大侠，一定得向他请教。＞", "talkname4", 0);\n  await ctx.talk(0, "＜你遇的到才有鬼！＞", "talkname0", 1);\n  await ctx.modifyEvent(-2, 7, -2, -2, -2, -2, -1, -2, -2, -2, -2, -2, -2);\n  if (ctx.inTeam(1)) {\n    await ctx.modifyEvent(-2, 1, -2, -2, 28, -2, -2, -2, -2, -2, -2, -2, -2);\n    await ctx.modifyEvent(-2, 5, 0, 0, -1, -1, -1, -2, -2, -2, -2, -2, -2);\n    await runYanjiKill(ctx);\n    return;\n  }\n  await ctx.modifyEvent(-2, -2, -2, -2, 21, -2, -2, -2, -2, -2, -2, -2, -2);\n}\n`;
+    fixes++;
   }
   if (typeof scripts['events/21'] === 'string' && !scripts['events/21'].includes('ctx.inTeam(1)')) {
     scripts['events/21'] = `import type { StoryContext } from 'jyx3';\nimport { run as runYanjiKill } from './28';\n\nexport async function run(ctx: StoryContext): Promise<void> {\n  if (ctx.inTeam(1)) {\n    await ctx.modifyEvent(-2, 1, 1, -2, 28, -2, -2, -2, -2, -2, -2, -2, -2);\n    await ctx.modifyEvent(-2, 5, 0, 0, -1, -1, -1, -2, -2, -2, -2, -2, -2);\n    await runYanjiKill(ctx);\n    return;\n  }\n  await ctx.talk(4, "少侠请随便看看，有什么喜欢的就拿去吧。", "talkname4", 0);\n}\n`;

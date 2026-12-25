@@ -40,6 +40,34 @@ export const AI_PROVIDER_PRESETS: AiProviderPreset[] = [
   },
   { id: 'deepseek', label: 'DeepSeek', provider: 'openai', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
   {
+    id: 'minimax',
+    label: 'MiniMax',
+    provider: 'openai',
+    baseUrl: 'https://api.minimaxi.com/v1',
+    model: 'MiniMax-M2.5',
+  },
+  {
+    id: 'zhipu',
+    label: '智谱 GLM',
+    provider: 'openai',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    model: 'glm-4.5',
+  },
+  {
+    id: 'moonshot',
+    label: 'Moonshot / Kimi',
+    provider: 'openai',
+    baseUrl: 'https://api.moonshot.cn/v1',
+    model: 'moonshot-v1-auto',
+  },
+  {
+    id: 'siliconflow',
+    label: '硅基流动（SiliconFlow）',
+    provider: 'openai',
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    model: 'Qwen/Qwen2.5-72B-Instruct',
+  },
+  {
     id: 'dashscope',
     label: '通义千问（阿里云百炼）',
     provider: 'openai',
@@ -47,6 +75,7 @@ export const AI_PROVIDER_PRESETS: AiProviderPreset[] = [
     model: 'qwen-plus',
   },
   { id: 'openrouter', label: 'OpenRouter', provider: 'openai', baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-5.5' },
+  { id: 'ollama', label: 'Ollama（本地）', provider: 'openai', baseUrl: 'http://localhost:11434/v1', model: 'qwen3' },
   { id: 'custom', label: '自定义（OpenAI 兼容）', provider: 'openai', baseUrl: 'http://localhost:11434/v1', model: 'qwen3' },
 ];
 
@@ -58,8 +87,35 @@ export interface AiToolCall {
   rawArguments?: string;
 }
 
+export type AiAttachment =
+  | {
+      id: string;
+      kind: 'image';
+      name: string;
+      mimeType: string;
+      dataUrl: string;
+      width?: number;
+      height?: number;
+    }
+  | {
+      id: string;
+      kind: 'text_file';
+      name: string;
+      mimeType?: string;
+      content: string;
+      truncated?: boolean;
+    }
+  | {
+      id: string;
+      kind: 'editor_context';
+      contextType: 'scene' | 'selection' | 'table' | 'script' | 'validation';
+      label: string;
+      summary: string;
+      content: string;
+    };
+
 export type AiChatMessage =
-  | { role: 'user'; content: string }
+  | { role: 'user'; content: string; attachments?: AiAttachment[] }
   | { role: 'assistant'; content: string; toolCalls?: AiToolCall[] }
   | { role: 'tool'; toolCallId: string; name: string; content: string };
 
@@ -101,12 +157,96 @@ export class AiProviderError extends Error {
 }
 
 export function normalizeBaseUrl(raw: string): string {
-  return raw.trim().replace(/\/+$/, '');
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  let withScheme = trimmed;
+  if (!/^https?:\/\//i.test(withScheme)) {
+    const isLocal = /^(localhost|127\.0\.0\.1|\d{1,3}(?:\.\d{1,3}){3})(:\d+)?(\/|$)/i.test(withScheme);
+    withScheme = `${isLocal ? 'http' : 'https'}://${withScheme}`;
+  }
+  return withScheme.replace(/\/+$/, '');
 }
 
-function anthropicRoot(baseUrl: string): string {
-  // Accept both `https://api.anthropic.com` and `https://api.anthropic.com/v1`.
-  return normalizeBaseUrl(baseUrl).replace(/\/v1$/, '');
+export interface AiResolvedEndpoints {
+  baseUrl: string;
+  chatUrl: string;
+  modelsUrl: string;
+}
+
+/**
+ * Normalizes an OpenAI-compatible base URL into chat & models endpoints.
+ * - Bare origin (`https://api.minimaxi.com`) gets `/v1` automatically.
+ * - Full endpoint (`.../v1/chat/completions`) is used as-is without duplicating suffixes.
+ * - Custom versioned path (`.../compatible-mode/v1`, `.../api/paas/v4`) is preserved.
+ */
+export function resolveOpenAiEndpoints(rawBaseUrl: string): AiResolvedEndpoints {
+  const base = normalizeBaseUrl(rawBaseUrl);
+  if (!base) return { baseUrl: '', chatUrl: '', modelsUrl: '' };
+  if (/\/chat\/completions$/i.test(base)) {
+    const root = base.replace(/\/chat\/completions$/i, '');
+    return { baseUrl: root, chatUrl: base, modelsUrl: `${root}/models` };
+  }
+  let hasPath = false;
+  try {
+    const parsed = new URL(base);
+    hasPath = parsed.pathname.replace(/\/+$/, '').length > 0;
+  } catch {
+    hasPath = /\/[^/]+/.test(base.replace(/^https?:\/\//i, ''));
+  }
+  const root = hasPath ? base : `${base}/v1`;
+  return {
+    baseUrl: root,
+    chatUrl: `${root}/chat/completions`,
+    modelsUrl: `${root}/models`,
+  };
+}
+
+/**
+ * Normalizes an Anthropic-compatible base URL into messages & models endpoints.
+ * Compatible with `https://api.anthropic.com`, `https://api.anthropic.com/v1`,
+ * and `https://api.minimaxi.com/anthropic`.
+ */
+export function resolveAnthropicEndpoints(rawBaseUrl: string): AiResolvedEndpoints {
+  const base = normalizeBaseUrl(rawBaseUrl);
+  if (!base) return { baseUrl: '', chatUrl: '', modelsUrl: '' };
+  if (/\/messages$/i.test(base)) {
+    const root = base.replace(/\/messages$/i, '');
+    return { baseUrl: root, chatUrl: base, modelsUrl: `${root}/models?limit=100` };
+  }
+  const root = /\/v1$/i.test(base) ? base : `${base}/v1`;
+  return {
+    baseUrl: root,
+    chatUrl: `${root}/messages`,
+    modelsUrl: `${root}/models?limit=100`,
+  };
+}
+
+export function resolveAiChatEndpoint(settings: Pick<AiProviderSettings, 'provider' | 'baseUrl'>): AiResolvedEndpoints {
+  return settings.provider === 'anthropic'
+    ? resolveAnthropicEndpoints(settings.baseUrl)
+    : resolveOpenAiEndpoints(settings.baseUrl);
+}
+
+function formatUserTextWithAttachments(content: string, attachments?: AiAttachment[]): string {
+  const textBlocks: string[] = [];
+  for (const att of attachments ?? []) {
+    if (att.kind === 'editor_context') {
+      textBlocks.push(
+        `<editor_context type="${att.contextType}" label="${att.label}">\n${att.content}\n</editor_context>`
+      );
+    } else if (att.kind === 'text_file') {
+      const note = att.truncated ? ' (truncated)' : '';
+      textBlocks.push(`<attachment name="${att.name}"${note}>\n${att.content}\n</attachment>`);
+    }
+  }
+  if (!textBlocks.length) return content;
+  return `${textBlocks.join('\n\n')}\n\n${content}`;
+}
+
+function parseDataUrl(dataUrl: string, fallbackMime = 'image/jpeg'): { mimeType: string; data: string } | null {
+  const match = /^data:([^;,]+);base64,(.+)$/s.exec(dataUrl);
+  if (!match) return null;
+  return { mimeType: match[1] || fallbackMime, data: match[2] };
 }
 
 function parseArgs(raw: unknown): { args: Record<string, unknown>; raw?: string } {
@@ -138,7 +278,21 @@ export function buildOpenAiRequestBody(model: string, req: AiCompletionRequest):
   const messages: Array<Record<string, unknown>> = [{ role: 'system', content: system }];
   for (const m of req.messages) {
     if (m.role === 'user') {
-      messages.push({ role: 'user', content: m.content });
+      const text = formatUserTextWithAttachments(m.content, m.attachments);
+      const images = (m.attachments ?? []).filter(
+        (a): a is Extract<AiAttachment, { kind: 'image' }> => a.kind === 'image' && Boolean(a.dataUrl)
+      );
+      if (images.length > 0) {
+        messages.push({
+          role: 'user',
+          content: [
+            { type: 'text', text },
+            ...images.map((img) => ({ type: 'image_url', image_url: { url: img.dataUrl } })),
+          ],
+        });
+      } else {
+        messages.push({ role: 'user', content: text });
+      }
     } else if (m.role === 'assistant') {
       const out: Record<string, unknown> = { role: 'assistant', content: m.content || null };
       if (m.toolCalls?.length) {
@@ -171,10 +325,23 @@ export function parseOpenAiResponse(json: unknown): AiCompletionResult {
         tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: unknown } }>;
       };
     }>;
+    error?: { message?: string } | string;
+    msg?: string;
+    message?: string;
+    base_resp?: { status_code?: number; status_msg?: string };
     usage?: { prompt_tokens?: number; completion_tokens?: number };
   };
   const msg = root.choices?.[0]?.message;
   if (!msg) {
+    const apiErr =
+      root.base_resp?.status_msg ||
+      (typeof root.error === 'string' ? root.error : root.error?.message) ||
+      root.msg ||
+      root.message;
+    if (apiErr) {
+      const code = root.base_resp?.status_code;
+      throw new AiProviderError(code ? `API error (${code}): ${apiErr}` : `API error: ${apiErr}`);
+    }
     throw new AiProviderError('Empty response: no choices returned');
   }
   const text =
@@ -217,7 +384,19 @@ export function buildAnthropicRequestBody(model: string, req: AiCompletionReques
   };
   for (const m of req.messages) {
     if (m.role === 'user') {
-      push('user', { type: 'text', text: m.content });
+      const images = (m.attachments ?? []).filter(
+        (a): a is Extract<AiAttachment, { kind: 'image' }> => a.kind === 'image' && Boolean(a.dataUrl)
+      );
+      for (const img of images) {
+        const parsed = parseDataUrl(img.dataUrl, img.mimeType);
+        if (parsed) {
+          push('user', {
+            type: 'image',
+            source: { type: 'base64', media_type: parsed.mimeType, data: parsed.data },
+          });
+        }
+      }
+      push('user', { type: 'text', text: formatUserTextWithAttachments(m.content, m.attachments) });
     } else if (m.role === 'assistant') {
       if (m.content) push('assistant', { type: 'text', text: m.content });
       for (const tc of m.toolCalls ?? []) {
@@ -286,28 +465,42 @@ export function parseAnthropicResponse(json: unknown): AiCompletionResult {
 // HTTP
 // ---------------------------------------------------------------------------------------------
 
-function extractErrorMessage(status: number, bodyText: string): string {
+function extractErrorMessage(status: number, bodyText: string, hasImages = false): string {
+  let baseMsg = '';
   try {
-    const parsed = JSON.parse(bodyText) as { error?: { message?: string } | string; message?: string };
+    const parsed = JSON.parse(bodyText) as {
+      error?: { message?: string } | string;
+      message?: string;
+      msg?: string;
+      base_resp?: { status_code?: number; status_msg?: string };
+    };
     const msg =
-      typeof parsed.error === 'string' ? parsed.error : parsed.error?.message ?? parsed.message;
-    if (msg) return `HTTP ${status}: ${msg}`;
+      parsed.base_resp?.status_msg ??
+      (typeof parsed.error === 'string' ? parsed.error : parsed.error?.message ?? parsed.message ?? parsed.msg);
+    if (msg) baseMsg = `HTTP ${status}: ${msg}`;
   } catch {
     // not JSON
   }
-  const snippet = bodyText.trim().slice(0, 300);
-  return snippet ? `HTTP ${status}: ${snippet}` : `HTTP ${status}`;
+  if (!baseMsg) {
+    const snippet = bodyText.trim().slice(0, 300);
+    baseMsg = snippet ? `HTTP ${status}: ${snippet}` : `HTTP ${status}`;
+  }
+  if (hasImages && status === 400 && /image|vision|multimodal|content.*string|unsupported.*type/i.test(baseMsg)) {
+    return `${baseMsg}（当前模型可能不支持图片输入，请切换支持视觉的模型或移除图片后重试）`;
+  }
+  return baseMsg;
 }
 
 function buildHeaders(settings: AiProviderSettings): Record<string, string> {
   if (settings.provider === 'anthropic') {
-    return {
+    const headers: Record<string, string> = {
       'content-type': 'application/json',
       'x-api-key': settings.apiKey.trim(),
       'anthropic-version': '2023-06-01',
       // Required for calls made directly from a browser / webview with the user's own key.
       'anthropic-dangerous-direct-browser-access': 'true',
     };
+    return headers;
   }
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (settings.apiKey.trim()) headers.authorization = `Bearer ${settings.apiKey.trim()}`;
@@ -321,12 +514,17 @@ export async function requestAiCompletion(
 ): Promise<AiCompletionResult> {
   const fetchImpl: FetchLike = opts.fetchImpl ?? ((input, init) => fetch(input, init));
   const isAnthropic = settings.provider === 'anthropic';
-  const url = isAnthropic
-    ? `${anthropicRoot(settings.baseUrl)}/v1/messages`
-    : `${normalizeBaseUrl(settings.baseUrl)}/chat/completions`;
+  const endpoints = resolveAiChatEndpoint(settings);
+  if (!endpoints.chatUrl) {
+    throw new AiProviderError('Invalid Base URL: endpoint is empty');
+  }
+  const url = endpoints.chatUrl;
   const body = isAnthropic
     ? buildAnthropicRequestBody(settings.model, req)
     : buildOpenAiRequestBody(settings.model, req);
+  const hasImages = req.messages.some(
+    (m) => m.role === 'user' && (m.attachments ?? []).some((a) => a.kind === 'image')
+  );
 
   let res: Response;
   try {
@@ -338,11 +536,12 @@ export async function requestAiCompletion(
     });
   } catch (err) {
     if ((err as Error)?.name === 'AbortError') throw err;
+    if (err instanceof AiProviderError) throw err;
     throw new AiProviderError(`Network error: ${(err as Error)?.message ?? String(err)}`);
   }
   const bodyText = await res.text();
   if (!res.ok) {
-    throw new AiProviderError(extractErrorMessage(res.status, bodyText), res.status);
+    throw new AiProviderError(extractErrorMessage(res.status, bodyText, hasImages), res.status);
   }
   let json: unknown;
   try {
@@ -359,18 +558,56 @@ export async function listAiModels(
   opts: { fetchImpl?: FetchLike; signal?: AbortSignal } = {}
 ): Promise<string[]> {
   const fetchImpl: FetchLike = opts.fetchImpl ?? ((input, init) => fetch(input, init));
-  const url =
-    settings.provider === 'anthropic'
-      ? `${anthropicRoot(settings.baseUrl)}/v1/models?limit=100`
-      : `${normalizeBaseUrl(settings.baseUrl)}/models`;
+  const endpoints = resolveAiChatEndpoint(settings);
+  if (!endpoints.modelsUrl) {
+    throw new AiProviderError('Invalid Base URL: endpoint is empty');
+  }
   const headers = buildHeaders(settings);
   delete headers['content-type'];
-  const res = await fetchImpl(url, { method: 'GET', headers, signal: opts.signal });
+  let res: Response;
+  try {
+    res = await fetchImpl(endpoints.modelsUrl, { method: 'GET', headers, signal: opts.signal });
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') throw err;
+    if (err instanceof AiProviderError) throw err;
+    throw new AiProviderError(`Network error: ${(err as Error)?.message ?? String(err)}`);
+  }
   const bodyText = await res.text();
   if (!res.ok) throw new AiProviderError(extractErrorMessage(res.status, bodyText), res.status);
-  const json = JSON.parse(bodyText) as { data?: Array<{ id?: string }>; models?: Array<{ id?: string; name?: string }> };
+  let json: { data?: Array<{ id?: string }>; models?: Array<{ id?: string; name?: string }> };
+  try {
+    json = JSON.parse(bodyText) as typeof json;
+  } catch {
+    throw new AiProviderError(`Invalid JSON response: ${bodyText.slice(0, 200)}`);
+  }
   const list = json.data ?? json.models ?? [];
   return Array.from(
     new Set(list.map((m) => (m as { id?: string }).id ?? (m as { name?: string }).name ?? '').filter(Boolean))
   ).sort();
+}
+
+/** Probes connectivity & API key against the configured endpoint (tries `/models`, then minimal completion). */
+export async function testAiConnection(
+  settings: AiProviderSettings,
+  opts: { fetchImpl?: FetchLike; signal?: AbortSignal } = {}
+): Promise<{ ok: true; endpoint: string; modelCount?: number; reply?: string }> {
+  const endpoints = resolveAiChatEndpoint(settings);
+  if (!endpoints.chatUrl) throw new AiProviderError('Invalid Base URL: endpoint is empty');
+  try {
+    const models = await listAiModels(settings, opts);
+    return { ok: true, endpoint: endpoints.chatUrl, modelCount: models.length };
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') throw err;
+    // Some OpenAI-compatible gateways do not implement GET /models (404/405); fall back to a tiny chat probe.
+    const status = err instanceof AiProviderError ? err.status : undefined;
+    if (status === 404 || status === 405 || status === 501) {
+      const probe = await requestAiCompletion(
+        settings,
+        { system: 'Reply with OK.', messages: [{ role: 'user', content: 'ping' }], tools: [], maxTokens: 16 },
+        opts
+      );
+      return { ok: true, endpoint: endpoints.chatUrl, reply: probe.text.slice(0, 60) };
+    }
+    throw err;
+  }
 }

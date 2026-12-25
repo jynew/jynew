@@ -422,7 +422,10 @@ export class WuxiaEngine {
       this.env.setActiveTerrain(terrainMeshes, composed?.terrainHeightField ?? null, composed?.fixtures?.indoor);
       this.env.setOverrides(this.atmosphereFor(this.currentSceneDef, false));
     } else if (mode === 'battle') {
-      this.env.setActiveTerrain(this.battleStage.getTerrainMeshes());
+      this.env.setActiveTerrain(
+        this.battleStage.getTerrainMeshes(),
+        this.battleStage.getSurfaceHeightField()
+      );
       this.env.setOverrides(this.atmosphereFor(this.currentBattleLightingScene, true));
     }
     this.applyVisibilityFlags();
@@ -1699,7 +1702,15 @@ export class WuxiaEngine {
           if (height !== undefined) sprite.position.y = height;
         }
 
-        if (hasRealGlb) this.configureSceneLighting(this.currentSceneDef ?? sceneDef, composed);
+        if (hasRealGlb) {
+          this.configureSceneLighting(this.currentSceneDef ?? sceneDef, composed);
+        } else {
+          this.env.setActiveTerrain(
+            composed.terrainMeshes ?? (composed.terrainMesh ? [composed.terrainMesh] : []),
+            composed.terrainHeightField ?? null,
+            composed.fixtures?.indoor
+          );
+        }
         if (composed.meta) {
           if (typeof composed.meta.playerScale === 'number' && composed.meta.playerScale > 0.1) {
             this.player.scale = composed.meta.playerScale;
@@ -2430,12 +2441,13 @@ export class WuxiaEngine {
           this.callbacks.onSceneLoading?.(loading, name);
         }
       },
-      onConfigureLighting: (meta, center, fixtures, terrainMeshes) => {
+      onConfigureLighting: (meta, center, fixtures, terrainMeshes, surfaceHeightField) => {
         this.env.applySceneAtmosphere(lightingScene?.theme ?? 'village', {
           sceneMeta: meta,
           center,
           fixtures,
           terrainMeshes: terrainMeshes ?? [],
+          terrainHeightField: surfaceHeightField ?? null,
           overrides: this.atmosphereFor(lightingScene, true),
           hasPointLight: lightingScene?.hasPointLight,
           isEnclosedCave: Boolean(meta && !meta.skybox?.baseUrl && !meta.terrainSplat),
@@ -5594,6 +5606,30 @@ export class WuxiaEngine {
     if (labels.length === 0 && this.lastEmittedLabelCount === 0) return;
     this.lastEmittedLabelCount = labels.length;
     this.callbacks.onScreenLabels(labels);
+  }
+
+  /** Renders one fresh frame synchronously and returns a scaled JPEG data URL for AI vision / snapshots. */
+  public captureViewportDataUrl(maxEdge = 1280): string | null {
+    if (this.disposed) return null;
+    try {
+      this.post.render();
+      const src = this.core.renderer.domElement;
+      const w = src.width;
+      const h = src.height;
+      if (!w || !h) return null;
+      const scale = Math.min(1, maxEdge / Math.max(w, h));
+      const tw = Math.max(1, Math.round(w * scale));
+      const th = Math.max(1, Math.round(h * scale));
+      const out = document.createElement('canvas');
+      out.width = tw;
+      out.height = th;
+      const ctx = out.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(src, 0, 0, tw, th);
+      return out.toDataURL('image/jpeg', 0.85);
+    } catch {
+      return null;
+    }
   }
 
   public dispose(): void {

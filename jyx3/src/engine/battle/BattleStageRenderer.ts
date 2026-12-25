@@ -45,6 +45,11 @@ import {
 import { NativeWaterSystem } from '../pipeline/NativeWaterSystem';
 import { GRAPHICS_PROFILES } from '../core/graphicsQuality';
 import { updateRockFloor } from '../pipeline/RockFooting';
+import {
+  buildSceneSurfaceHeightField,
+  terrainGrid,
+  type TerrainHeightField,
+} from '../pipeline/TerrainGrid';
 import { upgradeTerrainMaterial } from '../pipeline/NativeTerrainSystem';
 import { finishCaveCutaway } from '../pipeline/CaveCutaway';
 import { addTerrainBorder } from '../pipeline/TerrainBorder';
@@ -304,10 +309,15 @@ export class BattleStageRenderer {
   private loadedSessionKey: string | null = null;
   private loadedMeta: Jyx2SceneMeta | null = null;
   private terrainMeshes: THREE.Mesh[] = [];
+  private surfaceHeightField: TerrainHeightField | null = null;
   private fixtures?: SceneFixtures;
 
   public getTerrainMeshes(): THREE.Mesh[] {
     return this.terrainMeshes;
+  }
+
+  public getSurfaceHeightField(): TerrainHeightField | null {
+    return this.surfaceHeightField;
   }
   /** Plays the clips an arena GLB carries (spectators standing beside the field). */
   private backdropMixer: THREE.AnimationMixer | null = null;
@@ -483,7 +493,8 @@ export class BattleStageRenderer {
         meta: Jyx2SceneMeta | null,
         center: THREE.Vector3,
         fixtures?: SceneFixtures,
-        terrainMeshes?: THREE.Mesh[]
+        terrainMeshes?: THREE.Mesh[],
+        surfaceHeightField?: TerrainHeightField | null
       ) => void;
     } = {}
   ): Promise<void> {
@@ -545,7 +556,8 @@ export class BattleStageRenderer {
           this.loadedMeta,
           this.arenaCenter(this.loadedMeta),
           this.fixtures,
-          this.terrainMeshes
+          this.terrainMeshes,
+          this.surfaceHeightField
         );
         await waitAnimationFrames(2);
       } finally {
@@ -668,6 +680,13 @@ export class BattleStageRenderer {
       else if (!terrainMesh) finishCaveCutaway(bRoot);
       addLandscapeDetails(bRoot, this.backdropGroup, protectedNodes, terrainMesh, this.backdropMatAnims);
       optimizeStaticSceneBatches(bRoot, protectedNodes, this.backdropGroup, 24);
+      const baseBattleGrid =
+        terrainMesh && terrainMeshes.length === 1 ? terrainGrid(terrainMesh) : null;
+      this.surfaceHeightField?.dispose();
+      this.surfaceHeightField = buildSceneSurfaceHeightField(this.backdropGroup, {
+        terrainMesh,
+        baseTerrainGrid: baseBattleGrid,
+      });
       if (gltf.animations?.length) {
         const mixer = new THREE.AnimationMixer(bRoot);
         gltf.animations.forEach((clip, idx) => {
@@ -701,7 +720,13 @@ export class BattleStageRenderer {
       }
 
       this.cameraRig.updateBattleFraming(meta?.camera);
-      opts.onConfigureLighting?.(meta, this.arenaCenter(meta), this.fixtures, this.terrainMeshes);
+      opts.onConfigureLighting?.(
+        meta,
+        this.arenaCenter(meta),
+        this.fixtures,
+        this.terrainMeshes,
+        this.surfaceHeightField
+      );
 
       await this.awaitPendingUnits(seq, 6000);
       if (this.loadSeq !== seq) return;
@@ -1633,6 +1658,8 @@ export class BattleStageRenderer {
 
   private clearBackdrop(): void {
     this.terrainMeshes = [];
+    this.surfaceHeightField?.dispose();
+    this.surfaceHeightField = null;
     this.floorCache.clear();
     this.backdropMixer?.stopAllAction();
     this.backdropMixer = null;

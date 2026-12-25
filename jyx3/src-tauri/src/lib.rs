@@ -1,5 +1,6 @@
 #[cfg(target_os = "android")]
 mod android_immersive;
+mod ai_http;
 mod display_mode;
 mod mod_export;
 mod path_guard;
@@ -1688,11 +1689,19 @@ fn resolve_mod_protocol_asset(
 
     if let Some(raw_mod_id) = token.strip_prefix("staged~") {
         let safe_id = sanitize_id(raw_mod_id).map_err(|_| 400u16)?;
-        let data_dir = app_data_dir.ok_or(404u16)?;
-        let target = data_dir.join("mod-assets").join(safe_id).join(rel_path);
-        if target.is_file() {
-            let bytes = fs::read(&target).map_err(|_| 404u16)?;
-            return Ok((bytes, guess_asset_mime(rel_path)));
+        if let Some(data_dir) = app_data_dir {
+            let target = data_dir.join("mod-assets").join(&safe_id).join(rel_path);
+            if target.is_file() {
+                let bytes = fs::read(&target).map_err(|_| 404u16)?;
+                return Ok((bytes, guess_asset_mime(rel_path)));
+            }
+        }
+        if let Some(www) = app_www {
+            let fallback = www.join(rel_path);
+            if fallback.is_file() {
+                let bytes = fs::read(&fallback).map_err(|_| 404u16)?;
+                return Ok((bytes, guess_asset_mime(rel_path)));
+            }
         }
         return Err(404);
     }
@@ -1804,6 +1813,7 @@ pub fn run() {
                 Arc::new(steam_workshop::workshop_content_dirs),
             ));
             app.manage(AppWwwDir(www_dir_for_state));
+            app.manage(ai_http::AiHttpState::default());
             app.manage(mod_export::ExportTargetRegistry::default());
             app.manage(mod_export::ImportSourceRegistry::default());
             app.manage(mod_export::StreamingExportSessions::default());
@@ -1880,7 +1890,9 @@ pub fn run() {
             steam_workshop_publish_progress,
             steam_workshop_update_item,
             steam_workshop_delete_item,
-            steam_open_url
+            steam_open_url,
+            ai_http::ai_http_request,
+            ai_http::ai_http_cancel
         ])
         .build(context)
         .expect("error while building JYX3 tauri application");

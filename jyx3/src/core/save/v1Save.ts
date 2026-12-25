@@ -237,7 +237,24 @@ export function convertV1Archive(mod: ModPackage, archive: V1Archive, slotId: st
         useItemEventId: eventId(useItem),
         enterEventId: eventId(enter),
       };
-    } else if (key.startsWith('CustomerFlag_')) flags[key.slice('CustomerFlag_'.length)] = flagValue(value);
+    } else if (key.startsWith('CustomerFlag_')) {
+      const flagKey = key.slice('CustomerFlag_'.length);
+      flags[flagKey] = flagValue(value);
+      // V1 `Jyx2LuaBridge_SceneApi.cs` encodes scene flags as `CustomerFlag_SceneFlag:<sceneId>@<key>`
+      // and scene object toggles as `CustomerFlag_SceneObj:<sceneId>@<path>`.
+      const sceneFlagMatch = /^SceneFlag:(-?\d+)@(.+)$/.exec(flagKey);
+      if (sceneFlagMatch) {
+        const innerKey = sceneFlagMatch[2];
+        if (innerKey !== 'call_once_func' && !(innerKey in flags)) {
+          flags[innerKey] = flagValue(value);
+        }
+      } else {
+        const sceneObjMatch = /^SceneObj:(-?\d+)@(.+)$/.exec(flagKey);
+        if (sceneObjMatch && (value === '1' || value === '-1' || value === '0')) {
+          objects = setSceneObjectVisible(mod, objects, sceneObjMatch[1], sceneObjMatch[2], value === '1');
+        }
+      }
+    }
     else if (key.startsWith('SceneEntraceCondition_')) flags[key] = int(value);
     else if (key.startsWith('chest.')) {
       if (value === '1') openedChestIds.push(key.slice('chest.'.length));

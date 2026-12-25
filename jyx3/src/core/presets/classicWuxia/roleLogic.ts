@@ -593,6 +593,15 @@ function applyExpAndLevelUpImpl(
           ? next.skills.find((s) => s.skillId === manual.teachesSkillId)
           : undefined;
         if (existingSkill && existingSkill.level >= getModRules().maxSkillLevel) {
+          if (manual.setsMpType && next.mpType !== manual.setsMpType) {
+            const needHarmonize = Math.max(1, manual.expNeeded);
+            if (next.expForItem < needHarmonize) break;
+            next.expForItem -= needHarmonize;
+            next.mpType = manual.setsMpType;
+            if (manual.setsMpType === 'harmony') {
+              logs.push(t('{name} 内力已调和！', { name: tMod(next.name) }));
+            }
+          }
           next.xiulianItemId = undefined;
           break;
         }
@@ -668,6 +677,7 @@ function applyExpAndLevelUpImpl(
       // LianZhiItem (alchemy / crafting from manual)
       const defaultCraft = (curRole: RoleInstance) => {
         const outCrafted: Array<{ itemId: string; count: number; costItemId?: string; costCount?: number }> = [];
+        const outLogs: string[] = [];
         const updated: RoleInstance = { ...curRole, skills: curRole.skills.map((s) => ({ ...s })) };
         if (manual.makeItems?.length && manual.needMaterialId && manual.expForMakeItem) {
           const makeNeed = iqFactor * manual.expForMakeItem;
@@ -676,21 +686,35 @@ function applyExpAndLevelUpImpl(
           const affordable = costEntry
             ? manual.makeItems.filter((mk) => costEntry.count >= mk.count)
             : [];
-          if (updated.expForMakeItem >= makeNeed && affordable.length > 0) {
-            const pick = affordable[Math.floor(Math.random() * affordable.length)];
-            const hasOut = inventory.some((e) => e.itemId === pick.itemId && e.count > 0);
-            const outCount = hasOut ? 1 : 1 + Math.floor(Math.random() * 3);
-            outCrafted.push({
-              itemId: pick.itemId,
-              count: outCount,
-              costItemId: manual.needMaterialId,
-              costCount: pick.count,
-            });
-            updated.expForMakeItem = 0;
+          if (updated.expForMakeItem >= makeNeed) {
+            if (affordable.length > 0) {
+              const pick = affordable[Math.floor(Math.random() * affordable.length)];
+              const hasOut = inventory.some((e) => e.itemId === pick.itemId && e.count > 0);
+              const outCount = hasOut ? 1 : 1 + Math.floor(Math.random() * 3);
+              outCrafted.push({
+                itemId: pick.itemId,
+                count: outCount,
+                costItemId: manual.needMaterialId,
+                costCount: pick.count,
+              });
+              updated.expForMakeItem = 0;
+            } else {
+              const minCost = Math.min(...manual.makeItems.map((mk) => mk.count));
+              const materialDef = itemsById.get(manual.needMaterialId);
+              const materialName = materialDef?.name ? tMod(materialDef.name) : manual.needMaterialId;
+              outLogs.push(
+                t('{name} 研习《{manualName}》已可炼物，但【{materialName}】不足（至少需 {minCost} 份）！', {
+                  name: tMod(updated.name),
+                  manualName: tMod(manual.name),
+                  materialName,
+                  minCost,
+                })
+              );
+            }
           }
         }
         // Log is emitted once by applyCraftedItemsToInventory after materials are actually paid.
-        return { role: updated, craftedItems: outCrafted, logs: [] as string[] };
+        return { role: updated, craftedItems: outCrafted, logs: outLogs };
       };
 
       if (hooks?.hasHook('rpg.onCraftItem')) {
@@ -940,6 +964,7 @@ function useItemOnRoleImpl(
           ...role,
           xiulianItemId: unequipping ? undefined : item.id,
           expForItem: 0,
+          expForMakeItem: 0,
         },
         consumed: false,
         message: unequipping
@@ -1092,7 +1117,8 @@ export function evaluateOutOfBattleSupport(
   target: RoleInstance,
   mod: ModPackage,
   hooks?: CoreHookInvoker | null,
-  inBattle = false
+  inBattle = false,
+  opts?: { isEstimate?: boolean; state?: unknown; casterUnit?: unknown; targetUnit?: unknown }
 ): OutOfBattleSupportEval {
   const itemsById = buildItemMap(mod);
   const eff = getEffectiveStats(target, itemsById, hooks);
@@ -1112,7 +1138,16 @@ export function evaluateOutOfBattleSupport(
     const defaultHp = Math.min(eff.maxHp, target.hp + amount) - target.hp;
     const defaultHurt = -Math.min(target.hurt, Math.floor(healer.heal / 3));
     const effect = resolveSupportEffect(
-      { mode: 'heal', inBattle, caster: healer, target },
+      {
+        mode: 'heal',
+        inBattle,
+        isEstimate: opts?.isEstimate,
+        caster: healer,
+        target,
+        state: opts?.state,
+        casterUnit: opts?.casterUnit,
+        targetUnit: opts?.targetUnit,
+      },
       { hp: defaultHp, hurt: defaultHurt, poison: 0, mp: 0, tili: defaultHp > 0 || defaultHurt < 0 ? 2 : 0 },
       hooks
     );
@@ -1142,7 +1177,16 @@ export function evaluateOutOfBattleSupport(
   }
   const detox = Math.min(target.poison, Math.max(15, Math.floor(healer.dePoison * 0.8)));
   const effect = resolveSupportEffect(
-    { mode: 'depoison', inBattle, caster: healer, target },
+    {
+      mode: 'depoison',
+      inBattle,
+      isEstimate: opts?.isEstimate,
+      caster: healer,
+      target,
+      state: opts?.state,
+      casterUnit: opts?.casterUnit,
+      targetUnit: opts?.targetUnit,
+    },
     { hp: 0, hurt: 0, poison: -detox, mp: 0, tili: detox > 0 ? 2 : 0 },
     hooks
   );

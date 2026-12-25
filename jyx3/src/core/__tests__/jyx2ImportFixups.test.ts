@@ -152,7 +152,7 @@ describe('JYX2 import fixups', () => {
     const fixes = applyJyx2GameplayFixups(scenes, scripts);
     expect(fixes).toBeGreaterThanOrEqual(7);
     expect(scripts['events/24']).toContain('judgeEventNum(1, 21)');
-    expect(scripts['events/29']).toContain('ctx.inTeam(1) ? 28 : 21');
+    expect(scripts['events/29']).toContain('runYanjiKill');
     expect(scripts['events/21']).toContain('runYanjiKill');
     expect(scripts['events/74']).toContain('runXieXunReunion');
     expect(scripts['events/92']).toContain('runHuQingniuReunion');

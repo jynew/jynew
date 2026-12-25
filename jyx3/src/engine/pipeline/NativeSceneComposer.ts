@@ -39,7 +39,11 @@ import { attachShoreline } from './Shoreline';
 import { detailedWorldTerrain, loadWorldTerrain } from './WorldTerrain';
 import { addWorldLandmarks, worldPlaces } from './WorldLandmarks';
 import { createPropMesh } from './WuxiaPrefabs';
-import { buildTerrainHeightField, type TerrainHeightField } from './TerrainGrid';
+import {
+  buildSceneSurfaceHeightField,
+  terrainGrid,
+  type TerrainHeightField,
+} from './TerrainGrid';
 
 export interface ComposedSceneHandle {
   root: THREE.Group;
@@ -611,6 +615,7 @@ export async function composeNativeScene(
   let terrainMesh: THREE.Mesh | null = null;
   const terrainMeshes: THREE.Mesh[] = [];
   let terrainHeightField: TerrainHeightField | null = null;
+  let baseTerrainGrid: ReturnType<typeof terrainGrid> = null;
   let sceneMixer: THREE.AnimationMixer | null = null;
   let meta: Jyx2SceneMeta | null = null;
 
@@ -723,7 +728,7 @@ export async function composeNativeScene(
       !!terrainMesh && terrainMeshes.length === 1 && !protectedSet.has(terrainMesh);
     if (terrainMesh && terrainMeshes.length === 1) {
       // Capture regular height grid BEFORE detailedWorldTerrain replaces geometry with adaptive tiles.
-      terrainHeightField = buildTerrainHeightField(terrainMesh);
+      baseTerrainGrid = terrainGrid(terrainMesh);
     }
     const places = naturalWorld && useOriginalTerrain && meta ? worldPlaces(glbRoot, meta) : null;
     if (terrainMesh && terrainMeshes.length === 1 && meta?.terrainSplat) {
@@ -819,6 +824,7 @@ export async function composeNativeScene(
     terrainMesh.rotation.x = -Math.PI / 2;
     terrainMesh.receiveShadow = true;
     root.add(terrainMesh);
+    terrainMeshes.push(terrainMesh);
 
     if (sceneDef.isWorldMap) {
       const oceanMat = createNativeWaterMaterial({
@@ -840,8 +846,17 @@ export async function composeNativeScene(
     attachEditableTerrainOverlay(terrainMesh);
     if (hasAnyTerrainEdits(sceneDef.terrainEdits)) {
       applyTerrainEditsToMesh(terrainMesh, sceneDef.terrainEdits);
+      baseTerrainGrid = terrainMeshes.length === 1 ? terrainGrid(terrainMesh) : null;
     }
   }
+
+  // Bake full static solid surface height field (terrain + rocks + cliffs + buildings + static batches)
+  // so snow/rain/hail particles & decals collide with rock mountains instead of clipping through them.
+  terrainHeightField = buildSceneSurfaceHeightField(root, {
+    terrainMesh,
+    baseTerrainGrid,
+    isWorldMap: sceneDef.isWorldMap,
+  });
 
   // The node index is complete once the scene is composed, so lookups can be cached. Each one
   // otherwise scans every node, and a visibility refresh does dozens of them: on 光明顶 a story

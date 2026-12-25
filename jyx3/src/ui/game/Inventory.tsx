@@ -64,7 +64,9 @@ export const SelectRolePickerModal: React.FC<{
   const { runtime, activeMod, modExtensionRuntime } = useGameStore();
   const supportEvals = supportMode && runtime
     ? runtime.party.map((member) =>
-        evaluateOutOfBattleSupport(supportMode.mode, supportMode.healer, member, activeMod, modExtensionRuntime, false)
+        evaluateOutOfBattleSupport(supportMode.mode, supportMode.healer, member, activeMod, modExtensionRuntime, false, {
+          isEstimate: true,
+        })
       )
     : null;
   const bestSupportIdx = supportEvals

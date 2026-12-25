@@ -22,8 +22,14 @@ export async function findV1Saves(mod: ModPackage): Promise<V1SaveSource[]> {
   const infos = await invoke<V1FileInfo[]>('list_v1_saves');
   const ids = v1SaveIdsOf(mod);
   const folders = new Map<string, V1FileInfo[]>();
+  const rootAuxByGame = new Map<string, V1FileInfo[]>();
   for (const info of infos) {
     const parts = info.path.split('/');
+    const fileName = parts[parts.length - 1]?.toLowerCase() ?? '';
+    if (parts.length === 2 && !/^(?:.*_)?archive_(?:summary_)?\d+\.dat$/.test(fileName)) {
+      const gameKey = parts[0];
+      rootAuxByGame.set(gameKey, [...(rootAuxByGame.get(gameKey) ?? []), info]);
+    }
     // `<game>/<mod id>/file`; the first builds had no MOD folder and only the base game.
     const modId = parts.length === 3 ? parts[1].toLowerCase() : parts.length === 2 ? 'jyx2' : '';
     if (!ids.includes(modId)) continue;
@@ -33,8 +39,17 @@ export async function findV1Saves(mod: ModPackage): Promise<V1SaveSource[]> {
   const sources: Array<{ source: V1SaveSource; newestMs: number }> = [];
   for (const [folder, list] of folders) {
     const newestMs = list.reduce((max, info) => (info.modified_ms > max ? info.modified_ms : max), 0);
+    const localNames = new Set(list.map((info) => info.path.split('/').pop()!.toLowerCase()));
+    const folderParts = folder.split('/');
+    const extraRootFiles =
+      folderParts.length === 2
+        ? (rootAuxByGame.get(folderParts[0]) ?? []).filter(
+            (aux) => !localNames.has(aux.path.split('/').pop()!.toLowerCase())
+          )
+        : [];
+    const mergedList = [...list, ...extraRootFiles];
     const files: V1SaveFile[] = await Promise.all(
-      list.map(async (info) => ({
+      mergedList.map(async (info) => ({
         name: info.path.split('/').pop()!,
         text: await invoke<string>('read_v1_save', { path: info.path }),
         modifiedAt: new Date(info.modified_ms).toISOString(),

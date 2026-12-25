@@ -59,7 +59,24 @@ const vertexShader = /* glsl */ `
     );
     vec2 local = fract((rnd - (uFocus.xz / spanXZ)) + 0.5);
     vec2 wxz = uFocus.xz + (local - 0.5) * spanXZ;
-    float wy = sampleGroundY(wxz) + (isRipple ? 0.045 : 0.032);
+    float hC = sampleGroundY(wxz);
+
+    // Derive world texel step from existing uGroundRect / uGroundBase (zero new uniforms).
+    vec3 surfN = vec3(0.0, 1.0, 0.0);
+    float slopeFade = 1.0;
+    if (uHasGround > 0.5) {
+      vec2 texelW = (2.0 * uGroundBase.y) / max(uGroundRect.zw, vec2(1e-5));
+      float eps = clamp(max(texelW.x, texelW.y), 0.25, 0.8);
+      float hL = sampleGroundY(wxz - vec2(eps, 0.0));
+      float hR = sampleGroundY(wxz + vec2(eps, 0.0));
+      float hD = sampleGroundY(wxz - vec2(0.0, eps));
+      float hU = sampleGroundY(wxz + vec2(0.0, eps));
+      surfN = normalize(vec3(hL - hR, 2.0 * eps, hD - hU));
+      float maxStep = max(max(abs(hL - hC), abs(hR - hC)), max(abs(hD - hC), abs(hU - hC)));
+      float stepFade = 1.0 - smoothstep(eps * 1.4, eps * 2.6, maxStep);
+      float normalFade = isRipple ? smoothstep(0.82, 0.94, surfN.y) : smoothstep(0.42, 0.68, surfN.y);
+      slopeFade = stepFade * normalFade;
+    }
 
     float edge = smoothstep(0.0, 0.14, min(local.x, 1.0 - local.x))
                * smoothstep(0.0, 0.14, min(local.y, 1.0 - local.y));
@@ -83,10 +100,18 @@ const vertexShader = /* glsl */ `
     float ca = cos(rot), sa = sin(rot);
     vec2 p = position.xz * scale;
     vec2 pr = vec2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
-    vec3 world = vec3(wxz.x + pr.x, wy, wxz.y + pr.y);
+    vec3 refAxis = abs(surfN.z) > 0.99 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
+    vec3 tX = normalize(cross(refAxis, surfN));
+    vec3 tZ = cross(surfN, tX);
+    float lift = isRipple ? 0.05 : 0.052;
+    vec3 world = vec3(wxz.x, hC, wxz.y) + surfN * lift + tX * pr.x + tZ * pr.y;
+    if (uHasGround > 0.5) {
+      float localG = sampleGroundY(world.xz);
+      world.y = max(world.y, localG + 0.028);
+    }
 
     vLife = life;
-    vFade = edge * outdoor;
+    vFade = edge * outdoor * slopeFade;
     vSeed = fract(aSeed.w * 7.13 + cycle * 0.37);
     gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
   }
@@ -213,8 +238,8 @@ export class WeatherGroundDecals extends THREE.InstancedMesh<THREE.PlaneGeometry
       transparent: true,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     super(geometry, material, CAPACITY);
     this.name = 'WeatherGroundDecals';

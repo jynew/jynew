@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { isFoliageLeafMaterial } from './NativeMaterialSystem';
 
 /** World-space view of the axis-aligned height grid exported by the scene
  * pipeline. Unordered, rotated or arbitrary MOD geometry has no such view. */
@@ -88,6 +89,330 @@ export function buildTerrainHeightField(terrain: THREE.Mesh | null | undefined):
 
   const rect = new THREE.Vector4(minX, minZ, 1 / spanX, 1 / spanZ);
   const base = new THREE.Vector2(baseY, 0.5 / side);
+  return {
+    texture,
+    rect,
+    base,
+    dispose() {
+      texture.dispose();
+    },
+  };
+}
+
+export interface SceneSurfaceHeightFieldOptions {
+  /** Primary terrain mesh (skipped during triangle rasterization when `baseTerrainGrid` is supplied). */
+  terrainMesh?: THREE.Mesh | null;
+  /** Pre-captured regular height grid (captured before adaptive terrain simplification). */
+  baseTerrainGrid?: ReturnType<typeof terrainGrid>;
+  /** Output grid resolution (defaults to 384 for world maps, 256 otherwise). */
+  resolution?: number;
+  isWorldMap?: boolean;
+}
+
+const EXCLUDED_SURFACE_NAME_RE =
+  /^(?:TerrainBackdrop|NativeTerrainSkirt|NativeMeadowGrass|NativeSkyDome|HorizonOcean|AtmosphereParticles|WeatherGroundDecals|BigMapLabel_|ShanshuiMountainRing_|BatchedBillboardTrees_)/i;
+const EXCLUDED_VEG_NAME_RE =
+  /^(?:tree|bush|flower|grass|bamboo|palm|leaf|b[1-4]_(?:meihua|songshu|bush|leaf|grass)|wmg_tree|backgroundtree|peach)/i;
+const EXCLUDED_CONV_TYPES = new Set([
+  'grass',
+  'billboard',
+  'lightbeam',
+  'ghost',
+  'additive',
+  'character',
+  'shadows_only',
+]);
+
+function hasExcludedAncestor(obj: THREE.Object3D): boolean {
+  let cur: THREE.Object3D | null = obj;
+  while (cur) {
+    if (
+      cur.name === 'NPC' ||
+      cur.name === 'GasWalls' ||
+      cur.name === 'NativeOceanHorizonExtension' ||
+      cur.userData?.entityKind === 'npc' ||
+      cur.userData?.entityKind === 'chest' ||
+      cur.userData?.entityKind === 'portal' ||
+      cur.userData?.entityKind === 'trigger' ||
+      cur.userData?.jyx3EntityRef?.kind === 'npc' ||
+      cur.userData?.jyx3EntityRef?.kind === 'chest' ||
+      cur.userData?.isJyx2Outline ||
+      cur.userData?.isJyx2GhostDepth ||
+      cur.userData?.isJyx2Ghost ||
+      cur.userData?.isShadowsOnly ||
+      cur.userData?.isJyx2Lightbeam ||
+      cur.userData?.isLandscapeDetail ||
+      cur.userData?.isInteractProxy ||
+      cur.userData?.isTerrainBorder ||
+      cur.userData?.isJyx2Sky
+    ) {
+      return true;
+    }
+    cur = cur.parent;
+  }
+  return false;
+}
+
+function isMaterialSolidForSnow(mat: THREE.Material | undefined): boolean {
+  if (!mat) return true;
+  const ud = mat.userData as { jyx2Converted?: string } | undefined;
+  const conv = ud?.jyx2Converted;
+  if (conv && EXCLUDED_CONV_TYPES.has(conv)) return false;
+  if (mat.name === 'xxx5' && mat instanceof THREE.MeshBasicMaterial) return false;
+  // RockFooting sets transparent=true with depthWrite=true and opacity=1, so only drop genuinely translucent materials.
+  if (mat.transparent && (!mat.depthWrite || mat.opacity < 0.5)) return false;
+  if (conv === 'leaf' && isFoliageLeafMaterial(mat.name || '')) return false;
+  return true;
+}
+
+function isEligibleSurfaceMesh(
+  obj: THREE.Object3D,
+  skipTerrain: THREE.Mesh | null
+): obj is THREE.Mesh {
+  const m = obj as THREE.Mesh & { isSkinnedMesh?: boolean };
+  if (!m.isMesh || m.isSkinnedMesh) return false;
+  if (skipTerrain && m === skipTerrain) return false;
+  if (EXCLUDED_SURFACE_NAME_RE.test(m.name) || EXCLUDED_VEG_NAME_RE.test(m.name)) return false;
+  if (hasExcludedAncestor(m)) return false;
+  const geo = m.geometry;
+  if (!geo || !geo.getAttribute('position')) return false;
+  const mats = Array.isArray(m.material) ? m.material : [m.material];
+  if (mats.length === 1) return isMaterialSolidForSnow(mats[0]);
+  return mats.some((mat) => isMaterialSolidForSnow(mat));
+}
+
+function rasterizeTriangleMaxY(
+  heights: Float32Array,
+  side: number,
+  minX: number,
+  minZ: number,
+  invStepX: number,
+  invStepZ: number,
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  cx: number,
+  cy: number,
+  cz: number
+): void {
+  const gx0 = (ax - minX) * invStepX;
+  const gz0 = (az - minZ) * invStepZ;
+  const gx1 = (bx - minX) * invStepX;
+  const gz1 = (bz - minZ) * invStepZ;
+  const gx2 = (cx - minX) * invStepX;
+  const gz2 = (cz - minZ) * invStepZ;
+
+  const area = (gx1 - gx0) * (gz2 - gz0) - (gx2 - gx0) * (gz1 - gz0);
+  if (Math.abs(area) < 1e-6) return;
+
+  const iMinX = Math.max(0, Math.floor(Math.min(gx0, gx1, gx2)));
+  const iMaxX = Math.min(side - 1, Math.ceil(Math.max(gx0, gx1, gx2)));
+  const iMinZ = Math.max(0, Math.floor(Math.min(gz0, gz1, gz2)));
+  const iMaxZ = Math.min(side - 1, Math.ceil(Math.max(gz0, gz1, gz2)));
+  if (iMinX > iMaxX || iMinZ > iMaxZ) return;
+
+  const invArea = 1 / area;
+  const e1x = gx2 - gx0;
+  const e1z = gz2 - gz0;
+  const e2x = gx1 - gx0;
+  const e2z = gz1 - gz0;
+  const dy1 = by - ay;
+  const dy2 = cy - ay;
+
+  for (let iz = iMinZ; iz <= iMaxZ; iz++) {
+    // Match GLSL textureLod texel center convention: u = (ix + 0.5) / side.
+    const pz = iz + 0.5;
+    const dz0 = pz - gz0;
+    const rowOff = iz * side;
+    for (let ix = iMinX; ix <= iMaxX; ix++) {
+      const px = ix + 0.5;
+      const dx0 = px - gx0;
+      const w1 = (dx0 * e1z - dz0 * e1x) * invArea;
+      if (w1 < -1e-4) continue;
+      const w2 = (e2x * dz0 - e2z * dx0) * invArea;
+      if (w2 < -1e-4 || w1 + w2 > 1.0001) continue;
+      const y = ay + w1 * dy1 + w2 * dy2;
+      const idx = rowOff + ix;
+      if (y > heights[idx]) heights[idx] = y;
+    }
+  }
+}
+
+/**
+ * CPU 2D Max-Y triangle rasterization of a scene's static solid geometry (terrain + rocks + cliffs
+ * + buildings + roofs + static batches) into a HalfFloat DataTexture matching GLSL `uGroundHeights`.
+ * Runs once per scene load in ~5–20ms with zero runtime frame cost and no WebGL dependency.
+ */
+export function buildSceneSurfaceHeightField(
+  root: THREE.Object3D,
+  opts: SceneSurfaceHeightFieldOptions = {}
+): TerrainHeightField | null {
+  root.updateMatrixWorld(true);
+  const side = Math.max(8, Math.min(512, Math.trunc(opts.resolution ?? (opts.isWorldMap ? 384 : 256))));
+  const baseGrid = opts.baseTerrainGrid ?? null;
+  const skipTerrain = baseGrid && opts.terrainMesh ? opts.terrainMesh : null;
+
+  const meshes: THREE.Mesh[] = [];
+  root.traverseVisible((obj) => {
+    if (isEligibleSurfaceMesh(obj, skipTerrain)) {
+      meshes.push(obj);
+    }
+  });
+
+  if (!baseGrid && meshes.length === 0) return null;
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  if (baseGrid) {
+    minX = Math.min(baseGrid.x0, baseGrid.x0 + (baseGrid.side - 1) * baseGrid.dx);
+    maxX = Math.max(baseGrid.x0, baseGrid.x0 + (baseGrid.side - 1) * baseGrid.dx);
+    minZ = Math.min(baseGrid.z0, baseGrid.z0 + (baseGrid.side - 1) * baseGrid.dz);
+    maxZ = Math.max(baseGrid.z0, baseGrid.z0 + (baseGrid.side - 1) * baseGrid.dz);
+  } else {
+    const box = new THREE.Box3();
+    for (const m of meshes) {
+      box.expandByObject(m);
+    }
+    if (box.isEmpty()) return null;
+    minX = box.min.x;
+    maxX = box.max.x;
+    minZ = box.min.z;
+    maxZ = box.max.z;
+  }
+
+  const spanX = maxX - minX;
+  const spanZ = maxZ - minZ;
+  if (!(spanX > 0.001 && spanZ > 0.001) || !Number.isFinite(spanX + spanZ)) return null;
+
+  const count = side * side;
+  const heights = new Float32Array(count);
+  heights.fill(-Infinity);
+
+  const stepX = spanX / side;
+  const stepZ = spanZ / side;
+  const invStepX = side / spanX;
+  const invStepZ = side / spanZ;
+
+  if (baseGrid) {
+    for (let iz = 0; iz < side; iz++) {
+      const wz = minZ + (iz + 0.5) * stepZ;
+      const rowOff = iz * side;
+      for (let ix = 0; ix < side; ix++) {
+        const wx = minX + (ix + 0.5) * stepX;
+        const h = baseGrid.sample(wx, wz);
+        if (h !== null && Number.isFinite(h)) {
+          heights[rowOff + ix] = h;
+        }
+      }
+    }
+  }
+
+  const vA = new THREE.Vector3();
+  const vB = new THREE.Vector3();
+  const vC = new THREE.Vector3();
+  const instMat = new THREE.Matrix4();
+  const worldMat = new THREE.Matrix4();
+
+  for (const mesh of meshes) {
+    const geo = mesh.geometry;
+    const posAttr = geo.getAttribute('position');
+    if (!posAttr) continue;
+    const index = geo.getIndex();
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const groups =
+      geo.groups && geo.groups.length > 0 && mats.length > 1
+        ? geo.groups
+        : [{ start: 0, count: index ? index.count : posAttr.count, materialIndex: 0 }];
+
+    const isInstanced = (mesh as THREE.InstancedMesh).isInstancedMesh === true;
+    const instMesh = isInstanced ? (mesh as THREE.InstancedMesh) : null;
+    const instanceCount = instMesh ? instMesh.count : 1;
+
+    for (let instIdx = 0; instIdx < instanceCount; instIdx++) {
+      if (instMesh) {
+        instMesh.getMatrixAt(instIdx, instMat);
+        worldMat.multiplyMatrices(mesh.matrixWorld, instMat);
+      } else {
+        worldMat.copy(mesh.matrixWorld);
+      }
+      const me = worldMat.elements;
+      const xf = (x: number, y: number, z: number, out: THREE.Vector3) => {
+        out.set(
+          me[0] * x + me[4] * y + me[8] * z + me[12],
+          me[1] * x + me[5] * y + me[9] * z + me[13],
+          me[2] * x + me[6] * y + me[10] * z + me[14]
+        );
+      };
+
+      for (const grp of groups) {
+        const mat = mats[grp.materialIndex ?? 0];
+        if (!isMaterialSolidForSnow(mat)) continue;
+        const start = grp.start;
+        const end = Math.min(start + grp.count, index ? index.count : posAttr.count);
+        for (let k = start; k + 2 < end; k += 3) {
+          const ia = index ? index.getX(k) : k;
+          const ib = index ? index.getX(k + 1) : k + 1;
+          const ic = index ? index.getX(k + 2) : k + 2;
+          xf(posAttr.getX(ia), posAttr.getY(ia), posAttr.getZ(ia), vA);
+          xf(posAttr.getX(ib), posAttr.getY(ib), posAttr.getZ(ib), vB);
+          xf(posAttr.getX(ic), posAttr.getY(ic), posAttr.getZ(ic), vC);
+          if (
+            !Number.isFinite(vA.x + vA.y + vA.z + vB.x + vB.y + vB.z + vC.x + vC.y + vC.z)
+          ) {
+            continue;
+          }
+          rasterizeTriangleMaxY(
+            heights,
+            side,
+            minX,
+            minZ,
+            invStepX,
+            invStepZ,
+            vA.x,
+            vA.y,
+            vA.z,
+            vB.x,
+            vB.y,
+            vB.z,
+            vC.x,
+            vC.y,
+            vC.z
+          );
+        }
+      }
+    }
+  }
+
+  let minValidY = Infinity;
+  for (let i = 0; i < count; i++) {
+    const h = heights[i];
+    if (Number.isFinite(h) && h < minValidY) minValidY = h;
+  }
+  if (!Number.isFinite(minValidY)) return null;
+
+  const data = new Uint16Array(count);
+  for (let i = 0; i < count; i++) {
+    const h = Number.isFinite(heights[i]) ? heights[i] : minValidY;
+    const clamped = Math.max(0, Math.min(65000, h - minValidY));
+    data[i] = THREE.DataUtils.toHalfFloat(clamped);
+  }
+
+  const texture = new THREE.DataTexture(data, side, side, THREE.RedFormat, THREE.HalfFloatType);
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.flipY = false;
+  texture.generateMipmaps = false;
+  texture.needsUpdate = true;
+
+  const rect = new THREE.Vector4(minX, minZ, 1 / spanX, 1 / spanZ);
+  const base = new THREE.Vector2(minValidY, 0.5 / side);
   return {
     texture,
     rect,

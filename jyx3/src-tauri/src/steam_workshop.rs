@@ -2362,6 +2362,14 @@ struct LocalWorkshopState {
     sdk_live: bool,
 }
 
+fn workshop_dir_mtime(path: &Path) -> std::time::SystemTime {
+    let manifest = path.join("mod.manifest.json");
+    fs::metadata(&manifest)
+        .and_then(|m| m.modified())
+        .or_else(|_| fs::metadata(path).and_then(|m| m.modified()))
+        .unwrap_or(std::time::UNIX_EPOCH)
+}
+
 fn collect_local_workshop_state(
     mgr: &SteamSdkManager,
     app_id: u32,
@@ -2381,7 +2389,12 @@ fn collect_local_workshop_state(
                 if p.is_dir() {
                     let name = ent.file_name().to_string_lossy().to_string();
                     if name.chars().all(|c| c.is_ascii_digit()) && !name.is_empty() {
-                        disk_dirs.entry(name).or_insert(p);
+                        match disk_dirs.get(&name) {
+                            Some(existing) if workshop_dir_mtime(existing) >= workshop_dir_mtime(&p) => {}
+                            _ => {
+                                disk_dirs.insert(name, p);
+                            }
+                        }
                     }
                 }
             }

@@ -3109,10 +3109,12 @@ export function executeUsePoison(
   if (!target || target.team === caster.team) {
     return { state, ok: false, reason: t('请选择敌方目标') };
   }
-  const effect = resolveSupportEffect(
-    { mode: 'use_poison', inBattle: true, caster: caster.role, target: target.role, state, casterUnit: caster, targetUnit: target },
-    { hp: 0, hurt: 0, poison: Math.max(0, Math.floor((caster.role.usePoison - target.role.antiPoison) / 4)), mp: 0, tili: 2 },
-    hooks
+  const effect = runWithBattle(hooks, state, () =>
+    resolveSupportEffect(
+      { mode: 'use_poison', inBattle: true, caster: caster.role, target: target.role, state, casterUnit: caster, targetUnit: target },
+      { hp: 0, hurt: 0, poison: Math.max(0, Math.floor((caster.role.usePoison - target.role.antiPoison) / 4)), mp: 0, tili: 2 },
+      hooks
+    )
   );
   const poisonBefore = target.role.poison;
   applySupportDelta(target.role, effect, target.role.maxHp);
@@ -3164,7 +3166,7 @@ export function executeHealAction(
     return { state, ok: false, reason: t('请选择我方目标') };
   }
 
-  const targetMaxHp = getEffectiveStats(target.role, buildItemMap(mod)).maxHp;
+  const targetMaxHp = getEffectiveStats(target.role, buildItemMap(mod), hooks).maxHp;
   const base = { hp: 0, hurt: 0, poison: 0, mp: 0, tili: 4 };
   if (target.role.hurt <= caster.role.heal + 20) {
     const a = Math.max(1, Math.ceil(target.role.hurt / 25));
@@ -3172,10 +3174,12 @@ export function executeHealAction(
     base.hp = Math.min(targetMaxHp, target.role.hp + addHp) - target.role.hp;
     base.hurt = -Math.min(target.role.hurt, addHp);
   }
-  const effect = resolveSupportEffect(
-    { mode: 'heal', inBattle: true, caster: caster.role, target: target.role, state, casterUnit: caster, targetUnit: target },
-    base,
-    hooks
+  const effect = runWithBattle(hooks, state, () =>
+    resolveSupportEffect(
+      { mode: 'heal', inBattle: true, caster: caster.role, target: target.role, state, casterUnit: caster, targetUnit: target },
+      base,
+      hooks
+    )
   );
   const beforeHp = target.role.hp;
   const beforeHurt = target.role.hurt;
@@ -3241,10 +3245,12 @@ export function executeDepoisonAction(
       Math.floor(rng() * 10);
     base.poison = -Math.max(0, Math.min(target.role.poison, raw));
   }
-  const effect = resolveSupportEffect(
-    { mode: 'depoison', inBattle: true, caster: caster.role, target: target.role, state, casterUnit: caster, targetUnit: target },
-    base,
-    hooks
+  const effect = runWithBattle(hooks, state, () =>
+    resolveSupportEffect(
+      { mode: 'depoison', inBattle: true, caster: caster.role, target: target.role, state, casterUnit: caster, targetUnit: target },
+      base,
+      hooks
+    )
   );
   const poisonBefore = target.role.poison;
   applySupportDelta(target.role, effect, target.role.maxHp);
@@ -4468,7 +4474,7 @@ function computeBestAIActionImpl(
       !isActionBlocked(state, unit, ['use_poison'], hooks)
     ) {
       const poisonCap = getModRules().attrCaps.poison;
-      const hasSupportHook = Boolean(hooks?.hasHook('rpg.calcSupportEffect'));
+      const hasSupportHook = Boolean(hooks?.hasHook('battle.calcSupportEffect'));
       const eligibleFoes = foes.filter(
         (f) =>
           f.role.hp > 1 &&
