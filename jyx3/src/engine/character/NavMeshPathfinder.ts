@@ -721,16 +721,98 @@ export class NavMeshPathfinder {
       }
       dirs.sort((a, b) => b.align - a.align);
 
+      const tryDoorwayFunnelSlide = (): { moved: boolean; x: number; y: number; z: number } | null => {
+        // Only assist around static baked doorway jambs, never around closed dynamic gates or NPCs.
+        if (this.isBlockedByObstacle(baseX + ux * 0.25, baseZ + uz * 0.25, baseY)) {
+          return null;
+        }
+        const probeDepth = Math.max(0.85, stepDist * 2.5);
+        const lateralDirs: Array<[number, number]> = [
+          [-uz, ux],
+          [uz, -ux],
+        ];
+        // When moving nearly along a cardinal axis (e.g. W+A under isometric yaw), also probe
+        // exact cardinal wall tangents so a flat axis-aligned doorway jamb stays on-mesh.
+        if (Math.abs(uz) > 0.85 && Math.abs(ux) > 0.01) {
+          lateralDirs.push([1, 0], [-1, 0]);
+        } else if (Math.abs(ux) > 0.85 && Math.abs(uz) > 0.01) {
+          lateralDirs.push([0, 1], [0, -1]);
+        }
+        const fwdAxisX = Math.abs(uz) > 0.85 ? 0 : ux;
+        const fwdAxisZ = Math.abs(uz) > 0.85 ? Math.sign(uz) : Math.abs(ux) > 0.85 ? 0 : uz;
+        const fwdCheckX = Math.abs(ux) > 0.85 ? Math.sign(ux) : fwdAxisX;
+        const fwdCheckZ = Math.abs(ux) > 0.85 ? 0 : fwdAxisZ;
+
+        let bestLx = 0;
+        let bestLz = 0;
+        let bestLateralDist = Infinity;
+        for (const [lx, lz] of lateralDirs) {
+          // Never funnel opposite a strong diagonal intent (prevents corner oscillation).
+          if (lx * ux + lz * uz < -0.25) continue;
+          let prevX = baseX;
+          let prevZ = baseZ;
+          let prevY = baseY;
+          for (let d = 0.2; d <= 1.41; d += 0.2) {
+            const px = baseX + lx * d;
+            const pz = baseZ + lz * d;
+            const latSeg = this.traceSegment(prevX, prevZ, prevY, px, pz, areaMask, 0.14);
+            if (!latSeg.walkable) break;
+            prevX = px;
+            prevZ = pz;
+            prevY = latSeg.endY;
+            const fwdSeg = this.traceSegment(
+              px,
+              pz,
+              prevY,
+              px + fwdCheckX * probeDepth,
+              pz + fwdCheckZ * probeDepth,
+              areaMask,
+              0.14
+            );
+            if (fwdSeg.walkable) {
+              if (d < bestLateralDist) {
+                bestLateralDist = d;
+                bestLx = lx;
+                bestLz = lz;
+              }
+              break;
+            }
+          }
+        }
+        if (!Number.isFinite(bestLateralDist)) return null;
+        const slideStep = Math.min(remDist, bestLateralDist);
+        for (const frac of [1.0, 0.5]) {
+          const candX = baseX + bestLx * slideStep * frac;
+          const candZ = baseZ + bestLz * slideStep * frac;
+          const seg = this.traceSegment(baseX, baseZ, baseY, candX, candZ, areaMask, 0.14);
+          if (seg.walkable) {
+            return { moved: true, x: candX, y: seg.endY, z: candZ };
+          }
+        }
+        return null;
+      };
+
+      let weakSlideFallback: { moved: boolean; x: number; y: number; z: number } | null = null;
       for (const d of dirs) {
         for (const frac of [1.0, 0.5]) {
           const candX = baseX + d.cx * remDist * frac;
           const candZ = baseZ + d.cz * remDist * frac;
           const seg = this.traceSegment(baseX, baseZ, baseY, candX, candZ, areaMask);
           if (seg.walkable) {
-            return { moved: true, x: candX, y: seg.endY, z: candZ };
+            if (d.align >= 0.2) {
+              return { moved: true, x: candX, y: seg.endY, z: candZ };
+            }
+            if (!weakSlideFallback) {
+              weakSlideFallback = { moved: true, x: candX, y: seg.endY, z: candZ };
+            }
+            break;
           }
         }
       }
+
+      const funneled = tryDoorwayFunnelSlide();
+      if (funneled) return funneled;
+      if (weakSlideFallback) return weakSlideFallback;
 
       if (lo > 0.05) {
         return { moved: true, x: baseX, y: baseY, z: baseZ };

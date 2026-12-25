@@ -1485,9 +1485,7 @@ export function applyNativeWuxiaMaterials(
         ? rockFloor(options.terrainMesh, rawMat.name) : undefined;
       const isExitSlab =
         kind === 'lightbeam' &&
-        (/exitlight/i.test(mesh.name || '') ||
-          /exitlight/i.test(mesh.parent?.name || '') ||
-          /lb_wuminggu/i.test(rawMat.name || ''));
+        (/exitlight/i.test(mesh.name || '') || /exitlight/i.test(mesh.parent?.name || ''));
       if (
         kind === 'lightbeam' ||
         kind === 'additive' ||

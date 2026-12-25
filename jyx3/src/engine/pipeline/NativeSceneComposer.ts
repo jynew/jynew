@@ -186,9 +186,7 @@ export function elevateBuriedExitLights(
     const m = obj as THREE.Mesh;
     if (!m.isMesh) return;
     if (
-      m.userData?.isJyx2Lightbeam ||
-      (m.name === 'ExitLight' &&
-        (m.material as THREE.ShaderMaterial | undefined)?.uniforms?.uTopFaceOnly?.value > 0.5)
+      (m.material as THREE.ShaderMaterial | undefined)?.uniforms?.uTopFaceOnly?.value > 0.5
     ) {
       lightbeams.push(m);
     }

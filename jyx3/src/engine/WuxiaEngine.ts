@@ -5020,6 +5020,36 @@ export class WuxiaEngine {
       ) {
         continue;
       }
+      // Interactive mechanisms embedded inside a compact static wall tile or prop mesh
+      // (e.g. a wall keyhole whose trigger sits inside an adjacent rock block) are hosted
+      // by that tile rather than occluded behind a separate wall.
+      if (!solidObstacle && h.distance >= dist - 1.1) {
+        let hitBox: THREE.Box3 | null = null;
+        const inst = m as THREE.InstancedMesh;
+        if (inst.isInstancedMesh && h.instanceId !== undefined && m.geometry) {
+          if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+          if (m.geometry.boundingBox) {
+            const instMat = new THREE.Matrix4();
+            inst.getMatrixAt(h.instanceId, instMat);
+            instMat.premultiply(m.matrixWorld);
+            hitBox = m.geometry.boundingBox.clone().applyMatrix4(instMat);
+          }
+        } else {
+          hitBox = new THREE.Box3().setFromObject(m);
+        }
+        if (
+          hitBox &&
+          !hitBox.isEmpty() &&
+          hitBox.clone().expandByScalar(0.08).containsPoint(goal) &&
+          !hitBox.containsPoint(origin)
+        ) {
+          const boxSize = new THREE.Vector3();
+          hitBox.getSize(boxSize);
+          if (boxSize.x <= 4.5 && boxSize.z <= 4.5) {
+            continue;
+          }
+        }
+      }
       return true;
     }
     return false;
@@ -5253,14 +5283,16 @@ export class WuxiaEngine {
       this.callbacks.onBoatPrompt?.(null);
     }
 
-    let closest: {
+    type NearInteractCandidate = {
       kind: 'npc' | 'chest' | 'portal' | 'trigger';
       id: string;
       label: string;
       hasInteractive?: boolean;
       hasUseItem?: boolean;
       dist: number;
-    } | null = null;
+    };
+    let closest: NearInteractCandidate | null = null;
+    let sideObjectFallback: NearInteractCandidate | null = null;
 
     for (const npc of this.currentSceneDef.npcs) {
       const entry = this.entityObjects.get(`npc:${npc.id}`);
@@ -5290,27 +5322,54 @@ export class WuxiaEngine {
         this.player.pos.z - entry.obj.position.z
       );
       const maxRange = Math.max(2.3, Math.min(3.2, npc.interactRadius));
-      if (
-        dist <= maxRange &&
-        isInConeOrClose(entry.obj.position.x, entry.obj.position.z) &&
-        (!closest || dist < closest.dist) &&
-        !this.isOccludedByWall(
-          entry.obj.position.x,
-          entry.obj.position.y,
-          entry.obj.position.z,
-          `npc:${npc.id}`,
-          entry.obj
-        )
-      ) {
-        const ch = this.characterCatalog.get(npc.characterId);
-        closest = {
-          kind: 'npc',
-          id: npc.id,
-          label: `${npc.displayName ?? ch?.name ?? npc.characterId}`,
-          hasInteractive,
-          hasUseItem,
-          dist,
-        };
+      if (dist > maxRange) continue;
+      const inCone = isInConeOrClose(entry.obj.position.x, entry.obj.position.z);
+      if (inCone) {
+        if (
+          (!closest || dist < closest.dist) &&
+          !this.isOccludedByWall(
+            entry.obj.position.x,
+            entry.obj.position.y,
+            entry.obj.position.z,
+            `npc:${npc.id}`,
+            entry.obj
+          )
+        ) {
+          const ch = this.characterCatalog.get(npc.characterId);
+          closest = {
+            kind: 'npc',
+            id: npc.id,
+            label: `${npc.displayName ?? ch?.name ?? npc.characterId}`,
+            hasInteractive,
+            hasUseItem,
+            dist,
+          };
+        }
+      } else if (npc.entityKind === 'object' && dist <= Math.min(maxRange, 2.55)) {
+        const dx = entry.obj.position.x - this.player.pos.x;
+        const dz = entry.obj.position.z - this.player.pos.z;
+        const dot = (dx * forward.x + dz * forward.z) / Math.max(0.001, dist);
+        if (
+          dot >= -0.35 &&
+          (!sideObjectFallback || dist < sideObjectFallback.dist) &&
+          !this.isOccludedByWall(
+            entry.obj.position.x,
+            entry.obj.position.y,
+            entry.obj.position.z,
+            `npc:${npc.id}`,
+            entry.obj
+          )
+        ) {
+          const ch = this.characterCatalog.get(npc.characterId);
+          sideObjectFallback = {
+            kind: 'npc',
+            id: npc.id,
+            label: `${npc.displayName ?? ch?.name ?? npc.characterId}`,
+            hasInteractive,
+            hasUseItem,
+            dist,
+          };
+        }
       }
     }
 
@@ -5394,6 +5453,10 @@ export class WuxiaEngine {
       if (dist <= portal.radius + 0.55 && (!closest || dist < closest.dist)) {
         closest = { kind: 'portal', id: portal.id, label: portal.label, hasInteractive: true, dist };
       }
+    }
+
+    if (!closest && sideObjectFallback) {
+      closest = sideObjectFallback;
     }
 
     const highlightKey =

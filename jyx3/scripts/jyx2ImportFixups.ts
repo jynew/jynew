@@ -289,5 +289,58 @@ export function applyJyx2GameplayFixups(
     fixes++;
   }
 
+  // GitHub #1539 / #1540 / #1541: clear interaction names and wall-slot click/range parity.
+  const s6 = scenes.find((s) => s.id === '6');
+  const beichouBasin = s6?.npcs.find((n) => n.id === 'npc_6_0_0');
+  if (beichouBasin && beichouBasin.displayName !== '水盆') {
+    beichouBasin.displayName = '水盆';
+    fixes++;
+  }
+
+  const s55 = scenes.find((s) => s.id === '55');
+  const meizhuangCushion = s55?.npcs.find((n) => n.id === 'npc_55_19_7');
+  if (meizhuangCushion && meizhuangCushion.displayName !== '蒲团') {
+    meizhuangCushion.displayName = '蒲团';
+    fixes++;
+  }
+
+  const s79 = scenes.find((s) => s.id === '79');
+  const yySlot0 = s79?.npcs.find((n) => n.id === 'npc_79_0_0');
+  if (yySlot0) {
+    let changed = false;
+    if (yySlot0.displayName !== '石壁刀孔（长刀）') {
+      yySlot0.displayName = '石壁刀孔（长刀）';
+      changed = true;
+    }
+    if ((yySlot0.interactRadius ?? 0) < 2.8) {
+      yySlot0.interactRadius = 2.8;
+      changed = true;
+    }
+    const wall0 = 'Level/Bake/Static/79_Shandong/layer_0/cluster_12/xxz2(Clone)';
+    if (!yySlot0.targetNodePaths?.includes(wall0)) {
+      yySlot0.targetNodePaths = [...(yySlot0.targetNodePaths ?? []), wall0];
+      changed = true;
+    }
+    if (changed) fixes++;
+  }
+  const yySlot1 = s79?.npcs.find((n) => n.id === 'npc_79_1_1');
+  if (yySlot1) {
+    let changed = false;
+    if (yySlot1.displayName !== '石壁刀孔（短刀）') {
+      yySlot1.displayName = '石壁刀孔（短刀）';
+      changed = true;
+    }
+    if ((yySlot1.interactRadius ?? 0) < 2.8) {
+      yySlot1.interactRadius = 2.8;
+      changed = true;
+    }
+    const wall1 = 'Level/Bake/Static/79_Shandong/layer_0/cluster_13/xxz1(Clone)';
+    if (!yySlot1.targetNodePaths?.includes(wall1)) {
+      yySlot1.targetNodePaths = [...(yySlot1.targetNodePaths ?? []), wall1];
+      changed = true;
+    }
+    if (changed) fixes++;
+  }
+
   return fixes;
 }

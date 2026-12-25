@@ -3208,7 +3208,11 @@ const catalog: TranslationCatalog = {
   "左冷禅野心极大，他想要做武林中的第一人。当初当上五岳剑派盟主，那只是第一步。第二步是要将五派归一，由他自任掌门五派归一之后，实力雄厚，便可隐然与少林、武当成为鼎足而三之势。到时他会进一步蚕食昆仑、峨嵋、崆峒、青城诸派，一一将之合并。然后他向魔教挑战，率领少林，武当诸派，一举将魔教挑了，这是第四步。": "Zuo Lengshan's ambition knows no bounds—he means to stand supreme over the entire martial world! Claiming leadership of the Five Mountains Alliance was merely step one. Step two is merging all five sects into one under his sole rule, forging a power rivalling Shaolin and Wudang as a third great pillar! Then he'll swallow Kunlun, Emei, Kongtong, and Qingcheng one by one—before marching Shaolin, Wudang, and the rest to crush the Demon Cult in one stroke as step four!",
   "左盟主已然身为五岳剑派盟主，位望何等尊崇，何必定要并五派，由一人任掌门。": "Alliance Leader Zuo already commands vast prestige as head of the Five Mountains Alliance—why insist on merging all five sects under one single master?",
   "左手怎能和右手打架？": "How can your left hand fight your right hand?!",
-  "左右互搏之术": "Dual-Hand Mutual Combat"
+  "左右互搏之术": "Dual-Hand Mutual Combat",
+  "水盆": "Water Basin",
+  "蒲团": "Cushion",
+  "石壁刀孔（长刀）": "Wall Blade Slot (Long Blade)",
+  "石壁刀孔（短刀）": "Wall Blade Slot (Short Blade)"
 };
 
 export default catalog;
